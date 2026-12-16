@@ -1,4 +1,4 @@
-load("@rules_dart//dart:defs.bzl", "dart_binary")
+load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_test")
 load("@rules_flutter//flutter:defs.bzl", "flutter_library", "flutter_test")
 
 _HOST_COMPATIBLE = select({
@@ -64,4 +64,36 @@ dart_binary(
     main = "bin/check_coverage_ignore.dart",
     tags = ["manual"],
     target_compatible_with = _HOST_COMPATIBLE,
+)
+
+genrule(
+    name = "generate_test_helper",
+    outs = ["test/test_cov_helper.g.dart"],
+    cmd = "printf 'int generatedTestHelper(int n) => n + 10;\\n' > $@",
+)
+
+dart_test(
+    name = "mixed_dart_cov_test",
+    size = "small",
+    main = "test/mixed_dart_cov_test.dart",
+    target_compatible_with = _HOST_COMPATIBLE,
+    deps = [
+        "//mixed_dart",
+        "@deps//:test",
+    ],
+)
+
+flutter_test(
+    name = "mixed_flutter_cov_test",
+    package_name = "coverage_ignore",
+    size = "small",
+    timeout = "moderate",
+    srcs = [":generate_test_helper"],
+    main = "test/mixed_flutter_cov_test.dart",
+    target_compatible_with = _HOST_COMPATIBLE,
+    deps = [
+        ":cov_lib",
+        "//mixed_flutter",
+        "@deps//:flutter_test",
+    ],
 )

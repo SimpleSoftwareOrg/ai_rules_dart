@@ -14,7 +14,6 @@ Usage: see flutter/ios.bzl for public API.
 
 load("@apple_support//lib:apple_support.bzl", "apple_support")
 load("@bazel_skylib//lib:dicts.bzl", "dicts")
-load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 
 # framework_import_support is rules_apple-internal, but it is the only way to
 # construct AppleFrameworkImportInfo (its init is banned) for the N transitive
@@ -22,9 +21,11 @@ load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 # (it accepts a single .framework). This is the same helper that rule uses.
 # buildifier: disable=bzl-visibility
 load("@rules_apple//apple/internal:framework_import_support.bzl", "framework_import_support")
-load("//flutter:providers.bzl", "FlutterApplicationInfo", "FlutterDarwinFrameworkInfo")
+load("//flutter:providers.bzl", "FlutterApplicationInfo")
+load("//flutter/private:apple_backend.bzl", "apple_backend_flag_attr", "apple_backend_flag_error")
 load("//flutter/private:code_assets.bzl", "native_asset_framework_name")
 load("//flutter/private:constants.bzl", "IOS_MINIMUM_OS_VERSION")
+load("//flutter/private:validation.bzl", "warn_minimum_os_version_mismatch")
 
 visibility(["//flutter/..."])
 
@@ -277,13 +278,12 @@ def _split_ios_kernel_blob(ctx, kernel_dill):
     ctx.actions.symlink(output = kernel_blob, target_file = kernel_dill)
     return kernel_blob
 
-def _ios_framework_result(ctx, framework_files, framework_binary, split_assets, kernel_blob = None):
+def _ios_framework_result(ctx, framework_files, split_assets, kernel_blob = None):
     """Builds the App.framework providers for the assembled files.
 
     Args:
         ctx: The rule context.
         framework_files: The files inside App.framework this target exports.
-        framework_binary: The framework's App binary, which names its directory.
         split_assets: The debug assets directory moved out of the framework, or
             None when the framework keeps its assets. It is published as the
             `flutter_assets` output group so an app can place it at its root.
@@ -302,13 +302,6 @@ def _ios_framework_result(ctx, framework_files, framework_binary, split_assets, 
             deps = [],
             framework_imports = framework_files,
         ),
-        FlutterDarwinFrameworkInfo(
-            framework_name = "App",
-            framework_files = depset(framework_files),
-            framework_dir = framework_binary.dirname,
-            headers = depset(),
-            is_dynamic = True,
-        ),
     ]
 
 def _ios_split_debug_assets(ctx, aot_output):
@@ -316,9 +309,7 @@ def _ios_split_debug_assets(ctx, aot_output):
 
     The split is only meaningful for a JIT (debug) build: an AOT build's
     `flutter_assets` stays inside the framework, so the request leaves both the
-    files and the output group at their base behaviour. The xtool bundle reads
-    the assets from the framework it receives and has no seam for a root copy,
-    so asking for the split there is refused instead of dropping the assets.
+    files and the output group at their base behaviour.
 
     Args:
         ctx: The rule context.
@@ -329,12 +320,6 @@ def _ios_split_debug_assets(ctx, aot_output):
     """
     if not ctx.attr.split_debug_assets:
         return False
-    if ctx.attr._apple_backend[BuildSettingInfo].value == "xtool":
-        fail(
-            "flutter_ios_framework: %s: 'split_debug_assets' is not supported on the 'xtool' backend; " %
-            ctx.label +
-            "flutter_xtool_ios_bundle takes the assets from App.framework and cannot place them at the app root",
-        )
     return aot_output == None
 
 def _flutter_ios_framework_impl(ctx):
@@ -353,10 +338,18 @@ def _flutter_ios_framework_impl(ctx):
     an app can copy it to its root and skip re-processing it on every Dart
     edit. An AOT build ignores the request and keeps the base layout.
     """
+    apple_backend_flag_error(ctx)
     app_info = ctx.attr.application[FlutterApplicationInfo]
     flutter_sdk_info = ctx.toolchains["@rules_flutter//flutter:toolchain_type"].flutter_sdk_info
     flutter_assets = app_info.flutter_assets
-    minimum_os_version = ctx.attr.minimum_os_version
+    minimum_os_version = ctx.attr.minimum_os_version or IOS_MINIMUM_OS_VERSION
+    warn_minimum_os_version_mismatch(
+        ctx,
+        "flutter_ios_app",
+        "flutter_ios_framework",
+        app_info,
+        minimum_os_version,
+    )
     split_assets = _ios_split_debug_assets(ctx, app_info.aot_output)
 
     # Every output under a directory named after this target. Without it two
@@ -428,7 +421,6 @@ def _flutter_ios_framework_impl(ctx):
     return _ios_framework_result(
         ctx,
         framework_files,
-        framework_binary,
         framework_assets if split_assets else None,
         kernel_blob,
     )
@@ -452,18 +444,14 @@ flutter_ios_framework = rule(
                 providers = [FlutterApplicationInfo],
             ),
             "minimum_os_version": attr.string(
-                doc = "Minimum iOS deployment target version.",
-                default = IOS_MINIMUM_OS_VERSION,
+                doc = "Minimum iOS deployment target version. Defaults to `IOS_MINIMUM_OS_VERSION` when empty.",
+                default = "",
             ),
             "split_debug_assets": attr.bool(
-                doc = "Leave the debug (JIT) flutter_assets out of App.framework and publish it as the `flutter_assets` output group instead, for an app that copies it to the bundle root. Ignored by an AOT build, and refused on the xtool backend.",
+                doc = "Leave the debug (JIT) flutter_assets out of App.framework and publish it as the `flutter_assets` output group instead, for an app that copies it to the bundle root. Ignored by an AOT build.",
                 default = False,
             ),
-            "_apple_backend": attr.label(
-                default = Label("//flutter/settings:apple_backend"),
-                providers = [BuildSettingInfo],
-                doc = "The Apple bundling backend selected for this build, so an xtool request can be refused.",
-            ),
+            "_apple_backend": apple_backend_flag_attr(),
             "_macho_edit": attr.label(
                 default = Label("//flutter/private/tools:macho_edit"),
                 executable = True,
@@ -619,13 +607,6 @@ def _flutter_ios_native_frameworks_impl(ctx):
             build_archs = [apple_support.target_arch_from_rule_ctx(ctx)],
             deps = [],
             framework_imports = framework_files,
-        ),
-        FlutterDarwinFrameworkInfo(
-            framework_name = "native_assets",
-            framework_files = depset(framework_files),
-            framework_dir = None,
-            headers = depset(),
-            is_dynamic = True,
         ),
     ]
 
@@ -806,7 +787,7 @@ flutter_ios_privacy_manifests = rule(
 
 # -- flutter_ios_model_application (plugins from a pinned CocoaPods model) -----
 
-_PLUGINS_FROM_MODEL = str(Label("//flutter/settings:plugins_from_model"))
+_PLUGINS_FROM_MODEL = str(Label("//flutter/private/settings:plugins_from_model"))
 
 def _plugins_from_model_transition_impl(_settings, _attr):
     return {_PLUGINS_FROM_MODEL: True}

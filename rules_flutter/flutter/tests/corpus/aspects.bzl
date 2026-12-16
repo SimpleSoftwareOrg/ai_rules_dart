@@ -6,7 +6,7 @@ wrapper makes the two public aspects real attribute applications, so the
 corpus' aspect fixtures are analysed like any other target.
 """
 
-load("//flutter:dev_files.bzl", "flutter_dev_files", "flutter_dev_packages")
+load("//flutter/internal:dev_files.bzl", "flutter_dev_files", "flutter_dev_packages")
 
 visibility(["//flutter/tests/..."])
 

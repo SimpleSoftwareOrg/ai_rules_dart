@@ -6,16 +6,39 @@ commands:
     expect:
       exit_code: 0
   - name: collect flutter_test coverage with ignore directives
-    run: bazel coverage //:hello_coverage_scope_test //coverage_ignore:coverage_ignore_test --combined_report=lcov --nocache_test_results --test_output=errors
+    run: bazel coverage //:hello_coverage_scope_test //coverage_ignore:coverage_ignore_test --combined_report=lcov --instrument_test_targets=true --nocache_test_results --test_output=errors
     expect:
       exit_code: 0
   - name: check combined coverage report honours ignore directives
-    run: bazel run //coverage_ignore:check_coverage_ignore
+    run: bazel run //coverage_ignore:check_coverage_ignore -- --mode=ignore
+    expect:
+      exit_code: 0
+      output_contains: OK
+  - name: collect combined dart_test and flutter_test coverage
+    run: bazel coverage //coverage_ignore:mixed_dart_cov_test //coverage_ignore:mixed_flutter_cov_test --combined_report=lcov --instrumentation_filter='^//(mixed_|coverage_ignore)' --instrument_test_targets=false --nocache_test_results --test_output=errors
+    expect:
+      exit_code: 0
+  - name: check combined dart_test and flutter_test LCOV paths
+    run: bazel run //coverage_ignore:check_coverage_ignore -- --mode=combined
+    expect:
+      exit_code: 0
+      output_contains: OK
+  - name: collect cross-package filtered flutter_test coverage
+    run: bazel coverage //coverage_ignore:mixed_flutter_cov_test --combined_report=lcov --instrumentation_filter='^//mixed_flutter[/:]' --instrument_test_targets=false --nocache_test_results --test_output=errors
+    expect:
+      exit_code: 0
+  - name: check cross-package filtered LCOV paths
+    run: bazel run //coverage_ignore:check_coverage_ignore -- --mode=filtered
+    expect:
+      exit_code: 0
+      output_contains: OK
+  - name: check coverage scope script
+    run: bash check_coverage_scope_report.sh
     expect:
       exit_code: 0
       output_contains: OK
   - name: unbalanced coverage:ignore-start fails coverage collection
-    run: bazel coverage //coverage_ignore:coverage_unbalanced_test --nocache_test_results --test_output=errors
+    run: bazel coverage //coverage_ignore:coverage_unbalanced_test --instrument_test_targets=true --nocache_test_results --test_output=errors
     expect:
       non_zero: true
       output_contains: coverage:ignore-start

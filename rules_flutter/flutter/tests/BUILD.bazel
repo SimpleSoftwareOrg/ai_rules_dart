@@ -100,7 +100,6 @@ load(":scc_module_test.bzl", "scc_module_test_suite")
 load(":sdk_defines_test.bzl", "sdk_defines_test_suite")
 load(":sdk_lines_test.bzl", "sdk_lines_test_suite")
 load(":sdk_source_and_ios_engine_repos_test.bzl", "sdk_source_and_ios_engine_repos_test_suite")
-load(":starlark_hygiene_test.bzl", "starlark_hygiene_test_suite")
 load(":starlark_literal_test.bzl", "starlark_literal_test_suite")
 load(":stock_dev_files_test.bzl", "stock_dev_files_test_suite")
 load(":swiftpm_local_defines_test.bzl", "swiftpm_local_defines_test_suite")
@@ -124,8 +123,6 @@ load(":validation_test.bzl", "validation_test_suite")
 load(":versions_test.bzl", "versions_test_suite")
 load(":web_test.bzl", "web_test_suite")
 load(":xcframework_plist_test.bzl", "xcframework_plist_test_suite")
-load(":xtool_hub_toolchains_test.bzl", "xtool_hub_toolchains_test_suite")
-load(":xtool_static_xcframework_test.bzl", "xtool_static_xcframework_test_suite")
 
 # The dependency-floor table is read by the repository lint
 # (//rules_dart/tools/inventory) and by e2e/min_versions, which resolves the
@@ -343,15 +340,15 @@ dart_test(
     size = "small",
     data = [
         "//flutter:providers.bzl",
-        "//flutter:repositories",
+        "//flutter/internal:repositories",
         "//flutter/private:engine_artifacts_repo",
         "//flutter/private:flutter_pub_hub_read",
         "//flutter/private:flutter_pub_package",
         "//flutter/private:flutter_pub_scc_spoke",
-        "@rules_dart//dart/pub:yaml.bzl",
+        "@rules_dart//dart/pub:defs.bzl",
     ],
     env = {
-        "DART_ANCHOR": "$(rlocationpath @rules_dart//dart/pub:yaml.bzl)",
+        "DART_ANCHOR": "$(rlocationpath @rules_dart//dart/pub:defs.bzl)",
         "FLUTTER_ANCHOR": "$(rlocationpath //flutter:providers.bzl)",
     },
     main = "repo_load_closure_test.dart",
@@ -382,8 +379,6 @@ linux_sysroot_link_test_suite(name = "linux_sysroot_link_test")
 language_version_test_suite(name = "language_version_test")
 
 local_sdk_test_suite(name = "local_sdk_test")
-
-starlark_hygiene_test_suite(name = "starlark_hygiene_test")
 
 profile_mode_test_suite(name = "profile_mode_test")
 
@@ -422,10 +417,6 @@ flutter_application_test_suite(name = "flutter_application_test")
 flutter_apple_xcframework_import_test_suite(name = "flutter_apple_xcframework_import_test")
 
 xcframework_plist_test_suite(name = "xcframework_plist_test")
-
-xtool_hub_toolchains_test_suite(name = "xtool_hub_toolchains_test")
-
-xtool_static_xcframework_test_suite(name = "xtool_static_xcframework_test")
 
 native_assets_test_suite(name = "native_assets_test")
 
@@ -534,6 +525,45 @@ android_flavor_test_suite(name = "android_flavor_test")
 flavor_test_suite(name = "flavor_test")
 
 flavor_ios_test_suite(name = "flavor_ios_test")
+
+_FLUTTER_STARLARK_DATA = [
+    "//flutter:BUILD.bazel",
+    "//flutter:android",
+    "//flutter:defs",
+    "//flutter:extensions",
+    "//flutter:ios",
+    "//flutter:linux",
+    "//flutter:macos",
+    "//flutter:native_assets",
+    "//flutter:providers",
+    "//flutter:toolchain",
+    "//flutter:utils",
+    "//flutter:web",
+    "//flutter:windows",
+    "//flutter/internal:dev_files",
+    "//flutter/internal:repositories",
+    "//flutter/internal:toolchain",
+    "//flutter/internal:utils",
+    "//flutter/private:BUILD.bazel",
+    "//flutter/private/android_model:BUILD.bazel",
+    "//flutter/private/android_model:extension.bzl",
+    "//flutter/private/apple_model:BUILD.bazel",
+    "//flutter/private/apple_model:extension.bzl",
+    "//flutter/private/tools:BUILD.bazel",
+    "//flutter/private/tools:flutter_sdk_kernel_binary.bzl",
+    "BUILD.bazel",
+] + glob(["*.bzl"])
+
+dart_test(
+    name = "rules_dart_loads_test",
+    size = "small",
+    data = _FLUTTER_STARLARK_DATA,
+    main = "rules_dart_loads_test.dart",
+    deps = [
+        "@rules_dart//dart/runfiles",
+        "@tool_deps//:test",
+    ],
+)
 
 architecture_fixtures(name = "arch_inv")
 

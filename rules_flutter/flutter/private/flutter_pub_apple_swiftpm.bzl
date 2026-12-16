@@ -294,7 +294,7 @@ def _generated_map(identity, name, adapted, files, umbrella):
     header = umbrella if umbrella else spec.umbrella_header
     return (spec.module_map, swiftpm_generated_modulemap_content(module, header, spec.include_dir, files.public_hdrs))
 
-def swiftpm_model_package_build(identity, package, dep_repos, private_headers, resource_files = {}, binary_repos = {}, reached_targets = [], source_unused = False):
+def swiftpm_model_package_build(identity, package, dep_repos, private_headers, resource_files = {}, binary_repos = {}, reached_targets = [], source_unused = False, version_checks = []):
     """The BUILD text and generated files of one model package.
 
     Args:
@@ -307,6 +307,7 @@ def swiftpm_model_package_build(identity, package, dep_repos, private_headers, r
         binary_repos: A dict of the name of each reached binary target to its repository name.
         reached_targets: The names of the package's reached targets (read when `source_unused`).
         source_unused: True when every reached target is binary: the BUILD holds the aliases only.
+        version_checks: Optional check labels attached to each source target.
 
     Returns:
         `struct(ok, error, text, files)`: `files` is a dict of package-relative path to content (the
@@ -365,7 +366,7 @@ def swiftpm_model_package_build(identity, package, dep_repos, private_headers, r
         pkg_deps = [],
         modes = modes,
     )
-    emitted = swiftpm_emit_build(identity, model, names, edges, files_by_target)
+    emitted = swiftpm_emit_build(identity, model, names, edges, files_by_target, version_checks = version_checks)
     if not emitted.ok:
         return struct(ok = False, error = emitted.error, text = "", files = {})
 

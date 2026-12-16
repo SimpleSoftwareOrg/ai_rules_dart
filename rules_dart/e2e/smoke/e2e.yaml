@@ -1,5 +1,9 @@
 schema: mivr-e2e-spec/1
 commands:
+  - name: sandboxed modular build and test
+    os: [linux, macos]
+    run: bazel test --disk_cache= --nocache_test_results --spawn_strategy=sandboxed --test_output=errors //...
+    min_tests_executed: 7
   - name: test
     run: bazel test --test_output=errors //...
     min_tests_executed: 7

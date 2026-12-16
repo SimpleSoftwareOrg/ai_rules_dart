@@ -16,7 +16,9 @@ This rule produces outputs that platform-specific wrappers consume:
 load("@bazel_skylib//lib:dicts.bzl", "dicts")
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_dart//dart:providers.bzl", "DartInfo")
-load("@rules_dart//dart:utils.bzl", "DartDefinesInfo", "MODULAR_KERNEL_ATTRS", "MODULAR_KERNEL_TOOLCHAINS", "dart_link_hook_actions", "hook_target", "link_hook_runner_attr")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/internal:utils.bzl", "DartDefinesInfo", "MODULAR_KERNEL_ATTRS", "MODULAR_KERNEL_TOOLCHAINS", "dart_link_hook_actions", "hook_target", "link_hook_runner_attr")
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
 load("//flutter/private:code_assets.bzl", "FLUTTER_CODE_ASSETS_ATTRS", "flutter_code_assets")
 load("//flutter/private:common.bzl", "COPY_TO_DIRECTORY_TOOLCHAINS", "FLUTTER_APPLICATION_ATTRS", "FLUTTER_DEPS_DOC", "PLATFORM_CONSTRAINT_ATTRS", "check_hook_errors", "collect_native_libs", "declare_flutter_assets_dir", "detect_target_platform", "flutter_build_mode", "flutter_compile_kernel", "make_kernel_inputs", "make_kernel_target", "resolve_flutter_sdk_info")
@@ -26,6 +28,7 @@ load("//flutter/private:flutter_defines_files.bzl", "DART_DEFINES_DOC", "SHARE_F
 load("//flutter/private:flutter_info.bzl", "collect_flutter_plugin_deps", "flutter_info_forward_aspect", "flutter_infos_of")
 load("//flutter/private:flutter_kernel_module.bzl", "flutter_app_kernel_module_aspect")
 load("//flutter/private:layering_check.bzl", "LAYERING_CHECK_ASPECT", "LAYERING_CHECK_ATTRS", "layering_check_for", "layering_toolchains")
+load("//flutter/private:validation.bzl", "resolve_deprecated_attr")
 
 visibility(["//flutter/..."])
 
@@ -102,7 +105,7 @@ def _compile_application_kernel(
         ),
     )
 
-def _compile_application_aot(ctx, flutter_sdk_info, is_debug, is_ios, is_macos, kernel_dill, strip):
+def _compile_application_aot(ctx, flutter_sdk_info, is_debug, is_ios, is_macos, kernel_dill, strip, min_os_version):
     """Runs Step 2: AOT compile in the platform's format (release only).
 
     Collects gen_snapshot extra flags from user attrs (shared with
@@ -138,7 +141,7 @@ def _compile_application_aot(ctx, flutter_sdk_info, is_debug, is_ios, is_macos, 
             kernel_dill = kernel_dill,
             output = aot_output,
             macho = macho_snapshot_options(
-                min_os_version = ctx.attr.min_os_version if ctx.attr.min_os_version else None,
+                min_os_version = min_os_version if min_os_version else None,
             ),
             strip = strip,
             extra_flags = extra_flags,
@@ -324,6 +327,7 @@ def _application_providers(ctx, flutter_sdk_info, mode, outputs, plugins, androi
             apple_plugin_libraries = plugins.apple_plugin_libraries,
             linux_plugin_libraries = plugins.linux_plugin_libraries,
             windows_plugin_libraries = plugins.windows_plugin_libraries,
+            minimum_os_version = outputs.minimum_os_version,
         ),
     ]
     providers.append(OutputGroupInfo(**output_groups))
@@ -342,6 +346,7 @@ def _prepare_native_assets(ctx):
 
 def _flutter_application_impl(ctx):
     flutter_sdk_info = resolve_flutter_sdk_info(ctx)
+    min_os_version = resolve_deprecated_attr(ctx, "minimum_os_version", "min_os_version", "flutter_application")
 
     mode = flutter_build_mode(ctx)
     is_debug = mode == "debug"
@@ -405,6 +410,7 @@ def _flutter_application_impl(ctx):
         platform.is_macos,
         compilation.kernel_dill,
         strip,
+        min_os_version,
     )
 
     native_libs = _collect_application_native_libs(ctx)
@@ -483,6 +489,7 @@ def _flutter_application_impl(ctx):
         flutter_assets = flutter_assets,
         native_libs = native_libs,
         default_files = default_files,
+        minimum_os_version = min_os_version if min_os_version else None,
     )
 
     # For an Android app built from its Gradle model: the plugins with an Android side, which the
@@ -507,7 +514,14 @@ def _flutter_application_initializer(deps = None, **_kwargs):
     # `module_deps` is `deps` on another edge (see `app_modules_transition`), whoever declares the target.
     return {"module_deps": deps}
 
-flutter_application = rule(
+def _flutter_application_macro_impl(name, visibility, **kwargs):
+    _flutter_application_rule(
+        name = name,
+        visibility = visibility,
+        **kwargs
+    )
+
+_flutter_application_rule = rule(
     implementation = _flutter_application_impl,
     initializer = _flutter_application_initializer,
     attrs = dicts.add(
@@ -561,5 +575,18 @@ flutter_application = rule(
         config_common.toolchain_type("@rules_flutter//flutter/private:font_subset_toolchain_type", mandatory = False),
         config_common.toolchain_type("@rules_dart//dart:exec_tools_toolchain_type", mandatory = False),
     ] + COPY_TO_DIRECTORY_TOOLCHAINS + layering_toolchains(MODULAR_KERNEL_TOOLCHAINS) + MODULAR_KERNEL_TOOLCHAINS,
+    doc = "Compiles a Flutter application to AOT native code + asset bundle (release) or kernel .dill + assets (debug).",
+)
+
+def flutter_application_error(name, kwargs):
+    """Returns an error message if `kwargs` sets hidden `module_deps`, else `None`."""
+    if "module_deps" in kwargs:
+        return "%s: `module_deps` is internal and cannot be set" % name
+    return None
+
+flutter_application = macro(
+    implementation = _flutter_application_macro_impl,
+    inherit_attrs = _flutter_application_rule,
+    attrs = {"module_deps": None},
     doc = "Compiles a Flutter application to AOT native code + asset bundle (release) or kernel .dill + assets (debug).",
 )

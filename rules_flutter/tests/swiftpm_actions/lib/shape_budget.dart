@@ -4,9 +4,11 @@
 /// (the count depends on the Xcode: 26.6 has fewer `FileWrite` and `SwiftCompileModuleInterface`). Raise a
 /// number in the commit that makes the build do more.
 /// `e2e/ios_spm_model/actions_budget.txt` is a different, looser bound (an upper one for seven mnemonics).
-/// `DartKernel` and `DartOutlineStable` include one fix-up per shared debug module: the app's version defines
+/// `DartKernel` and the outline `Symlink`s include one fix-up per shared debug module: the app's version defines
 /// (`FLUTTER_BUILD_NAME`/`NUMBER`) are part of its environment, so each module is checked against them. Most
 /// are copies; `package:flutter`, whose `appBuildName` reads them, compiles again.
+/// The module outlines are published by symlink actions now (#906): the 25 `DartOutlineStable` copies (8 shared
+/// and 17 version fix-ups) moved into `Symlink` (24 + 25), not measured again.
 library;
 
 /// `Mnemonic count` lines.
@@ -22,7 +24,6 @@ CreateCombinedDossierZip 1
 DartImportCheck 1
 DartKernel 26
 DartKernelLink 1
-DartOutlineStable 25
 DartPatchSnapshot 2
 FileWrite 69
 FlutterAppVersion 1
@@ -53,7 +54,7 @@ SwiftCompileModuleInterface 22
 SwiftDumpAST 4
 SwiftPrecompileCModule 295
 SwiftStdlibCopy 1
-Symlink 24
+Symlink 49
 SymlinkTree 1
 TemplateExpand 2
 TranslateBuildInfo 4

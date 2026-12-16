@@ -1,0 +1,3 @@
+# gazelle:dart_flutter_rules on
+# gazelle:dart_pub_deps_repo deps
+# gazelle:dart_build_runner build_deps

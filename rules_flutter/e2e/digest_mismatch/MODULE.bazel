@@ -31,7 +31,7 @@ local_path_override(
 )
 
 sky = use_repo_rule(
-    "@rules_flutter//flutter:repositories.bzl",
+    "@rules_flutter//flutter/internal:repositories.bzl",
     "flutter_sky_engine_repo",
 )
 

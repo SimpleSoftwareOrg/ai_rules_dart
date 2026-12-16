@@ -10,7 +10,7 @@ rules, and nothing of CocoaPods runs in a build.
 This page is about writing the model (the pin step) and about the file itself. The targets built from it
 are the `apple_model` extension's: [ios-pods-from-model.md](ios-pods-from-model.md) says how an app declares
 the model and what the build makes of it. To choose between `apple_model.pin` (CocoaPods), `swiftpm_model`
-(SwiftPM), or both in mixed mode, see [the iOS table in the README](../README.md#ios). `apple_model` is
+(SwiftPM), or both in mixed mode (beta), see [the iOS table in the README](../README.md#ios). `apple_model` is
 iOS only (macOS hybrid is unsupported); for supported plugin sources and the full list of refused Podfile
 and pod features, see [Limits in `ios-pods-from-model.md`](ios-pods-from-model.md#limits).
 

@@ -21,7 +21,10 @@ so we skip the frontend_server kernel compilation step used by desktop/mobile.
 """
 
 load("@rules_dart//dart:providers.bzl", "DartInfo")
-load("@rules_dart//dart:utils.bzl", "MODULAR_KERNEL_TOOLCHAINS", "collect_packages", "collect_transitive_srcs", "colocate_packages", "dart_analyzable_info_with_package", "dart_package_identity", "derive_lib_root", "generate_package_config")
+load("@rules_dart//dart:utils.bzl", "collect_packages", "collect_transitive_srcs", "derive_lib_root", "generate_package_config")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/internal:utils.bzl", "MODULAR_KERNEL_TOOLCHAINS", "colocate_packages", "dart_analyzable_info_with_package", "dart_package_identity")
 load("//flutter:providers.bzl", "FlutterNativeLibraryInfo", "FlutterWebInfo")
 load(
     "//flutter/private:app_entrypoint.bzl",
@@ -454,7 +457,7 @@ def _web_write_bundle(ctx, flutter_sdk_info, program, build):
             "copy_dirs": [{"src": tool_dir.path, "dst": "."}],
             "extracts": extracts,
         }))
-        exec_dart, dart_vm_files = resolve_exec_dart_vm(ctx, flutter_sdk_info)
+        exec_dart, dart_vm_files = resolve_exec_dart_vm(ctx)
         ctx.actions.run(
             executable = exec_dart,
             arguments = [ctx.executable._bundle_tool.path, "--config", config.path],
@@ -686,7 +689,7 @@ def _flutter_web_bundle_impl(ctx):
 
 # The web-only additions to the shared compile bundle. Web builds don't use
 # native_deps, obfuscate, split_debug_info, extra_gen_snapshot_options, or
-# min_os_version, so those stay unnamed.
+# minimum_os_version, so those stay unnamed.
 #
 # `profile` is deliberately NOT lifted from there either, even though the web
 # rule has one: the shared attr documents itself in gen_snapshot terms ("AOT

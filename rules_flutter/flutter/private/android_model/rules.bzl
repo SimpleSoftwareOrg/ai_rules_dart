@@ -101,7 +101,7 @@ flutter_android_debug_key = rule(
     implementation = _flutter_android_debug_key_impl,
     attrs = {
         "alias": attr.string(default = "androiddebugkey", doc = "The alias of the key in `keystore`."),
-        "key_password": attr.string(default = "android", doc = "The password of the key."),
+        "key_password": attr.string(default = "android", doc = "The password of the key in `keystore`."),
         "keystore": attr.label(allow_single_file = True, mandatory = True, doc = "The key store, JKS or PKCS12."),
         "keystore_password": attr.string(default = "android", doc = "The password of the key store."),
     },
@@ -832,6 +832,9 @@ def _rdf_native_libs_impl(ctx):
         # As AGP does: a library llvm-strip cannot read is packaged as it is, with a warning.
         args = _tool_args(ctx, "strip")
         args.add("--strip", ctx.executable.strip)
+        if ctx.attr.min_sdk:
+            args.add("--min-sdk", ctx.attr.min_sdk)
+            args.add_all(ctx.attr.above_min_sdk, before_each = "--above-min-sdk")
         args.add("--out", out)
         args.add(f)
         _tool(ctx, args, depset([f, ctx.executable.strip]), [out], "RdfStrip", "Stripping %s" % f.short_path)
@@ -860,6 +863,13 @@ def _rdf_native_libs_impl(ctx):
     )
     return [DefaultInfo(files = depset(outs)), OutputGroupInfo(symbols = depset([symbols])), origins_info]
 
+_MIN_SDK_ATTR = attr.int(doc = """The app's minSdk: a library the NDK built for a higher API (its
+    `.note.android.ident`) fails the build, naming it. 0 for no check: the libraries of AARs and of
+    the Gradle side are as their publisher built them.""")
+
+_ABOVE_MIN_SDK_ATTR = attr.string_list(doc = """File names of libraries packaged even though they
+    target a higher API than `min_sdk` (`native_above_min_sdk` of `flutter_android_app`).""")
+
 _SYMBOL_ATTRS = {
     "objcopy": attr.label(executable = True, cfg = "exec", allow_single_file = True, doc = "The NDK's llvm-objcopy; needed with `symbols`."),
     "symbols": attr.string(
@@ -873,6 +883,8 @@ rdf_native_libs = rule(
     attrs = {
         "abi": attr.string(doc = "The ABI of every file, when the directory does not say."),
         "abis": attr.string_list(doc = "The ABIs to keep; all when empty."),
+        "above_min_sdk": _ABOVE_MIN_SDK_ATTR,
+        "min_sdk": _MIN_SDK_ATTR,
         "origins": _ORIGINS_ATTR,
         "rename": attr.string(doc = "The name the (one) library is packaged under: the AOT library is libapp.so."),
         "srcs": attr.label_list(allow_files = True),
@@ -891,6 +903,9 @@ def _rdf_native_dir_impl(ctx):
     args = _tool_args(ctx, "nativedir")
     args.add("--abi", ctx.attr.abi)
     args.add("--strip", ctx.executable.strip)
+    if ctx.attr.min_sdk:
+        args.add("--min-sdk", ctx.attr.min_sdk)
+        args.add_all(ctx.attr.above_min_sdk, before_each = "--above-min-sdk")
     args.add("--out", out)
     args.add_all(ctx.files.srcs, expand_directories = False)
     if not ctx.attr.symbols:
@@ -917,6 +932,8 @@ rdf_native_dir = rule(
     implementation = _rdf_native_dir_impl,
     attrs = {
         "abi": attr.string(mandatory = True),
+        "above_min_sdk": _ABOVE_MIN_SDK_ATTR,
+        "min_sdk": _MIN_SDK_ATTR,
         "origins": _ORIGINS_ATTR,
         "srcs": attr.label_list(allow_files = True, doc = "Directories."),
         "strip": attr.label(executable = True, cfg = "exec", allow_single_file = True, mandatory = True),

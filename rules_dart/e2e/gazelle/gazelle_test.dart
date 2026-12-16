@@ -188,7 +188,10 @@ void main() {}
   w = Workspace();
   w.markRoot();
   w.write('app/pubspec.yaml', 'name: my_app\n');
-  w.write('app/lib/a.dart', "import 'src/models/b.dart';\nString a() => b();\n");
+  w.write(
+    'app/lib/a.dart',
+    "import 'src/models/b.dart';\nString a() => b();\n",
+  );
   w.write('app/lib/src/models/b.dart', "String b() => 'b';\n");
   w.write(
     'app/bin/tool.dart',
@@ -332,11 +335,7 @@ class User {
     'json_serializable_library',
     'dart/ext/',
   ]) {
-    w.checkAbsent(
-      'BUILD.bazel',
-      emitted,
-      'annotated source emitted $emitted',
-    );
+    w.checkAbsent('BUILD.bazel', emitted, 'annotated source emitted $emitted');
   }
   w.dispose();
 
@@ -370,13 +369,19 @@ import 'user_test.mocks.dart';
   w.gazelle(extra: facts);
   for (final dir in ['pkg/lib', 'pkg/lib/src', 'pkg/test']) {
     if (w.exists('$dir/BUILD.bazel')) {
-      fail('$dir/BUILD.bazel written: the package\'s rules belong next to its pubspec');
+      fail(
+        '$dir/BUILD.bazel written: the package\'s rules belong next to its pubspec',
+      );
     } else {
       stdout.writeln('PASS: no $dir/BUILD.bazel');
     }
   }
   w.check('pkg/BUILD.bazel', 'dart_build_runner(', 'dart_build_runner');
-  w.check('pkg/BUILD.bazel', '":lib/src/user.g.dart"', 'generated part in srcs');
+  w.check(
+    'pkg/BUILD.bazel',
+    '":lib/src/user.g.dart"',
+    'generated part in srcs',
+  );
   w.check(
     'pkg/BUILD.bazel',
     '":test/user_test.mocks.dart"',
@@ -500,9 +505,369 @@ import 'user_test.mocks.dart';
   );
   w.dispose();
 
+  runFlutterTests();
+
   if (failed) {
     stdout.writeln('SOME TESTS FAILED');
     exit(1);
   }
   stdout.writeln('All Gazelle e2e tests passed');
+}
+
+/// Tests `# gazelle:dart_flutter_rules on`: flutter_library & flutter_test
+/// emission, apparent repo name for rules_flutter, flutter.pub hub resolution,
+/// l10n.yaml exclusion, dart_library <-> flutter_library and dart_test <->
+/// flutter_test transitions (and `# keep` guard), `# gazelle:dart_test_kind`,
+/// `integration_test/` notice, idempotency with custom attributes,
+/// dart_build_runner codegen, and second-run new pub imports.
+void runFlutterTests() {
+  // ---- Whole-package Flutter + pure Dart + apparent repo + l10n ----------
+  final w = Workspace();
+  w.write('MODULE.bazel', '''
+module(name = "flutter_gazelle_e2e")
+bazel_dep(name = "ai_rules_flutter", version = "0.0.0", repo_name = "my_flutter")
+bazel_dep(name = "ai_rules_dart", version = "0.0.0", repo_name = "rules_dart")
+flutter = use_extension("@my_flutter//flutter:extensions.bzl", "flutter")
+flutter.pub(name = "deps", lock = "//:pubspec.lock")
+use_repo(flutter, "deps")
+pub = use_extension("@rules_dart//dart/pub:extensions.bzl", "pub")
+pub.from_lock(name = "build_deps", lock = "//:pubspec.lock")
+use_repo(pub, "build_deps")
+''');
+  w.write('BUILD.bazel', '# gazelle:dart_flutter_rules on\n');
+
+  // Flutter app transitioning from dart_library -> flutter_library and
+  // dart_test -> flutter_test, with l10n, shared test helper, and integration_test/.
+  w.write('app/pubspec.yaml', '''
+name: my_app
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+''');
+  w.write('app/l10n.yaml', '''
+arb-dir: lib/l10n
+template-arb-file: app_en.arb
+output-localization-file: app_localizations.dart
+''');
+  w.write('app/lib/l10n/app_en.arb', '{"@@locale": "en"}');
+  w.write(
+    'app/lib/l10n/app_localizations.dart',
+    "import 'package:intl/intl.dart';\n",
+  );
+  w.write('app/lib/l10n/helper.dart', "String helper() => 'ok';\n");
+  w.write('app/lib/main.dart', '''
+import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:pure_core/core.dart';
+import 'package:ui_kit/ui.dart';
+part 'main_part.dart';
+''');
+  w.write('app/lib/main_part.dart', "part of 'main.dart';\n");
+  w.write('app/test/helpers/common.dart', 'void expectOk() {}\n');
+  w.write('app/test/a/x_test.dart', '''
+import 'package:flutter_test/flutter_test.dart';
+import 'package:my_app/main.dart';
+import '../helpers/common.dart';
+void main() => expectOk();
+''');
+  w.write('app/test/b/x_test.dart', '''
+import 'package:my_app/main.dart';
+import 'package:test/test.dart';
+import '../helpers/common.dart';
+void main() => expectOk();
+''');
+  w.write('app/integration_test/a_test.dart', 'void main() {}\n');
+  w.write('app/integration_test/b_test.dart', 'void main() {}\n');
+  w.write('app/BUILD.bazel', '''
+load("@rules_dart//dart:defs.bzl", "dart_library", "dart_test")
+
+dart_library(
+    name = "my_app",
+    package_name = "my_app",
+    srcs = ["lib/main.dart"],
+)
+
+dart_test(
+    name = "a/x_test",
+    main = "test/a/x_test.dart",
+)
+''');
+
+  // Flutter library without package:flutter import (only dart:ui), plus custom attrs on lib and test.
+  w.write(
+    'ui_kit/pubspec.yaml',
+    'name: ui_kit\ndependencies: {flutter: {sdk: flutter}}\n',
+  );
+  w.write('ui_kit/lib/ui.dart', "import 'dart:ui';\n");
+  w.write('ui_kit/test/widget_test.dart', '''
+import 'package:flutter_test/flutter_test.dart';
+import 'package:ui_kit/ui.dart';
+void main() {}
+''');
+  w.write('ui_kit/BUILD.bazel', '''
+load("@my_flutter//flutter:defs.bzl", "flutter_library", "flutter_test")
+
+flutter_library(
+    name = "ui_kit",
+    package_name = "ui_kit",
+    srcs = ["lib/ui.dart"],
+    data = ["assets/logo.png"],
+    visibility = ["//visibility:public"],
+)
+
+flutter_test(
+    name = "widget_test",
+    package_name = "ui_kit",
+    size = "medium",
+    main = "test/widget_test.dart",
+    tags = ["smoke"],
+    deps = [":ui_kit"],
+)
+''');
+
+  // Flutter package overriding test kind back to dart_test, plus # keep guard.
+  w.write(
+    'dart_override/pubspec.yaml',
+    'name: dart_override\ndependencies: {flutter: {sdk: flutter}}\n',
+  );
+  w.write('dart_override/lib/lib.dart', "import 'package:flutter/widgets.dart';\n");
+  w.write('dart_override/test/unit_test.dart', '''
+import 'package:dart_override/lib.dart';
+import 'package:test/test.dart';
+void main() {}
+''');
+  w.write('dart_override/BUILD.bazel', '''
+load("@my_flutter//flutter:defs.bzl", "flutter_test")
+
+# gazelle:dart_test_kind dart_test
+
+flutter_test(
+    name = "unit_test",
+    package_name = "dart_override",
+    main = "test/unit_test.dart",
+)
+''');
+
+  w.write(
+    'kept_pkg/pubspec.yaml',
+    'name: kept_pkg\ndependencies: {flutter: {sdk: flutter}}\n',
+  );
+  w.write('kept_pkg/lib/lib.dart', "import 'package:flutter/widgets.dart';\n");
+  w.write('kept_pkg/test/kept_test.dart', 'void main() {}\n');
+  w.write('kept_pkg/BUILD.bazel', '''
+load("@rules_dart//dart:defs.bzl", "dart_test")
+
+# keep
+dart_test(
+    name = "kept_test",
+    main = "test/kept_test.dart",
+)
+''');
+
+  // Pure Dart library in the same workspace.
+  w.write(
+    'pure_core/pubspec.yaml',
+    'name: pure_core\ndependencies:\n  path: ^1.9.0\n',
+  );
+  w.write(
+    'pure_core/lib/core.dart',
+    "import 'package:flutter_web_plugins/flutter_web_plugins.dart';\nimport 'package:path/path.dart';\n",
+  );
+  w.write('pure_core/test/core_test.dart', '''
+import 'package:pure_core/core.dart';
+import 'package:test/test.dart';
+void main() {}
+''');
+
+  // Codegen Flutter package.
+  w.write('facts.json', '''
+{"version": 1, "builders": [
+  {"key": "source_gen:combining_builder", "package": "source_gen", "auto_apply": "none",
+   "build_to": "source", "build_extensions": {".dart": [".g.dart"]},
+   "applies_builders": []}
+]}
+''');
+  w.write(
+    'codegen_pkg/pubspec.yaml',
+    'name: codegen_pkg\ndependencies:\n  flutter:\n    sdk: flutter\n',
+  );
+  w.write(
+    'codegen_pkg/BUILD.bazel',
+    '# gazelle:dart_build_runner build_deps\n',
+  );
+  w.write('codegen_pkg/lib/routes.dart', '''
+import 'package:flutter/widgets.dart';
+part 'routes.g.dart';
+''');
+  w.write('codegen_pkg/test/routes_test.dart', '''
+import 'package:codegen_pkg/routes.dart';
+import 'package:flutter_test/flutter_test.dart';
+part 'routes_test.g.dart';
+void main() {}
+''');
+
+  final facts = ['-dart_build_runner_facts=facts.json'];
+  final stderr = w.gazelle(extra: facts);
+
+  w.check(
+    'app/BUILD.bazel',
+    'load("@my_flutter//flutter:defs.bzl", "flutter_library", "flutter_test")',
+    'apparent @my_flutter load for library and test',
+  );
+  w.check('app/BUILD.bazel', 'flutter_library(', 'flutter_library for app');
+  w.checkAbsent(
+    'app/BUILD.bazel',
+    'dart_library(',
+    'old dart_library left in app/BUILD.bazel after transition',
+  );
+  w.checkAbsent(
+    'app/BUILD.bazel',
+    'dart_test(',
+    'old dart_test left in app/BUILD.bazel after transition',
+  );
+  w.check('app/BUILD.bazel', 'name = "a/x_test"', 'a/x_test flutter_test');
+  w.check('app/BUILD.bazel', 'name = "b/x_test"', 'b/x_test flutter_test (package:test only)');
+  w.check('app/BUILD.bazel', 'srcs = ["test/helpers/common.dart"]', 'shared helper in test srcs');
+  w.checkAbsent(
+    'app/BUILD.bazel',
+    'data =',
+    'app/BUILD.bazel emitted redundant data attr on flutter_test',
+  );
+  w.checkAbsent(
+    'app/BUILD.bazel',
+    'integration_test',
+    'integration_test target emitted in app/BUILD.bazel',
+  );
+  final integrationNoticeCount = stderr
+      .split('\n')
+      .where((l) => l.contains('flutter_integration_test'))
+      .length;
+  if (integrationNoticeCount == 1) {
+    stdout.writeln('PASS: integration_test/ printed one notice naming flutter_integration_test');
+  } else {
+    fail('expected 1 flutter_integration_test notice, got $integrationNoticeCount:\n$stderr');
+  }
+
+  w.checkAbsent(
+    'app/BUILD.bazel',
+    'app_localizations.dart',
+    'generated l10n file listed in srcs',
+  );
+  w.check('app/BUILD.bazel', '"lib/l10n/helper.dart"', 'non-l10n helper kept');
+  w.check('app/BUILD.bazel', '"lib/main_part.dart"', 'part file kept');
+  w.check('app/BUILD.bazel', '"//ui_kit"', 'intra-repo flutter_library dep');
+  w.check('app/BUILD.bazel', '"//pure_core"', 'intra-repo dart_library dep');
+  w.check('app/BUILD.bazel', '"@deps//:flutter"', 'flutter SDK hub dep');
+  w.check(
+    'app/BUILD.bazel',
+    '"@deps//:flutter_localizations"',
+    'flutter_localizations hub dep',
+  );
+
+  w.check(
+    'ui_kit/BUILD.bazel',
+    'flutter_library(',
+    'flutter_library without package:flutter import',
+  );
+  w.check(
+    'ui_kit/BUILD.bazel',
+    'data = ["assets/logo.png"]',
+    'custom data attribute preserved',
+  );
+  w.check('ui_kit/BUILD.bazel', 'size = "medium"', 'custom size attribute preserved on flutter_test');
+  w.check('ui_kit/BUILD.bazel', 'tags = ["smoke"]', 'custom tags attribute preserved on flutter_test');
+
+  w.check('dart_override/BUILD.bazel', 'dart_test(', 'dart_test_kind dart_test override');
+  w.checkAbsent(
+    'dart_override/BUILD.bazel',
+    'flutter_test(',
+    'old flutter_test left in dart_override/BUILD.bazel after transition',
+  );
+
+  w.check('kept_pkg/BUILD.bazel', 'dart_test(', '# keep dart_test preserved');
+  w.checkAbsent(
+    'kept_pkg/BUILD.bazel',
+    'flutter_test(',
+    'kept_pkg/BUILD.bazel emitted duplicate flutter_test despite # keep',
+  );
+
+  w.check(
+    'pure_core/BUILD.bazel',
+    'dart_library(',
+    'pure Dart package still gets dart_library',
+  );
+  w.check(
+    'pure_core/BUILD.bazel',
+    'dart_test(',
+    'pure Dart package still gets dart_test',
+  );
+  w.check(
+    'pure_core/BUILD.bazel',
+    '"@deps//:flutter_web_plugins"',
+    'Flutter SDK package resolved to flutter.pub hub',
+  );
+
+  w.check(
+    'codegen_pkg/BUILD.bazel',
+    'load("@my_flutter//flutter:defs.bzl", "flutter_library", "flutter_test")',
+    'codegen flutter_library + flutter_test load',
+  );
+  w.check(
+    'codegen_pkg/BUILD.bazel',
+    'flutter_library(',
+    'codegen flutter_library rule',
+  );
+  w.check(
+    'codegen_pkg/BUILD.bazel',
+    'flutter_test(',
+    'codegen flutter_test rule',
+  );
+  w.check(
+    'codegen_pkg/BUILD.bazel',
+    '":test/routes_test.g.dart"',
+    'codegen test generated source in flutter_test srcs',
+  );
+  w.check(
+    'codegen_pkg/BUILD.bazel',
+    'dart_build_runner(',
+    'codegen dart_build_runner rule',
+  );
+  w.check(
+    'codegen_pkg/BUILD.bazel',
+    'build_runner_sdk_summary(',
+    'codegen flutter_sdk_summary rule',
+  );
+  w.check(
+    'codegen_pkg/BUILD.bazel',
+    '"@deps//:flutter"',
+    'codegen deps resolved to flutter.pub hub',
+  );
+
+  // Second run must be a no-op (-mode=diff exits 0).
+  w.gazelle(extra: [...facts, '-mode=diff']);
+  stdout.writeln('PASS: Flutter Gazelle second run is a no-op (-mode=diff)');
+
+  // Second run after adding a new pub import updates deps cleanly and preserves custom attrs.
+  w.write('app/lib/main.dart', '''
+import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:go_router/go_router.dart';
+import 'package:pure_core/core.dart';
+import 'package:ui_kit/ui.dart';
+part 'main_part.dart';
+''');
+  w.gazelle(extra: facts);
+  w.check(
+    'app/BUILD.bazel',
+    '"@deps//:go_router"',
+    'new pub import added on second run',
+  );
+  w.check('app/BUILD.bazel', 'name = "a/x_test"', 'a/x_test preserved after second run');
+  w.check('ui_kit/BUILD.bazel', 'size = "medium"', 'custom size preserved after second run');
+  w.gazelle(extra: [...facts, '-mode=diff']);
+  stdout.writeln('PASS: Flutter Gazelle third run after pub import edit is a no-op (-mode=diff)');
+
+  w.dispose();
 }

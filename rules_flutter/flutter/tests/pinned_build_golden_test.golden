@@ -142,36 +142,6 @@ flutter_apple_plugin_library(
 
     visibility = ["//visibility:public"],
 )
-
-flutter_apple_plugin_library(
-    name = "spm_bigint_plugin_apple_ios_xtool",
-    srcs = glob(
-        [
-        "ios/spm_bigint_plugin/Sources/spm_bigint_plugin/**/*.swift",
-        "ios/spm_bigint_plugin/Sources/spm_bigint_plugin/**/*.m",
-        "ios/spm_bigint_plugin/Sources/spm_bigint_plugin/**/*.mm",
-        "ios/spm_bigint_plugin/Sources/spm_bigint_plugin/**/*.h",
-        ],
-        exclude = [
-        "ios/spm_bigint_plugin/Sources/spm_bigint_plugin/test/**",
-        "ios/spm_bigint_plugin/Sources/spm_bigint_plugin/example/**",
-        ],
-        allow_empty = True,
-    ) + [
-        "ios/spm_bigint_plugin/Sources/Helper/Helper.swift",
-        "ios/spm_bigint_plugin/Sources/Native/Native.m",
-        "ios/spm_bigint_plugin/Sources/Native/include/Native.h",
-    ],
-    includes = [],
-    module_name = "spm_bigint_plugin",
-    platform = "ios",
-    backend = "xtool",
-    deps = [
-        "@deps__swiftpm-bigint//:BigInt",
-    ],
-
-    visibility = ["//visibility:public"],
-)
 flutter_apple_plugin_library(
     name = "spm_bigint_plugin_apple_ios__Helper",
     srcs = [

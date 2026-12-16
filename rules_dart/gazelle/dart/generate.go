@@ -61,8 +61,22 @@ func generateDirectoryRules(args language.GenerateArgs) language.GenerateResult 
 	// Classify files by conventional directory, relative to the Dart
 	// package's root when there is one.
 	sub := args.Rel
-	if root, ok := dartPackageRoot(args.Config.RepoRoot, args.Rel); ok && root != "" {
-		sub = strings.TrimPrefix(strings.TrimPrefix(args.Rel, root), "/")
+	pkgRoot := ""
+	hasPkgRoot := false
+	if root, ok := dartPackageRoot(args.Config.RepoRoot, args.Rel); ok {
+		pkgRoot = root
+		hasPkgRoot = true
+		if root != "" {
+			sub = strings.TrimPrefix(strings.TrimPrefix(args.Rel, root), "/")
+		}
+	}
+	isFlutterPkg := flutterRulesEnabled(args.Config) && hasPkgRoot &&
+		isFlutterPubspec(filepath.Join(args.Config.RepoRoot, filepath.FromSlash(pkgRoot)))
+	if isInDir(sub, "integration_test") {
+		if (isFlutterPkg || flutterRulesEnabled(args.Config)) && !hasIntegrationTestRule(args.Config, args.File) {
+			log.Printf("dart: %s: skipping integration_test/ files; declare flutter_integration_test targets manually", rootLabel(args.Rel))
+		}
+		return language.GenerateResult{}
 	}
 	var libFiles, binFiles, testFiles []DartFileInfo
 	for _, f := range dartFiles {
@@ -77,6 +91,7 @@ func generateDirectoryRules(args language.GenerateArgs) language.GenerateResult 
 	}
 
 	var gen []*rule.Rule
+	var empty []*rule.Rule
 	var imports []interface{}
 
 	if len(libFiles) > 0 {
@@ -109,16 +124,34 @@ func generateDirectoryRules(args language.GenerateArgs) language.GenerateResult 
 		imports = append(imports, collectImports([]DartFileInfo{f}))
 	}
 
+	testKind := testKindOf(args.Config, isFlutterPkg)
+	testPkgName := ""
+	if testKind == "flutter_test" {
+		testPkgName = libraryName(args.Rel, args.Dir, args.Config)
+	}
 	for _, f := range testFiles {
 		name := strings.TrimSuffix(f.Path, ".dart")
-		r := rule.NewRule("dart_test", name)
+		skip, emptyTest := transitionRules(args.Config, args.File, oppositeTestKind(testKind), func(old *rule.Rule) bool {
+			return old.Name() == name || mainPath(old) == f.Path
+		})
+		empty = append(empty, emptyTest...)
+		if skip {
+			continue
+		}
+		r := rule.NewRule(testKind, name)
+		if testKind == "flutter_test" {
+			r.SetAttr("package_name", testPkgName)
+		}
 		r.SetAttr("main", f.Path)
+		is := collectImports([]DartFileInfo{f})
+		is.preferFlutterHub = isFlutterPkg || testKind == "flutter_test"
 		gen = append(gen, r)
-		imports = append(imports, collectImports([]DartFileInfo{f}))
+		imports = append(imports, is)
 	}
 
 	return language.GenerateResult{
 		Gen:     gen,
+		Empty:   empty,
 		Imports: imports,
 	}
 }
@@ -204,6 +237,9 @@ type importSet struct {
 	// local holds labels of the package's own modules that the rule depends
 	// on (split mode, split.go); they are added to the resolved deps as is.
 	local []string
+	// preferFlutterHub prefers the workspace's flutter.pub hub when
+	// `# gazelle:dart_pub_deps_repo` is not set.
+	preferFlutterHub bool
 }
 
 func newImportSet(self string) *importSet {

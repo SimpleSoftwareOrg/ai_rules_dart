@@ -105,6 +105,7 @@ bazel test //...
 - [Quick start](#quick-start)
 - [Next step](#next-step)
 - [Installation](#installation)
+  - [Upgrading](#upgrading)
 - [Usage](#usage)
   - [Running the Dart SDK](#running-the-dart-sdk)
   - [Rules](#rules)
@@ -120,6 +121,8 @@ bazel test //...
   - [Recorded uses and link hooks](#recorded-uses-and-link-hooks)
 - [Examples](#examples)
 - [History and thanks](#history-and-thanks)
+
+> **API stability.** What is public, how a name is deprecated, and what is experimental: [API stability](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/API-STABILITY.md).
 
 ## Installation
 
@@ -161,6 +164,12 @@ the rules is 3.14's; on 3.14 it formats in process, as 3.14's `dart format` does
 On 3.12 `dart_analyze` runs the SDK's own `dart analyze` (see
 [Static analysis and formatting](#static-analysis-and-formatting)): a lint rule that SDK does not know is reported, so
 use a lint set made for 3.12.
+
+### Upgrading
+
+The steps of an upgrade, and what to change in your files after each breaking change, are on one page:
+[docs/upgrading.md](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/upgrading.md) (in the
+repository, not in the release archive). Each release note links to it.
 
 ## Usage
 
@@ -733,6 +742,17 @@ Add directives as comments in a `BUILD.bazel` file to control generation:
   folder below `lib/` fails at analysis: its files cannot be reached by a
   `package:` URI. `false` switches it off again.
 
+- **`# gazelle:dart_flutter_rules on`** — opt-in: emits `flutter_library` and
+  `flutter_test` (loaded from `@rules_flutter//flutter:defs.bzl`) instead of
+  `dart_library` and `dart_test` for packages whose `pubspec.yaml` declares
+  `flutter: sdk: flutter` under `dependencies:`, excludes `l10n.yaml` generated
+  outputs, and skips `integration_test/` with a notice naming
+  `flutter_integration_test`. `off` or `false` switches it off again below.
+
+- **`# gazelle:dart_test_kind dart_test`** — overrides the test rule kind in
+  a directory and below (`flutter_test`, `dart_test`, or empty to restore the
+  package default).
+
 - **`# gazelle:resolve dart foo //third_party:foo`** — overrides
   automatic dependency resolution for a Dart package (the `foo` of
   `package:foo/...` imports), mapping it to an explicit Bazel target.
@@ -1179,6 +1199,15 @@ bazel test //app/... --config=lint  # before you push, and on CI
 
 ### Diagnosing slow incremental builds
 
+Experimental: the action mnemonics (`DartKernel`, `DartKernelBig`,
+`DartKernelLink`, `DartAnalyze`, `DartAnalyzeBig`, `DartAnalyzerSummary`,
+`DartAnalyzerSummaryBig`) and `--worker_extra_flag` worker options documented
+here are experimental and not promised as stable API: upcoming optimization work
+may rename, split, or remove them in any minor release (see the
+[API stability policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/API-STABILITY.md)).
+The `dart/consumer_big_module.bazelrc` file is the supported entry point to
+import when opting into the big-module worker settings.
+
 An executable's debug kernel is compiled one library at a time (`DartKernel`
 actions, the module compiler) and then linked (`DartKernelLink`, `kernel_link`).
 Both run as persistent workers that keep state between requests:
@@ -1552,6 +1581,12 @@ ceilings.
 
 #### Analyzer summaries
 
+Experimental: `@rules_dart//dart:analyzer_summaries`,
+`@rules_dart//dart:analyzer_split_summaries`, and
+`@rules_dart//dart:analyzer_summary_tool` are experimental flags and may change or
+be removed in a minor release as analysis optimization work settles (see the
+[API stability policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/API-STABILITY.md)).
+
 `dart_analyze` checks each target against summaries of its dependencies, on by
 default. Each dependency is summarized once, as its declarations without
 function bodies, and the target is checked against those summaries rather than
@@ -1574,14 +1609,15 @@ staged sources with zero `--summary` flags. Flutter targets resolve `dart:ui` vi
 
 Turning the flag off therefore no longer runs the SDK's own `dart analyze`: it
 runs the pinned `package:analyzer` and the vendored linter, the same as with the
-flag on, so both modes report the same diagnostics. They can differ from stock
-`dart analyze`; a lint rule the SDK lacks
-is accepted rather than reported as `undefined_lint`.
+flag on, so both modes report the same diagnostics. On an older SDK inside the
+supported range (such as `3.13`), a lint rule added in `3.14` that the SDK
+lacks is accepted by the pinned worker rather than reported as `undefined_lint`.
 
 Stock SDK `dart analyze` via `analyze_runner` is used only as fallback in these
 cases:
 
-- The toolchain's Dart SDK is outside the supported range (< 3.13 or > 3.14).
+- The toolchain's Dart SDK is outside the supported range (`< 3.13` or `> 3.14`),
+  in which case `dart_analyze` prints a notice.
 - Its closure holds an unbacked embedder (a `lib/_embedder.yaml` outside Flutter's
   `sky_engine`).
 
@@ -1593,9 +1629,31 @@ different `lib/` files, and no `part` apart from its library,
 their dependents on summaries.
 
 The diagnostics come from rules_dart's pinned `package:analyzer` (14.5.0) and
-`rules_dart_project_lints` hosted in the `analyzer_summary` worker, with lint rules
-from `third_party/dart_linter`. `dart fix` still runs on the SDK, and the format check
-is unchanged.
+rules_dart's internal `rules_dart_project_lints` hosted in the `analyzer_summary`
+worker, with lint rules from `third_party/dart_linter`. `dart fix` still runs on
+the SDK, and the format check is unchanged.
+
+#### Analyzer limits
+
+- **Custom lints are unsupported.** `dart_analyze` runs only the pinned SDK
+  linter rules (`linter: rules:`), not user-defined or third-party custom lints
+  (such as `custom_lint` or analyzer plugins).
+  `//dart/lints:rules_dart_project_lints` is private to `rules_dart` for its own
+  internal build-tool checks.
+- **Analyzer plugins (`plugins:` in `analysis_options.yaml`) are not supported.**
+  When a governing `analysis_options.yaml` (or an included file) lists top-level
+  `plugins:`, `dart_analyze` skips them, prints a warning on stderr, and writes
+  it to the `.analyzed` output file (`ignore_plugins = True` hides it). Because
+  Bazel does not replay passing action stderr on cached or incremental builds,
+  set `fatal_plugins = True` on `dart_analysis_config` in CI to fail builds
+  whenever `plugins:` is present.
+- **Unknown lint rule names (`linter: rules:`):** both the pinned worker and the
+  stock SDK fallback report unrecognized lint names as `undefined_lint` (or
+  `included_file_warning` when introduced via `include:`) at `warning` severity,
+  failing by default under `fatal_warnings = True` (or printing and writing to
+  `.analyzed` when `fatal_warnings = False`). On stock SDK fallback (`<= 3.12`
+  or `> 3.14`), only `rules_dart_project_lints` rule keys are stripped; any other
+  lint the analyzing SDK lacks is reported as `undefined_lint`.
 
 #### Checking targets `//...` does not reach
 
@@ -1656,6 +1714,9 @@ filegroup(
 ```
 
 ### Recorded uses and link hooks
+
+Experimental: `dart_link_hook` may change in a minor release (see the
+[API stability policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/API-STABILITY.md)).
 
 A package can ship a `hook/link.dart` that decides what to include from how the
 program uses the package: the compiler records each constant instance of a

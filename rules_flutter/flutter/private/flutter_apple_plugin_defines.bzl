@@ -1,4 +1,4 @@
-"""Compose `flutter.pub(ios_plugin_defines = ...)` entries into compile options.
+"""Compose `flutter.pub(apple_plugin_defines = ...)` entries into compile options.
 
 Every entry (`NAME` or `NAME=VALUE`) becomes a target-local `-D<entry>` on a
 C-family compile. A Swift compilation condition carries no value, so only a
@@ -73,7 +73,7 @@ def plugin_define_copts(defines):
     the exact `-DNAME=VALUE` argument.
 
     Args:
-        defines: List of `NAME` or `NAME=VALUE` define entries from `ios_plugin_defines`.
+        defines: List of `NAME` or `NAME=VALUE` define entries from `apple_plugin_defines`.
 
     Returns:
         A list of `-D<entry>` strings, one per distinct macro name.
@@ -84,7 +84,7 @@ def plugin_swift_define_copts(defines):
     """The Swift `-D` flags: only value-less entries, because a condition has no value.
 
     Args:
-        defines: List of `NAME` or `NAME=VALUE` define entries from `ios_plugin_defines`.
+        defines: List of `NAME` or `NAME=VALUE` define entries from `apple_plugin_defines`.
 
     Returns:
         A list of `-D<NAME>` strings for the deduplicated entries that contain no `=`.

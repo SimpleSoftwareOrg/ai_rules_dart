@@ -17,10 +17,15 @@ loaders of the shared helpers import them from this file now.
 load("@rules_dart//dart:providers.bzl", "DartInfo")
 load(
     "@rules_dart//dart:utils.bzl",
-    "dart_analyzable_info_with_package",
-    "dart_package_identity",
     "derive_lib_root",
     "runfiles_path",
+)
+
+# buildifier: disable=bzl-visibility
+load(
+    "@rules_dart//dart/internal:utils.bzl",
+    "dart_analyzable_info_with_package",
+    "dart_package_identity",
 )
 load("//flutter/private:app_entrypoint.bzl", "package_lib_prefix")
 load(
@@ -38,7 +43,7 @@ load(
     "IOS_HARNESS_URL_PROLOGUE",
 )
 load("//flutter/private:ios_app.bzl", "flutter_ios_app")
-load("//flutter/private:ios_sim_debug.bzl", "ios_sim_debug_app")
+load("//flutter/private:ios_sim_debug.bzl", "flutter_ios_simulator_debug_app")
 load("//flutter/private:layering_check.bzl", "LAYERING_CHECK_ASPECT", "LAYERING_CHECK_ATTRS", "LAYERING_CHECK_TOOLCHAINS", "layering_check_integration")
 
 visibility(["//flutter/..."])
@@ -472,7 +477,7 @@ def assemble_ios_integration_test(
     This is the `platform = "ios"` branch of `flutter_integration_test`: it
     bundles the test bootstrap (the `flutter_application` main, resolved by
     the caller into `bootstrap`) into a `flutter_ios_app`, rebuilds that app
-    for the simulator in debug through `ios_sim_debug_app` (`-c dbg` plus
+    for the simulator in debug through `flutter_ios_simulator_debug_app` (`-c dbg` plus
     `--ios_multi_cpus=sim_arm64` on the app only), and runs it through
     `flutter_ios_integration_test` on macOS.
 
@@ -541,7 +546,7 @@ def assemble_ios_integration_test(
         target_compatible_with = _MACOS_ONLY,
     )
 
-    ios_sim_debug_app(
+    flutter_ios_simulator_debug_app(
         name = "__%s_sim_debug" % name,
         app = ":__%s_ios" % name,
         tags = helper_tags,

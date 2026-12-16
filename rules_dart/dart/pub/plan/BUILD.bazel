@@ -25,10 +25,17 @@ exports_files(
     visibility = ["//visibility:public"],
 )
 
+# Read by the doc extracts of //docs (the API snapshot); the files are public by load visibility.
+exports_files(
+    ["defs.bzl"],
+    visibility = ["//docs:__pkg__"],
+)
+
 bzl_library(
     name = "defs",
     srcs = ["defs.bzl"],
     visibility = ["//visibility:public"],
+    deps = ["//dart:defs"],
 )
 
 # The plan rules_dart ships for its own tool lock.

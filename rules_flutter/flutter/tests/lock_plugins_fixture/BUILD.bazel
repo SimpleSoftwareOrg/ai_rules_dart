@@ -1,5 +1,5 @@
 load("@rules_dart//dart:defs.bzl", "dart_library")
-load("//flutter:utils.bzl", "flutter_pub_scc_member_target")
+load("//flutter/internal:utils.bzl", "flutter_pub_scc_member_target")
 load("//flutter/private:flutter_bundle.bzl", "flutter_pub_packages")
 
 # The packages of a lock as its hub holds them, for `flutter_plugin_test`'s check of what they say

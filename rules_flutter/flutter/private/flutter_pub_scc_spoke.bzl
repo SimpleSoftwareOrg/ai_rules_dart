@@ -5,26 +5,37 @@ repository with multi-package dart_library and per-member targets carrying
 Flutter assets, fonts, shaders, and plugins.
 """
 
-load("@rules_dart//dart/pub:pinned_sources.bzl", "pinned_source_error")
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:pinned_sources.bzl", "pinned_source_error")
+
+# buildifier: disable=bzl-visibility
 load(
-    "@rules_dart//dart/pub:pub_lock_package.bzl",
+    "@rules_dart//dart/pub/internal:pub_lock_package.bzl",
     "derive_language_version",
     "trim_gzip_trailing_nulls",
 )
-load("@rules_dart//dart/pub:pub_lock_scc.bzl", "scc_member_hook_error")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:pub_lock_scc.bzl", "scc_member_hook_error")
+
+# buildifier: disable=bzl-visibility
 load(
-    "@rules_dart//dart/pub:pub_scan.bzl",
+    "@rules_dart//dart/pub/internal:pub_scan.bzl",
     "check_package_symlinks",
     "run_pub_archive_scan",
 )
+
+# buildifier: disable=bzl-visibility
 load(
-    "@rules_dart//dart/pub:pub_scc.bzl",
+    "@rules_dart//dart/pub/internal:pub_scc.bzl",
     "scc_member_deps_error",
     "scc_members_connectivity_error",
     "scc_planned_deps_error",
 )
+
+# buildifier: disable=bzl-visibility
 load(
-    "@rules_dart//dart/pub:yaml.bzl",
+    "@rules_dart//dart/pub/internal:yaml.bzl",
     "pubspec_deps",
     "pubspec_environment_error",
     "pubspec_sdk_constraint",
@@ -187,8 +198,8 @@ def _member_spoke_ctx(ctx, name):
             package_name = name,
             hub_name = ctx.attr.hub_name,
             hub_packages = ctx.attr.hub_packages,
-            plugin_defines = ctx.attr.ios_plugin_defines.get(name, []),
-            plugin_native_deps = ctx.attr.ios_plugin_deps.get(name, None),
+            plugin_defines = ctx.attr.apple_plugin_defines.get(name, []),
+            plugin_native_deps = ctx.attr.apple_plugin_deps.get(name, None),
             overlay_roots = ctx.attr.overlay_roots,
             package_resolved = ctx.attr.package_resolved,
             package_sha256 = ctx.attr.package_sha256,
@@ -283,9 +294,7 @@ def _member_target_aliases(name, member_build):
     aliases = []
     suffixes = (
         "_apple_macos",
-        "_apple_macos_xtool",
         "_apple_ios",
-        "_apple_ios_xtool",
         "_linux",
         "_windows",
     )
@@ -348,7 +357,7 @@ def _emit_single_member_build(ctx, name, p, plugin_block):
 
     plugin = struct(
         platforms_json = platforms_json,
-        defines = ctx.attr.ios_plugin_defines.get(name, []),
+        defines = ctx.attr.apple_plugin_defines.get(name, []),
         hook_error = hooks.hook_error,
         link_hook = hooks.link_hook,
         package_files = p.package_files,
@@ -427,11 +436,11 @@ flutter_pub_scc_package = repository_rule(
             default = None,
             doc = "The hub's `pub_packages.json`, read only by an Apple member that names a sibling plugin.",
         ),
-        "ios_plugin_defines": attr.string_list_dict(
+        "apple_plugin_defines": attr.string_list_dict(
             default = {},
             doc = "Preprocessor defines for Apple plugins.",
         ),
-        "ios_plugin_deps": attr.string_dict(
+        "apple_plugin_deps": attr.string_dict(
             default = {},
             doc = "Canonical labels for per-plugin Apple native dependencies.",
         ),

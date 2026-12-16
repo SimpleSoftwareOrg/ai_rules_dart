@@ -18,6 +18,7 @@ This module loads only `dart_info.bzl` from the rest of `dart/private`:
 load("//dart/private:dart_info.bzl", "package_lib_prefix")
 
 _COPY_TOOLCHAIN_TYPE = Label("//dart:copy_toolchain_type")
+_DEFAULT_SCHEME = "org-dartlang-root"
 
 # The toolchain that supplies `copy_tree`, which also completes a map for
 # directory sources.
@@ -130,12 +131,13 @@ def _package_record(pkg):
     """The `--package` record for one `DartPackageInfo`."""
     return ["--package", pkg.package_name, package_lib_prefix(pkg.lib_root), pkg.lib_root]
 
-def write_coverage_map(ctx, dep_srcs, own_files, packages):
+def write_coverage_map(ctx, dep_srcs, own_files, packages, scheme = _DEFAULT_SCHEME):
     """Writes `<name>.coverage_map.json` with an action.
 
     The sources reach the action as lazily expanded records of a params file, so
     analysis never flattens the closure. The action maps each Dart file to its
-    `org-dartlang-root:` and `package:` URIs, and a directory source to its files.
+    multi-root (`scheme`, default `org-dartlang-root`) and `package:` URIs, and
+    a directory source to its files.
     It also writes `<name>.coverage_map.unused_inputs` listing the non-directory
     source inputs: the action reads only their paths from the params file and
     never opens them, so body edits to plain `.dart` files do not rerun it,
@@ -143,10 +145,12 @@ def write_coverage_map(ctx, dep_srcs, own_files, packages):
     directory sources (`srcs_dir`) stay ordinary used inputs.
 
     Args:
-      ctx: The `dart_test` rule context, with the copy toolchain.
+      ctx: The test rule context, with the copy toolchain.
       dep_srcs: Depset of the Files of the test's dependencies' transitive sources.
       own_files: The test's own source Files.
       packages: The `DartPackageInfo` records the compile resolves against.
+      scheme: Multi-root URI scheme for files without a `package:` URI; defaults
+        to `"org-dartlang-root"`.
 
     Returns:
       The `<name>.coverage_map.json` File.
@@ -161,6 +165,8 @@ def write_coverage_map(ctx, dep_srcs, own_files, packages):
     args.add(out.path)
     args.add("--unused-inputs-out")
     args.add(unused_inputs.path)
+    if scheme and scheme != _DEFAULT_SCHEME:
+        args.add("--scheme", scheme)
     args.add_all(packages, map_each = _package_record)
     args.add_all(maps, before_each = "--origin-map")
     for srcs in [dep_srcs, own_files]:

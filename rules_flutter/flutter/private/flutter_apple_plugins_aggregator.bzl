@@ -1,6 +1,6 @@
 """Aggregates Apple plugin libraries from a Flutter application's
 transitive dep graph into a single CcInfo + SwiftInfo target so the
-runner's swift_library or xtool runner compilation can depend on it.
+runner's swift_library can depend on it.
 """
 
 # `resources.merge_providers` is how rules_apple itself merges the `AppleResourceInfo` of its deps; there is no
@@ -29,7 +29,6 @@ def _collect_apple_plugin_inputs(entries, target_platform):
     files = []
     sdk_frameworks = []
     sdk_dylibs = []
-    framework_infos = []
     resource_infos = []
     for entry in entries:
         if entry.platform != target_platform:
@@ -44,8 +43,6 @@ def _collect_apple_plugin_inputs(entries, target_platform):
             _append_unique(sdk_frameworks, entry.sdk_frameworks)
         if hasattr(entry, "sdk_dylibs") and entry.sdk_dylibs:
             _append_unique(sdk_dylibs, entry.sdk_dylibs)
-        if getattr(entry, "framework_infos", None) != None:
-            framework_infos.append(entry.framework_infos)
         if getattr(entry, "resource_info", None) != None:
             resource_infos.append(entry.resource_info)
     return struct(
@@ -55,7 +52,6 @@ def _collect_apple_plugin_inputs(entries, target_platform):
         files = files,
         sdk_frameworks = sdk_frameworks,
         sdk_dylibs = sdk_dylibs,
-        framework_infos = framework_infos,
     )
 
 def _runner_provided_entries(entries, target_platform, provided, label):
@@ -112,6 +108,19 @@ def ios_no_swiftpm_model_notice(notices):
         "(`bazel run //:swiftpm_pin`) and set `flutter.pub(swiftpm_model = \"//:swiftpm_model.json\")`."
     ) % (", ".join(plugins), hub_text)
 
+def _excluded_entries(entries, excluded):
+    """The entries left once plugins in `exclude_plugins` are taken out.
+
+    Unlike `runner_provided_plugins`, an excluded plugin with registration
+    metadata but no Apple plugin library in `entries` is no error (the
+    registrant validates `exclude_plugins` against the app's native iOS
+    plugins, and pinned-model apps carry no libraries here).
+    """
+    if not excluded:
+        return entries
+    left_out = {name: True for name in excluded}
+    return [entry for entry in entries if getattr(entry, "package", None) not in left_out]
+
 def _flutter_apple_plugins_aggregator_impl(ctx):
     flutter_info = ctx.attr.application[FlutterApplicationInfo]
     target_platform = ctx.attr.platform
@@ -119,6 +128,7 @@ def _flutter_apple_plugins_aggregator_impl(ctx):
     # lint-allow: depset-flatten terminal: the application's Apple plugin libraries, bounded by its plugins
     entries = flutter_info.apple_plugin_libraries.to_list()
     entries = _runner_provided_entries(entries, target_platform, ctx.attr.runner_provided_plugins, ctx.label)
+    entries = _excluded_entries(entries, ctx.attr.exclude_plugins)
     if target_platform == "ios":
         notices = [entry.swiftpm_notice for entry in entries if getattr(entry, "swiftpm_notice", None) != None]
         notice = ios_no_swiftpm_model_notice(notices)
@@ -144,7 +154,6 @@ def _flutter_apple_plugins_aggregator_impl(ctx):
             modulemap = None,
             sdk_frameworks = tuple(collected.sdk_frameworks),
             sdk_dylibs = tuple(collected.sdk_dylibs),
-            framework_infos = depset(transitive = collected.framework_infos),
         ),
     ]
 
@@ -157,6 +166,11 @@ flutter_apple_plugins_aggregator = rule(
                   "Apple plugin libraries via FlutterApplicationInfo.apple_plugin_libraries.",
             mandatory = True,
             providers = [FlutterApplicationInfo],
+        ),
+        "exclude_plugins": attr.string_list(
+            doc = "Pub package names of plugins excluded from the app: their Apple plugin " +
+                  "libraries are left out, so nothing builds or links them. A name with no " +
+                  "Apple plugin library in the application is no error.",
         ),
         "platform": attr.string(
             doc = "Target platform: 'macos' or 'ios'.",
@@ -211,10 +225,7 @@ def _flutter_apple_plugin_bundle_impl(ctx):
     objc_infos = []
     swift_infos = []
     dep_files = []
-    framework_infos = []
     for dep in ctx.attr.deps + ctx.attr.clang_module_deps:
-        if FlutterApplePluginInfo in dep and getattr(dep[FlutterApplePluginInfo], "framework_infos", None) != None:
-            framework_infos.append(dep[FlutterApplePluginInfo].framework_infos)
         if CcInfo in dep:
             cc_infos.append(dep[CcInfo])
         if ObjcInfo in dep:
@@ -238,7 +249,6 @@ def _flutter_apple_plugin_bundle_impl(ctx):
             modulemap = None,
             sdk_frameworks = tuple(ctx.attr.sdk_frameworks),
             sdk_dylibs = tuple(ctx.attr.sdk_dylibs),
-            framework_infos = depset(transitive = framework_infos),
         ),
     ]
 

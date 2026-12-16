@@ -4,8 +4,9 @@ Renders root spoke BUILD files, member BUILD files, and member android/BUILD.baz
 targets for strongly connected component (SCC) pub packages.
 """
 
+# buildifier: disable=bzl-visibility
 load(
-    "@rules_dart//dart/pub:pub_lock_scc.bzl",
+    "@rules_dart//dart/pub/internal:pub_lock_scc.bzl",
     "make_dart_package_member_build_content",
 )
 load(
@@ -139,7 +140,7 @@ def make_scc_merged_spoke_build_content(repo_name, members, dep_labels, apple_al
         alias_lines.append(alias_target)
 
     return """load("@rules_dart//dart:defs.bzl", "dart_library")
-load("@rules_flutter//flutter:utils.bzl", "flutter_pub_scc_member_target")
+load("@rules_flutter//flutter/internal:utils.bzl", "flutter_pub_scc_member_target")
 
 dart_library(
     name = "merged",

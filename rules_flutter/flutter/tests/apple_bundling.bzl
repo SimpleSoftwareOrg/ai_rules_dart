@@ -178,7 +178,6 @@ def _fake_application_impl(ctx):
         if FlutterApplePluginInfo not in lib:
             fail("fake_application: apple_libs entry %s must provide FlutterApplePluginInfo" % lib.label)
         platform_name = lib[FlutterApplePluginInfo].platform
-        fw_infos = getattr(lib[FlutterApplePluginInfo], "framework_infos", None)
         apple_plugin_libs.append(struct(
             platform = platform_name,
             label = lib.label,
@@ -187,7 +186,6 @@ def _fake_application_impl(ctx):
             files = lib[DefaultInfo].files,
             sdk_frameworks = tuple(lib[FlutterApplePluginInfo].sdk_frameworks),
             sdk_dylibs = tuple(lib[FlutterApplePluginInfo].sdk_dylibs),
-            framework_infos = fw_infos if fw_infos != None else depset(),
             package = ctx.attr.plugin_name or lib.label.name,
         ))
 
@@ -207,6 +205,7 @@ def _fake_application_impl(ctx):
         linux_plugin_libraries = depset(),
         windows_plugin_libraries = depset(),
         icu_data = icu_data,
+        minimum_os_version = ctx.attr.minimum_os_version or None,
     )]
 
 fake_application = rule(
@@ -225,6 +224,7 @@ fake_application = rule(
         "debug": attr.bool(default = False),
         "fat_macho": attr.bool(default = False),
         "macho_aot": attr.bool(default = True),
+        "minimum_os_version": attr.string(default = ""),
         "native_libs": attr.string_list(),
         "plugin_class": attr.string(default = ""),
         "plugin_name": attr.string(default = ""),

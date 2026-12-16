@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -663,5 +664,290 @@ int f() {
         );
       },
     );
+  });
+
+  group('coverage map helpers', () {
+    test('execPath and parseManifest normalize paths', () {
+      expect(execPath(r'./pkg\lib\a.dart'), 'pkg/lib/a.dart');
+      expect(
+        execPath('../other_repo/lib/x.dart'),
+        'external/other_repo/lib/x.dart',
+      );
+      expect(
+        parseManifest(const ['', '  ./pkg/lib/a.dart  ', '../ext/lib/b.dart']),
+        {'pkg/lib/a.dart', 'external/ext/lib/b.dart'},
+      );
+    });
+
+    test('execPathToRunfilesKey strips bazel-out prefix and maps external', () {
+      expect(
+        execPathToRunfilesKey('pkg/lib/a.dart', '_main'),
+        '_main/pkg/lib/a.dart',
+      );
+      expect(
+        execPathToRunfilesKey(
+          'bazel-out/k8-fastbuild/bin/pkg/lib/a.g.dart',
+          '_main',
+        ),
+        '_main/pkg/lib/a.g.dart',
+      );
+      expect(
+        execPathToRunfilesKey(
+          'bazel-out/darwin-opt/genfiles/external/repo+/lib/x.g.dart',
+          '_main',
+        ),
+        'repo+/lib/x.g.dart',
+      );
+      expect(execPathToRunfilesKey('pkg/lib/a.dart', null), isNull);
+    });
+
+    test('readUriMap loads valid JSON and rejects invalid payloads', () {
+      final Directory tmp = Directory.systemTemp.createTempSync(
+        'uri_map_test_',
+      );
+      addTearDown(() => tmp.deleteSync(recursive: true));
+
+      final valid = File('${tmp.path}/map.json')
+        ..writeAsStringSync(
+          json.encode(<String, String>{
+            'package:app/a.dart': 'app/lib/a.dart',
+            'org-dartlang-app:///app/test/a_test.dart': 'app/test/a_test.dart',
+          }),
+        );
+      expect(readUriMap(valid.path), {
+        'package:app/a.dart': 'app/lib/a.dart',
+        'org-dartlang-app:///app/test/a_test.dart': 'app/test/a_test.dart',
+      });
+
+      final notObj = File('${tmp.path}/list.json')..writeAsStringSync('[]');
+      expect(() => readUriMap(notObj.path), throwsFormatException);
+
+      final badVal = File('${tmp.path}/badval.json')
+        ..writeAsStringSync('{"a": 1}');
+      expect(() => readUriMap(badVal.path), throwsFormatException);
+
+      expect(
+        () => readUriMap('${tmp.path}/missing.json'),
+        throwsFormatException,
+      );
+    });
+
+    test(
+      'ExecPaths resolves direct URIs and longest matching file: suffix',
+      () {
+        final paths = ExecPaths({
+          'package:app/a.dart': './app/lib/a.dart',
+          'org-dartlang-app:///app/test/a_test.dart': 'app/test/a_test.dart',
+          'bazel-out/k8/bin/app/staged/lib/s.dart': 'app/lib/s.dart',
+        });
+        expect(paths.mapped, {
+          'app/lib/a.dart',
+          'app/test/a_test.dart',
+          'app/lib/s.dart',
+        });
+        expect(paths.resolve('package:app/a.dart'), 'app/lib/a.dart');
+        expect(
+          paths.resolve('org-dartlang-app:///app/test/a_test.dart'),
+          'app/test/a_test.dart',
+        );
+        expect(
+          paths.resolve('file:///sandbox/execroot/_main/app/lib/a.dart'),
+          'app/lib/a.dart',
+        );
+        expect(
+          paths.resolve(
+            'file:///sandbox/execroot/_main/bazel-out/k8/bin/app/staged/lib/s.dart',
+          ),
+          'app/lib/s.dart',
+        );
+        expect(paths.resolve('package:flutter/material.dart'), isNull);
+      },
+    );
+
+    test('collectionScopeFromMap computes minimal libraryFilters', () {
+      final map = <String, String>{
+        'package:app/a.dart': 'app/lib/a.dart',
+        'package:app/b.dart': 'app/lib/b.dart',
+        'org-dartlang-app:///app/lib/a.dart': 'app/lib/a.dart',
+        'org-dartlang-app:///app/test/a_test.dart': 'app/test/a_test.dart',
+        'package:dep/d.dart': 'dep/lib/d.dart',
+      };
+      expect(collectionScopeFromMap(map, {'app/lib/a.dart'}), ['package:app/']);
+      expect(
+        collectionScopeFromMap(map, {
+          'app/lib/a.dart',
+          'app/test/a_test.dart',
+          'dep/lib/d.dart',
+        }),
+        [
+          'org-dartlang-app:///app/test/a_test.dart',
+          'package:app/',
+          'package:dep/',
+        ],
+      );
+      expect(collectionScopeFromMap(map, {'other/lib/z.dart'}), isEmpty);
+      expect(
+        collectionScopeFromMap(
+          {'staged/lib/s.dart': 'pkg/lib/s.dart'},
+          {
+            'pkg/lib/s.dart',
+          },
+        ),
+        isEmpty,
+      );
+    });
+  });
+
+  group('formatSourceReportLcov with uriMap', () {
+    test(
+      'maps URIs to workspace paths, drops Flutter framework, and obeys manifest',
+      () {
+        final Map<String, dynamic> report = _report(
+          scripts: const [
+            'package:flutter/material.dart',
+            'org-dartlang-app:///app/test/app_test_bootstrap.dart',
+            'package:app/logic.dart',
+            'org-dartlang-app:///app/test/app_test.dart',
+            'package:app/uninstrumented.dart',
+            'package:app/gen.g.dart',
+          ],
+          ranges: const [
+            {
+              'scriptIndex': 0,
+              'coverage': {
+                'hits': [10],
+                'misses': <int>[],
+              },
+            },
+            {
+              'scriptIndex': 1,
+              'coverage': {
+                'hits': [5],
+                'misses': <int>[],
+              },
+            },
+            {
+              'scriptIndex': 2,
+              'coverage': {
+                'hits': [12],
+                'misses': [14],
+              },
+            },
+            {
+              'scriptIndex': 3,
+              'coverage': {
+                'hits': [20],
+                'misses': <int>[],
+              },
+            },
+            {
+              'scriptIndex': 4,
+              'coverage': {
+                'hits': [3],
+                'misses': <int>[],
+              },
+            },
+            {
+              'scriptIndex': 5,
+              'coverage': {
+                'hits': [7],
+                'misses': <int>[],
+              },
+            },
+          ],
+        );
+        final uriMap = <String, String>{
+          'package:app/logic.dart': 'app/lib/logic.dart',
+          'org-dartlang-app:///app/test/app_test.dart':
+              'app/test/app_test.dart',
+          'package:app/uninstrumented.dart': 'app/lib/uninstrumented.dart',
+          'package:app/gen.g.dart':
+              'bazel-out/k8-fastbuild/bin/app/lib/gen.g.dart',
+        };
+        final CoverageResult result = formatSourceReportLcov(
+          report,
+          checkIgnoredLines: false,
+          uriMap: uriMap,
+          manifest: const {
+            'app/lib/logic.dart',
+            'bazel-out/k8-fastbuild/bin/app/lib/gen.g.dart',
+          },
+        );
+        expect(result.hadRecords, isTrue);
+        expect(
+          result.lcov,
+          'SF:app/lib/logic.dart\n'
+          'DA:12,1\n'
+          'DA:14,0\n'
+          'end_of_record\n'
+          'SF:bazel-out/k8-fastbuild/bin/app/lib/gen.g.dart\n'
+          'DA:7,1\n'
+          'end_of_record',
+        );
+      },
+    );
+
+    test('merges duplicate URIs resolving to the same exec path and checks ignores', () {
+      final Directory tmpDir = Directory.systemTemp.createTempSync(
+        'mapped_ignore_test_',
+      );
+      addTearDown(() => tmpDir.deleteSync(recursive: true));
+      final src = File('${tmpDir.path}/logic.dart')
+        ..writeAsStringSync(
+          'int f(int n) {\n'
+          '  if (n < 0) return -1; // coverage:ignore-line\n'
+          '  return n;\n'
+          '}\n',
+        );
+      final Map<String, dynamic> report = _report(
+        scripts: const [
+          'package:app/logic.dart',
+          'org-dartlang-app:///app/lib/logic.dart',
+        ],
+        ranges: const [
+          {
+            'scriptIndex': 0,
+            'coverage': {
+              'hits': [3],
+              'misses': [2],
+            },
+          },
+          {
+            'scriptIndex': 1,
+            'coverage': {
+              'hits': [3],
+              'misses': <int>[],
+            },
+          },
+        ],
+      );
+      final CoverageResult result = formatSourceReportLcov(
+        report,
+        uriMap: const {
+          'package:app/logic.dart': 'app/lib/logic.dart',
+          'org-dartlang-app:///app/lib/logic.dart': 'app/lib/logic.dart',
+        },
+        manifest: const {'app/lib/logic.dart'},
+        resolveSource: (String exec) =>
+            exec == 'app/lib/logic.dart' ? src.path : null,
+      );
+      expect(result.hadRecords, isTrue);
+      expect(
+        result.lcov,
+        'SF:app/lib/logic.dart\n'
+        'DA:3,2\n'
+        'end_of_record',
+      );
+    });
+
+    test('handles empty Dart manifest cleanly without failing', () {
+      final CoverageResult result = formatSourceReportLcov(
+        _report(scripts: const [], ranges: const []),
+        uriMap: const {'org-dartlang-app:///test/t.dart': 'test/t.dart'},
+        manifest: const {'app/assets/data.txt'},
+      );
+      expect(result.hadRecords, isTrue);
+      expect(result.lcov, isEmpty);
+    });
   });
 }

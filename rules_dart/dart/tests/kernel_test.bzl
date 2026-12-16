@@ -11,7 +11,7 @@ load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("//dart:defs.bzl", "dart_binary", "dart_test")
 load("//dart:providers.bzl", "DartKernelInfo")
 load(
-    "//dart:utils.bzl",
+    "//dart/internal:utils.bzl",
     "BIG_MODULE_MIN_SOURCES",
     "KEEP_MODULE_MIN_SOURCES",
     "STABLE_SCHEME",
@@ -56,6 +56,7 @@ load(
     "find_kernel_module_tools",
     "package_of_indexed_source",
     "package_prefix_index",
+    "publish_outline",
 )
 load("//dart/private:dart_test_runner.bzl", "dart_test_runner_main")
 load("//dart/private:kernel_params.bzl", "kernel_link_options")
@@ -843,6 +844,16 @@ _part_sources_inputs_test = analysistest.make(
     extra_target_under_test_aspects = [dart_kernel_module_aspect],
 )
 
+def _assert_remote_executable_reqs(env, action_kwargs, mnemonic):
+    """Asserts a captured action's `execution_requirements` allow remote execution."""
+    reqs = action_kwargs.get("execution_requirements") or {}
+    for key in ["no-remote-exec", "local", "no-sandbox"]:
+        asserts.false(
+            env,
+            key in reqs,
+            "%s must not carry %s: %s" % (mnemonic, key, reqs),
+        )
+
 def _worker_execution_requirements_test_impl(ctx):
     env = unittest.begin(ctx)
     runs = []
@@ -921,6 +932,111 @@ def _worker_execution_requirements_test_impl(ctx):
         runs[1]["execution_requirements"],
         "DartKernelLink sets worker execution_requirements even for manual target in flutter/tests",
     )
+    _assert_remote_executable_reqs(env, runs[0], "DartKernel")
+    _assert_remote_executable_reqs(env, runs[1], "DartKernelLink")
+    return unittest.end(env)
+
+def _outline_publish_execution_requirements_test_impl(ctx):
+    env = unittest.begin(ctx)
+    symlinks, spawns = [], []
+    fake_ctx = struct(
+        actions = struct(
+            symlink = lambda **kw: symlinks.append(kw),
+            run = lambda **kw: spawns.append(kw),
+            run_shell = lambda **kw: spawns.append(kw),
+        ),
+    )
+    raw = struct(path = "out/lib.koutline.raw", short_path = "pkg/lib.koutline.raw")
+    published = struct(path = "out/lib.koutline", short_path = "pkg/lib.koutline")
+    publish_outline(fake_ctx, raw, published)
+
+    # A symlink Bazel makes itself: no spawn, so no shell and nothing for a sandbox to run.
+    asserts.equals(env, [], spawns, "publish_outline registers no spawn action")
+    asserts.equals(env, 1, len(symlinks), "publish_outline registers one symlink action")
+    if symlinks:
+        asserts.equals(env, published, symlinks[0]["output"], "the published outline is the symlink")
+        asserts.equals(env, raw, symlinks[0]["target_file"], "it points at the raw outline")
+        _assert_remote_executable_reqs(env, symlinks[0], "Symlink")
+        asserts.equals(env, ["output", "progress_message", "target_file"], sorted(symlinks[0].keys()), "and carries no execution requirements")
+    return unittest.end(env)
+
+def _module_execution_requirements_test_impl(ctx):
+    """Neither `kernel_module_action`, `publish_outline`, nor `kernel_link_action` sets `no-remote-exec`, `local`, or `no-sandbox`."""
+    env = unittest.begin(ctx)
+    for tags in [[], ["manual"]]:
+        runs = []
+        symlinks = []
+        shells = []
+
+        def _declare_file(name, sibling = None):  # buildifier: disable=unused-variable (the real one places the file beside `sibling`)
+            return struct(basename = name, path = "out/" + name, short_path = name)
+
+        def _args():
+            return struct(
+                use_param_file = lambda *_a, **_kw: None,
+                set_param_file_format = lambda *_a, **_kw: None,
+                add = lambda *_a, **_kw: None,
+                add_all = lambda *_a, **_kw: None,
+            )
+
+        fake_actions = struct(
+            declare_file = _declare_file,
+            write = lambda **_kw: None,
+            args = _args,
+            symlink = lambda **kw: symlinks.append(kw),
+            run = lambda **kw: runs.append(kw),
+            run_shell = lambda **kw: shells.append(kw),
+        )
+        fake_ctx = struct(
+            label = struct(name = "mod_target", package = "dart/tests/foo"),
+            attr = struct(tags = tags, _kernel_link = None),
+            rule = struct(attr = struct(tags = tags)),
+            bin_dir = struct(path = "bazel-out/k8-fastbuild/bin"),
+            executable = struct(
+                _kernel_link = _declare_file("kernel_link.dill"),
+            ),
+            toolchains = {},
+            actions = fake_actions,
+        )
+        fake_tools = struct(
+            dartaotruntime = _declare_file("dartaotruntime"),
+            module_compiler = _declare_file("module_compiler.aot"),
+            platform_dill = _declare_file("vm_platform_strong.dill"),
+            version = "3.11.0",
+        )
+        kmod = _declare_file("mod_target.kmod")
+        koutline_raw = _declare_file("mod_target.koutline.raw")
+        koutline = _declare_file("mod_target.koutline")
+        kernel_module_action(
+            ctx = fake_ctx,
+            tools = fake_tools,
+            inputs = kernel_module_inputs(
+                sources = [struct(uri = "package:a/a.dart", file = _declare_file("a.dart"))],
+                packages = [_pkg("a", "pkg/a", "3.9")],
+                dep_kmods = depset(),
+            ),
+            outputs = kernel_module_outputs(output = kmod, koutline = koutline_raw),
+            options = kernel_module_options(
+                defines = [],
+                droppable = False,
+            ),
+            compile = kernel_compile_settings(),
+        )
+        publish_outline(fake_ctx, koutline_raw, koutline)
+        kernel_link_action(
+            ctx = fake_ctx,
+            dep_kmods = depset(),
+            entry = kmod,
+            output = _declare_file("mod_target.dill"),
+        )
+        asserts.equals(env, 2, len(runs), "registers DartKernel and DartKernelLink actions")
+        asserts.equals(env, [], shells, "publish_outline registers no shell action")
+        asserts.equals(env, 1, len(symlinks), "registers one publish_outline symlink action")
+        for r in runs:
+            _assert_remote_executable_reqs(env, r, r.get("mnemonic"))
+        for s in symlinks:
+            _assert_remote_executable_reqs(env, s, "Symlink")
+            asserts.equals(env, ["output", "progress_message", "target_file"], sorted(s.keys()), "publish_outline symlink carries no execution_requirements")
     return unittest.end(env)
 
 def _unused_inputs_wiring_test_impl(ctx):
@@ -1115,14 +1231,17 @@ def _outline_publish_test_impl(ctx):
     at = argv.index("--output-outline") if "--output-outline" in argv else -1
     asserts.true(env, at >= 0 and argv[at + 1].endswith(pkg + "/part_lib.koutline.raw"), "the compile writes the outline to <name>.koutline.raw")
 
-    # ...and one copy action publishes it, from the raw directory alone.
-    copies = [a for a in actions if a.mnemonic == "DartOutlineStable"]
-    asserts.equals(env, 1, len(copies), "dart_library registers one DartOutlineStable copy action")
-    if copies:
-        ins = [f.short_path for f in copies[0].inputs.to_list()]
-        outs = [f.short_path for f in copies[0].outputs.to_list()]
-        asserts.equals(env, [pkg + "/part_lib.koutline.raw"], ins, "the copy reads only the raw outline")
-        asserts.equals(env, [pkg + "/part_lib.koutline"], outs, "the copy writes the published outline")
+    # ...and one symlink action publishes it, from the raw directory alone.
+    published = [a for a in actions if [f for f in a.outputs.to_list() if f.short_path == pkg + "/part_lib.koutline"]]
+    asserts.equals(env, 1, len(published), "dart_library registers one action that writes the published outline")
+    if published:
+        ins = [f.short_path for f in published[0].inputs.to_list()]
+        outs = [f.short_path for f in published[0].outputs.to_list()]
+        asserts.equals(env, "Symlink", published[0].mnemonic, "the published outline is a symlink action")
+        asserts.equals(env, [pkg + "/part_lib.koutline.raw"], ins, "the symlink points at the raw outline alone")
+        asserts.equals(env, [pkg + "/part_lib.koutline"], outs, "the symlink writes the published outline")
+        asserts.equals(env, None, published[0].argv, "Bazel makes the symlink itself: no spawn, no shell")
+    asserts.equals(env, [], [a for a in actions if a.mnemonic == "DartOutlineStable"], "no outline copy spawn is left")
 
     # The published directory is what the module's own digests pair with and
     # what dependants declare: nothing names a raw outline of a dependency.
@@ -1514,6 +1633,8 @@ def _name_shards_test_impl(ctx):
 _name_shards_test = unittest.make(_name_shards_test_impl)
 _unused_inputs_wiring_test = unittest.make(_unused_inputs_wiring_test_impl)
 _worker_execution_requirements_test = unittest.make(_worker_execution_requirements_test_impl)
+_outline_publish_execution_requirements_test = unittest.make(_outline_publish_execution_requirements_test_impl)
+_module_execution_requirements_test = unittest.make(_module_execution_requirements_test_impl)
 
 def kernel_test_suite(name):
     """Declares the modular kernel unit tests as one suite.
@@ -1776,6 +1897,8 @@ def kernel_test_suite(name):
         _unused_inputs_wiring_test,
         _worker_execution_requirements_test,
         _clean_entry_needs_scan_unit_test,
+        _outline_publish_execution_requirements_test,
+        _module_execution_requirements_test,
     )
     native.test_suite(
         name = name,
@@ -1797,6 +1920,7 @@ def kernel_test_suite(name):
             ":" + name + "_entry_unused_inputs_test",
             ":" + name + "_library_unused_inputs_test",
             ":" + name + "_library_digests_test",
+            ":" + name + "_outline_publish_test",
             ":" + name + "_closed_outline_test",
             ":" + name + "_open_outline_test",
             ":" + name + "_part_sources_inputs_test",

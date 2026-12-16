@@ -148,28 +148,46 @@ def _declare_aar_fixtures():
     flutter_android_aar(
         name = "_aar_default",
         application = ":_aar_application",
-        package_name = "com.example.module",
+        android_package = "com.example.module",
         tags = ["manual"],
     )
     flutter_android_aar(
         name = "_aar_arm64",
         application = ":_aar_application",
-        package_name = "com.example.module",
+        android_package = "com.example.module",
         android_abi = "arm64-v8a",
         tags = ["manual"],
     )
     flutter_android_aar(
         name = "_aar_x64",
         application = ":_aar_application",
-        package_name = "com.example.module",
+        android_package = "com.example.module",
         android_abi = "x86_64",
         tags = ["manual"],
     )
     flutter_android_aar(
         name = "_aar_unknown",
         application = ":_aar_application",
-        package_name = "com.example.module",
+        android_package = "com.example.module",
         android_abi = "armeabi-v7a",
+        tags = ["manual"],
+    )
+    flutter_android_aar(
+        name = "_aar_legacy_package",
+        application = ":_aar_application",
+        package_name = "com.example.legacy",
+        tags = ["manual"],
+    )
+    flutter_android_aar(
+        name = "_aar_both_packages",
+        application = ":_aar_application",
+        android_package = "com.example.new",
+        package_name = "com.example.old",
+        tags = ["manual"],
+    )
+    flutter_android_aar(
+        name = "_aar_missing_package",
+        application = ":_aar_application",
         tags = ["manual"],
     )
     _release_aar(name = "release_aar", aar = ":_aar_default", tags = ["manual"])
@@ -252,10 +270,30 @@ def android_aar_test_suite(name):
     _declare_aar_fixtures()
     _declare_archive_tests(name)
     _declare_engine_tests(name)
+    _archive_test(
+        name = name + "_archive_legacy_package",
+        target_under_test = ":_aar_legacy_package",
+        aar_name = "_aar_legacy_package.aar",
+        expected_abi = "arm64-v8a",
+        expected_machine = "183",
+        size = "small",
+    )
     _error_test(
         name = name + "_unknown_abi",
         target_under_test = ":_aar_unknown",
         messages = ["android_abi", "armeabi-v7a"],
+        size = "small",
+    )
+    _error_test(
+        name = name + "_both_packages",
+        target_under_test = ":_aar_both_packages",
+        messages = ["android_package", "package_name", "not both"],
+        size = "small",
+    )
+    _error_test(
+        name = name + "_missing_package",
+        target_under_test = ":_aar_missing_package",
+        messages = ["android_package"],
         size = "small",
     )
     _debug_error_test(
@@ -273,12 +311,15 @@ def android_aar_test_suite(name):
                 "_archive_arm64",
                 "_archive_x64",
                 "_archive_profile",
+                "_archive_legacy_package",
                 "_engine_arm64",
                 "_engine_explicit_arm64",
                 "_engine_x64",
                 "_engine_profile_arm64",
                 "_engine_profile_x64",
                 "_unknown_abi",
+                "_both_packages",
+                "_missing_package",
                 "_debug",
             ]
         ],

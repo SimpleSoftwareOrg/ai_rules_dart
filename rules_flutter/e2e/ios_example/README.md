@@ -100,14 +100,8 @@ loads the missing `//device` package.
 This workspace builds only the signed device target. `rules_apple` needs a
 `provisioning_profile` for every device build and refuses `signing = False` at
 analysis, because its device pipeline has no path that skips the
-provisioning-profile step.
-
-An unsigned device bundle is the `xtool` backend's output: the shape
-`flutter build ios --no-codesign` produces, with no profile embedded and no
-code signature. `xtool` cannot build this example, because it rejects the
-workspace's storyboards and asset catalog, so there is no unsigned device
-target here. See the repository README's "Unsigned device builds" section for
-the supported `xtool` invocation.
+provisioning-profile step. The rules have no unsigned device bundle, the
+shape `flutter build ios --no-codesign` produces.
 
 ### Getting a provisioning profile
 

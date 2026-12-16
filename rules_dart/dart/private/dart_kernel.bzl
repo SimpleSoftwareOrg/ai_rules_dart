@@ -141,7 +141,7 @@ MODULAR_KERNEL_ATTRS = dict(KERNEL_MODULE_ATTRS)
 BINARY_MODULAR_KERNEL_ATTRS = {
     "modular_kernel": attr.bool(
         default = True,
-        doc = "Whether `compile_mode = \"kernel\"` compiles as kernel modules linked into one kernel (`exe` and `aot-snapshot` compile from sources unless `link_modules = True` opts them in, see `compile_mode`). `True` by default; a shape the modules cannot take then fails the build, naming the reason. `False` compiles the whole program from sources with `gen_kernel`: only the rule set's own tools do, because the link tool cannot link itself.",
+        doc = "Internal. Whether `compile_mode = \"kernel\"` compiles as kernel modules linked into one kernel (`exe` and `aot-snapshot` compile from sources unless `link_modules = True` opts them in, see `compile_mode`). `True` by default; a shape the modules cannot take then fails the build, naming the reason. `False` compiles the whole program from sources with `gen_kernel`: only the rule set's own tools do, because the link tool cannot link itself.",
     ),
     "_kernel_link": attr.label(
         doc = "The tool that links an executable's kernel from the kernels its entry reaches, when `compile_mode` is `kernel`, `exe` or `aot-snapshot`.",
@@ -938,32 +938,34 @@ def declare_library_digests(ctx, name, koutline, srcs):
     )
 
 def publish_outline(ctx, raw, published):
-    """Registers the action that copies a module's outline to the directory dependants declare.
+    """Registers the action that publishes a module's outline as the directory dependants declare.
 
-    A body edit rewrites the outline with the bytes it had. Bazel treats the
-    rewritten directory as changed, so every dependant that declares it, which
-    with the whole outline closure declared is every module above it, is
-    evaluated again. This copy is an action-cache hit when the raw outline's
-    bytes are equal, so the published directory keeps its value and the
-    dependants are not evaluated. The closure stays declared in full.
+    A body edit rewrites the outline with the bytes it had, and the module's
+    `.kmod` with new ones. A dependant reads an output through the action that
+    wrote it, so with the outline written by the compile it would be evaluated
+    again for every edit, which with the whole outline closure declared is
+    every module above it. The published directory is written by an action of
+    its own, a symlink to the raw directory: its value is the raw directory's
+    contents, so equal bytes are expected to leave it, and every dependant,
+    unchanged. That is not measured for the symlink: the action-cache hit and
+    the Skyframe change pruning were measured for the copy it replaces. The
+    closure stays declared in full.
+
+    Bazel makes the symlink itself, with no spawn: no shell, no tool and no
+    toolchain, so no spawn strategy has to run it, and the sandboxes
+    (`--spawn_strategy=sandboxed`, the strict hermetic Linux one with no /bin)
+    never see it.
 
     Args:
-      ctx: The rule context.
+      ctx: The rule or aspect context.
       raw: The directory File the module compile writes its outline to.
-      published: The directory File to copy it to, which dependants name as
+      published: The directory File to publish it as, which dependants name as
         `--input-kmod` and `DartKernelInfo.koutline` reports.
     """
-    ctx.actions.run_shell(
-        inputs = [raw],
-        outputs = [published],
-        command = 'cp -R "$1"/. "$2"/',
-        arguments = [raw.path, published.path],
-        mnemonic = "DartOutlineStable",
-        toolchain = None,
+    ctx.actions.symlink(
+        output = published,
+        target_file = raw,
         progress_message = "Publishing Dart outline %s" % published.short_path,
-        # A spawn per library: no sandbox to set up, no remote execution, and
-        # the remote cache still serves the result.
-        execution_requirements = {"no-sandbox": "1", "no-remote-exec": "1"},
     )
 
 def dep_library_digests(dep_kernels):
@@ -2025,7 +2027,7 @@ def library_kernel_info(ctx, library, compile, options):
     # `ai-docs/performance/kernel-closure.md`.
     static = closed and bool(ctx.label.workspace_name)
 
-    # The compile writes the outline to a private directory and a copy action
+    # The compile writes the outline to a private directory and a symlink action
     # publishes it as the directory dependants declare: see `publish_outline`.
     koutline_raw = ctx.actions.declare_directory(ctx.label.name + ".koutline.raw")
     koutline = ctx.actions.declare_directory(ctx.label.name + ".koutline")

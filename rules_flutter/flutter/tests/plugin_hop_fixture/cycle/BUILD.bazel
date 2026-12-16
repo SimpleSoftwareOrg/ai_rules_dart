@@ -1,4 +1,4 @@
-load("//flutter:utils.bzl", "flutter_pub_scc_member_target")
+load("//flutter/internal:utils.bzl", "flutter_pub_scc_member_target")
 
 # The plugin as a merged pub cycle's member, as a merged spoke writes it: the
 # member's public target stands for its `_flutter_info` (`member_info`), one of

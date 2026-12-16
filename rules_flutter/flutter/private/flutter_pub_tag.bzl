@@ -4,7 +4,8 @@ Kept out of `flutter/extensions.bzl` so that file stays the extension's
 wiring. Later `flutter.pub` attributes are added here.
 """
 
-load("@rules_dart//dart/pub:pub_lock_package.bzl", "HOOK_TAG_ATTRS")
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:pub_lock_package.bzl", "HOOK_TAG_ATTRS")
 
 visibility(["//flutter/..."])
 
@@ -172,7 +173,7 @@ flutter_pub_tag = tag_class(
             allow_files = True,
             default = {},
         ),
-        "ios_plugin_defines": attr.string_list_dict(
+        "apple_plugin_defines": attr.string_list_dict(
             doc = "Flutter plugin name -> preprocessor defines for that plugin's Apple " +
                   "libraries, the Bazel analogue of a Podfile `post_install` " +
                   "GCC_PREPROCESSOR_DEFINITIONS edit (for example " +
@@ -183,13 +184,25 @@ flutter_pub_tag = tag_class(
                   "the extension evaluation.",
             default = {},
         ),
-        "ios_plugin_deps": attr.string_keyed_label_dict(
+        "apple_plugin_deps": attr.string_keyed_label_dict(
             doc = "Flutter plugin name -> label of one target holding every native " +
                   "dependency the plugin's Apple code needs. Replaces reading the " +
                   "plugin's lock entry, podspec or `Package.swift` dependency list; " +
                   "the plugin's own sources still build. A key naming no locked " +
                   "package, or naming a Flutter SDK package, fails the extension " +
                   "evaluation. Empty by default.",
+            default = {},
+        ),
+        "ios_plugin_defines": attr.string_list_dict(
+            doc = "Deprecated: renamed to `apple_plugin_defines` (kept until 2.0.0; " +
+                  "acts on iOS and macOS alike). Mutually exclusive with setting " +
+                  "`apple_plugin_defines`.",
+            default = {},
+        ),
+        "ios_plugin_deps": attr.string_keyed_label_dict(
+            doc = "Deprecated: renamed to `apple_plugin_deps` (kept until 2.0.0; " +
+                  "acts on iOS and macOS alike). Mutually exclusive with setting " +
+                  "`apple_plugin_deps`.",
             default = {},
         ),
         "swift_package_product_deps": attr.string_keyed_label_dict(

@@ -18,10 +18,10 @@ load(
     "flutter_ios_runner_lib_gen",
     "flutter_ios_simulator_build",
     "flutter_ios_simulator_build_test",
-    "ios_sim_debug_app",
+    "flutter_ios_simulator_debug_app",
 )
 load("@rules_flutter//flutter:linux.bzl", "flutter_linux_app")
-load("@rules_flutter//flutter:macos.bzl", "flutter_macos_app", "flutter_xtool_macos_bundle")
+load("@rules_flutter//flutter:macos.bzl", "flutter_macos_app")
 load("@rules_flutter//flutter:web.bzl", "flutter_web_app")
 load("@rules_flutter//flutter:windows.bzl", "flutter_windows_app")
 load(":custom_modular_test_kernel.bzl", "custom_modular_app_kernel", "custom_modular_test_kernel")
@@ -97,14 +97,6 @@ flutter_macos_app(
     target_compatible_with = ["@platforms//os:macos"],
 )
 
-flutter_xtool_macos_bundle(
-    name = "hello_world_xtool_macos_bundle",
-    app_name = "Hello World",
-    bundle_id = "com.example.helloworld",
-    executable = "lib/main.dart",
-    target_compatible_with = ["@platforms//os:macos"],
-)
-
 # -- iOS app ------------------------------------------------------------------
 
 flutter_ios_app(
@@ -144,7 +136,7 @@ flutter_ios_simulator_build(
 
 # The app as `flutter_dev run` builds it for the simulator (`-c dbg --ios_multi_cpus=sim_arm64`), and the
 # test that `flutter_dev`'s aspect describes it with the one record of its application.
-ios_sim_debug_app(
+flutter_ios_simulator_debug_app(
     name = "hello_world_ios_sim_debug",
     testonly = True,
     app = ":hello_world_ios",
@@ -846,10 +838,7 @@ build_test(
     name = "macos_bundle_build_test",
     size = "small",
     target_compatible_with = ["@platforms//os:macos"],
-    targets = [
-        ":hello_world_macos",
-        ":hello_world_xtool_macos_bundle",
-    ],
+    targets = [":hello_world_macos"],
 )
 
 # Unit tests for `test/bazel_client.dart`, the resolver the macOS stage-clean
@@ -1268,7 +1257,6 @@ app_internals_test(
     name = "linux_internals_test",
     app = "hello_world_linux",
     public = [""],
-    target_compatible_with = ["@platforms//os:linux"],
 )
 
 app_outputs_test(
@@ -1283,7 +1271,6 @@ app_internals_test(
     name = "windows_internals_test",
     app = "hello_world_windows",
     public = [""],
-    target_compatible_with = ["@platforms//os:windows"],
 )
 
 app_outputs_test(
@@ -1299,4 +1286,32 @@ app_outputs_test(
     files_end_with = [".zip"],
     target = ":hello_world_macos",
     target_compatible_with = ["@platforms//os:macos"],
+)
+
+app_outputs_test(
+    name = "macos_version_outputs_test",
+    files_count = 1,
+    files_end_with = [".apple_version.json"],
+    target = ":hello_world_macos_version",
+)
+
+app_internals_test(
+    name = "macos_internals_test",
+    app = "hello_world_macos",
+    public = [
+        "",
+        "_version",
+    ],
+)
+
+app_internals_test(
+    name = "ios_internals_test",
+    app = "hello_world_ios",
+    public = [""],
+)
+
+app_internals_test(
+    name = "ios_framework_internals_test",
+    app = "hello_world_ios_framework",
+    public = [""],
 )

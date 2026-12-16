@@ -17,8 +17,8 @@ flutter_application(
 # The Flutter module as an AAR: the AOT library and flutter_assets.
 flutter_android_aar(
     name = "module_aar",
-    package_name = "com.example.module",
     android_abi = "x86_64",
+    android_package = "com.example.module",
     application = ":module",
 )
 

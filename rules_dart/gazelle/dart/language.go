@@ -7,6 +7,7 @@ package dart
 
 import (
 	"flag"
+	"fmt"
 	"log"
 	"strings"
 
@@ -57,6 +58,8 @@ func (*dartLang) KnownDirectives() []string {
 		buildRunnerDirective,
 		splitLimitDirective,
 		perDirectoryDirective,
+		flutterRulesDirective,
+		testKindDirective,
 	}
 }
 
@@ -66,9 +69,9 @@ func (*dartLang) KnownDirectives() []string {
 // `off` switches it off again below.
 const perDirectoryDirective = "dart_per_directory"
 
-// parsePerDirectory reads the directive's value: none, true or on switch the
-// mode on, false or off switch it off.
-func parsePerDirectory(value, rel string) bool {
+// parseBoolDirective reads a boolean directive's value: none, true or on
+// switch it on, false or off switch it off.
+func parseBoolDirective(value, rel, directive string) bool {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "", "true", "on":
 		return true
@@ -76,45 +79,61 @@ func parsePerDirectory(value, rel string) bool {
 		return false
 	}
 	log.Printf("dart: %s: # gazelle:%s %q: expected no value, true or false; taken as true",
-		rootLabel(rel), perDirectoryDirective, value)
+		rootLabel(rel), directive, value)
 	return true
 }
 
-func (*dartLang) Configure(c *config.Config, rel string, f *rule.File) {
+func (d *dartLang) Configure(c *config.Config, rel string, f *rule.File) {
 	if f == nil {
 		return
 	}
-	for _, d := range f.Directives {
-		switch d.Key {
+	for _, dDirective := range f.Directives {
+		switch dDirective.Key {
 		case "dart_package_name":
 			// Store custom package name override in config
 			if c.Exts == nil {
 				c.Exts = make(map[string]interface{})
 			}
-			c.Exts["dart_package_name"] = d.Value
+			c.Exts["dart_package_name"] = dDirective.Value
 		case pubDepsRepoDirective:
 			// The pub hub of the labels (pub_hub.go); empty for one
 			// repository per package.
 			if c.Exts == nil {
 				c.Exts = make(map[string]interface{})
 			}
-			c.Exts[pubDepsRepoDirective] = strings.TrimSpace(d.Value)
+			c.Exts[pubDepsRepoDirective] = strings.TrimSpace(dDirective.Value)
 		case perDirectoryDirective:
 			if c.Exts == nil {
 				c.Exts = make(map[string]interface{})
 			}
-			c.Exts[perDirectoryDirective] = parsePerDirectory(d.Value, rel)
+			c.Exts[perDirectoryDirective] = parseBoolDirective(dDirective.Value, rel, perDirectoryDirective)
+		case flutterRulesDirective:
+			if c.Exts == nil {
+				c.Exts = make(map[string]interface{})
+			}
+			c.Exts[flutterRulesDirective] = parseBoolDirective(dDirective.Value, rel, flutterRulesDirective)
+		case testKindDirective:
+			val, ok := parseTestKind(dDirective.Value)
+			if !ok {
+				d.fatal = append(d.fatal, fmt.Sprintf("dart: %s: # gazelle:%s %q: expected flutter_test, dart_test, or empty",
+					rootLabel(rel), testKindDirective, dDirective.Value))
+				continue
+			}
+			if c.Exts == nil {
+				c.Exts = make(map[string]interface{})
+			}
+			c.Exts[testKindDirective] = val
 		case splitLimitDirective:
 			if c.Exts == nil {
 				c.Exts = make(map[string]interface{})
 			}
-			c.Exts[splitLimitDirective] = parseSplitLimit(d.Value, rel)
+			c.Exts[splitLimitDirective] = parseSplitLimit(dDirective.Value, rel)
 		case buildRunnerDirective:
 			// The hub whose builders apply here, or "off".
 			if c.Exts == nil {
 				c.Exts = make(map[string]interface{})
 			}
-			c.Exts[buildRunnerDirective] = strings.TrimSpace(d.Value)
+			c.Exts[buildRunnerDirective] = strings.TrimSpace(dDirective.Value)
 		}
 	}
 }
@@ -123,20 +142,33 @@ func (*dartLang) Kinds() map[string]rule.KindInfo {
 	return dartKinds
 }
 
-func (*dartLang) Loads() []rule.LoadInfo {
-	return []rule.LoadInfo{
-		{
-			Name:    "@rules_dart//dart:defs.bzl",
-			Symbols: []string{"dart_library", "dart_binary", "dart_test", "dart_build_runner", "build_runner_sdk_summary", "dart_analysis_options", "dart_analysis_config", "dart_package_metadata"},
-		},
+func (d *dartLang) Loads() []rule.LoadInfo {
+	return d.ApparentLoads(nil)
+}
+
+func apparentRepo(moduleToApparentName func(string) string, moduleName, fallback string) string {
+	if moduleToApparentName != nil {
+		if name := moduleToApparentName(moduleName); name != "" {
+			return name
+		}
+		if name := moduleToApparentName(fallback); name != "" {
+			return name
+		}
 	}
+	return fallback
 }
 
 func (*dartLang) ApparentLoads(moduleToApparentName func(string) string) []rule.LoadInfo {
+	rulesDart := apparentRepo(moduleToApparentName, "ai_rules_dart", "rules_dart")
+	rulesFlutter := apparentRepo(moduleToApparentName, "ai_rules_flutter", "rules_flutter")
 	return []rule.LoadInfo{
 		{
-			Name:    "@rules_dart//dart:defs.bzl",
+			Name:    "@" + rulesDart + "//dart:defs.bzl",
 			Symbols: []string{"dart_library", "dart_binary", "dart_test", "dart_build_runner", "build_runner_sdk_summary", "dart_analysis_options", "dart_analysis_config", "dart_package_metadata"},
+		},
+		{
+			Name:    "@" + rulesFlutter + "//flutter:defs.bzl",
+			Symbols: []string{"flutter_library", "flutter_test"},
 		},
 	}
 }

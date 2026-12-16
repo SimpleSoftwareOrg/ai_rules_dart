@@ -115,14 +115,14 @@ func (d *dartLang) checkSplitDirs(args language.GenerateArgs, root string, files
 	}
 }
 
-// hasDartRules reports whether a BUILD file has a dart_library, dart_binary
-// or dart_test without `# keep`.
+// hasDartRules reports whether a BUILD file has a dart_library,
+// flutter_library, dart_binary, dart_test or flutter_test without `# keep`.
 func hasDartRules(c *config.Config, f *rule.File) bool {
 	for _, r := range f.Rules {
 		if r.ShouldKeep() {
 			continue
 		}
-		for _, kind := range []string{"dart_library", "dart_binary", "dart_test"} {
+		for _, kind := range []string{"dart_library", "flutter_library", "dart_binary", "dart_test", "flutter_test"} {
 			if hasKind(c, r, kind) {
 				return true
 			}

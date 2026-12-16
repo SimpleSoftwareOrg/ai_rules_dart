@@ -27,17 +27,24 @@ package or per build, exactly as in rules_dart.
 """
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
+load("@rules_dart//dart:providers.bzl", "DartInfo")
 load(
-    "@rules_dart//dart:import_check.bzl",
+    "@rules_dart//dart:utils.bzl",
+    "derive_lib_root",
+)
+
+# buildifier: disable=bzl-visibility
+load(
+    "@rules_dart//dart/internal:import_check.bzl",
     "EXECUTABLE_IMPORT_CHECK_TOOLCHAINS",
     "executable_import_check",
     "library_import_check",
 )
-load("@rules_dart//dart:providers.bzl", "DartInfo")
+
+# buildifier: disable=bzl-visibility
 load(
-    "@rules_dart//dart:utils.bzl",
+    "@rules_dart//dart/internal:utils.bzl",
     "dart_package_identity",
-    "derive_lib_root",
 )
 
 visibility(["//flutter/..."])

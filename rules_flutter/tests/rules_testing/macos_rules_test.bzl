@@ -1,6 +1,7 @@
 """Direct `rules_testing` analysis tests for macOS rules."""
 
 load("@rules_testing//lib:analysis_test.bzl", "analysis_test", "test_suite")
+load("@rules_testing//lib:truth.bzl", "matching")
 load(
     "//flutter:macos.bzl",
     "flutter_macos_engine",
@@ -22,12 +23,20 @@ visibility(["//tests/..."])
 _MACOS_CONFIG = {
     "//command_line_option:compilation_mode": "dbg",
     "//command_line_option:platforms": str(Label("//flutter/platforms:macos_arm64")),
-    str(Label("//flutter/settings:apple_backend")): "xtool",
 }
 
+# `backend = "xtool"` was removed: the macros declare a target that fails
+# analysis with the upgrade note in its place.
+def _expect_xtool_removed(env, target, macro):
+    env.expect.that_target(target).failures().contains_predicate(matching.str_matches(
+        "*%s: %s: backend = \"xtool\": the xtool backend was removed in rules_flutter 1.0.0*" % (
+            macro,
+            target.label.name,
+        ),
+    ))
+
 def _macos_engine_test_impl(env, target):
-    env.expect.that_target(target).has_provider(DefaultInfo)
-    expect_no_actions(env, target)
+    _expect_xtool_removed(env, target, "flutter_macos_engine")
 
 def _macos_engine_test(name):
     flutter_macos_engine(
@@ -40,6 +49,7 @@ def _macos_engine_test(name):
         impl = _macos_engine_test_impl,
         target = name + "_subject",
         config_settings = _MACOS_CONFIG,
+        expect_failure = True,
     )
 
 def _macos_privacy_manifests_gen_test_impl(env, target):
@@ -154,25 +164,10 @@ def _macos_registrant_gen_test(name):
     )
 
 def _macos_runner_lib_gen_test_impl(env, target):
-    env.expect.that_target(target).has_provider(DefaultInfo)
-    expect_action(env, target, "FileWrite")
+    _expect_xtool_removed(env, target, "flutter_macos_runner_lib_gen")
 
 def _macos_runner_lib_gen_test(name):
-    fake_application(
-        name = name + "_app",
-        debug = True,
-        tags = ["manual"],
-    )
-    flutter_macos_engine(
-        name = name + "_engine",
-        backend = "xtool",
-        tags = ["manual"],
-    )
-    flutter_macos_registrant_gen(
-        name = name + "_registrant",
-        application = name + "_app",
-        tags = ["manual"],
-    )
+    # The macro refuses the backend before it reads `engine` or `registrant`.
     flutter_macos_runner_lib_gen(
         name = name + "_subject",
         engine = ":" + name + "_engine",
@@ -185,6 +180,7 @@ def _macos_runner_lib_gen_test(name):
         impl = _macos_runner_lib_gen_test_impl,
         target = name + "_subject",
         config_settings = _MACOS_CONFIG,
+        expect_failure = True,
     )
 
 def macos_rules_test_suite(name):

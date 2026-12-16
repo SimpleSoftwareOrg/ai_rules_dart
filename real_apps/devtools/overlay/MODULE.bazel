@@ -20,3 +20,7 @@ flutter.pub(
 use_repo(flutter, "deps", "flutter_toolchains", "flutter_web_sdk")
 
 register_toolchains("@flutter_toolchains//:all")
+
+# Required when the pub workspace's lock lists pure-Dart packages with a test/ directory.
+pub = use_extension("@rules_dart//dart/pub:extensions.bzl", "pub")
+pub.project(lock = "//:pubspec.lock")

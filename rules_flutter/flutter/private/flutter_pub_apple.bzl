@@ -182,19 +182,19 @@ def glob_block(srcs_dirs, extensions):
     return "glob(\n        [\n{}\n        ],\n        exclude = [\n{}\n        ],\n        allow_empty = True,\n    )".format("\n".join(quoted), "\n".join(excl_quoted))
 
 def apple_plugin_targets(name, srcs_dirs, include_dirs, platform, plugin_defines = []):
-    """The `flutter_apple_plugin_library` pair (device + xtool) for one platform.
+    """The `flutter_apple_plugin_library` of one platform.
 
     Args:
         name: The pub package name used for the target names.
         srcs_dirs: Package-relative source directories.
         include_dirs: Header search paths for the library.
         platform: `"ios"` or `"macos"`.
-        plugin_defines: Preprocessor defines for both generated libraries, in
+        plugin_defines: Preprocessor defines for the generated library, in
             the order given. Empty emits no attribute, so the text matches
             the pre-`ios_plugin_defines` output byte for byte.
 
     Returns:
-        The rendered device + xtool library targets.
+        The rendered library target.
     """
 
     # `name` is a lock package name (refused quotable at classification) and
@@ -211,16 +211,6 @@ flutter_apple_plugin_library(
 {defines}    module_name = "{name}",
     platform = "{platform}",
     visibility = ["//visibility:public"],
-)
-
-flutter_apple_plugin_library(
-    name = "{name}_apple_{platform}_xtool",
-    srcs = {srcs},
-    includes = {includes},
-{defines}    module_name = "{name}",
-    platform = "{platform}",
-    backend = "xtool",
-    visibility = ["//visibility:public"],
 )""".format(
         name = name,
         platform = platform,
@@ -234,11 +224,11 @@ flutter_apple_plugin_library(
 # native side and its privacy manifest lies in the pod's resource bundle: the
 # package then contributes neither. The setting is on only inside such an
 # app's own configuration, and refines the plain iOS branch beside it.
-_MODEL_BRANCH = """        "@rules_flutter//flutter/settings:plugins_from_model_on": [],
+_MODEL_BRANCH = """        "@rules_flutter//flutter/private/settings:plugins_from_model_on": [],
 """
 
 def plugin_apple_libs_arg(name, apple_macos_srcs_dirs, apple_ios_srcs_dirs):
-    """The `apple_libs` select routing each OS to its device/xtool library.
+    """The `apple_libs` select routing each OS to its library.
 
     Args:
         name: The pub package name used for the library target names.
@@ -254,18 +244,10 @@ def plugin_apple_libs_arg(name, apple_macos_srcs_dirs, apple_ios_srcs_dirs):
     # Branch labels compose the classified package name with fixed
     # suffixes; nothing walked or declared reaches them unquoted.
     macos_branch = '            ":{name}_apple_macos",'.format(name = name) if apple_macos_srcs_dirs else ""
-    macos_xtool_branch = '            ":{name}_apple_macos_xtool",'.format(name = name) if apple_macos_srcs_dirs else ""
     ios_branch = '            ":{name}_apple_ios",'.format(name = name) if apple_ios_srcs_dirs else ""
-    ios_xtool_branch = '            ":{name}_apple_ios_xtool",'.format(name = name) if apple_ios_srcs_dirs else ""
     return """    apple_libs = select({{
-        "@rules_flutter//flutter/settings:macos_xtool_backend": [
-{macos_xtool_branch}
-        ],
         "@platforms//os:macos": [
 {macos_branch}
-        ],
-        "@rules_flutter//flutter/settings:ios_xtool_backend": [
-{ios_xtool_branch}
         ],
         "@platforms//os:ios": [
 {ios_branch}
@@ -274,9 +256,7 @@ def plugin_apple_libs_arg(name, apple_macos_srcs_dirs, apple_ios_srcs_dirs):
     }}),
 """.format(
         macos_branch = macos_branch,
-        macos_xtool_branch = macos_xtool_branch,
         ios_branch = ios_branch,
-        ios_xtool_branch = ios_xtool_branch,
         model_branch = _MODEL_BRANCH,
     )
 
@@ -1137,8 +1117,8 @@ def _with_apple_resource_libs(content, package_name, platform):
     """Name the resource target of a model library in the plugin's `<platform>_libs`.
 
     The device library emits `_<name>__apple_resources` when it has model packages; it carries their
-    resource bundles. It is listed under the Apple platform's condition, with the branches that leave
-    the device library out (xtool, a model's pods) empty, so `flutter_plugin` on Linux needs no Apple
+    resource bundles. It is listed under the Apple platform's condition, with the branch that leaves
+    the device library out (a model's pods) empty, so `flutter_plugin` on Linux needs no Apple
     toolchain. Content without a `flutter_plugin` call is left as it is.
 
     Args:
@@ -1156,7 +1136,6 @@ def _with_apple_resource_libs(content, package_name, platform):
 
     # The iOS branch is refined by the model's setting, as in `apple_libs`.
     attr = """    {platform}_libs = select({{
-        "@rules_flutter//flutter/settings:{platform}_xtool_backend": [],
         "@platforms//os:{platform}": [":_{name}_apple_{platform}__apple_resources"],
 {model_branch}        "//conditions:default": [],
     }}),
@@ -1164,12 +1143,12 @@ def _with_apple_resource_libs(content, package_name, platform):
     return head + sep + attr + tail
 
 def _with_apple_swiftpm_platform_deps(content, package_name, platform, labels):
-    """Splice one platform's labels into its device and xtool blocks.
+    """Splice one platform's labels into its library block.
 
-    Each `flutter_apple_plugin_library` block gains a `deps = [...]`
-    entry (and `dep_modules = True` when a label is a model target) before its `visibility`. Both blocks must be present: labels
+    The `flutter_apple_plugin_library` block gains a `deps = [...]`
+    entry (and `dep_modules = True` when a label is a model target) before its `visibility`. The block must be present: labels
     only exist when the platform built sources, which always renders
-    the device + xtool pair.
+    the library.
 
     Args:
         content: The rendered spoke BUILD content.
@@ -1194,20 +1173,18 @@ def _with_apple_swiftpm_platform_deps(content, package_name, platform, labels):
         # between `import <its Objective-C target>` and a CocoaPods import (`sentry_flutter`).
         deps_block += "    copts = [\"-DSWIFT_PACKAGE\"],\n"
         content = _with_apple_resource_libs(content, package_name, platform)
-    for suffix in ["", "_xtool"]:
-        target = "{name}_apple_{platform}{suffix}".format(name = package_name, platform = platform, suffix = suffix)
-        marker = '    name = "{target}",\n'.format(target = target)
-        head, sep, tail = content.partition(marker)
-        vis_head, vis_sep, vis_tail = tail.partition("\n    visibility = ")
-        if not sep or not vis_sep:
-            fail(
-                "Flutter plugin {plugin}: expected a `{target}` library target to carry its SwiftPM dependencies.".format(
-                    plugin = repr(package_name),
-                    target = target,
-                ),
-            )
-        content = head + sep + vis_head + "\n" + deps_block + vis_sep + vis_tail
-    return content
+    target = "{name}_apple_{platform}".format(name = package_name, platform = platform)
+    marker = '    name = "{target}",\n'.format(target = target)
+    head, sep, tail = content.partition(marker)
+    vis_head, vis_sep, vis_tail = tail.partition("\n    visibility = ")
+    if not sep or not vis_sep:
+        fail(
+            "Flutter plugin {plugin}: expected a `{target}` library target to carry its SwiftPM dependencies.".format(
+                plugin = repr(package_name),
+                target = target,
+            ),
+        )
+    return head + sep + vis_head + "\n" + deps_block + vis_sep + vis_tail
 
 def with_apple_swiftpm_deps(content, package_name, macos_labels, ios_labels, own_library = True):
     """Splice SwiftPM product labels into the rendered Apple library targets.

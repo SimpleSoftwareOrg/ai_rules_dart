@@ -3,10 +3,13 @@ load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_test")
 # Checks the Starlark documentation `starlark_doc_extract` wrote for
 # `//docs:all_doc_extracts`; `//docs:doc_check_test` runs it in `bazel test //...`.
 # `bazel run //tools/doc_check -- --emit-api FILE.binaryproto...` prints the
-# public API surface, `--emit-rule-kinds` prints each extract's rule kinds.
+# public API surface, `--emit-rule-kinds` prints each extract's rule kinds and
+# `--emit-api-text --repo=rules_flutter` the lines of `docs/api.txt`, which
+# `//docs:api_test` compares with the checked-in file.
 
 exports_files([
     "allowlist.txt",
+    "api_text_test.dart",
     "doc_check_docs_test.dart",
     "readme_providers_test.dart",
     "shared_phrasings.txt",

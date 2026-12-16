@@ -1,6 +1,6 @@
 """DevTools as `flutter build web --wasm --release --source-maps --no-minify-wasm` builds it (tool/build_release.sh)."""
 
-load("@rules_flutter//flutter:defs.bzl", "flutter_library")
+load("@rules_flutter//flutter:defs.bzl", "flutter_library", "flutter_test")
 load("@rules_flutter//flutter:web.bzl", "flutter_web_app")
 
 # The regular dependencies of pubspec.yaml; the members of the workspace by their label.
@@ -63,6 +63,8 @@ flutter_web_app(
         "icons/**",
     ]),
     source_maps = True,
+    # DevTools uses non-constant IconData invocations (tool/build_release.sh --no-tree-shake-icons).
+    tree_shake_icons = False,
     deps = [":devtools_app"],
 )
 
@@ -88,3 +90,59 @@ done
 (cd "$$dir" && find . -maxdepth 1 | sort) > $@
 """,
 )
+
+# Self-contained widget tests of devtools_app (no generated devtools_test mocks).
+[
+    flutter_test(
+        name = main.removeprefix("test/").removesuffix(".dart").replace("/", "_"),
+        size = "small",
+        main = main,
+        deps = deps,
+    )
+    for main, deps in [
+        (
+            "test/screens/inspector/widget_creation_location_trailing_test.dart",
+            [
+                ":devtools_app",
+                "//packages/devtools_app_shared",
+                "@deps//:flutter",
+                "@deps//:flutter_test",
+                "@deps//:material_ui",
+                "@deps//:mockito",
+            ],
+        ),
+        (
+            "test/shared/primitives/extent_delegate_list_view_test.dart",
+            [
+                ":devtools_app",
+                "@deps//:flutter",
+                "@deps//:flutter_test",
+            ],
+        ),
+        (
+            "test/shared/primitives/linked_scroll_controller_test.dart",
+            [
+                ":devtools_app",
+                "@deps//:flutter_test",
+                "@deps//:material_ui",
+            ],
+        ),
+        (
+            "test/shared/ui/side_panel_test.dart",
+            [
+                ":devtools_app",
+                "//packages/devtools_app_shared",
+                "@deps//:flutter_test",
+                "@deps//:material_ui",
+            ],
+        ),
+        (
+            "test/standalone_ui/ide_shared/property_editor/utils_test.dart",
+            [
+                ":devtools_app",
+                "@deps//:flutter_test",
+                "@deps//:material_ui",
+            ],
+        ),
+    ]
+]

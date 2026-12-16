@@ -1,7 +1,9 @@
 """Unit tests for the BUILD content `flutter_pub_package.bzl` generates and for plugin overlays."""
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("@rules_dart//dart/pub:yaml.bzl", "pubspec_environment_error")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:yaml.bzl", "pubspec_environment_error")
 load(
     "//flutter/private:flutter_pub_package.bzl",
     "apply_overlay_substitutions",
@@ -132,7 +134,7 @@ def _plugin_spoke_carries_resources_test_impl(ctx):
 plugin_spoke_carries_resources_test = unittest.make(_plugin_spoke_carries_resources_test_impl)
 
 def _plugin_defines_reach_the_generated_build_test_impl(ctx):
-    """A plugin spoke carries its defines into both generated Apple calls."""
+    """A plugin spoke carries its defines into its generated Apple call."""
     env = unittest.begin(ctx)
 
     base = make_flutter_plugin_build_content(
@@ -166,7 +168,7 @@ def _plugin_defines_reach_the_generated_build_test_impl(ctx):
         plugin_defines = defines,
     )
     defines_block = "    plugin_defines = {},\n".format(starlark_string_literal(defines))
-    asserts.equals(env, 2, content.count(defines_block))
+    asserts.equals(env, 1, content.count(defines_block))
     asserts.equals(
         env,
         base.replace("    includes = [],\n", "    includes = [],\n" + defines_block),

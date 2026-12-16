@@ -215,5 +215,6 @@ def accent_color_plist(name, accent_color, catalog_files, resources, tags):
             "</plist>",
         ],
         tags = tags,
+        visibility = ["//visibility:private"],
     )
     return [":__%s_accent_color" % name]

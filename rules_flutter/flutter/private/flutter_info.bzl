@@ -21,7 +21,9 @@ ordinary call with no arguments, not a special one.
 """
 
 load("@rules_dart//dart:providers.bzl", "DartInfo")
-load("@rules_dart//dart:utils.bzl", "owned_package_records")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/internal:utils.bzl", "owned_package_records")
 load("//flutter:providers.bzl", "FlutterInfo")
 
 visibility(["//flutter/..."])

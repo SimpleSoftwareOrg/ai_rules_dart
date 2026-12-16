@@ -2,7 +2,7 @@
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("//flutter/private:runner_module.bzl", "runner_module_name")
-load("//flutter/private:validation.bzl", "is_valid_dart_define", "is_valid_swift_module_name")
+load("//flutter/private:validation.bzl", "is_valid_dart_define", "is_valid_swift_module_name", "minimum_os_version_mismatch_warning", "resolve_mismatch_target")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
 visibility(["//flutter/tests/..."])
@@ -141,6 +141,77 @@ _reserved_dart_library_define_fails_test = _make_reserved_extra_define_test("dar
 _reserved_dart_tool_define_fails_test = _make_reserved_extra_define_test("dart.tool.package_config=x")
 _reserved_flutter_define_fails_test = _make_reserved_extra_define_test("flutter.custom=1")
 
+def _min_os_mismatch_warning_test_impl(ctx):
+    """Warns naming both versions only when both explicit normalized values differ."""
+    env = unittest.begin(ctx)
+    warn = minimum_os_version_mismatch_warning("flutter_ios_app", "//app:ios", "16.0", "15.0", True)
+    asserts.true(env, warn != None, "expected warning when explicit versions differ")
+    if warn:
+        asserts.true(env, "16.0" in warn, "warning must name application version: %s" % warn)
+        asserts.true(env, "15.0" in warn, "warning must name app bundle version: %s" % warn)
+    asserts.equals(
+        env,
+        None,
+        minimum_os_version_mismatch_warning("flutter_ios_app", "//app:ios", "16.0", "16.0", True),
+    )
+    asserts.equals(
+        env,
+        None,
+        minimum_os_version_mismatch_warning("flutter_ios_app", "//app:ios", "15", "15.0", True),
+    )
+    asserts.equals(
+        env,
+        None,
+        minimum_os_version_mismatch_warning("flutter_ios_app", "//app:ios", "15.0", "15.0.0", True),
+    )
+    unparseable = minimum_os_version_mismatch_warning("flutter_ios_app", "//app:ios", "foo", "bar", True)
+    asserts.true(env, unparseable != None and "foo" in unparseable and "bar" in unparseable)
+    asserts.equals(
+        env,
+        None,
+        minimum_os_version_mismatch_warning("flutter_ios_app", "//app:ios", None, "16.0", True),
+    )
+    asserts.equals(
+        env,
+        None,
+        minimum_os_version_mismatch_warning("flutter_ios_app", "//app:ios", "16.0", "15.0", False),
+    )
+    return unittest.end(env)
+
+def _min_os_mismatch_target_format_test_impl(ctx):
+    """Unwraps `__<name>_app_framework` to app macro kind and keeps direct frameworks as-is."""
+    env = unittest.begin(ctx)
+    wrapped_kind, wrapped_label = resolve_mismatch_target(
+        "apps/demo",
+        "__my_app_app_framework",
+        "flutter_ios_app",
+        "flutter_ios_framework",
+    )
+    asserts.equals(env, "flutter_ios_app", wrapped_kind)
+    asserts.equals(env, "//apps/demo:my_app", wrapped_label)
+    wrapped_warn = minimum_os_version_mismatch_warning(wrapped_kind, wrapped_label, "16.0", "15.0", True)
+    asserts.true(
+        env,
+        wrapped_warn != None and "flutter_ios_app //apps/demo:my_app:" in wrapped_warn,
+        "unexpected wrapped warning: %s" % wrapped_warn,
+    )
+
+    direct_kind, direct_label = resolve_mismatch_target(
+        "",
+        "my_framework",
+        "flutter_macos_app",
+        "flutter_macos_framework",
+    )
+    asserts.equals(env, "flutter_macos_framework", direct_kind)
+    asserts.equals(env, "//:my_framework", direct_label)
+    direct_warn = minimum_os_version_mismatch_warning(direct_kind, direct_label, "14.0", "13.0", True)
+    asserts.true(
+        env,
+        direct_warn != None and "flutter_macos_framework //:my_framework:" in direct_warn,
+        "unexpected direct warning: %s" % direct_warn,
+    )
+    return unittest.end(env)
+
 _t0_test = unittest.make(_accepts_simple_define_test_impl)
 _t1_test = unittest.make(_accepts_comma_in_value_test_impl)
 _t2_test = unittest.make(_accepts_equals_in_value_test_impl)
@@ -155,6 +226,8 @@ _t10_test = unittest.make(_rejects_non_identifier_test_impl)
 _t11_test = unittest.make(_rejects_swift_keyword_test_impl)
 _t12_test = unittest.make(_runner_module_is_distinct_test_impl)
 _t13_test = unittest.make(_runner_module_is_injective_test_impl)
+_t14_test = unittest.make(_min_os_mismatch_warning_test_impl)
+_t15_test = unittest.make(_min_os_mismatch_target_format_test_impl)
 
 def validation_test_suite(name):
     """Defines unit and analysis tests for `validation.bzl` and `extra_dart_defines`.
@@ -194,6 +267,8 @@ def validation_test_suite(name):
         _t11_test,
         _t12_test,
         _t13_test,
+        _t14_test,
+        _t15_test,
     )
     native.test_suite(
         name = name,

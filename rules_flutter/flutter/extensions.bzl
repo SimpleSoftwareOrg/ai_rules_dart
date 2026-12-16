@@ -23,16 +23,25 @@ and module compiler are built from. See docs/flutter-sdk-versions.md.
 
 load("@rules_dart//dart:repositories.bzl", "dart_module_compiler_sources")
 load("@rules_dart//dart/pub:extensions.bzl", "touch_scanner_runtime_label")
-load("@rules_dart//dart/pub:pub_lock_hub.bzl", "pub_lock_hub")
-load("@rules_dart//dart/pub:pub_lock_package.bzl", "hook_repo_attrs", "lock_hook_settings")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:pub_lock_hub.bzl", "pub_lock_hub")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:pub_lock_package.bzl", "hook_repo_attrs", "lock_hook_settings")
+
+# buildifier: disable=bzl-visibility
 load(
-    "@rules_dart//dart/pub:pub_plan.bzl",
+    "@rules_dart//dart/pub/internal:pub_plan.bzl",
     "own_dep_labels",
     "plan_pub_graph",
     "plan_scope_sccs",
     "read_pub_plans",
 )
-load("@rules_dart//dart/pub:yaml.bzl", "lock_packages", "yaml_to_json", "yaml_to_json_or_error")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:yaml.bzl", "lock_packages", "yaml_to_json", "yaml_to_json_or_error")
+load("//flutter/internal:repositories.bzl", "flutter_register_toolchains")
 load("//flutter/private:artifact_urls.bzl", "source_strip_prefix")
 load("//flutter/private:flutter_assets_tool_repo.bzl", "flutter_assets_tool_repo")
 load("//flutter/private:flutter_l10n_repo.bzl", "register_l10n_repos")
@@ -49,8 +58,8 @@ load(
 )
 load("//flutter/private:flutter_pub_package.bzl", "flutter_pub_git_package", "flutter_pub_package", "flutter_pub_path_package")
 load("//flutter/private:flutter_pub_path.bzl", "collect_path_deps", "foreign_lock_path_error", "is_absolute_lock_path", "is_relative_path_dependency", "workspace_relative_lock_path")
-load("//flutter/private:flutter_pub_plugin_defines.bzl", "ios_plugin_defines_lock_error")
-load("//flutter/private:flutter_pub_plugin_deps.bzl", "ios_plugin_deps_lock_error")
+load("//flutter/private:flutter_pub_plugin_defines.bzl", "apple_plugin_defines_lock_error", "resolve_apple_plugin_defines")
+load("//flutter/private:flutter_pub_plugin_deps.bzl", "apple_plugin_deps_lock_error", "resolve_apple_plugin_deps")
 load("//flutter/private:flutter_pub_scc_spoke.bzl", "flutter_pub_scc_package")
 load("//flutter/private:flutter_pub_tag.bzl", "flutter_pub_tag", "validate_swift_package_product_deps")
 load("//flutter/private:flutter_sdk_package.bzl", "declare_sdk_source", "declare_sdk_spokes", "flutter_sdk_local_source_repo")
@@ -60,12 +69,13 @@ load("//flutter/private:swiftpm_binary.bzl", "swiftpm_binary_repos", "swiftpm_bi
 load("//flutter/private:swiftpm_binary_repo.bzl", "swiftpm_binary_target")
 load("//flutter/private:swiftpm_package.bzl", "swiftpm_package")
 load("//flutter/private:swiftpm_resolved.bzl", "check_swiftpm_config_present", "check_swiftpm_dicts", "classify_swiftpm_pin", "pub_spoke_swiftpm_attrs", "read_swiftpm_pins", "swiftpm_spoke_attrs")
+load("//flutter/private:swiftpm_swift_version.bzl", "flutter_swiftpm_checks", "flutter_swiftpm_host")
 load("//flutter/private:toolchain_selection.bzl", "select_toolchain_source")
 load("//flutter/private:tools_pin.bzl", "asset_tool_pin_json", "parse_tools_pin", "tools_pin_label_problem", "tools_pin_version_problem")
 load("//flutter/private:versions.bzl", "custom_engine_base_url", "custom_source_url", "flutter_source_sha256", "merge_custom_versions", "unknown_version_message")
-load("//flutter/private:xtool_darwin_sdk_repo.bzl", "resolve_darwin_sdk_from_modules")
+load("//flutter/private/android_model:extension.bzl", _android_model = "android_model")
+load("//flutter/private/apple_model:extension.bzl", _apple_model = "apple_model")
 load("//flutter/private/swiftpm_model:validate.bzl", "check_model", "locked_plugin_versions", "plugin_version_problems")
-load(":repositories.bzl", "flutter_register_toolchains")
 
 visibility("public")
 
@@ -87,7 +97,7 @@ def _unserved_sdk_package_error(hub_name, name, info):
         "run `flutter pub get`, and commit the lock."
     ).format(hub = hub_name, pkg = name, sdk = sdk, served = ", ".join(sorted(_FLUTTER_SDK_PACKAGES.keys())))
 
-flutter_toolchain = tag_class(
+_flutter_toolchain = tag_class(
     attrs = {
         "name": attr.string(doc = """\
 Base name for generated repositories, allowing more than one Flutter toolchain to be registered.
@@ -121,7 +131,7 @@ Overriding the default is only permitted in the root module.
           "shared toolchain; the root module may register more under other names.",
 )
 
-flutter_version = tag_class(
+_flutter_version = tag_class(
     attrs = {
         "version": attr.string(
             doc = "Flutter release tag to register (e.g. `\"3.47.7\"`). Must " +
@@ -219,73 +229,6 @@ _flutter_plugin_overlays = tag_class(
           "dependency's roots never reach the root's hubs or another " +
           "module's hubs.",
 )
-
-_flutter_darwin_sdk = tag_class(
-    doc = (
-        "Root-module-only configuration for the opt-in xtool Darwin SDK (`@flutter_xtool_darwin_sdk`). " +
-        "Specify either `url` + `sha256` (hermetic) or `path` (local, non-hermetic). " +
-        "IMPORTANT (Apple SDK licensing): `rules_flutter` never downloads or bundles an Apple SDK by default " +
-        "(`url` and `path` both default to `\"\"`). Users must obtain and supply their own `darwin.artifactbundle` " +
-        "(`iPhoneOS.sdk`, `iPhoneSimulator.sdk`, `MacOSX.sdk`) in compliance with the Apple Xcode and Apple SDKs Agreement."
-    ),
-    attrs = {
-        "path": attr.string(
-            doc = "Optional local filesystem path to a user-supplied `darwin.artifactbundle` for the xtool backend (local, non-hermetic; mutually exclusive with `url`). Subject to Apple's SDK licensing terms.",
-            default = "",
-        ),
-        "url": attr.string(
-            doc = "Optional URL to download a user-supplied `darwin.artifactbundle` archive for the xtool backend (hermetic; requires `sha256` and is mutually exclusive with `path`). No default URL is provided; users must supply their own SDK under Apple's terms.",
-            default = "",
-        ),
-        "sha256": attr.string(
-            doc = "Required SHA-256 checksum when `url` is specified.",
-            default = "",
-        ),
-        "swift_toolchain_path": attr.string(
-            doc = "Optional local path to the Linux Swift toolchain root directory (local, non-hermetic).",
-            default = "",
-        ),
-    },
-)
-
-# Exec-host pairs the xtool repo can symlink a hermetic LLVM tree for, in a
-# fixed order shared with the repo rule (index = 2 * is_macos + is_x86_64).
-_LLVM_TOOL_EXECS = (
-    ("linux", "aarch64"),
-    ("linux", "x86_64"),
-    ("macos", "aarch64"),
-    ("macos", "x86_64"),
-)
-
-def _llvm_tool_repos_for_modules(*, modules, sdk_configured):
-    """Apparent names of llvm's per-host prebuilt-toolchain repos.
-
-    The names (`llvm-toolchain-minimal-<os>-<cpu>`) are imported into
-    rules_flutter's own repo mapping by this module's `use_repo` on llvm's
-    toolchain extension, so the xtool repo rule resolves them there — plain
-    strings cross the extension boundary because a `Label(...)` built in an
-    extension implementation cannot see them. The xtool repo only resolves
-    (fetches) the entry matching the exec host, and only when the returned
-    list is non-empty. The list is non-empty exactly when LLVM may be
-    linked: the root module opted into a Darwin SDK, or this evaluation runs
-    for rules_flutter itself (whose hermetic-LLVM script tests assert the
-    linkage with no SDK configured). Plain consumers get `[]`: no LLVM label
-    is ever built for them, so no LLVM repository is fetched.
-    Same host mapping as `resource_dir_arg` in `@llvm//toolchain:selects.bzl`.
-    """
-    self_root = False
-    for mod in modules:
-        if mod.is_root and mod.name == "ai_rules_flutter":
-            self_root = True
-            break
-    if not sdk_configured and not self_root:
-        return []
-    names = []
-    for (exec_os, exec_cpu) in _LLVM_TOOL_EXECS:
-        os_part = "darwin" if exec_os == "macos" else exec_os
-        cpu_part = "amd64" if exec_cpu == "x86_64" else "arm64"
-        names.append("llvm-toolchain-minimal-%s-%s" % (os_part, cpu_part))
-    return names
 
 def _collect_custom_tags(modules):
     """Collects `flutter.version` tags as structs for version-table merging."""
@@ -496,17 +439,12 @@ def _collect_registrations(modules):
             ))
     return registrations
 
-def _register_local_toolchain(name, local_path, lock_flutter_constraints, darwin_sdk, llvm_tool_repos, tools_pin = None):
+def _register_local_toolchain(name, local_path, lock_flutter_constraints, tools_pin = None):
     """Registers one local-SDK toolchain and its asset tool repo."""
     flutter_register_toolchains(
         name = name,
         local_path = local_path,
         flutter_constraints = lock_flutter_constraints,
-        darwin_sdk_path = darwin_sdk.path,
-        darwin_sdk_url = darwin_sdk.url,
-        darwin_sdk_sha256 = darwin_sdk.sha256,
-        darwin_sdk_swift_toolchain_path = darwin_sdk.swift_toolchain_path,
-        darwin_sdk_llvm_tool_repos = llvm_tool_repos,
         module_compiler_pin = _module_compiler_pin(name, tools_pin),
     )
     flutter_assets_tool_repo(
@@ -523,7 +461,7 @@ def _register_local_toolchain(name, local_path, lock_flutter_constraints, darwin
     )
     return struct(version = "", local_path = local_path, source_label = "")
 
-def _register_download_toolchain(name, selected, merged, darwin_sdk, llvm_tool_repos, prebuilt_tools, tools_pin = None):
+def _register_download_toolchain(name, selected, merged, prebuilt_tools, tools_pin = None):
     """Registers one downloaded toolchain and its asset tool repo."""
     if selected not in merged.versions:
         fail(unknown_version_message(selected))
@@ -539,11 +477,6 @@ def _register_download_toolchain(name, selected, merged, darwin_sdk, llvm_tool_r
         engine_base_url = custom_engine_base_url(selected, merged.engine_base_urls),
         source_url = version_source_url,
         source_strip_prefix = source_strip_prefix(selected, version_source_url),
-        darwin_sdk_path = darwin_sdk.path,
-        darwin_sdk_url = darwin_sdk.url,
-        darwin_sdk_sha256 = darwin_sdk.sha256,
-        darwin_sdk_swift_toolchain_path = darwin_sdk.swift_toolchain_path,
-        darwin_sdk_llvm_tool_repos = llvm_tool_repos,
         prebuilt_tools = prebuilt_tools,
         module_compiler_pin = _module_compiler_pin(name, tools_pin),
     )
@@ -566,7 +499,7 @@ def _register_download_toolchain(name, selected, merged, darwin_sdk, llvm_tool_r
     )
     return struct(version = selected, local_path = "", source_label = source_label)
 
-def _register_all_toolchains(module_ctx, registrations, merged, lock_flutter_constraints, darwin_sdk, version_pins = {}):
+def _register_all_toolchains(module_ctx, registrations, merged, lock_flutter_constraints, version_pins = {}):
     """Registers every requested toolchain; returns name → selected info."""
     sources = {}
     for name, requests in registrations.items():
@@ -586,17 +519,11 @@ def _register_all_toolchains(module_ctx, registrations, merged, lock_flutter_con
     )
     selected_info = {}
     for name, source in sources.items():
-        llvm_tool_repos = _llvm_tool_repos_for_modules(
-            modules = module_ctx.modules,
-            sdk_configured = darwin_sdk.configured,
-        )
         if source.local_path:
             selected_info[name] = _register_local_toolchain(
                 name,
                 source.local_path,
                 lock_flutter_constraints,
-                darwin_sdk,
-                llvm_tool_repos,
                 _local_tools_pin(module_ctx, name, registrations[name]),
             )
             continue
@@ -604,8 +531,6 @@ def _register_all_toolchains(module_ctx, registrations, merged, lock_flutter_con
             name,
             source.version,
             merged,
-            darwin_sdk,
-            llvm_tool_repos,
             prebuilt.get(source.version, {}),
             version_pins.get(source.version),
         )
@@ -791,7 +716,22 @@ def _create_swiftpm_spokes(hub_name, pub_tag, module_ctx):
         )
     return
 
-def _collect_pub_hub(pub_tag, selected_info, user_overlay_roots, pub_yaml, first_locks):
+def _has_standalone_swiftpm_model(mod, pub_tag):
+    """Whether `mod` declares a root `flutter.swiftpm_model` tag covering `pub_tag.lock`."""
+    if not mod.is_root:
+        return False
+    for tag in mod.tags.swiftpm_model:
+        if tag.lock == None or tag.lock == pub_tag.lock:
+            return True
+    return False
+
+def _collect_pub_hub(
+        pub_tag,
+        selected_info,
+        user_overlay_roots,
+        pub_yaml,
+        first_locks,
+        has_standalone_swiftpm_model = False):
     """Checks one `flutter.pub` tag and classifies its lock for planning.
 
     Returns:
@@ -816,10 +756,22 @@ def _collect_pub_hub(pub_tag, selected_info, user_overlay_roots, pub_yaml, first
     cycle_error = cycle_breaks_lock_error(pub_tag.cycle_breaks, all_package_names, sdk_flutter)
     if cycle_error:
         fail(cycle_error)
-    defines_error = ios_plugin_defines_lock_error(pub_tag.ios_plugin_defines, all_package_names, sdk_flutter)
+    resolved_defines = resolve_apple_plugin_defines(hub_name, pub_tag.apple_plugin_defines, pub_tag.ios_plugin_defines)
+    if resolved_defines.error:
+        fail(resolved_defines.error)
+    if resolved_defines.warning:
+        # buildifier: disable=print
+        print("DEPRECATED: " + resolved_defines.warning)
+    resolved_deps = resolve_apple_plugin_deps(hub_name, pub_tag.apple_plugin_deps, pub_tag.ios_plugin_deps)
+    if resolved_deps.error:
+        fail(resolved_deps.error)
+    if resolved_deps.warning:
+        # buildifier: disable=print
+        print("DEPRECATED: " + resolved_deps.warning)
+    defines_error = apple_plugin_defines_lock_error(resolved_defines.defines, all_package_names, sdk_flutter)
     if defines_error:
         fail(defines_error)
-    deps_error = ios_plugin_deps_lock_error(pub_tag.ios_plugin_deps, all_package_names, sdk_flutter)
+    deps_error = apple_plugin_deps_lock_error(resolved_deps.deps, all_package_names, sdk_flutter)
     if deps_error:
         fail(deps_error)
 
@@ -845,10 +797,13 @@ def _collect_pub_hub(pub_tag, selected_info, user_overlay_roots, pub_yaml, first
         path_pkgs = path_pkgs,
         sdk_flutter = sdk_flutter,
         all_package_names = all_package_names,
+        apple_plugin_defines = resolved_defines.defines,
+        apple_plugin_deps = resolved_deps.deps,
         kinds = {name: str(info.get("dependency", "")) for name, info in lock_pkgs.items() if type(info) == "dict"},
         toolchain_info = toolchain_info,
         scope = struct(hosted = hosted, git = git),
         first_lock = _first_lock_message(hub_name, pub_tag.lock, first_locks[str(pub_tag.lock)]) if str(pub_tag.lock) in first_locks else "",
+        has_standalone_swiftpm_model = has_standalone_swiftpm_model,
     )
 
 # How deep pub workspaces nest under a lock's directory, at most, for
@@ -915,7 +870,7 @@ def _plan_hub_graph(module_ctx, hub, plans):
     sccs = plan_scope_sccs(sorted(raw.keys()), {}, [hub.hub_name], hub.hub_name, kept)
     return struct(raw = raw, kept = kept, sccs = sccs)
 
-def _hub_swiftpm_own(module_ctx, pub_tag):
+def _hub_swiftpm_own(module_ctx, pub_tag, checks_by_model = {}):
     """The hub's plugin to JSON of the plugin's `own` package and the directory it lies in, from its `swiftpm_model`."""
     if not pub_tag.swiftpm_model:
         return {}
@@ -923,21 +878,31 @@ def _hub_swiftpm_own(module_ctx, pub_tag):
 
     # `_declare_swiftpm_model_repos` validates and emits unknown-key warnings once per pin.
     check_model(model, str(pub_tag.swiftpm_model), warn = False)
+    version_check = checks_by_model.get(str(pub_tag.swiftpm_model), "")
     found = {}
     for name, plugin in model["plugins"].items():
         if "own" in plugin:
-            found[name] = json.encode({"own": plugin["own"], "root": model["roots"]["flutter_pub:" + name]})
+            entry = {"own": plugin["own"], "root": model["roots"]["flutter_pub:" + name]}
+            if version_check:
+                entry["version_check"] = version_check
+            found[name] = json.encode(entry)
     return found
 
 def _flutter_spoke_attrs(hub, name, graph, hook_settings, swiftpm_own = {}):
     """The attributes every Flutter package repository of the hub shares, plus its own native, cycle and hook ones."""
     pub_tag = hub.pub_tag
-    swiftpm_attrs = pub_spoke_swiftpm_attrs(pub_tag, include_ios_native_deps = True, plugin_name = name)
+    swiftpm_attrs = pub_spoke_swiftpm_attrs(
+        pub_tag,
+        include_ios_native_deps = True,
+        plugin_name = name,
+        has_standalone_swiftpm_model = hub.has_standalone_swiftpm_model,
+        apple_plugin_deps = hub.apple_plugin_deps,
+    )
     return dict(
         hub_name = hub.hub_name,
         cycle_deps = {dep: graph.sccs.members[dep] for dep in graph.raw[name] if dep in graph.sccs.members},
         hub_packages = "@%s//:pub_packages.json" % hub.hub_name,
-        plugin_defines = pub_tag.ios_plugin_defines.get(name, []),
+        plugin_defines = hub.apple_plugin_defines.get(name, []),
         overlay_roots = hub.overlay_roots,
         package_resolved = swiftpm_attrs.package_resolved,
         package_sha256 = swiftpm_attrs.package_sha256,
@@ -984,7 +949,11 @@ def _scc_member_spec(hub, member, plans, graph):
 def _emit_scc_spokes(hub, plans, graph, labels, swiftpm_own):
     """Creates one `flutter_pub_scc_package` per dependency cycle of the hub."""
     pub_tag = hub.pub_tag
-    swiftpm_attrs = pub_spoke_swiftpm_attrs(pub_tag, include_ios_native_deps = True)
+    swiftpm_attrs = pub_spoke_swiftpm_attrs(
+        pub_tag,
+        include_ios_native_deps = True,
+        has_standalone_swiftpm_model = hub.has_standalone_swiftpm_model,
+    )
     for repo in sorted(graph.sccs.merged.keys()):
         members = graph.sccs.merged[repo]
         for m in members:
@@ -1004,10 +973,10 @@ def _emit_scc_spokes(hub, plans, graph, labels, swiftpm_own):
             hub_packages = "@%s//:pub_packages.json" % hub.hub_name,
             members_json = json.encode([_scc_member_spec(hub, m, plans, graph) for m in members]),
             deps = sorted(outside.keys()),
-            ios_plugin_defines = {m: pub_tag.ios_plugin_defines[m] for m in members if m in pub_tag.ios_plugin_defines},
-            ios_plugin_deps = {
-                m: str(pub_tag.ios_plugin_deps[m])
-                for m in sorted(pub_tag.ios_plugin_deps)
+            apple_plugin_defines = {m: hub.apple_plugin_defines[m] for m in members if m in hub.apple_plugin_defines},
+            apple_plugin_deps = {
+                m: str(hub.apple_plugin_deps[m])
+                for m in sorted(hub.apple_plugin_deps)
                 if m in in_cycle
             },
             overlay_roots = hub.overlay_roots,
@@ -1018,7 +987,7 @@ def _emit_scc_spokes(hub, plans, graph, labels, swiftpm_own):
             pubspec_lock = pub_tag.lock,
         )
 
-def _emit_pub_hub(module_ctx, hub, plans, hook_settings):
+def _emit_pub_hub(module_ctx, hub, plans, hook_settings, checks_by_model = {}):
     """Generates one hub's repositories from its plan.
 
     Every package repository's attributes are its own: its coordinates, the
@@ -1031,7 +1000,7 @@ def _emit_pub_hub(module_ctx, hub, plans, hook_settings):
     pub_tag = hub.pub_tag
     graph = _plan_hub_graph(module_ctx, hub, plans)
     labels = {name: "@%s//:%s" % (hub_name, name) for name in hub.all_package_names}
-    swiftpm_own = _hub_swiftpm_own(module_ctx, pub_tag)
+    swiftpm_own = _hub_swiftpm_own(module_ctx, pub_tag, checks_by_model)
 
     for name in sorted(hub.hosted.keys()):
         pkg = hub.hosted[name]
@@ -1134,7 +1103,7 @@ def _hub_main_packages(module_ctx, hub, graph):
         return None
     return hub_main_packages(hub.all_package_names, hub.kinds, graph.raw, members)
 
-def _register_pub_hubs(module_ctx, selected_info, root_overlay_roots, pub_yaml, first_locks):
+def _register_pub_hubs(module_ctx, selected_info, root_overlay_roots, pub_yaml, first_locks, checks_by_model = {}):
     """Plans every `flutter.pub` tag with rules_dart's planner and generates its repositories.
 
     All hubs are planned together: one listing request per distinct hosted
@@ -1152,6 +1121,7 @@ def _register_pub_hubs(module_ctx, selected_info, root_overlay_roots, pub_yaml, 
                 hub_overlay_roots(root_overlay_roots, _overlay_roots_of_module(mod), mod.is_root),
                 pub_yaml,
                 first_locks,
+                has_standalone_swiftpm_model = _has_standalone_swiftpm_model(mod, pub_tag),
             ))
     hook_settings = lock_hook_settings(module_ctx, [
         struct(
@@ -1165,7 +1135,7 @@ def _register_pub_hubs(module_ctx, selected_info, root_overlay_roots, pub_yaml, 
     ], "") if hubs else {}
     if not any([hub.hosted or hub.git for hub in hubs]):
         for hub in hubs:
-            _emit_pub_hub(module_ctx, hub, {}, hook_settings.get(hub.hub_name, {}))
+            _emit_pub_hub(module_ctx, hub, {}, hook_settings.get(hub.hub_name, {}), checks_by_model)
         return None
 
     # The archive fallback scans through rules_dart's scanner; resolving its
@@ -1181,7 +1151,7 @@ def _register_pub_hubs(module_ctx, selected_info, root_overlay_roots, pub_yaml, 
         rule = "flutter.pub",
     )
     for hub, plans in zip(hubs, scope_plans):
-        _emit_pub_hub(module_ctx, hub, plans, hook_settings.get(hub.hub_name, {}))
+        _emit_pub_hub(module_ctx, hub, plans, hook_settings.get(hub.hub_name, {}), checks_by_model)
     return recorded
 
 def _overlay_roots_of_module(mod):
@@ -1229,15 +1199,31 @@ def _swiftpm_model_labels(module_ctx):
                     locks[key].append(pub_tag.lock)
     return [(labels[key], locks.get(key, [])) for key in sorted(labels.keys())]
 
+def _swiftpm_pin_target(label):
+    return _workspace_label(label.same_package_label("swiftpm_pin"))
+
 def _declare_swiftpm_model_repos(module_ctx, pub_yaml):
     """Declares one lazy `swift_<identity>_<sha256>` repository per package the model's plugins reach."""
+    flutter_swiftpm_host(name = "flutter_swiftpm_host")
+    checks = {}
+    checks_by_model = {}
+    binary_specs = {}
+    package_specs = {}
     declared = {}
-    for label, locks in _swiftpm_model_labels(module_ctx):
+    for index, (label, locks) in enumerate(_swiftpm_model_labels(module_ctx)):
         model = json.decode(module_ctx.read(label))
         check_model(model, str(label))
         stale = _stale_plugin_versions(model, label, locks, pub_yaml)
         if stale:
             fail("\n".join(stale))
+        check_id = "check_%d" % index
+        checks[check_id] = json.encode({
+            "file": _workspace_label(label),
+            "pin_target": _swiftpm_pin_target(label),
+            "swift": model["toolchain"]["swift"],
+        })
+        check_label = "@flutter_swiftpm_checks//:%s" % check_id
+        checks_by_model[str(label)] = check_label
         packages = model["packages"]
         reached = swiftpm_model_reached_packages(model)
 
@@ -1248,31 +1234,44 @@ def _declare_swiftpm_model_repos(module_ctx, pub_yaml):
         binary = swiftpm_binary_repos(model, reached)
         for identity in sorted(binary.keys()):
             for target, repo in sorted(binary[identity].items()):
-                if repo in declared:
-                    continue
-                declared[repo] = True
-                entry = packages[identity]["targets"][target]
-                swiftpm_binary_target(name = repo, identity = identity, target = target, url = entry["url"], checksum = entry["checksum"])
+                if repo not in binary_specs:
+                    entry = packages[identity]["targets"][target]
+                    binary_specs[repo] = {
+                        "identity": identity,
+                        "target": target,
+                        "url": entry["url"],
+                        "checksum": entry["checksum"],
+                        "version_checks": [check_label],
+                    }
+                elif check_label not in binary_specs[repo]["version_checks"]:
+                    binary_specs[repo]["version_checks"].append(check_label)
         for identity in sorted(reached.keys()):
             if repos[identity] in declared:
                 if declared[repos[identity]] != reached[identity]:
                     fail("swiftpm_model: package {} is reached through different targets by two models of this module; give each model its own module.".format(identity))
+                if check_label not in package_specs[repos[identity]]["version_checks"]:
+                    package_specs[repos[identity]]["version_checks"].append(check_label)
                 continue
             declared[repos[identity]] = reached[identity]
-            swiftpm_model_package(
-                binary_repos = binary.get(identity, {}),
-                reached_targets = reached[identity],
-                source_unused = swiftpm_binary_source_unused(packages[identity], reached[identity]),
-                name = repos[identity],
-                identity = identity,
-                package_json = json.encode(packages[identity]),
-                dep_repos = {dep: repos[dep] for dep in swiftpm_model_dep_packages(packages[identity])},
-            )
+            package_specs[repos[identity]] = {
+                "binary_repos": binary.get(identity, {}),
+                "reached_targets": reached[identity],
+                "source_unused": swiftpm_binary_source_unused(packages[identity], reached[identity]),
+                "identity": identity,
+                "package_json": json.encode(packages[identity]),
+                "dep_repos": {dep: repos[dep] for dep in swiftpm_model_dep_packages(packages[identity])},
+                "version_checks": [check_label],
+            }
+    flutter_swiftpm_checks(name = "flutter_swiftpm_checks", models = checks)
+    for repo in sorted(binary_specs.keys()):
+        swiftpm_binary_target(name = repo, **binary_specs[repo])
+    for repo in sorted(package_specs.keys()):
+        swiftpm_model_package(name = repo, **package_specs[repo])
+    return checks_by_model
 
 def _toolchain_extension(module_ctx):
     pub_yaml, first_locks = _read_pub_yaml(module_ctx)
-    _declare_swiftpm_model_repos(module_ctx, pub_yaml)
-    darwin_sdk = resolve_darwin_sdk_from_modules(module_ctx.modules)
+    checks_by_model = _declare_swiftpm_model_repos(module_ctx, pub_yaml)
 
     # Custom versions first: every later lookup resolves against the merged
     # tables, so a custom release behaves exactly like a stock one.
@@ -1287,7 +1286,7 @@ def _toolchain_extension(module_ctx):
     lock_flutter_constraints = _collect_lock_floors(module_ctx, pub_yaml)
 
     registrations = _collect_registrations(module_ctx.modules)
-    selected_info = _register_all_toolchains(module_ctx, registrations, merged, lock_flutter_constraints, darwin_sdk, version_pins)
+    selected_info = _register_all_toolchains(module_ctx, registrations, merged, lock_flutter_constraints, version_pins)
 
     # Collect user-supplied overlay roots from `flutter.plugin_overlays(...)`
     # tags. Each hub consults the root module's roots first, then its own
@@ -1299,7 +1298,7 @@ def _toolchain_extension(module_ctx):
             root_overlay_roots.extend(_overlay_roots_of_module(mod))
 
     # Handle flutter.pub() tags — resolve pubspec.lock with Flutter SDK support.
-    recorded = _register_pub_hubs(module_ctx, selected_info, root_overlay_roots, pub_yaml, first_locks)
+    recorded = _register_pub_hubs(module_ctx, selected_info, root_overlay_roots, pub_yaml, first_locks, checks_by_model)
 
     # Which repositories are those hubs, for an app's default `pub_packages`,
     # and what gen-l10n writes for each project of their locks.
@@ -1327,12 +1326,17 @@ def _toolchain_extension(module_ctx):
 flutter = module_extension(
     implementation = _toolchain_extension,
     tag_classes = {
-        "toolchain": flutter_toolchain,
-        "version": flutter_version,
+        "toolchain": _flutter_toolchain,
+        "version": _flutter_version,
         "pub": flutter_pub_tag,
         "plugin_overlays": _flutter_plugin_overlays,
         "swiftpm_model": _flutter_swiftpm_model,
-        "darwin_sdk": _flutter_darwin_sdk,
     },
     doc = "Installs a Flutter SDK toolchain and optionally resolves pub dependencies including Flutter SDK packages.",
 )
+
+# Pin extensions also exported here so all Bzlmod extensions live in one file;
+# the legacy loads from `//flutter:android.bzl` and `//flutter:ios.bzl` point
+# to these same extension definitions and share the same canonical repositories.
+android_model = _android_model
+apple_model = _apple_model

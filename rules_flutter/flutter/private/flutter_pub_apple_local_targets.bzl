@@ -357,7 +357,7 @@ def _render_swift_local(plugin, platform, target, selected, settings, plugin_def
         target: The local target struct from `plugin_local_targets`.
         selected: The selector's `struct(srcs, ...)` for the target.
         settings: The Swift setting entries.
-        plugin_defines: The plugin's `ios_plugin_defines` entries.
+        plugin_defines: The plugin's `apple_plugin_defines` entries.
         product_labels: The SwiftPM product labels the plugin's primary target links.
 
     Returns:
@@ -435,7 +435,7 @@ def _render_objc_local(plugin, platform, target, selected, settings, plugin_defi
         target: The local target struct from `plugin_local_targets`.
         selected: The selector's file struct.
         settings: The clang setting entries.
-        plugin_defines: The plugin's `ios_plugin_defines` entries.
+        plugin_defines: The plugin's `apple_plugin_defines` entries.
         product_labels: The SwiftPM product labels the plugin's primary target links.
 
     Returns:
@@ -465,22 +465,6 @@ def _render_objc_local(plugin, platform, target, selected, settings, plugin_defi
     ])
     return "\n".join(lines)
 
-def _selected_xtool_files(selected):
-    """Collect the compilable files a local target contributes to xtool.
-
-    Args:
-        selected: The selector's file struct.
-
-    Returns:
-        The file path list.
-    """
-    return (
-        getattr(selected, "srcs", []) +
-        getattr(selected, "c_srcs", []) +
-        getattr(selected, "public_hdrs", []) +
-        getattr(selected, "private_hdrs", [])
-    )
-
 def _settings_for(target, selected):
     """Pick the translated settings matching a target's source language.
 
@@ -505,7 +489,7 @@ def _render_target_library(plugin, platform, target, selected, plugin_defines, p
         platform: `"ios"` or `"macos"`.
         target: The local target struct.
         selected: The selector's file struct.
-        plugin_defines: The plugin's `ios_plugin_defines` entries.
+        plugin_defines: The plugin's `apple_plugin_defines` entries.
         product_labels: The SwiftPM product labels the primary target links.
 
     Returns:
@@ -532,41 +516,38 @@ def render_local_target_blocks(plugin, platform, targets, files_by_target, plugi
         platform: `"ios"` or `"macos"`.
         targets: The `plugin_local_targets(...).targets` list.
         files_by_target: Dict of target name to the selector's result.
-        plugin_defines: The plugin's `ios_plugin_defines` entries, forwarded to
+        plugin_defines: The plugin's `apple_plugin_defines` entries, forwarded to
             every rendered target so a reached sibling compiles like the
             primary target.
         product_labels: The SwiftPM product labels the primary target links, which every
             reached sibling gets too.
 
     Returns:
-        `struct(ok, error, text, labels, xtool_files)`.
+        `struct(ok, error, text, labels)`.
     """
     blocks = []
     labels = []
-    xtool_files = []
     for target in targets:
         selected = files_by_target.get(target.name, files_by_target.get(target.name.lower()))
         if selected == None:
             err = local_missing_dir_error(plugin, target.name, target.dir)
-            return struct(ok = False, error = err, text = "", labels = [], xtool_files = [])
+            return struct(ok = False, error = err, text = "", labels = [])
         if not getattr(selected, "ok", True):
             err = getattr(selected, "error", "unknown selector failure")
-            return struct(ok = False, error = err, text = "", labels = [], xtool_files = [])
+            return struct(ok = False, error = err, text = "", labels = [])
         if getattr(selected, "srcs", []) and getattr(selected, "c_srcs", []):
             err = "Flutter plugin %r: local target %r mixes Swift and C-family sources." % (plugin, target.name)
-            return struct(ok = False, error = err, text = "", labels = [], xtool_files = [])
+            return struct(ok = False, error = err, text = "", labels = [])
         rendered = _render_target_library(plugin, platform, target, selected, plugin_defines, product_labels)
         if not rendered.ok:
             return rendered
         blocks.append(rendered.text)
         labels.append(":" + local_library_name(plugin, platform, target.name))
-        xtool_files.extend(_selected_xtool_files(selected))
     return struct(
         ok = True,
         error = "",
         text = "\n\n".join(blocks),
         labels = labels,
-        xtool_files = sorted(xtool_files),
     )
 
 _LOCAL_OBJC_MACRO_LOAD = (
@@ -586,19 +567,18 @@ def _local_deps_block(labels):
     items = ["        %s," % starlark_string_literal(label) for label in labels]
     return "    deps = [\n%s\n    ],\n" % "\n".join(items)
 
-def _local_target_block(content, plugin, platform, suffix):
+def _local_target_block(content, plugin, platform):
     """Split the rendered BUILD around one primary library target.
 
     Args:
         content: The rendered spoke BUILD content.
         plugin: The pub plugin name.
         platform: `"ios"` or `"macos"`.
-        suffix: `""` for the rules_apple library, `"_xtool"` for xtool.
 
     Returns:
         `struct(found, head, block, tail)`.
     """
-    marker = '    name = "%s_apple_%s%s",\n' % (plugin, platform, suffix)
+    marker = '    name = "%s_apple_%s",\n' % (plugin, platform)
     head, sep, tail = content.partition(marker)
     block, vis_sep, vis_tail = tail.partition("\n    visibility = ")
     if not sep or not vis_sep:
@@ -648,50 +628,13 @@ def _patch_device_deps(content, plugin, platform, labels):
     Returns:
         The patched BUILD content.
     """
-    parts = _local_target_block(content, plugin, platform, "")
+    parts = _local_target_block(content, plugin, platform)
     if not parts.found:
         fail("Flutter plugin %r: expected a `%s_apple_%s` library target for its local targets." % (plugin, plugin, platform))
     items = [starlark_string_literal(label) for label in labels]
     patched = _local_insert_into_list(parts.block, "deps", items)
     block = patched.block if patched.found else parts.block + "\n" + _local_deps_block(labels)
     return parts.head + block + parts.tail
-
-def _patch_xtool_srcs(content, plugin, platform, files):
-    """Append the local targets' files to the primary xtool library's srcs.
-
-    Args:
-        content: The rendered spoke BUILD content.
-        plugin: The pub plugin name.
-        platform: `"ios"` or `"macos"`.
-        files: The local target file paths.
-
-    Returns:
-        The patched BUILD content.
-    """
-    parts = _local_target_block(content, plugin, platform, "_xtool")
-    if not parts.found:
-        fail("Flutter plugin %r: expected a `%s_apple_%s_xtool` library target for its local targets." % (plugin, plugin, platform))
-    items = [starlark_string_literal(path) for path in files]
-    marker = "    srcs = "
-    start = parts.block.find(marker)
-    if start < 0:
-        fail("Flutter plugin %r: expected `srcs` on `%s_apple_%s_xtool`." % (plugin, plugin, platform))
-    value_start = start + len(marker)
-    rest = parts.block[value_start:]
-    additions = "\n".join(["        %s," % item for item in items])
-    is_glob = rest.startswith("glob(")
-    close_marker = "\n    )," if is_glob else "\n    ]"
-    close = rest.find(close_marker)
-    if close < 0:
-        fail("Flutter plugin %r: malformed `srcs` on `%s_apple_%s_xtool`." % (plugin, plugin, platform))
-    if is_glob:
-        split_pos = close + len("\n    )")
-        patched_rest = rest[:split_pos] + " + [\n" + additions + "\n    ]" + rest[split_pos:]
-    elif rest.startswith("["):
-        patched_rest = rest[:close] + "\n" + additions + rest[close:]
-    else:
-        fail("Flutter plugin %r: unsupported `srcs` on `%s_apple_%s_xtool`." % (plugin, plugin, platform))
-    return parts.head + parts.block[:value_start] + patched_rest + parts.tail
 
 # What `with_apple_swiftpm_deps` gives a library that links model packages.
 _SWIFT_PACKAGE_COPTS = '\n    copts = ["-DSWIFT_PACKAGE"],'
@@ -777,10 +720,7 @@ def _merge_existing_objc_copts(block, start, entries):
     return None
 
 def _patch_primary_settings(content, plugin, platform, attrs):
-    """Add the primary target's translated settings to its rules_apple library.
-
-    The `xtool` library is left as it is: it refuses `objc_copts` and `private_includes`, and its
-    one compile takes no target-local settings (as for the plugin's other targets).
+    """Add the primary target's translated settings to its library.
 
     Args:
         content: The rendered spoke BUILD content.
@@ -793,7 +733,7 @@ def _patch_primary_settings(content, plugin, platform, attrs):
     """
     if not attrs:
         return content
-    parts = _local_target_block(content, plugin, platform, "")
+    parts = _local_target_block(content, plugin, platform)
     if not parts.found:
         fail("Flutter plugin %r: expected a `%s_apple_%s` library target for its settings." % (plugin, plugin, platform))
     block = parts.block
@@ -837,8 +777,6 @@ def with_apple_local_targets(content, plugin, platform, rendered):
         return content
     content = content + "\n" + rendered.text
     content = _patch_device_deps(content, plugin, platform, rendered.labels)
-    if rendered.xtool_files:
-        content = _patch_xtool_srcs(content, plugin, platform, rendered.xtool_files)
     if "flutter_apple_plugin_objc_library(" in rendered.text and _LOCAL_OBJC_MACRO_LOAD not in content:
         content = _LOCAL_OBJC_MACRO_LOAD + "\n" + content
     return content

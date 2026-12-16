@@ -27,9 +27,11 @@ load("@rules_apple//apple/internal:framework_import_support.bzl", "framework_imp
 
 # buildifier: disable=bzl-visibility
 load("@rules_apple//apple/internal:providers.bzl", "new_applebinaryinfo", "new_applebundleinfo")
-load("//flutter:providers.bzl", "FlutterApplicationInfo", "FlutterDarwinFrameworkInfo")
+load("//flutter:providers.bzl", "FlutterApplicationInfo")
+load("//flutter/private:apple_backend.bzl", "apple_backend_flag_attr", "apple_backend_flag_error")
 load("//flutter/private:constants.bzl", "MACOS_MINIMUM_OS_VERSION")
 load("//flutter/private:macos_one_cpu.bzl", "MACOS_ONE_CPU_ATTR")
+load("//flutter/private:validation.bzl", "warn_minimum_os_version_mismatch")
 
 visibility(["//flutter/..."])
 
@@ -204,7 +206,7 @@ def _flutter_macos_framework_impl(ctx):
     the versioned layout travels between actions ONLY as the deterministic
     `App.framework.zip` below — never as a tree artifact. Every consumer
     extracts it locally with the rules' own tools (`extractFrameworkZip` in
-    `macho_edit.dart`, used directly and via `xtool_pack.dart`), which
+    `macho_edit.dart`), which
     recreate the `Versions/Current`, `App`, and `Resources` symlinks exactly.
 
     The assembly runs in `<App.framework.zip>.stage`, a staging directory that
@@ -229,6 +231,7 @@ def _flutter_macos_framework_impl(ctx):
     bundle. The zip's inputs no longer include the kernel, so a Dart edit
     does not rebuild it. A release or profile build ignores the attribute.
     """
+    apple_backend_flag_error(ctx)
     app_info = ctx.attr.application[FlutterApplicationInfo]
     flutter_toolchain = ctx.toolchains["@rules_flutter//flutter:toolchain_type"]
     if not flutter_toolchain:
@@ -240,7 +243,14 @@ def _flutter_macos_framework_impl(ctx):
     flutter_sdk_info = flutter_toolchain.flutter_sdk_info
     is_debug = app_info.is_debug
     flutter_assets = app_info.flutter_assets
-    minimum_os_version = ctx.attr.minimum_os_version
+    minimum_os_version = ctx.attr.minimum_os_version or MACOS_MINIMUM_OS_VERSION
+    warn_minimum_os_version_mismatch(
+        ctx,
+        "flutter_macos_app",
+        "flutter_macos_framework",
+        app_info,
+        minimum_os_version,
+    )
     target_arch = apple_support.target_arch_from_rule_ctx(ctx)
     stub_arch = "arm64" if target_arch == "arm64" else "x86_64"
 
@@ -311,13 +321,6 @@ def _flutter_macos_framework_impl(ctx):
             deps = [],
             framework_imports = [framework_zip],
         ),
-        FlutterDarwinFrameworkInfo(
-            framework_name = "App",
-            framework_files = depset([framework_zip]),
-            framework_dir = framework_zip.path,
-            headers = depset(),
-            is_dynamic = True,
-        ),
     ]
 
 flutter_macos_framework = rule(
@@ -325,6 +328,7 @@ flutter_macos_framework = rule(
     attrs = dicts.add(
         apple_support.platform_constraint_attrs(),
         {
+            "_apple_backend": apple_backend_flag_attr(),
             "allow_non_macho": attr.string_list(
                 doc = "Explicit allow-list of binary or framework names allowed to pass through unpatched when they are not 64-bit or universal Mach-O binaries. A 64-bit or universal Mach-O binary is always patched (and stripped when requested); patch failures are errors even for allowed names.",
                 default = [],
@@ -335,8 +339,8 @@ flutter_macos_framework = rule(
                 providers = [FlutterApplicationInfo],
             ),
             "minimum_os_version": attr.string(
-                doc = "Minimum macOS deployment target version.",
-                default = MACOS_MINIMUM_OS_VERSION,
+                doc = "Minimum macOS deployment target version. Defaults to `MACOS_MINIMUM_OS_VERSION` when empty.",
+                default = "",
             ),
             "split_debug_kernel": attr.bool(
                 doc = "Leave the debug (JIT) `kernel_blob.bin` out of `App.framework.zip`, so a Dart edit does not rebuild the zip. The bundle must then carry a `flutter_macos_kernel_blob` target at `Frameworks/App.framework/Versions/A/Resources/flutter_assets`, or the app has no Dart code. Ignored by a release or profile build. `flutter_macos_app` sets it on the `rules_apple` backend.",

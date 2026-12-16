@@ -152,7 +152,6 @@ WORKFLOWS = {
             "e2e/smoke": "e2e-linux-small",
             "e2e/swiftpm_model_reader": "e2e-linux-small",
             "e2e/windows_example": "e2e-windows",
-            "e2e/xtool_sdk_invalid": "unit-tests",
         },
         "parts_of_others": [
             # Examples that no workflow ran before this table either.

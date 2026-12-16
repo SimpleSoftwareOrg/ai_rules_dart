@@ -131,38 +131,10 @@ bazel_dep(name = "buildifier_prebuilt", version = "10.1.0", dev_dependency = Tru
 bazel_dep(name = "bazelrc-preset.bzl", version = "1.9.2", dev_dependency = True)
 bazel_dep(name = "rules_testing", version = "0.9.0", dev_dependency = True)
 
-# LLVM backs the opt-in xtool Darwin SDK backend (`flutter.darwin_sdk`): the
-# `@flutter_xtool_darwin_sdk` repo symlinks the hermetic LLVM `bin`/`lib` trees
-# for the exec host, and only then — when a bundle is configured, or for this
-# repo's own hermetic-LLVM script tests. The dep stays non-dev because the
-# import below must resolve for every consumer: `use_extension` on llvm's
-# toolchain extension joins llvm's own instance of it (no tags needed here),
-# and `use_repo` imports the per-host prebuilt-toolchain repos into this
-# module's mapping, where the xtool repo rule resolves the one entry it
-# needs. The names mirror the `use_repo` list in llvm's own MODULE.bazel.
-# Plain consumers only pay the module-graph edge (see docs/dependencies.md):
-# no LLVM archive is fetched and no C/C++ toolchain is registered for them.
-# The eight LLVM toolchain registrations below stay dev-only: this repo's own
-# builds need them, consumers never see them.
-# llvm 0.8.17 is the floor: the xtool Darwin SDK path loads
-# `@llvm//extensions:llvm_toolchain_minimal.bzl` and resolves the
-# `llvm-toolchain-minimal-<os>-<cpu>` repos this module imports below, and
-# the repo's own hermetic tests use `@llvm//toolchain:*`. llvm 0.8.17 itself
-# asks for rules_cc 0.2.22, bazel_skylib 1.9.0 and rules_go 0.62.0, but
-# ai_rules_dart asks for even higher versions of all three, so those
-# lifts are attributed there in docs/dependencies.md.
-bazel_dep(name = "llvm", version = "0.8.17")
-
-llvm_toolchain_minimal = use_extension("@llvm//extensions:llvm_toolchain_minimal.bzl", "llvm_toolchain_minimal")
-use_repo(
-    llvm_toolchain_minimal,
-    "llvm-toolchain-minimal-darwin-amd64",
-    "llvm-toolchain-minimal-darwin-arm64",
-    "llvm-toolchain-minimal-linux-amd64",
-    "llvm-toolchain-minimal-linux-arm64",
-    "llvm-toolchain-minimal-windows-amd64",
-    "llvm-toolchain-minimal-windows-arm64",
-)
+# LLVM's hermetic C/C++ toolchains and tools (`@llvm//toolchain:*`,
+# `@llvm//tools:*`) serve only this repository's own builds and tests, so the
+# dependency is dev-only: a consumer's module graph has no `llvm`.
+bazel_dep(name = "llvm", version = "0.8.17", dev_dependency = True)
 
 local_path_override(
     module_name = "ai_rules_dart",
@@ -229,11 +201,8 @@ single_version_override(
 )
 
 # Hermetic LLVM C++ toolchains for this repo's own builds only. Consumers
-# never see them: e2e workspaces and xtool users register the LLVM toolchains
-# they need in their own root modules. (The xtool Darwin cross-toolchains are
-# separate: `@flutter_xtool_darwin_sdk//:all` below stays registered for
-# everyone, but its toolchains are gated on the opt-in `use_xtool_backend`
-# setting, so they never participate in toolchain resolution otherwise.)
+# never see them: e2e workspaces register the LLVM toolchains they need in
+# their own root modules.
 register_toolchains(
     "@llvm//toolchain:linux_aarch64_to_linux_aarch64",
     "@llvm//toolchain:linux_aarch64_to_linux_x86_64",
@@ -269,7 +238,7 @@ flutter = use_extension("//flutter:extensions.bzl", "flutter")
 # selectable with `flutter.toolchain(flutter_version = "3.50.3")` in the root
 # module.
 flutter.toolchain(flutter_version = "3.47.9")
-use_repo(flutter, "flutter_android_engine_arm64", "flutter_android_engine_x64", "flutter_android_headless_runtime", "flutter_chrome_headless_shell", "flutter_dev_root", "flutter_ios_engine", "flutter_ios_engine_profile", "flutter_linux_headless_runtime", "flutter_macos_engine", "flutter_material_fonts", "flutter_projects", "flutter_pub_hubs", "flutter_sdk_source", "flutter_sky_engine", "flutter_toolchains", "flutter_web_sdk", "flutter_xtool_darwin_sdk", "rules_flutter_tools")
+use_repo(flutter, "flutter_android_engine_arm64", "flutter_android_engine_x64", "flutter_android_headless_runtime", "flutter_chrome_headless_shell", "flutter_dev_root", "flutter_ios_engine", "flutter_ios_engine_profile", "flutter_linux_headless_runtime", "flutter_macos_engine", "flutter_material_fonts", "flutter_projects", "flutter_pub_hubs", "flutter_sdk_source", "flutter_sky_engine", "flutter_swiftpm_checks", "flutter_swiftpm_host", "flutter_toolchains", "flutter_web_sdk", "rules_flutter_tools")
 
 register_toolchains("@flutter_toolchains//:all")
 

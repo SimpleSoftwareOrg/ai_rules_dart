@@ -17,11 +17,12 @@ String get _rules =>
     rulesFlutterRepo.isEmpty ? '@rules_flutter' : '@@$rulesFlutterRepo';
 
 /// The aspect that brings the application's files onto disk.
-String get devFilesAspect => '$_rules//flutter:dev_files.bzl%flutter_dev_files';
+String get devFilesAspect =>
+    '$_rules//flutter/internal:dev_files.bzl%flutter_dev_files';
 
 /// The aspect that names the packages below the app's dev dependencies.
 String get devPackagesAspect =>
-    '$_rules//flutter:dev_files.bzl%flutter_dev_packages';
+    '$_rules//flutter/internal:dev_files.bzl%flutter_dev_packages';
 
 /// The profile-mode flag of the rules.
 String get profileFlag => '--$_rules//flutter:profile';

@@ -1,7 +1,9 @@
 """A rule that runs link hooks itself, as a rule compiling its own kernel must."""
 
 load("@rules_dart//dart:providers.bzl", "DartInfo", "DartRecordedUsesInfo")
-load("@rules_dart//dart:utils.bzl", "dart_link_hook_actions", "link_hook_runner_attr")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/internal:utils.bzl", "dart_link_hook_actions", "link_hook_runner_attr")
 
 visibility("private")
 

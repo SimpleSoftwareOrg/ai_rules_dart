@@ -463,6 +463,11 @@ func claimedOutputs(f *rule.File) map[string]bool {
 
 // codegenRules writes the rules of a Dart package in its own directory.
 func codegenRules(args language.GenerateArgs, cg *codegen, pkgName string, files []scannedFile, splitDirs map[string]bool) language.GenerateResult {
+	isFlutterPkg := flutterRulesEnabled(args.Config) && isFlutterPubspec(args.Dir)
+	var l10nOuts map[string]bool
+	if isFlutterPkg {
+		l10nOuts = l10nGeneratedFiles(args.Dir)
+	}
 	var extensions []buildExtension
 	if cg != nil {
 		extensions = cg.extensions
@@ -473,12 +478,22 @@ func codegenRules(args language.GenerateArgs, cg *codegen, pkgName string, files
 			"in %s cannot declare it. Delete that BUILD file to let Gazelle write the package's rules in %s.",
 			rootLabel(args.Rel), u, splitDirOf(u, splitDirs), rootLabel(args.Rel), rootLabel(args.Rel))
 	}
-	outs := pred.outs
+	var outs []string
+	for _, o := range pred.outs {
+		if !l10nOuts[o] {
+			outs = append(outs, o)
+		}
+	}
 	// Generated files the sources name, whoever writes them: in sources as
 	// labels, never as the checked-in copy.
 	outSet := map[string]bool{}
-	for _, o := range append(append([]string{}, outs...), pred.claimed...) {
+	for _, o := range outs {
 		outSet[o] = true
+	}
+	for _, o := range pred.claimed {
+		if !l10nOuts[o] {
+			outSet[o] = true
+		}
 	}
 	byPath := map[string]scannedFile{}
 	for _, f := range files {
@@ -489,8 +504,9 @@ func codegenRules(args language.GenerateArgs, cg *codegen, pkgName string, files
 	// The dart_build_runner reads the whole package: its deps are what any
 	// of the package's files imports.
 	all := newImportSet(pkgName)
+	all.preferFlutterHub = isFlutterPkg
 	for _, f := range files {
-		if !f.Split && f.Dart {
+		if !f.Split && f.Dart && !l10nOuts[f.Path] {
 			all.add(f)
 		}
 	}
@@ -500,8 +516,9 @@ func codegenRules(args language.GenerateArgs, cg *codegen, pkgName string, files
 	// but what it imports counts).
 	var libSrcs []string
 	libImports := newImportSet(pkgName)
+	libImports.preferFlutterHub = isFlutterPkg
 	for _, f := range files {
-		if f.Split || !f.Dart || !strings.HasPrefix(f.Path, "lib/") {
+		if f.Split || !f.Dart || !strings.HasPrefix(f.Path, "lib/") || l10nOuts[f.Path] {
 			continue
 		}
 		libImports.add(f)
@@ -514,29 +531,53 @@ func codegenRules(args language.GenerateArgs, cg *codegen, pkgName string, files
 			libSrcs = append(libSrcs, ":"+o)
 		}
 	}
+	libKind := "dart_library"
+	otherKind := "flutter_library"
+	if isFlutterPkg {
+		libKind = "flutter_library"
+		otherKind = "dart_library"
+	}
 	if len(libSrcs) > 0 {
-		sort.Strings(libSrcs)
-		r := rule.NewRule("dart_library", pkgName)
-		r.SetAttr("srcs", libSrcs)
-		r.SetAttr("package_name", pkgName)
-		r.SetAttr("visibility", []string{"//visibility:public"})
-		res.Gen = append(res.Gen, r)
-		res.Imports = append(res.Imports, libImports)
+		skipLib, emptyLib := transitionRules(args.Config, args.File, otherKind, func(old *rule.Rule) bool {
+			return old.Name() == pkgName || old.AttrString("package_name") == pkgName
+		})
+		res.Empty = append(res.Empty, emptyLib...)
+		if !skipLib {
+			sort.Strings(libSrcs)
+			r := rule.NewRule(libKind, pkgName)
+			r.SetAttr("srcs", libSrcs)
+			r.SetAttr("package_name", pkgName)
+			r.SetAttr("visibility", []string{"//visibility:public"})
+			res.Gen = append(res.Gen, r)
+			res.Imports = append(res.Imports, libImports)
+		}
 	}
 
 	// Binaries: each file directly in bin/, and each file of tool/ or
 	// example/ with a main(), with the files of its directory it reaches.
 	// Tests: each test/**_test.dart, with the test/ helpers it reaches.
+	testKind := testKindOf(args.Config, isFlutterPkg)
 	for _, f := range files {
-		if f.Split || !f.Dart || outSet[f.Path] || !isEntry(f) {
+		if f.Split || !f.Dart || outSet[f.Path] || l10nOuts[f.Path] || !isEntry(f) {
 			continue
 		}
 		kind, name, scope := entryRule(f.Path)
+		if scope == "test/" {
+			kind = testKind
+		}
 		if name == pkgName {
 			// `bin/<package>.dart` is common; the library has the name.
 			name += "_" + strings.TrimSuffix(scope, "/")
 		}
+		skipEntry, emptyEntry := transitionRules(args.Config, args.File, oppositeTestKind(kind), func(old *rule.Rule) bool {
+			return old.Name() == name || mainPath(old) == f.Path
+		})
+		res.Empty = append(res.Empty, emptyEntry...)
+		if skipEntry {
+			continue
+		}
 		srcs, imports := reach(f, scope, pkgName, byPath, outSet)
+		imports.preferFlutterHub = isFlutterPkg || kind == "flutter_test"
 		if len(libSrcs) > 0 && imports.packages[pkgName] {
 			// The library of this file, not one of the same package_name
 			// that a BUILD file left from the per-directory layout declares.
@@ -544,6 +585,9 @@ func codegenRules(args language.GenerateArgs, cg *codegen, pkgName string, files
 			imports.local = append(imports.local, ":"+pkgName)
 		}
 		r := rule.NewRule(kind, name)
+		if kind == "flutter_test" {
+			r.SetAttr("package_name", pkgName)
+		}
 		r.SetAttr("main", f.Path)
 		if len(srcs) > 0 {
 			r.SetAttr("srcs", srcs)
@@ -551,6 +595,7 @@ func codegenRules(args language.GenerateArgs, cg *codegen, pkgName string, files
 		res.Gen = append(res.Gen, r)
 		res.Imports = append(res.Imports, imports)
 	}
+	maybeWarnIntegrationTests(args, isFlutterPkg)
 
 	existing := ""
 	taken := map[string]bool{}
@@ -575,7 +620,7 @@ func codegenRules(args language.GenerateArgs, cg *codegen, pkgName string, files
 	}
 	// A package that imports Flutter needs an SDK summary with Flutter's
 	// `dart:ui`: the builders' analyzer resolves its sources against it.
-	flutter := all.packages["flutter"] || all.packages["flutter_test"]
+	flutter := isFlutterPkg || all.packages["flutter"] || all.packages["flutter_test"]
 	// Without code generation (cg nil), a dart_build_runner or SDK summary in
 	// the file is a person's: it stays.
 	if len(outs) > 0 {

@@ -16,7 +16,7 @@ load(
     "dart_test",
     "dart_wasm_binary",
 )
-load("//dart:utils.bzl", "dart_test_kernel")
+load("//dart/internal:utils.bzl", "dart_test_kernel")
 load(
     "//dart/tests:executable_package_test.bzl",
     "executable_package_clean_closure_test",
@@ -435,7 +435,6 @@ executable_package_refused_test(
 dart_wasm_binary(
     name = "wasm_pubspec_bad_version",
     package_name = "exec_pkg",
-    identity_from_pubspec = True,
     language_version = "3.7",
     main = "tool/exec_main.dart",
     tags = ["manual"],
@@ -445,6 +444,6 @@ dart_wasm_binary(
 executable_package_refused_test(
     name = "wasm_pubspec_bad_version_test",
     size = "small",
-    message = "is package \"exec_pkg\" at language version 3.7, the version its directory's pubspec.yaml gives, but @@//dart/tests/exec_package_fixture:lib, the same package, states 3.8",
+    message = "states package \"exec_pkg\" at language version 3.7, but @@//dart/tests/exec_package_fixture:lib, the same package, states 3.8",
     target_under_test = ":wasm_pubspec_bad_version",
 )

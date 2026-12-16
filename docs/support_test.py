@@ -10,6 +10,7 @@ decide them and fails, naming both values, when one differs:
 - rules_flutter/flutter/private/sdk_lines.bzl (`FLUTTER_SDK_LINES`)
 - rules_flutter/flutter/private/constants.bzl (the lowest iOS and macOS)
 - rules_dart/dart/private/versions.bzl (`TOOL_VERSIONS`)
+- rules_dart/dart/private/dart_analyzer_summary.bzl (`ANALYZER_MIN_LANGUAGE_VERSION`, `ANALYZER_MAX_LANGUAGE_VERSION`)
 - `bazel_compatibility` and the default toolchain in both MODULE.bazel files
 
 The Android Gradle plugin pair of each line in sdk_lines.bzl must also be what
@@ -39,15 +40,18 @@ FLUTTER_VERSIONS = "rules_flutter/flutter/private/versions.bzl"
 SDK_LINES = "rules_flutter/flutter/private/sdk_lines.bzl"
 CONSTANTS = "rules_flutter/flutter/private/constants.bzl"
 DART_VERSIONS = "rules_dart/dart/private/versions.bzl"
+ANALYZER_SUMMARY = "rules_dart/dart/private/dart_analyzer_summary.bzl"
 DART_MODULE = "rules_dart/MODULE.bazel"
 FLUTTER_MODULE = "rules_flutter/MODULE.bazel"
 READMES = ("README.md", "rules_dart/README.md", "rules_flutter/README.md")
-INPUTS = (PAGE, FLUTTER_VERSIONS, SDK_LINES, CONSTANTS, DART_VERSIONS, DART_MODULE, FLUTTER_MODULE) + READMES
+INPUTS = (PAGE, FLUTTER_VERSIONS, SDK_LINES, CONSTANTS, DART_VERSIONS, ANALYZER_SUMMARY, DART_MODULE, FLUTTER_MODULE) + READMES
 FLUTTER_E2E = "rules_flutter/e2e"
 EXPERIMENTAL_E2E = ("android_agp812",)
 
 STATES = ("tested", "listed, not tested", "not supported")
 VERSION = r"\d+\.\d+\.\d+"
+PINNED_ENGINE = "pinned analyzer worker"
+FALLBACK_ENGINE = "stock SDK dart analyze fallback"
 
 
 def read_inputs(root=ROOT):
@@ -135,11 +139,18 @@ def code_facts(files):
         if not m:
             raise ValueError("%s: no %s_MINIMUM_OS_VERSION" % (CONSTANTS, os_name))
         minimum_os[os_name.lower()] = m.group(1)
+    analyzer_range = {}
+    for bound in ("MIN", "MAX"):
+        m = re.search(r'^ANALYZER_%s_LANGUAGE_VERSION = "([^"]+)"' % bound, files[ANALYZER_SUMMARY], re.M)
+        if not m:
+            raise ValueError("%s: no ANALYZER_%s_LANGUAGE_VERSION" % (ANALYZER_SUMMARY, bound))
+        analyzer_range[bound.lower()] = m.group(1)
     return {
         "flutter_versions": _keys(_dict_block(files[FLUTTER_VERSIONS], "FLUTTER_VERSIONS", FLUTTER_VERSIONS)),
         "flutter_lines": list(agp),
         "agp": agp,
         "dart_versions": _keys(_dict_block(files[DART_VERSIONS], "TOOL_VERSIONS", DART_VERSIONS)),
+        "analyzer_range": (analyzer_range["min"], analyzer_range["max"]),
         "flutter_default": _module_value(
             files[FLUTTER_MODULE], r'^flutter\.toolchain\(flutter_version = "([^"]+)"\)', FLUTTER_MODULE, "default flutter.toolchain"),
         "dart_default": _module_value(
@@ -205,15 +216,19 @@ def page_facts(text):
     line_col = _column(header, "Line", heading)
     release_col = _column(header, "Release", heading)
     dart_col = _column(header, "Its Dart", heading)
+    flutter_engine_col = _column(header, "Analyzer engine", heading)
     note_col = _column(header, "Note", heading)
     flutter_rows = [r for r in rows if re.fullmatch(r"\d+\.\d+", _strip(r[line_col]))]
     flutter_defaults = [_strip(r[release_col]) for r in flutter_rows if "the default" in r[note_col]]
 
     heading, header, rows = _table(tables, "Dart")
     version_col = _column(header, "Version", heading)
+    dart_engine_col = _column(header, "Analyzer engine", heading)
     dart_note_col = _column(header, "Note", heading)
     dart_rows = [r for r in rows if re.fullmatch(VERSION, _strip(r[version_col]))]
     dart_defaults = [_strip(r[version_col]) for r in dart_rows if "the default" in r[dart_note_col]]
+    range_matches = re.findall(r"Pinned analyzer worker \(`(\d+\.\d+)`–`(\d+\.\d+)`\)", text)
+    analyzer_range = range_matches[0] if len(range_matches) == 1 else None
 
     heading, header, rows = _table(tables, "Bazel")
     floors = re.findall(r"(%s) and newer" % VERSION, " ".join(" ".join(r) for r in rows))
@@ -239,14 +254,24 @@ def page_facts(text):
         "flutter_versions": [_strip(r[release_col]) for r in flutter_rows],
         "flutter_lines": [_strip(r[line_col]) for r in flutter_rows],
         "flutter_dart": {_strip(r[release_col]): _strip(r[dart_col]) for r in flutter_rows},
+        "flutter_engines": {_strip(r[release_col]): _strip(r[flutter_engine_col]) for r in flutter_rows},
         "flutter_defaults": flutter_defaults,
         "dart_versions": [_strip(r[version_col]) for r in dart_rows],
+        "dart_engines": {_strip(r[version_col]): _strip(r[dart_engine_col]) for r in dart_rows},
         "dart_defaults": dart_defaults,
+        "analyzer_range": analyzer_range,
         "bazel_floors": floors,
         "agp": agp,
         "minimum_os": minimum_os,
         "tables": tables,
     }
+
+
+def _expected_engine(dart_version, analyzer_range):
+    mm = _numbers(dart_version)[:2]
+    min_mm = _numbers(analyzer_range[0])[:2]
+    max_mm = _numbers(analyzer_range[1])[:2]
+    return PINNED_ENGINE if min_mm <= mm <= max_mm else FALLBACK_ENGINE
 
 
 # --- the comparison ---------------------------------------------------------
@@ -277,6 +302,13 @@ def problems(files):
     differ("the default Flutter", page["flutter_defaults"], [code["flutter_default"]], FLUTTER_MODULE)
     differ("the Dart versions", sorted(page["dart_versions"]), sorted(code["dart_versions"]), DART_VERSIONS)
     differ("the default Dart", page["dart_defaults"], [code["dart_default"]], DART_MODULE)
+    differ("the analyzer worker language-version range", page["analyzer_range"], code["analyzer_range"], ANALYZER_SUMMARY)
+    expected_dart_engines = {v: _expected_engine(v, code["analyzer_range"]) for v in page["dart_versions"]}
+    differ("the analyzer engine of each Dart version", page["dart_engines"], expected_dart_engines, ANALYZER_SUMMARY)
+    expected_flutter_engines = {
+        rel: _expected_engine(dart, code["analyzer_range"]) for rel, dart in page["flutter_dart"].items()
+    }
+    differ("the analyzer engine of each Flutter release", page["flutter_engines"], expected_flutter_engines, ANALYZER_SUMMARY)
     for path, floor in sorted(code["bazel_floors"].items()):
         differ("the lowest Bazel", page["bazel_floors"], [floor], path + " (bazel_compatibility)")
     differ("the Android Gradle plugin of each line", page["agp"], code["agp"], SDK_LINES)
@@ -392,6 +424,26 @@ class SupportPageTest(unittest.TestCase):
         files = dict(self.files)
         files["rules_dart/README.md"] = files["rules_dart/README.md"].replace("docs/SUPPORT.md", "docs/OTHER.md")
         self.assertCaught(files, "rules_dart/README.md does not link")
+
+    def test_another_analyzer_engine_range(self):
+        files = dict(self.files)
+        files[ANALYZER_SUMMARY] = re.sub(
+            r'^ANALYZER_MIN_LANGUAGE_VERSION = "[^"]+"',
+            'ANALYZER_MIN_LANGUAGE_VERSION = "3.14"',
+            files[ANALYZER_SUMMARY],
+            flags=re.M,
+        )
+        self.assertCaught(files, "the analyzer worker language-version range")
+        self.assertCaught(files, "the analyzer engine of each Dart version")
+        self.assertCaught(files, "the analyzer engine of each Flutter release")
+
+    def test_a_wrong_analyzer_engine_cell(self):
+        files = dict(self.files)
+        files[PAGE] = files[PAGE].replace("\n| 3.12.2 | %s |" % FALLBACK_ENGINE, "\n| 3.12.2 | %s |" % PINNED_ENGINE, 1)
+        self.assertCaught(files, "the analyzer engine of each Dart version")
+        files = dict(self.files)
+        files[PAGE] = files[PAGE].replace("| 3.44 | 3.44.8 | 3.12.2 | %s |" % FALLBACK_ENGINE, "| 3.44 | 3.44.8 | 3.12.2 | %s |" % PINNED_ENGINE, 1)
+        self.assertCaught(files, "the analyzer engine of each Flutter release")
 
 
 if __name__ == "__main__":

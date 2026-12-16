@@ -2,15 +2,11 @@
 
 `split_runner_resources` is a pure function of the paths, tested here without
 a glob; `e2e/hello_world`'s `verify_runner_resources_test` checks the built
-bundles. The xtool test checks that a `.lproj` file keeps its folder: the
-xtool bundler copies a resource by its basename unless told a destination.
+bundles.
 """
 
-load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
-load("@bazel_skylib//rules:write_file.bzl", "write_file")
-load("//flutter:ios.bzl", "flutter_ios_app")
+load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
 load("//flutter/private:runner_resources.bzl", "referenced_files", "runner_resource_patterns", "split_runner_resources")
-load(":apple_bundling.bzl", "fake_application", "fake_xcframework")
 
 visibility(["//flutter/tests/..."])
 
@@ -25,7 +21,7 @@ _FOUND = [
 ]
 _HANDLED = [_R + "/Base.lproj/Main.storyboard", _R + "/Base.lproj/LaunchScreen.storyboard"]
 
-def _split(runner_resources = None, resources = [], lproj = None, xtool = False, sub = None):
+def _split(runner_resources = None, resources = [], lproj = None, sub = None):
     return split_runner_resources(
         runner_dir = _R,
         discovered = _FOUND,
@@ -33,7 +29,6 @@ def _split(runner_resources = None, resources = [], lproj = None, xtool = False,
         handled = _HANDLED,
         runner_resources = runner_resources,
         resources = resources,
-        xtool = xtool,
         sub_folder_files = sub if sub != None else [p for p in _FOUND if ".lproj/" in p] + _HANDLED,
     )
 
@@ -84,7 +79,7 @@ def _taken_once_impl(ctx):
     return unittest.end(env)
 
 def _warnings_impl(ctx):
-    """No silent drops: other `.lproj` files and, on xtool, string catalogs are named."""
+    """No silent drops: other `.lproj` files are named."""
     env = unittest.begin(ctx)
     split = _split(lproj = [p for p in _FOUND if ".lproj/" in p] + _HANDLED + [
         _R + "/de.lproj/Main.storyboard",
@@ -94,10 +89,6 @@ def _warnings_impl(ctx):
     warning = split.warnings[0] if split.warnings else ""
     for part in ["ios/Runner/de.lproj/Main.storyboard, ios/Runner/fr.lproj/Hints.txt are not bundled", "`resources`"]:
         asserts.true(env, part in warning, "%r not in %r" % (part, warning))
-    split = _split(xtool = True)
-    asserts.equals(env, [p for p in _FOUND if not p.endswith(".xcstrings")], split.resources)
-    asserts.equals(env, 1, len(split.warnings))
-    asserts.true(env, "Localizable.xcstrings is left out" in split.warnings[0], "%r" % split.warnings)
     return unittest.end(env)
 
 def _sub_folders_impl(ctx):
@@ -134,7 +125,6 @@ def _sub_folders_impl(ctx):
         handled = _HANDLED,
         runner_resources = [],
         resources = [],
-        xtool = False,
         sub_folder_files = sub,
     ).warnings)
     return unittest.end(env)
@@ -175,7 +165,6 @@ def _used_files_impl(ctx):
         handled = [],
         runner_resources = None,
         resources = [],
-        xtool = False,
         sub_folder_files = sub,
         used = used,
     )
@@ -204,7 +193,6 @@ def _select_note_impl(ctx):
         handled = [],
         runner_resources = None,
         resources = [],
-        xtool = False,
         sub_folder_files = [_R + "/Sounds/ding.caf"],
         used = used,
     )
@@ -220,26 +208,6 @@ _explicit_test = unittest.make(_explicit_impl)
 _taken_once_test = unittest.make(_taken_once_impl)
 _warnings_test = unittest.make(_warnings_impl)
 
-def _xtool_lproj_test_impl(ctx):
-    env = analysistest.begin(ctx)
-    bundle = [a for a in analysistest.target_actions(env) if a.mnemonic == "FlutterXtoolIosBundle"]
-    asserts.equals(env, 1, len(bundle))
-    argv = bundle[0].argv if bundle else []
-    specs = [argv[i + 1] for i in range(len(argv) - 1) if argv[i] == "--resource"]
-    asserts.true(
-        env,
-        any([s.endswith("/de.lproj/InfoPlist.strings=de.lproj/InfoPlist.strings") for s in specs]),
-        "a .lproj file keeps its folder: %r" % specs,
-    )
-    asserts.true(
-        env,
-        any([s.endswith("/PrivacyInfo.xcprivacy") and "=" not in s for s in specs]),
-        "a root file is copied by name: %r" % specs,
-    )
-    return analysistest.end(env)
-
-_xtool_lproj_test = analysistest.make(_xtool_lproj_test_impl)
-
 def runner_resources_test_suite(name):
     """Declares the tests.
 
@@ -254,25 +222,4 @@ def runner_resources_test_suite(name):
             native.package_name(),
         ).has_select,
     )
-    write_file(name = name + "_de_strings", out = name + "/de.lproj/InfoPlist.strings", content = ['"K" = "V";'], tags = ["manual"])
-    write_file(name = name + "_privacy", out = name + "/PrivacyInfo.xcprivacy", content = ["<plist/>"], tags = ["manual"])
-    fake_xcframework(name = name + "_engine_xcf", framework_name = "Flutter", platform = "ios", tags = ["manual"])
-    fake_application(name = name + "_application", debug = False, macho_aot = True, tags = ["manual"])
-    flutter_ios_app(
-        name = name + "_xtool_app",
-        application = ":" + name + "_application",
-        bundle_id = "com.example.runnerresources",
-        minimum_os_version = "15.4",
-        srcs = [
-            "@rules_flutter//flutter/private/runners/ios:AppDelegate.swift",
-            "@rules_flutter//flutter/private/runners/ios:SceneDelegate.swift",
-        ],
-        info_plist = "@rules_flutter//flutter/private/runners/ios:Info.plist",
-        engine = ":" + name + "_engine_xcf",
-        runner_resources = [":" + name + "_de_strings", ":" + name + "_privacy"],
-        signing = False,
-        backend = "xtool",
-        tags = ["manual"],
-    )
-    _xtool_lproj_test(name = name + "_xtool_lproj", target_under_test = ":" + name + "_xtool_app", size = "small")
-    native.test_suite(name = name, tests = [name + "_split", name + "_select_note", name + "_xtool_lproj"])
+    native.test_suite(name = name, tests = [name + "_split", name + "_select_note"])

@@ -49,16 +49,26 @@ cannot write there.
 load("@rules_dart//dart:providers.bzl", "DartInfo")
 load(
     "@rules_dart//dart:utils.bzl",
+    "collect_transitive_srcs",
+    "derive_lib_root",
+)
+
+# buildifier: disable=bzl-visibility
+load(
+    "@rules_dart//dart/internal:utils.bzl",
+    "COVERAGE_MAP_TOOLCHAINS",
     "MODULAR_KERNEL_ATTRS",
     "MODULAR_KERNEL_TOOLCHAINS",
-    "collect_transitive_srcs",
     "dart_analyzable_info_with_package",
     "dart_package_identity",
-    "derive_lib_root",
     "entry_point_library",
+    "forward_origins",
+    "write_coverage_map",
+    "write_generated_list",
 )
 load(
     "//flutter/private:app_entrypoint.bzl",
+    "APP_SCHEME",
     "app_main_location",
     "synthesize_app_package",
 )
@@ -319,20 +329,31 @@ def _flutter_test_run(ctx, artifacts, native_assets, sources):
     # group's metadata, so they inherit down to every test in the suite.
     library_tags = extract_library_tags_action(ctx, ctx.file.main)
 
-    # Under `bazel coverage`, stage instrumented Dart sources (source and
-    # generated) and the package-root table into runfiles so the runner can
-    # read `// coverage:ignore-*` comments inside sandboxed runs.
-    coverage_roots = None
-    coverage_files = []
+    # Under `bazel coverage`, build the URI-to-exec-path map and stage
+    # instrumented Dart sources into runfiles so the runner emits workspace
+    # `SF:` paths, obeys `--instrumentation_filter` / `--instrument_test_targets`,
+    # and resolves `// coverage:ignore-*` comments inside sandboxed runs.
+    # Zero coverage actions are registered when coverage is disabled.
+    coverage_map = None
+    coverage_generated = None
     coverage_transitive_files = []
     if ctx.configuration.coverage_enabled:
-        coverage_roots = ctx.actions.declare_file(ctx.label.name + ".coverage_roots.json")
-        ctx.actions.write(
-            coverage_roots,
-            json.encode({p.package_name: p.lib_root for p in sources.packages if p.package_name}),
+        own_files = [ctx.file.main] + [f for f in ctx.files.srcs if f != ctx.file.main]
+        coverage_map = write_coverage_map(
+            ctx,
+            collect_transitive_srcs(ctx.attr.deps),
+            own_files,
+            [p for p in sources.packages if p.package_name],
+            scheme = APP_SCHEME,
         )
-        coverage_files = [ctx.file.main] + [f for f in ctx.files.srcs if f != ctx.file.main]
-        coverage_transitive_files = [collect_transitive_srcs(ctx.attr.deps)]
+        coverage_generated = write_generated_list(ctx, own_files, ctx.attr.deps)
+        coverage_transitive_files = [
+            forward_origins(
+                ctx.attr.deps,
+                [],
+                own_files if ctx.coverage_instrumented() else [],
+            ).sources,
+        ]
 
     # The test run itself: the executable symlink, the `FLUTTER_TEST_*` env and
     # the runfiles, all from the implementation `flutter_prebuilt_test`
@@ -344,7 +365,8 @@ def _flutter_test_run(ctx, artifacts, native_assets, sources):
             base_dill = artifacts.base_dill,
             assets_dir = artifacts.flutter_assets,
             library_tags = library_tags,
-            coverage_roots = coverage_roots,
+            coverage_map = coverage_map,
+            coverage_generated = coverage_generated,
         ),
         selection = _make_test_selection(
             test_path = ctx.file.main.short_path,
@@ -365,7 +387,7 @@ def _flutter_test_run(ctx, artifacts, native_assets, sources):
         # runfiles-relative path the manifest names; the `pubspec` makes the
         # project directory the tester runs in exist in runfiles.
         # (`artifacts.flutter_assets` is already in runfiles via `flutter_test_runner`.)
-        extra_files = native_assets.bundled + ([ctx.file.pubspec] if ctx.file.pubspec else []) + coverage_files,
+        extra_files = native_assets.bundled + ([ctx.file.pubspec] if ctx.file.pubspec else []),
         extra_transitive_files = coverage_transitive_files,
     )
     return struct(
@@ -380,6 +402,7 @@ def _flutter_test_providers(ctx, sources, artifacts, runner):
         ctx,
         source_attributes = ["srcs", "main"],
         dependency_attributes = ["deps"],
+        extensions = ["dart"],
     )
 
     generated_dart_srcs = [
@@ -645,6 +668,10 @@ flutter_test = rule(
     toolchains = [
         "@rules_flutter//flutter:toolchain_type",
     ] + COPY_TO_DIRECTORY_TOOLCHAINS + [
+        t
+        for t in COVERAGE_MAP_TOOLCHAINS
+        if t not in COPY_TO_DIRECTORY_TOOLCHAINS and t not in MODULAR_KERNEL_TOOLCHAINS
+    ] + [
         t
         for t in LAYERING_CHECK_TOOLCHAINS
         if t not in MODULAR_KERNEL_TOOLCHAINS

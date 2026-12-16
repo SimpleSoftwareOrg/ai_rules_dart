@@ -47,6 +47,7 @@ expect "dart: the classifier test" dart 1 "relevant .github/ci_scope_test.sh" ".
 expect "dart: shared CI scripts" dart 1 "relevant .github/scripts/ci_remote_cache.sh" ".github/scripts/ci_remote_cache.sh"
 expect "dart: a new top-level directory" dart 1 "relevant newdir/file" "newdir/file"
 expect "dart: the large-blob check" dart 0 inert ".github/large_blobs.sh" ".github/large_blobs_test.sh"
+expect "dart: the upgrade-entry check" dart 0 inert ".github/upgrade_entry.sh" ".github/upgrade_entry_test.sh"
 expect "dart: pre-commit config" dart 1 "relevant .pre-commit-config.yaml" ".pre-commit-config.yaml"
 expect "dart: nested README is not a top-level note" dart 1 "relevant rules_dart/dart/README.md" "rules_dart/dart/README.md"
 
@@ -72,6 +73,7 @@ expect "flutter: the classifier itself" flutter 1 "relevant .github/ci_scope.sh"
 expect "flutter: shared CI scripts" flutter 1 "relevant .github/scripts/ci_cache_report.sh" ".github/scripts/ci_cache_report.sh"
 expect "flutter: a new top-level directory" flutter 1 "relevant newdir/file" "newdir/file"
 expect "flutter: the large-blob check" flutter 0 inert ".github/large_blobs.sh" ".github/large_blobs_test.sh"
+expect "flutter: the upgrade-entry check" flutter 0 inert ".github/upgrade_entry.sh" ".github/upgrade_entry_test.sh"
 expect "flutter: pre-commit config" flutter 1 "relevant .pre-commit-config.yaml" ".pre-commit-config.yaml"
 
 # --- flutter-others: what only Apple jobs can see is inert for the Android, example, web and Windows legs ---
@@ -178,7 +180,8 @@ fi
 #    the release tool and its tests (they edit a temporary checkout), the inventory test's fake tree, the swiftpm test's
 #    fake package, floor_pr_test.sh's fake output, the manual perf harness under rules_flutter/ai-docs, and
 #    gradle_plugins_doc_test.sh, a pre-commit hook that compares docs/android-model.md with the pin's list of
-#    Gradle plugins (the pre-commit job runs on every change, whatever the scope).
+#    Gradle plugins (the pre-commit job runs on every change, whatever the scope). Also the scripts that name
+#    docs/upgrading.md, inert for both modules themselves: the upgrade-entry check, its test, and the release notes.
 # The agent workflows (.github/workflows/agent-*.yaml) are left out of the scan: they hand the
 # agent instructions in .github/agents/*.md to a model at run time, and no job of dart-ci.yaml
 # or flutter-ci.yaml reads those files, so a change to them is rightly inert for both modules.
@@ -227,7 +230,7 @@ inert_reference_hits() {
   # bare top-level notes: "<module>/<NAME>.md" -> NAME.md, searched inside <module>/ and .github/ only
   sed -e 's/.*/"&"/' "$names.paths" >"$quoted"; sed -e "s/.*/'&'/" "$names.paths" >>"$quoted"
   local nocomment='^[^:]*:[0-9]+:\s*(#|//)'
-  hits="$(git -C "$r" ls-files '*BUILD' '*BUILD.bazel' '*e2e.yaml' '*.sh' '.github/workflows/*.yaml' ':!:rules_dart/third_party' ':!:.github/workflows/agent-*.yaml' ':!:.github/ci_scope_test.sh' ':!:.github/macos_relevance_test.sh' ':!:.github/macos_relevance_legs_test.sh' ':!:.github/workflows/macos_skip_test.sh' ':!:.github/workflows/push_skip_test.sh' ':!:.github/workflows/floor_pr_test.sh' ':!:rules_dart/.github/workflows/release_gate_test.sh' ':!:rules_flutter/.github/workflows/release_gate_test.sh' ':!:rules_flutter/flutter/private/android_model/testing/gradle_plugins_doc_test.sh' ':!:ops/*' | (cd "$r" && xargs grep -nHF -f "$names.paths" 2>/dev/null) | grep -vE "$nocomment" || true)"
+  hits="$(git -C "$r" ls-files '*BUILD' '*BUILD.bazel' '*e2e.yaml' '*.sh' '.github/workflows/*.yaml' ':!:rules_dart/third_party' ':!:.github/workflows/agent-*.yaml' ':!:.github/ci_scope_test.sh' ':!:.github/macos_relevance_test.sh' ':!:.github/macos_relevance_legs_test.sh' ':!:.github/workflows/macos_skip_test.sh' ':!:.github/workflows/push_skip_test.sh' ':!:.github/workflows/floor_pr_test.sh' ':!:rules_dart/.github/workflows/release_gate_test.sh' ':!:rules_flutter/.github/workflows/release_gate_test.sh' ':!:rules_flutter/flutter/private/android_model/testing/gradle_plugins_doc_test.sh' ':!:ops/*' ':!:.github/upgrade_entry*.sh' ':!:.github/workflows/release_prep*.sh' | (cd "$r" && xargs grep -nHF -f "$names.paths" 2>/dev/null) | grep -vE "$nocomment" || true)"
   for mod in $(git -C "$r" ls-files | grep -E '^rules_[a-z]+/[^/]+\.md$' | cut -d/ -f1 | sort -u); do
     git -C "$r" ls-files "$mod/*.md" | grep -E "^$mod/[^/]+\.md$" | { grep -Fxf "$names" || true; } | sed "s#^$mod/##" >"$bare"
     hits="$hits

@@ -79,15 +79,18 @@ _release_split_assets_test = analysistest.make(
     config_settings = _OPT_CONFIG,
 )
 
-def _xtool_split_refused_impl(ctx):
-    """Checks that the xtool backend refuses a split it cannot place."""
+def _xtool_flag_refused_impl(ctx):
+    """Checks that the framework refuses the removed xtool backend's flag value."""
     env = analysistest.begin(ctx)
-    for expected in ["'split_debug_assets'", "'xtool' backend", "flutter_xtool_ios_bundle"]:
+    for expected in [
+        "apple_backend=xtool: the xtool backend was removed in rules_flutter 1.0.0",
+        "ai_rules_dart/blob/main/docs/upgrading.md",
+    ]:
         asserts.expect_failure(env, expected)
     return analysistest.end(env)
 
-_xtool_split_refused_test = analysistest.make(
-    _xtool_split_refused_impl,
+_xtool_flag_refused_test = analysistest.make(
+    _xtool_flag_refused_impl,
     expect_failure = True,
     config_settings = {
         "//command_line_option:compilation_mode": "dbg",
@@ -436,8 +439,8 @@ def _split_debug_asset_framework_tests(name):
         expected_assets = [],
         expected_default_assets = ["flutter/tests/" + name + "_debug_base/App.framework/flutter_assets"],
     )
-    _xtool_split_refused_test(
-        name = name + "_xtool_split_refused",
+    _xtool_flag_refused_test(
+        name = name + "_xtool_flag_refused",
         target_under_test = ":" + name + "_debug_split",
     )
     _debug_split_assets_action_test(
@@ -579,7 +582,7 @@ def ios_split_debug_assets_test_suite(name):
             ":" + name + "_debug_split_files",
             ":" + name + "_release_split_keeps_framework_assets",
             ":" + name + "_debug_base_files",
-            ":" + name + "_xtool_split_refused",
+            ":" + name + "_xtool_flag_refused",
             ":" + name + "_debug_root_assets_group",
             ":" + name + "_debug_app_root_assets",
             ":" + name + "_release_app_keeps_framework_assets",

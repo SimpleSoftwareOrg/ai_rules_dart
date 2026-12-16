@@ -7,7 +7,10 @@ flutter_application, flutter_android_bundle, and flutter_ios_application.
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_dart//dart:providers.bzl", "DartInfo")
-load("@rules_dart//dart:utils.bzl", "collect_transitive_srcs", "derive_lib_root", "hook_errors", _COPY_TO_DIRECTORY_TOOLCHAINS = "COPY_TO_DIRECTORY_TOOLCHAINS")
+load("@rules_dart//dart:utils.bzl", "collect_transitive_srcs", "derive_lib_root")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/internal:utils.bzl", "hook_errors", _COPY_TO_DIRECTORY_TOOLCHAINS = "COPY_TO_DIRECTORY_TOOLCHAINS")
 load("//flutter:providers.bzl", _resolve_exec_dart = "resolve_exec_dart", _resolve_exec_dart_vm = "resolve_exec_dart_vm", _resolve_flutter_sdk_info = "resolve_flutter_sdk_info")
 load("//flutter/private:app_entrypoint.bzl", "AGENT_DIR", "APP_SCHEME", "agent_layout_path", "app_scheme_location", "compile_kernel_package_config", "resolve_kernel_entrypoint", "synthesize_app_package")
 load(
@@ -927,7 +930,7 @@ FLUTTER_APPLICATION_ATTRS = KERNEL_COMPILE_ATTRS | {
         default = True,
     ),
     "link_hook_assets": attr.string_list(
-        doc = "Data assets the packages' link hooks emit, each " +
+        doc = "Experimental. Data assets the packages' link hooks emit, each " +
               "`package:<package>/<name>`. In a release or profile build " +
               "the compiler records the uses of `@RecordUse` classes " +
               "(`--recorded-uses`), each listed package's `hook/link.dart` " +
@@ -944,9 +947,12 @@ FLUTTER_APPLICATION_ATTRS = KERNEL_COMPILE_ATTRS | {
               "Requires all IconData instances to be const. Only applies to release builds.",
         default = True,
     ),
-    "min_os_version": attr.string(
+    "minimum_os_version": attr.string(
         doc = "Minimum OS deployment target for Apple platforms (iOS/macOS). " +
               "Passed to gen_snapshot as --macho-min-os-version. " +
               "Platform-specific bundle rules set appropriate defaults.",
+    ),
+    "min_os_version": attr.string(
+        doc = "Deprecated. Use `minimum_os_version` instead; removed in 2.0.0.",
     ),
 }

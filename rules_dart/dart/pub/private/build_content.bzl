@@ -26,7 +26,7 @@ _TEST_LIBRARY = "test_library"
 _TEST_RUNNER_LOAD = """\
 load("@rules_dart//dart:defs.bzl", "dart_binary")
 load(
-    "@rules_dart//dart:utils.bzl",
+    "@rules_dart//dart/internal:utils.bzl",
     "dart_test_kernel",
     "dart_test_package",
     "dart_test_runner_main",
@@ -219,7 +219,7 @@ _MEMBER_LOAD = 'load("@rules_dart//dart:defs.bzl", "dart_package_member")\n'
 _MEMBER_TEST_RUNNER_LOAD = """\
 load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_package_member")
 load(
-    "@rules_dart//dart:utils.bzl",
+    "@rules_dart//dart/internal:utils.bzl",
     "dart_test_kernel",
     "dart_test_package",
     "dart_test_runner_main",

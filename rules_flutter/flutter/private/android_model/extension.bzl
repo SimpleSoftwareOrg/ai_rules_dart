@@ -1,6 +1,6 @@
 """Repositories from the pinned Gradle model (`android_model.json`).
 
-    android_model = use_extension("@rules_flutter//flutter:android.bzl", "android_model")
+    android_model = use_extension("@rules_flutter//flutter:extensions.bzl", "android_model")
     android_model.pin(model = "//:android_model.json")
     use_repo(android_model, "android_model")
     register_toolchains("@android_model//:kotlin_toolchain")
@@ -11,7 +11,8 @@ with `json.decode`. No Gradle file is read by the rules. One repository is made 
 holds the plugin sources (the pub archives, by the hash pub recorded) and the generated targets.
 """
 
-load("@rules_dart//dart/pub:yaml.bzl", "yaml_to_json")
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:yaml.bzl", "yaml_to_json")
 load("//flutter/private:download.bzl", "pinned_download", "pinned_download_and_extract")
 load(":maven.bzl", "maven_urls", "unavailable", "workspace_urls")
 load(":names.bzl", "SCHEMA", "agp_tested", "agp_tested_text", "artifact_repo")
@@ -103,8 +104,15 @@ def _host(os):
         fail("android_model: the Android SDK has no build tools for Linux on %s" % arch)
     return struct(os = "linux", ndk = "linux-x86_64", exe = "")
 
-def _pub_source_dirs(model):
-    """Per pub package: the directories (relative to the package) the model reads sources from."""
+def pub_source_dirs(model):
+    """Per pub package: the directories (relative to the package) the model reads sources from.
+
+    Args:
+      model: The decoded `android_model.json` dict.
+
+    Returns:
+      A dict of `<package>-<version>` to a dict of package-relative source directories.
+    """
     dirs = {}
 
     def add(rooted):
@@ -117,9 +125,44 @@ def _pub_source_dirs(model):
         add(p["dir"])
         for v in p["variants"].values():
             for paths in v["sources"].values():
+                if type(paths) != "list":
+                    continue
                 for d in paths:
-                    add(d)
+                    if type(d) == "string":
+                        add(d)
     return dirs
+
+def android_model_schema_error(model, shown, pin_command):
+    """Checks whether a decoded `android_model.json` has a readable schema.
+
+    Args:
+      model: The decoded `android_model.json` dict (empty when missing).
+      shown: The model label string as shown to users.
+      pin_command: The `bazel run //...:android_pin` command string.
+
+    Returns:
+      None when `model` is usable, or `(reason, message)` for a stub target.
+    """
+    if not model:
+        return ("no pin", "%s does not exist or is empty. Write it with Gradle: `%s`, and check it in." % (shown, pin_command))
+    if model.get("schema") != SCHEMA:
+        return ("old pin", "%s has schema %s and these rules read schema %s. Pin again: `%s`." % (shown, model.get("schema"), SCHEMA, pin_command))
+    return None
+
+def merge_android_model_artifacts(existing, model):
+    """Merges `model['artifacts']` into `existing`, failing on sha256 conflicts.
+
+    Args:
+      existing: Dict of artifact key to artifact metadata, updated in place.
+      model: The decoded `android_model.json` dict.
+    """
+    if model.get("schema") != SCHEMA:
+        return
+    for key, a in model["artifacts"].items():
+        known = existing.get(key)
+        if known and known["sha256"] != a["sha256"]:
+            fail("android_model: %s has the sha256 %s in one pin and %s in another" % (key, known["sha256"], a["sha256"]))
+        existing[key] = a
 
 def _drop_build_files(ctx, root):
     """Removes BUILD files under `root`, so that the hub's globs see the whole directory."""
@@ -186,11 +229,9 @@ def _hub_impl(ctx):
     ctx.watch(model_path)
     text = ctx.read(model_path) if model_path.exists else ""
     model = json.decode(text) if text.strip() else {}
-    if not model:
-        _stub(ctx, "no pin", "%s does not exist or is empty. Write it with Gradle: `%s`, and check it in." % (_shown(ctx.attr.model), pin))
-        return
-    if model.get("schema") != SCHEMA:
-        _stub(ctx, "old pin", "%s has schema %s and these rules read schema %s. Pin again: `%s`." % (_shown(ctx.attr.model), model.get("schema"), SCHEMA, pin))
+    schema_err = android_model_schema_error(model, _shown(ctx.attr.model), pin)
+    if schema_err:
+        _stub(ctx, schema_err[0], schema_err[1])
         return
 
     # An Android Gradle plugin outside the tested range is built all the same; if a tool then fails
@@ -239,7 +280,7 @@ def _hub_impl(ctx):
         ctx.symlink(sdk + "/build-tools", "sdk/build-tools")
 
     # Plugin sources: the pub archives, by the hash pub recorded in its cache at pin time.
-    for nv, dirs in _pub_source_dirs(model).items():
+    for nv, dirs in pub_source_dirs(model).items():
         rec = model["pub_packages"][nv]
         root = "pub/hosted/%s/%s" % (rec["host"].replace("/", "%47"), nv)
         host_url = rec["host"] if "://" in rec["host"] else "https://" + rec["host"]
@@ -369,12 +410,7 @@ def _android_model_impl(mctx):
             mctx.watch(path)
             text = mctx.read(path) if path.exists else ""
             model = json.decode(text) if text.strip() else {}
-            if model.get("schema") == SCHEMA:
-                for key, a in model["artifacts"].items():
-                    known = artifacts.get(key)
-                    if known and known["sha256"] != a["sha256"]:
-                        fail("android_model: %s has the sha256 %s in one pin and %s in another" % (key, known["sha256"], a["sha256"]))
-                    artifacts[key] = a
+            merge_android_model_artifacts(artifacts, model)
             android_model_hub(
                 name = pin.name,
                 model = pin.model,
@@ -407,7 +443,7 @@ android_model = module_extension(
             doc = "One app's pin file. The repository `name` holds `defs.bzl` with `flutter_android_app`.",
             attrs = {
                 "model": attr.label(mandatory = True, doc = "The pin file, written by `bazel run //:android_pin` and checked in."),
-                "name": attr.string(default = "android_model"),
+                "name": attr.string(default = "android_model", doc = "The name of the repository that holds the app's targets: `@<name>//:defs.bzl`."),
                 "pin_target": attr.string(default = "android_pin", doc = "Name of the `flutter_android_pin` target in the model's package; error messages name it."),
                 "pubspec": attr.label(doc = "The app's pubspec.yaml; by default the one beside the model."),
             },

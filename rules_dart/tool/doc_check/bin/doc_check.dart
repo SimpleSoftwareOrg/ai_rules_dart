@@ -4,13 +4,15 @@
 /// doc_check [--allowlist=FILE] [--shared-phrasings=FILE] EXTRACT...
 /// doc_check --emit-rule-kinds EXTRACT...
 /// doc_check --emit-api EXTRACT...
+/// doc_check --emit-api-text --repo=NAME [--out=FILE] EXTRACT...
 /// ```
 ///
 /// `EXTRACT` is a `ModuleInfo` binaryproto written by `starlark_doc_extract`.
 /// Paths resolve through Bazel runfiles when run under Bazel. The check
 /// reports every gap on stderr and exits 1 when one remains; it reads the
 /// `.bzl` sources of the load closure through runfiles, so it needs a Bazel
-/// run. The two `--emit-*` flags need only the extracts.
+/// run. The `--emit-*` flags need only the extracts; `--emit-api-text` writes
+/// the lines of `docs/api.txt` to `--out`, or to stdout.
 library;
 
 import 'dart:io';
@@ -30,6 +32,17 @@ void main(List<String> args) {
     stdout.writeln(emitRuleKinds(decodeExtracts(extracts)));
   } else if (flags.contains('--emit-api')) {
     stdout.writeln(emitApi(decodeExtracts(extracts)));
+  } else if (flags.contains('--emit-api-text')) {
+    final String text = emitApiText(
+      decodeExtracts(extracts),
+      repo: _flagValue(flags, 'repo') ?? 'rules_dart',
+    );
+    final String? out = _flagValue(flags, 'out');
+    if (out == null) {
+      stdout.write(text);
+    } else {
+      File(out).writeAsStringSync(text);
+    }
   } else {
     _check(extracts, flags);
   }
@@ -46,6 +59,14 @@ void _check(List<Uint8List> extracts, List<String> flags) {
   );
   report.lines.forEach(stderr.writeln);
   if (report.failed) exit(1);
+}
+
+String? _flagValue(List<String> flags, String name) {
+  final prefix = '--$name=';
+  for (final flag in flags) {
+    if (flag.startsWith(prefix)) return flag.substring(prefix.length);
+  }
+  return null;
 }
 
 String _flagFile(List<String> flags, String name) {

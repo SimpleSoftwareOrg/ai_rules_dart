@@ -1,0 +1,4 @@
+name: flutter_dart_test
+dependencies:
+  flutter:
+    sdk: flutter

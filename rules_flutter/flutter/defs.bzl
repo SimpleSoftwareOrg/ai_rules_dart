@@ -52,7 +52,7 @@ artifacts:
 
 load("@flutter_projects//:index.bzl", "PROJECTS")
 load("//flutter/private:flutter_aot_target.bzl", _flutter_aot_target = "flutter_aot_target")
-load("//flutter/private:flutter_application.bzl", _flutter_application = "flutter_application")
+load("//flutter/private:flutter_application.bzl", "flutter_application_error", _flutter_application = "flutter_application")
 load("//flutter/private:flutter_bundle.bzl", "project_pub_packages", _flutter_pub_packages = "flutter_pub_packages")
 load("//flutter/private:flutter_defines_files.bzl", _dart_defines = "dart_defines")
 load("//flutter/private:flutter_gen_l10n.bzl", "l10n_attach", "project_language_version", "project_license", "project_pubspec_identity", "project_test_data")
@@ -101,6 +101,9 @@ def flutter_application(name, package_name = "", defines_files = None, define_fl
             `dart_defines.flagfiles`).
         **kwargs: All other arguments forwarded to the underlying rule.
     """
+    err = flutter_application_error(name, kwargs)
+    if err:
+        fail(err)
     if defines_files or define_flagfiles:
         if kwargs.get("dart_defines"):
             fail("%s: set `dart_defines` or `defines_files`/`define_flagfiles`, not both" % name)

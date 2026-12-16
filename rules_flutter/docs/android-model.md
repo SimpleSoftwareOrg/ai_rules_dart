@@ -97,7 +97,7 @@ and a pin written before the list existed stays current. Two pins of the same in
 ```starlark
 bazel_dep(name = "rules_kotlin", version = "2.4.20")  # 2.3.0 or newer
 
-android_model = use_extension("@rules_flutter//flutter:android.bzl", "android_model")
+android_model = use_extension("@rules_flutter//flutter:extensions.bzl", "android_model")
 android_model.pin(model = "//:android_model.json")
 use_repo(android_model, "android_model")
 
@@ -153,11 +153,36 @@ libraries, `package:jni`, a package's build hook), which Bazel compiles with the
 bazel_dep(name = "rules_android_ndk", version = "0.1.5")  # 0.1.5 or newer
 
 android_ndk_repository_extension = use_extension("@rules_android_ndk//:extension.bzl", "android_ndk_repository_extension")
+android_ndk_repository_extension.configure(api_level = 24)  # at most the app's minSdk
 use_repo(android_ndk_repository_extension, "androidndk")
 
 register_toolchains("@androidndk//:all")
 ```
 
+- **API level.** The NDK builds a library for one Android API level, and `rules_android_ndk` takes
+  31 unless `configure(api_level = ...)` says otherwise. It must be at most the app's minSdk (24 in
+  a new Flutter app): a library built for 31 uses ELF TLS, which only Android 10's loader knows, and
+  on Android 7 to 9 the app installs and then fails to load it at start (`dlopen failed:
+  unsupported ELF TLS symbol`), losing `package:jni` and with it path_provider, shared_preferences
+  and every plugin registered after them. A stock build compiles this code for the minSdk.
+
+  Every library the Dart side packs is checked: one whose `.note.android.ident` names a higher API
+  than the variant's minSdk fails the build, naming the library. The fix depends on where it comes
+  from, and the message lists all three:
+
+  - built by Bazel with the NDK's C toolchains (a `cc_shared_library`, `package:jni`, a plugin's
+    `native_deps`): `android_ndk_repository_extension.configure(api_level = <minSdk>)` in
+    `MODULE.bazel`, as above;
+  - built by a package's build hook: the hook targets `--@rules_dart//dart:hook_android_api`
+    (default 24). That is a build flag, not a `MODULE.bazel` line: an app whose minSdk is below 24
+    and that uses build hooks sets `build --@rules_dart//dart:hook_android_api=<minSdk>` in `.bazelrc`;
+  - prebuilt (a vendored `.so`, or one that a hook downloads with `hook_network`): a build of it for
+    the minSdk or lower from its publisher, or a higher minSdk. A prebuilt library known to load on
+    the older devices all the same is listed by file name in `native_above_min_sdk` of
+    `flutter_android_app` (`native_above_min_sdk = ["libvendor.so"]`), and is packaged as it is.
+
+  The libraries of AARs and of the Gradle side are not checked: they are packed as their publisher
+  built them, as AGP packs them.
 - **Version.** 0.1.5 is the first release that loads on Bazel 9; 0.1.2 and 0.1.3 use a `cc_library`
   builtin that Bazel 9 removed.
 - **16 KB pages.** 0.1.5 links every arm64 library with a 4 KB page size, and a device that boots with
@@ -205,7 +230,9 @@ is linked from the SDK of the build.
 The Dart side's native libraries (FFI libraries, the libraries of build hooks, which are a directory
 whose names are known only when it is built) are packaged under `lib/<abi>/` with the Gradle side's.
 Every native library is checked where it is packaged: a file under `lib/<abi>/` that is not an ELF
-library of that ABI's machine fails the build, naming the file, instead of failing on the device.
+library of that ABI's machine fails the build, naming the file, instead of failing on the device; so
+does a library of the Dart side built for a higher Android API than the app's minSdk (see the NDK's
+API level above).
 
 The tools are AGP's own, at the versions the pin records: D8 and L8 from R8, the manifest merger, the
 resource compiler and aapt2, the R class writer, the APK signer. Kotlin is compiled by `rules_kotlin`,
@@ -564,7 +591,7 @@ app's data).
 from its own pin carries it with `aars`:
 
 ```starlark
-flutter_android_aar(name = "module_aar", application = ":module", package_name = "com.example.module", android_abi = "x86_64")
+flutter_android_aar(name = "module_aar", application = ":module", android_package = "com.example.module", android_abi = "x86_64")
 
 flutter_android_app(name = "host_app", variant = "release", aars = [":module_aar"])
 ```
@@ -916,7 +943,7 @@ layer are removed. An app's Android side is built one way.
 | `proguard_specs` | `proguardFiles` of the release build type |
 | `deps = [":my_plugin_android"]`, `flutter_plugin(android_libs = ...)`, `flutter_android_plugin_library` | the plugin's own `android/build.gradle`; the app names the package as a path dependency in `pubspec.yaml` |
 | `@<hub>//android:all_android_plugin_libs` | gone: an app has the plugins of its pubspec |
-| `analyze_size = True` | `flutter_android_bundle(analyze_size = True, flutter_mode = "release")` |
+| `analyze_size = True` | `flutter_android_bundle(analyze_size = True)` built with `-c opt` |
 | `//flutter:android_pure_go` | gone: no Go tool is built |
 | `flutter_integration_test(android_package, android_deps, pub_hub_name)` | `android_app = flutter_android_app` |
 | `flutter_drive_test(app = ":app", package_name = ...)` | `app = ":app_apk"` |

@@ -15,6 +15,13 @@ load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_dart//dart:providers.bzl", "DartInfo", "DartKernelInfo")
 load(
     "@rules_dart//dart:utils.bzl",
+    "collect_packages",
+    "derive_lib_root",
+)
+
+# buildifier: disable=bzl-visibility
+load(
+    "@rules_dart//dart/internal:utils.bzl",
     "EXECUTABLE_DEFINES_ATTRS",
     "KERNEL_MODULE_ATTRS",
     "MODULAR_KERNEL_TOOLCHAINS",
@@ -22,10 +29,8 @@ load(
     "add_module_source_args",
     "add_package_records",
     "collect_native_assets",
-    "collect_packages",
     "declare_library_digests",
     "dep_library_digests",
-    "derive_lib_root",
     "duplicated_source_message",
     "duplicated_source_owners",
     "entry_point_library",
@@ -387,32 +392,31 @@ def _optional_kernel_outputs(module, unused_inputs_list):
     return outputs + ([module.koutline] if module.koutline != None else []) + (library_digests.files if library_digests != None else [])
 
 def _publish_outline(ctx, raw, published):
-    """Registers the action that copies a module's outline to the directory dependants declare.
+    """Registers the action that publishes a module's outline as the directory dependants declare.
 
-    A body edit rewrites the outline with the bytes it had, and Bazel treats a
-    rewritten directory as changed, so every module above would be evaluated
-    again. The copy is an action-cache hit when the raw outline's bytes are
-    equal, so the published directory keeps its value and nothing above it is
-    evaluated. The same copy rules_dart registers for a library
-    (`publish_outline` in `dart/private/dart_kernel.bzl`, which a private
-    visibility keeps from being loaded here).
+    A body edit rewrites the outline with the bytes it had, and the module's `.kmod` with new ones. A dependant reads
+    an output through the action that wrote it, so with the outline written by the compile every module above would be
+    evaluated again. The published directory is written by an action of its own, a symlink to the raw directory: its
+    value is the raw directory's contents, so equal bytes are expected to leave it, and nothing above it, changed. That
+    is not measured for the symlink: the action-cache hit and the Skyframe change pruning were measured for the copy it
+    replaces. The same action rules_dart registers for a library (`publish_outline` in `dart/private/dart_kernel.bzl`,
+    which a private visibility keeps from being loaded here).
+
+    Bazel makes the symlink itself, with no spawn: no shell, no tool and no toolchain, so no spawn strategy has to run
+    it, and the sandboxes (`--spawn_strategy=sandboxed`, the strict hermetic Linux one with no /bin) never see it.
 
     Args:
-        ctx: The rule context.
+        ctx: The rule or aspect context.
         raw: The directory File the module compile writes its outline to.
-        published: The directory File to copy it to: what dependants name as `--input-kmod`.
+        published: The directory File to publish it as: what dependants name as `--input-kmod`.
     """
-    ctx.actions.run_shell(
-        inputs = [raw],
-        outputs = [published],
-        command = 'cp -R "$1"/. "$2"/',
-        arguments = [raw.path, published.path],
-        mnemonic = "DartOutlineStable",
-        toolchain = None,
+    ctx.actions.symlink(
+        output = published,
+        target_file = raw,
         progress_message = "Publishing Flutter outline %s" % published.short_path,
-        # A spawn per module: no sandbox to set up, no remote execution, and the remote cache still serves the result.
-        execution_requirements = {"no-sandbox": "1", "no-remote-exec": "1"},
     )
+
+publish_outline = _publish_outline
 
 def _closed_outlines(ctx):
     """Whether library modules write and read closed outlines (`//dart:closed_outlines`, rules_dart 0.43.0 or newer).

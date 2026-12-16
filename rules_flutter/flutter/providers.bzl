@@ -27,7 +27,7 @@ declare `toolchains = ["@rules_flutter//flutter:toolchain_type"] + FLUTTER_OPTIO
                            "`FlutterVersion` reads: `FLUTTER_VERSION`, `FLUTTER_CHANNEL`, `FLUTTER_GIT_URL`, " +
                            "`FLUTTER_FRAMEWORK_REVISION`, `FLUTTER_ENGINE_REVISION` and `FLUTTER_DART_VERSION`; one the " +
                            "toolchain does not know is left out. Every Flutter compile of the rules carries them.",
-        "dart": "File: The `dart` executable from the Flutter-bundled Dart SDK. " +
+        "dart": "File: Deprecated, removed in 2.0.0. The `dart` executable from the Flutter-bundled Dart SDK. " +
                 "Use for actions paired with `dart_vm_files`, `dart_pub_files`, " +
                 "`dart2wasm_files`, or `dart2js_files`; use `resolve_exec_dart(ctx)` " +
                 "for actions paired with `@rules_dart//dart:exec_tools_toolchain_type`.",
@@ -44,7 +44,7 @@ declare `toolchains = ["@rules_flutter//flutter:toolchain_type"] + FLUTTER_OPTIO
         "platform_kernel_dill_product": "File or None: `platform_strong_product.dill` — the release platform kernel (resolved via `@rules_flutter//flutter:product_tools_toolchain_type` and `resolve_flutter_sdk_info`).",
         "patched_sdk": "Target: The Flutter patched Dart SDK root directory.",
         "icu_data": "File: `icudtl.dat` — ICU data file required by the engine.",
-        "tool_files": "depset[File]: Deprecated. All files in the bundled Dart SDK and patched SDK. " +
+        "tool_files": "depset[File]: Deprecated, removed in 2.0.0. All files in the bundled Dart SDK and patched SDK. " +
                       "Prefer action-specific sets (`dart_vm_files`, `dart_pub_files`, `dart2wasm_files`, `dart2js_files`).",
         "dart_vm_files": "depset[File]: Host Dart SDK files required for `dart` to run a precompiled kernel snapshot (e.g. `frontend_server_aot.dart.snapshot`).",
         "dart_pub_files": "depset[File]: Host Dart SDK files required for `dart pub`.",
@@ -218,7 +218,7 @@ def resolve_flutter_sdk_info(ctx):
 
     return FlutterSdkInfo(**fields)
 
-def resolve_exec_dart(ctx, _flutter_sdk_info = None):
+def resolve_exec_dart(ctx):
     """Resolves the host `dart` executable from `@rules_dart//dart:exec_tools_toolchain_type`.
 
     Fails analysis with a named error when `@rules_dart//dart:exec_tools_toolchain_type`
@@ -227,7 +227,6 @@ def resolve_exec_dart(ctx, _flutter_sdk_info = None):
 
     Args:
       ctx: The rule context of the rule implementation that calls this helper.
-      _flutter_sdk_info: Unused; retained for call-site compatibility.
 
     Returns:
       The `dart` executable `File`.
@@ -245,7 +244,7 @@ def resolve_exec_dart(ctx, _flutter_sdk_info = None):
         )
     return dart_tc.dart_sdk_info.dart
 
-def resolve_exec_dart_vm(ctx, _flutter_sdk_info = None):
+def resolve_exec_dart_vm(ctx):
     """Resolves `(dart_exe, runtime_files_depset)` for running a `.dill` tool on the exec platform.
 
     Reads `dart_sdk_info.dart` and `dart_sdk_info.runtime_files` from
@@ -255,7 +254,6 @@ def resolve_exec_dart_vm(ctx, _flutter_sdk_info = None):
 
     Args:
       ctx: The rule context of the rule implementation that calls this helper.
-      _flutter_sdk_info: Unused; retained for call-site compatibility.
 
     Returns:
       A tuple `(dart_exe, runtime_files_depset)`.
@@ -332,6 +330,7 @@ _APPLICATION_INFO_DEFAULTS = {
     "build_number_override": "",
     "target_os": "",
     "target_cpu": "",
+    "minimum_os_version": None,
 }
 
 def _application_mode(fields):
@@ -425,6 +424,7 @@ description.""",
         "apple_plugin_libraries": "Unstable. Only the rules' own macros read it, and its shape may change in any release. depset[struct]: Aggregated Apple plugin swift_libraries, same shape as `FlutterInfo.apple_plugin_libraries`. Read by the runner aggregator to merge per-platform link/compile inputs.",
         "linux_plugin_libraries": "Unstable. Only the rules' own macros read it, and its shape may change in any release. depset[struct]: Aggregated Linux plugin source bundles, same shape as `FlutterInfo.linux_plugin_libraries`. The Linux runner folds these into its compile.",
         "windows_plugin_libraries": "Unstable. Only the rules' own macros read it, and its shape may change in any release. depset[struct]: Aggregated Windows plugin source bundles, same shape as `FlutterInfo.windows_plugin_libraries`. The Windows runner folds these into its compile.",
+        "minimum_os_version": "str or None: Explicit minimum Apple OS deployment target passed to `flutter_application`, or None when unset. Default None.",
     },
     init = _flutter_application_info_init,
 )
@@ -434,17 +434,6 @@ FlutterWebInfo = provider(
     fields = {
         "is_debug": "bool: True if built in debug mode.",
         "package_config": "File: The package_config.json for the web bundle's own and dependency packages.",
-    },
-)
-
-FlutterDarwinFrameworkInfo = provider(
-    doc = "Metadata and files for an Apple .framework or .xcframework slice consumed by the xtool backend.",
-    fields = {
-        "framework_name": "str: Framework module/binary name (e.g. 'Flutter', 'FlutterMacOS', 'App').",
-        "framework_dir": "str or None: Path to the .framework directory (or parent -F search dir), or the App.framework.zip archive path for `flutter_macos_framework` (which travels as its deterministic zip because Bazel does not preserve tree-artifact symlinks on input staging; the xtool backend extracts it).",
-        "framework_files": "depset[File]: All files belonging to the .framework bundle.",
-        "headers": "depset[File]: Public header files exposed by the framework.",
-        "is_dynamic": "bool: True if this is a dynamic framework that must be embedded in Frameworks/.",
     },
 )
 
@@ -460,7 +449,6 @@ FlutterApplePluginInfo = provider(
         "sdk_frameworks": "list[str]: Linked Apple SDK frameworks.",
         "weak_sdk_frameworks": "list[str]: Linked Apple SDK weak frameworks.",
         "sdk_dylibs": "list[str]: Linked Apple SDK dylibs.",
-        "framework_infos": "depset[FlutterDarwinFrameworkInfo] or None: Framework imports the plugin depends on, kept structured so the xtool bundle can tell static from dynamic. `None` (not supplied) means empty.",
     },
 )
 

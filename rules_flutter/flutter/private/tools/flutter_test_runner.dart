@@ -197,30 +197,61 @@ void main(List<String> args) async {
     Directory.current.path,
     (directory) => Directory(directory).existsSync(),
   );
-  final String? coverageOutput = Platform.environment['COVERAGE_OUTPUT_FILE'];
-  final List<String> coverageLibraries = _coverageLibraries(
-    Platform.environment,
-  );
+  final String? rawCoverageOutput =
+      Platform.environment['COVERAGE_OUTPUT_FILE'];
+  final String? coverageOutput =
+      (rawCoverageOutput == null || rawCoverageOutput.isEmpty)
+      ? null
+      : rawCoverageOutput;
+  final Map<String, String>? coverageUriMap;
+  final Set<String>? coverageManifest;
+  final List<String> coverageLibraries;
   final coverage.SourceFileResolver? resolveCoverageSource;
   if (coverageOutput != null) {
-    final Map<String, String> coveragePackageRoots;
-    try {
-      coveragePackageRoots = _readCoveragePackageRoots(
-        Platform.environment,
-        r.rlocation,
-      );
-    } on FormatException catch (e) {
-      stderr.writeln('flutter_test runner: ${e.message}');
-      exit(64);
-    }
+    final String? mapKey = Platform.environment['RULES_DART_COVERAGE_MAP'];
     final String? coverageWorkspace = _coverageWorkspace(Platform.environment);
-    resolveCoverageSource = (String scriptUri) => coverage.resolveSourcePath(
-      scriptUri,
-      workspace: coverageWorkspace,
-      packageRoots: coveragePackageRoots,
-      tryLocate: r.tryRlocation,
-    );
+    if (mapKey != null && mapKey.isNotEmpty) {
+      try {
+        coverageUriMap = coverage.readUriMap(r.rlocation(mapKey));
+        coverageManifest = _readCoverageManifest(
+          Platform.environment,
+          r.rlocation,
+        );
+      } on FormatException catch (e) {
+        stderr.writeln('flutter_test runner: ${e.message}');
+        exit(64);
+      }
+      coverageLibraries = coverage.collectionScopeFromMap(
+        coverageUriMap,
+        coverageManifest,
+      );
+      resolveCoverageSource = (String exec) =>
+          _locateExecSource(exec, coverageWorkspace, r.tryRlocation);
+    } else {
+      coverageUriMap = null;
+      coverageManifest = null;
+      coverageLibraries = _coverageLibraries(Platform.environment);
+      final Map<String, String> coveragePackageRoots;
+      try {
+        coveragePackageRoots = _readCoveragePackageRoots(
+          Platform.environment,
+          r.rlocation,
+        );
+      } on FormatException catch (e) {
+        stderr.writeln('flutter_test runner: ${e.message}');
+        exit(64);
+      }
+      resolveCoverageSource = (String scriptUri) => coverage.resolveSourcePath(
+        scriptUri,
+        workspace: coverageWorkspace,
+        packageRoots: coveragePackageRoots,
+        tryLocate: r.tryRlocation,
+      );
+    }
   } else {
+    coverageUriMap = null;
+    coverageManifest = null;
+    coverageLibraries = _coverageLibraries(Platform.environment);
     resolveCoverageSource = null;
   }
 
@@ -258,6 +289,8 @@ void main(List<String> args) async {
       workingDirectory: workingDirectory,
       coverageOutput: coverageOutput,
       coverageLibraries: coverageLibraries,
+      coverageUriMap: coverageUriMap,
+      coverageManifest: coverageManifest,
       resolveCoverageSource: resolveCoverageSource,
       updateGoldens: updateGoldens,
       seed: seed,
@@ -312,10 +345,53 @@ Map<String, String> _readCoveragePackageRoots(
 String? _coverageWorkspace(Map<String, String> env) {
   final String? fromEnv = env['TEST_WORKSPACE'];
   if (fromEnv != null && fromEnv.isNotEmpty) return fromEnv;
+  final String? mapKey = env['RULES_DART_COVERAGE_MAP'];
+  if (mapKey != null && mapKey.isNotEmpty) {
+    final int slash = mapKey.indexOf('/');
+    if (slash > 0) return mapKey.substring(0, slash);
+  }
   final String? dillKey = env['FLUTTER_TEST_DILL'];
   if (dillKey == null || dillKey.isEmpty) return null;
   final int slash = dillKey.indexOf('/');
   return slash > 0 ? dillKey.substring(0, slash) : null;
+}
+
+Set<String>? _readCoverageManifest(
+  Map<String, String> env,
+  String Function(String) locate,
+) {
+  final String? manifestPath = env['COVERAGE_MANIFEST'];
+  if (manifestPath == null || manifestPath.isEmpty) return null;
+  final lines = <String>[..._readLines(manifestPath, 'COVERAGE_MANIFEST')];
+  final String? generatedKey = env['RULES_DART_COVERAGE_GENERATED'];
+  if (generatedKey != null && generatedKey.isNotEmpty) {
+    lines.addAll(
+      _readLines(locate(generatedKey), 'RULES_DART_COVERAGE_GENERATED'),
+    );
+  }
+  return coverage.parseManifest(lines);
+}
+
+List<String> _readLines(String path, String label) {
+  try {
+    return File(path).readAsLinesSync();
+  } on FileSystemException catch (e) {
+    throw FormatException('cannot read $label $path: ${e.message}');
+  }
+}
+
+String? _locateExecSource(
+  String exec,
+  String? workspace,
+  String? Function(String) tryLocate,
+) {
+  final String? key = coverage.execPathToRunfilesKey(exec, workspace);
+  if (key == null) return null;
+  final String? located = tryLocate(key);
+  if (located != null && File(located).existsSync()) {
+    return File(located).absolute.path;
+  }
+  return null;
 }
 
 /// Everything `main` gathers for one `flutter_test` run.
@@ -341,6 +417,8 @@ class FlutterTestRun {
     required this.libraryTags,
     required this.xmlOutput,
     required this.impeller,
+    this.coverageUriMap,
+    this.coverageManifest,
     this.resolveCoverageSource,
   });
 
@@ -378,8 +456,17 @@ class FlutterTestRun {
   /// Library URI prefixes coverage is scoped to; empty collects everything.
   final List<String> coverageLibraries;
 
-  /// Resolves VM script URIs to source paths for `// coverage:ignore-*` lookup.
+  /// Resolves VM script URIs or exec paths to source paths for
+  /// `// coverage:ignore-*` lookup.
   final coverage.SourceFileResolver? resolveCoverageSource;
+
+  /// URI-to-exec-path map from `RULES_DART_COVERAGE_MAP`, or null in legacy
+  /// mode (prebuilt tests and non-`bazel coverage` probes).
+  final Map<String, String>? coverageUriMap;
+
+  /// Normalized instrumented exec paths from `COVERAGE_MANIFEST` plus
+  /// `RULES_DART_COVERAGE_GENERATED`, or null.
+  final Set<String>? coverageManifest;
 
   /// Whether to update golden files instead of comparing against them.
   final bool updateGoldens;
@@ -594,7 +681,12 @@ class _Harness {
   /// prepared (the base `.dill` pre-appended when the rule shares one).
   Future<int> run(FlutterTestRun run, String effectiveDill) async {
     _clock.start();
-    final enableVmService = run.coverageOutput != null;
+    final bool hasEmptyManifest =
+        run.coverageUriMap != null &&
+        run.coverageManifest != null &&
+        !run.coverageManifest!.any((String path) => path.endsWith('.dart'));
+    final bool enableVmService =
+        run.coverageOutput != null && !hasEmptyManifest;
     _process = await _spawnTester(
       _testerCommand(
         tester: run.tester,
@@ -659,6 +751,8 @@ class _Harness {
       coverageVmServiceUri: coverageVmServiceUri,
       coverageOutput: run.coverageOutput,
       coverageLibraries: run.coverageLibraries,
+      coverageUriMap: run.coverageUriMap,
+      coverageManifest: run.coverageManifest,
       resolveCoverageSource: run.resolveCoverageSource,
       coverageConnection: _coverageConnection,
     );
@@ -967,10 +1061,23 @@ class _Harness {
     required Uri? coverageVmServiceUri,
     required String? coverageOutput,
     required List<String> coverageLibraries,
+    Map<String, String>? coverageUriMap,
+    Set<String>? coverageManifest,
     coverage.SourceFileResolver? resolveCoverageSource,
     coverage.CoverageConnection? coverageConnection,
   }) async {
     final coverageFile = coverageOutput;
+    if (coverageFile != null &&
+        coverageUriMap != null &&
+        coverageManifest != null &&
+        !coverageManifest.any((String path) => path.endsWith('.dart'))) {
+      try {
+        await File(coverageFile).writeAsString('');
+      } on IOException catch (e) {
+        return _coverageFailure(e);
+      }
+      return null;
+    }
     if (!enableVmService ||
         coverageVmServiceUri == null ||
         coverageFile == null) {
@@ -983,6 +1090,8 @@ class _Harness {
             coverageLibraries,
             connection: coverageConnection,
             resolveSource: resolveCoverageSource,
+            uriMap: coverageUriMap,
+            manifest: coverageManifest,
           )
           .timeout(
             coverageBound(Platform.environment['TEST_TIMEOUT'], elapsed),

@@ -75,7 +75,9 @@ void main() {
   // version. What it asks of the other modules shows in their lifts.
   const sibling = 'ai_rules_dart';
   for (final dep in deps) {
-    if (fixtures.contains(dep.name)) continue;
+    // A dev dependency is this workspace's own (llvm's host C++ toolchains),
+    // not a floor rules_flutter promises a consumer.
+    if (fixtures.contains(dep.name) || dep.dev) continue;
     _check(
       floors.containsKey(dep.name),
       '${dep.name} has no entry in the dependency floor table',

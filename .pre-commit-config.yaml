@@ -78,6 +78,25 @@ repos:
         language: system
         files: ^\.github/workflows/release_prep(_test)?\.sh$
         pass_filenames: false
+  # docs/public-api.md (the public API, made from the code) against the .bzl, BUILD and Gazelle files of both
+  # modules, and the files table of docs/API-STABILITY.md: no network, about a second.
+  - repo: local
+    hooks:
+      - id: public-api-list
+        name: public API list equals the code
+        entry: python3 -I docs/public_api_test.py
+        language: system
+        files: ^(docs/(API-STABILITY\.md|public-api\.md|public_api_notes\.json|public_api_test\.py)|rules_(dart|flutter)/docs/api\.txt|rules_(dart|flutter)/(.*/)?([^/]*\.bzl|BUILD(\.bazel)?)|rules_dart/gazelle/dart/[^/]*\.go)$
+        pass_filenames: false
+  # The release comparison of <module>/docs/api.txt (CI runs it with --check): its unit tests, no git.
+  - repo: local
+    hooks:
+      - id: api-release-check-test
+        name: API release check unit tests
+        entry: python3 -I docs/api_release_check.py
+        language: system
+        files: ^docs/api_release_check\.py$
+        pass_filenames: false
   # The memory report script: a fake cgroup directory, no network, a second.
   - repo: local
     hooks:
@@ -337,6 +356,12 @@ repos:
         entry: bash rules_flutter/flutter/private/android_model/testing/gradle_plugins_doc_test.sh
         language: system
         files: ^rules_flutter/(docs/android-model\.md|flutter/private/android_model/(tools/model\.init\.gradle|testing/gradle_plugins_doc_test\.sh))$
+        pass_filenames: false
+      - id: upgrade-entry-test
+        name: an upgrade entry for each breaking commit tests
+        entry: bash .github/upgrade_entry_test.sh
+        language: system
+        files: ^\.github/upgrade_entry(_test)?\.sh$
         pass_filenames: false
       - id: ci-scope-test
         name: ci scope (pull request job gating) tests

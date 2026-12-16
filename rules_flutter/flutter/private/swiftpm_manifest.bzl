@@ -54,7 +54,7 @@ _SWIFTPM_IMPORTS = {"Foundation": True, "PackageDescription": True}
 
 _SWIFTPM_VARIABLE_REFUSAL = "variables are not supported: the manifest must declare one literal `let package = Package(...)`"
 
-_SWIFTPM_PLUGIN_DEPS_HINT = " For a plugin manifest, list its native dependencies with flutter.pub(ios_plugin_deps = {{{identity}: \"<label>\"}})"
+_SWIFTPM_PLUGIN_DEPS_HINT = " For a plugin manifest, list its native dependencies with flutter.pub(apple_plugin_deps = {{{identity}: \"<label>\"}})"
 
 _SWIFTPM_PACKAGE_BUILD_HINT = " For a package manifest, replace its translation with flutter.pub(swift_package_build_files = {{{identity}: \"<label>\"}})"
 
@@ -976,7 +976,7 @@ def swiftpm_env_set_error(identity, env_reads, ctx, plugin):
         env_reads: The parsed model's `env_reads`.
         ctx: The repository rule's context (only `getenv` is used).
         plugin: True for a pub plugin's manifest (the fix is
-            `ios_plugin_deps`), False for a package's.
+            `apple_plugin_deps`), False for a package's.
 
     Returns:
         "" or the error naming the variable, the package and the fix.
@@ -985,7 +985,7 @@ def swiftpm_env_set_error(identity, env_reads, ctx, plugin):
         if ctx.getenv(read.name) == None:
             continue
         if plugin:
-            fix = "To link the product the variable selects, list the plugin's native dependencies with flutter.pub(ios_plugin_deps = {{{identity}: \"<label>\"}})".format(identity = repr(identity))
+            fix = "To link the product the variable selects, list the plugin's native dependencies with flutter.pub(apple_plugin_deps = {{{identity}: \"<label>\"}})".format(identity = repr(identity))
         else:
             fix = "To build the branch the variable selects, replace the package's translation with flutter.pub(swift_package_build_files = {{{identity}: \"<label>\"}})".format(identity = repr(identity))
         detail = "the manifest reads the environment variable {var}, which is set; the Bazel build always reads it as unset, so it would not take the branch the variable selects. Unset {var} (also in --repo_env), or choose explicitly. {fix}".format(var = read.name, fix = fix)

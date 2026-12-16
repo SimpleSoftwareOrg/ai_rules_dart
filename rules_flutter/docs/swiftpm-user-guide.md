@@ -5,8 +5,8 @@ build the same plugins without running SwiftPM at build time: `bazel run //:swif
 evaluate the packages once and writes the result to `swiftpm_model.json`, which you check in, and a build
 reads that file. The design is [swiftpm-model.md](swiftpm-model.md) and
 [ADR 0008](adr/0008-swiftpm-model-from-pin.md). This page is the way through, for an app that has plugins. See [the iOS table in the README](../README.md#ios)
-to choose between `swiftpm_model`, `apple_model.pin` (CocoaPods), or both in mixed mode; both models are
-stable and supported on iOS for all of 1.x.
+to choose between `swiftpm_model`, `apple_model.pin` (CocoaPods), or both in mixed mode; each model on its own is
+stable and supported on iOS for all of 1.x, while using both together (hybrid iOS / mixed mode) is **beta**.
 Every command below was run, on macOS with Xcode 27.2 and Flutter 3.47.7, on `e2e/ios_spm_model`
 (`firebase_core` and `firebase_messaging`); the outputs quoted are what it printed.
 
@@ -39,14 +39,34 @@ The checked-in model is canonical JSON: the pin writes it with one-space indenta
 re-indent it. The pin then writes equal data (read as JSON, the checked-in file and a fresh pin of
 the same app were equal), and the check reads data, not bytes.
 
+## Which Xcode a pin is valid for
+
+A `swiftpm_model.json` pin is valid for the Xcode (Swift compiler version) recorded in its
+`toolchain.swift` field (for example, Xcode 27.2 ships Swift 6.4.2; Xcode 27.3 ships Swift 6.4.4;
+Xcode 26.6 ships Swift 6.3.x). Package manifests can branch on `#if compiler(...)` or pick a
+different `Package@swift-*.swift` across Swift versions (and `firebase-ios-sdk` branches on
+`#if compiler(>=6.4) && canImport(FoundationModels)`), so a pin written on one Xcode is only
+guaranteed to match that Swift version.
+
+Both the build and `--check` compare `toolchain.swift` against the host's Swift version when a Swift
+toolchain is present:
+
+- **At the build (macOS):** when Bazel analyses an Apple target that reaches a `swiftpm_model.json`,
+  it compares `toolchain.swift` against `xcrun swift --version`. By default it prints a `WARNING:`
+  when they differ; pass `--@rules_flutter//flutter:swiftpm_swift_version_check=error` to fail the
+  build on mismatch, or `--@rules_flutter//flutter:swiftpm_swift_version_check=off` to skip the
+  check. Non-Apple targets and Linux hosts skip the comparison.
+- **In `--check`:** when `swift` is available on the host, `--check` runs `swift --version` (still
+  evaluating no manifests) and compares it with `toolchain.swift`. It warns by default; pass
+  `--swift-version-check=error` to fail on mismatch, or `--swift-version-check=off` to skip running
+  `swift`. On Linux without `swift` on `PATH`, `--check` skips the comparison and exits 0.
+
 ## Is the model current?
 
-`bazel run //:swiftpm_pin -- --check` evaluates nothing and needs no Swift toolchain, so CI on Linux can
-run it. For the current model it printed:
-
-```
-swiftpm_pin: swiftpm_model.json is current. It was pinned with Swift 6.4.2; --check does not run Swift, ...
-```
+`bazel run //:swiftpm_pin -- --check` evaluates no manifests and passes on Linux without Swift. For
+the current model (pinned on Xcode 27.2 with Swift 6.4.2) on Linux without `swift` it reports that
+the model is current and no host Swift toolchain was compared; when `swift` is present and matches
+`toolchain.swift`, it passes with no warning.
 
 After `firebase_core` went from 5.1.0 to 5.2.0 in `pubspec.yaml` and `flutter pub get`, it printed, and
 failed:
@@ -83,7 +103,7 @@ current, and built (32 actions re-run: the packages that changed, and what depen
 ## Mixed pods and packages
 
 A plugin with a `Package.swift` for iOS goes to `swiftpm_model.json`; one that has only a podspec goes to
-`apple_model.json` ([ios-pods-from-model.md](ios-pods-from-model.md)); an app can have both files, as a
+`apple_model.json` ([ios-pods-from-model.md](ios-pods-from-model.md)); an app can have both files (**beta**), as a
 stock app can have both. Give the same `swiftpm_model` to `flutter.pub(...)` and to `apple_model.pin(...)`:
 a plugin in the wrong file, or one native library reached through both, then fails the build, through the
 pods extension, with the plugin and the fix: [swiftpm-model.md, "Mixed mode"](swiftpm-model.md#mixed-mode-both-models-in-one-app).
@@ -160,7 +180,7 @@ A plugin is refused, where an iOS build reaches it, when:
 
 - The app of `e2e/ios_spm_model` builds two of the six plugins of `e2e/ios_spm`
   ([the list](swiftpm-model.md#the-app-has-two-of-the-six-plugins)).
-- The pin needs a Mac with Xcode; `--check` needs no Swift toolchain.
+- The pin needs a Mac with Xcode; `--check` evaluates no manifests and passes on Linux without Swift (comparing `toolchain.swift` against `swift --version` when Swift is present).
 - A simulator build is one architecture (`--ios_multi_cpus=sim_arm64`); stock's is `x86_64,arm64`.
 - Times against stock, and where the rules are slower, are in
   [ai-docs/performance/ios-spm-vs-stock.md](../ai-docs/performance/ios-spm-vs-stock.md).

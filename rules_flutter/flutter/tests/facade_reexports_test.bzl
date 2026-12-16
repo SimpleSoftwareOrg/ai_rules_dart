@@ -9,11 +9,13 @@ and asserted non-None.
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
 load("@rules_dart//dart:providers.bzl", "DartTestRunnerInfo", "DartTestRunnerSnapshotInfo")
 load("//flutter:android.bzl", "FlutterAndroidDebugKeyInfo", "android_model", "flutter_android_aar", "flutter_android_bundle", "flutter_android_debug_key", "flutter_android_pin")
-load("//flutter:ios.bzl", "flutter_ios_framework")
+load("//flutter:extensions.bzl", _ext_android_model = "android_model", _ext_apple_model = "apple_model", _ext_flutter = "flutter")
+load("//flutter:ios.bzl", "apple_model", "flutter_ios_framework")
 load("//flutter:macos.bzl", "flutter_apple_plugin_objc_library", "flutter_apple_plugin_objc_settings")
 load("//flutter:providers.bzl", "FlutterLinuxPluginInfo", "FlutterWindowsPluginInfo")
+load("//flutter:toolchain.bzl", "flutter_sdk_binary")
 load(
-    "//flutter:repositories.bzl",
+    "//flutter/internal:repositories.bzl",
     "flutter_engine_artifacts",
     "flutter_font_subset_repo",
     "flutter_host_tools_release_repo",
@@ -22,14 +24,7 @@ load(
     "flutter_sky_engine_repo",
 )
 load(
-    "//flutter:toolchain.bzl",
-    "flutter_sdk_binary",
-    "xtool_darwin_cc_toolchain_config",
-    "xtool_darwin_sdk_status",
-    "xtool_darwin_sdk_target",
-)
-load(
-    "//flutter:utils.bzl",
+    "//flutter/internal:utils.bzl",
     "flutter_pub_scc_member_target",
     "pinned_download",
     "pinned_download_and_extract",
@@ -38,7 +33,6 @@ load("//flutter/private:flutter_pub_apple.bzl", "apple_plugin_targets")
 load("//flutter/private:flutter_pub_apple_local_targets.bzl", "with_apple_local_targets")
 load("//flutter/private:flutter_pub_package_helpers.bzl", "make_flutter_test_package_bzl_content")
 load("//flutter/private:flutter_pub_scc_build.bzl", "make_scc_merged_spoke_build_content")
-load("//flutter/private:xtool_darwin_sdk_repo.bzl", "generate_xtool_darwin_sdk_build")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
 visibility(["//flutter/tests/..."])
@@ -57,22 +51,30 @@ def _android_facade_test_impl(ctx):
 def _apple_facades_test_impl(ctx):
     """Asserts Apple framework and ObjC plugin symbols are exported on `ios.bzl` and `macos.bzl`."""
     env = unittest.begin(ctx)
+    asserts.true(env, apple_model != None)
     asserts.true(env, flutter_ios_framework != None)
     asserts.true(env, flutter_apple_plugin_objc_library != None)
     asserts.true(env, flutter_apple_plugin_objc_settings != None)
     return unittest.end(env)
 
+def _extensions_facade_test_impl(ctx):
+    """Asserts `//flutter:extensions.bzl` exports `flutter`, `android_model` and `apple_model` identically to legacy paths."""
+    env = unittest.begin(ctx)
+    asserts.true(env, _ext_flutter != None)
+    asserts.true(env, _ext_android_model != None)
+    asserts.equals(env, android_model, _ext_android_model)
+    asserts.true(env, _ext_apple_model != None)
+    asserts.equals(env, apple_model, _ext_apple_model)
+    return unittest.end(env)
+
 def _toolchain_facade_test_impl(ctx):
-    """Asserts SDK binary and xtool Darwin SDK rules are exported on `//flutter:toolchain.bzl`."""
+    """Asserts the SDK binary rule is exported on `//flutter:toolchain.bzl`."""
     env = unittest.begin(ctx)
     asserts.true(env, flutter_sdk_binary != None)
-    asserts.true(env, xtool_darwin_cc_toolchain_config != None)
-    asserts.true(env, xtool_darwin_sdk_status != None)
-    asserts.true(env, xtool_darwin_sdk_target != None)
     return unittest.end(env)
 
 def _utils_and_repositories_facade_test_impl(ctx):
-    """Asserts repo rules, SCC member target, and download helpers are publicly exported."""
+    """Asserts repo rules, SCC member target, and download helpers are exported on `//flutter/internal:*`."""
     env = unittest.begin(ctx)
     asserts.true(env, flutter_engine_artifacts != None)
     asserts.true(env, flutter_patched_sdk_product_repo != None)
@@ -112,21 +114,16 @@ def _generated_test_package_loads_test_impl(ctx):
     return unittest.end(env)
 
 def _generated_repo_loads_test_impl(ctx):
-    """Asserts generated external-repository BUILD templates emit public facade loads."""
+    """Asserts generated external-repository BUILD templates emit internal/public loads without private."""
     env = unittest.begin(ctx)
-    xtool_build = generate_xtool_darwin_sdk_build(sdk_available = False)
-    asserts.true(env, "@rules_flutter//flutter:toolchain.bzl" in xtool_build, xtool_build)
-    asserts.true(env, "flutter/private:" not in xtool_build, xtool_build)
-
     scc_build = make_scc_merged_spoke_build_content("hub__scc__a__b", ["a", "b"], [])
-    asserts.true(env, "@rules_flutter//flutter:utils.bzl" in scc_build, scc_build)
+    asserts.true(env, "@rules_flutter//flutter/internal:utils.bzl" in scc_build, scc_build)
     asserts.true(env, "flutter/private:" not in scc_build, scc_build)
 
     apple_base = apple_plugin_targets("p", ["ios/Classes"], [], "ios")
     local_rendered = struct(
         ok = True,
         labels = [":p_apple_ios__local"],
-        xtool_files = [],
         text = 'flutter_apple_plugin_objc_library(\n    name = "p_apple_ios__local",\n)\n',
     )
     apple_patched = with_apple_local_targets(apple_base, "p", "ios", local_rendered)
@@ -136,6 +133,7 @@ def _generated_repo_loads_test_impl(ctx):
 
 _android_facade_test = unittest.make(_android_facade_test_impl)
 _apple_facades_test = unittest.make(_apple_facades_test_impl)
+_extensions_facade_test = unittest.make(_extensions_facade_test_impl)
 _toolchain_facade_test = unittest.make(_toolchain_facade_test_impl)
 _utils_and_repositories_facade_test = unittest.make(_utils_and_repositories_facade_test_impl)
 _providers_facade_test = unittest.make(_providers_facade_test_impl)
@@ -152,6 +150,7 @@ def facade_reexports_test_suite(name):
         name,
         _android_facade_test,
         _apple_facades_test,
+        _extensions_facade_test,
         _toolchain_facade_test,
         _utils_and_repositories_facade_test,
         _providers_facade_test,

@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "builders": [
+    {
+      "key": "source_gen:combining_builder",
+      "package": "source_gen",
+      "auto_apply": "none",
+      "build_to": "source",
+      "build_extensions": {".dart": [".g.dart"]},
+      "applies_builders": []
+    }
+  ]
+}

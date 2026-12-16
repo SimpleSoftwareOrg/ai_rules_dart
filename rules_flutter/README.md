@@ -13,7 +13,7 @@
 
 # rules_flutter
 
-Bazel rules (`ai_rules_flutter`, `@rules_flutter`) for building Flutter apps on Android, iOS, macOS, Linux, Windows, and web (built on `ai_rules_dart`). Core compilation, widget tests, and Android, iOS (`apple_model.pin` CocoaPods and `swiftpm_model` SwiftPM), macOS (plain plugins), and web builds are **stable**; Linux and Windows desktop, macOS apps with large native packages, `xtool`, and Apple-OS build hooks are **beta** ([support policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/SUPPORT.md)).
+Bazel rules (`ai_rules_flutter`, `@rules_flutter`) for building Flutter apps on Android, iOS, macOS, Linux, Windows, and web (built on `ai_rules_dart`). Core compilation, widget tests, and Android, iOS (`apple_model.pin` CocoaPods or `swiftpm_model` SwiftPM), macOS (plain plugins), and web builds are **stable**; hybrid iOS (`apple_model.pin` + `swiftpm_model` mixed mode), Linux and Windows desktop, macOS apps with large native packages, and Apple-OS build hooks are **beta** ([support policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/SUPPORT.md)).
 **Requirements:** Bazel `9.3.0`+ (`.bazelversion`); `flutter.toolchain` fetches Flutter `3.47.7`. Platform builds need Xcode (macOS/iOS), Android SDK (Android), or C++/MSVC (Linux/Windows).
 
 ## Quick start
@@ -100,6 +100,8 @@ bazel test //...
 | Desktop | [macOS](#macos), [Linux](#linux), [Windows](#windows) |
 | Migration guide | [Migration guide](docs/migrating.md), [Side-by-side file ownership](docs/side-by-side.md) |
 
+> **API stability.** What is public, how a name is deprecated, and what is experimental: [API stability](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/API-STABILITY.md).
+
 ## Why build Flutter with Bazel
 
 If `flutter build` works for you, here is what Bazel adds:
@@ -116,7 +118,9 @@ If `flutter build` works for you, here is what Bazel adds:
 - [Quick start](#quick-start)
 - [Next step](#next-step)
 - [Getting started](#getting-started)
+- [BUILD files](#build-files): generating `flutter_library` and `flutter_test` targets with Gazelle
 - [Migrating an existing app](docs/migrating.md) and [running side by side](docs/side-by-side.md)
+- [Upgrading](#upgrading): the steps of an upgrade and one entry per breaking change
 - [Flutter SDK versions](docs/flutter-sdk-versions.md): pins, custom releases, offline SDKs, mirrors
 - [Dependencies](#dependencies): pub packages, build hooks, native code
 - [Building for each platform](#building-for-each-platform): macOS, iOS, Android, Linux, Windows, web, cross-compiling, release permissions
@@ -192,6 +196,13 @@ Some platforms need one more repository from the same extension. Add it to `use_
 | Web | `flutter_web_sdk` |
 
 Static analysis needs nothing extra. rules_dart's analysis resolves `dart:ui` in a `flutter_library`, `flutter_plugin`, `flutter_test`, or `flutter_web_app` through the `sky_engine` package, which those rules add to the analyzer's closure themselves. Their compiled output does not change. See [Static analysis](#static-analysis) for `.bazelrc` setup, `flutter_lints`, generated code, and `-D` defines.
+
+### Upgrading
+
+The steps of an upgrade (the new `MODULE.bazel` block, `pubspec.lock`, the pins, the stock Flutter), and what to
+change in your files after each breaking change, are on one page:
+[docs/upgrading.md](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/upgrading.md) (in the
+repository, not in the release archive). Each release note links to it.
 
 ### Flutter SDK versions
 
@@ -301,6 +312,41 @@ bazel run @rules_flutter//tools/flutter_dev -- run --bazel-target=//:my_app_maco
 ```
 
 The second command runs from the Flutter project directory; see [The dev loop](#the-dev-loop).
+
+### BUILD files
+
+[Gazelle](https://github.com/bazelbuild/bazel-gazelle) generates `BUILD.bazel` files for Flutter and Dart packages using `@rules_dart//gazelle/dart`. Add `gazelle` to `MODULE.bazel` (at the version in `rules_dart`'s `MODULE.bazel`) and enable Flutter rules with `# gazelle:dart_flutter_rules on` in the root `BUILD.bazel`:
+
+```starlark
+load("@gazelle//:def.bzl", "gazelle", "gazelle_binary")
+
+# gazelle:dart_flutter_rules on
+
+gazelle_binary(
+    name = "gazelle_bin",
+    languages = ["@rules_dart//gazelle/dart"],
+    tags = ["manual"],
+)
+
+gazelle(
+    name = "gazelle",
+    gazelle = "gazelle_bin",
+    tags = ["manual"],
+)
+```
+
+Run Gazelle to generate or update `BUILD.bazel` files:
+
+```sh
+bazel run //:gazelle
+```
+
+For each package whose `pubspec.yaml` declares `flutter: sdk: flutter` under `dependencies:`, Gazelle emits `load("@rules_flutter//flutter:defs.bzl", "flutter_library", "flutter_test")`, a `flutter_library` target beside `pubspec.yaml`, and a `flutter_test` target for every `test/**_test.dart` (including tests that import only `package:test`). Test targets are named by their relative path below `test/` without `.dart` (such as `a/x_test`), list reachable helper files under `test/` in `srcs`, and rely on `flutter_test`'s default `data` behavior for fixtures under `test/`. Pure-Dart packages in the same workspace continue to receive `dart_library` and `dart_test`.
+
+- **Dependencies.** `package:flutter`, `package:flutter_test`, `package:flutter_localizations`, and other Flutter SDK packages resolve to the `flutter.pub` hub (`@deps//:<pkg>`, or the hub named by `# gazelle:dart_pub_deps_repo`), and intra-repo imports resolve to `:<pkg>` or `//<pkg>:<name>`.
+- **Generated files.** Localization outputs declared by `l10n.yaml` (which `flutter_library` and `flutter_test` generate themselves) are excluded from `srcs`; `dart_build_runner` code generation (`build_runner_sdk_summary`) is supported when builder facts are passed to `gazelle`.
+- **Overrides and integration tests.** Set `# gazelle:dart_test_kind dart_test` in a folder's `BUILD.bazel` to emit `dart_test` instead of `flutter_test` below it (set `flutter_test` or leave empty to restore the default). Files under `integration_test/` are skipped with a notice; declare `flutter_integration_test` targets by hand.
+- **Preserved edits.** User-added attributes such as `size`, `tags`, `data`, and `resources` are kept on re-runs, and existing `dart_library` / `dart_test` targets transition cleanly to `flutter_library` / `flutter_test` (and back) unless `# keep` is set. Application and platform packaging targets are written by hand.
 
 ### Build modes
 
@@ -515,9 +561,9 @@ A key's identity half is written in lowercase (`[a-z0-9._-]+`; an uppercase key 
 
 Only the translatable manifest subset parses: the `// swift-tools-version:X[.Y[.Z]]` first line, `import PackageDescription`, and one literal `let package = Package(...)` with `name`, `platforms`, `products` (`.library` only; executable and plugin products are dropped), `dependencies` (`.package` with `url:`, `id:`, `path:` and optionally `name:`; `from:`/`exact:`/`branch:`/`revision:` are ignored), `targets` (a regular `.target` with `name:`, `dependencies:`, `path:`, `exclude:`, `sources:`, `publicHeadersPath:`, `cSettings:`, `cxxSettings:`, `swiftSettings:`, `linkerSettings:`; a `.testTarget` keeps only its name and is ignored), `swiftLanguageVersions`/`swiftLanguageModes`, and `cLanguageStandard`/`cxxLanguageStandard`. A product's targets seed reachability; same-package string, `.target(name:)` and `.byName(name:)` dependencies are followed (matching case-insensitively, since `Package.resolved` lowercases the identity), `.product(name:package:)` resolves against the manifest's `.package` declarations (by `name:` first, else by the url's last path segment, case-insensitively) and must be pinned in `Package.resolved`. A product naming a test target, or a target depending on one, fails the fetch. Each reached target becomes a `<target>_lib` `swift_library` with the SwiftPM `c99name` module name, `package_name` for tools 5.9+, `-swift-version` from the declared modes (else Swift 6 for tools 6.0+, 5 for 5.x, 4.2/4 for those tools), and explicit `srcs` collected at fetch from the target dir (`path:`, normalized the way SwiftPM does so `.` is the package root, or the first existing `Sources/`, `Source/`, `src/`, `srcs/` subdirectory). A reached target whose sources are all C-family (`.c`, `.m`, `.mm`, `.cc`, `.cpp`, `.cxx`, headers, at most one `module.modulemap`) becomes a `<target>_lib` `cc_library` — `objc_library` when it holds `.m`/`.mm` — under the same `c99name` module name: any mix of C, C++, Objective-C and Objective-C++ sources translates to that one library, the way SwiftPM builds such targets. Public headers are the headers under the `publicHeadersPath:` directory, else under `include/`; an explicit `publicHeadersPath: ""` or `"."` names the target directory itself, while an absent argument keeps `include/`; a header there stays public even when `sources:` does not list it, since `sources:` only drops the automatic compile rule; every other header is private, compiling with the target's own sources in `srcs` but invisible to dependents. The module map follows SwiftPM's order: a `module.modulemap` in the public headers directory is used as-written, else `<public>/<c99name>.h` is the umbrella header, else `<public>/<c99name>/<c99name>.h`, else the public headers directory itself is the umbrella directory, with header paths relative to the map file; the map, explicit or generated, reaches Swift importers through a `swift_interop_hint`, so the one map Swift and clang use is SwiftPM's, while a target with no public headers is link-only and gets no hint. Per-target settings translate too: `.define` becomes `-Dname`/`-Dname=value` (`copts` for `cSettings`, `cxxopts` for `cxxSettings`, and `copts` for Swift ones, so it applies to the declaring target only and a `cSettings` define reaches `.c`, `.m` and `.mm` alike), `.headerSearchPath` becomes a search path on a target-local private-headers helper reached through `implementation_deps` (never an `includes` entry that reaches dependents; the public-headers directory still propagates), `cSettings`/`cxxSettings` on a Swift target reach its Clang importer the way SwiftPM passes them (`.define` as `-Xcc -D...` in `copts`, `.headerSearchPath` as a search path on a `<target>_search_paths` helper in `private_deps`, with the headers and module maps under it as `swiftc_inputs`), `.enableUpcomingFeature`/`.enableExperimentalFeature` become `-enable-upcoming-feature`/`-enable-experimental-feature` compiler flags, and `.linkedFramework`/`.linkedLibrary` become `-framework <name>`/`-l<name>` link flags. Any setting or dependency gated on `.when(platforms:)` becomes a `select()` on the target OS, keeping the `.iOS`/`.macOS` arms and ignoring any other listed platform (a list naming neither drops the entry on both platforms); a target mixing Swift and C-family sources fails the fetch naming the package and the target, as do assembly sources (`.s`, `.S`) naming the file, `.unsafeFlags` and any other setting kind naming the package, the target, the setting kind and the line (flags SwiftPM does not model would otherwise leak into the build), a feature setting on a C-family target, and any condition but `.when(platforms: [...])` — a `configuration:` condition or any other condition key fails the fetch naming the condition, the package and the target.
 
-A top-level string constant folds when it is exactly one of three literal forms: `let <name> = "<value>"`, `let <name>: Version = "<value>"` or `let <name>: String = "<value>"`. A later statement may use it wherever the parser expects a string literal — a bare identifier argument value such as `url: someUrl`, `from: someVersion` or `.define(..., to: someValue)`, or a whole `\(<name>)` inside a string — and the constant must be declared before its use. The declaration statement is dropped and the use is replaced by the constant's source text. A manifest that picks a name from the environment folds too, the way `firebase_analytics` 13 picks its product: `let <flag> = ProcessInfo.processInfo.environment["<NAME>"] != nil` (or `== nil`) followed by `let <name> = <flag> ? "<a>" : "<b>"` (or `!<flag>`), with `import Foundation` allowed for it. The build reads the variable as unset, so it takes the branch a stock build without the variable takes (`FirebaseAnalytics`, not `FirebaseAnalyticsCore`). When the variable is set in the repository environment (the shell or `--repo_env`), the fetch refuses instead of silently taking the unset branch, naming the variable and the package; to link the other branch, list the plugin's native dependencies with `ios_plugin_deps` (`swift_package_build_files` for a package manifest). Every other declaration is still refused: a `var`, a function, a `let` array, any other computed `let` (a ternary on anything but such a test, a member access, a call), any other `ProcessInfo` use, and any other interpolation. A refused plugin manifest says to list its native dependencies with `flutter.pub(ios_plugin_deps = {"<plugin>": "<label>"})`; a refused package manifest says to replace its translation with `flutter.pub(swift_package_build_files = {"<identity>": "<label>"})`.
+A top-level string constant folds when it is exactly one of three literal forms: `let <name> = "<value>"`, `let <name>: Version = "<value>"` or `let <name>: String = "<value>"`. A later statement may use it wherever the parser expects a string literal — a bare identifier argument value such as `url: someUrl`, `from: someVersion` or `.define(..., to: someValue)`, or a whole `\(<name>)` inside a string — and the constant must be declared before its use. The declaration statement is dropped and the use is replaced by the constant's source text. A manifest that picks a name from the environment folds too, the way `firebase_analytics` 13 picks its product: `let <flag> = ProcessInfo.processInfo.environment["<NAME>"] != nil` (or `== nil`) followed by `let <name> = <flag> ? "<a>" : "<b>"` (or `!<flag>`), with `import Foundation` allowed for it. The build reads the variable as unset, so it takes the branch a stock build without the variable takes (`FirebaseAnalytics`, not `FirebaseAnalyticsCore`). When the variable is set in the repository environment (the shell or `--repo_env`), the fetch refuses instead of silently taking the unset branch, naming the variable and the package; to link the other branch, list the plugin's native dependencies with `apple_plugin_deps` (`swift_package_build_files` for a package manifest). Every other declaration is still refused: a `var`, a function, a `let` array, any other computed `let` (a ternary on anything but such a test, a member access, a call), any other `ProcessInfo` use, and any other interpolation. A refused plugin manifest says to list its native dependencies with `flutter.pub(apple_plugin_deps = {"<plugin>": "<label>"})`; a refused package manifest says to replace its translation with `flutter.pub(swift_package_build_files = {"<identity>": "<label>"})`.
 
-A pub plugin (hosted or path) that ships `ios/<pkg>/Package.swift` — or the shared `darwin/<pkg>/Package.swift` — links its products the same way: the spoke reads the manifest with the same parser, finds the library target whose sources the platform builds, and resolves its `.product(name:package:)` dependencies (matched as above, case-insensitively) to `@<hub>__swiftpm-<identity>//:<product>` labels on both backends' `flutter_apple_plugin_library` targets. The plugin's own same-package targets build too: every target its `.library` product lists, and every target the primary target reaches through same-package dependencies, becomes `<pkg>_apple_<plat>__<c99name>` — a `swift_library` for a Swift target, an ObjC-only `objc_library` for a C-family target — while the primary `rules_apple` library depends on them and the `xtool` library compiles their files in its own `srcs`. A same-package dependency gated on `.when(platforms:)` is followed only on its listed platforms, so each platform's libraries build only the targets that platform needs. Target settings translate the same way (`exclude:`, `publicHeadersPath:`, `.headerSearchPath`, `.define` and `.when(platforms:)`; a Swift target's `cSettings`/`cxxSettings` reach its Clang importer as `-Xcc -D...` and a `private_includes` search path), and so do the primary target's own: its `cSettings` and `cxxSettings` reach every C-family compile of the primary `rules_apple` library, as SwiftPM gives them to `.c`, `.m` and `.mm` alike (`.define` in `objc_copts`, `.headerSearchPath` in `private_includes`, a `-I` of that compile only), or its Swift compile as for a Swift sibling, so `firebase_messaging`'s `@LIBRARY_NAME` compiles without `ios_plugin_defines`; the `xtool` library takes no target settings, and a program-style manifest the parser cannot read keeps contributing none. `resources:` stays skipped, and a reached `binaryTarget` fails with `binary targets in plugin manifests land in POD-10`; a missing target directory fails naming the plugin, the target and the directory. The resolved file and the hub's checksum table are constant labels on every pub spoke but are read only when the package actually ships a manifest, so adding, removing or re-checksumming a pin re-fetches only the spokes that read them; a pure-Dart spoke keeps its marker. A product `condition:` of `.when(platforms: [.iOS])` (or `.macOS`) links only for that platform; any other platform, a non-`when` condition, or a trait fails the fetch. Hub-side target dependencies carry the same rule: a `.when(platforms:)`-gated dependency becomes a `select()` on the target OS, and anything else fails naming the condition, the package, and the target. Same-package dependencies are skipped, and so is the plugin template's `FlutterFramework` path product (Flutter's own linking covers it; a `FlutterFramework` resolving to anything but the template path package is not skipped). Refusals name the plugin, its manifest, and the fix: a `.product(package:)` naming no declared package, matching a declaration with no url or id, a local path dependency, or an unusable url segment fails the fetch; a product whose package is not pinned in the hub's `Package.resolved` fails naming the missing identity (`... which is not pinned in the hub's Package.resolved (...): re-resolve the app with Xcode ...`); an unfetchable pin fails the plugin's own fetch with the same checksum refusal, naming the plugin, its manifest and the missing `swift_package_sha256` entry before any archive download; a manifest the parser cannot read fails when it declares `.package(` dependencies; and a hub with no `swift_package_resolved` fails any plugin that declares SwiftPM packages. `e2e/integration_ios` proves the link end to end: the `spm_bigint_plugin` path plugin's manifest depends on BigInt 6.0.1, `//:plugin_spm_test` now asserts the define reached both compiles and that the simulator computes `1267650600228229401496703205376 0 PLUGIN_FLAG`, the `spm_graph_plugin` path plugin's manifest depends on swift-algorithms 1.2.0 (whose `RealModule` product dependency pulls in swift-numerics 1.0.2, down through its C `_NumericsShims`), `//:plugin_spm_graph_test` asserts the simulator computes `6 2.718281828459045`, the `spm_objc_plugin` path plugin's Swift target imports a class from its separate ObjC target and `//:plugin_spm_objc_test` asserts the simulator computes `149`, and the full-matrix workflow queries the unpinned twin spoke and asserts the refusal.
+A pub plugin (hosted or path) that ships `ios/<pkg>/Package.swift` — or the shared `darwin/<pkg>/Package.swift` — links its products the same way: the spoke reads the manifest with the same parser, finds the library target whose sources the platform builds, and resolves its `.product(name:package:)` dependencies (matched as above, case-insensitively) to `@<hub>__swiftpm-<identity>//:<product>` labels on both backends' `flutter_apple_plugin_library` targets. The plugin's own same-package targets build too: every target its `.library` product lists, and every target the primary target reaches through same-package dependencies, becomes `<pkg>_apple_<plat>__<c99name>` — a `swift_library` for a Swift target, an ObjC-only `objc_library` for a C-family target — while the primary library depends on them. A same-package dependency gated on `.when(platforms:)` is followed only on its listed platforms, so each platform's libraries build only the targets that platform needs. Target settings translate the same way (`exclude:`, `publicHeadersPath:`, `.headerSearchPath`, `.define` and `.when(platforms:)`; a Swift target's `cSettings`/`cxxSettings` reach its Clang importer as `-Xcc -D...` and a `private_includes` search path), and so do the primary target's own: its `cSettings` and `cxxSettings` reach every C-family compile of the primary library, as SwiftPM gives them to `.c`, `.m` and `.mm` alike (`.define` in `objc_copts`, `.headerSearchPath` in `private_includes`, a `-I` of that compile only), or its Swift compile as for a Swift sibling, so `firebase_messaging`'s `@LIBRARY_NAME` compiles without `apple_plugin_defines`; a program-style manifest the parser cannot read keeps contributing none. `resources:` stays skipped, and a reached `binaryTarget` fails with `binary targets in plugin manifests land in POD-10`; a missing target directory fails naming the plugin, the target and the directory. The resolved file and the hub's checksum table are constant labels on every pub spoke but are read only when the package actually ships a manifest, so adding, removing or re-checksumming a pin re-fetches only the spokes that read them; a pure-Dart spoke keeps its marker. A product `condition:` of `.when(platforms: [.iOS])` (or `.macOS`) links only for that platform; any other platform, a non-`when` condition, or a trait fails the fetch. Hub-side target dependencies carry the same rule: a `.when(platforms:)`-gated dependency becomes a `select()` on the target OS, and anything else fails naming the condition, the package, and the target. Same-package dependencies are skipped, and so is the plugin template's `FlutterFramework` path product (Flutter's own linking covers it; a `FlutterFramework` resolving to anything but the template path package is not skipped). Refusals name the plugin, its manifest, and the fix: a `.product(package:)` naming no declared package, matching a declaration with no url or id, a local path dependency, or an unusable url segment fails the fetch; a product whose package is not pinned in the hub's `Package.resolved` fails naming the missing identity (`... which is not pinned in the hub's Package.resolved (...): re-resolve the app with Xcode ...`); an unfetchable pin fails the plugin's own fetch with the same checksum refusal, naming the plugin, its manifest and the missing `swift_package_sha256` entry before any archive download; a manifest the parser cannot read fails when it declares `.package(` dependencies; and a hub with no `swift_package_resolved` fails any plugin that declares SwiftPM packages. `e2e/integration_ios` proves the link end to end: the `spm_bigint_plugin` path plugin's manifest depends on BigInt 6.0.1, `//:plugin_spm_test` now asserts the define reached both compiles and that the simulator computes `1267650600228229401496703205376 0 PLUGIN_FLAG`, the `spm_graph_plugin` path plugin's manifest depends on swift-algorithms 1.2.0 (whose `RealModule` product dependency pulls in swift-numerics 1.0.2, down through its C `_NumericsShims`), `//:plugin_spm_graph_test` asserts the simulator computes `6 2.718281828459045`, the `spm_objc_plugin` path plugin's Swift target imports a class from its separate ObjC target and `//:plugin_spm_objc_test` asserts the simulator computes `149`, and the full-matrix workflow queries the unpinned twin spoke and asserts the refusal.
 
 Anything else fails the fetch instead of mistranslating: a version 1 resolved file, malformed JSON, a pin whose `kind` is not `remoteSourceControl`, whose `location` is not a GitHub repository (`https://github.com/<owner>/<repo>` with or without `.git` in any host letter case, or `git@github.com:<owner>/<repo>.git`), whose `state.revision` is missing or not a 40-character commit hash, or without a `swift_package_sha256` entry (each still gets a spoke, but its fetch fails before any download, naming the fix), the plain `Package.swift` manifest missing from the archive top level, a versioned `Package@swift-*.swift` sitting next to it, a `resources`/`plugins` target argument, an implicit resource SwiftPM processes without `resources:` (`.xcassets`, `.xib`, `.nib`, `.storyboard`, `.xcstrings`, `.xcdatamodeld`, `.xcdatamodel`, `.xcmappingmodel`, `.metal`, `.xcprivacy`, or `.lproj` content) naming the package, the target and the resource path, a reached `executableTarget`/`binaryTarget`/`systemLibrary`/`plugin`/`macro` target, a missing target directory, sources reaching zero Swift files, a target mixing Swift and C-family sources naming the package and the target, or holding assembly sources naming the file (READMEs, licenses and DocC catalogs are skipped, as are `exclude:`/`sources:` entries naming nothing on disk), a `path:`, `sources:`, `exclude:`, `publicHeadersPath:` or `.headerSearchPath` that is absolute or leaves its base (SwiftPM drops empty and `.` segments and a trailing `/` first, so `.`, `./x`, `x/` and `""` stay inside the target), `#if`, string interpolation, variables, and unknown `Package`/product/target arguments. Every message names the package identity, `Package.swift`, and the line. A `swift_package_build_files` entry (`identity ->` label, resolved in the module that writes the `flutter.pub` tag) replaces the generated BUILD file with a hand-written one but still downloads the pinned archive, so the identity keeps needing its `swift_package_sha256` entry; it is the escape hatch for refused packages. The spoke's repository root is the package root: the archive's single top-level directory (`<Repo>-<revision>/`) is stripped, so an override BUILD file sees `Package.swift` and `Sources/...` at the root, whatever the pinned revision, and a pin bump never breaks it. For example, `swift_package_build_files = {"bigint": "//third_party:bigint.BUILD"}` with
 
@@ -534,15 +580,15 @@ swift_library(
 
 in `//third_party:bigint.BUILD`.
 
-### iOS plugin preprocessor defines (`ios_plugin_defines`)
+### Apple plugin preprocessor defines (`apple_plugin_defines`)
 
-A CocoaPods app adds preprocessor defines to one plugin's Apple code in its Podfile `post_install` (`GCC_PREPROCESSOR_DEFINITIONS`). `flutter.pub(ios_plugin_defines = ...)` is the Bazel analogue, keyed by the plugin's pub package name:
+A CocoaPods app adds preprocessor defines to one plugin's Apple code in its Podfile `post_install` (`GCC_PREPROCESSOR_DEFINITIONS`). `flutter.pub(apple_plugin_defines = ...)` is the Bazel analogue, keyed by the plugin's pub package name (the deprecated `ios_plugin_defines` alias keeps working in 1.x with a warning):
 
 ```starlark
 flutter.pub(
     name = "deps",
     lock = "//:pubspec.lock",
-    ios_plugin_defines = {
+    apple_plugin_defines = {
         "permission_handler_apple": [
             "PERMISSION_CAMERA=1",
             "PERMISSION_MICROPHONE",
@@ -551,27 +597,27 @@ flutter.pub(
 )
 ```
 
-Every entry reaches that plugin's C-family compiles (a pure Objective-C plugin, and the ObjC half of a mixed plugin) as `-D<entry>` on both the iOS and macOS `flutter_apple_plugin_library` targets, and a plugin's defines reach every same-package local target its manifest reaches alongside its primary target. Only an entry without `=` (`NAME`) also reaches the Swift compile, as `-D<NAME>`: a Swift compilation condition carries no value, so `NAME=VALUE` adds no Swift flag rather than silently dropping the value. An entry whose name before the first `=` is not a C preprocessor name fails evaluation, as does a key naming no locked package or naming a Flutter SDK package (`integration_test`, `flutter_test`, ...); a key whose package has no Apple sources, or whose BUILD comes from an overlay, fails the spoke fetch because the defines would reach nothing. The `xtool` backend refuses a non-empty list: it compiles every source in one `swiftc` invocation with no define flags, so remove `ios_plugin_defines` or build with `backend = "rules_apple"`.
+Every entry reaches that plugin's C-family compiles (a pure Objective-C plugin, and the ObjC half of a mixed plugin) as `-D<entry>` on both the iOS and macOS `flutter_apple_plugin_library` targets, and a plugin's defines reach every same-package local target its manifest reaches alongside its primary target. Only an entry without `=` (`NAME`) also reaches the Swift compile, as `-D<NAME>`: a Swift compilation condition carries no value, so `NAME=VALUE` adds no Swift flag rather than silently dropping the value. An entry whose name before the first `=` is not a C preprocessor name fails evaluation, as does a key naming no locked package or naming a Flutter SDK package (`integration_test`, `flutter_test`, ...); a key whose package has no Apple sources, or whose BUILD comes from an overlay, fails the spoke fetch because the defines would reach nothing.
 
-Static `GCC_PREPROCESSOR_DEFINITIONS` from a plugin's `.podspec` (`pod_target_xcconfig` / `xcconfig`) are applied automatically and overridden per macro name by `ios_plugin_defines`; string-literal values such as `'LIBRARY_NAME="my-plugin"'` keep their C quotes in Objective-C compiles. Podspec values built with Ruby interpolation are skipped: pass those through `ios_plugin_defines`.
+Static `GCC_PREPROCESSOR_DEFINITIONS` from a plugin's `.podspec` (`pod_target_xcconfig` / `xcconfig`) are applied automatically and overridden per macro name by `apple_plugin_defines`; string-literal values such as `'LIBRARY_NAME="my-plugin"'` keep their C quotes in Objective-C compiles. Podspec values built with Ruby interpolation are skipped: pass those through `apple_plugin_defines`.
 
 `permission_handler_apple` 9.6.4 reads these defines (from its `PermissionHandlerEnums.h`; the pub archive's SHA-256 is `b69e6b8300f9584af5ab81b41cdaa544e1b45e6fca0a30b0f9a9a120d90fc8a5`): `PERMISSION_APP_TRACKING_TRANSPARENCY`, `PERMISSION_ASSISTANT`, `PERMISSION_BLUETOOTH`, `PERMISSION_CAMERA`, `PERMISSION_CONTACTS`, `PERMISSION_CRITICAL_ALERTS`, `PERMISSION_EVENTS`, `PERMISSION_EVENTS_FULL_ACCESS`, `PERMISSION_LOCATION`, `PERMISSION_MEDIA_LIBRARY`, `PERMISSION_MICROPHONE`, `PERMISSION_NOTIFICATIONS`, `PERMISSION_PHOTOS`, `PERMISSION_PHOTOS_ADD_ONLY`, `PERMISSION_REMINDERS`, `PERMISSION_SENSORS`, `PERMISSION_SPEECH_RECOGNIZER`.
 
-### iOS plugin native dependencies (`ios_plugin_deps`)
+### Apple plugin native dependencies (`apple_plugin_deps`)
 
-When a plugin's native Apple dependencies are computed by a program rather than a readable manifest, map the plugin's pub package name to one Bazel target holding every native dependency its Apple code needs:
+When a plugin's native Apple dependencies are computed by a program rather than a readable manifest, map the plugin's pub package name to one Bazel target holding every native dependency its Apple code needs (the deprecated `ios_plugin_deps` alias keeps working in 1.x with a warning):
 
 ```starlark
 flutter.pub(
     name = "deps",
     lock = "//:pubspec.lock",
-    ios_plugin_deps = {
+    apple_plugin_deps = {
         "google_sign_in_ios": "//third_party/google_sign_in:apple_deps",
     },
 )
 ```
 
-Labels resolve in the module that writes the tag. Each mapped plugin spoke receives only its own label, skips reading `<platform>/<pkg>/Package.swift`, `darwin/<pkg>/Package.swift`, `Package.resolved` and the hub's native-deps table, and links that target on both `rules_apple` and `xtool` for every Apple platform where the plugin ships sources while still compiling the plugin's own sources. A key naming no locked package or a Flutter SDK package fails evaluation; a key whose package has no iOS or macOS Apple sources, or uses an overlay `BUILD`, fails the spoke fetch because the dependency would reach nothing.
+Labels resolve in the module that writes the tag. Each mapped plugin spoke receives only its own label, skips reading `<platform>/<pkg>/Package.swift`, `darwin/<pkg>/Package.swift`, `Package.resolved` and the hub's native-deps table, and links that target for every Apple platform where the plugin ships sources while still compiling the plugin's own sources. A key naming no locked package or a Flutter SDK package fails evaluation; a key whose package has no iOS or macOS Apple sources, or uses an overlay `BUILD`, fails the spoke fetch because the dependency would reach nothing.
 
 ### Regenerating pubspec.lock
 
@@ -606,6 +652,8 @@ Three attributes of `flutter.pub` widen what a hook may use, as `pub.from_lock` 
 - `hook_network` lets one package's hook download, which Bazel then neither pins nor caches by content. Without it, a hook that downloads fails with a message naming the package and both ways out.
 
 An app on `drift` or `sqlite3` 3.x compiles SQLite from source: the `user_defines` and `bazel_dep` / `hook_data` lines are in rules_dart's `docs/pub.md`, "Migrating from `ignore_hooks` and the curated code assets", with `hook_data` on the `flutter.pub` tag.
+
+On Android a hook builds for the API level of the build flag `--@rules_dart//dart:hook_android_api` (default 24, Flutter's default minSdk), which `flutter build` takes from the app's minSdk. An app whose minSdk is below 24 sets it in `.bazelrc`, not in `MODULE.bazel`: `build --@rules_dart//dart:hook_android_api=<minSdk>`. A hook library built for a higher API than the app's minSdk fails the Android build, naming the library (see [the NDK's API level](docs/android-model.md#the-ndks-c-toolchains-rules_android_ndk)).
 
 `e2e/build_hooks` runs `sqlite3` from source, a path package whose hook compiles C, one with a link hook and one whose hook builds nothing, on Linux and Android. Overlays (`ext/` and `flutter.plugin_overlays(roots = [...])`) still replace a package's generated BUILD file where its Android code needs one; a hub consults the root module's roots first, then its own module's roots. On a Mac the hooks run for a `flutter_test` and for a macOS app, which carries their libraries in `Contents/Frameworks` under their file names, with the install name `@rpath/<file>`, built for the app's `minimum_os_version` and signed with the app (no attribute to set); two packages whose libraries share a file name fail the build, naming both. An iOS app built for the simulator (`flutter_ios_app`, arm64 or x64) runs the hooks with the simulator SDK and carries each library as `Frameworks/<name>.framework/<name>`, with an Info.plist and the install name `@rpath/<name>.framework/<name>` (no attribute to set); a hook that builds nothing does not stop the build, and two libraries that would share a framework name fail it, naming both packages. A hand-written `ios_application` takes them from the `hook_frameworks` output group of its `flutter_ios_native_frameworks_gen` target and sets `hook_frameworks_embedded = True` there (see its docstring); until it does, a hook library fails the build, naming it. For an iOS device build hooks do not run yet: the hook action fails, naming the package; link hooks do not run for iOS. `sqlite3` and `webcrypto` keep their Bazel replacements on macOS and iOS, and `objective_c` on iOS; on macOS objective_c's own hook builds its library (rules_dart's `docs/pub.md`, "Apple targets"). `e2e/build_hooks` builds `cupertino_http` 3.3.0 for a macOS app and an iOS simulator app and calls it in both. In `e2e/ffi_example` a path package's own hook (`native_sub`) builds a library on every OS, and the macOS app calls it. `e2e/macos_example`'s `:app_hooks` calls objective_c (its own hook) and sqlite3 (the replacement).
 
@@ -650,11 +698,10 @@ What a plain consumer's module graph pulls in, by feature. Floors are what `rule
 | Every app | `ai_rules_dart` 0.45.1 (repo_name `rules_dart`; the `Mivr` fork release, taken via `archive_override` above), `bazel_skylib`, `platforms`, `package_metadata` | Dart compilation, hooks, codegen. |
 | iOS / macOS bundles | `rules_apple` ≥ 4.5.3, `rules_swift`, `apple_support`, `rules_cc` | 4.5.3 is the proven floor: `e2e/min_versions` pins it exactly and builds both Apple legs. `rules_swift`/`apple_support` float to the graph's maxima (4.5.3 accepts Swift at compatibility level 3). |
 | Android (APK, bundle, AAR) | `rules_kotlin` ≥ 2.3.0, `rules_java` | The app's Android side is built from its pinned Gradle model with AGP's own tools, fetched by the hashes in the pin: no `rules_android`, no `rules_jvm_external`, no Maven lock file and no Go toolchain. `rules_kotlin` compiles the Kotlin of the app and its plugins on the standard library Gradle resolved; 2.3.0 is the oldest release whose compiler reads the Kotlin 2.4.0 of a Flutter 3.47 app, and each workspace declares the release it wants (`e2e/min_versions` builds on the floor). |
-| xtool Darwin backend (opt-in) | `llvm` 0.8.19, exec-host toolchain archive only | Needs only `flutter.darwin_sdk(url = ..., sha256 = ...)` or `flutter.darwin_sdk(path = ...)` in the root module — no other `MODULE.bazel` lines. Plain consumers fetch no LLVM archive and register no LLVM toolchain (see `docs/dependencies.md`). |
 | Repository tools | Resolved inside `rules_flutter` | `rules_flutter_tool_deps` is the ruleset's own isolated `pub.from_lock` hub in rules_dart's `pub` extension, shipped with its plan, so a consumer makes no pub request for it and never names it. |
 | No feature | No `rules_python` | The iOS screenshot/tunnel helpers are `dart_binary` drivers over a host `python3` (a documented host prerequisite like Xcode), so neither this repo's graph nor any consumer's contains `rules_python`. |
 
-Dev-only and never evaluated by consumers: `rules_multitool`, `buildifier_prebuilt`, `bazelrc-preset.bzl`, the eight `@llvm//toolchain:*` registrations, and the root-only `single_version_override` pinning this repo's own builds to `rules_apple` 5.2.0. (The `go_sdk.download` pin, by contrast, is a regular dependency so every consumer's Android host tools use it; it only downloads when a Go toolchain resolves. `llvm` itself is a regular dependency so the opt-in xtool backend can resolve it, but only a configured `flutter.darwin_sdk` — or this repo's own builds — fetches a toolchain archive.)
+Dev-only and never evaluated by consumers: `rules_multitool`, `buildifier_prebuilt`, `bazelrc-preset.bzl`, `llvm` with its eight `@llvm//toolchain:*` registrations, and the root-only `single_version_override` pinning this repo's own builds to `rules_apple` 5.2.0. (The `go_sdk.download` pin, by contrast, is a regular dependency so every consumer's Android host tools use it; it only downloads when a Go toolchain resolves.)
 
 ## Building for each platform
 
@@ -667,19 +714,21 @@ The macros take `flutter create` output as it is. You do not need to edit the ge
 
 ### Outputs
 
-These tables are the public API of the app macros: the targets each one makes, what `bazel build` gives for each, and their output groups. Any other target a macro makes is internal. Linux, Windows and Android apps make theirs private and `manual`, so another package cannot name them and `bazel build //pkg:all` builds them only as a dependency. The Apple macros' internal targets are `manual`, named `__<name>_...`, and will be made private after #961. The mode is the one of [Build modes](#build-modes): `-c dbg` is debug (the kernel, run by the JIT), a plain build and `-c opt` are release (AOT), and the `profile` flag is profile. An Android app's mode is its `variant`, whatever `-c` is.
+These tables are the public API of the app macros: the targets each one makes, what `bazel build` gives for each, and their output groups. Any other target a macro makes is internal: private and `manual`, so another package cannot name them and `bazel build //pkg:all` builds them only as a dependency. The mode is the one of [Build modes](#build-modes): `-c dbg` is debug (the kernel, run by the JIT), a plain build and `-c opt` are release (AOT), and the `profile` flag is profile. An Android app's mode is its `variant`, whatever `-c` is.
 
 **`flutter_macos_app(name = "app")`**
 
 | Target | What `bazel build` gives | Output groups |
 |---|---|---|
 | `:app` | `<app_name>.zip`, holding the `<app_name>.app` bundle. Debug: `App.framework` carries the kernel; profile and release: the AOT library. | Those of rules_apple's `macos_application`. |
+| `:app_version` | The app's `AppleBundleVersionInfo` JSON (`app_version.apple_version.json`) for its extensions, when `version` is unset. | |
 
 **`flutter_ios_app(name = "app")`**
 
 | Target | What `bazel build` gives | Output groups |
 |---|---|---|
 | `:app` | `<app_name>.ipa` for a device; with the simulator's CPU, the simulator app (debug only). Debug: the kernel; profile and release: the AOT library. | Those of rules_apple's `ios_application`. |
+| `:app_version` | The app's `AppleBundleVersionInfo` JSON (`app_version.apple_version.json`) for its extensions, when `version` is unset. | |
 
 **`flutter_android_app(name = "app")`** (from the pin's `defs.bzl`)
 
@@ -824,9 +873,9 @@ Plugins whose iOS code needs other native packages get them from a pinned model,
 | no plugin needs another pod or a remote Swift package | nothing |
 | CocoaPods (SwiftPM off in the pubspec) | `apple_model.pin`: `bazel run //:apple_pin` ([the pin](docs/apple-model.md), [the build](docs/ios-pods-from-model.md)) |
 | SwiftPM (Flutter's default since 3.44) | `swiftpm_model`: `bazel run //:swiftpm_pin`, then `flutter.pub(swiftpm_model = "//:swiftpm_model.json")` ([guide](docs/swiftpm-user-guide.md)) |
-| SwiftPM, with plugins that have only a podspec that needs pods | both models on one hub, as stock mixed mode |
+| SwiftPM, with plugins that have only a podspec that needs pods | both models on one hub, as stock mixed mode (**beta**) |
 
-Both models are stable and supported on iOS for all of 1.x (including targeted feature additions to `apple_model.pin`), and neither is recommended over the other. `apple_model` is iOS only — macOS hybrid is unsupported; see [CocoaPods model limits](docs/ios-pods-from-model.md#limits). For Flutter 3.44 (`3.44.8`), iOS builds are supported with `apple_model.pin` (CocoaPods) only for now; `swiftpm_model` is tested on Flutter 3.47 and 3.50 ([support policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/SUPPORT.md)). A plugin whose native dependencies a program computes maps them by hand with [`ios_plugin_deps`](#ios-plugin-native-dependencies-ios_plugin_deps). The older reader of `Package.resolved` (`swift_package_resolved`) is [deprecated](#ios-native-swiftpm-dependencies), and the `Podfile.lock` reader was removed in 1.0.0: see [Upgrading](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/upgrading.md).
+Each model on its own is stable and supported on iOS for all of 1.x (including targeted feature additions to `apple_model.pin`), and neither is recommended over the other (`apple_model` is exported from `@rules_flutter//flutter:extensions.bzl`, and the legacy `@rules_flutter//flutter:ios.bzl` path still works); using both models together on one hub (hybrid iOS / mixed mode) is **beta** ([support policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/SUPPORT.md)). `apple_model` is iOS only — macOS hybrid is unsupported; see [CocoaPods model limits](docs/ios-pods-from-model.md#limits). For Flutter 3.44 (`3.44.8`), iOS builds are supported with `apple_model.pin` (CocoaPods) only for now; `swiftpm_model` is tested on Flutter 3.47 and 3.50 ([support policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/SUPPORT.md)). A plugin whose native dependencies a program computes maps them by hand with [`apple_plugin_deps`](#apple-plugin-native-dependencies-apple_plugin_deps). The older reader of `Package.resolved` (`swift_package_resolved`) is [deprecated](#ios-native-swiftpm-dependencies), and the `Podfile.lock` reader was removed in 1.0.0: see [Upgrading](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/upgrading.md).
 
 ```starlark
 load("@rules_flutter//flutter:ios.bzl", "flutter_ios_app")
@@ -851,15 +900,15 @@ flutter_ios_app(
 | `entitlements` | Replaces the entitlements wiring. By default the macro uses `ios/Runner/Runner.entitlements` if it exists. An app with no entitlements file is fine. |
 | `additional_entitlements` | Entitlement plist files merged into the base in every compilation mode. Works even when the app has no entitlements file. See [Release builds and permissions](#release-builds-and-permissions). |
 | `provisioning_profile` | A `.mobileprovision` file, usually a `local_provisioning_profile` target. Required for device builds, unused by simulator builds. See [Running on an iOS device](#running-on-an-ios-device). |
-| `signing` | Whether to code sign the bundle. Defaults to `True`. On `rules_apple`, a device build always needs a `provisioning_profile`, so `False` is refused at analysis; an unsigned device bundle is the `xtool` backend's output. See [Unsigned device builds](#unsigned-device-builds). Separately, on `rules_apple` a `-c dbg` simulator bundle skips code signing by default (`apple.skip_codesign_simulator_bundles`); `features = ["-apple.skip_codesign_simulator_bundles"]` signs it as before, and device and `-c opt` builds are unaffected. |
+| `signing` | Whether to code sign the bundle. Defaults to `True`. A device build always needs a `provisioning_profile`, so `False` is refused at analysis. See [Unsigned device builds](#unsigned-device-builds). Separately, on `rules_apple` a `-c dbg` simulator bundle skips code signing by default (`apple.skip_codesign_simulator_bundles`); `features = ["-apple.skip_codesign_simulator_bundles"]` signs it as before, and device and `-c opt` builds are unaffected. |
 | `app_icons` | Defaults to the `AppIcon.appiconset` in `ios/Runner/Assets.xcassets`. The other sets of the catalog (the launch image, images, colours) are compiled whatever it says. See [App icons](#app-icons). |
 | `accent_color` | The name of a colour set in the catalog to use as the accent colour (`NSAccentColorName`). See [App icons](#app-icons). |
 | `runner_resources` | The Runner files Xcode copies besides code and the catalog. Default: discover translated texts, `PrivacyInfo.xcprivacy` and `GoogleService-Info.plist` in `ios/Runner`. A list takes exactly those files; `[]` takes none. See [Runner files](#runner-files). |
 | `runner_deps` | `swift_library` targets linked into the runner. See [App Intents](#app-intents). |
 | `runner_provided_plugins` | Pub package names of plugins whose native code the runner provides itself, from its own CocoaPods for example. Their Apple plugin libraries from the pub hub are neither built nor linked; the registrant still registers them. See [Plugins the runner provides](#plugins-the-runner-provides). |
-| `exclude_plugins` | Plugin module names left out of the registrant. iOS only: the Android, Linux, macOS and Windows registrants take no such attribute and always register every collected native plugin. See [iOS plugin registrant](#ios-plugin-registrant). |
+| `exclude_plugins` | Implementing package names left out of the app: their native libraries are neither compiled, nor linked, nor registered. iOS only: the Android, Linux, macOS and Windows registrants take no such attribute and always register every collected native plugin. See [iOS plugin registrant](#ios-plugin-registrant). |
 | `generated_registrant` | Whether the macro generates the Swift plugin registrant and wires it into the app. Defaults to `True`. `False` defines no registrant target and leaves the app's own registrant, listed in `additional_deps`, to register the plugins. See [iOS plugin registrant](#ios-plugin-registrant). |
-| `swift_copts` | Extra flags for the runner's `swift_library`, appended after the flags the macro sets itself. `rules_apple` only; a non-empty list on the `xtool` backend fails at analysis. See [iOS plugin registrant](#ios-plugin-registrant). |
+| `swift_copts` | Extra flags for the runner's `swift_library`, appended after the flags the macro sets itself. See [iOS plugin registrant](#ios-plugin-registrant). |
 | `additional_deps` | Labels appended to the final bundle's `deps`, after the runner, `App.framework` and the native frameworks, so a library that implements the app's own registrant is linked into the app. Not added to the runner; `runner_deps` does that. See [iOS plugin registrant](#ios-plugin-registrant). |
 
 `rules_apple`'s `ios_application` handles the transition to iOS arm64.
@@ -946,6 +995,7 @@ A debug app then has `Runner.app/flutter_assets/...` at its root. An AOT
 
 #### Add-to-app xcframeworks
 
+Experimental (see the [API stability policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/API-STABILITY.md)).
 `flutter_ios_xcframeworks` produces the xcframework set Flutter's add-to-app
 docs ask an existing Xcode project to link, without building an
 `ios_application` with Bazel:
@@ -1058,30 +1108,13 @@ Deleting the file is the wrong fix. It is the app's real answer for the profile 
 
 `rules_apple` builds a device app only with a `provisioning_profile`: its device
 pipeline adds a provisioning-profile step to every build, and no feature turns
-that step off. `signing = False` therefore fails at analysis on that backend,
-with an error naming the target and saying that rules_apple requires a
-`provisioning_profile` for every device build.
-
-An unsigned device bundle is the `xtool` backend's output:
-
-```starlark
-flutter_ios_app(
-    name = "my_app_ios_device_unsigned",
-    application = ":my_app",
-    bundle_id = "com.example.myapp",
-    backend = "xtool",
-    signing = False,
-)
-```
-
-This is the bundle shape `flutter build ios --no-codesign` produces: no profile
-embedded and no `LC_CODE_SIGNATURE` written. On `xtool`, `signing = False`
-keeps any `features` the caller passes unchanged and rejects a
-`provisioning_profile` and every signing attribute (`zsign`, `certificate`,
-`certificate_password_file`, `certificate_password_env`,
-`certificate_password`), because those ask for signing. Running on a device
-still needs the signed target above. The `xtool` backend cannot build the
-examples in this repository: it rejects their storyboards and asset catalog.
+that step off. `signing = False` therefore fails at analysis, with an error
+naming the target and saying that rules_apple requires a
+`provisioning_profile` for every device build. The rules have no unsigned
+device bundle, the shape `flutter build ios --no-codesign` produces: the
+`xtool` backend that built one was removed in 1.0.0 (see
+[docs/upgrading.md](../docs/upgrading.md)). Running on a device needs the
+signed target above.
 
 **Getting a profile.** This is an Apple Developer account operation, and the rules cannot do it for you. You need a development profile whose App ID matches your `bundle_id`, installed under `~/Library/Developer/Xcode/UserData/Provisioning Profiles/`. Either create the App ID and a profile in the developer portal, download it, and double-click it, or let Xcode do it from any project with the right bundle id and automatic signing:
 
@@ -1135,7 +1168,7 @@ objc_library(
 )
 ```
 
-`exclude_plugins` drops named plugin modules from the registrant — no import and no registration call, in either language — for plugins compiled conditionally or linked elsewhere. It is iOS-only: the other platforms' registrants always register every collected native plugin, so an Android or desktop build cannot drop one. A name that is not a native iOS plugin of the application is an error listing the valid names, so a typo fails the build instead of silently shipping an unregistered plugin:
+`exclude_plugins` omits the named implementing packages (`url_launcher_ios`) from the app: their native libraries are neither compiled, nor linked, nor registered (no import and no registration call, in either language). Contrast with `runner_provided_plugins`, which skips compiling and linking the pub library while keeping registration. `exclude_plugins` is iOS-only: the other platforms' registrants always register every collected native plugin, so an Android or desktop build cannot drop one. A name that is not a native iOS plugin of the application is an error listing the valid names, so a typo fails the build instead of silently shipping an unregistered plugin:
 
 ```starlark
 flutter_ios_app(
@@ -1162,7 +1195,7 @@ flutter_ios_app(
 
 ##### Supplying your own registrant
 
-An app that registers its plugins itself — an Objective-C runner, or a Swift runner with its own registrant — turns the generated one off and links its library into the bundle. `generated_registrant = False` defines no `__<name>_registrant` target and adds no registrant source to the runner: on `rules_apple` the runner `swift_library` takes only the app's sources, and on `xtool` the bundle is built without a `registrant`. `additional_deps` appends labels to the final bundle's `deps` after the runner, `App.framework` and the native frameworks, so the library that implements the registrant is linked into the app. It is separate from `runner_deps`, which is for libraries the runner's own sources import.
+An app that registers its plugins itself — an Objective-C runner, or a Swift runner with its own registrant — turns the generated one off and links its library into the bundle. `generated_registrant = False` defines no `__<name>_registrant` target and adds no registrant source to the runner: the runner `swift_library` takes only the app's sources. `additional_deps` appends labels to the final bundle's `deps` after the runner, `App.framework` and the native frameworks, so the library that implements the registrant is linked into the app. It is separate from `runner_deps`, which is for libraries the runner's own sources import.
 
 ```starlark
 load("@rules_cc//cc:objc_library.bzl", "objc_library")
@@ -1215,7 +1248,7 @@ flutter_ios_app(
 
 Here `Runner-Bridging-Header.h` imports `CustomPluginRegistrant.h`, and the Swift `AppDelegate` calls `CustomPluginRegistrant.register(with: engineBridge.pluginRegistry)`. `e2e/ios_lock_refusals/app` builds this example.
 
-`swift_copts` is appended to the runner `swift_library`'s `copts` after the flags the macro sets itself. It is supported on the `rules_apple` backend only: the `xtool` bundle rule compiles the runner itself, so a non-empty `swift_copts` there fails at analysis with an error naming the attribute instead of being dropped.
+`swift_copts` is appended to the runner `swift_library`'s `copts` after the flags the macro sets itself.
 
 A file a flag names is given by its path from the workspace root, and must also be an input of the runner, for example through a target listed in `runner_deps`, because an undeclared input fails the sandbox. `$(execpath ...)` does not expand there: the file is not a prerequisite of the runner's `copts`, so analysis fails with "is not a declared prerequisite of this rule".
 
@@ -1245,7 +1278,7 @@ To ship a different icon, pass `app_icons` the files of an `.appiconset` or of a
 
 iPad builds (the default `families`, or any `select()`) take the icon from a copy of the set without its iPad 76x76@1x entry and file. `flutter create` puts `Icon-App-76x76@1x.png` there, for iOS older than 10. `actool` prints a notice about it, and `rules_apple`'s filter (4.5.3 and 5.2.0 at least) fails the build on that notice because of a pattern bug. Your files do not change, and Xcode builds the same app from them. The file to leave out is found by its name: a file named like `*76x76@1x*` that is not the iPad 76x76@1x entry, or that entry under another name, fails the build with a message saying what to rename.
 
-Discovery is per platform, and a missing catalog is not an error. A tree made with `flutter create --platforms=ios .` has `ios/Runner/Assets.xcassets` and no macOS counterpart, so the iOS app gets its icon and the macOS app gets the placeholder. If one platform shows your icon and the other does not, check for the catalog first. The `xtool` backend has no `actool` and takes nothing from the catalog.
+Discovery is per platform, and a missing catalog is not an error. A tree made with `flutter create --platforms=ios .` has `ios/Runner/Assets.xcassets` and no macOS counterpart, so the iOS app gets its icon and the macOS app gets the placeholder. If one platform shows your icon and the other does not, check for the catalog first.
 
 macOS icons use the platform's own grid rather than a full-bleed square: the rounded shape sits inset to roughly 824 of the 1024-point canvas, which is what makes it line up with other Dock icons. The rules pass the catalog through untouched.
 
@@ -1259,7 +1292,7 @@ Xcode copies every file of the Runner target into the app. Besides code, plists 
 - `PrivacyInfo.xcprivacy` goes to the root of the app (macOS: `Contents/Resources`). Plugin privacy manifests are renamed on the way in, so the two don't collide.
 - `GoogleService-Info.plist` goes to the same place.
 
-Other files in a `*.lproj` folder, such as a localized storyboard, are not bundled, and the build prints a warning that names them. So are files in other sub folders of the Runner (`Sounds/ding.caf`, `Config/prod.json`); the asset catalog, an `AppIcon.icon` folder and `.xcconfig` build settings are left alone. A Swift or Objective-C file in a sub folder gets a warning too: only the Runner's top-level `*.swift` files are compiled unless you pass `srcs`. Other files of the Runner (sounds, config) still go in `resources`, which ends their warning. The `xtool` backend can't compile string catalogs: it leaves out `*.xcstrings` and prints a warning.
+Other files in a `*.lproj` folder, such as a localized storyboard, are not bundled, and the build prints a warning that names them. So are files in other sub folders of the Runner (`Sounds/ding.caf`, `Config/prod.json`); the asset catalog, an `AppIcon.icon` folder and `.xcconfig` build settings are left alone. A Swift or Objective-C file in a sub folder gets a warning too: only the Runner's top-level `*.swift` files are compiled unless you pass `srcs`. Other files of the Runner (sounds, config) still go in `resources`, which ends their warning.
 
 Translated permission texts need one `InfoPlist.strings` per language. Each one holds the `Info.plist` keys it translates. `Info.plist` keeps the base text:
 
@@ -1368,7 +1401,7 @@ An extension can have a higher `minimum_os_version` than the app. rules_apple ac
 # MODULE.bazel
 bazel_dep(name = "rules_kotlin", version = "2.4.20")
 
-android_model = use_extension("@rules_flutter//flutter:android.bzl", "android_model")
+android_model = use_extension("@rules_flutter//flutter:extensions.bzl", "android_model")
 android_model.pin(model = "//:android_model.json")
 use_repo(android_model, "android_model")
 
@@ -1410,8 +1443,10 @@ code on the Dart side).
 | `//:app_release_sign`, `_bundle_sign` | `bazel run` targets that sign a release whose signing configuration is not the debug one, outside the build. |
 
 `flutter_android_app` takes `application`, `variant` (a variant of the Gradle project: `debug`,
-`profile`, `release`, `devRelease`, ...), `abis`, `split_per_abi`, `native_built_elsewhere`, `aars`,
-`manifest_values` (manifest placeholders set in Bazel, over the pin's, for values that must not be
+`profile`, `release`, `devRelease`, ...), `abis`, `split_per_abi`, `native_built_elsewhere`,
+`native_above_min_sdk` (file names of prebuilt Dart-side libraries allowed to target a higher API than
+the minSdk; see [the NDK's API level](docs/android-model.md#the-ndks-c-toolchains-rules_android_ndk)),
+`aars`, `manifest_values` (manifest placeholders set in Bazel, over the pin's, for values that must not be
 pinned), `debug_key` (a `flutter_android_debug_key` of `@rules_flutter//flutter:android.bzl`: the
 key that signs debug builds; by default the Gradle file's `signingConfigs.debug` store, see "Debug
 key" in [docs/android-model.md](docs/android-model.md)), and `page_size_check` (`"warn"`, `"error"` or `"off"`: 64-bit native libraries not ready for
@@ -1430,6 +1465,7 @@ ABI: the AOT library, the native libraries of the Dart graph and `flutter_assets
 
 #### Android library (AAR) for a native host app
 
+Experimental (see the [API stability policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/API-STABILITY.md)).
 `flutter_android_aar` packages a `flutter_application` as an Android library, for a native Android
 app that embeds a Flutter module (add-to-app). The archive is made by one action over declared
 inputs.
@@ -1443,7 +1479,7 @@ flutter_application(name = "module", main = "lib/main.dart", deps = [...])
 flutter_android_aar(
     name = "module_aar",
     application = ":module",
-    package_name = "com.example.module",
+    android_package = "com.example.module",
     android_abi = "arm64-v8a",
 )
 ```
@@ -1451,7 +1487,7 @@ flutter_android_aar(
 | Attribute | Meaning |
 |---|---|
 | `application` | The `flutter_application`; transitioned to the Android platform for `android_abi`. |
-| `package_name` | The package written to the AAR's `AndroidManifest.xml`. |
+| `android_package` | The package written to the AAR's `AndroidManifest.xml`. |
 | `android_abi` | `"arm64-v8a"` (default) or `"x86_64"`. An unknown ABI fails analysis naming `android_abi`. |
 
 `<name>.aar` holds `jni/<abi>/libapp.so` (the AOT-compiled Dart library for `android_abi`),
@@ -1725,9 +1761,7 @@ So a policy strict enough to be useful cannot live in the dev loop's `web/index.
 The gap is desktop-to-desktop and non-macOS-to-Apple AOT:
 - **Apple release and profile AOT (`ios_*`, `macos_*`) requires a macOS host (or a Darwin-target `gen_snapshot`).** Each `gen_snapshot` binary has its target OS and ABI compiled in at build time (`DART_TARGET_OS_*` in the Dart VM); `--snapshot_kind=app-aot-macho-dylib` only selects the Mach-O container format and does not change the generated machine code's target ABI. In particular, Apple arm64 reserves register `x18` for the platform and uses a different FFI argument ABI from Linux/Android arm64, and `dart:ui` calls the Flutter engine through `@Native` FFI. Because Flutter only publishes Darwin-targeted `gen_snapshot` binaries for macOS hosts, release and profile AOT builds for iOS and macOS are only registered on macOS hosts and fail at analysis on Linux and Windows. Debug/JIT (`-c dbg`) compiles platform-independent kernel `.dill` with `frontend_server` and works from Linux and Windows.
 - **Desktop to desktop:** there is no release or profile AOT cross-compile between desktop OSes (macOS, Linux, Windows), because Flutter does not publish cross-OS desktop `gen_snapshot` binaries. Build debug bundles across with `-c dbg`, or build release/profile natively on the target OS.
-- **Linux-to-Apple debug builds (`backend = "xtool"` and `flutter.darwin_sdk`):** Opt-in Linux-to-iOS/macOS debug cross-compilation (`backend = "xtool"` or `--@rules_flutter//flutter/settings:apple_backend=xtool`) compiles the native Swift/Objective-C runner against an `xtool` `darwin.artifactbundle` (`iPhoneOS.sdk`, `iPhoneSimulator.sdk`, `MacOSX.sdk`) configured via `flutter.darwin_sdk(...)` in your root `MODULE.bazel`.
-  > **Important — Apple SDK licensing:** `rules_flutter` never bundles, hosts, or downloads an Apple SDK by default (`url` and `path` both default to `""`). Apple's Xcode and platform SDKs (`iPhoneOS.sdk`, `iPhoneSimulator.sdk`, `MacOSX.sdk`) are proprietary software governed by the Apple Xcode and Apple SDKs Agreement. You must obtain and supply your own `darwin.artifactbundle` (via `flutter.darwin_sdk(url = ..., sha256 = ...)` from your own private artifact store or `flutter.darwin_sdk(path = ...)` on disk) in compliance with Apple's licensing terms.
-- **Apple `xtool` backend (`backend = "xtool"`):** `flutter_ios_app` and `flutter_macos_app` accept `backend = "xtool"` (with `--@rules_flutter//flutter/settings:apple_backend=xtool`) to assemble `.ipa` and `.app.zip` bundles via `xtool_pack` without instantiating `rules_apple` targets. On macOS, when `menu_xib` is omitted and no `macos/Runner/Base.lproj/MainMenu.xib` is present on disk, the runner builds a default application menu programmatically; passing any `menu_xib` explicitly or leaving a conventional `macos/Runner/Base.lproj/MainMenu.xib` on disk fails at analysis because compiling `.xib` files requires Xcode `ibtool` (remove `macos/Runner/Base.lproj/MainMenu.xib` and omit `menu_xib`, or use `backend = "rules_apple"`). When signing with `zsign` and a PKCS#12 `certificate` (`.p12`), pass the certificate password via `certificate_password_file` (a file label read at execution time) or `certificate_password_env` (an environment variable name read at execution time, forwarded with `--action_env`). Plain-text `certificate_password` is rejected at analysis so signing secrets never appear on action command lines, build event streams, or `bazel aquery` output.
+- **iOS and macOS apps build on a Mac only.** `flutter_ios_app` and `flutter_macos_app` need Xcode and `rules_apple`, so a Linux or Windows host builds their Dart side (`-c dbg` kernels) but no `.ipa` or `.app`. The `xtool` backend, which assembled them on Linux, was removed in 1.0.0; see [docs/upgrading.md](../docs/upgrading.md).
 
 ### Release builds and permissions
 
@@ -1868,8 +1902,8 @@ flutter_application(
 | `extra_gen_snapshot_options` | Extra flags for `gen_snapshot`: only the allow-list in `flutter/private/flutter_aot_compile.bzl`. Set `analyze_size = True` on the app target to get the size JSON instead of passing `--print-instructions-sizes-to`. `--no-obfuscate` fails with `obfuscate = True` and `--no-dwarf-stack-traces` fails with `split_debug_info = True`. |
 | `track_widget_creation` | Record widget creation locations for the DevTools inspector and the stock tool's hot reload. Default `True`, as in stock `flutter`; applies to debug and profile builds, never to release. |
 | `tree_shake_icons` | Keep only the icon glyphs the app uses, in release and profile builds. Default `True`. |
-| `link_hook_assets` | The data assets packages' link hooks emit, each `package:<package>/<name>`. See [Link hooks](#link-hooks). |
-| `min_os_version` | Minimum Apple deployment target, passed to `gen_snapshot` as `--macho-min-os-version`. |
+| `link_hook_assets` | Experimental. The data assets packages' link hooks emit, each `package:<package>/<name>`. See [Link hooks](#link-hooks). |
+| `minimum_os_version` | Minimum Apple deployment target, passed to `gen_snapshot` as `--macho-min-os-version`. |
 
 **Obfuscated releases.** `obfuscate` renames Dart identifiers and forces `--strip`, so pair it with `split_debug_info` to keep the symbols for deobfuscation. `gen_snapshot` writes `<name>.<platform>-<arch>.symbols` (`debug_info` output group) and `<name>.<platform>-<arch>.obfuscation_map.json` (`obfuscation_map` output group, or read `FlutterApplicationInfo.obfuscation_map`), matching stock `flutter`'s platform-arch names (`android-arm`, `android-arm64`, `android-x64`, `linux-x64`, `linux-arm64`, `windows-x64`, `ios-arm64`, `darwin-arm64`, `darwin-x86_64`); fetch them with `bazel build :my_app --output_groups=debug_info,obfuscation_map`. For an Android build, `<name>_symbols` of a profile or release `flutter_android_app` holds the files of the build that ships in the APK: the `.symbols` file of each ABI (output group `debug_info`) and the obfuscation map (output group `obfuscation_map`), with distinct `<application>.<platform>-<arch>.symbols` and `.obfuscation_map.json` names so copying them into one directory does not overwrite earlier ABIs. `extra_gen_snapshot_options` is an allow-list: only flags that read or write no file and change neither the snapshot kind, outputs, target nor debugging info. `--save-obfuscation-map` and `--save-debugging-info` fail analysis — use `obfuscate` and `split_debug_info` instead; `--print-instructions-sizes-to` fails analysis — use `analyze_size = True` instead — and `--no-strip` fails with `obfuscate`.
 
@@ -2043,7 +2077,16 @@ Two limits come from Flutter rather than from these rules:
 
 #### Coverage
 
-`bazel coverage` collects line coverage for `flutter_test` targets as LCOV. Matching `flutter test --coverage` and `package:coverage`, `// coverage:ignore-line`, `// coverage:ignore-start` / `// coverage:ignore-end`, and `// coverage:ignore-file` directives are honoured by default, and unbalanced `ignore-start` / `ignore-end` directives fail coverage collection.
+`bazel coverage` collects line coverage for `flutter_test` targets as LCOV with workspace-relative `SF:` paths (`app/lib/main.dart`, or `bazel-out/<cfg>/bin/...` for generated `.dart` files), matching `dart_test` so combined LCOV reports across Dart and Flutter tests merge cleanly.
+
+Collection obeys Bazel's `--instrumentation_filter` (which excludes external `flutter.pub` packages by default) and `--instrument_test_targets` (`false` by default, so library `deps` are measured rather than the test entrypoint itself):
+
+```sh
+bazel coverage --combined_report=lcov --instrumentation_filter='^//app[/:]' //app/...
+genhtml bazel-out/_coverage/_coverage_report.dat -o coverage_html
+```
+
+Matching `flutter test --coverage` and `package:coverage`, `// coverage:ignore-line`, `// coverage:ignore-start` / `// coverage:ignore-end`, and `// coverage:ignore-file` directives are honoured by default, and unbalanced `ignore-start` / `ignore-end` directives fail coverage collection. Because `flutter_prebuilt_test` has no `deps` or `srcs` attributes, it continues to emit the VM's script URIs rather than workspace paths.
 
 #### Modular compilation and the test action's cache key
 
@@ -2129,7 +2172,7 @@ For `platform = "android"`, the test app's Android side is the app's own Android
 
 ### integration_test on the iOS simulator
 
-With `platform = "ios"`, `flutter_integration_test` builds the app for the iOS simulator and drives its in-app `WidgetTester` suite there. The package needs the conventional `ios/Runner/` sources (as generated by `flutter create --platforms=ios .`): the macro bundles the integration test as the `flutter_application` entrypoint, wraps it in a `flutter_ios_app`, rebuilds that app for the simulator in debug through `ios_sim_debug_app` (`-c dbg` plus `--ios_multi_cpus=sim_arm64` on the app only — the simulator runs the JIT engine, never AOT), and runs it through the iOS test rule. At test time on a macOS host with Xcode and a simulator runtime, the runner boots a simulator, installs the `.ipa` via `simctl`, resolves the app's data container with `simctl get_app_container` and writes the per-launch harness WebSocket URL into a file under its `tmp/` (there is no fixed port; on iOS `Platform.environment` is always empty, so a launch-environment variable cannot carry the URL — the in-app bootstrap reads the file), launches the app by bundle id, and fails the test on any assertion failure, uncaught error, crash, or timeout — including a run that executes zero cases.
+With `platform = "ios"`, `flutter_integration_test` builds the app for the iOS simulator and drives its in-app `WidgetTester` suite there. The package needs the conventional `ios/Runner/` sources (as generated by `flutter create --platforms=ios .`): the macro bundles the integration test as the `flutter_application` entrypoint, wraps it in a `flutter_ios_app`, rebuilds that app for the simulator in debug through `flutter_ios_simulator_debug_app` (`-c dbg` plus `--ios_multi_cpus=sim_arm64` on the app only — the simulator runs the JIT engine, never AOT), and runs it through the iOS test rule. At test time on a macOS host with Xcode and a simulator runtime, the runner boots a simulator, installs the `.ipa` via `simctl`, resolves the app's data container with `simctl get_app_container` and writes the per-launch harness WebSocket URL into a file under its `tmp/` (there is no fixed port; on iOS `Platform.environment` is always empty, so a launch-environment variable cannot carry the URL — the in-app bootstrap reads the file), launches the app by bundle id, and fails the test on any assertion failure, uncaught error, crash, or timeout — including a run that executes zero cases.
 
 ```starlark
 flutter_integration_test(
@@ -2199,14 +2242,14 @@ flutter_drive_test(
 )
 ```
 
-For an iOS simulator app, load the rule from `@rules_flutter//flutter:ios.bzl` (it is exported from both files) and pass the simulator build of the app (`ios_sim_debug_app`) as `app`; an iOS simulator `app` makes the test `enormous`, `exclusive` and macOS-only automatically:
+For an iOS simulator app, load the rule from `@rules_flutter//flutter:ios.bzl` (it is exported from both files) and pass the simulator build of the app (`flutter_ios_simulator_debug_app`) as `app`; an iOS simulator `app` makes the test `enormous`, `exclusive` and macOS-only automatically:
 
 ```starlark
-load("@rules_flutter//flutter:ios.bzl", "flutter_drive_test", "flutter_ios_app", "ios_sim_debug_app")
+load("@rules_flutter//flutter:ios.bzl", "flutter_drive_test", "flutter_ios_app", "flutter_ios_simulator_debug_app")
 
 flutter_ios_app(name = "app_ios", application = ":app", bundle_id = "com.example.app")
 
-ios_sim_debug_app(name = "app_ios_sim", app = ":app_ios", tags = ["manual"])
+flutter_ios_simulator_debug_app(name = "app_ios_sim", app = ":app_ios", tags = ["manual"])
 
 flutter_drive_test(
     name = "drive_ios_test",
@@ -2216,14 +2259,14 @@ flutter_drive_test(
 )
 ```
 
-Build the app in debug mode (`bazel test -c dbg :drive_test`; `ios_sim_debug_app` transitions the iOS app to debug simulator automatically): a release app hosts no Dart VM service for the driver to connect to.
+Build the app in debug mode (`bazel test -c dbg :drive_test`; `flutter_ios_simulator_debug_app` transitions the iOS app to debug simulator automatically): a release app hosts no Dart VM service for the driver to connect to.
 
 | Attribute | Description |
 | --- | --- |
-| `app` | Required. The app under test: the `<name>_apk` of a debug `flutter_android_app` of the pin's `defs.bzl`, or an iOS simulator app (an `.ipa`) as `ios_sim_debug_app` builds it. An iOS simulator `app` tags the test `exclusive` and restricts it to macOS (`size = "enormous"`). A target of neither kind fails analysis naming `app`. |
+| `app` | Required. The app under test: the `<name>_apk` of a debug `flutter_android_app` of the pin's `defs.bzl`, or an iOS simulator app (an `.ipa`) as `flutter_ios_simulator_debug_app` builds it. An iOS simulator `app` tags the test `exclusive` and restricts it to macOS (`size = "enormous"`). A target of neither kind fails analysis naming `app`. |
 | `driver` | Required. The host driver — either a `.dart` script (compiled with the hermetic Dart toolchain against `deps` and `srcs`) or a `dart_binary` target. Its exit status is the test's. A missing `driver` fails analysis naming `driver`. |
-| `package_name` | A fallback for `bundle_id` on iOS. An Android app names its own application ID (the Gradle project's); set this only to override it. |
-| `bundle_id` | Optional bundle identifier of an iOS simulator `app`; defaults to the app's `CFBundleIdentifier` (or `package_name`). |
+| `android_package` | A fallback for `bundle_id` on iOS. An Android app names its own application ID (the Gradle project's); set this only to override it. |
+| `bundle_id` | Optional bundle identifier of an iOS simulator `app`; defaults to the app's `CFBundleIdentifier` (or `android_package`). |
 | `deps`, `srcs` | Optional Dart dependencies (from the pinned pub lock) and helper `.dart` files when `driver` is a `.dart` script. |
 | `data`, `env` | Optional runtime files and extra environment variables (`$(rlocationpath ...)` expanded over `data`). |
 | `size`, `tags` | `size` defaults to `large` (`enormous` for an iOS simulator `app`); `manual` is always added to `tags` (`exclusive` too on iOS), so the test stays out of wildcard test runs. |
@@ -2236,7 +2279,7 @@ Supported device kinds are the Android emulator and the iOS simulator. The drive
 | `FLUTTER_DRIVE_VM_SERVICE_URI` | The same URI. | The same URI. |
 | `FLUTTER_DRIVE_ANDROID_SERIAL` | The emulator's `adb` serial. | Not set. |
 | `FLUTTER_DRIVE_IOS_UDID` | Not set. | The simulator's UDID. |
-| `FLUTTER_DRIVE_PACKAGE` | The `package_name`. | The bundle id. |
+| `FLUTTER_DRIVE_PACKAGE` | The `android_package` (or app's application ID). | The bundle id. |
 
 The Android leg uses the same pinned emulator and `adb` as `flutter_integration_test(platform = "android")` (x86_64 API 35, KVM required), so it adds no download. The iOS leg boots or reuses a simulator through `xcrun simctl` the way `flutter_integration_test(platform = "ios")` does and needs only the runner's Xcode and a simulator runtime; it adds no download either, and a simulator that was already booted is left running.
 
@@ -2323,9 +2366,7 @@ These are what `flutter_application` is made of. Most apps never need them.
 Imports one prebuilt Apple framework, either an `.xcframework` or a plain
 `.framework`, for an iOS or macOS app. It is the supported path for a
 vendored framework and for the frameworks a binary pod or SwiftPM binary
-target brings, and it needs no `backend` argument: the same
-`@rules_flutter//flutter/settings:apple_backend` setting that chooses the app
-backend chooses the import.
+target brings. It declares the `rules_apple` import.
 
 ```starlark
 load("@rules_flutter//flutter:ios.bzl", "flutter_apple_xcframework_import")
@@ -2352,13 +2393,10 @@ plain framework. `alwayslink`, `sdk_frameworks`, `weak_sdk_frameworks` and
 `alwayslink = True` for a framework whose Objective-C categories must load
 (`-ObjC`).
 
-On the xtool backend the import is `flutter_darwin_xcframework_import` for
-either shape, with `linkage = "dynamic"` becoming `is_dynamic = True`. A
-label that names neither shape, a `linkage` other than the two values, or an
-argument that backend cannot carry fails analysis with a message naming the
-argument; the dynamic `rules_apple` imports take neither `alwayslink` nor an
-SDK framework or dylib list, and the xtool backend links prebuilt frameworks
-with `-F`/`-framework` and carries none of them either.
+A label that names neither shape, a `linkage` other than the two values, or
+an argument a dynamic import cannot carry fails analysis with a message naming
+the argument: the dynamic `rules_apple` imports take neither `alwayslink` nor
+an SDK framework or dylib list.
 
 #### Composing your own compile rules (`flutter:utils.bzl`)
 
@@ -2385,7 +2423,7 @@ The same file also publishes the modular path the built-in `flutter_test` and ap
 
 Use the whole-program path when the pipeline needs native assets: they route a custom modular kernel to a build error (it has no whole-program fallback). A custom kernel's `defines` and the global `extra_dart_defines` work as they do for the built-in rules: its `deps` edge makes them the closure's configuration, so every module and the entry compile with them; a value may hold a comma. Use the modular path when incremental rebuilds matter: a body-only edit to one library then recompiles only that library's module plus the entry/link actions, never the whole program — in both link modes. The default complete link (`use_base_dill = False`, as in rules_dart's `modular_executable_kernel`) puts every reachable module in the kernel, which runs with no `base_dill`; pass `use_base_dill = True` to delta-link against the shared `flutter_test` base instead, and feed the returned base dill to `flutter_prebuilt_test`'s `base_dill` exactly as a `flutter_test` kernel's `test_base_kernel` must. The delta pays off when many tests share one SDK base: each per-test dill stays small while the base builds once. A custom kernel with no `defines` leaves the configuration untouched, so its modules share their action keys with the built-in rules. `e2e/hello_world/custom_modular_test_kernel.bzl` is both pipelines as running targets: a custom modular test kernel over two `flutter_library` packages under `flutter_prebuilt_test` (complete and base-linked), and a custom modular app kernel.
 
-Stability note: `flutter:utils.bzl` is stable for external use. `flutter_kernel_compile_action` takes grouped parameter objects — `flutter_kernel_sources(...)`, `flutter_kernel_outputs(...)`, `flutter_kernel_options(...)` and `flutter_kernel_dills(...)` — so the flat keyword call shape is gone, but existing calls keep their command line and action keys.
+Stability note: `flutter:utils.bzl` is stable for external use; its public symbols are `FLUTTER_KERNEL_COMPILE_ATTRS`, `FLUTTER_KERNEL_COMPILE_TOOLCHAINS`, `FLUTTER_MODULAR_KERNEL_ATTRS`, `FLUTTER_MODULAR_KERNEL_TOOLCHAINS`, `FLUTTER_TEST_BOOTSTRAP_ATTRS`, `FlutterKernelModuleInfo`, `compile_package_config`, `flutter_kernel_compile_action`, `flutter_kernel_compile_tools`, `flutter_kernel_dills`, `flutter_kernel_module_aspect`, `flutter_kernel_options`, `flutter_kernel_outputs`, `flutter_kernel_sources`, `flutter_modular_app_kernel`, `flutter_modular_test_kernel` and `flutter_test_bootstrap`. `flutter_kernel_compile_action` takes grouped parameter objects — `flutter_kernel_sources(...)`, `flutter_kernel_outputs(...)`, `flutter_kernel_options(...)` and `flutter_kernel_dills(...)` — so the flat keyword call shape is gone, but existing calls keep their command line and action keys.
 
 ### Code generation
 
@@ -2530,6 +2568,7 @@ A Flutter workspace's Dart toolchain is the Dart SDK bundled with its Flutter re
 | `bundled_data_assets` | `depset[FlutterDataAssetInfo]` | Native Assets `DataAsset`s, bundled under `flutter_assets/packages/<package>/<name>`. |
 | `apple_privacy_manifests` | `depset[File]` | The plugins' `PrivacyInfo.xcprivacy` files. |
 | `plugins` | `list[struct]` | The plugins of the closure, with `name` and `platforms`. |
+| `minimum_os_version` | `str` or `None` | Explicit minimum Apple OS deployment target passed to `flutter_application`, or `None` when unset. Default `None`. |
 | `apple_plugin_libraries`, `linux_plugin_libraries`, `windows_plugin_libraries` | `depset[struct]` | Unstable: only the rules' own macros read them. |
 
 A test, `//docs:readme_providers_test`, checks that this table names exactly the provider's fields.
@@ -2584,7 +2623,8 @@ Bazel builds the app; the stock `flutter` tool installs, launches, reloads, rest
 package config and the links to generated sources that the stock tool and the IDE read, and runs
 `flutter run --use-application-binary` or `flutter attach`. Every option other than `--bazel*` is
 the stock tool's, so `-d`, `--machine`, `--dart-define` and the IDE plugins work as with
-`flutter run`.
+`flutter run`. On iOS and macOS, and with Windows and Linux targets, `flutter_dev` is experimental: it may change in
+a minor release ([API stability](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/API-STABILITY.md)).
 
 ```sh
 bazel run @rules_flutter//tools/flutter_dev -- run --bazel-target=//:my_app_android -d emulator-5554

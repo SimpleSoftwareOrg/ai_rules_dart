@@ -17,12 +17,14 @@ func (d *dartLang) Imports(c *config.Config, r *rule.Rule, f *rule.File) []resol
 	// `package_name` attr when that differs — imports use the Dart package
 	// name (`package:<package_name>/...`), which need not match the Bazel
 	// target name.
-	if r.Kind() != "dart_library" {
+	isDart := hasKind(c, r, "dart_library")
+	isFlutter := hasKind(c, r, "flutter_library")
+	if !isDart && !isFlutter {
 		return nil
 	}
 	// A split module is found by the libraries it owns, not by its own name,
 	// which could be a pub package's.
-	if isModule(c, r) {
+	if isDart && isModule(c, r) {
 		return moduleSpecs(c, r, f)
 	}
 	specs := []resolve.ImportSpec{
@@ -88,7 +90,7 @@ func (d *dartLang) Resolve(c *config.Config, ix *resolve.RuleIndex, rc *repo.Rem
 		}
 
 		// A pub package, in the hub (pub_hub.go).
-		deps = append(deps, d.pubLabel(c, pkg).String())
+		deps = append(deps, d.pubLabelFor(c, is, pkg).String())
 	}
 
 	deps = append(deps, is.local...)

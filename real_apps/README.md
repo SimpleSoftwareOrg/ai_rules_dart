@@ -10,7 +10,7 @@ only what is added to the app, never the app's own code.
 |---|---|---|---|---|---|
 | [Wonderous](https://github.com/gskinnerTeam/flutter-wonderous-app) | [`30ccc36a`](https://github.com/gskinnerTeam/flutter-wonderous-app/tree/30ccc36a276223ebbb85dbb290d6ff2facf001ed) | 2.2.7+236 | MIT | release APK and app bundle (Linux); unsigned release iOS app (macOS) | Android Gradle plugin 8.11.1, the Podfile, a widget extension, a git package, fonts, maps, a web view, localizations |
 | [Zulip](https://github.com/zulip/zulip-flutter) | [`e7c10605`](https://github.com/zulip/zulip-flutter/tree/e7c106057a9cd0316581fae9fbd4be4c378277bf) | 30.0.274+274 | Apache-2.0 | release APK and app bundle (Linux); iOS simulator app and unsigned release iOS app (macOS) | Flutter 3.50.1, Firebase (core, messaging) on Android and through the Podfile, the build hooks of sqlite3 and sodium, Android Gradle plugin 8.12.0 with Gradle 9.0.0 and Kotlin 2.2.20, the version from `local.properties`, a path plugin, a notification service extension, generated code in git |
-| [DevTools](https://github.com/flutter/devtools) | [`c9309e5a`](https://github.com/flutter/devtools/tree/c9309e5a12e5d40e3e913078a4ef731712013422) | 2.64.0-dev.0 | BSD-3-Clause | release web app (Linux) | a pub workspace, path packages, a large Dart program |
+| [DevTools](https://github.com/flutter/devtools) | [`c9309e5a`](https://github.com/flutter/devtools/tree/c9309e5a12e5d40e3e913078a4ef731712013422) | 2.64.0-dev.0 | BSD-3-Clause | release web app and widget/package tests (Linux) | a pub workspace, path packages, a large Dart program, `flutter_test` |
 
 Wonderous and DevTools build on Flutter 3.47.7, which they name and the limits in their locks accept; Zulip
 asks for Flutter 3.49 or later and builds on 3.50.1, whose stock `flutter pub get` accepts its lock as it is. Which commit of the rules
@@ -43,13 +43,17 @@ The overlay is a worked migration of a real app: compare it with the app's own f
   code in a headless engine, is an `ios_extension` over its own sources, two of `ios/Runner/` and the app's plugin
   registrant; the app group of `ios/Flutter/Zulip.xcconfig` is written into both entitlements files, as Xcode
   does. The simulator app is a debug build (the simulator runs no other), the device app an unsigned release.
-- **DevTools**: a pub workspace. The root `pubspec.lock` is the lock of every member; each member that the web app
-  uses is a Bazel package with a library named after it, which depends on its sibling members by label and on the
-  locked packages through the hub. The path package `perfetto_ui_compiled` comes from the lock.
+- **DevTools**: a pub workspace. The root `pubspec.lock` is the lock of every member (`pub.project` is also enabled
+  for its pure-Dart members with tests); each member that the web app uses is a Bazel package with a library named
+  after it, which depends on its sibling members by label and on the locked packages through the hub. The path package
+  `perfetto_ui_compiled` comes from the lock, and `flutter_web_app` sets `tree_shake_icons = False` (matching
+  DevTools's `tool/build_release.sh --no-tree-shake-icons`). On Linux, `flutter_test` also runs the 13 tests of
+  `devtools_app_shared` and 5 self-contained widget tests of `devtools_app`.
 
 The checks run after each build: the version and build number of the pubspec, the application id and the ABIs of the
 APK (`flutter_android_apk_test`, `flutter_android_bundle_test`, `aapt2 dump badging`), the bundle id, version and
-widget extension of the iOS app, and the files and `version.json` of the web bundle.
+widget extension of the iOS app, the files and `version.json` of the web bundle, and DevTools's widget and package
+tests (`flutter_test`).
 
 ## Next apps
 

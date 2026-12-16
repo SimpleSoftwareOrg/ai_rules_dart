@@ -20,7 +20,10 @@ Platform-specific native dependencies use select() in BUILD files:
 load("@rules_apple//apple:providers.bzl", "AppleResourceInfo")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("@rules_dart//dart:providers.bzl", "DartCodeAssetInfo", "DartInfo")
-load("@rules_dart//dart:utils.bzl", "BUILD_HOOK_ATTRS", "BUILD_HOOK_FRAGMENTS", "MODULAR_KERNEL_TOOLCHAINS", "dart_info", "dart_package_identity", "declare_hooks", "derive_lib_root", "derive_package_name", "native_defines_reset", "register_hook_actions")
+load("@rules_dart//dart:utils.bzl", "dart_info", "derive_lib_root", "derive_package_name")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/internal:utils.bzl", "BUILD_HOOK_ATTRS", "BUILD_HOOK_FRAGMENTS", "MODULAR_KERNEL_TOOLCHAINS", "dart_package_identity", "declare_hooks", "forward_origins", "native_defines_reset", "register_hook_actions")
 load("@rules_swift//swift:swift.bzl", "SwiftInfo")
 load("//flutter:providers.bzl", "FlutterApplePluginInfo", "FlutterDataAssetInfo")
 load("//flutter/private:common.bzl", "collect_native_libs")
@@ -256,7 +259,6 @@ def _collect_extra_apple_libraries(libs, platform, package_name, attr_name):
             files = lib[DefaultInfo].files,
             sdk_frameworks = tuple(info.sdk_frameworks) if info != None else (),
             sdk_dylibs = tuple(info.sdk_dylibs) if info != None else (),
-            framework_infos = getattr(info, "framework_infos", depset()),
             # The resource bundles of a model library (a SwiftPM target's `<Package>_<Target>.bundle`),
             # which the spoke's `flutter_apple_plugin_resources` target carries in `macos_libs`/`ios_libs`:
             # the aggregator hands them to the app, which bundles them.
@@ -368,6 +370,17 @@ def _plugin_dart_infos(ctx, package_name, lib_root):
         DefaultInfo(files = depset(ctx.files.srcs + ctx.files.resources)),
         info,
         flutter_analyzable_info(ctx, package_name, lib_root),
+        coverage_common.instrumented_files_info(
+            ctx,
+            source_attributes = ["srcs"],
+            dependency_attributes = ["deps"],
+            extensions = ["dart"],
+        ),
+        forward_origins(
+            ctx.attr.deps,
+            [],
+            ctx.files.srcs if ctx.coverage_instrumented() else [],
+        ),
     ]
 
 def _plugin_flutter_info(ctx, plugin, extra):

@@ -18,7 +18,8 @@ through that rule's `files`:
   `:packages`, every one, dev dependencies too.
 """
 
-load("@rules_dart//dart/pub:pub_plan.bzl", "package_graph_json")
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:pub_plan.bzl", "package_graph_json")
 load(
     ":flutter_pub_hub_read.bzl",
     _hub_package_finder = "hub_package_finder",

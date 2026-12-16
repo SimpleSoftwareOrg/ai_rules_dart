@@ -493,7 +493,7 @@ def _manifests_without_links_resolve_empty_test_impl(ctx):
     asserts.equals(env, [], selected.labels)
     return unittest.end(env)
 
-def _deps_render_on_both_backends_test_impl(ctx):
+def _deps_render_test_impl(ctx):
     env = unittest.begin(ctx)
     content = apple_plugin_targets(
         "spm_bigint_plugin",
@@ -504,9 +504,9 @@ def _deps_render_on_both_backends_test_impl(ctx):
     asserts.equals(env, content, with_apple_swiftpm_deps(content, "spm_bigint_plugin", [], []))
     patched = with_apple_swiftpm_deps(content, "spm_bigint_plugin", [], ["@deps__swiftpm-bigint//:BigInt"])
     asserts.true(env, patched != content)
-    asserts.equals(env, 2, len(patched.split("@deps__swiftpm-bigint//:BigInt")) - 1)
-    asserts.equals(env, 2, len(patched.split("    deps = [\n")) - 1)
-    asserts.equals(env, 2, len(patched.split("    visibility = [")) - 1)
+    asserts.equals(env, 1, len(patched.split("@deps__swiftpm-bigint//:BigInt")) - 1)
+    asserts.equals(env, 1, len(patched.split("    deps = [\n")) - 1)
+    asserts.equals(env, 1, len(patched.split("    visibility = [")) - 1)
     return unittest.end(env)
 
 def _swiftpm_plugin_keeps_its_library_in_a_model_app_test_impl(ctx):
@@ -539,7 +539,7 @@ def _model_label_lists_resource_target_test_impl(ctx):
 
 _model_label_lists_resource_target_test = unittest.make(_model_label_lists_resource_target_test_impl)
 
-def _plugin_defines_render_on_both_backends_test_impl(ctx):
+def _plugin_defines_render_test_impl(ctx):
     env = unittest.begin(ctx)
     srcs_dirs = ["ios/spm_bigint_plugin/Sources/spm_bigint_plugin"]
     base = apple_plugin_targets("spm_bigint_plugin", srcs_dirs, [], "ios")
@@ -552,7 +552,7 @@ def _plugin_defines_render_on_both_backends_test_impl(ctx):
         plugin_defines = defines,
     )
     defines_block = "    plugin_defines = {},\n".format(starlark_string_literal(defines))
-    asserts.equals(env, 2, content.count(defines_block))
+    asserts.equals(env, 1, content.count(defines_block))
     asserts.equals(
         env,
         base.replace("    includes = [],\n", "    includes = [],\n" + defines_block),
@@ -817,8 +817,8 @@ def _apply_apple_native_deps_byname_product_test_impl(ctx):
     base = apple_plugin_targets("spm_bigint_plugin", srcs, [], "ios")
     rendered = apply_apple_native_deps(fake, "spm_bigint_plugin", apple, base)
 
-    # The device and xtool primaries link it; the sibling `Helper` renders as on main.
-    asserts.equals(env, 2, len(rendered.split("@deps__swiftpm-bigint//:BigInt")) - 1)
+    # The primary links it; the sibling `Helper` renders as on main.
+    asserts.equals(env, 1, len(rendered.split("@deps__swiftpm-bigint//:BigInt")) - 1)
 
     # A pinned package is not a model target: no module maps, so an app without a model has the
     # same actions as before.
@@ -835,8 +835,8 @@ def _model_label_gets_module_maps_test_impl(ctx):
     apple = struct(macos_srcs = [], ios_srcs = srcs, macos_podspec = None, ios_podspec = None)
     base = apple_plugin_targets("spm_bigint_plugin", srcs, [], "ios")
     for label, expected in [
-        ("@swift_firebase-ios-sdk_" + "a" * 64 + "//:FirebaseCore", 2),
-        ("@@ai_rules_flutter++flutter+swift_firebase-ios-sdk_" + "a" * 64 + "//:FirebaseCore", 2),
+        ("@swift_firebase-ios-sdk_" + "a" * 64 + "//:FirebaseCore", 1),
+        ("@@ai_rules_flutter++flutter+swift_firebase-ios-sdk_" + "a" * 64 + "//:FirebaseCore", 1),
         ("@@ai_rules_flutter++flutter+deps__swiftpm-bigint//:BigInt", 0),
         ("@deps__swiftpm-bigint//:BigInt", 0),
     ]:
@@ -939,7 +939,7 @@ def _refused_manifest_fails_only_the_apple_targets_test_impl(ctx):
         rendered.startswith('load(":apple_unbuildable.bzl", "flutter_apple_plugin_unbuildable")\n'),
         rendered,
     )
-    asserts.equals(env, 2, len(rendered.split('":spm_bigint_plugin_apple_ios_unbuildable",')) - 1, rendered)
+    asserts.equals(env, 1, len(rendered.split('":spm_bigint_plugin_apple_ios_unbuildable",')) - 1, rendered)
     asserts.true(env, 'name = "spm_bigint_plugin_apple_ios_unbuildable",' in rendered, rendered)
     asserts.true(env, "its ios side cannot be built" in rendered, rendered)
     asserts.true(env, 'of target \\"Helper\\"' in rendered, rendered)
@@ -954,8 +954,8 @@ def _linked_sibling_product_renders_as_base_test_impl(ctx):
         rendered = _helper_spoke(primary, '"BigInt"')
         asserts.equals(env, _helper_spoke(primary, ""), rendered)
 
-        # The primary of each platform links it; the pinned sibling `Helper` renders as on main.
-        asserts.equals(env, 2, len(rendered.split("@deps__swiftpm-bigint//:BigInt")) - 1)
+        # The primary links it; the pinned sibling `Helper` renders as on main.
+        asserts.equals(env, 1, len(rendered.split("@deps__swiftpm-bigint//:BigInt")) - 1)
         asserts.true(env, '":spm_bigint_plugin_apple_ios__Helper",' in rendered)
     return unittest.end(env)
 
@@ -1001,8 +1001,8 @@ _ambiguous_byname_names_plugin_dep_and_fix_test = unittest.make(_ambiguous_bynam
 _unresolvable_byname_fails_the_fetch_test = unittest.make(_unresolvable_byname_fails_the_fetch_test_impl)
 _spaced_package_declaration_is_refused_when_unreadable_test = unittest.make(_spaced_package_declaration_is_refused_when_unreadable_test_impl)
 _manifests_without_links_resolve_empty_test = unittest.make(_manifests_without_links_resolve_empty_test_impl)
-_deps_render_on_both_backends_test = unittest.make(_deps_render_on_both_backends_test_impl)
-_plugin_defines_render_on_both_backends_test = unittest.make(_plugin_defines_render_on_both_backends_test_impl)
+_deps_render_test = unittest.make(_deps_render_test_impl)
+_plugin_defines_render_test = unittest.make(_plugin_defines_render_test_impl)
 _apply_apple_native_deps_byname_product_test = unittest.make(_apply_apple_native_deps_byname_product_test_impl)
 _model_label_gets_module_maps_test = unittest.make(_model_label_gets_module_maps_test_impl)
 _refused_manifest_fails_only_the_apple_targets_test = unittest.make(
@@ -1043,9 +1043,9 @@ def flutter_pub_apple_test_suite(name):
         _unresolvable_byname_fails_the_fetch_test,
         _spaced_package_declaration_is_refused_when_unreadable_test,
         _manifests_without_links_resolve_empty_test,
-        _deps_render_on_both_backends_test,
+        _deps_render_test,
         _model_label_lists_resource_target_test,
-        _plugin_defines_render_on_both_backends_test,
+        _plugin_defines_render_test,
         _swiftpm_plugin_keeps_its_library_in_a_model_app_test,
         _apply_apple_native_deps_byname_product_test,
         _model_label_gets_module_maps_test,

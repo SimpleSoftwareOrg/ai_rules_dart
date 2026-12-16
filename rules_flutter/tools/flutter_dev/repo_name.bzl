@@ -7,4 +7,4 @@ only from a `.bzl` file.
 
 visibility(["//tools/flutter_dev/..."])
 
-RULES_FLUTTER_REPO = Label("//flutter:dev_files.bzl").repo_name
+RULES_FLUTTER_REPO = Label("//flutter/internal:dev_files.bzl").repo_name

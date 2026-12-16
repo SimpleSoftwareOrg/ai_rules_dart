@@ -433,6 +433,8 @@ These are true of the tree and are not yet fixed. Do not describe them as done.
   own code from the pubspec, and the migration from the attribute-based rules.
 - [`swiftpm-model.md`](swiftpm-model.md): the SwiftPM model design and the measurements behind
   [ADR 0008](adr/0008-swiftpm-model-from-pin.md).
+- [`adr/0009-extension-tags-and-pins.md`](adr/0009-extension-tags-and-pins.md): extension tag
+  shapes, pin exports, `1.0` -> `1.x` pin file compatibility, and `exclude_plugins`.
 - [`swiftpm-user-guide.md`](swiftpm-user-guide.md): building an iOS app whose plugins use Swift Package
   Manager: pin, what to commit, updating, what is refused, the limits.
 - [`ios-build-cache.md`](ios-build-cache.md): a disk or remote cache for the iOS build, which avoids compiling
