@@ -149,6 +149,37 @@ def _references_impl(ctx):
 
 _references_test = unittest.make(_references_impl)
 
+def _non_string_refs_impl(ctx):
+    env = unittest.begin(ctx)
+    model = _firebase()
+    target = model["packages"]["firebase-ios-sdk"]["targets"]["FirebaseCore"]
+    target["deps"].extend([
+        {"target": ["bad_list"]},
+        {"target": {"bad": "dict"}},
+        {"product": "GULEnvironment", "package": ["bad_list"]},
+        {"product": {"bad": "dict"}, "package": "promises"},
+    ])
+    target["settings"].append({"tool": "swift", "kind": ["bad_list"]})
+    model["packages"]["promises"]["products"]["FBLPromises"].append(["bad_list"])
+    model["plugins"]["firebase_core"]["products"].extend([
+        {"package": ["bad_list"], "name": "FBLPromises"},
+        {"package": "promises", "name": {"bad": "dict"}},
+    ])
+    problems = validate_model(model, _FILE)
+    asserts.equals(env, 8, len(problems), "problems: %s" % problems)
+    text = "\n".join(problems)
+    _has(
+        env,
+        text,
+        "packages.firebase-ios-sdk.targets.FirebaseCore.deps[",
+        "packages.firebase-ios-sdk.targets.FirebaseCore.settings[",
+        "packages.promises.products.FBLPromises",
+        "plugins.firebase_core.products[",
+    )
+    return unittest.end(env)
+
+_non_string_refs_test = unittest.make(_non_string_refs_impl)
+
 # ---------------------------------------------------------------------------------------------
 # One SDK through both models
 
@@ -518,6 +549,7 @@ def swiftpm_model_test_suite(name):
             _unknown_kind_test,
             _missing_field_test,
             _references_test,
+            _non_string_refs_test,
             _overlap_git_test,
             _overlap_alias_test,
             _overlap_unchecked_test,

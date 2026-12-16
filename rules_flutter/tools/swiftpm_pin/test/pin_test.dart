@@ -734,4 +734,33 @@ void main() {
       expect(badFlag.err, contains('does not exist (--resolved)'));
     },
   );
+
+  test(
+    'ignores native_build: false iOS plugins without CocoaPods-only skipped messages',
+    () async {
+      final pluginsFile = File(p.join(f.app, '.flutter-plugins-dependencies'));
+      final decoded =
+          jsonDecode(pluginsFile.readAsStringSync()) as Map<String, Object?>;
+      final ios = (decoded['plugins']! as Map)['ios']! as List<Object?>;
+      ios.add({
+        'name': 'ffi_plugin',
+        'path': p.join(f.root.path, 'app/ffi_plugin/'),
+        'native_build': false,
+      });
+      pluginsFile.writeAsStringSync(jsonEncode(decoded));
+
+      final RunResult withPod = await f.run([]);
+      expect(withPod.code, 0, reason: withPod.err);
+      expect(withPod.err, contains('pod_plugin'));
+      expect(withPod.err, isNot(contains('ffi_plugin')));
+
+      ios.removeWhere((Object? e) => e is Map && e['name'] == 'pod_plugin');
+      pluginsFile.writeAsStringSync(jsonEncode(decoded));
+
+      final RunResult onlyFfi = await f.run([]);
+      expect(onlyFfi.code, 0, reason: onlyFfi.err);
+      expect(onlyFfi.err, isNot(contains('ffi_plugin')));
+      expect(onlyFfi.err, isNot(contains('skipped iOS plugins')));
+    },
+  );
 }
