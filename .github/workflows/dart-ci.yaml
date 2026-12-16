@@ -2898,17 +2898,21 @@ jobs:
       # A worker Bazel runs non-sandboxed despite the worker sandbox flag escapes
       # the sandbox this job claims to test. A fresh output base and an empty
       # disk cache make every worker get created, and --worker_verbose prints
-      # one `Created new [non-]sandboxed ...` line for each.
-      - name: hermetic-strict / Worker sandbox proof — every worker runs sandboxed
+      # one `Created new [non-]sandboxed ...` line for each. The same cold build
+      # proves the outline copies (`DartOutlineStable`, one per module of the
+      # tests' closures) ran in the strict linux-sandbox, which mounts no /bin.
+      - name: hermetic-strict / Worker sandbox proof — every worker and outline copy runs sandboxed
         if: ${{ !cancelled() }}
         working-directory: rules_dart/e2e/hello_world
         run: |
           SHIM_DIR="${RUNNER_TEMP}/hermetic_shims"
           base="${RUNNER_TEMP}/worker_sandbox_proof"
           out="${RUNNER_TEMP}/worker_sandbox_proof.log"
+          exec_log="${RUNNER_TEMP}/worker_sandbox_proof.exec.json"
           trap 'bazel "--output_base=$base" shutdown' EXIT
           bazel "--output_base=$base" build //... \
             --disk_cache= \
+            --execution_log_json_file="$exec_log" \
             --worker_verbose \
             --worker_sandboxing \
             --noworker_multiplex \
@@ -2934,6 +2938,17 @@ jobs:
           fi
           if ! grep -q 'Created new sandboxed' "$out"; then
             echo "ERROR: no sandboxed worker was created; the build was empty or cached"
+            exit 1
+          fi
+          outlines=$(jq -s '[.[] | select(.mnemonic == "DartOutlineStable")] | length' "$exec_log")
+          elsewhere=$(jq -s -r '[.[] | select(.mnemonic == "DartOutlineStable" and .runner != "linux-sandbox") | .runner] | unique | join(", ")' "$exec_log")
+          echo "DartOutlineStable spawns=$outlines, runners other than linux-sandbox: ${elsewhere:-none}"
+          if [ "$outlines" -lt 1 ]; then
+            echo "ERROR: no DartOutlineStable spawn ran; the build compiled no module"
+            exit 1
+          fi
+          if [ -n "$elsewhere" ]; then
+            echo "ERROR: DartOutlineStable ran outside the strict linux-sandbox ($elsewhere)"
             exit 1
           fi
       - name: hermetic-strict / Phase 1 codegen — build resolved targets under the strict H1 flags

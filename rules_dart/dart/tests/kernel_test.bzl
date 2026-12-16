@@ -54,6 +54,7 @@ load(
     "EXEC_TOOLS_TOOLCHAIN",
     "clean_entry_needs_scan",
     "find_kernel_module_tools",
+    "outline_copy_record",
     "package_of_indexed_source",
     "package_prefix_index",
     "publish_outline",
@@ -924,27 +925,88 @@ def _worker_execution_requirements_test_impl(ctx):
     )
     return unittest.end(env)
 
-def _outline_publish_execution_requirements_test_impl(ctx):
-    env = unittest.begin(ctx)
-    shells = []
-    fake_ctx = struct(
+_COPY_TOOLCHAIN_TYPE = Label("//dart:copy_toolchain_type")
+
+def _fake_outline_args(log):
+    """An `Args` stand-in that records each call in `log`."""
+    return struct(
+        use_param_file = lambda fmt, use_always = False: log.append(("use_param_file", fmt, use_always)),
+        set_param_file_format = lambda fmt: log.append(("set_param_file_format", fmt)),
+        add = lambda value: log.append(("add", value)),
+        add_all = lambda values, map_each = None, expand_directories = False: log.append(("add_all", values, map_each, expand_directories)),
+    )
+
+def _fake_outline_ctx(toolchains, runs, shells, log):
+    return struct(
         actions = struct(
+            args = lambda: _fake_outline_args(log),
+            run = lambda **kw: runs.append(kw),
             run_shell = lambda **kw: shells.append(kw),
         ),
+        toolchains = toolchains,
     )
-    raw = struct(path = "out/lib.koutline.raw", short_path = "pkg/lib.koutline.raw")
-    published = struct(path = "out/lib.koutline", short_path = "pkg/lib.koutline")
-    publish_outline(fake_ctx, raw, published)
-    asserts.equals(env, 1, len(shells), "publish_outline registers one run_shell action")
-    if shells:
-        asserts.equals(env, "DartOutlineStable", shells[0]["mnemonic"])
-        asserts.equals(env, 'cp -RL "$1"/. "$2"/', shells[0]["command"])
-        reqs = shells[0].get("execution_requirements") or {}
-        asserts.false(
-            env,
-            "no-sandbox" in reqs,
-            "DartOutlineStable must not carry no-sandbox: %s" % reqs,
-        )
+
+def _outline_publish_execution_requirements_test_impl(ctx):
+    env = unittest.begin(ctx)
+    raw = struct(path = "out/pkg/lib.koutline.raw", short_path = "pkg/lib.koutline.raw", is_directory = True)
+    published = struct(path = "out/pkg/lib.koutline", short_path = "pkg/lib.koutline", is_directory = True)
+    copy_tree = struct(path = "exec/dart/private/tools/copy_tree.dill", short_path = "dart/private/tools/copy_tree.dill")
+    dart = struct(path = "external/dart_sdk/bin/dart", short_path = "../dart_sdk/bin/dart")
+    runtime = struct(path = "external/dart_sdk/lib/_internal/vm_platform.dill", short_path = "../dart_sdk/lib/_internal/vm_platform.dill")
+
+    # With the copy toolchain (every rules_dart context that publishes): `copy_tree` on the exec VM, no shell.
+    runs, shells, log = [], [], []
+    toolchain = struct(copy_tree = copy_tree, dart = dart, runtime_files = depset([runtime]))
+    publish_outline(_fake_outline_ctx({_COPY_TOOLCHAIN_TYPE: toolchain}, runs, shells, log), raw, published)
+    asserts.equals(env, 0, len(shells), "with the copy toolchain, publish_outline runs no shell")
+    asserts.equals(env, 1, len(runs), "publish_outline registers one action")
+    if runs:
+        run = runs[0]
+        asserts.equals(env, "DartOutlineStable", run["mnemonic"])
+        asserts.equals(env, dart, run["executable"], "the exec SDK's VM runs the copy")
+        asserts.equals(env, copy_tree.path, run["arguments"][0], "the VM runs copy_tree")
+        asserts.equals(env, _COPY_TOOLCHAIN_TYPE, run["toolchain"])
+        asserts.equals(env, [published], run["outputs"])
+        inputs = run["inputs"].to_list()
+        for f in [raw, copy_tree, runtime]:
+            asserts.true(env, f in inputs, "the copy reads %s" % f.short_path)
+        reqs = run.get("execution_requirements") or {}
+        asserts.false(env, "no-sandbox" in reqs, "DartOutlineStable must not carry no-sandbox: %s" % reqs)
+        asserts.true(env, "no-remote-exec" in reqs, "DartOutlineStable keeps no-remote-exec (#939): %s" % reqs)
+    asserts.true(env, ("use_param_file", "@%s", True) in log, "the request is a params file")
+    asserts.true(env, ("set_param_file_format", "multiline") in log, "one value per line, as copy_tree reads it")
+    adds = [e for e in log if e[0] in ("add", "add_all")]
+    asserts.equals(env, ("add", published.path), adds[0] if adds else None, "the request names the published directory first")
+    asserts.equals(env, 2, len(adds), "then the raw directory's files, and nothing else")
+    if len(adds) == 2:
+        _, values, map_each, expand = adds[1]
+        asserts.equals(env, [raw], values)
+        asserts.true(env, expand, "each file of the raw directory is one record")
+        asserts.equals(env, outline_copy_record, map_each)
+
+    # The record stages a file at its path inside the raw directory; the
+    # unexpanded directory (analysis-time inspection) gives none.
+    child = struct(
+        path = "out/pkg/lib.koutline.raw/sub/lib.dill",
+        short_path = "pkg/lib.koutline.raw/sub/lib.dill",
+        is_directory = False,
+        tree_relative_path = "sub/lib.dill",
+    )
+    asserts.equals(env, ["--file", child.path, child.short_path, "", "sub/lib.dill"], outline_copy_record(child))
+    asserts.equals(env, [], outline_copy_record(raw))
+
+    # A rule set's own rule that declares no copy toolchain keeps the sandboxed shell copy.
+    for toolchains in [{}, {_COPY_TOOLCHAIN_TYPE: None}]:
+        runs, shells, log = [], [], []
+        publish_outline(_fake_outline_ctx(toolchains, runs, shells, log), raw, published)
+        asserts.equals(env, 0, len(runs), "without the copy toolchain, publish_outline runs no copy_tree")
+        asserts.equals(env, 1, len(shells), "without the copy toolchain, publish_outline copies in a shell")
+        if shells:
+            asserts.equals(env, "DartOutlineStable", shells[0]["mnemonic"])
+            asserts.equals(env, 'cp -RL "$1"/. "$2"/', shells[0]["command"])
+            reqs = shells[0].get("execution_requirements") or {}
+            asserts.false(env, "no-sandbox" in reqs, "DartOutlineStable must not carry no-sandbox: %s" % reqs)
+            asserts.true(env, "no-remote-exec" in reqs, "DartOutlineStable keeps no-remote-exec (#939): %s" % reqs)
     return unittest.end(env)
 
 def _unused_inputs_wiring_test_impl(ctx):
@@ -1145,13 +1207,14 @@ def _outline_publish_test_impl(ctx):
     if copies:
         ins = [f.short_path for f in copies[0].inputs.to_list()]
         outs = [f.short_path for f in copies[0].outputs.to_list()]
-        asserts.equals(env, [pkg + "/part_lib.koutline.raw"], ins, "the copy reads only the raw outline")
+        asserts.equals(env, [pkg + "/part_lib.koutline.raw"], [p for p in ins if ".koutline" in p], "the copy reads only the raw outline")
         asserts.equals(env, [pkg + "/part_lib.koutline"], outs, "the copy writes the published outline")
-        asserts.true(
-            env,
-            any(["cp -RL " in arg for arg in copies[0].argv]),
-            "DartOutlineStable must dereference sandbox symlinks with cp -RL: %s" % copies[0].argv,
-        )
+
+        # The copy is `copy_tree` on the exec SDK's VM: no shell, so a sandbox with no /bin runs it.
+        copy_argv = copies[0].argv
+        asserts.true(env, any([p.endswith("dart/private/tools/copy_tree.dill") for p in ins]), "the copy reads the copy_tree tool")
+        asserts.true(env, len(copy_argv) > 1 and copy_argv[1].endswith("copy_tree.dill"), "the VM runs copy_tree: %s" % copy_argv)
+        asserts.false(env, any(["cp -RL" in arg or arg == "-c" for arg in copy_argv]), "DartOutlineStable runs no shell: %s" % copy_argv)
 
     # The published directory is what the module's own digests pair with and
     # what dependants declare: nothing names a raw outline of a dependency.

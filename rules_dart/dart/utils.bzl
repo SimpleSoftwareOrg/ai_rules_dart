@@ -234,7 +234,10 @@ stable_entry_path = _stable_entry_path
 generate_stable_package_config = _generate_stable_package_config
 
 # Modular kernel compilation and linking (`dart/private/dart_kernel.bzl`,
-# with parameter objects from `dart/private/kernel_params.bzl`).
+# with parameter objects from `dart/private/kernel_params.bzl`). A rule calling
+# `library_kernel_info` also declares `COPY_TO_DIRECTORY_TOOLCHAINS`, so the
+# copy that publishes each outline runs the `copy_tree` tool; without it the
+# copy runs `cp -RL` in a shell, which a sandbox with no /bin cannot start.
 DartKernelInfo = _DartKernelInfo
 KERNEL_MODULE_ATTRS = _KERNEL_MODULE_ATTRS
 MODULAR_KERNEL_ATTRS = _MODULAR_KERNEL_ATTRS
