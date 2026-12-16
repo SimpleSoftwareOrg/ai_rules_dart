@@ -5,6 +5,8 @@
 # group runs one job at a time and a pending job holds no runner, so the distinct values of the groups bound the jobs at once. Prints
 # the arithmetic and exits 1 when a job is unbounded or a total is over its cap. Needs bash, jq and yq (mikefarah v4, on GitHub's
 # Ubuntu images). Run from anywhere inside the repository.
+# Unlimited mode ("unlimited": true in runner-slots.json, owner's call of 2026-12-16): the throttle groups take a suffix of each job's own
+# (runner_slots.py SUFFIX) and are not counted; only GitHub's concurrency limit of the organization holds for them. The rest is counted as above.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/.." && pwd)"
@@ -15,7 +17,9 @@ files=("$root"/.github/workflows/*.yml "$root"/.github/workflows/*.yaml)
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 for file in "${files[@]}"; do yq -o=json 'explode(.)' "$file" | jq -c --arg name "${file##*/}" '{($name): .}'; done | jq -s 'add' > "$tmp/workflows.json"
-report="$(jq -n -r --slurpfile workflows "$tmp/workflows.json" --slurpfile config "$here/runner-budget.json" \
-  '{workflows: $workflows[0], config: $config[0]}' | jq -r -f "$here/runner-budget.jq")"
+# Unlimited mode (runner-slots.json, runner_slots.py): the throttle groups carry a suffix of each job's own; only GitHub's limit holds.
+unlimited="$(jq '.unlimited // false' "$here/runner-slots.json")"
+report="$(jq -n -r --slurpfile workflows "$tmp/workflows.json" --slurpfile config "$here/runner-budget.json" --argjson unlimited "$unlimited" \
+  '{workflows: $workflows[0], config: ($config[0] + {unlimited: $unlimited})}' | jq -r -f "$here/runner-budget.jq")"
 printf '%s\n' "$report"
 if grep -q '^FAIL' <<< "$report"; then exit 1; fi

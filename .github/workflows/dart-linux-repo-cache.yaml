@@ -28,7 +28,7 @@ jobs:
     name: save the Linux repository cache of mod-tidy
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-full
+      group: rb-full${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
       queue: max
     timeout-minutes: 30
     permissions:

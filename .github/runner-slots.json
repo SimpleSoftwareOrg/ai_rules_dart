@@ -1,5 +1,6 @@
 {
   "own": 99,
+  "unlimited": true,
   "release": 8,
   "lend": {"minutes": 8, "timeout": 20},
   "jobs": {

@@ -31,7 +31,7 @@ jobs:
     # A slot of its own, taken from the CI test slots (runner-slots.json: 43 to 42), so the Linux side stays at 60.
     concurrency:
       # One slot for all background jobs (nightlies, perf, agents, caches, reports): runner-slots.json gives CI the rest.
-      group: rb-full
+      group: rb-full${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
       queue: max
     timeout-minutes: 60
     permissions:
