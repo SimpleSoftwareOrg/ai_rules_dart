@@ -16,6 +16,48 @@ How to change your `MODULE.bazel` and `BUILD` files after a breaking change of `
 `patched_sdk_sha256` explicitly on direct `flutter_engine_artifacts` calls (or switch to
 `flutter_register_toolchains`).
 
+### 1.0.0: `flutter_ios_app(exclude_plugins = ...)` no longer compiles or links excluded plugins, and `ios_plugin_*` renamed to `apple_plugin_*` (rules_flutter)
+
+**Who is affected:**
+
+- Any `flutter_ios_app` or `flutter_ios_runner_lib_gen` setting `exclude_plugins` whose app relied
+  on the excluded plugin's native library still being compiled and linked while omitting only
+  registration (#437).
+- Any `flutter.pub` tag using `ios_plugin_defines` or `ios_plugin_deps` (deprecated, still
+  working in 1.x with a message).
+
+**What to do:**
+
+- If you used `exclude_plugins` to omit registration while still linking the pub plugin's library,
+  that is no longer supported under `exclude_plugins`: `exclude_plugins` now neither compiles, nor
+  links, nor registers the named implementing package (`url_launcher_ios`). If your runner provides
+  the native library itself and still wants the registrant to register it, use
+  `runner_provided_plugins` instead.
+- Rename `ios_plugin_defines` -> `apple_plugin_defines` and `ios_plugin_deps` ->
+  `apple_plugin_deps` on `flutter.pub`. Both attributes apply to iOS and macOS alike; the old names
+  print a deprecation warning and will be removed in 2.0.0.
+- `android_model` and `apple_model` are now also exported from
+  `@rules_flutter//flutter:extensions.bzl` (the existing `@rules_flutter//flutter:android.bzl` and
+  `@rules_flutter//flutter:ios.bzl` paths stay valid and share the exact same repositories).
+
+```starlark
+# before
+flutter.pub(
+    name = "deps",
+    lock = "//:pubspec.lock",
+    ios_plugin_defines = {"permission_handler_apple": ["PERMISSION_CAMERA=1"]},
+    ios_plugin_deps = {"my_plugin": "//third_party:bigint"},
+)
+
+# after
+flutter.pub(
+    name = "deps",
+    lock = "//:pubspec.lock",
+    apple_plugin_defines = {"permission_handler_apple": ["PERMISSION_CAMERA=1"]},
+    apple_plugin_deps = {"my_plugin": "//third_party:bigint"},
+)
+```
+
 ### Project `flutter_test`s share one asset tree (rules_flutter)
 
 **Who is affected:** qualifying `flutter_test` targets in a project's own package (`PROJECTS`)
@@ -61,7 +103,7 @@ themselves: every pod had to be mapped by hand or ignored (#756).
 
 **What to do:** delete the three attributes. Then pick one of these:
 
-- If you mapped pods to your own targets, map each plugin once with `ios_plugin_deps`. The label
+- If you mapped pods to your own targets, map each plugin once with `apple_plugin_deps`. The label
   holds every native dependency of that plugin.
 - If your app uses CocoaPods and you want the pods built for you, pin them with `flutter_apple_pin`
   (`apple_model.json`, see `rules_flutter/docs/ios-pods-from-model.md`).
@@ -83,7 +125,7 @@ flutter.pub(
 flutter.pub(
     name = "deps",
     lock = "//:pubspec.lock",
-    ios_plugin_deps = {"my_plugin": "//third_party:bigint"},
+    apple_plugin_deps = {"my_plugin": "//third_party:bigint"},
 )
 ```
 
