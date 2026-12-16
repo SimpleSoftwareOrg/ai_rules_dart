@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 import 'package:real_apps/app.dart';
 import 'package:real_apps/archives.dart';
 import 'package:real_apps/build.dart';
+import 'package:real_apps/launch.dart';
 import 'package:real_apps/report.dart';
 
 const String _usage = '''
@@ -27,6 +28,14 @@ Usage:
       (needs gh and GH_REPO).
   real_apps list
       Prints the apps and their hosts.
+  real_apps launch <app> --work=<dir> --keep=<dir> --shots=<dir> [options]
+      After a build with E2E_KEEP_ROOT=<keep> and the same --work, starts
+      the app on each device of its app.yaml `launch` that runs on --host
+      (the pinned Android emulator on Linux, needing --android-runtime; a
+      simulator of its own on macOS), waits for its first screen and puts
+      its picture, its logs and launch.json in --shots. Exit 0 when each
+      app started or was skipped because its build command failed (see
+      --build-report), else 1.
 ''';
 
 ArgParser _parser() => ArgParser()
@@ -61,6 +70,16 @@ ArgParser _parser() => ArgParser()
   ..addOption('apps', help: 'The real_apps/ directory.')
   ..addOption('reports', help: '`report`: the reports of the run.')
   ..addOption('run-url', help: '`report`: the run, for the issue text.')
+  ..addOption('keep', help: '`launch`: the E2E_KEEP_ROOT of the build.')
+  ..addOption('shots', help: '`launch`: where the pictures and logs go.')
+  ..addOption(
+    'android-runtime',
+    help: '`launch`: the root of @flutter_android_headless_runtime.',
+  )
+  ..addOption(
+    'build-report',
+    help: "`launch`: the build's --report, to skip apps it did not build.",
+  )
   ..addFlag('help', abbr: 'h', negatable: false);
 
 /// Runs the tool.
@@ -76,7 +95,8 @@ Future<void> main(List<String> arguments) async {
     exitCode = 2;
     return;
   }
-  if (args['help'] as bool || args.rest.length != 1) {
+  final bool launch = args.rest.length == 2 && args.rest.first == 'launch';
+  if (args['help'] as bool || (args.rest.length != 1 && !launch)) {
     (args['help'] as bool ? stdout : stderr)
       ..write(_usage)
       ..writeln(parser.usage);
@@ -84,7 +104,9 @@ Future<void> main(List<String> arguments) async {
     return;
   }
   try {
-    exitCode = await _run(args.rest.single, args);
+    exitCode = launch
+        ? await _launch(args.rest.last, args)
+        : await _run(args.rest.single, args);
   } on RealAppException catch (error) {
     stderr.writeln('real_apps: $error');
     exitCode = 1;
@@ -215,6 +237,67 @@ Future<int> _run(String what, ArgResults args) async {
     stdout.writeln('real_apps: $where: built');
   }
   return result.status == BuildStatus.failed ? 1 : 0;
+}
+
+Future<int> _launch(String name, ArgResults args) async {
+  final String cwd = callerWorkingDirectory();
+  String? path(String option) {
+    final value = args[option] as String?;
+    return value == null ? null : p.normalize(p.join(cwd, value));
+  }
+
+  final String? work = path('work');
+  final String? keep = path('keep');
+  final String? shots = path('shots');
+  if (work == null || keep == null || shots == null) {
+    throw const RealAppException('launch needs --work, --keep and --shots');
+  }
+  final String repoRoot = await _repoRoot();
+  final RealApp app = loadRealApp(
+    path('apps') ?? p.join(repoRoot, 'real_apps'),
+    name,
+  );
+  final String? buildReport = path('build-report');
+  final List<LaunchResult> results = await launchRealApp(
+    LaunchOptions(
+      app: app,
+      workDir: work,
+      keepRoot: keep,
+      host: args['host'] as String,
+      shotsDir: shots,
+      bazel: args['bazel'] as String,
+      androidRuntime: path('android-runtime'),
+      build: buildReport != null && File(buildReport).existsSync()
+          ? readBuildReport(buildReport)
+          : null,
+    ),
+  );
+  writeLaunchReport(p.join(shots, 'launch.json'), results);
+  final actions = Platform.environment['GITHUB_ACTIONS'] == 'true';
+  for (final r in results) {
+    final line =
+        'real_apps: ${app.name} on ${r.device}: ${r.status.name}: ${r.message}';
+    switch (r.status) {
+      case LaunchStatus.started:
+        stdout.writeln(line);
+      case LaunchStatus.skipped:
+        stdout.writeln('${actions ? '::notice::' : ''}$line');
+      case LaunchStatus.failed:
+        stderr.writeln('${actions ? '::error::' : ''}$line');
+    }
+  }
+  // The job summary names each launch; a skipped one names the issue of its
+  // known failure.
+  final String? summary = Platform.environment['GITHUB_STEP_SUMMARY'];
+  if (summary != null && summary.isNotEmpty) {
+    File(summary).writeAsStringSync(
+      launchSummary(app.name, args['host'] as String, results),
+      mode: FileMode.append,
+    );
+  }
+  return results.isEmpty || results.any((r) => r.status == LaunchStatus.failed)
+      ? 1
+      : 0;
 }
 
 /// The checkout of this repository: the parent of the module `bazel run` ran

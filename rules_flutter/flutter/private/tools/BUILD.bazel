@@ -58,7 +58,11 @@ exports_files(
         "test_support.dart",
         "lib/macho_reader.dart",
     ],
-    visibility = ["//flutter:__subpackages__"],
+    visibility = [
+        "//flutter:__subpackages__",
+        # launch_test compares the AVD of real_apps' launch with the launcher's.
+        "//tools/real_apps:__pkg__",
+    ],
 )
 
 # Shared by e2e workspaces that inspect the Mach-O slices an xcframework

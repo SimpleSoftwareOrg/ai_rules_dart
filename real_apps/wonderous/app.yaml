@@ -14,3 +14,16 @@ pub_get: ["."]
 # Each entry: the e2e.yaml command that fails, texts its output holds, and the open issue of
 # this repository that tracks it. A failure no entry matches makes the job red.
 known_failures: []
+# After the build the gate starts the app and takes a picture of its first screen (RELEASING.md,
+# "Release candidate", step 4): the release APK in the pinned Android emulator, and a debug build
+# in the iOS simulator, which runs debug builds only. `built_by`: the e2e.yaml command that builds
+# it already; when it failed, the app is not started.
+launch:
+  - device: android_emulator
+    target: //:android_release_apk
+    id: com.gskinner.flutter.wonders
+    built_by: android release apk and app bundle, checked
+  - device: ios_simulator
+    target: //:ios_release
+    flags: [-c, dbg, --ios_multi_cpus=sim_arm64]
+    id: com.gskinner.flutter.wonders
