@@ -2067,7 +2067,7 @@ These are what `flutter_application` is made of. Most apps never need them.
 | `flutter_kernel_target` | Compiles Dart to a kernel `.dill` with Flutter's patched platform kernel. |
 | `flutter_aot_target` | Compiles Dart to an AOT shared library (`.so` on Linux and Android, `.dylib` on macOS) with `gen_snapshot`. |
 | `flutter_pub_packages` | Packages of a pub lock, for an app's `pub_packages`. A Flutter hub declares `@<hub>//packages:main`, those its regular dependencies reach, and `@<hub>//packages`, every one. |
-| `flutter_native_library` | Pairs a native library with the files its bindings are generated from (`binding_contract`). |
+| `flutter_native_library` | Declares a native library: a `native_deps` entry, or a `flutter_web_bundle`'s `native_modules` entry (a `.wasm` module). Its `binding_contract` is deprecated, ignored and removed in 2.0.0; a target that sets it prints one warning (#921). |
 | `flutter_data_asset` | Declares a Dart data asset, from `@rules_flutter//flutter:native_assets.bzl`; it is bundled at `flutter_assets/packages/<package>/<name>`. Code assets are rules_dart's `dart_code_asset`, or a package's build hook. |
 
 #### flutter_apple_xcframework_import
