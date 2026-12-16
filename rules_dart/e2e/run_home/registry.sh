@@ -70,6 +70,8 @@ RUN_HOME_ENTRIES=(
   '@rules_dart//dart/private/tools:update_cross_sdk_versions|--versions-bzl=/nonexistent|caller-home|exit:1'
   # --- consumer tools: run with no arguments they print their usage, before any network ---
   '@rules_dart//dart/pub/plan:plan||caller-home|exit:2'
+  # without PUB_LOCK_TEST_CONFIG or a config argument it exits 2 before reading anything
+  '@rules_dart//dart/pub/private:pub_lock_check||caller-home|exit:2'
   # --- tool binaries run directly: configless or kernel-shaped ---
   '@rules_dart//dart/private/tools:kernel_launcher||caller-home|exit:1'
   '@rules_dart//dart/private/tools:kernel_link||caller-home|nonzero'
