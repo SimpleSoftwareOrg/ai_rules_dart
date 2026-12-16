@@ -169,6 +169,7 @@ class AppInfo {
     required this.package,
     required this.flutterVersion,
     required this.packageConfig,
+    this.pubPackagesFile,
     this.kernel,
     this.defines,
     this.main,
@@ -202,11 +203,15 @@ class AppInfo {
     final kernel = json['kernel'] as String?;
     final defines = json['defines'] as List<Object?>?;
     final definesFile = json['definesFile'] as String?;
+    final pubPackagesFile = json['pubPackagesFile'] as String?;
     return AppInfo(
       label: normalizeLabel(json['label']! as String),
       package: json['package'] as String?,
       flutterVersion: json['flutterVersion'] as String?,
       packageConfig: outputs.absolute(json['packageConfig']! as String),
+      pubPackagesFile: pubPackagesFile == null
+          ? null
+          : outputs.absolute(pubPackagesFile),
       main: json['main'] as String?,
       kernel: kernel == null
           ? null
@@ -239,6 +244,9 @@ class AppInfo {
 
   /// The absolute path of its package config.
   final String packageConfig;
+
+  /// The absolute path of the JSON-lines file of `pub_packages` entries, or null when unset.
+  final String? pubPackagesFile;
 
   /// Its debug kernel; null outside a debug build.
   final SeedKernel? kernel;

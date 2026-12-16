@@ -149,11 +149,16 @@ Future<int> _session(
     allowMismatch: options.allowVersionMismatch,
   );
 
-  // 2. The files the stock tool and the IDE read: the app's packages, plus its dev dependencies,
-  // which no application depends on, as `pub get` lists them.
+  // 2. The files the stock tool and the IDE read: the app's packages, its `pub_packages`
+  // (packages named in pubspec dependencies even when unimported in Dart), and its dev
+  // dependencies, which no application depends on, as `pub get` lists them.
   var bazelConfig = jsonDecode(
     File(app.packageConfig).readAsStringSync(),
   ) as Map<String, Object?>;
+  bazelConfig = withPackages(
+    bazelConfig,
+    pubPackageEntries(app.pubPackagesFile),
+  );
   final List<String> devDependencies = pubspecDevDependencies(
     File('$projectDir/pubspec.yaml').readAsStringSync(),
   );

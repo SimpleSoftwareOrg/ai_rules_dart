@@ -17,7 +17,7 @@
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
-load("//flutter:defs.bzl", "dart_defines", "flutter_application")
+load("//flutter:defs.bzl", "dart_defines", "flutter_application", "flutter_pub_packages")
 load("//flutter:dev_files.bzl", "FlutterStockDevInfo", "flutter_dev_files")
 load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
 load("//flutter/private:flutter_ios_application.bzl", "flutter_ios_application", "flutter_ios_model_application")
@@ -67,6 +67,7 @@ def _groups_impl(ctx):
     record = target[FlutterStockDevInfo].record
     asserts.equals(env, seed[0].path, record["kernel"])
     _assert_defines(env, target)
+    asserts.equals(env, None, record["pubPackagesFile"])
     asserts.true(env, record["debug"])
     asserts.true(env, record["trackWidgetCreation"])
     return analysistest.end(env)
@@ -106,6 +107,32 @@ def _generated_main_impl(ctx):
     return analysistest.end(env)
 
 _generated_main_test = analysistest.make(_generated_main_impl, config_settings = _DBG)
+
+def _pub_packages_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    record = target[FlutterStockDevInfo].record
+    asserts.equals(
+        env,
+        [
+            "_stock_dev_pub_packages_app.flutter_stock_dev.json",
+            "_stock_dev_pub_packages_app.flutter_stock_dev_pub_packages.jsonl",
+            "_stock_dev_pub_packages_app.package_config.json",
+        ],
+        _basenames(target, "flutter_stock_dev"),
+    )
+    files = {
+        f.basename: f.path
+        for f in target[OutputGroupInfo].flutter_stock_dev.to_list()
+    }
+    asserts.equals(
+        env,
+        files["_stock_dev_pub_packages_app.flutter_stock_dev_pub_packages.jsonl"],
+        record["pubPackagesFile"],
+    )
+    return analysistest.end(env)
+
+_pub_packages_test = analysistest.make(_pub_packages_impl, config_settings = _DBG)
 
 def _wrapper_impl(ctx):
     env = analysistest.begin(ctx)
@@ -168,6 +195,25 @@ def stock_dev_files_test_suite(name):
     )
     _probe(name = "_stock_dev_generated_main_probe", dep = ":_stock_dev_generated_main_app", tags = ["manual"])
     _generated_main_test(name = name + "_generated_main", target_under_test = ":_stock_dev_generated_main_probe")
+    flutter_pub_packages(
+        name = "_stock_dev_pub_packages",
+        deps = [
+            "//flutter/tests/registrant_twin_fixture/app",
+            "//flutter/tests/registrant_twin_fixture/other",
+        ],
+        tags = ["manual"],
+    )
+    flutter_application(
+        name = "_stock_dev_pub_packages_app",
+        package_name = "inputs_fixture",
+        main = "lib/language_version_main.dart",
+        pub_packages = ":_stock_dev_pub_packages",
+        deps = ["//flutter/tests/registrant_twin_fixture/app"],
+        tags = ["manual"],
+        target_compatible_with = HOST_COMPATIBLE,
+    )
+    _probe(name = "_stock_dev_pub_packages_probe", dep = ":_stock_dev_pub_packages_app", tags = ["manual"])
+    _pub_packages_test(name = name + "_pub_packages", target_under_test = ":_stock_dev_pub_packages_probe")
     _groups_test(name = name + "_groups", target_under_test = ":_stock_dev_probe")
     _release_test(name = name + "_release", target_under_test = ":_stock_dev_probe")
 
@@ -185,7 +231,7 @@ def stock_dev_files_test_suite(name):
         tags = ["manual"],
         target_compatible_with = HOST_COMPATIBLE,
     )
-    tests = [name + "_groups", name + "_release", name + "_generated_main"]
+    tests = [name + "_groups", name + "_release", name + "_generated_main", name + "_pub_packages"]
     for wrapper in ["_stock_dev_ios", "__stock_dev_ios_model_application"]:
         _probe(name = wrapper + "_probe", dep = ":" + wrapper, tags = ["manual"])
         _wrapper_test(name = name + wrapper + "_wrapper", target_under_test = ":" + wrapper + "_probe")

@@ -851,6 +851,223 @@ esac
     expect(passed, 0);
     expect(log().last, 'flutter --version --machine');
   });
+
+  test(
+    'web-server: includes pub_packages entries without clobbering deps or duplicating dev_dependencies',
+    () async {
+      const st = 'bazel-out/k8-dbg-ST-1/bin';
+      _write(
+        '$ws/pubspec.yaml',
+        'name: counter\n'
+            'dependencies:\n'
+            '  flutter:\n'
+            '    sdk: flutter\n'
+            '  cupertino_icons: ^1.0.8\n'
+            'dev_dependencies:\n'
+            '  flutter_test:\n'
+            '    sdk: flutter\n',
+      );
+      _write(
+        '$execRoot/$st/app_flutter.flutter_stock_dev_pub_packages.jsonl',
+        <String>[
+          // Must not overwrite `counter` from app.package_config.json.
+          jsonEncode(<String, Object?>{
+            'name': 'counter',
+            'root': 'external/stale__counter',
+            'languageVersion': '3.0',
+          }),
+          // Package only named in pubspec (absent from BUILD deps).
+          jsonEncode(<String, Object?>{
+            'name': 'cupertino_icons',
+            'root': 'external/hub__cupertino_icons',
+            'languageVersion': '3.1',
+          }),
+          // Shared with dev_dependencies closure: pub_packages must win.
+          jsonEncode(<String, Object?>{
+            'name': 'meta',
+            'root': 'external/hub__meta_main',
+            'languageVersion': '3.5',
+          }),
+          // Duplicate line inside pub_packages: first entry wins.
+          jsonEncode(<String, Object?>{
+            'name': 'cupertino_icons',
+            'root': 'external/hub__cupertino_icons_dup',
+            'languageVersion': '3.2',
+          }),
+        ].join('\n'),
+      );
+      final recordFile = File(
+        '$execRoot/$st/app_flutter.flutter_stock_dev.json',
+      );
+      final record =
+          jsonDecode(recordFile.readAsStringSync()) as Map<String, Object?>;
+      record['pubPackagesFile'] =
+          '$st/app_flutter.flutter_stock_dev_pub_packages.jsonl';
+      recordFile.writeAsStringSync(jsonEncode(record));
+
+      appGroups[('//:app', 'flutter_stock_dev')]!.add(
+        '$st/app_flutter.flutter_stock_dev_pub_packages.jsonl',
+      );
+      _write('${tmp.path}/bep_app.json', _events(appGroups));
+
+      _write(
+        '$execRoot/$st/flutter_test.flutter_stock_dev_packages.json',
+        jsonEncode(<String, Object?>{
+          'packages': <Object?>[
+            <String, Object?>{
+              'name': 'flutter_test',
+              'root': 'external/hub__flutter_test',
+              'languageVersion': '3.8',
+            },
+            <String, Object?>{
+              'name': 'meta',
+              'root': 'external/hub__meta_dev',
+              'languageVersion': '3.4',
+            },
+          ],
+        }),
+      );
+      Directory('${tmp.path}/ob/external/hub__flutter_test')
+          .createSync(recursive: true);
+      Directory('${tmp.path}/ob/external/hub__meta_dev')
+          .createSync(recursive: true);
+      _write(
+        '${tmp.path}/bep_dev.json',
+        _events(<(String, String), List<String>>{
+          ('@@hub//:flutter_test', 'flutter_stock_dev_packages'): <String>[
+            '$st/flutter_test.flutter_stock_dev_packages.json',
+          ],
+        }),
+      );
+      _write('${tmp.path}/bazel', '''
+#!/bin/sh
+echo "bazel \$*" >> $_log
+for a in "\$@"; do case "\$a" in --build_event_json_file=*) out="\${a#--build_event_json_file=}";; esac; done
+case "\$*" in
+  *flutter_stock_dev_packages*) cp ${tmp.path}/bep_dev.json "\$out";;
+  *--aspects*) cp ${tmp.path}/bep_app.json "\$out";;
+  *) cp ${tmp.path}/bep_gen.json "\$out";;
+esac
+''', executable: true);
+
+      final int code = await flutterDev(
+        <String>[
+          'run',
+          '--machine',
+          '--bazel-target=//:app',
+          '-d',
+          'web-server',
+        ],
+        self: '${tmp.path}/flutter_dev',
+        environment: env(),
+        input: Stream<List<int>>.value(utf8.encode('{}\n')),
+        output: File('${tmp.path}/stdout').openWrite(),
+      );
+      expect(code, 0);
+
+      final config = jsonDecode(
+        File('$ws/.dart_tool/package_config.json').readAsStringSync(),
+      ) as Map<String, Object?>;
+      final List<Map<String, Object?>> packages =
+          (config['packages']! as List<Object?>).cast<Map<String, Object?>>();
+      final List<String> names = packages
+          .map((Map<String, Object?> p) => p['name']! as String)
+          .toList();
+      expect(
+        names.toSet().length,
+        names.length,
+        reason: 'no duplicate packages',
+      );
+
+      final byName = <String, Map<String, Object?>>{
+        for (final p in packages) p['name']! as String: p,
+      };
+      expect(
+        byName['cupertino_icons']?['rootUri'],
+        Uri.directory('${tmp.path}/ob/external/hub__cupertino_icons')
+            .toString(),
+      );
+      expect(byName['cupertino_icons']?['languageVersion'], '3.1');
+      expect(
+        byName['counter']?['rootUri'],
+        Uri.directory(ws).toString(),
+        reason: 'deps closure package_config must not be clobbered',
+      );
+      expect(
+        byName['meta']?['rootUri'],
+        Uri.directory('${tmp.path}/ob/external/hub__meta_main').toString(),
+        reason: 'pub_packages must win over dev_dependencies',
+      );
+      expect(
+        byName['flutter_test']?['rootUri'],
+        Uri.directory('${tmp.path}/ob/external/hub__flutter_test').toString(),
+      );
+
+      final graph = jsonDecode(
+        File('$ws/.dart_tool/package_graph.json').readAsStringSync(),
+      ) as Map<String, Object?>;
+      final rootGraph =
+          (graph['packages']! as List<Object?>).first! as Map<String, Object?>;
+      expect(rootGraph['dependencies'], contains('cupertino_icons'));
+      expect(rootGraph['devDependencies'], <String>['flutter_test']);
+    },
+  );
+
+  test('desktop: includes pub_packages entries and keeps seed.dill', () async {
+    const st = 'bazel-out/k8-dbg-ST-1/bin';
+    const top = 'bazel-out/k8-dbg/bin';
+    _write('$execRoot/$top/app', '', executable: true);
+    appGroups[('//:app', 'default')] = <String>['$top/app'];
+    _write(
+      '$execRoot/$st/app_flutter.flutter_stock_dev_pub_packages.jsonl',
+      jsonEncode(<String, Object?>{
+        'name': 'cupertino_icons',
+        'root': 'external/hub__cupertino_icons',
+        'languageVersion': '3.1',
+      }),
+    );
+    final recordFile = File('$execRoot/$st/app_flutter.flutter_stock_dev.json');
+    final record =
+        jsonDecode(recordFile.readAsStringSync()) as Map<String, Object?>;
+    record['pubPackagesFile'] =
+        '$st/app_flutter.flutter_stock_dev_pub_packages.jsonl';
+    recordFile.writeAsStringSync(jsonEncode(record));
+    appGroups[('//:app', 'flutter_stock_dev')]!.add(
+      '$st/app_flutter.flutter_stock_dev_pub_packages.jsonl',
+    );
+    _write('${tmp.path}/bep_app.json', _events(appGroups));
+
+    final int code = await flutterDev(
+      <String>[
+        'run',
+        '--machine',
+        '--bazel-target=//:app',
+        '-d',
+        'linux',
+      ],
+      self: '${tmp.path}/flutter_dev',
+      environment: env(),
+      input: const Stream<List<int>>.empty(),
+      output: File('${tmp.path}/stdout').openWrite(),
+    );
+    expect(code, 0);
+    expect(
+      log().firstWhere((String l) => l.startsWith('flutter ')),
+      allOf(
+        contains('--use-application-binary $execRoot/$top/app'),
+        contains('--initialize-from-dill=$ws/.dart_tool/flutter_dev/seed.dill'),
+      ),
+    );
+    final config = jsonDecode(
+      File('$ws/.dart_tool/package_config.json').readAsStringSync(),
+    ) as Map<String, Object?>;
+    final List<String> names = (config['packages']! as List<Object?>)
+        .cast<Map<String, Object?>>()
+        .map((Map<String, Object?> p) => p['name']! as String)
+        .toList();
+    expect(names, contains('cupertino_icons'));
+    expect(names.toSet().length, names.length);
+  });
 }
 
 extension<T> on T {
