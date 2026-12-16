@@ -559,13 +559,13 @@ def _project(name, path, p, v, model, info, hub, label_of, dex_variants, extra_s
     if v["res_values"]:
         # resValue of the DSL, and what a generator plugin (google-services) wrote at pin time.
         lines = ['<?xml version="1.0" encoding="utf-8"?>', "<resources>"]
-        for rname, r in v["res_values"].items():
-            value = r["value"].replace("&", "&amp;").replace("<", "&lt;")
-            if r["type"] == "string":
+        for rname, res_value in v["res_values"].items():
+            value = res_value["value"].replace("&", "&amp;").replace("<", "&lt;")
+            if res_value["type"] == "string":
                 # As AGP's generator writes a string value: never translatable.
                 lines.append('    <string name="%s" translatable="false">%s</string>' % (rname, value))
             else:
-                lines.append('    <item name="%s" type="%s">%s</item>' % (rname, r["type"], value))
+                lines.append('    <item name="%s" type="%s">%s</item>' % (rname, res_value["type"], value))
         lines += ["</resources>", ""]
         write_file(name = name + "_res_values", out = name + "_gen/res/values/gradleResValues.xml", content = lines, **t)
         res_srcs = res_srcs + [":" + name + "_res_values"]
