@@ -16,6 +16,8 @@ import com.android.tools.r8.D8Command;
 import com.android.tools.r8.DexIndexedConsumer;
 import com.android.tools.r8.DiagnosticsHandler;
 import com.android.tools.r8.GlobalSyntheticsConsumer;
+import com.android.tools.r8.GlobalSyntheticsGenerator;
+import com.android.tools.r8.GlobalSyntheticsGeneratorCommand;
 import com.android.tools.r8.L8;
 import com.android.tools.r8.L8Command;
 import com.android.tools.r8.origin.Origin;
@@ -27,6 +29,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.List;
@@ -163,6 +166,49 @@ final class Dexing {
       D8.run(b.build(), POOL);
     }
     out.write(a.one("--output"), a.has("--store"));
+  }
+
+  /**
+   * `globals-dex --min-api N --lib android.jar --output out.dex`: AGP 9.3+'s universal global
+   * synthetics dex (API stubs and shared R8 helpers) for debug and profile builds.
+   */
+  static void globalsDex(List<String> args, PrintStream err) throws Exception {
+    AndroidTool.Args a = new AndroidTool.Args(args, List.of());
+    int minSdk = Integer.parseInt(a.one("--min-api"));
+    Path androidJar = Paths.get(a.one("--lib"));
+    Path output = Paths.get(a.one("--output")).toAbsolutePath();
+    Path parent = output.getParent();
+    if (parent != null) Files.createDirectories(parent);
+    // Temp file must not end in `.zip`, or D8 reads it as a zip of per-class entries.
+    Path globalsPath = Files.createTempFile(parent, "globals", ".globals");
+    Path tmpOut = Files.createTempFile(parent, "globals-dex", ".dex.tmp");
+    try {
+      GlobalSyntheticsGeneratorCommand.Builder gb = GlobalSyntheticsGeneratorCommand.builder(new Quiet());
+      gb.setMinApiLevel(minSdk);
+      gb.addLibraryFiles(androidJar);
+      gb.setGlobalSyntheticsOutput(globalsPath);
+      GlobalSyntheticsGenerator.run(gb.build());
+
+      DexOut out = new DexOut();
+      D8Command.Builder b = D8Command.builder(new Quiet());
+      b.addGlobalSyntheticsFiles(globalsPath);
+      b.setDisableDesugaring(true);
+      b.addLibraryFiles(androidJar);
+      b.setMinApiLevel(minSdk);
+      b.setMode(CompilationMode.RELEASE);
+      b.setIncludeClassesChecksum(false);
+      b.setIntermediate(false);
+      b.setProgramConsumer(out);
+      D8.run(b.build(), POOL);
+      if (out.files.size() != 1) {
+        throw new IllegalStateException("expected 1 global synthetics dex file, got " + out.files.size());
+      }
+      Files.write(tmpOut, out.files.values().iterator().next());
+      Files.move(tmpOut, output, StandardCopyOption.REPLACE_EXISTING);
+    } finally {
+      Files.deleteIfExists(globalsPath);
+      Files.deleteIfExists(tmpOut);
+    }
   }
 
   /** The desugared core library itself as dex: AGP's l8DexDesugarLib task for a build without shrinking. */

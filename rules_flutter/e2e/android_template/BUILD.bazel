@@ -94,6 +94,10 @@ flutter_android_apk_test(
     classes = [
         "Ldev/rdf/android_template/MainActivity;",
         "Lio/flutter/plugins/GeneratedPluginRegistrant;",
+        "Landroid/window/OnBackInvokedCallback;",
+        "Landroid/window/OnBackAnimationCallback;",
+        "Lcom/android/tools/r8/RecordTag;",
+        "Lcom/android/tools/r8/annotations/LambdaMethod;",
     ],
     entries = [
         "assets/flutter_assets/kernel_blob.bin",
@@ -107,6 +111,12 @@ flutter_android_apk_test(
     name = "android_profile_test",
     absent_entries = ["assets/flutter_assets/kernel_blob.bin"],
     app = "android_profile",
+    classes = [
+        "Landroid/window/OnBackInvokedCallback;",
+        "Landroid/window/OnBackAnimationCallback;",
+        "Lcom/android/tools/r8/RecordTag;",
+        "Lcom/android/tools/r8/annotations/LambdaMethod;",
+    ],
     entries = [
         "lib/armeabi-v7a/libapp.so",
         "lib/arm64-v8a/libapp.so",

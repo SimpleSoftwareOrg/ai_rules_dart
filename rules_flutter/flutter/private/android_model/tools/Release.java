@@ -549,6 +549,13 @@ final class Release {
       }
       List<com.android.tools.profgen.DexFile> dexFiles = new ArrayList<>();
       for (String zip : a.all("--dex")) {
+        if (zip.endsWith(".dex")) {
+          int index = dexFiles.size() + 1;
+          try (InputStream in = Files.newInputStream(Paths.get(zip))) {
+            dexFiles.add(com.android.tools.profgen.DexDataKt.DexFile(in, index == 1 ? "classes.dex" : "classes" + index + ".dex"));
+          }
+          continue;
+        }
         try (ZipFile z = new ZipFile(zip)) {
           TreeSet<String> names = new TreeSet<>(Comparator.comparingInt(String::length).thenComparing(n -> n));
           for (Enumeration<? extends ZipEntry> e = z.entries(); e.hasMoreElements();) {

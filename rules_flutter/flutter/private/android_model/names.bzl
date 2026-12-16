@@ -29,6 +29,19 @@ def _tested_ranges():
 # R class writer and the baseline profile compiler through AGP's own classes, which need not.
 AGP_TESTED = _tested_ranges()
 
+def agp_at_least(version, major, minor = 0):
+    """Whether an Android Gradle plugin version is at or above `major.minor`.
+
+    Args:
+      version: the version a pin records (`tools.agp`), for example `9.3.1` or `9.4.0-alpha02`.
+      major: minimum major version.
+      minor: minimum minor version.
+
+    Returns:
+      True when `version` is numerically at or above `(major, minor)`.
+    """
+    return _numbers(version) >= [major, minor]
+
 def agp_tested(version):
     """Whether an Android Gradle plugin version is within a range the tools are tested with.
 

@@ -147,6 +147,36 @@ rdf_dex_archive = rule(
 )
 
 # ---------------------------------------------------------------------------------------------------
+# Global synthetics dex (AGP 9.3+): API stubs and shared helpers for debug and profile builds.
+
+def _rdf_global_synthetics_impl(ctx):
+    out = ctx.actions.declare_file(ctx.label.name + ".dex")
+    args = _tool_args(ctx, "globals-dex")
+    args.add("--min-api", ctx.attr.min_sdk)
+    args.add("--lib", ctx.file.android_jar)
+    args.add("--output", out)
+    _tool(
+        ctx,
+        args,
+        [ctx.file.android_jar],
+        [out],
+        "RdfGlobalSynthetics",
+        "Global synthetics dex %{label}",
+        worker = True,
+    )
+    return [DefaultInfo(files = depset([out]))]
+
+rdf_global_synthetics = rule(
+    doc = "Global synthetics dex (API stubs and shared R8 helpers) for debug and profile builds on AGP 9.3+.",
+    implementation = _rdf_global_synthetics_impl,
+    attrs = {
+        "android_jar": attr.label(allow_single_file = True, mandatory = True),
+        "min_sdk": attr.int(mandatory = True),
+        "tool": attr.label(executable = True, cfg = "exec", mandatory = True),
+    },
+)
+
+# ---------------------------------------------------------------------------------------------------
 # L8: the desugared core library itself as dex (what AGP's l8DexDesugarLib task makes).
 
 def _rdf_l8_impl(ctx):

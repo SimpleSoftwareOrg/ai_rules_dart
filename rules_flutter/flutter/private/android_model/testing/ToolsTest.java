@@ -17,13 +17,17 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.InputStream;
 import java.io.PrintStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.TreeSet;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
@@ -201,17 +205,151 @@ public final class ToolsTest {
     return w.toByteArray();
   }
 
+  /** One class with a lambda, as bytecode: triggers per-library global synthetics in D8. */
+  private static byte[] lambdaClass() {
+    org.objectweb.asm.ClassWriter w = new org.objectweb.asm.ClassWriter(org.objectweb.asm.ClassWriter.COMPUTE_FRAMES);
+    w.visit(org.objectweb.asm.Opcodes.V11, org.objectweb.asm.Opcodes.ACC_PUBLIC, "p/LambdaUser", null, "java/lang/Object", null);
+    org.objectweb.asm.MethodVisitor m = w.visitMethod(org.objectweb.asm.Opcodes.ACC_PUBLIC | org.objectweb.asm.Opcodes.ACC_STATIC, "run", "()Ljava/lang/Runnable;", null, null);
+    m.visitCode();
+    org.objectweb.asm.Handle bsm = new org.objectweb.asm.Handle(
+        org.objectweb.asm.Opcodes.H_INVOKESTATIC,
+        "java/lang/invoke/LambdaMetafactory",
+        "metafactory",
+        "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/CallSite;",
+        false);
+    org.objectweb.asm.Handle impl = new org.objectweb.asm.Handle(
+        org.objectweb.asm.Opcodes.H_INVOKESTATIC,
+        "p/LambdaUser",
+        "lambda$run$0",
+        "()V",
+        false);
+    m.visitInvokeDynamicInsn("run", "()Ljava/lang/Runnable;", bsm,
+        org.objectweb.asm.Type.getMethodType("()V"), impl, org.objectweb.asm.Type.getMethodType("()V"));
+    m.visitInsn(org.objectweb.asm.Opcodes.ARETURN);
+    m.visitMaxs(0, 0);
+    m.visitEnd();
+    org.objectweb.asm.MethodVisitor l = w.visitMethod(org.objectweb.asm.Opcodes.ACC_PRIVATE | org.objectweb.asm.Opcodes.ACC_STATIC | org.objectweb.asm.Opcodes.ACC_SYNTHETIC, "lambda$run$0", "()V", null, null);
+    l.visitCode();
+    l.visitInsn(org.objectweb.asm.Opcodes.RETURN);
+    l.visitMaxs(0, 0);
+    l.visitEnd();
+    w.visitEnd();
+    return w.toByteArray();
+  }
+
+  private static List<String> dexClasses(byte[] dex) {
+    ByteBuffer b = ByteBuffer.wrap(dex).order(ByteOrder.LITTLE_ENDIAN);
+    int stringIdsOff = b.getInt(0x3c);
+    int typeIdsOff = b.getInt(0x44);
+    int classDefsSize = b.getInt(0x60);
+    int classDefsOff = b.getInt(0x64);
+    List<String> out = new ArrayList<>();
+    for (int i = 0; i < classDefsSize; i++) {
+      int type = b.getInt(classDefsOff + 32 * i);
+      int off = b.getInt(stringIdsOff + 4 * b.getInt(typeIdsOff + 4 * type));
+      while ((dex[off] & 0x80) != 0) off++;
+      off++;
+      int end = off;
+      while (dex[end] != 0) end++;
+      out.add(new String(dex, off, end - off, StandardCharsets.UTF_8));
+    }
+    return out;
+  }
+
+  private static void verifyPackedDexes(Path apk, byte[] expectedLastDex) throws Exception {
+    List<String> dexEntries = new ArrayList<>();
+    List<String> allClasses = new ArrayList<>();
+    byte[] lastDex = null;
+    try (ZipFile z = new ZipFile(apk.toFile())) {
+      for (ZipEntry e : java.util.Collections.list(z.entries())) {
+        if (e.getName().matches("classes\\d*\\.dex")) {
+          dexEntries.add(e.getName());
+          try (InputStream in = z.getInputStream(e)) {
+            byte[] bytes = in.readAllBytes();
+            lastDex = bytes;
+            allClasses.addAll(dexClasses(bytes));
+          }
+        }
+      }
+    }
+    check(dexEntries.equals(List.of("classes.dex", "classes2.dex")),
+        "expected classes.dex then classes2.dex, got " + dexEntries);
+    check(lastDex != null && Arrays.equals(lastDex, expectedLastDex),
+        "global synthetics dex must be packaged as the last classesN.dex");
+    TreeSet<String> unique = new TreeSet<>(allClasses);
+    check(unique.size() == allClasses.size(),
+        "packed APK defines " + (allClasses.size() - unique.size()) + " duplicate classes");
+  }
+
   /** D8 through the tool, with the builder options of this pin's R8. */
-  private static void dexing(Path tmp) throws Exception {
+  private static void dexing(Path tmp, String androidJar) throws Exception {
     Path jar = tmp.resolve("hello.jar");
     try (ZipOutputStream z = new ZipOutputStream(Files.newOutputStream(jar))) {
       z.putNextEntry(new ZipEntry("p/Hello.class"));
       z.write(helloClass());
       z.closeEntry();
+      z.putNextEntry(new ZipEntry("p/LambdaUser.class"));
+      z.write(lambdaClass());
+      z.closeEntry();
     }
     Path out = tmp.resolve("hello-dex.zip");
     Dexing.dex(List.of("--min-api", "24", "--output", out.toString(), "--globals", tmp.resolve("globals").toString(), jar.toString()), System.err);
     check(names(out).equals(List.of("classes.dex")), "D8 writes classes.dex: " + names(out));
+
+    // Merge without per-library globals, then package alongside globals-dex.
+    Path merged = tmp.resolve("merged-dex.zip");
+    Dexing.merge(List.of("--min-api", "24", "--output", merged.toString(), out.toString()), System.err);
+
+    Path gdDir = Files.createDirectories(tmp.resolve("globals-dex"));
+    Path minJar = gdDir.resolve("min.jar");
+    zip(minJar, "META-INF/MANIFEST.MF", "Manifest-Version: 1.0\n");
+    Path minOut1 = gdDir.resolve("out/g1.dex");
+    Path minOut2 = gdDir.resolve("out/g2.dex");
+    check(AndroidTool.run(List.of("globals-dex", "--min-api", "24", "--lib", minJar.toString(), "--output", minOut1.toString()), System.err) == 0,
+        "globals-dex fails on minimal jar");
+    check(AndroidTool.run(List.of("globals-dex", "--min-api", "24", "--lib", minJar.toString(), "--output", minOut2.toString()), System.err) == 0,
+        "globals-dex second run fails on minimal jar");
+    byte[] minBytes1 = Files.readAllBytes(minOut1);
+    byte[] minBytes2 = Files.readAllBytes(minOut2);
+    check(minBytes1.length > 8 && minBytes1[0] == 'd' && minBytes1[1] == 'e' && minBytes1[2] == 'x' && minBytes1[3] == '\n',
+        "globals-dex output is not a valid dex file");
+    check(Arrays.equals(minBytes1, minBytes2), "globals-dex output is not deterministic");
+    List<String> leftovers = Files.list(minOut1.getParent()).map(p -> p.getFileName().toString()).sorted().toList();
+    check(leftovers.equals(List.of("g1.dex", "g2.dex")), "globals-dex left temp files: " + leftovers);
+    List<String> minClasses = dexClasses(minBytes1);
+    check(minClasses.contains("Lcom/android/tools/r8/RecordTag;"), "RecordTag missing from globals-dex: " + minClasses);
+    check(minClasses.contains("Lcom/android/tools/r8/DesugarVarHandle;"), "DesugarVarHandle missing from globals-dex: " + minClasses);
+
+    Path minApk = gdDir.resolve("min.apk");
+    Apk.pack(List.of("--unsigned", "--out", minApk.toString(), "--dex", merged.toString(), "--dex", minOut1.toString()));
+    verifyPackedDexes(minApk, minBytes1);
+
+    if (androidJar != null) {
+      Path realOut1 = gdDir.resolve("real/r1.dex");
+      Path realOut2 = gdDir.resolve("real/r2.dex");
+      check(AndroidTool.run(List.of("globals-dex", "--min-api", "24", "--lib", androidJar, "--output", realOut1.toString()), System.err) == 0,
+          "globals-dex fails on android.jar");
+      check(AndroidTool.run(List.of("globals-dex", "--min-api", "24", "--lib", androidJar, "--output", realOut2.toString()), System.err) == 0,
+          "globals-dex second run fails on android.jar");
+      byte[] realBytes1 = Files.readAllBytes(realOut1);
+      byte[] realBytes2 = Files.readAllBytes(realOut2);
+      check(Arrays.equals(realBytes1, realBytes2), "globals-dex against android.jar is not deterministic");
+      List<String> realLeftovers = Files.list(realOut1.getParent()).map(p -> p.getFileName().toString()).sorted().toList();
+      check(realLeftovers.equals(List.of("r1.dex", "r2.dex")), "globals-dex against android.jar left temp files: " + realLeftovers);
+      List<String> realClasses = dexClasses(realBytes1);
+      check(new TreeSet<>(realClasses).size() == realClasses.size(), "globals-dex defines duplicate classes");
+      for (String expected : List.of(
+          "Landroid/window/OnBackInvokedCallback;",
+          "Landroid/window/OnBackAnimationCallback;",
+          "Lcom/android/tools/r8/RecordTag;",
+          "Lcom/android/tools/r8/annotations/LambdaMethod;",
+          "Lcom/android/tools/r8/DesugarVarHandle;")) {
+        check(realClasses.contains(expected), expected + " missing from android.jar globals-dex");
+      }
+      Path realApk = gdDir.resolve("real.apk");
+      Apk.pack(List.of("--unsigned", "--dex-store", "--out", realApk.toString(), "--dex", merged.toString(), "--dex", realOut1.toString()));
+      verifyPackedDexes(realApk, realBytes1);
+    }
   }
 
   private static void nativeAssets(Path tmp) throws Exception {
@@ -282,14 +420,19 @@ public final class ToolsTest {
   }
 
   public static void main(String[] args) throws Exception {
-    String verbose = args.length == 2 && args[0].equals("--verbose-synthetic-names") ? args[1] : null;
+    String verbose = null;
+    String androidJar = null;
+    for (int i = 0; i + 1 < args.length; i += 2) {
+      if (args[i].equals("--verbose-synthetic-names")) verbose = args[i + 1];
+      else if (args[i].equals("--android-jar")) androidJar = args[i + 1];
+    }
     Path tmp = Files.createTempDirectory("tools-test");
     optionalSetters(verbose);
     resourceParser(tmp);
     packagingPatterns();
     javaResources(tmp);
     resourceDirectories(tmp);
-    dexing(tmp);
+    dexing(tmp, androidJar);
     strip(tmp);
     nativeAssets(tmp);
     storedPayload(tmp);
