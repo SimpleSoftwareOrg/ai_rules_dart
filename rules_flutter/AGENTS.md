@@ -96,13 +96,16 @@ anything (RELEASING.md, "Verification dispatches pass `legs`").
 
 1. **`e2e/run_home` closure.** `rules_flutter/e2e/run_home/run_home_test.sh`
    queries runnable and test targets under `@rules_flutter//flutter/...` and
-   `@rules_flutter//dart/...`. Any new target outside wildcard `/...` rows in
-   `rules_flutter/e2e/run_home/audit.tsv` (such as `//flutter/private/tools:*`)
-   must be added to `audit.tsv` (or `registry.tsv`) before merge.
-2. **`select(..., None)` requires `default = None`.** Bazel silently falls back
-   to a non-`None` attribute `default` even when `select()` picks `None`.
-   Declare `default = None` on any attribute whose `select()` can resolve to
-   `None` and cover the `"off"` / `None` branch with an `analysistest`.
+   `@rules_flutter//dart/...`. Adding, renaming, or removing any target outside
+   wildcard `/...` rows in `rules_flutter/e2e/run_home/audit.tsv` (such as
+   `//flutter/private/tools:*`) must be reflected in `audit.tsv` (and
+   `registry.tsv` if runnable in `run_home`) before merge.
+2. **`select(..., None)` and `analysistest` fixture parity.** Bazel silently
+   falls back to a non-`None` attribute `default` even when `select()` picks
+   `None`. Declare `default = None` on any attribute whose `select()` can
+   resolve to `None`, cover the `"off"` / `None` branch with an `analysistest`,
+   and keep `analysistest` `select()` fixtures matching production keys (e.g.
+   `@platforms//os:ios`, `rules_apple`).
 3. **Windows manifest runfiles (`_FLUTTER_STARLARK_DATA`).** Under
    `RUNFILES_MANIFEST_FILE` (Windows default), runfiles walkers only see
    targets listed in Bazel `data`. Whenever you add a `.bzl` or `BUILD.bazel`
@@ -119,13 +122,18 @@ anything (RELEASING.md, "Verification dispatches pass `legs`").
    `docs/API-STABILITY.md`, and run `python3 -I docs/public_api_test.py --update`
    and `python3 -I docs/api_release_check.py` from the repository root after
    public Starlark, flag, provider, or macro edits.
-5. **Private macro helper visibility & wrapper/spoke parity.** Every
-   macro-created internal helper target (`write_file`, intermediate
+5. **Private macro helper visibility, `BUILD` splicers & wrapper/spoke parity.**
+   Every macro-created internal helper target (`write_file`, intermediate
    `filegroup`s, etc.) must set `visibility = ["//visibility:private"]` and
    `"manual"` in `tags`. When an underlying rule gates a diagnostic on an empty
    string default (like `minimum_os_version`), every wrapper macro must default
-   to `None` and forward `""`, not a fallback constant. When adding a spoke
-   attribute in `flutter/extensions.bzl`, update all four spoke emitters
+   to `None` and forward `""`, not a fallback constant. Repo-rule `BUILD`
+   splicers patching generated `flutter_plugin(...)` `BUILD.bazel` files
+   (`flutter/private/flutter_pub_apple.bzl`,
+   `flutter/private/flutter_pub_apple_local.bzl`,
+   `flutter/private/flutter_pub_swiftpm_own.bzl`) must guard against an
+   already-present attribute (e.g. `ios_libs =`), and any new spoke attribute in
+   `flutter/extensions.bzl` must cover all four spoke emitters
    (`flutter_pub_package`, `flutter_pub_git_package`, `flutter_pub_path_package`,
    `flutter_pub_scc_package`) plus standalone `flutter.swiftpm_model`.
 6. **Breaking commits & trailers.** `.github/upgrade_entry.sh` checks every

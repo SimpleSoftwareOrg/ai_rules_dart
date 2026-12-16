@@ -195,7 +195,8 @@ apple_model: pod Foo of //:apple_model.json cannot be built by these rules:
   - the setting OTHER_LDFLAGS of its podspec (pod_target_xcconfig) is not one these rules map
 ```
 
-`bazel query 'attr(tags, "rdf-unsupported", @apple_model//...)'` lists such pods without building;
+`bazel query 'attr(tags, "rdf-unsupported", @apple_model//...)'` lists such pods without building (include `//...`
+— e.g. `attr(tags, "rdf-unsupported", @apple_model//... + //...)` — when querying workspace `path:` pods);
 a tag `rdf-differs=...` marks a flag known to differ from Xcode's without stopping the build.
 
 ## Limits
@@ -222,7 +223,8 @@ new version of a pod may come only from git.
 
 **Refused pod and Podfile features** (refused at extension load or pod-target analysis, naming the pod or
 reason; pod-target refusals carry the tag `rdf-unsupported` and
-`bazel query 'attr(tags, "rdf-unsupported", @apple_model//...)'` lists them):
+`bazel query 'attr(tags, "rdf-unsupported", @apple_model//...)'` lists them — include `//...`, e.g.
+`attr(tags, "rdf-unsupported", @apple_model//... + //...)`, when querying workspace `path:` pods):
 
 - **Podspec features:** `script_phases`, `on_demand_resources`, `prefix_header_file`, podspec `info_plist`
   entries (framework `Info.plist` is generated from `version` with CocoaPods' fixed keys, so pods with
