@@ -1,6 +1,7 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_apple//apple:ios.bzl", "ios_application")
 load("@rules_apple//apple:macos.bzl", "macos_application")
+load("@rules_apple//apple:resources.bzl", "apple_resource_group")
 load("@rules_apple//apple:versioning.bzl", "apple_bundle_version")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_shared_library.bzl", "cc_shared_library")
@@ -157,9 +158,27 @@ flutter_ios_engine(
     name = "ffi_ios_engine",
 )
 
+# The libraries build hooks built (sqlite3's, when its hook runs instead of
+# the Bazel replacement) are the `hook_frameworks` output group, one tree of
+# frameworks this hand-written app copies to its root, as flutter_ios_app does.
 flutter_ios_native_frameworks_gen(
     name = "ffi_ios_native_frameworks",
     application = ":ffi_app",
+    hook_frameworks_embedded = True,
+)
+
+filegroup(
+    name = "ffi_ios_hook_frameworks",
+    srcs = [":ffi_ios_native_frameworks"],
+    output_group = "hook_frameworks",
+    tags = ["manual"],
+)
+
+apple_resource_group(
+    name = "ffi_ios_hook_frameworks_group",
+    strip_structured_resources_prefixes = ["ffi_ios_native_frameworks/hook_frameworks"],
+    structured_resources = [":ffi_ios_hook_frameworks"],
+    tags = ["manual"],
 )
 
 flutter_ios_info_plist_gen(
@@ -180,6 +199,7 @@ ios_application(
     infoplists = [":ffi_ios_info_plist"],
     launch_storyboard = IOS_DEFAULT_LAUNCH_STORYBOARD,
     minimum_os_version = IOS_MINIMUM_OS_VERSION,
+    resources = [":ffi_ios_hook_frameworks_group"],
     tags = ["manual"],
     version = ":ffi_macos_version",
     deps = [

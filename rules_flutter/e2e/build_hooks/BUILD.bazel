@@ -228,6 +228,7 @@ flutter_ios_app(
     application = ":app_flutter",
     bundle_id = "com.example.buildhooks",
     tags = ["manual"],
+    target_compatible_with = ["@platforms//os:macos"],
 )
 
 # The app as the simulator runs it: debug, for the simulator SDK (arm64 on an
@@ -235,6 +236,7 @@ flutter_ios_app(
 flutter_ios_simulator_build(
     name = "app_ios_simulator",
     testonly = True,
+    target_compatible_with = ["@platforms//os:macos"],
     targets = [":app_ios"],
 )
 

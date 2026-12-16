@@ -547,13 +547,19 @@ def _split_debug_asset_bundle_tests(name, after, debug_app, release_app):
         target_under_test = ":" + name + "_debug_app_resources",
         expected = [
             str(Label(":__%s_privacy_manifests" % debug_app)),
+            str(Label(":__%s_hook_frameworks_group" % debug_app)),
             str(Label(":" + group)),
         ],
     )
+
+    # The build hooks' frameworks go to the app root in both modes.
     _release_app_resource_selection_test(
         name = name + "_release_app_keeps_framework_assets",
         target_under_test = ":" + name + "_release_app_resources",
-        expected = [str(Label(":__%s_privacy_manifests" % release_app))],
+        expected = [
+            str(Label(":__%s_privacy_manifests" % release_app)),
+            str(Label(":__%s_hook_frameworks_group" % release_app)),
+        ],
     )
 
 def ios_split_debug_assets_test_suite(name):
