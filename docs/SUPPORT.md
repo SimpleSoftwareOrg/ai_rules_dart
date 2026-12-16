@@ -31,6 +31,7 @@ Each row of the version tables below has one of three states:
   Xcode. The lowest targets are those of the Flutter engine: iOS 15 and macOS 12 for the listed releases.
 - **CocoaPods model (`apple_model`)**: stable on iOS and fully supported for all of 1.x, with no end date and new features included (issue #756; e.g. #676, #692). iOS only — macOS hybrid is unsupported (see [CocoaPods model limits](../rules_flutter/docs/ios-pods-from-model.md#limits)).
 - **SwiftPM model (`swiftpm_model`)**: stable on iOS and supported for all of 1.x alongside `apple_model` (Flutter's default since 3.44; issue #756). Neither model is recommended over the other: pick by whether SwiftPM is enabled in the app's pubspec.
+- **Hybrid iOS (`apple_model` + `swiftpm_model` mixed mode)**: **beta** (issue #1153; tested nightly on Flutter 3.47.7 via `rules_flutter/e2e/ios_mixed`). Each model on its own is stable; using both models together on one hub is beta.
 - **Other Bazel modules**: the lowest versions in
   [rules_flutter/docs/dependencies.md](../rules_flutter/docs/dependencies.md#declared-floors). Each one is a floor a
   consumer can keep; Bazel's version selection picks the highest in the graph.
@@ -47,9 +48,10 @@ What you build for, and how much it may change. The same words are used for the 
 |---|---|
 | Dart (`rules_dart`): libraries, binaries, tests, pub, analysis, code generation | stable |
 | Android apps | stable |
-| iOS apps (`apple_model` CocoaPods and `swiftpm_model` SwiftPM) | stable |
+| iOS apps (`apple_model` CocoaPods or `swiftpm_model` SwiftPM) | stable |
 | macOS apps with plain plugins | stable |
 | Web apps | stable |
+| Hybrid iOS apps (`apple_model` + `swiftpm_model` mixed mode) | beta |
 | macOS apps with large native packages | beta |
 | Linux apps | beta |
 | Windows apps | beta |
