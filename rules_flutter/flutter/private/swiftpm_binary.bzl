@@ -214,7 +214,7 @@ def _plain(header):
         return struct(linkage = "", error = "")
     return struct(linkage = "", error = "a file that is neither an `ar` archive nor a Mach-O binary")
 
-def swiftpm_binary_build(identity, target, xcframework, linkage):
+def swiftpm_binary_build(identity, target, xcframework, linkage, version_checks = []):
     """The BUILD file of one binary target's repository.
 
     Args:
@@ -222,11 +222,15 @@ def swiftpm_binary_build(identity, target, xcframework, linkage):
         target: The binary target's name.
         xcframework: The path of the `.xcframework` directory in the repository.
         linkage: `"static"` or `"dynamic"`.
+        version_checks: Optional check labels attached to the filegroup (each produces zero files).
 
     Returns:
         The BUILD text: the xcframework's files, and the import named like the target.
     """
     label = xcframework.rsplit("/", 1)[-1]
+    srcs_expr = "glob([{pattern}])".format(pattern = repr(xcframework + "/**"))
+    if version_checks:
+        srcs_expr += " + [{checks}]".format(checks = ", ".join([repr(c) for c in version_checks]))
     return "\n".join([
         "# The binary target {target} of SwiftPM package {identity}.".format(target = target, identity = identity),
         "load(\"@rules_flutter//flutter:ios.bzl\", \"flutter_apple_xcframework_import\")",
@@ -235,7 +239,7 @@ def swiftpm_binary_build(identity, target, xcframework, linkage):
         "",
         "filegroup(",
         "    name = {label},".format(label = repr(label)),
-        "    srcs = glob([{pattern}]),".format(pattern = repr(xcframework + "/**")),
+        "    srcs = {srcs},".format(srcs = srcs_expr),
         ")",
         "",
         "flutter_apple_xcframework_import(",
