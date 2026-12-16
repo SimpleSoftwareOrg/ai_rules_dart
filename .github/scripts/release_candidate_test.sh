@@ -179,6 +179,8 @@ git commit -q -m "an older main"
 git remote add origin "$work/origin.git"
 git checkout -q --detach
 echo 'module(name = "ai_rules_dart")' >rules_dart/MODULE.bazel
+echo '/BUILD.bazel export-subst' >rules_dart/.gitattributes
+echo '_ARCHIVE_STAMP = "$Format:%H$"' >rules_dart/BUILD.bazel
 echo "dart code" >rules_dart/code.txt
 echo "tools" >rules_dart/tools/BUILD.bazel
 printf 'module(name = "ai_rules_flutter")\nbazel_dep(name = "ai_rules_dart", version = "0.45.0", repo_name = "rules_dart")\n' \
@@ -234,6 +236,9 @@ done
 grep -qx "commit $cand" "$out/candidate.txt" || fail "candidate.txt lacks the commit"
 floor1="$(sed -n 's/^floor commit \([0-9a-f]*\) .*/\1/p' "$out/candidate.txt")"
 [ -n "$floor1" ] || fail "no floor commit: $(cat "$out/candidate.txt")"
+# rules_dart-v1.0.0 is tagged at $cand (not $floor1), so export-subst matches the candidate commit.
+tar -xzOf "$out/archives/rules_dart-v1.0.0.tar.gz" rules_dart-1.0.0/BUILD.bazel | grep -qx "_ARCHIVE_STAMP = \"$cand\"" ||
+  fail "rules_dart BUILD.bazel export-subst did not stamp $cand"
 tar -xzOf "$out/archives/rules_flutter-v1.0.0.tar.gz" rules_flutter-1.0.0/MODULE.bazel | grep -q 'version = "1.0.0"' ||
   fail "the rules_flutter archive does not have the floor 1.0.0"
 grep -qx "rules_dart 1.0.0 sha256 $(sha_hex "$out/archives/rules_dart-v1.0.0.tar.gz")" \
@@ -324,9 +329,11 @@ gate_archives_rehearsal() {
   rm -rf "$FAKE/gate-archives"
   mkdir -p "$FAKE/gate-archives"
   local m
+  git -C "$repo" checkout -q --detach "$cand"
   for m in rules_dart rules_flutter; do
-    git -C "$repo" archive --format=tar.gz --prefix="$m-0.0.0/" "$cand:$m" >"$FAKE/gate-archives/$m-v0.0.0.tar.gz"
+    (cd "$repo/$m" && git archive --format=tar.gz --prefix="$m-0.0.0/" "$cand") >"$FAKE/gate-archives/$m-v0.0.0.tar.gz"
   done
+  git -C "$repo" checkout -q main
 }
 apps_run() {
   rm -f "$FAKE/list.count" "$FAKE/gh.calls"

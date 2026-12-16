@@ -3,8 +3,9 @@
 Everything here is new: the app's own files are not changed. The real-app gate
 (`bazel run //tools/real_apps -- wonderous` in rules_flutter) appends the `archive_override` blocks of
 the two rule archives to this file; a user writes the ones the release notes give. The pins
-(`android_model.json`, `apple_model.json`) are written by the first commands of e2e.yaml, from the
-app's own Gradle and CocoaPods; a user runs the same two commands once and checks the files in.
+(`android_model.json`, `swiftpm_model.json`, `apple_model.json`) are written by the first commands of
+e2e.yaml, from the app's own Gradle, SwiftPM and CocoaPods; a user runs the same commands once and
+checks the files in.
 """
 
 module(name = "wonderous_real_app")
@@ -22,6 +23,8 @@ flutter.toolchain(flutter_version = "3.47.7")
 flutter.pub(
     name = "deps",
     lock = "//:pubspec.lock",
+    # Stock Flutter 3.47.7 uses SwiftPM for plugins with a Package.swift (docs/swiftpm-model.md, "Mixed mode").
+    swiftpm_model = "//:swiftpm_model.json",
 )
 use_repo(flutter, "deps", "flutter_toolchains")
 
@@ -34,10 +37,11 @@ use_repo(android_model, "android_model")
 
 register_toolchains("@android_model//:kotlin_toolchain")
 
-# iOS: the app's Podfile, as CocoaPods installed it (`bazel run //:apple_pin`).
+# iOS: Mixed mode — SwiftPM plugins (`swiftpm_pin`) + pods-only plugins (`apple_pin`).
 apple_model = use_extension("@rules_flutter//flutter:ios.bzl", "apple_model")
 apple_model.pin(
     lock = "//:pubspec.lock",
     model = "//:apple_model.json",
+    swiftpm_model = "//:swiftpm_model.json",
 )
 use_repo(apple_model, "apple_model")

@@ -12,6 +12,9 @@ commands:
     os: [linux]
     run: bazel test //:android_release_test //:android_release_bundle_test //:android_application_id_test --test_output=errors
     min_tests_executed: 3
+  - name: swiftpm pin
+    os: [macos]
+    run: bazel run //:swiftpm_pin
   - name: ios pin
     os: [macos]
     run: bazel run //:apple_pin

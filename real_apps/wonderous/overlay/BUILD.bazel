@@ -8,12 +8,13 @@ load("@rules_apple//apple:ios.bzl", "ios_extension")
 load("@rules_apple//apple:versioning.bzl", "apple_bundle_version")
 load("@rules_flutter//flutter:android.bzl", "flutter_android_pin")
 load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_library")
-load("@rules_flutter//flutter:ios.bzl", "flutter_apple_pin")
+load("@rules_flutter//flutter:ios.bzl", "flutter_apple_pin", "flutter_swiftpm_pin")
 load("@rules_swift//swift:swift.bzl", "swift_library")
 
 exports_files([
     "apple_model.json",
     "pubspec.lock",
+    "swiftpm_model.json",
 ])
 
 # The regular dependencies of pubspec.yaml.
@@ -146,7 +147,10 @@ build_test(
 # iOS: `flutter build ipa --release --no-codesign`, with the widget extension
 # =============================================================================
 
-# `bazel run //:apple_pin` writes apple_model.json from the app's Podfile.
+# `bazel run //:swiftpm_pin` writes swiftpm_model.json (SwiftPM plugins) and
+# `bazel run //:apple_pin` writes apple_model.json (pods-only plugins).
+flutter_swiftpm_pin(name = "swiftpm_pin")
+
 flutter_apple_pin(name = "apple_pin")
 
 # Xcode takes these from the pubspec (FLUTTER_BUILD_NAME, FLUTTER_BUILD_NUMBER); here they are

@@ -559,7 +559,12 @@ def _apple_model_impl(mctx):
                 swiftpm_path = mctx.path(pin.swiftpm_model)
                 mctx.watch(swiftpm_path)
                 swiftpm_shown = _shown(pin.swiftpm_model)
-                swiftpm = json.decode(mctx.read(swiftpm_path)) if swiftpm_path.exists else {}
+                swiftpm_text = mctx.read(swiftpm_path) if swiftpm_path.exists else ""
+                swiftpm = json.decode(swiftpm_text) if swiftpm_text.strip() else {}
+                if not swiftpm:
+                    swiftpm_again = "Pin again: `bazel run %s`." % _shown(pin.swiftpm_model.same_package_label("swiftpm_pin"))
+                    apple_model_hub(name = pin.name, model = shown, unusable = "%s does not exist or is empty. %s" % (swiftpm_shown, swiftpm_again))
+                    continue
 
                 # The `flutter` extension validates and emits unknown-key warnings once per pin.
                 check_model(swiftpm, swiftpm_shown, warn = False)

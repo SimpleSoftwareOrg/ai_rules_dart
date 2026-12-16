@@ -7,15 +7,16 @@
 #                        [--wait-hours=10]
 #
 # archives (step 2). In a scratch clone of this checkout, with no remote it can push to: checks out
-#   <sha> (a commit of origin/<ref>, from a checkout without changes), raises the floor of
-#   rules_flutter on ai_rules_dart to <version> with `floor set` and commits that (a fixed author
-#   and the date of <sha>, so that a second run makes the same commit and the same archives),
-#   proves it with `floor verify`, tags both modules v<version> there (tags
-#   of the clone only, never pushed) and runs the clone's own release_prep.sh for each, as a
-#   release does. The rules_dart release that rules_flutter's floor names does not exist yet: a
-#   curl shim serves the archive just made, and its digest, in its place. Writes <dir>/archives/
-#   (both archives, their docs archives and notes) and <dir>/candidate.txt: the date, the commit,
-#   the floor commit, and the name, size and SHA-256 of each archive.
+#   <sha> (a commit of origin/<ref>, from a checkout without changes), verifies neither release tag
+#   exists there, tags rules_dart-v<version> at <sha> and runs release_prep.sh for it so
+#   export-subst stamps <sha> rather than the floor commit; then raises the floor of rules_flutter on
+#   ai_rules_dart to <version> with `floor set` and commits that (a fixed author and the date of
+#   <sha>, so that a second run makes the same commit and the same archives), proves it with
+#   `floor verify`, tags rules_flutter-v<version> there (tags of the clone only, never pushed) and
+#   runs release_prep.sh for it. The rules_dart release that rules_flutter's floor names does not
+#   exist yet: a curl shim serves the archive just made, and its digest, in its place. Writes
+#   <dir>/archives/ (both archives, their docs archives and notes) and <dir>/candidate.txt: the
+#   date, the commit, the floor commit, and the name, size and SHA-256 of each archive.
 #
 # apps (step 3). Checks that each app of --apps has no known failure at <sha> but those of the
 #   issues --accept names (limits of the release, named in its docs and notes), that --ref is at
@@ -118,8 +119,18 @@ step_archives() {
       die "the tag $m-v$version exists: $version is released already, or the checkout has a stray tag"
   done
 
-  local date floor_commit=""
+  local date floor_commit="" dart_archive="rules_dart-v$version.tar.gz"
   date="$(g show -s --format=%cI "$commit")"
+
+  # Tag and archive rules_dart at $commit (before the floor commit) so .gitattributes export-subst
+  # stamps $commit rather than the floor commit, matching both real releases and the gate's archives.
+  GIT_COMMITTER_DATE="$date" g -c user.name=release-candidate -c user.email=release-candidate@invalid \
+    -c tag.gpgSign=false tag -a "rules_dart-v$version" -m "release candidate $version, never pushed"
+  note "release_prep.sh rules_dart-v$version"
+  (cd "$clone" && RELEASE_OUT="$out/archives" bash .github/workflows/release_prep.sh "rules_dart-v$version") \
+    >"$out/archives/rules_dart-v$version.notes.txt" || die "release_prep.sh rules_dart-v$version failed"
+  [ -f "$out/archives/$dart_archive" ] || die "release_prep.sh wrote no $dart_archive"
+
   floor_tool floor set "$version" --root="$clone" >&2 || die "floor set $version failed"
   if [ -n "$(g status --porcelain)" ]; then
     g add -A
@@ -139,17 +150,8 @@ Changelog: Requires \`ai_rules_dart\` $version or newer"
     note "the floor of rules_flutter is $version at $commit already"
     : >"$out/work/floor.files"
   fi
-  for m in rules_dart rules_flutter; do
-    GIT_COMMITTER_DATE="$date" g -c user.name=release-candidate -c user.email=release-candidate@invalid \
-      -c tag.gpgSign=false tag -a "$m-v$version" -m "release candidate $version, never pushed"
-  done
-
-  # rules_dart first: rules_flutter's notes name its archive.
-  local dart_archive="rules_dart-v$version.tar.gz"
-  note "release_prep.sh rules_dart-v$version"
-  (cd "$clone" && RELEASE_OUT="$out/archives" bash .github/workflows/release_prep.sh "rules_dart-v$version") \
-    >"$out/archives/rules_dart-v$version.notes.txt" || die "release_prep.sh rules_dart-v$version failed"
-  [ -f "$out/archives/$dart_archive" ] || die "release_prep.sh wrote no $dart_archive"
+  GIT_COMMITTER_DATE="$date" g -c user.name=release-candidate -c user.email=release-candidate@invalid \
+    -c tag.gpgSign=false tag -a "rules_flutter-v$version" -m "release candidate $version, never pushed"
 
   # The curl shim: the download of the rules_dart release at the floor, and the GitHub API's answer
   # about it, come from the archive just made. Every other request goes to the real curl.

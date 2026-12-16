@@ -870,11 +870,20 @@ def _plan_hub_graph(module_ctx, hub, plans):
     sccs = plan_scope_sccs(sorted(raw.keys()), {}, [hub.hub_name], hub.hub_name, kept)
     return struct(raw = raw, kept = kept, sccs = sccs)
 
+def _read_swiftpm_model_if_present(module_ctx, label):
+    """Watches and decodes a `swiftpm_model.json` label, or returns None when absent or empty."""
+    path = module_ctx.path(label)
+    module_ctx.watch(path)
+    text = module_ctx.read(path) if path.exists else ""
+    return (json.decode(text) or None) if text.strip() else None
+
 def _hub_swiftpm_own(module_ctx, pub_tag, checks_by_model = {}):
     """The hub's plugin to JSON of the plugin's `own` package and the directory it lies in, from its `swiftpm_model`."""
     if not pub_tag.swiftpm_model:
         return {}
-    model = json.decode(module_ctx.read(pub_tag.swiftpm_model))
+    model = _read_swiftpm_model_if_present(module_ctx, pub_tag.swiftpm_model)
+    if model == None:
+        return {}
 
     # `_declare_swiftpm_model_repos` validates and emits unknown-key warnings once per pin.
     check_model(model, str(pub_tag.swiftpm_model), warn = False)
@@ -1086,7 +1095,9 @@ def _hub_product_deps(module_ctx, pub_tag):
     deps = {key: str(pub_tag.swift_package_product_deps[key]) for key in pub_tag.swift_package_product_deps}
     if not pub_tag.swiftpm_model:
         return deps
-    model = json.decode(module_ctx.read(pub_tag.swiftpm_model))
+    model = _read_swiftpm_model_if_present(module_ctx, pub_tag.swiftpm_model)
+    if model == None:
+        return deps
 
     # `_declare_swiftpm_model_repos` validates and emits unknown-key warnings once per pin.
     check_model(model, str(pub_tag.swiftpm_model), warn = False)
@@ -1211,7 +1222,9 @@ def _declare_swiftpm_model_repos(module_ctx, pub_yaml):
     package_specs = {}
     declared = {}
     for index, (label, locks) in enumerate(_swiftpm_model_labels(module_ctx)):
-        model = json.decode(module_ctx.read(label))
+        model = _read_swiftpm_model_if_present(module_ctx, label)
+        if model == None:
+            continue
         check_model(model, str(label))
         stale = _stale_plugin_versions(model, label, locks, pub_yaml)
         if stale:
