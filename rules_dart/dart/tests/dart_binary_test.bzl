@@ -197,7 +197,7 @@ def _script_action_packages_test_impl(ctx):
     matching = [
         a
         for a in actions
-        if a.mnemonic != "DartImportCheck" and a.argv and any([arg.endswith(".dart") for arg in a.argv[1:]])
+        if a.mnemonic != "DartImportCheck" and a.argv and not a.argv[0].endswith("/dartaotruntime") and not a.argv[0].endswith("/dartaotruntime.exe") and any([arg.endswith(".dart") for arg in a.argv[1:]])
     ]
     asserts.true(
         env,
@@ -500,6 +500,7 @@ def dart_binary_test_suite(name):
     dart_binary(
         name = "jit_snapshot_source_fixture",
         compile_mode = "jit-snapshot",
+        link_modules = False,
         main = "//dart/private/tools:noop.dart",
         use_compile_wrapper = False,
         tags = ["manual"],
@@ -508,6 +509,18 @@ def dart_binary_test_suite(name):
         name = "dart_jit_snapshot_packages_test",
         size = "small",
         target_under_test = ":jit_snapshot_source_fixture",
+    )
+    dart_binary(
+        name = "jit_snapshot_linked_source_fixture",
+        compile_mode = "jit-snapshot",
+        main = "//dart/private/tools:noop.dart",
+        use_compile_wrapper = False,
+        tags = ["manual"],
+    )
+    _script_action_packages_test(
+        name = "dart_jit_snapshot_linked_packages_test",
+        size = "small",
+        target_under_test = ":jit_snapshot_linked_source_fixture",
     )
     dart_binary(
         name = "kernel_wrapper_source_fixture",
@@ -569,6 +582,7 @@ def dart_binary_test_suite(name):
             ":dart_binary_split_debug_kernel_failure_test",
             ":dart_binary_split_debug_jit_failure_test",
             ":dart_jit_snapshot_packages_test",
+            ":dart_jit_snapshot_linked_packages_test",
             ":dart_kernel_wrapper_packages_test",
             ":dart_test_runner_snapshot_packages_test",
         ],

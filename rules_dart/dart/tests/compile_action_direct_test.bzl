@@ -28,6 +28,29 @@ visibility(["//dart/..."])
 _TOOLCHAIN = "//dart:toolchain_type"
 _MAIN = "//dart/private/tools:noop.dart"
 
+def _jit_linked_input_dill_test(env, target):
+    """Asserts a linking `jit-snapshot` `DartJitSnapshot` trains `<name>.linked.dill` on POSIX and falls back on Windows."""
+    if exe_extension(env):
+        # On Windows jit-snapshot stays on sources and trains through `dart compile`.
+        mnemonics = [a.mnemonic for a in target.actions]
+        env.expect.that_bool("DartKernelLink" in mnemonics).equals(False)
+        env.expect.that_bool("DartJitSnapshot" in mnemonics).equals(False)
+        action_of(env, target, "DartKernel")
+        action_of(env, target, "DartCompile")
+        return
+    action_of(env, target, "DartKernelLink")
+    action = action_of(env, target, "DartJitSnapshot").actual
+    argv = action.argv
+    copies = [a for a in argv if a.startswith("--copy=input.dill=")]
+    env.expect.that_int(len(copies)).equals(1)
+
+    kernel = [f.path for f in action.inputs.to_list() if f.basename == target.label.name + ".linked.dill"]
+    env.expect.that_collection(kernel).has_size(1)
+    env.expect.that_str(copies[0] if copies else "").equals("--copy=input.dill=" + (kernel[0] if kernel else ""))
+    env.expect.that_bool("--" in argv).equals(True)
+    operands = argv[argv.index("--") + 1:] if "--" in argv else []
+    env.expect.that_collection(operands).contains_exactly(["input.dill"]).in_order()
+
 def _jit_snapshot_input_dill_test(env, target):
     """Asserts the `DartJitSnapshot` argv copies the main file in as `input.dill` and trains it."""
     if exe_extension(env):
@@ -241,6 +264,14 @@ def compile_action_direct_test_suite(name):
     dart_binary(
         name = name + "_jit_fixture",
         compile_mode = "jit-snapshot",
+        # The source path's `.jit.dill` input is under test; linking produces `.linked.dill`.
+        link_modules = False,
+        main = _MAIN,
+        tags = ["manual"],
+    )
+    dart_binary(
+        name = name + "_jit_linked_fixture",
+        compile_mode = "jit-snapshot",
         main = _MAIN,
         tags = ["manual"],
     )
@@ -278,6 +309,13 @@ def compile_action_direct_test_suite(name):
         target = ":" + name + "_jit_fixture",
     )
     analysis_test(
+        name = name + "_jit_linked_input_dill_test",
+        attr_values = {"size": "small"},
+        attrs = WINDOWS_ATTR,
+        impl = _jit_linked_input_dill_test,
+        target = ":" + name + "_jit_linked_fixture",
+    )
+    analysis_test(
         name = name + "_aot_kernel_flags_test",
         attr_values = {"size": "small"},
         impl = _aot_kernel_flags_test,
@@ -308,6 +346,7 @@ def compile_action_direct_test_suite(name):
         name = name,
         tests = [
             ":" + name + "_jit_input_dill_test",
+            ":" + name + "_jit_linked_input_dill_test",
             ":" + name + "_aot_kernel_flags_test",
             ":" + name + "_recorded_uses_guard_test",
             ":" + name + "_custom_jit_tool_source_fallback_test",

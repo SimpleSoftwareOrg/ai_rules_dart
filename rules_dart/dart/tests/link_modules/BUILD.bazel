@@ -1,9 +1,10 @@
-load("//dart:defs.bzl", "dart_library")
-load(":link_modules_test.bzl", "link_check_refusal_test", "link_modules_test_suite")
+load("//dart:defs.bzl", "dart_binary", "dart_library", "dart_test")
+load(":link_modules_test.bzl", "jit_launcher_bundle", "link_check_refusal_test", "link_modules_test_suite")
 
-# Tests of `dart_binary(link_modules)`: the linked compile path of `exe`
-# and `aot-snapshot` (the default), the source path of `link_modules = False`, and the validation that refuses
-# a closure asking `dart.library.mirrors`.
+# Tests of `dart_binary(link_modules)`: the linked compile path of `exe`,
+# `aot-snapshot` and `jit-snapshot` (the default), the source path of
+# `link_modules = False`, and the validation that refuses a closure asking
+# `dart.library.mirrors` for AOT modes.
 
 # A dependency package whose conditional import names `dart.library.mirrors`.
 dart_library(
@@ -39,4 +40,35 @@ link_check_refusal_test(
         "//conditions:default": [],
     }),
     deps = [":mirrors_dep"],
+)
+
+dart_binary(
+    name = "jit_linked_runtime_bin",
+    compile_mode = "jit-snapshot",
+    defines = ["RUNTIME_TAG=linked-jit"],
+    main = "bin/jit_runtime_main.dart",
+    tags = ["manual"],
+    deps = [
+        ":mirrors_dep",
+        "//dart/tests/link_modules/jit_runtime_lib",
+    ],
+)
+
+jit_launcher_bundle(
+    name = "jit_linked_runtime_launcher",
+    tags = ["manual"],
+    target = ":jit_linked_runtime_bin",
+)
+
+dart_test(
+    name = "jit_linked_runtime_test",
+    size = "small",
+    args = ["$(rlocationpath :jit_linked_runtime_launcher)"],
+    data = [":jit_linked_runtime_launcher"],
+    main = "test/jit_runtime_test.dart",
+    deps = [
+        "//dart/runfiles",
+        "//dart/tests/link_modules/jit_runtime_lib",
+        "@ext_pub_deps//:test",
+    ],
 )
