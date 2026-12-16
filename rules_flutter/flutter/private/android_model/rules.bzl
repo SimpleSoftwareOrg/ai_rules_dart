@@ -1298,6 +1298,25 @@ rdf_output_group = rule(
     },
 )
 
+def _rdf_app_symbols_impl(ctx):
+    debug_info = depset(ctx.files.debug_info)
+    obfuscation_map = depset(ctx.files.obfuscation_map)
+    return [
+        DefaultInfo(files = depset(transitive = [debug_info, obfuscation_map])),
+        OutputGroupInfo(debug_info = debug_info, obfuscation_map = obfuscation_map),
+    ]
+
+rdf_app_symbols = rule(
+    doc = "`<app>_symbols`: the Dart symbols of an app, the `.symbols` file of each ABI and the " +
+          "obfuscation map, also apart in the output groups `debug_info` and `obfuscation_map`, as " +
+          "`flutter_application` names them.",
+    implementation = _rdf_app_symbols_impl,
+    attrs = {
+        "debug_info": attr.label_list(allow_files = True, doc = "The `.symbols` files."),
+        "obfuscation_map": attr.label_list(allow_files = True, doc = "The obfuscation maps."),
+    },
+)
+
 def _rdf_unsupported_impl(ctx):
     fail("\n" + ctx.attr.message)
 

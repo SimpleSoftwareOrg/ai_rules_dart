@@ -187,10 +187,14 @@ def flutter_linux_app(
     if target_compatible_with:
         common["target_compatible_with"] = target_compatible_with
 
+    # The steps of the build are internal: another package cannot name them, and
+    # `bazel build //pkg:all` builds them only as a dependency of the app.
+    internal = dict(common, tags = tags + ["manual"], visibility = ["//visibility:private"])
+
     # 1. Engine target.
     _flutter_linux_engine_rule(
         name = "__%s_engine" % name,
-        **common
+        **internal
     )
 
     # 2. Registrant target.
@@ -208,13 +212,13 @@ def flutter_linux_app(
         native.filegroup(
             name = "__%s_registrant" % name,
             srcs = flutter_create_registrant,
-            **common
+            **internal
         )
     else:
         _flutter_linux_registrant(
             name = "__%s_registrant" % name,
             application = application,
-            **common
+            **internal
         )
 
     # 3. Runner target — discover flutter create output or use template.
@@ -230,7 +234,7 @@ def flutter_linux_app(
         window_title = window_title or app_name or name,
         srcs = runner_srcs if runner_srcs else [],
         hdrs = runner_hdrs if runner_hdrs else [],
-        **common
+        **internal
     )
 
     # 4. Bundle assembly.

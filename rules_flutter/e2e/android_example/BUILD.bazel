@@ -85,8 +85,8 @@ flutter_android_bundle(
 # carry the full MaterialIcons font. Both take the package name of
 # `pubspec.yaml`, as every application of the project does.
 # `//:app_release_apk` is the APK, `//:app_release_bundle` the app bundle,
-# `//:app_release_mapping` R8's mapping file, `//:app_release_debug_info` and
-# `//:app_release_obfuscation_map` the Dart symbols and the obfuscation map.
+# `//:app_release_mapping` R8's mapping file, `//:app_release_symbols` the Dart
+# symbols and the obfuscation map.
 # =============================================================================
 
 flutter_application(
@@ -219,9 +219,8 @@ dart_test(
     srcs = ["test/android_artifact_reader.dart"],
     data = [
         ":app_release_apk",
-        ":app_release_debug_info",
-        ":app_release_obfuscation_map",
         ":app_release_plain_apk",
+        ":app_release_symbols",
     ],
     main = "test/verify_android_release_symbols_test.dart",
 )

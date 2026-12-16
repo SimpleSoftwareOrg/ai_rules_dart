@@ -621,6 +621,48 @@ Every platform has two levels of API:
 
 The macros take `flutter create` output as it is. You do not need to edit the generated `Runner` folders.
 
+### Outputs
+
+These tables are the public API of the app macros: the targets each one makes, what `bazel build` gives for each, and their output groups. Any other target a macro makes is internal. Linux, Windows and Android apps make theirs private and `manual`, so another package cannot name them and `bazel build //pkg:all` builds them only as a dependency. The Apple macros' internal targets are `manual`, named `__<name>_...`, and will be made private after #961. The mode is the one of [Build modes](#build-modes): `-c dbg` is debug (the kernel, run by the JIT), a plain build and `-c opt` are release (AOT), and the `profile` flag is profile. An Android app's mode is its `variant`, whatever `-c` is.
+
+**`flutter_macos_app(name = "app")`**
+
+| Target | What `bazel build` gives | Output groups |
+|---|---|---|
+| `:app` | `<app_name>.zip`, holding the `<app_name>.app` bundle. Debug: `App.framework` carries the kernel; profile and release: the AOT library. | Those of rules_apple's `macos_application`. |
+
+**`flutter_ios_app(name = "app")`**
+
+| Target | What `bazel build` gives | Output groups |
+|---|---|---|
+| `:app` | `<app_name>.ipa` for a device; with the simulator's CPU, the simulator app (debug only). Debug: the kernel; profile and release: the AOT library. | Those of rules_apple's `ios_application`. |
+
+**`flutter_android_app(name = "app")`** (from the pin's `defs.bzl`)
+
+| Target | What `bazel build` gives | Output groups |
+|---|---|---|
+| `:app` | Debug: split APKs (`app_base.apk`, one per Gradle project, the Dart payload), so that an edit rewrites only its own split. Profile and release: the one APK of `:app_apk`. | |
+| `:app_apk` | Always one APK, the whole app, as `flutter build apk` gives (`app_apk-unsigned.apk` for a release signed outside the build). With `split_per_abi`, also `:app_apk_<abi>`, one APK per ABI. | |
+| `:app_bundle` | The app bundle (`.aab`), as `flutter build appbundle` gives. | |
+| `:app_symbols` | Profile and release: the Dart symbols, one `.symbols` file per ABI, and the obfuscation map, when the application sets `split_debug_info` and `obfuscate`. Debug: nothing. | `debug_info` (the `.symbols` files), `obfuscation_map` |
+| `:app_install` | `bazel run` installs the app on a device (when the build signs it). | |
+| `:app_mapping` | R8's mapping file, when the variant is minified. | |
+| `:app_sign`, `:app_bundle_sign` | `bazel run` signs a release whose signing configuration is not the debug one, outside the build. | |
+
+Symbols for the other platforms come later (#478, #535).
+
+**`flutter_linux_app(name = "app")`** and **`flutter_windows_app(name = "app")`**
+
+| Target | What `bazel build` gives | Output groups |
+|---|---|---|
+| `:app` | The directory `app/<app_name>/`, laid out as `flutter build linux` or `flutter build windows` lays it out: the executable, the engine library, and `data/` with `flutter_assets` (with the kernel in debug) and `icudtl.dat`. In profile and release, the AOT library: `lib/libapp.so` on Linux, `data/app.so` on Windows. | |
+
+**`flutter_web_app(name = "app")`**
+
+| Target | What `bazel build` gives | Output groups |
+|---|---|---|
+| `:app` | The directory `app_web/` to serve: `index.html`, `flutter_bootstrap.js`, the dart2wasm module and its dart2js fallback. Debug also gives the DDC files the dev server loads. | `dump_info` (dart2js's `--dump-info` JSON when `dump_info = True`, else empty) |
+
 ### macOS
 
 Requires Xcode. Run `flutter create --platforms=macos .` first so `macos/Runner/` exists.
@@ -652,7 +694,7 @@ flutter_macos_app(
 | `runner_deps` | `swift_library` targets linked into the runner. See [App Intents](#app-intents). |
 | `runner_provided_plugins` | Pub package names of plugins whose native code the runner provides itself, in `runner_deps`. Their Apple plugin libraries from the pub hub are neither built nor linked; the registrant still registers them. See [Plugins the runner provides](#plugins-the-runner-provides). |
 
-The output is a `.app` bundle containing `FlutterMacOS.framework`, `App.framework`, and `flutter_assets/`.
+The output is a `.zip` holding the `.app` bundle, which contains `FlutterMacOS.framework`, `App.framework`, and `flutter_assets/` (see [Outputs](#outputs)).
 
 One build makes the app for one CPU type, the one of the Mac that builds it. `flutter build macos --release` makes a universal app; these rules do not. `--macos_cpus` with two CPU types (`arm64,x86_64`) fails at analysis, because `App.framework` would hold the Dart code for one of them only and the app would not start on the other Mac. For an Intel app, build on an Intel Mac; for Apple silicon, on an Apple silicon Mac.
 
@@ -1316,11 +1358,11 @@ code on the Dart side).
 
 | Target | What |
 |---|---|
-| `//:app` | The debug build as split APKs (an edit rewrites its own split); `bazel run //:app_install` builds the splits and sends the changed ones to a device (one command, no `bazel build` before it). |
+| `//:app` | The debug build as split APKs (an edit rewrites its own split); `bazel run //:app_install` builds the splits and sends the changed ones to a device (one command, no `bazel build` before it). In a release, the one APK of `_apk`. |
 | `//:app_apk` | The same app as one APK, as `flutter build apk --debug` gives. |
 | `//:app_release_apk` | What `flutter build apk --release` gives; with `split_per_abi = True`, `//:app_release_apk_arm64_v8a` and the like. |
 | `//:app_release_bundle` | What `flutter build appbundle` gives. |
-| `//:app_release_mapping`, `_debug_info`, `_obfuscation_map` | R8's mapping file; the Dart symbols (`<application>.<platform>-<arch>.symbols`) and obfuscation map (`<application>.<platform>-<arch>.obfuscation_map.json`) per ABI when the application sets `split_debug_info` and `obfuscate`. |
+| `//:app_release_mapping`, `_symbols` | R8's mapping file; the Dart symbols (`<application>.<platform>-<arch>.symbols` per ABI) and obfuscation map (`<application>.<platform>-<arch>.obfuscation_map.json`) when the application sets `split_debug_info` and `obfuscate` (output groups `debug_info` and `obfuscation_map`). |
 | `//:app_release_sign`, `_bundle_sign` | `bazel run` targets that sign a release whose signing configuration is not the debug one, outside the build. |
 
 `flutter_android_app` takes `application`, `variant` (a variant of the Gradle project: `debug`,
@@ -1755,7 +1797,7 @@ flutter_application(
 | `link_hook_assets` | The data assets packages' link hooks emit, each `package:<package>/<name>`. See [Link hooks](#link-hooks). |
 | `min_os_version` | Minimum Apple deployment target, passed to `gen_snapshot` as `--macho-min-os-version`. |
 
-**Obfuscated releases.** `obfuscate` renames Dart identifiers and forces `--strip`, so pair it with `split_debug_info` to keep the symbols for deobfuscation. `gen_snapshot` writes `<name>.<platform>-<arch>.symbols` (`debug_info` output group) and `<name>.<platform>-<arch>.obfuscation_map.json` (`obfuscation_map` output group, or read `FlutterApplicationInfo.obfuscation_map`), matching stock `flutter`'s platform-arch names (`android-arm`, `android-arm64`, `android-x64`, `linux-x64`, `linux-arm64`, `windows-x64`, `ios-arm64`, `darwin-arm64`, `darwin-x86_64`); fetch them with `bazel build :my_app --output_groups=debug_info,obfuscation_map`. For an Android build, `<name>_debug_info` and `<name>_obfuscation_map` of a profile or release `flutter_android_app` hold the files of the build that ships in the APK, per ABI, with distinct `<application>.<platform>-<arch>.symbols` and `.obfuscation_map.json` names so copying them into one directory does not overwrite earlier ABIs. `extra_gen_snapshot_options` is an allow-list: only flags that read or write no file and change neither the snapshot kind, outputs, target nor debugging info. `--save-obfuscation-map` and `--save-debugging-info` fail analysis — use `obfuscate` and `split_debug_info` instead; `--print-instructions-sizes-to` fails analysis — use `analyze_size = True` instead — and `--no-strip` fails with `obfuscate`.
+**Obfuscated releases.** `obfuscate` renames Dart identifiers and forces `--strip`, so pair it with `split_debug_info` to keep the symbols for deobfuscation. `gen_snapshot` writes `<name>.<platform>-<arch>.symbols` (`debug_info` output group) and `<name>.<platform>-<arch>.obfuscation_map.json` (`obfuscation_map` output group, or read `FlutterApplicationInfo.obfuscation_map`), matching stock `flutter`'s platform-arch names (`android-arm`, `android-arm64`, `android-x64`, `linux-x64`, `linux-arm64`, `windows-x64`, `ios-arm64`, `darwin-arm64`, `darwin-x86_64`); fetch them with `bazel build :my_app --output_groups=debug_info,obfuscation_map`. For an Android build, `<name>_symbols` of a profile or release `flutter_android_app` holds the files of the build that ships in the APK: the `.symbols` file of each ABI (output group `debug_info`) and the obfuscation map (output group `obfuscation_map`), with distinct `<application>.<platform>-<arch>.symbols` and `.obfuscation_map.json` names so copying them into one directory does not overwrite earlier ABIs. `extra_gen_snapshot_options` is an allow-list: only flags that read or write no file and change neither the snapshot kind, outputs, target nor debugging info. `--save-obfuscation-map` and `--save-debugging-info` fail analysis — use `obfuscate` and `split_debug_info` instead; `--print-instructions-sizes-to` fails analysis — use `analyze_size = True` instead — and `--no-strip` fails with `obfuscate`.
 
 **Application flavors.** The `flavor` attribute selects the application flavor, defining `FLUTTER_APP_FLAVOR=<flavor>` in every compile mode (read via `appFlavor` from `package:flutter/services.dart`) and bundling the pubspec's assets as `flutter build --flavor` does (unconditional entries and matching flavor entries are kept; non-matching entries are omitted). Declare one target per flavor, and let platform app targets wrap each flavor's application target:
 
