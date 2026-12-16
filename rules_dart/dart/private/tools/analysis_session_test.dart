@@ -1162,6 +1162,64 @@ void main() {
       expect(cache.sessions!.length, 0);
     });
 
+    test(
+      'session bar counts own staged Dart files rather than input digests',
+      () async {
+        final Directory sessionTmp = tmp.createTempSync('session_bar_tmp');
+        final cache = AnalysisCache(
+          maxBytes: 256 << 20,
+          sessionMinFiles: 10,
+          sessionTempDir: sessionTmp.path,
+        );
+        addTearDown(cache.clear);
+        final String analyzeRoot = p.join(
+          sessionTmp.path,
+          'rules_dart_analyze',
+        );
+
+        // 2 own Dart files + 100 summary digests (> 100 total input digests):
+        // must NOT open or keep a session when minFiles is 10.
+        final _Target small = target('small_many_digests')
+          ..files.addAll(chain('s', 2));
+        for (var i = 0; i < 100; i++) {
+          final digestFile = File(p.join(small.dir, 'in', 'dep_$i.digest'))
+            ..parent.createSync(recursive: true)
+            ..writeAsStringSync('package:dep_$i/d.dart\t0123456789abcdef\n');
+          small.digests.add(digestFile.path);
+        }
+        final _Run smallRun = await runBoth(small, cache);
+        expect(smallRun.code, 0, reason: smallRun.printed);
+        expect(smallRun.timing, isNot(contains('session=')));
+        expect(cache.sessions!.length, 0);
+        expect(cache.sessions!.dirsForTesting, isEmpty);
+        if (Directory(analyzeRoot).existsSync()) {
+          expect(
+            Directory(analyzeRoot).listSync().where(
+              (e) => RegExp(r'^[0-9a-f]{16}\.').hasMatch(p.basename(e.path)),
+            ),
+            isEmpty,
+          );
+        }
+
+        // 10 own Dart files (>= 10): DOES open and keep a session, and a
+        // body edit hits it.
+        final _Target large = target('ten_own_files')
+          ..files.addAll(chain('k', 10));
+        final _Run first = await runBoth(large, cache);
+        expect(first.code, 0, reason: first.printed);
+        expect(first.timing, contains('session=new'));
+        expect(cache.sessions!.length, 1);
+
+        large.files['f9.dart'] = large.files['f9.dart']!.replaceFirst(
+          '1;',
+          '2;',
+        );
+        final _Run second = await runBoth(large, cache);
+        expect(second.code, 0, reason: second.printed);
+        expect(second.timing, contains('session=hit'));
+      },
+    );
+
     test('takes its flag', () {
       final args = ['--analysis-session-files=0', '--other'];
       expect(takeAnalysisCacheFlags(args)!.sessions, isNull);
@@ -1342,6 +1400,146 @@ void main() {
 
       expect(Directory(analyzeRoot).listSync(), isEmpty);
       expect(_openLockFds(analyzeRoot), isEmpty);
+    });
+
+    test('sessionless analyze uses short worker dir outside deep --project and cleans up on shutdown', () async {
+      final Directory sessionTmp = tmp.createTempSync('worker_short_tmp');
+      final String analyzeRoot = p.join(sessionTmp.path, 'rules_dart_analyze');
+      final String deepStage = p.join(
+        tmp.path,
+        'very',
+        'deep',
+        'nested',
+        'stage',
+        'dir',
+      );
+      final String deepProject = p.join(deepStage, 'deep_app.proj');
+      final _Target t = target('short_worker')
+        ..files['f0.dart'] =
+            "import 'file:///etc/hosts';\nvoid main() { print(1); }\n";
+      final ({List<String> args, Map<String, Uint8List> digests}) req = t
+          .write();
+      final List<String> args = [...req.args];
+      args[args.indexOf('--project') + 1] = deepProject;
+
+      final input = StreamController<List<int>>();
+      final outputBytes = StreamController<List<int>>();
+      addTearDown(() async {
+        await input.close();
+        await outputBytes.close();
+      });
+      final Future<Uint8List> firstResponse = WorkerFrames(outputBytes.stream)
+          .first;
+      final outSink = IOSink(outputBytes.sink);
+      final Future<void> workerDone = runPersistentWorker(
+        ['--persistent_worker', '--analysis-session-min-files=10'],
+        input: input.stream,
+        output: outSink,
+        sessionTempDir: sessionTmp.path,
+      );
+
+      input.add(_encodeWorkRequest(1, args, req.digests));
+      final ({int exitCode, String output}) res = _decodeWorkResponse(
+        await firstResponse.timeout(const Duration(seconds: 60)),
+      );
+      expect(res.exitCode, isNot(0));
+      // Printed guard path names the request's deep --project, not temp dir.
+      expect(
+        res.output.replaceAll(r'\', '/'),
+        contains(deepProject.replaceAll(r'\', '/')),
+      );
+      expect(
+        res.output.replaceAll(r'\', '/'),
+        isNot(contains(analyzeRoot.replaceAll(r'\', '/'))),
+      );
+      // Deep --project directory was never created; worker scratch dir exists
+      // with only its .lock (project layout was removed after the request).
+      expect(Directory(deepStage).existsSync(), isFalse);
+      expect(Directory(analyzeRoot).existsSync(), isTrue);
+      final List<FileSystemEntity> slots = Directory(analyzeRoot).listSync();
+      expect(slots, hasLength(1));
+      expect(
+        Directory(slots.single.path)
+            .listSync()
+            .map((e) => p.basename(e.path))
+            .toList(),
+        ['.lock'],
+      );
+
+      // Worker shutdown removes the scratch folder and releases the lock FD.
+      await input.close();
+      await workerDone.timeout(const Duration(seconds: 30));
+      await outSink.close();
+      expect(Directory(analyzeRoot).listSync(), isEmpty);
+      expect(_openLockFds(analyzeRoot), isEmpty);
+
+      // With --analysis-cache-mb=0 (sessions and byte store off), the worker
+      // still uses and cleans up its short directory on shutdown.
+      final inputNoCache = StreamController<List<int>>();
+      final outputNoCache = StreamController<List<int>>();
+      addTearDown(() async {
+        await inputNoCache.close();
+        await outputNoCache.close();
+      });
+      final Future<Uint8List> noCacheResp = WorkerFrames(outputNoCache.stream)
+          .first;
+      final outSinkNoCache = IOSink(outputNoCache.sink);
+      final Future<void> noCacheDone = runPersistentWorker(
+        ['--persistent_worker', '--analysis-cache-mb=0'],
+        input: inputNoCache.stream,
+        output: outSinkNoCache,
+        sessionTempDir: sessionTmp.path,
+      );
+      inputNoCache.add(_encodeWorkRequest(2, args, req.digests));
+      final ({int exitCode, String output}) resNoCache = _decodeWorkResponse(
+        await noCacheResp.timeout(const Duration(seconds: 60)),
+      );
+      expect(resNoCache.exitCode, isNot(0));
+      expect(
+        resNoCache.output.replaceAll(r'\', '/'),
+        contains(deepProject.replaceAll(r'\', '/')),
+      );
+      expect(Directory(deepStage).existsSync(), isFalse);
+      expect(Directory(analyzeRoot).listSync(), hasLength(1));
+      await inputNoCache.close();
+      await noCacheDone.timeout(const Duration(seconds: 30));
+      await outSinkNoCache.close();
+      expect(Directory(analyzeRoot).listSync(), isEmpty);
+      expect(_openLockFds(analyzeRoot), isEmpty);
+    });
+
+    test('short worker dir startup cleans stale unlocked s.* folders but keeps live locked ones', () async {
+      final Directory sharedTmp = tmp.createTempSync('short_stale');
+      final String analyzeRoot = p.join(sharedTmp.path, 'rules_dart_analyze');
+      Directory(analyzeRoot).createSync(recursive: true);
+      final String holder = _writeLockHolder(tmp);
+
+      final String liveSlot = p.join(analyzeRoot, 's.0');
+      final String deadSlot = p.join(analyzeRoot, 's.1');
+      Directory(liveSlot).createSync(recursive: true);
+      Directory(deadSlot).createSync(recursive: true);
+      final DateTime oldTime = DateTime.now().subtract(
+        const Duration(hours: 1),
+      );
+      final lockLive = File(p.join(liveSlot, '.lock'))
+        ..createSync()
+        ..setLastModifiedSync(oldTime);
+      File(p.join(deadSlot, '.lock'))
+        ..createSync()
+        ..setLastModifiedSync(oldTime);
+
+      final Process liveWorker = await _startLockHolder(holder, lockLive.path);
+      addTearDown(() => _stopLockHolder(liveWorker));
+
+      final shortDir = AnalyzeShortDir(tempDir: sharedTmp.path);
+      addTearDown(shortDir.close);
+      final String acquired = shortDir.dir();
+      expect(p.basename(acquired), isNot('s.0'));
+      expect(Directory(liveSlot).existsSync(), isTrue);
+      expect(Directory(deadSlot).existsSync(), isFalse);
+
+      await shortDir.close();
+      await _stopLockHolder(liveWorker);
     });
 
     test('two live workers: startup cleans dead stale folders but never live locked or fresh folders', () async {
@@ -1599,6 +1797,24 @@ Uint8List _encodeWorkRequest(
         ..varint(payload.length)
         ..raw(payload))
       .takeBytes();
+}
+
+({int exitCode, String output}) _decodeWorkResponse(Uint8List frame) {
+  final r = WorkerReader(frame);
+  var exitCode = 0;
+  var output = '';
+  while (!r.isDone) {
+    final int tag = r.varint();
+    switch (tag >> 3) {
+      case 1:
+        exitCode = r.varint();
+      case 2:
+        output = r.string();
+      default:
+        r.skip(tag & 7);
+    }
+  }
+  return (exitCode: exitCode, output: output);
 }
 
 Set<String> _openLockFds(String baseDir) {

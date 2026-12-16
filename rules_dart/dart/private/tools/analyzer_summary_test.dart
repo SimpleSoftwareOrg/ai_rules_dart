@@ -16,7 +16,7 @@ import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 import 'analysis_baseline.dart' show AnalysisBaseline, BaselineException;
-import 'analysis_cache.dart' show AnalysisCache;
+import 'analysis_cache.dart' show AnalysisCache, AnalyzeShortDir;
 import 'analysis_model.dart' show AnalysisFinding, AnalyzerArgs;
 import 'analyzer_summary.dart'
     show
@@ -33,6 +33,7 @@ import 'analyzer_summary.dart'
         onResolveDirectoryLinks,
         packageRootUri,
         reanchorThroughSymlink,
+        remapRequestPaths,
         reportAnalyzeFindings,
         resolveProjectSource,
         runCachedRequest,
@@ -1615,6 +1616,119 @@ void _defineSymlinkCacheTests(Directory Function() currentTemp) {
       );
       expect(out2.toString(), contains('undefined_function'));
       await cache.clear();
+    });
+
+    test('sessionless analyze lays out under short directory, removes layout, and maps POSIX and Windows paths', () async {
+      // Pure path mapping handles both native Windows `\` and guard `/`.
+      expect(
+        remapRequestPaths(
+          r'error at C:\tmp\rules_dart_analyze\s.0\app.proj\src\a.dart '
+          'and C:/tmp/rules_dart_analyze/s.0/app.proj/src/b.dart',
+          from: r'C:\tmp\rules_dart_analyze\s.0',
+          to: r'D:\b\execroot\_main\bazel-out\x64\bin\deep\app.stage',
+        ),
+        r'error at D:\b\execroot\_main\bazel-out\x64\bin\deep\app.stage\app.proj\src\a.dart '
+        'and D:/b/execroot/_main/bazel-out/x64/bin/deep/app.stage/app.proj/src/b.dart',
+      );
+      expect(
+        remapRequestPaths(
+          'error at /tmp/rda_123/app.proj/src/a.dart',
+          from: '/tmp/rda_123',
+          to: '/execroot/_main/bazel-out/k8-fastbuild/bin/deep/app.stage',
+        ),
+        'error at /execroot/_main/bazel-out/k8-fastbuild/bin/deep/app.stage/app.proj/src/a.dart',
+      );
+
+      final Directory sdkDir = File(Platform.resolvedExecutable).parent.parent;
+      final base = Directory(p.join(currentTemp().path, 'short_sessionless'))
+        ..createSync(recursive: true);
+      final sdkSummary = File(p.join(base.path, 'sdk.sum'));
+      final err = StringBuffer();
+      expect(
+        await runSingleRequest(
+          ['sdk', '--sdk', sdkDir.path, '--out', sdkSummary.path],
+          outSink: err,
+          errSink: err,
+          resourceProvider: PhysicalResourceProvider.INSTANCE,
+        ),
+        0,
+        reason: '$err',
+      );
+
+      final srcA = File(p.join(base.path, 'in', 'a.dart'))
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync("import 'file:///etc/hosts';\nint f() => 1;\n");
+      final opts = File(p.join(base.path, 'in', 'analysis_options.yaml'))
+        ..writeAsStringSync('linter:\n  rules: []\n');
+      final manifest = File(p.join(base.path, 'out', 'app.layout'))
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(
+          'name\tapp\n'
+          'sdk\t${Platform.version.split(' ').first}\n'
+          'named\t0\n'
+          'pkg\tapp\tpkg/app\t3.0\t\n'
+          'file\t${srcA.path}\tpkg/app/lib/a.dart\t\t0\n'
+          'file\t${opts.path}\tanalysis_options.yaml\t\t0\n'
+          'own\t${srcA.path}\tpkg/app/lib/a.dart\n'
+          'options\t${opts.path}\tanalysis_options.yaml\n',
+        );
+      final String deepStage = p.join(
+        base.path,
+        'very',
+        'deep',
+        'stage',
+        'dir',
+      );
+      final String deepProject = p.join(deepStage, 'app.proj');
+      final stamp = File(p.join(base.path, 'out', 'app.analyzed'));
+
+      final shortTmp = Directory(p.join(base.path, 'short_tmp'))..createSync();
+      final shortDir = AnalyzeShortDir(tempDir: shortTmp.path);
+      final outSink = StringBuffer();
+      final errSink = StringBuffer();
+      final int code = await runSingleRequest(
+        [
+          'analyze',
+          '--sdk',
+          sdkDir.path,
+          '--layout',
+          manifest.path,
+          '--project',
+          deepProject,
+          '--stamp',
+          stamp.path,
+          '--sdk-summary',
+          sdkSummary.path,
+          '--source',
+          'src/pkg/app/lib/a.dart',
+        ],
+        outSink: outSink,
+        errSink: errSink,
+        resourceProvider: PhysicalResourceProvider.INSTANCE,
+        shortDir: shortDir,
+      );
+      expect(code, 1);
+      expect(Directory(deepStage).existsSync(), isFalse);
+      expect(
+        errSink.toString().replaceAll(r'\', '/'),
+        contains(deepProject.replaceAll(r'\', '/')),
+      );
+      expect(
+        errSink.toString().replaceAll(r'\', '/'),
+        isNot(contains(shortTmp.path.replaceAll(r'\', '/'))),
+      );
+      final String analyzeRoot = p.join(shortTmp.path, 'rules_dart_analyze');
+      final List<FileSystemEntity> slots = Directory(analyzeRoot).listSync();
+      expect(slots, hasLength(1));
+      expect(
+        Directory(slots.single.path)
+            .listSync()
+            .map((e) => p.basename(e.path))
+            .toList(),
+        ['.lock'],
+      );
+      await shortDir.close();
+      expect(Directory(analyzeRoot).listSync(), isEmpty);
     });
 
     test('re-anchors allowedFiles traversing a symlink into primaryRoot so restrictedRoot and isBoundaryFolder still apply', () {

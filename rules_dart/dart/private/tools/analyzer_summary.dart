@@ -209,6 +209,10 @@ Future<void> runPersistentWorker(
         ? envInstances
         : SummaryByteCache.defaultWorkerInstances,
   );
+  final AnalyzeShortDir? fallbackShortDir = analysisCache == null
+      ? AnalyzeShortDir(tempDir: sessionTempDir)
+      : null;
+  final AnalyzeShortDir shortDir = analysisCache?.shortDir ?? fallbackShortDir!;
 
   try {
     await for (final bytes in WorkerFrames(inStream)) {
@@ -262,6 +266,7 @@ Future<void> runPersistentWorker(
           analysisCache: disableCache ? null : analysisCache,
           inputDigests: inputDigests,
           timing: requestTiming,
+          shortDir: shortDir,
         );
       } on Object catch (e, st) {
         outputBuf
@@ -289,6 +294,7 @@ Future<void> runPersistentWorker(
   } finally {
     await analysisCache?.store.disk?.flush();
     await analysisCache?.clear();
+    await fallbackShortDir?.close();
   }
 }
 
@@ -308,7 +314,10 @@ Future<int> runCachedRequest(
   AnalysisCache? analysisCache,
   Map<String, Uint8List> inputDigests = const {},
   WorkerTiming? timing,
+  AnalyzeShortDir? shortDir,
 }) async {
+  final AnalyzeShortDir? effectiveShortDir =
+      shortDir ?? analysisCache?.shortDir;
   if (analysisCache == null || !analysisCache.verify) {
     return await runSingleRequest(
       args,
@@ -319,6 +328,7 @@ Future<int> runCachedRequest(
       analysisCache: analysisCache,
       inputDigests: inputDigests,
       timing: timing,
+      shortDir: effectiveShortDir,
     );
   }
   final List<String> outputs = _requestOutputs(args);
@@ -343,6 +353,7 @@ Future<int> runCachedRequest(
     analysisCache: analysisCache,
     inputDigests: inputDigests,
     timing: timing,
+    shortDir: effectiveShortDir,
   );
   final Map<String, Uint8List?> cachedFiles = written();
   clear();
@@ -353,6 +364,7 @@ Future<int> runCachedRequest(
     errSink: freshText,
     resourceProvider: resourceProvider,
     requestInputPaths: requestInputPaths,
+    shortDir: effectiveShortDir,
   );
   timing?.lap('verify');
   final Map<String, Uint8List?> freshFiles = written();
@@ -432,6 +444,7 @@ Future<int> runSingleRequest(
   AnalysisCache? analysisCache,
   Map<String, Uint8List> inputDigests = const {},
   WorkerTiming? timing,
+  AnalyzeShortDir? shortDir,
 }) async {
   _ensureLintRulesRegistered();
   _requestCwd = null;
@@ -461,37 +474,118 @@ Future<int> runSingleRequest(
       );
       if (code != null) return code;
     }
-    // An `analyze` request may name its project by a layout manifest: the
-    // project is built here, before anything reads it, and removed afterwards.
-    final ({List<String> args, String? project}) laidOut;
-    try {
-      laidOut = applyLayoutArgs(args);
-    } on FormatException catch (e) {
-      return _usageError(errSink, e.message);
-    } on LayoutException catch (e) {
-      errSink.writeln(e.message);
-      return _failed;
-    }
-    try {
-      timing?.lap('layout');
-      return await _runMode(
-        laidOut.args,
-        outSink: outSink,
-        errSink: errSink,
-        resourceProvider: resourceProvider,
-        requestInputPaths: requestInputPaths,
-        cache: (
-          cache: analysisCache,
+    // Lay a sessionless `analyze` project out under a short directory rather
+    // than the deep execroot output path, and map printed paths back to the
+    // request's `--project` directory.
+    final int layoutAt = args.indexOf(layoutFlag);
+    final int projectAt = args.indexOf('--project');
+    if (args.first == 'analyze' &&
+        layoutAt >= 0 &&
+        layoutAt + 1 < args.length &&
+        projectAt >= 0 &&
+        projectAt + 1 < args.length) {
+      final String requestProject = _absNorm(args[projectAt + 1]);
+      final AnalyzeShortDir? workerShortDir =
+          shortDir ?? analysisCache?.shortDir;
+      Directory? oneShotDir;
+      final String root;
+      if (workerShortDir != null) {
+        root = workerShortDir.dir();
+      } else {
+        // One-shot request without a persistent worker: removed in `finally`.
+        // ignore: no_wall_clock_in_actions
+        oneShotDir = Directory.systemTemp.createTempSync('rda_');
+        root = oneShotDir.resolveSymbolicLinksSync();
+      }
+      final String shortProject = p.join(root, p.basename(requestProject));
+      final moved = [...args];
+      moved[projectAt + 1] = shortProject;
+      final out = StringBuffer();
+      final err = StringBuffer();
+      final String from = p.dirname(shortProject);
+      final String to = p.dirname(requestProject);
+      try {
+        return await _runLaidOut(
+          moved,
+          outSink: out,
+          errSink: err,
+          resourceProvider: resourceProvider,
+          requestInputPaths: requestInputPaths,
+          analysisCache: analysisCache,
           inputDigests: inputDigests,
           timing: timing,
-        ),
-      );
-    } finally {
-      if (laidOut.project case final String project) removeLayout(project);
+        );
+      } finally {
+        outSink.write(remapRequestPaths(out.toString(), from: from, to: to));
+        errSink.write(remapRequestPaths(err.toString(), from: from, to: to));
+        if (oneShotDir != null && oneShotDir.existsSync()) {
+          try {
+            oneShotDir.deleteSync(recursive: true);
+          } on FileSystemException {
+            // Best-effort cleanup for transient locks on Windows.
+          }
+        }
+      }
     }
+    return await _runLaidOut(
+      args,
+      outSink: outSink,
+      errSink: errSink,
+      resourceProvider: resourceProvider,
+      requestInputPaths: requestInputPaths,
+      analysisCache: analysisCache,
+      inputDigests: inputDigests,
+      timing: timing,
+    );
   } finally {
     requestSymlinkCache.clear();
     _activeSymlinkCache = previousSymlinkCache;
+  }
+}
+
+/// Maps printed paths from a laid-out directory [from] back to the request's
+/// directory [to], handling both native and `/` separators.
+String remapRequestPaths(
+  String text, {
+  required String from,
+  required String to,
+}) => text
+    .replaceAll(from, to)
+    .replaceAll(from.replaceAll(r'\', '/'), to.replaceAll(r'\', '/'));
+
+Future<int> _runLaidOut(
+  List<String> args, {
+  required StringSink outSink,
+  required StringSink errSink,
+  required fs.ResourceProvider resourceProvider,
+  Set<String>? requestInputPaths,
+  AnalysisCache? analysisCache,
+  Map<String, Uint8List> inputDigests = const {},
+  WorkerTiming? timing,
+}) async {
+  // An `analyze` request may name its project by a layout manifest: the
+  // project is built here, before anything reads it, and removed afterwards.
+  final ({List<String> args, String? project}) laidOut;
+  try {
+    laidOut = applyLayoutArgs(args);
+  } on FormatException catch (e) {
+    return _usageError(errSink, e.message);
+  } on LayoutException catch (e) {
+    errSink.writeln(e.message);
+    return _failed;
+  }
+  try {
+    timing?.lap('layout');
+    return await _runMode(
+      laidOut.args,
+      outSink: outSink,
+      errSink: errSink,
+      resourceProvider: resourceProvider,
+      requestInputPaths: requestInputPaths,
+      cache: (cache: analysisCache, inputDigests: inputDigests, timing: timing),
+    );
+  } finally {
+    if (laidOut.project case final String project) removeLayout(project);
   }
 }
 
@@ -2610,7 +2704,6 @@ Future<int?> _analyzeInSession(
 }) async {
   final Map<String, Uint8List> digests = cache.inputDigests;
   if (digests.isEmpty || digests.values.any((d) => d.isEmpty)) return null;
-  if (digests.length < sessions.minFiles) return null;
   final int layoutAt = args.indexOf(layoutFlag);
   final int projectAt = args.indexOf('--project');
   if (layoutAt < 0 || layoutAt + 1 >= args.length) return null;
@@ -2621,6 +2714,7 @@ Future<int?> _analyzeInSession(
   } on FileSystemException {
     return null;
   }
+  if (countManifestOwnDartFiles(manifestText) < sessions.minFiles) return null;
   final String project = _absNorm(args[projectAt + 1]);
   final String sessionProject = sessions.projectDir(project);
   // Printed paths name the request's project, not the session's.
@@ -2769,11 +2863,8 @@ Future<int?> _analyzeInSession(
   } finally {
     if (!sessions.contains(project)) await sessions.release(project);
     // Guard findings spell paths with `/` on every platform.
-    String requestPaths(String text) => text
-        .replaceAll(from, to)
-        .replaceAll(from.replaceAll(r'\', '/'), to.replaceAll(r'\', '/'));
-    outSink.write(requestPaths(out.toString()));
-    errSink.write(requestPaths(err.toString()));
+    outSink.write(remapRequestPaths(out.toString(), from: from, to: to));
+    errSink.write(remapRequestPaths(err.toString(), from: from, to: to));
   }
 }
 
