@@ -131,6 +131,7 @@ public final class AndroidTool {
         case "pack": Apk.pack(rest); return 0;
         case "zip": Apk.zip(rest); return 0;
         case "pincheck": return PinCheck.run(rest, err);
+        case "cmake": return Cmake.run(rest, err);
         case "gradle-aar": return GradleAar.run(rest, err);
         case "aarparts": return Aar.parts(rest, err);
         case "strip": return Apk.strip(rest, err);

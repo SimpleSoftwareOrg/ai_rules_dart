@@ -136,6 +136,7 @@ e2e/drive_ios:drive_pass_test	flutter_drive_test on the iOS simulator; needs mac
 e2e/drive_ios:drive_fail_test	red-twin flutter_drive_test whose driver exits 1; needs macOS, Xcode and a simulator runtime, run by e2e/drive_ios
 @rules_flutter//flutter/private/android_model/testing:app_version_test	Java unit test of the Android version tool (pure JDK); starts no program and writes files under TEST_TMPDIR only
 @rules_flutter//flutter/private/android_model/testing:bundle_deflate_test	Java unit test of parallel release app bundle entry deflation (pure JDK); writes temp zips under TEST_TMPDIR only
+@rules_flutter//flutter/private/android_model/testing:cmake_test	Java unit test of the CMake runner tool (pure JDK); starts no program and writes temp test files under TEST_TMPDIR only
 @rules_flutter//flutter/private/android_model/testing:crashlytics_test	Java unit test of the Crashlytics mapping file id (pure JDK); starts no program and writes files under TEST_TMPDIR only
 @rules_flutter//flutter/private/android_model/testing:crashlytics_upload_test	Java unit test of the Crashlytics upload tool; runs fake firebase scripts under TEST_TMPDIR only; no network
 @rules_flutter//flutter/private/android_model/testing:debug_key_test	Java unit test of the checked-in debug keystore (pure JDK); reads it from the class path, starts no program and writes no file

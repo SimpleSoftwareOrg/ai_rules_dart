@@ -715,6 +715,41 @@ affected`). The warning is omitted when `instrumentationEnabled` is `false` for 
   shrinks them in a pass of its own after R8 (`android.r8.optimizedResourceShrinking` is off there).
   Both leave out the resources the code does not reach, so the two APKs can keep other unused ones.
 
+## CMake projects
+
+A project whose Gradle file configures `externalNativeBuild { cmake { ... } }` (a plugin, library
+module, or app) can have its native libraries built by Bazel as cached actions (`rdf_cmake`, one
+action per project and ABI):
+
+```starlark
+flutter_android_app(
+    name = "app",
+    application = ":counter",
+    cmake_build = [":desktop_drop"],
+)
+```
+
+- **What the pin records.** `android_model.json` records the project's `CMakeLists.txt` path,
+  the CMake version (`3.22.1` by default when `cmake.version` is unset), and per variant the
+  `abiFilters`, `arguments`, `cFlags`, `cppFlags`, `targets`, `ANDROID_STL` (`c++_static` by
+  default), and `ANDROID_PLATFORM` (the variant's `minSdk`).
+- **Inputs and SDK.** The action reads the project's sources (including files referenced outside
+  `android/`, such as `../src`), the NDK of the pin, and `cmake/<version>` of `ANDROID_HOME`. If
+  the Android SDK lacks that CMake version, the build fails with the `sdkmanager "cmake;<version>"`
+  command to install it.
+- **Flags and reproducibility.** CMake runs with the NDK toolchain file, `Ninja`,
+  `ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON`, the recorded flags and targets, and `-ffile-prefix-map` /
+  `-fdebug-compilation-dir=.` so builds in different output bases produce byte-identical `.so`
+  files in the `rdf_cmake` output folder (`<name>_cmake`).
+- **Offline and unsupported features.** CMake runs without network (`block-network`). A
+  `CMakeLists.txt` that attempts a network download (`FetchContent`, `ExternalProject`,
+  `file(DOWNLOAD ...)`) fails with a message that network downloads are not supported. CMake
+  projects that require `prefab` packages (`buildFeatures.prefab = true`) and `ndk-build` projects
+  are refused; use `gradle_fallback` for those, or `native_built_elsewhere` when Bazel builds the
+  library on the Dart side (`package:jni`).
+- **Packaging.** `<name>_cmake` and `<name>_<project_target>_cmake_<abi>` build the `.so` output
+  directories; packaging them into the APK and app bundle is not wired yet.
+
 ## What is not built, and how it fails
 
 Nothing is left out silently, except three settings of the app's Gradle file that a later release
@@ -735,8 +770,10 @@ arguments in a Kotlin project; file dependencies (`libs/*.jar`); a shrinker rule
 app; resource shrinking with `android.r8.optimizedResourceShrinking=false`; `minifyEnabled` on a
 debuggable build type (AGP runs R8 in its debug mode there; here R8 runs for a build type that is
 not debuggable, and a debuggable build is packaged from per-project dex files); and native code built by
-CMake or ndk-build. For the last, `flutter_android_app(native_built_elsewhere = [":jni"])` says that Bazel builds
-that library on the Dart side.
+CMake or ndk-build. For CMake, `flutter_android_app(cmake_build = [":plugin"])` runs the project's
+CMake build as a cached action (see [CMake projects](#cmake-projects)), or
+`flutter_android_app(native_built_elsewhere = [":jni"])` says that Bazel builds that library on the
+Dart side.
 
 The pin also fails, naming each, when Gradle cannot resolve something the app needs: a dependency no
 repository has, or a module whose file Gradle looks for under a name it does not have (a `flatDir` AAR
