@@ -116,6 +116,7 @@ If `flutter build` works for you, here is what Bazel adds:
 - [Quick start](#quick-start)
 - [Next step](#next-step)
 - [Getting started](#getting-started)
+- [BUILD files](#build-files): generating `flutter_library` targets with Gazelle
 - [Migrating an existing app](docs/migrating.md) and [running side by side](docs/side-by-side.md)
 - [Flutter SDK versions](docs/flutter-sdk-versions.md): pins, custom releases, offline SDKs, mirrors
 - [Dependencies](#dependencies): pub packages, build hooks, native code
@@ -301,6 +302,40 @@ bazel run @rules_flutter//tools/flutter_dev -- run --bazel-target=//:my_app_maco
 ```
 
 The second command runs from the Flutter project directory; see [The dev loop](#the-dev-loop).
+
+### BUILD files
+
+[Gazelle](https://github.com/bazelbuild/bazel-gazelle) generates `BUILD.bazel` files for Flutter and Dart packages using `@rules_dart//gazelle/dart`. Add `gazelle` to `MODULE.bazel` (at the version in `rules_dart`'s `MODULE.bazel`) and enable Flutter rules with `# gazelle:dart_flutter_rules on` in the root `BUILD.bazel`:
+
+```starlark
+load("@gazelle//:def.bzl", "gazelle", "gazelle_binary")
+
+# gazelle:dart_flutter_rules on
+
+gazelle_binary(
+    name = "gazelle_bin",
+    languages = ["@rules_dart//gazelle/dart"],
+    tags = ["manual"],
+)
+
+gazelle(
+    name = "gazelle",
+    gazelle = "gazelle_bin",
+    tags = ["manual"],
+)
+```
+
+Run Gazelle to generate or update `BUILD.bazel` files:
+
+```sh
+bazel run //:gazelle
+```
+
+For each package whose `pubspec.yaml` declares `flutter: sdk: flutter` under `dependencies:`, Gazelle emits `load("@rules_flutter//flutter:defs.bzl", "flutter_library")` and a `flutter_library` target beside `pubspec.yaml`. Pure-Dart packages in the same workspace continue to receive `dart_library`.
+
+- **Dependencies.** `package:flutter`, `package:flutter_localizations`, and other Flutter SDK packages resolve to the `flutter.pub` hub (`@deps//:<pkg>`, or the hub named by `# gazelle:dart_pub_deps_repo`), and intra-repo imports of a `flutter_library` resolve to `//<pkg>:<name>`.
+- **Generated files.** Localization outputs declared by `l10n.yaml` (which `flutter_library` generates itself) are excluded from `srcs`; `dart_build_runner` code generation (`build_runner_sdk_summary`) is supported when builder facts are passed to `gazelle`.
+- **Preserved edits.** User-added attributes such as `data` and `resources` are kept on re-runs, and an existing `dart_library` is replaced cleanly when transitioning to `flutter_library`. Application, platform packaging, and `flutter_test` targets are written by hand.
 
 ### Build modes
 
