@@ -72,10 +72,13 @@ DEFINES_FILES_TOOL_ATTR = attr.label(
 
 DEFAULT_FLAVOR_ATTR = attr.string(
     default = "",
-    doc = "Repeats the `default-flavor` of the application's `pubspec.yaml`. " +
-          "It is not checked against the pubspec. It applies only when " +
-          "`flavor` is unset, and then the application behaves exactly as " +
-          "if `flavor` were this value; an explicit `flavor` always wins.",
+    doc = "The `default-flavor` of the application's `pubspec.yaml`. It applies " +
+          "only when `flavor` is unset, and then the application behaves exactly " +
+          "as if `flavor` were this value; an explicit `flavor` always wins. The " +
+          "`flutter_application` macro sets it from the " +
+          "pubspec in a project of a `flutter.pub` lock whose `pubspec` is the " +
+          "package's own, and fail on another value; `\"\"` written out there " +
+          "builds without a flavor.",
 )
 
 # The defines-file attributes of a rule that compiles whole-program only (the

@@ -65,7 +65,7 @@ load(
     "FLUTTER_DEPS_DOC",
 )
 load("//flutter/private:flutter_bundle.bzl", "project_pub_packages")
-load("//flutter/private:flutter_gen_l10n.bzl", "l10n_attach", "project_language_version")
+load("//flutter/private:flutter_gen_l10n.bzl", "l10n_attach", "project_language_version", "project_pubspec_identity")
 load(
     "//flutter/private:flutter_integration_test_android.bzl",
     "declare_android_integration_test",
@@ -255,7 +255,9 @@ def flutter_integration_test(
 
     Args:
         name: Name of the integration test target that this macro defines.
-        package_name: Dart package name (from `pubspec.yaml`). Defaults to `name`.
+        package_name: Dart package name. Defaults to the `name:` of the project's
+            `pubspec.yaml` in a project of a `flutter.pub` lock (where another
+            value fails, unless `pubspec` names another package's file), else to `name`.
         deps: Dependencies (`dart_library` / `flutter_library`) for the test and app.
         app_deps: Optional additional dependencies for the app, merged with `deps`.
         app: Optional library target for the app under test, merged with `deps`.
@@ -287,7 +289,12 @@ def flutter_integration_test(
             defines) is also accepted and reaches the app the test builds.
     """
     merged_deps = _merge_integration_test_deps(deps, app_deps, app)
-    resolved_package_name = package_name or name
+
+    # The pubspec's `name:` in a project of a `flutter.pub` lock (another value fails), else the target's
+    # name; and its `default-flavor` when `flavor` is not given, as `flutter test integration_test` builds it.
+    kwargs["package_name"] = package_name
+    project_pubspec_identity(name, kwargs, PROJECTS, flavor = "flavor")
+    resolved_package_name = kwargs.pop("package_name") or name
 
     # The project's language version, as pub writes it, unless stated.
     project_language_version(kwargs, PROJECTS)

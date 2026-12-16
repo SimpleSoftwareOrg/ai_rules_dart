@@ -39,7 +39,7 @@ pipeline is structurally different from AOT platforms.
 
 load("@flutter_projects//:index.bzl", "PROJECTS")
 load("//flutter/private:flutter_bundle.bzl", "project_pub_packages")
-load("//flutter/private:flutter_gen_l10n.bzl", "l10n_attach", "project_language_version", "project_license")
+load("//flutter/private:flutter_gen_l10n.bzl", "l10n_attach", "project_language_version", "project_license", "project_pubspec_identity")
 load("//flutter/private:flutter_integration_test.bzl", _flutter_integration_test = "flutter_integration_test")
 load("//flutter/private:flutter_web_application.bzl", _flutter_web_bundle_rule = "flutter_web_bundle")
 
@@ -76,8 +76,8 @@ def flutter_web_bundle(name, web_sdk = None, **kwargs):
 
 def flutter_web_app(
         name,
-        package_name,
-        deps,
+        package_name = "",
+        deps = [],
         main = "lib/main.dart",
         base_href = "/",
         static_assets_url = "/",
@@ -95,9 +95,11 @@ def flutter_web_app(
 
     Args:
         name: Name of the web application target.
-        package_name: Dart package name (same value as `pubspec.yaml`'s `name:`).
-            Required: keys the web bootstrap's `package:` URI for `main` and
-            anchors codegen sibling co-location.
+        package_name: Dart package name: keys the web bootstrap's `package:` URI
+            for `main` and anchors codegen sibling co-location. Defaults to the
+            `name:` of the project's `pubspec.yaml` in a project of a
+            `flutter.pub` lock (where another value fails), else to name.
+            A web bundle has no flavor, so the pubspec's `default-flavor` is not read.
         deps: dart_library or flutter_library dependencies.
         main: The main .dart entry point (default "lib/main.dart").
         base_href: `--base-href` (default "/"). Must start and end with "/".
@@ -121,6 +123,11 @@ def flutter_web_app(
     """
     if "pubspec" not in kwargs and native.glob(["pubspec.yaml"], allow_empty = True):
         kwargs["pubspec"] = "pubspec.yaml"
+
+    # A web bundle has no flavor: only the package name comes from the pubspec.
+    kwargs["package_name"] = package_name
+    project_pubspec_identity(name, kwargs, PROJECTS)
+    package_name = kwargs.pop("package_name") or name
     project_license(kwargs, PROJECTS)
     srcs = list(kwargs.pop("pubspec_srcs", []))
     for f in native.glob(["web/**"], allow_empty = True):

@@ -155,6 +155,128 @@ def project_language_version(kwargs, l10n):
     if version:
         kwargs["language_version"] = version
 
+def pubspec_package_name(label, package_name, project, own_pubspec):
+    """The Dart package name of a target: its `package_name`, else the pubspec's `name:`.
+
+    `flutter build` takes the name from `pubspec.yaml` only. A target of a
+    project in the index (`PROJECTS`) whose `pubspec` is the package's own
+    `pubspec.yaml` (or unset) takes the name from there, and a different
+    `package_name` is refused. A `select()` cannot be read in a macro, and a
+    project whose pubspec has no `name:` gives none: both are left alone.
+
+    Args:
+      label: The target, as `//package:name`, for the message.
+      package_name: The `package_name` argument: `""` or None when unset.
+      project: The package's entry of `PROJECTS`, or None outside a `flutter.pub` lock.
+      own_pubspec: Whether the target's `pubspec` is the package's own `pubspec.yaml`, or unset.
+
+    Returns:
+      `struct(value, error)`: the package name (None to leave the argument
+      as it is) and the message of a refused value, or None.
+    """
+    name = getattr(project, "name", "") if project != None and own_pubspec else ""
+    if not name or type(package_name) not in ("string", "NoneType"):
+        return struct(value = None, error = None)
+    if not package_name:
+        return struct(value = name, error = None)
+    if package_name != name:
+        return struct(value = None, error = (
+            "%s: package_name is \"%s\", but pubspec.yaml has name: %s. " +
+            "Remove package_name or set it to \"%s\"."
+        ) % (label, package_name, name, name))
+    return struct(value = None, error = None)
+
+def pubspec_default_flavor(label, kwargs, project, own_pubspec):
+    """The `default_flavor` of an application: the pubspec's `flutter: default-flavor:`, unless it is set.
+
+    `flutter build` builds the pubspec's `default-flavor` when `--flavor` is
+    not given. An application of a project in the index whose `pubspec` is the
+    package's own `pubspec.yaml` takes it from there; a `default_flavor` that
+    is another value fails, and `default_flavor = ""` written out builds
+    without a flavor (stock has no way to say that). `flavor` still wins over
+    both. A `select()` is left alone.
+
+    Args:
+      label: The target, as `//package:name`, for the message.
+      kwargs: The target's arguments.
+      project: The package's entry of `PROJECTS`, or None outside a `flutter.pub` lock.
+      own_pubspec: Whether the target's `pubspec` is the package's own `pubspec.yaml`.
+
+    Returns:
+      `struct(value, error)`: the `default_flavor` to set (None to leave the
+      arguments as they are) and the message of a refused value, or None.
+    """
+    if project == None or not own_pubspec:
+        return struct(value = None, error = None)
+    pubspec = getattr(project, "default_flavor", "")
+    if "default_flavor" not in kwargs:
+        return struct(value = pubspec or None, error = None)
+    value = kwargs["default_flavor"]
+    if type(value) != "string" or value == "" or value == pubspec:
+        return struct(value = None, error = None)
+    if pubspec:
+        found = "pubspec.yaml has default-flavor: %s. Remove default_flavor or set it to \"%s\"" % (pubspec, pubspec)
+    else:
+        found = "pubspec.yaml has no default-flavor. Remove default_flavor, or add `default-flavor: %s` under `flutter:` in pubspec.yaml" % value
+    return struct(value = None, error = (
+        "%s: default_flavor is \"%s\", but %s; default_flavor = \"\" builds without a flavor."
+    ) % (label, value, found))
+
+def _own_pubspec(pubspec):
+    """Whether a target's `pubspec` argument is the package's own `pubspec.yaml` (None: unset)."""
+    if pubspec == None:
+        return None
+    if type(pubspec) not in ("string", "Label"):
+        return False
+    return native.package_relative_label(pubspec) == native.package_relative_label("pubspec.yaml")
+
+# A helper of the macros that sets an argument, not a macro of its own.
+# buildifier: disable=unnamed-macro
+def project_pubspec_identity(name, kwargs, l10n, flavor = None):
+    """Sets `package_name` (and the default flavor) from the project's pubspec, and refuses other values.
+
+    See `pubspec_package_name` and `pubspec_default_flavor`. Only a target of
+    the main repository, in a project the `flutter` extension indexed
+    (`PROJECTS`), whose `pubspec` is the package's own `pubspec.yaml` is
+    changed; `package_name` also when `pubspec` is unset. Other targets keep
+    their arguments, and the macro's own fallback (the target's name).
+
+    Args:
+      name: The target's name, for the message.
+      kwargs: The target's arguments, `package_name` among them; changed in place.
+      l10n: The `PROJECTS` table of `@flutter_projects//:index.bzl`.
+      flavor: How the rule takes the pubspec's `default-flavor`: `"default_flavor"`
+        (an application: that attribute, refused when it differs), `"flavor"` (an
+        integration test, which has only `flavor`: set to the default when it is
+        not given, also when `pubspec` is unset, as `flutter test` builds the
+        project's default flavor), or None (a rule without a flavor, such as a
+        web bundle: nothing is passed).
+    """
+    if native.repo_name():
+        return
+    project = l10n.get(native.package_name())
+    if project == None:
+        return
+    label = "//%s:%s" % (native.package_name(), name)
+    own = _own_pubspec(kwargs.get("pubspec"))
+    found = pubspec_package_name(label, kwargs.get("package_name"), project, own != False)
+    if found.error:
+        fail(found.error)
+    if found.value:
+        kwargs["package_name"] = found.value
+    if flavor == "default_flavor":
+        found = pubspec_default_flavor(label, kwargs, project, own == True)
+        if found.error:
+            fail(found.error)
+        if found.value:
+            kwargs["default_flavor"] = found.value
+    elif flavor == "flavor" and "flavor" not in kwargs:
+        found = pubspec_default_flavor(label, {}, project, own != False)
+        if found.value:
+            kwargs["flavor"] = found.value
+    elif flavor not in (None, "flavor"):
+        fail("project_pubspec_identity: flavor is %r; it must be \"default_flavor\", \"flavor\" or None" % flavor)
+
 # A helper of the macros that sets an argument, not a macro of its own.
 # buildifier: disable=unnamed-macro
 def project_license(kwargs, l10n):

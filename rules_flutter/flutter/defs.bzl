@@ -55,7 +55,7 @@ load("//flutter/private:flutter_aot_target.bzl", _flutter_aot_target = "flutter_
 load("//flutter/private:flutter_application.bzl", _flutter_application = "flutter_application")
 load("//flutter/private:flutter_bundle.bzl", "project_pub_packages", _flutter_pub_packages = "flutter_pub_packages")
 load("//flutter/private:flutter_defines_files.bzl", _dart_defines = "dart_defines")
-load("//flutter/private:flutter_gen_l10n.bzl", "l10n_attach", "project_language_version", "project_license", "project_test_data")
+load("//flutter/private:flutter_gen_l10n.bzl", "l10n_attach", "project_language_version", "project_license", "project_pubspec_identity", "project_test_data")
 load("//flutter/private:flutter_integration_test.bzl", _flutter_integration_test = "flutter_integration_test")
 load("//flutter/private:flutter_kernel_target.bzl", _flutter_kernel_target = "flutter_kernel_target")
 load("//flutter/private:flutter_library.bzl", _flutter_library = "flutter_library")
@@ -72,10 +72,13 @@ flutter_aot_target = _flutter_aot_target
 def flutter_application(name, package_name = "", defines_files = None, define_flagfiles = None, **kwargs):
     """Compiles a Flutter application with stable package: URIs for hot reload.
 
-    Auto-derives `package_name` from the rule name if not explicitly set.
-    This ensures the kernel uses `package:<name>/main.dart` URIs instead of
-    sandbox `file:///` URIs, which is required for hot reload incremental
-    deltas to match the running application's library URIs.
+    `package_name` is the `name:` of the project's `pubspec.yaml`, as for
+    `flutter build`, and `default_flavor` its `flutter: default-flavor:`: in a
+    project of a `flutter.pub` lock whose `pubspec` is the package's own, both
+    are read from it, and a different value fails. Elsewhere `package_name`
+    defaults to the target's name. The kernel then uses
+    `package:<name>/main.dart` URIs instead of sandbox `file:///` URIs, which
+    hot reload needs to match the running application's library URIs.
 
     `pubspec` defaults to the package's `pubspec.yaml`: it says what the
     asset bundle holds, as it does for `flutter build`, and `pubspec_srcs`
@@ -88,8 +91,10 @@ def flutter_application(name, package_name = "", defines_files = None, define_fl
     their defines.
 
     Args:
-        name: Name of the `flutter_application` target; also the default Dart package name.
-        package_name: Dart package name (from pubspec.yaml). Defaults to name.
+        name: Name of the `flutter_application` target; the Dart package name
+            outside a project of a `flutter.pub` lock.
+        package_name: Dart package name. Defaults to the pubspec's `name:` in a
+            project of a `flutter.pub` lock (where another value fails), else to name.
         defines_files: Files of Dart environment defines in `.json` or `.env`
             format (see `dart_defines.srcs`).
         define_flagfiles: Files of already-spelled `-Dname=value` lines (see
@@ -110,13 +115,15 @@ def flutter_application(name, package_name = "", defines_files = None, define_fl
         kwargs["dart_defines"] = ":" + name + "_dart_defines"
     if "pubspec" not in kwargs and native.glob(["pubspec.yaml"], allow_empty = True):
         kwargs["pubspec"] = "pubspec.yaml"
+    kwargs["package_name"] = package_name
+    project_pubspec_identity(name, kwargs, PROJECTS, flavor = "default_flavor")
     project_language_version(kwargs, PROJECTS)
     l10n_attach(name, kwargs, PROJECTS)
     project_license(kwargs, PROJECTS)
     project_pub_packages(kwargs)
+    kwargs["package_name"] = kwargs["package_name"] or name
     _flutter_application(
         name = name,
-        package_name = package_name or name,
         **kwargs
     )
 
@@ -178,7 +185,10 @@ def flutter_test(name, **kwargs):
     `flutter test` lets a test read the project; other project files a test
     reads by path go in `data`. `test_data = False` leaves those fixtures out
     (the test's `data` is then what it names); it defaults to True, which
-    makes a fixture edit rerun every test of the package. The `flutter_test_config.dart` nearest
+    makes a fixture edit rerun every test of the package. In such a package,
+    `package_name` defaults to the pubspec's `name:`, and a different value
+    fails (unless `pubspec` names another package's file); elsewhere it is
+    required. The `flutter_test_config.dart` nearest
     `main` joins `srcs` when `srcs` names none, and the test runs in the
     project's directory, as under `flutter test`.
 
@@ -199,6 +209,7 @@ def flutter_test(name, **kwargs):
         **kwargs: The `flutter_test` rule's attributes (`main`, `srcs`,
             `deps`, `pubspec`, ...), forwarded to it.
     """
+    project_pubspec_identity(name, kwargs, PROJECTS)
     project_language_version(kwargs, PROJECTS)
     l10n_attach(name, kwargs, PROJECTS, always = True)
     project_license(kwargs, PROJECTS)
