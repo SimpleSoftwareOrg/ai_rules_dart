@@ -5,6 +5,17 @@ How to change your `MODULE.bazel` and `BUILD` files after a breaking change of `
 
 ## Breaking changes
 
+### Unreleased: `flutter_engine_artifacts` requires `engine_revision` and `*_sha256` when called directly (rules_flutter)
+
+**Who is affected:** direct callers of `flutter_engine_artifacts` (from
+`@rules_flutter//flutter:repositories.bzl`) that omit `engine_revision`, `dart_sdk_sha256`,
+`host_tools_sha256`, or `patched_sdk_sha256` without `local_path` (#799). Callers using
+`flutter.toolchain(...)` or `flutter_register_toolchains(...)` are unaffected.
+
+**What to do:** pass `engine_revision`, `dart_sdk_sha256`, `host_tools_sha256`, and
+`patched_sdk_sha256` explicitly on direct `flutter_engine_artifacts` calls (or switch to
+`flutter_register_toolchains`).
+
 ### Project `flutter_test`s share one asset tree (rules_flutter)
 
 **Who is affected:** qualifying `flutter_test` targets in a project's own package (`PROJECTS`)
