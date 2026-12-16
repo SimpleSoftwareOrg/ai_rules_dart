@@ -15,6 +15,7 @@ load("//flutter:defs.bzl", "flutter_application")
 load("//flutter:native_assets.bzl", "flutter_data_asset")
 load("//flutter/private:code_assets.bzl", "native_asset_framework_name", "runfiles_relative")
 load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
+load("//flutter/private:flutter_ios_application.bzl", "flutter_ios_native_frameworks")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
 visibility(["//flutter/tests/..."])
@@ -105,7 +106,7 @@ def _hook_library_impl(ctx):
         asserts.equals(env, ["hook_library.hook"], outputs, "the hook output directory")
     return analysistest.end(env)
 
-# Pinned to Linux: on iOS the hook neither compiles nor runs
+# Pinned to Linux: for an iOS device the hook neither compiles nor runs
 # (`_ios_hook_refused_test`), and a macOS host target would need the Apple
 # C toolchain (`_macos_hook_library_test`).
 _LINUX_CONFIG = {"//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64"))}
@@ -119,16 +120,76 @@ _macos_hook_library_test = analysistest.make(
 )
 
 def _ios_hook_refused_impl(ctx):
-    """On iOS a package's build hook neither compiles nor runs: its action fails, naming it and iOS only."""
+    """For an iOS device a package's build hook neither compiles nor runs: its action fails, naming it."""
     env = analysistest.begin(ctx)
-    asserts.equals(env, [], _actions(env, "DartHookCompile"), "no DartHookCompile on iOS")
+    asserts.equals(env, [], _actions(env, "DartHookCompile"), "no DartHookCompile for an iOS device")
     runs = _actions(env, "DartBuildHook")
     asserts.equals(env, 1, len(runs), "one DartBuildHook")
     message = runs[0].argv[-1] if runs else ""
     asserts.true(env, "package:hook_library" in message, message)
-    asserts.true(env, "build hooks are not yet supported on iOS targets" in message, message)
-    asserts.false(env, "macOS" in message, message)
+    asserts.true(env, "does not run for an iOS device (the iphoneos SDK) yet" in message, message)
+    asserts.true(env, "for the iOS simulator only" in message, message)
     return analysistest.end(env)
+
+def _ios_simulator_hook_library_impl(ctx):
+    """For an iOS simulator the hook compiles and runs for the simulator SDK, on arm64 too."""
+    env = analysistest.begin(ctx)
+    asserts.equals(env, 1, len(_actions(env, "DartHookCompile")), "one DartHookCompile")
+    runs = _actions(env, "DartBuildHook")
+    asserts.equals(env, 1, len(runs), "one DartBuildHook")
+    argv = runs[0].argv if runs else []
+    asserts.equals(env, "iphonesimulator", _flag_value(argv, "--ios-sdk"), "--ios-sdk in %s" % argv)
+    asserts.equals(env, "arm64", _flag_value(argv, "--target-arch"), "--target-arch in %s" % argv)
+    return analysistest.end(env)
+
+# An arm64 simulator: the SDK comes from the C toolchain, not the CPU, so a
+# Mac with Xcode's toolchain only.
+_ios_simulator_hook_library_test = analysistest.make(
+    _ios_simulator_hook_library_impl,
+    config_settings = {"//command_line_option:platforms": str(Label("//flutter/private:ios_sim_arm64"))},
+)
+
+def _ios_hook_frameworks_impl(ctx):
+    """The hook libraries of an iOS simulator app become one tree of frameworks.
+
+    Unless the target says the app embeds that tree, a validation fails the
+    build when a hook built a library, so a hand-written `ios_application`
+    cannot build without them and fail only when it loads one.
+    """
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    wraps = _actions(env, "FlutterIOSHookFrameworks")
+    asserts.equals(env, 1, len(wraps), "one FlutterIOSHookFrameworks")
+    trees = target[OutputGroupInfo].hook_frameworks.to_list()
+    asserts.equals(env, ["Frameworks"], [f.basename for f in trees], "the hook_frameworks output group")
+    checks = _actions(env, "FlutterIOSHookFrameworksCheck")
+
+    # The aspects' own checks (imports) are validations too; only the stamp
+    # is this rule's.
+    stamps = [
+        f
+        for f in getattr(target[OutputGroupInfo], "_validation").to_list()
+        if f.basename == "check.stamp"
+    ]
+    if ctx.attr.embedded:
+        asserts.equals(env, 0, len(checks), "no check when the app embeds the tree")
+        asserts.equals(env, [], stamps, "no validation when the app embeds the tree")
+    else:
+        asserts.equals(env, 1, len(checks), "one FlutterIOSHookFrameworksCheck")
+        argv = checks[0].argv if checks else []
+        asserts.equals(env, str(target.label), _flag_value(argv, "--label"), "--label in %s" % argv)
+        asserts.true(env, _flag_value(argv, "--code-assets-dir") != None, "--code-assets-dir in %s" % argv)
+        asserts.equals(env, 1, len(stamps), "the check is a validation")
+    return analysistest.end(env)
+
+_ios_hook_frameworks_test = analysistest.make(
+    _ios_hook_frameworks_impl,
+    attrs = {"embedded": attr.bool(mandatory = True)},
+    config_settings = {
+        "//command_line_option:compilation_mode": "dbg",
+        "//command_line_option:platforms": str(Label("//flutter/private:ios_sim_arm64")),
+    },
+)
 
 _ios_hook_refused_test = analysistest.make(
     _ios_hook_refused_impl,
@@ -342,7 +403,30 @@ def native_assets_test_suite(name):
         target_compatible_with = ["@platforms//os:macos"],
     )
 
-    # Build hooks do not run for iOS yet.
+    # Build hooks run for the iOS simulator, not yet for a device.
+    _ios_simulator_hook_library_test(
+        name = name + "_ios_simulator_hook_library",
+        target_under_test = "//flutter/tests/dart_asset_fixture/hook_library",
+        target_compatible_with = ["@platforms//os:macos"],
+    )
+
+    # A hand-written `ios_application` (the default) and `flutter_ios_app`
+    # (which copies the hook_frameworks tree to the app root).
+    for embedded in (False, True):
+        suffix = "embedded" if embedded else "not_embedded"
+        flutter_ios_native_frameworks(
+            name = name + "_ios_native_frameworks_" + suffix,
+            application = "//flutter/tests/dart_asset_fixture/app:ios_hook_app",
+            hook_frameworks_embedded = embedded,
+            tags = ["manual"],
+        )
+        _ios_hook_frameworks_test(
+            name = name + "_ios_hook_frameworks_" + suffix,
+            target_under_test = ":" + name + "_ios_native_frameworks_" + suffix,
+            embedded = embedded,
+            target_compatible_with = ["@platforms//os:macos"],
+        )
+
     _ios_hook_refused_test(
         name = name + "_ios_hook_refused",
         target_under_test = "//flutter/tests/dart_asset_fixture/hook_library",
@@ -433,6 +517,9 @@ def native_assets_test_suite(name):
             ":" + name + "_misowned_code_asset",
             ":" + name + "_hook_library",
             ":" + name + "_macos_hook_library",
+            ":" + name + "_ios_simulator_hook_library",
+            ":" + name + "_ios_hook_frameworks_not_embedded",
+            ":" + name + "_ios_hook_frameworks_embedded",
             ":" + name + "_ios_hook_refused",
             ":" + name + "_app_manifest",
             ":" + name + "_macos_app_manifest",

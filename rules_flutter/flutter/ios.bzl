@@ -251,6 +251,28 @@ def flutter_ios_registrant_gen(name, language = "swift", exclude_plugins = [], *
 def flutter_ios_native_frameworks_gen(name, minimum_os_version = IOS_MINIMUM_OS_VERSION, **kwargs):
     """Wraps native dylibs in .frameworks for iOS bundling. See `flutter_ios_native_frameworks`.
 
+    The libraries build hooks built (an iOS simulator app) are the
+    `hook_frameworks` output group: one tree, `<name>/hook_frameworks/Frameworks`,
+    whose framework names only the hooks know. `flutter_ios_app` copies it to
+    the app root; a hand-written `ios_application` does the same with
+    `structured_resources`:
+
+        native.filegroup(
+            name = "my_hook_frameworks",
+            srcs = [":my_native_frameworks"],
+            output_group = "hook_frameworks",
+        )
+        apple_resource_group(
+            name = "my_hook_frameworks_group",
+            structured_resources = [":my_hook_frameworks"],
+            strip_structured_resources_prefixes = ["my_native_frameworks/hook_frameworks"],
+        )
+        # ios_application(..., resources = [":my_hook_frameworks_group"])
+
+    and sets `hook_frameworks_embedded = True` here. Without it, a library a
+    build hook built fails the build, naming the library, so an app can never
+    build without one and fail only when it loads it.
+
     Args:
         name: Name of the target that exposes the `.framework` wrappers of the native dylibs.
         minimum_os_version: Minimum iOS deployment target.

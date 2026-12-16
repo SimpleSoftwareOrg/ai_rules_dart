@@ -637,6 +637,29 @@ def _compile_hook(ctx, launch, sdk, records, dart_closure, script, kernel, packa
         toolchain = Label("//dart:exec_tools_toolchain_type"),
     )
 
+def ios_sdk(ctx, target):
+    """The iOS SDK a hook builds for: `iphoneos` (a device) or `iphonesimulator`.
+
+    Read from the target's C toolchain, which knows which one it links for
+    (`target_gnu_system_name`: apple_support's ends in `-simulator` for a
+    simulator, `arm64-apple-ios15.0-simulator`); the CPU does not tell, as an
+    arm64 Mac runs arm64 simulators. Without a C toolchain an x64 iOS target
+    can only be a simulator, and anything else is taken for a device.
+
+    Args:
+      ctx: A rule context with `BUILD_HOOK_ATTRS`.
+      target: The `hook_target` struct, for iOS.
+
+    Returns:
+      `iphonesimulator` or `iphoneos`, the names `package:code_assets` and
+      `xcrun --sdk` take.
+    """
+    cc_target = getattr(ctx.attr, "_hook_cc_toolchain", None)
+    if cc_target != None and cc_common.CcToolchainInfo in cc_target:
+        system = cc_target[cc_common.CcToolchainInfo].target_gnu_system_name
+        return "iphonesimulator" if system.endswith("-simulator") else "iphoneos"
+    return "iphonesimulator" if target.arch == "x64" else "iphoneos"
+
 def add_target_args(ctx, args, target):
     """Adds the target flags of a hook run (`--target-os`, the API levels).
 
@@ -650,7 +673,7 @@ def add_target_args(ctx, args, target):
     if target.os == "android":
         args.add("--android-api", str(ctx.attr._hook_android_api[BuildSettingInfo].value))
     elif target.os == "ios":
-        args.add("--ios-sdk", "iphonesimulator" if target.arch == "x64" else "iphoneos")
+        args.add("--ios-sdk", ios_sdk(ctx, target))
         _add_minimum_os_args(ctx, args, "ios")
     elif target.os == "macos":
         _add_minimum_os_args(ctx, args, "macos")
@@ -691,32 +714,38 @@ def hook_execution_requirements(network):
 # directory of them", which still holds for both.
 APPLE_HOOK_OSES = ("macos", "ios")
 
-# The `hook_target` OSes whose build and link hooks do not run yet: their
-# actions fail, naming the package. sqlite3, webcrypto and (in rules_flutter)
-# objective_c keep their Bazel replacements on every Apple OS
-# (`apple_hook_replacements.bzl`). Goes when hooks are proven for iOS.
-_REFUSED_HOOK_OSES = ("ios",)
+# The iOS SDKs a build hook does not run for yet: its action fails, naming
+# the package. An iOS simulator app runs its packages' build hooks and embeds
+# each library as a framework (rules_flutter's `flutter_ios_native_frameworks`);
+# a device build needs the device SDK and real signing first. sqlite3,
+# webcrypto and (in rules_flutter) objective_c keep their Bazel replacements
+# on iOS (`apple_hook_replacements.bzl`), so a device app still builds with
+# them.
+_REFUSED_HOOK_SDKS = ("iphoneos",)
 
-# The names `apple_hook_refusal` gives a refused OS.
-_OS_NAMES = {"ios": "iOS", "macos": "macOS"}
+# The `hook_target` OSes whose link hooks do not run yet: an app's link hook
+# action fails, naming the package.
+_REFUSED_LINK_HOOK_OSES = ("ios",)
 
 def apple_hook_refusal(label, package_name, hook, target_os):
-    """The message a hook action on a refused Apple OS fails with.
+    """The message a hook action on a refused Apple target fails with.
 
     Args:
       label: The target that owns the hook.
       package_name: The name of the package whose hook is refused.
-      hook: `build` or `link`.
+      hook: `build` (refused for an iOS device) or `link` (refused for iOS).
       target_os: The hook protocol's OS name.
 
     Returns:
       The message string.
     """
-    names = ", ".join([_OS_NAMES.get(os, os) for os in _REFUSED_HOOK_OSES])
-    return ("%s: the %s hook of package:%s does not run for %s: build hooks are not yet supported on " +
-            "%s targets in rules_dart and rules_flutter. Only sqlite3, webcrypto and " +
-            "objective_c have a Bazel replacement there; another package with a hook cannot be built " +
-            "for %s yet.") % (label, hook, package_name, target_os, names, names)
+    if hook == "build":
+        return ("%s: the build hook of package:%s does not run for an iOS device (the iphoneos SDK) yet: " +
+                "rules_dart and rules_flutter run build hooks for the iOS simulator only. Build the app " +
+                "for a simulator, or replace the hook with a `dart_code_asset` (an overlay), as sqlite3, " +
+                "webcrypto and objective_c have on Apple targets.") % (label, package_name)
+    return ("%s: the link hook of package:%s does not run for %s: link hooks are not yet supported on " +
+            "iOS targets in rules_dart and rules_flutter.") % (label, package_name, target_os)
 
 def _refuse_hook(ctx, outputs, message):
     """Declares `outputs` as the outputs of an action that fails with `message`."""
@@ -741,8 +770,8 @@ def register_hook_actions(ctx, hooks, package, dep_infos):
     if hooks == None or hooks.build_output == None:
         return
     target = hook_target(ctx)
-    if target.os in _REFUSED_HOOK_OSES:
-        # Not run until build hooks are proven for this OS: a consumer that
+    if target.os == "ios" and ios_sdk(ctx, target) in _REFUSED_HOOK_SDKS:
+        # Not run until build hooks are proven for a device: a consumer that
         # reaches the package fails with this message.
         _refuse_hook(ctx, [hooks.build_output, hooks.build_kernel], apple_hook_refusal(ctx.label, package.package_name, "build", target.os))
         return
@@ -814,7 +843,7 @@ def _asset_index(f):
         return f.path
     return None
 
-def native_assets_manifest(ctx, assets, target, name, style = "relative", relative_to = None, lib_dir = "", runfiles_prefix = "", bundle = True, bundle_path = None, format = "dart"):
+def native_assets_manifest(ctx, assets, target, name, style = "relative", relative_to = None, lib_dir = "", runfiles_prefix = "", bundle = True, bundle_path = None, format = "dart", bundle_hook_libraries_only = False):
     """Writes an app's native-assets manifest and bundles its libraries.
 
     One action (`DartNativeAssets`) reads the code assets of every hook
@@ -842,6 +871,11 @@ def native_assets_manifest(ctx, assets, target, name, style = "relative", relati
         `flutter` (`native_assets.json`, compact JSON as the Flutter tool
         writes it: a Flutter app's bundle carries it as
         `NativeAssetsManifest.json`).
+      bundle_hook_libraries_only: With `bundle`, copy only the libraries
+        build hooks built; a `dart_code_asset`'s library, a File the caller
+        embeds itself, is named in the manifest and left out of the bundle.
+        Every bundled name is still checked for a clash (an iOS app embeds
+        both kinds as frameworks, side by side).
 
     Returns:
       `struct(manifest, bundle)`: the manifest File and the bundle directory
@@ -869,6 +903,8 @@ def native_assets_manifest(ctx, assets, target, name, style = "relative", relati
     if bundle:
         bundle_dir = ctx.actions.declare_directory(bundle_path or name + ".native_assets")
         args.add("--bundle", bundle_dir.path)
+        if bundle_hook_libraries_only:
+            args.add("--bundle-hook-libraries-only")
         outputs.append(bundle_dir)
     ctx.actions.run(
         executable = launch.executable,
@@ -907,8 +943,8 @@ def run_link_hook(ctx, launch, sdk, package, records, dart_closure, build_output
     hooks = package.hooks
     out = ctx.actions.declare_directory("%s/%s.link" % (name, package.package_name))
     target_os = hook_target(ctx).os if hasattr(ctx.attr, "_hook_os_macos") else ""
-    if target_os in _REFUSED_HOOK_OSES:
-        # As for build hooks.
+    if target_os in _REFUSED_LINK_HOOK_OSES:
+        # Not run until link hooks are proven for this OS.
         ctx.actions.run_shell(
             outputs = [out] + [asset.file for asset in declared],
             command = "echo \"$1\" >&2; exit 1",

@@ -30,11 +30,44 @@ commands:
     expect:
       exit_code: 0
       test_log_contains: 'OK: build_hooks: sqlite='
+  # An iOS simulator app runs the hooks with the simulator SDK (arm64 on an
+  # Apple silicon Mac) and carries each library as a framework: the bundle is
+  # checked (Frameworks, install names, platform, manifest) and the app runs
+  # on a simulator, calling into every library.
+  - name: an iOS simulator app runs the hooks and embeds their frameworks
+    os: [macos]
+    run: bazel test //:ios_bundle_test //:ios_hooks_test --test_output=errors
+    min_tests_executed: 2
+    expect:
+      exit_code: 0
+      test_log_contains: 'every library loads and answers'
+  # A hand-written `ios_application` embeds the hook libraries only if it
+  # copies the `hook_frameworks` output group and says so; without that the
+  # build fails, naming them, instead of an app that fails when it loads one.
+  - name: a hand-written iOS app that does not embed the hook libraries fails the build
+    os: [macos]
+    run: bazel build --keep_going //:handwritten_native_frameworks_simulator
+    expect:
+      non_zero: true
+      output_contains:
+        - 'build hooks built libcupertino_http.dylib, libnative_add.dylib'
+        - hook_frameworks_embedded = True
+  # For a device the hooks do not run yet: the app's Dart side fails, naming
+  # each package (an `ios_application` for a device needs a provisioning
+  # profile first), and so does the link hook, which runs for no iOS app.
+  - name: an iOS device build refuses the hooks, naming the package
+    os: [macos]
+    run: bazel build -c opt --keep_going --platforms=@rules_flutter//flutter/platforms:ios_arm64 //:app_flutter
+    expect:
+      non_zero: true
+      output_contains:
+        - the build hook of package:native_add does not run for an iOS device (the iphoneos SDK) yet
+        - the link hook of package:native_link does not run for ios
   # Two packages whose hooks build libraries of one name: the app's manifest
   # action fails and names both packages, instead of shipping one of them.
   # Last, because it edits the staged workspace.
   - name: two hook libraries with one name fail, naming both packages
-    os: [linux, macos]
+    os: [linux]
     replace_in_files:
       - path: native_link/hook/build.dart
         from: "name: 'native_link',"
@@ -43,7 +76,23 @@ commands:
     expect:
       non_zero: true
       output_regex:
-        - 'Two code assets would both be bundled as libnative_add\.(so|dylib)'
+        - 'Two code assets would both be bundled as libnative_add\.so'
       output_contains:
+        - (package:native_add)
+        - (package:native_link)
+  # On a Mac, the macOS app and the iOS simulator app, whose framework name
+  # (`native_add.framework`) the two libraries would share too.
+  - name: two hook libraries with one name fail, naming both packages (Apple)
+    os: [macos]
+    replace_in_files:
+      - path: native_link/hook/build.dart
+        from: "name: 'native_link',"
+        to: "name: 'native_add',"
+    run: bazel build --keep_going //:app_flutter //:app_ios_simulator
+    expect:
+      non_zero: true
+      output_contains:
+        - Two code assets would both be bundled as libnative_add.dylib
+        - Two code assets would both be bundled as native_add.framework
         - (package:native_add)
         - (package:native_link)

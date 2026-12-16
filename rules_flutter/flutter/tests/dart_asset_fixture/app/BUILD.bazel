@@ -31,3 +31,19 @@ flutter_test(
         "//flutter/tests/registrant_twin_fixture/app",
     ],
 )
+
+# An iOS app whose only native code is a build hook's: the hook libraries of
+# an iOS simulator app become one tree of frameworks (`native_assets_test`).
+# Only analysed.
+flutter_application(
+    name = "ios_hook_app",
+    package_name = "ios_hook_app",
+    main = "main.dart",
+    tags = ["manual"],
+    target_compatible_with = select({
+        "@platforms//os:ios": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    visibility = ["//flutter/tests:__pkg__"],
+    deps = ["//flutter/tests/dart_asset_fixture/hook_library"],
+)

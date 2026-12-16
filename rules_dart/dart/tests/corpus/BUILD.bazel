@@ -191,7 +191,7 @@ dart_code_asset(
     prebuilt = ":prebuilt_library",
 )
 
-# Link hooks do not run for iOS yet (`_REFUSED_HOOK_OSES` in
+# Link hooks do not run for iOS yet (`_REFUSED_LINK_HOOK_OSES` in
 # `build_hooks.bzl`): there the action fails by design, so `//...` skips it.
 dart_link_hook(
     name = "link_hook",

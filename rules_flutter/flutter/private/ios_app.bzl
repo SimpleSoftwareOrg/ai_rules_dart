@@ -19,6 +19,7 @@ load("//flutter/private:constants.bzl", _IOS_MINIMUM_OS_VERSION = "IOS_MINIMUM_O
 load("//flutter/private:flutter_apple_plugins_aggregator.bzl", _flutter_apple_plugins_aggregator = "flutter_apple_plugins_aggregator")
 load(
     "//flutter/private:flutter_ios_application.bzl",
+    _HOOK_FRAMEWORKS_DIR = "HOOK_FRAMEWORKS_DIR",
     _flutter_ios_application = "flutter_ios_application",
     _flutter_ios_framework_rule = "flutter_ios_framework",
     _flutter_ios_model_application_rule = "flutter_ios_model_application",
@@ -265,6 +266,28 @@ def _ios_build_native_frameworks(name, application, patching, internal_tags):
         application = application,
         minimum_os_version = patching.minimum_os_version,
         allow_non_macho = patching.allow_non_macho,
+        hook_frameworks_embedded = True,
+        tags = internal_tags,
+    )
+
+    # 6a. The frameworks of the libraries build hooks built: one tree, the
+    #     app's `Frameworks` directory, whose names only the hooks know. It
+    #     goes to the app root, stripped of the target's own directory, so it
+    #     merges with the `Frameworks` the imported frameworks fill, and
+    #     rules_apple signs all of them. An app without hook libraries gets an
+    #     empty tree.
+    native.filegroup(
+        name = "__%s_hook_frameworks" % name,
+        srcs = [":__%s_native_frameworks" % name],
+        output_group = "hook_frameworks",
+        tags = internal_tags,
+    )
+    apple_resource_group(
+        name = "__%s_hook_frameworks_group" % name,
+        structured_resources = [":__%s_hook_frameworks" % name],
+        strip_structured_resources_prefixes = [
+            "__%s_native_frameworks/%s" % (name, _HOOK_FRAMEWORKS_DIR),
+        ],
         tags = internal_tags,
     )
 
@@ -487,7 +510,7 @@ def _ios_emit_rules_apple_bundle(name, bundle):
         launch_storyboard = bundle.actual_launch_storyboard,
         provisioning_profile = bundle.provisioning_profile,
         app_icons = bundle.app_icons,
-        resources = bundle.resources + ["__%s_privacy_manifests" % name] + root_assets,
+        resources = bundle.resources + ["__%s_privacy_manifests" % name, "__%s_hook_frameworks_group" % name] + root_assets,
         deps = [
             "__%s_runner" % name,
             "__%s_app_bundle" % name,
@@ -530,6 +553,13 @@ def _ios_emit_xtool_bundle(name, bundle, invalid_version_error, runner):
     )
     forwarded_kwargs = {k: v for k, v in bundle.kwargs.items() if k in valid_xtool_kwargs}
     unsupported_kwargs = [k for k in bundle.kwargs if k not in valid_xtool_kwargs]
+
+    # The frameworks of the build hook libraries (step 6a): the tree's
+    # contents expand into the bundle's `Frameworks`, as a tree artifact
+    # named without a bundle extension does in `additional_contents`.
+    forwarded_kwargs["additional_contents"] = forwarded_kwargs.get("additional_contents", {}) | {
+        ":__%s_hook_frameworks" % name: "Frameworks",
+    }
     _flutter_xtool_ios_bundle(
         name = name,
         app_name = bundle.display_name,

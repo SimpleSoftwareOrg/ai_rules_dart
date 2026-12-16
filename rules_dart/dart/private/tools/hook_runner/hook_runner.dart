@@ -196,6 +196,9 @@ ArgParser _manifestParser() => ArgParser()
   ..addMultiOption('assets', splitCommas: false)
   ..addOption('manifest', mandatory: true)
   ..addOption('bundle')
+  // With --bundle: copy only the libraries build hooks built. A
+  // `dart_code_asset`'s library is a File the app's rules embed themselves.
+  ..addFlag('bundle-hook-libraries-only')
   ..addOption(
     'style',
     allowed: ['relative', 'basename', 'runfiles', 'framework'],
@@ -716,6 +719,7 @@ int writeManifest(ArgResults args) {
   final target = Target.fromString(args['target'] as String);
   final style = args['style'] as String;
   final bundle = args['bundle'] as String?;
+  final hookLibrariesOnly = args['bundle-hook-libraries-only'] as bool;
   final libDir = args['lib-dir'] as String;
   final relativeTo = args['relative-to'] as String?;
   if (bundle != null) Directory(bundle).createSync(recursive: true);
@@ -731,7 +735,13 @@ int writeManifest(ArgResults args) {
       if (!encoded.isCodeAsset) continue;
       final CodeAsset asset = encoded.asCodeAsset;
       // A hook's output is a directory; a `dart_code_asset`'s index a file.
-      if (!dir.endsWith('.json')) hookAssets.add(asset);
+      final bool fromHook = !dir.endsWith('.json');
+      if (fromHook) hookAssets.add(asset);
+      final String? unsupported = unsupportedLinkMode(asset);
+      if (unsupported != null) {
+        stderr.write(unsupported);
+        return 1;
+      }
       final String? previous = owners[asset.id];
       if (previous != null) {
         stderr.writeln(
@@ -745,7 +755,7 @@ int writeManifest(ArgResults args) {
         final source = File.fromUri(asset.file!);
         final String name = source.uri.pathSegments.last;
         final String? clash = bundled.add(
-          libDir.isEmpty ? name : '$libDir/$name',
+          bundledName(name, style: style, libDir: libDir),
           source.absolute.path,
           asset.id,
         );
@@ -762,6 +772,7 @@ int writeManifest(ArgResults args) {
             asset,
             style: style,
             bundle: bundle,
+            copy: !hookLibrariesOnly || fromHook,
             libDir: libDir,
             relativeTo: relativeTo,
             runfilesPrefix: args['runfiles-prefix'] as String,
@@ -805,6 +816,7 @@ KernelAssetPath _kernelPath(
   CodeAsset asset, {
   required String style,
   required String? bundle,
+  required bool copy,
   required String libDir,
   required String? relativeTo,
   required String runfilesPrefix,
@@ -827,7 +839,7 @@ KernelAssetPath _kernelPath(
   final source = File.fromUri(asset.file!);
   final String name = source.uri.pathSegments.last;
   final inBundle = libDir.isEmpty ? name : '$libDir/$name';
-  if (bundle != null) {
+  if (bundle != null && copy) {
     final target = File('$bundle/$inBundle')
       ..parent.createSync(recursive: true);
     if (!target.existsSync()) source.copySync(target.path);
@@ -864,16 +876,4 @@ KernelAssetPath _kernelPath(
       ].join('/');
       return KernelAssetRelativePath(Uri.file(rel));
   }
-}
-
-/// The framework an Apple app wraps a bundled library in, as flutter_tools
-/// names it (`frameworkUri`): `.dylib` and a leading `lib` dropped, then only
-/// `[A-Za-z0-9_-]` kept.
-String frameworkName(String fileName) {
-  var name = fileName;
-  if (name.endsWith('.dylib')) {
-    name = name.substring(0, name.length - '.dylib'.length);
-    if (name.startsWith('lib')) name = name.substring(3);
-  }
-  return name.replaceAll(RegExp('[^A-Za-z0-9_-]'), '');
 }

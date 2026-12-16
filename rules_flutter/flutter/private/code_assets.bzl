@@ -27,13 +27,13 @@ visibility(["//flutter/..."])
 # What a rule that writes the manifest adds to its `attrs`.
 FLUTTER_CODE_ASSETS_ATTRS = NATIVE_ASSETS_APP_ATTRS | HOOK_TARGET_ATTRS
 
-# The OSes whose app embeds each library of the closure as a File (an iOS
-# framework) rather than one bundle directory. Only a `dart_code_asset`'s
-# library is a File known at analysis; a library a build hook built is inside
-# the hook's output directory, and the manifest action refuses it there,
-# naming the package (`hook_runner manifest` without `--bundle`). A macOS app
-# takes the bundle directory, as Linux does, and `flutter_macos_native_libs`
-# copies its files into `Contents/Frameworks`.
+# The OSes whose app embeds each `dart_code_asset` library of the closure as
+# a File (an iOS framework of its own, through rules_apple's framework
+# import) beside the bundle directory of the libraries build hooks built. A
+# hook's libraries are named only when it runs, so `flutter_ios_native_frameworks`
+# wraps each file of that directory in a framework in its action. A macOS app
+# takes the bundle directory alone, as Linux does, and
+# `flutter_macos_native_libs` copies its files into `Contents/Frameworks`.
 _LIBRARIES_AS_FILES_OSES = ("ios",)
 
 # As the Flutter tool writes a manifest with no assets.
@@ -89,8 +89,9 @@ def flutter_code_assets(ctx, runfiles = False, runfiles_cwd = ""):
     Returns:
       `struct(manifest, bundled, bundled_code_assets, any, data_assets)`: the
       manifest File; a list holding the bundle directory (empty when nothing
-      is bundled), or on iOS the code-asset libraries themselves;
-      the same as `FlutterApplicationInfo.bundled_code_assets`,
+      is bundled), or on iOS the `dart_code_asset` libraries themselves and
+      the bundle directory of the libraries build hooks built; the same as
+      `FlutterApplicationInfo.bundled_code_assets`,
       `struct(directory, libraries)`; whether the closure has any code assets
       (a debug entry module embeds the manifest only then); and the
       closure's `flutter_data_asset`s.
@@ -126,25 +127,28 @@ def flutter_code_assets(ctx, runfiles = False, runfiles_cwd = ""):
             format = "flutter",
         )
     elif target.os in _LIBRARIES_AS_FILES_OSES:
-        # Every library here is a `dart_code_asset`'s, a File known now: the
-        # iOS rules embed each as they embed `native_libs`. Build hooks do not
-        # run for iOS yet (their actions fail, naming the package).
+        # A `dart_code_asset`'s library is a File known now: the iOS rules
+        # embed each as they embed `native_libs`. The libraries build hooks
+        # built go to the bundle directory, which the iOS rules wrap file by
+        # file (a build hook runs for the simulator; for a device its action
+        # fails, naming the package). The manifest action checks the
+        # framework names of both kinds together.
         result = native_assets_manifest(
             ctx,
             assets,
             "%s_%s" % (target.os, target.arch),
             ctx.label.name,
             style = _style(target.os),
-            bundle = False,
             format = "flutter",
+            bundle_hook_libraries_only = True,
         )
 
         # lint-allow: depset-flatten terminal: an Apple app embeds each code-asset library by name
         libraries = [f for f in assets.to_list() if not f.is_directory and not f.basename.endswith(".json")]
         return struct(
             manifest = result.manifest,
-            bundled = libraries,
-            bundled_code_assets = struct(directory = None, libraries = libraries),
+            bundled = libraries + [result.bundle],
+            bundled_code_assets = struct(directory = result.bundle, libraries = libraries),
             any = True,
             data_assets = data_assets,
         )
@@ -164,29 +168,6 @@ def flutter_code_assets(ctx, runfiles = False, runfiles_cwd = ""):
         any = True,
         data_assets = data_assets,
     )
-
-def apple_code_asset_libraries(label, app_info):
-    """The code-asset libraries an iOS app embeds: `bundled_code_assets.libraries`.
-
-    Build hooks do not run for iOS yet, so every code-asset library of an iOS
-    app is known by name. A directory, whose files only a hook names, fails
-    rather than ship without its libraries. (A macOS app takes the bundle
-    directory, as Linux does.)
-
-    Args:
-      label: The target that embeds them, for the message.
-      app_info: The application's `FlutterApplicationInfo`.
-
-    Returns:
-      list[File]: the libraries.
-    """
-    code_assets = app_info.bundled_code_assets
-    if code_assets.directory:
-        fail(
-            "%s: the application's bundled_code_assets names a directory (%s); an Apple app " % (label, code_assets.directory.short_path) +
-            "embeds code-asset libraries by name only, from bundled_code_assets.libraries.",
-        )
-    return code_assets.libraries
 
 def native_asset_framework_name(filename):
     """Derive the framework name for a bundled native-asset dylib on Apple.
