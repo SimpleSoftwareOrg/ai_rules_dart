@@ -153,6 +153,14 @@ def _compile(added, runs, **kw):
     )
     flutter_kernel_module_action(ctx = fake_ctx, tools = fake_tools, module = module, options = options)
 
+def _recorded_flags(added):
+    """Returns flag names recorded from `add` and non-empty `add_all(..., before_each = ...)` calls."""
+    return (
+        [a for a in added if type(a) == "string"] +
+        [a[0] for a in added if type(a) == "tuple"] +
+        [a.before_each for a in added if type(a) == "struct" and a.values]
+    )
+
 def _library_unused_inputs_test_impl(ctx):
     env = unittest.begin(ctx)
     added = []
@@ -175,7 +183,7 @@ def _library_unused_inputs_test_impl(ctx):
         runs[0]["unused_inputs_list"].basename,
         "the list file sits next to the module output",
     )
-    flags = [a for a in added if type(a) == "string"] + [a[0] for a in added if type(a) == "tuple"]
+    flags = _recorded_flags(added)
     for flag in ["--unused-inputs-list", "--own-source-file", "--input-source"]:
         asserts.true(
             env,
@@ -248,7 +256,7 @@ def _default_no_list_test_impl(ctx):
         runs[0]["unused_inputs_list"] == None,
         "the default registers the historical action with no list",
     )
-    flags = [a for a in added if type(a) == "string"] + [a[0] for a in added if type(a) == "tuple"]
+    flags = _recorded_flags(added)
     asserts.true(
         env,
         "--unused-inputs-list" not in flags,
