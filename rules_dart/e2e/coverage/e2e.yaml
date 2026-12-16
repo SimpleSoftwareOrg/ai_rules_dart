@@ -1,8 +1,8 @@
 schema: mivr-e2e-spec/1
-# `bazel coverage` of the fixture, then its tests. CI also checks the combined
-# report with `bazel run //:lcov_check -- <copy of the report>` and covers the
-# ruleset's own `//dart/runfiles` from the root workspace; the runner cannot
-# hand `lcov_check` an absolute report path, so those two steps stay in CI.
+# `bazel coverage` of the fixture, then its tests, then warm incremental
+# coverage checks verifying `DartCoverageMap` `unused_inputs_list` caching.
+# CI also checks the combined report with `bazel run //:lcov_check -- <copy of the report>`
+# and covers the ruleset's own `//dart/runfiles` from the root workspace.
 commands:
   - name: coverage
     run: bazel coverage --combined_report=lcov --instrumentation_filter=^// --instrument_test_targets=false //...
@@ -10,3 +10,127 @@ commands:
   - name: test
     run: bazel test --test_output=errors //...
     min_tests_executed: 1
+  - name: incremental_init
+    run: bazel coverage --disk_cache= --subcommands --combined_report=lcov --instrumentation_filter=^//incremental --instrument_test_targets=false //incremental:incremental_test
+  - name: check_init_lcov
+    run: bazel run //incremental:check_report -- --file=incremental/plain/lib/plain_a.dart --executed=5 --unexecuted=3
+  - name: check_init_set_lcov
+    run: bazel run //incremental:check_report -- --file=incremental/set/lib/set_a.dart --executed=5 --unexecuted=3
+  - name: body_edit_plain_source_skips_coverage_map
+    run: bazel coverage --disk_cache= --subcommands --combined_report=lcov --instrumentation_filter=^//incremental --instrument_test_targets=false //incremental:incremental_test
+    replace_in_files:
+      incremental/plain/lib/plain_a.dart:
+        - find: "return n + 1;"
+          replace: "return n + 2;"
+    expect:
+      output_not_contains:
+        - "Mapping coverage sources of //incremental:incremental_test"
+  - name: check_body_edit_lcov
+    run: bazel run //incremental:check_report -- --file=incremental/plain/lib/plain_a.dart --executed=5 --unexecuted=3
+  - name: add_plain_source_reruns_coverage_map
+    run: bazel coverage --disk_cache= --subcommands --combined_report=lcov --instrumentation_filter=^//incremental --instrument_test_targets=false //incremental:incremental_test
+    write_files:
+      incremental/plain/lib/plain_b.dart: |
+        int plainB(int n) {
+          if (n < 0) {
+            return -1;
+          }
+          return n * 3;
+        }
+    replace_in_files:
+      incremental/plain/BUILD.bazel:
+        - find: '"lib/plain_a.dart",'
+          replace: "\"lib/plain_a.dart\",\n        \"lib/plain_b.dart\","
+      incremental/test/incremental_test.dart:
+        - find: "import 'package:incremental_plain/plain_a.dart';"
+          replace: "import 'package:incremental_plain/plain_a.dart';\nimport 'package:incremental_plain/plain_b.dart';"
+        - find: "if (plainA(5) <= 0) {"
+          replace: "if (plainB(2) <= 0) {\n    throw StateError('unexpected plainB(2)');\n  }\n  if (plainA(5) <= 0) {"
+    expect:
+      output_contains:
+        - "Mapping coverage sources of //incremental:incremental_test"
+  - name: check_added_plain_lcov
+    run: bazel run //incremental:check_report -- --file=incremental/plain/lib/plain_b.dart --executed=5 --unexecuted=3
+  - name: rename_plain_source_reruns_coverage_map
+    run: bazel coverage --disk_cache= --subcommands --combined_report=lcov --instrumentation_filter=^//incremental --instrument_test_targets=false //incremental:incremental_test
+    write_files:
+      incremental/plain/lib/plain_c.dart: |
+        int plainC(int n) {
+          if (n < 0) {
+            return -1;
+          }
+          return n * 4;
+        }
+    replace_in_files:
+      incremental/plain/BUILD.bazel:
+        - find: '"lib/plain_b.dart",'
+          replace: '"lib/plain_c.dart",'
+      incremental/test/incremental_test.dart:
+        - find: "import 'package:incremental_plain/plain_b.dart';"
+          replace: "import 'package:incremental_plain/plain_c.dart';"
+        - find: "if (plainB(2) <= 0) {\n    throw StateError('unexpected plainB(2)');\n  }"
+          replace: "if (plainC(2) <= 0) {\n    throw StateError('unexpected plainC(2)');\n  }"
+    expect:
+      output_contains:
+        - "Mapping coverage sources of //incremental:incremental_test"
+  - name: check_renamed_plain_lcov
+    run: bazel run //incremental:check_report -- --file=incremental/plain/lib/plain_c.dart --executed=5 --unexecuted=3 --absent-file=incremental/plain/lib/plain_b.dart
+  - name: edit_srcs_dir_file_reruns_coverage_map
+    run: bazel coverage --disk_cache= --subcommands --combined_report=lcov --instrumentation_filter=^//incremental --instrument_test_targets=false //incremental:incremental_test
+    replace_in_files:
+      incremental/set/lib/set_a.dart:
+        - find: "  return n + 10;"
+          replace: "  if (n > 100) {\n    return n + 100;\n  }\n  return n + 20;"
+    expect:
+      output_contains:
+        - "Mapping coverage sources of //incremental:incremental_test"
+  - name: check_edited_srcs_dir_lcov
+    run: bazel run //incremental:check_report -- --file=incremental/set/lib/set_a.dart --executed=5 --executed=8 --unexecuted=3 --unexecuted=6
+  - name: add_srcs_dir_file_reruns_coverage_map
+    run: bazel coverage --disk_cache= --subcommands --combined_report=lcov --instrumentation_filter=^//incremental --instrument_test_targets=false //incremental:incremental_test
+    write_files:
+      incremental/set/lib/set_b.dart: |
+        int setB(int n) {
+          if (n < 0) {
+            return -1;
+          }
+          return n + 30;
+        }
+    replace_in_files:
+      incremental/set/BUILD.bazel:
+        - find: '"lib/set_a.dart",'
+          replace: "\"lib/set_a.dart\",\n        \"lib/set_b.dart\","
+      incremental/test/incremental_test.dart:
+        - find: "import 'package:incremental_set/set_a.dart';"
+          replace: "import 'package:incremental_set/set_a.dart';\nimport 'package:incremental_set/set_b.dart';"
+        - find: "if (setA(5) <= 0) {"
+          replace: "if (setB(2) <= 0) {\n    throw StateError('unexpected setB(2)');\n  }\n  if (setA(5) <= 0) {"
+    expect:
+      output_contains:
+        - "Mapping coverage sources of //incremental:incremental_test"
+  - name: check_added_srcs_dir_lcov
+    run: bazel run //incremental:check_report -- --file=incremental/set/lib/set_b.dart --executed=5 --unexecuted=3
+  - name: rename_srcs_dir_file_reruns_coverage_map
+    run: bazel coverage --disk_cache= --subcommands --combined_report=lcov --instrumentation_filter=^//incremental --instrument_test_targets=false //incremental:incremental_test
+    write_files:
+      incremental/set/lib/set_c.dart: |
+        int setC(int n) {
+          if (n < 0) {
+            return -1;
+          }
+          return n + 40;
+        }
+    replace_in_files:
+      incremental/set/BUILD.bazel:
+        - find: '"lib/set_b.dart",'
+          replace: '"lib/set_c.dart",'
+      incremental/test/incremental_test.dart:
+        - find: "import 'package:incremental_set/set_b.dart';"
+          replace: "import 'package:incremental_set/set_c.dart';"
+        - find: "if (setB(2) <= 0) {\n    throw StateError('unexpected setB(2)');\n  }"
+          replace: "if (setC(2) <= 0) {\n    throw StateError('unexpected setC(2)');\n  }"
+    expect:
+      output_contains:
+        - "Mapping coverage sources of //incremental:incremental_test"
+  - name: check_renamed_srcs_dir_lcov
+    run: bazel run //incremental:check_report -- --file=incremental/set/lib/set_c.dart --executed=5 --unexecuted=3 --absent-file=incremental/set/lib/set_b.dart
