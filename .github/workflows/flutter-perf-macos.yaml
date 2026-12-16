@@ -50,7 +50,7 @@ jobs:
     runs-on: macos-latest
     concurrency:
       # A slot of its own: a benchmark never holds the macOS jobs of a release's proof runs (runner_slots.py, outside_problems).
-      group: rb-mac-perf
+      group: rb-mac-perf${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
       queue: max
     timeout-minutes: 45
     steps:

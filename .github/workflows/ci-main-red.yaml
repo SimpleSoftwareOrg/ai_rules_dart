@@ -19,7 +19,7 @@ jobs:
       issues: write
     concurrency:
       # The short jobs that decide or report share one slot with the conclusions (runner-slots.json gives CI the rest).
-      group: rb-tiny-conclusion
+      group: rb-tiny-conclusion${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
       queue: max
     timeout-minutes: 5
     steps:

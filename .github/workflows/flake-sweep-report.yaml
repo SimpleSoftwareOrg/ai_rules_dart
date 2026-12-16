@@ -26,7 +26,7 @@ jobs:
     runs-on: ubuntu-slim
     concurrency:
       # One slot for all background jobs (nightlies, perf, agents, caches, reports): runner-slots.json gives CI the rest.
-      group: rb-full
+      group: rb-full${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
       queue: max
     timeout-minutes: 10
     permissions:

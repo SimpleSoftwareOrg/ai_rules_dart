@@ -5,6 +5,12 @@
 # for every event, every leg of the matrix and, for a matrix built at run time, every leg index up to 256 with unknown matrix values.
 # A value that depends on anything else (a ref, a run id, an input, an output) is unbounded, and that fails. Such a value may choose an
 # entry of a list that stands in the expression (the slots of CI, runner_slots.py): then each entry counts.
+# UNLIMITED MODE (config.unlimited, from runner-slots.json "unlimited"): a group that ends with the suffix of runner_slots.py
+# (SUFFIX: the run, the job, the leg) is a group of the job's own. Such jobs are not counted: only GitHub's concurrency limit
+# of the organization holds for them. Every other job is counted as before, against the caps; the suffix fails when the mode
+# is off.
+
+def SUFFIX: "${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}";
 
 def U: "\u0000unknown";
 def UF: "\u0000falsy";
@@ -194,6 +200,9 @@ def triggers:
          elif ($os | index("nonstandard")) then {id: $id, error: "runs-on names a runner that is not a standard GitHub-hosted one (zero spend: no larger runner)"}
          elif ($os - ["self"] | length) == 0 then {id: $id, os: [], groups: [], pairs: []}
          elif $conc.group == null then {id: $id, error: "runs on GitHub-hosted runners without a job-level concurrency group"}
+         elif $cfg.unlimited and ($conc.group | type) == "string" and ($conc.group | endswith(SUFFIX)) then
+           (if $conc.queue != "max" then {id: $id, error: "a budget group needs queue: max, or a pending job of it is cancelled by the next one"}
+            else {id: $id, os: ($os - ["self"]), unlimited: true} end)
          elif ($groups | index(U)) then {id: $id, error: "its concurrency group can take unbounded values: \($conc.group)"}
          elif (($groups | any(startswith("rb-"))) and ($conc.queue != "max") and (($cfg.replace_pending // []) | index($id) | not))
          then {id: $id, error: "a budget group needs queue: max, or a pending job of it is cancelled by the next one"}
@@ -216,9 +225,11 @@ def triggers:
     "",
     "job | runners | group values",
     ($jobs[] | select(.pairs) | "\(.id) | \(.os | join("+") | if . == "" then "self-hosted only" else . end) | \(.groups | length): \(.groups | if length > 4 then (.[0:3] + ["...", .[-1]]) else . end | join(" "))"),
+    ($jobs[] | select(.unlimited) | "\(.id) | \(.os | join("+")) | a group of each job's own (unlimited mode)"),
     ($ext[] | "external group \(.id) | one call at a time | linux \(.linux), macos \(.macos): \(.why)"),
     "",
     ($pools[] as $p | "pool \($p): linux \(poolcount($p; "linux"))\($cfg.pools[$p].linux // null | if . then " (cap \(.))" else "" end), macos \(poolcount($p; "macos"))\($cfg.pools[$p].macos // null | if . then " (cap \(.))" else "" end)"),
+    (if $cfg.unlimited then "UNLIMITED MODE (runner-slots.json): \([$jobs[] | select(.unlimited)] | length) jobs take a group of their own and are not counted here; only GitHub's concurrency limit of the organization holds for them. The counts below are the jobs that keep a group: releases, their gates, the agents and the self-hosted Mac's routing." else empty end),
     "Linux side: \([$pools[] as $p | poolcount($p; "linux") | tostring] + [$ext[] | select(.linux > 0) | .linux | tostring] | join(" + ")) = \($linux) of \($cfg.caps.linux)",
     "macOS: \([$pools[] as $p | poolcount($p; "macos") | tostring] + [$ext[] | select(.macos > 0) | .macos | tostring] | join(" + ")) = \($macos) of \($cfg.caps.macos)",
     "",
