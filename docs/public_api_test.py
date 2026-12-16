@@ -239,6 +239,7 @@ class Scope:
         self.tree = tree
         self.path = path
         self.names = {}  # name -> ("load", path or None, label, symbol) | ("assign", node) | ("def", node)
+        self.mutations = {}  # name -> [("setitem", key_node, value_node) | ("update", call_node)]
         self.visibility = None
         lines = (tree.files.get(path) or "").splitlines()
         self.is_shim = any(line.strip() == "# public-api: shim" for line in lines[:5])
@@ -261,12 +262,21 @@ class Scope:
                         self.names[kw.arg] = ("load", target, label, kw.value.value)
                 elif name == "visibility" and stmt.value.args:
                     self.visibility = ast.literal_eval(stmt.value.args[0])
+                elif (
+                    isinstance(stmt.value.func, ast.Attribute)
+                    and stmt.value.func.attr == "update"
+                    and isinstance(stmt.value.func.value, ast.Name)
+                ):
+                    self.mutations.setdefault(stmt.value.func.value.id, []).append(("update", stmt.value))
             elif isinstance(stmt, ast.FunctionDef):
                 self.names[stmt.name] = ("def", stmt)
             elif isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
                 target = stmt.targets[0]
                 if isinstance(target, ast.Name):
                     self.names[target.id] = ("assign", stmt.value)
+                    self.mutations.pop(target.id, None)
+                elif isinstance(target, ast.Subscript) and isinstance(target.value, ast.Name):
+                    self.mutations.setdefault(target.value.id, []).append(("setitem", target.slice, stmt.value))
                 elif isinstance(target, ast.Tuple):
                     # `Info, _new_info = provider(init = ...)`: the first name is the provider.
                     for i, elt in enumerate(target.elts):
@@ -308,33 +318,82 @@ class Resolver:
             return self.lookup(path, binding[1].id, depth + 1) or (path, binding, name)
         return (path, binding, name)
 
-    def resolve_expr(self, path, node):
-        """(path, node) of an expression, following a bare name to what it names."""
+    def resolve_expr(self, path, node, depth=0):
+        """(path, node) of an expression, following bare names and string-keyed dict subscripts."""
+        if depth > 20:
+            return (path, None)
         if isinstance(node, ast.Name):
             found = self.lookup(path, node.id)
             if found and found[1][0] == "assign":
-                return self.resolve_expr(found[0], found[1][1])
+                return self.resolve_expr(found[0], found[1][1], depth + 1)
             return (path, None)
+        if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, str):
+            entries, _ = self.dict_entries(path, node.value)
+            if node.slice.value in entries:
+                vp, v = entries[node.slice.value]
+                return self.resolve_expr(vp, v, depth + 1)
         return (path, node)
+
+    def _merge_call_dict(self, path, call_node, merge, entries):
+        """Merges positional dict args and keyword entries from `dict()`, `dicts.add()`, or `.update()`."""
+        for arg in call_node.args:
+            merge(path, arg)
+        for kw in call_node.keywords:
+            if kw.arg is None:
+                merge(path, kw.value)
+            else:
+                entries[kw.arg] = (path, kw.value)
 
     def dict_entries(self, path, node, depth=0):
         """({key: (path, value node)}, [what could not be read]) of a dict expression.
 
-        Reads dict literals, names, `|`, `dict()`, `dicts.add()`, a comprehension that keeps some keys of
-        another dict, and a call of a function of this repository that returns one of these.
+        Reads dict literals, names (including post-assignment subscript writes and `.update()` calls),
+        `|`, `dict()`, `dicts.add()`, a comprehension that keeps some keys of another dict, and a call
+        of a function of this repository that returns one of these.
         """
         entries, unread = {}, []
         if depth > 20:
             return entries, ["(too deep)"]
-        path, resolved = self.resolve_expr(path, node)
-        if resolved is None:
-            return entries, ["`%s`" % ast.unparse(node)]
-        node = resolved
 
         def merge(sub_path, sub_node):
             sub, missing = self.dict_entries(sub_path, sub_node, depth + 1)
             entries.update(sub)
             unread.extend(missing)
+
+        if isinstance(node, ast.Name):
+            scope = self.scope(path)
+            binding = scope.names.get(node.id)
+            if binding is None:
+                return entries, ["`%s`" % node.id]
+            if binding[0] == "load":
+                if binding[1] is None:
+                    return entries, ["`%s`" % node.id]
+                return self.dict_entries(binding[1], ast.Name(id=binding[3]), depth + 1)
+            if binding[0] == "assign":
+                merge(path, binding[1])
+                for mut in scope.mutations.get(node.id, []):
+                    if mut[0] == "setitem":
+                        key, value = mut[1], mut[2]
+                        if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                            entries[key.value] = (path, value)
+                        else:
+                            unread.append("`%s`" % ast.unparse(key))
+                    elif mut[0] == "update":
+                        self._merge_call_dict(path, mut[1], merge, entries)
+                return entries, unread
+            return entries, ["`%s`" % node.id]
+
+        if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, str):
+            sub, missing = self.dict_entries(path, node.value, depth + 1)
+            if node.slice.value in sub:
+                merge(*sub[node.slice.value])
+                return entries, unread
+            return entries, missing or ["`%s`" % ast.unparse(node)]
+
+        path, resolved = self.resolve_expr(path, node)
+        if resolved is None:
+            return entries, ["`%s`" % ast.unparse(node)]
+        node = resolved
 
         if isinstance(node, ast.Dict):
             for key, value in zip(node.keys, node.values):
@@ -348,13 +407,7 @@ class Resolver:
             merge(path, node.left)
             merge(path, node.right)
         elif isinstance(node, ast.Call) and call_name(node) in ("dict", "dicts.add"):
-            for arg in node.args:
-                merge(path, arg)
-            for kw in node.keywords:
-                if kw.arg is None:
-                    merge(path, kw.value)
-                else:
-                    entries[kw.arg] = (path, kw.value)
+            self._merge_call_dict(path, node, merge, entries)
         elif isinstance(node, ast.DictComp) and self._kept_keys(path, node) is not None:
             source = node.generators[0].iter.func.value
             sub, missing = self.dict_entries(path, source, depth + 1)
@@ -492,27 +545,199 @@ def docstring_args(fn):
     return args
 
 
-def forwarded_rule(resolver, path, fn, depth=0):
-    """(path, rule call) a macro passes its `**kwargs` to, or None."""
-    kwarg = fn.args.kwarg.arg if fn.args.kwarg else None
-    if not kwarg or depth > 5:
-        return None
+def _derived_kwarg_vars(resolver, path, fn, kwarg_var, allow_keys, exclude_keys):
+    """Local dict variables in `fn` derived from `kwarg_var`, as {var: (allow_keys, exclude_keys, popped)}."""
+    base_exclude = set(exclude_keys or ())
+    popped = set()
+    for node in ast.walk(fn):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "pop"
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == kwarg_var
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, str)
+        ):
+            popped.add(node.args[0].value)
+
+    derived = {kwarg_var: (allow_keys, base_exclude, popped)}
+    for stmt in ast.walk(fn):
+        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
+            var = stmt.targets[0].id
+            val = stmt.value
+            if isinstance(val, ast.DictComp) and len(val.generators) == 1:
+                gen = val.generators[0]
+                if (
+                    isinstance(gen.iter, ast.Call)
+                    and isinstance(gen.iter.func, ast.Attribute)
+                    and gen.iter.func.attr == "items"
+                    and isinstance(gen.iter.func.value, ast.Name)
+                    and gen.iter.func.value.id in derived
+                ):
+                    parent_allow, parent_exclude, parent_popped = derived[gen.iter.func.value.id]
+                    derived[var] = (parent_allow, set(parent_exclude), set(parent_popped))
+                elif any(isinstance(n, ast.Name) and n.id in derived for n in ast.walk(val)):
+                    keys = resolver.string_list(path, gen.iter)
+                    if keys is not None:
+                        parent_allow, parent_exclude, parent_popped = derived[kwarg_var]
+                        allowed = set(keys) if parent_allow is None else (set(keys) & parent_allow)
+                        derived[var] = (allowed, set(parent_exclude), set(parent_popped))
+        elif isinstance(stmt, ast.For):
+            keys = resolver.string_list(path, stmt.iter)
+            if keys is None:
+                continue
+            targets = [
+                n.targets[0].value.id
+                for n in ast.walk(stmt)
+                if isinstance(n, ast.Assign)
+                and len(n.targets) == 1
+                and isinstance(n.targets[0], ast.Subscript)
+                and isinstance(n.targets[0].value, ast.Name)
+                and any(isinstance(r, ast.Name) and r.id in derived for r in ast.walk(n.value))
+            ]
+            for var in targets:
+                parent_allow, parent_exclude, parent_popped = derived[kwarg_var]
+                allowed = set(keys) if parent_allow is None else (set(keys) & parent_allow)
+                derived[var] = (allowed, set(parent_exclude), set(parent_popped))
+
+    for node in ast.walk(fn):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "pop"
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id in derived
+            and node.func.value.id != kwarg_var
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, str)
+        ):
+            derived[node.func.value.id][1].add(node.args[0].value)
+    return derived
+
+
+def forwarded_rules(resolver, path, fn, kwarg_var=None, allow_keys=None, exclude_keys=None, depth=0, seen=None):
+    """[(path, call, name, allow_keys, exclude_keys)] of rules/macros a macro forwards `**kwargs` to."""
+    if kwarg_var is None:
+        kwarg_var = fn.args.kwarg.arg if fn.args.kwarg else None
+    if not kwarg_var or depth > 6:
+        return []
+    if seen is None:
+        seen = set()
+    visit_key = (path, fn.name, kwarg_var)
+    if visit_key in seen:
+        return []
+    seen = seen | {visit_key}
+    derived = _derived_kwarg_vars(resolver, path, fn, kwarg_var, allow_keys, exclude_keys)
+    out = []
     for node in ast.walk(fn):
         if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
             continue
-        if not any(kw.arg is None and isinstance(kw.value, ast.Name) and kw.value.id == kwarg for kw in node.keywords):
-            continue
-        found = resolver.lookup(path, node.func.id)
-        if not found:
-            continue
-        target_path, binding, target_name = found
-        if binding[0] == "assign" and isinstance(binding[1], ast.Call) and call_name(binding[1]) in ("rule", "macro"):
-            return (target_path, binding[1], target_name)
-        if binding[0] == "def":
-            inner = forwarded_rule(resolver, target_path, binding[1], depth + 1)
-            if inner:
-                return inner
-    return None
+        for kw in node.keywords:
+            if not (isinstance(kw.value, ast.Name) and kw.value.id in derived):
+                continue
+            var_name = kw.value.id
+            var_allow, var_exclude, var_popped = derived[var_name]
+            found = resolver.lookup(path, node.func.id)
+            if not found:
+                continue
+            target_path, binding, target_name = found
+            if kw.arg is None:
+                call_exclude = set(var_exclude)
+                if var_name != kwarg_var:
+                    call_exclude |= {
+                        k.arg
+                        for k in node.keywords
+                        if k.arg is not None and k.arg not in ("name", "visibility") and k.arg not in var_popped
+                    }
+                if binding[0] == "assign" and isinstance(binding[1], ast.Call) and call_name(binding[1]) in ("rule", "macro"):
+                    out.append((target_path, binding[1], target_name, var_allow, call_exclude))
+                elif binding[0] == "def":
+                    inner_kwarg = binding[1].args.kwarg.arg if binding[1].args.kwarg else None
+                    if inner_kwarg:
+                        out.extend(
+                            forwarded_rules(resolver, target_path, binding[1], inner_kwarg, var_allow, call_exclude, depth + 1, seen)
+                        )
+            elif binding[0] == "def":
+                target_fn = binding[1]
+                target_params = {a.arg for a in target_fn.args.posonlyargs + target_fn.args.args + target_fn.args.kwonlyargs}
+                if kw.arg in target_params:
+                    out.extend(forwarded_rules(resolver, target_path, target_fn, kw.arg, var_allow, var_exclude, depth + 1, seen))
+    return out
+
+
+def forwarded_rule(resolver, path, fn, depth=0):
+    """First (path, rule call, name) a macro passes its `**kwargs` to, or None."""
+    rules = forwarded_rules(resolver, path, fn, depth=depth)
+    return rules[0][:3] if rules else None
+
+
+def forwarded_attr_specs(resolver, path, fn, params):
+    """Reconciled ({attr: (kind, shape, status, doc_text)}, [unread]) across all forwarded rules of `fn`."""
+    collected = {}
+    unread = []
+    rules = forwarded_rules(resolver, path, fn)
+    active_rules = []
+    for rule in rules:
+        rule_path, call, _, allow_keys, exclude_keys = rule
+        entries, rule_unread = call_attrs(resolver, rule_path, call)
+        unread.extend(rule_unread)
+        contributed = 0
+        for attr, entry_val in entries.items():
+            if attr.startswith("_") or attr in params:
+                continue
+            if allow_keys is not None and attr not in allow_keys:
+                continue
+            if attr in exclude_keys:
+                continue
+            contributed += 1
+            value_path, value = resolver.resolve_expr(*entry_val)
+            if not isinstance(value, ast.Call):
+                collected.setdefault(attr, []).append(("UNKNOWN", None, "", ""))
+                continue
+            kind = ATTR_TYPES.get(call_name(value).rsplit(".", 1)[-1], "UNKNOWN")
+            mandatory = keyword(value, "mandatory")
+            default = keyword(value, "default")
+            if isinstance(mandatory, ast.Constant) and mandatory.value is True:
+                shape = "mandatory"
+            elif default is not None:
+                shape = "default=" + source_value(resolver, value_path, default)
+            else:
+                shape = "default=(none)"
+            doc_text = first_string(keyword(value, "doc"))
+            collected.setdefault(attr, []).append((kind, shape, status_of(doc_text), doc_text))
+        if contributed or allow_keys is None:
+            active_rules.append(rule)
+
+    reconciled = {}
+    for attr, recs in sorted(collected.items()):
+        known_kinds = {r[0] for r in recs if r[0] != "UNKNOWN"}
+        if len(known_kinds) == 1:
+            kind = next(iter(known_kinds))
+        elif known_kinds:
+            kind = "|".join(sorted(known_kinds))
+        else:
+            kind = "UNKNOWN"
+        shapes = [r[1] for r in recs if r[1] is not None]
+        if not shapes:
+            shape = None
+        elif len(set(shapes)) == 1:
+            shape = shapes[0]
+        else:
+            defaults = [s for s in shapes if s != "mandatory"]
+            if not defaults:
+                shape = "mandatory"
+            elif len(set(defaults)) == 1:
+                shape = defaults[0]
+            else:
+                shape = "default=(none)"
+        statuses_set = {r[2] for r in recs}
+        status = next(iter(statuses_set)) if len(statuses_set) == 1 else ("" if "" in statuses_set else sorted(statuses_set)[0])
+        doc_text = next((r[3] for r in recs if r[3]), "")
+        reconciled[attr] = (kind, shape, status, doc_text)
+    return active_rules, reconciled, sorted(set(unread))
 
 
 def symbol_entry(resolver, file_ident, path, name):
@@ -535,15 +760,22 @@ def symbol_entry(resolver, file_ident, path, name):
             if not p.lstrip("*").startswith("_"):
                 children.append(Entry("%s.%s" % (ident, p.lstrip("*")), "`%s` (parameter)" % p, status_of(arg_docs.get(p.lstrip("*")))))
         if fn.args.kwarg:
-            rule = forwarded_rule(resolver, def_path, fn)
-            if rule:
-                rule_path, call, rule_name = rule
+            rules, specs, unread = forwarded_attr_specs(resolver, def_path, fn, set(params))
+            if rules:
+                rule_names = list(dict.fromkeys(r[2] for r in rules))
                 attrs = [
-                    a
-                    for a in attr_entries(resolver, ident, rule_path, call)
-                    if a.ident[len(ident) + 1:] not in params
+                    Entry("%s.%s" % (ident, attr), "`%s` (attribute)" % attr, attr_status, doc=doc_text)
+                    for attr, (_, _, attr_status, doc_text) in specs.items()
                 ]
-                text = "`**%s`: the other attributes of rule `%s`" % (fn.args.kwarg.arg, rule_name)
+                if unread:
+                    attrs.append(Entry(ident + ".*", "and the attributes of %s (not read here)" % ", ".join(unread)))
+                if len(rule_names) == 1:
+                    text = "`**%s`: the other attributes of rule `%s`" % (fn.args.kwarg.arg, rule_names[0])
+                else:
+                    text = "`**%s`: the other attributes of rules %s" % (
+                        fn.args.kwarg.arg,
+                        ", ".join("`%s`" % r for r in sorted(rule_names)),
+                    )
                 children.append(Entry(ident + ".**", text, children=attrs))
             else:
                 children.append(Entry(ident + ".**", "`**%s` (parameter)" % fn.args.kwarg.arg))
@@ -1000,32 +1232,19 @@ def kwarg_lines(tree, module):
             if not found or found[1][0] != "def" or not found[1][1].args.kwarg:
                 continue
             fn = found[1][1]
-            rule = forwarded_rule(resolver, found[0], fn)
-            if not rule:
-                continue
             params = {a.arg for a in fn.args.posonlyargs + fn.args.args + fn.args.kwonlyargs}
+            rules, specs, unread = forwarded_attr_specs(resolver, found[0], fn, params)
+            if not rules:
+                continue
             macro_status = status_of(ast.get_docstring(fn))
             prefix = "%s %s kwarg " % (label_of(tree, path), name)
-            entries, unread = call_attrs(resolver, rule[0], rule[1])
-            for attr in sorted(entries):
-                if attr.startswith("_") or attr in params:
-                    continue
-                value_path, value = resolver.resolve_expr(*entries[attr])
-                if not isinstance(value, ast.Call):
+            for attr, (kind, shape, attr_status, _) in specs.items():
+                if shape is None:
                     out.append(prefix + attr + " UNKNOWN")
                     continue
-                kind = ATTR_TYPES.get(call_name(value).rsplit(".", 1)[-1], "UNKNOWN")
-                mandatory = keyword(value, "mandatory")
-                default = keyword(value, "default")
-                if isinstance(mandatory, ast.Constant) and mandatory.value is True:
-                    shape = "mandatory"
-                elif default is not None:
-                    shape = "default=" + source_value(resolver, value_path, default)
-                else:
-                    shape = "default=(none)"
-                status = macro_status or status_of(first_string(keyword(value, "doc")))
+                status = macro_status or attr_status
                 out.append(prefix + "%s %s %s" % (attr, kind, shape) + (" [%s]" % status if status else ""))
-            for expr in sorted(set(unread)):
+            for expr in unread:
                 out.append(prefix + "* UNREAD " + one_line(expr))
     return sorted(out)
 
@@ -1296,6 +1515,29 @@ def page_table(page):
     return rows
 
 
+def page_output_groups(page):
+    """{module: set of (rule_or_macro, group)} of the output groups table of docs/API-STABILITY.md."""
+    found = {m: set() for m in MODULES}
+    in_table = False
+    for line in page.splitlines():
+        if line.strip() == "| Module | Output group | On |":
+            in_table = True
+            continue
+        if not in_table:
+            continue
+        if not line.strip().startswith("|"):
+            break
+        m = re.match(r"^\s*\| `(rules_dart|rules_flutter)` \| ([^|]+) \| ([^|]+) \|$", line)
+        if not m:
+            continue
+        groups = re.findall(r"`([^`]+)`", m.group(2))
+        on = re.search(r"`([^`]+)`", m.group(3))
+        if on:
+            for group in groups:
+                found[m.group(1)].add((on.group(1), group))
+    return found
+
+
 def public_files(api):
     """{module: (set of .bzl labels, set of module extension names)} of the list."""
     found = {}
@@ -1319,6 +1561,19 @@ class PublicApiListTest(unittest.TestCase):
             self.assertIn(module, table, "%s has no row for %s in its table of files" % (PAGE, module))
             self.assertEqual(sorted(files), sorted(table[module][0]), "public files of %s in %s" % (module, PAGE))
             self.assertEqual(sorted(extensions), sorted(table[module][1]), "module extensions of %s in %s" % (module, PAGE))
+
+    def test_page_names_the_output_groups(self):
+        with open(os.path.join(ROOT, PAGE), encoding="utf-8") as f:
+            documented = page_output_groups(f.read())
+        for module in MODULES:
+            with open(os.path.join(ROOT, API_TEXT % module), encoding="utf-8") as f:
+                parts = parse_api_text(f.read())
+            recorded = {tuple(line.split(" ")[1:3]) for line in parts["output_group"]}
+            self.assertEqual(
+                sorted(documented[module]),
+                sorted(recorded),
+                "output groups of %s in %s vs %s" % (module, PAGE, API_TEXT % module),
+            )
 
     def test_flutter_settings_only_apple_backend(self):
         api, _, _ = generate()
@@ -1484,6 +1739,112 @@ class ApiTextParserTest(unittest.TestCase):
         self.assertEqual(2, len(problems), problems)
         self.assertIn("group nope", problems[0])
         self.assertIn("names gone", problems[1])
+
+    def test_dict_subscripting_and_update(self):
+        files = {
+            "rules_dart/BUILD.bazel": "",
+            "rules_dart/dart/BUILD.bazel": "",
+            "rules_dart/dart/private/BUILD.bazel": "",
+            "rules_dart/dart/private/attrs.bzl": (
+                'EXTRA = {"from_update": attr.bool(default = True), "override": attr.string(default = "old")}\n'
+                'BASE = {"base": attr.string()}\n'
+                'BASE["added"] = attr.int(default = 3, doc = "Experimental. Added.")\n'
+                'BASE.update(EXTRA)\n'
+                'BASE["override"] = attr.string(default = "new")\n'
+                'BASE.update(kw_added = attr.string_list())\n'
+                'sub_rule = rule(implementation = None, attrs = BASE | {"copied": BASE["added"]})\n'
+            ),
+            "rules_dart/dart/defs.bzl": (
+                'load("//dart/private:attrs.bzl", _sub_rule = "sub_rule")\n'
+                'visibility("public")\n'
+                "def sub(name, **kwargs):\n"
+                "    _sub_rule(name = name, **kwargs)\n"
+            ),
+        }
+        tree = Tree(files)
+        lines = kwarg_lines(tree, "rules_dart")
+        self.assertIn("@rules_dart//dart:defs.bzl sub kwarg base STRING default=(none)", lines)
+        self.assertIn("@rules_dart//dart:defs.bzl sub kwarg added INT default=3 [experimental]", lines)
+        self.assertIn("@rules_dart//dart:defs.bzl sub kwarg copied INT default=3 [experimental]", lines)
+        self.assertIn("@rules_dart//dart:defs.bzl sub kwarg from_update BOOLEAN default=True", lines)
+        self.assertIn("@rules_dart//dart:defs.bzl sub kwarg override STRING default=\"new\"", lines)
+        self.assertIn("@rules_dart//dart:defs.bzl sub kwarg kw_added STRING_LIST default=(none)", lines)
+        rendered = render(collect(tree), [])
+        self.assertIn("    - `added` (attribute) **experimental**", rendered)
+        self.assertIn("    - `copied` (attribute) **experimental**", rendered)
+        self.assertIn("    - `from_update` (attribute)", rendered)
+
+    def test_multi_branch_forwarded_rules(self):
+        files = {
+            "rules_dart/BUILD.bazel": "",
+            "rules_dart/dart/BUILD.bazel": "",
+            "rules_dart/dart/private/BUILD.bazel": "",
+            "rules_dart/dart/private/branches.bzl": (
+                'APP_KEYS = ("shared", "app_only")\n'
+                "_r_linux = rule(implementation = None, attrs = {\n"
+                '    "shared": attr.string(default = "linux"),\n'
+                '    "linux_flag": attr.bool(default = False),\n'
+                "})\n"
+                "_r_web = rule(implementation = None, attrs = {\n"
+                '    "shared": attr.string(default = "web"),\n'
+                '    "web_mode": attr.string(default = "wasm"),\n'
+                "})\n"
+                "_r_app = rule(implementation = None, attrs = {\n"
+                '    "shared": attr.string(default = "linux"),\n'
+                '    "app_only": attr.label_list(),\n'
+                '    "hidden_from_macro": attr.bool(),\n'
+                "})\n"
+                "_r_test = rule(implementation = None, attrs = {\n"
+                '    "internal_apk": attr.label(mandatory = True),\n'
+                '    "test_data": attr.label_list(),\n'
+                "})\n"
+                "def _declare_android(name, kwargs):\n"
+                "    app_kwargs = {k: kwargs[k] for k in APP_KEYS if k in kwargs}\n"
+                "    _r_app(name = name + \"_app\", **app_kwargs)\n"
+                "    test_kwargs = {k: v for k, v in kwargs.items() if k not in APP_KEYS}\n"
+                "    _r_test(name = name, internal_apk = \":app\", **test_kwargs)\n"
+                "def multi(name, platform = \"web\", **kwargs):\n"
+                "    if platform == \"android\":\n"
+                "        _declare_android(name = name, kwargs = kwargs)\n"
+                "    elif platform == \"linux\":\n"
+                "        _r_linux(name = name, **kwargs)\n"
+                "    else:\n"
+                "        _r_web(name = name, **kwargs)\n"
+            ),
+            "rules_dart/dart/defs.bzl": (
+                'load("//dart/private:branches.bzl", _multi = "multi")\n'
+                'visibility("public")\n'
+                "multi = _multi\n"
+            ),
+        }
+        tree = Tree(files)
+        lines = kwarg_lines(tree, "rules_dart")
+        self.assertIn("@rules_dart//dart:defs.bzl multi kwarg linux_flag BOOLEAN default=False", lines)
+        self.assertIn("@rules_dart//dart:defs.bzl multi kwarg web_mode STRING default=\"wasm\"", lines)
+        self.assertIn("@rules_dart//dart:defs.bzl multi kwarg app_only LABEL_LIST default=(none)", lines)
+        self.assertIn("@rules_dart//dart:defs.bzl multi kwarg test_data LABEL_LIST default=(none)", lines)
+        self.assertIn("@rules_dart//dart:defs.bzl multi kwarg shared STRING default=(none)", lines)
+        self.assertFalse([l for l in lines if " hidden_from_macro " in l], lines)
+        self.assertFalse([l for l in lines if " internal_apk " in l], lines)
+        rendered = render(collect(tree), [])
+        self.assertIn("`**kwargs`: the other attributes of rules `_r_app`, `_r_linux`, `_r_test`, `_r_web`", rendered)
+
+    def test_page_output_groups(self):
+        sample = (
+            "| Module | Output group | On |\n"
+            "|---|---|---|\n"
+            "| `rules_dart` | `snapshot`, `debug_info` | `dart_binary` |\n"
+            "| `rules_flutter` | `obfuscation_map`, `debug_info` | `flutter_application` |\n"
+            "\n"
+            "| `rules_flutter` | `Foo.bar` | `baz` |\n"
+        )
+        self.assertEqual(
+            {
+                "rules_dart": {("dart_binary", "snapshot"), ("dart_binary", "debug_info")},
+                "rules_flutter": {("flutter_application", "obfuscation_map"), ("flutter_application", "debug_info")},
+            },
+            page_output_groups(sample),
+        )
 
 
 def main(argv):
