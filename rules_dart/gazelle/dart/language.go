@@ -7,6 +7,7 @@ package dart
 
 import (
 	"flag"
+	"fmt"
 	"log"
 	"strings"
 
@@ -58,6 +59,7 @@ func (*dartLang) KnownDirectives() []string {
 		splitLimitDirective,
 		perDirectoryDirective,
 		flutterRulesDirective,
+		testKindDirective,
 	}
 }
 
@@ -81,46 +83,57 @@ func parseBoolDirective(value, rel, directive string) bool {
 	return true
 }
 
-func (*dartLang) Configure(c *config.Config, rel string, f *rule.File) {
+func (d *dartLang) Configure(c *config.Config, rel string, f *rule.File) {
 	if f == nil {
 		return
 	}
-	for _, d := range f.Directives {
-		switch d.Key {
+	for _, dDirective := range f.Directives {
+		switch dDirective.Key {
 		case "dart_package_name":
 			// Store custom package name override in config
 			if c.Exts == nil {
 				c.Exts = make(map[string]interface{})
 			}
-			c.Exts["dart_package_name"] = d.Value
+			c.Exts["dart_package_name"] = dDirective.Value
 		case pubDepsRepoDirective:
 			// The pub hub of the labels (pub_hub.go); empty for one
 			// repository per package.
 			if c.Exts == nil {
 				c.Exts = make(map[string]interface{})
 			}
-			c.Exts[pubDepsRepoDirective] = strings.TrimSpace(d.Value)
+			c.Exts[pubDepsRepoDirective] = strings.TrimSpace(dDirective.Value)
 		case perDirectoryDirective:
 			if c.Exts == nil {
 				c.Exts = make(map[string]interface{})
 			}
-			c.Exts[perDirectoryDirective] = parseBoolDirective(d.Value, rel, perDirectoryDirective)
+			c.Exts[perDirectoryDirective] = parseBoolDirective(dDirective.Value, rel, perDirectoryDirective)
 		case flutterRulesDirective:
 			if c.Exts == nil {
 				c.Exts = make(map[string]interface{})
 			}
-			c.Exts[flutterRulesDirective] = parseBoolDirective(d.Value, rel, flutterRulesDirective)
+			c.Exts[flutterRulesDirective] = parseBoolDirective(dDirective.Value, rel, flutterRulesDirective)
+		case testKindDirective:
+			val, ok := parseTestKind(dDirective.Value)
+			if !ok {
+				d.fatal = append(d.fatal, fmt.Sprintf("dart: %s: # gazelle:%s %q: expected flutter_test, dart_test, or empty",
+					rootLabel(rel), testKindDirective, dDirective.Value))
+				continue
+			}
+			if c.Exts == nil {
+				c.Exts = make(map[string]interface{})
+			}
+			c.Exts[testKindDirective] = val
 		case splitLimitDirective:
 			if c.Exts == nil {
 				c.Exts = make(map[string]interface{})
 			}
-			c.Exts[splitLimitDirective] = parseSplitLimit(d.Value, rel)
+			c.Exts[splitLimitDirective] = parseSplitLimit(dDirective.Value, rel)
 		case buildRunnerDirective:
 			// The hub whose builders apply here, or "off".
 			if c.Exts == nil {
 				c.Exts = make(map[string]interface{})
 			}
-			c.Exts[buildRunnerDirective] = strings.TrimSpace(d.Value)
+			c.Exts[buildRunnerDirective] = strings.TrimSpace(dDirective.Value)
 		}
 	}
 }
@@ -155,7 +168,7 @@ func (*dartLang) ApparentLoads(moduleToApparentName func(string) string) []rule.
 		},
 		{
 			Name:    "@" + rulesFlutter + "//flutter:defs.bzl",
-			Symbols: []string{"flutter_library"},
+			Symbols: []string{"flutter_library", "flutter_test"},
 		},
 	}
 }

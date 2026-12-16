@@ -1,7 +1,12 @@
-load("@rules_dart//dart:defs.bzl", "dart_library")
+load("@rules_dart//dart:defs.bzl", "dart_library", "dart_test")
 
 dart_library(
     name = "app",
     package_name = "app",
     srcs = ["lib/main.dart"],
+)
+
+dart_test(
+    name = "a/widget_test",
+    main = "test/a/widget_test.dart",
 )

@@ -1,0 +1,21 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_library", "flutter_test")
+
+# gazelle:dart_test_kind dart_test
+
+flutter_library(
+    name = "flutter_dart_test",
+    package_name = "flutter_dart_test",
+    srcs = ["lib/helper.dart"],
+    visibility = ["//visibility:public"],
+    deps = ["@deps//:flutter"],
+)
+
+flutter_test(
+    name = "unit_test",
+    package_name = "flutter_dart_test",
+    main = "test/unit_test.dart",
+    deps = [
+        ":flutter_dart_test",
+        "@deps//:test",
+    ],
+)

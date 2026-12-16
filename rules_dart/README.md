@@ -740,11 +740,16 @@ Add directives as comments in a `BUILD.bazel` file to control generation:
   folder below `lib/` fails at analysis: its files cannot be reached by a
   `package:` URI. `false` switches it off again.
 
-- **`# gazelle:dart_flutter_rules on`** — opt-in: emits `flutter_library`
-  (loaded from `@rules_flutter//flutter:defs.bzl`) instead of `dart_library`
-  for packages whose `pubspec.yaml` declares `flutter: sdk: flutter` under
-  `dependencies:`, and excludes `l10n.yaml` generated outputs. `off` or `false`
-  switches it off again below.
+- **`# gazelle:dart_flutter_rules on`** — opt-in: emits `flutter_library` and
+  `flutter_test` (loaded from `@rules_flutter//flutter:defs.bzl`) instead of
+  `dart_library` and `dart_test` for packages whose `pubspec.yaml` declares
+  `flutter: sdk: flutter` under `dependencies:`, excludes `l10n.yaml` generated
+  outputs, and skips `integration_test/` with a notice naming
+  `flutter_integration_test`. `off` or `false` switches it off again below.
+
+- **`# gazelle:dart_test_kind dart_test`** — overrides the test rule kind in
+  a directory and below (`flutter_test`, `dart_test`, or empty to restore the
+  package default).
 
 - **`# gazelle:resolve dart foo //third_party:foo`** — overrides
   automatic dependency resolution for a Dart package (the `foo` of

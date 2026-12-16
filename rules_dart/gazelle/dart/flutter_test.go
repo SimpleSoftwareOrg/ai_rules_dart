@@ -1,9 +1,12 @@
 package dart
 
 import (
+	"bytes"
+	"log"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/bazelbuild/bazel-gazelle/config"
@@ -54,7 +57,7 @@ func TestApparentLoadsFlutter(t *testing.T) {
 	gotDefault := lang.ApparentLoads(func(string) string { return "" })
 	wantDefault := map[string][]string{
 		"@rules_dart//dart:defs.bzl":       {"dart_library", "dart_binary", "dart_test", "dart_build_runner", "build_runner_sdk_summary", "dart_analysis_options", "dart_analysis_config", "dart_package_metadata"},
-		"@rules_flutter//flutter:defs.bzl": {"flutter_library"},
+		"@rules_flutter//flutter:defs.bzl": {"flutter_library", "flutter_test"},
 	}
 	for _, l := range gotDefault {
 		want, ok := wantDefault[l.Name]
@@ -135,6 +138,21 @@ func TestPubspecHasFlutterDep(t *testing.T) {
 			name: "other package sdk flutter",
 			yaml: "name: lib\ndependencies:\n  flutter:\n  other:\n    sdk: flutter\n",
 			want: false,
+		},
+		{
+			name: "tab comment after sdk flutter",
+			yaml: "name: app\ndependencies:\n  flutter:\n    sdk: \"flutter\"\t# sdk\n",
+			want: true,
+		},
+		{
+			name: "nested grandchild sdk flutter ignored",
+			yaml: "name: app\ndependencies:\n  flutter:\n    nested:\n      sdk: flutter\n",
+			want: false,
+		},
+		{
+			name: "sibling nested map then sdk flutter",
+			yaml: "name: app\ndependencies:\n  flutter:\n    nested:\n      a: 1\n    sdk: flutter\n",
+			want: true,
 		},
 	}
 	for _, tc := range cases {
@@ -322,4 +340,250 @@ use_repo(flutter, "deps")
 	}
 	// Silence unused os import check if any
 	_ = os.Stdout
+}
+
+func TestTestKindDirective(t *testing.T) {
+	lang := NewLanguage()
+	found := false
+	for _, d := range lang.KnownDirectives() {
+		if d == testKindDirective {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("KnownDirectives() missing %q", testKindDirective)
+	}
+
+	for _, tc := range []struct {
+		val        string
+		flutterPkg bool
+		want       string
+	}{
+		{"", true, "flutter_test"},
+		{"", false, "dart_test"},
+		{"dart_test", true, "dart_test"},
+		{"flutter_test", true, "flutter_test"},
+		{"flutter_test", false, "flutter_test"},
+		{" dart_test ", true, "dart_test"},
+	} {
+		d := &dartLang{}
+		c := config.New()
+		f := buildFile(t, "# gazelle:"+testKindDirective+" "+tc.val+"\n")
+		d.Configure(c, "pkg", f)
+		if len(d.fatal) != 0 {
+			t.Fatalf("value %q unexpected fatal: %v", tc.val, d.fatal)
+		}
+		if got := testKindOf(c, tc.flutterPkg); got != tc.want {
+			t.Errorf("val=%q flutterPkg=%v: got %q, want %q", tc.val, tc.flutterPkg, got, tc.want)
+		}
+	}
+
+	d := &dartLang{}
+	c := config.New()
+	d.Configure(c, "pkg", buildFile(t, "# gazelle:"+testKindDirective+" bogus_test\n"))
+	if len(d.fatal) != 1 || !strings.Contains(d.fatal[0], testKindDirective) {
+		t.Errorf("invalid test kind fatal = %v, want single error naming %s", d.fatal, testKindDirective)
+	}
+}
+
+func TestGenerateFlutterTestsAndTransitions(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "ui/pubspec.yaml", "name: ui_kit\ndependencies:\n  flutter:\n    sdk: flutter\n")
+	writeFile(t, root, "pure/pubspec.yaml", "name: pure\ndependencies:\n  path: ^1.9.0\n")
+
+	c := config.New()
+	c.RepoRoot = root
+	c.Exts = map[string]interface{}{flutterRulesDirective: true}
+
+	uiFiles := []scannedFile{
+		dart("lib/ui.dart", []string{"package:flutter/widgets.dart"}),
+		dart("test/helpers/common.dart", []string{"package:flutter_test/flutter_test.dart"}),
+		dart("test/a/x_test.dart", []string{"package:flutter_test/flutter_test.dart", "package:ui_kit/ui.dart", "../helpers/common.dart"}),
+		// Pure package:test import without package:flutter_test — still gets flutter_test.
+		dart("test/b/x_test.dart", []string{"package:test/test.dart", "package:ui_kit/ui.dart", "../helpers/common.dart"}),
+	}
+	res := codegenRules(language.GenerateArgs{
+		Config: c,
+		Dir:    filepath.Join(root, "ui"),
+		Rel:    "ui",
+		File: buildFile(t, `
+dart_test(name = "a/x_test", main = "test/a/x_test.dart")
+`),
+	}, nil, "ui_kit", uiFiles, map[string]bool{})
+
+	byName := map[string]*rule.Rule{}
+	for _, r := range res.Gen {
+		byName[r.Name()] = r
+	}
+	for _, name := range []string{"a/x_test", "b/x_test"} {
+		r := byName[name]
+		if r == nil {
+			t.Fatalf("missing test rule %q in %+v", name, res.Gen)
+		}
+		if r.Kind() != "flutter_test" {
+			t.Errorf("%s kind = %q, want flutter_test", name, r.Kind())
+		}
+		if r.AttrString("package_name") != "ui_kit" {
+			t.Errorf("%s package_name = %q, want ui_kit", name, r.AttrString("package_name"))
+		}
+		if r.Attr("data") != nil {
+			t.Errorf("%s unexpectedly emitted data = %v", name, r.Attr("data"))
+		}
+		if want := []string{"test/helpers/common.dart"}; !reflect.DeepEqual(r.AttrStrings("srcs"), want) {
+			t.Errorf("%s srcs = %v, want %v", name, r.AttrStrings("srcs"), want)
+		}
+	}
+	if len(res.Empty) != 1 || res.Empty[0].Kind() != "dart_test" || res.Empty[0].Name() != "a/x_test" {
+		t.Errorf("Empty = %+v, want dart_test a/x_test", res.Empty)
+	}
+
+	// Codegen writer emits flutter_test with generated mocks in srcs.
+	cg := &codegen{
+		hub:        "deps",
+		extensions: []buildExtension{mustExt(t, ".dart", ".mocks.dart")},
+	}
+	cgFiles := []scannedFile{
+		dart("lib/ui.dart", []string{"package:flutter/widgets.dart"}),
+		dart("test/c_test.dart", []string{"package:flutter_test/flutter_test.dart", "c_test.mocks.dart"}),
+	}
+	cgRes := codegenRules(language.GenerateArgs{
+		Config: c,
+		Dir:    filepath.Join(root, "ui"),
+		Rel:    "ui",
+	}, cg, "ui_kit", cgFiles, map[string]bool{})
+	var foundC *rule.Rule
+	for _, r := range cgRes.Gen {
+		if r.Name() == "c_test" {
+			foundC = r
+		}
+	}
+	if foundC == nil || foundC.Kind() != "flutter_test" {
+		t.Fatalf("codegen c_test = %+v, want flutter_test", foundC)
+	}
+	if got := foundC.AttrStrings("srcs"); !reflect.DeepEqual(got, []string{":test/c_test.mocks.dart"}) {
+		t.Errorf("codegen c_test srcs = %v", got)
+	}
+
+	// # gazelle:dart_test_kind dart_test overrides flutter_test -> dart_test and transitions cleanly.
+	cDartTest := config.New()
+	cDartTest.RepoRoot = root
+	cDartTest.Exts = map[string]interface{}{flutterRulesDirective: true, testKindDirective: "dart_test"}
+	overrideRes := codegenRules(language.GenerateArgs{
+		Config: cDartTest,
+		Dir:    filepath.Join(root, "ui"),
+		Rel:    "ui",
+		File:   buildFile(t, `flutter_test(name = "a/x_test", package_name = "ui_kit", main = "test/a/x_test.dart")`),
+	}, nil, "ui_kit", uiFiles, map[string]bool{})
+	for _, r := range overrideRes.Gen {
+		if r.Name() == "a/x_test" || r.Name() == "b/x_test" {
+			if r.Kind() != "dart_test" {
+				t.Errorf("override %s kind = %q, want dart_test", r.Name(), r.Kind())
+			}
+			if r.Attr("package_name") != nil {
+				t.Errorf("override %s dart_test unexpectedly set package_name", r.Name())
+			}
+		}
+	}
+	if len(overrideRes.Empty) != 1 || overrideRes.Empty[0].Kind() != "flutter_test" || overrideRes.Empty[0].Name() != "a/x_test" {
+		t.Errorf("override Empty = %+v, want flutter_test a/x_test", overrideRes.Empty)
+	}
+
+	// # keep on old dart_library or dart_test / flutter_test skips Empty and skips emitting conflicting rule.
+	keptRes := codegenRules(language.GenerateArgs{
+		Config: c,
+		Dir:    filepath.Join(root, "ui"),
+		Rel:    "ui",
+		File: buildFile(t, `
+# keep
+dart_library(name = "ui_kit", package_name = "ui_kit", srcs = ["lib/ui.dart"])
+# keep
+dart_test(name = "a/x_test", main = "test/a/x_test.dart")
+`),
+	}, nil, "ui_kit", uiFiles, map[string]bool{})
+	if len(keptRes.Empty) != 0 {
+		t.Errorf("keptRes.Empty = %+v, want empty when # keep is set", keptRes.Empty)
+	}
+	for _, r := range keptRes.Gen {
+		if r.Name() == "ui_kit" || r.Name() == "a/x_test" {
+			t.Errorf("keptRes.Gen emitted %s despite # keep on old rule", r.Name())
+		}
+	}
+	if len(keptRes.Gen) != len(keptRes.Imports) {
+		t.Errorf("Gen/Imports length mismatch: %d vs %d", len(keptRes.Gen), len(keptRes.Imports))
+	}
+
+	// Pure Dart package still emits dart_test.
+	pureRes := codegenRules(language.GenerateArgs{
+		Config: c,
+		Dir:    filepath.Join(root, "pure"),
+		Rel:    "pure",
+	}, nil, "pure", []scannedFile{dart("test/p_test.dart", nil)}, map[string]bool{})
+	if len(pureRes.Gen) != 1 || pureRes.Gen[0].Kind() != "dart_test" {
+		t.Errorf("pure test Gen = %+v, want dart_test", pureRes.Gen)
+	}
+}
+
+func TestIntegrationTestNotice(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "app/pubspec.yaml", "name: app\ndependencies:\n  flutter:\n    sdk: flutter\n")
+	writeFile(t, root, "app/lib/main.dart", "void main() {}\n")
+	writeFile(t, root, "app/integration_test/a_test.dart", "void main() {}\n")
+	writeFile(t, root, "app/integration_test/b_test.dart", "void main() {}\n")
+
+	c := config.New()
+	c.RepoRoot = root
+	c.Exts = map[string]interface{}{flutterRulesDirective: true}
+
+	var buf bytes.Buffer
+	origOut := log.Writer()
+	origFlags := log.Flags()
+	log.SetOutput(&buf)
+	log.SetFlags(0)
+	defer func() {
+		log.SetOutput(origOut)
+		log.SetFlags(origFlags)
+	}()
+
+	res := codegenRules(language.GenerateArgs{
+		Config: c,
+		Dir:    filepath.Join(root, "app"),
+		Rel:    "app",
+	}, nil, "app", []scannedFile{dart("lib/main.dart", nil)}, map[string]bool{})
+	for _, r := range res.Gen {
+		if strings.Contains(r.Name(), "a_test") || strings.Contains(r.Name(), "b_test") {
+			t.Errorf("unexpectedly generated rule for integration_test: %s", r.Name())
+		}
+	}
+	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	if len(lines) != 1 || !strings.Contains(lines[0], "flutter_integration_test") {
+		t.Errorf("integration_test log = %q, want 1 line naming flutter_integration_test", buf.String())
+	}
+
+	// Suppress notice when flutter_integration_test is already declared.
+	buf.Reset()
+	codegenRules(language.GenerateArgs{
+		Config: c,
+		Dir:    filepath.Join(root, "app"),
+		Rel:    "app",
+		File:   buildFile(t, `flutter_integration_test(name = "app_test", srcs = ["integration_test/a_test.dart"])`),
+	}, nil, "app", []scannedFile{dart("lib/main.dart", nil)}, map[string]bool{})
+	if buf.Len() != 0 {
+		t.Errorf("unexpected log when flutter_integration_test exists: %q", buf.String())
+	}
+
+	// Per-directory mode on integration_test/ skips dart_test and logs once.
+	buf.Reset()
+	dirRes := generateDirectoryRules(language.GenerateArgs{
+		Config:       c,
+		Dir:          filepath.Join(root, "app", "integration_test"),
+		Rel:          "app/integration_test",
+		RegularFiles: []string{"a_test.dart", "b_test.dart"},
+	})
+	if len(dirRes.Gen) != 0 {
+		t.Errorf("generateDirectoryRules(integration_test) generated %+v, want none", dirRes.Gen)
+	}
+	dirLines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	if len(dirLines) != 1 || !strings.Contains(dirLines[0], "flutter_integration_test") {
+		t.Errorf("generateDirectoryRules log = %q, want 1 line naming flutter_integration_test", buf.String())
+	}
 }

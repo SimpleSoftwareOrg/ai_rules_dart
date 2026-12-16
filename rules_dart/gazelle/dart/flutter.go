@@ -2,19 +2,30 @@ package dart
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
+	"log"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
 
 	"github.com/bazelbuild/bazel-gazelle/config"
+	"github.com/bazelbuild/bazel-gazelle/language"
+	"github.com/bazelbuild/bazel-gazelle/rule"
 )
 
 const (
 	// `# gazelle:dart_flutter_rules on` makes Gazelle emit `flutter_library`
-	// instead of `dart_library` for packages whose `pubspec.yaml` depends on
-	// `flutter: sdk: flutter`. `off` or `false` switches it off again below.
+	// and `flutter_test` instead of `dart_library` and `dart_test` for packages
+	// whose `pubspec.yaml` depends on `flutter: sdk: flutter`. `off` or `false`
+	// switches it off again below.
 	flutterRulesDirective = "dart_flutter_rules"
+
+	// `# gazelle:dart_test_kind dart_test` overrides the test rule kind in a
+	// directory and below (`flutter_test`, `dart_test`, or empty to restore the
+	// package default).
+	testKindDirective = "dart_test_kind"
 )
 
 // flutterSDKPackages are the Flutter SDK packages that `flutter.pub` serves
@@ -38,6 +49,108 @@ func flutterRulesEnabled(c *config.Config) bool {
 	return on
 }
 
+func parseTestKind(value string) (string, bool) {
+	v := strings.TrimSpace(value)
+	switch v {
+	case "", "flutter_test", "dart_test":
+		return v, true
+	}
+	return "", false
+}
+
+func testKindOf(c *config.Config, isFlutterPkg bool) string {
+	if c != nil && c.Exts != nil {
+		if v, _ := c.Exts[testKindDirective].(string); v != "" {
+			return v
+		}
+	}
+	if isFlutterPkg {
+		return "flutter_test"
+	}
+	return "dart_test"
+}
+
+var errIntegrationDartFound = errors.New("integration_test dart file found")
+
+// hasIntegrationTestDartFiles reports whether dir/integration_test contains
+// any .dart file outside nested Dart packages.
+func hasIntegrationTestDartFiles(dir string) bool {
+	if dir == "" {
+		return false
+	}
+	root := filepath.Join(dir, "integration_test")
+	info, err := os.Stat(root)
+	if err != nil || !info.IsDir() {
+		return false
+	}
+	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if p != root {
+				if _, err := os.Stat(filepath.Join(p, "pubspec.yaml")); err == nil {
+					return filepath.SkipDir
+				}
+			}
+			return nil
+		}
+		if strings.HasSuffix(d.Name(), ".dart") {
+			return errIntegrationDartFound
+		}
+		return nil
+	})
+	return errors.Is(err, errIntegrationDartFound)
+}
+
+func hasIntegrationTestRule(c *config.Config, f *rule.File) bool {
+	if f == nil {
+		return false
+	}
+	for _, r := range f.Rules {
+		if hasKind(c, r, "flutter_integration_test") {
+			return true
+		}
+	}
+	return false
+}
+
+func maybeWarnIntegrationTests(args language.GenerateArgs, isFlutterPkg bool) {
+	if isFlutterPkg && hasIntegrationTestDartFiles(args.Dir) && !hasIntegrationTestRule(args.Config, args.File) {
+		log.Printf("dart: %s: skipping integration_test/ files; declare flutter_integration_test targets manually", rootLabel(args.Rel))
+	}
+}
+
+func oppositeTestKind(kind string) string {
+	switch kind {
+	case "flutter_test":
+		return "dart_test"
+	case "dart_test":
+		return "flutter_test"
+	default:
+		return ""
+	}
+}
+
+// transitionRules finds existing rules of otherKind matching the target about
+// to be emitted. When any matching rule carries `# keep`, skip is true so the
+// caller does not emit a conflicting rule of the new kind.
+func transitionRules(c *config.Config, f *rule.File, otherKind string, matches func(*rule.Rule) bool) (skip bool, empty []*rule.Rule) {
+	if f == nil || otherKind == "" {
+		return false, nil
+	}
+	for _, old := range f.Rules {
+		if hasKind(c, old, otherKind) && matches(old) {
+			if old.ShouldKeep() {
+				skip = true
+				continue
+			}
+			empty = append(empty, rule.NewRule(otherKind, old.Name()))
+		}
+	}
+	return skip, empty
+}
+
 // isFlutterPubspec reports whether `pubspec.yaml` in dir declares
 // `flutter: sdk: flutter` under `dependencies:`.
 func isFlutterPubspec(dir string) bool {
@@ -53,6 +166,7 @@ func pubspecHasFlutterDep(src string) bool {
 	depsIndent := -1
 	inFlutter := false
 	flutterIndent := -1
+	flutterChildIndent := -1
 
 	for _, raw := range strings.Split(src, "\n") {
 		cleaned := stripYamlComment(strings.TrimRight(raw, "\r"))
@@ -66,6 +180,7 @@ func pubspecHasFlutterDep(src string) bool {
 			depsIndent = -1
 			inFlutter = false
 			flutterIndent = -1
+			flutterChildIndent = -1
 			key, val, ok := splitYamlKeyValue(trimmed)
 			if ok && key == "dependencies" {
 				if val != "" {
@@ -84,10 +199,12 @@ func pubspecHasFlutterDep(src string) bool {
 		if indent < depsIndent {
 			inDeps = false
 			inFlutter = false
+			flutterChildIndent = -1
 			continue
 		}
 		if indent == depsIndent {
 			inFlutter = false
+			flutterChildIndent = -1
 			key, val, ok := splitYamlKeyValue(trimmed)
 			if ok && key == "flutter" {
 				if val != "" {
@@ -102,9 +219,19 @@ func pubspecHasFlutterDep(src string) bool {
 			continue
 		}
 		if inFlutter && indent > flutterIndent {
-			key, val, ok := splitYamlKeyValue(trimmed)
-			if ok && key == "sdk" && unquoteYaml(val) == "flutter" {
-				return true
+			if flutterChildIndent == -1 {
+				flutterChildIndent = indent
+			}
+			if indent < flutterChildIndent {
+				inFlutter = false
+				flutterChildIndent = -1
+				continue
+			}
+			if indent == flutterChildIndent {
+				key, val, ok := splitYamlKeyValue(trimmed)
+				if ok && key == "sdk" && unquoteYaml(val) == "flutter" {
+					return true
+				}
 			}
 		}
 	}

@@ -35,6 +35,7 @@ var dartKinds = map[string]rule.KindInfo{
 		MatchAttrs:    []string{"main"},
 		NonEmptyAttrs: map[string]bool{"main": true},
 		MergeableAttrs: map[string]bool{
+			"main": true,
 			"srcs": true,
 			"deps": true,
 		},
@@ -44,8 +45,20 @@ var dartKinds = map[string]rule.KindInfo{
 		MatchAttrs:    []string{"main"},
 		NonEmptyAttrs: map[string]bool{"main": true},
 		MergeableAttrs: map[string]bool{
+			"main": true,
 			"srcs": true,
 			"deps": true,
+		},
+		ResolveAttrs: map[string]bool{"deps": true},
+	},
+	"flutter_test": {
+		MatchAttrs:    []string{"main"},
+		NonEmptyAttrs: map[string]bool{"main": true},
+		MergeableAttrs: map[string]bool{
+			"main":         true,
+			"srcs":         true,
+			"deps":         true,
+			"package_name": true,
 		},
 		ResolveAttrs: map[string]bool{"deps": true},
 	},

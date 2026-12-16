@@ -1,5 +1,5 @@
 load("@rules_dart//dart:defs.bzl", "build_runner_sdk_summary", "dart_build_runner")
-load("@rules_flutter//flutter:defs.bzl", "flutter_library")
+load("@rules_flutter//flutter:defs.bzl", "flutter_library", "flutter_test")
 
 flutter_library(
     name = "app",
@@ -12,12 +12,29 @@ flutter_library(
     deps = ["@deps//:flutter"],
 )
 
+flutter_test(
+    name = "routes_test",
+    package_name = "app",
+    srcs = [":test/routes_test.g.dart"],
+    main = "test/routes_test.dart",
+    deps = [
+        ":app",
+        "@deps//:flutter_test",
+    ],
+)
+
 dart_build_runner(
     name = "gen",
-    outs = ["lib/routes.g.dart"],
+    outs = [
+        "lib/routes.g.dart",
+        "test/routes_test.g.dart",
+    ],
     runner = "@build_deps//build_runner",
     sdk_summary = ":flutter_sdk_summary",
-    deps = ["@deps//:flutter"],
+    deps = [
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
 )
 
 build_runner_sdk_summary(

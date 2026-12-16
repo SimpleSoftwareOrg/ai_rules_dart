@@ -1,4 +1,4 @@
-load("@rules_flutter//flutter:defs.bzl", "flutter_library")
+load("@rules_flutter//flutter:defs.bzl", "flutter_library", "flutter_test")
 
 flutter_library(
     name = "app",
@@ -14,5 +14,27 @@ flutter_library(
         "//ui_kit",
         "@deps//:flutter",
         "@deps//:flutter_localizations",
+    ],
+)
+
+flutter_test(
+    name = "a/widget_test",
+    package_name = "app",
+    srcs = ["test/helpers/common.dart"],
+    main = "test/a/widget_test.dart",
+    deps = [
+        ":app",
+        "@deps//:flutter_test",
+    ],
+)
+
+flutter_test(
+    name = "b/widget_test",
+    package_name = "app",
+    srcs = ["test/helpers/common.dart"],
+    main = "test/b/widget_test.dart",
+    deps = [
+        ":app",
+        "@deps//:test",
     ],
 )
