@@ -240,11 +240,19 @@ _deferred_missing_cc_toolchain_test = analysistest.make(
     },
 )
 
+# `check_registered_cc_toolchain` accepts `@local_config_cc` on a Windows
+# target (MSVC is the host toolchain there), so the tests that resolve the mock
+# `local_config_cc` toolchain pin a non-Windows target. Without it a Windows
+# host builds natively, skips the deferred error and reads the stub's empty
+# `linker_input`. The cross fixture's toolchains resolve on every CI host.
+_NON_WINDOWS_TARGET = str(Label("//dart/tests/cross_fixture:linux_arm"))
+
 _deferred_local_config_cc_toolchain_test = analysistest.make(
     _assert_deferred_cc_toolchain_error_impl,
     attrs = _DEFERRED_CC_ERROR_ATTRS,
     config_settings = {
         "//command_line_option:extra_toolchains": [str(Label("//dart/tests:mock_local_config_cc_toolchain"))],
+        "//command_line_option:platforms": _NON_WINDOWS_TARGET,
     },
 )
 
@@ -270,6 +278,7 @@ _pure_dart_ignores_deferred_cc_error_test = analysistest.make(
     _pure_dart_ignores_deferred_cc_error_impl,
     config_settings = {
         "//command_line_option:extra_toolchains": [str(Label("//dart/tests:mock_local_config_cc_toolchain"))],
+        "//command_line_option:platforms": _NON_WINDOWS_TARGET,
     },
 )
 
@@ -328,6 +337,7 @@ _binary_consumes_deferred_cc_error_test = analysistest.make(
     _binary_consumes_deferred_cc_error_impl,
     config_settings = {
         "//command_line_option:extra_toolchains": [str(Label("//dart/tests:mock_local_config_cc_toolchain"))],
+        "//command_line_option:platforms": _NON_WINDOWS_TARGET,
     },
     extra_target_under_test_aspects = [_code_asset_graph_actions_aspect],
 )
