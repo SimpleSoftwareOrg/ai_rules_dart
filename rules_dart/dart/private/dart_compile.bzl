@@ -170,11 +170,52 @@ has_comma_define_flag = _has_comma_define_flag
 # `dart_test_runner.bzl` from here.
 jit_tool_entry = _jit_tool_entry
 
+def _jit_tool_launch(ctx, dart_sdk_info, st, dart_bin):
+    """How `DartJitSnapshot` starts the training wrapper.
+
+    With `st.compile_wrapper` the action runs the prebuilt AOT snapshot under
+    `dartaotruntime` (via `wrapper_launch`) so the training step does not parse
+    and JIT-compile the wrapper sources first. Without it (when
+    `use_compile_wrapper` is False on the bootstrap wrapper itself, or when a
+    caller passes `jit_tool` without an AOT snapshot) `dart_bin` runs the tool
+    from source under an empty package config.
+
+    Args:
+        ctx: The rule context.
+        dart_sdk_info: The `DartSdkInfo` of the toolchain.
+        st: The threaded compile struct (see `dart_compile_action`).
+        dart_bin: The SDK's `dart` executable File.
+
+    Returns:
+        `struct(executable, args, inputs)`: the action's executable, the `Args`
+        holding what precedes the wrapper's own arguments, and the Files the
+        launch adds to the action inputs.
+    """
+    if st.compile_wrapper != None:
+        return wrapper_launch(
+            ctx,
+            st,
+            dart_bin,
+            find_sdk_kernel_tools(dart_sdk_info).dartaotruntime,
+        )
+    pkg_cfg = ctx.actions.declare_file(st.output.basename + ".jit_package_config.json")
+    ctx.actions.write(
+        output = pkg_cfg,
+        content = '{"configVersion": 2, "packages": []}\n',
+    )
+    args = ctx.actions.args()
+    args.add(pkg_cfg, format = "--packages=%s")
+    args.add(jit_tool_entry(st.jit_tool))
+    inputs = st.jit_tool + [pkg_cfg, dart_bin]
+    if st.comma_patch != None:
+        inputs.append(st.comma_patch)
+    return struct(executable = dart_bin, args = args, inputs = inputs)
+
 def _jit_snapshot_action(ctx, dart_sdk_info, st, main):
     """Trains the app-JIT snapshot of a kernel at its keyed absolute path.
 
     `dart compile jit-snapshot` trains in the action's own directory, so the
-    absolute path of the sandbox ends up in the snapshot. `jit_tool` trains at
+    absolute path of the sandbox ends up in the snapshot. The wrapper trains at
     the keyed path for this output (`--train-key=`, from the output's
     root-relative path), with the flags that keep the
     snapshot the same from build to build. See `app_jit_snapshot.dart`. A
@@ -185,30 +226,27 @@ def _jit_snapshot_action(ctx, dart_sdk_info, st, main):
         ctx: The rule context.
         dart_sdk_info: The `DartSdkInfo` of the toolchain.
         st: The threaded compile struct (see `dart_compile_action`). Its
-            `jit_tool` holds the JIT tool sources: the `app_jit_snapshot.dart`
-            entry and every source it imports. The entry runs; the rest land
-            beside it in the sandbox, so the entry's relative imports
-            resolve. Its `comma_patch` is the `comma_patch.dart` File the tool
-            imports; it lands beside the tool in the sandbox, so the tool's
-            relative import resolves. Both are required whenever `jit_tool`
-            runs. Its `output` is the `.jit` File to produce,
-            `enable_asserts` whether the training run enables asserts, and
-            `toolchain_type` the toolchain type the action names. Its
-            `jit_snapshot_fallback` tells whether the training may fall back
-            to a private scratch directory when the keyed training path is
-            unavailable (from `//dart:jit_snapshot_fallback`). It is passed on
-            the command line, so builds that allow the fallback and builds
-            that do not have different action keys. With the fallback allowed
-            the action also carries the `no-cache` execution requirement, so
-            a fallback-trained snapshot is never uploaded to or served from a
+            `compile_wrapper` is the optional prebuilt AOT snapshot of the
+            wrapper, run under `dartaotruntime` when set (leaving `jit_tool` and
+            `comma_patch` out of the action inputs). When `compile_wrapper` is
+            None, `jit_tool` holds the JIT tool sources (`app_jit_snapshot.dart`
+            and every source it imports) and `comma_patch` is `comma_patch.dart`,
+            staged beside it in the sandbox so its relative imports resolve. Its
+            `output` is the `.jit` File to produce, `enable_asserts` whether the
+            training run enables asserts, and `toolchain_type` the toolchain type
+            the action names. Its `jit_snapshot_fallback` tells whether the
+            training may fall back to a private scratch directory when the keyed
+            training path is unavailable (from `//dart:jit_snapshot_fallback`).
+            It is passed on the command line, so builds that allow the fallback
+            and builds that do not have different action keys. With the fallback
+            allowed the action also carries the `no-cache` execution requirement,
+            so a fallback-trained snapshot is never uploaded to or served from a
             disk or remote cache; without it the action carries no execution
             requirements, as before. Either way a fallback-trained snapshot
             stays cached under the same action key (in the local action cache
             and the output tree) until `bazel clean`.
         main: The kernel File to train on, with no program arguments.
     """
-    jit_tool = st.jit_tool
-    comma_patch = st.comma_patch
     output = st.output
     enable_asserts = st.enable_asserts
     fallback_allowed = st.jit_snapshot_fallback
@@ -220,14 +258,8 @@ def _jit_snapshot_action(ctx, dart_sdk_info, st, main):
         fail("dart_compile_action: `//dart:jit_snapshot_lock_timeout` must be above 0, got %r" % lock_timeout_secs)
     dart_bin = dart_sdk_info.dart
     dartvm = sdk_dartvm(dart_sdk_info)
-    pkg_cfg = ctx.actions.declare_file(output.basename + ".jit_package_config.json")
-    ctx.actions.write(
-        output = pkg_cfg,
-        content = '{"configVersion": 2, "packages": []}\n',
-    )
-    args = ctx.actions.args()
-    args.add(pkg_cfg, format = "--packages=%s")
-    args.add(jit_tool_entry(jit_tool))
+    launch = _jit_tool_launch(ctx, dart_sdk_info, st, dart_bin)
+    args = launch.args
     args.add(dart_bin, format = "--dart=%s")
     if dartvm != None:
         args.add(dartvm, format = "--dartvm=%s")
@@ -245,12 +277,13 @@ def _jit_snapshot_action(ctx, dart_sdk_info, st, main):
     args.add("--")
     args.add("input.dill")
     ctx.actions.run(
-        executable = dart_bin,
+        executable = launch.executable,
         arguments = [args],
         inputs = depset(
-            direct = jit_tool + [pkg_cfg, dart_bin, main] +
-                     ([dartvm] if dartvm != None else []) +
-                     ([comma_patch] if comma_patch != None else []),
+            direct = launch.inputs +
+                     ([dart_bin] if st.compile_wrapper != None else []) +
+                     [main] +
+                     ([dartvm] if dartvm != None else []),
             transitive = [dart_sdk_info.compile_files],
         ),
         outputs = [output],
@@ -551,7 +584,7 @@ def _compile_state(ctx, dart_sdk_info, cfg, front_end_flags, backend_flags, tool
         recorded_uses = cfg.recorded_uses,
         debug_info = getattr(cfg, "debug_info", None),
         jit_tool = cfg.jit_tool,
-        compile_wrapper = None if cfg.compile_mode == "jit-snapshot" else getattr(cfg, "compile_wrapper", None),
+        compile_wrapper = getattr(cfg, "compile_wrapper", None),
         comma_patch = cfg.comma_patch,
         native_assets_yaml = cfg.native_assets_yaml,
         vm_product = getattr(cfg, "vm_product", True),
@@ -617,11 +650,11 @@ def dart_compile_action(ctx, dart_sdk_info, cfg, toolchain_type = None):
             when given, so the snapshot is reproducible; without it, and on
             a Windows host, the mode uses `dart compile jit-snapshot`, so the
             snapshot keeps the sandbox path. `compile_wrapper` is the
-            optional prebuilt AOT snapshot of that tool: every mode but
-            `jit-snapshot` then runs the wrapper as that snapshot under the
-            SDK's `dartaotruntime`, not from source (the sources then stay
-            out of the action inputs); absent, the tool runs from source as
-            before. `comma_patch` is the
+            optional prebuilt AOT snapshot of that tool: every mode that uses
+            the wrapper (`exe`, `aot-snapshot`, `jit-snapshot`, and the
+            `gen_kernel` step) then runs it as that snapshot under the SDK's
+            `dartaotruntime`, not from source (the sources then stay out of the
+            action inputs); absent, the tool runs from source as before. `comma_patch` is the
             `comma_patch.dart` File the tool imports, staged beside it in
             every action that runs it from source; required whenever
             `jit_tool` is passed. `native_assets_yaml` is the optional

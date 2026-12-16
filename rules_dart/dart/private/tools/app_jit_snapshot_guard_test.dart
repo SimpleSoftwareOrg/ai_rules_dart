@@ -3,8 +3,8 @@
 //
 // The directive scan reads each declared source once and the read-set check
 // reads the output once; every refusal keeps its text. The AOT snapshot the
-// `exe` and `aot-snapshot` actions run compiles the same bytes as the tool
-// run from source, which the `jit-snapshot` training still does.
+// `exe`, `aot-snapshot`, `jit-snapshot`, and `gen_kernel` actions run compiles
+// and trains the same bytes as the tool run from source.
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -177,6 +177,76 @@ void main(List<String> args) {
       ]);
       expect(built.exitCode, 0, reason: '${built.stdout}\n${built.stderr}');
       expect(File('${tmp.path}/app.aot').readAsBytesSync(), baseAot);
+
+      // The same AOT wrapper also trains the same `.jit` snapshot bytes as
+      // the tool run from source, and the trained snapshot executes cleanly.
+      final File jitMain = write(
+        'jit_main.dart',
+        "void main(List<String> args) => print('jit-ok:' + args.join(','));\n",
+      );
+      final jitDill = '${tmp.path}/jit_main.dill';
+      final ProcessResult jitKernel = Process.runSync(dartaotruntime, [
+        '${sdk.path}/bin/snapshots/gen_kernel_aot.dart.snapshot',
+        '--platform',
+        '${sdk.path}/lib/_internal/vm_platform_strong.dill',
+        '--packages',
+        '${tmp.path}/package_config.json',
+        '-Ddart.vm.product=false',
+        '-o',
+        jitDill,
+        jitMain.path,
+      ]);
+      expect(
+        jitKernel.exitCode,
+        0,
+        reason: '${jitKernel.stdout}\n${jitKernel.stderr}',
+      );
+
+      final trainDir = '${tmp.path}/train_dir';
+      final trainLock = '${tmp.path}/train_dir.lock';
+      snapshot.trainDirOverride = trainDir;
+      snapshot.trainLockOverride = trainLock;
+      addTearDown(() {
+        snapshot.trainDirOverride = null;
+        snapshot.trainLockOverride = null;
+      });
+      List<String> trainArgs(String outPath) => [
+        '--dart=${Platform.resolvedExecutable}',
+        '--snapshot=$outPath',
+        '--env=TMPDIR=.',
+        '--env=HOME=.',
+        '--copy=input.dill=$jitDill',
+        '--',
+        'input.dill',
+      ];
+      final baseJitPath = '${tmp.path}/base.jit';
+      final aotJitPath = '${tmp.path}/aot.jit';
+      snapshot.main(trainArgs(baseJitPath));
+      final Uint8List baseJit = File(baseJitPath).readAsBytesSync();
+      expect(baseJit, isNotEmpty);
+
+      final ProcessResult trained = Process.runSync(
+        dartaotruntime,
+        [wrapper, ...trainArgs(aotJitPath)],
+        environment: {
+          ...Platform.environment,
+          'RULES_DART_JIT_TRAIN_DIR': trainDir,
+          'RULES_DART_JIT_TRAIN_LOCK': trainLock,
+        },
+      );
+      expect(
+        trained.exitCode,
+        0,
+        reason: '${trained.stdout}\n${trained.stderr}',
+      );
+      expect(File(aotJitPath).readAsBytesSync(), baseJit);
+
+      final ProcessResult runJit = Process.runSync(
+        Platform.resolvedExecutable,
+        [aotJitPath, 'alpha', 'beta'],
+      );
+      expect(runJit.exitCode, 0, reason: '${runJit.stdout}\n${runJit.stderr}');
+      expect(runJit.stdout, 'jit-ok:alpha,beta\n');
     },
     skip: Platform.isWindows ? 'POSIX-only SDK layout' : false,
   );
