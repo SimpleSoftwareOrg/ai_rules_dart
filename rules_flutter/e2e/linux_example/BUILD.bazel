@@ -25,7 +25,6 @@ flutter_application(
 
 flutter_application(
     name = "app_flutter_release",
-    package_name = "linux_example_release",
     main = "lib/main.dart",
     obfuscate = True,
     pub_packages = "@deps//packages",
