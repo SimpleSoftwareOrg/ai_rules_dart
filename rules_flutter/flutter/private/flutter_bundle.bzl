@@ -41,6 +41,7 @@ FlutterPubPackagesInfo = provider(
         "package_graph": "File or None: the lock's package graph, in the shape of pub's `.dart_tool/package_graph.json`, without the project's own package.",
         "left_out": "list[str]: the packages of the lock the target leaves out (`:main` leaves out those only dev dependencies reach), whose plugins `android_plugins` cannot say.",
         "packages": "list[str]: `<name> <version>` of every package the target holds, sorted, whatever its target says of plugins. An Android pin check tells by it a plugin whose target declares no Android side (an overlay that leaves it out) from one the lock no longer holds.",
+        "path_packages": "dict[str, str]: workspace-relative source directory of each `source: path` package in the hub's lock.",
     },
 )
 
@@ -782,6 +783,7 @@ def _flutter_pub_packages_impl(ctx):
             package_graph = ctx.file.package_graph,
             left_out = ctx.attr.left_out,
             packages = lock.packages,
+            path_packages = ctx.attr.path_packages,
         ),
     ]
 
@@ -802,6 +804,10 @@ flutter_pub_packages = rule(
         "package_graph": attr.label(
             doc = "The lock's package graph (`@<hub>//:package_graph.json`), which the asset tool completes with the project's own package and the packages the lock does not plan.",
             allow_single_file = [".json"],
+        ),
+        "path_packages": attr.string_dict(
+            doc = "Workspace-relative source directory of each `source: path` package in the hub's lock.",
+            default = {},
         ),
     },
 )

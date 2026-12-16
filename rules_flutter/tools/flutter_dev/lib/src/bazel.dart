@@ -200,6 +200,7 @@ class AppInfo {
     required this.flutterVersion,
     required this.packageConfig,
     this.pubPackagesFile,
+    this.pathPackages = const <String, String>{},
     this.kernel,
     this.defines,
     this.main,
@@ -237,6 +238,7 @@ class AppInfo {
     final defines = json['defines'] as List<Object?>?;
     final definesFile = json['definesFile'] as String?;
     final pubPackagesFile = json['pubPackagesFile'] as String?;
+    final pathPackages = json['pathPackages'] as Map<String, Object?>?;
     final webDefines = json['webDefines'] as Map<String, Object?>?;
     return AppInfo(
       label: normalizeLabel(json['label']! as String),
@@ -246,6 +248,12 @@ class AppInfo {
       pubPackagesFile: pubPackagesFile == null
           ? null
           : outputs.absolute(pubPackagesFile),
+      pathPackages: pathPackages == null
+          ? const <String, String>{}
+          : <String, String>{
+              for (final MapEntry<String, Object?> e in pathPackages.entries)
+                if (e.value is String) e.key: e.value! as String,
+            },
       main: json['main'] as String?,
       isWeb: json['web'] == true,
       webDefines: webDefines == null
@@ -289,6 +297,9 @@ class AppInfo {
 
   /// The absolute path of the JSON-lines file of `pub_packages` entries, or null when unset.
   final String? pubPackagesFile;
+
+  /// Workspace-relative source directories of hub `path:` packages, keyed by package name.
+  final Map<String, String> pathPackages;
 
   /// Its debug kernel; null outside a debug build or on a web bundle.
   final SeedKernel? kernel;

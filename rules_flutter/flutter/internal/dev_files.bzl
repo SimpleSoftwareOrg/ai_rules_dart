@@ -61,6 +61,7 @@ load(
     _generated_dart_srcs = "generated_dart_srcs",
     _generated_manifest = "generated_manifest",
 )
+load("//flutter/private:flutter_bundle.bzl", "FlutterPubPackagesInfo")
 load("//flutter/private:flutter_defines_files.bzl", "entry_dart_env")
 
 visibility("public")
@@ -110,9 +111,8 @@ def _pub_package_line(record):
     """JSON line of one `DartPackageInfo` record for `flutter_dev`, or None when unnamed."""
     return json.encode(_package_entry(record)) if record.package_name else None
 
-def _write_pub_packages_file(ctx):
+def _write_pub_packages_file(ctx, pub):
     """Writes the application's `pub_packages` entries as JSON lines, or None when unset."""
-    pub = _pub_packages_target(ctx)
     if pub == None:
         return None
     out = ctx.actions.declare_file(ctx.label.name + ".flutter_stock_dev_pub_packages.jsonl")
@@ -122,7 +122,7 @@ def _write_pub_packages_file(ctx):
     ctx.actions.write(output = out, content = args)
     return out
 
-def _stock_dev_record(ctx, is_debug, package_config, kernel_dill, env, pub_packages_file, is_web = False):
+def _stock_dev_record(ctx, is_debug, package_config, kernel_dill, env, pub_packages_file, path_packages = {}, is_web = False):
     """The fields of the JSON `flutter_dev` reads for one application or web bundle.
 
     `defines` and `definesFile` are the environment the target compiled with (the `-D`s,
@@ -132,6 +132,7 @@ def _stock_dev_record(ctx, is_debug, package_config, kernel_dill, env, pub_packa
     `main` is the target's entry file, relative to the workspace (`../<repo>/...` in another
     repository), which `flutter_dev` gives the stock tool as its `--target`.
     `pubPackagesFile` is the JSON-lines file of the target's `pub_packages` entries, or None.
+    `pathPackages` maps each hub `path:` package name to its workspace-relative source directory.
     `web`, `webDefines`, and `baseHref` describe a web bundle (`flutter_web_bundle`).
     """
     toolchain = ctx.toolchains[_FLUTTER_TOOLCHAIN]
@@ -154,6 +155,8 @@ def _stock_dev_record(ctx, is_debug, package_config, kernel_dill, env, pub_packa
         "webDefines": dict(getattr(ctx.rule.attr, "web_defines", None) or {}),
         "baseHref": base_href if base_href and base_href != "/" else None,
     }
+    if path_packages:
+        record["pathPackages"] = path_packages
     if _seeded(is_debug, kernel_dill):
         record["kernel"] = kernel_dill.path
         record["trackWidgetCreation"] = bool(getattr(ctx.rule.attr, "track_widget_creation", False))
@@ -167,8 +170,21 @@ def _stock_dev_info(ctx, is_debug, package_config, kernel_dill, is_web = False):
 
     # The target's environment (its attributes, as its entry module compiles with them).
     env = entry_dart_env(struct(attr = ctx.rule.attr))
-    pub_packages_file = _write_pub_packages_file(ctx)
-    record = _stock_dev_record(ctx, is_debug, package_config, kernel_dill, env, pub_packages_file, is_web = is_web)
+    pub = _pub_packages_target(ctx)
+    pub_packages_file = _write_pub_packages_file(ctx, pub)
+    path_packages = (
+        dict(pub[FlutterPubPackagesInfo].path_packages) if pub != None and FlutterPubPackagesInfo in pub else {}
+    )
+    record = _stock_dev_record(
+        ctx,
+        is_debug,
+        package_config,
+        kernel_dill,
+        env,
+        pub_packages_file,
+        path_packages = path_packages,
+        is_web = is_web,
+    )
     info = ctx.actions.declare_file(ctx.label.name + ".flutter_stock_dev.json")
     ctx.actions.write(info, json.encode(record))
     stock = [info, package_config] + ([env.flagfile] if env.flagfile else []) + ([pub_packages_file] if pub_packages_file else [])

@@ -2,6 +2,7 @@ load("@android_model//:defs.bzl", "flutter_android_app")
 load("@rules_flutter//flutter:android.bzl", "flutter_android_pin")
 load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_test")
 load("@rules_flutter//flutter:linux.bzl", "flutter_linux_app")
+load(":dev_files_probe.bzl", "dev_files_probe")
 
 exports_files(["pubspec.lock"])
 
@@ -144,4 +145,46 @@ flutter_linux_app(
     application = ":app_flutter",
     gtk_app_id = "dev.rdf.counter",
     target_compatible_with = ["@platforms//os:linux"],
+)
+
+flutter_application(
+    name = "hub_path_app",
+    package_name = "counter",
+    srcs = glob(["lib/**/*.dart"]),
+    main = "lib/main.dart",
+    pub_packages = "@deps//packages",
+    tags = ["manual"],
+    deps = [
+        "@deps//:counter_lib",
+        "@deps//:counter_plugin",
+        "@deps//:flutter",
+        "@deps//:flutter_localizations",
+        "@deps//:intl",
+        "@deps//:path_provider",
+        "@rules_flutter//flutter/debug_agent",
+    ],
+)
+
+dev_files_probe(
+    name = "hub_path_dev_files",
+    dep = ":hub_path_app",
+    include_seed = True,
+    tags = ["manual"],
+)
+
+flutter_test(
+    name = "hub_path_dev_test",
+    package_name = "counter",
+    size = "medium",
+    srcs = TEST_CONFIG,
+    data = [
+        ":hub_path_dev_files",
+    ],
+    main = "test/hub_path_dev_test.dart",
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+        "@rules_dart//dart/runfiles",
+    ],
 )

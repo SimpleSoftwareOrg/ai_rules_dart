@@ -410,6 +410,207 @@ Map<String, String> linkExternalPackages({
   return overrides;
 }
 
+const Set<String> _bazelRepoRootFiles = <String>{
+  'REPO.bazel',
+  'WORKSPACE',
+  'WORKSPACE.bazel',
+  'flutter_test_package.bzl',
+  'apple_unbuildable.bzl',
+};
+
+/// Resolves workspace source directories for unpatched in-workspace hub `path:` packages.
+///
+/// A hub `path:` package normally lives in Bazel's spoke under `<outputBase>/external/<spoke>`,
+/// mirrored file-by-file, so files added during a `flutter_dev` session would be invisible to
+/// the stock compiler and the IDE. When the source directory lies inside [workspace] and the
+/// spoke holds no patched, overlaid, or extra non-Bazel files compared to that source tree,
+/// this maps the package name to its workspace source directory for [idePackageConfig].
+///
+/// Packages already listed in [excluded] (such as external packages with generated Dart sources
+/// synthesized by [linkExternalPackages]), packages outside [workspace], and spokes whose files
+/// differ from their source tree keep their existing root.
+Map<String, String> resolvePathPackageRoots({
+  required String workspace,
+  required String outputBase,
+  required Map<String, Object?> bazelConfig,
+  Map<String, String> pathPackages = const <String, String>{},
+  Set<String> excluded = const <String>{},
+}) {
+  if (!Directory(workspace).existsSync()) return const <String, String>{};
+  final String realWorkspace;
+  try {
+    realWorkspace = Directory(workspace).resolveSymbolicLinksSync();
+  } on FileSystemException {
+    return const <String, String>{};
+  }
+
+  final roots = <String, String>{};
+  for (final entry in (bazelConfig['packages']! as List<Object?>)) {
+    final pkg = entry! as Map<String, Object?>;
+    final name = pkg['name']! as String;
+    if (excluded.contains(name)) continue;
+    final root = pkg['rootUri']! as String;
+    if (!root.startsWith('${_appScheme}external/')) continue;
+    final String spokeRel = _stripTrailingSlash(
+      root.substring(_appScheme.length),
+    );
+    final spokeDir = '$outputBase/$spokeRel';
+    if (!Directory(spokeDir).existsSync()) continue;
+
+    final String? sourceDir = _candidatePathSourceDir(
+      name: name,
+      spokeRel: spokeRel,
+      spokeDir: spokeDir,
+      workspace: workspace,
+      realWorkspace: realWorkspace,
+      pathPackages: pathPackages,
+    );
+    if (sourceDir == null) continue;
+    if (_spokeMatchesSourceTree(spokeDir: spokeDir, sourceDir: sourceDir)) {
+      roots[name] = p.normalize(sourceDir);
+    }
+  }
+  return roots;
+}
+
+String? _candidatePathSourceDir({
+  required String name,
+  required String spokeRel,
+  required String spokeDir,
+  required String workspace,
+  required String realWorkspace,
+  required Map<String, String> pathPackages,
+}) {
+  final String candidateDir;
+  if (pathPackages.containsKey(name)) {
+    final String raw = pathPackages[name]!;
+    if (_isAbsolutePath(raw)) return null;
+    final String relPath = _normalizeRelPath(raw);
+    if (relPath.isEmpty) return null;
+    candidateDir = _join(workspace, relPath);
+  } else {
+    if (!_isHubSpokeRoot(spokeRel)) return null;
+    final pubspecLink = '$spokeDir/pubspec.yaml';
+    if (FileSystemEntity.typeSync(pubspecLink, followLinks: false) !=
+        FileSystemEntityType.link) {
+      return null;
+    }
+    final String resolvedPubspec;
+    try {
+      resolvedPubspec = Link(pubspecLink).resolveSymbolicLinksSync();
+    } on FileSystemException {
+      return null;
+    }
+    final String resolvedDir = p.dirname(resolvedPubspec);
+    if (!p.isWithin(realWorkspace, resolvedDir)) return null;
+    final String relFromWs = p.relative(resolvedDir, from: realWorkspace);
+    candidateDir = p.join(workspace, relFromWs);
+  }
+
+  if (!Directory(candidateDir).existsSync()) return null;
+  try {
+    final String realSource = Directory(
+      candidateDir,
+    ).resolveSymbolicLinksSync();
+    if (!p.isWithin(realWorkspace, realSource)) return null;
+  } on FileSystemException {
+    return null;
+  }
+  return candidateDir;
+}
+
+bool _isHubSpokeRoot(String spokeRel) {
+  if (!spokeRel.startsWith('external/')) return false;
+  final String repo = spokeRel.substring('external/'.length).split('/').first;
+  return repo.contains('__');
+}
+
+bool _isAbsolutePath(String raw) =>
+    raw.isEmpty ||
+    raw.startsWith('/') ||
+    raw.startsWith(r'\') ||
+    RegExp('^[A-Za-z]:').hasMatch(raw) ||
+    p.isAbsolute(raw);
+
+bool _spokeMatchesSourceTree({
+  required String spokeDir,
+  required String sourceDir,
+}) {
+  final int? count = _verifySpokeDir(
+    spokeSubdir: Directory(spokeDir),
+    sourceDir: sourceDir,
+    relPrefix: '',
+  );
+  return count != null && count > 0;
+}
+
+int? _verifySpokeDir({
+  required Directory spokeSubdir,
+  required String sourceDir,
+  required String relPrefix,
+}) {
+  var matched = 0;
+  final List<FileSystemEntity> entries;
+  try {
+    entries = spokeSubdir.listSync(followLinks: false);
+  } on FileSystemException {
+    return null;
+  }
+  for (final entity in entries) {
+    final String base = p.basename(entity.path);
+    final rel = relPrefix.isEmpty ? base : '$relPrefix/$base';
+    final FileSystemEntityType type = FileSystemEntity.typeSync(
+      entity.path,
+      followLinks: false,
+    );
+    switch (type) {
+      case FileSystemEntityType.directory:
+        if (!Directory('$sourceDir/$rel').existsSync()) return null;
+        final int? subMatched = _verifySpokeDir(
+          spokeSubdir: Directory(entity.path),
+          sourceDir: sourceDir,
+          relPrefix: rel,
+        );
+        if (subMatched == null) return null;
+        matched += subMatched;
+      case FileSystemEntityType.link:
+        if (base == 'BUILD' || base == 'BUILD.bazel') continue;
+        final sourceEntry = '$sourceDir/$rel';
+        if (FileSystemEntity.typeSync(sourceEntry) ==
+            FileSystemEntityType.notFound) {
+          return null;
+        }
+        try {
+          final String spokeTarget = Link(
+            entity.path,
+          ).resolveSymbolicLinksSync();
+          final String sourceTarget = _resolveEntityPath(sourceEntry);
+          if (spokeTarget != sourceTarget) return null;
+        } on FileSystemException {
+          return null;
+        }
+        matched++;
+      case FileSystemEntityType.file:
+        if (_isBazelOnlySpokeFile(rel, base)) continue;
+        return null;
+      case FileSystemEntityType.notFound:
+      case FileSystemEntityType.unixDomainSock:
+      case FileSystemEntityType.pipe:
+        return null;
+    }
+  }
+  return matched;
+}
+
+bool _isBazelOnlySpokeFile(String rel, String base) =>
+    base == 'BUILD' ||
+    base == 'BUILD.bazel' ||
+    (!rel.contains('/') && _bazelRepoRootFiles.contains(base));
+
+String _resolveEntityPath(String path) => Directory(path).existsSync()
+    ? Directory(path).resolveSymbolicLinksSync()
+    : File(path).resolveSymbolicLinksSync();
+
 /// Synthesizes a package directory at [packageDir] combining checked-in entries from [sourceDir]
 /// (when present) with [generatedFiles] (each mapping a package-relative POSIX path such as
 /// `lib/gen.dart` to an absolute generated file path).

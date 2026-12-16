@@ -203,12 +203,19 @@ Future<int> _session(
     targetOf: targetOf,
     state: state,
   );
+  final Map<String, String> pathRoots = resolvePathPackageRoots(
+    workspace: workspace,
+    outputBase: out.outputBase,
+    bazelConfig: bazelConfig,
+    pathPackages: app.pathPackages,
+    excluded: packageRoots.keys.toSet(),
+  );
   final Map<String, Object?> config = idePackageConfig(
     bazelConfig,
     workspace: workspace,
     outputBase: out.outputBase,
     flutterRoot: tool.root,
-    packageRoots: packageRoots,
+    packageRoots: <String, String>{...pathRoots, ...packageRoots},
   );
   final String? package = app.package;
   if (package == null) {
