@@ -11,7 +11,7 @@ names the project and the feature (`_problems`).
 
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_java//java:defs.bzl", "java_binary", "java_import", "java_library", "java_plugin")
-load("@rules_kotlin//kotlin:core.bzl", "define_kt_toolchain", "kt_kotlinc_options", "kt_ksp_plugin")
+load("@rules_kotlin//kotlin:core.bzl", "define_kt_toolchain", "kt_compiler_plugin", "kt_kotlinc_options", "kt_ksp_plugin", "kt_plugin_cfg")
 load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library")
 load("//flutter/private:flutter_android_application.bzl", "flutter_android_variant_bundle")
 load(":names.bzl", "agp_at_least", "artifact_repo", "artifact_target", "project_target")
@@ -95,6 +95,32 @@ _KOTLIN_PLUGIN_JARS_HANDLED = [
     "kotlinx-",
     "annotations-",
 ]
+
+def _kotlin_compiler_plugin(jar):
+    """The hub compiler plugin target name for a recorded `plugin_jars` entry, or None."""
+    if jar.startswith("kotlin-serialization-compiler-plugin-") or jar.startswith("kotlin-serialization-compiler-plugin.") or jar.startswith("kotlinx-serialization-compiler-plugin"):
+        return "serialization_plugin"
+    if jar.startswith("kotlin-parcelize-compiler-") or jar.startswith("kotlin-parcelize-compiler."):
+        return "parcelize_plugin"
+    return None
+
+def _kotlin_plugin_option(opt):
+    """A compiler plugin option as (plugin target name, key, value), or None when it is unknown."""
+    if not opt.startswith("plugin:"):
+        return None
+    rest = opt[len("plugin:"):]
+    plugin_id, sep, kv = rest.partition(":")
+    if not sep or "=" not in kv:
+        return None
+    key, _, value = kv.partition("=")
+    if plugin_id == "org.jetbrains.kotlinx.serialization" and key == "disableIntrinsic" and value in ("true", "false"):
+        return ("serialization_plugin", key, value)
+    if plugin_id == "org.jetbrains.kotlin.parcelize" and (
+        (key == "additionalAnnotation" and value) or
+        (key == "experimentalCodeGeneration" and value in ("true", "false"))
+    ):
+        return ("parcelize_plugin", key, value)
+    return None
 
 # ---------------------------------------------------------------------------------------------------
 # Reading the model.
@@ -350,9 +376,17 @@ def _problems(model, path, p, v):
     if p["type"] == "application" and v.get("debuggable") and v.get("minify"):
         out.append("%s: `minifyEnabled` on the debuggable build type `%s` (R8 runs for a build type that is not debuggable; take `minifyEnabled` off this one, or build another variant)" % (where, v["build_type"]))
     kotlin = v.get("kotlin") or {}
+    plugins_present = {}
     for jar in kotlin.get("plugin_jars", []):
-        if not [h for h in _KOTLIN_PLUGIN_JARS_HANDLED if jar.startswith(h)]:
+        plugin = _kotlin_compiler_plugin(jar)
+        if plugin:
+            plugins_present[plugin] = True
+        elif not [h for h in _KOTLIN_PLUGIN_JARS_HANDLED if jar.startswith(h)]:
             out.append("%s: Kotlin compiler plugin %s" % (where, jar))
+    for opt in kotlin.get("plugin_options", []):
+        parsed = _kotlin_plugin_option(opt)
+        if parsed == None or parsed[0] not in plugins_present:
+            out.append("%s: Kotlin compiler plugin option %s" % (where, opt))
     for arg in kotlin.get("free_compiler_args", []):
         if arg not in _KOTLIN_ARGS_WITHOUT_EFFECT and _kotlin_arg(arg) == None:
             out.append("%s: Kotlin compiler argument %s" % (where, arg))
@@ -363,6 +397,10 @@ def _problems(model, path, p, v):
             if e[0] == "f":
                 out.append("%s: file dependency %s" % (where, e[1]))
     return out
+
+def android_model_problems(model, path, p, v):
+    """Returns the unsupported-feature problems recorded for one project variant."""
+    return _problems(model, path, p, v)
 
 def _has_kotlin_plugin(p):
     return bool([c for c in p["gradle_plugins"] if c.startswith("org.jetbrains.kotlin.")])
@@ -401,13 +439,13 @@ def _pin_problems(model, info):
             out.append("the pin names no artifacts for the tool set `%s`; pin again" % tools)
     return out
 
-def _unbuildable_app(name, message, visibility):
+def _unbuildable_app(name, message, visibility, tag_kw = {}):
     """The app's targets as targets that fail when they are built, with the reason.
 
     What a new pin repairs must not stop the package from loading: the pin target is in it.
     """
     for target in (name, name + "_apk", name + "_bundle", name + "_install", name + "_sign", name + "_bundle_sign", name + "_symbols"):
-        rdf_unsupported(name = target, message = message, visibility = visibility)
+        rdf_unsupported(name = target, message = message, visibility = visibility, **tag_kw)
     return struct(apk = ":" + name + "_apk", application_id = "")
 
 # ---------------------------------------------------------------------------------------------------
@@ -497,6 +535,35 @@ def _processors(name, model, v, hub, r):
             r.kt_ksp_plugin(name = plugin, processor_class = cls, deps = deps, options = {k: str(val) for k, val in (v.get("ksp_args") or {}).items()})
             plugins.append(":" + plugin)
     return plugins
+
+def _compiler_plugins(name, kotlin, hub, r, tag_kw = {}):
+    """Kotlin compiler plugins of the variant (serialization, parcelize) as hub or configured targets."""
+    plugins = []
+    seen = {}
+    for jar in kotlin.get("plugin_jars", []):
+        plugin = _kotlin_compiler_plugin(jar)
+        if plugin and plugin not in seen:
+            seen[plugin] = True
+            plugins.append(plugin)
+    if not plugins:
+        return []
+    opts_by_plugin = {}
+    for opt in kotlin.get("plugin_options", []):
+        parsed = _kotlin_plugin_option(opt)
+        if parsed == None:
+            continue
+        plugin, key, value = parsed
+        opts_by_plugin.setdefault(plugin, {}).setdefault(key, []).append(value)
+    out = []
+    for plugin in plugins:
+        opts = opts_by_plugin.get(plugin)
+        if opts:
+            cfg = "%s_%s_cfg" % (name, plugin)
+            r.kt_plugin_cfg(name = cfg, plugin = hub + plugin, options = opts, **tag_kw)
+            out.append(":" + cfg)
+        else:
+            out.append(hub + plugin)
+    return out
 
 def _project(name, path, p, v, model, info, hub, label_of, dex_variants, extra_srcs = [], extra_deps = [], exclude = [], version = None, extra_res = [], internal = False, tags = None):
     """One Android project variant: library, compile-time R class, manifest, compiled resources, dex.
@@ -613,7 +680,7 @@ def _project(name, path, p, v, model, info, hub, label_of, dex_variants, extra_s
             name = name,
             srcs = kt + jv,
             deps = deps,
-            plugins = plugins,
+            plugins = plugins + _compiler_plugins(name, kotlin, hub, r, t),
             kotlinc_opts = ":" + name + "_kotlinc",
             # Gradle's module name is `<group>:<project>_<variant>`. The compiler mangles `internal`
             # names with it, reading every character that cannot be in an identifier as `_`, so the
@@ -775,6 +842,34 @@ def _gradle_project(name, path, variant, model, hub, android_dir, dex_variants, 
 # ---------------------------------------------------------------------------------------------------
 # The hub: everything that does not depend on the app's own sources.
 
+def android_model_compiler_plugins(prefix = "", visibility = ["//visibility:public"], tags = None):
+    """Declares the `kt_compiler_plugin` hub targets matched to `rules_kotlin`'s compiler version.
+
+    Args:
+      prefix: optional target name prefix (empty in the hub repository).
+      visibility: Bazel visibility for the declared targets.
+      tags: optional Bazel tags.
+    """
+    t = {"tags": tags} if tags else {}
+    kt_compiler_plugin(
+        name = prefix + "serialization_plugin",
+        compile_phase = True,
+        id = "org.jetbrains.kotlinx.serialization",
+        stubs_phase = True,
+        visibility = visibility,
+        deps = [Label("@rules_kotlin//kotlin/compiler:kotlinx-serialization-compiler-plugin")],
+        **t
+    )
+    kt_compiler_plugin(
+        name = prefix + "parcelize_plugin",
+        compile_phase = True,
+        id = "org.jetbrains.kotlin.parcelize",
+        stubs_phase = True,
+        visibility = visibility,
+        deps = [Label("@rules_kotlin//kotlin/compiler:parcelize-compiler-plugin")],
+        **t
+    )
+
 def android_model_hub_targets(name, model, info):
     """Generates the hub's targets.
 
@@ -804,6 +899,8 @@ def android_model_hub_targets(name, model, info):
             problems += _problems(model, path, p, v)
     if problems:
         return
+
+    android_model_compiler_plugins()
 
     # The Android SDK: platforms and the NDK's strip.
     sdks = {p["compile_sdk"]: True for p in model["projects"].values()}
@@ -1118,6 +1215,7 @@ def _rules(internal):
         kt_jvm_library = kt_jvm_library,
         kt_kotlinc_options = kt_kotlinc_options,
         kt_ksp_plugin = kt_ksp_plugin,
+        kt_plugin_cfg = kt_plugin_cfg,
         rdf_aapt2_link = rdf_aapt2_link,
         rdf_aar_parts = rdf_aar_parts,
         rdf_apk = rdf_apk,
@@ -1372,7 +1470,7 @@ def android_model_app(
             variant,
             ", ".join(p["variants"].keys()),
             info["pin_command"],
-        ), visibility)
+        ), visibility, t)
     v = p["variants"][variant]
     arts = model["artifacts"]
     sdk_jar = hub + _sdk_jar(p)
@@ -1423,7 +1521,7 @@ def android_model_app(
         problems.append("project %s: android.r8.optimizedResourceShrinking=false (resources are shrunk by R8 itself, AGP's default)" % app_path)
     message = _problems_message(problems, info["pin_command"])
     if message:
-        return _unbuildable_app(name, message, visibility)
+        return _unbuildable_app(name, message, visibility, t)
 
     # The ABIs. A profile or release build carries the Dart program as one AOT library per ABI.
     abis = list(abis or v["ndk_abi_filters"] or [])

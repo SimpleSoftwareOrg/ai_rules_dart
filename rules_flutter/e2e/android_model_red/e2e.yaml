@@ -56,7 +56,8 @@ commands:
       output_contains:
         - 'project :lib: build feature `viewBinding`'
         - 'project :lib: AIDL sources'
-        - 'project :lib: Kotlin compiler plugin kotlin-parcelize-compiler-2.4.0.jar'
+        - 'project :lib: Kotlin compiler plugin kotlin-allopen-compiler-plugin-2.4.0.jar'
+        - 'project :lib: Kotlin compiler plugin option plugin:org.jetbrains.kotlin.allopen:annotation=dev.rdf.Open'
         - 'project :lib: Kotlin compiler argument -Xsome-flag'
         - 'project :app: file dependency app:android/app/libs/local.jar'
         - 'project :app: native code built by CMake'

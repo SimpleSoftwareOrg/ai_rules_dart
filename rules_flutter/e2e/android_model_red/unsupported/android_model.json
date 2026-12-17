@@ -873,9 +873,11 @@
                         "module_name": "android:app_debug",
                         "opt_in": [],
                         "plugin_jars": [
-                            "kotlin-parcelize-compiler-2.4.0.jar"
+                            "kotlin-allopen-compiler-plugin-2.4.0.jar"
                         ],
-                        "plugin_options": []
+                        "plugin_options": [
+                            "plugin:org.jetbrains.kotlin.allopen:annotation=dev.rdf.Open"
+                        ]
                     },
                     "ksp_args": {},
                     "manifest_placeholders": {

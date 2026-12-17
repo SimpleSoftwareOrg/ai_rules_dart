@@ -71,6 +71,8 @@ public final class GradlePluginsTest {
     TreeSet<String> known = knownPlugins(script);
     expect("the list is read", known.contains("com.google.gms.googleservices.GoogleServicesPlugin"));
     for (String cls : List.of(
+        "org.jetbrains.kotlinx.serialization.gradle.SerializationGradleSubplugin",
+        "org.jetbrains.kotlin.gradle.internal.ParcelizeSubplugin",
         "de.mannodermaus.gradle.plugins.junit5.AndroidJUnitPlatformPlugin",
         "org.jlleitschuh.gradle.ktlint.KtlintPlugin",
         "org.jlleitschuh.gradle.ktlint.KtlintBasePlugin",
@@ -86,9 +88,16 @@ public final class GradlePluginsTest {
     for (String cls : List.of(
         "io.sentry.android.gradle.SentryPlugin",
         "com.google.android.gms.oss.licenses.plugin.OssLicensesPlugin",
-        "io.github.detekt.gradle.DetektKotlinCompilerPlugin")) {
+        "io.github.detekt.gradle.DetektKotlinCompilerPlugin",
+        "org.jetbrains.kotlin.gradle.internal.AndroidExtensionsSubpluginIndicator",
+        "org.jetbrains.kotlin.gradle.internal.AndroidExtensionsSubplugin")) {
       expect("refused without a setting: " + cls, !matches(known, cls));
     }
+
+    expect(
+        "legacy kotlin-android-extensions is refused with a migration hint to parcelize",
+        script.contains("applies the deprecated kotlin-android-extensions Gradle plugin")
+            && script.contains("org.jetbrains.kotlin.plugin.parcelize"));
 
     expect(
         "the error for an unknown plugin names ignored_gradle_plugins",
