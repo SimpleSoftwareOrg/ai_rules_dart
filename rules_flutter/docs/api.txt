@@ -178,6 +178,7 @@
 @rules_flutter//flutter:defs.bzl flutter_library kwarg code_assets LABEL_LIST default=(none)
 @rules_flutter//flutter:defs.bzl flutter_library kwarg data LABEL_LIST default=(none)
 @rules_flutter//flutter:defs.bzl flutter_library kwarg deps LABEL_LIST default=(none)
+@rules_flutter//flutter:defs.bzl flutter_library kwarg env_keys STRING_LIST default=["*"]
 @rules_flutter//flutter:defs.bzl flutter_library kwarg hook_data LABEL_LIST default=(none)
 @rules_flutter//flutter:defs.bzl flutter_library kwarg hook_network BOOLEAN default=False
 @rules_flutter//flutter:defs.bzl flutter_library kwarg hook_pubspec STRING default=(none)
@@ -203,6 +204,7 @@
 @rules_flutter//flutter:defs.bzl flutter_plugin attr data LABEL_LIST default=[]
 @rules_flutter//flutter:defs.bzl flutter_plugin attr data_assets LABEL_LIST default=[]
 @rules_flutter//flutter:defs.bzl flutter_plugin attr deps LABEL_LIST default=[]
+@rules_flutter//flutter:defs.bzl flutter_plugin attr env_keys STRING_LIST default=["*"]
 @rules_flutter//flutter:defs.bzl flutter_plugin attr hook_data LABEL_LIST default=[]
 @rules_flutter//flutter:defs.bzl flutter_plugin attr hook_network BOOLEAN default=False
 @rules_flutter//flutter:defs.bzl flutter_plugin attr hook_pubspec STRING default=""
