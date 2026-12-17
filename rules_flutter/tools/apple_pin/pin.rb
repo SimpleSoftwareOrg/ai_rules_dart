@@ -110,10 +110,16 @@ def sorted(value)
   end
 end
 
-def run!(*cmd)
-  out, status = Open3.capture2(*cmd)
-  raise "#{cmd.join(' ')} failed" unless status.success?
-  out
+def run!(*cmd, attempts: 1)
+  attempt = 0
+  loop do
+    attempt += 1
+    out, status = Open3.capture2(*cmd)
+    return out if status.success?
+    raise "#{cmd.join(' ')} failed" if attempt >= attempts
+
+    sleep 3
+  end
 end
 
 # ---------------------------------------------------------------------------
@@ -182,7 +188,7 @@ def git_commit(cache, source)
   return nil unless ref
   memo = cache + "#{Digest::SHA1.hexdigest("#{source[:git]} #{ref}")}.commit"
   unless memo.exist?
-    listed = run!('git', 'ls-remote', source[:git], "refs/tags/#{ref}", "refs/tags/#{ref}^{}", "refs/heads/#{ref}")
+    listed = run!('git', 'ls-remote', source[:git], "refs/tags/#{ref}", "refs/tags/#{ref}^{}", "refs/heads/#{ref}", attempts: 3)
     lines = listed.lines.map(&:split)
     peeled = lines.find { |_, name| name.end_with?('^{}') }
     part = cache + "#{Digest::SHA1.hexdigest("#{source[:git]} #{ref}")}.#{Thread.current.object_id}.part"

@@ -523,10 +523,10 @@ jobs:
           disk-cache: false
           external-cache: false
           repository-cache: false
-          # Only main saves: a branch restores main's keys, and the gate's ci/
-          # candidate saves duplicated them (7 GB on 2026-11-04), evicting main's
-          # under the 10 GB repository cache limit.
-          cache-save: ${{ github.ref == 'refs/heads/main' && github.event_name != 'schedule' && !inputs.uncached }}
+          # Only main shard 1 saves the Bazelisk binary cache (once for Linux and once for Windows, instead of
+          # 45 parallel shards racing to upload the same key); a branch restores main's keys, and the gate's
+          # ci/candidate saves used to duplicate them (7 GB on 2026-11-04), evicting main's under the 10 GB cap.
+          cache-save: ${{ matrix.shard == 1 && github.ref == 'refs/heads/main' && github.event_name != 'schedule' && !inputs.uncached }}
           # Part of the key of the cached Bazel: bump it after a poisoned entry.
           cache-version: "3"
           bazelrc: |
@@ -634,6 +634,13 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force "D:/_bazel-repo" | Out-Null
           Add-Content ~/.bazelrc "`ncommon --repository_cache=D:/_bazel-repo`ncommon --repo_contents_cache="
+      # On schedule and `uncached` runs the step above is skipped, so without this Bazel 9 defaults
+      # --repo_contents_cache to a directory shared by all PARALLELISM=3 servers on Windows and races on
+      # `<uuid>.recorded_inputs` sharing violations. Disable the shared contents cache on cold Windows runs too.
+      - name: Disable shared repository contents cache on cold runs (Windows)
+        if: (github.event_name == 'schedule' || inputs.uncached) && matrix.os == 'windows-latest'
+        shell: pwsh
+        run: Add-Content ~/.bazelrc "`ncommon --repo_contents_cache="
       # CI-WIN1: repository fetches survive a network blip: Bazel's own
       # downloads are retried, and gazelle's Go modules (`fetch_repo`, which
       # does not go through Bazel's downloader) fall back from
@@ -1384,6 +1391,8 @@ jobs:
             folders: |
               .
             targets: *root-snapshot-tests
+          # Split //dart/private/tools/... across shards 13, 25 and 26 on Windows so 60s `small`
+          # subprocess tests do not time out under CPU contention on a 4-vCPU Windows runner.
           - os: windows-latest
             shard: 13
             parallelism: 1
@@ -1392,7 +1401,64 @@ jobs:
             heap: 4g
             folders: |
               .
-            targets: *root-tools
+            targets: >-
+              //dart/private/tools/...
+              -//dart/private/tools:analysis_session_test
+              -//dart/private/tools:analysis_cache_test
+              -//dart/private/tools:app_jit_snapshot_test
+              -//dart/private/tools:analyzer_summary_excludes_test
+              -//dart/private/tools:analyzer_summary_test
+              -//dart/private/tools:module_compiler_test
+              -//dart/private/tools/hook_runner/...
+              -//dart/private/tools:analysis_engine_parity_test
+              -//dart/private/tools:analysis_plugins_test
+              -//dart/private/tools:analyze_runner_test
+              -//dart/private/tools:comma_patch_test
+              -//dart/private/tools:fix_runner_test
+              -//dart/private/tools:format_runner_test
+              -//dart/private/tools:summary_offsets_test
+              -//dart/private/tools:test_runner_test
+              -//dart/private/tools:test_runner_coverage_test
+              -//dart/private/tools:test_runner_cleanup_test
+              -//dart/private/tools:kernel_link_test
+              -//dart/private/tools:kernel_launcher_test
+              -//dart/private/tools:app_jit_snapshot_guard_test
+              -//dart/private/tools:web_compile_runner_test
+              -//dart/private/tools:sdk_launcher_data_test
+          - os: windows-latest
+            shard: 25
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.7
+            heap: 4g
+            folders: |
+              .
+            targets: >-
+              //dart/private/tools:analysis_engine_parity_test
+              //dart/private/tools:analysis_plugins_test
+              //dart/private/tools:analyze_runner_test
+              //dart/private/tools:comma_patch_test
+              //dart/private/tools:fix_runner_test
+              //dart/private/tools:format_runner_test
+              //dart/private/tools:summary_offsets_test
+          - os: windows-latest
+            shard: 26
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.7
+            heap: 4g
+            folders: |
+              .
+            targets: >-
+              //dart/private/tools/hook_runner/...
+              //dart/private/tools:test_runner_test
+              //dart/private/tools:test_runner_coverage_test
+              //dart/private/tools:test_runner_cleanup_test
+              //dart/private/tools:kernel_link_test
+              //dart/private/tools:kernel_launcher_test
+              //dart/private/tools:app_jit_snapshot_guard_test
+              //dart/private/tools:web_compile_runner_test
+              //dart/private/tools:sdk_launcher_data_test
           - os: windows-latest
             shard: 14
             parallelism: 1
@@ -1618,7 +1684,8 @@ jobs:
           disk-cache: false
           external-cache: false
           repository-cache: false
-          cache-save: ${{ github.ref == 'refs/heads/main' && github.event_name != 'schedule' && !inputs.uncached }}
+          # test shard 1 saves the Linux Bazelisk binary cache.
+          cache-save: false
           cache-version: "3"
           bazelrc: |
             common --announce_rc
@@ -3412,7 +3479,7 @@ jobs:
           bazelisk-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
           disk-cache: false
           repository-cache: false
-          cache-save: ${{ github.ref == 'refs/heads/main' && github.event_name != 'schedule' && !inputs.uncached }}
+          cache-save: false
           bazelrc: |
             common --announce_rc
             common --color=yes
@@ -3462,7 +3529,7 @@ jobs:
           # Cold on purpose: no disk cache built by another Bazel version.
           disk-cache: false
           repository-cache: false
-          cache-save: ${{ github.ref == 'refs/heads/main' && github.event_name != 'schedule' && !inputs.uncached }}
+          cache-save: false
           bazelrc: |
             common --announce_rc
             common --color=yes
@@ -3499,7 +3566,7 @@ jobs:
           bazelisk-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
           disk-cache: false
           repository-cache: false
-          cache-save: ${{ github.ref == 'refs/heads/main' && github.event_name != 'schedule' && !inputs.uncached }}
+          cache-save: false
           bazelrc: |
             common --announce_rc
             common --color=yes
@@ -3653,8 +3720,9 @@ jobs:
     timeout-minutes: 10
     if: always()
     permissions:
-      # The proofs of the jobs left out: earlier runs and their jobs.
-      actions: read
+      # actions: write prunes stale setup-bazel and prek caches on main pushes after all jobs finish;
+      # actions: read checks proofs of left-out jobs and reports Actions cache usage.
+      actions: write
       contents: read
     steps:
       # Each job that the plan left out did not run, or passed, and has a proof that holds, checked again with the same copy of
@@ -3715,3 +3783,40 @@ jobs:
               print("::error::" + job + " did not succeed")
           sys.exit(1 if bad else 0)
           '
+      # Mirror rules_flutter/.github/actions/disk-cache-save/action.yml cache hygiene: on a push to main,
+      # after test, test-windows and pre-commit have finished their post-job saves, keep only the newest
+      # setup-bazel bazelisk entry per OS/arch and the newest prek entry on refs/heads/main, and always
+      # report total repository Actions cache usage under the 10 GB cap.
+      - name: Prune older CI tool caches (main push)
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          raw="$(gh api --paginate "repos/$REPO/actions/caches?per_page=100&ref=refs/heads/main" --jq '.actions_caches[] | @json' | jq -s '.')"
+          for kind in setup-bazel prek; do
+            if [ "$kind" = setup-bazel ]; then
+              jq_prog='[.[] | select((.key | startswith("setup-bazel-")) and (.key | contains("-bazelisk-")))] | group_by(.key | sub("^setup-bazel-[^-]+-(?<os>[^-]+-[^-]+)-bazelisk-.*$"; "\(.os)")) | .[] | sort_by(.created_at)'
+            else
+              jq_prog='[.[] | select(.key | startswith("prek-v1|"))] | group_by(.key | split("|")[0:3] | join("|")) | .[] | sort_by(.created_at)'
+            fi
+            while IFS= read -r grp; do
+              [ -n "$grp" ] || continue
+              kept="$(jq -r '.[-1] | "\(.key) (\(.size_in_bytes / 1048576 | floor) MiB)"' <<< "$grp")"
+              echo "kept $kind cache: $kept"
+              for id in $(jq -r '.[:-1][].id' <<< "$grp"); do
+                gh api -X DELETE "repos/$REPO/actions/caches/$id" > /dev/null || echo "::warning::could not delete cache $id"
+              done
+            done < <(jq -c "$jq_prog" <<< "$raw")
+          done
+      - name: Actions cache usage
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          gh api "repos/$REPO/actions/cache/usage" --jq '"active caches: \(.active_caches_count), \(.active_caches_size_in_bytes / 1048576 | floor) MiB"'

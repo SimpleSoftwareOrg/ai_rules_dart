@@ -131,6 +131,8 @@
       "test (windows-latest, shard 23)": {"only": "main", "job": "test-windows-main", "reads": ["dart:tests"]},
       "test (windows-latest, shard 12)": {"only": "main", "job": "test-windows-main", "reads": ["dart:tests"]},
       "test (windows-latest, shard 13)": {"only": "main", "job": "test-windows-main", "reads": ["dart:tests"]},
+      "test (windows-latest, shard 25)": {"only": "main", "job": "test-windows-main", "reads": ["dart:tests"]},
+      "test (windows-latest, shard 26)": {"only": "main", "job": "test-windows-main", "reads": ["dart:tests"]},
       "test (windows-latest, shard 14)": {"only": "main", "job": "test-windows-main", "reads": ["dart:tests"]},
       "test (windows-latest, shard 15)": {"only": "main", "job": "test-windows-main", "reads": ["dart:tests"]},
       "test (windows-latest, shard 20)": {"only": "main", "job": "test-windows-main", "reads": ["dart:tests"]},
