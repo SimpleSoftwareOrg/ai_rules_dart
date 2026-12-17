@@ -1693,6 +1693,41 @@ class ApiTextTest(unittest.TestCase):
                 problems = output_group_problems(tree, module, parse_api_text(f.read()))
             self.assertEqual([], problems, "\n".join(problems))
 
+    def test_api_reference_pages_cover_all_public_bzl(self):
+        tree = Tree.on_disk()
+        resolver = Resolver(tree)
+        for module, prefix in (("rules_dart", "rules_dart/dart/"), ("rules_flutter", "rules_flutter/flutter/")):
+            docs_build = os.path.join(ROOT, module, "docs/BUILD.bazel")
+            with open(docs_build, encoding="utf-8") as f:
+                extract_srcs = set(re.findall(r'src\s*=\s*"([^"]+\.bzl)"', f.read()))
+            api_dir = os.path.join(ROOT, module, "docs/api")
+            index_path = os.path.join(api_dir, "README.md")
+            self.assertTrue(os.path.exists(index_path), "missing %s" % index_path)
+            with open(index_path, encoding="utf-8") as f:
+                index_text = f.read()
+            expected_pages = {"README.md"}
+            if module == "rules_flutter":
+                expected_pages.add("android_model.md")
+            for path in sorted(tree.files):
+                if not path.startswith(prefix) or not path.endswith(".bzl"):
+                    continue
+                if not is_public_path(path):
+                    continue
+                scope = resolver.scope(path)
+                if not scope.is_public_file():
+                    continue
+                rel_to_mod = path[len(module) + 1 :]
+                pkg, _, base = rel_to_mod.rpartition("/")
+                label = "//%s:%s" % (pkg, base)
+                self.assertIn(label, extract_srcs, "%s missing starlark_doc_extract in %s/docs/BUILD.bazel" % (label, module))
+                sub = rel_to_mod[len("dart/" if module == "rules_dart" else "flutter/") :]
+                page = sub.replace("/", "_")[:-4] + ".md"
+                expected_pages.add(page)
+                page_path = os.path.join(api_dir, page)
+                self.assertTrue(os.path.exists(page_path), "missing API page %s for %s" % (page_path, label))
+                self.assertIn("](%s)" % page, index_text, "%s not linked in %s" % (page, index_path))
+            self.assertEqual(sorted(expected_pages), sorted(os.listdir(api_dir)))
+
 
 class ApiTextParserTest(unittest.TestCase):
     def test_flag_lines(self):

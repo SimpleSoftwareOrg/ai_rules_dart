@@ -11,6 +11,8 @@
     ["rules_*/.typos.toml", "hooks"],
     ["rules_*/.prettierignore", "hooks"],
     ["rules_*/.yamlfmt", "hooks"],
+    ["rules_dart/docs/api/**", "dart:core"],
+    ["rules_flutter/docs/api/**", "flutter:core"],
     ["rules_*/docs/**.md", "text"],
     ["rules_*/*.md", "text"],
     ["rules_dart/tools/e2e_runner/test/**", "dart:tools"],

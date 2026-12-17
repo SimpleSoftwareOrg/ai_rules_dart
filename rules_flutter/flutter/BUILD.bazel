@@ -406,3 +406,9 @@ bzl_library(
         "//flutter/private:flutter_windows_registrant",
     ],
 )
+
+filegroup(
+    name = "public_bzl_files",
+    srcs = glob(["*.bzl"]),
+    visibility = ["//docs:__pkg__"],
+)

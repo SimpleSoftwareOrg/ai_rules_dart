@@ -13,6 +13,8 @@
 
 # rules_flutter
 
+[API reference](docs/api/README.md) · [Support policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/SUPPORT.md)
+
 Bazel rules (`ai_rules_flutter`, `@rules_flutter`) for building Flutter apps on Android, iOS, macOS, Linux, Windows, and web (built on `ai_rules_dart`). Core compilation, widget tests, and Android, iOS (`apple_model.pin` CocoaPods or `swiftpm_model` SwiftPM), macOS (plain plugins), and web builds are **stable**; hybrid iOS (`apple_model.pin` + `swiftpm_model` mixed mode), Linux and Windows desktop, macOS apps with large native packages, and Apple-OS build hooks are **beta** ([support policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/SUPPORT.md)).
 **Requirements:** Bazel `9.3.0`+ (`.bazelversion`); `flutter.toolchain` fetches Flutter `3.47.9`. Platform builds need Xcode (macOS/iOS), Android SDK (Android), or C++/MSVC (Linux/Windows).
 

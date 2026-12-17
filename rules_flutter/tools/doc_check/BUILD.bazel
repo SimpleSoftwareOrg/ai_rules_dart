@@ -9,9 +9,11 @@ load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_test")
 
 exports_files([
     "allowlist.txt",
+    "api_docs_test.dart",
     "api_text_test.dart",
     "doc_check_docs_test.dart",
     "readme_providers_test.dart",
+    "render_api_docs.dart",
     "shared_phrasings.txt",
     "stardoc_output.proto",
 ])
@@ -20,6 +22,7 @@ _LIB = [
     "doc_check.dart",
     "emit.dart",
     "failure.dart",
+    "markdown.dart",
     "policy.dart",
     "rules.dart",
     "source_probe.dart",
@@ -48,6 +51,16 @@ dart_test(
         "test/proto_writer.dart",
     ],
     main = "test/doc_check_test.dart",
+    deps = [
+        "@tool_deps//:test",
+    ],
+)
+
+dart_test(
+    name = "markdown_test",
+    size = "small",
+    srcs = _LIB,
+    main = "test/markdown_test.dart",
     deps = [
         "@tool_deps//:test",
     ],

@@ -18,7 +18,10 @@ exports_files(
         "extension.bzl",
         "targets.bzl",
     ],
-    visibility = ["//flutter/tests:__pkg__"],
+    visibility = [
+        "//docs:__pkg__",
+        "//flutter/tests:__pkg__",
+    ],
 )
 
 # The build actions and the provider a test runner reads from an app's APK.
@@ -65,4 +68,20 @@ bzl_library(
     srcs = ["pin.bzl"],
     visibility = ["//flutter:__subpackages__"],
     deps = ["@rules_java//java:core_rules"],
+)
+
+bzl_library(
+    name = "targets",
+    srcs = ["targets.bzl"],
+    visibility = ["//docs:__pkg__"],
+    deps = [
+        ":names",
+        ":page_size",
+        ":rules",
+        "//flutter/private:flutter_android_application",
+        "@bazel_skylib//rules:write_file",
+        "@rules_java//java:core_rules",
+        "@rules_java//java:rules",
+        "@rules_java//java/private:proto_support",
+    ],
 )

@@ -11,6 +11,29 @@ exports_files(
     visibility = ["//flutter/tests:__pkg__"],
 )
 
+exports_files(
+    [
+        "debug_build.bzl",
+        "flutter_application.bzl",
+        "flutter_drive_test.bzl",
+        "flutter_integration_test.bzl",
+        "flutter_integration_test_linux.bzl",
+        "flutter_integration_test_web.bzl",
+        "flutter_ios_application.bzl",
+        "flutter_ios_registrant.bzl",
+        "flutter_ios_xcframework.bzl",
+        "flutter_library.bzl",
+        "flutter_linux_application.bzl",
+        "flutter_macos_application.bzl",
+        "flutter_macos_registrant.bzl",
+        "flutter_plist_merge.bzl",
+        "flutter_test.bzl",
+        "flutter_web_application.bzl",
+        "flutter_windows_application.bzl",
+    ],
+    visibility = ["//docs:__pkg__"],
+)
+
 # The arm64 simulator platform add-to-app xcframeworks build their simulator
 # slice from. The public `//flutter/platforms` set predates Apple silicon
 # simulators and names only `ios_x64`; keeping this one private avoids growing
