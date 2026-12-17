@@ -1056,6 +1056,7 @@ jobs:
       windows: ${{ steps.classify.outputs.dart }}
       lint: ${{ steps.classify.outputs.lint }}
       ops: ${{ steps.classify.outputs.ops }}
+      snippets: ${{ steps.classify.outputs.snippets }}
       # The flake sweep has no pull request run to prove it: only an inert diff since green skips it.
       sweep: ${{ steps.classify.outputs.sweep }}
       # `false` only on a draft and on a push that is inert since a green push: the jobs that pull requests never run
@@ -1105,13 +1106,14 @@ jobs:
           dart=true
           lint=true
           ops=true
+          snippets=true
           sweep=true
           # The jobs that pull requests never run (test-windows-main, e2e-floor): a push skips them only when it is inert
           # since a green push. A pull request run, the proof of push_skip.sh's other rules, did not run them.
           main_only=true
           if [ "$DRAFT" = true ]; then
             echo "::notice::an agent's draft: nothing runs until it is ready for review"
-            for o in dart lint ops sweep main_only; do echo "$o=false" >> "$GITHUB_OUTPUT"; done
+            for o in dart lint ops snippets sweep main_only; do echo "$o=false" >> "$GITHUB_OUTPUT"; done
             exit 0
           fi
           # The ops pattern, shared by a pull request and a push that skips on an inert diff.
@@ -1172,10 +1174,14 @@ jobs:
             # copy of the classifier does not have to know it. ci_scope.sh itself is not read by the tests.
             if printf '%s\n' "$files" | grep -Eq "$OPS_RE"; then ops=true; else ops=false; fi
             echo "ops: $ops"
+            SNIPPETS_RE='^(docs/snippet_check(_test)?\.py|rules_dart/(README\.md|MODULE\.bazel|\.bazelversion|dart/))'
+            if printf '%s\n' "$files" | grep -Eq "$SNIPPETS_RE"; then snippets=true; else snippets=false; fi
+            echo "snippets: $snippets"
           fi
           echo "dart=$dart" | tee -a "$GITHUB_OUTPUT"
           echo "lint=$lint" | tee -a "$GITHUB_OUTPUT"
           echo "ops=$ops" | tee -a "$GITHUB_OUTPUT"
+          echo "snippets=$snippets" | tee -a "$GITHUB_OUTPUT"
           echo "sweep=$sweep" | tee -a "$GITHUB_OUTPUT"
           echo "main_only=$main_only" | tee -a "$GITHUB_OUTPUT"
       - name: Check whether Bazel last_rc is newer than the newest release
@@ -3743,6 +3749,38 @@ jobs:
       - name: Run the runner tests
         working-directory: ops/ci-runner
         run: python3 -m unittest discover -s tests
+  snippet-tests:
+    name: snippet tests (README quickstart)
+    needs: changes
+    defaults:
+      run:
+        working-directory: .
+    if: (needs.changes.outputs.dart == 'true' || needs.changes.outputs.snippets == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'snippet-tests')
+    runs-on: ubuntu-latest
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['snippet-tests']['']] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Enable and verify Linux user namespaces
+        run: rules_dart/.github/scripts/enable_linux_sandbox.sh
+      - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
+        with:
+          module-root: rules_dart
+          bazelisk-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
+          disk-cache: false
+          repository-cache: false
+          cache-save: false
+          bazelrc: |
+            common --announce_rc
+            common --color=yes
+      - name: Verify extracted Dart README quickstart workspace
+        run: .github/scripts/e2e_with_fetch_retry.sh python3 -I docs/snippet_check.py --verify-ci dart
   # For branch protection settings, this job provides a "stable" name that can be used to gate PR merges
   # on "all matrix jobs were successful".
   conclusion:
@@ -3769,6 +3807,7 @@ jobs:
       - flake-sweep
       - ban-list-lint
       - ops-tests
+      - snippet-tests
     runs-on: ubuntu-slim
 #u|    concurrency:
 #u|      # One of four slots, by the pull request's number (else the run's), as for `changes`. The first is the group of the

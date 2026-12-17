@@ -578,8 +578,10 @@ def _check_markdown_links(doc_path: pathlib.Path, rel_path: str, *, end_marker: 
             continue
         if in_fence:
             continue
-        # Strip inline code spans so literal `[x](y)` examples do not count as links.
-        cleaned = re.sub(r"`[^`]*`", "", line)
+        # Replace inline code spans with a non-empty placeholder so literal `[x](y)` examples
+        # do not count as links, while backticked link labels like [`docs/pub.md`](docs/pub.md)
+        # still match and are verified.
+        cleaned = re.sub(r"`[^`]*`", "code", line)
         for match in link_re.finditer(cleaned):
             target = match.group(1)
             if target.startswith(("http://", "https://", "mailto:")):
@@ -595,6 +597,22 @@ def _check_markdown_links(doc_path: pathlib.Path, rel_path: str, *, end_marker: 
                 if frag not in anchor_cache[dest]:
                     errors.append(f"{rel_path}:{line_no}: missing markdown anchor '{target}'")
     return errors
+
+
+def _extract_module_pub_append(sh_text: str) -> str | None:
+    """Statically extracts the Starlark appended to MODULE.bazel by start-module-pub."""
+    stripped = sh_text.strip()
+    printf_match = re.fullmatch(r"printf\s+'((?:[^'\\]|\\.)*)'\s*>>\s*MODULE\.bazel", stripped, flags=re.S)
+    if printf_match:
+        return printf_match.group(1).replace(r"\n", "\n").replace(r"\t", "\t")
+    heredoc_match = re.fullmatch(
+        r"cat\s+<<'?([A-Za-z0-9_]+)'?\s*>>\s*MODULE\.bazel\n(.*?)\n\1",
+        stripped,
+        flags=re.S,
+    )
+    if heredoc_match:
+        return heredoc_match.group(2)
+    return None
 
 
 def _validate_doc_blocks(
@@ -689,29 +707,21 @@ def _validate_doc_blocks(
                 if required not in b.content:
                     errors.append(f"{where}: .gitignore snippet must ignore '{required}'")
 
-    # Cross-block consistency: executing start-module-pub on start-module must yield valid Starlark.
+    # Cross-block consistency: statically verify start-module-pub appends valid Starlark to start-module.
     if "start-module" in by_id and "start-module-pub" in by_id:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmp = pathlib.Path(tmpdir)
-            (tmp / "MODULE.bazel").write_text(by_id["start-module"].content + "\n", encoding="utf-8")
-            run = subprocess.run(
-                ["bash", "-euo", "pipefail", "-c", by_id["start-module-pub"].content],
-                cwd=tmp,
-                capture_output=True,
-                text=True,
+        appended = _extract_module_pub_append(by_id["start-module-pub"].content)
+        if appended is None:
+            errors.append(
+                f"{rel_path}: 'start-module-pub' must append to MODULE.bazel via single-quoted printf or heredoc"
             )
-            if run.returncode != 0:
-                errors.append(
-                    f"{rel_path}: executing 'start-module-pub' failed: {run.stderr.strip() or run.returncode}"
-                )
-            else:
-                combined = (tmp / "MODULE.bazel").read_text(encoding="utf-8")
-                _, mod_errs = _check_starlark(combined, f"{rel_path} (start-module + start-module-pub)", root)
-                errors.extend(mod_errs)
-                if module_key == "rules_dart" and "pub.from_lock" not in combined:
-                    errors.append(f"{rel_path}: combined MODULE.bazel lacks pub.from_lock")
-                if module_key == "rules_flutter" and "flutter.pub" not in combined:
-                    errors.append(f"{rel_path}: combined MODULE.bazel lacks flutter.pub")
+        else:
+            combined = by_id["start-module"].content.rstrip() + "\n" + appended
+            _, mod_errs = _check_starlark(combined, f"{rel_path} (start-module + start-module-pub)", root)
+            errors.extend(mod_errs)
+            if module_key == "rules_dart" and "pub.from_lock" not in combined:
+                errors.append(f"{rel_path}: combined MODULE.bazel lacks pub.from_lock")
+            if module_key == "rules_flutter" and "flutter.pub" not in combined:
+                errors.append(f"{rel_path}: combined MODULE.bazel lacks flutter.pub")
 
     # Cross-block consistency between BUILD.bazel, test source, pubspec, and test command.
     build_block = by_id.get("start-build") or by_id.get("step-3-build")
@@ -759,27 +769,36 @@ def check_repo(root: pathlib.Path = ROOT) -> list[str]:
         errors.extend(_validate_doc_blocks(rel_path, blocks, root))
 
         if rel_path == "rules_flutter/README.md":
+            # Scope link checks to the #400 Quick start / Next step / Contents header;
+            # the legacy reference table below has an unrelated pre-existing broken anchor (#hot-reload-and-hot-restart).
             errors.extend(_check_markdown_links(doc_path, rel_path, end_marker="## Why build Flutter with Bazel"))
         else:
             errors.extend(_check_markdown_links(doc_path, rel_path))
     return errors
 
 
+GUIDE_ALIASES: dict[str, str] = {
+    "dart-readme": "rules_dart/README.md",
+    "flutter-readme": "rules_flutter/README.md",
+    "flutter-migrating": "rules_flutter/docs/migrating.md",
+}
+
+
 def _rewrite_for_local_checkout(module_text: str, root: pathlib.Path, doc_rel: str) -> str:
     """Replaces archive_override/version placeholders with local_path_override against checkout."""
     text = re.sub(
-        r'archive_override\([^)]*\)\s*',
+        r"archive_override\([^)]*\)\s*",
         "",
         module_text,
         flags=re.S,
     )
     text = text.replace('version = "<version>"', 'version = "0.0.0"')
-    dart_path = (root / "rules_dart").resolve()
+    dart_path = (root / "rules_dart").resolve().as_posix()
     overrides = [
         f'local_path_override(\n    module_name = "ai_rules_dart",\n    path = "{dart_path}",\n)\n'
     ]
     if doc_rel.startswith("rules_flutter/"):
-        flutter_path = (root / "rules_flutter").resolve()
+        flutter_path = (root / "rules_flutter").resolve().as_posix()
         overrides.insert(
             0,
             f'local_path_override(\n    module_name = "ai_rules_flutter",\n    path = "{flutter_path}",\n)\n',
@@ -795,6 +814,7 @@ def assemble_workspace(
     local_checkout: bool = False,
 ) -> list[str]:
     """Extracts and assembles a runnable workspace from a documented guide into [out_dir]."""
+    doc_rel = GUIDE_ALIASES.get(doc_rel, doc_rel)
     if doc_rel not in EXPECTED_BLOCKS:
         raise ValueError(f"'{doc_rel}' is not a workspace guide ({', '.join(EXPECTED_BLOCKS)})")
     doc_path = root / doc_rel
@@ -845,6 +865,103 @@ def assemble_workspace(
     return sorted(written)
 
 
+def _run_bazel(cmd: list[str], cwd: pathlib.Path) -> None:
+    """Runs a Bazel command with --max_idle_secs=60 in [cwd]."""
+    full = ["bazel", "--max_idle_secs=60", *cmd]
+    print(f"+ ({cwd}) {' '.join(full)}", flush=True)
+    subprocess.run(full, cwd=cwd, check=True)
+
+
+def _verify_readme_quickstart(doc_rel: str, root: pathlib.Path) -> pathlib.Path:
+    """Extracts and runs pub get + bazel test //... on a README quickstart workspace.
+
+    Returns the temporary workspace directory (caller removes after optional reuse).
+    """
+    tmp = pathlib.Path(tempfile.mkdtemp(prefix="snippet_ci_"))
+    try:
+        doc_path = root / doc_rel
+        blocks, errors = extract_blocks(doc_path.read_text(encoding="utf-8"), doc_rel)
+        if errors:
+            raise RuntimeError("\n".join(errors))
+        by_id = {b.id: b for b in blocks}
+
+        (tmp / ".bazelversion").write_text(by_id["start-bazelversion"].content + "\n", encoding="utf-8")
+        if "start-bazelrc" in by_id:
+            (tmp / ".bazelrc").write_text(by_id["start-bazelrc"].content + "\n", encoding="utf-8")
+        mod = _rewrite_for_local_checkout(by_id["start-module"].content, root, doc_rel)
+        (tmp / "MODULE.bazel").write_text(mod + "\n", encoding="utf-8")
+        (tmp / "pubspec.yaml").write_text(by_id["start-pubspec"].content + "\n", encoding="utf-8")
+        (tmp / "BUILD.bazel").write_text("", encoding="utf-8")
+
+        pub_cmd = by_id["start-pub"].content.strip()
+        pub_cmd = pub_cmd.replace("bazel run ", "bazel --max_idle_secs=60 run ")
+        subprocess.run(["bash", "-euo", "pipefail", "-c", pub_cmd], cwd=tmp, check=True)
+
+        subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", by_id["start-module-pub"].content],
+            cwd=tmp,
+            check=True,
+        )
+        lib_rel = "lib/greeting.dart" if doc_rel.startswith("rules_dart/") else "lib/main.dart"
+        test_rel = "test/greeting_test.dart" if doc_rel.startswith("rules_dart/") else "test/widget_test.dart"
+        for rel, key in ((lib_rel, "start-lib"), (test_rel, "start-test-src"), ("BUILD.bazel", "start-build")):
+            dest = tmp / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(by_id[key].content + "\n", encoding="utf-8")
+
+        test_args = by_id["start-test"].content.strip().split()[1:]
+        _run_bazel([*test_args, "--test_output=errors"], tmp)
+        return tmp
+    except Exception:
+        subprocess.run(["bazel", "--max_idle_secs=60", "shutdown"], cwd=tmp, check=False)
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+
+
+def verify_ci(module: str, root: pathlib.Path = ROOT) -> None:
+    """Runs end-to-end Bazel verification for extracted snippet workspaces of [module]."""
+    if module == "dart":
+        ws = _verify_readme_quickstart("rules_dart/README.md", root)
+        try:
+            subprocess.run(["bazel", "--max_idle_secs=60", "shutdown"], cwd=ws, check=False)
+        finally:
+            shutil.rmtree(ws, ignore_errors=True)
+        return
+
+    if module != "flutter":
+        raise ValueError(f"unknown --verify-ci module '{module}' (expected dart or flutter)")
+
+    flutter_ws = _verify_readme_quickstart("rules_flutter/README.md", root)
+    mig_ws = pathlib.Path(tempfile.mkdtemp(prefix="snippet_ci_mig_"))
+    try:
+        assemble_workspace("rules_flutter/docs/migrating.md", mig_ws, root=root, local_checkout=True)
+        for rel in ("pubspec.yaml", "pubspec.lock", "test/widget_test.dart"):
+            dest = mig_ws / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(flutter_ws / rel, dest)
+        # migrating.md targets an existing Flutter app (flutter create), whose lib/main.dart defines main().
+        main_dart = (flutter_ws / "lib/main.dart").read_text(encoding="utf-8").rstrip()
+        (mig_ws / "lib").mkdir(parents=True, exist_ok=True)
+        (mig_ws / "lib/main.dart").write_text(
+            main_dart + "\nvoid main() => runApp(const HelloApp());\n",
+            encoding="utf-8",
+        )
+        mig_blocks, _ = extract_blocks(
+            (root / "rules_flutter/docs/migrating.md").read_text(encoding="utf-8"),
+            "rules_flutter/docs/migrating.md",
+        )
+        by_id = {b.id: b for b in mig_blocks}
+        pub_cmd = by_id["step-2-pub"].content.strip().replace("bazel run ", "bazel --max_idle_secs=60 run ")
+        subprocess.run(["bash", "-euo", "pipefail", "-c", pub_cmd], cwd=mig_ws, check=True)
+        _run_bazel(["build", "//:my_app"], mig_ws)
+        test_args = by_id["step-4-test"].content.strip().split()[1:]
+        _run_bazel([*test_args, "--test_output=errors"], mig_ws)
+    finally:
+        for ws in (flutter_ws, mig_ws):
+            subprocess.run(["bazel", "--max_idle_secs=60", "shutdown"], cwd=ws, check=False)
+            shutil.rmtree(ws, ignore_errors=True)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--extract", metavar="DOC", help="Extract and assemble workspace from DOC")
@@ -854,7 +971,21 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Rewrite archive_override in MODULE.bazel to local_path_override against checkout",
     )
+    parser.add_argument(
+        "--verify-ci",
+        choices=("dart", "flutter"),
+        help="Extract and run Bazel build/test verification on snippet workspaces",
+    )
     args = parser.parse_args(argv)
+
+    if args.verify_ci:
+        errors = check_repo(ROOT)
+        for err in errors:
+            print(f"snippet_check: {err}", file=sys.stderr)
+        if errors:
+            return 1
+        verify_ci(args.verify_ci, ROOT)
+        return 0
 
     if args.extract:
         if not args.out:

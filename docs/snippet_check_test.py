@@ -213,6 +213,18 @@ class SnippetExtractorAndCheckerTest(unittest.TestCase):
         errors = self._with_temp_repo({"rules_flutter/README.md": bad_append})
         self.assertTrue(any("Starlark syntax error" in e for e in errors), errors)
 
+        unrecognized = original.replace("cat <<'EOF' >> MODULE.bazel\nflutter.pub(name = \"deps\", lock = \"//:pubspec.lock\")\nuse_repo(flutter, \"deps\")\nEOF", "echo 'bad' > other.txt", 1)
+        errors2 = self._with_temp_repo({"rules_flutter/README.md": unrecognized})
+        self.assertTrue(any("must append to MODULE.bazel" in e for e in errors2), errors2)
+
+    def test_local_checkout_rewrite_uses_posix_paths(self) -> None:
+        mod = 'bazel_dep(name = "ai_rules_flutter", version = "<version>")\narchive_override(module_name = "ai_rules_flutter", urls = ["https://x"])\n'
+        out = sc._rewrite_for_local_checkout(mod, sc.ROOT, "rules_flutter/docs/migrating.md")
+        self.assertIn('local_path_override(', out)
+        self.assertIn('/rules_flutter"', out)
+        self.assertIn('/rules_dart"', out)
+        self.assertNotIn("\\", out)
+
     def test_yaml_and_bazelrc_and_dart_and_gitignore_failures(self) -> None:
         mig = (sc.ROOT / "rules_flutter/docs/migrating.md").read_text(encoding="utf-8")
         bad_yaml = mig.replace('    - "bazel-*/**"', '\t- "bazel-*/**"', 1)
@@ -245,6 +257,11 @@ class SnippetExtractorAndCheckerTest(unittest.TestCase):
         bad_anchor = mig.replace("../README.md#modulebazel", "../README.md#nonexistent-heading", 1)
         errors2 = self._with_temp_repo({"rules_flutter/docs/migrating.md": bad_anchor})
         self.assertTrue(any("missing markdown anchor '../README.md#nonexistent-heading'" in e for e in errors2), errors2)
+
+        dart_readme = (sc.ROOT / "rules_dart/README.md").read_text(encoding="utf-8")
+        bad_backticked_link = dart_readme.replace("[`docs/pub.md`](docs/pub.md)", "[`docs/missing.md`](docs/missing.md)", 1)
+        errors3 = self._with_temp_repo({"rules_dart/README.md": bad_backticked_link})
+        self.assertTrue(any("broken relative link 'docs/missing.md'" in e for e in errors3), errors3)
 
 
 if __name__ == "__main__":
