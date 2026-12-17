@@ -138,8 +138,8 @@ changes how a release is built or published. A PR that touches them needs both r
     100 characters, or `skip`; one commit per module when the words differ;
   - all trailers in one last paragraph, `Changelog:` and `Co-Authored-By:` on consecutive lines
     with no blank line between them (CI refuses the push otherwise; #260 lost a round to it);
-  - a `Co-Authored-By:` trailer that names the model, such as
-    `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`;
+  - a `Co-Authored-By:` trailer that names the actual running model (never a stale or copied
+    example model name), such as `Co-Authored-By: <Model Name> <noreply@...>`;
   - a breaking change also changes `docs/upgrading.md` in the same commit.
 - Until #941 merges, the hook `windows-repo-cache-test` can stage the deletion of every file
   during `git commit`. Run `git diff --cached --stat` right before and right after each commit.

@@ -242,7 +242,9 @@ Each one is a finding; most are blocking.
 
   `git log --format='%B' origin/main..review-N` shows all of these.
 - **PR body.** It has what was verified (commands and results, and what did not run), risks and
-  tradeoffs, overlaps, and public API changes. A missing section is a finding.
+  tradeoffs, overlaps, public API changes, and decisions taken. A missing section is a finding. When
+  a finding is PR-body-only (no code or commit changes required), resolve it with `gh pr edit`
+  rather than pushing empty or extra commits.
 - **Closing what is not done.** `Closes #I` needs every done-when item of `#I`. Otherwise it says
   `Part of #I` and names what remains. Example: #995 closed #427 although `ffi_example` on
   macOS was not done, and changed to `Part of #427`.
@@ -289,10 +291,10 @@ are unchanged. Examples: #978 and #995 were reviewed one commit at a time on the
 
 ## 7. Re-reviews
 
-- Take each finding of the earlier verdicts and look at the place it names in the new head.
-  Mark it **fixed**, **partly fixed** (say what is left) or **not fixed**. A newer commit is no
-  proof. A finding that is not fixed and not answered with a reason you accept is a finding
-  again.
+- Take each finding of the earlier verdicts and look at the place it names in the new head (or the
+  updated PR body if resolved via `gh pr edit` without pushing new commits). Mark it **fixed**,
+  **partly fixed** (say what is left) or **not fixed**. A newer commit is no proof. A finding that is
+  not fixed and not answered with a reason you accept is a finding again.
 - Then review the new diff (`git range-diff`, section 5) as fresh code.
 - Example: #993's third review checked the earlier history and body findings one by one.
 
