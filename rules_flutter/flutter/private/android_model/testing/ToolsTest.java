@@ -771,12 +771,48 @@ public final class ToolsTest {
     Path zip2 = mw.resolve("two.zip");
     Path apk1 = mw.resolve("one.apk");
     Path apk2 = mw.resolve("two.apk");
+    Path versionJson = Files.writeString(mw.resolve("version.json"), "{\"build_name\":\"2.3.4\",\"build_number\":\"42\"}");
+    Path versionOut1 = mw.resolve("version_eq.txt");
+    Path versionOut2 = mw.resolve("version_at.txt");
+    ByteBuffer fourKbElf = ByteBuffer.allocate(64 + 56).order(ByteOrder.LITTLE_ENDIAN);
+    fourKbElf.putInt(0, 0x464c457f).put(4, (byte) 2).put(5, (byte) 1).put(6, (byte) 1);
+    fourKbElf.putShort(16, (short) 3).putShort(18, (short) 183);
+    fourKbElf.putLong(0x20, 64).putShort(0x36, (short) 56).putShort(0x38, (short) 1);
+    fourKbElf.putInt(64, 1).putLong(64 + 0x20, 0x1000).putLong(64 + 0x28, 0x1000).putLong(64 + 0x30, 0x1000);
+    byte[] badElf = fourKbElf.array();
+    Path badSo = Files.write(mw.resolve("libbad.so"), badElf);
+    Path ignoredSo = Files.write(mw.resolve("libignored.so"), badElf);
+    Path badAar = mw.resolve("ext.zip");
+    try (ZipOutputStream z = new ZipOutputStream(Files.newOutputStream(badAar))) {
+      z.putNextEntry(new ZipEntry("lib/arm64-v8a/libaar.so"));
+      z.write(badElf);
+      z.closeEntry();
+      z.putNextEntry(new ZipEntry("lib/arm64-v8a/@ignored.so"));
+      z.write(badElf);
+      z.closeEntry();
+    }
+    Path pageSizeOut = mw.resolve("pagesize.txt");
     Gson gson = new Gson();
     List<List<String>> reqArgs = List.of(
         List.of("zip", "--out", zip1.toString(), "assets/a.txt=" + f1),
         List.of("zip", "--out", zip2.toString(), "assets/b.txt=" + f2),
         List.of("no-such-subcommand"),
         List.of("pack", "--unsigned", "--out", apk1.toString(), "--stored-entry", "assets/a.txt=" + f1),
+        List.of("appversion", "--version-file=" + versionJson, "--out=" + versionOut1, "--code-from-version", "--name=@pubspec.version@-dev", "--name-marker=@pubspec.version@"),
+        List.of("appversion", "--version-file", versionJson.toString(), "--out", versionOut2.toString(), "--code-from-version", "--name", "@pubspec.version@", "--name-marker", "@pubspec.version@"),
+        List.of(
+            "pagesize",
+            "--level=warn",
+            "--out=" + pageSizeOut,
+            "--jni-exclude=lib/arm64-v8a/@*.so",
+            "--lib=lib/arm64-v8a/libbad.so",
+            "--lib-file=" + badSo,
+            "--lib-origin=@@external_repo+//pkg:libbad",
+            "--lib=lib/arm64-v8a/@ignored.so",
+            "--lib-file=" + ignoredSo,
+            "--lib-origin=@@external_repo+//pkg:ignored",
+            "--zip=" + badAar,
+            "--zip-origin=@@external_repo+//pkg:aar"),
         List.of("pack", "--unsigned", "--out", apk2.toString(), "--stored-entry", "assets/b.txt=" + f2));
     StringBuilder lines = new StringBuilder();
     for (int i = 0; i < reqArgs.size(); i++) {
@@ -805,13 +841,25 @@ public final class ToolsTest {
         responses.put(999, resp);
       }
     }
-    check(responses.size() == 5 && singleplexCount == 1, "expected 4 multiplexed + 1 singleplex responses: " + responses);
+    check(responses.size() == 8 && singleplexCount == 1, "expected 7 multiplexed + 1 singleplex responses: " + responses);
     check(responses.get(1).get("exitCode").getAsInt() == 0 && names(zip1).equals(List.of("assets/a.txt")), "zip1 worker ok");
     check(responses.get(2).get("exitCode").getAsInt() == 0 && names(zip2).equals(List.of("assets/b.txt")), "zip2 worker ok");
     check(responses.get(3).get("exitCode").getAsInt() == 2
         && responses.get(3).get("output").getAsString().contains("unknown command no-such-subcommand"),
         "unknown command propagates exitCode=2 and output: " + responses.get(3));
     check(responses.get(4).get("exitCode").getAsInt() == 0 && names(apk1).equals(List.of("assets/a.txt")), "pack1 worker ok");
+    check(responses.get(5).get("exitCode").getAsInt() == 0
+        && Files.readString(versionOut1, StandardCharsets.UTF_8).equals("code=42\nname=2.3.4-dev\n"),
+        "appversion --flag=value with @ marker in worker ok: " + responses.get(5));
+    check(responses.get(6).get("exitCode").getAsInt() == 0
+        && Files.readString(versionOut2, StandardCharsets.UTF_8).equals("code=42\nname=2.3.4\n"),
+        "appversion standalone @ marker in worker ok (not read as @file): " + responses.get(6));
+    String psReport = Files.readString(pageSizeOut, StandardCharsets.UTF_8);
+    check(responses.get(7).get("exitCode").getAsInt() == 0
+        && psReport.contains("@@external_repo+//pkg:libbad")
+        && psReport.contains("@@external_repo+//pkg:aar")
+        && !psReport.contains("@@external_repo+//pkg:ignored"),
+        "pagesize --flag=value with @@ origins and @ jni-exclude in worker ok: " + psReport);
     check(responses.get(999).get("exitCode").getAsInt() == 0 && names(apk2).equals(List.of("assets/b.txt")), "singleplex pack2 ok");
 
     // 2. Concurrent `Resources.symbols` / `PLATFORM` cache stress test.

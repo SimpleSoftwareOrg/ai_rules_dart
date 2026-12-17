@@ -1,5 +1,6 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_dart//dart:defs.bzl", "dart_library", "dart_test")
+load("@rules_java//java:defs.bzl", "java_binary")
 load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
 load("//flutter/private:flutter_aot_target.bzl", "flutter_aot_target")
 load(":action_inputs_test.bzl", "action_inputs_test_suite")
@@ -206,6 +207,20 @@ android_model_names_test_suite(name = "android_model_names_test")
 android_page_size_test_suite(name = "android_page_size_test")
 
 android_tool_jdk_test_suite(name = "android_tool_jdk_test")
+
+java_binary(
+    name = "app_version_worker_harness",
+    srcs = [
+        "AppVersionWorkerHarness.java",
+        "//flutter/private/android_model/tools:AppVersion.java",
+        "//flutter/private/android_model/tools:PageSize.java",
+        "//flutter/private/android_model/tools:ToolArgs.java",
+        "//flutter/private/android_model/tools:WorkerLoop.java",
+    ],
+    javacopts = ["-XepDisableAllChecks"],
+    main_class = "rules_flutter.android.AppVersionWorkerHarness",
+    tags = ["manual"],
+)
 
 android_worker_test_suite(name = "android_worker_test")
 

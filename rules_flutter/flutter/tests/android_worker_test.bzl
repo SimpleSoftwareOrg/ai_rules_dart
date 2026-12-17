@@ -1,10 +1,13 @@
 """Unit and analysis tests for Android model multiplexed worker execution requirements."""
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
+load("@bazel_skylib//rules:diff_test.bzl", "diff_test")
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load(
     "//flutter/private/android_model:rules.bzl",
     "ANDROID_WORKER_EXECUTION_REQUIREMENTS",
     "GRADLE_AAR_EXECUTION_REQUIREMENTS",
+    "RdfNativeOriginsInfo",
     "rdf_aar_parts",
     "rdf_apk",
     "rdf_app_version",
@@ -67,6 +70,40 @@ _stub_file = rule(
     implementation = _stub_file_impl,
     attrs = {"filename": attr.string(mandatory = True)},
 )
+
+def _stub_native_origins_impl(ctx):
+    return [RdfNativeOriginsInfo(libs = [
+        struct(file = ctx.file.src, entry = "lib/arm64-v8a/libx.so", origin = ctx.attr.origin),
+    ])]
+
+_stub_native_origins = rule(
+    implementation = _stub_native_origins_impl,
+    attrs = {
+        "origin": attr.string(mandatory = True),
+        "src": attr.label(allow_single_file = True, mandatory = True),
+    },
+)
+
+def _page_size_origin_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    actions = analysistest.target_actions(env)
+    action = _action_by_mnemonic(env, actions, "RdfPageSizeCheck")
+    if action:
+        argv = action.argv
+        asserts.false(
+            env,
+            any([arg.startswith("@") for arg in argv]),
+            "worker argv must not emit standalone @-prefixed tokens: %s" % argv,
+        )
+        for expected in (
+            "--jni-exclude=@ignored/*.so",
+            "--lib-origin=@@external_repo+//pkg:libx",
+            "--zip-origin=@@external_repo+//pkg:aar",
+        ):
+            asserts.true(env, expected in argv, "expected %r in %s" % (expected, argv))
+    return analysistest.end(env)
+
+_page_size_origin_test = analysistest.make(_page_size_origin_test_impl)
 
 def _mnemonics_test_impl(ctx):
     env = analysistest.begin(ctx)
@@ -213,6 +250,15 @@ def _all_targets(name):
     rdf_art_profile(name = name + "_art_profile", tool = tool, tags = ["manual"])
     rdf_manifest_merge(name = name + "_manifest", main = xml, namespace = "dev.rdf.test", tool = tool, tags = ["manual"])
     rdf_app_version(name = name + "_app_version", tool = tool, tags = ["manual"])
+    rdf_app_version(
+        name = name + "_app_version_at_marker",
+        code_from_version = True,
+        has_name = True,
+        name_marker = "@pubspec.version@",
+        name_template = "@pubspec.version@",
+        tool = tool,
+        tags = ["manual"],
+    )
     rdf_version_text(name = name + "_version_text", out = name + "_version.txt", version = xml, tool = tool, tags = ["manual"])
     rdf_symbols(name = name + "_symbols", android_jar = jar, package = "dev.rdf.test", tool = tool, tags = ["manual"])
     rdf_crashlytics_id(name = name + "_crashlytics_id", application_id = "dev.rdf.test", mapping = xml, out = name + "_crashlytics.xml", tool = tool, tags = ["manual"])
@@ -257,6 +303,7 @@ def android_worker_test_suite(name):
         ("art_profile", "_art_profile", ["RdfArtProfile"]),
         ("manifest", "_manifest", ["RdfManifestMerge"]),
         ("app_version", "_app_version", ["RdfAppVersion"]),
+        ("app_version_at_marker", "_app_version_at_marker", ["RdfAppVersion"]),
         ("version_text", "_version_text", ["RdfVersionText"]),
         ("symbols", "_symbols", ["RdfSymbols"]),
         ("crashlytics_id", "_crashlytics_id", ["RdfCrashlyticsId"]),
@@ -309,4 +356,72 @@ def android_worker_test_suite(name):
         target_under_test = ":" + name + "_l8_plain",
     )
     tests.append(":" + l8_unshrunk_test)
+
+    # Real Bazel persistent-worker execution of `rdf_app_version` with `@pubspec.version@` markers.
+    rdf_app_version(
+        name = name + "_live_app_version",
+        code_from_version = True,
+        fallback_version = "{\"build_name\":\"2.3.4\",\"build_number\":\"42\"}",
+        has_name = True,
+        name_marker = "@pubspec.version@",
+        name_template = "@pubspec.version@",
+        tags = ["manual"],
+        tool = "//flutter/tests:app_version_worker_harness",
+    )
+    write_file(
+        name = name + "_live_app_version_expected",
+        out = name + "_live_app_version_expected.txt",
+        content = ["code=42", "name=2.3.4", ""],
+        tags = ["manual"],
+    )
+    diff_test(
+        name = name + "_live_app_version_worker_test",
+        file1 = ":" + name + "_live_app_version_expected",
+        file2 = ":" + name + "_live_app_version",
+    )
+    tests.append(":" + name + "_live_app_version_worker_test")
+
+    # External repo `@@...` origins and `@...` jni_excludes on `rdf_page_size_check` (worker mode).
+    _stub_native_origins(
+        name = name + "_ext_native_origins",
+        origin = "@@external_repo+//pkg:libx",
+        src = ":" + name + "_so",
+        tags = ["manual"],
+    )
+    rdf_page_size_check(
+        name = name + "_ext_page_size_analysis_subject",
+        jni_excludes = ["@ignored/*.so"],
+        level = "warn",
+        natives = [":" + name + "_ext_native_origins"],
+        tags = ["manual"],
+        tool = ":" + name + "_tool",
+        zips = {":" + name + "_aar": "@@external_repo+//pkg:aar"},
+    )
+    _page_size_origin_test(
+        name = name + "_page_size_origin_test",
+        size = "small",
+        target_under_test = ":" + name + "_ext_page_size_analysis_subject",
+    )
+    tests.append(":" + name + "_page_size_origin_test")
+
+    rdf_page_size_check(
+        name = name + "_live_page_size",
+        jni_excludes = ["@ignored/*.so"],
+        level = "warn",
+        natives = [":" + name + "_ext_native_origins"],
+        tags = ["manual"],
+        tool = "//flutter/tests:app_version_worker_harness",
+    )
+    write_file(
+        name = name + "_live_page_size_expected",
+        out = name + "_live_page_size_expected.txt",
+        content = [],
+        tags = ["manual"],
+    )
+    diff_test(
+        name = name + "_live_page_size_worker_test",
+        file1 = ":" + name + "_live_page_size_expected",
+        file2 = ":" + name + "_live_page_size",
+    )
+    tests.append(":" + name + "_live_page_size_worker_test")
     native.test_suite(name = name, tests = tests)

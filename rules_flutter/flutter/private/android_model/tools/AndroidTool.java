@@ -92,7 +92,7 @@ public final class AndroidTool {
   }
 
   static void serveWorker(BufferedReader in, PrintStream out, PrintStream err) throws Exception {
-    WorkerLoop.serve(in, out, err, JSON_CODEC, (a, ps) -> run(expand(a), ps));
+    WorkerLoop.serve(in, out, err, JSON_CODEC, AndroidTool::run);
   }
 
   private static List<String> expand(List<String> args) throws Exception {
