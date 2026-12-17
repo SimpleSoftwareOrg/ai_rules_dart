@@ -51,8 +51,8 @@ commands:
         to: ''
   - name: stock host gcc links pkg_config_probe plugin deps
     os: [linux]
-    run: bazel test //pkg_config_probe:pkg_config_probe_build_test --test_output=errors
-    min_tests_executed: 1
+    run: bazel test //pkg_config_probe:pkg_config_probe_build_test //pkg_config_probe:verify_pkg_config_probe_test --test_output=errors
+    min_tests_executed: 2
   - name: a committed registrant that lacks a plugin fails and says how to write it again
     run: bazel build //stale_registrant:app
     expect:

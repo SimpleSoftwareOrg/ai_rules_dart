@@ -1593,7 +1593,7 @@ my_app_linux/
 
 **GTK3 and your C++ toolchain.** rules_flutter ships its own hermetic sysroot for the GTK3 headers and libraries, and links those libraries as explicit files. It adds no `-L` and no `-lgtk-3` flags. Your toolchain's `--sysroot` stays the only owner of libc, libm, and the rest of the C runtime. This matters because a Debian sysroot's `libm.so` is a linker script with absolute paths that `lld` rewrites only for scripts under `--sysroot`; a second sysroot on the search path would break `-lm` with a "no such file" error naming a file that exists.
 
-**Plugins.** Pub plugins with C/C++ sources directly under `linux/` and a `pluginClass` compile into the runner against GTK3 and the engine headers, and Dart build hooks (`hook/build.dart`) bundle into `lib/`. `linux/CMakeLists.txt` is read for `pkg_check_modules(...)` dependencies: baseline GTK3 (`gtk+-3.0`, `glib-2.0`, `gio-2.0`) and built-in Bullseye sysroot targets (`gtk+-unix-print-3.0`, `epoxy`, `libpulse`) are wired automatically, and custom C/C++ dependencies map via `flutter.linux_pkg_config(modules = ...)` (see [below](#linux-plugins-and-pkg-config-libraries)). Custom compiler flags, CMake downloads, bundled `.so` lists, and FFI `src/` builds still need an overlay or a custom runner; see [Plugin support on Linux](docs/plugin-support.md#linux).
+**Plugins.** Pub plugins with C/C++ sources directly under `linux/` and a `pluginClass` compile into the runner against GTK3 and the engine headers, and Dart build hooks (`hook/build.dart`) bundle into `lib/`. `linux/CMakeLists.txt` is read for `pkg_check_modules(...)` dependencies: baseline GTK3 (`gtk+-3.0`, `glib-2.0`, `gio-2.0`) and built-in Bullseye targets (`gtk+-unix-print-3.0`, `epoxy`, `libpulse`, `libsecret-1`, `ayatana-appindicator3-0.1`) are wired automatically, and custom C/C++ dependencies map via `flutter.linux_pkg_config(modules = ...)` (see [below](#linux-plugins-and-pkg-config-libraries)). Custom compiler flags, CMake downloads, bundled `.so` lists, and FFI `src/` builds still need an overlay or a custom runner; see [Plugin support on Linux](docs/plugin-support.md#linux).
 
 **Cross-compiling from macOS** works in debug mode only, because Flutter publishes no cross-compiling `gen_snapshot` for desktop targets. See [Cross-compiling](#cross-compiling).
 
@@ -1640,19 +1640,31 @@ For each pub plugin with Linux sources, `flutter.pub` reads `linux/CMakeLists.tx
 | Print plugins (e.g. `printing`) | `gtk+-unix-print-3.0` | Nothing (built-in `@flutter_toolchains//linux_sysroot:gtk+-unix-print-3.0`) |
 | Audio plugins (e.g. `audioplayers_linux`) | `libpulse` | Nothing (built-in `@flutter_toolchains//linux_sysroot:libpulse`) |
 | OpenGL / EGL plugins | `epoxy` | Nothing (built-in `@flutter_toolchains//linux_sysroot:epoxy`) |
-| Custom system / BCR libraries (e.g. `flutter_secure_storage_linux`) | e.g. `libsecret-1` | Map in root `MODULE.bazel`: `flutter.linux_pkg_config(modules = {"libsecret-1": "//third_party/libsecret"})` |
+| Secure storage plugins (e.g. `flutter_secure_storage_linux`) | `libsecret-1` | Nothing (built-in `@flutter_toolchains//linux_sysroot:libsecret-1`) |
+| System tray plugins (e.g. `tray_manager` <= 0.5.3, `system_tray`) | `ayatana-appindicator3-0.1` | Nothing (built-in `@flutter_toolchains//linux_sysroot:ayatana-appindicator3-0.1`, sets `HAVE_AYATANA`) |
+| Custom system / BCR libraries | e.g. `gstreamer-1.0` | Map in root `MODULE.bazel`: `flutter.linux_pkg_config(modules = {"gstreamer-1.0": "//third_party/gstreamer"})` |
 
 If a plugin requires an unmapped module or uses unsupported CMake (`FetchContent`, non-`PkgConfig` `find_package`, unresolved `${...}` outside test blocks), `flutter_test` and Android builds still succeed; only a Linux app reaching that plugin fails with a message naming the plugin, module, and `flutter.linux_pkg_config`:
 
 ```starlark
 flutter.linux_pkg_config(
     modules = {
-        "libsecret-1": "//third_party/libsecret",
+        "gstreamer-1.0": "//third_party/gstreamer",
     },
 )
 ```
 
 For workspace plugins, pass `CcInfo`-providing targets directly via `flutter_linux_plugin_library(deps = [...])`.
+
+Built-in libraries are linked dynamically against the host's ABI and are not copied into `lib/` in the app bundle. End-user Linux machines (and `.deb` package `Depends:`) need the matching runtime packages:
+
+| Feature / plugin | `pkg-config` module | Runtime system package (Debian / Ubuntu) |
+|---|---|---|
+| Flutter Linux runner & GTK3 plugins | `gtk+-3.0`, `glib-2.0`, `gio-2.0`, `gtk+-unix-print-3.0` | `libgtk-3-0`, `libglib2.0-0` |
+| Audio plugins | `libpulse` | `libpulse0` |
+| OpenGL / EGL plugins | `epoxy` | `libepoxy0` |
+| Secure storage (`flutter_secure_storage_linux`) | `libsecret-1` | `libsecret-1-0` |
+| System tray (`tray_manager` <= 0.5.3, `system_tray`) | `ayatana-appindicator3-0.1` | `libayatana-appindicator3-1` |
 
 ### Windows
 

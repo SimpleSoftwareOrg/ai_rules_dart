@@ -3,9 +3,11 @@
 load("//flutter/private:cmake_read.bzl", "read_linux_cmake")
 
 BUILTIN_LINUX_PKG_CONFIG = {
+    "ayatana-appindicator3-0.1": "@flutter_toolchains//linux_sysroot:ayatana-appindicator3-0.1",
     "epoxy": "@flutter_toolchains//linux_sysroot:epoxy",
     "gtk+-unix-print-3.0": "@flutter_toolchains//linux_sysroot:gtk+-unix-print-3.0",
     "libpulse": "@flutter_toolchains//linux_sysroot:libpulse",
+    "libsecret-1": "@flutter_toolchains//linux_sysroot:libsecret-1",
 }
 
 _DISALLOWED_MODULE_CHARS = (" ", "\t", "\n", "\r", "=", "<", ">", "!", ";", "(", ")")

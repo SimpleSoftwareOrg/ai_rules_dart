@@ -912,6 +912,17 @@ bzl_library(
 )
 
 bzl_library(
+    name = "flutter_linux_deb_repo",
+    srcs = ["flutter_linux_deb_repo.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":artifact_urls",
+        ":download",
+        ":engine_helpers",
+    ],
+)
+
+bzl_library(
     name = "flutter_linux_plugin_library",
     srcs = ["flutter_linux_plugin_library.bzl"],
     visibility = ["//visibility:public"],

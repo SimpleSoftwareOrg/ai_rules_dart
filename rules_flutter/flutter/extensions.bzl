@@ -211,9 +211,10 @@ _flutter_linux_pkg_config = tag_class(
     attrs = {
         "modules": attr.string_keyed_label_dict(
             doc = "Maps Linux `pkg_check_modules(...)` module names (for " +
-                  "example `\"libsecret-1\"`) to Bazel targets providing " +
-                  "`CcInfo`. Built-in Bullseye sysroot targets " +
-                  "(`gtk+-unix-print-3.0`, `epoxy`, `libpulse`) are mapped " +
+                  "example `\"gstreamer-1.0\"`) to Bazel targets providing " +
+                  "`CcInfo`. Built-in Bullseye targets " +
+                  "(`gtk+-unix-print-3.0`, `epoxy`, `libpulse`, " +
+                  "`libsecret-1`, `ayatana-appindicator3-0.1`) are mapped " +
                   "automatically and can be overridden here.",
             default = {},
         ),

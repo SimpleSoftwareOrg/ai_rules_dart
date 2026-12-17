@@ -384,6 +384,51 @@ alias(
     }}),
     visibility = ["//visibility:public"],
 )
+
+alias(
+    name = "gtk3_headers",
+    actual = select({{
+        "@platforms//cpu:aarch64": "@{name}_linux_sysroot_arm64//:gtk3_headers",
+        "//conditions:default": "@{name}_linux_sysroot_x64//:gtk3_headers",
+    }}),
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "libsecret-1",
+    actual = select({{
+        "@platforms//cpu:aarch64": "@{name}_linux_libsecret_arm64//:libsecret-1",
+        "//conditions:default": "@{name}_linux_libsecret_x64//:libsecret-1",
+    }}),
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "ayatana-appindicator3-0.1",
+    actual = select({{
+        "@platforms//cpu:aarch64": "@{name}_linux_appindicator_arm64//:ayatana-appindicator3-0.1",
+        "//conditions:default": "@{name}_linux_appindicator_x64//:ayatana-appindicator3-0.1",
+    }}),
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "ayatana-indicator3-0.4",
+    actual = select({{
+        "@platforms//cpu:aarch64": "@{name}_linux_appindicator_arm64//:ayatana-indicator3-0.4",
+        "//conditions:default": "@{name}_linux_appindicator_x64//:ayatana-indicator3-0.4",
+    }}),
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "dbusmenu-glib-0.4",
+    actual = select({{
+        "@platforms//cpu:aarch64": "@{name}_linux_appindicator_arm64//:dbusmenu-glib-0.4",
+        "//conditions:default": "@{name}_linux_appindicator_x64//:dbusmenu-glib-0.4",
+    }}),
+    visibility = ["//visibility:public"],
+)
 """.format(name = user_repository_name)
 
 def _flutter_toolchains_repo_impl(repository_ctx):
