@@ -701,6 +701,24 @@ dart_test(
     ],
 )
 
+dart_test(
+    name = "dev_bazelrc_test",
+    size = "small",
+    args = [
+        "$(rlocationpath //flutter:dev.bazelrc)",
+        "$(rlocationpath //:README.md)",
+    ],
+    data = [
+        "//:README.md",
+        "//flutter:dev.bazelrc",
+    ],
+    main = "dev_bazelrc_test.dart",
+    deps = [
+        "@rules_dart//dart/runfiles",
+        "@tool_deps//:test",
+    ],
+)
+
 architecture_fixtures(name = "arch_inv")
 
 # FF6 architecture invariants (Gate 13 section D): the provider analysis cases.

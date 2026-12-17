@@ -237,6 +237,8 @@ startup --windows_enable_symlinks
 
 For iOS and macOS, a cache flag makes the first build several times faster (`e2e/hello_world`'s first iOS build: about 480 s to 133 s on 3 CPUs) at the cost of C-family `layering_check` on macOS: `common --repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0`. See [A faster first build without a cache](docs/ios-build-cache.md#a-faster-first-build-without-a-cache) before you add it.
 
+For local iOS and macOS Objective-C edits and pod builds, `flutter/dev.bazelrc` sets `build:dev --strategy=ObjcCompile=local` so Clang's implicit module cache survives between `ObjcCompile` actions (`--config=dev`, or `build --config=dev` in `.bazelrc.user`; 5.62 s to 3.44 s on a plugin edit and 41.94 s to 7.78 s on 62 clean pod compiles). Keep it out of CI and remote builds; see [Keeping the Objective-C module cache](docs/ios-build-cache.md#keeping-the-objective-c-module-cache).
+
 ### Your first app
 
 Start from a project made with `flutter create`. It has `lib/main.dart`, a `pubspec.yaml`, and one folder per platform. rules_flutter reads those files as they are. You add a `BUILD.bazel`:
@@ -2694,10 +2696,13 @@ The stock tool must be the Flutter release the rules build with. See
 configurations, and a table that maps the old `flutter_bazel` command's flags to their
 replacements.
 
-The Bazel half of the loop has a preset: rules_dart's `dart/dev.bazelrc` (`--config=dev`), which
-`rules_flutter` consumers already have through `rules_dart`. See "The edit-loop preset" under
-"Recommended Bazel settings" in rules_dart's README. Its measurements are of Dart edits; an
-Android or iOS edit was not measured with it.
+The Bazel half of the loop has two `--config=dev` presets you can combine: rules_dart's `dart/dev.bazelrc`
+(`common:dev --watchfs`, which `rules_flutter` consumers already have through `rules_dart`; its measurements are of
+Dart edits, and Android edits were not measured with it) and rules_flutter's `flutter/dev.bazelrc`
+(`build:dev --strategy=ObjcCompile=local`), which keeps Clang's implicit module cache across `ObjcCompile` actions on
+iOS and macOS (5.62 s to 3.44 s on a plugin edit, 41.94 s to 7.78 s on 62 clean pod compiles; keep `--config=dev` out
+of CI and remote builds). See [Keeping the Objective-C module cache](docs/ios-build-cache.md#keeping-the-objective-c-module-cache)
+and "The edit-loop preset" under "Recommended Bazel settings" in rules_dart's README.
 
 For everything that shortens an edit (the preset, a long-lived Bazel server, `bazel run //:app_install`, hot reload
 instead), see [Fast edit loops](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_dart/docs/fast-edit-loops.md).

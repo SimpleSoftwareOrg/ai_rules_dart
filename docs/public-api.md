@@ -1680,6 +1680,7 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_flutter//flutter:swiftpm_swift_version_check` (string_flag)
 - `@rules_flutter//flutter:swiftpm_swift_version_check_off` (config_setting)
 - `@rules_flutter//flutter:pub` (flutter_pub)
+- `@rules_flutter//flutter:dev.bazelrc` (file)
 - `@rules_flutter//flutter:android.bzl` (file)
 - `@rules_flutter//flutter:defs.bzl` (file)
 - `@rules_flutter//flutter:extensions.bzl` (file)
