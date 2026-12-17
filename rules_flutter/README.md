@@ -712,6 +712,7 @@ These tables are the public API of the app macros: the targets each one makes, w
 | Target | What `bazel build` gives | Output groups |
 |---|---|---|
 | `:app` | `<app_name>.zip`, holding the `<app_name>.app` bundle. Debug: `App.framework` carries the kernel; profile and release: the AOT library. | Those of rules_apple's `macos_application`. |
+| `:app_symbols` | Profile and release: the Dart symbols (`<application>.darwin-<arch>.symbols`) and obfuscation map (`<application>.darwin-<arch>.obfuscation_map.json`), when the application sets `split_debug_info` and `obfuscate`. Without `split_debug_info`, or in debug, building it fails in an action (`tags = ["manual"]`). | `debug_info` (the `.symbols` files), `obfuscation_map` |
 | `:app_version` | The app's `AppleBundleVersionInfo` JSON (`app_version.apple_version.json`) for its extensions, when `version` is unset. | |
 
 **`flutter_ios_app(name = "app")`**
@@ -719,6 +720,7 @@ These tables are the public API of the app macros: the targets each one makes, w
 | Target | What `bazel build` gives | Output groups |
 |---|---|---|
 | `:app` | `<app_name>.ipa` for a device; with the simulator's CPU, the simulator app (debug only). Debug: the kernel; profile and release: the AOT library. | Those of rules_apple's `ios_application` (`dsyms` includes Runner, `App.framework`, `Flutter.framework`, and dynamic/native frameworks when `--apple_generate_dsym` is set). |
+| `:app_symbols` | Profile and release: the Dart symbols (`<application>.ios-<arch>.symbols`) and obfuscation map (`<application>.ios-<arch>.obfuscation_map.json`), when the application sets `split_debug_info` and `obfuscate`. Without `split_debug_info`, or in debug, building it fails in an action (`tags = ["manual"]`). | `debug_info` (the `.symbols` files), `obfuscation_map` |
 | `:app_version` | The app's `AppleBundleVersionInfo` JSON (`app_version.apple_version.json`) for its extensions, when `version` is unset. | |
 
 **`flutter_android_app(name = "app")`** (from the pin's `defs.bzl`)
@@ -733,7 +735,7 @@ These tables are the public API of the app macros: the targets each one makes, w
 | `:app_mapping` | R8's mapping file, when the variant is minified. | |
 | `:app_sign`, `:app_bundle_sign` | `bazel run` signs a release whose signing configuration is not the debug one, outside the build. | |
 
-iOS `.dSYM` bundles are emitted when `--apple_generate_dsym` is set (see [Symbols and crash reports](#symbols-and-crash-reports)); split debug info packaging for the non-Android platforms comes in #478 and #535.
+iOS `.dSYM` bundles are emitted when `--apple_generate_dsym` is set (see [Symbols and crash reports](#symbols-and-crash-reports)); symbols for Linux and Windows come later (#535).
 
 **`flutter_linux_app(name = "app")`** and **`flutter_windows_app(name = "app")`**
 
@@ -1152,7 +1154,7 @@ bazel build -c opt --ios_multi_cpus=arm64 --apple_generate_dsym \
 
 This emits `.dSYM` bundles for the runner executable, `App.framework`, `Flutter.framework`, dynamic plugin frameworks, and `native_deps` / `code_assets` native frameworks (`flutter_ios_native_frameworks`), and propagates them through `AppleDsymBundleInfo` into `rules_apple` `xcarchive` targets (`dSYMs/`). Under `--apple_generate_dsym`, `gen_snapshot` writes DWARF into an intermediate Mach-O object (`--macho-object`), `xcrun dsymutil` produces `App.framework.dSYM`, and `App.framework/App` is stripped afterward so shipped binaries keep matching UUIDs with no extra local or stab symbols. Without `--apple_generate_dsym`, no `dsymutil` actions run.
 
-For Dart-level stack-trace symbolication (`flutter symbolize`), `split_debug_info = True` on `flutter_application` also emits the `.symbols` file in the `debug_info` output group (platform app-level symbol packaging beyond Android is tracked in #478 and #535).
+For Dart-level stack-trace symbolication (`flutter symbolize`), `split_debug_info = True` on `flutter_application` also emits the `.symbols` file exposed by `:my_app_ios_symbols` (and `:my_app_macos_symbols` for macOS; output groups `debug_info` and `obfuscation_map`). Linux and Windows symbol packaging is tracked in #535.
 
 For distribution signing, packaging an `.xcarchive`, and uploading to TestFlight or App Store Connect, see [Releasing an iOS app to TestFlight and the App Store](docs/ios-release.md).
 
@@ -1961,7 +1963,7 @@ flutter_application(
 | `link_hook_assets` | Experimental. The data assets packages' link hooks emit, each `package:<package>/<name>`. See [Link hooks](#link-hooks). |
 | `minimum_os_version` | Minimum Apple deployment target, passed to `gen_snapshot` as `--macho-min-os-version`. |
 
-**Obfuscated releases.** `obfuscate` renames Dart identifiers and forces `--strip`, so pair it with `split_debug_info` to keep the symbols for deobfuscation. `gen_snapshot` writes `<name>.<platform>-<arch>.symbols` (`debug_info` output group) and `<name>.<platform>-<arch>.obfuscation_map.json` (`obfuscation_map` output group, or read `FlutterApplicationInfo.obfuscation_map`), matching stock `flutter`'s platform-arch names (`android-arm`, `android-arm64`, `android-x64`, `linux-x64`, `linux-arm64`, `windows-x64`, `ios-arm64`, `darwin-arm64`, `darwin-x86_64`); fetch them with `bazel build :my_app --output_groups=debug_info,obfuscation_map`. For an Android build, `<name>_symbols` of a profile or release `flutter_android_app` holds the files of the build that ships in the APK: the `.symbols` file of each ABI (output group `debug_info`) and the obfuscation map (output group `obfuscation_map`), with distinct `<application>.<platform>-<arch>.symbols` and `.obfuscation_map.json` names so copying them into one directory does not overwrite earlier ABIs. `extra_gen_snapshot_options` is an allow-list: only flags that read or write no file and change neither the snapshot kind, outputs, target nor debugging info. `--save-obfuscation-map` and `--save-debugging-info` fail analysis — use `obfuscate` and `split_debug_info` instead; `--print-instructions-sizes-to` fails analysis — use `analyze_size = True` instead — and `--no-strip` fails with `obfuscate`.
+**Obfuscated releases.** `obfuscate` renames Dart identifiers and forces `--strip`, so pair it with `split_debug_info` to keep the symbols for deobfuscation. `gen_snapshot` writes `<name>.<platform>-<arch>.symbols` (`debug_info` output group) and `<name>.<platform>-<arch>.obfuscation_map.json` (`obfuscation_map` output group, or read `FlutterApplicationInfo.obfuscation_map`), matching stock `flutter`'s platform-arch names (`android-arm`, `android-arm64`, `android-x64`, `linux-x64`, `linux-arm64`, `windows-x64`, `ios-arm64`, `darwin-arm64`, `darwin-x86_64`); fetch them with `bazel build :my_app --output_groups=debug_info,obfuscation_map`. For an Android, iOS, or macOS build, `<name>_symbols` of a profile or release `flutter_android_app`, `flutter_ios_app`, or `flutter_macos_app` (`bazel build -c opt //:app_ios_symbols` — keep these `.symbols` and `.obfuscation_map.json` files for each release to symbolicate crash reports) holds the files of the exact configuration that ships in the bundle: the `.symbols` file of each architecture (output group `debug_info`) and the obfuscation map (output group `obfuscation_map`), with distinct `<application>.<platform>-<arch>.symbols` and `.obfuscation_map.json` names so copying them into one directory does not overwrite earlier architectures. On iOS and macOS, `<name>_symbols` is tagged `manual` so `bazel build //...` still passes when `split_debug_info` is off, and building it without `split_debug_info` or in debug mode fails in an action explaining what to set. `extra_gen_snapshot_options` is an allow-list: only flags that read or write no file and change neither the snapshot kind, outputs, target nor debugging info. `--save-obfuscation-map` and `--save-debugging-info` fail analysis — use `obfuscate` and `split_debug_info` instead; `--print-instructions-sizes-to` fails analysis — use `analyze_size = True` instead — and `--no-strip` fails with `obfuscate`.
 
 **Application flavors.** The `flavor` attribute selects the application flavor, defining `FLUTTER_APP_FLAVOR=<flavor>` in every compile mode (read via `appFlavor` from `package:flutter/services.dart`) and bundling the pubspec's assets as `flutter build --flavor` does (unconditional entries and matching flavor entries are kept; non-matching entries are omitted). Declare one target per flavor, and let platform app targets wrap each flavor's application target:
 

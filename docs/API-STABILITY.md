@@ -29,7 +29,8 @@ that test until the list says the same. The rule it applies:
   (`flutter_android_app`, `flutter_android_apk_test`, `flutter_android_bundle_test` and `flutter_android_sign_test` in
   `@android_model//:defs.bzl`; `flutter_ios_app` in `@apple_model//:defs.bzl`), the targets the pub hubs make for each
   package, and the targets a documented macro makes beside the one you name (`<name>_symbols`, `<name>_mapping` and
-  `<name>_crashlytics_id` of `flutter_android_app`).
+  `<name>_crashlytics_id` of `flutter_android_app`; `<name>_symbols` and `<name>_version` of `flutter_ios_app` and
+  `flutter_macos_app`).
 - **Output groups** named in a module's README:
 
   | Module | Output group | On |

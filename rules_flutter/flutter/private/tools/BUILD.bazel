@@ -294,6 +294,15 @@ dart_binary(
 )
 
 dart_binary(
+    name = "apple_symbols",
+    compile_mode = "exe",
+    main = "apple_symbols.dart",
+    modular_kernel = False,
+    target_compatible_with = HOST_COMPATIBLE,
+    visibility = ["//flutter:__subpackages__"],
+)
+
+dart_binary(
     name = "merge_plists",
     compile_mode = "exe",
     main = "merge_plists.dart",

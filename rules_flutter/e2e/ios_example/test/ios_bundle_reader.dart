@@ -39,6 +39,9 @@ const machOLcDyldExportsTrie = 0x80000033;
 /// `LC_CODE_SIGNATURE` load command number.
 const machOLcCodeSignature = 0x1d;
 
+/// `LC_UUID` load command number.
+const machOLcUuid = 0x1b;
+
 /// `LC_BUILD_VERSION` platform number of iOS (7 would be the simulator).
 const machOPlatformIos = 2;
 
@@ -159,6 +162,7 @@ class MachO {
     required this.localSymbolCount,
     required this.stabSymbolCount,
     required this.hasCodeSignature,
+    required this.uuid,
   });
 
   /// The header `cputype` (arm64 expected).
@@ -179,6 +183,9 @@ class MachO {
 
   /// Whether the binary carries an `LC_CODE_SIGNATURE` load command.
   final bool hasCodeSignature;
+
+  /// The 16-byte `LC_UUID` build ID as lowercase hex, or null when absent.
+  final String? uuid;
 }
 
 /// Parses the Mach-O header and load commands of [bytes].
@@ -204,6 +211,7 @@ MachO parseMachO(Uint8List bytes) {
   int? localSymbolCount;
   var stabSymbolCount = 0;
   var hasCodeSignature = false;
+  String? uuid;
   int? symtabAt;
   int? dysymtabAt;
   for (var i = 0; i < ncmds; i++) {
@@ -231,6 +239,14 @@ MachO parseMachO(Uint8List bytes) {
         exportNames.addAll(_exportsTrieNames(bytes, commandAt));
       case machOLcCodeSignature:
         hasCodeSignature = true;
+      case machOLcUuid:
+        if (cmdsize < 24) {
+          throw FormatException('LC_UUID at $commandAt too short ($cmdsize)');
+        }
+        uuid ??= [
+          for (var j = 0; j < 16; j++)
+            bytes[commandAt + 8 + j].toRadixString(16).padLeft(2, '0'),
+        ].join();
     }
     head.offset = commandAt + cmdsize;
   }
@@ -244,6 +260,7 @@ MachO parseMachO(Uint8List bytes) {
     localSymbolCount: localSymbolCount,
     stabSymbolCount: stabSymbolCount,
     hasCodeSignature: hasCodeSignature,
+    uuid: uuid,
   );
 }
 
