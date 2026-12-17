@@ -2124,7 +2124,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Enable Linux sandbox user namespaces
-        run: .github/scripts/enable_linux_sandbox.sh
+        run: rules_flutter/.github/scripts/enable_linux_sandbox.sh
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
           module-root: rules_flutter
@@ -2133,7 +2133,7 @@ jobs:
           bazelrc: |
             common --http_timeout_scaling=2
       - name: Verify extracted Flutter README and migration guide workspaces
-        run: .github/scripts/e2e_with_fetch_retry.sh python3 -I docs/snippet_check.py --verify-ci flutter
+        run: rules_flutter/.github/scripts/e2e_with_fetch_retry.sh python3 -I docs/snippet_check.py --verify-ci flutter
   # Early warning, permanently non-blocking: runs the root tests on Bazel's
   # last release candidate so a break in the next Bazel release shows up before
   # it ships. An upstream release-candidate regression must never block a merge

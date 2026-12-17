@@ -3780,7 +3780,15 @@ jobs:
             common --announce_rc
             common --color=yes
       - name: Verify extracted Dart README quickstart workspace
-        run: .github/scripts/e2e_with_fetch_retry.sh python3 -I docs/snippet_check.py --verify-ci dart
+        run: |
+          # shellcheck source=/dev/null
+          source .github/scripts/ci_retry_on_fetch_failure.sh
+          log="$RUNNER_TEMP/snippet.log"
+          : > "$log"
+          rc=0
+          retry_on_fetch_failure "$log" python3 -I docs/snippet_check.py --verify-ci dart || rc=$?
+          cat "$log"
+          exit "$rc"
   # For branch protection settings, this job provides a "stable" name that can be used to gate PR merges
   # on "all matrix jobs were successful".
   conclusion:
