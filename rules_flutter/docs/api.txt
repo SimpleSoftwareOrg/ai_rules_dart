@@ -115,6 +115,8 @@
 @rules_flutter//flutter:defs.bzl flutter_application param defines_files default=None
 @rules_flutter//flutter:defs.bzl flutter_application param name mandatory
 @rules_flutter//flutter:defs.bzl flutter_application param package_name default=""
+@rules_flutter//flutter:defs.bzl flutter_bundle_info attr app LABEL mandatory
+@rules_flutter//flutter:defs.bzl flutter_bundle_info rule
 @rules_flutter//flutter:defs.bzl flutter_integration_test function
 @rules_flutter//flutter:defs.bzl flutter_integration_test kwarg app_srcs LABEL_LIST default=(none)
 @rules_flutter//flutter:defs.bzl flutter_integration_test kwarg asset_transformers LABEL_STRING_DICT default=(none)
@@ -358,6 +360,8 @@
 @rules_flutter//flutter:ios.bzl flutter_apple_xcframework_import param sdk_dylibs default=[]
 @rules_flutter//flutter:ios.bzl flutter_apple_xcframework_import param sdk_frameworks default=[]
 @rules_flutter//flutter:ios.bzl flutter_apple_xcframework_import param weak_sdk_frameworks default=[]
+@rules_flutter//flutter:ios.bzl flutter_bundle_info attr app LABEL mandatory
+@rules_flutter//flutter:ios.bzl flutter_bundle_info rule
 @rules_flutter//flutter:ios.bzl flutter_drive_test function
 @rules_flutter//flutter:ios.bzl flutter_drive_test kwarg bundle_id STRING default=(none)
 @rules_flutter//flutter:ios.bzl flutter_drive_test kwarg data LABEL_LIST default=(none)
@@ -551,6 +555,7 @@
 @rules_flutter//flutter:linux.bzl flutter_linux_app param window_title default=None
 @rules_flutter//flutter:linux.bzl flutter_linux_bundle function
 @rules_flutter//flutter:linux.bzl flutter_linux_bundle kwarg app_name STRING default=(none)
+@rules_flutter//flutter:linux.bzl flutter_linux_bundle kwarg application_id STRING default=(none)
 @rules_flutter//flutter:linux.bzl flutter_linux_bundle param **kwargs
 @rules_flutter//flutter:linux.bzl flutter_linux_bundle param application mandatory
 @rules_flutter//flutter:linux.bzl flutter_linux_bundle param name mandatory
@@ -625,6 +630,8 @@
 @rules_flutter//flutter:macos.bzl flutter_apple_xcframework_import param sdk_dylibs default=[]
 @rules_flutter//flutter:macos.bzl flutter_apple_xcframework_import param sdk_frameworks default=[]
 @rules_flutter//flutter:macos.bzl flutter_apple_xcframework_import param weak_sdk_frameworks default=[]
+@rules_flutter//flutter:macos.bzl flutter_bundle_info attr app LABEL mandatory
+@rules_flutter//flutter:macos.bzl flutter_bundle_info rule
 @rules_flutter//flutter:macos.bzl flutter_entitlements_merge function
 @rules_flutter//flutter:macos.bzl flutter_entitlements_merge kwarg drop_empty_keys STRING_LIST default=(none)
 @rules_flutter//flutter:macos.bzl flutter_entitlements_merge kwarg mode STRING mandatory
@@ -748,6 +755,17 @@
 @rules_flutter//flutter:providers.bzl FlutterApplicationInfo field version_file
 @rules_flutter//flutter:providers.bzl FlutterApplicationInfo field windows_plugin_libraries
 @rules_flutter//flutter:providers.bzl FlutterApplicationInfo provider
+@rules_flutter//flutter:providers.bzl FlutterBundleInfo field app_name
+@rules_flutter//flutter:providers.bzl FlutterBundleInfo field application
+@rules_flutter//flutter:providers.bzl FlutterBundleInfo field application_id
+@rules_flutter//flutter:providers.bzl FlutterBundleInfo field build_name
+@rules_flutter//flutter:providers.bzl FlutterBundleInfo field build_number
+@rules_flutter//flutter:providers.bzl FlutterBundleInfo field bundle
+@rules_flutter//flutter:providers.bzl FlutterBundleInfo field executable_path
+@rules_flutter//flutter:providers.bzl FlutterBundleInfo field mode
+@rules_flutter//flutter:providers.bzl FlutterBundleInfo field platform
+@rules_flutter//flutter:providers.bzl FlutterBundleInfo field symbols
+@rules_flutter//flutter:providers.bzl FlutterBundleInfo provider
 @rules_flutter//flutter:providers.bzl FlutterDataAssetInfo field asset_id
 @rules_flutter//flutter:providers.bzl FlutterDataAssetInfo field file
 @rules_flutter//flutter:providers.bzl FlutterDataAssetInfo field name

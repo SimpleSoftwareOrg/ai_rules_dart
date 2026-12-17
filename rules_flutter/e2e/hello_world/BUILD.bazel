@@ -4,7 +4,7 @@ load("@rules_apple//apple:ios.bzl", "ios_application")
 load("@rules_apple//apple:versioning.bzl", "apple_bundle_version")
 load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options", "dart_binary", "dart_test")
 load("@rules_flutter//flutter:android.bzl", "flutter_android_pin")
-load("@rules_flutter//flutter:defs.bzl", "flutter_aot_target", "flutter_application", "flutter_kernel_target", "flutter_library", "flutter_prebuilt_test", "flutter_test")
+load("@rules_flutter//flutter:defs.bzl", "flutter_aot_target", "flutter_application", "flutter_bundle_info", "flutter_kernel_target", "flutter_library", "flutter_prebuilt_test", "flutter_test")
 load(
     "@rules_flutter//flutter:ios.bzl",
     "IOS_DEFAULT_LAUNCH_STORYBOARD",
@@ -24,6 +24,7 @@ load("@rules_flutter//flutter:linux.bzl", "flutter_linux_app")
 load("@rules_flutter//flutter:macos.bzl", "flutter_macos_app")
 load("@rules_flutter//flutter:web.bzl", "flutter_web_app")
 load("@rules_flutter//flutter:windows.bzl", "flutter_windows_app")
+load(":bundle_info_e2e_test.bzl", "bundle_info_e2e_test", "linux_bundle_probe")
 load(":custom_modular_test_kernel.bzl", "custom_modular_app_kernel", "custom_modular_test_kernel")
 load(":custom_test_kernel.bzl", "custom_test_kernel")
 load(":dev_files_test.bzl", "dev_files_test")
@@ -1315,4 +1316,101 @@ app_internals_test(
     name = "ios_framework_internals_test",
     app = "hello_world_ios_framework",
     public = [""],
+)
+
+# -- FlutterBundleInfo E2E checks (#550) ---------------------------------------
+
+linux_bundle_probe(
+    name = "hello_world_linux_bundle_probe",
+    app = ":hello_world_linux",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+dart_test(
+    name = "linux_bundle_executable_path_test",
+    size = "small",
+    data = [":hello_world_linux_bundle_probe"],
+    env = {
+        "LINUX_BUNDLE_PROBE": "$(rlocationpath :hello_world_linux_bundle_probe)",
+    },
+    main = "test/linux_bundle_executable_path_test.dart",
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        "@deps//:test",
+        "@rules_dart//dart/runfiles",
+    ],
+)
+
+bundle_info_e2e_test(
+    name = "linux_bundle_info_e2e_test",
+    expected_app_name = "hello_world_linux",
+    expected_application_id = "com.example.helloworld",
+    expected_bundle_is_directory = True,
+    expected_executable_path = "hello_world_linux",
+    expected_platform = "linux",
+    has_application_id = True,
+    has_executable_path = True,
+    target = ":hello_world_linux",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+bundle_info_e2e_test(
+    name = "web_bundle_info_e2e_test",
+    expected_app_name = "hello_world",
+    expected_bundle_is_directory = True,
+    expected_platform = "web",
+    has_application = False,
+    target = ":hello_world_web",
+)
+
+bundle_info_e2e_test(
+    name = "android_apk_bundle_info_e2e_test",
+    expected_app_name = "hello_world",
+    expected_application_id = "com.example.helloworld",
+    expected_bundle_suffix = ".apk",
+    expected_mode = "debug",
+    expected_platform = "android",
+    has_application_id = True,
+    target = ":hello_world_android_apk",
+)
+
+bundle_info_e2e_test(
+    name = "android_bundle_info_e2e_test",
+    expected_app_name = "hello_world",
+    expected_application_id = "com.example.helloworld",
+    expected_bundle_suffix = ".aab",
+    expected_mode = "debug",
+    expected_platform = "android",
+    has_application_id = True,
+    target = ":hello_world_android_bundle",
+)
+
+bundle_info_e2e_test(
+    name = "windows_bundle_info_e2e_test",
+    expected_app_name = "hello_world_windows",
+    expected_bundle_is_directory = True,
+    expected_executable_path = "hello_world_windows.exe",
+    expected_platform = "windows",
+    has_executable_path = True,
+    target = ":hello_world_windows",
+    target_compatible_with = ["@platforms//os:windows"],
+)
+
+flutter_bundle_info(
+    name = "hello_world_macos_bundle_info",
+    app = ":hello_world_macos",
+    target_compatible_with = ["@platforms//os:macos"],
+)
+
+bundle_info_e2e_test(
+    name = "macos_bundle_info_e2e_test",
+    expected_app_name = "Hello World",
+    expected_application_id = "com.example.helloworld",
+    expected_bundle_suffix = ".zip",
+    expected_executable_path = "Hello World.app/Contents/MacOS/Hello World",
+    expected_platform = "macos",
+    has_application_id = True,
+    has_executable_path = True,
+    target = ":hello_world_macos_bundle_info",
+    target_compatible_with = ["@platforms//os:macos"],
 )

@@ -6,6 +6,7 @@ load(":flutter_test_assets.bzl", "flutter_test_assets")
 exports_files(
     [
         "BUILD.bazel",
+        "flutter_bundle_info.bzl",
         "swiftpm_swift_header.bzl",
     ],
     visibility = ["//flutter/tests:__pkg__"],
@@ -279,8 +280,20 @@ bzl_library(
     visibility = ["//visibility:public"],
     deps = [
         ":common",
+        ":flutter_bundle_info",
         ":validation",
         "//flutter:providers",
+    ],
+)
+
+bzl_library(
+    name = "flutter_bundle_info",
+    srcs = ["flutter_bundle_info.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//flutter:providers",
+        "@bazel_skylib//rules:common_settings",
+        "@rules_apple//apple",
     ],
 )
 
@@ -681,6 +694,7 @@ bzl_library(
         ":app_entrypoint",
         ":common",
         ":flutter_bundle",
+        ":flutter_bundle_info",
         ":flutter_info",
         ":flutter_integration_test_bootstrap",
         ":flutter_integration_test_common",
@@ -904,6 +918,7 @@ bzl_library(
         ":common",
         ":desktop_beta",
         ":engine_helpers",
+        ":flutter_bundle_info",
         "//flutter:providers",
         "@bazel_skylib//rules:common_settings",
     ],
@@ -1554,6 +1569,7 @@ bzl_library(
         ":app_entrypoint",
         ":common",
         ":flutter_bundle",
+        ":flutter_bundle_info",
         ":flutter_info",
         ":flutter_kernel_module",
         ":flutter_library",
@@ -1602,6 +1618,7 @@ bzl_library(
         ":common",
         ":desktop_beta",
         ":engine_helpers",
+        ":flutter_bundle_info",
         "//flutter:providers",
         "@bazel_skylib//rules:common_settings",
     ],

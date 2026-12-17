@@ -12,6 +12,7 @@ including its AOT compile and any FFI or native deps, always builds for the matc
 
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
 load("//flutter/private:common.bzl", "ANDROID_ABIS", "PLATFORM_CONSTRAINT_ATTRS", "android_elf_machine_for_abi", "android_platform_for_abi")
+load("//flutter/private:flutter_bundle_info.bzl", "make_flutter_bundle_info")
 load("//flutter/private:validation.bzl", "resolve_deprecated_attr")
 
 visibility(["//flutter/..."])
@@ -359,6 +360,7 @@ def _flutter_android_bundle_impl(ctx):
     return [
         DefaultInfo(files = depset(outputs)),
         OutputGroupInfo(**output_groups),
+        app_info,
     ]
 
 _ANDROID_BUNDLE_COMMON_ATTRS = {
@@ -556,6 +558,13 @@ def _flutter_android_aar_impl(ctx):
     return [
         DefaultInfo(files = depset([aar])),
         OutputGroupInfo(engine_maven = depset([ctx.file._engine_jar])),
+        make_flutter_bundle_info(
+            platform = "android",
+            bundle = aar,
+            app_name = app_info.package_name,
+            application_id = android_package,
+            application = app_info,
+        ),
     ]
 
 flutter_android_aar = rule(

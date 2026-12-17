@@ -9,6 +9,7 @@ load(
     "flutter_linux_registrant_gen",
     "flutter_linux_runner_lib_gen",
 )
+load(":bundle_info_test.bzl", "linux_bundle_info_test", "linux_bundle_probe")
 load(":debug_kernel.bzl", "debug_kernel")
 
 exports_files(["pubspec.lock"])
@@ -160,6 +161,41 @@ dart_test(
     size = "small",
     data = [":app_bazel_runner"],
     main = "test/verify_window_title_test.dart",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+linux_bundle_info_test(
+    name = "app_bundle_info_test",
+    expected_app_name = "app",
+    expected_application_id = "com.example.linuxexample",
+    expected_executable_path = "app",
+    has_application_id = True,
+    target = ":app",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+linux_bundle_info_test(
+    name = "app_bazel_runner_bundle_info_test",
+    expected_app_name = "app_bazel_runner",
+    expected_executable_path = "app_bazel_runner",
+    target = ":app_bazel_runner",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+linux_bundle_probe(
+    name = "linux_bundle_probe_target",
+    app = ":app",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+dart_test(
+    name = "linux_bundle_executable_path_test",
+    size = "small",
+    data = [":linux_bundle_probe_target"],
+    env = {
+        "LINUX_BUNDLE_PROBE": "linux_bundle_probe_target.json",
+    },
+    main = "test/linux_bundle_executable_path_test.dart",
     target_compatible_with = ["@platforms//os:linux"],
 )
 

@@ -46,6 +46,7 @@ load(
     "sdk_dart_defines",
 )
 load("//flutter/private:flutter_bundle.bzl", "APP_VERSION_FLAG_ATTRS", "BUNDLE_ATTRS", "app_version", "app_version_outputs", write_web_bundle = "flutter_web_bundle")
+load("//flutter/private:flutter_bundle_info.bzl", "make_flutter_bundle_info")
 load("//flutter/private:flutter_info.bzl", "collect_flutter_plugin_deps", "flutter_info_forward_aspect")
 load("//flutter/private:flutter_kernel_module.bzl", "MODULAR_KERNEL_ATTRS", "flutter_kernel_module_aspect")
 load(
@@ -555,7 +556,7 @@ def _web_stage_ddc_files(ctx, dev_bootstrap_js):
     ddc_files.append(dev_bootstrap_js)
     return ddc_files
 
-def _web_debug_result(ctx, debug, output_dir, output_groups, analyzable_info, web_info):
+def _web_debug_result(ctx, debug, output_dir, output_groups, analyzable_info, web_info, bundle_info):
     """Assembles the debug-mode providers: the DDC files and the package configs.
 
     Args:
@@ -566,6 +567,7 @@ def _web_debug_result(ctx, debug, output_dir, output_groups, analyzable_info, we
         output_groups: The bundler's output groups.
         analyzable_info: The Dart analysis closure.
         web_info: The `FlutterWebInfo` provider for `flutter_dev`.
+        bundle_info: The `FlutterBundleInfo` provider for this web bundle.
     """
     ddc_files = _web_stage_ddc_files(ctx, debug.dev_bootstrap_js)
     if debug.build_package_config:
@@ -582,7 +584,7 @@ def _web_debug_result(ctx, debug, output_dir, output_groups, analyzable_info, we
     if debug.registrant:
         ddc_files.append(debug.registrant)
 
-    return [DefaultInfo(files = depset([output_dir] + ddc_files)), output_groups, analyzable_info, web_info]
+    return [DefaultInfo(files = depset([output_dir] + ddc_files)), output_groups, analyzable_info, web_info, bundle_info]
 
 def _flutter_web_bundle_impl(ctx):
     renderer = _web_validate_attrs(ctx)
@@ -596,7 +598,9 @@ def _flutter_web_bundle_impl(ctx):
 
     # The app's `FLUTTER_BUILD_NAME` and `FLUTTER_BUILD_NUMBER`, as `flutter build web` passes them: the
     # flags, else the attributes, else (in an action) the pubspec.
-    version_defines = app_version_outputs(ctx, flutter_sdk_info, app_version(ctx), defines = True).defines
+    version = app_version(ctx)
+    version_out = app_version_outputs(ctx, flutter_sdk_info, version, defines = True)
+    version_defines = version_out.defines
 
     # The build mode drives the mode defines of every compile action below,
     # the same way the native kernel path switches on COMPILATION_MODE.
@@ -672,6 +676,15 @@ def _flutter_web_bundle_impl(ctx):
         is_debug = is_debug,
         package_config = dev_package_config,
     )
+    bundle_info = make_flutter_bundle_info(
+        platform = "web",
+        mode = mode,
+        bundle = output_dir,
+        app_name = ctx.attr.package_name,
+        build_name = version.build_name,
+        build_number = version.build_number,
+        version_file = version_out.json if ctx.file.pubspec else None,
+    )
 
     # In debug mode, output DDC dev files alongside the web directory.
     # The dev tool discovers these in the build output list (same pattern as native).
@@ -683,9 +696,9 @@ def _flutter_web_bundle_impl(ctx):
             build_package_dirs = build_package_dirs,
             config_file = config_file,
         )
-        return _web_debug_result(ctx, debug, output_dir, output_groups, analyzable_info, web_info)
+        return _web_debug_result(ctx, debug, output_dir, output_groups, analyzable_info, web_info, bundle_info)
 
-    return [DefaultInfo(files = depset([output_dir])), output_groups, analyzable_info, web_info]
+    return [DefaultInfo(files = depset([output_dir])), output_groups, analyzable_info, web_info, bundle_info]
 
 # The web-only additions to the shared compile bundle. Web builds don't use
 # native_deps, obfuscate, split_debug_info, extra_gen_snapshot_options, or

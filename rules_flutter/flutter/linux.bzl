@@ -238,10 +238,12 @@ def flutter_linux_app(
     )
 
     # 4. Bundle assembly.
+    application_id = kwargs.pop("application_id", None) or gtk_app_id or ""
     _flutter_linux_bundle_rule(
         name = name,
         application = application,
         runner = "__%s_runner" % name,
         app_name = app_name or None,
+        application_id = application_id,
         **dict(common, **kwargs)
     )
