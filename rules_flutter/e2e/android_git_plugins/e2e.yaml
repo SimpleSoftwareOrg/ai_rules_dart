@@ -1,0 +1,27 @@
+schema: mivr-e2e-spec/1
+commands:
+  - name: test all targets
+    replace_in_files:
+      - path: pubspec.lock
+        from: file://GIT_REPO_ROOT
+        to: file://${WORKSPACE}/git_plugins.git
+    run: bazel test //... --test_output=errors
+    min_tests_executed: 4
+  - name: stale resolved-ref fails with the stale-pin message
+    replace_in_files:
+      - path: pubspec.lock
+        from: |
+          path: "plugins/alpha"
+                ref: HEAD
+                resolved-ref: "9b152228430f92b667914bbfffc650bc10ca9d45"
+        to: |
+          path: "plugins/alpha"
+                ref: HEAD
+                resolved-ref: "a05a2434e3d589f39d788603e1c941f98a8455fc"
+    run: bazel build //:app_apk
+    expect:
+      non_zero: true
+      output_contains:
+        - '//:android_model.json is stale: pubspec.lock has other plugins with an Android side than it was written for'
+        - 'git_alpha 0.1.0 a05a2434e3d589f39d788603e1c941f98a8455fc (the pin has 0.1.0 9b152228430f92b667914bbfffc650bc10ca9d45)'
+        - 'bazel run //:android_pin'
