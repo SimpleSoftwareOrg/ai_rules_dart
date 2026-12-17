@@ -177,6 +177,14 @@ flutter_pub(
     visibility = ["//visibility:public"],
 )
 
+# The local dev-loop Bazel settings a consumer imports or copies; see README.md.
+exports_files(
+    [
+        "dev.bazelrc",
+    ],
+    visibility = ["//visibility:public"],
+)
+
 exports_files(
     ["BUILD.bazel"],
     visibility = ["//flutter/tests:__pkg__"],
