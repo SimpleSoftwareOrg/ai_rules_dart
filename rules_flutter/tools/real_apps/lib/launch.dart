@@ -353,7 +353,18 @@ Future<LaunchResult> watchLaunch(
       previous = null;
       continue;
     }
-    final Screen screen = await device.screen();
+    final Screen screen;
+    try {
+      screen = await device.screen();
+    } on FormatException catch (error) {
+      waiting = 'screen capture failed: $error';
+      previous = null;
+      continue;
+    } on RealAppException catch (error) {
+      waiting = 'screen capture failed: $error';
+      previous = null;
+      continue;
+    }
     verdict = judgeScreen(screen);
     final before = previous;
     previous = screen;
