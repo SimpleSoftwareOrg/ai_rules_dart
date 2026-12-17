@@ -427,11 +427,32 @@ jobs:
             heap: 4g
             folders: |
               .
-            targets: &root-analysis-tests >-
-              //dart/private/tools:analysis_session_test
-              //dart/private/tools:analysis_cache_test
+            targets: &root-tests-all >-
               //dart/tests:all
               -//dart/tests/import_check_export/...
+            target_filter: "^//dart/tests:[a-i]"
+          - os: ubuntu-latest
+            shard: 20
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.7
+            heap: 4g
+            folders: |
+              .
+            targets: *root-tests-all
+            target_filter: "^//dart/tests:[a-i]"
+            target_filter_rest: true
+          - os: ubuntu-latest
+            shard: 21
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.7
+            heap: 4g
+            folders: |
+              .
+            targets: >-
+              //dart/private/tools:analysis_session_test
+              //dart/private/tools:analysis_cache_test
           - os: ubuntu-latest
             shard: 12
             parallelism: 1
@@ -648,8 +669,10 @@ jobs:
           PARALLELISM: ${{ matrix.parallelism }}
           # The part of the root workspace a shard tests; every other folder is tested whole.
           TARGETS: ${{ matrix.targets || '//...' }}
-          # Through fromJSON(toJSON(matrix)): test-windows shares these steps and none of its two shards has `commands`.
+          # Through fromJSON(toJSON(matrix)): not every shard has `commands` or a `target_filter`.
           COMMANDS: ${{ fromJSON(toJSON(matrix)).commands }}
+          TARGET_FILTER: ${{ fromJSON(toJSON(matrix)).target_filter }}
+          TARGET_FILTER_REST: ${{ fromJSON(toJSON(matrix)).target_filter_rest }}
         # Explicit bash: the default shell is PowerShell on Windows, where the
         # wave below is not valid; Windows still runs it under bash.
         shell: bash
@@ -662,7 +685,7 @@ jobs:
           # moment that folder finishes (not after all waves), so a killed job
           # still leaves the completed folders' evidence and the
           # executed-test counts stay auditable.
-          logdir="${RUNNER_TEMP}/shard-logs"
+          logdir="${RUNNER_TEMP//\\//}/shard-logs"
           rm -rf "$logdir"
           mkdir -p "$logdir"
           # One Bazel server per folder (see run_one below). Native path: the
@@ -708,6 +731,26 @@ jobs:
               cd "$(bazel_home "$1")" &&
               if [ -f "$ws/$1/e2e.yaml" ]; then
                 MSYS2_ARG_CONV_EXCL="*" bazel --output_base="$runner_base" run //e2e_runner:e2e_runner -- --workspace="../$1" --bazel=bazel ${only[@]+"${only[@]}"}
+              elif [ -n "$TARGET_FILTER" ]; then
+                list="$logdir/$slug.targets"
+                q_in=""
+                q_ex=""
+                for pat in $TARGETS; do
+                  case "$pat" in
+                    -*) q_ex="$q_ex except ${pat#-}" ;;
+                    *) q_in="${q_in:+$q_in + }$pat" ;;
+                  esac
+                done
+                q_set="tests($q_in)$q_ex except attr('tags', '[^a-z0-9_-]manual[^a-z0-9_-]', tests($q_in))"
+                if [ "$TARGET_FILTER_REST" = true ]; then
+                  q_expr="$q_set except filter('$TARGET_FILTER', $q_set)"
+                else
+                  q_expr="filter('$TARGET_FILTER', $q_set)"
+                fi
+                MSYS2_ARG_CONV_EXCL="*" bazel "${idle[@]}" --output_base="$outbasedir/$slug" query --output_file="$list" -- "$q_expr" &&
+                  [ -s "$list" ] &&
+                  echo "$(wc -l <"$list") targets: $TARGET_FILTER (rest=${TARGET_FILTER_REST:-false})" &&
+                  MSYS2_ARG_CONV_EXCL="*" bazel "${idle[@]}" --output_base="$outbasedir/$slug" test --skip_incompatible_explicit_targets --test_output=errors "--target_pattern_file=$list"
               else
                 # shellcheck disable=SC2086 # TARGETS is a list of patterns
                 MSYS2_ARG_CONV_EXCL="*" bazel "${idle[@]}" --output_base="$outbasedir/$slug" test --test_output=errors -- $TARGETS
@@ -1252,7 +1295,6 @@ jobs:
               e2e/codegen
               e2e/fix
               e2e/cross_compile
-              e2e/pub_deps
           - os: windows-latest
             shard: 5
             parallelism: 2
@@ -1304,12 +1346,11 @@ jobs:
             commands: test
           - os: windows-latest
             shard: 10
-            parallelism: 2
-            cpu: 2
-            memory: HOST_RAM*.3
+            parallelism: 3
             folders: |
               e2e/web_app
               e2e/link_hook
+              e2e/pub_deps
           # The other parts of the root workspace.
           - os: windows-latest
             shard: 11
@@ -1429,7 +1470,19 @@ jobs:
             heap: 4g
             folders: |
               .
-            targets: //dart/tests:all -//dart/tests/import_check_export/...
+            targets: *root-tests-all
+            target_filter: "^//dart/tests:[a-i]"
+          - os: windows-latest
+            shard: 24
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.7
+            heap: 4g
+            folders: |
+              .
+            targets: *root-tests-all
+            target_filter: "^//dart/tests:[a-i]"
+            target_filter_rest: true
     steps: *test-steps
   # The e2e workspaces again, under the oldest Bazel the module supports
   # (`bazel_compatibility` in MODULE.bazel). The shards below split the
@@ -3196,7 +3249,11 @@ jobs:
           - part: 1
             targets: *root-rest
           - part: 2
-            targets: *root-analysis-tests
+            targets: >-
+              //dart/private/tools:analysis_session_test
+              //dart/private/tools:analysis_cache_test
+              //dart/tests:all
+              -//dart/tests/import_check_export/...
           - part: 3
             targets: *root-snapshot-tests
           - part: 4
