@@ -167,7 +167,8 @@ Future<void> main(List<String> rawArgs) async {
 ///
 /// [startupArgs] are the worker's own command line: `--persistent_worker`,
 /// then any `--worker_extra_flag`s, which are [workerTimingFlag],
-/// [analysisCacheMbFlag], [analysisSessionFilesFlag] and
+/// [analysisCacheMbFlag], [analysisSessionFilesFlag],
+/// [analysisSessionMinFilesFlag], [analysisStoreMinInputsFlag] and
 /// [verifyAnalysisCacheFlag]. Any other startup flag fails every request,
 /// naming it: a flag that is ignored would measure or check nothing.
 Future<void> runPersistentWorker(
@@ -458,7 +459,19 @@ Future<int> runSingleRequest(
         'a mode is required: `summarize` or `analyze`',
       );
     }
-    if (analysisCache?.sessions case final AnalysisSessions sessions
+    // The store pays per request for every summary the request lists (its
+    // salts and identity hash one line per summary) and gains in proportion to
+    // the request's own inputs: a request with few non-`.sum` inputs runs
+    // without it, while still keeping `workerShortDir` below for sessionless
+    // `analyze`.
+    final AnalysisCache? effectiveCache =
+        analysisCache != null &&
+            analysisCache.storeMinInputs > 0 &&
+            inputDigests.keys.where((String k) => !k.endsWith('.sum')).length <
+                analysisCache.storeMinInputs
+        ? null
+        : analysisCache;
+    if (effectiveCache?.sessions case final AnalysisSessions sessions
         when args.first == 'analyze') {
       final int? code = await _analyzeInSession(
         args,
@@ -467,7 +480,7 @@ Future<int> runSingleRequest(
         errSink: errSink,
         resourceProvider: resourceProvider,
         cache: (
-          cache: analysisCache,
+          cache: effectiveCache,
           inputDigests: inputDigests,
           timing: timing,
         ),
@@ -511,7 +524,7 @@ Future<int> runSingleRequest(
           errSink: err,
           resourceProvider: resourceProvider,
           requestInputPaths: requestInputPaths,
-          analysisCache: analysisCache,
+          analysisCache: effectiveCache,
           inputDigests: inputDigests,
           timing: timing,
         );
@@ -533,7 +546,7 @@ Future<int> runSingleRequest(
       errSink: errSink,
       resourceProvider: resourceProvider,
       requestInputPaths: requestInputPaths,
-      analysisCache: analysisCache,
+      analysisCache: effectiveCache,
       inputDigests: inputDigests,
       timing: timing,
     );

@@ -230,7 +230,7 @@ void main() {
   }
 
   AnalysisCache newCache() =>
-      AnalysisCache(maxBytes: 256 << 20, sessionMinFiles: 1);
+      AnalysisCache(maxBytes: 256 << 20, sessionMinFiles: 1, storeMinInputs: 0);
 
   test('absoluteInputPath is p.normalize(p.absolute(path))', () {
     for (final path in [
@@ -326,6 +326,7 @@ void main() {
         final cache = AnalysisCache(
           maxBytes: 256 << 20,
           sessionMinFiles: 1,
+          storeMinInputs: 0,
           fineDependencies: fine,
         );
         addTearDown(cache.clear);
@@ -350,6 +351,7 @@ void main() {
     final cache = AnalysisCache(
       maxBytes: 256 << 20,
       sessionMinFiles: 1,
+      storeMinInputs: 0,
       fineDependencies: true,
     );
     addTearDown(cache.clear);
@@ -400,6 +402,7 @@ void main() {
     final cache = AnalysisCache(
       maxBytes: 256 << 20,
       sessionMinFiles: 1,
+      storeMinInputs: 0,
       fineDependencies: true,
     );
     addTearDown(cache.clear);
@@ -462,6 +465,7 @@ void main() {
       final cache = AnalysisCache(
         maxBytes: 256 << 20,
         sessionMinFiles: 1,
+        storeMinInputs: 0,
         fineDependencies: true,
       );
       addTearDown(cache.clear);
@@ -537,6 +541,7 @@ void main() {
         final cache = AnalysisCache(
           maxBytes: 256 << 20,
           sessionMinFiles: 1,
+          storeMinInputs: 0,
           fineDependencies: fine,
         );
         addTearDown(cache.clear);
@@ -612,6 +617,7 @@ void main() {
       final cache = AnalysisCache(
         maxBytes: 256 << 20,
         sessionMinFiles: 1,
+        storeMinInputs: 0,
         fineDependencies: fine,
       );
       addTearDown(cache.clear);
@@ -738,6 +744,7 @@ void main() {
     final cache = AnalysisCache(
       maxBytes: 256 << 20,
       sessionMinFiles: 1,
+      storeMinInputs: 0,
       fineDependencies: true,
     );
     addTearDown(cache.clear);
@@ -871,6 +878,7 @@ void main() {
       final cache = AnalysisCache(
         maxBytes: 256 << 20,
         sessionMinFiles: 1,
+        storeMinInputs: 0,
         fineDependencies: fine,
       );
       addTearDown(cache.clear);
@@ -895,6 +903,7 @@ void main() {
       final cache = AnalysisCache(
         maxBytes: 256 << 20,
         sessionMinFiles: 1,
+        storeMinInputs: 0,
         fineDependencies: fine,
       );
       addTearDown(cache.clear);
@@ -1154,7 +1163,7 @@ void main() {
     });
 
     test('a package under the bound keeps none', () async {
-      final cache = AnalysisCache(maxBytes: 256 << 20);
+      final cache = AnalysisCache(maxBytes: 256 << 20, storeMinInputs: 0);
       addTearDown(cache.clear);
       final _Target t = target('small')..files.addAll(chain('s', 3));
       final _Run first = await runBoth(t, cache);
@@ -1169,6 +1178,7 @@ void main() {
         final cache = AnalysisCache(
           maxBytes: 256 << 20,
           sessionMinFiles: 10,
+          storeMinInputs: 0,
           sessionTempDir: sessionTmp.path,
         );
         addTearDown(cache.clear);
@@ -1226,6 +1236,15 @@ void main() {
       expect(args, ['--other']);
       expect(takeAnalysisCacheFlags([])!.sessions!.maxFiles, 30000);
       expect(takeAnalysisCacheFlags([])!.sessions!.minFiles, 1024);
+      expect(
+        takeAnalysisCacheFlags([])!.storeMinInputs,
+        defaultAnalysisStoreMinInputs,
+      );
+      expect(
+        takeAnalysisCacheFlags(['--analysis-store-min-inputs=0'])!
+            .storeMinInputs,
+        0,
+      );
       expect(takeAnalysisCacheFlags([])!.fineDependencies, isFalse);
       expect(
         takeAnalysisCacheFlags(['--analysis-fine-dependencies'])!
@@ -1317,6 +1336,7 @@ void main() {
       final cache = AnalysisCache(
         maxBytes: 256 << 20,
         sessionMinFiles: 1,
+        storeMinInputs: 0,
         sessionTempDir: sessionTmp.path,
       );
       addTearDown(cache.clear);
@@ -1381,7 +1401,11 @@ void main() {
           .first;
       final outSink = IOSink(outputBytes.sink);
       final Future<void> workerDone = runPersistentWorker(
-        ['--persistent_worker', '--analysis-session-min-files=1'],
+        [
+          '--persistent_worker',
+          '--analysis-session-min-files=1',
+          '--analysis-store-min-inputs=0',
+        ],
         input: input.stream,
         output: outSink,
         sessionTempDir: sessionTmp.path,
@@ -1506,6 +1530,156 @@ void main() {
       await outSinkNoCache.close();
       expect(Directory(analyzeRoot).listSync(), isEmpty);
       expect(_openLockFds(analyzeRoot), isEmpty);
+    });
+
+    test('store-gated small analyze keeps short worker dir while skipping the store', () async {
+      final Directory sessionTmp = tmp.createTempSync('gate_short_tmp');
+      final String analyzeRoot = p.join(sessionTmp.path, 'rules_dart_analyze');
+      final String cacheDir = p.join(tmp.path, 'gate_short_disk');
+      final String deepStage = p.join(
+        tmp.path,
+        'gate',
+        'deep',
+        'nested',
+        'stage',
+      );
+      final String deepProject = p.join(deepStage, 'gated_app.proj');
+      final _Target t = target('gate_short_worker')
+        ..files['f0.dart'] =
+            "import 'file:///etc/hosts';\nvoid main() { print(1); }\n";
+      final ({List<String> args, Map<String, Uint8List> digests}) req = t
+          .write();
+      final List<String> args = [...req.args];
+      args[args.indexOf('--project') + 1] = deepProject;
+      final Map<String, Uint8List> manySumDigests = {
+        ...req.digests,
+        for (var i = 0; i < 25; i++)
+          p.normalize(p.join(tmp.path, 'gate_worker_dep_$i.sum')): Uint8List(
+            32,
+          ),
+      };
+
+      final input = StreamController<List<int>>();
+      final outputBytes = StreamController<List<int>>();
+      addTearDown(() async {
+        await input.close();
+        await outputBytes.close();
+      });
+      final Future<Uint8List> firstResponse = WorkerFrames(outputBytes.stream)
+          .first;
+      final outSink = IOSink(outputBytes.sink);
+      final Future<void> workerDone = runPersistentWorker(
+        ['--persistent_worker', '--analysis-cache-dir=$cacheDir'],
+        input: input.stream,
+        output: outSink,
+        sessionTempDir: sessionTmp.path,
+      );
+
+      input.add(_encodeWorkRequest(1, args, manySumDigests));
+      final ({int exitCode, String output}) res = _decodeWorkResponse(
+        await firstResponse.timeout(const Duration(seconds: 60)),
+      );
+      expect(res.exitCode, isNot(0));
+      expect(
+        res.output.replaceAll(r'\', '/'),
+        contains(deepProject.replaceAll(r'\', '/')),
+      );
+      expect(
+        res.output.replaceAll(r'\', '/'),
+        isNot(contains(analyzeRoot.replaceAll(r'\', '/'))),
+      );
+      expect(Directory(deepStage).existsSync(), isFalse);
+      final List<FileSystemEntity> slots = Directory(analyzeRoot).listSync();
+      expect(slots, hasLength(1));
+      expect(p.basename(slots.single.path), startsWith('s.'));
+      expect(
+        Directory(slots.single.path)
+            .listSync()
+            .map((e) => p.basename(e.path))
+            .toList(),
+        ['.lock'],
+      );
+
+      await input.close();
+      await workerDone.timeout(const Duration(seconds: 30));
+      await outSink.close();
+      expect(Directory(analyzeRoot).listSync(), isEmpty);
+      expect(_openLockFds(analyzeRoot), isEmpty);
+      // Store was bypassed despite 25 .sum inputs, so nothing was persisted.
+      expect(Directory(cacheDir).listSync(), isEmpty);
+
+      // Direct runSingleRequest with analysisCache (and no explicit shortDir)
+      // must still use analysisCache.shortDir even when gated out of store.
+      final directCache = AnalysisCache(
+        maxBytes: 256 << 20,
+        sessionTempDir: sessionTmp.path,
+      );
+      addTearDown(directCache.clear);
+      final directOut = StringBuffer();
+      final directErr = StringBuffer();
+      final int directCode = await runSingleRequest(
+        args,
+        outSink: directOut,
+        errSink: directErr,
+        resourceProvider: PhysicalResourceProvider.INSTANCE,
+        analysisCache: directCache,
+        inputDigests: manySumDigests,
+      );
+      expect(directCode, isNot(0));
+      expect(Directory(deepStage).existsSync(), isFalse);
+      expect(
+        '$directOut$directErr'.replaceAll(r'\', '/'),
+        contains(deepProject.replaceAll(r'\', '/')),
+      );
+      expect(directCache.store.length, 0);
+      expect(Directory(analyzeRoot).listSync(), hasLength(1));
+      expect(
+        p.basename(Directory(analyzeRoot).listSync().single.path),
+        startsWith('s.'),
+      );
+      await directCache.clear();
+      expect(Directory(analyzeRoot).listSync(), isEmpty);
+
+      // With --analysis-store-min-inputs=0 and --verify-analysis-cache, a
+      // clean 1-file request uses both the store and short dir cleanly.
+      final String cacheDirZero = p.join(tmp.path, 'gate_zero_disk');
+      final _Target cleanTarget = target('gate_zero_worker')
+        ..files['f0.dart'] = 'int mainValue() => 1;\n';
+      final ({List<String> args, Map<String, Uint8List> digests}) cleanReq =
+          cleanTarget.write();
+      final List<String> cleanArgs = [...cleanReq.args];
+      cleanArgs[cleanArgs.indexOf('--project') + 1] = deepProject;
+      final inputZero = StreamController<List<int>>();
+      final outputZero = StreamController<List<int>>();
+      addTearDown(() async {
+        await inputZero.close();
+        await outputZero.close();
+      });
+      final Future<Uint8List> zeroResp = WorkerFrames(outputZero.stream).first;
+      final outSinkZero = IOSink(outputZero.sink);
+      final Future<void> zeroDone = runPersistentWorker(
+        [
+          '--persistent_worker',
+          '--analysis-store-min-inputs=0',
+          '--analysis-cache-dir=$cacheDirZero',
+          '--verify-analysis-cache',
+        ],
+        input: inputZero.stream,
+        output: outSinkZero,
+        sessionTempDir: sessionTmp.path,
+      );
+      inputZero.add(_encodeWorkRequest(2, cleanArgs, cleanReq.digests));
+      final ({int exitCode, String output}) zeroRes = _decodeWorkResponse(
+        await zeroResp.timeout(const Duration(seconds: 60)),
+      );
+      expect(zeroRes.exitCode, 0, reason: zeroRes.output);
+      expect(Directory(deepStage).existsSync(), isFalse);
+      expect(Directory(analyzeRoot).listSync(), hasLength(1));
+      await inputZero.close();
+      await zeroDone.timeout(const Duration(seconds: 30));
+      await outSinkZero.close();
+      expect(Directory(analyzeRoot).listSync(), isEmpty);
+      expect(Directory(cacheDirZero).listSync(), isNotEmpty);
     });
 
     test('short worker dir startup cleans stale unlocked s.* folders but keeps live locked ones', () async {

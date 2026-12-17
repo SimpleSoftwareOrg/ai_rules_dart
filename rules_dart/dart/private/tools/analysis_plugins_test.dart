@@ -396,6 +396,7 @@ void main(List<String> args) {
       maxBytes: 64 * 1024 * 1024,
       verify: true,
       sessionMinFiles: 1,
+      storeMinInputs: 0,
     );
     final List<String> args = [
       'analyze',

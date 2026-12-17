@@ -277,7 +277,7 @@ void main() {
   };
 
   test('a repeated analysis reads everything from the store', () async {
-    final cache = AnalysisCache(maxBytes: 256 << 20);
+    final cache = AnalysisCache(maxBytes: 256 << 20, storeMinInputs: 0);
     final List<String> args = analyzeArgs('repeat', chain('r', 20));
     final _Run fresh = await run(args);
     expect(fresh.printed, contains('avoid_print'));
@@ -290,7 +290,7 @@ void main() {
   });
 
   test('a body edit re-resolves only the edited library', () async {
-    final cache = AnalysisCache(maxBytes: 256 << 20);
+    final cache = AnalysisCache(maxBytes: 256 << 20, storeMinInputs: 0);
     final Map<String, String> files = chain('b', 20);
     await run(analyzeArgs('body', files), cache: cache);
     files['f3.dart'] = files['f3.dart']!.replaceFirst('+ 1;', '+ 2;');
@@ -308,7 +308,7 @@ void main() {
   });
 
   test('an analysis sees a changed dependency summary, which the analyzer keys do not', () async {
-    final cache = AnalysisCache(maxBytes: 256 << 20);
+    final cache = AnalysisCache(maxBytes: 256 << 20, storeMinInputs: 0);
     final List<String> depArgs = summarizeArgs('dep', {
       'd.dart': 'int answer() => 42;\n',
     });
@@ -336,7 +336,7 @@ void main() {
   test(
     'a summary after a body edit reuses the linked bundles and the unused list',
     () async {
-      final cache = AnalysisCache(maxBytes: 256 << 20);
+      final cache = AnalysisCache(maxBytes: 256 << 20, storeMinInputs: 0);
       expect(
         (await run(summarizeArgs('lib0', {'a.dart': 'int a() => 1;\n'}))).code,
         0,
@@ -378,7 +378,11 @@ void main() {
   test(
     '--verify-analysis-cache passes a request the cache serves right',
     () async {
-      final cache = AnalysisCache(maxBytes: 256 << 20, verify: true);
+      final cache = AnalysisCache(
+        maxBytes: 256 << 20,
+        verify: true,
+        storeMinInputs: 0,
+      );
       final List<String> args = analyzeArgs('verified', chain('v', 5));
       final timing = WorkerTiming('t');
       final _Run r = await run(args, cache: cache, timing: timing);
@@ -390,18 +394,36 @@ void main() {
   test(
     'the worker flags set the budget, verification, or turn the store off',
     () {
-      final args = ['--analysis-cache-mb=12', '--verify-analysis-cache', '--x'];
+      final args = [
+        '--analysis-cache-mb=12',
+        '--verify-analysis-cache',
+        '--analysis-store-min-inputs=7',
+        '--x',
+      ];
       final AnalysisCache? cache = takeAnalysisCacheFlags(args);
       expect(args, ['--x']);
       expect(cache!.store.maxBytes, 12 << 20);
       expect(cache.verify, isTrue);
+      expect(cache.storeMinInputs, 7);
       expect(takeAnalysisCacheFlags(['--analysis-cache-mb=0']), isNull);
+      final AnalysisCache defaults = takeAnalysisCacheFlags([])!;
+      expect(defaults.store.maxBytes, defaultAnalysisCacheMb << 20);
+      expect(defaults.storeMinInputs, defaultAnalysisStoreMinInputs);
       expect(
-        takeAnalysisCacheFlags([])!.store.maxBytes,
-        defaultAnalysisCacheMb << 20,
+        takeAnalysisCacheFlags(['--analysis-store-min-inputs=0'])!
+            .storeMinInputs,
+        0,
       );
       expect(
         () => takeAnalysisCacheFlags(['--analysis-cache-mb=x']),
+        throwsFormatException,
+      );
+      expect(
+        () => takeAnalysisCacheFlags(['--analysis-store-min-inputs=x']),
+        throwsFormatException,
+      );
+      expect(
+        () => takeAnalysisCacheFlags(['--analysis-store-min-inputs=-1']),
         throwsFormatException,
       );
     },
@@ -464,7 +486,7 @@ void main() {
     }
 
     test('a body edit writes the recorded outputs', () async {
-      final cache = AnalysisCache(maxBytes: 256 << 20);
+      final cache = AnalysisCache(maxBytes: 256 << 20, storeMinInputs: 0);
       final Map<String, String> files = chain('s', 10);
       expect(await both('replay', files, cache), contains('replay=miss'));
       files['f4.dart'] = files['f4.dart']!.replaceFirst('+ 1;', '+ 2;');
@@ -476,7 +498,7 @@ void main() {
     });
 
     test('an API edit summarizes again', () async {
-      final cache = AnalysisCache(maxBytes: 256 << 20);
+      final cache = AnalysisCache(maxBytes: 256 << 20, storeMinInputs: 0);
       final Map<String, String> files = chain('a', 10);
       await both('api', files, cache);
       files['f4.dart'] = '${files['f4.dart']!}\nint added() => 1;\n';
@@ -487,7 +509,7 @@ void main() {
     });
 
     test('a language version comment summarizes again', () async {
-      final cache = AnalysisCache(maxBytes: 256 << 20);
+      final cache = AnalysisCache(maxBytes: 256 << 20, storeMinInputs: 0);
       final Map<String, String> files = chain('v', 3);
       await both('version', files, cache);
       files['f1.dart'] = '// @dart=2.19\n${files['f1.dart']!}';
@@ -495,7 +517,7 @@ void main() {
     });
 
     test('a request without input digests is not recorded', () async {
-      final cache = AnalysisCache(maxBytes: 256 << 20);
+      final cache = AnalysisCache(maxBytes: 256 << 20, storeMinInputs: 0);
       final ({List<String> args, Map<String, Uint8List> digests, String stage})
       r = stagedSummarize('nodigest', chain('n', 3));
       final timing = WorkerTiming('t');
@@ -506,7 +528,11 @@ void main() {
   });
 
   test('a part edit is seen in its library across requests', () async {
-    final cache = AnalysisCache(maxBytes: 256 << 20, sessionFiles: 0);
+    final cache = AnalysisCache(
+      maxBytes: 256 << 20,
+      sessionFiles: 0,
+      storeMinInputs: 0,
+    );
     final files = <String, String>{
       'lib.dart':
           "part 'part.dart';\n\nint _helper() => 1;\n\nint pub() => 2;\n",
@@ -534,6 +560,7 @@ void main() {
       AnalysisCache sessionCache() => AnalysisCache(
         maxBytes: 256 << 20,
         sessionMinFiles: 1,
+        storeMinInputs: 0,
         fineDependencies: fine,
       );
 
@@ -639,6 +666,7 @@ void main() {
         final verifying = AnalysisCache(
           maxBytes: 256 << 20,
           sessionMinFiles: 1,
+          storeMinInputs: 0,
           verify: true,
           fineDependencies: fine,
         );
@@ -761,7 +789,7 @@ void main() {
       });
 
       test('a package under the threshold keeps none', () async {
-        final cache = AnalysisCache(maxBytes: 256 << 20);
+        final cache = AnalysisCache(maxBytes: 256 << 20, storeMinInputs: 0);
         final String line = await both('small', chain('m', 4), cache);
         expect(line, isNot(contains('session=')));
         expect(cache.sessions!.length, 0);
@@ -773,6 +801,7 @@ void main() {
           final Directory sessionTmp = tmp.createTempSync('small_session_tmp');
           final cache = AnalysisCache(
             maxBytes: 256 << 20,
+            storeMinInputs: 0,
             sessionTempDir: sessionTmp.path,
           );
           addTearDown(cache.clear);
@@ -864,6 +893,7 @@ void main() {
         final List<String> args = analyzeArgs('ondisk', chain('d', 10));
         AnalysisCache worker() => AnalysisCache(
           maxBytes: 256 << 20,
+          storeMinInputs: 0,
           disk: DiskTier(dir, maxBytes: 64 << 20),
         );
         final _Run fresh = await run(args);
@@ -876,6 +906,224 @@ void main() {
       });
     });
   }
+
+  group('store min inputs gate', () {
+    test('default threshold skips store below 16 non-summary inputs even with many summaries, and enables at 16', () async {
+      expect(
+        (await run(
+          summarizeArgs('gate_dep', {'d.dart': 'int gateDep() => 1;\n'}),
+        )).code,
+        0,
+      );
+      final String depSum = p.join(tmp.path, 'gate_dep', 'gate_dep.sum');
+
+      ({List<String> args, Map<String, Uint8List> digests}) buildAnalyze(
+        String name,
+        int fileCount, {
+        int extraSums = 0,
+      }) {
+        final List<String> args = analyzeArgs(
+          name,
+          chain('g', fileCount),
+          summaries: [depSum],
+          deps: ['gate_dep'],
+        );
+        final String dir = p.join(tmp.path, name);
+        final inputPaths = <String>[
+          sdkSummary.path,
+          depSum,
+          p.join(dir, 'analysis_options.yaml'),
+          p.join(dir, '.dart_tool', 'package_config.json'),
+          for (var i = 0; i < fileCount; i++) p.join(dir, 'lib', 'f$i.dart'),
+        ];
+        final digests = <String, Uint8List>{
+          for (final String path in inputPaths)
+            p.normalize(path): Uint8List.fromList(
+              sha256.convert(File(path).readAsBytesSync()).bytes,
+            ),
+          for (var i = 0; i < extraSums; i++)
+            p.normalize(p.join(tmp.path, 'gate_extra_$i.sum')): Uint8List(32),
+        };
+        return (args: args, digests: digests);
+      }
+
+      // 13 .dart + analysis_options.yaml + package_config.json = 15 non-.sum
+      // inputs, plus 26 .sum entries (> 40 total inputs): bypassed by default.
+      final ({List<String> args, Map<String, Uint8List> digests}) below =
+          buildAnalyze('gate_below', 13, extraSums: 24);
+      final _Run belowFresh = await run(below.args);
+      final cache = AnalysisCache(maxBytes: 256 << 20);
+      final belowTiming = WorkerTiming('t');
+      expectSame(
+        await run(
+          below.args,
+          cache: cache,
+          timing: belowTiming,
+          digests: below.digests,
+        ),
+        belowFresh,
+      );
+      expect(cache.store.length, 0);
+      expect(belowTiming.line(), isNot(contains('puts=')));
+      expect(belowTiming.line(), isNot(contains('hits=')));
+
+      // --verify-analysis-cache also passes on a gated-out request.
+      final verifyBelow = AnalysisCache(maxBytes: 256 << 20, verify: true);
+      final verifyBelowTiming = WorkerTiming('t');
+      final _Run verifiedBelow = await run(
+        below.args,
+        cache: verifyBelow,
+        timing: verifyBelowTiming,
+        digests: below.digests,
+      );
+      expect(verifiedBelow.code, 0, reason: verifiedBelow.printed);
+      expect(verifyBelowTiming.line(), contains('verify=same'));
+      expect(verifyBelow.store.length, 0);
+
+      // 14 .dart + analysis_options.yaml + package_config.json = 16 non-.sum
+      // inputs: reaches threshold and uses the store normally.
+      final ({List<String> args, Map<String, Uint8List> digests}) atBar =
+          buildAnalyze('gate_at_16', 14);
+      final _Run atBarFresh = await run(atBar.args);
+      final firstTiming = WorkerTiming('t');
+      expectSame(
+        await run(
+          atBar.args,
+          cache: cache,
+          timing: firstTiming,
+          digests: atBar.digests,
+        ),
+        atBarFresh,
+      );
+      expect(cache.store.length, greaterThan(0));
+      expect(firstTiming.line(), contains('puts='));
+
+      final secondTiming = WorkerTiming('t');
+      expectSame(
+        await run(
+          atBar.args,
+          cache: cache,
+          timing: secondTiming,
+          digests: atBar.digests,
+        ),
+        atBarFresh,
+      );
+      expect(secondTiming.line(), contains('puts=0'));
+      expect(secondTiming.line(), isNot(contains('hits=0')));
+
+      final verifyAt = AnalysisCache(maxBytes: 256 << 20, verify: true);
+      final verifyAtTiming = WorkerTiming('t');
+      final _Run verifiedAt = await run(
+        atBar.args,
+        cache: verifyAt,
+        timing: verifyAtTiming,
+        digests: atBar.digests,
+      );
+      expect(verifiedAt.code, 0, reason: verifiedAt.printed);
+      expect(verifyAtTiming.line(), contains('verify=same'));
+      expect(verifyAt.store.length, greaterThan(0));
+    });
+
+    test('--analysis-store-min-inputs=0 uses store for 1-2 file requests while default skips small summarize', () async {
+      final ({List<String> args, Map<String, Uint8List> digests, String stage})
+      sumReq = stagedSummarize('gate_sum_small', chain('gs', 2));
+      final Map<String, Uint8List> manySumDigests = {
+        ...sumReq.digests,
+        for (var i = 0; i < 25; i++)
+          p.normalize(p.join(tmp.path, 'gate_sum_extra_$i.sum')): Uint8List(32),
+      };
+      final _Run sumFresh = await run(sumReq.args);
+
+      final defaultCache = AnalysisCache(maxBytes: 256 << 20);
+      final defaultTiming = WorkerTiming('t');
+      expectSame(
+        await run(
+          sumReq.args,
+          cache: defaultCache,
+          timing: defaultTiming,
+          digests: manySumDigests,
+        ),
+        sumFresh,
+      );
+      expect(defaultCache.store.length, 0);
+      expect(defaultCache.summaryRecords.length, 0);
+      expect(defaultTiming.line(), isNot(contains('replay=')));
+      expect(defaultTiming.line(), isNot(contains('memo=')));
+
+      final AnalysisCache zeroMinCache = takeAnalysisCacheFlags([
+        '--analysis-store-min-inputs=0',
+        '--verify-analysis-cache',
+      ])!;
+      final sumTiming1 = WorkerTiming('t');
+      expectSame(
+        await run(
+          sumReq.args,
+          cache: zeroMinCache,
+          timing: sumTiming1,
+          digests: manySumDigests,
+        ),
+        sumFresh,
+      );
+      expect(zeroMinCache.store.length, greaterThan(0));
+      expect(zeroMinCache.summaryRecords.length, 1);
+      expect(sumTiming1.line(), contains('verify=same'));
+
+      final sumTiming2 = WorkerTiming('t');
+      expectSame(
+        await run(
+          sumReq.args,
+          cache: zeroMinCache,
+          timing: sumTiming2,
+          digests: manySumDigests,
+        ),
+        sumFresh,
+      );
+      expect(sumTiming2.line(), contains('verify=same'));
+      expect(sumTiming2.line(), contains('replay=hit'));
+
+      // Also verify 1-file analyze with --analysis-store-min-inputs=0.
+      final List<String> smallAnalyze = analyzeArgs(
+        'gate_analyze_one',
+        chain('go', 1),
+      );
+      final String oneDir = p.join(tmp.path, 'gate_analyze_one');
+      final Map<String, Uint8List> oneDigests = {
+        for (final String path in [
+          sdkSummary.path,
+          p.join(oneDir, 'analysis_options.yaml'),
+          p.join(oneDir, '.dart_tool', 'package_config.json'),
+          p.join(oneDir, 'lib', 'f0.dart'),
+        ])
+          p.normalize(path): Uint8List.fromList(
+            sha256.convert(File(path).readAsBytesSync()).bytes,
+          ),
+      };
+      final _Run oneFresh = await run(smallAnalyze);
+      final oneTiming1 = WorkerTiming('t');
+      expectSame(
+        await run(
+          smallAnalyze,
+          cache: zeroMinCache,
+          timing: oneTiming1,
+          digests: oneDigests,
+        ),
+        oneFresh,
+      );
+      expect(oneTiming1.line(), contains('verify=same'));
+      final oneTiming2 = WorkerTiming('t');
+      expectSame(
+        await run(
+          smallAnalyze,
+          cache: zeroMinCache,
+          timing: oneTiming2,
+          digests: oneDigests,
+        ),
+        oneFresh,
+      );
+      expect(oneTiming2.line(), contains('puts=0'));
+      expect(oneTiming2.line(), contains('verify=same'));
+    });
+  });
 }
 
 /// On Linux, returns open `/proc/self/fd` targets under [baseDir] ending with `.lock`.
