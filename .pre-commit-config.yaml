@@ -316,6 +316,18 @@ repos:
         language: system
         files: ^\.github/workflows/flake_sweep_issue(_test)?\.sh$
         pass_filenames: false
+      - id: last-rc-check-test
+        name: bazel last_rc version check tests
+        entry: python3 -I .github/workflows/last_rc_check_test.py
+        language: system
+        files: ^\.github/workflows/last_rc_check(_test)?\.py$
+        pass_filenames: false
+      - id: last-rc-issue-test
+        name: bazel last_rc issue reporter tests
+        entry: bash .github/workflows/last_rc_issue_test.sh
+        language: system
+        files: ^\.github/workflows/last_rc_issue(_test)?\.sh$
+        pass_filenames: false
       - id: agent-review-gate-test
         name: agent review gate (merge queue) tests
         entry: bash .github/workflows/agent_review_gate_test.sh
