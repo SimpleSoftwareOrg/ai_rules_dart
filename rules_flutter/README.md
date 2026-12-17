@@ -89,7 +89,7 @@ bazel test //...
 | Topic | Where to go |
 |---|---|
 | Android | [Android](#android), [`docs/android-model.md`](docs/android-model.md) |
-| iOS | [iOS](#ios), [`docs/apple-model.md`](docs/apple-model.md), [`docs/ios-pods-from-model.md`](docs/ios-pods-from-model.md), [`docs/swiftpm-user-guide.md`](docs/swiftpm-user-guide.md) |
+| iOS | [iOS](#ios), [`docs/apple-model.md`](docs/apple-model.md), [`docs/ios-pods-from-model.md`](docs/ios-pods-from-model.md), [`docs/swiftpm-user-guide.md`](docs/swiftpm-user-guide.md), [`docs/ios-release.md`](docs/ios-release.md) |
 | Web | [Web](#web) |
 | Desktop | [macOS](#macos), [Linux](#linux), [Windows](#windows) |
 | Migration guide | [Migration guide](docs/migrating.md), [Side-by-side file ownership](docs/side-by-side.md) |
@@ -1154,6 +1154,8 @@ This emits `.dSYM` bundles for the runner executable, `App.framework`, `Flutter.
 
 For Dart-level stack-trace symbolication (`flutter symbolize`), `split_debug_info = True` on `flutter_application` also emits the `.symbols` file in the `debug_info` output group (platform app-level symbol packaging beyond Android is tracked in #478 and #535).
 
+For distribution signing, packaging an `.xcarchive`, and uploading to TestFlight or App Store Connect, see [Releasing an iOS app to TestFlight and the App Store](docs/ios-release.md).
+
 #### iOS plugin registrant
 
 By default the registrant is `GeneratedPluginRegistrant.swift`: the runner is Swift and calls it directly. Apps whose runner is Objective-C (`AppDelegate.m`) need the Objective-C registrant instead, which is a composable-rules build: `language = "objc"` on `flutter_ios_registrant_gen` emits `GeneratedPluginRegistrant.h` and `GeneratedPluginRegistrant.m` matching the flutter tool's own template, exposed through the `hdrs` and `srcs` output groups. Wire the groups into your own library — `includes` names the registrant's output directory so other sources can use `#import "GeneratedPluginRegistrant.h"` (the `.m` needs no flag: it imports its sibling header with quotes):
@@ -1884,6 +1886,8 @@ unzip -oq bazel-bin/my_app_ios.ipa -d /tmp/ipa && \
 ```
 
 Remember that a plain `bazel build` is a release build, so it already takes the release side of each of these choices. `e2e/macos_example`, `e2e/android_example`, and `e2e/ios_example` each have a test that reads the built artifact this way.
+
+For distribution profiles, `.xcarchive` packaging with dSYMs, and TestFlight / App Store Connect uploads on iOS, see [Releasing an iOS app to TestFlight and the App Store](docs/ios-release.md).
 
 ## Rules reference
 

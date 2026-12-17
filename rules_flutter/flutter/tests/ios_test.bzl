@@ -1764,6 +1764,12 @@ _xcarchive_dsyms_test = analysistest.make(
     _xcarchive_dsyms_test_impl,
     config_settings = _dsym_config(True),
 )
+_xcarchive_adhoc_signing_test = analysistest.make(
+    _xcarchive_dsyms_test_impl,
+    config_settings = _dsym_config(True) | {
+        str(Label("@rules_apple//apple/build_settings:signing_certificate_name")): "-",
+    },
+)
 
 def _dsym_tests(name):
     """Declares iOS dSYM action-wiring, native framework, and `.xcarchive` tests."""
@@ -1884,6 +1890,10 @@ def _dsym_tests(name):
         name = name + "_xcarchive_dsyms",
         target_under_test = ":" + name + "_dsym_xcarchive",
     )
+    _xcarchive_adhoc_signing_test(
+        name = name + "_xcarchive_adhoc_signing",
+        target_under_test = ":" + name + "_dsym_xcarchive",
+    )
     return [
         name + "_framework_dsym_off",
         name + "_framework_dsym_on_stripped",
@@ -1892,6 +1902,7 @@ def _dsym_tests(name):
         name + "_native_frameworks_dsym_on",
         name + "_app_dsyms",
         name + "_xcarchive_dsyms",
+        name + "_xcarchive_adhoc_signing",
     ]
 
 def _ios_registrant_swift_groups_test_impl(ctx):
