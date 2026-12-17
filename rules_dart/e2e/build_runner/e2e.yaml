@@ -68,13 +68,17 @@ commands:
     expect:
       non_zero: true
       output_contains:
-        - "has build_runner 2.16.0; `dart_build_runner` supports build_runner 2.16.1 and later."
+        - "has build_runner 2.4.13; `dart_build_runner` supports build_runner 2.15.1 and later."
+        - "build_resolvers 2.4.2, build_runner_core 7.3.2, dart_style 2.3.6, json_serializable 6.8.0, source_gen 1.5.0, source_helper 1.3.5"
+        - "dart pub outdated build_runner analyzer"
   - name: old_build_runner_sdk_summary
     run: bazel build //errors/old:summary
     expect:
       non_zero: true
       output_contains:
-        - "has build_runner 2.16.0; `dart_build_runner` supports build_runner 2.16.1 and later."
+        - "has build_runner 2.4.13; `dart_build_runner` supports build_runner 2.15.1 and later."
+        - "build_resolvers 2.4.2, build_runner_core 7.3.2, dart_style 2.3.6, json_serializable 6.8.0, source_gen 1.5.0, source_helper 1.3.5"
+        - "dart pub outdated build_runner analyzer"
   - name: no_build_runner
     run: bazel build //errors/none:gen
     expect:

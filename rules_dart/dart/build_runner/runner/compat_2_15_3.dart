@@ -1,0 +1,37 @@
+/// Compatibility helpers for `build_runner` 2.15.3 through 2.16.0.
+library;
+
+// ignore_for_file: implementation_imports
+import 'package:build/build.dart';
+import 'package:build_runner/src/build/build_result.dart';
+import 'package:build_runner/src/build/build_series.dart';
+import 'package:build_runner/src/build/build_state/build_step_result.dart';
+import 'package:build_runner/src/build/build_state/glob_id.dart';
+import 'package:build_runner/src/commands/watch/asset_change.dart';
+import 'package:watcher/watcher.dart' show ChangeType;
+
+/// Returns the asset IDs from [changes] that [series] accepts for an
+/// incremental build, or `null` if the worker state must be dropped.
+///
+/// `build_runner` 2.15.1–2.16.0 calls `readerWriter.delete` on deleted
+/// sources inside `BuildPlan._createIncremental`, which throws
+/// `InvalidOutputException` when a deleted file belongs to a dependency
+/// package rather than [root]. Dropping the worker state avoids that crash.
+Future<Set<AssetId>?> filterAcceptedChanges(
+  BuildSeries series,
+  List<AssetChange> changes, {
+  required String root,
+}) async {
+  if (changes.any((c) => c.type == ChangeType.REMOVE && c.id.package != root)) {
+    return null;
+  }
+  final filtered = await series.filterChanges(changes);
+  return {for (final c in filtered) c.id};
+}
+
+/// Returns every glob evaluated during the build that produced [result].
+Iterable<GlobId> evaluatedGlobs(BuildResult result) => {
+  for (final step
+      in result.buildState?.actualStepResults ?? const <BuildStepResult>[])
+    ...step.globsEvaluated,
+};

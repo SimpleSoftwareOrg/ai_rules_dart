@@ -873,7 +873,7 @@ repository in CI reports an `analysis_options.yaml` nobody listed.
 (`json_serializable`, `freezed`, `mockito`, `drift_dev`, ...) for one Dart
 package and writes the same bytes as `dart run build_runner build`. The runner
 is built from your lock (`@<hub>//build_runner`, which needs `build_runner`
-2.8.0 or later in the lock), and builder options stay in your `build.yaml`.
+2.15.1 or later in the lock), and builder options stay in your `build.yaml`.
 
 ```starlark
 load("@rules_dart//dart:defs.bzl", "dart_build_runner", "dart_library")

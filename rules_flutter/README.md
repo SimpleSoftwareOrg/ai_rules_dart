@@ -2510,7 +2510,7 @@ load("@rules_dart//dart:defs.bzl", "build_runner_sdk_summary", "dart_build_runne
 load("@rules_flutter//flutter:defs.bzl", "flutter_library")
 
 # `@build_deps` is a rules_dart `pub.from_lock` hub over the same pubspec.lock
-# (which must have build_runner 2.8 or newer).
+# (which must have build_runner 2.15.1 or newer).
 build_runner_sdk_summary(
     name = "flutter_sdk_summary",
     embedder = "@flutter_sky_engine//:sky_engine",
