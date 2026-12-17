@@ -742,7 +742,7 @@ jobs:
         if: matrix.leg == 'codegen'
         timeout-minutes: 25
         working-directory: rules_flutter/e2e/codegen
-        run: ../../.github/scripts/with_resource_sampler.sh bazel run //:update_goldens_check -- --bazel=bazel
+        run: ../../.github/scripts/with_resource_sampler.sh ../../.github/scripts/e2e_with_fetch_retry.sh bazel run //:update_goldens_check -- --bazel=bazel
       - name: Disk report (after e2e/codegen)
         if: always() && matrix.leg == 'codegen'
         uses: ./rules_flutter/.github/actions/disk-report
@@ -998,7 +998,15 @@ jobs:
         if: matrix.leg == 'apple_pin'
         working-directory: rules_flutter/e2e/apple_pin
         run: |
-          git clone --quiet --depth 1 --branch 3.47.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          source ../../../.github/scripts/ci_retry_on_fetch_failure.sh
+          clone_flutter() {
+            rm -rf "$RUNNER_TEMP/flutter"
+            git clone --quiet --depth 1 --branch 3.47.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          }
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          retry_on_fetch_failure "$log" clone_flutter || { cat "$log"; exit 1; }
+          cat "$log"
           "$RUNNER_TEMP/flutter/bin/flutter" --suppress-analytics pub get --enforce-lockfile
       - name: Run e2e/apple_pin (the pin in its container)
         timeout-minutes: 27
@@ -1012,7 +1020,7 @@ jobs:
       - name: Build e2e/dual_hub in tree
         if: matrix.leg == 'smoke'
         working-directory: rules_flutter/e2e/dual_hub
-        run: bazel test //... --test_output=errors
+        run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel test //... --test_output=errors
       # The build rewrites MODULE.bazel.lock; only the dirlink targets and the
       # trees they point at must stay untouched.
       - name: dual_hub source tree unchanged by the dirlink fetch
@@ -1407,11 +1415,14 @@ jobs:
           # The commands of the spec this leg runs (all of them without it).
           COMMANDS: ${{ matrix.commands }}
           GUARD_MIN_AVAIL_MB: "250"
+          # Per-attempt cap (15 min) even if a hung emulator or Gradle daemon keeps printing lines, plus
+          # silence watchdog (420 s) and jstack/adb/emulator diagnostics in android_stall_watchdog.sh.
+          STALL_MAX_ATTEMPT_SECONDS: "900"
           # Per workspace, the watchdog and its one rerun inside it: about twice the longest healthy workspace
           # (13 min), not the 25 min it bounded before the watchdog.
           WITH_TIMEOUT: "2400"
         run: |
-          timeout --kill-after=30 900 bazel build //tools/e2e_runner
+          timeout --kill-after=30 900 .github/scripts/e2e_with_fetch_retry.sh bazel build //tools/e2e_runner
           runner="$PWD/bazel-bin/tools/e2e_runner/e2e_runner"
           bazel shutdown
           {
@@ -1426,7 +1437,7 @@ jobs:
           for name in $COMMANDS; do only+=("--command=$name"); done
           for ws in $FOLDERS; do
             echo "::group::$ws"
-            SUMMARY_LABEL="${ws#e2e/}" .github/scripts/with_resource_sampler.sh .github/scripts/android_stall_watchdog.sh "$runner" --workspace="$ws" --bazel=bazel ${only[@]+"${only[@]}"}
+            SUMMARY_LABEL="${ws#e2e/}" .github/scripts/with_resource_sampler.sh .github/scripts/android_stall_watchdog.sh .github/scripts/e2e_with_fetch_retry.sh "$runner" --workspace="$ws" --bazel=bazel ${only[@]+"${only[@]}"}
             echo "::endgroup::"
           done
       # What the host holds when the leg ends, failed, cancelled or timed out: the step's own

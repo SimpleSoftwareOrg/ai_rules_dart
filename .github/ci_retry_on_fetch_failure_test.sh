@@ -100,6 +100,20 @@ cat >"$tmp/other_sharing.txt" <<'EOF'
 ERROR: D:\a\x\BUILD.bazel (The process cannot access the file because it is being used by another process)
 ERROR: Build did NOT complete successfully
 EOF
+# CocoaPods cold CDN transient failure (cdn_source.rb, PR #1210), and a CocoaPods 404 that must not retry.
+cat >"$tmp/cocoapods_cdn_503.txt" <<'EOF'
+[!] CDN: trunk URL couldn't be downloaded: https://cdn.cocoapods.org/all_pods_versions_1_2_3.txt Response: 503
+from /usr/local/bundle/gems/cocoapods-1.16.2/lib/cocoapods/source/cdn_source.rb:326:in 'download_file'
+apple_pin: CocoaPods in the container failed (exit 1); the model was not changed
+EOF
+cat >"$tmp/cocoapods_cdn_timeout.txt" <<'EOF'
+[!] CDN: trunk URL couldn't be downloaded: https://cdn.cocoapods.org/Specs/1/2/3/GoogleMaps/9.4.0/GoogleMaps.podspec.json Response: Timeout was reached
+apple_pin: CocoaPods under Bundler failed (exit 1); the model was not changed
+EOF
+cat >"$tmp/cocoapods_cdn_404.txt" <<'EOF'
+[!] CDN: trunk URL couldn't be downloaded: https://cdn.cocoapods.org/Specs/missing.podspec.json Response: 404
+apple_pin: CocoaPods in the container failed (exit 1); the model was not changed
+EOF
 echo ok >"$tmp/empty.txt"
 
 # --- Runs again: a fetch failed on the network before any test ran.
@@ -112,7 +126,10 @@ run "Windows contents-cache sharing violation" 1 "$tmp/recorded_inputs.txt" 2 0
 check "warning names the sharing violation" 1 "$(grep -c "::warning::fetch failed on a network error ('.recorded_inputs (The process cannot access" "$tmp/log")"
 run "Dart SDK download, network unreachable" 1 "$tmp/network_unreachable.txt" 2 0
 run "BCR registry connect timeout"         1 "$tmp/bcr_connect.txt"      2 0
+run "CocoaPods CDN 503"                    1 "$tmp/cocoapods_cdn_503.txt" 2 0
+run "CocoaPods CDN timeout"                1 "$tmp/cocoapods_cdn_timeout.txt" 2 0
 # --- Never runs again.
+run "CocoaPods CDN 404"                    9 "$tmp/cocoapods_cdn_404.txt" 1 1
 run "sharing violation on another file"    9 "$tmp/other_sharing.txt"    1 1
 run "success is not retried"               0 "$tmp/empty.txt"            1 0
 run "HTTP 404 on a fetch"                  9 "$tmp/downloader_404.txt"   1 1
