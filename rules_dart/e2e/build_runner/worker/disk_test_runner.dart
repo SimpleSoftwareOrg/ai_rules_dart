@@ -29,16 +29,50 @@ builders:
     build_extensions: {"\$lib\$": [".spec.g.dart"]}
     auto_apply: all_packages
     build_to: source
+  planned_b:
+    import: "package:disk_test_builders/builders.dart"
+    builder_factories: ["plannedBBuilder"]
+    build_extensions: {"lib/planned_b.dart": ["lib/planned_b.g.dart"]}
+    runs_before: ["disk_test_builders:planned_a"]
+    auto_apply: all_packages
+    build_to: source
+  planned_a:
+    import: "package:disk_test_builders/builders.dart"
+    builder_factories: ["plannedABuilder"]
+    build_extensions: {"lib/planned_a.dart": ["lib/planned_a.g.dart"]}
+    auto_apply: all_packages
+    build_to: source
+  direct_disk:
+    import: "package:disk_test_builders/builders.dart"
+    builder_factories: ["directDiskBuilder"]
+    build_extensions: {"\$package\$": [".direct_unused"]}
+    auto_apply: all_packages
+    build_to: cache
+    applies_builders: ["disk_test_builders:post_gen"]
+post_process_builders:
+  post_gen:
+    import: "package:disk_test_builders/builders.dart"
+    builder_factory: "postGenBuilder"
+    input_extensions: [".note"]
+    build_to: source
 ''',
 };
 
 Future<void> main(List<String> args) => runnerMain(
   args,
-  BuilderFactories({
-    'disk_test_builders:inspect': [_inspectBuilder],
-    'disk_test_builders:mutate': [_mutatingBuilder],
-    'disk_test_builders:dynamic_spec': [_dynamicSpecBuilder],
-  }),
+  BuilderFactories(
+    {
+      'disk_test_builders:inspect': [_inspectBuilder],
+      'disk_test_builders:mutate': [_mutatingBuilder],
+      'disk_test_builders:dynamic_spec': [_dynamicSpecBuilder],
+      'disk_test_builders:planned_b': [_plannedBBuilder],
+      'disk_test_builders:planned_a': [_plannedABuilder],
+      'disk_test_builders:direct_disk': [_directDiskBuilder],
+    },
+    postProcessBuilderFactories: {
+      'disk_test_builders:post_gen': _postGenBuilder,
+    },
+  ),
   _buildYamls,
 );
 
@@ -205,6 +239,113 @@ class _DynamicSpecBuilder implements Builder {
         AssetId(pkg, 'lib/$outName'),
         '// spec=$stem content=$text\n',
       );
+    }
+  }
+}
+
+Builder _plannedBBuilder(BuilderOptions options) => _PlannedBBuilder();
+
+class _PlannedBBuilder implements Builder {
+  @override
+  Map<String, List<String>> get buildExtensions => const {
+    'lib/planned_b.dart': ['lib/planned_b.g.dart'],
+  };
+
+  @override
+  Future<void> build(BuildStep buildStep) async {
+    File('.ran_planned_b').writeAsStringSync('yes\n');
+    final source = await buildStep.readAsString(buildStep.inputId);
+    await buildStep.writeAsString(
+      AssetId(buildStep.inputId.package, 'lib/planned_b.g.dart'),
+      '// b=${source.trim()}\n',
+    );
+  }
+}
+
+Builder _plannedABuilder(BuilderOptions options) => _PlannedABuilder();
+
+class _PlannedABuilder implements Builder {
+  @override
+  Map<String, List<String>> get buildExtensions => const {
+    'lib/planned_a.dart': ['lib/planned_a.g.dart'],
+  };
+
+  @override
+  Future<void> build(BuildStep buildStep) async {
+    final ranB = File('.ran_planned_b').existsSync();
+    final source = await buildStep.readAsString(buildStep.inputId);
+    await buildStep.writeAsString(
+      AssetId(buildStep.inputId.package, 'lib/planned_a.g.dart'),
+      '// ranB=$ranB\n// a=${source.trim()}\n',
+    );
+  }
+}
+
+Builder _directDiskBuilder(BuilderOptions options) => _DirectDiskBuilder();
+
+class _DirectDiskBuilder implements Builder {
+  @override
+  Map<String, List<String>> get buildExtensions => const {
+    r'$package$': ['.direct_unused'],
+  };
+
+  @override
+  Future<void> build(BuildStep buildStep) async {
+    final assetsYaml = File(p.join('lib', 'assets.yaml'));
+    if (assetsYaml.existsSync()) {
+      final spec = assetsYaml.readAsStringSync().trim();
+      final outMain = File(p.join('lib', 'gen', 'assets.gen.dart'));
+      outMain.parent.createSync(recursive: true);
+      outMain.writeAsStringSync(
+        '// direct_disk\n// spec=$spec\nconst String directDiskTag = \'direct_disk\';\n',
+      );
+      if (spec.contains('make_readonly=true')) {
+        if (Platform.isWindows) {
+          Process.runSync('attrib', ['+R', outMain.path]);
+        } else {
+          Process.runSync('chmod', ['0444', outMain.path]);
+        }
+      }
+      final outNested = File(p.join('lib', 'gen', 'sub', 'nested.gen.dart'));
+      outNested.parent.createSync(recursive: true);
+      outNested.writeAsStringSync(
+        '// nested_disk\n// spec=$spec\nconst String nestedDiskTag = \'nested_disk\';\n',
+      );
+      if (spec.contains('write_planned_a=true') &&
+          !File(p.join('lib', 'planned_a.dart')).existsSync()) {
+        File(p.join('lib', 'planned_a.g.dart'))
+            .writeAsStringSync('// direct_disk_planned_a\n');
+      }
+    }
+    final extraYaml = File(p.join('lib', 'extra_only.yaml'));
+    if (extraYaml.existsSync()) {
+      final extraOut = File(p.join('lib', 'gen', 'extra_unlisted.gen.dart'));
+      extraOut.parent.createSync(recursive: true);
+      extraOut.writeAsStringSync('// extra_unlisted\n');
+    }
+  }
+}
+
+PostProcessBuilder _postGenBuilder(BuilderOptions options) => _PostGenBuilder();
+
+class _PostGenBuilder extends PostProcessBuilder {
+  @override
+  Iterable<String> get inputExtensions => const ['.note'];
+
+  @override
+  Future<void> build(PostProcessBuildStep buildStep) async {
+    final text = (await buildStep.readInputAsString()).trim();
+    await buildStep.writeAsString(
+      buildStep.inputId.changeExtension('.post.txt'),
+      '// post=$text\n',
+    );
+    if (text.contains('DELETE_INPUT')) {
+      buildStep.deletePrimaryInput();
+    }
+    if (text.contains('DISK_SUB')) {
+      final out = File(p.join('lib', 'sub', 'post_disk.txt'));
+      out.parent.createSync(recursive: true);
+      out.writeAsStringSync('// post_disk=$text\n');
     }
   }
 }

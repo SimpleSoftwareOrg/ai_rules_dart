@@ -37,6 +37,11 @@ the same bytes as `dart run build_runner build`.
   and may read any file in `srcs` with `dart:io`. A file not in `srcs` is absent
   on disk with no message. Files in `srcs`, including `.env`, are action inputs
   and go to a remote cache or remote executor.
+- Builders that write files directly to disk via `dart:io`, as well as
+  post-process builders, have any matching outputs listed in `outs` collected
+  too. Modifying or deleting a declared input in `srcs` on disk fails the
+  action, naming the modified file; omit mutable/generated files from `srcs`
+  and list them in `outs` instead.
 
 ## Setup
 
@@ -410,14 +415,18 @@ Where the guess can be wrong:
 - A named file no builder writes (no annotation, a builder switched off or its
   `generate_for` narrowed in `build.yaml`, a hand-written part named like a
   generated one) is declared anyway. The build fails, naming the file:
-  ``No builder wrote `lib/src/plain.g.dart` of package app; ...``. Remove the
+  ``No builder wrote `lib/src/plain.g.dart` of package app. ...``. Remove the
   `part`, add the annotation, or switch Gazelle off for the package.
 - A builder option that changes `build_extensions` (mockito's
   `build_extensions`) is not seen: Gazelle uses the extensions the builder
   package declares.
 - A generated file no Dart file of the package names is not declared: a
-  non-Dart output, or one only another package imports. The build does not
-  need it.
+  non-Dart output, or one only another package imports. Similarly, files
+  written directly to disk by a builder without matching `build_extensions` (for
+  example `flutter_gen`, `slang`, `hive_ce`, or `objectbox-model.json`) or by
+  a post-process builder are not guessed from `build.yaml`. Add them to `outs`
+  with `# keep` so Gazelle preserves them (`outs = [..., "lib/gen/assets.gen.dart", # keep]`),
+  and omit any builder-updated file from `srcs`.
 - Imports that only a generated file makes (a type a mock refers to from a
   package the test does not import) are not in `deps` until the file is
   checked in; the strict dependency check names the missing package.
@@ -463,7 +472,16 @@ The lock of the pub hub "pub_deps" has build_runner 2.16.0; `dart_build_runner` 
 A file in `outs` that no builder writes:
 
 ```text
-No builder wrote `lib/plain.g.dart` of package my_pkg; `build_runner build` writes no file there either. It is in `outs` because a `part`, `import` or `export` of the package names it (Gazelle declares every generated file a source names). Either a builder should write it (an annotation is missing, or the builder is disabled in `build.yaml`), or that directive should go; then re-run Gazelle, or edit `outs` if you wrote it by hand.
+No builder wrote `lib/plain.g.dart` of package my_pkg. It is in `outs` because a `part`, `import` or `export` of the package names it (Gazelle declares every generated file a source names), or because `outs` lists it by hand. Either a builder should write it (an annotation is missing, or the builder is disabled in `build.yaml`), or that directive should go; then re-run Gazelle, or edit `outs` if you wrote it by hand.
+```
+
+When builders wrote other files directly to disk that were not in `outs`, the
+error lists them under `Extra file(s) written directly to disk`.
+
+A builder that modifies or deletes a declared input in `srcs` on disk:
+
+```text
+A builder modified declared input(s) of package my_pkg on disk: `lib/model.json`. Bazel actions cannot write back to inputs; omit builder-updated files from `srcs` and list them in `outs` instead.
 ```
 
 A builder that searches the package (`findAssets`) and could see a file that
@@ -504,7 +522,6 @@ Other checks:
   from another part into that file or back, a worker may keep the old order of
   the generated members. Such a library does not compile; the file is right
   again once every part is there.
-- Post-process builders that write new files are untested.
 - In the root package (`//`), `dart_build_runner`'s default glob excludes
   `bazel-*/**` (so any real directory whose name starts with `bazel-` is
   omitted from the default glob — list such files explicitly in `srcs` if

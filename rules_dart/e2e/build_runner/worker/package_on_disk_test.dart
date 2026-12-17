@@ -147,7 +147,7 @@ dev_dependencies:
       expect(rebuilt.generated, workspace.buildWithoutWorker().generated);
     });
 
-    test('mutating builder does not touch read-only source tree and restores cleanly on next request', () async {
+    test('mutating or deleting declared input on disk fails action naming modified files without touching read-only source tree', () async {
       workspace.outputAssets['model'] = ['lib/trigger.g.dart'];
       workspace
         ..write('model/lib/model.json', '{"version":1}\n')
@@ -155,7 +155,14 @@ dev_dependencies:
         ..write('model/lib/trigger.dart', 'const t = 1;\n');
 
       final sourceModel = File('${workspace.root.path}/model/lib/model.json');
-      if (!Platform.isWindows) {
+      if (Platform.isWindows) {
+        Process.runSync('attrib', ['+R', sourceModel.path]);
+        addTearDown(() {
+          if (sourceModel.existsSync()) {
+            Process.runSync('attrib', ['-R', sourceModel.path]);
+          }
+        });
+      } else {
         Process.runSync('chmod', ['0444', sourceModel.path]);
         addTearDown(() {
           if (sourceModel.existsSync()) {
@@ -168,37 +175,181 @@ dev_dependencies:
       addTearDown(worker.close);
 
       final fresh1 = workspace.buildWithoutWorker();
-      expect(fresh1.exitCode, 0, reason: fresh1.log);
-      expect(fresh1.generated, contains('model={"version":1}'));
-      expect(fresh1.generated, contains('deletable=keep_me'));
-      expect(fresh1.generated, contains('leftoverBefore=false'));
-
-      final kept1 = await worker.build();
-      expect(kept1.exitCode, 0, reason: kept1.log);
-      expect(kept1.generated, fresh1.generated);
+      expect(fresh1.exitCode, 1);
+      expect(fresh1.log, contains('modified declared input(s)'));
+      expect(fresh1.log, contains('`lib/model.json`'));
+      expect(fresh1.log, contains('`lib/deletable.txt`'));
       expect(sourceModel.readAsStringSync(), '{"version":1}\n');
       expect(
         File('${workspace.root.path}/model/lib/deletable.txt').existsSync(),
         isTrue,
       );
 
-      // Same request twice in one worker matches a fresh process.
-      final kept2 = await worker.build();
-      expect(kept2.exitCode, 0, reason: kept2.log);
-      expect(kept2.generated, fresh1.generated);
-
-      // Next request forces builder re-run; staged disk inputs must be restored
-      // and leftover files created on disk by the previous build removed.
-      workspace.write('model/lib/trigger.dart', 'const t = 2;\n');
-      final fresh3 = workspace.buildWithoutWorker();
-      final kept3 = await worker.build();
-      expect(kept3.exitCode, 0, reason: kept3.log);
-      expect(kept3.generated, contains('model={"version":1}'));
-      expect(kept3.generated, contains('deletable=keep_me'));
-      expect(kept3.generated, contains('leftoverBefore=false'));
-      expect(kept3.generated, contains('trigger=const t = 2;'));
-      expect(kept3.generated, fresh3.generated);
+      final kept1 = await worker.build();
+      expect(kept1.exitCode, 1);
+      expect(kept1.log, contains('modified declared input(s)'));
+      expect(kept1.log, contains('`lib/model.json`'));
+      expect(kept1.log, contains('`lib/deletable.txt`'));
       expect(sourceModel.readAsStringSync(), '{"version":1}\n');
+      expect(
+        File('${workspace.root.path}/model/lib/deletable.txt').existsSync(),
+        isTrue,
+      );
+
+      // A subsequent clean request in the same worker succeeds from a clean
+      // staged directory.
+      workspace.remove('model/lib/trigger.dart');
+      workspace.write('model/lib/item.dart', 'const ok = 1;\n');
+      workspace.outputAssets['model'] = ['lib/item.g.dart'];
+      final clean = await worker.build();
+      expect(clean.exitCode, 0, reason: clean.log);
+      expect(clean.generated, workspace.buildWithoutWorker().generated);
+    });
+
+    test('normal outs keep using BuildFilters while direct disk outs run unfiltered', () async {
+      workspace.outputAssets['model'] = ['lib/planned_a.g.dart'];
+      workspace
+        ..write('model/lib/planned_a.dart', 'const a = 1;\n')
+        ..write('model/lib/planned_b.dart', 'const b = 1;\n')
+        ..write('model/lib/assets.yaml', 'icon=app.png\n');
+
+      final worker = await workspace.startWorker();
+      addTearDown(worker.close);
+
+      final filtered1 = await worker.build();
+      expect(filtered1.exitCode, 0, reason: filtered1.log);
+      expect(filtered1.generated, contains('// ranB=false'));
+      expect(filtered1.generated, contains('// a=const a = 1;'));
+      expect(filtered1.generated, workspace.buildWithoutWorker().generated);
+
+      // Kept worker incremental rebuild still uses BuildFilters.
+      workspace.write('model/lib/planned_a.dart', 'const a = 2;\n');
+      final filtered2 = await worker.build();
+      expect(filtered2.exitCode, 0, reason: filtered2.log);
+      expect(filtered2.generated, contains('// ranB=false'));
+      expect(filtered2.generated, contains('// a=const a = 2;'));
+      expect(filtered2.generated, workspace.buildWithoutWorker().generated);
+
+      // Adding a direct-disk output disables BuildFilters so all phases run.
+      workspace.outputAssets['model'] = [
+        'lib/planned_a.g.dart',
+        'lib/gen/assets.gen.dart',
+      ];
+      final unfiltered = await worker.build();
+      expect(unfiltered.exitCode, 0, reason: unfiltered.log);
+      expect(unfiltered.generated, contains('// ranB=true'));
+      expect(unfiltered.generated, contains('// spec=icon=app.png'));
+      expect(unfiltered.generated, workspace.buildWithoutWorker().generated);
+    });
+
+    test('removing planned input switches output from planned to unfiltered disk output in kept worker', () async {
+      workspace.outputAssets['model'] = ['lib/planned_a.g.dart'];
+      workspace
+        ..write('model/lib/planned_a.dart', 'const a = 1;\n')
+        ..write('model/lib/assets.yaml', 'write_planned_a=true\n');
+
+      final worker = await workspace.startWorker();
+      addTearDown(worker.close);
+
+      final planned = await worker.build();
+      expect(planned.exitCode, 0, reason: planned.log);
+      expect(planned.generated, contains('// ranB=false'));
+
+      // Remove planned_a.dart: lib/planned_a.g.dart is no longer a planned
+      // output of planned_a, so direct_disk must run unfiltered to write it.
+      workspace.remove('model/lib/planned_a.dart');
+      final disk = await worker.build();
+      expect(disk.exitCode, 0, reason: disk.log);
+      expect(disk.generated, contains('// direct_disk_planned_a'));
+      expect(disk.generated, workspace.buildWithoutWorker().generated);
+    });
+
+    test('collects direct disk outputs including subdirs and read-only files without leaking worker state', () async {
+      workspace.outputAssets['model'] = [
+        'lib/gen/assets.gen.dart',
+        'lib/gen/sub/nested.gen.dart',
+      ];
+      workspace
+        ..write('model/lib/assets.yaml', 'k=v1\nmake_readonly=true\n')
+        ..write('model/lib/unrelated.dart', 'int u = 1;\n');
+
+      final worker = await workspace.startWorker();
+      addTearDown(worker.close);
+
+      final first = await worker.build();
+      final freshFirst = workspace.buildWithoutWorker();
+      expect(first.exitCode, 0, reason: first.log);
+      expect(first.generated, contains('// spec=k=v1'));
+      expect(first.generated, contains('// nested_disk'));
+      expect(first.generated, freshFirst.generated);
+
+      // Unrelated edit in a file the disk builder does not read succeeds cleanly.
+      workspace.write('model/lib/unrelated.dart', 'int u = 2;\n');
+      final second = await worker.build();
+      expect(second.exitCode, 0, reason: second.log);
+      expect(second.generated, freshFirst.generated);
+
+      // When the builder no longer writes the disk files, the next request in
+      // the same worker must fail instead of picking up stale leftover files.
+      workspace.remove('model/lib/assets.yaml');
+      final third = await worker.build();
+      final freshThird = workspace.buildWithoutWorker();
+      expect(third.exitCode, 1);
+      expect(third.exitCode, freshThird.exitCode);
+      expect(third.log, contains('No builder wrote `lib/gen/assets.gen.dart`'));
+    });
+
+    test('missing output error omits misleading message and lists extra disk files', () async {
+      workspace.outputAssets['model'] = ['lib/nonexistent.gen.dart'];
+      workspace.write('model/lib/extra_only.yaml', 'x=1\n');
+
+      final worker = await workspace.startWorker();
+      addTearDown(worker.close);
+
+      final answer = await worker.build();
+      expect(answer.exitCode, 1);
+      expect(
+        answer.log,
+        contains(
+          'No builder wrote `lib/nonexistent.gen.dart` of package model.',
+        ),
+      );
+      expect(
+        answer.log,
+        isNot(contains('build_runner build` writes no file there either')),
+      );
+      expect(answer.log, contains('Extra file(s) written directly to disk'));
+      expect(answer.log, contains('lib/gen/extra_unlisted.gen.dart'));
+    });
+
+    test('post-process builder outputs, deletePrimaryInput, and disk subdirs work without leaking', () async {
+      workspace.outputAssets['model'] = [
+        'lib/hello.post.txt',
+        'lib/sub/post_disk.txt',
+      ];
+      workspace.write(
+        'model/lib/hello.note',
+        'hello\nDELETE_INPUT\nDISK_SUB\n',
+      );
+
+      final worker = await workspace.startWorker();
+      addTearDown(worker.close);
+
+      final first = await worker.build();
+      final freshFirst = workspace.buildWithoutWorker();
+      expect(first.exitCode, 0, reason: first.log);
+      expect(first.generated, contains('// post=hello'));
+      expect(first.generated, contains('// post_disk=hello'));
+      expect(first.generated, freshFirst.generated);
+      expect(
+        File('${workspace.root.path}/model/lib/hello.note').existsSync(),
+        isTrue,
+      );
+
+      // Removing input makes the next worker build fail cleanly.
+      workspace.remove('model/lib/hello.note');
+      final second = await worker.build();
+      expect(second.exitCode, 1);
     });
 
     test('drops kept state when a file is added or removed and builder buildExtensions change', () async {

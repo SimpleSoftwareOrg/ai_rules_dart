@@ -86,7 +86,7 @@ commands:
     expect:
       non_zero: true
       output_contains:
-        - "No builder wrote `lib/plain.g.dart` of package errors_missing; `build_runner build` writes no file there either."
+        - "No builder wrote `lib/plain.g.dart` of package errors_missing."
         - "in `outs` because a `part`, `import` or `export` of the package names it"
   - name: undeclared_glob
     run: bazel build //errors/glob:gen
