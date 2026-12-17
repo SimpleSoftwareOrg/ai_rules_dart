@@ -32,7 +32,6 @@ load(
     "compute_desktop_bundle_copies",
     "make_desktop_bundle_artifacts",
     "make_desktop_bundle_libs",
-    "resolve_exec_dart_vm",
 )
 load("//flutter/private:flutter_info.bzl", "flutter_info_forward_aspect")
 load(
@@ -66,6 +65,7 @@ load(
 load(
     "//flutter/private:flutter_linux_application.bzl",
     "compile_linux_runner",
+    "linux_engine_runtime_files",
     "linux_plugin_inputs",
     "linux_registrant_inputs",
     "linux_runner_defines",
@@ -201,6 +201,7 @@ def _linux_integration_test_bundle(ctx, setup, kernel_dill, aot_output, assets, 
     """
     native_libs = integration_test_native_libs(ctx)
     code_asset_dirs = native_assets.bundled
+    engine_runtime_files = linux_engine_runtime_files(runner.engine_files)
     bundle_dir = ctx.actions.declare_directory(ctx.label.name + "_linux")
     binary_name = ctx.label.name
     copies = compute_desktop_bundle_copies(
@@ -212,7 +213,7 @@ def _linux_integration_test_bundle(ctx, setup, kernel_dill, aot_output, assets, 
             icu_data_path = setup.sdk.icu_data.path,
         ),
         libs = make_desktop_bundle_libs(
-            engine_basenames = [(f.path, f.basename) for f in runner.engine_files],
+            engine_basenames = [(f.path, f.basename) for f in engine_runtime_files],
             native_basenames = [(lib.path, lib.basename) for lib in native_libs],
         ),
     )
@@ -230,23 +231,18 @@ def _linux_integration_test_bundle(ctx, setup, kernel_dill, aot_output, assets, 
 
     all_bundle_inputs = [bundle_config_file, assets, setup.sdk.icu_data, runner.binary]
     all_bundle_inputs += [kernel_dill] if setup.is_debug else [aot_output]
-    all_bundle_inputs += native_libs + code_asset_dirs + runner.engine_files
-    exec_dart, dart_vm_files = resolve_exec_dart_vm(ctx)
+    all_bundle_inputs += native_libs + code_asset_dirs + engine_runtime_files
     ctx.actions.run(
-        executable = exec_dart,
+        executable = ctx.executable._bundle_tool,
         arguments = [
-            ctx.executable._bundle_tool.path,
             "--config",
             bundle_config_file.path,
         ],
-        inputs = depset(
-            direct = all_bundle_inputs + [ctx.executable._bundle_tool],
-            transitive = [dart_vm_files],
-        ),
+        inputs = all_bundle_inputs,
         outputs = [bundle_dir],
         mnemonic = "FlutterLinuxBundle",
         progress_message = "Bundling Flutter Linux integration test %s" % ctx.label,
-        toolchain = "@rules_dart//dart:exec_tools_toolchain_type",
+        toolchain = None,
     )
     return struct(
         binary_name = binary_name,

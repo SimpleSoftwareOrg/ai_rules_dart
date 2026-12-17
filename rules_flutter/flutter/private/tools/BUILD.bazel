@@ -184,10 +184,12 @@ dart_binary(
     ],
 )
 
+# Native executable (`exe`): runs on every edit, so no VM start or JIT warm-up. Builds
+# on every HOST_COMPATIBLE host from the SDK the other `exe` tools use; no extra download.
 dart_binary(
     name = "bundle_app",
     srcs = ["chmod.dart"],
-    compile_mode = "kernel",
+    compile_mode = "exe",
     main = "bundle_app.dart",
     modular_kernel = False,
     target_compatible_with = HOST_COMPATIBLE,

@@ -195,14 +195,57 @@ def _linux_registrant_gen_test(name):
         config_settings = _LINUX_CONFIG,
     )
 
-def _linux_bundle_test_impl(env, target):
-    env.expect.that_target(target).has_provider(DefaultInfo)
+def _assert_linux_bundle_action(env, target):
     expect_action(
         env,
         target,
         "FlutterLinuxBundle",
         args = ["--config"],
+        inputs = ["libflutter_linux_gtk.so"],
     )
+    actions = [a for a in target[TestingAspectInfo].actions if a.mnemonic == "FlutterLinuxBundle"]
+    if not actions:
+        return
+    action = actions[0]
+    argv = action.argv
+    env.expect.that_int(len(argv)).is_greater_than(1)
+    if argv:
+        env.expect.that_bool(
+            argv[0].endswith("/bundle_app") or argv[0].endswith("/bundle_app.exe"),
+        ).equals(True)
+    if len(argv) > 1:
+        env.expect.that_str(argv[1]).equals("--config")
+    dill_args = [a for a in argv if "bundle_app.dill" in a]
+    env.expect.that_collection(dill_args).contains_exactly([])
+
+    input_paths = [f.path for f in action.inputs.to_list()]
+    env.expect.that_collection(
+        [p for p in input_paths if p.endswith(".h")],
+        expr = "C header inputs to FlutterLinuxBundle",
+    ).contains_exactly([])
+    env.expect.that_collection(
+        [p for p in input_paths if p.endswith("/bundle_app.dill") or "/dart-sdk/" in p],
+        expr = "Dart VM / kernel inputs to FlutterLinuxBundle",
+    ).contains_exactly([])
+
+    config_writes = [
+        a
+        for a in target[TestingAspectInfo].actions
+        if a.mnemonic == "FileWrite" and any([o.basename.endswith("_bundle_config.json") for o in a.outputs.to_list()])
+    ]
+    env.expect.that_int(len(config_writes)).equals(1)
+    if config_writes:
+        config = json.decode(config_writes[0].content)
+        dsts = [c["dst"] for c in config.get("copies", [])]
+        env.expect.that_collection(dsts).contains("lib/libflutter_linux_gtk.so")
+        env.expect.that_collection(
+            [d for d in dsts if d.endswith(".h")],
+            expr = "C header copies in Linux bundle config",
+        ).contains_exactly([])
+
+def _linux_bundle_test_impl(env, target):
+    env.expect.that_target(target).has_provider(DefaultInfo)
+    _assert_linux_bundle_action(env, target)
 
 def _linux_bundle_test(name):
     fake_application(
@@ -240,12 +283,7 @@ def _linux_bundle_test(name):
 
 def _linux_app_test_impl(env, target):
     env.expect.that_target(target).has_provider(DefaultInfo)
-    expect_action(
-        env,
-        target,
-        "FlutterLinuxBundle",
-        args = ["--config"],
-    )
+    _assert_linux_bundle_action(env, target)
 
 def _linux_app_test(name):
     fake_application(
@@ -349,6 +387,37 @@ def _linux_runner_x11_include_test_impl(env, target):
         xlib_inputs,
         expr = "x11_include/X11/Xlib.h inputs to CppCompile",
     ).has_size(1)
+
+    compile_input_paths = [f.path for f in action.inputs.to_list()]
+    env.expect.that_collection(
+        [p for p in compile_input_paths if p.endswith("/glib-2.0/include/glibconfig.h")],
+        expr = "glibconfig.h inputs to CppCompile",
+    ).has_size(1)
+    env.expect.that_collection(
+        [
+            p
+            for p in compile_input_paths
+            if ("sysroot" in p and (p.endswith(".so") or ".so." in p)) or p.endswith("/libflutter_linux_gtk.so")
+        ],
+        expr = "sysroot/engine .so inputs to CppCompile",
+    ).contains_exactly([])
+
+    link_actions = [
+        a
+        for a in target[TestingAspectInfo].actions
+        if a.mnemonic == "CppLink"
+    ]
+    env.expect.that_int(len(link_actions)).is_greater_than(0)
+    if link_actions:
+        link_input_paths = [f.path for f in link_actions[0].inputs.to_list()]
+        env.expect.that_collection(
+            [
+                p
+                for p in link_input_paths
+                if p.endswith(".h") or "/x11_include/" in p or ("sysroot" in p and "/include/" in p)
+            ],
+            expr = "header / include inputs to CppLink",
+        ).contains_exactly([])
 
 def _linux_runner_x11_include_test(name):
     fake_application(

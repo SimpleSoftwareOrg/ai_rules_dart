@@ -24,7 +24,7 @@ output directory:
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
 load("//flutter/private:cc_runner_compile.bzl", "compile_and_link_runner", "make_runner_engine", "make_runner_extras", "make_runner_flags")
-load("//flutter/private:common.bzl", "compute_desktop_bundle_copies", "make_desktop_bundle_artifacts", "make_desktop_bundle_libs", "resolve_exec_dart_vm", "resolve_flutter_sdk_info")
+load("//flutter/private:common.bzl", "compute_desktop_bundle_copies", "make_desktop_bundle_artifacts", "make_desktop_bundle_libs", "resolve_flutter_sdk_info")
 load("//flutter/private:desktop_beta.bzl", "REGISTRANT_CHECK_ATTRS", "desktop_beta_notice", "registrant_check", "shown_label")
 load("//flutter/private:engine_helpers.bzl", "find_engine_header_dir", "linux_multiarch_triple")
 
@@ -214,6 +214,24 @@ def _flutter_linux_runner_lib_impl(ctx):
         OutputGroupInfo(_validation = depset(registrant_check(ctx, registrant_srcs, "linux"))),
     ]
 
+def linux_engine_runtime_files(engine_files):
+    """Filters Linux engine files to runtime shared libraries (`.so` / `.so.*`).
+
+    Excludes C headers (`flutter_linux/*.h`) and non-library files so only
+    runtime libraries are staged into `lib/` and passed as bundle inputs.
+
+    Args:
+        engine_files: List of Files from the Linux engine target.
+
+    Returns:
+        List of runtime shared library Files.
+    """
+    return [
+        f
+        for f in engine_files
+        if f.basename.endswith(".so") or ".so." in f.basename
+    ]
+
 def _find_linux_engine_so(engine_files):
     """Separates the engine shared library from its headers."""
     engine_so = None
@@ -229,8 +247,13 @@ def _find_linux_engine_so(engine_files):
              "engine archive may have changed its layout.")
     return engine_so, header_files
 
+def _is_sysroot_compile_input(f):
+    """Returns True for sysroot headers/includes, False for link libraries/scripts."""
+    path = "/" + f.path
+    return "/include/" in path or "/x11_include/" in path or f.basename.endswith((".h", ".hpp", ".hh", ".inc"))
+
 def linux_sysroot_flags(linux_sysroot, target_arch):
-    """Computes GTK3 include dirs, link flags, libraries and sysroot files.
+    """Computes GTK3 include dirs, link flags, libraries and split sysroot inputs.
 
     The sysroot is mandatory — there is no fallback to system headers.
 
@@ -240,7 +263,7 @@ def linux_sysroot_flags(linux_sysroot, target_arch):
 
     Returns:
         A struct with `system_include_dirs`, `sysroot_link_flags`, `gtk_libs`,
-        and `sysroot_files`.
+        `compile_headers`, and `link_libs`.
     """
     if not linux_sysroot:
         fail("linux_sysroot is required for Linux runner compilation. " +
@@ -280,14 +303,18 @@ def linux_sysroot_flags(linux_sysroot, target_arch):
     system_include_dirs.append(sysroot_root + "/usr/lib/" + triple + "/glib-2.0/include")
     system_include_dirs.append(sysroot_root + "/usr/lib/" + triple + "/dbus-1.0/include")
 
+    compile_headers = [f for f in sysroot_files if _is_sysroot_compile_input(f)]
+    link_libs = [f for f in sysroot_files if not _is_sysroot_compile_input(f)]
+
     # GTK3 libraries, selected as files from the sysroot filegroup and handed to
     # the linker as explicit inputs (see _GTK3_LIB_FILES for why not `-L`/`-l`).
-    gtk3 = gtk3_sysroot_link_inputs(sysroot_files, sysroot_root + "/usr/lib/" + triple)
+    gtk3 = gtk3_sysroot_link_inputs(link_libs, sysroot_root + "/usr/lib/" + triple)
     return struct(
         system_include_dirs = system_include_dirs,
         sysroot_link_flags = gtk3.link_flags,
         gtk_libs = gtk3.libs,
-        sysroot_files = sysroot_files,
+        compile_headers = compile_headers,
+        link_libs = link_libs,
     )
 
 def _append_header_include_dirs(extra_compile, seen, headers):
@@ -424,7 +451,6 @@ def compile_linux_runner(
     system_include_dirs = sysroot.system_include_dirs
     sysroot_link_flags = sysroot.sysroot_link_flags
     gtk_libs = sysroot.gtk_libs
-    sysroot_files = sysroot.sysroot_files
 
     # Include registrant headers and runner headers as additional inputs so
     # #include directives resolve.  Also add their directories to the include
@@ -470,7 +496,8 @@ def compile_linux_runner(
             additional_srcs = additional_srcs + plugins.srcs,
             system_libraries = gtk_libs,
             system_include_dirs = system_include_dirs,
-            additional_inputs = sysroot_files,
+            compile_inputs = sysroot.compile_headers,
+            link_inputs = sysroot.link_libs,
         ),
         link_libraries_by_path = True,
     )
@@ -565,6 +592,7 @@ def _flutter_linux_bundle_impl(ctx):
 
     # lint-allow: depset-flatten the engine's own files (SDK), not a Dart closure
     engine_files = flutter_sdk_info.engine_library[DefaultInfo].files.to_list()
+    engine_runtime_files = linux_engine_runtime_files(engine_files)
 
     # Build the bundle config JSON for the Dart bundler tool. Both
     # `native_libs` (the legacy FFI cc_library outputs) and the libraries of
@@ -579,7 +607,7 @@ def _flutter_linux_bundle_impl(ctx):
             icu_data_path = icu_data.path,
         ),
         libs = make_desktop_bundle_libs(
-            engine_basenames = [(f.path, f.basename) for f in engine_files],
+            engine_basenames = [(f.path, f.basename) for f in engine_runtime_files],
             native_basenames = [(lib.path, lib.basename) for lib in native_libs],
         ),
     )
@@ -615,24 +643,19 @@ def _flutter_linux_bundle_impl(ctx):
     config_file = ctx.actions.declare_file(ctx.label.name + "_bundle_config.json")
     ctx.actions.write(config_file, json.encode(config))
 
-    inputs = [config_file, flutter_assets, icu_data, runner_binary] + extra_inputs + native_libs + code_asset_dirs + engine_files
+    inputs = [config_file, flutter_assets, icu_data, runner_binary] + extra_inputs + native_libs + code_asset_dirs + engine_runtime_files
 
-    dart_exe, dart_vm_files = resolve_exec_dart_vm(ctx)
     ctx.actions.run(
-        executable = dart_exe,
+        executable = ctx.executable._bundle_tool,
         arguments = [
-            ctx.executable._bundle_tool.path,
             "--config",
             config_file.path,
         ],
-        inputs = depset(
-            direct = inputs + [ctx.executable._bundle_tool],
-            transitive = [dart_vm_files],
-        ),
+        inputs = inputs,
         outputs = [bundle_dir],
         mnemonic = "FlutterLinuxBundle",
         progress_message = "Bundling Linux app %s" % ctx.label,
-        toolchain = "@rules_dart//dart:exec_tools_toolchain_type",
+        toolchain = None,
     )
 
     if ctx.attr._desktop_beta_notice[BuildSettingInfo].value:
@@ -671,7 +694,6 @@ flutter_linux_bundle_rule = rule(
     toolchains = [
         "@rules_flutter//flutter:toolchain_type",
         config_common.toolchain_type("@rules_flutter//flutter/private:desktop_engine_toolchain_type", mandatory = False),
-        config_common.toolchain_type("@rules_dart//dart:exec_tools_toolchain_type", mandatory = False),
     ],
     doc = "Assembles a Linux application directory from a pre-compiled runner and flutter_application artifacts.",
 )

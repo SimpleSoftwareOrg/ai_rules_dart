@@ -8,7 +8,7 @@ load("//flutter:android.bzl", public_flutter_android_bundle = "flutter_android_b
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
 load("//flutter/private:common.bzl", "ANDROID_ABIS", "PLATFORM_CONSTRAINT_ATTRS", "android_elf_machine_for_abi", "android_platform_for_abi", "compute_desktop_bundle_copies", "make_desktop_bundle_artifacts", "make_desktop_bundle_libs")
 load("//flutter/private:flutter_android_application.bzl", flutter_android_bundle = "flutter_android_bundle_internal")
-load("//flutter/private:flutter_linux_application.bzl", "flutter_linux_bundle_rule")
+load("//flutter/private:flutter_linux_application.bzl", "flutter_linux_bundle_rule", "linux_engine_runtime_files")
 load("//flutter/private/android_model:rules.bzl", "rdf_apk")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
@@ -291,14 +291,43 @@ _fake_runner = rule(
     implementation = _fake_runner_impl,
 )
 
+def _assert_direct_bundle_app_action(env, action):
+    """Asserts a bundle action invokes compiled `bundle_app` directly, not via a Dart VM."""
+    argv = action.argv or []
+    asserts.true(
+        env,
+        len(argv) >= 2 and (argv[0].endswith("/bundle_app") or argv[0].endswith("/bundle_app.exe")),
+        "Expected %s argv[0] to invoke bundle_app directly, got %r" % (action.mnemonic, argv),
+    )
+    if len(argv) >= 2:
+        asserts.equals(env, "--config", argv[1])
+    asserts.false(
+        env,
+        any(["bundle_app.dill" in a for a in argv]),
+        "Expected no bundle_app.dill in %s argv, got %r" % (action.mnemonic, argv),
+    )
+    input_paths = [f.path for f in action.inputs.to_list()]
+    asserts.false(
+        env,
+        any([p.endswith("/bundle_app.dill") or "/dart-sdk/" in p for p in input_paths]),
+        "Expected no bundle_app.dill or Dart VM runtime in %s inputs, got %r" % (action.mnemonic, [p for p in input_paths if p.endswith(".dill") or "/dart-sdk/" in p]),
+    )
+
 def _linux_bundle_no_host_bin_test_impl(ctx):
-    """FlutterLinuxBundle action uses bundle_app without any /bin host path on argv or inputs."""
+    """FlutterLinuxBundle action invokes compiled bundle_app directly and excludes C headers."""
     env = analysistest.begin(ctx)
     actions = analysistest.target_actions(env)
     by_mnemonic = {a.mnemonic: a for a in actions}
     asserts.true(env, "FlutterLinuxBundle" in by_mnemonic)
     bundle_action = by_mnemonic["FlutterLinuxBundle"]
-    asserts.true(env, "--config" in bundle_action.argv)
+    _assert_direct_bundle_app_action(env, bundle_action)
+    header_inputs = [f.path for f in bundle_action.inputs.to_list() if f.basename.endswith(".h")]
+    asserts.equals(
+        env,
+        [],
+        header_inputs,
+        "Expected no C headers in FlutterLinuxBundle inputs, got %r" % (header_inputs,),
+    )
     for action in actions:
         _assert_no_host_bin_paths(env, action)
     return analysistest.end(env)
@@ -459,6 +488,26 @@ _android_bundle_duplicate_lib_x64_error_test = _make_duplicate_lib_error_test({
 _android_bundle_duplicate_lib_arm_error_test = _make_duplicate_lib_error_test({
     "//command_line_option:platforms": str(Label("//flutter/platforms:android_arm")),
 })
+
+def _linux_engine_runtime_files_test_impl(ctx):
+    """linux_engine_runtime_files keeps .so / .so.* and excludes C headers and docs."""
+    env = unittest.begin(ctx)
+
+    def fake(basename):
+        return struct(basename = basename, path = "engine/" + basename)
+
+    files = [
+        fake("libflutter_linux_gtk.so"),
+        fake("libextra.so.1"),
+        fake("flutter_linux.h"),
+        fake("fl_view.h"),
+        fake("LICENSE.flutter_gtk.md"),
+    ]
+    kept = [f.basename for f in linux_engine_runtime_files(files)]
+    asserts.equals(env, ["libflutter_linux_gtk.so", "libextra.so.1"], kept)
+    return unittest.end(env)
+
+_t11_test = unittest.make(_linux_engine_runtime_files_test_impl)
 
 _t0_test = unittest.make(_linux_debug_copies_test_impl)
 _t1_test = unittest.make(_linux_release_copies_test_impl)
@@ -656,6 +705,7 @@ def platform_bundle_test_suite(name):
         _t8_test,
         _t9_test,
         _t10_test,
+        _t11_test,
     )
 
     native.test_suite(
