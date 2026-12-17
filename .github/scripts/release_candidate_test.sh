@@ -456,6 +456,179 @@ echo "$cand" >"$FAKE/main.sha"
 apps_run "$work/p9"
 expect_fail "archives of another commit" "are of another commit" --commit="$floored" --out="$work/p9" --step=apps
 
+# --- partial --apps filtering -----------------------------------------------------------------
+gate_archives_same
+gate_reports
+rm -rf "$FAKE/gate-reports/real-apps-report-devtools-linux" "$FAKE/gate-reports/real-apps-report-zulip-linux" "$FAKE/gate-reports/real-apps-report-zulip-macos"
+apps_run "$work/p14"
+run --commit="$cand" --out="$work/p14" --step=apps --apps=wonderous >"$work/p14.log" 2>&1 || {
+  cat "$work/p14.log"
+  fail "partial --apps=wonderous failed"
+}
+grep -qx "workflow run real-apps.yaml --repo SimpleSoftwareOrg/ai_rules_dart --ref main -f apps=wonderous" "$FAKE/gh.calls" ||
+  fail "no partial dispatch for wonderous: $(cat "$FAKE/gh.calls")"
+grep -qx "apps: wonderous" "$work/p14/candidate.txt" || fail "no apps line: $(cat "$work/p14/candidate.txt")"
+grep -qx "real apps (wonderous): all ok (partial)" "$work/p14/candidate.txt" || fail "no partial ok: $(cat "$work/p14/candidate.txt")"
+echo "ok: partial --apps=wonderous"
+
+rm -rf "$FAKE/gate-reports/real-apps-report-wonderous-linux"
+apps_run "$work/p15"
+run --commit="$cand" --out="$work/p15" --step=apps --apps=wonderous:macos >"$work/p15.log" 2>&1 || {
+  cat "$work/p15.log"
+  fail "partial --apps=wonderous:macos failed"
+}
+grep -qx "workflow run real-apps.yaml --repo SimpleSoftwareOrg/ai_rules_dart --ref main -f apps=wonderous:macos" "$FAKE/gh.calls" ||
+  fail "no partial dispatch for wonderous:macos: $(cat "$FAKE/gh.calls")"
+grep -qx "wonderous on macos: ok" "$work/p15/candidate.txt" || fail "wonderous on macos missing"
+! grep -q "wonderous on linux" "$work/p15/candidate.txt" || fail "wonderous on linux unexpectedly checked"
+echo "ok: partial --apps=wonderous:macos"
+
+gate_reports
+rm -rf "$FAKE/gate-reports/real-apps-report-wonderous-linux" "$FAKE/gate-reports/real-apps-report-zulip-linux" "$FAKE/gate-reports/real-apps-report-zulip-macos"
+apps_run "$work/p16"
+run --commit="$cand" --out="$work/p16" --step=apps --apps=wonderous:macos,devtools >"$work/p16.log" 2>&1 || {
+  cat "$work/p16.log"
+  fail "partial --apps=wonderous:macos,devtools failed"
+}
+grep -qx "wonderous on macos: ok" "$work/p16/candidate.txt" || fail "wonderous on macos missing in mixed filter"
+grep -qx "devtools on linux: ok" "$work/p16/candidate.txt" || fail "devtools on linux missing in mixed filter"
+echo "ok: partial --apps=wonderous:macos,devtools"
+
+# An unaccepted known failure on devtools does not block --apps=wonderous:macos.
+echo "$known" >"$FAKE/main.sha"
+gate_archives_same "$work/out4"
+gate_reports
+rm -rf "$FAKE/gate-reports/real-apps-report-devtools-linux"
+apps_run "$work/p17" "$work/out4"
+run --commit="$known" --out="$work/p17" --step=apps --apps=wonderous:macos >"$work/p17.log" 2>&1 || {
+  cat "$work/p17.log"
+  fail "partial --apps=wonderous:macos blocked by devtools known failure"
+}
+echo "$cand" >"$FAKE/main.sha"
+gate_archives_same
+echo "ok: partial --apps skips known_failures of unselected apps"
+
+# Missing report for selected app:host still fails; invalid --apps fail before dispatching.
+rm -rf "$FAKE/gate-reports/real-apps-report-wonderous-macos"
+apps_run "$work/p18"
+expect_fail "missing selected report" "wonderous on macos: no report" --commit="$cand" --out="$work/p18" --step=apps --apps=wonderous:macos
+apps_run "$work/p19"
+expect_fail "empty --apps" "--apps cannot be empty" --commit="$cand" --out="$work/p19" --step=apps --apps=
+grep -qs "^workflow run" "$FAKE/gh.calls" && fail "dispatched on empty --apps"
+expect_fail "empty item in --apps" "--apps has an empty entry" --commit="$cand" --out="$work/p19" --step=apps --apps=wonderous,
+expect_fail "bad host spec in --apps" "is not <app> or <app>:<host>" --commit="$cand" --out="$work/p19" --step=apps --apps=wonderous:macos:extra
+expect_fail "unknown app in --apps" "there is no real_apps/unknown/app.yaml" --commit="$cand" --out="$work/p19" --step=apps --apps=unknown
+expect_fail "unsupported host in --apps" "has no host 'macos'" --commit="$cand" --out="$work/p19" --step=apps --apps=devtools:macos
+grep -qs "^workflow run" "$FAKE/gh.calls" && fail "dispatched on invalid --apps"
+echo "ok: invalid --apps refused before dispatch"
+
+# --- real-apps.yaml workflow checks -----------------------------------------------------------
+wf="$here/../workflows/real-apps.yaml"
+real_apps_dir="$here/../../real_apps"
+! grep -v '^[[:space:]]*#' "$wf" | grep -q "actions/cache" || fail "real-apps.yaml uses actions/cache"
+! grep -v '^[[:space:]]*#' "$wf" | grep -q "self-hosted" || fail "real-apps.yaml names self-hosted"
+setup_count="$(grep -c "bazel-contrib/setup-bazel@" "$wf")"
+[ "$setup_count" = 3 ] || fail "expected 3 setup-bazel calls in real-apps.yaml, got $setup_count"
+for cache_opt in bazelisk-cache disk-cache repository-cache cache-save; do
+  opt_count="$(grep -c "^          $cache_opt: false\$" "$wf")"
+  [ "$opt_count" = "$setup_count" ] || fail "real-apps.yaml: $cache_opt: false appears $opt_count times, want $setup_count"
+done
+grep -q "inputs.from == 'refs/heads/main' && inputs.apps == ''" "$wf" ||
+  fail "real-apps.yaml: issues job is not guarded by inputs.from == 'refs/heads/main' && inputs.apps == ''"
+echo "ok: real-apps.yaml security and cache invariants"
+
+# Extract and test the `Plan real-apps matrix` script from real-apps.yaml.
+awk '/Plan real-apps matrix/ {f=1} f && /python3 - <<'\''PY'\''/ {p=1; next} p && /^          PY$/ {exit} p {sub(/^          /, ""); print}' "$wf" >"$work/plan.py"
+[ -s "$work/plan.py" ] || fail "cannot extract Plan real-apps matrix script from real-apps.yaml"
+
+plan_out="$(APPS_INPUT="" python3 "$work/plan.py")"
+matrix_json="$(sed -n 's/^matrix=//p' <<<"$plan_out")"
+[ "$(sed -n 's/^has_splits=//p' <<<"$plan_out")" = "true" ] || fail "expected has_splits=true for full matrix"
+[ "$(jq '.include | length' <<<"$matrix_json")" = 6 ] || fail "expected 6 matrix jobs, got $(jq '.include | length' <<<"$matrix_json")"
+[ "$(jq '[.include[] | select(.app == "wonderous" and .host == "macos")] | length' <<<"$matrix_json")" = 2 ] ||
+  fail "wonderous macOS is not split into 2 jobs"
+[ "$(jq -r '[.include[] | select(.app == "wonderous" and .host == "macos") | "\(.part):\(.launch)"] | sort | join(",")' <<<"$matrix_json")" = "arm64:false,sim:true" ] ||
+  fail "wonderous macOS split parts/launch mismatch"
+
+# Every (app, host) in real_apps/*/app.yaml must be covered by the default matrix, and every
+# macOS command of real_apps/wonderous/e2e.yaml must be covered by the split wonderous:macos jobs.
+expected_pairs=""
+for app_yaml in "$real_apps_dir"/*/app.yaml; do
+  app_name="$(basename "$(dirname "$app_yaml")")"
+  for h in $(sed -n 's/^hosts: *\[\(.*\)\] *$/\1/p' "$app_yaml" | tr -d ' ' | tr ',' ' '); do
+    expected_pairs="$expected_pairs$app_name:$h"$'\n'
+  done
+done
+expected_pairs="$(printf '%s' "$expected_pairs" | sort -u)"
+got_pairs="$(jq -r '.include[] | "\(.app):\(.host)"' <<<"$matrix_json" | sort -u)"
+[ "$expected_pairs" = "$got_pairs" ] || fail "matrix (app,host) mismatch: got [$got_pairs], want [$expected_pairs]"
+
+wonderous_macos_cmds="$(awk '
+  /^  - name: / {name=substr($0, 11); next}
+  /^    os: \[macos\]$/ {print name}
+' "$real_apps_dir/wonderous/e2e.yaml" | sort -u)"
+split_cmds="$(jq -r '.include[] | select(.app == "wonderous" and .host == "macos") | .commands[]' <<<"$matrix_json" | sort -u)"
+[ "$wonderous_macos_cmds" = "$split_cmds" ] || fail "wonderous macOS commands mismatch: got [$split_cmds], want [$wonderous_macos_cmds]"
+
+p_mac="$(APPS_INPUT="wonderous:macos" python3 "$work/plan.py")"
+[ "$(jq '.include | length' <<<"$(sed -n 's/^matrix=//p' <<<"$p_mac")")" = 2 ] || fail "APPS_INPUT=wonderous:macos should select 2 jobs"
+[ "$(sed -n 's/^has_splits=//p' <<<"$p_mac")" = "true" ] || fail "APPS_INPUT=wonderous:macos should have has_splits=true"
+
+p_linux="$(APPS_INPUT="wonderous:linux,devtools" python3 "$work/plan.py")"
+[ "$(jq -r '[.include[] | "\(.app):\(.host)"] | join(",")' <<<"$(sed -n 's/^matrix=//p' <<<"$p_linux")")" = "wonderous:linux,devtools:linux" ] ||
+  fail "APPS_INPUT=wonderous:linux,devtools mismatch"
+[ "$(sed -n 's/^has_splits=//p' <<<"$p_linux")" = "false" ] || fail "APPS_INPUT=wonderous:linux,devtools should have has_splits=false"
+
+p_dedup="$(APPS_INPUT="wonderous,wonderous:macos" python3 "$work/plan.py")"
+[ "$(jq '.include | length' <<<"$(sed -n 's/^matrix=//p' <<<"$p_dedup")")" = 3 ] || fail "APPS_INPUT deduplication failed"
+
+for bad_apps in unknown devtools:macos "wonderous," "a:b:c"; do
+  if APPS_INPUT="$bad_apps" python3 "$work/plan.py" >/dev/null 2>&1; then
+    fail "Plan script accepted invalid APPS_INPUT='$bad_apps'"
+  fi
+done
+echo "ok: real-apps.yaml matrix planner"
+
+# Extract and test the `Merge split build reports` script from real-apps.yaml.
+awk '/Merge split build reports/ {f=1} f && /python3 - <<'\''PY'\''/ {p=1; next} p && /^          PY$/ {exit} p {sub(/^          /, ""); print}' "$wf" >"$work/merge.py"
+[ -s "$work/merge.py" ] || fail "cannot extract Merge split build reports script from real-apps.yaml"
+
+merge_case() {
+  rm -rf "$work/mtemp"
+  mkdir -p "$work/mtemp/part-reports"
+}
+
+merge_case
+printf '{"app":"wonderous","host":"macos","status":"ok","failures":[],"not_seen":[]}\n' >"$work/mtemp/part-reports/wonderous-macos-arm64.json"
+printf '{"app":"wonderous","host":"macos","status":"ok","failures":[],"not_seen":[]}\n' >"$work/mtemp/part-reports/wonderous-macos-sim.json"
+RUNNER_TEMP="$work/mtemp" python3 "$work/merge.py"
+[ "$(jq -r '.status' "$work/mtemp/merged/wonderous-macos.json")" = "ok" ] || fail "merge ok failed"
+
+merge_case
+printf '{"app":"wonderous","host":"macos","status":"ok","failures":[],"not_seen":["https://x/1"]}\n' >"$work/mtemp/part-reports/wonderous-macos-arm64.json"
+printf '{"app":"wonderous","host":"macos","status":"known","failures":[{"command":"ios","message":"m","known_issue":"https://x/2"}],"not_seen":["https://x/1"]}\n' >"$work/mtemp/part-reports/wonderous-macos-sim.json"
+RUNNER_TEMP="$work/mtemp" python3 "$work/merge.py"
+[ "$(jq -r '.status' "$work/mtemp/merged/wonderous-macos.json")" = "known" ] || fail "merge known failed"
+[ "$(jq '.not_seen | length' "$work/mtemp/merged/wonderous-macos.json")" = 1 ] || fail "merge did not deduplicate not_seen"
+
+merge_case
+printf '{"app":"wonderous","host":"macos","status":"ok","failures":[],"not_seen":[]}\n' >"$work/mtemp/part-reports/wonderous-macos-arm64.json"
+RUNNER_TEMP="$work/mtemp" python3 "$work/merge.py"
+[ "$(jq -r '.status' "$work/mtemp/merged/wonderous-macos.json")" = "failed" ] || fail "merge missing sim did not fail"
+jq -r '.failures[0].message' "$work/mtemp/merged/wonderous-macos.json" | grep -q "wonderous on macos (sim): no report" ||
+  fail "merge missing sim message wrong"
+
+merge_case
+RUNNER_TEMP="$work/mtemp" python3 "$work/merge.py"
+[ ! -e "$work/mtemp/merged/wonderous-macos.json" ] || fail "merge with both missing wrote a report"
+
+merge_case
+printf 'not-json\n' >"$work/mtemp/part-reports/wonderous-macos-arm64.json"
+printf '{"app":"wonderous","host":"macos","status":"ok","failures":[],"not_seen":[]}\n' >"$work/mtemp/part-reports/wonderous-macos-sim.json"
+RUNNER_TEMP="$work/mtemp" python3 "$work/merge.py"
+[ "$(jq -r '.status' "$work/mtemp/merged/wonderous-macos.json")" = "failed" ] || fail "merge unreadable json did not fail"
+echo "ok: real-apps.yaml report merger"
+
 # Nothing reached a remote: no push, no release, no tag anywhere but in the scratch clones.
 [ ! -f "$FAKE/forbidden" ] || fail "forbidden calls: $(cat "$FAKE/forbidden")"
 [ -z "$("$real_git" -C "$work/origin.git" for-each-ref)" ] || fail "the remote got refs"

@@ -101,11 +101,16 @@ and runs `e2e.yaml` with the e2e runner. `--commit` makes the archives in a scra
 list` checks every `app.yaml`, overlay and `e2e.yaml`.
 
 This is other people's code: run it on a machine you would run the app's own build on. The workflow uses only
-GitHub-hosted runners, and builds only on the branch `real-apps-gate`, which the run on `main` points at its own commit
-before it starts the workflow there: code that takes a job's runner token can save cache entries only for that branch,
-which no other workflow restores, never for `main`. Every command of `e2e.yaml` runs, also after one failed, and a
-failure is matched against the known failures with its own command's output only. The issue quotes the end of the
-output in a code block it cannot leave, with mentions and links broken.
+GitHub-hosted runners, restores no Actions caches (`setup-bazel` with every cache off, no `actions/cache`), and builds
+only on the branch `real-apps-gate`, which the run on `main` (or a branch dispatch) points at its own commit before it
+starts the workflow there: code that takes a job's runner token can save cache entries only for that branch, which no
+other workflow restores, never for `main`. On macOS, Wonderous splits its `arm64` release build and its `sim_arm64`
+simulator build + launch across two parallel `macos-latest` runners, whose part reports are merged into
+`real-apps-report-wonderous-macos`. A manual dispatch (or `release_candidate.sh --apps=...`) can pass `-f apps=...`
+with comma-separated app names (`wonderous`) or `app:host` pairs (`wonderous:macos`); issue opening, commenting and
+closing run only when `apps` is empty and the run was started from `main`. Every command of `e2e.yaml` runs, also after
+one failed, and a failure is matched against the known failures with its own command's output only. The issue quotes the
+end of the output in a code block it cannot leave, with mentions and links broken.
 
 ## Starting the apps
 
