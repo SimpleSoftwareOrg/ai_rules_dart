@@ -641,6 +641,8 @@ A package below the workspace root, such as a `tools/*` package, is resolved by 
 bazel run @rules_flutter//flutter:pub -- get --directory tools/my_tool
 ```
 
+Commit `pubspec.yaml`, `pubspec.lock`, and `MODULE.bazel.lock` together. When an update bot such as Dependabot or Renovate edits `pubspec.lock` without running Bazel, see [`rules_dart`'s Update bots guide](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_dart/docs/pub.md#update-bots) to refresh `MODULE.bazel.lock`.
+
 ### Packages with build hooks
 
 Some pub packages build native code through a Dart `hook/build.dart` (Dart Native Assets), and some ship a `hook/link.dart`. rules_flutter runs them as `flutter build` does, through the Dart SDK's own `package:hooks_runner`: one sandboxed, offline action per package and target platform, with the C toolchain Bazel resolves for that platform (the NDK's `clang` for Android). The libraries they report are bundled and named in the app's `NativeAssetsManifest.json`; nothing names them in a BUILD file. A link hook runs in a release or profile build of an app that lists its data assets in `link_hook_assets`.

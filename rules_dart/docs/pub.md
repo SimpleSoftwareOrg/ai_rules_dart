@@ -668,3 +668,141 @@ every difference and ending with `bazel run @rules_dart//dart -- pub get`, when:
 Indirect/transitive package constraints and archive hashes are not re-solved
 here: `pub` resolves transitive packages and Bazel verifies archive hashes at
 fetch time.
+
+# Changing dependencies
+
+Bazel reads `pubspec.lock` and never writes it. Run `dart pub` through the Dart
+toolchain pinned by your module rather than whatever `dart` happens to be on
+`PATH`: the command runs in your workspace root and passes all arguments through
+to `dart pub`.
+
+| Task                        | Command                                                     |
+| --------------------------- | ----------------------------------------------------------- |
+| Make or refresh the lock    | `bazel run @rules_dart//dart -- pub get`                    |
+| Add a package               | `bazel run @rules_dart//dart -- pub add http`               |
+| Upgrade                     | `bazel run @rules_dart//dart -- pub upgrade`                |
+| See newer versions          | `bazel run @rules_dart//dart -- pub outdated`               |
+| Check in CI (needs network) | `bazel run @rules_dart//dart -- pub get --enforce-lockfile` |
+
+For a Dart package below the workspace root, pass pub's `--directory` flag with
+a workspace-relative path:
+
+```sh
+bazel run @rules_dart//dart -- pub get --directory tools/my_tool
+```
+
+Always resolve with the pinned toolchain rather than a host SDK. `pub` uses the
+running SDK version as a constraint, so an older or newer `dart` binary on your
+machine can pick different package versions into `pubspec.lock` even though the
+resulting lock looks valid.
+
+After adding or updating dependencies:
+
+1. If you added a new package that your Dart sources import, run
+   `bazel run //:gazelle` (when your workspace uses Gazelle) so `BUILD.bazel`
+   `deps` match the new imports.
+2. Refresh `MODULE.bazel.lock` so Bazel records the `pub` extension's updated
+   planning facts:
+
+   ```sh
+   bazel mod deps --lockfile_mode=update
+   ```
+
+3. Commit `pubspec.yaml`, `pubspec.lock`, and `MODULE.bazel.lock` together.
+
+Flutter projects resolve with `@rules_flutter//flutter:pub` instead (for
+example, `bazel run @rules_flutter//flutter:pub -- get`), which invokes
+`dart pub` with `FLUTTER_ROOT` pointed at the pinned Flutter SDK.
+
+# Update bots
+
+Dependabot and Renovate understand Dart's `pubspec.yaml` and `pubspec.lock`, so
+they can open dependency-update pull requests directly. Because update bots
+usually run without Bazel, they update `pubspec.lock` without refreshing
+`MODULE.bazel.lock`. When `MODULE.bazel.lock` still holds the previous planning
+facts (or lacks facts for newly added package versions), a Bazel build or check
+with `--lockfile_mode=error` fails:
+
+```text
+ERROR: MODULE.bazel.lock is no longer up-to-date because the extension '@@ai_rules_dart+//dart/pub:extensions.bzl%pub' has changed its facts: ... . Please run `bazel mod deps --lockfile_mode=update` to update your lockfile.
+```
+
+> **When no repair is needed.** If an update only introduces package versions
+> already covered by a checked-in plan file loaded in the module graph (such as
+> `rules_dart`'s shipped `//dart/ext:pub_plan.json` or `rules_flutter`'s
+> shipped plans) and leaves existing recorded facts unchanged, `plan_pub_graph()`
+> records no new facts in `MODULE.bazel.lock`. Running
+> `bazel mod deps --lockfile_mode=update` anyway is harmless because it exits
+> cleanly without modifying `MODULE.bazel.lock` when nothing changed.
+
+## Dependabot
+
+Enable the `pub` ecosystem in `.github/dependabot.yml`:
+
+```yaml
+version: 2
+updates:
+  - package-ecosystem: "pub"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+```
+
+## Renovate
+
+Renovate's built-in `pub` manager detects `pubspec.yaml` and updates
+`pubspec.lock` by default with `config:recommended` in `renovate.json5`:
+
+```json5
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  extends: ["config:recommended"],
+}
+```
+
+## Refreshing `MODULE.bazel.lock` (and checked-in plans) in CI
+
+When a bot changes `pubspec.lock`, run `bazel mod deps --lockfile_mode=update`
+and commit the updated `MODULE.bazel.lock` back to the pull-request branch (note
+that GitHub Actions `pull_request` runs from `dependabot[bot]` receive a
+read-only `GITHUB_TOKEN`, so pushing back to the PR branch requires a token or
+GitHub App with `contents: write` on the repository):
+
+```yaml
+name: Refresh Bazel lockfile on bot PRs
+
+on:
+  pull_request:
+    paths:
+      - "**/pubspec.lock"
+
+jobs:
+  refresh-lockfile:
+    if: github.actor == 'dependabot[bot]' || github.actor == 'renovate[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref }}
+          token: ${{ secrets.BOT_LOCKFILE_TOKEN }}
+      - name: Refresh MODULE.bazel.lock
+        run: bazel mod deps --lockfile_mode=update
+      - name: Commit updated lockfile
+        run: |
+          if [ -n "$(git status --porcelain MODULE.bazel.lock)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add MODULE.bazel.lock
+            git commit -m "chore: update MODULE.bazel.lock"
+            git push
+          fi
+```
+
+If your module also checks in a precomputed pub plan (`pub.from_lock(plan = ...)`),
+regenerate the plan file alongside `MODULE.bazel.lock` in the same job and check
+both with `pub_plan_test`:
+
+```sh
+bazel run @rules_dart//dart/pub/plan -- write --lock pubspec.lock --out pub_plan.json
+bazel mod deps --lockfile_mode=update
+```
