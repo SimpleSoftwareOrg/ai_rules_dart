@@ -31,10 +31,11 @@ there. Its own options:
    `flutter_dev_files` aspect, which brings the application's package config and every generated
    Dart source onto disk. The outputs come from the build event file.
 2. Write `.dart_tool/package_config.json` and `.dart_tool/package_graph.json`. Every package root
-   is a `file:` URI: workspace packages are the source tree itself, external ones without
-   generated sources are Bazel's repositories, external ones with generated Dart sources point to
-   synthesized package directories under `.dart_tool/flutter_dev/packages/<package>/`, and
-   `sky_engine` comes from the stock SDK. The stock tool, the analyzer and the
+   is a `file:` URI: workspace packages and unpatched in-workspace hub `path:` packages are the
+   source tree itself, external ones without generated sources are Bazel's repositories, external
+   ones with generated Dart sources point to synthesized package directories under
+   `.dart_tool/flutter_dev/packages/<package>/`, and `sky_engine` comes from the stock SDK. The
+   stock tool, the analyzer and the
    debugger read these. Like `pub get`'s, the config also holds the `dev_dependencies` of
    `pubspec.yaml` and what they depend on (`flutter_test`, `flutter_lints`), which no application
    depends on: the first run builds them from the pub hub the app's `flutter` comes from (their
@@ -63,24 +64,46 @@ there. Its own options:
    `dart_defines` and `//flutter:extra_dart_defines`, as Bazel compiled the app with them. So a
    hot restart, a reload and a web session see the same environment as the app Bazel built. A
    `--dart-define` on the command line overrides the app's define of the same key and adds new
-   ones. The flavor is not passed: `FLUTTER_APP_FLAVOR` is the stock tool's own (`--flavor`).
-   With `--dart-define-from-file` the app's defines are not passed, since they would override
+   ones. With `--dart-define-from-file` the app's defines are not passed, since they would override
    the file's; put them in the file.
+
+   When the application has a flavor (`flavor` or `default_flavor`), `flutter_dev run` passes
+   `--flavor <value>` to the stock tool (on web devices too, where stock `flutter` prints a
+   warning that `--flavor` is only supported on Android/desktop/iOS while still setting
+   `FLUTTER_APP_FLAVOR` for `appFlavor`; stock `flutter` refuses `--dart-define=FLUTTER_APP_FLAVOR=...`).
+   Passing a `--flavor` that differs from the target's flavor—or passing `--flavor` to an
+   unflavored target—fails before launching the stock tool; passing the same `--flavor` is
+   accepted without duplication. Stock `flutter attach` does not accept `--flavor` (or
+   `--dart-define=FLUTTER_APP_FLAVOR=...`), so `flutter_dev attach` validates any given
+   `--flavor` against the target, omits `--flavor` when invoking `flutter attach`, and prints a
+   note that `appFlavor` after hot reload or restart follows `default-flavor` in `pubspec.yaml`
+   if set.
 
    In debug mode the stock compiler starts from the kernel Bazel built
    (`--initialize-from-dill=.dart_tool/flutter_dev/seed.dill`), so its first compile is
    incremental instead of the whole program again. The seed is that kernel with the stock tool's
    file URIs and the text of every file older than the build; the stock compiler recompiles the
    files that changed since. It is only used when the stock tool would compile the same: no
-   `--dart-define` that changes a define of the app's or adds one, no `--flavor` other than the
-   app's, widget tracking as the rule has it, and no `--dart-define-from-file`,
-   `--extra-front-end-options` or `--enable-experiment`. Otherwise the stock tool compiles
-   everything, as it would without `flutter_dev`, and the tool prints why.
-5. Once the app has started, ask the stock tool for one hot restart. The app starts with the
-   kernel Bazel compiled, whose library URIs no file on disk matches, so breakpoints cannot bind
-   to it; after the restart it runs the stock tool's own compile, and breakpoints bind from the
-   start (code in `main()` runs again). In `--machine` mode `app.started` is held back until the
-   restart is done. The restart costs about one second on an Android emulator.
+   `--dart-define` that changes a define of the app's or adds one, widget tracking as the rule
+   has it, and no `--dart-define-from-file`, `--extra-front-end-options` or
+   `--enable-experiment`. Otherwise the stock tool compiles everything, as it would without
+   `flutter_dev`, and the tool prints why.
+5. On Linux and Windows desktop in debug mode, when `seed.dill` is used, `flutter_dev run`
+   stages a launch directory under `.dart_tool/flutter_dev/launch/<process id>/` that copies the
+   executable (so `/proc/self/exe` and `$ORIGIN/lib` resolve inside the launch directory instead of
+   `bazel-bin/`), links the bundle's `lib/` and `data/` entries, and points
+   `data/flutter_assets/kernel_blob.bin` at `.dart_tool/flutter_dev/seed.dill`. Passing that
+   executable to `--use-application-binary` lets the app start directly with `file:` URIs from
+   `seed.dill`, so breakpoints bind from the start without a post-launch hot restart and `main()`
+   runs only once.
+
+   Elsewhere (Android, iOS, macOS, `attach`, or when the seed cannot be used), once the app has
+   started `flutter_dev` asks the stock tool for one hot restart (unless `--bazel-no-restart` or
+   `--no-hot` is passed). The app starts with the kernel Bazel compiled, whose library URIs no
+   file on disk matches, so breakpoints cannot bind to it; after the restart it runs the stock
+   tool's own compile, and breakpoints bind from the start (code in `main()` runs again). In
+   `--machine` mode `app.started` is held back until the restart is done. The restart costs about
+   one second on an Android emulator.
 
 ## After an edit
 

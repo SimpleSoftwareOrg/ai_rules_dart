@@ -85,6 +85,17 @@ def _build_content_test_impl(ctx):
     asserts.true(env, '"//:a"' in every and '"//:b"' in every and '"//:c"' in every, "`:packages` holds every one: " + every)
     everything = hub_lock_packages_build_content(["b", "a"])
     asserts.true(env, "left_out = []" in everything, "without a main set, `:main` is every package")
+    asserts.false(env, "path_packages =" in everything, "without path packages, `path_packages` is omitted")
+    with_paths = hub_lock_packages_build_content(
+        ["b", "a"],
+        ["a"],
+        path_packages = {"b": "packages/b", "a": "packages/a"},
+    )
+    asserts.true(
+        env,
+        'path_packages = {"a": "packages/a", "b": "packages/b"}' in with_paths,
+        "emits sorted `path_packages`: " + with_paths,
+    )
     return unittest.end(env)
 
 _dev_only_left_out_test = unittest.make(_dev_only_left_out_test_impl)

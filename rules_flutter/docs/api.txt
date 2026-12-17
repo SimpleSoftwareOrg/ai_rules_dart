@@ -234,6 +234,7 @@
 @rules_flutter//flutter:defs.bzl flutter_pub_packages attr deps LABEL_LIST default=[]
 @rules_flutter//flutter:defs.bzl flutter_pub_packages attr left_out STRING_LIST default=[]
 @rules_flutter//flutter:defs.bzl flutter_pub_packages attr package_graph LABEL default=None
+@rules_flutter//flutter:defs.bzl flutter_pub_packages attr path_packages STRING_DICT default={}
 @rules_flutter//flutter:defs.bzl flutter_pub_packages rule
 @rules_flutter//flutter:defs.bzl flutter_test function
 @rules_flutter//flutter:defs.bzl flutter_test kwarg asset_transformers LABEL_STRING_DICT default=(none)

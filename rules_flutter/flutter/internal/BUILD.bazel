@@ -22,6 +22,7 @@ bzl_library(
     deps = [
         "//flutter:providers",
         "//flutter/private:dev_files",
+        "//flutter/private:flutter_bundle",
         "//flutter/private:flutter_defines_files",
         "@rules_dart//dart:providers",
         "@rules_dart//dart/internal:utils",
