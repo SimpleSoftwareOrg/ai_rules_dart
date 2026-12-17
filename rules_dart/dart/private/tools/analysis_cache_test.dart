@@ -1170,6 +1170,7 @@ void main() {
 
         final AnalysisCache first = takeAnalysisCacheFlags([
           '--analysis-cache-dir=rules_dart_analysis_cache',
+          '--analysis-store-min-inputs=0',
           '--verify-analysis-cache',
         ], currentDirectory: execCwd)!;
         final firstTiming = WorkerTiming('t');
@@ -1183,6 +1184,7 @@ void main() {
 
         final AnalysisCache second = takeAnalysisCacheFlags([
           '--analysis-cache-dir=rules_dart_analysis_cache',
+          '--analysis-store-min-inputs=0',
           '--verify-analysis-cache',
         ], currentDirectory: workerCwd)!;
         final secondTiming = WorkerTiming('t');
