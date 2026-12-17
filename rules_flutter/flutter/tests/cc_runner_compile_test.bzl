@@ -62,8 +62,8 @@ def _by_path_enabled_test_impl(ctx):
     mnemonics = [a.mnemonic for a in actions]
     asserts.false(
         env,
-        "SolibSymlink" in mnemonics,
-        "link_libraries_by_path=True must not create SolibSymlink actions, got %s" % (mnemonics,),
+        "SolibSymlink" in mnemonics or "Symlink" in mnemonics,
+        "link_libraries_by_path=True must not create SolibSymlink/Symlink actions, got %s" % (mnemonics,),
     )
     compile_actions = [a for a in actions if a.mnemonic == "CppCompile"]
     asserts.equals(env, 1, len(compile_actions))
@@ -106,7 +106,7 @@ def _by_path_disabled_test_impl(ctx):
     mnemonics = [a.mnemonic for a in actions]
     asserts.true(
         env,
-        "SolibSymlink" in mnemonics,
+        "SolibSymlink" in mnemonics or "Symlink" in mnemonics,
         "link_libraries_by_path=False must keep create_library_to_link behavior, got %s" % (mnemonics,),
     )
     link_actions = [a for a in actions if a.mnemonic == "CppLink"]

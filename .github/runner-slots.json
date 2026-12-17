@@ -89,6 +89,12 @@
       "last_rc (part 4)": {"minutes": 3.3, "only": "nightly", "job": "last_rc", "value": "4"},
       "last_rc (part 5)": {"minutes": 6.3, "only": "nightly", "job": "last_rc", "value": "5"},
       "last_rc (part 6)": {"minutes": 3.1, "only": "nightly", "job": "last_rc", "value": "6"},
+      "last_rc (windows-latest, part 1)": {"minutes": 11.8, "only": "nightly", "job": "last_rc-windows", "value": "1"},
+      "last_rc (windows-latest, part 2)": {"minutes": 10.0, "only": "nightly", "job": "last_rc-windows", "value": "2"},
+      "last_rc (windows-latest, part 3)": {"minutes": 8.0, "only": "nightly", "job": "last_rc-windows", "value": "3"},
+      "last_rc (windows-latest, part 4)": {"minutes": 10.0, "only": "nightly", "job": "last_rc-windows", "value": "4"},
+      "last_rc (windows-latest, part 5)": {"minutes": 10.0, "only": "nightly", "job": "last_rc-windows", "value": "5"},
+      "last_rc (windows-latest, part 6)": {"minutes": 9.1, "only": "nightly", "job": "last_rc-windows", "value": "6"},
       "mod-tidy": {"minutes": 7.1, "job": "mod-tidy", "value": ""},
       "ban-list-lint": {"minutes": 1.2, "only": "never", "job": "ban-list-lint", "value": ""},
       "ops tests (ops/ci-runner)": {"minutes": 0.2, "job": "ops-tests", "value": ""}
@@ -136,6 +142,7 @@
       "E2E (oldest_line, windows-latest)": {"minutes": 5.3, "only": "main", "job": "e2e-windows", "value": "oldest_line"},
       "Quick checks (lockfile tidy, repo contents cache, Dart tool tests, reproducibility)": {"minutes": 3.7, "job": "quick", "value": ""},
       "Bazel last_rc (early warning)": {"minutes": 6.1, "only": "nightly", "job": "last_rc", "value": ""},
+      "Bazel last_rc (windows_example, windows-latest)": {"minutes": 5.0, "only": "nightly", "job": "last_rc-windows", "value": ""},
       "Bazel strict flags (burn-in)": {"minutes": 6.2, "only": "nightly", "job": "strict", "value": ""}
     }
   }

@@ -445,18 +445,18 @@ _android_bundle_public_platforms_arm_test = _make_public_bundle_platform_test({
 })
 _android_bundle_public_android_platforms_x64_test = _make_public_bundle_platform_test({
     "//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64")),
-    "//command_line_option:android_platforms": str(Label("//flutter/platforms:android_x64")),
+    "//command_line_option:android_platforms": [str(Label("//flutter/platforms:android_x64"))],
 })
 _android_bundle_public_android_platforms_multi_test = _make_public_bundle_platform_test({
     "//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64")),
-    "//command_line_option:android_platforms": ",".join([
+    "//command_line_option:android_platforms": [
         str(Label("//flutter/platforms:android_arm")),
         str(Label("//flutter/platforms:android_arm64")),
-    ]),
+    ],
 })
 _android_bundle_public_platforms_wins_over_android_platforms_test = _make_public_bundle_platform_test({
     "//command_line_option:platforms": str(Label("//flutter/platforms:android_x64")),
-    "//command_line_option:android_platforms": str(Label("//flutter/platforms:android_arm")),
+    "//command_line_option:android_platforms": [str(Label("//flutter/platforms:android_arm"))],
 })
 _android_bundle_public_cpu_x86_64_test = _make_public_bundle_platform_test({
     "//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64")),

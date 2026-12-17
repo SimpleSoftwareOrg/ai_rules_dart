@@ -1585,6 +1585,8 @@ jobs:
       # `false` on a pull request whose every path is inert for e2e/custom_release (ci_scope.sh
       # custom-release); empty on any other run, which runs that workspace.
       custom_release: ${{ steps.diff.outputs.custom_release }}
+      # `true` on schedule/dispatch when Bazel `last_rc` is newer than the newest final Bazel release.
+      last_rc: ${{ steps.last_rc.outputs.run || 'false' }}
       # The jobs that the selection leaves out (a JSON list of job ids), and the proof of each of their parts.
       skip: ${{ steps.select.outputs.skip || '[]' }}
       proofs: ${{ steps.select.outputs.proofs || '{}' }}
@@ -1749,6 +1751,12 @@ jobs:
           else
             echo "::notice title=Selection::no selection, every job runs"
           fi
+      - name: Check whether Bazel last_rc is newer than the newest release
+        id: last_rc
+        if: env.DRAFT != 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/workflows/last_rc_check.py >> "$GITHUB_OUTPUT"
       # Which slot every job of this run takes (a concurrency group: runner_slots.py says how the runner cap holds).
       - name: Slots for the jobs
         id: slots
@@ -2081,7 +2089,7 @@ jobs:
       run:
         working-directory: rules_flutter
     name: Bazel last_rc (early warning)
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.last_rc == 'true'
     runs-on: ubuntu-latest
 #u|    concurrency:
 #u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['last_rc']['']] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
@@ -2107,6 +2115,83 @@ jobs:
       # the tools, so the job does not depend on the runner image's JDK.
       - name: bazel test --lockfile_mode=off //... --test_output=errors
         run: bazel test --lockfile_mode=off --java_runtime_version=remotejdk_25 --java_language_version=25 //... --test_output=errors
+  # Apple e2e examples on hosted macOS under Bazel `last_rc` (nightly/dispatch only,
+  # skipped when no RC > newest release; never blocks).
+  last_rc-macos:
+    needs: changes
+    name: Bazel last_rc (${{ matrix.leg }}, macos-latest)
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.last_rc == 'true'
+    runs-on: macos-latest
+#u|    concurrency:
+#u|      group: rb-mac-misc-1${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
+    timeout-minutes: 90
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [ios_example, macos_example]
+    env:
+      USE_BAZEL_VERSION: last_rc
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
+        with:
+          module-root: rules_flutter
+          bazelisk-cache: false
+          repository-cache: false
+          cache-save: false
+          bazelrc: |
+            common --http_timeout_scaling=2
+      - name: Bazel version (e2e/ios_example)
+        if: matrix.leg == 'ios_example'
+        working-directory: rules_flutter/e2e/ios_example
+        run: bazel version
+      - name: bazel test --lockfile_mode=off //... (e2e/ios_example)
+        if: ${{ !cancelled() && matrix.leg == 'ios_example' }}
+        working-directory: rules_flutter/e2e/ios_example
+        run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel test --lockfile_mode=off --java_runtime_version=remotejdk_25 --java_language_version=25 //... --test_output=errors
+      - name: Bazel version (e2e/macos_example)
+        if: matrix.leg == 'macos_example'
+        working-directory: rules_flutter/e2e/macos_example
+        run: bazel version
+      - name: bazel test --lockfile_mode=off //... (e2e/macos_example)
+        if: ${{ !cancelled() && matrix.leg == 'macos_example' }}
+        working-directory: rules_flutter/e2e/macos_example
+        run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel test --lockfile_mode=off --java_runtime_version=remotejdk_25 --java_language_version=25 //... --test_output=errors
+  # Windows e2e example on hosted Windows under Bazel `last_rc` (nightly/dispatch only,
+  # skipped when no RC > newest release; never blocks).
+  last_rc-windows:
+    needs: changes
+    name: Bazel last_rc (windows_example, windows-latest)
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.last_rc == 'true'
+    runs-on: windows-latest
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['last_rc-windows']['']] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
+    timeout-minutes: 90
+    continue-on-error: true
+    env:
+      USE_BAZEL_VERSION: last_rc
+      MSYS2_ARG_CONV_EXCL: "*"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
+        with:
+          module-root: rules_flutter
+          bazelisk-cache: false
+          repository-cache: false
+          cache-save: false
+          bazelrc: |
+            common --http_timeout_scaling=2
+      - name: Bazel version
+        working-directory: rules_flutter/e2e/windows_example
+        shell: bash
+        run: bazel --output_user_root=C:/b version
+      - name: bazel test --lockfile_mode=off //... (e2e/windows_example)
+        working-directory: rules_flutter/e2e/windows_example
+        shell: bash
+        run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b test --lockfile_mode=off --java_runtime_version=remotejdk_25 --java_language_version=25 //... --test_output=errors
   # Burn-in for the incompatible flags Bazel has yet to flip: runs the root
   # tests under `--config=strict` (tools/strict.bazelrc). Non-blocking, so the
   # job carries `continue-on-error` and is absent from `conclusion.needs`. It

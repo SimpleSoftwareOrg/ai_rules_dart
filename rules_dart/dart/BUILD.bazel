@@ -213,9 +213,14 @@ bool_flag(
 #   bazel test //... --@rules_dart//dart:analyzer_summary_tool=//my:worker
 # Custom lints and analyzer plugins are unsupported, and the worker protocol and
 # CLI flags are internal and may change in any minor release.
+# `scope = "universal"` keeps the override in the exec configuration where the
+# analysis aspects' `_summary_tool` / `_tool` attributes read it, even under
+# `--incompatible_exclude_starlark_flags_from_exec_config` (Bazel 10 default
+# and `dart/consumer.bazelrc`).
 label_flag(
     name = "analyzer_summary_tool",
     build_setting_default = "@rules_dart_tools//:analyzer_summary",
+    scope = "universal",
     visibility = ["//visibility:public"],
 )
 
