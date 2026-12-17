@@ -21,6 +21,7 @@ load(
     ":flutter_pub_apple.bzl",
     "apple_refused",
     "detect_apple_swiftpm_deps",
+    "keep_apple_own_ios_library",
     "with_apple_swiftpm_deps",
 )
 load(":flutter_pub_apple_byname.bzl", "apple_swiftpm_names_product", "apple_swiftpm_nonprimary_product_error")
@@ -880,6 +881,13 @@ def apply_apple_native_deps(ctx, plugin, apple, content):
     empty = struct(ok = True, error = "", text = "", labels = [])
     content = with_apple_local_targets(content, plugin, "macos", empty if "macos" in errors else local.macos)
     content = with_apple_local_targets(content, plugin, "ios", empty if "ios" in errors else local.ios)
+
+    # In mixed mode (`flutter.pub(swiftpm_model = ...)` + `apple_model.pin(swiftpm_model = ...)`),
+    # CocoaPods skips every plugin with an iOS/Darwin `Package.swift`, even when it has no
+    # external SwiftPM product dependencies (only `FlutterFramework`). Keep its spoke library
+    # and privacy manifest under `plugins_from_model` so `@apple_model` apps still link it.
+    if "ios" not in errors and has_swiftpm_model and has_ios_manifest:
+        content = keep_apple_own_ios_library(content)
     if errors:
         ctx.file("apple_unbuildable.bzl", unbuildable_apple_bzl(tool_configuration_public(getattr(native, "bazel_version", ""))))
     content = unbuildable_apple_content(content, plugin, errors)

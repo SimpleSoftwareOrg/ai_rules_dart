@@ -1186,6 +1186,24 @@ def _with_apple_swiftpm_platform_deps(content, package_name, platform, labels):
         )
     return head + sep + vis_head + "\n" + deps_block + vis_sep + vis_tail
 
+def keep_apple_own_ios_library(content):
+    """Drop `plugins_from_model_on` overrides so a SwiftPM plugin keeps its iOS spoke library.
+
+    In mixed-mode apps (`flutter.pub(swiftpm_model = ...)` with
+    `apple_model.pin(swiftpm_model = ...)`), CocoaPods skips plugins that ship an
+    iOS or Darwin `Package.swift`, so only plugins without a `Package.swift` come
+    from the model's pods. Leaving `_MODEL_BRANCH` intact would drop both the
+    plugin's native iOS library (`apple_libs`) and privacy manifest
+    (`apple_privacy_files`) under `@apple_model` apps.
+
+    Args:
+        content: The rendered spoke BUILD content.
+
+    Returns:
+        The BUILD content without `_MODEL_BRANCH`.
+    """
+    return content.replace(_MODEL_BRANCH, "")
+
 def with_apple_swiftpm_deps(content, package_name, macos_labels, ios_labels, own_library = True):
     """Splice SwiftPM product labels into the rendered Apple library targets.
 
@@ -1214,5 +1232,5 @@ def with_apple_swiftpm_deps(content, package_name, macos_labels, ios_labels, own
         # A plugin built from its SwiftPM packages keeps its own library (and privacy manifest) in an app
         # that takes its CocoaPods plugins from a model: only the pods' plugins give theirs up.
         if own_library:
-            content = content.replace(_MODEL_BRANCH, "")
+            content = keep_apple_own_ios_library(content)
     return content

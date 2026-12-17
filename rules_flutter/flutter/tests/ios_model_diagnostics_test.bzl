@@ -7,7 +7,7 @@ load("//flutter:ios.bzl", "flutter_apple_plugin_library")
 load("//flutter:providers.bzl", "FlutterApplicationInfo", "FlutterInfo")
 load("//flutter/private:flutter_apple_plugins_aggregator.bzl", "flutter_apple_plugins_aggregator", "ios_no_swiftpm_model_notice")
 load("//flutter/private:flutter_ios_swiftpm_notice.bzl", "flutter_ios_swiftpm_notice")
-load("//flutter/private:flutter_pub_apple.bzl", "apple_plugin_targets", "plugin_apple_libs_arg")
+load("//flutter/private:flutter_pub_apple.bzl", "apple_plugin_targets", "plugin_apple_libs_arg", "plugin_privacy_files_arg")
 load("//flutter/private:flutter_pub_apple_local.bzl", "apply_apple_native_deps")
 load("//flutter/private:swiftpm_resolved.bzl", "pub_spoke_swiftpm_attrs")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
@@ -121,6 +121,7 @@ def _spoke_plugin_content(plugin, srcs, target_name = None):
     return (
         'flutter_plugin(\n    name = "{rule_name}",\n'.format(rule_name = rule_name) +
         plugin_apple_libs_arg(plugin, [], srcs) +
+        plugin_privacy_files_arg([], ["ios/Resources/PrivacyInfo.xcprivacy"]) +
         '    visibility = ["//visibility:public"],\n)\n' +
         apple_plugin_targets(plugin, srcs, [], "ios")
     )
@@ -173,6 +174,27 @@ def _spoke_emits_notice_without_model_test_impl(ctx):
         with_model = apply_apple_native_deps(_fake_spoke(files, has_swiftpm_model = True), "plain_spm", apple, base)
         asserts.false(env, "flutter_ios_swiftpm_notice" in with_model, with_model)
 
+        # Local-only Package.swift plugins (0 external packages) must still keep their
+        # spoke library & privacy manifest under plugins_from_model in mixed-mode apps.
+        asserts.false(env, '"@rules_flutter//flutter/private/settings:plugins_from_model_on": [],' in with_model, with_model)
+
+        darwin_manifest = {"darwin/plain_spm/Package.swift": _MINIMAL_MANIFEST}
+        with_darwin_model = apply_apple_native_deps(
+            _fake_spoke(darwin_manifest, has_swiftpm_model = True),
+            "plain_spm",
+            struct(macos_srcs = [], ios_srcs = ["darwin/plain_spm/Sources/plain_spm"], macos_podspec = None, ios_podspec = None),
+            _spoke_plugin_content("plain_spm", ["darwin/plain_spm/Sources/plain_spm"], target_name = target_name),
+        )
+        asserts.false(env, '"@rules_flutter//flutter/private/settings:plugins_from_model_on": [],' in with_darwin_model, with_darwin_model)
+
+        with_refused_manifest = apply_apple_native_deps(
+            _fake_spoke({"ios/plain_spm/Package.swift": _UNREADABLE_MANIFEST}, has_swiftpm_model = True),
+            "plain_spm",
+            apple,
+            base,
+        )
+        asserts.true(env, '"@rules_flutter//flutter/private/settings:plugins_from_model_on": [],' in with_refused_manifest, with_refused_manifest)
+
         with_native_deps = apply_apple_native_deps(
             _fake_spoke(files, has_swiftpm_model = False, plugin_native_deps = ["@//:custom_dep"]),
             "plain_spm",
@@ -189,6 +211,13 @@ def _spoke_emits_notice_without_model_test_impl(ctx):
         _spoke_plugin_content("plain_spm", ["ios/Classes"]),
     )
     asserts.false(env, "flutter_ios_swiftpm_notice" in pods_only, pods_only)
+    pods_only_with_model = apply_apple_native_deps(
+        _fake_spoke({}, has_swiftpm_model = True),
+        "plain_spm",
+        struct(macos_srcs = [], ios_srcs = ["ios/Classes"], macos_podspec = None, ios_podspec = None),
+        _spoke_plugin_content("plain_spm", ["ios/Classes"]),
+    )
+    asserts.true(env, '"@rules_flutter//flutter/private/settings:plugins_from_model_on": [],' in pods_only_with_model, pods_only_with_model)
 
     # Refused Package.swift: fails analysis via unbuildable, no extra notice.
     refused = apply_apple_native_deps(
