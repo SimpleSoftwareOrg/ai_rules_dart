@@ -17,7 +17,7 @@ that test until the list says the same. The rule it applies:
 - **Names**: what such a file exports (rules, macros, providers, module extensions and their tags, functions,
   constants), with their attributes, parameters and fields. Names that start with `_` are never public.
 - **Targets**: every target with `//visibility:public` in a public package: flags and settings, toolchain types,
-  runnable targets (`bazel run @rules_dart//dart`, `bazel run @rules_flutter//flutter:pub`,
+  runnable targets (`bazel run @rules_dart//dart`, `bazel run @rules_flutter//flutter:flutter`, `bazel run @rules_flutter//flutter:pub`,
   `bazel run @rules_flutter//tools/flutter_dev`, `bazel run @rules_dart//dart/pub/plan`), `bzl_library` targets and
   exported files.
 - **Build features**: the features a rule reads, which you turn on or off with `--features` or

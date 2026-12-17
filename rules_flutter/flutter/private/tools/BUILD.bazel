@@ -76,6 +76,19 @@ dart_library(
     visibility = ["//visibility:public"],
 )
 
+# Shared stock Flutter SDK lookup and `flutter pub get` runner for
+# `flutter_dev`, `apple_pin`, `swiftpm_pin`, `android_pin`, and `//flutter:flutter`.
+dart_library(
+    name = "stock_flutter",
+    package_name = "rules_flutter_stock_flutter",
+    srcs = ["lib/stock_flutter.dart"],
+    visibility = [
+        "//flutter:__subpackages__",
+        "//tools:__subpackages__",
+    ],
+    deps = ["@tool_deps//:path"],
+)
+
 # Staged by label into external local-SDK repositories, which run it on the
 # SDK's own Dart VM; it imports only the standard library.
 exports_files(
@@ -109,6 +122,30 @@ dart_binary(
     target_compatible_with = HOST_COMPATIBLE,
     visibility = ["//flutter:__subpackages__"],
     deps = ["@rules_dart//dart/runfiles"],
+)
+
+dart_binary(
+    name = "flutter_cli_runner",
+    compile_mode = "exe",
+    main = "flutter_cli.dart",
+    target_compatible_with = HOST_COMPATIBLE,
+    visibility = ["//flutter:__subpackages__"],
+    deps = [
+        ":stock_flutter",
+        "@rules_dart//dart/runfiles",
+        "@tool_deps//:crypto",
+        "@tool_deps//:path",
+    ],
+)
+
+dart_binary(
+    name = "flutter_pub_get",
+    compile_mode = "exe",
+    main = "flutter_pub_get.dart",
+    target_compatible_with = HOST_COMPATIBLE,
+    # Public because `flutter_android_pin` is a macro expanding `java_binary` in user packages.
+    visibility = ["//visibility:public"],
+    deps = [":stock_flutter"],
 )
 
 dart_binary(
@@ -410,6 +447,15 @@ _UNIT_TESTS = {
         "run_home.dart",
         ["@rules_dart//dart/runfiles"],
     ),
+    "flutter_cli_test": (
+        "flutter_cli.dart",
+        [
+            ":stock_flutter",
+            "@rules_dart//dart/runfiles",
+            "@tool_deps//:crypto",
+            "@tool_deps//:path",
+        ],
+    ),
 }
 
 # The runner imports its protocol module by relative path, so every test of the
@@ -536,6 +582,7 @@ _TEST_ENV = {
 # pure, hermetic function check and stays `small`.
 _MEDIUM_TESTS = [
     "android_bundle_test",
+    "flutter_cli_test",
     "flutter_integration_test_ios_test",
     "flutter_integration_test_runner_test",
     "flutter_test_runner_test",

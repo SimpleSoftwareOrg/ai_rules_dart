@@ -11,6 +11,8 @@ import 'dart:io';
 
 import 'package:args/args.dart';
 import 'package:path/path.dart' as p;
+import 'package:rules_flutter_stock_flutter/stock_flutter.dart';
+import 'package:runfiles/runfiles.dart';
 import 'package:swiftpm_pin/src/app.dart';
 import 'package:swiftpm_pin/src/check.dart';
 import 'package:swiftpm_pin/src/pin.dart';
@@ -225,6 +227,9 @@ Future<int> _pin(
       options.option('cache-dir') ??
       env['SWIFTPM_PIN_CACHE_DIR'] ??
       p.join(env['TMPDIR'] ?? '/tmp', 'swiftpm_pin');
+  if (!File(app.pluginsFile).existsSync()) {
+    await _runPubGetForPin(app.dir, env);
+  }
   final pin = Pin(
     app: app,
     swift: Swift(
@@ -256,4 +261,27 @@ String? _adjacentAppleModel(String out, String appDir) {
   final String inApp = p.join(appDir, 'apple_model.json');
   if (File(inApp).existsSync()) return inApp;
   return null;
+}
+
+Future<void> _runPubGetForPin(String appDir, Map<String, String> env) async {
+  CliSdkInfo? info;
+  final String? cliInfoKey = env['SWIFTPM_PIN_CLI_INFO'];
+  if (cliInfoKey != null && cliInfoKey.isNotEmpty) {
+    final String infoPath = Runfiles.create().rlocation(cliInfoKey);
+    info = CliSdkInfo.fromJson(File(infoPath).readAsStringSync());
+  }
+  try {
+    await runFlutterPubGet(
+      toolName: 'swiftpm_pin',
+      appDir: appDir,
+      self: Platform.resolvedExecutable,
+      environment: env,
+      wantedVersion: info?.version,
+      localPath: info?.localPath,
+      workspaceDir: env['BUILD_WORKSPACE_DIRECTORY'],
+      log: _err,
+    );
+  } on StockFlutterException catch (e) {
+    throw PinException(e.message);
+  }
 }

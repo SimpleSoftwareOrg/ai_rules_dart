@@ -27,6 +27,9 @@
 @rules_flutter//flutter/private/tools:merge_android_manifests	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:merge_plists	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:pub_runner	exec runner for //flutter:pub; covered via the //flutter:pub registry row
+@rules_flutter//flutter/private/tools:flutter_cli_runner	exec runner for //flutter:flutter; runs with --suppress-analytics --no-version-check and per-user SDK cache
+@rules_flutter//flutter/private/tools:flutter_pub_get	exec helper for android_pin running flutter pub get via shared stock_flutter helper with --suppress-analytics --no-version-check
+@rules_flutter//flutter/private/tools:flutter_cli_test	Dart unit test of the //flutter:flutter launcher over temp directories and a local loopback HTTP server; no external network or HOME writes
 @rules_flutter//flutter/private/tools:flutter_test_runner	exec runner for flutter_test; covered via the widget_test registry rows
 @rules_flutter//flutter/private/tools:flutter_integration_test_runner	exec runner for flutter_integration_test; covered via the app_test registry rows
 @rules_flutter//flutter/private/tools:flutter_drive_runner	exec runner for flutter_drive_test; needs emulator + Android SDK; its launcher env is the flutter_integration_test android one
