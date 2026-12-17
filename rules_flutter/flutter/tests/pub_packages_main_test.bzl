@@ -96,6 +96,16 @@ def _build_content_test_impl(ctx):
         'path_packages = {"a": "packages/a", "b": "packages/b"}' in with_paths,
         "emits sorted `path_packages`: " + with_paths,
     )
+    asserts.false(env, "git_refs =" in everything, "no git_refs emitted when empty")
+
+    sha = "56f97d516e642f41dd628107d95f87a3c05e0678"
+    dev_sha = "0123456789abcdef0123456789abcdef01234567"
+    with_git = hub_lock_packages_build_content(["b", "a", "c"], ["a"], git_refs = {"a": sha, "c": dev_sha})
+    main_git = with_git[with_git.index('name = "main"'):with_git.index('name = "packages"')]
+    all_git = with_git[with_git.index('name = "packages"'):]
+    asserts.true(env, 'git_refs = {"a": "%s"}' % sha in main_git, "`:main` gets main git_refs: " + main_git)
+    asserts.false(env, dev_sha in main_git, "`:main` omits dev-only git_refs: " + main_git)
+    asserts.true(env, 'git_refs = {"a": "%s", "c": "%s"}' % (sha, dev_sha) in all_git, "`:packages` gets all git_refs: " + all_git)
     return unittest.end(env)
 
 _dev_only_left_out_test = unittest.make(_dev_only_left_out_test_impl)

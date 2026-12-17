@@ -59,6 +59,7 @@ bzl_library(
         ":maven",
         ":names",
         "//flutter/private:download",
+        "//flutter/private:flutter_pub_git",
         "@rules_dart//dart/pub/internal:yaml",
     ],
 )

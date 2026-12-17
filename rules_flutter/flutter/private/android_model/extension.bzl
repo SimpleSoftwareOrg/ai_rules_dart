@@ -14,6 +14,7 @@ holds the plugin sources (the pub archives, by the hash pub recorded) and the ge
 # buildifier: disable=bzl-visibility
 load("@rules_dart//dart/pub/internal:yaml.bzl", "yaml_to_json")
 load("//flutter/private:download.bzl", "pinned_download", "pinned_download_and_extract")
+load("//flutter/private:flutter_pub_git.bzl", "fetch_git", "git_package_subdir", "materialize_git")
 load(":maven.bzl", "maven_urls", "unavailable", "workspace_urls")
 load(":names.bzl", "SCHEMA", "agp_tested", "agp_tested_text", "artifact_repo")
 
@@ -131,6 +132,90 @@ def pub_source_dirs(model):
                     if type(d) == "string":
                         add(d)
     return dirs
+
+def _inside_git_path(rel, pkg_path):
+    """Whether checkout-relative `rel` lies inside `pkg_path` (`"."` covers all)."""
+    if pkg_path == ".":
+        return True
+    return rel == pkg_path or rel.startswith(pkg_path + "/")
+
+def pub_git_plan(model):
+    """Plans git fetches and materializations for `pub:git/` projects in `model`.
+
+    Groups git `pub_packages` entries by `(url, resolved_ref)` so each repository
+    commit is fetched once. For each checkout, materializes only each package's
+    `path` unless a `build.gradle` references a path outside its own `path` (or
+    any package's `path` in that checkout), in which case the whole checkout (`.`)
+    is materialized.
+
+    Args:
+      model: The decoded `android_model.json` dict.
+
+    Returns:
+      A list of `struct(url, resolved_ref, checkouts)` in deterministic order, where
+      each checkout is `struct(checkout, package_name, paths)`: `paths` is a sorted
+      list of checkout-relative paths to materialize (`["."]` or non-overlapping
+      package `path`s).
+    """
+    referenced = {}
+
+    def add_ref(rooted):
+        if type(rooted) != "string" or not rooted.startswith("pub:git/"):
+            return
+        rest = rooted[len("pub:git/"):]
+        checkout, _, rel = rest.partition("/")
+        referenced.setdefault(checkout, {})[rel] = True
+
+    for p in model.get("projects", {}).values():
+        if p.get("gradle_fallback"):
+            continue
+        add_ref(p.get("dir"))
+        for v in p.get("variants", {}).values():
+            for paths in v.get("sources", {}).values():
+                if type(paths) == "list":
+                    for d in paths:
+                        add_ref(d)
+            for key in ("consumer_proguard_files", "proguard_files"):
+                for f in v.get(key) or []:
+                    add_ref(f)
+        for f in (p.get("external_native_build") or {}).values():
+            add_ref(f)
+
+    grouped = {}
+    for nv in sorted(model.get("pub_packages", {}).keys()):
+        rec = model["pub_packages"][nv]
+        if "url" not in rec or "resolved_ref" not in rec:
+            continue
+        key = (rec["url"], rec["resolved_ref"])
+        checkout = rec["checkout"]
+        pkg_path = git_package_subdir(rec.get("path", "."))
+        grouped.setdefault(key, {}).setdefault(checkout, []).append((nv, pkg_path))
+
+    plan = []
+    for url, resolved_ref in sorted(grouped.keys()):
+        by_checkout = grouped[(url, resolved_ref)]
+        checkouts = []
+        for checkout in sorted(by_checkout.keys()):
+            entries = by_checkout[checkout]
+            pkg_names = [nv for nv, _ in entries]
+            pkg_paths = sorted({p: True for _, p in entries}.keys())
+            refs = referenced.get(checkout, {}).keys()
+            whole = "." in pkg_paths or any([not any([_inside_git_path(rel, p) for p in pkg_paths]) for rel in refs])
+            if whole:
+                mat_paths = ["."]
+            else:
+                mat_paths = [
+                    p
+                    for p in pkg_paths
+                    if not any([q != p and p.startswith(q + "/") for q in pkg_paths])
+                ]
+            checkouts.append(struct(
+                checkout = checkout,
+                package_name = pkg_names[0],
+                paths = mat_paths,
+            ))
+        plan.append(struct(url = url, resolved_ref = resolved_ref, checkouts = checkouts))
+    return plan
 
 def android_model_schema_error(model, shown, pin_command):
     """Checks whether a decoded `android_model.json` has a readable schema.
@@ -293,6 +378,42 @@ def _hub_impl(ctx):
         )
         for d in dirs:
             _drop_build_files(ctx, root + "/" + d if d else root)
+
+    # Git plugin sources: one fetch per `(url, commit)`, materializing each package's `path` (or
+    # the whole checkout when a project references files outside its own `path`).
+    git_plan = pub_git_plan(model)
+    if git_plan:
+        ws_root = str(ctx.workspace_root)
+        mat_idx = 0
+        for fetch_idx, group in enumerate(git_plan):
+            bare = "_git_bare_%d" % fetch_idx
+            fetch_url = workspace_urls([group.url], ws_root)[0]
+            what = 'android_model "%s"' % _shown(ctx.attr.model)
+            fetch_git(
+                ctx,
+                fetch_url,
+                group.resolved_ref,
+                what,
+                bare = bare,
+                package_name = group.checkouts[0].package_name,
+                rule = "android_model",
+            )
+            for c in group.checkouts:
+                for mat_path in c.paths:
+                    output = "pub/git/" + c.checkout if mat_path == "." else ("pub/git/%s/%s" % (c.checkout, mat_path))
+                    materialize_git(
+                        ctx,
+                        bare,
+                        group.resolved_ref,
+                        mat_path,
+                        c.package_name,
+                        what,
+                        output = output,
+                        archive_name = "_git_mat_%d.tar" % mat_idx,
+                    )
+                    mat_idx += 1
+                    _drop_build_files(ctx, output)
+            ctx.delete(ctx.path(bare))
 
     # Projects of the Bazel workspace other than the app (a library module of the app, a plugin
     # under development): the hub links their directories, so that they build like any plugin and

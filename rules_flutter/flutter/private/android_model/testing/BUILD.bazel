@@ -150,6 +150,26 @@ java_test(
     use_testrunner = False,
 )
 
+# The pubspec.lock git line reader and checkout mapping (`RdfGitLock` in model.init.gradle).
+genrule(
+    name = "rdf_git_lock_java",
+    srcs = ["//flutter/private/android_model/tools:model.init.gradle"],
+    outs = ["RdfGitLock.java"],
+    cmd = "(echo 'package rules_flutter.android;'; awk '/\\/\\/ --- RdfGitLock ---/{f=1;next}/\\/\\/ --- end RdfGitLock ---/{f=0}f{if(!s && /^class /){sub(/^class /, \"public class \"); s=1} print}' $<) > $@",
+)
+
+java_test(
+    name = "git_lock_test",
+    size = "small",
+    srcs = [
+        "GitLockTest.java",
+        ":rdf_git_lock_java",
+    ],
+    javacopts = ["-XepDisableAllChecks"],
+    main_class = "rules_flutter.android.GitLockTest",
+    use_testrunner = False,
+)
+
 # The Gradle fallback's tool against a fake `gradlew`: bundled jars merged, native libraries per ABI,
 # no code, one run at a time without a daemon; checked on every host with a Unix shell.
 java_test(

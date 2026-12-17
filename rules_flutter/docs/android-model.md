@@ -81,7 +81,8 @@ files, `android_pin --check` reports that pin as not current after the upgrade: 
 The rest of `pubspec.lock` is not the Android side's business: a package that is Dart only can be
 added or upgraded without a new pin. The pin holds the list (`android_plugins`: the names
 `.flutter-plugins-dependencies` gives for Android, with the versions of
-`.dart_tool/package_graph.json`, both written by `flutter pub get`), and the build compares it with
+`.dart_tool/package_graph.json`, and for a `git` dependency its `resolved-ref` commit from
+`pubspec.lock`), and the build compares it with
 what the app's `pub_packages` say of the lock; an app that names no lock (`pub_packages` and no
 package of a `flutter.pub` hub in `deps`) is not compared. A plugin of a package only dev
 dependencies reach, which the default `pub_packages` (`@<hub>//packages:main`) leave out and the app
@@ -223,10 +224,15 @@ register_toolchains("@androidndk//:all")
 | `//:app` | split APKs: `base` (manifest, resources, R classes, Maven code, native libraries, assets), one split per Gradle project (its dex), `dart` (`flutter_assets`) | `RdfDexMerge` for the Maven code, one `RdfApk` per split (the `dart` split packs its payload itself) |
 | `//:app_apk` | the whole app as one APK, as `flutter build apk --debug` gives | `RdfDexMerge` per scope, one `RdfApk` |
 
-A plugin of the pub cache is built from its archive, fetched by the hash pub recorded. A project of
-the workspace other than the app (a library module of the app, a plugin under development as a path
-dependency) is built through a link to its directory, so an edit there rebuilds that project only. The
-app's own sources are read in the package that calls `flutter_android_app`.
+A hosted plugin of the pub cache is built from its archive, fetched by the hash pub recorded. A git
+plugin of the pub cache is fetched from its repository at the `url`, `resolved-ref` commit and `path`
+recorded from `pubspec.lock` (shared `(url, commit)` checkouts are fetched once; if a `build.gradle`
+reads files outside its `path` in the same checkout, the whole checkout is materialized; repositories
+with git submodules are refused, and SSH/private repositories use the host git transport
+configuration). A project of the workspace other than the app (a library module of the app, a plugin
+under development as a path dependency) is built through a link to its directory, so an edit there
+rebuilds that project only. The app's own sources are read in the package that calls
+`flutter_android_app`.
 
 A plugin of the pub cache is fetched once more for this, by the same hash, although the pub layer has
 the same archive: the Android model is its own module extension, and a repository of one extension
@@ -713,9 +719,6 @@ repository has, or a module whose file Gradle looks for under a name it does not
 remapped to a Maven coordinate with `resolutionStrategy.eachDependency { useTarget(...) }` is looked up
 as `<requested name>-<version>.aar`). Gradle's own artifact views hide such failures, and the pin used
 to finish without the artifact.
-
-A package of the pub cache that comes from git has no archive to pin, so the pin refuses it, unless
-the project is in `gradle_fallback`: Gradle builds that project itself and the hub reads nothing of it.
 
 `flutter_android_pin(init_scripts = ["//:pin.init.gradle"])` adds init scripts to the pin run only
 (`gradlew -I <script>` after the rules' own), for what the app's Gradle files should not carry for

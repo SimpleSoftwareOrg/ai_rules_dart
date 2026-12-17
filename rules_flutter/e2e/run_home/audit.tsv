@@ -136,6 +136,7 @@ e2e/drive_ios:drive_fail_test	red-twin flutter_drive_test whose driver exits 1; 
 @rules_flutter//flutter/private/android_model/testing:bundle_deflate_test	Java unit test of parallel release app bundle entry deflation (pure JDK); writes temp zips under TEST_TMPDIR only
 @rules_flutter//flutter/private/android_model/testing:crashlytics_test	Java unit test of the Crashlytics mapping file id (pure JDK); starts no program and writes files under TEST_TMPDIR only
 @rules_flutter//flutter/private/android_model/testing:debug_key_test	Java unit test of the checked-in debug keystore (pure JDK); reads it from the class path, starts no program and writes no file
+@rules_flutter//flutter/private/android_model/testing:git_lock_test	Java unit test of the pubspec.lock git line reader extracted from model.init.gradle (pure JDK); starts no program and writes no file
 @rules_flutter//flutter/private/android_model/testing:gradle_aar_test	Java unit test of the Gradle fallback tool; runs a fake gradlew shell script it writes, with GRADLE_USER_HOME and its other files under TEST_TMPDIR only; no Gradle, no network
 @rules_flutter//flutter/private/android_model/testing:gradle_plugins_test	Java unit test of the Gradle plugin list (pure JDK); only reads the model.init.gradle runfile; starts no program and writes no file
 @rules_flutter//flutter/private/android_model/testing:host_paths_test	Java unit test of a path function (pure JDK); starts no program and writes no file
@@ -144,6 +145,7 @@ e2e/drive_ios:drive_fail_test	red-twin flutter_drive_test whose driver exits 1; 
 @rules_flutter//flutter/private/android_model/testing:model_test	Starlark unittest suite of loading a 1.0 android_model.json pin and extra keys; runs under `bazel test`, starts no program and writes no file
 @rules_flutter//flutter/private/android_model/testing:model_test_test_0	generated member of the model_test Starlark unittest suite; runs under `bazel test`, starts no program and writes no file
 @rules_flutter//flutter/private/android_model/testing:model_test_test_1	generated member of the model_test Starlark unittest suite; runs under `bazel test`, starts no program and writes no file
+@rules_flutter//flutter/private/android_model/testing:model_test_test_2	generated member of the model_test Starlark unittest suite; runs under `bazel test`, starts no program and writes no file
 @rules_flutter//flutter/private/android_model/testing:no_compress_test	Java unit test of the zip store list (pure JDK); starts no program and writes no file
 @rules_flutter//flutter/private/android_model/testing:page_size_test	Java unit test of the 16 KB page check (pure JDK); starts no program and writes made-up ELF files and a zip under a temporary directory only
 @rules_flutter//flutter/private/android_model/testing:pin_check_test	Java unit test of the stale-pin check (pure JDK); starts no program and writes files under TEST_TMPDIR only

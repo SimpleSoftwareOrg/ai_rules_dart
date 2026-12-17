@@ -238,6 +238,8 @@ def _path(rooted, local, info):
 def _paths(rooted, local, info):
     return [p for p in [_path(r, local, info) for r in rooted] if p != None]
 
+model_path = _path
+
 def _dex_config(_model, v):
     """How an app variant dexes: the minimum API level, core library desugaring, debug or release."""
     return "m%s%s%s" % (v["min_sdk"], "d" if v.get("core_library_desugaring") else "", "" if v["debuggable"] else "r")

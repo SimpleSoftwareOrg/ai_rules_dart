@@ -773,6 +773,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `test_path` (attribute)
 - `flutter_pub_packages` (rule)
   - `deps` (attribute)
+  - `git_refs` (attribute)
   - `left_out` (attribute)
   - `package_graph` (attribute)
   - `path_packages` (attribute)
