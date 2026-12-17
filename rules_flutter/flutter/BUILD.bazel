@@ -266,6 +266,7 @@ bzl_library(
         "//flutter/private:flutter_pub_scc_spoke",
         "//flutter/private:flutter_pub_spokes",
         "//flutter/private:flutter_pub_tag",
+        "//flutter/private:flutter_pub_windows_libs",
         "//flutter/private:flutter_pubspec",
         "//flutter/private:flutter_sdk_package",
         "//flutter/private:prebuilt_tools",

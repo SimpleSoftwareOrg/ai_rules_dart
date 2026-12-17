@@ -65,14 +65,15 @@
 #     the repo checks in one job. Repo checks: `bazel mod tidy` leaves the lockfile unchanged and
 #     //tools/repo_contents_cache (repos marked reproducible are shared through
 #     the repo contents cache)
-#   e2e-windows:         (main and dispatches only, never on pull requests) hello_world and windows_example (Windows), and other_line's
+#   e2e-windows:         (main and dispatches only, never on pull requests) hello_world, windows_example, and plugin_example's
+#     windows_bundle_build_test (Windows), and other_line's
 #     and oldest_line's widget tests and web builds (its Android targets stay on Linux, as hello_world's)
 # android_example runs in full.yaml (nightly) only: its APK + Kotlin actions
 # would make a push job the longest one.
-# plugin_example runs in full.yaml only: every target it can build under
-# `bazel test //...` is Apple- or Windows-only (its Linux-buildable targets
-# are `manual`-tagged, which `//...` excludes everywhere), so a Linux push
-# run would execute zero tests there. integration_web/integration_linux used
+# plugin_example's Apple targets run in full.yaml only: on Linux every target it
+# can build under `bazel test //...` is Apple- or Windows-only (its Linux-buildable
+# targets are `manual`-tagged, which `//...` excludes everywhere); on Windows,
+# `windows_bundle_build_test` runs in `e2e-windows`. integration_web/integration_linux used
 # to run twice (matrix plus standalone job); now each runs once.
 #
 # CACHES: no job restores a repository cache. The one entry per OS that they
@@ -1702,8 +1703,8 @@ jobs:
           relevant=false
           while IFS= read -r f; do
             case "$f" in
-              # Shared e2e helpers and the four workspaces the Windows job builds.
-              rules_flutter/e2e/_*|rules_flutter/e2e/hello_world/*|rules_flutter/e2e/windows_example/*|rules_flutter/e2e/other_line/*|rules_flutter/e2e/oldest_line/*)
+              # Shared e2e helpers and the workspaces the Windows job builds.
+              rules_flutter/e2e/_*|rules_flutter/e2e/hello_world/*|rules_flutter/e2e/windows_example/*|rules_flutter/e2e/plugin_example/*|rules_flutter/e2e/other_line/*|rules_flutter/e2e/oldest_line/*)
                 echo "windows-relevant: $f"; relevant=true ;;
               # Docs, agent notes, the other module's e2e workspaces and tests that run on
               # no Windows job, the other workflows, and this module's other e2e workspaces.
@@ -1785,7 +1786,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./rules_flutter/.github/actions/android-ndk
         with:
-          when: ${{ matrix.leg == 'windows_example' && 'never' || 'start' }}
+          when: start
       # The output base setup-bazel sets (D:/_bazel) takes precedence over the Windows step's
       # --output_user_root and is as short.
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
@@ -1803,7 +1804,6 @@ jobs:
           New-Item -ItemType Directory -Force "${{ env.DISK_CACHE_DIR }}" | Out-Null
           Add-Content ~/.bazelrc "`nbuild --disk_cache=${{ env.DISK_CACHE_DIR }}"
       - name: Wait for the Android packages
-        if: matrix.leg != 'windows_example'
         uses: ./rules_flutter/.github/actions/android-ndk
         with:
           when: wait
@@ -1909,6 +1909,12 @@ jobs:
         shell: bash
         env: {MSYS2_ARG_CONV_EXCL: "*"}
         run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b test //... --keep_going --test_output=errors
+      - name: bazel test //:windows_bundle_build_test (e2e/plugin_example)
+        if: ${{ !cancelled() && matrix.leg == 'windows_example' }}
+        working-directory: rules_flutter/e2e/plugin_example
+        shell: bash
+        env: {MSYS2_ARG_CONV_EXCL: "*"}
+        run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b test //:windows_bundle_build_test --test_output=errors
       # The listed line that is not the default (Flutter 3.50.1, Dart 3.14.0;
       # the default is 3.47.7): its Windows archives are fetched only here. The widget test and the release web
       # build run; its Android targets (a debug and a release APK) and the Linux

@@ -260,6 +260,26 @@ def plugin_apple_libs_arg(name, apple_macos_srcs_dirs, apple_ios_srcs_dirs):
         model_branch = _MODEL_BRANCH,
     )
 
+def plugin_desktop_libs_arg(name, src_dir, platform):
+    """The `<platform>_libs` select gating a desktop library behind its OS and model setting.
+
+    Returns empty when `plugins_from_model` is on (including exec configuration
+    for `flutter_pub_packages`) so non-desktop apps do not trigger desktop checks.
+    """
+    if not src_dir:
+        return ""
+    return """    {platform}_libs = select({{
+        "@platforms//os:{platform}": [
+            ":{name}_{platform}",
+        ],
+{model_branch}        "//conditions:default": [],
+    }}),
+""".format(
+        name = name,
+        platform = platform,
+        model_branch = _MODEL_BRANCH,
+    )
+
 def plugin_privacy_files_arg(apple_macos_privacy_manifests, apple_ios_privacy_manifests):
     """The `apple_privacy_files` select splitting manifests per platform.
 
@@ -397,13 +417,27 @@ def split_glob_block(srcs_dirs, src_exts, hdr_exts):
 _DESKTOP_HDR_EXTS = ("h", "hh", "hpp")
 _DESKTOP_C_EXTS = ("cc", "cpp", "c")
 
-def desktop_plugin_target(name, src_dir, platform):
+def _format_string_list_attr(attr_name, values):
+    """Renders an indented `attr_name = [...],` block, or empty when `values` is empty."""
+    if not values:
+        return ""
+    lines = ["        " + starlark_string_literal(v) + "," for v in values]
+    return "    {attr_name} = [\n{lines}\n    ],\n".format(
+        attr_name = attr_name,
+        lines = "\n".join(lines),
+    )
+
+def desktop_plugin_target(name, src_dir, platform, linkopts = [], unsupported = []):
     """The `flutter_<platform>_plugin_library` target for one desktop platform.
 
     Args:
         name: Classified lock package name used as the target name prefix.
         src_dir: Plugin source directory globbed for C/C++ sources and headers.
         platform: Desktop platform, either `"linux"` or `"windows"`.
+        linkopts: Windows-only linker flags (`.lib` names) extracted from CMake
+            or overridden by `windows_plugin_link_libs`.
+        unsupported: Diagnostic messages for CMake constructs that could not be
+            statically resolved.
 
     Returns:
         The BUILD snippet text declaring the plugin library target.
@@ -412,18 +446,23 @@ def desktop_plugin_target(name, src_dir, platform):
     # Same shape as above: `name` is a classified lock package name and
     # `platform` is `"linux"` or `"windows"` at every call site.
     srcs, hdrs = split_glob_block([src_dir], _DESKTOP_C_EXTS, _DESKTOP_HDR_EXTS)
+    extra_attrs = ""
+    if platform == "windows":
+        extra_attrs += _format_string_list_attr("linkopts", linkopts)
+    extra_attrs += _format_string_list_attr("unsupported", unsupported)
     return """
 flutter_{platform}_plugin_library(
     name = "{name}_{platform}",
     srcs = {srcs},
     hdrs = {hdrs},
     includes = ["{platform}/include"],
-    visibility = ["//visibility:public"],
+{extra_attrs}    visibility = ["//visibility:public"],
 )""".format(
         name = name,
         platform = platform,
         srcs = srcs,
         hdrs = hdrs,
+        extra_attrs = extra_attrs,
     )
 
 def plugin_extra_loads(apple_macos_srcs_dirs, apple_ios_srcs_dirs, linux_src_dir, windows_src_dir):
@@ -455,7 +494,9 @@ def plugin_extra_targets(
         apple_ios_include_dirs,
         linux_src_dir,
         windows_src_dir,
-        plugin_defines = []):
+        plugin_defines = [],
+        windows_linkopts = [],
+        windows_unsupported = []):
     """The per-platform plugin library targets, joined for the template.
 
     A plugin's Android Kotlin/Java sources are not built from the spoke: an
@@ -471,6 +512,8 @@ def plugin_extra_targets(
         windows_src_dir: Windows C/C++ source dir, or "".
         plugin_defines: Preprocessor defines for the Apple libraries, in the
             order given. Empty emits no attribute.
+        windows_linkopts: Linker flags for the Windows library.
+        windows_unsupported: Unsupported CMake diagnostics for the Windows library.
 
     Returns:
         The rendered per-platform library targets joined with newlines.
@@ -495,7 +538,13 @@ def plugin_extra_targets(
     if linux_src_dir:
         extra_targets.append(desktop_plugin_target(name, linux_src_dir, "linux"))
     if windows_src_dir:
-        extra_targets.append(desktop_plugin_target(name, windows_src_dir, "windows"))
+        extra_targets.append(desktop_plugin_target(
+            name,
+            windows_src_dir,
+            "windows",
+            linkopts = windows_linkopts,
+            unsupported = windows_unsupported,
+        ))
     return "\n".join(extra_targets)
 
 def _apple_swiftpm_mapping_hint(identity, product):

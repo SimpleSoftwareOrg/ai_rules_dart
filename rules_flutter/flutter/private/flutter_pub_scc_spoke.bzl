@@ -91,6 +91,11 @@ load(
     "scc_flutter_test_package_bzl_content",
 )
 load(
+    "//flutter/private:flutter_pub_windows_libs.bzl",
+    "check_windows_link_libs",
+    "resolve_windows_cmake_for_spoke",
+)
+load(
     "//flutter/private:flutter_pubspec.bzl",
     "parse_flutter_plugin_block",
     "plugin_platforms_json",
@@ -327,6 +332,15 @@ def _emit_single_member_build(ctx, name, p, plugin_block):
     apple_for_check = detect_apple_plugin_sources(mctx, name, plugin_block) if has_deps else None
     check_plugin_defines(mctx, name, plugin_block, bool(overlay_content))
     check_plugin_native_deps(mctx, name, apple_for_check, bool(overlay_content))
+    has_win_libs = name in ctx.attr.windows_plugin_link_libs
+    if has_win_libs:
+        desktop_for_check = detect_desktop_plugin_sources(mctx, name, plugin_block) if not overlay_content else None
+        check_windows_link_libs(
+            name,
+            True,
+            desktop_for_check.windows if desktop_for_check else "",
+            bool(overlay_content),
+        )
 
     if name == "test":
         ctx.file("test/flutter_test_package.bzl", scc_flutter_test_package_bzl_content(ctx))
@@ -355,12 +369,22 @@ def _emit_single_member_build(ctx, name, p, plugin_block):
         desktop = detect_desktop_plugin_sources(mctx, name, plugin_block)
         platforms_json = plugin_platforms_json(plugin_block)
 
+    win_cmake = resolve_windows_cmake_for_spoke(
+        mctx,
+        name,
+        desktop.windows if desktop else "",
+        has_override = has_win_libs,
+        override_libs = ctx.attr.windows_plugin_link_libs.get(name, []),
+    )
+
     plugin = struct(
         platforms_json = platforms_json,
         defines = ctx.attr.apple_plugin_defines.get(name, []),
         hook_error = hooks.hook_error,
         link_hook = hooks.link_hook,
         package_files = p.package_files,
+        windows_linkopts = win_cmake.linkopts,
+        windows_unsupported = win_cmake.unsupported,
     )
     member_build = make_scc_member_build_content(
         package_name = name,
@@ -443,6 +467,10 @@ flutter_pub_scc_package = repository_rule(
         "apple_plugin_deps": attr.string_dict(
             default = {},
             doc = "Canonical labels for per-plugin Apple native dependencies.",
+        ),
+        "windows_plugin_link_libs": attr.string_list_dict(
+            default = {},
+            doc = "Windows link library overrides per cycle member.",
         ),
         "overlay_roots": attr.label_list(
             allow_files = True,

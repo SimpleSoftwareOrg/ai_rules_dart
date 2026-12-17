@@ -287,8 +287,8 @@ silently discards every dependency's contribution.""",
         "near_plugins": "tuple[str]: The names of the plugins this target's direct dependencies declare. With `own_plugins`, what an application needs to tell which plugins its own pubspec depends on, without reading the closure.",
         "transitive_native_libs": "depset[File]: Shared libs from plugin native_deps, merged transitively.",
         "apple_plugin_libraries": "depset[struct]: Apple plugin swift_libraries. Each struct has: platform (str: 'macos' | 'ios'), label (Label), cc_info (CcInfo or None), swift_info (SwiftInfo or None), package (str: pub package name). Used by the runner aggregator to merge per-platform link/compile inputs.",
-        "linux_plugin_libraries": "depset[struct]: Linux plugin source bundles. Each struct has: label (Label), srcs (depset[File]), hdrs (depset[File]), include_dirs (depset[str]), package (str). The Linux runner folds these into its compile.",
-        "windows_plugin_libraries": "depset[struct]: Windows plugin source bundles. Each struct has: label (Label), srcs (depset[File]), hdrs (depset[File]), include_dirs (depset[str]), package (str). The Windows runner folds these into its compile.",
+        "linux_plugin_libraries": "depset[struct]: Linux plugin source bundles. Each struct has: label (Label), srcs (depset[File]), hdrs (depset[File]), include_dirs (depset[str]), package (str), unsupported (tuple[str]). The Linux runner folds these into its compile.",
+        "windows_plugin_libraries": "depset[struct]: Windows plugin source bundles. Each struct has: label (Label), srcs (depset[File]), hdrs (depset[File]), include_dirs (depset[str]), package (str), linkopts (tuple[str]), unsupported (tuple[str]). The Windows runner folds these into its compile and link.",
         "apple_privacy_manifests": "depset[File]: Apple `PrivacyInfo.xcprivacy` files contributed by transitive plugins. Apple requires every framework to ship one since iOS 17.4 / macOS 14.4; the macOS / iOS application rules bundle them into `Contents/Resources/<pkg>/PrivacyInfo.xcprivacy` (or the iOS analog) so App Store submission's privacy aggregator picks them up.",
         "data_assets": "depset[FlutterDataAssetInfo]: Per-package Native Assets `DataAsset` declarations of the closure.",
     },
@@ -460,6 +460,7 @@ FlutterLinuxPluginInfo = provider(
         "srcs": "depset[File]: source files to compile.",
         "hdrs": "depset[File]: header files (made available on the include path).",
         "include_dirs": "depset[str]: relative include directories under the plugin package root.",
+        "unsupported": "tuple[str]: diagnostic messages for CMake constructs that could not be statically resolved.",
     },
 )
 
@@ -469,5 +470,7 @@ FlutterWindowsPluginInfo = provider(
         "srcs": "depset[File]: source files to compile.",
         "hdrs": "depset[File]: header files (made available on the include path).",
         "include_dirs": "depset[str]: relative include directories under the plugin package root.",
+        "linkopts": "tuple[str]: Windows linker flags (for example system `.lib` names) collected for the runner link.",
+        "unsupported": "tuple[str]: diagnostic messages for CMake constructs that could not be statically resolved.",
     },
 )

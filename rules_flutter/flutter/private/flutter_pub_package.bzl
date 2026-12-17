@@ -37,12 +37,14 @@ load("@rules_dart//dart/pub/internal:pub_scc.bzl", "spoke_planned_deps_error")
 load("@rules_dart//dart/pub/internal:yaml.bzl", "pubspec_deps", "pubspec_environment_error", "pubspec_sdk_constraint", "yaml_to_json")
 load("//flutter/private:flutter_pub_plugin_defines.bzl", "check_plugin_defines", "plugin_defines_attr")
 load("//flutter/private:flutter_pub_plugin_deps.bzl", "check_plugin_native_deps")
+load("//flutter/private:flutter_pub_windows_libs.bzl", "check_windows_link_libs", "resolve_windows_cmake_for_spoke")
 load("//flutter/private:flutter_pubspec.bzl", "parse_flutter_plugin_block", "plugin_platforms_json", "pubspec_file_roots")
 load(
     ":flutter_pub_apple.bzl",
     _detect_apple_plugin_sources = "detect_apple_plugin_sources",
     _has_files_under = "has_files_under",
     _plugin_apple_libs_arg = "plugin_apple_libs_arg",
+    _plugin_desktop_libs_arg = "plugin_desktop_libs_arg",
     _plugin_extra_loads = "plugin_extra_loads",
     _plugin_extra_targets = "plugin_extra_targets",
     _plugin_privacy_files_arg = "plugin_privacy_files_arg",
@@ -224,7 +226,9 @@ def make_flutter_plugin_build_content(
         data_patterns = [],
         version = "",
         plugin_defines = [],
-        hooks = ""):
+        hooks = "",
+        windows_linkopts = [],
+        windows_unsupported = []):
     """Generate BUILD content for a Flutter plugin spoke.
 
     Emits a `flutter_plugin` plus optional per-platform
@@ -260,6 +264,10 @@ def make_flutter_plugin_build_content(
             libraries, in the order given. Empty emits no attribute.
         hooks: The package's build and link hook attributes
             (`hook_attrs_block`), or "".
+        windows_linkopts: Windows linker flags (`.lib` names) to attach to
+            `flutter_windows_plugin_library`.
+        windows_unsupported: Diagnostic strings for unsupported CMake
+            constructs in `windows/CMakeLists.txt`.
 
     Returns:
         BUILD.bazel content as a string.
@@ -280,14 +288,13 @@ def make_flutter_plugin_build_content(
         linux_src_dir,
         windows_src_dir,
         plugin_defines,
+        windows_linkopts = windows_linkopts,
+        windows_unsupported = windows_unsupported,
     )
 
     apple_libs_arg = _plugin_apple_libs_arg(name, apple_macos_srcs_dirs, apple_ios_srcs_dirs)
-
-    # Branch labels compose the classified package name with fixed
-    # suffixes; nothing walked or declared reaches them unquoted.
-    linux_libs_arg = '    linux_libs = [":%s_linux"],\n' % name if linux_src_dir else ""
-    windows_libs_arg = '    windows_libs = [":%s_windows"],\n' % name if windows_src_dir else ""
+    linux_libs_arg = _plugin_desktop_libs_arg(name, linux_src_dir, "linux")
+    windows_libs_arg = _plugin_desktop_libs_arg(name, windows_src_dir, "windows")
 
     # Apple PrivacyInfo.xcprivacy files: thread through `apple_privacy_files`
     # on the flutter_plugin so they propagate via FlutterInfo to the platform
@@ -878,6 +885,7 @@ def _build_plugin_spoke_content(ctx, pubspec, dep_labels, assets):
     package_name = ctx.attr.package_name
     apple = _detect_apple_plugin_sources(ctx, package_name, pubspec.plugin_block)
     desktop = _detect_desktop_plugin_sources(ctx, package_name, pubspec.plugin_block)
+    win_cmake = resolve_windows_cmake_for_spoke(ctx, package_name, desktop.windows)
 
     # A plugin with `own` in its model gets its resource bundles from it, so the manifests those hold are not also loose.
     own = swiftpm_own_plan(ctx, package_name)
@@ -899,6 +907,8 @@ def _build_plugin_spoke_content(ctx, pubspec, dep_labels, assets):
         windows_src_dir = desktop.windows,
         data_patterns = assets.data_patterns,
         plugin_defines = ctx.attr.plugin_defines,
+        windows_linkopts = win_cmake.linkopts,
+        windows_unsupported = win_cmake.unsupported,
     )
     build_content = apply_apple_native_deps(ctx, package_name, apple, build_content)
     if own:
@@ -1129,6 +1139,17 @@ def _generate_spoke(ctx, pubspec_data = None):
     apple = _detect_apple_plugin_sources(ctx, ctx.attr.package_name, pubspec.plugin_block) if has_deps else None
     check_plugin_defines(ctx, ctx.attr.package_name, pubspec.plugin_block, bool(overlay_content))
     check_plugin_native_deps(ctx, ctx.attr.package_name, apple, bool(overlay_content))
+    has_win_libs = bool(ctx.attr.has_windows_link_libs)
+    if has_win_libs:
+        desktop_for_check = (
+            _detect_desktop_plugin_sources(ctx, ctx.attr.package_name, pubspec.plugin_block) if not overlay_content else None
+        )
+        check_windows_link_libs(
+            ctx.attr.package_name,
+            has_win_libs,
+            desktop_for_check.windows if desktop_for_check else "",
+            bool(overlay_content),
+        )
 
     if overlay_content:
         # An overlay replaces auto-generation entirely.
@@ -1163,6 +1184,14 @@ _FLUTTER_SPOKE_ATTRS = {
         default = None,
     ),
     "plugin_defines": plugin_defines_attr,
+    "windows_link_libs": attr.string_list(
+        doc = "Windows linker library override from `flutter.pub(windows_plugin_link_libs = ...)`.",
+        default = [],
+    ),
+    "has_windows_link_libs": attr.bool(
+        doc = "Whether `flutter.pub(windows_plugin_link_libs = ...)` set an explicit entry (including `[]`) for this package.",
+        default = False,
+    ),
     "overlay_roots": attr.label_list(
         doc = "BUILD.bazel anchors for overlay trees. Each label points at " +
               "an `ext/BUILD.bazel` (or equivalent) that anchors a directory " +

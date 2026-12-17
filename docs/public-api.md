@@ -835,6 +835,7 @@ until it updates this file, so the diff of this file is the API change of the pu
     - `swift_package_resolved` (attribute) **deprecated**
     - `swift_package_sha256` (attribute) **deprecated**
     - `swiftpm_model` (attribute)
+    - `windows_plugin_link_libs` (attribute)
   - tag `swiftpm_model`
     - `lock` (attribute)
     - `model` (attribute)
@@ -1107,6 +1108,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `hdrs` (attribute)
   - `includes` (attribute)
   - `srcs` (attribute)
+  - `unsupported` (attribute)
 - `flutter_linux_registrant_gen` (rule)
   - `application` (attribute)
 - `flutter_linux_runner_lib_gen` (macro or function)
@@ -1325,6 +1327,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `hdrs` (field)
   - `include_dirs` (field)
   - `srcs` (field)
+  - `unsupported` (field)
 - `FlutterNativeLibraryInfo` (provider)
   - `binding_contract` (field) **deprecated**
   - `libraries` (field)
@@ -1367,7 +1370,9 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `FlutterWindowsPluginInfo` (provider)
   - `hdrs` (field)
   - `include_dirs` (field)
+  - `linkopts` (field)
   - `srcs` (field)
+  - `unsupported` (field)
 - `resolve_exec_dart` (macro or function)
   - `ctx` (parameter)
 - `resolve_exec_dart_vm` (macro or function)
@@ -1646,7 +1651,9 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `flutter_windows_plugin_library` (rule)
   - `hdrs` (attribute)
   - `includes` (attribute)
+  - `linkopts` (attribute)
   - `srcs` (attribute)
+  - `unsupported` (attribute)
 - `flutter_windows_registrant_gen` (rule)
   - `application` (attribute)
 - `flutter_windows_runner_lib_gen` (macro or function)

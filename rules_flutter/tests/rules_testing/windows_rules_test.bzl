@@ -3,7 +3,9 @@
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("@rules_testing//lib:analysis_test.bzl", "analysis_test", "test_suite")
+load("@rules_testing//lib:truth.bzl", "matching")
 load("@rules_testing//lib:util.bzl", "TestingAspectInfo")
+load("//flutter:defs.bzl", "flutter_application")
 load("//flutter:providers.bzl", "FlutterWindowsPluginInfo")
 load(
     "//flutter:windows.bzl",
@@ -80,9 +82,27 @@ def _windows_runner_lib_gen_test_impl(env, target):
     for action in [a for a in actions if a.mnemonic == "CppCompile"]:
         pie_flags = [arg for arg in action.argv if arg == "-fPIE"]
         env.expect.that_collection(pie_flags).contains_exactly([])
+        argv = action.argv
+        for flag in ["/U_WIN32_WINNT", "/D_WIN32_WINNT=0x0A00", "/DFLUTTER_PLUGIN_IMPL"]:
+            env.expect.that_collection(argv).contains(flag)
     for action in [a for a in actions if a.mnemonic == "CppLink"]:
         linux_flags = [arg for arg in action.argv if arg in ("-pie", "-Wl,--build-id=sha1")]
         env.expect.that_collection(linux_flags).contains_exactly([])
+        for flag in [
+            "/SUBSYSTEM:WINDOWS",
+            "kernel32.lib",
+            "user32.lib",
+            "gdi32.lib",
+            "winspool.lib",
+            "shell32.lib",
+            "ole32.lib",
+            "oleaut32.lib",
+            "uuid.lib",
+            "comdlg32.lib",
+            "advapi32.lib",
+            "dwmapi.lib",
+        ]:
+            env.expect.that_collection(action.argv).contains(flag)
 
 def _windows_runner_lib_gen_test(name):
     fake_application(
@@ -277,6 +297,123 @@ def _windows_apps_share_app_name_test(name):
         attr_values = {"target_compatible_with": ["@platforms//os:windows"]},
     )
 
+def _windows_runner_with_plugin_libs_test_impl(env, target):
+    env.expect.that_target(target).has_provider(DefaultInfo)
+    expect_action(
+        env,
+        target,
+        "CppCompile",
+        args = ["/U_WIN32_WINNT", "/D_WIN32_WINNT=0x0A00", "/DFLUTTER_PLUGIN_IMPL"],
+    )
+    expect_action(
+        env,
+        target,
+        "CppLink",
+        args = [
+            "/SUBSYSTEM:WINDOWS",
+            "kernel32.lib",
+            "user32.lib",
+            "gdi32.lib",
+            "winspool.lib",
+            "shell32.lib",
+            "ole32.lib",
+            "oleaut32.lib",
+            "uuid.lib",
+            "comdlg32.lib",
+            "advapi32.lib",
+            "dwmapi.lib",
+            "shlwapi.lib",
+        ],
+    )
+
+def _windows_runner_with_plugin_libs_test(name):
+    write_file(
+        name = name + "_main_dart",
+        out = name + "_main.dart",
+        content = ["void main() {}"],
+        tags = ["manual"],
+    )
+    flutter_application(
+        name = name + "_app",
+        main = ":" + name + "_main_dart",
+        package_name = "win_libs_app",
+        deps = ["//flutter/tests/windows_plugin_fixture:good_win_plugin"],
+        tags = ["manual"],
+        target_compatible_with = ["@platforms//os:windows"],
+    )
+    flutter_windows_engine(
+        name = name + "_engine",
+        tags = ["manual"],
+        target_compatible_with = ["@platforms//os:windows"],
+    )
+    flutter_windows_registrant_gen(
+        name = name + "_registrant",
+        application = ":" + name + "_app",
+        tags = ["manual"],
+        target_compatible_with = ["@platforms//os:windows"],
+    )
+    flutter_windows_runner_lib_gen(
+        name = name + "_subject",
+        engine = ":" + name + "_engine",
+        registrant = ":" + name + "_registrant",
+        application = ":" + name + "_app",
+        tags = ["manual"],
+        target_compatible_with = ["@platforms//os:windows"],
+    )
+    analysis_test(
+        name = name,
+        impl = _windows_runner_with_plugin_libs_test_impl,
+        target = name + "_subject",
+        config_settings = _WINDOWS_CONFIG,
+        attr_values = {"target_compatible_with": ["@platforms//os:windows"]},
+    )
+
+def _windows_runner_unsupported_cmake_fails_test_impl(env, target):
+    env.expect.that_target(target).failures().contains_predicate(matching.str_matches("*FetchContent*"))
+
+def _windows_runner_unsupported_cmake_fails_test(name):
+    write_file(
+        name = name + "_main_dart",
+        out = name + "_main.dart",
+        content = ["void main() {}"],
+        tags = ["manual"],
+    )
+    flutter_application(
+        name = name + "_app",
+        main = ":" + name + "_main_dart",
+        package_name = "win_unsupported_app",
+        deps = ["//flutter/tests/windows_plugin_fixture:bad_plugin"],
+        tags = ["manual"],
+        target_compatible_with = ["@platforms//os:windows"],
+    )
+    flutter_windows_engine(
+        name = name + "_engine",
+        tags = ["manual"],
+        target_compatible_with = ["@platforms//os:windows"],
+    )
+    flutter_windows_registrant_gen(
+        name = name + "_registrant",
+        application = ":" + name + "_app",
+        tags = ["manual"],
+        target_compatible_with = ["@platforms//os:windows"],
+    )
+    flutter_windows_runner_lib_gen(
+        name = name + "_subject",
+        engine = ":" + name + "_engine",
+        registrant = ":" + name + "_registrant",
+        application = ":" + name + "_app",
+        tags = ["manual"],
+        target_compatible_with = ["@platforms//os:windows"],
+    )
+    analysis_test(
+        name = name,
+        impl = _windows_runner_unsupported_cmake_fails_test_impl,
+        target = name + "_subject",
+        config_settings = _WINDOWS_CONFIG,
+        expect_failure = True,
+        attr_values = {"target_compatible_with": ["@platforms//os:windows"]},
+    )
+
 def windows_rules_test_suite(name):
     """Direct analysis tests for Windows rules.
 
@@ -289,6 +426,8 @@ def windows_rules_test_suite(name):
             _windows_engine_test,
             _windows_plugin_library_test,
             _windows_runner_lib_gen_test,
+            _windows_runner_with_plugin_libs_test,
+            _windows_runner_unsupported_cmake_fails_test,
             _windows_registrant_gen_test,
             _windows_bundle_test,
             _windows_app_test,

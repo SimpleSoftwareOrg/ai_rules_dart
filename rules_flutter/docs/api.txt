@@ -298,6 +298,7 @@
 @rules_flutter//flutter:extensions.bzl flutter tag pub attr swift_package_resolved LABEL default=None [deprecated]
 @rules_flutter//flutter:extensions.bzl flutter tag pub attr swift_package_sha256 STRING_DICT default={} [deprecated]
 @rules_flutter//flutter:extensions.bzl flutter tag pub attr swiftpm_model LABEL default=None
+@rules_flutter//flutter:extensions.bzl flutter tag pub attr windows_plugin_link_libs STRING_LIST_DICT default={}
 @rules_flutter//flutter:extensions.bzl flutter tag swiftpm_model
 @rules_flutter//flutter:extensions.bzl flutter tag swiftpm_model attr lock LABEL default=None
 @rules_flutter//flutter:extensions.bzl flutter tag swiftpm_model attr model LABEL mandatory
@@ -560,6 +561,7 @@
 @rules_flutter//flutter:linux.bzl flutter_linux_plugin_library attr hdrs LABEL_LIST default=[]
 @rules_flutter//flutter:linux.bzl flutter_linux_plugin_library attr includes STRING_LIST default=[]
 @rules_flutter//flutter:linux.bzl flutter_linux_plugin_library attr srcs LABEL_LIST default=[]
+@rules_flutter//flutter:linux.bzl flutter_linux_plugin_library attr unsupported STRING_LIST default=[]
 @rules_flutter//flutter:linux.bzl flutter_linux_plugin_library rule
 @rules_flutter//flutter:linux.bzl flutter_linux_registrant_gen attr application LABEL mandatory
 @rules_flutter//flutter:linux.bzl flutter_linux_registrant_gen rule
@@ -767,6 +769,7 @@
 @rules_flutter//flutter:providers.bzl FlutterLinuxPluginInfo field hdrs
 @rules_flutter//flutter:providers.bzl FlutterLinuxPluginInfo field include_dirs
 @rules_flutter//flutter:providers.bzl FlutterLinuxPluginInfo field srcs
+@rules_flutter//flutter:providers.bzl FlutterLinuxPluginInfo field unsupported
 @rules_flutter//flutter:providers.bzl FlutterLinuxPluginInfo provider
 @rules_flutter//flutter:providers.bzl FlutterNativeLibraryInfo field binding_contract [deprecated]
 @rules_flutter//flutter:providers.bzl FlutterNativeLibraryInfo field libraries
@@ -809,7 +812,9 @@
 @rules_flutter//flutter:providers.bzl FlutterWebInfo provider
 @rules_flutter//flutter:providers.bzl FlutterWindowsPluginInfo field hdrs
 @rules_flutter//flutter:providers.bzl FlutterWindowsPluginInfo field include_dirs
+@rules_flutter//flutter:providers.bzl FlutterWindowsPluginInfo field linkopts
 @rules_flutter//flutter:providers.bzl FlutterWindowsPluginInfo field srcs
+@rules_flutter//flutter:providers.bzl FlutterWindowsPluginInfo field unsupported
 @rules_flutter//flutter:providers.bzl FlutterWindowsPluginInfo provider
 @rules_flutter//flutter:providers.bzl resolve_exec_dart function
 @rules_flutter//flutter:providers.bzl resolve_exec_dart param ctx mandatory
@@ -1070,7 +1075,9 @@
 @rules_flutter//flutter:windows.bzl flutter_windows_engine rule
 @rules_flutter//flutter:windows.bzl flutter_windows_plugin_library attr hdrs LABEL_LIST default=[]
 @rules_flutter//flutter:windows.bzl flutter_windows_plugin_library attr includes STRING_LIST default=[]
+@rules_flutter//flutter:windows.bzl flutter_windows_plugin_library attr linkopts STRING_LIST default=[]
 @rules_flutter//flutter:windows.bzl flutter_windows_plugin_library attr srcs LABEL_LIST default=[]
+@rules_flutter//flutter:windows.bzl flutter_windows_plugin_library attr unsupported STRING_LIST default=[]
 @rules_flutter//flutter:windows.bzl flutter_windows_plugin_library rule
 @rules_flutter//flutter:windows.bzl flutter_windows_registrant_gen attr application LABEL mandatory
 @rules_flutter//flutter:windows.bzl flutter_windows_registrant_gen rule

@@ -27,6 +27,7 @@ load(":asset_catalog_test.bzl", "asset_catalog_test_suite")
 load(":assets_tool_link_test.bzl", "assets_tool_link_test_suite")
 load(":build_version_defines_test.bzl", "build_version_defines_test_suite")
 load(":cc_runner_compile_test.bzl", "cc_runner_compile_test_suite")
+load(":cmake_read_test.bzl", "cmake_read_test_suite")
 load(":common_test.bzl", "common_test_suite")
 load(":compile_api_test.bzl", "compile_api_test_suite")
 load(":cpp_client_wrapper_test.bzl", "cpp_client_wrapper_test_suite")
@@ -127,6 +128,7 @@ load(":unused_inputs_test.bzl", "unused_inputs_test_suite")
 load(":validation_test.bzl", "validation_test_suite")
 load(":versions_test.bzl", "versions_test_suite")
 load(":web_test.bzl", "web_test_suite")
+load(":windows_plugin_libs_test.bzl", "windows_plugin_libs_test_suite")
 load(":xcframework_plist_test.bzl", "xcframework_plist_test_suite")
 
 # The dependency-floor table is read by the repository lint
@@ -384,6 +386,10 @@ desktop_beta_test_suite(name = "desktop_beta_test")
 linux_runner_defines_test_suite(name = "linux_runner_defines_test")
 
 cc_runner_compile_test_suite(name = "cc_runner_compile_test")
+
+cmake_read_test_suite(name = "cmake_read_test")
+
+windows_plugin_libs_test_suite(name = "windows_plugin_libs_test")
 
 linux_integration_runner_test_suite(name = "linux_integration_runner_test")
 
@@ -687,6 +693,7 @@ _FLUTTER_STARLARK_DATA = [
     "//flutter/tests/unused_inputs_fixture/b:BUILD.bazel",
     "//flutter/tests/unused_inputs_fixture/c:BUILD.bazel",
     "//flutter/tests/unused_inputs_fixture/d:BUILD.bazel",
+    "//flutter/tests/windows_plugin_fixture:BUILD.bazel",
     "BUILD.bazel",
 ] + glob(["*.bzl"])
 
