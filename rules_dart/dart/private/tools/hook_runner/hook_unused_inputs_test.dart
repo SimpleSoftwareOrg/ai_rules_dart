@@ -212,6 +212,20 @@ void main() {
         ),
         ['native_add/lib/unused.dart'],
       );
+      expect(
+        unusedCompileInputs(
+          candidateInputs: const [
+            'native_add/hook/build.dart',
+            'native_add/lib/native_add.dart',
+          ],
+          depfileReads: const [
+            'file:///c:/exec/_main/native_add/hook/build.dart',
+          ],
+          execRoot: r'C:\exec\_main',
+          context: _windows,
+        ),
+        ['native_add/lib/native_add.dart'],
+      );
     });
 
     test('strips <scheme>:/// depfile URIs and matches binRoot outputs', () {
@@ -232,6 +246,21 @@ void main() {
           scheme: 'org-dartlang-root',
           binRoot: 'bazel-out/k8-fastbuild/bin',
           context: _posix,
+        ),
+        ['native_add/lib/unused.dart'],
+      );
+      expect(
+        unusedCompileInputs(
+          candidateInputs: const [
+            'native_add/hook/build.dart',
+            'native_add/lib/unused.dart',
+          ],
+          depfileReads: const [
+            'org-dartlang-root:///native_add/hook/build.dart',
+          ],
+          execRoot: r'C:\exec\_main',
+          scheme: 'org-dartlang-root',
+          context: _windows,
         ),
         ['native_add/lib/unused.dart'],
       );
@@ -349,6 +378,36 @@ void main() {
           context: _posix,
         ),
         ['native_add/hook/unused.dart'],
+      );
+      expect(
+        unusedBuildHookInputs(
+          ownDartInputs: const [
+            'native_add/lib/native_add.dart',
+            'native_add/lib/src/flag.dart',
+            'native_add/tool/other.dart',
+          ],
+          declaredDependencies: [Uri.parse('lib')],
+          execRoot: '/exec/_main',
+          packageRoot: '/exec/_main/native_add',
+          isDirectory: (path) => path == '/exec/_main/native_add/lib',
+          context: _posix,
+        ),
+        ['native_add/tool/other.dart'],
+      );
+      expect(
+        unusedBuildHookInputs(
+          ownDartInputs: const [
+            'native_add/lib/native_add.dart',
+            'native_add/lib/src/flag.dart',
+          ],
+          declaredDependencies: [
+            Uri.file(r'C:\exec\_main\native_add\lib', windows: true),
+          ],
+          execRoot: r'C:\exec\_main',
+          isDirectory: (path) => path == r'C:\exec\_main\native_add\lib',
+          context: _windows,
+        ),
+        isEmpty,
       );
     });
 
