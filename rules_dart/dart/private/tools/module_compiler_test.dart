@@ -5107,6 +5107,160 @@ void main() => print(wrappedTags());
       );
     });
   });
+
+  group('double-slash package URIs', () {
+    setUp(() {
+      _write('pkg/lib/dir/leaf.dart', '''
+String leafValue() => 'leaf-v1';
+''');
+      _write('pkg/lib/pkg.dart', r'''
+import 'package:pkg/dir//leaf.dart';
+
+String greetPkg() => 'pkg:${leafValue()}';
+''');
+    });
+
+    test('compiles cleanly as a library module with zero leftOut', () {
+      _compile(_digestArgs('pkg'));
+      expect(
+        _text('out/pkg.excluded'),
+        '# 3 of 3 libraries compile; the others are left out for the target.\n',
+      );
+      final index =
+          jsonDecode(_text('out/pkg.kmod/index.json')) as Map<String, dynamic>;
+      final List<Map<String, dynamic>> sccs = (index['sccs'] as List)
+          .cast<Map<String, dynamic>>();
+      final Set<String> defined = {
+        for (final Map<String, dynamic> scc in sccs)
+          ...(scc['defines'] as List).cast<String>(),
+      };
+      expect(defined, {
+        'pkg/lib/dir/leaf.dart',
+        'pkg/lib/dir//leaf.dart',
+        'pkg/lib/pkg.dart',
+      });
+      final outlineIndex = jsonDecode(
+        _text('out/pkg.koutline/index.json'),
+      ) as Map<String, dynamic>;
+      expect(outlineIndex['outline'], 'outline.dill');
+      expect(outlineIndex['excluded'], isEmpty);
+      expect(
+        File('${_ws.path}/out/pkg.koutline/outline.dill').existsSync(),
+        isTrue,
+      );
+      expect(
+        _text('out/pkg.klib/.libraries'),
+        allOf(
+          contains('pkg/lib/dir/leaf.dart\tlibrary\n'),
+          contains('pkg/lib/pkg.dart\tlibrary\n'),
+          isNot(contains('\tnone\n')),
+        ),
+      );
+    });
+
+    test('compiles cleanly in an entry module and does not mark the '
+        'double-slash source as unused', () {
+      _compile(_moduleArgs('pkg'));
+      _write('app/lib/dir/leaf.dart', '''
+String appLeaf() => 'app-leaf';
+''');
+      _write('app/bin/main.dart', r'''
+import 'package:app/dir//leaf.dart';
+import 'package:pkg/pkg.dart';
+
+void main() => print('${greetPkg()}|${appLeaf()}');
+''');
+      _compile([
+        ..._common('out/entry.package_config.json', ['pkg', 'app']),
+        '--input-kmod',
+        'out/pkg.koutline',
+        '--source',
+        'org-dartlang-root:///app/bin/main.dart',
+        '--input-source',
+        'app/bin/main.dart',
+        '--input-source',
+        'app/lib/dir/leaf.dart',
+        '--own-source-file',
+        'app/bin/main.dart',
+        '--no-drop',
+        '--output',
+        'out/entry.kmod',
+        '--excluded-output',
+        'out/entry.excluded',
+        '--unused-inputs-list',
+        'out/entry.unused',
+      ]);
+      expect(_unused('entry'), isNot(contains('app/lib/dir/leaf.dart')));
+      expect(
+        _lines(_runLinked('out/entry.kmod', ['out/pkg.kmod'])),
+        'pkg:leaf-v1|app-leaf\n',
+      );
+    });
+
+    test('recompiles cleanly in a kept persistent worker after editing the '
+        'double-slash source', () async {
+      final _Worker worker = await _Worker.start(
+        flags: ['--keep-module-min-sources=1', '--worker-timing'],
+      );
+      final List<String> args = _moduleArgs('pkg', out: 'kept');
+      final ({int exitCode, String output}) first = await worker.request(args);
+      expect(first.exitCode, 0, reason: first.output);
+
+      _edit(
+        'pkg/lib/dir/leaf.dart',
+        "String leafValue() => 'leaf-v1';",
+        "String leafValue() => 'leaf-v2';",
+      );
+      final ({int exitCode, String output}) second = await worker.request(args);
+      expect(second.exitCode, 0, reason: second.output);
+      expect(await worker.close(), 0);
+      final List<String> timingLines = const LineSplitter()
+          .convert(worker.log)
+          .where((l) => l.contains('module_compiler: timing '))
+          .toList();
+      expect(timingLines, hasLength(2));
+      expect(timingLines[0], contains('state=module-fresh'));
+      expect(timingLines[1], contains('state=module-kept'));
+      expect(worker.log, isNot(contains('reused-wrong')));
+
+      _write('app/main.dart', '''
+import 'package:pkg/pkg.dart';
+
+void main() => print(greetPkg());
+''');
+      _compile(_entryArgs('app/main.dart', deps: ['pkg'], out: 'kept'));
+      expect(
+        _lines(_runLinked('kept/entry.kmod', ['kept/pkg.kmod'])),
+        'pkg:leaf-v2\n',
+      );
+
+      _compile(_moduleArgs('pkg', out: 'fresh'));
+      expect(_sameTree('kept/pkg.kmod', 'fresh/pkg.kmod'), isTrue);
+      expect(_sameTree('kept/pkg.koutline', 'fresh/pkg.koutline'), isTrue);
+    });
+
+    test('links and runs when libraries import both single-slash and '
+        'double-slash URIs', () {
+      _write('pkg/lib/canonical.dart', r'''
+import 'package:pkg/dir/leaf.dart';
+
+String greetCanonical() => 'canonical:${leafValue()}';
+''');
+      _compile(_moduleArgs('pkg'));
+      _write('app/main.dart', r'''
+import 'package:pkg/canonical.dart';
+import 'package:pkg/dir/leaf.dart';
+import 'package:pkg/pkg.dart';
+
+void main() => print('${greetPkg()}|${greetCanonical()}|${leafValue()}');
+''');
+      _compile(_entryArgs('app/main.dart', deps: ['pkg']));
+      expect(
+        _lines(_runLinked('out/entry.kmod', ['out/pkg.kmod'])),
+        'pkg:leaf-v1|canonical:leaf-v1|leaf-v1\n',
+      );
+    });
+  });
 }
 
 const _timingEnv = 'RULES_DART_WORKER_TIMING';
