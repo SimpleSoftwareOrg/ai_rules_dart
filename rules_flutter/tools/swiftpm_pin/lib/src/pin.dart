@@ -122,11 +122,8 @@ class Pin {
       );
     }
     final String? resolvedHash = fileSha(app.resolved);
-    if (resolvedHash == null) {
-      throw PinException(
-        '${app.resolved} does not exist. Xcode writes it when it resolves the packages; open the '
-        "app's workspace once, or run `xcodebuild -resolvePackageDependencies`, and commit it",
-      );
+    if (resolvedHash == null && app.resolvedOverride != null) {
+      throw PinException('${app.resolved} does not exist (--resolved)');
     }
     final String toolVersion = await swift.version();
     // Declared host inputs can change what a manifest evaluates to, so they are part of every
@@ -138,10 +135,14 @@ class Pin {
     final String scratch = p.join(cacheDir, 'scratch');
     Directory(scratch).createSync(recursive: true);
 
-    // The root: the generated package, resolved with the app's Package.resolved.
+    // The root: the generated package, resolved with the app's Package.resolved when present.
     final String rootResolved = p.join(generated, 'Package.resolved');
-    if (fileSha(rootResolved) != resolvedHash) {
-      File(app.resolved).copySync(rootResolved);
+    if (resolvedHash != null) {
+      if (fileSha(rootResolved) != resolvedHash) {
+        File(app.resolved).copySync(rootResolved);
+      }
+    } else if (File(rootResolved).existsSync()) {
+      File(rootResolved).deleteSync();
     }
     log('resolving the packages of the plugins (swift package resolve)');
     await swift.package(generated, scratch, ['resolve']);
@@ -154,7 +155,15 @@ class Pin {
     );
     final remote = <String, Map<String, Object?>>{};
     _flatten(tree! as Map<String, Object?>, scratch, remote, isRoot: true);
-    final Map<String, Map<String, Object?>> pins = _readResolved(app.resolved);
+    if (remote.isNotEmpty && resolvedHash == null) {
+      throw PinException(
+        '${app.resolved} does not exist. Xcode writes it when it resolves the packages; open the '
+        "app's workspace once, or run `xcodebuild -resolvePackageDependencies`, and commit it",
+      );
+    }
+    final Map<String, Map<String, Object?>> pins = resolvedHash == null
+        ? const {}
+        : _readResolved(app.resolved);
 
     var evaluatedCount = 0;
     var cachedCount = 0;
@@ -361,7 +370,7 @@ class Pin {
       'schema': modelSchema,
       'toolchain': {'swift': toolVersion, 'manifest_choice': choices},
       'inputs': {
-        'Package.resolved': resolvedHash,
+        'Package.resolved': resolvedHash ?? '',
         'manifests': manifests,
         'host_inputs': {
           'env': hostEnv.toSet().toList()..sort(),

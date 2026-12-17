@@ -626,4 +626,112 @@ void main() {
       expect(File(f.model).existsSync(), isFalse);
     },
   );
+
+  test(
+    'pins local-only SwiftPM plugins cleanly when Package.resolved is absent',
+    () async {
+      final data = Directory(p.join(f.root.path, 'data'))
+        ..createSync(recursive: true);
+      for (final File e in Directory(testdata()).listSync().whereType<File>()) {
+        e.copySync(p.join(data.path, p.basename(e.path)));
+      }
+      File(p.join(data.path, 'deps.json')).writeAsStringSync(
+        jsonEncode({
+          'identity': 'flutterGeneratedPluginSwiftPackage',
+          'name': 'FlutterGeneratedPluginSwiftPackage',
+          'url': '@APP@/ios/Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage',
+          'version': 'unspecified',
+          'path': '@APP@/ios/Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage',
+          'dependencies': [
+            {
+              'identity': 'fake_plugin',
+              'name': 'fake-plugin',
+              'url': '@APP@/plugin',
+              'version': 'unspecified',
+              'path': '@APP@/plugin/ios/fake_plugin',
+              'dependencies': <Object?>[],
+            },
+          ],
+        }),
+      );
+      File(p.join(data.path, 'fake_plugin.dump.json')).writeAsStringSync(
+        jsonEncode({
+          'name': 'fake-plugin',
+          'toolsVersion': {'_version': '5.9.0'},
+          'targets': [
+            {
+              'name': 'fake_plugin',
+              'type': 'regular',
+              'path': 'Sources/fake_plugin',
+              'dependencies': [
+                {
+                  'product': [
+                    'FlutterFramework',
+                    'FlutterFramework',
+                    null,
+                    null,
+                  ],
+                },
+              ],
+              'settings': <Object?>[],
+              'resources': <Object?>[],
+            },
+          ],
+          'products': [
+            {
+              'name': 'fake-plugin',
+              'targets': ['fake_plugin'],
+              'type': {
+                'library': ['automatic'],
+              },
+            },
+          ],
+        }),
+      );
+      File(f.resolved).deleteSync();
+      // A leftover root Package.resolved must be removed when app has none.
+      final staleRoot = File(
+        p.join(
+          f.app,
+          'ios/Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage/Package.resolved',
+        ),
+      )..writeAsStringSync('stale');
+
+      final out = StringBuffer();
+      final err = StringBuffer();
+      final Map<String, String> env = f.environment()
+        ..['STUB_DATA'] = data.path;
+      expect(await runWith(f, env, out, err), 0, reason: '$err');
+      expect(staleRoot.existsSync(), isFalse);
+      final model =
+          jsonDecode(File(f.model).readAsStringSync()) as Map<String, Object?>;
+      expect((model['inputs']! as Map)['Package.resolved'], '');
+      expect(model['packages'], isEmpty);
+      expect(
+        ((model['plugins']! as Map)['fake_plugin']! as Map)['products'],
+        isEmpty,
+      );
+
+      final RunResult checked = await f.run(['--check'], swift: false);
+      expect(checked.code, 0, reason: checked.err);
+    },
+  );
+
+  test(
+    'fails when remote SwiftPM packages exist without Package.resolved or --resolved is missing',
+    () async {
+      File(f.resolved).deleteSync();
+      final RunResult noResolved = await f.run([]);
+      expect(noResolved.code, 1);
+      expect(noResolved.err, contains('does not exist. Xcode writes it'));
+      expect(File(f.model).existsSync(), isFalse);
+
+      final RunResult badFlag = await f.run([
+        '--resolved',
+        'ios/Missing.resolved',
+      ]);
+      expect(badFlag.code, 1);
+      expect(badFlag.err, contains('does not exist (--resolved)'));
+    },
+  );
 }

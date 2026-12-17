@@ -21,6 +21,7 @@ known_failures: []
 launch:
   - device: android_emulator
     target: //:android_release_apk
+    flags: [--config=android]
     id: com.gskinner.flutter.wonders
     built_by: android release apk and app bundle, checked
   - device: ios_simulator

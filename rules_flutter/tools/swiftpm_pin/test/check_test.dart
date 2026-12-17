@@ -304,4 +304,26 @@ void main() {
       expect(strict.out, contains('is current'));
     },
   );
+
+  test(
+    '--check passes for a model pinned without Package.resolved, and flags if Package.resolved later appears',
+    () async {
+      final decoded =
+          jsonDecode(File(f.model).readAsStringSync()) as Map<String, Object?>;
+      (decoded['inputs']! as Map<String, Object?>)['Package.resolved'] = '';
+      File(f.model).writeAsStringSync(jsonEncode(decoded));
+
+      final RunResult staleAppeared = await f.run(['--check'], swift: false);
+      expect(staleAppeared.code, 1);
+      expect(
+        staleAppeared.err,
+        contains('appeared; the model was pinned without one'),
+      );
+
+      File(f.resolved).deleteSync();
+      final RunResult cleanAbsent = await f.run(['--check'], swift: false);
+      expect(cleanAbsent.code, 0, reason: cleanAbsent.err);
+      expect(cleanAbsent.out, contains('is current'));
+    },
+  );
 }

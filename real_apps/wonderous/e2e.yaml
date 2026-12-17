@@ -10,7 +10,7 @@ commands:
     run: bazel run //:android_pin
   - name: android release apk and app bundle, checked
     os: [linux]
-    run: bazel test //:android_release_test //:android_release_bundle_test //:android_application_id_test --test_output=errors
+    run: bazel test --config=android //:android_release_test //:android_release_bundle_test //:android_application_id_test --test_output=errors
     min_tests_executed: 3
   - name: swiftpm pin
     os: [macos]
