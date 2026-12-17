@@ -41,12 +41,12 @@ load("//flutter/private:flutter_pubspec.bzl", "parse_flutter_plugin_block", "plu
 load(
     ":flutter_pub_apple.bzl",
     _detect_apple_plugin_sources = "detect_apple_plugin_sources",
-    _has_files_under = "has_files_under",
     _plugin_apple_libs_arg = "plugin_apple_libs_arg",
     _plugin_extra_loads = "plugin_extra_loads",
     _plugin_extra_targets = "plugin_extra_targets",
     _plugin_privacy_files_arg = "plugin_privacy_files_arg",
 )
+load(":flutter_pub_desktop.bzl", _detect_desktop_plugin_sources = "detect_desktop_plugin_sources")
 load(":flutter_pub_apple_local.bzl", "apply_apple_native_deps")
 load(":flutter_pub_git.bzl", "fetch_git_package")
 load(
@@ -80,29 +80,6 @@ missing_pubspec_refusal = _missing_pubspec_refusal
 parse_pubspec_identity = _parse_pubspec_identity
 pubspec_name_refusal = _pubspec_name_refusal
 pubspec_version_refusal = _pubspec_version_refusal
-
-# C/C++ source extensions for Linux/Windows plugin libraries.
-_DESKTOP_SRC_EXTENSIONS = ("cc", "cpp", "c", "h", "hh", "hpp")
-
-def _detect_desktop_source_dir(ctx, package_name, platform):
-    """Return the Linux/Windows source dir if it contains C/C++ files.
-
-    Pub plugins put Linux sources at `linux/` and Windows sources at
-    `windows/`. We surface a single source dir per platform (the
-    plugin's own conventions); subdirectories like `linux/include/` are
-    swept by the resulting glob.
-
-    Args:
-        ctx: The spoke repository context.
-        package_name: The pub package the sources belong to.
-        platform: `linux` or `windows`.
-
-    Returns:
-        The platform directory when it holds C/C++ files, else `""`.
-    """
-    if _has_files_under(ctx, platform, _DESKTOP_SRC_EXTENSIONS, package_name):
-        return platform
-    return ""
 
 # The non-Dart remainder of `lib/`, emitted verbatim by both spoke
 # generators below — the same partition rules_dart's
@@ -857,21 +834,6 @@ def _spoke_asset_inputs(roots):
         data_patterns = _spoke_data_patterns(roots),
         has_contributions = roots.whole or bool(roots.dirs) or bool(roots.files),
     )
-
-def _detect_desktop_plugin_sources(ctx, package_name, plugin_block):
-    """Detects Linux/Windows sources when pluginClass is set on that platform.
-
-    The plugin's own `linux/`/`windows/` directory is the canonical
-    location. Returns `struct(linux, windows)`.
-    """
-    linux_info = plugin_block.platforms.get("linux", {})
-    windows_info = plugin_block.platforms.get("windows", {})
-    linux_src_dir, windows_src_dir = "", ""
-    if linux_info and linux_info.get("pluginClass", ""):
-        linux_src_dir = _detect_desktop_source_dir(ctx, package_name, "linux")
-    if windows_info and windows_info.get("pluginClass", ""):
-        windows_src_dir = _detect_desktop_source_dir(ctx, package_name, "windows")
-    return struct(linux = linux_src_dir, windows = windows_src_dir)
 
 def _build_plugin_spoke_content(ctx, pubspec, dep_labels, assets):
     """Builds a `flutter_plugin` spoke."""
