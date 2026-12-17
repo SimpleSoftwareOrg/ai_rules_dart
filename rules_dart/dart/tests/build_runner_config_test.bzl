@@ -18,8 +18,8 @@ The last one is about the locks whose targets share what the analyzer computed.
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("//dart:providers.bzl", "DartInfo")
-load("//dart/build_runner/private:build_runner.bzl", "PackageDepsInfo", "build_runner_excluded", "package_deps_aspect")
-load("//dart/build_runner/private:versions.bzl", "shares_analysis")
+load("//dart/build_runner/private:build_runner.bzl", "PackageDepsInfo", "build_runner_excluded", "build_runner_version_error", "package_deps_aspect")
+load("//dart/build_runner/private:versions.bzl", "compat_for_build_runner", "shares_analysis")
 load("//dart/internal:utils.bzl", "dart_package_identity")
 load("//dart/private:dart_info.bzl", "dart_info", "dart_info_no_package")
 
@@ -151,6 +151,52 @@ def _shares_analysis_test_impl(ctx):
 
 _shares_analysis_test = unittest.make(_shares_analysis_test_impl)
 
+def _compat_for_build_runner_test_impl(ctx):
+    env = unittest.begin(ctx)
+    for version, expected in [
+        ("2.15.1", "compat_2_15_1"),
+        ("2.15.1+1", "compat_2_15_1"),
+        ("2.15.2", "compat_2_15_1"),
+        ("2.15.3", "compat_2_15_3"),
+        ("2.16.0", "compat_2_15_3"),
+        ("2.16.1-dev.1", "compat_2_15_3"),
+        ("2.16.1", "compat"),
+        ("2.17.0-dev.1", "compat"),
+        ("2.17.1", "compat"),
+    ]:
+        asserts.equals(env, expected, compat_for_build_runner(version), version)
+    return unittest.end(env)
+
+_compat_for_build_runner_test = unittest.make(_compat_for_build_runner_test_impl)
+
+def _version_error_test_impl(ctx):
+    env = unittest.begin(ctx)
+    missing = build_runner_version_error("pub_deps", "")
+    asserts.true(env, missing != None and "has no build_runner" in missing)
+
+    for ok in ["2.15.1", "2.15.1+1", "2.15.2", "2.15.3", "2.16.0", "2.16.1", "2.17.0-dev.1", "2.17.1"]:
+        asserts.equals(env, None, build_runner_version_error("pub_deps", ok), ok)
+
+    for refused in ["2.15.0", "2.15.1-dev.1", "2.4.13"]:
+        err = build_runner_version_error("pub_deps", refused)
+        asserts.true(env, err != None, "must refuse %s" % refused)
+        asserts.true(env, "has build_runner %s" % refused in err, err)
+        asserts.true(env, "supports build_runner 2.15.1 and later" in err, err)
+        asserts.true(env, "dart pub outdated build_runner analyzer" in err, err)
+
+    held = build_runner_version_error(
+        "old_hub",
+        "2.4.13",
+        holding_packages = ["freezed 2.5.2", "json_serializable 6.8.0"],
+    )
+    asserts.true(env, held != None)
+    asserts.true(env, 'hub "old_hub"' in held, held)
+    asserts.true(env, "freezed 2.5.2, json_serializable 6.8.0" in held, held)
+    asserts.true(env, "dart pub outdated build_runner analyzer" in held, held)
+    return unittest.end(env)
+
+_version_error_test = unittest.make(_version_error_test_impl)
+
 _ROOT_ONLY_EXCLUDES = [
     "bazel-*/**",
     ".git/**",
@@ -211,6 +257,8 @@ def build_runner_config_test_suite(name):
     _one_summary_test(name = name + "_one_summary", target_under_test = ":" + name + "_collect", size = "small")
     _package_deps(name + "_package_deps")
     _shares_analysis_test(name = name + "_shares_analysis", size = "small")
+    _compat_for_build_runner_test(name = name + "_compat_for_build_runner", size = "small")
+    _version_error_test(name = name + "_version_error", size = "small")
     _root_excluded_test(name = name + "_root_excluded", size = "small")
     _explicit_srcs_test(name = name + "_explicit_srcs", target_under_test = _FIXTURE + ":gen", size = "small")
     _default_srcs_test(name = name + "_default_srcs", target_under_test = _FIXTURE + ":gen_default_srcs", size = "small")
@@ -222,6 +270,8 @@ def build_runner_config_test_suite(name):
                 "_one_summary",
                 "_package_deps",
                 "_shares_analysis",
+                "_compat_for_build_runner",
+                "_version_error",
                 "_root_excluded",
                 "_explicit_srcs",
                 "_default_srcs",

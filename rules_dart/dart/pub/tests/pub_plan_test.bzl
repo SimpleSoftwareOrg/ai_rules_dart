@@ -13,7 +13,7 @@ load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
 load("//dart/pub:extensions.bzl", "resolve_pub_packages")
 load("//dart/pub/private:package_graph.bzl", "builder_packages")
 load("//dart/pub/private:pub_emit.bzl", "pub_repo_specs")
-load("//dart/pub/private:pub_lock_hub.bzl", "hub_files_error")
+load("//dart/pub/private:pub_lock_hub.bzl", "build_runner_holding_packages", "hub_files_error", "pub_lock_hub_build_runner_content")
 load(
     "//dart/pub/private:pub_plan.bzl",
     "hosted_plan_key",
@@ -428,6 +428,97 @@ def _own_attributes_test_impl(ctx):
     asserts.equals(env, ["@dart_pub__scc__cyc_a__cyc_b//:cyc_b"], specs["dart_pub__leaf"].attrs["deps"], "an edge into a cycle names the merged repository")
     return unittest.end(env)
 
+def _build_runner_holding_packages_test_impl(ctx):
+    env = unittest.begin(ctx)
+    graph = json.encode({
+        "configVersion": 1,
+        "packages": [
+            {"name": "analyzer", "version": "6.4.1", "dependencies": []},
+            {"name": "build", "version": "2.4.1", "dependencies": ["analyzer"]},
+            {"name": "build_runner", "version": "2.4.13", "dependencies": ["analyzer", "build"]},
+            {"name": "custom_lint", "version": "0.6.4", "dependencies": ["analyzer"]},
+            {"name": "freezed", "version": "3.0.0-0.0.dev", "dependencies": ["build", "source_gen"]},
+            {"name": "helper", "version": "1.0.0", "dependencies": []},
+            {"name": "json_serializable", "version": "6.8.0", "dependencies": ["analyzer", "build"]},
+            {"name": "verify_pkg", "version": "1.2.3", "dependencies": ["build_runner"]},
+        ],
+        "roots": [],
+    })
+    asserts.equals(
+        env,
+        ["custom_lint 0.6.4", "freezed 3.0.0-0.0.dev", "json_serializable 6.8.0", "verify_pkg 1.2.3"],
+        build_runner_holding_packages(graph),
+    )
+    asserts.equals(env, [], build_runner_holding_packages(""))
+
+    with_holding = pub_lock_hub_build_runner_content(
+        "old_hub",
+        "2.4.13",
+        {},
+        ["freezed 3.0.0-0.0.dev", "json_serializable 6.8.0"],
+    )
+    asserts.true(env, "holding_packages = [" in with_holding, with_holding)
+    asserts.true(env, '"freezed 3.0.0-0.0.dev",' in with_holding, with_holding)
+
+    without_holding = pub_lock_hub_build_runner_content("new_hub", "2.15.1", {})
+    asserts.false(env, "holding_packages" in without_holding, without_holding)
+    return unittest.end(env)
+
+def _two_hub_build_runner_test_impl(ctx):
+    env = unittest.begin(ctx)
+    old_graph = {
+        "analyzer": ("6.4.1", "1" * 64, []),
+        "build": ("2.4.1", "2" * 64, ["analyzer"]),
+        "build_runner": ("2.4.13", "3" * 64, ["analyzer", "build"]),
+        "json_serializable": ("6.8.0", "4" * 64, ["analyzer", "build"]),
+    }
+    new_graph = {
+        "analyzer": ("13.3.0", "5" * 64, []),
+        "build": ("4.0.11", "6" * 64, ["analyzer"]),
+        "build_runner": ("2.15.1", "7" * 64, ["analyzer", "build"]),
+        "freezed": ("3.2.0", "8" * 64, ["analyzer", "build"]),
+    }
+    resolution = resolve_pub_packages([], [
+        struct(
+            name = "old_hub",
+            lock = "//old:pubspec.lock",
+            packages = {n: _lock_entry(v[0], v[1]) for n, v in old_graph.items()},
+            on_version_conflict = "error",
+            isolated = True,
+        ),
+        struct(
+            name = "new_hub",
+            lock = "//new:pubspec.lock",
+            packages = {n: _lock_entry(v[0], v[1]) for n, v in new_graph.items()},
+            on_version_conflict = "error",
+            isolated = True,
+        ),
+    ])
+    if resolution.error:
+        fail(resolution.error)
+    old_plans = {
+        n: {"deps": v[2], "sdk": "^3.0.0", "archive_url": "https://pub.dev/%s.tar.gz" % n}
+        for n, v in old_graph.items()
+    }
+    new_plans = {
+        n: {"deps": v[2], "sdk": "^3.0.0", "archive_url": "https://pub.dev/%s.tar.gz" % n}
+        for n, v in new_graph.items()
+    }
+    specs = pub_repo_specs(resolution, [{}, new_plans, old_plans], {})
+    asserts.equals(env, "2.4.13", specs["old_hub"].attrs["build_runner_version"])
+    asserts.equals(env, "2.15.1", specs["new_hub"].attrs["build_runner_version"])
+    asserts.equals(
+        env,
+        ["json_serializable 6.8.0"],
+        build_runner_holding_packages(specs["old_hub"].attrs["package_graph"]),
+    )
+    asserts.equals(
+        env,
+        ["freezed 3.2.0"],
+        build_runner_holding_packages(specs["new_hub"].attrs["package_graph"]),
+    )
+    return unittest.end(env)
+
 _plan_from_listing_test = unittest.make(_plan_from_listing_test_impl)
 _hash_mismatch_test = unittest.make(_hash_mismatch_test_impl)
 _no_hash_test = unittest.make(_no_hash_test_impl)
@@ -441,6 +532,8 @@ _shipped_plan_test = unittest.make(_shipped_plan_test_impl)
 _hub_files_test = unittest.make(_hub_files_test_impl)
 _hub_graph_test = unittest.make(_hub_graph_test_impl)
 _builder_packages_test = unittest.make(_builder_packages_test_impl)
+_build_runner_holding_packages_test = unittest.make(_build_runner_holding_packages_test_impl)
+_two_hub_build_runner_test = unittest.make(_two_hub_build_runner_test_impl)
 
 def pub_plan_test_suite(name):
     small_unittest_suite(
@@ -458,4 +551,6 @@ def pub_plan_test_suite(name):
         _hub_files_test,
         _hub_graph_test,
         _builder_packages_test,
+        _build_runner_holding_packages_test,
+        _two_hub_build_runner_test,
     )

@@ -10,6 +10,7 @@ written by `build_runner_targets` below), so the builders, their versions and
 
 load("@bazel_skylib//lib:paths.bzl", "paths")
 load("//dart:providers.bzl", "DartInfo")
+load("//dart/build_runner/private:versions.bzl", "parse_build_runner_version")
 load("//dart/private:build_settings.bzl", "tool_reset")
 load("//dart/private:common.bzl", "owned_package_records")
 load("//dart/private:dart_analyzer_summary.bzl", "embedder_in_closure")
@@ -38,30 +39,19 @@ BuildRunnerSdkSummaryInfo = provider(
 )
 
 # The oldest `build_runner` the runner compiles with. It calls the engine's
-# internal libraries, which older versions lack or declare differently.
-MIN_BUILD_RUNNER = (2, 16, 1)
+# internal libraries (`BuildSpec`, `BuildStepPlan`, `BuildPaths`), which
+# `2.15.0` and older versions lack or declare differently.
+MIN_BUILD_RUNNER = (2, 15, 1)
 
-def _version_tuple(version):
-    """`2.16.1` as `(2, 16, 1)`; a pre-release sorts below its release."""
-    core = version.split("+")[0]
-    pre = "-" in core
-    core = core.split("-")[0]
-    parts = core.split(".")
-    nums = []
-    for part in parts[:3]:
-        if not part.isdigit():
-            return None
-        nums.append(int(part))
-    if len(nums) != 3:
-        return None
-    return (nums[0], nums[1], nums[2], 0 if pre else 1)
-
-def build_runner_version_error(hub, version):
+def build_runner_version_error(hub, version, holding_packages = []):
     """The message for a lock whose `build_runner` the runner cannot drive.
 
     Args:
       hub: The hub's name.
       version: The locked `build_runner` version, or "" when the lock has none.
+      holding_packages: Optional list of `"<name> <version>"` strings for
+        packages in the lock that depend on `build_runner`, `build`, or
+        `analyzer` and may hold `build_runner` back.
 
     Returns:
       The message, or None when the version is supported.
@@ -72,12 +62,20 @@ def build_runner_version_error(hub, version):
             "`dart_build_runner`. Add it as a dev dependency (`dart pub add dev:build_runner`) " +
             "and run `dart pub get`."
         ) % hub
-    parsed = _version_tuple(version)
+    parsed = parse_build_runner_version(version)
     if parsed == None or parsed < MIN_BUILD_RUNNER + (1,):
-        return (
+        base = (
             "The lock of the pub hub \"%s\" has build_runner %s; `dart_build_runner` supports " +
             "build_runner %s and later. Upgrade it (`dart pub upgrade build_runner`)."
         ) % (hub, version, ".".join([str(n) for n in MIN_BUILD_RUNNER]))
+        if holding_packages:
+            return (
+                base +
+                " Packages in the lock that depend on `build_runner`, `build`, or `analyzer` " +
+                "and may hold it back: %s. Run `dart pub outdated build_runner analyzer` to see " +
+                "which constraints hold them back."
+            ) % ", ".join(holding_packages)
+        return base + " Run `dart pub outdated build_runner analyzer` to see which constraints hold it back."
     return None
 
 def _unavailable_impl(ctx):
@@ -261,7 +259,7 @@ _RUNNER_DEPS = [
     "yaml",
 ]
 
-def build_runner_targets(name, hub, version, builder_packages):
+def build_runner_targets(name, hub, version, builder_packages, holding_packages = []):
     """The targets of a hub's `build_runner` package, written by the hub.
 
     Args:
@@ -275,8 +273,11 @@ def build_runner_targets(name, hub, version, builder_packages):
         file group, for every package of the lock that may define builders
         (it depends on `build`, `build_config` or `source_gen`, and its whole
         closure is in the lock).
+      holding_packages: Optional list of `"<name> <version>"` strings for
+        packages in the lock that depend on `build_runner`, `build`, or
+        `analyzer`.
     """
-    err = build_runner_version_error(hub, version)
+    err = build_runner_version_error(hub, version, holding_packages = holding_packages)
     if err:
         build_runner_unavailable(
             name = name,
@@ -301,12 +302,12 @@ def build_runner_targets(name, hub, version, builder_packages):
         )
         return
 
-    # Which of the two files the lock got (`shares_analysis`), for the e2e tests.
-    native.exports_files(["lib/analysis.dart"], visibility = ["//visibility:public"])
+    # Which of the analysis/compat files the lock got, for the e2e tests.
+    native.exports_files(["lib/analysis.dart", "lib/compat.dart"], visibility = ["//visibility:public"])
     _dart_library(
         name = "runner_lib",
         package_name = "rules_dart_build_runner",
-        srcs = ["lib/analysis.dart", "lib/declared_paths.dart", "lib/runner.dart"],
+        srcs = ["lib/analysis.dart", "lib/compat.dart", "lib/declared_paths.dart", "lib/runner.dart"],
         language_version = "3.4",
         visibility = ["//visibility:public"],
         deps = ["//:" + d for d in _RUNNER_DEPS],

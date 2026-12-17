@@ -93,6 +93,7 @@ import 'package:watcher/watcher.dart' show ChangeType;
 import 'package:yaml/yaml.dart';
 
 import 'analysis.dart';
+import 'compat.dart';
 import 'declared_paths.dart';
 
 /// Entry point called by the generated `entry.dart`.
@@ -1174,8 +1175,12 @@ class _TargetState {
     }
 
     updateInputs(model);
-    final filtered = await series.filterChanges(changes);
-    final accepted = {for (final c in filtered.accepted) c.id};
+    final accepted = await filterAcceptedChanges(
+      series,
+      changes,
+      root: model.root,
+    );
+    if (accepted == null) return null;
     final lost = changes.any(
       (c) =>
           !accepted.contains(c.id) &&
@@ -1295,7 +1300,7 @@ class _TargetState {
       }
     }
     final errors = <String>[];
-    final globs = result.buildState?.incremental.globResults.keys ?? const [];
+    final globs = evaluatedGlobs(result);
     for (final globId in globs) {
       if (globId.package != root) continue;
       final glob = Glob(globId.glob);

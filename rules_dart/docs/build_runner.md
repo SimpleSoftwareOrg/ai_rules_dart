@@ -45,7 +45,7 @@ the same bytes as `dart run build_runner build`.
 
 ## Setup
 
-The lock needs `build_runner` 2.16.1 or later, plus the builder packages you use
+The lock needs `build_runner` 2.15.1 or later, plus the builder packages you use
 (usually as dev dependencies):
 
 ```sh
@@ -463,10 +463,11 @@ A lock without `build_runner` fails every target that uses its runner:
 The lock of the pub hub "pub_deps" has no build_runner, which runs the builders of `dart_build_runner`. Add it as a dev dependency (`dart pub add dev:build_runner`) and run `dart pub get`.
 ```
 
-A lock with `build_runner` older than 2.16.1:
+A lock with `build_runner` older than 2.15.1 names any packages in the lock that
+depend on `build_runner`, `build`, or `analyzer` and may hold it back:
 
 ```text
-The lock of the pub hub "pub_deps" has build_runner 2.16.0; `dart_build_runner` supports build_runner 2.16.1 and later. Upgrade it (`dart pub upgrade build_runner`).
+The lock of the pub hub "pub_deps" has build_runner 2.4.13; `dart_build_runner` supports build_runner 2.15.1 and later. Upgrade it (`dart pub upgrade build_runner`). Packages in the lock that depend on `build_runner`, `build`, or `analyzer` and may hold it back: build_resolvers 2.4.2, build_runner_core 7.3.2, dart_style 2.3.6, json_serializable 6.8.0, source_gen 1.5.0, source_helper 1.3.5. Run `dart pub outdated build_runner analyzer` to see which constraints hold them back.
 ```
 
 A file in `outs` that no builder writes:
@@ -511,13 +512,42 @@ Other checks:
 
 - Gazelle predicts the generated files from the sources; see
   [Gazelle](#gazelle) for where the prediction can be wrong.
-- Verified with `build_runner` 2.16.1 (rules_dart's e2e) and 2.17.1
-  (rules_flutter's e2e). The runner does not compile with older versions, so a
-  lock with one is refused. With `analyzer` 14.5 or later, take `build_runner`
-  2.16.2 or later: 2.16.1 itself does not compile with those.
+- Verified with `build_runner` 2.15.1 (`rules_dart/e2e/build_runner/v2_15_1`),
+  2.16.1 (`rules_dart/e2e/build_runner`) and 2.17.1 (`rules_flutter/e2e/build_runner`).
+  With `analyzer` 14.5 or later, take `build_runner` 2.16.2 or later: 2.16.1
+  itself does not compile with those.
 - Targets share analysis with `build_runner` 2.16.1, 2.16.2 and 2.17.1 together
   with `analyzer` 14.1.0 or 14.3.0 to 14.7.0. Each worker keeps up to 512 MB of
   it per SDK summary.
+
+### Tested `build_runner` versions
+
+| `build_runner`  | Status    | Analysis sharing | Notes                                                                                                                                                                         |
+| --------------- | --------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `2.17.1`        | Supported | Shared           | Verified in `rules_flutter/e2e/build_runner` (`analyzer` 14.7.0).                                                                                                             |
+| `2.16.1–2.16.2` | Supported | Shared           | `2.16.1` verified in `rules_dart/e2e/build_runner` (`analyzer` 14.1.0); use `2.16.2+` for `analyzer` 14.5+.                                                                   |
+| `2.15.3–2.16.0` | Supported | Per-target       | Uses compat shim (`List<AssetChange>` filter + `actualStepResults` globs; non-root file deletes drop worker state).                                                           |
+| `2.15.1–2.15.2` | Supported | Per-target       | `2.15.1` verified in `rules_dart/e2e/build_runner` (`v2_15_1`, `kept_state_2_15_1_test`, `analyzer` 13.3.0).                                                                  |
+| `<= 2.15.0`     | Refused   | —                | `2.15.0` / `2.14.x` lack `BuildSpec`, `BuildStepPlan`, `BuildPlan.load(spec)`, and `ReaderWriter.using(...)`; `2.13.x` / `2.11.x` also lack `BuildPaths` and `ResolversImpl`. |
+
+### Upgrade `build_runner` first
+
+When `dart pub upgrade build_runner` leaves `build_runner` on an older version,
+another package's constraint on `build_runner`, `build`, or `analyzer` is holding
+it back. Check what is blocking the solve and upgrade in dependency order:
+
+```sh
+dart pub outdated build_runner analyzer
+```
+
+Upgrade `build_runner` and `analyzer` first, then the generator packages that
+pin them—usually in this order:
+
+1. `analyzer` (and `build_runner` itself)
+2. `freezed` (and `freezed_annotation`)
+3. `json_serializable` (and `json_annotation`)
+4. `riverpod` (and `riverpod_generator` / `riverpod_annotation`)
+
 - If a library names a `part` whose file is missing, and you move declarations
   from another part into that file or back, a worker may keep the old order of
   the generated members. Such a library does not compile; the file is right
