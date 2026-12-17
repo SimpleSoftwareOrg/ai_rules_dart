@@ -34,10 +34,11 @@ android_model = use_extension("@rules_flutter//flutter:android.bzl", "android_mo
         "stale",
         "unsupported",
         "variant",
+        "warnings",
     ]
 ]
 
-use_repo(android_model, "am_fixture_ok_1.0_ok-1.0", "red_above", "red_localrepo", "red_nomanifest", "red_nopin", "red_schema", "red_stale", "red_unsupported", "red_variant")
+use_repo(android_model, "am_fixture_ok_1.0_ok-1.0", "red_above", "red_localrepo", "red_nomanifest", "red_nopin", "red_schema", "red_stale", "red_unsupported", "red_variant", "red_warnings")
 
 # Maven artifacts whose first address refuses: mirror_cases.bzl.
 mirror = use_extension("//:mirror_cases.bzl", "mirror")

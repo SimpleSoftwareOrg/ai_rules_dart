@@ -185,4 +185,4 @@ Delete `MODULE.bazel`, `MODULE.bazel.lock`, `BUILD.bazel`, `.bazelversion`, `.ba
 ## What Bazel does not do yet
 
 - **Analyzer plugins (`riverpod_lint`, `bloc_lint`, `custom_lint`)** are not run by Bazel's `dart_analyze` aspect; keep stock `dart analyze` in CI if you rely on them.
-- **Gradle dynamic feature modules, asset packs, and `generateLocaleConfig`** are left out of the Android model build.
+- **Gradle dynamic feature modules, asset packs, and `generateLocaleConfig`** print a warning once and are left out of the Android model build.
