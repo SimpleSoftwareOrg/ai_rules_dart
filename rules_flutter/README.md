@@ -790,7 +790,7 @@ flutter_macos_app(
 | `runner_deps` | `swift_library` targets linked into the runner. See [App Intents](#app-intents). |
 | `runner_provided_plugins` | Pub package names of plugins whose native code the runner provides itself, in `runner_deps`. Their Apple plugin libraries from the pub hub are neither built nor linked; the registrant still registers them. See [Plugins the runner provides](#plugins-the-runner-provides). |
 
-The output is a `.zip` holding the `.app` bundle, which contains `FlutterMacOS.framework`, `App.framework`, and `flutter_assets/` (see [Outputs](#outputs)).
+The output is a `.zip` holding the `.app` bundle, which contains `FlutterMacOS.framework`, `App.framework`, and `flutter_assets/` (see [Outputs](#outputs)). To run the app directly on a Mac, pass CLI flags with `bazel run //:my_app -- --some-app-argument` (the rule's `args` attribute works automatically; for hot reload, use `flutter_dev` in [The dev loop](#the-dev-loop)).
 
 One build makes the app for one CPU type, the one of the Mac that builds it. `flutter build macos --release` makes a universal app; these rules do not. `--macos_cpus` with two CPU types (`arm64,x86_64`) fails at analysis, because `App.framework` would hold the Dart code for one of them only and the app would not start on the other Mac. For an Intel app, build on an Intel Mac; for Apple silicon, on an Apple silicon Mac.
 
@@ -1559,6 +1559,14 @@ my_app_linux/
 
 **Plugins.** Pub plugins with C/C++ sources directly under `linux/` and a `pluginClass` compile into the runner against GTK3 and the engine headers, and Dart build hooks (`hook/build.dart`) bundle into `lib/`. `linux/CMakeLists.txt` is not read, so extra system libraries, custom compiler flags, CMake downloads, bundled `.so` lists, and FFI `src/` builds need an overlay or a custom runner; see [Plugin support on Linux](docs/plugin-support.md#linux).
 
+**Run.** On Linux, start the compiled app directly and pass CLI flags after `--`:
+
+```sh
+bazel run //:my_app_linux -- --some-app-argument
+```
+
+The rule's `args` attribute works automatically. For hot reload, use `flutter_dev` (see [The dev loop](#the-dev-loop)). `bazel run` on another OS prints a clear error instead of starting the binary.
+
 **Cross-compiling from macOS** works in debug mode only, because Flutter publishes no cross-compiling `gen_snapshot` for desktop targets. See [Cross-compiling](#cross-compiling).
 
 ```sh
@@ -1625,6 +1633,14 @@ my_app_windows/
 ```
 
 **Plugins.** Pub plugins with C/C++ sources directly under `windows/` and a `pluginClass` are wired into the runner against the default Win32 libraries (`user32.lib`, `ole32.lib`, `dwmapi.lib`, `shell32.lib`, `advapi32.lib`) and the engine headers. `windows/CMakeLists.txt` is not read, so extra system libraries, NuGet packages, custom compiler flags, CMake downloads, bundled `.dll` lists, and FFI `src/` builds need an overlay or a custom `cc_binary` runner (and pub-plugin Windows bundles are not yet run in CI); see [Plugin support on Windows](docs/plugin-support.md#windows).
+
+**Run.** On Windows, start the compiled app directly (no bash required) and pass CLI flags after `--`:
+
+```sh
+bazel run //:my_app_windows -- --some-app-argument
+```
+
+The rule's `args` attribute works automatically. For hot reload, use `flutter_dev` (see [The dev loop](#the-dev-loop)). `bazel run` on another OS prints a clear error instead of starting the binary.
 
 <details>
 <summary>Composable rules</summary>

@@ -35,6 +35,7 @@ load(":define_flagfiles_test.bzl", "define_flagfiles_test_suite")
 load(":defines_config_test.bzl", "defines_config_test_suite")
 load(":defines_files_test.bzl", "defines_files_test_suite")
 load(":desktop_beta_test.bzl", "desktop_beta_test_suite")
+load(":desktop_run_test.bzl", "desktop_run_test_suite")
 load(":engine_artifacts_repo_test.bzl", "engine_artifacts_repo_test_suite")
 load(":facade_reexports_test.bzl", "facade_reexports_test_suite")
 load(":flavor_ios_test.bzl", "flavor_ios_test_suite")
@@ -377,6 +378,26 @@ platform_bundle_test_suite(name = "platform_bundle_test")
 prebuilt_tools_test_suite(name = "prebuilt_tools_test")
 
 desktop_beta_test_suite(name = "desktop_beta_test")
+
+desktop_run_test_suite(name = "desktop_run_test")
+
+dart_test(
+    name = "desktop_launcher_test",
+    size = "small",
+    data = [
+        "//flutter/private/tools:desktop_launcher.bat.tpl",
+        "//flutter/private/tools:desktop_launcher.sh.tpl",
+    ],
+    env = {
+        "DESKTOP_LAUNCHER_BAT": "$(rlocationpath //flutter/private/tools:desktop_launcher.bat.tpl)",
+        "DESKTOP_LAUNCHER_SH": "$(rlocationpath //flutter/private/tools:desktop_launcher.sh.tpl)",
+    },
+    main = "desktop_launcher_test.dart",
+    deps = [
+        "@rules_dart//dart/runfiles",
+        "@tool_deps//:test",
+    ],
+)
 
 linux_runner_defines_test_suite(name = "linux_runner_defines_test")
 

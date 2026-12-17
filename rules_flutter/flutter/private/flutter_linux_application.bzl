@@ -26,6 +26,7 @@ load("//flutter:providers.bzl", "FlutterApplicationInfo")
 load("//flutter/private:cc_runner_compile.bzl", "compile_and_link_runner", "make_runner_engine", "make_runner_extras", "make_runner_flags")
 load("//flutter/private:common.bzl", "compute_desktop_bundle_copies", "make_desktop_bundle_artifacts", "make_desktop_bundle_libs", "resolve_exec_dart_vm", "resolve_flutter_sdk_info")
 load("//flutter/private:desktop_beta.bzl", "REGISTRANT_CHECK_ATTRS", "desktop_beta_notice", "registrant_check", "shown_label")
+load("//flutter/private:desktop_launcher.bzl", "DESKTOP_LAUNCHER_ATTRS", "create_desktop_launcher")
 load("//flutter/private:engine_helpers.bzl", "find_engine_header_dir", "linux_multiarch_triple")
 
 visibility(["//flutter/..."])
@@ -639,35 +640,45 @@ def _flutter_linux_bundle_impl(ctx):
         # buildifier: disable=print
         print(desktop_beta_notice(shown_label(ctx.label), "linux", app_name, app_info.plugins))
 
-    return [DefaultInfo(files = depset([bundle_dir]))]
+    launcher_info = create_desktop_launcher(ctx, bundle_dir, app_name, "linux", dart_exe = dart_exe)
+
+    return [DefaultInfo(
+        files = depset([bundle_dir]),
+        executable = launcher_info.executable,
+        runfiles = launcher_info.runfiles,
+    )]
 
 flutter_linux_bundle_rule = rule(
     implementation = _flutter_linux_bundle_impl,
-    attrs = {
-        "application": attr.label(
-            doc = "A flutter_application target providing the compiled artifacts.",
-            mandatory = True,
-            providers = [FlutterApplicationInfo],
-        ),
-        "runner": attr.label(
-            doc = "A pre-compiled runner executable (from flutter_linux_runner_lib_gen or cc_binary).",
-            mandatory = True,
-        ),
-        "app_name": attr.string(
-            doc = "Name of the application binary and bundle directory (defaults to target name). The bundle directory sits under a directory named after the target, `<target name>/<app_name>`, so bundles in one package may share an `app_name`.",
-        ),
-        "_bundle_tool": attr.label(
-            default = Label("//flutter/private/tools:bundle_app"),
-            executable = True,
-            cfg = "exec",
-            doc = "Bundler binary assembling the Linux application directory.",
-        ),
-        "_desktop_beta_notice": attr.label(
-            default = Label("//flutter:desktop_beta_notice"),
-            providers = [BuildSettingInfo],
-            doc = "Whether to print the notice that Linux apps are beta.",
-        ),
-    },
+    executable = True,
+    attrs = dict(
+        {
+            "application": attr.label(
+                doc = "A flutter_application target providing the compiled artifacts.",
+                mandatory = True,
+                providers = [FlutterApplicationInfo],
+            ),
+            "runner": attr.label(
+                doc = "A pre-compiled runner executable (from flutter_linux_runner_lib_gen or cc_binary).",
+                mandatory = True,
+            ),
+            "app_name": attr.string(
+                doc = "Name of the application binary and bundle directory (defaults to target name). The bundle directory sits under a directory named after the target, `<target name>/<app_name>`, so bundles in one package may share an `app_name`.",
+            ),
+            "_bundle_tool": attr.label(
+                default = Label("//flutter/private/tools:bundle_app"),
+                executable = True,
+                cfg = "exec",
+                doc = "Bundler binary assembling the Linux application directory.",
+            ),
+            "_desktop_beta_notice": attr.label(
+                default = Label("//flutter:desktop_beta_notice"),
+                providers = [BuildSettingInfo],
+                doc = "Whether to print the notice that Linux apps are beta.",
+            ),
+        },
+        **DESKTOP_LAUNCHER_ATTRS
+    ),
     toolchains = [
         "@rules_flutter//flutter:toolchain_type",
         config_common.toolchain_type("@rules_flutter//flutter/private:desktop_engine_toolchain_type", mandatory = False),

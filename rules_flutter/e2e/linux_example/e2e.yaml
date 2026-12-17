@@ -18,7 +18,16 @@ commands:
       output_not_contains: apps are beta
   - name: test all targets
     run: bazel test //... --test_output=errors
-    min_tests_executed: 5
+    min_tests_executed: 6
+  - name: bazel run executes Linux bundle with args and forwarded CLI flags
+    os: [linux]
+    run: bazel run //:run_smoke_app -- --cli-flag "two words"
+    expect:
+      exit_code: 0
+      output_contains:
+        - "ARG[1]=--from-args-attr"
+        - "ARG[2]=--cli-flag"
+        - "ARG[3]=two words"
   - name: modular debug kernel is consistent and loads in the dart VM
     run: bazel test //:kernel_consistency_test --test_output=errors
     min_tests_executed: 1

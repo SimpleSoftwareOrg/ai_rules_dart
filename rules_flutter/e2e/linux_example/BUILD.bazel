@@ -1,4 +1,5 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options", "dart_binary", "dart_test")
 load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_library")
 load(
@@ -160,6 +161,33 @@ dart_test(
     size = "small",
     data = [":app_bazel_runner"],
     main = "test/verify_window_title_test.dart",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+cc_binary(
+    name = "run_smoke_runner",
+    srcs = ["test/smoke_runner.cc"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+flutter_linux_bundle(
+    name = "run_smoke_app",
+    app_name = "Smoke App",
+    application = ":app_flutter",
+    args = ["--from-args-attr"],
+    runner = ":run_smoke_runner",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+dart_test(
+    name = "verify_bazel_run_test",
+    size = "small",
+    data = [
+        ":app",
+        ":app_bazel_runner",
+        ":run_smoke_app",
+    ],
+    main = "test/verify_bazel_run_test.dart",
     target_compatible_with = ["@platforms//os:linux"],
 )
 
