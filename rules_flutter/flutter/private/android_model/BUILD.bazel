@@ -18,7 +18,10 @@ exports_files(
         "extension.bzl",
         "targets.bzl",
     ],
-    visibility = ["//flutter/tests:__pkg__"],
+    visibility = [
+        "//docs:__pkg__",
+        "//flutter/tests:__pkg__",
+    ],
 )
 
 # The build actions and the provider a test runner reads from an app's APK.

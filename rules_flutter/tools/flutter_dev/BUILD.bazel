@@ -40,6 +40,11 @@ dart_binary(
     deps = _DEPS,
 )
 
+exports_files(
+    ["lib/src/stock_tool.dart"],
+    visibility = ["//docs:__pkg__"],
+)
+
 # The end-to-end check of the dev loop with the debug agent: drives an app started with
 # `flutter_dev run --machine` through every `ext.rules_flutter.*` command, before and after a hot
 # restart (README.md, "Driving the app from a script"). Needs a device and the stock tool:

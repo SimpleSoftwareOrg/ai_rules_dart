@@ -11,6 +11,15 @@ exports_files(
     visibility = ["//flutter/tests:__pkg__"],
 )
 
+exports_files(
+    [
+        "flutter_assets_tool.bzl",
+        "swiftpm_swift_version.bzl",
+        "versions.bzl",
+    ],
+    visibility = ["//docs:__pkg__"],
+)
+
 # The arm64 simulator platform add-to-app xcframeworks build their simulator
 # slice from. The public `//flutter/platforms` set predates Apple silicon
 # simulators and names only `ios_x64`; keeping this one private avoids growing

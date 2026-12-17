@@ -7,7 +7,10 @@ exports_files(
         "BUILD.bazel",
         "extension.bzl",
     ],
-    visibility = ["//flutter/tests:__pkg__"],
+    visibility = [
+        "//docs:__pkg__",
+        "//flutter/tests:__pkg__",
+    ],
 )
 
 # The setting an app with a model is built under is `//flutter/private/settings:plugins_from_model`: it is

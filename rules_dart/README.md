@@ -13,7 +13,7 @@
 
 # Bazel rules for Dart
 
-Bazel rules (`ai_rules_dart`, `@rules_dart`) for Dart libraries, binaries, tests, pub packages, analysis, formatting, codegen, and web builds. Core Dart rules, pub locks, and testing are **stable**; Apple-OS build hooks and Gazelle package-split modes are **beta** ([support policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/SUPPORT.md)). **Requirements:** Bazel `9.3.0`+ (`.bazelversion` below); `dart.toolchain` fetches Dart `3.14.2`; Linux C build hooks or `dart_code_asset` also need a C/C++ toolchain.
+Bazel rules (`ai_rules_dart`, `@rules_dart`) for Dart libraries, binaries, tests, pub packages, analysis, formatting, codegen, and web builds. Core Dart rules, pub locks, and testing are **stable**; Apple-OS build hooks and Gazelle package-split modes are **beta** ([support policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/SUPPORT.md)). **Requirements:** Bazel `9.3.0`+ (`.bazelversion` below); `dart.toolchain` fetches Dart `3.14.2`; Linux C build hooks or `dart_code_asset` also need a C/C++ toolchain. Common errors and fixes: [Troubleshooting](docs/troubleshooting.md).
 
 ## Quick start
 
@@ -99,11 +99,13 @@ bazel test //...
 | Web / JS / WASM                  | [Web compilation](#web-compilation)                                                                                                             |
 | Native / FFI assets              | [Build hooks](docs/pub.md#build-hooks), [Recorded uses and link hooks](#recorded-uses-and-link-hooks), [`e2e/ext_exemplar/`](e2e/ext_exemplar/) |
 | Gazelle                          | [BUILD file generation with Gazelle](#build-file-generation-with-gazelle)                                                                       |
+| Troubleshooting                  | [Common error messages and fixes](docs/troubleshooting.md)                                                                                      |
 
 ## Contents
 
 - [Quick start](#quick-start)
 - [Next step](#next-step)
+- [Troubleshooting](docs/troubleshooting.md)
 - [Installation](#installation)
   - [Upgrading](#upgrading)
 - [Usage](#usage)

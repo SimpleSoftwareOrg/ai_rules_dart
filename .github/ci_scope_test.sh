@@ -214,9 +214,10 @@ inert_reference_hits() {
       *.md | */ai-docs/* | */docs/*.md | rules_dart/tools/closed_outlines_survey.sh) ;;
       *) continue ;;
     esac
-    # rules_dart never reads rules_flutter, so a rules_flutter path is a name only when Flutter calls it inert.
+    # rules_dart never reads rules_flutter, and rules_flutter only loads
+    # @rules_dart//dart/... (never rules_dart/docs/*).
     local mods="dart flutter"
-    case "$f" in rules_flutter/*) mods=flutter ;; esac
+    case "$f" in rules_flutter/*) mods=flutter ;; rules_dart/docs/*) mods=dart ;; esac
     for m in $mods; do
       if printf '%s\n' "$f" | bash "$script" "$m" >/dev/null 2>&1; then
         printf '%s\n' "$f"

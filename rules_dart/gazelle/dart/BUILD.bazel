@@ -47,3 +47,8 @@ go_test(
     ],
     embed = [":dart"],
 )
+
+exports_files(
+    ["pub_hub.go"],
+    visibility = ["//docs:__pkg__"],
+)
