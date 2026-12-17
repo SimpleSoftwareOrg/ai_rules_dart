@@ -96,7 +96,8 @@ class App {
     return result;
   }
 
-  /// The iOS plugins by name with their directory (the pub package's root), from `pluginsFile`.
+  /// The iOS plugins with native builds by name with their directory (the pub package's root), from
+  /// `pluginsFile`. Entries with `native_build: false` (e.g. FFI/Dart-only plugins) are skipped.
   Map<String, String> iosPlugins() {
     requirePubGet();
     final Object? decoded;
@@ -111,6 +112,7 @@ class App {
     if (ios is List) {
       for (final Object? plugin in ios) {
         if (plugin is Map &&
+            plugin['native_build'] != false &&
             plugin['name'] is String &&
             plugin['path'] is String) {
           result[plugin['name'] as String] = p.normalize(
