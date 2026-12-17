@@ -22,6 +22,7 @@ dart_binary(
         "hook_bundle.dart",
         "hook_c_compiler.dart",
         "hook_file_system.dart",
+        "hook_unused_inputs.dart",
     ],
     code_assets_from_deps = False,
     compile_mode = "aot-snapshot",
@@ -107,6 +108,19 @@ dart_test(
     main = "hook_bundle_test.dart",
     deps = [
         "@ext_pub_deps//:code_assets",
+        "@ext_pub_deps//:test",
+    ],
+)
+
+# Depfile parsing and `unused_inputs_list` filtering under POSIX and Windows
+# path rules.
+dart_test(
+    name = "hook_unused_inputs_test",
+    size = "small",
+    srcs = ["hook_unused_inputs.dart"],
+    main = "hook_unused_inputs_test.dart",
+    deps = [
+        "@ext_pub_deps//:path",
         "@ext_pub_deps//:test",
     ],
 )

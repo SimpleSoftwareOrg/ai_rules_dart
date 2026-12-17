@@ -97,13 +97,35 @@ def _flag_value(argv, flag):
 def _hook_library_impl(ctx):
     """A `flutter_library` with a build hook compiles it once and runs it once."""
     env = analysistest.begin(ctx)
-    asserts.equals(env, 1, len(_actions(env, "DartHookCompile")), "one DartHookCompile")
+    compiles = _actions(env, "DartHookCompile")
+    asserts.equals(env, 1, len(compiles), "one DartHookCompile")
+    compile_outputs = sorted([f.basename for f in compiles[0].outputs.to_list()])
+    asserts.equals(
+        env,
+        ["hook_library.hook_build.dill", "hook_library.hook_build.dill.unused_inputs"],
+        compile_outputs,
+        "hook compile outputs",
+    )
+    asserts.true(env, "--unused-inputs-list" in compiles[0].argv, "DartHookCompile passes --unused-inputs-list")
     runs = _actions(env, "DartBuildHook")
     asserts.equals(env, 1, len(runs), "one DartBuildHook")
     for action in runs:
         asserts.true(env, "build" in action.argv, "the runner's build command: %s" % action.argv)
-        outputs = [f.basename for f in action.outputs.to_list()]
-        asserts.equals(env, ["hook_library.hook"], outputs, "the hook output directory")
+        outputs = sorted([f.basename for f in action.outputs.to_list()])
+        asserts.equals(
+            env,
+            ["hook_library.hook", "hook_library.hook.unused_inputs"],
+            outputs,
+            "the hook output directory and unused inputs list",
+        )
+        asserts.true(env, "--unused-inputs-list" in action.argv, "DartBuildHook passes --unused-inputs-list")
+        build_inputs = [action.argv[i + 1] for i, a in enumerate(action.argv) if a == "--input"]
+        asserts.equals(
+            env,
+            ["flutter/tests/dart_asset_fixture/hook_library/lib/hook_fixture.dart"],
+            build_inputs,
+            "DartBuildHook --input names only the package's own Dart sources",
+        )
     return analysistest.end(env)
 
 # Pinned to Linux: for an iOS device the hook neither compiles nor runs

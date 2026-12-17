@@ -252,6 +252,11 @@ def _link_hook_actions_test_impl(ctx):
     target = analysistest.target_under_test(env)
     runs = _actions(env, "DartLinkHook")
     asserts.equals(env, 1, len(runs))
+    compiles = _actions(env, "DartHookCompile")
+    asserts.equals(env, 1, len(compiles))
+    compile_unused = [f for f in compiles[0].outputs.to_list() if f.basename.endswith(".unused_inputs")]
+    asserts.equals(env, 1, len(compile_unused), "DartHookCompile declares unused_inputs_list")
+    asserts.true(env, "--unused-inputs-list" in compiles[0].argv)
     argv = runs[0].argv
     asserts.true(env, "link" in argv, str(argv))
     asserts.equals(env, "link_hook_fixture", argv[argv.index("--package") + 1])
@@ -293,6 +298,11 @@ def _validation_runs_assetless_hook_test_impl(ctx):
     target = analysistest.target_under_test(env)
     runs = _actions(env, "DartLinkHook")
     asserts.equals(env, 1, len(runs))
+    compiles = _actions(env, "DartHookCompile")
+    asserts.equals(env, 1, len(compiles))
+    compile_unused = [f for f in compiles[0].outputs.to_list() if f.basename.endswith(".unused_inputs")]
+    asserts.equals(env, 1, len(compile_unused), "DartHookCompile declares unused_inputs_list")
+    asserts.true(env, "--unused-inputs-list" in compiles[0].argv)
     validation = target[OutputGroupInfo]._validation.to_list()
     asserts.equals(env, runs[0].outputs.to_list(), validation)
     asserts.equals(env, [], target[DefaultInfo].files.to_list())
