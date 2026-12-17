@@ -1,7 +1,10 @@
-/// XML property-list parsing and variable substitution.
+/// XML property-list scanning, parsing and variable substitution.
 ///
-/// Reads the top-level `<dict>` entries of an XML plist and substitutes
-/// Xcode-style `$(VAR)`, `${VAR}`, and `$(VAR:default=x)` placeholders.
+/// XML property-list scanning, parsing and variable substitution.
+///
+/// Provides [PlistScanner] and [PlistEntry] for `merge_plists.dart`, and reads
+/// the top-level `<dict>` entries of an XML plist and substitutes Xcode-style
+/// `$(VAR)`, `${VAR}`, and `$(VAR:default=x)` placeholders.
 library;
 
 import 'dart:convert';
@@ -34,7 +37,10 @@ final RegExp _anyVarRefPattern = RegExp(r'\$\([^)]*\)|\$\{[^}]*\}');
 final RegExp _validVarNamePattern = RegExp(r'^[A-Za-z_][A-Za-z0-9_]*$');
 final RegExp _rfc1034DisallowedPattern = RegExp('[^0-9A-Za-z.]');
 
-/// A root `<dict>` entry in an XML property list.
+/// A `<key>`/value pair from a plist's root `<dict>`.
+///
+/// [rawValue] is the value element's verbatim XML, so nested structures
+/// round-trip untouched.
 class PlistEntry {
   /// Creates a root `<dict>` entry.
   const PlistEntry(this.key, this.rawValue);
@@ -46,58 +52,88 @@ class PlistEntry {
   final String rawValue;
 }
 
-/// Cursor over an XML plist string while its top-level `<dict>` entries are
-/// read. Holds the mutable scan position that the nested readers share.
-class _PlistReader {
-  _PlistReader(this.xml, {required this.source});
+Never _defaultReject(String source, String detail) =>
+    throw FormatException('Malformed plist $source: $detail');
 
-  final String xml;
+/// Minimal strict XML scanner, understanding only what plists need: the XML
+/// declaration, the DOCTYPE, comments, and start/end/self-closing tags.
+class PlistScanner {
+  /// Creates a scanner over [text], reporting errors against [source] through
+  /// [reject] (or throwing a [FormatException] by default).
+  PlistScanner(
+    this.text, {
+    required this.source,
+    Never Function(String detail)? reject,
+  }) : _reject = reject ?? ((String detail) => _defaultReject(source, detail));
+
+  static final RegExp _tagNameChar = RegExp('[A-Za-z0-9_.:-]');
+
+  /// Full XML text being scanned.
+  final String text;
+
+  /// Display name of the source (file path or `<memory>`) for error messages.
   final String source;
+
+  final Never Function(String detail) _reject;
+
+  /// Current scan offset in [text].
   int pos = 0;
 
-  void skipTrivia() {
-    while (pos < xml.length) {
-      final String c = xml[pos];
+  /// Whether [pos] has reached the end of [text].
+  bool get atEnd => pos >= text.length;
+
+  void _skipComment() {
+    final int end = text.indexOf('-->', pos + 4);
+    if (end == -1) _reject('unterminated comment.');
+    pos = end + 3;
+  }
+
+  /// Consumes whitespace, comments, the XML declaration and the DOCTYPE.
+  void skipInsignificant() {
+    while (!atEnd) {
+      final String c = text[pos];
       if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
         pos++;
-      } else if (xml.startsWith('<!--', pos)) {
-        final int end = xml.indexOf('-->', pos + 4);
-        if (end == -1) {
-          throw FormatException('Unterminated comment in $source.');
-        }
-        pos = end + 3;
+      } else if (text.startsWith('<!--', pos)) {
+        _skipComment();
+      } else if (text.startsWith('<?', pos)) {
+        final int end = text.indexOf('?>', pos);
+        if (end == -1) _reject('unterminated processing instruction.');
+        pos = end + 2;
+      } else if (text.startsWith('<!DOCTYPE', pos)) {
+        final int end = text.indexOf('>', pos);
+        if (end == -1) _reject('unterminated DOCTYPE declaration.');
+        pos = end + 1;
       } else {
         break;
       }
     }
   }
 
+  /// Reads the tag at the current position. Returns
+  /// `(name, selfClosing, isEndTag)`.
   (String, bool, bool) readTag() {
-    if (pos >= xml.length || xml[pos] != '<') {
-      throw FormatException('Expected tag at offset $pos in $source.');
+    if (atEnd || text[pos] != '<') {
+      _reject('expected a tag at offset $pos.');
     }
     pos++;
-    var isEnd = false;
-    if (pos < xml.length && xml[pos] == '/') {
-      isEnd = true;
+    var isEndTag = false;
+    if (!atEnd && text[pos] == '/') {
+      isEndTag = true;
       pos++;
     }
-    final String name = _readTagName();
-    return _readTagClose(name, isEnd);
-  }
-
-  String _readTagName() {
-    final int nameStart = pos;
-    while (pos < xml.length && RegExp('[A-Za-z0-9_.:-]').hasMatch(xml[pos])) {
+    final int start = pos;
+    while (!atEnd && _tagNameChar.hasMatch(text[pos])) {
       pos++;
     }
-    return xml.substring(nameStart, pos);
-  }
+    if (pos == start) _reject('malformed tag at offset $start.');
+    final String name = text.substring(start, pos);
 
-  (String, bool, bool) _readTagClose(String name, bool isEnd) {
+    // Skip attributes; plist elements carry at most `version`, and we never
+    // need to read one.
     var inQuote = '';
-    while (pos < xml.length) {
-      final String c = xml[pos];
+    while (!atEnd) {
+      final String c = text[pos];
       if (inQuote.isNotEmpty) {
         if (c == inQuote) inQuote = '';
         pos++;
@@ -106,53 +142,52 @@ class _PlistReader {
         pos++;
       } else if (c == '>') {
         pos++;
-        return (name, false, isEnd);
-      } else if (xml.startsWith('/>', pos)) {
+        return (name, false, isEndTag);
+      } else if (text.startsWith('/>', pos)) {
         pos += 2;
-        return (name, true, isEnd);
+        return (name, true, isEndTag);
       } else {
         pos++;
       }
     }
-    throw FormatException('Unterminated tag <$name in $source.');
+    _reject('unterminated tag <$name.');
   }
 
+  /// Consumes the element starting at the current position (which must be
+  /// `<`) including everything nested inside it, and returns its verbatim
+  /// XML.
   String readElement() {
     final int start = pos;
-    final (String name, bool selfClosing, bool isEnd) = readTag();
-    if (isEnd) {
-      throw FormatException('Unexpected closing tag </$name> in $source.');
-    }
-    if (selfClosing) return xml.substring(start, pos);
+    final (String name, bool selfClosing, bool isEndTag) = readTag();
+    if (isEndTag) _reject('unexpected close tag </$name>.');
+    if (selfClosing) return text.substring(start, pos);
+
     var depth = 1;
     while (depth > 0) {
-      final int next = xml.indexOf('<', pos);
-      if (next == -1) {
-        throw FormatException('Unterminated <$name> in $source.');
-      }
+      final int next = text.indexOf('<', pos);
+      if (next == -1) _reject('unterminated element <$name>.');
       pos = next;
-      if (!_skipCommentOrStep()) {
-        final (_, bool nestedSelfClosing, bool nestedEnd) = readTag();
-        if (nestedEnd) {
-          depth--;
-        } else if (!nestedSelfClosing) {
-          depth++;
-        }
+      if (text.startsWith('<!--', pos)) {
+        _skipComment();
+        continue;
+      }
+      final (_, bool nestedSelfClosing, bool nestedIsEnd) = readTag();
+      if (nestedIsEnd) {
+        depth--;
+      } else if (!nestedSelfClosing) {
+        depth++;
       }
     }
-    return xml.substring(start, pos);
+    return text.substring(start, pos);
   }
 
-  /// Skips an XML comment at the cursor; returns false when the cursor is on
-  /// a real tag that the caller must read.
-  bool _skipCommentOrStep() {
-    if (!xml.startsWith('<!--', pos)) return false;
-    final int end = xml.indexOf('-->', pos + 4);
-    if (end == -1) {
-      throw FormatException('Unterminated comment in $source.');
-    }
-    pos = end + 3;
-    return true;
+  /// Reads the text content up to the next `<`.
+  String readText() {
+    final int next = text.indexOf('<', pos);
+    if (next == -1) _reject('unterminated text content.');
+    final String content = text.substring(pos, next);
+    pos = next;
+    return content;
   }
 }
 
@@ -171,14 +206,14 @@ List<PlistEntry> parsePlistEntries(String xml, {String source = '<memory>'}) {
     return const <PlistEntry>[];
   }
 
-  final reader = _PlistReader(xml, source: source)..pos = openEnd + 1;
+  final scanner = PlistScanner(xml, source: source)..pos = openEnd + 1;
   final entries = <PlistEntry>[];
   while (true) {
-    reader.skipTrivia();
-    if (reader.pos >= xml.length) {
+    scanner.skipInsignificant();
+    if (scanner.atEnd) {
       throw FormatException('Root <dict> not closed in $source.');
     }
-    final (String tagName, bool selfClosing, bool isEnd) = reader.readTag();
+    final (String tagName, bool selfClosing, bool isEnd) = scanner.readTag();
     if (isEnd) {
       if (tagName != 'dict') {
         throw FormatException('Unexpected </$tagName> in $source.');
@@ -188,19 +223,19 @@ List<PlistEntry> parsePlistEntries(String xml, {String source = '<memory>'}) {
     if (tagName != 'key' || selfClosing) {
       throw FormatException('Expected <key> in $source, found <$tagName>.');
     }
-    entries.add(_readPlistEntry(xml, reader, source));
+    entries.add(_readPlistEntry(xml, scanner, source));
   }
 }
 
-PlistEntry _readPlistEntry(String xml, _PlistReader reader, String source) {
-  final int keyClose = xml.indexOf('</key>', reader.pos);
+PlistEntry _readPlistEntry(String xml, PlistScanner scanner, String source) {
+  final int keyClose = xml.indexOf('</key>', scanner.pos);
   if (keyClose == -1) {
     throw FormatException('Unclosed <key> in $source.');
   }
-  final String keyName = xml.substring(reader.pos, keyClose).trim();
-  reader.pos = keyClose + '</key>'.length;
-  reader.skipTrivia();
-  final String valueXml = reader.readElement();
+  final String keyName = xml.substring(scanner.pos, keyClose).trim();
+  scanner.pos = keyClose + '</key>'.length;
+  scanner.skipInsignificant();
+  final String valueXml = scanner.readElement();
   return PlistEntry(keyName, valueXml);
 }
 
