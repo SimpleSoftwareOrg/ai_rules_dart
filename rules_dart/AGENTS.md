@@ -86,12 +86,15 @@ be decided in Dart (`//release:release` in `rules_dart/tools`) is decided there.
 
 ## Starlark, Public API & Merge-Queue Traps
 
-1. **`e2e/run_home` closure.** Register every visible runnable or test target
-   under `@rules_dart//...` in `rules_dart/e2e/run_home/registry.sh`
-   (enforced by `rules_dart/e2e/run_home/run_home_test.sh`).
-2. **Analyzer parity.** When changing analyzer flags, diagnostics, or summary
-   reporting, keep all four analyzer paths and docs aligned:
-   `dart/private/tools/analyzer_summary.dart`,
+1. **`e2e/run_home` closure.** Register every added, renamed, or removed visible
+   runnable or test target under `@rules_dart//...` or `rules_dart/e2e/run_home`
+   in `rules_dart/e2e/run_home/registry.sh` (enforced by
+   `rules_dart/e2e/run_home/run_home_test.sh`).
+2. **Analyzer parity.** When changing `dart_analyze` flags, diagnostics, or
+   summary/output formatting (`dart/private/dart_analyze_aspect.bzl`), keep all
+   analyzer paths and docs aligned:
+   `dart/private/tools/analyzer_summary.dart` (`_AnalyzeKey`, session
+   relink/reuse, output formatting),
    `dart/private/dart_analyze_summary_fallback.bzl`,
    `dart/private/tools/analyze_runner.dart`,
    `dart/private/tools/analyze_runner_machine.dart`, and root

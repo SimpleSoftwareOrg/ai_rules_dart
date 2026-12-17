@@ -14,7 +14,7 @@
 # rules_flutter
 
 Bazel rules (`ai_rules_flutter`, `@rules_flutter`) for building Flutter apps on Android, iOS, macOS, Linux, Windows, and web (built on `ai_rules_dart`). Core compilation, widget tests, and Android, iOS (`apple_model.pin` CocoaPods or `swiftpm_model` SwiftPM), macOS (plain plugins), and web builds are **stable**; hybrid iOS (`apple_model.pin` + `swiftpm_model` mixed mode), Linux and Windows desktop, macOS apps with large native packages, and Apple-OS build hooks are **beta** ([support policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/SUPPORT.md)).
-**Requirements:** Bazel `9.3.0`+ (`.bazelversion`); `flutter.toolchain` fetches Flutter `3.47.7`. Platform builds need Xcode (macOS/iOS), Android SDK (Android), or C++/MSVC (Linux/Windows).
+**Requirements:** Bazel `9.3.0`+ (`.bazelversion`); `flutter.toolchain` fetches Flutter `3.47.9`. Platform builds need Xcode (macOS/iOS), Android SDK (Android), or C++/MSVC (Linux/Windows).
 
 ## Quick start
 Create `.bazelversion`:
@@ -40,7 +40,7 @@ archive_override(module_name = "ai_rules_dart", strip_prefix = "rules_dart-0.45.
     integrity = "sha256-mklt3aW9FhVt3Phz+ZS+9JLw8k8mAFqmC+v2Dfn6Qoo=",
     urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v0.45.1/rules_dart-v0.45.1.tar.gz"])
 flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")
-flutter.toolchain(flutter_version = "3.47.7")
+flutter.toolchain(flutter_version = "3.47.9")
 use_repo(flutter, "flutter_toolchains")
 register_toolchains("@flutter_toolchains//:all")
 ```
@@ -2601,7 +2601,7 @@ What follows this today:
 
 So a CI build number set with the flag reaches the app's Dart code, an APK, an app bundle, an IPA and a macOS app.
 
-When the version comes from the pubspec, the version action writes the defines to a file that every compile of the app reads. In a debug build that file is not part of the shared modules' configuration: the modules compile without it, and the app recompiles, per app, only the modules that read the two defines (the `package:flutter` services module). `FlutterApplicationInfo.build_name_override` and `build_number_override` say only what the flag or attribute set; read `version_file` for the version.
+When the version comes from the pubspec, the version action writes the defines to a file that every compile of the app reads. In a debug build that file is not part of the shared modules' configuration: the modules compile without it, and while every shared module still runs a lightweight version-check/copy action against the app's version defines, only `package:flutter` (whose `appBuildName` reads the two defines) recompiles per app. `FlutterApplicationInfo.build_name_override` and `build_number_override` say only what the flag or attribute set; read `version_file` for the version.
 
 On iOS and macOS, `flutter_ios_app` and `flutter_macos_app` make a public `<name>_version` target from the application, unless you pass `version`. As the Flutter tool does for Apple platforms, it keeps only digits and dots, gives the name three parts (`1.2` is `1.2.0`, `1.2.3-beta+4` is 1.2.3 and 4), and uses the name, without the padding, as the number when there is none (`--build-name=5` alone gives 5.0.0 and 5). The build prints one line when it changes a value. A name or number that is not one to three period-separated integers after that, such as `1.2.3.4`, fails the build, because the App Store refuses it. An app whose pubspec says no version stays at 1.0. If the package already has a target named `<name>_version`, the app's own is `__<name>_version` and the build prints a warning; pass `version` to use yours. `$(FLUTTER_BUILD_NAME)` and `$(FLUTTER_BUILD_NUMBER)` in any key of the app's `Info.plist` get the same values. Give the version target to the app's extensions (see [App extensions](#app-extensions)):
 
