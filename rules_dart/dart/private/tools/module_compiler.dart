@@ -14,13 +14,13 @@
 //    component of the module's libraries, with offsets and line starts and
 //    without the source text, and an `index.json` that lists each kernel, the
 //    keys of the libraries it defines and the keys it imports. `kernel_link`
-//    links the kernels an executable reaches. A module of many components
-//    (`_defaultBundleMinKernels` or more) writes them in bundles of
+//    links the kernels an executable reaches. A module of
+//    `_defaultBundleMinKernels` or more components writes them in bundles of
 //    `_defaultBundleKernels` consecutive components, one file each (`k<n>.bin`), and
 //    each entry of the index says which bundle holds its kernel, at what
 //    offset and how long: Bazel deletes, and a worker rewrites, every file of
-//    the directory on each request, so 18,000 files cost an edit more than
-//    the kernel it changed. An entry's module is one kernel, `entry.dill`,
+//    the directory on each request, so per-component files cost an edit more
+//    than the kernel it changed. An entry's module is one kernel, `entry.dill`,
 //    which keeps its source text.
 //  * the outline (`--output-outline`, a directory): `outline.dill`, the same
 //    libraries without executable code (see `module_outline.dart`), which is
@@ -136,9 +136,9 @@ const _tool = 'module_compiler';
 const _entryDill = 'entry.dill';
 
 /// A module of at least this many kernels is written in bundles (see the
-/// header; `--bundle-min-kernels=N`, 0 writes none): a small one keeps one
-/// file per kernel, which `kernel_link` caches one by one.
-const _defaultBundleMinKernels = 512;
+/// header; `--bundle-min-kernels=N`, 0 writes none): a single-kernel module
+/// keeps one `.dill` file, while modules of two or more kernels bundle them.
+const _defaultBundleMinKernels = 2;
 
 /// How many consecutive kernels a bundle holds (`--bundle-kernels=N`): an
 /// edit that leaves the order of the kernels as it was changes one bundle
@@ -3138,7 +3138,21 @@ class Compiler {
     own.sort((a, b) => '${a.fileUri}'.compareTo('${b.fileUri}'));
     final List<Uri> ownFiles = own.expand(_filesOf).toList();
     final String output = r.output!;
-    Directory(output).createSync(recursive: true);
+    final outDir = Directory(output);
+    if (outDir.existsSync()) {
+      // Remove stale .dill and k*.bin files so reusing an output directory
+      // across component-count or bundling-threshold changes leaves none
+      // behind.
+      for (final File file in outDir.listSync().whereType<File>()) {
+        final String name = file.uri.pathSegments.last;
+        if (name.endsWith('.dill') ||
+            (name.startsWith('k') && name.endsWith('.bin'))) {
+          file.deleteSync();
+        }
+      }
+    } else {
+      outDir.createSync(recursive: true);
+    }
     final _Written? written = keep ? _Written(component) : null;
     // Every kernel holds the metadata the component holds for itself, and
     // a module's kernels and outline its problems too.
@@ -4429,6 +4443,12 @@ Future<void> main(List<String> argv) async {
       moduleBudgetMb = int.parse(arg.substring(arg.indexOf('=') + 1));
     } else if (arg.startsWith('--bundle-min-kernels=')) {
       bundleMinKernels = int.parse(arg.substring(arg.indexOf('=') + 1));
+      if (bundleMinKernels < 0) {
+        throw FormatException(
+          '--bundle-min-kernels must be 0 or more '
+          '(0 turns bundling off): $arg',
+        );
+      }
     } else if (arg.startsWith('--bundle-kernels=')) {
       bundleKernels = int.parse(arg.substring(arg.indexOf('=') + 1));
       if (bundleKernels <= 0) {

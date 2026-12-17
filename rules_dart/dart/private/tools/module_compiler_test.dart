@@ -421,9 +421,7 @@ void _compile(List<String> args) {
 ProcessResult _runLinked(String entry, List<String> modules) {
   final bytes = BytesBuilder()..add(_read('$entry/entry.dill'));
   for (final module in modules) {
-    for (final String dill in _dills(module)) {
-      bytes.add(_read('$module/$dill'));
-    }
+    _kernelsOf(module).forEach(bytes.add);
   }
   File('${_ws.path}/app.dill').writeAsBytesSync(bytes.takeBytes());
   return Process.runSync(_dart, ['app.dill'], workingDirectory: _ws.path);
@@ -715,7 +713,7 @@ void main(List<String> args) {
         () {
           _compile(_moduleArgs('leaf'));
           final Uint8List outline = _read('out/leaf.koutline/outline.dill');
-          final Uint8List kernel = _read('out/leaf.kmod/1.dill');
+          final List<List<int>> kernels = _kernelsOf('out/leaf.kmod');
           final String edited = apply(_leaf);
           expect(edited, isNot(_leaf), reason: 'the edit must apply');
           _write('leaf/lib/leaf.dart', edited);
@@ -724,7 +722,7 @@ void main(List<String> args) {
             _read('edited/leaf.koutline/outline.dill'),
             changes ? isNot(outline) : outline,
           );
-          expect(_read('edited/leaf.kmod/1.dill'), isNot(kernel));
+          expect(_kernelsOf('edited/leaf.kmod'), isNot(kernels));
         },
       );
     }
@@ -796,9 +794,7 @@ String twice() => shout() + shout();
           inputs: {'leaf': 'out/leaf.koutline', 'body': 'out/body.koutline'},
         ),
       );
-      for (final String dill in _dills('full/user.kmod')) {
-        expect(_read('out/user.kmod/$dill'), _read('full/user.kmod/$dill'));
-      }
+      expect(_sameTree('out/user.kmod', 'full/user.kmod'), isTrue);
     });
 
     test('a library only another library of its module imports, and one a '
@@ -840,9 +836,7 @@ Future<Result> client() async {
           inputs: {'facade': 'out/facade.koutline'},
         ),
       );
-      for (final String dill in _dills('full/client.kmod')) {
-        expect(_read('out/client.kmod/$dill'), _read('full/client.kmod/$dill'));
-      }
+      expect(_sameTree('out/client.kmod', 'full/client.kmod'), isTrue);
     });
 
     test('an export of a library of another module is carried', () {
@@ -885,9 +879,7 @@ const Point origin = Point(0, 0);
           inputs: {'leaf': 'out/leaf.koutline', 'mid': 'out/mid.koutline'},
         ),
       );
-      for (final String dill in _dills('full/top.kmod')) {
-        expect(_read('out/top.kmod/$dill'), _read('full/top.kmod/$dill'));
-      }
+      expect(_sameTree('out/top.kmod', 'full/top.kmod'), isTrue);
     });
 
     test('compiles a dependant to the bytes the whole closure gives', () {
@@ -902,10 +894,7 @@ const Point origin = Point(0, 0);
           inputs: {'mid': 'out/mid.koutline'},
         ),
       );
-      expect(_dills('direct/top.kmod'), _dills('out/top.kmod'));
-      for (final String dill in _dills('out/top.kmod')) {
-        expect(_read('direct/top.kmod/$dill'), _read('out/top.kmod/$dill'));
-      }
+      expect(_sameTree('direct/top.kmod', 'out/top.kmod'), isTrue);
       expect(
         _read('direct/top.koutline/outline.dill'),
         _read('out/top.koutline/outline.dill'),
@@ -1123,9 +1112,7 @@ String web() => '';
     // index as an outline is.
     for (final name in ['leaf', 'mid']) {
       final bytes = BytesBuilder();
-      for (final String dill in _dills('out/$name.kmod')) {
-        bytes.add(_read('out/$name.kmod/$dill'));
-      }
+      _kernelsOf('out/$name.kmod').forEach(bytes.add);
       File('${_ws.path}/out/$name.full/full.dill')
         ..parent.createSync(recursive: true)
         ..writeAsBytesSync(bytes.takeBytes());
@@ -1144,14 +1131,7 @@ String web() => '';
       _moduleArgs('top', deps: ['leaf', 'mid'], out: 'full', inputs: full),
     );
     for (final name in ['mid', 'top']) {
-      expect(_dills('full/$name.kmod'), _dills('out/$name.kmod'));
-      for (final String dill in _dills('out/$name.kmod')) {
-        expect(
-          _read('full/$name.kmod/$dill'),
-          _read('out/$name.kmod/$dill'),
-          reason: '$name $dill',
-        );
-      }
+      expect(_sameTree('full/$name.kmod', 'out/$name.kmod'), isTrue);
       expect(
         _read('full/$name.koutline/outline.dill'),
         _read('out/$name.koutline/outline.dill'),
@@ -1290,13 +1270,7 @@ String web() => '';
     await worker.stdin.close();
     expect(await worker.exitCode, 0);
     for (final name in ['leaf', 'mid', 'top']) {
-      for (final String dill in _dills('out/$name.kmod')) {
-        expect(
-          _read('warm/$name.kmod/$dill'),
-          _read('out/$name.kmod/$dill'),
-          reason: '$name $dill',
-        );
-      }
+      expect(_sameTree('warm/$name.kmod', 'out/$name.kmod'), isTrue);
       expect(
         _read('warm/$name.koutline/outline.dill'),
         _read('out/$name.koutline/outline.dill'),
@@ -1335,13 +1309,7 @@ String web() => '';
           ),
         );
         expect(result.exitCode, 0, reason: 'request $i: ${result.output}');
-        for (final String dill in _dills('x/platform.kmod')) {
-          expect(
-            _read('w$i/platform.kmod/$dill'),
-            _read('x/platform.kmod/$dill'),
-            reason: 'request $i, $dill',
-          );
-        }
+        expect(_sameTree('w$i/platform.kmod', 'x/platform.kmod'), isTrue);
       }
       expect(await worker.close(), 0);
       expect(worker.log, isNot(contains('module_compiler:')));
@@ -1377,9 +1345,7 @@ String web() => '';
         'details are in the DartKernel worker log (bazel-workers/ in the '
         'output base). Please report it.\n',
       );
-      for (final String dill in _dills('x/platform.kmod')) {
-        expect(_read('w1/platform.kmod/$dill'), _read('x/platform.kmod/$dill'));
-      }
+      expect(_sameTree('w1/platform.kmod', 'x/platform.kmod'), isTrue);
       // The state the retry made is a good one: the next request uses it.
       final ({int exitCode, String output}) next = await worker.request(
         _moduleArgs(
@@ -1890,13 +1856,13 @@ class UsesM with M {}
       Matcher kept(int changed, int reused, {required bool outline}) => matches(
         RegExp(
           ' state=module-kept .*changed=$changed .*reused=$reused '
-          'kernels=${11 - reused}/11 digests=${11 - reused}/11 '
+          'kernels=${11 - reused}/11 bundles=1 digests=${11 - reused}/11 '
           'outline=${outline ? 'written' : 'kept'} ',
         ),
       );
       Matcher inputs([int libraries = 11]) => matches(
         RegExp(
-          ' state=module-fresh .* kernels=$libraries/$libraries '
+          ' state=module-fresh .* kernels=$libraries/$libraries bundles=1 '
           'digests=$libraries/$libraries outline=written '
           ".* reason=module-inputs: an input other than the module's own "
           'sources changed ',
@@ -1907,7 +1873,7 @@ class UsesM with M {}
         'first',
         matches(
           RegExp(
-            ' state=module-fresh .* kernels=11/11 digests=11/11 '
+            ' state=module-fresh .* kernels=11/11 bundles=1 digests=11/11 '
             'outline=written .* reason=module-new: ',
           ),
         ),
@@ -3018,14 +2984,58 @@ void uPrint() {
       },
     );
 
+    test(
+      'rejects a --bundle-min-kernels that is negative, naming the flag',
+      () {
+        final ProcessResult result = Process.runSync(_dartaotruntime, [
+          _tool,
+          '--bundle-min-kernels=-1',
+        ], workingDirectory: _ws.path);
+        expect(result.exitCode, isNot(0));
+        expect(
+          '${result.stderr}',
+          contains('--bundle-min-kernels must be 0 or more'),
+        );
+      },
+    );
+
+    test('bundles modules of two or more components by default, and keeps '
+        'a single-component module as one .dill', () {
+      _compile(_moduleArgs('leaf'));
+      _compile(_moduleArgs('mid', deps: ['leaf']));
+      final leafIndex =
+          jsonDecode(_text('out/leaf.kmod/index.json')) as Map<String, dynamic>;
+      final midIndex =
+          jsonDecode(_text('out/mid.kmod/index.json')) as Map<String, dynamic>;
+      expect(leafIndex['version'], 2);
+      expect((leafIndex['sccs'] as List).length, greaterThanOrEqualTo(2));
+      expect(_dills('out/leaf.kmod'), isEmpty);
+      expect(_tree('out/leaf.kmod').keys, contains('k0.bin'));
+
+      expect(midIndex['version'], 1);
+      expect((midIndex['sccs'] as List).length, 1);
+      expect(_dills('out/mid.kmod'), ['0.dill']);
+
+      _compile([
+        ..._moduleArgs(
+          'mid',
+          deps: ['leaf'],
+          out: 'one',
+          inputs: {'leaf': 'out/leaf.koutline'},
+        ),
+        '--bundle-min-kernels=1',
+      ]);
+      final oneIndex =
+          jsonDecode(_text('one/mid.kmod/index.json')) as Map<String, dynamic>;
+      expect(oneIndex['version'], 2);
+      expect(_dills('one/mid.kmod'), isEmpty);
+      expect(_kernelsOf('one/mid.kmod'), _kernelsOf('out/mid.kmod'));
+    });
+
     test('is written in bundles of consecutive kernels, with the same bytes '
         'as one file per kernel', () {
-      _compile(_moduleArgs('leaf'));
-      _compile([
-        ..._moduleArgs('leaf', out: 'bundled'),
-        '--bundle-min-kernels=2',
-        '--bundle-kernels=2',
-      ]);
+      _compile([..._moduleArgs('leaf'), '--bundle-min-kernels=0']);
+      _compile([..._moduleArgs('leaf', out: 'bundled'), '--bundle-kernels=2']);
       final index = jsonDecode(
         _text('bundled/leaf.kmod/index.json'),
       ) as Map<String, dynamic>;
@@ -3053,15 +3063,72 @@ void uPrint() {
     });
 
     test('keeps one file per kernel below the threshold, and with 0', () {
-      _compile(_moduleArgs('leaf'));
+      _compile([..._moduleArgs('leaf'), '--bundle-min-kernels=0']);
       for (final flag in [
+        '--bundle-min-kernels=512',
         '--bundle-min-kernels=1000',
-        '--bundle-min-kernels=0',
       ]) {
         _compile([..._moduleArgs('leaf', out: 'flag'), flag]);
         expect(_dills('flag/leaf.kmod'), _dills('out/leaf.kmod'));
         expect(_sameTree('out/leaf.kmod', 'flag/leaf.kmod'), isTrue);
       }
+    });
+
+    test('removes stale .dill and bundle files across warm worker rebuilds', () async {
+      final _Worker worker = await _Worker.start(flags: ['--bundle-kernels=2']);
+      Future<void> run(_Worker w, List<String> args) async {
+        final ({int exitCode, String output}) result = await w.request(args);
+        expect(result.exitCode, 0, reason: result.output);
+      }
+
+      // Start with 3 components (bundled -> k0.bin, k1.bin).
+      await run(worker, _moduleArgs('leaf'));
+      expect(_tree('out/leaf.kmod').keys.toSet(), {
+        'index.json',
+        'k0.bin',
+        'k1.bin',
+      });
+
+      // Shrink to 1 component in the same output directory (unbundled -> 0.dill).
+      File('${_ws.path}/leaf/lib/mixins.dart').deleteSync();
+      File('${_ws.path}/leaf/lib/src/shapes.dart').deleteSync();
+      _write('leaf/lib/leaf.dart', 'String greet(String name) => name;\n');
+      await run(worker, _moduleArgs('leaf'));
+      expect(_tree('out/leaf.kmod').keys.toSet(), {'index.json', '0.dill'});
+      expect(
+        (jsonDecode(_text('out/leaf.kmod/index.json'))
+            as Map<String, dynamic>)['version'],
+        1,
+      );
+
+      // Grow back to 2 components in the same output directory (bundled -> k0.bin).
+      _write('leaf/lib/src/shapes.dart', _shapes);
+      _write('leaf/lib/leaf.dart', "export 'src/shapes.dart';\n");
+      await run(worker, _moduleArgs('leaf'));
+      expect(_tree('out/leaf.kmod').keys.toSet(), {'index.json', 'k0.bin'});
+      expect(
+        (jsonDecode(_text('out/leaf.kmod/index.json'))
+            as Map<String, dynamic>)['version'],
+        2,
+      );
+      expect(await worker.close(), 0);
+
+      // Switch threshold to 512 in the same output directory (0.dill, 1.dill).
+      final _Worker unbundled = await _Worker.start(
+        flags: ['--bundle-min-kernels=512'],
+      );
+      await run(unbundled, _moduleArgs('leaf'));
+      expect(_tree('out/leaf.kmod').keys.toSet(), {
+        'index.json',
+        '0.dill',
+        '1.dill',
+      });
+      expect(
+        (jsonDecode(_text('out/leaf.kmod/index.json'))
+            as Map<String, dynamic>)['version'],
+        1,
+      );
+      expect(await unbundled.close(), 0);
     });
   });
 
@@ -3109,10 +3176,7 @@ String midWhere() => where();
       File('${_ws.path}/leaf/lib/web.dart').deleteSync();
       File('${_ws.path}/leaf/lib/uses_web.dart').deleteSync();
       _compile(_moduleArgs('leaf', out: 'clean'));
-      expect(_dills('clean/leaf.kmod'), _dills('out/leaf.kmod'));
-      for (final String dill in _dills('out/leaf.kmod')) {
-        expect(_read('clean/leaf.kmod/$dill'), _read('out/leaf.kmod/$dill'));
-      }
+      expect(_sameTree('clean/leaf.kmod', 'out/leaf.kmod'), isTrue);
       expect(
         _read('clean/leaf.koutline/outline.dill'),
         _read('out/leaf.koutline/outline.dill'),

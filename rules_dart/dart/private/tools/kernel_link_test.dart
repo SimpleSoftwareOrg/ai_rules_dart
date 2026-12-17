@@ -194,6 +194,43 @@ void main(List<String> args) {
         expect('${result.stderr}', isNot(contains("type 'Null'")));
       },
     );
+
+    test(
+      'writes and skips --base-keys identically for bundled and plain modules',
+      skip: skip,
+      () async {
+        for (final bundled in [false, true]) {
+          final name = bundled ? 'bundled' : 'plain';
+          final List<String> args = write(bundled: bundled);
+          final baseKeys = '${_tmp.path}/$name/base.keys';
+          final ProcessResult seed = await Process.run(_dartBin, [
+            _toolDillPath,
+            '--seed-module',
+            '${_tmp.path}/$name/dep',
+            '--write-keys',
+            baseKeys,
+            '${_tmp.path}/$name/base.dill',
+          ]);
+          expect(seed.exitCode, 0, reason: '${seed.stderr}');
+          final ProcessResult delta = await Process.run(_dartBin, [
+            _toolDillPath,
+            '--base-keys',
+            baseKeys,
+            '${_tmp.path}/$name/delta.dill',
+            ...args.skip(1),
+          ]);
+          expect(delta.exitCode, 0, reason: '${delta.stderr}');
+        }
+        expect(
+          File('${_tmp.path}/bundled/base.dill').readAsBytesSync(),
+          File('${_tmp.path}/plain/base.dill').readAsBytesSync(),
+        );
+        expect(
+          File('${_tmp.path}/bundled/delta.dill').readAsBytesSync(),
+          File('${_tmp.path}/plain/delta.dill').readAsBytesSync(),
+        );
+      },
+    );
   });
 
   group('with --worker-timing', () {
