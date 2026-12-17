@@ -52,8 +52,8 @@
 #     plus the Android leg against every declared dependency floor; the Apple
 #     legs skip themselves via target_compatible_with), and the run_home
 #     hermeticity gate, in two legs
-#   e2e-linux-android:   14 legs, one runner each: integration_android (three) and
-#     aar_host, which boot the Android emulator (with KVM), and ten legs of
+#   e2e-linux-android:   15 legs, one runner each: integration_android (three) and
+#     aar_host, which boot the Android emulator (with KVM), and eleven legs of
 #     the Android workspaces that build from the Gradle model (android_agp8 and android_agp812,
 #     apps on Android Gradle plugin 8 that also run on the emulator; 812 is experimental, android_model_red,
 #     android_modules, android_plugins, android_gradle_fallback, android_sharedprefs, android_template,
@@ -1192,7 +1192,7 @@ jobs:
     # One leg per runner: the emulator legs lost their runner ("received a
     # shutdown signal", no log) in 4 of 8 runs at the first emulator test, and
     # a lost runner now costs one workspace and a rerun of one job. The
-    # Gradle-model workspaces share ten legs; two of them (6 and 10) boot the
+    # Gradle-model workspaces share eleven legs; two of them (6 and 10) boot the
     # emulator for android_agp8 and android_agp812, with its limits.
     strategy:
       fail-fast: false
@@ -1226,7 +1226,7 @@ jobs:
             emulator: true
             timeout: 30
           # The Gradle-model workspaces were one leg of nine workspaces run one
-          # after another (1348 s median); ten legs now, one runner each. The three longest
+          # after another (1348 s median); eleven legs now, one runner each. The three longest
           # workspaces (9 to 10 min cold, 2026-12-14) run in two legs, by the commands of their
           # specs; ci_parts_test.py checks that the legs have all of them.
           - leg: gradle models 1
@@ -1277,9 +1277,13 @@ jobs:
           # android_agp812: an app on Android Gradle plugin 8.12.0 and Flutter 3.50.1, run on the emulator.
           - leg: gradle models 10
             shard: android-models-6
-            folders: e2e/android_gradle_fallback e2e/android_agp812
+            folders: e2e/android_agp812
             emulator: true
             timeout: 40
+          - leg: gradle models 12
+            shard: android-models-8
+            folders: e2e/android_gradle_fallback
+            timeout: 35
           # An app with Firebase Crashlytics, its debug app run on the emulator.
           - leg: gradle models 11
             shard: android-models-7
