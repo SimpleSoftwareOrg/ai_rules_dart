@@ -331,6 +331,7 @@ _APPLICATION_INFO_DEFAULTS = {
     "target_os": "",
     "target_cpu": "",
     "minimum_os_version": None,
+    "aot_object": None,
 }
 
 def _application_mode(fields):
@@ -400,6 +401,7 @@ description.""",
     fields = {
         "aot_output": "File or None: The AOT compiled native code (.so, .dylib, or .S). None in debug mode.",
         "aot_strip": "Required bool: whether gen_snapshot stripped this AOT output (`--strip`: `-c opt`, forced by `obfuscate`). `--no-strip` in `extra_gen_snapshot_options` disables stripping and reports False, and fails analysis with `obfuscate`. Pass False when there is no AOT output. The Apple framework rules drop the snapshot's local and stab symbols from the shipped App binary exactly then, the way `flutter build` runs `strip -x` on the dylib.",
+        "aot_object": "File or None: The unlinked Mach-O object (`--macho-object`) emitted beside an iOS `aot_output` when `--apple_generate_dsym` is set, carrying DWARF for `dsymutil` while `aot_output` keeps `N_OSO` stabs pointing at it. None in debug mode, on non-iOS platforms, or when `--apple_generate_dsym` is off. Default None.",
         "obfuscation_map": "File or None: The gen_snapshot obfuscation map (`--save-obfuscation-map`), written only when `obfuscate` is True in a non-debug build; fetch it with `--output_groups=obfuscation_map`. None otherwise.",
         "kernel_dill": "File or None: The kernel .dill file for JIT mode. None in release mode.",
         "flutter_assets": "File: The flutter_assets/ tree artifact.",

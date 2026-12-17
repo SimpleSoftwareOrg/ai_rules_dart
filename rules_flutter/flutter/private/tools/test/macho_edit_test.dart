@@ -4553,6 +4553,40 @@ void main() {
       expect(Directory('${tempDir.path}/Frameworks_empty').listSync(), isEmpty);
     });
 
+    test(
+      'copy-dsym reconstructs a .dSYM bundle directory from individual files',
+      () {
+        final srcRoot =
+            '${tempDir.path}/ios-arm64/dSYMs/Flutter.framework.dSYM';
+        final plistPath = '$srcRoot/Contents/Info.plist';
+        final dwarfPath = '$srcRoot/Contents/Resources/DWARF/Flutter';
+        File(plistPath)
+          ..parent.createSync(recursive: true)
+          ..writeAsStringSync('<plist/>');
+        File(dwarfPath)
+          ..parent.createSync(recursive: true)
+          ..writeAsBytesSync(<int>[1, 2, 3, 4]);
+
+        final outDir = '${tempDir.path}/out/Flutter.framework.dSYM';
+        macho.main([
+          'copy-dsym',
+          '--output-dir',
+          outDir,
+          plistPath,
+          dwarfPath,
+        ]);
+
+        expect(
+          File('$outDir/Contents/Info.plist').readAsStringSync(),
+          '<plist/>',
+        );
+        expect(
+          File('$outDir/Contents/Resources/DWARF/Flutter').readAsBytesSync(),
+          <int>[1, 2, 3, 4],
+        );
+      },
+    );
+
     test('check-hook-frameworks fails on a hook library nothing embeds', () {
       final empty = Directory('${tempDir.path}/none.native_assets')
         ..createSync();

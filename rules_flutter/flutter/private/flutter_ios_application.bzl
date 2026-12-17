@@ -14,13 +14,18 @@ Usage: see flutter/ios.bzl for public API.
 
 load("@apple_support//lib:apple_support.bzl", "apple_support")
 load("@bazel_skylib//lib:dicts.bzl", "dicts")
+load("@rules_apple//apple:providers.bzl", "AppleFrameworkImportInfo")
 
-# framework_import_support is rules_apple-internal, but it is the only way to
-# construct AppleFrameworkImportInfo (its init is banned) for the N transitive
-# native-asset frameworks that apple_dynamic_framework_import can't express
-# (it accepts a single .framework). This is the same helper that rule uses.
+# framework_import_support and AppleDsymBundleInfo are rules_apple-internal, but
+# they are the only way to propagate framework and dSYM bundles (for both
+# --output_groups=+dsyms and .xcarchive dSYMs/) from custom rules into
+# rules_apple's ios_application.
 # buildifier: disable=bzl-visibility
 load("@rules_apple//apple/internal:framework_import_support.bzl", "framework_import_support")
+
+# buildifier: disable=bzl-visibility
+load("@rules_apple//apple/internal:providers.bzl", "AppleDsymBundleInfo", "new_appledsymbundleinfo")
+load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
 load("//flutter/private:apple_backend.bzl", "apple_backend_flag_attr", "apple_backend_flag_error")
 load("//flutter/private:code_assets.bzl", "native_asset_framework_name")
@@ -114,7 +119,9 @@ def _patch_ios_app_binary(
         framework_binary,
         vtool_platform,
         minimum_os_version,
-        strip_symbols):
+        strip_symbols,
+        mnemonic = "FlutterIOSRetagDylib",
+        progress_message = None):
     """Copies the AOT dylib and rewrites its LC_BUILD_VERSION with macho_edit.
 
     When the snapshot was compiled stripped, the patch also drops its local
@@ -147,10 +154,26 @@ def _patch_ios_app_binary(
             direct = [dylib, ctx.executable._macho_edit],
         ),
         outputs = [framework_binary],
-        mnemonic = "FlutterIOSRetagDylib",
-        progress_message = "Retagging App dylib for %s (min %s)" % (vtool_platform, minimum_os_version),
+        mnemonic = mnemonic,
+        progress_message = progress_message or "Retagging App dylib for %s (min %s)" % (vtool_platform, minimum_os_version),
         toolchain = "@rules_dart//dart:exec_tools_toolchain_type",
     )
+
+def _run_dsymutil(ctx, binary, dsym_name, mnemonic, progress_message, extra_inputs = []):
+    """Extracts a `.dSYM` bundle directory for `binary` via `xcrun dsymutil`."""
+    dsym_dir = ctx.actions.declare_directory(dsym_name)
+    apple_support.run(
+        actions = ctx.actions,
+        xcode_config = ctx.attr._xcode_config[apple_common.XcodeVersionConfig],
+        apple_platform_info = apple_support.platform_info_from_rule_ctx(ctx),
+        executable = "/usr/bin/xcrun",
+        arguments = ["dsymutil", "-o", dsym_dir.path, binary.path],
+        inputs = [binary] + extra_inputs,
+        outputs = [dsym_dir],
+        mnemonic = mnemonic,
+        progress_message = progress_message,
+    )
+    return dsym_dir
 
 def _copy_ios_framework_assets(ctx, flutter_assets, framework_assets):
     """Copies flutter_assets into the framework."""
@@ -278,7 +301,7 @@ def _split_ios_kernel_blob(ctx, kernel_dill):
     ctx.actions.symlink(output = kernel_blob, target_file = kernel_dill)
     return kernel_blob
 
-def _ios_framework_result(ctx, framework_files, split_assets, kernel_blob = None):
+def _ios_framework_result(ctx, framework_files, split_assets, kernel_blob = None, dsyms = []):
     """Builds the App.framework providers for the assembled files.
 
     Args:
@@ -289,6 +312,7 @@ def _ios_framework_result(ctx, framework_files, split_assets, kernel_blob = None
             `flutter_assets` output group so an app can place it at its root.
         kernel_blob: The debug kernel blob file moved out of the framework, or
             None when the framework keeps its assets or for an AOT build.
+        dsyms: List of generated `.dSYM` bundle directories.
 
     Returns:
         The target's providers.
@@ -296,11 +320,19 @@ def _ios_framework_result(ctx, framework_files, split_assets, kernel_blob = None
     assets = [a for a in [split_assets, kernel_blob] if a]
     return [
         DefaultInfo(files = depset(framework_files)),
-        OutputGroupInfo(flutter_assets = depset(assets)),
+        OutputGroupInfo(
+            flutter_assets = depset(assets),
+            dsyms = depset(dsyms),
+        ),
         framework_import_support.framework_import_info_with_dependencies(
             build_archs = [apple_support.target_arch_from_rule_ctx(ctx)],
             deps = [],
+            dsyms = dsyms,
             framework_imports = framework_files,
+        ),
+        new_appledsymbundleinfo(
+            direct_dsyms = dsyms,
+            transitive_dsyms = depset(dsyms),
         ),
     ]
 
@@ -383,17 +415,69 @@ def _flutter_ios_framework_impl(ctx):
     ctx.actions.write(framework_plist, _APP_FRAMEWORK_INFO_PLIST.format(minimum_os_version = minimum_os_version))
 
     kernel_blob = None
+    dsyms = []
 
     if app_info.aot_output:
-        # Release mode: AOT binary + flutter_assets.
-        _patch_ios_app_binary(
-            ctx,
-            app_info.aot_output,
-            framework_binary,
-            vtool_platform,
-            minimum_os_version,
-            app_info.aot_strip,
-        )
+        # Release/profile mode: AOT binary + flutter_assets.
+        # When --apple_generate_dsym is enabled, retag first without stripping,
+        # extract App.framework.dSYM with dsymutil (linking DWARF from
+        # aot_object via N_OSO), and only then strip local/stab symbols.
+        if ctx.fragments.cpp.apple_generate_dsym:
+            dsym_inputs = [app_info.aot_object] if app_info.aot_object else []
+            if app_info.aot_strip:
+                unstripped_binary = ctx.actions.declare_file("%s/%s.App.unstripped" % (ctx.label.name, ctx.label.name))
+                _patch_ios_app_binary(
+                    ctx,
+                    app_info.aot_output,
+                    unstripped_binary,
+                    vtool_platform,
+                    minimum_os_version,
+                    strip_symbols = False,
+                )
+                dsyms.append(_run_dsymutil(
+                    ctx,
+                    unstripped_binary,
+                    "%s/App.framework.dSYM" % ctx.label.name,
+                    mnemonic = "FlutterIOSAppDsym",
+                    progress_message = "Generating App.framework.dSYM",
+                    extra_inputs = dsym_inputs,
+                ))
+                _patch_ios_app_binary(
+                    ctx,
+                    unstripped_binary,
+                    framework_binary,
+                    vtool_platform,
+                    minimum_os_version,
+                    strip_symbols = True,
+                    mnemonic = "FlutterIOSAppStrip",
+                    progress_message = "Stripping App.framework/App symbols",
+                )
+            else:
+                _patch_ios_app_binary(
+                    ctx,
+                    app_info.aot_output,
+                    framework_binary,
+                    vtool_platform,
+                    minimum_os_version,
+                    strip_symbols = False,
+                )
+                dsyms.append(_run_dsymutil(
+                    ctx,
+                    framework_binary,
+                    "%s/App.framework.dSYM" % ctx.label.name,
+                    mnemonic = "FlutterIOSAppDsym",
+                    progress_message = "Generating App.framework.dSYM",
+                    extra_inputs = dsym_inputs,
+                ))
+        else:
+            _patch_ios_app_binary(
+                ctx,
+                app_info.aot_output,
+                framework_binary,
+                vtool_platform,
+                minimum_os_version,
+                app_info.aot_strip,
+            )
         _copy_ios_framework_assets(ctx, flutter_assets, framework_assets)
     else:
         # Debug mode: stub binary + flutter_assets with kernel_blob.bin.
@@ -423,11 +507,14 @@ def _flutter_ios_framework_impl(ctx):
         framework_files,
         framework_assets if split_assets else None,
         kernel_blob,
+        dsyms = dsyms,
     )
 
 flutter_ios_framework = rule(
     implementation = _flutter_ios_framework_impl,
+    fragments = ["apple", "cpp"],
     attrs = dicts.add(
+        apple_support.action_required_attrs(),
         apple_support.platform_constraint_attrs(),
         {
             "allow_non_macho": attr.string_list(
@@ -540,6 +627,7 @@ def _flutter_ios_native_frameworks_impl(ctx):
     vtool_platform = "ios" if is_device else "iossim"
 
     framework_files = []
+    dsyms = []
     seen = {}
     for dylib in dylibs:
         name = native_asset_framework_name(dylib.basename)
@@ -584,6 +672,14 @@ def _flutter_ios_native_frameworks_impl(ctx):
             progress_message = "Wrapping %s into %s.framework" % (dylib.basename, name),
             toolchain = "@rules_dart//dart:exec_tools_toolchain_type",
         )
+        if ctx.fragments.cpp.apple_generate_dsym:
+            dsyms.append(_run_dsymutil(
+                ctx,
+                binary,
+                "%s/%s.framework.dSYM" % (ctx.label.name, name),
+                mnemonic = "FlutterIOSNativeAssetDsym",
+                progress_message = "Generating %s.framework.dSYM" % name,
+            ))
 
         ctx.actions.write(plist, _native_asset_framework_plist(name, minimum_os_version))
 
@@ -601,12 +697,18 @@ def _flutter_ios_native_frameworks_impl(ctx):
         DefaultInfo(files = depset(framework_files + hook_frameworks)),
         OutputGroupInfo(
             hook_frameworks = depset(hook_frameworks),
+            dsyms = depset(dsyms),
             _validation = depset(validations),
         ),
         framework_import_support.framework_import_info_with_dependencies(
             build_archs = [apple_support.target_arch_from_rule_ctx(ctx)],
             deps = [],
+            dsyms = dsyms,
             framework_imports = framework_files,
+        ),
+        new_appledsymbundleinfo(
+            direct_dsyms = dsyms,
+            transitive_dsyms = depset(dsyms),
         ),
     ]
 
@@ -699,7 +801,9 @@ def _wrap_hook_frameworks(ctx, code_asset_dirs, taken, minimum_os_version):
 
 flutter_ios_native_frameworks = rule(
     implementation = _flutter_ios_native_frameworks_impl,
+    fragments = ["apple", "cpp"],
     attrs = dicts.add(
+        apple_support.action_required_attrs(),
         apple_support.platform_constraint_attrs(),
         {
             "allow_non_macho": attr.string_list(
@@ -852,4 +956,69 @@ flutter_ios_model_application = rule(
         "plugins_without_pod": attr.string_list(doc = "The app's iOS plugins the pin saw without a podspec."),
     },
     doc = "A flutter_application for an iOS app whose CocoaPods plugins are built from a pinned model (`apple_model.json`).",
+)
+
+# -- flutter_ios_dsym_dep (AppleDsymBundleInfo bridge for xcarchive) -----------
+
+def _flutter_ios_dsym_dep_impl(ctx):
+    """Bridges `.dSYM` bundles into `AppleDsymBundleInfo` for `xcarchive`."""
+    target = ctx.attr.target
+    dsym_bundles = []
+    transitive = []
+    if AppleDsymBundleInfo in target:
+        info = target[AppleDsymBundleInfo]
+        dsym_bundles.extend(info.direct_dsyms)
+        transitive.append(info.transitive_dsyms)
+    elif ctx.fragments.cpp.apple_generate_dsym and AppleFrameworkImportInfo in target:
+        dsym_imports = target[AppleFrameworkImportInfo].dsym_imports
+        if dsym_imports:
+            dsym_dir = ctx.actions.declare_directory("%s/%s" % (ctx.label.name, ctx.attr.dsym_name))
+            args = ctx.actions.args()
+            args.add("copy-dsym")
+            args.add("--output-dir", dsym_dir.path)
+            args.add_all(dsym_imports)
+            ctx.actions.run(
+                executable = ctx.executable._macho_edit,
+                arguments = [args],
+                inputs = depset(
+                    direct = [ctx.executable._macho_edit],
+                    transitive = [dsym_imports],
+                ),
+                outputs = [dsym_dir],
+                mnemonic = "FlutterIOSPackageDsym",
+                progress_message = "Packaging %s" % ctx.attr.dsym_name,
+                toolchain = "@rules_dart//dart:exec_tools_toolchain_type",
+            )
+            dsym_bundles.append(dsym_dir)
+    return [
+        CcInfo(),
+        new_appledsymbundleinfo(
+            direct_dsyms = dsym_bundles,
+            transitive_dsyms = depset(dsym_bundles, transitive = transitive),
+        ),
+    ]
+
+flutter_ios_dsym_dep = rule(
+    implementation = _flutter_ios_dsym_dep_impl,
+    fragments = ["cpp"],
+    attrs = {
+        "dsym_name": attr.string(
+            doc = "Bundle directory name emitted when staging `AppleFrameworkImportInfo.dsym_imports`.",
+            default = "Flutter.framework.dSYM",
+        ),
+        "target": attr.label(
+            doc = "Target providing AppleDsymBundleInfo or AppleFrameworkImportInfo.",
+            mandatory = True,
+        ),
+        "_macho_edit": attr.label(
+            default = Label("//flutter/private/tools:macho_edit"),
+            executable = True,
+            cfg = "exec",
+            doc = "The `macho_edit` host tool packaging prebuilt `.dSYM` files into a directory.",
+        ),
+    },
+    toolchains = [
+        config_common.toolchain_type("@rules_dart//dart:exec_tools_toolchain_type", mandatory = False),
+    ],
+    doc = "Forwards `.dSYM` bundles via `AppleDsymBundleInfo` (and empty `CcInfo`) so `ios_application` archives include them.",
 )

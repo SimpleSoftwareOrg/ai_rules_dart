@@ -802,6 +802,8 @@ bzl_library(
         "//flutter:providers",
         "@apple_support//lib:apple_support",
         "@bazel_skylib//lib:dicts",
+        "@rules_apple//apple:providers",
+        "@rules_cc//cc/common",
     ],
 )
 

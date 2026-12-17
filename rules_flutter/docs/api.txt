@@ -427,6 +427,7 @@
 @rules_flutter//flutter:ios.bzl flutter_ios_info_plist_gen param module_name default="Runner"
 @rules_flutter//flutter:ios.bzl flutter_ios_info_plist_gen param name mandatory
 @rules_flutter//flutter:ios.bzl flutter_ios_native_frameworks_gen function
+@rules_flutter//flutter:ios.bzl flutter_ios_native_frameworks_gen kwarg * UNREAD `apple_support.action_required_attrs()`
 @rules_flutter//flutter:ios.bzl flutter_ios_native_frameworks_gen kwarg * UNREAD `apple_support.platform_constraint_attrs()`
 @rules_flutter//flutter:ios.bzl flutter_ios_native_frameworks_gen kwarg allow_non_macho STRING_LIST default=[]
 @rules_flutter//flutter:ios.bzl flutter_ios_native_frameworks_gen kwarg application LABEL mandatory
@@ -708,6 +709,7 @@
 @rules_flutter//flutter:providers.bzl FlutterApplePluginInfo field swift_srcs
 @rules_flutter//flutter:providers.bzl FlutterApplePluginInfo field weak_sdk_frameworks
 @rules_flutter//flutter:providers.bzl FlutterApplePluginInfo provider
+@rules_flutter//flutter:providers.bzl FlutterApplicationInfo field aot_object
 @rules_flutter//flutter:providers.bzl FlutterApplicationInfo field aot_output
 @rules_flutter//flutter:providers.bzl FlutterApplicationInfo field aot_strip
 @rules_flutter//flutter:providers.bzl FlutterApplicationInfo field apple_plugin_libraries

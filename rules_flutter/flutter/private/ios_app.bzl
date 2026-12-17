@@ -22,6 +22,7 @@ load(
     "//flutter/private:flutter_ios_application.bzl",
     _HOOK_FRAMEWORKS_DIR = "HOOK_FRAMEWORKS_DIR",
     _flutter_ios_application = "flutter_ios_application",
+    _flutter_ios_dsym_dep_rule = "flutter_ios_dsym_dep",
     _flutter_ios_framework_rule = "flutter_ios_framework",
     _flutter_ios_model_application_rule = "flutter_ios_model_application",
     _flutter_ios_native_frameworks_rule = "flutter_ios_native_frameworks",
@@ -225,9 +226,24 @@ def _ios_build_frameworks(name, application, patching, engine, registrant, inter
         tags = internal_tags,
         visibility = ["//visibility:private"],
     )
+    native.filegroup(
+        name = "__%s_app_dsyms" % name,
+        srcs = [":__%s_app_framework" % name],
+        output_group = "dsyms",
+        tags = internal_tags,
+        visibility = ["//visibility:private"],
+    )
+    _flutter_ios_dsym_dep_rule(
+        name = "__%s_app_dsym_dep" % name,
+        target = ":__%s_app_framework" % name,
+        tags = internal_tags,
+        visibility = ["//visibility:private"],
+    )
     apple_dynamic_framework_import(
         name = "__%s_app_bundle" % name,
         framework_imports = ["__%s_app_framework" % name],
+        dsym_imports = [":__%s_app_dsyms" % name],
+        deps = [":__%s_app_dsym_dep" % name],
         bundle_only = select({Label("@rules_flutter//flutter/private:dbg"): True, "//conditions:default": False}),
         tags = internal_tags,
         visibility = ["//visibility:private"],
@@ -430,6 +446,12 @@ def _ios_build_runner(name, runner):
         tags = runner.internal_tags,
         visibility = ["//visibility:private"],
     )
+    _flutter_ios_dsym_dep_rule(
+        name = "__%s_engine_dsym_dep" % name,
+        target = runner.engine_target,
+        tags = runner.internal_tags,
+        visibility = ["//visibility:private"],
+    )
 
     swift_library(
         name = "__%s_runner" % name,
@@ -444,6 +466,7 @@ def _ios_build_runner(name, runner):
         visibility = ["//visibility:private"],
         deps = [
             runner.engine_target,
+            "__%s_engine_dsym_dep" % name,
             "__%s_apple_plugins" % name,
         ] + runner.deps,
     )
