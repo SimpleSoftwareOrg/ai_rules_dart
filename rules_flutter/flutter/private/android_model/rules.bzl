@@ -1489,6 +1489,20 @@ rdf_app_symbols = rule(
     },
 )
 
+def _rdf_jar_import_impl(ctx):
+    jar = ctx.file.jar
+    return [
+        DefaultInfo(files = depset([jar])),
+        JavaInfo(output_jar = jar, compile_jar = jar),
+    ]
+
+rdf_jar_import = rule(
+    doc = "JavaInfo for a Maven jar without running ijar, preserving META-INF/MANIFEST.MF (needed by kotlinx-serialization-core).",
+    implementation = _rdf_jar_import_impl,
+    attrs = {"jar": attr.label(allow_single_file = [".jar"], mandatory = True)},
+    provides = [JavaInfo],
+)
+
 def _rdf_unsupported_impl(ctx):
     fail("\n" + ctx.attr.message)
 

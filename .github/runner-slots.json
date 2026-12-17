@@ -126,6 +126,7 @@
       "E2E Linux Android (gradle models 10)": {"minutes": 7.5, "only": "main", "job": "e2e-linux-android", "value": "gradle models 10"},
       "E2E Linux Android (gradle models 12)": {"minutes": 4.5, "only": "main", "job": "e2e-linux-android", "value": "gradle models 12"},
       "E2E Linux Android (gradle models 11)": {"minutes": 6.0, "only": "main", "job": "e2e-linux-android", "value": "gradle models 11"},
+      "E2E Linux Android (gradle models 13)": {"minutes": 6.0, "only": "main", "job": "e2e-linux-android", "value": "gradle models 13"},
       "E2E Linux examples (linux_example)": {"minutes": 4.8, "only": "main", "job": "e2e-linux-examples", "value": "linux_example"},
       "E2E Linux examples (cross_compile_example, pub_scc)": {"minutes": 4.7, "only": "main", "job": "e2e-linux-examples", "value": "cross_compile_example, pub_scc"},
       "E2E (hello_world, windows-latest)": {"minutes": 8.4, "only": "main", "job": "e2e-windows", "value": "hello_world"},

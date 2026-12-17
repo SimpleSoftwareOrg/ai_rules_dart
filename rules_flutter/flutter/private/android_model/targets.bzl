@@ -33,6 +33,7 @@ load(
     "rdf_dex_merge",
     "rdf_global_synthetics",
     "rdf_gradle_aar",
+    "rdf_jar_import",
     "rdf_l8",
     "rdf_manifest_merge",
     "rdf_native_assets",
@@ -85,14 +86,18 @@ _ABI_VERSION_CODE = {"armeabi-v7a": 1, "arm64-v8a": 2, "x86_64": 4}
 _KOTLIN_ARGS_WITHOUT_EFFECT = ["-Xuse-inline-scopes-numbers"]
 
 # Jars on a Kotlin compile task's plugin classpath that are no compiler plugin of the project's own:
-# kapt and KSP (rules_kotlin runs its own) and the libraries they bring.
+# kapt, KSP, and the Kotlin compiler/daemon/stdlib libraries that plugins bring.
 _KOTLIN_PLUGIN_JARS_HANDLED = [
     "kotlin-annotation-processing-",
     "kotlin-build-tools-",
+    "kotlin-compiler-embeddable-",
+    "kotlin-daemon-embeddable-",
+    "kotlin-script-runtime-",
     "symbol-processing-",
     "kotlin-stdlib-",
     "kotlin-reflect-",
-    "kotlinx-",
+    "kotlinx-coroutines-",
+    "kotlinx-serialization-core-",
     "annotations-",
 ]
 
@@ -1026,7 +1031,12 @@ def android_model_hub_targets(name, model, info):
         repo = "@" + artifact_repo(path)
         aar = a.get("aar")
         if _has_jar(a):
-            java_import(name = t, jars = [repo + "//:jar"])
+            # kotlinx-serialization-core carries Implementation-Version in META-INF/MANIFEST.MF,
+            # which ijar strips; keep the jar intact on the compile classpath for the compiler plugin.
+            if "kotlinx-serialization-core" in a.get("coordinate", "") or path.rpartition("/")[2].startswith("kotlinx-serialization-core"):
+                rdf_jar_import(name = t, jar = repo + "//:jar")
+            else:
+                java_import(name = t, jars = [repo + "//:jar"])
             for config, vs in configs.items():
                 av = vs[0]
                 rdf_dex(
