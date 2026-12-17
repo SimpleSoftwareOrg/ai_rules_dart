@@ -81,6 +81,7 @@ def flutter_spoke_attrs(hub, name, graph, hook_settings, swiftpm_own = {}):
         hub_name = hub.hub_name,
         cycle_deps = {dep: graph.sccs.members[dep] for dep in graph.raw[name] if dep in graph.sccs.members},
         hub_packages = "@%s//:pub_packages.json" % hub.hub_name,
+        desktop_libraries = "@%s//:desktop_libraries.bzl" % hub.hub_name,
         plugin_defines = hub.apple_plugin_defines.get(name, []),
         windows_link_libs = win_libs.get(name, []),
         has_windows_link_libs = name in win_libs,

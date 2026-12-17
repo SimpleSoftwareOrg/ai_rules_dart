@@ -46,7 +46,8 @@ def make_runner_extras(
         system_libraries = [],
         system_include_dirs = [],
         compile_inputs = [],
-        link_inputs = []):
+        link_inputs = [],
+        cc_infos = []):
     """The per-platform extras beyond the runner's own sources and the engine.
 
     Args:
@@ -59,10 +60,12 @@ def make_runner_extras(
         compile_inputs: Additional input files for compilation only (e.g., sysroot headers).
         link_inputs: Additional input files for linking only (e.g., sysroot shared libraries
             resolved via `-rpath-link`).
+        cc_infos: `CcInfo` providers from plugin library `deps` folded into both
+            compile and link.
 
     Returns:
         A struct with `additional_srcs`, `system_libraries`,
-        `system_include_dirs`, `compile_inputs` and `link_inputs`.
+        `system_include_dirs`, `compile_inputs`, `link_inputs`, and `cc_infos`.
     """
     return struct(
         additional_srcs = additional_srcs,
@@ -70,6 +73,7 @@ def make_runner_extras(
         system_include_dirs = system_include_dirs,
         compile_inputs = compile_inputs,
         link_inputs = link_inputs,
+        cc_infos = cc_infos,
     )
 
 def compile_and_link_runner(ctx, name, srcs, engine, flags, extras, link_libraries_by_path = False, unsupported_features = []):
@@ -118,6 +122,7 @@ def compile_and_link_runner(ctx, name, srcs, engine, flags, extras, link_librari
             other_flags.append(flag)
 
     all_additional_inputs = list(engine.header_files) + list(extras.compile_inputs)
+    cc_infos = list(getattr(extras, "cc_infos", []))
 
     (_compilation_context, compilation_outputs) = cc_common.compile(
         actions = ctx.actions,
@@ -127,16 +132,18 @@ def compile_and_link_runner(ctx, name, srcs, engine, flags, extras, link_librari
         srcs = all_srcs,
         includes = includes + include_dirs,
         system_includes = extras.system_include_dirs,
+        compilation_contexts = [cc.compilation_context for cc in cc_infos],
         local_defines = flags.defines,
         user_compile_flags = other_flags,
         additional_inputs = all_additional_inputs,
     )
 
+    plugin_linking_contexts = [cc.linking_context for cc in cc_infos]
     if link_libraries_by_path:
         if engine.import_library:
             fail("link_libraries_by_path does not support engine.import_library")
         direct_libs = [engine.library_file] + list(extras.system_libraries)
-        linking_contexts = []
+        linking_contexts = plugin_linking_contexts
         user_link_flags = [lib.path for lib in direct_libs] + list(flags.link_flags)
         link_inputs = depset(direct_libs + list(extras.link_inputs))
     else:
@@ -167,7 +174,7 @@ def compile_and_link_runner(ctx, name, srcs, engine, flags, extras, link_librari
         engine_linking_context = cc_common.create_linking_context(
             linker_inputs = depset([engine_linker_input]),
         )
-        linking_contexts = [engine_linking_context]
+        linking_contexts = [engine_linking_context] + plugin_linking_contexts
         user_link_flags = flags.link_flags
         link_inputs = depset(extras.link_inputs)
 

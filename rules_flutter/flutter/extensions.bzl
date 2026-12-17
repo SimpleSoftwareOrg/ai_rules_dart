@@ -50,6 +50,7 @@ load("//flutter/private:flutter_pub_apple_swiftpm_repo.bzl", "swiftpm_model_pack
 load("//flutter/private:flutter_pub_cycle_breaks.bzl", "apply_cycle_breaks", "cycle_breaks_lock_error")
 load("//flutter/private:flutter_pub_git.bzl", "git_package_subdir")
 load("//flutter/private:flutter_pub_hubs.bzl", "register_pub_hubs_index")
+load("//flutter/private:flutter_pub_linux_libs.bzl", "collect_linux_pkg_config")
 load("//flutter/private:flutter_pub_lock_hub.bzl", "flutter_pub_hub_files", "hub_main_packages", "hub_package_graph", "hub_scc_targets", "ios_native_deps_json")
 load(
     "//flutter/private:flutter_pub_overlays.bzl",
@@ -204,6 +205,20 @@ _flutter_swiftpm_model = tag_class(
         ),
     },
     doc = "Declares the SwiftPM packages of a `swiftpm_model.json`, one repository per package.",
+)
+
+_flutter_linux_pkg_config = tag_class(
+    attrs = {
+        "modules": attr.string_keyed_label_dict(
+            doc = "Maps Linux `pkg_check_modules(...)` module names (for " +
+                  "example `\"libsecret-1\"`) to Bazel targets providing " +
+                  "`CcInfo`. Built-in Bullseye sysroot targets " +
+                  "(`gtk+-unix-print-3.0`, `epoxy`, `libpulse`) are mapped " +
+                  "automatically and can be overridden here.",
+            default = {},
+        ),
+    },
+    doc = "Root-module-only mapping from Linux pkg-config module names to Bazel `CcInfo` targets.",
 )
 
 _flutter_plugin_overlays = tag_class(
@@ -932,6 +947,7 @@ def _emit_scc_spokes(hub, plans, graph, labels, swiftpm_own):
             repo_name = repo,
             hub_name = hub.hub_name,
             hub_packages = "@%s//:pub_packages.json" % hub.hub_name,
+            desktop_libraries = "@%s//:desktop_libraries.bzl" % hub.hub_name,
             members_json = json.encode([_scc_member_spec(hub, m, plans, graph) for m in members]),
             deps = sorted(outside.keys()),
             apple_plugin_defines = {m: hub.apple_plugin_defines[m] for m in members if m in hub.apple_plugin_defines},
@@ -953,7 +969,7 @@ def _emit_scc_spokes(hub, plans, graph, labels, swiftpm_own):
             pubspec_lock = pub_tag.lock,
         )
 
-def _emit_pub_hub(module_ctx, hub, plans, hook_settings, checks_by_model = {}):
+def _emit_pub_hub(module_ctx, hub, plans, hook_settings, checks_by_model = {}, linux_pkg_config = None):
     """Generates one hub's repositories from its plan.
 
     Every package repository's attributes are its own: its coordinates, the
@@ -997,6 +1013,7 @@ def _emit_pub_hub(module_ctx, hub, plans, hook_settings, checks_by_model = {}):
             main_packages = _hub_main_packages(module_ctx, hub, graph),
             path_packages = {name: pkg.path for name, pkg in hub.path_pkgs.items()},
             git_refs = {name: pkg.resolved_ref for name, pkg in hub.git.items()},
+            linux_pkg_config = linux_pkg_config,
         )),
         fail_message = hub.first_lock,
     )
@@ -1035,7 +1052,7 @@ def _hub_main_packages(module_ctx, hub, graph):
         return None
     return hub_main_packages(hub.all_package_names, hub.kinds, graph.raw, members)
 
-def _register_pub_hubs(module_ctx, selected_info, root_overlay_roots, pub_yaml, first_locks, checks_by_model = {}):
+def _register_pub_hubs(module_ctx, selected_info, root_overlay_roots, pub_yaml, first_locks, checks_by_model = {}, linux_pkg_config = None):
     """Plans every `flutter.pub` tag with rules_dart's planner and generates its repositories.
 
     All hubs are planned together: one listing request per distinct hosted
@@ -1067,7 +1084,7 @@ def _register_pub_hubs(module_ctx, selected_info, root_overlay_roots, pub_yaml, 
     ], "") if hubs else {}
     if not any([hub.hosted or hub.git for hub in hubs]):
         for hub in hubs:
-            _emit_pub_hub(module_ctx, hub, {}, hook_settings.get(hub.hub_name, {}), checks_by_model)
+            _emit_pub_hub(module_ctx, hub, {}, hook_settings.get(hub.hub_name, {}), checks_by_model, linux_pkg_config = linux_pkg_config)
         return None
 
     # The archive fallback scans through rules_dart's scanner; resolving its
@@ -1083,7 +1100,7 @@ def _register_pub_hubs(module_ctx, selected_info, root_overlay_roots, pub_yaml, 
         rule = "flutter.pub",
     )
     for hub, plans in zip(hubs, scope_plans):
-        _emit_pub_hub(module_ctx, hub, plans, hook_settings.get(hub.hub_name, {}), checks_by_model)
+        _emit_pub_hub(module_ctx, hub, plans, hook_settings.get(hub.hub_name, {}), checks_by_model, linux_pkg_config = linux_pkg_config)
     return recorded
 
 def _overlay_roots_of_module(mod):
@@ -1231,8 +1248,18 @@ def _toolchain_extension(module_ctx):
         if mod.is_root:
             root_overlay_roots.extend(_overlay_roots_of_module(mod))
 
+    linux_pkg_config = collect_linux_pkg_config(module_ctx.modules)
+
     # Handle flutter.pub() tags — resolve pubspec.lock with Flutter SDK support.
-    recorded = _register_pub_hubs(module_ctx, selected_info, root_overlay_roots, pub_yaml, first_locks, checks_by_model)
+    recorded = _register_pub_hubs(
+        module_ctx,
+        selected_info,
+        root_overlay_roots,
+        pub_yaml,
+        first_locks,
+        checks_by_model,
+        linux_pkg_config = linux_pkg_config,
+    )
 
     # Which repositories are those hubs, for an app's default `pub_packages`,
     # and what gen-l10n writes for each project of their locks.
@@ -1263,6 +1290,7 @@ flutter = module_extension(
         "toolchain": _flutter_toolchain,
         "version": _flutter_version,
         "pub": flutter_pub_tag,
+        "linux_pkg_config": _flutter_linux_pkg_config,
         "plugin_overlays": _flutter_plugin_overlays,
         "swiftpm_model": _flutter_swiftpm_model,
     },

@@ -289,6 +289,7 @@ def _collect_desktop_plugin_libraries(libs, provider, provider_name, rule_name, 
             hdrs = info.hdrs,
             include_dirs = info.include_dirs,
             package = package_name,
+            cc_info = getattr(info, "cc_info", None),
             linkopts = getattr(info, "linkopts", ()),
             unsupported = getattr(info, "unsupported", ()),
         ))

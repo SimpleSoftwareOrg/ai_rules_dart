@@ -1,0 +1,112 @@
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
+load("//flutter:defs.bzl", "flutter_plugin")
+load("//flutter:linux.bzl", "flutter_linux_plugin_library")
+
+package(default_visibility = [
+    "//flutter/tests:__subpackages__",
+    "//tests/rules_testing:__subpackages__",
+])
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)
+
+cc_library(
+    name = "custom_cc_dep",
+    srcs = ["linux/custom_dep.cc"],
+    hdrs = ["linux/custom_dep.h"],
+    defines = ["CUSTOM_LINUX_PLUGIN_DEP=42"],
+    includes = ["linux"],
+    tags = ["manual"],
+)
+
+flutter_linux_plugin_library(
+    name = "pulse_plugin_lib",
+    srcs = ["linux/pulse_plugin.cc"],
+    tags = ["manual"],
+    deps = ["@flutter_toolchains//linux_sysroot:libpulse"],
+)
+
+flutter_linux_plugin_library(
+    name = "unix_print_plugin_lib",
+    srcs = ["linux/unix_print_plugin.cc"],
+    tags = ["manual"],
+    deps = ["@flutter_toolchains//linux_sysroot:gtk+-unix-print-3.0"],
+)
+
+flutter_linux_plugin_library(
+    name = "epoxy_plugin_lib",
+    srcs = ["linux/epoxy_plugin.cc"],
+    tags = ["manual"],
+    deps = ["@flutter_toolchains//linux_sysroot:epoxy"],
+)
+
+flutter_linux_plugin_library(
+    name = "custom_plugin_lib",
+    srcs = ["linux/custom_plugin.cc"],
+    hdrs = ["linux/include/full_linux_plugin/full_linux_plugin.h"],
+    includes = ["linux/include"],
+    tags = ["manual"],
+    deps = [":custom_cc_dep"],
+)
+
+flutter_plugin(
+    name = "full_linux_plugin",
+    package_name = "full_linux_plugin",
+    srcs = ["lib/linux_plugin_fixture.dart"],
+    linux_libs = select({
+        "@platforms//os:linux": [
+            ":pulse_plugin_lib",
+            ":unix_print_plugin_lib",
+            ":epoxy_plugin_lib",
+            ":custom_plugin_lib",
+        ],
+        "//flutter/private/settings:plugins_from_model_on": [],
+        "//conditions:default": [],
+    }),
+    plugin_platforms_json = '{"linux": {"pluginClass": "FullLinuxPlugin"}}',
+    tags = ["manual"],
+)
+
+flutter_linux_plugin_library(
+    name = "bad_linux_lib",
+    srcs = ["linux/bad_plugin.cc"],
+    tags = ["manual"],
+    unsupported = [
+        'Flutter plugin "unmapped_linux_pkg": linux/CMakeLists.txt requires pkg-config module "libmissing-1", which is not built-in or mapped in `flutter.linux_pkg_config(modules = {"libmissing-1": "//your:target"})`.',
+    ],
+)
+
+flutter_plugin(
+    name = "bad_linux_plugin",
+    package_name = "unmapped_linux_pkg",
+    srcs = ["lib/bad_linux.dart"],
+    linux_libs = select({
+        "@platforms//os:linux": [":bad_linux_lib"],
+        "//flutter/private/settings:plugins_from_model_on": [],
+        "//conditions:default": [],
+    }),
+    platforms = [
+        "android",
+        "linux",
+    ],
+    tags = ["manual"],
+)
+
+cc_binary(
+    name = "sysroot_probe_bin",
+    srcs = [
+        "linux/epoxy_plugin.cc",
+        "linux/probe_main.cc",
+        "linux/pulse_plugin.cc",
+    ],
+    linkopts = ["-Wl,--allow-shlib-undefined"],
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        "@flutter_toolchains//linux_sysroot:epoxy",
+        "@flutter_toolchains//linux_sysroot:gtk+-unix-print-3.0",
+        "@flutter_toolchains//linux_sysroot:libpulse",
+    ],
+)
