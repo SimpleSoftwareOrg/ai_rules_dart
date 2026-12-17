@@ -496,6 +496,36 @@ _closed_outlines_test = analysistest.make(
     extra_target_under_test_aspects = [_inspect_aspect],
 )
 
+def _external_outline_direct_test_impl(ctx):
+    """An external-repository target writes its Flutter outline directly without `publish_outline`."""
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    actions = target[_ActionsInfo].actions
+    compiles = [
+        a
+        for a in actions
+        if a.mnemonic == "DartKernel" and [f for f in a.outputs.to_list() if f.basename == "runfiles.flutter.kmod"]
+    ]
+    asserts.equals(env, 1, len(compiles), "the aspect compiles one module of @rules_dart//dart/runfiles:runfiles")
+    if compiles:
+        argv = compiles[0].argv
+        at = argv.index("--output-outline") if "--output-outline" in argv else -1
+        asserts.true(env, at >= 0 and argv[at + 1].endswith("/runfiles.flutter.koutline"), "external compile writes outline directly to <name>.flutter.koutline: %s" % argv)
+        asserts.false(env, any([f.basename.endswith(".koutline.raw") for f in compiles[0].outputs.to_list()]), "external compile declares no .koutline.raw")
+    symlinks = [a for a in actions if a.mnemonic == "Symlink"]
+    asserts.equals(env, [], symlinks, "external target registers no Symlink outline action")
+    copies = [a for a in actions if a.mnemonic == "DartOutlineStable"]
+    asserts.equals(env, [], copies, "external target registers no DartOutlineStable copy action")
+    info = target[FlutterKernelModuleInfo].kernel_info
+    asserts.true(env, info.koutline != None and info.koutline.basename == "runfiles.flutter.koutline", "kernel_info.koutline names the published outline")
+    return analysistest.end(env)
+
+_external_outline_direct_test = analysistest.make(
+    _external_outline_direct_test_impl,
+    config_settings = _DBG,
+    extra_target_under_test_aspects = [_inspect_aspect],
+)
+
 _library_unused_inputs_test = unittest.make(_library_unused_inputs_test_impl)
 _write_closure_wiring_test = unittest.make(_write_closure_wiring_test_impl)
 _digest_wiring_test = unittest.make(_digest_wiring_test_impl)
@@ -657,4 +687,8 @@ def unused_inputs_test_suite(name):
     _closed_outlines_test(
         name = name + "_closed_outlines",
         target_under_test = "//flutter/tests/unused_inputs_fixture/a",
+    )
+    _external_outline_direct_test(
+        name = name + "_external_outline_direct",
+        target_under_test = "@rules_dart//dart/runfiles:runfiles",
     )

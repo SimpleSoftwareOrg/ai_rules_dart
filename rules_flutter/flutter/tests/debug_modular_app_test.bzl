@@ -186,6 +186,40 @@ _env_test = analysistest.make(
     attrs = {"expected": attr.string_list(), "fixups": attr.bool(default = True)},
     config_settings = _DBG,
 )
+
+def _flavour_fixup_outline_copy_impl(ctx):
+    """Flavour fix-up publishes workspace outlines via `Symlink` and writes external outlines directly."""
+    env = analysistest.begin(ctx)
+    fixups = _fixups(env)
+    asserts.true(env, len(fixups) > 1, "expected per-flavour fix-up actions")
+
+    workspace_fixups = [a for a in fixups if any(["/_main/" in f.short_path for f in a.outputs.to_list()])]
+    external_fixups = [a for a in fixups if any(["/runfiles.app_debug.flutter.kmod" in f.short_path for f in a.outputs.to_list()])]
+    asserts.true(env, len(workspace_fixups) > 0, "expected workspace flavour fix-up actions")
+    asserts.equals(env, 1, len(external_fixups), "expected one external flavour fix-up action for runfiles")
+
+    for action in workspace_fixups:
+        at = action.argv.index("--output-outline") if "--output-outline" in action.argv else -1
+        asserts.true(env, at >= 0 and action.argv[at + 1].endswith(".koutline.raw"), "workspace fix-up writes .koutline.raw: %s" % action.argv)
+
+    for action in external_fixups:
+        at = action.argv.index("--output-outline") if "--output-outline" in action.argv else -1
+        asserts.true(env, at >= 0 and action.argv[at + 1].endswith(".koutline"), "external fix-up writes .koutline directly: %s" % action.argv)
+        asserts.false(env, any([f.basename.endswith(".koutline.raw") for f in action.outputs.to_list()]), "external fix-up declares no .koutline.raw")
+
+    asserts.equals(env, [], _mnemonics(env, "DartOutlineStable"), "no DartOutlineStable copy action is registered")
+    published = [
+        a
+        for a in _mnemonics(env, "Symlink")
+        if any([".flavour/" in f.short_path and f.basename.endswith(".koutline") for f in a.outputs.to_list()])
+    ]
+    asserts.equals(env, len(workspace_fixups), len(published), "publish_outline symlink runs only for workspace fix-ups")
+    for action in published:
+        outs = [f.short_path for f in action.outputs.to_list()]
+        asserts.true(env, all(["/_main/" in p for p in outs]), "every published flavour outline is a workspace fix-up: %s" % outs)
+    return analysistest.end(env)
+
+_flavour_fixup_outline_copy_test = analysistest.make(_flavour_fixup_outline_copy_impl, config_settings = _DBG)
 _unshared_env_test = analysistest.make(
     _modular_env_impl,
     attrs = {"expected": attr.string_list(), "fixups": attr.bool(default = False)},
@@ -580,4 +614,13 @@ def debug_modular_app_test_suite(name):
     )
     _native_asset_test(name = name + "_flutter_test_native_asset", target_under_test = ":_native_asset_flutter_test", app = False)
     tests.append(name + "_flutter_test_native_asset")
+    flutter_application(
+        name = "_modular_app_flavor_with_external",
+        **(_APP | {"deps": _DEPS + ["@rules_dart//dart/runfiles:runfiles"], "flavor": "prod"})
+    )
+    _flavour_fixup_outline_copy_test(
+        name = name + "_flavour_fixup_outline_copy",
+        target_under_test = ":_modular_app_flavor_with_external",
+    )
+    tests.append(name + "_flavour_fixup_outline_copy")
     native.test_suite(name = name, tests = tests)
