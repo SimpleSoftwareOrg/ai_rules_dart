@@ -550,6 +550,26 @@ def sdk_dartvm(dart_sdk_info):
             return f
     return None
 
+def quiet_vm_runner(dart_sdk_info):
+    """Returns `(vm_executable, quiet_vm_files)` for starting a JIT VM without the service isolate.
+
+    Uses `dart_sdk_info.quiet_vm` when present so the VM runs `dartvm`
+    directly from a directory without `dart_runtime_service_vm.dart.snapshot`,
+    skipping both the `dart` launcher hop and VM service isolate startup.
+    Custom `DartSdkInfo` providers that omit `quiet_vm`, and SDK layouts
+    without `dartvm`, fall back cleanly to `(dart_sdk_info.dart, runtime_files)`.
+
+    Args:
+      dart_sdk_info: The `DartSdkInfo` of the toolchain.
+
+    Returns:
+      A tuple `(vm_executable File, vm_files depset[File])`.
+    """
+    quiet_vm = getattr(dart_sdk_info, "quiet_vm", None)
+    if quiet_vm != None:
+        return quiet_vm.dartvm, quiet_vm.files
+    return dart_sdk_info.dart, getattr(dart_sdk_info, "runtime_files", depset())
+
 def writable_home_env(dart, beside = None):
     """The environment an SDK build action sets so it never uses a shared home.
 

@@ -5,12 +5,13 @@ import 'dart:io';
 
 import 'package:analyzer/file_system/physical_file_system.dart';
 import 'package:path/path.dart' as p;
+import 'package:runfiles/runfiles.dart';
 import 'package:test/test.dart';
 
 import 'analyzer_summary.dart';
 import 'summary_offsets.dart';
 
-final Directory _sdkDir = File(Platform.resolvedExecutable).parent.parent;
+late final Directory _sdkDir;
 
 /// Declarations of package `dep` that are used across packages below.
 const String _dep = '''
@@ -37,7 +38,8 @@ extension Extension on N {
 }
 ''';
 
-void main() {
+void main(List<String> args) {
+  _sdkDir = File(Runfiles.create().rlocation(args.single)).parent.parent;
   late Directory tmp;
   late String sdkSummary;
 

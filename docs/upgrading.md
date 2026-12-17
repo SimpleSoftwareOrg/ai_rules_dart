@@ -5,6 +5,16 @@ How to change your `MODULE.bazel` and `BUILD` files after a breaking change of `
 
 ## Breaking changes
 
+### JIT targets run on a quiet `dartvm` without the VM service snapshot (rules_dart)
+
+**Who is affected:** `dart_test` targets and `kernel` / `jit-snapshot` `dart_binary` targets (including `auto`-mode binaries) that expect `Platform.resolvedExecutable` or `Platform.executable` to sit inside a full Dart SDK (e.g., to run `dart analyze`, `dartaotruntime`, or read `lib/` sources), or that launch `Platform.resolvedExecutable` with `--enable-vm-service` without passing `--disable-experimental-vm-service` and `--no-dds` (#829).
+
+**Before / after:** `dart_test`, `kernel`, and `jit-snapshot` launchers now execute `bin/dartvm` directly from a trimmed `<toolchain>_quiet_vm` directory containing only JIT runtime files (`kernel-service.dart.snapshot`, `vm_platform*.dill`, `allowed_experiments.json`, `libraries.json`, `version`, `revision`, and Windows `.dll`s), omitting `bin/dart`, `dartdev`, and `dart_runtime_service_vm.dart.snapshot` so JIT runs skip both the `dart` trampoline hop and VM service isolate startup.
+
+**What to do:**
+- Tests or tools that need the full SDK (`bin/dart`, `dartaotruntime`, or SDK `lib/` sources) should add `@rules_dart//dart` (or `@dart_toolchains//sdk/default:dart` plus the needed filegroup such as `analyze_files` or `compile_files`) to `data` and resolve it via `Runfiles` instead of inspecting `Platform.resolvedExecutable`.
+- Custom VM service callers running `Platform.resolvedExecutable` directly should pass `--ignore-unrecognized-flags --disable-experimental-vm-service --no-dds` alongside `--enable-vm-service` (`bazel coverage` of `dart_test` already passes these flags).
+
 ### `dart_test` `bazel coverage` excludes `package:test` runner isolates (rules_dart)
 
 **Who is affected:** targets or scripts running `bazel coverage` on a `package:test` `dart_test` with `--instrumentation_filter=//` (or filters matching `package:test` and its analyzer dependencies such as `_fe_analyzer_shared`, or runner-caused hits in `args` and `async`). Default workspace-scoped coverage (`--instrumentation_filter=^//`) is byte-identical (#837).

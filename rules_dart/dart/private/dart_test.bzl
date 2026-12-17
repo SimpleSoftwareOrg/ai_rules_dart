@@ -24,6 +24,7 @@ load(
     "collect_transitive_resources",
     "collect_transitive_srcs",
     "create_test_executable",
+    "quiet_vm_runner",
     "runfiles_path",
     "target_dart_abi",
 )
@@ -88,8 +89,9 @@ def _dart_test_impl(ctx):
     # Thin launcher: run the self-contained dill with asserts enabled. The dill
     # carries all sources/imports, so runfiles need only the VM and (for code
     # assets) the `.so` libraries.
+    vm_exe, quiet_vm_files = quiet_vm_runner(dart_sdk_info)
     env = {
-        "RULES_DART_DART": runfiles_path(dart_sdk_info.dart, workspace_name),
+        "RULES_DART_DART": runfiles_path(vm_exe, workspace_name),
         "RULES_DART_DILL": runfiles_path(dill, workspace_name),
     }
 
@@ -160,7 +162,7 @@ def _dart_test_impl(ctx):
         ),
         transitive_files = depset(
             transitive = [
-                dart_sdk_info.runtime_files,
+                quiet_vm_files,
                 collect_transitive_resources(ctx.attr.deps),
                 collect_transitive_package_files(ctx.attr.deps),
             ] + coverage_runfiles,

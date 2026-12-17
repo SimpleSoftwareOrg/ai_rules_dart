@@ -21,9 +21,9 @@ void main(List<String> args) {
             as Map<String, dynamic>)['module_compiler']
         as String,
   );
-  final String sdkDir = p.dirname(p.dirname(Platform.resolvedExecutable));
+  final String dart = runfiles.rlocation(args[6]);
+  final String sdkDir = p.dirname(p.dirname(dart));
   final exe = Platform.isWindows ? '.exe' : '';
-  final String dart = Platform.resolvedExecutable;
   final String aotRuntime = p.join(sdkDir, 'bin', 'dartaotruntime$exe');
 
   late Directory tmp;

@@ -90,7 +90,10 @@ filegroup(
 # run from source by the toolchain's declared patch action, compiled into
 # `app_jit_snapshot` through `srcs`.
 exports_files(
-    ["comma_patch.dart"],
+    [
+        "comma_patch.dart",
+        "copy_executable.dart",
+    ],
     visibility = ["//dart:__subpackages__"],
 )
 
@@ -141,6 +144,19 @@ dart_test(
     args = ["$(rlocationpath :module_compiler_tools)"],
     data = [":module_compiler_tools"],
     main = "module_compiler_test.dart",
+    deps = [
+        "//dart/runfiles",
+        "@ext_pub_deps//:test",
+    ],
+)
+
+dart_test(
+    name = "copy_executable_test",
+    size = "small",
+    srcs = ["copy_executable.dart"],
+    args = ["$(rlocationpath :copy_executable.dart)"],
+    data = [":copy_executable.dart"],
+    main = "copy_executable_test.dart",
     deps = [
         "//dart/runfiles",
         "@ext_pub_deps//:test",
@@ -973,13 +989,18 @@ dart_test(
         "project_layout.dart",
         "summary_offsets.dart",
     ],
-    data = ["//dart/private:dart_sdk_analyze_files"],
+    args = ["$(rlocationpath @dart_toolchains//sdk/default:dart)"],
+    data = [
+        "@dart_toolchains//sdk/default:analyze_files",
+        "@dart_toolchains//sdk/default:dart",
+    ],
     main = "analysis_cache_test.dart",
     deps = [
         ":worker_protocol",
         ":worker_tool_fs",
         "//dart/guard:directive_guard",
         "//dart/lints:rules_dart_project_lints",
+        "//dart/runfiles",
         "//third_party/dart_linter:linter",
         "@ext_pub_deps//:analyzer",
         "@ext_pub_deps//:crypto",
@@ -1011,7 +1032,11 @@ dart_test(
         "project_layout.dart",
         "summary_offsets.dart",
     ],
-    data = ["//dart/private:dart_sdk_analyze_files"],
+    args = ["$(rlocationpath @dart_toolchains//sdk/default:dart)"],
+    data = [
+        "@dart_toolchains//sdk/default:analyze_files",
+        "@dart_toolchains//sdk/default:dart",
+    ],
     main = "analysis_session_test.dart",
     # One process took 94 to 203 s of its 300 s limit in CI, and timed out once.
     shard_count = 4,
@@ -1020,6 +1045,7 @@ dart_test(
         ":worker_tool_fs",
         "//dart/guard:directive_guard",
         "//dart/lints:rules_dart_project_lints",
+        "//dart/runfiles",
         "//third_party/dart_linter:linter",
         "@ext_pub_deps//:analyzer",
         "@ext_pub_deps//:crypto",
@@ -1050,13 +1076,18 @@ dart_test(
         "project_layout.dart",
         "summary_offsets.dart",
     ],
-    data = ["//dart/private:dart_sdk_analyze_files"],
+    args = ["$(rlocationpath @dart_toolchains//sdk/default:dart)"],
+    data = [
+        "@dart_toolchains//sdk/default:analyze_files",
+        "@dart_toolchains//sdk/default:dart",
+    ],
     main = "summary_offsets_test.dart",
     deps = [
         ":worker_protocol",
         ":worker_tool_fs",
         "//dart/guard:directive_guard",
         "//dart/lints:rules_dart_project_lints",
+        "//dart/runfiles",
         "//third_party/dart_linter:linter",
         "@ext_pub_deps//:analyzer",
         "@ext_pub_deps//:crypto",
@@ -1089,13 +1120,18 @@ dart_test(
         "summary_offsets.dart",
         "worker_test_encode.dart",
     ],
-    data = ["//dart/private:dart_sdk_analyze_files"],
+    args = ["$(rlocationpath @dart_toolchains//sdk/default:dart)"],
+    data = [
+        "@dart_toolchains//sdk/default:analyze_files",
+        "@dart_toolchains//sdk/default:dart",
+    ],
     main = "analyzer_summary_test.dart",
     deps = [
         ":worker_protocol",
         ":worker_tool_fs",
         "//dart/guard:directive_guard",
         "//dart/lints:rules_dart_project_lints",
+        "//dart/runfiles",
         "//third_party/dart_linter:linter",
         "@ext_pub_deps//:analyzer",
         "@ext_pub_deps//:crypto",
@@ -1225,6 +1261,7 @@ dart_test(
         "$(rlocationpath :jit_policy.dart)",
         "$(rlocationpath //dart/guard:lib/directive_guard.dart)",
         "$(rlocationpath :app_jit_aot_args.dart)",
+        "$(rlocationpath @dart_toolchains//sdk/default:dart)",
     ],
     data = [
         ":app_jit_aot_args.dart",
@@ -1235,6 +1272,8 @@ dart_test(
         ":jit_policy.dart",
         "//dart",
         "//dart/guard:lib/directive_guard.dart",
+        "@dart_toolchains//sdk/default:compile_files",
+        "@dart_toolchains//sdk/default:dart",
     ],
     main = "app_jit_snapshot_test.dart",
     shard_count = 8,
@@ -1260,10 +1299,15 @@ dart_test(
         "jit_policy.dart",
         "//dart/guard:lib/directive_guard.dart",
     ],
-    args = ["$(rlocationpath :compile_wrapper)"],
+    args = [
+        "$(rlocationpath :compile_wrapper)",
+        "$(rlocationpath @dart_toolchains//sdk/default:dart)",
+    ],
     data = [
         ":compile_wrapper",
         "//dart",
+        "@dart_toolchains//sdk/default:compile_files",
+        "@dart_toolchains//sdk/default:dart",
     ],
     main = "app_jit_snapshot_guard_test.dart",
     deps = [
@@ -1415,11 +1459,17 @@ dart_test(
         "private_home.dart",
         "web_compile_runner.dart",
     ],
-    data = ["//dart"],
+    args = ["$(rlocationpath @dart_toolchains//sdk/default:dart)"],
+    data = [
+        "@dart_toolchains//sdk/default:compile_files",
+        "@dart_toolchains//sdk/default:dart",
+        "@dart_toolchains//sdk/default:runtime_files",
+    ],
     main = "web_compile_runner_test.dart",
     deps = [
         ":worker_protocol",
         "//dart/guard:directive_guard",
+        "//dart/runfiles",
         "@ext_pub_deps//:test",
     ],
 )

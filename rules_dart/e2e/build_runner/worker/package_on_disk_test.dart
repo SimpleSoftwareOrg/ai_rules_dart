@@ -290,5 +290,16 @@ dev_dependencies:
       expect(a2.generated, contains('hasSdkSum=true'));
       expect(a2.generated, contains('dotEnv=WHO=model_v2'));
     });
+
+    test('--emit-sdk-summary without --sdk fails loudly on quiet_vm', () {
+      final out = File('${workspace.root.path}/bad.sum');
+      final result = Process.runSync(workspace.runnerExecutable, [
+        '--emit-sdk-summary',
+        out.path,
+      ], workingDirectory: workspace.root.path);
+      expect(result.exitCode, isNot(0));
+      expect('${result.stderr}', contains('lib/core/core.dart'));
+      expect(out.existsSync(), isFalse);
+    });
   });
 }

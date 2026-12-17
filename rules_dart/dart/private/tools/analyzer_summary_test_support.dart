@@ -266,11 +266,11 @@ Future<_Summarized> _summarizeWithDigests(
   Directory dir,
   String name,
   Map<String, String> files, {
+  required Directory sdkDir,
   required File sdkSummary,
   List<File> deps = const [],
   List<String> depPackages = const [],
 }) async {
-  final Directory sdkDir = File(Platform.resolvedExecutable).parent.parent;
   final srcs = <File>[];
   final uris = <String>[];
   for (final MapEntry(key: String rel, value: String text) in files.entries) {
@@ -338,17 +338,19 @@ Future<_Summarized> _summarizeWithDigests(
 }
 
 /// Registers the per-library digest tests of `summarize --digest-out`.
-void defineSummaryDigestTests(Directory Function() currentTmp) {
+void defineSummaryDigestTests(
+  Directory Function() currentTmp,
+  Directory Function() currentSdk,
+) {
   group('summarize --digest-out', () {
     late File sdkSummary;
 
     setUp(() async {
-      final Directory sdkDir = File(Platform.resolvedExecutable).parent.parent;
       sdkSummary = File(p.join(currentTmp().path, 'sdk.sum'));
       final errSink = StringBuffer();
       expect(
         await runSingleRequest(
-          ['sdk', '--sdk', sdkDir.path, '--out', sdkSummary.path],
+          ['sdk', '--sdk', currentSdk().path, '--out', sdkSummary.path],
           outSink: StringBuffer(),
           errSink: errSink,
           resourceProvider: PhysicalResourceProvider.INSTANCE,
@@ -363,6 +365,7 @@ void defineSummaryDigestTests(Directory Function() currentTmp) {
           Directory(p.join(currentTmp().path, dirName))..createSync(),
           'dg',
           files,
+          sdkDir: currentSdk(),
           sdkSummary: sdkSummary,
         );
 
@@ -423,6 +426,7 @@ void defineSummaryDigestTests(Directory Function() currentTmp) {
             Directory(p.join(root.path, 'dep'))..createSync(recursive: true),
             'dep',
             {'dep.dart': depSrc},
+            sdkDir: currentSdk(),
             sdkSummary: sdkSummary,
           );
           expect(dep.digests, isNotEmpty, reason: tag);
@@ -430,6 +434,7 @@ void defineSummaryDigestTests(Directory Function() currentTmp) {
             Directory(p.join(root.path, 'app'))..createSync(recursive: true),
             'app',
             {'app.dart': "import 'package:dep/dep.dart';\nint f() => d();\n"},
+            sdkDir: currentSdk(),
             sdkSummary: sdkSummary,
             deps: [File(p.join(root.path, 'dep', 'dep.sum'))],
             depPackages: ['dep'],
@@ -456,20 +461,22 @@ void defineSummaryDigestTests(Directory Function() currentTmp) {
 /// Registers the tests of `summarize --unused-inputs-out`: a dependency summary
 /// the package did not resolve against is listed as unused, one it did is not,
 /// and an edit of a listed summary leaves the package's own summary alone.
-void defineSummaryUnusedInputsTests(Directory Function() currentTmp) {
+void defineSummaryUnusedInputsTests(
+  Directory Function() currentTmp,
+  Directory Function() currentSdk,
+) {
   group('summarize --unused-inputs-out', () {
     late File sdkSummary;
     late Directory root;
     var n = 0;
 
     setUp(() async {
-      final Directory sdkDir = File(Platform.resolvedExecutable).parent.parent;
       root = Directory(p.join(currentTmp().path, 'unused${n++}'))..createSync();
       sdkSummary = File(p.join(root.path, 'sdk.sum'));
       final errSink = StringBuffer();
       expect(
         await runSingleRequest(
-          ['sdk', '--sdk', sdkDir.path, '--out', sdkSummary.path],
+          ['sdk', '--sdk', currentSdk().path, '--out', sdkSummary.path],
           outSink: StringBuffer(),
           errSink: errSink,
           resourceProvider: PhysicalResourceProvider.INSTANCE,
@@ -493,6 +500,7 @@ void defineSummaryUnusedInputsTests(Directory Function() currentTmp) {
           Directory(p.join(root.path, tag, d))..createSync(recursive: true),
           d,
           {'$d.dart': src},
+          sdkDir: currentSdk(),
           sdkSummary: sdkSummary,
           deps: [
             for (final String other in deps.keys)
@@ -510,6 +518,7 @@ void defineSummaryUnusedInputsTests(Directory Function() currentTmp) {
         Directory(p.join(root.path, tag, name))..createSync(recursive: true),
         name,
         {'$name.dart': text},
+        sdkDir: currentSdk(),
         sdkSummary: sdkSummary,
         deps: sums,
         depPackages: deps.keys.toList(),

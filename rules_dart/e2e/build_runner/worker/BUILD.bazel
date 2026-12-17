@@ -40,9 +40,12 @@ dart_binary(
             "@%s//:package_graph.json" % hub,
             "@%s//build_runner:runner" % hub,
             "@%s//build_runner:sdk_summary" % hub,
+            "@dart_toolchains//sdk/default:analyze_files",
+            "@dart_toolchains//sdk/default:dart",
         ],
         env = {
             "ANALYSIS": analysis,
+            "DART_SDK_DART": "$(rlocationpath @dart_toolchains//sdk/default:dart)",
             "JSON_ANNOTATION": "$(rlocationpaths @%s//:json_annotation)" % hub,
             "PACKAGE_GRAPH": "$(rlocationpath @%s//:package_graph.json)" % hub,
             "RUNNER": "$(rlocationpath @%s//build_runner:runner)" % hub,
@@ -68,6 +71,8 @@ dart_test(
     data = [
         ":disk_test_runner",
         ":disk_test_runner_own_analysis",
+        "@dart_toolchains//sdk/default:analyze_files",
+        "@dart_toolchains//sdk/default:dart",
         "@pub_deps//:envied",
         "@pub_deps//:json_annotation",
         "@pub_deps//:package_graph.json",
@@ -75,6 +80,7 @@ dart_test(
         "@pub_deps//build_runner:sdk_summary",
     ],
     env = {
+        "DART_SDK_DART": "$(rlocationpath @dart_toolchains//sdk/default:dart)",
         "DISK_RUNNER": "$(rlocationpath :disk_test_runner)",
         "DISK_RUNNER_OWN": "$(rlocationpath :disk_test_runner_own_analysis)",
         "ENVIED": "$(rlocationpaths @pub_deps//:envied)",

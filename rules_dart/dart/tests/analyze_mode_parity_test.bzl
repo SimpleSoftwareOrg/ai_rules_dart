@@ -136,11 +136,14 @@ def analyze_mode_parity_test_suite(name):
         args = [
             "$(rlocationpath //dart/private/tools:analyzer_summary)",
             "$(rlocationpath //dart/private:analyzer_sdk_summary)",
+            "$(rlocationpath @dart_toolchains//sdk/default:dart)",
         ],
         data = [
             "//dart/private:analyzer_sdk_summary",
-            "//dart/private:dart_sdk_analyze_files",
             "//dart/private/tools:analyzer_summary",
+            "@dart_toolchains//sdk/default:analyze_files",
+            "@dart_toolchains//sdk/default:compile_files",
+            "@dart_toolchains//sdk/default:dart",
         ],
         main = "analyze_mode_parity_negative_test.dart",
         deps = [
