@@ -58,6 +58,9 @@ def _input_by_suffix(action, suffix):
     found = [f for f in action.inputs.to_list() if f.path.endswith(suffix)]
     return found[0] if found else None
 
+def _exe_input_by_suffix(action, suffix):
+    return _input_by_suffix(action, suffix) or _input_by_suffix(action, suffix + ".exe")
+
 def _output_by_suffix(action, suffix):
     found = [f for f in action.outputs.to_list() if f.path.endswith(suffix)]
     return found[0] if found else None
@@ -252,12 +255,14 @@ def _dart_kernel_path_mapping_test_impl(ctx):
     action = actions[0]
 
     argv = action.argv
-    runtime = _input_by_suffix(action, "/dartaotruntime") or _input_by_suffix(action, "/dartaotruntime.exe")
+    runtime = _exe_input_by_suffix(action, "/dartaotruntime")
     compiler = _input_by_suffix(action, "module_compiler.aot")
     asserts.true(env, runtime != None, "dartaotruntime is an input")
     asserts.true(env, compiler != None, "module_compiler.aot is an input")
-    asserts.equals(env, runtime.path, argv[0], "argv[0] is dartaotruntime path")
-    asserts.equals(env, compiler.path, argv[1], "argv[1] is module_compiler.aot path")
+    if runtime != None:
+        asserts.equals(env, runtime.path, argv[0], "argv[0] is dartaotruntime path")
+    if compiler != None:
+        asserts.equals(env, compiler.path, argv[1], "argv[1] is module_compiler.aot path")
     asserts.equals(env, "--evict-others-above-mb=2048", argv[2], "argv[2] is worker eviction flag")
 
     kmod = _output_by_suffix(action, ".kmod")
@@ -304,10 +309,14 @@ def _dart_kernel_big_path_mapping_test_impl(ctx):
     action = actions[0]
 
     argv = action.argv
-    runtime = _input_by_suffix(action, "/dartaotruntime") or _input_by_suffix(action, "/dartaotruntime.exe")
+    runtime = _exe_input_by_suffix(action, "/dartaotruntime")
     compiler = _input_by_suffix(action, "module_compiler.aot")
-    asserts.equals(env, runtime.path, argv[0], "argv[0] is dartaotruntime path")
-    asserts.equals(env, compiler.path, argv[1], "argv[1] is module_compiler.aot path")
+    asserts.true(env, runtime != None, "dartaotruntime is an input")
+    asserts.true(env, compiler != None, "module_compiler.aot is an input")
+    if runtime != None:
+        asserts.equals(env, runtime.path, argv[0], "argv[0] is dartaotruntime path")
+    if compiler != None:
+        asserts.equals(env, compiler.path, argv[1], "argv[1] is module_compiler.aot path")
     asserts.equals(env, "--evict-others-above-mb=2048", argv[2], "argv[2] is worker eviction flag")
     asserts.equals(
         env,
@@ -334,10 +343,14 @@ def _dart_kernel_link_path_mapping_test_impl(ctx):
     action = actions[0]
 
     argv = action.argv
-    runtime = _input_by_suffix(action, "/dartaotruntime") or _input_by_suffix(action, "/dartaotruntime.exe")
+    runtime = _exe_input_by_suffix(action, "/dartaotruntime")
     linker = _input_by_suffix(action, "kernel_link.aot")
-    asserts.equals(env, runtime.path, argv[0], "argv[0] is dartaotruntime path")
-    asserts.equals(env, linker.path, argv[1], "argv[1] is kernel_link.aot path")
+    asserts.true(env, runtime != None, "dartaotruntime is an input")
+    asserts.true(env, linker != None, "kernel_link.aot is an input")
+    if runtime != None:
+        asserts.equals(env, runtime.path, argv[0], "argv[0] is dartaotruntime path")
+    if linker != None:
+        asserts.equals(env, linker.path, argv[1], "argv[1] is kernel_link.aot path")
 
     out = _output_by_suffix(action, ".dill")
     seed = _input_by_suffix(action, "_seed.kmod")
@@ -367,8 +380,11 @@ def _dart_import_check_path_mapping_test_impl(ctx):
         argv[0].endswith("/dartaotruntime") or argv[0].endswith("/dartaotruntime.exe"),
         "argv[0] is dartaotruntime: %s" % argv[0],
     )
-    asserts.equals(env, tool.path, argv[1], "argv[1] is import_check.aot path")
-    asserts.equals(env, [stamp.path], _flag_values(argv, "--output"), "--output expands to stamp.path")
+    asserts.true(env, tool != None, "import_check.aot is an input")
+    if tool != None:
+        asserts.equals(env, tool.path, argv[1], "argv[1] is import_check.aot path")
+    if stamp != None:
+        asserts.equals(env, [stamp.path], _flag_values(argv, "--output"), "--output expands to stamp.path")
     return analysistest.end(env)
 
 _dart_import_check_aspect_path_mapping_test = analysistest.make(
@@ -384,12 +400,14 @@ def _aot_tool_launch_test_impl(ctx):
     asserts.equals(env, 1, len(actions), "registers one AotToolLaunchProbe action")
     action = actions[0]
     argv = action.argv
-    runtime = _input_by_suffix(action, ctx.attr.expect_runtime)
+    runtime = _exe_input_by_suffix(action, ctx.attr.expect_runtime)
     tool = _input_by_suffix(action, ctx.attr.expect_tool)
-    asserts.true(env, runtime != None, "expected runtime %s in inputs" % ctx.attr.expect_runtime)
+    asserts.true(env, runtime != None, "expected runtime %s(.exe) in inputs" % ctx.attr.expect_runtime)
     asserts.true(env, tool != None, "expected tool %s in inputs" % ctx.attr.expect_tool)
-    asserts.equals(env, runtime.path, argv[0], "argv[0] matches launch.executable.path")
-    asserts.equals(env, tool.path, argv[1], "argv[1] matches tool.path from launch.prefix")
+    if runtime != None:
+        asserts.equals(env, runtime.path, argv[0], "argv[0] matches launch.executable.path")
+    if tool != None:
+        asserts.equals(env, tool.path, argv[1], "argv[1] matches tool.path from launch.prefix")
     asserts.equals(env, "--check-flag", argv[2], "argv[2] is first arg after launch.prefix")
     return analysistest.end(env)
 
