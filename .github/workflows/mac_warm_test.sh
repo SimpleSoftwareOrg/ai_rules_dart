@@ -85,7 +85,7 @@ setup() { # <VAR=value...>: runs `setup` for a push to main with those changes; 
 # The job's real shape on the Mac: a dispatch by the watcher, its input `mac` naming the parent run (77, attempt 1).
 mac_job() { setup GITHUB_EVENT_NAME=workflow_dispatch MAC_PARENT=77-1 "$@"; }
 warm() { # [lane]: main's kept trees, or the other lane's
-  has "$tmp/env" "^E2E_KEEP_ROOT=$kept/${1:-main}/e2e$" && has "$tmp/env" "MAC_WARM_SERVERS=$RUNNER_TEMP/" && has "$tmp/path" mac_warm_bin
+  has "$tmp/env" "^E2E_KEEP_ROOT=$kept/${1:-main}/e2e$" && has "$tmp/env" "^MAC_WARM_FLUTTER_ROOT=$kept/${1:-main}/flutter$" && has "$tmp/env" "MAC_WARM_SERVERS=$RUNNER_TEMP/" && has "$tmp/path" mac_warm_bin
 }
 cold() { [ ! -s "$tmp/env" ] && [ ! -s "$tmp/path" ]; }
 
@@ -259,9 +259,11 @@ fill() { mkdir -p "$1"; dd if=/dev/zero of="$1/fill" bs=1024 count="$2" 2>/dev/n
 check "main's push" rc_setup "${v[@]}"
 fill "$kept/main/bazel" 200
 fill "$kept/main/e2e/ws1/ob" 100
+fill "$kept/main/flutter/3.50.1" 50
 check "main/bazel within its cap" rc_setup "${v[@]}" "${kb[@]}" MAC_WARM_BAZEL_MAX_GB=1000 MAC_WARM_MAX_GB=100000
 check "  no warning" not has "$tmp/out" "::warning"
 check "  kept" test -f "$kept/main/bazel/fill"
+check "  kept flutter cache" test -f "$kept/main/flutter/3.50.1/fill"
 check "main/bazel over 80% of its cap" rc_setup "${v[@]}" "${kb[@]}" MAC_WARM_BAZEL_MAX_GB=240 MAC_WARM_MAX_GB=100000
 check "  warns" has "$tmp/out" "::warning title=Warm tree::main's output base (main/bazel) at .* over 80% of its 240 GB cap"
 check "  and keeps it" test -f "$kept/main/bazel/fill"
@@ -269,13 +271,14 @@ check "main/bazel over its cap" rc_setup "${v[@]}" "${kb[@]}" MAC_WARM_BAZEL_MAX
 check "  says so" has "$tmp/out" "main's output base (main/bazel) (.* MB) over 150 GB: starting from nothing"
 check "  only main/bazel goes" test ! -e "$kept/main/bazel/fill"
 check "  the e2e trees stay" test -f "$kept/main/e2e/ws1/ob/fill"
+check "  the flutter cache stays" test -f "$kept/main/flutter/3.50.1/fill"
 check "  and main's legs still build in main/bazel" last_base "$kept/main/bazel"
 fill "$kept/main/bazel" 200
-check "all kept trees over 80% of the cap" rc_setup "${v[@]}" "${kb[@]}" MAC_WARM_BAZEL_MAX_GB=100000 MAC_WARM_MAX_GB=360
-check "  warn" has "$tmp/out" "::warning title=Warm tree::the kept trees at .* over 80% of its 360 GB cap"
+check "all kept trees over 80% of the cap" rc_setup "${v[@]}" "${kb[@]}" MAC_WARM_BAZEL_MAX_GB=100000 MAC_WARM_MAX_GB=420
+check "  warn" has "$tmp/out" "::warning title=Warm tree::the kept trees at .* over 80% of its 420 GB cap"
 check "  and stay" test -f "$kept/main/e2e/ws1/ob/fill"
-check "all kept trees over the cap" rc_setup "${v[@]}" "${kb[@]}" MAC_WARM_BAZEL_MAX_GB=100000 MAC_WARM_MAX_GB=250
-check "  all go" test ! -e "$kept/main/e2e/ws1/ob/fill" -a ! -e "$kept/main/bazel/fill"
+check "all kept trees over the cap" rc_setup "${v[@]}" "${kb[@]}" MAC_WARM_BAZEL_MAX_GB=100000 MAC_WARM_MAX_GB=300
+check "  all go" test ! -e "$kept/main/e2e/ws1/ob/fill" -a ! -e "$kept/main/bazel/fill" -a ! -e "$kept/main/flutter/3.50.1/fill"
 
 # The switch: MAC_WARM=off is cold for every run, and the kept trees go.
 mkdir -p "$kept/main/e2e/ws1/ob" "$kept/branches/e2e/ws1/ob"
@@ -417,6 +420,60 @@ FAKE
 else
   echo "mac_warm_test: no PlistBuddy (not macOS), the install checks are skipped"
 fi
+
+# Stock Flutter step in flutter-full.yaml: reuses MAC_WARM_FLUTTER_ROOT when warm & ready, populates it once,
+# and falls back to $RUNNER_TEMP/flutter when cold/hosted (MAC_WARM_FLUTTER_ROOT unset).
+stock_step="$tmp/stock_step.sh"
+awk '
+  /^      - name: Stock Flutter / { on=1; next }
+  on && /^        run: \|$/ { r=1; next }
+  r && /^      - / { exit }
+  r { sub(/^          /, ""); print }
+' "$checkout/.github/workflows/flutter-full.yaml" >"$stock_step"
+check "Stock Flutter step extracted from flutter-full.yaml" test -s "$stock_step"
+cat >"$tmp/fake/git" <<'FAKE'
+#!/usr/bin/env bash
+echo "git $*" >>"$FLUTTER_CALLS"
+if [ "$1" = clone ]; then
+  dest="${@: -1}"
+  mkdir -p "$dest/bin"
+  cat >"$dest/bin/flutter" <<'FLUTTER'
+#!/usr/bin/env bash
+echo "flutter $*" >>"$FLUTTER_CALLS"
+FLUTTER
+  chmod +x "$dest/bin/flutter"
+fi
+FAKE
+chmod +x "$tmp/fake/git"
+export FLUTTER_CALLS="$tmp/flutter-calls"
+run_stock() {
+  local rt="$tmp/stock-rt"
+  rm -rf "$rt" && mkdir -p "$rt"
+  : >"$tmp/stock-env"
+  : >"$tmp/stock-path"
+  : >"$FLUTTER_CALLS"
+  env PATH="$tmp/fake:$PATH" RUNNER_TEMP="$rt" GITHUB_ENV="$tmp/stock-env" GITHUB_PATH="$tmp/stock-path" \
+    FLUTTER_VER="$1" "${@:2}" bash -e "$stock_step" >"$tmp/stock-out" 2>&1
+}
+warm_flutter="$tmp/warm-flutter"
+check "warm Stock Flutter cold miss populates cache" run_stock 3.50.1 MAC_WARM_FLUTTER_ROOT="$warm_flutter"
+check "  cloned once" test "$(grep -c '^git clone ' "$FLUTTER_CALLS")" = 1
+check "  precached once" test "$(grep -c '^flutter precache --ios$' "$FLUTTER_CALLS")" = 1
+check "  wrote ready marker" test "$(cat "$warm_flutter/3.50.1.ready")" = 3.50.1
+check "  exported cached bin on PATH" has "$tmp/stock-path" "^$warm_flutter/3.50.1/bin$"
+check "  exported FLUTTER_VERSION" has "$tmp/stock-env" "^FLUTTER_VERSION=3.50.1$"
+check "warm Stock Flutter hit reuses cache" run_stock 3.50.1 MAC_WARM_FLUTTER_ROOT="$warm_flutter"
+check "  did not re-clone" test "$(grep -c '^git clone ' "$FLUTTER_CALLS")" = 0
+check "  did not re-precache" test "$(grep -c '^flutter precache --ios$' "$FLUTTER_CALLS")" = 0
+check "  still exported cached bin on PATH" has "$tmp/stock-path" "^$warm_flutter/3.50.1/bin$"
+rm -f "$warm_flutter/3.50.1.ready"
+check "warm Stock Flutter missing marker re-populates cleanly" run_stock 3.50.1 MAC_WARM_FLUTTER_ROOT="$warm_flutter"
+check "  cloned after missing marker" test "$(grep -c '^git clone ' "$FLUTTER_CALLS")" = 1
+check "  wrote ready marker again" test "$(cat "$warm_flutter/3.50.1.ready")" = 3.50.1
+check "cold/hosted Stock Flutter ignores warm cache" run_stock 3.47.7 MAC_WARM_FLUTTER_ROOT=""
+check "  clones into RUNNER_TEMP/flutter" has "$FLUTTER_CALLS" "$tmp/stock-rt/flutter$"
+check "  precaches once" test "$(grep -c '^flutter precache --ios$' "$FLUTTER_CALLS")" = 1
+check "  exported RUNNER_TEMP/flutter/bin on PATH" has "$tmp/stock-path" "^$tmp/stock-rt/flutter/bin$"
 
 echo "mac_warm_test: $passed passed, $failed failed"
 [ "$failed" = 0 ]
