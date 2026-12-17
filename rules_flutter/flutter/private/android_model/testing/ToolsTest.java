@@ -1225,6 +1225,136 @@ public final class ToolsTest {
         "worker l8trace failure must isolate error to request output: " + wResp.get(4));
   }
 
+  /** Runs `bundle` repeatedly/concurrently through `AndroidTool.serveWorker`, checking parity and temp cleanup. */
+  private static void bundleWorkerAndTempCleanup(Path tmp) throws Exception {
+    Path bw = Files.createDirectories(tmp.resolve("bw"));
+    Path dexJar = bw.resolve("hello.jar");
+    try (ZipOutputStream z = new ZipOutputStream(Files.newOutputStream(dexJar))) {
+      z.putNextEntry(new ZipEntry("p/Hello.class"));
+      z.write(helloClass());
+      z.closeEntry();
+    }
+    Path dexZip = bw.resolve("dex.zip");
+    Dexing.dex(List.of("--min-api", "24", "--output", dexZip.toString(), "--globals", bw.resolve("globals").toString(), dexJar.toString()),
+        new PrintStream(new ByteArrayOutputStream()));
+
+    Path resZip = bw.resolve("res.zip");
+    byte[] manifestProto = com.android.aapt.Resources.XmlNode.newBuilder()
+        .setElement(com.android.aapt.Resources.XmlElement.newBuilder()
+            .setName("manifest")
+            .addNamespaceDeclaration(com.android.aapt.Resources.XmlNamespace.newBuilder()
+                .setPrefix("android")
+                .setUri("http://schemas.android.com/apk/res/android"))
+            .addAttribute(com.android.aapt.Resources.XmlAttribute.newBuilder()
+                .setName("package")
+                .setValue("dev.rdf.test"))
+            .addAttribute(com.android.aapt.Resources.XmlAttribute.newBuilder()
+                .setNamespaceUri("http://schemas.android.com/apk/res/android")
+                .setName("versionCode")
+                .setResourceId(0x0101021b)
+                .setValue("1")
+                .setCompiledItem(com.android.aapt.Resources.Item.newBuilder()
+                    .setPrim(com.android.aapt.Resources.Primitive.newBuilder().setIntDecimalValue(1))))
+            .addAttribute(com.android.aapt.Resources.XmlAttribute.newBuilder()
+                .setNamespaceUri("http://schemas.android.com/apk/res/android")
+                .setName("versionName")
+                .setResourceId(0x0101021c)
+                .setValue("1.0.0"))
+            .addChild(com.android.aapt.Resources.XmlNode.newBuilder()
+                .setElement(com.android.aapt.Resources.XmlElement.newBuilder().setName("application"))))
+        .build()
+        .toByteArray();
+    byte[] emptyTable = com.android.aapt.Resources.ResourceTable.getDefaultInstance().toByteArray();
+    try (ZipOutputStream z = new ZipOutputStream(Files.newOutputStream(resZip))) {
+      z.putNextEntry(new ZipEntry("AndroidManifest.xml"));
+      z.write(manifestProto);
+      z.closeEntry();
+      z.putNextEntry(new ZipEntry("resources.pb"));
+      z.write(emptyTable);
+      z.closeEntry();
+    }
+
+    Path ks = createDebugKeystore(bw.resolve("bundle.keystore"));
+    Path out1 = bw.resolve("out/one.aab");
+    Path out2 = bw.resolve("out/two.aab");
+    Path outUnsigned = bw.resolve("out/unsigned.aab");
+    Path outBad = bw.resolve("out/bad.aab");
+    List<List<String>> reqs = new ArrayList<>();
+    if (ks != null) {
+      reqs.add(List.of("bundle", "--out", out1.toString(), "--resources", resZip.toString(),
+          "--dex", dexZip.toString(), "--min-sdk", "24",
+          "--keystore", ks.toString(), "--ks-pass", "android", "--key-alias", "androiddebugkey", "--key-pass", "android"));
+      reqs.add(List.of("bundle", "--out", out2.toString(), "--resources", resZip.toString(),
+          "--dex", dexZip.toString(), "--min-sdk", "24",
+          "--keystore", ks.toString(), "--ks-pass", "android", "--key-alias", "androiddebugkey", "--key-pass", "android"));
+    }
+    reqs.add(List.of("bundle", "--out", outUnsigned.toString(), "--resources", resZip.toString(),
+        "--dex", dexZip.toString(), "--min-sdk", "24", "--unsigned"));
+    reqs.add(List.of("bundle", "--out", outBad.toString(), "--resources", bw.resolve("missing.zip").toString(),
+        "--min-sdk", "24", "--unsigned"));
+
+    Gson gson = new Gson();
+    StringBuilder lines = new StringBuilder();
+    for (int i = 0; i < reqs.size(); i++) {
+      JsonObject req = new JsonObject();
+      JsonArray arr = new JsonArray();
+      for (String arg : reqs.get(i)) arr.add(arg);
+      req.add("arguments", arr);
+      req.addProperty("requestId", i + 1);
+      lines.append(gson.toJson(req)).append('\n');
+    }
+    ByteArrayOutputStream wOut = new ByteArrayOutputStream();
+    ByteArrayOutputStream wErr = new ByteArrayOutputStream();
+    AndroidTool.serveWorker(
+        new BufferedReader(new StringReader(lines.toString())),
+        new PrintStream(wOut, true, StandardCharsets.UTF_8),
+        new PrintStream(wErr, true, StandardCharsets.UTF_8));
+
+    Map<Integer, JsonObject> resps = new ConcurrentHashMap<>();
+    for (String line : wOut.toString(StandardCharsets.UTF_8).split("\n")) {
+      if (line.isBlank()) continue;
+      JsonObject r = JsonParser.parseString(line).getAsJsonObject();
+      resps.put(r.get("requestId").getAsInt(), r);
+    }
+    check(resps.size() == reqs.size(), "expected " + reqs.size() + " bundle worker responses, got " + resps.size());
+    int idx = 1;
+    if (ks != null) {
+      int id1 = idx++;
+      int id2 = idx++;
+      check(resps.get(id1).get("exitCode").getAsInt() == 0 && Files.exists(out1), "worker bundle1 ok: " + resps.get(id1));
+      check(resps.get(id2).get("exitCode").getAsInt() == 0 && Files.exists(out2), "worker bundle2 ok: " + resps.get(id2));
+      if (Files.exists(out1) && Files.exists(out2)) {
+        check(Arrays.equals(Files.readAllBytes(out1), Files.readAllBytes(out2)),
+            "repeated RdfBundle worker runs must produce identical AAB bytes");
+      }
+      if (Files.exists(out1)) {
+        ApkVerifier.Result vr = new ApkVerifier.Builder(out1.toFile())
+            .setMinCheckedPlatformVersion(24)
+            .setMaxCheckedPlatformVersion(24)
+            .build()
+            .verify();
+        check(vr.isVerified() && vr.isVerifiedUsingV1Scheme() && vr.getErrors().isEmpty(),
+            "worker-built bundle must verify v1 signature: " + vr.getErrors());
+        List<String> entries = names(out1);
+        check(entries.contains("BundleConfig.pb")
+                && entries.contains("base/manifest/AndroidManifest.xml")
+                && entries.contains("base/dex/classes.dex"),
+            "worker-built bundle entries missing: " + entries);
+      }
+    }
+    int unsignedId = idx++;
+    int badId = idx;
+    check(resps.get(unsignedId).get("exitCode").getAsInt() == 0 && Files.exists(outUnsigned),
+        "unsigned worker bundle ok: " + resps.get(unsignedId));
+    check(resps.get(badId).get("exitCode").getAsInt() == 1
+            && resps.get(badId).get("output").getAsString().contains("bundle failed"),
+        "failing worker bundle must isolate error to request output: " + resps.get(badId));
+    try (var s = Files.list(bw.resolve("out"))) {
+      List<String> leftovers = s.map(p -> p.getFileName().toString()).filter(n -> n.startsWith("bundle")).toList();
+      check(leftovers.isEmpty(), "bundle worker must leave no temp dirs behind, found: " + leftovers);
+    }
+  }
+
   public static void main(String[] args) throws Exception {
     String verbose = null;
     String androidJar = null;
@@ -1246,6 +1376,7 @@ public final class ToolsTest {
     bundleStreamSign(tmp);
     multiplexWorkerAndCaches(tmp);
     l8SplitAndParity(tmp);
+    bundleWorkerAndTempCleanup(tmp);
     if (!failures.isEmpty()) {
       for (String f : failures) System.err.println("FAIL: " + f);
       System.exit(1);

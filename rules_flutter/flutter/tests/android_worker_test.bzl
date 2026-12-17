@@ -13,6 +13,7 @@ load(
     "rdf_app_version",
     "rdf_art_profile",
     "rdf_bundle",
+    "rdf_bundle_impl_for_test",
     "rdf_crashlytics_id",
     "rdf_dependency_report",
     "rdf_dex",
@@ -144,6 +145,75 @@ def _tool_jvm_flags_test_impl(ctx):
     return unittest.end(env)
 
 _tool_jvm_flags_test = unittest.make(_tool_jvm_flags_test_impl)
+
+def _fake_file(path):
+    return struct(
+        path = path,
+        short_path = path,
+        dirname = path.rpartition("/")[0],
+    )
+
+def _fake_args():
+    return struct(
+        add = lambda *_a, **_kw: None,
+        add_all = lambda *_a, **_kw: None,
+        use_param_file = lambda *_a, **_kw: None,
+        set_param_file_format = lambda *_a, **_kw: None,
+    )
+
+def _rdf_bundle_worker_requirements_test_impl(ctx):
+    env = unittest.begin(ctx)
+    runs = []
+    res_file = _fake_file("res.zip")
+    out_file = _fake_file("out/app.aab")
+    tool_file = _fake_file("android_tool")
+    fake_ctx = struct(
+        label = struct(name = "bundle_target"),
+        actions = struct(
+            declare_file = lambda _name: out_file,
+            args = _fake_args,
+            run = lambda **kw: runs.append(kw),
+        ),
+        attr = struct(
+            signing = "none",
+            java_resource_jars = [],
+            java_resource_deps = [],
+            root_entries = {},
+            metadata = {},
+            native_compress = True,
+            excludes = [],
+            pick_firsts = [],
+            merges = [],
+            jni_excludes = [],
+            jni_pick_firsts = [],
+            no_splits = [],
+            uncompressed_globs = [],
+            store_archive = True,
+            min_sdk = 24,
+        ),
+        file = struct(resources = res_file),
+        files = struct(
+            java_resource_jars = [],
+            dex = [],
+            native_libs = [],
+            zips = [],
+            symbols = [],
+            validations = [],
+        ),
+        executable = struct(tool = tool_file),
+    )
+    rdf_bundle_impl_for_test(fake_ctx)
+    asserts.equals(env, 1, len(runs), "expected one RdfBundle action")
+    asserts.equals(env, "RdfBundle", runs[0].get("mnemonic"), "expected RdfBundle mnemonic")
+    asserts.equals(
+        env,
+        _EXPECTED_WORKER_INFO,
+        runs[0].get("execution_requirements"),
+        "RdfBundle must pass worker execution_requirements",
+    )
+    return unittest.end(env)
+
+_rdf_bundle_worker_requirements_test = unittest.make(_rdf_bundle_worker_requirements_test_impl)
 
 def _action_by_mnemonic(env, actions, mnemonic):
     matches = [a for a in actions if a.mnemonic == mnemonic]
@@ -339,6 +409,7 @@ def android_worker_test_suite(name):
         _worker_requirements_test,
         _gradle_aar_requirements_test,
         _tool_jvm_flags_test,
+        _rdf_bundle_worker_requirements_test,
     )
     tests = [":" + name + "_unit"]
     for suffix, target_suffix, mnemonics in cases:

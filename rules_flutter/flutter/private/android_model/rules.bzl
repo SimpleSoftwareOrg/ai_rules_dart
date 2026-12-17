@@ -1306,6 +1306,8 @@ def _rdf_bundle_impl(ctx):
         OutputGroupInfo(_validation = depset(ctx.files.validations)),
     ]
 
+rdf_bundle_impl_for_test = _rdf_bundle_impl
+
 def _rdf_dependency_report_impl(ctx):
     out = ctx.actions.declare_file(ctx.label.name + ".pb")
     args = _tool_args(ctx, "dependencies")
