@@ -265,18 +265,23 @@ def add_module_source_args(args, sources, own_files):
       own_files: Whether to name each source file as the module's own (`--own-source-file`), which the
         unused-inputs list never names.
     """
+    plain = []
     for s in sources:
         if getattr(s, "dir", None) != None:
             args.add("--source-dir", s.uri)
-            args.add(s.dir)
-            continue
-        args.add("--source", s.uri)
-        if s.file == None:
-            # An entry point a dependency module defines: no file is compiled.
-            continue
-        args.add("--input-source", s.file)
-        if own_files:
-            args.add("--own-source-file", s.file)
+            if getattr(s, "file", None) != None:
+                args.add_all([s.file], map_each = _dir_lib, expand_directories = False)
+            else:
+                args.add(s.dir)
+        else:
+            plain.append(s)
+    if plain:
+        args.add_all([s.uri for s in plain], before_each = "--source")
+        files = [s.file for s in plain if s.file != None]
+        if files:
+            args.add_all(files, before_each = "--input-source")
+            if own_files:
+                args.add_all(files, before_each = "--own-source-file")
 
 def kernel_package_config(packages, scheme = STABLE_SCHEME):
     """The package config a module or an entry compiles against.
@@ -995,18 +1000,18 @@ def add_library_digest_args(args, dep_digests, library_digests):
     """
     for digests in dep_digests:
         args.add("--input-library-digests")
-        args.add(digests.koutline.path)
-        args.add(digests.root)
+        args.add_all([digests.koutline], expand_directories = False)
+        args.add_all(digests.files[:1], map_each = _dirname)
     if library_digests != None:
-        args.add("--output-library-digests", library_digests.root)
+        args.add("--output-library-digests")
+        args.add_all(library_digests.files[:1], map_each = _dirname)
         args.add("--name-shards", str(library_digests.shards))
         args.add_all(library_digests.keys, before_each = "--library-digest")
 
-def _kmod_args(ctx, args, request):
+def _kmod_args(args, request):
     """Adds one module compile's request to `args`.
 
     Args:
-      ctx: The rule context, for `ctx.bin_dir`.
       args: The params-file args object to add to.
       request: The module-compile struct (see `kernel_module_action`).
     """
@@ -1016,7 +1021,9 @@ def _kmod_args(ctx, args, request):
     if request.package_records != None:
         add_package_records(args, request.package_records)
     args.add("--multi-root", ".")
-    args.add("--multi-root", ctx.bin_dir.path)
+
+    # The output's root, not `ctx.bin_dir.path`: path mapping maps a File's root.
+    args.add_all([request.output], before_each = "--multi-root", map_each = _root_path, expand_directories = False)
     args.add("--multi-root-scheme", request.scheme)
     if request.target == "vm":
         args.add_all([
@@ -1035,9 +1042,11 @@ def _kmod_args(ctx, args, request):
     # A module directory is one argument, not its files: `expand_directories` is off.
     args.add_all(request.dep_kmods, before_each = "--input-kmod", expand_directories = False)
     add_module_source_args(args, request.sources, request.unused_inputs_list != None)
-    args.add("--output", request.output.path)
+
+    # Directories as Files (path mapping maps a File, not a `.path` string), one value each.
+    args.add_all([request.output], before_each = "--output", expand_directories = False)
     if request.koutline != None:
-        args.add("--output-outline", request.koutline.path)
+        args.add_all([request.koutline], before_each = "--output-outline", expand_directories = False)
         if request.closed_outline == "static":
             args.add("--static-outline")
         elif request.closed_outline:
@@ -1149,7 +1158,7 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
     args = ctx.actions.args()
     args.use_param_file("@%s", use_always = True)
     args.set_param_file_format("multiline")
-    _kmod_args(ctx, args, struct(
+    _kmod_args(args, struct(
         platform = platform,
         package_config = package_config,
         package_records = package_records,
@@ -1203,7 +1212,7 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
         # flavour shares the pool. A user's
         # `--worker_extra_flag=DartKernel=--evict-others-above-mb=N` comes
         # later and wins; `--max-rss-mb=N` drops the state in use too.
-        arguments = [tools.module_compiler.path, "--evict-others-above-mb=%d" % _MODULE_COMPILER_EVICT_OTHERS_ABOVE_MB] + kernel_keep_args(mnemonic) + [args],
+        arguments = [_startup_args(ctx, tools.module_compiler, ["--evict-others-above-mb=%d" % _MODULE_COMPILER_EVICT_OTHERS_ABOVE_MB] + kernel_keep_args(mnemonic)), args],
         inputs = depset(
             direct = direct_inputs,
             transitive = [inputs.dep_kmods] + ([inputs.extra_inputs] if inputs.extra_inputs else []) + dep_digest_inputs,
@@ -1224,6 +1233,7 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
         execution_requirements = {
             "supports-workers": "1",
             "requires-worker-protocol": "proto",
+            "supports-path-mapping": "1",
         },
         # `tools` come from the exec tools toolchain (`kernel_tools_for`). A rule
         # that resolves none hands over tools of its own, from no toolchain.
@@ -1271,13 +1281,13 @@ def kernel_link_action(
         args.add("--write-keys", write_keys)
     if base_keys != None:
         args.add("--base-keys", base_keys)
-    for seed in seed_modules:
-        args.add("--seed-module", seed.path)
+    if seed_modules:
+        args.add_all(seed_modules, before_each = "--seed-module", expand_directories = False)
     if platform_dill != None:
         args.add("--platform", platform_dill)
     args.add(output)
     if entry != None:
-        args.add(entry.path)
+        args.add_all([entry], expand_directories = False)
     args.add_all(dep_kmods, expand_directories = False)
 
     direct_inputs = []
@@ -1327,6 +1337,7 @@ def kernel_link_action(
         execution_requirements = {
             "supports-workers": "1",
             "requires-worker-protocol": "proto",
+            "supports-path-mapping": "1",
         },
         # Without the exec SDK the executable is the implicit `_kernel_link`.
         toolchain = EXEC_TOOLS_TOOLCHAIN if exec_sdk != None else None,
@@ -1876,7 +1887,12 @@ def _lib_kernel_cyclic_srcs(deps, dep_kernels, own_srcs, single_package_name, ra
 def _lib_kernel_sources(package_name, lib_root, own_srcs, own_records, pkgs):
     """Returns the module's `struct(uri, file)` sources, named per owning member."""
     if len(own_records) == 1:
-        return [library_module_source(package_name, lib_root, f) for f in own_srcs]
+        cut = len(package_lib_prefix(lib_root))
+        base = "package:%s/" % package_name
+        return [
+            library_module_source(package_name, lib_root, f) if f.is_directory else struct(uri = base + f.short_path[cut:], file = f)
+            for f in own_srcs
+        ]
 
     # A merged library's sources span its members' roots: each file is
     # named by the member package whose `lib/` holds it.
@@ -1884,6 +1900,9 @@ def _lib_kernel_sources(package_name, lib_root, own_srcs, own_records, pkgs):
         struct(uri = _owned_source_uri(f.short_path, pkgs), file = f)
         for f in own_srcs
     ]
+
+# Exposed for unit tests in //dart/tests.
+lib_kernel_sources = _lib_kernel_sources
 
 def _lib_kernel_seed_base(ctx, dep_closure, kmod, package_name, own_records, target):
     """Links the shared test base dill. Returns a struct with `base_dill`, `base_keys`, `base_kmods`, and `unseeded_base_kmods`, or None."""
@@ -2166,3 +2185,19 @@ dart_kernel_module_aspect = aspect(
     toolchains = MODULAR_KERNEL_TOOLCHAINS,
     doc = "Compiles each `dart_library` in a modular executable's or test's closure to a `.kmod` directory.",
 )
+
+def _dir_lib(f):
+    return f.path + "/lib"
+
+def _dirname(f):
+    return f.dirname
+
+def _root_path(f):
+    return f.root.path
+
+def _startup_args(ctx, tool, flags):
+    """A worker's startup arguments: the tool File (which path mapping can map), then `flags`."""
+    args = ctx.actions.args()
+    args.add(tool)
+    args.add_all(flags)
+    return args
