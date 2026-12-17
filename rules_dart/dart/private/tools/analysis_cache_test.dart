@@ -846,8 +846,57 @@ void main() {
         final args = ['--analysis-cache-dir=$dir', '--analysis-cache-dir-mb=8'];
         expect(takeAnalysisCacheFlags(args)!.store.disk!.maxBytes, 8 << 20);
         expect(args, isEmpty);
+
+        final String execCwd = p.join(tmp.path, 'ob-exec', 'execroot', '_main');
         expect(
-          () => takeAnalysisCacheFlags(['--analysis-cache-dir=relative']),
+          takeAnalysisCacheFlags([
+            '--analysis-cache-dir=rules_dart_analysis_cache',
+          ], currentDirectory: execCwd)!.store.disk!.dir,
+          p.join(tmp.path, 'ob-exec', 'rules_dart_analysis_cache'),
+        );
+
+        final String sandboxWorkerCwd = p.join(
+          tmp.path,
+          'ob-worker',
+          'bazel-workers',
+          'worker-1-DartAnalyze',
+          '_main',
+        );
+        expect(
+          takeAnalysisCacheFlags([
+            '--analysis-cache-dir=rules_dart_analysis_cache',
+          ], currentDirectory: sandboxWorkerCwd)!.store.disk!.dir,
+          p.join(tmp.path, 'ob-worker', 'rules_dart_analysis_cache'),
+        );
+
+        final String linuxSandboxCwd = p.join(
+          tmp.path,
+          'ob-sandbox',
+          'sandbox',
+          'linux-sandbox',
+          '1',
+          'execroot',
+          '_main',
+        );
+        expect(
+          takeAnalysisCacheFlags([
+            '--analysis-cache-dir=rules_dart_analysis_cache',
+          ], currentDirectory: linuxSandboxCwd)!.store.disk!.dir,
+          p.join(tmp.path, 'ob-sandbox', 'rules_dart_analysis_cache'),
+        );
+
+        for (final bad in ['', '.', '..', '../escape', 'a/../../escape']) {
+          expect(
+            () => takeAnalysisCacheFlags([
+              '--analysis-cache-dir=$bad',
+            ], currentDirectory: execCwd),
+            throwsFormatException,
+          );
+        }
+        expect(
+          () => takeAnalysisCacheFlags([
+            '--analysis-cache-dir=relative',
+          ], currentDirectory: p.join(tmp.path, 'not-bazel')),
           throwsFormatException,
         );
         expect(
@@ -857,6 +906,208 @@ void main() {
           ]),
           throwsFormatException,
         );
+      });
+
+      test('resolves POSIX and Windows cache paths against output base', () {
+        final posix = p.Context(style: p.Style.posix);
+        const posixExec = '/var/bazel/ob1/execroot/_main';
+        const posixWorker =
+            '/var/bazel/ob1/bazel-workers/worker-7-DartAnalyze/_main';
+        const posixSandbox =
+            '/var/bazel/ob1/sandbox/linux-sandbox/3/execroot/_main';
+
+        expect(
+          resolveAnalysisCacheDir(
+            '/abs/cache/',
+            currentDirectory: '/tmp/elsewhere',
+            pathContext: posix,
+          ),
+          '/abs/cache',
+        );
+        for (final cwd in [posixExec, posixWorker, posixSandbox]) {
+          expect(
+            resolveAnalysisCacheDir(
+              'rules_dart_analysis_cache',
+              currentDirectory: cwd,
+              pathContext: posix,
+            ),
+            '/var/bazel/ob1/rules_dart_analysis_cache',
+          );
+          expect(
+            resolveAnalysisCacheDir(
+              './sub/../rules_dart_analysis_cache/',
+              currentDirectory: cwd,
+              pathContext: posix,
+            ),
+            '/var/bazel/ob1/rules_dart_analysis_cache',
+          );
+        }
+        for (final bad in [
+          '',
+          '.',
+          './',
+          'a/..',
+          '..',
+          '../out',
+          'a/../../out',
+        ]) {
+          expect(
+            () => resolveAnalysisCacheDir(
+              bad,
+              currentDirectory: posixExec,
+              pathContext: posix,
+            ),
+            throwsFormatException,
+          );
+        }
+        for (final badCwd in [
+          '/tmp/not-bazel',
+          '/var/bazel/ob1/execroot',
+          '/home/user/sandbox/proj',
+          '/tmp/execroot/some_dir/subdir',
+          '/tmp/bazel-workers/worker-1-DartAnalyze/_main/subdir',
+          '/tmp/bazel-workers/ob/other',
+          '/tmp/sandbox/linux-sandbox/1/execroot/_main/subdir',
+          'relative/execroot/_main',
+        ]) {
+          expect(
+            () => resolveAnalysisCacheDir(
+              'rules_dart_analysis_cache',
+              currentDirectory: badCwd,
+              pathContext: posix,
+            ),
+            throwsFormatException,
+          );
+        }
+        for (final (String cwd, String expected) in [
+          (
+            '/home/dev/sandbox/ob/execroot/_main',
+            '/home/dev/sandbox/ob/rules_dart_analysis_cache',
+          ),
+          (
+            '/home/dev/sandbox/sub/ob/execroot/_main',
+            '/home/dev/sandbox/sub/ob/rules_dart_analysis_cache',
+          ),
+          (
+            '/tmp/execroot/ob/execroot/_main',
+            '/tmp/execroot/ob/rules_dart_analysis_cache',
+          ),
+          (
+            '/tmp/bazel-workers/ob/bazel-workers/worker-1-DartAnalyze/_main',
+            '/tmp/bazel-workers/ob/rules_dart_analysis_cache',
+          ),
+          (
+            '/tmp/bazel-workers/execroot/_main',
+            '/tmp/bazel-workers/rules_dart_analysis_cache',
+          ),
+          (
+            '/tmp/sandbox/ob/sandbox/linux-sandbox/4/execroot/_main',
+            '/tmp/sandbox/ob/rules_dart_analysis_cache',
+          ),
+        ]) {
+          expect(
+            resolveAnalysisCacheDir(
+              'rules_dart_analysis_cache',
+              currentDirectory: cwd,
+              pathContext: posix,
+            ),
+            expected,
+          );
+        }
+
+        final windows = p.Context(style: p.Style.windows);
+        const winExec = r'D:\a\_temp\ob\execroot\_main';
+        const winWorker =
+            r'D:\a\_temp\ob\bazel-workers\worker-1-DartAnalyze\_main';
+        const winSandbox =
+            r'D:\a\_temp\ob\sandbox\windows-sandbox\2\execroot\_main';
+
+        expect(
+          resolveAnalysisCacheDir(
+            r'C:\abs\cache\',
+            currentDirectory: r'C:\elsewhere',
+            pathContext: windows,
+          ),
+          r'C:\abs\cache',
+        );
+        for (final cwd in [winExec, winWorker, winSandbox]) {
+          expect(
+            resolveAnalysisCacheDir(
+              'rules_dart_analysis_cache',
+              currentDirectory: cwd,
+              pathContext: windows,
+            ),
+            r'D:\a\_temp\ob\rules_dart_analysis_cache',
+          );
+          expect(
+            resolveAnalysisCacheDir(
+              'cache/a/../dart/',
+              currentDirectory: cwd,
+              pathContext: windows,
+            ),
+            r'D:\a\_temp\ob\cache\dart',
+          );
+        }
+        for (final bad in ['', '.', '..', '../out', 'C:rel', r'\root_rel']) {
+          expect(
+            () => resolveAnalysisCacheDir(
+              bad,
+              currentDirectory: winExec,
+              pathContext: windows,
+            ),
+            throwsFormatException,
+          );
+        }
+        for (final badCwd in [
+          r'D:\not-bazel',
+          r'D:\execroot\some_dir\subdir',
+          r'D:\bazel-workers\ob\other',
+          r'D:\sandbox\windows-sandbox\1\execroot\_main\subdir',
+        ]) {
+          expect(
+            () => resolveAnalysisCacheDir(
+              'rules_dart_analysis_cache',
+              currentDirectory: badCwd,
+              pathContext: windows,
+            ),
+            throwsFormatException,
+          );
+        }
+        for (final (String cwd, String expected) in [
+          (
+            r'D:\sandbox\ob\execroot\_main',
+            r'D:\sandbox\ob\rules_dart_analysis_cache',
+          ),
+          (
+            r'D:\sandbox\sub\ob\execroot\_main',
+            r'D:\sandbox\sub\ob\rules_dart_analysis_cache',
+          ),
+          (
+            r'D:\execroot\ob\execroot\_main',
+            r'D:\execroot\ob\rules_dart_analysis_cache',
+          ),
+          (
+            r'D:\bazel-workers\ob\bazel-workers\worker-1-DartAnalyze\_main',
+            r'D:\bazel-workers\ob\rules_dart_analysis_cache',
+          ),
+          (
+            r'D:\bazel-workers\execroot\_main',
+            r'D:\bazel-workers\rules_dart_analysis_cache',
+          ),
+          (
+            r'D:\sandbox\ob\sandbox\windows-sandbox\2\execroot\_main',
+            r'D:\sandbox\ob\rules_dart_analysis_cache',
+          ),
+        ]) {
+          expect(
+            resolveAnalysisCacheDir(
+              'rules_dart_analysis_cache',
+              currentDirectory: cwd,
+              pathContext: windows,
+            ),
+            expected,
+          );
+        }
       });
 
       test('a new worker reads an earlier analysis from disk', () async {
@@ -873,6 +1124,41 @@ void main() {
         final timing = WorkerTiming('t');
         expectSame(await run(args, cache: worker(), timing: timing), fresh);
         expect(timing.line(), contains('puts=0'));
+      });
+
+      test('relative --analysis-cache-dir persists across unsandboxed and sandboxed worker CWDs with --verify-analysis-cache', () async {
+        final String ob = p.join(tmp.path, 'ob-relative');
+        final String execCwd = p.join(ob, 'execroot', '_main');
+        final String workerCwd = p.join(
+          ob,
+          'bazel-workers',
+          'worker-2-DartAnalyze',
+          '_main',
+        );
+        final List<String> args = analyzeArgs('rel-disk', chain('r', 10));
+        final _Run fresh = await run(args);
+
+        final AnalysisCache first = takeAnalysisCacheFlags([
+          '--analysis-cache-dir=rules_dart_analysis_cache',
+          '--verify-analysis-cache',
+        ], currentDirectory: execCwd)!;
+        final firstTiming = WorkerTiming('t');
+        expectSame(await run(args, cache: first, timing: firstTiming), fresh);
+        expect(firstTiming.line(), contains('verify=same'));
+        await first.store.disk!.flush();
+        expect(
+          Directory(p.join(ob, 'rules_dart_analysis_cache')).existsSync(),
+          isTrue,
+        );
+
+        final AnalysisCache second = takeAnalysisCacheFlags([
+          '--analysis-cache-dir=rules_dart_analysis_cache',
+          '--verify-analysis-cache',
+        ], currentDirectory: workerCwd)!;
+        final secondTiming = WorkerTiming('t');
+        expectSame(await run(args, cache: second, timing: secondTiming), fresh);
+        expect(secondTiming.line(), contains('puts=0'));
+        expect(secondTiming.line(), contains('verify=same'));
       });
     });
   }

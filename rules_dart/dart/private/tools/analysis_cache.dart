@@ -66,9 +66,10 @@ const String verifyAnalysisCacheFlag = '--verify-analysis-cache';
 /// did not.
 const String analysisFineDependenciesFlag = '--analysis-fine-dependencies';
 
-/// The startup flag naming an absolute directory the store also keeps its
-/// entries in, so a new worker (after `bazel shutdown`, or a changed worker
-/// flag) starts from them; unset, the store lives in memory only.
+/// The startup flag naming a directory (absolute, or relative to Bazel's
+/// output base) the store also keeps its entries in, so a new worker (after
+/// `bazel shutdown`, or a changed worker flag) starts from them; unset, the
+/// store lives in memory only.
 const String analysisCacheDirFlag = '--analysis-cache-dir';
 
 /// The startup flag bounding [analysisCacheDirFlag]'s directory, in MB.
@@ -998,11 +999,90 @@ final class AnalysisCache {
   }
 }
 
+/// Resolves [rawDir] for [analysisCacheDirFlag] to a normalized directory path.
+///
+/// Absolute paths are normalized and returned as-is. Relative paths are resolved
+/// against the Bazel output base inferred from [currentDirectory] (or
+/// `Directory.current.path`), matching a trailing
+/// `bazel-workers/worker-*/<ws>`, `sandbox/<kind>/<id>/execroot/<ws>`, or
+/// `execroot/<ws>`, and must stay strictly inside that output base.
+String resolveAnalysisCacheDir(
+  String rawDir, {
+  String? currentDirectory,
+  p.Context? pathContext,
+}) {
+  final p.Context path = pathContext ?? p.context;
+  if (rawDir.isEmpty) {
+    throw const FormatException(
+      'bad $analysisCacheDirFlag=: expected a directory',
+    );
+  }
+  if (path.isRootRelative(rawDir)) {
+    throw FormatException(
+      'bad $analysisCacheDirFlag=$rawDir: expected an absolute or relative '
+      'directory',
+    );
+  }
+  if (path.isAbsolute(rawDir)) {
+    return path.normalize(rawDir);
+  }
+  if (path.style == p.Style.windows && rawDir.contains(':')) {
+    throw FormatException(
+      'bad $analysisCacheDirFlag=$rawDir: expected an absolute or relative '
+      'directory',
+    );
+  }
+  final String cwd =
+      currentDirectory ?? pathContext?.current ?? Directory.current.path;
+  final String? outputBase = _bazelOutputBase(cwd, path);
+  if (outputBase == null) {
+    throw FormatException(
+      'bad $analysisCacheDirFlag=$rawDir: relative directory requires a Bazel '
+      'output base in working directory "$cwd"',
+    );
+  }
+  final String resolved = path.normalize(path.join(outputBase, rawDir));
+  if (!path.isWithin(outputBase, resolved)) {
+    throw FormatException(
+      'bad $analysisCacheDirFlag=$rawDir: relative directory must stay inside '
+      'output base "$outputBase"',
+    );
+  }
+  return resolved;
+}
+
+String? _bazelOutputBase(String cwd, p.Context path) {
+  if (!path.isAbsolute(cwd)) return null;
+  final List<String> parts = path.split(path.normalize(cwd));
+  final int n = parts.length;
+  if (n >= 4 &&
+      parts[n - 3] == 'bazel-workers' &&
+      parts[n - 2].startsWith('worker-')) {
+    return path.joinAll(parts.sublist(0, n - 3));
+  }
+  if (n >= 3 && parts[n - 2] == 'execroot') {
+    if (n >= 6 &&
+        parts[n - 5] == 'sandbox' &&
+        (parts[n - 4].endsWith('-sandbox') ||
+            int.tryParse(parts[n - 3]) != null)) {
+      return path.joinAll(parts.sublist(0, n - 5));
+    }
+    return path.joinAll(parts.sublist(0, n - 2));
+  }
+  return null;
+}
+
 /// The settings a worker's startup flags give the cache, with those flags
 /// removed from [args]: `null` when the store is off.
+///
+/// Relative paths passed to [analysisCacheDirFlag] are resolved against the
+/// Bazel output base inferred from [currentDirectory] (or
+/// `Directory.current.path`).
 AnalysisCache? takeAnalysisCacheFlags(
   List<String> args, {
   String? sessionTempDir,
+  String? currentDirectory,
+  p.Context? pathContext,
 }) {
   int mb = defaultAnalysisCacheMb;
   int sessionFiles = defaultAnalysisSessionFiles;
@@ -1042,10 +1122,11 @@ AnalysisCache? takeAnalysisCacheFlags(
       }
       sessionMinFiles = value;
     } else if (arg.startsWith('$analysisCacheDirFlag=')) {
-      dir = arg.substring(analysisCacheDirFlag.length + 1);
-      if (!p.isAbsolute(dir)) {
-        throw FormatException('bad $arg: expected an absolute directory');
-      }
+      dir = resolveAnalysisCacheDir(
+        arg.substring(analysisCacheDirFlag.length + 1),
+        currentDirectory: currentDirectory,
+        pathContext: pathContext,
+      );
     } else if (arg.startsWith('$analysisCacheDirMbFlag=')) {
       final int? value = int.tryParse(
         arg.substring(analysisCacheDirMbFlag.length + 1),
