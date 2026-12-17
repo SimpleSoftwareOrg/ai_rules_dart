@@ -40,7 +40,11 @@ List<String> manifestFilesIn(String dir) {
 
 /// The differences between [model] (a decoded `swiftpm_model.json`) and the files now, one line each,
 /// in the order of the model's keys; empty when the model is current.
-List<String> staleness(Map<String, Object?> model, App app) {
+List<String> staleness(
+  Map<String, Object?> model,
+  App app, {
+  Map<String, List<String>> extraProducts = const {},
+}) {
   final lines = <String>[];
   final Map<String, String> plugins = app.platformPlugins();
   final Object? inputs = model['inputs'];
@@ -178,7 +182,51 @@ List<String> staleness(Map<String, Object?> model, App app) {
       }
     }
   }
+
+  // Extra products requested on `flutter_swiftpm_pin`.
+  final Map<String, List<String>> pinnedExtra = _modelExtraProducts(
+    model['extra_products'],
+  );
+  final Map<String, List<String>> nowExtra = normalizeExtraProducts(
+    extraProducts,
+  );
+  final List<String> extraIds = {
+    ...pinnedExtra.keys,
+    ...nowExtra.keys,
+  }.toList()..sort();
+  for (final id in extraIds) {
+    final List<String> was = pinnedExtra[id] ?? const [];
+    final List<String> now = nowExtra[id] ?? const [];
+    if (!_listEquals(was, now)) {
+      lines.add(
+        'extra_products for $id has changed (now [${now.join(', ')}], the model was '
+        'pinned with [${was.join(', ')}])',
+      );
+    }
+  }
   return lines;
+}
+
+Map<String, List<String>> _modelExtraProducts(Object? raw) {
+  if (raw is! Map) return const {};
+  final converted = <String, List<String>>{};
+  for (final MapEntry<Object?, Object?> e in raw.entries) {
+    if (e.key is String && e.value is List) {
+      converted[e.key! as String] = [
+        for (final Object? item in e.value! as List)
+          if (item is String) item,
+      ];
+    }
+  }
+  return normalizeExtraProducts(converted);
+}
+
+bool _listEquals(List<String> a, List<String> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
 }
 
 String _digest(Object? value) => value is String && value.startsWith('sha256:')

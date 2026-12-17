@@ -1449,6 +1449,56 @@ An extension can have a higher `minimum_os_version` than the app. rules_apple ac
 
 `e2e/ios_example` and `e2e/macos_example` each build an app with a widget extension holding a widget and a control, and a share extension, and check where each lands, what each declares, and that all share one App Group.
 
+| Extension kind | `NSExtensionPointIdentifier` | Notes |
+|---|---|---|
+| Widget / Control Center control | `com.apple.widgetkit-extension` | Pass the library with intents to `app_intents` as well as `deps`; Control Center controls need iOS 18+ / macOS 26+. |
+| Share extension | `com.apple.share-services` | Use an App Group to share data with the Flutter app. |
+| Notification Service Extension | `com.apple.usernotifications.service` | Set `NSExtensionPrincipalClass` to `$(PRODUCT_MODULE_NAME).NotificationService`; link SwiftPM products via `@deps//spm/<identity>:<product>`. |
+| Notification Content Extension | `com.apple.usernotifications.content-extension` | Declare `UNNotificationExtensionCategory` under `NSExtensionAttributes`. |
+| Action Extension | `com.apple.services` / `com.apple.ui-services` | Set `NSExtensionAttributes` activation rules. |
+| Safari Web Extension | `com.apple.Safari.web-extension` | Bundle web resources via `data` / `resources`. |
+
+**SwiftPM packages in extensions.** An extension can link any SwiftPM product from a package in the app's `swiftpm_model.json` using the public hub label `@<hub>//spm/<package identity>:<product>`, without duplicating the package build when the extension uses the same `minimum_os_version` as the app (`-fapplication-extension` is passed on the extension's link step):
+
+```starlark
+load("@rules_apple//apple:ios.bzl", "ios_extension")
+load("@rules_flutter//flutter:ios.bzl", "IOS_MINIMUM_OS_VERSION", "flutter_ios_app", "flutter_swiftpm_pin")
+load("@rules_swift//swift:swift.bzl", "swift_library")
+
+# If no Flutter plugin already uses FirebaseMessaging, request it via extra_products
+# on flutter_swiftpm_pin (for packages a plugin already brings in, e.g. firebase_core):
+flutter_swiftpm_pin(
+    name = "swiftpm_pin",
+    extra_products = {"firebase-ios-sdk": ["FirebaseMessaging"]},
+)
+
+swift_library(
+    name = "notification_service_lib",
+    srcs = ["ios/NotificationService/NotificationService.swift"],
+    module_name = "NotificationService",
+    deps = ["@deps//spm/firebase-ios-sdk:FirebaseMessaging"],
+)
+
+ios_extension(
+    name = "notification_service",
+    bundle_id = "com.example.myapp.NotificationService",
+    families = ["iphone", "ipad"],
+    infoplists = ["ios/NotificationService/Info.plist"],
+    minimum_os_version = IOS_MINIMUM_OS_VERSION,
+    version = ":my_app_ios_version",
+    deps = [":notification_service_lib"],
+)
+
+flutter_ios_app(
+    name = "my_app_ios",
+    application = ":my_app",
+    bundle_id = "com.example.myapp",
+    extensions = [":notification_service"],
+)
+```
+
+Resource bundles declared by those SwiftPM targets flow into the extension's `.appex` bundle, and dynamic binary products (`apple_dynamic_xcframework_import`) are embedded in the host app's `Frameworks/` rather than inside the `.appex`. `e2e/ios_spm_model` builds `//:app_with_extension` with a `NotificationService` extension linking `@deps//spm/firebase-ios-sdk:FirebaseMessaging`.
+
 ### Android
 
 ```starlark

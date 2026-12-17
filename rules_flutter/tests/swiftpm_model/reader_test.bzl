@@ -2,7 +2,7 @@
 
 load("@bazel_skylib//lib:partial.bzl", "partial")
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("//flutter/private:flutter_pub_apple_swiftpm.bzl", "swiftpm_model_dep_packages", "swiftpm_model_package_build", "swiftpm_model_product_deps", "swiftpm_model_reached_packages", "swiftpm_model_repo_name")
+load("//flutter/private:flutter_pub_apple_swiftpm.bzl", "swiftpm_model_dep_packages", "swiftpm_model_hub_products", "swiftpm_model_package_build", "swiftpm_model_product_deps", "swiftpm_model_reached_packages", "swiftpm_model_repo_name")
 load("//flutter/private/swiftpm_model:validate.bzl", "validate_model")
 
 _SHA_A = "a" * 64
@@ -299,6 +299,34 @@ def _macos_conditions_impl(ctx):
 
 _macos_conditions_test = unittest.make(_macos_conditions_impl)
 
+def _hub_products_and_extra_products_impl(ctx):
+    env = unittest.begin(ctx)
+    model = _model()
+    hub_products = swiftpm_model_hub_products(model)
+    asserts.equals(
+        env,
+        {
+            "lib": {"Lib": "@swift_lib_" + _SHA_B + "//:Lib"},
+            "pkg": {
+                "Native": "@swift_pkg_" + _SHA_A + "//:Native",
+                "NeedsBinary": "@swift_pkg_" + _SHA_A + "//:NeedsBinary",
+                "NeedsResources": "@swift_pkg_" + _SHA_A + "//:NeedsResources",
+            },
+        },
+        hub_products,
+    )
+
+    # `extra_products` adds `unused` to reached packages and exposes its products in the hub.
+    with_extra = _model()
+    with_extra["extra_products"] = {"unused": ["Unused"]}
+    reached = swiftpm_model_reached_packages(with_extra)
+    asserts.equals(env, ["lib", "pkg", "unused"], sorted(reached.keys()))
+    hub_with_extra = swiftpm_model_hub_products(with_extra)
+    asserts.equals(env, {"Unused": "@swift_unused_" + _SHA_C + "//:Unused"}, hub_with_extra.get("unused"))
+    return unittest.end(env)
+
+_hub_products_and_extra_products_test = unittest.make(_hub_products_and_extra_products_impl)
+
 def swiftpm_reader_test_suite(name):
     unittest.suite(
         name,
@@ -306,6 +334,7 @@ def swiftpm_reader_test_suite(name):
         partial.make(_repo_names_test, size = "small"),
         partial.make(_reached_test, size = "small"),
         partial.make(_product_deps_test, size = "small"),
+        partial.make(_hub_products_and_extra_products_test, size = "small"),
         partial.make(_build_text_test, size = "small"),
         partial.make(_unsupported_test, size = "small"),
         partial.make(_unsafe_flags_test, size = "small"),

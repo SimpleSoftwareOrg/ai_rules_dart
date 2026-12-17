@@ -1054,6 +1054,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `host_env` (parameter)
   - `resolved` (parameter)
   - `platform` (parameter)
+  - `extra_products` (parameter)
   - `**kwargs`: the other attributes of rule `_flutter_swiftpm_pin`
 - `ios_sim_debug_app` (rule) **deprecated**
   - `app` (attribute)
@@ -1287,6 +1288,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `host_env` (parameter)
   - `resolved` (parameter)
   - `platform` (parameter)
+  - `extra_products` (parameter)
   - `**kwargs`: the other attributes of rule `_flutter_swiftpm_pin`
 
 ### `@rules_flutter//flutter:native_assets.bzl`

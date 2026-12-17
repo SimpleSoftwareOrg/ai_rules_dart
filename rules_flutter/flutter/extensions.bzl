@@ -45,7 +45,7 @@ load("//flutter/internal:repositories.bzl", "flutter_register_toolchains")
 load("//flutter/private:artifact_urls.bzl", "source_strip_prefix")
 load("//flutter/private:flutter_assets_tool_repo.bzl", "flutter_assets_tool_repo")
 load("//flutter/private:flutter_l10n_repo.bzl", "register_l10n_repos")
-load("//flutter/private:flutter_pub_apple_swiftpm.bzl", "swiftpm_model_dep_packages", "swiftpm_model_product_deps", "swiftpm_model_reached_packages", "swiftpm_model_repo_name")
+load("//flutter/private:flutter_pub_apple_swiftpm.bzl", "swiftpm_model_dep_packages", "swiftpm_model_hub_products", "swiftpm_model_product_deps", "swiftpm_model_reached_packages", "swiftpm_model_repo_name")
 load("//flutter/private:flutter_pub_apple_swiftpm_repo.bzl", "swiftpm_model_package")
 load("//flutter/private:flutter_pub_cycle_breaks.bzl", "apply_cycle_breaks", "cycle_breaks_lock_error")
 load("//flutter/private:flutter_pub_git.bzl", "git_package_subdir")
@@ -1029,6 +1029,7 @@ def _emit_pub_hub(module_ctx, hub, plans, hook_settings, checks_by_model = {}, l
             path_packages = {name: pkg.path for name, pkg in hub.path_pkgs.items()},
             git_refs = {name: pkg.resolved_ref for name, pkg in hub.git.items()},
             linux_pkg_config = linux_pkg_config,
+            spm_products = _hub_spm_products(module_ctx, pub_tag),
         )),
         fail_message = hub.first_lock,
     )
@@ -1060,6 +1061,25 @@ def _hub_product_deps(module_ctx, pub_tag, model_attr = "swiftpm_model"):
             fail('flutter.pub(name = "{}"): swift_package_product_deps key {} is also given by its {} {}; remove it from the attribute.'.format(pub_tag.name, repr(key), model_attr, model_label))
         deps[key] = label
     return deps
+
+def _hub_spm_products(module_ctx, pub_tag):
+    """The hub's `@<hub>//spm/<identity>:<product>` alias map from `swiftpm_model`, `swiftpm_model_macos`, and `swift_package_product_deps`."""
+    products = {}
+    for model_attr in ("swiftpm_model", "swiftpm_model_macos"):
+        model_label = getattr(pub_tag, model_attr, None)
+        if not model_label:
+            continue
+        model = read_swiftpm_model_if_present(module_ctx, model_label)
+        if model != None:
+            check_model(model, str(model_label), warn = False)
+            for identity, pkg_products in swiftpm_model_hub_products(model).items():
+                dst = products.setdefault(identity, {})
+                for product, label in pkg_products.items():
+                    dst.setdefault(product, label)
+    for key in sorted(pub_tag.swift_package_product_deps.keys()):
+        identity, _, product = key.partition(":")
+        products.setdefault(identity, {})[product] = str(pub_tag.swift_package_product_deps[key])
+    return products
 
 def _hub_main_packages(module_ctx, hub, graph):
     """The packages of the hub's `packages:main`: those the project's regular dependencies reach."""
