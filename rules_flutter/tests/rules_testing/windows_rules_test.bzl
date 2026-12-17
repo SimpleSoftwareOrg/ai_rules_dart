@@ -26,6 +26,16 @@ _WINDOWS_CONFIG = {
     "//command_line_option:platforms": str(Label("//flutter/platforms:windows_x64")),
 }
 
+_WINDOWS_FASTBUILD_CONFIG = {
+    "//command_line_option:compilation_mode": "fastbuild",
+    "//command_line_option:platforms": str(Label("//flutter/platforms:windows_x64")),
+}
+
+_WINDOWS_OPT_CONFIG = {
+    "//command_line_option:compilation_mode": "opt",
+    "//command_line_option:platforms": str(Label("//flutter/platforms:windows_x64")),
+}
+
 def _windows_engine_test_impl(env, target):
     env.expect.that_target(target).has_provider(DefaultInfo)
     env.expect.that_target(target).has_provider(CcInfo)
@@ -103,8 +113,35 @@ def _windows_runner_lib_gen_test_impl(env, target):
             "dwmapi.lib",
         ]:
             env.expect.that_collection(action.argv).contains(flag)
+        debug_none = [arg for arg in action.argv if arg == "/DEBUG:NONE"]
+        env.expect.that_collection(debug_none).contains_exactly([])
 
-def _windows_runner_lib_gen_test(name):
+def _assert_no_pdb_runner_actions(env, actions, expect_od):
+    compile_actions = [a for a in actions if a.mnemonic == "CppCompile"]
+    env.expect.that_int(len(compile_actions)).greater_than(0)
+    expected_od = ["/Od"] if expect_od else []
+    for action in compile_actions:
+        od_flags = [arg for arg in action.argv if arg == "/Od"]
+        env.expect.that_collection(od_flags).contains_exactly(expected_od)
+    link_actions = [a for a in actions if a.mnemonic == "CppLink"]
+    env.expect.that_int(len(link_actions)).equals(1)
+    for action in link_actions:
+        debug_none = [arg for arg in action.argv if arg in ("/DEBUG:NONE", "/INCREMENTAL:NO")]
+        env.expect.that_collection(debug_none).contains_exactly(["/DEBUG:NONE", "/INCREMENTAL:NO"])
+        bad_debug = [arg for arg in action.argv if arg in ("/DEBUG", "/DEBUG:FASTLINK", "/DEBUG:FULL")]
+        env.expect.that_collection(bad_debug).contains_exactly([])
+        pdb_outputs = [f.basename for f in action.outputs.to_list() if f.basename.endswith(".pdb")]
+        env.expect.that_collection(pdb_outputs).contains_exactly([])
+
+def _windows_runner_lib_gen_fastbuild_test_impl(env, target):
+    env.expect.that_target(target).has_provider(DefaultInfo)
+    _assert_no_pdb_runner_actions(env, target[TestingAspectInfo].actions, expect_od = True)
+
+def _windows_runner_lib_gen_opt_test_impl(env, target):
+    env.expect.that_target(target).has_provider(DefaultInfo)
+    _assert_no_pdb_runner_actions(env, target[TestingAspectInfo].actions, expect_od = False)
+
+def _make_windows_runner_subjects(name):
     fake_application(
         name = name + "_app",
         debug = False,
@@ -129,11 +166,34 @@ def _windows_runner_lib_gen_test(name):
         tags = ["manual"],
         target_compatible_with = ["@platforms//os:windows"],
     )
+
+def _windows_runner_lib_gen_test(name):
+    _make_windows_runner_subjects(name)
     analysis_test(
         name = name,
         impl = _windows_runner_lib_gen_test_impl,
         target = name + "_subject",
         config_settings = _WINDOWS_CONFIG,
+        attr_values = {"target_compatible_with": ["@platforms//os:windows"]},
+    )
+
+def _windows_runner_lib_gen_fastbuild_test(name):
+    _make_windows_runner_subjects(name)
+    analysis_test(
+        name = name,
+        impl = _windows_runner_lib_gen_fastbuild_test_impl,
+        target = name + "_subject",
+        config_settings = _WINDOWS_FASTBUILD_CONFIG,
+        attr_values = {"target_compatible_with": ["@platforms//os:windows"]},
+    )
+
+def _windows_runner_lib_gen_opt_test(name):
+    _make_windows_runner_subjects(name)
+    analysis_test(
+        name = name,
+        impl = _windows_runner_lib_gen_opt_test_impl,
+        target = name + "_subject",
+        config_settings = _WINDOWS_OPT_CONFIG,
         attr_values = {"target_compatible_with": ["@platforms//os:windows"]},
     )
 
@@ -426,6 +486,8 @@ def windows_rules_test_suite(name):
             _windows_engine_test,
             _windows_plugin_library_test,
             _windows_runner_lib_gen_test,
+            _windows_runner_lib_gen_fastbuild_test,
+            _windows_runner_lib_gen_opt_test,
             _windows_runner_with_plugin_libs_test,
             _windows_runner_unsupported_cmake_fails_test,
             _windows_registrant_gen_test,

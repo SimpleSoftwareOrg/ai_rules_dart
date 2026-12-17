@@ -133,6 +133,7 @@ load(":validation_test.bzl", "validation_test_suite")
 load(":versions_test.bzl", "versions_test_suite")
 load(":web_test.bzl", "web_test_suite")
 load(":windows_plugin_libs_test.bzl", "windows_plugin_libs_test_suite")
+load(":windows_runner_options_test.bzl", "windows_runner_options_test_suite")
 load(":xcframework_plist_test.bzl", "xcframework_plist_test_suite")
 
 # The dependency-floor table is read by the repository lint
@@ -402,6 +403,8 @@ cc_runner_compile_test_suite(name = "cc_runner_compile_test")
 cmake_read_test_suite(name = "cmake_read_test")
 
 windows_plugin_libs_test_suite(name = "windows_plugin_libs_test")
+
+windows_runner_options_test_suite(name = "windows_runner_options_test")
 
 linux_integration_runner_test_suite(name = "linux_integration_runner_test")
 

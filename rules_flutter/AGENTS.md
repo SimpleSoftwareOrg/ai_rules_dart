@@ -143,3 +143,13 @@ anything (RELEASING.md, "Verification dispatches pass `legs`").
    (`bazel run //tools/changelog:check`) requires `Changelog:` and
    `Co-Authored-By:` in one single final trailer paragraph with zero blank lines
    inside.
+7. **Windows `link.exe` PDBs & `--keep_going` on failing builds.**
+   `_compile_windows_runner` only exposes `linking_outputs.executable` (never a
+   `.pdb`), so non-`dbg` builds disable `fastbuild` + `generate_pdb_file` and
+   link with `/DEBUG:NONE` (`/INCREMENTAL:NO`) to avoid corrupt PDBs (`LNK1285`);
+   in `rules_cc`'s Windows toolchain config, `fastbuild` implies
+   `generate_pdb_file` and emits `/DEBUG:FASTLINK` after `user_link_flags`, so
+   disabling `generate_pdb_file` alone fails `configure_features` and `/DEBUG:NONE`
+   alone leaves a trailing `/DEBUG:FASTLINK`. Any CI step running an
+   intentionally failing Windows build with parallel C++ actions must also pass
+   `--keep_going` so Bazel does not kill `link.exe` mid-write.

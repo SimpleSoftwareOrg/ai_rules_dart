@@ -1,4 +1,4 @@
-"""Analysis tests for `compile_and_link_runner` (`link_libraries_by_path`)."""
+"""Analysis tests for `compile_and_link_runner` (`link_libraries_by_path` and `unsupported_features`)."""
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
@@ -14,6 +14,10 @@ visibility(["//flutter/tests/..."])
 
 _LINUX_CONFIG = {
     "//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64")),
+}
+
+_LINUX_OPT_CONFIG = _LINUX_CONFIG | {
+    "//command_line_option:compilation_mode": "opt",
 }
 
 def _cc_runner_caller_impl(ctx):
@@ -34,6 +38,7 @@ def _cc_runner_caller_impl(ctx):
             link_inputs = ctx.files.link_inputs,
         ),
         link_libraries_by_path = ctx.attr.link_libraries_by_path,
+        unsupported_features = ctx.attr.unsupported_features,
     )
     return [DefaultInfo(files = depset([exe]), executable = exe)]
 
@@ -48,6 +53,7 @@ _cc_runner_caller = rule(
         "compile_flags": attr.string_list(),
         "link_flags": attr.string_list(),
         "link_libraries_by_path": attr.bool(default = False),
+        "unsupported_features": attr.string_list(),
         "_cc_toolchain": attr.label(
             default = "@bazel_tools//tools/cpp:current_cc_toolchain",
         ),
@@ -121,11 +127,35 @@ def _by_path_disabled_test_impl(ctx):
         )
     return analysistest.end(env)
 
+def _feature_enabled_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    link_actions = [a for a in analysistest.target_actions(env) if a.mnemonic == "CppLink"]
+    asserts.equals(env, 1, len(link_actions))
+    if link_actions:
+        argv = link_actions[0].argv
+        asserts.true(env, "-Wl,--gc-sections" in argv, "expected -Wl,--gc-sections in opt mode, got %r" % (argv,))
+    return analysistest.end(env)
+
+def _unsupported_feature_disabled_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    link_actions = [a for a in analysistest.target_actions(env) if a.mnemonic == "CppLink"]
+    asserts.equals(env, 1, len(link_actions))
+    if link_actions:
+        argv = link_actions[0].argv
+        asserts.false(
+            env,
+            "-Wl,--gc-sections" in argv,
+            "unsupported_features=['opt'] must suppress -Wl,--gc-sections, got %r" % (argv,),
+        )
+    return analysistest.end(env)
+
 _by_path_enabled_test = analysistest.make(_by_path_enabled_test_impl, config_settings = _LINUX_CONFIG)
 _by_path_disabled_test = analysistest.make(_by_path_disabled_test_impl, config_settings = _LINUX_CONFIG)
+_feature_enabled_test = analysistest.make(_feature_enabled_test_impl, config_settings = _LINUX_OPT_CONFIG)
+_unsupported_feature_disabled_test = analysistest.make(_unsupported_feature_disabled_test_impl, config_settings = _LINUX_OPT_CONFIG)
 
 def cc_runner_compile_test_suite(name):
-    """Registers tests for `compile_and_link_runner` library linking modes.
+    """Registers tests for `compile_and_link_runner` linking modes and unsupported features.
 
     Args:
         name: The test suite name.
@@ -180,6 +210,13 @@ def cc_runner_compile_test_suite(name):
         link_libraries_by_path = False,
         tags = ["manual"],
     )
+    _cc_runner_caller(
+        name = name + "_unsupported_feature_subject",
+        src = ":" + name + "_main_cc",
+        engine_lib = ":" + name + "_engine_so",
+        unsupported_features = ["opt"],
+        tags = ["manual"],
+    )
     _by_path_enabled_test(
         name = name + "_by_path",
         target_under_test = ":" + name + "_by_path_subject",
@@ -190,10 +227,22 @@ def cc_runner_compile_test_suite(name):
         target_under_test = ":" + name + "_solib_subject",
         target_compatible_with = ["@platforms//os:linux"],
     )
+    _feature_enabled_test(
+        name = name + "_feature_enabled",
+        target_under_test = ":" + name + "_solib_subject",
+        target_compatible_with = ["@platforms//os:linux"],
+    )
+    _unsupported_feature_disabled_test(
+        name = name + "_unsupported_feature",
+        target_under_test = ":" + name + "_unsupported_feature_subject",
+        target_compatible_with = ["@platforms//os:linux"],
+    )
     native.test_suite(
         name = name,
         tests = [
             ":" + name + "_by_path",
             ":" + name + "_solib",
+            ":" + name + "_feature_enabled",
+            ":" + name + "_unsupported_feature",
         ],
     )

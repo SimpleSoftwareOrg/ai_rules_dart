@@ -72,7 +72,7 @@ def make_runner_extras(
         link_inputs = link_inputs,
     )
 
-def compile_and_link_runner(ctx, name, srcs, engine, flags, extras, link_libraries_by_path = False):
+def compile_and_link_runner(ctx, name, srcs, engine, flags, extras, link_libraries_by_path = False, unsupported_features = []):
     """Compile C++ sources and link into an executable using cc_common.
 
     Uses Bazel's hermetic CC toolchain for both compilation and linking.
@@ -89,6 +89,8 @@ def compile_and_link_runner(ctx, name, srcs, engine, flags, extras, link_librari
             instead of through `cc_common.create_library_to_link`. This avoids
             staging `_solib_*` copies and keeps Bazel's internal `_solib_*` and
             `.runfiles` paths out of the executable's RUNPATH. Defaults to False.
+        unsupported_features: Optional list of CC toolchain feature names to
+            disable for this target (forwarded to `cc_common.configure_features`).
 
     Returns:
         The executable File produced by cc_common.link().
@@ -97,6 +99,7 @@ def compile_and_link_runner(ctx, name, srcs, engine, flags, extras, link_librari
     feature_configuration = cc_common.configure_features(
         ctx = ctx,
         cc_toolchain = cc_toolchain,
+        unsupported_features = unsupported_features,
     )
 
     all_srcs = srcs + extras.additional_srcs
