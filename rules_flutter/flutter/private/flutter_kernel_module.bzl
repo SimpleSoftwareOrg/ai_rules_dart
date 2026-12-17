@@ -739,6 +739,27 @@ def _collect_dep_mod_infos(rule_deps):
         return [str(dep.label) for dep in rule_deps if type(dep) != "Target" or FlutterKernelModuleInfo not in dep]
     return dep_mod_infos
 
+def _direct_package_records(rule_deps):
+    """The package records a target may import through its direct dependencies.
+
+    Reads each direct dependency's `owned_packages` when it owns sources,
+    falling back to its `transitive_packages` depset for a source-less
+    facade or a target without `owned_packages`, without flattening any
+    depset at analysis.
+    """
+    direct = []
+    transitive = []
+    for dep in rule_deps:
+        if type(dep) != "Target" or DartInfo not in dep:
+            continue
+        owned = owned_package_records(dep[DartInfo])
+        has_sources = bool(dep[DefaultInfo].files)
+        if owned and has_sources:
+            direct.extend(owned)
+        else:
+            transitive.append(dep[DartInfo].transitive_packages)
+    return depset(direct = direct, transitive = transitive)
+
 def _modular_consistency(label, own_records, rule_deps):
     """The package records, and why the direct edge cannot share one package config (None when it can).
 
@@ -1198,6 +1219,12 @@ def _flutter_kernel_module_aspect_impl(target, ctx):
         rule_deps,
         own_srcs,
     )
+
+    # With strict layering on, a main-repo module without dependency sources to
+    # compile can import only its own and direct dependencies' packages, so its
+    # package config needs only those records instead of the whole closure.
+    check_imports = "dart_layering_check" not in ctx.disabled_features and not ctx.label.workspace_name
+    records = (own_records, _direct_package_records(rule_deps)) if check_imports and not cross_pkg_srcs else dep.records
     base_dill, base_keys, base_kmods = _find_dep_base_dill(dep.dep_kernels)
     closed = _closed_outlines(ctx)
 
@@ -1238,7 +1265,7 @@ def _flutter_kernel_module_aspect_impl(target, ctx):
             lib_root = lib_root,
             own_srcs = own_srcs,
             own_records = own_records,
-            records = dep.records,
+            records = records,
             dep_closure = dep_closure,
             dep_outline_closure = dep_outline_closure,
             dep_outline_inputs = dep_outline_inputs,

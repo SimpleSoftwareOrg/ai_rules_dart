@@ -544,6 +544,35 @@ _external_outline_direct_test = analysistest.make(
     extra_target_under_test_aspects = [_inspect_aspect],
 )
 
+def _direct_records_test_impl(ctx):
+    """When `dart_layering_check` is active, a module's `--record` args name direct deps only."""
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    kmod_name = target.label.name + ".flutter.kmod"
+    compiles = [
+        a
+        for a in target[_ActionsInfo].actions
+        if a.mnemonic == "DartKernel" and [f for f in a.outputs.to_list() if f.basename == kmod_name]
+    ]
+    asserts.equals(env, 1, len(compiles), "the aspect compiles one module of %s" % target.label)
+    if compiles:
+        argv = compiles[0].argv
+        record_pkgs = [argv[i + 1].split("|")[0] for i in range(len(argv) - 1) if argv[i] == "--record"]
+        asserts.true(env, "layering_fixture" in record_pkgs, "own package is in --record: %s" % record_pkgs)
+        asserts.true(env, "mid" in record_pkgs, "direct dependency is in --record: %s" % record_pkgs)
+        if ctx.attr.expect_transitive:
+            asserts.true(env, "leaf" in record_pkgs, "transitive dependency is in --record when opt-out: %s" % record_pkgs)
+        else:
+            asserts.false(env, "leaf" in record_pkgs, "transitive dependency is omitted from --record: %s" % record_pkgs)
+    return analysistest.end(env)
+
+_direct_records_test = analysistest.make(
+    _direct_records_test_impl,
+    attrs = {"expect_transitive": attr.bool(mandatory = True)},
+    config_settings = _DBG,
+    extra_target_under_test_aspects = [_inspect_aspect],
+)
+
 _library_unused_inputs_test = unittest.make(_library_unused_inputs_test_impl)
 _write_closure_wiring_test = unittest.make(_write_closure_wiring_test_impl)
 _digest_wiring_test = unittest.make(_digest_wiring_test_impl)
@@ -780,4 +809,14 @@ def unused_inputs_test_suite(name):
     _external_outline_direct_test(
         name = name + "_external_outline_direct",
         target_under_test = "@rules_dart//dart/runfiles:runfiles",
+    )
+    _direct_records_test(
+        name = name + "_direct_records_layering_on",
+        expect_transitive = False,
+        target_under_test = "//flutter/tests/layering_fixture:top",
+    )
+    _direct_records_test(
+        name = name + "_direct_records_layering_off",
+        expect_transitive = True,
+        target_under_test = "//flutter/tests/layering_fixture:top_optout",
     )
