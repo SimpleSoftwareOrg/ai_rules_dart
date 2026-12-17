@@ -18,12 +18,13 @@
 #   <dir>/archives/ (both archives, their docs archives and notes) and <dir>/candidate.txt: the
 #   date, the commit, the floor commit, and the name, size and SHA-256 of each archive.
 #
-# apps (step 3). Checks that each app of --apps has no known failure at <sha> but those of the
-#   issues --accept names (limits of the release, named in its docs and notes), that --ref is at
-#   <sha>, starts the real-app gate there (`gh workflow run real-apps.yaml`), waits for its run on
-#   the branch real-apps-gate, downloads its reports and archives, and fails unless every app built
-#   on every host of its app.yaml with the status ok, or failed only as an accepted known failure
-#   says, and the gate's archives are the candidate's:
+# apps (step 3). Checks that each app of --apps (<app> or <app>:<host>, comma-separated) has no
+#   known failure at <sha> but those of the issues --accept names (limits of the release, named in
+#   its docs and notes), that --ref is at <sha>, starts the real-app gate there
+#   (`gh workflow run real-apps.yaml`, passing -f apps=... only when --apps differs from the
+#   default), waits for its run on the branch real-apps-gate, downloads its reports and archives,
+#   and fails unless every selected app built on every selected host with the status ok, or failed
+#   only as an accepted known failure says, and the gate's archives are the candidate's:
 #   the same SHA-256 when they have the same name, else (the gate makes its archives as a rehearsal,
 #   v0.0.0, from <sha> itself) the same files but for those of the floor commit and the prebuilt
 #   tools table. Appends the result to candidate.txt.
@@ -40,7 +41,8 @@ die() {
 }
 note() { echo "release_candidate: $*" >&2; }
 
-commit="" out="" version="1.0.0" step="all" ref="main" apps="wonderous,zulip,devtools"
+default_apps="wonderous,zulip,devtools"
+commit="" out="" version="1.0.0" step="all" ref="main" apps="$default_apps"
 wait_hours=10 accept=""
 for arg in "$@"; do
   case "$arg" in
@@ -57,6 +59,7 @@ for arg in "$@"; do
 done
 [ -n "$commit" ] || die "--commit=<sha> is required"
 [ -n "$out" ] || die "--out=<dir> is required"
+[ -n "$apps" ] || die "--apps cannot be empty"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "--version '$version' is not X.Y.Z"
 [[ "$wait_hours" =~ ^[0-9]+$ ]] || die "--wait-hours '$wait_hours' is not a number"
 [[ "$accept" =~ ^([0-9]+(,[0-9]+)*)?$ ]] || die "--accept takes issue numbers, as 667,430, not '$accept'"
@@ -248,27 +251,68 @@ compare_archive() {
 
 step_apps() {
   [ -f "$record" ] && [ -f "$out/work/floor.files" ] || die "$out has no archives: run --step=archives first"
-  local app yaml hosts problems="$out/work/problems" list
+  local spec app only_host app_hosts selected_hosts host yaml problems="$out/work/problems"
+  local targets="" seen_apps=" " seen_targets=" "
+  local -a specs
   : >"$problems"
-  list="$(echo "$apps" | tr ',' ' ')"
-  for app in $list; do
+  case "$apps" in ,* | *, | *,,*) die "--apps has an empty entry in '$apps'" ;; esac
+  IFS=',' read -r -a specs <<<"$apps"
+  [ "${#specs[@]}" -gt 0 ] || die "--apps cannot be empty"
+  for spec in "${specs[@]}"; do
+    [ -n "$spec" ] || die "--apps has an empty entry in '$apps'"
+    case "$spec" in
+      *:*)
+        app="${spec%%:*}"
+        only_host="${spec#*:}"
+        [ -n "$app" ] && [ -n "$only_host" ] && [[ "$only_host" != *:* ]] ||
+          die "--apps entry '$spec' is not <app> or <app>:<host>"
+        ;;
+      *)
+        app="$spec"
+        only_host=""
+        ;;
+    esac
     yaml="$(git -C "$root" show "$commit:real_apps/$app/app.yaml" 2>/dev/null)" ||
       die "there is no real_apps/$app/app.yaml at $commit"
-    if ! grep -qx 'known_failures: \[\]' <<<"$yaml"; then
-      # Each entry names its issue on a line `issue: <url>/issues/<n>`.
-      local entries issues n bad=""
-      entries="$(grep -c '^ *- command:' <<<"$yaml" || true)"
-      issues="$(sed -n 's|^ *issue: *[^ ]*/issues/\([0-9][0-9]*\) *$|\1|p' <<<"$yaml")"
-      [ "$(echo "$issues" | grep -c . || true)" = "$entries" ] ||
-        die "real_apps/$app/app.yaml at $commit: cannot read the issue of each known failure"
-      for n in $issues; do
-        case "$accepted" in *" $n "*) ;; *) bad="$bad #$n" ;; esac
-      done
-      [ -z "$bad" ] ||
-        die "real_apps/$app/app.yaml has known failures at $commit that --accept does not name:$bad"
+    app_hosts="$(sed -n 's/^hosts: *\[\(.*\)\] *$/\1/p' <<<"$yaml" | tr -d ' ' | tr ',' ' ')"
+    [ -n "${app_hosts// /}" ] || die "real_apps/$app/app.yaml names no hosts"
+    if [ -n "$only_host" ]; then
+      case " $app_hosts " in
+        *" $only_host "*) ;;
+        *) die "real_apps/$app/app.yaml at $commit has no host '$only_host' (hosts: $app_hosts)" ;;
+      esac
+      selected_hosts="$only_host"
+    else
+      selected_hosts="$app_hosts"
     fi
-    sed -n 's/^hosts: *\[\(.*\)\] *$/\1/p' <<<"$yaml" | tr -d ' ' | grep -q . ||
-      die "real_apps/$app/app.yaml names no hosts"
+    case "$seen_apps" in
+      *" $app "*) ;;
+      *)
+        seen_apps="$seen_apps$app "
+        if ! grep -qx 'known_failures: \[\]' <<<"$yaml"; then
+          # Each entry names its issue on a line `issue: <url>/issues/<n>`.
+          local entries issues n bad=""
+          entries="$(grep -c '^ *- command:' <<<"$yaml" || true)"
+          issues="$(sed -n 's|^ *issue: *[^ ]*/issues/\([0-9][0-9]*\) *$|\1|p' <<<"$yaml")"
+          [ "$(echo "$issues" | grep -c . || true)" = "$entries" ] ||
+            die "real_apps/$app/app.yaml at $commit: cannot read the issue of each known failure"
+          for n in $issues; do
+            case "$accepted" in *" $n "*) ;; *) bad="$bad #$n" ;; esac
+          done
+          [ -z "$bad" ] ||
+            die "real_apps/$app/app.yaml has known failures at $commit that --accept does not name:$bad"
+        fi
+        ;;
+    esac
+    for host in $selected_hosts; do
+      case "$seen_targets" in
+        *" $app:$host "*) ;;
+        *)
+          seen_targets="$seen_targets$app:$host "
+          targets="$targets$app:$host "
+          ;;
+      esac
+    done
   done
   grep -qx "commit $commit" "$record" || die "the archives in $out are of another commit: $(sed -n 's/^commit //p' "$record")"
 
@@ -277,7 +321,13 @@ step_apps() {
   [ "$head" = "$commit" ] || die "$ref of $REPO is at $head, not $commit: the gate builds the head of $ref"
   started="$(now)"
   note "starting the real-app gate on $ref ($commit) at $started"
-  gh workflow run real-apps.yaml --repo "$REPO" --ref "$ref" >&2 || die "gh workflow run real-apps.yaml failed"
+  if [ "$apps" != "$default_apps" ]; then
+    gh workflow run real-apps.yaml --repo "$REPO" --ref "$ref" -f apps="$apps" >&2 ||
+      die "gh workflow run real-apps.yaml failed"
+  else
+    gh workflow run real-apps.yaml --repo "$REPO" --ref "$ref" >&2 ||
+      die "gh workflow run real-apps.yaml failed"
+  fi
   local deadline=$(($(date +%s) + wait_hours * 3600))
   while :; do
     run="$(gh run list --repo "$REPO" --workflow real-apps.yaml --branch real-apps-gate --limit 20 \
@@ -296,12 +346,11 @@ step_apps() {
     echo "the gate run has no archives (its archives job failed)" >>"$problems"
   gh run download "$id" --repo "$REPO" --pattern 'real-apps-report-*' --dir "$out/gate/reports" >&2 || true
 
-  local host report status lines=""
-  for app in $list; do
-    hosts="$(git -C "$root" show "$commit:real_apps/$app/app.yaml" |
-      sed -n 's/^hosts: *\[\(.*\)\] *$/\1/p' | tr -d ' ' | tr ',' ' ')"
-    for host in $hosts; do
-      report="$(find "$out/gate/reports" -name "$app-$host.json" | head -n 1)"
+  local target report status lines=""
+  for target in $targets; do
+    app="${target%%:*}"
+    host="${target#*:}"
+    report="$(find "$out/gate/reports" -name "$app-$host.json" | head -n 1)"
       if [ -z "$report" ]; then
         echo "$app on $host: no report (the gate has no such job, or it ended before writing one)" >>"$problems"
         continue
@@ -331,7 +380,6 @@ step_apps() {
         ;;
       esac
     done
-  done
 
   local m gate cand
   for m in rules_dart rules_flutter; do
@@ -349,9 +397,16 @@ step_apps() {
 
   {
     echo "real-app gate $(jq -r .url <<<"$run"), started $started, $(jq -r .conclusion <<<"$run")"
+    [ "$apps" = "$default_apps" ] || echo "apps: $apps"
     [ -z "$accept" ] || echo "accepted limits: $(echo "$accept" | sed 's/^/#/; s/,/ #/g')"
     printf '%s' "$lines"
-    if [ -s "$problems" ]; then sed 's/^/problem: /' "$problems"; else echo "real apps: all ok"; fi
+    if [ -s "$problems" ]; then
+      sed 's/^/problem: /' "$problems"
+    elif [ "$apps" = "$default_apps" ]; then
+      echo "real apps: all ok"
+    else
+      echo "real apps ($apps): all ok (partial)"
+    fi
   } >>"$record"
   cat "$record"
   [ ! -s "$problems" ] || die "the real apps are not all ok (above)"

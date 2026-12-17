@@ -14,9 +14,10 @@ name: Real apps
 # actions/cache). The build jobs have `contents: read`, no secret, and upload only their report (a
 # small JSON file, read as data by the issues job).
 #
-# Runner budget: two groups of the gate's own, one slot each, hosted runners only: rb-misc-real-apps
-# for every Linux job (they run one after the other) and rb-mac-real-apps for the macOS build. No
-# job of a release's proof runs shares them (runner_slots.py), and runner-budget.sh counts both.
+# Runner budget: two groups of the gate's own, hosted runners only: rb-misc-real-apps
+# for Linux jobs and rb-mac-real-apps for macOS builds (Wonderous on macOS splits arm64 release
+# and sim_arm64 debug + launch across two runners). No job of a release's proof runs shares them
+# (runner_slots.py), and runner-budget.sh counts both.
 on:
   schedule:
     - cron: "17 4 * * 1"
@@ -29,6 +30,11 @@ on:
         type: string
       from:
         description: "Set by the run that starts the gate: the ref it ran on (issues are written for refs/heads/main only)"
+        required: false
+        default: ""
+        type: string
+      apps:
+        description: "Build only these apps or app:host pairs (comma-separated, e.g. wonderous or wonderous:macos; empty for all)"
         required: false
         default: ""
         type: string
@@ -59,12 +65,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_INPUT: ${{ inputs.release }}
+          APPS_INPUT: ${{ inputs.apps }}
         run: |
           if gh api "repos/$GH_REPO/git/ref/heads/real-apps-gate" --silent 2> /dev/null; then
             gh api -X DELETE "repos/$GH_REPO/git/refs/heads/real-apps-gate" --silent
           fi
           gh api -X POST "repos/$GH_REPO/git/refs" -f ref=refs/heads/real-apps-gate -f sha="$GITHUB_SHA" --silent
-          gh workflow run real-apps.yaml --ref real-apps-gate -f release="$RELEASE_INPUT" -f from="$GITHUB_REF"
+          if [ -n "$APPS_INPUT" ]; then
+            gh workflow run real-apps.yaml --ref real-apps-gate -f release="$RELEASE_INPUT" -f from="$GITHUB_REF" -f apps="$APPS_INPUT"
+          else
+            gh workflow run real-apps.yaml --ref real-apps-gate -f release="$RELEASE_INPUT" -f from="$GITHUB_REF"
+          fi
           echo "Started on real-apps-gate at $GITHUB_SHA: $GITHUB_SERVER_URL/$GH_REPO/actions/workflows/real-apps.yaml?query=branch%3Areal-apps-gate" >> "$GITHUB_STEP_SUMMARY"
 
   # Both module archives, as release_prep.sh makes them: at the commit (a rehearsal in a scratch
@@ -78,11 +89,70 @@ jobs:
 #u|      queue: max
     permissions:
       contents: read
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      has_splits: ${{ steps.plan.outputs.has_splits }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Plan real-apps matrix
+        id: plan
+        env:
+          APPS_INPUT: ${{ inputs.apps }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, sys
+
+          # Wonderous on macOS splits arm64 release vs sim_arm64 debug + launch across two
+          # macos-latest runners so both run in parallel instead of sequentially.
+          ENTRIES = [
+              {"app": "wonderous", "host": "linux", "part": "", "android": True, "launch": True, "commands": []},
+              {"app": "wonderous", "host": "macos", "part": "arm64", "android": False, "launch": False,
+               "commands": ["swiftpm pin", "ios pin", "unsigned ios release app with its widget, checked"]},
+              {"app": "wonderous", "host": "macos", "part": "sim", "android": False, "launch": True,
+               "commands": ["swiftpm pin", "ios pin", "ios simulator app with its widget, checked"]},
+              {"app": "devtools", "host": "linux", "part": "", "android": False, "launch": False, "commands": []},
+              {"app": "zulip", "host": "linux", "part": "", "android": True, "launch": True, "commands": []},
+              {"app": "zulip", "host": "macos", "part": "", "android": False, "launch": True, "commands": []},
+          ]
+
+          raw = os.environ.get("APPS_INPUT", "").strip()
+          if not raw:
+              selected = ENTRIES
+          else:
+              filters = [x.strip() for x in raw.split(",")]
+              if not filters or any(not x for x in filters):
+                  print(f"::error::inputs.apps '{raw}' has an empty entry", file=sys.stderr)
+                  sys.exit(1)
+              matched = []
+              seen = set()
+              for f in filters:
+                  if ":" in f:
+                      parts = f.split(":")
+                      if len(parts) != 2 or not parts[0] or not parts[1]:
+                          print(f"::error::inputs.apps entry '{f}' is not <app> or <app>:<host>", file=sys.stderr)
+                          sys.exit(1)
+                      want_app, want_host = parts
+                      hits = [e for e in ENTRIES if e["app"] == want_app and e["host"] == want_host]
+                  else:
+                      hits = [e for e in ENTRIES if e["app"] == f]
+                  if not hits:
+                      valid = sorted({e["app"] for e in ENTRIES} | {f"{e['app']}:{e['host']}" for e in ENTRIES})
+                      print(f"::error::inputs.apps entry '{f}' matched nothing (valid: {', '.join(valid)})", file=sys.stderr)
+                      sys.exit(1)
+                  for e in hits:
+                      key = (e["app"], e["host"], e["part"])
+                      if key not in seen:
+                          seen.add(key)
+                          matched.append(e)
+              selected = matched
+
+          has_splits = any(e["part"] != "" for e in selected)
+          print("matrix=" + json.dumps({"include": selected}, separators=(",", ":")))
+          print("has_splits=" + ("true" if has_splits else "false"))
+          PY
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
           module-root: rules_flutter
@@ -117,13 +187,15 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # One job per app and host; `hosts` of the app's app.yaml lists the same. Every command of the
-  # app's e2e.yaml runs, also after one failed. Exit 0 when each failure is a known failure of
-  # app.yaml (matched on that command's own output), else 1.
+  # One job per app and host (with wonderous on macOS split into arm64 release and sim_arm64
+  # debug + launch); `hosts` of the app's app.yaml lists the same. Every command of the app's
+  # e2e.yaml runs, also after one failed. Exit 0 when each failure is a known failure of app.yaml
+  # (matched on that command's own output), else 1.
   build:
+    name: ${{ matrix.part && format('build ({0}, {1}, {2})', matrix.app, matrix.host, matrix.part) || format('build ({0}, {1})', matrix.app, matrix.host) }}
     needs: archives
     if: github.ref == 'refs/heads/real-apps-gate'
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.host == 'macos' && 'macos-latest' || 'ubuntu-latest' }}
     timeout-minutes: 120
 #u|    concurrency:
 #u|      group: ${{ matrix.host == 'macos' && 'rb-mac-real-apps' || 'rb-misc-real-apps' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
@@ -132,34 +204,7 @@ jobs:
       contents: read
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          # `launch`: the job starts the app after its build (app.yaml, `launch`).
-          - app: wonderous
-            host: linux
-            runner: ubuntu-latest
-            android: true
-            launch: true
-          - app: wonderous
-            host: macos
-            runner: macos-latest
-            android: false
-            launch: true
-          - app: devtools
-            host: linux
-            runner: ubuntu-latest
-            android: false
-            launch: false
-          - app: zulip
-            host: linux
-            runner: ubuntu-latest
-            android: true
-            launch: true
-          - app: zulip
-            host: macos
-            runner: macos-latest
-            android: false
-            launch: true
+      matrix: ${{ fromJSON(needs.archives.outputs.matrix) }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -220,23 +265,30 @@ jobs:
           echo "JAVA_HOME=$jdk21" >> "$GITHUB_ENV"
           echo "$jdk21/bin" >> "$GITHUB_PATH"
           "$jdk21/bin/java" -version
-      - name: Build ${{ matrix.app }} on ${{ matrix.host }}
+      - name: Build ${{ matrix.app }} on ${{ matrix.host }}${{ matrix.part && format(' ({0})', matrix.part) || '' }}
         id: build
         working-directory: rules_flutter
         env:
           # The launch below builds the app again in the same staged workspace and output base,
           # from their cache: the e2e runner keeps them here instead of deleting them.
           E2E_KEEP_ROOT: ${{ matrix.launch && format('{0}/keep', runner.temp) || '' }}
-        run: >-
-          bazel run //tools/real_apps -- ${{ matrix.app }}
-          --archives="$RUNNER_TEMP/archives"
-          --host=${{ matrix.host }}
-          --work="$RUNNER_TEMP/real_app"
-          --report="$RUNNER_TEMP/report/${{ matrix.app }}-${{ matrix.host }}.json"
+          COMMANDS_JSON: ${{ toJSON(matrix.commands) }}
+          REPORT_NAME: ${{ matrix.part && format('{0}-{1}-{2}.json', matrix.app, matrix.host, matrix.part) || format('{0}-{1}.json', matrix.app, matrix.host) }}
+        run: |
+          cmd_args=()
+          while IFS= read -r cmd; do
+            cmd_args+=(--command="$cmd")
+          done < <(jq -r '.[]' <<<"$COMMANDS_JSON")
+          bazel run //tools/real_apps -- ${{ matrix.app }} \
+            --archives="$RUNNER_TEMP/archives" \
+            --host=${{ matrix.host }} \
+            --work="$RUNNER_TEMP/real_app" \
+            --report="$RUNNER_TEMP/report/$REPORT_NAME" \
+            ${cmd_args[@]+"${cmd_args[@]}"}
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
-          name: real-apps-report-${{ matrix.app }}-${{ matrix.host }}
+          name: ${{ matrix.part && format('real-apps-part-report-{0}-{1}-{2}', matrix.app, matrix.host, matrix.part) || format('real-apps-report-{0}-{1}', matrix.app, matrix.host) }}
           path: ${{ runner.temp }}/report/
           if-no-files-found: ignore
           retention-days: 30
@@ -262,13 +314,15 @@ jobs:
       - name: Start ${{ matrix.app }} on ${{ matrix.host }} and take its first screen
         if: matrix.launch && !cancelled() && steps.build.outcome != 'skipped'
         working-directory: rules_flutter
+        env:
+          REPORT_NAME: ${{ matrix.part && format('{0}-{1}-{2}.json', matrix.app, matrix.host, matrix.part) || format('{0}-{1}.json', matrix.app, matrix.host) }}
         run: >-
           bazel run //tools/real_apps -- launch ${{ matrix.app }}
           --host=${{ matrix.host }}
           --work="$RUNNER_TEMP/real_app"
           --keep="$RUNNER_TEMP/keep"
           --shots="$RUNNER_TEMP/launch/${{ matrix.app }}-${{ matrix.host }}"
-          --build-report="$RUNNER_TEMP/report/${{ matrix.app }}-${{ matrix.host }}.json"
+          --build-report="$RUNNER_TEMP/report/$REPORT_NAME"
           ${ANDROID_RUNTIME:+--android-runtime="$ANDROID_RUNTIME"}
       # The pictures of the first screens, the device logs and launch.json; never the app.
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -279,13 +333,104 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+  # Merge split build reports (wonderous on macOS) into real-apps-report-wonderous-macos so issues
+  # and release_candidate.sh see the standard single-report format per (app, host).
+  combine-reports:
+    needs: [archives, build]
+    if: always() && github.ref == 'refs/heads/real-apps-gate' && needs.archives.result == 'success' && needs.archives.outputs.has_splits == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+#u|    concurrency:
+#u|      group: rb-misc-real-apps${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: real-apps-part-report-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/part-reports
+      - name: Merge split build reports
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          from pathlib import Path
+
+          part_dir = Path(os.environ["RUNNER_TEMP"]) / "part-reports"
+          out_dir = Path(os.environ["RUNNER_TEMP"]) / "merged"
+          out_dir.mkdir(parents=True, exist_ok=True)
+
+          parts = ["arm64", "sim"]
+          loaded = {}
+          missing = []
+          invalid = []
+          for part in parts:
+              p = part_dir / f"wonderous-macos-{part}.json"
+              if not p.is_file():
+                  missing.append(part)
+                  continue
+              try:
+                  loaded[part] = json.loads(p.read_text(encoding="utf-8"))
+              except Exception as exc:
+                  invalid.append(f"{part}: {exc}")
+
+          if len(missing) == len(parts) and not invalid:
+              sys.exit(0)
+
+          failures = []
+          not_seen = []
+          for part in parts:
+              data = loaded.get(part)
+              if not data:
+                  continue
+              failures.extend(data.get("failures") or [])
+              for issue in data.get("not_seen") or []:
+                  if issue not in not_seen:
+                      not_seen.append(issue)
+
+          for part in missing:
+              failures.append({
+                  "message": f"wonderous on macos ({part}): no report (the job ended before writing one)",
+              })
+          for err in invalid:
+              failures.append({
+                  "message": f"wonderous on macos: unreadable part report ({err})",
+              })
+
+          if not failures:
+              status = "ok"
+          elif all(f.get("known_issue") for f in failures):
+              status = "known"
+          else:
+              status = "failed"
+
+          clean_failures = [{k: v for k, v in f.items() if v is not None} for f in failures]
+          merged = {
+              "app": "wonderous",
+              "host": "macos",
+              "status": status,
+              "failures": clean_failures,
+              "not_seen": not_seen,
+          }
+          (out_dir / "wonderous-macos.json").write_text(
+              json.dumps(merged, indent=2) + "\n", encoding="utf-8"
+          )
+          PY
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: real-apps-report-wonderous-macos
+          path: ${{ runner.temp }}/merged/wonderous-macos.json
+          if-no-files-found: ignore
+          retention-days: 30
+
   # One issue per app: opened or commented on when a build failed in a way no known failure covers,
   # a job left no report or a bad one, or a known failure links a closed issue; closed when every
   # host passed. Build output is quoted in a fence it cannot leave, cut to its end, with mentions and
-  # links broken. Only for a gate started from main, and only when the archives were made.
+  # links broken. Only for a full gate started from main, and only when the archives were made.
   issues:
-    needs: [archives, build]
-    if: always() && github.ref == 'refs/heads/real-apps-gate' && inputs.from == 'refs/heads/main' && needs.archives.result == 'success'
+    needs: [archives, build, combine-reports]
+    if: always() && github.ref == 'refs/heads/real-apps-gate' && inputs.from == 'refs/heads/main' && inputs.apps == '' && needs.archives.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 30
 #u|    concurrency:
