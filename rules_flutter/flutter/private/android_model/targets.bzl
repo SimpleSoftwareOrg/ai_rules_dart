@@ -1358,6 +1358,30 @@ def _crashlytics_patch(v, src, mapping, hub, t, r):
     )
     return ":" + target
 
+def firebase_perf_warning(app_path, project, variant):
+    """The warning printed when an app variant uses the Firebase Performance Gradle plugin.
+
+    Returns None when the plugin is absent, instrumentation is disabled on the variant, or the
+    plugin class is suppressed via `ignored_gradle_plugins`.
+
+    Args:
+      app_path: Gradle path of the application project (for example `":app"`).
+      project: the application project entry of the pin.
+      variant: the variant entry of the pin.
+
+    Returns:
+      The warning line, or None when no warning applies.
+    """
+    fp = variant.get("firebase_perf")
+    has_perf = bool(fp) or ("com.google.firebase.perf.plugin.FirebasePerfPlugin" in (project.get("gradle_plugins") or []))
+    if not has_perf:
+        return None
+    if fp and not fp.get("instrumentation_enabled", True):
+        return None
+    if (fp and fp.get("ignored")) or ("com.google.firebase.perf.plugin.FirebasePerfPlugin" in (project.get("ignored_gradle_plugins") or [])):
+        return None
+    return "android_model: project %s: the Firebase Performance Gradle plugin is not run: network calls of Java and Kotlin code get no automatic traces; Dart traces are not affected" % app_path
+
 def _pinned_debug_key(name, signing, info, hub, r, visibility, tag_kw = {}):
     """The debug key of the pin's store, as a target of the app's package; None when it has none.
 
@@ -1518,7 +1542,7 @@ def android_model_app(
 
     # The Gradle plugins and tasks the pin was told to accept without running them: never silent.
     for q in {q: True for q in [app_path] + [q for q, _ in reached]}.keys():
-        ignored = model["projects"][q].get("ignored_gradle_plugins")
+        ignored = [c for c in (model["projects"][q].get("ignored_gradle_plugins") or []) if c != "com.google.firebase.perf.plugin.FirebasePerfPlugin"]
         if ignored:
             # buildifier: disable=print
             print("android_model: project %s: Gradle plugin %s not run (ignored_gradle_plugins of %s)" % (q, ", ".join(ignored), info["pin_command"]))
@@ -1526,6 +1550,10 @@ def android_model_app(
         if ignored:
             # buildifier: disable=print
             print("android_model: project %s: Gradle task %s not run (ignored_gradle_tasks of %s)" % (q, ", ".join(ignored), info["pin_command"]))
+    perf_warning = firebase_perf_warning(app_path, p, v)
+    if perf_warning:
+        # buildifier: disable=print
+        print(perf_warning)
 
     problems = _pin_problems(model, info) + _problems(model, app_path, p, v) + _native_problems(app_path, p, native_built_elsewhere)
     if min_sdk < 21:

@@ -30,6 +30,14 @@ def _v1_0_fixture_and_extra_keys_impl(ctx):
     extra["projects"][first_proj]["future_project_key"] = "ignored"
     first_var = sorted(extra["projects"][first_proj]["variants"].keys())[0]
     extra["projects"][first_proj]["variants"][first_var]["future_variant_key"] = "ignored"
+    extra["projects"][first_proj]["variants"][first_var]["firebase_perf"] = {
+        "ignored": False,
+        "instrumentation_enabled": True,
+    }
+    extra["projects"][first_proj]["variants"][first_var]["crashlytics"] = {
+        "mapping_file_upload": True,
+        "native_symbol_upload": False,
+    }
     extra["projects"][first_proj]["variants"][first_var]["sources"]["future_source_meta"] = {"kind": "extra"}
     first_art = sorted(extra["artifacts"].keys())[0]
     extra["artifacts"][first_art]["future_artifact_key"] = "ignored"
