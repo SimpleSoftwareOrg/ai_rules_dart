@@ -187,7 +187,11 @@ ios_extension(
         "ios/WonderousWidget/Bazel-Info.plist",
     ],
     minimum_os_version = "16.0",
-    provisioning_profile = ":placeholder.mobileprovision",
+    # A simulator build reads no profile; a device build needs one.
+    provisioning_profile = select({
+        "@apple_support//constraints:device": ":placeholder.mobileprovision",
+        "//conditions:default": None,
+    }),
     tags = ["manual"],
     version = ":version",
     deps = [":widget_lib"],
@@ -195,11 +199,26 @@ ios_extension(
 
 flutter_ios_app(
     name = "ios_release",
+    # Upstream leaves six legacy 50x50/57x57/72x72 icons unreferenced in
+    # Contents.json, which actool rejects as unassigned children.
+    app_icons = glob(
+        ["ios/Runner/Assets.xcassets/AppIcon.appiconset/**"],
+        exclude = [
+            "ios/Runner/Assets.xcassets/AppIcon.appiconset/**/.*",
+            "ios/Runner/Assets.xcassets/AppIcon.appiconset/.*",
+            "ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-50x50*",
+            "ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-57x57*",
+            "ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-72x72*",
+        ],
+    ),
     application = ":wonders",
     bundle_id = "com.gskinner.flutter.wonders",
     extensions = [":widget"],
     features = ["disable_legacy_signing"],
-    provisioning_profile = ":placeholder.mobileprovision",
+    provisioning_profile = select({
+        "@apple_support//constraints:device": ":placeholder.mobileprovision",
+        "//conditions:default": None,
+    }),
     tags = ["manual"],
     version = ":version",
 )
