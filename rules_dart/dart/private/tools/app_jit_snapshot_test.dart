@@ -1018,6 +1018,16 @@ void main(List<String> args) {
           targetDartaotruntime: elfRt.path,
           hostIsMacOS: false,
         ),
+        isFalse,
+      );
+      expect(
+        snapshot.aotDelegatesToDartCompile(
+          dart: r'C:\sdk\bin\dart.exe',
+          mode: 'exe',
+          isCross: false,
+          targetDartaotruntime: elfRt.path,
+          hostIsMacOS: false,
+        ),
         isTrue,
       );
       expect(
@@ -4832,5 +4842,267 @@ void main(List<String> args) {
       );
     },
     skip: Platform.isWindows ? _windowsSkip : false,
+  );
+
+  test('--aot with a .exe SDK runs gen_snapshot.exe directly for aot-snapshot '
+      'and delegates exe to dart.exe', () {
+    final sdkBin = Directory('${tmp.path}/win_sdk/bin')
+      ..createSync(recursive: true);
+    final gsDir = Directory('${sdkBin.path}/utils')
+      ..createSync(recursive: true);
+    final dartLog = File('${tmp.path}/dart_exe.log');
+    final gsLog = File('${tmp.path}/gen_snapshot_exe.log');
+
+    final dartExe = File('${sdkBin.path}/dart.exe')
+      ..writeAsStringSync(
+        '#!/bin/sh\n'
+        'printf "%s\\n" "\$*" >> \'${dartLog.path}\'\n'
+        'out=""\n'
+        'prev=""\n'
+        'for a in "\$@"; do\n'
+        '  if [ "\$prev" = "-o" ]; then out="\$a"; fi\n'
+        '  prev="\$a"\n'
+        'done\n'
+        'mkdir -p "\$(dirname "\$out")"\n'
+        'printf "delegated-exe" > "\$out"\n',
+      );
+    snapshot.chmodFile(dartExe.path, 0x1ed);
+
+    // Non-ELF (MZ PE) runtime, matching Windows dartaotruntime.exe.
+    File('${sdkBin.path}/dartaotruntime.exe')
+        .writeAsBytesSync([0x4d, 0x5a, 0x90, 0x00]);
+
+    final gsExe = File('${gsDir.path}/gen_snapshot.exe')
+      ..writeAsStringSync(
+        '#!/bin/sh\n'
+        'printf "%s\\n" "\$*" >> \'${gsLog.path}\'\n'
+        'out=""\n'
+        'for a in "\$@"; do\n'
+        '  case "\$a" in\n'
+        '    --elf=*|--macho=*) out="\${a#*=}";;\n'
+        '  esac\n'
+        'done\n'
+        'mkdir -p "\$(dirname "\$out")"\n'
+        'printf "direct-aot" > "\$out"\n',
+      );
+    snapshot.chmodFile(gsExe.path, 0x1ed);
+
+    final inDill = File('${tmp.path}/input.dill')..writeAsBytesSync([1, 2, 3]);
+    final scratch = Directory('${tmp.path}/win_scratch')..createSync();
+    final home = Directory('${tmp.path}/win_home')..createSync();
+    final String toolPath = stageTool();
+
+    final outAot = File('${tmp.path}/out/app.aot');
+    final ProcessResult aotRes = Process.runSync(Platform.resolvedExecutable, [
+      toolPath,
+      '--aot',
+      '--dart=${dartExe.path}',
+      '--mode=aot-snapshot',
+      '-o',
+      outAot.path,
+      inDill.path,
+    ], environment: scratchEnv(scratch.path, home.path));
+    expect(aotRes.exitCode, 0, reason: '${aotRes.stdout}\n${aotRes.stderr}');
+    expect(
+      dartLog.existsSync(),
+      isFalse,
+      reason: 'aot-snapshot must skip dart.exe compile',
+    );
+    expect(gsLog.existsSync(), isTrue);
+    final String gsArgs = gsLog.readAsStringSync();
+    final expectedKind = Platform.isMacOS
+        ? 'app-aot-macho-dylib'
+        : 'app-aot-elf';
+    final expectedOutFlag = Platform.isMacOS
+        ? '--macho=${outAot.path}'
+        : '--elf=${outAot.path}';
+    expect(gsArgs, contains('--deterministic'));
+    expect(gsArgs, contains('--snapshot_kind=$expectedKind'));
+    expect(gsArgs, contains(expectedOutFlag));
+    expect(outAot.readAsStringSync(), 'direct-aot');
+
+    final outExe = File('${tmp.path}/out/app.exe');
+    final ProcessResult exeRes = Process.runSync(Platform.resolvedExecutable, [
+      toolPath,
+      '--aot',
+      '--dart=${dartExe.path}',
+      '--mode=exe',
+      '-o',
+      outExe.path,
+      inDill.path,
+    ], environment: scratchEnv(scratch.path, home.path));
+    expect(exeRes.exitCode, 0, reason: '${exeRes.stdout}\n${exeRes.stderr}');
+    expect(dartLog.existsSync(), isTrue);
+    expect(dartLog.readAsStringSync(), contains('compile exe'));
+    expect(outExe.readAsStringSync(), 'delegated-exe');
+    expect(scratch.listSync(recursive: true), isEmpty);
+  }, skip: Platform.isWindows ? _windowsSkip : false);
+
+  group('aotDelegatesToDartCompile', () {
+    test('skips dart compile for aot-snapshot on Windows and POSIX', () {
+      final peRt = File('${tmp.path}/dartaotruntime.exe')
+        ..writeAsBytesSync([0x4d, 0x5a, 0x90, 0x00]);
+      final elfRt = File('${tmp.path}/dartaotruntime')
+        ..writeAsBytesSync([0x7f, 0x45, 0x4c, 0x46, 0, 0, 0, 0]);
+
+      expect(
+        snapshot.aotDelegatesToDartCompile(
+          dart: r'C:\sdk\bin\dart.exe',
+          mode: 'aot-snapshot',
+          isCross: false,
+          targetDartaotruntime: peRt.path,
+        ),
+        isFalse,
+      );
+      expect(
+        snapshot.aotDelegatesToDartCompile(
+          dart: r'C:\sdk\bin\dart.exe',
+          mode: 'aot-snapshot',
+          isCross: false,
+          targetDartaotruntime: elfRt.path,
+        ),
+        isFalse,
+      );
+      expect(
+        snapshot.aotDelegatesToDartCompile(
+          dart: '/sdk/bin/dart',
+          mode: 'aot-snapshot',
+          isCross: false,
+          targetDartaotruntime: elfRt.path,
+        ),
+        isFalse,
+      );
+    });
+
+    test('delegates exe on Windows and non-ELF POSIX, jit-snapshot always, '
+        'and never cross', () {
+      final peRt = File('${tmp.path}/dartaotruntime.exe')
+        ..writeAsBytesSync([0x4d, 0x5a, 0x90, 0x00]);
+      final elfRt = File('${tmp.path}/dartaotruntime')
+        ..writeAsBytesSync([0x7f, 0x45, 0x4c, 0x46, 0, 0, 0, 0]);
+
+      expect(
+        snapshot.aotDelegatesToDartCompile(
+          dart: r'C:\sdk\bin\dart.exe',
+          mode: 'exe',
+          isCross: false,
+          targetDartaotruntime: peRt.path,
+        ),
+        isTrue,
+      );
+      expect(
+        snapshot.aotDelegatesToDartCompile(
+          dart: r'C:\sdk\bin\dart.exe',
+          mode: 'exe',
+          isCross: false,
+          targetDartaotruntime: elfRt.path,
+        ),
+        isTrue,
+      );
+      expect(
+        snapshot.aotDelegatesToDartCompile(
+          dart: '/sdk/bin/dart',
+          mode: 'exe',
+          isCross: false,
+          targetDartaotruntime: elfRt.path,
+        ),
+        isFalse,
+      );
+      expect(
+        snapshot.aotDelegatesToDartCompile(
+          dart: '/sdk/bin/dart',
+          mode: 'exe',
+          isCross: false,
+          targetDartaotruntime: peRt.path,
+        ),
+        isTrue,
+      );
+      expect(
+        snapshot.aotDelegatesToDartCompile(
+          dart: r'C:\sdk\bin\dart.exe',
+          mode: 'jit-snapshot',
+          isCross: false,
+          targetDartaotruntime: peRt.path,
+        ),
+        isTrue,
+      );
+      expect(
+        snapshot.aotDelegatesToDartCompile(
+          dart: r'C:\sdk\bin\dart.exe',
+          mode: 'exe',
+          isCross: true,
+          targetDartaotruntime: peRt.path,
+        ),
+        isFalse,
+      );
+      expect(
+        snapshot.aotDelegatesToDartCompile(
+          dart: r'C:\sdk\bin\dart.exe',
+          mode: 'aot-snapshot',
+          isCross: true,
+          targetDartaotruntime: peRt.path,
+        ),
+        isFalse,
+      );
+    });
+  });
+
+  test(
+    '--aot aot-snapshot runs on host SDK and leaves scratch TMPDIR empty',
+    () {
+      final String dartBin = Platform.resolvedExecutable;
+      final Directory sdkDir = File(dartBin).parent.parent;
+      final exeSuffix = Platform.isWindows ? '.exe' : '';
+      final dartaotruntime = '${sdkDir.path}/bin/dartaotruntime$exeSuffix';
+      final genKernel =
+          '${sdkDir.path}/bin/snapshots/gen_kernel_aot.dart.snapshot';
+      final productPlatform =
+          '${sdkDir.path}/lib/_internal/vm_platform_product.dill';
+      final strongPlatform =
+          '${sdkDir.path}/lib/_internal/vm_platform_strong.dill';
+      final platformDill = File(productPlatform).existsSync()
+          ? productPlatform
+          : strongPlatform;
+
+      final pkgConfig = File('${tmp.path}/aot_snap_pkg.json')
+        ..writeAsStringSync('{"configVersion": 2, "packages": []}\n');
+      final mainDart = File('${tmp.path}/aot_snap_main.dart')
+        ..writeAsStringSync("void main() => print('aot_snap_ok');\n");
+      final inDill = File('${tmp.path}/aot_snap_main.dill');
+      final ProcessResult gkRes = Process.runSync(dartaotruntime, [
+        genKernel,
+        '--platform=$platformDill',
+        '--packages=${pkgConfig.path}',
+        '--aot',
+        '--tfa',
+        '--no-embed-sources',
+        '-o',
+        inDill.path,
+        mainDart.path,
+      ], environment: scratchEnv(tmp.path, tmp.path));
+      expect(gkRes.exitCode, 0, reason: '${gkRes.stdout}\n${gkRes.stderr}');
+
+      final scratch = Directory('${tmp.path}/aot_snap_scratch')..createSync();
+      final home = Directory('${tmp.path}/aot_snap_home')..createSync();
+      final outAot = File('${tmp.path}/aot_snap_out/app.aot');
+      final ProcessResult res = Process.runSync(dartBin, [
+        stageTool(),
+        '--aot',
+        '--dart=$dartBin',
+        '--mode=aot-snapshot',
+        '-o',
+        outAot.path,
+        inDill.path,
+      ], environment: scratchEnv(scratch.path, home.path));
+      expect(res.exitCode, 0, reason: '${res.stdout}\n${res.stderr}');
+      expect(outAot.existsSync(), isTrue);
+      expect(scratch.listSync(recursive: true), isEmpty);
+
+      final ProcessResult runRes = Process.runSync(dartaotruntime, [
+        outAot.path,
+      ], environment: scratchEnv(scratch.path, home.path));
+      expect(runRes.exitCode, 0, reason: '${runRes.stdout}\n${runRes.stderr}');
+      expect((runRes.stdout as String).trim(), 'aot_snap_ok');
+    },
   );
 }

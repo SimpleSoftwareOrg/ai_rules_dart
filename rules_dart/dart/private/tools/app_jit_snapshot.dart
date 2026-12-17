@@ -1437,11 +1437,14 @@ typedef _AotPlan = ({
 });
 
 /// Whether the compile delegates to `dart compile` with a fresh temporary
-/// HOME directory: on Windows (`dart.endsWith('.exe')`, kept until #808/#814
-/// land), for the jit-snapshot fallback, and for an executable whose runtime
-/// is neither ELF nor a 64-bit Mach-O image with the space `dart compile exe`
-/// reserves for the snapshot (see [writeAppAotMachOExe]). Cross-compilation
-/// targets are always ELF and never delegate to `dartdev`.
+/// HOME directory: for the `jit-snapshot` fallback, for Windows executables
+/// (`dart.endsWith('.exe')`, where `dartaotruntime.exe` does not read an
+/// appended snapshot), or for an executable whose runtime is neither ELF nor
+/// a 64-bit Mach-O image with the space `dart compile exe` reserves for the
+/// snapshot (see [writeAppAotMachOExe]). A Windows `aot-snapshot` is written
+/// directly by `gen_snapshot` just like Linux and macOS, so it does not
+/// delegate. Cross-compilation targets are always ELF and never delegate to
+/// `dartdev`.
 bool aotDelegatesToDartCompile({
   required String dart,
   required String mode,
@@ -1451,13 +1454,13 @@ bool aotDelegatesToDartCompile({
 }) =>
     !isCross &&
     (mode == 'jit-snapshot' ||
-        dart.endsWith('.exe') ||
         (mode == 'exe' &&
-            !_isElfFile(File(targetDartaotruntime)) &&
-            !isMachOExeRuntime(
-              File(targetDartaotruntime),
-              hostIsMacOS: hostIsMacOS,
-            )));
+            (dart.endsWith('.exe') ||
+                (!_isElfFile(File(targetDartaotruntime)) &&
+                    !isMachOExeRuntime(
+                      File(targetDartaotruntime),
+                      hostIsMacOS: hostIsMacOS,
+                    )))));
 
 /// Compiles through `dart compile` instead of driving `gen_snapshot` directly
 /// (see [aotDelegatesToDartCompile]), exiting when the compile fails.
