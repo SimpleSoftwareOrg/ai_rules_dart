@@ -382,6 +382,7 @@ def _default_macro_kinds(fg_name, eng_name, reg_name, rl_name, pl_name, app_name
         "__%s_info_plist_base" % app_name: "alias",
         "__%s_info_plist_dev" % app_name: "flutter_plist_merge",
         app_name: "ios_application",
+        app_name + "_symbols": "flutter_apple_symbols",
     }
 
 def _runner_provided_plugins_test_impl(ctx):
@@ -645,7 +646,7 @@ def _bundling_tests(name):
         if k not in before_default
     }
     expected_default_kinds = _default_macro_kinds(fg_name, eng_name, reg_name, rl_name, pl_name, app_name)
-    public_names = [fg_name, eng_name, reg_name, rl_name, pl_name, app_name, app_name + "_version"]
+    public_names = [fg_name, eng_name, reg_name, rl_name, pl_name, app_name, app_name + "_version", app_name + "_symbols"]
     default_visibility_problems = []
     for k in created_default:
         rule = after_default[k]

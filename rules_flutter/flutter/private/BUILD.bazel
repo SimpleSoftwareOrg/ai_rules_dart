@@ -1024,6 +1024,15 @@ bzl_library(
 )
 
 bzl_library(
+    name = "apple_symbols",
+    srcs = ["apple_symbols.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//flutter:providers",
+    ],
+)
+
+bzl_library(
     name = "flutter_plist_merge",
     srcs = ["flutter_plist_merge.bzl"],
     visibility = ["//visibility:public"],
@@ -1681,6 +1690,7 @@ bzl_library(
     deps = [
         ":apple_backend",
         ":apple_bundle_version",
+        ":apple_symbols",
         ":asset_catalog",
         ":constants",
         ":flutter_apple_plugins_aggregator",
@@ -1749,6 +1759,7 @@ bzl_library(
     deps = [
         ":apple_backend",
         ":apple_bundle_version",
+        ":apple_symbols",
         ":asset_catalog",
         ":constants",
         ":flutter_apple_plugins_aggregator",
