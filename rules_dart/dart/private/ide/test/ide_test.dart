@@ -573,6 +573,106 @@ environment:
       );
     });
 
+    test('preserves generated links and state for root-level package under cleanAllRoots', () {
+      final ws = '${tmp.path}/root_ws';
+      final execRoot = '${tmp.path}/root_ob/execroot/_main';
+      Directory('$ws/lib').createSync(recursive: true);
+      File('$ws/pubspec.yaml').writeAsStringSync('''
+name: root_app
+environment:
+  sdk: ^3.12.0
+''');
+
+      const bin = 'bazel-out/k8-fastbuild/bin';
+      File('$execRoot/$bin/root_app.dart_ide_packages.jsonl')
+        ..createSync(recursive: true)
+        ..writeAsStringSync(
+          '${jsonEncode(<String, Object?>{'name': 'root_app', 'root': '', 'languageVersion': '3.12', 'version': ''})}\n',
+        );
+      File('$execRoot/$bin/root_app.dart_ide_target.json').writeAsStringSync(
+        jsonEncode(<String, Object?>{
+          'label': '//:root_app',
+          'bazelPackage': '',
+          'kind': 'dart_library',
+          'owned': <Object?>[
+            <String, Object?>{
+              'name': 'root_app',
+              'root': '',
+              'languageVersion': '3.12',
+              'version': '',
+            },
+          ],
+          'packagesFile': '$bin/root_app.dart_ide_packages.jsonl',
+        }),
+      );
+      File('$execRoot/$bin/lib/app.g.dart')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('// generated root\n');
+      File('$execRoot/$bin/root_app.dart_ide_generated.json').writeAsStringSync(
+        jsonEncode(<String, Object?>{
+          'sources': <String, Object?>{'lib/app.g.dart': '//:gen'},
+        }),
+      );
+
+      final outputs = BuildOutputs(
+        execRoot,
+        <String, Map<String, List<String>>>{
+          '//:root_app': <String, List<String>>{
+            idePackagesGroup: <String>[
+              '$bin/root_app.dart_ide_target.json',
+              '$bin/root_app.dart_ide_packages.jsonl',
+            ],
+            ideGeneratedGroup: <String>[
+              '$bin/lib/app.g.dart',
+              '$bin/root_app.dart_ide_generated.json',
+            ],
+          },
+        },
+      );
+
+      expect(
+        applyIdeOutputs(
+          workspace: ws,
+          outputs: outputs,
+          checkOnly: true,
+          cleanAllRoots: true,
+          err: StringBuffer(),
+        ),
+        1,
+      );
+
+      expect(
+        applyIdeOutputs(workspace: ws, outputs: outputs, cleanAllRoots: true),
+        0,
+      );
+      expect(File('$ws/.dart_tool/package_config.json').existsSync(), isTrue);
+      expect(File('$ws/.dart_tool/package_graph.json').existsSync(), isTrue);
+      final stateFile = File('$ws/.dart_tool/rules_dart/state.json');
+      expect(stateFile.existsSync(), isTrue);
+      expect(
+        (jsonDecode(stateFile.readAsStringSync())
+            as Map<String, Object?>)['links'],
+        contains('lib/app.g.dart'),
+      );
+      expect(
+        Link('$ws/lib/app.g.dart').targetSync(),
+        '$execRoot/$bin/lib/app.g.dart',
+      );
+
+      final checkErr = StringBuffer();
+      expect(
+        applyIdeOutputs(
+          workspace: ws,
+          outputs: outputs,
+          checkOnly: true,
+          cleanAllRoots: true,
+          err: checkErr,
+        ),
+        0,
+      );
+      expect(checkErr.toString(), isEmpty);
+    });
+
     test('dartIde prints help without invoking Bazel', () async {
       final out = StringBuffer();
       final err = StringBuffer();

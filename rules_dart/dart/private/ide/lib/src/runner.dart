@@ -347,9 +347,11 @@ int applyIdeOutputs({
 
   // Handle generated sources outside any pubspec folder, and clean up stale
   // links from previously-managed roots when running over //...
-  if (unownedGenerated.isNotEmpty ||
-      (cleanAllRoots &&
-          File('$workspace/.dart_tool/rules_dart/state.json').existsSync())) {
+  if (!targetsByRoot.containsKey('') &&
+      (unownedGenerated.isNotEmpty ||
+          (cleanAllRoots &&
+              File('$workspace/.dart_tool/rules_dart/state.json')
+                  .existsSync()))) {
     final fallbackState = IdeState.load(workspace);
     staleProblems.addAll(
       linkGeneratedSources(
