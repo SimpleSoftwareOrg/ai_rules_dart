@@ -520,19 +520,15 @@ def _write_kernel_manifest(ctx, manifest, inputs, mounted_roots):
         allowed_reads.append(inputs.import_dill)
     if inputs.native_assets_manifest != None:
         allowed_reads.append(inputs.native_assets_manifest)
-    ctx.actions.write(
-        output = manifest,
-        content = "\n".join(
-            [f.path for f in inputs.compile_sources if f != None] +
-            ["# staged"] +
-            ["# allowed-reads"] +
-            [f.path for f in allowed_reads] +
-            ["# filesystem-roots"] +
-            mounted_roots +
-            ["# entrypoint", inputs.main.path] +
-            ["# output", inputs.output.path],
-        ) + "\n",
-    )
+    content = ctx.actions.args()
+    content.set_param_file_format("multiline")
+    content.add_all([f for f in inputs.compile_sources if f != None], expand_directories = False)
+    content.add_all(["# staged", "# allowed-reads"])
+    content.add_all(allowed_reads, expand_directories = False)
+    content.add("# filesystem-roots")
+    content.add_all(mounted_roots)
+    content.add_all(["# entrypoint", inputs.main, "# output", inputs.output], expand_directories = False)
+    ctx.actions.write(output = manifest, content = content)
 
 # The parameter objects `flutter_kernel_compile_action` takes, re-exported
 # beside it so callers load the call and its constructors from one module.
@@ -542,6 +538,7 @@ flutter_kernel_sources = _flutter_kernel_sources
 flutter_kernel_outputs = _flutter_kernel_outputs
 flutter_kernel_options = _flutter_kernel_options
 flutter_kernel_dills = _flutter_kernel_dills
+write_kernel_manifest = _write_kernel_manifest
 
 def _check_kernel_request(ctx, sources, options):
     """Fails the build at analysis when a kernel compile request is invalid.

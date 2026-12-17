@@ -65,6 +65,7 @@ load(":ios_plugin_deps_test.bzl", "ios_plugin_deps_test_suite")
 load(":ios_split_debug_assets_test.bzl", "ios_split_debug_assets_test_suite")
 load(":ios_test.bzl", "ios_apple_plugin_test_suite", "ios_test_suite")
 load(":ipad_app_icon_test.bzl", "ipad_app_icon_test_suite")
+load(":kernel_manifest_test.bzl", "kernel_manifest_test_suite")
 load(":kernel_target_modular_test.bzl", "kernel_target_modular_test_suite")
 load(":l10n_hub_test.bzl", "l10n_hub_test_suite")
 load(":language_version_test.bzl", "language_version_test_suite")
@@ -303,6 +304,8 @@ registrant_twin_test_suite(name = "registrant_twin_test")
 scc_module_test_suite(name = "scc_module_test")
 
 analysis_closure_shape_test_suite(name = "analysis_closure_shape_test")
+
+kernel_manifest_test_suite(name = "kernel_manifest_test")
 
 kernel_target_modular_test_suite(name = "kernel_target_modular_test")
 
