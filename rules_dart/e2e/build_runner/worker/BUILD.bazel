@@ -1,5 +1,8 @@
 load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_test")
 
+# buildifier: disable=bzl-visibility - e2e worker test wraps disk_test_runner as a build_runner_tool.
+load("@rules_dart//dart/build_runner/private:build_runner.bzl", "build_runner_tool")
+
 exports_files(["own_analysis/pubspec.lock"])
 
 dart_binary(
@@ -7,6 +10,7 @@ dart_binary(
     compile_mode = "kernel",
     launcher = True,
     main = "disk_test_runner.dart",
+    visibility = ["//worker:__subpackages__"],
     deps = [
         "@pub_deps//:build",
         "@pub_deps//:build_runner",
@@ -14,6 +18,14 @@ dart_binary(
         "@pub_deps//:path",
         "@pub_deps//build_runner:runner_lib",
     ],
+)
+
+build_runner_tool(
+    name = "disk_tool",
+    package_graph = "@pub_deps//:package_graph.json",
+    runner = ":disk_test_runner",
+    sdk_summary = "@pub_deps//build_runner:sdk_summary",
+    visibility = ["//worker:__subpackages__"],
 )
 
 dart_binary(

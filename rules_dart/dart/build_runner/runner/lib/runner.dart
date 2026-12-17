@@ -30,10 +30,12 @@
 ///   --arg <flag>                    a `build_runner build` flag (`--release`,
 ///                                   `--define=...`, `--config=...`)
 ///
-/// Inputs are read from disk on demand and everything the build writes is
-/// kept in memory; only the declared outputs are written out. Outputs are
-/// selected with build filters, so `build_runner` builds exactly them plus
-/// whatever its own phases need, as `build_runner build --build-filter` does.
+/// Inputs are read from disk on demand and `build_runner` writes stay in memory,
+/// while declared outputs are collected from memory or from the staged root
+/// package directory on disk when a builder writes directly there. When every
+/// declared output is planned by an in-build phase and written via `BuildStep`,
+/// outputs are selected with build filters and the worker keeps build state;
+/// otherwise the build runs unfiltered without keeping worker state.
 ///
 /// With `--persistent_worker` it serves Bazel's JSON worker protocol and keeps
 /// `build_runner`'s build series per target, the state `build_runner watch`
@@ -71,6 +73,7 @@ import 'package:build_runner/src/build_plan/build_packages.dart';
 import 'package:build_runner/src/build_plan/build_paths.dart';
 import 'package:build_runner/src/build_plan/build_plan.dart';
 import 'package:build_runner/src/build_plan/build_spec.dart';
+import 'package:build_runner/src/build_plan/build_step_plan.dart';
 import 'package:build_runner/src/build_plan/builder_factories.dart';
 import 'package:build_runner/src/build_plan/testing_overrides.dart';
 import 'package:build_runner/src/build_runner_command_line.dart';
@@ -302,7 +305,7 @@ class _Runner {
     }
     _targets.clear();
     try {
-      _scratch.deleteSync(recursive: true);
+      _deleteDirectorySync(_scratch.path);
     } on FileSystemException {
       // Best effort: the directory is under the system temp.
     }
@@ -401,14 +404,10 @@ class _Runner {
       b.onLog = records.add;
     });
 
-    final filters = {
-      for (final asset in request.outputs.keys)
-        BuildFilter(Glob(_escape(root)), Glob(_escape(asset))),
-    }.build();
-
     var state = _targets.remove(request.target);
     final previousDir = Directory.current;
     late final BuildResult result;
+    late final bool allPlanned;
     try {
       Set<AssetId>? updates;
       if (state != null && digests != null) {
@@ -418,14 +417,22 @@ class _Runner {
         // worker serves one request after another sequentially; multiplex
         // workers (`supports-multiplex-workers`) would race on it and break.
         Directory.current = state.rootPath;
-        updates = await state.updatesFor(request, digests, model);
-        if (updates == null) {
+        if (!state.allOutputsPlanned(root, request.outputs.keys, model)) {
           Directory.current = previousDir;
-          await state.close();
+          await state.close(deleteScratch: true);
+          _targetDirs.remove(request.target);
           state = null;
+        } else {
+          updates = await state.updatesFor(request, digests, model);
+          if (updates == null) {
+            Directory.current = previousDir;
+            await state.close();
+            state = null;
+          }
         }
       } else if (state != null) {
-        await state.close();
+        await state.close(deleteScratch: true);
+        _targetDirs.remove(request.target);
         state = null;
       }
 
@@ -443,7 +450,6 @@ class _Runner {
           factories: factories,
           scratch: scratch,
           deleteScratchOnClose: digests == null,
-          filters: filters,
           onLog: records.add,
           resolversFor: (packages) => _analysis.resolversFor(
             packages,
@@ -463,6 +469,15 @@ class _Runner {
       if (!TargetAnalysis.isShared) {
         await _seedSdkSummary(state, request, digests);
       }
+      allPlanned = isNew
+          ? state.allOutputsPlannedInitial(root, request.outputs.keys)
+          : state.allOutputsPlanned(root, request.outputs.keys, model);
+      final filters = allPlanned
+          ? {
+              for (final asset in request.outputs.keys)
+                BuildFilter(Glob(_escape(root)), Glob(_escape(asset))),
+            }.build()
+          : BuiltSet<BuildFilter>();
       result = await state.series.run(
         updates ?? {},
         recentlyBootstrapped: isNew,
@@ -470,7 +485,8 @@ class _Runner {
       );
     } catch (_) {
       Directory.current = previousDir;
-      await state?.close();
+      await state?.close(deleteScratch: true);
+      _targetDirs.remove(request.target);
       rethrow;
     }
     Directory.current = previousDir;
@@ -484,7 +500,8 @@ class _Runner {
     }
     if (result.status != BuildStatus.success) {
       // Start the next build of this target from nothing.
-      await state.close();
+      await state.close(deleteScratch: true);
+      _targetDirs.remove(request.target);
       log.writeln(
         'build_runner failed${result.errors.isEmpty ? '' : ':\n${result.errors.join('\n')}'}',
       );
@@ -493,21 +510,43 @@ class _Runner {
 
     final globErrors = state.undeclaredGlobMatches(result, request.undeclared);
     if (globErrors.isNotEmpty) {
-      await state.close();
+      await state.close(deleteScratch: true);
+      _targetDirs.remove(request.target);
       log.writeln(globErrors.join('\n'));
       return false;
     }
 
-    // Copy the declared outputs out of memory.
+    final mutated = state.diskStage.mutatedInputs();
+    if (mutated.isNotEmpty) {
+      await state.close(deleteScratch: true);
+      _targetDirs.remove(request.target);
+      log.writeln(
+        'A builder modified declared input(s) of package $root on disk: '
+        '${mutated.map((m) => '`$m`').join(', ')}. Bazel actions cannot '
+        'write back to inputs; omit builder-updated files from `srcs` and '
+        'list them in `outs` instead.',
+      );
+      return false;
+    }
+
+    // Copy the declared outputs out of memory or from the staged package dir.
     final missing = <String>[];
+    var readFromDisk = false;
     for (final entry in request.outputs.entries) {
-      final bytes = state.fs.outputBytes(state.rootPath, root, entry.key);
-      final out = File(entry.value);
-      if (out.existsSync()) out.deleteSync();
+      var bytes = state.fs.outputBytes(state.rootPath, root, entry.key);
+      if (bytes == null && !state.diskStage.isStaged(entry.key)) {
+        final diskPath = declaredPath(state.rootPath, entry.key);
+        if (File(diskPath).existsSync()) {
+          bytes = File(diskPath).readAsBytesSync();
+          readFromDisk = true;
+        }
+      }
+      _deleteOutputIfExists(entry.value);
       if (bytes == null) {
         missing.add(entry.key);
         continue;
       }
+      final out = File(entry.value);
       out.parent.createSync(recursive: true);
       out.writeAsBytesSync(bytes);
     }
@@ -515,14 +554,29 @@ class _Runner {
       final one = missing.length == 1;
       log.writeln(
         'No builder wrote ${missing.map((m) => '`$m`').join(', ')} of package '
-        '$root; `build_runner build` writes no file there either. '
+        '$root. '
         '${one ? 'It is' : 'They are'} in `outs` because a `part`, `import` or '
         '`export` of the package names ${one ? 'it' : 'them'} (Gazelle declares '
-        'every generated file a source names). Either a builder should write '
+        'every generated file a source names), or because `outs` lists '
+        '${one ? 'it' : 'them'} by hand. Either a builder should write '
         '${one ? 'it' : 'them'} (an annotation is missing, or the builder is '
         'disabled in `build.yaml`), or that directive should go; then re-run '
         'Gazelle, or edit `outs` if you wrote it by hand.',
       );
+      final writtenOnDisk = state.diskStage.extraDiskFiles(
+        exclude: request.outputs.keys.toSet(),
+      );
+      if (writtenOnDisk.isNotEmpty) {
+        const limit = 20;
+        final shown = writtenOnDisk.take(limit).join('\n  ');
+        final more = writtenOnDisk.length > limit
+            ? '\n  ... and ${writtenOnDisk.length - limit} more'
+            : '';
+        log.writeln(
+          'Extra file(s) written directly to disk under ${state.rootPath} '
+          '(not in `outs`):\n  $shown$more',
+        );
+      }
       // What the build did write, and where: a path spelled one way by the
       // builders and another here finds nothing.
       final written = state.fs.written.keys.toList()..sort();
@@ -545,11 +599,15 @@ class _Runner {
         ', of the root package: '
         '${state.plan.buildStepPlan.buildPhases.inBuildPhases.where((phase) => phase.package == root).length}',
       );
-      await state.close();
+      await state.close(deleteScratch: true);
+      _targetDirs.remove(request.target);
       return false;
     }
 
-    if (digests != null) {
+    // Never keep worker state when a target ran unfiltered or read outputs from
+    // disk, so leftover files on disk cannot leak into subsequent builds and
+    // skipped incremental steps cannot omit disk-written files.
+    if (digests != null && allPlanned && !readFromDisk) {
       state.digests = digests;
       _targets[request.target!] = state;
       while (_targets.length > _maxTargets) {
@@ -557,7 +615,8 @@ class _Runner {
         await _targets.remove(oldest)!.close();
       }
     } else {
-      await state.close();
+      await state.close(deleteScratch: true);
+      _targetDirs.remove(request.target);
     }
     return true;
   }
@@ -846,6 +905,7 @@ class _TargetState {
   final _DeclaredFilesystem fs;
   final BuildSeries series;
   final BuildPlan plan;
+  BuildStepPlan stepPlan;
 
   /// Package name to the assets of its declared inputs, for the asset finder.
   final Map<String, Set<AssetId>> assetsByPackage;
@@ -869,16 +929,17 @@ class _TargetState {
     this.fs,
     this.series,
     this.plan,
+    this.stepPlan,
     this.assetsByPackage,
     this.assets,
     this.packagePaths,
   );
 
-  Future<void> close() async {
+  Future<void> close({bool deleteScratch = false}) async {
     await series.close();
-    if (!deleteScratchOnClose) return;
+    if (!deleteScratch && !deleteScratchOnClose) return;
     try {
-      Directory(scratchDir).deleteSync(recursive: true);
+      _deleteDirectorySync(scratchDir);
     } on FileSystemException {
       // Best effort: the directory is under the system temp.
     }
@@ -890,7 +951,6 @@ class _TargetState {
     required BuilderFactories factories,
     required String scratch,
     required bool deleteScratchOnClose,
-    required BuiltSet<BuildFilter> filters,
     required void Function(LogRecord) onLog,
     required Resolvers Function(PackageConfig) resolversFor,
     required void Function(String rootPath) beforeLoad,
@@ -1003,7 +1063,7 @@ class _TargetState {
       buildPaths: BuildPaths(packagePath: rootPath, buildWorkspace: false),
       currentPackage: root,
       restIsBuildDirs: true,
-    ).copyWith(buildFilters: filters);
+    );
 
     final spec = await BuildSpec.load(
       builderFactories: factories,
@@ -1031,11 +1091,36 @@ class _TargetState {
       fs,
       BuildSeries(plan),
       plan,
+      plan.buildStepPlan,
       assetsByPackage,
       model.assets,
       packagePaths,
     );
     return state;
+  }
+
+  bool allOutputsPlannedInitial(String root, Iterable<String> outputs) =>
+      outputs.every((asset) => stepPlan.isDeclaredOutput(AssetId(root, asset)));
+
+  bool allOutputsPlanned(
+    String root,
+    Iterable<String> outputs,
+    _PackageModel model,
+  ) {
+    if (!_sameAssetIds(assets.values, model.assets.values)) {
+      stepPlan = BuildStepPlan.compute(
+        buildPhases: plan.buildStepPlan.buildPhases,
+        placeholderIds: plan.buildSpec.buildPackages.placeholderIds,
+        sources: model.assets.values,
+      );
+    }
+    return allOutputsPlannedInitial(root, outputs);
+  }
+
+  static bool _sameAssetIds(Iterable<AssetId> a, Iterable<AssetId> b) {
+    final first = a.toSet();
+    final second = b.toSet();
+    return first.length == second.length && first.containsAll(second);
   }
 
   /// Points [fs] and the asset finder's [assetsByPackage] at the declared
@@ -1337,12 +1422,7 @@ class _RootDiskStage {
   }
 
   void _removeExtraneousDiskEntries() {
-    final allowedFiles = <String>{
-      ..._staged.keys,
-      '.dart_tool/package_config.json',
-      '.dart_tool/build_resolvers/sdk.sum',
-      '.dart_tool/build_resolvers/sdk.sum.deps',
-    };
+    final allowedFiles = _allowedFiles();
     final allowedDirs = <String>{};
     for (final file in allowedFiles) {
       var dir = p.posix.dirname(file);
@@ -1357,7 +1437,7 @@ class _RootDiskStage {
         final rel = posixAssetPath(rootDir, entity.path);
         if (entity is Directory) {
           if (!allowedDirs.contains(rel)) {
-            entity.deleteSync(recursive: true);
+            _deleteDirectorySync(entity.path);
           } else {
             cleanDir(entity);
           }
@@ -1368,6 +1448,53 @@ class _RootDiskStage {
     }
 
     cleanDir(Directory(rootDir));
+  }
+
+  Set<String> _allowedFiles() => {
+    ..._staged.keys,
+    '.dart_tool/package_config.json',
+    '.dart_tool/build_resolvers/sdk.sum',
+    '.dart_tool/build_resolvers/sdk.sum.deps',
+  };
+
+  bool isStaged(String assetPath) => _staged.containsKey(assetPath);
+
+  List<String> mutatedInputs() {
+    final mutated = <String>[];
+    for (final e in _staged.entries) {
+      final diskPath = declaredPath(rootDir, e.key);
+      if (FileSystemEntity.typeSync(diskPath, followLinks: false) !=
+          FileSystemEntityType.file) {
+        mutated.add(e.key);
+        continue;
+      }
+      final (len, h1, h2) = _digestBytes(File(diskPath).readAsBytesSync());
+      if (len != e.value.length || h1 != e.value.hash1 || h2 != e.value.hash2) {
+        mutated.add(e.key);
+      }
+    }
+    mutated.sort();
+    return mutated;
+  }
+
+  List<String> extraDiskFiles({Set<String> exclude = const {}}) {
+    final allowed = _allowedFiles();
+    final extra = <String>[];
+    void scan(Directory dir) {
+      if (!dir.existsSync()) return;
+      for (final entity in dir.listSync(followLinks: false)) {
+        final rel = posixAssetPath(rootDir, entity.path);
+        if (entity is Directory) {
+          scan(entity);
+        } else if (!allowed.contains(rel) && !exclude.contains(rel)) {
+          extra.add(rel);
+        }
+      }
+    }
+
+    scan(Directory(rootDir));
+    extra.sort();
+    return extra;
   }
 
   static String? _formatLanguageVersion(LanguageVersion? v) =>
@@ -1392,33 +1519,80 @@ class _RootDiskStage {
   }
 }
 
+void _clearReadOnly(String path) {
+  if (Platform.isWindows) {
+    Process.runSync(
+      'attrib',
+      ['-R', path],
+      environment: Platform.environment,
+      includeParentEnvironment: false,
+    );
+  } else {
+    Process.runSync(
+      'chmod',
+      ['u+w', path],
+      environment: Platform.environment,
+      includeParentEnvironment: false,
+    );
+  }
+}
+
+void _deleteDirectorySync(String path) {
+  final dir = Directory(path);
+  if (!dir.existsSync()) return;
+  try {
+    dir.deleteSync(recursive: true);
+  } on FileSystemException {
+    _clearReadOnly(path);
+    for (final entity in dir.listSync(followLinks: false)) {
+      if (entity is Directory) {
+        _deleteDirectorySync(entity.path);
+      } else {
+        _deleteFileOrLinkSync(entity.path);
+      }
+    }
+    dir.deleteSync();
+  }
+}
+
 void _writeWritableBytesSync(String path, Uint8List bytes) {
   final file = File(path);
   file.parent.createSync(recursive: true);
-  final type = FileSystemEntity.typeSync(path, followLinks: false);
-  if (type == FileSystemEntityType.directory) {
-    Directory(path).deleteSync(recursive: true);
-  } else if (type != FileSystemEntityType.notFound) {
-    _deleteFileOrLinkSync(path);
-  }
+  _deleteEntity(path, renameFallback: true);
   file.writeAsBytesSync(bytes);
 }
 
-void _deleteFileOrLinkSync(String path) {
+void _deleteFileOrLinkSync(String path) =>
+    _deleteEntity(path, renameFallback: true);
+
+void _deleteOutputIfExists(String path) =>
+    _deleteEntity(path, renameFallback: false);
+
+void _deleteEntity(String path, {required bool renameFallback}) {
   final type = FileSystemEntity.typeSync(path, followLinks: false);
   if (type == FileSystemEntityType.notFound) return;
-  try {
+  void deleteOnce() {
     if (type == FileSystemEntityType.link) {
       Link(path).deleteSync();
     } else if (type == FileSystemEntityType.directory) {
-      Directory(path).deleteSync(recursive: true);
+      _deleteDirectorySync(path);
     } else {
       File(path).deleteSync();
     }
+  }
+
+  try {
+    deleteOnce();
   } on FileSystemException {
-    // A read-only copy an older runner or builder left: Windows renames it.
-    final stamp = DateTime.now().microsecondsSinceEpoch;
-    File(path).renameSync('$path.$pid.$stamp.old');
+    _clearReadOnly(path);
+    try {
+      deleteOnce();
+    } on FileSystemException {
+      if (!renameFallback) rethrow;
+      // A read-only copy an older runner or builder left: rename it aside.
+      final stamp = DateTime.now().microsecondsSinceEpoch;
+      File(path).renameSync('$path.$pid.$stamp.old');
+    }
   }
 }
 
