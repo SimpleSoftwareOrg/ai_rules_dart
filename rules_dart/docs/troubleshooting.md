@@ -180,9 +180,9 @@ ERROR: Error computing the main repository mapping: Checksum was sha256-... but 
 
 ```starlark
 archive_override(
-    module_name = "rules_dart",
-    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/<tag>/ai_rules_dart-<tag>.tar.gz"],
-    strip_prefix = "ai_rules_dart-<tag>/rules_dart",
+    module_name = "ai_rules_dart",
+    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v<version>/rules_dart-v<version>.tar.gz"],
+    strip_prefix = "rules_dart-<version>",
     integrity = "sha256-<hash-from-same-release>",
 )
 ```

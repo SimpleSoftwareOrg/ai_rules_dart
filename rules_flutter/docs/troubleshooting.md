@@ -35,9 +35,9 @@ build --tool_java_runtime_version=remotejdk_21
 GoldenFileComparatorException: Could not be compared against non-existent file: "file:///.../goldens/<name>.png"
 ```
 
-**Cause:** Either the golden PNG has not been generated yet on disk, or the test target forgot to declare existing PNG files in its `goldens` attribute.
+**Cause:** Either the golden PNG has not been generated yet on disk, or the test target forgot to declare existing PNG files in its `data` attribute.
 
-**Fix:** Declare existing files in `goldens = glob(["goldens/**"])` on `flutter_test` (or generate new goldens with `--update-goldens`):
+**Fix:** Declare existing files in `data = glob(["goldens/**"])` on `flutter_test` (or generate new goldens with `--update-goldens`):
 
 ```sh
 bazel run //path/to:my_golden_test -- --update-goldens
@@ -57,9 +57,11 @@ bazel run //path/to:my_golden_test -- --update-goldens
 
 ```starlark
 flutter.version(
-    flutter_version = "<version>",
+    version = "<version>",
+    engine_revision = "<engine_revision>",
+    source_sha256 = "<sha256>",
+    material_fonts_url = "flutter_infra_release/flutter/fonts/<...>/fonts.zip",
     tools_pin = "//:flutter_tools_pin.json",
-    # ...revisions...
 )
 ```
 
@@ -198,7 +200,7 @@ the stock flutter in <sdk_root> is <stock_version>, and the rules build with Flu
 **Fix:** Point `flutter_dev` at the matching `bin/flutter` binary (`--bazel-flutter=/path/to/flutter/bin/flutter`) or align `flutter.toolchain(flutter_version = ...)` in `MODULE.bazel`:
 
 ```sh
-bazel run //:flutter_dev -- --bazel-flutter=/path/to/flutter/bin/flutter
+bazel run @rules_flutter//tools/flutter_dev -- run --bazel-target=//:app --bazel-flutter=/path/to/flutter/bin/flutter
 ```
 
 ## `MissingPluginException` or stale desktop `generated_plugin_registrant`
