@@ -7,6 +7,7 @@ here loads `rules_android`.
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_java//java/common:java_info.bzl", "JavaInfo")
+load("//flutter/private:constants.bzl", "ANDROID_TOOL_MIN_JDK")
 
 RdfDexInfo = provider(
     doc = "One jar (or one project's jars) dexed in D8's intermediate mode, AGP's first dex step.",
@@ -1496,4 +1497,133 @@ rdf_unsupported = rule(
     doc = "A target that fails when it is built, with the reason.",
     implementation = _rdf_unsupported_impl,
     attrs = {"message": attr.string(mandatory = True)},
+)
+
+def _is_old_runtime(runtime):
+    if not runtime:
+        return True
+    if runtime.isdigit():
+        return int(runtime) < ANDROID_TOOL_MIN_JDK
+    for prefix in ("remotejdk_", "remote_jdk"):
+        if runtime.startswith(prefix):
+            suffix = runtime[len(prefix):]
+            if suffix.isdigit():
+                return int(suffix) < ANDROID_TOOL_MIN_JDK
+    return False
+
+def android_tool_jdk_settings(lang, runtime, tool_runtime):
+    """Computes the Java language and runtime version settings for an Android tool.
+
+    Args:
+        lang: Current `//command_line_option:java_language_version`.
+        runtime: Current `//command_line_option:java_runtime_version`.
+        tool_runtime: Current `//command_line_option:tool_java_runtime_version`.
+
+    Returns:
+        Dict of command-line option overrides for the transition.
+    """
+    min_str = str(ANDROID_TOOL_MIN_JDK)
+    if not lang or (lang.isdigit() and int(lang) < ANDROID_TOOL_MIN_JDK):
+        lang = min_str
+    if _is_old_runtime(runtime):
+        runtime = "remotejdk_" + min_str
+    elif runtime == "local_jdk" and tool_runtime != "local_jdk":
+        # In target config (`bazel run` / `bazel test`), `local_jdk` is Bazel's
+        # default; reuse `--tool_java_runtime_version` when it is already new
+        # enough, otherwise select `remotejdk_<min>`.
+        runtime = "remotejdk_" + min_str if _is_old_runtime(tool_runtime) else tool_runtime
+    return {
+        "//command_line_option:java_language_version": lang,
+        "//command_line_option:java_runtime_version": runtime,
+    }
+
+def _android_tool_jdk_transition_impl(settings, _attr):
+    return android_tool_jdk_settings(
+        settings["//command_line_option:java_language_version"],
+        settings["//command_line_option:java_runtime_version"],
+        settings["//command_line_option:tool_java_runtime_version"],
+    )
+
+_android_tool_jdk_transition = transition(
+    implementation = _android_tool_jdk_transition_impl,
+    inputs = [
+        "//command_line_option:java_language_version",
+        "//command_line_option:java_runtime_version",
+        "//command_line_option:tool_java_runtime_version",
+    ],
+    outputs = [
+        "//command_line_option:java_language_version",
+        "//command_line_option:java_runtime_version",
+    ],
+)
+
+def _android_tool_providers(ctx, include_run_env):
+    target = ctx.attr.binary[0]
+    exe_in = target[DefaultInfo].files_to_run.executable
+    ext = ".exe" if exe_in.extension == "exe" else ""
+    exe = ctx.actions.declare_file(ctx.label.name + ext)
+    ctx.actions.symlink(output = exe, target_file = exe_in, is_executable = True)
+    runfiles = ctx.runfiles(files = ctx.files.data).merge(target[DefaultInfo].default_runfiles)
+    for d in ctx.attr.data:
+        runfiles = runfiles.merge(d[DefaultInfo].default_runfiles)
+    providers = [
+        DefaultInfo(
+            executable = exe,
+            files = depset([exe]),
+            runfiles = runfiles,
+        ),
+    ]
+    if include_run_env and RunEnvironmentInfo in target:
+        providers.append(target[RunEnvironmentInfo])
+    return providers
+
+def _rdf_android_tool_impl(ctx):
+    return _android_tool_providers(ctx, include_run_env = True)
+
+def _rdf_android_test_impl(ctx):
+    return _android_tool_providers(ctx, include_run_env = False)
+
+_ANDROID_TOOL_ATTRS = {
+    "binary": attr.label(
+        executable = True,
+        cfg = _android_tool_jdk_transition,
+        mandatory = True,
+        doc = "The underlying `java_binary` built with the Android tool JDK.",
+    ),
+    "data": attr.label_list(
+        allow_files = True,
+        doc = "Runtime data files kept in the caller's configuration.",
+    ),
+}
+
+rdf_android_tool = rule(
+    doc = "Wraps an Android tool `java_binary` with the minimum JDK transition.",
+    implementation = _rdf_android_tool_impl,
+    executable = True,
+    attrs = _ANDROID_TOOL_ATTRS,
+)
+
+rdf_android_test = rule(
+    doc = "Wraps an Android tool `java_binary` test runner with the minimum JDK transition.",
+    implementation = _rdf_android_test_impl,
+    test = True,
+    attrs = _ANDROID_TOOL_ATTRS,
+)
+
+def _rdf_android_sign_args_impl(ctx):
+    expanded = [ctx.expand_location(a, targets = ctx.attr.data) for a in ctx.attr.args_list]
+    for a in expanded:
+        if "\n" in a or "\r" in a:
+            fail("rdf_android_sign_args: unexpected newline in %r" % a)
+    out = ctx.actions.declare_file(ctx.label.name + ".sign_args")
+    ctx.actions.write(out, "\n".join(expanded) + "\n")
+    return [DefaultInfo(files = depset([out]), runfiles = ctx.runfiles(files = [out]))]
+
+rdf_android_sign_args = rule(
+    doc = "Writes location-expanded Sign arguments in the caller configuration so signing data stays outside the JDK transition.",
+    implementation = _rdf_android_sign_args_impl,
+    attrs = {
+        "args_list": attr.string_list(mandatory = True, doc = "Argument templates passed to `Sign` (may contain `$(rootpath ...)`)."),
+        "data": attr.label_list(allow_files = True, doc = "Targets referenced by `args_list`."),
+    },
 )

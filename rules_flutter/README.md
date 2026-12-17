@@ -22,12 +22,6 @@ Create `.bazelversion`:
 ```text
 9.3.0
 ```
-<!-- block: start-bazelrc -->
-```bazelrc
-# .bazelrc (Android tool JDK until #474)
-common --tool_java_language_version=25
-common --tool_java_runtime_version=remotejdk_25
-```
 <!-- block: start-module -->
 ```starlark
 # MODULE.bazel
@@ -231,22 +225,17 @@ with the matching `strip_prefix = "rules_flutter"` override (or a `local_path_ov
 
 ### .bazelrc
 
-Two settings are required. Paste them into your project's `.bazelrc`:
+No `.bazelrc` Java settings are required. The Android build, pin, install, signing, and check tools automatically transition to Java 17+ (`remotejdk_17`, tested on 17, 21, and 25) when `--tool_java_runtime_version` is unset or older than 17; existing `.bazelrc` lines at 17 or newer (`--tool_java_language_version=25`, `--tool_java_runtime_version=remotejdk_25`) continue to work unchanged, and your app's own Java/Kotlin targets can use e.g. `common --java_language_version=17` independently.
+
+On Windows, one `.bazelrc` setting is recommended so Bazel creates real symlinks:
 
 ```bazelrc
-# The Android tools an app's pin names (AGP's R8, manifest merger, bundletool)
-# are compiled for Java 21+. Bazel's default tool JDK is older.
-common --tool_java_language_version=25
-common --tool_java_runtime_version=remotejdk_25
-
 # Windows only: lets Bazel create real symlinks (runfiles trees and SDK
 # layouts use them where available) instead of falling back to copies.
 startup --windows_enable_symlinks
 ```
 
-Without the Java settings you get `UnsupportedClassVersionError` when an action runs, or `could not locate class file for java.lang.Record` when one compiles.
-
-For iOS and macOS, a third line makes the first build several times faster (`e2e/hello_world`'s first iOS build: about 480 s to 133 s on 3 CPUs) at the cost of C-family `layering_check` on macOS: `common --repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0`. See [A faster first build without a cache](docs/ios-build-cache.md#a-faster-first-build-without-a-cache) before you add it.
+For iOS and macOS, a cache flag makes the first build several times faster (`e2e/hello_world`'s first iOS build: about 480 s to 133 s on 3 CPUs) at the cost of C-family `layering_check` on macOS: `common --repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0`. See [A faster first build without a cache](docs/ios-build-cache.md#a-faster-first-build-without-a-cache) before you add it.
 
 ### Your first app
 
