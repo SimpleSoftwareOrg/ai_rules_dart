@@ -187,6 +187,11 @@ ext.rdfKnownPlugins = [
   // Firebase Crashlytics (`com.google.firebase.crashlytics`, 3.x): its one resource, the mapping file id,
   // is written by the build (see `crashlytics` of an app variant); its upload tasks are not run.
   'com.google.firebase.crashlytics.buildtools.gradle.CrashlyticsPlugin',
+  // Firebase Performance (`com.google.firebase.firebase-perf`): bytecode instrumentation of Java and
+  // Kotlin network calls (URLConnection, OkHttp, HttpClient) and `@AddTrace`; adds no resources,
+  // manifest entries or dependencies. Accepted without running the transform; the build warns unless
+  // instrumentation is disabled or the plugin is listed in `ignored_gradle_plugins`.
+  'com.google.firebase.perf.plugin.FirebasePerfPlugin',
 ]
 
 def rdfPluginMatches(List list, String cls) {
@@ -206,6 +211,8 @@ ext.rdfReplayedTaskClasses = [
   'org.jetbrains.kotlin.',
   'com.google.devtools.ksp.',
   'com.google.gms.googleservices.',
+  'com.google.firebase.crashlytics.buildtools.gradle.tasks.InjectMappingFileIdTask',
+  'com.google.firebase.crashlytics.buildtools.gradle.tasks.InjectVersionControlInfoTask',
   'com.flutter.gradle.',
 ]
 
@@ -309,6 +316,57 @@ def rdfCrashlytics(Object p, Object v, boolean minify) {
   return new TreeMap([
     mapping_file_upload: rdfTry({ ext?.mappingFileUploadEnabled?.getOrElse(minify) }, minify) == true,
     native_symbol_upload: rdfTry({ ext?.nativeSymbolUploadEnabled?.getOrElse(false) }, false) == true,
+  ])
+}
+
+// What the Firebase Performance Gradle plugin (`com.google.firebase.firebase-perf`) does for an
+// app variant: bytecode instrumentation of Java and Kotlin network calls and `@AddTrace`. Enabled
+// by default; disabled by project property `firebasePerformanceInstrumentationEnabled=false` or in a
+// buildType/productFlavor's `FirebasePerformance { instrumentationEnabled = false }` block (buildType
+// wins over productFlavors, matching the plugin's `InstrumentationFlagState`). Null when not applied.
+def rdfFirebasePerf(Object p, Object v, Object a) {
+  def plugin = rdfTry({ p.plugins.find { it.class.name.replaceAll(/_Decorated$/, '') == 'com.google.firebase.perf.plugin.FirebasePerfPlugin' } })
+  if (plugin == null) return null
+  Boolean enabled = null
+  if (p.hasProperty('firebasePerformanceInstrumentationEnabled')) {
+    def raw = rdfTry({ p.property('firebasePerformanceInstrumentationEnabled')?.toString()?.trim()?.toLowerCase() })
+    if (raw == 'true') enabled = true
+    else if (raw == 'false') enabled = false
+  }
+  if (enabled == null) {
+    def varExtCls = rdfTry({ plugin.class.classLoader.loadClass('com.google.firebase.perf.plugin.FirebasePerfVariantExtension') })
+    def varExt = varExtCls != null ? rdfTry({ v.getExtension(varExtCls) }) : null
+    def val = rdfTry({ varExt?.instrumentationEnabled?.getOrNull() })
+    if (val instanceof Boolean) enabled = val
+  }
+  if (enabled == null && a != null) {
+    def extCls = rdfTry({ plugin.class.classLoader.loadClass('com.google.firebase.perf.plugin.FirebasePerfExtension') })
+    def readExt = { owner ->
+      if (owner == null) return null
+      def exts = rdfTry({ owner.extensions })
+      if (exts == null) return null
+      def ext = (extCls != null ? rdfTry({ exts.findByType(extCls) }) : null) ?:
+          rdfTry({ exts.findByName('FirebasePerformance') }) ?:
+          rdfTry({ exts.findByName('firebasePerformance') })
+      if (ext == null) return null
+      def v1 = rdfTry({ ext.isInstrumentationEnabled() })
+      if (v1 instanceof java.util.Optional) return v1.present ? v1.get() : null
+      if (v1 instanceof Boolean) return v1
+      def v2 = rdfTry({ ext.instrumentationEnabled })
+      if (v2 instanceof org.gradle.api.provider.Provider) v2 = rdfTry({ v2.getOrNull() })
+      if (v2 instanceof java.util.Optional) return v2.present ? v2.get() : null
+      return (v2 instanceof Boolean) ? v2 : null
+    }
+    enabled = readExt(rdfTry({ a.buildTypes.findByName(v.buildType) }))
+    if (enabled == null) {
+      for (fn in rdfTry({ v.productFlavors.collect { it.second } }, [])) {
+        enabled = readExt(rdfTry({ a.productFlavors.findByName(fn) }))
+        if (enabled != null) break
+      }
+    }
+  }
+  return new TreeMap([
+    instrumentation_enabled: enabled != false,
   ])
 }
 
@@ -747,6 +805,7 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
     pj.type = p.pluginManager.hasPlugin('com.android.application') ? 'application' : 'library'
     // Gradle instantiates some plugin classes through a generated subclass, `<class>_Decorated`.
     pj.gradle_plugins = p.plugins.collect { it.class.name.replaceAll(/_Decorated$/, '') }.findAll { !it.startsWith('org.gradle.') }.sort().unique()
+    def perfIgnored = false
     if (fallback.contains(p.path)) {
       pj.gradle_fallback = true
     } else {
@@ -755,6 +814,7 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
       pj.gradle_plugins.each { cls ->
         def listed = ignoredPlugins.findAll { cls == it || (it.endsWith('.') && cls.startsWith(it)) }
         ignoredUsed.addAll(listed)
+        if (cls == 'com.google.firebase.perf.plugin.FirebasePerfPlugin' && listed) perfIgnored = true
         def known = rdfPluginMatches(rdfKnownPlugins, cls)
         def playAuto = known && cls == 'com.github.triplet.gradle.play.PlayPublisherPlugin' ? rdfPlayVersionCode(p) : []
         if (known && !playAuto) return
@@ -942,6 +1002,11 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
           // symbol upload, which the rules do not do.
           if (crashlytics.native_symbol_upload)
             problems << "project ${p.path}, variant ${v.name}: Firebase Crashlytics' nativeSymbolUploadEnabled is on, and the rules do not write the build ids of native libraries it needs; turn it off for the variants a Bazel build makes"
+        }
+        def firebasePerf = rdfFirebasePerf(p, v, a)
+        if (firebasePerf != null) {
+          if (perfIgnored) firebasePerf.ignored = true
+          vj.firebase_perf = firebasePerf
         }
       }
       vj.min_sdk = rdfVersionNum(rdfTry({ v.minSdk }) ?: rdfTry({ v.minSdkVersion }))

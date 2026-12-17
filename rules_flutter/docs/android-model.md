@@ -642,6 +642,22 @@ variant, whether the plugin would upload the mapping file and the native symbols
 (`nativeSymbolUploadEnabled`) needs the build ids of the native libraries (`build_ids_*` resources),
 which the rules do not write: the pin fails on it.
 
+### Firebase Performance
+
+An app whose Gradle file applies the Firebase Performance Gradle plugin
+(`com.google.firebase.firebase-perf`) pins and builds without running the plugin. The plugin only
+rewrites Java and Kotlin bytecode to measure network calls (`URLConnection`, `OkHttp`, `HttpClient`)
+and `@AddTrace` annotations; it writes no resources, manifest entries or dependencies. The Firebase
+Performance Android SDK starts from the `google-services` values and its own registrar, and Dart
+traces and `HttpMetric` are unaffected.
+
+Every build of an instrumented variant prints one warning (`the Firebase Performance Gradle plugin is
+not run: network calls of Java and Kotlin code get no automatic traces; Dart traces are not
+affected`). The warning is omitted when `instrumentationEnabled` is `false` for the variant (in
+`FirebasePerformance { ... }` or `firebasePerformanceInstrumentationEnabled=false` in
+`gradle.properties`) or when the plugin is listed in `ignored_gradle_plugins` of
+`flutter_android_pin` (for example `ignored_gradle_plugins = ["com.google.firebase.perf."]`).
+
 ### What a release build has that differs from the stock one
 
 - `META-INF/version-control-info.textproto` (the commit of the checkout) and
@@ -740,6 +756,7 @@ class of that package and below counts.
 | Kotlin parcelize | `org.jetbrains.kotlin.gradle.internal.ParcelizeSubplugin` | built |
 | google-services | `com.google.gms.googleservices.GoogleServicesPlugin` | built: the pin runs its task once and records the resource values it generates |
 | Firebase Crashlytics | `com.google.firebase.crashlytics.buildtools.gradle.CrashlyticsPlugin` | built: the build writes the mapping file id resource it generates; the upload tasks are not run (see [Firebase Crashlytics](#firebase-crashlytics)) |
+| Firebase Performance | `com.google.firebase.perf.plugin.FirebasePerfPlugin` | ignored: accepted, not run; network calls of Java and Kotlin code get no automatic traces (Dart traces are not affected); builds warn unless instrumentation is off or the plugin is in `ignored_gradle_plugins` (see [Firebase Performance](#firebase-performance)) |
 | Kotlin build metrics | `org.jetbrains.kotlin.gradle.plugin.BuildMetricsPlugin` | ignored: reports build metrics |
 | android-junit5 | `de.mannodermaus.gradle.plugins.junit5.AndroidJUnitPlatformPlugin` | ignored: JUnit 5 for tests; the packaging excludes it adds are in the pin, as the variant has them |
 | ktlint-gradle | `org.jlleitschuh.gradle.ktlint.` | ignored: style checks |
@@ -768,7 +785,7 @@ app project cannot.
 ### Gradle tasks
 
 The pin runs no task that builds a variant; the rules stand in for the tasks of AGP, Kotlin (kapt
-too), KSP, google-services and Flutter's Gradle plugin (Flutter's `copyFlutterAssets<Variant>`, a
+too), KSP, google-services, Crashlytics' resource tasks and Flutter's Gradle plugin (Flutter's `copyFlutterAssets<Variant>`, a
 plain `Copy` before Flutter 3.50, included). A task of any other kind that a variant's build waits
 for makes files that are then missing from the app: an `Exec`, `Copy` or `Download` task, or a task
 class of `buildSrc` or of another plugin. So the pin follows the task dependencies of `preBuild`,

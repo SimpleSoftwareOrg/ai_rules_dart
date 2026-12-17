@@ -18,6 +18,7 @@ flutter_library(
     deps = [
         "@deps//:firebase_core",
         "@deps//:firebase_crashlytics",
+        "@deps//:firebase_performance",
         "@deps//:flutter",
     ],
 )
@@ -52,11 +53,14 @@ flutter_android_app(
     variant = "release",
 )
 
-# A debug build carries the plugin's blank id.
+# A debug build carries the plugin's blank id and Firebase Performance classes.
 flutter_android_apk_test(
     name = "android_test",
     app = "android",
-    classes = ["Lio/flutter/plugins/firebase/crashlytics/FlutterFirebaseCrashlyticsPlugin;"],
+    classes = [
+        "Lio/flutter/plugins/firebase/crashlytics/FlutterFirebaseCrashlyticsPlugin;",
+        "Lio/flutter/plugins/firebase/performance/FlutterFirebasePerformancePlugin;",
+    ],
     strings = {"com.google.firebase.crashlytics.mapping_file_id": "0{32}"},
 )
 
@@ -128,6 +132,7 @@ flutter_integration_test(
         ":lib",
         "@deps//:firebase_core",
         "@deps//:firebase_crashlytics",
+        "@deps//:firebase_performance",
         "@deps//:flutter",
         "@deps//:flutter_test",
         "@deps//:integration_test",
