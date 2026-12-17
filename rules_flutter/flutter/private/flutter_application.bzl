@@ -118,6 +118,7 @@ def _compile_application_aot(ctx, flutter_sdk_info, is_debug, is_ios, is_macos, 
     if is_debug:
         return struct(
             aot_output = None,
+            aot_object = None,
             debug_info_output = None,
             obfuscation_map_output = None,
             size_output = None,
@@ -133,8 +134,15 @@ def _compile_application_aot(ctx, flutter_sdk_info, is_debug, is_ios, is_macos, 
             if f.basename == ctx.label.name + "_size.json":
                 size_output = f
                 break
+    aot_object = None
     if is_ios or is_macos:
         aot_output = ctx.actions.declare_file(ctx.label.name + ".dylib")
+
+        # When iOS dSYM generation is enabled, keep DWARF in a separate
+        # --macho-object file and leave the dylib unstripped so dsymutil can link
+        # DWARF by N_OSO before the framework rule strips the shipped binary.
+        if is_ios and ctx.fragments.cpp.apple_generate_dsym:
+            aot_object = ctx.actions.declare_file(ctx.label.name + ".o")
         flutter_aot_macho_action(
             ctx = ctx,
             gen_snapshot = flutter_sdk_info.gen_snapshot,
@@ -142,8 +150,9 @@ def _compile_application_aot(ctx, flutter_sdk_info, is_debug, is_ios, is_macos, 
             output = aot_output,
             macho = macho_snapshot_options(
                 min_os_version = min_os_version if min_os_version else None,
+                object_file = aot_object,
             ),
-            strip = strip,
+            strip = False if aot_object else strip,
             extra_flags = extra_flags,
             extra_outputs = extra_outputs,
         )
@@ -161,6 +170,7 @@ def _compile_application_aot(ctx, flutter_sdk_info, is_debug, is_ios, is_macos, 
         )
     return struct(
         aot_output = aot_output,
+        aot_object = aot_object,
         debug_info_output = debug_info_output,
         obfuscation_map_output = obfuscation_map_output,
         size_output = size_output,
@@ -314,6 +324,7 @@ def _application_providers(ctx, flutter_sdk_info, mode, outputs, plugins, androi
             debug_info = outputs.debug_info_output,
             aot_output = outputs.aot_output,
             aot_strip = outputs.aot_strip,
+            aot_object = outputs.aot_object,
             obfuscation_map = outputs.obfuscation_map_output,
             kernel_dill = outputs.kernel_dill if is_debug else None,
             flutter_assets = outputs.flutter_assets,
@@ -482,6 +493,7 @@ def _flutter_application_impl(ctx):
         version_file = version_outputs.json,
         aot_output = aot.aot_output,
         aot_strip = aot.strip,
+        aot_object = aot.aot_object,
         debug_info_output = aot.debug_info_output,
         obfuscation_map_output = aot.obfuscation_map_output,
         size_output = aot.size_output,
@@ -524,6 +536,7 @@ def _flutter_application_macro_impl(name, visibility, **kwargs):
 _flutter_application_rule = rule(
     implementation = _flutter_application_impl,
     initializer = _flutter_application_initializer,
+    fragments = ["cpp"],
     attrs = dicts.add(
         FLUTTER_APPLICATION_ATTRS | MODULAR_KERNEL_ATTRS | BUNDLE_ATTRS | FLUTTER_CODE_ASSETS_ATTRS | SHARE_FLAVOUR_MODULES_ATTRS,
         {

@@ -381,6 +381,81 @@ _android_arm64_flags_test = analysistest.make(
     _android_arm64_flags_test_impl,
     config_settings = _OPT | {"//command_line_option:platforms": str(Label("//flutter/platforms:android_arm64"))},
 )
+
+def _ios_dsym_off_test_impl(ctx):
+    """Without `--apple_generate_dsym`, iOS AOT runs `--strip` with no `.o` object."""
+    env = analysistest.begin(ctx)
+    tut = analysistest.target_under_test(env)
+    info = tut[FlutterApplicationInfo]
+    argv = _aot_argv(env)
+    asserts.equals(env, None, info.aot_object, "aot_object must be None without --apple_generate_dsym")
+    asserts.equals(env, True, info.aot_strip, "aot_strip must remain True in -c opt")
+    asserts.true(env, "--strip" in argv, "expected --strip without --apple_generate_dsym, got %s" % (argv,))
+    asserts.equals(
+        env,
+        [],
+        [a for a in argv if a.startswith("--macho-object=")],
+        "must not emit --macho-object without --apple_generate_dsym, got %s" % (argv,),
+    )
+    return analysistest.end(env)
+
+def _ios_dsym_on_test_impl(ctx):
+    """With `--apple_generate_dsym`, iOS AOT writes `--macho-object` and omits `--strip`."""
+    env = analysistest.begin(ctx)
+    tut = analysistest.target_under_test(env)
+    info = tut[FlutterApplicationInfo]
+    actions = [a for a in analysistest.target_actions(env) if a.mnemonic == "FlutterAotMacho"]
+    asserts.equals(env, 1, len(actions), "expected one FlutterAotMacho action")
+    argv = actions[0].argv if actions else []
+    asserts.true(env, info.aot_object != None, "expected aot_object with --apple_generate_dsym")
+    if info.aot_object:
+        asserts.true(env, info.aot_object.basename.endswith(".o"), "expected .o basename, got %s" % info.aot_object.basename)
+        asserts.true(env, info.aot_object in actions[0].outputs.to_list(), "aot_object must be an action output")
+        asserts.equals(
+            env,
+            ["--macho-object=" + info.aot_object.path],
+            [a for a in argv if a.startswith("--macho-object=")],
+            "expected matching --macho-object flag, got %s" % (argv,),
+        )
+    asserts.false(env, "--strip" in argv, "must not pass --strip to gen_snapshot when --apple_generate_dsym is set")
+    asserts.equals(env, ctx.attr.expected_aot_strip, info.aot_strip, "aot_strip must still record whether framework strips")
+    if not ctx.attr.expected_aot_strip:
+        asserts.true(env, "--no-strip" in argv, "expected --no-strip to be forwarded")
+    return analysistest.end(env)
+
+def _android_dsym_unaffected_test_impl(ctx):
+    """`--apple_generate_dsym` does not alter Android ELF AOT compilation."""
+    env = analysistest.begin(ctx)
+    tut = analysistest.target_under_test(env)
+    argv = _aot_argv(env)
+    asserts.equals(env, None, tut[FlutterApplicationInfo].aot_object)
+    asserts.true(env, "--strip" in argv, "Android must still pass --strip when --apple_generate_dsym is set")
+    return analysistest.end(env)
+
+_ios_dsym_off_test = analysistest.make(
+    _ios_dsym_off_test_impl,
+    config_settings = _OPT | {
+        "//command_line_option:apple_generate_dsym": False,
+        "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:macos_arm64"))],
+        "//command_line_option:platforms": str(Label("//flutter/platforms:ios_arm64")),
+    },
+)
+_ios_dsym_on_test = analysistest.make(
+    _ios_dsym_on_test_impl,
+    attrs = {"expected_aot_strip": attr.bool(default = True)},
+    config_settings = _OPT | {
+        "//command_line_option:apple_generate_dsym": True,
+        "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:macos_arm64"))],
+        "//command_line_option:platforms": str(Label("//flutter/platforms:ios_arm64")),
+    },
+)
+_android_dsym_unaffected_test = analysistest.make(
+    _android_dsym_unaffected_test_impl,
+    config_settings = _OPT | {
+        "//command_line_option:apple_generate_dsym": True,
+        "//command_line_option:platforms": str(Label("//flutter/platforms:android_arm64")),
+    },
+)
 _obfuscate_dedup_test = analysistest.make(
     _obfuscate_dedup_test_impl,
     config_settings = _FASTBUILD,
@@ -1022,6 +1097,28 @@ def aot_flags_test_suite(name):
         name = name + "_platform_arch_unit",
         size = "small",
     )
+    _ios_dsym_off_test(
+        name = name + "_ios_dsym_off",
+        target_under_test = ":_flags_application_obf",
+        target_compatible_with = HOST_COMPATIBLE,
+    )
+    _ios_dsym_on_test(
+        name = name + "_ios_dsym_on",
+        target_under_test = ":_flags_application_obf",
+        expected_aot_strip = True,
+        target_compatible_with = HOST_COMPATIBLE,
+    )
+    _ios_dsym_on_test(
+        name = name + "_ios_dsym_no_strip",
+        target_under_test = ":_flags_application_no_strip",
+        expected_aot_strip = False,
+        target_compatible_with = HOST_COMPATIBLE,
+    )
+    _android_dsym_unaffected_test(
+        name = name + "_android_dsym_unaffected",
+        target_under_test = ":_flags_application_obf",
+        target_compatible_with = HOST_COMPATIBLE,
+    )
 
     native.test_suite(
         name = name,
@@ -1076,5 +1173,9 @@ def aot_flags_test_suite(name):
             ":" + name + "_android_3abi_debug_info",
             ":" + name + "_android_3abi_obfuscation_map",
             ":" + name + "_platform_arch_unit",
+            ":" + name + "_ios_dsym_off",
+            ":" + name + "_ios_dsym_on",
+            ":" + name + "_ios_dsym_no_strip",
+            ":" + name + "_android_dsym_unaffected",
         ],
     )

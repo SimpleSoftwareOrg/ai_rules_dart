@@ -727,7 +727,7 @@ These tables are the public API of the app macros: the targets each one makes, w
 
 | Target | What `bazel build` gives | Output groups |
 |---|---|---|
-| `:app` | `<app_name>.ipa` for a device; with the simulator's CPU, the simulator app (debug only). Debug: the kernel; profile and release: the AOT library. | Those of rules_apple's `ios_application`. |
+| `:app` | `<app_name>.ipa` for a device; with the simulator's CPU, the simulator app (debug only). Debug: the kernel; profile and release: the AOT library. | Those of rules_apple's `ios_application` (`dsyms` includes Runner, `App.framework`, `Flutter.framework`, and dynamic/native frameworks when `--apple_generate_dsym` is set). |
 | `:app_version` | The app's `AppleBundleVersionInfo` JSON (`app_version.apple_version.json`) for its extensions, when `version` is unset. | |
 
 **`flutter_android_app(name = "app")`** (from the pin's `defs.bzl`)
@@ -742,7 +742,7 @@ These tables are the public API of the app macros: the targets each one makes, w
 | `:app_mapping` | R8's mapping file, when the variant is minified. | |
 | `:app_sign`, `:app_bundle_sign` | `bazel run` signs a release whose signing configuration is not the debug one, outside the build. | |
 
-Symbols for the other platforms come later (#478, #535).
+iOS `.dSYM` bundles are emitted when `--apple_generate_dsym` is set (see [Symbols and crash reports](#symbols-and-crash-reports)); split debug info packaging for the non-Android platforms comes in #478 and #535.
 
 **`flutter_linux_app(name = "app")`** and **`flutter_windows_app(name = "app")`**
 
@@ -1143,6 +1143,19 @@ flutter_ios_simulator_build_test(
     targets = [":app_ios"],
 )
 ```
+
+#### Symbols and crash reports
+
+Build with `--apple_generate_dsym` to emit `.dSYM` bundles alongside a release (or profile) iOS app for crash symbolication with `atos` or Crashlytics:
+
+```sh
+bazel build -c opt --ios_multi_cpus=arm64 --apple_generate_dsym \
+  --output_groups=+dsyms //:my_app_ios
+```
+
+This emits `.dSYM` bundles for the runner executable, `App.framework`, `Flutter.framework`, dynamic plugin frameworks, and `native_deps` / `code_assets` native frameworks (`flutter_ios_native_frameworks`), and propagates them through `AppleDsymBundleInfo` into `rules_apple` `xcarchive` targets (`dSYMs/`). Under `--apple_generate_dsym`, `gen_snapshot` writes DWARF into an intermediate Mach-O object (`--macho-object`), `xcrun dsymutil` produces `App.framework.dSYM`, and `App.framework/App` is stripped afterward so shipped binaries keep matching UUIDs with no extra local or stab symbols. Without `--apple_generate_dsym`, no `dsymutil` actions run.
+
+For Dart-level stack-trace symbolication (`flutter symbolize`), `split_debug_info = True` on `flutter_application` also emits the `.symbols` file in the `debug_info` output group (platform app-level symbol packaging beyond Android is tracked in #478 and #535).
 
 #### iOS plugin registrant
 
@@ -2556,6 +2569,7 @@ A Flutter workspace's Dart toolchain is the Dart SDK bundled with its Flutter re
 |---|---|---|
 | `aot_output` | `File` or `None` | AOT native code. `None` in debug mode. |
 | `aot_strip` | `bool` | Required. Whether `gen_snapshot` stripped `aot_output` (`--strip`); `False` without one. |
+| `aot_object` | `File` or `None` | Unlinked Mach-O object (`--macho-object`) emitted beside an iOS `aot_output` under `--apple_generate_dsym` for `dsymutil`. Default `None`. |
 | `obfuscation_map` | `File` or `None` | The obfuscation map, with `obfuscate` in a profile or release build. |
 | `kernel_dill` | `File` or `None` | The kernel `.dill`. `None` in release mode. |
 | `flutter_assets` | `File` | The `flutter_assets/` tree. |

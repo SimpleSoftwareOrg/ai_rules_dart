@@ -68,3 +68,50 @@ ios_device_opt_bundle = rule(
     },
     doc = "Re-exposes a release App.framework and its .symbols built for the device (AOT).",
 )
+
+def _ios_device_opt_dsym_transition_impl(_settings, _attr):
+    return {
+        "//command_line_option:apple_generate_dsym": True,
+        "//command_line_option:compilation_mode": "opt",
+        "//command_line_option:ios_multi_cpus": ["arm64"],
+        "//command_line_option:platforms": [
+            Label("@apple_support//platforms:ios_arm64"),
+        ],
+    }
+
+_ios_device_opt_dsym_transition = transition(
+    implementation = _ios_device_opt_dsym_transition_impl,
+    inputs = [],
+    outputs = [
+        "//command_line_option:apple_generate_dsym",
+        "//command_line_option:compilation_mode",
+        "//command_line_option:ios_multi_cpus",
+        "//command_line_option:platforms",
+    ],
+)
+
+def _ios_device_opt_dsym_bundle_impl(ctx):
+    app = ctx.attr.app[0]
+    files = depset(transitive = [
+        app[DefaultInfo].files,
+        getattr(app[OutputGroupInfo], "dsyms", depset()),
+    ])
+    return [DefaultInfo(
+        files = files,
+        runfiles = ctx.runfiles(transitive_files = files),
+    )]
+
+ios_device_opt_dsym_bundle = rule(
+    implementation = _ios_device_opt_dsym_bundle_impl,
+    attrs = {
+        "app": attr.label(
+            cfg = _ios_device_opt_dsym_transition,
+            mandatory = True,
+            doc = "The ios_application / flutter_ios_app to rebuild for arm64 release with --apple_generate_dsym.",
+        ),
+        "_allowlist_function_transition": attr.label(
+            default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
+        ),
+    },
+    doc = "Re-exposes a release device .ipa and its `dsyms` output group built with `--apple_generate_dsym`.",
+)
