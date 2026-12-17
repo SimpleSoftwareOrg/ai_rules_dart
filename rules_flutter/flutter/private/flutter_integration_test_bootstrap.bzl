@@ -13,7 +13,36 @@ load(
 
 visibility(["//flutter/..."])
 
-def make_web_integration_bootstrap_content(test_import, has_integration_test = False):
+_RUN_TEST_GROUP_HELPER = """Future<void> _runTestGroup(
+  String name,
+  FutureOr<void> Function() testMain,
+) async {
+  Future<void>? pending;
+  group(name, () {
+    final Object? result = (testMain as dynamic)();
+    if (result is Future) {
+      pending = result.then<void>((_) {});
+    }
+  });
+  if (pending != null) {
+    await pending;
+  }
+}
+
+"""
+
+def _escape_dart_string(value):
+    """Escapes characters special in a single-quoted Dart string literal."""
+    return (
+        value
+            .replace("\\", "\\\\")
+            .replace("'", "\\'")
+            .replace("$", "\\$")
+            .replace("\r", "\\r")
+            .replace("\n", "\\n")
+    )
+
+def make_web_integration_bootstrap_content(test_import = None, has_integration_test = False, test_entries = None):
     """Build the substitutions for the web integration test bootstrap template.
 
     The program is `web_bootstrap.dart.tpl`, expanded per target by the rule
@@ -24,15 +53,17 @@ def make_web_integration_bootstrap_content(test_import, has_integration_test = F
     the launcher opens), so the harness adopts only this run's app.
 
     Args:
-        test_import: Import URI for the user's integration test entrypoint.
+        test_import: Import URI for a single integration test entrypoint.
         has_integration_test: Whether `deps` exposes `package:integration_test`.
+        test_entries: Optional list of `struct(import_uri, name)` for
+            single- or multi-file integration test suites.
 
     Returns:
         A `{placeholder: replacement}` dict for `ctx.actions.expand_template`.
     """
-    return _bootstrap_substitutions(test_import, has_integration_test)
+    return _bootstrap_substitutions(test_import, has_integration_test, test_entries = test_entries)
 
-def make_linux_integration_bootstrap_content(test_import, has_integration_test = False):
+def make_linux_integration_bootstrap_content(test_import = None, has_integration_test = False, test_entries = None):
     """Build the substitutions for the Linux desktop bootstrap template.
 
     The program is `linux_bootstrap.dart.tpl`. It initializes the live
@@ -43,8 +74,10 @@ def make_linux_integration_bootstrap_content(test_import, has_integration_test =
     forwards uncaught errors, and drives the suite via `RemoteListener`.
 
     Args:
-        test_import: Import URI for the user's integration test entrypoint.
+        test_import: Import URI for a single integration test entrypoint.
         has_integration_test: Whether `deps` exposes `package:integration_test`.
+        test_entries: Optional list of `struct(import_uri, name)` for
+            single- or multi-file integration test suites.
 
     Returns:
         A `{placeholder: replacement}` dict for `ctx.actions.expand_template`.
@@ -53,9 +86,10 @@ def make_linux_integration_bootstrap_content(test_import, has_integration_test =
         test_import,
         has_integration_test,
         harness_url_prologue = LINUX_HARNESS_URL_PROLOGUE,
+        test_entries = test_entries,
     )
 
-def make_android_integration_bootstrap_content(test_import, has_integration_test = False):
+def make_android_integration_bootstrap_content(test_import = None, has_integration_test = False, test_entries = None):
     """Build the substitutions for the Android bootstrap template.
 
     The program is `android_bootstrap.dart.tpl`. It initializes the live
@@ -69,32 +103,62 @@ def make_android_integration_bootstrap_content(test_import, has_integration_test
     errors, and drives the suite via `RemoteListener`.
 
     Args:
-        test_import: Import URI for the user's integration test entrypoint.
+        test_import: Import URI for a single integration test entrypoint.
         has_integration_test: Whether `deps` exposes `package:integration_test`.
+        test_entries: Optional list of `struct(import_uri, name)` for
+            single- or multi-file integration test suites.
 
     Returns:
         A `{placeholder: replacement}` dict for `ctx.actions.expand_template`.
     """
-    return _bootstrap_substitutions(test_import, has_integration_test)
+    return _bootstrap_substitutions(test_import, has_integration_test, test_entries = test_entries)
 
-def _bootstrap_substitutions(test_import, has_integration_test, harness_url_prologue = None):
+def _bootstrap_substitutions(test_import, has_integration_test, harness_url_prologue = None, test_entries = None):
     """The template substitutions the platform bootstrap generators share.
 
     Args:
-        test_import: Import URI for the user's integration test entrypoint.
+        test_import: Import URI for a single integration test entrypoint.
         has_integration_test: Whether `deps` exposes `package:integration_test`.
         harness_url_prologue: The URL prologue the template substitutes, or
             `None` for a template that resolves the harness URL itself.
+        test_entries: Optional list of `struct(import_uri, name)` for
+            single- or multi-file integration test suites.
 
     Returns:
         A `{placeholder: replacement}` dict for `ctx.actions.expand_template`.
     """
+    if test_entries != None:
+        if not test_entries:
+            fail("flutter_integration_test bootstrap requires at least one test entry.")
+        entries = test_entries
+    elif test_import != None:
+        entries = [struct(import_uri = test_import, name = "")]
+    else:
+        fail("flutter_integration_test bootstrap requires test_import or test_entries.")
+
+    if len(entries) == 1:
+        test_imports = "import '%s' as test_entrypoint;" % _escape_dart_string(entries[0].import_uri)
+        test_helpers = ""
+        test_run = "  await Future(test_entrypoint.main);"
+    else:
+        test_imports = "\n".join([
+            "import '%s' as _t%d;" % (_escape_dart_string(entry.import_uri), i)
+            for i, entry in enumerate(entries)
+        ])
+        test_helpers = _RUN_TEST_GROUP_HELPER
+        test_run = "\n".join([
+            "  await _runTestGroup('%s', _t%d.main);" % (_escape_dart_string(entry.name), i)
+            for i, entry in enumerate(entries)
+        ])
+
     binding = integration_test_binding_substitutions(has_integration_test)
     substitutions = {
         "{binding_import}": binding.import_stmt,
         "{binding_decl}": binding.decl,
         "{binding_init}": binding.init,
-        "{test_import}": test_import,
+        "{test_imports}": test_imports,
+        "{test_helpers}": test_helpers,
+        "{test_run}": test_run,
     }
     if harness_url_prologue != None:
         substitutions["{harness_url_prologue}"] = harness_url_prologue

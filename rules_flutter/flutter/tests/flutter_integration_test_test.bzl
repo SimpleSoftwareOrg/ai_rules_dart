@@ -1,6 +1,8 @@
 """Unit tests for `flutter_integration_test`, `chrome_headless_shell_repo`, `linux_headless_runtime_repo`, and `android_headless_runtime_repo`."""
 
-load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
+load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("//flutter:defs.bzl", "flutter_integration_test")
 load(
     "//flutter/private:android_headless_runtime_repo.bzl",
     "ANDROID_EMULATOR_BUILD_ID",
@@ -39,11 +41,21 @@ load(
     "LINUX_HEADLESS_RUNTIME_DEB_PACKAGES",
     "validate_linux_headless_runtime_downloads",
 )
+load("//flutter/tests:android_app_stub.bzl", "stub_android_app")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
 visibility(["//flutter/tests/..."])
 
 _TEST_IMPORT = "../../integration_test/app_test.dart"
+_TEST_ENTRIES = [
+    struct(import_uri = "../../integration_test/alpha_test.dart", name = "integration_test/alpha_test.dart"),
+    struct(import_uri = "../../integration_test/beta_test.dart", name = "integration_test/beta_test.dart"),
+]
+_LINUX_ONLY = ["@platforms//os:linux"]
+_DBG = {
+    "//command_line_option:compilation_mode": "dbg",
+    str(Label("//flutter:profile")): False,
+}
 
 def _chrome_headless_shell_pins_test_impl(ctx):
     env = unittest.begin(ctx)
@@ -134,7 +146,9 @@ def _bootstrap_with_integration_test_pkg_test_impl(ctx):
         _TEST_IMPORT,
         has_integration_test = True,
     )
-    asserts.equals(env, _TEST_IMPORT, substitutions["{test_import}"])
+    asserts.equals(env, "import '%s' as test_entrypoint;" % _TEST_IMPORT, substitutions["{test_imports}"])
+    asserts.equals(env, "", substitutions["{test_helpers}"])
+    asserts.equals(env, "  await Future(test_entrypoint.main);", substitutions["{test_run}"])
     asserts.true(env, "import 'package:integration_test/integration_test.dart';" in substitutions["{binding_import}"])
     asserts.equals(env, "IntegrationTestWidgetsFlutterBinding.ensureInitialized();", substitutions["{binding_init}"])
     asserts.equals(env, "", substitutions["{binding_decl}"])
@@ -147,7 +161,9 @@ def _bootstrap_without_integration_test_pkg_test_impl(ctx):
         _TEST_IMPORT,
         has_integration_test = False,
     )
-    asserts.equals(env, _TEST_IMPORT, substitutions["{test_import}"])
+    asserts.equals(env, "import '%s' as test_entrypoint;" % _TEST_IMPORT, substitutions["{test_imports}"])
+    asserts.equals(env, "", substitutions["{test_helpers}"])
+    asserts.equals(env, "  await Future(test_entrypoint.main);", substitutions["{test_run}"])
     asserts.false(env, "package:integration_test/integration_test.dart" in substitutions["{binding_import}"])
     asserts.true(env, "class _IntegrationTestBinding extends LiveTestWidgetsFlutterBinding" in substitutions["{binding_decl}"])
     asserts.equals(env, "_IntegrationTestBinding.ensureInitialized();", substitutions["{binding_init}"])
@@ -160,7 +176,9 @@ def _linux_bootstrap_with_integration_test_pkg_test_impl(ctx):
         _TEST_IMPORT,
         has_integration_test = True,
     )
-    asserts.equals(env, _TEST_IMPORT, substitutions["{test_import}"])
+    asserts.equals(env, "import '%s' as test_entrypoint;" % _TEST_IMPORT, substitutions["{test_imports}"])
+    asserts.equals(env, "", substitutions["{test_helpers}"])
+    asserts.equals(env, "  await Future(test_entrypoint.main);", substitutions["{test_run}"])
     asserts.true(env, "import 'package:integration_test/integration_test.dart';" in substitutions["{binding_import}"])
     asserts.equals(env, "IntegrationTestWidgetsFlutterBinding.ensureInitialized();", substitutions["{binding_init}"])
     asserts.equals(env, "", substitutions["{binding_decl}"])
@@ -173,7 +191,9 @@ def _linux_bootstrap_without_integration_test_pkg_test_impl(ctx):
         _TEST_IMPORT,
         has_integration_test = False,
     )
-    asserts.equals(env, _TEST_IMPORT, substitutions["{test_import}"])
+    asserts.equals(env, "import '%s' as test_entrypoint;" % _TEST_IMPORT, substitutions["{test_imports}"])
+    asserts.equals(env, "", substitutions["{test_helpers}"])
+    asserts.equals(env, "  await Future(test_entrypoint.main);", substitutions["{test_run}"])
     asserts.false(env, "package:integration_test/integration_test.dart" in substitutions["{binding_import}"])
     asserts.true(env, "class _IntegrationTestBinding extends LiveTestWidgetsFlutterBinding" in substitutions["{binding_decl}"])
     asserts.equals(env, "_IntegrationTestBinding.ensureInitialized();", substitutions["{binding_init}"])
@@ -186,7 +206,9 @@ def _android_bootstrap_with_integration_test_pkg_test_impl(ctx):
         _TEST_IMPORT,
         has_integration_test = True,
     )
-    asserts.equals(env, _TEST_IMPORT, substitutions["{test_import}"])
+    asserts.equals(env, "import '%s' as test_entrypoint;" % _TEST_IMPORT, substitutions["{test_imports}"])
+    asserts.equals(env, "", substitutions["{test_helpers}"])
+    asserts.equals(env, "  await Future(test_entrypoint.main);", substitutions["{test_run}"])
     asserts.true(env, "import 'package:integration_test/integration_test.dart';" in substitutions["{binding_import}"])
     asserts.equals(env, "IntegrationTestWidgetsFlutterBinding.ensureInitialized();", substitutions["{binding_init}"])
     asserts.equals(env, "", substitutions["{binding_decl}"])
@@ -199,17 +221,97 @@ def _android_bootstrap_without_integration_test_pkg_test_impl(ctx):
         _TEST_IMPORT,
         has_integration_test = False,
     )
-    asserts.equals(env, _TEST_IMPORT, substitutions["{test_import}"])
+    asserts.equals(env, "import '%s' as test_entrypoint;" % _TEST_IMPORT, substitutions["{test_imports}"])
+    asserts.equals(env, "", substitutions["{test_helpers}"])
+    asserts.equals(env, "  await Future(test_entrypoint.main);", substitutions["{test_run}"])
     asserts.false(env, "package:integration_test/integration_test.dart" in substitutions["{binding_import}"])
     asserts.true(env, "class _IntegrationTestBinding extends LiveTestWidgetsFlutterBinding" in substitutions["{binding_decl}"])
     asserts.equals(env, "_IntegrationTestBinding.ensureInitialized();", substitutions["{binding_init}"])
     asserts.false(env, "{harness_url_prologue}" in substitutions)
     return unittest.end(env)
 
+def _multi_file_bootstrap_content_test_impl(ctx):
+    env = unittest.begin(ctx)
+    for fn in (
+        make_web_integration_bootstrap_content,
+        make_linux_integration_bootstrap_content,
+        make_android_integration_bootstrap_content,
+    ):
+        subs = fn(has_integration_test = True, test_entries = _TEST_ENTRIES)
+        asserts.equals(
+            env,
+            "import '../../integration_test/alpha_test.dart' as _t0;\n" +
+            "import '../../integration_test/beta_test.dart' as _t1;",
+            subs["{test_imports}"],
+        )
+        asserts.true(env, "Future<void> _runTestGroup(" in subs["{test_helpers}"])
+        asserts.true(env, "(testMain as dynamic)()" in subs["{test_helpers}"])
+        asserts.equals(
+            env,
+            "  await _runTestGroup('integration_test/alpha_test.dart', _t0.main);\n" +
+            "  await _runTestGroup('integration_test/beta_test.dart', _t1.main);",
+            subs["{test_run}"],
+        )
+    return unittest.end(env)
+
 def _android_default_keeps_no_sandbox_test_impl(ctx):
     env = unittest.begin(ctx)
     asserts.equals(env, {"no-sandbox": ""}, ANDROID_TEST_EXECUTION_REQUIREMENTS)
     return unittest.end(env)
+
+def _template_substitutions(env):
+    for action in analysistest.target_actions(env):
+        if action.mnemonic == "TemplateExpand" and action.substitutions:
+            return action.substitutions
+    asserts.true(env, False, "expected a TemplateExpand action with substitutions")
+    return {}
+
+def _multi_file_bootstrap_analysis_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    subs = _template_substitutions(env)
+    imports = subs.get("{test_imports}", "")
+    test_run = subs.get("{test_run}", "")
+    helpers = subs.get("{test_helpers}", "")
+    asserts.true(env, "as _t0;" in imports, "expected _t0 import, got %r" % imports)
+    asserts.true(env, "as _t1;" in imports, "expected _t1 import, got %r" % imports)
+    asserts.false(env, "helper.dart" in imports, "non-*_test.dart helper must not be an entrypoint: %r" % imports)
+    asserts.true(env, "_it_alpha_test.dart" in imports.splitlines()[0], "expected deterministic sorted order (alpha first), got %r" % imports)
+    asserts.true(env, "_it_beta_test.dart" in imports.splitlines()[1], "expected deterministic sorted order (beta second), got %r" % imports)
+    asserts.true(env, "Future<void> _runTestGroup(" in helpers, "expected _runTestGroup helper")
+    asserts.true(env, "_runTestGroup(" in test_run and "_t0.main" in test_run and "_t1.main" in test_run, "expected _runTestGroup calls, got %r" % test_run)
+    return analysistest.end(env)
+
+def _multi_file_env_and_shard_analysis_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    tut = analysistest.target_under_test(env)
+    test_env = tut[RunEnvironmentInfo].environment
+    asserts.true(
+        env,
+        "FLUTTER_INTEGRATION_TEST_GROUP_TAGS" in test_env,
+        "expected per-file group tags env for multi-file suite, got %r" % test_env.keys(),
+    )
+    asserts.false(
+        env,
+        "FLUTTER_TEST_LIBRARY_TAGS" in test_env,
+        "multi-file suite must not attach root-group library tags, got %r" % test_env,
+    )
+    asserts.equals(env, 3, ctx.attr.expected_shard_count)
+    return analysistest.end(env)
+
+def _single_file_bootstrap_analysis_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    subs = _template_substitutions(env)
+    imports = subs.get("{test_imports}", "")
+    test_run = subs.get("{test_run}", "")
+    asserts.true(env, "as test_entrypoint;" in imports, "expected single test_entrypoint import, got %r" % imports)
+    asserts.equals(env, "", subs.get("{test_helpers}", ""))
+    asserts.equals(env, "  await Future(test_entrypoint.main);", test_run)
+    return analysistest.end(env)
+
+def _missing_main_fails_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    asserts.expect_failure(env, "specify `main`")
+    return analysistest.end(env)
 
 _t0_test = unittest.make(_chrome_headless_shell_pins_test_impl)
 _t1_test = unittest.make(_bootstrap_with_integration_test_pkg_test_impl)
@@ -221,10 +323,180 @@ _t6_test = unittest.make(_android_headless_runtime_pins_test_impl)
 _t7_test = unittest.make(_android_bootstrap_with_integration_test_pkg_test_impl)
 _t8_test = unittest.make(_android_bootstrap_without_integration_test_pkg_test_impl)
 _t9_test = unittest.make(_android_default_keeps_no_sandbox_test_impl)
+_t10_test = unittest.make(_multi_file_bootstrap_content_test_impl)
+
+_multi_file_bootstrap_analysis_test = analysistest.make(
+    _multi_file_bootstrap_analysis_test_impl,
+    config_settings = _DBG,
+)
+_multi_file_env_and_shard_analysis_test = analysistest.make(
+    _multi_file_env_and_shard_analysis_test_impl,
+    attrs = {"expected_shard_count": attr.int()},
+    config_settings = _DBG,
+)
+_single_file_bootstrap_analysis_test = analysistest.make(
+    _single_file_bootstrap_analysis_test_impl,
+    config_settings = _DBG,
+)
+_missing_main_fails_test = analysistest.make(
+    _missing_main_fails_test_impl,
+    expect_failure = True,
+    config_settings = _DBG,
+)
 
 def flutter_integration_test_test_suite(name):
+    """Fixtures, unit tests, and analysis tests for `flutter_integration_test`.
+
+    Args:
+        name: The test suite name.
+    """
+    write_file(
+        name = "_it_alpha_test_src",
+        out = "_it_alpha_test.dart",
+        content = ["void main() {}"],
+        tags = ["manual"],
+    )
+    write_file(
+        name = "_it_beta_test_src",
+        out = "_it_beta_test.dart",
+        content = ["Future<void> main() async {}"],
+        tags = ["manual"],
+    )
+    write_file(
+        name = "_it_helper_src",
+        out = "_it_helper.dart",
+        content = ["int helper() => 1;"],
+        tags = ["manual"],
+    )
+    write_file(
+        name = "_it_other_helper_src",
+        out = "_it_other_helper.dart",
+        content = ["int other() => 2;"],
+        tags = ["manual"],
+    )
+
+    deps = ["//flutter/tests/linux_integration_dep:flutter_test_dep"]
+
+    # Multi-file srcs (passed unsorted, plus a helper file) with shard_count on Web, Linux, Android.
+    flutter_integration_test(
+        name = "_it_web_multi",
+        package_name = "it_multi_fixture",
+        platform = "web",
+        srcs = [":_it_beta_test_src", ":_it_helper_src", ":_it_alpha_test_src"],
+        deps = deps,
+        shard_count = 3,
+        tags = ["manual"],
+    )
+    flutter_integration_test(
+        name = "_it_linux_multi",
+        package_name = "it_multi_fixture",
+        platform = "linux",
+        srcs = [":_it_beta_test_src", ":_it_helper_src", ":_it_alpha_test_src"],
+        deps = deps,
+        shard_count = 3,
+        target_compatible_with = _LINUX_ONLY,
+        tags = ["manual"],
+    )
+    flutter_integration_test(
+        name = "_it_android_multi",
+        package_name = "it_multi_fixture",
+        platform = "android",
+        android_app = stub_android_app,
+        srcs = [":_it_beta_test_src", ":_it_helper_src", ":_it_alpha_test_src"],
+        deps = deps,
+        shard_count = 3,
+        tags = ["manual"],
+    )
+
+    # Explicit `main` wins even when `srcs` has multiple `*_test.dart` files.
+    flutter_integration_test(
+        name = "_it_web_explicit_main",
+        package_name = "it_multi_fixture",
+        platform = "web",
+        main = ":_it_beta_test_src",
+        srcs = [":_it_alpha_test_src", ":_it_beta_test_src"],
+        deps = deps,
+        tags = ["manual"],
+    )
+
+    # Single `*_test.dart` + helper in `srcs` infers single entrypoint.
+    flutter_integration_test(
+        name = "_it_web_single_candidate",
+        package_name = "it_multi_fixture",
+        platform = "web",
+        srcs = [":_it_helper_src", ":_it_alpha_test_src"],
+        deps = deps,
+        tags = ["manual"],
+    )
+
+    # Invalid missing-`main` cases: empty `srcs`, and multiple non-`*_test.dart` files.
+    flutter_integration_test(
+        name = "_it_web_empty_srcs",
+        package_name = "it_multi_fixture",
+        platform = "web",
+        srcs = [],
+        deps = deps,
+        tags = ["manual"],
+    )
+    flutter_integration_test(
+        name = "_it_web_no_test_candidates",
+        package_name = "it_multi_fixture",
+        platform = "web",
+        srcs = [":_it_helper_src", ":_it_other_helper_src"],
+        deps = deps,
+        tags = ["manual"],
+    )
+
+    created = native.existing_rules()
+
+    _multi_file_bootstrap_analysis_test(
+        name = name + "_web_multi_bootstrap",
+        target_under_test = ":_it_web_multi",
+    )
+    _multi_file_env_and_shard_analysis_test(
+        name = name + "_web_multi_env_shard",
+        target_under_test = ":_it_web_multi",
+        expected_shard_count = created["_it_web_multi"]["shard_count"],
+    )
+    _multi_file_bootstrap_analysis_test(
+        name = name + "_linux_multi_bootstrap",
+        target_under_test = ":_it_linux_multi",
+        target_compatible_with = _LINUX_ONLY,
+    )
+    _multi_file_env_and_shard_analysis_test(
+        name = name + "_linux_multi_env_shard",
+        target_under_test = ":_it_linux_multi",
+        expected_shard_count = created["_it_linux_multi"]["shard_count"],
+        target_compatible_with = _LINUX_ONLY,
+    )
+    _multi_file_bootstrap_analysis_test(
+        name = name + "_android_multi_bootstrap",
+        target_under_test = ":___it_android_multi_app",
+    )
+    _multi_file_env_and_shard_analysis_test(
+        name = name + "_android_multi_env_shard",
+        target_under_test = ":_it_android_multi",
+        expected_shard_count = created["_it_android_multi"]["shard_count"],
+    )
+    _single_file_bootstrap_analysis_test(
+        name = name + "_web_explicit_main",
+        target_under_test = ":_it_web_explicit_main",
+    )
+    _single_file_bootstrap_analysis_test(
+        name = name + "_web_single_candidate",
+        target_under_test = ":_it_web_single_candidate",
+    )
+    _missing_main_fails_test(
+        name = name + "_web_empty_srcs_fails",
+        target_under_test = ":_it_web_empty_srcs",
+    )
+    _missing_main_fails_test(
+        name = name + "_web_no_test_candidates_fails",
+        target_under_test = ":_it_web_no_test_candidates",
+    )
+
     small_unittest_suite(
-        name,
+        name + "_unit",
         _t0_test,
         _t1_test,
         _t2_test,
@@ -235,4 +507,21 @@ def flutter_integration_test_test_suite(name):
         _t7_test,
         _t8_test,
         _t9_test,
+        _t10_test,
+    )
+    native.test_suite(
+        name = name,
+        tests = [
+            ":" + name + "_unit",
+            ":" + name + "_web_multi_bootstrap",
+            ":" + name + "_web_multi_env_shard",
+            ":" + name + "_linux_multi_bootstrap",
+            ":" + name + "_linux_multi_env_shard",
+            ":" + name + "_android_multi_bootstrap",
+            ":" + name + "_android_multi_env_shard",
+            ":" + name + "_web_explicit_main",
+            ":" + name + "_web_single_candidate",
+            ":" + name + "_web_empty_srcs_fails",
+            ":" + name + "_web_no_test_candidates_fails",
+        ],
     )

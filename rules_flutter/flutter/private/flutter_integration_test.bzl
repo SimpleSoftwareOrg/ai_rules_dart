@@ -107,10 +107,16 @@ def _flutter_ios_integration_bootstrap_impl(ctx):
             "package:flutter_test. Add `@<hub>//:flutter_test` to deps."
         ).format(name = ctx.label.name))
 
-    main_file, _extra_srcs = resolve_main_and_srcs(ctx)
+    entry_files, _extra_srcs = resolve_main_and_srcs(ctx)
     package_name = ctx.attr.package_name or ctx.label.name
     lib_root = derive_lib_root(ctx.label.workspace_root, ctx.label.package)
-    main_location = app_main_location(package_name, lib_root, main_file)
+    test_entries = [
+        struct(
+            import_uri = app_main_location(package_name, lib_root, f).uri,
+            name = f.short_path,
+        )
+        for f in entry_files
+    ]
     has_integration_test = exposes_package(ctx.attr.deps, ["integration_test"])
     bootstrap = ctx.actions.declare_file(ctx.label.name + ".dart")
     ctx.actions.expand_template(
@@ -118,8 +124,8 @@ def _flutter_ios_integration_bootstrap_impl(ctx):
         output = bootstrap,
         substitutions = ios_integration_bootstrap_substitutions(
             make_linux_integration_bootstrap_content(
-                test_import = main_location.uri,
                 has_integration_test = has_integration_test,
+                test_entries = test_entries,
             ),
         ),
     )
@@ -130,7 +136,7 @@ flutter_ios_integration_bootstrap = rule(
     attrs = {
         "main": attr.label(
             doc = "The integration test .dart entry point. Optional when `srcs` " +
-                  "contains a single `.dart` file.",
+                  "contains a single `.dart` file or one or more `*_test.dart` files.",
             allow_single_file = [".dart"],
         ),
         "srcs": attr.label_list(
@@ -242,16 +248,27 @@ def flutter_integration_test(
     """Builds and runs an end-to-end Flutter integration test on a real platform.
 
     Compiles the application and the integration test (`WidgetTester` code) into
-    a real platform bundle and drives it via the platform runner. On `web`, the
-    built web bundle is served from `127.0.0.1` and executed inside a hermetic,
-    pinned `chrome-headless-shell` browser. On `linux`, the built GTK desktop
-    bundle is executed inside a hermetic, pinned `Xvfb` virtual display with
-    pinned GTK3 and Mesa software OpenGL/EGL libraries. On `android`, the built
-    Android APK is installed and executed inside a hermetic, pinned headless
-    Android `x86_64` emulator accelerated with KVM. On `ios`, the built
-    simulator-debug app is installed and executed on an iOS simulator from the
-    macOS host (needs a macOS host with Xcode, a simulator runtime, and the
-    package's `ios/Runner` sources).
+    a real platform bundle and drives it via the platform runner.
+
+    When `main` is omitted and `srcs` contains multiple `*_test.dart` files,
+    the rule compiles them together into one program (importing each file in
+    deterministic sorted `short_path` order and wrapping its `main()` in a
+    `group` named after the file) instead of compiling and launching the app
+    once per file. Tests bundled in one program share one app process, global
+    variables, plugin state, and window; keep any test that needs a fresh
+    process in a separate target. Pass Bazel's `shard_count` attribute to
+    split the suite's test cases across parallel runner shards without
+    recompiling the app.
+
+    On `web`, the built web bundle is served from `127.0.0.1` and executed
+    inside a hermetic, pinned `chrome-headless-shell` browser. On `linux`, the
+    built GTK desktop bundle is executed inside a hermetic, pinned `Xvfb`
+    virtual display with pinned GTK3 and Mesa software OpenGL/EGL libraries.
+    On `android`, the built Android APK is installed and executed inside a
+    hermetic, pinned headless Android `x86_64` emulator accelerated with KVM.
+    On `ios`, the built simulator-debug app is installed and executed on an iOS
+    simulator from the macOS host (needs a macOS host with Xcode, a simulator
+    runtime, and the package's `ios/Runner` sources).
 
     Args:
         name: Name of the integration test target that this macro defines.
@@ -284,7 +301,7 @@ def flutter_integration_test(
             `ios/Runner/Info.plist`.
         **kwargs: Additional attributes forwarded to the rule (`main`, `srcs`,
             `app_srcs`, `assets`, `shaders`, `compiler`, `renderer`,
-            `native_deps`, `defines`, `data`, `env`, etc.). With
+            `native_deps`, `defines`, `data`, `env`, `shard_count`, etc.). With
             `platform = "android"`, `defines_files` (`.json` / `.env` files of Dart
             defines) is also accepted and reaches the app the test builds.
     """

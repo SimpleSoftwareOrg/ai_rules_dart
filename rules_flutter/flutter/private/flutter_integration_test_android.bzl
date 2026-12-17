@@ -65,6 +65,7 @@ load(
 load(
     "//flutter/private:flutter_integration_test_ios.bzl",
     "exposes_package",
+    "integration_test_suite_path",
     "resolve_main_and_srcs",
 )
 load(
@@ -104,10 +105,16 @@ def _android_integration_app_sources(ctx, setup):
     Returns:
         An `integration_test_dart_sources` struct.
     """
-    main_location = app_main_location(setup.package_name, setup.lib_root, setup.main_file)
+    test_entries = [
+        struct(
+            import_uri = app_main_location(setup.package_name, setup.lib_root, f).uri,
+            name = f.short_path,
+        )
+        for f in setup.entry_files
+    ]
     content = make_android_integration_bootstrap_content(
-        test_import = main_location.uri,
         has_integration_test = exposes_package(ctx.attr.deps, ["integration_test"]),
+        test_entries = test_entries,
     )
     return integration_test_dart_sources(ctx, setup, "android", content)
 
@@ -198,7 +205,7 @@ def _android_integration_test_setup(ctx):
         ctx: The rule context of the rule implementation that calls this helper.
 
     Returns:
-        A struct with `main_file`, `extra_srcs`, `package_name`, `lib_root`,
+        A struct with `entry_files`, `extra_srcs`, `package_name`, `lib_root`,
         `apk_file` and `android_package`.
     """
     if ctx.attr.platform != "android":
@@ -215,14 +222,14 @@ def _android_integration_test_setup(ctx):
             "package:flutter_test. Add `@<hub>//:flutter_test` to deps."
         ).format(name = ctx.label.name))
 
-    main_file, extra_srcs = resolve_main_and_srcs(ctx)
+    entry_files, extra_srcs = resolve_main_and_srcs(ctx)
 
     return struct(
         android_package = ctx.attr.apk[RdfApkInfo].application_id,
         apk_file = ctx.attr.apk[RdfApkInfo].apk,
+        entry_files = entry_files,
         extra_srcs = extra_srcs,
         lib_root = derive_lib_root(ctx.label.workspace_root, ctx.label.package),
-        main_file = main_file,
         package_name = ctx.attr.package_name or ctx.label.name,
     )
 
@@ -248,16 +255,16 @@ def _flutter_android_integration_test_impl(ctx):
         "FLUTTER_INTEGRATION_TEST_ANDROID_PACKAGE": setup.android_package,
         "FLUTTER_INTEGRATION_TEST_ANDROID_EMULATOR": runfiles_path(ctx.file._android_emulator, workspace_name),
         "FLUTTER_INTEGRATION_TEST_ANDROID_ADB": runfiles_path(ctx.file._android_adb, workspace_name),
-        "FLUTTER_INTEGRATION_TEST_PATH": setup.main_file.short_path,
+        "FLUTTER_INTEGRATION_TEST_PATH": integration_test_suite_path(ctx, setup.entry_files),
         "FLUTTER_INTEGRATION_TEST_DECLARED_ENV": json.encode(ctx.attr.env),
     }
-    library_tags = integration_test_env(ctx, env, setup.main_file)
+    tag_files = integration_test_env(ctx, env, setup.entry_files)
     providers = integration_test_providers(
         ctx,
         struct(
+            entry_files = setup.entry_files,
             extra_srcs = setup.extra_srcs,
             lib_root = setup.lib_root,
-            main_file = setup.main_file,
             package_name = setup.package_name,
         ),
         struct(
@@ -267,9 +274,8 @@ def _flutter_android_integration_test_impl(ctx):
                 setup.apk_file,
                 ctx.file._android_emulator,
                 ctx.file._android_adb,
-                library_tags,
                 # lint-allow: depset-flatten a runtime repository's own files, not a Dart closure
-            ] + ctx.attr._android_runtime_all_files.files.to_list(),
+            ] + tag_files + ctx.attr._android_runtime_all_files.files.to_list(),
         ),
     )
 
