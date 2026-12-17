@@ -2,7 +2,7 @@ schema: mivr-e2e-spec/1
 commands:
   - name: gazelle generates BUILD.bazel files
     run: bazel run //:gazelle
-  - name: counter_app resolves workspace and path dependencies to repository labels
+  - name: counter_app resolves workspace, path, and plugin dependencies to repository labels
     run: bazel query 'deps(//apps/counter_app:counter_app, 1)'
     expect:
       output_contains:
@@ -10,6 +10,7 @@ commands:
         - //packages/core:core
         - //extra/outside_pkg:outside_pkg
         - //features/shared:shared_widgets
+        - //plugins/device_badge:device_badge
         - '@deps//:flutter'
         - '@deps//:shared_preferences'
       output_not_contains:
@@ -17,6 +18,26 @@ commands:
         - '@deps//:core'
         - '@deps//:outside_pkg'
         - '@deps//:shared_widgets'
+        - '@deps//:device_badge'
+  - name: generated flutter_application collects non-recursive pubspec_srcs and variants
+    run: bazel query 'labels(pubspec_srcs, //apps/counter_app:counter_app_application)'
+    expect:
+      output_contains:
+        - //apps/counter_app:assets/logo.png
+        - //apps/counter_app:assets/2.0x/logo.png
+        - //apps/counter_app:assets/images/banner.png
+        - //apps/counter_app:assets/images/2.0x/banner.png
+        - //apps/counter_app:assets/pro/pro.txt
+        - //apps/counter_app:fonts/HelloSans-Regular.ttf
+        - //apps/counter_app:shaders/ripple.frag
+      output_not_contains:
+        - //apps/counter_app:assets/images/nested/ignored.txt
+  - name: generated in-repo plugin exposes flutter_plugin and Apple library target
+    run: bazel query 'attr(plugin_platforms_json, "DeviceBadgePlugin", //plugins/device_badge:all) + filter("device_badge_apple_ios$", //plugins/device_badge:all)'
+    expect:
+      output_contains:
+        - //plugins/device_badge:device_badge
+        - //plugins/device_badge:device_badge_apple_ios
   - name: duplicate folder names and unused workspace package resolve to repository labels
     run: bazel query 'deps(//packages/ui_kit:ui_kit, 1) + //packages/unused_pkg:all'
     expect:
@@ -28,10 +49,32 @@ commands:
       output_not_contains:
         - '@deps//:shared_models'
         - '@deps//:core'
+  - name: counter_app flutter_application builds with assets, fonts, shader, and plugin
+    run: bazel build //apps/counter_app:counter_app_application
   - name: all generated tests pass
     run: bazel test //... --test_output=errors
-    min_tests_executed: 7
+    min_tests_executed: 8
   - name: gazelle -mode=diff passes when BUILD files are up to date
+    run: bazel run //:gazelle -- -mode=diff
+  - name: adding a new asset folder in pubspec.yaml makes -mode=diff fail and re-running updates pubspec_srcs
+    write_files:
+      - path: apps/counter_app/assets/icons/star.txt
+        content: star
+    replace_in_files:
+      - path: apps/counter_app/pubspec.yaml
+        from: "    - assets/images/"
+        to: "    - assets/images/\n    - assets/icons/"
+    run: bazel run //:gazelle -- -mode=diff
+    expect:
+      non_zero: true
+  - name: re-running gazelle updates pubspec_srcs for the new asset folder
+    run: bazel run //:gazelle
+  - name: updated pubspec_srcs includes new asset folder and passes -mode=diff
+    run: bazel query 'labels(pubspec_srcs, //apps/counter_app:counter_app_application)'
+    expect:
+      output_contains:
+        - //apps/counter_app:assets/icons/star.txt
+  - name: gazelle -mode=diff passes after asset update
     run: bazel run //:gazelle -- -mode=diff
   - name: gazelle -mode=diff fails when a new import is added
     replace_in_files:
