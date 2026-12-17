@@ -84,6 +84,7 @@ load(":path_package_test.bzl", "path_package_test_suite")
 load(":pinned_build_golden_test.bzl", "pinned_build_golden_test")
 load(":platform_bundle_test.bzl", "platform_bundle_test_suite")
 load(":plist_merge_test.bzl", "plist_merge_test_suite")
+load(":plist_values_test.bzl", "plist_values_test_suite")
 load(":plugin_federation_test.bzl", "plugin_federation_test_suite")
 load(":plugin_hop_test.bzl", "plugin_hop_test_suite")
 load(":plugin_registrant_test.bzl", "plugin_registrant_test_suite")
@@ -244,6 +245,8 @@ macos_cpus_test_suite(name = "macos_cpus_test")
 macos_apple_plugin_test_suite(name = "macos_apple_plugin_test")
 
 plist_merge_test_suite(name = "plist_merge_test")
+
+plist_values_test_suite(name = "plist_values_test")
 
 web_test_suite(name = "web_test")
 
@@ -637,6 +640,7 @@ _FLUTTER_STARLARK_DATA = [
     "//flutter/tests/lock_plugins_fixture/scc_a:BUILD.bazel",
     "//flutter/tests/lock_plugins_fixture/scc_b:BUILD.bazel",
     "//flutter/tests/macos_xib_fixture:BUILD.bazel",
+    "//flutter/tests/plist_values_fixture:BUILD.bazel",
     "//flutter/tests/modular_api_fixture:BUILD.bazel",
     "//flutter/tests/modular_api_sdk_fixture:BUILD.bazel",
     "//flutter/tests/modular_app_native_fixture:BUILD.bazel",

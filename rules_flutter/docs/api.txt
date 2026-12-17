@@ -81,6 +81,10 @@
 @rules_flutter//flutter:defs.bzl flutter_aot_target attr split_debug_info BOOLEAN default=False
 @rules_flutter//flutter:defs.bzl flutter_aot_target attr srcs LABEL_LIST default=[]
 @rules_flutter//flutter:defs.bzl flutter_aot_target rule
+@rules_flutter//flutter:defs.bzl flutter_apple_plist_values attr src LABEL mandatory
+@rules_flutter//flutter:defs.bzl flutter_apple_plist_values attr value_files LABEL_DICT_UNARY default={}
+@rules_flutter//flutter:defs.bzl flutter_apple_plist_values attr values STRING_DICT default={}
+@rules_flutter//flutter:defs.bzl flutter_apple_plist_values rule
 @rules_flutter//flutter:defs.bzl flutter_application function
 @rules_flutter//flutter:defs.bzl flutter_application kwarg analyze_size BOOLEAN default=False
 @rules_flutter//flutter:defs.bzl flutter_application kwarg asset_transformers LABEL_STRING_DICT default=(none)
@@ -387,12 +391,15 @@
 @rules_flutter//flutter:ios.bzl flutter_ios_app param application mandatory
 @rules_flutter//flutter:ios.bzl flutter_ios_app param backend default="rules_apple"
 @rules_flutter//flutter:ios.bzl flutter_ios_app param bundle_id mandatory
+@rules_flutter//flutter:ios.bzl flutter_ios_app param development_language default="en"
 @rules_flutter//flutter:ios.bzl flutter_ios_app param engine default=None
 @rules_flutter//flutter:ios.bzl flutter_ios_app param entitlements default=None
 @rules_flutter//flutter:ios.bzl flutter_ios_app param exclude_plugins default=[]
 @rules_flutter//flutter:ios.bzl flutter_ios_app param families default=["iphone", "ipad"]
 @rules_flutter//flutter:ios.bzl flutter_ios_app param generated_registrant default=True
 @rules_flutter//flutter:ios.bzl flutter_ios_app param info_plist default=None
+@rules_flutter//flutter:ios.bzl flutter_ios_app param info_plist_value_files default={}
+@rules_flutter//flutter:ios.bzl flutter_ios_app param info_plist_values default={}
 @rules_flutter//flutter:ios.bzl flutter_ios_app param launch_storyboard default=None
 @rules_flutter//flutter:ios.bzl flutter_ios_app param minimum_os_version default=None
 @rules_flutter//flutter:ios.bzl flutter_ios_app param name mandatory
@@ -636,9 +643,12 @@
 @rules_flutter//flutter:macos.bzl flutter_macos_app param application mandatory
 @rules_flutter//flutter:macos.bzl flutter_macos_app param backend default="rules_apple"
 @rules_flutter//flutter:macos.bzl flutter_macos_app param bundle_id mandatory
+@rules_flutter//flutter:macos.bzl flutter_macos_app param development_language default="en"
 @rules_flutter//flutter:macos.bzl flutter_macos_app param engine default=None
 @rules_flutter//flutter:macos.bzl flutter_macos_app param entitlements default=None
 @rules_flutter//flutter:macos.bzl flutter_macos_app param info_plist default=None
+@rules_flutter//flutter:macos.bzl flutter_macos_app param info_plist_value_files default={}
+@rules_flutter//flutter:macos.bzl flutter_macos_app param info_plist_values default={}
 @rules_flutter//flutter:macos.bzl flutter_macos_app param menu_xib default=None
 @rules_flutter//flutter:macos.bzl flutter_macos_app param minimum_os_version default=None
 @rules_flutter//flutter:macos.bzl flutter_macos_app param name mandatory

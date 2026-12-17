@@ -1028,6 +1028,12 @@ bzl_library(
 )
 
 bzl_library(
+    name = "flutter_plist_values",
+    srcs = ["flutter_plist_values.bzl"],
+    visibility = ["//visibility:public"],
+)
+
+bzl_library(
     name = "flutter_plugin",
     srcs = ["flutter_plugin.bzl"],
     visibility = ["//visibility:public"],
@@ -1666,12 +1672,12 @@ bzl_library(
         ":flutter_ios_application",
         ":flutter_ios_registrant",
         ":flutter_plist_merge",
+        ":flutter_plist_values",
         ":ios_entitlements",
         ":ipad_app_icon",
         ":runner_module",
         ":runner_resources",
         ":validation",
-        "@bazel_skylib//rules:expand_template",
         "@bazel_skylib//rules:write_file",
         "@rules_apple//apple",
         "@rules_apple//apple:ios",
@@ -1734,6 +1740,7 @@ bzl_library(
         ":flutter_macos_application",
         ":flutter_macos_registrant",
         ":flutter_plist_merge",
+        ":flutter_plist_values",
         ":runner_module",
         ":runner_resources",
         ":validation",
