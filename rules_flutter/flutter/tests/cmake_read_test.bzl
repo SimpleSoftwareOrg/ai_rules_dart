@@ -13,6 +13,7 @@ load("//flutter/private:flutter_pub_lock_hub.bzl", "hub_desktop_libraries_bzl_co
 load(
     "//flutter/private:flutter_pub_windows_libs.bzl",
     "normalize_windows_link_libs",
+    "resolve_windows_cmake_for_spoke",
     "windows_link_libs_lock_error",
     "windows_link_libs_overlay_error",
     "windows_link_libs_sources_error",
@@ -495,6 +496,164 @@ endif()
     asserts.true(env, "flutter.linux_pkg_config" in msg, msg)
     return unittest.end(env)
 
+def _desktop_drop_outside_srcs_and_includes_test_impl(ctx):
+    """Covers `desktop_drop` 0.9.2 Linux & Windows CMake layouts referencing `../src`."""
+    env = unittest.begin(ctx)
+    linux_cmake = """
+cmake_minimum_required(VERSION 3.10)
+set(PROJECT_NAME "desktop_drop")
+project(${PROJECT_NAME} LANGUAGES CXX)
+
+set(PLUGIN_NAME "desktop_drop_plugin")
+
+add_library(${PLUGIN_NAME} SHARED
+  "desktop_drop_plugin.cc"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../src/desktop_drop_ffi.cc"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../src/desktop_drop_ffi.h"
+)
+apply_standard_settings(${PLUGIN_NAME})
+target_include_directories(${PLUGIN_NAME} INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_include_directories(${PLUGIN_NAME} PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/../src")
+target_link_libraries(${PLUGIN_NAME} PRIVATE flutter)
+target_link_libraries(${PLUGIN_NAME} PRIVATE PkgConfig::GTK)
+"""
+    lres = read_linux_cmake("desktop_drop", linux_cmake)
+    asserts.equals(env, [], lres.unsupported)
+    asserts.equals(env, ["src/desktop_drop_ffi.cc"], lres.outside_srcs)
+    asserts.equals(env, [], lres.outside_hdrs)
+    asserts.equals(env, ["src"], lres.outside_hdr_dirs)
+    asserts.equals(env, ["src"], lres.extra_includes)
+
+    win_cmake = """
+cmake_minimum_required(VERSION 3.14)
+set(PROJECT_NAME "desktop_drop")
+project(${PROJECT_NAME} LANGUAGES CXX)
+set(PLUGIN_NAME "desktop_drop_plugin")
+
+add_library(${PLUGIN_NAME} SHARED
+  "desktop_drop_plugin.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../src/desktop_drop_ffi.cc"
+)
+target_include_directories(${PLUGIN_NAME} INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_include_directories(${PLUGIN_NAME} PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/../src")
+target_link_libraries(${PLUGIN_NAME} PRIVATE flutter flutter_wrapper_plugin ole32 shell32)
+"""
+    wres = read_windows_cmake("desktop_drop", win_cmake)
+    asserts.equals(env, [], wres.unsupported)
+    asserts.equals(env, ["ole32", "shell32"], wres.libs)
+    asserts.equals(env, ["src/desktop_drop_ffi.cc"], wres.outside_srcs)
+    asserts.equals(env, [], wres.outside_hdrs)
+    asserts.equals(env, ["src"], wres.outside_hdr_dirs)
+    asserts.equals(env, ["src"], wres.extra_includes)
+    return unittest.end(env)
+
+def _cmake_set_vars_public_includes_and_compaction_test_impl(ctx):
+    """Literal `set(...)`, `PUBLIC` includes (including package root), and subdir compaction."""
+    env = unittest.begin(ctx)
+    cmake = """
+set(PROJECT_NAME "my_plugin")
+set(PLUGIN_NAME "${PROJECT_NAME}_plugin")
+set(SHARED_SRCS "../src/a.cc" "../src/sub/b.c" "../root_helper.cc" "../root_helper.h")
+
+pkg_check_modules(EPOXY REQUIRED epoxy)
+add_library(${PLUGIN_NAME} SHARED ${SHARED_SRCS} "local.cc")
+target_include_directories(${PLUGIN_NAME} PUBLIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/.."
+  "${CMAKE_CURRENT_SOURCE_DIR}/../common/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../src"
+)
+target_include_directories(${PLUGIN_NAME} PRIVATE ${EPOXY_INCLUDE_DIRS})
+"""
+    res = read_linux_cmake("my_plugin", cmake)
+    asserts.equals(env, [], res.unsupported)
+    asserts.equals(env, ["epoxy"], res.modules)
+    asserts.equals(env, ["src/a.cc", "src/sub/b.c", "root_helper.cc"], res.outside_srcs)
+    asserts.equals(env, ["root_helper.h"], res.outside_hdrs)
+    asserts.equals(env, ["src", "common/include"], res.outside_hdr_dirs)
+    asserts.equals(env, [".", "common/include", "src"], res.extra_includes)
+    return unittest.end(env)
+
+def _cmake_outside_errors_and_standard_no_outside_test_impl(ctx):
+    """Flags out-of-package paths, genexprs, unknown vars, add_subdirectory; keeps standard clean."""
+    env = unittest.begin(ctx)
+    bad_cmake = """
+set(PLUGIN_NAME "bad_drop")
+add_subdirectory("../third_party")
+add_library(${PLUGIN_NAME} SHARED
+  "../../outside/escape.cc"
+  "$<$<CONFIG:Debug>:../src/dbg.cc>"
+  "${UNKNOWN_SRC_VAR}"
+)
+target_include_directories(${PLUGIN_NAME} PRIVATE
+  "../../outside/include"
+  "${UNKNOWN_INC_VAR}"
+)
+"""
+    res = read_linux_cmake("bad_drop", bad_cmake)
+    joined = "\n".join(res.unsupported)
+    asserts.equals(env, 6, len(res.unsupported), joined)
+    asserts.true(env, "bad_drop" in joined, joined)
+    asserts.true(env, "linux/CMakeLists.txt:3" in joined and "add_subdirectory" in joined, joined)
+    asserts.true(env, "outside the package" in joined and "../../outside/escape.cc" in joined, joined)
+    asserts.true(env, "$<$<CONFIG:Debug>:../src/dbg.cc>" in joined, joined)
+    asserts.true(env, "${UNKNOWN_SRC_VAR}" in joined, joined)
+    asserts.true(env, "outside the package" in joined and "../../outside/include" in joined, joined)
+    asserts.true(env, "${UNKNOWN_INC_VAR}" in joined, joined)
+
+    std_cmake = """
+set(PLUGIN_NAME "plain_plugin")
+add_library(${PLUGIN_NAME} SHARED "plain_plugin.cc" "plain_plugin.h")
+target_include_directories(${PLUGIN_NAME} INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+"""
+    sres = read_linux_cmake("plain_plugin", std_cmake)
+    asserts.equals(env, [], sres.unsupported)
+    asserts.equals(env, [], sres.outside_srcs)
+    asserts.equals(env, [], sres.outside_hdrs)
+    asserts.equals(env, [], sres.outside_hdr_dirs)
+    asserts.equals(env, [], sres.extra_includes)
+    return unittest.end(env)
+
+def _resolve_spoke_cmake_only_and_override_outside_test_impl(ctx):
+    """Spoke resolvers probe CMakeLists when `allow_cmake_only=True` and preserve outside srcs on override."""
+    env = unittest.begin(ctx)
+    linux_cmake = """
+set(PLUGIN_NAME "cmake_only_linux")
+add_library(${PLUGIN_NAME} SHARED "${CMAKE_CURRENT_SOURCE_DIR}/../src/only.cc")
+target_include_directories(${PLUGIN_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../src")
+"""
+    lctx = struct(
+        attr = struct(),
+        path = lambda rel: struct(exists = (rel == "linux/CMakeLists.txt")),
+        read = lambda _p: linux_cmake,
+    )
+    asserts.equals(env, [], resolve_linux_cmake_for_spoke(lctx, "cmake_only_linux", "").outside_srcs)
+    lres = resolve_linux_cmake_for_spoke(lctx, "cmake_only_linux", "", allow_cmake_only = True)
+    asserts.equals(env, ["src/only.cc"], lres.outside_srcs)
+    asserts.equals(env, ["src"], lres.extra_includes)
+
+    win_cmake = """
+set(PLUGIN_NAME "cmake_only_win")
+include(FetchContent)
+FetchContent_Declare(something URL https://example.com/a.zip)
+add_library(${PLUGIN_NAME} SHARED "${CMAKE_CURRENT_SOURCE_DIR}/../src/only.cpp")
+target_include_directories(${PLUGIN_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../src")
+"""
+    wctx = struct(
+        attr = struct(has_windows_link_libs = True, windows_link_libs = ["shlwapi"]),
+        path = lambda rel: struct(exists = (rel == "windows/CMakeLists.txt")),
+        read = lambda _p: win_cmake,
+    )
+    wres = resolve_windows_cmake_for_spoke(wctx, "cmake_only_win", "", allow_cmake_only = True)
+    asserts.equals(env, ["shlwapi.lib"], wres.linkopts)
+    asserts.equals(env, [], wres.unsupported)
+    asserts.equals(env, ["src/only.cpp"], wres.outside_srcs)
+    asserts.equals(env, ["src"], wres.extra_includes)
+    return unittest.end(env)
+
 _url_launcher_windows_test = unittest.make(_url_launcher_windows_test_impl)
 _connectivity_plus_test = unittest.make(_connectivity_plus_test_impl)
 _share_plus_test = unittest.make(_share_plus_test_impl)
@@ -512,6 +671,10 @@ _linux_pkg_check_modules_baseline_and_multi_test = unittest.make(_linux_pkg_chec
 _linux_pkg_check_modules_optional_and_if_fallback_test = unittest.make(_linux_pkg_check_modules_optional_and_if_fallback_test_impl)
 _linux_cmake_unsupported_hint_test = unittest.make(_linux_cmake_unsupported_hint_test_impl)
 _linux_pkg_config_helpers_and_spoke_resolution_test = unittest.make(_linux_pkg_config_helpers_and_spoke_resolution_test_impl)
+_desktop_drop_outside_srcs_and_includes_test = unittest.make(_desktop_drop_outside_srcs_and_includes_test_impl)
+_cmake_set_vars_public_includes_and_compaction_test = unittest.make(_cmake_set_vars_public_includes_and_compaction_test_impl)
+_cmake_outside_errors_and_standard_no_outside_test = unittest.make(_cmake_outside_errors_and_standard_no_outside_test_impl)
+_resolve_spoke_cmake_only_and_override_outside_test = unittest.make(_resolve_spoke_cmake_only_and_override_outside_test_impl)
 
 def cmake_read_test_suite(name):
     small_unittest_suite(
@@ -533,4 +696,8 @@ def cmake_read_test_suite(name):
         _linux_pkg_check_modules_optional_and_if_fallback_test,
         _linux_cmake_unsupported_hint_test,
         _linux_pkg_config_helpers_and_spoke_resolution_test,
+        _desktop_drop_outside_srcs_and_includes_test,
+        _cmake_set_vars_public_includes_and_compaction_test,
+        _cmake_outside_errors_and_standard_no_outside_test,
+        _resolve_spoke_cmake_only_and_override_outside_test,
     )

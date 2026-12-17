@@ -260,13 +260,22 @@ def plugin_apple_libs_arg(name, apple_macos_srcs_dirs, apple_ios_srcs_dirs):
         model_branch = _MODEL_BRANCH,
     )
 
-def plugin_desktop_libs_arg(name, src_dir, platform):
+def has_desktop_plugin_target(
+        src_dir,
+        extra_srcs = [],
+        extra_hdrs = [],
+        extra_includes = [],
+        unsupported = []):
+    """Whether a desktop plugin needs a `flutter_<platform>_plugin_library` target."""
+    return bool(src_dir or extra_srcs or extra_hdrs or extra_includes or unsupported)
+
+def plugin_desktop_libs_arg(name, src_dir, platform, active = False):
     """The `<platform>_libs` select gating a desktop library behind its OS and model setting.
 
     Returns empty when `plugins_from_model` is on (including exec configuration
     for `flutter_pub_packages`) so non-desktop apps do not trigger desktop checks.
     """
-    if not src_dir:
+    if not (src_dir or active):
         return ""
     return """    {platform}_libs = select({{
         "@platforms//os:{platform}": [
@@ -441,18 +450,38 @@ def _format_linux_deps_attr(modules):
         "    }),\n"
     )
 
+def _format_indented_list_expr(values):
+    """Formats `values` as an indented Starlark string list literal."""
+    lines = ["        " + starlark_string_literal(v) + "," for v in values]
+    return "[\n{lines}\n    ]".format(lines = "\n".join(lines))
+
+def _combine_glob_and_extras(glob_dirs, exts, extras):
+    """Formats a `glob(...)`, optional `+ [...]`, or `[]` expression."""
+    if glob_dirs and not extras:
+        return glob_block(glob_dirs, exts)
+    if glob_dirs and extras:
+        return glob_block(glob_dirs, exts) + " + " + _format_indented_list_expr(extras)
+    if extras:
+        return _format_indented_list_expr(extras)
+    return "[]"
+
 def desktop_plugin_target(
         name,
         src_dir,
         platform,
         linkopts = [],
         unsupported = [],
-        linux_pkg_config_modules = []):
+        linux_pkg_config_modules = [],
+        extra_srcs = [],
+        extra_hdrs_dirs = [],
+        extra_hdrs = [],
+        extra_includes = []):
     """The `flutter_<platform>_plugin_library` target for one desktop platform.
 
     Args:
         name: Classified lock package name used as the target name prefix.
-        src_dir: Plugin source directory globbed for C/C++ sources and headers.
+        src_dir: Plugin source directory globbed for C/C++ sources and headers,
+            or `""` when sources come only from `extra_srcs`.
         platform: Desktop platform, either `"linux"` or `"windows"`.
         linkopts: Windows-only linker flags (`.lib` names) extracted from CMake
             or overridden by `windows_plugin_link_libs`.
@@ -460,14 +489,28 @@ def desktop_plugin_target(
             statically resolved.
         linux_pkg_config_modules: Linux-only pkg-config module keys in
             `LINUX_PKG_CONFIG` to add to `deps` under `@platforms//os:linux`.
+        extra_srcs: Package-relative C/C++ source paths outside `src_dir`.
+        extra_hdrs_dirs: Package-relative outside folders globbed for headers.
+        extra_hdrs: Package-relative header files not under `extra_hdrs_dirs`.
+        extra_includes: Additional package-relative `includes` paths.
 
     Returns:
         The BUILD snippet text declaring the plugin library target.
     """
+    src_glob_dirs = [src_dir] if src_dir else []
+    hdr_glob_dirs = src_glob_dirs + [d for d in extra_hdrs_dirs if d and d != src_dir]
+    srcs = _combine_glob_and_extras(src_glob_dirs, _DESKTOP_C_EXTS, extra_srcs)
+    hdrs = _combine_glob_and_extras(hdr_glob_dirs, _DESKTOP_HDR_EXTS, extra_hdrs)
 
-    # Same shape as above: `name` is a classified lock package name and
-    # `platform` is `"linux"` or `"windows"` at every call site.
-    srcs, hdrs = split_glob_block([src_dir], _DESKTOP_C_EXTS, _DESKTOP_HDR_EXTS)
+    default_inc = "{platform}/include".format(platform = platform)
+    includes_list = [default_inc]
+    seen_inc = {default_inc: True}
+    for inc in extra_includes:
+        if inc and inc not in seen_inc:
+            seen_inc[inc] = True
+            includes_list.append(inc)
+    includes_expr = starlark_string_literal(includes_list)
+
     extra_attrs = ""
     if platform == "linux":
         extra_attrs += _format_linux_deps_attr(linux_pkg_config_modules)
@@ -479,13 +522,14 @@ flutter_{platform}_plugin_library(
     name = "{name}_{platform}",
     srcs = {srcs},
     hdrs = {hdrs},
-    includes = ["{platform}/include"],
+    includes = {includes_expr},
 {extra_attrs}    visibility = ["//visibility:public"],
 )""".format(
         name = name,
         platform = platform,
         srcs = srcs,
         hdrs = hdrs,
+        includes_expr = includes_expr,
         extra_attrs = extra_attrs,
     )
 
@@ -495,7 +539,9 @@ def plugin_extra_loads(
         linux_src_dir,
         windows_src_dir,
         hub_name = "",
-        linux_pkg_config_modules = []):
+        linux_pkg_config_modules = [],
+        linux_has_target = False,
+        windows_has_target = False):
     """The extra `load` lines a plugin spoke needs, joined for the template.
 
     Args:
@@ -506,6 +552,10 @@ def plugin_extra_loads(
         hub_name: Hub repository name, used to load `LINUX_PKG_CONFIG` when
             `linux_pkg_config_modules` is non-empty.
         linux_pkg_config_modules: Resolved Linux pkg-config module keys.
+        linux_has_target: Whether a Linux plugin library target is emitted even
+            when `linux_src_dir` is empty.
+        windows_has_target: Whether a Windows plugin library target is emitted
+            even when `windows_src_dir` is empty.
 
     Returns:
         The `load(...)` lines joined with newlines.
@@ -513,12 +563,12 @@ def plugin_extra_loads(
     extra_loads = []
     if apple_macos_srcs_dirs or apple_ios_srcs_dirs:
         extra_loads.append('load("@rules_flutter//flutter:macos.bzl", "flutter_apple_plugin_library")')
-    if linux_src_dir:
+    if linux_src_dir or linux_has_target:
         extra_loads.append('load("@rules_flutter//flutter:linux.bzl", "flutter_linux_plugin_library")')
         if linux_pkg_config_modules:
             effective_hub = hub_name or "deps"
             extra_loads.append('load("@%s//:desktop_libraries.bzl", "LINUX_PKG_CONFIG")' % effective_hub)
-    if windows_src_dir:
+    if windows_src_dir or windows_has_target:
         extra_loads.append('load("@rules_flutter//flutter:windows.bzl", "flutter_windows_plugin_library")')
     return "\n".join(extra_loads)
 
@@ -534,7 +584,15 @@ def plugin_extra_targets(
         windows_linkopts = [],
         windows_unsupported = [],
         linux_pkg_config_modules = [],
-        linux_unsupported = []):
+        linux_unsupported = [],
+        linux_outside_srcs = [],
+        linux_outside_hdr_dirs = [],
+        linux_outside_hdrs = [],
+        linux_extra_includes = [],
+        windows_outside_srcs = [],
+        windows_outside_hdr_dirs = [],
+        windows_outside_hdrs = [],
+        windows_extra_includes = []):
     """The per-platform plugin library targets, joined for the template.
 
     A plugin's Android Kotlin/Java sources are not built from the spoke: an
@@ -554,6 +612,14 @@ def plugin_extra_targets(
         windows_unsupported: Unsupported CMake diagnostics for the Windows library.
         linux_pkg_config_modules: Linux pkg-config module keys in `LINUX_PKG_CONFIG`.
         linux_unsupported: Unsupported CMake/pkg-config diagnostics for Linux.
+        linux_outside_srcs: Linux C/C++ source paths outside `linux/`.
+        linux_outside_hdr_dirs: Linux outside folders globbed for headers.
+        linux_outside_hdrs: Linux explicit outside headers not in globbed folders.
+        linux_extra_includes: Additional Linux `includes` paths from CMake.
+        windows_outside_srcs: Windows C/C++ source paths outside `windows/`.
+        windows_outside_hdr_dirs: Windows outside folders globbed for headers.
+        windows_outside_hdrs: Windows explicit outside headers not in globbed folders.
+        windows_extra_includes: Additional Windows `includes` paths from CMake.
 
     Returns:
         The rendered per-platform library targets joined with newlines.
@@ -575,21 +641,41 @@ def plugin_extra_targets(
             "ios",
             plugin_defines,
         ))
-    if linux_src_dir:
+    if has_desktop_plugin_target(
+        linux_src_dir,
+        linux_outside_srcs,
+        linux_outside_hdrs,
+        linux_extra_includes,
+        linux_unsupported,
+    ):
         extra_targets.append(desktop_plugin_target(
             name,
             linux_src_dir,
             "linux",
             unsupported = linux_unsupported,
             linux_pkg_config_modules = linux_pkg_config_modules,
+            extra_srcs = linux_outside_srcs,
+            extra_hdrs_dirs = linux_outside_hdr_dirs,
+            extra_hdrs = linux_outside_hdrs,
+            extra_includes = linux_extra_includes,
         ))
-    if windows_src_dir:
+    if has_desktop_plugin_target(
+        windows_src_dir,
+        windows_outside_srcs,
+        windows_outside_hdrs,
+        windows_extra_includes,
+        windows_unsupported,
+    ):
         extra_targets.append(desktop_plugin_target(
             name,
             windows_src_dir,
             "windows",
             linkopts = windows_linkopts,
             unsupported = windows_unsupported,
+            extra_srcs = windows_outside_srcs,
+            extra_hdrs_dirs = windows_outside_hdr_dirs,
+            extra_hdrs = windows_outside_hdrs,
+            extra_includes = windows_extra_includes,
         ))
     return "\n".join(extra_targets)
 

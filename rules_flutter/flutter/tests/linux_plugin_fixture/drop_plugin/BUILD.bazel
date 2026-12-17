@@ -1,0 +1,80 @@
+load("//flutter:defs.bzl", "flutter_plugin")
+load("//flutter:linux.bzl", "flutter_linux_plugin_library")
+
+package(default_visibility = [
+    "//flutter/tests:__subpackages__",
+    "//tests/rules_testing:__subpackages__",
+])
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)
+
+# desktop_drop 0.9.2 layout: linux/ + ../src/ sources/headers and PRIVATE "../src" include.
+flutter_linux_plugin_library(
+    name = "drop_plugin_linux",
+    srcs = glob(
+        [
+            "linux/**/*.cc",
+            "linux/**/*.cpp",
+            "linux/**/*.c",
+        ],
+        allow_empty = True,
+    ) + [
+        "src/desktop_drop_ffi.cc",
+    ],
+    hdrs = glob(
+        [
+            "linux/**/*.h",
+            "linux/**/*.hh",
+            "linux/**/*.hpp",
+            "src/**/*.h",
+            "src/**/*.hh",
+            "src/**/*.hpp",
+        ],
+        allow_empty = True,
+    ),
+    includes = [
+        "linux/include",
+        "src",
+    ],
+    tags = ["manual"],
+)
+
+# CMake-only layout where no C/C++ sources sit directly under linux/.
+flutter_linux_plugin_library(
+    name = "cmake_only_drop_linux",
+    srcs = [
+        "src/cmake_only_ffi.cc",
+    ],
+    hdrs = glob(
+        [
+            "src/**/*.h",
+            "src/**/*.hh",
+            "src/**/*.hpp",
+        ],
+        allow_empty = True,
+    ),
+    includes = [
+        "linux/include",
+        "src",
+    ],
+    tags = ["manual"],
+)
+
+flutter_plugin(
+    name = "drop_plugin",
+    package_name = "drop_plugin",
+    srcs = ["lib/drop_plugin.dart"],
+    linux_libs = select({
+        "@platforms//os:linux": [
+            ":drop_plugin_linux",
+            ":cmake_only_drop_linux",
+        ],
+        "//flutter/private/settings:plugins_from_model_on": [],
+        "//conditions:default": [],
+    }),
+    plugin_platforms_json = '{"linux": {"pluginClass": "DropPlugin"}}',
+    tags = ["manual"],
+)

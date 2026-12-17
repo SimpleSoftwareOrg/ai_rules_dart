@@ -110,13 +110,19 @@ def check_windows_link_libs(package_name, has_link_libs, windows_src_dir, uses_o
     if err:
         fail(err)
 
-def resolve_windows_cmake_for_spoke(ctx, package_name, windows_src_dir, has_override = None, override_libs = None):
-    """Resolves `linkopts` and `unsupported` diagnostics for a plugin's Windows library.
+def resolve_windows_cmake_for_spoke(
+        ctx,
+        package_name,
+        windows_src_dir,
+        has_override = None,
+        override_libs = None,
+        allow_cmake_only = False):
+    """Resolves `linkopts`, `unsupported`, and outside CMake sources for a Windows plugin.
 
     When `windows_plugin_link_libs` explicitly overrides `package_name`, the
     normalized override libraries are returned and `CMakeLists.txt` unsupported
-    diagnostics are cleared. Otherwise `windows/CMakeLists.txt` is read if
-    present.
+    diagnostics are cleared, while any outside-directory sources and include dirs
+    discovered in `windows/CMakeLists.txt` are still preserved.
 
     Args:
       ctx: Repository (or member facade) context.
@@ -124,26 +130,52 @@ def resolve_windows_cmake_for_spoke(ctx, package_name, windows_src_dir, has_over
       windows_src_dir: Detected Windows source directory, or `""`.
       has_override: Optional bool overriding `ctx.attr.has_windows_link_libs`.
       override_libs: Optional list overriding `ctx.attr.windows_link_libs`.
+      allow_cmake_only: When `True`, still probe `windows/CMakeLists.txt` even
+          if `windows_src_dir` is empty.
 
     Returns:
-      `struct(linkopts, unsupported)`.
+      `struct(linkopts, unsupported, outside_srcs, outside_hdrs,
+      outside_hdr_dirs, extra_includes)`.
     """
-    if not windows_src_dir:
-        return struct(linkopts = [], unsupported = [])
+    empty = struct(
+        linkopts = [],
+        unsupported = [],
+        outside_srcs = [],
+        outside_hdrs = [],
+        outside_hdr_dirs = [],
+        extra_includes = [],
+    )
+    if not windows_src_dir and not allow_cmake_only:
+        return empty
+
+    cmake_base = windows_src_dir.rstrip("/") if windows_src_dir else "windows"
+    cmake_path = cmake_base + "/CMakeLists.txt"
+    cmake_res = (
+        read_windows_cmake(package_name, ctx.read(cmake_path), cmake_path) if ctx.path(cmake_path).exists else None
+    )
 
     has_link_libs = (
         has_override if has_override != None else getattr(ctx.attr, "has_windows_link_libs", False)
     )
     if has_link_libs:
         libs = override_libs if override_libs != None else getattr(ctx.attr, "windows_link_libs", [])
-        return struct(linkopts = normalize_windows_link_libs(libs), unsupported = [])
+        return struct(
+            linkopts = normalize_windows_link_libs(libs),
+            unsupported = [],
+            outside_srcs = cmake_res.outside_srcs if cmake_res else [],
+            outside_hdrs = cmake_res.outside_hdrs if cmake_res else [],
+            outside_hdr_dirs = cmake_res.outside_hdr_dirs if cmake_res else [],
+            extra_includes = cmake_res.extra_includes if cmake_res else [],
+        )
 
-    cmake_path = windows_src_dir.rstrip("/") + "/CMakeLists.txt"
-    if not ctx.path(cmake_path).exists:
-        return struct(linkopts = [], unsupported = [])
+    if cmake_res == None:
+        return empty
 
-    res = read_windows_cmake(package_name, ctx.read(cmake_path), cmake_path)
     return struct(
-        linkopts = normalize_windows_link_libs(res.libs),
-        unsupported = res.unsupported,
+        linkopts = normalize_windows_link_libs(cmake_res.libs),
+        unsupported = cmake_res.unsupported,
+        outside_srcs = cmake_res.outside_srcs,
+        outside_hdrs = cmake_res.outside_hdrs,
+        outside_hdr_dirs = cmake_res.outside_hdr_dirs,
+        extra_includes = cmake_res.extra_includes,
     )
