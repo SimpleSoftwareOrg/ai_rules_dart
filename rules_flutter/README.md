@@ -460,7 +460,16 @@ The lock must belong to the root module. A `relative: true` path resolves in the
 
 ### Plugin overlays
 
-When a package's generated BUILD file is not what you need, an overlay replaces it. Name a tree of `<package>/<version>/BUILD.bazel.tpl` files with `flutter.plugin_overlays(roots = ["//overlays:BUILD.bazel"])`; `<version>` may be `1.2.3`, `1.2`, `1`, or left out, and the most specific one present wins. `{PKG}`, `{VERSION}`, `{LANGUAGE_VERSION}`, `{HUB_NAME}` and `{DEPS}` in the template are filled in for the locked package. `ext/` in this repository holds the overlays rules_flutter ships.
+When a package's generated BUILD file is not what you need, an overlay replaces it. Name a tree of `<package>/<version>/BUILD.bazel.tpl` files with `flutter.plugin_overlays(roots = ["//overlays:BUILD.bazel"])`; `<version>` may be `1.2.3`, `1.2`, `1`, or left out, and the most specific one present wins. `{PKG}`, `{VERSION}`, `{LANGUAGE_VERSION}`, `{HUB_NAME}` and `{DEPS}` in the template are filled in for the locked package. User roots registered via `flutter.plugin_overlays` are consulted ahead of the bundled `ext/` overlays below, so a user overlay always overrides the built-in one.
+
+`ext/` in this repository holds the overlays rules_flutter ships:
+
+| Overlay | Version | What it provides |
+|---|---|---|
+| `ext/audio_session/0/` | `0.x` | Explicit `AVFoundation` framework dependency on iOS and macOS |
+| `ext/flutter_inappwebview_ios/1/` | `1.x` | Compiles `WebView.storyboard`, links Apple SDK frameworks, and wires `OrderedSet` (reusing `swiftpm_model`'s `OrderedSet` when present) on iOS |
+| `ext/jni/1/` | `1.x` | Compiles `libdartjni.so` with `cc_library` / `cc_shared_library` for Android |
+| `ext/objective_c/9/` | `9.x` | Compiles `objective_c.dylib` code asset on iOS |
 
 An overlay for a plugin declares a `flutter_plugin` and states the plugin's per-platform metadata in `plugin_platforms_json`, a JSON string in one of two shapes, which give the same plugin:
 

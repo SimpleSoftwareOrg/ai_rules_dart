@@ -6,7 +6,7 @@ plugins and without a model, its widget test, and a lock that `flutter pub get` 
 
 - `macos_refused`: plugins whose macOS side is refused without a `Package.resolved`. On a Mac an app's
   `pub_packages` are analysed for the execution platform, which is macOS.
-- `fetch_refused`: flutter_inappwebview_ios, whose podspec declares resources the rules do not build
+- `fetch_refused`: refused_plugin, whose podspec declares resources the rules do not build
   for plugins.
 - `app`: the README's example of an app with its own registrant and a bridging header.
 
@@ -52,7 +52,7 @@ use_repo(
     flutter,
     "fetch_refused",
     # The refused sides, built by name where e2e.yaml shows that the refusals still fire.
-    "fetch_refused__flutter_inappwebview_ios",
+    "fetch_refused__refused_plugin",
     "flutter_toolchains",
     "macos_refused",
     "macos_refused__firebase_core",

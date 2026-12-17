@@ -45,6 +45,7 @@ load("//flutter/internal:repositories.bzl", "flutter_register_toolchains")
 load("//flutter/private:artifact_urls.bzl", "source_strip_prefix")
 load("//flutter/private:flutter_assets_tool_repo.bzl", "flutter_assets_tool_repo")
 load("//flutter/private:flutter_l10n_repo.bzl", "register_l10n_repos")
+load("//flutter/private:flutter_orderedset_repo.bzl", "flutter_orderedset_repo")
 load("//flutter/private:flutter_pub_apple_swiftpm.bzl", "swiftpm_model_dep_packages", "swiftpm_model_product_deps", "swiftpm_model_reached_packages", "swiftpm_model_repo_name")
 load("//flutter/private:flutter_pub_apple_swiftpm_repo.bzl", "swiftpm_model_package")
 load("//flutter/private:flutter_pub_cycle_breaks.bzl", "apply_cycle_breaks", "cycle_breaks_lock_error")
@@ -1219,6 +1220,7 @@ def _declare_swiftpm_model_repos(module_ctx, pub_yaml):
     binary_specs = {}
     package_specs = {}
     package_entries = {}
+    orderedset_repo = ""
     for index, (label, locks, is_macos) in enumerate(_swiftpm_model_labels(module_ctx)):
         model = read_swiftpm_model_if_present(module_ctx, label)
         if model == None:
@@ -1258,6 +1260,10 @@ def _declare_swiftpm_model_repos(module_ctx, pub_yaml):
                     binary_specs[repo]["version_checks"].append(check_label)
         for identity in sorted(reached.keys()):
             repo = repos[identity]
+            if identity == "orderedset":
+                if orderedset_repo and orderedset_repo != repo:
+                    fail("swiftpm_model: package 'orderedset' resolves to multiple repositories ({}, {}); keep one OrderedSet version per workspace.".format(orderedset_repo, repo))
+                orderedset_repo = repo
             dep_repos = {dep: repos[dep] for dep in swiftpm_model_dep_packages(packages[identity])}
             source_unused = swiftpm_binary_source_unused(packages[identity], reached[identity])
             if repo in package_specs:
@@ -1285,11 +1291,24 @@ def _declare_swiftpm_model_repos(module_ctx, pub_yaml):
     for repo in sorted(package_specs.keys()):
         spec = dict(package_specs[repo], package_json = json.encode(package_entries[repo]))
         swiftpm_model_package(name = repo, **spec)
-    return checks_by_model
+    return struct(checks_by_model = checks_by_model, orderedset_repo = orderedset_repo)
 
 def _toolchain_extension(module_ctx):
     pub_yaml, first_locks = _read_pub_yaml(module_ctx)
-    checks_by_model = _declare_swiftpm_model_repos(module_ctx, pub_yaml)
+    swiftpm_info = _declare_swiftpm_model_repos(module_ctx, pub_yaml)
+    checks_by_model = swiftpm_info.checks_by_model
+
+    # Lazy OrderedSet 6.0.3 dependency for ext/flutter_inappwebview_ios/1/.
+    # Provenance: CocoaPods trunk OrderedSet 6.0.3 ->
+    # https://github.com/Weebly/OrderedSet/archive/refs/tags/v6.0.3.tar.gz
+    # (sha256 97c20e51126c924f5eff9c62ff237dfc0820b68460641586eabce3e45e370e7d).
+    # Reuses swiftpm_model's OrderedSet repo when already present to avoid
+    # duplicate linking, and is never fetched unless flutter_inappwebview_ios
+    # is reached on iOS.
+    flutter_orderedset_repo(
+        name = "flutter_orderedset",
+        swiftpm_repo = swiftpm_info.orderedset_repo,
+    )
 
     # Custom versions first: every later lookup resolves against the merged
     # tables, so a custom release behaves exactly like a stock one.
