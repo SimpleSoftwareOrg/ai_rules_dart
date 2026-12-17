@@ -53,25 +53,23 @@ _STUB_INFO = {
     "pin_command": "bazel run //:android_pin",
 }
 
-def _debug_only_pin_app(name, **kwargs):
+def _pin_app(name, model, **kwargs):
+    extra_tags = [t for t in (kwargs.get("tags") or []) if t != "manual"]
+    rest = {k: v for k, v in kwargs.items() if k != "tags"}
     return android_model_app(
         name = name,
-        model = _DEBUG_ONLY_MODEL,
+        model = model,
         info = _STUB_INFO,
         hub = "@nonexistent_hub//:",
-        tags = ["manual"],
-        **kwargs
+        tags = ["manual"] + extra_tags,
+        **rest
     )
 
+def _debug_only_pin_app(name, **kwargs):
+    return _pin_app(name, _DEBUG_ONLY_MODEL, **kwargs)
+
 def _flavored_debug_only_pin_app(name, **kwargs):
-    return android_model_app(
-        name = name,
-        model = _FLAVORED_DEBUG_ONLY_MODEL,
-        info = _STUB_INFO,
-        hub = "@nonexistent_hub//:",
-        tags = ["manual"],
-        **kwargs
-    )
+    return _pin_app(name, _FLAVORED_DEBUG_ONLY_MODEL, **kwargs)
 
 def _resolve_variant_unit_test_impl(ctx):
     env = unittest.begin(ctx)
