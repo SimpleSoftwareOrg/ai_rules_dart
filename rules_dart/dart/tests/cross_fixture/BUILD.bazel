@@ -7,6 +7,7 @@ load(
     "armv7_jit_snapshot_cross_test",
     "native_has_no_target_flags_test",
     "riscv64_abi_test",
+    "riscv64_aot_runfiles_test",
     "riscv64_flags_test",
     "riscv64_jit_snapshot_cross_test",
 )
@@ -115,6 +116,29 @@ riscv64_flags_test(
     size = "small",
     expected_target_arch = "riscv64",
     expected_target_os = "linux",
+    target_under_test = ":app_aot",
+)
+
+riscv64_aot_runfiles_test(
+    name = "riscv64_aot_runfiles_test",
+    size = "small",
+    expected_absent = [
+        "dart",
+        "dartvm",
+        "dartdev.dart.snapshot",
+        "dartdev_aot.dart.snapshot",
+        "dartdevc.dart.snapshot",
+        "dartdevc_aot.dart.snapshot",
+        "kernel-service.dart.snapshot",
+        "libraries.json",
+        "vm_platform.dill",
+        "vm_platform_strong.dill",
+        "vm_platform_product.dill",
+    ],
+    expected_present = [
+        "app_aot.aot",
+        "dartaotruntime_linux_riscv64",
+    ],
     target_under_test = ":app_aot",
 )
 
