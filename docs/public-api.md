@@ -580,7 +580,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `ignored_gradle_plugins` (parameter)
   - `ignored_gradle_tasks` (parameter)
   - `init_scripts` (parameter)
-  - `**kwargs` (parameter)
+  - `**kwargs`: the other attributes of rule `rdf_android_tool`
 - `flutter_drive_test` (macro or function)
   - `name` (parameter)
   - `app` (parameter)

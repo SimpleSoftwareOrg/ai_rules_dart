@@ -20,6 +20,13 @@ build.
 4. A release or profile build is another `flutter_android_app` with `variant = "release"` (or
    `"profile"`); see "Release and profile builds" below.
 
+No `.bazelrc` Java flags are required: `android_pin` and Android build, install, signing, and check
+targets transition automatically to Java 17+ (`remotejdk_17` by default, tested on JDK 17, 21, and
+25) while preserving any `--tool_java_*` setting at `17` or newer. If an app uses third-party
+Java 17+ KSP or annotation processors inside Kotlin compilation (which runs in `rules_kotlin`'s
+worker rather than the Android tool wrapper), set `common --tool_java_language_version=17` and
+`common --tool_java_runtime_version=remotejdk_17` (or `25`).
+
 Pin again when a Gradle file of the app (or its `buildSrc`, a `google-services.json`, see below)
 changes, or the plugins of `pubspec.lock` that have an Android
 side do (one added, removed, or at another version). A build whose files or plugins differ from what the

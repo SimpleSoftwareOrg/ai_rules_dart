@@ -16,9 +16,7 @@ Create `.bazelversion`, `.bazelrc`, and `MODULE.bazel` beside `pubspec.yaml` (fi
 <!-- block: step-1-bazelrc -->
 
 ```bazelrc
-# .bazelrc
-common --tool_java_language_version=25
-common --tool_java_runtime_version=remotejdk_25
+# .bazelrc (required on Windows only)
 startup --windows_enable_symlinks
 ```
 
@@ -123,7 +121,7 @@ bazel test //:widget_test
 ### Android
 
 1. Ensure `android/` exists (`flutter create --platforms=android .`) and run `flutter pub get` so `.flutter-plugins-dependencies` and `.dart_tool/package_graph.json` exist. Usual error: missing `.flutter-plugins-dependencies` fails `android_pin`. ([android-model.md](android-model.md#what-you-run-and-what-you-check-in))
-2. Keep the two Java 21+ tool JDK lines in `.bazelrc`: `common --tool_java_language_version=25` and `common --tool_java_runtime_version=remotejdk_25`. Usual error: `UnsupportedClassVersionError` or `could not locate class file for java.lang.Record`. ([.bazelrc](../README.md#bazelrc))
+2. No `--tool_java_*` lines are needed in `.bazelrc` (the Android tools select Java 17+ automatically; existing `.bazelrc` pins at `17`, `21`, or `25` continue to work). If your own Java/Kotlin code needs a newer source version, set `common --java_language_version=17` (or newer). ([.bazelrc](../README.md#bazelrc))
 3. Add `rules_kotlin` (`2.4.20`, min `2.3.0`) and `android_model` to `MODULE.bazel` (`android_model = use_extension("@rules_flutter//flutter:extensions.bzl", "android_model")`, `android_model.pin(model = "//:android_model.json")`, `use_repo(android_model, "android_model")`, `register_toolchains("@android_model//:kotlin_toolchain")`), and in `BUILD.bazel` add `load("@rules_flutter//flutter:android.bzl", "flutter_android_pin")`, `load("@android_model//:defs.bzl", "flutter_android_app")`, `flutter_android_pin(name = "android_pin")`, and `flutter_android_app(name = "app", application = ":my_app")` **before** pinning `android_model.json`. Usual error: `rules_kotlin` < `2.3.0` rejects Kotlin 2.4 metadata. ([Android](../README.md#android))
 4. Generate and commit `android_model.json`: `bazel run //:android_pin`. Usual error: `android_model.json is stale` when Gradle files or Android plugins change. ([android-model.md](android-model.md#what-you-run-and-what-you-check-in))
 5. Build or install: `bazel build --repo_env=ANDROID_HOME="$ANDROID_HOME" //:app` (`//:app_apk` for one APK, `bazel run //:app_install` for device). Usual error: `ANDROID_HOME is not set` or missing SDK package (`sdkmanager ...`). ([Without the Android SDK](android-model.md#without-the-android-sdk))

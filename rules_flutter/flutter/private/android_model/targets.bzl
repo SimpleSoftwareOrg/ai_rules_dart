@@ -21,6 +21,8 @@ load(
     "flutter_android_debug_key",
     "rdf_aapt2_link",
     "rdf_aar_parts",
+    "rdf_android_sign_args",
+    "rdf_android_tool",
     "rdf_apk",
     "rdf_app_symbols",
     "rdf_app_version",
@@ -57,16 +59,33 @@ _TOOL_SOURCES = ["Aar.java", "AndroidTool.java", "Apk.java", "AppVersion.java", 
 # libraries, code assets).
 _DART_ABIS = ["armeabi-v7a", "arm64-v8a", "x86_64"]
 
-def _sign_property(args):
-    """What a sign program signs, as a system property of the program itself.
-
-    The program then signs the same files however it is started (`bazel run`, or a test that runs
-    it), which `args` of the target would not give: those reach only `bazel run`.
-    """
-    for a in args:
-        if "," in a or " " in a.replace("$(rootpath ", ""):
-            fail("android_model: the sign program cannot be told `%s` (a comma or a space in a path or a name)" % a)
-    return "-Drules_flutter.sign=" + ",".join(args)
+def _add_sign_target(tool_name, hub, data, sign_args, visibility, common_attrs):
+    """Defines a JDK-transitioned Sign target keeping APK/bundle `data` in the caller configuration."""
+    args_name = tool_name + "_args"
+    pkg = native.package_name()
+    sign_file = (pkg + "/" if pkg else "") + args_name + ".sign_args"
+    rdf_android_sign_args(
+        name = args_name,
+        args_list = sign_args,
+        data = data,
+        tags = ["manual"],
+        visibility = ["//visibility:private"],
+    )
+    java_binary(
+        name = tool_name + "_raw",
+        main_class = "rules_flutter.android.Sign",
+        runtime_deps = [hub + "tool_lib"],
+        jvm_flags = ["-Drules_flutter.sign_file=" + sign_file],
+        tags = ["manual"],
+        visibility = ["//visibility:private"],
+    )
+    rdf_android_tool(
+        name = tool_name,
+        binary = ":" + tool_name + "_raw",
+        data = data + [":" + args_name],
+        visibility = visibility,
+        **common_attrs
+    )
 
 def _dart_abis(abis):
     """The ABIs the Dart payload is built for: those of the app, or the first when it names none of them."""
@@ -859,16 +878,24 @@ def android_model_hub_targets(name, model, info):
         deps = [":tool_libs"],
     )
     java_binary(
-        name = "tool",
+        name = "tool_raw",
         main_class = "rules_flutter.android.AndroidTool",
         jvm_flags = ["-Xshare:auto", "-XX:+UseParallelGC", "-Xss4m"],
         runtime_deps = [":tool_lib"],
     )
+    rdf_android_tool(
+        name = "tool",
+        binary = ":tool_raw",
+    )
     java_binary(
-        name = "tool_once",
+        name = "tool_once_raw",
         main_class = "rules_flutter.android.AndroidTool",
         jvm_flags = ["-Xshare:auto", "-XX:TieredStopAtLevel=1", "-XX:+UseSerialGC"],
         runtime_deps = [":tool_lib"],
+    )
+    rdf_android_tool(
+        name = "tool_once",
+        binary = ":tool_once_raw",
     )
     aapt2 = model["tool_classpaths"]["aapt2_" + info["host_os"]][0]
     native.alias(name = "aapt2", actual = "@%s//:x/aapt2%s" % (artifact_repo(aapt2), info["exe"]))
@@ -2249,9 +2276,15 @@ def android_model_app(
     if sign_here:
         # `bazel run :<name>_install`: sends the APKs that changed to the device and starts the app.
         java_binary(
-            name = name + "_install",
+            name = name + "_install_raw",
             main_class = "rules_flutter.android.Install",
             runtime_deps = [Label("//flutter/private/android_model/tools:install_lib")],
+            tags = ["manual"],
+            visibility = ["//visibility:private"],
+        )
+        rdf_android_tool(
+            name = name + "_install",
+            binary = ":" + name + "_install_raw",
             data = install_data,
             args = ["--package", v["application_id"]] + install,
             visibility = visibility,
@@ -2268,24 +2301,22 @@ def android_model_app(
         apk_args = []
         for o in outputs:
             apk_args += ["--apk", "%s=$(rootpath :%s_apk%s)" % ("app%s-%s.apk" % (("-" + o.abis[0]) if o.suffix else "", _dashed(v)), name, o.suffix)]
-        java_binary(
-            name = name + "_sign",
-            main_class = "rules_flutter.android.Sign",
-            runtime_deps = [hub + "tool_lib"],
+        _add_sign_target(
+            tool_name = name + "_sign",
+            hub = hub,
             data = [":" + name + "_apk" + o.suffix for o in outputs],
-            jvm_flags = [_sign_property(sign_args + apk_args)],
+            sign_args = sign_args + apk_args,
             visibility = visibility,
-            **t
+            common_attrs = t,
         )
 
         # `bazel run :<name>_bundle_sign`: the same for the app bundle.
-        java_binary(
-            name = name + "_bundle_sign",
-            main_class = "rules_flutter.android.Sign",
-            runtime_deps = [hub + "tool_lib"],
+        _add_sign_target(
+            tool_name = name + "_bundle_sign",
+            hub = hub,
             data = [":" + name + "_bundle"],
-            jvm_flags = [_sign_property(sign_args + ["--bundle", "%s/app-%s.aab=$(rootpath :%s_bundle)" % (_camel(v), _dashed(v), name)])],
+            sign_args = sign_args + ["--bundle", "%s/app-%s.aab=$(rootpath :%s_bundle)" % (_camel(v), _dashed(v), name)],
             visibility = visibility,
-            **t
+            common_attrs = t,
         )
     return struct(apk = ":" + name + "_apk", application_id = v["application_id"])
