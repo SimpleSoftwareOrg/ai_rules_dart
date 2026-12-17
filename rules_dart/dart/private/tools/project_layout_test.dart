@@ -337,4 +337,19 @@ void main() {
       );
     });
   });
+
+  test('countManifestOwnDartFiles counts only own .dart records', () {
+    expect(
+      countManifestOwnDartFiles(
+        'name\tt\n'
+        'file\t/in/a.dart\tpkg/a/lib/a.dart\t\t0\n'
+        'file\t/in/b.dart\tpkg/b/lib/b.dart\t\t0\n'
+        'own\t/in/a.dart\tpkg/a/lib/a.dart\n'
+        'own\t/in/c.dart\tpkg/a/lib/c.dart\r\n'
+        'own\t/in/asset.txt\tpkg/a/lib/asset.txt\n'
+        'options\t/in/analysis_options.yaml\tanalysis_options.yaml\n',
+      ),
+      2,
+    );
+  });
 }

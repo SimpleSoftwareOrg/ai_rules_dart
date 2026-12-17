@@ -1271,7 +1271,10 @@ Both run as persistent workers that keep state between requests:
   package of 2,048 or more sources) keeps the analyzer's parsed units, linked
   libraries and diagnostics, within 1024 MB
   (`--worker_extra_flag=DartAnalyze=--analysis-cache-mb=N`, `0` turns it off).
-  It keeps each package of 1,024 or more files
+  It skips the store for requests with fewer than 16 non-`.sum` inputs
+  (`--analysis-store-min-inputs=N`, `0` uses the store for every request), so
+  small targets do not pay per-summary key hashing across large dependency
+  closures. It keeps each package of 1,024 or more files
   (`--analysis-session-min-files=N`) open between builds, so a body edit in a
   20,000-file package is checked in about a quarter of a second, within
   30,000 files per worker (`--analysis-session-files=N`, about 25 KB each,

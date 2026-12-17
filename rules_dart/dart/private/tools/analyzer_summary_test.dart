@@ -16,7 +16,7 @@ import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 import 'analysis_baseline.dart' show AnalysisBaseline, BaselineException;
-import 'analysis_cache.dart' show AnalysisCache;
+import 'analysis_cache.dart' show AnalysisCache, AnalyzeShortDir;
 import 'analysis_model.dart' show AnalysisFinding, AnalyzerArgs;
 import 'analyzer_summary.dart'
     show
@@ -33,6 +33,7 @@ import 'analyzer_summary.dart'
         onResolveDirectoryLinks,
         packageRootUri,
         reanchorThroughSymlink,
+        remapRequestPaths,
         reportAnalyzeFindings,
         resolveProjectSource,
         runCachedRequest,
@@ -323,6 +324,247 @@ void main() {
           reason: 'pathToUri round-trip must recover the package: URI',
         );
       }
+    });
+
+    test('blocks restricted-root boundary and prefix edge cases even when listed in allowedFiles across POSIX and Windows contexts', () {
+      final posixCtx = p.Context(style: p.Style.posix, current: '/work/proj');
+      final posixMem = MemoryResourceProvider(context: posixCtx);
+      posixMem.newFile('/tmp/restrict/secret.sum', 'secret');
+      posixMem.newFile('/tmp/restrict/allowed.dart', 'int a = 1;');
+      posixMem.newFile('/tmp/restricted/dep.sum', 'ok');
+      posixMem.newFile('/tmp/restrict_2/dep.sum', 'ok2');
+
+      final posixBounded = BoundedResourceProvider(
+        posixMem,
+        primaryRoot: '/work/proj',
+        boundaryRoots: {'/work/proj'},
+        allowedFiles: {
+          '/tmp/restrict/secret.sum',
+          '/tmp/restrict/allowed.dart',
+          '/tmp/restricted/dep.sum',
+          '/tmp/restrict_2/dep.sum',
+        },
+        restrictedRoot: '/tmp/restrict',
+        allowedUnderRestrictedRoot: {'/tmp/restrict/allowed.dart'},
+      );
+
+      expect(posixBounded.isBlockedPath('/tmp/restrict/secret.sum'), isTrue);
+      expect(posixBounded.getFile('/tmp/restrict/secret.sum').exists, isFalse);
+      expect(
+        () =>
+            posixBounded.getFile('/tmp/restrict/secret.sum').readAsBytesSync(),
+        throwsA(isA<fs.FileSystemException>()),
+      );
+      expect(posixBounded.isBlockedPath('/tmp/restrict/allowed.dart'), isFalse);
+      expect(posixBounded.getFile('/tmp/restrict/allowed.dart').exists, isTrue);
+      expect(posixBounded.isBlockedPath('/tmp/restricted/dep.sum'), isFalse);
+      expect(posixBounded.getFile('/tmp/restricted/dep.sum').exists, isTrue);
+      expect(posixBounded.isBlockedPath('/tmp/restrict_2/dep.sum'), isFalse);
+      expect(posixBounded.getFile('/tmp/restrict_2/dep.sum').exists, isTrue);
+
+      // Root `'/'` as a restricted root blocks everything outside allowedUnderRestrictedRoot.
+      final rootMem = MemoryResourceProvider(context: posixCtx);
+      rootMem.newFile('/secret.sum', 'secret');
+      rootMem.newFile('/allowed.dart', 'int ok = 1;');
+      final rootBounded = BoundedResourceProvider(
+        rootMem,
+        primaryRoot: '/work/proj',
+        boundaryRoots: {'/work/proj'},
+        allowedFiles: {'/secret.sum', '/allowed.dart'},
+        restrictedRoot: '/',
+        allowedUnderRestrictedRoot: {'/allowed.dart'},
+      );
+      expect(rootBounded.isBlockedPath('/secret.sum'), isTrue);
+      expect(rootBounded.isBlockedPath('/allowed.dart'), isFalse);
+
+      // Windows context preserves case-insensitive isWithin and backslash boundaries.
+      final winCtx = p.Context(
+        style: p.Style.windows,
+        current: r'D:\work\proj',
+      );
+      final winMem = MemoryResourceProvider(context: winCtx);
+      winMem.newFile(r'C:\restrict\secret.sum', 'secret');
+      winMem.newFile(r'C:\restrict\allowed.dart', 'int a = 1;');
+      winMem.newFile(r'C:\restricted\dep.sum', 'ok');
+
+      final winBounded = BoundedResourceProvider(
+        winMem,
+        primaryRoot: r'D:\work\proj',
+        boundaryRoots: {r'D:\work\proj'},
+        allowedFiles: {
+          r'C:\restrict\secret.sum',
+          r'c:\restrict\case.sum',
+          r'C:\restrict\allowed.dart',
+          r'C:\restricted\dep.sum',
+        },
+        restrictedRoot: r'C:\restrict',
+        allowedUnderRestrictedRoot: {r'C:\restrict\allowed.dart'},
+      );
+
+      expect(winBounded.isBlockedPath(r'C:\restrict\secret.sum'), isTrue);
+      expect(winBounded.isBlockedPath(r'c:\restrict\case.sum'), isTrue);
+      expect(winBounded.getFile(r'C:\restrict\secret.sum').exists, isFalse);
+      expect(
+        () => winBounded.getFile(r'C:\restrict\secret.sum').readAsBytesSync(),
+        throwsA(isA<fs.FileSystemException>()),
+      );
+      expect(winBounded.isBlockedPath(r'C:\restrict\allowed.dart'), isFalse);
+      expect(winBounded.isBlockedPath(r'C:\restricted\dep.sum'), isFalse);
+      expect(winBounded.getFile(r'C:\restricted\dep.sum').exists, isTrue);
+    });
+
+    test('pre-reading summaries does not bypass restrictedRoot when a summary path sits under src/', () async {
+      final Directory sdkDir = File(Platform.resolvedExecutable).parent.parent;
+      final String caseDir = Directory(
+        p.join(tempDir.path, 'restricted_summary_case'),
+      ).path;
+      Directory(caseDir).createSync(recursive: true);
+
+      final sdkSummary = File(p.join(caseDir, 'sdk.sum'));
+      expect(
+        await runSingleRequest(
+          ['sdk', '--sdk', sdkDir.path, '--out', sdkSummary.path],
+          outSink: StringBuffer(),
+          errSink: StringBuffer(),
+          resourceProvider: PhysicalResourceProvider.INSTANCE,
+        ),
+        0,
+      );
+
+      final depDir = Directory(p.join(caseDir, 'dep'))..createSync();
+      final depSrc = File(p.join(depDir.path, 'lib', 'dep.dart'))
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync('int depVal() => 1;\n');
+      final depPkg =
+          File(p.join(depDir.path, '.dart_tool', 'package_config.json'))
+            ..parent.createSync(recursive: true)
+            ..writeAsStringSync(
+              jsonEncode({
+                'configVersion': 2,
+                'packages': [
+                  {
+                    'name': 'dep',
+                    'rootUri': p.toUri(depDir.path).toString(),
+                    'packageUri': 'lib/',
+                    'languageVersion': '3.0',
+                  },
+                ],
+              }),
+            );
+      final depSummary = File(p.join(caseDir, 'dep.sum'));
+      expect(
+        await runSingleRequest(
+          [
+            'summarize',
+            '--sdk',
+            sdkDir.path,
+            '--sdk-summary',
+            sdkSummary.path,
+            '--packages',
+            depPkg.path,
+            '--source',
+            depSrc.path,
+            '--uri',
+            'package:dep/dep.dart',
+            '--out',
+            depSummary.path,
+          ],
+          outSink: StringBuffer(),
+          errSink: StringBuffer(),
+          resourceProvider: PhysicalResourceProvider.INSTANCE,
+        ),
+        0,
+      );
+
+      final projDir = Directory(p.join(caseDir, 'proj'))..createSync();
+      final appSrc = File(p.join(projDir.path, 'lib', 'app.dart'))
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(
+          "import 'package:dep/dep.dart';\nint f() => depVal();\n",
+        );
+      final projPkg =
+          File(p.join(projDir.path, '.dart_tool', 'package_config.json'))
+            ..parent.createSync(recursive: true)
+            ..writeAsStringSync(
+              jsonEncode({
+                'configVersion': 2,
+                'packages': [
+                  {
+                    'name': 'proj',
+                    'rootUri': p.toUri(projDir.path).toString(),
+                    'packageUri': 'lib/',
+                    'languageVersion': '3.0',
+                  },
+                ],
+              }),
+            );
+
+      // In `summarize`, `inferSummarizeRoot` returns `<proj>/lib`, so
+      // `restrictedRoot` is `<proj>/lib/lib` and `allowedUnderRestrictedRoot`
+      // contains only `--source`/`--dep-source`. A `--summary` under
+      // `<proj>/lib/lib/` must still be blocked even though `allowedFiles`
+      // includes `--summary` paths.
+      final secretSummary =
+          File(p.join(projDir.path, 'lib', 'lib', 'secret.sum'))
+            ..parent.createSync(recursive: true)
+            ..writeAsBytesSync(depSummary.readAsBytesSync());
+      await expectLater(
+        () => runSingleRequest(
+          [
+            'summarize',
+            '--sdk',
+            sdkDir.path,
+            '--sdk-summary',
+            sdkSummary.path,
+            '--packages',
+            projPkg.path,
+            '--summary',
+            secretSummary.path,
+            '--source',
+            appSrc.path,
+            '--uri',
+            'package:proj/app.dart',
+            '--out',
+            p.join(caseDir, 'blocked.sum'),
+          ],
+          outSink: StringBuffer(),
+          errSink: StringBuffer(),
+          resourceProvider: PhysicalResourceProvider.INSTANCE,
+        ),
+        throwsA(isA<fs.FileSystemException>()),
+      );
+
+      // A summary under `<proj>/lib/lib_extra/` (sibling prefix of
+      // `restrictedRoot`) is NOT under `restrictedRoot` and succeeds.
+      final siblingSummary =
+          File(p.join(projDir.path, 'lib', 'lib_extra', 'dep.sum'))
+            ..parent.createSync(recursive: true)
+            ..writeAsBytesSync(depSummary.readAsBytesSync());
+      final out = StringBuffer();
+      final err = StringBuffer();
+      final int ok = await runSingleRequest(
+        [
+          'summarize',
+          '--sdk',
+          sdkDir.path,
+          '--sdk-summary',
+          sdkSummary.path,
+          '--packages',
+          projPkg.path,
+          '--summary',
+          siblingSummary.path,
+          '--source',
+          appSrc.path,
+          '--uri',
+          'package:proj/app.dart',
+          '--out',
+          p.join(caseDir, 'ok.sum'),
+        ],
+        outSink: out,
+        errSink: err,
+        resourceProvider: PhysicalResourceProvider.INSTANCE,
+      );
+      expect(ok, 0, reason: '$out\n$err');
     });
   });
 
@@ -1315,7 +1557,11 @@ void _defineSymlinkCacheTests(Directory Function() currentTemp) {
         );
       final String project = p.join(base.path, 'out', 'app.stage', 'app.proj');
       final stamp = File(p.join(base.path, 'out', 'app.analyzed'));
-      final cache = AnalysisCache(maxBytes: 256 << 20, sessionMinFiles: 1);
+      final cache = AnalysisCache(
+        maxBytes: 256 << 20,
+        sessionMinFiles: 1,
+        storeMinInputs: 0,
+      );
 
       Map<String, Uint8List> readDigests() => {
         for (final String path in [
@@ -1374,6 +1620,119 @@ void _defineSymlinkCacheTests(Directory Function() currentTemp) {
       );
       expect(out2.toString(), contains('undefined_function'));
       await cache.clear();
+    });
+
+    test('sessionless analyze lays out under short directory, removes layout, and maps POSIX and Windows paths', () async {
+      // Pure path mapping handles both native Windows `\` and guard `/`.
+      expect(
+        remapRequestPaths(
+          r'error at C:\tmp\rules_dart_analyze\s.0\app.proj\src\a.dart '
+          'and C:/tmp/rules_dart_analyze/s.0/app.proj/src/b.dart',
+          from: r'C:\tmp\rules_dart_analyze\s.0',
+          to: r'D:\b\execroot\_main\bazel-out\x64\bin\deep\app.stage',
+        ),
+        r'error at D:\b\execroot\_main\bazel-out\x64\bin\deep\app.stage\app.proj\src\a.dart '
+        'and D:/b/execroot/_main/bazel-out/x64/bin/deep/app.stage/app.proj/src/b.dart',
+      );
+      expect(
+        remapRequestPaths(
+          'error at /tmp/rda_123/app.proj/src/a.dart',
+          from: '/tmp/rda_123',
+          to: '/execroot/_main/bazel-out/k8-fastbuild/bin/deep/app.stage',
+        ),
+        'error at /execroot/_main/bazel-out/k8-fastbuild/bin/deep/app.stage/app.proj/src/a.dart',
+      );
+
+      final Directory sdkDir = File(Platform.resolvedExecutable).parent.parent;
+      final base = Directory(p.join(currentTemp().path, 'short_sessionless'))
+        ..createSync(recursive: true);
+      final sdkSummary = File(p.join(base.path, 'sdk.sum'));
+      final err = StringBuffer();
+      expect(
+        await runSingleRequest(
+          ['sdk', '--sdk', sdkDir.path, '--out', sdkSummary.path],
+          outSink: err,
+          errSink: err,
+          resourceProvider: PhysicalResourceProvider.INSTANCE,
+        ),
+        0,
+        reason: '$err',
+      );
+
+      final srcA = File(p.join(base.path, 'in', 'a.dart'))
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync("import 'file:///etc/hosts';\nint f() => 1;\n");
+      final opts = File(p.join(base.path, 'in', 'analysis_options.yaml'))
+        ..writeAsStringSync('linter:\n  rules: []\n');
+      final manifest = File(p.join(base.path, 'out', 'app.layout'))
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(
+          'name\tapp\n'
+          'sdk\t${Platform.version.split(' ').first}\n'
+          'named\t0\n'
+          'pkg\tapp\tpkg/app\t3.0\t\n'
+          'file\t${srcA.path}\tpkg/app/lib/a.dart\t\t0\n'
+          'file\t${opts.path}\tanalysis_options.yaml\t\t0\n'
+          'own\t${srcA.path}\tpkg/app/lib/a.dart\n'
+          'options\t${opts.path}\tanalysis_options.yaml\n',
+        );
+      final String deepStage = p.join(
+        base.path,
+        'very',
+        'deep',
+        'stage',
+        'dir',
+      );
+      final String deepProject = p.join(deepStage, 'app.proj');
+      final stamp = File(p.join(base.path, 'out', 'app.analyzed'));
+
+      final shortTmp = Directory(p.join(base.path, 'short_tmp'))..createSync();
+      final shortDir = AnalyzeShortDir(tempDir: shortTmp.path);
+      final outSink = StringBuffer();
+      final errSink = StringBuffer();
+      final int code = await runSingleRequest(
+        [
+          'analyze',
+          '--sdk',
+          sdkDir.path,
+          '--layout',
+          manifest.path,
+          '--project',
+          deepProject,
+          '--stamp',
+          stamp.path,
+          '--sdk-summary',
+          sdkSummary.path,
+          '--source',
+          'src/pkg/app/lib/a.dart',
+        ],
+        outSink: outSink,
+        errSink: errSink,
+        resourceProvider: PhysicalResourceProvider.INSTANCE,
+        shortDir: shortDir,
+      );
+      expect(code, 1);
+      expect(Directory(deepStage).existsSync(), isFalse);
+      expect(
+        errSink.toString().replaceAll(r'\', '/'),
+        contains(deepProject.replaceAll(r'\', '/')),
+      );
+      expect(
+        errSink.toString().replaceAll(r'\', '/'),
+        isNot(contains(shortTmp.path.replaceAll(r'\', '/'))),
+      );
+      final String analyzeRoot = p.join(shortTmp.path, 'rules_dart_analyze');
+      final List<FileSystemEntity> slots = Directory(analyzeRoot).listSync();
+      expect(slots, hasLength(1));
+      expect(
+        Directory(slots.single.path)
+            .listSync()
+            .map((e) => p.basename(e.path))
+            .toList(),
+        ['.lock'],
+      );
+      await shortDir.close();
+      expect(Directory(analyzeRoot).listSync(), isEmpty);
     });
 
     test('re-anchors allowedFiles traversing a symlink into primaryRoot so restrictedRoot and isBoundaryFolder still apply', () {
