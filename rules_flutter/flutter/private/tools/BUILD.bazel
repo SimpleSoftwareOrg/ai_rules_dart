@@ -41,6 +41,7 @@ exports_files(
         "macho_stub.dart",
         "merge_plists.dart",
         "plist_parse.dart",
+        "plist_values.dart",
         "registrant_check.dart",
         "web_guard.dart",
         "web_template.dart",
@@ -298,6 +299,16 @@ dart_binary(
     visibility = ["//flutter:__subpackages__"],
 )
 
+dart_binary(
+    name = "plist_values",
+    srcs = ["plist_parse.dart"],
+    compile_mode = "exe",
+    main = "plist_values.dart",
+    modular_kernel = False,
+    target_compatible_with = HOST_COMPATIBLE,
+    visibility = ["//flutter:__subpackages__"],
+)
+
 flutter_sdk_kernel_binary(
     name = "web_template",
     main = "web_template.dart",
@@ -353,6 +364,7 @@ _UNIT_TESTS = {
     "macho_section_type_test": ("macho_edit.dart", []),
     "sha256_test": ("sha256.dart", []),
     "merge_plists_test": ("merge_plists.dart", []),
+    "plist_values_test": ("plist_values.dart", []),
     "ipad_app_icon_test": ("ipad_app_icon.dart", []),
     "apple_bundle_version_test": ("apple_bundle_version.dart", []),
     "registrant_check_test": ("registrant_check.dart", []),
@@ -495,6 +507,7 @@ _TOOL_SRCS = {
     ],
     "web_guard.dart": ["directive_guard.dart"],
     "bundle_app.dart": ["chmod.dart"],
+    "plist_values.dart": ["plist_parse.dart"],
 }
 
 _TEST_DATA = {

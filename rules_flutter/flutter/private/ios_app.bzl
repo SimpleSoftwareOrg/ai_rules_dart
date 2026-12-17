@@ -7,7 +7,6 @@ public names back and re-exports them, so user BUILD files are unaffected.
 Usage: see flutter/ios.bzl for public API.
 """
 
-load("@bazel_skylib//rules:expand_template.bzl", "expand_template")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_apple//apple:apple.bzl", "apple_dynamic_framework_import", "apple_dynamic_xcframework_import")
 load("@rules_apple//apple:ios.bzl", "ios_application")
@@ -30,6 +29,7 @@ load(
 )
 load("//flutter/private:flutter_ios_registrant.bzl", _flutter_ios_registrant_rule = "flutter_ios_registrant")
 load("//flutter/private:flutter_plist_merge.bzl", _flutter_entitlements_merge = "flutter_entitlements_merge", _flutter_plist_merge = "flutter_plist_merge")
+load("//flutter/private:flutter_plist_values.bzl", _flutter_apple_plist_values_internal = "flutter_apple_plist_values_internal")
 load("//flutter/private:ios_entitlements.bzl", "resolve_ios_entitlements")
 load("//flutter/private:ipad_app_icon.bzl", "flutter_ipad_app_icons")
 load("//flutter/private:runner_module.bzl", "runner_module_name")
@@ -101,8 +101,15 @@ def flutter_ios_engine(name, backend = "rules_apple", **kwargs):
         **kwargs
     )
 
-def _ios_resolve_entitlements(name, entitlements, additional_entitlements, internal_tags):
-    """Discovers the Runner entitlements and folds the app's additions in.
+def _ios_resolve_entitlements(
+        name,
+        entitlements,
+        additional_entitlements,
+        info_plist_values,
+        info_plist_value_files,
+        development_language,
+        internal_tags):
+    """Discovers the Runner entitlements, substitutes variables, and merges additions.
 
     `base` may legitimately be None here: an iOS app without Xcode
     capabilities ships no entitlements file, and then the additions are the
@@ -115,11 +122,38 @@ def _ios_resolve_entitlements(name, entitlements, additional_entitlements, inter
             allow_empty = True,
         ) else None,
     )
+    if resolved != None:
+        _flutter_apple_plist_values_internal(
+            name = "__%s_entitlements_base" % name,
+            src = resolved,
+            values = info_plist_values,
+            value_files = info_plist_value_files,
+            development_language = development_language,
+            tags = internal_tags,
+            visibility = ["//visibility:private"],
+        )
+        resolved = "__%s_entitlements_base" % name
     if additional_entitlements:
+        if type(additional_entitlements) == "list":
+            resolved_additions = []
+            for idx, addition in enumerate(additional_entitlements):
+                add_target = "__%s_entitlements_addition_%d" % (name, idx)
+                _flutter_apple_plist_values_internal(
+                    name = add_target,
+                    src = addition,
+                    values = info_plist_values,
+                    value_files = info_plist_value_files,
+                    development_language = development_language,
+                    tags = internal_tags,
+                    visibility = ["//visibility:private"],
+                )
+                resolved_additions.append(":" + add_target)
+        else:
+            resolved_additions = additional_entitlements
         _flutter_entitlements_merge(
             name = "__%s_entitlements" % name,
             base = resolved,
-            additions = additional_entitlements,
+            additions = resolved_additions,
             tags = internal_tags,
             visibility = ["//visibility:private"],
         )
@@ -319,25 +353,33 @@ def _ios_discover_runner_srcs(srcs):
              "Run 'flutter create --platforms=ios .' to generate runner files.")
     return runner_srcs
 
-def _ios_resolve_info_plist(name, info_plist, module_name, internal_tags):
-    """Preprocesses the Info.plist to resolve Xcode variables rules_apple misses.
+def _ios_resolve_info_plist(
+        name,
+        info_plist,
+        module_name,
+        info_plist_values,
+        info_plist_value_files,
+        development_language,
+        internal_tags):
+    """Preprocesses the Info.plist to resolve Xcode and user variables.
 
     The Flutter build variables stay for `apple_info_plist_version`, which
     sets them from the app's version.
     """
-    if info_plist:
-        return info_plist
-    expand_template(
+    template = info_plist if info_plist else "ios/Runner/Info.plist"
+    _flutter_apple_plist_values_internal(
         name = "__%s_info_plist" % name,
-        template = "ios/Runner/Info.plist",
-        out = "__%s_Info.plist" % name,
-        substitutions = {
-            "$(DEVELOPMENT_LANGUAGE)": "en",
+        src = template,
+        values = info_plist_values,
+        value_files = info_plist_value_files,
+        development_language = development_language,
+        default_values = {
             # UISceneDelegateClassName is <module>.SceneDelegate: the
             # flutter create SceneDelegate carries no @objc, so its
             # runtime name is module-qualified and must track module_name.
-            "$(PRODUCT_MODULE_NAME)": module_name,
+            "PRODUCT_MODULE_NAME": module_name,
         },
+        preserve_vars = ["FLUTTER_BUILD_NAME", "FLUTTER_BUILD_NUMBER"],
         tags = internal_tags,
         visibility = ["//visibility:private"],
     )
@@ -717,6 +759,9 @@ def flutter_ios_app(
         app_name = None,
         minimum_os_version = None,
         info_plist = None,
+        info_plist_values = {},
+        info_plist_value_files = {},
+        development_language = "en",
         version = None,
         launch_storyboard = None,
         entitlements = None,
@@ -791,13 +836,24 @@ def flutter_ios_app(
         app_name: User-facing display name. Defaults to name.
         minimum_os_version: Minimum iOS version. Defaults to `IOS_MINIMUM_OS_VERSION`.
         info_plist: Override conventional ios/Runner/Info.plist. The macro
-            substitutes `$(PRODUCT_MODULE_NAME)` in the conventional plist
-            with the runner's module name; an overriding plist that spells
-            `UISceneDelegateClassName` out as `Runner.SceneDelegate` will not
-            find the scene delegate. Keep the `$(PRODUCT_MODULE_NAME)`
+            substitutes `$(PRODUCT_MODULE_NAME)` with the runner's module name
+            (unless overridden in `info_plist_values`); an overriding plist
+            that spells `UISceneDelegateClassName` out as `Runner.SceneDelegate`
+            will not find the scene delegate. Keep the `$(PRODUCT_MODULE_NAME)`
             variable, or write `<name>.SceneDelegate`. A device build adds
             `UIRequiredDeviceCapabilities = [arm64]`, as Xcode does, unless
             the plist declares that key; a declared value is kept as it is.
+        info_plist_values: Mapping from `$(VAR)` / `${VAR}` placeholder names
+            to replacement strings applied to `Info.plist` and entitlements
+            files. Values are XML-escaped and cannot contain nested `$(...)` or
+            `${...}` references. Accepts `select()`.
+        info_plist_value_files: Mapping from placeholder variable names to
+            single-file labels whose contents provide the replacement strings
+            (read inside the build action so contents never appear on the
+            command line). Values are embedded in the built app and remote
+            cache, so they are not secrets.
+        development_language: Replacement for `$(DEVELOPMENT_LANGUAGE)` in
+            `Info.plist`. Defaults to `"en"`.
         version: The bundle's version target (`AppleBundleVersionInfo`, such
             as an `apple_bundle_version`). Defaults to `<name>_version`, a
             `flutter_apple_bundle_version` of `application`: the pubspec's
@@ -831,7 +887,11 @@ def flutter_ios_app(
             base already declares with the same value is deduped; a
             different value is a hard error naming the key and both files.
             Works when the app ships no entitlements file at all, in which
-            case the additions become the entitlements.
+            case the additions become the entitlements. When given as a list,
+            placeholders in each file are substituted using
+            `info_plist_values` / `info_plist_value_files`; a `select()` value
+            is forwarded unmodified to the merge step (wrap selected targets
+            with `flutter_apple_plist_values` if they contain placeholders).
         provisioning_profile: A `.mobileprovision` file (usually a
             `local_provisioning_profile` target) to sign a device build
             with. Required for device builds (`--ios_multi_cpus=arm64`) and
@@ -961,6 +1021,9 @@ def flutter_ios_app(
         app_name = app_name,
         minimum_os_version = minimum_os_version,
         info_plist = info_plist,
+        info_plist_values = info_plist_values,
+        info_plist_value_files = info_plist_value_files,
+        development_language = development_language,
         version = version,
         launch_storyboard = launch_storyboard,
         entitlements = entitlements,
@@ -992,6 +1055,9 @@ def flutter_ios_app_for_model(
         app_name = None,
         minimum_os_version = None,
         info_plist = None,
+        info_plist_values = {},
+        info_plist_value_files = {},
+        development_language = "en",
         version = None,
         launch_storyboard = None,
         entitlements = None,
@@ -1025,6 +1091,9 @@ def flutter_ios_app_for_model(
         app_name: Display name override.
         minimum_os_version: Minimum iOS deployment target.
         info_plist: Custom Info.plist label.
+        info_plist_values: Placeholder variable values for `Info.plist` and entitlements.
+        info_plist_value_files: File-backed placeholder variable values for `Info.plist` and entitlements.
+        development_language: Replacement for `$(DEVELOPMENT_LANGUAGE)`.
         version: Version target or `.json` file label.
         launch_storyboard: LaunchScreen.storyboard label override.
         entitlements: Entitlements plist label.
@@ -1054,6 +1123,7 @@ def flutter_ios_app_for_model(
     # files they name need no "not bundled" warning.
     used_files = [
         info_plist,
+        info_plist_value_files,
         version,
         launch_storyboard,
         entitlements,
@@ -1103,7 +1173,15 @@ def flutter_ios_app_for_model(
     # pipeline still injects `get-task-allow=true` for debug builds.
     # `False` ships none although the file exists — see
     # `resolve_ios_entitlements` for the device build that needs it.
-    entitlements = _ios_resolve_entitlements(name, entitlements, additional_entitlements, meta.internal_tags)
+    entitlements = _ios_resolve_entitlements(
+        name,
+        entitlements,
+        additional_entitlements,
+        info_plist_values,
+        info_plist_value_files,
+        development_language,
+        meta.internal_tags,
+    )
 
     # The app icon: the conventional catalog `flutter create` writes, unless
     # the caller named something else. Discovered for the same reason the
@@ -1180,7 +1258,15 @@ def flutter_ios_app_for_model(
 
     # 8. Info.plist — preprocess to resolve Xcode variables that rules_apple
     #    doesn't handle.
-    actual_info_plist = _ios_resolve_info_plist(name, info_plist, module_name, meta.internal_tags)
+    actual_info_plist = _ios_resolve_info_plist(
+        name,
+        info_plist,
+        module_name,
+        info_plist_values,
+        info_plist_value_files,
+        development_language,
+        meta.internal_tags,
+    )
 
     # 9. Version — make the default version from the application if not provided.
     version = _ios_resolve_version(name, application, version, meta.internal_tags, minimum_os_version = minimum_os_version, visibility = meta.visibility)

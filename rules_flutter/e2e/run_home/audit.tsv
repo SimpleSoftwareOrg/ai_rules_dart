@@ -26,6 +26,7 @@
 @rules_flutter//flutter/private/tools:macho_fat_archive_test	unit test of the fat-archive writer; runs on the host, spawns no CLI
 @rules_flutter//flutter/private/tools:merge_android_manifests	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:merge_plists	exec build tool (AOT); outputs only, no CLI spawn
+@rules_flutter//flutter/private/tools:plist_values	exec build tool (AOT); substitutes Info.plist and entitlements variables, outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:pub_runner	exec runner for //flutter:pub; covered via the //flutter:pub registry row
 @rules_flutter//flutter/private/tools:flutter_test_runner	exec runner for flutter_test; covered via the widget_test registry rows
 @rules_flutter//flutter/private/tools:flutter_integration_test_runner	exec runner for flutter_integration_test; covered via the app_test registry rows
@@ -74,6 +75,7 @@
 @rules_flutter//flutter/private/tools:merge_android_manifests_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:merge_plists_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:native_exe_output_test	Dart unit test; no CLI spawn
+@rules_flutter//flutter/private/tools:plist_values_test	Dart unit test over a temporary directory; no CLI spawn
 @rules_flutter//flutter/private/tools:registrant_check_test	Dart unit test over a temporary directory; no CLI spawn
 @rules_flutter//flutter/private/tools:run_home_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:sha256_test	Dart unit test; no CLI spawn

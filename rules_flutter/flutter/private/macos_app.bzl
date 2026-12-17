@@ -26,6 +26,7 @@ load(
 )
 load("//flutter/private:flutter_macos_registrant.bzl", _flutter_macos_registrant_rule = "flutter_macos_registrant")
 load("//flutter/private:flutter_plist_merge.bzl", _flutter_entitlements_merge = "flutter_entitlements_merge", _flutter_plist_merge = "flutter_plist_merge")
+load("//flutter/private:flutter_plist_values.bzl", _flutter_apple_plist_values_internal = "flutter_apple_plist_values_internal")
 load("//flutter/private:runner_module.bzl", "runner_module_name")
 load("//flutter/private:runner_resources.bzl", "discover_runner_resources")
 load("//flutter/private:validation.bzl", "validate_minimum_os_version")
@@ -69,8 +70,15 @@ def flutter_macos_engine(name, backend = "rules_apple", **kwargs):
         **kwargs
     )
 
-def _macos_resolve_entitlements(name, entitlements, additional_entitlements, internal_tags):
-    """Discovers the conventional entitlements pair and folds additions in.
+def _macos_resolve_entitlements(
+        name,
+        entitlements,
+        additional_entitlements,
+        info_plist_values,
+        info_plist_value_files,
+        development_language,
+        internal_tags):
+    """Discovers the conventional entitlements pair, substitutes variables, and merges additions.
 
     flutter create always emits both files; their absence is an error rather
     than a "ship without entitlements" fallback. Without entitlements the
@@ -114,15 +122,43 @@ def _macos_resolve_entitlements(name, entitlements, additional_entitlements, int
                 "or pass `entitlements = ` explicitly.",
             )
 
+    if resolved:
+        _flutter_apple_plist_values_internal(
+            name = "__%s_entitlements_base" % name,
+            src = resolved,
+            values = info_plist_values,
+            value_files = info_plist_value_files,
+            development_language = development_language,
+            tags = internal_tags,
+            visibility = ["//visibility:private"],
+        )
+        resolved = "__%s_entitlements_base" % name
+
     # Fold the app's own entitlement additions into whichever base the
     # compilation mode selected. One declaration, both configurations —
     # the point being that a capability the app needs is not something the
     # release build should silently lose.
     if additional_entitlements:
+        if type(additional_entitlements) == "list":
+            resolved_additions = []
+            for idx, addition in enumerate(additional_entitlements):
+                add_target = "__%s_entitlements_addition_%d" % (name, idx)
+                _flutter_apple_plist_values_internal(
+                    name = add_target,
+                    src = addition,
+                    values = info_plist_values,
+                    value_files = info_plist_value_files,
+                    development_language = development_language,
+                    tags = internal_tags,
+                    visibility = ["//visibility:private"],
+                )
+                resolved_additions.append(":" + add_target)
+        else:
+            resolved_additions = additional_entitlements
         _flutter_entitlements_merge(
             name = "__%s_entitlements" % name,
             base = resolved,
-            additions = additional_entitlements,
+            additions = resolved_additions,
             tags = internal_tags,
             visibility = ["//visibility:private"],
         )
@@ -258,7 +294,15 @@ def _macos_discover_app_icons(app_icons, resources):
     """
     return discover_asset_catalog("macos/Runner", app_icons, resources, alternate_icons = False)
 
-def _macos_resolve_info_plist(name, info_plist, app_icons, internal_tags):
+def _macos_resolve_info_plist(
+        name,
+        info_plist,
+        app_icons,
+        minimum_os_version,
+        info_plist_values,
+        info_plist_value_files,
+        development_language,
+        internal_tags):
     """Preprocesses the Info.plist and drops the scaffold's empty icon key.
 
     `flutter create` writes `CFBundleIconFile` as `<string></string>` for
@@ -268,20 +312,22 @@ def _macos_resolve_info_plist(name, info_plist, app_icons, internal_tags):
     Only when there is an icon, and only when the value is empty: a plist
     that names a real icon file still conflicts, and still says so.
     """
-    actual_info_plist = info_plist
-    if not actual_info_plist:
-        expand_template(
-            name = "__%s_info_plist" % name,
-            template = "macos/Runner/Info.plist",
-            out = "__%s_Info.plist" % name,
-            substitutions = {
-                "$(DEVELOPMENT_LANGUAGE)": "en",
-                "$(PRODUCT_COPYRIGHT)": "",
-            },
-            tags = internal_tags,
-            visibility = ["//visibility:private"],
-        )
-        actual_info_plist = "__%s_info_plist" % name
+    template = info_plist if info_plist else "macos/Runner/Info.plist"
+    _flutter_apple_plist_values_internal(
+        name = "__%s_info_plist" % name,
+        src = template,
+        values = info_plist_values,
+        value_files = info_plist_value_files,
+        development_language = development_language,
+        default_values = {
+            "PRODUCT_COPYRIGHT": "",
+            "MACOSX_DEPLOYMENT_TARGET": minimum_os_version,
+        },
+        preserve_vars = ["FLUTTER_BUILD_NAME", "FLUTTER_BUILD_NUMBER"],
+        tags = internal_tags,
+        visibility = ["//visibility:private"],
+    )
+    actual_info_plist = "__%s_info_plist" % name
     if app_icons:
         _flutter_plist_merge(
             name = "__%s_info_plist_icon" % name,
@@ -334,6 +380,9 @@ def flutter_macos_app(
         app_name = None,
         minimum_os_version = None,
         info_plist = None,
+        info_plist_values = {},
+        info_plist_value_files = {},
+        development_language = "en",
         version = None,
         additional_contents = {},
         entitlements = None,
@@ -389,6 +438,17 @@ def flutter_macos_app(
         app_name: User-facing display name (menu bar, window title). Defaults to name.
         minimum_os_version: Minimum macOS version. Defaults to `MACOS_MINIMUM_OS_VERSION`.
         info_plist: Override conventional macos/Runner/Info.plist.
+        info_plist_values: Mapping from `$(VAR)` / `${VAR}` placeholder names
+            to replacement strings applied to `Info.plist` and entitlements
+            files. Values are XML-escaped and cannot contain nested `$(...)` or
+            `${...}` references. Accepts `select()`.
+        info_plist_value_files: Mapping from placeholder variable names to
+            single-file labels whose contents provide the replacement strings
+            (read inside the build action so contents never appear on the
+            command line). Values are embedded in the built app and remote
+            cache, so they are not secrets.
+        development_language: Replacement for `$(DEVELOPMENT_LANGUAGE)` in
+            `Info.plist`. Defaults to `"en"`.
         version: The bundle's version target (`AppleBundleVersionInfo`, such
             as an `apple_bundle_version`). Defaults to `<name>_version`, a
             `flutter_apple_bundle_version` of `application`: the pubspec's
@@ -411,7 +471,11 @@ def flutter_macos_app(
             without taking over the `flutter create` files. A key the base
             already declares with the same value is deduped; a different
             value is a hard error naming the key and both files. Compose
-            `flutter_entitlements_merge` directly for anything more.
+            `flutter_entitlements_merge` directly for anything more. When
+            given as a list, placeholders in each file are substituted using
+            `info_plist_values` / `info_plist_value_files`; a `select()` value
+            is forwarded unmodified to the merge step (wrap selected targets
+            with `flutter_apple_plist_values` if they contain placeholders).
         app_icons: The app icon, as the files of an `.appiconset` or of an
             Icon Composer `.icon` bundle. Defaults to what Xcode takes from
             the tree `flutter create` writes: `macos/Runner/AppIcon.icon`
@@ -492,6 +556,7 @@ def flutter_macos_app(
     # files they name need no "not bundled" warning.
     used_files = [
         info_plist,
+        info_plist_value_files,
         version,
         additional_contents,
         entitlements,
@@ -533,7 +598,15 @@ def flutter_macos_app(
     # `getApplicationDocumentsDirectory()` resolves to ~/Documents
     # instead of ~/Library/Containers/<bundle-id>/Data/Documents,
     # diverging from `flutter build macos`.
-    entitlements = _macos_resolve_entitlements(name, entitlements, additional_entitlements, internal_tags)
+    entitlements = _macos_resolve_entitlements(
+        name,
+        entitlements,
+        additional_entitlements,
+        info_plist_values,
+        info_plist_value_files,
+        development_language,
+        internal_tags,
+    )
 
     # -- Internal targets (all __{name}_ prefixed) --
 
@@ -585,7 +658,16 @@ def flutter_macos_app(
 
     # 7. Info.plist — preprocess to resolve Xcode variables that rules_apple
     #    doesn't handle (PRODUCT_COPYRIGHT, DEVELOPMENT_LANGUAGE).
-    actual_info_plist = _macos_resolve_info_plist(name, info_plist, app_icons, internal_tags)
+    actual_info_plist = _macos_resolve_info_plist(
+        name,
+        info_plist,
+        app_icons,
+        minimum_os_version,
+        info_plist_values,
+        info_plist_value_files,
+        development_language,
+        internal_tags,
+    )
 
     # 8. Version — make the default version from the application if not provided.
     version = _macos_resolve_version(name, application, version, internal_tags, minimum_os_version = minimum_os_version, visibility = visibility)

@@ -375,6 +375,7 @@ def _default_macro_kinds(fg_name, eng_name, reg_name, rl_name, pl_name, app_name
         "__%s_apple_plugins" % app_name: "flutter_apple_plugins_aggregator",
         "__%s_runner" % app_name: "swift_library",
         app_name + "_version": "flutter_apple_bundle_version",
+        "__%s_info_plist" % app_name: "flutter_apple_plist_values_internal",
         "__%s_info_plist_version" % app_name: "flutter_apple_info_plist_version",
         "__%s_device_capabilities" % app_name: "_write_file",
         "__%s_info_plist_device" % app_name: "flutter_plist_merge",

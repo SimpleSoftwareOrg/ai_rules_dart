@@ -227,6 +227,7 @@ bzl_library(
         "//flutter/private:flutter_kernel_target",
         "//flutter/private:flutter_library",
         "//flutter/private:flutter_native_library",
+        "//flutter/private:flutter_plist_values",
         "//flutter/private:flutter_plugin",
         "//flutter/private:flutter_prebuilt_test",
         "//flutter/private:flutter_test",

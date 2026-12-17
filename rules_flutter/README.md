@@ -778,6 +778,9 @@ flutter_macos_app(
 | `app_name` | Display name for the menu bar and window title. Defaults to the target name. |
 | `minimum_os_version` | Defaults to `"12.0"`, which is what the prebuilt engine is built for. A lower value is refused rather than warned about. |
 | `info_plist` | Replaces the discovered `macos/Runner/Info.plist`. |
+| `info_plist_values` | Map of `$(VAR)` / `${VAR}` placeholder names to replacement strings applied to `Info.plist` and entitlements files. Values are XML-escaped and cannot reference other `$(...)` variables. Accepts `select()`. |
+| `info_plist_value_files` | Map of placeholder names to single-file labels whose contents provide the replacement strings (read inside the build action so contents never appear on the command line). Embedded in the built app and remote cache, so not true secrets. |
+| `development_language` | Replacement for `$(DEVELOPMENT_LANGUAGE)` in `Info.plist`. Defaults to `"en"`. |
 | `version` | The bundle's version target (`AppleBundleVersionInfo`, such as an `apple_bundle_version`). Defaults to `<name>_version`, which takes the application's version as `flutter build` does: `version: 1.2.3+4` gives `CFBundleShortVersionString` 1.2.3 and `CFBundleVersion` 4. Pass it to the app's extensions too. See [App version](#app-version). |
 | `entitlements` | Replaces the entitlements wiring. By default the macro finds `macos/Runner/DebugProfile.entitlements` and `Release.entitlements` and picks one by compilation mode. |
 | `additional_entitlements` | Entitlement plist files merged into the selected base in every compilation mode. See [Release builds and permissions](#release-builds-and-permissions). |
@@ -895,6 +898,9 @@ flutter_ios_app(
 | `app_name` | Display name. Defaults to the target name. |
 | `minimum_os_version` | Defaults to `"15.0"`, which is what the prebuilt engine is built for. A lower value is refused rather than warned about. |
 | `info_plist` | Replaces the discovered `ios/Runner/Info.plist`. |
+| `info_plist_values` | Map of `$(VAR)` / `${VAR}` placeholder names to replacement strings applied to `Info.plist` and entitlements files. Values are XML-escaped and cannot reference other `$(...)` variables. Accepts `select()`. |
+| `info_plist_value_files` | Map of placeholder names to single-file labels whose contents provide the replacement strings (read inside the build action so contents never appear on the command line). Embedded in the built app and remote cache, so not true secrets. |
+| `development_language` | Replacement for `$(DEVELOPMENT_LANGUAGE)` in `Info.plist`. Defaults to `"en"`. |
 | `version` | The bundle's version target (`AppleBundleVersionInfo`, such as an `apple_bundle_version`). Defaults to `<name>_version`, which takes the application's version as `flutter build` does: `version: 1.2.3+4` gives `CFBundleShortVersionString` 1.2.3 and `CFBundleVersion` 4. Pass it to the app's extensions too. See [App version](#app-version). |
 | `launch_storyboard` | Replaces the launch storyboard. |
 | `entitlements` | Replaces the entitlements wiring. By default the macro uses `ios/Runner/Runner.entitlements` if it exists. An app with no entitlements file is fine. |
@@ -1395,7 +1401,7 @@ What the extension needs:
 
 - **A version equal to the app's.** rules_apple gives an extension no version unless you pass one, and the system expects an extension's version to match its app's. `flutter_ios_app` and `flutter_macos_app` make the app's version target as `<name>_version` (public), from the pubspec and the build flags. Pass it as the extension's `version`, so a CI build number reaches both. If you give the app your own `version`, give the extension the same one.
 - **A bundle id under the app's**, such as `com.example.myapp.widgets`.
-- **An Info.plist with the bundle keys.** Besides `NSExtension` and its `NSExtensionPointIdentifier`, give `CFBundleName` (`$(PRODUCT_NAME)`), `CFBundleExecutable` (`$(EXECUTABLE_NAME)`), `CFBundleIdentifier` (`$(PRODUCT_BUNDLE_IDENTIFIER)`) and `CFBundlePackageType` `XPC!`. Without them the simulator refuses to install the app.
+- **An Info.plist with the bundle keys.** Besides `NSExtension` and its `NSExtensionPointIdentifier`, give `CFBundleName` (`$(PRODUCT_NAME)`), `CFBundleExecutable` (`$(EXECUTABLE_NAME)`), `CFBundleIdentifier` (`$(PRODUCT_BUNDLE_IDENTIFIER)`) and `CFBundlePackageType` `XPC!`. Without them the simulator refuses to install the app. Use `flutter_apple_plist_values` (from `@rules_flutter//flutter:defs.bzl`) when an extension's `Info.plist` or `.entitlements` uses custom `$(VAR)` placeholders.
 - **Its App Intents.** A control's button, an interactive widget or a configurable widget runs an App Intent in the extension, so give the library to the extension's `app_intents` as well as its `deps`. rules_apple 5.2.0's `macos_extension` has no `app_intents` attribute. `e2e/macos_example/patches/` has a patch that adds it; apply it with `single_version_override(module_name = "rules_apple", version = "5.2.0", patch_strip = 1, patches = [...])`. Overrides only apply in the root module, so an app needs the override in its own `MODULE.bazel`; it does not come with rules_flutter.
 - **On macOS, a sandbox.** macOS loads a widget or share extension only if its entitlements include `com.apple.security.app-sandbox`.
 - **Visibility** to the package of the app target, if it lives elsewhere. `flutter_ios_app` and `flutter_macos_app` must sit in the package that holds `ios/Runner/` or `macos/Runner/`.
@@ -1832,6 +1838,28 @@ These attributes add to whichever base file the compilation mode selected, so on
 Note that `com.apple.security.network.client` is in neither scaffold file. Most Flutter apps go through `NSURLSession`, which the sandbox exempts. A raw socket is not exempt, so if you open one, you need this key.
 
 **iOS local network privacy.** iOS 14 and later gate LAN access behind `NSLocalNetworkUsageDescription` and `NSBonjourServices`. The rules add both to non-release builds for the VM service and drop them in release. An app that needs LAN access for itself declares them in `ios/Runner/Info.plist`, where they survive into `-c opt`. The rules merge the VM service keys into that file, keeping your usage description and adding `_dartVmService._tcp` to your Bonjour list. The iOS simulator does not enforce local network privacy, so only a physical device tells you whether these keys are right.
+
+**Info.plist and entitlements variables.** `flutter_ios_app` and `flutter_macos_app` substitute `$(VAR)`, `${VAR}`, and `$(VAR:default=x)` placeholders across `Info.plist` (discovered or custom) and entitlements files (base and `additional_entitlements`) before `rules_apple` bundles them. Built-in `rules_apple` variables (`PRODUCT_NAME`, `BUNDLE_NAME`, `TARGET_NAME`, `EXECUTABLE_NAME`, `PRODUCT_BUNDLE_IDENTIFIER`, `PRODUCT_BUNDLE_PACKAGE_TYPE`, `AppIdentifierPrefix`, `CFBundleIdentifier`, and `:rfc1034identifier` variants) and `FLUTTER_BUILD_NAME` / `FLUTTER_BUILD_NUMBER` are preserved for downstream steps, `$(DEVELOPMENT_LANGUAGE)` uses `development_language` (default `"en"`), and any unknown placeholder fails the build naming the variable and file.
+
+```starlark
+config_setting(name = "prod", values = {"define": "flavor=prod"})
+
+flutter_ios_app(
+    name = "my_app_ios",
+    application = ":my_app",
+    bundle_id = "com.example.myapp",
+    development_language = "fr",
+    info_plist_values = select({
+        ":prod": {"APP_DISPLAY_NAME": "My App"},
+        "//conditions:default": {"APP_DISPLAY_NAME": "My App (Dev)"},
+    }),
+    info_plist_value_files = {
+        "MAPS_API_KEY": "config/maps_key.txt",
+    },
+)
+```
+
+Values are XML-escaped (`&`, `<`, `>`, `"`, `'`) and cannot themselves contain `$(...)` or `${...}` references. Values in `info_plist_value_files` are read from disk inside the build action so they never appear on the command line; however, every substituted value is still embedded in the built app bundle (`Info.plist` / entitlements) and stored in Bazel's action outputs and remote cache, so `info_plist_value_files` are **not** true secrets. For standalone `rules_apple` targets such as app extensions, use `flutter_apple_plist_values` from `@rules_flutter//flutter:defs.bzl`.
 
 **Check the artifact.** A `build_test` cannot see any of this. Read the built app:
 
@@ -2380,6 +2408,27 @@ These are what `flutter_application` is made of. Most apps never need them.
 | `flutter_pub_packages` | Packages of a pub lock, for an app's `pub_packages`. A Flutter hub declares `@<hub>//packages:main`, those its regular dependencies reach, and `@<hub>//packages`, every one. |
 | `flutter_native_library` | Declares a native library: a `native_deps` entry, or a `flutter_web_bundle`'s `native_modules` entry (a `.wasm` module). Its `binding_contract` is deprecated, ignored and removed in 2.0.0; a target that sets it prints one warning (#921). |
 | `flutter_data_asset` | Declares a Dart data asset, from `@rules_flutter//flutter:native_assets.bzl`; it is bundled at `flutter_assets/packages/<package>/<name>`. Code assets are rules_dart's `dart_code_asset`, or a package's build hook. |
+
+#### flutter_apple_plist_values
+
+Substitutes `$(VAR)`, `${VAR}`, and `$(VAR:default=x)` placeholders in an Apple XML `Info.plist` or `.entitlements` file for standalone `rules_apple` targets (such as `ios_extension` or `macos_extension`).
+
+```starlark
+load("@rules_flutter//flutter:defs.bzl", "flutter_apple_plist_values")
+
+flutter_apple_plist_values(
+    name = "widget_plist",
+    src = "ios/Widget/Info.plist",
+    values = {"APP_DISPLAY_NAME": "My Widget"},
+    value_files = {"MAPS_API_KEY": "config/maps_key.txt"},
+)
+```
+
+| Attribute | Description |
+|---|---|
+| `src` | The XML `Info.plist` or `.entitlements` file to substitute. Required. |
+| `values` | Map of placeholder variable names to XML-escaped replacement strings. Values cannot contain `$(...)` or `${...}` references. Accepts `select()`. |
+| `value_files` | Map of placeholder variable names to single-file labels whose contents provide the replacement strings (trailing newlines stripped; read inside the build action without appearing on the command line). Values are still embedded in the built bundle and remote cache, so they are not true secrets. |
 
 #### flutter_apple_xcframework_import
 
