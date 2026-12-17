@@ -248,22 +248,71 @@ Future<VmService> _connectVmService(Uri serviceUri, Duration timeout) async {
   }
 }
 
-Future<List<R>> _mapBatched<T, R>(
-  Iterable<T> items,
-  Future<R> Function(T) fn, {
-  int concurrency = 16,
-}) async {
-  final List<T> list = items.toList();
-  final results = <R>[];
-  for (var i = 0; i < list.length; i += concurrency) {
-    final int end = i + concurrency < list.length
-        ? i + concurrency
-        : list.length;
-    results.addAll(
-      await Future.wait([for (var j = i; j < end; j++) fn(list[j])]),
+/// Memoizes and pipelines `getObject` calls for one isolate's coverage pass.
+///
+/// Prefetches target `Script`s immediately, and as each `Script` or `Library`
+/// response arrives, immediately prefetches its `Library` or `Class`es without
+/// waiting for sibling responses. Speculative prefetch futures always have an
+/// error listener attached so un-awaited failures never raise unhandled async
+/// exceptions if collection aborts early, while still propagating when awaited.
+class _IsolateObjectCache {
+  _IsolateObjectCache(this._service, this._isolateId);
+
+  final VmService _service;
+  final String _isolateId;
+  final Map<String, Future<Obj>> _objects = <String, Future<Obj>>{};
+
+  /// Returns the cached or in-flight `getObject` future for [objectId].
+  Future<Obj> getObject(String objectId, {bool prefetchChildren = false}) {
+    final Future<Obj>? existing = _objects[objectId];
+    if (existing != null) return existing;
+    final future = Future<Obj>.sync(
+      () => _service.getObject(_isolateId, objectId),
     );
+    _objects[objectId] = future;
+    // Ignore both errors on [future] and any errors thrown inside the
+    // continuation (e.g., if the service is disposed before it runs), while
+    // keeping any error on [future] itself when awaited.
+    future.then<void>((Obj object) {
+      if (!prefetchChildren) return;
+      switch (object) {
+        case Script(:final library):
+          prefetch(library?.id);
+        case Library(:final classes):
+          for (final ClassRef cls in classes ?? const <ClassRef>[]) {
+            prefetch(cls.id);
+          }
+      }
+    }).ignore();
+    return future;
   }
-  return results;
+
+  /// Awaits all [ids] via [getObject] and returns those that are [T], keyed by id.
+  Future<Map<String, T>> getTypedObjects<T extends Obj>(
+    Iterable<String> ids,
+  ) async {
+    if (ids.isEmpty) return <String, T>{};
+    final List<Obj> objects = await Future.wait([
+      for (final id in ids) getObject(id),
+    ]);
+    final result = <String, T>{};
+    for (final obj in objects) {
+      final String? id = obj.id;
+      if (obj is T && id != null) result[id] = obj;
+    }
+    return result;
+  }
+
+  /// Starts fetching [objectId] and its downstream coverage objects if
+  /// non-empty and not already cached or in flight.
+  void prefetch(String? objectId) {
+    if (objectId == null ||
+        objectId.isEmpty ||
+        _objects.containsKey(objectId)) {
+      return;
+    }
+    getObject(objectId, prefetchChildren: true).ignore();
+  }
 }
 
 bool _isCollectibleScript(
@@ -319,21 +368,14 @@ Future<Map<String, HitMap>?> _collectIsolateGroup(
       }
     }
 
-    // Batch-fetch only the target Scripts, then their Libraries, then Classes.
-    final scriptsById = <String, Script>{};
-    if (targetScriptRefs.isNotEmpty) {
-      final List<Script?> fetchedScripts = await _mapBatched(
-        targetScriptRefs.values,
-        (ScriptRef ref) async {
-          final Obj obj = await service.getObject(isolateId, ref.id!);
-          return obj is Script ? obj : null;
-        },
-      );
-      for (final script in fetchedScripts) {
-        final String? id = script?.id;
-        if (script != null && id != null) scriptsById[id] = script;
-      }
-    }
+    // Pipelined prefetch: request every target Script immediately without
+    // waiting, and chain Script -> Library -> Classes as each response arrives.
+    final cache = _IsolateObjectCache(service, isolateId);
+    targetScriptRefs.keys.forEach(cache.prefetch);
+
+    final Map<String, Script> scriptsById = await cache.getTypedObjects<Script>(
+      targetScriptRefs.keys,
+    );
 
     final targetLibRefs = <String, LibraryRef>{};
     for (final range in ranges) {
@@ -347,20 +389,8 @@ Future<Map<String, HitMap>?> _collectIsolateGroup(
       }
     }
 
-    final librariesById = <String, Library>{};
-    if (targetLibRefs.isNotEmpty) {
-      final List<Library?> fetchedLibs = await _mapBatched(
-        targetLibRefs.values,
-        (LibraryRef ref) async {
-          final Obj obj = await service.getObject(isolateId, ref.id!);
-          return obj is Library ? obj : null;
-        },
-      );
-      for (final lib in fetchedLibs) {
-        final String? id = lib?.id;
-        if (lib != null && id != null) librariesById[id] = lib;
-      }
-    }
+    final Map<String, Library> librariesById = await cache
+        .getTypedObjects<Library>(targetLibRefs.keys);
 
     final targetClassRefs = <String, ClassRef>{};
     for (final Library lib in librariesById.values) {
@@ -371,25 +401,13 @@ Future<Map<String, HitMap>?> _collectIsolateGroup(
       }
     }
 
-    final classesById = <String, Class>{};
-    final classNamesById = <String, String>{};
-    if (targetClassRefs.isNotEmpty) {
-      final List<Class?> fetchedClasses = await _mapBatched(
-        targetClassRefs.values,
-        (ClassRef ref) async {
-          final Obj obj = await service.getObject(isolateId, ref.id!);
-          return obj is Class ? obj : null;
-        },
-      );
-      for (final cls in fetchedClasses) {
-        final String? id = cls?.id;
-        if (cls != null && id != null) {
-          classesById[id] = cls;
-          final String? name = cls.name;
-          if (name != null) classNamesById[id] = name;
-        }
-      }
-    }
+    final Map<String, Class> classesById = await cache.getTypedObjects<Class>(
+      targetClassRefs.keys,
+    );
+    final classNamesById = <String, String>{
+      for (final MapEntry<String, Class> entry in classesById.entries)
+        if (entry.value.name case final String name) entry.key: name,
+    };
 
     final processedLibs = <String>{};
 
@@ -410,7 +428,7 @@ Future<Map<String, HitMap>?> _collectIsolateGroup(
           if (cached != null) {
             ownerName = cached;
           } else if (!classesById.containsKey(ownerId)) {
-            final Obj obj = await service.getObject(isolateId, ownerId);
+            final Obj obj = await cache.getObject(ownerId);
             if (obj is Class) {
               classesById[ownerId] = obj;
               final String? clsName = obj.name;
@@ -431,7 +449,7 @@ Future<Map<String, HitMap>?> _collectIsolateGroup(
       var resolved = funcRef;
       SourceLocation? location = resolved.location;
       if (location == null && funcRef.id != null) {
-        final Obj obj = await service.getObject(isolateId, funcRef.id!);
+        final Obj obj = await cache.getObject(funcRef.id!);
         if (obj is! Func) return;
         if ((obj.implicit ?? false) || (obj.isAbstract ?? false)) return;
         resolved = obj;
@@ -450,7 +468,7 @@ Future<Map<String, HitMap>?> _collectIsolateGroup(
         if (locScriptId == null) return;
         Script? targetScript = scriptsById[locScriptId];
         if (targetScript == null) {
-          final Obj obj = await service.getObject(isolateId, locScriptId);
+          final Obj obj = await cache.getObject(locScriptId);
           if (obj is! Script) return;
           targetScript = obj;
           scriptsById[locScriptId] = targetScript;
