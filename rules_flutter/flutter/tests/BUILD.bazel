@@ -56,6 +56,7 @@ load(":flutter_pubspec_test.bzl", "flutter_pubspec_test_suite")
 load(":flutter_sdk_package_test.bzl", "flutter_sdk_package_test_suite")
 load(":flutter_test_bootstrap_test.bzl", "flutter_test_bootstrap_test_suite")
 load(":flutter_test_coverage_test.bzl", "flutter_test_coverage_test_suite")
+load(":flutter_test_snapshot_test.bzl", "flutter_test_snapshot_test_suite")
 load(":ios_integration_test_test.bzl", "ios_integration_test_test_suite")
 load(":ios_plugin_deps_test.bzl", "ios_plugin_deps_test_suite")
 load(":ios_split_debug_assets_test.bzl", "ios_split_debug_assets_test_suite")
@@ -526,6 +527,8 @@ flavor_test_suite(name = "flavor_test")
 flavor_ios_test_suite(name = "flavor_ios_test")
 
 architecture_fixtures(name = "arch_inv")
+
+flutter_test_snapshot_test_suite(name = "flutter_test_snapshot_test")
 
 # FF6 architecture invariants (Gate 13 section D): the provider analysis cases.
 test_suite(

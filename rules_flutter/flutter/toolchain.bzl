@@ -76,6 +76,7 @@ def _flutter_toolchain_impl(ctx):
         dart_sdk_version = dart_sdk_version,
         assets_tool = ctx.attr.assets_tool[FlutterAssetsToolInfo] if ctx.attr.assets_tool else None,
         gen_snapshot = ctx.file.gen_snapshot,
+        host_gen_snapshot = ctx.file.host_gen_snapshot,
         flutter_tester = ctx.file.flutter_tester,
         frontend_server = ctx.file.frontend_server,
         platform_kernel_dill = ctx.file.platform_kernel_dill,
@@ -169,6 +170,10 @@ flutter_toolchain = rule(
         ),
         "gen_snapshot": attr.label(
             doc = "The `gen_snapshot` AOT compiler binary.",
+            allow_single_file = True,
+        ),
+        "host_gen_snapshot": attr.label(
+            doc = "The host `gen_snapshot` binary (`host-tools/gen_snapshot`) matching `flutter_tester`.",
             allow_single_file = True,
         ),
         "flutter_tester": attr.label(
@@ -291,6 +296,7 @@ flutter_product_tools_toolchain = rule(
 def _flutter_aot_toolchain_impl(ctx):
     return [platform_common.ToolchainInfo(
         gen_snapshot = ctx.file.gen_snapshot,
+        host_gen_snapshot = ctx.file.host_gen_snapshot,
     )]
 
 flutter_aot_toolchain = rule(
@@ -298,6 +304,10 @@ flutter_aot_toolchain = rule(
     attrs = {
         "gen_snapshot": attr.label(
             doc = "The `gen_snapshot` AOT compiler binary.",
+            allow_single_file = True,
+        ),
+        "host_gen_snapshot": attr.label(
+            doc = "The host `gen_snapshot` binary (`host-tools/gen_snapshot`) matching `flutter_tester`.",
             allow_single_file = True,
         ),
     },

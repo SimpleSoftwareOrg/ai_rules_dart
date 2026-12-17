@@ -36,6 +36,14 @@ flutter/flutter's):
   assets directory, which a test bundle and an integration test's bundle then
   carry (#192800, "Flutter-owned NativeAssetsManifest", Flutter 3.50); before,
   through the mapping library in the kernel alone.
+- `test_snapshot_flag_form`: the output flag spelling `host-tools/gen_snapshot`
+  accepts for `--snapshot_kind=core` and `--snapshot_kind=app-jit` when
+  building the `flutter_test` framework snapshot: `"two_files"` uses
+  `--snapshot_data` / `--snapshot_text` (Flutter 3.47+), while `"four_files"`
+  uses `--vm_snapshot_data` / `--vm_snapshot_instructions` /
+  `--isolate_snapshot_data` / `--isolate_snapshot_instructions` for `core` and
+  `--isolate_snapshot_data` / `--isolate_snapshot_instructions` for `app-jit`
+  (Flutter 3.44).
 - `android_gradle_plugin`: the Android Gradle plugin versions the build tools
   are built and tested with on this line: the oldest and the newest that the
   pins of its e2e apps name (refusal fixtures of `*_red` workspaces left out;
@@ -63,6 +71,7 @@ FLUTTER_SDK_LINES = {
         ddc_dart_sdk_js = "kernel/ddc/canary/dart_sdk.js",
         assets_tool_api = "api_3_50",
         test_bundle_native_assets_manifest = True,
+        test_snapshot_flag_form = "two_files",
         framework_shader_dirs = [
             "packages/flutter/lib/src/material/shaders",
             "packages/flutter/lib/src/widgets/shaders",
@@ -74,6 +83,7 @@ FLUTTER_SDK_LINES = {
         ddc_dart_sdk_js = "kernel/ddcLibraryBundle-canvaskit/dart_sdk.js",
         assets_tool_api = "api_3_47",
         test_bundle_native_assets_manifest = False,
+        test_snapshot_flag_form = "two_files",
         framework_shader_dirs = [
             "packages/flutter/lib/src/material/shaders",
             "packages/flutter/lib/src/widgets/shaders",
@@ -88,6 +98,7 @@ FLUTTER_SDK_LINES = {
         ddc_dart_sdk_js = "kernel/ddcLibraryBundle-canvaskit/dart_sdk.js",
         assets_tool_api = "api_3_47",
         test_bundle_native_assets_manifest = False,
+        test_snapshot_flag_form = "four_files",
         framework_shader_dirs = [
             "packages/flutter/lib/src/material/shaders",
         ],

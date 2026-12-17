@@ -94,6 +94,7 @@ flutter_toolchain(
     font_subset = "@{host_repo_name}//:font-subset-tools/font-subset{exe_suffix}",
     frontend_server = "@{host_repo_name}//:host-tools/frontend_server_aot.dart.snapshot",
     gen_snapshot = "@{host_repo_name}//:host-tools/gen_snapshot{exe_suffix}",
+    host_gen_snapshot = "@{host_repo_name}//:host-tools/gen_snapshot{exe_suffix}",
     icu_data = "@{host_repo_name}//:host-tools/icudtl.dat",
     impellerc = "@{host_repo_name}//:host-tools/impellerc{exe_suffix}",
 {linux_sysroot_attr}

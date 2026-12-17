@@ -874,6 +874,7 @@ flutter_toolchain(
         "@rules_flutter//flutter/private:dbg": "host-tools/gen_snapshot{exe_suffix}",{profile_gen_snapshot_select_arm}
         "//conditions:default": ":gen_snapshot_release",
     }}),
+    host_gen_snapshot = "host-tools/gen_snapshot{exe_suffix}",
     icu_data = "host-tools/icudtl.dat",
     impellerc = "host-tools/impellerc{exe_suffix}",
 {linux_sysroot_attr}
@@ -909,6 +910,7 @@ flutter_aot_toolchain(
         "@rules_flutter//flutter/private:dbg": "host-tools/gen_snapshot{exe_suffix}",{profile_gen_snapshot_select_arm}
         "//conditions:default": ":gen_snapshot_release",
     }}),
+    host_gen_snapshot = "host-tools/gen_snapshot{exe_suffix}",
     visibility = ["//visibility:public"],
 )
 

@@ -336,35 +336,52 @@ Set<String> readLibraryTags(
   };
 }
 
+/// Snapshot filenames emitted by `FlutterTestSnapshot` inside
+/// `FLUTTER_TEST_SNAPSHOT` and passed to `flutter_tester` under
+/// `--snapshot-asset-path`.
+const vmSnapshotDataFile = 'vm_snapshot_data.bin';
+const vmSnapshotInstrFile = 'vm_snapshot_instructions.bin';
+const isolateSnapshotDataFile = 'isolate_snapshot_data.bin';
+const isolateSnapshotInstrFile = 'isolate_snapshot_instructions.bin';
+
+const snapshotFileNames = <String>[
+  vmSnapshotDataFile,
+  vmSnapshotInstrFile,
+  isolateSnapshotDataFile,
+  isolateSnapshotInstrFile,
+];
+
 /// The runfiles the `flutter_test` rule hands the runner, resolved to paths.
 ///
-/// [tester], [icu] and [dill] are always set. [baseDill] is set when the rule
-/// shares a base dill the runner combines the test kernel with; null means a
-/// whole-program kernel. [assetsDir] is set when the bundle ships a Flutter
-/// assets tree.
+/// `tester`, `icu` and `dill` are always set. `snapshotDir` is set when the
+/// rule runs from an app-jit framework snapshot (`FLUTTER_TEST_SNAPSHOT`).
+/// `baseDill` is set when the rule shares a base dill the runner combines the
+/// test kernel with; null means a whole-program kernel or snapshot run.
+/// `assetsDir` is set when the bundle ships a Flutter assets tree.
 typedef TestRunfiles = ({
   String tester,
   String icu,
   String dill,
   String? baseDill,
+  String? snapshotDir,
   String? assetsDir,
 });
 
 /// Resolves every runfile the `flutter_test` rule hands the runner.
 ///
 /// The rule always sets `FLUTTER_TEST_DILL`, `FLUTTER_TEST_TESTER` and
-/// `FLUTTER_TEST_ICU` (files), and sets `FLUTTER_TEST_BASE_DILL` (a file) when
-/// it shares a base dill and `FLUTTER_TEST_ASSETS` (a directory) when the
-/// bundle ships one. Each value is a runfiles key, resolved through
-/// [rlocation]; [exists] probes the resolved path, so tests drive this
-/// without runfiles.
+/// `FLUTTER_TEST_ICU` (files), and sets `FLUTTER_TEST_SNAPSHOT` (a directory
+/// holding the four framework snapshot files) when running from an app-jit
+/// snapshot, `FLUTTER_TEST_BASE_DILL` (a file) when it shares a base dill,
+/// and `FLUTTER_TEST_ASSETS` (a directory) when the bundle ships one. Each
+/// value is a runfiles key, resolved through [rlocation]; [exists] probes the
+/// resolved path, so tests drive this without runfiles.
 ///
 /// Throws [FormatException] naming the variable, the runfiles key and the
 /// resolved path when one is missing: a delta kernel run on its own, or a
 /// `flutter_tester` error far from the file that never arrived, would hide
-/// which input went missing. An unset or empty `FLUTTER_TEST_BASE_DILL` means
-/// a whole-program kernel, as today; an unset or empty `FLUTTER_TEST_ASSETS`
-/// means the bundle ships none.
+/// which input went missing. Unset or empty `FLUTTER_TEST_BASE_DILL`,
+/// `FLUTTER_TEST_SNAPSHOT` and `FLUTTER_TEST_ASSETS` mean absent.
 TestRunfiles resolveTestRunfiles(
   Map<String, String> env,
   String Function(String) rlocation,
@@ -381,6 +398,7 @@ TestRunfiles resolveTestRunfiles(
   }
 
   final String? baseDillKey = env['FLUTTER_TEST_BASE_DILL'];
+  final String? snapshotKey = env['FLUTTER_TEST_SNAPSHOT'];
   final String? assetsKey = env['FLUTTER_TEST_ASSETS'];
   return (
     tester: requiredFile('FLUTTER_TEST_TESTER'),
@@ -394,6 +412,9 @@ TestRunfiles resolveTestRunfiles(
             rlocation,
             exists,
           ),
+    snapshotDir: (snapshotKey == null || snapshotKey.isEmpty)
+        ? null
+        : _existingSnapshotDir(snapshotKey, rlocation, exists),
     assetsDir: (assetsKey == null || assetsKey.isEmpty)
         ? null
         : _existingRunfile(
@@ -403,6 +424,29 @@ TestRunfiles resolveTestRunfiles(
             exists,
           ),
   );
+}
+
+String _existingSnapshotDir(
+  String key,
+  String Function(String) rlocation,
+  bool Function(String) exists,
+) {
+  final String dir = _existingRunfile(
+    'FLUTTER_TEST_SNAPSHOT',
+    key,
+    rlocation,
+    exists,
+  );
+  for (final String fileName in snapshotFileNames) {
+    final filePath = '$dir/$fileName';
+    if (!exists(filePath)) {
+      throw FormatException(
+        'FLUTTER_TEST_SNAPSHOT names "$key", which resolved to "$dir", '
+        'but required snapshot file "$filePath" is missing',
+      );
+    }
+  }
+  return dir;
 }
 
 /// Resolves [key] through [rlocation], throwing when nothing is there.

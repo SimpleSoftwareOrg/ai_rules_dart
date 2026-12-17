@@ -21,7 +21,7 @@ declare `toolchains = ["@rules_flutter//flutter:toolchain_type"] + FLUTTER_OPTIO
 `resolve_flutter_sdk_info(ctx)`.""",
     fields = {
         "version": "str: The Flutter SDK version string (e.g. `3.47.7`).",
-        "line": "struct: What this SDK's release line does differently, the entry of `FLUTTER_SDK_LINES` in `//flutter/private:sdk_lines.bzl` its version selects (`icon_tree_shaker`, `ddc_dart_sdk_js`, `assets_tool_api`, `test_bundle_native_assets_manifest`, `android_gradle_plugin`).",
+        "line": "struct: What this SDK's release line does differently, the entry of `FLUTTER_SDK_LINES` in `//flutter/private:sdk_lines.bzl` its version selects (`icon_tree_shaker`, `ddc_dart_sdk_js`, `assets_tool_api`, `test_bundle_native_assets_manifest`, `test_snapshot_flag_form`, `android_gradle_plugin`).",
         "engine_revision": "str: The engine commit hash.",
         "version_defines": "list[str]: The `KEY=VALUE` defines `flutter build` adds to every compile from its SDK, which " +
                            "`FlutterVersion` reads: `FLUTTER_VERSION`, `FLUTTER_CHANNEL`, `FLUTTER_GIT_URL`, " +
@@ -36,6 +36,7 @@ declare `toolchains = ["@rules_flutter//flutter:toolchain_type"] + FLUTTER_OPTIO
         "dart_sdk_version": "str or None: the version of the Flutter-bundled Dart SDK, from its `dart_toolchain`; None when the toolchain names none.",
         "assets_tool": "FlutterAssetsToolInfo or None: the asset tool of this release, which runs the Flutter tool's own asset, licence, web bootstrap and gen-l10n code (`snapshot`, run by `dartaotruntime`), and the source files it reads. None when the toolchain names none.",
         "gen_snapshot": "File or None: The `gen_snapshot` AOT compiler binary (resolved via `@rules_flutter//flutter:aot_toolchain_type` and `resolve_flutter_sdk_info`).",
+        "host_gen_snapshot": "File or None: The host `gen_snapshot` binary (`host-tools/gen_snapshot`) matching `flutter_tester`, used to compile the `flutter_test` framework snapshot regardless of `--compilation_mode`.",
         "flutter_tester": "File or None: The `flutter_tester` binary — a headless Flutter engine " +
                           "used to run widget tests (`flutter_test` rule). None if the host SDK " +
                           "doesn't include it (e.g. cross-compilation targets).",
