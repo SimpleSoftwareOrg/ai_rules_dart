@@ -563,6 +563,8 @@ def _make_scc_repo_test_ctx(members, pubspecs):
             package_sha256 = None,
             ios_native_deps = None,
             has_swiftpm_model = False,
+            has_swiftpm_model_macos = False,
+            swiftpm_own_macos = {},
             pubspec_lock = None,
         ),
         path = _repo_path,

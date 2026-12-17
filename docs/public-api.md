@@ -843,6 +843,7 @@ until it updates this file, so the diff of this file is the API change of the pu
     - `swift_package_resolved` (attribute) **deprecated**
     - `swift_package_sha256` (attribute) **deprecated**
     - `swiftpm_model` (attribute)
+    - `swiftpm_model_macos` (attribute)
     - `windows_plugin_link_libs` (attribute)
   - tag `swiftpm_model`
     - `lock` (attribute)
@@ -1045,6 +1046,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `host_inputs` (parameter)
   - `host_env` (parameter)
   - `resolved` (parameter)
+  - `platform` (parameter)
   - `**kwargs`: the other attributes of rule `_flutter_swiftpm_pin`
 - `ios_sim_debug_app` (rule) **deprecated**
   - `app` (attribute)
@@ -1267,6 +1269,14 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `backend` (parameter)
   - `runner_provided_plugins` (parameter)
   - `**kwargs` (parameter)
+- `flutter_swiftpm_pin` (macro or function)
+  - `name` (parameter)
+  - `out` (parameter)
+  - `host_inputs` (parameter)
+  - `host_env` (parameter)
+  - `resolved` (parameter)
+  - `platform` (parameter)
+  - `**kwargs`: the other attributes of rule `_flutter_swiftpm_pin`
 
 ### `@rules_flutter//flutter:native_assets.bzl`
 

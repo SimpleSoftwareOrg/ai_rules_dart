@@ -210,6 +210,8 @@ def _member_spoke_ctx(ctx, name):
             package_sha256 = ctx.attr.package_sha256,
             ios_native_deps = ctx.attr.ios_native_deps,
             has_swiftpm_model = ctx.attr.has_swiftpm_model,
+            has_swiftpm_model_macos = ctx.attr.has_swiftpm_model_macos,
+            swiftpm_own_macos = ctx.attr.swiftpm_own_macos.get(name, ""),
             pubspec_lock = ctx.attr.pubspec_lock,
         ),
     )
@@ -498,6 +500,14 @@ flutter_pub_scc_package = repository_rule(
         "has_swiftpm_model": attr.bool(
             default = False,
             doc = "Whether the `flutter.pub` hub sets `swiftpm_model`.",
+        ),
+        "has_swiftpm_model_macos": attr.bool(
+            default = False,
+            doc = "Whether the `flutter.pub` hub sets `swiftpm_model_macos`.",
+        ),
+        "swiftpm_own_macos": attr.string_dict(
+            default = {},
+            doc = "Per-member JSON-encoded `swiftpm_own` spec from `swiftpm_model_macos`.",
         ),
         "pubspec_lock": attr.label(
             allow_single_file = True,

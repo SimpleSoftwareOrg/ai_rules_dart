@@ -14,13 +14,17 @@ const String pubRootPrefix = 'flutter_pub:';
 /// The root name of the app's own directory (for `host_inputs` files).
 const String appRoot = 'app';
 
-/// A Flutter app with an iOS side: the directory of its `pubspec.yaml`.
+/// A Flutter app with an Apple side (`ios` or `macos`): the directory of its `pubspec.yaml`.
 class App {
-  /// The app at [dir]; [resolvedOverride] names its `Package.resolved` (relative to [dir]).
-  App(this.dir, {this.resolvedOverride});
+  /// The app at [dir] for [platform] (`'ios'` or `'macos'`); [resolvedOverride] names its
+  /// `Package.resolved` (relative to [dir]).
+  App(this.dir, {this.platform = 'ios', this.resolvedOverride});
 
   /// The directory of `pubspec.yaml`.
   final String dir;
+
+  /// Apple platform: `'ios'` or `'macos'`.
+  final String platform;
 
   /// `--resolved`, or `null` for the places Xcode writes it.
   final String? resolvedOverride;
@@ -31,22 +35,23 @@ class App {
   /// `Package.resolved` of the app: [resolvedOverride], else the workspace's, else the project's.
   String get resolved {
     if (resolvedOverride != null) return p.join(dir, resolvedOverride);
-    for (final String candidate in _resolvedPlaces) {
+    final List<String> places = _resolvedPlacesFor(platform);
+    for (final candidate in places) {
       final String path = p.join(dir, candidate);
       if (File(path).existsSync()) return path;
     }
-    return p.join(dir, _resolvedPlaces.first);
+    return p.join(dir, places.first);
   }
 
-  static const List<String> _resolvedPlaces = [
-    'ios/Runner.xcworkspace/xcshareddata/swiftpm/Package.resolved',
-    'ios/Runner.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved',
+  static List<String> _resolvedPlacesFor(String platform) => [
+    '$platform/Runner.xcworkspace/xcshareddata/swiftpm/Package.resolved',
+    '$platform/Runner.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved',
   ];
 
   /// The aggregate package Flutter generates for the plugins that have a `Package.swift`.
   String get generatedPackage => p.join(
     dir,
-    'ios/Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage',
+    '$platform/Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage',
   );
 
   /// Refuses an app on which `flutter pub get` has not run.
@@ -96,9 +101,10 @@ class App {
     return result;
   }
 
-  /// The iOS plugins with native builds by name with their directory (the pub package's root), from
-  /// `pluginsFile`. Entries with `native_build: false` (e.g. FFI/Dart-only plugins) are skipped.
-  Map<String, String> iosPlugins() {
+  /// The plugins with native builds for [platform] by name with their directory (the pub package's
+  /// root), from `pluginsFile`. Entries with `native_build: false` (e.g. FFI/Dart-only plugins) are
+  /// skipped.
+  Map<String, String> platformPlugins() {
     requirePubGet();
     final Object? decoded;
     try {
@@ -107,10 +113,10 @@ class App {
       throw PinException('$pluginsFile is not JSON (${e.message})');
     }
     final Object? plugins = decoded is Map ? decoded['plugins'] : null;
-    final Object? ios = plugins is Map ? plugins['ios'] : null;
+    final Object? entries = plugins is Map ? plugins[platform] : null;
     final result = <String, String>{};
-    if (ios is List) {
-      for (final Object? plugin in ios) {
+    if (entries is List) {
+      for (final Object? plugin in entries) {
         if (plugin is Map &&
             plugin['native_build'] != false &&
             plugin['name'] is String &&
@@ -124,11 +130,18 @@ class App {
     return result;
   }
 
-  /// The directory of the plugin's Swift package (`ios/<name>` or `darwin/<name>` of the plugin), or
-  /// `null` when the plugin has no `Package.swift` for iOS (it is a pod).
-  static String? packageDirOf(String pluginDir, String name) {
-    for (final platform in ['ios', 'darwin']) {
-      final String dir = p.join(pluginDir, platform, name);
+  /// Alias of [platformPlugins] kept for callers targeting iOS.
+  Map<String, String> iosPlugins() => platformPlugins();
+
+  /// The directory of the plugin's Swift package (`<platform>/<name>` or `darwin/<name>` of the
+  /// plugin), or `null` when the plugin has no `Package.swift` for [platform].
+  static String? packageDirOf(
+    String pluginDir,
+    String name, {
+    String platform = 'ios',
+  }) {
+    for (final folder in [platform, 'darwin']) {
+      final String dir = p.join(pluginDir, folder, name);
       if (File(p.join(dir, 'Package.swift')).existsSync()) return dir;
     }
     return null;
@@ -157,7 +170,7 @@ class App {
         : entry.indexOf(':');
     if (colon < 0) {
       throw PinException(
-        'host input `$entry` is not `<root>:<path>` (`$appRoot:ios/Runner.xcodeproj/project.pbxproj`)',
+        'host input `$entry` is not `<root>:<path>` (`$appRoot:$platform/Runner.xcodeproj/project.pbxproj`)',
       );
     }
     final String path = entry.substring(colon + 1);

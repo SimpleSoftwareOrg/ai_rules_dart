@@ -8,6 +8,7 @@ load(
     "select_apple_swiftpm_deps",
     "with_apple_swiftpm_deps",
 )
+load("//flutter/private:flutter_pub_lock_hub.bzl", "ios_native_deps_json")
 load(
     "//flutter/private:flutter_pub_plugin_deps.bzl",
     "apple_plugin_deps_lock_error",
@@ -16,7 +17,7 @@ load(
     "plugin_native_deps_overlay_error",
     "resolve_apple_plugin_deps",
 )
-load("//flutter/private:swiftpm_resolved.bzl", "pub_spoke_swiftpm_attrs")
+load("//flutter/private:swiftpm_resolved.bzl", "pub_spoke_swiftpm_attrs", "read_ios_native_deps")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
 visibility(["//flutter/tests/..."])
@@ -303,7 +304,7 @@ let package = Package(
     asserts.false(env, "swift_package_resolved" in selected.error, selected.error)
     asserts.true(env, 'Map it with flutter.pub(swift_package_product_deps = {"bigint:BigInt": "<label>"}).' in selected.error, selected.error)
 
-    # macOS has no model yet (#485): the fix is the product mapping.
+    # macOS without a model names `swiftpm_pin_macos` and `swiftpm_model_macos` (#485).
     macos = select_apple_swiftpm_deps(
         "spm_bigint_plugin",
         manifest.replace("ios/spm_bigint_plugin", "macos/spm_bigint_plugin"),
@@ -313,8 +314,8 @@ let package = Package(
         pins,
     )
     asserts.false(env, macos.ok)
-    asserts.true(env, "macOS apps have no `swiftpm_model` yet" in macos.error, macos.error)
-    asserts.false(env, "swiftpm_pin" in macos.error, macos.error)
+    asserts.true(env, "pin the app's macOS Swift packages with `bazel run //:swiftpm_pin_macos`" in macos.error, macos.error)
+    asserts.true(env, "swiftpm_model_macos" in macos.error, macos.error)
     asserts.false(env, "swift_package_resolved" in macos.error, macos.error)
     asserts.true(env, 'Map it with flutter.pub(swift_package_product_deps = {"bigint:BigInt": "<label>"}).' in macos.error, macos.error)
     return unittest.end(env)
@@ -399,6 +400,32 @@ def _env_variable_set_refused_test_impl(ctx):
 
 _env_variable_set_refused_test = unittest.make(_env_variable_set_refused_test_impl)
 
+def _macos_native_deps_isolated_test_impl(ctx):
+    """iOS and macOS model product deps stay isolated in `ios_native_deps.json`."""
+    env = unittest.begin(ctx)
+    rendered = ios_native_deps_json(
+        {"firebase-ios-sdk:FirebaseCore": "@swift_firebase-ios-sdk_ios//:FirebaseCore"},
+        {"firebase-ios-sdk:FirebaseCore": "@swift_firebase-ios-sdk_macos//:FirebaseCore"},
+    )
+    ios_read = read_ios_native_deps(rendered, "//:ios_native_deps.json", "deps", platform = "ios")
+    macos_read = read_ios_native_deps(rendered, "//:ios_native_deps.json", "deps", platform = "macos")
+    asserts.true(env, ios_read.ok, ios_read.error)
+    asserts.true(env, macos_read.ok, macos_read.error)
+    asserts.equals(env, "@swift_firebase-ios-sdk_ios//:FirebaseCore", ios_read.product_deps["firebase-ios-sdk:FirebaseCore"])
+    asserts.equals(env, "@swift_firebase-ios-sdk_macos//:FirebaseCore", macos_read.product_deps["firebase-ios-sdk:FirebaseCore"])
+
+    # When `swiftpm_model` (iOS) is set without `swiftpm_model_macos`, macOS does not inherit iOS's packages.
+    ios_only = ios_native_deps_json(
+        {"firebase-ios-sdk:FirebaseCore": "@swift_firebase-ios-sdk_ios//:FirebaseCore"},
+        {},
+    )
+    macos_empty = read_ios_native_deps(ios_only, "//:ios_native_deps.json", "deps", platform = "macos")
+    asserts.true(env, macos_empty.ok, macos_empty.error)
+    asserts.equals(env, {}, macos_empty.product_deps)
+    return unittest.end(env)
+
+_macos_native_deps_isolated_test = unittest.make(_macos_native_deps_isolated_test_impl)
+
 def ios_plugin_deps_test_suite(name):
     """Defines the `flutter.pub(apple_plugin_deps = ...)` unit tests.
 
@@ -418,4 +445,5 @@ def ios_plugin_deps_test_suite(name):
         _detect_apple_swiftpm_deps_short_circuits_test,
         _unmapped_missing_resolved_keeps_refusal_test,
         _env_variable_set_refused_test,
+        _macos_native_deps_isolated_test,
     )

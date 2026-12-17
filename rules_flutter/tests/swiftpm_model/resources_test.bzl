@@ -345,6 +345,25 @@ def _own_bundle_impl(ctx):
 
 _own_bundle_test = unittest.make(_own_bundle_impl)
 
+def _macos_resources_refused_impl(ctx):
+    env = unittest.begin(ctx)
+
+    # A target with a resource bundle is allowed on iOS and gets a macOS-selected refusal rule (#485, #566).
+    built = _build({"T": _target("swift", _RES)}, {"T": _LISTING}, name = "Pkg")
+    asserts.true(env, built.ok, built.error)
+    asserts.true(env, "name = \"T_macos_resources_unsupported\"" in built.text, built.text)
+    asserts.true(env, "\"@platforms//os:macos\": [\n            \":T_macos_resources_unsupported\"" in built.text, built.text)
+    asserts.true(env, "not supported on macOS yet (see #566)" in built.text, built.text)
+    asserts.true(env, "\"Pkg_T.bundle\"" in built.text, built.text)
+
+    # embed_in_code compiles into sources directly with no resource bundle, so it emits no macOS refusal.
+    embedded = _build({"T": _target("swift", [{"path": "blob.bin", "rule": "embed_in_code"}])}, {"T": {"blob.bin": ["blob.bin"]}})
+    asserts.true(env, embedded.ok, embedded.error)
+    asserts.false(env, "_macos_resources_unsupported" in embedded.text, embedded.text)
+    return unittest.end(env)
+
+_macos_resources_refused_test = unittest.make(_macos_resources_refused_impl)
+
 def swiftpm_resources_test_suite(name):
     unittest.suite(
         name,
@@ -363,4 +382,5 @@ def swiftpm_resources_test_suite(name):
         partial.make(_separate_actions_test, size = "small"),
         partial.make(_compiled_build_test, size = "small"),
         partial.make(_own_bundle_test, size = "small"),
+        partial.make(_macos_resources_refused_test, size = "small"),
     )

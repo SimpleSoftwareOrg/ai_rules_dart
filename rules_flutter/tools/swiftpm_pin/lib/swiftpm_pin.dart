@@ -28,8 +28,16 @@ final ArgParser _parser = ArgParser()
   )
   ..addOption(
     'out',
-    help: 'The model file, relative to the app.',
+    help:
+        'The model file, relative to the app. Default: swiftpm_model.json '
+        '(or swiftpm_model_macos.json with --platform=macos).',
     defaultsTo: 'swiftpm_model.json',
+  )
+  ..addOption(
+    'platform',
+    help: 'Apple platform to pin: ios or macos.',
+    allowed: ['ios', 'macos'],
+    defaultsTo: 'ios',
   )
   ..addOption(
     'target',
@@ -38,7 +46,9 @@ final ArgParser _parser = ArgParser()
   )
   ..addOption(
     'resolved',
-    help: "The app's Package.resolved, relative to the app. Default: the one Xcode writes in ios/Runner.xcworkspace.",
+    help:
+        "The app's Package.resolved, relative to the app. Default: the one Xcode writes in "
+        'ios/Runner.xcworkspace or macos/Runner.xcworkspace.',
   )
   ..addMultiOption(
     'host-input',
@@ -106,12 +116,21 @@ Future<int> swiftpmPin(
     }
     final String? workspace = env['BUILD_WORKSPACE_DIRECTORY'];
     if (workspace == null) throw PinException('run this with `bazel run`');
+    final String platform = options.option('platform')!;
+    final String outName = options.wasParsed('out')
+        ? options.option('out')!
+        : (platform == 'macos'
+              ? 'swiftpm_model_macos.json'
+              : 'swiftpm_model.json');
+    final String target = options.wasParsed('target')
+        ? options.option('target')!
+        : (platform == 'macos' ? '//:swiftpm_pin_macos' : '//:swiftpm_pin');
     final app = App(
       p.normalize(p.join(workspace, options.option('app'))),
+      platform: platform,
       resolvedOverride: options.option('resolved'),
     );
-    final String out = p.join(app.dir, options.option('out'));
-    final String target = options.option('target')!;
+    final String out = p.join(app.dir, outName);
     if (options.flag('check')) {
       return await _check(app, out, target, options, env);
     }
@@ -144,7 +163,7 @@ Future<int> _check(
       '$out does not exist or is not JSON. Pin and commit the result: bazel run $target',
     );
   }
-  if (schemaProblem(model) case final String problem) {
+  if (schemaProblem(model, target: target) case final String problem) {
     throw PinException(
       '$name $problem. Pin again and commit the result: bazel run $target',
     );
@@ -236,7 +255,9 @@ Future<int> _pin(
     jobs: jobs,
     hostInputs: options.multiOption('host-input'),
     hostEnv: options.multiOption('host-env'),
-    appleModelPath: _adjacentAppleModel(out, app.dir),
+    appleModelPath: app.platform == 'ios'
+        ? _adjacentAppleModel(out, app.dir)
+        : null,
     log: (line) => _err.writeln('swiftpm_pin: $line'),
   );
   final PinResult result = await pin.run();
