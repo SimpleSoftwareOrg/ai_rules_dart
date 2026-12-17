@@ -967,7 +967,7 @@ jobs:
           "--command=a path pod whose podspec has a prepare_command is refused"
           "--command=a file added to the path plugin without a new pin is refused"
           "--command=a model that lists a file the path plugin does not have is refused"
-          "--command=a plugin from git is refused"
+          "--command=a git plugin without url and resolved-ref is refused"
           "--command=a plugin outside the workspace is refused"
           "--command=a pod whose own module map names a header it does not have is refused"
           "--command=the pin tool still builds while the model is refused"

@@ -644,6 +644,7 @@ _FLUTTER_STARLARK_DATA = [
     "//flutter/private/apple_model:flags",
     "//flutter/private/apple_model:hub",
     "//flutter/private/apple_model:path_pod",
+    "//flutter/private/apple_model:pod_source",
     "//flutter/private/apple_model:targets",
     "//flutter/private/apple_model/tests:starlark_files",
     "//flutter/private/assets_tool:BUILD.bazel",
