@@ -38,9 +38,10 @@ For `platform = "android"`:
      integration test binding, connects back to the host runner over a localhost
      WebSocket forwarded into the emulator via `adb reverse`, and drives the
      suite via `RemoteListener`.
-  2. Compiles the app + test to a kernel `.dill` and hands it to the app macro
-     of the pinned Gradle model (`android_app`), which builds the APK from the
-     app's own Android project: its manifest, resources and plugins.
+  2. Compiles the app + test to a kernel `.dill` (or AOT `libapp.so` in profile
+     mode) and hands it to the app macro of the pinned Gradle model
+     (`android_app`), which builds the APK from the app's own Android project:
+     its manifest, resources and plugins.
   3. Runs `flutter_integration_test_runner`, which boots the hermetic pinned
      Android emulator (`x86_64` API 35 `aosp_atd`) headless with KVM and
      SwiftShader, sets up `adb reverse`, installs and launches the APK, monitors
@@ -285,7 +286,11 @@ def flutter_integration_test(
             application id) is built from the app's Gradle model, as
             `flutter test integration_test` builds it from the Gradle project.
         android_variant: The app variant the test builds when `platform = "android"`: a
-            debuggable variant of the pin (`debug` by default; `devDebug` for a flavor).
+            debuggable variant of the pin (`debug` by default; `devDebug` for a flavor;
+            `profile` or `devProfile` for profile mode). When `profile = True`,
+            `"debug"` maps to `"profile"` and `"<flavor>Debug"` maps to `"<flavor>Profile"`
+            (`"profile"` and `"<flavor>Profile"` stay unchanged). Passing `"profile"`
+            or `"<flavor>Profile"` directly also builds the Dart payload in profile mode.
         ios_bundle_id: Optional iOS bundle ID when `platform = "ios"`.
             Used verbatim when set. Defaults to
             `"com.example.<package path>.<name>.<label hash>"`, where the
@@ -300,8 +305,12 @@ def flutter_integration_test(
             Defaults to `None`, which preprocesses the package's
             `ios/Runner/Info.plist`.
         **kwargs: Additional attributes forwarded to the rule (`main`, `srcs`,
-            `app_srcs`, `assets`, `shaders`, `compiler`, `renderer`,
-            `native_deps`, `defines`, `data`, `env`, `shard_count`, etc.). With
+            `app_srcs`, `assets`, `shaders`, `compiler`, `renderer`, `profile`,
+            `native_deps`, `defines`, `data`, `env`, `shard_count`, etc.). When
+            `profile = True` on `platform = "android"`, `android_variant` is
+            mapped to its profile build type (`debug` -> `profile`,
+            `<flavor>Debug` -> `<flavor>Profile`), and the pin must include that
+            profile variant. With
             `platform = "android"`, `defines_files` (`.json` / `.env` files of Dart
             defines) is also accepted and reaches the app the test builds.
     """

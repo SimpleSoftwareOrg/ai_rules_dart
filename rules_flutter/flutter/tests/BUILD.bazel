@@ -10,6 +10,7 @@ load(":android_compiler_plugins_test.bzl", "android_compiler_plugins_test_suite"
 load(":android_flavor_test.bzl", "android_flavor_test_suite")
 load(":android_global_synthetics_test.bzl", "android_global_synthetics_test_suite")
 load(":android_gradle_aar_test.bzl", "android_gradle_aar_test_suite")
+load(":android_integration_profile_test.bzl", "android_integration_profile_test_suite")
 load(":android_model_names_test.bzl", "android_model_names_test_suite")
 load(":android_page_size_test.bzl", "android_page_size_test_suite")
 load(":android_tool_jdk_test.bzl", "android_tool_jdk_test_suite")
@@ -264,6 +265,8 @@ flutter_info_test_suite(name = "flutter_info_test")
 plugin_hop_test_suite(name = "plugin_hop_test")
 
 flutter_integration_test_test_suite(name = "flutter_integration_test_test")
+
+android_integration_profile_test_suite(name = "android_integration_profile_test")
 
 flutter_drive_test_test_suite(name = "flutter_drive_test_test")
 
