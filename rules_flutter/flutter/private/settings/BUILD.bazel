@@ -5,18 +5,21 @@ load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
 # (`apple_model.json`). `flutter_ios_app` sets it, by a transition, for the Dart graph of such an
 # app (`flutter_ios_model_application`); nobody sets it on a command line. Under it a plugin package
 # of a `flutter.pub` hub contributes no Apple library and no privacy manifest of its own: the
-# model's pods are the plugins' native side. It reaches the exec configuration too, where an app's
-# `pub_packages` are analysed (for the execution platform, which is macOS on a Mac). The packages
-# of `flutter_pub_packages` (an app's `pub_packages`) are analysed with it set, for every app: they
-# are read for their files and plugin records, and an app for Android or the web built on a Mac
-# must not need its plugins' macOS sides.
+# model's pods are the plugins' native side.
+#
+# Not in the exec configuration (`scope = "target"`): build tools (the module compiler, kernel
+# linker, plist merger, asset tool) share one exec configuration whether an app sets this flag or
+# not. `flutter_pub_packages` sets it explicitly on its `deps` edge (`_no_apple_libraries`), because
+# those packages are analysed in an exec configuration (macOS on a Mac) for their files and plugin
+# records only, and an app for Android or the web built on a Mac must not need its plugins' macOS
+# sides.
 #
 # It lives with `visibility = ["//visibility:public"]` so generated pub hub repositories can select
 # on `:plugins_from_model_on` while staying outside the public `//flutter/settings` package.
 bool_flag(
     name = "plugins_from_model",
     build_setting_default = False,
-    scope = "universal",
+    scope = "target",
     visibility = ["//visibility:public"],
 )
 

@@ -90,6 +90,7 @@ load(":plist_values_test.bzl", "plist_values_test_suite")
 load(":plugin_federation_test.bzl", "plugin_federation_test_suite")
 load(":plugin_hop_test.bzl", "plugin_hop_test_suite")
 load(":plugin_registrant_test.bzl", "plugin_registrant_test_suite")
+load(":plugins_from_model_config_test.bzl", "plugins_from_model_config_test_suite")
 load(":podspec_read_test.bzl", "podspec_read_test_suite")
 load(":podspec_xcconfig_defines_test.bzl", "podspec_xcconfig_defines_test_suite")
 load(":prebuilt_tools_test.bzl", "prebuilt_tools_test_suite")
@@ -251,6 +252,8 @@ macos_apple_plugin_test_suite(name = "macos_apple_plugin_test")
 plist_merge_test_suite(name = "plist_merge_test")
 
 plist_values_test_suite(name = "plist_values_test")
+
+plugins_from_model_config_test_suite(name = "plugins_from_model_config_test")
 
 web_test_suite(name = "web_test")
 
