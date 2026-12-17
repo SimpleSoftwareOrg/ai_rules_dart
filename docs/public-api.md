@@ -765,6 +765,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `deps` (attribute)
   - `left_out` (attribute)
   - `package_graph` (attribute)
+  - `path_packages` (attribute)
 - `flutter_test` (macro or function)
   - `name` (parameter)
   - `**kwargs`: the other attributes of rule `flutter_test`
