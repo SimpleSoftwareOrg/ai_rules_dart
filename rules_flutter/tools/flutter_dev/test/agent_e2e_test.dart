@@ -1,0 +1,562 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_dev/src/agent_e2e.dart';
+import 'package:path/path.dart' as p;
+import 'package:test/test.dart';
+
+void _write(String path, String content, {bool executable = false}) {
+  File(path)
+    ..createSync(recursive: true)
+    ..writeAsStringSync(content);
+  if (executable) Process.runSync('chmod', <String>['+x', path]);
+}
+
+void _populateStockFixture(String wsRoot) {
+  _write('$wsRoot/MODULE.bazel', '''
+module(name = "stock_fixture")
+local_path_override(
+    module_name = "ai_rules_flutter",
+    path = "../..",
+)
+local_path_override(
+    module_name = "ai_rules_dart",
+    path = "../../../rules_dart",
+)
+flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")
+flutter.pub(name = "deps", lock = "//:pubspec.lock")
+''');
+  _write('$wsRoot/.bazelrc.user', 'build --repo_env=ANDROID_HOME=/sdk\n');
+  _write('$wsRoot/pubspec.yaml', 'name: counter\n');
+  _write('$wsRoot/lib/marks.dart', "String appMark() => 'app0';\n");
+  _write(
+    '$wsRoot/packages/counter_lib/lib/counter_lib.dart',
+    "String libMark() => 'lib0';\n",
+  );
+  _write(
+    '$wsRoot/lib/l10n/app_en.arb',
+    '{\n  "appTitle": "Counter",\n  "genMark": "gen0"\n}\n',
+  );
+  _write('$wsRoot/lib/main.dart', '''
+class MyHomePage {
+  int _counter = 0;
+  void _incrementCounter() {
+    _counter++;
+  }
+}
+''');
+}
+
+Future<({HttpServer server, String wsUri})> _startFakeVmService({
+  required String scriptUri,
+  required bool resolved,
+}) async {
+  final HttpServer server = await HttpServer.bind(
+    InternetAddress.loopbackIPv4,
+    0,
+  );
+  unawaited(() async {
+    await for (final HttpRequest req in server) {
+      if (!WebSocketTransformer.isUpgradeRequest(req)) {
+        req.response.statusCode = HttpStatus.notFound;
+        await req.response.close();
+        continue;
+      }
+      final WebSocket ws = await WebSocketTransformer.upgrade(req);
+      try {
+        await for (final Object? raw in ws) {
+          if (raw is! String) continue;
+          final Map<String, Object?> msg = (jsonDecode(
+            raw,
+          ) as Map<Object?, Object?>).cast<String, Object?>();
+          final Object? id = msg['id'];
+          final method = msg['method'] as String?;
+          final Map<String, Object?> result = switch (method) {
+            'getVM' => <String, Object?>{
+              'type': 'VM',
+              'isolates': <Object?>[
+                <String, Object?>{'type': '@Isolate', 'id': 'isolates/1'},
+              ],
+            },
+            'getScripts' => <String, Object?>{
+              'type': 'ScriptList',
+              'scripts': <Object?>[
+                <String, Object?>{
+                  'type': '@Script',
+                  'id': 'scripts/main',
+                  'uri': scriptUri,
+                },
+              ],
+            },
+            'streamListen' => <String, Object?>{'type': 'Success'},
+            'addBreakpoint' => <String, Object?>{
+              'type': 'Breakpoint',
+              'id': 'breakpoints/1',
+              'resolved': resolved,
+            },
+            'removeBreakpoint' => <String, Object?>{'type': 'Success'},
+            _ => <String, Object?>{},
+          };
+          ws.add(
+            jsonEncode(<String, Object?>{
+              'jsonrpc': '2.0',
+              'id': id,
+              'result': result,
+            }),
+          );
+        }
+      } finally {
+        await ws.close();
+      }
+    }
+  }());
+  return (server: server, wsUri: 'ws://127.0.0.1:${server.port}/ws');
+}
+
+String _writeFakeFlutterDev(String path) {
+  const script = r'''
+#!/usr/bin/env python3
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+
+ws_uri = os.environ["FAKE_VM_WS_URI"]
+mode = os.environ.get("FAKE_MODE", "pass")
+state_dir = os.getcwd()
+
+child = subprocess.Popen(["sleep", "30"])
+child_killed = False
+
+def read_marks():
+    lib_txt = open(os.path.join(state_dir, "packages/counter_lib/lib/counter_lib.dart")).read()
+    m_lib = re.search(r"'(lib\d+)'", lib_txt)
+    lib_mark = m_lib.group(1) if m_lib else "lib0"
+
+    marks_txt = open(os.path.join(state_dir, "lib/marks.dart")).read()
+    m_app = re.search(r"'(app\d+)'", marks_txt)
+    app_mark = m_app.group(1) if m_app else "app0"
+
+    arb = json.loads(open(os.path.join(state_dir, "lib/l10n/app_en.arb")).read())
+    title = arb.get("appTitle", "Counter")
+    gen = arb.get("genMark", "gen0")
+    return lib_mark, app_mark, title, gen
+
+def emit(obj):
+    sys.stdout.write(json.dumps([obj]) + "\n")
+    sys.stdout.flush()
+
+sys.stdout.write("Launching stock fixture on linux...\n")
+sys.stdout.flush()
+emit({"event": "app.start", "params": {"appId": "a1", "deviceId": "linux"}})
+emit({"event": "app.debugPort", "params": {"appId": "a1", "wsUri": ws_uri}})
+emit({"event": "app.started", "params": {"appId": "a1"}})
+
+count = 0
+greeting = ""
+active_lib = "lib0"
+active_app = "app0"
+active_title = "Counter"
+active_gen = "gen0"
+emit({"event": "app.log", "params": {"appId": "a1", "log": f"rdf-mark app={active_app} lib={active_lib} gen={active_gen}"}})
+
+for raw in sys.stdin:
+    raw = raw.strip()
+    if not raw:
+        continue
+    msgs = json.loads(raw)
+    for req in msgs:
+        rid = req["id"]
+        method = req["method"]
+        params = req.get("params", {})
+        if method == "app.restart":
+            full = bool(params.get("fullRestart", False))
+            if full:
+                if mode != "restart_keeps_state":
+                    count = 0
+                    greeting = ""
+                lib_m, app_m, title, gen = read_marks()
+                active_lib, active_app, active_title, active_gen = lib_m, app_m, title, gen
+            else:
+                if mode == "reload_rpc_fail":
+                    emit({"id": rid, "result": {"code": 1, "message": "reload blocked on purpose"}})
+                    continue
+                if mode != "broken_reload_ui":
+                    lib_m, app_m, title, gen = read_marks()
+                    active_lib, active_app, active_title, active_gen = lib_m, app_m, title, gen
+            emit({"event": "app.log", "params": {"appId": "a1", "log": f"rdf-mark app={active_app} lib={active_lib} gen={active_gen}"}})
+            emit({"id": rid, "result": {"code": 0, "message": "ok"}})
+        elif method == "app.callServiceExtension":
+            ext = params.get("methodName", "")
+            ep = params.get("params", {})
+            if ext == "ext.rules_flutter.renderState":
+                emit({"id": rid, "result": {"firstFrameBuilt": True, "rendering": True, "lifecycleState": "resumed"}})
+            elif ext == "ext.rules_flutter.waitFor":
+                want_text = ep.get("text")
+                if want_text is not None and want_text != active_title:
+                    emit({"id": rid, "error": f"text '{want_text}' not found (have '{active_title}')"})
+                else:
+                    emit({"id": rid, "result": {}})
+            elif ext == "ext.rules_flutter.waitForAbsent":
+                emit({"id": rid, "result": {}})
+            elif ext == "ext.rules_flutter.getText":
+                key = ep.get("key")
+                if key == "count":
+                    emit({"id": rid, "result": {"text": f"count {count} ({active_lib})"}})
+                elif key == "greeting":
+                    emit({"id": rid, "result": {"text": f"hello {greeting}"}})
+                else:
+                    emit({"id": rid, "result": {"text": ""}})
+            elif ext == "ext.rules_flutter.tap":
+                if ep.get("tooltip") == "Increment":
+                    count += 1
+                emit({"id": rid, "result": {"settled": "yes"}})
+            elif ext == "ext.rules_flutter.doubleTap":
+                count += 2
+                emit({"id": rid, "result": {"settled": "yes"}})
+            elif ext == "ext.rules_flutter.longPress":
+                emit({"id": rid, "result": {"settled": "yes"}})
+            elif ext == "ext.rules_flutter.getRect":
+                emit({"id": rid, "result": {"left": 0, "top": 0, "width": 100, "height": 40}})
+            elif ext == "ext.rules_flutter.enterText":
+                greeting = ep.get("text", "")
+                emit({"id": rid, "result": {"enteredText": greeting}})
+            elif ext == "ext.rules_flutter.pressKey":
+                greeting += ep.get("text", "")
+                emit({"id": rid, "result": {"handled": True}})
+            elif ext == "ext.rules_flutter.setWindowActive":
+                st = "resumed" if ep.get("active") == "true" else "inactive"
+                emit({"id": rid, "result": {"lifecycleState": st}})
+            elif ext == "ext.rules_flutter.settle":
+                emit({"id": rid, "result": {"settled": "yes"}})
+            elif ext == "ext.rules_flutter.pageBack":
+                emit({"id": rid, "result": {"popped": True}})
+            elif ext == "ext.flutter.inspector.getRootWidgetTree":
+                emit({"id": rid, "result": {"widget": "MyHomePage"}})
+            elif ext == "ext.counter_plugin.mark":
+                emit({"id": rid, "result": {"mark": "plugin0"}})
+            else:
+                emit({"id": rid, "result": {}})
+        elif method == "device.takeScreenshot":
+            emit({"id": rid, "error": "unsupported"})
+        elif method == "app.stop":
+            if mode != "leave_orphan" and not child_killed:
+                child.terminate()
+                child.wait(timeout=5)
+                child_killed = True
+            emit({"id": rid, "result": True})
+            sys.exit(0)
+        elif method == "daemon.shutdown":
+            emit({"id": rid, "result": True})
+            sys.exit(0)
+''';
+  _write(path, script.trimLeft(), executable: true);
+  return path;
+}
+
+void main() {
+  late Directory tmp;
+
+  setUp(() {
+    tmp = Directory(
+      Directory.systemTemp
+          .createTempSync('agent_e2e_test_')
+          .resolveSymbolicLinksSync(),
+    );
+  });
+
+  tearDown(() {
+    if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+  });
+
+  test('AgentE2eOptions.parse supports parameterized and -- command forms', () {
+    final param = AgentE2eOptions.parse(
+      <String>[
+        '--cwd=e2e/stock_dev_loop',
+        '-d',
+        'emulator-5554',
+        '--target=//:app_x64',
+        '--flutter-dev=tools/fd',
+        '--flutter=sdk/bin/flutter',
+        '--bazel=bin/bazel',
+        '--flutter-version=3.50.3',
+        '--start-timeout=900',
+        '--screenshot=shot.png',
+      ],
+      environment: const <String, String>{},
+      currentDirectory: '/repo/rf',
+    );
+    expect(param.cwd, '/repo/rf/e2e/stock_dev_loop');
+    expect(param.copyWorkspace, isTrue);
+    expect(param.flutterVersion, '3.50.3');
+    expect(param.startTimeout, const Duration(seconds: 900));
+    expect(param.screenshot, '/repo/rf/shot.png');
+    expect(param.command, <String>[
+      '/repo/rf/tools/fd',
+      'run',
+      '--machine',
+      '--bazel-target=//:app_x64',
+      '--bazel-flutter=/repo/rf/sdk/bin/flutter',
+      '--bazel=/repo/rf/bin/bazel',
+      '-d',
+      'emulator-5554',
+    ]);
+
+    final legacy = AgentE2eOptions.parse(
+      <String>[
+        '--in-place',
+        '--cwd=/repo/rf/e2e/stock_dev_loop',
+        '--',
+        'flutter_dev',
+        'run',
+        '--machine',
+        '-d',
+        'linux',
+      ],
+      environment: const <String, String>{},
+      currentDirectory: '/repo/rf',
+    );
+    expect(legacy.copyWorkspace, isFalse);
+    expect(legacy.command, <String>[
+      'flutter_dev',
+      'run',
+      '--machine',
+      '-d',
+      'linux',
+    ]);
+
+    expect(
+      () => AgentE2eOptions.parse(
+        <String>['--device=linux'],
+        environment: const <String, String>{},
+        currentDirectory: '/repo',
+      ),
+      throwsFormatException,
+    );
+  });
+
+  test('prepareTempWorkspace copies project, rewrites MODULE.bazel paths, skips bazel-*', () async {
+    final ws = '${tmp.path}/repo/rules_flutter/e2e/stock_dev_loop';
+    _populateStockFixture(ws);
+    _write('$ws/bazel-bin/stale', 'ignored');
+    _write('$ws/.dart_tool/stale', 'ignored');
+    _write('$ws/tool.sh', '#!/bin/sh\n', executable: true);
+
+    final Directory copied = prepareTempWorkspace(
+      ws,
+      flutterVersion: '3.50.3',
+      tempParent: tmp.path,
+    );
+    expect(File('${copied.path}/lib/marks.dart').existsSync(), isTrue);
+    expect(File('${copied.path}/.bazelrc.user').existsSync(), isTrue);
+    expect(Directory('${copied.path}/bazel-bin').existsSync(), isFalse);
+    expect(Directory('${copied.path}/.dart_tool').existsSync(), isFalse);
+
+    final String mod = File('${copied.path}/MODULE.bazel').readAsStringSync();
+    expect(mod, contains('path = "${tmp.path}/repo/rules_flutter"'));
+    expect(mod, contains('path = "${tmp.path}/repo/rules_dart"'));
+    expect(mod, contains('flutter.toolchain(flutter_version = "3.50.3")'));
+
+    expect(
+      setModuleFlutterVersion(
+        'flutter.toolchain(flutter_version = "3.47.9")\n',
+        '3.50.3',
+      ),
+      'flutter.toolchain(flutter_version = "3.50.3")\n',
+    );
+
+    await cleanupTempWorkspace(copied, bazelExecutable: 'true');
+    expect(copied.parent.existsSync(), isFalse);
+    // Original source stays untouched.
+    expect(
+      File('$ws/lib/marks.dart').readAsStringSync(),
+      contains("'app0'"),
+    );
+  });
+
+  test('normalizeVmServiceWsUri and AppLogTail behave cleanly', () {
+    expect(
+      normalizeVmServiceWsUri(<String, Object?>{
+        'wsUri': 'ws://127.0.0.1:1234/abc=/ws',
+      }),
+      'ws://127.0.0.1:1234/abc=/ws',
+    );
+    expect(
+      normalizeVmServiceWsUri(<String, Object?>{
+        'httpUri': 'http://127.0.0.1:1234/abc=/',
+      }),
+      'ws://127.0.0.1:1234/abc=/ws',
+    );
+
+    final tail = AppLogTail(capacity: 3);
+    tail.add('a');
+    tail.add('b');
+    tail.add('c');
+    tail.add('d');
+    expect(tail.lines, <String>['b', 'c', 'd']);
+    expect(tail.formatTail(maxLines: 2), 'c\nd');
+  });
+
+  test('runAgentE2e passes full flow, leaves source clean, and checks all invariants', () async {
+    final ws = '${tmp.path}/repo/rules_flutter/e2e/stock_dev_loop';
+    _populateStockFixture(ws);
+    final String fakeTool = _writeFakeFlutterDev(
+      '${tmp.path}/fake_flutter_dev.py',
+    );
+    final ({HttpServer server, String wsUri}) vm = await _startFakeVmService(
+      scriptUri: 'file:///workspace/lib/main.dart',
+      resolved: true,
+    );
+    addTearDown(() => vm.server.close(force: true));
+
+    final out = StringBuffer();
+    final err = StringBuffer();
+    final AgentE2eReport report = await runAgentE2e(
+      AgentE2eOptions.parse(
+        <String>[
+          '--cwd=$ws',
+          '--device=linux',
+          '--target=//:app_linux',
+          '--flutter-dev=$fakeTool',
+          '--bazel=true',
+          '--poll-timeout=5',
+          '--rpc-timeout=5',
+          '--start-timeout=10',
+        ],
+        environment: const <String, String>{},
+        currentDirectory: tmp.path,
+      ),
+      environment: <String, String>{
+        ...Platform.environment,
+        'FAKE_VM_WS_URI': vm.wsUri,
+        'FAKE_MODE': 'pass',
+      },
+      out: out,
+      err: err,
+    );
+
+    expect(report.failed, isFalse, reason: err.toString());
+    expect(
+      report.checks.map(
+        (Map<String, Object?> c) => '${c['phase']}: ${c['command']}',
+      ),
+      containsAll(<String>[
+        'dart reload: edit visible and state preserved',
+        'dart reload: text field state preserved',
+        'arb reload: l10n edit visible',
+        'debugger: breakpoint bound to line',
+        'hot restart: state reset',
+        'shutdown: clean exit',
+        'shutdown: no orphan child processes',
+      ]),
+    );
+    // Original source files were NOT mutated because workspace was copied.
+    expect(
+      File('$ws/packages/counter_lib/lib/counter_lib.dart').readAsStringSync(),
+      contains("'lib0'"),
+    );
+    expect(
+      File('$ws/lib/l10n/app_en.arb').readAsStringSync(),
+      contains('"Counter"'),
+    );
+  });
+
+  for (final caseSpec
+      in <
+        ({String mode, String scriptUri, bool bpResolved, String expectedFail})
+      >[
+        (
+          mode: 'broken_reload_ui',
+          scriptUri: 'file:///workspace/lib/main.dart',
+          bpResolved: true,
+          expectedFail: 'edit visible and state preserved',
+        ),
+        (
+          mode: 'reload_rpc_fail',
+          scriptUri: 'file:///workspace/lib/main.dart',
+          bpResolved: true,
+          expectedFail: 'hot reload rpc',
+        ),
+        (
+          mode: 'restart_keeps_state',
+          scriptUri: 'file:///workspace/lib/main.dart',
+          bpResolved: true,
+          expectedFail: 'state reset',
+        ),
+        (
+          mode: 'pass',
+          scriptUri: 'org-dartlang-app:///main.dart',
+          bpResolved: true,
+          expectedFail: 'breakpoint bound to line',
+        ),
+        (
+          mode: 'pass',
+          scriptUri: 'file:///workspace/lib/main.dart',
+          bpResolved: false,
+          expectedFail: 'breakpoint bound to line',
+        ),
+        (
+          mode: 'leave_orphan',
+          scriptUri: 'file:///workspace/lib/main.dart',
+          bpResolved: true,
+          expectedFail: 'no orphan child processes',
+        ),
+      ]) {
+    test(
+      'red case (${caseSpec.mode}, bpResolved=${caseSpec.bpResolved}, uri=${caseSpec.scriptUri}) fails and tails log',
+      () async {
+        final String ws = p.join(
+          tmp.path,
+          'ws_${caseSpec.mode}_${caseSpec.bpResolved}',
+        );
+        _populateStockFixture(ws);
+        final String fakeTool = _writeFakeFlutterDev(
+          '${tmp.path}/fake_flutter_dev.py',
+        );
+        final ({HttpServer server, String wsUri}) vm =
+            await _startFakeVmService(
+              scriptUri: caseSpec.scriptUri,
+              resolved: caseSpec.bpResolved,
+            );
+        addTearDown(() => vm.server.close(force: true));
+
+        final err = StringBuffer();
+        final AgentE2eReport report = await runAgentE2e(
+          AgentE2eOptions.parse(
+            <String>[
+              '--cwd=$ws',
+              '--device=linux',
+              '--target=//:app_linux',
+              '--flutter-dev=$fakeTool',
+              '--bazel=true',
+              '--poll-timeout=1',
+              '--rpc-timeout=5',
+              '--start-timeout=10',
+            ],
+            environment: const <String, String>{},
+            currentDirectory: tmp.path,
+          ),
+          environment: <String, String>{
+            ...Platform.environment,
+            'FAKE_VM_WS_URI': vm.wsUri,
+            'FAKE_MODE': caseSpec.mode,
+          },
+          out: StringBuffer(),
+          err: err,
+        );
+
+        expect(report.failed, isTrue);
+        expect(
+          report.checks
+              .where((Map<String, Object?> c) => c['ok'] != true)
+              .map((c) => c['command']),
+          contains(caseSpec.expectedFail),
+        );
+        expect(err.toString(), contains('=== app log tail ==='));
+      },
+    );
+  }
+}
