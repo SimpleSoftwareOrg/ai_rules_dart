@@ -795,11 +795,11 @@ filegroup(
 )
 
 # The compile wrapper (`app_jit_snapshot.dart`) as an AOT snapshot, run by
-# `dartaotruntime` in the `exe`, `aot-snapshot` and `gen_kernel` actions of
-# every `dart_binary` (see `compile_wrapper.bzl`). Run like `kernel_link`:
-# compiled once, never per app. It cannot be built through its own snapshot,
-# so `use_compile_wrapper = False` compiles it with the tool run from source,
-# as the `jit-snapshot` mode does. Its sources stay out of every app's inputs.
+# `dartaotruntime` in the `exe`, `aot-snapshot`, `jit-snapshot` and
+# `gen_kernel` actions of every `dart_binary` (see `compile_wrapper.bzl`). Run
+# like `kernel_link`: compiled once, never per app. It cannot be built through
+# its own snapshot, so `use_compile_wrapper = False` compiles it with the tool
+# run from source. Its sources stay out of every app's inputs.
 dart_binary(
     name = "compile_wrapper",
     srcs = [
