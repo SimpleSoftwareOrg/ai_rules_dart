@@ -175,6 +175,10 @@ until it updates this file, so the diff of this file is the API change of the pu
     - `dart_version` (attribute)
     - `name` (attribute)
 
+### `@rules_dart//dart:ide.bzl`
+
+- `dart_ide_files` (aspect)
+
 ### `@rules_dart//dart:providers.bzl`
 
 - `CODE_ASSET_LINK_MODES` (value)
@@ -474,6 +478,7 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_dart//dart:analyze.bzl` (file)
 - `@rules_dart//dart:defs.bzl` (file)
 - `@rules_dart//dart:extensions.bzl` (file)
+- `@rules_dart//dart:ide.bzl` (file)
 - `@rules_dart//dart:providers.bzl` (file)
 - `@rules_dart//dart:repositories.bzl` (file)
 - `@rules_dart//dart:toolchain.bzl` (file)
@@ -506,6 +511,8 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_dart//dart:kernel_link` (alias)
 - `@rules_dart//dart:analysis_config` (label_flag)
 - `@rules_dart//dart:analyze` (bzl_library)
+- `@rules_dart//dart:ide` (alias)
+- `@rules_dart//dart:ide_bzl` (bzl_library)
 - `@rules_dart//dart/build_runner:runner/bin/gen_entry.dart` (file)
 - `@rules_dart//dart/build_runner:runner/declared_paths.dart` (file)
 - `@rules_dart//dart/build_runner:runner/lib/runner.dart` (file)

@@ -1,0 +1,37 @@
+load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_library", "dart_test")
+
+dart_library(
+    name = "app",
+    package_name = "app",
+    srcs = ["lib/app.dart"],
+    language_version = "3.13",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//pkgs/core",
+        "//pkgs/models",
+    ],
+)
+
+dart_binary(
+    name = "main",
+    package_name = "app",
+    language_version = "3.13",
+    main = "bin/main.dart",
+    deps = [
+        ":app",
+        "//pkgs/models",
+    ],
+)
+
+dart_test(
+    name = "app_test",
+    package_name = "app",
+    size = "small",
+    language_version = "3.13",
+    main = "test/app_test.dart",
+    deps = [
+        ":app",
+        "//pkgs/models",
+        "@pub_deps//:test",
+    ],
+)

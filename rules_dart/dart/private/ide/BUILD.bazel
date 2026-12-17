@@ -1,0 +1,68 @@
+load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("//dart:defs.bzl", "dart_binary", "dart_library", "dart_test")
+load(":repo_name.bzl", "RULES_DART_REPO")
+
+bzl_library(
+    name = "ide_files",
+    srcs = ["ide_files.bzl"],
+    visibility = ["//dart:__subpackages__"],
+    deps = [
+        "//dart:providers",
+        "//dart/private:common",
+    ],
+)
+
+write_file(
+    name = "repo_name",
+    out = "lib/src/repo_name.dart",
+    content = [
+        "/* Canonical Bazel repository name for this module. */",
+        "const String rulesDartRepo = '%s';" % RULES_DART_REPO,
+        "",
+    ],
+)
+
+_LIB_SRCS = [
+    "lib/rules_dart_ide.dart",
+    "lib/src/build_events.dart",
+    "lib/src/options.dart",
+    "lib/src/package_files.dart",
+    "lib/src/pubspec.dart",
+    "lib/src/runner.dart",
+]
+
+_LIB_DEPS = [
+    "@ext_pub_deps//:path",
+    "@ext_pub_deps//:pub_semver",
+    "@ext_pub_deps//:yaml",
+]
+
+dart_library(
+    name = "ide_lib",
+    package_name = "rules_dart_ide",
+    srcs = _LIB_SRCS,
+    visibility = ["//dart:__subpackages__"],
+    deps = _LIB_DEPS,
+)
+
+dart_binary(
+    name = "ide_bin",
+    package_name = "rules_dart_ide",
+    srcs = _LIB_SRCS + [":repo_name"],
+    code_assets_from_deps = False,
+    compile_mode = "exe",
+    main = "bin/ide.dart",
+    visibility = ["//dart:__pkg__"],
+    deps = _LIB_DEPS,
+)
+
+dart_test(
+    name = "ide_test",
+    size = "small",
+    main = "test/ide_test.dart",
+    deps = [
+        ":ide_lib",
+        "@ext_pub_deps//:test",
+    ],
+)
