@@ -2,8 +2,9 @@
 # The warm tree of the jobs on the Mac mini (ops/mac-runner/). mac_warm_test.sh tests this file.
 #
 #   setup  Before the first Bazel command of a job. A job of a push to a branch or of a pull request gives the next
-#          steps E2E_KEEP_ROOT (the e2e runners keep each workspace's staged copy and output base there) and puts
-#          mac_warm_bin first on PATH (its `bazel` records every server the job starts). Every other run (the
+#          steps E2E_KEEP_ROOT (the e2e runners keep each workspace's staged copy and output base there),
+#          MAC_WARM_FLUTTER_ROOT (cached Stock Flutter SDKs with their iOS artifacts, keyed per version and lane), and
+#          puts mac_warm_bin first on PATH (its `bazel` records every server the job starts). Every other run (the
 #          nightly, a tag, a dispatch by hand: the release proof) stays cold.
 #   stop   The job's last step, also after a failure or a cancel: stops every Bazel server the job started. The
 #          Mac has 16 GB beside the agents, so no server outlives its job.
@@ -143,7 +144,7 @@ setup() {
     [ ! -f "$runner_root/key" ] || diff "$runner_root/key" <(echo "$now") || true
     wipe "$runner_root"
   fi
-  mkdir -p "$root/e2e"
+  mkdir -p "$root/e2e" "$root/flutter"
   echo "$now" >"$runner_root/key"
 
   # Main's legs also build their own workspaces (the stage scripts, `bazel test` of the generic legs) in an output
@@ -164,6 +165,7 @@ setup() {
   fi
 
   echo "E2E_KEEP_ROOT=$root/e2e" >>"${GITHUB_ENV:?}"
+  echo "MAC_WARM_FLUTTER_ROOT=$root/flutter" >>"$GITHUB_ENV"
   echo "MAC_WARM_SERVERS=${RUNNER_TEMP:?}/mac-warm-servers.tsv" >>"$GITHUB_ENV"
   echo "$bin" >>"${GITHUB_PATH:?}"
 }

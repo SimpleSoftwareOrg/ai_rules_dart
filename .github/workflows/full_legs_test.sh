@@ -60,6 +60,53 @@ n="$(matrix_for '["core"]' "" "toolchains" | jq '.include | length')"
 [ "$(matrix_for '["core"]' "ios_pods toolchains" "toolchains" | jq '.include | length')" = 1 ] || bad "ids narrow what the skip plan lets run"
 [ "$(matrix_for '["core"]' "ios_pods" "toolchains" | jq '.include | length')" = 0 ] || bad "a leg the plan skipped must not run for a partial dispatch"
 
+# Every core leg declares boolean `simulator`, and the workflow's partition splits full core runs
+# into simulator legs for the Mac mini and non-simulator legs for hosted parallel execution.
+jq -e '[.[] | select(.tier == "core")] | all(has("simulator") and (.simulator | type == "boolean"))' "$work/legs.json" >/dev/null ||
+  bad "not every core leg declares boolean simulator"
+split_script="$work/split.sh"
+awk '
+  /^      - id: check$/ { in_check=1; next }
+  in_check && /sim_count=\$\(/ { on=1 }
+  on && /^          echo "skip_core=/ { exit }
+  on { sub(/^          /, ""); print }
+' "$wf" >"$split_script"
+[ -s "$split_script" ] || bad "could not extract the simulator/hosted matrix split from flutter-full.yaml"
+split_for() { # <matrix json>
+  bash -ec "matrix=$(printf '%q' "$1"); $(cat "$split_script"); jq -nc --argjson m \"\$mac_matrix\" --argjson h \"\$hosted_matrix\" --arg mc \"\$mac_count\" --arg hc \"\$hosted_count\" '{mac: [\$m.include[].id], hosted: [\$h.include[].id], mac_count: \$mc, hosted_count: \$hc}'"
+}
+full_split="$(split_for "$(matrix_for '["core"]' "" "")")"
+[ "$(jq -r '.mac | join(" ")' <<<"$full_split")" = "ios_pods ios_path_plugin toolchains swiftpm" ] ||
+  bad "full mac_matrix got: $(jq -c . <<<"$full_split")"
+[ "$(jq -r '.hosted | join(" ")' <<<"$full_split")" = "hello_world plugin_example" ] ||
+  bad "full hosted_matrix got: $(jq -c . <<<"$full_split")"
+[ "$(jq -r '.mac_count + ":" + .hosted_count' <<<"$full_split")" = "4:2" ] ||
+  bad "full split counts got: $(jq -c . <<<"$full_split")"
+
+partial_split="$(split_for "$(matrix_for '["core"]' "" "ios_pods hello_world")")"
+[ "$(jq -r '.mac | join(" ")' <<<"$partial_split")" = "ios_pods hello_world" ] ||
+  bad "small subset should stay on Mac mini: $(jq -c . <<<"$partial_split")"
+[ "$(jq -r '.hosted_count' <<<"$partial_split")" = "0" ] ||
+  bad "small subset should not offload to hosted: $(jq -c . <<<"$partial_split")"
+
+nonsim_split="$(split_for "$(matrix_for '["core"]' "" "hello_world plugin_example")")"
+[ "$(jq -r '.mac | join(" ")' <<<"$nonsim_split")" = "hello_world plugin_example" ] ||
+  bad "non-simulator-only subset should stay on Mac mini: $(jq -c . <<<"$nonsim_split")"
+[ "$(jq -r '.hosted_count' <<<"$nonsim_split")" = "0" ] ||
+  bad "non-simulator-only subset should not offload to hosted: $(jq -c . <<<"$nonsim_split")"
+
+empty_split="$(split_for '{"include":[]}')"
+[ "$(jq -r '.mac_count + ":" + .hosted_count' <<<"$empty_split")" = "0:0" ] ||
+  bad "empty split counts got: $(jq -c . <<<"$empty_split")"
+
+# Workflow wiring for parallel hosted non-simulator legs.
+# shellcheck disable=SC2016 # literal GitHub Actions expression
+grep -q 'MATRIX: \${{ needs\.dedupe\.outputs\.mac-matrix }}' "$wf" || bad "mac job does not pass mac-matrix"
+grep -q 'needs\.mac\.outputs\.hosted || needs\.dedupe\.outputs\.mac-matrix' "$wf" || bad "e2e-macos-fallback does not fall back to mac-matrix"
+grep -q '^  e2e-macos-parallel:$' "$wf" || bad "flutter-full.yaml lacks e2e-macos-parallel"
+grep -q 'needs\.dedupe\.outputs\.hosted-matrix' "$wf" || bad "e2e-macos-parallel does not use hosted-matrix"
+grep -q 'e2e-macos-parallel' <<<"$(awk '/^  conclusion:/ {on=1} on && /needs:/ {print; exit}' "$wf")" || bad "conclusion does not wait for e2e-macos-parallel"
+
 # THE STEP AS GITHUB RUNS IT. The script exits 2 on an unknown leg, but the step pipes it into `tee`: under the
 # default `bash -e {0}` (no pipefail) the exit is swallowed, the dispatch runs the default five legs and is titled
 # partial. Only `shell: bash` (`bash -eo pipefail {0}`) keeps it. Run the step's own `run:` text, as written.
