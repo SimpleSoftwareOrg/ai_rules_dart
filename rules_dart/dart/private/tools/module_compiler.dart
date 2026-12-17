@@ -527,6 +527,19 @@ class _AwaitForFinder extends RecursiveVisitor {
   }
 }
 
+final _multiSlash = RegExp('/{2,}');
+
+String _collapsePathSlashes(String path) =>
+    path.contains('//') ? path.replaceAll(_multiSlash, '/') : path;
+
+/// Collapses consecutive slashes in [uri]'s path (`a//b` -> `a/b`), as POSIX
+/// and Dart's standard file system do when resolving `package:foo/a//b.dart`.
+Uri _collapseSlashes(Uri uri) {
+  final String path = uri.path;
+  if (!path.contains('//')) return uri;
+  return uri.replace(path: path.replaceAll(_multiSlash, '/'));
+}
+
 /// Serves only the files a request declares, and records which it read.
 class _DeclaredFileSystem implements FileSystem {
   _DeclaredFileSystem(this.declared);
@@ -539,12 +552,13 @@ class _DeclaredFileSystem implements FileSystem {
 
   @override
   FileSystemEntity entityForUri(Uri uri) {
-    if (memory[uri] case final Uint8List bytes) {
+    final Uri canonical = _collapseSlashes(uri);
+    if (memory[canonical] case final Uint8List bytes) {
       return _MemoryEntity(uri, bytes);
     }
-    if (!declared.contains(uri)) return MissingFileSystemEntity(uri);
-    read.add(uri);
-    return fe.StandardFileSystem.instance.entityForUri(uri);
+    if (!declared.contains(canonical)) return MissingFileSystemEntity(uri);
+    read.add(canonical);
+    return fe.StandardFileSystem.instance.entityForUri(canonical);
   }
 }
 
@@ -1084,7 +1098,8 @@ class Compiler {
     final declared = <Uri>{
       platform,
       packages,
-      for (final String path in r.inputSources) _fileUri(path, base),
+      for (final String path in r.inputSources)
+        _collapseSlashes(_fileUri(path, base)),
     };
     final inputDigests = <Uri, List<int>>{
       platform: _digest(r.platform!, digests),
@@ -1120,7 +1135,7 @@ class Compiler {
       final List<String> staged = (index['excluded'] as List).cast<String>();
       final reasons = (index['reasons'] as Map<String, dynamic>?) ?? const {};
       for (final String key in staged) {
-        depLeftOut[key] = (
+        depLeftOut[_collapsePathSlashes(key)] = (
           dir: dir,
           reason: reasons[key] as String? ?? 'left out for the target',
         );
@@ -1128,7 +1143,8 @@ class Compiler {
       if (r.entry && staged.isNotEmpty) {
         stagedRoots.add(base.resolveUri(Uri.directory('$dir/sources')));
         stagedOf[dir] = [
-          for (final String key in staged) _fileUri('$dir/sources/$key', base),
+          for (final String key in staged)
+            _collapseSlashes(_fileUri('$dir/sources/$key', base)),
         ];
         declared.addAll(stagedOf[dir]!);
       }
@@ -1179,6 +1195,33 @@ class Compiler {
       if (_unkeepable[moduleId] == moduleKey) moduleId = null;
     }
     _moduleInUse = moduleId;
+    void addChangedPath(String path, Set<Uri> target) {
+      final Uri file = _collapseSlashes(_fileUri(path, base));
+      target.add(file);
+      for (final Uri root in r.roots) {
+        final String prefix = '$root';
+        if ('$file'.startsWith(prefix)) {
+          target.add(
+            Uri.parse('${r.scheme}:///${'$file'.substring(prefix.length)}'),
+          );
+        }
+      }
+    }
+
+    void addChangedLibraryUris(_ModuleState from, Set<Uri> target) {
+      if (target.isEmpty) return;
+      final extra = <Uri>[];
+      for (final Library library in from.libraries) {
+        final List<Uri> files = _filesOf(library);
+        if (files.any((Uri u) => target.contains(_collapseSlashes(u)))) {
+          extra
+            ..add(library.importUri)
+            ..addAll(files);
+        }
+      }
+      target.addAll(extra);
+    }
+
     if (moduleId != null) {
       sourceDigests = {
         for (final String path in r.inputSources)
@@ -1202,18 +1245,9 @@ class Compiler {
           for (final MapEntry(key: String path, value: String digest)
               in sourceDigests.entries) {
             if (previous.sources[path] == digest) continue;
-            final Uri file = _fileUri(path, base);
-            seedChanged.add(file);
-            for (final Uri root in r.roots) {
-              if ('$file'.startsWith('$root')) {
-                seedChanged.add(
-                  Uri.parse(
-                    '${r.scheme}:///${'$file'.substring('$root'.length)}',
-                  ),
-                );
-              }
-            }
+            addChangedPath(path, seedChanged);
           }
+          addChangedLibraryUris(previous, seedChanged);
         }
       } else if (previous != null) {
         module = previous;
@@ -1221,17 +1255,9 @@ class Compiler {
             in sourceDigests.entries) {
           if (previous.sources[path] == digest) continue;
           changedSources++;
-          final Uri file = _fileUri(path, base);
-          changed.add(file);
-          for (final Uri root in r.roots) {
-            final String prefix = '$root';
-            if ('$file'.startsWith(prefix)) {
-              changed.add(
-                Uri.parse('${r.scheme}:///${'$file'.substring(prefix.length)}'),
-              );
-            }
-          }
+          addChangedPath(path, changed);
         }
+        addChangedLibraryUris(previous, changed);
       }
       if (timing != null) {
         timing.fact('state', module != null ? 'module-kept' : 'module-fresh');
@@ -1292,7 +1318,7 @@ class Compiler {
       );
       timing?.lap('seed');
     }
-    final sourceSet = r.sources.toSet();
+    final sourceSet = r.sources.map(_collapseSlashes).toSet();
     final leftOut = <Uri, _LeftOut>{};
     // The libraries a seed holds come from kernels, which know nothing of
     // their parts: a part is no entry point of them, the library is.
@@ -1420,7 +1446,7 @@ class Compiler {
             library,
       ];
       bool isOwn(Library library) =>
-          r.entry || sourceSet.contains(library.importUri);
+          r.entry || sourceSet.contains(_collapseSlashes(library.importUri));
       final List<Library> own = compiled.where(isOwn).toList();
       final ownSet = own.toSet();
       final Set<Library> reused = Set.identity();
@@ -1431,7 +1457,8 @@ class Compiler {
         for (final Library library in own) {
           if (!module.libraries.contains(library)) continue;
           reused.add(library);
-          if (_filesOf(library).any(changed.contains)) {
+          if (_filesOf(library)
+              .any((Uri u) => changed.contains(_collapseSlashes(u)))) {
             _dropModule(
               moduleId!,
               'reused-wrong: the front end reused a library whose source '
@@ -1774,7 +1801,7 @@ class Compiler {
         if (r.entry)
           for (final String path in r.inputSources.toSet())
             if (!r.ownSourceFiles.contains(path) &&
-                !files.read.contains(_fileUri(path, base)))
+                !files.read.contains(_collapseSlashes(_fileUri(path, base))))
               path,
       ]);
       if (moduleId != null) {
@@ -2145,7 +2172,9 @@ class Compiler {
   ) async {
     final affected = <Uri>{
       for (final Library library in from.libraries)
-        if (_filesOf(library).any(changedFiles.contains)) library.importUri,
+        if (_filesOf(library)
+            .any((Uri u) => changedFiles.contains(_collapseSlashes(u))))
+          library.importUri,
     };
     if (depEditRule == 'direct') {
       for (final Library library in from.libraries) {
@@ -2496,13 +2525,13 @@ class Compiler {
     final defined = <Uri, Uri>{
       for (final Component dependency in dependencies)
         for (final Library library in dependency.libraries)
-          library.fileUri: library.importUri,
+          _collapseSlashes(library.fileUri): library.importUri,
     };
     final lines = <String>[];
     for (final Library library in compiled) {
       for (final LibraryDependency dependency in library.dependencies) {
         final Library target = dependency.targetLibrary;
-        final Uri? name = defined[target.fileUri];
+        final Uri? name = defined[_collapseSlashes(target.fileUri)];
         if (name == null || fromDill.containsKey(target.importUri)) continue;
         final String written =
             await _written(fileSystem, library, dependency) ??
@@ -2702,7 +2731,7 @@ class Compiler {
       if (dir == null) continue;
       // The key the module that compiled the library gave it, under its
       // own multi-root scheme.
-      final Uri file = library.fileUri;
+      final Uri file = _collapseSlashes(library.fileUri);
       out[dir]?.keys?.add(
         file.isScheme('file') ? '$file' : file.path.replaceFirst('/', ''),
       );
@@ -2819,7 +2848,7 @@ class Compiler {
         final Library target = dependency.targetLibrary;
         if (fromSource.contains(target) && !own.contains(target)) {
           final ({String dir, String reason})? upstream =
-              depLeftOut[_key(target.fileUri, r)];
+              depLeftOut[_canonicalKey(target.fileUri, r)];
           bad[library] ??= upstream != null
               ? 'imports ${target.importUri}, which its module left out '
                     '(${upstream.reason})'
@@ -2953,7 +2982,7 @@ class Compiler {
         final Uri uri = target.importUri;
         if (uri.isScheme('dart') || fromDill.containsKey(uri)) continue;
         if (uri.isScheme('package') && translate(uri) == null) continue;
-        if (depLeftOut.containsKey(_key(target.fileUri, r))) continue;
+        if (depLeftOut.containsKey(_canonicalKey(target.fileUri, r))) continue;
         if (await present(target.fileUri)) continue;
         if (found.containsKey(library)) continue;
         final String written =
@@ -3004,7 +3033,7 @@ class Compiler {
         ..sort((a, b) => '${a.importUri}'.compareTo('${b.importUri}'));
       final Library first = libraries.first;
       final ({String dir, String reason})? upstream =
-          depLeftOut[_key(first.fileUri, r)];
+          depLeftOut[_canonicalKey(first.fileUri, r)];
       final int others = libraries.length - 1;
       lines.add(
         '$_tool: cannot compile ${first.importUri}: '
@@ -3035,7 +3064,7 @@ class Compiler {
     for (final fe.CfeDiagnosticMessage error in errors) {
       final Uri? uri = getMessageUri(error);
       if (uri == null) continue;
-      final String key = _key(uri, r);
+      final String key = _canonicalKey(uri, r);
       final ({String dir, String reason})? upstream = depLeftOut[key];
       if (upstream == null) continue;
       lines.add(
@@ -3262,7 +3291,8 @@ class Compiler {
       for (final Uri file in library.files) {
         final FileSystemEntity entity = fileSystem.entityForUri(file);
         if (!await entity.exists()) continue;
-        final String key = _key(file, r);
+        final String key = _canonicalKey(file, r);
+        if (reasons.containsKey(key)) continue;
         File('$outline/sources/$key')
           ..parent.createSync(recursive: true)
           ..writeAsBytesSync(await entity.readAsBytes());
@@ -3458,20 +3488,23 @@ Future<void> _writeLibraryDigests(
   final content = <String, String>{};
   final kind = <String, String>{};
   for (final Library library in own) {
-    final String key = _key(library.fileUri, r);
+    final String key = _canonicalKey(library.fileUri, r);
     content[key] = '${digests[library]}\n';
     kind[key] = 'library';
     for (final LibraryPart part in library.parts) {
-      final String partKey = _key(library.fileUri.resolve(part.partUri), r);
+      final String partKey = _canonicalKey(
+        library.fileUri.resolve(part.partUri),
+        r,
+      );
       content[partKey] = 'part of $key\n';
       kind[partKey] = 'part';
     }
   }
   for (final _LeftOut library in leftOut.values) {
     for (final Uri file in library.files) {
-      final String key = _key(file, r);
-      content[key] = 'left out: ${library.reason}\n';
-      kind[key] = 'left out';
+      final String key = _canonicalKey(file, r);
+      content.putIfAbsent(key, () => 'left out: ${library.reason}\n');
+      kind.putIfAbsent(key, () => 'left out');
     }
   }
   final keys = r.libraryDigestKeys.toSet().toList()..sort();
@@ -3484,7 +3517,7 @@ Future<void> _writeLibraryDigests(
   final shards = List.generate(r.nameShards, (_) => <String>{});
   final extensions = <String>{};
   for (final Library library in own) {
-    final String exporter = _key(library.fileUri, r);
+    final String exporter = _canonicalKey(library.fileUri, r);
     for (final ExportedName entry in exportedNames(library)) {
       shards[nameShard(entry.name, r.nameShards)].add(
         '${entry.name}\t${entry.kind}\t${entry.declaring}\t$exporter',
@@ -3788,6 +3821,8 @@ String posixPath(String path) => path.replaceAll(r'\', '/');
 
 String _key(Uri file, Request r) =>
     file.isScheme(r.scheme) ? file.path.substring(1) : '$file';
+
+String _canonicalKey(Uri file, Request r) => _key(_collapseSlashes(file), r);
 
 /// The strongly connected components of [own]'s import graph, each sorted,
 /// every component after the components it reaches (Tarjan's algorithm).

@@ -652,6 +652,93 @@ launch:
       expect(r.status, LaunchStatus.failed);
       expect(r.message, 'the app ended after its first screen');
     });
+
+    test(
+      'transient screencap FormatException retries until stable screen',
+      () async {
+        final device = _FakeDevice(
+          screens: [
+            const FormatException('screencap: shorter than its header'),
+            const FormatException('screencap: shorter than its header'),
+            page,
+            page,
+          ],
+        );
+        final LaunchResult r = await watch(device);
+        expect(r.status, LaunchStatus.started, reason: r.message);
+        expect(r.message, contains('in front, stable'));
+        expect(device.pictures, 1);
+        expect(device.logs, 1);
+      },
+    );
+
+    test(
+      'transient RealAppException retries until stable screen',
+      () async {
+        final device = _FakeDevice(
+          screens: [
+            const RealAppException('simctl io screenshot failed'),
+            page,
+            page,
+          ],
+        );
+        final LaunchResult r = await watch(device);
+        expect(r.status, LaunchStatus.started, reason: r.message);
+        expect(r.message, contains('in front, stable'));
+        expect(device.pictures, 1);
+        expect(device.logs, 1);
+      },
+    );
+
+    test(
+      'screen capture failure resets previous frame before comparing again',
+      () async {
+        final device = _FakeDevice(
+          screens: [
+            page,
+            const FormatException('screencap: shorter than its header'),
+            page,
+          ],
+        );
+        final LaunchResult r = await watch(device);
+        expect(r.status, LaunchStatus.started, reason: r.message);
+        expect(device.screenCalls, 4);
+      },
+    );
+
+    test(
+      'persistent screencap FormatException fails after budget and still '
+      'captures picture and logs',
+      () async {
+        final device = _FakeDevice(
+          screens: [
+            const FormatException('screencap: shorter than its header'),
+          ],
+        );
+        final LaunchResult r = await watch(device);
+        expect(r.status, LaunchStatus.failed);
+        expect(r.message, contains('screen capture failed'));
+        expect(device.pictures, 1);
+        expect(device.logs, 1);
+      },
+    );
+
+    test(
+      'persistent RealAppException from screen fails after budget and still '
+      'captures picture and logs',
+      () async {
+        final device = _FakeDevice(
+          screens: [
+            const RealAppException('simctl io screenshot failed'),
+          ],
+        );
+        final LaunchResult r = await watch(device);
+        expect(r.status, LaunchStatus.failed);
+        expect(r.message, contains('screen capture failed'));
+        expect(device.pictures, 1);
+        expect(device.logs, 1);
+      },
+    );
   });
 
   group('pickSimulator', () {
@@ -774,7 +861,7 @@ class _FakeDevice implements LaunchDevice {
     this.frame,
   }) : pidsThen = pids.last;
 
-  final List<Screen> screens;
+  final List<Object> screens;
   final List<int> pids;
   int? pidsThen;
   final String? front;
@@ -782,6 +869,8 @@ class _FakeDevice implements LaunchDevice {
   var _screen = 0;
   var _pid = 0;
   int pictures = 0;
+  int logs = 0;
+  int screenCalls = 0;
 
   @override
   Future<void> boot() async {}
@@ -797,12 +886,18 @@ class _FakeDevice implements LaunchDevice {
   @override
   Future<String?> firstFrame(String id) async => frame;
   @override
-  Future<Screen> screen() async =>
-      screens[_screen < screens.length ? _screen++ : screens.length - 1];
+  Future<Screen> screen() async {
+    screenCalls++;
+    final Object next =
+        screens[_screen < screens.length ? _screen++ : screens.length - 1];
+    if (next is Exception) throw next;
+    return next as Screen;
+  }
+
   @override
   Future<void> picture(String path) async => pictures++;
   @override
-  Future<void> collectLogs() async {}
+  Future<void> collectLogs() async => logs++;
   @override
   Future<void> dispose() async {}
 }
