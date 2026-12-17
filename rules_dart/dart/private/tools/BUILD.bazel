@@ -570,12 +570,23 @@ dart_test(
 # //dart:copy_toolchain_type. Only dart:io, so it names no pub dependencies.
 dart_binary(
     name = "copy_tree",
-    srcs = ["coverage_map_expand.dart"],
+    srcs = [
+        "bundle_binary.dart",
+        "coverage_map_expand.dart",
+    ],
     code_assets_from_deps = False,
     compile_mode = "kernel",
     main = "copy_tree.dart",
     modular_kernel = False,
     visibility = ["//dart:__subpackages__"],
+)
+
+dart_test(
+    name = "bundle_binary_test",
+    size = "small",
+    srcs = ["bundle_binary.dart"],
+    main = "bundle_binary_test.dart",
+    deps = ["@ext_pub_deps//:test"],
 )
 
 dart_test(
@@ -590,6 +601,7 @@ dart_test(
     name = "copy_tree_test",
     size = "small",
     srcs = [
+        "bundle_binary.dart",
         "copy_tree.dart",
         "coverage_map_expand.dart",
     ],

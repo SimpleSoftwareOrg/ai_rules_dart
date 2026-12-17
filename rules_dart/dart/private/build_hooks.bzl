@@ -853,7 +853,7 @@ def _asset_index(f):
         return f.path
     return None
 
-def native_assets_manifest(ctx, assets, target, name, style = "relative", relative_to = None, lib_dir = "", runfiles_prefix = "", bundle = True, bundle_path = None, format = "dart", bundle_hook_libraries_only = False):
+def native_assets_manifest(ctx, assets, target, name, style = "relative", relative_to = None, relative_to_bundle = None, lib_dir = "", runfiles_prefix = "", bundle = True, bundle_path = None, format = "dart", bundle_hook_libraries_only = False):
     """Writes an app's native-assets manifest and bundles its libraries.
 
     One action (`DartNativeAssets`) reads the code assets of every hook
@@ -872,6 +872,8 @@ def native_assets_manifest(ctx, assets, target, name, style = "relative", relati
         app's are), `runfiles` (`runfiles_prefix` + its path in the bundle) or
         `framework` (an Apple framework).
       relative_to: Directory (exec path) a `relative` path starts from.
+      relative_to_bundle: Subdirectory inside `bundle_dir` used as `relative_to`
+        when `relative_to` is omitted and `bundle` is True.
       lib_dir: Subdirectory of the bundle the libraries go to.
       runfiles_prefix: Prefix of a `runfiles` path.
       bundle: Whether to copy the libraries (into `<name>.native_assets/`).
@@ -912,6 +914,8 @@ def native_assets_manifest(ctx, assets, target, name, style = "relative", relati
     bundle_dir = None
     if bundle:
         bundle_dir = ctx.actions.declare_directory(bundle_path or name + ".native_assets")
+        if relative_to == None and relative_to_bundle != None:
+            args.add("--relative-to", bundle_dir.path + "/" + relative_to_bundle)
         args.add("--bundle", bundle_dir.path)
         if bundle_hook_libraries_only:
             args.add("--bundle-hook-libraries-only")

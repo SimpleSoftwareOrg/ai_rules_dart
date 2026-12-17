@@ -207,10 +207,17 @@ bzl_library(
 )
 
 bzl_library(
+    name = "binary_bundle_info",
+    srcs = ["binary_bundle_info.bzl"],
+    visibility = ["//visibility:public"],
+)
+
+bzl_library(
     name = "dart_binary",
     srcs = ["dart_binary.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":binary_bundle_info",
         ":binary_compile",
         ":build_settings",
         ":common",
@@ -221,6 +228,21 @@ bzl_library(
         ":dart_test_runner",
         ":executable_package",
         ":package_files",
+        "//dart:providers",
+        "//dart/private/tools:compile_wrapper_bzl",
+        "@bazel_skylib//rules:common_settings",
+    ],
+)
+
+bzl_library(
+    name = "dart_binary_bundle",
+    srcs = ["dart_binary_bundle.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":binary_bundle_info",
+        ":build_hooks",
+        ":dart_compile",
+        ":dart_kernel",
         "//dart:providers",
         "//dart/private/tools:compile_wrapper_bzl",
         "@bazel_skylib//rules:common_settings",
