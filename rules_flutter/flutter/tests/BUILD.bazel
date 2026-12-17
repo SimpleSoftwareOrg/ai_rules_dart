@@ -6,6 +6,7 @@ load(":action_inputs_test.bzl", "action_inputs_test_suite")
 load(":agent_uris_test.bzl", "agent_uris_test_suite")
 load(":analysis_closure_shape_test.bzl", "analysis_closure_shape_test_suite")
 load(":android_aar_test.bzl", "android_aar_test_suite")
+load(":android_compiler_plugins_test.bzl", "android_compiler_plugins_test_suite")
 load(":android_flavor_test.bzl", "android_flavor_test_suite")
 load(":android_global_synthetics_test.bzl", "android_global_synthetics_test_suite")
 load(":android_gradle_aar_test.bzl", "android_gradle_aar_test_suite")
@@ -180,6 +181,8 @@ application_info_test_suite(name = "application_info_test")
 build_version_defines_test_suite(name = "build_version_defines_test")
 
 android_aar_test_suite(name = "android_aar_test")
+
+android_compiler_plugins_test_suite(name = "android_compiler_plugins_test")
 
 android_global_synthetics_test_suite(name = "android_global_synthetics_test")
 

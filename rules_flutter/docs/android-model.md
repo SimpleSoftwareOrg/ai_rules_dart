@@ -236,8 +236,18 @@ API level above).
 
 The tools are AGP's own, at the versions the pin records: D8 and L8 from R8, the manifest merger, the
 resource compiler and aapt2, the R class writer, the APK signer. Kotlin is compiled by `rules_kotlin`,
-kapt and KSP included; its compiler must read the Kotlin standard library the model resolved (for the
-Kotlin 2.4.0 of a Flutter 3.47 app: `rules_kotlin` 2.3.0 or newer). `rules_android` and
+kapt, KSP, serialization (`org.jetbrains.kotlin.plugin.serialization`) and parcelize
+(`org.jetbrains.kotlin.plugin.parcelize`) included; its compiler must read the Kotlin standard library
+the model resolved (for the Kotlin 2.4.0 of a Flutter 3.47 app: `rules_kotlin` 2.3.0 or newer).
+The serialization and parcelize compiler plugins (`@android_model//:serialization_plugin` and
+`@android_model//:parcelize_plugin`, public `kt_compiler_plugin` targets in the hub) come from
+`rules_kotlin` so they always match the Kotlin compiler version, and are wired only into projects
+that apply them in Gradle; their runtime dependencies (`kotlinx-serialization-core`,
+`kotlin-parcelize-runtime`) come from the pin as Gradle resolved them. `rules_kotlin` 2.3.0+
+compiles with Kotlin 2.3/2.4 and fits `kotlinx-serialization-core` 1.7.x and newer cleanly (earlier
+1.5.x and older runtimes built for pre-2.0 Kotlin compiler ABIs may not match `rules_kotlin`'s
+compiler plugin). In release builds, R8 reads the keep rules bundled in `kotlinx-serialization-core`
+(`META-INF/com.android.tools/r8/`) and AGP's default `Parcelable.CREATOR` rule. `rules_android` and
 `rules_jvm_external` are not used, and `rules_flutter` does not depend on them.
 
 The pin belongs to one Flutter version: the Java embedding and `libflutter.so` are Maven artifacts of
@@ -665,7 +675,7 @@ that depend on each other (two plugins whose pubspecs name each other: Gradle re
 dependency between their tasks when it builds them). Generating the targets
 fails, naming the project and the feature, on: data binding, view binding, Compose, RenderScript, ML
 model binding, prefab; AIDL and shader sources; Java resource directories; a Kotlin compiler plugin
-other than kapt and KSP; a Kotlin compiler argument the rules do not know; annotation processor
+other than kapt, KSP, serialization and parcelize; a Kotlin compiler plugin option the rules do not know; a Kotlin compiler argument the rules do not know; annotation processor
 arguments in a Kotlin project; file dependencies (`libs/*.jar`); a shrinker rules file outside the
 app; resource shrinking with `android.r8.optimizedResourceShrinking=false`; `minifyEnabled` on a
 debuggable build type (AGP runs R8 in its debug mode there; here R8 runs for a build type that is
@@ -726,6 +736,8 @@ class of that package and below counts.
 | Kotlin | `org.jetbrains.kotlin.gradle.plugin.KotlinAndroidPluginWrapper`, `org.jetbrains.kotlin.gradle.plugin.KotlinBaseApiPlugin`, `org.jetbrains.kotlin.gradle.scripting.internal.ScriptingGradleSubplugin` | built |
 | kapt | `org.jetbrains.kotlin.gradle.internal.Kapt3GradleSubplugin` | built |
 | KSP | `com.google.devtools.ksp.gradle.KspGradleSubplugin`, `com.google.devtools.ksp.gradle.KspAATransformPlugin` | built |
+| Kotlin serialization | `org.jetbrains.kotlinx.serialization.gradle.SerializationGradleSubplugin` | built |
+| Kotlin parcelize | `org.jetbrains.kotlin.gradle.internal.ParcelizeSubplugin` | built |
 | google-services | `com.google.gms.googleservices.GoogleServicesPlugin` | built: the pin runs its task once and records the resource values it generates |
 | Firebase Crashlytics | `com.google.firebase.crashlytics.buildtools.gradle.CrashlyticsPlugin` | built: the build writes the mapping file id resource it generates; the upload tasks are not run (see [Firebase Crashlytics](#firebase-crashlytics)) |
 | Kotlin build metrics | `org.jetbrains.kotlin.gradle.plugin.BuildMetricsPlugin` | ignored: reports build metrics |
@@ -739,6 +751,7 @@ class of that package and below counts.
 | Gradle Play Publisher | `com.github.triplet.gradle.play.PlayPublisherPlugin` | ignored: uploads to Google Play; the pin refuses `resolutionStrategy` `AUTO` and `AUTO_OFFSET`, which set versionCode from what Google Play has |
 | Sentry | `io.sentry.android.gradle.SentryPlugin`, `io.sentry.kotlin.gradle.SentryKotlinCompilerGradlePlugin` | refused: it rewrites bytecode, adds the Sentry SDK as a dependency, generates sources and assets and edits the manifest |
 | OSS licenses | `com.google.android.gms.oss.licenses.plugin.OssLicensesPlugin` | refused: it generates the list of licenses as resources of the app |
+| kotlin-android-extensions | `org.jetbrains.kotlin.gradle.internal.AndroidExtensionsSubpluginIndicator` | refused: deprecated; migrate `@Parcelize` to `org.jetbrains.kotlin.plugin.parcelize` |
 | Any other | | refused |
 
 A plugin that is refused but leaves the app as it is can be accepted with

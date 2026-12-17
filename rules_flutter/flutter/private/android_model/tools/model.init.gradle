@@ -140,6 +140,12 @@ ext.rdfKnownPlugins = [
   'org.jetbrains.kotlin.gradle.plugin.KotlinBaseApiPlugin',
   'org.jetbrains.kotlin.gradle.internal.Kapt3GradleSubplugin',
   'org.jetbrains.kotlin.gradle.scripting.internal.ScriptingGradleSubplugin',
+  // Kotlin serialization (`org.jetbrains.kotlin.plugin.serialization`): compiler plugin mapped to
+  // @rules_kotlin//kotlin/compiler:kotlinx-serialization-compiler-plugin.
+  'org.jetbrains.kotlinx.serialization.gradle.SerializationGradleSubplugin',
+  // Kotlin parcelize (`org.jetbrains.kotlin.plugin.parcelize`): compiler plugin mapped to
+  // @rules_kotlin//kotlin/compiler:parcelize-compiler-plugin (its runtime jar is on the classpath).
+  'org.jetbrains.kotlin.gradle.internal.ParcelizeSubplugin',
   // Kotlin 2.4.20 applies it to every project. Its `apply` registers one build service that reports
   // build metrics (`BuildMetricsService.registerIfAbsent`) and nothing else: no task, no source, no
   // dependency (read in the plugin's bytecode; the template app's release dex equals the stock one).
@@ -758,6 +764,8 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
           playAuto.each { s ->
             problems << "project ${p.path}: Gradle Play Publisher's resolutionStrategy ${s} sets versionCode from what Google Play has when Gradle builds, which a Bazel build does not do; set FAIL or IGNORE, or list ${cls} in `ignored_gradle_plugins` of the pin target to build without it"
           }
+        } else if (cls == 'org.jetbrains.kotlin.gradle.internal.AndroidExtensionsSubpluginIndicator' || cls == 'org.jetbrains.kotlin.gradle.internal.AndroidExtensionsSubplugin') {
+          problems << "project ${p.path} applies the deprecated kotlin-android-extensions Gradle plugin (${cls}), which the rules do not support; migrate `@Parcelize` uses to `org.jetbrains.kotlin.plugin.parcelize` (`kotlin-parcelize`) and view synthetics to View Binding"
         } else {
           problems << "project ${p.path} applies the Gradle plugin ${cls}, which the rules cannot stand in for; if it leaves the app as it is (it only tests, checks or uploads), list it in `ignored_gradle_plugins` of the pin target"
         }
