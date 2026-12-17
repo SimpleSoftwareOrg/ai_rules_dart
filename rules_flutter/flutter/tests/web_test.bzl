@@ -830,6 +830,28 @@ def _dump_info_test_impl(ctx):
     # And it is reachable by name rather than only as a file inside a tree.
     group = analysistest.target_under_test(env)[OutputGroupInfo].dump_info.to_list()
     asserts.equals(env, 1, len(group), "dump_info output group: %s" % group)
+
+    # The bundle step runs compiled `bundle_app` directly without a Dart VM.
+    bundle_action = _action(env, "FlutterWebNativeModules")
+    argv = bundle_action.argv
+    asserts.true(
+        env,
+        len(argv) >= 2 and (argv[0].endswith("/bundle_app") or argv[0].endswith("/bundle_app.exe")),
+        "expected FlutterWebNativeModules argv[0] to invoke bundle_app directly, got %r" % (argv,),
+    )
+    if len(argv) >= 2:
+        asserts.equals(env, "--config", argv[1])
+    asserts.false(
+        env,
+        any(["bundle_app.dill" in a for a in argv]),
+        "expected no bundle_app.dill in FlutterWebNativeModules argv, got %r" % (argv,),
+    )
+    input_paths = [f.path for f in bundle_action.inputs.to_list()]
+    asserts.false(
+        env,
+        any([p.endswith("/bundle_app.dill") or "/dart-sdk/" in p for p in input_paths]),
+        "expected no bundle_app.dill or Dart VM runtime in FlutterWebNativeModules inputs, got %r" % ([p for p in input_paths if p.endswith(".dill") or "/dart-sdk/" in p],),
+    )
     return analysistest.end(env)
 
 _dump_info_test = analysistest.make(_dump_info_test_impl)

@@ -142,14 +142,38 @@ def _windows_registrant_gen_test(name):
         target = name + "_subject",
     )
 
-def _windows_bundle_test_impl(env, target):
-    env.expect.that_target(target).has_provider(DefaultInfo)
+def _assert_windows_bundle_action(env, target):
     expect_action(
         env,
         target,
         "FlutterWindowsBundle",
         args = ["--config"],
     )
+    actions = [a for a in target[TestingAspectInfo].actions if a.mnemonic == "FlutterWindowsBundle"]
+    if not actions:
+        return
+    action = actions[0]
+    argv = action.argv
+    env.expect.that_int(len(argv)).is_greater_than(1)
+    if argv:
+        env.expect.that_bool(
+            argv[0].endswith("/bundle_app") or argv[0].endswith("/bundle_app.exe"),
+        ).equals(True)
+    if len(argv) > 1:
+        env.expect.that_str(argv[1]).equals("--config")
+    env.expect.that_collection(
+        [a for a in argv if "bundle_app.dill" in a],
+        expr = "bundle_app.dill in FlutterWindowsBundle argv",
+    ).contains_exactly([])
+    input_paths = [f.path for f in action.inputs.to_list()]
+    env.expect.that_collection(
+        [p for p in input_paths if p.endswith("/bundle_app.dill") or "/dart-sdk/" in p],
+        expr = "Dart VM / kernel inputs to FlutterWindowsBundle",
+    ).contains_exactly([])
+
+def _windows_bundle_test_impl(env, target):
+    env.expect.that_target(target).has_provider(DefaultInfo)
+    _assert_windows_bundle_action(env, target)
 
 def _windows_bundle_test(name):
     fake_application(
@@ -193,12 +217,7 @@ def _windows_bundle_test(name):
 
 def _windows_app_test_impl(env, target):
     env.expect.that_target(target).has_provider(DefaultInfo)
-    expect_action(
-        env,
-        target,
-        "FlutterWindowsBundle",
-        args = ["--config"],
-    )
+    _assert_windows_bundle_action(env, target)
 
 def _windows_app_test(name):
     fake_application(

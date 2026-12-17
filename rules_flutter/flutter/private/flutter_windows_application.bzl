@@ -23,7 +23,7 @@ output directory:
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
 load("//flutter/private:cc_runner_compile.bzl", "compile_and_link_runner", "make_runner_engine", "make_runner_extras", "make_runner_flags")
-load("//flutter/private:common.bzl", "compute_desktop_bundle_copies", "make_desktop_bundle_artifacts", "make_desktop_bundle_libs", "resolve_exec_dart_vm", "resolve_flutter_sdk_info")
+load("//flutter/private:common.bzl", "compute_desktop_bundle_copies", "make_desktop_bundle_artifacts", "make_desktop_bundle_libs", "resolve_flutter_sdk_info")
 load("//flutter/private:desktop_beta.bzl", "REGISTRANT_CHECK_ATTRS", "desktop_beta_notice", "registrant_check", "shown_label")
 load("//flutter/private:engine_helpers.bzl", "find_engine_header_dir")
 
@@ -488,22 +488,17 @@ def _flutter_windows_bundle_impl(ctx):
 
     inputs = [config_file, flutter_assets, icu_data, runner_binary] + extra_inputs + native_libs + code_asset_dirs + engine_runtime_files
 
-    dart_exe, dart_vm_files = resolve_exec_dart_vm(ctx)
     ctx.actions.run(
-        executable = dart_exe,
+        executable = ctx.executable._bundle_tool,
         arguments = [
-            ctx.executable._bundle_tool.path,
             "--config",
             config_file.path,
         ],
-        inputs = depset(
-            direct = inputs + [ctx.executable._bundle_tool],
-            transitive = [dart_vm_files],
-        ),
+        inputs = inputs,
         outputs = [bundle_dir],
         mnemonic = "FlutterWindowsBundle",
         progress_message = "Bundling Windows app %s" % ctx.label,
-        toolchain = "@rules_dart//dart:exec_tools_toolchain_type",
+        toolchain = None,
     )
 
     if ctx.attr._desktop_beta_notice[BuildSettingInfo].value:
@@ -542,7 +537,6 @@ flutter_windows_bundle_rule = rule(
     toolchains = [
         "@rules_flutter//flutter:toolchain_type",
         config_common.toolchain_type("@rules_flutter//flutter/private:desktop_engine_toolchain_type", mandatory = False),
-        config_common.toolchain_type("@rules_dart//dart:exec_tools_toolchain_type", mandatory = False),
     ],
     doc = "Assembles a Windows application directory from a pre-compiled runner and flutter_application artifacts.",
 )

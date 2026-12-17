@@ -41,7 +41,12 @@ def make_runner_flags(compile_flags = [], link_flags = [], defines = []):
         defines = defines,
     )
 
-def make_runner_extras(additional_srcs = [], system_libraries = [], system_include_dirs = [], additional_inputs = []):
+def make_runner_extras(
+        additional_srcs = [],
+        system_libraries = [],
+        system_include_dirs = [],
+        compile_inputs = [],
+        link_inputs = []):
     """The per-platform extras beyond the runner's own sources and the engine.
 
     Args:
@@ -51,17 +56,20 @@ def make_runner_extras(additional_srcs = [], system_libraries = [], system_inclu
             than `-L<dir> -l<name>` so that no directory outside the cc
             toolchain's own sysroot ever joins the `-l` search path.
         system_include_dirs: System include directories passed to cc_common.compile(system_includes=...).
-        additional_inputs: Additional input files (e.g., sysroot files).
+        compile_inputs: Additional input files for compilation only (e.g., sysroot headers).
+        link_inputs: Additional input files for linking only (e.g., sysroot shared libraries
+            resolved via `-rpath-link`).
 
     Returns:
         A struct with `additional_srcs`, `system_libraries`,
-        `system_include_dirs` and `additional_inputs`.
+        `system_include_dirs`, `compile_inputs` and `link_inputs`.
     """
     return struct(
         additional_srcs = additional_srcs,
         system_libraries = system_libraries,
         system_include_dirs = system_include_dirs,
-        additional_inputs = additional_inputs,
+        compile_inputs = compile_inputs,
+        link_inputs = link_inputs,
     )
 
 def compile_and_link_runner(ctx, name, srcs, engine, flags, extras, link_libraries_by_path = False):
@@ -106,7 +114,7 @@ def compile_and_link_runner(ctx, name, srcs, engine, flags, extras, link_librari
         else:
             other_flags.append(flag)
 
-    all_additional_inputs = list(engine.header_files) + list(extras.additional_inputs)
+    all_additional_inputs = list(engine.header_files) + list(extras.compile_inputs)
 
     (_compilation_context, compilation_outputs) = cc_common.compile(
         actions = ctx.actions,
@@ -127,7 +135,7 @@ def compile_and_link_runner(ctx, name, srcs, engine, flags, extras, link_librari
         direct_libs = [engine.library_file] + list(extras.system_libraries)
         linking_contexts = []
         user_link_flags = [lib.path for lib in direct_libs] + list(flags.link_flags)
-        link_inputs = depset(direct_libs + list(extras.additional_inputs))
+        link_inputs = depset(direct_libs + list(extras.link_inputs))
     else:
         # Build a linking context for the engine shared library (and any system
         # libraries) so the toolchain's linker knows how to find and link against
@@ -158,7 +166,7 @@ def compile_and_link_runner(ctx, name, srcs, engine, flags, extras, link_librari
         )
         linking_contexts = [engine_linking_context]
         user_link_flags = flags.link_flags
-        link_inputs = depset(extras.additional_inputs)
+        link_inputs = depset(extras.link_inputs)
 
     # Link step: produces the executable using the hermetic CC toolchain.
     linking_outputs = cc_common.link(
