@@ -183,9 +183,14 @@ def _flutter_linux_runner_lib_impl(ctx):
     plugin_srcs = []
     plugin_hdrs = []
     plugin_include_dirs = []
+    plugin_unsupported = []
     if ctx.attr.application:
         # lint-allow: depset-flatten terminal: the application's plugin source bundles, bounded by its plugins
         for entry in ctx.attr.application[FlutterApplicationInfo].linux_plugin_libraries.to_list():
+            for msg in getattr(entry, "unsupported", ()):
+                if msg not in plugin_unsupported:
+                    plugin_unsupported.append(msg)
+
             # lint-allow: depset-flatten terminal: one plugin's own sources, headers or include dirs
             plugin_srcs.extend(entry.srcs.to_list())
 
@@ -194,6 +199,9 @@ def _flutter_linux_runner_lib_impl(ctx):
 
             # lint-allow: depset-flatten terminal: one plugin's own sources, headers or include dirs
             plugin_include_dirs.extend(entry.include_dirs.to_list())
+
+    if plugin_unsupported:
+        fail("\n".join(plugin_unsupported))
 
     runner_binary = compile_linux_runner(
         ctx,

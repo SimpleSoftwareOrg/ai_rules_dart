@@ -135,6 +135,11 @@ def _spoke_attr_parity_test_impl(ctx):
         has_standalone_swiftpm_model = False,
         apple_plugin_defines = pub_tag.ios_plugin_defines,
         apple_plugin_deps = pub_tag.ios_plugin_deps,
+        windows_plugin_link_libs = {
+            "hosted_own": ["ws2_32.lib"],
+            "git_own": [],
+            "path_own": ["advapi32.lib"],
+        },
         overlay_roots = ["//ext:BUILD.bazel"],
         hosted = {
             "hosted_own": struct(version = "1.0.0", sha256 = "a" * 64),
@@ -204,6 +209,8 @@ def _spoke_attr_parity_test_impl(ctx):
         asserts.equals(env, "@deps//:ios_native_deps.json", attrs["ios_native_deps"])
         asserts.equals(env, pub_tag.ios_plugin_deps[pkg], attrs["plugin_native_deps"])
         asserts.equals(env, pub_tag.ios_plugin_defines[pkg], attrs["plugin_defines"])
+        asserts.equals(env, hub.windows_plugin_link_libs[pkg], attrs["windows_link_libs"])
+        asserts.equals(env, True, attrs["has_windows_link_libs"])
         asserts.equals(env, {"scc_pkg": "deps__scc__other__scc_pkg"}, attrs["cycle_deps"])
         asserts.equals(env, "@deps//:pub_packages.json", attrs["hub_packages"])
         asserts.equals(env, ["//ext:BUILD.bazel"], attrs["overlay_roots"])
@@ -219,6 +226,8 @@ def _spoke_attr_parity_test_impl(ctx):
     git_plain = emitted["git"]["git_plain"]
     asserts.equals(env, "", git_plain["swiftpm_own"])
     asserts.equals(env, True, git_plain["has_swiftpm_model"])
+    asserts.equals(env, [], git_plain["windows_link_libs"])
+    asserts.equals(env, False, git_plain["has_windows_link_libs"])
     return unittest.end(env)
 
 _spoke_attr_parity_test = unittest.make(_spoke_attr_parity_test_impl)

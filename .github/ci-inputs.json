@@ -207,7 +207,7 @@
       "E2E (hello_world, windows-latest)": {"only": "main", "job": "e2e-windows", "reads": ["flutter:apple", "flutter:e2e/hello_world", "flutter:tools"]},
       "E2E (hello_world android, windows-latest)": {"only": "main", "job": "e2e-windows", "reads": ["flutter:apple", "flutter:e2e/hello_world", "flutter:tools"]},
       "E2E (hello_world lockfile, windows-latest)": {"only": "main", "job": "e2e-windows", "reads": ["flutter:apple", "flutter:e2e/hello_world", "flutter:tools"]},
-      "E2E (windows_example, windows-latest)": {"only": "main", "job": "e2e-windows", "reads": ["flutter:apple", "flutter:e2e/windows_example", "flutter:tools"]},
+      "E2E (windows_example, windows-latest)": {"only": "main", "job": "e2e-windows", "reads": ["flutter:apple", "flutter:e2e/plugin_example", "flutter:e2e/windows_example", "flutter:tools"]},
       "E2E (other_line, windows-latest)": {"only": "main", "job": "e2e-windows", "reads": ["flutter:apple", "flutter:e2e/other_line", "flutter:tools"]},
       "E2E (oldest_line, windows-latest)": {"only": "main", "job": "e2e-windows", "reads": ["flutter:apple", "flutter:e2e/oldest_line"]},
       "Quick checks (lockfile tidy, repo contents cache, Dart tool tests, reproducibility)": {"job": "quick", "reads": ["dart:tools", "flutter:apple", "flutter:e2e/repro_canary", "flutter:e2e/smoke", "flutter:e2e/web_example", "flutter:tests", "flutter:tools"]}

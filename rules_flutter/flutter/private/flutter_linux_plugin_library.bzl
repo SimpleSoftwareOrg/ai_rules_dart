@@ -32,6 +32,7 @@ def _flutter_linux_plugin_library_impl(ctx):
             srcs = depset(ctx.files.srcs),
             hdrs = depset(ctx.files.hdrs),
             include_dirs = depset(ctx.attr.includes),
+            unsupported = tuple(ctx.attr.unsupported),
         ),
         DefaultInfo(files = depset(ctx.files.srcs + ctx.files.hdrs)),
     ]
@@ -52,6 +53,11 @@ flutter_linux_plugin_library = rule(
             doc = "Relative include directories under the plugin package " +
                   "root (e.g. `[\"linux/include\"]`). The runner adds them as " +
                   "`-I` flags when compiling plugin srcs.",
+        ),
+        "unsupported": attr.string_list(
+            doc = "Diagnostic messages for unsupported CMake constructs. Stored " +
+                  "here without failing so non-Linux builds and `flutter_test` " +
+                  "succeed; the Linux runner fails if it reaches a non-empty entry.",
         ),
     },
     doc = "Bundle a Flutter Linux plugin's C++ sources for the runner to compile + link.",

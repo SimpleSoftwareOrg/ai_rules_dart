@@ -62,6 +62,7 @@ load("//flutter/private:flutter_pub_plugin_deps.bzl", "apple_plugin_deps_lock_er
 load("//flutter/private:flutter_pub_scc_spoke.bzl", "flutter_pub_scc_package")
 load("//flutter/private:flutter_pub_spokes.bzl", "emit_hub_package_spokes", "hub_swiftpm_own", "read_swiftpm_model_if_present")
 load("//flutter/private:flutter_pub_tag.bzl", "flutter_pub_tag", "validate_swift_package_product_deps")
+load("//flutter/private:flutter_pub_windows_libs.bzl", "windows_link_libs_lock_error")
 load("//flutter/private:flutter_sdk_package.bzl", "declare_sdk_source", "declare_sdk_spokes", "flutter_sdk_local_source_repo")
 load("//flutter/private:prebuilt_tools.bzl", "flutter_prebuilt_tools")
 load("//flutter/private:pub_lock_sdks.bzl", "hosted_package_sha256", "lock_flutter_constraint", "version_below_lower_bound")
@@ -774,6 +775,9 @@ def _collect_pub_hub(
     deps_error = apple_plugin_deps_lock_error(resolved_deps.deps, all_package_names, sdk_flutter)
     if deps_error:
         fail(deps_error)
+    win_libs_error = windows_link_libs_lock_error(pub_tag.windows_plugin_link_libs, all_package_names, sdk_flutter)
+    if win_libs_error:
+        fail(win_libs_error)
 
     # Hosted packages are fetched by checksum only. An entry with no sha256
     # is a lock that predates the field, or was edited by hand; refuse it
@@ -799,6 +803,7 @@ def _collect_pub_hub(
         all_package_names = all_package_names,
         apple_plugin_defines = resolved_defines.defines,
         apple_plugin_deps = resolved_deps.deps,
+        windows_plugin_link_libs = {k: list(v) for k, v in pub_tag.windows_plugin_link_libs.items()},
         kinds = {name: str(info.get("dependency", "")) for name, info in lock_pkgs.items() if type(info) == "dict"},
         toolchain_info = toolchain_info,
         scope = struct(hosted = hosted, git = git),
@@ -934,6 +939,11 @@ def _emit_scc_spokes(hub, plans, graph, labels, swiftpm_own):
                 m: str(hub.apple_plugin_deps[m])
                 for m in sorted(hub.apple_plugin_deps)
                 if m in in_cycle
+            },
+            windows_plugin_link_libs = {
+                m: hub.windows_plugin_link_libs[m]
+                for m in members
+                if m in hub.windows_plugin_link_libs
             },
             overlay_roots = hub.overlay_roots,
             package_resolved = swiftpm_attrs.package_resolved,

@@ -155,9 +155,14 @@ def _linux_integration_test_runner(ctx, setup, sources):
     plugin_srcs = []
     plugin_hdrs = []
     plugin_include_dirs = []
+    plugin_unsupported = []
 
     # lint-allow: depset-flatten terminal: the application's plugin source bundles, bounded by its plugins
     for entry in sources.plugins.linux_plugin_libraries.to_list():
+        for msg in getattr(entry, "unsupported", ()):
+            if msg not in plugin_unsupported:
+                plugin_unsupported.append(msg)
+
         # lint-allow: depset-flatten terminal: one plugin's own sources, headers or include dirs
         plugin_srcs.extend(entry.srcs.to_list())
 
@@ -166,6 +171,9 @@ def _linux_integration_test_runner(ctx, setup, sources):
 
         # lint-allow: depset-flatten terminal: one plugin's own sources, headers or include dirs
         plugin_include_dirs.extend(entry.include_dirs.to_list())
+
+    if plugin_unsupported:
+        fail("\n".join(plugin_unsupported))
 
     # lint-allow: depset-flatten the engine's own files (SDK), not a Dart closure
     engine_files = setup.sdk.engine_library.files.to_list()

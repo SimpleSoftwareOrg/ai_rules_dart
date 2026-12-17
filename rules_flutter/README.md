@@ -1605,7 +1605,7 @@ my_app_windows/
     icudtl.dat           ICU data
 ```
 
-**Plugins.** Pub plugins with C/C++ sources directly under `windows/` and a `pluginClass` are wired into the runner against the default Win32 libraries (`user32.lib`, `ole32.lib`, `dwmapi.lib`, `shell32.lib`, `advapi32.lib`) and the engine headers. `windows/CMakeLists.txt` is not read, so extra system libraries, NuGet packages, custom compiler flags, CMake downloads, bundled `.dll` lists, and FFI `src/` builds need an overlay or a custom `cc_binary` runner (and pub-plugin Windows bundles are not yet run in CI); see [Plugin support on Windows](docs/plugin-support.md#windows).
+**Plugins.** Pub plugins with C/C++ sources directly under `windows/` and a `pluginClass` are wired into the runner with the engine headers. `windows/CMakeLists.txt` is read for literal `target_link_libraries(...)` system libraries, linked alongside CMake's 10 standard Windows libraries and `dwmapi.lib` (and overridable without an overlay via `windows_plugin_link_libs`, see [below](#windows-plugins-and-system-libraries)). NuGet packages, custom compiler flags, CMake downloads, bundled `.dll` lists, and FFI `src/` builds still need an overlay or a custom `cc_binary` runner (`e2e/plugin_example//:windows_bundle_build_test` runs in `e2e-windows` CI); see [Plugin support on Windows](docs/plugin-support.md#windows).
 
 <details>
 <summary>Composable rules</summary>
@@ -1634,6 +1634,22 @@ flutter_windows_bundle(
 ```
 
 </details>
+
+#### Windows plugins and system libraries
+
+For each pub plugin with Windows sources, `flutter.pub` reads `windows/CMakeLists.txt` for literal library names in `target_link_libraries(...)` of the plugin target (stripping optional `.lib` and ignoring `flutter`, `flutter_wrapper_*`, `gtest*`, `gmock*`, and `if(${include_..._tests})` test blocks). The Windows runner compiles the runner and plugin sources with `FLUTTER_PLUGIN_IMPL` and `_WIN32_WINNT=0x0A00`, and links those libraries alongside `dwmapi` and CMake's standard Windows libraries (`kernel32`, `user32`, `gdi32`, `winspool`, `shell32`, `ole32`, `oleaut32`, `uuid`, `comdlg32`, `advapi32`).
+
+If a plugin's `windows/CMakeLists.txt` uses constructs outside static resolution (`FetchContent`, NuGet, imported targets, or unresolved `${...}` variables outside test blocks), `flutter_test` and non-Windows builds still succeed; only a Windows app reaching that plugin fails. Override its linked system libraries in `MODULE.bazel` (clears the unsupported CMake diagnostic), or replace its `BUILD.bazel` via `flutter.plugin_overlays`:
+
+```starlark
+flutter.pub(
+    name = "deps",
+    lock = "//:pubspec.lock",
+    windows_plugin_link_libs = {
+        "webview_windows": ["shlwapi", "version"],
+    },
+)
+```
 
 ### Windows and Linux: known limits
 

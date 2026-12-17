@@ -76,11 +76,14 @@ def flutter_spoke_attrs(hub, name, graph, hook_settings, swiftpm_own = {}):
         has_standalone_swiftpm_model = hub.has_standalone_swiftpm_model,
         apple_plugin_deps = hub.apple_plugin_deps,
     )
+    win_libs = getattr(hub, "windows_plugin_link_libs", {})
     return dict(
         hub_name = hub.hub_name,
         cycle_deps = {dep: graph.sccs.members[dep] for dep in graph.raw[name] if dep in graph.sccs.members},
         hub_packages = "@%s//:pub_packages.json" % hub.hub_name,
         plugin_defines = hub.apple_plugin_defines.get(name, []),
+        windows_link_libs = win_libs.get(name, []),
+        has_windows_link_libs = name in win_libs,
         overlay_roots = hub.overlay_roots,
         package_resolved = swiftpm_attrs.package_resolved,
         package_sha256 = swiftpm_attrs.package_sha256,

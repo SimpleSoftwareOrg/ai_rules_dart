@@ -223,6 +223,17 @@ flutter_pub_tag = tag_class(
                   "error. A hub without it declares no such repository. Root-module-only.",
             allow_single_file = True,
         ),
+        "windows_plugin_link_libs": attr.string_list_dict(
+            doc = "Flutter plugin name -> Windows system libraries to link instead of " +
+                  "reading `windows/CMakeLists.txt` (for example " +
+                  "`{\"webview_windows\": [\"shlwapi\", \"version\"]}`). Each entry " +
+                  "accepts bare names or `.lib` names; setting an entry (including `[]`) " +
+                  "overrides CMake library discovery and clears unsupported CMake " +
+                  "diagnostics for that plugin. A key naming no locked package, a " +
+                  "Flutter SDK package, an overlay-covered plugin, or a plugin with no " +
+                  "Windows sources fails.",
+            default = {},
+        ),
     } | HOOK_TAG_ATTRS,
     doc = "Resolves a `pubspec.lock` into one spoke repository per package " +
           "plus a hub alias. Requires a `flutter.toolchain` for the Flutter " +

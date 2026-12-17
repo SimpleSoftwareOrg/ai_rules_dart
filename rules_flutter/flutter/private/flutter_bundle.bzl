@@ -761,12 +761,13 @@ _PLUGINS_FROM_MODEL = str(Label("//flutter/private/settings:plugins_from_model")
 def _no_apple_libraries_impl(_settings, _attr):
     return {_PLUGINS_FROM_MODEL: True}
 
-# An app's `pub_packages` are analysed in the exec configuration, which on a Mac is a macOS one, so
-# every plugin package of the lock would reach its macOS library: an app for Android or the web
-# built on a Mac would need the macOS side of each of its plugins to be buildable (a `Package.swift`
-# the reader refuses fails analysis there). The packages are read for their files and plugin
-# records only, never their native libraries; under `plugins_from_model` a plugin package of a hub
-# brings no Apple library and no privacy manifest of its own.
+# An app's `pub_packages` are analysed in the exec configuration, which on a
+# Mac is a macOS one (and on Linux/Windows matches that host OS), so every
+# plugin package of the lock would otherwise reach the host OS's native library
+# (`apple_libs`, `linux_libs`, or `windows_libs`). The packages are read for
+# their files and plugin records only, never their native libraries; under
+# `plugins_from_model` a plugin package of a hub drops its platform libraries
+# and Apple privacy manifests.
 _no_apple_libraries = transition(
     implementation = _no_apple_libraries_impl,
     inputs = [],

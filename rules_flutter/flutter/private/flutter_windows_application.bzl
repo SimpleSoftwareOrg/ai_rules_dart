@@ -68,9 +68,15 @@ def _flutter_windows_runner_lib_impl(ctx):
     plugin_srcs = []
     plugin_hdrs = []
     plugin_include_dirs = []
+    plugin_linkopts = []
+    plugin_unsupported = []
     if ctx.attr.application:
         # lint-allow: depset-flatten terminal: the application's plugin source bundles, bounded by its plugins
         for entry in ctx.attr.application[FlutterApplicationInfo].windows_plugin_libraries.to_list():
+            for msg in getattr(entry, "unsupported", ()):
+                if msg not in plugin_unsupported:
+                    plugin_unsupported.append(msg)
+
             # lint-allow: depset-flatten terminal: one plugin's own sources, headers or include dirs
             plugin_srcs.extend(entry.srcs.to_list())
 
@@ -80,13 +86,18 @@ def _flutter_windows_runner_lib_impl(ctx):
             # lint-allow: depset-flatten terminal: one plugin's own sources, headers or include dirs
             plugin_include_dirs.extend(entry.include_dirs.to_list())
 
+            plugin_linkopts.extend(getattr(entry, "linkopts", ()))
+
+    if plugin_unsupported:
+        fail("\n".join(plugin_unsupported))
+
     runner_binary = _compile_windows_runner(
         ctx,
         engine_files = engine_files,
         is_debug = is_debug,
         runner = windows_runner_inputs(runner_srcs, runner_hdrs),
         registrant = windows_registrant_inputs(registrant_srcs, registrant_hdrs),
-        plugins = windows_plugin_inputs(plugin_srcs, plugin_hdrs, plugin_include_dirs),
+        plugins = windows_plugin_inputs(plugin_srcs, plugin_hdrs, plugin_include_dirs, plugin_linkopts),
     )
 
     return [
@@ -228,7 +239,60 @@ def windows_registrant_inputs(srcs, hdrs = []):
     """
     return struct(srcs = srcs, hdrs = hdrs)
 
-def windows_plugin_inputs(srcs, hdrs = [], include_dirs = []):
+WINDOWS_WINNT_COMPILE_FLAGS = ("/U_WIN32_WINNT", "/D_WIN32_WINNT=0x0A00")
+
+_WINDOWS_DEFAULT_LINK_LIBS = (
+    # CMake CMAKE_CXX_STANDARD_LIBRARIES defaults for Windows + dwmapi for the runner.
+    "kernel32.lib",
+    "user32.lib",
+    "gdi32.lib",
+    "winspool.lib",
+    "shell32.lib",
+    "ole32.lib",
+    "oleaut32.lib",
+    "uuid.lib",
+    "comdlg32.lib",
+    "advapi32.lib",
+    "dwmapi.lib",
+)
+
+def windows_runner_defines(is_debug):
+    """Returns preprocessor defines for the Windows runner + plugin compile pass.
+
+    Args:
+      is_debug: Whether the build is a debug build (omits `NDEBUG` when True).
+
+    Returns:
+      List of preprocessor define strings.
+    """
+
+    # UNICODE/_UNICODE: use wide-char Win32 APIs (CreateWindowW, RegGetValueW, etc.)
+    # Required by the flutter create runner which uses wchar_t throughout.
+    # FLUTTER_PLUGIN_IMPL: standard define from Flutter Windows plugin CMake templates.
+    defines = ["UNICODE", "_UNICODE", "FLUTTER_PLUGIN_IMPL"]
+    if not is_debug:
+        defines.append("NDEBUG")
+    return defines
+
+def windows_runner_link_flags(plugin_linkopts = ()):
+    """Returns deduplicated linker flags for the Windows runner binary.
+
+    Args:
+      plugin_linkopts: Additional linker flags contributed by Windows plugins.
+
+    Returns:
+      List of linker flags starting with `/SUBSYSTEM:WINDOWS`.
+    """
+    out = ["/SUBSYSTEM:WINDOWS"]
+    seen = {}
+    for flag in list(_WINDOWS_DEFAULT_LINK_LIBS) + list(plugin_linkopts):
+        key = flag.lower() if flag.lower().endswith(".lib") else flag
+        if key not in seen:
+            seen[key] = True
+            out.append(flag)
+    return out
+
+def windows_plugin_inputs(srcs, hdrs = [], include_dirs = [], linkopts = []):
     """Builds the `plugins` struct `_compile_windows_runner` reads.
 
     Args:
@@ -236,11 +300,13 @@ def windows_plugin_inputs(srcs, hdrs = [], include_dirs = []):
         hdrs: Header files contributed by native plugins. Defaults to an empty list.
         include_dirs: Include directories, relative to each plugin package root, added as `-I` flags.
             Defaults to an empty list.
+        linkopts: Additional linker flags (e.g. `.lib` files) contributed by plugins.
+            Defaults to an empty list.
 
     Returns:
-        A struct with `srcs`, `hdrs` and `include_dirs` fields.
+        A struct with `srcs`, `hdrs`, `include_dirs`, and `linkopts` fields.
     """
-    return struct(srcs = srcs, hdrs = hdrs, include_dirs = include_dirs)
+    return struct(srcs = srcs, hdrs = hdrs, include_dirs = include_dirs, linkopts = linkopts)
 
 def _compile_windows_runner(
         ctx,
@@ -282,16 +348,14 @@ def _compile_windows_runner(
     header_files = engine.header_files
     wrapper_srcs = engine.wrapper_srcs
 
-    # UNICODE/_UNICODE: use wide-char Win32 APIs (CreateWindowW, RegGetValueW, etc.)
-    # Required by the flutter create runner which uses wchar_t throughout.
-    defines = ["UNICODE", "_UNICODE"]
-    if not is_debug:
-        defines.append("NDEBUG")
+    defines = windows_runner_defines(is_debug)
 
     additional_srcs = list(wrapper_srcs) + list(registrant.srcs)
 
     # The engine header dir is already passed via engine_include_dir for
     # "flutter_windows.h".
+    # Override Bazel's MSVC toolchain default /D_WIN32_WINNT=0x0601 (Win7) to
+    # Windows 10 (0x0A00) without redefinition warnings.
     extra_compile_flags = _windows_runner_include_flags(
         runner.hdrs,
         registrant.hdrs,
@@ -300,7 +364,9 @@ def _compile_windows_runner(
         plugins.include_dirs,
         engine.wrapper_include_dir,
         engine.wrapper_root_dir,
-    )
+    ) + list(WINDOWS_WINNT_COMPILE_FLAGS)
+
+    link_flags = windows_runner_link_flags(getattr(plugins, "linkopts", ()))
 
     # Include registrant, runner, and plugin header directories.
     all_header_files = header_files + registrant.hdrs + runner.hdrs + plugins.hdrs
@@ -317,7 +383,7 @@ def _compile_windows_runner(
         ),
         flags = make_runner_flags(
             compile_flags = extra_compile_flags,
-            link_flags = ["/SUBSYSTEM:WINDOWS", "user32.lib", "ole32.lib", "dwmapi.lib", "shell32.lib", "advapi32.lib"],
+            link_flags = link_flags,
             defines = defines,
         ),
         extras = make_runner_extras(
