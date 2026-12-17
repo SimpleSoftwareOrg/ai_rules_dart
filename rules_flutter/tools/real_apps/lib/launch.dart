@@ -709,11 +709,19 @@ class _Emulator implements LaunchDevice {
   }
 
   @override
-  Future<String?> foreground(String id) async => androidForeground(
-    await _shell(['shell', 'dumpsys', 'activity', 'activities']),
-    await _shell(['shell', 'dumpsys', 'window', 'windows']),
-    id,
-  );
+  Future<String?> foreground(String id) async {
+    final String activities = await _shell([
+      'shell',
+      'dumpsys',
+      'activity',
+      'activities',
+    ]);
+    String windows = await _shell(['shell', 'dumpsys', 'window', 'displays']);
+    if (!windows.contains('mCurrentFocus=')) {
+      windows = await _shell(['shell', 'dumpsys', 'window', 'windows']);
+    }
+    return androidForeground(activities, windows, id);
+  }
 
   /// `FlutterActivity` holds back the first draw of its window until Flutter
   /// has drawn its first frame (`delayFirstAndroidViewDraw`, with the
@@ -1144,8 +1152,9 @@ Uri? vmServiceUri(String line) {
 
 /// Null when the app [id] is in front on Android, else what is: the top
 /// resumed activity in [activities] (`dumpsys activity activities`) and the
-/// window with the focus in [windows] (`dumpsys window windows`) must both
-/// be the app's. A system dialog over the app takes the focus.
+/// window with the focus in [windows] (`dumpsys window displays`, falling back
+/// to `dumpsys window windows`) must both be the app's. A system dialog over
+/// the app takes the focus.
 String? androidForeground(String activities, String windows, String id) {
   String? find(String text, RegExp line) {
     for (final String l in const LineSplitter().convert(text)) {

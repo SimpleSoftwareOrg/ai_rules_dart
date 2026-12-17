@@ -455,6 +455,30 @@ launch:
           ),
           isNull,
         );
+        // Android 10+ reports ResumedActivity and puts mCurrentFocus under
+        // `dumpsys window displays`.
+        expect(
+          androidForeground(
+            '  ResumedActivity: ActivityRecord{738d6a0 u0 '
+                'com.example.app/.MainActivity t5}\n',
+            'WINDOW MANAGER DISPLAY CONTENTS (dumpsys window displays)\n'
+                '  Display: mDisplayId=0\n'
+                '    mCurrentFocus=Window{3c4d u0 '
+                'com.example.app/com.example.app.MainActivity}\n',
+            id,
+          ),
+          isNull,
+        );
+        expect(
+          androidForeground(
+            '  ResumedActivity: ActivityRecord{738d6a0 u0 '
+                'com.example.app/.MainActivity t5}\n',
+            'WINDOW MANAGER WINDOWS (dumpsys window windows)\n',
+            id,
+          ),
+          'resumed activity: ActivityRecord{738d6a0 u0 '
+          'com.example.app/.MainActivity t5}; focus: none',
+        );
       });
 
       test('the launcher in front', () {
