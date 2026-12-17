@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:flutter_dev/src/bazel.dart';
 import 'package:flutter_dev/src/build_events.dart';
 import 'package:flutter_dev/src/defines.dart';
+import 'package:flutter_dev/src/desktop_launch.dart';
 import 'package:flutter_dev/src/entry.dart';
 import 'package:flutter_dev/src/ide.dart';
 import 'package:flutter_dev/src/ios_app.dart';
@@ -308,23 +309,28 @@ Future<int> _session(
     projectDir,
     buildStart,
   );
-  final bool restart =
-      options.autoRestart &&
-      options.mode == Mode.debug &&
-      !options.noHot &&
-      !options.web;
+  var seededLaunch = false;
   final args = <String>[...options.globalArgs, options.command!];
   if (options.command == 'run') {
     if (!options.hasOption('--pub') && !options.hasOption('--no-pub')) {
       args.add('--no-pub');
     }
     if (!options.web) {
-      args.addAll(<String>[
-        '--use-application-binary',
-        _handedOver(_appBinary(out, target), projectDir),
-      ]);
+      final ({String binary, bool seeded}) handed = _handedOver(
+        _appBinary(out, target),
+        projectDir,
+        seed: seed,
+      );
+      seededLaunch = handed.seeded;
+      args.addAll(<String>['--use-application-binary', handed.binary]);
     }
   }
+  final bool restart =
+      options.autoRestart &&
+      options.mode == Mode.debug &&
+      !options.noHot &&
+      !options.web &&
+      !seededLaunch;
   if (entry != null && targetOption(commandArgs) == null) {
     args.addAll(<String>['--target', entry]);
   }
@@ -575,16 +581,34 @@ int _ide(
 
 /// What the stock tool gets of [binary]: for an iOS app, the copy `stageIosApp` makes, whose file
 /// dates follow the content, so that an install over the app installed before takes every changed
-/// file (see `ios_app.dart`).
-String _handedOver(String binary, String projectDir) {
+/// file (see `ios_app.dart`); for a debug desktop bundle when [seed] is available, a launch
+/// directory from `stageDesktopLaunch` whose `kernel_blob.bin` points at [seed] so breakpoints
+/// bind without a post-launch hot restart (see `desktop_launch.dart`).
+({String binary, bool seeded}) _handedOver(
+  String binary,
+  String projectDir, {
+  String? seed,
+}) {
   final watch = Stopwatch()..start();
   final String? app = stageIosApp(binary, projectDir);
-  if (app == null) return binary;
-  stderr.writeln(
-    'flutter_dev: the iOS app, with file dates that follow the content, is $app '
-    '(${watch.elapsedMilliseconds} ms)',
-  );
-  return app;
+  if (app != null) {
+    stderr.writeln(
+      'flutter_dev: the iOS app, with file dates that follow the content, is $app '
+      '(${watch.elapsedMilliseconds} ms)',
+    );
+    return (binary: app, seeded: false);
+  }
+  if (seed != null) {
+    final String? launch = stageDesktopLaunch(binary, projectDir, seed: seed);
+    if (launch != null) {
+      stderr.writeln(
+        'flutter_dev: the desktop app launches from the seed at $launch, '
+        'without a post-launch hot restart (${watch.elapsedMilliseconds} ms)',
+      );
+      return (binary: launch, seeded: true);
+    }
+  }
+  return (binary: binary, seeded: false);
 }
 
 /// The application binary the stock tool takes with `--use-application-binary`.
