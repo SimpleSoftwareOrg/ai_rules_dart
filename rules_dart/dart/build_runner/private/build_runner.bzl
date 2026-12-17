@@ -509,18 +509,51 @@ def _dart_build_runner_impl(ctx):
 
 dart_build_runner_rule = rule(
     implementation = _dart_build_runner_impl,
-    doc = "See `dart_build_runner`.",
+    doc = "Runs build_runner builders for a Dart package. Prefer the dart_build_runner macro.",
     attrs = {
-        "srcs": attr.label_list(allow_files = True),
-        "outs": attr.output_list(mandatory = True, allow_empty = False),
-        "deps": attr.label_list(providers = [DartInfo], aspects = [package_deps_aspect]),
-        "data": attr.label_list(allow_files = True),
-        "pubspec": attr.label(mandatory = True, allow_single_file = True),
-        "runner": attr.label(mandatory = True, providers = [BuildRunnerInfo], cfg = "exec"),
-        "sdk_summary": attr.label(providers = [BuildRunnerSdkSummaryInfo], cfg = "exec"),
-        "build_runner_args": attr.string_list(),
-        "output_prefix": attr.string(),
-        "package_files": attr.string_list(),
+        "srcs": attr.label_list(
+            allow_files = True,
+            doc = "Dart and asset source files of the package read by builders.",
+        ),
+        "outs": attr.output_list(
+            mandatory = True,
+            allow_empty = False,
+            doc = "Declared generated output files produced under the package root.",
+        ),
+        "deps": attr.label_list(
+            providers = [DartInfo],
+            aspects = [package_deps_aspect],
+            doc = "Direct Dart library dependencies visible to the package's builders.",
+        ),
+        "data": attr.label_list(
+            allow_files = True,
+            doc = "Extra configuration files such as dependency build.yaml or pubspec.yaml.",
+        ),
+        "pubspec": attr.label(
+            mandatory = True,
+            allow_single_file = True,
+            doc = "The package's pubspec.yaml defining the build_runner package root.",
+        ),
+        "runner": attr.label(
+            mandatory = True,
+            providers = [BuildRunnerInfo],
+            cfg = "exec",
+            doc = "Compiled build_runner executable bundle provided by the pub hub.",
+        ),
+        "sdk_summary": attr.label(
+            providers = [BuildRunnerSdkSummaryInfo],
+            cfg = "exec",
+            doc = "Analyzer SDK summary for packages importing Flutter libraries.",
+        ),
+        "build_runner_args": attr.string_list(
+            doc = "Command-line flags forwarded to build_runner build.",
+        ),
+        "output_prefix": attr.string(
+            doc = "Directory prefix prepended to outputs when checked_in mode is enabled.",
+        ),
+        "package_files": attr.string_list(
+            doc = "Enumerated package files reported for missing-source builder validation.",
+        ),
     },
 )
 

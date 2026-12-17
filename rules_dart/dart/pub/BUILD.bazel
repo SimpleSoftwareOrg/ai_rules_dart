@@ -121,6 +121,12 @@ exports_files(
     visibility = ["//docs:__pkg__"],
 )
 
+filegroup(
+    name = "public_bzl_files",
+    srcs = glob(["*.bzl"]),
+    visibility = ["//docs:__pkg__"],
+)
+
 dart_test(
     name = "pub_scan_test",
     # Medium (300 s): the determinism passes and the 3000-case differential

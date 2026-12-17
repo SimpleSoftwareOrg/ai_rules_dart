@@ -413,3 +413,9 @@ bzl_library(
         "//dart/private:dart_analyze_aspect",
     ],
 )
+
+filegroup(
+    name = "public_bzl_files",
+    srcs = glob(["*.bzl"]),
+    visibility = ["//docs:__pkg__"],
+)
