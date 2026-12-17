@@ -19,7 +19,7 @@ a listed release and another Dart) with this pin: its repositories refuse it
 module(name = "custom_release_e2e")
 
 bazel_dep(name = "ai_rules_flutter", version = "0.0.0", repo_name = "rules_flutter")
-bazel_dep(name = "ai_rules_dart", version = "0.45.1", repo_name = "rules_dart")
+bazel_dep(name = "ai_rules_dart", version = "1.0.0", repo_name = "rules_dart")
 
 local_path_override(
     module_name = "ai_rules_flutter",
