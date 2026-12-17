@@ -50,7 +50,6 @@
     {"rule":"depset-flatten","file":"rules_dart/dart/private/kernel_library_state.bzl","key":"for f in member[DefaultInfo].files.to_list()","count":1},
     {"rule":"depset-flatten","file":"rules_dart/dart/private/kernel_library_state.bzl","key":"k_unseeded = getattr(k, \"unseeded_base_kmods\", depset()).to_list()","count":1},
     {"rule":"depset-flatten","file":"rules_dart/dart/private/kernel_library_state.bzl","key":"owned_list = closures.owned.to_list() if need_graph else [],","count":1},
-    {"rule":"depset-flatten","file":"rules_dart/dart/private/kernel_library_state.bzl","key":"records = owned if owned and has_sources else dep[DartInfo].transitive_packages.to_list()","count":1},
     {"rule":"depset-flatten","file":"rules_dart/dart/private/package_config.bzl","key":"collect_transitive_resources(ctx.attr.deps).to_list()","count":1},
     {"rule":"depset-flatten","file":"rules_dart/dart/private/package_config.bzl","key":"collect_transitive_srcs(ctx.attr.deps).to_list() +","count":1},
     {"rule":"depset-flatten","file":"rules_dart/dart/toolchain.bzl","key":"for f in compile_files.to_list():","count":1},
