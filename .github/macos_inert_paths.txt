@@ -208,6 +208,7 @@ inert flutter rules_flutter/e2e/dual_hub/*
 inert flutter rules_flutter/e2e/federated_plugins/*
 inert flutter rules_flutter/e2e/ffi_example/*
 inert flutter rules_flutter/e2e/ffi_plugin_example/*
+inert flutter rules_flutter/e2e/gazelle/*
 inert flutter rules_flutter/e2e/integration_android/*
 inert flutter rules_flutter/e2e/integration_linux/*
 inert flutter rules_flutter/e2e/integration_web/*

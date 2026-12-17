@@ -315,7 +315,22 @@ The second command runs from the Flutter project directory; see [The dev loop](#
 
 ### BUILD files
 
-[Gazelle](https://github.com/bazelbuild/bazel-gazelle) generates `BUILD.bazel` files for Flutter and Dart packages using `@rules_dart//gazelle/dart`. Add `gazelle` to `MODULE.bazel` (at the version in `rules_dart`'s `MODULE.bazel`) and enable Flutter rules with `# gazelle:dart_flutter_rules on` in the root `BUILD.bazel`:
+[Gazelle](https://github.com/bazelbuild/bazel-gazelle) generates `BUILD.bazel` files for Flutter and Dart packages using `@rules_dart//gazelle/dart`, including multi-package monorepos joined by `pub` `workspace:` lists or `path:` dependencies. See [`e2e/gazelle/`](e2e/gazelle/) for a complete worked monorepo with zero checked-in subpackage `BUILD.bazel` files.
+
+Add `gazelle` to `MODULE.bazel` (at the `gazelle` version in `rules_dart`'s `MODULE.bazel`). When a monorepo mixes Flutter packages and pure-Dart packages that have a `test/` directory, also declare `pub.project(lock = "//:pubspec.lock")` so `dart_test` reads each pure-Dart package's directory and language version:
+
+```starlark
+bazel_dep(name = "gazelle", version = "<version>")
+
+flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")
+flutter.pub(name = "deps", lock = "//:pubspec.lock")
+use_repo(flutter, "deps", "flutter_toolchains")
+
+pub = use_extension("@rules_dart//dart/pub:extensions.bzl", "pub")
+pub.project(lock = "//:pubspec.lock")
+```
+
+Enable Flutter rule generation with `# gazelle:dart_flutter_rules on` in the root `BUILD.bazel`:
 
 ```starlark
 load("@gazelle//:def.bzl", "gazelle", "gazelle_binary")
@@ -335,18 +350,26 @@ gazelle(
 )
 ```
 
-Run Gazelle to generate or update `BUILD.bazel` files:
+Run Gazelle to generate or update `BUILD.bazel` files, then test the workspace:
 
 ```sh
 bazel run //:gazelle
+bazel test //...
+```
+
+Check in CI that `BUILD.bazel` files stay up to date (`-mode=diff` exits non-zero when a new import or package leaves any `BUILD.bazel` out of sync):
+
+```sh
+bazel run //:gazelle -- -mode=diff
 ```
 
 For each package whose `pubspec.yaml` declares `flutter: sdk: flutter` under `dependencies:`, Gazelle emits `load("@rules_flutter//flutter:defs.bzl", "flutter_library", "flutter_test")`, a `flutter_library` target beside `pubspec.yaml`, and a `flutter_test` target for every `test/**_test.dart` (including tests that import only `package:test`). Test targets are named by their relative path below `test/` without `.dart` (such as `a/x_test`), list reachable helper files under `test/` in `srcs`, and rely on `flutter_test`'s default `data` behavior for fixtures under `test/`. Pure-Dart packages in the same workspace continue to receive `dart_library` and `dart_test`.
 
-- **Dependencies.** `package:flutter`, `package:flutter_test`, `package:flutter_localizations`, and other Flutter SDK packages resolve to the `flutter.pub` hub (`@deps//:<pkg>`, or the hub named by `# gazelle:dart_pub_deps_repo`), and intra-repo imports resolve to `:<pkg>` or `//<pkg>:<name>`.
+- **Monorepo and path dependencies.** Packages listed in the root `pubspec.yaml`'s `workspace:` entries or referenced via `path:` dependencies (including `path:` packages outside `workspace:`, multiple packages with the same folder basename resolved by pubspec `name:`, and unused workspace packages) resolve to their in-repo labels (`//<pkg>:<name>`), never `@deps//:<pkg>`. Hosted and Flutter SDK packages (`package:flutter`, `package:flutter_test`, `package:flutter_localizations`, plugins) resolve to `@deps//:<pkg>` (or the hub named by `# gazelle:dart_pub_deps_repo`).
+- **Directives.** Key root or folder directives: `# gazelle:dart_flutter_rules on` (enable `flutter_library`/`flutter_test`), `# gazelle:dart_pub_deps_repo <hub>` (override hub repo name), `# gazelle:dart_test_kind dart_test` (emit `dart_test` instead of `flutter_test` below a folder; set `flutter_test` or empty to restore), `# gazelle:resolve dart <pkg> <label>` (override a package import target), `# gazelle:dart_build_runner <hub>` (with `data = ["@deps//build_runner:builders.json"]` on `gazelle(...)`), and `# gazelle:dart_split_limit N` (package splitting). See [`rules_dart`'s Gazelle reference](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_dart/README.md#build-file-generation-with-gazelle) for the full directive list.
 - **Generated files.** Localization outputs declared by `l10n.yaml` (which `flutter_library` and `flutter_test` generate themselves) are excluded from `srcs`; `dart_build_runner` code generation (`build_runner_sdk_summary`) is supported when builder facts are passed to `gazelle`.
-- **Overrides and integration tests.** Set `# gazelle:dart_test_kind dart_test` in a folder's `BUILD.bazel` to emit `dart_test` instead of `flutter_test` below it (set `flutter_test` or leave empty to restore the default). Files under `integration_test/` are skipped with a notice; declare `flutter_integration_test` targets by hand.
-- **Preserved edits.** User-added attributes such as `size`, `tags`, `data`, and `resources` are kept on re-runs, and existing `dart_library` / `dart_test` targets transition cleanly to `flutter_library` / `flutter_test` (and back) unless `# keep` is set. Application and platform packaging targets are written by hand.
+- **What Gazelle does not write.** `flutter_application`, platform packaging targets (`flutter_android_app`, `flutter_ios_app`, `flutter_macos_app`, `flutter_linux_app`, `flutter_windows_app`, `flutter_web_app`), `flutter_plugin`, `flutter_integration_test` (files under `integration_test/` are skipped with a notice), and `l10n.yaml` rules are written by hand.
+- **Preserved edits and `# keep`.** User-added attributes such as `size`, `tags`, `data`, and `resources` are kept on re-runs, and existing `dart_library` / `dart_test` targets transition cleanly to `flutter_library` / `flutter_test` (and back). Add a `# keep` comment on a target or attribute line when Gazelle must leave it untouched.
 
 ### Build modes
 
@@ -2685,6 +2708,7 @@ The `e2e/` directory holds working workspaces, each with its own tests:
 | `e2e/cross_compile_example` | A Linux bundle cross-compiled from macOS. |
 | `e2e/multi_window_example` | Multi-window macOS and multi-scene iOS with `FlutterEngineGroup`. |
 | `e2e/dual_hub` | Two pub hubs in one workspace that disagree on a package version. |
+| `e2e/gazelle` | Gazelle generating `BUILD.bazel` files and `-mode=diff` checks for a Flutter + Dart pub workspace monorepo. |
 
 Open-source apps built every week from the release archives, as a user builds them, with their overlays as worked
 migrations: [`real_apps/`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/tree/main/real_apps) (Wonderous for Android and iOS,

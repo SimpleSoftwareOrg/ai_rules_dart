@@ -901,6 +901,10 @@ jobs:
         timeout-minutes: 27
         if: matrix.leg == 'tools'
         run: .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/pub_sources --bazel=bazel
+      - name: Run e2e/gazelle
+        timeout-minutes: 27
+        if: matrix.leg == 'tools'
+        run: .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/gazelle --bazel=bazel
       - name: Run e2e/pubspec_assets
         timeout-minutes: 27
         if: matrix.leg == 'smoke'

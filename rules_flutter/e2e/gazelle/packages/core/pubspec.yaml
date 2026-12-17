@@ -1,0 +1,13 @@
+name: core
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ^3.13.0
+
+dependencies:
+  path: ^1.9.0
+  shared_models: any
+
+dev_dependencies:
+  test: ^1.30.0
