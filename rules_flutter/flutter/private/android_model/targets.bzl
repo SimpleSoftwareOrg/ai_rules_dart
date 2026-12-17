@@ -29,6 +29,7 @@ load(
     "rdf_art_profile",
     "rdf_bundle",
     "rdf_crashlytics_id",
+    "rdf_crashlytics_upload_config",
     "rdf_dependency_report",
     "rdf_dex",
     "rdf_dex_archive",
@@ -1256,6 +1257,7 @@ def _rules(internal):
         rdf_art_profile = rdf_art_profile,
         rdf_bundle = rdf_bundle,
         rdf_crashlytics_id = rdf_crashlytics_id,
+        rdf_crashlytics_upload_config = rdf_crashlytics_upload_config,
         rdf_dependency_report = rdf_dependency_report,
         rdf_dex = rdf_dex,
         rdf_dex_archive = rdf_dex_archive,
@@ -1497,6 +1499,7 @@ def android_model_app(
     rdf_app_symbols = r.rdf_app_symbols
     rdf_art_profile = r.rdf_art_profile
     rdf_bundle = r.rdf_bundle
+    rdf_crashlytics_upload_config = r.rdf_crashlytics_upload_config
     rdf_dependency_report = r.rdf_dependency_report
     rdf_dex = r.rdf_dex
     rdf_dex_archive = r.rdf_dex_archive
@@ -2445,5 +2448,50 @@ def android_model_app(
             sign_args = sign_args + ["--bundle", "%s/app-%s.aab=$(rootpath :%s_bundle)" % (_camel(v), _dashed(v), name)],
             visibility = visibility,
             common_attrs = t,
+        )
+
+    if bool(v.get("crashlytics")) and mode == "release":
+        symbols_srcs = []
+        if application:
+            rdf_output_group(
+                name = name + "_crashlytics_symbols",
+                src = ":" + name + "_symbols",
+                group = "debug_info",
+                **t
+            )
+            symbols_srcs = [":" + name + "_crashlytics_symbols"]
+        config_name = name + "_crashlytics_upload_config"
+        rdf_crashlytics_upload_config(
+            name = config_name,
+            app_id = ((v.get("res_values") or {}).get("google_app_id") or {}).get("value") or "",
+            mapping = (":" + name + "_mapping") if _crashlytics_patched(v) else None,
+            resource_file = (":" + name + "_crashlytics_id") if _crashlytics_patched(v) else None,
+            symbols = symbols_srcs,
+            **t
+        )
+
+        # `bazel run :<name>_crashlytics_upload`: uploads R8's mapping file and Dart `.symbols` to
+        # Firebase Crashlytics, outside the build. Keep `data` on `rdf_android_tool` (not `_raw`) so
+        # the manifest, R8 mapping, and `.symbols` stay in the caller's configuration without
+        # rebuilding under the JDK 17+ tool transition.
+        upload_raw_name = name + "_crashlytics_upload_raw"
+        pkg = native.package_name()
+        java_binary(
+            name = upload_raw_name,
+            main_class = "rules_flutter.android.CrashlyticsUpload",
+            runtime_deps = [Label("//flutter/private/android_model/tools:crashlytics_upload_lib")],
+            jvm_flags = [
+                "-Drules_flutter.crashlytics_upload=" + ((pkg + "/" if pkg else "") + config_name + ".json"),
+            ],
+            tags = ["manual"],
+            visibility = ["//visibility:private"],
+        )
+        rdf_android_tool(
+            name = name + "_crashlytics_upload",
+            binary = ":" + upload_raw_name,
+            data = [":" + config_name],
+            args = ["--config", "$(rlocationpath :%s)" % config_name],
+            visibility = visibility,
+            **t
         )
     return struct(apk = ":" + name + "_apk", application_id = v["application_id"])

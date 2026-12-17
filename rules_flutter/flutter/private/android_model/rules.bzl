@@ -850,6 +850,52 @@ rdf_crashlytics_id = rule(
     },
 )
 
+def _rlocation(ctx, file):
+    if file.short_path.startswith("../"):
+        return file.short_path[3:]
+    return ctx.workspace_name + "/" + file.short_path
+
+def _rdf_crashlytics_upload_config_impl(ctx):
+    out = ctx.actions.declare_file(ctx.label.name + ".json")
+    files = []
+    mapping = None
+    if ctx.file.mapping:
+        mapping = _rlocation(ctx, ctx.file.mapping)
+        files.append(ctx.file.mapping)
+    resource_file = None
+    if ctx.file.resource_file:
+        resource_file = _rlocation(ctx, ctx.file.resource_file)
+        files.append(ctx.file.resource_file)
+    symbols = []
+    for f in ctx.files.symbols:
+        if f.basename.endswith(".symbols"):
+            symbols.append(_rlocation(ctx, f))
+            files.append(f)
+    payload = {
+        "app_id": ctx.attr.app_id,
+        "mapping": mapping,
+        "resource_file": resource_file,
+        "symbols": symbols,
+    }
+    ctx.actions.write(out, json.encode(payload) + "\n")
+    return [
+        DefaultInfo(
+            files = depset([out]),
+            runfiles = ctx.runfiles(files = [out] + files),
+        ),
+    ]
+
+rdf_crashlytics_upload_config = rule(
+    doc = "Writes the runfiles manifest read by `<app>_crashlytics_upload`.",
+    implementation = _rdf_crashlytics_upload_config_impl,
+    attrs = {
+        "app_id": attr.string(doc = "Firebase app id (`google_app_id` from the pin), or empty."),
+        "mapping": attr.label(allow_single_file = True, doc = "R8 mapping file, when minified and uploaded."),
+        "resource_file": attr.label(allow_single_file = True, doc = "Crashlytics mapping file id values XML."),
+        "symbols": attr.label_list(allow_files = True, doc = "Dart `.symbols` files (per ABI)."),
+    },
+)
+
 def _rdf_r_jar_impl(ctx):
     out = ctx.actions.declare_file(ctx.label.name + ".jar")
     args = _tool_args(ctx, "rjar")

@@ -10,6 +10,7 @@ exports_files([
     "Bundle.java",
     "BundleDeflate.java",
     "Crashlytics.java",
+    "CrashlyticsUpload.java",
     "Dexing.java",
     "GradleAar.java",
     "HostPaths.java",
@@ -44,6 +45,14 @@ java_library(
 java_library(
     name = "install_lib",
     srcs = ["Install.java"],
+    javacopts = ["-XepDisableAllChecks"],
+    visibility = ["//visibility:public"],
+)
+
+# `bazel run //:app_release_crashlytics_upload`: uploads R8 mapping and Dart symbols to Crashlytics.
+java_library(
+    name = "crashlytics_upload_lib",
+    srcs = ["CrashlyticsUpload.java"],
     javacopts = ["-XepDisableAllChecks"],
     visibility = ["//visibility:public"],
 )

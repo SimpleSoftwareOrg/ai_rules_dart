@@ -651,6 +651,30 @@ variant, whether the plugin would upload the mapping file and the native symbols
 (`nativeSymbolUploadEnabled`) needs the build ids of the native libraries (`build_ids_*` resources),
 which the rules do not write: the pin fails on it.
 
+**CI upload step.** When the pin says Crashlytics is on, each release variant gets an executable
+target `<name>_crashlytics_upload` (omitted for debug and profile variants, and when Crashlytics is
+not applied):
+
+```
+bazel run //:app_release_crashlytics_upload -- --dry-run
+GOOGLE_APPLICATION_CREDENTIALS=/path/to/service-account.json bazel run //:app_release_crashlytics_upload
+```
+
+The upload never runs during `bazel build`, so builds stay offline and need no credentials. Running
+`<name>_crashlytics_upload`:
+
+1. Reads the Firebase app id from the pin's `google_app_id` (from `google-services`; pass
+   `-- --app <id>` to override it).
+2. Locates `firebase` via `FIREBASE_CLI` or `PATH` (including `firebase.cmd` on Windows) without
+   downloading anything; prints install instructions (`npm install -g firebase-tools`) if missing.
+3. Prints each command before running it (with `-- --dry-run`, prints without running):
+   - `firebase crashlytics:mappingfile:upload --app=<APP_ID> --resource-file=<values.xml> <mapping.txt>`
+     from `<name>_crashlytics_id` and `<name>_mapping` (skipped with a message if R8/minify or
+     `mappingFileUploadEnabled` is off);
+   - `firebase crashlytics:symbols:upload --app=<APP_ID> <folder>` from a temporary directory holding
+     every ABI's `.symbols` file of `<name>_symbols` (when `split_debug_info = True` on
+     `flutter_application`; skipped with a message when none are built).
+
 ### Firebase Performance
 
 An app whose Gradle file applies the Firebase Performance Gradle plugin
