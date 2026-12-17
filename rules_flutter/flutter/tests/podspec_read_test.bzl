@@ -157,6 +157,9 @@ Pod::Spec.new do |s|
   s.dependency 'ConditionalPod' if ENV['COND']
   s.dependency('ParenCondPod') if cond('x')
   s.dependency('ParenUnlessPod', '~> 2.0') unless ENV['SKIP']
+  s.dependency ('ParenCommaPod'), '~> 1.0'
+  s.dependency ('ParenMultiConstraintPod'), '>= 1.0', '< 2.0' if ENV['COND']
+  s.ios.dependency ('IosParenCommaPod'), '~> 1.0'
   s.dependency "#{s.name}/DynamicSubspec"
   s.subspec 'Maps' do |ss|
     ss.dependency 'SubspecPod'
@@ -414,7 +417,18 @@ def _pod_dependencies_test_impl(ctx):
     asserts.equals(env, None, ios_res.error)
     asserts.equals(
         env,
-        ["GoogleMaps", "Google-Maps-iOS-Utils", "IosOnlyPod", "ConditionalPod", "ParenCondPod", "ParenUnlessPod", "SubspecPod"],
+        [
+            "GoogleMaps",
+            "Google-Maps-iOS-Utils",
+            "IosOnlyPod",
+            "ConditionalPod",
+            "ParenCondPod",
+            "ParenUnlessPod",
+            "ParenCommaPod",
+            "ParenMultiConstraintPod",
+            "IosParenCommaPod",
+            "SubspecPod",
+        ],
         ios_res.dependencies,
     )
 
@@ -422,9 +436,28 @@ def _pod_dependencies_test_impl(ctx):
     asserts.equals(env, None, macos_res.error)
     asserts.equals(
         env,
-        ["GoogleMaps", "Google-Maps-iOS-Utils", "MacOnlyPod", "ConditionalPod", "ParenCondPod", "ParenUnlessPod", "SubspecPod"],
+        [
+            "GoogleMaps",
+            "Google-Maps-iOS-Utils",
+            "MacOnlyPod",
+            "ConditionalPod",
+            "ParenCondPod",
+            "ParenUnlessPod",
+            "ParenCommaPod",
+            "ParenMultiConstraintPod",
+            "SubspecPod",
+        ],
         macos_res.dependencies,
     )
+
+    bad_paren_deps = read_plugin_podspec(
+        "Pod::Spec.new do |s|\n  s.dependency ('Bad', '~> 1.0'), '~> 2.0'\n  s.dependency ('Plus') + 'x'\n  s.dependency ('Dangling'),\nend\n",
+        "ios/bad_paren.podspec",
+        "bad_paren",
+        "ios",
+    )
+    asserts.equals(env, None, bad_paren_deps.error)
+    asserts.equals(env, [], bad_paren_deps.dependencies)
 
     flutter_only = read_plugin_podspec(
         "Pod::Spec.new do |s|\n  s.name = 'plain_plugin'\n  s.dependency 'Flutter'\nend\n",
@@ -461,6 +494,63 @@ end
     return unittest.end(env)
 
 _pod_dependencies_test = unittest.make(_pod_dependencies_test_impl)
+
+def _unscoped_subspec_platform_test_impl(ctx):
+    """Verify unscoped `s.subspec` blocks setting `ss.platform` / `ss.platforms` skip inactive platforms."""
+    env = unittest.begin(ctx)
+    podspec = """\
+Pod::Spec.new do |s|
+  s.name = 'darwin_plugin'
+  s.frameworks = 'Foundation'
+  s.subspec 'macOS' do |ss|
+    ss.platform = :osx, '10.15'
+    ss.frameworks = 'AppKit'
+    ss.vendored_frameworks = 'Mac.xcframework'
+    ss.dependency 'MacSubspecPod'
+    ss.subspec 'MacNested' do |ns|
+      ns.dependency 'MacNestedPod'
+    end
+    if ENV['EXTRA']
+      ss.dependency 'MacExtraPod'
+    end
+  end
+  s.subspec('BraceMac') { |ms| ms.platform = :osx; ms.vendored_frameworks = 'BraceMac.xcframework'; ms.dependency 'BraceMacPod' }
+  s.subspec 'iOS' do |ss|
+    ss.platform = :ios, '12.0'
+    ss.frameworks = 'UIKit'
+    ss.dependency 'IosSubspecPod'
+  end
+  s.subspec 'MultiPlat' do |ss|
+    ss.platforms = { :ios => '12.0', :osx => '10.15' }
+    ss.dependency 'SharedSubspecPod'
+  end
+  s.subspec 'TvOnly' do |ss|
+    ss.platforms = [:tvos]
+    ss.vendored_frameworks = 'TV.xcframework'
+    ss.dependency 'TvPod'
+  end
+end
+"""
+    ios_res = read_plugin_podspec(podspec, "darwin/darwin_plugin.podspec", "darwin_plugin", "ios")
+    asserts.equals(env, None, ios_res.error)
+    asserts.equals(env, ["Foundation", "UIKit"], ios_res.frameworks)
+    asserts.equals(env, ["IosSubspecPod", "SharedSubspecPod"], ios_res.dependencies)
+
+    macos_res = read_plugin_podspec(podspec, "darwin/darwin_plugin.podspec", "darwin_plugin", "macos")
+    asserts.true(env, "declares vendored_frameworks ('Mac.xcframework')" in macos_res.error, macos_res.error)
+
+    macos_ok_spec = podspec.replace("    ss.vendored_frameworks = 'Mac.xcframework'\n", "").replace(" ms.vendored_frameworks = 'BraceMac.xcframework';", "")
+    macos_ok = read_plugin_podspec(macos_ok_spec, "darwin/darwin_plugin.podspec", "darwin_plugin", "macos")
+    asserts.equals(env, None, macos_ok.error)
+    asserts.equals(env, ["Foundation", "AppKit"], macos_ok.frameworks)
+    asserts.equals(
+        env,
+        ["MacSubspecPod", "MacNestedPod", "MacExtraPod", "BraceMacPod", "SharedSubspecPod"],
+        macos_ok.dependencies,
+    )
+    return unittest.end(env)
+
+_unscoped_subspec_platform_test = unittest.make(_unscoped_subspec_platform_test_impl)
 
 def _plugin_macro_surface_test_impl(ctx):
     """Verify pure-Swift and ObjC SDK `linkopts` on `flutter_apple_plugin_library`."""
@@ -786,6 +876,7 @@ def podspec_read_test_suite(name):
         _refusal_is_per_platform_test,
         _error_message_wording_test,
         _pod_dependencies_test,
+        _unscoped_subspec_platform_test,
     )
     native.test_suite(
         name = name,
