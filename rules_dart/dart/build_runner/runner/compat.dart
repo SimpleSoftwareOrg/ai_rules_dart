@@ -22,3 +22,14 @@ Future<Set<AssetId>?> filterAcceptedChanges(
 /// Returns every glob evaluated during the build that produced [result].
 Iterable<GlobId> evaluatedGlobs(BuildResult result) =>
     result.buildState?.incremental.globResults.keys ?? const [];
+
+/// Returns every asset ID read or matched during the build that produced [result].
+Iterable<AssetId> readOrMatchedAssets(BuildResult result) {
+  final buildState = result.buildState;
+  if (buildState == null) return const [];
+  return {
+    ...buildState.incremental.digests.keys,
+    for (final glob in buildState.incremental.globResults.values)
+      ...glob.results,
+  };
+}

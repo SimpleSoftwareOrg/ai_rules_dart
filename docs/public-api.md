@@ -76,6 +76,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `sdk_summary` (parameter)
   - `build_runner_args` (parameter)
   - `checked_in` (parameter)
+  - `dep_outlines` (parameter)
   - `**kwargs`: the other attributes of rule `dart_build_runner_rule`
     - `output_prefix` (attribute)
     - `package_files` (attribute)
@@ -493,6 +494,7 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_dart//dart:analyzer_summaries` (bool_flag) **experimental**
 - `@rules_dart//dart:analyzer_split_summaries` (bool_flag) **experimental**
 - `@rules_dart//dart:analyzer_fix_outputs` (bool_flag)
+- `@rules_dart//dart:build_runner_dep_outlines` (bool_flag) **experimental**
 - `@rules_dart//dart:analyzer_summary_tool` (label_flag) **experimental**
 - `@rules_dart//dart:toolchain_type` (toolchain_type)
 - `@rules_dart//dart:exec_tools_toolchain_type` (toolchain_type)

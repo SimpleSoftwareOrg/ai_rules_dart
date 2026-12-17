@@ -55,6 +55,35 @@ dart_build_runner(
 )
 
 dart_build_runner(
+    name = "gen_with_dep",
+    srcs = ["lib/gen.dart"],
+    outs = ["lib/gen_with_dep.g.dart"],
+    runner = ":build_runner",
+    tags = ["manual"],
+    deps = ["//dart/tests/build_runner_config_fixture/dep_pkg"],
+)
+
+dart_build_runner(
+    name = "gen_with_dep_outlines",
+    srcs = ["lib/gen.dart"],
+    outs = ["lib/gen_with_dep_outlines.g.dart"],
+    dep_outlines = True,
+    runner = ":build_runner",
+    tags = ["manual"],
+    deps = ["//dart/tests/build_runner_config_fixture/dep_pkg"],
+)
+
+dart_build_runner(
+    name = "gen_with_dep_opt_out",
+    srcs = ["lib/gen.dart"],
+    outs = ["lib/gen_with_dep_opt_out.g.dart"],
+    dep_outlines = False,
+    runner = ":build_runner",
+    tags = ["manual"],
+    deps = ["//dart/tests/build_runner_config_fixture/dep_pkg"],
+)
+
+dart_build_runner(
     name = "gen_checked_in",
     outs = [
         "lib/checked.g.dart",
