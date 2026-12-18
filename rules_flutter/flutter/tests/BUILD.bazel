@@ -139,6 +139,7 @@ load(":toolchain_selection_test.bzl", "toolchain_selection_test_suite")
 load(":toolchain_test.bzl", "toolchain_test_suite")
 load(":toolchains_repo_test.bzl", "toolchains_repo_test_suite")
 load(":tools_pin_test.bzl", "tools_pin_test_suite")
+load(":track_widget_creation_test.bzl", "track_widget_creation_test_suite")
 load(":unpinned_sdk_test.bzl", "unpinned_sdk_test_suite")
 load(":unused_inputs_test.bzl", "unused_inputs_test_suite")
 load(":validation_test.bzl", "validation_test_suite")
@@ -252,6 +253,9 @@ android_crashlytics_upload_test_suite(name = "android_crashlytics_upload_test")
 sdk_lines_test_suite(name = "sdk_lines_test")
 
 tools_pin_test_suite(name = "tools_pin_test")
+
+# A select() for flutter_test(track_widget_creation) fails when declared (#1309).
+track_widget_creation_test_suite(name = "track_widget_creation_test")
 
 # The resolved Flutter toolchain's line, for the analysis tests whose
 # expectation is the line's.
