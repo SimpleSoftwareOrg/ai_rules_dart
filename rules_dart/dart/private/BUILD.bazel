@@ -127,7 +127,7 @@ bzl_library(
     srcs = ["copy_toolchain.bzl"],
     visibility = ["//visibility:public"],
     deps = [
-        ":common",
+        ":aot_tool",
     ],
 )
 

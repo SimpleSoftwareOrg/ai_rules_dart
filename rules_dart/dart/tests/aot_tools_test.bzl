@@ -1,9 +1,9 @@
-"""Tests that `kernel_link` and `analyzer_summary` are AOT executables.
+"""Tests that `kernel_link`, `analyzer_summary`, `format_runner`, and `copy_tree` are AOT executables.
 
-Both tools are `aot-snapshot` binaries run by `dartaotruntime`. No action of
+These tools are `aot-snapshot` binaries run by `dartaotruntime`. No action of
 the `DartKernelLink`, `DartAnalyzerSummary`, `DartAnalyzerSummaryBig`,
-`DartAnalyzerSdkSummary`, `DartAnalyze` or `DartAnalyzeBig` mnemonics may run a
-`.dill` under `dart`.
+`DartAnalyzerSdkSummary`, `DartAnalyze`, `DartAnalyzeBig`, `DartCopyTree`, or
+`DartCoverageMap` mnemonics may run a `.dill` under `dart`.
 """
 
 load("@rules_testing//lib:analysis_test.bzl", "analysis_test")
@@ -181,13 +181,27 @@ def _format_is_singleplex_worker_test_impl(env, target):
         "requires-worker-protocol": "proto",
     })
 
+def _copy_tree_runs_aot_test_impl(env, target):
+    """Asserts `DartCopyTree`, `DartCoverageMap`, and `DartBinaryBundle` run `copy_tree.aot` under `dartaotruntime` without VM files."""
+    found = [a for a in target.actions if a.mnemonic in ("DartCopyTree", "DartCoverageMap", "DartBinaryBundle")]
+    env.expect.that_int(len(found)).is_greater_than(0)
+    for action in found:
+        argv = action.argv
+        env.expect.that_str(argv[0].split("/")[-1]).contains("dartaotruntime")
+        env.expect.that_str(argv[1]).contains("copy_tree.aot")
+        env.expect.that_bool(any([a.endswith("copy_tree.dill") for a in argv])).equals(False)
+        names = [f.basename.removesuffix(".exe") for f in action.inputs.to_list()]
+        env.expect.that_bool("dartaotruntime" in names).equals(True)
+        for unwanted in _UNWANTED_SDK_TOOL_OR_SOURCE_NAMES:
+            env.expect.that_bool(unwanted in names).equals(False)
+
 def aot_tools_test_suite(name):
     """Declares the AOT tool tests.
 
     Args:
       name: Prefix for declared test targets.
     """
-    for tool in ["kernel_link", "analyzer_summary", "format_runner"]:
+    for tool in ["kernel_link", "analyzer_summary", "format_runner", "copy_tree"]:
         analysis_test(
             name = "%s_%s_is_aot" % (name, tool),
             attr_values = {"size": "small"},
@@ -286,4 +300,27 @@ def aot_tools_test_suite(name):
         impl = _sdk_summary_keeps_sdk_inputs_test_impl,
         target = "//dart/tests/analyzer_summary_fixture/flutter:sky_engine",
         testing_aspect = _TESTING_ASPECT,
+    )
+    analysis_test(
+        name = name + "_copy_tree_runs_aot",
+        attr_values = {"size": "small"},
+        config_settings = pruned_inputs_settings(),
+        impl = _copy_tree_runs_aot_test_impl,
+        target = "//dart/tests:dart_source_set_direct_subject",
+    )
+    analysis_test(
+        name = name + "_coverage_map_runs_aot",
+        attr_values = {"size": "small"},
+        config_settings = pruned_inputs_settings({
+            "//command_line_option:collect_code_coverage": True,
+        }),
+        impl = _copy_tree_runs_aot_test_impl,
+        target = "//dart/tests/coverage_map_fixture/golden:subject",
+    )
+    analysis_test(
+        name = name + "_binary_bundle_runs_aot",
+        attr_values = {"size": "small"},
+        config_settings = pruned_inputs_settings(),
+        impl = _copy_tree_runs_aot_test_impl,
+        target = "//dart/tests:bundle_plain_exe_bundle",
     )

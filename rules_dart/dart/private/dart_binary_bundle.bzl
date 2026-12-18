@@ -121,11 +121,15 @@ def _dart_binary_bundle_impl(ctx):
 
     copy_tc = ctx.toolchains[_COPY_TOOLCHAIN_TYPE]
     ctx.actions.run(
-        executable = copy_tc.dart,
-        arguments = [copy_tc.copy_tree.path, args],
+        executable = copy_tc.launch.executable,
+        arguments = copy_tc.launch.prefix + [args],
         inputs = depset(
-            direct = [copy_tc.copy_tree] + inputs,
-            transitive = [copy_tc.runtime_files] + transitive_inputs,
+            direct = copy_tc.launch.inputs + inputs,
+            transitive = [copy_tc.launch.sdk_inputs] + transitive_inputs,
+        ),
+        tools = depset(
+            direct = copy_tc.launch.inputs,
+            transitive = [copy_tc.launch.runtime_files],
         ),
         outputs = [out_dir],
         mnemonic = "DartBinaryBundle",
