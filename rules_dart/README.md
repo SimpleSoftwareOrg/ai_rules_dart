@@ -1018,7 +1018,7 @@ Each setting, and what it saves:
   worker key, so a Flutter workspace on those runs up to two workers per key.
 - Conservative worker pool caps (`--worker_max_instances=DartAnalyzeBig=1`,
   `DartAnalyzerSummaryBig=1`, `DartKernelBig=1`, `DartKernelLink=1` with
-  `--max-cache-mb=512`, `DartFormat=4`, `DartBuildRunner=1`, `DartAnalyze=2` —
+  `--max-cache-mb=512`, `DartFormat=4`, `DartBuildRunner=1`, `DartAnalyze=4` —
   which covers both small `DartAnalyze` and small `DartAnalyzerSummary` via
   `worker-key-mnemonic = "DartAnalyze"`) bound persistent worker RSS on large
   workspaces instead of spawning four multi-GB copies of each pool, while
