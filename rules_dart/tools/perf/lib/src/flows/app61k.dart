@@ -65,15 +65,25 @@ PkgPlan get testedFeature => app61kPlan.packages.firstWhere(
   (p) => p.kind == PkgKind.feature && p.tests > 0,
 );
 
-/// A leaf body edit in the big package: a file nothing imports.
+/// The last hand-written file of [pkg] that its barrel exports, so that the
+/// package's libraries reach it (no library imports [lastFile]).
+int lastExported(PkgPlan pkg) {
+  for (var m = pkg.split.main - 1; m >= 0; m--) {
+    if (exported(pkg, m)) return m;
+  }
+  throw StateError('${pkg.name} exports no file');
+}
+
+/// A body edit in the big package, of a file its barrel exports: an edit of
+/// a file nothing reaches would leave nothing to rebuild.
 final bigBody = EditSpec(
-  lastFile(app61kPlan.pkg(bigName)),
+  fileOf(app61kPlan.pkg(bigName), lastExported(app61kPlan.pkg(bigName))),
   EditKind.body,
   anchor: app61kAnchor,
 );
 
-/// An API edit of the same leaf: a public function appended, so the big
-/// package's summary changes.
+/// An API edit of the big package's last file: a public function appended,
+/// so the big package's summary changes.
 final bigApi = EditSpec(lastFile(app61kPlan.pkg(bigName)), EditKind.api);
 
 /// The first feature module, whose body [featureBody] edits.
@@ -116,8 +126,8 @@ final testBody = EditSpec(
   anchor: 'void main() {',
 );
 
-/// The analyze aspect without the format check: the generated files are not
-/// `dart format` clean, so the format group fails on them at once.
+/// The analyze aspect without the format check, which these flows do not
+/// time.
 const analyzeOnly = [
   '--aspects=@rules_dart//dart:analyze.bzl%dart_analyze',
   '--output_groups=+dart_analyze',
@@ -131,6 +141,11 @@ BazelFlow _flow(
   List<String> command = const ['build', '-c', 'dbg'],
   List<String> targets = const ['//app:app'],
   bool cold = false,
+  bool? warm,
+  bool clean = false,
+  List<String> cleanArgs = const [],
+  bool warmUp = true,
+  List<List<String>> setUpSteps = const [],
 }) => BazelFlow(
   id: id,
   tool: 'rules_flutter',
@@ -138,8 +153,12 @@ BazelFlow _flow(
   flow: flow,
   state: state,
   tags: const {'heavy', '61k', 'on_request'},
-  warm: !cold,
+  warm: warm ?? (!cold && !clean),
   coldServer: cold,
+  clean: clean,
+  cleanArgs: cleanArgs,
+  warmUp: warmUp,
+  setUpSteps: setUpSteps,
   workspace: app61kWorkspace,
   command: command,
   targets: targets,
@@ -147,18 +166,18 @@ BazelFlow _flow(
 );
 
 /// The flows of the tier, `app61k.<edit>.rules`:
-/// `big_body` (a leaf body edit in the 20k-file package, then the app),
+/// `big_body` (a body edit of an exported file of the 20k-file package, then
+/// the app),
 /// `models_api` (a member added to a model the 56 importers call),
 /// `models_member` (a member added to a model no importer calls),
 /// `models_name` (a name added to the barrel), `feature_body` (a body edit in
 /// a feature module, then the app), `test_body` (a widget test edited and run
-/// alone), `lint_body` (the same big-package edit with the analyze and format
-/// aspects) and `cold_body` (the server restarted before the big-package
-/// edit). The `lint_*` flows check one target with the analyze aspect after
-/// an edit: `lint_body` and `lint_api` the big package after a body and an
-/// API edit of its own leaf, `lint_dep_api` the big package after the model
-/// API edit (a dependency's summary changes), `lint_feature_body` a feature
-/// module after a body edit of its own.
+/// alone), `lint_body` (the same big-package edit with the analyze aspect),
+/// `lint_api`, `lint_dep_api`, `lint_feature_body`, `cold_body` (the server
+/// restarted before the big-package edit), `clean_build` (clean build of
+/// `//app:app` with no disk cache), `lint_all` (whole-repo `dart_analyze`
+/// over `//...`), `test_all` (whole-repo `bazel test //...`), and
+/// `test_lint_all` (whole-repo `bazel test //...` with `dart_analyze`).
 List<Flow> app61kFlows() => [
   _flow('app61k.big_body.rules', 'app_edit', 'edit_body', [bigBody]),
   _flow('app61k.models_api.rules', 'app_edit', 'edit_api', [modelApi]),
@@ -208,4 +227,43 @@ List<Flow> app61kFlows() => [
   _flow('app61k.cold_body.rules', 'cold_server_edit', 'edit_body', [
     bigBody,
   ], cold: true),
+  _flow(
+    'app61k.clean_build.rules',
+    'clean_build',
+    'clean',
+    const [],
+    clean: true,
+    cleanArgs: const ['--disk_cache='],
+    warmUp: false,
+    setUpSteps: const [
+      ['build', '--nobuild', '//app:app'],
+    ],
+  ),
+  _flow(
+    'app61k.lint_all.rules',
+    'lint_all',
+    'warm',
+    const [],
+    command: const ['build', ...analyzeOnly],
+    targets: const ['//...'],
+    warm: false,
+  ),
+  _flow(
+    'app61k.test_all.rules',
+    'test_all',
+    'warm',
+    const [],
+    command: const ['test'],
+    targets: const ['//...'],
+    warm: false,
+  ),
+  _flow(
+    'app61k.test_lint_all.rules',
+    'test_lint_all',
+    'warm',
+    const [],
+    command: const ['test', ...analyzeOnly],
+    targets: const ['//...'],
+    warm: false,
+  ),
 ];

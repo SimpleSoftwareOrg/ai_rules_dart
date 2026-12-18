@@ -9,9 +9,10 @@ and asserted non-None.
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
 load("@rules_dart//dart:providers.bzl", "DartTestRunnerInfo", "DartTestRunnerSnapshotInfo")
 load("//flutter:android.bzl", "FlutterAndroidDebugKeyInfo", "android_model", "flutter_android_aar", "flutter_android_bundle", "flutter_android_debug_key", "flutter_android_pin")
+load("//flutter:defs.bzl", "flutter_apple_plist_values")
 load("//flutter:extensions.bzl", _ext_android_model = "android_model", _ext_apple_model = "apple_model", _ext_flutter = "flutter")
-load("//flutter:ios.bzl", "apple_model", "flutter_ios_framework")
-load("//flutter:macos.bzl", "flutter_apple_plugin_objc_library", "flutter_apple_plugin_objc_settings")
+load("//flutter:ios.bzl", "apple_model", "flutter_ios_framework", _ios_swiftpm_pin = "flutter_swiftpm_pin")
+load("//flutter:macos.bzl", "flutter_apple_plugin_objc_library", "flutter_apple_plugin_objc_settings", _macos_swiftpm_pin = "flutter_swiftpm_pin")
 load("//flutter:providers.bzl", "FlutterLinuxPluginInfo", "FlutterWindowsPluginInfo")
 load("//flutter:toolchain.bzl", "flutter_sdk_binary")
 load(
@@ -52,9 +53,12 @@ def _apple_facades_test_impl(ctx):
     """Asserts Apple framework and ObjC plugin symbols are exported on `ios.bzl` and `macos.bzl`."""
     env = unittest.begin(ctx)
     asserts.true(env, apple_model != None)
+    asserts.true(env, flutter_apple_plist_values != None)
     asserts.true(env, flutter_ios_framework != None)
     asserts.true(env, flutter_apple_plugin_objc_library != None)
     asserts.true(env, flutter_apple_plugin_objc_settings != None)
+    asserts.true(env, _ios_swiftpm_pin != None)
+    asserts.equals(env, _ios_swiftpm_pin, _macos_swiftpm_pin)
     return unittest.end(env)
 
 def _extensions_facade_test_impl(ctx):

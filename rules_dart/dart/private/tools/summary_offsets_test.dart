@@ -2,9 +2,22 @@
 // (`summary_offsets.dart`): the same as of the sources they were made from,
 // and what happens when the analyzer throws all the same.
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:analyzer/dart/analysis/analysis_context_collection.dart'
+    show AnalysisContextCollection;
+import 'package:analyzer/file_system/file_system.dart' as fs;
 import 'package:analyzer/file_system/physical_file_system.dart';
+import 'package:analyzer/source/source.dart' show Source;
+import 'package:analyzer/src/dart/analysis/driver.dart' show AnalysisDriver;
+import 'package:analyzer/src/dart/analysis/driver_based_analysis_context.dart'
+    show DriverBasedAnalysisContext;
+import 'package:analyzer/src/summary/package_bundle_reader.dart'
+    show InSummarySource;
+import 'package:analyzer/src/summary2/package_bundle_format.dart'
+    show PackageBundleReader;
 import 'package:path/path.dart' as p;
+import 'package:rules_dart_worker/worker_tool_fs.dart';
 import 'package:test/test.dart';
 
 import 'analyzer_summary.dart';
@@ -41,13 +54,16 @@ void main() {
   late Directory tmp;
   late String sdkSummary;
 
-  Future<({int code, String printed})> request(List<String> args) async {
+  Future<({int code, String printed})> request(
+    List<String> args, {
+    fs.ResourceProvider? resourceProvider,
+  }) async {
     final printed = StringBuffer();
     final int code = await runSingleRequest(
       args,
       outSink: printed,
       errSink: printed,
-      resourceProvider: PhysicalResourceProvider.INSTANCE,
+      resourceProvider: resourceProvider ?? PhysicalResourceProvider.INSTANCE,
     );
     return (code: code, printed: '$printed');
   }
@@ -98,6 +114,7 @@ void main() {
     String package,
     String text, {
     List<String> summaries = const [],
+    fs.ResourceProvider? resourceProvider,
   }) async {
     final String root = p.join(dir.path, package);
     write(root, {'$package.dart': text});
@@ -118,7 +135,7 @@ void main() {
       'package:$package/$package.dart',
       '--out',
       summary.path,
-    ]);
+    ], resourceProvider: resourceProvider);
     return (code: made.code, printed: made.printed, summary: summary);
   }
 
@@ -131,6 +148,7 @@ void main() {
     List<String> summaries = const [],
     Map<String, String> sources = const {},
     String? options,
+    fs.ResourceProvider? resourceProvider,
   }) async {
     final String root = dir.createTempSync('app').path;
     write(root, files);
@@ -150,7 +168,7 @@ void main() {
       for (final String name in files.keys) ...['--source', 'lib/$name'],
       '--stamp',
       stamp.path,
-    ]);
+    ], resourceProvider: resourceProvider);
     return (
       code: done.code,
       printed: done.printed,
@@ -490,4 +508,358 @@ N? n;
       );
     });
   });
+
+  group('reads each summary once per request', () {
+    test('analyze reads each dependency and SDK summary once', () async {
+      final Directory dir = fresh();
+      final File dep1 = (await summarize(
+        dir,
+        'dep1',
+        'base class B {}\n',
+      )).summary;
+      final File dep2 = (await summarize(
+        dir,
+        'dep2',
+        'int f(ArgumentError e) => e.name == null ? 0 : e.name.length;\n',
+      )).summary;
+
+      final spy = _CountingResourceProvider(PhysicalResourceProvider.INSTANCE);
+      final ({int code, String printed, bool stamped}) got = await analyze(
+        dir,
+        {
+          'app.dart':
+              "import 'package:dep1/dep1.dart';\n"
+              "import 'package:dep2/dep2.dart';\n"
+              'class C extends B {}\n'
+              'int g() => f(ArgumentError());\n',
+        },
+        summaries: [dep1.path, dep2.path],
+        resourceProvider: spy,
+      );
+      expect(got.code, 1, reason: got.printed);
+      expect(got.printed, contains('subtype_of_base_or_final'));
+      expect(spy.readCount(dep1.path), 1);
+      expect(spy.readCount(dep2.path), 1);
+      expect(spy.readCount(sdkSummary), 1);
+    });
+
+    test('summarize reads each dependency and SDK summary once', () async {
+      final Directory dir = fresh();
+      final File dep1 = (await summarize(dir, 'dep1', 'class A {}\n')).summary;
+      final File dep2 = (await summarize(dir, 'dep2', 'class B {}\n')).summary;
+
+      final spy = _CountingResourceProvider(PhysicalResourceProvider.INSTANCE);
+      final ({int code, String printed, File summary}) got = await summarize(
+        dir,
+        'mid',
+        "import 'package:dep1/dep1.dart';\n"
+            "import 'package:dep2/dep2.dart';\n"
+            'class M extends A { B? b; }\n',
+        summaries: [dep1.path, dep2.path],
+        resourceProvider: spy,
+      );
+      expect(got.code, 0, reason: got.printed);
+      expect(spy.readCount(dep1.path), 1);
+      expect(spy.readCount(dep2.path), 1);
+      expect(spy.readCount(sdkSummary), 1);
+    });
+
+    test(
+      'InSummarySource.summaryPath order and file-aware resolution match',
+      () async {
+        final Directory dir = fresh();
+        final File dep1 = (await summarize(
+          dir,
+          'dep1',
+          'int one() => 1;\n',
+        )).summary;
+        final File dep2 = (await summarize(
+          dir,
+          'dep2',
+          'int two() => 2;\n',
+        )).summary;
+
+        // Overlapping library `package:dup/dup.dart` in two summaries: the
+        // later summary in `--summary` order must win, matching
+        // `ContextBuilderImpl(librarySummaryPaths: ...)`.
+        final Directory dirFirst = fresh();
+        final File first = (await summarize(
+          dirFirst,
+          'dup',
+          'int dupVal() => 1;\n',
+        )).summary;
+        final Directory dirSecond = fresh();
+        final File second = (await summarize(
+          dirSecond,
+          'dup',
+          'int dupVal() => 2;\n',
+        )).summary;
+
+        Future<Map<String, String?>> inspectSummaryPaths(
+          List<String> summaryArgs,
+        ) async {
+          final seen = <String, String?>{};
+          final void Function(AnalysisContextCollection)? prevHook =
+              onContextCollectionDisposed;
+          onContextCollectionDisposed = (AnalysisContextCollection collection) {
+            final AnalysisDriver driver =
+                (collection.contexts.single as DriverBasedAnalysisContext)
+                    .driver;
+            for (final uri in [
+              'package:dep1/dep1.dart',
+              'package:dep2/dep2.dart',
+              'package:dup/dup.dart',
+            ]) {
+              final Source? src = driver.sourceFactory.forUri(uri);
+              seen[uri] = src is InSummarySource ? src.summaryPath : null;
+            }
+            // Relative `file:` import into dep1's `lib/` directory.
+            final String dep1FilePath = p.join(
+              dir.path,
+              'dep1',
+              'lib',
+              'dep1.dart',
+            );
+            final Source? fileSrc = driver.sourceFactory.forUri2(
+              p.toUri(dep1FilePath),
+            );
+            seen['file:dep1'] = fileSrc is InSummarySource
+                ? fileSrc.summaryPath
+                : null;
+          };
+          try {
+            // Configure `app` with package `dep1` mapped so `file:` ->
+            // `package:dep1/dep1.dart` resolves via `_FileAwareInSummaryUriResolver`.
+            await analyze(
+              dir,
+              {
+                'app.dart':
+                    "import 'package:dep1/dep1.dart';\n"
+                    "import 'package:dep2/dep2.dart';\n"
+                    "import 'package:dup/dup.dart';\n"
+                    'int f() => one() + two() + dupVal();\n',
+              },
+              summaries: summaryArgs,
+              sources: {'dep1': p.join(dir.path, 'dep1')},
+            );
+          } finally {
+            onContextCollectionDisposed = prevHook;
+          }
+          return seen;
+        }
+
+        final Map<String, String?> forward = await inspectSummaryPaths([
+          dep1.path,
+          dep2.path,
+          first.path,
+          second.path,
+        ]);
+        expect(forward['package:dep1/dep1.dart'], p.normalize(dep1.path));
+        expect(forward['package:dep2/dep2.dart'], p.normalize(dep2.path));
+        expect(forward['package:dup/dup.dart'], p.normalize(second.path));
+        expect(forward['file:dep1'], p.normalize(dep1.path));
+
+        final Map<String, String?> reversed = await inspectSummaryPaths([
+          second.path,
+          first.path,
+          dep2.path,
+          dep1.path,
+        ]);
+        expect(reversed['package:dup/dup.dart'], p.normalize(first.path));
+      },
+    );
+
+    test('readSummariesWithOffsets clears preReadSummariesOf on first use and '
+        'falls back to provider when SDK or pre-read bundle is absent', () async {
+      final Directory dir = fresh();
+      final File dep = (await summarize(
+        dir,
+        'dep',
+        'int before() => 1;\n',
+      )).summary;
+      final spy = _CountingResourceProvider(PhysicalResourceProvider.INSTANCE);
+
+      late AnalysisDriver capturedDriver;
+      final void Function(AnalysisContextCollection)? prevHook =
+          onContextCollectionDisposed;
+      onContextCollectionDisposed = (AnalysisContextCollection collection) {
+        capturedDriver =
+            (collection.contexts.single as DriverBasedAnalysisContext).driver;
+      };
+      try {
+        final ({int code, String printed, bool stamped}) first = await analyze(
+          dir,
+          {
+            'app.dart':
+                "import 'package:dep/dep.dart';\nint f() => before();\n",
+          },
+          summaries: [dep.path],
+          resourceProvider: spy,
+        );
+        expect(first.code, 0, reason: first.printed);
+      } finally {
+        onContextCollectionDisposed = prevHook;
+      }
+
+      // First request consumed `preReadSummariesOf` and read each summary once.
+      expect(preReadSummariesOf[capturedDriver], isNull);
+      expect(spy.readCount(dep.path), 1);
+      expect(spy.readCount(sdkSummary), 1);
+
+      // Overwrite `dep.sum` on disk and simulate a fresh library context on
+      // the same driver (like `_replaceLibraryContext`): it must read fresh
+      // bytes from `provider` for both `dep.sum` and `sdkSummary`.
+      final File updatedDep = (await summarize(
+        fresh(),
+        'dep',
+        'String after() => "";\n',
+      )).summary;
+      dep.writeAsBytesSync(updatedDep.readAsBytesSync());
+
+      capturedDriver.clearLibraryContext();
+      readSummariesWithOffsets(capturedDriver);
+      expect(spy.readCount(dep.path), 2);
+      expect(spy.readCount(sdkSummary), 2);
+      expect(
+        capturedDriver.libraryContext.elementFactory
+            .libraryOfUri2(Uri.parse('package:dep/dep.dart'))
+            .topLevelFunctions
+            .map((f) => f.name),
+        contains('after'),
+      );
+
+      // If `preReadSummariesOf` only has dependency bundles (e.g., when
+      // `sdkSummaryPath` was null or `sdk.bundle` was absent), SDK summary
+      // falls back to reading from `provider`.
+      preReadSummariesOf[capturedDriver] = {
+        p.normalize(dep.path): PackageBundleReader(dep.readAsBytesSync()),
+      };
+      capturedDriver.clearLibraryContext();
+      readSummariesWithOffsets(capturedDriver);
+      expect(preReadSummariesOf[capturedDriver], isNull);
+      expect(spy.readCount(dep.path), 2);
+      expect(spy.readCount(sdkSummary), 3);
+    });
+  });
+}
+
+/// Resource provider wrapper counting `readAsBytesSync()` calls per normalized path.
+final class _CountingResourceProvider implements fs.ResourceProvider {
+  _CountingResourceProvider(this._delegate);
+
+  final fs.ResourceProvider _delegate;
+  final Map<String, int> byteReads = <String, int>{};
+
+  String _norm(String rawPath) =>
+      pathContext.normalize(pathContext.absolute(rawPath));
+
+  int readCount(String rawPath) => byteReads[_norm(rawPath)] ?? 0;
+
+  void _recordRead(String rawPath) {
+    final String norm = _norm(rawPath);
+    byteReads[norm] = (byteReads[norm] ?? 0) + 1;
+  }
+
+  @override
+  p.Context get pathContext => _delegate.pathContext;
+
+  @override
+  fs.File getFile(String path) => _CountingFile(this, _delegate.getFile(path));
+
+  @override
+  fs.Folder getFolder(String path) =>
+      _CountingFolder(this, _delegate.getFolder(path));
+
+  @override
+  fs.Link getLink(String path) => _delegate.getLink(path);
+
+  @override
+  fs.Resource getResource(String path) => switch (_delegate.getResource(path)) {
+    final fs.File f => _CountingFile(this, f),
+    final fs.Folder d => _CountingFolder(this, d),
+    final fs.Resource other => other,
+  };
+
+  @override
+  fs.Folder? getStateLocation(String pluginId) =>
+      _delegate.getStateLocation(pluginId);
+}
+
+final class _CountingFolder with BoundedFolderForwards implements fs.Folder {
+  const _CountingFolder(this._provider, this._delegate);
+
+  final _CountingResourceProvider _provider;
+  final fs.Folder _delegate;
+
+  @override
+  fs.Folder get folderDelegate => _delegate;
+
+  @override
+  fs.ResourceProvider get folderProvider => _provider;
+
+  @override
+  fs.Folder wrapFolder(fs.Folder folder) => _CountingFolder(_provider, folder);
+
+  @override
+  fs.File wrapFile(fs.File file) => _CountingFile(_provider, file);
+
+  @override
+  bool get exists => _delegate.exists;
+
+  @override
+  bool get isRoot => _delegate.isRoot;
+
+  @override
+  bool contains(String path) => _delegate.contains(path);
+
+  @override
+  List<fs.Resource> getChildren() => [
+    for (final child in _delegate.getChildren())
+      if (child is fs.Folder)
+        _CountingFolder(_provider, child)
+      else if (child is fs.File)
+        _CountingFile(_provider, child)
+      else
+        child,
+  ];
+
+  @override
+  bool isOrContains(String path) => _delegate.isOrContains(path);
+}
+
+final class _CountingFile with BoundedFileForwards implements fs.File {
+  const _CountingFile(this._provider, this._delegate);
+
+  final _CountingResourceProvider _provider;
+  final fs.File _delegate;
+
+  @override
+  fs.File get fileDelegate => _delegate;
+
+  @override
+  fs.Folder wrapFolder(fs.Folder folder) => _CountingFolder(_provider, folder);
+
+  @override
+  fs.File wrapFile(fs.File file) => _CountingFile(_provider, file);
+
+  @override
+  fs.ResourceProvider get provider => _provider;
+
+  @override
+  bool get exists => _delegate.exists;
+
+  @override
+  int get lengthSync => _delegate.lengthSync;
+
+  @override
+  int get modificationStamp => _delegate.modificationStamp;
+
+  @override
+  Uint8List readAsBytesSync() {
+    _provider._recordRead(_delegate.path);
+    return _delegate.readAsBytesSync();
+  }
+
+  @override
+  String readAsStringSync() => _delegate.readAsStringSync();
 }

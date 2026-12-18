@@ -107,8 +107,9 @@ Map<String, String> _indexManifestLibDirs(
       if (key.codeUnitAt(end) == 0x2F && end + 1 < key.length) {
         final String rpath = key.substring(0, end);
         if (!dirs.containsKey(rpath) && wanted.contains(rpath)) {
-          final int cut = real.length - (key.length - end);
-          if (cut >= 0) {
+          final String suffix = key.substring(end);
+          final int cut = real.length - suffix.length;
+          if (cut > 0 && real.substring(cut).replaceAll(r'\', '/') == suffix) {
             dirs[rpath] = real.substring(0, cut);
             if (dirs.length == wanted.length) return dirs;
           }

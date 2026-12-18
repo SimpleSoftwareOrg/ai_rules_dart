@@ -687,3 +687,51 @@ int? _firstArchiveObject(Uint8List bytes) {
   }
   return null;
 }
+
+/// Relative path inside a `.dSYM` bundle for [srcPath], falling back to basename.
+String _dsymRelativePath(String srcPath) {
+  final List<String> segments = srcPath
+      .replaceAll(r'\', '/')
+      .split('/')
+      .where((s) => s.isNotEmpty)
+      .toList();
+  final int dsymIndex = segments.lastIndexWhere((s) => s.endsWith('.dSYM'));
+  if (dsymIndex != -1 && dsymIndex + 1 < segments.length) {
+    return segments.sublist(dsymIndex + 1).join('/');
+  }
+  return segments.last;
+}
+
+/// Stages `.dSYM` files or directories into `--output-dir` as one `.dSYM` tree.
+void runCopyDsym(List<String> args) {
+  String? outDirPath;
+  final inputs = <String>[];
+  final flags = FlagCursor(args);
+  while (flags.moveNext()) {
+    final String arg = flags.current;
+    if (arg == '--output-dir') {
+      outDirPath = flags.take('--output-dir');
+    } else if (arg.startsWith('--')) {
+      usageError('Unknown flag for copy-dsym: $arg');
+    } else {
+      inputs.add(arg);
+    }
+  }
+  if (outDirPath == null || inputs.isEmpty) {
+    usageError('copy-dsym requires --output-dir and at least one input path');
+  }
+
+  final outDir = Directory(outDirPath);
+  removeDirectoryTreeSync(outDir);
+  outDir.createSync(recursive: true);
+
+  for (final srcPath in inputs) {
+    if (FileSystemEntity.isDirectorySync(srcPath)) {
+      copyDirDereferencingSync(Directory(srcPath), outDir);
+      continue;
+    }
+    final destFile = File('$outDirPath/${_dsymRelativePath(srcPath)}');
+    destFile.parent.createSync(recursive: true);
+    File(srcPath).copySync(destFile.path);
+  }
+}

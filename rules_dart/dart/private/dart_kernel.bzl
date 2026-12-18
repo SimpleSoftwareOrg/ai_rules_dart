@@ -265,18 +265,23 @@ def add_module_source_args(args, sources, own_files):
       own_files: Whether to name each source file as the module's own (`--own-source-file`), which the
         unused-inputs list never names.
     """
+    plain = []
     for s in sources:
         if getattr(s, "dir", None) != None:
             args.add("--source-dir", s.uri)
-            args.add(s.dir)
-            continue
-        args.add("--source", s.uri)
-        if s.file == None:
-            # An entry point a dependency module defines: no file is compiled.
-            continue
-        args.add("--input-source", s.file)
-        if own_files:
-            args.add("--own-source-file", s.file)
+            if getattr(s, "file", None) != None:
+                args.add_all([s.file], map_each = _dir_lib, expand_directories = False)
+            else:
+                args.add(s.dir)
+        else:
+            plain.append(s)
+    if plain:
+        args.add_all([s.uri for s in plain], before_each = "--source")
+        files = [s.file for s in plain if s.file != None]
+        if files:
+            args.add_all(files, before_each = "--input-source")
+            if own_files:
+                args.add_all(files, before_each = "--own-source-file")
 
 def kernel_package_config(packages, scheme = STABLE_SCHEME):
     """The package config a module or an entry compiles against.
@@ -995,18 +1000,26 @@ def add_library_digest_args(args, dep_digests, library_digests):
     """
     for digests in dep_digests:
         args.add("--input-library-digests")
-        args.add(digests.koutline.path)
-        args.add(digests.root)
+        args.add_all([digests.koutline], expand_directories = False)
+        dir = getattr(digests, "dir", None)
+        if dir != None:
+            args.add_all([dir], expand_directories = False)
+        else:
+            args.add_all(digests.files[:1], map_each = _dirname)
     if library_digests != None:
-        args.add("--output-library-digests", library_digests.root)
+        args.add("--output-library-digests")
+        dir = getattr(library_digests, "dir", None)
+        if dir != None:
+            args.add_all([dir], expand_directories = False)
+        else:
+            args.add_all(library_digests.files[:1], map_each = _dirname)
         args.add("--name-shards", str(library_digests.shards))
         args.add_all(library_digests.keys, before_each = "--library-digest")
 
-def _kmod_args(ctx, args, request):
+def _kmod_args(args, request):
     """Adds one module compile's request to `args`.
 
     Args:
-      ctx: The rule context, for `ctx.bin_dir`.
       args: The params-file args object to add to.
       request: The module-compile struct (see `kernel_module_action`).
     """
@@ -1016,7 +1029,9 @@ def _kmod_args(ctx, args, request):
     if request.package_records != None:
         add_package_records(args, request.package_records)
     args.add("--multi-root", ".")
-    args.add("--multi-root", ctx.bin_dir.path)
+
+    # The output's root, not `ctx.bin_dir.path`: path mapping maps a File's root.
+    args.add_all([request.output], before_each = "--multi-root", map_each = _root_path, expand_directories = False)
     args.add("--multi-root-scheme", request.scheme)
     if request.target == "vm":
         args.add_all([
@@ -1030,14 +1045,18 @@ def _kmod_args(ctx, args, request):
     if request.define_file != None:
         args.add("--define-file", request.define_file)
     args.add_all(request.defines, format_each = "-D%s")
+    if getattr(request, "embed_sources", False):
+        args.add("--embed-sources")
     args.add_all(request.extra_frontend_flags)
 
     # A module directory is one argument, not its files: `expand_directories` is off.
     args.add_all(request.dep_kmods, before_each = "--input-kmod", expand_directories = False)
     add_module_source_args(args, request.sources, request.unused_inputs_list != None)
-    args.add("--output", request.output.path)
+
+    # Directories as Files (path mapping maps a File, not a `.path` string), one value each.
+    args.add_all([request.output], before_each = "--output", expand_directories = False)
     if request.koutline != None:
-        args.add("--output-outline", request.koutline.path)
+        args.add_all([request.koutline], before_each = "--output-outline", expand_directories = False)
         if request.closed_outline == "static":
             args.add("--static-outline")
         elif request.closed_outline:
@@ -1064,10 +1083,18 @@ def _kmod_args(ctx, args, request):
         args.add_all(request.direct_packages, before_each = "--direct-package")
         args.add_all(request.refused_libraries, before_each = "--refused-library")
 
-# Over this many megabytes after a request, a module compiler worker drops
-# the front-end states of other targets and environments, never the one in
-# use (see `--evict-others-above-mb` in `tools/module_compiler.dart`).
-_MODULE_COMPILER_EVICT_OTHERS_ABOVE_MB = 2048
+# Over these megabytes after a request, a module compiler worker drops
+# idle kept modules and the front-end states of other targets and environments,
+# never the one in use (`--evict-others-above-mb`), or drops even the active
+# state when over the hard limit (`--max-rss-mb`). `dartaotruntime` gets
+# `--old_gen_heap_size` in MB per mnemonic pool.
+_SMALL_EVICT_OTHERS_ABOVE_MB = 1024
+_SMALL_MAX_RSS_MB = 1536
+_SMALL_OLD_GEN_HEAP_MB = 1536
+
+_BIG_EVICT_OTHERS_ABOVE_MB = 2048
+_BIG_MAX_RSS_MB = 3072
+_BIG_OLD_GEN_HEAP_MB = 3072
 
 # A module of at least `KEEP_MODULE_MIN_SOURCES` sources is one the worker keeps
 # for its next request (the worker's `--keep-module-min-sources`, which
@@ -1096,18 +1123,63 @@ def kernel_mnemonic(sources):
     return "DartKernelBig" if len(sources) >= BIG_MODULE_MIN_SOURCES else "DartKernel"
 
 def kernel_keep_args(mnemonic):
-    """The worker's startup flag for the keep threshold of a `DartKernelBig` action.
+    """The worker's startup flag for the keep threshold of a module action.
 
-    A small module's action is left as it was (the worker's default is the same
-    number), so its key does not change and no cache entry is lost.
+    `DartKernelBig` keeps modules of at least `KEEP_MODULE_MIN_SOURCES` sources;
+    `DartKernel` passes `--keep-module-min-sources=0` so medium modules do not
+    pin front-end state in the small-module worker pool.
 
     Args:
       mnemonic: The action's mnemonic, from `kernel_mnemonic`.
 
     Returns:
-      A list: the flag, from `KEEP_MODULE_MIN_SOURCES`, for `DartKernelBig`; else none.
+      A list: `["--keep-module-min-sources=..."]` for the pool.
     """
-    return ["--keep-module-min-sources=%d" % KEEP_MODULE_MIN_SOURCES] if mnemonic == "DartKernelBig" else []
+    return ["--keep-module-min-sources=%d" % (KEEP_MODULE_MIN_SOURCES if mnemonic == "DartKernelBig" else 0)]
+
+def kernel_worker_vm_flags(mnemonic):
+    """VM flags passed before `module_compiler` to `dartaotruntime`.
+
+    Args:
+      mnemonic: The action's mnemonic, from `kernel_mnemonic`.
+
+    Returns:
+      A list of VM flags (`--old_gen_heap_size=...`).
+    """
+    mb = _BIG_OLD_GEN_HEAP_MB if mnemonic == "DartKernelBig" else _SMALL_OLD_GEN_HEAP_MB
+    return ["--old_gen_heap_size=%d" % mb]
+
+def kernel_worker_flags(mnemonic):
+    """Default worker flags passed after `module_compiler`.
+
+    Args:
+      mnemonic: The action's mnemonic, from `kernel_mnemonic`.
+
+    Returns:
+      A list of worker RSS and module-keep flags.
+    """
+    is_big = mnemonic == "DartKernelBig"
+    return [
+        "--evict-others-above-mb=%d" % (_BIG_EVICT_OTHERS_ABOVE_MB if is_big else _SMALL_EVICT_OTHERS_ABOVE_MB),
+        "--max-rss-mb=%d" % (_BIG_MAX_RSS_MB if is_big else _SMALL_MAX_RSS_MB),
+    ] + kernel_keep_args(mnemonic)
+
+def kernel_worker_startup_args(ctx, tool, mnemonic):
+    """A kernel worker's startup arguments: VM flags, the tool `File`, then worker flags.
+
+    Args:
+      ctx: The rule context.
+      tool: The `module_compiler` snapshot `File` (kept as a `File` for path mapping).
+      mnemonic: The action's mnemonic, from `kernel_mnemonic`.
+
+    Returns:
+      An `Args` object for the worker startup flags.
+    """
+    args = ctx.actions.args()
+    args.add_all(kernel_worker_vm_flags(mnemonic))
+    args.add(tool)
+    args.add_all(kernel_worker_flags(mnemonic))
+    return args
 
 def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
     """Compiles one module with the SDK's module compiler.
@@ -1149,7 +1221,7 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
     args = ctx.actions.args()
     args.use_param_file("@%s", use_always = True)
     args.set_param_file_format("multiline")
-    _kmod_args(ctx, args, struct(
+    _kmod_args(args, struct(
         platform = platform,
         package_config = package_config,
         package_records = package_records,
@@ -1158,6 +1230,7 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
         defines = options.defines,
         define_file = options.define_file,
         extra_frontend_flags = settings.extra_frontend_flags,
+        embed_sources = getattr(settings, "embed_sources", False),
         scheme = settings.scheme,
         sources = inputs.sources,
         dep_kmods = inputs.dep_kmods,
@@ -1196,14 +1269,13 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
     ctx.actions.run(
         executable = tools.dartaotruntime,
         # The startup arguments name the SDK's compiler, so every module of one
-        # SDK shares a worker. Bazel sends each request's arguments through the
-        # params file. A worker over its memory budget after a request drops
-        # what it keeps for other targets and environments, and keeps the
-        # state in use: at about 60k files one state is 1-3 GB, and every
-        # flavour shares the pool. A user's
-        # `--worker_extra_flag=DartKernel=--evict-others-above-mb=N` comes
-        # later and wins; `--max-rss-mb=N` drops the state in use too.
-        arguments = [tools.module_compiler.path, "--evict-others-above-mb=%d" % _MODULE_COMPILER_EVICT_OTHERS_ABOVE_MB] + kernel_keep_args(mnemonic) + [args],
+        # SDK shares a worker per mnemonic pool (`DartKernel` vs `DartKernelBig`).
+        # Bazel sends each request's arguments through the params file. A
+        # worker over `--evict-others-above-mb` drops idle kept modules and other
+        # targets/environments; over `--max-rss-mb` it drops the active state
+        # too. A user's `--worker_extra_flag=DartKernel=--max-rss-mb=N` comes
+        # later and wins.
+        arguments = [kernel_worker_startup_args(ctx, tools.module_compiler, mnemonic), args],
         inputs = depset(
             direct = direct_inputs,
             transitive = [inputs.dep_kmods] + ([inputs.extra_inputs] if inputs.extra_inputs else []) + dep_digest_inputs,
@@ -1224,6 +1296,7 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
         execution_requirements = {
             "supports-workers": "1",
             "requires-worker-protocol": "proto",
+            "supports-path-mapping": "1",
         },
         # `tools` come from the exec tools toolchain (`kernel_tools_for`). A rule
         # that resolves none hands over tools of its own, from no toolchain.
@@ -1271,13 +1344,13 @@ def kernel_link_action(
         args.add("--write-keys", write_keys)
     if base_keys != None:
         args.add("--base-keys", base_keys)
-    for seed in seed_modules:
-        args.add("--seed-module", seed.path)
+    if seed_modules:
+        args.add_all(seed_modules, before_each = "--seed-module", expand_directories = False)
     if platform_dill != None:
         args.add("--platform", platform_dill)
     args.add(output)
     if entry != None:
-        args.add(entry.path)
+        args.add_all([entry], expand_directories = False)
     args.add_all(dep_kmods, expand_directories = False)
 
     direct_inputs = []
@@ -1322,11 +1395,13 @@ def kernel_link_action(
         mnemonic = "DartKernelLink",
         progress_message = "Linking Dart kernel %s" % ctx.label,
         env = writable_home_env(exec_sdk.dart if exec_sdk != None else executable, output),
-        # Singleplex on purpose: `kernel_link` serves one request at a time and keeps its
-        # manifest and `.dill` caches unsynchronized, so it cannot answer concurrent requests.
+        # Multiplexed: `linkOne()` is synchronous, so one worker answers up to
+        # 4 concurrent link requests while sharing a single hot cache.
         execution_requirements = {
             "supports-workers": "1",
+            "supports-multiplex-workers": "1",
             "requires-worker-protocol": "proto",
+            "supports-path-mapping": "1",
         },
         # Without the exec SDK the executable is the implicit `_kernel_link`.
         toolchain = EXEC_TOOLS_TOOLCHAIN if exec_sdk != None else None,
@@ -1876,7 +1951,12 @@ def _lib_kernel_cyclic_srcs(deps, dep_kernels, own_srcs, single_package_name, ra
 def _lib_kernel_sources(package_name, lib_root, own_srcs, own_records, pkgs):
     """Returns the module's `struct(uri, file)` sources, named per owning member."""
     if len(own_records) == 1:
-        return [library_module_source(package_name, lib_root, f) for f in own_srcs]
+        cut = len(package_lib_prefix(lib_root))
+        base = "package:%s/" % package_name
+        return [
+            library_module_source(package_name, lib_root, f) if f.is_directory else struct(uri = base + f.short_path[cut:], file = f)
+            for f in own_srcs
+        ]
 
     # A merged library's sources span its members' roots: each file is
     # named by the member package whose `lib/` holds it.
@@ -1884,6 +1964,9 @@ def _lib_kernel_sources(package_name, lib_root, own_srcs, own_records, pkgs):
         struct(uri = _owned_source_uri(f.short_path, pkgs), file = f)
         for f in own_srcs
     ]
+
+# Exposed for unit tests in //dart/tests.
+lib_kernel_sources = _lib_kernel_sources
 
 def _lib_kernel_seed_base(ctx, dep_closure, kmod, package_name, own_records, target):
     """Links the shared test base dill. Returns a struct with `base_dill`, `base_keys`, `base_kmods`, and `unseeded_base_kmods`, or None."""
@@ -2166,3 +2249,12 @@ dart_kernel_module_aspect = aspect(
     toolchains = MODULAR_KERNEL_TOOLCHAINS,
     doc = "Compiles each `dart_library` in a modular executable's or test's closure to a `.kmod` directory.",
 )
+
+def _dir_lib(f):
+    return f.path + "/lib"
+
+def _dirname(f):
+    return f.dirname
+
+def _root_path(f):
+    return f.root.path

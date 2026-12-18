@@ -272,6 +272,23 @@ class TestSelection {
     }
   }
 
+  /// Whether [root] contains at least one test entry before filtering, tags,
+  /// or sharding are applied.
+  static bool suiteHasTests(Map<String, dynamic> root) => _hasTestEntry(root);
+
+  static bool _hasTestEntry(Map<Object?, Object?> group) {
+    for (final Map<Object?, Object?> m
+        in (group['entries'] as List? ?? const [])
+            .cast<Map<Object?, Object?>>()) {
+      if (m['type'] == 'group') {
+        if (_hasTestEntry(m)) return true;
+      } else {
+        return true;
+      }
+    }
+    return false;
+  }
+
   static Map<String, dynamic>? _prune(
     Map<Object?, Object?> group,
     Set<Map<Object?, Object?>> chosen,
@@ -290,6 +307,42 @@ class TestSelection {
     if (kept.isEmpty) return null;
     return {...group.cast<String, dynamic>(), 'entries': kept};
   }
+}
+
+/// Selects tests in [root] using [selection], or reports why none run.
+///
+/// When `null` is returned:
+/// - invalid or unmatched `include_tags` attributes invoke [onError],
+/// - a suite that discovered zero tests before narrowing invokes [onError]
+///   (even under `--test_filter`, tags, or sharding), and
+/// - a non-empty suite narrowed to empty by [selection] invokes
+///   [onEmptySelection] so the run passes cleanly.
+Map<String, dynamic>? selectSuiteTests({
+  required TestSelection selection,
+  required Map<String, dynamic> root,
+  required String runnerName,
+  required void Function(String message) onError,
+  required void Function() onEmptySelection,
+  void Function(String line)? log,
+}) {
+  try {
+    final Map<String, dynamic>? selected = selection.select(root);
+    if (selected != null) return selected;
+  } on FormatException catch (e) {
+    onError(e.message);
+    return null;
+  }
+  if (!TestSelection.suiteHasTests(root)) {
+    onError('test suite contains zero tests.');
+  } else if (selection.narrows) {
+    onEmptySelection();
+    final void Function(String) writeLine = log ?? stdout.writeln;
+    writeLine(
+      "$runnerName: no test case in this suite matches this run's "
+      '--test_filter, tags or shard.',
+    );
+  }
+  return null;
 }
 
 /// One test in a `RemoteListener` tree with the tags it inherits: its own

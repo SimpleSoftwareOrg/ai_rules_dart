@@ -50,6 +50,18 @@ class Workspace {
   /// The SDK summary the targets are built with, if not the runner's own.
   File? sdkSummary;
 
+  /// When true, dependency inputs are passed via `--dep-in` instead of `--in`.
+  bool useDepIn = false;
+
+  /// When true, passes `--unused-inputs-out` for each build.
+  bool recordUnusedInputs = false;
+
+  /// Extra `--outline-dir <pkg>=<dir>` arguments (relative to [root] or abs).
+  final Map<String, String> outlineDirs = {};
+
+  /// Extra `--dep-in <path>` arguments (for outlined dependency files).
+  final List<String> extraDepInputs = [];
+
   final Runfiles _runfiles;
   final _files = <String, String>{};
   final _binFiles = <String, String>{};
@@ -119,7 +131,19 @@ ${[for (final name in dependencies) '  $name: any\n'].join()}dev_dependencies:
 
   String _runfile(String variable) => _runfilesOf(variable).single;
 
-  String get _runner => _runfile(runnerEnv);
+  String get _runner {
+    final path = _runfile(runnerEnv);
+    if (path.endsWith('.aot')) {
+      final ext = Platform.isWindows ? '.bat' : '.sh';
+      final launcher = File('${path.substring(0, path.length - 4)}$ext');
+      if (launcher.existsSync()) return launcher.path;
+      throw StateError(
+        '$runnerEnv points to the raw AOT snapshot $path, '
+        'and no sibling launcher ${launcher.path} is present.',
+      );
+    }
+    return path;
+  }
 
   late final List<String> _extraInputFiles = [
     for (final envVar in inputPackages) ..._runfilesOf(envVar),
@@ -164,6 +188,49 @@ ${[for (final name in dependencies) '  $name: any\n'].join()}dev_dependencies:
   List<String> _outputsOf(String package) =>
       outputAssets[package] ?? const ['lib/item.g.dart'];
 
+  File _unusedInputsFile(String package) =>
+      File('${root.path}/out/$package/unused_inputs.txt');
+
+  /// The paths written to `--unused-inputs-out` by the last build of [package].
+  List<String> lastUnusedInputs([String package = 'model']) {
+    final file = _unusedInputsFile(package);
+    if (!file.existsSync()) return const [];
+    return file.readAsLinesSync().where((l) => l.isNotEmpty).toList();
+  }
+
+  List<String> _keepInputs(String package) => [
+    for (final path in _files.keys)
+      if (!useDepIn || path.split('/').first == package)
+        if ([
+          package,
+          ..._dependenciesOf(package),
+        ].contains(path.split('/').first))
+          '${root.path}/$path',
+    for (final path in _binFiles.keys)
+      if (!useDepIn || path.split('/').first == package)
+        if ([
+          package,
+          ..._dependenciesOf(package),
+        ].contains(path.split('/').first))
+          '${root.path}/bin/$path',
+    if (!useDepIn) ..._extraInputFiles,
+  ];
+
+  List<String> _depInputs(String package) => [
+    if (useDepIn) ...[
+      for (final path in _files.keys)
+        if (path.split('/').first != package &&
+            _dependenciesOf(package).contains(path.split('/').first))
+          '${root.path}/$path',
+      for (final path in _binFiles.keys)
+        if (path.split('/').first != package &&
+            _dependenciesOf(package).contains(path.split('/').first))
+          '${root.path}/bin/$path',
+      ...extraDepInputs,
+      ..._extraInputFiles,
+    ],
+  ];
+
   List<String> _arguments(String package) => [
     '--timings',
     ...['--target', '//$package:gen'],
@@ -180,12 +247,21 @@ ${[for (final name in dependencies) '  $name: any\n'].join()}dev_dependencies:
       'json_annotation=$_jsonAnnotationRoot=3.9',
     ],
     for (final pkg in extraPkgArgs) ...['--pkg', pkg],
+    for (final entry in outlineDirs.entries) ...[
+      '--outline-dir',
+      '${entry.key}=${entry.value}',
+    ],
     for (final dep in targetDeps) ...['--dep', dep],
     for (final asset in _outputsOf(package)) ...[
       '--out',
       '$asset=${_output(package, asset).path}',
     ],
-    for (final input in _inputs(package)) ...['--in', input],
+    if (recordUnusedInputs) ...[
+      '--unused-inputs-out',
+      _unusedInputsFile(package).path,
+    ],
+    for (final input in _keepInputs(package)) ...['--in', input],
+    for (final input in _depInputs(package)) ...['--dep-in', input],
   ];
 
   /// Reads the primary output and removes all outputs, so the next build must

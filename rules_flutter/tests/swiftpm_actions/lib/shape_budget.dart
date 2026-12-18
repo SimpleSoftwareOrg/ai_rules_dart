@@ -9,6 +9,7 @@
 /// are copies; `package:flutter`, whose `appBuildName` reads them, compiles again.
 /// The module outlines are published by symlink actions now (#906): the 25 `DartOutlineStable` copies (8 shared
 /// and 17 version fix-ups) moved into `Symlink` (24 + 25), not measured again.
+/// `FlutterApplePlistValues` (1 action, #476) renders declared `Info.plist` variables before `FlutterPlistMerge`.
 library;
 
 /// `Mnemonic count` lines.
@@ -29,6 +30,7 @@ FileWrite 69
 FlutterAppVersion 1
 FlutterAppleBundleVersion 1
 FlutterAppleInfoPlistVersion 1
+FlutterApplePlistValues 1
 FlutterAssets 1
 FlutterIOSDebugAssets 1
 FlutterIOSStubDylib 1

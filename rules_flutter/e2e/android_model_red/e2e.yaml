@@ -77,6 +77,29 @@ commands:
     expect:
       non_zero: true
       output_contains: 'has no variant `release` of the app (it has debug)'
+  - name: Firebase Performance prints one clear warning when active (even with Crashlytics)
+    run: bazel build --nobuild //firebase_perf:app
+    expect:
+      exit_code: 0
+      output_contains:
+        - 'android_model: project :app: the Firebase Performance Gradle plugin is not run: network calls of Java and Kotlin code get no automatic traces; Dart traces are not affected'
+      output_regex:
+        - '^(?:(?!the Firebase Performance Gradle plugin is not run)[\s\S])*android_model: project :app: the Firebase Performance Gradle plugin is not run: network calls of Java and Kotlin code get no automatic traces; Dart traces are not affected(?:(?!the Firebase Performance Gradle plugin is not run)[\s\S])*$'
+      output_not_contains:
+        - 'ignored_gradle_plugins'
+  - name: Firebase Performance prints no warning when instrumentationEnabled is disabled
+    run: bazel build --nobuild //firebase_perf_disabled:app
+    expect:
+      exit_code: 0
+      output_not_contains:
+        - 'the Firebase Performance Gradle plugin is not run'
+  - name: Firebase Performance prints no warning when suppressed via ignored_gradle_plugins
+    run: bazel build --nobuild //firebase_perf_ignored:app
+    expect:
+      exit_code: 0
+      output_not_contains:
+        - 'the Firebase Performance Gradle plugin is not run'
+        - 'ignored_gradle_plugins'
   - name: an artifact whose first address refuses comes from the next one
     run: bazel build --repository_cache= --http_connector_attempts=1 @second_address_answers//:jar
     expect:

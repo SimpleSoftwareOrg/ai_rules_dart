@@ -302,6 +302,8 @@ numbers are Dart edits. The settings of sections 1 and 2 still apply.
 - **The analyze aspects on every `bazel test`.** See section 4.
 - **Tuning workers.** `--worker_max_instances=DartKernel=2` and `=8` were
   1.1-1.25x slower ([#88](https://github.com/SimpleSoftwareOrg/ai_rules_dart/pull/88)).
+  `consumer.bazelrc` sets `DartKernel=2` to save memory; set once, edits were
+  within noise ([#1291](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1291)).
   `--experimental_shrink_worker_pool` does nothing without
   `--experimental_total_worker_memory_limit_mb`; for a machine short of memory,
   see the README's [Recommended Bazel settings](../README.md#recommended-bazel-settings).

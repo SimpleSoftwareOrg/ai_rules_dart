@@ -86,8 +86,9 @@ def library_module_inputs(rule_attr, rule_files, dart_info):
     elif own_srcs and not own_records:
         opaque_reason = "it names no Dart package (`package_name`), so its sources have no `package:` URI"
     elif not srcs_dir:
+        prefixes = tuple([package_lib_prefix(record.lib_root) for record in own_records])
         for f in own_srcs:
-            if not any([f.short_path.startswith(package_lib_prefix(record.lib_root)) for record in own_records]):
+            if not f.short_path.startswith(prefixes):
                 opaque_reason = "its source %s is outside its package's `lib/`; move it there, or into the executable's own `srcs`" % f.short_path
                 break
 
@@ -296,6 +297,7 @@ def lib_kernel_closures(ctx, deps, dep_kernels, own_srcs):
       A struct with `dep_closure`, `dep_outline_closure`,
       `upstream_excluded`, `owned`, and `edges`.
     """
+    label = str(ctx.label)
     return struct(
         dep_closure = depset(
             order = "postorder",
@@ -315,11 +317,11 @@ def lib_kernel_closures(ctx, deps, dep_kernels, own_srcs):
         ),
         upstream_excluded = depset(transitive = [k.closure_excluded for k in dep_kernels]),
         owned = depset(
-            [(str(ctx.label), f.short_path) for f in own_srcs],
+            [(label, f.short_path) for f in own_srcs],
             transitive = [k.owned for k in dep_kernels],
         ),
         edges = depset(
-            [(str(ctx.label), str(dep.label)) for dep in deps],
+            [(label, str(dep.label)) for dep in deps],
             transitive = [k.edges for k in dep_kernels],
         ),
     )
