@@ -9,7 +9,7 @@ instead, `@pkg//:pkg`, which is the one repository the name means in this
 build.
 """
 
-load("//dart/build_runner/private:versions.bzl", "shares_analysis")
+load("//dart/build_runner/private:versions.bzl", "compat_for_build_runner", "shares_analysis")
 
 visibility(["//dart/..."])
 
@@ -28,13 +28,51 @@ _RUNNER_ANALYSIS = {
     False: Label("//dart/build_runner:runner/own_analysis.dart"),
 }
 
+# The runner's `lib/compat.dart`, by the locked `build_runner` version line.
+_RUNNER_COMPAT = {
+    "compat": Label("//dart/build_runner:runner/compat.dart"),
+    "compat_2_15_3": Label("//dart/build_runner:runner/compat_2_15_3.dart"),
+    "compat_2_15_1": Label("//dart/build_runner:runner/compat_2_15_1.dart"),
+}
+
+_HOLDING_TARGETS = ("build_runner", "build", "analyzer")
+
+def build_runner_holding_packages(package_graph):
+    """Packages in `package_graph` that depend on `build_runner`, `build` or `analyzer`.
+
+    Args:
+      package_graph: JSON text of the hub's `package_graph.json`.
+
+    Returns:
+      Sorted list of `"<name> <version>"` strings for each package in the
+      graph (excluding those three themselves) whose dependencies include one of
+      them.
+    """
+    if not package_graph:
+        return []
+    packages = json.decode(package_graph).get("packages", [])
+    result = []
+    for pkg in packages:
+        name = pkg.get("name", "")
+        if not name or name in _HOLDING_TARGETS:
+            continue
+        deps = pkg.get("dependencies", [])
+        if any([d in _HOLDING_TARGETS for d in deps]):
+            version = pkg.get("version", "")
+            result.append("%s %s" % (name, version) if version else name)
+    return sorted(result)
+
 def _runner_sources(package_graph, build_runner_version):
     """The runner's sources for this lock, by their path in the hub."""
     versions = {p["name"]: p["version"] for p in json.decode(package_graph)["packages"]}
     shared = shares_analysis(build_runner_version, versions.get("analyzer", ""))
-    return _RUNNER_SOURCES | {"build_runner/lib/analysis.dart": _RUNNER_ANALYSIS[shared]}
+    compat = compat_for_build_runner(build_runner_version)
+    return _RUNNER_SOURCES | {
+        "build_runner/lib/analysis.dart": _RUNNER_ANALYSIS[shared],
+        "build_runner/lib/compat.dart": _RUNNER_COMPAT[compat],
+    }
 
-def pub_lock_hub_build_runner_content(hub_name, build_runner_version, builder_packages):
+def pub_lock_hub_build_runner_content(hub_name, build_runner_version, builder_packages, holding_packages = [], build_runner_aot = False):
     """The hub's `build_runner/BUILD.bazel`, as a string.
 
     Args:
@@ -42,11 +80,21 @@ def pub_lock_hub_build_runner_content(hub_name, build_runner_version, builder_pa
       build_runner_version: The locked `build_runner` version, or "".
       builder_packages: Dict of package name to the label of its `build.yaml`
         file group, for the packages that may define builders.
+      holding_packages: Optional list of `"<name> <version>"` strings for
+        packages in the lock that depend on `build_runner`, `build`, or
+        `analyzer`.
+      build_runner_aot: Whether the runner compiles ahead of time (`True`) or
+        as a JIT kernel (`False`, default).
 
     Returns:
       BUILD.bazel content as a string.
     """
     lines = ['        "{}": "{}",'.format(name, builder_packages[name]) for name in sorted(builder_packages.keys())]
+    holding_attr = ""
+    if holding_packages:
+        holding_lines = ["        {},".format(json.encode(entry)) for entry in holding_packages]
+        holding_attr = "    holding_packages = [\n" + "\n".join(holding_lines) + "\n    ],\n"
+    aot_line = "    aot = True,\n" if build_runner_aot else ""
     return """\
 load("@rules_dart//dart/build_runner/private:build_runner.bzl", "build_runner_targets")
 
@@ -57,11 +105,11 @@ build_runner_targets(
     name = "build_runner",
     hub = "{hub}",
     version = "{version}",
-    builder_packages = {{
+{aot_line}    builder_packages = {{
 {lines}
     }},
-)
-""".format(hub = hub_name, version = build_runner_version, lines = "\n".join(lines))
+{holding})
+""".format(hub = hub_name, version = build_runner_version, aot_line = aot_line, lines = "\n".join(lines), holding = holding_attr)
 
 _UNAVAILABLE_BZL = str(Label("//dart/pub/private:pub_unavailable.bzl"))
 
@@ -162,6 +210,8 @@ exports_files(
             ctx.attr.hub_name,
             ctx.attr.build_runner_version,
             ctx.attr.builder_packages,
+            build_runner_holding_packages(ctx.attr.package_graph),
+            ctx.attr.build_runner_aot,
         ))
         for path, label in _runner_sources(ctx.attr.package_graph, ctx.attr.build_runner_version).items():
             # A copy, not a symlink: a repository that links to files outside
@@ -208,6 +258,11 @@ pub_lock_hub = repository_rule(
             doc = "Package name to the label of its `build.yaml` file group, for every package of the lock " +
                   "that may define builders. The hub's runner is compiled with them.",
             default = {},
+        ),
+        "build_runner_aot": attr.bool(
+            doc = "Whether this hub's `build_runner` runner compiles ahead of time (`aot-snapshot`, " +
+                  "`True`) rather than as a JIT kernel (`False`, default).",
+            default = False,
         ),
         "scc_targets": attr.string_dict(
             doc = "Package name to merged repository target, for packages merged over a dependency cycle. " +

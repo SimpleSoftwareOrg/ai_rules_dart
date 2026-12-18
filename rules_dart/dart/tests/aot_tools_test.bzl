@@ -9,7 +9,7 @@ the `DartKernelLink`, `DartAnalyzerSummary`, `DartAnalyzerSummaryBig`,
 load("@rules_testing//lib:analysis_test.bzl", "analysis_test")
 load("@rules_testing//lib:util.bzl", "util")
 load("//dart:providers.bzl", "DartCompileInfo")
-load("//dart/private:dart_analyze_aspect.bzl", "dart_analyze")
+load("//dart/private:dart_analyze_aspect.bzl", "FORMAT_EXECUTION_REQUIREMENTS", "dart_analyze")
 load("//dart/private:dart_analyzer_summary.bzl", "dart_analyzer_summary")
 load(":pruned_inputs.bzl", "pruned_inputs_settings")
 load(":summaries_flag_test_lib.bzl", "SUMMARIES_FLAG")
@@ -38,7 +38,7 @@ def _check_action(env, action):
     env.expect.that_str(exe.split("/")[-1]).contains("dartaotruntime")
     env.expect.that_bool(any([a.endswith(".dill") and "kernel_link" in a for a in action.argv])).equals(False)
     env.expect.that_bool(any([a.endswith("analyzer_summary.dill") for a in action.argv])).equals(False)
-    env.expect.that_bool(any([a.endswith(".aot") for a in action.argv[:2]])).equals(True)
+    env.expect.that_bool(any([a.endswith(".aot") for a in action.argv[:3]])).equals(True)
 
 def _actions_run_aot_test_impl(env, target):
     """Asserts that every action of the tool mnemonics runs the AOT executable."""
@@ -109,6 +109,12 @@ def _summary_and_analyze_omit_sdk_inputs_test_impl(env, target):
     env.expect.that_int(len(analyze_actions)).is_greater_than(0)
     for action in summary_actions + analyze_actions:
         _assert_aot_omits_sdk_sources_and_vm(env, action)
+        is_big = action.mnemonic.endswith("Big")
+        expected_heap = "--old_gen_heap_size=%d" % (3072 if is_big else 1536)
+        expected_rss = "2560" if is_big else "1536"
+        env.expect.that_str(action.argv[1]).equals(expected_heap)
+        env.expect.that_bool(any([a.startswith("--analysis-max-rss-mb=") for a in action.argv])).equals(False)
+        env.expect.that_str(action.env.get("RULES_DART_ANALYSIS_MAX_RSS_MB", "")).equals(expected_rss)
 
 def _analyze_fallback_omits_sdk_inputs_test_impl(env, target):
     """Asserts full-source `DartAnalyze` (summaries off) also omits SDK `lib/` and runtime files."""
@@ -116,6 +122,9 @@ def _analyze_fallback_omits_sdk_inputs_test_impl(env, target):
     env.expect.that_int(len(analyze_actions)).is_greater_than(0)
     for action in analyze_actions:
         _assert_aot_omits_sdk_sources_and_vm(env, action)
+        is_big = action.mnemonic.endswith("Big")
+        env.expect.that_bool(any([a.startswith("--analysis-max-rss-mb=") for a in action.argv])).equals(False)
+        env.expect.that_str(action.env.get("RULES_DART_ANALYSIS_MAX_RSS_MB", "")).equals("2560" if is_big else "1536")
 
 def _non_aot_summary_tool_keeps_sdk_inputs_test_impl(env, target):
     """Asserts overriding `//dart:analyzer_summary_tool` with a kernel tool keeps SDK inputs."""
@@ -145,13 +154,40 @@ def _sdk_summary_keeps_sdk_inputs_test_impl(env, target):
         env.expect.that_bool("libraries.json" in names).equals(True)
         env.expect.that_bool(_has_sdk_core_dart(inputs)).equals(True)
 
+def _format_runs_aot_test_impl(env, target):
+    """Asserts in-process `DartFormat` runs `format_runner.aot` under `dartaotruntime --old_gen_heap_size=512`."""
+    found = [a for a in target.actions if a.mnemonic == "DartFormat"]
+    env.expect.that_int(len(found)).is_greater_than(0)
+    for action in found:
+        argv = action.argv
+        env.expect.that_str(argv[0].split("/")[-1]).contains("dartaotruntime")
+        env.expect.that_str(argv[1]).equals("--old_gen_heap_size=512")
+        env.expect.that_str(argv[2]).contains("format_runner.aot")
+        names = [f.basename.removesuffix(".exe") for f in action.inputs.to_list()]
+        env.expect.that_bool("dartaotruntime" in names).equals(True)
+        for unwanted in _UNWANTED_SDK_TOOL_OR_SOURCE_NAMES:
+            env.expect.that_bool(unwanted in names).equals(False)
+
+def _format_is_singleplex_worker_test_impl(env, target):
+    """Asserts `DartFormat` runs in a singleplex worker, so `--worker_max_instances=DartFormat=N` runs N checks at once.
+
+    Starlark `Action` objects do not expose their execution requirements, so
+    this pins the dict the `DartFormat` action is registered with.
+    """
+    found = [a for a in target.actions if a.mnemonic == "DartFormat"]
+    env.expect.that_int(len(found)).is_greater_than(0)
+    env.expect.that_dict(FORMAT_EXECUTION_REQUIREMENTS).contains_exactly({
+        "supports-workers": "1",
+        "requires-worker-protocol": "proto",
+    })
+
 def aot_tools_test_suite(name):
     """Declares the AOT tool tests.
 
     Args:
       name: Prefix for declared test targets.
     """
-    for tool in ["kernel_link", "analyzer_summary"]:
+    for tool in ["kernel_link", "analyzer_summary", "format_runner"]:
         analysis_test(
             name = "%s_%s_is_aot" % (name, tool),
             attr_values = {"size": "small"},
@@ -227,6 +263,21 @@ def aot_tools_test_suite(name):
         config_settings = pruned_inputs_settings(),
         impl = _sdk_summary_keeps_sdk_inputs_test_impl,
         target = "//dart/private:analyzer_sdk_summary",
+    )
+    analysis_test(
+        name = name + "_format_runs_aot",
+        attr_values = {"size": "small"},
+        config_settings = pruned_inputs_settings(),
+        impl = _format_runs_aot_test_impl,
+        target = "//dart/tests/analyze_mode_parity_fixture/consumer:consumer",
+        testing_aspect = _TESTING_ASPECT,
+    )
+    analysis_test(
+        name = name + "_format_is_singleplex_worker",
+        attr_values = {"size": "small"},
+        impl = _format_is_singleplex_worker_test_impl,
+        target = "//dart/tests/analyze_mode_parity_fixture/consumer:consumer",
+        testing_aspect = _TESTING_ASPECT,
     )
     analysis_test(
         name = name + "_embedder_sdk_summary_keeps_sdk_inputs",

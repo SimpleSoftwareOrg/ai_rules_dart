@@ -113,6 +113,16 @@ commands:
     expect:
       exit_code: 0
       output_contains: 'ok: requirements'
+  - name: a notification service extension links FirebaseMessaging via @deps//spm without duplicating package builds
+    os: [macos]
+    run: bazel run //:check_app -- extension
+    expect:
+      exit_code: 0
+      output_contains:
+        - 'extension binary PlugIns/notification_service.appex/notification_service'
+        - 'extension links FirebaseMessaging'
+        - 'extension bundle Firebase_FirebaseMessaging.bundle'
+        - '-fapplication-extension set on extension link'
   - name: an app without a model has the action counts it had on main
     os: [macos]
     run: bazel run @rules_flutter//tests/swiftpm_actions:actions_check -- no-model --app=e2e/ios_path_plugin --base=origin/main

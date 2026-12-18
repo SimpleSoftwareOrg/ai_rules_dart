@@ -17,6 +17,14 @@ dart_binary(
     tags = ["manual"],
 )
 
+dart_binary(
+    name = "runner_aot",
+    compile_mode = "aot-snapshot",
+    link_modules = False,
+    main = "runner/main.dart",
+    tags = ["manual"],
+)
+
 build_runner_sdk_summary(
     name = "sdk_summary",
     runner = ":runner",
@@ -44,6 +52,35 @@ dart_build_runner(
     outs = ["lib/gen_default.g.dart"],
     runner = ":build_runner",
     tags = ["manual"],
+)
+
+dart_build_runner(
+    name = "gen_with_dep",
+    srcs = ["lib/gen.dart"],
+    outs = ["lib/gen_with_dep.g.dart"],
+    runner = ":build_runner",
+    tags = ["manual"],
+    deps = ["//dart/tests/build_runner_config_fixture/dep_pkg"],
+)
+
+dart_build_runner(
+    name = "gen_with_dep_outlines",
+    srcs = ["lib/gen.dart"],
+    outs = ["lib/gen_with_dep_outlines.g.dart"],
+    dep_outlines = True,
+    runner = ":build_runner",
+    tags = ["manual"],
+    deps = ["//dart/tests/build_runner_config_fixture/dep_pkg"],
+)
+
+dart_build_runner(
+    name = "gen_with_dep_opt_out",
+    srcs = ["lib/gen.dart"],
+    outs = ["lib/gen_with_dep_opt_out.g.dart"],
+    dep_outlines = False,
+    runner = ":build_runner",
+    tags = ["manual"],
+    deps = ["//dart/tests/build_runner_config_fixture/dep_pkg"],
 )
 
 dart_build_runner(

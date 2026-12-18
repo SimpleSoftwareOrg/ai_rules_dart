@@ -122,6 +122,7 @@ def _fake_application_impl(ctx):
     # re-tag it in a real `build_test`.
     if ctx.attr.debug:
         aot_output = None
+        aot_object = None
         kernel_dill = ctx.actions.declare_file(ctx.label.name + "/app.dill")
         ctx.actions.write(kernel_dill, str(ctx.label))
     else:
@@ -135,6 +136,10 @@ def _fake_application_impl(ctx):
             )
         else:
             ctx.actions.write(aot_output, str(ctx.label))
+        aot_object = None
+        if ctx.attr.aot_object:
+            aot_object = ctx.actions.declare_file(ctx.label.name + "/app.o")
+            ctx.actions.write(aot_object, str(ctx.label))
 
     asset_manifest = ctx.actions.declare_file(ctx.label.name + "/_staging/AssetManifest.bin")
     ctx.actions.write(asset_manifest, "")
@@ -192,8 +197,9 @@ def _fake_application_impl(ctx):
     return [FlutterApplicationInfo(
         aot_output = aot_output,
         # The fixture synthesizes its binary (a Mach-O stub or plain text),
-        # never a stripped gen_snapshot output.
-        aot_strip = False,
+        # never a stripped gen_snapshot output unless a test requests aot_strip.
+        aot_strip = ctx.attr.aot_strip,
+        aot_object = aot_object,
         kernel_dill = kernel_dill,
         is_debug = ctx.attr.debug,
         flutter_assets = flutter_assets,
@@ -211,6 +217,8 @@ def _fake_application_impl(ctx):
 fake_application = rule(
     implementation = _fake_application_impl,
     attrs = {
+        "aot_object": attr.bool(default = False),
+        "aot_strip": attr.bool(default = False),
         "apple_libs": attr.label_list(),
         "apple_plugin_libraries": attr.label_list(),
         "apple_privacy_manifests": attr.label_list(

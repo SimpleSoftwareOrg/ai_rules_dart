@@ -1,6 +1,26 @@
 """A test of what a `flutter_android_app` built: the whole APK and its splits."""
 
-load("@rules_java//java:defs.bzl", "java_test")
+load("@rules_java//java:defs.bzl", "java_binary")
+load("//flutter/private/android_model:rules.bzl", "rdf_android_test")
+
+def _wrapped_android_test(name, main_class, data, args, default_size, **kwargs):
+    bin_name = name + "_bin"
+    java_binary(
+        name = bin_name,
+        testonly = True,
+        main_class = main_class,
+        runtime_deps = [Label("//flutter/private/android_model/testing:apk_check")],
+        tags = ["manual"],
+        visibility = ["//visibility:private"],
+    )
+    rdf_android_test(
+        name = name,
+        size = kwargs.pop("size", default_size),
+        binary = ":" + bin_name,
+        data = data,
+        args = args,
+        **kwargs
+    )
 
 def _quoted(value):
     """One argument of the test, as `args` wants it: `$` and the shell's characters kept."""
@@ -98,14 +118,12 @@ def android_apk_test(
         args += ["--certificate-sha256", certificate_sha256]
     if not page_size:
         args += ["--page-size", "false"]
-    java_test(
+    _wrapped_android_test(
         name = name,
-        size = kwargs.pop("size", "small"),
         main_class = "rules_flutter.android.testing.ApkCheck",
-        use_testrunner = False,
-        runtime_deps = [Label("//flutter/private/android_model/testing:apk_check")],
         data = data,
         args = args,
+        default_size = "small",
         **kwargs
     )
 
@@ -160,14 +178,12 @@ def android_bundle_test(
         args += ["--certificate-sha256", certificate_sha256]
     if not page_size:
         args += ["--page-size", "false"]
-    java_test(
+    _wrapped_android_test(
         name = name,
-        size = kwargs.pop("size", "small"),
         main_class = "rules_flutter.android.testing.ApkCheck",
-        use_testrunner = False,
-        runtime_deps = [Label("//flutter/private/android_model/testing:apk_check")],
         data = data,
         args = args,
+        default_size = "small",
         **kwargs
     )
 
@@ -186,13 +202,11 @@ def android_sign_test(name, app, **kwargs):
       **kwargs: common test attributes.
     """
     programs = [":%s_sign" % app, ":%s_bundle_sign" % app]
-    java_test(
+    _wrapped_android_test(
         name = name,
-        size = kwargs.pop("size", "medium"),
         main_class = "rules_flutter.android.testing.SignCheck",
-        use_testrunner = False,
-        runtime_deps = [Label("//flutter/private/android_model/testing:apk_check")],
         data = programs,
         args = ["--sign", "$(rootpath %s)" % programs[0], "--bundle-sign", "$(rootpath %s)" % programs[1]],
+        default_size = "medium",
         **kwargs
     )

@@ -84,9 +84,9 @@ def _frozen_1_0_loads_impl(ctx):
 _frozen_1_0_loads_test = unittest.make(_frozen_1_0_loads_impl)
 
 def _with_unknown_keys(model):
-    """Copies `model` and adds unknown optional keys at every schema level (including #480, #485, #565 shapes)."""
+    """Copies `model` and adds unknown optional keys at every schema level (including #485, #565 shapes)."""
     m = dict(model)
-    m["extra_products"] = {"extra": []}
+    m["future_extra_products"] = {"extra": []}
     m["future_top"] = "v1"
 
     m["toolchain"] = dict(m["toolchain"]) | {"future_toolchain": "x"}
@@ -160,7 +160,7 @@ def _frozen_1_0_unknown_keys_impl(ctx):
     warnings = model_warnings(model, _FILE)
     joined = "\n".join(warnings)
     for expected in [
-        "extra_products",
+        "future_extra_products",
         "future_top",
         "toolchain.future_toolchain",
         "inputs.future_inputs",
@@ -191,6 +191,13 @@ def _frozen_1_0_unknown_keys_impl(ctx):
     asserts.equals(env, _build_package(plain, "liba").text, _build_package(model, "liba").text)
     asserts.equals(env, _build_package(plain, "libb").text, _build_package(model, "libb").text)
     asserts.equals(env, _build_own(plain, "fake_plugin").text, _build_own(model, "fake_plugin").text)
+
+    # Known additive optional `extra_products` key on schema 2 loads with 0 problems and 0 warnings.
+    with_extra = dict(plain)
+    with_extra["extra_products"] = {"liba": ["LibA"]}
+    asserts.equals(env, [], validate_model(with_extra, _FILE))
+    asserts.equals(env, [], model_warnings(with_extra, _FILE))
+
     return unittest.end(env)
 
 _frozen_1_0_unknown_keys_test = unittest.make(_frozen_1_0_unknown_keys_impl)

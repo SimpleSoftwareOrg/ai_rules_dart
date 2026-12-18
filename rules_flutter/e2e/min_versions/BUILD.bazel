@@ -5,6 +5,9 @@ load("@rules_flutter//flutter:android.bzl", "flutter_android_pin")
 load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_kernel_target")
 load("@rules_flutter//flutter:ios.bzl", "flutter_ios_app", "flutter_ios_simulator_build_test")
 load("@rules_flutter//flutter:macos.bzl", "flutter_macos_app")
+load("@rules_java//java:defs.bzl", "java_library", "java_test")
+load("@rules_kotlin//kotlin:core.bzl", "kt_plugin_cfg")
+load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library")
 
 exports_files(["MODULE.bazel"])
 
@@ -62,6 +65,52 @@ build_test(
     name = "android_build_test",
     target_compatible_with = ["@platforms//os:linux"],
     targets = [":app_android_apk"],
+)
+
+# Real Kotlin compiler plugin compilation and runtime check under the minimum supported rules_kotlin (2.3.0).
+java_library(
+    name = "_min_android_stub",
+    srcs = [
+        "kotlin_plugins/android/os/Parcel.java",
+        "kotlin_plugins/android/os/Parcelable.java",
+    ],
+    javacopts = ["-XepDisableAllChecks"],
+    tags = ["manual"],
+)
+
+kt_plugin_cfg(
+    name = "_min_serialization_cfg",
+    options = {"disableIntrinsic": ["true"]},
+    plugin = "@android_model//:serialization_plugin",
+    tags = ["manual"],
+)
+
+kt_jvm_library(
+    name = "_min_kotlin_plugins_lib",
+    srcs = ["kotlin_plugins/dev/rdf/minversions/Models.kt"],
+    plugins = [
+        "@android_model//:parcelize_plugin",
+        ":_min_serialization_cfg",
+    ],
+    tags = ["manual"],
+    deps = [
+        ":_min_android_stub",
+        "@rules_kotlin//kotlin/compiler:parcelize-runtime",
+    ],
+)
+
+java_test(
+    name = "kotlin_plugins_test",
+    size = "small",
+    srcs = ["kotlin_plugins/dev/rdf/minversions/MinKotlinPluginsTest.java"],
+    javacopts = ["-XepDisableAllChecks"],
+    main_class = "dev.rdf.minversions.MinKotlinPluginsTest",
+    target_compatible_with = ["@platforms//os:linux"],
+    use_testrunner = False,
+    deps = [
+        ":_min_android_stub",
+        ":_min_kotlin_plugins_lib",
+    ],
 )
 
 flutter_ios_app(

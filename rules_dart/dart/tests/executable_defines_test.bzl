@@ -65,9 +65,8 @@ def _modules_aspect_impl(target, ctx):
             if action.mnemonic == "DartKernel":
                 argv.append((str(target.label), " ".join([a for a in action.argv if a.startswith("-D") and not a.startswith("-Ddart.vm.")])))
 
-                # `dartaotruntime <module compiler> ...`: the tool is the
-                # first argument.
-                compilers.append(action.argv[1])
+                # `dartaotruntime [--old_gen_heap_size=...] <module compiler> ...`.
+                compilers.append([a for a in action.argv[1:] if "module_compiler" in a][0])
     clean = all([DartInfo in d and clean_closure(facts_of(d[DartInfo])) != None for d in deps])
     return [_ModulesInfo(
         clean = clean,

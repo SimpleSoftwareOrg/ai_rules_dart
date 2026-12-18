@@ -189,7 +189,9 @@ flutter_dev: build a Flutter app with Bazel, then hand it to the stock `flutter`
 .dart_tool/package_config.json and .dart_tool/package_graph.json, link the generated Dart sources
 into the source tree, and run stock `flutter run --use-application-binary <the build>` or
 `flutter attach`, with the app's main as --target. The stock tool then installs, launches, hot reloads, hot restarts, serves
-DevTools and debugs. One hot restart follows the launch, so breakpoints bind from the start.
+DevTools and debugs. On Android, Linux, and Windows in debug mode, `run` launches from the
+seed kernel directly so breakpoints bind from the start; elsewhere, one hot restart follows
+the launch.
 `-d chrome` hands the sources to stock `flutter run -d chrome`, which compiles them itself;
 with a `flutter_web_app` or `flutter_web_bundle` target it also passes `web_defines` and
 `base_href`.

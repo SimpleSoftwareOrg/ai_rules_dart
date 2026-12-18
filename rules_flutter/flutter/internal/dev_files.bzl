@@ -12,7 +12,7 @@ those rules apply a split transition to their `deps`, so the
 (`…-ST-<hash>`) nothing can name and no sibling re-derives. An aspect rides the
 existing dep edges in the configuration they already have.
 
-`flutter_dev_files` fills three groups, with only what the stock tool and the
+`flutter_dev_files` fills four groups, with only what the stock tool and the
 IDE read:
 
 - `flutter_stock_dev`: per application or web bundle (`flutter_web_bundle`,
@@ -28,6 +28,11 @@ IDE read:
   tool's first compile is incremental instead of the whole program again. The
   app the stock tool installs holds the same kernel, so the group adds no
   action to a build of the app; a web session does not ask for it.
+- `flutter_stock_dev_seed_apk`: for a debug Android APK (`flutter_android_app`),
+  its `<app>_seed.apk` (with `assets/flutter_assets/kernel_blob.bin` replaced by
+  the `FlutterSeedKernel`-rewritten seed kernel) and that seed kernel `.dill`.
+  `flutter_dev run` asks for this group in place of the plain APK so Android
+  launches directly from the seed without a post-launch hot restart.
 - `flutter_stock_dev_generated`: every generated Dart source that a target lists in
   `srcs` (gen-l10n output, builder output) across the main and external
   repositories, and an application's `main` when it is generated, with a JSON
@@ -61,6 +66,7 @@ load(
     _generated_dart_srcs = "generated_dart_srcs",
     _generated_manifest = "generated_manifest",
 )
+load("//flutter/private:flutter_bundle.bzl", "FlutterPubPackagesInfo")
 load("//flutter/private:flutter_defines_files.bzl", "entry_dart_env")
 
 visibility("public")
@@ -69,6 +75,7 @@ visibility("public")
 STOCK_DEV_GROUP = "flutter_stock_dev"
 STOCK_DEV_GENERATED_GROUP = "flutter_stock_dev_generated"
 STOCK_DEV_SEED_GROUP = "flutter_stock_dev_seed"
+STOCK_DEV_SEED_APK_GROUP = "flutter_stock_dev_seed_apk"
 
 # The group of `flutter_dev_packages` (below).
 STOCK_DEV_PACKAGES_GROUP = "flutter_stock_dev_packages"
@@ -110,9 +117,8 @@ def _pub_package_line(record):
     """JSON line of one `DartPackageInfo` record for `flutter_dev`, or None when unnamed."""
     return json.encode(_package_entry(record)) if record.package_name else None
 
-def _write_pub_packages_file(ctx):
+def _write_pub_packages_file(ctx, pub):
     """Writes the application's `pub_packages` entries as JSON lines, or None when unset."""
-    pub = _pub_packages_target(ctx)
     if pub == None:
         return None
     out = ctx.actions.declare_file(ctx.label.name + ".flutter_stock_dev_pub_packages.jsonl")
@@ -122,7 +128,7 @@ def _write_pub_packages_file(ctx):
     ctx.actions.write(output = out, content = args)
     return out
 
-def _stock_dev_record(ctx, is_debug, package_config, kernel_dill, env, pub_packages_file, is_web = False):
+def _stock_dev_record(ctx, is_debug, package_config, kernel_dill, env, pub_packages_file, path_packages = {}, is_web = False):
     """The fields of the JSON `flutter_dev` reads for one application or web bundle.
 
     `defines` and `definesFile` are the environment the target compiled with (the `-D`s,
@@ -132,6 +138,7 @@ def _stock_dev_record(ctx, is_debug, package_config, kernel_dill, env, pub_packa
     `main` is the target's entry file, relative to the workspace (`../<repo>/...` in another
     repository), which `flutter_dev` gives the stock tool as its `--target`.
     `pubPackagesFile` is the JSON-lines file of the target's `pub_packages` entries, or None.
+    `pathPackages` maps each hub `path:` package name to its workspace-relative source directory.
     `web`, `webDefines`, and `baseHref` describe a web bundle (`flutter_web_bundle`).
     """
     toolchain = ctx.toolchains[_FLUTTER_TOOLCHAIN]
@@ -154,6 +161,8 @@ def _stock_dev_record(ctx, is_debug, package_config, kernel_dill, env, pub_packa
         "webDefines": dict(getattr(ctx.rule.attr, "web_defines", None) or {}),
         "baseHref": base_href if base_href and base_href != "/" else None,
     }
+    if path_packages:
+        record["pathPackages"] = path_packages
     if _seeded(is_debug, kernel_dill):
         record["kernel"] = kernel_dill.path
         record["trackWidgetCreation"] = bool(getattr(ctx.rule.attr, "track_widget_creation", False))
@@ -167,8 +176,21 @@ def _stock_dev_info(ctx, is_debug, package_config, kernel_dill, is_web = False):
 
     # The target's environment (its attributes, as its entry module compiles with them).
     env = entry_dart_env(struct(attr = ctx.rule.attr))
-    pub_packages_file = _write_pub_packages_file(ctx)
-    record = _stock_dev_record(ctx, is_debug, package_config, kernel_dill, env, pub_packages_file, is_web = is_web)
+    pub = _pub_packages_target(ctx)
+    pub_packages_file = _write_pub_packages_file(ctx, pub)
+    path_packages = (
+        dict(pub[FlutterPubPackagesInfo].path_packages) if pub != None and FlutterPubPackagesInfo in pub else {}
+    )
+    record = _stock_dev_record(
+        ctx,
+        is_debug,
+        package_config,
+        kernel_dill,
+        env,
+        pub_packages_file,
+        path_packages = path_packages,
+        is_web = is_web,
+    )
     info = ctx.actions.declare_file(ctx.label.name + ".flutter_stock_dev.json")
     ctx.actions.write(info, json.encode(record))
     stock = [info, package_config] + ([env.flagfile] if env.flagfile else []) + ([pub_packages_file] if pub_packages_file else [])
@@ -195,6 +217,7 @@ def _flutter_dev_files_aspect_impl(target, ctx):
     stock = []
     generated = []
     seed = []
+    seed_apk = []
     providers = []
 
     # The application or web bundle itself. A wrapper that passes it on gives the record of the
@@ -258,16 +281,20 @@ def _flutter_dev_files_aspect_impl(target, ctx):
         for dep in deps:
             if type(dep) == "Target" and OutputGroupInfo in dep:
                 groups = dep[OutputGroupInfo]
-                for name, into in [(STOCK_DEV_GROUP, stock), (STOCK_DEV_GENERATED_GROUP, generated), (STOCK_DEV_SEED_GROUP, seed)]:
+                for name, into in [(STOCK_DEV_GROUP, stock), (STOCK_DEV_GENERATED_GROUP, generated), (STOCK_DEV_SEED_GROUP, seed), (STOCK_DEV_SEED_APK_GROUP, seed_apk)]:
                     group = getattr(groups, name, None)
                     if group != None:
                         into.append(group)
 
-    return [OutputGroupInfo(**{
+    out_groups = {
         STOCK_DEV_GROUP: depset(transitive = stock),
         STOCK_DEV_GENERATED_GROUP: depset(transitive = generated),
         STOCK_DEV_SEED_GROUP: depset(transitive = seed),
-    })] + providers
+    }
+    if not (OutputGroupInfo in target and hasattr(target[OutputGroupInfo], STOCK_DEV_SEED_APK_GROUP)):
+        out_groups[STOCK_DEV_SEED_APK_GROUP] = depset(transitive = seed_apk)
+
+    return [OutputGroupInfo(**out_groups)] + providers
 
 flutter_dev_files = aspect(
     implementation = _flutter_dev_files_aspect_impl,

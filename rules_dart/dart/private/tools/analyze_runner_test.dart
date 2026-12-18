@@ -138,6 +138,7 @@ void _defineRunnerVerdictUnitTests() {
   group('machine parsing and baseline verdict', () {
     _defineRunnerEscapeParseTest();
     _defineRunnerCeilingTests();
+    _defineRunnerWindowsPathAndFooterTests();
   });
 }
 
@@ -503,8 +504,9 @@ void _defineRunnerFatalSeverityTests(
           reason: '${infoPass.stdout}\n${infoPass.stderr}',
         );
         expect(infoPass.stdout, contains('avoid_print'));
-        expect(infoPass.stdout.replaceAll(r'\', '/'), contains('lib/a.dart'));
+        expect(infoPass.stdout, contains('lib/a.dart'));
         expect(infoPass.stamp.readAsStringSync(), startsWith('analyzed\n'));
+        expect(infoPass.stamp.readAsStringSync(), contains('lib/a.dart'));
         expect(infoPass.stamp.readAsStringSync(), contains('avoid_print'));
 
         // Warning + info: fails under --no-fatal-infos, passes under --no-fatal-warnings.
@@ -561,7 +563,118 @@ void _defineRunnerFatalSeverityTests(
         expect(baselineFail.exitCode, isNonZero);
         expect(baselineFail.stamp.existsSync(), isFalse);
         expect(baselineFail.stdout, contains('observed 1, ceiling 0'));
+
+        final baselinePassFile = File('${base.path}/sev_baseline_pass.json')
+          ..writeAsStringSync('{"lib/a.dart":{"avoid_print":1}}\n');
+        final ({int exitCode, String stdout, String stderr, File stamp})
+        baselinePass = runRunner([
+          '--no-fatal-infos',
+          '--no-fatal-warnings',
+          '--baseline',
+          baselinePassFile.path,
+        ]);
+        expect(
+          baselinePass.exitCode,
+          0,
+          reason: '${baselinePass.stdout}\n${baselinePass.stderr}',
+        );
+        expect(baselinePass.stdout, contains('lib/a.dart'));
+        expect(baselinePass.stdout, contains('baselined (1/1)'));
+        expect(baselinePass.stdout, contains('1 issue found.'));
+        final String baselineStamp = baselinePass.stamp.readAsStringSync();
+        expect(baselineStamp, startsWith('analyzed\n'));
+        expect(baselineStamp, contains('lib/a.dart'));
+        expect(baselineStamp, contains('baselined (1/1)'));
+        expect(baselineStamp, contains('1 issue found.'));
       },
+    );
+  });
+}
+
+void _defineRunnerWindowsPathAndFooterTests() {
+  test('normalizes Windows backslash diagnostic paths to forward slashes', () {
+    const winProject = r'C:\work\demo.proj';
+    const raw =
+        'Analyzing $winProject...\n\n'
+        r'   info - src\lib\a.dart:2:3 - Avoid print. - avoid_print'
+        '\n'
+        r'  error - C:\work\demo.proj\src\lib\b.dart:1:1 - Missing. - parse_error'
+        '\n'
+        r'  error - sub\analysis_options.yaml:1:1 - Invalid yaml. - parse_error'
+        '\n\n'
+        '3 issues found.\n';
+    final String unstaged = analyze_runner.unstage(raw, winProject);
+    expect(
+      unstaged,
+      contains('   info - lib/a.dart:2:3 - Avoid print. - avoid_print'),
+    );
+    expect(
+      unstaged,
+      contains('  error - lib/b.dart:1:1 - Missing. - parse_error'),
+    );
+    expect(
+      unstaged,
+      contains(
+        '  error - sub/analysis_options.yaml:1:1 - Invalid yaml. - parse_error',
+      ),
+    );
+    expect(unstaged, isNot(contains(r'lib\a.dart')));
+    expect(unstaged, isNot(contains(r'lib\b.dart')));
+    expect(unstaged, isNot(contains(r'sub\analysis_options.yaml')));
+  });
+
+  test('formatBaselineReport matches analyzer_summary footer layout', () {
+    final baseline = AnalysisBaseline.parse(
+      '{"lib/a.dart":{"avoid_print":1,"dead_code":2}}',
+    );
+    expect(
+      analyze_runner.formatBaselineReport(
+        const [],
+        BaselineReport.of(const [], baseline),
+      ),
+      isEmpty,
+    );
+
+    const single = [
+      BaselineDiagnostic(
+        path: 'lib/a.dart',
+        code: 'avoid_print',
+        level: 'info',
+        text: '   info - lib/a.dart:2:3 - msg - avoid_print',
+      ),
+    ];
+    final singleReport = BaselineReport.of(single, baseline);
+    expect(
+      analyze_runner.formatBaselineReport(single, singleReport),
+      '\n'
+      '   info - lib/a.dart:2:3 - msg - avoid_print - baselined (1/1)\n'
+      '\n'
+      '1 issue found.\n',
+    );
+
+    const over = [
+      BaselineDiagnostic(
+        path: 'lib/a.dart',
+        code: 'avoid_print',
+        level: 'info',
+        text: '   info - lib/a.dart:2:3 - msg - avoid_print',
+      ),
+      BaselineDiagnostic(
+        path: 'lib/a.dart',
+        code: 'avoid_print',
+        level: 'info',
+        text: '   info - lib/a.dart:3:3 - msg - avoid_print',
+      ),
+    ];
+    final overReport = BaselineReport.of(over, baseline);
+    expect(
+      analyze_runner.formatBaselineReport(over, overReport),
+      '\n'
+      '   info - lib/a.dart:2:3 - msg - avoid_print\n'
+      '   info - lib/a.dart:3:3 - msg - avoid_print\n'
+      '\n'
+      '2 issues found.\n'
+      'baseline: lib/a.dart avoid_print: observed 2, ceiling 1\n',
     );
   });
 }

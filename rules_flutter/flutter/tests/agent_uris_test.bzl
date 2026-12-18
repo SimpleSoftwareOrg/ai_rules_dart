@@ -26,7 +26,7 @@ def _sources(argv):
     return [argv[i + 1] for i in range(len(argv) - 1) if argv[i] == "--source"]
 
 def _constant_uris_impl(ctx):
-    """A debug kernel's entry module compiles the registrant under the constant URI the SDK twin names."""
+    """A debug kernel's entry module compiles the registrant under the constant URI the SDK `flutter` module names."""
     env = analysistest.begin(ctx)
     entries = [a for a in analysistest.target_actions(env) if a.mnemonic == "DartKernel" and "--no-drop" in a.argv]
     asserts.equals(env, 1, len(entries), "expected one entry module compile")

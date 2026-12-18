@@ -1,17 +1,27 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_dart//dart:defs.bzl", "dart_library", "dart_test")
+load("@rules_java//java:defs.bzl", "java_binary")
 load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
 load("//flutter/private:flutter_aot_target.bzl", "flutter_aot_target")
+load("//flutter/private/android_model:targets.bzl", "ANDROID_TOOL_JVM_FLAGS")
 load(":action_inputs_test.bzl", "action_inputs_test_suite")
 load(":agent_uris_test.bzl", "agent_uris_test_suite")
 load(":analysis_closure_shape_test.bzl", "analysis_closure_shape_test_suite")
 load(":android_aar_test.bzl", "android_aar_test_suite")
 load(":android_compiler_plugins_test.bzl", "android_compiler_plugins_test_suite")
+load(":android_crashlytics_upload_test.bzl", "android_crashlytics_upload_test_suite")
+load(":android_emulator_snapshot_test.bzl", "android_emulator_snapshot_test_suite")
+load(":android_firebase_perf_test.bzl", "android_firebase_perf_test_suite")
 load(":android_flavor_test.bzl", "android_flavor_test_suite")
 load(":android_global_synthetics_test.bzl", "android_global_synthetics_test_suite")
 load(":android_gradle_aar_test.bzl", "android_gradle_aar_test_suite")
+load(":android_integration_profile_test.bzl", "android_integration_profile_test_suite")
+load(":android_model_git_test.bzl", "android_model_git_test_suite")
 load(":android_model_names_test.bzl", "android_model_names_test_suite")
 load(":android_page_size_test.bzl", "android_page_size_test_suite")
+load(":android_seed_apk_test.bzl", "android_seed_apk_test_suite")
+load(":android_tool_jdk_test.bzl", "android_tool_jdk_test_suite")
+load(":android_worker_test.bzl", "android_worker_test_suite")
 load(":aot_flags_test.bzl", "aot_flags_test_suite")
 load(":aot_kernel_flags_test.bzl", "aot_kernel_flags_test_suite")
 load(":app_entrypoint_test.bzl", "app_entrypoint_test_suite")
@@ -19,6 +29,7 @@ load(":app_module_config_test.bzl", "app_module_config_test_suite")
 load(":apple_objc_deps_test.bzl", "apple_objc_deps_test_suite")
 load(":apple_private_headers_test.bzl", "apple_private_headers_test_suite")
 load(":apple_shared_engine_test.bzl", "apple_shared_engine_test_suite")
+load(":apple_symbols_test.bzl", "apple_symbols_test_suite")
 load(":application_info_test.bzl", "application_info_test_suite")
 load(":architecture_fixtures.bzl", "architecture_fixtures")
 load(":artifact_urls_test.bzl", "artifact_urls_test_suite")
@@ -26,6 +37,7 @@ load(":asset_catalog_test.bzl", "asset_catalog_test_suite")
 load(":assets_tool_link_test.bzl", "assets_tool_link_test_suite")
 load(":build_version_defines_test.bzl", "build_version_defines_test_suite")
 load(":cc_runner_compile_test.bzl", "cc_runner_compile_test_suite")
+load(":cmake_read_test.bzl", "cmake_read_test_suite")
 load(":common_test.bzl", "common_test_suite")
 load(":compile_api_test.bzl", "compile_api_test_suite")
 load(":cpp_client_wrapper_test.bzl", "cpp_client_wrapper_test_suite")
@@ -52,6 +64,7 @@ load(":flutter_pub_apple_deps_test.bzl", "flutter_pub_apple_deps_test_suite")
 load(":flutter_pub_apple_test.bzl", "flutter_pub_apple_test_suite")
 load(":flutter_pub_apple_unbuildable_test.bzl", "flutter_pub_apple_unbuildable_test_suite")
 load(":flutter_pub_cycle_breaks_test.bzl", "flutter_pub_cycle_breaks_test_suite")
+load(":flutter_pub_git_test.bzl", "flutter_pub_git_test_suite")
 load(":flutter_pub_overlays_test.bzl", "flutter_pub_overlays_test_suite")
 load(":flutter_pub_package_test.bzl", "flutter_pub_package_test_suite")
 load(":flutter_pub_plugin_defines_test.bzl", "flutter_pub_plugin_defines_test_suite")
@@ -71,7 +84,9 @@ load(":kernel_manifest_test.bzl", "kernel_manifest_test_suite")
 load(":kernel_target_modular_test.bzl", "kernel_target_modular_test_suite")
 load(":l10n_hub_test.bzl", "l10n_hub_test_suite")
 load(":language_version_test.bzl", "language_version_test_suite")
+load(":linux_integration_modular_test.bzl", "linux_integration_modular_test_suite")
 load(":linux_integration_runner_test.bzl", "linux_integration_runner_test_suite")
+load(":linux_plugin_libs_test.bzl", "linux_plugin_libs_test_suite")
 load(":linux_runner_defines_test.bzl", "linux_runner_defines_test_suite")
 load(":linux_sysroot_link_test.bzl", "linux_sysroot_link_test_suite")
 load(":local_sdk_test.bzl", "local_sdk_test_suite")
@@ -86,9 +101,11 @@ load(":path_package_test.bzl", "path_package_test_suite")
 load(":pinned_build_golden_test.bzl", "pinned_build_golden_test")
 load(":platform_bundle_test.bzl", "platform_bundle_test_suite")
 load(":plist_merge_test.bzl", "plist_merge_test_suite")
+load(":plist_values_test.bzl", "plist_values_test_suite")
 load(":plugin_federation_test.bzl", "plugin_federation_test_suite")
 load(":plugin_hop_test.bzl", "plugin_hop_test_suite")
 load(":plugin_registrant_test.bzl", "plugin_registrant_test_suite")
+load(":plugins_from_model_config_test.bzl", "plugins_from_model_config_test_suite")
 load(":podspec_read_test.bzl", "podspec_read_test_suite")
 load(":podspec_xcconfig_defines_test.bzl", "podspec_xcconfig_defines_test_suite")
 load(":prebuilt_tools_test.bzl", "prebuilt_tools_test_suite")
@@ -111,6 +128,7 @@ load(":swiftpm_local_settings_test.bzl", "swiftpm_local_settings_fixture")
 load(":swiftpm_manifest_test.bzl", "swiftpm_manifest_test_suite")
 load(":swiftpm_package_test.bzl", "swiftpm_package_test_suite")
 load(":swiftpm_plugin_local_test.bzl", "swiftpm_plugin_local_test_suite")
+load(":swiftpm_public_labels_test.bzl", "swiftpm_public_labels_test_suite")
 load(":swiftpm_resolved_test.bzl", "swiftpm_resolved_test_suite")
 load(":swiftpm_resource_actions_test.bzl", "swiftpm_resource_actions_test_suite")
 load(":swiftpm_translate_test.bzl", "swiftpm_translate_test_suite")
@@ -125,6 +143,8 @@ load(":unused_inputs_test.bzl", "unused_inputs_test_suite")
 load(":validation_test.bzl", "validation_test_suite")
 load(":versions_test.bzl", "versions_test_suite")
 load(":web_test.bzl", "web_test_suite")
+load(":windows_plugin_libs_test.bzl", "windows_plugin_libs_test_suite")
+load(":windows_runner_options_test.bzl", "windows_runner_options_test_suite")
 load(":xcframework_plist_test.bzl", "xcframework_plist_test_suite")
 
 # The dependency-floor table is read by the repository lint
@@ -186,13 +206,42 @@ android_aar_test_suite(name = "android_aar_test")
 
 android_compiler_plugins_test_suite(name = "android_compiler_plugins_test")
 
+android_emulator_snapshot_test_suite(name = "android_emulator_snapshot_test")
+
+android_firebase_perf_test_suite(name = "android_firebase_perf_test")
+
 android_global_synthetics_test_suite(name = "android_global_synthetics_test")
 
 android_gradle_aar_test_suite(name = "android_gradle_aar_test")
 
+android_model_git_test_suite(name = "android_model_git_test")
+
 android_model_names_test_suite(name = "android_model_names_test")
 
 android_page_size_test_suite(name = "android_page_size_test")
+
+android_seed_apk_test_suite(name = "android_seed_apk_test")
+
+android_tool_jdk_test_suite(name = "android_tool_jdk_test")
+
+java_binary(
+    name = "app_version_worker_harness",
+    srcs = [
+        "AppVersionWorkerHarness.java",
+        "//flutter/private/android_model/tools:AppVersion.java",
+        "//flutter/private/android_model/tools:PageSize.java",
+        "//flutter/private/android_model/tools:ToolArgs.java",
+        "//flutter/private/android_model/tools:WorkerLoop.java",
+    ],
+    javacopts = ["-XepDisableAllChecks"],
+    jvm_flags = ANDROID_TOOL_JVM_FLAGS,
+    main_class = "rules_flutter.android.AppVersionWorkerHarness",
+    tags = ["manual"],
+)
+
+android_worker_test_suite(name = "android_worker_test")
+
+android_crashlytics_upload_test_suite(name = "android_crashlytics_upload_test")
 
 sdk_lines_test_suite(name = "sdk_lines_test")
 
@@ -249,6 +298,10 @@ macos_apple_plugin_test_suite(name = "macos_apple_plugin_test")
 
 plist_merge_test_suite(name = "plist_merge_test")
 
+plist_values_test_suite(name = "plist_values_test")
+
+plugins_from_model_config_test_suite(name = "plugins_from_model_config_test")
+
 web_test_suite(name = "web_test")
 
 flutter_info_test_suite(name = "flutter_info_test")
@@ -256,6 +309,8 @@ flutter_info_test_suite(name = "flutter_info_test")
 plugin_hop_test_suite(name = "plugin_hop_test")
 
 flutter_integration_test_test_suite(name = "flutter_integration_test_test")
+
+android_integration_profile_test_suite(name = "android_integration_profile_test")
 
 flutter_drive_test_test_suite(name = "flutter_drive_test_test")
 
@@ -282,6 +337,8 @@ flutter_pub_package_test_suite(name = "flutter_pub_package_test")
 flutter_pub_plugin_defines_test_suite(name = "flutter_pub_plugin_defines_test")
 
 flutter_pub_cycle_breaks_test_suite(name = "flutter_pub_cycle_breaks_test")
+
+flutter_pub_git_test_suite(name = "flutter_pub_git_test")
 
 flutter_pub_overlays_test_suite(name = "flutter_pub_overlays_test")
 
@@ -322,18 +379,20 @@ stock_dev_files_test_suite(name = "stock_dev_files_test")
 
 unpinned_sdk_test_suite(name = "unpinned_sdk_test")
 
-# The twin and the plain module both link: the swapped dill holds the constant
-# registrant URI where the SDK constant is read, the plain one does not.
+# The SDK `flutter` module compiles once with the constant registrant URI
+# (both plain and flavored), while a closure without `flutter` does not.
 dart_test(
     name = "registrant_twin_link_test",
     size = "small",
     data = [
+        ":registrant_twin_flavor",
+        ":registrant_twin_no_flutter",
         ":registrant_twin_plain",
-        ":registrant_twin_swapped",
     ],
     env = {
+        "FLAVOR_DILL": "$(rlocationpath :registrant_twin_flavor)",
+        "OTHER_DILL": "$(rlocationpath :registrant_twin_no_flutter)",
         "PLAIN_DILL": "$(rlocationpath :registrant_twin_plain)",
-        "SWAPPED_DILL": "$(rlocationpath :registrant_twin_swapped)",
     },
     main = "registrant_twin_link_test.dart",
     deps = [
@@ -379,6 +438,16 @@ linux_runner_defines_test_suite(name = "linux_runner_defines_test")
 
 cc_runner_compile_test_suite(name = "cc_runner_compile_test")
 
+cmake_read_test_suite(name = "cmake_read_test")
+
+linux_plugin_libs_test_suite(name = "linux_plugin_libs_test")
+
+windows_plugin_libs_test_suite(name = "windows_plugin_libs_test")
+
+windows_runner_options_test_suite(name = "windows_runner_options_test")
+
+linux_integration_modular_test_suite(name = "linux_integration_modular_test")
+
 linux_integration_runner_test_suite(name = "linux_integration_runner_test")
 
 linux_sysroot_link_test_suite(name = "linux_sysroot_link_test")
@@ -405,6 +474,8 @@ pub_packages_default_test_suite(name = "pub_packages_default_test")
 
 pub_packages_main_test_suite(name = "pub_packages_main_test")
 
+swiftpm_public_labels_test_suite(name = "swiftpm_public_labels_test")
+
 l10n_hub_test_suite(name = "l10n_hub_test")
 
 apple_objc_deps_test_suite(name = "apple_objc_deps_test")
@@ -412,6 +483,8 @@ apple_objc_deps_test_suite(name = "apple_objc_deps_test")
 apple_private_headers_test_suite(name = "apple_private_headers_test")
 
 apple_shared_engine_test_suite(name = "apple_shared_engine_test")
+
+apple_symbols_test_suite(name = "apple_symbols_test")
 
 pub_lock_sdks_test_suite(name = "pub_lock_sdks_test")
 
@@ -558,6 +631,7 @@ _FLUTTER_STARLARK_DATA = [
     "//flutter/internal:utils",
     "//flutter/platforms:BUILD.bazel",
     "//flutter/private:BUILD.bazel",
+    "//flutter/private:android_emulator_snapshot_bzl",
     "//flutter/private:build_settings",
     "//flutter/private:flutter_pub",
     "//flutter/private:swiftpm_resource_bundle",
@@ -577,6 +651,7 @@ _FLUTTER_STARLARK_DATA = [
     "//flutter/private/apple_model:flags",
     "//flutter/private/apple_model:hub",
     "//flutter/private/apple_model:path_pod",
+    "//flutter/private/apple_model:pod_source",
     "//flutter/private/apple_model:targets",
     "//flutter/private/apple_model/tests:starlark_files",
     "//flutter/private/assets_tool:BUILD.bazel",
@@ -621,6 +696,7 @@ _FLUTTER_STARLARK_DATA = [
     "//flutter/tests/ios_integration_dep:BUILD.bazel",
     "//flutter/tests/kernel_mount:BUILD.bazel",
     "//flutter/tests/kernel_mount:kernel_mount_test.bzl",
+    "//flutter/tests/l10n_select_fixture:BUILD.bazel",
     "//flutter/tests/layering_app_fixture:BUILD.bazel",
     "//flutter/tests/layering_app_fixture/optout:BUILD.bazel",
     "//flutter/tests/layering_fixture:BUILD.bazel",
@@ -630,6 +706,7 @@ _FLUTTER_STARLARK_DATA = [
     "//flutter/tests/layering_integ_fixture:BUILD.bazel",
     "//flutter/tests/layering_integ_fixture/flutter_test_dep:BUILD.bazel",
     "//flutter/tests/layering_integ_fixture/optout:BUILD.bazel",
+    "//flutter/tests/layering_integ_fixture/sibling:BUILD.bazel",
     "//flutter/tests/layering_mirrors_fixture:BUILD.bazel",
     "//flutter/tests/layering_mirrors_fixture/below_export:BUILD.bazel",
     "//flutter/tests/layering_mirrors_fixture/below_twin:BUILD.bazel",
@@ -638,11 +715,14 @@ _FLUTTER_STARLARK_DATA = [
     "//flutter/tests/library_pubspec_fixture/none:BUILD.bazel",
     "//flutter/tests/lint_baseline_fixture:BUILD.bazel",
     "//flutter/tests/linux_integration_dep:BUILD.bazel",
+    "//flutter/tests/linux_plugin_fixture:BUILD.bazel",
+    "//flutter/tests/linux_plugin_fixture/plugin:BUILD.bazel",
     "//flutter/tests/lock_plugins_fixture:BUILD.bazel",
     "//flutter/tests/lock_plugins_fixture/overlaid:BUILD.bazel",
     "//flutter/tests/lock_plugins_fixture/scc_a:BUILD.bazel",
     "//flutter/tests/lock_plugins_fixture/scc_b:BUILD.bazel",
     "//flutter/tests/macos_xib_fixture:BUILD.bazel",
+    "//flutter/tests/plist_values_fixture:BUILD.bazel",
     "//flutter/tests/modular_api_fixture:BUILD.bazel",
     "//flutter/tests/modular_api_sdk_fixture:BUILD.bazel",
     "//flutter/tests/modular_app_native_fixture:BUILD.bazel",
@@ -680,6 +760,7 @@ _FLUTTER_STARLARK_DATA = [
     "//flutter/tests/unused_inputs_fixture/b:BUILD.bazel",
     "//flutter/tests/unused_inputs_fixture/c:BUILD.bazel",
     "//flutter/tests/unused_inputs_fixture/d:BUILD.bazel",
+    "//flutter/tests/windows_plugin_fixture:BUILD.bazel",
     "BUILD.bazel",
 ] + glob(["*.bzl"])
 
@@ -688,6 +769,24 @@ dart_test(
     size = "small",
     data = _FLUTTER_STARLARK_DATA,
     main = "rules_dart_loads_test.dart",
+    deps = [
+        "@rules_dart//dart/runfiles",
+        "@tool_deps//:test",
+    ],
+)
+
+dart_test(
+    name = "dev_bazelrc_test",
+    size = "small",
+    args = [
+        "$(rlocationpath //flutter:dev.bazelrc)",
+        "$(rlocationpath //:README.md)",
+    ],
+    data = [
+        "//:README.md",
+        "//flutter:dev.bazelrc",
+    ],
+    main = "dev_bazelrc_test.dart",
     deps = [
         "@rules_dart//dart/runfiles",
         "@tool_deps//:test",

@@ -141,13 +141,14 @@ plugin itself refuses the build, and a pin outside the tested versions makes Baz
 
 ### Tool JDK
 
-The JDK that runs Bazel's Java tools and the Android tools an app's pin names (R8, the manifest merger, bundletool).
+The JDK that compiles and runs the Android tools (`android_pin`, R8, the manifest merger, bundletool, `apk_check`). When `--tool_java_runtime_version` is unset (Bazel's default `remotejdk_11`) or older than 17, Android tool targets automatically transition to `remotejdk_17`; settings at `17` or newer are preserved.
 
 | Tool JDK (`--tool_java_runtime_version`) | State | Note |
 |---|---|---|
-| 25 (`remotejdk_25`) | tested | the setting of the README's `.bazelrc` and of every workspace in this repository |
-| 21 to 24 | listed, not tested | the Android tools are compiled for Java 21 and newer |
-| 20 and older | not supported | `UnsupportedClassVersionError` |
+| 25 (`remotejdk_25`) | tested | pinned in this repository's `.bazelrc` and most e2e workspaces |
+| 21 to 24 | tested | `21` (`remotejdk_21`) tested on `e2e/android_agp8` and `e2e/android_template` |
+| 17 to 20 | tested | `17` (`remotejdk_17`) is the automatic minimum when `.bazelrc` omits JDK flags (`e2e/min_versions`) |
+| 16 and older | not supported | AGP and Android tool sources use Java 17 APIs and bytecode (`class version 61`) |
 
 ## Hosts
 
