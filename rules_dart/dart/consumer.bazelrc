@@ -12,8 +12,8 @@
 #
 # No setting here relaxes a gate, a lockfile mode, sandboxing, hermeticity or
 # a checksum. This repository's own `.bazelrc` (through `tools/preset.bazelrc`)
-# sets the general Bazel flags below with the same values; the worker pool caps
-# apply only to builds that run Dart worker mnemonics.
+# sets `common --nobuild_runfile_links` with the same value; the worker pool
+# caps apply only to builds that run Dart worker mnemonics.
 
 # Do not create a runfiles tree for a binary or test until it is run, which
 # saves linking every runfile on each build. Run a built binary outside
@@ -62,11 +62,13 @@ common --worker_max_instances=DartAnalyze=4
 # Give the Bazel server's unused Java heap back to the system: after a
 # collection G1 shrinks the committed heap to about 1.25x the live data, and
 # an idle server collects every 15 s. Measured at 12.8k files: server idle RSS
-# -21 %, clean-lint peak -7 %, no slower. A changed startup option restarts the
-# server once. No `-Xmx`: a cap saved nothing on top of these flags and can
-# fail a very large graph; on a 4-8 GB host import
-# `dart/consumer_low_ram.bazelrc`, which caps the heap at 1,536 MB.
-startup --host_jvm_args=-XX:+UseG1GC
+# -21 %, clean-lint peak -7 %, timed steps within noise. A changed startup
+# option restarts the server once. No collector is chosen here: G1 is the JVM's
+# default on a host with two or more CPUs and 1,792 MB, and `host_jvm_args` add
+# up, so a second collector in your own `.bazelrc` would stop the server from
+# starting. No `-Xmx`: a cap saved nothing on top of these flags and can fail a
+# very large graph; on a 4-8 GB host import `dart/consumer_low_ram.bazelrc`,
+# which caps the heap at 1,536 MB.
 startup --host_jvm_args=-XX:G1PeriodicGCInterval=15000
 startup --host_jvm_args=-XX:MaxHeapFreeRatio=20
 startup --host_jvm_args=-XX:MinHeapFreeRatio=5

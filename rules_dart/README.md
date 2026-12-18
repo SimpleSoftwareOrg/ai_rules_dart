@@ -1028,15 +1028,20 @@ Each setting, and what it saves:
   one multiplex process, which `--worker_max_instances` does not bound: its
   `=1` applies only where Bazel falls back to singleplex workers.
 - `startup --host_jvm_args=` lines for the Bazel server's JVM give its unused
-  Java heap back to the system: `-XX:+UseG1GC`, `-XX:MaxHeapFreeRatio=20` and
+  Java heap back to the system: with G1, `-XX:MaxHeapFreeRatio=20` and
   `-XX:MinHeapFreeRatio=5` shrink the committed heap to about 1.25x the live
   data after a collection, and `-XX:G1PeriodicGCInterval=15000` collects every
   15 s while the server idles. On a 12,810-file Dart and Flutter workspace the
   idle server held 336 MB (21%) less, and the clean-lint peak of server and
-  workers was 7% lower, with no command slower
+  workers was 7% lower, with timed steps within noise (about +33 ms of GC
+  pause per command)
   ([#1290](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1290)).
-  A changed startup option restarts the server once. The file sets no `-Xmx`:
-  a cap saved nothing on top of these flags and can fail a very large graph;
+  A changed startup option restarts the server once. The file chooses no
+  collector: G1 is the JVM's default on a host with two or more CPUs and
+  1,792 MB of memory, and `--host_jvm_args` add up and cannot be unset, so a
+  `-XX:+UseG1GC` here would stop the server from starting for a user whose own
+  `.bazelrc` picks another collector. The file sets no `-Xmx`: a cap saved
+  nothing on top of these flags and can fail a very large graph;
   `consumer_low_ram.bazelrc` (below) sets one for small hosts.
 
 None of them relaxes a gate, the lockfile mode, sandboxing or a checksum.

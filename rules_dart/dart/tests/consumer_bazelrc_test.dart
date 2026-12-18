@@ -81,18 +81,21 @@ void main(List<String> args) {
     );
   });
 
-  test('consumer.bazelrc returns unused server heap without a heap cap', () {
+  test('consumer.bazelrc frees server heap, sets no heap cap or GC', () {
     final List<String> lines = presets['consumer.bazelrc']!;
     expect(
       lines,
       containsAll([
-        'startup --host_jvm_args=-XX:+UseG1GC',
         'startup --host_jvm_args=-XX:G1PeriodicGCInterval=15000',
         'startup --host_jvm_args=-XX:MaxHeapFreeRatio=20',
         'startup --host_jvm_args=-XX:MinHeapFreeRatio=5',
       ]),
     );
     expect(lines.where((String l) => l.contains('-Xmx')), isEmpty);
+    expect(
+      lines.where((String l) => l.contains(RegExp(r'-XX:\+Use\w+GC'))),
+      isEmpty,
+    );
   });
 
   test('consumer_big_module.bazelrc tunes bounded big-pool budgets', () {
