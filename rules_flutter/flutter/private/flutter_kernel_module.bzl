@@ -45,6 +45,7 @@ load(
     "owned_package_records",
     "package_of_source",
     "shared_source_scan_needed",
+    "writable_home_env",
     _DART_MODULAR_KERNEL_ATTRS = "MODULAR_KERNEL_ATTRS",
 )
 load(
@@ -651,8 +652,9 @@ def flutter_kernel_module_action(ctx, tools, module, options):
     ctx.actions.run(
         # The module compiler of the Dart SDK inside Flutter, run by that SDK's `dartaotruntime`.
         executable = tools.dartaotruntime,
-        # Uses the same startup args and path-mapping support as rules_dart's
-        # `kernel_module_action` so Dart and Flutter modules share worker pools.
+        # Uses the same startup args, environment and path-mapping support as
+        # rules_dart's `kernel_module_action` so Dart and Flutter modules share
+        # worker pools: `env` is part of the worker key.
         arguments = [kernel_worker_startup_args(ctx, tools.module_compiler, mnemonic), args],
         inputs = depset(
             direct = direct_inputs,
@@ -666,6 +668,7 @@ def flutter_kernel_module_action(ctx, tools, module, options):
         unused_inputs_list = unused_inputs_list,
         mnemonic = mnemonic,
         progress_message = "Compiling Dart kernel module %s" % module.output.short_path,
+        env = writable_home_env(tools.dartaotruntime),
         execution_requirements = {} if _is_manual(ctx) else {
             "supports-workers": "1",
             "requires-worker-protocol": "proto",
