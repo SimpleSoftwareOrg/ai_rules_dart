@@ -1583,6 +1583,7 @@ jobs:
     outputs:
       windows: ${{ steps.diff.outputs.windows }}
       flutter: ${{ steps.diff.outputs.flutter }}
+      snippets: ${{ steps.diff.outputs.snippets }}
       # A merge group whose pull request leaves this module alone: the base of the group ahead that proves it.
       group_ahead: ${{ steps.diff.outputs.group_ahead }}
       # The two legs that save a disk cache on main. Same as `flutter`, except on a push whose tree a
@@ -1645,10 +1646,11 @@ jobs:
           set -eu
           if [ "$DRAFT" = true ]; then
             echo "::notice::an agent's draft: nothing runs until it is ready for review"
-            for o in flutter windows caches others main_only; do echo "$o=false" >> "$GITHUB_OUTPUT"; done
+            for o in flutter windows caches others main_only snippets; do echo "$o=false" >> "$GITHUB_OUTPUT"; done
             exit 0
           fi
           if [ "$EVENT_NAME" = push ] || [ "$EVENT_NAME" = merge_group ]; then
+            echo "snippets=true" >> "$GITHUB_OUTPUT"
             # Skips only on a proof (see the header of push_skip.sh); every doubt runs everything.
             out="$RUNNER_TEMP/push_skip.out"
             : > "$out"
@@ -1674,6 +1676,7 @@ jobs:
             echo "windows=true" >> "$GITHUB_OUTPUT"
             echo "flutter=true" >> "$GITHUB_OUTPUT"
             echo "sweep=true" >> "$GITHUB_OUTPUT"
+            echo "snippets=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # The checkout is the merge commit: parent 1 is the base, so this
@@ -1682,6 +1685,7 @@ jobs:
             echo "::notice::no merge commit to diff; running everything"
             echo "windows=true" >> "$GITHUB_OUTPUT"
             echo "flutter=true" >> "$GITHUB_OUTPUT"
+            echo "snippets=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # The classifier is the BASE commit's copy, not the merge commit's: a pull request that edits
@@ -1694,6 +1698,12 @@ jobs:
             || { echo "::error::the base commit has no .github/ci_scope.sh; cannot classify this pull request"; exit 1; }
           # --no-renames: a rename is a delete and an add, so both paths are judged.
           files="$(git diff --no-renames --name-only HEAD^1 HEAD)"
+          SNIPPETS_RE='^(docs/snippet_check(_test)?\.py|rules_flutter/(README\.md|docs/migrating\.md|MODULE\.bazel|\.bazelversion|flutter/))'
+          if printf '%s\n' "$files" | grep -Eq "$SNIPPETS_RE"; then
+            echo "snippets=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "snippets=false" >> "$GITHUB_OUTPUT"
+          fi
           rc=0
           verdict="$(printf '%s\n' "$files" | bash "$scope" flutter)" || rc=$?
           echo "$verdict"
@@ -2095,6 +2105,35 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: rules_flutter/flutter/private/tools
         run: dart pub get && dart test -x runfiles
+  snippet-tests:
+    name: Snippet tests (README and migration guide)
+    needs: changes
+    defaults:
+      run:
+        working-directory: .
+    if: (needs.changes.outputs.flutter == 'true' || needs.changes.outputs.snippets == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'snippet-tests')
+    runs-on: ubuntu-latest
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['snippet-tests']['']] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Enable Linux sandbox user namespaces
+        run: rules_flutter/.github/scripts/enable_linux_sandbox.sh
+      - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
+        with:
+          module-root: rules_flutter
+          repository-cache: false
+          cache-save: false
+          bazelrc: |
+            common --http_timeout_scaling=2
+      - name: Verify extracted Flutter README and migration guide workspaces
+        run: rules_flutter/.github/scripts/e2e_with_fetch_retry.sh python3 -I docs/snippet_check.py --verify-ci flutter
   # Early warning, permanently non-blocking: runs the root tests on Bazel's
   # last release candidate so a break in the next Bazel release shows up before
   # it ships. An upstream release-candidate regression must never block a merge
@@ -2247,7 +2286,7 @@ jobs:
     # A required check of main by this name (.github/agents/README.md). Another name for an agent's
     # draft: nothing ran, so the required check must stay missing, not pass.
     name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'claude/issue-') && 'Flutter CI (draft, nothing ran)' || 'Flutter CI conclusion' }}
-    needs: [full, changes, e2e-macos-apple, e2e-macos-toolchain, unit-tests, flake-sweep, e2e-linux-app, e2e-linux-small, e2e-linux-examples, e2e-linux-integration, e2e-linux-android, e2e-windows, quick]
+    needs: [full, changes, e2e-macos-apple, e2e-macos-toolchain, unit-tests, flake-sweep, e2e-linux-app, e2e-linux-small, e2e-linux-examples, e2e-linux-integration, e2e-linux-android, e2e-windows, quick, snippet-tests]
     if: always()
     permissions:
       # The proofs of the jobs left out: earlier runs and their jobs.

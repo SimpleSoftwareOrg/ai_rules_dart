@@ -9,7 +9,6 @@ Create `.bazelversion`, `.bazelrc`, and `MODULE.bazel` beside `pubspec.yaml` (fi
 <!-- block: step-1-bazelversion -->
 
 ```text
-# .bazelversion
 9.3.0
 ```
 
