@@ -738,6 +738,7 @@ These tables are the public API of the app macros: the targets each one makes, w
 | `:app_install` | `bazel run` installs the app on a device (when the build signs it). | |
 | `:app_mapping` | R8's mapping file, when the variant is minified. | |
 | `:app_sign`, `:app_bundle_sign` | `bazel run` signs a release whose signing configuration is not the debug one, outside the build. | |
+| `:app_crashlytics_upload` | `bazel run` uploads R8's mapping file and Dart `.symbols` files to Firebase Crashlytics for a release variant when the pin enables Crashlytics, outside the build. | |
 
 iOS `.dSYM` bundles are emitted when `--apple_generate_dsym` is set (see [Symbols and crash reports](#symbols-and-crash-reports)); symbols for Linux and Windows come later (#535).
 
@@ -1459,6 +1460,7 @@ code on the Dart side).
 | `//:app_release_bundle` | What `flutter build appbundle` gives. |
 | `//:app_release_mapping`, `_symbols` | R8's mapping file; the Dart symbols (`<application>.<platform>-<arch>.symbols` per ABI) and obfuscation map (`<application>.<platform>-<arch>.obfuscation_map.json`) when the application sets `split_debug_info` and `obfuscate` (output groups `debug_info` and `obfuscation_map`). |
 | `//:app_release_sign`, `_bundle_sign` | `bazel run` targets that sign a release whose signing configuration is not the debug one, outside the build. |
+| `//:app_release_crashlytics_upload` | `bazel run` target that uploads R8's mapping file and Dart `.symbols` files to Firebase Crashlytics (for release variants with Crashlytics enabled). |
 
 `flutter_android_app` takes `application`, `variant` (a variant of the Gradle project: `debug`,
 `profile`, `release`, `devRelease`, ...), `abis`, `split_per_abi`, `native_built_elsewhere`,
