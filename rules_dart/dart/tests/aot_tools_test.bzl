@@ -38,7 +38,7 @@ def _check_action(env, action):
     env.expect.that_str(exe.split("/")[-1]).contains("dartaotruntime")
     env.expect.that_bool(any([a.endswith(".dill") and "kernel_link" in a for a in action.argv])).equals(False)
     env.expect.that_bool(any([a.endswith("analyzer_summary.dill") for a in action.argv])).equals(False)
-    env.expect.that_bool(any([a.endswith(".aot") for a in action.argv[:2]])).equals(True)
+    env.expect.that_bool(any([a.endswith(".aot") for a in action.argv[:3]])).equals(True)
 
 def _actions_run_aot_test_impl(env, target):
     """Asserts that every action of the tool mnemonics runs the AOT executable."""
@@ -109,6 +109,12 @@ def _summary_and_analyze_omit_sdk_inputs_test_impl(env, target):
     env.expect.that_int(len(analyze_actions)).is_greater_than(0)
     for action in summary_actions + analyze_actions:
         _assert_aot_omits_sdk_sources_and_vm(env, action)
+        is_big = action.mnemonic.endswith("Big")
+        expected_heap = "--old_gen_heap_size=%d" % (3072 if is_big else 1536)
+        expected_rss = "2560" if is_big else "1536"
+        env.expect.that_str(action.argv[1]).equals(expected_heap)
+        env.expect.that_bool(any([a.startswith("--analysis-max-rss-mb=") for a in action.argv])).equals(False)
+        env.expect.that_str(action.env.get("RULES_DART_ANALYSIS_MAX_RSS_MB", "")).equals(expected_rss)
 
 def _analyze_fallback_omits_sdk_inputs_test_impl(env, target):
     """Asserts full-source `DartAnalyze` (summaries off) also omits SDK `lib/` and runtime files."""
@@ -116,6 +122,9 @@ def _analyze_fallback_omits_sdk_inputs_test_impl(env, target):
     env.expect.that_int(len(analyze_actions)).is_greater_than(0)
     for action in analyze_actions:
         _assert_aot_omits_sdk_sources_and_vm(env, action)
+        is_big = action.mnemonic.endswith("Big")
+        env.expect.that_bool(any([a.startswith("--analysis-max-rss-mb=") for a in action.argv])).equals(False)
+        env.expect.that_str(action.env.get("RULES_DART_ANALYSIS_MAX_RSS_MB", "")).equals("2560" if is_big else "1536")
 
 def _non_aot_summary_tool_keeps_sdk_inputs_test_impl(env, target):
     """Asserts overriding `//dart:analyzer_summary_tool` with a kernel tool keeps SDK inputs."""

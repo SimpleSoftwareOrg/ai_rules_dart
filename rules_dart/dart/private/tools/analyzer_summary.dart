@@ -162,12 +162,16 @@ Future<void> main(List<String> rawArgs) async {
   exit(code);
 }
 
+/// Default delay after the last request before an idle analyzer worker trims
+/// transient byte caches.
+const Duration defaultIdleTrimDelay = Duration(seconds: 45);
+
 /// Runs the Bazel persistent worker loop reading `WorkRequest` protobuf frames
 /// from stdin and writing `WorkResponse` frames to stdout.
 ///
 /// [startupArgs] are the worker's own command line: `--persistent_worker`,
 /// then any `--worker_extra_flag`s, which are [workerTimingFlag],
-/// [analysisCacheMbFlag], [analysisSessionFilesFlag],
+/// [analysisCacheMbFlag], [analysisMaxRssMbFlag], [analysisSessionFilesFlag],
 /// [analysisSessionMinFilesFlag], [analysisStoreMinInputsFlag] and
 /// [verifyAnalysisCacheFlag]. Any other startup flag fails every request,
 /// naming it: a flag that is ignored would measure or check nothing.
@@ -176,14 +180,20 @@ Future<void> runPersistentWorker(
   Stream<List<int>>? input,
   IOSink? output,
   String? sessionTempDir,
+  int Function()? currentRssBytes,
+  Duration? idleTrimDelay,
+  Map<String, String>? environment,
 }) async {
   _ensureLintRulesRegistered();
   final Stream<List<int>> inStream = input ?? stdin;
+  final Map<String, String> env = environment ?? Platform.environment;
   final flags = [...startupArgs]..remove('--persistent_worker');
   final bool timing = takeWorkerTiming(flags);
+  int maxRssMb = defaultAnalysisMaxRssMb;
   AnalysisCache? analysisCache;
   String? startupError;
   try {
+    maxRssMb = takeAnalysisMaxRssMb(flags, environment: env);
     analysisCache = takeAnalysisCacheFlags(
       flags,
       sessionTempDir: sessionTempDir,
@@ -195,14 +205,18 @@ Future<void> runPersistentWorker(
     startupError =
         'analyzer_summary: unknown worker startup flags: ${flags.join(' ')}';
   }
-  final disableCache = Platform.environment['ANALYZER_SUMMARY_NO_CACHE'] == '1';
-  final int? envTotalMb = int.tryParse(
-    Platform.environment['ANALYZER_SUMMARY_CACHE_MB'] ?? '',
-  );
+  final disableCache = env['ANALYZER_SUMMARY_NO_CACHE'] == '1';
+  final int? envTotalMb = int.tryParse(env['ANALYZER_SUMMARY_CACHE_MB'] ?? '');
   final int? envInstances = int.tryParse(
-    Platform.environment['ANALYZER_SUMMARY_WORKER_INSTANCES'] ?? '',
+    env['ANALYZER_SUMMARY_WORKER_INSTANCES'] ?? '',
   );
+  final int? defaultPoolSummaryBytes =
+      (envTotalMb == null || envTotalMb <= 0) &&
+          (analysisCache?.store.disk != null || maxRssMb >= 2048)
+      ? 16 * 1024 * 1024
+      : null;
   final summaryCache = SummaryByteCache(
+    maxCacheBytes: defaultPoolSummaryBytes,
     totalBudgetBytes: envTotalMb != null && envTotalMb > 0
         ? envTotalMb * 1024 * 1024
         : SummaryByteCache.defaultTotalBudgetBytes,
@@ -214,6 +228,8 @@ Future<void> runPersistentWorker(
       ? AnalyzeShortDir(tempDir: sessionTempDir)
       : null;
   final AnalyzeShortDir shortDir = analysisCache?.shortDir ?? fallbackShortDir!;
+  final Duration effectiveIdleDelay = idleTrimDelay ?? defaultIdleTrimDelay;
+  Timer? idleTimer;
 
   try {
     await for (final bytes in WorkerFrames(inStream)) {
@@ -221,6 +237,8 @@ Future<void> runPersistentWorker(
       if (request.cancel) {
         continue;
       }
+      idleTimer?.cancel();
+      idleTimer = null;
       final outputBuf = StringBuffer();
       int exitCode = _failed;
       if (startupError != null) {
@@ -258,28 +276,43 @@ Future<void> runPersistentWorker(
           for (final MapEntry<String, Uint8List> e in request.inputs.entries)
             absoluteInputPath(e.key, cwd): e.value,
         };
-        exitCode = await runCachedRequest(
-          expandedArgs,
-          outSink: outputBuf,
-          errSink: outputBuf,
-          resourceProvider: provider,
-          requestInputPaths: inputDigests.keys.toSet(),
-          analysisCache: disableCache ? null : analysisCache,
-          inputDigests: inputDigests,
-          timing: requestTiming,
-          shortDir: shortDir,
-        );
+        try {
+          exitCode = await runCachedRequest(
+            expandedArgs,
+            outSink: outputBuf,
+            errSink: outputBuf,
+            resourceProvider: provider,
+            requestInputPaths: inputDigests.keys.toSet(),
+            analysisCache: disableCache ? null : analysisCache,
+            inputDigests: inputDigests,
+            timing: requestTiming,
+            shortDir: shortDir,
+          );
+        } finally {
+          if (!disableCache) summaryCache.endRequest();
+        }
       } on Object catch (e, st) {
         outputBuf
           ..writeln('analyzer_summary: unhandled exception: $e')
           ..writeln(st);
         exitCode = _failed;
       }
+      final int rssBytes = maxRssMb > 0 || requestTiming != null
+          ? (currentRssBytes ?? () => ProcessInfo.currentRss)()
+          : 0;
+      if (maxRssMb > 0 && rssBytes > maxRssMb * 1024 * 1024) {
+        await _evictForRssPressure(summaryCache, analysisCache);
+        requestTiming?.reason(
+          'max-rss: the worker held ${rssBytes >> 20} MB after a request, '
+          'over $analysisMaxRssMbFlag=$maxRssMb',
+        );
+      }
       if (requestTiming != null) {
         if (analysisCache != null) {
           requestTiming
             ..fact('storeMb', analysisCache.store.bytes ~/ (1024 * 1024))
-            ..fact('storeEntries', analysisCache.store.length);
+            ..fact('storeEntries', analysisCache.store.length)
+            ..fact('rss', '${rssBytes >> 20}MB');
         }
         stderr.writeln(requestTiming.line());
       }
@@ -291,11 +324,61 @@ Future<void> runPersistentWorker(
         ).write(),
       );
       await (output ?? stdout).flush();
+      if (effectiveIdleDelay > Duration.zero) {
+        idleTimer = Timer(
+          effectiveIdleDelay,
+          () => _trimIdleCaches(summaryCache, analysisCache),
+        );
+      }
     }
   } finally {
+    idleTimer?.cancel();
+    idleTimer = null;
     await analysisCache?.store.disk?.flush();
     await analysisCache?.clear();
     await fallbackShortDir?.close();
+  }
+}
+
+/// Drops transient byte caches during worker idle windows without closing active
+/// analysis sessions.
+void _trimIdleCaches(
+  SummaryByteCache summaryCache,
+  AnalysisCache? analysisCache,
+) {
+  summaryCache.clear();
+  if (analysisCache == null) return;
+  analysisCache.summaryRecords.trimTo(0);
+  analysisCache.summarizeMemo.clear();
+  if (analysisCache.store.disk != null) {
+    analysisCache.store.evictCold();
+  }
+}
+
+/// Evicts caches and stale open sessions when RSS exceeds `--analysis-max-rss-mb`.
+Future<void> _evictForRssPressure(
+  SummaryByteCache summaryCache,
+  AnalysisCache? analysisCache,
+) async {
+  int evictedBytes = summaryCache.totalBytes;
+  summaryCache.clear();
+  if (analysisCache == null) return;
+  evictedBytes += analysisCache.summaryRecords.bytes;
+  analysisCache.summaryRecords.clear();
+  analysisCache.summarizeMemo.clear();
+  if (analysisCache.store.disk != null) {
+    evictedBytes += analysisCache.store.evictCold();
+  } else {
+    evictedBytes += analysisCache.store.bytes;
+    analysisCache.store.clear();
+  }
+  final AnalysisSessions? sessions = analysisCache.sessions;
+  if (sessions == null) return;
+  while (sessions.length > 1) {
+    if (!await sessions.evictOldest()) break;
+  }
+  if (sessions.length == 1 && evictedBytes < 16 * 1024 * 1024) {
+    await sessions.evictOldest();
   }
 }
 
@@ -437,7 +520,7 @@ bool _sameBytes(Uint8List? a, Uint8List? b) {
 
 /// Executes a single `sdk`, `summarize`, or `analyze` invocation.
 Future<int> runSingleRequest(
-  List<String> args, {
+  List<String> rawArgs, {
   required StringSink outSink,
   required StringSink errSink,
   required fs.ResourceProvider resourceProvider,
@@ -453,6 +536,12 @@ Future<int> runSingleRequest(
   final requestSymlinkCache = SymlinkResolutionCache();
   _activeSymlinkCache = requestSymlinkCache;
   try {
+    final args = [...rawArgs];
+    try {
+      takeAnalysisMaxRssMb(args);
+    } on FormatException catch (e) {
+      return _usageError(errSink, e.message);
+    }
     if (args.isEmpty) {
       return _usageError(
         errSink,
@@ -4715,6 +4804,16 @@ final class SummaryByteCache {
         );
       }
     }
+  }
+
+  /// Releases per-request input digest mappings once the request completes.
+  void endRequest() => _currentInputDigests.clear();
+
+  /// Evicts all cached summary bytes and per-request digests.
+  void clear() {
+    _entries.clear();
+    _currentInputDigests.clear();
+    _totalBytes = 0;
   }
 
   Uint8List readBytes(fs.File delegate) {

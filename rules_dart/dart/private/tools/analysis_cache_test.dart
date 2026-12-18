@@ -1519,6 +1519,132 @@ void main() {
       expect(oneTiming2.line(), contains('puts=0'));
       expect(oneTiming2.line(), contains('verify=same'));
     });
+
+    test('defaultAnalysisCacheMb is 512 and SummaryRecords caps at 128 MB', () {
+      expect(defaultAnalysisCacheMb, 512);
+      final bigCache = AnalysisCache(maxBytes: 3072 << 20);
+      expect(bigCache.summaryRecords.maxBytes, 128 << 20);
+      final smallCache = AnalysisCache(maxBytes: 64 << 20);
+      expect(smallCache.summaryRecords.maxBytes, 16 << 20);
+    });
+
+    test(
+      'takeAnalysisMaxRssMb parses CLI flag, env fallback, and validates',
+      () {
+        final args = ['--analysis-max-rss-mb=2560', '--other'];
+        expect(
+          takeAnalysisMaxRssMb(
+            args,
+            environment: const {'RULES_DART_ANALYSIS_MAX_RSS_MB': '1024'},
+          ),
+          2560,
+        );
+        expect(args, ['--other']);
+        expect(
+          takeAnalysisMaxRssMb([], environment: const {}),
+          defaultAnalysisMaxRssMb,
+        );
+        expect(
+          takeAnalysisMaxRssMb(
+            [],
+            environment: const {'RULES_DART_ANALYSIS_MAX_RSS_MB': '2560'},
+          ),
+          2560,
+        );
+        expect(
+          takeAnalysisMaxRssMb(
+            [],
+            environment: const {'RULES_DART_ANALYSIS_MAX_RSS_MB': 'bad'},
+          ),
+          defaultAnalysisMaxRssMb,
+        );
+        expect(
+          takeAnalysisMaxRssMb(
+            [],
+            environment: const {'RULES_DART_ANALYSIS_MAX_RSS_MB': '-5'},
+          ),
+          defaultAnalysisMaxRssMb,
+        );
+        expect(
+          takeAnalysisMaxRssMb(
+            ['--analysis-max-rss-mb=0'],
+            environment: const {'RULES_DART_ANALYSIS_MAX_RSS_MB': '2560'},
+          ),
+          0,
+        );
+        expect(
+          () => takeAnalysisMaxRssMb(['--analysis-max-rss-mb=-1']),
+          throwsFormatException,
+        );
+        expect(
+          () => takeAnalysisMaxRssMb(['--analysis-max-rss-mb=abc']),
+          throwsFormatException,
+        );
+      },
+    );
+
+    test('DiskTier hot/cold split bounds RAM cold working set and evictCold retains digests', () async {
+      final String dir = p.join(tmp.path, 'disk-hot-cold');
+      final cache = AnalysisByteCache(
+        maxBytes: 256 << 20,
+        disk: DiskTier(dir, maxBytes: 64 << 20),
+        hotRamBytes: 1024,
+        coldRamBytes: 100,
+      );
+      addTearDown(cache.disk!.flush);
+      cache.put('salt/lib.digest', Uint8List(32));
+      cache.put('salt/a.unlinked2', Uint8List(60));
+      cache.put('salt/b.linked', Uint8List(60));
+      await cache.disk!.flush();
+
+      // Cold working set caps at 100 B (so a.unlinked2 evicted from RAM),
+      // while b.linked and .digest stay hot in RAM and a.unlinked2 still reads from disk.
+      expect(cache.coldBytes, 60);
+      expect(cache.getKept('salt/lib.digest'), isNotNull);
+      expect(cache.getKept('salt/a.unlinked2'), isNull);
+      expect(cache.get('salt/a.unlinked2'), hasLength(60));
+
+      final int dropped = cache.evictCold();
+      expect(dropped, 60);
+      expect(cache.coldBytes, 0);
+      expect(cache.getKept('salt/lib.digest'), isNotNull);
+      expect(cache.get('salt/b.linked'), hasLength(60));
+    });
+
+    test('SaltedByteStore retains only 1 replaced version when DiskTier is attached', () async {
+      final String dir = p.join(tmp.path, 'disk-replaced');
+      final diskByteCache = AnalysisByteCache(
+        maxBytes: 1 << 20,
+        disk: DiskTier(dir, maxBytes: 1 << 20),
+      );
+      addTearDown(diskByteCache.disk!.flush);
+      final diskStore = SaltedByteStore(diskByteCache, 's')
+        ..takesReplaced = (_, {required was, required now}) => false;
+
+      diskStore.putGet('a.linked', Uint8List.fromList([1]));
+      diskStore.putGet('a.linked.digest', Uint8List.fromList([1]));
+      diskStore.putGet('a.linked', Uint8List.fromList([2]));
+      diskStore.putGet('a.linked.digest', Uint8List.fromList([2]));
+      diskStore.putGet('a.linked', Uint8List.fromList([3]));
+      diskStore.putGet('a.linked.digest', Uint8List.fromList([3]));
+
+      expect(diskByteCache.getKept('s/a.linked~1'), [2]);
+      expect(diskByteCache.getKept('s/a.linked~2'), isNull);
+
+      final memByteCache = AnalysisByteCache(maxBytes: 1 << 20);
+      final memStore = SaltedByteStore(memByteCache, 's')
+        ..takesReplaced = (_, {required was, required now}) => false;
+      memStore.putGet('a.linked', Uint8List.fromList([1]));
+      memStore.putGet('a.linked.digest', Uint8List.fromList([1]));
+      memStore.putGet('a.linked', Uint8List.fromList([2]));
+      memStore.putGet('a.linked.digest', Uint8List.fromList([2]));
+      memStore.putGet('a.linked', Uint8List.fromList([3]));
+      memStore.putGet('a.linked.digest', Uint8List.fromList([3]));
+
+      expect(memByteCache.getKept('s/a.linked~1'), [2]);
+      expect(memByteCache.getKept('s/a.linked~2'), [1]);
+      await diskByteCache.disk!.flush();
+    });
   });
 }
 
