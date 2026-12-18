@@ -37,6 +37,9 @@ const String generatedGroup = 'flutter_stock_dev_generated';
 /// compiler starts from.
 const String seedGroup = 'flutter_stock_dev_seed';
 
+/// The output group with a debug Android app's seed APK and its matching seed kernel.
+const String seedApkGroup = 'flutter_stock_dev_seed_apk';
+
 /// The output group of [devPackagesAspect]: one JSON file per package.
 const String devPackagesGroup = 'flutter_stock_dev_packages';
 

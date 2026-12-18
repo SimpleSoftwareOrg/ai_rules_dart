@@ -213,8 +213,10 @@ class State {
     this.links, [
     Map<String, Object?>? devPackages,
     List<String>? packages,
+    Set<String>? seedApkTargets,
   ]) : devPackages = devPackages ?? <String, Object?>{},
-       packages = packages ?? <String>[];
+       packages = packages ?? <String>[],
+       seedApkTargets = seedApkTargets ?? <String>{};
 
   /// Reads the state of the project in [projectDir], or an empty one.
   factory State.load(String projectDir) {
@@ -223,6 +225,7 @@ class State {
     var links = <String>[];
     var devPackages = <String, Object?>{};
     var packages = <String>[];
+    var seedApkTargets = <String>{};
     if (file.existsSync()) {
       try {
         final json =
@@ -241,11 +244,22 @@ class State {
             <String, Object?>{};
         packages = ((json['packages'] as List<Object?>?) ?? const <Object?>[])
             .cast<String>();
+        seedApkTargets =
+            ((json['seedApkTargets'] as List<Object?>?) ?? const <Object?>[])
+                .cast<String>()
+                .toSet();
       } on FormatException {
         // A damaged state only costs one more build.
       }
     }
-    return State(file, generators, links, devPackages, packages);
+    return State(
+      file,
+      generators,
+      links,
+      devPackages,
+      packages,
+      seedApkTargets,
+    );
   }
 
   /// Where it is kept.
@@ -266,6 +280,10 @@ class State {
   /// stale ones are removed when their generated sources disappear.
   List<String> packages;
 
+  /// `--bazel-target` labels known to provide `flutter_stock_dev_seed_apk`, so subsequent debug
+  /// runs skip building the plain APK.
+  final Set<String> seedApkTargets;
+
   /// Writes it back.
   void save() => writeIfChanged(
     file.path,
@@ -273,6 +291,8 @@ class State {
       'generators': generators,
       'links': links,
       if (packages.isNotEmpty) 'packages': packages,
+      if (seedApkTargets.isNotEmpty)
+        'seedApkTargets': seedApkTargets.toList()..sort(),
       'devPackages': devPackages,
     }),
   );

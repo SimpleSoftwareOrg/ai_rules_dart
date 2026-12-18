@@ -1,0 +1,126 @@
+load("@android_model//:defs.bzl", "flutter_android_apk_test", "flutter_android_app")
+load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options", "dart_test")
+load("@rules_flutter//flutter:android.bzl", "flutter_android_pin")
+load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_integration_test", "flutter_library")
+load(":android_app.bzl", "flutter_android_app_with_jni")
+
+exports_files(["pubspec.lock"])
+
+dart_analysis_options(
+    name = "options",
+    src = "analysis_options.yaml",
+    deps = ["@deps//:flutter_lints"],
+)
+
+dart_analysis_config(
+    name = "analysis_config",
+    options = [":options"],
+)
+
+flutter_library(
+    name = "lib",
+    package_name = "android_kotlin_plugins",
+    srcs = glob(["lib/**/*.dart"]),
+    deps = [
+        "@deps//:background_downloader",
+        "@deps//:cupertino_icons",
+        "@deps//:flutter",
+        "@deps//:material_ui",
+    ],
+)
+
+flutter_application(
+    name = "app",
+    package_name = "android_kotlin_plugins",
+    main = "lib/main.dart",
+    target_compatible_with = select({
+        "@platforms//os:ios": ["@platforms//:incompatible"],
+        "@platforms//os:macos": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    deps = [":lib"],
+)
+
+flutter_android_pin(
+    name = "android_pin",
+    variants = [
+        "debug",
+        "release",
+    ],
+)
+
+flutter_android_app(
+    name = "android",
+    application = ":app",
+    native_built_elsewhere = [":jni"],
+)
+
+flutter_android_app(
+    name = "android_release",
+    application = ":app",
+    native_built_elsewhere = [":jni"],
+    variant = "release",
+)
+
+flutter_android_apk_test(
+    name = "android_test",
+    app = "android",
+    classes = [
+        "Ldev/rdf/android_kotlin_plugins/MainActivity;",
+        "Ldev/rdf/android_kotlin_plugins/AppPayload;",
+        "Ldev/rdf/android_kotlin_plugins/AppPayload$$serializer;",
+        "Ldev/rdf/android_kotlin_plugins/AppParcel;",
+        "Ldev/rdf/android_kotlin_plugins/AppParcel$Creator;",
+        "Lcom/bbflight/background_downloader/RetryConfig;",
+        "Lcom/bbflight/background_downloader/RetryConfig$$serializer;",
+    ],
+    version_code = 1,
+    version_name = "1.0.0",
+)
+
+flutter_android_apk_test(
+    name = "android_release_test",
+    absent_classes = [
+        "Ldev/flutter/plugins/integration_test/IntegrationTestPlugin;",
+        "Lio/flutter/embedding/android/FlutterActivity;",
+    ],
+    absent_entries = ["assets/flutter_assets/kernel_blob.bin"],
+    app = "android_release",
+    classes = ["Ldev/rdf/android_kotlin_plugins/MainActivity;"],
+    entries = [
+        "lib/armeabi-v7a/libapp.so",
+        "lib/arm64-v8a/libapp.so",
+        "lib/x86_64/libapp.so",
+    ],
+    version_code = 1,
+    version_name = "1.0.0",
+)
+
+dart_test(
+    name = "r8_keep_test",
+    size = "small",
+    data = [":android_release_mapping"],
+    env = {"R8_MAPPING": "$(rlocationpath :android_release_mapping)"},
+    main = "test/r8_keep_test.dart",
+)
+
+flutter_integration_test(
+    name = "app_test",
+    package_name = "android_kotlin_plugins",
+    size = "large",
+    srcs = ["integration_test/app_test.dart"],
+    android_app = flutter_android_app_with_jni,
+    app_srcs = ["lib/main.dart"],
+    platform = "android",
+    pubspec = "pubspec.yaml",
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        ":lib",
+        "@deps//:background_downloader",
+        "@deps//:cupertino_icons",
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+        "@deps//:integration_test",
+        "@deps//:material_ui",
+    ],
+)

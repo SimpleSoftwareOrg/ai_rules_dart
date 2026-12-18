@@ -28,8 +28,13 @@ const _magic = 0x90ABCDEF;
 /// The library the engine reads `dartPluginRegistrantLibrary` from.
 const _registrantLookup = 'package:flutter/src/dart_plugin_registrant.dart';
 
-/// One source-table entry: its URI, text bytes and line-start count.
-typedef _Entry = ({String uri, Uint8List text, List<int> lineStarts});
+/// One source-table entry: its URI, import URI, text bytes, and line starts.
+typedef _Entry = ({
+  String uri,
+  String importUri,
+  Uint8List text,
+  List<int> lineStarts,
+});
 
 /// A bounds-checked reader of kernel `UInt30` values and byte runs.
 class _Reader {
@@ -83,10 +88,14 @@ List<_Entry> _entries(Uint8List part) {
     final text = reader.run();
     final count = reader.u30();
     final lineStarts = <int>[for (var j = 0; j < count; j++) reader.u30()];
-    reader
-      ..run() // importUri
-      ..skipRun(); // constantCoverageConstructors
-    out.add((uri: uri, text: text, lineStarts: lineStarts));
+    final importUri = utf8.decode(reader.run());
+    reader.skipRun(); // constantCoverageConstructors
+    out.add((
+      uri: uri,
+      importUri: importUri,
+      text: text,
+      lineStarts: lineStarts,
+    ));
   }
   return out;
 }
@@ -176,6 +185,19 @@ List<String> disagreeingUris(Uint8List data) {
   return bad.toList()..sort();
 }
 
+/// The first non-placeholder source entry for each import URI in [data].
+Map<String, _Entry> _sourceEntries(Uint8List data) {
+  final out = <String, _Entry>{};
+  for (final part in _components(data)) {
+    for (final e in _entries(part)) {
+      if (e.text.isEmpty && e.lineStarts.isEmpty) continue;
+      if (e.importUri.isEmpty) continue;
+      out.putIfAbsent(e.importUri, () => e);
+    }
+  }
+  return out;
+}
+
 String _runfile(String variable) {
   final rel = Platform.environment[variable];
   final root = Platform.environment['TEST_SRCDIR'];
@@ -210,6 +232,67 @@ Future<void> main() async {
     stderr.writeln(
       'FAIL: the kernel does not define $_registrantLookup, so the engine '
       'never finds the plugin registrant',
+    );
+    failed = true;
+  }
+
+  final entries = _sourceEntries(bytes);
+  for (final uri in [
+    'package:flutter/src/widgets/framework.dart',
+    'package:dart_registration_plugin/dart_registration_plugin.dart',
+    'package:linux_example/main.dart',
+  ]) {
+    final entry = entries[uri];
+    if (entry == null || entry.text.isEmpty) {
+      stderr.writeln('FAIL: debug app kernel has no source text for $uri');
+      failed = true;
+    }
+  }
+  final flutterScripts = [
+    for (final entry in entries.values)
+      if (entry.importUri.startsWith('package:flutter/') &&
+          entry.lineStarts.isNotEmpty)
+        entry,
+  ];
+  final missingFlutterText = [
+    for (final entry in flutterScripts)
+      if (entry.text.isEmpty) entry.importUri,
+  ];
+  if (flutterScripts.isEmpty || missingFlutterText.isNotEmpty) {
+    stderr.writeln(
+      'FAIL: ${missingFlutterText.length}/${flutterScripts.length} '
+      'package:flutter scripts lack source text: '
+      '${missingFlutterText.take(5).join(', ')}',
+    );
+    failed = true;
+  }
+
+  final noSourcesBytes = File(_runfile('NO_SOURCES_DILL')).readAsBytesSync();
+  for (final uri in disagreeingUris(noSourcesBytes)) {
+    stderr.writeln(
+      'FAIL: two source entries disagree in no-sources kernel for URI $uri',
+    );
+    failed = true;
+  }
+  final noSourcesEntries = _sourceEntries(noSourcesBytes);
+  for (final uri in [
+    'package:flutter/src/widgets/framework.dart',
+    'package:dart_registration_plugin/dart_registration_plugin.dart',
+  ]) {
+    final entry = noSourcesEntries[uri];
+    if (entry == null || entry.lineStarts.isEmpty || entry.text.isNotEmpty) {
+      stderr.writeln(
+        'FAIL: embed_sources=false kernel expected empty source text with '
+        'lineStarts for $uri (text=${entry?.text.length}, '
+        'lineStarts=${entry?.lineStarts.length})',
+      );
+      failed = true;
+    }
+  }
+  final entryScript = noSourcesEntries['package:linux_example/main.dart'];
+  if (entryScript == null || entryScript.text.isEmpty) {
+    stderr.writeln(
+      'FAIL: embed_sources=false kernel dropped entry source text',
     );
     failed = true;
   }

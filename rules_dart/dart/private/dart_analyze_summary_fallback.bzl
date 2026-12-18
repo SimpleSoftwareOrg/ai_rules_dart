@@ -15,10 +15,11 @@ checked by `analyzer_summary` over staged transitive sources with zero
 """
 
 load("//dart/private:aot_tool.bzl", "aot_tool_launch")
-load("//dart/private:common.bzl", "writable_home_env")
 load(
     "//dart/private:dart_analyzer_summary.bzl",
     "analysis_mnemonic",
+    "analysis_worker_arguments",
+    "analysis_worker_env",
     "analyzer_summaries_supported",
     "sdk_root_path",
     "unbacked_embedder_in_closure",
@@ -88,7 +89,7 @@ def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, own_pa
         session_inputs.append(digests)
     ctx.actions.run(
         executable = launch.executable,
-        arguments = launch.prefix + [args],
+        arguments = analysis_worker_arguments(launch, dart_sdk_info, mnemonic) + [args],
         inputs = depset(
             direct = launch.inputs + [sdk_summary] +
                      ([baseline] if baseline != None else []),
@@ -105,7 +106,7 @@ def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, own_pa
         outputs = [stamp, staged.dir],
         mnemonic = mnemonic,
         progress_message = "Analyzing Dart sources of %{label} against summaries",
-        env = writable_home_env(dart_sdk_info.dart, stamp),
+        env = analysis_worker_env(dart_sdk_info, stamp, mnemonic),
         execution_requirements = {
             "supports-workers": "1",
             "requires-worker-protocol": "proto",

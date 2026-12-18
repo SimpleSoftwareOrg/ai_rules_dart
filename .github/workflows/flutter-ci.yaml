@@ -52,11 +52,12 @@
 #     plus the Android leg against every declared dependency floor; the Apple
 #     legs skip themselves via target_compatible_with), and the run_home
 #     hermeticity gate, in two legs
-#   e2e-linux-android:   15 legs, one runner each: integration_android (three) and
-#     aar_host, which boot the Android emulator (with KVM), and eleven legs of
+#   e2e-linux-android:   16 legs, one runner each: integration_android (three) and
+#     aar_host, which boot the Android emulator (with KVM), and twelve legs of
 #     the Android workspaces that build from the Gradle model (android_agp8 and android_agp812,
-#     apps on Android Gradle plugin 8 that also run on the emulator; 812 is experimental, android_model_red,
-#     android_modules, android_plugins, android_gradle_fallback, android_sharedprefs, android_template,
+#     apps on Android Gradle plugin 8 that also run on the emulator; 812 is experimental, android_crashlytics,
+#     android_kotlin_plugins, android_model_red,
+#     android_modules, android_plugins, android_git_plugins, android_gradle_fallback, android_sharedprefs, android_template,
 #     stock_dev_loop), other_line, a listed line that is not the default
 #     (the default is the customers' line, Flutter 3.47.7; it selects 3.50.1), and oldest_line, the
 #     oldest listed line (3.44.8): their widget tests, web builds, debug and release APKs and Linux
@@ -66,14 +67,15 @@
 #     //tools/repo_contents_cache (repos marked reproducible are shared through
 #     the repo contents cache)
 #   e2e-windows:         (main and dispatches only, never on pull requests) hello_world (including its Android
-#     targets without `no-windows-ci` and its lockfile check), windows_example (Windows), and other_line's
-#     and oldest_line's widget tests and web builds (their Android targets stay on Linux in e2e-linux-android)
+#     targets without `no-windows-ci` and its lockfile check), windows_example, and plugin_example's
+#     windows_bundle_build_test (Windows), and other_line's and oldest_line's widget tests and web builds
+#     (their Android targets stay on Linux in e2e-linux-android)
 # android_example runs in full.yaml (nightly) only: its APK + Kotlin actions
 # would make a push job the longest one.
-# plugin_example runs in full.yaml only: every target it can build under
-# `bazel test //...` is Apple- or Windows-only (its Linux-buildable targets
-# are `manual`-tagged, which `//...` excludes everywhere), so a Linux push
-# run would execute zero tests there. integration_web/integration_linux used
+# plugin_example's Apple targets run in full.yaml only: on Linux every target it
+# can build under `bazel test //...` is Apple- or Windows-only (its Linux-buildable
+# targets are `manual`-tagged, which `//...` excludes everywhere); on Windows,
+# `windows_bundle_build_test` runs in `e2e-windows`. integration_web/integration_linux used
 # to run twice (matrix plus standalone job); now each runs once.
 #
 # CACHES: no job restores a repository cache. The one entry per OS that they
@@ -742,7 +744,7 @@ jobs:
         if: matrix.leg == 'codegen'
         timeout-minutes: 25
         working-directory: rules_flutter/e2e/codegen
-        run: ../../.github/scripts/with_resource_sampler.sh bazel run //:update_goldens_check -- --bazel=bazel
+        run: ../../.github/scripts/with_resource_sampler.sh ../../.github/scripts/e2e_with_fetch_retry.sh bazel run //:update_goldens_check -- --bazel=bazel
       - name: Disk report (after e2e/codegen)
         if: always() && matrix.leg == 'codegen'
         uses: ./rules_flutter/.github/actions/disk-report
@@ -966,7 +968,7 @@ jobs:
           "--command=a path pod whose podspec has a prepare_command is refused"
           "--command=a file added to the path plugin without a new pin is refused"
           "--command=a model that lists a file the path plugin does not have is refused"
-          "--command=a plugin from git is refused"
+          "--command=a git plugin without url and resolved-ref is refused"
           "--command=a plugin outside the workspace is refused"
           "--command=a pod whose own module map names a header it does not have is refused"
           "--command=the pin tool still builds while the model is refused"
@@ -998,7 +1000,15 @@ jobs:
         if: matrix.leg == 'apple_pin'
         working-directory: rules_flutter/e2e/apple_pin
         run: |
-          git clone --quiet --depth 1 --branch 3.47.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          source ../../../.github/scripts/ci_retry_on_fetch_failure.sh
+          clone_flutter() {
+            rm -rf "$RUNNER_TEMP/flutter"
+            git clone --quiet --depth 1 --branch 3.47.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          }
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          retry_on_fetch_failure "$log" clone_flutter || { cat "$log"; exit 1; }
+          cat "$log"
           "$RUNNER_TEMP/flutter/bin/flutter" --suppress-analytics pub get --enforce-lockfile
       - name: Run e2e/apple_pin (the pin in its container)
         timeout-minutes: 27
@@ -1012,7 +1022,7 @@ jobs:
       - name: Build e2e/dual_hub in tree
         if: matrix.leg == 'smoke'
         working-directory: rules_flutter/e2e/dual_hub
-        run: bazel test //... --test_output=errors
+        run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel test //... --test_output=errors
       # The build rewrites MODULE.bazel.lock; only the dirlink targets and the
       # trees they point at must stay untouched.
       - name: dual_hub source tree unchanged by the dirlink fetch
@@ -1283,12 +1293,18 @@ jobs:
             timeout: 40
           - leg: gradle models 12
             shard: android-models-8
-            folders: e2e/android_gradle_fallback
+            folders: e2e/android_gradle_fallback e2e/android_git_plugins
             timeout: 35
           # An app with Firebase Crashlytics, its debug app run on the emulator.
           - leg: gradle models 11
             shard: android-models-7
             folders: e2e/android_crashlytics
+            emulator: true
+            timeout: 40
+          # An app with Kotlin serialization, parcelize, and background_downloader, debug + release + emulator.
+          - leg: gradle models 13
+            shard: android-models-9
+            folders: e2e/android_kotlin_plugins
             emulator: true
             timeout: 40
     env:
@@ -1407,11 +1423,14 @@ jobs:
           # The commands of the spec this leg runs (all of them without it).
           COMMANDS: ${{ matrix.commands }}
           GUARD_MIN_AVAIL_MB: "250"
+          # Per-attempt cap (15 min) even if a hung emulator or Gradle daemon keeps printing lines, plus
+          # silence watchdog (420 s) and jstack/adb/emulator diagnostics in android_stall_watchdog.sh.
+          STALL_MAX_ATTEMPT_SECONDS: "900"
           # Per workspace, the watchdog and its one rerun inside it: about twice the longest healthy workspace
           # (13 min), not the 25 min it bounded before the watchdog.
           WITH_TIMEOUT: "2400"
         run: |
-          timeout --kill-after=30 900 bazel build //tools/e2e_runner
+          timeout --kill-after=30 900 .github/scripts/e2e_with_fetch_retry.sh bazel build //tools/e2e_runner
           runner="$PWD/bazel-bin/tools/e2e_runner/e2e_runner"
           bazel shutdown
           {
@@ -1426,7 +1445,7 @@ jobs:
           for name in $COMMANDS; do only+=("--command=$name"); done
           for ws in $FOLDERS; do
             echo "::group::$ws"
-            SUMMARY_LABEL="${ws#e2e/}" .github/scripts/with_resource_sampler.sh .github/scripts/android_stall_watchdog.sh "$runner" --workspace="$ws" --bazel=bazel ${only[@]+"${only[@]}"}
+            SUMMARY_LABEL="${ws#e2e/}" .github/scripts/with_resource_sampler.sh .github/scripts/android_stall_watchdog.sh .github/scripts/e2e_with_fetch_retry.sh "$runner" --workspace="$ws" --bazel=bazel ${only[@]+"${only[@]}"}
             echo "::endgroup::"
           done
       # What the host holds when the leg ends, failed, cancelled or timed out: the step's own
@@ -1565,6 +1584,7 @@ jobs:
     outputs:
       windows: ${{ steps.diff.outputs.windows }}
       flutter: ${{ steps.diff.outputs.flutter }}
+      snippets: ${{ steps.diff.outputs.snippets }}
       # A merge group whose pull request leaves this module alone: the base of the group ahead that proves it.
       group_ahead: ${{ steps.diff.outputs.group_ahead }}
       # The two legs that save a disk cache on main. Same as `flutter`, except on a push whose tree a
@@ -1585,6 +1605,8 @@ jobs:
       # `false` on a pull request whose every path is inert for e2e/custom_release (ci_scope.sh
       # custom-release); empty on any other run, which runs that workspace.
       custom_release: ${{ steps.diff.outputs.custom_release }}
+      # `true` on schedule/dispatch when Bazel `last_rc` is newer than the newest final Bazel release.
+      last_rc: ${{ steps.last_rc.outputs.run || 'false' }}
       # The jobs that the selection leaves out (a JSON list of job ids), and the proof of each of their parts.
       skip: ${{ steps.select.outputs.skip || '[]' }}
       proofs: ${{ steps.select.outputs.proofs || '{}' }}
@@ -1625,10 +1647,11 @@ jobs:
           set -eu
           if [ "$DRAFT" = true ]; then
             echo "::notice::an agent's draft: nothing runs until it is ready for review"
-            for o in flutter windows caches others main_only; do echo "$o=false" >> "$GITHUB_OUTPUT"; done
+            for o in flutter windows caches others main_only snippets; do echo "$o=false" >> "$GITHUB_OUTPUT"; done
             exit 0
           fi
           if [ "$EVENT_NAME" = push ] || [ "$EVENT_NAME" = merge_group ]; then
+            echo "snippets=true" >> "$GITHUB_OUTPUT"
             # Skips only on a proof (see the header of push_skip.sh); every doubt runs everything.
             out="$RUNNER_TEMP/push_skip.out"
             : > "$out"
@@ -1654,6 +1677,7 @@ jobs:
             echo "windows=true" >> "$GITHUB_OUTPUT"
             echo "flutter=true" >> "$GITHUB_OUTPUT"
             echo "sweep=true" >> "$GITHUB_OUTPUT"
+            echo "snippets=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # The checkout is the merge commit: parent 1 is the base, so this
@@ -1662,6 +1686,7 @@ jobs:
             echo "::notice::no merge commit to diff; running everything"
             echo "windows=true" >> "$GITHUB_OUTPUT"
             echo "flutter=true" >> "$GITHUB_OUTPUT"
+            echo "snippets=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # The classifier is the BASE commit's copy, not the merge commit's: a pull request that edits
@@ -1674,6 +1699,12 @@ jobs:
             || { echo "::error::the base commit has no .github/ci_scope.sh; cannot classify this pull request"; exit 1; }
           # --no-renames: a rename is a delete and an add, so both paths are judged.
           files="$(git diff --no-renames --name-only HEAD^1 HEAD)"
+          SNIPPETS_RE='^(docs/snippet_check(_test)?\.py|rules_flutter/(README\.md|docs/migrating\.md|MODULE\.bazel|\.bazelversion|flutter/))'
+          if printf '%s\n' "$files" | grep -Eq "$SNIPPETS_RE"; then
+            echo "snippets=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "snippets=false" >> "$GITHUB_OUTPUT"
+          fi
           rc=0
           verdict="$(printf '%s\n' "$files" | bash "$scope" flutter)" || rc=$?
           echo "$verdict"
@@ -1703,8 +1734,8 @@ jobs:
           relevant=false
           while IFS= read -r f; do
             case "$f" in
-              # Shared e2e helpers and the four workspaces the Windows job builds.
-              rules_flutter/e2e/_*|rules_flutter/e2e/hello_world/*|rules_flutter/e2e/windows_example/*|rules_flutter/e2e/other_line/*|rules_flutter/e2e/oldest_line/*)
+              # Shared e2e helpers and the workspaces the Windows job builds.
+              rules_flutter/e2e/_*|rules_flutter/e2e/hello_world/*|rules_flutter/e2e/windows_example/*|rules_flutter/e2e/plugin_example/*|rules_flutter/e2e/other_line/*|rules_flutter/e2e/oldest_line/*)
                 echo "windows-relevant: $f"; relevant=true ;;
               # Docs, agent notes, the other module's e2e workspaces and tests that run on
               # no Windows job, the other workflows, and this module's other e2e workspaces.
@@ -1749,6 +1780,12 @@ jobs:
           else
             echo "::notice title=Selection::no selection, every job runs"
           fi
+      - name: Check whether Bazel last_rc is newer than the newest release
+        id: last_rc
+        if: env.DRAFT != 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/workflows/last_rc_check.py >> "$GITHUB_OUTPUT"
       # Which slot every job of this run takes (a concurrency group: runner_slots.py says how the runner cap holds).
       - name: Slots for the jobs
         id: slots
@@ -1786,7 +1823,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./rules_flutter/.github/actions/android-ndk
         with:
-          when: ${{ matrix.leg == 'windows_example' && 'never' || 'start' }}
+          when: start
       # The output base setup-bazel sets (D:/_bazel) takes precedence over the Windows step's
       # --output_user_root and is as short.
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
@@ -1804,7 +1841,6 @@ jobs:
           New-Item -ItemType Directory -Force "${{ env.DISK_CACHE_DIR }}" | Out-Null
           Add-Content ~/.bazelrc "`nbuild --disk_cache=${{ env.DISK_CACHE_DIR }}"
       - name: Wait for the Android packages
-        if: matrix.leg != 'windows_example'
         uses: ./rules_flutter/.github/actions/android-ndk
         with:
           when: wait
@@ -1881,6 +1917,8 @@ jobs:
       # The registrant check and the beta notice on Windows (#445). `//stale_registrant:app`
       # is `manual`: its checked-in registrant misses the plugin `native_greeter`, so the
       # build must fail and say so. This is the leg's first analysis, so the notice prints.
+      # `--keep_going` lets parallel C++ actions finish instead of aborting `link.exe`
+      # mid-write when `_validation` (`FlutterRegistrantCheck`) fails (`LNK1285`).
       - name: An old plugin registrant fails (e2e/windows_example)
         if: ${{ !cancelled() && matrix.leg == 'windows_example' }}
         working-directory: rules_flutter/e2e/windows_example
@@ -1888,7 +1926,7 @@ jobs:
         env: {MSYS2_ARG_CONV_EXCL: "*"}
         run: |
           out="$(mktemp)"
-          if ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b build //stale_registrant:app >"$out" 2>&1; then
+          if ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b build --keep_going //stale_registrant:app >"$out" 2>&1; then
             cat "$out"; echo "::error:://stale_registrant:app built; its old registrant must fail the build"; exit 1
           fi
           cat "$out"
@@ -1910,6 +1948,12 @@ jobs:
         shell: bash
         env: {MSYS2_ARG_CONV_EXCL: "*"}
         run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b test //... --keep_going --test_output=errors
+      - name: bazel test //:windows_bundle_build_test (e2e/plugin_example)
+        if: ${{ !cancelled() && matrix.leg == 'windows_example' }}
+        working-directory: rules_flutter/e2e/plugin_example
+        shell: bash
+        env: {MSYS2_ARG_CONV_EXCL: "*"}
+        run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b test //:windows_bundle_build_test --test_output=errors
       # The listed line that is not the default (Flutter 3.50.1, Dart 3.14.0;
       # the default is 3.47.7): its Windows archives are fetched only here. The widget test and the release web
       # build run; its Android targets (a debug and a release APK) and the Linux
@@ -2062,6 +2106,35 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: rules_flutter/flutter/private/tools
         run: dart pub get && dart test -x runfiles
+  snippet-tests:
+    name: Snippet tests (README and migration guide)
+    needs: changes
+    defaults:
+      run:
+        working-directory: .
+    if: (needs.changes.outputs.flutter == 'true' || needs.changes.outputs.snippets == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'snippet-tests')
+    runs-on: ubuntu-latest
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['snippet-tests']['']] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Enable Linux sandbox user namespaces
+        run: rules_flutter/.github/scripts/enable_linux_sandbox.sh
+      - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
+        with:
+          module-root: rules_flutter
+          repository-cache: false
+          cache-save: false
+          bazelrc: |
+            common --http_timeout_scaling=2
+      - name: Verify extracted Flutter README and migration guide workspaces
+        run: rules_flutter/.github/scripts/e2e_with_fetch_retry.sh python3 -I docs/snippet_check.py --verify-ci flutter
   # Early warning, permanently non-blocking: runs the root tests on Bazel's
   # last release candidate so a break in the next Bazel release shows up before
   # it ships. An upstream release-candidate regression must never block a merge
@@ -2076,7 +2149,7 @@ jobs:
       run:
         working-directory: rules_flutter
     name: Bazel last_rc (early warning)
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.last_rc == 'true'
     runs-on: ubuntu-latest
 #u|    concurrency:
 #u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['last_rc']['']] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
@@ -2102,6 +2175,83 @@ jobs:
       # the tools, so the job does not depend on the runner image's JDK.
       - name: bazel test --lockfile_mode=off //... --test_output=errors
         run: bazel test --lockfile_mode=off --java_runtime_version=remotejdk_25 --java_language_version=25 //... --test_output=errors
+  # Apple e2e examples on hosted macOS under Bazel `last_rc` (nightly/dispatch only,
+  # skipped when no RC > newest release; never blocks).
+  last_rc-macos:
+    needs: changes
+    name: Bazel last_rc (${{ matrix.leg }}, macos-latest)
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.last_rc == 'true'
+    runs-on: macos-latest
+#u|    concurrency:
+#u|      group: rb-mac-misc-1${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
+    timeout-minutes: 90
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [ios_example, macos_example]
+    env:
+      USE_BAZEL_VERSION: last_rc
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
+        with:
+          module-root: rules_flutter
+          bazelisk-cache: false
+          repository-cache: false
+          cache-save: false
+          bazelrc: |
+            common --http_timeout_scaling=2
+      - name: Bazel version (e2e/ios_example)
+        if: matrix.leg == 'ios_example'
+        working-directory: rules_flutter/e2e/ios_example
+        run: bazel version
+      - name: bazel test --lockfile_mode=off //... (e2e/ios_example)
+        if: ${{ !cancelled() && matrix.leg == 'ios_example' }}
+        working-directory: rules_flutter/e2e/ios_example
+        run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel test --lockfile_mode=off --java_runtime_version=remotejdk_25 --java_language_version=25 //... --test_output=errors
+      - name: Bazel version (e2e/macos_example)
+        if: matrix.leg == 'macos_example'
+        working-directory: rules_flutter/e2e/macos_example
+        run: bazel version
+      - name: bazel test --lockfile_mode=off //... (e2e/macos_example)
+        if: ${{ !cancelled() && matrix.leg == 'macos_example' }}
+        working-directory: rules_flutter/e2e/macos_example
+        run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel test --lockfile_mode=off --java_runtime_version=remotejdk_25 --java_language_version=25 //... --test_output=errors
+  # Windows e2e example on hosted Windows under Bazel `last_rc` (nightly/dispatch only,
+  # skipped when no RC > newest release; never blocks).
+  last_rc-windows:
+    needs: changes
+    name: Bazel last_rc (windows_example, windows-latest)
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.last_rc == 'true'
+    runs-on: windows-latest
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['last_rc-windows']['']] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
+    timeout-minutes: 90
+    continue-on-error: true
+    env:
+      USE_BAZEL_VERSION: last_rc
+      MSYS2_ARG_CONV_EXCL: "*"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
+        with:
+          module-root: rules_flutter
+          bazelisk-cache: false
+          repository-cache: false
+          cache-save: false
+          bazelrc: |
+            common --http_timeout_scaling=2
+      - name: Bazel version
+        working-directory: rules_flutter/e2e/windows_example
+        shell: bash
+        run: bazel --output_user_root=C:/b version
+      - name: bazel test --lockfile_mode=off //... (e2e/windows_example)
+        working-directory: rules_flutter/e2e/windows_example
+        shell: bash
+        run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b test --lockfile_mode=off --java_runtime_version=remotejdk_25 --java_language_version=25 //... --test_output=errors
   # Burn-in for the incompatible flags Bazel has yet to flip: runs the root
   # tests under `--config=strict` (tools/strict.bazelrc). Non-blocking, so the
   # job carries `continue-on-error` and is absent from `conclusion.needs`. It
@@ -2137,7 +2287,7 @@ jobs:
     # A required check of main by this name (.github/agents/README.md). Another name for an agent's
     # draft: nothing ran, so the required check must stay missing, not pass.
     name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'claude/issue-') && 'Flutter CI (draft, nothing ran)' || 'Flutter CI conclusion' }}
-    needs: [full, changes, e2e-macos-apple, e2e-macos-toolchain, unit-tests, flake-sweep, e2e-linux-app, e2e-linux-small, e2e-linux-examples, e2e-linux-integration, e2e-linux-android, e2e-windows, quick]
+    needs: [full, changes, e2e-macos-apple, e2e-macos-toolchain, unit-tests, flake-sweep, e2e-linux-app, e2e-linux-small, e2e-linux-examples, e2e-linux-integration, e2e-linux-android, e2e-windows, quick, snippet-tests]
     if: always()
     permissions:
       # The proofs of the jobs left out: earlier runs and their jobs.

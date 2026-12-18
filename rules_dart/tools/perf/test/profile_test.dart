@@ -4,6 +4,16 @@ import 'package:perf/src/profile.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('a scaled profile keeps the shape and the two big packages big', () {
+    final plan = planApp(const AppProfile().scaled(0.21));
+    expect(plan.totalFiles, 12810);
+    // Still above the 2,048-file `Big` threshold of the rules.
+    expect(plan.pkg(modelsName).files, greaterThan(2048));
+    expect(plan.pkg(bigName).files, greaterThan(2048));
+    expect(plan.modelImporters.map((p) => p.name), contains(bigName));
+    expect(const AppProfile().scaled(0.21).name, 'app12810-s61-n2');
+  });
+
   group('the audited profile', () {
     final plan = planApp(const AppProfile());
 

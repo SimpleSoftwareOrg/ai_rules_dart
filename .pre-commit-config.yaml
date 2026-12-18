@@ -316,6 +316,18 @@ repos:
         language: system
         files: ^\.github/workflows/flake_sweep_issue(_test)?\.sh$
         pass_filenames: false
+      - id: last-rc-check-test
+        name: bazel last_rc version check tests
+        entry: python3 -I .github/workflows/last_rc_check_test.py
+        language: system
+        files: ^\.github/workflows/last_rc_check(_test)?\.py$
+        pass_filenames: false
+      - id: last-rc-issue-test
+        name: bazel last_rc issue reporter tests
+        entry: bash .github/workflows/last_rc_issue_test.sh
+        language: system
+        files: ^\.github/workflows/last_rc_issue(_test)?\.sh$
+        pass_filenames: false
       - id: agent-review-gate-test
         name: agent review gate (merge queue) tests
         entry: bash .github/workflows/agent_review_gate_test.sh
@@ -415,6 +427,16 @@ repos:
         entry: python3 -I docs/support_test.py
         language: system
         files: ^(docs/(SUPPORT\.md|support_test\.py)|README\.md|rules_dart/(README\.md|MODULE\.bazel|dart/private/versions\.bzl)|rules_flutter/(README\.md|MODULE\.bazel|flutter/private/(versions|sdk_lines|constants)\.bzl|e2e/.*(MODULE\.bazel|e2e\.yaml|android_model\.json)))$
+        pass_filenames: false
+  # Extracted <!-- block: ... --> snippets in READMEs and the Flutter migration guide against the rules'
+  # Starlark symbols, versions, targets, shell/YAML/Dart syntax and Markdown anchors: no network, ~1 s.
+  - repo: local
+    hooks:
+      - id: snippet-check
+        name: README and migration snippet blocks
+        entry: python3 -I docs/snippet_check_test.py
+        language: system
+        files: ^(docs/snippet_check(_test)?\.py|README\.md|rules_dart/(README\.md|MODULE\.bazel|\.bazelversion|docs/.*\.md|dart/(defs\.bzl|extensions\.bzl|BUILD\.bazel|private/versions\.bzl|pub/extensions\.bzl))|rules_flutter/(README\.md|MODULE\.bazel|\.bazelversion|docs/.*\.md|tools/flutter_dev/README\.md|flutter/(defs\.bzl|extensions\.bzl|BUILD\.bazel|private/versions\.bzl)))$
         pass_filenames: false
   # The fingerprints of the checked-in Android debug key that rules_flutter/docs/android-model.md gives
   # are those DebugKeyTest.java pins (that test compares them with the key store): no tools, a moment.

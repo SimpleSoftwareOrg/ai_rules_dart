@@ -25,6 +25,7 @@ load(
     _hub_package_finder = "hub_package_finder",
     _read_hub_pub_packages = "read_hub_pub_packages",
 )
+load(":flutter_pub_linux_libs.bzl", "BUILTIN_LINUX_PKG_CONFIG")
 
 visibility(["//flutter/..."])
 
@@ -45,25 +46,34 @@ def hub_scc_targets(merged_members):
         for member in sorted(merged_members)
     }
 
-def ios_native_deps_json(swift_package_product_deps):
+def ios_native_deps_json(swift_package_product_deps, macos_product_deps = None):
     """Renders the hub's `ios_native_deps.json`.
 
-    It holds the SwiftPM product mapping only.
+    It holds the SwiftPM product mapping only. When `macos_product_deps` is
+    provided, it is written alongside under `macos_swift_package_product_deps`
+    so iOS and macOS models stay isolated.
 
     Each label is already canonical (the extension serialised it from the
     module that wrote the tag), so a spoke's generated BUILD file can name it
     directly. Keys are sorted so the output is deterministic.
 
     Args:
-        swift_package_product_deps: `<identity>:<product>` to canonical label.
+        swift_package_product_deps: `<identity>:<product>` to canonical label for iOS.
+        macos_product_deps: Optional `<identity>:<product>` to canonical label for macOS.
 
     Returns:
         The file content.
     """
-    return json.encode({
+    payload = {
         "swift_package_product_deps": {key: swift_package_product_deps[key] for key in sorted(swift_package_product_deps)},
         "version": 1,
-    })
+    }
+    if macos_product_deps != None:
+        payload["macos_swift_package_product_deps"] = {
+            key: macos_product_deps[key]
+            for key in sorted(macos_product_deps)
+        }
+    return json.encode(payload)
 
 def hub_packages_bzl_content(hub_name, packages):
     """Renders the hub's `packages.bzl`, which an SDK package's BUILD file loads.
@@ -152,7 +162,7 @@ def hub_main_packages(names, kinds, planned, roots = []):
         i += 1
     return sorted(order)
 
-def hub_lock_packages_build_content(packages, main = None, path_packages = {}):
+def hub_lock_packages_build_content(packages, main = None, path_packages = {}, git_refs = {}):
     """Renders the hub's `packages/BUILD.bazel`: the lock's packages, as an app's `pub_packages`.
 
     `:main` holds the packages the project's regular dependencies reach
@@ -168,6 +178,7 @@ def hub_lock_packages_build_content(packages, main = None, path_packages = {}):
         main: The names `:main` holds; None for every package.
         path_packages: Mapping of `source: path` package name to its
             workspace-relative source directory.
+        git_refs: Mapping of git package name to its locked `resolved-ref` commit.
 
     Returns:
         The BUILD file text.
@@ -177,9 +188,14 @@ def hub_lock_packages_build_content(packages, main = None, path_packages = {}):
     left_out = [name for name in sorted(packages) if name not in in_main]
     sorted_paths = {name: path_packages[name] for name in sorted(path_packages)}
     path_attr = "    path_packages = %s,\n" % repr(sorted_paths) if sorted_paths else ""
+    main_git_refs = {name: git_refs[name] for name in main if name in git_refs}
+    all_git_refs = {name: git_refs[name] for name in sorted(packages) if name in git_refs}
 
     def deps(names):
         return "".join(['        "//:%s",\n' % name for name in names])
+
+    def git_refs_line(refs):
+        return "    git_refs = %s,\n" % repr(refs) if refs else ""
 
     return """\
 load("@rules_flutter//flutter:defs.bzl", "flutter_pub_packages")
@@ -190,7 +206,7 @@ flutter_pub_packages(
     deps = [
 {main}    ],
     left_out = {left_out},
-{path_attr}    visibility = ["//visibility:public"],
+{path_attr}{main_git_refs}    visibility = ["//visibility:public"],
 )
 
 flutter_pub_packages(
@@ -198,9 +214,16 @@ flutter_pub_packages(
     package_graph = "package_graph.json",
     deps = [
 {deps}    ],
-{path_attr}    visibility = ["//visibility:public"],
+{path_attr}{all_git_refs}    visibility = ["//visibility:public"],
 )
-""".format(main = deps(main), deps = deps(sorted(packages)), left_out = repr(left_out), path_attr = path_attr)
+""".format(
+        main = deps(main),
+        deps = deps(sorted(packages)),
+        left_out = repr(left_out),
+        path_attr = path_attr,
+        main_git_refs = git_refs_line(main_git_refs),
+        all_git_refs = git_refs_line(all_git_refs),
+    )
 
 def hub_package_graph(versions, planned):
     """The lock's package graph, for the hub's `packages/package_graph.json`.
@@ -218,7 +241,56 @@ def hub_package_graph(versions, planned):
     """
     return package_graph_json(versions, {name: planned.get(name, []) for name in versions})
 
-def flutter_pub_hub_files(hub_name, packages, merged_members, swift_package_sha256, ios_native_deps, package_graph = None, main_packages = None, path_packages = {}):
+def hub_desktop_libraries_bzl_content(linux_pkg_config = None):
+    """Renders `@<hub>//:desktop_libraries.bzl` loaded by plugin spoke BUILD files.
+
+    Args:
+        linux_pkg_config: Optional dict mapping pkg-config module names to Bazel
+            target label strings; defaults to `BUILTIN_LINUX_PKG_CONFIG`.
+
+    Returns:
+        Contents of `desktop_libraries.bzl` defining `LINUX_PKG_CONFIG`.
+    """
+    mapping = BUILTIN_LINUX_PKG_CONFIG if linux_pkg_config == None else linux_pkg_config
+    entries = [
+        "    %s: %s" % (json.encode(k), json.encode(mapping[k]))
+        for k in sorted(mapping)
+    ]
+    body = "{\n" + ",\n".join(entries) + "\n}" if entries else "{}"
+    return "# Generated by @rules_flutter; do not edit.\n\nLINUX_PKG_CONFIG = " + body + "\n"
+
+def hub_spm_build_files(spm_products):
+    """Renders `spm/<identity>/BUILD.bazel` files for a hub's SwiftPM products.
+
+    Each product becomes a public `alias` to the internal SwiftPM target, so
+    app targets and extensions depend on `@<hub>//spm/<identity>:<product>`.
+
+    Args:
+        spm_products: Dict of SwiftPM package identity to dict of product name
+            to canonical Bazel label.
+
+    Returns:
+        Dict of hub-relative BUILD path (`spm/<identity>/BUILD.bazel`) to BUILD
+        file text.
+    """
+    files = {}
+    for identity in sorted(spm_products.keys()):
+        products = spm_products[identity]
+        if not products:
+            continue
+        blocks = [
+            """\
+alias(
+    name = {name},
+    actual = {actual},
+    visibility = ["//visibility:public"],
+)""".format(name = repr(product), actual = repr(products[product]))
+            for product in sorted(products.keys())
+        ]
+        files["spm/%s/BUILD.bazel" % identity] = "\n\n".join(blocks) + "\n"
+    return files
+
+def flutter_pub_hub_files(hub_name, packages, merged_members, swift_package_sha256, ios_native_deps, package_graph = None, main_packages = None, path_packages = {}, git_refs = {}, linux_pkg_config = None, spm_products = {}):
     """Every file a Flutter hub adds to rules_dart's hub (`pub_lock_hub(files = ...)`).
 
     Args:
@@ -231,15 +303,21 @@ def flutter_pub_hub_files(hub_name, packages, merged_members, swift_package_sha2
         main_packages: The packages `:main` holds (`hub_main_packages`); None for every one.
         path_packages: Mapping of `source: path` package name to its
             workspace-relative source directory.
+        git_refs: Mapping of git package name to its locked `resolved-ref` commit.
+        linux_pkg_config: Mapping of pkg-config module name to target label string.
+        spm_products: Dict of SwiftPM package identity to `{product: label}` for `@<hub>//spm/<identity>:<product>`.
 
     Returns:
         Dict of hub-relative path to content.
     """
-    return {
-        "packages/BUILD.bazel": hub_lock_packages_build_content(packages, main_packages, path_packages = path_packages),
+    files = {
+        "desktop_libraries.bzl": hub_desktop_libraries_bzl_content(linux_pkg_config),
+        "packages/BUILD.bazel": hub_lock_packages_build_content(packages, main_packages, path_packages = path_packages, git_refs = git_refs),
         "packages/package_graph.json": package_graph or hub_package_graph({}, {}),
         "ios_native_deps.json": ios_native_deps,
         "packages.bzl": hub_packages_bzl_content(hub_name, packages),
         "pub_packages.json": hub_pub_packages_json(packages, merged_members),
         "swift_package_sha256.json": json.encode(swift_package_sha256),
     }
+    files.update(hub_spm_build_files(spm_products))
+    return files

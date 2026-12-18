@@ -47,7 +47,15 @@ def _slice_binary(ctx, xcframework):
         for entry in sorted(slice_dir.readdir(), key = lambda p: p.basename):
             name = entry.basename
             if name.endswith(".framework"):
-                return entry.get_child(name[:-len(".framework")])
+                stem = name[:-len(".framework")]
+                binary = entry.get_child(stem)
+                if binary.exists:
+                    return binary
+                for sub in (("Versions", "Current", stem), ("Versions", "A", stem)):
+                    alt = entry.get_child(*sub)
+                    if alt.exists:
+                        return alt
+                return binary
             if name.endswith(".a") or name.endswith(".dylib"):
                 return entry
     return None

@@ -23,7 +23,7 @@ output directory:
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
 load("//flutter/private:cc_runner_compile.bzl", "compile_and_link_runner", "make_runner_engine", "make_runner_extras", "make_runner_flags")
-load("//flutter/private:common.bzl", "compute_desktop_bundle_copies", "make_desktop_bundle_artifacts", "make_desktop_bundle_libs", "resolve_exec_dart_vm", "resolve_flutter_sdk_info")
+load("//flutter/private:common.bzl", "compute_desktop_bundle_copies", "make_desktop_bundle_artifacts", "make_desktop_bundle_libs", "resolve_flutter_sdk_info")
 load("//flutter/private:desktop_beta.bzl", "REGISTRANT_CHECK_ATTRS", "desktop_beta_notice", "registrant_check", "shown_label")
 load("//flutter/private:engine_helpers.bzl", "find_engine_header_dir")
 
@@ -68,9 +68,15 @@ def _flutter_windows_runner_lib_impl(ctx):
     plugin_srcs = []
     plugin_hdrs = []
     plugin_include_dirs = []
+    plugin_linkopts = []
+    plugin_unsupported = []
     if ctx.attr.application:
         # lint-allow: depset-flatten terminal: the application's plugin source bundles, bounded by its plugins
         for entry in ctx.attr.application[FlutterApplicationInfo].windows_plugin_libraries.to_list():
+            for msg in getattr(entry, "unsupported", ()):
+                if msg not in plugin_unsupported:
+                    plugin_unsupported.append(msg)
+
             # lint-allow: depset-flatten terminal: one plugin's own sources, headers or include dirs
             plugin_srcs.extend(entry.srcs.to_list())
 
@@ -80,13 +86,18 @@ def _flutter_windows_runner_lib_impl(ctx):
             # lint-allow: depset-flatten terminal: one plugin's own sources, headers or include dirs
             plugin_include_dirs.extend(entry.include_dirs.to_list())
 
+            plugin_linkopts.extend(getattr(entry, "linkopts", ()))
+
+    if plugin_unsupported:
+        fail("\n".join(plugin_unsupported))
+
     runner_binary = _compile_windows_runner(
         ctx,
         engine_files = engine_files,
         is_debug = is_debug,
         runner = windows_runner_inputs(runner_srcs, runner_hdrs),
         registrant = windows_registrant_inputs(registrant_srcs, registrant_hdrs),
-        plugins = windows_plugin_inputs(plugin_srcs, plugin_hdrs, plugin_include_dirs),
+        plugins = windows_plugin_inputs(plugin_srcs, plugin_hdrs, plugin_include_dirs, plugin_linkopts),
     )
 
     return [
@@ -228,7 +239,60 @@ def windows_registrant_inputs(srcs, hdrs = []):
     """
     return struct(srcs = srcs, hdrs = hdrs)
 
-def windows_plugin_inputs(srcs, hdrs = [], include_dirs = []):
+WINDOWS_WINNT_COMPILE_FLAGS = ("/U_WIN32_WINNT", "/D_WIN32_WINNT=0x0A00")
+
+_WINDOWS_DEFAULT_LINK_LIBS = (
+    # CMake CMAKE_CXX_STANDARD_LIBRARIES defaults for Windows + dwmapi for the runner.
+    "kernel32.lib",
+    "user32.lib",
+    "gdi32.lib",
+    "winspool.lib",
+    "shell32.lib",
+    "ole32.lib",
+    "oleaut32.lib",
+    "uuid.lib",
+    "comdlg32.lib",
+    "advapi32.lib",
+    "dwmapi.lib",
+)
+
+def windows_runner_defines(is_debug):
+    """Returns preprocessor defines for the Windows runner + plugin compile pass.
+
+    Args:
+      is_debug: Whether the build is a debug build (omits `NDEBUG` when True).
+
+    Returns:
+      List of preprocessor define strings.
+    """
+
+    # UNICODE/_UNICODE: use wide-char Win32 APIs (CreateWindowW, RegGetValueW, etc.)
+    # Required by the flutter create runner which uses wchar_t throughout.
+    # FLUTTER_PLUGIN_IMPL: standard define from Flutter Windows plugin CMake templates.
+    defines = ["UNICODE", "_UNICODE", "FLUTTER_PLUGIN_IMPL"]
+    if not is_debug:
+        defines.append("NDEBUG")
+    return defines
+
+def windows_runner_link_flags(plugin_linkopts = ()):
+    """Returns deduplicated linker flags for the Windows runner binary.
+
+    Args:
+      plugin_linkopts: Additional linker flags contributed by Windows plugins.
+
+    Returns:
+      List of linker flags starting with `/SUBSYSTEM:WINDOWS`.
+    """
+    out = ["/SUBSYSTEM:WINDOWS"]
+    seen = {}
+    for flag in list(_WINDOWS_DEFAULT_LINK_LIBS) + list(plugin_linkopts):
+        key = flag.lower() if flag.lower().endswith(".lib") else flag
+        if key not in seen:
+            seen[key] = True
+            out.append(flag)
+    return out
+
+def windows_plugin_inputs(srcs, hdrs = [], include_dirs = [], linkopts = []):
     """Builds the `plugins` struct `_compile_windows_runner` reads.
 
     Args:
@@ -236,11 +300,46 @@ def windows_plugin_inputs(srcs, hdrs = [], include_dirs = []):
         hdrs: Header files contributed by native plugins. Defaults to an empty list.
         include_dirs: Include directories, relative to each plugin package root, added as `-I` flags.
             Defaults to an empty list.
+        linkopts: Additional linker flags (e.g. `.lib` files) contributed by plugins.
+            Defaults to an empty list.
 
     Returns:
-        A struct with `srcs`, `hdrs` and `include_dirs` fields.
+        A struct with `srcs`, `hdrs`, `include_dirs`, and `linkopts` fields.
     """
-    return struct(srcs = srcs, hdrs = hdrs, include_dirs = include_dirs)
+    return struct(srcs = srcs, hdrs = hdrs, include_dirs = include_dirs, linkopts = linkopts)
+
+def windows_runner_mode_options(compilation_mode):
+    """Returns PDB-free runner toolchain/flag overrides for non-dbg builds.
+
+    `compile_and_link_runner` only exposes `linking_outputs.executable` (never
+    the PDB), so any PDB written in `fastbuild` or `opt` is unconsumed and
+    causes `mspdbsrv.exe` / `link.exe` `LNK1285` races when a parallel action
+    aborts a build. In `rules_cc`'s Windows toolchain config, `fastbuild`
+    implies `generate_pdb_file` (causing `configure_features` to reject
+    disabling `generate_pdb_file` alone) and expands `/DEBUG:FASTLINK` after
+    `user_link_flags`, so non-`dbg` builds disable both `fastbuild` and
+    `generate_pdb_file` while keeping `/Od` (in `fastbuild`), `/INCREMENTAL:NO`,
+    and `/DEBUG:NONE`.
+
+    Args:
+        compilation_mode: Bazel `COMPILATION_MODE` string (`fastbuild`, `opt`,
+            or `dbg`).
+
+    Returns:
+        A struct with `unsupported_features`, `compile_flags`, and
+        `link_flags`.
+    """
+    if compilation_mode == "dbg":
+        return struct(
+            unsupported_features = [],
+            compile_flags = [],
+            link_flags = [],
+        )
+    return struct(
+        unsupported_features = ["fastbuild", "generate_pdb_file"],
+        compile_flags = ["/Od"] if compilation_mode == "fastbuild" else [],
+        link_flags = ["/DEBUG:NONE", "/INCREMENTAL:NO"],
+    )
 
 def _compile_windows_runner(
         ctx,
@@ -282,16 +381,14 @@ def _compile_windows_runner(
     header_files = engine.header_files
     wrapper_srcs = engine.wrapper_srcs
 
-    # UNICODE/_UNICODE: use wide-char Win32 APIs (CreateWindowW, RegGetValueW, etc.)
-    # Required by the flutter create runner which uses wchar_t throughout.
-    defines = ["UNICODE", "_UNICODE"]
-    if not is_debug:
-        defines.append("NDEBUG")
+    defines = windows_runner_defines(is_debug)
 
     additional_srcs = list(wrapper_srcs) + list(registrant.srcs)
 
     # The engine header dir is already passed via engine_include_dir for
     # "flutter_windows.h".
+    # Override Bazel's MSVC toolchain default /D_WIN32_WINNT=0x0601 (Win7) to
+    # Windows 10 (0x0A00) without redefinition warnings.
     extra_compile_flags = _windows_runner_include_flags(
         runner.hdrs,
         registrant.hdrs,
@@ -300,10 +397,13 @@ def _compile_windows_runner(
         plugins.include_dirs,
         engine.wrapper_include_dir,
         engine.wrapper_root_dir,
-    )
+    ) + list(WINDOWS_WINNT_COMPILE_FLAGS)
+
+    link_flags = windows_runner_link_flags(getattr(plugins, "linkopts", ()))
 
     # Include registrant, runner, and plugin header directories.
     all_header_files = header_files + registrant.hdrs + runner.hdrs + plugins.hdrs
+    mode_options = windows_runner_mode_options(ctx.var.get("COMPILATION_MODE", "fastbuild"))
 
     return compile_and_link_runner(
         ctx = ctx,
@@ -316,13 +416,14 @@ def _compile_windows_runner(
             include_dir = header_dir,
         ),
         flags = make_runner_flags(
-            compile_flags = extra_compile_flags,
-            link_flags = ["/SUBSYSTEM:WINDOWS", "user32.lib", "ole32.lib", "dwmapi.lib", "shell32.lib", "advapi32.lib"],
+            compile_flags = mode_options.compile_flags + extra_compile_flags,
+            link_flags = mode_options.link_flags + link_flags,
             defines = defines,
         ),
         extras = make_runner_extras(
             additional_srcs = additional_srcs + plugins.srcs,
         ),
+        unsupported_features = mode_options.unsupported_features,
     )
 
 flutter_windows_runner_lib = rule(
@@ -488,22 +589,17 @@ def _flutter_windows_bundle_impl(ctx):
 
     inputs = [config_file, flutter_assets, icu_data, runner_binary] + extra_inputs + native_libs + code_asset_dirs + engine_runtime_files
 
-    dart_exe, dart_vm_files = resolve_exec_dart_vm(ctx)
     ctx.actions.run(
-        executable = dart_exe,
+        executable = ctx.executable._bundle_tool,
         arguments = [
-            ctx.executable._bundle_tool.path,
             "--config",
             config_file.path,
         ],
-        inputs = depset(
-            direct = inputs + [ctx.executable._bundle_tool],
-            transitive = [dart_vm_files],
-        ),
+        inputs = inputs,
         outputs = [bundle_dir],
         mnemonic = "FlutterWindowsBundle",
         progress_message = "Bundling Windows app %s" % ctx.label,
-        toolchain = "@rules_dart//dart:exec_tools_toolchain_type",
+        toolchain = None,
     )
 
     if ctx.attr._desktop_beta_notice[BuildSettingInfo].value:
@@ -542,7 +638,6 @@ flutter_windows_bundle_rule = rule(
     toolchains = [
         "@rules_flutter//flutter:toolchain_type",
         config_common.toolchain_type("@rules_flutter//flutter/private:desktop_engine_toolchain_type", mandatory = False),
-        config_common.toolchain_type("@rules_dart//dart:exec_tools_toolchain_type", mandatory = False),
     ],
     doc = "Assembles a Windows application directory from a pre-compiled runner and flutter_application artifacts.",
 )

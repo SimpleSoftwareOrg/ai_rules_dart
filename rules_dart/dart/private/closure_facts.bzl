@@ -204,6 +204,62 @@ def closure_facts(label, packages, resources, dep_infos, dep_labels):
         merged = tuple(dep_labels),
     )
 
+def extend_closure_facts(base_facts, extra_infos, extra_labels):
+    """Extends an existing facts struct with additional dependency `DartInfo`s.
+
+    Used when a target derives a second `DartInfo` (for example `flutter_library`
+    adding `_sky_engine` to `DartAnalyzableInfo.dart_info`) so it does not
+    rebuild its own records and primary `deps` closure a second time.
+
+    Args:
+      base_facts: The base target's `closure_facts` struct, or None.
+      extra_infos: Additional `DartInfo` providers to merge in.
+      extra_labels: Label strings for `extra_infos`, appended to `merged`.
+
+    Returns:
+      The extended facts struct, or None when `base_facts` or any extra info
+      carries no facts.
+    """
+    if base_facts == None:
+        return None
+    if not extra_infos:
+        return base_facts
+    extra_facts = []
+    for info in extra_infos:
+        facts = facts_of(info)
+        if facts == None:
+            return None
+        extra_facts.append(facts)
+
+    root_names = {name: True for name in base_facts.root_names}
+    embedders = {path: True for path in base_facts.embedders}
+    sky_engines = {path: True for path in base_facts.sky_engines}
+    nested = base_facts.nested_roots
+    native_assets = base_facts.native_assets
+    hook_errors = base_facts.hook_errors
+    for facts in extra_facts:
+        for name in facts.root_names:
+            root_names[name] = True
+        for path in facts.embedders:
+            embedders[path] = True
+        for path in facts.sky_engines:
+            sky_engines[path] = True
+        nested = nested or facts.nested_roots
+        native_assets = native_assets or facts.native_assets
+        hook_errors = hook_errors or facts.hook_errors
+
+    return struct(
+        owners = depset(transitive = [base_facts.owners] + [f.owners for f in extra_facts]),
+        owner_keys = depset(transitive = [base_facts.owner_keys] + [f.owner_keys for f in extra_facts]),
+        root_names = tuple(sorted(root_names.keys())[:2]),
+        embedders = tuple(sorted(embedders.keys())),
+        sky_engines = tuple(sorted(sky_engines.keys())),
+        nested_roots = nested,
+        native_assets = native_assets,
+        hook_errors = hook_errors,
+        merged = base_facts.merged + tuple(extra_labels),
+    )
+
 def facts_of(info):
     """The closure facts of a `DartInfo`, or None when it carries none.
 

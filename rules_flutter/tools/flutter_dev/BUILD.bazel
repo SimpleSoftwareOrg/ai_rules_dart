@@ -18,6 +18,7 @@ write_file(
 _SRCS = glob(["lib/**/*.dart"]) + [":repo_name"]
 
 _DEPS = [
+    "//flutter/private/tools:kernel_seed",
     "@tool_deps//:path",
     "@tool_deps//:yaml",
 ]

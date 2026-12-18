@@ -18,14 +18,37 @@ _RUN_TEST_GROUP_HELPER = """Future<void> _runTestGroup(
   FutureOr<void> Function() testMain,
 ) async {
   Future<void>? pending;
+  var groupExited = false;
   group(name, () {
-    final Object? result = (testMain as dynamic)();
-    if (result is Future) {
-      pending = result.then<void>((_) {});
+    try {
+      final Object? result = (testMain as dynamic)();
+      if (result is Future) {
+        pending = result.then<void>((_) {});
+      }
+    } finally {
+      groupExited = true;
     }
   });
   if (pending != null) {
-    await pending;
+    try {
+      await pending;
+    } on StateError catch (error, stackTrace) {
+      if (groupExited &&
+          error.message.contains('once tests have begun running')) {
+        Error.throwWithStackTrace(
+          StateError(
+            'Multi-file integration test "$name" attempted to register tests '
+            'after its synchronous `group()` body exited (e.g. after an '
+            '`await` in an `async main()`). In multi-file '
+            '`flutter_integration_test` suites, declare all `test()` / '
+            '`testWidgets()` / `group()` calls synchronously and move '
+            'async initialization into `setUpAll()`.',
+          ),
+          stackTrace,
+        );
+      }
+      rethrow;
+    }
   }
 }
 
