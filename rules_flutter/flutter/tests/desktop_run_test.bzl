@@ -12,6 +12,7 @@ def _mock_desktop_bundle_impl(ctx):
         outputs = [bundle_dir],
         command = "mkdir -p \"$1\"",
         arguments = [bundle_dir.path],
+        toolchain = None,
     )
     launcher_info = create_desktop_launcher(
         ctx,
