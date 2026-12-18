@@ -100,15 +100,15 @@ dart_library(
 
 # Shared stock Flutter SDK lookup and `flutter pub get` runner for
 # `flutter_dev`, `apple_pin`, `swiftpm_pin`, `android_pin`, and `//flutter:flutter`.
-dart_library(
+# Its own package: `flutter_dev` also imports `:kernel_seed`, and two Dart
+# packages of one program cannot share this directory as their root.
+alias(
     name = "stock_flutter",
-    package_name = "rules_flutter_stock_flutter",
-    srcs = ["lib/stock_flutter.dart"],
+    actual = "//flutter/private/tools/stock_flutter",
     visibility = [
         "//flutter:__subpackages__",
         "//tools:__subpackages__",
     ],
-    deps = ["@tool_deps//:path"],
 )
 
 # Staged by label into external local-SDK repositories, which run it on the

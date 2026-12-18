@@ -135,12 +135,14 @@ bzl_library(
     name = "apple_pin",
     srcs = ["apple_pin.bzl"],
     visibility = ["//flutter:__subpackages__"],
+    deps = ["@rules_dart//dart:utils"],
 )
 
 bzl_library(
     name = "swiftpm_pin",
     srcs = ["swiftpm_pin.bzl"],
     visibility = ["//flutter:__subpackages__"],
+    deps = ["@rules_dart//dart:utils"],
 )
 
 bzl_library(

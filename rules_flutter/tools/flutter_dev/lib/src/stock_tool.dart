@@ -22,8 +22,8 @@ class StockTool {
   StockTool(
     this.root, {
     this.source = shared.StockFlutterSource.flag,
-    bool? isWindows,
-  }) : _isWindows = isWindows;
+    this._isWindows,
+  });
 
   /// Finds the SDK in lookup order: [flag] (`--bazel-flutter`), IDE shim,
   /// `FLUTTER_ROOT`, `flutter` on `PATH` (matching [wantedVersion] when set),
