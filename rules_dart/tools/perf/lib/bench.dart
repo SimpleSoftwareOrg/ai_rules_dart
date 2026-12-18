@@ -50,7 +50,7 @@ commands:
   generate  write a generated graph workspace (and its stock twin)
             (--libraries=N --shape=deep|wide --lines=N --flutter --package-test
             --binary --out=DIR [--twin=DIR] [--repo=DIR]), or
-            --profile=app61k|app61k-tiny [--seed=N]
+            --profile=app61k|app61k-tiny [--seed=N] [--scale=0.01..1]
             [--rules-archives=dart@0.43.0:sha256-...,flutter@0.48.0:sha256-...]
             --out=DIR: the 61k-file Flutter app (see the perf tier doc)
             [--names=v2|v1]: v2 (default) gives a package its own names plus a
@@ -723,6 +723,7 @@ const _nameKnobs = <_Knob>[
   (flag: 'shared-rate', whole: false, min: 0, max: 1),
   (flag: 'shared-pool', whole: true, min: 1, max: 60),
   (flag: 'seed', whole: true, min: 0, max: 0x7fffffff),
+  (flag: 'scale', whole: false, min: 0.01, max: 1),
 ];
 
 /// The value of knob [flag] in [o], or [fallback] when it is not given; a value that is not a number of the right
@@ -795,7 +796,10 @@ int _generateProfile(_Opts o, String repo) {
     throw UsageError('unknown --profile=$name (app61k, app61k-tiny)');
   }
   final base = name == 'app61k' ? const AppProfile() : const AppProfile.tiny();
-  final seeded = base.withSeed(_knob(o, 'seed', base.seed).toInt());
+  final scale = _knob(o, 'scale', 1).toDouble();
+  final seeded = (scale == 1 ? base : base.scaled(scale)).withSeed(
+    _knob(o, 'seed', base.seed).toInt(),
+  );
   final profile = seeded
       .withStructure(_structure(o))
       .withNames(

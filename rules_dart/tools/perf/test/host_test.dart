@@ -103,6 +103,32 @@ VmRSS:\t   40960 kB
     expect(parseStatusVmHwm('Name:\tfoo\n'), isNull);
   });
 
+  test('classifies a worker by the mnemonic of its log', () {
+    const kernel = [
+      '/sdk/dartaotruntime',
+      '/tools/module_compiler.aot',
+      '--keep-module-min-sources=0',
+      '--max-rss-mb=1536',
+      '--persistent_worker',
+    ];
+    expect(classifyProcess(kernel), 'DartKernel');
+    expect(
+      classifyProcess(
+        kernel,
+        stderrPath: '/ob/bazel-workers/worker-12-DartKernelBig.log',
+      ),
+      'DartKernelBig',
+    );
+    expect(
+      classifyProcess([
+        '/sdk/dartaotruntime',
+        '/tools/kernel_link.aot',
+      ], stderrPath: '/ob/bazel-workers/multiplex-worker-3-DartKernelLink.log'),
+      'DartKernelLink',
+    );
+    expect(classifyProcess(kernel, stderrPath: '/dev/pts/3'), 'DartKernel');
+  });
+
   test('classifies process cmdlines by role/mnemonic', () {
     expect(
       classifyProcess([

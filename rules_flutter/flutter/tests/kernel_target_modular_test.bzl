@@ -3,7 +3,8 @@
 The entry module carries the staged registrant, and the link uses the SDK `flutter` module directly.
 A define stays modular: it is the configuration of the target's `deps`, so every dependency module compiles
 with it, and so does the entry. A closure without `flutter` (so with no plugin) links its modules too,
-and stages nothing at the constant layout.
+and stages nothing at the constant layout. A `dart_library`'s own module and its Flutter module compile
+with one `env`, so they share one `DartKernel` worker key.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
@@ -116,7 +117,25 @@ def _define_modular_impl(ctx):
         asserts.true(env, "-DA=1" in action.argv, "%s compiles with the define: %s" % (name, action.argv))
     return analysistest.end(env)
 
+def _one_worker_key_impl(ctx):
+    """A Dart dependency's own module and its Flutter module compile with one `env`, so one worker key."""
+    env = analysistest.begin(ctx)
+    actions = analysistest.target_under_test(env)[_ActionsInfo].actions
+    modules = [a for a in actions if a.mnemonic == "DartKernel"]
+    flutter = [a for a in modules if _has_output(a, ".flutter.kmod") or _has_output(a, ".flutter_entry.kmod")]
+    dart = [a for a in modules if a not in flutter]
+    asserts.true(env, len(flutter) > 0, "registers Flutter modules")
+    asserts.true(env, len(dart) > 0, "registers the dart_library's own module")
+    envs = {str(sorted(a.env.items())): True for a in modules}
+    asserts.equals(env, 1, len(envs), "Dart and Flutter modules share one env: %s" % envs.keys())
+    return analysistest.end(env)
+
 _no_flutter_test = analysistest.make(_no_flutter_impl, config_settings = _DBG)
+_one_worker_key_test = analysistest.make(
+    _one_worker_key_impl,
+    config_settings = _DBG,
+    extra_target_under_test_aspects = [_inspect_aspect],
+)
 _define_modular_test = analysistest.make(
     _define_modular_impl,
     config_settings = _DBG,
@@ -156,10 +175,18 @@ def kernel_target_modular_test_suite(name):
         tags = ["manual"],
         deps = ["//flutter/tests/registrant_twin_fixture/other"],
     )
+    flutter_kernel_target(
+        name = "_kernel_target_dart_dep",
+        package_name = "inputs_fixture",
+        main = "lib/language_version_main.dart",
+        tags = ["manual"],
+        deps = ["//flutter/tests/layering_fixture/leaf"],
+    )
     _define_modular_test(name = name + "_define", target_under_test = ":_kernel_target_twin_define")
+    _one_worker_key_test(name = name + "_one_worker_key", target_under_test = ":_kernel_target_dart_dep")
     _no_flutter_test(name = name + "_no_twin", target_under_test = ":_kernel_target_no_twin")
     _source_reach_test(name = name + "_source_reach", target_under_test = ":kernel_target_modular_twin")
     native.test_suite(
         name = name,
-        tests = [name + "_define", name + "_no_twin", name + "_source_reach"],
+        tests = [name + "_define", name + "_no_twin", name + "_one_worker_key", name + "_source_reach"],
     )

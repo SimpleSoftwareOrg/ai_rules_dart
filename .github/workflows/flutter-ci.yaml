@@ -57,7 +57,7 @@
 #     the Android workspaces that build from the Gradle model (android_agp8 and android_agp812,
 #     apps on Android Gradle plugin 8 that also run on the emulator; 812 is experimental, android_crashlytics,
 #     android_kotlin_plugins, android_model_red,
-#     android_modules, android_plugins, android_gradle_fallback, android_sharedprefs, android_template,
+#     android_modules, android_plugins, android_git_plugins, android_gradle_fallback, android_sharedprefs, android_template,
 #     stock_dev_loop), other_line, a listed line that is not the default
 #     (the default is the customers' line, Flutter 3.47.7; it selects 3.50.1), and oldest_line, the
 #     oldest listed line (3.44.8): their widget tests, web builds, debug and release APKs and Linux
@@ -967,7 +967,7 @@ jobs:
           "--command=a path pod whose podspec has a prepare_command is refused"
           "--command=a file added to the path plugin without a new pin is refused"
           "--command=a model that lists a file the path plugin does not have is refused"
-          "--command=a plugin from git is refused"
+          "--command=a git plugin without url and resolved-ref is refused"
           "--command=a plugin outside the workspace is refused"
           "--command=a pod whose own module map names a header it does not have is refused"
           "--command=the pin tool still builds while the model is refused"
@@ -1292,7 +1292,7 @@ jobs:
             timeout: 40
           - leg: gradle models 12
             shard: android-models-8
-            folders: e2e/android_gradle_fallback
+            folders: e2e/android_gradle_fallback e2e/android_git_plugins
             timeout: 35
           # An app with Firebase Crashlytics, its debug app run on the emulator.
           - leg: gradle models 11

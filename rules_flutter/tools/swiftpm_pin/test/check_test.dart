@@ -151,7 +151,7 @@ void main() {
     () async {
       final decoded =
           jsonDecode(File(f.model).readAsStringSync()) as Map<String, Object?>;
-      decoded['extra_products'] = <String, Object?>{'extra': <Object?>[]};
+      decoded['future_extra'] = <String, Object?>{'extra': <Object?>[]};
       decoded['future_top'] = 'v1';
       (decoded['inputs']! as Map<String, Object?>)['future_inputs'] = 'x';
       final plugin =
@@ -419,6 +419,47 @@ packages:
         ),
       );
       expect(staleLock.err, contains('bazel run //:swiftpm_pin_macos'));
+    },
+  );
+
+  test(
+    '--check detects added, removed, or changed --extra-product values',
+    () async {
+      // Model pinned without extra_products fails when --extra-product is passed.
+      final RunResult added = await f.run([
+        '--check',
+        '--extra-product',
+        'liba:Unused',
+      ], swift: false);
+      expect(added.code, 1);
+      expect(added.err, contains('swiftpm_model.json is stale'));
+      expect(added.err, contains('extra_products for liba has changed'));
+      expect(added.err, contains('[Unused]'));
+
+      // Re-pin with --extra-product liba:Unused -> --check passes with the same flag.
+      final RunResult pinned = await f.run(['--extra-product', 'liba:Unused']);
+      expect(pinned.code, 0, reason: pinned.err);
+      final RunResult current = await f.run([
+        '--check',
+        '--extra-product',
+        'liba:Unused',
+      ], swift: false);
+      expect(current.code, 0, reason: current.err);
+      expect(current.out, contains('is current'));
+
+      // Removing or changing --extra-product makes --check fail.
+      final RunResult removed = await f.run(['--check'], swift: false);
+      expect(removed.code, 1);
+      expect(removed.err, contains('extra_products for liba has changed'));
+
+      final RunResult changed = await f.run([
+        '--check',
+        '--extra-product',
+        'liba:LibA',
+      ], swift: false);
+      expect(changed.code, 1);
+      expect(changed.err, contains('extra_products for liba has changed'));
+      expect(changed.err, contains('[LibA]'));
     },
   );
 }

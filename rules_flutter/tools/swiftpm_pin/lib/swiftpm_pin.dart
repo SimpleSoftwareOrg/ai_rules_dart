@@ -61,6 +61,12 @@ final ArgParser _parser = ArgParser()
     help:
         'An environment variable name a manifest reads; recorded in the model.',
   )
+  ..addMultiOption(
+    'extra-product',
+    help:
+        'Extra SwiftPM product to resolve from a package a plugin already '
+        'brings in, as <package-identity>:<product>.',
+  )
   ..addFlag(
     'check',
     negatable: false,
@@ -131,10 +137,13 @@ Future<int> swiftpmPin(
       resolvedOverride: options.option('resolved'),
     );
     final String out = p.join(app.dir, outName);
+    final Map<String, List<String>> extraProducts = _parseExtraProducts(
+      options.multiOption('extra-product'),
+    );
     if (options.flag('check')) {
-      return await _check(app, out, target, options, env);
+      return await _check(app, out, target, options, env, extraProducts);
     }
-    return await _pin(app, out, target, options, env);
+    return await _pin(app, out, target, options, env, extraProducts);
   } on PinException catch (e) {
     _err.writeln('swiftpm_pin: ${e.message}');
     return 1;
@@ -147,6 +156,7 @@ Future<int> _check(
   String target,
   ArgResults options,
   Map<String, String> env,
+  Map<String, List<String>> extraProducts,
 ) async {
   final String name = p.basename(out);
   final file = File(out);
@@ -168,7 +178,11 @@ Future<int> _check(
       '$name $problem. Pin again and commit the result: bazel run $target',
     );
   }
-  final List<String> stale = staleness(model as Map<String, Object?>, app);
+  final List<String> stale = staleness(
+    model as Map<String, Object?>,
+    app,
+    extraProducts: extraProducts,
+  );
   if (stale.isNotEmpty) {
     _err.writeln('swiftpm_pin: $name is stale:');
     for (final line in stale) {
@@ -235,6 +249,7 @@ Future<int> _pin(
   String target,
   ArgResults options,
   Map<String, String> env,
+  Map<String, List<String>> extraProducts,
 ) async {
   final int? jobs = int.tryParse(options.option('jobs')!);
   if (jobs == null || jobs < 1) {
@@ -255,6 +270,7 @@ Future<int> _pin(
     jobs: jobs,
     hostInputs: options.multiOption('host-input'),
     hostEnv: options.multiOption('host-env'),
+    extraProducts: extraProducts,
     appleModelPath: app.platform == 'ios'
         ? _adjacentAppleModel(out, app.dir)
         : null,
@@ -277,4 +293,25 @@ String? _adjacentAppleModel(String out, String appDir) {
   final String inApp = p.join(appDir, 'apple_model.json');
   if (File(inApp).existsSync()) return inApp;
   return null;
+}
+
+Map<String, List<String>> _parseExtraProducts(List<String> entries) {
+  final raw = <String, List<String>>{};
+  for (final entry in entries) {
+    final int colon = entry.indexOf(':');
+    if (colon <= 0 || colon == entry.length - 1) {
+      throw PinException(
+        'invalid --extra-product `$entry`: expected <package-identity>:<product>',
+      );
+    }
+    final String identity = entry.substring(0, colon);
+    final String product = entry.substring(colon + 1);
+    if (product.contains(':')) {
+      throw PinException(
+        'invalid --extra-product `$entry`: expected <package-identity>:<product>',
+      );
+    }
+    raw.putIfAbsent(identity, () => <String>[]).add(product);
+  }
+  return normalizeExtraProducts(raw);
 }

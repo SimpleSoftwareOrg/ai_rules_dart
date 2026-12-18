@@ -178,6 +178,7 @@ def _flutter_android_integration_test_impl(ctx):
     setup = _android_integration_test_setup(ctx)
     executable = integration_test_runner_executable(ctx)
     workspace_name = ctx.workspace_name
+    snapshot_files = ctx.files._android_emulator_snapshot
     env = {
         "FLUTTER_INTEGRATION_TEST_PLATFORM": "android",
         "FLUTTER_INTEGRATION_TEST_ANDROID_APK": runfiles_path(setup.apk_file, workspace_name),
@@ -187,6 +188,8 @@ def _flutter_android_integration_test_impl(ctx):
         "FLUTTER_INTEGRATION_TEST_PATH": integration_test_suite_path(ctx, setup.entry_files),
         "FLUTTER_INTEGRATION_TEST_DECLARED_ENV": json.encode(ctx.attr.env),
     }
+    if snapshot_files:
+        env["FLUTTER_INTEGRATION_TEST_ANDROID_SNAPSHOT"] = runfiles_path(snapshot_files[0], workspace_name)
     tag_files = integration_test_env(ctx, env, setup.entry_files)
     providers = integration_test_providers(
         ctx,
@@ -204,7 +207,7 @@ def _flutter_android_integration_test_impl(ctx):
                 ctx.file._android_emulator,
                 ctx.file._android_adb,
                 # lint-allow: depset-flatten a runtime repository's own files, not a Dart closure
-            ] + tag_files + ctx.attr._android_runtime_all_files.files.to_list(),
+            ] + tag_files + snapshot_files + ctx.attr._android_runtime_all_files.files.to_list(),
         ),
     )
 
@@ -253,6 +256,10 @@ _ANDROID_INTEGRATION_TEST_ATTRS = {
     "_android_runtime_all_files": attr.label(
         doc = "Every file of the headless Android runtime, made available in runfiles.",
         default = Label("@flutter_android_headless_runtime//:all_files"),
+    ),
+    "_android_emulator_snapshot": attr.label(
+        doc = "Optional saved AVD snapshot directory when `--@rules_flutter//flutter:android_emulator_snapshot` is enabled.",
+        default = Label("//flutter/private:android_emulator_snapshot_maybe"),
     ),
 }
 _ANDROID_INTEGRATION_TEST_ATTRS.update(PLATFORM_CONSTRAINT_ATTRS)

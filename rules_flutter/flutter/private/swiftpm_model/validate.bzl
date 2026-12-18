@@ -40,6 +40,7 @@ _TOP_KEYS = {
     "roots": True,
     "packages": True,
     "plugins": True,
+    "extra_products": True,
     "sdk_aliases": True,
     "overlap_unchecked": True,
 }
@@ -186,7 +187,8 @@ def _check_target(problems, warnings, file, path, shape_path, target, packages, 
             if products == None:
                 problems.append(_problem(file, dep_path + ".package", "names package %r, which the model does not have." % (pkg_name,)))
             elif type(prod_name) != "string" or prod_name not in products:
-                problems.append(_problem(file, dep_path + ".product", "package %r has no product %r." % (pkg_name, prod_name)))
+                known = ", ".join(sorted(products.keys())) or "(none)"
+                problems.append(_problem(file, dep_path + ".product", "package %r has no product %r (known products: %s)." % (pkg_name, prod_name, known)))
             _record_unknown(warnings, dep, {"product": True, "package": True, "when": True}, dep_path, dep_shape)
         else:
             problems.append(_problem(file, dep_path, "a dependency is a `target`, or a `product` and its `package`."))
@@ -320,13 +322,32 @@ def inspect_model(model, file = "swiftpm_model.json"):
             if type(ref) != "dict" or type(pkg_name) != "string" or pkg_name not in index:
                 problems.append(_problem(file, where + ".package", "names package %r, which the model does not have." % (pkg_name,)))
             elif type(ref.get("name")) != "string" or ref.get("name") not in index[pkg_name]:
-                problems.append(_problem(file, where + ".name", "package %r has no product %r." % (pkg_name, ref.get("name"))))
+                known = ", ".join(sorted(index[pkg_name].keys())) or "(none)"
+                problems.append(_problem(file, where + ".name", "package %r has no product %r (known products: %s)." % (pkg_name, ref.get("name"), known)))
             if type(ref) == "dict":
                 _record_unknown(warnings, ref, _PLUGIN_PRODUCT_KEYS, where, "plugins.*.products[]")
         if type(plugin) == "dict" and "version" in plugin and type(plugin["version"]) != "string":
             problems.append(_problem(file, "plugins.%s.version" % name, "must be a string, it is a %s." % type(plugin["version"])))
         if type(plugin) == "dict" and "own" in plugin:
             _check_package(problems, warnings, file, "plugins.%s.own" % name, "plugins.*.own", plugin["own"], index, False)
+    if "extra_products" in model:
+        extra_products = model["extra_products"]
+        if type(extra_products) != "dict":
+            problems.append(_problem(file, "extra_products", "must be a dict, it is a %s." % type(extra_products)))
+        else:
+            for pkg_id in sorted(extra_products.keys()):
+                where = "extra_products." + pkg_id
+                prods = extra_products[pkg_id]
+                if packages != None and pkg_id not in index:
+                    problems.append(_problem(file, where, "names package %r, which the model does not have." % pkg_id))
+                if type(prods) != "list" or [p for p in prods if type(p) != "string" or not p]:
+                    problems.append(_problem(file, where, "must be a list of product names."))
+                elif packages != None and pkg_id in index:
+                    known_map = index[pkg_id]
+                    for prod in prods:
+                        if prod not in known_map:
+                            known = ", ".join(sorted(known_map.keys())) or "(none)"
+                            problems.append(_problem(file, where, "package %r has no product %r (known products: %s)." % (pkg_id, prod, known)))
     aliases = _need(problems, file, "", model, "sdk_aliases", "dict")
     for package, pods in (aliases or {}).items():
         if packages != None and package not in packages:
