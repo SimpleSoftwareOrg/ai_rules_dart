@@ -723,6 +723,7 @@ _FLUTTER_STARLARK_DATA = [
     "//flutter/tests/lint_baseline_fixture:BUILD.bazel",
     "//flutter/tests/linux_integration_dep:BUILD.bazel",
     "//flutter/tests/linux_plugin_fixture:BUILD.bazel",
+    "//flutter/tests/linux_plugin_fixture/drop_plugin:BUILD.bazel",
     "//flutter/tests/linux_plugin_fixture/plugin:BUILD.bazel",
     "//flutter/tests/lock_plugins_fixture:BUILD.bazel",
     "//flutter/tests/lock_plugins_fixture/overlaid:BUILD.bazel",
