@@ -465,6 +465,18 @@ def _handle_set(state, stmt):
     else:
         state.vars[var_name] = ";".join(vals)
 
+def _handle_list(state, stmt):
+    """Tracks `list(APPEND|PREPEND <var> ...)`, as the `flutter create` plugin template's `PLUGIN_SOURCES`."""
+    if len(stmt.args) < 2 or stmt.args[0].value not in ("APPEND", "PREPEND"):
+        return
+    var_name = _expand_vars(stmt.args[1].value, state.vars)
+    if not var_name or _has_unresolved_expr(var_name):
+        return
+    vals = [_expand_vars(a.value, state.vars) for a in stmt.args[2:]]
+    old = [state.vars[var_name]] if state.vars.get(var_name, "") else []
+    items = old + vals if stmt.args[0].value == "APPEND" else vals + old
+    state.vars[var_name] = ";".join(items)
+
 def _cmake_base_dir(cmake_path):
     """Returns the parent directory of `cmake_path` relative to the package root."""
     norm = cmake_path.replace("\\", "/")
@@ -985,6 +997,8 @@ def _run_cmake_pass(plugin, content, cmake_path, platform):
             _handle_project(state, stmt)
         elif cmd == "set":
             _handle_set(state, stmt)
+        elif cmd == "list":
+            _handle_list(state, stmt)
         elif cmd == "add_library":
             _handle_add_library(state, stmt)
         elif cmd == "target_include_directories":

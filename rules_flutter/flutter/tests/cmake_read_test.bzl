@@ -654,6 +654,58 @@ target_include_directories(${PLUGIN_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/.
     asserts.equals(env, ["src"], wres.extra_includes)
     return unittest.end(env)
 
+def _flutter_plugin_template_list_append_test_impl(ctx):
+    """The CMake files `flutter create -t plugin` writes (Flutter 3.47.7) stay clean on both platforms."""
+    env = unittest.begin(ctx)
+    linux_cmake = """
+cmake_minimum_required(VERSION 3.10)
+set(PROJECT_NAME "tpl_plugin")
+project(${PROJECT_NAME} LANGUAGES CXX)
+set(PLUGIN_NAME "tpl_plugin_plugin")
+list(APPEND PLUGIN_SOURCES
+  "tpl_plugin_plugin.cc"
+)
+add_library(${PLUGIN_NAME} SHARED
+  ${PLUGIN_SOURCES}
+)
+apply_standard_settings(${PLUGIN_NAME})
+set_target_properties(${PLUGIN_NAME} PROPERTIES
+  CXX_VISIBILITY_PRESET hidden)
+target_compile_definitions(${PLUGIN_NAME} PRIVATE FLUTTER_PLUGIN_IMPL)
+target_include_directories(${PLUGIN_NAME} INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(${PLUGIN_NAME} PRIVATE flutter)
+target_link_libraries(${PLUGIN_NAME} PRIVATE PkgConfig::GTK)
+"""
+    lres = read_linux_cmake("tpl_plugin", linux_cmake)
+    asserts.equals(env, [], lres.unsupported)
+    asserts.equals(env, [], lres.outside_srcs)
+    asserts.equals(env, [], lres.extra_includes)
+    windows_cmake = """
+cmake_minimum_required(VERSION 3.14)
+set(PROJECT_NAME "tpl_plugin")
+project(${PROJECT_NAME} LANGUAGES CXX)
+set(PLUGIN_NAME "tpl_plugin_plugin")
+list(APPEND PLUGIN_SOURCES
+  "tpl_plugin_plugin.cpp"
+  "tpl_plugin_plugin.h"
+)
+add_library(${PLUGIN_NAME} SHARED
+  "include/tpl_plugin/tpl_plugin_plugin_c_api.h"
+  "tpl_plugin_plugin_c_api.cpp"
+  ${PLUGIN_SOURCES}
+)
+apply_standard_settings(${PLUGIN_NAME})
+target_include_directories(${PLUGIN_NAME} INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(${PLUGIN_NAME} PRIVATE flutter flutter_wrapper_plugin)
+"""
+    wres = read_windows_cmake("tpl_plugin", windows_cmake)
+    asserts.equals(env, [], wres.unsupported)
+    asserts.equals(env, [], wres.outside_srcs)
+    asserts.equals(env, [], wres.extra_includes)
+    return unittest.end(env)
+
 _url_launcher_windows_test = unittest.make(_url_launcher_windows_test_impl)
 _connectivity_plus_test = unittest.make(_connectivity_plus_test_impl)
 _share_plus_test = unittest.make(_share_plus_test_impl)
@@ -675,6 +727,7 @@ _desktop_drop_outside_srcs_and_includes_test = unittest.make(_desktop_drop_outsi
 _cmake_set_vars_public_includes_and_compaction_test = unittest.make(_cmake_set_vars_public_includes_and_compaction_test_impl)
 _cmake_outside_errors_and_standard_no_outside_test = unittest.make(_cmake_outside_errors_and_standard_no_outside_test_impl)
 _resolve_spoke_cmake_only_and_override_outside_test = unittest.make(_resolve_spoke_cmake_only_and_override_outside_test_impl)
+_flutter_plugin_template_list_append_test = unittest.make(_flutter_plugin_template_list_append_test_impl)
 
 def cmake_read_test_suite(name):
     small_unittest_suite(
@@ -700,4 +753,5 @@ def cmake_read_test_suite(name):
         _cmake_set_vars_public_includes_and_compaction_test,
         _cmake_outside_errors_and_standard_no_outside_test,
         _resolve_spoke_cmake_only_and_override_outside_test,
+        _flutter_plugin_template_list_append_test,
     )
