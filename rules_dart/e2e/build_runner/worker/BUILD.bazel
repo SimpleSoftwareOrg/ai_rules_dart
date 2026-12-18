@@ -103,3 +103,14 @@ dart_test(
         "@rules_dart//dart/runfiles",
     ],
 )
+
+dart_test(
+    name = "runner_cleanup_test",
+    size = "small",
+    main = "runner_cleanup_test.dart",
+    deps = [
+        "@pub_deps//:path",
+        "@pub_deps//:test",
+        "@pub_deps//build_runner:runner_lib",
+    ],
+)

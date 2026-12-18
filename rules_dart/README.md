@@ -1328,8 +1328,8 @@ Both run as persistent workers that keep state between requests:
   only). Override the directory or disk budget
   with later `--worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir=<dir>` or
   `--worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir-mb=N` flags; to
-  disable the disk tier, copy the remaining `consumer_big_module.bazelrc` lines
-  into your `.bazelrc` without `--analysis-cache-dir` (or pass
+  disable the disk tier while keeping memory caching, pass
+  `--worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir=` (or pass
   `--worker_extra_flag=DartAnalyzeBig=--analysis-cache-mb=0` to turn off the
   store altogether).
 
