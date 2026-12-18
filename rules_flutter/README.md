@@ -235,7 +235,7 @@ On Windows, one `.bazelrc` setting is recommended so Bazel creates real symlinks
 startup --windows_enable_symlinks
 ```
 
-Import `@rules_dart//dart:consumer.bazelrc` (recommended Bazel flags and conservative worker pool caps) from `.bazelrc`; on large workspaces also consider `startup --host_jvm_args=-Xmx2g` and `-XX:+UseG1GC` (and `dart/consumer_big_module.bazelrc`), or import `@rules_dart//dart:consumer_low_ram.bazelrc` on 4-8 GB hosts. See [Recommended Bazel settings](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_dart/README.md#recommended-bazel-settings) in rules_dart's README.
+Import `@rules_dart//dart:consumer.bazelrc` (recommended Bazel flags and conservative worker pool caps) from `.bazelrc`; on large workspaces also consider `dart/consumer_big_module.bazelrc`, or import `@rules_dart//dart:consumer_low_ram.bazelrc` on 4-8 GB hosts. See [Recommended Bazel settings](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_dart/README.md#recommended-bazel-settings) in rules_dart's README.
 
 For iOS and macOS, a cache flag makes the first build several times faster (`e2e/hello_world`'s first iOS build: about 480 s to 133 s on 3 CPUs) at the cost of C-family `layering_check` on macOS: `common --repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0`. See [A faster first build without a cache](docs/ios-build-cache.md#a-faster-first-build-without-a-cache) before you add it.
 
