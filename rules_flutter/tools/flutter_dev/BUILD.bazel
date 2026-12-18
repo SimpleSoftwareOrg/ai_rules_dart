@@ -18,6 +18,7 @@ write_file(
 _SRCS = glob(["lib/**/*.dart"]) + [":repo_name"]
 
 _DEPS = [
+    "//flutter/private/tools:kernel_seed",
     "@tool_deps//:path",
     "@tool_deps//:yaml",
 ]
@@ -73,6 +74,7 @@ _KERNEL_TESTS = [
     # ios_app_test makes read-only files with `chmod`.
     target_compatible_with = _NOT_WINDOWS if name in [
         "agent_e2e_test",
+        "desktop_launch_test",
         "flutter_dev_test",
         "ios_app_test",
     ] else [],
@@ -81,12 +83,14 @@ _KERNEL_TESTS = [
         "@tool_deps//:test",
     ] + (["@tool_deps//:path"] if name in [
         "agent_e2e_test",
+        "desktop_launch_test",
         "entry_test",
     ] else []),
 ) for name in [
     "agent_e2e_test",
     "build_events_test",
     "defines_test",
+    "desktop_launch_test",
     "entry_test",
     "flutter_dev_test",
     "ios_app_test",

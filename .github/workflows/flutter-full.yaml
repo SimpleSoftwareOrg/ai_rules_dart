@@ -612,12 +612,12 @@ jobs:
       # unmapped-spoke refusals.
       - name: Run e2e/integration_ios
         if: ${{ !cancelled() && contains(matrix.named, ' integration_ios ') }}
-        run: bazel run //tools/e2e_runner -- --workspace=e2e/integration_ios --bazel=bazel
+        run: .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/integration_ios --bazel=bazel
       # The drive_ios spec: the passing driver's test passes, the failing
       # driver's test fails with the driver's DRIVE_RED_MUST_FAIL line.
       - name: Run e2e/drive_ios
         if: ${{ !cancelled() && contains(matrix.named, ' drive_ios ') }}
-        run: bazel run //tools/e2e_runner -- --workspace=e2e/drive_ios --bazel=bazel
+        run: .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/drive_ios --bazel=bazel
       # The ios_lock_refusals spec's Mac commands, on 3.47.7 and 3.50.1: the tests pass, a wildcard
       # build of the workspace succeeds (3.47.7 only), the three refusals fire where a build on a Mac
       # reaches them (no `--config`, the Mac's own Xcode), and the apps build for the simulator. The
@@ -626,7 +626,7 @@ jobs:
       - name: Run e2e/ios_lock_refusals
         if: ${{ !cancelled() && contains(matrix.named, ' ios_lock_refusals ') }}
         run: >
-          bazel run //tools/e2e_runner -- --workspace=e2e/ios_lock_refusals --bazel=bazel
+          .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/ios_lock_refusals --bazel=bazel
           "--command=the tests pass on this host"
           "--command=a wildcard build of the workspace with the README example succeeds on this host"
           "--command=on a Mac, a macOS build of firebase_core is refused where it reaches the plugin's macOS side"
@@ -643,18 +643,18 @@ jobs:
         if: ${{ !cancelled() && contains(matrix.named, ' swiftpm_model_reader ') }}
         run: |
           e2e/swiftpm_model_reader/check_fetches.sh bazel
-          bazel run //tools/e2e_runner -- --workspace=e2e/swiftpm_model_reader --bazel=bazel
+          .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/swiftpm_model_reader --bazel=bazel
       # The smoke spec, as ci.yaml's deferred e2e-macos-toolchain job runs it:
       # `bazel test //...` plus its red paths (the undeclared-import compile
       # must fail on the guard refusal).
       - name: Run e2e/smoke
         if: ${{ !cancelled() && contains(matrix.named, ' smoke ') }}
-        run: bazel run //tools/e2e_runner -- --workspace=e2e/smoke --bazel=bazel
+        run: .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/smoke --bazel=bazel
       # Build hooks on a Mac: a `flutter_test` and a macOS app (debug and release) run them and
       # load their libraries, and the app is launched (the spec's macOS commands).
       - name: Run e2e/build_hooks
         if: ${{ !cancelled() && contains(matrix.named, ' build_hooks ') }}
-        run: bazel run //tools/e2e_runner -- --workspace=e2e/build_hooks --bazel=bazel
+        run: .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/build_hooks --bazel=bazel
       # ---- The Apple model (docs/apple-model.md, docs/ios-pods-from-model.md), one leg per
       # workspace and Flutter line. The workspaces are committed on 3.47.7; on 3.50.1 they take
       # `line_3_50/pubspec.lock` and that toolchain, and the one pinned model serves both lines.
@@ -694,18 +694,18 @@ jobs:
         if: ${{ !cancelled() && contains(matrix.named, ' ios_spm_model ') }}
         run: |
           (cd e2e/ios_spm_model && flutter pub get)
-          bazel run //tools/e2e_runner -- --workspace=e2e/ios_spm_model --bazel=bazel
+          .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/ios_spm_model --bazel=bazel
       # The same app's device build in release and its build on Flutter 3.50.1: nightly, as device builds are.
       - name: Run e2e/ios_spm_model (e2e_nightly.yaml)
         if: ${{ !cancelled() && contains(matrix.named, ' ios_spm_model_nightly ') }}
-        run: bazel run //tools/e2e_runner -- --workspace=e2e/ios_spm_model --spec=e2e/ios_spm_model/e2e_nightly.yaml --bazel=bazel
+        run: .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/ios_spm_model --spec=e2e/ios_spm_model/e2e_nightly.yaml --bazel=bazel
       # One app with a plugin from SwiftPM packages and one from pods. Nightly: 22 min on a hosted runner,
       # and each half has its per-merge leg (`swiftpm`, `ios_pods`).
       - name: Run e2e/ios_mixed
         if: ${{ !cancelled() && contains(matrix.named, ' ios_mixed ') }}
         run: |
           (cd e2e/ios_mixed && flutter pub get)
-          bazel run //tools/e2e_runner -- --workspace=e2e/ios_mixed --bazel=bazel
+          .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/ios_mixed --bazel=bazel
       # The pin (e2e/apple_pin): on a Mac without Docker `bazel run //:apple_pin` runs CocoaPods
       # with the runner's Ruby under the pin's own Gemfile.lock and must give the model the Linux
       # container wrote, byte for byte. The spec (current; the pin gives the model and Podfile.lock
@@ -754,7 +754,7 @@ jobs:
         continue-on-error: true
         run: |
           set +e
-          bazel run //tools/e2e_runner -- --workspace=e2e/apple_pin --bazel=bazel 2>&1 | tee "$OUT/spec.log"
+          .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/apple_pin --bazel=bazel 2>&1 | tee "$OUT/spec.log"
           status=${PIPESTATUS[0]}
           set -e
           if [ "$status" = 0 ]; then
@@ -807,7 +807,7 @@ jobs:
         run: |
           set +e
           start=$(date +%s)
-          bazel run //:apple_pin -- --reproduce 2>&1 | tee "$OUT/warm.log"
+          ../../.github/scripts/e2e_with_fetch_retry.sh bazel run //:apple_pin -- --reproduce 2>&1 | tee "$OUT/warm.log"
           status=${PIPESTATUS[0]}
           set -e
           git status --short . > "$OUT/warm.status"
@@ -832,7 +832,7 @@ jobs:
           echo "pod on PATH: $(command -v pod), $(pod --version 2>&1 | tail -1)" | tee "$OUT/path.log"
           rm -f "$OUT/runner-pod-called.txt"
           set +e
-          bazel run //:apple_pin -- --reproduce >> "$OUT/path.log" 2>&1
+          ../../.github/scripts/e2e_with_fetch_retry.sh bazel run //:apple_pin -- --reproduce >> "$OUT/path.log" 2>&1
           status=$?
           set -e
           cat "$OUT/path.log"
@@ -2851,7 +2851,7 @@ jobs:
             echo "::group::e2e/$ws"
             # At most two persistent worker JVMs at a time (the default is four
             # of each mnemonic): see the bazelrc input of setup-bazel above.
-            if (cd "e2e/$ws" && bazel test //... --test_output=errors --worker_max_instances=2); then
+            if (cd "e2e/$ws" && ../../.github/scripts/e2e_with_fetch_retry.sh bazel test //... --test_output=errors --worker_max_instances=2); then
               echo "PASS e2e/$ws"
             else
               echo "FAIL e2e/$ws"
@@ -2886,7 +2886,7 @@ jobs:
       # plugin fails the job, and a later item flips the expectation in
       # e2e/ios_plugin_matrix/e2e.yaml.
       - name: Run e2e/ios_plugin_matrix
-        run: bazel run //tools/e2e_runner -- --workspace=e2e/ios_plugin_matrix --bazel=bazel
+        run: .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/ios_plugin_matrix --bazel=bazel
       - name: Report cache sizes
         if: always()
         run: du -sh ~/.cache/bazel-disk ~/.cache/bazel-repo 2>/dev/null || true
@@ -2959,7 +2959,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: bazel test //:app_test without no-sandbox (e2e/integration_android)
         working-directory: rules_flutter/e2e/integration_android
-        run: bazel test //:app_test --modify_execution_info=TestRunner=-no-sandbox --strategy=TestRunner=linux-sandbox --nocache_test_results --test_output=all
+        run: ../../.github/scripts/android_stall_watchdog.sh ../../.github/scripts/e2e_with_fetch_retry.sh bazel test //:app_test --modify_execution_info=TestRunner=-no-sandbox --strategy=TestRunner=linux-sandbox --nocache_test_results --test_output=all
   # Nightly hot-reload e2e driver (issue #499): runs on Linux desktop under Xvfb
   # for both the default Flutter line (3.47.9) and the newest listed line
   # (3.50.3), plus a red case where hot reload is broken on purpose.

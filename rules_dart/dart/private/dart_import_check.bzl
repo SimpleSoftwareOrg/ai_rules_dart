@@ -139,11 +139,12 @@ def _declare_check(ctx, tool, runtime, request):
     args.add("--output", stamp)
     ctx.actions.run(
         executable = runtime,
-        arguments = [tool.path, args],
+        arguments = [_file_args(ctx, tool), args],
         inputs = depset(direct = request.srcs + [tool]),
         outputs = [stamp],
         mnemonic = "DartImportCheck",
         progress_message = "Checking Dart imports of %s" % label,
+        execution_requirements = {"supports-path-mapping": "1"},
         use_default_shell_env = False,
         toolchain = "//dart:exec_tools_toolchain_type",
     )
@@ -299,3 +300,9 @@ def executable_import_check(ctx, own_record, linked = False):
             direct_packages = _direct_packages(ctx.attr.deps),
         )))
     return depset(direct = stamps, transitive = [] if linked else _reached_stamps(ctx.attr.deps))
+
+def _file_args(ctx, f):
+    """`f`'s path as an `Args` of the File, which path mapping can map."""
+    args = ctx.actions.args()
+    args.add(f)
+    return args

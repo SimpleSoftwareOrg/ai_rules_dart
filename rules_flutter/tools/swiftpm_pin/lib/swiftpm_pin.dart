@@ -28,8 +28,16 @@ final ArgParser _parser = ArgParser()
   )
   ..addOption(
     'out',
-    help: 'The model file, relative to the app.',
+    help:
+        'The model file, relative to the app. Default: swiftpm_model.json '
+        '(or swiftpm_model_macos.json with --platform=macos).',
     defaultsTo: 'swiftpm_model.json',
+  )
+  ..addOption(
+    'platform',
+    help: 'Apple platform to pin: ios or macos.',
+    allowed: ['ios', 'macos'],
+    defaultsTo: 'ios',
   )
   ..addOption(
     'target',
@@ -38,7 +46,9 @@ final ArgParser _parser = ArgParser()
   )
   ..addOption(
     'resolved',
-    help: "The app's Package.resolved, relative to the app. Default: the one Xcode writes in ios/Runner.xcworkspace.",
+    help:
+        "The app's Package.resolved, relative to the app. Default: the one Xcode writes in "
+        'ios/Runner.xcworkspace or macos/Runner.xcworkspace.',
   )
   ..addMultiOption(
     'host-input',
@@ -50,6 +60,12 @@ final ArgParser _parser = ArgParser()
     'host-env',
     help:
         'An environment variable name a manifest reads; recorded in the model.',
+  )
+  ..addMultiOption(
+    'extra-product',
+    help:
+        'Extra SwiftPM product to resolve from a package a plugin already '
+        'brings in, as <package-identity>:<product>.',
   )
   ..addFlag(
     'check',
@@ -106,16 +122,28 @@ Future<int> swiftpmPin(
     }
     final String? workspace = env['BUILD_WORKSPACE_DIRECTORY'];
     if (workspace == null) throw PinException('run this with `bazel run`');
+    final String platform = options.option('platform')!;
+    final String outName = options.wasParsed('out')
+        ? options.option('out')!
+        : (platform == 'macos'
+              ? 'swiftpm_model_macos.json'
+              : 'swiftpm_model.json');
+    final String target = options.wasParsed('target')
+        ? options.option('target')!
+        : (platform == 'macos' ? '//:swiftpm_pin_macos' : '//:swiftpm_pin');
     final app = App(
       p.normalize(p.join(workspace, options.option('app'))),
+      platform: platform,
       resolvedOverride: options.option('resolved'),
     );
-    final String out = p.join(app.dir, options.option('out'));
-    final String target = options.option('target')!;
+    final String out = p.join(app.dir, outName);
+    final Map<String, List<String>> extraProducts = _parseExtraProducts(
+      options.multiOption('extra-product'),
+    );
     if (options.flag('check')) {
-      return await _check(app, out, target, options, env);
+      return await _check(app, out, target, options, env, extraProducts);
     }
-    return await _pin(app, out, target, options, env);
+    return await _pin(app, out, target, options, env, extraProducts);
   } on PinException catch (e) {
     _err.writeln('swiftpm_pin: ${e.message}');
     return 1;
@@ -128,6 +156,7 @@ Future<int> _check(
   String target,
   ArgResults options,
   Map<String, String> env,
+  Map<String, List<String>> extraProducts,
 ) async {
   final String name = p.basename(out);
   final file = File(out);
@@ -144,12 +173,16 @@ Future<int> _check(
       '$out does not exist or is not JSON. Pin and commit the result: bazel run $target',
     );
   }
-  if (schemaProblem(model) case final String problem) {
+  if (schemaProblem(model, target: target) case final String problem) {
     throw PinException(
       '$name $problem. Pin again and commit the result: bazel run $target',
     );
   }
-  final List<String> stale = staleness(model as Map<String, Object?>, app);
+  final List<String> stale = staleness(
+    model as Map<String, Object?>,
+    app,
+    extraProducts: extraProducts,
+  );
   if (stale.isNotEmpty) {
     _err.writeln('swiftpm_pin: $name is stale:');
     for (final line in stale) {
@@ -216,6 +249,7 @@ Future<int> _pin(
   String target,
   ArgResults options,
   Map<String, String> env,
+  Map<String, List<String>> extraProducts,
 ) async {
   final int? jobs = int.tryParse(options.option('jobs')!);
   if (jobs == null || jobs < 1) {
@@ -236,7 +270,10 @@ Future<int> _pin(
     jobs: jobs,
     hostInputs: options.multiOption('host-input'),
     hostEnv: options.multiOption('host-env'),
-    appleModelPath: _adjacentAppleModel(out, app.dir),
+    extraProducts: extraProducts,
+    appleModelPath: app.platform == 'ios'
+        ? _adjacentAppleModel(out, app.dir)
+        : null,
     log: (line) => _err.writeln('swiftpm_pin: $line'),
   );
   final PinResult result = await pin.run();
@@ -256,4 +293,25 @@ String? _adjacentAppleModel(String out, String appDir) {
   final String inApp = p.join(appDir, 'apple_model.json');
   if (File(inApp).existsSync()) return inApp;
   return null;
+}
+
+Map<String, List<String>> _parseExtraProducts(List<String> entries) {
+  final raw = <String, List<String>>{};
+  for (final entry in entries) {
+    final int colon = entry.indexOf(':');
+    if (colon <= 0 || colon == entry.length - 1) {
+      throw PinException(
+        'invalid --extra-product `$entry`: expected <package-identity>:<product>',
+      );
+    }
+    final String identity = entry.substring(0, colon);
+    final String product = entry.substring(colon + 1);
+    if (product.contains(':')) {
+      throw PinException(
+        'invalid --extra-product `$entry`: expected <package-identity>:<product>',
+      );
+    }
+    raw.putIfAbsent(identity, () => <String>[]).add(product);
+  }
+  return normalizeExtraProducts(raw);
 }

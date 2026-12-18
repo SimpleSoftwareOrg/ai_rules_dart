@@ -27,9 +27,25 @@ commands:
   - name: the build number flag changes the app and its extensions together
     run: bazel test //:verify_macos_extensions_test --test_output=errors --@rules_flutter//flutter:build_number=128 --test_env=EXPECTED_BUILD_NUMBER=128
     min_tests_executed: 1
+  - name: app_symbols fails in an action when split_debug_info is off
+    os: [macos]
+    run: bazel build //:app_symbols
+    expect:
+      non_zero: true
+      output_contains: 'set split_debug_info = True on :app_flutter'
+  - name: app_release_symbols fails in an action in debug mode
+    os: [macos]
+    run: bazel build -c dbg //:app_release_symbols
+    expect:
+      non_zero: true
+      output_contains: 'debug builds have no Dart symbols'
   # :app_hooks carries objective_c's library (its own build hook) and
   # sqlite3's, signed, and launched it calls both.
   - name: a macOS app with build hooks runs
     os: [macos]
     run: bazel test //:verify_macos_hooks_app_test --test_tag_filters= --strategy=TestRunner=standalone --test_output=errors
+    min_tests_executed: 1
+  - name: obfuscated macOS release stack trace decodes with app_release_symbols
+    os: [macos]
+    run: bazel test //:verify_macos_release_stack_trace_test --test_tag_filters= --strategy=TestRunner=standalone --test_output=errors
     min_tests_executed: 1

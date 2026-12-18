@@ -1,6 +1,7 @@
 """The pin step of the Android model as a runnable target."""
 
 load("@rules_java//java:java_binary.bzl", "java_binary")
+load(":rules.bzl", "rdf_android_tool")
 
 def flutter_android_pin(name = "android_pin", out = "android_model.json", variants = [], gradle_fallback = [], ignored_gradle_plugins = [], ignored_gradle_tasks = [], init_scripts = [], **kwargs):
     """`bazel run //:android_pin`: Gradle writes the app's Android model, once.
@@ -69,10 +70,17 @@ def flutter_android_pin(name = "android_pin", out = "android_model.json", varian
     for script in init_scripts:
         args += ["--init-extra", "$(rootpath %s)" % script]
     java_binary(
-        name = name,
+        name = name + "_raw",
         main_class = "rules_flutter.android.Pin",
         runtime_deps = [Label("//flutter/private/android_model/tools:pin_lib")],
+        tags = ["manual"],
+        visibility = ["//visibility:private"],
+    )
+    tool_kwargs = {k: v for k, v in kwargs.items()}
+    rdf_android_tool(
+        name = name,
+        binary = ":" + name + "_raw",
         data = [init] + init_scripts,
         args = args,
-        **kwargs
+        **tool_kwargs
     )

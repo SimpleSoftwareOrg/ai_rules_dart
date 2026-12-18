@@ -7,10 +7,15 @@ import 'package:flutter/material.dart';
 /// its package (`vendor/lib/`) rather than at the package root. Opened by bare
 /// file name, so this resolves only if the bundle put the library directly in
 /// `Contents/Frameworks/`.
-final int Function(int, int) _sub = DynamicLibrary.open('libsub.dylib')
-    .lookupFunction<Int32 Function(Int32, Int32), int Function(int, int)>(
-      'sub',
-    );
+final int Function(int, int) _sub = DynamicLibrary.open(
+  'libsub.dylib',
+).lookupFunction<Int32 Function(Int32, Int32), int Function(int, int)>('sub');
+
+@pragma('vm:never-inline')
+String _macosExampleStackTraceCanary() {
+  final trace = StackTrace.current.toString();
+  return trace.isEmpty ? '<empty>' : trace;
+}
 
 void main() {
   final result = add(3, 4);
@@ -19,6 +24,16 @@ void main() {
   // verify_macos_app_test reads this line off the app's stdout: the proof that
   // both bundled native libraries loaded and answered.
   debugPrint('macos_example_native sum=$result difference=$difference');
+
+  // verify_macos_release_stack_trace_test captures this obfuscated release
+  // stack trace and decodes it with :app_release_symbols.
+  debugPrint('MACOS_EXAMPLE_STACK_BEGIN');
+  for (final line in _macosExampleStackTraceCanary().split('\n')) {
+    if (line.isNotEmpty) {
+      debugPrint('MACOS_EXAMPLE_STACK_LINE $line');
+    }
+  }
+  debugPrint('MACOS_EXAMPLE_STACK_END');
 
   runApp(MyApp(result: result, difference: difference));
 }
@@ -54,14 +69,8 @@ class MyApp extends StatelessWidget {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Text(
-                '3 + 4 = $result',
-                style: const TextStyle(fontSize: 32),
-              ),
-              Text(
-                '7 - 4 = $difference',
-                style: const TextStyle(fontSize: 32),
-              ),
+              Text('3 + 4 = $result', style: const TextStyle(fontSize: 32)),
+              Text('7 - 4 = $difference', style: const TextStyle(fontSize: 32)),
               // Renders the E2E_MESSAGE dart-define (empty without one).
               // dart_defines_e2e_test asserts the value before AND after a
               // hot reload — the reload must not lose the define.
@@ -76,9 +85,8 @@ class MyApp extends StatelessWidget {
               // asset_reload_e2e_test edits the file on disk and asserts the
               // text changes without the app restarting.
               FutureBuilder<String>(
-                future: DefaultAssetBundle.of(
-                  context,
-                ).loadString('assets/message.txt'),
+                future: DefaultAssetBundle.of(context)
+                    .loadString('assets/message.txt'),
                 builder: (context, snapshot) => Text(
                   snapshot.data?.trim() ?? '',
                   key: const ValueKey('e2e_asset_label'),

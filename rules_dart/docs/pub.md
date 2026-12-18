@@ -92,12 +92,16 @@ Besides one target per package, every `pub.from_lock()` hub has:
 
 - `@<hub>//:package_graph.json`: the lock's package graph, in the shape of
   pub's `.dart_tool/package_graph.json`;
-- `@<hub>//build_runner`: the runner `dart_build_runner` uses, compiled from
-  the lock's `build_runner` and every package of the lock that defines
-  builders. `@<hub>//build_runner:runner` is the runner binary and
-  `@<hub>//build_runner:sdk_summary` its plain Dart SDK summary.
+- `@<hub>//build_runner`: the runner `dart_build_runner` uses, compiled as a
+  JIT `kernel` from the lock's `build_runner` and every package of the lock
+  that defines builders (pass `build_runner_aot = True` on `pub.from_lock()`
+  to compile it ahead of time as an `aot-snapshot` for lower worker memory use
+  when no builder requires `dart:mirrors`). `@<hub>//build_runner:runner` is
+  the runner target (`DefaultInfo.executable` is the launcher; `DefaultInfo.files`
+  is `runner.aot` when `build_runner_aot = True`) and
+  `@<hub>//build_runner:sdk_summary` is its plain Dart SDK summary.
 
-A lock without `build_runner`, or with one older than 2.16.1, still gets these
+A lock without `build_runner`, or with one older than 2.15.1, still gets these
 three targets: they fail with a message when a target uses them. See
 [build_runner.md](build_runner.md).
 

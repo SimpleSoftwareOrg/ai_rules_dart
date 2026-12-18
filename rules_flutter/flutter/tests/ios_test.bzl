@@ -3,8 +3,13 @@
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("@rules_apple//apple:ios.bzl", "ios_framework")
 load("@rules_apple//apple:providers.bzl", "AppleFrameworkImportInfo")
 load("@rules_apple//apple:versioning.bzl", "apple_bundle_version")
+load("@rules_apple//apple:xcarchive.bzl", "xcarchive")
+
+# buildifier: disable=bzl-visibility
+load("@rules_apple//apple/internal:providers.bzl", "AppleDsymBundleInfo")
 load("@rules_cc//cc:objc_library.bzl", "objc_library")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load(
@@ -344,15 +349,20 @@ def _default_macro_kinds(fg_name, eng_name, reg_name, rl_name, pl_name, app_name
     return {
         "__%s_intermediates" % fg_name: "flutter_ios_application",
         "__%s_framework" % fg_name: "flutter_ios_framework",
+        "__%s_dsyms" % fg_name: "filegroup",
+        "__%s_dsym_dep" % fg_name: "flutter_ios_dsym_dep",
         fg_name: "apple_dynamic_framework_import",
         eng_name: "apple_dynamic_xcframework_import",
         reg_name: "flutter_ios_registrant",
+        "_%s__engine_dsym_dep" % rl_name: "flutter_ios_dsym_dep",
         "_%s__apple_plugins_aggregator" % rl_name: "flutter_apple_plugins_aggregator",
         rl_name: "swift_library",
         pl_name: "swift_library",
         "__%s_registrant" % app_name: "flutter_ios_registrant",
         "__%s_intermediates" % app_name: "flutter_ios_application",
         "__%s_app_framework" % app_name: "flutter_ios_framework",
+        "__%s_app_dsyms" % app_name: "filegroup",
+        "__%s_app_dsym_dep" % app_name: "flutter_ios_dsym_dep",
         "__%s_split_debug_assets" % app_name: "filegroup",
         "__%s_split_debug_assets_group" % app_name: "apple_resource_group",
         "__%s_app_bundle" % app_name: "apple_dynamic_framework_import",
@@ -361,15 +371,18 @@ def _default_macro_kinds(fg_name, eng_name, reg_name, rl_name, pl_name, app_name
         "__%s_hook_frameworks" % app_name: "filegroup",
         "__%s_hook_frameworks_group" % app_name: "apple_resource_group",
         "__%s_privacy_manifests" % app_name: "flutter_ios_privacy_manifests",
+        "__%s_engine_dsym_dep" % app_name: "flutter_ios_dsym_dep",
         "__%s_apple_plugins" % app_name: "flutter_apple_plugins_aggregator",
         "__%s_runner" % app_name: "swift_library",
         app_name + "_version": "flutter_apple_bundle_version",
+        "__%s_info_plist" % app_name: "flutter_apple_plist_values_internal",
         "__%s_info_plist_version" % app_name: "flutter_apple_info_plist_version",
         "__%s_device_capabilities" % app_name: "_write_file",
         "__%s_info_plist_device" % app_name: "flutter_plist_merge",
         "__%s_info_plist_base" % app_name: "alias",
         "__%s_info_plist_dev" % app_name: "flutter_plist_merge",
         app_name: "ios_application",
+        app_name + "_symbols": "flutter_apple_symbols",
     }
 
 def _runner_provided_plugins_test_impl(ctx):
@@ -633,7 +646,7 @@ def _bundling_tests(name):
         if k not in before_default
     }
     expected_default_kinds = _default_macro_kinds(fg_name, eng_name, reg_name, rl_name, pl_name, app_name)
-    public_names = [fg_name, eng_name, reg_name, rl_name, pl_name, app_name, app_name + "_version"]
+    public_names = [fg_name, eng_name, reg_name, rl_name, pl_name, app_name, app_name + "_version", app_name + "_symbols"]
     default_visibility_problems = []
     for k in created_default:
         rule = after_default[k]
@@ -1582,12 +1595,357 @@ def ios_test_suite(name):
         _registrant_tests(name) +
         _signing_tests(name) +
         _registrant_seam_tests(name) +
-        _ios_min_os_comparison_tests(name)
+        _ios_min_os_comparison_tests(name) +
+        _dsym_tests(name)
     )
     native.test_suite(
         name = name,
         tests = [":" + t for t in tests],
     )
+
+def _dsym_config(generate_dsym, cpus = "arm64"):
+    return {
+        "//command_line_option:apple_generate_dsym": generate_dsym,
+        "//command_line_option:compilation_mode": "opt",
+        "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:macos_arm64"))],
+        "//command_line_option:ios_multi_cpus": [cpus],
+        "//command_line_option:platforms": str(Label("//flutter/platforms:ios_arm64")),
+        "//command_line_option:xcode_version_config": str(Label("//flutter/tests:ios_test_fake_xcode_config")),
+        str(Label("//flutter:profile")): False,
+    }
+
+def _framework_dsym_off_test_impl(ctx):
+    """Without `--apple_generate_dsym`, no dSYM or extra strip action runs."""
+    env = analysistest.begin(ctx)
+    tut = analysistest.target_under_test(env)
+    actions = analysistest.target_actions(env)
+    mnemonics = [a.mnemonic for a in actions]
+    asserts.false(env, "FlutterIOSAppDsym" in mnemonics, "unexpected dsymutil action when flag is off: %s" % (mnemonics,))
+    asserts.false(env, "FlutterIOSAppStrip" in mnemonics, "unexpected split strip action when flag is off: %s" % (mnemonics,))
+    retag = [a for a in actions if a.mnemonic == "FlutterIOSRetagDylib"]
+    asserts.equals(env, 1, len(retag), "expected one FlutterIOSRetagDylib action")
+    if retag:
+        asserts.true(env, "--strip-symbols" in retag[0].argv, "expected --strip-symbols in single retag pass")
+    asserts.equals(env, [], tut[OutputGroupInfo].dsyms.to_list())
+    asserts.equals(env, [], tut[AppleFrameworkImportInfo].dsym_imports.to_list())
+    asserts.equals(env, [], tut[AppleDsymBundleInfo].transitive_dsyms.to_list())
+    return analysistest.end(env)
+
+def _framework_dsym_on_test_impl(ctx):
+    """With `--apple_generate_dsym`, `dsymutil` runs before stripping and reads `aot_object`."""
+    env = analysistest.begin(ctx)
+    tut = analysistest.target_under_test(env)
+    actions = analysistest.target_actions(env)
+
+    retag = [a for a in actions if a.mnemonic == "FlutterIOSRetagDylib"]
+    dsym = [a for a in actions if a.mnemonic == "FlutterIOSAppDsym"]
+    strip = [a for a in actions if a.mnemonic == "FlutterIOSAppStrip"]
+    asserts.equals(env, 1, len(retag), "expected one FlutterIOSRetagDylib action")
+    asserts.equals(env, 1, len(dsym), "expected one FlutterIOSAppDsym action")
+
+    if ctx.attr.expect_strip:
+        asserts.equals(env, 1, len(strip), "expected one FlutterIOSAppStrip action after dsymutil")
+    else:
+        asserts.equals(env, 0, len(strip), "must not strip when aot_strip is False")
+
+    if retag and dsym:
+        asserts.false(env, "--strip-symbols" in retag[0].argv, "first retag pass must keep symbols for dsymutil")
+        retag_out = retag[0].outputs.to_list()[0]
+        dsym_inputs = dsym[0].inputs.to_list()
+        dsym_out = dsym[0].outputs.to_list()[0]
+        asserts.true(env, retag_out in dsym_inputs, "dsymutil must read unstripped retagged binary")
+        asserts.true(
+            env,
+            any([f.basename.endswith(".o") for f in dsym_inputs]),
+            "dsymutil must depend on aot_object .o file, got %s" % ([f.basename for f in dsym_inputs],),
+        )
+        asserts.equals(env, ["/usr/bin/xcrun", "dsymutil", "-o", dsym_out.path, retag_out.path], dsym[0].argv)
+        asserts.true(env, dsym_out.basename == "App.framework.dSYM", "got %s" % dsym_out.basename)
+        if strip:
+            strip_inputs = strip[0].inputs.to_list()
+            strip_out = strip[0].outputs.to_list()[0]
+            asserts.true(env, retag_out in strip_inputs, "post-strip must read the unstripped binary")
+            asserts.true(env, "--strip-symbols" in strip[0].argv, "post-strip must pass --strip-symbols")
+            asserts.equals(env, "App", strip_out.basename, "shipped App binary must be produced by strip pass")
+            asserts.true(env, retag_out.basename != "App", "unstripped intermediate must not overwrite App")
+
+    asserts.equals(env, ["App.framework.dSYM"], [f.basename for f in tut[OutputGroupInfo].dsyms.to_list()])
+    asserts.equals(env, ["App.framework.dSYM"], [f.basename for f in tut[AppleFrameworkImportInfo].dsym_imports.to_list()])
+    asserts.equals(env, ["App.framework.dSYM"], [f.basename for f in tut[AppleDsymBundleInfo].transitive_dsyms.to_list()])
+    return analysistest.end(env)
+
+def _native_frameworks_dsym_test_impl(ctx):
+    """Checks `flutter_ios_native_frameworks` dSYM generation with flag off vs on."""
+    env = analysistest.begin(ctx)
+    tut = analysistest.target_under_test(env)
+    dsym_actions = [a for a in analysistest.target_actions(env) if a.mnemonic == "FlutterIOSNativeAssetDsym"]
+    dsym_basenames = sorted([f.basename for f in tut[OutputGroupInfo].dsyms.to_list()])
+    bundle_basenames = sorted([f.basename for f in tut[AppleDsymBundleInfo].transitive_dsyms.to_list()])
+    import_basenames = sorted([f.basename for f in tut[AppleFrameworkImportInfo].dsym_imports.to_list()])
+    if ctx.attr.expect_dsym:
+        asserts.equals(env, len(ctx.attr.expected_dsyms), len(dsym_actions), "expected %d native asset dsymutil action(s)" % len(ctx.attr.expected_dsyms))
+        asserts.equals(env, ctx.attr.expected_dsyms, dsym_basenames)
+        asserts.equals(env, ctx.attr.expected_dsyms, bundle_basenames)
+        asserts.equals(env, ctx.attr.expected_dsyms, import_basenames)
+    else:
+        asserts.equals(env, 0, len(dsym_actions), "must not run dsymutil")
+        asserts.equals(env, [], dsym_basenames)
+        asserts.equals(env, [], bundle_basenames)
+        asserts.equals(env, [], import_basenames)
+    return analysistest.end(env)
+
+def _ios_app_dsyms_test_impl(ctx):
+    """Checks `ios_application` exposes Runner, App, Flutter, and dynamic framework dSYMs."""
+    env = analysistest.begin(ctx)
+    tut = analysistest.target_under_test(env)
+    dsym_group = [f.short_path for f in tut[OutputGroupInfo].dsyms.to_list()]
+    bundle_dsyms = [f.basename for f in tut[AppleDsymBundleInfo].transitive_dsyms.to_list()]
+    for needle in ["App.framework.dSYM", "Flutter.framework.dSYM", "DynPlugin.framework.dSYM", "foo.framework.dSYM"]:
+        asserts.true(
+            env,
+            any([needle in p for p in dsym_group]),
+            "missing %s in OutputGroupInfo.dsyms: %s" % (needle, dsym_group),
+        )
+        asserts.true(
+            env,
+            needle in bundle_dsyms,
+            "missing %s in AppleDsymBundleInfo.transitive_dsyms: %s" % (needle, bundle_dsyms),
+        )
+    asserts.true(
+        env,
+        any([p.endswith(".app.dSYM") or ".app.dSYM/" in p for p in dsym_group]),
+        "missing runner .app.dSYM in OutputGroupInfo.dsyms: %s" % (dsym_group,),
+    )
+    return analysistest.end(env)
+
+def _xcarchive_dsyms_test_impl(ctx):
+    """Checks `xcarchive` stages `.dSYM` bundles for Runner, App, Flutter, native & plugin frameworks."""
+    env = analysistest.begin(ctx)
+    archive_actions = [a for a in analysistest.target_actions(env) if a.mnemonic == "XCArchive"]
+    asserts.equals(env, 1, len(archive_actions), "expected one XCArchive action")
+    if archive_actions:
+        inputs = [f.basename for f in archive_actions[0].inputs.to_list()]
+        for needle in ["App.framework.dSYM", "Flutter.framework.dSYM", "DynPlugin.framework.dSYM", "foo.framework.dSYM"]:
+            asserts.true(
+                env,
+                needle in inputs,
+                "missing %s in XCArchive inputs: %s" % (needle, inputs),
+            )
+        asserts.true(
+            env,
+            any([b.endswith(".app.dSYM") for b in inputs]),
+            "missing runner .app.dSYM in XCArchive inputs: %s" % (inputs,),
+        )
+    return analysistest.end(env)
+
+_framework_dsym_off_test = analysistest.make(
+    _framework_dsym_off_test_impl,
+    config_settings = _dsym_config(False),
+)
+_framework_dsym_on_test = analysistest.make(
+    _framework_dsym_on_test_impl,
+    attrs = {"expect_strip": attr.bool(mandatory = True)},
+    config_settings = _dsym_config(True),
+)
+_native_frameworks_dsym_test = analysistest.make(
+    _native_frameworks_dsym_test_impl,
+    attrs = {
+        "expect_dsym": attr.bool(mandatory = True),
+        "expected_dsyms": attr.string_list(default = ["foo.framework.dSYM"]),
+    },
+    config_settings = _dsym_config(True),
+)
+_native_frameworks_dsym_off_test = analysistest.make(
+    _native_frameworks_dsym_test_impl,
+    attrs = {
+        "expect_dsym": attr.bool(mandatory = True),
+        "expected_dsyms": attr.string_list(default = []),
+    },
+    config_settings = _dsym_config(False),
+)
+_ios_app_dsyms_test = analysistest.make(
+    _ios_app_dsyms_test_impl,
+    config_settings = _dsym_config(True),
+)
+_xcarchive_dsyms_test = analysistest.make(
+    _xcarchive_dsyms_test_impl,
+    config_settings = _dsym_config(True),
+)
+_xcarchive_adhoc_signing_test = analysistest.make(
+    _xcarchive_dsyms_test_impl,
+    config_settings = _dsym_config(True) | {
+        str(Label("@rules_apple//apple/build_settings:signing_certificate_name")): "-",
+    },
+)
+
+def _dsym_tests(name):
+    """Declares iOS dSYM action-wiring, native framework, and `.xcarchive` tests."""
+    write_file(
+        name = name + "_dsym_dyn_plugin_m",
+        out = name + "_dsym_dyn_plugin.m",
+        content = [
+            "#import <Foundation/Foundation.h>",
+            "@interface DynPluginMarker : NSObject @end",
+            "@implementation DynPluginMarker @end",
+            "",
+        ],
+        tags = ["manual"],
+    )
+    objc_library(
+        name = name + "_dsym_dyn_plugin_objc",
+        srcs = [":" + name + "_dsym_dyn_plugin_m"],
+        tags = ["manual"],
+    )
+    ios_framework(
+        name = name + "_dsym_dyn_plugin",
+        bundle_id = "com.example.dynplugin",
+        bundle_name = "DynPlugin",
+        families = ["iphone"],
+        infoplists = ["@rules_flutter//flutter/private/runners/ios:Info.plist"],
+        minimum_os_version = "15.0",
+        tags = ["manual"],
+        deps = [":" + name + "_dsym_dyn_plugin_objc"],
+    )
+    fake_application(
+        name = name + "_dsym_fake_stripped_app",
+        aot_object = True,
+        aot_strip = True,
+        debug = False,
+        macho_aot = True,
+        native_libs = ["libfoo.dylib"],
+        tags = ["manual"],
+    )
+    fake_application(
+        name = name + "_dsym_fake_unstripped_app",
+        aot_object = True,
+        aot_strip = False,
+        debug = False,
+        macho_aot = True,
+        tags = ["manual"],
+    )
+    flutter_ios_framework(
+        name = name + "_dsym_stripped_framework",
+        application = ":" + name + "_dsym_fake_stripped_app",
+        minimum_os_version = "15.0",
+        tags = ["manual"],
+    )
+    flutter_ios_framework(
+        name = name + "_dsym_unstripped_framework",
+        application = ":" + name + "_dsym_fake_unstripped_app",
+        minimum_os_version = "15.0",
+        tags = ["manual"],
+    )
+    flutter_ios_native_frameworks(
+        name = name + "_dsym_native_frameworks",
+        application = ":" + name + "_dsym_fake_stripped_app",
+        minimum_os_version = "15.0",
+        tags = ["manual"],
+    )
+    fake_application(
+        name = name + "_dsym_fake_allow_non_macho_app",
+        aot_object = True,
+        aot_strip = True,
+        debug = False,
+        macho_aot = True,
+        native_libs = ["libfoo.dylib", "libbar.dylib"],
+        tags = ["manual"],
+    )
+    flutter_ios_framework(
+        name = name + "_dsym_allow_non_macho_framework",
+        allow_non_macho = ["App"],
+        application = ":" + name + "_dsym_fake_stripped_app",
+        minimum_os_version = "15.0",
+        tags = ["manual"],
+    )
+    flutter_ios_native_frameworks(
+        name = name + "_dsym_allow_non_macho_native_frameworks",
+        allow_non_macho = ["foo"],
+        application = ":" + name + "_dsym_fake_allow_non_macho_app",
+        minimum_os_version = "15.0",
+        tags = ["manual"],
+    )
+
+    dsym_app = name + "_dsym_app"
+    flutter_ios_app(
+        name = dsym_app,
+        application = ":" + name + "_dsym_fake_stripped_app",
+        bundle_id = "com.example.dsym.ios",
+        srcs = [
+            "@rules_flutter//flutter/private/runners/ios:AppDelegate.swift",
+            "@rules_flutter//flutter/private/runners/ios:SceneDelegate.swift",
+        ],
+        info_plist = "@rules_flutter//flutter/private/runners/ios:Info.plist",
+        minimum_os_version = "15.0",
+        provisioning_profile = ":" + name + "_fake_profile",
+        entitlements = False,
+        app_icons = [],
+        additional_deps = [":" + name + "_dsym_dyn_plugin"],
+        tags = ["manual"],
+    )
+    xcarchive(
+        name = name + "_dsym_xcarchive",
+        bundle = ":" + dsym_app,
+        tags = ["manual"],
+    )
+
+    _framework_dsym_off_test(
+        name = name + "_framework_dsym_off",
+        target_under_test = ":" + name + "_dsym_stripped_framework",
+    )
+    _framework_dsym_on_test(
+        name = name + "_framework_dsym_on_stripped",
+        target_under_test = ":" + name + "_dsym_stripped_framework",
+        expect_strip = True,
+    )
+    _framework_dsym_on_test(
+        name = name + "_framework_dsym_on_unstripped",
+        target_under_test = ":" + name + "_dsym_unstripped_framework",
+        expect_strip = False,
+    )
+    _native_frameworks_dsym_off_test(
+        name = name + "_native_frameworks_dsym_off",
+        target_under_test = ":" + name + "_dsym_native_frameworks",
+        expect_dsym = False,
+    )
+    _native_frameworks_dsym_test(
+        name = name + "_native_frameworks_dsym_on",
+        target_under_test = ":" + name + "_dsym_native_frameworks",
+        expect_dsym = True,
+    )
+    _ios_app_dsyms_test(
+        name = name + "_app_dsyms",
+        target_under_test = ":" + dsym_app,
+    )
+    _xcarchive_dsyms_test(
+        name = name + "_xcarchive_dsyms",
+        target_under_test = ":" + name + "_dsym_xcarchive",
+    )
+    _xcarchive_adhoc_signing_test(
+        name = name + "_xcarchive_adhoc_signing",
+        target_under_test = ":" + name + "_dsym_xcarchive",
+    )
+    _framework_dsym_off_test(
+        name = name + "_framework_dsym_allow_non_macho_skips_dsymutil",
+        target_under_test = ":" + name + "_dsym_allow_non_macho_framework",
+    )
+    _native_frameworks_dsym_test(
+        name = name + "_native_frameworks_dsym_allow_non_macho_skips_match",
+        target_under_test = ":" + name + "_dsym_allow_non_macho_native_frameworks",
+        expect_dsym = True,
+        expected_dsyms = ["bar.framework.dSYM"],
+    )
+    return [
+        name + "_framework_dsym_off",
+        name + "_framework_dsym_on_stripped",
+        name + "_framework_dsym_on_unstripped",
+        name + "_native_frameworks_dsym_off",
+        name + "_native_frameworks_dsym_on",
+        name + "_app_dsyms",
+        name + "_xcarchive_dsyms",
+        name + "_xcarchive_adhoc_signing",
+        name + "_framework_dsym_allow_non_macho_skips_dsymutil",
+        name + "_native_frameworks_dsym_allow_non_macho_skips_match",
+    ]
 
 def _ios_registrant_swift_groups_test_impl(ctx):
     env = analysistest.begin(ctx)
