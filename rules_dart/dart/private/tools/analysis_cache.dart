@@ -43,6 +43,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show min;
 import 'dart:typed_data';
 
 import 'package:analyzer/src/dart/analysis/byte_store.dart' show ByteStore;
@@ -50,10 +51,20 @@ import 'package:crypto/crypto.dart' show sha256;
 import 'package:path/path.dart' as p;
 
 /// The default budget of the store, per worker process.
-const int defaultAnalysisCacheMb = 1024;
+const int defaultAnalysisCacheMb = 512;
 
 /// The startup flag setting the budget in MB; `0` turns the store off.
 const String analysisCacheMbFlag = '--analysis-cache-mb';
+
+/// The startup flag capping a worker process's RSS in MB; `0` disables
+/// RSS-driven eviction.
+const String analysisMaxRssMbFlag = '--analysis-max-rss-mb';
+
+/// The default of [analysisMaxRssMbFlag].
+const int defaultAnalysisMaxRssMb = 1536;
+
+/// Independent RAM cap on [SummaryRecords] (`min(maxBytes ~/ 4, 128 MB)`).
+const int defaultMaxSummaryRecordsBytes = 128 * 1024 * 1024;
 
 /// The startup flag that checks every cached request against one run without
 /// the store, and fails the request when the two differ.
@@ -116,8 +127,31 @@ const String _saltFormat = 'rules_dart-analysis-cache-3';
 
 /// An LRU byte store bounded by the total length of its values, backed by a
 /// [DiskTier] when one is given.
+///
+/// When [disk] is set, RAM keeps a split working set: hot fine-dependency
+/// digests and bundle manifests up to [defaultDiskHotRamBytes], and a small cold
+/// working set for `.unlinked2`/`.resolved`/`.linked` up to
+/// [defaultDiskColdRamBytes], while all puts spill to [disk].
 final class AnalysisByteCache {
-  AnalysisByteCache({required this.maxBytes, this.disk});
+  AnalysisByteCache({
+    required this.maxBytes,
+    this.disk,
+    int? hotRamBytes,
+    int? coldRamBytes,
+  }) : _hotMaxBytes = disk == null
+           ? maxBytes
+           : min(maxBytes, hotRamBytes ?? defaultDiskHotRamBytes),
+       _coldMaxBytes = disk == null
+           ? maxBytes
+           : min(maxBytes, coldRamBytes ?? defaultDiskColdRamBytes);
+
+  /// Default in-memory cap for hot `.digest` and manifest keys when backed by
+  /// [DiskTier].
+  static const int defaultDiskHotRamBytes = 64 * 1024 * 1024;
+
+  /// Default in-memory working-set cap for cold entries (`.unlinked2`,
+  /// `.resolved`, `.linked`, `.resolved2`) when backed by [DiskTier].
+  static const int defaultDiskColdRamBytes = 16 * 1024 * 1024;
 
   /// Where entries are also kept, across worker processes.
   final DiskTier? disk;
@@ -125,20 +159,42 @@ final class AnalysisByteCache {
   /// The budget: least recently used entries go first once it is exceeded.
   final int maxBytes;
 
-  // A LinkedHashMap: insertion order is use order.
+  final int _hotMaxBytes;
+  final int _coldMaxBytes;
+
+  // LinkedHashMaps: insertion order is use order. When `disk == null`, all
+  // keys live in `_entries` under `maxBytes`; when `disk != null`, hot keys
+  // live in `_entries` and cold blobs live in `_coldEntries`.
   final Map<String, Uint8List> _entries = <String, Uint8List>{};
+  final Map<String, Uint8List> _coldEntries = <String, Uint8List>{};
   int _bytes = 0;
+  int _coldBytes = 0;
 
-  /// The summed length of the stored values.
-  int get bytes => _bytes;
+  /// The summed length of the stored values in RAM.
+  int get bytes => _bytes + _coldBytes;
 
-  /// The number of stored entries.
-  int get length => _entries.length;
+  /// The summed length of cold entries currently retained in RAM.
+  int get coldBytes => _coldBytes;
+
+  /// The number of stored entries in RAM.
+  int get length => _entries.length + _coldEntries.length;
+
+  static bool _isHotKey(String key) =>
+      key.endsWith('.digest') ||
+      key.contains('.digest~') ||
+      key == bundleManifestsKey ||
+      key == bundleManifestChangesKey ||
+      key.endsWith('/$bundleManifestsKey') ||
+      key.endsWith('/$bundleManifestChangesKey');
+
+  bool _usesColdTier(String key) => disk != null && !_isHotKey(key);
 
   Uint8List? get(String key) {
-    final Uint8List? value = _entries.remove(key);
+    final bool cold = _usesColdTier(key);
+    final Map<String, Uint8List> map = cold ? _coldEntries : _entries;
+    final Uint8List? value = map.remove(key);
     if (value != null) {
-      _entries[key] = value;
+      map[key] = value;
       return value;
     }
     final Uint8List? stored = disk?.get(key);
@@ -153,8 +209,10 @@ final class AnalysisByteCache {
 
   /// The entry of [key] if it is in memory, without looking on disk.
   Uint8List? getKept(String key) {
-    final Uint8List? value = _entries.remove(key);
-    if (value != null) _entries[key] = value;
+    final bool cold = _usesColdTier(key);
+    final Map<String, Uint8List> map = cold ? _coldEntries : _entries;
+    final Uint8List? value = map.remove(key);
+    if (value != null) map[key] = value;
     return value;
   }
 
@@ -162,21 +220,48 @@ final class AnalysisByteCache {
   void keep(String key, Uint8List value) => _keep(key, value);
 
   void _keep(String key, Uint8List value) {
-    final Uint8List? old = _entries.remove(key);
-    if (old != null) _bytes -= old.length;
-    if (value.length > maxBytes) return;
-    _entries[key] = value;
-    _bytes += value.length;
-    while (_bytes > maxBytes && _entries.isNotEmpty) {
-      final String oldest = _entries.keys.first;
-      _bytes -= _entries.remove(oldest)!.length;
+    if (_usesColdTier(key)) {
+      _coldBytes = _putLru(_coldEntries, _coldBytes, _coldMaxBytes, key, value);
+    } else {
+      _bytes = _putLru(_entries, _bytes, _hotMaxBytes, key, value);
     }
+  }
+
+  static int _putLru(
+    Map<String, Uint8List> map,
+    int total,
+    int limit,
+    String key,
+    Uint8List value,
+  ) {
+    var current = total;
+    final Uint8List? old = map.remove(key);
+    if (old != null) current -= old.length;
+    if (value.length > limit) return current;
+    map[key] = value;
+    current += value.length;
+    while (current > limit && map.isNotEmpty) {
+      current -= map.remove(map.keys.first)!.length;
+    }
+    return current;
+  }
+
+  /// Drops cold in-memory entries (`.unlinked2`/`.resolved`/`.linked`) down to
+  /// [keepColdBytes] while preserving hot `.digest` and manifest keys.
+  int evictCold({int keepColdBytes = 0}) {
+    final int before = _coldBytes;
+    while (_coldBytes > keepColdBytes && _coldEntries.isNotEmpty) {
+      _coldBytes -= _coldEntries.remove(_coldEntries.keys.first)!.length;
+    }
+    return before - _coldBytes;
   }
 
   /// Drops every entry.
   void clear() {
     _entries.clear();
+    _coldEntries.clear();
     _bytes = 0;
+    _coldBytes = 0;
   }
 }
 
@@ -462,13 +547,15 @@ final class SaltedByteStore implements ByteStore {
     return value;
   }
 
+  int get _maxReplacedKept => _cache.disk != null ? 1 : _replacedKept;
+
   @override
   Uint8List putGet(String key, Uint8List bytes) {
     puts++;
     if (takesReplaced != null && _replaceable(key)) {
       final StoredEntry? was = _kept(_key(key), _key('$key.digest'));
       if (was != null) {
-        for (int back = _replacedKept; back > 1; back--) {
+        for (int back = _maxReplacedKept; back > 1; back--) {
           final StoredEntry? older = _keptReplaced(key, back - 1);
           if (older != null) _keepReplaced(key, back, older);
         }
@@ -515,7 +602,7 @@ final class SaltedByteStore implements ByteStore {
     final String entryKey = _key(key);
     final String digestKey = _key('$key.digest');
     StoredEntry? now;
-    for (var back = 1; back <= _replacedKept; back++) {
+    for (var back = 1; back <= _maxReplacedKept; back++) {
       final StoredEntry? was = _keptReplaced(key, back);
       if (was == null) return;
       now ??= _kept(entryKey, digestKey);
@@ -736,12 +823,25 @@ final class AnalysisSessions {
       final String oldest = _byProject.keys.first;
       final AnalysisSession s = _byProject.remove(oldest)!;
       files -= s.files + overheadFiles;
-      try {
-        await s.dispose();
-      } finally {
-        _releaseSlot(oldest);
-      }
+      await _disposeEntry(oldest, s);
     }
+  }
+
+  Future<void> _disposeEntry(String project, AnalysisSession session) async {
+    try {
+      await session.dispose();
+    } finally {
+      _releaseSlot(project);
+    }
+  }
+
+  /// Closes and disposes the least recently used open session, if any.
+  Future<bool> evictOldest() async {
+    if (_byProject.isEmpty) return false;
+    final String oldest = _byProject.keys.first;
+    final AnalysisSession s = _byProject.remove(oldest)!;
+    await _disposeEntry(oldest, s);
+    return true;
   }
 
   /// Disposes any open session for [project] and releases its slot directory
@@ -1013,6 +1113,7 @@ final class SummaryRecords {
   int _bytes = 0;
 
   int get length => _records.length;
+  int get bytes => _bytes;
 
   SummaryRecord? get(String key) {
     final SummaryRecord? r = _records.remove(key);
@@ -1026,7 +1127,13 @@ final class SummaryRecords {
     if (record.bytes > maxBytes) return;
     _records[key] = record;
     _bytes += record.bytes;
-    while (_bytes > maxBytes && _records.isNotEmpty) {
+    trimTo(maxBytes);
+  }
+
+  /// Evicts least recently used records until total bytes are at most
+  /// [targetBytes].
+  void trimTo(int targetBytes) {
+    while (_bytes > targetBytes && _records.isNotEmpty) {
       _bytes -= _records.remove(_records.keys.first)!.bytes;
     }
   }
@@ -1050,7 +1157,9 @@ final class AnalysisCache {
     Duration sessionStaleAge = defaultSessionStaleAge,
     DiskTier? disk,
   }) : store = AnalysisByteCache(maxBytes: maxBytes, disk: disk),
-       summaryRecords = SummaryRecords(maxBytes: maxBytes ~/ 4),
+       summaryRecords = SummaryRecords(
+         maxBytes: min(maxBytes ~/ 4, defaultMaxSummaryRecordsBytes),
+       ),
        shortDir = AnalyzeShortDir(
          tempDir: sessionTempDir,
          staleAge: sessionStaleAge,
@@ -1196,6 +1305,41 @@ String? _bazelOutputBase(String cwd, p.Context path) {
 String _saltPath(String rawPath, p.Context path) {
   final String norm = path.normalize(path.absolute(rawPath));
   return _splitExecroot(norm, path)?.relPath ?? norm;
+}
+
+/// Env var supplying the per-pool RSS eviction threshold in MB when
+/// `--analysis-max-rss-mb` is not passed on the CLI.
+const analysisMaxRssMbEnv = 'RULES_DART_ANALYSIS_MAX_RSS_MB';
+
+/// Removes every [analysisMaxRssMbFlag]=N from [args], returning the last N in
+/// MB (falling back to [analysisMaxRssMbEnv] in [environment], or
+/// [defaultAnalysisMaxRssMb] when unset or invalid; `0` disables RSS eviction).
+int takeAnalysisMaxRssMb(
+  List<String> args, {
+  Map<String, String>? environment,
+}) {
+  final String rawEnv =
+      (environment ?? Platform.environment)[analysisMaxRssMbEnv] ?? '';
+  final int? envMb = int.tryParse(rawEnv);
+  int mb = envMb != null && envMb >= 0 ? envMb : defaultAnalysisMaxRssMb;
+  final rest = <String>[];
+  for (final arg in args) {
+    if (arg.startsWith('$analysisMaxRssMbFlag=')) {
+      final int? value = int.tryParse(
+        arg.substring(analysisMaxRssMbFlag.length + 1),
+      );
+      if (value == null || value < 0) {
+        throw FormatException('bad $arg: expected a non-negative integer');
+      }
+      mb = value;
+    } else {
+      rest.add(arg);
+    }
+  }
+  args
+    ..clear()
+    ..addAll(rest);
+  return mb;
 }
 
 /// The settings a worker's startup flags give the cache, with those flags

@@ -1788,6 +1788,236 @@ void main() {
       await starter.close();
       await _stopLockHolder(worker1);
     });
+
+    test('BundleManifests attaches dart:* handles without retaining duplicate SDK bytes', () async {
+      final String depDir = p.join(tmp.path, 'sdk_dedup_dep');
+      final String sumPath = p.join(depDir, 'dep.sum');
+      await summarizeLibraries(Directory(depDir), {
+        'lib.dart': 'int value() => 1;\n',
+      });
+      final _Target userTarget = target('sdk_dedup_user')
+        ..files['u.dart'] =
+            "import 'package:dep/lib.dart';\nint f() => value();\n"
+        ..summaries.add(sumPath);
+      final cache = AnalysisCache(
+        maxBytes: 64 << 20,
+        sessionMinFiles: 1,
+        storeMinInputs: 0,
+        fineDependencies: true,
+      );
+      addTearDown(cache.clear);
+      BundleManifests? captured;
+      beforeSwapCheckForTesting = (AnalysisDriver driver) {
+        captured = bundleManifestsOf[driver];
+      };
+      addTearDown(() => beforeSwapCheckForTesting = null);
+      await runBoth(userTarget, cache);
+      userTarget.files['u.dart'] =
+          "import 'package:dep/lib.dart';\nint f() => value() + 1;\n";
+      await runBoth(userTarget, cache);
+      expect(captured, isNotNull);
+      expect(captured!.handles.keys.any((Uri u) => u.isScheme('dart')), isTrue);
+      expect(
+        captured!.bytesForTesting.keys.any((Uri u) => u.isScheme('dart')),
+        isFalse,
+      );
+    });
+
+    test('runPersistentWorker evicts over --analysis-max-rss-mb and cancels idle timer on exit', () async {
+      final Directory sessionTmp = tmp.createTempSync('rss_worker');
+      final String analyzeRoot = p.join(sessionTmp.path, 'rules_dart_analyze');
+      final _Target cleanTarget = target('rss_target')
+        ..files['f0.dart'] = 'int ok() => 1;\n';
+      final ({List<String> args, Map<String, Uint8List> digests}) req =
+          cleanTarget.write();
+      final input = StreamController<List<int>>();
+      final output = StreamController<List<int>>();
+      final queue = <Uint8List>[];
+      Completer<Uint8List>? waiter;
+      final StreamSubscription<Uint8List> sub = WorkerFrames(output.stream)
+          .listen((Uint8List frame) {
+            final pending = waiter;
+            if (pending != null && !pending.isCompleted) {
+              waiter = null;
+              pending.complete(frame);
+            } else {
+              queue.add(frame);
+            }
+          });
+      Future<Uint8List> nextResponse() {
+        if (queue.isNotEmpty) {
+          return Future<Uint8List>.value(queue.removeAt(0));
+        }
+        final c = Completer<Uint8List>();
+        waiter = c;
+        return c.future;
+      }
+
+      final outSink = IOSink(output.sink);
+      addTearDown(() async {
+        await input.close();
+        await sub.cancel();
+        await outSink.close();
+        await output.close();
+      });
+      int simRssBytes = 50 << 20;
+      final Future<void> done = runPersistentWorker(
+        [
+          '--persistent_worker',
+          '--analysis-store-min-inputs=0',
+          '--analysis-session-min-files=1',
+          '--analysis-max-rss-mb=100',
+        ],
+        input: input.stream,
+        output: outSink,
+        sessionTempDir: sessionTmp.path,
+        currentRssBytes: () => simRssBytes,
+        idleTrimDelay: const Duration(milliseconds: 30),
+      );
+
+      // 1st request below RSS budget opens a session cleanly.
+      input.add(_encodeWorkRequest(1, req.args, req.digests));
+      expect(
+        _decodeWorkResponse(
+          await nextResponse().timeout(const Duration(seconds: 60)),
+        ).exitCode,
+        0,
+      );
+      expect(Directory(analyzeRoot).listSync(), hasLength(1));
+
+      // Let idle timer fire cleanly between requests.
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+
+      // 2nd request exceeds simulated RSS (150 MB > 100 MB), triggering eviction.
+      simRssBytes = 150 << 20;
+      input.add(_encodeWorkRequest(2, req.args, req.digests));
+      expect(
+        _decodeWorkResponse(
+          await nextResponse().timeout(const Duration(seconds: 60)),
+        ).exitCode,
+        0,
+      );
+      expect(Directory(analyzeRoot).listSync(), isEmpty);
+
+      await input.close();
+      await done.timeout(const Duration(seconds: 30));
+      await sub.cancel();
+      await outSink.close();
+      expect(Directory(analyzeRoot).listSync(), isEmpty);
+    });
+
+    test('runSingleRequest strips --analysis-max-rss-mb and rejects invalid values', () async {
+      final _Target cleanTarget = target('single_req_rss')
+        ..files['f0.dart'] = 'int ok() => 1;\n';
+      final ({List<String> args, Map<String, Uint8List> digests}) req =
+          cleanTarget.write();
+      final outSink = StringBuffer();
+      final errSink = StringBuffer();
+      final int okCode = await runSingleRequest(
+        ['--analysis-max-rss-mb=1536', ...req.args],
+        outSink: outSink,
+        errSink: errSink,
+        resourceProvider: PhysicalResourceProvider.INSTANCE,
+      );
+      expect(okCode, 0, reason: '$outSink$errSink');
+
+      errSink.clear();
+      final int badCode = await runSingleRequest(
+        ['--analysis-max-rss-mb=bad', 'analyze'],
+        outSink: outSink,
+        errSink: errSink,
+        resourceProvider: PhysicalResourceProvider.INSTANCE,
+      );
+      expect(badCode, 64);
+      expect(errSink.toString(), contains('--analysis-max-rss-mb=bad'));
+    });
+
+    test('runPersistentWorker reads RULES_DART_ANALYSIS_MAX_RSS_MB and allows CLI override', () async {
+      final _Target cleanTarget = target('rss_env_target')
+        ..files['f0.dart'] = 'int ok() => 1;\n';
+      final ({List<String> args, Map<String, Uint8List> digests}) req =
+          cleanTarget.write();
+
+      Future<int> runWithArgs(List<String> startupArgs) async {
+        final Directory sessionTmp = tmp.createTempSync('rss_env_worker');
+        final String analyzeRoot = p.join(
+          sessionTmp.path,
+          'rules_dart_analyze',
+        );
+        final input = StreamController<List<int>>();
+        final output = StreamController<List<int>>();
+        final queue = <Uint8List>[];
+        Completer<Uint8List>? waiter;
+        final StreamSubscription<Uint8List> sub = WorkerFrames(output.stream)
+            .listen((Uint8List frame) {
+              final pending = waiter;
+              if (pending != null && !pending.isCompleted) {
+                waiter = null;
+                pending.complete(frame);
+              } else {
+                queue.add(frame);
+              }
+            });
+        Future<Uint8List> nextResponse() {
+          if (queue.isNotEmpty) {
+            return Future<Uint8List>.value(queue.removeAt(0));
+          }
+          final c = Completer<Uint8List>();
+          waiter = c;
+          return c.future;
+        }
+
+        final outSink = IOSink(output.sink);
+        addTearDown(() async {
+          await input.close();
+          await sub.cancel();
+          await outSink.close();
+          await output.close();
+        });
+        final Future<void> done = runPersistentWorker(
+          startupArgs,
+          input: input.stream,
+          output: outSink,
+          sessionTempDir: sessionTmp.path,
+          currentRssBytes: () => 150 << 20,
+          idleTrimDelay: Duration.zero,
+          environment: const {'RULES_DART_ANALYSIS_MAX_RSS_MB': '100'},
+        );
+        input.add(_encodeWorkRequest(1, req.args, req.digests));
+        expect(
+          _decodeWorkResponse(
+            await nextResponse().timeout(const Duration(seconds: 60)),
+          ).exitCode,
+          0,
+        );
+        final int remainingSlots = Directory(analyzeRoot).listSync().length;
+        await input.close();
+        await done.timeout(const Duration(seconds: 30));
+        await sub.cancel();
+        await outSink.close();
+        return remainingSlots;
+      }
+
+      // Env 100 MB triggers eviction of the 150 MB worker session immediately.
+      expect(
+        await runWithArgs([
+          '--persistent_worker',
+          '--analysis-store-min-inputs=0',
+          '--analysis-session-min-files=1',
+        ]),
+        0,
+      );
+      // CLI flag 200 MB overrides env 100 MB, keeping the 150 MB session open.
+      expect(
+        await runWithArgs([
+          '--persistent_worker',
+          '--analysis-store-min-inputs=0',
+          '--analysis-session-min-files=1',
+          '--analysis-max-rss-mb=200',
+        ]),
+        1,
+      );
+    });
   });
 }
 

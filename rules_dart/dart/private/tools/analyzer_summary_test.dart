@@ -3052,5 +3052,33 @@ void _defineSummaryPackageConfigTests(Directory Function() currentTemp) {
       expect(diagOut, contains('depend_on_referenced_packages'));
       expect(diagOut, contains('uri_does_not_exist'));
     });
+
+    test('SummaryByteCache endRequest clears input digests and clear empties cache', () {
+      final Directory tmp = Directory.systemTemp.createTempSync(
+        'summary_byte_cache_end_',
+      );
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final sumFile = File(p.join(tmp.path, 'dep.sum'))
+        ..writeAsBytesSync([1, 2, 3]);
+      final cache = SummaryByteCache(maxCacheBytes: 1024);
+      final provider = SummaryCachingResourceProvider(
+        PhysicalResourceProvider.INSTANCE,
+        cache,
+      );
+      cache.beginRequest({
+        sumFile.path: Uint8List.fromList([7]),
+      });
+      expect(provider.getFile(sumFile.path).readAsBytesSync(), [1, 2, 3]);
+      cache.endRequest();
+
+      sumFile.writeAsBytesSync([4, 5, 6]);
+      // With _currentInputDigests cleared, reading without matching digest
+      // refreshes from disk instead of hitting stale cached digest.
+      expect(provider.getFile(sumFile.path).readAsBytesSync(), [4, 5, 6]);
+      expect(cache.entryCount, 1);
+      cache.clear();
+      expect(cache.totalBytes, 0);
+      expect(cache.entryCount, 0);
+    });
   });
 }
