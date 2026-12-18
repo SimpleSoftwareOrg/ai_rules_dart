@@ -185,7 +185,6 @@ dart_test(
     size = "small",
     srcs = [
         "lib/worker_protocol.dart",
-        "lib/worker_serve.dart",
     ],
     main = "worker_serve_test.dart",
     deps = ["@ext_pub_deps//:test"],
@@ -650,9 +649,11 @@ dart_binary(
         "project_layout.dart",
     ],
     code_assets_from_deps = False,
-    compile_mode = "kernel",
+    compile_mode = "aot-snapshot",
     main = "format_runner.dart",
     modular_kernel = False,
+    # Run by `dartaotruntime` on the raw snapshot (see `aot_tool.bzl`).
+    snapshot_launcher = False,
     visibility = ["//dart:__subpackages__"],
     deps = [
         ":worker_protocol",
@@ -780,7 +781,6 @@ filegroup(
         "front_end_compat/sdk_3_12/front_end_compat.dart",
         "lib/layering_message.dart",
         "lib/worker_protocol.dart",
-        "lib/worker_serve.dart",
         "lib/worker_timing.dart",
         "library_names.dart",
         "module_closure.dart",

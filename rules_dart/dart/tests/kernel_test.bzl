@@ -974,11 +974,12 @@ def _worker_execution_requirements_test_impl(ctx):
         runs[1]["execution_requirements"],
         "DartKernelBig sets worker and path-mapping execution_requirements",
     )
+    expected_link_reqs = dict(expected_reqs, **{"supports-multiplex-workers": "1"})
     asserts.equals(
         env,
-        expected_reqs,
+        expected_link_reqs,
         runs[2]["execution_requirements"],
-        "DartKernelLink sets worker and path-mapping execution_requirements even for manual target in flutter/tests",
+        "DartKernelLink sets multiplex worker and path-mapping execution_requirements even for manual target in flutter/tests",
     )
     _assert_remote_executable_reqs(env, runs[0], "DartKernel")
     _assert_remote_executable_reqs(env, runs[1], "DartKernelLink")

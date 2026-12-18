@@ -145,13 +145,27 @@ def _sdk_summary_keeps_sdk_inputs_test_impl(env, target):
         env.expect.that_bool("libraries.json" in names).equals(True)
         env.expect.that_bool(_has_sdk_core_dart(inputs)).equals(True)
 
+def _format_runs_aot_test_impl(env, target):
+    """Asserts in-process `DartFormat` runs `format_runner.aot` under `dartaotruntime --old_gen_heap_size=512`."""
+    found = [a for a in target.actions if a.mnemonic == "DartFormat"]
+    env.expect.that_int(len(found)).is_greater_than(0)
+    for action in found:
+        argv = action.argv
+        env.expect.that_str(argv[0].split("/")[-1]).contains("dartaotruntime")
+        env.expect.that_str(argv[1]).equals("--old_gen_heap_size=512")
+        env.expect.that_str(argv[2]).contains("format_runner.aot")
+        names = [f.basename.removesuffix(".exe") for f in action.inputs.to_list()]
+        env.expect.that_bool("dartaotruntime" in names).equals(True)
+        for unwanted in _UNWANTED_SDK_TOOL_OR_SOURCE_NAMES:
+            env.expect.that_bool(unwanted in names).equals(False)
+
 def aot_tools_test_suite(name):
     """Declares the AOT tool tests.
 
     Args:
       name: Prefix for declared test targets.
     """
-    for tool in ["kernel_link", "analyzer_summary"]:
+    for tool in ["kernel_link", "analyzer_summary", "format_runner"]:
         analysis_test(
             name = "%s_%s_is_aot" % (name, tool),
             attr_values = {"size": "small"},
@@ -227,6 +241,14 @@ def aot_tools_test_suite(name):
         config_settings = pruned_inputs_settings(),
         impl = _sdk_summary_keeps_sdk_inputs_test_impl,
         target = "//dart/private:analyzer_sdk_summary",
+    )
+    analysis_test(
+        name = name + "_format_runs_aot",
+        attr_values = {"size": "small"},
+        config_settings = pruned_inputs_settings(),
+        impl = _format_runs_aot_test_impl,
+        target = "//dart/tests/analyze_mode_parity_fixture/consumer:consumer",
+        testing_aspect = _TESTING_ASPECT,
     )
     analysis_test(
         name = name + "_embedder_sdk_summary_keeps_sdk_inputs",
