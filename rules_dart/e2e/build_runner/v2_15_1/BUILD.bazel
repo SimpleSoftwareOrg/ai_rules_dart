@@ -1,0 +1,53 @@
+load("@bazel_skylib//rules:diff_test.bzl", "diff_test")
+load("@rules_dart//dart:defs.bzl", "dart_build_runner", "dart_library", "dart_test")
+load("//:reference.bzl", "stock_reference_test")
+
+exports_files(["pubspec.lock"])
+
+OUTS = [
+    "lib/src/address.g.dart",
+    "lib/src/user.g.dart",
+]
+
+dart_build_runner(
+    name = "gen",
+    outs = OUTS,
+    runner = "@br_2_15_1//build_runner",
+    deps = ["@br_2_15_1//:json_annotation"],
+)
+
+dart_library(
+    name = "v2_15_1",
+    package_name = "v2_15_1",
+    srcs = glob(
+        ["lib/**/*.dart"],
+        exclude = OUTS,
+    ) + [":" + o for o in OUTS if o.startswith("lib/")],
+    language_version = "3.13",
+    visibility = ["//visibility:public"],
+    deps = ["@br_2_15_1//:json_annotation"],
+)
+
+stock_reference_test(
+    name = "stock_test",
+    outs = OUTS,
+    package = "json_ser",
+)
+
+dart_test(
+    name = "v2_15_1_test",
+    size = "small",
+    language_version = "3.13",
+    main = "test/v2_15_1_test.dart",
+    deps = [
+        ":v2_15_1",
+        "@br_2_15_1//:test",
+    ],
+)
+
+diff_test(
+    name = "compat_2_15_1_test",
+    size = "small",
+    file1 = "@br_2_15_1//build_runner:lib/compat.dart",
+    file2 = "@rules_dart//dart/build_runner:runner/compat_2_15_1.dart",
+)

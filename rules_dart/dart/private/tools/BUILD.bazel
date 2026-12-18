@@ -185,7 +185,6 @@ dart_test(
     size = "small",
     srcs = [
         "lib/worker_protocol.dart",
-        "lib/worker_serve.dart",
     ],
     main = "worker_serve_test.dart",
     deps = ["@ext_pub_deps//:test"],
@@ -279,7 +278,7 @@ dart_test(
 # returning) and refuses a triple-quoted import before `dart analyze` runs.
 dart_test(
     name = "analyze_runner_test",
-    size = "small",
+    size = "medium",
     srcs = [
         "analysis_baseline.dart",
         "analysis_plugins.dart",
@@ -655,6 +654,20 @@ dart_test(
 )
 
 dart_binary(
+    name = "build_runner_outline",
+    code_assets_from_deps = False,
+    compile_mode = "kernel",
+    launcher = True,
+    main = "build_runner_outline.dart",
+    modular_kernel = False,
+    visibility = ["//dart:__subpackages__"],
+    deps = [
+        ":worker_protocol",
+        "@ext_pub_deps//:analyzer",
+    ],
+)
+
+dart_binary(
     name = "format_runner",
     srcs = [
         "format_options.dart",
@@ -662,9 +675,11 @@ dart_binary(
         "project_layout.dart",
     ],
     code_assets_from_deps = False,
-    compile_mode = "kernel",
+    compile_mode = "aot-snapshot",
     main = "format_runner.dart",
     modular_kernel = False,
+    # Run by `dartaotruntime` on the raw snapshot (see `aot_tool.bzl`).
+    snapshot_launcher = False,
     visibility = ["//dart:__subpackages__"],
     deps = [
         ":worker_protocol",
@@ -792,7 +807,6 @@ filegroup(
         "front_end_compat/sdk_3_12/front_end_compat.dart",
         "lib/layering_message.dart",
         "lib/worker_protocol.dart",
-        "lib/worker_serve.dart",
         "lib/worker_timing.dart",
         "library_names.dart",
         "module_closure.dart",
@@ -1131,7 +1145,7 @@ dart_test(
 
 dart_test(
     name = "analysis_plugins_test",
-    size = "small",
+    size = "medium",
     srcs = [
         "analysis_baseline.dart",
         "analysis_cache.dart",
@@ -1394,7 +1408,7 @@ dart_test(
 
 dart_test(
     name = "fix_runner_test",
-    size = "small",
+    size = "medium",
     srcs = [
         "analyze_runner_staged_prune.dart",
         "fix_runner.dart",
@@ -1430,7 +1444,7 @@ dart_test(
 
 dart_test(
     name = "format_runner_test",
-    size = "small",
+    size = "medium",
     srcs = [
         "format_options.dart",
         "format_runner.dart",
@@ -1467,6 +1481,21 @@ dart_test(
         "@ext_pub_deps//:pub_semver",
         "@ext_pub_deps//:test",
         "@ext_pub_deps//:yaml",
+    ],
+)
+
+dart_test(
+    name = "build_runner_outline_test",
+    size = "small",
+    srcs = ["build_runner_outline.dart"],
+    data = [":build_runner_outline"],
+    env = {"OUTLINE_TOOL": "$(rlocationpath :build_runner_outline)"},
+    main = "build_runner_outline_test.dart",
+    deps = [
+        ":worker_protocol",
+        "//dart/runfiles",
+        "@ext_pub_deps//:analyzer",
+        "@ext_pub_deps//:test",
     ],
 )
 

@@ -258,31 +258,35 @@ def _binary_declared_files(result):
         files.append(result.debug_info)
     return depset(files)
 
-def _snapshot_runner(result, required = True):
-    """The pinned-SDK VM that runs a snapshot output.
+def snapshot_runner_files(result):
+    """The pinned-SDK VM and any sibling Windows loader DLLs that run a snapshot.
 
     Args:
       result: The struct describing the compiled binary.
-      required: Whether to fail when `dartaotruntime` is missing.
 
     Returns:
-      The `dart` File for `jit-snapshot`, or the `dartaotruntime` File for
-      `aot-snapshot` (including a cross target's own runtime), or None when
-      `required` is False and none is found.
+      `(runner, extra_files)`: the `dart` File for `jit-snapshot` or the
+      `dartaotruntime` File for `aot-snapshot` (including a cross target's own
+      runtime), plus any `.dll` files beside a native Windows `dartaotruntime.exe`.
     """
     if result.compile_mode == "jit-snapshot":
-        return result.dart_sdk_info.dart
+        return result.dart_sdk_info.dart, []
     cross_runtime = getattr(result.dart_sdk_info, "cross_dartaotruntime", None)
     if cross_runtime != None:
-        return cross_runtime
+        return cross_runtime, []
+    runner = None
+    dlls = []
     for f in result.dart_sdk_info.compile_files.to_list():
-        if f.basename in ("dartaotruntime", "dartaotruntime.exe"):
-            return f
-    if not required:
-        return None
-    fail(("dart_binary: `compile_mode = \"aot-snapshot\"` needs a " +
-          "`dartaotruntime` in the pinned SDK %s, but the toolchain names none.") %
-         result.dart_sdk_info.version)
+        if runner == None and f.basename in ("dartaotruntime", "dartaotruntime.exe"):
+            runner = f
+        elif result.is_windows and f.extension == "dll":
+            dlls.append(f)
+    if runner == None:
+        fail(("dart_binary: `compile_mode = \"aot-snapshot\"` needs a " +
+              "`dartaotruntime` in the pinned SDK %s, but the toolchain names none.") %
+             result.dart_sdk_info.version)
+    extra_files = [f for f in dlls if f.dirname == runner.dirname]
+    return runner, extra_files
 
 def _binary_snapshot_outputs(ctx, result):
     """The launcher-executable providers for `aot-snapshot` and `jit-snapshot`.
@@ -299,7 +303,7 @@ def _binary_snapshot_outputs(ctx, result):
     Returns:
       The providers for a snapshot-mode `dart_binary`.
     """
-    runner = _snapshot_runner(result)
+    runner, extra_runner_files = snapshot_runner_files(result)
     launcher = ctx.actions.declare_file(
         ctx.label.name + (".bat" if result.is_windows else ".sh"),
     )
@@ -313,14 +317,19 @@ def _binary_snapshot_outputs(ctx, result):
         },
         is_executable = True,
     )
+
+    # `jit-snapshot` runs under `dart` and needs `runtime_files` (`dartvm`,
+    # `kernel-service.dart.snapshot`, `vm_platform*.dill`); `aot-snapshot`
+    # runs directly under `dartaotruntime`, which only needs `runner` (plus any
+    # sibling Windows loader DLLs).
+    sdk_runtime_files = [result.dart_sdk_info.runtime_files] if result.compile_mode == "jit-snapshot" else []
     runfiles = ctx.runfiles(
-        files = ctx.files.data + result.code_asset_libs + [result.output, runner],
+        files = ctx.files.data + result.code_asset_libs + [result.output, runner] + extra_runner_files,
         transitive_files = depset(
             transitive = [
                 collect_transitive_resources(ctx.attr.deps),
                 _runtime_package_files(ctx),
-                result.dart_sdk_info.runtime_files,
-            ],
+            ] + sdk_runtime_files,
         ),
     ).merge_all(
         [dep[DefaultInfo].default_runfiles for dep in ctx.attr.data],
@@ -508,7 +517,7 @@ def _dart_binary_impl(ctx):
         compile_mode = compile_mode,
         compiled = output,
         output_basename = output.basename,
-        dartaotruntime = _snapshot_runner(result, required = False) if compile_mode == "aot-snapshot" else None,
+        dartaotruntime = snapshot_runner_files(result)[0] if compile_mode == "aot-snapshot" else None,
         target_abi = target_dart_abi(ctx),
         is_windows = is_windows,
         is_macos = ctx.target_platform_has_constraint(

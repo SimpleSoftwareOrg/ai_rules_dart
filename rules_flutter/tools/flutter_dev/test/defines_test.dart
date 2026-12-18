@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter_dev/flutter_dev.dart' show UsageException;
 import 'package:flutter_dev/src/defines.dart';
 import 'package:test/test.dart';
 
@@ -139,6 +140,98 @@ void main() {
           StockArgs.parse(<String>['--web-define=TITLE=Custom']),
         ),
         <String>['--web-define=API_URL=https://web.example.com'],
+      );
+    });
+  });
+
+  group('flavor helpers', () {
+    test('appFlavorOf reads non-empty FLUTTER_APP_FLAVOR', () {
+      expect(appFlavorOf(null), isNull);
+      expect(appFlavorOf(const <String, String>{}), isNull);
+      expect(
+        appFlavorOf(const <String, String>{'FLUTTER_APP_FLAVOR': ''}),
+        isNull,
+      );
+      expect(
+        appFlavorOf(const <String, String>{'FLUTTER_APP_FLAVOR': 'dev'}),
+        'dev',
+      );
+    });
+
+    test('validateFlavor accepts matching or absent, rejects mismatch or unflavored', () {
+      validateFlavor(appFlavor: 'dev', givenFlavor: null, label: '//:app');
+      validateFlavor(appFlavor: 'dev', givenFlavor: 'dev', label: '//:app');
+      validateFlavor(appFlavor: null, givenFlavor: null, label: '//:app');
+
+      expect(
+        () => validateFlavor(
+          appFlavor: 'dev',
+          givenFlavor: 'prod',
+          label: '//:app',
+        ),
+        throwsA(
+          isA<UsageException>().having(
+            (UsageException e) => e.message,
+            'message',
+            allOf(
+              contains('--flavor prod'),
+              contains('//:app'),
+              contains('"dev"'),
+            ),
+          ),
+        ),
+      );
+
+      expect(
+        () => validateFlavor(
+          appFlavor: null,
+          givenFlavor: 'dev',
+          label: '//:app',
+        ),
+        throwsA(
+          isA<UsageException>().having(
+            (UsageException e) => e.message,
+            'message',
+            allOf(
+              contains('--flavor dev'),
+              contains('//:app'),
+              contains('no flavor'),
+            ),
+          ),
+        ),
+      );
+
+      expect(
+        () => validateFlavor(
+          appFlavor: 'dev',
+          givenFlavor: '',
+          label: '//:app',
+        ),
+        throwsA(
+          isA<UsageException>().having(
+            (UsageException e) => e.message,
+            'message',
+            contains('needs a value'),
+          ),
+        ),
+      );
+    });
+
+    test('stripFlavorArgs removes --flavor in both spellings', () {
+      expect(
+        stripFlavorArgs(<String>[
+          '--machine',
+          '--flavor',
+          'dev',
+          '-d',
+          'emulator-5554',
+          '--flavor=dev',
+        ]),
+        <String>['--machine', '-d', 'emulator-5554'],
+      );
+      expect(
+        stripFlavorArgs(<String>['--machine', '--flavor']),
+        <String>['--machine'],
       );
     });
   });

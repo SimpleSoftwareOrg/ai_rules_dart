@@ -46,3 +46,10 @@ diff_test(
     file1 = "@pub_deps//build_runner:lib/analysis.dart",
     file2 = "@rules_dart//dart/build_runner:runner/shared_analysis.dart",
 )
+
+diff_test(
+    name = "compat_test",
+    size = "small",
+    file1 = "@pub_deps//build_runner:lib/compat.dart",
+    file2 = "@rules_dart//dart/build_runner:runner/compat.dart",
+)

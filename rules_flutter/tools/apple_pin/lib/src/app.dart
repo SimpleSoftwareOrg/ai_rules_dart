@@ -92,26 +92,71 @@ class App {
     ];
   }
 
-  /// The versions of [names] in `pubspec.lock`; `null` for a name the lock does not have.
-  Map<String, String?> lockedVersions(Iterable<String> names) {
+  Map<Object?, Object?>? _tryLockedPackages() {
+    final file = File(p.join(dir, 'pubspec.lock'));
+    if (!file.existsSync()) return null;
+    final Object? lock = loadYaml(file.readAsStringSync());
+    final Object? packages = lock is Map ? lock['packages'] : null;
+    return packages is Map<Object?, Object?> ? packages : null;
+  }
+
+  Map<Object?, Object?> _lockedPackages() {
     final Object? lock = loadYaml(
       File(p.join(dir, 'pubspec.lock')).readAsStringSync(),
     );
     final Object? packages = lock is Map ? lock['packages'] : null;
+    return packages is Map<Object?, Object?> ? packages : const {};
+  }
+
+  /// The versions of [names] in `pubspec.lock`; `null` for a name the lock does not have.
+  Map<String, String?> lockedVersions(Iterable<String> names) {
+    final Map<Object?, Object?> packages = _lockedPackages();
     return {
       for (final name in names)
-        name: switch (packages is Map ? packages[name] : null) {
+        name: switch (packages[name]) {
           {'version': final String version} => version,
           _ => null,
         },
     };
   }
 
+  /// The locked `resolved-ref` commits of git plugins among [names] in `pubspec.lock`.
+  Map<String, String> lockedGitRefs(Iterable<String> names) {
+    final Map<Object?, Object?> packages = _lockedPackages();
+    return {
+      for (final name in names)
+        if (packages[name] case {
+          'source': 'git',
+          'description': {'resolved-ref': final String ref},
+        })
+          name: ref,
+    };
+  }
+
   /// The pub cache the plugins were fetched into: the directory above `hosted/` of a hosted
-  /// plugin's path. `null` when no plugin comes from the cache.
+  /// plugin's path or `git/` of a git plugin's path. `null` when no plugin comes from the cache.
   String? pubCache() {
+    final Map<Object?, Object?>? packages = _tryLockedPackages();
     for (final ({String name, String path}) plugin in iosPlugins()) {
-      final List<String> parts = p.split(plugin.path);
+      final List<String> parts = p.split(p.normalize(plugin.path));
+      final Object? locked = packages?[plugin.name];
+      if (locked is Map && locked['source'] == 'git') {
+        final Object? desc = locked['description'];
+        final String? rawPath = desc is Map && desc['path'] is String
+            ? desc['path'] as String
+            : null;
+        final List<String> subParts = _gitSubpathSegments(rawPath);
+        final int checkoutEnd = parts.length - subParts.length;
+        if (checkoutEnd >= 3 &&
+            _endsWithSegments(parts, subParts) &&
+            parts[checkoutEnd - 2] == 'git') {
+          return p.joinAll(parts.take(checkoutEnd - 2));
+        }
+        continue;
+      }
+      if (locked is Map && locked['source'] != 'hosted') {
+        continue;
+      }
       final int hosted = parts.indexOf('hosted');
       if (hosted > 0) return p.joinAll(parts.take(hosted));
     }
@@ -133,13 +178,16 @@ class App {
 
   /// The app's state for the staleness check.
   AppState state() {
-    final Map<String, String?> plugins = lockedVersions(
-      iosPlugins().map((plugin) => plugin.name),
-    );
+    final List<String> names = iosPlugins()
+        .map((plugin) => plugin.name)
+        .toList();
+    final Map<String, String?> plugins = lockedVersions(names);
+    final Map<String, String> pluginRefs = lockedGitRefs(names);
     final lock = File(podfileLock);
     return AppState(
       podfile: File(podfile).readAsBytesSync(),
       plugins: plugins,
+      pluginRefs: pluginRefs,
       pods: lock.existsSync()
           ? lockedPods(loadYaml(lock.readAsStringSync()))
           : null,
@@ -194,3 +242,23 @@ String describe(Map<String, Object?> model) {
 
 /// Canonical JSON of [value], to compare two parts of models.
 String canonicalJson(Object? value) => jsonEncode(value);
+
+List<String> _gitSubpathSegments(String? rawPath) {
+  if (rawPath == null) return const [];
+  return rawPath
+      .trim()
+      .replaceAll(r'\', '/')
+      .split('/')
+      .where((s) => s.isNotEmpty && s != '.')
+      .toList();
+}
+
+bool _endsWithSegments(List<String> parts, List<String> suffix) {
+  if (suffix.isEmpty) return true;
+  if (parts.length < suffix.length) return false;
+  final int offset = parts.length - suffix.length;
+  for (var i = 0; i < suffix.length; i++) {
+    if (parts[offset + i] != suffix[i]) return false;
+  }
+  return true;
+}

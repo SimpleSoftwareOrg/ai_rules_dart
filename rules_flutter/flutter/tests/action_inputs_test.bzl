@@ -920,6 +920,9 @@ _web_inputs_test = analysistest.make(_web_inputs_test_impl, config_settings = _O
 _pub_runfiles_test = analysistest.make(_pub_runfiles_test_impl)
 _dart_toolchain_inputs_test = analysistest.make(
     _dart_toolchain_inputs_test_impl,
+    config_settings = {
+        str(Label("@rules_dart//dart:analyzer_fix_outputs")): True,
+    },
     extra_target_under_test_aspects = [_inspect_analyze_actions_aspect],
 )
 _reverse_toolchain_flutter_test = analysistest.make(

@@ -37,6 +37,9 @@ internally. They are exported for advanced use cases like custom pipelines.
     native code (ELF .so or Mach-O dylib).
 - `flutter_pub_packages`: Every package of a pub lock, for an app's
     `pub_packages`. A Flutter hub declares one as `@<hub>//packages`.
+- `flutter_apple_plist_values`: Substitutes `$(VAR)` / `${VAR}` placeholders in
+    an Apple `Info.plist` or `.entitlements` file for standalone `rules_apple`
+    targets (such as app extensions).
 
 ## Platform packaging
 
@@ -60,6 +63,7 @@ load("//flutter/private:flutter_integration_test.bzl", _flutter_integration_test
 load("//flutter/private:flutter_kernel_target.bzl", _flutter_kernel_target = "flutter_kernel_target")
 load("//flutter/private:flutter_library.bzl", _flutter_library = "flutter_library")
 load("//flutter/private:flutter_native_library.bzl", _flutter_native_library = "flutter_native_library")
+load("//flutter/private:flutter_plist_values.bzl", _flutter_apple_plist_values = "flutter_apple_plist_values")
 load("//flutter/private:flutter_plugin.bzl", _flutter_plugin = "flutter_plugin")
 load("//flutter/private:flutter_prebuilt_test.bzl", _flutter_prebuilt_test = "flutter_prebuilt_test")
 load("//flutter/private:flutter_test.bzl", _flutter_test = "flutter_test")
@@ -170,6 +174,7 @@ def flutter_library(name, **kwargs):
     l10n_attach(name, kwargs, PROJECTS)
     _flutter_library(name = name, **kwargs)
 
+flutter_apple_plist_values = _flutter_apple_plist_values
 flutter_native_library = _flutter_native_library
 flutter_plugin = _flutter_plugin
 flutter_prebuilt_test = _flutter_prebuilt_test

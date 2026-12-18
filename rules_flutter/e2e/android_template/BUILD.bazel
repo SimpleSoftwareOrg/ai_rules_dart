@@ -8,7 +8,7 @@ load("@android_model//:defs.bzl", "flutter_android_apk_test", "flutter_android_a
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options")
 load("@rules_flutter//flutter:android.bzl", "flutter_android_aar", "flutter_android_pin")
-load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_library", "flutter_test")
+load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_integration_test", "flutter_library", "flutter_test")
 
 exports_files(["pubspec.lock"])
 
@@ -223,5 +223,119 @@ build_test(
         ":android",
         ":android_release_apk_armeabi_v7a",
         ":android_release_apk_x86_64",
+    ],
+)
+
+# Android integration test APK configurations across the four (profile, android_variant) combinations.
+flutter_integration_test(
+    name = "it_default",
+    package_name = "android_template",
+    srcs = ["test/widget_test.dart"],
+    android_app = flutter_android_app,
+    main = "test/widget_test.dart",
+    platform = "android",
+    pubspec = "pubspec.yaml",
+    tags = ["manual"],
+    deps = [
+        ":lib",
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+        "@deps//:material_ui",
+    ],
+)
+
+flutter_integration_test(
+    name = "it_profile",
+    package_name = "android_template",
+    srcs = ["test/widget_test.dart"],
+    android_app = flutter_android_app,
+    main = "test/widget_test.dart",
+    platform = "android",
+    profile = True,
+    pubspec = "pubspec.yaml",
+    tags = ["manual"],
+    deps = [
+        ":lib",
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+        "@deps//:material_ui",
+    ],
+)
+
+flutter_integration_test(
+    name = "it_profile_explicit",
+    package_name = "android_template",
+    srcs = ["test/widget_test.dart"],
+    android_app = flutter_android_app,
+    android_variant = "profile",
+    main = "test/widget_test.dart",
+    platform = "android",
+    profile = True,
+    pubspec = "pubspec.yaml",
+    tags = ["manual"],
+    deps = [
+        ":lib",
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+        "@deps//:material_ui",
+    ],
+)
+
+flutter_integration_test(
+    name = "it_profile_variant",
+    package_name = "android_template",
+    srcs = ["test/widget_test.dart"],
+    android_app = flutter_android_app,
+    android_variant = "profile",
+    main = "test/widget_test.dart",
+    platform = "android",
+    pubspec = "pubspec.yaml",
+    tags = ["manual"],
+    deps = [
+        ":lib",
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+        "@deps//:material_ui",
+    ],
+)
+
+flutter_android_apk_test(
+    name = "it_default_apk_test",
+    app = "__it_default_android",
+    entries = [
+        "assets/flutter_assets/isolate_snapshot_data",
+        "assets/flutter_assets/kernel_blob.bin",
+        "assets/flutter_assets/vm_snapshot_data",
+        "lib/x86_64/libflutter.so",
+    ],
+)
+
+flutter_android_apk_test(
+    name = "it_profile_apk_test",
+    absent_entries = ["assets/flutter_assets/kernel_blob.bin"],
+    app = "__it_profile_android",
+    entries = [
+        "lib/x86_64/libapp.so",
+        "lib/x86_64/libflutter.so",
+    ],
+)
+
+flutter_android_apk_test(
+    name = "it_profile_explicit_apk_test",
+    absent_entries = ["assets/flutter_assets/kernel_blob.bin"],
+    app = "__it_profile_explicit_android",
+    entries = [
+        "lib/x86_64/libapp.so",
+        "lib/x86_64/libflutter.so",
+    ],
+)
+
+flutter_android_apk_test(
+    name = "it_profile_variant_apk_test",
+    absent_entries = ["assets/flutter_assets/kernel_blob.bin"],
+    app = "__it_profile_variant_android",
+    entries = [
+        "lib/x86_64/libapp.so",
+        "lib/x86_64/libflutter.so",
     ],
 )

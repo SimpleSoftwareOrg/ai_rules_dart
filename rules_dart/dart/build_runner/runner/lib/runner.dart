@@ -22,7 +22,11 @@
 ///   --package-graph <path>          the lock's package graph, as pub writes
 ///                                   `.dart_tool/package_graph.json`
 ///   --sdk-summary <path>            the SDK summary the analyzer uses
-///   --in <path>                     a declared input
+///   --in <path>                     a declared input (never pruned)
+///   --dep-in <path>                 a dependency input eligible for
+///                                   `--unused-inputs-out`
+///   --outline-dir <name>=<dir>      an outline root directory for package <name>
+///   --unused-inputs-out <path>      writes unused `--dep-in` paths for Bazel
 ///   --out <asset path>=<path>       a declared output of the package
 ///   --undeclared <asset path>       a file of the package that is not an
 ///                                   input; a builder glob that could see it
@@ -93,6 +97,7 @@ import 'package:watcher/watcher.dart' show ChangeType;
 import 'package:yaml/yaml.dart';
 
 import 'analysis.dart';
+import 'compat.dart';
 import 'declared_paths.dart';
 
 /// Entry point called by the generated `entry.dart`.
@@ -134,8 +139,12 @@ class _Request {
   String? embedder;
   final List<String> embedderYamls = [];
   final packageDirs = <_PackageDir>[];
+  final outlineDirs = <_PackageDir>[];
   final languageVersions = <String, String>{};
   final inputs = <String>[];
+  final keepInputs = <String>{};
+  final depInputs = <String, String>{};
+  String? unusedInputsOut;
   final outputs = <String, String>{};
   final undeclared = <String>[];
 
@@ -165,7 +174,18 @@ class _Request {
 
       switch (a) {
         case '--in':
-          r.inputs.add(abs(next()));
+          final path = abs(next());
+          r.inputs.add(path);
+          r.keepInputs.add(path);
+          continue;
+        case '--dep-in':
+          final raw = next();
+          final path = abs(raw);
+          r.inputs.add(path);
+          r.depInputs[path] = raw;
+          continue;
+        case '--unused-inputs-out':
+          r.unusedInputsOut = abs(next());
           continue;
         case '--out':
           final kv = next();
@@ -207,6 +227,14 @@ class _Request {
           }
           r.packageDirs.add(_PackageDir(parts[0], abs(parts[1])));
           if (parts[2].isNotEmpty) r.languageVersions[parts[0]] = parts[2];
+        case '--outline-dir':
+          final eq = value.indexOf('=');
+          if (eq <= 0 || eq == value.length - 1) {
+            throw ArgumentError('--outline-dir wants <name>=<dir>');
+          }
+          r.outlineDirs.add(
+            _PackageDir(value.substring(0, eq), abs(value.substring(eq + 1))),
+          );
         case '--dep':
           final parts = value.split('=');
           if (parts.length != 2)
@@ -408,6 +436,7 @@ class _Runner {
     final previousDir = Directory.current;
     late final BuildResult result;
     late final bool allPlanned;
+    String? pendingScratch;
     try {
       Set<AssetId>? updates;
       if (state != null && digests != null) {
@@ -444,6 +473,7 @@ class _Runner {
                 () => p.join(_scratch.path, 'targets', '${_stateCount++}'),
               )
             : p.join(_scratch.path, 'targets', '${_stateCount++}');
+        pendingScratch = scratch;
         state = await _TargetState.create(
           request: request,
           model: model,
@@ -462,6 +492,7 @@ class _Runner {
           // workers would break this.
           beforeLoad: (rootPath) => Directory.current = rootPath,
         );
+        pendingScratch = null;
       }
       Directory.current = state.rootPath;
       // Also for a kept state: its first build may not have read the summary,
@@ -486,6 +517,13 @@ class _Runner {
     } catch (_) {
       Directory.current = previousDir;
       await state?.close(deleteScratch: true);
+      if (state == null && pendingScratch != null) {
+        try {
+          _deleteDirectorySync(pendingScratch);
+        } on FileSystemException {
+          // Best effort: the directory is under the system temp.
+        }
+      }
       _targetDirs.remove(request.target);
       rethrow;
     }
@@ -536,7 +574,8 @@ class _Runner {
       var bytes = state.fs.outputBytes(state.rootPath, root, entry.key);
       if (bytes == null && !state.diskStage.isStaged(entry.key)) {
         final diskPath = declaredPath(state.rootPath, entry.key);
-        if (File(diskPath).existsSync()) {
+        if (FileSystemEntity.typeSync(diskPath, followLinks: false) ==
+            FileSystemEntityType.file) {
           bytes = File(diskPath).readAsBytesSync();
           readFromDisk = true;
         }
@@ -602,6 +641,11 @@ class _Runner {
       await state.close(deleteScratch: true);
       _targetDirs.remove(request.target);
       return false;
+    }
+
+    state.recordTouched(model);
+    if (request.unusedInputsOut != null) {
+      _writeUnusedInputs(request, model, result, state);
     }
 
     // Never keep worker state when a target ran unfiltered or read outputs from
@@ -719,6 +763,11 @@ class _PackageModel {
     for (final d in request.packageDirs) {
       if (d.package == root) continue;
       addDir(d.package, d.dir);
+    }
+    for (final d in request.outlineDirs) {
+      if (d.package == root) continue;
+      final list = dirs.putIfAbsent(d.package, () => []);
+      if (!list.contains(d.dir)) list.add(d.dir);
     }
 
     // Each input belongs to the package with the longest matching directory.
@@ -917,6 +966,10 @@ class _TargetState {
   Map<String, AssetId> assets;
 
   final Map<String, String> packagePaths;
+
+  /// Assets and raw disk paths read or matched during this target's kept state.
+  final touchedAssets = <AssetId>{};
+  final touchedRawPaths = <String>{};
 
   _TargetState._(
     this.signature,
@@ -1123,6 +1176,15 @@ class _TargetState {
     return first.length == second.length && first.containsAll(second);
   }
 
+  void recordTouched(_PackageModel model) {
+    for (final diskPath in fs.touchedDiskPaths) {
+      touchedRawPaths.add(diskPath);
+      final asset = model.assets[diskPath];
+      if (asset != null) touchedAssets.add(asset);
+    }
+    fs.touchedDiskPaths.clear();
+  }
+
   /// Points [fs] and the asset finder's [assetsByPackage] at the declared
   /// inputs of [model].
   static void _fillInputs(
@@ -1174,8 +1236,12 @@ class _TargetState {
     }
 
     updateInputs(model);
-    final filtered = await series.filterChanges(changes);
-    final accepted = {for (final c in filtered.accepted) c.id};
+    final accepted = await filterAcceptedChanges(
+      series,
+      changes,
+      root: model.root,
+    );
+    if (accepted == null) return null;
     final lost = changes.any(
       (c) =>
           !accepted.contains(c.id) &&
@@ -1295,7 +1361,7 @@ class _TargetState {
       }
     }
     final errors = <String>[];
-    final globs = result.buildState?.incremental.globResults.keys ?? const [];
+    final globs = evaluatedGlobs(result);
     for (final globId in globs) {
       if (globId.package != root) continue;
       final glob = Glob(globId.glob);
@@ -1437,7 +1503,7 @@ class _RootDiskStage {
         final rel = posixAssetPath(rootDir, entity.path);
         if (entity is Directory) {
           if (!allowedDirs.contains(rel)) {
-            _deleteDirectorySync(entity.path);
+            _deleteDirectorySync(entity.path, renameFallback: false);
           } else {
             cleanDir(entity);
           }
@@ -1519,7 +1585,16 @@ class _RootDiskStage {
   }
 }
 
-void _clearReadOnly(String path) {
+int _renameCounter = 0;
+
+String _chmodBinary() {
+  for (final candidate in const ['/bin/chmod', '/usr/bin/chmod']) {
+    if (File(candidate).existsSync()) return candidate;
+  }
+  return 'chmod';
+}
+
+void _clearReadOnly(String path, {required bool isDirectory}) {
   if (Platform.isWindows) {
     Process.runSync(
       'attrib',
@@ -1529,53 +1604,104 @@ void _clearReadOnly(String path) {
     );
   } else {
     Process.runSync(
-      'chmod',
-      ['u+w', path],
+      _chmodBinary(),
+      [isDirectory ? 'u+rwx' : 'u+w', path],
       environment: Platform.environment,
       includeParentEnvironment: false,
     );
   }
 }
 
-void _deleteDirectorySync(String path) {
+void _deleteDirectorySync(
+  String path, {
+  bool renameFallback = true,
+  void Function(String path, {required bool isDirectory}) clearReadOnly =
+      _clearReadOnly,
+}) {
+  final type = FileSystemEntity.typeSync(path, followLinks: false);
+  if (type == FileSystemEntityType.notFound) return;
+  if (type != FileSystemEntityType.directory) {
+    _deleteEntity(
+      path,
+      renameFallback: renameFallback,
+      clearReadOnly: clearReadOnly,
+    );
+    return;
+  }
   final dir = Directory(path);
-  if (!dir.existsSync()) return;
   try {
     dir.deleteSync(recursive: true);
   } on FileSystemException {
-    _clearReadOnly(path);
+    clearReadOnly(path, isDirectory: true);
     for (final entity in dir.listSync(followLinks: false)) {
-      if (entity is Directory) {
-        _deleteDirectorySync(entity.path);
+      final entityType = FileSystemEntity.typeSync(
+        entity.path,
+        followLinks: false,
+      );
+      if (entityType == FileSystemEntityType.directory) {
+        _deleteDirectorySync(
+          entity.path,
+          renameFallback: false,
+          clearReadOnly: clearReadOnly,
+        );
       } else {
-        _deleteFileOrLinkSync(entity.path);
+        _deleteEntity(
+          entity.path,
+          renameFallback: false,
+          clearReadOnly: clearReadOnly,
+        );
       }
     }
     dir.deleteSync();
   }
 }
 
-void _writeWritableBytesSync(String path, Uint8List bytes) {
+void _writeWritableBytesSync(
+  String path,
+  Uint8List bytes, {
+  bool renameFallback = false,
+}) {
   final file = File(path);
   file.parent.createSync(recursive: true);
-  _deleteEntity(path, renameFallback: true);
+  _deleteEntity(path, renameFallback: renameFallback);
   file.writeAsBytesSync(bytes);
 }
 
-void _deleteFileOrLinkSync(String path) =>
-    _deleteEntity(path, renameFallback: true);
+void _deleteFileOrLinkSync(String path, {bool renameFallback = false}) =>
+    _deleteEntity(path, renameFallback: renameFallback);
 
 void _deleteOutputIfExists(String path) =>
     _deleteEntity(path, renameFallback: false);
 
-void _deleteEntity(String path, {required bool renameFallback}) {
+void _renameEntitySync(String path, FileSystemEntityType type) {
+  final target = '$path.$pid.$_renameCounter.old';
+  if (type == FileSystemEntityType.directory) {
+    Directory(path).renameSync(target);
+  } else if (type == FileSystemEntityType.link) {
+    Link(path).renameSync(target);
+  } else {
+    File(path).renameSync(target);
+  }
+  _renameCounter++;
+}
+
+void _deleteEntity(
+  String path, {
+  required bool renameFallback,
+  void Function(String path, {required bool isDirectory}) clearReadOnly =
+      _clearReadOnly,
+}) {
   final type = FileSystemEntity.typeSync(path, followLinks: false);
   if (type == FileSystemEntityType.notFound) return;
   void deleteOnce() {
     if (type == FileSystemEntityType.link) {
       Link(path).deleteSync();
     } else if (type == FileSystemEntityType.directory) {
-      _deleteDirectorySync(path);
+      _deleteDirectorySync(
+        path,
+        renameFallback: renameFallback,
+        clearReadOnly: clearReadOnly,
+      );
     } else {
       File(path).deleteSync();
     }
@@ -1584,17 +1710,41 @@ void _deleteEntity(String path, {required bool renameFallback}) {
   try {
     deleteOnce();
   } on FileSystemException {
-    _clearReadOnly(path);
+    if (type != FileSystemEntityType.link) {
+      clearReadOnly(path, isDirectory: type == FileSystemEntityType.directory);
+    }
     try {
       deleteOnce();
     } on FileSystemException {
       if (!renameFallback) rethrow;
       // A read-only copy an older runner or builder left: rename it aside.
-      final stamp = DateTime.now().microsecondsSinceEpoch;
-      File(path).renameSync('$path.$pid.$stamp.old');
+      _renameEntitySync(path, type);
     }
   }
 }
+
+/// Deletes [path] using the runner's directory cleanup logic; exposed for tests.
+void deleteDirectoryForTesting(
+  String path, {
+  bool renameFallback = true,
+  void Function(String path, {required bool isDirectory})? clearReadOnly,
+}) => _deleteDirectorySync(
+  path,
+  renameFallback: renameFallback,
+  clearReadOnly: clearReadOnly ?? _clearReadOnly,
+);
+
+/// Deletes or renames aside [path] using the runner's cleanup logic; exposed
+/// for tests.
+void deleteEntityForTesting(
+  String path, {
+  required bool renameFallback,
+  void Function(String path, {required bool isDirectory})? clearReadOnly,
+}) => _deleteEntity(
+  path,
+  renameFallback: renameFallback,
+  clearReadOnly: clearReadOnly ?? _clearReadOnly,
+);
 
 void _deleteEntityAndPruneParents(String path, String stopAtDir) {
   _deleteFileOrLinkSync(path);
@@ -1618,6 +1768,9 @@ class _DeclaredFilesystem implements Filesystem {
   /// The first paths the build asked for that no input or output answered:
   /// a path spelled another way than the declared one finds nothing here.
   final List<String> misses = [];
+
+  /// Disk paths whose bytes were read since the last flush.
+  final Set<String> touchedDiskPaths = {};
 
   /// A sample of the declared paths, to read [misses] against.
   List<String> get declared => [
@@ -1673,6 +1826,7 @@ class _DeclaredFilesystem implements Filesystem {
       _miss(path);
       throw FileSystemException('not a declared input', path);
     }
+    touchedDiskPaths.add(d);
     return File(d).readAsBytesSync();
   }
 
@@ -1705,6 +1859,44 @@ class _DeclaredFilesystem implements Filesystem {
     String contents, {
     Encoding encoding = utf8,
   }) => writeAsBytesSync(path, encoding.encode(contents));
+}
+
+/// Writes dependency inputs that this build never read or matched to
+/// `--unused-inputs-out`, so Bazel skips re-running when they are edited.
+void _writeUnusedInputs(
+  _Request request,
+  _PackageModel model,
+  BuildResult result,
+  _TargetState state,
+) {
+  final out = File(request.unusedInputsOut!);
+  out.parent.createSync(recursive: true);
+  if (result.buildState == null) {
+    out.writeAsStringSync('');
+    return;
+  }
+  final usedAssets = <AssetId>{
+    ...readOrMatchedAssets(result),
+    ...state.touchedAssets,
+  };
+  final configPattern = RegExp(r'^build(\.[^/]+)?\.yaml$');
+  final unused = <String>[];
+  for (final entry in request.depInputs.entries) {
+    final absPath = entry.key;
+    if (request.keepInputs.contains(absPath)) continue;
+    if (state.touchedRawPaths.contains(absPath)) continue;
+    final id = model.assets[absPath];
+    if (id != null) {
+      if (id.package == model.root) continue;
+      if (id.path == 'pubspec.yaml' || configPattern.hasMatch(id.path)) {
+        continue;
+      }
+      if (usedAssets.contains(id)) continue;
+    }
+    unused.add(entry.value);
+  }
+  unused.sort();
+  out.writeAsStringSync(unused.isEmpty ? '' : '${unused.join('\n')}\n');
 }
 
 /// Collects what `build_runner` prints, so the worker protocol on stdout stays

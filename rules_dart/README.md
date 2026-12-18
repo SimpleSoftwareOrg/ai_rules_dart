@@ -414,6 +414,13 @@ module; another set compiles the closure's modules once more. A `dart_binary`
 carries its `defines` this way only when it can link modules (`kernel`, or
 `link_modules`, on by default).
 
+In Flutter-only workspaces whose apps compile with Flutter's own module
+compiler and never consume `dart_library`'s eager VM modules (`bazel build
+//lib:lib`), you can also set `common --@rules_dart//dart:library_vm_modules=false`
+in `.bazelrc` to skip registering VM module actions and `DartKernelInfo` on
+`dart_library` targets (pure-Dart `dart_binary` and `dart_test` targets still
+compile needed VM modules on demand through `dart_kernel_module_aspect`).
+
 ### Running snapshots and split debug info
 
 A `dart_binary(compile_mode = "aot-snapshot")` or
@@ -875,7 +882,7 @@ repository in CI reports an `analysis_options.yaml` nobody listed.
 (`json_serializable`, `freezed`, `mockito`, `drift_dev`, ...) for one Dart
 package and writes the same bytes as `dart run build_runner build`. The runner
 is built from your lock (`@<hub>//build_runner`, which needs `build_runner`
-2.8.0 or later in the lock), and builder options stay in your `build.yaml`.
+2.15.1 or later in the lock), and builder options stay in your `build.yaml`.
 
 ```starlark
 load("@rules_dart//dart:defs.bzl", "dart_build_runner", "dart_library")
@@ -994,6 +1001,35 @@ Each setting, and what it saves:
   own tools (the module compiler, the kernel linker, the import check, the
   SDK toolchain, and any `dart_binary` built as a tool) reset those settings
   themselves and are built once without it.
+- `--experimental_output_paths=strip` (commented out as opt-in in
+  `consumer.bazelrc`) strips the configuration directory (`k8-fastbuild`,
+  `k8-opt`, etc.) from output paths of `DartKernel`, `DartKernelBig`,
+  `DartKernelLink` and `DartImportCheck` so switching between `-c fastbuild`,
+  `-c dbg` and `-c opt` with a disk or remote cache reuses cached modules and
+  links; left opt-in because mapped workers run sandboxed and add ~5% on a
+  clean single-mode build, and the flag is experimental in Bazel 9.
+- `--worker_max_instances=DartKernel=2` runs two module-compiler workers per
+  worker key instead of Bazel's default four; each holds one front-end state
+  of about 250 MB. On a 12,810-file Dart and Flutter workspace built with
+  rules_flutter 1.1.0 (two `DartKernel` worker keys, four kernel workers in
+  all) the clean-lint peak was 16% lower and the total idle RSS (workers and
+  the Bazel server) was 14% lower, with edits, builds and tests within noise
+  and a clean lint +9% (inside the noise)
+  ([#1291](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1291)).
+  rules_flutter 1.1.0 and earlier compile Flutter modules under a second
+  worker key, so a Flutter workspace on those runs up to two workers per key.
+- Conservative worker pool caps (`--worker_max_instances=DartAnalyzeBig=1`,
+  `DartAnalyzerSummaryBig=1`, `DartKernelBig=1`, `DartKernelLink=1` with
+  `--max-cache-mb=512`, `DartBuildRunner=1`) bound persistent worker RSS on
+  large workspaces instead of spawning four multi-GB copies of each pool, while
+  remaining a no-op on small repositories. `DartFormat=4` and `DartAnalyze=4`
+  (the latter covers both small `DartAnalyze` and small `DartAnalyzerSummary`
+  via `worker-key-mnemonic = "DartAnalyze"`) are not caps: they pin Bazel's
+  default of four, which a per-mnemonic setting keeps even when your own
+  `.bazelrc` sets a global `--worker_max_instances`. `DartKernelLink` runs in
+  one multiplex process, which `--worker_max_instances` does not bound: its
+  `=1` applies only where Bazel falls back to singleplex workers. Commented `startup --host_jvm_args=-Xmx2g`
+  and `-XX:+UseG1GC` lines show how to bound Bazel's own JVM on large builds.
 
 None of them relaxes a gate, the lockfile mode, sandboxing or a checksum.
 Earlier versions of the file also set `--reuse_sandbox_directories` and
@@ -1008,9 +1044,15 @@ worker was evicted with the file as shipped or with
 workers left); only a 500 MB limit evicted idle workers (742 MB left)
 ([#844](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/844)).
 
-On a machine short of memory (under about 1 GB per core), set a limit for the
-persistent workers (the module compiler, the analyzer, `build_runner`) of
-about a third of the RAM, in MB (800 on the 2 GB machine measured below):
+On a machine short of memory (4-8 GB hosts or constrained CI VMs), import
+`dart/consumer_low_ram.bazelrc` after `consumer.bazelrc`: it caps Bazel's JVM
+heap (`startup --host_jvm_args=-Xmx1536m` and `-XX:+UseG1GC`), enables
+`--experimental_total_worker_memory_limit_mb=3072` with
+`--experimental_shrink_worker_pool` and
+`--experimental_worker_metrics_poll_interval=2s`, caps every Dart worker pool to
+one instance, and tightens worker-internal cache, module, and session budgets.
+You can also set a smaller worker memory limit in `.bazelrc.user` (e.g.
+800 MB on a 2 GB machine):
 
 ```
 # .bazelrc.user
@@ -1157,7 +1199,10 @@ without the flag, and identical commands paired against each other ranged
   worth that.
 - `--worker_max_instances=DartKernel=2` and `=8` were 1.1-1.25 slower:
   a leaf edit recompiles a handful of modules, and a different pool size
-  starts or loses workers. `--noexperimental_shrink_worker_pool` measured
+  starts or loses workers. Set once, as `consumer.bazelrc` sets `DartKernel=2`
+  to save memory, edits were within noise on a 12,810-file workspace
+  ([#1291](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1291)).
+  `--noexperimental_shrink_worker_pool` measured
   1.07-1.08 (0.84-1.34 over repeats), which is noise: without a worker memory
   limit the flag does nothing either way.
 - VM flags for `dart_test` gain about 5% (a separate measurement), within the
@@ -1249,8 +1294,9 @@ Both run as persistent workers that keep state between requests:
   idle worker of a mnemonic: among the small ones a kept module sits in a
   random worker, and the 256 to 2,047 band is still routed that way. That
   split alone takes a 20,000-file body edit from 36 s to about 15 s. For one
-  worker with a 1,536 MB budget and 40 KB per source, import
-  `dart/consumer_big_module.bazelrc` after `consumer.bazelrc`.
+  worker with a 1,280 MB module budget, 85 KB per source, and a 2,560 MB hard
+  RSS cap (`--max-rss-mb=2560`), import `dart/consumer_big_module.bazelrc` after
+  `consumer.bazelrc`.
   Migrating: the action key of a big module changes once (the mnemonic is
   in it), so expect one cache miss; a `--strategy=DartKernel=...`,
   `--worker_extra_flag=DartKernel=...` or `--modify_execution_info=DartKernel=...`
@@ -1261,12 +1307,18 @@ Both run as persistent workers that keep state between requests:
   within 1024 MB: enough for an app of about 60k files, whose kernels come to
   about 850 MB. Set another budget with
   `--worker_extra_flag=DartKernelLink=--max-cache-mb=N`.
-- The analyzer worker of the `dart_analyze` aspect (`DartAnalyze` and
-  `DartAnalyzerSummary`; `DartAnalyzeBig` and `DartAnalyzerSummaryBig` for a
-  package of 2,048 or more sources) keeps the analyzer's parsed units, linked
-  libraries and diagnostics, within 1024 MB
-  (`--worker_extra_flag=DartAnalyze=--analysis-cache-mb=N`, `0` turns it off).
-  It keeps each package of 1,024 or more files
+- The analyzer worker of the `dart_analyze` aspect (`DartAnalyze` and small
+  `DartAnalyzerSummary`, which share one `DartAnalyze` worker pool via
+  `worker-key-mnemonic = "DartAnalyze"` so `--worker_max_instances=DartAnalyze=N`
+  and `--worker_extra_flag=DartAnalyze=...` apply to both; `DartAnalyzeBig` and
+  `DartAnalyzerSummaryBig` for a package of 2,048 or more sources keep separate
+  pools) keeps the analyzer's parsed units, linked libraries and diagnostics,
+  within 512 MB (`--worker_extra_flag=DartAnalyze=--analysis-cache-mb=N`, `0`
+  turns it off).
+  It skips the store for requests with fewer than 16 non-`.sum` inputs
+  (`--analysis-store-min-inputs=N`, `0` uses the store for every request), so
+  small targets do not pay per-summary key hashing across large dependency
+  closures. It keeps each package of 1,024 or more files
   (`--analysis-session-min-files=N`) open between builds, so a body edit in a
   20,000-file package is checked in about a quarter of a second, within
   30,000 files per worker (`--analysis-session-files=N`, about 25 KB each,
@@ -1296,16 +1348,18 @@ Both run as persistent workers that keep state between requests:
   files; 15 s after `bazel shutdown` with `--analysis-cache-dir`, against 9.5 s),
   so it pays where workers live long; `consumer_big_module.bazelrc` turns on
   both.
-  `consumer_big_module.bazelrc` gives the big pools one worker each with a
-  larger budget, and enables `--analysis-cache-dir=rules_dart_analysis_cache`
-  by default for `DartAnalyzeBig` (about 25 KB per analyzed file on disk,
-  bounded by the 4096 MB default of `--analysis-cache-dir-mb`;
-  `DartAnalyzerSummaryBig` leaves the disk tier off because its fine-grained
-  summary links stay in memory only). Override the directory or disk budget
+  `consumer_big_module.bazelrc` gives the big pools one worker each with
+  bounded budgets (`--analysis-cache-mb=1024` for `DartAnalyzeBig`, `512` for
+  `DartAnalyzerSummaryBig`, and `--analysis-session-files=40000` for both), and
+  enables `--analysis-cache-dir=rules_dart_analysis_cache` by default for
+  `DartAnalyzeBig` (about 25 KB per analyzed file on disk, bounded by the
+  4096 MB default of `--analysis-cache-dir-mb`; `DartAnalyzerSummaryBig` leaves
+  the disk tier off because its fine-grained summary links stay in memory
+  only). Override the directory or disk budget
   with later `--worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir=<dir>` or
   `--worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir-mb=N` flags; to
-  disable the disk tier, copy the remaining `consumer_big_module.bazelrc` lines
-  into your `.bazelrc` without `--analysis-cache-dir` (or pass
+  disable the disk tier while keeping memory caching, pass
+  `--worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir=` (or pass
   `--worker_extra_flag=DartAnalyzeBig=--analysis-cache-mb=0` to turn off the
   store altogether).
 
@@ -1319,7 +1373,6 @@ build:worker_timing --worker_extra_flag=DartKernelBig=--worker-timing
 build:worker_timing --worker_extra_flag=DartKernelLink=--worker-timing
 build:worker_timing --worker_extra_flag=DartAnalyze=--worker-timing
 build:worker_timing --worker_extra_flag=DartAnalyzeBig=--worker-timing
-build:worker_timing --worker_extra_flag=DartAnalyzerSummary=--worker-timing
 build:worker_timing --worker_extra_flag=DartAnalyzerSummaryBig=--worker-timing
 ```
 
@@ -1519,6 +1572,8 @@ run would do without applying anything, build the outputs directly:
 bazel build //:fix --output_groups=+dart_fix_manifest  # what was fixed, and what was skipped
 bazel build //:fix --output_groups=+dart_fix_fixes     # the fixed files themselves
 ```
+
+`dart/consumer.bazelrc` does not set `--@rules_dart//dart:analyzer_fix_outputs`: a `bazel test //...` without `--aspects` never applies the `dart_analyze` aspect, and setting it for `test` only would give `build` and `test` different configurations, so Bazel would discard its analysis cache at every switch. A repository that runs tests with the aspect can set `common --@rules_dart//dart:analyzer_fix_outputs=false` (`dart_fix` rules transition the setting back to `True` on their `target`).
 
 #### Analysis baseline
 
