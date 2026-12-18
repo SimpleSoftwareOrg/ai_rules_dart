@@ -3178,6 +3178,62 @@ void uPrint() {
       );
       expect(await unbundled.close(), 0);
     });
+
+    test('cleans up stale outputs when a warm worker grows from 1 component to bundled >=2 and back', () async {
+      final _Worker worker = await _Worker.start(flags: ['--bundle-kernels=2']);
+      Future<void> run(_Worker w, List<String> args) async {
+        final ({int exitCode, String output}) result = await w.request(args);
+        expect(result.exitCode, 0, reason: result.output);
+      }
+
+      // Start with 1 component (unbundled -> 0.dill, version 1).
+      File('${_ws.path}/leaf/lib/mixins.dart').deleteSync();
+      File('${_ws.path}/leaf/lib/src/shapes.dart').deleteSync();
+      _write('leaf/lib/leaf.dart', 'String greet(String name) => name;\n');
+      await run(worker, _moduleArgs('leaf'));
+      expect(_tree('out/leaf.kmod').keys.toSet(), {'index.json', '0.dill'});
+      expect(
+        (jsonDecode(_text('out/leaf.kmod/index.json'))
+            as Map<String, dynamic>)['version'],
+        1,
+      );
+      final List<List<int>> oneKernel = _kernelsOf('out/leaf.kmod');
+      expect(oneKernel, hasLength(1));
+
+      // Grow to 3 independent components (bundled -> k0.bin, k1.bin, version 2),
+      // removing stale 0.dill.
+      _write('leaf/lib/src/shapes.dart', _shapes);
+      _write('leaf/lib/mixins.dart', _mixins);
+      _write('leaf/lib/leaf.dart', _leaf);
+      await run(worker, _moduleArgs('leaf'));
+      expect(_tree('out/leaf.kmod').keys.toSet(), {
+        'index.json',
+        'k0.bin',
+        'k1.bin',
+      });
+      expect(_dills('out/leaf.kmod'), isEmpty);
+      expect(
+        (jsonDecode(_text('out/leaf.kmod/index.json'))
+            as Map<String, dynamic>)['version'],
+        2,
+      );
+      expect(_kernelsOf('out/leaf.kmod'), hasLength(3));
+
+      // Shrink back to 1 component (unbundled -> 0.dill, version 1),
+      // removing stale k0.bin and k1.bin.
+      File('${_ws.path}/leaf/lib/mixins.dart').deleteSync();
+      File('${_ws.path}/leaf/lib/src/shapes.dart').deleteSync();
+      _write('leaf/lib/leaf.dart', 'String greet(String name) => name;\n');
+      await run(worker, _moduleArgs('leaf'));
+      expect(_tree('out/leaf.kmod').keys.toSet(), {'index.json', '0.dill'});
+      expect(
+        (jsonDecode(_text('out/leaf.kmod/index.json'))
+            as Map<String, dynamic>)['version'],
+        1,
+      );
+      expect(_kernelsOf('out/leaf.kmod'), oneKernel);
+      expect(await worker.close(), 0);
+    });
   });
 
   group('a library the target cannot compile', () {
@@ -3587,6 +3643,74 @@ void main() => print('$fromRequest|$fromFile|$overridden');
         'deps.',
       ),
     );
+  });
+
+  test('an undeclared transitive package omitted from --record emits a clear layering diagnostic', () {
+    _compile(_moduleArgs('leaf', extra: ['--write-closure']));
+    _compile(_moduleArgs('mid', deps: ['leaf'], extra: ['--write-closure']));
+
+    List<String> directOnlyArgs() {
+      final List<String> args = _moduleArgs(
+        'top',
+        deps: ['leaf'],
+        extra: [
+          '--write-closure',
+          '--check-imports',
+          '--target-label',
+          '//top',
+          '--own-package',
+          'top',
+          '--direct-package',
+          'leaf',
+        ],
+      );
+      // `direct_package_records(deps)` omits transitive package `mid` from
+      // `--record` as well as from `--input-kmod`.
+      expect(args, isNot(contains('mid|mid|')));
+      return args;
+    }
+
+    final ProcessResult importResult = _run(directOnlyArgs());
+    expect(importResult.exitCode, 1);
+    expect(
+      importResult.stderr,
+      contains(
+        "//top: top/lib/top.dart imports 'package:mid/mid.dart', but package "
+        "'mid' is not a direct dependency of //top, only of something it "
+        "depends on. Add the target that provides package 'mid' to //top's "
+        'deps.',
+      ),
+    );
+    expect(importResult.stderr, isNot(contains('Not found')));
+
+    _write('top/lib/top.dart', "export 'package:mid/mid.dart';\n");
+    final ProcessResult exportResult = _run(directOnlyArgs());
+    expect(exportResult.exitCode, 1);
+    expect(
+      exportResult.stderr,
+      contains(
+        "//top: top/lib/top.dart imports 'package:mid/mid.dart', but package "
+        "'mid' is not a direct dependency of //top",
+      ),
+    );
+    expect(exportResult.stderr, isNot(contains('Not found')));
+
+    _write(
+      'top/lib/top.dart',
+      "import 'package:leaf/leaf.dart'\n"
+          "    if (dart.library.html) 'package:mid/mid.dart';\n"
+          "String headline() => greet('top');\n",
+    );
+    final ProcessResult condResult = _run(directOnlyArgs());
+    expect(condResult.exitCode, 1);
+    expect(
+      condResult.stderr,
+      contains(
+        "//top: top/lib/top.dart imports 'package:mid/mid.dart', but package "
+        "'mid' is not a direct dependency of //top",
+      ),
+    );
+    expect(condResult.stderr, isNot(contains('Not found')));
   });
 
   test('the layering check reads the branch of a conditional import the '

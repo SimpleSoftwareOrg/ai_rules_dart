@@ -317,22 +317,69 @@ def flutter_integration_test(
             reaches the app the test builds (`platform = "linux"` also accepts
             `define_flagfiles` and `dart_defines`).
     """
+    flutter_integration_test_with_projects(
+        name = name,
+        package_name = package_name,
+        deps = deps,
+        app_deps = app_deps,
+        app = app,
+        platform = platform,
+        android_app = android_app,
+        android_variant = android_variant,
+        ios_bundle_id = ios_bundle_id,
+        ios_runner_srcs = ios_runner_srcs,
+        ios_info_plist = ios_info_plist,
+        projects = PROJECTS,
+        **kwargs
+    )
+
+def flutter_integration_test_with_projects(
+        name,
+        package_name = "",
+        deps = [],
+        app_deps = [],
+        app = None,
+        platform = "web",
+        android_app = None,
+        android_variant = "debug",
+        ios_bundle_id = "",
+        ios_runner_srcs = None,
+        ios_info_plist = None,
+        projects = PROJECTS,
+        **kwargs):
+    """Macro implementation of `flutter_integration_test` with an explicit `projects` index for testing.
+
+    Args:
+      name: Name of the integration test target.
+      package_name: Dart package name (from `pubspec.yaml`), or target name.
+      deps: Dart/Flutter library dependencies for the test.
+      app_deps: Additional dependencies merged into the test app.
+      app: Optional library target containing the app under test.
+      platform: Target platform (`web`, `linux`, `android`, or `ios`).
+      android_app: `flutter_android_app` macro when `platform == "android"`.
+      android_variant: Android build variant (e.g. `debug`).
+      ios_bundle_id: Explicit CFBundleIdentifier for iOS simulator runs.
+      ios_runner_srcs: Custom iOS Runner Swift sources.
+      ios_info_plist: Custom `Info.plist` override for iOS.
+      projects: Project index mapping package paths to project structs.
+      **kwargs: Additional attributes forwarded to the underlying test/app rule.
+    """
     merged_deps = _merge_integration_test_deps(deps, app_deps, app)
 
     # The pubspec's `name:` in a project of a `flutter.pub` lock (another value fails), else the target's
     # name; and its `default-flavor` when `flavor` is not given, as `flutter test integration_test` builds it.
     kwargs["package_name"] = package_name
-    project_pubspec_identity(name, kwargs, PROJECTS, flavor = "flavor")
+    project_pubspec_identity(name, kwargs, projects, flavor = "flavor")
     resolved_package_name = kwargs.pop("package_name") or name
 
     # The project's language version, as pub writes it, unless stated.
-    project_language_version(kwargs, PROJECTS)
+    project_language_version(kwargs, projects)
 
     # In a package with an l10n.yaml, what gen-l10n writes for it.
     l10n = {"deps": merged_deps, "srcs": kwargs.get("srcs"), "language_version": kwargs.get("language_version", "")}
     if "gen_l10n" in kwargs:
         l10n["gen_l10n"] = kwargs.pop("gen_l10n")
-    l10n_attach(name, l10n, PROJECTS, always = True)
+    l10n_attach(name, l10n, projects, always = True)
     merged_deps = l10n["deps"]
     if type(l10n["srcs"]) == "list":
         kwargs["srcs"] = l10n["srcs"]

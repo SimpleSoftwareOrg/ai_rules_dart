@@ -26,6 +26,7 @@ load(
     "chrome_headless_shell_url",
     "validate_chrome_headless_shell_downloads",
 )
+load("//flutter/private:flutter_integration_test.bzl", "flutter_integration_test_with_projects")
 load(
     "//flutter/private:flutter_integration_test_android.bzl",
     "ANDROID_TEST_EXECUTION_REQUIREMENTS",
@@ -380,6 +381,102 @@ _android_internal_manual_tag_test = analysistest.make(
     },
     config_settings = _DBG,
 )
+missing_main_fails_test = _missing_main_fails_test
+
+def _l10n_select_ok_test_impl(ctx):
+    """`l10n.yaml` + `select(...)` `srcs` excludes generated l10n outputs from entrypoints and attaches `_l10n`."""
+    env = analysistest.begin(ctx)
+    subs = _template_substitutions(env)
+    imports = subs.get("{test_imports}", "")
+    test_run = subs.get("{test_run}", "")
+    asserts.true(env, "as test_entrypoint;" in imports, "expected single test_entrypoint import, got %r" % imports)
+    asserts.true(env, "test_a.dart" in imports, "expected test_a.dart import, got %r" % imports)
+    asserts.false(env, "app_localizations.dart" in imports, "generated l10n output must be excluded from entrypoints: %r" % imports)
+    asserts.equals(env, "  await Future(test_entrypoint.main);", test_run)
+    all_inputs = [f.path for a in analysistest.target_actions(env) for f in a.inputs.to_list()]
+    asserts.true(env, any(["_l10n" in p or "_gen_l10n" in p for p in all_inputs]), "expected attached _l10n inputs, got %r" % all_inputs)
+    return analysistest.end(env)
+
+l10n_select_ok_test = analysistest.make(
+    _l10n_select_ok_test_impl,
+    config_settings = _DBG,
+)
+
+_L10N_SELECT_PROJECTS = {
+    "flutter/tests/l10n_select_fixture": struct(
+        name = "l10n_select_fixture",
+        package = "l10n_select_fixture",
+        language_version = "3.12",
+        default_flavor = "",
+        error = None,
+        outputs = [
+            "lib/l10n/app_localizations.dart",
+            "lib/l10n/app_localizations_en.dart",
+        ],
+        analysis_options = False,
+        srcs = [":_arb_en"],
+        hubs = [],
+    ),
+}
+
+def l10n_select_fixture_targets(name):
+    """Declares integration-test targets and analysis tests for `l10n.yaml` + `select(...)` `srcs`.
+
+    Args:
+      name: The test suite name.
+    """
+    deps = ["//flutter/tests/layering_integ_fixture/flutter_test_dep"]
+    flutter_integration_test_with_projects(
+        name = "web_select_l10n",
+        package_name = "l10n_select_fixture",
+        platform = "web",
+        projects = _L10N_SELECT_PROJECTS,
+        srcs = select({"//conditions:default": ["test_a.dart", "lib/l10n/app_localizations.dart"]}),
+        tags = ["manual"],
+        deps = deps,
+    )
+    flutter_integration_test_with_projects(
+        name = "android_select_l10n",
+        package_name = "l10n_select_fixture",
+        platform = "android",
+        android_app = stub_android_app,
+        projects = _L10N_SELECT_PROJECTS,
+        srcs = select({"//conditions:default": ["test_a.dart", "lib/l10n/app_localizations.dart"]}),
+        tags = ["manual"],
+        deps = deps,
+    )
+    flutter_integration_test_with_projects(
+        name = "web_select_only_l10n",
+        package_name = "l10n_select_fixture",
+        platform = "web",
+        projects = _L10N_SELECT_PROJECTS,
+        srcs = select({"//conditions:default": ["lib/l10n/app_localizations.dart"]}),
+        tags = ["manual"],
+        deps = deps,
+    )
+    l10n_select_ok_test(
+        name = "web_select_l10n_test",
+        size = "small",
+        target_under_test = ":web_select_l10n",
+    )
+    l10n_select_ok_test(
+        name = "android_select_l10n_test",
+        size = "small",
+        target_under_test = ":__android_select_l10n_app",
+    )
+    _missing_main_fails_test(
+        name = "web_select_only_l10n_fails_test",
+        size = "small",
+        target_under_test = ":web_select_only_l10n",
+    )
+    native.test_suite(
+        name = name,
+        tests = [
+            ":web_select_l10n_test",
+            ":android_select_l10n_test",
+            ":web_select_only_l10n_fails_test",
+        ],
+    )
 
 def flutter_integration_test_test_suite(name):
     """Fixtures, unit tests, and analysis tests for `flutter_integration_test`.
