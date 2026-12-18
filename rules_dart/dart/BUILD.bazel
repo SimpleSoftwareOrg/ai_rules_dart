@@ -226,11 +226,10 @@ bool_flag(
 # (`.layout`), `DartFix` actions, and `dart_fix_fixes` / `dart_fix_manifest`
 # output groups on every analyzed target. Defaults to `True` so direct
 # `--aspects=@rules_dart//dart:analyze.bzl%dart_analyze` invocations asking for
-# `dart_fix_*` keep working. `dart/consumer.bazelrc` sets
-# `test --@rules_dart//dart:analyzer_fix_outputs=false` so `bazel test //...`
-# avoids allocating per-target `.layout`, `.eligible`, and `DartFix` artifacts
-# and actions in Bazel's heap, while `dart_fix` rules transition this setting
-# back to `True` on their `target`.
+# `dart_fix_*` keep working. A repository that runs tests with the aspect may
+# set it to `False` for every command (`common`, not `test`, so `build` and
+# `test` keep one configuration and one analysis cache); `dart_fix` rules
+# transition it back to `True` on their `target`.
 bool_flag(
     name = "analyzer_fix_outputs",
     build_setting_default = True,

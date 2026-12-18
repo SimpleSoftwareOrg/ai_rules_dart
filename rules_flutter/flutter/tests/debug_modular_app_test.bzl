@@ -32,11 +32,13 @@ load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("//flutter:defs.bzl", "flutter_application", "flutter_library", "flutter_test")
 load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
+load("//flutter/private:flutter_kernel_module.bzl", "flutter_app_kernel_module_aspect", "flutter_kernel_module_aspect")
 load(":kernel_target_modular_test.bzl", "assert_kernel_target_dbg_modular")
 
 visibility(["//flutter/tests/..."])
 
 _DBG = {"//command_line_option:compilation_mode": "dbg", str(Label("//flutter:profile")): False}
+_DBG_NO_EMBED_SOURCES = _DBG | {str(Label("//flutter:embed_sources")): False}
 _DBG_UNSHARED = _DBG | {str(Label("//flutter:share_flavour_modules")): False}
 _DBG_GLOBAL_DEFINE = _DBG | {str(Label("//flutter:extra_dart_defines")): ["GLOBAL=1"]}
 _OPT = {"//command_line_option:compilation_mode": "opt", str(Label("//flutter:profile")): False}
@@ -156,6 +158,13 @@ def _modular_env_impl(ctx):
     for action in actions:
         for want in ctx.attr.expected:
             asserts.true(env, want in action.argv, "%s carries %s: %s" % (action.outputs.to_list()[0].short_path, want, action.argv))
+    for action in fixups:
+        asserts.equals(
+            env,
+            ctx.attr.embed_sources,
+            "--embed-sources" in action.argv,
+            "%s fixup embed_sources=%s: %s" % (action.outputs.to_list()[0].short_path, ctx.attr.embed_sources, action.argv),
+        )
     return analysistest.end(env)
 
 def _native_asset_impl(ctx):
@@ -197,8 +206,13 @@ _modular_test = analysistest.make(_modular_impl, config_settings = _DBG)
 _native_asset_test = analysistest.make(_native_asset_impl, attrs = {"app": attr.bool(default = True)}, config_settings = _DBG)
 _env_test = analysistest.make(
     _modular_env_impl,
-    attrs = {"expected": attr.string_list(), "fixups": attr.bool(default = True)},
+    attrs = {"expected": attr.string_list(), "fixups": attr.bool(default = True), "embed_sources": attr.bool(default = True)},
     config_settings = _DBG,
+)
+_no_embed_env_test = analysistest.make(
+    _modular_env_impl,
+    attrs = {"expected": attr.string_list(), "fixups": attr.bool(default = True), "embed_sources": attr.bool(default = False)},
+    config_settings = _DBG_NO_EMBED_SOURCES,
 )
 
 def _flavour_fixup_outline_copy_impl(ctx):
@@ -244,15 +258,95 @@ def _flavour_fixup_outline_copy_impl(ctx):
 _flavour_fixup_outline_copy_test = analysistest.make(_flavour_fixup_outline_copy_impl, config_settings = _DBG)
 _unshared_env_test = analysistest.make(
     _modular_env_impl,
-    attrs = {"expected": attr.string_list(), "fixups": attr.bool(default = False)},
+    attrs = {"expected": attr.string_list(), "fixups": attr.bool(default = False), "embed_sources": attr.bool(default = True)},
     config_settings = _DBG_UNSHARED,
 )
 _global_define_test = analysistest.make(
     _modular_env_impl,
-    attrs = {"expected": attr.string_list(), "fixups": attr.bool(default = False)},
+    attrs = {"expected": attr.string_list(), "fixups": attr.bool(default = False), "embed_sources": attr.bool(default = True)},
     config_settings = _DBG_GLOBAL_DEFINE,
 )
 _release_test = analysistest.make(_whole_program_impl, config_settings = _OPT)
+
+_ActionsInfo = provider(
+    doc = "The actions registered for the target by a kernel module aspect.",
+    fields = ["actions"],
+)
+
+def _inspect_impl(target, _ctx):
+    return [_ActionsInfo(actions = target.actions)]
+
+_app_inspect_aspect = aspect(
+    implementation = _inspect_impl,
+    requires = [flutter_app_kernel_module_aspect],
+    doc = "Exposes the actions registered by flutter_app_kernel_module_aspect.",
+)
+
+_test_inspect_aspect = aspect(
+    implementation = _inspect_impl,
+    requires = [flutter_kernel_module_aspect],
+    doc = "Exposes the actions registered by flutter_kernel_module_aspect.",
+)
+
+def _module_embed_sources_impl(ctx):
+    env = analysistest.begin(ctx)
+    actions = [
+        a
+        for a in analysistest.target_under_test(env)[_ActionsInfo].actions
+        if a.mnemonic == "DartKernel"
+    ]
+    if ctx.attr.expect_actions:
+        asserts.true(env, len(actions) > 0, "expected DartKernel module actions")
+    else:
+        asserts.equals(env, [], actions, "no DartKernel module actions outside debug")
+    for action in actions:
+        asserts.equals(
+            env,
+            ctx.attr.expected,
+            "--embed-sources" in action.argv,
+            "%s embed_sources=%s: %s" % (action.outputs.to_list()[0].short_path, ctx.attr.expected, action.argv),
+        )
+    return analysistest.end(env)
+
+_app_module_embed_sources_test = analysistest.make(
+    _module_embed_sources_impl,
+    attrs = {
+        "expected": attr.bool(),
+        "expect_actions": attr.bool(default = True),
+        "track_widget_creation": attr.bool(default = False),
+    },
+    config_settings = _DBG,
+    extra_target_under_test_aspects = [_app_inspect_aspect],
+)
+
+_app_module_no_embed_sources_test = analysistest.make(
+    _module_embed_sources_impl,
+    attrs = {
+        "expected": attr.bool(default = False),
+        "expect_actions": attr.bool(default = True),
+        "track_widget_creation": attr.bool(default = False),
+    },
+    config_settings = _DBG_NO_EMBED_SOURCES,
+    extra_target_under_test_aspects = [_app_inspect_aspect],
+)
+
+_app_module_opt_test = analysistest.make(
+    _module_embed_sources_impl,
+    attrs = {
+        "expected": attr.bool(default = False),
+        "expect_actions": attr.bool(default = False),
+        "track_widget_creation": attr.bool(default = False),
+    },
+    config_settings = _OPT,
+    extra_target_under_test_aspects = [_app_inspect_aspect],
+)
+
+_test_module_no_embed_sources_test = analysistest.make(
+    _module_embed_sources_impl,
+    attrs = {"expected": attr.bool(default = False), "expect_actions": attr.bool(default = True)},
+    config_settings = _DBG,
+    extra_target_under_test_aspects = [_test_inspect_aspect],
+)
 
 def _shared_lib_test_impl(ctx):
     """The test target analyses beside an app over the same library: no conflicting actions."""
@@ -624,6 +718,35 @@ def debug_modular_app_test_suite(name):
         _env_test(name = "%s_%s" % (name, variant), target_under_test = ":_modular_app_" + variant, expected = expected)
         _unshared_env_test(name = "%s_%s_unshared" % (name, variant), target_under_test = ":_modular_app_" + variant, expected = expected)
         tests += ["%s_%s" % (name, variant), "%s_%s_unshared" % (name, variant)]
+    _no_embed_env_test(name = name + "_flavor_no_embed_sources", target_under_test = ":_modular_app_flavor", expected = ["-DFLUTTER_APP_FLAVOR=prod"])
+    tests.append(name + "_flavor_no_embed_sources")
+    for target, suffix in [
+        ("//flutter/tests/registrant_twin_fixture/flutter", "sdk_flutter"),
+        ("//flutter/tests/registrant_twin_fixture/other", "dep"),
+    ]:
+        _app_module_embed_sources_test(
+            name = "%s_app_module_%s_embeds_sources" % (name, suffix),
+            target_under_test = target,
+            expected = True,
+        )
+        _app_module_no_embed_sources_test(
+            name = "%s_app_module_%s_no_embed_sources" % (name, suffix),
+            target_under_test = target,
+        )
+        _app_module_opt_test(
+            name = "%s_app_module_%s_opt_no_modules" % (name, suffix),
+            target_under_test = target,
+        )
+        _test_module_no_embed_sources_test(
+            name = "%s_test_module_%s_textless" % (name, suffix),
+            target_under_test = target,
+        )
+        tests += [
+            "%s_app_module_%s_embeds_sources" % (name, suffix),
+            "%s_app_module_%s_no_embed_sources" % (name, suffix),
+            "%s_app_module_%s_opt_no_modules" % (name, suffix),
+            "%s_test_module_%s_textless" % (name, suffix),
+        ]
     for variant in ["native_asset", "tracking_native_asset"]:
         _native_asset_test(name = "%s_%s" % (name, variant), target_under_test = ":_modular_app_" + variant)
         tests.append("%s_%s" % (name, variant))

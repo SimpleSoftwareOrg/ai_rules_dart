@@ -14,7 +14,7 @@ that reaches it fails. A `binary` target becomes an alias of the xcframework imp
 repository (`swiftpm_binary.bzl`).
 """
 
-load(":swiftpm_binary.bzl", "swiftpm_binary_alias_block", "swiftpm_binary_source_free_build")
+load(":swiftpm_binary.bzl", "swiftpm_binary_alias_block", "swiftpm_binary_source_free_build", "swiftpm_binary_source_unused")
 load(":swiftpm_clang.bzl", "swiftpm_clang_module_spec", "swiftpm_generated_modulemap_content")
 load(":swiftpm_paths.bzl", "swiftpm_join_path", "swiftpm_normalize_relative_path")
 load(":swiftpm_resources.bzl", "swiftpm_clang_accessor", "swiftpm_resource_contribution", "swiftpm_resource_plan")
@@ -91,6 +91,9 @@ def swiftpm_model_reached_packages(model):
     for plugin in model["plugins"].values():
         for product in plugin["products"]:
             stack.append((product["package"], product["name"], True))
+    for identity, products in model.get("extra_products", {}).items():
+        for product in products:
+            stack.append((identity, product, True))
 
     # A target pushes its deps once, when first reached, so the pops are bounded by the pushes.
     deps = 0
@@ -137,6 +140,33 @@ def swiftpm_model_product_deps(model):
             repo = swiftpm_model_repo_name(identity, packages[identity]["source"]["sha256"])
             deps[identity + ":" + product["name"]] = "@{}//:{}".format(repo, product["name"])
     return deps
+
+def swiftpm_model_hub_products(model):
+    """The `@<hub>//spm/<identity>:<product>` alias map a model implies.
+
+    Args:
+        model: The decoded and validated `swiftpm_model.json`.
+
+    Returns:
+        A dict of `<identity>` to `{<product>: "@swift_<identity>_<sha256>//:<product>"}` for
+        every reached package and its products.
+    """
+    reached = swiftpm_model_reached_packages(model)
+    packages = model["packages"]
+    out = {}
+    for identity in sorted(reached.keys()):
+        pkg = packages[identity]
+        repo = swiftpm_model_repo_name(identity, pkg["source"]["sha256"])
+        source_unused = swiftpm_binary_source_unused(pkg, reached[identity])
+        products = {}
+        for product in sorted(pkg["products"].keys()):
+            members = pkg["products"][product]
+            if source_unused and [m for m in members if pkg["targets"][m]["kind"] != "binary"]:
+                continue
+            products[product] = "@{}//:{}".format(repo, product)
+        if products:
+            out[identity] = products
+    return out
 
 def swiftpm_model_dep_packages(package):
     """The identities of the other packages one package's targets depend on.

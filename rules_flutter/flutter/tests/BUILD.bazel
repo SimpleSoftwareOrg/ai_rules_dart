@@ -11,6 +11,7 @@ load(":android_aar_test.bzl", "android_aar_test_suite")
 load(":android_cmake_test.bzl", "android_cmake_test_suite")
 load(":android_compiler_plugins_test.bzl", "android_compiler_plugins_test_suite")
 load(":android_crashlytics_upload_test.bzl", "android_crashlytics_upload_test_suite")
+load(":android_emulator_snapshot_test.bzl", "android_emulator_snapshot_test_suite")
 load(":android_firebase_perf_test.bzl", "android_firebase_perf_test_suite")
 load(":android_flavor_test.bzl", "android_flavor_test_suite")
 load(":android_global_synthetics_test.bzl", "android_global_synthetics_test_suite")
@@ -128,6 +129,7 @@ load(":swiftpm_local_settings_test.bzl", "swiftpm_local_settings_fixture")
 load(":swiftpm_manifest_test.bzl", "swiftpm_manifest_test_suite")
 load(":swiftpm_package_test.bzl", "swiftpm_package_test_suite")
 load(":swiftpm_plugin_local_test.bzl", "swiftpm_plugin_local_test_suite")
+load(":swiftpm_public_labels_test.bzl", "swiftpm_public_labels_test_suite")
 load(":swiftpm_resolved_test.bzl", "swiftpm_resolved_test_suite")
 load(":swiftpm_resource_actions_test.bzl", "swiftpm_resource_actions_test_suite")
 load(":swiftpm_translate_test.bzl", "swiftpm_translate_test_suite")
@@ -206,6 +208,8 @@ android_aar_test_suite(name = "android_aar_test")
 android_cmake_test_suite(name = "android_cmake_test")
 
 android_compiler_plugins_test_suite(name = "android_compiler_plugins_test")
+
+android_emulator_snapshot_test_suite(name = "android_emulator_snapshot_test")
 
 android_firebase_perf_test_suite(name = "android_firebase_perf_test")
 
@@ -473,6 +477,8 @@ pub_packages_default_test_suite(name = "pub_packages_default_test")
 
 pub_packages_main_test_suite(name = "pub_packages_main_test")
 
+swiftpm_public_labels_test_suite(name = "swiftpm_public_labels_test")
+
 l10n_hub_test_suite(name = "l10n_hub_test")
 
 apple_objc_deps_test_suite(name = "apple_objc_deps_test")
@@ -628,6 +634,7 @@ _FLUTTER_STARLARK_DATA = [
     "//flutter/internal:utils",
     "//flutter/platforms:BUILD.bazel",
     "//flutter/private:BUILD.bazel",
+    "//flutter/private:android_emulator_snapshot_bzl",
     "//flutter/private:build_settings",
     "//flutter/private:flutter_pub",
     "//flutter/private:swiftpm_resource_bundle",

@@ -4,6 +4,7 @@ library;
 import 'dart:async';
 import 'dart:io';
 
+import 'package:runfiles/runfiles.dart';
 import 'package:test/test.dart';
 
 import '../flutter_integration_test_android.dart' as android;
@@ -52,6 +53,17 @@ void main() {
       expect(args, containsAllInOrder(['-cores', '2']));
       expect(args, contains('-no-boot-anim'));
 
+      final List<String> snapArgs = android.buildAndroidEmulatorArguments(
+        avdName: 'test',
+        consolePort: 5554,
+        adbPort: 5555,
+        snapshotName: 'rdf',
+      );
+      expect(snapArgs, containsAllInOrder(['-snapshot', 'rdf']));
+      expect(snapArgs, contains('-no-snapshot-save'));
+      expect(snapArgs, isNot(contains('-wipe-data')));
+      expect(snapArgs, isNot(contains('-no-snapshot')));
+
       final String avdIni = android.buildAndroidAvdIniContent(
         avdDir: '/tmp/android_scratch/.android/avd/test.avd',
       );
@@ -67,6 +79,27 @@ void main() {
       expect(
         avdConfig,
         contains('image.sysdir.1=system-images/android-35/aosp_atd/x86_64/'),
+      );
+    });
+
+    test('androidLauncherFromEnv resolves optional snapshot directory', () {
+      final runfiles = Runfiles.fromState(directory: '/rf');
+      final baseEnv = <String, String>{
+        'FLUTTER_INTEGRATION_TEST_ANDROID_APK': '_main/app.apk',
+        'FLUTTER_INTEGRATION_TEST_ANDROID_PACKAGE': 'com.example.app',
+        'FLUTTER_INTEGRATION_TEST_ANDROID_EMULATOR': 'rt/sdk/emulator/emulator',
+        'FLUTTER_INTEGRATION_TEST_ANDROID_ADB': 'rt/sdk/platform-tools/adb',
+      };
+      expect(
+        android.androidLauncherFromEnv(baseEnv, runfiles).snapshotDir,
+        isNull,
+      );
+      expect(
+        android.androidLauncherFromEnv(<String, String>{
+          ...baseEnv,
+          'FLUTTER_INTEGRATION_TEST_ANDROID_SNAPSHOT': '_main/snap_dir',
+        }, runfiles).snapshotDir,
+        '/rf/_main/snap_dir',
       );
     });
 

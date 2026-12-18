@@ -39,6 +39,7 @@ load(
     _owned_package_records = "owned_package_records",
     _stable_entry_path = "stable_entry_path",
     _stable_path = "stable_path",
+    _writable_home_env = "writable_home_env",
 )
 load(
     "//dart/private:coverage_map.bzl",
@@ -194,6 +195,7 @@ kernel_mnemonic = _kernel_mnemonic
 kernel_worker_flags = _kernel_worker_flags
 kernel_worker_startup_args = _kernel_worker_startup_args
 kernel_worker_vm_flags = _kernel_worker_vm_flags
+writable_home_env = _writable_home_env
 entry_sources = _entry_sources
 kernel_package_config = _kernel_package_config
 kernel_packages_consistent = _kernel_packages_consistent
