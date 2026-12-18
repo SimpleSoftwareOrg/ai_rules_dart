@@ -61,6 +61,7 @@ load(
     "library_import_check_test",
 )
 load(":library_test.bzl", "library_test_suite")
+load(":library_vm_modules_test.bzl", "library_vm_modules_test_suite")
 load(":modular_chain_test.bzl", "modular_chain_test_suite")
 load(":module_compiler_pin_test.bzl", "module_compiler_pin_test_suite")
 load(":one_debug_path_test.bzl", "refused_unpinned_sdk_test", "source_dir_module_test")
@@ -560,3 +561,5 @@ test_suite(
 )
 
 path_mapping_test_suite(name = "path_mapping_test")
+
+library_vm_modules_test_suite(name = "library_vm_modules_test")

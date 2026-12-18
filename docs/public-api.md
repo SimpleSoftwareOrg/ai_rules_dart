@@ -486,6 +486,7 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_dart//dart:jit_snapshot_fallback` (bool_flag)
 - `@rules_dart//dart:auto_binary_mode` (string_flag)
 - `@rules_dart//dart:link_modules` (bool_flag)
+- `@rules_dart//dart:library_vm_modules` (bool_flag)
 - `@rules_dart//dart:hook_android_api` (int_flag)
 - `@rules_dart//dart:jit_snapshot_lock_timeout` (int_flag)
 - `@rules_dart//dart:analyzer_summaries` (bool_flag) **experimental**

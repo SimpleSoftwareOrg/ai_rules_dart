@@ -745,6 +745,7 @@ flag @rules_dart//dart:extra_dart_defines dart_defines_flag default=[]
 flag @rules_dart//dart:hook_android_api int_flag default=24
 flag @rules_dart//dart:jit_snapshot_fallback bool_flag default=False
 flag @rules_dart//dart:jit_snapshot_lock_timeout int_flag default=300
+flag @rules_dart//dart:library_vm_modules bool_flag default=True
 flag @rules_dart//dart:link_modules bool_flag default=True
 flag @rules_dart//dart:refused_dart_libraries refused_dart_libraries_flag default=[]
 flag @rules_dart//dart:test_runner_snapshot bool_flag default=True
