@@ -1018,13 +1018,15 @@ Each setting, and what it saves:
   worker key, so a Flutter workspace on those runs up to two workers per key.
 - Conservative worker pool caps (`--worker_max_instances=DartAnalyzeBig=1`,
   `DartAnalyzerSummaryBig=1`, `DartKernelBig=1`, `DartKernelLink=1` with
-  `--max-cache-mb=512`, `DartFormat=4`, `DartBuildRunner=1`, `DartAnalyze=2` —
-  which covers both small `DartAnalyze` and small `DartAnalyzerSummary` via
-  `worker-key-mnemonic = "DartAnalyze"`) bound persistent worker RSS on large
-  workspaces instead of spawning four multi-GB copies of each pool, while
-  remaining a no-op on small repositories. `DartKernelLink` runs in one multiplex
-  process, which `--worker_max_instances` does not bound: its `=1` applies only
-  where Bazel falls back to singleplex workers. Commented `startup --host_jvm_args=-Xmx2g`
+  `--max-cache-mb=512`, `DartBuildRunner=1`) bound persistent worker RSS on
+  large workspaces instead of spawning four multi-GB copies of each pool, while
+  remaining a no-op on small repositories. `DartFormat=4` and `DartAnalyze=4`
+  (the latter covers both small `DartAnalyze` and small `DartAnalyzerSummary`
+  via `worker-key-mnemonic = "DartAnalyze"`) are not caps: they pin Bazel's
+  default of four, which a per-mnemonic setting keeps even when your own
+  `.bazelrc` sets a global `--worker_max_instances`. `DartKernelLink` runs in
+  one multiplex process, which `--worker_max_instances` does not bound: its
+  `=1` applies only where Bazel falls back to singleplex workers. Commented `startup --host_jvm_args=-Xmx2g`
   and `-XX:+UseG1GC` lines show how to bound Bazel's own JVM on large builds.
 
 None of them relaxes a gate, the lockfile mode, sandboxing or a checksum.

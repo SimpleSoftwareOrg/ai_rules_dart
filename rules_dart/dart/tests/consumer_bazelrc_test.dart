@@ -68,7 +68,7 @@ void main(List<String> args) {
         'common --worker_extra_flag=DartKernelLink=--max-cache-mb=512',
         'common --worker_max_instances=DartFormat=4',
         'common --worker_max_instances=DartBuildRunner=1',
-        'common --worker_max_instances=DartAnalyze=2',
+        'common --worker_max_instances=DartAnalyze=4',
       ]),
     );
     expect(
