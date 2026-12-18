@@ -131,6 +131,14 @@ NO_ANALYZE_TAG = "no-dart-analyze"
 # A target carrying this tag is not format-checked; analysis is unaffected.
 NO_FORMAT_TAG = "no-dart-format"
 
+# `DartFormat` workers. Not multiplexed: the formatter is synchronous, so one
+# multiplex process would check one target at a time, and Bazel does not apply
+# `--worker_max_instances` to multiplex pools.
+FORMAT_EXECUTION_REQUIREMENTS = {
+    "supports-workers": "1",
+    "requires-worker-protocol": "proto",
+}
+
 DartAnalysisConfigInfo = provider(
     doc = "Every `analysis_options.yaml` in a repository, for the `dart_analyze` aspect and `dart_format`.",
     fields = {
@@ -724,11 +732,7 @@ def _format(ctx, name, layout, own_paths, language_version):
         mnemonic = "DartFormat",
         progress_message = "Checking Dart formatting of %{label}",
         env = env,
-        execution_requirements = {
-            "supports-workers": "1",
-            "supports-multiplex-workers": "1",
-            "requires-worker-protocol": "proto",
-        },
+        execution_requirements = FORMAT_EXECUTION_REQUIREMENTS,
         toolchain = _TOOLCHAIN,
     )
     return struct(stamp = stamp, mode = mode, sdk_inputs = sdk_inputs, env = env, sdk_version = dart_sdk_info.version)
