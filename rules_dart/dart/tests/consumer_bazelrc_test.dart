@@ -60,6 +60,7 @@ void main(List<String> args) {
       containsAll([
         'common --nobuild_runfile_links',
         'common --incompatible_exclude_starlark_flags_from_exec_config',
+        'common --worker_max_instances=DartKernel=2',
         'common --worker_max_instances=DartAnalyzeBig=1',
         'common --worker_max_instances=DartAnalyzerSummaryBig=1',
         'common --worker_max_instances=DartKernelBig=1',
