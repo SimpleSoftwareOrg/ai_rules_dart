@@ -38,6 +38,10 @@ load(
     "scc_flutter_test_package_bzl_content",
 )
 load(
+    "//flutter/private:flutter_pub_scc_spoke.bzl",
+    "flutter_pub_scc_package_impl",
+)
+load(
     "//flutter/private:flutter_pub_scc_target.bzl",
     "flutter_pub_scc_member_target",
 )
@@ -433,12 +437,208 @@ def _check_windows_refusals(env, ws_root, win_root_real):
     ok_drive = resolve_path_pubspec(drive_root, "D:/", "deps", "pkg", "pkg", "windows")
     asserts.equals(env, None, ok_drive.error)
 
+def _make_scc_ws_node(tree, rel_parts):
+    """Creates a minimal fake workspace path node for `_make_scc_repo_test_ctx`."""
+    node = tree
+    for seg in rel_parts:
+        if type(node) != "dict" or seg not in node:
+            node = None
+            break
+        node = node[seg]
+    rel = "/".join(rel_parts)
+    real = "/workspace/" + rel if rel else "/workspace"
+    is_dir = type(node) == "dict"
+
+    def _readdir(watch = "auto"):
+        _ = watch
+        if not is_dir:
+            return []
+        return [_make_scc_ws_node(tree, rel_parts + [k]) for k in sorted(node.keys())]
+
+    return struct(
+        basename = rel_parts[-1] if rel_parts else "",
+        exists = node != None,
+        is_dir = is_dir,
+        is_symlink = False,
+        realpath = real,
+        get_child = lambda *more: _make_scc_ws_node(tree, rel_parts + list(more)),
+        readdir = _readdir,
+    )
+
+def _make_scc_repo_test_ctx(members, pubspecs):
+    """Builds a minimal fake repository context for `flutter_pub_scc_package_impl`."""
+    files = {}
+    repo_entries = {}
+    ws_root = _make_scc_ws_node({
+        "packages": {
+            m["name"]: {
+                "pubspec.yaml": "name: %s\n" % m["name"],
+                "lib": {},
+            }
+            for m in members
+            if m.get("source", "hosted") == "path"
+        },
+    }, [])
+
+    def _repo_path(target):
+        if type(target) != "string":
+            return struct(
+                exists = True,
+                kind = "scanner_snapshot" if "scanner" in str(target) else "tool",
+                dirname = struct(get_child = lambda _name: struct(exists = True)),
+            )
+        if target in repo_entries:
+            return struct(
+                exists = True,
+                is_dir = False,
+                is_symlink = False,
+                realpath = "/repo/" + target,
+                readdir = lambda: [],
+                target = target,
+            )
+        if target in [m["name"] for m in members]:
+            return struct(
+                exists = True,
+                is_dir = True,
+                is_symlink = False,
+                realpath = "/repo/" + target,
+                readdir = lambda: [],
+                target = target,
+            )
+        return struct(
+            exists = False,
+            is_dir = False,
+            is_symlink = False,
+            realpath = "/repo/" + target,
+            readdir = lambda: [],
+            target = target,
+        )
+
+    def _download(**kwargs):
+        repo_entries[kwargs["output"]] = "archive-bytes"
+        return struct(success = True, sha256 = kwargs["sha256"])
+
+    def _extract(_archive, output = ""):
+        repo_entries[output + "/pubspec.yaml"] = "pubspec"
+
+    def _delete(path):
+        repo_entries.pop(path, None)
+
+    def _symlink(_target, link_name):
+        repo_entries[link_name] = "symlink"
+
+    def _read(p, watch = "auto"):
+        _ = watch
+        return repo_entries.get(p, "")
+
+    def _execute(args, **_kwargs):
+        if len(args) >= 2 and "scanner_snapshot" in str(args[1]):
+            return struct(return_code = 0, stdout = '{"ok": true}\n', stderr = "")
+        lines = []
+        for arg in args:
+            for name, data in pubspecs.items():
+                if str(_repo_path(name + "/pubspec.yaml")) == str(arg):
+                    lines.append(json.encode({
+                        "data": data,
+                        "doc": 0,
+                        "duplicate_keys": False,
+                        "file": str(arg),
+                    }))
+        return struct(return_code = 0, stdout = "\n".join(lines) + "\n", stderr = "")
+
+    return struct(
+        os = struct(name = "linux", arch = "amd64"),
+        workspace_root = ws_root,
+        attr = struct(
+            repo_name = "hub__scc__pkg_a__pkg_b",
+            hub_name = "hub",
+            members_json = json.encode(members),
+            deps = [],
+            hub_packages = None,
+            apple_plugin_defines = {},
+            apple_plugin_deps = {},
+            windows_plugin_link_libs = {},
+            overlay_roots = [],
+            package_resolved = None,
+            package_sha256 = None,
+            ios_native_deps = None,
+            has_swiftpm_model = False,
+            pubspec_lock = None,
+        ),
+        path = _repo_path,
+        download = _download,
+        extract = _extract,
+        delete = _delete,
+        symlink = _symlink,
+        read = _read,
+        file = lambda path, content: files.update({path: content}),
+        watch = fake_yaml2json_watch,
+        execute = _execute,
+        repo_metadata = lambda reproducible: struct(reproducible = reproducible),
+    )
+
+def _scc_repo_metadata_test_impl(ctx):
+    """Hosted-only SCC is reproducible; any `path` member marks it non-reproducible."""
+    env = unittest.begin(ctx)
+    sha = "a" * 64
+    pubspecs = {
+        "pkg_a": {
+            "name": "pkg_a",
+            "version": "1.0.0",
+            "environment": {"sdk": "^3.4.0"},
+            "dependencies": {"pkg_b": "^1.0.0"},
+        },
+        "pkg_b": {
+            "name": "pkg_b",
+            "version": "1.0.0",
+            "environment": {"sdk": "^3.4.0"},
+            "dependencies": {"pkg_a": "^1.0.0"},
+        },
+    }
+
+    hosted_members = [
+        {
+            "source": "hosted",
+            "name": "pkg_a",
+            "version": "1.0.0",
+            "sha256": sha,
+            "url": "https://pub.dev/api/archives/pkg_a-1.0.0.tar.gz",
+            "planned_deps": ["pkg_b"],
+        },
+        {
+            "source": "hosted",
+            "name": "pkg_b",
+            "version": "1.0.0",
+            "sha256": sha,
+            "url": "https://pub.dev/api/archives/pkg_b-1.0.0.tar.gz",
+            "planned_deps": ["pkg_a"],
+        },
+    ]
+    hosted_meta = flutter_pub_scc_package_impl(_make_scc_repo_test_ctx(hosted_members, pubspecs))
+    asserts.true(env, hosted_meta != None and hosted_meta.reproducible)
+
+    mixed_members = [
+        {
+            "source": "path",
+            "name": "pkg_a",
+            "path": "packages/pkg_a",
+            "version": "1.0.0",
+            "planned_deps": ["pkg_b"],
+        },
+        hosted_members[1],
+    ]
+    mixed_meta = flutter_pub_scc_package_impl(_make_scc_repo_test_ctx(mixed_members, pubspecs))
+    asserts.true(env, mixed_meta != None and not mixed_meta.reproducible)
+
+    return unittest.end(env)
+
 _spoke_dep_labels_routing_test = unittest.make(_spoke_dep_labels_routing_test_impl)
 _cycle_breaks_before_scc_2cycle_test = unittest.make(_cycle_breaks_before_scc_2cycle_test_impl)
 _cycle_breaks_before_scc_3cycle_test = unittest.make(_cycle_breaks_before_scc_3cycle_test_impl)
 _merged_spoke_build_2cycle_test = unittest.make(_merged_spoke_build_2cycle_test_impl)
 _merged_spoke_build_3cycle_test = unittest.make(_merged_spoke_build_3cycle_test_impl)
 _windows_path_pubspec_test = unittest.make(_windows_path_pubspec_test_impl)
+_scc_repo_metadata_test = unittest.make(_scc_repo_metadata_test_impl)
 
 def flutter_pub_scc_test_suite(name):
     """Defines the flutter.pub SCC planner and spoke test suite."""
@@ -450,4 +650,5 @@ def flutter_pub_scc_test_suite(name):
         _merged_spoke_build_2cycle_test,
         _merged_spoke_build_3cycle_test,
         _windows_path_pubspec_test,
+        _scc_repo_metadata_test,
     )
