@@ -85,6 +85,7 @@ final class Bundle {
   static int run(List<String> args, PrintStream err) throws Exception {
     AndroidTool.Args a = new AndroidTool.Args(args, List.of("--uncompressed-native-libs", "--unsigned", "--no-store-archive"));
     Path out = Paths.get(a.one("--out")).toAbsolutePath();
+    Files.createDirectories(out.getParent());
     Path work = Files.createTempDirectory(out.getParent(), "bundle");
     List<ZipArchive.ZipIn> open = new ArrayList<>();
     try {
@@ -205,7 +206,13 @@ final class Bundle {
       Files.deleteIfExists(stored);
       return 0;
     } finally {
-      for (ZipArchive.ZipIn in : open) in.close();
+      for (ZipArchive.ZipIn in : open) {
+        try {
+          in.close();
+        } catch (IOException ignored) {
+          // Close remaining inputs and always delete the per-request temp directory.
+        }
+      }
       Release.deleteTree(work);
     }
   }
