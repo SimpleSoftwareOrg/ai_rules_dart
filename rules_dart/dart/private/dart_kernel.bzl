@@ -51,9 +51,11 @@ load(
     "//dart/private:build_settings.bzl",
     "EXECUTABLE_DEFINES_ATTRS",
     "EXTRA_DART_DEFINES_ATTR",
+    "LIBRARY_VM_MODULES_ATTR",
     "REFUSED_DART_LIBRARIES_ATTR",
     "canonical_dart_defines",
     "executable_dart_defines",
+    "library_vm_modules_enabled",
     "resolve_compile_mode",
     "resolve_link_modules",
     "validate_dart_defines",
@@ -101,6 +103,7 @@ load(
     "library_closed_outlines",
     "library_kernel_options",
     "library_kernel_sources",
+    "library_vm_product",
 )
 
 visibility(["//dart/..."])
@@ -2185,6 +2188,63 @@ def library_kernel_info(ctx, library, compile, options):
         unseeded_base_kmods = bases.unseeded_base_kmods,
     )
 
+def library_own_module(ctx, rule_attr, rule_files, info):
+    """The providers of a `dart_library`'s own module compile, if it has one.
+
+    The one module a library compiles with an unused-inputs list and library
+    digests. The `dart_library` rule registers it by default;
+    `dart_library_module_aspect` registers it in its place when
+    `//dart:library_vm_modules` is off. Either way one registration serves
+    every kernel module aspect evaluation of the library. A library with no
+    module (opaque, or unresolvable against its dependencies) yields nothing,
+    and `dart_kernel_module_aspect` states why for it
+    (`DartKernelInfo.not_modular`).
+
+    Args:
+      ctx: The rule or aspect context.
+      rule_attr: The library's attributes (`ctx.attr` or `ctx.rule.attr`).
+      rule_files: The library's files (`ctx.files` or `ctx.rule.files`).
+      info: The library's `DartInfo`.
+
+    Returns:
+      `[DartKernelInfo, DartKernelCycleInfo]`, or `[]`.
+    """
+    module_inputs = library_module_inputs(rule_attr, rule_files, info)
+    kernel_info = library_kernel_info(
+        ctx,
+        library_kernel_sources(
+            package_name = module_inputs.package_name,
+            lib_root = module_inputs.lib_root,
+            own_srcs = module_inputs.own_srcs,
+            own_record = module_inputs.own_record,
+            own_records = module_inputs.own_records,
+        ),
+        kernel_compile_settings(product = library_vm_product(ctx)),
+        library_kernel_options(
+            opaque = module_inputs.opaque_reason,
+            rule_deps = module_inputs.rule_deps,
+            unused_inputs = True,
+        ),
+    )
+    if not kernel_info.modular:
+        return []
+    single = module_inputs.package_name if len(module_inputs.own_records) == 1 else ""
+    has_cross = lib_has_cross(single, module_inputs.rule_deps, False)
+    return [kernel_info, DartKernelCycleInfo(has_cross = has_cross)]
+
+def _dart_library_module_aspect_impl(target, ctx):
+    if ctx.rule.kind != "dart_library" or library_vm_modules_enabled(ctx):
+        return []
+    return library_own_module(ctx, ctx.rule.attr, ctx.rule.files, target[DartInfo])
+
+dart_library_module_aspect = aspect(
+    implementation = _dart_library_module_aspect_impl,
+    attr_aspects = ["deps", "library"],
+    attrs = KERNEL_MODULE_ATTRS | EXTRA_DART_DEFINES_ATTR | LIBRARY_VM_MODULES_ATTR,
+    toolchains = MODULAR_KERNEL_TOOLCHAINS,
+    doc = "Compiles each `dart_library`'s own module once, for every `dart_kernel_module_aspect` evaluation, when `//dart:library_vm_modules` is off. It has no parameters, so executables with different `compile_mode` or `link_modules` share it.",
+)
+
 def _dart_kernel_module_aspect_impl(target, ctx):
     if DartKernelInfo in target:
         return []
@@ -2224,6 +2284,7 @@ def _dart_kernel_module_aspect_impl(target, ctx):
 dart_kernel_module_aspect = aspect(
     implementation = _dart_kernel_module_aspect_impl,
     attr_aspects = ["deps", "library"],
+    requires = [dart_library_module_aspect],
     attrs = KERNEL_MODULE_ATTRS | EXTRA_DART_DEFINES_ATTR | {
         "compile_mode": attr.string(
             doc = "The originating executable's `compile_mode` (`kernel` for `dart_test`). Defaults to `kernel`.",

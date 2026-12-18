@@ -144,8 +144,9 @@ bool_flag(
 # Flutter's module compiler and never consume `dart_library` VM modules,
 # setting `common --@rules_dart//dart:library_vm_modules=false` skips
 # registering per-library VM module actions and providers on `dart_library`
-# targets (pure-Dart `dart_binary` and `dart_test` targets still compile needed
-# VM modules on demand through `dart_kernel_module_aspect`).
+# targets. `dart_binary` and `dart_test` targets still compile the modules they
+# need on demand, through `dart_library_module_aspect`: one per library, with
+# the same unused-inputs pruning as by default.
 bool_flag(
     name = "library_vm_modules",
     build_setting_default = True,
