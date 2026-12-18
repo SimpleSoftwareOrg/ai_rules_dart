@@ -1906,6 +1906,8 @@ jobs:
       # The registrant check and the beta notice on Windows (#445). `//stale_registrant:app`
       # is `manual`: its checked-in registrant misses the plugin `native_greeter`, so the
       # build must fail and say so. This is the leg's first analysis, so the notice prints.
+      # `--keep_going` lets parallel C++ actions finish instead of aborting `link.exe`
+      # mid-write when `_validation` (`FlutterRegistrantCheck`) fails (`LNK1285`).
       - name: An old plugin registrant fails (e2e/windows_example)
         if: ${{ !cancelled() && matrix.leg == 'windows_example' }}
         working-directory: rules_flutter/e2e/windows_example
@@ -1913,7 +1915,7 @@ jobs:
         env: {MSYS2_ARG_CONV_EXCL: "*"}
         run: |
           out="$(mktemp)"
-          if ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b build //stale_registrant:app >"$out" 2>&1; then
+          if ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b build --keep_going //stale_registrant:app >"$out" 2>&1; then
             cat "$out"; echo "::error:://stale_registrant:app built; its old registrant must fail the build"; exit 1
           fi
           cat "$out"

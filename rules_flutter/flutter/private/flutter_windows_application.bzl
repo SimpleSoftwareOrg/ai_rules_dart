@@ -308,6 +308,39 @@ def windows_plugin_inputs(srcs, hdrs = [], include_dirs = [], linkopts = []):
     """
     return struct(srcs = srcs, hdrs = hdrs, include_dirs = include_dirs, linkopts = linkopts)
 
+def windows_runner_mode_options(compilation_mode):
+    """Returns PDB-free runner toolchain/flag overrides for non-dbg builds.
+
+    `compile_and_link_runner` only exposes `linking_outputs.executable` (never
+    the PDB), so any PDB written in `fastbuild` or `opt` is unconsumed and
+    causes `mspdbsrv.exe` / `link.exe` `LNK1285` races when a parallel action
+    aborts a build. In `rules_cc`'s Windows toolchain config, `fastbuild`
+    implies `generate_pdb_file` (causing `configure_features` to reject
+    disabling `generate_pdb_file` alone) and expands `/DEBUG:FASTLINK` after
+    `user_link_flags`, so non-`dbg` builds disable both `fastbuild` and
+    `generate_pdb_file` while keeping `/Od` (in `fastbuild`), `/INCREMENTAL:NO`,
+    and `/DEBUG:NONE`.
+
+    Args:
+        compilation_mode: Bazel `COMPILATION_MODE` string (`fastbuild`, `opt`,
+            or `dbg`).
+
+    Returns:
+        A struct with `unsupported_features`, `compile_flags`, and
+        `link_flags`.
+    """
+    if compilation_mode == "dbg":
+        return struct(
+            unsupported_features = [],
+            compile_flags = [],
+            link_flags = [],
+        )
+    return struct(
+        unsupported_features = ["fastbuild", "generate_pdb_file"],
+        compile_flags = ["/Od"] if compilation_mode == "fastbuild" else [],
+        link_flags = ["/DEBUG:NONE", "/INCREMENTAL:NO"],
+    )
+
 def _compile_windows_runner(
         ctx,
         engine_files,
@@ -370,6 +403,7 @@ def _compile_windows_runner(
 
     # Include registrant, runner, and plugin header directories.
     all_header_files = header_files + registrant.hdrs + runner.hdrs + plugins.hdrs
+    mode_options = windows_runner_mode_options(ctx.var.get("COMPILATION_MODE", "fastbuild"))
 
     return compile_and_link_runner(
         ctx = ctx,
@@ -382,13 +416,14 @@ def _compile_windows_runner(
             include_dir = header_dir,
         ),
         flags = make_runner_flags(
-            compile_flags = extra_compile_flags,
-            link_flags = link_flags,
+            compile_flags = mode_options.compile_flags + extra_compile_flags,
+            link_flags = mode_options.link_flags + link_flags,
             defines = defines,
         ),
         extras = make_runner_extras(
             additional_srcs = additional_srcs + plugins.srcs,
         ),
+        unsupported_features = mode_options.unsupported_features,
     )
 
 flutter_windows_runner_lib = rule(
