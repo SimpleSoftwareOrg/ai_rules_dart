@@ -260,6 +260,26 @@ def plugin_apple_libs_arg(name, apple_macos_srcs_dirs, apple_ios_srcs_dirs):
         model_branch = _MODEL_BRANCH,
     )
 
+def plugin_desktop_libs_arg(name, src_dir, platform):
+    """The `<platform>_libs` select gating a desktop library behind its OS and model setting.
+
+    Returns empty when `plugins_from_model` is on (including exec configuration
+    for `flutter_pub_packages`) so non-desktop apps do not trigger desktop checks.
+    """
+    if not src_dir:
+        return ""
+    return """    {platform}_libs = select({{
+        "@platforms//os:{platform}": [
+            ":{name}_{platform}",
+        ],
+{model_branch}        "//conditions:default": [],
+    }}),
+""".format(
+        name = name,
+        platform = platform,
+        model_branch = _MODEL_BRANCH,
+    )
+
 def plugin_privacy_files_arg(apple_macos_privacy_manifests, apple_ios_privacy_manifests):
     """The `apple_privacy_files` select splitting manifests per platform.
 
@@ -397,13 +417,49 @@ def split_glob_block(srcs_dirs, src_exts, hdr_exts):
 _DESKTOP_HDR_EXTS = ("h", "hh", "hpp")
 _DESKTOP_C_EXTS = ("cc", "cpp", "c")
 
-def desktop_plugin_target(name, src_dir, platform):
+def _format_string_list_attr(attr_name, values):
+    """Renders an indented `attr_name = [...],` block, or empty when `values` is empty."""
+    if not values:
+        return ""
+    lines = ["        " + starlark_string_literal(v) + "," for v in values]
+    return "    {attr_name} = [\n{lines}\n    ],\n".format(
+        attr_name = attr_name,
+        lines = "\n".join(lines),
+    )
+
+def _format_linux_deps_attr(modules):
+    """Renders `deps = select(...)` referencing `LINUX_PKG_CONFIG[...]` on Linux."""
+    if not modules:
+        return ""
+    lines = ["            LINUX_PKG_CONFIG[" + starlark_string_literal(m) + "]," for m in modules]
+    return (
+        "    deps = select({\n" +
+        '        "@platforms//os:linux": [\n' +
+        "\n".join(lines) +
+        "\n        ],\n" +
+        '        "//conditions:default": [],\n' +
+        "    }),\n"
+    )
+
+def desktop_plugin_target(
+        name,
+        src_dir,
+        platform,
+        linkopts = [],
+        unsupported = [],
+        linux_pkg_config_modules = []):
     """The `flutter_<platform>_plugin_library` target for one desktop platform.
 
     Args:
         name: Classified lock package name used as the target name prefix.
         src_dir: Plugin source directory globbed for C/C++ sources and headers.
         platform: Desktop platform, either `"linux"` or `"windows"`.
+        linkopts: Windows-only linker flags (`.lib` names) extracted from CMake
+            or overridden by `windows_plugin_link_libs`.
+        unsupported: Diagnostic messages for CMake constructs that could not be
+            statically resolved.
+        linux_pkg_config_modules: Linux-only pkg-config module keys in
+            `LINUX_PKG_CONFIG` to add to `deps` under `@platforms//os:linux`.
 
     Returns:
         The BUILD snippet text declaring the plugin library target.
@@ -412,21 +468,34 @@ def desktop_plugin_target(name, src_dir, platform):
     # Same shape as above: `name` is a classified lock package name and
     # `platform` is `"linux"` or `"windows"` at every call site.
     srcs, hdrs = split_glob_block([src_dir], _DESKTOP_C_EXTS, _DESKTOP_HDR_EXTS)
+    extra_attrs = ""
+    if platform == "linux":
+        extra_attrs += _format_linux_deps_attr(linux_pkg_config_modules)
+    elif platform == "windows":
+        extra_attrs += _format_string_list_attr("linkopts", linkopts)
+    extra_attrs += _format_string_list_attr("unsupported", unsupported)
     return """
 flutter_{platform}_plugin_library(
     name = "{name}_{platform}",
     srcs = {srcs},
     hdrs = {hdrs},
     includes = ["{platform}/include"],
-    visibility = ["//visibility:public"],
+{extra_attrs}    visibility = ["//visibility:public"],
 )""".format(
         name = name,
         platform = platform,
         srcs = srcs,
         hdrs = hdrs,
+        extra_attrs = extra_attrs,
     )
 
-def plugin_extra_loads(apple_macos_srcs_dirs, apple_ios_srcs_dirs, linux_src_dir, windows_src_dir):
+def plugin_extra_loads(
+        apple_macos_srcs_dirs,
+        apple_ios_srcs_dirs,
+        linux_src_dir,
+        windows_src_dir,
+        hub_name = "",
+        linux_pkg_config_modules = []):
     """The extra `load` lines a plugin spoke needs, joined for the template.
 
     Args:
@@ -434,6 +503,9 @@ def plugin_extra_loads(apple_macos_srcs_dirs, apple_ios_srcs_dirs, linux_src_dir
         apple_ios_srcs_dirs: Detected iOS Apple source dirs.
         linux_src_dir: Linux C/C++ source dir, or "".
         windows_src_dir: Windows C/C++ source dir, or "".
+        hub_name: Hub repository name, used to load `LINUX_PKG_CONFIG` when
+            `linux_pkg_config_modules` is non-empty.
+        linux_pkg_config_modules: Resolved Linux pkg-config module keys.
 
     Returns:
         The `load(...)` lines joined with newlines.
@@ -443,6 +515,9 @@ def plugin_extra_loads(apple_macos_srcs_dirs, apple_ios_srcs_dirs, linux_src_dir
         extra_loads.append('load("@rules_flutter//flutter:macos.bzl", "flutter_apple_plugin_library")')
     if linux_src_dir:
         extra_loads.append('load("@rules_flutter//flutter:linux.bzl", "flutter_linux_plugin_library")')
+        if linux_pkg_config_modules:
+            effective_hub = hub_name or "deps"
+            extra_loads.append('load("@%s//:desktop_libraries.bzl", "LINUX_PKG_CONFIG")' % effective_hub)
     if windows_src_dir:
         extra_loads.append('load("@rules_flutter//flutter:windows.bzl", "flutter_windows_plugin_library")')
     return "\n".join(extra_loads)
@@ -455,7 +530,11 @@ def plugin_extra_targets(
         apple_ios_include_dirs,
         linux_src_dir,
         windows_src_dir,
-        plugin_defines = []):
+        plugin_defines = [],
+        windows_linkopts = [],
+        windows_unsupported = [],
+        linux_pkg_config_modules = [],
+        linux_unsupported = []):
     """The per-platform plugin library targets, joined for the template.
 
     A plugin's Android Kotlin/Java sources are not built from the spoke: an
@@ -471,6 +550,10 @@ def plugin_extra_targets(
         windows_src_dir: Windows C/C++ source dir, or "".
         plugin_defines: Preprocessor defines for the Apple libraries, in the
             order given. Empty emits no attribute.
+        windows_linkopts: Linker flags for the Windows library.
+        windows_unsupported: Unsupported CMake diagnostics for the Windows library.
+        linux_pkg_config_modules: Linux pkg-config module keys in `LINUX_PKG_CONFIG`.
+        linux_unsupported: Unsupported CMake/pkg-config diagnostics for Linux.
 
     Returns:
         The rendered per-platform library targets joined with newlines.
@@ -493,9 +576,21 @@ def plugin_extra_targets(
             plugin_defines,
         ))
     if linux_src_dir:
-        extra_targets.append(desktop_plugin_target(name, linux_src_dir, "linux"))
+        extra_targets.append(desktop_plugin_target(
+            name,
+            linux_src_dir,
+            "linux",
+            unsupported = linux_unsupported,
+            linux_pkg_config_modules = linux_pkg_config_modules,
+        ))
     if windows_src_dir:
-        extra_targets.append(desktop_plugin_target(name, windows_src_dir, "windows"))
+        extra_targets.append(desktop_plugin_target(
+            name,
+            windows_src_dir,
+            "windows",
+            linkopts = windows_linkopts,
+            unsupported = windows_unsupported,
+        ))
     return "\n".join(extra_targets)
 
 def _apple_swiftpm_mapping_hint(identity, product):
@@ -930,8 +1025,8 @@ def _apple_swiftpm_pins(ctx, resolved_label, checksums_label, hub_name):
         return None, built.error
     return built.pins, None
 
-def _apple_swiftpm_product_deps(ctx, native_deps_label, hub_name):
-    """Read the hub's iOS native-deps mapping for one plugin's links.
+def _apple_swiftpm_product_deps(ctx, native_deps_label, hub_name, platform = "ios"):
+    """Read the hub's iOS/macOS native-deps mapping for one plugin's links.
 
     The label is a constant repository attribute of every pub spoke, but
     an unread label does not make a spoke depend on the file. This
@@ -944,6 +1039,7 @@ def _apple_swiftpm_product_deps(ctx, native_deps_label, hub_name):
         ctx: The spoke's repository context.
         native_deps_label: The hub's `ios_native_deps` label, or None.
         hub_name: The `flutter.pub` hub name, for messages.
+        platform: `"ios"` or `"macos"`.
 
     Returns:
         `(product_deps, error)`: the hub's `<identity>:<product>` -> label
@@ -957,7 +1053,7 @@ def _apple_swiftpm_product_deps(ctx, native_deps_label, hub_name):
             "flutter.pub hub {hub}: its iOS native-deps file {label} is " +
             "missing: regenerate the hub."
         ).format(hub = repr(hub_name), label = label)
-    built = read_ios_native_deps(ctx.read(native_deps_label), label, hub_name)
+    built = read_ios_native_deps(ctx.read(native_deps_label), label, hub_name, platform = platform)
     if not built.ok:
         return None, built.error
     return built.product_deps, None
@@ -1042,7 +1138,7 @@ def _detect_apple_swiftpm_platform(
         if not prepared.products:
             continue
         if product_deps == None:
-            product_deps, error = _apple_swiftpm_product_deps(ctx, native_deps_label, hub_name)
+            product_deps, error = _apple_swiftpm_product_deps(ctx, native_deps_label, hub_name, platform = platform)
             if error:
                 return apple_refused(errors, platform, error)
         selected = _apple_swiftpm_labels_for_products(
@@ -1134,12 +1230,12 @@ def _with_apple_resource_libs(content, package_name, platform):
     if not sep:
         return content
 
-    # The iOS branch is refined by the model's setting, as in `apple_libs`.
+    # The branch is refined by the model's setting, as in `apple_libs`.
     attr = """    {platform}_libs = select({{
         "@platforms//os:{platform}": [":_{name}_apple_{platform}__apple_resources"],
 {model_branch}        "//conditions:default": [],
     }}),
-""".format(platform = platform, name = package_name, model_branch = _MODEL_BRANCH if platform == "ios" else "")
+""".format(platform = platform, name = package_name, model_branch = _MODEL_BRANCH)
     return head + sep + attr + tail
 
 def _with_apple_swiftpm_platform_deps(content, package_name, platform, labels):
@@ -1186,23 +1282,53 @@ def _with_apple_swiftpm_platform_deps(content, package_name, platform, labels):
         )
     return head + sep + vis_head + "\n" + deps_block + vis_sep + vis_tail
 
+_IOS_BRANCH_PREFIX = '        "@platforms//os:ios": '
+_MODEL_IOS_BRANCH_PREFIX = '        "@rules_flutter//flutter/private/settings:plugins_from_model_ios_on": '
+
+def _ios_branch_for_model(part):
+    select_idx = part.rfind("select({\n")
+    if select_idx == -1:
+        return ""
+    body = part[select_idx + len("select({\n"):]
+    if _MODEL_IOS_BRANCH_PREFIX in body:
+        return ""
+    ios_idx = body.rfind(_IOS_BRANCH_PREFIX)
+    if ios_idx == -1:
+        return ""
+    ios_value = body[ios_idx + len(_IOS_BRANCH_PREFIX):]
+    for line in ios_value.split("\n")[1:]:
+        if line.startswith('        "'):
+            return ""
+    return _MODEL_IOS_BRANCH_PREFIX + ios_value
+
 def keep_apple_own_ios_library(content):
-    """Drop `plugins_from_model_on` overrides so a SwiftPM plugin keeps its iOS spoke library.
+    """Preserve a SwiftPM plugin's iOS spoke library under `plugins_from_model`.
 
     In mixed-mode apps (`flutter.pub(swiftpm_model = ...)` with
     `apple_model.pin(swiftpm_model = ...)`), CocoaPods skips plugins that ship an
     iOS or Darwin `Package.swift`, so only plugins without a `Package.swift` come
-    from the model's pods. Leaving `_MODEL_BRANCH` intact would drop both the
-    plugin's native iOS library (`apple_libs`) and privacy manifest
-    (`apple_privacy_files`) under `@apple_model` apps.
+    from the model's pods. Leaving only `_MODEL_BRANCH` would drop both the
+    plugin's native iOS library (`apple_libs`, `ios_libs`) and privacy manifest
+    (`apple_privacy_files`) under `@apple_model` apps, while dropping
+    `_MODEL_BRANCH` entirely would re-enable macOS/desktop targets when debug
+    `module_deps` sets `plugins_from_model = True` on the host platform. Add a
+    more-specific `plugins_from_model_ios_on` branch mirroring `@platforms//os:ios`
+    while keeping `plugins_from_model_on: []`. Idempotent.
 
     Args:
         content: The rendered spoke BUILD content.
 
     Returns:
-        The BUILD content without `_MODEL_BRANCH`.
+        The BUILD content with `plugins_from_model_ios_on` preserving iOS branches.
     """
-    return content.replace(_MODEL_BRANCH, "")
+    if _MODEL_BRANCH not in content:
+        return content
+    parts = content.split(_MODEL_BRANCH)
+    out = []
+    for part in parts[:-1]:
+        out.append(part + _ios_branch_for_model(part) + _MODEL_BRANCH)
+    out.append(parts[-1])
+    return "".join(out)
 
 def with_apple_swiftpm_deps(content, package_name, macos_labels, ios_labels, own_library = True):
     """Splice SwiftPM product labels into the rendered Apple library targets.

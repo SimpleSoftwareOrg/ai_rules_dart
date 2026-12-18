@@ -280,6 +280,41 @@ check "  and stay" test -f "$kept/main/e2e/ws1/ob/fill"
 check "all kept trees over the cap" rc_setup "${v[@]}" "${kb[@]}" MAC_WARM_BAZEL_MAX_GB=100000 MAC_WARM_MAX_GB=300
 check "  all go" test ! -e "$kept/main/e2e/ws1/ob/fill" -a ! -e "$kept/main/bazel/fill" -a ! -e "$kept/main/flutter/3.50.1/fill"
 
+# The caps are whole numbers of GB; anything else is the default, with a warning, and is never evaluated.
+fill "$kept/main/bazel" 200
+fill "$kept/main/e2e/ws1/ob" 100
+check "MAC_WARM_BAZEL_MAX_GB that is no number" rc_setup "${v[@]}" "${kb[@]}" MAC_WARM_BAZEL_MAX_GB=1e3 MAC_WARM_MAX_GB=100000
+check "  warns" has "$tmp/out" "MAC_WARM_BAZEL_MAX_GB=1e3 is no whole number of GB: using 30"
+check "  takes 30 (here KB): main/bazel goes" test ! -e "$kept/main/bazel/fill"
+check "  the e2e trees stay" test -f "$kept/main/e2e/ws1/ob/fill"
+check "MAC_WARM_MAX_GB that is no number" rc_setup "${v[@]}" MAC_WARM_MAX_GB='40 GB'
+check "  warns" has "$tmp/out" "MAC_WARM_MAX_GB=40 GB is no whole number of GB: using 40"
+check "  and keeps the trees under 40 GB" test -f "$kept/main/e2e/ws1/ob/fill"
+check "a cap with a command in it" rc_setup "${v[@]}" MAC_WARM_MAX_GB="a[\$(touch $tmp/pwned)]" MAC_WARM_BAZEL_MAX_GB="x[\$(touch $tmp/pwned)]"
+check "  runs nothing" test ! -e "$tmp/pwned"
+check "a cap with a leading zero (not octal)" rc_setup "${v[@]}" MAC_WARM_MAX_GB=08
+check "  is that number" not has "$tmp/out" "no whole number"
+check "  and the job is warm" last_base "$kept/main/bazel"
+check "MAC_WARM_MIN_FREE_GB that is no number" rc_setup "${v[@]}" MAC_WARM_MIN_FREE_GB=lots MAC_WARM_FREE_GB=29
+check "  takes 30: the job is cold" not last_base "$kept/main/bazel"
+check "  says why" has "$tmp/out" "MAC_WARM_MIN_FREE_GB=lots is no whole number"
+check "main's push after the cold one" rc_setup "${v[@]}"
+fill "$kept/main/bazel" 200
+fill "$kept/main/e2e/ws1/ob" 100
+rest=$(($(du -sk "$kept" | cut -f1) - $(du -sk "$kept/main/bazel" | cut -f1)))
+check "main/bazel over its cap, the rest under the total" rc_setup "${v[@]}" "${kb[@]}" MAC_WARM_BAZEL_MAX_GB=150 MAC_WARM_MAX_GB=$((rest + 100))
+check "  counts the rest without the main/bazel that went" test -f "$kept/main/e2e/ws1/ob/fill"
+# Every byte measured once: du never sums the whole runner folder, and main/bazel once.
+check "main's push" rc_setup "${v[@]}"
+fill "$kept/main/bazel" 10
+mkdir -p "$tmp/dufake"
+printf '#!/bin/sh\necho "$*" >>"%s"\nexec /usr/bin/du "$@"\n' "$tmp/du-calls" >"$tmp/dufake/du"
+chmod +x "$tmp/dufake/du"
+: >"$tmp/du-calls"
+check "setup with main/bazel" rc_setup "${v[@]}" PATH="$tmp/dufake:$PATH"
+check "  measures main/bazel once" test "$(grep -c "main/bazel" "$tmp/du-calls")" = 1
+check "  and never the whole runner folder" not has "$tmp/du-calls" "-sk $kept$"
+
 # The switch: MAC_WARM=off is cold for every run, and the kept trees go.
 mkdir -p "$kept/main/e2e/ws1/ob" "$kept/branches/e2e/ws1/ob"
 check "MAC_WARM=off, a push to main" setup "${v[@]}" MAC_WARM=off

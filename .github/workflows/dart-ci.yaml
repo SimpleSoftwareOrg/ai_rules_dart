@@ -523,10 +523,10 @@ jobs:
           disk-cache: false
           external-cache: false
           repository-cache: false
-          # Only main saves: a branch restores main's keys, and the gate's ci/
-          # candidate saves duplicated them (7 GB on 2026-11-04), evicting main's
-          # under the 10 GB repository cache limit.
-          cache-save: ${{ github.ref == 'refs/heads/main' && github.event_name != 'schedule' && !inputs.uncached }}
+          # Only main shard 1 saves the Bazelisk binary cache (once for Linux and once for Windows, instead of
+          # 45 parallel shards racing to upload the same key); a branch restores main's keys, and the gate's
+          # ci/candidate saves used to duplicate them (7 GB on 2026-11-04), evicting main's under the 10 GB cap.
+          cache-save: ${{ matrix.shard == 1 && github.ref == 'refs/heads/main' && github.event_name != 'schedule' && !inputs.uncached }}
           # Part of the key of the cached Bazel: bump it after a poisoned entry.
           cache-version: "3"
           bazelrc: |
@@ -634,6 +634,13 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force "D:/_bazel-repo" | Out-Null
           Add-Content ~/.bazelrc "`ncommon --repository_cache=D:/_bazel-repo`ncommon --repo_contents_cache="
+      # On schedule and `uncached` runs the step above is skipped, so without this Bazel 9 defaults
+      # --repo_contents_cache to a directory shared by all PARALLELISM=3 servers on Windows and races on
+      # `<uuid>.recorded_inputs` sharing violations. Disable the shared contents cache on cold Windows runs too.
+      - name: Disable shared repository contents cache on cold runs (Windows)
+        if: (github.event_name == 'schedule' || inputs.uncached) && matrix.os == 'windows-latest'
+        shell: pwsh
+        run: Add-Content ~/.bazelrc "`ncommon --repo_contents_cache="
       # CI-WIN1: repository fetches survive a network blip: Bazel's own
       # downloads are retried, and gazelle's Go modules (`fetch_repo`, which
       # does not go through Bazel's downloader) fall back from
@@ -1049,11 +1056,14 @@ jobs:
       windows: ${{ steps.classify.outputs.dart }}
       lint: ${{ steps.classify.outputs.lint }}
       ops: ${{ steps.classify.outputs.ops }}
+      snippets: ${{ steps.classify.outputs.snippets }}
       # The flake sweep has no pull request run to prove it: only an inert diff since green skips it.
       sweep: ${{ steps.classify.outputs.sweep }}
       # `false` only on a draft and on a push that is inert since a green push: the jobs that pull requests never run
       # (test-windows-main, e2e-floor) run on every other push, also one whose tree a pull request run tested.
       main_only: ${{ steps.classify.outputs.main_only }}
+      # `true` on schedule/dispatch when Bazel `last_rc` is newer than the newest final Bazel release.
+      last_rc: ${{ steps.last_rc.outputs.run || 'false' }}
       # The jobs that the selection leaves out (a JSON list of job ids), and the proof of each of their parts.
       skip: ${{ steps.select.outputs.skip || '[]' }}
       proofs: ${{ steps.select.outputs.proofs || '{}' }}
@@ -1096,13 +1106,14 @@ jobs:
           dart=true
           lint=true
           ops=true
+          snippets=true
           sweep=true
           # The jobs that pull requests never run (test-windows-main, e2e-floor): a push skips them only when it is inert
           # since a green push. A pull request run, the proof of push_skip.sh's other rules, did not run them.
           main_only=true
           if [ "$DRAFT" = true ]; then
             echo "::notice::an agent's draft: nothing runs until it is ready for review"
-            for o in dart lint ops sweep main_only; do echo "$o=false" >> "$GITHUB_OUTPUT"; done
+            for o in dart lint ops snippets sweep main_only; do echo "$o=false" >> "$GITHUB_OUTPUT"; done
             exit 0
           fi
           # The ops pattern, shared by a pull request and a push that skips on an inert diff.
@@ -1163,12 +1174,22 @@ jobs:
             # copy of the classifier does not have to know it. ci_scope.sh itself is not read by the tests.
             if printf '%s\n' "$files" | grep -Eq "$OPS_RE"; then ops=true; else ops=false; fi
             echo "ops: $ops"
+            SNIPPETS_RE='^(docs/snippet_check(_test)?\.py|rules_dart/(README\.md|MODULE\.bazel|\.bazelversion|dart/))'
+            if printf '%s\n' "$files" | grep -Eq "$SNIPPETS_RE"; then snippets=true; else snippets=false; fi
+            echo "snippets: $snippets"
           fi
           echo "dart=$dart" | tee -a "$GITHUB_OUTPUT"
           echo "lint=$lint" | tee -a "$GITHUB_OUTPUT"
           echo "ops=$ops" | tee -a "$GITHUB_OUTPUT"
+          echo "snippets=$snippets" | tee -a "$GITHUB_OUTPUT"
           echo "sweep=$sweep" | tee -a "$GITHUB_OUTPUT"
           echo "main_only=$main_only" | tee -a "$GITHUB_OUTPUT"
+      - name: Check whether Bazel last_rc is newer than the newest release
+        id: last_rc
+        if: env.DRAFT != 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/workflows/last_rc_check.py >> "$GITHUB_OUTPUT"
       # The jobs that passed before with the same inputs are left out (ci_select.py). The copy of the first parent decides,
       # the base of a pull request or the commit before a push: a change cannot choose its own checks. A nightly, a
       # dispatch, a tag and a cold run select nothing, and when the selection has no answer every job runs.
@@ -1384,6 +1405,8 @@ jobs:
             folders: |
               .
             targets: *root-snapshot-tests
+          # Split //dart/private/tools/... across shards 13, 25 and 26 on Windows so 60s `small`
+          # subprocess tests do not time out under CPU contention on a 4-vCPU Windows runner.
           - os: windows-latest
             shard: 13
             parallelism: 1
@@ -1392,7 +1415,64 @@ jobs:
             heap: 4g
             folders: |
               .
-            targets: *root-tools
+            targets: >-
+              //dart/private/tools/...
+              -//dart/private/tools:analysis_session_test
+              -//dart/private/tools:analysis_cache_test
+              -//dart/private/tools:app_jit_snapshot_test
+              -//dart/private/tools:analyzer_summary_excludes_test
+              -//dart/private/tools:analyzer_summary_test
+              -//dart/private/tools:module_compiler_test
+              -//dart/private/tools/hook_runner/...
+              -//dart/private/tools:analysis_engine_parity_test
+              -//dart/private/tools:analysis_plugins_test
+              -//dart/private/tools:analyze_runner_test
+              -//dart/private/tools:comma_patch_test
+              -//dart/private/tools:fix_runner_test
+              -//dart/private/tools:format_runner_test
+              -//dart/private/tools:summary_offsets_test
+              -//dart/private/tools:test_runner_test
+              -//dart/private/tools:test_runner_coverage_test
+              -//dart/private/tools:test_runner_cleanup_test
+              -//dart/private/tools:kernel_link_test
+              -//dart/private/tools:kernel_launcher_test
+              -//dart/private/tools:app_jit_snapshot_guard_test
+              -//dart/private/tools:web_compile_runner_test
+              -//dart/private/tools:sdk_launcher_data_test
+          - os: windows-latest
+            shard: 25
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.7
+            heap: 4g
+            folders: |
+              .
+            targets: >-
+              //dart/private/tools:analysis_engine_parity_test
+              //dart/private/tools:analysis_plugins_test
+              //dart/private/tools:analyze_runner_test
+              //dart/private/tools:comma_patch_test
+              //dart/private/tools:fix_runner_test
+              //dart/private/tools:format_runner_test
+              //dart/private/tools:summary_offsets_test
+          - os: windows-latest
+            shard: 26
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.7
+            heap: 4g
+            folders: |
+              .
+            targets: >-
+              //dart/private/tools/hook_runner/...
+              //dart/private/tools:test_runner_test
+              //dart/private/tools:test_runner_coverage_test
+              //dart/private/tools:test_runner_cleanup_test
+              //dart/private/tools:kernel_link_test
+              //dart/private/tools:kernel_launcher_test
+              //dart/private/tools:app_jit_snapshot_guard_test
+              //dart/private/tools:web_compile_runner_test
+              //dart/private/tools:sdk_launcher_data_test
           - os: windows-latest
             shard: 14
             parallelism: 1
@@ -1618,7 +1698,8 @@ jobs:
           disk-cache: false
           external-cache: false
           repository-cache: false
-          cache-save: ${{ github.ref == 'refs/heads/main' && github.event_name != 'schedule' && !inputs.uncached }}
+          # test shard 1 saves the Linux Bazelisk binary cache.
+          cache-save: false
           cache-version: "3"
           bazelrc: |
             common --announce_rc
@@ -3412,7 +3493,7 @@ jobs:
           bazelisk-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
           disk-cache: false
           repository-cache: false
-          cache-save: ${{ github.ref == 'refs/heads/main' && github.event_name != 'schedule' && !inputs.uncached }}
+          cache-save: false
           bazelrc: |
             common --announce_rc
             common --color=yes
@@ -3436,7 +3517,7 @@ jobs:
     defaults:
       run:
         working-directory: rules_dart
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.last_rc == 'true'
     name: last_rc (part ${{ matrix.part }})
     # The parts of the sweep (one job took 15 min, 2026-12-14).
     strategy:
@@ -3462,7 +3543,7 @@ jobs:
           # Cold on purpose: no disk cache built by another Bazel version.
           disk-cache: false
           repository-cache: false
-          cache-save: ${{ github.ref == 'refs/heads/main' && github.event_name != 'schedule' && !inputs.uncached }}
+          cache-save: false
           bazelrc: |
             common --announce_rc
             common --color=yes
@@ -3475,6 +3556,56 @@ jobs:
         run: |
           # shellcheck disable=SC2086 # TARGETS is a list of patterns
           bazel test --lockfile_mode=off -- $TARGETS
+  # Root module unit tests on Windows under Bazel `last_rc` (nightly/dispatch only,
+  # skipped when no RC > newest release; never blocks).
+  last_rc-windows:
+    needs: changes
+    defaults:
+      run:
+        working-directory: rules_dart
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.last_rc == 'true'
+    name: last_rc (windows-latest, part ${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include: *root-parts
+    runs-on: windows-latest
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['last_rc-windows'][format('{0}', matrix.part)]] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
+    permissions:
+      contents: read
+    timeout-minutes: 120
+    continue-on-error: true
+    env:
+      USE_BAZEL_VERSION: last_rc
+      MSYS2_ARG_CONV_EXCL: "*"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
+        with:
+          module-root: rules_dart
+          bazelisk-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
+          disk-cache: false
+          repository-cache: false
+          cache-save: false
+          bazelrc: |
+            common --announce_rc
+            common --color=yes
+            test --test_output=errors
+            startup --host_jvm_args=-Xmx4g
+            build --local_resources=cpu=4
+            build --local_resources=memory=HOST_RAM*.7
+      - name: Bazel version
+        shell: bash
+        run: bazel --output_user_root=C:/b version
+      - name: Test on the last release candidate (Windows)
+        shell: bash
+        env:
+          TARGETS: ${{ matrix.targets }}
+        run: |
+          # shellcheck disable=SC2086 # TARGETS is a list of patterns
+          bazel --output_user_root=C:/b test --lockfile_mode=off -- $TARGETS
   # MODULE.bazel and MODULE.bazel.lock must be what `bazel mod tidy` and a
   # lockfile refresh write: tidy the module, refresh the lockfile, check that
   # it is complete, then fail on any difference from the committed files.
@@ -3499,7 +3630,7 @@ jobs:
           bazelisk-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
           disk-cache: false
           repository-cache: false
-          cache-save: ${{ github.ref == 'refs/heads/main' && github.event_name != 'schedule' && !inputs.uncached }}
+          cache-save: false
           bazelrc: |
             common --announce_rc
             common --color=yes
@@ -3618,6 +3749,46 @@ jobs:
       - name: Run the runner tests
         working-directory: ops/ci-runner
         run: python3 -m unittest discover -s tests
+  snippet-tests:
+    name: snippet tests (README quickstart)
+    needs: changes
+    defaults:
+      run:
+        working-directory: .
+    if: (needs.changes.outputs.dart == 'true' || needs.changes.outputs.snippets == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'snippet-tests')
+    runs-on: ubuntu-latest
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['snippet-tests']['']] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Enable and verify Linux user namespaces
+        run: rules_dart/.github/scripts/enable_linux_sandbox.sh
+      - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
+        with:
+          module-root: rules_dart
+          bazelisk-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
+          disk-cache: false
+          repository-cache: false
+          cache-save: false
+          bazelrc: |
+            common --announce_rc
+            common --color=yes
+      - name: Verify extracted Dart README quickstart workspace
+        run: |
+          # shellcheck source=/dev/null
+          source .github/scripts/ci_retry_on_fetch_failure.sh
+          log="$RUNNER_TEMP/snippet.log"
+          : > "$log"
+          rc=0
+          retry_on_fetch_failure "$log" python3 -I docs/snippet_check.py --verify-ci dart || rc=$?
+          cat "$log"
+          exit "$rc"
   # For branch protection settings, this job provides a "stable" name that can be used to gate PR merges
   # on "all matrix jobs were successful".
   conclusion:
@@ -3644,6 +3815,7 @@ jobs:
       - flake-sweep
       - ban-list-lint
       - ops-tests
+      - snippet-tests
     runs-on: ubuntu-slim
 #u|    concurrency:
 #u|      # One of four slots, by the pull request's number (else the run's), as for `changes`. The first is the group of the
@@ -3653,8 +3825,9 @@ jobs:
     timeout-minutes: 10
     if: always()
     permissions:
-      # The proofs of the jobs left out: earlier runs and their jobs.
-      actions: read
+      # actions: write prunes stale setup-bazel and prek caches on main pushes after all jobs finish;
+      # actions: read checks proofs of left-out jobs and reports Actions cache usage.
+      actions: write
       contents: read
     steps:
       # Each job that the plan left out did not run, or passed, and has a proof that holds, checked again with the same copy of
@@ -3715,3 +3888,40 @@ jobs:
               print("::error::" + job + " did not succeed")
           sys.exit(1 if bad else 0)
           '
+      # Mirror rules_flutter/.github/actions/disk-cache-save/action.yml cache hygiene: on a push to main,
+      # after test, test-windows and pre-commit have finished their post-job saves, keep only the newest
+      # setup-bazel bazelisk entry per OS/arch and the newest prek entry on refs/heads/main, and always
+      # report total repository Actions cache usage under the 10 GB cap.
+      - name: Prune older CI tool caches (main push)
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          raw="$(gh api --paginate "repos/$REPO/actions/caches?per_page=100&ref=refs/heads/main" --jq '.actions_caches[] | @json' | jq -s '.')"
+          for kind in setup-bazel prek; do
+            if [ "$kind" = setup-bazel ]; then
+              jq_prog='[.[] | select((.key | startswith("setup-bazel-")) and (.key | contains("-bazelisk-")))] | group_by(.key | sub("^setup-bazel-[^-]+-(?<os>[^-]+-[^-]+)-bazelisk-.*$"; "\(.os)")) | .[] | sort_by(.created_at)'
+            else
+              jq_prog='[.[] | select(.key | startswith("prek-v1|"))] | group_by(.key | split("|")[0:3] | join("|")) | .[] | sort_by(.created_at)'
+            fi
+            while IFS= read -r grp; do
+              [ -n "$grp" ] || continue
+              kept="$(jq -r '.[-1] | "\(.key) (\(.size_in_bytes / 1048576 | floor) MiB)"' <<< "$grp")"
+              echo "kept $kind cache: $kept"
+              for id in $(jq -r '.[:-1][].id' <<< "$grp"); do
+                gh api -X DELETE "repos/$REPO/actions/caches/$id" > /dev/null || echo "::warning::could not delete cache $id"
+              done
+            done < <(jq -c "$jq_prog" <<< "$raw")
+          done
+      - name: Actions cache usage
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          gh api "repos/$REPO/actions/cache/usage" --jq '"active caches: \(.active_caches_count), \(.active_caches_size_in_bytes / 1048576 | floor) MiB"'

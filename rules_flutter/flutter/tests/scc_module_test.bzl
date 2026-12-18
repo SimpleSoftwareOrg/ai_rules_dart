@@ -54,7 +54,10 @@ def _merged_impl(ctx):
     if compiles:
         action = compiles[0]
         asserts.equals(env, "DartKernel", action.mnemonic, "a small module is in the small pool")
-        asserts.true(env, not [a for a in action.argv if a.startswith("--keep-module-min-sources")], "a small module's action carries no keep flag, so its key is unchanged: %s" % action.argv)
+        asserts.true(env, "--keep-module-min-sources=0" in action.argv, "a small Flutter module disables keeping: %s" % action.argv)
+        asserts.true(env, "--evict-others-above-mb=1024" in action.argv, "a small Flutter module uses the small pool soft eviction limit: %s" % action.argv)
+        asserts.true(env, "--max-rss-mb=1536" in action.argv, "a small Flutter module uses the small pool hard RSS limit: %s" % action.argv)
+        asserts.true(env, "--old_gen_heap_size=1536" in action.argv, "a small Flutter module caps old-gen heap: %s" % action.argv)
         outs = [f.basename for f in action.outputs.to_list() if f.basename.endswith(".kmod")]
         asserts.equals(env, ["merged.flutter.kmod"], outs)
         asserts.equals(env, _SOURCES, sorted(_flag_values(action.argv, "--source")), "every member's source, named by its member's package")

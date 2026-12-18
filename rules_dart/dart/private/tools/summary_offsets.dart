@@ -38,6 +38,13 @@ bool giveSummaryOffsets = true;
 
 final Expando<bool> _given = Expando('summary offsets given');
 
+/// The bundles a driver's summaries were read into when its collection was
+/// opened, by path: the first [readSummariesWithOffsets] of the driver takes
+/// them instead of reading and parsing each file again.
+final Expando<Map<String, PackageBundleReader>> preReadSummariesOf = Expando(
+  'pre-read summaries',
+);
+
 /// Makes [driver]'s library context read its summary bundles again, each as
 /// its file is now, giving the declarations offsets and the libraries their
 /// [manifests].
@@ -53,12 +60,17 @@ void readSummariesWithOffsets(
   _given[factory] = true;
   final (:ResourceProvider provider, :List<String> paths) =
       summariesOf[driver]!;
+  // Read when the collection was opened: good for the first library context
+  // only; a later one reads the files as they are then.
+  final Map<String, PackageBundleReader>? preRead = preReadSummariesOf[driver];
+  preReadSummariesOf[driver] = null;
   for (final path in paths) {
+    final PackageBundleReader bundle =
+        preRead?[path] ??
+        PackageBundleReader(provider.getFile(path).readAsBytesSync());
     final Map<Uri, LibraryReader> libraries = BundleReader(
       elementFactory: factory,
-      resolutionBytes: PackageBundleReader(
-        provider.getFile(path).readAsBytesSync(),
-      ).resolutionBytes,
+      resolutionBytes: bundle.resolutionBytes,
       unitsInformativeBytes: {},
       libraryManifests: manifests ?? {},
     ).libraryMap;

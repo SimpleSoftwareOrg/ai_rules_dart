@@ -14,10 +14,8 @@ import 'dart:typed_data';
 import 'package:flutter_dev/src/defines.dart';
 import 'package:flutter_dev/src/kernel_seed.dart';
 
-/// The library whose constant names the plugin registrant (`-Dflutter.dart_plugin_registrant`):
-/// the Bazel kernel's names Bazel's registrant, so the stock tool always recompiles it.
-const String registrantLookupLibrary =
-    'package:flutter/src/dart_plugin_registrant.dart';
+export 'package:flutter_dev/src/kernel_seed.dart'
+    show registrantLookupLibrary, seedUriMap, stockFileUri;
 
 /// The debug kernel of an application, as the `flutter_dev_files` aspect describes it.
 class SeedKernel {
@@ -67,56 +65,6 @@ String? seedMismatch(
   if (differ.isEmpty) return null;
   differ.sort();
   return 'its defines differ from the ones Bazel compiled the app with (${differ.join(', ')})';
-}
-
-/// Maps the `org-dartlang-app:///` URIs of a Bazel kernel to the URIs the stock tool compiles
-/// the same files from: each package's root in [bazelConfig] to its root in [stockConfig], the
-/// longest root first. Returns null for a URI no root covers.
-String? Function(String uri) seedUriMap(
-  Map<String, Object?> bazelConfig,
-  Map<String, Object?> stockConfig,
-) {
-  String dir(String root) => root.endsWith('/') ? root : '$root/';
-  final stockRoots = <String, String>{
-    for (final Map<String, Object?> p
-        in (stockConfig['packages']! as List<Object?>)
-            .cast<Map<String, Object?>>())
-      p['name']! as String: dir(p['rootUri']! as String),
-  };
-  final roots = <(String, Uri)>[];
-  for (final p in (bazelConfig['packages']! as List<Object?>)) {
-    final package = p! as Map<String, Object?>;
-    final root = package['rootUri']! as String;
-    final String? stock = stockRoots[package['name']];
-    if (stock == null || !root.startsWith('org-dartlang-app:')) continue;
-    roots.add((dir(root), Uri.parse(stock)));
-  }
-  roots.sort((a, b) => b.$1.length.compareTo(a.$1.length));
-  return (String uri) {
-    for (final (from, to) in roots) {
-      if (uri.startsWith(from)) {
-        return to.resolve(uri.substring(from.length)).toString();
-      }
-    }
-    return null;
-  };
-}
-
-/// The file URI the stock tool compiles [packageUri] from, by [stockConfig]; null when the
-/// config has no such package.
-String? stockFileUri(Map<String, Object?> stockConfig, String packageUri) {
-  final Uri uri = Uri.parse(packageUri);
-  final String name = uri.pathSegments.first;
-  for (final p in (stockConfig['packages']! as List<Object?>)) {
-    final package = p! as Map<String, Object?>;
-    if (package['name'] != name) continue;
-    final root = package['rootUri']! as String;
-    final Uri lib = Uri.parse(
-      root.endsWith('/') ? root : '$root/',
-    ).resolve((package['packageUri'] as String?) ?? 'lib/');
-    return lib.resolve(uri.pathSegments.skip(1).join('/')).toString();
-  }
-  return null;
 }
 
 /// Marks the start of a build: writes `build_start` in [dir] and returns its modification time.

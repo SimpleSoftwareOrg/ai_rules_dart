@@ -366,7 +366,9 @@ void main() {
                   );
                 }
               });
-              return Process.start(Platform.resolvedExecutable, ['--version']);
+              return await Process.start(Platform.resolvedExecutable, [
+                '--version',
+              ]);
             },
           );
 
@@ -455,7 +457,9 @@ void main() {
                   );
                 }
               });
-              return Process.start(Platform.resolvedExecutable, ['--version']);
+              return await Process.start(Platform.resolvedExecutable, [
+                '--version',
+              ]);
             },
           );
 
@@ -514,7 +518,9 @@ void main() {
                   );
                 }
               });
-              return Process.start(Platform.resolvedExecutable, ['--version']);
+              return await Process.start(Platform.resolvedExecutable, [
+                '--version',
+              ]);
             },
           );
 
@@ -598,7 +604,9 @@ void main() {
                   );
                 }
               });
-              return Process.start(Platform.resolvedExecutable, ['--version']);
+              return await Process.start(Platform.resolvedExecutable, [
+                '--version',
+              ]);
             },
           );
 
@@ -646,6 +654,137 @@ void main() {
         isNull,
       );
     });
+
+    test(
+      'fails with non-zero exit when sharded or filtered suite discovers zero tests',
+      () async {
+        for (final selection in [
+          TestSelection.fromEnvironment({'TESTBRIDGE_TEST_ONLY': 'anything'}),
+          TestSelection.fromEnvironment({
+            'TEST_TOTAL_SHARDS': '2',
+            'TEST_SHARD_INDEX': '0',
+          }),
+        ]) {
+          final Directory tmpDir = Directory.systemTemp.createTempSync(
+            'integration_zero_narrowed_',
+          );
+          final xmlFile = File('${tmpDir.path}/test.xml');
+          WebSocket? clientWs;
+          try {
+            final launcher = _FakePlatformLauncher(
+              onStart: (binding) async {
+                clientWs = await WebSocket.connect(binding.url);
+                clientWs!.listen((raw) {
+                  final list = json.decode(raw as String) as List<dynamic>;
+                  final int id = (list[0] as num).toInt();
+                  final payload = list[1] as Map<String, dynamic>;
+                  if (id == 0 && payload['type'] == 'initial') {
+                    clientWs!.add(
+                      json.encode([
+                        0,
+                        {
+                          'type': 'success',
+                          'root': {
+                            'type': 'group',
+                            'name': '',
+                            'entries': <Object?>[],
+                          },
+                        },
+                      ]),
+                    );
+                  }
+                });
+                return await Process.start(Platform.resolvedExecutable, [
+                  '--version',
+                ]);
+              },
+            );
+
+            final int code = await runner.runIntegrationSuite(
+              runner.IntegrationSuiteRun(
+                launcher: launcher,
+                testPath: 'integration_test/app_test.dart',
+                selection: selection,
+                xmlOutput: xmlFile.path,
+                bazelTestTimeout: '60',
+              ),
+            );
+            expect(code, 1);
+          } finally {
+            await clientWs?.close();
+            if (tmpDir.existsSync()) {
+              tmpDir.deleteSync(recursive: true);
+            }
+          }
+        }
+      },
+    );
+
+    test(
+      'passes when a non-empty suite is narrowed to zero cases by --test_filter',
+      () async {
+        final Directory tmpDir = Directory.systemTemp.createTempSync(
+          'integration_filtered_nonempty_',
+        );
+        final xmlFile = File('${tmpDir.path}/test.xml');
+        WebSocket? clientWs;
+        try {
+          final launcher = _FakePlatformLauncher(
+            onStart: (binding) async {
+              clientWs = await WebSocket.connect(binding.url);
+              clientWs!.listen((raw) {
+                final list = json.decode(raw as String) as List<dynamic>;
+                final int id = (list[0] as num).toInt();
+                final payload = list[1] as Map<String, dynamic>;
+                if (id == 0 && payload['type'] == 'initial') {
+                  clientWs!.add(
+                    json.encode([
+                      0,
+                      {
+                        'type': 'success',
+                        'root': {
+                          'type': 'group',
+                          'name': '',
+                          'entries': [
+                            {
+                              'type': 'test',
+                              'name': 'counter increments',
+                              'channel': 2,
+                              'metadata': {'skip': false},
+                            },
+                          ],
+                        },
+                      },
+                    ]),
+                  );
+                }
+              });
+              return await Process.start(Platform.resolvedExecutable, [
+                '--version',
+              ]);
+            },
+          );
+
+          final int code = await runner.runIntegrationSuite(
+            runner.IntegrationSuiteRun(
+              launcher: launcher,
+              testPath: 'integration_test/app_test.dart',
+              selection: TestSelection.fromEnvironment({
+                'TESTBRIDGE_TEST_ONLY': 'no_such_test',
+              }),
+              xmlOutput: xmlFile.path,
+              bazelTestTimeout: '60',
+            ),
+          );
+          expect(code, 0);
+        } finally {
+          await clientWs?.close();
+          if (tmpDir.existsSync()) {
+            tmpDir.deleteSync(recursive: true);
+          }
+        }
+      },
+    );
   });
 
   group('integrationRunFailed', () {

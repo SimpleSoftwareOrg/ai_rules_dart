@@ -14,6 +14,7 @@ load(
     "apple_plugin_targets",
     "desktop_plugin_target",
     "plugin_apple_libs_arg",
+    "plugin_desktop_libs_arg",
     "plugin_extra_loads",
     "plugin_privacy_files_arg",
 )
@@ -225,7 +226,15 @@ def _render_dart_member_content(package_name, language_version, version, plugin,
     )
     return 'load(":flutter_test_package.bzl", "flutter_test_package")\n' + patched
 
-def _member_extra_targets(package_name, apple, desktop, defines):
+def _member_extra_targets(
+        package_name,
+        apple,
+        desktop,
+        defines,
+        windows_linkopts = [],
+        windows_unsupported = [],
+        linux_pkg_config_modules = [],
+        linux_unsupported = []):
     """Renders Apple and desktop plugin library targets for one SCC member."""
     extra_targets = []
     if apple and apple.macos_srcs:
@@ -235,9 +244,21 @@ def _member_extra_targets(package_name, apple, desktop, defines):
     if apple and apple.ios_srcs:
         extra_targets.append(apple_plugin_targets(package_name, apple.ios_srcs, apple.ios_includes, "ios", defines))
     if desktop and desktop.linux:
-        extra_targets.append(desktop_plugin_target(package_name, desktop.linux, "linux"))
+        extra_targets.append(desktop_plugin_target(
+            package_name,
+            desktop.linux,
+            "linux",
+            unsupported = linux_unsupported,
+            linux_pkg_config_modules = linux_pkg_config_modules,
+        ))
     if desktop and desktop.windows:
-        extra_targets.append(desktop_plugin_target(package_name, desktop.windows, "windows"))
+        extra_targets.append(desktop_plugin_target(
+            package_name,
+            desktop.windows,
+            "windows",
+            linkopts = windows_linkopts,
+            unsupported = windows_unsupported,
+        ))
     return ("\n" + "\n".join(extra_targets) + "\n") if extra_targets else ""
 
 def make_scc_member_build_content(
@@ -267,14 +288,26 @@ def make_scc_member_build_content(
     linux_src = desktop.linux if desktop else ""
     windows_src = desktop.windows if desktop else ""
     defines = plugin.defines if plugin and hasattr(plugin, "defines") else []
+    windows_linkopts = plugin.windows_linkopts if plugin and hasattr(plugin, "windows_linkopts") else []
+    windows_unsupported = plugin.windows_unsupported if plugin and hasattr(plugin, "windows_unsupported") else []
+    hub_name = plugin.hub_name if plugin and hasattr(plugin, "hub_name") else ""
+    linux_pkg_config_modules = plugin.linux_pkg_config_modules if plugin and hasattr(plugin, "linux_pkg_config_modules") else []
+    linux_unsupported = plugin.linux_unsupported if plugin and hasattr(plugin, "linux_unsupported") else []
     platforms_json = plugin.platforms_json if plugin and hasattr(plugin, "platforms_json") else ""
 
     dart_content = _render_dart_member_content(package_name, language_version, version, plugin, assets)
     dart_loads, dart_body = _split_loads_and_body(dart_content)
-    extra_loads, _ = _split_loads_and_body(plugin_extra_loads(macos_srcs, ios_srcs, linux_src, windows_src))
+    extra_loads, _ = _split_loads_and_body(plugin_extra_loads(
+        macos_srcs,
+        ios_srcs,
+        linux_src,
+        windows_src,
+        hub_name = hub_name,
+        linux_pkg_config_modules = linux_pkg_config_modules,
+    ))
     apple_libs_arg = plugin_apple_libs_arg(package_name, macos_srcs, ios_srcs)
-    linux_libs_arg = '    linux_libs = [":{name}_linux"],\n'.format(name = package_name) if linux_src else ""
-    windows_libs_arg = '    windows_libs = [":{name}_windows"],\n'.format(name = package_name) if windows_src else ""
+    linux_libs_arg = plugin_desktop_libs_arg(package_name, linux_src, "linux")
+    windows_libs_arg = plugin_desktop_libs_arg(package_name, windows_src, "windows")
     privacy_arg = plugin_privacy_files_arg(_apple_macos_privacy(apple), _apple_ios_privacy(apple))
     pub_attrs = _format_scc_pub_attrs(assets)
     is_plugin = bool(
@@ -314,7 +347,16 @@ exports_files(glob(["**/*"], exclude = ["BUILD*", "WORKSPACE*"]))
         info_rule = info_rule,
         name = package_name,
         member_info_attrs = info_attrs,
-        extra_targets = _member_extra_targets(package_name, apple, desktop, defines),
+        extra_targets = _member_extra_targets(
+            package_name,
+            apple,
+            desktop,
+            defines,
+            windows_linkopts,
+            windows_unsupported,
+            linux_pkg_config_modules,
+            linux_unsupported,
+        ),
     )
 
 def _strip_overlay_info_srcs(tail):

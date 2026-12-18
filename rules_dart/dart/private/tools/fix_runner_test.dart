@@ -353,6 +353,53 @@ void _defineFixTargetTests(Directory Function() currentTmp) {
       );
     });
 
+    test('ignores non-.dart files across nested and sibling subdirectories when narrowing', () {
+      final Directory scratch = createScratch('non_dart_dirs', [
+        'src/pkg/pubspec.yaml',
+        'src/pkg/assets/logo.png',
+        'src/pkg/resources/guide.txt',
+        'src/pkg/lib/feature_a/a.dart',
+        'src/pkg/lib/feature_b/b.dart',
+        'src/pkg/lib/feature_c/notes.txt',
+        'src/pkg/lib/feature_c/a.dart.bak',
+        'src/pkg/test/a_test.dart',
+        'src/pkg/test/goldens/snapshot.bin',
+      ]);
+
+      // Spanning sibling feature subdirs narrows to `src/pkg/lib`, ignoring
+      // `feature_c/notes.txt` and `feature_c/a.dart.bak`.
+      expect(
+        fix_runner.fixTargetDirectory(scratch.path, [
+          'src/pkg/lib/feature_a/a.dart',
+          'src/pkg/lib/feature_b/b.dart',
+        ]),
+        '${scratch.path}/src/pkg/lib',
+      );
+
+      // Spanning `lib/` and `test/` narrows to `src/pkg`, ignoring
+      // non-`.dart` sibling directories `assets/` and `resources/`.
+      expect(
+        fix_runner.fixTargetDirectory(scratch.path, [
+          'src/pkg/lib/feature_a/a.dart',
+          'src/pkg/lib/feature_b/b.dart',
+          'src/pkg/test/a_test.dart',
+        ]),
+        '${scratch.path}/src/pkg',
+      );
+
+      // Adding a non-eligible `.dart` file in a sibling subdir falls back to
+      // scratch root.
+      File('${scratch.path}/src/pkg/lib/feature_c/extra.dart')
+          .writeAsStringSync('const extra = 1;\n');
+      expect(
+        fix_runner.fixTargetDirectory(scratch.path, [
+          'src/pkg/lib/feature_a/a.dart',
+          'src/pkg/lib/feature_b/b.dart',
+        ]),
+        scratch.path,
+      );
+    });
+
     test('narrows to package directory when eligible spans lib and test', () {
       final Directory scratch = createScratch('lib_and_test', [
         'src/pkg/pubspec.yaml',

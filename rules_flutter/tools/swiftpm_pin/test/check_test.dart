@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'package:swiftpm_pin/src/check.dart';
+import 'package:swiftpm_pin/src/util.dart';
 import 'package:test/test.dart';
 
 import 'fixture.dart';
@@ -150,7 +151,7 @@ void main() {
     () async {
       final decoded =
           jsonDecode(File(f.model).readAsStringSync()) as Map<String, Object?>;
-      decoded['extra_products'] = <String, Object?>{'extra': <Object?>[]};
+      decoded['future_extra'] = <String, Object?>{'extra': <Object?>[]};
       decoded['future_top'] = 'v1';
       (decoded['inputs']! as Map<String, Object?>)['future_inputs'] = 'x';
       final plugin =
@@ -324,6 +325,141 @@ void main() {
       final RunResult cleanAbsent = await f.run(['--check'], swift: false);
       expect(cleanAbsent.code, 0, reason: cleanAbsent.err);
       expect(cleanAbsent.out, contains('is current'));
+    },
+  );
+
+  test(
+    '--platform macos --check detects stale plugin version and changed Package.resolved on Linux',
+    () async {
+      Directory(p.join(f.root.path, 'app/mac_plugin/darwin/mac_plugin'))
+          .createSync(
+            recursive: true,
+          );
+      final macManifest = File(
+        p.join(f.root.path, 'app/mac_plugin/darwin/mac_plugin/Package.swift'),
+      )..writeAsStringSync('// swift-tools-version: 5.9\n');
+      final String macResolved = p.join(
+        f.app,
+        'macos/Runner.xcworkspace/xcshareddata/swiftpm/Package.resolved',
+      );
+      Directory(p.dirname(macResolved)).createSync(recursive: true);
+      File(f.resolved).copySync(macResolved);
+      File(p.join(f.app, '.flutter-plugins-dependencies')).writeAsStringSync(
+        jsonEncode({
+          'plugins': {
+            'ios': [
+              {
+                'name': 'fake_plugin',
+                'path': p.join(f.root.path, 'app/plugin/'),
+              },
+            ],
+            'macos': [
+              {
+                'name': 'mac_plugin',
+                'path': p.join(f.root.path, 'app/mac_plugin/'),
+              },
+            ],
+          },
+        }),
+      );
+      File(p.join(f.app, 'pubspec.lock')).writeAsStringSync('''
+packages:
+  mac_plugin:
+    dependency: "direct main"
+    description:
+      name: mac_plugin
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.0.0"
+''');
+      final String macModelPath = p.join(f.app, 'swiftpm_model_macos.json');
+      final model =
+          jsonDecode(File(f.model).readAsStringSync()) as Map<String, Object?>;
+      model['inputs'] = {
+        'Package.resolved': fileSha(macResolved),
+        'manifests': {
+          'flutter_pub:mac_plugin/darwin/mac_plugin/Package.swift': fileSha(
+            macManifest.path,
+          ),
+        },
+        'host_inputs': {'env': <Object?>[], 'files': <String, Object?>{}},
+      };
+      model['roots'] = {'flutter_pub:mac_plugin': 'darwin/mac_plugin'};
+      model['plugins'] = {
+        'mac_plugin': {'products': <Object?>[], 'version': '1.0.0'},
+      };
+      File(macModelPath).writeAsStringSync(canonicalJson(model));
+
+      final RunResult clean = await f.run(
+        ['--platform', 'macos', '--check'],
+        swift: false,
+      );
+      expect(clean.code, 0, reason: clean.err);
+      expect(clean.out, contains('swiftpm_model_macos.json is current'));
+
+      File(p.join(f.app, 'pubspec.lock')).writeAsStringSync('''
+packages:
+  mac_plugin:
+    dependency: "direct main"
+    description:
+      name: mac_plugin
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.2.0"
+''');
+      final RunResult staleLock = await f.run(
+        ['--platform', 'macos', '--check'],
+        swift: false,
+      );
+      expect(staleLock.code, 1);
+      expect(
+        staleLock.err,
+        contains(
+          'plugin mac_plugin was pinned with 1.0.0, pubspec.lock has 1.2.0',
+        ),
+      );
+      expect(staleLock.err, contains('bazel run //:swiftpm_pin_macos'));
+    },
+  );
+
+  test(
+    '--check detects added, removed, or changed --extra-product values',
+    () async {
+      // Model pinned without extra_products fails when --extra-product is passed.
+      final RunResult added = await f.run([
+        '--check',
+        '--extra-product',
+        'liba:Unused',
+      ], swift: false);
+      expect(added.code, 1);
+      expect(added.err, contains('swiftpm_model.json is stale'));
+      expect(added.err, contains('extra_products for liba has changed'));
+      expect(added.err, contains('[Unused]'));
+
+      // Re-pin with --extra-product liba:Unused -> --check passes with the same flag.
+      final RunResult pinned = await f.run(['--extra-product', 'liba:Unused']);
+      expect(pinned.code, 0, reason: pinned.err);
+      final RunResult current = await f.run([
+        '--check',
+        '--extra-product',
+        'liba:Unused',
+      ], swift: false);
+      expect(current.code, 0, reason: current.err);
+      expect(current.out, contains('is current'));
+
+      // Removing or changing --extra-product makes --check fail.
+      final RunResult removed = await f.run(['--check'], swift: false);
+      expect(removed.code, 1);
+      expect(removed.err, contains('extra_products for liba has changed'));
+
+      final RunResult changed = await f.run([
+        '--check',
+        '--extra-product',
+        'liba:LibA',
+      ], swift: false);
+      expect(changed.code, 1);
+      expect(changed.err, contains('extra_products for liba has changed'));
+      expect(changed.err, contains('[LibA]'));
     },
   );
 }

@@ -27,6 +27,9 @@ android_model = use_extension("@rules_flutter//flutter:android.bzl", "android_mo
     )
     for case in [
         "above",
+        "firebase_perf",
+        "firebase_perf_disabled",
+        "firebase_perf_ignored",
         "localrepo",
         "nomanifest",
         "nopin",
@@ -38,7 +41,7 @@ android_model = use_extension("@rules_flutter//flutter:android.bzl", "android_mo
     ]
 ]
 
-use_repo(android_model, "am_fixture_ok_1.0_ok-1.0", "red_above", "red_localrepo", "red_nomanifest", "red_nopin", "red_schema", "red_stale", "red_unsupported", "red_variant", "red_warnings")
+use_repo(android_model, "am_fixture_ok_1.0_ok-1.0", "red_above", "red_firebase_perf", "red_firebase_perf_disabled", "red_firebase_perf_ignored", "red_localrepo", "red_nomanifest", "red_nopin", "red_schema", "red_stale", "red_unsupported", "red_variant", "red_warnings")
 
 # Maven artifacts whose first address refuses: mirror_cases.bzl.
 mirror = use_extension("//:mirror_cases.bzl", "mirror")

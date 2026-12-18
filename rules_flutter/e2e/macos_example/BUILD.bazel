@@ -230,6 +230,27 @@ flutter_macos_app(
     target_compatible_with = ["@platforms//os:macos"],
 )
 
+# Release obfuscated app + split debug info, verified via :app_release_symbols.
+flutter_application(
+    name = "app_flutter_release",
+    package_name = "macos_example",
+    main = "lib/main.dart",
+    native_deps = [":sub"],
+    obfuscate = True,
+    pub_packages = "@deps//packages",
+    pubspec_srcs = glob(["assets/**"]),
+    split_debug_info = True,
+    deps = _APP_DEPS,
+)
+
+flutter_macos_app(
+    name = "app_release",
+    app_name = "Flutter App Release",
+    application = ":app_flutter_release",
+    bundle_id = "com.example.flutterapp.release",
+    target_compatible_with = ["@platforms//os:macos"],
+)
+
 # A second app in the same package. Regression guard: each app's runner
 # compiles into its own Swift module, so two of them can be built in one
 # invocation. Sharing module_name = "Runner" would make both write
@@ -424,6 +445,42 @@ dart_test(
     data = [":app"],
     main = "test/verify_macos_bundle_test.dart",
     target_compatible_with = ["@platforms//os:macos"],
+)
+
+dart_test(
+    name = "verify_macos_release_symbols_test",
+    size = "medium",
+    data = [
+        ":app_release",
+        ":app_release_symbols",
+    ],
+    main = "test/verify_macos_release_symbols_test.dart",
+    target_compatible_with = ["@platforms//os:macos"],
+)
+
+# Launches :app_release outside the darwin sandbox, captures its obfuscated
+# release stack trace, and symbolizes it against :app_release_symbols.
+dart_test(
+    name = "verify_macos_release_stack_trace_test",
+    size = "medium",
+    data = [
+        ":app_release",
+        ":app_release_symbols",
+    ],
+    env = {"VERIFY_MACOS_STACK_TRACE": "1"},
+    main = "test/verify_macos_release_symbols_test.dart",
+    tags = [
+        "exclusive",
+        "manual",
+    ],
+    target_compatible_with = ["@platforms//os:macos"],
+)
+
+dart_analysis_test(
+    name = "verify_macos_release_stack_trace_test_analysis",
+    size = "small",
+    target_compatible_with = ["@platforms//os:macos"],
+    targets = [":verify_macos_release_stack_trace_test"],
 )
 
 # Reads the entitlements blob codesign embedded in the built bundle. Bazel's

@@ -996,6 +996,7 @@ def _apple_surface_tests(name):
         "__" + app_name + "_info_plist": "flutter_apple_plist_values_internal",
         "__" + app_name + "_info_plist_version": "flutter_apple_info_plist_version",
         app_name: "macos_application",
+        app_name + "_symbols": "flutter_apple_symbols",
     }
 
     app_rule = all_rules[app_name]
@@ -1014,7 +1015,7 @@ def _apple_surface_tests(name):
         "__" + app_name + "_privacy_manifests": "Resources",
     }
 
-    public_names = [fg_name, eng_name, reg_name, runner_name, plugin_name, app_name, app_name + "_version"]
+    public_names = [fg_name, eng_name, reg_name, runner_name, plugin_name, app_name, app_name + "_version", app_name + "_symbols"]
     visibility_problems = []
     for k in new_names:
         rule = all_rules[k]

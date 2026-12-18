@@ -76,7 +76,17 @@ def _plist_action_args_test_impl(ctx):
         )
     return analysistest.end(env)
 
+def _plist_values_failure_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    asserts.expect_failure(env, ctx.attr.expected_failure)
+    return analysistest.end(env)
+
 _standalone_values_test = analysistest.make(_standalone_values_test_impl)
+_plist_values_failure_test = analysistest.make(
+    _plist_values_failure_test_impl,
+    attrs = {"expected_failure": attr.string(mandatory = True)},
+    expect_failure = True,
+)
 
 plist_values_action_test = analysistest.make(
     _plist_action_args_test_impl,
@@ -148,10 +158,34 @@ def plist_values_test_suite(name):
         name = name + "_standalone_test",
         target_under_test = ":" + name + "_standalone_subject",
     )
+    flutter_apple_plist_values(
+        name = name + "_bad_values_key_subject",
+        src = ":" + name + "_widget_entitlements",
+        tags = ["manual"],
+        values = {"BAD=KEY": "1"},
+    )
+    _plist_values_failure_test(
+        name = name + "_bad_values_key_fails",
+        expected_failure = "invalid plist variable name",
+        target_under_test = ":" + name + "_bad_values_key_subject",
+    )
+    flutter_apple_plist_values(
+        name = name + "_bad_value_files_key_subject",
+        src = ":" + name + "_widget_entitlements",
+        tags = ["manual"],
+        value_files = {"BAD=KEY": ":" + name + "_maps_secret"},
+    )
+    _plist_values_failure_test(
+        name = name + "_bad_value_files_key_fails",
+        expected_failure = "invalid plist variable name",
+        target_under_test = ":" + name + "_bad_value_files_key_subject",
+    )
     native.test_suite(
         name = name,
         tests = [
             ":" + name + "_standalone_test",
+            ":" + name + "_bad_values_key_fails",
+            ":" + name + "_bad_value_files_key_fails",
             "//flutter/tests/plist_values_fixture:ios_discovered_info_plist_test",
             "//flutter/tests/plist_values_fixture:ios_discovered_entitlements_base_test",
             "//flutter/tests/plist_values_fixture:ios_discovered_entitlements_addition_test",

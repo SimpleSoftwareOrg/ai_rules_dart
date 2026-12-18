@@ -11,9 +11,9 @@
 # "Recommended Bazel settings" section lists each setting.
 #
 # No setting here relaxes a gate, a lockfile mode, sandboxing, hermeticity or
-# a checksum. Each line also appears, with the same value, in this
-# repository's own `.bazelrc` (through `tools/preset.bazelrc`) where it
-# carries one.
+# a checksum. This repository's own `.bazelrc` (through `tools/preset.bazelrc`)
+# sets the general Bazel flags below with the same values; the worker pool caps
+# apply only to builds that run Dart worker mnemonics.
 
 # Do not create a runfiles tree for a binary or test until it is run, which
 # saves linking every runfile on each build. Run a built binary outside
@@ -29,3 +29,50 @@ common --nobuild_runfile_links
 # for other rule sets' tools, such as a `genrule`'s, in a closure with
 # `defines`.
 common --incompatible_exclude_starlark_flags_from_exec_config
+
+# Two `DartKernel` (module compiler) workers per worker key instead of Bazel's
+# default four: each holds one front-end state of ~250 MB. Measured at 12.8k
+# files: clean-lint peak -16 %, idle -14 %, edits unchanged. rules_flutter
+# 1.1.0 and earlier compile Flutter modules under a second worker key, so a
+# Flutter workspace on those runs up to two workers for each of the two keys.
+common --worker_max_instances=DartKernel=2
+
+# Bound persistent worker pools to prevent multi-GB host RAM explosions in large
+# workspaces (default Bazel pool size is 4 instances per mnemonic): one worker
+# for heavy big-module/singleton pools and at most two for standard analysis.
+# Small `DartAnalyzerSummary` shares the `DartAnalyze` pool (`worker-key-mnemonic`),
+# so `DartAnalyze=2` bounds both.
+# Small repos run one instance at a time anyway, so these caps are a no-op there.
+common --worker_max_instances=DartAnalyzeBig=1
+common --worker_max_instances=DartAnalyzerSummaryBig=1
+common --worker_max_instances=DartKernelBig=1
+# `DartKernelLink` runs in one multiplex process, which `--worker_max_instances`
+# does not bound; `DartKernelLink=1` applies only where Bazel falls back to
+# singleplex workers (sandboxed or path-mapped workers, `--noworker_multiplex`).
+# Its cache cap applies either way.
+common --worker_max_instances=DartKernelLink=1
+common --worker_extra_flag=DartKernelLink=--max-cache-mb=512
+# `DartFormat` workers are singleplex: up to four format checks at once
+# (~50 MB each).
+common --worker_max_instances=DartFormat=4
+common --worker_max_instances=DartBuildRunner=1
+common --worker_max_instances=DartAnalyze=2
+
+# Recommended JVM bounds for the Bazel server itself on large workspaces
+# (keep `startup` in your own `.bazelrc` before commands, or import
+# `dart/consumer_low_ram.bazelrc` on 4-8 GB hosts):
+#
+# startup --host_jvm_args=-Xmx2g
+# startup --host_jvm_args=-XX:+UseG1GC
+
+# Opt-in: strip the configuration segment (`k8-fastbuild`, `k8-opt`, etc.) from
+# output paths of actions that declare `supports-path-mapping` (`DartKernel`,
+# `DartKernelBig`, `DartKernelLink`, `DartImportCheck`). With a disk or remote
+# cache, switching between `-c fastbuild`, `-c dbg` and `-c opt` (or building
+# debug and release in CI) then reuses cached modules, links and import checks
+# instead of compiling every module again. Left commented because Bazel runs
+# mapped workers sandboxed (measured ~5% slower on a clean single-mode build)
+# and the flag is experimental in Bazel 9. Uncomment in your `.bazelrc` to opt
+# in:
+#
+# build --experimental_output_paths=strip
