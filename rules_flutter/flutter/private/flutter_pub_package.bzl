@@ -46,8 +46,8 @@ load(
     _plugin_extra_targets = "plugin_extra_targets",
     _plugin_privacy_files_arg = "plugin_privacy_files_arg",
 )
-load(":flutter_pub_desktop.bzl", _detect_desktop_plugin_sources = "detect_desktop_plugin_sources")
 load(":flutter_pub_apple_local.bzl", "apply_apple_native_deps")
+load(":flutter_pub_desktop.bzl", _detect_desktop_plugin_sources = "detect_desktop_plugin_sources")
 load(":flutter_pub_git.bzl", "fetch_git_package")
 load(
     ":flutter_pub_mirror.bzl",
