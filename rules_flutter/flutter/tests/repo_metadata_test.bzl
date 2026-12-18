@@ -3,7 +3,7 @@
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
 load("//flutter/private:flutter_pub_hubs.bzl", "flutter_pub_hubs_impl")
 load("//flutter/private:repo_metadata.bzl", "download_mode_metadata")
-load("//flutter/private/android_model:extension.bzl", "maven_artifact_impl")
+load("//flutter/private/android_model:maven_artifact.bzl", "maven_artifact_impl")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
 visibility(["//flutter/tests/..."])
