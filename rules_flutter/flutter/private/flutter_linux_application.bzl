@@ -694,7 +694,7 @@ def _flutter_linux_bundle_impl(ctx):
         # buildifier: disable=print
         print(desktop_beta_notice(shown_label(ctx.label), "linux", app_name, app_info.plugins))
 
-    launcher_info = create_desktop_launcher(ctx, bundle_dir, app_name, "linux", dart_exe = dart_exe)
+    launcher_info = create_desktop_launcher(ctx, bundle_dir, app_name, "linux")
 
     return [DefaultInfo(
         files = depset([bundle_dir]),

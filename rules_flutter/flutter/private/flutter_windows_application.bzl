@@ -607,7 +607,7 @@ def _flutter_windows_bundle_impl(ctx):
         # buildifier: disable=print
         print(desktop_beta_notice(shown_label(ctx.label), "windows", app_name, app_info.plugins))
 
-    launcher_info = create_desktop_launcher(ctx, bundle_dir, app_name, "windows", dart_exe = dart_exe)
+    launcher_info = create_desktop_launcher(ctx, bundle_dir, app_name, "windows")
 
     return [DefaultInfo(
         files = depset([bundle_dir]),
