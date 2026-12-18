@@ -105,6 +105,9 @@ def _dart_binary_bundle_impl(ctx):
         runtime_name = "dartaotruntime.exe" if bundle_info.is_windows else "dartaotruntime"
         args.add_all(["--runtime", bundle_info.dartaotruntime.path, runtime_name])
         inputs.append(bundle_info.dartaotruntime)
+        for dll in bundle_info.dartaotruntime_dlls:
+            args.add_all(["--runtime-file", dll.path, dll.basename])
+            inputs.append(dll)
     if native_dir != None:
         args.add("--native-dir", native_dir.path)
         inputs.append(native_dir)

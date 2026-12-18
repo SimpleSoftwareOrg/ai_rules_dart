@@ -5,6 +5,7 @@
 //   --out <dir>
 //   --bin <src> <name>
 //   --runtime <src> <name>       optional (`dartaotruntime` for `aot-snapshot`)
+//   --runtime-file <src> <name>  repeatable (DLLs beside `dartaotruntime.exe`, to `bin/`)
 //   --native-dir <dir>           optional (reads `<dir>/lib/*`)
 //   --codesign                   optional (ad-hoc sign on macOS hosts)
 //   --data <src> <rel_path>      repeatable (copies to `share/<rel_path>`)
@@ -34,7 +35,7 @@ class BundleEntry {
   /// Source file path in Bazel's execution root.
   final String srcPath;
 
-  /// Relative path inside `share/`.
+  /// Relative destination: under `share/` for data, under `bin/` for runtime files.
   final String relPath;
 }
 
@@ -47,6 +48,7 @@ class BundleRequest {
     required this.binName,
     this.runtimeSrc,
     this.runtimeName,
+    this.runtimeFiles = const <BundleEntry>[],
     this.nativeDir,
     this.codesign = false,
     this.dataEntries = const <BundleEntry>[],
@@ -66,6 +68,9 @@ class BundleRequest {
 
   /// Destination basename under `bin/` for [runtimeSrc].
   final String? runtimeName;
+
+  /// Files the runtime loads from its own directory, copied under `bin/`.
+  final List<BundleEntry> runtimeFiles;
 
   /// Optional native-assets staging directory (containing `lib/`).
   final String? nativeDir;
@@ -91,6 +96,7 @@ BundleRequest parseBundleRequest(List<String> lines) {
   String? binName;
   String? runtimeSrc;
   String? runtimeName;
+  final runtimeFiles = <BundleEntry>[];
   String? nativeDir;
   var codesign = false;
   final dataEntries = <BundleEntry>[];
@@ -107,6 +113,10 @@ BundleRequest parseBundleRequest(List<String> lines) {
       case '--runtime':
         runtimeSrc = _nextArg(lines, i++, flag);
         runtimeName = _nextArg(lines, i++, flag);
+      case '--runtime-file':
+        final String src = _nextArg(lines, i++, flag);
+        final String name = _nextArg(lines, i++, flag);
+        runtimeFiles.add(BundleEntry(srcPath: src, relPath: name));
       case '--native-dir':
         nativeDir = _nextArg(lines, i++, flag);
       case '--codesign':
@@ -133,6 +143,7 @@ BundleRequest parseBundleRequest(List<String> lines) {
     binName: binName,
     runtimeSrc: runtimeSrc,
     runtimeName: runtimeName,
+    runtimeFiles: runtimeFiles,
     nativeDir: nativeDir,
     codesign: codesign,
     dataEntries: dataEntries,
@@ -225,6 +236,12 @@ void writeBinaryBundle(List<String> lines, {bool? isMacOsOverride}) {
     );
     _copyFile(runtimeSrc, runtimePath, executable: true);
     toSign.add(runtimePath);
+  }
+  for (final BundleEntry entry in request.runtimeFiles) {
+    _copyFile(
+      entry.srcPath,
+      _joinPath(_joinPath(outRoot.path, 'bin'), entry.relPath),
+    );
   }
 
   final String? nativeDir = request.nativeDir;

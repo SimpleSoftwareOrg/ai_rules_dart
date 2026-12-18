@@ -23,6 +23,12 @@ String _copyOutOfRunfiles(String src, Directory tmpRoot, String name) {
   return dst;
 }
 
+/// The child's whole environment: none on POSIX. Windows refuses an empty
+/// environment block (`The parameter is incorrect`) and needs `SYSTEMROOT`.
+final Map<String, String> _childEnvironment = Platform.isWindows
+    ? <String, String>{'SYSTEMROOT': Platform.environment['SYSTEMROOT'] ?? ''}
+    : const <String, String>{};
+
 void main(List<String> args) {
   late Directory tmp;
 
@@ -58,6 +64,7 @@ void main(List<String> args) {
       '$copied/bin/app$exeSuffix',
       const [],
       workingDirectory: tmp.path,
+      environment: _childEnvironment,
       includeParentEnvironment: false,
     );
     expect(result.exitCode, 0, reason: '${result.stderr}');
@@ -80,6 +87,7 @@ void main(List<String> args) {
       runtime,
       [aot],
       workingDirectory: tmp.path,
+      environment: _childEnvironment,
       includeParentEnvironment: false,
     );
     expect(result.exitCode, 0, reason: '${result.stderr}');

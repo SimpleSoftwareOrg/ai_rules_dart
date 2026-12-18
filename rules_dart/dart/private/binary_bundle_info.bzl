@@ -9,6 +9,7 @@ DartBinaryBundleInfo = provider(
         "compiled": "File: The binary's compiled `.exe`/binary or `.aot` snapshot File.",
         "output_basename": "str: Output basename inside `bin/` (including `.exe` on Windows or `.aot` for `aot-snapshot`).",
         "dartaotruntime": "File or None: Pinned `dartaotruntime` File when `compile_mode == \"aot-snapshot\"`, else None.",
+        "dartaotruntime_dlls": "list[File]: The `.dll` files beside a native Windows `dartaotruntime.exe`; empty otherwise.",
         "target_abi": "str: Target Dart ABI string (`<os>_<arch>`).",
         "is_windows": "bool: Whether the target platform is Windows.",
         "is_macos": "bool: Whether the target platform is macOS.",

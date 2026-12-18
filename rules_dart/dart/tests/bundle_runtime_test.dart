@@ -7,6 +7,12 @@ import 'dart:typed_data';
 import 'package:runfiles/runfiles.dart';
 import 'package:test/test.dart';
 
+/// The child's whole environment: none on POSIX. Windows refuses an empty
+/// environment block (`The parameter is incorrect`) and needs `SYSTEMROOT`.
+final Map<String, String> _childEnvironment = Platform.isWindows
+    ? <String, String>{'SYSTEMROOT': Platform.environment['SYSTEMROOT'] ?? ''}
+    : const <String, String>{};
+
 const int _elfEMachineOffset = 18;
 const int _elfMachineAarch64 = 183;
 
@@ -67,6 +73,7 @@ void main(List<String> args) {
       '$copied/bin/bundle_plain_exe$exeSuffix',
       const <String>[],
       workingDirectory: tmp.path,
+      environment: _childEnvironment,
       includeParentEnvironment: false,
     );
     expect(run.exitCode, 0, reason: '${run.stderr}');
@@ -89,6 +96,7 @@ void main(List<String> args) {
       runtime,
       <String>[aot],
       workingDirectory: tmp.path,
+      environment: _childEnvironment,
       includeParentEnvironment: false,
     );
     expect(run.exitCode, 0, reason: '${run.stderr}');

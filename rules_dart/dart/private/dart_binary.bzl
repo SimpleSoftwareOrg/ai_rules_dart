@@ -513,11 +513,13 @@ def _dart_binary_impl(ctx):
         is_windows = is_windows,
     )
 
+    aot_runtime, aot_runtime_dlls = snapshot_runner_files(result) if compile_mode == "aot-snapshot" else (None, [])
     bundle_info = DartBinaryBundleInfo(
         compile_mode = compile_mode,
         compiled = output,
         output_basename = output.basename,
-        dartaotruntime = snapshot_runner_files(result)[0] if compile_mode == "aot-snapshot" else None,
+        dartaotruntime = aot_runtime,
+        dartaotruntime_dlls = aot_runtime_dlls,
         target_abi = target_dart_abi(ctx),
         is_windows = is_windows,
         is_macos = ctx.target_platform_has_constraint(

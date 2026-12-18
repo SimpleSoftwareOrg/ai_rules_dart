@@ -15,7 +15,7 @@ def _plain_exe_bundle_test_impl(ctx):
     bundles = _actions_with(env, "DartBinaryBundle")
     asserts.equals(env, 1, len(bundles))
     inputs = [f.basename for f in bundles[0].inputs.to_list()]
-    asserts.false(env, "dartaotruntime" in inputs, "exe bundle should not include dartaotruntime")
+    asserts.false(env, "dartaotruntime" in inputs or "dartaotruntime.exe" in inputs, "exe bundle should not include dartaotruntime")
     asserts.false(env, "bundle_data.txt" in inputs, "include_data = False must omit data files")
     return analysistest.end(env)
 
@@ -28,7 +28,7 @@ def _aot_plain_bundle_test_impl(ctx):
     bundles = _actions_with(env, "DartBinaryBundle")
     asserts.equals(env, 1, len(bundles))
     inputs = [f.basename for f in bundles[0].inputs.to_list()]
-    asserts.true(env, "dartaotruntime" in inputs, "aot-snapshot bundle must include dartaotruntime")
+    asserts.true(env, "dartaotruntime" in inputs or "dartaotruntime.exe" in inputs, "aot-snapshot bundle must include dartaotruntime")
     return analysistest.end(env)
 
 _aot_plain_bundle_test = analysistest.make(_aot_plain_bundle_test_impl)

@@ -46,6 +46,34 @@ void main() {
     }
   });
 
+  test('copies runtime files beside dartaotruntime.exe in bin/', () {
+    final File aot = writeInput('app.aot', 'aot-bytes');
+    final File runtime = writeInput('sdk/bin/dartaotruntime.exe', 'rt-bytes');
+    final File dll = writeInput('sdk/bin/loader.dll', 'dll-bytes');
+    final outDir = '${tmp.path}/out_win';
+
+    writeBinaryBundle(<String>[
+      '--out',
+      outDir,
+      '--bin',
+      aot.path,
+      'app.aot',
+      '--runtime',
+      runtime.path,
+      'dartaotruntime.exe',
+      '--runtime-file',
+      dll.path,
+      'loader.dll',
+    ], isMacOsOverride: false);
+
+    expect(
+      File('$outDir/bin/dartaotruntime.exe').readAsStringSync(),
+      'rt-bytes',
+    );
+    expect(File('$outDir/bin/loader.dll').readAsStringSync(), 'dll-bytes');
+    expect(Directory('$outDir/lib').existsSync(), isFalse);
+  });
+
   test('bundles aot-snapshot with runtime, native libs, and share data', () {
     final File aot = writeInput('app.aot', 'aot-bytes');
     final File runtime = writeInput('dartaotruntime', 'rt-bytes');
