@@ -137,6 +137,7 @@ def flutter_windows_app(
         name,
         application,
         app_name = None,
+        generated_registrant = True,
         **kwargs):
     """Builds a Flutter Windows application directory from a flutter_application target.
 
@@ -152,6 +153,13 @@ def flutter_windows_app(
         application: A flutter_application target (required).
         app_name: Bundle/binary name (defaults to target name). The bundle is
             `<name>/<app_name>/` in the package's output directory.
+        generated_registrant: Generate the plugin registrant
+            (`flutter/generated_plugin_registrant.cc` and `.h`) from the plugins
+            of `application`, as `flutter pub get` would write it (default). A
+            committed `windows/flutter/generated_plugin_registrant.*` is then not
+            used, so a stale one cannot leave a plugin unregistered. `False`
+            compiles the committed pair instead, for one edited by hand; the
+            registrant check fails the build if it misses a plugin.
         **kwargs: Passed through to flutter_windows_bundle.
     """
     tags = kwargs.pop("tags", [])
@@ -174,27 +182,30 @@ def flutter_windows_app(
         **internal
     )
 
-    # 2. Registrant target.
-    #    If flutter create registrant files exist, use them directly (they match
-    #    the #include "flutter/generated_plugin_registrant.h" path expected by
-    #    flutter create runner code). Otherwise, generate from FlutterInfo.
-    flutter_create_registrant = native.glob(
-        [
-            "windows/flutter/generated_plugin_registrant.cc",
-            "windows/flutter/generated_plugin_registrant.h",
-        ],
-        allow_empty = True,
-    )
-    if flutter_create_registrant:
-        native.filegroup(
-            name = "__%s_registrant" % name,
-            srcs = flutter_create_registrant,
-            **internal
-        )
-    else:
+    # 2. Registrant target. Generated from the plugins of `application` into
+    #    `__<name>_registrant/flutter/`, the directory the runner's
+    #    `#include "flutter/generated_plugin_registrant.h"` finds (#454). With
+    #    `generated_registrant = False` the committed pair, which the
+    #    registrant check of the runner compares with the plugins.
+    if generated_registrant:
         _flutter_windows_registrant(
             name = "__%s_registrant" % name,
             application = application,
+            **internal
+        )
+    else:
+        committed = native.glob(
+            [
+                "windows/flutter/generated_plugin_registrant.cc",
+                "windows/flutter/generated_plugin_registrant.h",
+            ],
+            allow_empty = True,
+        )
+        if len(committed) != 2:
+            fail("flutter_windows_app %s: generated_registrant = False needs windows/flutter/generated_plugin_registrant.cc and .h in %s" % (name, native.package_name() or "the root package"))
+        native.filegroup(
+            name = "__%s_registrant" % name,
+            srcs = committed,
             **internal
         )
 

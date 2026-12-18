@@ -199,9 +199,12 @@ def _windows_runner_lib_gen_opt_test(name):
 
 def _windows_registrant_gen_test_impl(env, target):
     env.expect.that_target(target).has_provider(DefaultInfo)
-    expect_default_outputs(env, target, [
-        target.label.name + "_native_plugin_registrant.cc",
-        target.label.name + "_native_plugin_registrant.h",
+
+    # Where a stock runner's `#include "flutter/generated_plugin_registrant.h"`
+    # finds it (#454).
+    env.expect.that_collection([f.short_path for f in target[DefaultInfo].files.to_list()]).contains_exactly([
+        "%s/%s/flutter/generated_plugin_registrant.cc" % (target.label.package, target.label.name),
+        "%s/%s/flutter/generated_plugin_registrant.h" % (target.label.package, target.label.name),
     ])
     expect_action(env, target, "FileWrite")
 

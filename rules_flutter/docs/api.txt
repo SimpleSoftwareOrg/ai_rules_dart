@@ -564,6 +564,7 @@
 @rules_flutter//flutter:linux.bzl flutter_linux_app param **kwargs
 @rules_flutter//flutter:linux.bzl flutter_linux_app param app_name default=None
 @rules_flutter//flutter:linux.bzl flutter_linux_app param application mandatory
+@rules_flutter//flutter:linux.bzl flutter_linux_app param generated_registrant default=True
 @rules_flutter//flutter:linux.bzl flutter_linux_app param gtk_app_id default="com.example.flutter"
 @rules_flutter//flutter:linux.bzl flutter_linux_app param name mandatory
 @rules_flutter//flutter:linux.bzl flutter_linux_app param window_title default=None
@@ -1096,6 +1097,7 @@
 @rules_flutter//flutter:windows.bzl flutter_windows_app param **kwargs
 @rules_flutter//flutter:windows.bzl flutter_windows_app param app_name default=None
 @rules_flutter//flutter:windows.bzl flutter_windows_app param application mandatory
+@rules_flutter//flutter:windows.bzl flutter_windows_app param generated_registrant default=True
 @rules_flutter//flutter:windows.bzl flutter_windows_app param name mandatory
 @rules_flutter//flutter:windows.bzl flutter_windows_bundle function
 @rules_flutter//flutter:windows.bzl flutter_windows_bundle kwarg app_name STRING default=(none)

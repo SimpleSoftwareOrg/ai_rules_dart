@@ -241,8 +241,12 @@ def _linux_integration_test_runner(ctx, setup, sources):
     Returns:
         A struct with `binary` and `engine_files`.
     """
-    native_registrant_cc = generate_native_plugin_registrant(ctx, sources.plugins.all_plugins, "linux")
-    native_registrant_h = generate_native_plugin_registrant_header(ctx, "linux")
+
+    # The test's own name is its executable, so the registrant goes below
+    # `<name>_registrant/flutter/`.
+    prefix = ctx.label.name + "_registrant"
+    native_registrant_cc = generate_native_plugin_registrant(ctx, sources.plugins.all_plugins, "linux", prefix = prefix)
+    native_registrant_h = generate_native_plugin_registrant_header(ctx, "linux", prefix = prefix)
 
     plugins = collect_linux_plugin_inputs(sources.plugins.linux_plugin_libraries)
 
