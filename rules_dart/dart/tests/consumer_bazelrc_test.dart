@@ -53,7 +53,7 @@ void main(List<String> args) {
     }
   });
 
-  test('consumer.bazelrc caps heavy worker pools and documents JVM bounds', () {
+  test('consumer.bazelrc caps heavy worker pools', () {
     final List<String> lines = presets['consumer.bazelrc']!;
     expect(
       lines,
@@ -79,8 +79,20 @@ void main(List<String> args) {
       lines.where((String l) => l.contains('analyzer_fix_outputs')),
       isEmpty,
     );
-    expect(consumerRaw, contains('# startup --host_jvm_args=-Xmx2g'));
-    expect(consumerRaw, contains('# startup --host_jvm_args=-XX:+UseG1GC'));
+  });
+
+  test('consumer.bazelrc returns unused server heap without a heap cap', () {
+    final List<String> lines = presets['consumer.bazelrc']!;
+    expect(
+      lines,
+      containsAll([
+        'startup --host_jvm_args=-XX:+UseG1GC',
+        'startup --host_jvm_args=-XX:G1PeriodicGCInterval=15000',
+        'startup --host_jvm_args=-XX:MaxHeapFreeRatio=20',
+        'startup --host_jvm_args=-XX:MinHeapFreeRatio=5',
+      ]),
+    );
+    expect(lines.where((String l) => l.contains('-Xmx')), isEmpty);
   });
 
   test('consumer_big_module.bazelrc tunes bounded big-pool budgets', () {

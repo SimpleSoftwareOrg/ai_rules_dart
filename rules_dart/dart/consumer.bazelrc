@@ -59,12 +59,17 @@ common --worker_max_instances=DartFormat=4
 common --worker_max_instances=DartBuildRunner=1
 common --worker_max_instances=DartAnalyze=4
 
-# Recommended JVM bounds for the Bazel server itself on large workspaces
-# (keep `startup` in your own `.bazelrc` before commands, or import
-# `dart/consumer_low_ram.bazelrc` on 4-8 GB hosts):
-#
-# startup --host_jvm_args=-Xmx2g
-# startup --host_jvm_args=-XX:+UseG1GC
+# Give the Bazel server's unused Java heap back to the system: after a
+# collection G1 shrinks the committed heap to about 1.25x the live data, and
+# an idle server collects every 15 s. Measured at 12.8k files: server idle RSS
+# -21 %, clean-lint peak -7 %, no slower. A changed startup option restarts the
+# server once. No `-Xmx`: a cap saved nothing on top of these flags and can
+# fail a very large graph; on a 4-8 GB host import
+# `dart/consumer_low_ram.bazelrc`, which caps the heap at 1,536 MB.
+startup --host_jvm_args=-XX:+UseG1GC
+startup --host_jvm_args=-XX:G1PeriodicGCInterval=15000
+startup --host_jvm_args=-XX:MaxHeapFreeRatio=20
+startup --host_jvm_args=-XX:MinHeapFreeRatio=5
 
 # Opt-in: strip the configuration segment (`k8-fastbuild`, `k8-opt`, etc.) from
 # output paths of actions that declare `supports-path-mapping` (`DartKernel`,

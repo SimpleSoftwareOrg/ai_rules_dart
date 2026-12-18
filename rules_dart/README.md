@@ -1026,8 +1026,18 @@ Each setting, and what it saves:
   default of four, which a per-mnemonic setting keeps even when your own
   `.bazelrc` sets a global `--worker_max_instances`. `DartKernelLink` runs in
   one multiplex process, which `--worker_max_instances` does not bound: its
-  `=1` applies only where Bazel falls back to singleplex workers. Commented `startup --host_jvm_args=-Xmx2g`
-  and `-XX:+UseG1GC` lines show how to bound Bazel's own JVM on large builds.
+  `=1` applies only where Bazel falls back to singleplex workers.
+- `startup --host_jvm_args=` lines for the Bazel server's JVM give its unused
+  Java heap back to the system: `-XX:+UseG1GC`, `-XX:MaxHeapFreeRatio=20` and
+  `-XX:MinHeapFreeRatio=5` shrink the committed heap to about 1.25x the live
+  data after a collection, and `-XX:G1PeriodicGCInterval=15000` collects every
+  15 s while the server idles. On a 12,810-file Dart and Flutter workspace the
+  idle server held 336 MB (21%) less, and the clean-lint peak of server and
+  workers was 7% lower, with no command slower
+  ([#1290](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1290)).
+  A changed startup option restarts the server once. The file sets no `-Xmx`:
+  a cap saved nothing on top of these flags and can fail a very large graph;
+  `consumer_low_ram.bazelrc` (below) sets one for small hosts.
 
 None of them relaxes a gate, the lockfile mode, sandboxing or a checksum.
 Earlier versions of the file also set `--reuse_sandbox_directories` and
