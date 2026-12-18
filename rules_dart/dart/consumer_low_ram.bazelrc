@@ -6,7 +6,8 @@
 #
 # Caps Bazel's JVM heap, enables Bazel's worker memory pressure manager with a
 # 3,072 MB total limit across all persistent workers, caps every Dart worker
-# mnemonic to 1 instance, and tightens worker-internal caches and session pools.
+# mnemonic to 1 instance (2 for the small analyzer pool), and tightens
+# worker-internal caches and session pools.
 #
 # No setting here relaxes a gate, a lockfile mode, sandboxing, hermeticity or
 # a checksum.
@@ -22,9 +23,11 @@ common --experimental_total_worker_memory_limit_mb=3072
 common --experimental_shrink_worker_pool
 common --experimental_worker_metrics_poll_interval=2s
 
-# Cap every Dart worker pool to one instance at a time (small
-# `DartAnalyzerSummary` shares the `DartAnalyze` worker pool).
-common --worker_max_instances=DartAnalyze=1
+# Cap every Dart worker pool to one instance at a time, except the small
+# analyzer pool (small `DartAnalyzerSummary` shares the `DartAnalyze` worker
+# pool): with one worker, the analyses a public-API edit reruns queue behind
+# each other (API edit 15.3 s against 8.5 s with two, 12,810 files).
+common --worker_max_instances=DartAnalyze=2
 common --worker_max_instances=DartAnalyzeBig=1
 common --worker_max_instances=DartAnalyzerSummaryBig=1
 common --worker_max_instances=DartKernel=1
@@ -41,8 +44,10 @@ common --worker_extra_flag=DartKernelBig=--max-rss-mb=1536
 common --worker_extra_flag=DartKernelBig=--module-budget-mb=768
 common --worker_extra_flag=DartKernelBig=--module-kb-per-source=85
 common --worker_extra_flag=DartKernelLink=--max-cache-mb=384
-common --worker_extra_flag=DartAnalyze=--analysis-cache-mb=512
-common --worker_extra_flag=DartAnalyze=--analysis-session-files=15000
+# No analysis store or session pool in the small analyzer pool (`0` turns off
+# both): it pays for the second worker above, and no lint or edit was slower
+# without them (12,810 files).
+common --worker_extra_flag=DartAnalyze=--analysis-cache-mb=0
 common --worker_extra_flag=DartAnalyzeBig=--analysis-cache-mb=512
 common --worker_extra_flag=DartAnalyzeBig=--analysis-session-files=20000
 common --worker_extra_flag=DartAnalyzerSummaryBig=--analysis-cache-mb=384
