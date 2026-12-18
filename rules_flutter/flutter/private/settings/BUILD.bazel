@@ -29,6 +29,13 @@ config_setting(
     visibility = ["//visibility:public"],
 )
 
+config_setting(
+    name = "plugins_from_model_ios_on",
+    constraint_values = ["@platforms//os:ios"],
+    flag_values = {":plugins_from_model": "true"},
+    visibility = ["//visibility:public"],
+)
+
 bzl_library(
     name = "apple_backend_bzl",
     srcs = ["apple_backend.bzl"],
