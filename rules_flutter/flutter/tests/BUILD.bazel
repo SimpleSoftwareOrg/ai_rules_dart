@@ -14,6 +14,7 @@ load(":android_flavor_test.bzl", "android_flavor_test_suite")
 load(":android_global_synthetics_test.bzl", "android_global_synthetics_test_suite")
 load(":android_gradle_aar_test.bzl", "android_gradle_aar_test_suite")
 load(":android_integration_profile_test.bzl", "android_integration_profile_test_suite")
+load(":android_model_git_test.bzl", "android_model_git_test_suite")
 load(":android_model_names_test.bzl", "android_model_names_test_suite")
 load(":android_page_size_test.bzl", "android_page_size_test_suite")
 load(":android_tool_jdk_test.bzl", "android_tool_jdk_test_suite")
@@ -60,6 +61,7 @@ load(":flutter_pub_apple_deps_test.bzl", "flutter_pub_apple_deps_test_suite")
 load(":flutter_pub_apple_test.bzl", "flutter_pub_apple_test_suite")
 load(":flutter_pub_apple_unbuildable_test.bzl", "flutter_pub_apple_unbuildable_test_suite")
 load(":flutter_pub_cycle_breaks_test.bzl", "flutter_pub_cycle_breaks_test_suite")
+load(":flutter_pub_git_test.bzl", "flutter_pub_git_test_suite")
 load(":flutter_pub_overlays_test.bzl", "flutter_pub_overlays_test_suite")
 load(":flutter_pub_package_test.bzl", "flutter_pub_package_test_suite")
 load(":flutter_pub_plugin_defines_test.bzl", "flutter_pub_plugin_defines_test_suite")
@@ -204,6 +206,8 @@ android_global_synthetics_test_suite(name = "android_global_synthetics_test")
 
 android_gradle_aar_test_suite(name = "android_gradle_aar_test")
 
+android_model_git_test_suite(name = "android_model_git_test")
+
 android_model_names_test_suite(name = "android_model_names_test")
 
 android_page_size_test_suite(name = "android_page_size_test")
@@ -321,6 +325,8 @@ flutter_pub_package_test_suite(name = "flutter_pub_package_test")
 flutter_pub_plugin_defines_test_suite(name = "flutter_pub_plugin_defines_test")
 
 flutter_pub_cycle_breaks_test_suite(name = "flutter_pub_cycle_breaks_test")
+
+flutter_pub_git_test_suite(name = "flutter_pub_git_test")
 
 flutter_pub_overlays_test_suite(name = "flutter_pub_overlays_test")
 

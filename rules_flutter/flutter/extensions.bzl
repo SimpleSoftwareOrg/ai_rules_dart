@@ -996,6 +996,7 @@ def _emit_pub_hub(module_ctx, hub, plans, hook_settings, checks_by_model = {}):
             ),
             main_packages = _hub_main_packages(module_ctx, hub, graph),
             path_packages = {name: pkg.path for name, pkg in hub.path_pkgs.items()},
+            git_refs = {name: pkg.resolved_ref for name, pkg in hub.git.items()},
         )),
         fail_message = hub.first_lock,
     )

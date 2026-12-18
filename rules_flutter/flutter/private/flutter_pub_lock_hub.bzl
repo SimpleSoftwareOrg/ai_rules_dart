@@ -152,7 +152,7 @@ def hub_main_packages(names, kinds, planned, roots = []):
         i += 1
     return sorted(order)
 
-def hub_lock_packages_build_content(packages, main = None, path_packages = {}):
+def hub_lock_packages_build_content(packages, main = None, path_packages = {}, git_refs = {}):
     """Renders the hub's `packages/BUILD.bazel`: the lock's packages, as an app's `pub_packages`.
 
     `:main` holds the packages the project's regular dependencies reach
@@ -168,6 +168,7 @@ def hub_lock_packages_build_content(packages, main = None, path_packages = {}):
         main: The names `:main` holds; None for every package.
         path_packages: Mapping of `source: path` package name to its
             workspace-relative source directory.
+        git_refs: Mapping of git package name to its locked `resolved-ref` commit.
 
     Returns:
         The BUILD file text.
@@ -177,9 +178,14 @@ def hub_lock_packages_build_content(packages, main = None, path_packages = {}):
     left_out = [name for name in sorted(packages) if name not in in_main]
     sorted_paths = {name: path_packages[name] for name in sorted(path_packages)}
     path_attr = "    path_packages = %s,\n" % repr(sorted_paths) if sorted_paths else ""
+    main_git_refs = {name: git_refs[name] for name in main if name in git_refs}
+    all_git_refs = {name: git_refs[name] for name in sorted(packages) if name in git_refs}
 
     def deps(names):
         return "".join(['        "//:%s",\n' % name for name in names])
+
+    def git_refs_line(refs):
+        return "    git_refs = %s,\n" % repr(refs) if refs else ""
 
     return """\
 load("@rules_flutter//flutter:defs.bzl", "flutter_pub_packages")
@@ -190,7 +196,7 @@ flutter_pub_packages(
     deps = [
 {main}    ],
     left_out = {left_out},
-{path_attr}    visibility = ["//visibility:public"],
+{path_attr}{main_git_refs}    visibility = ["//visibility:public"],
 )
 
 flutter_pub_packages(
@@ -198,9 +204,16 @@ flutter_pub_packages(
     package_graph = "package_graph.json",
     deps = [
 {deps}    ],
-{path_attr}    visibility = ["//visibility:public"],
+{path_attr}{all_git_refs}    visibility = ["//visibility:public"],
 )
-""".format(main = deps(main), deps = deps(sorted(packages)), left_out = repr(left_out), path_attr = path_attr)
+""".format(
+        main = deps(main),
+        deps = deps(sorted(packages)),
+        left_out = repr(left_out),
+        path_attr = path_attr,
+        main_git_refs = git_refs_line(main_git_refs),
+        all_git_refs = git_refs_line(all_git_refs),
+    )
 
 def hub_package_graph(versions, planned):
     """The lock's package graph, for the hub's `packages/package_graph.json`.
@@ -218,7 +231,7 @@ def hub_package_graph(versions, planned):
     """
     return package_graph_json(versions, {name: planned.get(name, []) for name in versions})
 
-def flutter_pub_hub_files(hub_name, packages, merged_members, swift_package_sha256, ios_native_deps, package_graph = None, main_packages = None, path_packages = {}):
+def flutter_pub_hub_files(hub_name, packages, merged_members, swift_package_sha256, ios_native_deps, package_graph = None, main_packages = None, path_packages = {}, git_refs = {}):
     """Every file a Flutter hub adds to rules_dart's hub (`pub_lock_hub(files = ...)`).
 
     Args:
@@ -231,12 +244,13 @@ def flutter_pub_hub_files(hub_name, packages, merged_members, swift_package_sha2
         main_packages: The packages `:main` holds (`hub_main_packages`); None for every one.
         path_packages: Mapping of `source: path` package name to its
             workspace-relative source directory.
+        git_refs: Mapping of git package name to its locked `resolved-ref` commit.
 
     Returns:
         Dict of hub-relative path to content.
     """
     return {
-        "packages/BUILD.bazel": hub_lock_packages_build_content(packages, main_packages, path_packages = path_packages),
+        "packages/BUILD.bazel": hub_lock_packages_build_content(packages, main_packages, path_packages = path_packages, git_refs = git_refs),
         "packages/package_graph.json": package_graph or hub_package_graph({}, {}),
         "ios_native_deps.json": ios_native_deps,
         "packages.bzl": hub_packages_bzl_content(hub_name, packages),
