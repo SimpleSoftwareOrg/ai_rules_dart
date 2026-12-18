@@ -1332,4 +1332,68 @@ int f(int n) {
       },
     );
   });
+
+  group('testRunFailed', () {
+    test(
+      'passes on executed or skipped tests and empty narrowing selection, '
+      'fails on failures, suite errors, or zero discovered tests',
+      () {
+        expect(
+          runner.testRunFailed(
+            passed: 2,
+            failed: 0,
+            skipped: 0,
+            suiteError: false,
+          ),
+          isFalse,
+        );
+        expect(
+          runner.testRunFailed(
+            passed: 0,
+            failed: 0,
+            skipped: 1,
+            suiteError: false,
+          ),
+          isFalse,
+        );
+        expect(
+          runner.testRunFailed(
+            passed: 0,
+            failed: 0,
+            skipped: 0,
+            suiteError: false,
+            emptySelection: true,
+          ),
+          isFalse,
+        );
+        expect(
+          runner.testRunFailed(
+            passed: 0,
+            failed: 0,
+            skipped: 0,
+            suiteError: false,
+          ),
+          isTrue,
+        );
+        expect(
+          runner.testRunFailed(
+            passed: 2,
+            failed: 1,
+            skipped: 0,
+            suiteError: false,
+          ),
+          isTrue,
+        );
+        expect(
+          runner.testRunFailed(
+            passed: 2,
+            failed: 0,
+            skipped: 0,
+            suiteError: true,
+          ),
+          isTrue,
+        );
+      },
+    );
+  });
 }

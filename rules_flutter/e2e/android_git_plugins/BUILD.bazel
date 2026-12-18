@@ -1,0 +1,116 @@
+"""E2e: an Android app pinning and building two plugins from one git repo."""
+
+load("@android_model//:defs.bzl", "flutter_android_apk_test", "flutter_android_app")
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options", "dart_test")
+load("@rules_flutter//flutter:android.bzl", "flutter_android_bundle", "flutter_android_pin")
+load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_library")
+load(":dart_registrant.bzl", "android_dart_registrant")
+
+exports_files([
+    "android_model.json",
+    "pubspec.lock",
+])
+
+flutter_application(
+    name = "app_flutter",
+    package_name = "android_git_plugins",
+    srcs = glob(["lib/**/*.dart"]),
+    main = "lib/main.dart",
+    deps = [
+        "@deps//:flutter",
+        "@deps//:git_alpha",
+        "@deps//:git_beta",
+    ],
+)
+
+# `bazel run //:android_pin` writes android_model.json from the app's Android project.
+flutter_android_pin(
+    name = "android_pin",
+    variants = ["debug"],
+)
+
+# The debug app, built without `gradle_fallback` from the pinned git plugins.
+flutter_android_app(
+    name = "app",
+    application = ":app_flutter",
+)
+
+# Verify both git plugins are compiled and packaged into their own splits and registered.
+flutter_android_apk_test(
+    name = "app_apk_test",
+    app = "app",
+    classes = [
+        "Lio/flutter/plugins/GeneratedPluginRegistrant;",
+        "Ldev/rdf/android_git_plugins/MainActivity;",
+        "Ldev/rdf/git_alpha/GitAlphaPlugin;",
+        "Ldev/rdf/git_beta/GitBetaPlugin;",
+    ],
+    entries = [
+        "assets/flutter_assets/kernel_blob.bin",
+        "lib/arm64-v8a/libflutter.so",
+    ],
+    split_classes = {
+        "app": "Ldev/rdf/android_git_plugins/MainActivity;",
+        "p_git_alpha__debug": "Ldev/rdf/git_alpha/GitAlphaPlugin;",
+        "p_git_beta__debug": "Ldev/rdf/git_beta/GitBetaPlugin;",
+    },
+    splits = [
+        "app",
+        "dart",
+        "p_git_alpha__debug",
+        "p_git_beta__debug",
+    ],
+)
+
+flutter_android_bundle(
+    name = "app_payload",
+    application = ":app_flutter",
+)
+
+android_dart_registrant(
+    name = "app_dart_registrant",
+    bundle = ":app_payload",
+)
+
+build_test(
+    name = "android_registrant_build_test",
+    size = "small",
+    targets = [":app_dart_registrant"],
+)
+
+dart_analysis_options(
+    name = "options",
+    src = "analysis_options.yaml",
+    deps = ["@deps//:very_good_analysis"],
+)
+
+dart_analysis_config(
+    name = "analysis_config",
+    options = [":options"],
+)
+
+flutter_library(
+    name = "app_lib",
+    package_name = "android_git_plugins",
+    srcs = glob(["lib/**/*.dart"]),
+    deps = [
+        "@deps//:flutter",
+        "@deps//:git_alpha",
+        "@deps//:git_beta",
+    ],
+)
+
+dart_test(
+    name = "registrants_test",
+    size = "small",
+    data = [":app_dart_registrant"],
+    main = "test/registrants_test.dart",
+)
+
+dart_test(
+    name = "pin_test",
+    size = "small",
+    data = [":android_model.json"],
+    main = "test/pin_test.dart",
+)

@@ -1,7 +1,8 @@
 {
     "android_plugins": [
         "firebase_core 5.3.0",
-        "firebase_crashlytics 6.2.0"
+        "firebase_crashlytics 6.2.0",
+        "firebase_performance 0.12.3"
     ],
     "artifacts": {
         "androidx/activity/activity/1.8.1/activity-1.8.1.aar": {
@@ -64,6 +65,52 @@
             "size": 60577,
             "urls": [
                 "https://dl.google.com/dl/android/maven2/androidx/annotation/annotation-jvm/1.9.1/annotation-jvm-1.9.1.jar"
+            ]
+        },
+        "androidx/appcompat/appcompat-resources/1.7.1/appcompat-resources-1.7.1.aar": {
+            "aar": {
+                "assets": false,
+                "baseline_prof": false,
+                "classes": true,
+                "jni": [
+
+                ],
+                "libs": [
+
+                ],
+                "namespace": "androidx.appcompat.resources",
+                "proguard": false,
+                "r_txt": true,
+                "res": true
+            },
+            "coordinate": "androidx.appcompat:appcompat-resources:1.7.1",
+            "sha256": "8e2db31224ca53b108c784da2b361959062716d416b210cfef3d5a3828306df0",
+            "size": 63997,
+            "urls": [
+                "https://dl.google.com/dl/android/maven2/androidx/appcompat/appcompat-resources/1.7.1/appcompat-resources-1.7.1.aar"
+            ]
+        },
+        "androidx/appcompat/appcompat/1.7.1/appcompat-1.7.1.aar": {
+            "aar": {
+                "assets": false,
+                "baseline_prof": true,
+                "classes": true,
+                "jni": [
+
+                ],
+                "libs": [
+
+                ],
+                "namespace": "androidx.appcompat",
+                "proguard": true,
+                "r_txt": true,
+                "res": true
+            },
+            "coordinate": "androidx.appcompat:appcompat:1.7.1",
+            "sha256": "2ad334a323b28046e89b738c77d184cb3dcca32a551ab048851b2fda23a3ba26",
+            "size": 1148656,
+            "urls": [
+                "https://dl.google.com/dl/android/maven2/androidx/appcompat/appcompat/1.7.1/appcompat-1.7.1.aar"
             ]
         },
         "androidx/arch/core/core-common/2.2.0/core-common-2.2.0.jar": {
@@ -180,6 +227,29 @@
             "size": 1270406,
             "urls": [
                 "https://dl.google.com/dl/android/maven2/androidx/core/core/1.13.1/core-1.13.1.aar"
+            ]
+        },
+        "androidx/cursoradapter/cursoradapter/1.0.0/cursoradapter-1.0.0.aar": {
+            "aar": {
+                "assets": false,
+                "baseline_prof": false,
+                "classes": true,
+                "jni": [
+
+                ],
+                "libs": [
+
+                ],
+                "namespace": "androidx.cursoradapter",
+                "proguard": false,
+                "r_txt": false,
+                "res": false
+            },
+            "coordinate": "androidx.cursoradapter:cursoradapter:1.0.0",
+            "sha256": "a81c8fe78815fa47df5b749deb52727ad11f9397da58b16017f4eb2c11e28564",
+            "size": 10591,
+            "urls": [
+                "https://dl.google.com/dl/android/maven2/androidx/cursoradapter/cursoradapter/1.0.0/cursoradapter-1.0.0.aar"
             ]
         },
         "androidx/customview/customview/1.0.0/customview-1.0.0.aar": {
@@ -449,6 +519,75 @@
             "size": 30364,
             "urls": [
                 "https://dl.google.com/dl/android/maven2/androidx/datastore/datastore-preferences-proto/1.2.1/datastore-preferences-proto-1.2.1.jar"
+            ]
+        },
+        "androidx/drawerlayout/drawerlayout/1.0.0/drawerlayout-1.0.0.aar": {
+            "aar": {
+                "assets": false,
+                "baseline_prof": false,
+                "classes": true,
+                "jni": [
+
+                ],
+                "libs": [
+
+                ],
+                "namespace": "androidx.drawerlayout",
+                "proguard": false,
+                "r_txt": true,
+                "res": false
+            },
+            "coordinate": "androidx.drawerlayout:drawerlayout:1.0.0",
+            "sha256": "9402442cdc5a43cf62fb14f8cf98c63342d4d9d9b805c8033c6cf7e802749ac1",
+            "size": 32470,
+            "urls": [
+                "https://dl.google.com/dl/android/maven2/androidx/drawerlayout/drawerlayout/1.0.0/drawerlayout-1.0.0.aar"
+            ]
+        },
+        "androidx/emoji2/emoji2-views-helper/1.3.0/emoji2-views-helper-1.3.0.aar": {
+            "aar": {
+                "assets": false,
+                "baseline_prof": false,
+                "classes": true,
+                "jni": [
+
+                ],
+                "libs": [
+
+                ],
+                "namespace": "androidx.emoji2.viewsintegration",
+                "proguard": false,
+                "r_txt": false,
+                "res": true
+            },
+            "coordinate": "androidx.emoji2:emoji2-views-helper:1.3.0",
+            "sha256": "9a1351295a4f739df0efe8344adaa9afb34856c3af584d4a9afbec105a45b90b",
+            "size": 22075,
+            "urls": [
+                "https://dl.google.com/dl/android/maven2/androidx/emoji2/emoji2-views-helper/1.3.0/emoji2-views-helper-1.3.0.aar"
+            ]
+        },
+        "androidx/emoji2/emoji2/1.3.0/emoji2-1.3.0.aar": {
+            "aar": {
+                "assets": false,
+                "baseline_prof": false,
+                "classes": true,
+                "jni": [
+
+                ],
+                "libs": [
+                    "libs/repackaged.jar"
+                ],
+                "namespace": "androidx.emoji2",
+                "proguard": false,
+                "r_txt": false,
+                "res": true
+            },
+            "coordinate": "androidx.emoji2:emoji2:1.3.0",
+            "sha256": "2bf23818b23a996ddaa1b5fd5bb32129daff6bbb2dce15166e2fccdd2010b1a5",
+            "size": 143474,
+            "urls": [
+                "https://dl.google.com/dl/android/maven2/androidx/emoji2/emoji2/1.3.0/emoji2-1.3.0.aar"
             ]
         },
         "androidx/exifinterface/exifinterface/1.4.1/exifinterface-1.4.1.aar": {
@@ -743,6 +882,14 @@
                 "https://dl.google.com/dl/android/maven2/androidx/profileinstaller/profileinstaller/1.3.1/profileinstaller-1.3.1.aar"
             ]
         },
+        "androidx/resourceinspection/resourceinspection-annotation/1.0.1/resourceinspection-annotation-1.0.1.jar": {
+            "coordinate": "androidx.resourceinspection:resourceinspection-annotation:1.0.1",
+            "sha256": "8cff870ec6fb31db48a52f4a792335b4bf8de07e03bd37823181526433ccd5cb",
+            "size": 2336,
+            "urls": [
+                "https://dl.google.com/dl/android/maven2/androidx/resourceinspection/resourceinspection-annotation/1.0.1/resourceinspection-annotation-1.0.1.jar"
+            ]
+        },
         "androidx/savedstate/savedstate/1.2.1/savedstate-1.2.1.aar": {
             "aar": {
                 "assets": false,
@@ -925,6 +1072,52 @@
             "size": 6060,
             "urls": [
                 "https://dl.google.com/dl/android/maven2/androidx/tracing/tracing/1.2.0/tracing-1.2.0.aar"
+            ]
+        },
+        "androidx/vectordrawable/vectordrawable-animated/1.1.0/vectordrawable-animated-1.1.0.aar": {
+            "aar": {
+                "assets": false,
+                "baseline_prof": false,
+                "classes": true,
+                "jni": [
+
+                ],
+                "libs": [
+
+                ],
+                "namespace": "androidx.vectordrawable.animated",
+                "proguard": true,
+                "r_txt": true,
+                "res": false
+            },
+            "coordinate": "androidx.vectordrawable:vectordrawable-animated:1.1.0",
+            "sha256": "76da2c502371d9c38054df5e2b248d00da87809ed058f3363eae87ce5e2403f8",
+            "size": 34496,
+            "urls": [
+                "https://dl.google.com/dl/android/maven2/androidx/vectordrawable/vectordrawable-animated/1.1.0/vectordrawable-animated-1.1.0.aar"
+            ]
+        },
+        "androidx/vectordrawable/vectordrawable/1.1.0/vectordrawable-1.1.0.aar": {
+            "aar": {
+                "assets": false,
+                "baseline_prof": false,
+                "classes": true,
+                "jni": [
+
+                ],
+                "libs": [
+
+                ],
+                "namespace": "androidx.vectordrawable",
+                "proguard": false,
+                "r_txt": true,
+                "res": false
+            },
+            "coordinate": "androidx.vectordrawable:vectordrawable:1.1.0",
+            "sha256": "46fd633ac01b49b7fcabc263bf098c5a8b9e9a69774d234edcca04fb02df8e26",
+            "size": 33236,
+            "urls": [
+                "https://dl.google.com/dl/android/maven2/androidx/vectordrawable/vectordrawable/1.1.0/vectordrawable-1.1.0.aar"
             ]
         },
         "androidx/versionedparcelable/versionedparcelable/1.1.1/versionedparcelable-1.1.1.aar": {
@@ -1496,6 +1689,14 @@
                 "https://repo.maven.apache.org/maven2/com/google/dagger/dagger/2.28.3/dagger-2.28.3.jar"
             ]
         },
+        "com/google/dagger/dagger/2.57.2/dagger-2.57.2.jar": {
+            "coordinate": "com.google.dagger:dagger:2.57.2",
+            "sha256": "f0becd6b5e98d56e6ec43f52de3288e1c560847cb81ec170ae44a1c02c0600f0",
+            "size": 48940,
+            "urls": [
+                "https://repo.maven.apache.org/maven2/com/google/dagger/dagger/2.57.2/dagger-2.57.2.jar"
+            ]
+        },
         "com/google/errorprone/error_prone_annotations/2.18.0/error_prone_annotations-2.18.0.jar": {
             "coordinate": "com.google.errorprone:error_prone_annotations:2.18.0",
             "sha256": "9e6814cb71816988a4fd1b07a993a8f21bb7058d522c162b1de849e19bea54ae",
@@ -1526,6 +1727,29 @@
             "size": 19401,
             "urls": [
                 "https://repo.maven.apache.org/maven2/com/google/errorprone/error_prone_annotations/2.36.0/error_prone_annotations-2.36.0.jar"
+            ]
+        },
+        "com/google/firebase/firebase-abt/24.0.0/firebase-abt-24.0.0.aar": {
+            "aar": {
+                "assets": false,
+                "baseline_prof": false,
+                "classes": true,
+                "jni": [
+
+                ],
+                "libs": [
+
+                ],
+                "namespace": "com.google.firebase.abt",
+                "proguard": false,
+                "r_txt": false,
+                "res": false
+            },
+            "coordinate": "com.google.firebase:firebase-abt:24.0.0",
+            "sha256": "88cc0a0df2480d25d9afa06cf6131412157efd06a6dffe09d3db5dd94598f4c2",
+            "size": 12412,
+            "urls": [
+                "https://dl.google.com/dl/android/maven2/com/google/firebase/firebase-abt/24.0.0/firebase-abt-24.0.0.aar"
             ]
         },
         "com/google/firebase/firebase-annotations/17.0.0/firebase-annotations-17.0.0.jar": {
@@ -1634,6 +1858,29 @@
             "size": 10540,
             "urls": [
                 "https://dl.google.com/dl/android/maven2/com/google/firebase/firebase-config-interop/17.0.0/firebase-config-interop-17.0.0.aar"
+            ]
+        },
+        "com/google/firebase/firebase-config/24.0.2/firebase-config-24.0.2.aar": {
+            "aar": {
+                "assets": false,
+                "baseline_prof": false,
+                "classes": true,
+                "jni": [
+
+                ],
+                "libs": [
+
+                ],
+                "namespace": "com.google.firebase.remoteconfig",
+                "proguard": false,
+                "r_txt": false,
+                "res": false
+            },
+            "coordinate": "com.google.firebase:firebase-config:24.0.2",
+            "sha256": "dc41d1529c67ca0e16190de5de61deec5e1cc37383eeb36e5c486641c2781672",
+            "size": 107319,
+            "urls": [
+                "https://dl.google.com/dl/android/maven2/com/google/firebase/firebase-config/24.0.2/firebase-config-24.0.2.aar"
             ]
         },
         "com/google/firebase/firebase-crashlytics/21.1.1/firebase-crashlytics-21.1.1.aar": {
@@ -1767,6 +2014,29 @@
                 "https://dl.google.com/dl/android/maven2/com/google/firebase/firebase-installations/20.0.1/firebase-installations-20.0.1.aar"
             ]
         },
+        "com/google/firebase/firebase-measurement-connector/18.0.0/firebase-measurement-connector-18.0.0.aar": {
+            "aar": {
+                "assets": false,
+                "baseline_prof": false,
+                "classes": true,
+                "jni": [
+
+                ],
+                "libs": [
+
+                ],
+                "namespace": "com.google.firebase.analytics.connector",
+                "proguard": false,
+                "r_txt": false,
+                "res": false
+            },
+            "coordinate": "com.google.firebase:firebase-measurement-connector:18.0.0",
+            "sha256": "17e8b9b60ac0a79fcbed754d03d4b966cc5bb8837e79c2308bf2970f1d05700c",
+            "size": 8839,
+            "urls": [
+                "https://dl.google.com/dl/android/maven2/com/google/firebase/firebase-measurement-connector/18.0.0/firebase-measurement-connector-18.0.0.aar"
+            ]
+        },
         "com/google/firebase/firebase-measurement-connector/20.0.1/firebase-measurement-connector-20.0.1.aar": {
             "aar": {
                 "assets": false,
@@ -1788,6 +2058,52 @@
             "size": 67693,
             "urls": [
                 "https://dl.google.com/dl/android/maven2/com/google/firebase/firebase-measurement-connector/20.0.1/firebase-measurement-connector-20.0.1.aar"
+            ]
+        },
+        "com/google/firebase/firebase-perf/23.0.2/firebase-perf-23.0.2.aar": {
+            "aar": {
+                "assets": false,
+                "baseline_prof": false,
+                "classes": true,
+                "jni": [
+
+                ],
+                "libs": [
+
+                ],
+                "namespace": "com.google.firebase.perf",
+                "proguard": true,
+                "r_txt": false,
+                "res": false
+            },
+            "coordinate": "com.google.firebase:firebase-perf:23.0.2",
+            "sha256": "24264905e74bdd9376bf28e69d74ae48c90694216fe2663693ebd6a153759e00",
+            "size": 313953,
+            "urls": [
+                "https://dl.google.com/dl/android/maven2/com/google/firebase/firebase-perf/23.0.2/firebase-perf-23.0.2.aar"
+            ]
+        },
+        "com/google/firebase/firebase-sessions/4.0.0/firebase-sessions-4.0.0.aar": {
+            "aar": {
+                "assets": false,
+                "baseline_prof": false,
+                "classes": true,
+                "jni": [
+
+                ],
+                "libs": [
+
+                ],
+                "namespace": "com.google.firebase.sessions",
+                "proguard": false,
+                "r_txt": false,
+                "res": false
+            },
+            "coordinate": "com.google.firebase:firebase-sessions:4.0.0",
+            "sha256": "4fa47b502df8a52eae18da1854b2b6813dd39a8344d887344b6fddbaf887a336",
+            "size": 219501,
+            "urls": [
+                "https://dl.google.com/dl/android/maven2/com/google/firebase/firebase-sessions/4.0.0/firebase-sessions-4.0.0.aar"
             ]
         },
         "com/google/firebase/firebase-sessions/4.0.3/firebase-sessions-4.0.3.aar": {
@@ -1925,6 +2241,14 @@
                 "https://repo.maven.apache.org/maven2/com/google/protobuf/protobuf-java/3.25.5/protobuf-java-3.25.5.jar"
             ]
         },
+        "com/google/protobuf/protobuf-javalite/4.36.2/protobuf-javalite-4.36.2.jar": {
+            "coordinate": "com.google.protobuf:protobuf-javalite:4.36.2",
+            "sha256": "8f4f93d08cb37130ecb0bc69d376d7d27c36ff04ddb1bb27430b06caa9fa062e",
+            "size": 1022979,
+            "urls": [
+                "https://repo.maven.apache.org/maven2/com/google/protobuf/protobuf-javalite/4.36.2/protobuf-javalite-4.36.2.jar"
+            ]
+        },
         "com/squareup/javawriter/2.1.1/javawriter-2.1.1.jar": {
             "coordinate": "com.squareup:javawriter:2.1.1",
             "sha256": "f699823d0081f69cbb676c1845ea222e0ada79bc88a53e5d22d8bd02d328f57e",
@@ -1933,12 +2257,28 @@
                 "https://repo.maven.apache.org/maven2/com/squareup/javawriter/2.1.1/javawriter-2.1.1.jar"
             ]
         },
+        "com/squareup/okhttp3/okhttp/4.12.0/okhttp-4.12.0.jar": {
+            "coordinate": "com.squareup.okhttp3:okhttp:4.12.0",
+            "sha256": "b1050081b14bb7a3a7e55a4d3ef01b5dcfabc453b4573a4fc019767191d5f4e0",
+            "size": 789531,
+            "urls": [
+                "https://repo.maven.apache.org/maven2/com/squareup/okhttp3/okhttp/4.12.0/okhttp-4.12.0.jar"
+            ]
+        },
         "com/squareup/okio/okio-jvm/3.4.0/okio-jvm-3.4.0.jar": {
             "coordinate": "com.squareup.okio:okio-jvm:3.4.0",
             "sha256": "0139ec7a506dbbd54cad62291b019cb850534be097c8c66c1000d5fbe8edef3e",
             "size": 360090,
             "urls": [
                 "https://repo.maven.apache.org/maven2/com/squareup/okio/okio-jvm/3.4.0/okio-jvm-3.4.0.jar"
+            ]
+        },
+        "com/squareup/okio/okio-jvm/3.6.0/okio-jvm-3.6.0.jar": {
+            "coordinate": "com.squareup.okio:okio-jvm:3.6.0",
+            "sha256": "67543f0736fc422ae927ed0e504b98bc5e269fda0d3500579337cb713da28412",
+            "size": 359580,
+            "urls": [
+                "https://repo.maven.apache.org/maven2/com/squareup/okio/okio-jvm/3.6.0/okio-jvm-3.6.0.jar"
             ]
         },
         "com/squareup/okio/okio-jvm/3.9.1/okio-jvm-3.9.1.jar": {
@@ -2122,6 +2462,14 @@
             "size": 44399,
             "urls": [
                 "https://repo.maven.apache.org/maven2/jakarta/activation/jakarta.activation-api/1.2.1/jakarta.activation-api-1.2.1.jar"
+            ]
+        },
+        "jakarta/inject/jakarta.inject-api/2.0.1/jakarta.inject-api-2.0.1.jar": {
+            "coordinate": "jakarta.inject:jakarta.inject-api:2.0.1",
+            "sha256": "f7dc98062fccf14126abb751b64fab12c312566e8cbdc8483598bffcea93af7c",
+            "size": 10681,
+            "urls": [
+                "https://repo.maven.apache.org/maven2/jakarta/inject/jakarta.inject-api/2.0.1/jakarta.inject-api-2.0.1.jar"
             ]
         },
         "jakarta/xml/bind/jakarta.xml.bind-api/2.3.2/jakarta.xml.bind-api-2.3.2.jar": {
@@ -2542,13 +2890,14 @@
         }
     },
     "classpaths": {
-        "cp_04764eddd5bf": [
-            "project::firebase_crashlytics@debug",
+        "cp_0b4345cca300": [
             "project::firebase_core@debug",
-            "project::integration_test@debug",
             "io/flutter/flutter_embedding_debug/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/flutter_embedding_debug-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
-            "com/google/firebase/firebase-crashlytics/21.1.1/firebase-crashlytics-21.1.1.aar",
-            "com/google/firebase/firebase-sessions/4.0.3/firebase-sessions-4.0.3.aar",
+            "com/google/firebase/firebase-perf/23.0.2/firebase-perf-23.0.2.aar",
+            "androidx/appcompat/appcompat-resources/1.7.1/appcompat-resources-1.7.1.aar",
+            "androidx/appcompat/appcompat/1.7.1/appcompat-1.7.1.aar",
+            "com/google/firebase/firebase-config/24.0.2/firebase-config-24.0.2.aar",
+            "com/google/firebase/firebase-sessions/4.0.0/firebase-sessions-4.0.0.aar",
             "com/google/firebase/firebase-installations/20.0.1/firebase-installations-20.0.1.aar",
             "com/google/firebase/firebase-common/23.0.0/firebase-common-23.0.0.aar",
             "androidx/window/window/1.2.0/window-1.2.0.aar",
@@ -2560,84 +2909,79 @@
             "androidx/lifecycle/lifecycle-viewmodel/2.7.0/lifecycle-viewmodel-2.7.0.aar",
             "androidx/lifecycle/lifecycle-livedata-core/2.7.0/lifecycle-livedata-core-2.7.0.aar",
             "androidx/lifecycle/lifecycle-livedata/2.7.0/lifecycle-livedata-2.7.0.aar",
+            "androidx/datastore/datastore-preferences-external-protobuf/1.1.7/datastore-preferences-external-protobuf-1.1.7.jar",
+            "androidx/datastore/datastore-core-okio-jvm/1.1.7/datastore-core-okio-jvm-1.1.7.jar",
+            "androidx/datastore/datastore-core-android/1.1.7/datastore-core-release.aar",
+            "androidx/datastore/datastore-preferences-proto/1.1.7/datastore-preferences-proto-1.1.7.jar",
+            "androidx/datastore/datastore-preferences-core-android/1.1.7/datastore-preferences-core-release.aar",
+            "androidx/datastore/datastore-android/1.1.7/datastore-release.aar",
+            "androidx/datastore/datastore-preferences-android/1.1.7/datastore-preferences-release.aar",
             "org/jetbrains/kotlinx/kotlinx-coroutines-android/1.10.2/kotlinx-coroutines-android-1.10.2.jar",
-            "androidx/datastore/datastore-preferences-external-protobuf/1.2.1/datastore-preferences-external-protobuf-1.2.1.jar",
-            "androidx/datastore/datastore-preferences-proto/1.2.1/datastore-preferences-proto-1.2.1.jar",
-            "androidx/datastore/datastore-preferences-core-android/1.2.1/datastore-preferences-core.aar",
-            "androidx/datastore/datastore-core-okio-jvm/1.2.1/datastore-core-okio-jvm-1.2.1.jar",
-            "androidx/datastore/datastore-core-android/1.2.1/datastore-core.aar",
-            "androidx/datastore/datastore-preferences-android/1.2.1/datastore-preferences.aar",
-            "androidx/datastore/datastore-android/1.2.1/datastore.aar",
             "org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.10.2/kotlinx-coroutines-core-jvm-1.10.2.jar",
             "org/jetbrains/kotlinx/kotlinx-coroutines-play-services/1.10.2/kotlinx-coroutines-play-services-1.10.2.jar",
             "com/google/firebase/firebase-installations-interop/18.0.0/firebase-installations-interop-18.0.0.aar",
             "com/google/android/gms/play-services-tasks/18.4.1/play-services-tasks-18.4.1.aar",
-            "com/google/firebase/firebase-measurement-connector/20.0.1/firebase-measurement-connector-20.0.1.aar",
+            "com/google/firebase/firebase-abt/24.0.0/firebase-abt-24.0.0.aar",
+            "com/google/firebase/firebase-measurement-connector/18.0.0/firebase-measurement-connector-18.0.0.aar",
             "com/google/android/gms/play-services-basement/18.10.0/play-services-basement-18.10.0.aar",
             "androidx/fragment/fragment/1.7.1/fragment-1.7.1.aar",
             "androidx/viewpager/viewpager/1.0.0/viewpager-1.0.0.aar",
             "androidx/core/core-ktx/1.13.1/core-ktx-1.13.1.aar",
+            "androidx/drawerlayout/drawerlayout/1.0.0/drawerlayout-1.0.0.aar",
             "androidx/customview/customview/1.0.0/customview-1.0.0.aar",
+            "androidx/emoji2/emoji2-views-helper/1.3.0/emoji2-views-helper-1.3.0.aar",
+            "androidx/emoji2/emoji2/1.3.0/emoji2-1.3.0.aar",
+            "androidx/vectordrawable/vectordrawable-animated/1.1.0/vectordrawable-animated-1.1.0.aar",
+            "androidx/vectordrawable/vectordrawable/1.1.0/vectordrawable-1.1.0.aar",
             "androidx/core/core/1.13.1/core-1.13.1.aar",
             "androidx/lifecycle/lifecycle-runtime/2.7.0/lifecycle-runtime-2.7.0.aar",
             "androidx/lifecycle/lifecycle-process/2.7.0/lifecycle-process-2.7.0.aar",
             "androidx/lifecycle/lifecycle-common-java8/2.7.0/lifecycle-common-java8-2.7.0.jar",
             "androidx/savedstate/savedstate/1.2.1/savedstate-1.2.1.aar",
             "androidx/lifecycle/lifecycle-common/2.7.0/lifecycle-common-2.7.0.jar",
-            "androidx/annotation/annotation-experimental/1.4.0/annotation-experimental-1.4.0.aar",
-            "com/google/firebase/firebase-components/20.0.0/firebase-components-20.0.0.aar",
-            "com/google/firebase/firebase-annotations/18.0.0/firebase-annotations-18.0.0.jar",
-            "com/google/firebase/firebase-config-interop/17.0.0/firebase-config-interop-17.0.0.aar",
-            "com/google/firebase/firebase-datatransport/21.0.0/firebase-datatransport-21.0.0.aar",
-            "com/google/android/datatransport/transport-backend-cct/5.0.0/transport-backend-cct-5.0.0.aar",
-            "com/google/firebase/firebase-encoders-json/19.0.0/firebase-encoders-json-19.0.0.aar",
-            "com/google/android/datatransport/transport-runtime/5.0.0/transport-runtime-5.0.0.aar",
-            "androidx/window/extensions/core/core/1.0.0/core-1.0.0.aar",
-            "org/jetbrains/kotlin/kotlin-stdlib-jdk8/2.1.21/kotlin-stdlib-jdk8-2.1.21.jar",
-            "org/jetbrains/kotlinx/kotlinx-serialization-core-jvm/1.8.1/kotlinx-serialization-core-jvm-1.8.1.jar",
-            "org/jetbrains/kotlinx/kotlinx-serialization-json-jvm/1.8.1/kotlinx-serialization-json-jvm-1.8.1.jar",
-            "org/jetbrains/kotlin/kotlin-stdlib-jdk7/2.1.21/kotlin-stdlib-jdk7-2.1.21.jar",
-            "androidx/test/rules/1.2.0/rules-1.2.0.aar",
-            "androidx/test/espresso/espresso-core/3.3.0/espresso-core-3.3.0.aar",
-            "androidx/test/runner/1.3.0/runner-1.3.0.aar",
             "androidx/profileinstaller/profileinstaller/1.3.1/profileinstaller-1.3.1.aar",
             "androidx/startup/startup-runtime/1.1.1/startup-runtime-1.1.1.aar",
             "androidx/tracing/tracing/1.2.0/tracing-1.2.0.aar",
             "androidx/exifinterface/exifinterface/1.4.1/exifinterface-1.4.1.aar",
-            "androidx/test/monitor/1.3.0/monitor-1.3.0.aar",
             "androidx/arch/core/core-runtime/2.2.0/core-runtime-2.2.0.aar",
             "androidx/arch/core/core-common/2.2.0/core-common-2.2.0.jar",
             "androidx/versionedparcelable/versionedparcelable/1.1.1/versionedparcelable-1.1.1.aar",
             "androidx/collection/collection/1.1.0/collection-1.1.0.jar",
             "androidx/interpolator/interpolator/1.0.0/interpolator-1.0.0.aar",
             "androidx/concurrent/concurrent-futures/1.1.0/concurrent-futures-1.1.0.jar",
+            "com/google/firebase/firebase-components/20.0.0/firebase-components-20.0.0.aar",
+            "com/google/firebase/firebase-datatransport/21.0.0/firebase-datatransport-21.0.0.aar",
+            "com/google/android/datatransport/transport-backend-cct/5.0.0/transport-backend-cct-5.0.0.aar",
+            "com/google/android/datatransport/transport-runtime/5.0.0/transport-runtime-5.0.0.aar",
             "com/google/android/datatransport/transport-api/5.0.0/transport-api-5.0.0.aar",
+            "androidx/window/extensions/core/core/1.0.0/core-1.0.0.aar",
+            "com/google/firebase/firebase-config-interop/17.0.0/firebase-config-interop-17.0.0.aar",
+            "com/google/firebase/firebase-encoders-json/19.0.0/firebase-encoders-json-19.0.0.aar",
             "com/google/firebase/firebase-encoders-proto/17.0.0/firebase-encoders-proto-17.0.0.jar",
             "com/google/firebase/firebase-encoders/18.0.0/firebase-encoders-18.0.0.jar",
-            "androidx/annotation/annotation-jvm/1.9.1/annotation-jvm-1.9.1.jar",
-            "com/squareup/okio/okio-jvm/3.9.1/okio-jvm-3.9.1.jar",
+            "androidx/cursoradapter/cursoradapter/1.0.0/cursoradapter-1.0.0.aar",
+            "androidx/resourceinspection/resourceinspection-annotation/1.0.1/resourceinspection-annotation-1.0.1.jar",
+            "androidx/annotation/annotation-jvm/1.8.1/annotation-jvm-1.8.1.jar",
+            "androidx/annotation/annotation-experimental/1.4.0/annotation-experimental-1.4.0.aar",
+            "com/google/firebase/firebase-annotations/18.0.0/firebase-annotations-18.0.0.jar",
+            "com/squareup/okhttp3/okhttp/4.12.0/okhttp-4.12.0.jar",
+            "com/squareup/okio/okio-jvm/3.6.0/okio-jvm-3.6.0.jar",
+            "org/jetbrains/kotlin/kotlin-stdlib-jdk8/2.1.21/kotlin-stdlib-jdk8-2.1.21.jar",
+            "org/jetbrains/kotlinx/kotlinx-serialization-core-jvm/1.8.1/kotlinx-serialization-core-jvm-1.8.1.jar",
+            "org/jetbrains/kotlinx/kotlinx-serialization-json-jvm/1.8.1/kotlinx-serialization-json-jvm-1.8.1.jar",
+            "org/jetbrains/kotlin/kotlin-stdlib-jdk7/2.1.21/kotlin-stdlib-jdk7-2.1.21.jar",
+            "org/jetbrains/kotlin/kotlin-parcelize-runtime/1.9.22/kotlin-parcelize-runtime-1.9.22.jar",
+            "org/jetbrains/kotlin/kotlin-android-extensions-runtime/1.9.22/kotlin-android-extensions-runtime-1.9.22.jar",
             "org/jetbrains/kotlin/kotlin-stdlib/2.4.20/kotlin-stdlib-2.4.20.jar",
-            "io/flutter/armeabi_v7a_debug/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/armeabi_v7a_debug-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
-            "io/flutter/arm64_v8a_debug/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/arm64_v8a_debug-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
-            "io/flutter/x86_64_debug/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/x86_64_debug-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
             "org/jetbrains/annotations/23.0.0/annotations-23.0.0.jar",
-            "com/google/guava/guava/28.1-android/guava-28.1-android.jar",
             "com/getkeepsafe/relinker/relinker/1.4.5/relinker-1.4.5.aar",
-            "junit/junit/4.12/junit-4.12.jar",
-            "androidx/test/espresso/espresso-idling-resource/3.3.0/espresso-idling-resource-3.3.0.aar",
-            "com/squareup/javawriter/2.1.1/javawriter-2.1.1.jar",
-            "javax/inject/javax.inject/1/javax.inject-1.jar",
-            "org/hamcrest/hamcrest-integration/1.3/hamcrest-integration-1.3.jar",
-            "org/hamcrest/hamcrest-library/1.3/hamcrest-library-1.3.jar",
-            "com/google/code/findbugs/jsr305/3.0.2/jsr305-3.0.2.jar",
-            "com/google/guava/failureaccess/1.0.1/failureaccess-1.0.1.jar",
-            "com/google/guava/listenablefuture/9999.0-empty-to-avoid-conflict-with-guava/listenablefuture-9999.0-empty-to-avoid-conflict-with-guava.jar",
-            "org/checkerframework/checker-compat-qual/2.5.5/checker-compat-qual-2.5.5.jar",
-            "com/google/errorprone/error_prone_annotations/2.26.0/error_prone_annotations-2.26.0.jar",
-            "com/google/j2objc/j2objc-annotations/1.3/j2objc-annotations-1.3.jar",
-            "org/codehaus/mojo/animal-sniffer-annotations/1.18/animal-sniffer-annotations-1.18.jar",
+            "com/google/dagger/dagger/2.57.2/dagger-2.57.2.jar",
             "org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar",
-            "org/hamcrest/hamcrest-core/1.3/hamcrest-core-1.3.jar"
+            "com/google/protobuf/protobuf-javalite/4.36.2/protobuf-javalite-4.36.2.jar",
+            "com/google/guava/listenablefuture/1.0/listenablefuture-1.0.jar",
+            "javax/inject/javax.inject/1/javax.inject-1.jar",
+            "com/google/errorprone/error_prone_annotations/2.26.0/error_prone_annotations-2.26.0.jar",
+            "jakarta/inject/jakarta.inject-api/2.0.1/jakarta.inject-api-2.0.1.jar"
         ],
         "cp_0bb5330c6142": [
             "project::firebase_core@release",
@@ -2811,67 +3155,6 @@
             "com/google/android/gms/play-services-tasks/16.0.1/play-services-tasks-16.0.1.aar",
             "com/google/android/gms/play-services-basement/16.0.1/play-services-basement-16.0.1.aar"
         ],
-        "cp_1dee8a5a41cc": {
-            "base": "cp_04764eddd5bf",
-            "edits": [
-                [
-                    0,
-                    4,
-                    [
-                        "project::firebase_crashlytics@profile",
-                        "project::firebase_core@profile",
-                        "project::integration_test@profile"
-                    ]
-                ],
-                [
-                    8,
-                    0,
-                    [
-                        "io/flutter/flutter_embedding_profile/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/flutter_embedding_profile-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar"
-                    ]
-                ],
-                [
-                    41,
-                    1,
-                    [
-
-                    ]
-                ],
-                [
-                    49,
-                    0,
-                    [
-                        "androidx/annotation/annotation-experimental/1.4.0/annotation-experimental-1.4.0.aar"
-                    ]
-                ],
-                [
-                    62,
-                    0,
-                    [
-                        "androidx/concurrent/concurrent-futures/1.1.0/concurrent-futures-1.1.0.jar",
-                        "com/google/android/datatransport/transport-api/5.0.0/transport-api-5.0.0.aar",
-                        "com/google/firebase/firebase-encoders-proto/17.0.0/firebase-encoders-proto-17.0.0.jar",
-                        "com/google/firebase/firebase-encoders/18.0.0/firebase-encoders-18.0.0.jar"
-                    ]
-                ],
-                [
-                    67,
-                    4,
-                    [
-
-                    ]
-                ],
-                [
-                    74,
-                    3,
-                    [
-                        "io/flutter/armeabi_v7a_profile/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/armeabi_v7a_profile-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
-                        "io/flutter/arm64_v8a_profile/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/arm64_v8a_profile-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
-                        "io/flutter/x86_64_profile/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/x86_64_profile-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar"
-                    ]
-                ]
-            ]
-        },
         "cp_2e6c77415a8d": [
             "com/google/firebase/firebase-common/23.0.0/firebase-common-23.0.0.aar",
             "io/flutter/flutter_embedding_profile/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/flutter_embedding_profile-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
@@ -2934,11 +3217,12 @@
             "javax/inject/javax.inject/1/javax.inject-1.jar",
             "com/google/guava/listenablefuture/1.0/listenablefuture-1.0.jar"
         ],
-        "cp_40ddfae6899c": [
-            "project::firebase_core@profile",
-            "project::firebase_crashlytics@profile",
-            "project::integration_test@profile",
-            "io/flutter/flutter_embedding_profile/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/flutter_embedding_profile-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
+        "cp_357bacb731b1": [
+            "project::firebase_performance@debug",
+            "project::firebase_core@debug",
+            "project::firebase_crashlytics@debug",
+            "project::integration_test@debug",
+            "io/flutter/flutter_embedding_debug/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/flutter_embedding_debug-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
             "androidx/fragment/fragment/1.7.1/fragment-1.7.1.aar",
             "androidx/activity/activity/1.8.1/activity-1.8.1.aar",
             "androidx/loader/loader/1.0.0/loader-1.0.0.aar",
@@ -2973,9 +3257,9 @@
             "org/jetbrains/kotlin/kotlin-stdlib-jdk8/1.8.20/kotlin-stdlib-jdk8-1.8.20.jar",
             "org/jetbrains/kotlin/kotlin-stdlib-jdk7/1.8.20/kotlin-stdlib-jdk7-1.8.20.jar",
             "org/jetbrains/kotlin/kotlin-stdlib/2.4.20/kotlin-stdlib-2.4.20.jar",
-            "io/flutter/armeabi_v7a_profile/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/armeabi_v7a_profile-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
-            "io/flutter/arm64_v8a_profile/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/arm64_v8a_profile-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
-            "io/flutter/x86_64_profile/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/x86_64_profile-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
+            "io/flutter/armeabi_v7a_debug/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/armeabi_v7a_debug-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
+            "io/flutter/arm64_v8a_debug/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/arm64_v8a_debug-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
+            "io/flutter/x86_64_debug/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/x86_64_debug-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
             "org/jetbrains/annotations/23.0.0/annotations-23.0.0.jar",
             "androidx/tracing/tracing/1.2.0/tracing-1.2.0.aar",
             "com/getkeepsafe/relinker/relinker/1.4.5/relinker-1.4.5.aar",
@@ -2991,124 +3275,110 @@
             "org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar",
             "org/hamcrest/hamcrest-core/1.3/hamcrest-core-1.3.jar"
         ],
-        "cp_446d817aa32a": {
-            "base": "cp_04764eddd5bf",
-            "edits": [
-                [
-                    0,
-                    1,
-                    [
-
-                    ]
-                ],
-                [
-                    2,
-                    1,
-                    [
-
-                    ]
-                ],
-                [
-                    8,
-                    0,
-                    [
-                        "com/google/firebase/firebase-installations-interop/18.0.0/firebase-installations-interop-18.0.0.aar"
-                    ]
-                ],
-                [
-                    17,
-                    1,
-                    [
-
-                    ]
-                ],
-                [
-                    25,
-                    0,
-                    [
-                        "org/jetbrains/kotlinx/kotlinx-coroutines-android/1.10.2/kotlinx-coroutines-android-1.10.2.jar"
-                    ]
-                ],
-                [
-                    27,
-                    1,
-                    [
-
-                    ]
-                ],
-                [
-                    54,
-                    3,
-                    [
-
-                    ]
-                ],
-                [
-                    61,
-                    1,
-                    [
-
-                    ]
-                ],
-                [
-                    67,
-                    1,
-                    [
-
-                    ]
-                ],
-                [
-                    71,
-                    0,
-                    [
-                        "androidx/concurrent/concurrent-futures/1.1.0/concurrent-futures-1.1.0.jar"
-                    ]
-                ],
-                [
-                    74,
-                    3,
-                    [
-
-                    ]
-                ],
-                [
-                    78,
-                    1,
-                    [
-
-                    ]
-                ],
-                [
-                    80,
-                    3,
-                    [
-                        "org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar",
-                        "com/google/guava/listenablefuture/1.0/listenablefuture-1.0.jar"
-                    ]
-                ],
-                [
-                    84,
-                    6,
-                    [
-
-                    ]
-                ],
-                [
-                    91,
-                    4,
-                    [
-
-                    ]
-                ]
-            ]
-        },
-        "cp_45a2dc0c1e74": [
+        "cp_36609521d18f": [
+            "project::firebase_crashlytics@release",
+            "project::firebase_performance@release",
             "project::firebase_core@release",
+            "com/google/firebase/firebase-crashlytics/21.1.1/firebase-crashlytics-21.1.1.aar",
+            "com/google/firebase/firebase-perf/23.0.2/firebase-perf-23.0.2.aar",
+            "com/google/firebase/firebase-sessions/4.0.3/firebase-sessions-4.0.3.aar",
+            "com/google/firebase/firebase-config/24.0.2/firebase-config-24.0.2.aar",
+            "com/google/firebase/firebase-installations/20.0.1/firebase-installations-20.0.1.aar",
+            "com/google/firebase/firebase-common/23.0.0/firebase-common-23.0.0.aar",
+            "io/flutter/flutter_embedding_release/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/flutter_embedding_release-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
+            "androidx/appcompat/appcompat-resources/1.7.1/appcompat-resources-1.7.1.aar",
+            "androidx/appcompat/appcompat/1.7.1/appcompat-1.7.1.aar",
+            "androidx/window/window/1.2.0/window-1.2.0.aar",
+            "androidx/window/window-java/1.2.0/window-java-1.2.0.aar",
+            "androidx/loader/loader/1.0.0/loader-1.0.0.aar",
+            "androidx/activity/activity/1.8.1/activity-1.8.1.aar",
+            "androidx/lifecycle/lifecycle-livedata-core-ktx/2.7.0/lifecycle-livedata-core-ktx-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-viewmodel-savedstate/2.7.0/lifecycle-viewmodel-savedstate-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-viewmodel/2.7.0/lifecycle-viewmodel-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-livedata-core/2.7.0/lifecycle-livedata-core-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-livedata/2.7.0/lifecycle-livedata-2.7.0.aar",
+            "org/jetbrains/kotlinx/kotlinx-coroutines-android/1.10.2/kotlinx-coroutines-android-1.10.2.jar",
+            "androidx/datastore/datastore-preferences-external-protobuf/1.2.1/datastore-preferences-external-protobuf-1.2.1.jar",
+            "androidx/datastore/datastore-preferences-proto/1.2.1/datastore-preferences-proto-1.2.1.jar",
+            "androidx/datastore/datastore-preferences-core-android/1.2.1/datastore-preferences-core.aar",
+            "androidx/datastore/datastore-core-okio-jvm/1.2.1/datastore-core-okio-jvm-1.2.1.jar",
+            "androidx/datastore/datastore-core-android/1.2.1/datastore-core.aar",
+            "androidx/datastore/datastore-preferences-android/1.2.1/datastore-preferences.aar",
+            "androidx/datastore/datastore-android/1.2.1/datastore.aar",
+            "org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.10.2/kotlinx-coroutines-core-jvm-1.10.2.jar",
+            "org/jetbrains/kotlinx/kotlinx-coroutines-play-services/1.10.2/kotlinx-coroutines-play-services-1.10.2.jar",
+            "com/google/firebase/firebase-installations-interop/18.0.0/firebase-installations-interop-18.0.0.aar",
+            "com/google/android/gms/play-services-tasks/18.4.1/play-services-tasks-18.4.1.aar",
+            "com/google/firebase/firebase-abt/24.0.0/firebase-abt-24.0.0.aar",
+            "com/google/firebase/firebase-measurement-connector/20.0.1/firebase-measurement-connector-20.0.1.aar",
+            "com/google/android/gms/play-services-basement/18.10.0/play-services-basement-18.10.0.aar",
+            "androidx/fragment/fragment/1.7.1/fragment-1.7.1.aar",
+            "androidx/viewpager/viewpager/1.0.0/viewpager-1.0.0.aar",
+            "androidx/core/core-ktx/1.13.1/core-ktx-1.13.1.aar",
+            "androidx/drawerlayout/drawerlayout/1.0.0/drawerlayout-1.0.0.aar",
+            "androidx/emoji2/emoji2-views-helper/1.3.0/emoji2-views-helper-1.3.0.aar",
+            "androidx/emoji2/emoji2/1.3.0/emoji2-1.3.0.aar",
+            "androidx/customview/customview/1.0.0/customview-1.0.0.aar",
+            "androidx/vectordrawable/vectordrawable-animated/1.1.0/vectordrawable-animated-1.1.0.aar",
+            "androidx/vectordrawable/vectordrawable/1.1.0/vectordrawable-1.1.0.aar",
+            "androidx/core/core/1.13.1/core-1.13.1.aar",
+            "androidx/lifecycle/lifecycle-runtime/2.7.0/lifecycle-runtime-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-process/2.7.0/lifecycle-process-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-common-java8/2.7.0/lifecycle-common-java8-2.7.0.jar",
+            "androidx/savedstate/savedstate/1.2.1/savedstate-1.2.1.aar",
+            "androidx/lifecycle/lifecycle-common/2.7.0/lifecycle-common-2.7.0.jar",
+            "com/google/firebase/firebase-components/20.0.0/firebase-components-20.0.0.aar",
+            "com/google/firebase/firebase-annotations/18.0.0/firebase-annotations-18.0.0.jar",
+            "com/google/firebase/firebase-config-interop/17.0.0/firebase-config-interop-17.0.0.aar",
+            "com/google/firebase/firebase-datatransport/21.0.0/firebase-datatransport-21.0.0.aar",
+            "com/google/android/datatransport/transport-backend-cct/5.0.0/transport-backend-cct-5.0.0.aar",
+            "com/google/firebase/firebase-encoders-json/19.0.0/firebase-encoders-json-19.0.0.aar",
+            "com/google/android/datatransport/transport-runtime/5.0.0/transport-runtime-5.0.0.aar",
+            "androidx/annotation/annotation-experimental/1.4.0/annotation-experimental-1.4.0.aar",
+            "com/squareup/okhttp3/okhttp/4.12.0/okhttp-4.12.0.jar",
+            "org/jetbrains/kotlin/kotlin-stdlib-jdk8/2.1.21/kotlin-stdlib-jdk8-2.1.21.jar",
+            "androidx/window/extensions/core/core/1.0.0/core-1.0.0.aar",
+            "org/jetbrains/kotlinx/kotlinx-serialization-core-jvm/1.8.1/kotlinx-serialization-core-jvm-1.8.1.jar",
+            "org/jetbrains/kotlinx/kotlinx-serialization-json-jvm/1.8.1/kotlinx-serialization-json-jvm-1.8.1.jar",
+            "org/jetbrains/kotlin/kotlin-stdlib-jdk7/2.1.21/kotlin-stdlib-jdk7-2.1.21.jar",
+            "androidx/profileinstaller/profileinstaller/1.3.1/profileinstaller-1.3.1.aar",
+            "androidx/startup/startup-runtime/1.1.1/startup-runtime-1.1.1.aar",
+            "androidx/tracing/tracing/1.2.0/tracing-1.2.0.aar",
+            "androidx/exifinterface/exifinterface/1.4.1/exifinterface-1.4.1.aar",
+            "androidx/concurrent/concurrent-futures/1.1.0/concurrent-futures-1.1.0.jar",
+            "com/google/android/datatransport/transport-api/5.0.0/transport-api-5.0.0.aar",
+            "com/google/firebase/firebase-encoders-proto/17.0.0/firebase-encoders-proto-17.0.0.jar",
+            "com/google/firebase/firebase-encoders/18.0.0/firebase-encoders-18.0.0.jar",
+            "androidx/arch/core/core-runtime/2.2.0/core-runtime-2.2.0.aar",
+            "androidx/arch/core/core-common/2.2.0/core-common-2.2.0.jar",
+            "androidx/versionedparcelable/versionedparcelable/1.1.1/versionedparcelable-1.1.1.aar",
+            "androidx/collection/collection/1.1.0/collection-1.1.0.jar",
+            "androidx/interpolator/interpolator/1.0.0/interpolator-1.0.0.aar",
+            "androidx/cursoradapter/cursoradapter/1.0.0/cursoradapter-1.0.0.aar",
+            "androidx/resourceinspection/resourceinspection-annotation/1.0.1/resourceinspection-annotation-1.0.1.jar",
+            "androidx/annotation/annotation-jvm/1.9.1/annotation-jvm-1.9.1.jar",
+            "com/squareup/okio/okio-jvm/3.9.1/okio-jvm-3.9.1.jar",
+            "org/jetbrains/kotlin/kotlin-stdlib/2.4.20/kotlin-stdlib-2.4.20.jar",
+            "io/flutter/armeabi_v7a_release/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/armeabi_v7a_release-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
+            "io/flutter/arm64_v8a_release/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/arm64_v8a_release-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
+            "io/flutter/x86_64_release/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/x86_64_release-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
+            "org/jetbrains/annotations/23.0.0/annotations-23.0.0.jar",
+            "com/getkeepsafe/relinker/relinker/1.4.5/relinker-1.4.5.aar",
+            "com/google/protobuf/protobuf-javalite/4.36.2/protobuf-javalite-4.36.2.jar",
+            "com/google/dagger/dagger/2.57.2/dagger-2.57.2.jar",
+            "org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar",
+            "com/google/guava/listenablefuture/1.0/listenablefuture-1.0.jar",
+            "javax/inject/javax.inject/1/javax.inject-1.jar",
+            "com/google/errorprone/error_prone_annotations/2.26.0/error_prone_annotations-2.26.0.jar",
+            "jakarta/inject/jakarta.inject-api/2.0.1/jakarta.inject-api-2.0.1.jar"
+        ],
+        "cp_446d817aa32a": [
+            "project::firebase_core@debug",
+            "io/flutter/flutter_embedding_debug/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/flutter_embedding_debug-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
             "com/google/firebase/firebase-crashlytics/21.1.1/firebase-crashlytics-21.1.1.aar",
             "com/google/firebase/firebase-sessions/4.0.3/firebase-sessions-4.0.3.aar",
             "com/google/firebase/firebase-installations/20.0.1/firebase-installations-20.0.1.aar",
             "com/google/firebase/firebase-common/23.0.0/firebase-common-23.0.0.aar",
-            "io/flutter/flutter_embedding_release/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/flutter_embedding_release-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
             "com/google/firebase/firebase-installations-interop/18.0.0/firebase-installations-interop-18.0.0.aar",
             "androidx/window/window/1.2.0/window-1.2.0.aar",
             "androidx/window/window-java/1.2.0/window-java-1.2.0.aar",
@@ -3142,6 +3412,7 @@
             "androidx/lifecycle/lifecycle-common-java8/2.7.0/lifecycle-common-java8-2.7.0.jar",
             "androidx/savedstate/savedstate/1.2.1/savedstate-1.2.1.aar",
             "androidx/lifecycle/lifecycle-common/2.7.0/lifecycle-common-2.7.0.jar",
+            "androidx/annotation/annotation-experimental/1.4.0/annotation-experimental-1.4.0.aar",
             "com/google/firebase/firebase-components/20.0.0/firebase-components-20.0.0.aar",
             "com/google/firebase/firebase-annotations/18.0.0/firebase-annotations-18.0.0.jar",
             "com/google/firebase/firebase-config-interop/17.0.0/firebase-config-interop-17.0.0.aar",
@@ -3149,35 +3420,112 @@
             "com/google/android/datatransport/transport-backend-cct/5.0.0/transport-backend-cct-5.0.0.aar",
             "com/google/firebase/firebase-encoders-json/19.0.0/firebase-encoders-json-19.0.0.aar",
             "com/google/android/datatransport/transport-runtime/5.0.0/transport-runtime-5.0.0.aar",
-            "androidx/annotation/annotation-experimental/1.4.0/annotation-experimental-1.4.0.aar",
             "androidx/window/extensions/core/core/1.0.0/core-1.0.0.aar",
+            "org/jetbrains/kotlin/kotlin-stdlib-jdk8/2.1.21/kotlin-stdlib-jdk8-2.1.21.jar",
             "org/jetbrains/kotlinx/kotlinx-serialization-core-jvm/1.8.1/kotlinx-serialization-core-jvm-1.8.1.jar",
             "org/jetbrains/kotlinx/kotlinx-serialization-json-jvm/1.8.1/kotlinx-serialization-json-jvm-1.8.1.jar",
-            "org/jetbrains/kotlin/kotlin-stdlib-jdk8/2.1.21/kotlin-stdlib-jdk8-2.1.21.jar",
             "org/jetbrains/kotlin/kotlin-stdlib-jdk7/2.1.21/kotlin-stdlib-jdk7-2.1.21.jar",
             "androidx/profileinstaller/profileinstaller/1.3.1/profileinstaller-1.3.1.aar",
             "androidx/startup/startup-runtime/1.1.1/startup-runtime-1.1.1.aar",
             "androidx/tracing/tracing/1.2.0/tracing-1.2.0.aar",
             "androidx/exifinterface/exifinterface/1.4.1/exifinterface-1.4.1.aar",
-            "com/google/android/datatransport/transport-api/5.0.0/transport-api-5.0.0.aar",
-            "com/google/firebase/firebase-encoders-proto/17.0.0/firebase-encoders-proto-17.0.0.jar",
-            "com/google/firebase/firebase-encoders/18.0.0/firebase-encoders-18.0.0.jar",
-            "androidx/concurrent/concurrent-futures/1.1.0/concurrent-futures-1.1.0.jar",
             "androidx/arch/core/core-runtime/2.2.0/core-runtime-2.2.0.aar",
             "androidx/arch/core/core-common/2.2.0/core-common-2.2.0.jar",
             "androidx/versionedparcelable/versionedparcelable/1.1.1/versionedparcelable-1.1.1.aar",
             "androidx/collection/collection/1.1.0/collection-1.1.0.jar",
             "androidx/interpolator/interpolator/1.0.0/interpolator-1.0.0.aar",
+            "com/google/android/datatransport/transport-api/5.0.0/transport-api-5.0.0.aar",
+            "com/google/firebase/firebase-encoders-proto/17.0.0/firebase-encoders-proto-17.0.0.jar",
+            "com/google/firebase/firebase-encoders/18.0.0/firebase-encoders-18.0.0.jar",
+            "androidx/concurrent/concurrent-futures/1.1.0/concurrent-futures-1.1.0.jar",
             "androidx/annotation/annotation-jvm/1.9.1/annotation-jvm-1.9.1.jar",
             "com/squareup/okio/okio-jvm/3.9.1/okio-jvm-3.9.1.jar",
             "org/jetbrains/kotlin/kotlin-stdlib/2.4.20/kotlin-stdlib-2.4.20.jar",
             "org/jetbrains/annotations/23.0.0/annotations-23.0.0.jar",
             "com/getkeepsafe/relinker/relinker/1.4.5/relinker-1.4.5.aar",
             "org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar",
+            "com/google/guava/listenablefuture/1.0/listenablefuture-1.0.jar",
             "javax/inject/javax.inject/1/javax.inject-1.jar",
-            "com/google/errorprone/error_prone_annotations/2.26.0/error_prone_annotations-2.26.0.jar",
-            "com/google/guava/listenablefuture/1.0/listenablefuture-1.0.jar"
+            "com/google/errorprone/error_prone_annotations/2.26.0/error_prone_annotations-2.26.0.jar"
         ],
+        "cp_45a2dc0c1e74": {
+            "base": "cp_446d817aa32a",
+            "edits": [
+                [
+                    0,
+                    2,
+                    [
+                        "project::firebase_core@release"
+                    ]
+                ],
+                [
+                    6,
+                    0,
+                    [
+                        "io/flutter/flutter_embedding_release/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/flutter_embedding_release-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar"
+                    ]
+                ],
+                [
+                    39,
+                    1,
+                    [
+
+                    ]
+                ],
+                [
+                    47,
+                    0,
+                    [
+                        "androidx/annotation/annotation-experimental/1.4.0/annotation-experimental-1.4.0.aar"
+                    ]
+                ],
+                [
+                    48,
+                    1,
+                    [
+
+                    ]
+                ],
+                [
+                    51,
+                    0,
+                    [
+                        "org/jetbrains/kotlin/kotlin-stdlib-jdk8/2.1.21/kotlin-stdlib-jdk8-2.1.21.jar"
+                    ]
+                ],
+                [
+                    56,
+                    0,
+                    [
+                        "com/google/android/datatransport/transport-api/5.0.0/transport-api-5.0.0.aar",
+                        "com/google/firebase/firebase-encoders-proto/17.0.0/firebase-encoders-proto-17.0.0.jar",
+                        "com/google/firebase/firebase-encoders/18.0.0/firebase-encoders-18.0.0.jar",
+                        "androidx/concurrent/concurrent-futures/1.1.0/concurrent-futures-1.1.0.jar"
+                    ]
+                ],
+                [
+                    61,
+                    4,
+                    [
+
+                    ]
+                ],
+                [
+                    71,
+                    1,
+                    [
+
+                    ]
+                ],
+                [
+                    74,
+                    0,
+                    [
+                        "com/google/guava/listenablefuture/1.0/listenablefuture-1.0.jar"
+                    ]
+                ]
+            ]
+        },
         "cp_49bb258080db": {
             "base": "cp_1522551fd86a",
             "edits": [
@@ -3258,6 +3606,144 @@
                 ]
             ]
         },
+        "cp_4d635a7c8737": [
+            "project::firebase_performance@release",
+            "project::firebase_core@release",
+            "project::firebase_crashlytics@release",
+            "io/flutter/flutter_embedding_release/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/flutter_embedding_release-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
+            "androidx/fragment/fragment/1.7.1/fragment-1.7.1.aar",
+            "androidx/activity/activity/1.8.1/activity-1.8.1.aar",
+            "androidx/loader/loader/1.0.0/loader-1.0.0.aar",
+            "androidx/lifecycle/lifecycle-livedata-core-ktx/2.7.0/lifecycle-livedata-core-ktx-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-livedata/2.7.0/lifecycle-livedata-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-viewmodel/2.7.0/lifecycle-viewmodel-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-livedata-core/2.7.0/lifecycle-livedata-core-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-viewmodel-savedstate/2.7.0/lifecycle-viewmodel-savedstate-2.7.0.aar",
+            "androidx/core/core-ktx/1.2.0/core-ktx-1.2.0.aar",
+            "androidx/viewpager/viewpager/1.0.0/viewpager-1.0.0.aar",
+            "androidx/customview/customview/1.0.0/customview-1.0.0.aar",
+            "androidx/core/core/1.13.1/core-1.13.1.aar",
+            "androidx/lifecycle/lifecycle-runtime/2.7.0/lifecycle-runtime-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-process/2.7.0/lifecycle-process-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-common-java8/2.7.0/lifecycle-common-java8-2.7.0.jar",
+            "androidx/lifecycle/lifecycle-common/2.7.0/lifecycle-common-2.7.0.jar",
+            "androidx/window/window/1.2.0/window-1.2.0.aar",
+            "androidx/window/window-java/1.2.0/window-java-1.2.0.aar",
+            "androidx/annotation/annotation-experimental/1.4.0/annotation-experimental-1.4.0.aar",
+            "androidx/savedstate/savedstate/1.2.1/savedstate-1.2.1.aar",
+            "androidx/arch/core/core-runtime/2.2.0/core-runtime-2.2.0.aar",
+            "androidx/arch/core/core-common/2.2.0/core-common-2.2.0.jar",
+            "androidx/versionedparcelable/versionedparcelable/1.1.1/versionedparcelable-1.1.1.aar",
+            "androidx/collection/collection/1.1.0/collection-1.1.0.jar",
+            "androidx/annotation/annotation-jvm/1.8.1/annotation-jvm-1.8.1.jar",
+            "org/jetbrains/kotlinx/kotlinx-coroutines-android/1.7.1/kotlinx-coroutines-android-1.7.1.jar",
+            "org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.7.1/kotlinx-coroutines-core-jvm-1.7.1.jar",
+            "org/jetbrains/kotlin/kotlin-stdlib-jdk8/1.8.20/kotlin-stdlib-jdk8-1.8.20.jar",
+            "org/jetbrains/kotlin/kotlin-stdlib-jdk7/1.8.20/kotlin-stdlib-jdk7-1.8.20.jar",
+            "org/jetbrains/kotlin/kotlin-stdlib/2.4.20/kotlin-stdlib-2.4.20.jar",
+            "io/flutter/armeabi_v7a_release/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/armeabi_v7a_release-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
+            "io/flutter/arm64_v8a_release/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/arm64_v8a_release-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
+            "io/flutter/x86_64_release/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/x86_64_release-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
+            "org/jetbrains/annotations/23.0.0/annotations-23.0.0.jar",
+            "androidx/tracing/tracing/1.2.0/tracing-1.2.0.aar",
+            "com/getkeepsafe/relinker/relinker/1.4.5/relinker-1.4.5.aar",
+            "androidx/exifinterface/exifinterface/1.4.1/exifinterface-1.4.1.aar",
+            "androidx/startup/startup-runtime/1.1.1/startup-runtime-1.1.1.aar",
+            "org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar"
+        ],
+        "cp_5fd69cbb2ee5": [
+            "project::firebase_core@release",
+            "com/google/firebase/firebase-perf/23.0.2/firebase-perf-23.0.2.aar",
+            "com/google/firebase/firebase-config/24.0.2/firebase-config-24.0.2.aar",
+            "com/google/firebase/firebase-sessions/4.0.0/firebase-sessions-4.0.0.aar",
+            "com/google/firebase/firebase-installations/20.0.1/firebase-installations-20.0.1.aar",
+            "com/google/firebase/firebase-common/23.0.0/firebase-common-23.0.0.aar",
+            "io/flutter/flutter_embedding_release/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/flutter_embedding_release-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
+            "androidx/appcompat/appcompat-resources/1.7.1/appcompat-resources-1.7.1.aar",
+            "androidx/appcompat/appcompat/1.7.1/appcompat-1.7.1.aar",
+            "androidx/window/window/1.2.0/window-1.2.0.aar",
+            "androidx/window/window-java/1.2.0/window-java-1.2.0.aar",
+            "androidx/datastore/datastore-preferences-external-protobuf/1.1.7/datastore-preferences-external-protobuf-1.1.7.jar",
+            "androidx/datastore/datastore-core-okio-jvm/1.1.7/datastore-core-okio-jvm-1.1.7.jar",
+            "androidx/datastore/datastore-core-android/1.1.7/datastore-core-release.aar",
+            "androidx/datastore/datastore-preferences-proto/1.1.7/datastore-preferences-proto-1.1.7.jar",
+            "androidx/datastore/datastore-preferences-core-android/1.1.7/datastore-preferences-core-release.aar",
+            "androidx/datastore/datastore-android/1.1.7/datastore-release.aar",
+            "androidx/datastore/datastore-preferences-android/1.1.7/datastore-preferences-release.aar",
+            "androidx/loader/loader/1.0.0/loader-1.0.0.aar",
+            "androidx/activity/activity/1.8.1/activity-1.8.1.aar",
+            "androidx/lifecycle/lifecycle-livedata-core-ktx/2.7.0/lifecycle-livedata-core-ktx-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-viewmodel-savedstate/2.7.0/lifecycle-viewmodel-savedstate-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-viewmodel/2.7.0/lifecycle-viewmodel-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-livedata-core/2.7.0/lifecycle-livedata-core-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-livedata/2.7.0/lifecycle-livedata-2.7.0.aar",
+            "org/jetbrains/kotlinx/kotlinx-coroutines-android/1.10.2/kotlinx-coroutines-android-1.10.2.jar",
+            "org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.10.2/kotlinx-coroutines-core-jvm-1.10.2.jar",
+            "org/jetbrains/kotlinx/kotlinx-coroutines-play-services/1.10.2/kotlinx-coroutines-play-services-1.10.2.jar",
+            "com/google/firebase/firebase-installations-interop/18.0.0/firebase-installations-interop-18.0.0.aar",
+            "com/google/android/gms/play-services-tasks/18.4.1/play-services-tasks-18.4.1.aar",
+            "com/google/firebase/firebase-abt/24.0.0/firebase-abt-24.0.0.aar",
+            "com/google/firebase/firebase-measurement-connector/18.0.0/firebase-measurement-connector-18.0.0.aar",
+            "com/google/android/gms/play-services-basement/18.10.0/play-services-basement-18.10.0.aar",
+            "androidx/fragment/fragment/1.7.1/fragment-1.7.1.aar",
+            "androidx/viewpager/viewpager/1.0.0/viewpager-1.0.0.aar",
+            "androidx/core/core-ktx/1.13.1/core-ktx-1.13.1.aar",
+            "androidx/drawerlayout/drawerlayout/1.0.0/drawerlayout-1.0.0.aar",
+            "androidx/emoji2/emoji2-views-helper/1.3.0/emoji2-views-helper-1.3.0.aar",
+            "androidx/emoji2/emoji2/1.3.0/emoji2-1.3.0.aar",
+            "androidx/customview/customview/1.0.0/customview-1.0.0.aar",
+            "androidx/vectordrawable/vectordrawable-animated/1.1.0/vectordrawable-animated-1.1.0.aar",
+            "androidx/vectordrawable/vectordrawable/1.1.0/vectordrawable-1.1.0.aar",
+            "androidx/core/core/1.13.1/core-1.13.1.aar",
+            "androidx/lifecycle/lifecycle-runtime/2.7.0/lifecycle-runtime-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-process/2.7.0/lifecycle-process-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-common-java8/2.7.0/lifecycle-common-java8-2.7.0.jar",
+            "androidx/savedstate/savedstate/1.2.1/savedstate-1.2.1.aar",
+            "androidx/lifecycle/lifecycle-common/2.7.0/lifecycle-common-2.7.0.jar",
+            "com/google/firebase/firebase-components/20.0.0/firebase-components-20.0.0.aar",
+            "com/google/firebase/firebase-annotations/18.0.0/firebase-annotations-18.0.0.jar",
+            "androidx/profileinstaller/profileinstaller/1.3.1/profileinstaller-1.3.1.aar",
+            "androidx/startup/startup-runtime/1.1.1/startup-runtime-1.1.1.aar",
+            "androidx/tracing/tracing/1.2.0/tracing-1.2.0.aar",
+            "androidx/exifinterface/exifinterface/1.4.1/exifinterface-1.4.1.aar",
+            "androidx/concurrent/concurrent-futures/1.1.0/concurrent-futures-1.1.0.jar",
+            "com/google/firebase/firebase-datatransport/21.0.0/firebase-datatransport-21.0.0.aar",
+            "com/google/android/datatransport/transport-backend-cct/5.0.0/transport-backend-cct-5.0.0.aar",
+            "com/google/android/datatransport/transport-runtime/5.0.0/transport-runtime-5.0.0.aar",
+            "com/google/android/datatransport/transport-api/5.0.0/transport-api-5.0.0.aar",
+            "androidx/arch/core/core-runtime/2.2.0/core-runtime-2.2.0.aar",
+            "androidx/arch/core/core-common/2.2.0/core-common-2.2.0.jar",
+            "androidx/versionedparcelable/versionedparcelable/1.1.1/versionedparcelable-1.1.1.aar",
+            "androidx/collection/collection/1.1.0/collection-1.1.0.jar",
+            "androidx/interpolator/interpolator/1.0.0/interpolator-1.0.0.aar",
+            "com/google/firebase/firebase-config-interop/17.0.0/firebase-config-interop-17.0.0.aar",
+            "com/google/firebase/firebase-encoders-json/19.0.0/firebase-encoders-json-19.0.0.aar",
+            "com/google/firebase/firebase-encoders-proto/17.0.0/firebase-encoders-proto-17.0.0.jar",
+            "com/google/firebase/firebase-encoders/18.0.0/firebase-encoders-18.0.0.jar",
+            "androidx/cursoradapter/cursoradapter/1.0.0/cursoradapter-1.0.0.aar",
+            "androidx/resourceinspection/resourceinspection-annotation/1.0.1/resourceinspection-annotation-1.0.1.jar",
+            "androidx/window/extensions/core/core/1.0.0/core-1.0.0.aar",
+            "androidx/annotation/annotation-jvm/1.8.1/annotation-jvm-1.8.1.jar",
+            "androidx/annotation/annotation-experimental/1.4.0/annotation-experimental-1.4.0.aar",
+            "com/squareup/okhttp3/okhttp/4.12.0/okhttp-4.12.0.jar",
+            "com/squareup/okio/okio-jvm/3.6.0/okio-jvm-3.6.0.jar",
+            "org/jetbrains/kotlin/kotlin-stdlib-jdk8/2.1.21/kotlin-stdlib-jdk8-2.1.21.jar",
+            "org/jetbrains/kotlinx/kotlinx-serialization-core-jvm/1.8.1/kotlinx-serialization-core-jvm-1.8.1.jar",
+            "org/jetbrains/kotlinx/kotlinx-serialization-json-jvm/1.8.1/kotlinx-serialization-json-jvm-1.8.1.jar",
+            "org/jetbrains/kotlin/kotlin-stdlib-jdk7/2.1.21/kotlin-stdlib-jdk7-2.1.21.jar",
+            "org/jetbrains/kotlin/kotlin-parcelize-runtime/1.9.22/kotlin-parcelize-runtime-1.9.22.jar",
+            "org/jetbrains/kotlin/kotlin-android-extensions-runtime/1.9.22/kotlin-android-extensions-runtime-1.9.22.jar",
+            "org/jetbrains/kotlin/kotlin-stdlib/2.4.20/kotlin-stdlib-2.4.20.jar",
+            "org/jetbrains/annotations/23.0.0/annotations-23.0.0.jar",
+            "com/getkeepsafe/relinker/relinker/1.4.5/relinker-1.4.5.aar",
+            "com/google/protobuf/protobuf-javalite/4.36.2/protobuf-javalite-4.36.2.jar",
+            "com/google/dagger/dagger/2.57.2/dagger-2.57.2.jar",
+            "org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar",
+            "com/google/guava/listenablefuture/1.0/listenablefuture-1.0.jar",
+            "javax/inject/javax.inject/1/javax.inject-1.jar",
+            "com/google/errorprone/error_prone_annotations/2.26.0/error_prone_annotations-2.26.0.jar",
+            "jakarta/inject/jakarta.inject-api/2.0.1/jakarta.inject-api-2.0.1.jar"
+        ],
         "cp_68af7f7b491d": {
             "base": "cp_155ac1e2fcc7",
             "edits": [
@@ -3302,21 +3788,203 @@
                 ]
             ]
         },
-        "cp_809132f9b49a": {
-            "base": "cp_45a2dc0c1e74",
+        "cp_6a06fbb37e13": [
+            "project::firebase_core@profile",
+            "io/flutter/flutter_embedding_profile/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/flutter_embedding_profile-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
+            "com/google/firebase/firebase-perf/23.0.2/firebase-perf-23.0.2.aar",
+            "com/google/firebase/firebase-config/24.0.2/firebase-config-24.0.2.aar",
+            "com/google/firebase/firebase-measurement-connector/18.0.0/firebase-measurement-connector-18.0.0.aar",
+            "com/google/firebase/firebase-installations/20.0.1/firebase-installations-20.0.1.aar",
+            "com/google/firebase/firebase-common/23.0.0/firebase-common-23.0.0.aar",
+            "androidx/window/window/1.2.0/window-1.2.0.aar",
+            "androidx/window/window-java/1.2.0/window-java-1.2.0.aar",
+            "androidx/loader/loader/1.0.0/loader-1.0.0.aar",
+            "androidx/activity/activity/1.8.1/activity-1.8.1.aar",
+            "androidx/lifecycle/lifecycle-livedata-core-ktx/2.7.0/lifecycle-livedata-core-ktx-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-viewmodel-savedstate/2.7.0/lifecycle-viewmodel-savedstate-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-viewmodel/2.7.0/lifecycle-viewmodel-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-livedata-core/2.7.0/lifecycle-livedata-core-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-livedata/2.7.0/lifecycle-livedata-2.7.0.aar",
+            "org/jetbrains/kotlinx/kotlinx-coroutines-android/1.10.2/kotlinx-coroutines-android-1.10.2.jar",
+            "org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.10.2/kotlinx-coroutines-core-jvm-1.10.2.jar",
+            "org/jetbrains/kotlinx/kotlinx-coroutines-play-services/1.10.2/kotlinx-coroutines-play-services-1.10.2.jar",
+            "com/google/android/gms/play-services-tasks/18.4.1/play-services-tasks-18.4.1.aar",
+            "com/google/android/gms/play-services-basement/18.10.0/play-services-basement-18.10.0.aar",
+            "androidx/fragment/fragment/1.7.1/fragment-1.7.1.aar",
+            "androidx/core/core-ktx/1.2.0/core-ktx-1.2.0.aar",
+            "androidx/viewpager/viewpager/1.0.0/viewpager-1.0.0.aar",
+            "androidx/customview/customview/1.0.0/customview-1.0.0.aar",
+            "androidx/core/core/1.13.1/core-1.13.1.aar",
+            "androidx/lifecycle/lifecycle-runtime/2.7.0/lifecycle-runtime-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-process/2.7.0/lifecycle-process-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-common-java8/2.7.0/lifecycle-common-java8-2.7.0.jar",
+            "androidx/lifecycle/lifecycle-common/2.7.0/lifecycle-common-2.7.0.jar",
+            "com/google/firebase/firebase-sessions/4.0.0/firebase-sessions-4.0.0.aar",
+            "com/google/firebase/firebase-installations-interop/18.0.0/firebase-installations-interop-18.0.0.aar",
+            "com/google/firebase/firebase-components/20.0.0/firebase-components-20.0.0.aar",
+            "com/google/firebase/firebase-annotations/18.0.0/firebase-annotations-18.0.0.jar",
+            "androidx/arch/core/core-runtime/2.2.0/core-runtime-2.2.0.aar",
+            "androidx/arch/core/core-common/2.2.0/core-common-2.2.0.jar",
+            "androidx/versionedparcelable/versionedparcelable/1.1.1/versionedparcelable-1.1.1.aar",
+            "androidx/collection/collection/1.1.0/collection-1.1.0.jar",
+            "androidx/savedstate/savedstate/1.2.1/savedstate-1.2.1.aar",
+            "androidx/annotation/annotation-jvm/1.8.1/annotation-jvm-1.8.1.jar",
+            "androidx/annotation/annotation-experimental/1.4.0/annotation-experimental-1.4.0.aar",
+            "com/google/firebase/firebase-config-interop/17.0.0/firebase-config-interop-17.0.0.aar",
+            "com/google/firebase/firebase-encoders-json/19.0.0/firebase-encoders-json-19.0.0.aar",
+            "org/jetbrains/kotlin/kotlin-stdlib/2.4.20/kotlin-stdlib-2.4.20.jar",
+            "org/jetbrains/annotations/23.0.0/annotations-23.0.0.jar",
+            "com/google/firebase/firebase-encoders/18.0.0/firebase-encoders-18.0.0.jar",
+            "androidx/tracing/tracing/1.2.0/tracing-1.2.0.aar",
+            "com/getkeepsafe/relinker/relinker/1.4.5/relinker-1.4.5.aar",
+            "androidx/exifinterface/exifinterface/1.4.1/exifinterface-1.4.1.aar",
+            "androidx/startup/startup-runtime/1.1.1/startup-runtime-1.1.1.aar",
+            "org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar",
+            "com/google/firebase/firebase-abt/24.0.0/firebase-abt-24.0.0.aar"
+        ],
+        "cp_75dfb2c5bd10": {
+            "base": "cp_6a06fbb37e13",
             "edits": [
                 [
                     0,
+                    2,
+                    [
+                        "project::firebase_core@debug",
+                        "io/flutter/flutter_embedding_debug/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/flutter_embedding_debug-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar"
+                    ]
+                ],
+                [
+                    30,
+                    4,
+                    [
+
+                    ]
+                ],
+                [
+                    41,
+                    0,
+                    [
+                        "com/google/firebase/firebase-sessions/4.0.0/firebase-sessions-4.0.0.aar",
+                        "com/google/firebase/firebase-installations-interop/18.0.0/firebase-installations-interop-18.0.0.aar",
+                        "com/google/firebase/firebase-components/20.0.0/firebase-components-20.0.0.aar",
+                        "com/google/firebase/firebase-annotations/18.0.0/firebase-annotations-18.0.0.jar"
+                    ]
+                ],
+                [
+                    45,
                     1,
+                    [
+
+                    ]
+                ],
+                [
+                    49,
+                    0,
+                    [
+                        "com/google/firebase/firebase-encoders/18.0.0/firebase-encoders-18.0.0.jar"
+                    ]
+                ]
+            ]
+        },
+        "cp_78cfe8fc148f": {
+            "base": "cp_357bacb731b1",
+            "edits": [
+                [
+                    0,
+                    5,
+                    [
+                        "project::firebase_performance@profile",
+                        "project::firebase_core@profile",
+                        "project::firebase_crashlytics@profile",
+                        "project::integration_test@profile",
+                        "io/flutter/flutter_embedding_profile/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/flutter_embedding_profile-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar"
+                    ]
+                ],
+                [
+                    39,
+                    3,
+                    [
+                        "io/flutter/armeabi_v7a_profile/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/armeabi_v7a_profile-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
+                        "io/flutter/arm64_v8a_profile/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/arm64_v8a_profile-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
+                        "io/flutter/x86_64_profile/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/x86_64_profile-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar"
+                    ]
+                ]
+            ]
+        },
+        "cp_809132f9b49a": {
+            "base": "cp_446d817aa32a",
+            "edits": [
+                [
+                    0,
+                    2,
                     [
                         "project::firebase_core@profile"
                     ]
                 ],
                 [
-                    5,
-                    1,
+                    6,
+                    0,
                     [
                         "io/flutter/flutter_embedding_profile/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/flutter_embedding_profile-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar"
+                    ]
+                ],
+                [
+                    39,
+                    1,
+                    [
+
+                    ]
+                ],
+                [
+                    47,
+                    0,
+                    [
+                        "androidx/annotation/annotation-experimental/1.4.0/annotation-experimental-1.4.0.aar"
+                    ]
+                ],
+                [
+                    48,
+                    1,
+                    [
+
+                    ]
+                ],
+                [
+                    51,
+                    0,
+                    [
+                        "org/jetbrains/kotlin/kotlin-stdlib-jdk8/2.1.21/kotlin-stdlib-jdk8-2.1.21.jar"
+                    ]
+                ],
+                [
+                    56,
+                    0,
+                    [
+                        "com/google/android/datatransport/transport-api/5.0.0/transport-api-5.0.0.aar",
+                        "com/google/firebase/firebase-encoders-proto/17.0.0/firebase-encoders-proto-17.0.0.jar",
+                        "com/google/firebase/firebase-encoders/18.0.0/firebase-encoders-18.0.0.jar",
+                        "androidx/concurrent/concurrent-futures/1.1.0/concurrent-futures-1.1.0.jar"
+                    ]
+                ],
+                [
+                    61,
+                    4,
+                    [
+
+                    ]
+                ],
+                [
+                    71,
+                    1,
+                    [
+
+                    ]
+                ],
+                [
+                    74,
+                    0,
+                    [
+                        "com/google/guava/listenablefuture/1.0/listenablefuture-1.0.jar"
                     ]
                 ]
             ]
@@ -3383,74 +4051,6 @@
             "com/google/errorprone/error_prone_annotations/2.26.0/error_prone_annotations-2.26.0.jar",
             "javax/inject/javax.inject/1/javax.inject-1.jar"
         ],
-        "cp_a1e1435f423b": [
-            "project::firebase_core@release",
-            "project::firebase_crashlytics@release",
-            "io/flutter/flutter_embedding_release/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/flutter_embedding_release-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
-            "androidx/fragment/fragment/1.7.1/fragment-1.7.1.aar",
-            "androidx/activity/activity/1.8.1/activity-1.8.1.aar",
-            "androidx/loader/loader/1.0.0/loader-1.0.0.aar",
-            "androidx/lifecycle/lifecycle-livedata-core-ktx/2.7.0/lifecycle-livedata-core-ktx-2.7.0.aar",
-            "androidx/lifecycle/lifecycle-livedata/2.7.0/lifecycle-livedata-2.7.0.aar",
-            "androidx/lifecycle/lifecycle-viewmodel/2.7.0/lifecycle-viewmodel-2.7.0.aar",
-            "androidx/lifecycle/lifecycle-livedata-core/2.7.0/lifecycle-livedata-core-2.7.0.aar",
-            "androidx/lifecycle/lifecycle-viewmodel-savedstate/2.7.0/lifecycle-viewmodel-savedstate-2.7.0.aar",
-            "androidx/core/core-ktx/1.2.0/core-ktx-1.2.0.aar",
-            "androidx/viewpager/viewpager/1.0.0/viewpager-1.0.0.aar",
-            "androidx/customview/customview/1.0.0/customview-1.0.0.aar",
-            "androidx/core/core/1.13.1/core-1.13.1.aar",
-            "androidx/lifecycle/lifecycle-runtime/2.7.0/lifecycle-runtime-2.7.0.aar",
-            "androidx/lifecycle/lifecycle-process/2.7.0/lifecycle-process-2.7.0.aar",
-            "androidx/lifecycle/lifecycle-common-java8/2.7.0/lifecycle-common-java8-2.7.0.jar",
-            "androidx/lifecycle/lifecycle-common/2.7.0/lifecycle-common-2.7.0.jar",
-            "androidx/window/window/1.2.0/window-1.2.0.aar",
-            "androidx/window/window-java/1.2.0/window-java-1.2.0.aar",
-            "androidx/annotation/annotation-experimental/1.4.0/annotation-experimental-1.4.0.aar",
-            "androidx/savedstate/savedstate/1.2.1/savedstate-1.2.1.aar",
-            "androidx/arch/core/core-runtime/2.2.0/core-runtime-2.2.0.aar",
-            "androidx/arch/core/core-common/2.2.0/core-common-2.2.0.jar",
-            "androidx/versionedparcelable/versionedparcelable/1.1.1/versionedparcelable-1.1.1.aar",
-            "androidx/collection/collection/1.1.0/collection-1.1.0.jar",
-            "androidx/annotation/annotation-jvm/1.8.1/annotation-jvm-1.8.1.jar",
-            "org/jetbrains/kotlinx/kotlinx-coroutines-android/1.7.1/kotlinx-coroutines-android-1.7.1.jar",
-            "org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.7.1/kotlinx-coroutines-core-jvm-1.7.1.jar",
-            "org/jetbrains/kotlin/kotlin-stdlib-jdk8/1.8.20/kotlin-stdlib-jdk8-1.8.20.jar",
-            "org/jetbrains/kotlin/kotlin-stdlib-jdk7/1.8.20/kotlin-stdlib-jdk7-1.8.20.jar",
-            "org/jetbrains/kotlin/kotlin-stdlib/2.4.20/kotlin-stdlib-2.4.20.jar",
-            "io/flutter/armeabi_v7a_release/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/armeabi_v7a_release-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
-            "io/flutter/arm64_v8a_release/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/arm64_v8a_release-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
-            "io/flutter/x86_64_release/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/x86_64_release-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
-            "org/jetbrains/annotations/23.0.0/annotations-23.0.0.jar",
-            "androidx/tracing/tracing/1.2.0/tracing-1.2.0.aar",
-            "com/getkeepsafe/relinker/relinker/1.4.5/relinker-1.4.5.aar",
-            "androidx/exifinterface/exifinterface/1.4.1/exifinterface-1.4.1.aar",
-            "androidx/startup/startup-runtime/1.1.1/startup-runtime-1.1.1.aar",
-            "org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar"
-        ],
-        "cp_a92f43d0062f": {
-            "base": "cp_40ddfae6899c",
-            "edits": [
-                [
-                    0,
-                    4,
-                    [
-                        "project::firebase_core@debug",
-                        "project::firebase_crashlytics@debug",
-                        "project::integration_test@debug",
-                        "io/flutter/flutter_embedding_debug/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/flutter_embedding_debug-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar"
-                    ]
-                ],
-                [
-                    38,
-                    3,
-                    [
-                        "io/flutter/armeabi_v7a_debug/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/armeabi_v7a_debug-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
-                        "io/flutter/arm64_v8a_debug/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/arm64_v8a_debug-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
-                        "io/flutter/x86_64_debug/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/x86_64_debug-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar"
-                    ]
-                ]
-            ]
-        },
         "cp_aa61118531cb": {
             "base": "cp_2e6c77415a8d",
             "edits": [
@@ -3463,6 +4063,152 @@
                 ]
             ]
         },
+        "cp_b730d138f828": {
+            "base": "cp_6a06fbb37e13",
+            "edits": [
+                [
+                    0,
+                    2,
+                    [
+                        "project::firebase_core@release",
+                        "io/flutter/flutter_embedding_release/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/flutter_embedding_release-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar"
+                    ]
+                ]
+            ]
+        },
+        "cp_ba9abf5e693e": {
+            "base": "cp_5fd69cbb2ee5",
+            "edits": [
+                [
+                    0,
+                    1,
+                    [
+                        "project::firebase_core@profile"
+                    ]
+                ],
+                [
+                    6,
+                    1,
+                    [
+                        "io/flutter/flutter_embedding_profile/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/flutter_embedding_profile-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar"
+                    ]
+                ]
+            ]
+        },
+        "cp_ca6a1a6ce15a": [
+            "project::firebase_crashlytics@debug",
+            "project::firebase_performance@debug",
+            "project::firebase_core@debug",
+            "project::integration_test@debug",
+            "io/flutter/flutter_embedding_debug/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/flutter_embedding_debug-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
+            "com/google/firebase/firebase-perf/23.0.2/firebase-perf-23.0.2.aar",
+            "androidx/appcompat/appcompat-resources/1.7.1/appcompat-resources-1.7.1.aar",
+            "androidx/appcompat/appcompat/1.7.1/appcompat-1.7.1.aar",
+            "com/google/firebase/firebase-crashlytics/21.1.1/firebase-crashlytics-21.1.1.aar",
+            "com/google/firebase/firebase-sessions/4.0.3/firebase-sessions-4.0.3.aar",
+            "com/google/firebase/firebase-config/24.0.2/firebase-config-24.0.2.aar",
+            "com/google/firebase/firebase-installations/20.0.1/firebase-installations-20.0.1.aar",
+            "com/google/firebase/firebase-common/23.0.0/firebase-common-23.0.0.aar",
+            "androidx/window/window/1.2.0/window-1.2.0.aar",
+            "androidx/window/window-java/1.2.0/window-java-1.2.0.aar",
+            "androidx/loader/loader/1.0.0/loader-1.0.0.aar",
+            "androidx/activity/activity/1.8.1/activity-1.8.1.aar",
+            "androidx/lifecycle/lifecycle-livedata-core-ktx/2.7.0/lifecycle-livedata-core-ktx-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-viewmodel-savedstate/2.7.0/lifecycle-viewmodel-savedstate-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-viewmodel/2.7.0/lifecycle-viewmodel-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-livedata-core/2.7.0/lifecycle-livedata-core-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-livedata/2.7.0/lifecycle-livedata-2.7.0.aar",
+            "org/jetbrains/kotlinx/kotlinx-coroutines-android/1.10.2/kotlinx-coroutines-android-1.10.2.jar",
+            "androidx/datastore/datastore-preferences-external-protobuf/1.2.1/datastore-preferences-external-protobuf-1.2.1.jar",
+            "androidx/datastore/datastore-preferences-proto/1.2.1/datastore-preferences-proto-1.2.1.jar",
+            "androidx/datastore/datastore-preferences-core-android/1.2.1/datastore-preferences-core.aar",
+            "androidx/datastore/datastore-core-okio-jvm/1.2.1/datastore-core-okio-jvm-1.2.1.jar",
+            "androidx/datastore/datastore-core-android/1.2.1/datastore-core.aar",
+            "androidx/datastore/datastore-preferences-android/1.2.1/datastore-preferences.aar",
+            "androidx/datastore/datastore-android/1.2.1/datastore.aar",
+            "org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.10.2/kotlinx-coroutines-core-jvm-1.10.2.jar",
+            "org/jetbrains/kotlinx/kotlinx-coroutines-play-services/1.10.2/kotlinx-coroutines-play-services-1.10.2.jar",
+            "com/google/firebase/firebase-installations-interop/18.0.0/firebase-installations-interop-18.0.0.aar",
+            "com/google/android/gms/play-services-tasks/18.4.1/play-services-tasks-18.4.1.aar",
+            "com/google/firebase/firebase-abt/24.0.0/firebase-abt-24.0.0.aar",
+            "com/google/firebase/firebase-measurement-connector/20.0.1/firebase-measurement-connector-20.0.1.aar",
+            "com/google/android/gms/play-services-basement/18.10.0/play-services-basement-18.10.0.aar",
+            "androidx/fragment/fragment/1.7.1/fragment-1.7.1.aar",
+            "androidx/viewpager/viewpager/1.0.0/viewpager-1.0.0.aar",
+            "androidx/core/core-ktx/1.13.1/core-ktx-1.13.1.aar",
+            "androidx/drawerlayout/drawerlayout/1.0.0/drawerlayout-1.0.0.aar",
+            "androidx/customview/customview/1.0.0/customview-1.0.0.aar",
+            "androidx/emoji2/emoji2-views-helper/1.3.0/emoji2-views-helper-1.3.0.aar",
+            "androidx/emoji2/emoji2/1.3.0/emoji2-1.3.0.aar",
+            "androidx/vectordrawable/vectordrawable-animated/1.1.0/vectordrawable-animated-1.1.0.aar",
+            "androidx/vectordrawable/vectordrawable/1.1.0/vectordrawable-1.1.0.aar",
+            "androidx/core/core/1.13.1/core-1.13.1.aar",
+            "androidx/lifecycle/lifecycle-runtime/2.7.0/lifecycle-runtime-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-process/2.7.0/lifecycle-process-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-common-java8/2.7.0/lifecycle-common-java8-2.7.0.jar",
+            "androidx/savedstate/savedstate/1.2.1/savedstate-1.2.1.aar",
+            "androidx/lifecycle/lifecycle-common/2.7.0/lifecycle-common-2.7.0.jar",
+            "androidx/annotation/annotation-experimental/1.4.0/annotation-experimental-1.4.0.aar",
+            "com/google/firebase/firebase-components/20.0.0/firebase-components-20.0.0.aar",
+            "com/google/firebase/firebase-annotations/18.0.0/firebase-annotations-18.0.0.jar",
+            "com/google/firebase/firebase-config-interop/17.0.0/firebase-config-interop-17.0.0.aar",
+            "com/google/firebase/firebase-datatransport/21.0.0/firebase-datatransport-21.0.0.aar",
+            "com/google/android/datatransport/transport-backend-cct/5.0.0/transport-backend-cct-5.0.0.aar",
+            "com/google/firebase/firebase-encoders-json/19.0.0/firebase-encoders-json-19.0.0.aar",
+            "com/google/android/datatransport/transport-runtime/5.0.0/transport-runtime-5.0.0.aar",
+            "androidx/window/extensions/core/core/1.0.0/core-1.0.0.aar",
+            "com/squareup/okhttp3/okhttp/4.12.0/okhttp-4.12.0.jar",
+            "org/jetbrains/kotlin/kotlin-stdlib-jdk8/2.1.21/kotlin-stdlib-jdk8-2.1.21.jar",
+            "org/jetbrains/kotlinx/kotlinx-serialization-core-jvm/1.8.1/kotlinx-serialization-core-jvm-1.8.1.jar",
+            "org/jetbrains/kotlinx/kotlinx-serialization-json-jvm/1.8.1/kotlinx-serialization-json-jvm-1.8.1.jar",
+            "org/jetbrains/kotlin/kotlin-stdlib-jdk7/2.1.21/kotlin-stdlib-jdk7-2.1.21.jar",
+            "androidx/test/rules/1.2.0/rules-1.2.0.aar",
+            "androidx/test/espresso/espresso-core/3.3.0/espresso-core-3.3.0.aar",
+            "androidx/test/runner/1.3.0/runner-1.3.0.aar",
+            "androidx/profileinstaller/profileinstaller/1.3.1/profileinstaller-1.3.1.aar",
+            "androidx/startup/startup-runtime/1.1.1/startup-runtime-1.1.1.aar",
+            "androidx/tracing/tracing/1.2.0/tracing-1.2.0.aar",
+            "androidx/exifinterface/exifinterface/1.4.1/exifinterface-1.4.1.aar",
+            "androidx/test/monitor/1.3.0/monitor-1.3.0.aar",
+            "androidx/arch/core/core-runtime/2.2.0/core-runtime-2.2.0.aar",
+            "androidx/arch/core/core-common/2.2.0/core-common-2.2.0.jar",
+            "androidx/versionedparcelable/versionedparcelable/1.1.1/versionedparcelable-1.1.1.aar",
+            "androidx/collection/collection/1.1.0/collection-1.1.0.jar",
+            "androidx/interpolator/interpolator/1.0.0/interpolator-1.0.0.aar",
+            "androidx/concurrent/concurrent-futures/1.1.0/concurrent-futures-1.1.0.jar",
+            "com/google/android/datatransport/transport-api/5.0.0/transport-api-5.0.0.aar",
+            "com/google/firebase/firebase-encoders-proto/17.0.0/firebase-encoders-proto-17.0.0.jar",
+            "com/google/firebase/firebase-encoders/18.0.0/firebase-encoders-18.0.0.jar",
+            "androidx/cursoradapter/cursoradapter/1.0.0/cursoradapter-1.0.0.aar",
+            "androidx/resourceinspection/resourceinspection-annotation/1.0.1/resourceinspection-annotation-1.0.1.jar",
+            "androidx/annotation/annotation-jvm/1.9.1/annotation-jvm-1.9.1.jar",
+            "com/squareup/okio/okio-jvm/3.9.1/okio-jvm-3.9.1.jar",
+            "org/jetbrains/kotlin/kotlin-stdlib/2.4.20/kotlin-stdlib-2.4.20.jar",
+            "io/flutter/armeabi_v7a_debug/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/armeabi_v7a_debug-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
+            "io/flutter/arm64_v8a_debug/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/arm64_v8a_debug-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
+            "io/flutter/x86_64_debug/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/x86_64_debug-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
+            "org/jetbrains/annotations/23.0.0/annotations-23.0.0.jar",
+            "com/google/guava/guava/28.1-android/guava-28.1-android.jar",
+            "com/getkeepsafe/relinker/relinker/1.4.5/relinker-1.4.5.aar",
+            "junit/junit/4.12/junit-4.12.jar",
+            "androidx/test/espresso/espresso-idling-resource/3.3.0/espresso-idling-resource-3.3.0.aar",
+            "com/squareup/javawriter/2.1.1/javawriter-2.1.1.jar",
+            "com/google/dagger/dagger/2.57.2/dagger-2.57.2.jar",
+            "javax/inject/javax.inject/1/javax.inject-1.jar",
+            "org/hamcrest/hamcrest-integration/1.3/hamcrest-integration-1.3.jar",
+            "org/hamcrest/hamcrest-library/1.3/hamcrest-library-1.3.jar",
+            "com/google/code/findbugs/jsr305/3.0.2/jsr305-3.0.2.jar",
+            "com/google/guava/failureaccess/1.0.1/failureaccess-1.0.1.jar",
+            "com/google/guava/listenablefuture/9999.0-empty-to-avoid-conflict-with-guava/listenablefuture-9999.0-empty-to-avoid-conflict-with-guava.jar",
+            "org/checkerframework/checker-compat-qual/2.5.5/checker-compat-qual-2.5.5.jar",
+            "com/google/errorprone/error_prone_annotations/2.26.0/error_prone_annotations-2.26.0.jar",
+            "com/google/j2objc/j2objc-annotations/1.3/j2objc-annotations-1.3.jar",
+            "org/codehaus/mojo/animal-sniffer-annotations/1.18/animal-sniffer-annotations-1.18.jar",
+            "org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar",
+            "com/google/protobuf/protobuf-javalite/4.36.2/protobuf-javalite-4.36.2.jar",
+            "org/hamcrest/hamcrest-core/1.3/hamcrest-core-1.3.jar",
+            "jakarta/inject/jakarta.inject-api/2.0.1/jakarta.inject-api-2.0.1.jar"
+        ],
         "cp_cd2db082020c": {
             "base": "cp_155ac1e2fcc7",
             "edits": [
@@ -3502,6 +4248,112 @@
                     0,
                     [
                         "androidx/startup/startup-runtime/1.1.1/startup-runtime-1.1.1.aar",
+                        "org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar"
+                    ]
+                ]
+            ]
+        },
+        "cp_d24eda8a8ef1": {
+            "base": "cp_ca6a1a6ce15a",
+            "edits": [
+                [
+                    0,
+                    8,
+                    [
+                        "project::firebase_crashlytics@profile",
+                        "project::firebase_performance@profile",
+                        "project::firebase_core@profile",
+                        "project::integration_test@profile"
+                    ]
+                ],
+                [
+                    9,
+                    0,
+                    [
+                        "com/google/firebase/firebase-perf/23.0.2/firebase-perf-23.0.2.aar"
+                    ]
+                ],
+                [
+                    13,
+                    0,
+                    [
+                        "io/flutter/flutter_embedding_profile/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/flutter_embedding_profile-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
+                        "androidx/appcompat/appcompat-resources/1.7.1/appcompat-resources-1.7.1.aar",
+                        "androidx/appcompat/appcompat/1.7.1/appcompat-1.7.1.aar"
+                    ]
+                ],
+                [
+                    41,
+                    1,
+                    [
+
+                    ]
+                ],
+                [
+                    44,
+                    0,
+                    [
+                        "androidx/customview/customview/1.0.0/customview-1.0.0.aar"
+                    ]
+                ],
+                [
+                    52,
+                    1,
+                    [
+
+                    ]
+                ],
+                [
+                    60,
+                    1,
+                    [
+                        "androidx/annotation/annotation-experimental/1.4.0/annotation-experimental-1.4.0.aar"
+                    ]
+                ],
+                [
+                    63,
+                    0,
+                    [
+                        "androidx/window/extensions/core/core/1.0.0/core-1.0.0.aar"
+                    ]
+                ],
+                [
+                    74,
+                    0,
+                    [
+                        "androidx/concurrent/concurrent-futures/1.1.0/concurrent-futures-1.1.0.jar",
+                        "com/google/android/datatransport/transport-api/5.0.0/transport-api-5.0.0.aar",
+                        "com/google/firebase/firebase-encoders-proto/17.0.0/firebase-encoders-proto-17.0.0.jar",
+                        "com/google/firebase/firebase-encoders/18.0.0/firebase-encoders-18.0.0.jar"
+                    ]
+                ],
+                [
+                    79,
+                    4,
+                    [
+
+                    ]
+                ],
+                [
+                    88,
+                    3,
+                    [
+                        "io/flutter/armeabi_v7a_profile/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/armeabi_v7a_profile-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
+                        "io/flutter/arm64_v8a_profile/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/arm64_v8a_profile-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
+                        "io/flutter/x86_64_profile/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/x86_64_profile-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar"
+                    ]
+                ],
+                [
+                    108,
+                    1,
+                    [
+
+                    ]
+                ],
+                [
+                    110,
+                    0,
+                    [
                         "org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar"
                     ]
                 ]
@@ -3569,97 +4421,6 @@
             "org/hamcrest/hamcrest-core/1.3/hamcrest-core-1.3.jar",
             "org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar"
         ],
-        "cp_e75528991e7c": {
-            "base": "cp_45a2dc0c1e74",
-            "edits": [
-                [
-                    0,
-                    0,
-                    [
-                        "project::firebase_crashlytics@release"
-                    ]
-                ],
-                [
-                    6,
-                    1,
-                    [
-
-                    ]
-                ],
-                [
-                    16,
-                    0,
-                    [
-                        "org/jetbrains/kotlinx/kotlinx-coroutines-android/1.10.2/kotlinx-coroutines-android-1.10.2.jar"
-                    ]
-                ],
-                [
-                    23,
-                    1,
-                    [
-
-                    ]
-                ],
-                [
-                    26,
-                    0,
-                    [
-                        "com/google/firebase/firebase-installations-interop/18.0.0/firebase-installations-interop-18.0.0.aar"
-                    ]
-                ],
-                [
-                    48,
-                    0,
-                    [
-                        "org/jetbrains/kotlin/kotlin-stdlib-jdk8/2.1.21/kotlin-stdlib-jdk8-2.1.21.jar"
-                    ]
-                ],
-                [
-                    50,
-                    1,
-                    [
-
-                    ]
-                ],
-                [
-                    56,
-                    0,
-                    [
-                        "androidx/concurrent/concurrent-futures/1.1.0/concurrent-futures-1.1.0.jar"
-                    ]
-                ],
-                [
-                    59,
-                    1,
-                    [
-
-                    ]
-                ],
-                [
-                    68,
-                    0,
-                    [
-                        "io/flutter/armeabi_v7a_release/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/armeabi_v7a_release-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
-                        "io/flutter/arm64_v8a_release/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/arm64_v8a_release-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar",
-                        "io/flutter/x86_64_release/1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7/x86_64_release-1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7.jar"
-                    ]
-                ],
-                [
-                    71,
-                    0,
-                    [
-                        "com/google/guava/listenablefuture/1.0/listenablefuture-1.0.jar"
-                    ]
-                ],
-                [
-                    73,
-                    1,
-                    [
-
-                    ]
-                ]
-            ]
-        },
         "cp_e9ac9dabbce6": {
             "base": "cp_e00fb6c7140d",
             "edits": [
@@ -3688,15 +4449,14 @@
         }
     },
     "generated_sources": {
-        "io/flutter/plugins/GeneratedPluginRegistrant.java": "package io.flutter.plugins;\n\nimport androidx.annotation.Keep;\nimport androidx.annotation.NonNull;\nimport io.flutter.Log;\n\nimport io.flutter.embedding.engine.FlutterEngine;\n\n/**\n * Generated file. Do not edit.\n * This file is generated by the Flutter tool based on the\n * plugins that support the Android platform.\n */\n@Keep\npublic final class GeneratedPluginRegistrant {\n  private static final String TAG = \"GeneratedPluginRegistrant\";\n  public static void registerWith(@NonNull FlutterEngine flutterEngine) {\n    try {\n      flutterEngine.getPlugins().add(new io.flutter.plugins.firebase.core.FlutterFirebaseCorePlugin());\n    } catch (Exception e) {\n      Log.e(TAG, \"Error registering plugin firebase_core, io.flutter.plugins.firebase.core.FlutterFirebaseCorePlugin\", e);\n    }\n    try {\n      flutterEngine.getPlugins().add(new io.flutter.plugins.firebase.crashlytics.FlutterFirebaseCrashlyticsPlugin());\n    } catch (Exception e) {\n      Log.e(TAG, \"Error registering plugin firebase_crashlytics, io.flutter.plugins.firebase.crashlytics.FlutterFirebaseCrashlyticsPlugin\", e);\n    }\n    try {\n      flutterEngine.getPlugins().add(new dev.flutter.plugins.integration_test.IntegrationTestPlugin());\n    } catch (Exception e) {\n      Log.e(TAG, \"Error registering plugin integration_test, dev.flutter.plugins.integration_test.IntegrationTestPlugin\", e);\n    }\n  }\n}\n"
+        "io/flutter/plugins/GeneratedPluginRegistrant.java": "package io.flutter.plugins;\n\nimport androidx.annotation.Keep;\nimport androidx.annotation.NonNull;\nimport io.flutter.Log;\n\nimport io.flutter.embedding.engine.FlutterEngine;\n\n/**\n * Generated file. Do not edit.\n * This file is generated by the Flutter tool based on the\n * plugins that support the Android platform.\n */\n@Keep\npublic final class GeneratedPluginRegistrant {\n  private static final String TAG = \"GeneratedPluginRegistrant\";\n  public static void registerWith(@NonNull FlutterEngine flutterEngine) {\n    try {\n      flutterEngine.getPlugins().add(new io.flutter.plugins.firebase.core.FlutterFirebaseCorePlugin());\n    } catch (Exception e) {\n      Log.e(TAG, \"Error registering plugin firebase_core, io.flutter.plugins.firebase.core.FlutterFirebaseCorePlugin\", e);\n    }\n    try {\n      flutterEngine.getPlugins().add(new io.flutter.plugins.firebase.crashlytics.FlutterFirebaseCrashlyticsPlugin());\n    } catch (Exception e) {\n      Log.e(TAG, \"Error registering plugin firebase_crashlytics, io.flutter.plugins.firebase.crashlytics.FlutterFirebaseCrashlyticsPlugin\", e);\n    }\n    try {\n      flutterEngine.getPlugins().add(new io.flutter.plugins.firebase.performance.FlutterFirebasePerformancePlugin());\n    } catch (Exception e) {\n      Log.e(TAG, \"Error registering plugin firebase_performance, io.flutter.plugins.firebase.performance.FlutterFirebasePerformancePlugin\", e);\n    }\n    try {\n      flutterEngine.getPlugins().add(new dev.flutter.plugins.integration_test.IntegrationTestPlugin());\n    } catch (Exception e) {\n      Log.e(TAG, \"Error registering plugin integration_test, dev.flutter.plugins.integration_test.IntegrationTestPlugin\", e);\n    }\n  }\n}\n"
     },
     "inputs": {
-        "android/app/build.gradle.kts": "93d43f759bc2bc5c479811e77334fd08a87310c9da8418c9189b754af3a580a4",
-        "android/app/google-services.json": "6513b8b00b0f5f111b2a2cc93d1cf5a479c4816de794a95fc43c45987da7de14",
+        "android/app/build.gradle.kts": "34b6b761fd0d25e04fd9e4878240917a39941e93faa49485ecfe8abb4409213e",
         "android/build.gradle.kts": "6a26dba2cb8dfba1e74f540b0d17a89d96c1301d3c3bfda14348bed257fddcba",
         "android/gradle.properties": "0f82b18017fba6bb5ce3aa4b2d1a00c9382fc8aae7b1d9326e44b18abd66d80b",
         "android/gradle/wrapper/gradle-wrapper.properties": "b6af85f4d33860b32baaa0b95368061157e4374b190b81cb658f8757b2db88df",
-        "android/settings.gradle.kts": "8e9be126af89d95766e21a0c36ec21de5db01e1db1be819de4f352cb596726d2"
+        "android/settings.gradle.kts": "8859672a3e9024aae9262af12bd09b9870fd9e85abb20432e0bbc89433099658"
     },
     "lock_packages": [
         "_flutterfire_internals 1.4.0",
@@ -3713,9 +4473,13 @@
         "firebase_core_web 4.3.0",
         "firebase_crashlytics 6.2.0",
         "firebase_crashlytics_platform_interface 3.10.0",
+        "firebase_performance 0.12.3",
+        "firebase_performance_platform_interface 0.2.3+10",
+        "firebase_performance_web 0.1.11+16",
         "flutter 0.0.0",
         "flutter_driver 0.0.0",
         "flutter_test 0.0.0",
+        "flutter_web_plugins 0.0.0",
         "fuchsia_remote_debug_protocol 0.0.0",
         "integration_test 0.0.0",
         "leak_tracker 11.0.2",
@@ -3742,6 +4506,16 @@
         "web 1.1.2",
         "webdriver 3.2.0"
     ],
+    "optional_inputs": {
+        "android/app/google-services.json": "6513b8b00b0f5f111b2a2cc93d1cf5a479c4816de794a95fc43c45987da7de14",
+        "android/app/src/Debug/google-services.json": "absent",
+        "android/app/src/Profile/google-services.json": "absent",
+        "android/app/src/Release/google-services.json": "absent",
+        "android/app/src/debug/google-services.json": "absent",
+        "android/app/src/google-services.json": "absent",
+        "android/app/src/profile/google-services.json": "absent",
+        "android/app/src/release/google-services.json": "absent"
+    },
     "proguard_texts": {
         "flutter_proguard_rules.pro": "# Build the ephemeral app in a module project.\n# Prevents: Warning: library class <plugin-package> depends on program class io.flutter.plugin.**\n# This is due to plugins (libraries) depending on the embedding (the program jar)\n-dontwarn io.flutter.plugin.**\n\n# The android.** package is provided by the OS at runtime.\n-dontwarn android.**\n\n# In some cases, R8 is incorrectly stripping plugin classes. Keep\n# all implementations of FlutterPlugin until we can determine\n# why this is the case.\n# See https://github.com/flutter/flutter/issues/154580.\n-if class * implements io.flutter.embedding.engine.plugins.FlutterPlugin\n-keep,allowshrinking,allowobfuscation class <1>\n",
         "proguard-android-optimize.txt": "# This is a configuration file for ProGuard.\n# http://proguard.sourceforge.net/index.html#manual/usage.html\n#\n# Starting with version 2.2 of the Android plugin for Gradle, this file is distributed together with\n# the plugin and unpacked at build-time. The files in $ANDROID_HOME are no longer maintained and\n# will be ignored by new version of the Android plugin for Gradle.\n\n# Optimizations: If you don't want to optimize, use the proguard-android.txt configuration file\n# instead of this one, which turns off the optimization flags.\n-allowaccessmodification\n\n# Preserve some attributes that may be required for reflection.\n-keepattributes AnnotationDefault,\n                EnclosingMethod,\n                InnerClasses,\n                RuntimeVisibleAnnotations,\n                RuntimeVisibleParameterAnnotations,\n                RuntimeVisibleTypeAnnotations,\n                Signature\n\n-keep public class com.google.vending.licensing.ILicensingService\n-keep public class com.android.vending.licensing.ILicensingService\n-keep public class com.google.android.vending.licensing.ILicensingService\n-dontnote com.android.vending.licensing.ILicensingService\n-dontnote com.google.vending.licensing.ILicensingService\n-dontnote com.google.android.vending.licensing.ILicensingService\n\n# For native methods, see https://www.guardsquare.com/manual/configuration/examples#native\n-keepclasseswithmembernames,includedescriptorclasses class * {\n    native <methods>;\n}\n\n# Keep setters in Views so that animations can still work.\n-keepclassmembers public class * extends android.view.View {\n    void set*(***);\n    *** get*();\n}\n\n# We want to keep methods in Activity that could be used in the XML attribute onClick.\n-keepclassmembers class * extends android.app.Activity {\n    public void *(android.view.View);\n}\n\n# For enumeration classes, see https://www.guardsquare.com/manual/configuration/examples#enumerations\n-keepclassmembers enum * {\n    public static **[] values();\n    public static ** valueOf(java.lang.String);\n}\n\n-keepclassmembers class * implements android.os.Parcelable {\n    public static final ** CREATOR;\n}\n\n# Preserve annotated Javascript interface methods.\n-keepclassmembers class * {\n    @android.webkit.JavascriptInterface <methods>;\n}\n\n# The support libraries contains references to newer platform versions.\n# Don't warn about those in case this app is linking against an older\n# platform version. We know about them, and they are safe.\n-dontnote android.support.**\n-dontnote androidx.**\n-dontwarn android.support.**\n-dontwarn androidx.**\n\n# Understand the @Keep support annotation.\n-keep class android.support.annotation.Keep\n\n-keep @android.support.annotation.Keep class * {*;}\n\n-keepclasseswithmembers class * {\n    @android.support.annotation.Keep <methods>;\n}\n\n-keepclasseswithmembers class * {\n    @android.support.annotation.Keep <fields>;\n}\n\n-keepclasseswithmembers class * {\n    @android.support.annotation.Keep <init>(...);\n}\n\n# These classes are duplicated between android.jar and org.apache.http.legacy.jar.\n-dontnote org.apache.http.**\n-dontnote android.net.http.**\n\n# These classes are duplicated between android.jar and core-lambda-stubs.jar.\n-dontnote java.lang.invoke.**\n"
@@ -3787,6 +4561,7 @@
                 "com.android.build.gradle.internal.plugins.VersionCheckPlugin",
                 "com.flutter.gradle.FlutterPlugin",
                 "com.google.firebase.crashlytics.buildtools.gradle.CrashlyticsPlugin",
+                "com.google.firebase.perf.plugin.FirebasePerfPlugin",
                 "com.google.gms.googleservices.GoogleServicesPlugin",
                 "org.jetbrains.kotlin.gradle.plugin.BuildMetricsPlugin",
                 "org.jetbrains.kotlin.gradle.plugin.KotlinAndroidPluginWrapper"
@@ -3858,7 +4633,7 @@
                             "**.[xX][mM][fF]"
                         ]
                     },
-                    "compile": "cp_a92f43d0062f",
+                    "compile": "cp_357bacb731b1",
                     "consumer_proguard_files": [
 
                     ],
@@ -3885,6 +4660,9 @@
                         "targets": [
 
                         ]
+                    },
+                    "firebase_perf": {
+                        "instrumentation_enabled": true
                     },
                     "flavors": [
 
@@ -4019,7 +4797,7 @@
                             "value": "rdf-dummy"
                         }
                     },
-                    "runtime": "cp_04764eddd5bf",
+                    "runtime": "cp_ca6a1a6ce15a",
                     "shrink_resources": false,
                     "signing": {
                         "name": "debug"
@@ -4117,7 +4895,7 @@
                             "**.[xX][mM][fF]"
                         ]
                     },
-                    "compile": "cp_40ddfae6899c",
+                    "compile": "cp_78cfe8fc148f",
                     "consumer_proguard_files": [
 
                     ],
@@ -4144,6 +4922,9 @@
                         "targets": [
 
                         ]
+                    },
+                    "firebase_perf": {
+                        "instrumentation_enabled": false
                     },
                     "flavors": [
 
@@ -4278,7 +5059,7 @@
                             "value": "rdf-dummy"
                         }
                     },
-                    "runtime": "cp_1dee8a5a41cc",
+                    "runtime": "cp_d24eda8a8ef1",
                     "shrink_resources": false,
                     "signing": {
                         "name": "debug"
@@ -4749,6 +5530,91 @@
                                     "b76be38da54f972bc376ff3659494eebc718339ee4334d426bb4f52e59f5eae4"
                                 ],
                                 [
+                                    "com.google.firebase:firebase-perf:23.0.2",
+                                    0,
+                                    "24264905e74bdd9376bf28e69d74ae48c90694216fe2663693ebd6a153759e00"
+                                ],
+                                [
+                                    "com.google.firebase:firebase-config:24.0.2",
+                                    0,
+                                    "dc41d1529c67ca0e16190de5de61deec5e1cc37383eeb36e5c486641c2781672"
+                                ],
+                                [
+                                    "com.google.firebase:firebase-abt:24.0.0",
+                                    0,
+                                    "88cc0a0df2480d25d9afa06cf6131412157efd06a6dffe09d3db5dd94598f4c2"
+                                ],
+                                [
+                                    "com.google.protobuf:protobuf-javalite:4.36.2",
+                                    1,
+                                    "8f4f93d08cb37130ecb0bc69d376d7d27c36ff04ddb1bb27430b06caa9fa062e"
+                                ],
+                                [
+                                    "androidx.appcompat:appcompat:1.7.1",
+                                    0,
+                                    "2ad334a323b28046e89b738c77d184cb3dcca32a551ab048851b2fda23a3ba26"
+                                ],
+                                [
+                                    "androidx.appcompat:appcompat-resources:1.7.1",
+                                    0,
+                                    "8e2db31224ca53b108c784da2b361959062716d416b210cfef3d5a3828306df0"
+                                ],
+                                [
+                                    "androidx.vectordrawable:vectordrawable:1.1.0",
+                                    0,
+                                    "46fd633ac01b49b7fcabc263bf098c5a8b9e9a69774d234edcca04fb02df8e26"
+                                ],
+                                [
+                                    "androidx.vectordrawable:vectordrawable-animated:1.1.0",
+                                    0,
+                                    "76da2c502371d9c38054df5e2b248d00da87809ed058f3363eae87ce5e2403f8"
+                                ],
+                                [
+                                    "androidx.cursoradapter:cursoradapter:1.0.0",
+                                    0,
+                                    "a81c8fe78815fa47df5b749deb52727ad11f9397da58b16017f4eb2c11e28564"
+                                ],
+                                [
+                                    "androidx.drawerlayout:drawerlayout:1.0.0",
+                                    0,
+                                    "9402442cdc5a43cf62fb14f8cf98c63342d4d9d9b805c8033c6cf7e802749ac1"
+                                ],
+                                [
+                                    "androidx.emoji2:emoji2:1.3.0",
+                                    0,
+                                    "2bf23818b23a996ddaa1b5fd5bb32129daff6bbb2dce15166e2fccdd2010b1a5"
+                                ],
+                                [
+                                    "androidx.emoji2:emoji2-views-helper:1.3.0",
+                                    0,
+                                    "9a1351295a4f739df0efe8344adaa9afb34856c3af584d4a9afbec105a45b90b"
+                                ],
+                                [
+                                    "androidx.resourceinspection:resourceinspection-annotation:1.0.1",
+                                    0,
+                                    "8cff870ec6fb31db48a52f4a792335b4bf8de07e03bd37823181526433ccd5cb"
+                                ],
+                                [
+                                    "com.google.dagger:dagger:2.57.2",
+                                    1,
+                                    "f0becd6b5e98d56e6ec43f52de3288e1c560847cb81ec170ae44a1c02c0600f0"
+                                ],
+                                [
+                                    "jakarta.inject:jakarta.inject-api:2.0.1",
+                                    1,
+                                    "f7dc98062fccf14126abb751b64fab12c312566e8cbdc8483598bffcea93af7c"
+                                ],
+                                [
+                                    "org.jspecify:jspecify:1.0.0",
+                                    1,
+                                    "1fad6e6be7557781e4d33729d49ae1cdc8fdda6fe477bb0cc68ce351eafdfbab"
+                                ],
+                                [
+                                    "com.squareup.okhttp3:okhttp:4.12.0",
+                                    1,
+                                    "b1050081b14bb7a3a7e55a4d3ef01b5dcfabc453b4573a4fc019767191d5f4e0"
+                                ],
+                                [
                                     "io.flutter:flutter_embedding_release:1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7",
                                     2,
                                     "80e643a0636f8e1fc7269cfc6ae573bdc8e3941251e72b4dce30d6dcd14d4c5b"
@@ -4777,11 +5643,6 @@
                                     "androidx.exifinterface:exifinterface:1.4.1",
                                     0,
                                     "17e17a6b86bb54074d3a7ecfa695ab920eaff4cf667a8371ed82e377580cfcf6"
-                                ],
-                                [
-                                    "org.jspecify:jspecify:1.0.0",
-                                    1,
-                                    "1fad6e6be7557781e4d33729d49ae1cdc8fdda6fe477bb0cc68ce351eafdfbab"
                                 ]
                             ],
                             "library_dependencies": [
@@ -4811,8 +5672,10 @@
                                     [
                                         8,
                                         69,
+                                        82,
                                         72,
-                                        74
+                                        74,
+                                        83
                                     ]
                                 ],
                                 [
@@ -5537,6 +6400,157 @@
                                 [
                                     82,
                                     [
+                                        47,
+                                        71,
+                                        8,
+                                        46,
+                                        83,
+                                        74,
+                                        70,
+                                        75,
+                                        17,
+                                        29,
+                                        14,
+                                        85,
+                                        0,
+                                        86,
+                                        76,
+                                        95,
+                                        98
+                                    ]
+                                ],
+                                [
+                                    83,
+                                    [
+                                        80,
+                                        47,
+                                        71,
+                                        84,
+                                        81,
+                                        8,
+                                        46,
+                                        74,
+                                        14,
+                                        0,
+                                        17
+                                    ]
+                                ],
+                                [
+                                    84,
+                                    [
+                                        15,
+                                        81,
+                                        2
+                                    ]
+                                ],
+                                [
+                                    86,
+                                    [
+                                        42,
+                                        17,
+                                        87,
+                                        16,
+                                        19,
+                                        37,
+                                        90,
+                                        91,
+                                        92,
+                                        93,
+                                        41,
+                                        24,
+                                        35,
+                                        39,
+                                        94,
+                                        38,
+                                        0,
+                                        87
+                                    ]
+                                ],
+                                [
+                                    87,
+                                    [
+                                        17,
+                                        16,
+                                        19,
+                                        88,
+                                        89,
+                                        86
+                                    ]
+                                ],
+                                [
+                                    88,
+                                    [
+                                        17,
+                                        19,
+                                        16
+                                    ]
+                                ],
+                                [
+                                    89,
+                                    [
+                                        88,
+                                        23,
+                                        16
+                                    ]
+                                ],
+                                [
+                                    90,
+                                    [
+                                        17
+                                    ]
+                                ],
+                                [
+                                    91,
+                                    [
+                                        17,
+                                        19,
+                                        45
+                                    ]
+                                ],
+                                [
+                                    92,
+                                    [
+                                        17,
+                                        16,
+                                        19,
+                                        29,
+                                        30,
+                                        93
+                                    ]
+                                ],
+                                [
+                                    93,
+                                    [
+                                        16,
+                                        19,
+                                        92,
+                                        92
+                                    ]
+                                ],
+                                [
+                                    94,
+                                    [
+                                        17
+                                    ]
+                                ],
+                                [
+                                    95,
+                                    [
+                                        96,
+                                        48,
+                                        97
+                                    ]
+                                ],
+                                [
+                                    98,
+                                    [
+                                        58,
+                                        2
+                                    ]
+                                ],
+                                [
+                                    99,
+                                    [
                                         27,
                                         28,
                                         29,
@@ -5545,45 +6559,45 @@
                                         17,
                                         31,
                                         19,
-                                        83,
-                                        86,
-                                        87
+                                        100,
+                                        103,
+                                        104
                                     ]
                                 ],
                                 [
-                                    83,
+                                    100,
                                     [
                                         19,
-                                        84,
+                                        101,
                                         0,
                                         10,
-                                        84
+                                        101
                                     ]
                                 ],
                                 [
-                                    84,
+                                    101,
                                     [
                                         17,
                                         16,
                                         19,
-                                        85,
+                                        102,
                                         0,
                                         13,
-                                        83
+                                        100
                                     ]
                                 ],
                                 [
-                                    85,
+                                    102,
                                     [
                                         17,
                                         0
                                     ]
                                 ],
                                 [
-                                    87,
+                                    104,
                                     [
                                         17,
-                                        88
+                                        97
                                     ]
                                 ]
                             ],
@@ -5595,8 +6609,9 @@
                                 7,
                                 8,
                                 17,
-                                82,
-                                69
+                                99,
+                                69,
+                                82
                             ],
                             "repositories": [
                                 [
@@ -5610,6 +6625,14 @@
                                 [
                                     "maven",
                                     "https://storage.googleapis.com/download.flutter.io"
+                                ],
+                                [
+                                    "maven",
+                                    "https://dl.google.com/dl/android/maven2/"
+                                ],
+                                [
+                                    "maven",
+                                    "https://repo.maven.apache.org/maven2/"
                                 ],
                                 [
                                     "maven",
@@ -5677,7 +6700,7 @@
                             "**.[xX][mM][fF]"
                         ]
                     },
-                    "compile": "cp_a1e1435f423b",
+                    "compile": "cp_4d635a7c8737",
                     "consumer_proguard_files": [
 
                     ],
@@ -5704,6 +6727,9 @@
                         "targets": [
 
                         ]
+                    },
+                    "firebase_perf": {
+                        "instrumentation_enabled": true
                     },
                     "flavors": [
 
@@ -5839,7 +6865,7 @@
                             "value": "rdf-dummy"
                         }
                     },
-                    "runtime": "cp_e75528991e7c",
+                    "runtime": "cp_36609521d18f",
                     "shrink_resources": true,
                     "signing": {
                         "name": "debug"
@@ -6904,6 +7930,512 @@
                 }
             }
         },
+        ":firebase_performance": {
+            "build_features": {
+                "buildConfig": true
+            },
+            "build_tools": "36.0.0",
+            "build_types": [
+                {
+                    "crunch_pngs": false,
+                    "debuggable": true,
+                    "minify": false,
+                    "name": "debug",
+                    "shrink_resources": false
+                },
+                {
+                    "crunch_pngs": false,
+                    "debuggable": true,
+                    "minify": false,
+                    "name": "profile",
+                    "shrink_resources": false
+                },
+                {
+                    "crunch_pngs": true,
+                    "debuggable": false,
+                    "minify": false,
+                    "name": "release",
+                    "shrink_resources": false
+                }
+            ],
+            "compile_sdk": "android-34",
+            "dir": "pub:hosted/pub.dev/firebase_performance-0.12.3/android",
+            "gradle_plugins": [
+                "com.android.build.gradle.LibraryPlugin",
+                "com.android.build.gradle.api.AndroidBasePlugin",
+                "com.android.build.gradle.internal.plugins.LibraryPlugin",
+                "com.android.build.gradle.internal.plugins.VersionCheckPlugin",
+                "org.jetbrains.kotlin.gradle.plugin.BuildMetricsPlugin",
+                "org.jetbrains.kotlin.gradle.plugin.KotlinAndroidPluginWrapper"
+            ],
+            "java": {
+                "core_library_desugaring": false,
+                "source": "17",
+                "target": "17"
+            },
+            "namespace": "io.flutter.plugins.firebase.performance",
+            "ndk_version": "28.2.13676358",
+            "non_final_res_ids": true,
+            "type": "library",
+            "variants": {
+                "debug": {
+                    "annotation_processor_args": {
+
+                    },
+                    "build_config_fields": {
+                        "LIBRARY_NAME": {
+                            "type": "String",
+                            "value": "\"flutter-fire-perf\""
+                        },
+                        "LIBRARY_VERSION": {
+                            "type": "String",
+                            "value": "\"0.12.3\""
+                        }
+                    },
+                    "build_type": "debug",
+                    "compile": "cp_75dfb2c5bd10",
+                    "consumer_proguard_files": [
+
+                    ],
+                    "debuggable": true,
+                    "flavors": [
+
+                    ],
+                    "javac_args": [
+                        "-XDstringConcat=inline"
+                    ],
+                    "kotlin": {
+                        "all_warnings_as_errors": false,
+                        "api_version": null,
+                        "free_compiler_args": [
+
+                        ],
+                        "jvm_target": "17",
+                        "language_version": null,
+                        "module_name": "io.flutter.plugins.firebaseperformance:firebase_performance_debug",
+                        "opt_in": [
+
+                        ],
+                        "plugin_jars": [
+
+                        ],
+                        "plugin_options": [
+
+                        ]
+                    },
+                    "ksp_args": {
+
+                    },
+                    "manifest_placeholders": {
+
+                    },
+                    "max_sdk": null,
+                    "min_sdk": 24,
+                    "namespace": "io.flutter.plugins.firebase.performance",
+                    "ndk_abi_filters": [
+
+                    ],
+                    "packaging": {
+                        "dex_use_legacy": null,
+                        "excludes": [
+                            "**/*.kotlin_metadata",
+                            "**/*~",
+                            "**/.*",
+                            "**/.*/**",
+                            "**/.svn/**",
+                            "**/CVS/**",
+                            "**/SCCS/**",
+                            "**/_*",
+                            "**/_*/**",
+                            "**/about.html",
+                            "**/overview.html",
+                            "**/package.html",
+                            "**/picasa.ini",
+                            "**/protobuf.meta",
+                            "**/thumbs.db",
+                            "/LICENSE",
+                            "/LICENSE.txt",
+                            "/META-INF/**/MANIFEST.MF",
+                            "/META-INF/*.DSA",
+                            "/META-INF/*.EC",
+                            "/META-INF/*.RSA",
+                            "/META-INF/*.SF",
+                            "/META-INF/LICENSE",
+                            "/META-INF/LICENSE.txt",
+                            "/META-INF/MANIFEST.MF",
+                            "/META-INF/NOTICE",
+                            "/META-INF/NOTICE.txt",
+                            "/META-INF/com.android.tools/**",
+                            "/META-INF/maven/**",
+                            "/META-INF/proguard/*",
+                            "/NOTICE",
+                            "/NOTICE.txt"
+                        ],
+                        "jni_excludes": [
+
+                        ],
+                        "jni_pick_firsts": [
+
+                        ],
+                        "jni_use_legacy": null,
+                        "merges": [
+                            "/META-INF/services/**",
+                            "jacoco-agent.properties"
+                        ],
+                        "pick_firsts": [
+
+                        ]
+                    },
+                    "proguard_files": [
+
+                    ],
+                    "res_values": {
+
+                    },
+                    "runtime": "cp_0b4345cca300",
+                    "sources": {
+                        "aidl": [
+
+                        ],
+                        "assets": [
+
+                        ],
+                        "baseline_profiles": [
+
+                        ],
+                        "java": [
+                            "pub:hosted/pub.dev/firebase_performance-0.12.3/android/src/main/kotlin"
+                        ],
+                        "java_resources": [
+
+                        ],
+                        "jni_libs": [
+
+                        ],
+                        "kotlin": [
+                            "pub:hosted/pub.dev/firebase_performance-0.12.3/android/src/main/kotlin"
+                        ],
+                        "manifests": [
+                            "pub:hosted/pub.dev/firebase_performance-0.12.3/android/src/main/AndroidManifest.xml"
+                        ],
+                        "res": [
+
+                        ],
+                        "shaders": [
+
+                        ],
+                        "startup_profiles": [
+
+                        ]
+                    },
+                    "target_sdk": 34
+                },
+                "profile": {
+                    "annotation_processor_args": {
+
+                    },
+                    "build_config_fields": {
+                        "LIBRARY_NAME": {
+                            "type": "String",
+                            "value": "\"flutter-fire-perf\""
+                        },
+                        "LIBRARY_VERSION": {
+                            "type": "String",
+                            "value": "\"0.12.3\""
+                        }
+                    },
+                    "build_type": "profile",
+                    "compile": "cp_6a06fbb37e13",
+                    "consumer_proguard_files": [
+
+                    ],
+                    "debuggable": true,
+                    "flavors": [
+
+                    ],
+                    "javac_args": [
+                        "-XDstringConcat=inline"
+                    ],
+                    "kotlin": {
+                        "all_warnings_as_errors": false,
+                        "api_version": null,
+                        "free_compiler_args": [
+
+                        ],
+                        "jvm_target": "17",
+                        "language_version": null,
+                        "module_name": "io.flutter.plugins.firebaseperformance:firebase_performance_profile",
+                        "opt_in": [
+
+                        ],
+                        "plugin_jars": [
+
+                        ],
+                        "plugin_options": [
+
+                        ]
+                    },
+                    "ksp_args": {
+
+                    },
+                    "manifest_placeholders": {
+
+                    },
+                    "max_sdk": null,
+                    "min_sdk": 24,
+                    "namespace": "io.flutter.plugins.firebase.performance",
+                    "ndk_abi_filters": [
+
+                    ],
+                    "packaging": {
+                        "dex_use_legacy": null,
+                        "excludes": [
+                            "**/*.kotlin_metadata",
+                            "**/*~",
+                            "**/.*",
+                            "**/.*/**",
+                            "**/.svn/**",
+                            "**/CVS/**",
+                            "**/SCCS/**",
+                            "**/_*",
+                            "**/_*/**",
+                            "**/about.html",
+                            "**/overview.html",
+                            "**/package.html",
+                            "**/picasa.ini",
+                            "**/protobuf.meta",
+                            "**/thumbs.db",
+                            "/LICENSE",
+                            "/LICENSE.txt",
+                            "/META-INF/**/MANIFEST.MF",
+                            "/META-INF/*.DSA",
+                            "/META-INF/*.EC",
+                            "/META-INF/*.RSA",
+                            "/META-INF/*.SF",
+                            "/META-INF/LICENSE",
+                            "/META-INF/LICENSE.txt",
+                            "/META-INF/MANIFEST.MF",
+                            "/META-INF/NOTICE",
+                            "/META-INF/NOTICE.txt",
+                            "/META-INF/com.android.tools/**",
+                            "/META-INF/maven/**",
+                            "/META-INF/proguard/*",
+                            "/NOTICE",
+                            "/NOTICE.txt"
+                        ],
+                        "jni_excludes": [
+
+                        ],
+                        "jni_pick_firsts": [
+
+                        ],
+                        "jni_use_legacy": null,
+                        "merges": [
+                            "/META-INF/services/**",
+                            "jacoco-agent.properties"
+                        ],
+                        "pick_firsts": [
+
+                        ]
+                    },
+                    "proguard_files": [
+
+                    ],
+                    "res_values": {
+
+                    },
+                    "runtime": "cp_ba9abf5e693e",
+                    "sources": {
+                        "aidl": [
+
+                        ],
+                        "assets": [
+
+                        ],
+                        "baseline_profiles": [
+
+                        ],
+                        "java": [
+                            "pub:hosted/pub.dev/firebase_performance-0.12.3/android/src/main/kotlin"
+                        ],
+                        "java_resources": [
+
+                        ],
+                        "jni_libs": [
+
+                        ],
+                        "kotlin": [
+                            "pub:hosted/pub.dev/firebase_performance-0.12.3/android/src/main/kotlin"
+                        ],
+                        "manifests": [
+                            "pub:hosted/pub.dev/firebase_performance-0.12.3/android/src/main/AndroidManifest.xml"
+                        ],
+                        "res": [
+
+                        ],
+                        "shaders": [
+
+                        ],
+                        "startup_profiles": [
+
+                        ]
+                    },
+                    "target_sdk": 34
+                },
+                "release": {
+                    "annotation_processor_args": {
+
+                    },
+                    "build_config_fields": {
+                        "LIBRARY_NAME": {
+                            "type": "String",
+                            "value": "\"flutter-fire-perf\""
+                        },
+                        "LIBRARY_VERSION": {
+                            "type": "String",
+                            "value": "\"0.12.3\""
+                        }
+                    },
+                    "build_type": "release",
+                    "compile": "cp_b730d138f828",
+                    "consumer_proguard_files": [
+
+                    ],
+                    "debuggable": false,
+                    "flavors": [
+
+                    ],
+                    "javac_args": [
+                        "-XDstringConcat=inline"
+                    ],
+                    "kotlin": {
+                        "all_warnings_as_errors": false,
+                        "api_version": null,
+                        "free_compiler_args": [
+
+                        ],
+                        "jvm_target": "17",
+                        "language_version": null,
+                        "module_name": "io.flutter.plugins.firebaseperformance:firebase_performance_release",
+                        "opt_in": [
+
+                        ],
+                        "plugin_jars": [
+
+                        ],
+                        "plugin_options": [
+
+                        ]
+                    },
+                    "ksp_args": {
+
+                    },
+                    "manifest_placeholders": {
+
+                    },
+                    "max_sdk": null,
+                    "min_sdk": 24,
+                    "namespace": "io.flutter.plugins.firebase.performance",
+                    "ndk_abi_filters": [
+
+                    ],
+                    "packaging": {
+                        "dex_use_legacy": null,
+                        "excludes": [
+                            "**/*.kotlin_metadata",
+                            "**/*~",
+                            "**/.*",
+                            "**/.*/**",
+                            "**/.svn/**",
+                            "**/CVS/**",
+                            "**/SCCS/**",
+                            "**/_*",
+                            "**/_*/**",
+                            "**/about.html",
+                            "**/overview.html",
+                            "**/package.html",
+                            "**/picasa.ini",
+                            "**/protobuf.meta",
+                            "**/thumbs.db",
+                            "/LICENSE",
+                            "/LICENSE.txt",
+                            "/META-INF/**/MANIFEST.MF",
+                            "/META-INF/*.DSA",
+                            "/META-INF/*.EC",
+                            "/META-INF/*.RSA",
+                            "/META-INF/*.SF",
+                            "/META-INF/LICENSE",
+                            "/META-INF/LICENSE.txt",
+                            "/META-INF/MANIFEST.MF",
+                            "/META-INF/NOTICE",
+                            "/META-INF/NOTICE.txt",
+                            "/META-INF/com.android.tools/**",
+                            "/META-INF/maven/**",
+                            "/META-INF/proguard/*",
+                            "/NOTICE",
+                            "/NOTICE.txt"
+                        ],
+                        "jni_excludes": [
+
+                        ],
+                        "jni_pick_firsts": [
+
+                        ],
+                        "jni_use_legacy": null,
+                        "merges": [
+                            "/META-INF/services/**",
+                            "jacoco-agent.properties"
+                        ],
+                        "pick_firsts": [
+
+                        ]
+                    },
+                    "proguard_files": [
+
+                    ],
+                    "res_values": {
+
+                    },
+                    "runtime": "cp_5fd69cbb2ee5",
+                    "sources": {
+                        "aidl": [
+
+                        ],
+                        "assets": [
+
+                        ],
+                        "baseline_profiles": [
+
+                        ],
+                        "java": [
+                            "pub:hosted/pub.dev/firebase_performance-0.12.3/android/src/main/kotlin"
+                        ],
+                        "java_resources": [
+
+                        ],
+                        "jni_libs": [
+
+                        ],
+                        "kotlin": [
+                            "pub:hosted/pub.dev/firebase_performance-0.12.3/android/src/main/kotlin"
+                        ],
+                        "manifests": [
+                            "pub:hosted/pub.dev/firebase_performance-0.12.3/android/src/main/AndroidManifest.xml"
+                        ],
+                        "res": [
+
+                        ],
+                        "shaders": [
+
+                        ],
+                        "startup_profiles": [
+
+                        ]
+                    },
+                    "target_sdk": 34
+                }
+            }
+        },
         ":integration_test": {
             "build_features": {
 
@@ -7253,6 +8785,10 @@
         "firebase_crashlytics-6.2.0": {
             "host": "pub.dev",
             "sha256": "5163c65560e8fde924d1cbdaa8f530bf70f52fca669804d4ddc3da714fa1ba26"
+        },
+        "firebase_performance-0.12.3": {
+            "host": "pub.dev",
+            "sha256": "c451f186bc2a8ea823004840d1468b005ef4c9d83c5472bda025d5f61b0847a7"
         }
     },
     "pubspec_version_markers": {

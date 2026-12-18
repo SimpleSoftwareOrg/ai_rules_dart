@@ -304,7 +304,7 @@ def _multi_abi_filegroup_test_impl(ctx):
     asserts.equals(env, len(expected), len({b: True for b in basenames}), "expected distinct basenames, got %s" % (basenames,))
     return analysistest.end(env)
 
-def _make_platform_outputs_test(platform_label):
+def _make_platform_outputs_test(platform_label, extra_config = {}):
     return analysistest.make(
         _platform_outputs_test_impl,
         attrs = {
@@ -312,7 +312,7 @@ def _make_platform_outputs_test(platform_label):
             "expected_map": attr.string(mandatory = True),
             "check_provider": attr.bool(default = False),
         },
-        config_settings = _FASTBUILD | {"//command_line_option:platforms": str(Label(platform_label))},
+        config_settings = _FASTBUILD | {"//command_line_option:platforms": str(Label(platform_label))} | extra_config,
     )
 
 _FASTBUILD = {
@@ -324,6 +324,18 @@ _android_arm_outputs_test = _make_platform_outputs_test("//flutter/platforms:and
 _android_arm64_outputs_test = _make_platform_outputs_test("//flutter/platforms:android_arm64")
 _android_x64_outputs_test = _make_platform_outputs_test("//flutter/platforms:android_x64")
 _linux_x64_outputs_test = _make_platform_outputs_test("//flutter/platforms:linux_x64")
+_ios_arm64_outputs_test = _make_platform_outputs_test(
+    "//flutter/platforms:ios_arm64",
+    {"//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:macos_arm64"))]},
+)
+_macos_arm64_outputs_test = _make_platform_outputs_test(
+    "//flutter/platforms:macos_arm64",
+    {"//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:macos_arm64"))]},
+)
+_macos_x64_outputs_test = _make_platform_outputs_test(
+    "//flutter/platforms:macos_x64",
+    {"//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:macos_x64"))]},
+)
 
 _multi_abi_filegroup_test = analysistest.make(
     _multi_abi_filegroup_test_impl,
@@ -1073,6 +1085,30 @@ def aot_flags_test_suite(name):
         check_provider = True,
         target_compatible_with = ["@platforms//os:linux"],
     )
+    _ios_arm64_outputs_test(
+        name = name + "_app_ios_arm64_outputs",
+        target_under_test = ":_flags_application_obf_split",
+        expected_symbols = "_flags_application_obf_split.ios-arm64.symbols",
+        expected_map = "_flags_application_obf_split.ios-arm64.obfuscation_map.json",
+        check_provider = True,
+        target_compatible_with = HOST_COMPATIBLE,
+    )
+    _macos_arm64_outputs_test(
+        name = name + "_app_macos_arm64_outputs",
+        target_under_test = ":_flags_application_obf_split",
+        expected_symbols = "_flags_application_obf_split.darwin-arm64.symbols",
+        expected_map = "_flags_application_obf_split.darwin-arm64.obfuscation_map.json",
+        check_provider = True,
+        target_compatible_with = HOST_COMPATIBLE,
+    )
+    _macos_x64_outputs_test(
+        name = name + "_app_macos_x64_outputs",
+        target_under_test = ":_flags_application_obf_split",
+        expected_symbols = "_flags_application_obf_split.darwin-x86_64.symbols",
+        expected_map = "_flags_application_obf_split.darwin-x86_64.obfuscation_map.json",
+        check_provider = True,
+        target_compatible_with = HOST_COMPATIBLE,
+    )
     _multi_abi_filegroup_test(
         name = name + "_android_3abi_debug_info",
         target_under_test = ":_flags_android_3abi_debug_info",
@@ -1170,6 +1206,9 @@ def aot_flags_test_suite(name):
             ":" + name + "_app_android_x64_outputs",
             ":" + name + "_app_second_android_arm64_outputs",
             ":" + name + "_app_linux_x64_outputs",
+            ":" + name + "_app_ios_arm64_outputs",
+            ":" + name + "_app_macos_arm64_outputs",
+            ":" + name + "_app_macos_x64_outputs",
             ":" + name + "_android_3abi_debug_info",
             ":" + name + "_android_3abi_obfuscation_map",
             ":" + name + "_platform_arch_unit",

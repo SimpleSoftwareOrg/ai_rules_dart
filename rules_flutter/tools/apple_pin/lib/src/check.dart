@@ -21,6 +21,7 @@ class AppState {
     required this.podfile,
     required this.plugins,
     required this.pods,
+    this.pluginRefs = const {},
   });
 
   /// The bytes of `ios/Podfile`.
@@ -29,6 +30,9 @@ class AppState {
   /// The plugins with an iOS side (`.flutter-plugins-dependencies`), with their versions in
   /// `pubspec.lock`; `null` for a plugin the lock does not name.
   final Map<String, String?> plugins;
+
+  /// The locked `resolved-ref` commits of git plugins among [plugins] in `pubspec.lock`.
+  final Map<String, String> pluginRefs;
 
   /// The pods of `ios/Podfile.lock` by root name, with their versions; `null` when there is no
   /// `Podfile.lock`.
@@ -55,6 +59,13 @@ List<String> staleness(Map<String, Object?> model, AppState now) {
       now: now.plugins,
       what: 'plugin',
       where: 'pubspec.lock',
+    ),
+  );
+  lines.addAll(
+    _compareGitRefs(
+      pinned: _gitRefs(model['pub_packages']),
+      now: now.pluginRefs,
+      common: pinnedPlugins.keys.where(now.plugins.containsKey),
     ),
   );
 
@@ -118,6 +129,47 @@ Map<String, String?> _versions(Object? packages) {
     result['$key'] = version is String ? version : null;
   }
   return result;
+}
+
+Map<String, String> _gitRefs(Object? packages) {
+  final result = <String, String>{};
+  if (packages is! Map) return result;
+  for (final MapEntry<Object?, Object?>(:key, :value) in packages.entries) {
+    if (value is Map &&
+        value['source'] == 'git' &&
+        value['resolved-ref'] is String) {
+      result['$key'] = value['resolved-ref']! as String;
+    }
+  }
+  return result;
+}
+
+List<String> _compareGitRefs({
+  required Map<String, String> pinned,
+  required Map<String, String> now,
+  required Iterable<String> common,
+}) {
+  final lines = <String>[];
+  final List<String> names = common.toList()..sort();
+  for (final name in names) {
+    final String? pinnedRef = pinned[name];
+    final String? nowRef = now[name];
+    if (pinnedRef == null && nowRef == null) continue;
+    if (pinnedRef == null) {
+      lines.add(
+        'plugin $name is a git dependency ($nowRef) in pubspec.lock (the model was not pinned from git)',
+      );
+    } else if (nowRef == null) {
+      lines.add(
+        'plugin $name is no longer a git dependency in pubspec.lock (the model has $pinnedRef)',
+      );
+    } else if (pinnedRef != nowRef) {
+      lines.add(
+        'plugin $name is at commit $nowRef in pubspec.lock (the model has $pinnedRef)',
+      );
+    }
+  }
+  return lines;
 }
 
 List<String> _compare({

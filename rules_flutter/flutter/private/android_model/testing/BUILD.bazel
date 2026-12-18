@@ -132,6 +132,20 @@ java_test(
     use_testrunner = False,
 )
 
+# `bazel run //:<app>_crashlytics_upload` against fake `firebase` scripts: command formatting,
+# `--dry-run`, `--app` override, paths with spaces, multi-ABI symbol staging, R8 off, Windows `.cmd`.
+java_test(
+    name = "crashlytics_upload_test",
+    size = "small",
+    srcs = [
+        "CrashlyticsUploadTest.java",
+        "//flutter/private/android_model/tools:CrashlyticsUpload.java",
+    ],
+    javacopts = ["-XepDisableAllChecks"],
+    main_class = "rules_flutter.android.CrashlyticsUploadTest",
+    use_testrunner = False,
+)
+
 # What `android_pin --check` compares: the pin file without the lock's packages; the version markers
 # in local.properties during the Gradle run, and the file's own bytes after it, also after a killed run
 # and with two runs at once; checked on every host.
@@ -159,6 +173,26 @@ java_test(
     data = ["//flutter/private/android_model/tools:model.init.gradle"],
     javacopts = ["-XepDisableAllChecks"],
     main_class = "rules_flutter.android.GradlePluginsTest",
+    use_testrunner = False,
+)
+
+# The pubspec.lock git line reader and checkout mapping (`RdfGitLock` in model.init.gradle).
+genrule(
+    name = "rdf_git_lock_java",
+    srcs = ["//flutter/private/android_model/tools:model.init.gradle"],
+    outs = ["RdfGitLock.java"],
+    cmd = "(echo 'package rules_flutter.android;'; awk '/\\/\\/ --- RdfGitLock ---/{f=1;next}/\\/\\/ --- end RdfGitLock ---/{f=0}f{if(!s && /^class /){sub(/^class /, \"public class \"); s=1} print}' $<) > $@",
+)
+
+java_test(
+    name = "git_lock_test",
+    size = "small",
+    srcs = [
+        "GitLockTest.java",
+        ":rdf_git_lock_java",
+    ],
+    javacopts = ["-XepDisableAllChecks"],
+    main_class = "rules_flutter.android.GitLockTest",
     use_testrunner = False,
 )
 
@@ -230,4 +264,33 @@ exports_files(
         "//docs:__pkg__",
         "//flutter/tests:__pkg__",
     ],
+)
+
+# Parallel deflate of the release app bundle's entries: byte-for-byte parity with ZipOutputStream,
+# order and DOS timestamps preserved, and zip64/error guards; checked on every host.
+java_test(
+    name = "bundle_deflate_test",
+    size = "small",
+    srcs = [
+        "BundleDeflateTest.java",
+        "//flutter/private/android_model/tools:BundleDeflate.java",
+        "//flutter/private/android_model/tools:ZipArchive.java",
+    ],
+    javacopts = ["-XepDisableAllChecks"],
+    main_class = "rules_flutter.android.BundleDeflateTest",
+    use_testrunner = False,
+)
+
+# Multiplex worker loop: requestId round-trip, concurrent execution, per-request System.out/err
+# isolation, error isolation, singleplex fallback, cancellation, and thread interrupt cleanup.
+java_test(
+    name = "worker_loop_test",
+    size = "small",
+    srcs = [
+        "WorkerLoopTest.java",
+        "//flutter/private/android_model/tools:WorkerLoop.java",
+    ],
+    javacopts = ["-XepDisableAllChecks"],
+    main_class = "rules_flutter.android.WorkerLoopTest",
+    use_testrunner = False,
 )

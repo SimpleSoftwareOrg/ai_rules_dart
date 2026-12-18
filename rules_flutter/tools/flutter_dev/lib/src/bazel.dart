@@ -27,6 +27,9 @@ String get devPackagesAspect =>
 /// The profile-mode flag of the rules.
 String get profileFlag => '--$_rules//flutter:profile';
 
+/// The Android debug ABI narrowing flag of the rules.
+String get androidAbisFlag => '--$_rules//flutter:android_abis';
+
 /// The output group with each application's package config and description.
 const String stockDevGroup = 'flutter_stock_dev';
 
@@ -36,6 +39,9 @@ const String generatedGroup = 'flutter_stock_dev_generated';
 /// The output group with a debug application's kernel and its defines file, which the stock
 /// compiler starts from.
 const String seedGroup = 'flutter_stock_dev_seed';
+
+/// The output group with a debug Android app's seed APK and its matching seed kernel.
+const String seedApkGroup = 'flutter_stock_dev_seed_apk';
 
 /// The output group of [devPackagesAspect]: one JSON file per package.
 const String devPackagesGroup = 'flutter_stock_dev_packages';
@@ -51,6 +57,7 @@ class Bazel {
     required this.terminal,
     required this.environment,
     required this.scratch,
+    this.androidAbi,
   });
 
   /// The Bazel client.
@@ -71,12 +78,19 @@ class Bazel {
   /// `--bazel-arg` values.
   final List<String> extraArgs;
 
+  /// Connected Android device ABI passed to debug builds, or null.
+  final String? androidAbi;
+
   /// True when the user watches a terminal: Bazel then writes its progress there directly. In
   /// `--machine` mode stdout belongs to the protocol, so Bazel's output goes to stderr.
   final bool terminal;
 
   List<String> get _modeArgs => switch (mode) {
-    Mode.debug => const <String>['-c', 'dbg'],
+    Mode.debug => <String>[
+      '-c',
+      'dbg',
+      if (androidAbi != null) '$androidAbisFlag=$androidAbi',
+    ],
     Mode.profile => <String>['-c', 'opt', profileFlag],
     Mode.release => const <String>['-c', 'opt'],
   };
@@ -200,6 +214,7 @@ class AppInfo {
     required this.flutterVersion,
     required this.packageConfig,
     this.pubPackagesFile,
+    this.pathPackages = const <String, String>{},
     this.kernel,
     this.defines,
     this.main,
@@ -237,6 +252,7 @@ class AppInfo {
     final defines = json['defines'] as List<Object?>?;
     final definesFile = json['definesFile'] as String?;
     final pubPackagesFile = json['pubPackagesFile'] as String?;
+    final pathPackages = json['pathPackages'] as Map<String, Object?>?;
     final webDefines = json['webDefines'] as Map<String, Object?>?;
     return AppInfo(
       label: normalizeLabel(json['label']! as String),
@@ -246,6 +262,12 @@ class AppInfo {
       pubPackagesFile: pubPackagesFile == null
           ? null
           : outputs.absolute(pubPackagesFile),
+      pathPackages: pathPackages == null
+          ? const <String, String>{}
+          : <String, String>{
+              for (final MapEntry<String, Object?> e in pathPackages.entries)
+                if (e.value is String) e.key: e.value! as String,
+            },
       main: json['main'] as String?,
       isWeb: json['web'] == true,
       webDefines: webDefines == null
@@ -289,6 +311,9 @@ class AppInfo {
 
   /// The absolute path of the JSON-lines file of `pub_packages` entries, or null when unset.
   final String? pubPackagesFile;
+
+  /// Workspace-relative source directories of hub `path:` packages, keyed by package name.
+  final Map<String, String> pathPackages;
 
   /// Its debug kernel; null outside a debug build or on a web bundle.
   final SeedKernel? kernel;

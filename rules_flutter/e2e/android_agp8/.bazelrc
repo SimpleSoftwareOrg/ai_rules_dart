@@ -1,7 +1,8 @@
-# Use a remote JDK so the build works without a local Java installation.
-common --java_runtime_version=remotejdk_25
-common --tool_java_language_version=25
-common --tool_java_runtime_version=remotejdk_25
+# Use a remote JDK so the build works without a local Java installation, and
+# keep Java 21 exercised alongside the automatic JDK 17 minimum and JDK 25.
+common --java_runtime_version=remotejdk_21
+common --tool_java_language_version=21
+common --tool_java_runtime_version=remotejdk_21
 
 try-import %workspace%/.bazelrc.user
 

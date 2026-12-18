@@ -71,14 +71,18 @@ def _drive_device(ctx, workspace_name, android_package):
         # The whole APK of an app built from the pinned Gradle model (`<name>_apk`), which names
         # its own application id.
         apk = ctx.attr.app[RdfApkInfo].apk
+        snapshot_files = ctx.files._android_emulator_snapshot
+        android_env = {
+            "FLUTTER_DRIVE_ANDROID_ADB": runfiles_path(ctx.file._android_adb, workspace_name),
+            "FLUTTER_DRIVE_ANDROID_APK": runfiles_path(apk, workspace_name),
+            "FLUTTER_DRIVE_ANDROID_EMULATOR": runfiles_path(ctx.file._android_emulator, workspace_name),
+            "FLUTTER_DRIVE_ANDROID_PACKAGE": android_package or ctx.attr.app[RdfApkInfo].application_id,
+        }
+        if snapshot_files:
+            android_env["FLUTTER_DRIVE_ANDROID_SNAPSHOT"] = runfiles_path(snapshot_files[0], workspace_name)
         return struct(
-            env = {
-                "FLUTTER_DRIVE_ANDROID_ADB": runfiles_path(ctx.file._android_adb, workspace_name),
-                "FLUTTER_DRIVE_ANDROID_APK": runfiles_path(apk, workspace_name),
-                "FLUTTER_DRIVE_ANDROID_EMULATOR": runfiles_path(ctx.file._android_emulator, workspace_name),
-                "FLUTTER_DRIVE_ANDROID_PACKAGE": android_package or ctx.attr.app[RdfApkInfo].application_id,
-            },
-            files = [apk, ctx.file._android_emulator, ctx.file._android_adb],
+            env = android_env,
+            files = [apk, ctx.file._android_emulator, ctx.file._android_adb] + snapshot_files,
             transitive = ctx.files._android_runtime_all_files,
         )
     ipa = _drive_ipa(ctx)
@@ -361,6 +365,10 @@ _flutter_drive_test = rule(
             default = Label("@flutter_android_headless_runtime//:all_files"),
             doc = "All files of the pinned headless Android runtime.",
         ),
+        "_android_emulator_snapshot": attr.label(
+            default = Label("//flutter/private:android_emulator_snapshot_maybe"),
+            doc = "Optional saved AVD snapshot directory when `--@rules_flutter//flutter:android_emulator_snapshot` is enabled.",
+        ),
     },
     toolchains = [_EXEC_TOOLS_TOOLCHAIN],
     test = True,
@@ -381,6 +389,9 @@ _flutter_ios_drive_test = rule(
             doc = "Unused on iOS (`None`).",
         ),
         "_android_runtime_all_files": attr.label(
+            doc = "Unused on iOS (`None`).",
+        ),
+        "_android_emulator_snapshot": attr.label(
             doc = "Unused on iOS (`None`).",
         ),
     },

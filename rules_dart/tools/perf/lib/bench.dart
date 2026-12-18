@@ -50,7 +50,7 @@ commands:
   generate  write a generated graph workspace (and its stock twin)
             (--libraries=N --shape=deep|wide --lines=N --flutter --package-test
             --binary --out=DIR [--twin=DIR] [--repo=DIR]), or
-            --profile=app61k|app61k-tiny [--seed=N]
+            --profile=app61k|app61k-tiny [--seed=N] [--scale=0.01..1]
             [--rules-archives=dart@0.43.0:sha256-...,flutter@0.48.0:sha256-...]
             --out=DIR: the 61k-file Flutter app (see the perf tier doc)
             [--names=v2|v1]: v2 (default) gives a package its own names plus a
@@ -397,6 +397,7 @@ Future<List<Row>> _measure(_Opts o) async {
                     'range ${row.runs.reduce((a, b) => a < b ? a : b)}-${row.runs.reduce((a, b) => a > b ? a : b)}'}'
           '${row.noisy ? ' (noisy)' : ''}',
         );
+        _printMemorySummary(row);
       }
       final out = o['out'];
       if (out != null) appendRows(out, got);
@@ -415,6 +416,95 @@ Future<List<Row>> _measure(_Opts o) async {
     }
   }
   return rows;
+}
+
+void _printMemorySummary(Row row) {
+  void show(
+    String label,
+    Object? rssList,
+    Object? pssList,
+    Object? hwmList,
+    Object? steadyRssList,
+    Object? steadyPssList,
+    Object? byRoleList,
+    Object? heapUsedList,
+    Object? heapGcList,
+    Object? heapMaxList,
+  ) {
+    num? lastNum(Object? v) {
+      if (v is! List) return null;
+      for (final e in v.reversed) {
+        if (e is num && e > 0) return e;
+      }
+      return null;
+    }
+
+    final rss = lastNum(rssList);
+    if (rss == null) return;
+    final pss = lastNum(pssList);
+    final hwm = lastNum(hwmList);
+    final steadyRss = lastNum(steadyRssList);
+    final steadyPss = lastNum(steadyPssList);
+    final heapUsed = lastNum(heapUsedList);
+    final heapGc = lastNum(heapGcList);
+    final heapMax = lastNum(heapMaxList);
+    final parts = <String>[
+      'peak RSS ${rss.toStringAsFixed(1)} MB',
+      if (pss != null) 'peak PSS ${pss.toStringAsFixed(1)} MB',
+      if (hwm != null) 'peak VmHWM ${hwm.toStringAsFixed(1)} MB',
+      if (steadyRss != null) 'steady RSS ${steadyRss.toStringAsFixed(1)} MB',
+      if (steadyPss != null) 'steady PSS ${steadyPss.toStringAsFixed(1)} MB',
+      if (heapUsed != null || heapGc != null || heapMax != null)
+        'server heap ${heapUsed?.toStringAsFixed(0) ?? '?'}/'
+            '${heapGc?.toStringAsFixed(0) ?? '?'}/'
+            '${heapMax?.toStringAsFixed(0) ?? '?'} MB (used/gc/max)',
+    ];
+    stdout.writeln('  $label: ${parts.join(', ')}');
+    if (byRoleList is List) {
+      for (final entry in byRoleList.reversed) {
+        if (entry is Map && entry.isNotEmpty) {
+          for (final e in entry.entries) {
+            final v = e.value;
+            if (v is Map) {
+              stdout.writeln(
+                '    ${e.key} (x${v['pids']}): '
+                'peak RSS ${v['peak_rss_mb']} MB, '
+                'PSS ${v['peak_pss_mb']} MB, '
+                'VmHWM ${v['peak_vm_hwm_mb']} MB, '
+                'steady RSS ${v['steady_rss_mb']} MB',
+              );
+            }
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  show(
+    'setup memory',
+    row.extra['setup_peak_rss_mb'],
+    row.extra['setup_peak_pss_mb'],
+    row.extra['setup_peak_vm_hwm_mb'],
+    row.extra['setup_steady_rss_mb'],
+    row.extra['setup_steady_pss_mb'],
+    row.extra['setup_memory_by_role'],
+    row.extra['setup_server_heap_used_mb'],
+    row.extra['setup_server_heap_used_after_gc_mb'],
+    row.extra['setup_server_heap_max_mb'],
+  );
+  show(
+    'memory',
+    row.extra['peak_rss_mb'],
+    row.extra['peak_pss_mb'],
+    row.extra['peak_vm_hwm_mb'],
+    row.extra['steady_rss_mb'],
+    row.extra['steady_pss_mb'],
+    row.extra['memory_by_role'],
+    row.extra['server_heap_used_mb'],
+    row.extra['server_heap_used_after_gc_mb'],
+    row.extra['server_heap_max_mb'],
+  );
 }
 
 List<Night> _readNights(String dir) => [
@@ -633,6 +723,7 @@ const _nameKnobs = <_Knob>[
   (flag: 'shared-rate', whole: false, min: 0, max: 1),
   (flag: 'shared-pool', whole: true, min: 1, max: 60),
   (flag: 'seed', whole: true, min: 0, max: 0x7fffffff),
+  (flag: 'scale', whole: false, min: 0.01, max: 1),
 ];
 
 /// The value of knob [flag] in [o], or [fallback] when it is not given; a value that is not a number of the right
@@ -705,7 +796,10 @@ int _generateProfile(_Opts o, String repo) {
     throw UsageError('unknown --profile=$name (app61k, app61k-tiny)');
   }
   final base = name == 'app61k' ? const AppProfile() : const AppProfile.tiny();
-  final seeded = base.withSeed(_knob(o, 'seed', base.seed).toInt());
+  final scale = _knob(o, 'scale', 1).toDouble();
+  final seeded = (scale == 1 ? base : base.scaled(scale)).withSeed(
+    _knob(o, 'seed', base.seed).toInt(),
+  );
   final profile = seeded
       .withStructure(_structure(o))
       .withNames(

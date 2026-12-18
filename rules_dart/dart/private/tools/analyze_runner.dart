@@ -229,13 +229,15 @@ int _analyzeWithBaseline(
   }
   final BaselineReport report = _writeBaselineReport(diagnostics, baseline);
   if (!report.passes) return 1;
-  final String? diagnosticsReport = diagnostics.isEmpty
-      ? null
-      : '${_formatBaselineLines(diagnostics, report).join('\n')}\n';
+  final String formatted = formatBaselineReport(
+    diagnostics,
+    report,
+    includeFailures: false,
+  );
   _writeStamp(
     parsed.stamp,
     pluginWarning,
-    diagnosticsReport: diagnosticsReport,
+    diagnosticsReport: formatted.isEmpty ? null : formatted,
   );
   return 0;
 }
@@ -430,15 +432,39 @@ List<String> _formatBaselineLines(
     }(),
 ];
 
+/// Formats baseline diagnostics and summary footer matching `analyzer_summary`.
+///
+/// Returns an empty string when [diagnostics] is empty. When [includeFailures]
+/// is true, over-ceiling group failure lines follow the issue-count footer.
+String formatBaselineReport(
+  List<BaselineDiagnostic> diagnostics,
+  BaselineReport report, {
+  bool includeFailures = true,
+}) {
+  if (diagnostics.isEmpty) return '';
+  final buf = StringBuffer()..writeln();
+  _formatBaselineLines(diagnostics, report).forEach(buf.writeln);
+  buf.writeln();
+  buf.writeln(
+    diagnostics.length == 1
+        ? '1 issue found.'
+        : '${diagnostics.length} issues found.',
+  );
+  if (includeFailures) {
+    for (final BaselineGroup group in report.groups) {
+      if (!group.withinCeiling) buf.writeln(baselineFailureLine(group));
+    }
+  }
+  return buf.toString();
+}
+
 BaselineReport _writeBaselineReport(
   List<BaselineDiagnostic> diagnostics,
   AnalysisBaseline baseline,
 ) {
   final report = BaselineReport.of(diagnostics, baseline);
-  _formatBaselineLines(diagnostics, report).forEach(stdout.writeln);
-  for (final BaselineGroup group in report.groups) {
-    if (!group.withinCeiling) stdout.writeln(baselineFailureLine(group));
-  }
+  final String text = formatBaselineReport(diagnostics, report);
+  if (text.isNotEmpty) stdout.write(text);
   return report;
 }
 

@@ -32,6 +32,10 @@ adb_bin="${ADB:-$(command -v adb 2>/dev/null || true)}"
 if [[ -z "$adb_bin" && -x "${ANDROID_HOME:-}/platform-tools/adb" ]]; then
   adb_bin="$ANDROID_HOME/platform-tools/adb"
 fi
+jstack_bin="${JSTACK:-$(command -v jstack 2>/dev/null || true)}"
+if [[ -z "$jstack_bin" && -n "${JAVA_HOME:-}" && -x "$JAVA_HOME/bin/jstack" ]]; then
+  jstack_bin="$JAVA_HOME/bin/jstack"
+fi
 
 diagnostics() {
   echo "::group::diagnostics ($1) at $(date -u +%T)"
@@ -39,8 +43,18 @@ diagnostics() {
   cat /proc/pressure/memory 2>/dev/null || true
   uptime
   ps -eo pid,etimes,stat,rss,comm --sort=-rss | head -n 12
-  echo "emulator/qemu/adb processes:"
-  ps -eo pid,etimes,stat,rss,args | grep -E 'qemu-system|emulator|adb' | grep -v grep | cut -c1-200 || true
+  echo "emulator/qemu/adb/Gradle/Java processes:"
+  ps -eo pid,etimes,stat,rss,args | grep -E 'qemu-system|emulator|adb|GradleDaemon|java' | grep -v grep | cut -c1-200 || true
+  if [[ -n "$jstack_bin" ]]; then
+    local jpid count=0
+    for jpid in $(pgrep -u "$(id -u)" -f 'GradleDaemon|java' 2>/dev/null || true); do
+      [ "$jpid" = "$$" ] && continue
+      echo "jstack of PID $jpid:"
+      timeout 5 "$jstack_bin" -l "$jpid" 2>&1 | head -n 80 || echo "jstack failed or timed out for $jpid"
+      count=$(( count + 1 ))
+      (( count >= 3 )) && break
+    done
+  fi
   if [[ -n "$adb_bin" ]]; then
     timeout 10 "$adb_bin" devices -l 2>&1 || echo "adb devices failed or timed out"
     for serial in $(timeout 10 "$adb_bin" devices 2>/dev/null | awk '/^emulator-/ { print $1 }'); do

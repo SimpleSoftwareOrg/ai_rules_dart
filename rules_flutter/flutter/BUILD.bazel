@@ -1,5 +1,5 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
-load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_flag")
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_flag", "string_list_flag")
 load("//flutter/private:build_settings.bzl", "dart_defines_flag")
 load("//flutter/private:flutter_pub.bzl", "flutter_pub")
 
@@ -53,6 +53,26 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
+# Saves a booted AVD snapshot once per host build and boots Android
+# `flutter_integration_test` and `flutter_drive_test` emulators from a private
+# writable copy of it instead of cold-booting every test. The snapshot action
+# runs unsandboxed and uncached (`no-cache`, `no-remote`, `no-sandbox`,
+# `local`) because a saved VM snapshot is tied to the host CPU and `/dev/kvm`.
+# If a restored snapshot fails to boot, the launcher falls back to cold boot:
+#
+#   bazel test //... --@rules_flutter//flutter:android_emulator_snapshot
+bool_flag(
+    name = "android_emulator_snapshot",
+    build_setting_default = False,
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "android_emulator_snapshot_on",
+    flag_values = {":android_emulator_snapshot": "true"},
+    visibility = ["//visibility:public"],
+)
+
 # The version of the app: `flutter build --build-name` and `--build-number`.
 # Set, each wins over the application's `build_name` and `build_number` and
 # over the pubspec's `version`. Today they reach `FlutterApplicationInfo.version_file`,
@@ -102,6 +122,19 @@ config_setting(
 # Not in the exec configuration (`scope`): a tool is the same tool for both values.
 bool_flag(
     name = "share_flavour_modules",
+    build_setting_default = True,
+    scope = "target",
+    visibility = ["//visibility:public"],
+)
+
+# Whether a debug application embeds source text for its dependency libraries in
+# its kernel modules, so DevTools and IDE debuggers show `package:flutter` and
+# package sources. False omits non-entry source text for smaller, faster debug
+# builds; `flutter_test`, profile, and release builds are unaffected:
+#
+#   bazel build -c dbg //app --@rules_flutter//flutter:embed_sources=false
+bool_flag(
+    name = "embed_sources",
     build_setting_default = True,
     scope = "target",
     visibility = ["//visibility:public"],
@@ -166,6 +199,17 @@ config_setting(
     visibility = ["//visibility:public"],
 )
 
+# Android ABIs built and packaged by a debug `flutter_android_app`, instead of
+# every ABI of the target or Gradle model. Empty (the default) keeps all of the
+# target's ABIs. Profile and release builds ignore this setting.
+#
+#   bazel build //app --@rules_flutter//flutter:android_abis=x86_64
+string_list_flag(
+    name = "android_abis",
+    build_setting_default = [],
+    visibility = ["//visibility:public"],
+)
+
 # `dart pub`, run from the pinned toolchain against the current workspace, so
 # that the SDK which resolves pubspec.lock is the SDK which compiles it:
 #
@@ -174,6 +218,14 @@ config_setting(
 # Fetches @flutter_dev_root on first use; no normal build depends on it.
 flutter_pub(
     name = "pub",
+    visibility = ["//visibility:public"],
+)
+
+# The local dev-loop Bazel settings a consumer imports or copies; see README.md.
+exports_files(
+    [
+        "dev.bazelrc",
+    ],
     visibility = ["//visibility:public"],
 )
 
@@ -250,6 +302,7 @@ bzl_library(
         "//flutter/private:flutter_pub_cycle_breaks",
         "//flutter/private:flutter_pub_git",
         "//flutter/private:flutter_pub_hubs",
+        "//flutter/private:flutter_pub_linux_libs",
         "//flutter/private:flutter_pub_lock_hub",
         "//flutter/private:flutter_pub_overlays",
         "//flutter/private:flutter_pub_path",
@@ -258,6 +311,7 @@ bzl_library(
         "//flutter/private:flutter_pub_scc_spoke",
         "//flutter/private:flutter_pub_spokes",
         "//flutter/private:flutter_pub_tag",
+        "//flutter/private:flutter_pub_windows_libs",
         "//flutter/private:flutter_pubspec",
         "//flutter/private:flutter_sdk_package",
         "//flutter/private:prebuilt_tools",
@@ -335,6 +389,7 @@ bzl_library(
         "//flutter/private:flutter_macos_registrant",
         "//flutter/private:flutter_plist_merge",
         "//flutter/private:macos_app",
+        "//flutter/private:swiftpm_pin",
         "@bazel_skylib//rules:expand_template",
         "@rules_swift//swift",
     ],

@@ -121,7 +121,10 @@
 @rules_flutter//flutter:defs.bzl flutter_integration_test kwarg build_name STRING default=(none)
 @rules_flutter//flutter:defs.bzl flutter_integration_test kwarg build_number STRING default=(none)
 @rules_flutter//flutter:defs.bzl flutter_integration_test kwarg compiler STRING default="dart2js"
+@rules_flutter//flutter:defs.bzl flutter_integration_test kwarg dart_defines LABEL default=(none)
 @rules_flutter//flutter:defs.bzl flutter_integration_test kwarg data LABEL_LIST default=(none)
+@rules_flutter//flutter:defs.bzl flutter_integration_test kwarg default_flavor STRING default=""
+@rules_flutter//flutter:defs.bzl flutter_integration_test kwarg define_flagfiles LABEL_LIST default=(none)
 @rules_flutter//flutter:defs.bzl flutter_integration_test kwarg defines STRING_LIST default=(none)
 @rules_flutter//flutter:defs.bzl flutter_integration_test kwarg defines_files LABEL_LIST default=(none)
 @rules_flutter//flutter:defs.bzl flutter_integration_test kwarg enable_experiments STRING_LIST default=(none)
@@ -232,8 +235,10 @@
 @rules_flutter//flutter:defs.bzl flutter_prebuilt_test attr test_path STRING default=""
 @rules_flutter//flutter:defs.bzl flutter_prebuilt_test test_rule
 @rules_flutter//flutter:defs.bzl flutter_pub_packages attr deps LABEL_LIST default=[]
+@rules_flutter//flutter:defs.bzl flutter_pub_packages attr git_refs STRING_DICT default={}
 @rules_flutter//flutter:defs.bzl flutter_pub_packages attr left_out STRING_LIST default=[]
 @rules_flutter//flutter:defs.bzl flutter_pub_packages attr package_graph LABEL default=None
+@rules_flutter//flutter:defs.bzl flutter_pub_packages attr path_packages STRING_DICT default={}
 @rules_flutter//flutter:defs.bzl flutter_pub_packages rule
 @rules_flutter//flutter:defs.bzl flutter_test function
 @rules_flutter//flutter:defs.bzl flutter_test kwarg asset_transformers LABEL_STRING_DICT default=(none)
@@ -279,6 +284,8 @@
 @rules_flutter//flutter:extensions.bzl apple_model tag pin attr pin_target STRING default="apple_pin"
 @rules_flutter//flutter:extensions.bzl apple_model tag pin attr swiftpm_model LABEL default=None
 @rules_flutter//flutter:extensions.bzl flutter module_extension
+@rules_flutter//flutter:extensions.bzl flutter tag linux_pkg_config
+@rules_flutter//flutter:extensions.bzl flutter tag linux_pkg_config attr modules LABEL_DICT_UNARY default={}
 @rules_flutter//flutter:extensions.bzl flutter tag plugin_overlays
 @rules_flutter//flutter:extensions.bzl flutter tag plugin_overlays attr roots LABEL_LIST default=[]
 @rules_flutter//flutter:extensions.bzl flutter tag pub
@@ -297,6 +304,8 @@
 @rules_flutter//flutter:extensions.bzl flutter tag pub attr swift_package_resolved LABEL default=None [deprecated]
 @rules_flutter//flutter:extensions.bzl flutter tag pub attr swift_package_sha256 STRING_DICT default={} [deprecated]
 @rules_flutter//flutter:extensions.bzl flutter tag pub attr swiftpm_model LABEL default=None
+@rules_flutter//flutter:extensions.bzl flutter tag pub attr swiftpm_model_macos LABEL default=None
+@rules_flutter//flutter:extensions.bzl flutter tag pub attr windows_plugin_link_libs STRING_LIST_DICT default={}
 @rules_flutter//flutter:extensions.bzl flutter tag swiftpm_model
 @rules_flutter//flutter:extensions.bzl flutter tag swiftpm_model attr lock LABEL default=None
 @rules_flutter//flutter:extensions.bzl flutter tag swiftpm_model attr model LABEL mandatory
@@ -488,10 +497,12 @@
 @rules_flutter//flutter:ios.bzl flutter_ios_xcframeworks param name mandatory [experimental]
 @rules_flutter//flutter:ios.bzl flutter_swiftpm_pin function
 @rules_flutter//flutter:ios.bzl flutter_swiftpm_pin param **kwargs
+@rules_flutter//flutter:ios.bzl flutter_swiftpm_pin param extra_products default={}
 @rules_flutter//flutter:ios.bzl flutter_swiftpm_pin param host_env default=[]
 @rules_flutter//flutter:ios.bzl flutter_swiftpm_pin param host_inputs default=[]
 @rules_flutter//flutter:ios.bzl flutter_swiftpm_pin param name default="swiftpm_pin"
 @rules_flutter//flutter:ios.bzl flutter_swiftpm_pin param out default="swiftpm_model.json"
+@rules_flutter//flutter:ios.bzl flutter_swiftpm_pin param platform default="ios"
 @rules_flutter//flutter:ios.bzl flutter_swiftpm_pin param resolved default=None
 @rules_flutter//flutter:ios.bzl ios_sim_debug_app attr app LABEL mandatory [deprecated]
 @rules_flutter//flutter:ios.bzl ios_sim_debug_app rule [deprecated]
@@ -501,7 +512,10 @@
 @rules_flutter//flutter:linux.bzl flutter_integration_test kwarg build_name STRING default=(none)
 @rules_flutter//flutter:linux.bzl flutter_integration_test kwarg build_number STRING default=(none)
 @rules_flutter//flutter:linux.bzl flutter_integration_test kwarg compiler STRING default="dart2js"
+@rules_flutter//flutter:linux.bzl flutter_integration_test kwarg dart_defines LABEL default=(none)
 @rules_flutter//flutter:linux.bzl flutter_integration_test kwarg data LABEL_LIST default=(none)
+@rules_flutter//flutter:linux.bzl flutter_integration_test kwarg default_flavor STRING default=""
+@rules_flutter//flutter:linux.bzl flutter_integration_test kwarg define_flagfiles LABEL_LIST default=(none)
 @rules_flutter//flutter:linux.bzl flutter_integration_test kwarg defines STRING_LIST default=(none)
 @rules_flutter//flutter:linux.bzl flutter_integration_test kwarg defines_files LABEL_LIST default=(none)
 @rules_flutter//flutter:linux.bzl flutter_integration_test kwarg enable_experiments STRING_LIST default=(none)
@@ -556,9 +570,11 @@
 @rules_flutter//flutter:linux.bzl flutter_linux_bundle param name mandatory
 @rules_flutter//flutter:linux.bzl flutter_linux_bundle param runner mandatory
 @rules_flutter//flutter:linux.bzl flutter_linux_engine rule
+@rules_flutter//flutter:linux.bzl flutter_linux_plugin_library attr deps LABEL_LIST default=[]
 @rules_flutter//flutter:linux.bzl flutter_linux_plugin_library attr hdrs LABEL_LIST default=[]
 @rules_flutter//flutter:linux.bzl flutter_linux_plugin_library attr includes STRING_LIST default=[]
 @rules_flutter//flutter:linux.bzl flutter_linux_plugin_library attr srcs LABEL_LIST default=[]
+@rules_flutter//flutter:linux.bzl flutter_linux_plugin_library attr unsupported STRING_LIST default=[]
 @rules_flutter//flutter:linux.bzl flutter_linux_plugin_library rule
 @rules_flutter//flutter:linux.bzl flutter_linux_registrant_gen attr application LABEL mandatory
 @rules_flutter//flutter:linux.bzl flutter_linux_registrant_gen rule
@@ -706,6 +722,15 @@
 @rules_flutter//flutter:macos.bzl flutter_macos_runner_lib_gen param name mandatory
 @rules_flutter//flutter:macos.bzl flutter_macos_runner_lib_gen param registrant mandatory
 @rules_flutter//flutter:macos.bzl flutter_macos_runner_lib_gen param runner_provided_plugins default=[]
+@rules_flutter//flutter:macos.bzl flutter_swiftpm_pin function
+@rules_flutter//flutter:macos.bzl flutter_swiftpm_pin param **kwargs
+@rules_flutter//flutter:macos.bzl flutter_swiftpm_pin param extra_products default={}
+@rules_flutter//flutter:macos.bzl flutter_swiftpm_pin param host_env default=[]
+@rules_flutter//flutter:macos.bzl flutter_swiftpm_pin param host_inputs default=[]
+@rules_flutter//flutter:macos.bzl flutter_swiftpm_pin param name default="swiftpm_pin"
+@rules_flutter//flutter:macos.bzl flutter_swiftpm_pin param out default="swiftpm_model.json"
+@rules_flutter//flutter:macos.bzl flutter_swiftpm_pin param platform default="ios"
+@rules_flutter//flutter:macos.bzl flutter_swiftpm_pin param resolved default=None
 @rules_flutter//flutter:native_assets.bzl flutter_data_asset attr asset_id STRING mandatory
 @rules_flutter//flutter:native_assets.bzl flutter_data_asset attr file LABEL mandatory
 @rules_flutter//flutter:native_assets.bzl flutter_data_asset rule
@@ -763,9 +788,11 @@
 @rules_flutter//flutter:providers.bzl FlutterInfo field transitive_native_libs
 @rules_flutter//flutter:providers.bzl FlutterInfo field windows_plugin_libraries
 @rules_flutter//flutter:providers.bzl FlutterInfo provider
+@rules_flutter//flutter:providers.bzl FlutterLinuxPluginInfo field cc_info
 @rules_flutter//flutter:providers.bzl FlutterLinuxPluginInfo field hdrs
 @rules_flutter//flutter:providers.bzl FlutterLinuxPluginInfo field include_dirs
 @rules_flutter//flutter:providers.bzl FlutterLinuxPluginInfo field srcs
+@rules_flutter//flutter:providers.bzl FlutterLinuxPluginInfo field unsupported
 @rules_flutter//flutter:providers.bzl FlutterLinuxPluginInfo provider
 @rules_flutter//flutter:providers.bzl FlutterNativeLibraryInfo field binding_contract [deprecated]
 @rules_flutter//flutter:providers.bzl FlutterNativeLibraryInfo field libraries
@@ -808,7 +835,9 @@
 @rules_flutter//flutter:providers.bzl FlutterWebInfo provider
 @rules_flutter//flutter:providers.bzl FlutterWindowsPluginInfo field hdrs
 @rules_flutter//flutter:providers.bzl FlutterWindowsPluginInfo field include_dirs
+@rules_flutter//flutter:providers.bzl FlutterWindowsPluginInfo field linkopts
 @rules_flutter//flutter:providers.bzl FlutterWindowsPluginInfo field srcs
+@rules_flutter//flutter:providers.bzl FlutterWindowsPluginInfo field unsupported
 @rules_flutter//flutter:providers.bzl FlutterWindowsPluginInfo provider
 @rules_flutter//flutter:providers.bzl resolve_exec_dart function
 @rules_flutter//flutter:providers.bzl resolve_exec_dart param ctx mandatory
@@ -869,10 +898,11 @@
 @rules_flutter//flutter:toolchain.bzl resolve_exec_dart param ctx mandatory
 @rules_flutter//flutter:toolchain.bzl resolve_flutter_sdk_info function
 @rules_flutter//flutter:toolchain.bzl resolve_flutter_sdk_info param ctx mandatory
+@rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo field flutter_tracked
 @rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo field kernel_info
 @rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo field recipe_id
 @rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo field recipes
-@rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo field registrant_twins
+@rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo field registrant_twins [deprecated]
 @rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo provider
 @rules_flutter//flutter:utils.bzl compile_package_config function
 @rules_flutter//flutter:utils.bzl compile_package_config param all_srcs mandatory
@@ -936,7 +966,10 @@
 @rules_flutter//flutter:web.bzl flutter_integration_test kwarg build_name STRING default=(none)
 @rules_flutter//flutter:web.bzl flutter_integration_test kwarg build_number STRING default=(none)
 @rules_flutter//flutter:web.bzl flutter_integration_test kwarg compiler STRING default="dart2js"
+@rules_flutter//flutter:web.bzl flutter_integration_test kwarg dart_defines LABEL default=(none)
 @rules_flutter//flutter:web.bzl flutter_integration_test kwarg data LABEL_LIST default=(none)
+@rules_flutter//flutter:web.bzl flutter_integration_test kwarg default_flavor STRING default=""
+@rules_flutter//flutter:web.bzl flutter_integration_test kwarg define_flagfiles LABEL_LIST default=(none)
 @rules_flutter//flutter:web.bzl flutter_integration_test kwarg defines STRING_LIST default=(none)
 @rules_flutter//flutter:web.bzl flutter_integration_test kwarg defines_files LABEL_LIST default=(none)
 @rules_flutter//flutter:web.bzl flutter_integration_test kwarg enable_experiments STRING_LIST default=(none)
@@ -1069,7 +1102,9 @@
 @rules_flutter//flutter:windows.bzl flutter_windows_engine rule
 @rules_flutter//flutter:windows.bzl flutter_windows_plugin_library attr hdrs LABEL_LIST default=[]
 @rules_flutter//flutter:windows.bzl flutter_windows_plugin_library attr includes STRING_LIST default=[]
+@rules_flutter//flutter:windows.bzl flutter_windows_plugin_library attr linkopts STRING_LIST default=[]
 @rules_flutter//flutter:windows.bzl flutter_windows_plugin_library attr srcs LABEL_LIST default=[]
+@rules_flutter//flutter:windows.bzl flutter_windows_plugin_library attr unsupported STRING_LIST default=[]
 @rules_flutter//flutter:windows.bzl flutter_windows_plugin_library rule
 @rules_flutter//flutter:windows.bzl flutter_windows_registrant_gen attr application LABEL mandatory
 @rules_flutter//flutter:windows.bzl flutter_windows_registrant_gen rule
@@ -1084,10 +1119,13 @@
 
 flag @rules_flutter//flutter/debug_agent:flutter label_flag default=":flutter_unset"
 flag @rules_flutter//flutter/settings:apple_backend string_flag default="rules_apple"
+flag @rules_flutter//flutter:android_abis string_list_flag default=[]
 flag @rules_flutter//flutter:android_debug_key label_flag default="//flutter/private/android_model:debug_key"
+flag @rules_flutter//flutter:android_emulator_snapshot bool_flag default=False
 flag @rules_flutter//flutter:build_name string_flag default=""
 flag @rules_flutter//flutter:build_number string_flag default=""
 flag @rules_flutter//flutter:desktop_beta_notice bool_flag default=True
+flag @rules_flutter//flutter:embed_sources bool_flag default=True
 flag @rules_flutter//flutter:extra_dart_defines dart_defines_flag default=[]
 flag @rules_flutter//flutter:profile bool_flag default=False
 flag @rules_flutter//flutter:share_flavour_modules bool_flag default=True

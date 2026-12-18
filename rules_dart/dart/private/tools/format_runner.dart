@@ -11,12 +11,15 @@
 // ruleset an options file pulls in — none of which are the target's to format.
 //
 // Supports both one-shot execution (with `@flagfile` expansion) and Bazel's
-// `--persistent_worker` binary protobuf protocol over stdin/stdout, running
-// `package:dart_style` in-process when the target's language version is
-// supported and falling back to the SDK's `dart format` CLI otherwise.
+// multiplexed `--persistent_worker` binary protobuf protocol over
+// stdin/stdout, running `package:dart_style` in-process when the target's
+// language version is supported and falling back to the SDK's `dart format` CLI
+// otherwise.
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:dart_style/dart_style.dart';
 // ignore: implementation_imports
@@ -48,34 +51,35 @@ Future<void> main(List<String> rawArgs) async {
 }
 
 Future<void> _runPersistentWorker() async {
-  await for (final bytes in WorkerFrames(stdin)) {
-    final request = WorkerRequest.read(bytes);
-    if (request.cancel) continue;
-    final output = StringBuffer();
-    var code = 1;
-    try {
-      final List<String> expanded = expandParamFiles(request.arguments);
-      code = await runFormatRequest(expanded, outSink: output, errSink: output);
-    } on Object catch (e, st) {
-      // A worker must answer every request, so this stays broad; the error
-      // goes to the work response and to stderr (Bazel keeps worker stderr
-      // in the worker log).
-      stderr.writeln('format_runner: unhandled exception: $e');
-      stderr.writeln(st);
-      output
-        ..writeln('format_runner: unhandled exception: $e')
-        ..writeln(st);
-      code = 1;
-    }
-    stdout.add(
-      WorkerResponse(
-        exitCode: code,
-        output: output.toString(),
-        requestId: request.requestId,
-      ).write(),
-    );
-    await stdout.flush();
-  }
+  await serveWorker(
+    input: stdin,
+    output: stdout,
+    maxConcurrent: 4,
+    handle: (Uint8List bytes, Future<void> _) async {
+      final request = WorkerRequest.read(bytes);
+      final output = StringBuffer();
+      var code = 1;
+      try {
+        final List<String> expanded = expandParamFiles(request.arguments);
+        code = await runFormatRequest(
+          expanded,
+          outSink: output,
+          errSink: output,
+        );
+      } on Object catch (e, st) {
+        // A worker must answer every request, so this stays broad; the error
+        // goes to the work response and to stderr (Bazel keeps worker stderr
+        // in the worker log).
+        stderr.writeln('format_runner: unhandled exception: $e');
+        stderr.writeln(st);
+        output
+          ..writeln('format_runner: unhandled exception: $e')
+          ..writeln(st);
+        code = 1;
+      }
+      return (exitCode: code, output: output.toString());
+    },
+  );
 }
 
 /// The SDK `<major>.<minor>` series whose `dart format` rules match the
@@ -427,15 +431,62 @@ List<String>? _readFormatManifest({
   return files;
 }
 
-/// The files this process found already formatted, by path: the options key
-/// and the text it checked. A file whose text and options match its entry is
-/// formatted, as it was then; the formatter is the same for the life of the
-/// process. A worker checks the files of a target again on every edit of one,
-/// and this skips the others. Holds at most [_maxKnownClean] entries.
-final Map<String, String> _knownClean = <String, String>{};
+/// The most entries [_knownClean] holds before least-recently-used eviction.
+const int _maxKnownClean = 50000;
 
-/// The most entries [_knownClean] holds; past it, it starts over.
-const int _maxKnownClean = 400000;
+/// Bounded LRU cache of clean file `(options, content)` SHA-256 digests so
+/// repeated format checks skip unchanged files without retaining raw text in
+/// worker memory.
+final class FormatCleanCache {
+  FormatCleanCache({this.maxEntries = _maxKnownClean});
+
+  final int maxEntries;
+  final LinkedHashMap<String, Uint8List> _entries =
+      LinkedHashMap<String, Uint8List>();
+
+  /// Returns `true` and refreshes LRU order when [path] matches [digest].
+  bool hit(String path, Uint8List digest) {
+    final Uint8List? cached = _entries[path];
+    if (cached == null || !_sameBytes(cached, digest)) return false;
+    _entries.remove(path);
+    _entries[path] = cached;
+    return true;
+  }
+
+  /// Stores [digest] for [path], evicting the oldest entry at [maxEntries].
+  void put(String path, Uint8List digest) {
+    _entries.remove(path);
+    if (maxEntries <= 0) return;
+    while (_entries.length >= maxEntries) {
+      _entries.remove(_entries.keys.first);
+    }
+    _entries[path] = digest;
+  }
+
+  void remove(String path) => _entries.remove(path);
+}
+
+Uint8List _formatCleanDigest(String known, String text) {
+  final List<int> kb = utf8.encode(known);
+  final List<int> tb = utf8.encode(text);
+  final bytes = Uint8List(kb.length + 1 + tb.length)
+    ..setRange(0, kb.length, kb)
+    ..[kb.length] = 0
+    ..setRange(kb.length + 1, kb.length + 1 + tb.length, tb);
+  return sha256Of(bytes);
+}
+
+bool _sameBytes(Uint8List a, Uint8List b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
+/// The files this process found already formatted, by path, stored as bounded
+/// SHA-256 digests of the options key and text.
+final FormatCleanCache _knownClean = FormatCleanCache();
 
 /// Per-file formatter options resolved against the staged project.
 typedef _FormatOptions = ({
@@ -491,7 +542,8 @@ class _FormatSession {
       ].join('\t');
       try {
         final String text = file.readAsStringSync();
-        if (_knownClean[file.path] == '$known\n$text') continue;
+        final Uint8List cleanDigest = _formatCleanDigest(known, text);
+        if (_knownClean.hit(file.path, cleanDigest)) continue;
         final String? probe = _probeForSdkOverride(text, sdkLanguageVersion);
         if (probe != null) {
           formatter.formatSource(SourceCode(probe, uri: file.path));
@@ -504,8 +556,7 @@ class _FormatSession {
           changedCount++;
           _knownClean.remove(file.path);
         } else {
-          if (_knownClean.length >= _maxKnownClean) _knownClean.clear();
-          _knownClean[file.path] = '$known\n$text';
+          _knownClean.put(file.path, cleanDigest);
         }
       } on FormatterException catch (err) {
         errBuf.writeln(err.message(color: false));

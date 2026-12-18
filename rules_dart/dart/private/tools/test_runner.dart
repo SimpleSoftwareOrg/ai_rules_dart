@@ -336,8 +336,10 @@ Future<int> _runUnderRunner({
   final Directory tmp = Directory(
     env['TEST_TMPDIR'] ?? Directory.systemTemp.path,
   ).absolute.createTempSync('dart_test.');
-  final _Precompiled pre = _precompiledWithPackageConfig(
-    source: source,
+  final _Precompiled pre = precompiledWithPackageConfig(
+    dill: source.dill,
+    baseDill: source.baseDill,
+    testPath: source.testPath,
     tmp: tmp,
     json: _packageConfigText(
       workspace.manifest,
@@ -537,15 +539,21 @@ void _copyFileInto(File source, RandomAccessFile target, Uint8List buffer) {
 /// A directory in runfiles is written in place, which leaves the dill where its
 /// code-asset paths expect it; where that cannot be written, the suite runs
 /// from a copy of the dill in [tmp] instead, beside a link to its code assets.
-_Precompiled _precompiledWithPackageConfig({
-  required _SuiteSource source,
+/// Prepares the precompiled suite directory with [json] written to
+/// `<precompiled>/.dart_tool/package_config.json`.
+///
+/// Exposed for unit tests exercising the read-only fallback.
+({String precompiled, File? combined}) precompiledWithPackageConfig({
+  required String dill,
+  required String testPath,
   required Directory tmp,
   required String json,
+  String? baseDill,
 }) {
   _Precompiled prepare({required bool copy}) => _preparePrecompiled(
-    dill: source.dill,
-    baseDill: source.baseDill,
-    testPath: source.testPath,
+    dill: dill,
+    baseDill: baseDill,
+    testPath: testPath,
     tmp: tmp,
     copy: copy,
   );

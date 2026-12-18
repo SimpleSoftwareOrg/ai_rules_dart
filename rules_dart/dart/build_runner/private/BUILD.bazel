@@ -10,6 +10,7 @@ bzl_library(
     srcs = ["build_runner.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":versions",
         "//dart:providers",
         "//dart/private:build_settings",
         "//dart/private:dart_analyzer_summary",
@@ -17,6 +18,7 @@ bzl_library(
         "//dart/private:dart_library",
         "//dart/private:source_files",
         "@bazel_skylib//lib:paths",
+        "@bazel_skylib//rules:common_settings",
     ],
 )
 
