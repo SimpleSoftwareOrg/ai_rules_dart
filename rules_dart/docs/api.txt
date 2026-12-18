@@ -134,6 +134,9 @@
 @rules_dart//dart:defs.bzl dart_binary kwarg use_compile_wrapper BOOLEAN default=True
 @rules_dart//dart:defs.bzl dart_binary param **kwargs
 @rules_dart//dart:defs.bzl dart_binary param name mandatory
+@rules_dart//dart:defs.bzl dart_binary_bundle attr binary LABEL mandatory
+@rules_dart//dart:defs.bzl dart_binary_bundle attr include_data BOOLEAN default=False
+@rules_dart//dart:defs.bzl dart_binary_bundle rule
 @rules_dart//dart:defs.bzl dart_build_runner function
 @rules_dart//dart:defs.bzl dart_build_runner kwarg output_prefix STRING default=(none)
 @rules_dart//dart:defs.bzl dart_build_runner kwarg package_files STRING_LIST default=(none)
@@ -700,6 +703,7 @@
 @rules_dart//dart:utils.bzl native_assets_manifest param lib_dir default=""
 @rules_dart//dart:utils.bzl native_assets_manifest param name mandatory
 @rules_dart//dart:utils.bzl native_assets_manifest param relative_to default=None
+@rules_dart//dart:utils.bzl native_assets_manifest param relative_to_bundle default=None
 @rules_dart//dart:utils.bzl native_assets_manifest param runfiles_prefix default=""
 @rules_dart//dart:utils.bzl native_assets_manifest param style default="relative"
 @rules_dart//dart:utils.bzl native_assets_manifest param target mandatory

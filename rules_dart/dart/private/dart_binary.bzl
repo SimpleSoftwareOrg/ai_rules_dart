@@ -2,6 +2,7 @@
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("//dart:providers.bzl", "DartCodeAssetInfo", "DartCompileInfo", "DartInfo", "DartRecordedUsesInfo")
+load("//dart/private:binary_bundle_info.bzl", "DartBinaryBundleInfo")
 load("//dart/private:binary_compile.bzl", "binary_compile", "kernel_flag_defines")
 load("//dart/private:build_hooks.bzl", "NATIVE_ASSETS_CONSUMER_ATTRS")
 load(
@@ -24,6 +25,7 @@ load(
     "DART_ABI_CONSTRAINT_ATTRS",
     "collect_transitive_resources",
     "runfiles_path",
+    "target_dart_abi",
 )
 load("//dart/private:dart_compile.bzl", "recorded_uses_kind")
 load(
@@ -511,11 +513,34 @@ def _dart_binary_impl(ctx):
         is_windows = is_windows,
     )
 
+    aot_runtime, aot_runtime_dlls = snapshot_runner_files(result) if compile_mode == "aot-snapshot" else (None, [])
+    bundle_info = DartBinaryBundleInfo(
+        compile_mode = compile_mode,
+        compiled = output,
+        output_basename = output.basename,
+        dartaotruntime = aot_runtime,
+        dartaotruntime_dlls = aot_runtime_dlls,
+        target_abi = target_dart_abi(ctx),
+        is_windows = is_windows,
+        is_macos = ctx.target_platform_has_constraint(
+            ctx.attr._os_macos[platform_common.ConstraintValueInfo],
+        ),
+        native_assets = native_assets,
+        data_files = depset(
+            ctx.files.data,
+            transitive = [dep[DefaultInfo].default_runfiles.files for dep in ctx.attr.data],
+        ),
+        extra_flags = ctx.attr.dart_compile_flags,
+        recipe = compiled.recipe,
+        dart_sdk_info = dart_sdk_info,
+        toolchain_type = _binary_sdk_toolchain_type(ctx),
+    )
+
     if compile_mode == "kernel" and (ctx.attr.launcher or ctx.attr.compile_mode == "auto"):
-        return _binary_launcher_outputs(ctx, result)
+        return _binary_launcher_outputs(ctx, result) + [bundle_info]
     if compile_mode in ("aot-snapshot", "jit-snapshot") and ctx.attr.snapshot_launcher:
-        return _binary_snapshot_outputs(ctx, result)
-    return _binary_default_outputs(ctx, result)
+        return _binary_snapshot_outputs(ctx, result) + [bundle_info]
+    return _binary_default_outputs(ctx, result) + [bundle_info]
 
 def _binary_defines_transition_impl(settings, attr):
     # Only a binary that may link modules carries its `defines` to its
