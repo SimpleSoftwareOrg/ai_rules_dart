@@ -268,10 +268,17 @@ def make_windows_registrant_content(plugins):
         "",
     ]
 
-    # Forward declarations (PascalCase with RegisterWithRegistrar suffix).
+    # Each plugin's C API header, `<package>/<snake_case pluginClass>.h`, as
+    # `flutter pub get` includes it: it declares
+    # `<pluginClass>RegisterWithRegistrar(FlutterDesktopPluginRegistrarRef)`
+    # with C linkage. A plugin without that header gets the same declaration.
     for p in native_plugins:
-        lines.append("void %sRegisterWithRegistrar(" % p.plugin_class)
-        lines.append("    flutter::PluginRegistrarWindows* registrar);")
+        header = "%s/%s.h" % (p.name, _to_snake_case(p.plugin_class))
+        lines.append("#if __has_include(<%s>)" % header)
+        lines.append("#include <%s>" % header)
+        lines.append("#else")
+        lines.append('extern "C" void %sRegisterWithRegistrar(FlutterDesktopPluginRegistrarRef registrar);' % p.plugin_class)
+        lines.append("#endif")
 
     lines.append("")
     lines.append("void RegisterPlugins(flutter::PluginRegistry* registry) {")

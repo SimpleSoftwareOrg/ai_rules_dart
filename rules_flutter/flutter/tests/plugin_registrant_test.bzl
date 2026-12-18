@@ -431,6 +431,22 @@ def _desktop_registrants_in_package_order_test_impl(ctx):
 
 _t24_test = unittest.make(_desktop_registrants_in_package_order_test_impl)
 
+def _windows_registrant_includes_plugin_headers_test_impl(ctx):
+    """The Windows registrant includes each plugin's C API header, as `flutter pub get` writes it (#454)."""
+    env = unittest.begin(ctx)
+    content = make_windows_registrant_content(_DESKTOP_PLUGINS)
+    for header, function in [
+        ("file_selector_windows/file_selector_windows.h", "FileSelectorWindowsRegisterWithRegistrar"),
+        ("url_launcher_windows/url_launcher_windows.h", "UrlLauncherWindowsRegisterWithRegistrar"),
+    ]:
+        asserts.true(env, "#include <%s>" % header in content, content)
+        asserts.true(env, 'extern "C" void %s(FlutterDesktopPluginRegistrarRef registrar);' % function in content, content)
+        asserts.true(env, '  %s(\n      registry->GetRegistrarForPlugin("%s"));' % (function, function[:-len("RegisterWithRegistrar")]) in content, content)
+    asserts.false(env, "PluginRegistrarWindows" in content, content)
+    return unittest.end(env)
+
+_t25_test = unittest.make(_windows_registrant_includes_plugin_headers_test_impl)
+
 def plugin_registrant_test_suite(name):
     small_unittest_suite(
         name,
@@ -456,4 +472,5 @@ def plugin_registrant_test_suite(name):
         _t22_test,
         _t23_test,
         _t24_test,
+        _t25_test,
     )
