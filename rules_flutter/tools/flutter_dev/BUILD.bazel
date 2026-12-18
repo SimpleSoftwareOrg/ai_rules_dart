@@ -74,6 +74,7 @@ _KERNEL_TESTS = [
     # ios_app_test makes read-only files with `chmod`.
     target_compatible_with = _NOT_WINDOWS if name in [
         "agent_e2e_test",
+        "android_abi_test",
         "desktop_launch_test",
         "flutter_dev_test",
         "ios_app_test",
@@ -88,6 +89,7 @@ _KERNEL_TESTS = [
     ] else []),
 ) for name in [
     "agent_e2e_test",
+    "android_abi_test",
     "build_events_test",
     "defines_test",
     "desktop_launch_test",

@@ -29,7 +29,11 @@ there. Its own options:
 
 1. `bazel build -c dbg <target>` (`-c opt` with `--profile` or `--release`) with the
    `flutter_dev_files` aspect, which brings the application's package config and every generated
-   Dart source onto disk. The outputs come from the build event file.
+   Dart source onto disk. The outputs come from the build event file. On `run` in debug mode,
+   when the target device is not desktop or web and `--bazel-arg` does not already set
+   `--@rules_flutter//flutter:android_abis`, `flutter_dev` queries `adb` (`ro.product.cpu.abi`) for
+   the connected Android device's ABI (`arm64-v8a`, `armeabi-v7a`, or `x86_64`) and passes
+   `--@rules_flutter//flutter:android_abis=<abi>` so Bazel builds and packs only that ABI.
 2. Write `.dart_tool/package_config.json` and `.dart_tool/package_graph.json`. Every package root
    is a `file:` URI: workspace packages and unpatched in-workspace hub `path:` packages are the
    source tree itself, external ones without generated sources are Bazel's repositories, external
