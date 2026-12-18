@@ -48,6 +48,28 @@ def _build_gen_plugin_content_test_impl(ctx):
     asserts.true(env, '"@rules_flutter//flutter/private/settings:plugins_from_model_on": [],' in content, content)
     asserts.true(env, 'linkopts = [\n        "shlwapi.lib",\n    ],' in content, content)
     asserts.true(env, 'unsupported = [\n        "Flutter plugin \\"url_launcher_windows\\": unsupported line",\n    ],' in content, content)
+
+    drop_win = make_flutter_plugin_build_content(
+        name = "desktop_drop",
+        deps = [],
+        language_version = "3.4",
+        plugin_platforms_json = '{"windows": {"pluginClass": "DesktopDropPlugin"}}',
+        apple_macos_srcs_dirs = [],
+        apple_ios_srcs_dirs = [],
+        apple_macos_include_dirs = [],
+        apple_ios_include_dirs = [],
+        apple_macos_privacy_manifests = [],
+        apple_ios_privacy_manifests = [],
+        linux_src_dir = "",
+        windows_src_dir = "windows",
+        windows_linkopts = ["ole32.lib"],
+        windows_outside_srcs = ["src/desktop_drop_ffi.cc"],
+        windows_outside_hdr_dirs = ["src"],
+        windows_extra_includes = ["src"],
+    )
+    asserts.true(env, '"src/desktop_drop_ffi.cc",' in drop_win, drop_win)
+    asserts.true(env, '"src/**/*.h",' in drop_win, drop_win)
+    asserts.true(env, 'includes = ["windows/include", "src"],' in drop_win, drop_win)
     return unittest.end(env)
 
 def _scc_gen_plugin_content_test_impl(ctx):
@@ -67,6 +89,24 @@ def _scc_gen_plugin_content_test_impl(ctx):
     asserts.true(env, '"@rules_flutter//flutter/private/settings:plugins_from_model_on": [],' in content, content)
     asserts.true(env, 'linkopts = [\n        "crypt32.lib",\n    ],' in content, content)
     asserts.true(env, 'unsupported = [\n        "unsupported scc cmake",\n    ],' in content, content)
+
+    drop_scc = make_scc_member_build_content(
+        package_name = "drop_scc",
+        language_version = "3.4",
+        plugin = struct(
+            platforms_json = '{"windows": {"pluginClass": "DropSccPlugin"}}',
+            windows_linkopts = ["ole32.lib"],
+            windows_unsupported = [],
+            windows_outside_srcs = ["src/drop_scc.cc"],
+            windows_outside_hdr_dirs = ["src"],
+            windows_extra_includes = ["src"],
+        ),
+        desktop = struct(linux = "", windows = ""),
+    )
+    asserts.true(env, 'load("@rules_flutter//flutter:windows.bzl", "flutter_windows_plugin_library")' in drop_scc, drop_scc)
+    asserts.true(env, '":drop_scc_windows",' in drop_scc, drop_scc)
+    asserts.true(env, 'srcs = [\n        "src/drop_scc.cc",\n    ],' in drop_scc, drop_scc)
+    asserts.true(env, 'includes = ["windows/include", "src"],' in drop_scc, drop_scc)
     return unittest.end(env)
 
 def _windows_runner_flags_unit_test_impl(ctx):

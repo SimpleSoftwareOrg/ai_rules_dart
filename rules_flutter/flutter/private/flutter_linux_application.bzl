@@ -314,11 +314,18 @@ def _append_header_include_dirs(extra_compile, seen, headers):
             seen[d] = True
             extra_compile.append("-I" + d)
 
-def _linux_runner_include_flags(runner_hdrs, registrant_hdrs, plugin_hdrs, plugin_srcs, plugin_include_dirs):
+def _linux_runner_include_flags(
+        runner_hdrs,
+        registrant_hdrs,
+        plugin_hdrs,
+        plugin_srcs,
+        plugin_include_dirs,
+        plugin_resolved_include_dirs = []):
     """Builds `-I` flags for registrant, runner and plugin headers.
 
-    Each plugin's package root is computed from one of its source files;
-    plugin-supplied include_dirs (e.g. "linux/include") are appended to it.
+    Prefers pre-resolved package-root include directories from each plugin
+    entry's `label`, while still supporting fallback relative `include_dirs`
+    resolved against plugin package roots inferred from `/linux/` source paths.
     """
     extra_compile = []
     seen = {}
@@ -337,6 +344,10 @@ def _linux_runner_include_flags(runner_hdrs, registrant_hdrs, plugin_hdrs, plugi
                 extra_compile.append("-I" + grandparent)
     _append_header_include_dirs(extra_compile, seen, runner_hdrs)
     _append_header_include_dirs(extra_compile, seen, plugin_hdrs)
+    for full in plugin_resolved_include_dirs:
+        if full not in seen:
+            seen[full] = True
+            extra_compile.append("-I" + full)
     plugin_pkg_roots = {}
     for f in plugin_srcs:
         path = f.path
@@ -383,7 +394,7 @@ def linux_registrant_inputs(srcs, hdrs = []):
     """
     return struct(srcs = srcs, hdrs = hdrs)
 
-def linux_plugin_inputs(srcs, hdrs = [], include_dirs = [], cc_infos = []):
+def linux_plugin_inputs(srcs, hdrs = [], include_dirs = [], cc_infos = [], resolved_include_dirs = []):
     """Builds the `plugins` struct `compile_linux_runner` reads.
 
     Args:
@@ -393,11 +404,39 @@ def linux_plugin_inputs(srcs, hdrs = [], include_dirs = [], cc_infos = []):
             Defaults to an empty list.
         cc_infos: `CcInfo` providers from plugin `deps`, folded into compile and link.
             Defaults to an empty list.
+        resolved_include_dirs: Include directories already resolved to execroot
+            paths from each plugin target's `label`. Defaults to an empty list.
 
     Returns:
-        A struct with `srcs`, `hdrs`, `include_dirs`, and `cc_infos` fields.
+        A struct with `srcs`, `hdrs`, `include_dirs`, `cc_infos`, and
+        `resolved_include_dirs` fields.
     """
-    return struct(srcs = srcs, hdrs = hdrs, include_dirs = include_dirs, cc_infos = cc_infos)
+    return struct(
+        srcs = srcs,
+        hdrs = hdrs,
+        include_dirs = include_dirs,
+        cc_infos = cc_infos,
+        resolved_include_dirs = resolved_include_dirs,
+    )
+
+def _resolve_entry_include_dirs(entry):
+    """Resolves `entry.include_dirs` against `entry.label`'s package root."""
+    pkg_parts = []
+    if entry.label.workspace_root:
+        pkg_parts.append(entry.label.workspace_root)
+    if entry.label.package:
+        pkg_parts.append(entry.label.package)
+    pkg_root = "/".join(pkg_parts)
+    resolved = []
+
+    # lint-allow: depset-flatten terminal: one plugin's own sources, headers or include dirs
+    for raw_inc in entry.include_dirs.to_list():
+        inc = raw_inc.strip("/")
+        if inc in ("", "."):
+            resolved.append(pkg_root if pkg_root else ".")
+        else:
+            resolved.append((pkg_root + "/" + inc) if pkg_root else inc)
+    return resolved
 
 def collect_linux_plugin_inputs(linux_plugin_libraries):
     """Collects plugin sources, headers, include dirs, and `CcInfo`s; fails on `unsupported`.
@@ -411,6 +450,7 @@ def collect_linux_plugin_inputs(linux_plugin_libraries):
     plugin_srcs = []
     plugin_hdrs = []
     plugin_include_dirs = []
+    plugin_resolved_include_dirs = []
     plugin_cc_infos = []
     plugin_unsupported = []
 
@@ -426,8 +466,11 @@ def collect_linux_plugin_inputs(linux_plugin_libraries):
         # lint-allow: depset-flatten terminal: one plugin's own sources, headers or include dirs
         plugin_hdrs.extend(entry.hdrs.to_list())
 
-        # lint-allow: depset-flatten terminal: one plugin's own sources, headers or include dirs
-        plugin_include_dirs.extend(entry.include_dirs.to_list())
+        if getattr(entry, "label", None) != None:
+            plugin_resolved_include_dirs.extend(_resolve_entry_include_dirs(entry))
+        else:
+            # lint-allow: depset-flatten terminal: one plugin's own sources, headers or include dirs
+            plugin_include_dirs.extend(entry.include_dirs.to_list())
 
         cc_info = getattr(entry, "cc_info", None)
         if cc_info != None:
@@ -436,7 +479,13 @@ def collect_linux_plugin_inputs(linux_plugin_libraries):
     if plugin_unsupported:
         fail("\n".join(plugin_unsupported))
 
-    return linux_plugin_inputs(plugin_srcs, plugin_hdrs, plugin_include_dirs, plugin_cc_infos)
+    return linux_plugin_inputs(
+        plugin_srcs,
+        plugin_hdrs,
+        plugin_include_dirs,
+        plugin_cc_infos,
+        resolved_include_dirs = plugin_resolved_include_dirs,
+    )
 
 def compile_linux_runner(
         ctx,
@@ -492,6 +541,7 @@ def compile_linux_runner(
         plugins.hdrs,
         plugins.srcs,
         plugins.include_dirs,
+        getattr(plugins, "resolved_include_dirs", ()),
     )
 
     return compile_and_link_runner(

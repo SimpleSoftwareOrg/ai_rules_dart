@@ -68,6 +68,7 @@ def _flutter_windows_runner_lib_impl(ctx):
     plugin_srcs = []
     plugin_hdrs = []
     plugin_include_dirs = []
+    plugin_resolved_include_dirs = []
     plugin_linkopts = []
     plugin_unsupported = []
     if ctx.attr.application:
@@ -83,8 +84,11 @@ def _flutter_windows_runner_lib_impl(ctx):
             # lint-allow: depset-flatten terminal: one plugin's own sources, headers or include dirs
             plugin_hdrs.extend(entry.hdrs.to_list())
 
-            # lint-allow: depset-flatten terminal: one plugin's own sources, headers or include dirs
-            plugin_include_dirs.extend(entry.include_dirs.to_list())
+            if getattr(entry, "label", None) != None:
+                plugin_resolved_include_dirs.extend(_resolve_entry_include_dirs(entry))
+            else:
+                # lint-allow: depset-flatten terminal: one plugin's own sources, headers or include dirs
+                plugin_include_dirs.extend(entry.include_dirs.to_list())
 
             plugin_linkopts.extend(getattr(entry, "linkopts", ()))
 
@@ -97,7 +101,13 @@ def _flutter_windows_runner_lib_impl(ctx):
         is_debug = is_debug,
         runner = windows_runner_inputs(runner_srcs, runner_hdrs),
         registrant = windows_registrant_inputs(registrant_srcs, registrant_hdrs),
-        plugins = windows_plugin_inputs(plugin_srcs, plugin_hdrs, plugin_include_dirs, plugin_linkopts),
+        plugins = windows_plugin_inputs(
+            plugin_srcs,
+            plugin_hdrs,
+            plugin_include_dirs,
+            plugin_linkopts,
+            resolved_include_dirs = plugin_resolved_include_dirs,
+        ),
     )
 
     return [
@@ -155,6 +165,25 @@ def _split_windows_engine_files(engine_files):
         wrapper_root_dir = wrapper_root_dir,
     )
 
+def _resolve_entry_include_dirs(entry):
+    """Resolves `entry.include_dirs` against `entry.label`'s package root."""
+    pkg_parts = []
+    if entry.label.workspace_root:
+        pkg_parts.append(entry.label.workspace_root)
+    if entry.label.package:
+        pkg_parts.append(entry.label.package)
+    pkg_root = "/".join(pkg_parts)
+    resolved = []
+
+    # lint-allow: depset-flatten terminal: one plugin's own sources, headers or include dirs
+    for raw_inc in entry.include_dirs.to_list():
+        inc = raw_inc.strip("/")
+        if inc in ("", "."):
+            resolved.append(pkg_root if pkg_root else ".")
+        else:
+            resolved.append((pkg_root + "/" + inc) if pkg_root else inc)
+    return resolved
+
 def _windows_runner_include_flags(
         runner_hdrs,
         registrant_hdrs,
@@ -162,7 +191,8 @@ def _windows_runner_include_flags(
         plugin_srcs,
         plugin_include_dirs,
         wrapper_include_dir,
-        wrapper_root_dir):
+        wrapper_root_dir,
+        plugin_resolved_include_dirs = []):
     """Builds `-I` flags for the wrapper, registrant, runner and plugin headers.
 
     The wrapper needs two include paths:
@@ -193,6 +223,11 @@ def _windows_runner_include_flags(
             if grandparent and grandparent not in seen_dirs:
                 seen_dirs[grandparent] = True
                 extra_compile_flags.append("-I" + grandparent)
+
+    for full in plugin_resolved_include_dirs:
+        if full not in seen_dirs:
+            seen_dirs[full] = True
+            extra_compile_flags.append("-I" + full)
 
     # Plugin-relative include dirs (e.g. "windows/include") resolved
     # against each plugin's package root (deduced from plugin_srcs paths).
@@ -292,7 +327,7 @@ def windows_runner_link_flags(plugin_linkopts = ()):
             out.append(flag)
     return out
 
-def windows_plugin_inputs(srcs, hdrs = [], include_dirs = [], linkopts = []):
+def windows_plugin_inputs(srcs, hdrs = [], include_dirs = [], linkopts = [], resolved_include_dirs = []):
     """Builds the `plugins` struct `_compile_windows_runner` reads.
 
     Args:
@@ -302,11 +337,20 @@ def windows_plugin_inputs(srcs, hdrs = [], include_dirs = [], linkopts = []):
             Defaults to an empty list.
         linkopts: Additional linker flags (e.g. `.lib` files) contributed by plugins.
             Defaults to an empty list.
+        resolved_include_dirs: Include directories already resolved to execroot
+            paths from each plugin target's `label`. Defaults to an empty list.
 
     Returns:
-        A struct with `srcs`, `hdrs`, `include_dirs`, and `linkopts` fields.
+        A struct with `srcs`, `hdrs`, `include_dirs`, `linkopts`, and
+        `resolved_include_dirs` fields.
     """
-    return struct(srcs = srcs, hdrs = hdrs, include_dirs = include_dirs, linkopts = linkopts)
+    return struct(
+        srcs = srcs,
+        hdrs = hdrs,
+        include_dirs = include_dirs,
+        linkopts = linkopts,
+        resolved_include_dirs = resolved_include_dirs,
+    )
 
 def windows_runner_mode_options(compilation_mode):
     """Returns PDB-free runner toolchain/flag overrides for non-dbg builds.
@@ -397,6 +441,7 @@ def _compile_windows_runner(
         plugins.include_dirs,
         engine.wrapper_include_dir,
         engine.wrapper_root_dir,
+        getattr(plugins, "resolved_include_dirs", ()),
     ) + list(WINDOWS_WINNT_COMPILE_FLAGS)
 
     link_flags = windows_runner_link_flags(getattr(plugins, "linkopts", ()))

@@ -504,7 +504,7 @@ Dropping an edge is safe only when the dependency is reached through a condition
 
 ### Assets
 
-The app's `pubspec.yaml` says what its asset bundle holds, as it does for `flutter build`: assets and their resolution variants, platform- and flavor-conditioned entries, fonts, shaders, transformers and `uses-material-design`. One action per app writes the bundle with the Flutter tool's own code; list the files the pubspec names in `pubspec_srcs`. A pub package's assets reach the bundle when the app's pubspec depends on the package, as under `flutter build`. See [Assets](docs/assets.md), which also says what moves out of BUILD files.
+The app's `pubspec.yaml` says what its asset bundle holds, as it does for `flutter build`: assets and their resolution variants, platform- and flavor-conditioned entries, fonts, shaders, transformers and `uses-material-design`. One action per app writes the bundle with the Flutter tool's own code; list the files the pubspec names in `pubspec_srcs`. A pub package's assets reach the bundle when the app's pubspec depends on the package, as under `flutter build`. See [Assets](docs/assets.md) (including [pubspec.yaml and BUILD: who reads what](docs/assets.md#pubspecyaml-and-build-who-reads-what), and what moves out of BUILD files).
 
 ### Android from the Gradle model
 
@@ -637,6 +637,8 @@ A package below the workspace root, such as a `tools/*` package, is resolved by 
 ```sh
 bazel run @rules_flutter//flutter:pub -- get --directory tools/my_tool
 ```
+
+Commit `pubspec.yaml`, `pubspec.lock`, and `MODULE.bazel.lock` together. When an update bot such as Dependabot or Renovate edits `pubspec.lock` without running Bazel, see [`rules_dart`'s Update bots guide](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_dart/docs/pub.md#update-bots) to refresh `MODULE.bazel.lock`.
 
 ### Packages with build hooks
 
@@ -1184,6 +1186,22 @@ flutter_ios_simulator_build_test(
     targets = [":app_ios"],
 )
 ```
+
+#### Checking an iOS app for the App Store
+
+Add `flutter_ios_store_check_test` beside your iOS app target to catch common App Store submission mistakes before uploading — template `AppIcon.appiconset` icons, template `LaunchImage.imageset` splash images, wrong icon pixel dimensions, a `com.example` bundle identifier, or missing `CFBundleDisplayName` / `CFBundleShortVersionString` / `CFBundleVersion` / `MinimumOSVersion` keys:
+
+```starlark
+load("@rules_flutter//flutter:ios.bzl", "flutter_ios_store_check_test")
+
+flutter_ios_store_check_test(
+    name = "store_check",
+    app = ":app_ios",
+    allow = ["launch_image"],  # waive individual checks if needed
+)
+```
+
+The rule builds `app` in the caller's configuration without forcing a device build, so it runs on simulator builds with no signing identity. Valid `allow` entries: `app_icon`, `bundle_id`, `display_name`, `icon_size`, `launch_image`, `minimum_os_version`, `version`.
 
 #### Symbols and crash reports
 
@@ -2074,7 +2092,7 @@ flutter_application(
 | `package_name` | The Dart package name. Defaults to the pubspec's name: in a project of a `flutter.pub` lock whose `pubspec` is the package's own, the `name:` of `pubspec.yaml`, and another value fails, naming both; elsewhere the target's name. It keys the compiled libraries under stable `package:` URIs, which hot reload matches against, and resolves `package:<self>/...` imports. |
 | `srcs` | Other Dart sources in the app package, including generated ones. List here any file a `main` outside `lib/` imports by relative path. |
 | `deps` | `dart_library` or `flutter_library` targets. |
-| `pubspec` | The app's `pubspec.yaml`, which says what the asset bundle holds. Its directory is the project directory. Defaults to the package's `pubspec.yaml`. See [Assets](docs/assets.md). |
+| `pubspec` | The app's `pubspec.yaml`, which says what the asset bundle holds. Its directory is the project directory. Defaults to the package's `pubspec.yaml`. See [Assets](docs/assets.md) and [pubspec.yaml and BUILD: who reads what](docs/assets.md#pubspecyaml-and-build-who-reads-what). |
 | `pubspec_srcs` | The files the pubspec names: assets, fonts, shaders, and `l10n.yaml` with the files it names. A named file that is not listed fails the build, naming it. |
 | `pub_packages` | Packages of the lock (a `flutter_pub_packages` target) for the package config the bundle reads: `@<hub>//packages:main`, those the project's regular dependencies reach, or `@<hub>//packages`, every one, dev dependencies too, as `pub get` writes it. By default the `packages:main` of the `flutter.pub` hub whose lock is in the target's package, or else in the nearest enclosing package (a pub workspace member), or else of the hub the first of `deps` from one belongs to. Hubs declared with the same `lock` (an iOS plugin mode's twin) give the first one's; a package holding two different locks leaves it to the first dependency. |
 | `asset_transformers` | The executables run for the pubspec's asset `transformers`, each mapped to the package name the pubspec gives: `{":binary": "package"}`. |
