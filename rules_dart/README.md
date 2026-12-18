@@ -1008,9 +1008,11 @@ Each setting, and what it saves:
   clean single-mode build, and the flag is experimental in Bazel 9.
 - `--worker_max_instances=DartKernel=2` runs two module-compiler workers per
   worker key instead of Bazel's default four; each holds one front-end state
-  of about 250 MB. On a 12,810-file Dart and Flutter workspace the clean-lint
-  peak was 16% lower and the idle workers held 14% less, with edits, builds
-  and tests within noise and a clean lint +9% (inside the noise)
+  of about 250 MB. On a 12,810-file Dart and Flutter workspace built with
+  rules_flutter 1.1.0 (two `DartKernel` worker keys, four kernel workers in
+  all) the clean-lint peak was 16% lower and the total idle RSS (workers and
+  the Bazel server) was 14% lower, with edits, builds and tests within noise
+  and a clean lint +9% (inside the noise)
   ([#1291](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1291)).
   rules_flutter 1.1.0 and earlier compile Flutter modules under a second
   worker key, so a Flutter workspace on those runs up to two workers per key.
