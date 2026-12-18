@@ -4,6 +4,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter_dev/src/android_abi.dart';
 import 'package:flutter_dev/src/bazel.dart';
 import 'package:flutter_dev/src/build_events.dart';
 import 'package:flutter_dev/src/defines.dart';
@@ -103,6 +104,16 @@ Future<int> _session(
     self: self,
     environment: environment,
   );
+  final String? androidAbi =
+      options.command == 'run' &&
+          options.mode == Mode.debug &&
+          !options.web &&
+          !hasAndroidAbisBazelArg(options.bazelArgs)
+      ? await detectAndroidDeviceAbi(
+          deviceId: options.deviceId,
+          environment: environment,
+        )
+      : null;
   final bazel = Bazel(
     executable: options.bazel ?? environment['BAZEL'] ?? 'bazel',
     workspace: workspace,
@@ -111,6 +122,7 @@ Future<int> _session(
     terminal: !options.machine && stderr.hasTerminal,
     environment: environment,
     scratch: '$projectDir/$toolDir',
+    androidAbi: androidAbi,
   );
 
   // 1. Build: the app (not on the web, where the stock tool compiles), the aspect's files, and the

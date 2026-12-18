@@ -466,6 +466,15 @@ or `ANDROID_SERIAL` when there are several; `--no-launch` leaves the app stopped
 - **Another key.** When the device has the app signed with another key (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`),
   the run says so and prints the `adb uninstall` to run once (see "Debug key").
 
+## Narrowing ABIs in a debug build
+
+`--@rules_flutter//flutter:android_abis=<abi[,...]>` narrows a debug `flutter_android_app` to the
+intersection of its ABIs (from `abis`, else the model's `ndk.abiFilters`) and the flag, pruning
+unselected ABIs from the action graph (native libraries, `flutter_assets`, build hooks, and
+`<app>_seed.apk`) without changing profile or release builds. An empty intersection fails analysis
+naming both ABI sets. `flutter_dev run` in debug mode reads `ro.product.cpu.abi` via `adb` and
+passes this flag automatically unless `--bazel-arg` already sets it.
+
 ## Release and profile builds
 
 ```starlark

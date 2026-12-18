@@ -2774,6 +2774,166 @@ cp ${tmp.path}/bep_web.json "\$out"
       expect(log().where((String l) => l.startsWith('flutter ')), isEmpty);
     });
   });
+
+  group('android device abi detection', () {
+    const st = 'bazel-out/android_x86_64-dbg-ST-1/bin';
+    const top = 'bazel-out/k8-dbg/bin';
+
+    Map<String, String> envWithAdb(String abi) {
+      final androidHome = '${tmp.path}/android_sdk';
+      _write('$androidHome/platform-tools/adb', '''
+#!/bin/sh
+echo "adb \$*" >> $_log
+echo "$abi"
+''', executable: true);
+      return <String, String>{...env(), 'ANDROID_HOME': androidHome};
+    }
+
+    test('run debug passes --@rules_flutter//flutter:android_abis=<abi> and builds seed APK', () async {
+      _write('$execRoot/$top/app_seed.apk', 'seed-apk');
+      (File(
+        '$execRoot/$st/app_flutter_seed.dill',
+      )..createSync(recursive: true)).writeAsBytesSync(
+        writeComponent(
+          Component(
+            sources: <Source>[Source('file://$ws/lib/main.dart')],
+          ),
+        ),
+      );
+      appGroups[('//:app', 'flutter_stock_dev_seed_apk')] = <String>[
+        '$top/app_seed.apk',
+        '$st/app_flutter_seed.dill',
+      ];
+      _write('${tmp.path}/bep_app.json', _events(appGroups));
+
+      final int code = await flutterDev(
+        <String>[
+          'run',
+          '--machine',
+          '--bazel-target=//:app',
+          '-d',
+          'emulator-5554',
+        ],
+        self: '${tmp.path}/flutter_dev',
+        environment: envWithAdb('x86_64'),
+        input: Stream<List<int>>.value(utf8.encode('{}\n')),
+        output: File('${tmp.path}/stdout_abi').openWrite(),
+      );
+      expect(code, 0);
+      final List<String> lines = log();
+      expect(
+        lines.firstWhere((String l) => l.startsWith('adb ')),
+        'adb -s emulator-5554 shell getprop ro.product.cpu.abi',
+      );
+      expect(
+        lines.firstWhere((String l) => l.startsWith('bazel ')),
+        allOf(
+          contains('--@rules_flutter//flutter:android_abis=x86_64'),
+          contains('+flutter_stock_dev_seed_apk'),
+        ),
+      );
+      expect(
+        lines.firstWhere((String l) => l.startsWith('flutter ')),
+        contains('--use-application-binary $execRoot/$top/app_seed.apk'),
+      );
+    });
+
+    test(
+      'run debug without -d queries default adb device and passes ABI',
+      () async {
+        final int code = await flutterDev(
+          <String>[
+            'run',
+            '--machine',
+            '--bazel-target=//:app',
+            '--bazel-no-restart',
+          ],
+          self: '${tmp.path}/flutter_dev',
+          environment: envWithAdb('arm64-v8a'),
+          input: Stream<List<int>>.value(utf8.encode('{}\n')),
+          output: File('${tmp.path}/stdout_abi_no_d').openWrite(),
+        );
+        expect(code, 0);
+        final List<String> lines = log();
+        expect(
+          lines.firstWhere((String l) => l.startsWith('adb ')),
+          'adb shell getprop ro.product.cpu.abi',
+        );
+        expect(
+          lines.firstWhere((String l) => l.startsWith('bazel ')),
+          contains('--@rules_flutter//flutter:android_abis=arm64-v8a'),
+        );
+      },
+    );
+
+    test('skips adb and flag for attach, profile, release, non-android devices, and explicit --bazel-arg', () async {
+      final Map<String, String> e = envWithAdb('x86_64');
+      for (final args in <List<String>>[
+        <String>[
+          'attach',
+          '--machine',
+          '--bazel-target=//:app',
+          '-d',
+          'emulator-5554',
+        ],
+        <String>[
+          'run',
+          '--machine',
+          '--bazel-target=//:app',
+          '-d',
+          'emulator-5554',
+          '--profile',
+        ],
+        <String>[
+          'run',
+          '--machine',
+          '--bazel-target=//:app',
+          '-d',
+          'emulator-5554',
+          '--release',
+        ],
+        <String>['run', '--machine', '--bazel-target=//:app', '-d', 'linux'],
+        <String>[
+          'run',
+          '--machine',
+          '--bazel-target=//:app',
+          '-d',
+          'emulator-5554',
+          '--bazel-arg=--@rules_flutter//flutter:android_abis=armeabi-v7a',
+        ],
+      ]) {
+        if (File(_log).existsSync()) File(_log).deleteSync();
+        final int code = await flutterDev(
+          args,
+          self: '${tmp.path}/flutter_dev',
+          environment: e,
+          input: Stream<List<int>>.value(utf8.encode('{}\n')),
+          output: File('${tmp.path}/stdout_skip').openWrite(),
+        );
+        expect(code, 0, reason: '$args');
+        final List<String> lines = log();
+        expect(
+          lines.where((String l) => l.startsWith('adb ')),
+          isEmpty,
+          reason: 'must not invoke adb for $args',
+        );
+        final String bazelLine = lines.firstWhere(
+          (String l) => l.startsWith('bazel '),
+        );
+        expect(
+          bazelLine,
+          isNot(contains('--@rules_flutter//flutter:android_abis=x86_64')),
+          reason: '$args',
+        );
+        if (args.any((String a) => a.contains('armeabi-v7a'))) {
+          expect(
+            bazelLine,
+            contains('--@rules_flutter//flutter:android_abis=armeabi-v7a'),
+          );
+        }
+      }
+    });
+  });
 }
 
 extension<T> on T {
