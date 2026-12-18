@@ -543,6 +543,7 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `# gazelle:dart_pub_deps_repo`
 - `# gazelle:dart_split_limit`
 - `# gazelle:dart_test_kind`
+- `# gazelle:flutter_pubspec_srcs`
 
 ## rules_flutter
 
