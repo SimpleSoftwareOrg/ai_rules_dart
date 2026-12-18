@@ -1054,25 +1054,15 @@ class _IntegrationHarness {
     Duration ceiling,
   ) async {
     final Map<String, dynamic> taggedRoot = applyGroupTags(root, groupTags);
-    Map<String, dynamic>? selected;
-    var selectionFailed = false;
-    try {
-      selected = selection.select(taggedRoot);
-    } on FormatException catch (e) {
-      // An `include_tags` attribute selection that matches no test: a tag
-      // name nobody carries is a typo, and passing an empty suite would
-      // hide it.
-      selectionFailed = true;
-      results.recordError(e.message);
-    }
+    final Map<String, dynamic>? selected = selectSuiteTests(
+      selection: selection,
+      root: taggedRoot,
+      runnerName: 'flutter_integration_test',
+      onError: results.recordError,
+      onEmptySelection: results.markEmptySelection,
+    );
     if (selected != null) {
       await _runGroup(selected, results, ceiling);
-    } else if (!selectionFailed && selection.narrows) {
-      results.markEmptySelection();
-      stdout.writeln(
-        'flutter_integration_test: no test case in this suite matches '
-        'this run\'s --test_filter, tags or shard.',
-      );
     }
   }
 

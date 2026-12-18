@@ -194,6 +194,96 @@ void main() {
         ['native_add/lib/native_add.dart'],
       );
     });
+
+    test('matches file:// depfile URIs against execroot inputs', () {
+      expect(
+        unusedCompileInputs(
+          candidateInputs: const [
+            'native_add/hook/build.dart',
+            'native_add/lib/native_add.dart',
+            'native_add/lib/unused.dart',
+          ],
+          depfileReads: [
+            Uri.file('/exec/_main/native_add/hook/build.dart').toString(),
+            Uri.file('/exec/_main/native_add/lib/native_add.dart').toString(),
+          ],
+          execRoot: '/exec/_main',
+          context: _posix,
+        ),
+        ['native_add/lib/unused.dart'],
+      );
+    });
+
+    test('strips <scheme>:/// depfile URIs and matches binRoot outputs', () {
+      expect(
+        unusedCompileInputs(
+          candidateInputs: const [
+            'native_add/hook/build.dart',
+            'native_add/lib/src/flag.dart',
+            'bazel-out/k8-fastbuild/bin/native_add/lib/gen.dart',
+            'native_add/lib/unused.dart',
+          ],
+          depfileReads: const [
+            'org-dartlang-root:///native_add/hook/build.dart',
+            'org-dartlang-root:///native_add/lib/src/flag.dart',
+            'org-dartlang-root:///native_add/lib/gen.dart',
+          ],
+          execRoot: '/exec/_main',
+          scheme: 'org-dartlang-root',
+          binRoot: 'bazel-out/k8-fastbuild/bin',
+          context: _posix,
+        ),
+        ['native_add/lib/unused.dart'],
+      );
+    });
+
+    test('keeps TreeArtifact directory inputs when a read file lies inside them', () {
+      const dirs = {
+        '/exec/_main/bazel-out/k8-fastbuild/bin/gen_pkg/lib',
+        '/exec/_main/bazel-out/k8-fastbuild/bin/gen_pkg/lib_extra',
+        '/exec/_main/bazel-out/k8-fastbuild/bin/unused_pkg/lib',
+      };
+      expect(
+        unusedCompileInputs(
+          candidateInputs: const [
+            'native_add/hook/build.dart',
+            'bazel-out/k8-fastbuild/bin/gen_pkg/lib',
+            // Same prefix as `gen_pkg/lib` to verify segment-boundary matching.
+            'bazel-out/k8-fastbuild/bin/gen_pkg/lib_extra',
+            'bazel-out/k8-fastbuild/bin/unused_pkg/lib',
+          ],
+          depfileReads: const [
+            'org-dartlang-root:///native_add/hook/build.dart',
+            'org-dartlang-root:///gen_pkg/lib/generated.dart',
+          ],
+          execRoot: '/exec/_main',
+          scheme: 'org-dartlang-root',
+          binRoot: 'bazel-out/k8-fastbuild/bin',
+          isDirectory: dirs.contains,
+          context: _posix,
+        ),
+        [
+          'bazel-out/k8-fastbuild/bin/gen_pkg/lib_extra',
+          'bazel-out/k8-fastbuild/bin/unused_pkg/lib',
+        ],
+      );
+      expect(
+        unusedCompileInputs(
+          candidateInputs: const [
+            'bazel-out/k8-fastbuild/bin/gen_pkg/lib',
+            'bazel-out/k8-fastbuild/bin/unused_pkg/lib',
+          ],
+          depfileReads: const [
+            '/private/exec/_main/bazel-out/k8-fastbuild/bin/gen_pkg/lib/generated.dart',
+          ],
+          execRoot: '/exec/_main',
+          resolvedExecRoot: '/private/exec/_main',
+          isDirectory: dirs.contains,
+          context: _posix,
+        ),
+        ['bazel-out/k8-fastbuild/bin/unused_pkg/lib'],
+      );
+    });
   });
 
   group('unusedBuildHookInputs', () {
@@ -239,6 +329,26 @@ void main() {
           context: _posix,
         ),
         isEmpty,
+      );
+    });
+
+    test('keeps files inside extensionless directory dependencies using isDirectory', () {
+      expect(
+        unusedBuildHookInputs(
+          ownDartInputs: const [
+            'native_add/lib/native_add.dart',
+            'native_add/lib/src/flag.dart',
+            'native_add/hook/unused.dart',
+          ],
+          declaredDependencies: [
+            // Uri.file omits the trailing slash; isDirectory classifies it.
+            Uri.file('/exec/_main/native_add/lib'),
+          ],
+          execRoot: '/exec/_main',
+          isDirectory: (path) => path == '/exec/_main/native_add/lib',
+          context: _posix,
+        ),
+        ['native_add/hook/unused.dart'],
       );
     });
 

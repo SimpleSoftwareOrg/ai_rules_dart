@@ -129,6 +129,24 @@ def _is_skipping(block_stack):
             return True
     return False
 
+def _is_pod_spec_header(header):
+    """True when `header` opens a top-level `Pod::Spec.new` block."""
+    return (
+        len(header) >= 5 and
+        header[0].kind == "word" and header[0].text == "Pod" and
+        header[1].text == "::" and
+        header[2].kind == "word" and header[2].text == "Spec" and
+        header[3].kind == "op" and header[3].text == "." and
+        header[4].kind == "word" and header[4].text == "new"
+    )
+
+def _stmt_is_skipped(blocks):
+    """True when any enclosing block in `blocks` is skipped or inactive for `platform`."""
+    for b in blocks:
+        if b["skip"] or b.get("platform_active") == False:
+            return True
+    return False
+
 def _is_subspec_header(header):
     """True when `header` opens a `subspec` block (`<recv>[.<scope>].subspec ...`)."""
     if (
@@ -419,10 +437,10 @@ def _step_keyword_at_stmt_start(tokens, n, idx, block_stack):
     if kw in ("elsif", "when", "rescue"):
         return skip_condition_header(tokens, n, idx, False)
     if kw == "begin":
-        block_stack.append({"closer": "end", "skip": _is_skipping(block_stack), "line": tok.line, "is_subspec": False})
+        block_stack.append({"closer": "end", "skip": _is_skipping(block_stack), "line": tok.line})
         return idx + 1
     if kw in END_OPENERS:
-        block_stack.append({"closer": "end", "skip": _is_skipping(block_stack), "line": tok.line, "is_subspec": False})
+        block_stack.append({"closer": "end", "skip": _is_skipping(block_stack), "line": tok.line})
         return skip_condition_header(tokens, n, idx, kw in ("while", "until", "for"))
     return -1
 
@@ -465,6 +483,7 @@ def read_plugin_podspec(text, podspec_path, plugin, platform):
         return _refused_podspec(checked.error)
     tokens = checked.tokens
     n = len(tokens)
+    statements = []
     block_stack = []
     idx = 0
     for _ in range(n + 1):
@@ -483,7 +502,8 @@ def read_plugin_podspec(text, podspec_path, plugin, platform):
                 "closer": item.closer,
                 "skip": skip,
                 "line": start_line,
-                "is_subspec": _is_subspec_header(item.header),
+                "can_gate": _is_pod_spec_header(item.header) or _is_subspec_header(item.header),
+                "platform_active": None,
             })
             continue
         if item.open_line:
@@ -491,15 +511,31 @@ def read_plugin_podspec(text, podspec_path, plugin, platform):
         if _is_skipping(block_stack) or not item.tokens:
             continue
         assign = _parse_attr_assignment(item.tokens)
+        if assign != None and block_stack and block_stack[-1].get("can_gate"):
+            active = _subspec_platform_active(assign, platform)
+            if active != None:
+                block_stack[-1]["platform_active"] = active
+        statements.append(struct(
+            tokens = item.tokens,
+            assign = assign,
+            blocks = list(block_stack),
+            top_level = len(block_stack) <= 1,
+        ))
+    if block_stack:
+        open_line = block_stack[0]["line"]
+        return _refused_podspec(podspec_syntax_error(plugin, podspec_path, open_line, "an unclosed block (missing `end` or `}`)"))
+
+    for stmt in statements:
+        if _stmt_is_skipped(stmt.blocks):
+            continue
+        assign = stmt.assign
         if assign == None:
-            dep_call = _parse_dependency_call(item.tokens)
+            dep_call = _parse_dependency_call(stmt.tokens)
             if dep_call != None:
                 if _is_scope_active(dep_call.scope, platform):
                     raw_dependencies.append(dep_call.name)
             else:
-                collected.defines.extend(xcconfig_merge_defines(item.tokens, platform))
-        elif block_stack and block_stack[-1]["is_subspec"] and _subspec_platform_active(assign, platform) == False:
-            block_stack[-1]["skip"] = True
+                collected.defines.extend(xcconfig_merge_defines(stmt.tokens, platform))
         elif _is_scope_active(assign.scope, platform):
             error = _dispatch_statement_attr(
                 assign,
@@ -507,13 +543,10 @@ def read_plugin_podspec(text, podspec_path, plugin, platform):
                 plugin,
                 podspec_path,
                 collected,
-                top_level = len(block_stack) <= 1,
+                top_level = stmt.top_level,
             )
             if error:
                 return _refused_podspec(error)
-    if block_stack:
-        open_line = block_stack[0]["line"]
-        return _refused_podspec(podspec_syntax_error(plugin, podspec_path, open_line, "an unclosed block (missing `end` or `}`)"))
 
     return struct(
         frameworks = frameworks,

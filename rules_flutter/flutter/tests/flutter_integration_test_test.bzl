@@ -246,6 +246,9 @@ def _multi_file_bootstrap_content_test_impl(ctx):
         )
         asserts.true(env, "Future<void> _runTestGroup(" in subs["{test_helpers}"])
         asserts.true(env, "(testMain as dynamic)()" in subs["{test_helpers}"])
+        asserts.true(env, "groupExited" in subs["{test_helpers}"])
+        asserts.true(env, "once tests have begun running" in subs["{test_helpers}"])
+        asserts.true(env, "setUpAll()" in subs["{test_helpers}"])
         asserts.equals(
             env,
             "  await _runTestGroup('integration_test/alpha_test.dart', _t0.main);\n" +
@@ -308,6 +311,32 @@ def _single_file_bootstrap_analysis_test_impl(ctx):
     asserts.equals(env, "  await Future(test_entrypoint.main);", test_run)
     return analysistest.end(env)
 
+def _recording_android_app(name, application = None, variant = "debug", abis = None, tags = None, visibility = None, **kwargs):
+    """Forward `tags` explicitly (empty list when omitted) so tests detect missing `helper_tags`."""
+    return stub_android_app(
+        name = name,
+        application = application,
+        variant = variant,
+        abis = abis,
+        tags = [] if tags == None else tags,
+        visibility = visibility,
+        **kwargs
+    )
+
+def _android_internal_manual_tag_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    asserts.true(
+        env,
+        "manual" in ctx.attr.app_tags,
+        "expected internal Android app target to have tag 'manual', got %r" % ctx.attr.app_tags,
+    )
+    asserts.true(
+        env,
+        "manual" in ctx.attr.android_tags,
+        "expected internal __<name>_android target to have tag 'manual', got %r" % ctx.attr.android_tags,
+    )
+    return analysistest.end(env)
+
 def _missing_main_fails_test_impl(ctx):
     env = analysistest.begin(ctx)
     asserts.expect_failure(env, "specify `main`")
@@ -341,6 +370,14 @@ _single_file_bootstrap_analysis_test = analysistest.make(
 _missing_main_fails_test = analysistest.make(
     _missing_main_fails_test_impl,
     expect_failure = True,
+    config_settings = _DBG,
+)
+_android_internal_manual_tag_test = analysistest.make(
+    _android_internal_manual_tag_test_impl,
+    attrs = {
+        "app_tags": attr.string_list(),
+        "android_tags": attr.string_list(),
+    },
     config_settings = _DBG,
 )
 
@@ -401,7 +438,7 @@ def flutter_integration_test_test_suite(name):
         name = "_it_android_multi",
         package_name = "it_multi_fixture",
         platform = "android",
-        android_app = stub_android_app,
+        android_app = _recording_android_app,
         srcs = [":_it_beta_test_src", ":_it_helper_src", ":_it_alpha_test_src"],
         deps = deps,
         shard_count = 3,
@@ -478,6 +515,12 @@ def flutter_integration_test_test_suite(name):
         target_under_test = ":_it_android_multi",
         expected_shard_count = created["_it_android_multi"]["shard_count"],
     )
+    _android_internal_manual_tag_test(
+        name = name + "_android_internal_manual_tag",
+        target_under_test = ":_it_android_multi",
+        app_tags = created["___it_android_multi_app"]["tags"],
+        android_tags = created["___it_android_multi_android_apk"]["tags"],
+    )
     _single_file_bootstrap_analysis_test(
         name = name + "_web_explicit_main",
         target_under_test = ":_it_web_explicit_main",
@@ -519,6 +562,7 @@ def flutter_integration_test_test_suite(name):
             ":" + name + "_linux_multi_env_shard",
             ":" + name + "_android_multi_bootstrap",
             ":" + name + "_android_multi_env_shard",
+            ":" + name + "_android_internal_manual_tag",
             ":" + name + "_web_explicit_main",
             ":" + name + "_web_single_candidate",
             ":" + name + "_web_empty_srcs_fails",

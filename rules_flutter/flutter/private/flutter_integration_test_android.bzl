@@ -474,6 +474,7 @@ def declare_android_integration_test(name, package_name, deps, android_app, andr
         application = ":__%s_app" % name,
         variant = resolved_variant.variant,
         abis = ["x86_64"],
+        tags = helper_tags,
         visibility = ["//visibility:private"],
     )
 
