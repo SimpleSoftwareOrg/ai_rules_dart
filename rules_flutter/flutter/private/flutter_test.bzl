@@ -535,7 +535,8 @@ _TEST_ATTRS["deps"] = attr.label_list(
 _TEST_ATTRS["track_widget_creation"] = attr.bool(
     doc = "Compile the test and its modules with `--track-widget-creation`, as stock `flutter test` does. " +
           "With True, the test shares its compiled modules with debug `flutter_application` targets (unless it " +
-          "sets `defines`), and widget error messages name where each widget was created. Default False.",
+          "sets `defines`), and widget error messages name where each widget was created. Default False. " +
+          "Not configurable: a `select()` here fails when the test is declared.",
     default = False,
 )
 _TEST_ATTRS["module_deps"] = attr.label_list(
@@ -677,10 +678,33 @@ _TEST_ATTRS["_sky_engine"] = attr.label(
     providers = [DartInfo],
 )
 
-def _flutter_test_initializer(deps = None, track_widget_creation = None, **_kwargs):
+def track_widget_creation_problem(value):
+    """The error for a `track_widget_creation` value the initializer cannot read, or None.
+
+    The initializer runs before configuration, so it sees a `select()` as such and not the value it resolves
+    to. It must decide there whether the test's modules compile on `module_deps`, so only a plain bool is
+    accepted; anything else would build the entry module tracked and its modules untracked, with no error.
+
+    Args:
+      value: The `track_widget_creation` value the target was declared with; None when unset.
+
+    Returns:
+      The error text, or None when the value is a plain bool or unset.
+    """
+    if value == None or type(value) == "bool":
+        return None
+    return ("`track_widget_creation` takes True or False, not a %s: the test decides when it is declared whether its " +
+            "modules compile tracked, so a configured value would build a test that is tracked only in part. Use " +
+            "two flutter_test targets instead.") % type(value)
+
+def _flutter_test_initializer(name = None, deps = None, track_widget_creation = None, **_kwargs):
+    problem = track_widget_creation_problem(track_widget_creation)
+    if problem:
+        fail("flutter_test %s: %s" % (name, problem))
+
     # A tracked test compiles its modules on `module_deps`, `deps` on the edge of `test_modules_transition`; an
     # untracked one leaves it empty and compiles them on `deps`, so its closure is configured once.
-    return {"module_deps": deps if track_widget_creation == True else None}
+    return {"module_deps": deps if track_widget_creation else None}
 
 flutter_test = rule(
     implementation = _flutter_test_impl,
