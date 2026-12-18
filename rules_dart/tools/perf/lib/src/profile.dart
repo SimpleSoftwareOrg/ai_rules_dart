@@ -654,6 +654,19 @@ PkgShape? shapeOf(AppPlan plan, PkgPlan pkg) {
   );
 }
 
+/// `head => a + b + ...;` laid out the way `dart format` lays it out at
+/// [indent]: on one line when it fits in 80 columns, else the body on the
+/// next line, else one operand of the sum per line.
+String arrow(String head, List<String> operands, {String indent = ''}) {
+  final body = operands.join(' + ');
+  final one = '$indent$head => $body;';
+  if (one.length <= 80) return one;
+  final next = '$indent    ';
+  if (next.length + body.length + 1 <= 80)
+    return '$indent$head =>\n$next$body;';
+  return '$indent$head =>\n${operands.map((o) => '$next$o').join(' +\n')};';
+}
+
 /// The source of main file [m] of [pkg], with the packages it calls into.
 String mainSource(AppPlan plan, PkgPlan pkg, int m) {
   final p = plan.profile;
@@ -690,15 +703,18 @@ String mainSource(AppPlan plan, PkgPlan pkg, int m) {
     }
   }
   final imports = importsOf(m);
+  final shape = shapeOf(plan, pkg);
+  final extras = shape?.extraOf(m) ?? const <int>[];
+  final reexport = shape?.exports[m];
+  // `dart format` puts a blank line between `package:` and relative imports.
+  final relative = imports.isNotEmpty || extras.isNotEmpty || reexport != null;
+  if (b.isNotEmpty && relative) b.writeln();
   for (final j in imports) {
     b.writeln("import '${_rel(p, m, j)}';");
   }
-  final shape = shapeOf(plan, pkg);
-  final extras = shape?.extraOf(m) ?? const <int>[];
   for (final j in extras) {
     b.writeln("import '${_rel(p, m, j)}';");
   }
-  final reexport = shape?.exports[m];
   if (reexport != null) b.writeln("export '${_rel(p, m, reexport)}';");
   if (hasGen) b.writeln("\npart 'f$m.g.dart';");
   b
@@ -734,8 +750,11 @@ String mainSource(AppPlan plan, PkgPlan pkg, int m) {
     b
       ..writeln()
       ..writeln('  /// Reads from JSON.')
-      ..writeln('  factory $cn.fromJson(Map<String, Object?> json) =>')
-      ..writeln('      _\$${cn}FromJson(json);')
+      ..writeln(
+        arrow('factory $cn.fromJson(Map<String, Object?> json)', [
+          '_\$${cn}FromJson(json)',
+        ], indent: '  '),
+      )
       ..writeln()
       ..writeln('  /// Writes JSON.')
       ..writeln('  Map<String, Object?> toJson() => _\$${cn}ToJson(this);');
@@ -744,21 +763,16 @@ String mainSource(AppPlan plan, PkgPlan pkg, int m) {
     ..writeln('}')
     ..writeln()
     ..writeln('/// Function $m.')
-    ..write('int $fnName(int x) => const $cn($m).body(x)');
-  for (final j in imports) {
-    // Named, never run: a call here would make every g exponential in the
-    // depth of the import tree (a widget test calls g).
-    b.write(' + (x < 0 ? ${plan.fn(pkg, j)}(x) : 0)');
-  }
-  for (final c in callDeps) {
-    b.write(' + $c');
-  }
-  if (usePub) {
-    b.write(
-      ' + (const ListEquality<int>().equals([x], [x]) ? p.join("a", "b").length : 0)',
+    ..writeln(
+      arrow('int $fnName(int x)', [
+        'const $cn($m).body(x)',
+        // Named, never run: a call here would make every g exponential in the
+        // depth of the import tree (a widget test calls g).
+        for (final j in imports) '(x < 0 ? ${plan.fn(pkg, j)}(x) : 0)',
+        ...callDeps,
+        if (usePub) '(const ListEquality<int>().equals([x], [x]) ? p.join("a", "b").length : 0)',
+      ]),
     );
-  }
-  b.writeln(';');
   for (final j in extras) {
     // One use of each extra import, a reference to its class, so no import is unused and no call chain grows.
     b
@@ -793,16 +807,25 @@ String generatedSource(AppPlan plan, PkgPlan pkg, int m) {
     ..writeln()
     ..writeln("part of 'f$m.dart';")
     ..writeln()
-    ..writeln('$cn _\$${cn}FromJson(Map<String, Object?> json) =>')
-    ..writeln("    $cn((json['v'] as num).toInt());")
-    ..writeln()
-    ..writeln('Map<String, Object?> _\$${cn}ToJson($cn instance) =>')
-    ..writeln('    <String, Object?>{')
-    ..writeln("      'v': instance.v,");
+    ..writeln(
+      arrow('$cn _\$${cn}FromJson(Map<String, Object?> json)', [
+        "$cn((json['v'] as num).toInt())",
+      ]),
+    )
+    ..writeln();
+  // `dart format` keeps the map on the `=>` line when that line fits.
+  final head = 'Map<String, Object?> _\$${cn}ToJson($cn instance) =>';
+  final hug = head.length + ' <String, Object?>{'.length <= 80;
+  final pad = hug ? '' : '    ';
+  b
+    ..writeln(
+      hug ? '$head <String, Object?>{' : '$head\n$pad<String, Object?>{',
+    )
+    ..writeln("$pad  'v': instance.v,");
   for (var k = 0; k < 40; k++) {
-    b.writeln("      'k$k': instance.v + $k,");
+    b.writeln("$pad  'k$k': instance.v + $k,");
   }
-  b.writeln('    };');
+  b.writeln('$pad};');
   return b.toString();
 }
 
