@@ -1028,6 +1028,16 @@ void main(List<String> args) {
           targetDartaotruntime: elfRt.path,
           hostIsMacOS: false,
         ),
+        isFalse,
+      );
+      expect(
+        snapshot.aotDelegatesToDartCompile(
+          dart: r'C:\sdk\bin\dart.exe',
+          mode: 'exe',
+          isCross: false,
+          targetDartaotruntime: nonCustomMachoRt.path,
+          hostIsMacOS: false,
+        ),
         isTrue,
       );
       expect(
@@ -1218,8 +1228,9 @@ void main(List<String> args) {
 
   test('--aot preserves --enable-asserts in exe and aot-snapshot modes with and without --recorded-uses', () {
     final Directory sdkDir = File(Platform.resolvedExecutable).parent.parent;
-    final dartBin = '${sdkDir.path}/bin/dart';
-    final dartaotruntime = '${sdkDir.path}/bin/dartaotruntime';
+    final exeSuffix = Platform.isWindows ? '.exe' : '';
+    final dartBin = '${sdkDir.path}/bin/dart$exeSuffix';
+    final dartaotruntime = '${sdkDir.path}/bin/dartaotruntime$exeSuffix';
     final genKernel =
         '${sdkDir.path}/bin/snapshots/gen_kernel_aot.dart.snapshot';
     final productPlatform =
@@ -1267,7 +1278,7 @@ void main(List<String> args) {
     expect(gkRes.exitCode, 0, reason: '${gkRes.stdout}\n${gkRes.stderr}');
 
     // 1. exe mode with --enable-asserts (no --recorded-uses)
-    final outExe = File('${tmp.path}/out_exe');
+    final outExe = File('${tmp.path}/out_exe$exeSuffix');
     snapshot.main([
       '--aot',
       '--dart=$dartBin',
@@ -1287,7 +1298,7 @@ void main(List<String> args) {
     expect(exeFail.stderr as String, contains('aot_assert_triggered'));
 
     // 2. exe mode with --enable-asserts AND --recorded-uses
-    final outExeRecorded = File('${tmp.path}/out_exe_recorded');
+    final outExeRecorded = File('${tmp.path}/out_exe_recorded$exeSuffix');
     final recordedUsesExe = File('${tmp.path}/exe.recorded_uses.json');
     snapshot.main([
       '--aot',
@@ -1338,7 +1349,7 @@ void main(List<String> args) {
     ]);
     expect(aotRecFail.exitCode, isNot(0));
     expect(aotRecFail.stderr as String, contains('aot_assert_triggered'));
-  }, skip: Platform.isWindows ? _windowsSkip : false);
+  });
 
   test('--gen-kernel preserves comma-containing defines during constant evaluation and isolates --filesystem-root to declared inputs', () {
     final String dartBin = Platform.resolvedExecutable;
@@ -4233,11 +4244,18 @@ void main(List<String> args) {
 
   test('--aot leaves scratch TMPDIR empty', () {
     final Directory sdkDir = File(Platform.resolvedExecutable).parent.parent;
-    final dartBin = '${sdkDir.path}/bin/dart';
-    final dartaotruntime = '${sdkDir.path}/bin/dartaotruntime';
+    final exeSuffix = Platform.isWindows ? '.exe' : '';
+    final dartBin = '${sdkDir.path}/bin/dart$exeSuffix';
+    final dartaotruntime = '${sdkDir.path}/bin/dartaotruntime$exeSuffix';
     final genKernel =
         '${sdkDir.path}/bin/snapshots/gen_kernel_aot.dart.snapshot';
-    final platformDill = '${sdkDir.path}/lib/_internal/vm_platform_strong.dill';
+    final productPlatform =
+        '${sdkDir.path}/lib/_internal/vm_platform_product.dill';
+    final strongPlatform =
+        '${sdkDir.path}/lib/_internal/vm_platform_strong.dill';
+    final platformDill = File(productPlatform).existsSync()
+        ? productPlatform
+        : strongPlatform;
 
     final pkgConfig = File('${tmp.path}/aot_package_config.json')
       ..writeAsStringSync('{"configVersion": 2, "packages": []}\n');
@@ -4259,7 +4277,7 @@ void main(List<String> args) {
 
     final scratch = Directory('${tmp.path}/aot-scratch')..createSync();
     final home = Directory('${tmp.path}/aot-home')..createSync();
-    final outExe = File('${tmp.path}/aot-scratch-out/tool');
+    final outExe = File('${tmp.path}/aot-scratch-out/tool$exeSuffix');
     final String toolPath = stageTool();
     final ProcessResult res = Process.runSync(Platform.resolvedExecutable, [
       toolPath,
@@ -4274,10 +4292,10 @@ void main(List<String> args) {
     expect(outExe.existsSync(), isTrue);
     expect(
       outExe.parent.listSync().map((e) => e.uri.pathSegments.last).toList(),
-      ['tool'],
+      ['tool$exeSuffix'],
     );
     expect(scratch.listSync(recursive: true).toList(), isEmpty);
-  }, skip: Platform.isWindows ? _windowsSkip : false);
+  });
 
   test('--gen-kernel refuses a schemeless authority without compiling', () {
     final ws = Directory('${tmp.path}/auth_ws')..createSync(recursive: true);
@@ -4939,9 +4957,35 @@ void main(List<String> args) {
   }, skip: Platform.isWindows ? _windowsSkip : false);
 
   group('aotDelegatesToDartCompile', () {
-    test('skips dart compile for aot-snapshot on Windows and POSIX', () {
+    Uint8List minimalPeBytes() {
+      const peOffset = 0x80;
+      const optSize = 112;
+      const int table = peOffset + 24 + optSize;
+      final buf = Uint8List(1024);
+      buf[0] = 0x4d;
+      buf[1] = 0x5a;
+      final bd = ByteData.sublistView(buf)
+        ..setUint32(0x3c, peOffset, Endian.little)
+        ..setUint32(peOffset, 0x00004550, Endian.little)
+        ..setUint16(peOffset + 4 + 2, 1, Endian.little)
+        ..setUint16(peOffset + 4 + 16, optSize, Endian.little)
+        ..setUint16(peOffset + 24, 0x20b, Endian.little)
+        ..setUint32(peOffset + 24 + 32, 4096, Endian.little)
+        ..setUint32(peOffset + 24 + 36, 512, Endian.little)
+        ..setUint32(peOffset + 24 + 56, 8192, Endian.little)
+        ..setUint32(peOffset + 24 + 60, 512, Endian.little);
+      buf.setAll(table, '.text'.codeUnits);
+      bd
+        ..setUint32(table + 8, 128, Endian.little)
+        ..setUint32(table + 12, 0x1000, Endian.little)
+        ..setUint32(table + 16, 512, Endian.little)
+        ..setUint32(table + 20, 512, Endian.little);
+      return buf;
+    }
+
+    test('skips dart compile for aot-snapshot and valid PE/ELF exe', () {
       final peRt = File('${tmp.path}/dartaotruntime.exe')
-        ..writeAsBytesSync([0x4d, 0x5a, 0x90, 0x00]);
+        ..writeAsBytesSync(minimalPeBytes());
       final elfRt = File('${tmp.path}/dartaotruntime')
         ..writeAsBytesSync([0x7f, 0x45, 0x4c, 0x46, 0, 0, 0, 0]);
 
@@ -4957,6 +5001,15 @@ void main(List<String> args) {
       expect(
         snapshot.aotDelegatesToDartCompile(
           dart: r'C:\sdk\bin\dart.exe',
+          mode: 'exe',
+          isCross: false,
+          targetDartaotruntime: peRt.path,
+        ),
+        isFalse,
+      );
+      expect(
+        snapshot.aotDelegatesToDartCompile(
+          dart: '/sdk/bin/dart',
           mode: 'aot-snapshot',
           isCross: false,
           targetDartaotruntime: elfRt.path,
@@ -4966,7 +5019,7 @@ void main(List<String> args) {
       expect(
         snapshot.aotDelegatesToDartCompile(
           dart: '/sdk/bin/dart',
-          mode: 'aot-snapshot',
+          mode: 'exe',
           isCross: false,
           targetDartaotruntime: elfRt.path,
         ),
@@ -4974,28 +5027,19 @@ void main(List<String> args) {
       );
     });
 
-    test('delegates exe on Windows and non-ELF POSIX, jit-snapshot always, '
+    test('delegates exe on non-ELF non-PE runtimes, jit-snapshot always, '
         'and never cross', () {
-      final peRt = File('${tmp.path}/dartaotruntime.exe')
+      final unknownRt = File('${tmp.path}/unknown_rt')
         ..writeAsBytesSync([0x4d, 0x5a, 0x90, 0x00]);
-      final elfRt = File('${tmp.path}/dartaotruntime')
-        ..writeAsBytesSync([0x7f, 0x45, 0x4c, 0x46, 0, 0, 0, 0]);
+      final peRt = File('${tmp.path}/pe_rt.exe')
+        ..writeAsBytesSync(minimalPeBytes());
 
       expect(
         snapshot.aotDelegatesToDartCompile(
           dart: r'C:\sdk\bin\dart.exe',
           mode: 'exe',
           isCross: false,
-          targetDartaotruntime: peRt.path,
-        ),
-        isTrue,
-      );
-      expect(
-        snapshot.aotDelegatesToDartCompile(
-          dart: r'C:\sdk\bin\dart.exe',
-          mode: 'exe',
-          isCross: false,
-          targetDartaotruntime: elfRt.path,
+          targetDartaotruntime: unknownRt.path,
         ),
         isTrue,
       );
@@ -5004,16 +5048,7 @@ void main(List<String> args) {
           dart: '/sdk/bin/dart',
           mode: 'exe',
           isCross: false,
-          targetDartaotruntime: elfRt.path,
-        ),
-        isFalse,
-      );
-      expect(
-        snapshot.aotDelegatesToDartCompile(
-          dart: '/sdk/bin/dart',
-          mode: 'exe',
-          isCross: false,
-          targetDartaotruntime: peRt.path,
+          targetDartaotruntime: unknownRt.path,
         ),
         isTrue,
       );
@@ -5031,7 +5066,7 @@ void main(List<String> args) {
           dart: r'C:\sdk\bin\dart.exe',
           mode: 'exe',
           isCross: true,
-          targetDartaotruntime: peRt.path,
+          targetDartaotruntime: unknownRt.path,
         ),
         isFalse,
       );
@@ -5105,4 +5140,441 @@ void main(List<String> args) {
       expect((runRes.stdout as String).trim(), 'aot_snap_ok');
     },
   );
+
+  test(
+    '--aot with a .exe SDK and PE dartaotruntime.exe skips dart.exe for exe',
+    () {
+      // Minimal valid PE32+ header + 1 section (.text at offset 512, size 512).
+      const peOffset = 0x80;
+      const optSize = 112;
+      const int table = peOffset + 24 + optSize;
+      final rt = Uint8List(1024);
+      rt[0] = 0x4d;
+      rt[1] = 0x5a;
+      final bd = ByteData.sublistView(rt)
+        ..setUint32(0x3c, peOffset, Endian.little)
+        ..setUint32(peOffset, 0x00004550, Endian.little)
+        ..setUint16(peOffset + 4 + 2, 1, Endian.little)
+        ..setUint16(peOffset + 4 + 16, optSize, Endian.little)
+        ..setUint16(peOffset + 24, 0x20b, Endian.little)
+        ..setUint32(peOffset + 24 + 32, 4096, Endian.little)
+        ..setUint32(peOffset + 24 + 36, 512, Endian.little)
+        ..setUint32(peOffset + 24 + 56, 8192, Endian.little)
+        ..setUint32(peOffset + 24 + 60, 512, Endian.little);
+      rt.setAll(table, '.text'.codeUnits);
+      bd
+        ..setUint32(table + 8, 128, Endian.little)
+        ..setUint32(table + 12, 0x1000, Endian.little)
+        ..setUint32(table + 16, 512, Endian.little)
+        ..setUint32(table + 20, 512, Endian.little);
+
+      final sdkBin = Directory('${tmp.path}/pe_sdk/bin')
+        ..createSync(recursive: true);
+      final gsDir = Directory('${sdkBin.path}/utils')
+        ..createSync(recursive: true);
+      final dartLog = File('${tmp.path}/pe_dart_exe.log');
+      final gsLog = File('${tmp.path}/pe_gs_exe.log');
+
+      final dartExe = File('${sdkBin.path}/dart.exe')
+        ..writeAsStringSync(
+          '#!/bin/sh\n'
+          'printf "%s\\n" "\$*" >> \'${dartLog.path}\'\n'
+          'exit 42\n',
+        );
+      snapshot.chmodFile(dartExe.path, 0x1ed);
+      File('${sdkBin.path}/dartaotruntime.exe').writeAsBytesSync(rt);
+      final gsExe = File('${gsDir.path}/gen_snapshot.exe')
+        ..writeAsStringSync(
+          '#!/bin/sh\n'
+          'printf "%s\\n" "\$*" >> \'${gsLog.path}\'\n'
+          'elf=""\n'
+          'for a in "\$@"; do\n'
+          '  case "\$a" in\n'
+          '    --elf=*) elf="\${a#--elf=}";;\n'
+          '  esac\n'
+          'done\n'
+          'mkdir -p "\$(dirname "\$elf")"\n'
+          'printf "pe-snap-bytes" > "\$elf"\n',
+        );
+      snapshot.chmodFile(gsExe.path, 0x1ed);
+
+      final inDill = File('${tmp.path}/pe_input.dill')
+        ..writeAsBytesSync([1, 2, 3]);
+      final scratch = Directory('${tmp.path}/pe_scratch')..createSync();
+      final home = Directory('${tmp.path}/pe_home')..createSync();
+      final outExe = File('${tmp.path}/pe_out/app.exe');
+      final ProcessResult res = Process.runSync(Platform.resolvedExecutable, [
+        stageTool(),
+        '--aot',
+        '--dart=${dartExe.path}',
+        '--mode=exe',
+        '-o',
+        outExe.path,
+        inDill.path,
+      ], environment: scratchEnv(scratch.path, home.path));
+      expect(res.exitCode, 0, reason: '${res.stdout}\n${res.stderr}');
+      expect(
+        dartLog.existsSync(),
+        isFalse,
+        reason: 'PE exe must skip dart.exe compile',
+      );
+      expect(gsLog.existsSync(), isTrue);
+      expect(outExe.existsSync(), isTrue);
+      // Verify the subprocess wrote a valid PE with the appended snapshot section.
+      expect(snapshot.isPeExeRuntime(outExe), isTrue);
+      final Uint8List outBytes = outExe.readAsBytesSync();
+      final outBd = ByteData.sublistView(outBytes);
+      expect(outBd.getUint16(peOffset + 4 + 2, Endian.little), 2);
+      const int snapEntry = table + 40;
+      expect(
+        String.fromCharCodes(outBytes.sublist(snapEntry, snapEntry + 8)),
+        'snapshot',
+      );
+      final int snapRawOff = outBd.getUint32(snapEntry + 20, Endian.little);
+      final int snapVirtSize = outBd.getUint32(snapEntry + 8, Endian.little);
+      expect(
+        String.fromCharCodes(
+          outBytes.sublist(snapRawOff, snapRawOff + snapVirtSize),
+        ),
+        'pe-snap-bytes',
+      );
+      expect(scratch.listSync(recursive: true), isEmpty);
+    },
+    skip: Platform.isWindows ? _windowsSkip : false,
+  );
+
+  group('PE exe writer and runtime detection', () {
+    int alignUp(int size, int base) =>
+        size % base == 0 ? size : size + base - size % base;
+
+    Uint8List buildSyntheticPe({
+      int peOffset = 0x80,
+      int magic = 0x20b,
+      int optSize = 112,
+      int sectionAlign = 4096,
+      int fileAlign = 512,
+      List<
+        ({
+          String name,
+          int virtualSize,
+          int virtualAddress,
+          int rawSize,
+          int rawOffset,
+          int fillSeed,
+        })
+      >
+      sections = const [
+        (
+          name: '.text',
+          virtualSize: 300,
+          virtualAddress: 0x1000,
+          rawSize: 512,
+          rawOffset: 512,
+          fillSeed: 7,
+        ),
+      ],
+      int? headersSizeOverride,
+      int overlayBytes = 0,
+      int peSignature = 0x00004550,
+    }) {
+      final int table = peOffset + 24 + optSize;
+      final int oldHeadersSize =
+          headersSizeOverride ??
+          alignUp(table + 40 * sections.length, fileAlign);
+      var offsetEnd = oldHeadersSize;
+      var addressEnd = sectionAlign;
+      for (final s in sections) {
+        if (s.rawOffset + s.rawSize > offsetEnd) {
+          offsetEnd = s.rawOffset + s.rawSize;
+        }
+        if (s.virtualAddress + s.virtualSize > addressEnd) {
+          addressEnd = s.virtualAddress + s.virtualSize;
+        }
+      }
+      final image = Uint8List(offsetEnd + overlayBytes);
+      image[0] = 0x4d;
+      image[1] = 0x5a;
+      final bd = ByteData.sublistView(image)
+        ..setUint32(0x3c, peOffset, Endian.little)
+        ..setUint32(peOffset, peSignature, Endian.little)
+        ..setUint16(peOffset + 4 + 2, sections.length, Endian.little)
+        ..setUint16(peOffset + 4 + 16, optSize, Endian.little)
+        ..setUint16(peOffset + 24, magic, Endian.little)
+        ..setUint32(peOffset + 24 + 32, sectionAlign, Endian.little)
+        ..setUint32(peOffset + 24 + 36, fileAlign, Endian.little)
+        ..setUint32(
+          peOffset + 24 + 56,
+          alignUp(addressEnd, sectionAlign),
+          Endian.little,
+        )
+        ..setUint32(peOffset + 24 + 60, oldHeadersSize, Endian.little);
+      for (var i = 0; i < sections.length; i++) {
+        final ({
+          String name,
+          int virtualSize,
+          int virtualAddress,
+          int rawSize,
+          int rawOffset,
+          int fillSeed,
+        })
+        s = sections[i];
+        final int e = table + 40 * i;
+        image.setAll(e, s.name.codeUnits.take(8));
+        bd
+          ..setUint32(e + 8, s.virtualSize, Endian.little)
+          ..setUint32(e + 12, s.virtualAddress, Endian.little)
+          ..setUint32(e + 16, s.rawSize, Endian.little)
+          ..setUint32(e + 20, s.rawOffset, Endian.little)
+          ..setUint32(e + 36, 0x60000020, Endian.little);
+        for (var j = 0; j < s.rawSize; j++) {
+          image[s.rawOffset + j] = (j * s.fillSeed + i + 1) & 0xff;
+        }
+      }
+      for (var j = 0; j < overlayBytes; j++) {
+        image[offsetEnd + j] = 0xee;
+      }
+      return image;
+    }
+
+    test(
+      'writeAppAotPeExe appends discardable snapshot section, aligns output, '
+      'updates SizeOfImage, and drops overlay',
+      () {
+        final Uint8List rtBytes = buildSyntheticPe(
+          sections: const [
+            (
+              name: '.text',
+              virtualSize: 300,
+              virtualAddress: 0x1000,
+              rawSize: 512,
+              rawOffset: 512,
+              fillSeed: 7,
+            ),
+            (
+              name: '.rdata',
+              virtualSize: 450,
+              virtualAddress: 0x2000,
+              rawSize: 300, // unaligned raw size to test fileAlign padding before snapshot
+              rawOffset: 1024,
+              fillSeed: 13,
+            ),
+          ],
+          overlayBytes: 64,
+        );
+        final runtime = File('${tmp.path}/dartaotruntime.exe')
+          ..writeAsBytesSync(rtBytes);
+        snapshot.chmodFile(runtime.path, 0x124); // read-only input
+
+        final snapBytes = Uint8List.fromList([
+          for (var i = 0; i < 300; i++) (i * 19 + 3) & 0xff,
+        ]);
+        final snapFile = File('${tmp.path}/snap.elf')
+          ..writeAsBytesSync(snapBytes);
+        final outExe = File('${tmp.path}/out/win_tool.exe')
+          ..createSync(recursive: true)
+          ..writeAsBytesSync([9, 9, 9]);
+        snapshot.chmodFile(outExe.path, 0x124); // pre-existing read-only output
+
+        snapshot.writeAppAotPeExe(
+          dartaotruntime: runtime,
+          snapshotElf: snapFile,
+          output: outExe,
+        );
+
+        expect(outExe.existsSync(), isTrue);
+        if (!Platform.isWindows) {
+          expect(outExe.statSync().mode & 0x1ff, 0x1ed);
+        }
+
+        final Uint8List written = outExe.readAsBytesSync();
+        // offsetEnd = 1024 + 300 = 1324; aligned snapshotOffset = 1536; padded snap = 512.
+        expect(written.length, 1536 + 512);
+        final bd = ByteData.sublistView(written);
+        const int coff = 0x80 + 4;
+        const int opt = coff + 20;
+        const int table = opt + 112;
+        expect(bd.getUint16(coff + 2, Endian.little), 3);
+        expect(
+          bd.getUint32(opt + 60, Endian.little),
+          512,
+        ); // headers fit in 512
+        expect(
+          bd.getUint32(opt + 56, Endian.little),
+          0x4000,
+        ); // 0x3000 + 300 -> 0x4000
+
+        // Existing sections kept unchanged.
+        expect(written.sublist(512, 1324), rtBytes.sublist(512, 1324));
+        // Gap before aligned snapshot is zeroed.
+        expect(written.sublist(1324, 1536), everyElement(0));
+        // Snapshot section header at index 2.
+        const int snapEntry = table + 40 * 2;
+        expect(
+          String.fromCharCodes(written.sublist(snapEntry, snapEntry + 8)),
+          'snapshot',
+        );
+        expect(bd.getUint32(snapEntry + 8, Endian.little), 300);
+        expect(bd.getUint32(snapEntry + 12, Endian.little), 0x3000);
+        expect(bd.getUint32(snapEntry + 16, Endian.little), 512);
+        expect(bd.getUint32(snapEntry + 20, Endian.little), 1536);
+        expect(bd.getUint32(snapEntry + 36, Endian.little), 0x02000000);
+        // Snapshot bytes and trailing alignment zeros.
+        expect(written.sublist(1536, 1536 + 300), snapBytes);
+        expect(written.sublist(1536 + 300, 1536 + 512), everyElement(0));
+      },
+    );
+
+    test('writeAppAotPeExe handles PE32 (0x10b) images', () {
+      final Uint8List rtBytes = buildSyntheticPe(magic: 0x10b, optSize: 96);
+      final runtime = File('${tmp.path}/pe32.exe')..writeAsBytesSync(rtBytes);
+      final snap = File('${tmp.path}/pe32.elf')..writeAsBytesSync([1, 2, 3, 4]);
+      final out = File('${tmp.path}/pe32_out.exe');
+
+      snapshot.writeAppAotPeExe(
+        dartaotruntime: runtime,
+        snapshotElf: snap,
+        output: out,
+      );
+
+      final Uint8List written = out.readAsBytesSync();
+      final bd = ByteData.sublistView(written);
+      expect(bd.getUint16(0x80 + 4 + 2, Endian.little), 2);
+      expect(written.sublist(1024, 1028), [1, 2, 3, 4]);
+    });
+
+    test('writeAppAotPeExe shifts section raw offsets when headers grow, '
+        'keeping virtual addresses and zero rawOffset intact', () {
+      // table = 0x118 + 24 + 112 = 416. 2 sections -> 496 <= 512 (oldHeadersSize = 512).
+      // Adding snapshot -> 536 -> new headersSize = 1024 (shift = +512).
+      final Uint8List rtValid = buildSyntheticPe(
+        peOffset: 0x118,
+        sections: const [
+          (
+            name: '.text',
+            virtualSize: 200,
+            virtualAddress: 0x1000,
+            rawSize: 512,
+            rawOffset: 512,
+            fillSeed: 11,
+          ),
+          (
+            name: '.bss',
+            virtualSize: 64,
+            virtualAddress: 0x2000,
+            rawSize: 0,
+            rawOffset: 0,
+            fillSeed: 0,
+          ),
+        ],
+      );
+      final runtime = File('${tmp.path}/grow.exe')..writeAsBytesSync(rtValid);
+      final snapBytes = Uint8List.fromList([42, 43, 44, 45, 46]);
+      final snap = File('${tmp.path}/grow.elf')..writeAsBytesSync(snapBytes);
+      final out = File('${tmp.path}/grow_out.exe');
+
+      snapshot.writeAppAotPeExe(
+        dartaotruntime: runtime,
+        snapshotElf: snap,
+        output: out,
+      );
+
+      final Uint8List written = out.readAsBytesSync();
+      final bd = ByteData.sublistView(written);
+      const int coff = 0x118 + 4;
+      const int opt = coff + 20;
+      const int table = opt + 112;
+      expect(bd.getUint16(coff + 2, Endian.little), 3);
+      expect(bd.getUint32(opt + 60, Endian.little), 1024); // shifted from 512
+      expect(bd.getUint32(opt + 56, Endian.little), 0x4000);
+
+      // .text shifted rawOffset 512 -> 1024, VA stayed 0x1000; bytes moved intact.
+      expect(bd.getUint32(table + 12, Endian.little), 0x1000);
+      expect(bd.getUint32(table + 20, Endian.little), 1024);
+      expect(written.sublist(1024, 1536), rtValid.sublist(512, 1024));
+
+      // .bss rawOffset stayed 0, VA stayed 0x2000.
+      expect(bd.getUint32(table + 40 + 12, Endian.little), 0x2000);
+      expect(bd.getUint32(table + 40 + 20, Endian.little), 0);
+
+      // snapshot section placed at 1024 + 512 = 1536.
+      expect(
+        String.fromCharCodes(written.sublist(table + 80, table + 88)),
+        'snapshot',
+      );
+      expect(bd.getUint32(table + 80 + 12, Endian.little), 0x3000);
+      expect(bd.getUint32(table + 80 + 20, Endian.little), 1536);
+      expect(written.sublist(1536, 1541), snapBytes);
+      expect(written.length, 2048);
+    });
+
+    test('writeAppAotPeExe throws StateError when headers cross sectionAlign '
+        'and FormatException on invalid PE inputs', () {
+      // sectionAlign == fileAlign == 512, oldHeadersSize == 512 -> growing to 1024
+      // crosses sectionAlign boundary and would invalidate VAs.
+      final Uint8List tightVa = buildSyntheticPe(
+        peOffset: 0x140,
+        sectionAlign: 512,
+      );
+      final tightFile = File('${tmp.path}/tight.exe')
+        ..writeAsBytesSync(tightVa);
+      final snap = File('${tmp.path}/err.elf')..writeAsBytesSync([1, 2, 3]);
+      final out = File('${tmp.path}/err_out.exe');
+
+      expect(
+        () => snapshot.writeAppAotPeExe(
+          dartaotruntime: tightFile,
+          snapshotElf: snap,
+          output: out,
+        ),
+        throwsStateError,
+      );
+
+      final badPeSig = File('${tmp.path}/bad_sig.exe')
+        ..writeAsBytesSync(buildSyntheticPe(peSignature: 0xdeadbeef));
+      final badMagic = File('${tmp.path}/bad_magic.exe')
+        ..writeAsBytesSync(buildSyntheticPe(magic: 0x107));
+      final notMz = File('${tmp.path}/not_mz.exe')
+        ..writeAsBytesSync([0x7f, 0x45, 0x4c, 0x46]);
+
+      for (final f in [badPeSig, badMagic, notMz]) {
+        expect(
+          () => snapshot.writeAppAotPeExe(
+            dartaotruntime: f,
+            snapshotElf: snap,
+            output: out,
+          ),
+          throwsFormatException,
+          reason: f.path,
+        );
+      }
+    });
+
+    test(
+      'isPeExeRuntime detects valid PE32/PE32+ and rejects invalid/non-PE',
+      () {
+        final pe64 = File('${tmp.path}/valid64.exe')
+          ..writeAsBytesSync(buildSyntheticPe());
+        snapshot.chmodFile(pe64.path, 0x124);
+        final pe32 = File('${tmp.path}/valid32.exe')
+          ..writeAsBytesSync(buildSyntheticPe(magic: 0x10b, optSize: 96));
+
+        expect(snapshot.isPeExeRuntime(pe64), isTrue);
+        expect(snapshot.isPeExeRuntime(pe32), isTrue);
+
+        final elf = File('${tmp.path}/elf_bin')
+          ..writeAsBytesSync([0x7f, 0x45, 0x4c, 0x46, 0, 0, 0, 0]);
+        final shortMz = File('${tmp.path}/short_mz.exe')
+          ..writeAsBytesSync([0x4d, 0x5a, 0x90, 0x00]);
+        final badSig = File('${tmp.path}/bad_pe_sig.exe')
+          ..writeAsBytesSync(buildSyntheticPe(peSignature: 0x12345678));
+        final badMagic = File('${tmp.path}/bad_opt_magic.exe')
+          ..writeAsBytesSync(buildSyntheticPe(magic: 0x0100));
+        final missing = File('${tmp.path}/does_not_exist.exe');
+
+        for (final f in [elf, shortMz, badSig, badMagic, missing]) {
+          expect(snapshot.isPeExeRuntime(f), isFalse, reason: f.path);
+        }
+      },
+    );
+  });
 }

@@ -1437,13 +1437,12 @@ typedef _AotPlan = ({
 });
 
 /// Whether the compile delegates to `dart compile` with a fresh temporary
-/// HOME directory: for the `jit-snapshot` fallback, for Windows executables
-/// (`dart.endsWith('.exe')`, where `dartaotruntime.exe` does not read an
-/// appended snapshot), or for an executable whose runtime is neither ELF nor
-/// a 64-bit Mach-O image with the space `dart compile exe` reserves for the
-/// snapshot (see [writeAppAotMachOExe]). A Windows `aot-snapshot` is written
-/// directly by `gen_snapshot` just like Linux and macOS, so it does not
-/// delegate. Cross-compilation targets are always ELF and never delegate to
+/// HOME directory: for the `jit-snapshot` fallback, or for an executable whose
+/// target runtime is neither ELF, a 64-bit Mach-O image with the space
+/// `dart compile exe` reserves for the snapshot (see [writeAppAotMachOExe]),
+/// nor a PE32/PE32+ image (see [writeAppAotPeExe]). A Windows `aot-snapshot` is
+/// written directly by `gen_snapshot` just like Linux and macOS, so it does
+/// not delegate. Cross-compilation targets are always ELF and never delegate to
 /// `dartdev`.
 bool aotDelegatesToDartCompile({
   required String dart,
@@ -1455,12 +1454,12 @@ bool aotDelegatesToDartCompile({
     !isCross &&
     (mode == 'jit-snapshot' ||
         (mode == 'exe' &&
-            (dart.endsWith('.exe') ||
-                (!_isElfFile(File(targetDartaotruntime)) &&
-                    !isMachOExeRuntime(
-                      File(targetDartaotruntime),
-                      hostIsMacOS: hostIsMacOS,
-                    )))));
+            !_isElfFile(File(targetDartaotruntime)) &&
+            !isMachOExeRuntime(
+              File(targetDartaotruntime),
+              hostIsMacOS: hostIsMacOS,
+            ) &&
+            !isPeExeRuntime(File(targetDartaotruntime))));
 
 /// Compiles through `dart compile` instead of driving `gen_snapshot` directly
 /// (see [aotDelegatesToDartCompile]), exiting when the compile fails.
@@ -1760,11 +1759,19 @@ int _snapshotElfAndLink({
       );
     }
     if (plan.mode == 'exe') {
-      writeAppAotElfExe(
-        dartaotruntime: runtime,
-        snapshotElf: File(elfPath),
-        output: File(plan.outputPath),
-      );
+      if (isPeExeRuntime(runtime)) {
+        writeAppAotPeExe(
+          dartaotruntime: runtime,
+          snapshotElf: File(elfPath),
+          output: File(plan.outputPath),
+        );
+      } else {
+        writeAppAotElfExe(
+          dartaotruntime: runtime,
+          snapshotElf: File(elfPath),
+          output: File(plan.outputPath),
+        );
+      }
     }
     return 0;
   } finally {
@@ -1930,6 +1937,84 @@ bool isMachOExeRuntime(File file, {bool? hostIsMacOS}) {
     if (size > fileLen) return false;
     raf.setPositionSync(0);
     return _machOLayout(raf.readSync(size)) != null;
+  } finally {
+    raf.closeSync();
+  }
+}
+
+typedef _PeHeader = ({
+  int coff,
+  int sections,
+  int opt,
+  int optSize,
+  int sectionAlign,
+  int fileAlign,
+  int oldHeadersSize,
+  int table,
+});
+
+/// Parses the PE/COFF headers from [bytes] (at least up to `table` of an
+/// image of total length [fileLen]), returning null when [bytes] is not a
+/// valid PE32/PE32+ image.
+_PeHeader? _parsePeHeader(Uint8List bytes, {required int fileLen}) {
+  if (bytes.length < 0x40 || fileLen < 0x40) return null;
+  if (bytes[0] != 0x4d || bytes[1] != 0x5a) return null;
+  final bd = ByteData.sublistView(bytes);
+  final int peOffset = bd.getUint32(0x3c, Endian.little);
+  final int opt = peOffset + 24;
+  if (opt > bytes.length || opt > fileLen) return null;
+  if (bd.getUint32(peOffset, Endian.little) != 0x00004550) return null;
+  final int coff = peOffset + 4;
+  final int sections = bd.getUint16(coff + 2, Endian.little);
+  final int optSize = bd.getUint16(coff + 16, Endian.little);
+  if (optSize < 64) return null;
+  final int table = opt + optSize;
+  if (table > bytes.length || table + 40 * sections > fileLen) return null;
+  final int magic = bd.getUint16(opt, Endian.little);
+  if (magic != 0x10b && magic != 0x20b) return null;
+  final int sectionAlign = bd.getUint32(opt + 32, Endian.little);
+  final int fileAlign = bd.getUint32(opt + 36, Endian.little);
+  if (sectionAlign == 0 || fileAlign == 0) return null;
+  final int oldHeadersSize = bd.getUint32(opt + 60, Endian.little);
+  if (oldHeadersSize < table + 40 * sections || oldHeadersSize > fileLen) {
+    return null;
+  }
+  return (
+    coff: coff,
+    sections: sections,
+    opt: opt,
+    optSize: optSize,
+    sectionAlign: sectionAlign,
+    fileAlign: fileAlign,
+    oldHeadersSize: oldHeadersSize,
+    table: table,
+  );
+}
+
+/// Whether [file] is a PE32/PE32+ image that [writeAppAotPeExe] can turn into
+/// a self-contained Windows AOT executable.
+bool isPeExeRuntime(File file) {
+  if (!file.existsSync()) return false;
+  final RandomAccessFile raf = file.openSync();
+  try {
+    final int fileLen = raf.lengthSync();
+    if (fileLen < 0x40) return false;
+    final Uint8List dosHead = raf.readSync(0x40);
+    if (dosHead.length < 0x40 || dosHead[0] != 0x4d || dosHead[1] != 0x5a) {
+      return false;
+    }
+    final int peOffset = ByteData.sublistView(dosHead)
+        .getUint32(0x3c, Endian.little);
+    if (peOffset + 24 > fileLen) return false;
+    raf.setPositionSync(peOffset);
+    final Uint8List coffHead = raf.readSync(24);
+    if (coffHead.length < 24) return false;
+    final int optSize = ByteData.sublistView(coffHead)
+        .getUint16(20, Endian.little);
+    final int headerEnd = peOffset + 24 + optSize;
+    if (headerEnd > fileLen) return false;
+    raf.setPositionSync(0);
+    return _parsePeHeader(raf.readSync(headerEnd), fileLen: fileLen) != null;
   } finally {
     raf.closeSync();
   }
@@ -2140,6 +2225,117 @@ int writeAppAotMachOExe({
   }
   chmodFile(output.path, 0x1ed);
   return 0;
+}
+
+/// Writes a self-contained Windows AOT executable to [output]: the PE image
+/// [dartaotruntime] with [snapshotElf] as a new discardable `snapshot`
+/// section, which the Windows `dartaotruntime` looks up by name. The bytes
+/// match `dart compile exe` (`writeAppendedPortableExecutable` in the SDK's
+/// `pkg/dart2native/lib/dart2native_pe.dart`): the headers gain one section
+/// entry (shifting section file offsets when the headers grow past a
+/// file-alignment boundary, while keeping virtual addresses unchanged), the
+/// original sections follow, then the snapshot at the next file-aligned
+/// offset, padded to the file alignment. Anything after the last section of
+/// the runtime (an overlay) is omitted, matching `dart compile exe`.
+void writeAppAotPeExe({
+  required File dartaotruntime,
+  required File snapshotElf,
+  required File output,
+}) {
+  final Uint8List rt = dartaotruntime.readAsBytesSync();
+  final Uint8List snap = snapshotElf.readAsBytesSync();
+  final _PeHeader? hdr = _parsePeHeader(rt, fileLen: rt.length);
+  if (hdr == null) {
+    throw FormatException('not a PE32 or PE32+ image: ${dartaotruntime.path}');
+  }
+  final src = ByteData.sublistView(rt);
+  var addressEnd = 0;
+  var offsetEnd = 0;
+  for (var i = 0; i < hdr.sections; i++) {
+    final int s = hdr.table + 40 * i;
+    addressEnd = max(
+      addressEnd,
+      src.getUint32(s + 12, Endian.little) +
+          src.getUint32(s + 8, Endian.little),
+    );
+    final int rawSize = src.getUint32(s + 16, Endian.little);
+    final int rawOffset = src.getUint32(s + 20, Endian.little);
+    if (rawOffset + rawSize > rt.length) {
+      throw FormatException(
+        'section $i exceeds runtime length: ${dartaotruntime.path}',
+      );
+    }
+    offsetEnd = max(offsetEnd, rawOffset + rawSize);
+  }
+  // The headers: DOS stub, COFF/optional headers, section table with one new
+  // entry, then zeros up to the file-aligned headers size.
+  final int tableEnd = hdr.table + 40 * (hdr.sections + 1);
+  final int headersSize = max(
+    hdr.oldHeadersSize,
+    _alignUp(tableEnd, hdr.fileAlign),
+  );
+  final int shift = headersSize - hdr.oldHeadersSize;
+  if (shift > 0 &&
+      headersSize ~/ hdr.sectionAlign !=
+          hdr.oldHeadersSize ~/ hdr.sectionAlign) {
+    throw StateError(
+      'Adding the snapshot would require adjusting virtual addresses',
+    );
+  }
+  final int rawSectionsEnd = max(hdr.oldHeadersSize, offsetEnd);
+  final head = Uint8List(max(headersSize, tableEnd))
+    ..setRange(0, hdr.table + 40 * hdr.sections, rt);
+  final h = ByteData.sublistView(head);
+  final int e = hdr.table + 40 * hdr.sections;
+  head.setAll(e, 'snapshot'.codeUnits);
+  final int snapshotVa = _alignUp(addressEnd, hdr.sectionAlign);
+  final int snapshotRawSize = _alignUp(snap.length, hdr.fileAlign);
+  h
+    ..setUint32(e + 8, snap.length, Endian.little)
+    ..setUint32(e + 12, snapshotVa, Endian.little)
+    ..setUint32(e + 16, snapshotRawSize, Endian.little)
+    ..setUint32(e + 20, _alignUp(rawSectionsEnd, hdr.fileAlign), Endian.little)
+    ..setUint32(e + 36, 0x02000000, Endian.little) // IMAGE_SCN_MEM_DISCARDABLE
+    ..setUint16(hdr.coff + 2, hdr.sections + 1, Endian.little)
+    ..setUint32(hdr.opt + 60, headersSize, Endian.little)
+    ..setUint32(
+      hdr.opt + 56,
+      _alignUp(snapshotVa + snap.length, hdr.sectionAlign),
+      Endian.little,
+    );
+  if (shift > 0) {
+    for (var i = 0; i <= hdr.sections; i++) {
+      final int o = hdr.table + 40 * i + 20;
+      final int rawOff = h.getUint32(o, Endian.little);
+      if (rawOff > 0) {
+        h.setUint32(o, rawOff + shift, Endian.little);
+      }
+    }
+  }
+  final int snapshotOffset = h.getUint32(e + 20, Endian.little);
+  final int contentsEnd = headersSize + rawSectionsEnd - hdr.oldHeadersSize;
+  if (contentsEnd > snapshotOffset) {
+    throw StateError(
+      'Unexpected snapshot section offset: expected $snapshotOffset, '
+      'got $contentsEnd',
+    );
+  }
+  output.parent.createSync(recursive: true);
+  if (output.existsSync()) output.deleteSync();
+  final RandomAccessFile raf = output.openSync(mode: FileMode.writeOnly);
+  try {
+    raf.writeFromSync(head, 0, headersSize);
+    if (rawSectionsEnd > hdr.oldHeadersSize) {
+      raf.writeFromSync(rt, hdr.oldHeadersSize, rawSectionsEnd);
+    }
+    raf
+      ..writeFromSync(Uint8List(snapshotOffset - contentsEnd))
+      ..writeFromSync(snap)
+      ..writeFromSync(Uint8List(snapshotRawSize - snap.length));
+  } finally {
+    raf.closeSync();
+  }
+  chmodFile(output.path, 0x1ed);
 }
 
 typedef _MallocNative = ffi.Pointer<ffi.Uint8> Function(ffi.Size);
