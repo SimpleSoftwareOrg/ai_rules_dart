@@ -1118,6 +1118,7 @@
 flag @rules_flutter//flutter/debug_agent:flutter label_flag default=":flutter_unset"
 flag @rules_flutter//flutter/settings:apple_backend string_flag default="rules_apple"
 flag @rules_flutter//flutter:android_debug_key label_flag default="//flutter/private/android_model:debug_key"
+flag @rules_flutter//flutter:android_emulator_snapshot bool_flag default=False
 flag @rules_flutter//flutter:build_name string_flag default=""
 flag @rules_flutter//flutter:build_number string_flag default=""
 flag @rules_flutter//flutter:desktop_beta_notice bool_flag default=True
