@@ -156,6 +156,7 @@ def flutter_linux_app(
         app_name = None,
         gtk_app_id = "com.example.flutter",
         window_title = None,
+        generated_registrant = True,
         **kwargs):
     """Builds a Flutter Linux application directory from a flutter_application target.
 
@@ -175,6 +176,13 @@ def flutter_linux_app(
         window_title: Title of the window (defaults to `app_name`, then the
             target name). Used by the built-in runner; a `linux/runner/`
             from `flutter create` sets its own title in `my_application.cc`.
+        generated_registrant: Generate the plugin registrant
+            (`flutter/generated_plugin_registrant.cc` and `.h`) from the plugins
+            of `application`, as `flutter pub get` would write it (default). A
+            committed `linux/flutter/generated_plugin_registrant.*` is then not
+            used, so a stale one cannot leave a plugin unregistered. `False`
+            compiles the committed pair instead, for one edited by hand; the
+            registrant check fails the build if it misses a plugin.
         **kwargs: Passed through to flutter_linux_bundle.
     """
     tags = kwargs.pop("tags", [])
@@ -197,27 +205,30 @@ def flutter_linux_app(
         **internal
     )
 
-    # 2. Registrant target.
-    #    If flutter create registrant files exist, use them directly (they match
-    #    the #include "flutter/generated_plugin_registrant.h" path expected by
-    #    flutter create runner code). Otherwise, generate from FlutterInfo.
-    flutter_create_registrant = native.glob(
-        [
-            "linux/flutter/generated_plugin_registrant.cc",
-            "linux/flutter/generated_plugin_registrant.h",
-        ],
-        allow_empty = True,
-    )
-    if flutter_create_registrant:
-        native.filegroup(
-            name = "__%s_registrant" % name,
-            srcs = flutter_create_registrant,
-            **internal
-        )
-    else:
+    # 2. Registrant target. Generated from the plugins of `application` into
+    #    `__<name>_registrant/flutter/`, the directory the runner's
+    #    `#include "flutter/generated_plugin_registrant.h"` finds (#454). With
+    #    `generated_registrant = False` the committed pair, which the
+    #    registrant check of the runner compares with the plugins.
+    if generated_registrant:
         _flutter_linux_registrant(
             name = "__%s_registrant" % name,
             application = application,
+            **internal
+        )
+    else:
+        committed = native.glob(
+            [
+                "linux/flutter/generated_plugin_registrant.cc",
+                "linux/flutter/generated_plugin_registrant.h",
+            ],
+            allow_empty = True,
+        )
+        if len(committed) != 2:
+            fail("flutter_linux_app %s: generated_registrant = False needs linux/flutter/generated_plugin_registrant.cc and .h in %s" % (name, native.package_name() or "the root package"))
+        native.filegroup(
+            name = "__%s_registrant" % name,
+            srcs = committed,
             **internal
         )
 

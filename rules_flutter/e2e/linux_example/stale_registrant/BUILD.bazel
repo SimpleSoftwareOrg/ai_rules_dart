@@ -1,12 +1,18 @@
+load("@rules_dart//dart:defs.bzl", "dart_test")
 load("@rules_flutter//flutter:defs.bzl", "flutter_application")
 load("@rules_flutter//flutter:linux.bzl", "flutter_linux_app")
 
 # An app whose committed `linux/flutter/generated_plugin_registrant.cc` was
-# written before the native plugin `native_greeter` was added. The runner
-# compiles the plugin but the file never registers it, so the app would build
-# and throw MissingPluginException; the registrant check fails the build
-# instead. e2e.yaml builds it, with the check off, and with the file
+# written before the native plugin `native_greeter` was added.
+#
+# `:app` (`generated_registrant = False`) compiles the committed file: the
+# plugin would be compiled and never registered, so the registrant check fails
+# the build instead. e2e.yaml builds it, with the check off, and with the file
 # written again. Manual: `bazel test //...` must not build a red target.
+#
+# `:app_generated` generates its registrant from the plugins, the default, so
+# it registers `native_greeter` although the committed file does not (#454);
+# `registers_native_greeter_test` looks for the registration in its runner.
 
 flutter_application(
     name = "app_flutter",
@@ -23,6 +29,22 @@ flutter_application(
 flutter_linux_app(
     name = "app",
     application = ":app_flutter",
+    generated_registrant = False,
     tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+flutter_linux_app(
+    name = "app_generated",
+    application = ":app_flutter",
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+dart_test(
+    name = "registers_native_greeter_test",
+    size = "small",
+    data = [":app_generated"],
+    main = "test/registers_native_greeter_test.dart",
     target_compatible_with = ["@platforms//os:linux"],
 )

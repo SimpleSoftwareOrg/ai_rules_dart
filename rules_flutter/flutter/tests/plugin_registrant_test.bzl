@@ -3,12 +3,15 @@
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
 load(
     "//flutter/private:plugin_registrant.bzl",
+    "desktop_registrar_functions",
     "filter_excluded_native_plugins",
     "make_android_registrant_content",
     "make_ios_objc_header_content",
     "make_ios_objc_impl_content",
     "make_ios_registrant_content",
+    "make_linux_registrant_content",
     "make_registrant_content",
+    "make_windows_registrant_content",
 )
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
@@ -404,6 +407,30 @@ _t21_test = unittest.make(_ios_objc_two_plugin_impl_test_impl)
 _t22_test = unittest.make(_ios_objc_exclusion_test_impl)
 _t23_test = unittest.make(_android_registrant_federated_chosen_implementation_test_impl)
 
+# Two desktop plugins in the order of the graph, not of their names.
+_DESKTOP_PLUGINS = [
+    struct(name = "url_launcher_linux", platforms = {"linux": {"pluginClass": "UrlLauncherPlugin"}}),
+    struct(name = "file_selector_windows", platforms = {"windows": {"pluginClass": "FileSelectorWindows"}}),
+    struct(name = "file_selector_linux", platforms = {"linux": {"pluginClass": "FileSelectorPlugin"}}),
+    struct(name = "url_launcher_windows", platforms = {"windows": {"pluginClass": "UrlLauncherWindows"}}),
+]
+
+def _calls(content, functions):
+    return sorted([(content.find(f + "("), f) for f in functions])
+
+def _desktop_registrants_in_package_order_test_impl(ctx):
+    """Linux and Windows register in the order of the package names, as `flutter pub get` writes them (#454)."""
+    env = unittest.begin(ctx)
+    linux = ["file_selector_plugin_register_with_registrar", "url_launcher_plugin_register_with_registrar"]
+    windows = ["FileSelectorWindowsRegisterWithRegistrar", "UrlLauncherWindowsRegisterWithRegistrar"]
+    asserts.equals(env, [f for _, f in _calls(make_linux_registrant_content(_DESKTOP_PLUGINS), linux)], linux)
+    asserts.equals(env, [f for _, f in _calls(make_windows_registrant_content(_DESKTOP_PLUGINS), windows)], windows)
+    asserts.equals(env, [r.function for r in desktop_registrar_functions(_DESKTOP_PLUGINS, "linux")], linux)
+    asserts.equals(env, [r.function for r in desktop_registrar_functions(_DESKTOP_PLUGINS, "windows")], windows)
+    return unittest.end(env)
+
+_t24_test = unittest.make(_desktop_registrants_in_package_order_test_impl)
+
 def plugin_registrant_test_suite(name):
     small_unittest_suite(
         name,
@@ -428,4 +455,5 @@ def plugin_registrant_test_suite(name):
         _t21_test,
         _t22_test,
         _t23_test,
+        _t24_test,
     )
