@@ -4,6 +4,9 @@
 exports_files(
     [
         "runner/bin/gen_entry.dart",
+        "runner/compat.dart",
+        "runner/compat_2_15_1.dart",
+        "runner/compat_2_15_3.dart",
         "runner/declared_paths.dart",
         "runner/lib/runner.dart",
         "runner/own_analysis.dart",

@@ -1,51 +1,47 @@
-# Optional: one worker, and a bigger budget, for the packages of thousands of
+# Optional: one worker, and bounded budgets, for packages of thousands of
 # files. Import it from your own `.bazelrc`, after `consumer.bazelrc`:
 #
+#   import %workspace%/path/to/rules_dart/dart/consumer.bazelrc
 #   import %workspace%/path/to/rules_dart/dart/consumer_big_module.bazelrc
 #
 # A module of 2,048 or more sources has the mnemonic `DartKernelBig`, and the
 # kernel worker keeps its front-end state between edits. That alone (no
 # import) takes a body edit of a 20,000-file package from 36 s to about 15 s.
-# This file adds two things. One worker for the pool: Bazel hands a request to
-# any idle worker of a mnemonic, so with several a big module can be kept in
-# more than one. And a bigger budget for that worker: with 1,536 MB it keeps a
-# 20,000-file and a 10,000-file package together (the per-source estimate is
-# the 40 KB measured on such packages), so an edit of one does not drop the
-# other. Without this file the budget is the default 768 MB.
+# One worker for the pool ensures Bazel hands every request for a big module to
+# the same process; `--module-budget-mb=1280` with `--module-kb-per-source=85`
+# (and a `--max-rss-mb=2560` hard RSS ceiling) keeps big packages resident
+# without letting front-end state grow unboundedly across edits.
+#
+# Recommended in your own `.bazelrc` on large workspaces to bound Bazel's JVM:
+#
+#   startup --host_jvm_args=-Xmx2g
+#   startup --host_jvm_args=-XX:+UseG1GC
 common --worker_max_instances=DartKernelBig=1
-common --worker_extra_flag=DartKernelBig=--module-budget-mb=1536
-common --worker_extra_flag=DartKernelBig=--module-kb-per-source=40
+common --worker_extra_flag=DartKernelBig=--max-rss-mb=2560
+common --worker_extra_flag=DartKernelBig=--module-budget-mb=1280
+common --worker_extra_flag=DartKernelBig=--module-kb-per-source=85
 #
 # The same for analysis: a package of 2,048 or more sources is summarized and
 # analyzed under `DartAnalyzerSummaryBig` and `DartAnalyzeBig`. The analyzer
-# worker keeps the parsed units, linked bundles and diagnostics of its
-# requests (`--analysis-cache-mb`, 1,024 MB by default), so an edit re-analyzes
-# the libraries it changed, not the package. One worker per pool keeps every
-# request for a big package in the process that has its state, and the bigger
-# budget keeps a 20,000-file and a 10,000-file package together. The analyze
-# and summary workers also keep each package of 1,024 or more files open
-# between builds (`--analysis-session-min-files`), within
-# `--analysis-session-files` (30,000 by default, each file about 25 KB of
-# memory, each package 1,600 more for what it holds of the SDK and its
-# dependencies); 60,000 keeps the same two packages open. And both workers
-# use the analyzer's fine-grained dependencies: a library keeps its
-# diagnostics, and its part of the summary, while the declarations it uses did
-# not change. So an edit that adds a declaration to a file 18,000 others import
-# is checked in about 0.9 s instead of 5 s, and an API edit in a dependency
-# package of 9,000 files in about 1.1 s instead of 6 s. They open a package
-# about 20% slower. `DartAnalyzeBig` also keeps its byte store on disk under
-# `$(bazel info output_base)/rules_dart_analysis_cache` (~25 KB per analyzed
-# file, bounded by `--analysis-cache-dir-mb` 4,096 MB by default), so the first
-# lint after `bazel shutdown`, a server restart, or worker eviction starts from
-# those entries (`bazel clean --expunge` removes them with the output base);
-# `DartAnalyzerSummaryBig` leaves the disk tier off because with fine-grained
-# dependencies its linked cycles stay in memory only.
+# worker keeps parsed units, linked bundles and diagnostics in memory
+# (`--analysis-cache-mb`) backed by `DiskTier` on `DartAnalyzeBig`, so an edit
+# re-analyzes the libraries it changed, not the package. One worker per pool
+# keeps every request for a big package in the process that holds its open
+# sessions (`--analysis-session-files=40000`). `DartAnalyzeBig` uses 1,024 MB in
+# memory plus its disk store under `$(bazel info output_base)/rules_dart_analysis_cache`
+# (~25 KB per analyzed file, bounded by `--analysis-cache-dir-mb` 4,096 MB by
+# default; `bazel clean --expunge` removes it with the output base);
+# override with `--worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir=<dir>`
+# or pass `--worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir=` to turn
+# off the disk tier while keeping the in-memory cache enabled.
+# `DartAnalyzerSummaryBig` uses 512 MB in memory and leaves the disk tier off
+# because with fine-grained dependencies its linked cycles stay in memory only.
 common --worker_max_instances=DartAnalyzeBig=1
 common --worker_max_instances=DartAnalyzerSummaryBig=1
-common --worker_extra_flag=DartAnalyzeBig=--analysis-cache-mb=3072
-common --worker_extra_flag=DartAnalyzerSummaryBig=--analysis-cache-mb=3072
-common --worker_extra_flag=DartAnalyzeBig=--analysis-session-files=60000
-common --worker_extra_flag=DartAnalyzerSummaryBig=--analysis-session-files=60000
+common --worker_extra_flag=DartAnalyzeBig=--analysis-cache-mb=1024
+common --worker_extra_flag=DartAnalyzerSummaryBig=--analysis-cache-mb=512
+common --worker_extra_flag=DartAnalyzeBig=--analysis-session-files=40000
+common --worker_extra_flag=DartAnalyzerSummaryBig=--analysis-session-files=40000
 common --worker_extra_flag=DartAnalyzeBig=--analysis-fine-dependencies
 common --worker_extra_flag=DartAnalyzerSummaryBig=--analysis-fine-dependencies
 common --worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir=rules_dart_analysis_cache

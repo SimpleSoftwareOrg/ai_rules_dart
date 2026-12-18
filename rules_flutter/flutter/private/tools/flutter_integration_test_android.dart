@@ -2,11 +2,11 @@
 library;
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:runfiles/runfiles.dart';
 
+import 'android_emulator_boot.dart';
 import 'flutter_integration_test_launcher.dart';
 import 'test_support.dart';
 
@@ -53,6 +53,10 @@ AndroidPlatformLauncher androidLauncherFromEnv(
   final String apkPath = r.rlocation(apkKey);
   final String emulatorBinary = r.rlocation(emulatorKey);
   final String adbBinary = r.rlocation(adbKey);
+  final String? snapshotKey = env['FLUTTER_INTEGRATION_TEST_ANDROID_SNAPSHOT'];
+  final String? snapshotDir = (snapshotKey == null || snapshotKey.isEmpty)
+      ? null
+      : r.rlocation(snapshotKey);
   final String kvmPath = env['FLUTTER_INTEGRATION_TEST_KVM_PATH'] ?? '/dev/kvm';
   return AndroidPlatformLauncher(
     bootTimeout: androidBootTimeout(env),
@@ -63,6 +67,7 @@ AndroidPlatformLauncher androidLauncherFromEnv(
     adbBinary: adbBinary,
     baseTempDir: env['TEST_TMPDIR'] ?? Directory.systemTemp.path,
     kvmPath: kvmPath,
+    snapshotDir: snapshotDir,
   );
 }
 
@@ -237,28 +242,15 @@ List<String> buildAndroidEmulatorArguments({
   required String avdName,
   required int consolePort,
   required int adbPort,
-}) => <String>[
-  '-avd',
-  avdName,
-  '-no-window',
-  '-no-audio',
-  '-no-boot-anim',
-  // Two guest cores: the AVD file asks for four, and on a CI slot that also runs Bazel and the
-  // Dart tools four vCPU threads contending with them boot slower than two.
-  '-cores',
-  '2',
-  '-no-snapshot',
-  '-no-snapshot-save',
-  '-no-snapshot-load',
-  '-wipe-data',
-  '-gpu',
-  'swiftshader_indirect',
-  '-accel',
-  'on',
-  '-ports',
-  '$consolePort,$adbPort',
-  '-no-metrics',
-];
+  String? snapshotName,
+  bool coldBoot = true,
+}) => buildAndroidEmulatorBootArguments(
+  avdName: avdName,
+  consolePort: consolePort,
+  adbPort: adbPort,
+  snapshotName: snapshotName,
+  coldBoot: coldBoot,
+);
 
 /// Allocates a free `(consolePort, adbPort)` pair in `adb`'s local transport
 /// discovery range (`5554..5680`) and an ephemeral `adbServerPort`.
@@ -333,6 +325,7 @@ class AndroidPlatformLauncher implements PlatformLauncher {
     this.kvmPath = '/dev/kvm',
     this.bootTimeout = defaultAndroidBootTimeout,
     this.bootReportPath,
+    this.snapshotDir,
   });
 
   /// APK installed on the emulator for the run.
@@ -359,16 +352,13 @@ class AndroidPlatformLauncher implements PlatformLauncher {
   /// A file each boot appends one line to (`<seconds> s boot <package>`), for a CI summary.
   final String? bootReportPath;
 
-  /// The last lines the emulator printed: a boot that stalls says why at its end, not its start.
-  final List<String> _emulatorTail = <String>[];
+  /// Optional pre-saved AVD snapshot directory for fast boot.
+  final String? snapshotDir;
 
-  Directory? _scratchDir;
-  Process? _emulatorProcess;
+  AndroidEmulatorSession? _bootSession;
   Process? _logcatProcess;
   Timer? _watchdogTimer;
-  Map<String, String>? _runtimeEnv;
   bool _disposing = false;
-  int? _emulatorExitCode;
 
   @override
   String get platformName => 'android';
@@ -379,159 +369,10 @@ class AndroidPlatformLauncher implements PlatformLauncher {
   @override
   String get suiteCompiler => 'kernel';
 
-  /// Creates the scratch tree and a fresh headless AVD for one run.
-  ({Directory scratch, Directory avdHomeDir}) _prepareAndroidScratch() {
-    final scratch = Directory(
-      '$baseTempDir/android_integration_${pid}_${DateTime.now().microsecondsSinceEpoch}',
-    )..createSync(recursive: true);
-    _scratchDir = scratch;
-
-    final avdHomeDir = Directory('${scratch.path}/.android/avd')
-      ..createSync(recursive: true);
-    final avdDir = Directory('${avdHomeDir.path}/test.avd')
-      ..createSync(recursive: true);
-    Directory('${scratch.path}/.config').createSync(recursive: true);
-    Directory('${scratch.path}/.cache').createSync(recursive: true);
-    Directory('${scratch.path}/xdg-runtime').createSync(recursive: true);
-
-    File('${avdHomeDir.path}/test.ini')
-        .writeAsStringSync(buildAndroidAvdIniContent(avdDir: avdDir.path));
-    File('${avdDir.path}/config.ini')
-        .writeAsStringSync(buildAndroidAvdConfigContent());
-    return (scratch: scratch, avdHomeDir: avdHomeDir);
-  }
-
-  /// Starts the hermetic `adb` server on the allocated port.
-  Future<void> _startAdbServer(
-    Map<String, String> runtimeEnv,
-    int adbServerPort,
-  ) async {
-    final ProcessResult startServerResult = await Process.run(
-      adbBinary,
-      const <String>['start-server'],
-      environment: runtimeEnv,
-      includeParentEnvironment: false,
-    );
-    if (startServerResult.exitCode != 0) {
-      throw StateError(
-        'Failed to start hermetic adb server on port $adbServerPort:\n'
-        '${startServerResult.stdout}\n${startServerResult.stderr}',
-      );
-    }
-  }
-
-  /// Launches the emulator, records its logs, and watches for a premature
-  /// exit so the boot wait can report it instead of timing out.
-  Future<Process> _launchEmulator(
-    List<String> emulatorArgs,
-    String scratchPath,
-    Map<String, String> runtimeEnv,
-    List<String> emulatorLogs,
-  ) async {
-    final Process emulator = await Process.start(
-      emulatorBinary,
-      emulatorArgs,
-      workingDirectory: scratchPath,
-      environment: runtimeEnv,
-      includeParentEnvironment: false,
-    );
-    _emulatorProcess = emulator;
-
-    void recordEmulatorLine(String prefix, String line) {
-      if (emulatorLogs.length < 150) {
-        emulatorLogs.add('[$prefix] $line');
-      }
-      _emulatorTail.add('[$prefix] $line');
-      if (_emulatorTail.length > 60) _emulatorTail.removeAt(0);
-    }
-
-    emulator.stdout
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen((l) => recordEmulatorLine('emu-out', l));
-    emulator.stderr
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen((l) => recordEmulatorLine('emu-err', l));
-
-    unawaited(
-      emulator.exitCode.then((code) {
-        _emulatorExitCode = code;
-        if (!_disposing) {
-          _logcatProcess?.kill(ProcessSignal.sigkill);
-        }
-      }),
-    );
-    return emulator;
-  }
-
-  /// Waits for the device to appear on `adb` and then for `sys.boot_completed`, failing fast when
-  /// the emulator already exited. A timeout names the stage it stopped in, how long the boot ran
-  /// and the emulator's first and last lines.
-  Future<void> _waitForEmulatorBoot(
-    String serial,
-    List<String> emulatorLogs,
-    DateTime bootDeadline,
-  ) async {
-    final clock = Stopwatch()..start();
-    var stage = 'for the device to appear on adb';
-    var booted = false;
-    var seen = false;
-    while (DateTime.now().isBefore(bootDeadline)) {
-      if (_emulatorExitCode != null) {
-        throw StateError(
-          'Android emulator exited prematurely with code $_emulatorExitCode '
-          'before completing boot (${clock.elapsed.inSeconds}s):\n'
-          '${_bootLogBlock(emulatorLogs)}',
-        );
-      }
-      if (!seen) {
-        final ProcessResult wait = await _runAdb(serial, const <String>[
-          'wait-for-device',
-        ], timeout: const Duration(seconds: 5));
-        seen = wait.exitCode == 0;
-        if (seen) stage = 'for sys.boot_completed';
-        if (!seen) {
-          await Future<void>.delayed(const Duration(milliseconds: 500));
-          continue;
-        }
-      }
-      final ProcessResult propResult = await _runAdb(serial, const <String>[
-        'shell',
-        'getprop',
-        'sys.boot_completed',
-      ]);
-      if (propResult.exitCode == 0 && '${propResult.stdout}'.trim() == '1') {
-        booted = true;
-        break;
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 500));
-    }
-    if (!booted) {
-      throw TimeoutException(
-        'Timed out after ${bootTimeout.inSeconds}s waiting $stage on Android '
-        'emulator ($serial) to finish booting (set '
-        'FLUTTER_INTEGRATION_TEST_ANDROID_BOOT_TIMEOUT to give it longer):\n'
-        '${_bootLogBlock(emulatorLogs)}',
-      );
-    }
-    _reportBoot(clock.elapsed);
-  }
-
-  /// The emulator's first lines, then its last ones when more were printed.
-  String _bootLogBlock(List<String> emulatorLogs) {
-    final String head = emulatorLogs.join('\n');
-    final List<String> tail = _emulatorTail
-        .where((String l) => !emulatorLogs.contains(l))
-        .toList();
-    return tail.isEmpty
-        ? head
-        : '$head\n[... last lines ...]\n${tail.join("\n")}';
-  }
-
   /// Prints the boot time and appends it to [bootReportPath].
-  void _reportBoot(Duration took) {
-    final line = '${took.inSeconds} s boot $packageName';
+  void _reportBoot(Duration took, {required bool fromSnapshot}) {
+    final line =
+        '${took.inSeconds} s boot $packageName${fromSnapshot ? ' (snapshot)' : ''}';
     stderr.writeln(
       'flutter_integration_test: Android emulator booted in $line',
     );
@@ -673,89 +514,72 @@ class AndroidPlatformLauncher implements PlatformLauncher {
 
   @override
   Future<Process> startTarget(HarnessBinding binding) async {
-    verifyKvmAvailable(kvmPath);
-
-    if (!File(emulatorBinary).existsSync()) {
-      throw StateError(
-        'Pinned Android emulator binary not found at "$emulatorBinary".',
-      );
-    }
-    if (!File(adbBinary).existsSync()) {
-      throw StateError('Pinned Android adb binary not found at "$adbBinary".');
-    }
     if (!File(apkPath).existsSync()) {
       throw StateError('Built Android APK not found at "$apkPath".');
     }
 
-    // emulatorBinary is at <repoRoot>/sdk/emulator/emulator.
-    final String sdkRoot = File(emulatorBinary).parent.parent.path;
-    final String repoRoot = Directory(sdkRoot).parent.path;
-    final sysrootDir = '$repoRoot/sysroot';
-
-    final ({Directory avdHomeDir, Directory scratch}) prepared =
-        _prepareAndroidScratch();
-    final Directory scratch = prepared.scratch;
-
-    final ({int adbPort, int adbServerPort, int consolePort}) ports =
-        await allocateAndroidEmulatorPorts();
     final Map<String, String> declaredEnv = decodeDeclaredEnv(
       Platform.environment['FLUTTER_INTEGRATION_TEST_DECLARED_ENV'],
     );
     final String? tz = Platform.environment['TZ'];
-    final Map<String, String> runtimeEnv = buildAndroidRuntimeEnvironment(
-      sdkRoot: sdkRoot,
-      sysrootDir: sysrootDir,
-      scratchDir: scratch.path,
-      avdHomeDir: prepared.avdHomeDir.path,
-      adbServerPort: ports.adbServerPort,
+    final bootSession = AndroidEmulatorSession(
+      emulatorBinary: emulatorBinary,
+      adbBinary: adbBinary,
+      baseTempDir: baseTempDir,
+      scratchPrefix: 'android_integration',
+      kvmPath: kvmPath,
+      snapshotDir: snapshotDir,
       forwarding: EnvForwarding(env: declaredEnv, tz: tz),
+      avdIniBuilder: buildAndroidAvdIniContent,
+      avdConfigBuilder: buildAndroidAvdConfigContent,
+      runtimeEnvBuilder: buildAndroidRuntimeEnvironment,
+      portAllocator: allocateAndroidEmulatorPorts,
     );
-    _runtimeEnv = runtimeEnv;
+    _bootSession = bootSession;
+    await bootSession.prepare(verifyKvm: verifyKvmAvailable);
+    await bootSession.startAdbServer();
 
-    await _startAdbServer(runtimeEnv, ports.adbServerPort);
-
-    final List<String> emulatorArgs = buildAndroidEmulatorArguments(
-      avdName: 'test',
-      consolePort: ports.consolePort,
-      adbPort: ports.adbPort,
-    );
-    final emulatorLogs = <String>[];
-    final Process emulator = await _launchEmulator(
-      emulatorArgs,
-      scratch.path,
-      runtimeEnv,
-      emulatorLogs,
-    );
-
-    final serial = 'emulator-${ports.consolePort}';
-    final DateTime bootDeadline = DateTime.now().add(bootTimeout);
+    final String serial = bootSession.serial;
     await _guardDiscovery(
       serial,
-      () => _bootAndLaunch(serial, binding, emulatorLogs, bootDeadline),
+      () => _bootAndLaunch(bootSession, binding),
       () => (
         adb: adbBinary,
-        env: runtimeEnv,
+        env: bootSession.runtimeEnv,
         tmp: baseTempDir,
         ports: (
-          console: ports.consolePort,
-          adb: ports.adbPort,
-          server: ports.adbServerPort,
-          log: emulatorLogs.where(isPortLine).toList(),
+          console: bootSession.ports.consolePort,
+          adb: bootSession.ports.adbPort,
+          server: bootSession.ports.adbServerPort,
+          log: bootSession.emulatorLogs.where(isPortLine).toList(),
         ),
-        emuPid: emulator.pid,
+        emuPid: bootSession.emulatorProcess?.pid ?? -1,
       ),
     );
-    return _startLogcat(serial, runtimeEnv);
+    return _startLogcat(serial, bootSession.runtimeEnv);
   }
 
-  /// Waits for boot, installs the APK and starts the activity.
+  /// Boots the emulator (from snapshot when available, with cold-boot
+  /// fallback), installs the APK, and starts the activity.
   Future<void> _bootAndLaunch(
-    String serial,
+    AndroidEmulatorSession bootSession,
     HarnessBinding binding,
-    List<String> emulatorLogs,
-    DateTime bootDeadline,
   ) async {
-    await _waitForEmulatorBoot(serial, emulatorLogs, bootDeadline);
+    final Duration took = await bootSession.boot(
+      bootTimeout: bootTimeout,
+      onUnexpectedExit: (_) {
+        if (!_disposing) {
+          _logcatProcess?.kill(ProcessSignal.sigkill);
+        }
+      },
+      timeoutMessageBuilder: (Duration limit) =>
+          'Timed out after ${limit.inSeconds}s waiting on Android '
+          'emulator (${bootSession.serial}) to finish booting (set '
+          'FLUTTER_INTEGRATION_TEST_ANDROID_BOOT_TIMEOUT to give it longer):\n'
+          '${bootSession.bootLogBlock()}',
+    );
+    _reportBoot(took, fromSnapshot: bootSession.bootedFromSnapshot);
+    final String serial = bootSession.serial;
     await _forwardHarnessPorts(serial, binding.port);
     await _installApk(serial);
     await _configureDeviceTimezone(serial);
@@ -839,36 +663,12 @@ class AndroidPlatformLauncher implements PlatformLauncher {
     String serial,
     List<String> args, {
     Duration timeout = const Duration(seconds: 20),
-  }) async {
-    final Map<String, String>? env = _runtimeEnv;
-    if (env == null) {
+  }) {
+    final AndroidEmulatorSession? session = _bootSession;
+    if (session == null) {
       throw StateError('Android runtime environment not initialized.');
     }
-    final Process proc = await Process.start(
-      adbBinary,
-      <String>['-s', serial, ...args],
-      environment: env,
-      includeParentEnvironment: false,
-    );
-    final Future<String> stdoutFuture = proc.stdout
-        .transform(utf8.decoder)
-        .join();
-    final Future<String> stderrFuture = proc.stderr
-        .transform(utf8.decoder)
-        .join();
-    final int exitCode = await proc.exitCode.timeout(
-      timeout,
-      onTimeout: () {
-        proc.kill(ProcessSignal.sigkill);
-        return -1;
-      },
-    );
-    return ProcessResult(
-      proc.pid,
-      exitCode,
-      await stdoutFuture,
-      await stderrFuture,
-    );
+    return session.runRawAdb(<String>['-s', serial, ...args], timeout: timeout);
   }
 
   @override
@@ -895,45 +695,10 @@ class AndroidPlatformLauncher implements PlatformLauncher {
       );
     }
 
-    final Process? emulator = _emulatorProcess;
-    _emulatorProcess = null;
-    if (emulator != null) {
-      emulator.kill(ProcessSignal.sigkill);
-      await teardownQuietly(
-        () => emulator.exitCode.timeout(
-          const Duration(seconds: 5),
-          onTimeout: () => 0,
-        ),
-      );
-    }
-
-    final Map<String, String>? env = _runtimeEnv;
-    _runtimeEnv = null;
-    if (env != null && File(adbBinary).existsSync()) {
-      // Best-effort: a stuck daemon only costs the next run seconds of
-      // `adb start-server`; a teardown failure here must never mask the
-      // integration result the `finally` block is unwinding.
-      await teardownQuietly(() async {
-        final Process killProc = await Process.start(
-          adbBinary,
-          const <String>['kill-server'],
-          environment: env,
-          includeParentEnvironment: false,
-        );
-        await killProc.exitCode.timeout(
-          const Duration(seconds: 3),
-          onTimeout: () {
-            killProc.kill(ProcessSignal.sigkill);
-            return 0;
-          },
-        );
-      });
-    }
-
-    final Directory? dir = _scratchDir;
-    _scratchDir = null;
-    if (dir != null && dir.existsSync()) {
-      cleanupQuietly(() => dir.deleteSync(recursive: true));
+    final AndroidEmulatorSession? session = _bootSession;
+    _bootSession = null;
+    if (session != null) {
+      await session.dispose();
     }
   }
 }

@@ -25,17 +25,17 @@ a non-AOT, non-profile compile with no native-assets manifest, recorded uses or
 extra frontend flags (`_use_modular_kernel` in `flutter/private/common.bzl`);
 defines, the flavor and `dart_defines` are the configuration of the `deps`, so
 they keep the modular path. A registrant or staged agent is allowed only
-for a debug `flutter_kernel_target` (no asset bundle) whose closure holds the
-registrant twin of the SDK `flutter` module: the entry module then compiles the
-agent, the native agent and the registrant under their constant URIs, and the
-link swaps the twin in for the plain module (`swap_flutter_registrant_twin`).
+for a debug `flutter_kernel_target` (no asset bundle) whose closure holds the SDK
+`flutter` module (whose module always compiles with the constant registrant URI
+define): the entry module then compiles the agent, the native agent and the
+registrant under their constant URIs.
 The entry module also compiles a generated `registrant_lookup.dart` that imports
 `package:flutter/src/dart_plugin_registrant.dart`, the library the engine reads
 the registrant's URI from before `main()`. Nothing else imports it, and the link
 keeps only the kernels the entry's imports reach, so without that import the
 engine finds no registrant and the app runs with no plugins and no debug agent.
 Every other compile is whole-program, among them any define (attribute or
-global), AOT, profile, web, a closure with no twin, and `flutter_application`
+global), AOT, profile, web, a closure with no `flutter`, and `flutter_application`
 that is not a plain debug build (see below).
 
 A debug application compiles modular by default. The private flag
@@ -99,7 +99,7 @@ A debug kernel is always modules and a link, for `flutter_test`, debug
 `incr_fkc_worker` and `//flutter:dev_incremental_serialization` are deleted.
 The native-assets manifest rides the entry module, `--track-widget-creation`
 is a module configuration, and a shape that cannot be modular (another
-front-end flag, a registrant whose closure has no twin, a dependency without
+front-end flag, a registrant whose closure has no `flutter`, a dependency without
 a module, a Flutter toolchain whose Dart SDK has no module compiler) fails at
 analysis, naming the target and the reason. A program whose closure holds no
 `flutter` package stages no debug agent, which imports `flutter`. AOT,

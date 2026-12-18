@@ -2329,6 +2329,67 @@ void main() {
       );
     });
 
+    test('stripSymbols drops __DWARF segment and DWARF string bytes', () {
+      final _Input base = _buildUnstrippedDylib();
+      final List<_Lc> baseCmds = macho.parseLoadCommands(base.bytes);
+      final int linkeditIdx = baseCmds.indexWhere(
+        (c) =>
+            c.cmd == macho.lcSegment64 &&
+            ascii.decode(c.bytes.sublist(8, 24)).replaceAll('\x00', '') ==
+                '__LINKEDIT',
+      );
+      expect(linkeditIdx, greaterThanOrEqualTo(0));
+      final int linkeditOff = ByteData.sublistView(
+        baseCmds[linkeditIdx].bytes,
+      ).getUint64(40, Endian.little);
+
+      final Uint8List dwarfPayload = utf8.encode('MyApp_DwarfSymbol\x00');
+
+      Uint8List withDwarf({required int fileoff}) {
+        final int neededLen = fileoff + dwarfPayload.length > base.bytes.length
+            ? fileoff + dwarfPayload.length
+            : base.bytes.length;
+        final _Lc dwarfLc = macho.buildLcSegment64((
+          segname: '__DWARF',
+          vmaddr: 0x8000,
+          vmsize: dwarfPayload.length,
+          fileoff: fileoff,
+          filesize: dwarfPayload.length,
+          maxprot: 1,
+          initprot: 1,
+          nsects: 0,
+          flags: 0,
+        ));
+        final buf = Uint8List(neededLen);
+        buf.setRange(0, base.bytes.length, base.bytes);
+        buf.setRange(fileoff, fileoff + dwarfPayload.length, dwarfPayload);
+        return _withAppendedCommand(buf, dwarfLc.bytes);
+      }
+
+      for (final int dwarfOff in [0x380, base.bytes.length]) {
+        expect(dwarfOff == base.bytes.length || dwarfOff < linkeditOff, isTrue);
+        final Uint8List stripped = macho.patchMachO(
+          withDwarf(fileoff: dwarfOff),
+          const macho.PatchOptions(stripSymbols: true),
+        );
+        final List<String> segs = macho
+            .parseLoadCommands(stripped)
+            .where((c) => c.cmd == macho.lcSegment64)
+            .map(
+              (c) =>
+                  ascii.decode(c.bytes.sublist(8, 24)).replaceAll('\x00', ''),
+            )
+            .toList();
+        expect(segs, isNot(contains('__DWARF')));
+        expect(latin1.decode(stripped), isNot(contains('MyApp')));
+        expect(_readTestSymtab(stripped).names, [
+          '_kDartSnapshotText',
+          '_kDartSnapshotData',
+          '_printf',
+        ]);
+      }
+    });
+
     test('patch refuses a non-SHA-256 CodeDirectory', () {
       final _Input2 input = _buildStripIntegrityDylib(dyldInfoOnly: false);
       final _Cmds cmds = macho.parseLoadCommands(input.bytes);
@@ -4552,6 +4613,40 @@ void main() {
       ]);
       expect(Directory('${tempDir.path}/Frameworks_empty').listSync(), isEmpty);
     });
+
+    test(
+      'copy-dsym reconstructs a .dSYM bundle directory from individual files',
+      () {
+        final srcRoot =
+            '${tempDir.path}/ios-arm64/dSYMs/Flutter.framework.dSYM';
+        final plistPath = '$srcRoot/Contents/Info.plist';
+        final dwarfPath = '$srcRoot/Contents/Resources/DWARF/Flutter';
+        File(plistPath)
+          ..parent.createSync(recursive: true)
+          ..writeAsStringSync('<plist/>');
+        File(dwarfPath)
+          ..parent.createSync(recursive: true)
+          ..writeAsBytesSync(<int>[1, 2, 3, 4]);
+
+        final outDir = '${tempDir.path}/out/Flutter.framework.dSYM';
+        macho.main([
+          'copy-dsym',
+          '--output-dir',
+          outDir,
+          plistPath,
+          dwarfPath,
+        ]);
+
+        expect(
+          File('$outDir/Contents/Info.plist').readAsStringSync(),
+          '<plist/>',
+        );
+        expect(
+          File('$outDir/Contents/Resources/DWARF/Flutter').readAsBytesSync(),
+          <int>[1, 2, 3, 4],
+        );
+      },
+    );
 
     test('check-hook-frameworks fails on a hook library nothing embeds', () {
       final empty = Directory('${tempDir.path}/none.native_assets')

@@ -51,6 +51,7 @@ load(
     "apply_apple_native_deps",
 )
 load("//flutter/private:flutter_pub_git.bzl", "fetch_git_package")
+load("//flutter/private:flutter_pub_linux_libs.bzl", "resolve_linux_cmake_for_spoke")
 load(
     "//flutter/private:flutter_pub_mirror.bzl",
     "detect_case_insensitive_host",
@@ -89,6 +90,11 @@ load(
     "make_scc_member_build_content",
     "make_scc_merged_spoke_build_content",
     "scc_flutter_test_package_bzl_content",
+)
+load(
+    "//flutter/private:flutter_pub_windows_libs.bzl",
+    "check_windows_link_libs",
+    "resolve_windows_cmake_for_spoke",
 )
 load(
     "//flutter/private:flutter_pubspec.bzl",
@@ -198,6 +204,7 @@ def _member_spoke_ctx(ctx, name):
             package_name = name,
             hub_name = ctx.attr.hub_name,
             hub_packages = ctx.attr.hub_packages,
+            desktop_libraries = ctx.attr.desktop_libraries,
             plugin_defines = ctx.attr.apple_plugin_defines.get(name, []),
             plugin_native_deps = ctx.attr.apple_plugin_deps.get(name, None),
             overlay_roots = ctx.attr.overlay_roots,
@@ -205,6 +212,8 @@ def _member_spoke_ctx(ctx, name):
             package_sha256 = ctx.attr.package_sha256,
             ios_native_deps = ctx.attr.ios_native_deps,
             has_swiftpm_model = ctx.attr.has_swiftpm_model,
+            has_swiftpm_model_macos = ctx.attr.has_swiftpm_model_macos,
+            swiftpm_own_macos = ctx.attr.swiftpm_own_macos.get(name, ""),
             pubspec_lock = ctx.attr.pubspec_lock,
         ),
     )
@@ -327,6 +336,15 @@ def _emit_single_member_build(ctx, name, p, plugin_block):
     apple_for_check = detect_apple_plugin_sources(mctx, name, plugin_block) if has_deps else None
     check_plugin_defines(mctx, name, plugin_block, bool(overlay_content))
     check_plugin_native_deps(mctx, name, apple_for_check, bool(overlay_content))
+    has_win_libs = name in ctx.attr.windows_plugin_link_libs
+    if has_win_libs:
+        desktop_for_check = detect_desktop_plugin_sources(mctx, name, plugin_block) if not overlay_content else None
+        check_windows_link_libs(
+            name,
+            True,
+            desktop_for_check.windows if desktop_for_check else "",
+            bool(overlay_content),
+        )
 
     if name == "test":
         ctx.file("test/flutter_test_package.bzl", scc_flutter_test_package_bzl_content(ctx))
@@ -355,12 +373,30 @@ def _emit_single_member_build(ctx, name, p, plugin_block):
         desktop = detect_desktop_plugin_sources(mctx, name, plugin_block)
         platforms_json = plugin_platforms_json(plugin_block)
 
+    win_cmake = resolve_windows_cmake_for_spoke(
+        mctx,
+        name,
+        desktop.windows if desktop else "",
+        has_override = has_win_libs,
+        override_libs = ctx.attr.windows_plugin_link_libs.get(name, []),
+    )
+    linux_cmake = resolve_linux_cmake_for_spoke(
+        mctx,
+        name,
+        desktop.linux if desktop else "",
+    )
+
     plugin = struct(
         platforms_json = platforms_json,
         defines = ctx.attr.apple_plugin_defines.get(name, []),
         hook_error = hooks.hook_error,
         link_hook = hooks.link_hook,
         package_files = p.package_files,
+        hub_name = ctx.attr.hub_name,
+        windows_linkopts = win_cmake.linkopts,
+        windows_unsupported = win_cmake.unsupported,
+        linux_pkg_config_modules = linux_cmake.modules,
+        linux_unsupported = linux_cmake.unsupported,
     )
     member_build = make_scc_member_build_content(
         package_name = name,
@@ -408,6 +444,9 @@ def _flutter_pub_scc_package_impl(ctx):
     member_names = sorted(parsed.keys())
     apple_aliases = _emit_scc_member_builds(ctx, member_names, parsed)
     _emit_scc_root_build(ctx, member_names, apple_aliases)
+    return ctx.repo_metadata(reproducible = not any([m.get("source", "hosted") == "path" for m in members]))
+
+flutter_pub_scc_package_impl = _flutter_pub_scc_package_impl
 
 flutter_pub_scc_package = repository_rule(
     implementation = _flutter_pub_scc_package_impl,
@@ -436,6 +475,11 @@ flutter_pub_scc_package = repository_rule(
             default = None,
             doc = "The hub's `pub_packages.json`, read only by an Apple member that names a sibling plugin.",
         ),
+        "desktop_libraries": attr.label(
+            allow_single_file = True,
+            default = None,
+            doc = "The hub's `desktop_libraries.bzl` containing `LINUX_PKG_CONFIG`.",
+        ),
         "apple_plugin_defines": attr.string_list_dict(
             default = {},
             doc = "Preprocessor defines for Apple plugins.",
@@ -443,6 +487,10 @@ flutter_pub_scc_package = repository_rule(
         "apple_plugin_deps": attr.string_dict(
             default = {},
             doc = "Canonical labels for per-plugin Apple native dependencies.",
+        ),
+        "windows_plugin_link_libs": attr.string_list_dict(
+            default = {},
+            doc = "Windows link library overrides per cycle member.",
         ),
         "overlay_roots": attr.label_list(
             allow_files = True,
@@ -467,6 +515,14 @@ flutter_pub_scc_package = repository_rule(
         "has_swiftpm_model": attr.bool(
             default = False,
             doc = "Whether the `flutter.pub` hub sets `swiftpm_model`.",
+        ),
+        "has_swiftpm_model_macos": attr.bool(
+            default = False,
+            doc = "Whether the `flutter.pub` hub sets `swiftpm_model_macos`.",
+        ),
+        "swiftpm_own_macos": attr.string_dict(
+            default = {},
+            doc = "Per-member JSON-encoded `swiftpm_own` spec from `swiftpm_model_macos`.",
         ),
         "pubspec_lock": attr.label(
             allow_single_file = True,

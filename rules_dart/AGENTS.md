@@ -122,3 +122,11 @@ be decided in Dart (`//release:release` in `rules_dart/tools`) is decided there.
    (`cd rules_dart/tools && bazel run //changelog:check`) requires `Changelog:`
    and `Co-Authored-By:` in one single final trailer paragraph with zero blank
    lines inside.
+6. **Persistent workers, symlinks & disk caches.** Use
+   `FileSystemEntity.typeSync(path, followLinks: false)` (never `File.existsSync`
+   or `Directory.existsSync`) when reading outputs or cleaning directories in
+   staged builder workspaces, never leave `.old` fallback files inside a staged
+   root, handle `FileSystemException` in `DiskTier` startup and unawaited
+   background `_write`/`_trim` work (skipping `.tmp` files and vanished entries),
+   and relativize `bazel-workers/worker-*/<ws>` / `sandbox/.../execroot/<ws>`
+   prefixes inside shared disk-cache keys (`requestSalt`).

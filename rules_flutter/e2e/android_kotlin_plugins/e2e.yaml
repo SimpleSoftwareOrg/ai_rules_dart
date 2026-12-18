@@ -1,0 +1,13 @@
+schema: mivr-e2e-spec/1
+commands:
+  # Build first, so that the emulator (about 3 GB) boots after the build's workers have exited.
+  - name: build
+    run: bazel build //... --worker_quit_after_build
+  # Verify debug + release APK checks, R8-kept serialization/parcelize classes, and run the app on
+  # the Android emulator (Linux + /dev/kvm).
+  - name: test
+    run: bazel test //... --test_output=errors
+    min_tests_executed: 4
+  - name: release_opt
+    run: bazel test -c opt //:android_release_test //:r8_keep_test --test_output=errors
+    min_tests_executed: 2

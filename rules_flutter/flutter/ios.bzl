@@ -69,6 +69,7 @@ load("//flutter/private:flutter_apple_xcframework_import.bzl", _flutter_apple_xc
 load(
     "//flutter/private:flutter_ios_application.bzl",
     _flutter_ios_application = "flutter_ios_application",
+    _flutter_ios_dsym_dep_rule = "flutter_ios_dsym_dep",
     _flutter_ios_framework_rule = "flutter_ios_framework",
     _flutter_ios_native_frameworks_rule = "flutter_ios_native_frameworks",
     _flutter_ios_privacy_manifests_rule = "flutter_ios_privacy_manifests",
@@ -339,9 +340,26 @@ def flutter_ios_framework_gen(name, application, minimum_os_version = None, **kw
         visibility = ["//visibility:private"],
     )
 
+    native.filegroup(
+        name = "__%s_dsyms" % name,
+        srcs = [":__%s_framework" % name],
+        output_group = "dsyms",
+        tags = internal_tags,
+        visibility = ["//visibility:private"],
+    )
+
+    _flutter_ios_dsym_dep_rule(
+        name = "__%s_dsym_dep" % name,
+        target = ":__%s_framework" % name,
+        tags = internal_tags,
+        visibility = ["//visibility:private"],
+    )
+
     apple_dynamic_framework_import(
         name = name,
         framework_imports = ["__%s_framework" % name],
+        dsym_imports = [":__%s_dsyms" % name],
+        deps = kwargs.pop("deps", []) + [":__%s_dsym_dep" % name],
         bundle_only = select({
             Label("@rules_flutter//flutter/private:dbg"): True,
             "//conditions:default": False,
@@ -459,7 +477,14 @@ def flutter_ios_runner_lib_gen(name, registrant, engine, application = None, mod
         return
     internal_tags = tags if "manual" in tags else tags + ["manual"]
 
-    deps = [engine]
+    engine_dsym_dep_name = "_%s__engine_dsym_dep" % name
+    _flutter_ios_dsym_dep_rule(
+        name = engine_dsym_dep_name,
+        target = engine,
+        tags = internal_tags,
+        visibility = ["//visibility:private"],
+    )
+    deps = [engine, ":" + engine_dsym_dep_name]
     if application:
         aggregator_name = "_%s__apple_plugins_aggregator" % name
         _flutter_apple_plugins_aggregator(

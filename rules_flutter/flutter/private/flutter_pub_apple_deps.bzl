@@ -288,10 +288,9 @@ def _apple_swiftpm_no_resolved_error(plugin_name, manifest_dir, identity, hub_na
     """The refusal when a needed package has no pin: no model product and no resolved file.
 
     An iOS app pins its packages with `swiftpm_pin` into `swiftpm_model`, or
-    its pods with `apple_pin` into `apple_model.pin` (neither is preferred); a
-    macOS app has no model yet (#485), so its fix is the product mapping the
-    caller appends. The deprecated `swift_package_resolved` is named by
-    neither.
+    its pods with `apple_pin` into `apple_model.pin`; a macOS app pins its
+    packages with `swiftpm_pin_macos` into `swiftpm_model_macos`. The
+    deprecated `swift_package_resolved` is named by neither.
 
     Args:
         plugin_name: The pub plugin name, for messages.
@@ -306,7 +305,9 @@ def _apple_swiftpm_no_resolved_error(plugin_name, manifest_dir, identity, hub_na
     prefix = _apple_swiftpm_need_prefix(plugin_name, manifest_dir, identity)
     if platform == "macos":
         return prefix + (
-            ", which the `flutter.pub` hub {hub} does not pin, and macOS apps have no `swiftpm_model` yet."
+            ", which the `flutter.pub` hub {hub} does not pin: pin the app's macOS Swift packages with " +
+            "`bazel run //:swiftpm_pin_macos` (`flutter_swiftpm_pin(name = \"swiftpm_pin_macos\", platform = \"macos\")`) " +
+            "and set `flutter.pub(swiftpm_model_macos = ...)` to the `swiftpm_model_macos.json` it writes."
         ).format(hub = repr(hub_name))
     return prefix + (
         ", which the `flutter.pub` hub {hub} does not pin: pin the app's Swift packages with " +

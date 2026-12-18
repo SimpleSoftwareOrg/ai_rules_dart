@@ -127,7 +127,7 @@ final Object _offFormatterSeries = Platform.version.startsWith('3.14.')
 
 void main(List<String> args) {
   final r = Runfiles.create();
-  final String formatRunnerDill = r.rlocation(args[0]);
+  final String formatRunnerAot = r.rlocation(args[0]);
   final String analyzerSummaryAot = r.rlocation(args[1]);
   final String sdkSummaryPath = r.rlocation(args[2]);
   final String analyzeRunnerDill = r.rlocation(args[3]);
@@ -146,16 +146,13 @@ void main(List<String> args) {
     tmp.deleteSync(recursive: true);
   });
 
-  test(
-    'analyzer_summary is an AOT snapshot and format_runner a kernel (.dill)',
-    () {
-      expect(formatRunnerDill, endsWith('.dill'));
-      expect(analyzerSummaryAot, endsWith('.aot'));
-      expect(File(aotRuntime).existsSync(), isTrue);
-      expect(File(formatRunnerDill).existsSync(), isTrue);
-      expect(File(analyzerSummaryAot).existsSync(), isTrue);
-    },
-  );
+  test('analyzer_summary and format_runner are AOT snapshots', () {
+    expect(formatRunnerAot, endsWith('.aot'));
+    expect(analyzerSummaryAot, endsWith('.aot'));
+    expect(File(aotRuntime).existsSync(), isTrue);
+    expect(File(formatRunnerAot).existsSync(), isTrue);
+    expect(File(analyzerSummaryAot).existsSync(), isTrue);
+  });
 
   test('analyzer_summary worker invalidates empty digests and prunes orphaned symlinks', () async {
     Directory('${tmp.path}/pkg_dep/lib').createSync(recursive: true);
@@ -371,8 +368,8 @@ void main(List<String> args) {
     File('${execroot.path}/manifest.txt')
         .writeAsStringSync('src/pkg/lib/clean.dart\n');
 
-    final Process proc = await Process.start(Platform.resolvedExecutable, [
-      formatRunnerDill,
+    final Process proc = await Process.start(aotRuntime, [
+      formatRunnerAot,
       '--persistent_worker',
     ], workingDirectory: execroot.path);
     addTearDown(() async {
@@ -843,8 +840,8 @@ void main(List<String> args) {
     plantStaleDeletedFile();
     final formatManifest = File('${tmp.path}/format_manifest.txt')
       ..writeAsStringSync('src/lib/keep.dart\n');
-    res = Process.runSync(Platform.resolvedExecutable, [
-      formatRunnerDill,
+    res = Process.runSync(aotRuntime, [
+      formatRunnerAot,
       '--dart',
       Platform.resolvedExecutable,
       '--project',

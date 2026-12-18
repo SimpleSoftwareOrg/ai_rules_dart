@@ -143,42 +143,85 @@ void _tokenizeDeps(String depsPart, List<String> out) {
 /// When [depfileReads] is empty (for example when the depfile is missing or
 /// empty, so nothing is known to be read), returns an empty list so Bazel
 /// keeps all inputs unconditional rather than falsely pruning everything.
+///
+/// When [isDirectory] reports a candidate input as a directory (such as a
+/// `dart_closure` TreeArtifact forwarded with `expand_directories = False`),
+/// keeps it whenever any path in [depfileReads] lies inside it.
 List<String> unusedCompileInputs({
   required List<String> candidateInputs,
   required List<String> depfileReads,
   required String execRoot,
   String? resolvedExecRoot,
+  String? scheme,
+  String? binRoot,
+  bool Function(String path)? isDirectory,
   p.Context? context,
 }) {
   if (depfileReads.isEmpty || candidateInputs.isEmpty) return const [];
   final p.Context ctx = context ?? p.context;
   final isWindows = ctx.style == p.Style.windows;
-  final readPaths = <String>{
-    for (final raw in depfileReads)
-      _canonicalExecPath(
-        raw.startsWith('file://')
-            ? Uri.parse(raw).toFilePath(windows: isWindows)
-            : raw,
-        execRoot: execRoot,
-        context: ctx,
-      ),
-  };
+  final String? schemePrefix = scheme != null && scheme.isNotEmpty
+      ? '$scheme:///'
+      : null;
+  final readPaths = <String>{};
+  for (final raw in depfileReads) {
+    if (raw.startsWith('file://')) {
+      readPaths.add(
+        _canonicalExecPath(
+          Uri.parse(raw).toFilePath(windows: isWindows),
+          execRoot: execRoot,
+          context: ctx,
+        ),
+      );
+    } else if (schemePrefix != null && raw.startsWith(schemePrefix)) {
+      final Uri? parsed = Uri.tryParse(raw);
+      final String stripped = parsed != null && parsed.path.startsWith('/')
+          ? parsed.path.substring(1)
+          : raw.substring(schemePrefix.length);
+      readPaths.add(
+        _canonicalExecPath(stripped, execRoot: execRoot, context: ctx),
+      );
+      if (binRoot != null && binRoot.isNotEmpty) {
+        readPaths.add(
+          _canonicalExecPath(
+            ctx.join(binRoot, stripped),
+            execRoot: execRoot,
+            context: ctx,
+          ),
+        );
+      }
+    } else {
+      readPaths.add(_canonicalExecPath(raw, execRoot: execRoot, context: ctx));
+    }
+  }
+  bool isRead(String path, {required bool isDir}) {
+    if (readPaths.contains(path)) return true;
+    if (!isDir) return false;
+    for (final readPath in readPaths) {
+      if (ctx.isWithin(path, readPath)) return true;
+    }
+    return false;
+  }
+
   final unused = <String>[];
+  final String? resolvedRoot =
+      resolvedExecRoot != null && resolvedExecRoot != execRoot
+      ? resolvedExecRoot
+      : null;
   for (final input in candidateInputs) {
     final String direct = _canonicalExecPath(
       input,
       execRoot: execRoot,
       context: ctx,
     );
-    if (readPaths.contains(direct)) continue;
-    if (resolvedExecRoot != null && resolvedExecRoot != execRoot) {
-      final String resolved = _canonicalExecPath(
-        input,
-        execRoot: resolvedExecRoot,
-        context: ctx,
-      );
-      if (readPaths.contains(resolved)) continue;
-    }
+    final String? resolved = resolvedRoot == null
+        ? null
+        : _canonicalExecPath(input, execRoot: resolvedRoot, context: ctx);
+    final bool isDir =
+        isDirectory != null &&
+        (isDirectory(direct) || (resolved != null && isDirectory(resolved)));
+    if (isRead(direct, isDir: isDir)) continue;
+    if (resolved != null && isRead(resolved, isDir: isDir)) continue;
     unused.add(input);
   }
   return unused;

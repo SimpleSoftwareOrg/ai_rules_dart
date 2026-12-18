@@ -1,0 +1,41 @@
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("//flutter/tests:flutter_integration_test_test.bzl", "l10n_select_fixture_targets")
+
+# Synthesize `pubspec.yaml`, `l10n.yaml`, and the template ARB as build targets
+# rather than checked-in files so `@flutter_projects` does not scan this
+# synthetic fixture package.
+write_file(
+    name = "_pubspec",
+    out = "pubspec.yaml",
+    content = [
+        "name: l10n_select_fixture",
+        "flutter:",
+        "  generate: true",
+    ],
+    tags = ["manual"],
+)
+
+write_file(
+    name = "_l10n_yaml",
+    out = "l10n.yaml",
+    content = [
+        "arb-dir: lib/l10n",
+        "template-arb-file: app_en.arb",
+        "output-localization-file: app_localizations.dart",
+    ],
+    tags = ["manual"],
+)
+
+write_file(
+    name = "_arb_en",
+    out = "lib/l10n/app_en.arb",
+    content = ['{"@@locale": "en", "hello": "Hello"}'],
+    tags = ["manual"],
+)
+
+l10n_select_fixture_targets(name = "l10n_select_fixture")
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

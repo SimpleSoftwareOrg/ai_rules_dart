@@ -441,5 +441,58 @@ dev_dependencies:
       expect(a2.generated, contains('hasSdkSum=true'));
       expect(a2.generated, contains('dotEnv=WHO=model_v2'));
     });
+
+    test(
+      'refuses builder-created symlinks when collecting disk outputs',
+      () async {
+        final secretOutside = File(
+          p.join(workspace.root.path, 'outside_secret.txt'),
+        )..writeAsStringSync('TOP_SECRET_VALUE\n');
+        workspace.outputAssets['model'] = ['lib/gen/assets.gen.dart'];
+        workspace.write(
+          'model/lib/assets.yaml',
+          'make_symlink=${secretOutside.path}\n',
+        );
+
+        final worker = await workspace.startWorker();
+        addTearDown(worker.close);
+
+        final answer = await worker.build();
+        expect(answer.exitCode, 1);
+        expect(
+          answer.log,
+          contains('No builder wrote `lib/gen/assets.gen.dart`'),
+        );
+        expect(answer.generated, isNot(contains('TOP_SECRET_VALUE')));
+      },
+    );
+
+    test(
+      'cleans 0555/0444 read-only disk output directories across worker builds',
+      () async {
+        workspace.outputAssets['model'] = [
+          'lib/gen/assets.gen.dart',
+          'lib/gen/ro_dir/sub.gen.dart',
+        ];
+        workspace.write('model/lib/assets.yaml', 'make_readonly_dir=true\n');
+
+        final worker = await workspace.startWorker();
+        addTearDown(worker.close);
+
+        final first = await worker.build();
+        expect(first.exitCode, 0, reason: first.log);
+        expect(first.generated, contains('// readonly_dir_disk'));
+
+        // Removing assets.yaml forces the worker to clean up the 0555/0444
+        // directory inside the staged root before running again.
+        workspace.remove('model/lib/assets.yaml');
+        final second = await worker.build();
+        expect(second.exitCode, 1);
+        expect(
+          second.log,
+          contains('No builder wrote `lib/gen/assets.gen.dart`'),
+        );
+      },
+    );
   });
 }

@@ -552,6 +552,63 @@ end
 
 _unscoped_subspec_platform_test = unittest.make(_unscoped_subspec_platform_test_impl)
 
+def _statement_order_and_toplevel_platform_test_impl(ctx):
+    """Verify `platform` / `platforms` gates prior statements in unscoped subspecs and top-level specs."""
+    env = unittest.begin(ctx)
+    ordered_subspec = """\
+Pod::Spec.new do |s|
+  s.name = 'ordered_subspec'
+  s.frameworks = 'Foundation'
+  s.subspec 'macOS' do |ss|
+    ss.frameworks = 'AppKit'
+    ss.vendored_frameworks = 'MacLate.xcframework'
+    ss.resources = 'MacAssets.bundle'
+    ss.dependency 'MacLatePod'
+    ss.subspec 'Nested' do |ns|
+      ns.dependency 'MacLateNestedPod'
+    end
+    ss.platform = :osx, '10.15'
+  end
+  s.subspec 'MacHash' do |ss|
+    ss.dependency 'MacHashPod'
+    ss.vendored_frameworks = 'MacHash.xcframework'
+    ss.platforms = { :osx => '10.15' }
+  end
+  s.subspec 'iOS' do |ss|
+    ss.dependency 'IosEarlyPod'
+    ss.platform = :ios, '12.0'
+  end
+end
+"""
+    ios_res = read_plugin_podspec(ordered_subspec, "darwin/ordered_subspec.podspec", "ordered_subspec", "ios")
+    asserts.equals(env, None, ios_res.error)
+    asserts.equals(env, ["Foundation"], ios_res.frameworks)
+    asserts.equals(env, ["IosEarlyPod"], ios_res.dependencies)
+
+    mac_refusal = read_plugin_podspec(ordered_subspec, "darwin/ordered_subspec.podspec", "ordered_subspec", "macos")
+    asserts.true(env, "vendored_frameworks" in mac_refusal.error, mac_refusal.error)
+
+    toplevel_mac_only = """\
+Pod::Spec.new do |s|
+  s.name = 'mac_only'
+  s.frameworks = 'AppKit'
+  s.vendored_frameworks = 'MacTop.xcframework'
+  s.resources = 'MacTop.bundle'
+  s.dependency 'MacTopPod'
+  s.platform = :osx, '10.15'
+end
+"""
+    ios_top = read_plugin_podspec(toplevel_mac_only, "darwin/mac_only.podspec", "mac_only", "ios")
+    asserts.equals(env, None, ios_top.error)
+    asserts.equals(env, [], ios_top.frameworks)
+    asserts.equals(env, [], ios_top.dependencies)
+
+    mac_top = read_plugin_podspec(toplevel_mac_only, "darwin/mac_only.podspec", "mac_only", "macos")
+    asserts.true(env, "vendored_frameworks" in mac_top.error, mac_top.error)
+    return unittest.end(env)
+
+_statement_order_and_toplevel_platform_test = unittest.make(_statement_order_and_toplevel_platform_test_impl)
+
 def _plugin_macro_surface_test_impl(ctx):
     """Verify pure-Swift and ObjC SDK `linkopts` on `flutter_apple_plugin_library`."""
     env = unittest.begin(ctx)
@@ -877,6 +934,7 @@ def podspec_read_test_suite(name):
         _error_message_wording_test,
         _pod_dependencies_test,
         _unscoped_subspec_platform_test,
+        _statement_order_and_toplevel_platform_test,
     )
     native.test_suite(
         name = name,

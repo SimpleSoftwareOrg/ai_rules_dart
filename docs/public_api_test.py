@@ -618,8 +618,43 @@ def _derived_kwarg_vars(resolver, path, fn, kwarg_var, allow_keys, exclude_keys)
     return derived
 
 
+def _popped_kwarg_vars(fn, derived):
+    """Maps `{local_var: key_name}` for `local_var = derived_dict.pop("key_name", ...)`."""
+    popped_vars = {}
+    for stmt in ast.walk(fn):
+        if not (isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name)):
+            continue
+        val = stmt.value
+        if (
+            isinstance(val, ast.Call)
+            and isinstance(val.func, ast.Attribute)
+            and val.func.attr == "pop"
+            and isinstance(val.func.value, ast.Name)
+            and val.func.value.id in derived
+            and val.args
+            and isinstance(val.args[0], ast.Constant)
+            and isinstance(val.args[0].value, str)
+        ):
+            key_name = val.args[0].value
+            var_allow, _, _ = derived[val.func.value.id]
+            if var_allow is None or key_name in var_allow:
+                popped_vars[stmt.targets[0].id] = key_name
+    return popped_vars
+
+
+def _forwarded_popped_name(expr, popped_vars):
+    """Returns the popped kwarg key forwarded by `x` or `x or <fallback>`."""
+    if isinstance(expr, ast.Name) and expr.id in popped_vars:
+        return popped_vars[expr.id]
+    if isinstance(expr, ast.BoolOp) and isinstance(expr.op, ast.Or) and expr.values:
+        first = expr.values[0]
+        if isinstance(first, ast.Name) and first.id in popped_vars:
+            return popped_vars[first.id]
+    return None
+
+
 def forwarded_rules(resolver, path, fn, kwarg_var=None, allow_keys=None, exclude_keys=None, depth=0, seen=None):
-    """[(path, call, name, allow_keys, exclude_keys)] of rules/macros a macro forwards `**kwargs` to."""
+    """[(path, call, name, allow_keys, exclude_keys, attr_aliases)] of rules/macros a macro forwards `**kwargs` to."""
     if kwarg_var is None:
         kwarg_var = fn.args.kwarg.arg if fn.args.kwarg else None
     if not kwarg_var or depth > 6:
@@ -631,13 +666,16 @@ def forwarded_rules(resolver, path, fn, kwarg_var=None, allow_keys=None, exclude
         return []
     seen = seen | {visit_key}
     derived = _derived_kwarg_vars(resolver, path, fn, kwarg_var, allow_keys, exclude_keys)
+    popped_vars = _popped_kwarg_vars(fn, derived)
     out = []
     for node in ast.walk(fn):
         if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
             continue
+        has_kwarg_splat = False
         for kw in node.keywords:
             if not (isinstance(kw.value, ast.Name) and kw.value.id in derived):
                 continue
+            has_kwarg_splat = True
             var_name = kw.value.id
             var_allow, var_exclude, var_popped = derived[var_name]
             found = resolver.lookup(path, node.func.id)
@@ -653,7 +691,7 @@ def forwarded_rules(resolver, path, fn, kwarg_var=None, allow_keys=None, exclude
                         if k.arg is not None and k.arg not in ("name", "visibility") and k.arg not in var_popped
                     }
                 if binding[0] == "assign" and isinstance(binding[1], ast.Call) and call_name(binding[1]) in ("rule", "macro"):
-                    out.append((target_path, binding[1], target_name, var_allow, call_exclude))
+                    out.append((target_path, binding[1], target_name, var_allow, call_exclude, {}))
                 elif binding[0] == "def":
                     inner_kwarg = binding[1].args.kwarg.arg if binding[1].args.kwarg else None
                     if inner_kwarg:
@@ -665,6 +703,19 @@ def forwarded_rules(resolver, path, fn, kwarg_var=None, allow_keys=None, exclude
                 target_params = {a.arg for a in target_fn.args.posonlyargs + target_fn.args.args + target_fn.args.kwonlyargs}
                 if kw.arg in target_params:
                     out.extend(forwarded_rules(resolver, target_path, target_fn, kw.arg, var_allow, var_exclude, depth + 1, seen))
+        if not has_kwarg_splat and popped_vars:
+            aliases = {}
+            for kw in node.keywords:
+                if kw.arg is not None:
+                    key_name = _forwarded_popped_name(kw.value, popped_vars)
+                    if key_name is not None:
+                        aliases[kw.arg] = key_name
+            if aliases:
+                found = resolver.lookup(path, node.func.id)
+                if found:
+                    target_path, binding, target_name = found
+                    if binding[0] == "assign" and isinstance(binding[1], ast.Call) and call_name(binding[1]) in ("rule", "macro"):
+                        out.append((target_path, binding[1], target_name, set(aliases.keys()), set(), aliases))
     return out
 
 
@@ -681,21 +732,22 @@ def forwarded_attr_specs(resolver, path, fn, params):
     rules = forwarded_rules(resolver, path, fn)
     active_rules = []
     for rule in rules:
-        rule_path, call, _, allow_keys, exclude_keys = rule
+        rule_path, call, _, allow_keys, exclude_keys, attr_aliases = rule
         entries, rule_unread = call_attrs(resolver, rule_path, call)
         unread.extend(rule_unread)
         contributed = 0
         for attr, entry_val in entries.items():
-            if attr.startswith("_") or attr in params:
-                continue
             if allow_keys is not None and attr not in allow_keys:
                 continue
             if attr in exclude_keys:
                 continue
+            public_attr = attr_aliases.get(attr, attr)
+            if public_attr.startswith("_") or public_attr in params:
+                continue
             contributed += 1
             value_path, value = resolver.resolve_expr(*entry_val)
             if not isinstance(value, ast.Call):
-                collected.setdefault(attr, []).append(("UNKNOWN", None, "", ""))
+                collected.setdefault(public_attr, []).append(("UNKNOWN", None, "", ""))
                 continue
             kind = ATTR_TYPES.get(call_name(value).rsplit(".", 1)[-1], "UNKNOWN")
             mandatory = keyword(value, "mandatory")
@@ -707,7 +759,7 @@ def forwarded_attr_specs(resolver, path, fn, params):
             else:
                 shape = "default=(none)"
             doc_text = first_string(keyword(value, "doc"))
-            collected.setdefault(attr, []).append((kind, shape, status_of(doc_text), doc_text))
+            collected.setdefault(public_attr, []).append((kind, shape, status_of(doc_text), doc_text))
         if contributed or allow_keys is None:
             active_rules.append(rule)
 
@@ -1828,6 +1880,39 @@ class ApiTextParserTest(unittest.TestCase):
         self.assertFalse([l for l in lines if " internal_apk " in l], lines)
         rendered = render(collect(tree), [])
         self.assertIn("`**kwargs`: the other attributes of rules `_r_app`, `_r_linux`, `_r_test`, `_r_web`", rendered)
+
+    def test_popped_kwarg_forwarded_by_keyword(self):
+        files = {
+            "rules_dart/BUILD.bazel": "",
+            "rules_dart/dart/BUILD.bazel": "",
+            "rules_dart/dart/private/BUILD.bazel": "",
+            "rules_dart/dart/private/pop_forward.bzl": (
+                "_defines = rule(implementation = None, attrs = {\n"
+                '    "srcs": attr.label_list(),\n'
+                "})\n"
+                "_app = rule(implementation = None, attrs = {\n"
+                '    "dart_defines": attr.label(),\n'
+                "})\n"
+                "def _declare(name, kwargs):\n"
+                '    app_kwargs = {k: kwargs[k] for k in ("defines_files", "dart_defines") if k in kwargs}\n'
+                '    defines_files = app_kwargs.pop("defines_files", None)\n'
+                "    if defines_files:\n"
+                '        _defines(name = name + "_d", srcs = defines_files or [])\n'
+                "    _app(name = name, **app_kwargs)\n"
+                "def macro_fn(name, **kwargs):\n"
+                "    _declare(name = name, kwargs = kwargs)\n"
+            ),
+            "rules_dart/dart/defs.bzl": (
+                'load("//dart/private:pop_forward.bzl", _macro_fn = "macro_fn")\n'
+                'visibility("public")\n'
+                "macro_fn = _macro_fn\n"
+            ),
+        }
+        tree = Tree(files)
+        lines = kwarg_lines(tree, "rules_dart")
+        self.assertIn("@rules_dart//dart:defs.bzl macro_fn kwarg dart_defines LABEL default=(none)", lines)
+        self.assertIn("@rules_dart//dart:defs.bzl macro_fn kwarg defines_files LABEL_LIST default=(none)", lines)
+        self.assertFalse([l for l in lines if " srcs " in l], lines)
 
     def test_page_output_groups(self):
         sample = (
