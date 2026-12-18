@@ -2,7 +2,7 @@ schema: mivr-e2e-spec/1
 commands:
   - name: test all targets
     run: bazel test //... --test_output=errors
-    min_tests_executed: 6
+    min_tests_executed: 10
     expect:
       # The template app's libraries are ready for 16 KB pages, the RELRO rule too.
       output_not_contains: 'not ready for Android devices with 16 KB memory pages'

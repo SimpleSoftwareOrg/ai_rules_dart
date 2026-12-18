@@ -42,7 +42,7 @@ def aot_tool_launch(ctx, attr_name, dart_sdk_info, sdk_files):
     if target == None or DartCompileInfo not in target or target[DartCompileInfo].compile_mode != "aot-snapshot":
         return struct(
             executable = dart_sdk_info.dart,
-            prefix = [tool.path],
+            prefix = [_tool_args(ctx, tool)],
             inputs = [tool, dart_sdk_info.dart],
             sdk_inputs = depset(transitive = [sdk_files, dart_sdk_info.runtime_files]),
             runtime_files = dart_sdk_info.runtime_files,
@@ -72,8 +72,14 @@ def aot_tool_launch(ctx, attr_name, dart_sdk_info, sdk_files):
         ))
     return struct(
         executable = runtime,
-        prefix = [tool.path],
+        prefix = [_tool_args(ctx, tool)],
         inputs = [tool, runtime],
         sdk_inputs = depset(),
         runtime_files = depset(),
     )
+
+def _tool_args(ctx, tool):
+    """The tool's path as an `Args` of its File, which path mapping can map (a `.path` string it cannot)."""
+    args = ctx.actions.args()
+    args.add(tool)
+    return args

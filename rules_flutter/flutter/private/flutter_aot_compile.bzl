@@ -500,21 +500,25 @@ def flutter_aot_elf_action(ctx, gen_snapshot, kernel_dill, output, strip = True,
 def macho_snapshot_options(
         min_os_version = None,
         install_name = "@rpath/App.framework/App",
-        rpath = "@executable_path/Frameworks,@loader_path/Frameworks"):
+        rpath = "@executable_path/Frameworks,@loader_path/Frameworks",
+        object_file = None):
     """Mach-O dylib naming options for `flutter_aot_macho_action`.
 
     Args:
         min_os_version: Optional minimum OS version for LC_BUILD_VERSION.
         install_name: Mach-O LC_ID_DYLIB install name.
         rpath: Comma-separated LC_RPATH entries to embed in the Mach-O dylib.
+        object_file: Optional unlinked Mach-O object File (`--macho-object`) for
+            DWARF emission consumed by `dsymutil`.
 
     Returns:
-        A struct with `install_name`, `min_os_version` and `rpath`.
+        A struct with `install_name`, `min_os_version`, `rpath` and `object_file`.
     """
     return struct(
         install_name = install_name,
         min_os_version = min_os_version,
         rpath = rpath,
+        object_file = object_file,
     )
 
 def flutter_aot_macho_action(
@@ -539,11 +543,15 @@ def flutter_aot_macho_action(
         extra_outputs: Additional output Files (e.g. debug info).
     """
     macho_flags = list(extra_flags)
+    macho_outputs = list(extra_outputs)
     macho_flags.append("--macho-install-name=" + macho.install_name)
     if macho.min_os_version:
         macho_flags.append("--macho-min-os-version=" + macho.min_os_version)
     if macho.rpath:
         macho_flags.append("--macho-rpath=" + macho.rpath)
+    if getattr(macho, "object_file", None):
+        macho_flags.append("--macho-object=" + macho.object_file.path)
+        macho_outputs.append(macho.object_file)
     _flutter_aot_action(
         ctx = ctx,
         gen_snapshot = gen_snapshot,
@@ -554,7 +562,7 @@ def flutter_aot_macho_action(
             output_flag = "--macho",
             strip = strip,
             extra_flags = macho_flags,
-            extra_outputs = extra_outputs,
+            extra_outputs = macho_outputs,
             mnemonic = "FlutterAotMacho",
         ),
     )

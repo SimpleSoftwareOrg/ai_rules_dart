@@ -172,12 +172,6 @@
     "unintended_html_in_doc_comment": 2,
     "unnecessary_raw_strings": 2
   },
-  "flutter/private/tools/plist_parse.dart": {
-    "dangling_library_doc_comments": 1,
-    "sort_constructors_first": 2,
-    "type_annotate_public_apis": 1,
-    "unnecessary_raw_strings": 1
-  },
   "flutter/private/tools/pub.dart": {
     "process_requires_environment": 1
   },

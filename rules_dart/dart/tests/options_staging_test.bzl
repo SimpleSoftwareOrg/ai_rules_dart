@@ -24,6 +24,7 @@ visibility(["//dart/..."])
 _TESTING_ASPECT = util.make_testing_aspect([dart_analyze, dart_analyzer_summary])
 
 _CONFIG_FLAG = str(Label("//dart:analysis_config"))
+_FIX_OUTPUTS_FLAG = str(Label("//dart:analyzer_fix_outputs"))
 
 _FIXTURE_ROOT = "dart/tests/options_staging_fixture"
 
@@ -45,13 +46,18 @@ def _config_transition_impl(attr_name):
         _ = settings
         return {
             "//dart:analysis_config": getattr(attr, attr_name),
+            "//dart:analyzer_fix_outputs": True,
             "//dart:analyzer_summaries": attr.summaries,
         }
 
     return transition(
         implementation = _impl,
         inputs = [],
-        outputs = ["//dart:analysis_config", "//dart:analyzer_summaries"],
+        outputs = [
+            "//dart:analysis_config",
+            "//dart:analyzer_fix_outputs",
+            "//dart:analyzer_summaries",
+        ],
     )
 
 _left_transition = _config_transition_impl("left_config")
@@ -231,6 +237,7 @@ def options_staging_test_suite(name):
             },
             config_settings = {
                 _CONFIG_FLAG: Label("//" + _FIXTURE_ROOT + ":config_with_sibling"),
+                _FIX_OUTPUTS_FLAG: True,
                 SUMMARIES_FLAG: summaries,
             },
             impl = _staged_options_test_impl,
@@ -243,6 +250,7 @@ def options_staging_test_suite(name):
             attr_values = {"size": "small"},
             config_settings = {
                 _CONFIG_FLAG: Label("//" + _FIXTURE_ROOT + ":config_with_sibling"),
+                _FIX_OUTPUTS_FLAG: True,
                 SUMMARIES_FLAG: summaries,
             },
             impl = _format_layout_isolated_test_impl,
@@ -283,6 +291,7 @@ def options_staging_test_suite(name):
         },
         config_settings = {
             _CONFIG_FLAG: Label("//" + _FIXTURE_ROOT + ":config_with_sibling"),
+            _FIX_OUTPUTS_FLAG: True,
             SUMMARIES_FLAG: True,
         },
         impl = _staged_options_test_impl,
@@ -307,6 +316,7 @@ def options_staging_test_suite(name):
         },
         config_settings = {
             _CONFIG_FLAG: Label("//" + _FIXTURE_ROOT + ":config_sibling_include"),
+            _FIX_OUTPUTS_FLAG: True,
             SUMMARIES_FLAG: True,
         },
         impl = _staged_options_test_impl,

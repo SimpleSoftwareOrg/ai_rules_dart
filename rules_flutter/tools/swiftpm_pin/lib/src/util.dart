@@ -43,3 +43,24 @@ String? fileSha(String path) {
   final file = File(path);
   return file.existsSync() ? sha(file.readAsBytesSync()) : null;
 }
+
+/// Normalizes an `extra_products` map (`package identity -> product list`):
+/// lowercases package identities, deduplicates and sorts products, and drops
+/// empty lists so an absent or empty entry compares equal.
+Map<String, List<String>> normalizeExtraProducts(
+  Map<String, List<String>> raw,
+) {
+  final grouped = <String, Set<String>>{};
+  for (final MapEntry<String, List<String>> e in raw.entries) {
+    final String identity = e.key.toLowerCase();
+    for (final String product in e.value) {
+      if (product.isNotEmpty) {
+        grouped.putIfAbsent(identity, () => <String>{}).add(product);
+      }
+    }
+  }
+  final List<String> sortedIds = grouped.keys.toList()..sort();
+  return <String, List<String>>{
+    for (final String id in sortedIds) id: grouped[id]!.toList()..sort(),
+  };
+}

@@ -10,7 +10,6 @@ import 'dart:typed_data';
 import 'package:test/test.dart';
 
 import 'lib/worker_protocol.dart';
-import 'lib/worker_serve.dart';
 
 /// A framed `WorkRequest` for [requestId] carrying [arguments] and [inputs];
 /// [cancel] marks it a cancel message.

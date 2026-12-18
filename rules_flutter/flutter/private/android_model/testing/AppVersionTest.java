@@ -51,8 +51,18 @@ public final class AppVersionTest {
     dir = tmp == null ? Files.createTempDirectory("appversion") : Files.createTempDirectory(Path.of(tmp), "appversion");
     String template = "{\"build_name\": \"1.4.0\", \"build_number\": \"456\"}";
 
-    // The template of `flutter create`: both from Flutter.
+    // The template of `flutter create`: both `--flag value` and `--flag=value` (worker-safe against @-arg parsing).
     resolves("flag or pubspec", template, "code=456\nname=1.4.0\n", "--code-from-version", "--name", MARKER, "--name-marker", MARKER);
+    resolves("equals flags with @ marker", template, "code=456\nname=1.4.0\n", "--code-from-version", "--name=" + MARKER, "--name-marker=" + MARKER);
+    resolves("equals flags suffix", template, "code=456\nname=1.4.0-dev\n", "--code-from-version", "--name=" + MARKER + "-dev", "--name-marker=" + MARKER);
+    // Reject value passed to boolean flag.
+    boolean rejectedBooleanValue = false;
+    try {
+      resolve(template, new StringBuilder(), "--code-from-version=true");
+    } catch (IllegalArgumentException expected) {
+      rejectedBooleanValue = expected.getMessage().contains("boolean flag takes no value");
+    }
+    check(rejectedBooleanValue, "expected --code-from-version=true to reject value on boolean flag");
     // A flavor's versionNameSuffix stays.
     resolves("suffix", template, "code=456\nname=1.4.0-dev\n", "--code-from-version", "--name", MARKER + "-dev", "--name-marker", MARKER);
     // Literals of the Gradle file win.

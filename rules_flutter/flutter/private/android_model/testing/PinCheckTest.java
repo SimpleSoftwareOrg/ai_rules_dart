@@ -242,6 +242,79 @@ public final class PinCheckTest {
         "Pin again and commit the result:");
     passes("the build's plugins are the pin's, with the lock's packages recorded", check(pin, pinPackages, lock, List.of()));
 
+    // Git plugins record `<name> <version> <resolved-ref>`: same version with another commit fails
+    // as stale, same commit passes, and pins or lock targets without `git_refs` remain compatible.
+    String refA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    String refB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    List<String> gitPin = List.of("camera_android 0.10.9", "git_plugin 1.0.0 " + refA);
+    passes(
+        "a git plugin at the pinned version and resolved-ref",
+        check(
+            gitPin,
+            List.of(
+                "complete",
+                "camera_android 0.10.9",
+                "git_plugin 1.0.0 " + refA,
+                "=camera_android 0.10.9",
+                "=git_plugin 1.0.0 " + refA)));
+    fails(
+        "a git plugin at the same version but another resolved-ref",
+        check(
+            gitPin,
+            List.of(
+                "complete",
+                "camera_android 0.10.9",
+                "git_plugin 1.0.0 " + refB,
+                "=camera_android 0.10.9",
+                "=git_plugin 1.0.0 " + refB)),
+        "pubspec.lock has other plugins with an Android side than it was written for",
+        "  git_plugin 1.0.0 " + refB + " (the pin has 1.0.0 " + refA + ")",
+        "  " + PIN);
+    passes(
+        "backwards compatible when lock target has no git_refs",
+        check(
+            gitPin,
+            List.of(
+                "complete",
+                "camera_android 0.10.9",
+                "git_plugin 1.0.0",
+                "=camera_android 0.10.9",
+                "=git_plugin 1.0.0")));
+    passes(
+        "backwards compatible when pin predates git_refs on a plugin",
+        check(
+            List.of("camera_android 0.10.9", "git_plugin 1.0.0"),
+            List.of(
+                "complete",
+                "camera_android 0.10.9",
+                "git_plugin 1.0.0 " + refA,
+                "=camera_android 0.10.9",
+                "=git_plugin 1.0.0 " + refA)));
+    fails(
+        "a git plugin whose target drops Android AND whose resolved-ref changed is stale",
+        check(
+            gitPin,
+            List.of(
+                "complete",
+                "camera_android 0.10.9",
+                "=camera_android 0.10.9",
+                "=git_plugin 1.0.0 " + refB)),
+        "  git_plugin 1.0.0 " + refB + " (the pin has 1.0.0 " + refA + ")");
+    fails(
+        "a git package whose overlay adds Android AND whose resolved-ref changed is stale",
+        check(
+            List.of("camera_android 0.10.9"),
+            List.of("camera_android 0.10.9", "git_plugin 1.0.0 " + refA),
+            List.of(
+                "complete",
+                "camera_android 0.10.9",
+                "git_plugin 1.0.0 " + refB,
+                "=camera_android 0.10.9",
+                "=git_plugin 1.0.0 " + refB),
+            List.of()),
+        "  git_plugin 1.0.0 " + refB + " (not in the pin)",
+        "Pin again and commit the result:");
+
     passes("an app that names no lock", check(pin, null));
     if (failures > 0) System.exit(1);
     System.out.println("ok");

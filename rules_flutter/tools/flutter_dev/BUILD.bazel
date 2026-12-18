@@ -18,6 +18,7 @@ write_file(
 _SRCS = glob(["lib/**/*.dart"]) + [":repo_name"]
 
 _DEPS = [
+    "//flutter/private/tools:kernel_seed",
     "//flutter/private/tools:stock_flutter",
     "@tool_deps//:path",
     "@tool_deps//:yaml",
@@ -71,16 +72,21 @@ _KERNEL_TESTS = [
     # It runs fake `bazel` and `flutter` executables, which it writes as shell scripts.
     # ios_app_test makes read-only files with `chmod`.
     target_compatible_with = _NOT_WINDOWS if name in [
+        "desktop_launch_test",
         "flutter_dev_test",
         "ios_app_test",
     ] else [],
     deps = [
         ":lib",
         "@tool_deps//:test",
-    ] + (["@tool_deps//:path"] if name == "entry_test" else []),
+    ] + (["@tool_deps//:path"] if name in [
+        "desktop_launch_test",
+        "entry_test",
+    ] else []),
 ) for name in [
     "build_events_test",
     "defines_test",
+    "desktop_launch_test",
     "entry_test",
     "flutter_dev_test",
     "ios_app_test",

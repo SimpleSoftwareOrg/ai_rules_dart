@@ -2,7 +2,7 @@ schema: mivr-e2e-spec/1
 commands:
   - name: test
     run: bazel test --test_output=errors //...
-    min_tests_executed: 45
+    min_tests_executed: 46
   - name: root_dbg_build
     run: bazel build -c dbg //:gen
   - name: root_opt_build
@@ -68,13 +68,17 @@ commands:
     expect:
       non_zero: true
       output_contains:
-        - "has build_runner 2.16.0; `dart_build_runner` supports build_runner 2.16.1 and later."
+        - "has build_runner 2.4.13; `dart_build_runner` supports build_runner 2.15.1 and later."
+        - "build_resolvers 2.4.2, build_runner_core 7.3.2, dart_style 2.3.6, json_serializable 6.8.0, source_gen 1.5.0, source_helper 1.3.5"
+        - "dart pub outdated build_runner analyzer"
   - name: old_build_runner_sdk_summary
     run: bazel build //errors/old:summary
     expect:
       non_zero: true
       output_contains:
-        - "has build_runner 2.16.0; `dart_build_runner` supports build_runner 2.16.1 and later."
+        - "has build_runner 2.4.13; `dart_build_runner` supports build_runner 2.15.1 and later."
+        - "build_resolvers 2.4.2, build_runner_core 7.3.2, dart_style 2.3.6, json_serializable 6.8.0, source_gen 1.5.0, source_helper 1.3.5"
+        - "dart pub outdated build_runner analyzer"
   - name: no_build_runner
     run: bazel build //errors/none:gen
     expect:
@@ -171,3 +175,59 @@ commands:
     expect:
       output_contains:
         - "Updated lib/root_model.g.dart"
+  - name: default_runner_is_jit_kernel
+    run: bazel aquery --output=text @pub_deps//build_runner:runner
+    expect:
+      output_contains:
+        - "runner.dill"
+  - name: aot_runner_opt_in_aquery
+    run: bazel aquery --output=text @own_analysis//build_runner:runner
+    replace_in_files:
+      MODULE.bazel:
+        - find: '    name = "own_analysis",'
+          replace: "    name = \"own_analysis\",\n    build_runner_aot = True,"
+    expect:
+      output_contains:
+        - "runner.aot"
+      output_not_contains:
+        - "DartLinkCheck"
+  - name: aot_runner_opt_in_worker_test
+    run: bazel test --test_output=errors //worker:kept_state_own_analysis_test
+    min_tests_executed: 1
+  - name: unused_dep_file_seed
+    run: bazel build //pkgs/transitive_model:gen
+    write_files:
+      pkgs/transitive_core/lib/unused_helper.dart: "int unusedHelperValue = 1;\n"
+  - name: unused_dep_file_edit_no_rerun
+    run: bazel build --subcommands //pkgs/transitive_model:gen
+    write_files:
+      pkgs/transitive_core/lib/unused_helper.dart: "int unusedHelperValue = 2;\n"
+    expect:
+      output_not_contains:
+        - "Running build_runner builders for //pkgs/transitive_model:gen"
+  - name: dep_outlines_seed_body_fn
+    run: bazel build --@rules_dart//dart:build_runner_dep_outlines=true //pkgs/transitive_model:gen
+    replace_in_files:
+      pkgs/transitive_core/lib/core.dart:
+        - find: "mixin Titled {"
+          replace: "String helperLabel(int n) => 'v1 $n';\n\nmixin Titled {"
+  - name: dep_outlines_body_edit_no_rerun
+    run: bazel build --@rules_dart//dart:build_runner_dep_outlines=true --subcommands //pkgs/transitive_model:gen
+    replace_in_files:
+      pkgs/transitive_core/lib/core.dart:
+        - find: "String helperLabel(int n) => 'v1 $n';"
+          replace: "String helperLabel(int n) {\n  return 'v2 much longer body $n';\n}"
+    expect:
+      output_contains:
+        - "Outlining Dart dependency //pkgs/transitive_core:transitive_core"
+      output_not_contains:
+        - "Running build_runner builders for //pkgs/transitive_model:gen"
+  - name: dep_outlines_signature_edit_reruns
+    run: bazel build --@rules_dart//dart:build_runner_dep_outlines=true --subcommands //pkgs/transitive_model:gen
+    replace_in_files:
+      pkgs/transitive_core/lib/core.dart:
+        - find: "  String title = '';"
+          replace: "  String title = '';\n  String subtitle = '';"
+    expect:
+      output_contains:
+        - "Running build_runner builders for //pkgs/transitive_model:gen"

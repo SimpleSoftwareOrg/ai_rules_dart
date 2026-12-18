@@ -24,7 +24,7 @@ _stub_apk = rule(
     doc = "An empty `.apk` with `RdfApkInfo`, standing in for the whole APK of an app built from a pin.",
 )
 
-def stub_android_app(name, application = None, variant = "debug", abis = None, visibility = None, **_kwargs):
+def stub_android_app(name, application = None, variant = "debug", abis = None, tags = None, visibility = None, **_kwargs):
     """Declares `<name>_apk` as `flutter_android_app` of a pin would, without building anything.
 
     Args:
@@ -32,6 +32,7 @@ def stub_android_app(name, application = None, variant = "debug", abis = None, v
         application: The Dart program.
         variant: The app variant; part of the stub's application id so a test can read it back.
         abis: Unused.
+        tags: Optional rule tags to apply to the stub APK target (defaults to `["manual"]`).
         visibility: Visibility of the stub.
         **_kwargs: Other arguments of the real macro, unused.
 
@@ -44,7 +45,7 @@ def stub_android_app(name, application = None, variant = "debug", abis = None, v
         name = name + "_apk",
         application = application,
         application_id = application_id,
-        tags = ["manual"],
+        tags = ["manual"] if tags == None else tags,
         visibility = visibility,
     )
     return struct(apk = ":" + name + "_apk", application_id = application_id)

@@ -1,5 +1,6 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
+load(":android_emulator_snapshot.bzl", _android_emulator_snapshot = "android_emulator_snapshot")
 load(":flutter_apple_plugin_library.bzl", "apple_engine_framework_targets")
 load(":flutter_test_assets.bzl", "flutter_test_assets")
 
@@ -78,6 +79,35 @@ toolchain_type(
 
 toolchain_type(
     name = "font_subset_toolchain_type",
+    visibility = ["//visibility:public"],
+)
+
+bzl_library(
+    name = "android_emulator_snapshot_bzl",
+    srcs = ["android_emulator_snapshot.bzl"],
+    visibility = ["//visibility:public"],
+)
+
+_android_emulator_snapshot(
+    name = "android_emulator_snapshot",
+    tags = ["manual"],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "no_android_emulator_snapshot",
+    srcs = [],
+    tags = ["manual"],
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "android_emulator_snapshot_maybe",
+    actual = select({
+        "//flutter:android_emulator_snapshot_on": ":android_emulator_snapshot",
+        "//conditions:default": ":no_android_emulator_snapshot",
+    }),
+    tags = ["manual"],
     visibility = ["//visibility:public"],
 )
 
@@ -184,6 +214,12 @@ bzl_library(
     srcs = ["asset_catalog.bzl"],
     visibility = ["//visibility:public"],
     deps = ["@bazel_skylib//rules:write_file"],
+)
+
+bzl_library(
+    name = "cmake_read",
+    srcs = ["cmake_read.bzl"],
+    visibility = ["//visibility:public"],
 )
 
 bzl_library(
@@ -621,18 +657,6 @@ bzl_library(
 )
 
 bzl_library(
-    name = "flutter_integration_android_app",
-    srcs = ["flutter_integration_android_app.bzl"],
-    visibility = ["//visibility:public"],
-    deps = [
-        ":common",
-        ":constants",
-        ":flutter_compile",
-        ":flutter_integration_test_common",
-    ],
-)
-
-bzl_library(
     name = "flutter_integration_test",
     srcs = ["flutter_integration_test.bzl"],
     visibility = ["//visibility:public"],
@@ -640,6 +664,7 @@ bzl_library(
         ":app_entrypoint",
         ":common",
         ":flutter_bundle",
+        ":flutter_defines_files",
         ":flutter_gen_l10n",
         ":flutter_integration_test_android",
         ":flutter_integration_test_bootstrap",
@@ -672,6 +697,7 @@ bzl_library(
         ":flutter_aot_compile",
         ":flutter_bundle",
         ":flutter_compile",
+        ":flutter_defines_files",
         ":flutter_info",
         ":flutter_integration_test_ios",
         ":flutter_kernel_module",
@@ -714,6 +740,7 @@ bzl_library(
     deps = [
         ":app_entrypoint",
         ":common",
+        ":flutter_defines_files",
         ":flutter_info",
         ":flutter_integration_test_bootstrap",
         ":flutter_integration_test_common",
@@ -736,16 +763,11 @@ bzl_library(
         ":app_entrypoint",
         ":common",
         ":flutter_application",
-        ":flutter_bundle",
-        ":flutter_info",
-        ":flutter_integration_android_app",
+        ":flutter_defines_files",
         ":flutter_integration_test_bootstrap",
         ":flutter_integration_test_common",
         ":flutter_integration_test_ios",
-        ":flutter_kernel_module",
         ":layering_check",
-        ":validation",
-        "//flutter:providers",
         "//flutter/private/android_model:rules",
         "@rules_dart//dart:providers",
         "@rules_dart//dart:utils",
@@ -811,6 +833,8 @@ bzl_library(
         "//flutter:providers",
         "@apple_support//lib:apple_support",
         "@bazel_skylib//lib:dicts",
+        "@rules_apple//apple:providers",
+        "@rules_cc//cc/common",
     ],
 )
 
@@ -927,11 +951,23 @@ bzl_library(
 )
 
 bzl_library(
+    name = "flutter_linux_deb_repo",
+    srcs = ["flutter_linux_deb_repo.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":artifact_urls",
+        ":download",
+        ":engine_helpers",
+    ],
+)
+
+bzl_library(
     name = "flutter_linux_plugin_library",
     srcs = ["flutter_linux_plugin_library.bzl"],
     visibility = ["//visibility:public"],
     deps = [
         ":flutter_desktop_plugin_info",
+        "@rules_cc//cc/common",
     ],
 )
 
@@ -1031,8 +1067,23 @@ bzl_library(
 )
 
 bzl_library(
+    name = "apple_symbols",
+    srcs = ["apple_symbols.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//flutter:providers",
+    ],
+)
+
+bzl_library(
     name = "flutter_plist_merge",
     srcs = ["flutter_plist_merge.bzl"],
+    visibility = ["//visibility:public"],
+)
+
+bzl_library(
+    name = "flutter_plist_values",
+    srcs = ["flutter_plist_values.bzl"],
     visibility = ["//visibility:public"],
 )
 
@@ -1280,11 +1331,21 @@ bzl_library(
 )
 
 bzl_library(
+    name = "flutter_pub_linux_libs",
+    srcs = ["flutter_pub_linux_libs.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":cmake_read",
+    ],
+)
+
+bzl_library(
     name = "flutter_pub_lock_hub",
     srcs = ["flutter_pub_lock_hub.bzl"],
     visibility = ["//visibility:public"],
     deps = [
         ":flutter_pub_hub_read",
+        ":flutter_pub_linux_libs",
         "@rules_dart//dart/pub/internal:pub_plan",
     ],
 )
@@ -1312,6 +1373,7 @@ bzl_library(
         ":flutter_pub_apple",
         ":flutter_pub_apple_local",
         ":flutter_pub_git",
+        ":flutter_pub_linux_libs",
         ":flutter_pub_mirror",
         ":flutter_pub_package_helpers",
         ":flutter_pub_path",
@@ -1319,6 +1381,7 @@ bzl_library(
         ":flutter_pub_plugin_deps",
         ":flutter_pub_swiftpm_own",
         ":flutter_pub_walk",
+        ":flutter_pub_windows_libs",
         ":flutter_pubspec",
         ":starlark_literal",
         ":swiftpm_resolved",
@@ -1372,8 +1435,18 @@ bzl_library(
     deps = [
         ":flutter_pub_apple",
         ":flutter_pub_package_helpers",
+        ":flutter_pub_windows_libs",
         ":starlark_literal",
         "@rules_dart//dart/pub/internal:pub_lock_scc",
+    ],
+)
+
+bzl_library(
+    name = "flutter_pub_windows_libs",
+    srcs = ["flutter_pub_windows_libs.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":cmake_read",
     ],
 )
 
@@ -1386,6 +1459,7 @@ bzl_library(
         ":flutter_pub_apple",
         ":flutter_pub_apple_local",
         ":flutter_pub_git",
+        ":flutter_pub_linux_libs",
         ":flutter_pub_mirror",
         ":flutter_pub_package",
         ":flutter_pub_package_helpers",
@@ -1393,6 +1467,7 @@ bzl_library(
         ":flutter_pub_plugin_defines",
         ":flutter_pub_plugin_deps",
         ":flutter_pub_scc_build",
+        ":flutter_pub_windows_libs",
         ":flutter_pubspec",
         "@rules_dart//dart/pub/internal:pinned_sources",
         "@rules_dart//dart/pub/internal:pub_lock_package",
@@ -1691,18 +1766,19 @@ bzl_library(
     deps = [
         ":apple_backend",
         ":apple_bundle_version",
+        ":apple_symbols",
         ":asset_catalog",
         ":constants",
         ":flutter_apple_plugins_aggregator",
         ":flutter_ios_application",
         ":flutter_ios_registrant",
         ":flutter_plist_merge",
+        ":flutter_plist_values",
         ":ios_entitlements",
         ":ipad_app_icon",
         ":runner_module",
         ":runner_resources",
         ":validation",
-        "@bazel_skylib//rules:expand_template",
         "@bazel_skylib//rules:write_file",
         "@rules_apple//apple",
         "@rules_apple//apple:ios",
@@ -1759,12 +1835,14 @@ bzl_library(
     deps = [
         ":apple_backend",
         ":apple_bundle_version",
+        ":apple_symbols",
         ":asset_catalog",
         ":constants",
         ":flutter_apple_plugins_aggregator",
         ":flutter_macos_application",
         ":flutter_macos_registrant",
         ":flutter_plist_merge",
+        ":flutter_plist_values",
         ":runner_module",
         ":runner_resources",
         ":validation",

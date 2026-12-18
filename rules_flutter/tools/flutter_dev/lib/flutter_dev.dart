@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:flutter_dev/src/bazel.dart';
 import 'package:flutter_dev/src/build_events.dart';
 import 'package:flutter_dev/src/defines.dart';
+import 'package:flutter_dev/src/desktop_launch.dart';
 import 'package:flutter_dev/src/entry.dart';
 import 'package:flutter_dev/src/ide.dart';
 import 'package:flutter_dev/src/ios_app.dart';
@@ -123,19 +124,67 @@ Future<int> _session(
   final state = State.load(projectDir);
   final List<String> known = state.generators[target] ?? const <String>[];
   const groups = <String>[stockDevGroup, generatedGroup];
+  final bool wantsSeedApk =
+      options.command == 'run' &&
+      options.mode == Mode.debug &&
+      !options.web &&
+      !options.hasOption('--initialize-from-dill');
+  final buildGroups = wantsSeedApk
+      ? <String>[...groups, seedGroup, seedApkGroup]
+      : <String>[...groups, seedGroup];
   // A file older than this is what the build compiled (see `writeSeed`).
   final DateTime buildStart = markBuildStart('$projectDir/$toolDir');
-  final BuildOutputs out = options.web
-      ? await bazel.build(<String>[target], groups: groups, withDefault: false)
-      : await bazel.build(
-          <String>[target, ...known],
-          groups: <String>[...groups, seedGroup],
-          withDefault: true,
-        );
+  bool buildWithDefault = !options.web;
+  BuildOutputs out;
+  if (options.web) {
+    out = await bazel.build(
+      <String>[target],
+      groups: groups,
+      withDefault: false,
+    );
+  } else if (wantsSeedApk && state.seedApkTargets.contains(target)) {
+    buildWithDefault = false;
+    out = await bazel.build(
+      <String>[target, ...known],
+      groups: buildGroups,
+      withDefault: false,
+    );
+    if (_seedApkFile(out, target) == null &&
+        out.files(target, 'default').isEmpty) {
+      state.seedApkTargets.remove(target);
+      buildWithDefault = true;
+      out = await bazel.build(
+        <String>[target, ...known],
+        groups: <String>[...groups, seedGroup],
+        withDefault: true,
+      );
+    }
+  } else {
+    out = await bazel.build(
+      <String>[target, ...known],
+      groups: buildGroups,
+      withDefault: true,
+    );
+    if (wantsSeedApk && _seedApkFile(out, target) != null) {
+      state.seedApkTargets.add(target);
+    }
+  }
   final app = AppInfo.from(out, target);
   if (app.isWeb && options.command == 'run' && !options.web) {
     throw UsageException(
       '${app.label} is a web app; pass a web device such as -d chrome or -d web-server.',
+    );
+  }
+  final stockArgs = StockArgs.parse(options.commandArgs);
+  Map<String, String>? appEnvironment;
+  String? appFlavor;
+  if (options.command != 'ide') {
+    appEnvironment = _environment(app);
+    appFlavor = appFlavorOf(appEnvironment);
+    validateFlavor(
+      appFlavor: appFlavor,
+      givenFlavor: stockArgs.flavor,
+      label: app.label,
     );
   }
   if (!app.isWeb && options.command == 'run' && options.web) {
@@ -162,7 +211,7 @@ Future<int> _session(
   }.toList()..sort();
   var top = out;
   if (generators.isNotEmpty &&
-      (options.web || !generators.every(known.contains))) {
+      (!buildWithDefault || !generators.every(known.contains))) {
     top = await bazel.build(
       generators,
       groups: const <String>[],
@@ -219,12 +268,19 @@ Future<int> _session(
     targetOf: targetOf,
     state: state,
   );
+  final Map<String, String> pathRoots = resolvePathPackageRoots(
+    workspace: workspace,
+    outputBase: out.outputBase,
+    bazelConfig: bazelConfig,
+    pathPackages: app.pathPackages,
+    excluded: packageRoots.keys.toSet(),
+  );
   final Map<String, Object?> config = idePackageConfig(
     bazelConfig,
     workspace: workspace,
     outputBase: out.outputBase,
     flutterRoot: tool.root,
-    packageRoots: packageRoots,
+    packageRoots: <String, String>{...pathRoots, ...packageRoots},
   );
   final String? package = app.package;
   if (package == null) {
@@ -278,41 +334,102 @@ Future<int> _session(
 
   // 3. Hand over: with the app's own defines, the stock compiler starting from the kernel Bazel
   // built when it can.
-  final stockArgs = StockArgs.parse(options.commandArgs);
-  final Map<String, String>? appEnvironment = _environment(app);
   final List<String> defines = appEnvironment == null
       ? const <String>[]
       : _defineArgs(appEnvironment, stockArgs);
-  final String? seed = _seed(
-    options,
-    app,
-    <String>[...defines, ...options.commandArgs],
-    appEnvironment,
-    bazelConfig,
-    config,
-    projectDir,
-    buildStart,
-  );
+  final isAttach = options.command == 'attach';
+  final List<String> commandArgs = isAttach && stockArgs.flavor != null
+      ? stripFlavorArgs(options.commandArgs)
+      : options.commandArgs;
+  final flavorArgs = !isAttach && appFlavor != null && stockArgs.flavor == null
+      ? <String>['--flavor', appFlavor]
+      : const <String>[];
+  if (isAttach && appFlavor != null) {
+    err.writeln(
+      'flutter_dev: ${app.label} has flavor "$appFlavor", but stock `flutter attach` '
+      'does not accept `--flavor`; `appFlavor` after hot reload/restart follows '
+      '`default-flavor` in pubspec.yaml if set.',
+    );
+  }
+  final String? seedApkRel = wantsSeedApk ? _seedApkFile(out, target) : null;
+  final String? seedKernelRel = wantsSeedApk
+      ? _seedKernelFile(out, target)
+      : null;
+  final stockCheckArgs = <String>[
+    ...defines,
+    ...flavorArgs,
+    ...commandArgs,
+  ];
+  String? seed;
+  var seededLaunch = false;
+  final args = <String>[...options.globalArgs, options.command!];
+  if (seedApkRel != null && seedKernelRel != null) {
+    final SeedKernel? kernel = app.kernel;
+    if (kernel != null && appEnvironment != null) {
+      final String? mismatch = seedMismatch(
+        stockCheckArgs,
+        trackWidgetCreation: kernel.trackWidgetCreation,
+        environment: appEnvironment,
+      );
+      if (mismatch != null) {
+        stderr.writeln(
+          'flutter_dev: the stock tool compiles the whole app, not from the kernel Bazel built: '
+          '$mismatch.',
+        );
+      } else {
+        seed = out.absolute(seedKernelRel);
+        seededLaunch = true;
+      }
+    }
+    if (!options.hasOption('--pub') && !options.hasOption('--no-pub')) {
+      args.add('--no-pub');
+    }
+    final String apkPath = seededLaunch || out.files(target, 'default').isEmpty
+        ? out.absolute(seedApkRel)
+        : _appBinary(out, target);
+    if (seededLaunch) {
+      stderr.writeln(
+        'flutter_dev: the Android app launches from the seed at $apkPath, '
+        'without a post-launch hot restart',
+      );
+    }
+    args.addAll(<String>['--use-application-binary', apkPath]);
+  } else {
+    seed = _seed(
+      options,
+      app,
+      stockCheckArgs,
+      appEnvironment,
+      bazelConfig,
+      config,
+      projectDir,
+      buildStart,
+    );
+    if (options.command == 'run') {
+      if (!options.hasOption('--pub') && !options.hasOption('--no-pub')) {
+        args.add('--no-pub');
+      }
+      if (!options.web) {
+        final ({String binary, bool seeded}) handed = _handedOver(
+          _appBinary(out, target),
+          projectDir,
+          seed: seed,
+        );
+        seededLaunch = handed.seeded;
+        args.addAll(<String>['--use-application-binary', handed.binary]);
+      }
+    }
+  }
   final bool restart =
       options.autoRestart &&
       options.mode == Mode.debug &&
       !options.noHot &&
-      !options.web;
-  final args = <String>[...options.globalArgs, options.command!];
-  if (options.command == 'run') {
-    if (!options.hasOption('--pub') && !options.hasOption('--no-pub')) {
-      args.add('--no-pub');
-    }
-    if (!options.web) {
-      args.addAll(<String>[
-        '--use-application-binary',
-        _handedOver(_appBinary(out, target), projectDir),
-      ]);
-    }
-  }
-  if (entry != null && targetOption(options.commandArgs) == null) {
+      !options.web &&
+      !seededLaunch;
+  if (entry != null && targetOption(commandArgs) == null) {
     args.addAll(<String>['--target', entry]);
   }
+  args.addAll(flavorArgs);
   if (options.command == 'run' && options.web && app.isWeb) {
     final String? baseHref = app.baseHref;
     if (baseHref != null &&
@@ -325,7 +442,7 @@ Future<int> _session(
   if (seed != null) args.add('--initialize-from-dill=$seed');
   String? pidFile;
   if (!options.machine && restart && !Platform.isWindows) {
-    pidFile = _option(options.commandArgs, '--pid-file');
+    pidFile = _option(commandArgs, '--pid-file');
     if (pidFile == null) {
       pidFile = '$projectDir/$toolDir/flutter.pid';
       args.addAll(<String>['--pid-file', pidFile]);
@@ -337,7 +454,7 @@ Future<int> _session(
   if (options.command == 'run' && options.web && app.isWeb) {
     args.addAll(appWebDefineArgs(app.webDefines, stockArgs));
   }
-  args.addAll(options.commandArgs);
+  args.addAll(commandArgs);
   return await (options.machine
       ? runMachine(
           tool.executable,
@@ -559,16 +676,50 @@ int _ide(
 
 /// What the stock tool gets of [binary]: for an iOS app, the copy `stageIosApp` makes, whose file
 /// dates follow the content, so that an install over the app installed before takes every changed
-/// file (see `ios_app.dart`).
-String _handedOver(String binary, String projectDir) {
+/// file (see `ios_app.dart`); for a debug desktop bundle when [seed] is available, a launch
+/// directory from `stageDesktopLaunch` whose `kernel_blob.bin` points at [seed] so breakpoints
+/// bind without a post-launch hot restart (see `desktop_launch.dart`).
+({String binary, bool seeded}) _handedOver(
+  String binary,
+  String projectDir, {
+  String? seed,
+}) {
   final watch = Stopwatch()..start();
   final String? app = stageIosApp(binary, projectDir);
-  if (app == null) return binary;
-  stderr.writeln(
-    'flutter_dev: the iOS app, with file dates that follow the content, is $app '
-    '(${watch.elapsedMilliseconds} ms)',
-  );
-  return app;
+  if (app != null) {
+    stderr.writeln(
+      'flutter_dev: the iOS app, with file dates that follow the content, is $app '
+      '(${watch.elapsedMilliseconds} ms)',
+    );
+    return (binary: app, seeded: false);
+  }
+  if (seed != null) {
+    final String? launch = stageDesktopLaunch(binary, projectDir, seed: seed);
+    if (launch != null) {
+      stderr.writeln(
+        'flutter_dev: the desktop app launches from the seed at $launch, '
+        'without a post-launch hot restart (${watch.elapsedMilliseconds} ms)',
+      );
+      return (binary: launch, seeded: true);
+    }
+  }
+  return (binary: binary, seeded: false);
+}
+
+/// The seed APK in `flutter_stock_dev_seed_apk` of [target], or null when absent.
+String? _seedApkFile(BuildOutputs out, String target) {
+  for (final String f in out.files(target, seedApkGroup)) {
+    if (f.endsWith('.apk')) return f;
+  }
+  return null;
+}
+
+/// The seed kernel `.dill` in `flutter_stock_dev_seed_apk` of [target], or null when absent.
+String? _seedKernelFile(BuildOutputs out, String target) {
+  for (final String f in out.files(target, seedApkGroup)) {
+    if (f.endsWith('.dill')) return f;
+  }
+  return null;
 }
 
 /// The application binary the stock tool takes with `--use-application-binary`.

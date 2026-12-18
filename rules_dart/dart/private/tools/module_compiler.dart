@@ -12,7 +12,8 @@
 //
 //  * the module (`--output`, a directory): one kernel per strongly connected
 //    component of the module's libraries, with offsets and line starts and
-//    without the source text, and an `index.json` that lists each kernel, the
+//    without the source text (or with it when `--embed-sources` is passed),
+//    and an `index.json` that lists each kernel, the
 //    keys of the libraries it defines and the keys it imports. `kernel_link`
 //    links the kernels an executable reaches. A module of
 //    `_defaultBundleMinKernels` or more components writes them in bundles of
@@ -65,10 +66,10 @@
 // after a request:
 //
 //  * over `--evict-others-above-mb=N` megabytes, the worker drops the states
-//    of the other targets and environments, never the one in use. The rules
-//    pass 2048, so a large app keeps the state it compiles with.
-//  * over `--max-rss-mb=N`, which only a user sets, it drops them too, and
-//    the state in use when it is the only one left.
+//    of the other targets and environments and idle kept modules, never the
+//    state or kept module in use.
+//  * over `--max-rss-mb=N`, it drops them too, and the state or kept module
+//    in use when it is the only one left.
 //
 // For each flag the last one given wins, and 0 sets no budget.
 //
@@ -122,7 +123,6 @@ import 'package:yaml/yaml.dart' show loadYaml;
 
 import 'lib/layering_message.dart';
 import 'lib/worker_protocol.dart';
-import 'lib/worker_serve.dart';
 import 'lib/worker_timing.dart';
 import 'library_names.dart';
 import 'module_closure.dart';
@@ -207,6 +207,8 @@ class Request {
           nativeAssets = value(++i);
         case '--track-widget-creation':
           trackWidgetCreation = true;
+        case '--embed-sources':
+          embedSources = true;
         case '--check-imports':
           checkImports = true;
         case '--target-label':
@@ -344,6 +346,10 @@ class Request {
   Map<String, String> defines = {};
   final List<String> experiments = [];
   bool trackWidgetCreation = false;
+
+  /// Whether library modules keep their own files' source text
+  /// (`--embed-sources`), instead of writing textless kernels.
+  bool embedSources = false;
 
   /// The outline directory of each dependency module.
   final List<String> inputModules = [];
@@ -643,7 +649,7 @@ class Compiler {
   final int? maxRssMb;
 
   /// Over this many megabytes after a request, the states of other targets
-  /// and environments are dropped, never the one in use.
+  /// and environments and idle kept modules are dropped, never the one in use.
   final int? evictOthersAboveMb;
 
   /// Whether each request writes its timing line to stderr.
@@ -763,11 +769,11 @@ class Compiler {
   /// traces.
   ///
   /// After each request in which the process holds more than
-  /// [evictOthersAboveMb], the states of other targets and environments are
-  /// dropped, and the one in use stays. Over [maxRssMb] they are dropped
-  /// too, and the request's own when it is the only one kept: a worker over
-  /// that budget with one state starts over. With [timing] the request's
-  /// timing line goes to stderr.
+  /// [evictOthersAboveMb], the states of other targets and environments and
+  /// idle kept modules are dropped, and the one in use stays. Over [maxRssMb]
+  /// they are dropped too, and the request's own when it is the only one kept:
+  /// a worker over that budget with one state starts over. With [timing] the
+  /// request's timing line goes to stderr.
   Future<int> compile(
     List<String> rawArgs,
     Map<String, Uint8List> digests,
@@ -800,10 +806,10 @@ class Compiler {
         final reason =
             'max-rss: the worker held ${rss >> 20} MB after a request, over '
             '${over.flag}=${over.megabytes}';
-        // A request on a kept module uses no shared state. The soft budget
-        // leaves kept modules: it is about targets and environments, and a
-        // kept module is worth its memory only while it outlives the
-        // requests for other modules between two of its own.
+        // A request on a kept module uses no shared state. Both `--max-rss-mb`
+        // and `--evict-others-above-mb` drop idle shared states and idle kept
+        // modules; only `--max-rss-mb` drops the state or kept module in use
+        // when nothing else remains.
         final String? module = _moduleInUse;
         final String? inUse = module == null ? _stateKey : null;
         final List<String> others = [
@@ -811,9 +817,8 @@ class Compiler {
             if (key != inUse) key,
         ];
         final List<String> otherModules = [
-          if (over.inUse)
-            for (final String key in _modules.keys)
-              if (key != module) key,
+          for (final String key in _modules.keys)
+            if (key != module) key,
         ];
         final bool alone = others.isEmpty && otherModules.isEmpty;
         for (final String key in others) {
@@ -1806,14 +1811,12 @@ class Compiler {
       ]);
       if (moduleId != null) {
         // What a module costs: what its compile added to the process when
-        // it started over, at least what its sources are worth (see
-        // [defaultModuleKbPerSource]); a kept module costs what it did.
-        final int cost = moduleBytes > 0
-            ? moduleBytes
-            : max(
-                ProcessInfo.currentRss - rssBefore,
-                sourceDigests!.length * _moduleBytesPerSource,
-              );
+        // it started over, or what it held on reuse, always at least what its
+        // sources are worth (see [defaultModuleKbPerSource]).
+        final int cost = max(
+          moduleBytes > 0 ? moduleBytes : ProcessInfo.currentRss - rssBefore,
+          sourceDigests!.length * _moduleBytesPerSource,
+        );
         final dropped = _modules.put(
           moduleId,
           _ModuleState(
@@ -3228,19 +3231,30 @@ class Compiler {
       final files = <String, Object>{};
       final bytesOf = <Uint8List>[];
       var serialized = 0;
-      _withTextless(component, ownFiles, () {
+      _withTextless(component, r.embedSources ? const [] : ownFiles, () {
+        final fingerprinter = _SourceFingerprinter();
         try {
           for (final (int i, List<Library> group) in groups.indexed) {
             final List<Library> sorted = group.toList()
               ..sort((a, b) => position[a]!.compareTo(position[b]!));
             _Kept? kept = keptGroups[sorted.first];
             if (kept == null ||
-                !kept.fits(sorted, reused, component.uriToSource)) {
+                !kept.fits(
+                  sorted,
+                  reused,
+                  component.uriToSource,
+                  fingerprinter,
+                )) {
               final List<_SourceEntry>? seen = written == null ? null : [];
               kept = _Kept(
                 sorted,
                 seen,
-                bytes: _serializeGroup(component, sorted, seen: seen),
+                bytes: _serializeGroup(
+                  component,
+                  sorted,
+                  seen: seen,
+                  fingerprinter: fingerprinter,
+                ),
               );
               serialized++;
             }
@@ -3355,6 +3369,7 @@ class Compiler {
               own,
               whole,
               ownFiles,
+              embedSources: r.embedSources,
               before: before,
               reused: reused,
               written: written,
@@ -3379,7 +3394,11 @@ class Compiler {
         }
         if (whole.isNotEmpty) {
           builder.add(
-            _serialize(component, whole.contains, textless: ownFiles),
+            _serialize(
+              component,
+              whole.contains,
+              textless: r.embedSources ? const [] : ownFiles,
+            ),
           );
         }
         bytes = builder.takeBytes();
@@ -3434,6 +3453,7 @@ Map<Library, String> _digestsOf(
   List<Library> own,
   Set<Library> whole,
   List<Uri> ownFiles, {
+  bool embedSources = false,
   required _Written? before,
   required Set<Library> reused,
   required _Written? written,
@@ -3441,13 +3461,14 @@ Map<Library, String> _digestsOf(
 }) {
   final digests = Map<Library, String>.identity();
   var serialized = 0;
-  _withTextless(component, ownFiles, () {
+  _withTextless(component, embedSources ? const [] : ownFiles, () {
+    final fingerprinter = _SourceFingerprinter();
     for (final Library library in own) {
       final bool isWhole = whole.contains(library);
       _Kept? kept = before?.digests[library];
       if (kept == null ||
           kept.whole != isWhole ||
-          !kept.fits([library], reused, component.uriToSource)) {
+          !kept.fits([library], reused, component.uriToSource, fingerprinter)) {
         final List<Reference> exports = List.of(library.additionalExports);
         library.additionalExports.clear();
         final List<_SourceEntry>? seen = written == null ? null : [];
@@ -3458,6 +3479,7 @@ Map<Library, String> _digestsOf(
             [library],
             whole: isWhole,
             seen: seen,
+            fingerprinter: fingerprinter,
           );
         } finally {
           library.additionalExports.addAll(exports);
@@ -4130,6 +4152,7 @@ Uint8List _serializeGroup(
   List<Library> libraries, {
   bool? whole,
   List<_SourceEntry>? seen,
+  _SourceFingerprinter? fingerprinter,
 }) {
   final sub = Component(
     nameRoot: component.root,
@@ -4158,6 +4181,7 @@ Uint8List _serializeGroup(
             : _SeenPrinter(
                 sink,
                 seen,
+                fingerprinter!,
                 includeSources: whole ?? true,
                 includeOffsets: whole ?? true,
               ))
@@ -4175,40 +4199,132 @@ Uint8List _serializeGroup(
   return sink.builder.takeBytes();
 }
 
-/// An entry of a kernel's source table, as the kernel was written with it:
-/// the source, and the constructors of its constant coverage then (a set
-/// the front end may add to in place).
-typedef _SourceEntry = ({Uri uri, Source? source, List<Reference>? coverage});
+/// A compact fingerprint of an entry of a kernel's source table, as the
+/// kernel was written with it: digests of the [Source] fields and constant
+/// coverage constructors, without pinning [Source] text or AST nodes.
+typedef _SourceEntry = ({Uri uri, Uint8List? source, Uint8List? coverage});
+
+/// Computes and caches compact digests for [Source] entries during one write
+/// pass so [_Kept] retains hashes instead of raw [Source] buffers and AST
+/// references.
+class _SourceFingerprinter {
+  final Map<Source, Uint8List> _sources = Map.identity();
+  final Map<Source, Uint8List?> _coverages = Map.identity();
+
+  /// Returns a SHA-256 digest of [s]'s URIs, line starts, and source bytes, or
+  /// null when [s] is null.
+  Uint8List? source(Source? s) {
+    if (s == null) return null;
+    final Uint8List? cached = _sources[s];
+    if (cached != null) return cached;
+    final b = BytesBuilder(copy: false);
+    _addUri(b, s.importUri);
+    _addUri(b, s.fileUri);
+    final List<int>? starts = s.lineStarts;
+    if (starts == null || starts.isEmpty) {
+      b.addByte(0);
+    } else {
+      b.addByte(1);
+      final data = ByteData((starts.length + 1) * 8);
+      data.setUint64(0, starts.length);
+      for (var i = 0; i < starts.length; i++) {
+        data.setInt64((i + 1) * 8, starts[i]);
+      }
+      b.add(data.buffer.asUint8List());
+    }
+    b.add(s.source);
+    return _sources[s] = sha256Of(b.takeBytes());
+  }
+
+  /// Returns a SHA-256 digest of [s]'s constant coverage constructors in
+  /// order, or null when absent or empty.
+  Uint8List? coverage(Source? s) {
+    if (s == null) return null;
+    if (_coverages.containsKey(s)) return _coverages[s];
+    final Set<Reference>? refs = s.constantCoverageConstructors;
+    if (refs == null || refs.isEmpty) return _coverages[s] = null;
+    final b = BytesBuilder(copy: false);
+    final header = ByteData(8)..setUint64(0, refs.length);
+    b.add(header.buffer.asUint8List());
+    for (final Reference ref in refs) {
+      final CanonicalName? name = ref.canonicalName;
+      if (name == null) {
+        b.addByte(0);
+        final id = ByteData(8)..setInt64(0, identityHashCode(ref));
+        b.add(id.buffer.asUint8List());
+      } else {
+        b.addByte(1);
+        final parts = <String>[];
+        for (CanonicalName? cur = name; cur != null; cur = cur.parent) {
+          parts.add(cur.name);
+        }
+        final count = ByteData(4)..setUint32(0, parts.length);
+        b.add(count.buffer.asUint8List());
+        for (var i = parts.length - 1; i >= 0; i--) {
+          final List<int> bytes = utf8.encode(parts[i]);
+          final len = ByteData(4)..setUint32(0, bytes.length);
+          b.add(len.buffer.asUint8List());
+          b.add(bytes);
+        }
+      }
+    }
+    return _coverages[s] = sha256Of(b.takeBytes());
+  }
+}
+
+void _addUri(BytesBuilder b, Uri? uri) {
+  if (uri == null) {
+    b.addByte(0);
+    return;
+  }
+  final List<int> bytes = utf8.encode(uri.toString());
+  final len = ByteData(4)..setUint32(0, bytes.length);
+  b.addByte(1);
+  b.add(len.buffer.asUint8List());
+  b.add(bytes);
+}
+
+bool _sameBytes(Uint8List? a, Uint8List? b) {
+  if (identical(a, b)) return true;
+  if (a == null || b == null || a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
 
 /// A [BinaryPrinter] that records each entry of the source table it writes.
 class _SeenPrinter extends BinaryPrinter {
   _SeenPrinter(
     super.sink,
-    this.seen, {
+    this.seen,
+    this.fingerprinter, {
     super.includeSources,
     super.includeOffsets,
   });
 
   final List<_SourceEntry> seen;
+  final _SourceFingerprinter fingerprinter;
 
   @override
   void writeUriToSource(Map<Uri, Source> uriToSource) =>
-      super.writeUriToSource(_SeenSources(uriToSource, seen));
+      super.writeUriToSource(_SeenSources(uriToSource, seen, fingerprinter));
 }
 
 /// The source table, recording each entry looked up in it.
 class _SeenSources extends MapView<Uri, Source> {
-  _SeenSources(super.map, this.seen);
+  _SeenSources(super.map, this.seen, this.fingerprinter);
 
   final List<_SourceEntry> seen;
+  final _SourceFingerprinter fingerprinter;
 
   @override
   Source? operator [](Object? key) {
     final Source? source = super[key];
     seen.add((
       uri: key! as Uri,
-      source: source,
-      coverage: source?.constantCoverageConstructors?.toList(),
+      source: fingerprinter.source(source),
+      coverage: fingerprinter.coverage(source),
     ));
     return source;
   }
@@ -4287,7 +4403,12 @@ class _Kept {
 
   /// Whether [now], the libraries of a kernel to write, write this one,
   /// with the source table [table].
-  bool fits(List<Library> now, Set<Library> reused, Map<Uri, Source> table) {
+  bool fits(
+    List<Library> now,
+    Set<Library> reused,
+    Map<Uri, Source> table,
+    _SourceFingerprinter fingerprinter,
+  ) {
     final List<_SourceEntry>? sources = this.sources;
     final List<List<String>?>? problems = this.problems;
     if (sources == null || now.length != libraries.length) return false;
@@ -4301,20 +4422,8 @@ class _Kept {
     }
     for (final _SourceEntry entry in sources) {
       final Source? source = table[entry.uri];
-      final Source? then = entry.source;
-      if (!identical(source, then) &&
-          (source == null ||
-              then == null ||
-              source.importUri != then.importUri ||
-              source.fileUri != then.fileUri ||
-              !_sameObjects(source.lineStarts, then.lineStarts) ||
-              !_sameObjects(source.source, then.source))) {
-        return false;
-      }
-      if (!_sameObjects(
-        source?.constantCoverageConstructors?.toList(),
-        entry.coverage,
-      )) {
+      if (!_sameBytes(fingerprinter.source(source), entry.source) ||
+          !_sameBytes(fingerprinter.coverage(source), entry.coverage)) {
         return false;
       }
     }
@@ -4555,10 +4664,9 @@ enum _Mode { auto, shared }
 /// The worker keeps several modules, beside its shared states, the least
 /// recently used going first once their estimated cost passes
 /// `--module-budget-mb` (see [ModuleLru]); each is a front-end state of its
-/// own, so a request never sees another module's. The budget of
-/// `--max-rss-mb` drops them as it drops a shared state; the budget of
-/// `--evict-others-above-mb` does not, so a module outlives the requests
-/// for its dependants and the executable between two of its own.
+/// own, so a request never sees another module's. Both `--evict-others-above-mb`
+/// and `--max-rss-mb` drop idle kept modules when over budget; only
+/// `--max-rss-mb` drops the module in use when nothing else remains.
 class _ModuleState {
   _ModuleState(
     this.key,

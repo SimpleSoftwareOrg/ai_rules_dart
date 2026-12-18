@@ -82,6 +82,22 @@ void main() {
   });
 
   test(
+    '--flavor in both spellings stays in commandArgs for run and attach',
+    () {
+      for (final args in <List<String>>[
+        <String>['run', '--flavor', 'dev', '-d', 'linux'],
+        <String>['run', '--flavor=dev', '-d', 'linux'],
+        <String>['attach', '--flavor', 'dev'],
+        <String>['attach', '--flavor=dev'],
+      ]) {
+        final o = Options.parse(args);
+        expect(o.hasOption('--flavor'), isTrue, reason: '$args');
+        expect(o.commandArgs, args.sublist(1), reason: '$args');
+      }
+    },
+  );
+
+  test(
     'an unknown own flag, or one without its value, is an error that says so',
     () {
       expect(

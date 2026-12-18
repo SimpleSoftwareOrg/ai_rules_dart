@@ -29,7 +29,8 @@ that test until the list says the same. The rule it applies:
   (`flutter_android_app`, `flutter_android_apk_test`, `flutter_android_bundle_test` and `flutter_android_sign_test` in
   `@android_model//:defs.bzl`; `flutter_ios_app` in `@apple_model//:defs.bzl`), the targets the pub hubs make for each
   package, and the targets a documented macro makes beside the one you name (`<name>_symbols`, `<name>_mapping` and
-  `<name>_crashlytics_id` of `flutter_android_app`).
+  `<name>_crashlytics_id` of `flutter_android_app`; `<name>_symbols` and `<name>_version` of `flutter_ios_app` and
+  `flutter_macos_app`).
 - **Output groups** named in a module's README:
 
   | Module | Output group | On |
@@ -165,7 +166,7 @@ Experimental in 1.0.0 (public-api.md marks those that are Starlark names):
 | Add-to-app: `flutter_ios_xcframeworks`, `flutter_android_aar` | `ios.bzl`, `android.bzl` | planned for 1.6.0 |
 | `analyzer_summaries`, `analyzer_split_summaries` | `@rules_dart//dart:analyzer_summaries`, `@rules_dart//dart:analyzer_split_summaries` | analysis summary optimizations settle (upcoming issues may change or remove them) |
 | `analyzer_summary_tool` | `@rules_dart//dart:analyzer_summary_tool` | worker CLI and protocol settle (custom lints remain unsupported) |
-| Worker mnemonics and `--worker_extra_flag` tuning options | `rules_dart/README.md`, `dart/consumer_big_module.bazelrc` | not planned: worker pools and flags change as optimization work lands |
+| Worker mnemonics and `--worker_extra_flag` tuning options | `rules_dart/README.md`, `dart/consumer_big_module.bazelrc`, `dart/consumer_low_ram.bazelrc` | not planned: worker pools and flags change as optimization work lands |
 
 Beta in 1.0.0:
 

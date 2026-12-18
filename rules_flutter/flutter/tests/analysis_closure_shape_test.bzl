@@ -24,8 +24,12 @@ visibility(["//flutter/tests/..."])
 def _analysis_only_sky_engine_impl(ctx):
     env = analysistest.begin(ctx)
     target = analysistest.target_under_test(env)
-    merged = list(target[DartInfo].closure_facts.merged)
-    analyzed = list(target[DartAnalyzableInfo].dart_info.closure_facts.merged)
+    base = target[DartInfo]
+    analyzable = target[DartAnalyzableInfo]
+    analyzed_info = analyzable.dart_info
+
+    merged = list(base.closure_facts.merged)
+    analyzed = list(analyzed_info.closure_facts.merged)
     extra = [label for label in analyzed if label not in merged]
     asserts.equals(env, 1, len(extra), "the analyzer closure adds one edge to `DartInfo`'s: %s" % extra)
     asserts.true(
@@ -34,6 +38,36 @@ def _analysis_only_sky_engine_impl(ctx):
         "the analysis-only edge is `_sky_engine`, got %s" % extra,
     )
     asserts.equals(env, [], [label for label in merged if label not in analyzed], "the analyzer closure keeps every `DartInfo` edge")
+
+    asserts.equals(env, base.package_name, analyzed_info.package_name)
+    asserts.equals(env, base.lib_root, analyzed_info.lib_root)
+    asserts.equals(env, base.owned_packages, analyzed_info.owned_packages)
+    asserts.equals(env, base.package_files, analyzed_info.package_files)
+    base_pkg_files = base.transitive_package_files.to_list()
+    analyzed_pkg_files = analyzed_info.transitive_package_files.to_list()
+    for f in base_pkg_files:
+        asserts.true(env, f in analyzed_pkg_files, "analyzed_info must retain base package file %s" % f)
+    extra_pkg_files = [f.short_path for f in analyzed_pkg_files if f not in base_pkg_files]
+    asserts.true(
+        env,
+        all(["sky_engine/" in p for p in extra_pkg_files]),
+        "only sky_engine package files may be added, got %s" % extra_pkg_files,
+    )
+    asserts.equals(
+        env,
+        [f.short_path for f in analyzable.package_srcs.to_list()],
+        [f.short_path for f in analyzable.srcs.to_list()],
+    )
+    asserts.true(
+        env,
+        "sky_engine" in [p.package_name for p in analyzed_info.transitive_packages.to_list()],
+        "DartAnalyzableInfo.dart_info must include sky_engine package",
+    )
+    asserts.true(
+        env,
+        len(analyzed_info.closure_facts.sky_engines) >= 1,
+        "DartAnalyzableInfo.dart_info must record sky_engine in closure_facts",
+    )
     return analysistest.end(env)
 
 analysis_only_sky_engine_test = analysistest.make(_analysis_only_sky_engine_impl)
@@ -55,6 +89,17 @@ forwards_library_test = analysistest.make(
     },
 )
 
+def _flutter_app_without_lib_vm_modules_impl(ctx):
+    env = analysistest.begin(ctx)
+    actions = analysistest.target_actions(env)
+    asserts.true(env, len(actions) > 0, "flutter_application builds actions with library_vm_modules=false")
+    return analysistest.end(env)
+
+_flutter_app_without_lib_vm_modules_test = analysistest.make(
+    _flutter_app_without_lib_vm_modules_impl,
+    config_settings = {str(Label("@rules_dart//dart:library_vm_modules")): False},
+)
+
 def analysis_closure_shape_test_suite(name):
     """Declares the provider-shape tests.
 
@@ -74,7 +119,11 @@ def analysis_closure_shape_test_suite(name):
         library = "//flutter/tests/scc_module_fixture:merged",
         target_under_test = "//flutter/tests/scc_module_fixture:member_a",
     )
+    _flutter_app_without_lib_vm_modules_test(
+        name = name + "_flutter_app_no_vm_modules",
+        target_under_test = "//flutter/tests/corpus:app",
+    )
     native.test_suite(
         name = name,
-        tests = [name + "_library", name + "_plugin", name + "_scc_member"],
+        tests = [name + "_library", name + "_plugin", name + "_scc_member", name + "_flutter_app_no_vm_modules"],
     )

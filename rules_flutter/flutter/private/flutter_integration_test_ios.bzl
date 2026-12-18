@@ -37,6 +37,7 @@ load(
     "extract_library_tags_action",
 )
 load("//flutter/private:flutter_application.bzl", _flutter_application = "flutter_application")
+load("//flutter/private:flutter_gen_l10n.bzl", "L10N_LIBRARY")
 load("//flutter/private:flutter_integration_test_bundle_id.bzl", "resolve_ios_bundle_id")
 load(
     "//flutter/private:integration_test_bootstrap_snippets.bzl",
@@ -217,37 +218,60 @@ def ios_integration_test_env(
         env[key] = value
     return env
 
+def _attached_l10n_paths(ctx):
+    """Workspace-relative `short_path`s of `_l10n` outputs attached in `ctx.attr.deps`."""
+    paths = {}
+    for dep in ctx.attr.deps:
+        if type(dep) != "Target":
+            continue
+        if dep.label.package == ctx.label.package and (dep.label.name == L10N_LIBRARY or dep.label.name.startswith(L10N_LIBRARY + "_")):
+            # lint-allow: depset-flatten terminal: an integration test expands only its own package's generated `_l10n` files, once
+            for f in dep[DefaultInfo].files.to_list():
+                paths[f.short_path] = True
+    return paths
+
+attached_l10n_paths = _attached_l10n_paths
+
 def resolve_main_and_srcs(ctx):
     """Resolve the integration test entrypoint File(s) and additional source Files.
 
     Prefers explicit `main`, then a single `srcs` file, then one or more
     `*_test.dart` files in `srcs` (in deterministic sorted `short_path` order);
-    anything missing fails telling the caller to set `main`.
+    anything missing fails telling the caller to set `main`. Source files
+    matching an attached `_l10n` library's generated files (e.g. when `srcs`
+    is a `select()` in an `l10n.yaml` package) are excluded so they never
+    collide with `_l10n`.
 
     Args:
-        ctx: Rule context carrying `main`, `srcs`, and `app_srcs`.
+        ctx: Rule context carrying `main`, `srcs`, `app_srcs`, and `deps`.
 
     Returns:
         A `(entry_files, extra_srcs)` tuple where `entry_files` is a non-empty
         list of `File`s.
     """
+    generated = _attached_l10n_paths(ctx)
+    if generated:
+        src_files = [f for f in ctx.files.srcs if not (f.is_source and f.short_path in generated)]
+    else:
+        src_files = ctx.files.srcs
+
     if ctx.file.main != None:
         main_file = ctx.file.main
         extra_srcs = [
             f
-            for f in (ctx.files.srcs + ctx.files.app_srcs)
+            for f in (src_files + ctx.files.app_srcs)
             if f != main_file
         ]
         return [main_file], extra_srcs
 
-    if len(ctx.files.srcs) == 1:
-        main_file = ctx.files.srcs[0]
+    if len(src_files) == 1:
+        main_file = src_files[0]
         extra_srcs = [f for f in ctx.files.app_srcs if f != main_file]
         return [main_file], extra_srcs
 
     seen = {}
     test_candidates = []
-    for f in ctx.files.srcs:
+    for f in src_files:
         if f.short_path.endswith("_test.dart") and f not in seen:
             seen[f] = True
             test_candidates.append(f)
@@ -256,7 +280,7 @@ def resolve_main_and_srcs(ctx):
         entry_files = sorted(test_candidates, key = lambda f: f.short_path)
         extra_srcs = [
             f
-            for f in (ctx.files.srcs + ctx.files.app_srcs)
+            for f in (src_files + ctx.files.app_srcs)
             if f not in seen
         ]
         return entry_files, extra_srcs

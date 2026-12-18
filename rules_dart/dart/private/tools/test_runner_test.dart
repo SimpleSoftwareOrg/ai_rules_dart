@@ -6,7 +6,8 @@ import 'dart:typed_data';
 import 'package:runfiles/runfiles.dart';
 import 'package:test/test.dart';
 
-import 'test_runner.dart' show concatenateFiles, suiteCommand;
+import 'test_runner.dart'
+    show concatenateFiles, precompiledWithPackageConfig, suiteCommand;
 import 'test_runner_packages.dart';
 
 /// Drives the `dart_test` launcher against `test_runner_fixture.dart`.
@@ -806,6 +807,29 @@ void _packageConfigTests() {
       });
     });
 
+    test('ignores manifest entries whose real path lacks or mismatches the lib/ suffix', () {
+      final valid = File('${tree.path}/valid/pkg/lib/sub/a.dart')
+        ..createSync(recursive: true);
+      final Map<String, String> found = stagedLibDirs(
+        [
+          (name: 'short', root: 'short'),
+          (name: 'exact', root: 'exact'),
+          (name: 'mismatch', root: 'mismatch'),
+        ],
+        workspace: '_main',
+        runfiles: (
+          directory: null,
+          manifest: [
+            '_main/short/lib/sub/a.dart /x',
+            '_main/exact/lib/a.dart /a.dart',
+            '_main/mismatch/lib/sub/a.dart ${tree.path}/other/renamed.dart',
+            '_main/mismatch/lib/sub/a.dart ${valid.path}',
+          ],
+        ),
+      );
+      expect(found, {'mismatch': '${tree.path}/valid/pkg/lib'});
+    });
+
     test('writes file URIs in name order and nothing for no package', () {
       final config = jsonDecode(
         packageConfigJson({
@@ -830,6 +854,41 @@ void _packageConfigTests() {
       expect(target.readAsStringSync(), '{"a":2}');
       // Compare as URIs: the listing spells separators the platform's way.
       expect(target.parent.listSync().map((e) => e.uri), [target.uri]);
+    });
+
+    test('falls back to copying precompiled kernel when package_config dir cannot be written', () {
+      const testPath = 'pkg/my_test.dart';
+      final precompiledDir = Directory('${tree.path}/readonly_pre');
+      final dillFile = File(
+        '${precompiledDir.path}/$testPath.vm_test.vm.app.dill',
+      )..parent.createSync(recursive: true);
+      dillFile.writeAsBytesSync(const [1, 2, 3, 4]);
+      // Placing a regular file at `.dart_tool` guarantees a cross-platform
+      // FileSystemException (even on Windows or when running as root).
+      File('${precompiledDir.path}/.dart_tool').writeAsStringSync('not-a-dir');
+      final scratch = Directory('${tree.path}/scratch')..createSync();
+
+      final ({String precompiled, File? combined}) result =
+          precompiledWithPackageConfig(
+            dill: dillFile.path,
+            testPath: testPath,
+            tmp: scratch,
+            json: '{"configVersion":2,"packages":[]}',
+          );
+
+      expect(result.combined, isNotNull);
+      expect(result.combined!.existsSync(), isTrue);
+      expect(result.combined!.readAsBytesSync(), [1, 2, 3, 4]);
+      // Compare as URIs: `precompiledWithPackageConfig` joins with platform separators.
+      expect(
+        Directory(result.precompiled).uri,
+        Directory('${scratch.path}/precompiled').uri,
+      );
+      expect(
+        File('${result.precompiled}/.dart_tool/package_config.json')
+            .readAsStringSync(),
+        '{"configVersion":2,"packages":[]}',
+      );
     });
   });
 }
@@ -915,6 +974,72 @@ void _concurrentPackageConfigTests(String launcher, List<String> args) {
       ['smoke_pkg'],
     );
     expect(dotDartTool.listSync().map((e) => e.uri), [pkgConfig.uri]);
+  });
+
+  test('launcher falls back to copying kernel when precompiled dir is unwritable', () async {
+    final Directory tmp = Directory.systemTemp.createTempSync(
+      'pkg_cfg_fallback_',
+    );
+    addTearDown(() => tmp.deleteSync(recursive: true));
+
+    final runfiles = Runfiles.create();
+    final String suiteDill = args[3];
+    const precompiledMarker = '.precompiled/';
+    const suffix = '.vm_test.vm.app.dill';
+    final String testPath = suiteDill.substring(
+      suiteDill.indexOf(precompiledMarker) + precompiledMarker.length,
+      suiteDill.length - suffix.length,
+    );
+
+    final runfilesDir = Directory('${tmp.path}/runfiles')..createSync();
+    final precompiledDir = Directory('${runfilesDir.path}/_main/precompiled');
+    final copiedDill = File(
+      '${precompiledDir.path}/$testPath.vm_test.vm.app.dill',
+    )..parent.createSync(recursive: true);
+    File(runfiles.rlocation(suiteDill)).copySync(copiedDill.path);
+    // Block `.dart_tool` directory creation so `writePackageConfig` throws
+    // `FileSystemException` and triggers the `copy: true` fallback.
+    File('${precompiledDir.path}/.dart_tool').writeAsStringSync('blocked');
+
+    final rootsFile = File('${runfilesDir.path}/_main/roots.package_roots')
+      ..writeAsStringSync('smoke_pkg\tsmoke_pkg\n');
+    final stagedLib = Directory('${runfilesDir.path}/_main/smoke_pkg/lib')
+      ..createSync(recursive: true);
+    File('${stagedLib.path}/marker.txt').writeAsStringSync('ok');
+
+    final manifestFile = File('${runfilesDir.path}/MANIFEST')
+      ..writeAsStringSync(
+        'dart_sdk/bin/dart ${File(runfiles.rlocation(args[2])).absolute.path}\n'
+        '_main/precompiled/$testPath.vm_test.vm.app.dill ${copiedDill.path}\n'
+        '_main/runner.dill ${File(runfiles.rlocation(args[4])).absolute.path}\n'
+        '_main/$testPath ${File(runfiles.rlocation(args[5])).absolute.path}\n'
+        '_main/roots.package_roots ${rootsFile.path}\n'
+        '_main/smoke_pkg/lib/marker.txt ${stagedLib.path}/marker.txt\n',
+      );
+
+    final _Run run = await _launch(
+      launcher,
+      ['suite'],
+      {
+        'RUNFILES_DIR': runfilesDir.path,
+        'RUNFILES_MANIFEST_FILE': manifestFile.path,
+        'TEST_WORKSPACE': '_main',
+        'TEST_TMPDIR': tmp.path,
+        'TESTBRIDGE_TEST_ONLY': 'sees the launcher arguments',
+        'RULES_DART_DART': 'dart_sdk/bin/dart',
+        'RULES_DART_DILL': '_main/precompiled/$testPath.vm_test.vm.app.dill',
+        'RULES_DART_TEST_RUNNER': '_main/runner.dill',
+        'RULES_DART_TEST_MAIN': '_main/$testPath',
+        'RULES_DART_TEST_PATH': testPath,
+        'RULES_DART_PACKAGE_ROOTS': '_main/roots.package_roots',
+      },
+    );
+    expect(run.exitCode, 0, reason: '${run.stdout}\n${run.stderr}');
+    expect(
+      run.stderr,
+      contains('dart_test: cannot write the package config in'),
+    );
+    expect(run.stderr, contains('running the suite from a copy of its kernel'));
   });
 }
 
