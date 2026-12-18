@@ -93,8 +93,9 @@ FlutterKernelModuleInfo = provider(
 def module_deps_of(ctx):
     """The dependency Targets a program's debug modules come from.
 
-    `flutter_application` compiles its modules on `module_deps`, `deps` on the
-    edge of `app_modules_transition`; every other program on `deps`.
+    `flutter_application` and `flutter_test` compile their modules on
+    `module_deps`, `deps` on the edge of `app_modules_transition` or
+    `test_modules_transition`; every other program on `deps`.
 
     Args:
       ctx: The rule context.
@@ -116,13 +117,20 @@ MODULAR_KERNEL_ATTRS = _DART_MODULAR_KERNEL_ATTRS | {
     ),
 }
 
-# The application's `track_widget_creation` value, as an aspect parameter: with True every module of the closure
-# compiles with `--track-widget-creation`. Only the application's aspect takes it; the `flutter_test` aspect does not.
+# The `track_widget_creation` value of `flutter_application` and `flutter_test`, as an aspect parameter: with True
+# every module of the closure compiles with `--track-widget-creation`.
 TRACK_WIDGET_CREATION_FLAG = "--track-widget-creation"
-_TRACK_ATTR = {"track_widget_creation": attr.bool(doc = "Whether the app tracks widget creation.", default = False)}
+_TRACK_ATTR = {"track_widget_creation": attr.bool(doc = "Whether the target tracks widget creation.", default = False)}
+_DEBUG_MODULES_ATTR = {
+    "_debug_modules": attr.label(
+        doc = "The private debug_modules setting: true in the configuration debug modules compile in.",
+        default = Label("//flutter/private/settings:debug_modules"),
+        providers = [BuildSettingInfo],
+    ),
+}
 _EMBED_SOURCES_ATTR = {
     "_embed_sources": attr.label(
-        doc = "The //flutter:embed_sources build setting: whether a debug application embeds dependency source text.",
+        doc = "The //flutter:embed_sources build setting: whether debug modules embed dependency source text.",
         default = Label("//flutter:embed_sources"),
         providers = [BuildSettingInfo],
     ),
@@ -1201,13 +1209,16 @@ def _compile_target_kernels(ctx, tools, flutter_sdk_info, target_name, package_n
     ]
 
 def _flutter_kernel_module_aspect_impl(target, ctx):
-    # The application's aspect (it takes `track_widget_creation`) compiles modules only in a debug build: a profile
-    # or release app compiles whole-program AOT. Its outputs carry an `.app_debug` stem so they never collide with
-    # the `flutter_test` aspect's outputs for a library both reach in one configuration.
+    # The aspect of an application, a tracked `flutter_test` and a Linux integration test (it takes
+    # `track_widget_creation`) compiles modules only in `-c dbg` or in the configuration a debug application and a
+    # tracked `flutter_test` share (`fastbuild` with `debug_modules`): a profile or release program compiles
+    # whole-program AOT. Its outputs carry an `.app_debug` stem so they never collide with the
+    # `flutter_kernel_module_aspect` outputs for a library both reach in one configuration.
     app = hasattr(ctx.attr, "track_widget_creation")
     tracked = getattr(ctx.attr, "track_widget_creation", False)
-    embed_sources = app and ctx.var["COMPILATION_MODE"] == "dbg" and ctx.attr._embed_sources[BuildSettingInfo].value
-    if DartInfo not in target or (app and ctx.var["COMPILATION_MODE"] != "dbg"):
+    embed_sources = app and ctx.attr._embed_sources[BuildSettingInfo].value
+    debug = not app or ctx.var["COMPILATION_MODE"] == "dbg" or ctx.attr._debug_modules[BuildSettingInfo].value
+    if DartInfo not in target or not debug:
         return _no_flutter_kernel_module()
 
     # A target that stands for a library (a merged pub cycle's member, a pub `test` package) is that library's
@@ -1310,8 +1321,8 @@ def _module_aspect(extra_attrs):
     """Builds a module aspect over `deps`.
 
     Args:
-        extra_attrs: Attrs added to the aspect's own: the `track_widget_creation` parameter makes it a
-            `flutter_application` aspect, which registers nothing outside a debug build.
+        extra_attrs: Attrs added to the aspect's own: the `track_widget_creation` parameter makes it the
+            `flutter_application` / `flutter_test` aspect, which registers modules in `fastbuild`.
 
     Returns:
         The aspect compiling each `DartInfo` library into a modular `.flutter.kmod` directory.
@@ -1333,7 +1344,7 @@ def _module_aspect(extra_attrs):
     )
 
 flutter_kernel_module_aspect = _module_aspect({})
-flutter_app_kernel_module_aspect = _module_aspect(_TRACK_ATTR | _EMBED_SOURCES_ATTR)
+flutter_app_kernel_module_aspect = _module_aspect(_TRACK_ATTR | _EMBED_SOURCES_ATTR | _DEBUG_MODULES_ATTR)
 
 def _compile_flutter_entry_module(
         ctx,
@@ -1595,11 +1606,11 @@ def compile_flutter_modular_test_kernel(
         ))
 
     # A `main` a library in `deps` lists comes from that library's module; the bootstrap imports it.
-    sources = entry_sources_from_library(sources, entry_point_library(ctx.file.main, ctx.attr.deps))
+    sources = entry_sources_from_library(sources, entry_point_library(ctx.file.main, module_deps_of(ctx)))
 
     dep_kernels = [
         dep[FlutterKernelModuleInfo].kernel_info
-        for dep in ctx.attr.deps
+        for dep in module_deps_of(ctx)
         if FlutterKernelModuleInfo in dep
     ]
     entry = _compile_flutter_entry_module(
@@ -1610,6 +1621,7 @@ def compile_flutter_modular_test_kernel(
         dep_kernels,
         ctx.label.name + ".flutter_entry.kmod",
         flutter_sdk_info.platform_kernel_dill,
+        [TRACK_WIDGET_CREATION_FLAG] if getattr(ctx.attr, "track_widget_creation", False) else [],
         native_assets = native_assets,
         version_defines = version_defines,
     )
