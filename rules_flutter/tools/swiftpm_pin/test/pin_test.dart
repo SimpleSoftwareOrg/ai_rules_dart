@@ -913,4 +913,60 @@ packages:
       expect(checked.code, 0, reason: checked.err);
     },
   );
+
+  test(
+    '--extra-product resolves extra products from plugin packages and records extra_products',
+    () async {
+      final RunResult r = await f.run([
+        '--extra-product',
+        'liba:Unused',
+        '--extra-product',
+        'liba:Unused',
+      ]);
+      expect(r.code, 0, reason: r.err);
+      final model =
+          jsonDecode(File(f.model).readAsStringSync()) as Map<String, Object?>;
+      expect(model['extra_products'], {
+        'liba': ['Unused'],
+      });
+      final liba =
+          (model['packages']! as Map<String, Object?>)['liba']!
+              as Map<String, Object?>;
+      expect(
+        (liba['products']! as Map<String, Object?>).keys,
+        containsAll(['LibA', 'Unused']),
+      );
+    },
+  );
+
+  test(
+    '--extra-product fails with known products or packages when unknown, or on bad syntax',
+    () async {
+      final RunResult unknownProduct = await f.run([
+        '--extra-product',
+        'liba:NoSuchProduct',
+      ]);
+      expect(unknownProduct.code, 1);
+      expect(unknownProduct.err, contains('NoSuchProduct'));
+      expect(unknownProduct.err, contains('known products: LibA, Unused'));
+
+      final RunResult unknownPackage = await f.run([
+        '--extra-product',
+        'no-such-pkg:Prod',
+      ]);
+      expect(unknownPackage.code, 1);
+      expect(unknownPackage.err, contains('no plugin of this app brings in'));
+      expect(unknownPackage.err, contains('liba'));
+
+      final RunResult badSyntax = await f.run([
+        '--extra-product',
+        'missing_colon',
+      ]);
+      expect(badSyntax.code, 1);
+      expect(
+        badSyntax.err,
+        contains('expected <package-identity>:<product>'),
+      );
+    },
+  );
 }

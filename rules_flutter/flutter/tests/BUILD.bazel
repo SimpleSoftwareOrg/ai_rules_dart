@@ -127,6 +127,7 @@ load(":swiftpm_local_settings_test.bzl", "swiftpm_local_settings_fixture")
 load(":swiftpm_manifest_test.bzl", "swiftpm_manifest_test_suite")
 load(":swiftpm_package_test.bzl", "swiftpm_package_test_suite")
 load(":swiftpm_plugin_local_test.bzl", "swiftpm_plugin_local_test_suite")
+load(":swiftpm_public_labels_test.bzl", "swiftpm_public_labels_test_suite")
 load(":swiftpm_resolved_test.bzl", "swiftpm_resolved_test_suite")
 load(":swiftpm_resource_actions_test.bzl", "swiftpm_resource_actions_test_suite")
 load(":swiftpm_translate_test.bzl", "swiftpm_translate_test_suite")
@@ -469,6 +470,8 @@ runner_resources_test_suite(name = "runner_resources_test")
 pub_packages_default_test_suite(name = "pub_packages_default_test")
 
 pub_packages_main_test_suite(name = "pub_packages_main_test")
+
+swiftpm_public_labels_test_suite(name = "swiftpm_public_labels_test")
 
 l10n_hub_test_suite(name = "l10n_hub_test")
 
