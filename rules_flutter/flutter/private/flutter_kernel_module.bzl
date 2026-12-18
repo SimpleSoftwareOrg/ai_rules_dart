@@ -398,8 +398,10 @@ def _kernel_module_source_args(args, module, excluded, unused_inputs_list, optio
         args.add_all(module.extra_inputs, before_each = "--input-source")
 
 def _dep_digests(module, unused_inputs_list):
-    """The dependency library digests the compile reads: only one that writes an unused-inputs list names them."""
-    return getattr(module, "dep_library_digests", ()) if unused_inputs_list != None else ()
+    """The dependency library digests the compile reads: when writing unused inputs or fixing up a flavour."""
+    if unused_inputs_list != None or getattr(module, "fixup", None) != None:
+        return getattr(module, "dep_library_digests", ())
+    return ()
 
 def _optional_kernel_outputs(module, unused_inputs_list):
     """The unused-inputs list, the outline and the library digests, for those the module declares."""
@@ -889,7 +891,7 @@ def _with_version_defines(env, version_defines):
     """
     return struct(defines = env.defines, flagfile = env.flagfile, more_flagfiles = [version_defines] if version_defines != None else [])
 
-def _flutter_module_options(env, platform_dill, droppable, frontend_flags, extra_defines = [], native_assets = None, sdk_defines = []):
+def _flutter_module_options(env, platform_dill, droppable, frontend_flags, extra_defines = [], native_assets = None, sdk_defines = [], unused_inputs = True):
     """The `flutter_kernel_module_action` options of a Flutter-target module compile.
 
     Args:
@@ -901,6 +903,7 @@ def _flutter_module_options(env, platform_dill, droppable, frontend_flags, extra
         native_assets: The native-assets mapping an entry embeds, or None.
         sdk_defines: The SDK's version defines (`sdk_dart_defines`), last: the same for every module of a
             toolchain, so they split no sharing.
+        unused_inputs: Whether the compile writes an `.unused_inputs` list.
 
     Returns:
         The `options` struct for `flutter_kernel_module_action`.
@@ -919,7 +922,7 @@ def _flutter_module_options(env, platform_dill, droppable, frontend_flags, extra
         scheme = APP_SCHEME,
         extra_frontend_flags = frontend_flags,
         native_assets = native_assets,
-        unused_inputs = True,
+        unused_inputs = unused_inputs,
     )
 
 def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec):
@@ -986,7 +989,6 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec):
             # A depset holds the recipe: its values are immutable.
             sources = tuple(spec.sources),
             records = (tuple(spec.records[0]), spec.records[1]),
-            digest_srcs = tuple(digest_srcs),
             platform_dill = flutter_sdk_info.platform_kernel_dill,
             frontend_flags = tuple(spec.frontend_flags),
             extra_defines = tuple(extra_defines),
@@ -1584,6 +1586,24 @@ def flutter_closure_tracked(ctx):
                 return tracked
     return None
 
+def _declare_flavour_library_digests(ctx, stem, koutline, shared_digests):
+    """Declares a single `.klib` TreeArtifact for a flavour fix-up instead of per-source files.
+
+    Flavour fix-ups copy or write digests only for `fixupReason` directory checks
+    (and do not write per-flavour `.unused_inputs`), so one directory artifact
+    replaces all per-source `.klib/*` `DerivedArtifact`s per module per flavour.
+    """
+    klib_dir = ctx.actions.declare_directory(stem + ".klib")
+    return struct(
+        koutline = koutline,
+        root = klib_dir.path,
+        dir = klib_dir,
+        keys = shared_digests.keys,
+        shards = shared_digests.shards,
+        files = [klib_dir],
+        inputs = depset([klib_dir]),
+    )
+
 def _flavour_fixup(ctx, node, part, env, dep_outlines, deps):
     """Registers the per-flavour fix-up of one shared module (`flavour_module_kernels`).
 
@@ -1602,7 +1622,7 @@ def _flavour_fixup(ctx, node, part, env, dep_outlines, deps):
     kmod = ctx.actions.declare_directory(stem + ".kmod")
     koutline, koutline_raw = _declare_outline(ctx, stem, node.label)
     marker = ctx.actions.declare_file(stem + ".fixup")
-    library_digests = declare_library_digests(ctx, stem, koutline, part.digest_srcs) if part.shared.library_digests != None else None
+    library_digests = _declare_flavour_library_digests(ctx, stem, koutline, part.shared.library_digests) if part.shared.library_digests != None else None
     digest_deps = [d for d in deps if d.library_digests != None]
     excluded = flutter_kernel_module_action(
         ctx = ctx,
@@ -1622,9 +1642,10 @@ def _flavour_fixup(ctx, node, part, env, dep_outlines, deps):
                 deps = depset(order = "postorder", transitive = [d.fixup_deps for d in deps]),
                 dep_digests = [(d.library_digests.koutline, d.shared_digests) for d in digest_deps],
                 inputs = depset(
-                    [part.shared.kmod, part.shared.koutline, part.shared.excluded, part.shared.unused, part.shared.env_record] +
-                    (list(part.shared.library_digests.files) if part.shared.library_digests != None else []),
-                    transitive = [d.markers for d in deps] + [d.shared_digests.inputs for d in digest_deps],
+                    [part.shared.kmod, part.shared.koutline, part.shared.excluded, part.shared.unused, part.shared.env_record],
+                    transitive = [d.markers for d in deps] +
+                                 [d.shared_digests.inputs for d in digest_deps] +
+                                 ([part.shared.library_digests.inputs] if part.shared.library_digests != None else []),
                 ),
             ),
         ),
@@ -1635,6 +1656,7 @@ def _flavour_fixup(ctx, node, part, env, dep_outlines, deps):
             list(part.frontend_flags),
             list(part.extra_defines),
             sdk_defines = list(part.sdk_defines),
+            unused_inputs = False,
         ),
     )
     if koutline_raw != None:

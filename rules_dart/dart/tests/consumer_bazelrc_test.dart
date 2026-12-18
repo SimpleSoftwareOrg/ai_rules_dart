@@ -69,6 +69,7 @@ void main(List<String> args) {
         'common --worker_max_instances=DartBuildRunner=1',
         'common --worker_max_instances=DartAnalyze=2',
         'common --worker_max_instances=DartAnalyzerSummary=2',
+        'test --@rules_dart//dart:analyzer_fix_outputs=false',
       ]),
     );
     expect(consumerRaw, contains('# startup --host_jvm_args=-Xmx2g'));

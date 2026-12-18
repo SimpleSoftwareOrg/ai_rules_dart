@@ -733,17 +733,21 @@ def _format(ctx, name, layout, own_paths, language_version):
     )
     return struct(stamp = stamp, mode = mode, sdk_inputs = sdk_inputs, env = env, sdk_version = dart_sdk_info.version)
 
-def _analyze_summary_or_source(ctx, info, srcs, opts):
+def _analyze_summary_or_source(ctx, info, srcs, opts, get_staged, get_sdk_inputs):
     """Runs the summary-mode or source-mode analyze action.
 
     Args:
       ctx: The aspect context.
       info: The target's `DartInfo` closure.
-      srcs: `struct(name, staged, own, generated, own_paths)`: the
-        full-closure project layout and the target's own files, built once by
-        `_dart_analyze_aspect_impl`.
-      opts: `struct(sdk_inputs, sdk_version, config)`: the SDK inputs,
-        toolchain version and analysis config.
+      srcs: `struct(name, own, generated, own_paths, deps_complete)`: the
+        target's own files, built once by `_dart_analyze_aspect_impl`.
+      opts: `struct(sdk_version, config)`: the toolchain version and analysis
+        config.
+      get_staged: Zero-arg function returning the cached full-closure project
+        layout (`_analyze_stage_all`), built lazily only when source/fallback
+        mode runs.
+      get_sdk_inputs: Zero-arg function returning the SDK inputs depset for
+        stock SDK `dart analyze` fallback.
 
     Returns:
       The tuple `(output, summary_mode)`: a depset holding the analysis output,
@@ -760,17 +764,19 @@ def _analyze_summary_or_source(ctx, info, srcs, opts):
         _summaries_ready(ctx, info, has_own_lib, summary_files, srcs.deps_complete)
     )
     baseline = slice_target_baseline(ctx, srcs.name, opts.config, srcs.own_paths)
-    sdk_summary = _embedder_sdk_summary(ctx) or ctx.file._sdk_summary
+    embedder_sdk = _embedder_sdk_summary(ctx)
+    sdk_summary = embedder_sdk or ctx.file._sdk_summary
     ignore_plugins = getattr(opts.config, "ignore_plugins", False)
     fatal_plugins = getattr(opts.config, "fatal_plugins", False)
     fatal_infos = getattr(opts.config, "fatal_infos", True)
     fatal_warnings = getattr(opts.config, "fatal_warnings", True)
     if not summary_mode:
-        if fallback_summary_ready(info, opts.sdk_version, _embedder_sdk_summary(ctx)):
+        staged = get_staged()
+        if fallback_summary_ready(info, opts.sdk_version, embedder_sdk):
             return depset([analyze_summaries(
                 ctx,
                 srcs.name,
-                srcs.staged,
+                staged,
                 depset(),
                 depset(),
                 sdk_summary,
@@ -784,8 +790,8 @@ def _analyze_summary_or_source(ctx, info, srcs, opts):
         return depset([_analyze(
             ctx,
             srcs.name,
-            srcs.staged,
-            opts.sdk_inputs,
+            staged,
+            get_sdk_inputs(),
             srcs.own_paths,
             baseline,
             ignore_plugins = ignore_plugins,
@@ -995,20 +1001,28 @@ def _dart_analyze_aspect_impl(target, ctx):
 
     name = ctx.label.name + ".dart_analyze"
     config = ctx.attr._config[DartAnalysisConfigInfo]
-    sdk_version = ctx.toolchains[_TOOLCHAIN].dart_sdk_info.version
-    staged = _analyze_stage_all(ctx, info, entry, own, generated, name, sdk_version, config)
-
     dart_sdk_info = ctx.toolchains[_TOOLCHAIN].dart_sdk_info
+    sdk_version = dart_sdk_info.version
+    staged_cache = []
+    sdk_inputs_cache = []
 
-    # Stock `dart analyze` (`analyze_runner`) and `dart fix` (`fix_runner`) read
-    # the SDK's launcher, its analysis snapshots and its `lib/` sources, which
-    # is the analyze subset, plus `runtime_files` so the launcher can run those
-    # `.dill` runner tools (`analyze_summaries` gets its SDK inputs from
-    # `aot_tool_launch` only when running a non-AOT tool).
-    sdk_inputs = depset(
-        direct = [dart_sdk_info.dart],
-        transitive = [dart_sdk_info.analyze_files, dart_sdk_info.runtime_files],
-    )
+    def _get_staged():
+        if not staged_cache:
+            staged_cache.append(_analyze_stage_all(ctx, info, entry, own, generated, name, sdk_version, config))
+        return staged_cache[0]
+
+    def _get_sdk_inputs():
+        if not sdk_inputs_cache:
+            # Stock `dart analyze` (`analyze_runner`) and `dart fix` (`fix_runner`) read
+            # the SDK's launcher, its analysis snapshots and its `lib/` sources, which
+            # is the analyze subset, plus `runtime_files` so the launcher can run those
+            # `.dill` runner tools (`analyze_summaries` gets its SDK inputs from
+            # `aot_tool_launch` only when running a non-AOT tool).
+            sdk_inputs_cache.append(depset(
+                direct = [dart_sdk_info.dart],
+                transitive = [dart_sdk_info.analyze_files, dart_sdk_info.runtime_files],
+            ))
+        return sdk_inputs_cache[0]
 
     tags = getattr(ctx.rule.attr, "tags", [])
     groups = {}
@@ -1019,7 +1033,6 @@ def _dart_analyze_aspect_impl(target, ctx):
     # per value.
     analyze_srcs = struct(
         name = name,
-        staged = staged,
         own = own,
         generated = generated,
         own_paths = own_paths,
@@ -1032,7 +1045,6 @@ def _dart_analyze_aspect_impl(target, ctx):
         ),
     )
     analyze_opts = struct(
-        sdk_inputs = sdk_inputs,
         sdk_version = sdk_version,
         config = config,
     )
@@ -1042,6 +1054,8 @@ def _dart_analyze_aspect_impl(target, ctx):
             info,
             analyze_srcs,
             analyze_opts,
+            _get_staged,
+            _get_sdk_inputs,
         )
     format_checks = []
     if NO_FORMAT_TAG not in tags:
@@ -1053,28 +1067,30 @@ def _dart_analyze_aspect_impl(target, ctx):
         )
         groups["dart_format"] = depset([c.stamp for c in format_checks])
 
-    # Write-back is limited to the target's own hand-written files, decided
-    # from Bazel's record of what each file is rather than from its name:
-    # `dart fix`'s built-in generated-file skip matches `*.g.dart` and nothing
-    # else, so a `.freezed.dart` part would otherwise be rewritten.
-    fix_mismatch = kernel_sdk_mismatch_error(ctx.label, "_fix_tool", ctx.attr._fix_tool, dart_sdk_info.version)
-    if fix_mismatch != None:
-        fail(fix_mismatch)
-    fixes, manifest = _analyze_fix_outputs(ctx, name, staged, own_paths, sdk_inputs, dart_sdk_info)
+    providers = []
+    if ctx.attr._fix_outputs[BuildSettingInfo].value:
+        # Write-back is limited to the target's own hand-written files, decided
+        # from Bazel's record of what each file is rather than from its name:
+        # `dart fix`'s built-in generated-file skip matches `*.g.dart` and nothing
+        # else, so a `.freezed.dart` part would otherwise be rewritten.
+        fix_mismatch = kernel_sdk_mismatch_error(ctx.label, "_fix_tool", ctx.attr._fix_tool, dart_sdk_info.version)
+        if fix_mismatch != None:
+            fail(fix_mismatch)
+        fixes, manifest = _analyze_fix_outputs(ctx, name, _get_staged(), own_paths, _get_sdk_inputs(), dart_sdk_info)
+        groups["dart_fix_fixes"] = depset([fixes])
+        groups["dart_fix_manifest"] = depset([manifest])
+        providers.append(DartFixOutputsInfo(fixes = fixes, manifest = manifest))
 
     return [
         OutputGroupInfo(
             dart_analyzer_summaries = summary_outputs,
-            dart_fix_fixes = depset([fixes]),
-            dart_fix_manifest = depset([manifest]),
             **groups
         ),
-        DartFixOutputsInfo(fixes = fixes, manifest = manifest),
         DartAnalysisModeInfo(
             summaries = summary_mode,
             format_checks = format_checks,
         ),
-    ]
+    ] + providers
 
 dart_analyze = aspect(
     implementation = _dart_analyze_aspect_impl,
@@ -1094,6 +1110,11 @@ dart_analyze = aspect(
         "_split_summaries": attr.label(
             doc = "Build setting: analyze a target that only adds libraries to a package its dependency covers against that dependency's summary. Defaults to `//dart:analyzer_split_summaries`.",
             default = "//dart:analyzer_split_summaries",
+            providers = [BuildSettingInfo],
+        ),
+        "_fix_outputs": attr.label(
+            doc = "Build setting: declare `dart_fix` actions and output groups on the aspect. Defaults to `//dart:analyzer_fix_outputs`.",
+            default = "//dart:analyzer_fix_outputs",
             providers = [BuildSettingInfo],
         ),
         "_sdk_summary": attr.label(

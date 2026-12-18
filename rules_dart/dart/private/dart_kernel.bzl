@@ -1001,10 +1001,18 @@ def add_library_digest_args(args, dep_digests, library_digests):
     for digests in dep_digests:
         args.add("--input-library-digests")
         args.add_all([digests.koutline], expand_directories = False)
-        args.add_all(digests.files[:1], map_each = _dirname)
+        dir = getattr(digests, "dir", None)
+        if dir != None:
+            args.add_all([dir], expand_directories = False)
+        else:
+            args.add_all(digests.files[:1], map_each = _dirname)
     if library_digests != None:
         args.add("--output-library-digests")
-        args.add_all(library_digests.files[:1], map_each = _dirname)
+        dir = getattr(library_digests, "dir", None)
+        if dir != None:
+            args.add_all([dir], expand_directories = False)
+        else:
+            args.add_all(library_digests.files[:1], map_each = _dirname)
         args.add("--name-shards", str(library_digests.shards))
         args.add_all(library_digests.keys, before_each = "--library-digest")
 

@@ -231,6 +231,14 @@ def _flavour_fixup_outline_copy_impl(ctx):
     for action in published:
         outs = [f.short_path for f in action.outputs.to_list()]
         asserts.true(env, all(["/_main/" in p for p in outs]), "every published flavour outline is a workspace fix-up: %s" % outs)
+
+    for action in fixups:
+        outs = action.outputs.to_list()
+        klib_outs = [f for f in outs if ".klib" in f.path]
+        asserts.equals(env, 1, len(klib_outs), "expected one .klib TreeArtifact on fix-up, got %s" % klib_outs)
+        if klib_outs:
+            asserts.true(env, klib_outs[0].is_directory and klib_outs[0].basename.endswith(".klib"), "expected directory .klib output: %s" % klib_outs[0])
+        asserts.equals(env, [], [f for f in outs if f.basename.endswith(".unused_inputs")], "fix-up declares no .unused_inputs")
     return analysistest.end(env)
 
 _flavour_fixup_outline_copy_test = analysistest.make(_flavour_fixup_outline_copy_impl, config_settings = _DBG)

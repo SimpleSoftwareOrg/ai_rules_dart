@@ -36,6 +36,7 @@ common --lockfile_mode=error
 test --aspects=//dart:analyze.bzl%dart_analyze
 test --output_groups=+dart_analyze
 test --output_groups=+dart_format
+test --//dart:analyzer_fix_outputs=false
 common --//dart:analysis_config=//:analysis_config
 
 # Load any settings specific to the current user.
