@@ -43,6 +43,20 @@ flutter_linux_plugin_library(
 )
 
 flutter_linux_plugin_library(
+    name = "secret_plugin_lib",
+    srcs = ["linux/secret_plugin.cc"],
+    tags = ["manual"],
+    deps = ["@flutter_toolchains//linux_sysroot:libsecret-1"],
+)
+
+flutter_linux_plugin_library(
+    name = "appindicator_plugin_lib",
+    srcs = ["linux/appindicator_plugin.cc"],
+    tags = ["manual"],
+    deps = ["@flutter_toolchains//linux_sysroot:ayatana-appindicator3-0.1"],
+)
+
+flutter_linux_plugin_library(
     name = "custom_plugin_lib",
     srcs = ["linux/custom_plugin.cc"],
     hdrs = ["linux/include/full_linux_plugin/full_linux_plugin.h"],
@@ -60,6 +74,8 @@ flutter_plugin(
             ":pulse_plugin_lib",
             ":unix_print_plugin_lib",
             ":epoxy_plugin_lib",
+            ":secret_plugin_lib",
+            ":appindicator_plugin_lib",
             ":custom_plugin_lib",
         ],
         "//flutter/private/settings:plugins_from_model_on": [],
@@ -97,16 +113,21 @@ flutter_plugin(
 cc_binary(
     name = "sysroot_probe_bin",
     srcs = [
+        "linux/appindicator_plugin.cc",
         "linux/epoxy_plugin.cc",
         "linux/probe_main.cc",
         "linux/pulse_plugin.cc",
+        "linux/secret_plugin.cc",
     ],
     linkopts = ["-Wl,--allow-shlib-undefined"],
     tags = ["manual"],
     target_compatible_with = ["@platforms//os:linux"],
     deps = [
+        "@flutter_toolchains//linux_sysroot:ayatana-appindicator3-0.1",
         "@flutter_toolchains//linux_sysroot:epoxy",
         "@flutter_toolchains//linux_sysroot:gtk+-unix-print-3.0",
+        "@flutter_toolchains//linux_sysroot:gtk3_headers",
         "@flutter_toolchains//linux_sysroot:libpulse",
+        "@flutter_toolchains//linux_sysroot:libsecret-1",
     ],
 )

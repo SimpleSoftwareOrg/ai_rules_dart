@@ -414,7 +414,23 @@ def _linux_pkg_config_helpers_and_spoke_resolution_test_impl(ctx):
     asserts.equals(env, BUILTIN_LINUX_PKG_CONFIG["epoxy"], merged["epoxy"])
     asserts.equals(env, BUILTIN_LINUX_PKG_CONFIG["libpulse"], merged["libpulse"])
     asserts.equals(env, BUILTIN_LINUX_PKG_CONFIG["gtk+-unix-print-3.0"], merged["gtk+-unix-print-3.0"])
+    asserts.equals(
+        env,
+        "@flutter_toolchains//linux_sysroot:ayatana-appindicator3-0.1",
+        BUILTIN_LINUX_PKG_CONFIG["ayatana-appindicator3-0.1"],
+    )
+    asserts.equals(
+        env,
+        "@flutter_toolchains//linux_sysroot:libsecret-1",
+        BUILTIN_LINUX_PKG_CONFIG["libsecret-1"],
+    )
+    asserts.false(env, "appindicator3-0.1" in BUILTIN_LINUX_PKG_CONFIG)
     asserts.equals(env, str(Label("//third_party:secret")), merged["libsecret-1"])
+    asserts.equals(
+        env,
+        BUILTIN_LINUX_PKG_CONFIG["ayatana-appindicator3-0.1"],
+        merged["ayatana-appindicator3-0.1"],
+    )
 
     desktop_bzl = hub_desktop_libraries_bzl_content(merged)
     asserts.true(env, "LINUX_PKG_CONFIG = " in desktop_bzl, desktop_bzl)
@@ -433,6 +449,38 @@ def _linux_pkg_config_helpers_and_spoke_resolution_test_impl(ctx):
     )
     asserts.equals(env, [], ok_res.unsupported)
     asserts.equals(env, ["libpulse", "libsecret-1"], ok_res.modules)
+
+    tray_res = resolve_linux_cmake_for_spoke(
+        _spoke_ctx("""
+pkg_check_modules(APPINDICATOR IMPORTED_TARGET ayatana-appindicator3-0.1)
+if(APPINDICATOR_FOUND)
+  target_compile_definitions(tray_manager_plugin PRIVATE HAVE_AYATANA)
+else()
+  pkg_check_modules(APPINDICATOR IMPORTED_TARGET appindicator3-0.1)
+endif()
+"""),
+        "tray_manager",
+        "linux",
+    )
+    asserts.equals(env, [], tray_res.unsupported)
+    asserts.equals(env, ["ayatana-appindicator3-0.1"], tray_res.modules)
+
+    override_merged = collect_linux_pkg_config([
+        struct(
+            name = "root",
+            is_root = True,
+            tags = struct(
+                linux_pkg_config = [
+                    struct(modules = {"ayatana-appindicator3-0.1": Label("//third_party:custom_ayatana")}),
+                ],
+            ),
+        ),
+    ])
+    asserts.equals(
+        env,
+        str(Label("//third_party:custom_ayatana")),
+        override_merged["ayatana-appindicator3-0.1"],
+    )
 
     missing_res = resolve_linux_cmake_for_spoke(
         _spoke_ctx("pkg_check_modules(DEPS REQUIRED libmissing-1)\n"),

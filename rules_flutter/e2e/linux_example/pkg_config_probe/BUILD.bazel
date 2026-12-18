@@ -1,5 +1,6 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_cc//cc:defs.bzl", "cc_library")
+load("@rules_dart//dart:defs.bzl", "dart_test")
 load("@rules_flutter//flutter:defs.bzl", "flutter_application")
 load("@rules_flutter//flutter:linux.bzl", "flutter_linux_app")
 
@@ -33,4 +34,12 @@ flutter_linux_app(
 build_test(
     name = "pkg_config_probe_build_test",
     targets = [":probe_linux_app"],
+)
+
+dart_test(
+    name = "verify_pkg_config_probe_test",
+    size = "small",
+    data = [":probe_linux_app"],
+    main = "verify_pkg_config_probe_test.dart",
+    target_compatible_with = ["@platforms//os:linux"],
 )

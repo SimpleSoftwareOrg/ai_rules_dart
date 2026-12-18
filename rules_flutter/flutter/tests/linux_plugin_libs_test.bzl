@@ -9,6 +9,7 @@ load(
     "flutter_linux_runner_lib_gen",
 )
 load("//flutter:providers.bzl", "FlutterInfo", "FlutterLinuxPluginInfo")
+load("//flutter/private:flutter_linux_deb_repo.bzl", "validate_linux_deb_downloads")
 load("//flutter/private:flutter_pub_package.bzl", "make_flutter_plugin_build_content")
 load("//flutter/private:flutter_pub_scc_build.bzl", "make_scc_member_build_content")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
@@ -16,7 +17,41 @@ load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 visibility(["//flutter/tests/..."])
 
 _LINUX_X64 = {"//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64"))}
+_LINUX_ARM64 = {"//command_line_option:platforms": str(Label("//flutter/platforms:linux_arm64"))}
 _ANDROID_ARM64 = {"//command_line_option:platforms": str(Label("//flutter/platforms:android_arm64"))}
+
+def _validate_linux_deb_downloads_test_impl(ctx):
+    env = unittest.begin(ctx)
+    for bundle, expected_pkgs in (
+        ("libsecret", ["libsecret-1-0", "libsecret-1-dev"]),
+        (
+            "appindicator",
+            [
+                "libayatana-appindicator3-1",
+                "libayatana-appindicator3-dev",
+                "libayatana-indicator3-7",
+                "libayatana-indicator3-dev",
+                "libdbusmenu-glib4",
+                "libdbusmenu-glib-dev",
+            ],
+        ),
+    ):
+        for arch, expected_deb_arch, expected_triple in (
+            ("x64", "amd64", "x86_64-linux-gnu"),
+            ("arm64", "arm64", "aarch64-linux-gnu"),
+        ):
+            spec = validate_linux_deb_downloads(bundle, arch)
+            asserts.equals(env, expected_deb_arch, spec.deb_arch)
+            asserts.equals(env, expected_triple, spec.triple)
+            asserts.equals(env, expected_pkgs, [d.name for d in spec.debs])
+            for d in spec.debs:
+                asserts.true(
+                    env,
+                    d.url.startswith("https://snapshot.debian.org/"),
+                    "Expected snapshot.debian.org URL, got: " + d.url,
+                )
+                asserts.equals(env, 64, len(d.sha256))
+    return unittest.end(env)
 
 def _build_gen_linux_plugin_content_test_impl(ctx):
     env = unittest.begin(ctx)
@@ -118,17 +153,28 @@ def _linux_runner_wires_sysroot_and_custom_deps_test_impl(ctx):
     joined_compile = " ".join(compile_argv)
     joined_link = " ".join(link_argv)
     asserts.true(env, "CUSTOM_LINUX_PLUGIN_DEP=42" in joined_compile, "Expected custom cc_library define in compile argv")
+    asserts.true(env, "HAVE_AYATANA" in joined_compile, "Expected HAVE_AYATANA define in compile argv")
     asserts.true(env, "gtk-3.0/unix-print" in joined_compile, "Expected unix-print include path in compile argv")
     asserts.true(env, "pulse_include" in joined_compile, "Expected pulse_include path in compile argv")
     asserts.true(env, "epoxy_include" in joined_compile, "Expected epoxy_include path in compile argv")
+    asserts.true(env, "libsecret_1_include" in joined_compile, "Expected libsecret_1_include path in compile argv")
+    asserts.true(env, "ayatana_appindicator3_include" in joined_compile, "Expected ayatana_appindicator3_include path in compile argv")
     for token in compile_argv:
         asserts.false(
             env,
             token.endswith("/usr/include"),
             "Must never put raw sysroot /usr/include on -I/-isystem: %s" % token,
         )
+    for token in link_argv:
+        asserts.false(
+            env,
+            token.startswith("-L") and ("libsecret" in token or "appindicator" in token or "linux_sysroot" in token),
+            "Must never add -L for unpacked deb/sysroot dirs: %s" % token,
+        )
     asserts.true(env, "libpulse.so" in link_inputs, "Expected libpulse.so in link inputs: %r (argv=%s)" % (link_inputs, joined_link))
     asserts.true(env, "libepoxy.so" in link_inputs, "Expected libepoxy.so in link inputs: %r (argv=%s)" % (link_inputs, joined_link))
+    asserts.true(env, "libsecret-1.so" in link_inputs, "Expected libsecret-1.so in link inputs: %r (argv=%s)" % (link_inputs, joined_link))
+    asserts.true(env, "libayatana-appindicator3.so" in link_inputs, "Expected libayatana-appindicator3.so in link inputs: %r (argv=%s)" % (link_inputs, joined_link))
     asserts.true(env, "custom_cc_dep" in joined_link, "Expected custom_cc_dep in link argv")
     return analysistest.end(env)
 
@@ -151,6 +197,7 @@ def _linux_runner_unsupported_fails_test_impl(ctx):
 
 _build_gen_linux_plugin_content_test = unittest.make(_build_gen_linux_plugin_content_test_impl)
 _scc_gen_linux_plugin_content_test = unittest.make(_scc_gen_linux_plugin_content_test_impl)
+_validate_linux_deb_downloads_test = unittest.make(_validate_linux_deb_downloads_test_impl)
 _plugin_lib_carries_cc_info_test = analysistest.make(
     _plugin_lib_carries_cc_info_test_impl,
     config_settings = _LINUX_X64,
@@ -164,6 +211,10 @@ _android_drops_linux_libs_test = analysistest.make(
     config_settings = _ANDROID_ARM64,
 )
 _linux_passes_analysis_test = analysistest.make(_passes_analysis_test_impl)
+_linux_arm64_passes_analysis_test = analysistest.make(
+    _passes_analysis_test_impl,
+    config_settings = _LINUX_ARM64,
+)
 _android_passes_analysis_test = analysistest.make(
     _passes_analysis_test_impl,
     config_settings = _ANDROID_ARM64,
@@ -185,6 +236,7 @@ def linux_plugin_libs_test_suite(name):
         unittest_suite_name,
         _build_gen_linux_plugin_content_test,
         _scc_gen_linux_plugin_content_test,
+        _validate_linux_deb_downloads_test,
     )
 
     bad_plugin = "//flutter/tests/linux_plugin_fixture/plugin:bad_linux_plugin"
@@ -262,6 +314,11 @@ def linux_plugin_libs_test_suite(name):
         target_compatible_with = ["@platforms//os:linux"],
         target_under_test = ":" + bad_linux_runner,
     )
+    _linux_arm64_passes_analysis_test(
+        name = name + "_deb_probe_arm64_analysis",
+        target_compatible_with = ["@platforms//os:linux"],
+        target_under_test = "//flutter/tests/linux_plugin_fixture/plugin:sysroot_probe_bin",
+    )
 
     native.test_suite(
         name = name,
@@ -273,5 +330,6 @@ def linux_plugin_libs_test_suite(name):
             ":" + name + "_flutter_test_linux_passes",
             ":" + name + "_app_android_passes",
             ":" + name + "_linux_runner_fails",
+            ":" + name + "_deb_probe_arm64_analysis",
         ],
     )

@@ -10,8 +10,16 @@ pkg_check_modules(PROBE_DEPS REQUIRED IMPORTED_TARGET
   gtk+-unix-print-3.0
   libpulse>=0.18.4
   epoxy
+  libsecret-1>=0.18.4
   custom_probe_pkg >= 1.0
 )
+
+pkg_check_modules(APPINDICATOR IMPORTED_TARGET ayatana-appindicator3-0.1)
+if(APPINDICATOR_FOUND)
+  target_compile_definitions(${PLUGIN_NAME} PRIVATE HAVE_AYATANA)
+else()
+  pkg_check_modules(APPINDICATOR IMPORTED_TARGET appindicator3-0.1)
+endif()
 
 add_library(${PLUGIN_NAME} SHARED
   "pkg_config_probe_plugin.cc"
@@ -21,4 +29,5 @@ target_link_libraries(${PLUGIN_NAME} PRIVATE
   flutter
   PkgConfig::GTK
   PkgConfig::PROBE_DEPS
+  PkgConfig::APPINDICATOR
 )
