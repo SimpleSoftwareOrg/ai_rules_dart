@@ -300,6 +300,7 @@
 @rules_flutter//flutter:extensions.bzl flutter tag pub attr swift_package_resolved LABEL default=None [deprecated]
 @rules_flutter//flutter:extensions.bzl flutter tag pub attr swift_package_sha256 STRING_DICT default={} [deprecated]
 @rules_flutter//flutter:extensions.bzl flutter tag pub attr swiftpm_model LABEL default=None
+@rules_flutter//flutter:extensions.bzl flutter tag pub attr swiftpm_model_macos LABEL default=None
 @rules_flutter//flutter:extensions.bzl flutter tag pub attr windows_plugin_link_libs STRING_LIST_DICT default={}
 @rules_flutter//flutter:extensions.bzl flutter tag swiftpm_model
 @rules_flutter//flutter:extensions.bzl flutter tag swiftpm_model attr lock LABEL default=None
@@ -496,6 +497,7 @@
 @rules_flutter//flutter:ios.bzl flutter_swiftpm_pin param host_inputs default=[]
 @rules_flutter//flutter:ios.bzl flutter_swiftpm_pin param name default="swiftpm_pin"
 @rules_flutter//flutter:ios.bzl flutter_swiftpm_pin param out default="swiftpm_model.json"
+@rules_flutter//flutter:ios.bzl flutter_swiftpm_pin param platform default="ios"
 @rules_flutter//flutter:ios.bzl flutter_swiftpm_pin param resolved default=None
 @rules_flutter//flutter:ios.bzl ios_sim_debug_app attr app LABEL mandatory [deprecated]
 @rules_flutter//flutter:ios.bzl ios_sim_debug_app rule [deprecated]
@@ -712,6 +714,14 @@
 @rules_flutter//flutter:macos.bzl flutter_macos_runner_lib_gen param name mandatory
 @rules_flutter//flutter:macos.bzl flutter_macos_runner_lib_gen param registrant mandatory
 @rules_flutter//flutter:macos.bzl flutter_macos_runner_lib_gen param runner_provided_plugins default=[]
+@rules_flutter//flutter:macos.bzl flutter_swiftpm_pin function
+@rules_flutter//flutter:macos.bzl flutter_swiftpm_pin param **kwargs
+@rules_flutter//flutter:macos.bzl flutter_swiftpm_pin param host_env default=[]
+@rules_flutter//flutter:macos.bzl flutter_swiftpm_pin param host_inputs default=[]
+@rules_flutter//flutter:macos.bzl flutter_swiftpm_pin param name default="swiftpm_pin"
+@rules_flutter//flutter:macos.bzl flutter_swiftpm_pin param out default="swiftpm_model.json"
+@rules_flutter//flutter:macos.bzl flutter_swiftpm_pin param platform default="ios"
+@rules_flutter//flutter:macos.bzl flutter_swiftpm_pin param resolved default=None
 @rules_flutter//flutter:native_assets.bzl flutter_data_asset attr asset_id STRING mandatory
 @rules_flutter//flutter:native_assets.bzl flutter_data_asset attr file LABEL mandatory
 @rules_flutter//flutter:native_assets.bzl flutter_data_asset rule

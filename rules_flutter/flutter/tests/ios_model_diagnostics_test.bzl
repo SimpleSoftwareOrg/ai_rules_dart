@@ -1,9 +1,11 @@
 """Unit and analysis tests for iOS model diagnostics (#1147 and #940)."""
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
+load("@rules_apple//apple:providers.bzl", "AppleFrameworkImportInfo")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("//flutter:defs.bzl", "flutter_plugin")
 load("//flutter:ios.bzl", "flutter_apple_plugin_library")
+load("//flutter:macos.bzl", "flutter_apple_xcframework_import")
 load("//flutter:providers.bzl", "FlutterApplicationInfo", "FlutterInfo")
 load("//flutter/private:flutter_apple_plugins_aggregator.bzl", "flutter_apple_plugins_aggregator", "ios_no_swiftpm_model_notice")
 load("//flutter/private:flutter_ios_swiftpm_notice.bzl", "flutter_ios_swiftpm_notice")
@@ -75,7 +77,8 @@ def _fake_spoke(
         ios_native_deps = None,
         plugin_native_deps = None,
         hub_name = "deps",
-        written = None):
+        written = None,
+        swiftpm_own_macos = ""):
     """Build a fake spoke repository context for `apply_apple_native_deps`."""
     dirs_map = dirs if dirs != None else {}
 
@@ -109,6 +112,7 @@ def _fake_spoke(
             plugin_native_deps = plugin_native_deps,
             pubspec_lock = None,
             scc_targets = {},
+            swiftpm_own_macos = swiftpm_own_macos,
         ),
         path = _path,
         read = lambda rel: files[str(rel)],
@@ -218,6 +222,28 @@ def _spoke_emits_notice_without_model_test_impl(ctx):
         _spoke_plugin_content("plain_spm", ["ios/Classes"]),
     )
     asserts.true(env, '"@rules_flutter//flutter/private/settings:plugins_from_model_on": [],' in pods_only_with_model, pods_only_with_model)
+
+    # A macOS plugin whose `own` Package.swift target declares resources is refused on macOS (#485, #566).
+    mac_own_spec = json.encode({
+        "own": {
+            "name": "mac_own",
+            "products": {},
+            "targets": {
+                "mac_own": {"resources": [{"path": "Resources/PrivacyInfo.xcprivacy", "rule": "process"}]},
+            },
+            "traits": [],
+        },
+        "root": "macos/mac_own",
+    })
+    mac_own_content = apple_plugin_targets("mac_own", [], ["macos/Classes"], "macos")
+    mac_own_refused = apply_apple_native_deps(
+        _fake_spoke({}, swiftpm_own_macos = mac_own_spec),
+        "mac_own",
+        struct(macos_srcs = ["macos/Classes"], ios_srcs = [], macos_podspec = None, ios_podspec = None),
+        mac_own_content,
+    )
+    asserts.true(env, "mac_own_apple_macos_unbuildable" in mac_own_refused, mac_own_refused)
+    asserts.true(env, "not supported on macOS yet (see #566)" in mac_own_refused, mac_own_refused)
 
     # Refused Package.swift: fails analysis via unbuildable, no extra notice.
     refused = apply_apple_native_deps(
@@ -513,6 +539,57 @@ _aggregator_on_ios_analyzes_test = analysistest.make(
     },
 )
 
+def _assert_no_engine_framework_import(env, tut, label_desc, expect_tinykit = True):
+    asserts.true(
+        env,
+        AppleFrameworkImportInfo in tut,
+        "Expected AppleFrameworkImportInfo on %s (%s)" % (label_desc, tut.label),
+    )
+    fw_paths = [f.short_path for f in tut[AppleFrameworkImportInfo].framework_imports.to_list()]
+    if expect_tinykit:
+        asserts.true(
+            env,
+            any(["TinyKit.framework" in p for p in fw_paths]),
+            "Expected TinyKit.framework in AppleFrameworkImportInfo.framework_imports on %s, got %s" % (label_desc, fw_paths),
+        )
+    leaked = [p for p in fw_paths if "FlutterMacOS.framework" in p or "Flutter.framework" in p]
+    asserts.equals(
+        env,
+        [],
+        leaked,
+        "Engine framework leaked into AppleFrameworkImportInfo.framework_imports on %s: %s" % (label_desc, fw_paths),
+    )
+
+def _macos_dynamic_framework_aggregator_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    _assert_no_engine_framework_import(env, analysistest.target_under_test(env), "macOS target")
+    return analysistest.end(env)
+
+_macos_dynamic_framework_aggregator_test = analysistest.make(
+    _macos_dynamic_framework_aggregator_test_impl,
+    config_settings = {
+        "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:macos_arm64"))],
+        "//command_line_option:platforms": str(Label("//flutter/platforms:macos_arm64")),
+        "//command_line_option:xcode_version_config": str(Label("//flutter/tests:ios_test_fake_xcode_config")),
+        str(Label("//flutter/settings:apple_backend")): "rules_apple",
+    },
+)
+
+def _ios_dynamic_framework_aggregator_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    _assert_no_engine_framework_import(env, analysistest.target_under_test(env), "iOS target")
+    return analysistest.end(env)
+
+_ios_dynamic_framework_aggregator_test = analysistest.make(
+    _ios_dynamic_framework_aggregator_test_impl,
+    config_settings = {
+        "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:macos_arm64"))],
+        "//command_line_option:platforms": str(Label("//flutter/platforms:ios_arm64")),
+        "//command_line_option:xcode_version_config": str(Label("//flutter/tests:ios_test_fake_xcode_config")),
+        str(Label("//flutter/settings:apple_backend")): "rules_apple",
+    },
+)
+
 def ios_model_diagnostics_test_suite(name):
     """Registers the #1147 and #940 unit and analysis tests.
 
@@ -622,6 +699,106 @@ def ios_model_diagnostics_test_suite(name):
         target_under_test = ":" + name + "_plain_spm_aggregator",
     )
 
+    flutter_apple_xcframework_import(
+        name = name + "_mac_tinykit_dyn",
+        framework = "//flutter/tests:TinyKit.framework",
+        linkage = "dynamic",
+    )
+    flutter_apple_plugin_library(
+        name = name + "_mac_dyn_plugin_apple_macos",
+        srcs = [],
+        dep_modules = True,
+        module_name = "mac_dyn_plugin",
+        platform = "macos",
+        tags = ["manual"],
+        deps = [":" + name + "_mac_tinykit_dyn"],
+    )
+    flutter_plugin(
+        name = name + "_mac_dyn_plugin",
+        apple_libs = select({
+            "@platforms//os:macos": [":" + name + "_mac_dyn_plugin_apple_macos"],
+            "//conditions:default": [],
+        }),
+        macos_libs = select({
+            "@platforms//os:macos": [":_" + name + "_mac_dyn_plugin_apple_macos__apple_resources"],
+            "//conditions:default": [],
+        }),
+        package_name = "mac_dyn_plugin",
+        platforms = ["macos"],
+        tags = ["manual"],
+    )
+    _fake_app(
+        name = name + "_mac_dyn_app",
+        plugin = ":" + name + "_mac_dyn_plugin",
+        tags = ["manual"],
+    )
+    flutter_apple_plugins_aggregator(
+        name = name + "_mac_dyn_aggregator",
+        application = ":" + name + "_mac_dyn_app",
+        platform = "macos",
+        tags = ["manual"],
+    )
+    _macos_dynamic_framework_aggregator_test(
+        name = name + "_macos_dynamic_framework_aggregator_test",
+        size = "small",
+        target_under_test = ":" + name + "_mac_dyn_aggregator",
+    )
+    _macos_dynamic_framework_aggregator_test(
+        name = name + "_macos_dynamic_framework_resources_test",
+        size = "small",
+        target_under_test = ":_" + name + "_mac_dyn_plugin_apple_macos__apple_resources",
+    )
+
+    flutter_apple_xcframework_import(
+        name = name + "_ios_tinykit_dyn",
+        framework = "//flutter/tests:TinyKit.xcframework",
+        linkage = "dynamic",
+    )
+    flutter_apple_plugin_library(
+        name = name + "_ios_dyn_plugin_apple_ios",
+        srcs = [],
+        dep_modules = True,
+        module_name = "ios_dyn_plugin",
+        platform = "ios",
+        tags = ["manual"],
+        deps = [":" + name + "_ios_tinykit_dyn"],
+    )
+    flutter_plugin(
+        name = name + "_ios_dyn_plugin",
+        apple_libs = select({
+            "@platforms//os:ios": [":" + name + "_ios_dyn_plugin_apple_ios"],
+            "//conditions:default": [],
+        }),
+        ios_libs = select({
+            "@platforms//os:ios": [":_" + name + "_ios_dyn_plugin_apple_ios__apple_resources"],
+            "//conditions:default": [],
+        }),
+        package_name = "ios_dyn_plugin",
+        platforms = ["ios"],
+        tags = ["manual"],
+    )
+    _fake_app(
+        name = name + "_ios_dyn_app",
+        plugin = ":" + name + "_ios_dyn_plugin",
+        tags = ["manual"],
+    )
+    flutter_apple_plugins_aggregator(
+        name = name + "_ios_dyn_aggregator",
+        application = ":" + name + "_ios_dyn_app",
+        platform = "ios",
+        tags = ["manual"],
+    )
+    _ios_dynamic_framework_aggregator_test(
+        name = name + "_ios_dynamic_framework_aggregator_test",
+        size = "small",
+        target_under_test = ":" + name + "_ios_dyn_aggregator",
+    )
+    _ios_dynamic_framework_aggregator_test(
+        name = name + "_ios_dynamic_framework_resources_test",
+        size = "small",
+        target_under_test = ":_" + name + "_ios_dyn_plugin_apple_ios__apple_resources",
+    )
+
     native.test_suite(
         name = name,
         tests = [
@@ -633,5 +810,9 @@ def ios_model_diagnostics_test_suite(name):
             ":" + name + "_notice_absent_on_linux_test",
             ":" + name + "_notice_absent_on_apple_model_test",
             ":" + name + "_aggregator_on_ios_analyzes_test",
+            ":" + name + "_macos_dynamic_framework_aggregator_test",
+            ":" + name + "_macos_dynamic_framework_resources_test",
+            ":" + name + "_ios_dynamic_framework_aggregator_test",
+            ":" + name + "_ios_dynamic_framework_resources_test",
         ],
     )

@@ -1,7 +1,7 @@
 """Unit tests for `flutter_pub_spokes.bzl`: hosted, git, and path spoke attribute parity."""
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("//flutter/private:flutter_pub_spokes.bzl", "emit_hub_package_spokes", "hub_swiftpm_own")
+load("//flutter/private:flutter_pub_spokes.bzl", "emit_hub_package_spokes", "hub_swiftpm_own", "hub_swiftpm_own_macos")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
 visibility(["//flutter/tests/..."])
@@ -116,6 +116,7 @@ def _spoke_attr_parity_test_impl(ctx):
         lock = "//:pubspec.lock",
         swift_package_resolved = "//:Package.resolved",
         swiftpm_model = "//:swiftpm_model.json",
+        swiftpm_model_macos = "//:swiftpm_model_macos.json",
         ios_plugin_defines = {
             "hosted_own": ["HOSTED_DEF=1"],
             "git_own": ["GIT_DEF=1"],
@@ -128,11 +129,13 @@ def _spoke_attr_parity_test_impl(ctx):
         },
     )
     swiftpm_own = hub_swiftpm_own(_mock_ctx(model_json), pub_tag)
+    swiftpm_own_macos = hub_swiftpm_own_macos(_mock_ctx(model_json), pub_tag)
 
     hub = struct(
         hub_name = "deps",
         pub_tag = pub_tag,
         has_standalone_swiftpm_model = False,
+        has_standalone_swiftpm_model_macos = False,
         apple_plugin_defines = pub_tag.ios_plugin_defines,
         apple_plugin_deps = pub_tag.ios_plugin_deps,
         windows_plugin_link_libs = {
@@ -196,6 +199,7 @@ def _spoke_attr_parity_test_impl(ctx):
         hosted_rule = lambda **kw: emitted["hosted"].update({kw["package_name"]: kw}),
         git_rule = lambda **kw: emitted["git"].update({kw["package_name"]: kw}),
         path_rule = lambda **kw: emitted["path"].update({kw["package_name"]: kw}),
+        swiftpm_own_macos = swiftpm_own_macos,
     )
 
     asserts.equals(env, ["hosted_own"], sorted(emitted["hosted"].keys()))
@@ -205,7 +209,9 @@ def _spoke_attr_parity_test_impl(ctx):
     for kind, pkg in [("hosted", "hosted_own"), ("git", "git_own"), ("path", "path_own")]:
         attrs = emitted[kind][pkg]
         asserts.equals(env, swiftpm_own[pkg], attrs["swiftpm_own"], "%s:%s swiftpm_own" % (kind, pkg))
+        asserts.equals(env, swiftpm_own_macos[pkg], attrs["swiftpm_own_macos"], "%s:%s swiftpm_own_macos" % (kind, pkg))
         asserts.equals(env, True, attrs["has_swiftpm_model"], "%s:%s has_swiftpm_model" % (kind, pkg))
+        asserts.equals(env, True, attrs["has_swiftpm_model_macos"], "%s:%s has_swiftpm_model_macos" % (kind, pkg))
         asserts.equals(env, "@deps//:ios_native_deps.json", attrs["ios_native_deps"])
         asserts.equals(env, pub_tag.ios_plugin_deps[pkg], attrs["plugin_native_deps"])
         asserts.equals(env, pub_tag.ios_plugin_defines[pkg], attrs["plugin_defines"])

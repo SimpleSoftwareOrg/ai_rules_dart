@@ -863,6 +863,41 @@ macos_application(
 
 </details>
 
+#### macOS plugins with Swift Package Manager
+
+macOS plugins that ship a `Package.swift` (under `macos/<name>` or `darwin/<name>`) can be pinned
+into `swiftpm_model_macos.json` and built without running SwiftPM at build time, alongside an app's
+iOS `swiftpm_model.json`:
+
+```starlark
+# BUILD.bazel
+load("@rules_flutter//flutter:macos.bzl", "flutter_macos_app", "flutter_swiftpm_pin")
+
+flutter_swiftpm_pin(
+    name = "swiftpm_pin_macos",
+    platform = "macos",
+)
+```
+
+```starlark
+# MODULE.bazel
+flutter.swiftpm_model(model = "//:swiftpm_model_macos.json")
+flutter.pub(
+    name = "deps",
+    lock = "//:pubspec.lock",
+    swiftpm_model_macos = "//:swiftpm_model_macos.json",
+)
+```
+
+Run `bazel run //:swiftpm_pin_macos` on macOS with Xcode to write `swiftpm_model_macos.json`, and
+`bazel run //:swiftpm_pin_macos -- --check` (including on Linux without Swift) to verify it matches
+`pubspec.lock`, `macos/Runner.xcworkspace/xcshareddata/swiftpm/Package.resolved`, and each plugin's
+manifests. A package pinned at the same version in both `swiftpm_model` and `swiftpm_model_macos`
+is fetched once; binary targets select `macos-arm64_x86_64` and dynamic frameworks are embedded
+under `Contents/Frameworks` with version links and signatures. Package resource bundles on macOS
+are refused by name until `#566`, and podspec-only plugins with external `s.dependency` pods remain
+out of scope until `#693`. See [docs/swiftpm-user-guide.md](docs/swiftpm-user-guide.md#macos-plugins).
+
 ### iOS
 
 Requires Xcode. Run `flutter create --platforms=ios .` first so `ios/Runner/` exists, and add `flutter_ios_engine` to `use_repo`.

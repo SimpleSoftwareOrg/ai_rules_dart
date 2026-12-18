@@ -344,6 +344,7 @@ bzl_library(
         "//flutter/private:flutter_macos_registrant",
         "//flutter/private:flutter_plist_merge",
         "//flutter/private:macos_app",
+        "//flutter/private:swiftpm_pin",
         "@bazel_skylib//rules:expand_template",
         "@rules_swift//swift",
     ],

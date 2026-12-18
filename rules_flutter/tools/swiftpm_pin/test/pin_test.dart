@@ -763,4 +763,154 @@ void main() {
       expect(onlyFfi.err, isNot(contains('skipped iOS plugins')));
     },
   );
+
+  test(
+    '--platform macos pins macOS plugins, reads macOS paths, ignores apple_model.json, and writes swiftpm_model_macos.json',
+    () async {
+      // Remove ios plugin Package.swift and wire macos plugin alongside an apple_model.json that
+      // would overlap on iOS.
+      File(
+        p.join(f.app, 'apple_model.json'),
+      ).writeAsStringSync(
+        '{"pods": {"LibA": {"source": {"git": "https://example.com/lib-a"}}}}',
+      );
+      Directory(p.join(f.root.path, 'app/mac_plugin/macos/mac_plugin'))
+          .createSync(
+            recursive: true,
+          );
+      File(
+        p.join(f.root.path, 'app/mac_plugin/macos/mac_plugin/Package.swift'),
+      ).writeAsStringSync(
+        '// swift-tools-version: 5.9\nimport PackageDescription\n',
+      );
+      Directory(p.join(f.root.path, 'app/mac_pod_plugin/macos')).createSync(
+        recursive: true,
+      );
+      File(p.join(f.app, '.flutter-plugins-dependencies')).writeAsStringSync(
+        jsonEncode({
+          'plugins': {
+            'ios': [
+              {
+                'name': 'fake_plugin',
+                'path': p.join(f.root.path, 'app/plugin/'),
+              },
+            ],
+            'macos': [
+              {
+                'name': 'mac_plugin',
+                'path': p.join(f.root.path, 'app/mac_plugin/'),
+              },
+              {
+                'name': 'mac_pod_plugin',
+                'path': p.join(f.root.path, 'app/mac_pod_plugin/'),
+              },
+            ],
+          },
+        }),
+      );
+      File(p.join(f.app, 'pubspec.lock')).writeAsStringSync('''
+packages:
+  mac_plugin:
+    dependency: "direct main"
+    description:
+      name: mac_plugin
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.4.0"
+''');
+      Directory(
+        p.join(
+          f.app,
+          'macos/Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage',
+        ),
+      ).createSync(recursive: true);
+      File(
+        p.join(
+          f.app,
+          'macos/Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage/Package.swift',
+        ),
+      ).writeAsStringSync('// generated macos\n');
+      final String macResolved = p.join(
+        f.app,
+        'macos/Runner.xcworkspace/xcshareddata/swiftpm/Package.resolved',
+      );
+      Directory(p.dirname(macResolved)).createSync(recursive: true);
+      File(f.resolved).copySync(macResolved);
+
+      final stubData = Directory(p.join(f.root.path, 'stub_data'))
+        ..createSync(recursive: true);
+      for (final FileSystemEntity entity in Directory(testdata()).listSync()) {
+        if (entity is File) {
+          entity.copySync(p.join(stubData.path, p.basename(entity.path)));
+        }
+      }
+      File(p.join(stubData.path, 'mac_plugin.dump.json')).writeAsStringSync(
+        jsonEncode({
+          'name': 'mac_plugin',
+          'toolsVersion': {'_version': '5.9.0'},
+          'targets': [
+            {
+              'name': 'mac_plugin',
+              'type': 'regular',
+              'path': 'Sources/mac_plugin',
+              'dependencies': [
+                {
+                  'product': [
+                    'LibA',
+                    'LibA',
+                    null,
+                    {
+                      'platformNames': ['macos'],
+                    },
+                  ],
+                },
+              ],
+              'settings': <Object?>[],
+              'resources': <Object?>[],
+            },
+          ],
+          'products': [
+            {
+              'name': 'mac-plugin',
+              'targets': ['mac_plugin'],
+              'type': {
+                'library': ['automatic'],
+              },
+            },
+          ],
+        }),
+      );
+      File(p.join(stubData.path, 'mac_plugin.describe.json')).writeAsStringSync(
+        jsonEncode({
+          'name': 'mac_plugin',
+          'targets': <Object?>[],
+        }),
+      );
+      final RunResult run = await f.run(
+        ['--platform', 'macos'],
+        env: {'STUB_DATA': stubData.path},
+      );
+      expect(run.code, 0, reason: run.err);
+      expect(
+        run.err,
+        contains(
+          'skipped macOS plugins without Package.swift: mac_pod_plugin.',
+        ),
+      );
+      expect(run.err, isNot(contains('apple_pin')));
+      final String macOut = p.join(f.app, 'swiftpm_model_macos.json');
+      expect(File(macOut).existsSync(), isTrue);
+      final decoded =
+          jsonDecode(File(macOut).readAsStringSync()) as Map<String, Object?>;
+      expect(
+        (decoded['roots']! as Map)['flutter_pub:mac_plugin'],
+        'macos/mac_plugin',
+      );
+      final RunResult checked = await f.run(
+        ['--platform', 'macos', '--check'],
+        swift: false,
+      );
+      expect(checked.code, 0, reason: checked.err);
+    },
+  );
 }

@@ -26,6 +26,26 @@ def read_swiftpm_model_if_present(module_ctx, label):
     text = module_ctx.read(path) if path.exists else ""
     return (json.decode(text) or None) if text.strip() else None
 
+def _hub_swiftpm_own_from(module_ctx, model_label, checks_by_model = {}):
+    """Extract `plugins.<name>.own` JSON specs from a single model label."""
+    if not model_label:
+        return {}
+    model = read_swiftpm_model_if_present(module_ctx, model_label)
+    if model == None:
+        return {}
+
+    # `_declare_swiftpm_model_repos` validates and emits unknown-key warnings once per pin.
+    check_model(model, str(model_label), warn = False)
+    version_check = checks_by_model.get(str(model_label), "")
+    found = {}
+    for name, plugin in model["plugins"].items():
+        if "own" in plugin:
+            entry = {"own": plugin["own"], "root": model["roots"]["flutter_pub:" + name]}
+            if version_check:
+                entry["version_check"] = version_check
+            found[name] = json.encode(entry)
+    return found
+
 def hub_swiftpm_own(module_ctx, pub_tag, checks_by_model = {}):
     """The hub's plugin to JSON of the plugin's `own` package and the directory it lies in, from its `swiftpm_model`.
 
@@ -37,25 +57,13 @@ def hub_swiftpm_own(module_ctx, pub_tag, checks_by_model = {}):
     Returns:
       Dict mapping plugin name to JSON-encoded `{"own": ..., "root": ..., ...}`.
     """
-    if not pub_tag.swiftpm_model:
-        return {}
-    model = read_swiftpm_model_if_present(module_ctx, pub_tag.swiftpm_model)
-    if model == None:
-        return {}
+    return _hub_swiftpm_own_from(module_ctx, pub_tag.swiftpm_model, checks_by_model)
 
-    # `_declare_swiftpm_model_repos` validates and emits unknown-key warnings once per pin.
-    check_model(model, str(pub_tag.swiftpm_model), warn = False)
-    version_check = checks_by_model.get(str(pub_tag.swiftpm_model), "")
-    found = {}
-    for name, plugin in model["plugins"].items():
-        if "own" in plugin:
-            entry = {"own": plugin["own"], "root": model["roots"]["flutter_pub:" + name]}
-            if version_check:
-                entry["version_check"] = version_check
-            found[name] = json.encode(entry)
-    return found
+def hub_swiftpm_own_macos(module_ctx, pub_tag, checks_by_model = {}):
+    """The hub's plugin to JSON of the plugin's `own` package from `swiftpm_model_macos`."""
+    return _hub_swiftpm_own_from(module_ctx, getattr(pub_tag, "swiftpm_model_macos", None), checks_by_model)
 
-def flutter_spoke_attrs(hub, name, graph, hook_settings, swiftpm_own = {}):
+def flutter_spoke_attrs(hub, name, graph, hook_settings, swiftpm_own = {}, swiftpm_own_macos = {}):
     """The attributes every Flutter package repository of the hub shares, plus its own native, cycle and hook ones.
 
     Args:
@@ -64,6 +72,7 @@ def flutter_spoke_attrs(hub, name, graph, hook_settings, swiftpm_own = {}):
       graph: Planned hub dependency graph struct (`raw`, `kept`, `sccs`).
       hook_settings: Per-package hook settings dict.
       swiftpm_own: Mapping of plugin name to JSON-encoded `swiftpm_own` spec.
+      swiftpm_own_macos: Mapping of plugin name to JSON-encoded `swiftpm_own_macos` spec.
 
     Returns:
       Dict of shared keyword arguments for a Flutter spoke repository rule.
@@ -75,6 +84,7 @@ def flutter_spoke_attrs(hub, name, graph, hook_settings, swiftpm_own = {}):
         plugin_name = name,
         has_standalone_swiftpm_model = hub.has_standalone_swiftpm_model,
         apple_plugin_deps = hub.apple_plugin_deps,
+        has_standalone_swiftpm_model_macos = getattr(hub, "has_standalone_swiftpm_model_macos", False),
     )
     win_libs = getattr(hub, "windows_plugin_link_libs", {})
     return dict(
@@ -90,7 +100,9 @@ def flutter_spoke_attrs(hub, name, graph, hook_settings, swiftpm_own = {}):
         ios_native_deps = swiftpm_attrs.ios_native_deps,
         plugin_native_deps = swiftpm_attrs.plugin_deps,
         has_swiftpm_model = swiftpm_attrs.has_swiftpm_model,
+        has_swiftpm_model_macos = swiftpm_attrs.has_swiftpm_model_macos,
         swiftpm_own = swiftpm_own.get(name, ""),
+        swiftpm_own_macos = swiftpm_own_macos.get(name, ""),
         pubspec_lock = pub_tag.lock,
         **hook_repo_attrs(hook_settings.get(name))
     )
@@ -104,7 +116,8 @@ def emit_hub_package_spokes(
         swiftpm_own,
         hosted_rule = flutter_pub_package,
         git_rule = flutter_pub_git_package,
-        path_rule = flutter_pub_path_package):
+        path_rule = flutter_pub_path_package,
+        swiftpm_own_macos = {}):
     """Declares hosted, git, and path non-SCC spoke repositories for one `flutter.pub` hub.
 
     Args:
@@ -117,6 +130,7 @@ def emit_hub_package_spokes(
       hosted_rule: Repository rule callable for hosted packages.
       git_rule: Repository rule callable for git packages.
       path_rule: Repository rule callable for path packages.
+      swiftpm_own_macos: Mapping of plugin name to JSON-encoded `swiftpm_own_macos` spec.
     """
     hub_name = hub.hub_name
 
@@ -131,7 +145,7 @@ def emit_hub_package_spokes(
                 url = plans[name]["archive_url"],
                 planned_deps = graph.raw[name],
                 deps = own_dep_labels(name, graph.kept[name], labels),
-                **flutter_spoke_attrs(hub, name, graph, hook_settings, swiftpm_own)
+                **flutter_spoke_attrs(hub, name, graph, hook_settings, swiftpm_own, swiftpm_own_macos)
             )
 
     for name in sorted(hub.git.keys()):
@@ -144,7 +158,7 @@ def emit_hub_package_spokes(
                 version = pkg.version,
                 planned_deps = graph.raw[name],
                 deps = own_dep_labels(name, graph.kept[name], labels),
-                **dict(git_attrs, **flutter_spoke_attrs(hub, name, graph, hook_settings, swiftpm_own))
+                **dict(git_attrs, **flutter_spoke_attrs(hub, name, graph, hook_settings, swiftpm_own, swiftpm_own_macos))
             )
 
     for name in sorted(hub.path_pkgs.keys()):
@@ -157,5 +171,5 @@ def emit_hub_package_spokes(
                 version = path_info.version,
                 planned_deps = graph.raw[name],
                 deps = own_dep_labels(name, graph.kept[name], labels),
-                **flutter_spoke_attrs(hub, name, graph, hook_settings, swiftpm_own)
+                **flutter_spoke_attrs(hub, name, graph, hook_settings, swiftpm_own, swiftpm_own_macos)
             )

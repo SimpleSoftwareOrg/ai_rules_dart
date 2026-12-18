@@ -45,25 +45,34 @@ def hub_scc_targets(merged_members):
         for member in sorted(merged_members)
     }
 
-def ios_native_deps_json(swift_package_product_deps):
+def ios_native_deps_json(swift_package_product_deps, macos_product_deps = None):
     """Renders the hub's `ios_native_deps.json`.
 
-    It holds the SwiftPM product mapping only.
+    It holds the SwiftPM product mapping only. When `macos_product_deps` is
+    provided, it is written alongside under `macos_swift_package_product_deps`
+    so iOS and macOS models stay isolated.
 
     Each label is already canonical (the extension serialised it from the
     module that wrote the tag), so a spoke's generated BUILD file can name it
     directly. Keys are sorted so the output is deterministic.
 
     Args:
-        swift_package_product_deps: `<identity>:<product>` to canonical label.
+        swift_package_product_deps: `<identity>:<product>` to canonical label for iOS.
+        macos_product_deps: Optional `<identity>:<product>` to canonical label for macOS.
 
     Returns:
         The file content.
     """
-    return json.encode({
+    payload = {
         "swift_package_product_deps": {key: swift_package_product_deps[key] for key in sorted(swift_package_product_deps)},
         "version": 1,
-    })
+    }
+    if macos_product_deps != None:
+        payload["macos_swift_package_product_deps"] = {
+            key: macos_product_deps[key]
+            for key in sorted(macos_product_deps)
+        }
+    return json.encode(payload)
 
 def hub_packages_bzl_content(hub_name, packages):
     """Renders the hub's `packages.bzl`, which an SDK package's BUILD file loads.

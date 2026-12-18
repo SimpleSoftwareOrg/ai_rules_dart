@@ -979,8 +979,8 @@ def _apple_swiftpm_pins(ctx, resolved_label, checksums_label, hub_name):
         return None, built.error
     return built.pins, None
 
-def _apple_swiftpm_product_deps(ctx, native_deps_label, hub_name):
-    """Read the hub's iOS native-deps mapping for one plugin's links.
+def _apple_swiftpm_product_deps(ctx, native_deps_label, hub_name, platform = "ios"):
+    """Read the hub's iOS/macOS native-deps mapping for one plugin's links.
 
     The label is a constant repository attribute of every pub spoke, but
     an unread label does not make a spoke depend on the file. This
@@ -993,6 +993,7 @@ def _apple_swiftpm_product_deps(ctx, native_deps_label, hub_name):
         ctx: The spoke's repository context.
         native_deps_label: The hub's `ios_native_deps` label, or None.
         hub_name: The `flutter.pub` hub name, for messages.
+        platform: `"ios"` or `"macos"`.
 
     Returns:
         `(product_deps, error)`: the hub's `<identity>:<product>` -> label
@@ -1006,7 +1007,7 @@ def _apple_swiftpm_product_deps(ctx, native_deps_label, hub_name):
             "flutter.pub hub {hub}: its iOS native-deps file {label} is " +
             "missing: regenerate the hub."
         ).format(hub = repr(hub_name), label = label)
-    built = read_ios_native_deps(ctx.read(native_deps_label), label, hub_name)
+    built = read_ios_native_deps(ctx.read(native_deps_label), label, hub_name, platform = platform)
     if not built.ok:
         return None, built.error
     return built.product_deps, None
@@ -1091,7 +1092,7 @@ def _detect_apple_swiftpm_platform(
         if not prepared.products:
             continue
         if product_deps == None:
-            product_deps, error = _apple_swiftpm_product_deps(ctx, native_deps_label, hub_name)
+            product_deps, error = _apple_swiftpm_product_deps(ctx, native_deps_label, hub_name, platform = platform)
             if error:
                 return apple_refused(errors, platform, error)
         selected = _apple_swiftpm_labels_for_products(

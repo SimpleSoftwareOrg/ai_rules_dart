@@ -280,6 +280,25 @@ def _product_deps_impl(ctx):
 
 _product_deps_test = unittest.make(_product_deps_impl)
 
+def _macos_conditions_impl(ctx):
+    env = unittest.begin(ctx)
+    model = _model()
+    model["packages"]["pkg"]["targets"]["Native"]["settings"] = [
+        {"tool": "c", "kind": "define", "name": "MAC_ONLY", "when": {"platforms": ["macos"]}},
+        {"tool": "c", "kind": "define", "name": "IOS_ONLY", "when": {"platforms": ["ios"]}},
+    ]
+    model["packages"]["pkg"]["targets"]["Swifty"]["deps"] = [
+        {"package": "lib", "product": "Lib", "when": {"platforms": ["macos"]}},
+    ]
+    built = _build(model)
+    asserts.true(env, built.ok, built.error)
+    asserts.true(env, "\"@platforms//os:macos\": [\n            \"-DMAC_ONLY\"" in built.text, built.text)
+    asserts.true(env, "\"@platforms//os:ios\": [\n            \"-DIOS_ONLY\"" in built.text, built.text)
+    asserts.true(env, "\"@platforms//os:macos\": [\n            \"@swift_lib_" + _SHA_B + "//:Lib\"" in built.text, built.text)
+    return unittest.end(env)
+
+_macos_conditions_test = unittest.make(_macos_conditions_impl)
+
 def swiftpm_reader_test_suite(name):
     unittest.suite(
         name,
@@ -293,4 +312,5 @@ def swiftpm_reader_test_suite(name):
         partial.make(_in_package_search_path_test, size = "small"),
         partial.make(_swift_header_test, size = "small"),
         partial.make(_swift_c_settings_test, size = "small"),
+        partial.make(_macos_conditions_test, size = "small"),
     )
