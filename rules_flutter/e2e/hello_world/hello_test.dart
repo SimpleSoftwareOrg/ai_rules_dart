@@ -7,18 +7,22 @@ library;
 
 import 'dart:ui' show Color, Offset, Rect;
 
+import 'package:flutter_test/flutter_test.dart';
+
 void main() {
-  // Verify dart:ui types resolve and non-native constructors work.
-  const color = Color(0xFF00FF00);
-  const rect = Rect.fromLTWH(0, 0, 100, 100);
-  const offset = Offset(10, 20);
+  test('dart:ui types resolve and work', () {
+    // Verify dart:ui types resolve and non-native constructors work.
+    const color = Color(0xFF00FF00);
+    const rect = Rect.fromLTWH(0, 0, 100, 100);
+    const offset = Offset(10, 20);
 
-  assert(color.toARGB32() == 0xFF00FF00, 'Color lost its ARGB value');
-  assert(rect.width == 100, 'Rect.fromLTWH computed the wrong width');
-  assert(offset.dx == 10, 'Offset lost its dx');
+    assert(color.toARGB32() == 0xFF00FF00, 'Color lost its ARGB value');
+    assert(rect.width == 100, 'Rect.fromLTWH computed the wrong width');
+    assert(offset.dx == 10, 'Offset lost its dx');
 
-  // The line below is this test's only observable output, so `print` is its
-  // reporting channel rather than a stray debugging statement.
-  // ignore: avoid_print
-  print('Flutter test passed: dart:ui types available');
+    // The line below is this test's only observable output, so `print` is its
+    // reporting channel rather than a stray debugging statement.
+    // ignore: avoid_print
+    print('Flutter test passed: dart:ui types available');
+  });
 }

@@ -11,8 +11,9 @@ Pins that:
   secret values from the files stay out of the argv;
 - without `defines_files`, no defines file reaches the compile and the argv is
   unchanged from the baseline;
-- the Android integration-test app still runs its own `FlutterDefinesFiles`
-  action, and its flagfile also comes before the explicit defines.
+- the Android integration-test app turns `defines_files` into the same
+  `dart_defines` target (`<app>_dart_defines`) and consumes its `.dart_defines`
+  file in its modular compile.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
@@ -54,22 +55,6 @@ def _kernel_action(env):
         1,
         len(actions),
         "expected one kernel compile of the app's sources, got %s" %
-        [action.mnemonic for action in actions],
-    )
-    return actions[0] if actions else None
-
-def _defines_files_action(env):
-    """The target's FlutterDefinesFiles action."""
-    actions = [
-        action
-        for action in analysistest.target_actions(env)
-        if action.mnemonic == "FlutterDefinesFiles"
-    ]
-    asserts.equals(
-        env,
-        1,
-        len(actions),
-        "expected one FlutterDefinesFiles action, got %s" %
         [action.mnemonic for action in actions],
     )
     return actions[0] if actions else None
@@ -154,45 +139,20 @@ def _no_defines_files_test_impl(ctx):
     return analysistest.end(env)
 
 def _android_it_defines_files_test_impl(ctx):
-    """Android flutter_integration_test forwards defines_files to its app kernel compile."""
-    env = analysistest.begin(ctx)
-    df_action = _defines_files_action(env)
-    kernel_act = _kernel_action(env)
-    if df_action and kernel_act:
-        df_inputs = _action_paths(df_action)
-        asserts.true(
-            env,
-            any([p.endswith(_JSON_FILE) for p in df_inputs]),
-            "expected JSON file in Android app FlutterDefinesFiles inputs, got %s" % df_inputs,
-        )
-        generated_flagfile = [f.path for f in df_action.outputs.to_list()][0]
-        k_inputs = _action_paths(kernel_act)
-        asserts.true(
-            env,
-            generated_flagfile in k_inputs,
-            "expected generated flagfile %s in Android app kernel inputs, got %s" % (generated_flagfile, k_inputs),
-        )
-        argv = kernel_act.argv
-        asserts.true(
-            env,
-            "@" + generated_flagfile in argv,
-            "expected @%s in Android app kernel argv, got %s" % (generated_flagfile, argv),
-        )
-        for arg in argv:
-            asserts.false(
-                env,
-                "secret_from_json" in arg,
-                "secret value leaked into Android app kernel argv %s" % arg,
-            )
+    """Android flutter_integration_test forwards defines_files via dart_defines."""
+    return _defines_files_test_impl(ctx)
 
-        # Behaviour, not layout: the JSON file and `defines` both set
-        # OVERRIDDEN, and the front end takes the last `-D` of a key, so this
-        # order is what makes the explicit value win.
-        asserts.true(
-            env,
-            argv.index("@" + generated_flagfile) < argv.index("-D" + _OVERRIDDEN_DEFINE),
-            "expected the generated flagfile before the explicit define in Android app kernel argv",
-        )
+def _android_it_dart_defines_action_test_impl(ctx):
+    """The generated `dart_defines` target for an Android integration test parses its JSON input."""
+    env = analysistest.begin(ctx)
+    actions = [a for a in analysistest.target_actions(env) if a.mnemonic == "FlutterDartDefines"]
+    asserts.equals(env, 1, len(actions), "expected one FlutterDartDefines action")
+    if actions:
+        inputs = _action_paths(actions[0])
+        asserts.true(env, any([p.endswith(_JSON_FILE) for p in inputs]), "expected %s in inputs, got %s" % (_JSON_FILE, inputs))
+        outputs = [f.path for f in actions[0].outputs.to_list()]
+        asserts.equals(env, 1, len(outputs), "expected one output, got %s" % outputs)
+        asserts.true(env, outputs[0].endswith(".dart_defines"), "unexpected output %s" % outputs)
     return analysistest.end(env)
 
 _DBG = {
@@ -213,6 +173,7 @@ _android_it_defines_files_test = analysistest.make(
     _android_it_defines_files_test_impl,
     config_settings = _DBG,
 )
+_android_it_dart_defines_action_test = analysistest.make(_android_it_dart_defines_action_test_impl)
 
 def defines_files_test_suite(name):
     """Fixtures and analysis tests for defines_files.
@@ -275,6 +236,19 @@ def defines_files_test_suite(name):
     )
 
     flutter_integration_test(
+        name = "_defines_files_android_it_testonly",
+        package_name = _PACKAGE,
+        android_app = stub_android_app,
+        platform = "android",
+        srcs = [_MAIN],
+        defines = [_VISIBLE_DEFINE, _OVERRIDDEN_DEFINE],
+        defines_files = [":_defines_files_fixture_json"],
+        deps = ["//flutter/tests/linux_integration_dep:flutter_test_dep"],
+        testonly = True,
+        tags = ["manual"],
+    )
+
+    flutter_integration_test(
         name = "_defines_files_android_it_baseline",
         package_name = _PACKAGE,
         android_app = stub_android_app,
@@ -309,6 +283,18 @@ def defines_files_test_suite(name):
         target_compatible_with = HOST_COMPATIBLE,
         target_under_test = ":___defines_files_android_it_app",
     )
+    _android_it_defines_files_test(
+        name = name + "_android_integration_testonly_forwards_defines_files",
+        size = "small",
+        target_compatible_with = HOST_COMPATIBLE,
+        target_under_test = ":___defines_files_android_it_testonly_app",
+    )
+    _android_it_dart_defines_action_test(
+        name = name + "_android_integration_dart_defines_parses_once",
+        size = "small",
+        target_compatible_with = HOST_COMPATIBLE,
+        target_under_test = ":___defines_files_android_it_app_dart_defines",
+    )
     _no_defines_files_test(
         name = name + "_android_integration_app_unchanged_without_defines_files",
         size = "small",
@@ -323,6 +309,8 @@ def defines_files_test_suite(name):
             ":" + name + "_dart_defines_parses_once",
             ":" + name + "_unchanged_without_defines_files",
             ":" + name + "_android_integration_app_forwards_defines_files",
+            ":" + name + "_android_integration_testonly_forwards_defines_files",
+            ":" + name + "_android_integration_dart_defines_parses_once",
             ":" + name + "_android_integration_app_unchanged_without_defines_files",
         ],
     )

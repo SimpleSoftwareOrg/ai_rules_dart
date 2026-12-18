@@ -47,9 +47,10 @@ def _apple_framework_modulemap_import_impl(ctx):
         cc_info = cc_common.merge_cc_infos(direct_cc_infos = [extra_cc], cc_infos = [cc_info])
     providers = [
         DefaultInfo(files = dep[DefaultInfo].files),
-        dep[AppleFrameworkImportInfo],
         cc_info,
     ]
+    if ctx.attr.forward_framework_import:
+        providers.append(dep[AppleFrameworkImportInfo])
     for provider in _OPTIONAL_PROVIDERS:
         if provider in dep:
             providers.append(dep[provider])
@@ -63,6 +64,12 @@ apple_framework_modulemap_import = rule(
             providers = [AppleFrameworkImportInfo, CcInfo],
             aspects = [swift_clang_module_aspect],
             doc = "The `rules_apple` framework import target whose module maps are bridged.",
+        ),
+        "forward_framework_import": attr.bool(
+            default = True,
+            doc = "Whether to re-export `AppleFrameworkImportInfo` from `dep`; " +
+                  "disable on Flutter engine framework wrappers so plugin resources " +
+                  "do not carry the release engine into app bundles.",
         ),
     },
     doc = "Re-exposes a framework import with its `.modulemap` files in `CcInfo` headers.",

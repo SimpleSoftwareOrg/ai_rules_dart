@@ -17,8 +17,8 @@ void main(List<String> args) {
   if (args.isEmpty) {
     usageError(
       'Expected subcommand: "patch", "stub", "fat", "verify", "copy-assets", '
-      '"assemble-macos-framework", "copy-files", "wrap-frameworks", or '
-      '"check-hook-frameworks".',
+      '"assemble-macos-framework", "copy-files", "copy-dsym", '
+      '"wrap-frameworks", or "check-hook-frameworks".',
     );
   }
   final String subcommand = args.first;
@@ -38,6 +38,8 @@ void main(List<String> args) {
       runAssembleMacosFramework(rest);
     case 'copy-files':
       runCopyFiles(rest);
+    case 'copy-dsym':
+      runCopyDsym(rest);
     case 'wrap-frameworks':
       runWrapFrameworks(rest);
     case 'check-hook-frameworks':
@@ -46,7 +48,7 @@ void main(List<String> args) {
       usageError(
         'Unknown subcommand "$subcommand". Expected "patch", "stub", "fat", '
         '"verify", "copy-assets", "assemble-macos-framework", "copy-files", '
-        '"wrap-frameworks", or "check-hook-frameworks".',
+        '"copy-dsym", "wrap-frameworks", or "check-hook-frameworks".',
       );
   }
 }

@@ -15,6 +15,9 @@ the app macro of `@rules_flutter//flutter:ios.bzl` taking its plugins from this 
 """
 
 # buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:pinned_sources.bzl", "pinned_source_error")
+
+# buildifier: disable=bzl-visibility
 load("@rules_dart//dart/pub/internal:yaml.bzl", "yaml_to_json")
 load("//flutter/private/swiftpm_model:mixed.bzl", "mixed_model_check", "mixed_unchecked_warning")
 load("//flutter/private/swiftpm_model:validate.bzl", "check_model")
@@ -186,6 +189,101 @@ def _sdk_plugin(shown, package, name, pod, pub, source):
         git = {},
     )
 
+def _normalize_git_path(path):
+    """Normalizes a git package's `path` subdirectory (`""` for the repository root)."""
+    if not path:
+        return ""
+    s = path.strip().replace("\\", "/")
+    for _ in range(len(s) + 1):
+        if s.startswith("./"):
+            s = s[2:]
+        elif s.endswith("/"):
+            s = s[:-1]
+        else:
+            break
+    return "" if s in ("", ".") else s
+
+def _is_scp_like(url):
+    colon = url.find(":")
+    if colon <= 1:
+        return False
+    seps = [i for i in [url.find("/"), url.find("\\")] if i != -1]
+    return (not seps) or colon < min(seps)
+
+def _normalize_posix_path(path):
+    leading_slash = path.startswith("/")
+    stack = []
+    for seg in path.split("/"):
+        if seg in ("", "."):
+            continue
+        if seg == ".." and stack and stack[-1] != "..":
+            stack.pop()
+        else:
+            stack.append(seg)
+    joined = "/".join(stack)
+    return ("/" + joined) if leading_slash else joined
+
+def _resolve_git_url(url, app):
+    """Resolves `app:` or relative git URLs against the app's directory; remote URLs stay verbatim."""
+    if url.startswith("app:"):
+        if not app.workspace:
+            return url
+        rel = url[len("app:"):]
+        parts = [part for part in [app.workspace.rstrip("/"), app.package, rel] if part]
+        return "file://" + _normalize_posix_path("/".join(parts))
+    if "://" in url or _is_scp_like(url) or url.startswith("/") or url.startswith("\\"):
+        return url
+    if len(url) >= 2 and url[1] == ":":
+        return url
+    if not app.workspace:
+        return url
+    parts = [part for part in [app.workspace.rstrip("/"), app.package, url] if part]
+    return "file://" + _normalize_posix_path("/".join(parts))
+
+def _matching_pub_package(source_path, pub_packages):
+    """The `(package, pub)` entry whose `dir` is the longest prefix match of `source_path`, or None."""
+    best_pkg = None
+    best_pub = None
+    best_len = -1
+    for package, pub in pub_packages.items():
+        d = pub["dir"]
+        if source_path == d or source_path.startswith(d + "/"):
+            if len(d) > best_len:
+                best_pkg = package
+                best_pub = pub
+                best_len = len(d)
+    if best_pkg == None:
+        return None
+    return (best_pkg, best_pub)
+
+def _git_plugin(shown, package, pub, source, app):
+    """Where the pod of a plugin from git (`pubspec.lock`) is built: one repo per `(url, resolved-ref)`."""
+    url = pub.get("url") or ""
+    resolved_ref = pub.get("resolved-ref") or ""
+    if not url or not resolved_ref:
+        return struct(error = "%s: the plugin %s is a git dependency of the app, and this pin does not record its git url and resolved-ref. Pin again with a current pin tool." % (shown, package))
+    err = pinned_source_error("git", package, pub.get("version", ""), resolved_ref = resolved_ref, rule = "apple_model")
+    if err:
+        return struct(error = "%s: %s" % (shown, err))
+    pkg_path = _normalize_git_path(pub.get("path"))
+    subpath = source["path"][len(pub["dir"]):]
+    if ".." in pkg_path.split("/") or ".." in subpath.split("/"):
+        return struct(error = "%s: the git plugin %s has an invalid path (%s)." % (shown, package, pkg_path or subpath))
+    pkg_root = "r/" + pkg_path if pkg_path else "r"
+    return struct(
+        key = "pub_git_%s@%s" % (url, resolved_ref),
+        error = None,
+        fetch = {
+            "kind": "pub_git",
+            "package": package,
+            "resolved_ref": resolved_ref,
+            "url": _resolve_git_url(url, app),
+            "version": pub.get("version", ""),
+        },
+        root = pkg_root + subpath,
+        git = {},
+    )
+
 def _fetch_of(shown, model, name, pod, app):
     """How Bazel fetches what CocoaPods downloaded for a pod.
 
@@ -198,17 +296,17 @@ def _fetch_of(shown, model, name, pod, app):
     """
     source = pod["source"]
     if "path" in source:
-        for package, pub in model["pub_packages"].items():
-            if source["path"] != pub["dir"] and not source["path"].startswith(pub["dir"] + "/"):
-                continue
+        matched = _matching_pub_package(source["path"], model["pub_packages"])
+        if matched:
+            package, pub = matched
             if pub["source"] == "path":
                 return _workspace_plugin(shown, package, name, pub, source, app)
             if pub["source"] == "git":
-                return struct(error = "%s: the plugin %s is a git dependency of the app. These rules build the pods of plugins from a pub server and of plugins taken by `path:` from the workspace; a plugin from git is not built from the model yet. Depend on it from a pub server, or by `path:` from a checkout inside the app's directory, and pin again." % (shown, package))
+                return _git_plugin(shown, package, pub, source, app)
             if pub["source"] == "sdk":
                 return _sdk_plugin(shown, package, name, pod, pub, source)
             if pub["source"] != "hosted":
-                return struct(error = "%s: the plugin %s is a %s dependency of the app. These rules build the pods of plugins from a pub server, of plugins of the Flutter SDK and of plugins taken by `path:` from the workspace; this kind is not built from the model yet." % (shown, package, pub["source"]))
+                return struct(error = "%s: the plugin %s is a %s dependency of the app. These rules build the pods of plugins from a pub server, of git plugins, of plugins of the Flutter SDK and of plugins taken by `path:` from the workspace; this kind is not built from the model yet." % (shown, package, pub["source"]))
             return struct(
                 key = "pub_" + package,
                 error = None,
@@ -216,7 +314,7 @@ def _fetch_of(shown, model, name, pod, app):
                 root = "r" + source["path"][len(pub["dir"]):],
                 git = {},
             )
-        fail("apple_model: %s: the pod %s comes from the path %s, which is no plugin of the app's pubspec.lock. These rules build pods from CocoaPods' sources, from hosted plugins and from plugins taken by `path:`; a pod of the app's own directory is not built from the model yet." % (shown, name, source["path"]))
+        fail("apple_model: %s: the pod %s comes from the path %s, which is no plugin of the app's pubspec.lock. These rules build pods from CocoaPods' sources, from hosted and git plugins and from plugins taken by `path:`; a pod of the app's own directory is not built from the model yet." % (shown, name, source["path"]))
     if "http" in source:
         return struct(
             key = source["http"],
@@ -344,7 +442,13 @@ def plan_pin(name, shown, model, app = struct(repo = "", package = "", workspace
         # a name has to be the same archive or commit.
         repository = "%s__%s" % (name, _clean(source.key.lower().removeprefix("https://").removesuffix(".tar.gz").removesuffix(".git")))
         group = groups.setdefault(repository, struct(fetch = source.fetch, git = source.git, key = source.key, pods = []))
-        if group.fetch.get("sha256") != source.fetch.get("sha256") or group.git.get("commit") != source.git.get("commit"):
+        if (
+            group.key.lower() != source.key.lower() or
+            group.fetch.get("kind") != source.fetch.get("kind") or
+            group.fetch.get("sha256") != source.fetch.get("sha256") or
+            group.git.get("commit") != source.git.get("commit") or
+            group.fetch.get("resolved_ref") != source.fetch.get("resolved_ref")
+        ):
             fail("apple_model: %s: the pods %s and %s name two sources whose repository names differ only in case, and they are not the same archive: %s and %s. A file system that ignores case (macOS) cannot hold both." % (shown, group.pods[0], pod_name, group.key, source.key))
         group.pods.append(pod_name)
         labels[pod_name] = "@%s//:%s" % (repository, pod_name)
@@ -402,13 +506,13 @@ def plan_pin(name, shown, model, app = struct(repo = "", package = "", workspace
 
     # A plugin of the app, as pub resolved it, and the pods CocoaPods installed from it. A plugin
     # that ships no podspec has none: Flutter's podhelper skips it.
-    plugins = {}
-    for package, pub in model["pub_packages"].items():
-        plugins[package] = sorted([
-            pod_name
-            for pod_name, pod in pods.items()
-            if pod["source"].get("path", "") == pub["dir"] or pod["source"].get("path", "").startswith(pub["dir"] + "/")
-        ])
+    plugins = {package: [] for package in model["pub_packages"]}
+    for pod_name, pod in pods.items():
+        matched = _matching_pub_package(pod["source"].get("path", ""), model["pub_packages"])
+        if matched:
+            plugins[matched[0]].append(pod_name)
+    for package in list(plugins.keys()):
+        plugins[package] = sorted(plugins[package])
 
     aggregates = {}
     for aggregate, target in targets.items():
@@ -432,6 +536,11 @@ def plan_pin(name, shown, model, app = struct(repo = "", package = "", workspace
         packages = packages,
         hub = {
             "aggregates": aggregates,
+            "plugin_refs": {
+                package: pub["resolved-ref"]
+                for package, pub in model["pub_packages"].items()
+                if pub.get("source") == "git" and pub.get("resolved-ref")
+            },
             "plugin_versions": {package: pub["version"] for package, pub in model["pub_packages"].items()},
             "engine": engine,
             "frameworks": sorted([p for p in pods if framework[p]]),
@@ -442,31 +551,44 @@ def plan_pin(name, shown, model, app = struct(repo = "", package = "", workspace
         },
     )
 
-def stale_plugins(pinned, locked):
-    """The plugins of a pin that the app's `pubspec.lock` has at another version, or not at all.
+def stale_plugins(pinned, locked, refs = {}):
+    """The plugins of a pin that the app's `pubspec.lock` has at another version or commit, or not at all.
 
     Args:
         pinned: The pin's plugins, name to the version it was written for (`pub_packages`).
         locked: The `packages` mapping of the app's `pubspec.lock`.
+        refs: The pin's git plugins, name to the `resolved-ref` commit it was written for.
 
     Returns:
-        One line per such plugin, naming both versions; empty when the pin fits the lock.
+        One line per such plugin, naming both versions or commits; empty when the pin fits the lock.
     """
     lines = []
     for plugin, version in sorted(pinned.items()):
         entry = locked.get(plugin)
         if entry == None:
             lines.append("%s %s (pubspec.lock has no such package)" % (plugin, version))
-        elif str(entry.get("version")) != version:
+            continue
+        if str(entry.get("version")) != version:
             lines.append("%s %s (pubspec.lock has %s)" % (plugin, version, entry.get("version")))
+        pinned_ref = refs.get(plugin)
+        is_git = entry.get("source") == "git"
+        desc = entry.get("description") if type(entry.get("description")) == "dict" else {}
+        now_ref = str(desc.get("resolved-ref")) if is_git and desc.get("resolved-ref") != None else None
+        if pinned_ref != None:
+            if not is_git:
+                lines.append("%s %s (pinned from git %s, pubspec.lock has %s)" % (plugin, version, pinned_ref, entry.get("source")))
+            elif now_ref != pinned_ref:
+                lines.append("%s %s %s (pubspec.lock has %s)" % (plugin, version, pinned_ref, now_ref))
+        elif is_git:
+            lines.append("%s %s (pinned as non-git, pubspec.lock has git %s)" % (plugin, version, now_ref))
     return lines
 
 def _stale(ctx):
     """Why the pin does not fit the app's `pubspec.lock`, or None.
 
-    The pin tool's `--check` compares the plugin list with its versions, the Podfile's checksum and
-    the pods' versions. Of these a build sees the first: here by version, and by name where the
-    app's Dart graph is analysed (`flutter_ios_model_application`).
+    The pin tool's `--check` compares the plugin list with its versions and git commits, the
+    Podfile's checksum and the pods' versions. Of these a build sees the first: here by version and
+    commit, and by name where the app's Dart graph is analysed (`flutter_ios_model_application`).
     """
     if not ctx.attr.lock:
         return None
@@ -475,7 +597,8 @@ def _stale(ctx):
         return None
     ctx.watch(path)
     locked = yaml_to_json(ctx, [path], [_shown(ctx.attr.lock)])[0].get("packages") or {}
-    lines = stale_plugins(json.decode(ctx.attr.hub)["plugin_versions"], locked)
+    hub = json.decode(ctx.attr.hub)
+    lines = stale_plugins(hub["plugin_versions"], locked, hub.get("plugin_refs", {}))
     if not lines:
         return None
     return "%s is stale: %s has other versions of the app's iOS plugins than it was written for:\n%s\n%s" % (

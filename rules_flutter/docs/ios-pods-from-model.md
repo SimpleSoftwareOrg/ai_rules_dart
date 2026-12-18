@@ -180,9 +180,9 @@ Pin again: `bazel run //:apple_pin`.
 ```
 
 Of the three things the pin step's `--check` compares (the plugin list, the Podfile's checksum, the
-pods' names and versions), a build sees the first: the plugins' versions where the hub is made, and
-their names where the app's Dart graph is analysed. It does not see the Podfile or `Podfile.lock`:
-an edited Podfile and a pod at another version are `--check`'s to find.
+pods' names and versions), a build sees the first: the plugins' versions and git commits where the
+hub is made, and their names where the app's Dart graph is analysed. It does not see the Podfile or
+`Podfile.lock`: an edited Podfile and a pod at another version are `--check`'s to find.
 
 A plugin that ships no podspec has no pod: CocoaPods skips it and a stock build registers none of
 its classes. The build names it and asks for it in `exclude_plugins`.
@@ -216,8 +216,8 @@ new version of a pod may come only from git.
   directory are refused.)
 - **Flutter SDK plugins** (`sdk: flutter`, such as `integration_test`, unless their podspec has a
   `prepare_command`; [details](apple-model.md#a-plugin-of-the-flutter-sdk-integration_test)): **yes**.
-- **Git plugins** (`git:` in `pubspec.lock`): **no** (refused; see `#676`). Workaround: check out the plugin
-  inside the app's directory and depend on it by `path:`.
+- **Git plugins** (`git:` in `pubspec.lock`, including `dependency_overrides` to git; fetched once per
+  `(url, resolved-ref)` commit without submodules): **yes**.
 - **Pods of the app's own directory** (local pods in `ios/Podfile` that are not a plugin of
   `pubspec.lock`): **no** (refused).
 

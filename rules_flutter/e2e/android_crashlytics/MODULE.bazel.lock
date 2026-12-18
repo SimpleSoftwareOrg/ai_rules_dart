@@ -689,6 +689,40 @@
         ],
         "sdk": "^3.12.0"
       },
+      "pub.plan.v1/hosted/firebase_performance/0.12.3/c451f186bc2a8ea823004840d1468b005ef4c9d83c5472bda025d5f61b0847a7/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/firebase_performance-0.12.3.tar.gz",
+        "deps": [
+          "firebase_core",
+          "firebase_core_platform_interface",
+          "firebase_performance_platform_interface",
+          "firebase_performance_web",
+          "flutter"
+        ],
+        "sdk": "^3.12.0"
+      },
+      "pub.plan.v1/hosted/firebase_performance_platform_interface/0.2.3+10/7c7ac146773c23e819720cb245229b08bce52f23e1ba8d6924688504aa0a7678/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/firebase_performance_platform_interface-0.2.3%2B10.tar.gz",
+        "deps": [
+          "_flutterfire_internals",
+          "firebase_core",
+          "flutter",
+          "meta",
+          "plugin_platform_interface"
+        ],
+        "sdk": "^3.12.0"
+      },
+      "pub.plan.v1/hosted/firebase_performance_web/0.1.11+16/d667f4a7e4f755c7ab0c8fb9a89e2265c103915cf526d1c375c5a8297953b9a0/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/firebase_performance_web-0.1.11%2B16.tar.gz",
+        "deps": [
+          "_flutterfire_internals",
+          "firebase_core",
+          "firebase_core_web",
+          "firebase_performance_platform_interface",
+          "flutter",
+          "flutter_web_plugins"
+        ],
+        "sdk": "^3.12.0"
+      },
       "pub.plan.v1/hosted/leak_tracker/11.0.2/33e2e26bdd85a0112ec15400c8cbffea70d0f9c3407491f672a2fad47915e2de/https://pub.dev": {
         "archive_url": "https://pub.dev/api/archives/leak_tracker-11.0.2.tar.gz",
         "deps": [

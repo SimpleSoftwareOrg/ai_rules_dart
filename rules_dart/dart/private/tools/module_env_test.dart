@@ -2,6 +2,7 @@
 // the shared compile's outputs runs again over what a failed attempt wrote,
 // and the paths it lists and copies stay readable past Windows' `MAX_PATH`.
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -66,6 +67,88 @@ void main() {
       'lib/src/geometry/generators/a.digest',
       'libraries',
     ]);
+    expect(
+      sameAsShared(
+        of,
+        kmod: '$out/m.kmod',
+        outline: '$out/m.koutline',
+        excluded: '$out/m.excluded',
+        digests: '$out/m.klib',
+      ),
+      isTrue,
+    );
+  });
+
+  test('copyShared and sameAsShared handle version 2 bundled k*.bin and index.json', () {
+    final root = '${tmp.path}/shared_v2';
+    write('$root/m.kmod/k0.bin', 'bundle0');
+    write('$root/m.kmod/k1.bin', 'bundle1');
+    write(
+      '$root/m.kmod/index.json',
+      jsonEncode({
+        'version': 2,
+        'sccs': [
+          {
+            'dill': '0.dill',
+            'defines': ['m/lib/a.dart'],
+            'imports': <String>[],
+            'bundle': 'k0.bin',
+            'offset': 0,
+            'length': 7,
+          },
+          {
+            'dill': '1.dill',
+            'defines': ['m/lib/b.dart'],
+            'imports': ['m/lib/a.dart'],
+            'bundle': 'k1.bin',
+            'offset': 0,
+            'length': 7,
+          },
+        ],
+      }),
+    );
+    write('$root/m.koutline/outline.dill', 'outline');
+    write('$root/m.koutline/index.json', '{"version": 2}');
+    write('$root/m.excluded', '');
+    write('$root/m.klib/lib/a.dart.digest', 'digest-a');
+    write('$root/m.klib/.libraries', 'm/lib/a.dart\n');
+    final FixupOf of = (
+      kmod: '$root/m.kmod',
+      outline: '$root/m.koutline',
+      excluded: '$root/m.excluded',
+      unused: '$root/m.unused',
+      envRecord: '$root/m.env',
+      digests: '$root/m.klib',
+    );
+    final out = '${tmp.path}/flavour_v2';
+    void copy() => copyShared(
+      of,
+      kmod: '$out/m.kmod',
+      outline: '$out/m.koutline',
+      excluded: '$out/m.excluded',
+      digests: '$out/m.klib',
+    );
+
+    copy();
+    File('$out/m.kmod/k0.bin').writeAsStringSync('corrupted');
+    expect(
+      sameAsShared(
+        of,
+        kmod: '$out/m.kmod',
+        outline: '$out/m.koutline',
+        excluded: '$out/m.excluded',
+        digests: '$out/m.klib',
+      ),
+      isFalse,
+    );
+
+    copy();
+    expect(File('$out/m.kmod/k0.bin').readAsStringSync(), 'bundle0');
+    expect(File('$out/m.kmod/k1.bin').readAsStringSync(), 'bundle1');
+    final decoded = jsonDecode(
+      File('$out/m.kmod/index.json').readAsStringSync(),
+    ) as Map<String, Object?>;
+    expect(decoded['version'], 2);
     expect(
       sameAsShared(
         of,

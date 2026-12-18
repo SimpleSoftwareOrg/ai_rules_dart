@@ -191,7 +191,9 @@ inert flutter rules_flutter/e2e/aar_host/*
 inert flutter rules_flutter/e2e/android_agp8/*
 inert flutter rules_flutter/e2e/android_agp812/*
 inert flutter rules_flutter/e2e/android_crashlytics/*
+inert flutter rules_flutter/e2e/android_kotlin_plugins/*
 inert flutter rules_flutter/e2e/android_example/*
+inert flutter rules_flutter/e2e/android_git_plugins/*
 inert flutter rules_flutter/e2e/android_gradle_fallback/*
 inert flutter rules_flutter/e2e/android_model_red/*
 inert flutter rules_flutter/e2e/android_modules/*

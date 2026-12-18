@@ -1,11 +1,12 @@
 """The `platform = "android"` rules and macro helpers of `flutter_integration_test`.
 
-Compiles the app and its in-app test, hands that Dart program to the app macro
-of the pinned Gradle model (`flutter_android_app` of the pin's `defs.bzl`), and
-runs the APK it builds in the hermetic headless emulator through
-`flutter_integration_test_runner`. The Android side (manifest, resources,
-plugins, application id) is the app's own Gradle project, as in
-`flutter test integration_test`.
+Writes an in-app bootstrap `.dart` entrypoint, builds the app with
+`flutter_application` (modular kernel in debug, whole-program AOT in profile),
+hands that Dart program to the app macro of the pinned Gradle model
+(`flutter_android_app` of the pin's `defs.bzl`), and runs the APK it builds in
+the hermetic headless emulator through `flutter_integration_test_runner`. The
+Android side (manifest, resources, plugins, application id) is the app's own
+Gradle project, as in `flutter test integration_test`.
 """
 
 load(
@@ -14,14 +15,9 @@ load(
 )
 load(
     "@rules_dart//dart:utils.bzl",
+    "collect_transitive_srcs",
     "derive_lib_root",
     "runfiles_path",
-)
-
-# buildifier: disable=bzl-visibility
-load(
-    "@rules_dart//dart/internal:utils.bzl",
-    "MODULAR_KERNEL_TOOLCHAINS",
 )
 load(
     "//flutter/private:app_entrypoint.bzl",
@@ -29,20 +25,13 @@ load(
 )
 load(
     "//flutter/private:common.bzl",
-    "COPY_TO_DIRECTORY_TOOLCHAINS",
-    "DEFINES_FILES_APPLICATION_ATTRS",
     "FLUTTER_DEPS_DOC",
+    "IntegrationBootstrapInfo",
     "KERNEL_COMPILE_ATTRS",
     "PLATFORM_CONSTRAINT_ATTRS",
 )
-load("//flutter/private:flutter_application.bzl", "flutter_application_info")
-load("//flutter/private:flutter_bundle.bzl", "app_version", "app_version_file")
-load("//flutter/private:flutter_info.bzl", "flutter_info_forward_aspect")
-load(
-    "//flutter/private:flutter_integration_android_app.bzl",
-    "ANDROID_APP_KWARG_KEYS",
-    "android_integration_app_kernel",
-)
+load("//flutter/private:flutter_application.bzl", _flutter_application = "flutter_application")
+load("//flutter/private:flutter_defines_files.bzl", _dart_defines = "dart_defines")
 load(
     "//flutter/private:flutter_integration_test_bootstrap.bzl",
     "make_android_integration_bootstrap_content",
@@ -50,153 +39,93 @@ load(
 load(
     "//flutter/private:flutter_integration_test_common.bzl",
     "COMMON_INTEGRATION_TEST_ATTRS",
-    "INTEGRATION_TEST_BUILD_ATTRS",
-    "integration_test_aot",
-    "integration_test_assets",
-    "integration_test_common_setup",
-    "integration_test_dart_sources",
     "integration_test_env",
-    "integration_test_native_assets",
-    "integration_test_native_libs",
     "integration_test_providers",
-    "integration_test_recorded_uses",
     "integration_test_runner_executable",
 )
 load(
     "//flutter/private:flutter_integration_test_ios.bzl",
+    "attached_l10n_paths",
     "exposes_package",
     "integration_test_suite_path",
     "resolve_main_and_srcs",
-)
-load(
-    "//flutter/private:flutter_kernel_module.bzl",
-    "MODULAR_KERNEL_ATTRS",
-    "flutter_kernel_module_aspect",
 )
 load("//flutter/private:layering_check.bzl", "LAYERING_CHECK_ASPECT", "LAYERING_CHECK_ATTRS", "LAYERING_CHECK_TOOLCHAINS")
 load("//flutter/private/android_model:rules.bzl", "RdfApkInfo")
 
 visibility(["//flutter/..."])
 
-def _android_integration_app_setup(ctx):
-    """Validates an Android app target and resolves its shared build inputs.
+def _flutter_android_integration_bootstrap_impl(ctx):
+    """Resolves the Android integration test entrypoint and writes its bootstrap."""
+    if not exposes_package(ctx.attr.deps, ["flutter_test"]):
+        fail((
+            "flutter_integration_test target {name} must depend on " +
+            "package:flutter_test. Add `@<hub>//:flutter_test` to deps."
+        ).format(name = ctx.label.name))
 
-    Args:
-        ctx: The rule context of the rule implementation that calls this helper.
-
-    Returns:
-        An `integration_test_common_setup` struct.
-    """
-    setup = integration_test_common_setup(ctx)
-    if not setup.is_debug and not setup.sdk.gen_snapshot:
-        fail(
-            "No target-compatible AOT gen_snapshot toolchain is registered for " +
-            "this host and Android target platform.",
-        )
-    return setup
-
-def _android_integration_app_sources(ctx, setup):
-    """Generates the Android bootstrap and registrant, and its package config.
-
-    Args:
-        ctx: The rule context of the rule implementation that calls this helper.
-        setup: The `_android_integration_app_setup` struct.
-
-    Returns:
-        An `integration_test_dart_sources` struct.
-    """
+    entry_files, _extra_srcs = resolve_main_and_srcs(ctx)
+    package_name = ctx.attr.package_name or ctx.label.name
+    lib_root = derive_lib_root(ctx.label.workspace_root, ctx.label.package)
     test_entries = [
         struct(
-            import_uri = app_main_location(setup.package_name, setup.lib_root, f).uri,
+            import_uri = app_main_location(package_name, lib_root, f).uri,
             name = f.short_path,
         )
-        for f in setup.entry_files
+        for f in entry_files
     ]
-    content = make_android_integration_bootstrap_content(
-        has_integration_test = exposes_package(ctx.attr.deps, ["integration_test"]),
-        test_entries = test_entries,
-    )
-    return integration_test_dart_sources(ctx, setup, "android", content)
-
-def _android_integration_app_providers(ctx, setup, sources, native_assets, kernel_dill, aot_output, assets):
-    """The providers a compiled Android integration-test app returns.
-
-    Args:
-        ctx: The rule context of the rule implementation that calls this helper.
-        setup: The `_android_integration_app_setup` struct.
-        sources: The `_android_integration_app_sources` struct.
-        native_assets: The `integration_test_native_assets` struct.
-        kernel_dill: The compiled kernel File.
-        aot_output: The AOT `.so` File, or None in debug mode.
-        assets: The `flutter_assets` directory.
-
-    Returns:
-        The provider list.
-    """
-    native_libs = integration_test_native_libs(ctx)
-
-    # A test app: its version is its own attributes' or its pubspec's, never the flags'.
-    version = app_version(ctx)
-    default_files = [
-        assets,
-        sources.package_config.config_file,
-        native_assets.manifest,
-    ] + native_libs + native_assets.bundled
-    if aot_output:
-        default_files.append(aot_output)
-    if setup.is_debug:
-        default_files.append(kernel_dill)
-    return [
-        DefaultInfo(files = depset(default_files)),
-        flutter_application_info(
-            ctx,
-            setup.sdk,
-            mode = setup.mode,
-            version = version,
-            version_file = app_version_file(ctx, setup.sdk, version),
-            debug_info = None,
-            aot_output = aot_output,
-            aot_strip = setup.strip if aot_output != None else False,
-            kernel_dill = kernel_dill if setup.is_debug else None,
-            flutter_assets = assets,
-            native_libs = native_libs,
-            package_config = sources.package_config.config_file,
-            native_assets_manifest = native_assets.manifest,
-            bundled_code_assets = native_assets.bundled_code_assets,
-            bundled_data_assets = native_assets.data_assets,
-            apple_privacy_manifests = sources.plugins.apple_privacy_manifests,
-            plugins = sources.plugins.all_plugins,
-            apple_plugin_libraries = sources.plugins.apple_plugin_libraries,
-            linux_plugin_libraries = sources.plugins.linux_plugin_libraries,
-            windows_plugin_libraries = sources.plugins.windows_plugin_libraries,
+    has_integration_test = exposes_package(ctx.attr.deps, ["integration_test"])
+    bootstrap = ctx.actions.declare_file(ctx.label.name + ".dart")
+    ctx.actions.expand_template(
+        template = ctx.file._bootstrap_template,
+        output = bootstrap,
+        substitutions = make_android_integration_bootstrap_content(
+            has_integration_test = has_integration_test,
+            test_entries = test_entries,
         ),
+    )
+    excluded = dict(attached_l10n_paths(ctx))
+    if ctx.files.app_srcs:
+        # lint-allow: depset-flatten terminal: an integration bootstrap checks once which `app_srcs` are already owned by `deps`
+        dep_paths = {f.short_path: True for f in collect_transitive_srcs(ctx.attr.deps).to_list()}
+        for f in ctx.files.app_srcs:
+            if f.short_path in dep_paths:
+                excluded[f.short_path] = True
+    return [
+        DefaultInfo(files = depset([bootstrap])),
+        IntegrationBootstrapInfo(excluded_srcs = excluded),
     ]
 
-def _flutter_android_integration_app_impl(ctx):
-    """Compiles the Android integration-test app and returns its application info.
-
-    Args:
-        ctx: The rule context of the rule implementation that calls this helper.
-
-    Returns:
-        The provider list.
-    """
-    setup = _android_integration_app_setup(ctx)
-    native_assets = integration_test_native_assets(ctx)
-    sources = _android_integration_app_sources(ctx, setup)
-    recorded_uses = integration_test_recorded_uses(ctx, setup.sdk, setup.is_debug)
-    kernel_dill = android_integration_app_kernel(ctx, setup, sources, native_assets, recorded_uses)
-    aot_output = integration_test_aot(ctx, setup.sdk, kernel_dill, setup.is_debug, setup.strip)
-    assets = integration_test_assets(
-        ctx,
-        setup.sdk,
-        "android",
-        recorded_uses,
-        setup.is_debug,
-        native_assets,
-        kernel_dill,
-    )
-    return _android_integration_app_providers(ctx, setup, sources, native_assets, kernel_dill, aot_output, assets)
+_flutter_android_integration_bootstrap = rule(
+    implementation = _flutter_android_integration_bootstrap_impl,
+    attrs = {
+        "main": attr.label(
+            doc = "The integration test .dart entry point. Optional when `srcs` " +
+                  "contains a single `.dart` file.",
+            allow_single_file = [".dart"],
+        ),
+        "srcs": attr.label_list(
+            doc = "Integration test Dart source files.",
+            allow_files = [".dart"],
+        ),
+        "app_srcs": attr.label_list(
+            doc = "Dart source files for the application under test (e.g. `[\"lib/main.dart\"]`).",
+            allow_files = [".dart"],
+        ),
+        "package_name": attr.string(
+            doc = "Dart package name (from pubspec.yaml). Defaults to target name.",
+        ),
+        "deps": attr.label_list(
+            doc = FLUTTER_DEPS_DOC,
+            providers = [DartInfo],
+        ),
+        "_bootstrap_template": attr.label(
+            default = Label("//flutter/private/integration_test_bootstrap:android_bootstrap.dart.tpl"),
+            allow_single_file = True,
+            doc = "The Dart bootstrap program expanded into the app's bootstrap `.dart` file.",
+        ),
+    },
+    doc = "Resolves the Android integration test entrypoint and writes its bootstrap.",
+)
 
 def _android_integration_test_setup(ctx):
     """Validates an Android test target and resolves its run inputs.
@@ -249,6 +178,7 @@ def _flutter_android_integration_test_impl(ctx):
     setup = _android_integration_test_setup(ctx)
     executable = integration_test_runner_executable(ctx)
     workspace_name = ctx.workspace_name
+    snapshot_files = ctx.files._android_emulator_snapshot
     env = {
         "FLUTTER_INTEGRATION_TEST_PLATFORM": "android",
         "FLUTTER_INTEGRATION_TEST_ANDROID_APK": runfiles_path(setup.apk_file, workspace_name),
@@ -258,6 +188,8 @@ def _flutter_android_integration_test_impl(ctx):
         "FLUTTER_INTEGRATION_TEST_PATH": integration_test_suite_path(ctx, setup.entry_files),
         "FLUTTER_INTEGRATION_TEST_DECLARED_ENV": json.encode(ctx.attr.env),
     }
+    if snapshot_files:
+        env["FLUTTER_INTEGRATION_TEST_ANDROID_SNAPSHOT"] = runfiles_path(snapshot_files[0], workspace_name)
     tag_files = integration_test_env(ctx, env, setup.entry_files)
     providers = integration_test_providers(
         ctx,
@@ -275,7 +207,7 @@ def _flutter_android_integration_test_impl(ctx):
                 ctx.file._android_emulator,
                 ctx.file._android_adb,
                 # lint-allow: depset-flatten a runtime repository's own files, not a Dart closure
-            ] + tag_files + ctx.attr._android_runtime_all_files.files.to_list(),
+            ] + tag_files + snapshot_files + ctx.attr._android_runtime_all_files.files.to_list(),
         ),
     )
 
@@ -286,35 +218,6 @@ def _flutter_android_integration_test_impl(ctx):
     # `no-sandbox` runs just this test unsandboxed, as it effectively was under
     # `processwrapper-sandbox`; every other action stays on `linux-sandbox`.
     return providers + [testing.ExecutionInfo(ANDROID_TEST_EXECUTION_REQUIREMENTS)]
-
-_ANDROID_INTEGRATION_APP_ATTRS = dict(INTEGRATION_TEST_BUILD_ATTRS)
-_ANDROID_INTEGRATION_APP_ATTRS["main"] = COMMON_INTEGRATION_TEST_ATTRS["main"]
-_ANDROID_INTEGRATION_APP_ATTRS["package_name"] = COMMON_INTEGRATION_TEST_ATTRS["package_name"]
-_ANDROID_INTEGRATION_APP_ATTRS["app_srcs"] = COMMON_INTEGRATION_TEST_ATTRS["app_srcs"]
-_ANDROID_INTEGRATION_APP_ATTRS["tree_shake_icons"] = COMMON_INTEGRATION_TEST_ATTRS["tree_shake_icons"]
-_ANDROID_INTEGRATION_APP_ATTRS["profile"] = COMMON_INTEGRATION_TEST_ATTRS["profile"]
-_ANDROID_INTEGRATION_APP_ATTRS["flavor"] = attr.string(default = "", doc = "The application flavor.")
-_ANDROID_INTEGRATION_APP_ATTRS["deps"] = attr.label_list(
-    doc = FLUTTER_DEPS_DOC,
-    providers = [DartInfo],
-    aspects = [flutter_kernel_module_aspect, flutter_info_forward_aspect],
-)
-_ANDROID_INTEGRATION_APP_ATTRS["native_deps"] = attr.label_list(
-    doc = "Native shared library targets (cc_library) for dart:ffi bundled into lib/.",
-)
-
-# The app is built like a `flutter_application`, so it takes `defines_files`
-# (and the tool that parses them) and its kernel compile consumes the
-# generated flagfile. `define_flagfiles` stays off this rule.
-_ANDROID_INTEGRATION_APP_ATTRS["defines_files"] = DEFINES_FILES_APPLICATION_ATTRS["defines_files"]
-_ANDROID_INTEGRATION_APP_ATTRS["_defines_files_tool"] = DEFINES_FILES_APPLICATION_ATTRS["_defines_files_tool"]
-_ANDROID_INTEGRATION_APP_ATTRS.update(PLATFORM_CONSTRAINT_ATTRS)
-_ANDROID_INTEGRATION_APP_ATTRS.update(MODULAR_KERNEL_ATTRS)
-_ANDROID_INTEGRATION_APP_ATTRS["_bootstrap_template"] = attr.label(
-    default = Label("//flutter/private/integration_test_bootstrap:android_bootstrap.dart.tpl"),
-    allow_single_file = True,
-    doc = "The Dart bootstrap program expanded into the app's `_android_bootstrap.dart`.",
-)
 
 _ANDROID_INTEGRATION_TEST_ATTRS = {
     "apk": attr.label(
@@ -354,34 +257,13 @@ _ANDROID_INTEGRATION_TEST_ATTRS = {
         doc = "Every file of the headless Android runtime, made available in runfiles.",
         default = Label("@flutter_android_headless_runtime//:all_files"),
     ),
+    "_android_emulator_snapshot": attr.label(
+        doc = "Optional saved AVD snapshot directory when `--@rules_flutter//flutter:android_emulator_snapshot` is enabled.",
+        default = Label("//flutter/private:android_emulator_snapshot_maybe"),
+    ),
 }
 _ANDROID_INTEGRATION_TEST_ATTRS.update(PLATFORM_CONSTRAINT_ATTRS)
 _ANDROID_INTEGRATION_TEST_ATTRS.update(LAYERING_CHECK_ATTRS)
-
-_flutter_android_integration_app = rule(
-    implementation = _flutter_android_integration_app_impl,
-    attrs = _ANDROID_INTEGRATION_APP_ATTRS,
-    toolchains = [
-        "@rules_flutter//flutter:toolchain_type",
-        config_common.toolchain_type(
-            "@rules_flutter//flutter/private:product_tools_toolchain_type",
-            mandatory = False,
-        ),
-        config_common.toolchain_type(
-            "@rules_flutter//flutter/private:aot_toolchain_type",
-            mandatory = False,
-        ),
-        config_common.toolchain_type(
-            "@rules_flutter//flutter/private:font_subset_toolchain_type",
-            mandatory = False,
-        ),
-        config_common.toolchain_type(
-            "@rules_dart//dart:exec_tools_toolchain_type",
-            mandatory = False,
-        ),
-    ] + COPY_TO_DIRECTORY_TOOLCHAINS + MODULAR_KERNEL_TOOLCHAINS,
-    doc = "Compiles a Flutter Android application with an in-app integration test bootstrap.",
-)
 
 _flutter_android_integration_test = rule(
     implementation = _flutter_android_integration_test_impl,
@@ -391,8 +273,110 @@ _flutter_android_integration_test = rule(
     doc = "Runs a compiled Flutter Android integration test APK inside a hermetic, pinned headless Android emulator.",
 )
 
+# `flutter_application` attributes forwarded from `flutter_integration_test`.
+# `main`/`srcs`/`app_srcs` also feed the bootstrap rule; `defines_files` and
+# `define_flagfiles` are turned into a `dart_defines` target (matching public
+# `flutter_application`). `profile` is absent: `flutter_application` takes its
+# build mode from configuration, which the Android variant sets.
+ANDROID_APP_KWARG_KEYS = (
+    "srcs",
+    "main",
+    "app_srcs",
+    "pubspec",
+    "pubspec_srcs",
+    "pub_packages",
+    "asset_transformers",
+    "build_name",
+    "build_number",
+    "tree_shake_icons",
+    "track_widget_creation",
+    "language_version",
+    "defines",
+    "defines_files",
+    "define_flagfiles",
+    "dart_defines",
+    "native_deps",
+    "flavor",
+    "default_flavor",
+)
+
+_PASSTHROUGH_TO_TEST_KEYS = ("srcs", "main", "app_srcs", "language_version")
+
+def merge_android_app_srcs(user_main, bootstrap_srcs, bootstrap_app_srcs, resolve_label = None):
+    """Combines `main` (if not already present), `srcs`, and `app_srcs` for `flutter_application`.
+
+    Args:
+        user_main: The user's `main` attribute (string, Label, None, or `select()`).
+        bootstrap_srcs: The user's `srcs` list (or `select()`).
+        bootstrap_app_srcs: The user's `app_srcs` list (or `select()`).
+        resolve_label: Optional label-resolution function (such as
+            `native.package_relative_label`) used to compare `user_main` against
+            `srcs`/`app_srcs` without duplicating labels.
+
+    Returns:
+        A `struct(srcs, error)` where `error` is `None` on success or an error
+        message string when `user_main` is a `select()`.
+    """
+    if type(user_main) == "select":
+        return struct(
+            srcs = None,
+            error = "`main` cannot be a `select()` with `platform = \"android\"`.",
+        )
+    extra_main = []
+    if user_main != None:
+        if type(bootstrap_srcs) == "list" and type(bootstrap_app_srcs) == "list" and type(user_main) in ("string", "Label"):
+            norm = resolve_label or (lambda s: s)
+            existing = {
+                norm(s): True
+                for s in bootstrap_srcs + bootstrap_app_srcs
+                if type(s) in ("string", "Label")
+            }
+            if norm(user_main) not in existing:
+                extra_main = [user_main]
+        else:
+            extra_main = [user_main]
+    return struct(srcs = extra_main + bootstrap_srcs + bootstrap_app_srcs, error = None)
+
+def resolve_android_integration_variant(variant, profile):
+    """Resolves the Android Gradle variant for `flutter_integration_test`.
+
+    When `profile` is False, `variant` is returned unchanged. When `profile` is
+    True, `"debug"` maps to `"profile"`, flavored `"<flavor>Debug"` maps to
+    `"<flavor>Profile"`, and `"profile"` / `"<flavor>Profile"` stay unchanged.
+    Any other variant (such as `"release"` or `"<flavor>Release"`) produces an
+    error because a profile Dart snapshot cannot run on a non-profile engine.
+
+    Args:
+        variant: Requested `android_variant` string.
+        profile: Boolean `profile` attribute value (or `select()`, which fails).
+
+    Returns:
+        A `struct(variant, error)` where `error` is `None` on success or an
+        error message string on invalid input.
+    """
+    if type(profile) == "select":
+        return struct(
+            variant = None,
+            error = "`profile` cannot be a `select()` with `platform = \"android\"` " +
+                    "(the Android variant is chosen at macro expansion).",
+        )
+    if not profile:
+        return struct(variant = variant, error = None)
+    if variant == "debug":
+        return struct(variant = "profile", error = None)
+    if len(variant) > len("Debug") and variant.endswith("Debug"):
+        return struct(variant = variant.removesuffix("Debug") + "Profile", error = None)
+    if variant == "profile" or (len(variant) > len("Profile") and variant.endswith("Profile")):
+        return struct(variant = variant, error = None)
+    return struct(
+        variant = None,
+        error = "`profile = True` requires a debug or profile `android_variant` " +
+                "(`debug`, `<flavor>Debug`, `profile`, or `<flavor>Profile`), " +
+                "got %r." % variant,
+    )
+
 def declare_android_integration_test(name, package_name, deps, android_app, android_variant, kwargs):
-    """Declares the Android integration-test app and test targets.
+    """Declares the Android integration-test bootstrap, app, and test targets.
 
     Args:
         name: The test target's name.
@@ -400,7 +384,9 @@ def declare_android_integration_test(name, package_name, deps, android_app, andr
         deps: The merged dependencies.
         android_app: `flutter_android_app` of the pin's `defs.bzl` (the function), which builds
             the app's Android side from its Gradle model.
-        android_variant: The app variant to build, a debuggable one (`debug`, `devDebug`).
+        android_variant: The app variant to build (`debug`, `devDebug`, `profile`, `devProfile`).
+            When `profile = True`, debug variants map to their profile counterpart (`debug` ->
+            `profile`, `devDebug` -> `devProfile`).
         kwargs: The macro's extra attributes.
     """
     if android_app == None:
@@ -408,17 +394,64 @@ def declare_android_integration_test(name, package_name, deps, android_app, andr
               "from its Gradle model. Load `flutter_android_app` from the pin's `defs.bzl` " +
               "(`@android_model//:defs.bzl`) and pass `android_app = flutter_android_app`. " +
               "See docs/android-model.md.") % name)
+    resolved_variant = resolve_android_integration_variant(android_variant, kwargs.get("profile", False))
+    if resolved_variant.error != None:
+        fail("flutter_integration_test %s: %s" % (name, resolved_variant.error))
     helper_tags = ["manual"]
-    app_kwargs = {}
-    for k in ANDROID_APP_KWARG_KEYS:
-        if k in kwargs:
-            app_kwargs[k] = kwargs[k]
-
-    # The Dart program: the app with the in-app test bootstrap.
-    _flutter_android_integration_app(
-        name = "__%s_app" % name,
+    bootstrap_name = "__%s_bootstrap" % name
+    _flutter_android_integration_bootstrap(
+        name = bootstrap_name,
         package_name = package_name,
         deps = deps,
+        main = kwargs.get("main"),
+        srcs = kwargs.get("srcs") or [],
+        app_srcs = kwargs.get("app_srcs") or [],
+        tags = helper_tags,
+        visibility = ["//visibility:private"],
+    )
+
+    app_name = "__%s_app" % name
+    app_kwargs = {
+        k: kwargs[k]
+        for k in ANDROID_APP_KWARG_KEYS
+        if k in kwargs
+    }
+    defines_files = app_kwargs.pop("defines_files", None)
+    define_flagfiles = app_kwargs.pop("define_flagfiles", None)
+    if defines_files or define_flagfiles:
+        if app_kwargs.get("dart_defines"):
+            fail("%s: set `dart_defines` or `defines_files`/`define_flagfiles`, not both" % name)
+        _dart_defines(
+            name = app_name + "_dart_defines",
+            srcs = defines_files or [],
+            flagfiles = define_flagfiles or [],
+            tags = helper_tags,
+            visibility = ["//visibility:private"],
+        )
+        app_kwargs["dart_defines"] = ":" + app_name + "_dart_defines"
+
+    bootstrap_srcs = app_kwargs.pop("srcs", None) or []
+    bootstrap_app_srcs = app_kwargs.pop("app_srcs", None) or []
+    user_main = app_kwargs.pop("main", None)
+    merged_srcs = merge_android_app_srcs(
+        user_main,
+        bootstrap_srcs,
+        bootstrap_app_srcs,
+        resolve_label = native.package_relative_label,
+    )
+    if merged_srcs.error != None:
+        fail("flutter_integration_test %s: %s" % (name, merged_srcs.error))
+
+    # The Dart program: a `flutter_application` with the bootstrap as `main`.
+    _flutter_application(
+        name = app_name,
+        package_name = package_name,
+        main = ":" + bootstrap_name,
+        srcs = merged_srcs.srcs,
+        deps = deps,
+        # The generated bootstrap imports packages by design; the user's own
+        # sources are checked on `_flutter_android_integration_test` below.
+        features = ["-dart_layering_check"],
         tags = helper_tags,
         visibility = ["//visibility:private"],
         **app_kwargs
@@ -427,16 +460,17 @@ def declare_android_integration_test(name, package_name, deps, android_app, andr
     # The Android app around it, from the pin. The hermetic emulator is x86_64.
     app = android_app(
         name = "__%s_android" % name,
-        application = ":__%s_app" % name,
-        variant = android_variant,
+        application = ":" + app_name,
+        variant = resolved_variant.variant,
         abis = ["x86_64"],
+        tags = helper_tags,
         visibility = ["//visibility:private"],
     )
 
     test_kwargs = {
         k: v
         for k, v in kwargs.items()
-        if k not in ANDROID_APP_KWARG_KEYS or k in ("srcs", "main", "app_srcs", "language_version")
+        if (k not in ANDROID_APP_KWARG_KEYS and k != "profile") or k in _PASSTHROUGH_TO_TEST_KEYS
     }
 
     _flutter_android_integration_test(

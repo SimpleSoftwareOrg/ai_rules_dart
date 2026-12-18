@@ -287,8 +287,8 @@ silently discards every dependency's contribution.""",
         "near_plugins": "tuple[str]: The names of the plugins this target's direct dependencies declare. With `own_plugins`, what an application needs to tell which plugins its own pubspec depends on, without reading the closure.",
         "transitive_native_libs": "depset[File]: Shared libs from plugin native_deps, merged transitively.",
         "apple_plugin_libraries": "depset[struct]: Apple plugin swift_libraries. Each struct has: platform (str: 'macos' | 'ios'), label (Label), cc_info (CcInfo or None), swift_info (SwiftInfo or None), package (str: pub package name). Used by the runner aggregator to merge per-platform link/compile inputs.",
-        "linux_plugin_libraries": "depset[struct]: Linux plugin source bundles. Each struct has: label (Label), srcs (depset[File]), hdrs (depset[File]), include_dirs (depset[str]), package (str). The Linux runner folds these into its compile.",
-        "windows_plugin_libraries": "depset[struct]: Windows plugin source bundles. Each struct has: label (Label), srcs (depset[File]), hdrs (depset[File]), include_dirs (depset[str]), package (str). The Windows runner folds these into its compile.",
+        "linux_plugin_libraries": "depset[struct]: Linux plugin source bundles. Each struct has: label (Label), srcs (depset[File]), hdrs (depset[File]), include_dirs (depset[str]), package (str), cc_info (CcInfo or None), unsupported (tuple[str]). The Linux runner folds these into its compile and link.",
+        "windows_plugin_libraries": "depset[struct]: Windows plugin source bundles. Each struct has: label (Label), srcs (depset[File]), hdrs (depset[File]), include_dirs (depset[str]), package (str), linkopts (tuple[str]), unsupported (tuple[str]). The Windows runner folds these into its compile and link.",
         "apple_privacy_manifests": "depset[File]: Apple `PrivacyInfo.xcprivacy` files contributed by transitive plugins. Apple requires every framework to ship one since iOS 17.4 / macOS 14.4; the macOS / iOS application rules bundle them into `Contents/Resources/<pkg>/PrivacyInfo.xcprivacy` (or the iOS analog) so App Store submission's privacy aggregator picks them up.",
         "data_assets": "depset[FlutterDataAssetInfo]: Per-package Native Assets `DataAsset` declarations of the closure.",
     },
@@ -331,6 +331,7 @@ _APPLICATION_INFO_DEFAULTS = {
     "target_os": "",
     "target_cpu": "",
     "minimum_os_version": None,
+    "aot_object": None,
 }
 
 def _application_mode(fields):
@@ -400,6 +401,7 @@ description.""",
     fields = {
         "aot_output": "File or None: The AOT compiled native code (.so, .dylib, or .S). None in debug mode.",
         "aot_strip": "Required bool: whether gen_snapshot stripped this AOT output (`--strip`: `-c opt`, forced by `obfuscate`). `--no-strip` in `extra_gen_snapshot_options` disables stripping and reports False, and fails analysis with `obfuscate`. Pass False when there is no AOT output. The Apple framework rules drop the snapshot's local and stab symbols from the shipped App binary exactly then, the way `flutter build` runs `strip -x` on the dylib.",
+        "aot_object": "File or None: The unlinked Mach-O object (`--macho-object`) emitted beside an iOS `aot_output` when `--apple_generate_dsym` is set, carrying DWARF for `dsymutil` while `aot_output` keeps `N_OSO` stabs pointing at it. None in debug mode, on non-iOS platforms, or when `--apple_generate_dsym` is off. Default None.",
         "obfuscation_map": "File or None: The gen_snapshot obfuscation map (`--save-obfuscation-map`), written only when `obfuscate` is True in a non-debug build; fetch it with `--output_groups=obfuscation_map`. None otherwise.",
         "kernel_dill": "File or None: The kernel .dill file for JIT mode. None in release mode.",
         "flutter_assets": "File: The flutter_assets/ tree artifact.",
@@ -458,6 +460,8 @@ FlutterLinuxPluginInfo = provider(
         "srcs": "depset[File]: source files to compile.",
         "hdrs": "depset[File]: header files (made available on the include path).",
         "include_dirs": "depset[str]: relative include directories under the plugin package root.",
+        "cc_info": "CcInfo or None: merged C/C++ compilation and linking context from `deps`.",
+        "unsupported": "tuple[str]: diagnostic messages for CMake constructs that could not be statically resolved.",
     },
 )
 
@@ -467,5 +471,7 @@ FlutterWindowsPluginInfo = provider(
         "srcs": "depset[File]: source files to compile.",
         "hdrs": "depset[File]: header files (made available on the include path).",
         "include_dirs": "depset[str]: relative include directories under the plugin package root.",
+        "linkopts": "tuple[str]: Windows linker flags (for example system `.lib` names) collected for the runner link.",
+        "unsupported": "tuple[str]: diagnostic messages for CMake constructs that could not be statically resolved.",
     },
 )

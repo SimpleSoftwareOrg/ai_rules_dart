@@ -42,11 +42,17 @@ NEXT_BAZEL = "a forecast for the next Bazel: nightly and dispatch, never gates"
 WORKFLOWS = {
     "dart-ci.yaml": {
         "module": "rules_dart",
-        "not_needed": {"prebuilt-tools": DISPATCH, "apple-hooks": DISPATCH, "strict": NEXT_BAZEL, "last_rc": NEXT_BAZEL},
+        "not_needed": {
+            "prebuilt-tools": DISPATCH,
+            "apple-hooks": DISPATCH,
+            "strict": NEXT_BAZEL,
+            "last_rc": NEXT_BAZEL,
+            "last_rc-windows": NEXT_BAZEL,
+        },
         # job -> the job that holds the rest of its parts (test-windows-main: the Windows shards that run on main only)
         "together": {"test-windows": "test-windows-main"},
         # job -> the matrix key that numbers its parts
-        "targets": {"test": "shard", "test-windows": "shard", "flake-sweep": "part", "strict": "part", "last_rc": "part"},
+        "targets": {"test": "shard", "test-windows": "shard", "flake-sweep": "part", "strict": "part", "last_rc": "part", "last_rc-windows": "part"},
         # job -> (the `os` of its entries, {absent workspace: reason})
         "folders": {
             "test": ("ubuntu-latest", {}),
@@ -104,7 +110,14 @@ WORKFLOWS = {
     },
     "flutter-ci.yaml": {
         "module": "rules_flutter",
-        "not_needed": {"prebuilt-tools": DISPATCH, "apple-hooks": DISPATCH, "strict": NEXT_BAZEL, "last_rc": NEXT_BAZEL},
+        "not_needed": {
+            "prebuilt-tools": DISPATCH,
+            "apple-hooks": DISPATCH,
+            "strict": NEXT_BAZEL,
+            "last_rc": NEXT_BAZEL,
+            "last_rc-macos": NEXT_BAZEL,
+            "last_rc-windows": NEXT_BAZEL,
+        },
         "targets": {"unit-tests": "part", "flake-sweep": "part"},
         "folders": {"e2e-linux-android": (None, None), "e2e-linux-small": (None, None)},
         "elsewhere": {
