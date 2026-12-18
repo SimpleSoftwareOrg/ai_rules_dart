@@ -50,7 +50,12 @@ load(
     "name_key",
     "root_key",
 )
-load("//dart/private:dart_analyzer_summary.bzl", "BIG_ANALYSIS_MIN_SOURCES", "analysis_mnemonic")
+load(
+    "//dart/private:dart_analyzer_summary.bzl",
+    "BIG_ANALYSIS_MIN_SOURCES",
+    "analysis_execution_requirements",
+    "analysis_mnemonic",
+)
 load(
     "//dart/private:dart_kernel.bzl",
     "EXEC_TOOLS_TOOLCHAIN",
@@ -119,6 +124,18 @@ def _analysis_mnemonic_test_impl(ctx):
         asserts.equals(env, base, analysis_mnemonic(base, n - 1))
         asserts.equals(env, base + "Big", analysis_mnemonic(base, n))
         asserts.equals(env, base, analysis_mnemonic(base, 0))
+    asserts.equals(
+        env,
+        "DartAnalyze",
+        analysis_execution_requirements("DartAnalyzerSummary").get("worker-key-mnemonic"),
+        "small summary actions share the DartAnalyze worker pool",
+    )
+    for separate in ["DartAnalyzerSummaryBig", "DartAnalyze", "DartAnalyzeBig"]:
+        asserts.false(
+            env,
+            "worker-key-mnemonic" in analysis_execution_requirements(separate),
+            separate + " keeps its own separate worker pool",
+        )
     return unittest.end(env)
 
 _analysis_mnemonic_test = unittest.make(_analysis_mnemonic_test_impl)
