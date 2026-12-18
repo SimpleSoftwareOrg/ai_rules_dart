@@ -497,6 +497,26 @@
 @rules_dart//dart:utils.bzl dart_test_package attr runner LABEL mandatory
 @rules_dart//dart:utils.bzl dart_test_package attr snapshot LABEL default=None
 @rules_dart//dart:utils.bzl dart_test_package rule
+@rules_dart//dart:utils.bzl dart_test_runner_binary attr code_assets LABEL_LIST default=[]
+@rules_dart//dart:utils.bzl dart_test_runner_binary attr code_assets_from_deps BOOLEAN default=True
+@rules_dart//dart:utils.bzl dart_test_runner_binary attr compile_mode STRING default="exe"
+@rules_dart//dart:utils.bzl dart_test_runner_binary attr dart_compile_flags STRING_LIST default=[]
+@rules_dart//dart:utils.bzl dart_test_runner_binary attr data LABEL_LIST default=[]
+@rules_dart//dart:utils.bzl dart_test_runner_binary attr defines STRING_LIST default=[]
+@rules_dart//dart:utils.bzl dart_test_runner_binary attr deps LABEL_LIST default=[]
+@rules_dart//dart:utils.bzl dart_test_runner_binary attr language_version STRING default=""
+@rules_dart//dart:utils.bzl dart_test_runner_binary attr launcher BOOLEAN default=False
+@rules_dart//dart:utils.bzl dart_test_runner_binary attr link_modules BOOLEAN default=True
+@rules_dart//dart:utils.bzl dart_test_runner_binary attr main LABEL mandatory
+@rules_dart//dart:utils.bzl dart_test_runner_binary attr modular_kernel BOOLEAN default=True
+@rules_dart//dart:utils.bzl dart_test_runner_binary attr package LABEL default=None
+@rules_dart//dart:utils.bzl dart_test_runner_binary attr package_name STRING default=""
+@rules_dart//dart:utils.bzl dart_test_runner_binary attr record_use BOOLEAN default=False
+@rules_dart//dart:utils.bzl dart_test_runner_binary attr snapshot_launcher BOOLEAN default=True
+@rules_dart//dart:utils.bzl dart_test_runner_binary attr split_debug_info BOOLEAN default=False
+@rules_dart//dart:utils.bzl dart_test_runner_binary attr srcs LABEL_LIST default=[]
+@rules_dart//dart:utils.bzl dart_test_runner_binary attr use_compile_wrapper BOOLEAN default=True
+@rules_dart//dart:utils.bzl dart_test_runner_binary rule
 @rules_dart//dart:utils.bzl dart_test_runner_main rule
 @rules_dart//dart:utils.bzl dart_test_runner_snapshot attr runner LABEL mandatory
 @rules_dart//dart:utils.bzl dart_test_runner_snapshot attr training LABEL mandatory
@@ -649,6 +669,7 @@
 @rules_dart//dart:utils.bzl library_kernel_options param non_standalone default=False
 @rules_dart//dart:utils.bzl library_kernel_options param opaque mandatory
 @rules_dart//dart:utils.bzl library_kernel_options param rule_deps default=None
+@rules_dart//dart:utils.bzl library_kernel_options param test_vm default=False
 @rules_dart//dart:utils.bzl library_kernel_options param unused_inputs default=False
 @rules_dart//dart:utils.bzl library_kernel_sources function
 @rules_dart//dart:utils.bzl library_kernel_sources param lib_root mandatory
@@ -753,6 +774,7 @@ flag @rules_dart//dart:jit_snapshot_lock_timeout int_flag default=300
 flag @rules_dart//dart:library_vm_modules bool_flag default=True
 flag @rules_dart//dart:link_modules bool_flag default=True
 flag @rules_dart//dart:refused_dart_libraries refused_dart_libraries_flag default=[]
+flag @rules_dart//dart:test_module_aspect bool_flag default=False [experimental]
 flag @rules_dart//dart:test_runner_snapshot bool_flag default=True
 
 # Output groups (by hand): output_group <rule or macro> <group>

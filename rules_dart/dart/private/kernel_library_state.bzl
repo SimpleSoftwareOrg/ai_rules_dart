@@ -31,6 +31,19 @@ and is set wherever that provider is produced for a modular library.
     },
 )
 
+DartTestModuleInfo = provider(
+    doc = """The `dart.vm.product = false` module of a library that a test links.
+
+`dart_test_module_aspect` registers it below a test and the `package:test`
+runner while `//dart:test_module_aspect` is on, and only there, so a library
+that no test reaches registers nothing more.
+""",
+    fields = {
+        "kernel": "`DartKernelInfo`: the library compiled with `dart.vm.product` false, against its dependencies' test modules.",
+        "has_cross": "bool: `DartKernelCycleInfo.has_cross` of that module, for a target whose own `DartKernelCycleInfo` this aspect does not see.",
+    },
+)
+
 def library_module_inputs(rule_attr, rule_files, dart_info):
     """The module inputs a `dart_library` target states, for the rule and the aspect.
 
@@ -233,6 +246,8 @@ def _target_has_cross(dep):
     """
     if DartKernelCycleInfo in dep:
         return dep[DartKernelCycleInfo].has_cross
+    if DartTestModuleInfo in dep:
+        return dep[DartTestModuleInfo].has_cross
     return False
 
 def lib_has_cross(own_package_name, deps, non_standalone):

@@ -24,11 +24,11 @@ files, or `[]` to opt out. The emitted glob always excludes `lib/**`, `BUILD*` a
 _TEST_LIBRARY = "test_library"
 
 _TEST_RUNNER_LOAD = """\
-load("@rules_dart//dart:defs.bzl", "dart_binary")
 load(
     "@rules_dart//dart/internal:utils.bzl",
     "dart_test_kernel",
     "dart_test_package",
+    "dart_test_runner_binary",
     "dart_test_runner_main",
     "dart_test_runner_snapshot",
 )
@@ -42,7 +42,7 @@ load(
 _TEST_RUNNER_BLOCK = """\
 dart_test_runner_main(name = "test_runner_main")
 
-dart_binary(
+dart_test_runner_binary(
     name = "test_runner",
     compile_mode = "kernel",
     main = ":test_runner_main",
@@ -217,11 +217,12 @@ _MEMBER_LOAD = 'load("@rules_dart//dart:defs.bzl", "dart_package_member")\n'
 # member, exactly as its spoke would — but the runner trains against the merged
 # library, which is what carries `package:test`'s sources now.
 _MEMBER_TEST_RUNNER_LOAD = """\
-load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_package_member")
+load("@rules_dart//dart:defs.bzl", "dart_package_member")
 load(
     "@rules_dart//dart/internal:utils.bzl",
     "dart_test_kernel",
     "dart_test_package",
+    "dart_test_runner_binary",
     "dart_test_runner_main",
     "dart_test_runner_snapshot",
 )
@@ -230,7 +231,7 @@ load(
 _MEMBER_TEST_RUNNER_BLOCK = """\
 dart_test_runner_main(name = "test_runner_main")
 
-dart_binary(
+dart_test_runner_binary(
     name = "test_runner",
     compile_mode = "kernel",
     main = ":test_runner_main",

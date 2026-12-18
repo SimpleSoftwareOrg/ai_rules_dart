@@ -15,6 +15,7 @@ load(
     "//dart/private:dart_kernel.bzl",
     "DartKernelInfo",
     "entry_sources",
+    "linked_kernels",
     "modular_executable_kernel",
     "modular_executable_tools",
 )
@@ -272,7 +273,8 @@ def binary_compile(ctx, run):
         kernel_tools,
         entry_sources(run.own_files),
         run.own.packages,
-        [dep[DartKernelInfo] for dep in ctx.attr.deps],
+        # A `dart_test_runner_binary` links the test modules of the tests it runs.
+        linked_kernels(ctx.attr.deps),
         run.output,
         kernel_compile_settings(),
         kernel_link_options(),
