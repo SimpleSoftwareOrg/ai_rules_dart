@@ -50,6 +50,10 @@ Output directory structure:
         flutter_assets/      (fonts, images, shaders, asset manifest)
         icudtl.dat           (ICU internationalization data)
 
+Run the compiled app directly on a Windows host with:
+    bazel run //:my_windows_app -- --some-app-argument
+Use `args = [...]` on the target for default CLI arguments, or `flutter_dev` for hot reload.
+
 Cross-compilation (debug only): build from macOS/Linux for Windows with:
     bazel build //target -c dbg --platforms=@rules_flutter//flutter/platforms:windows_x64
 """
