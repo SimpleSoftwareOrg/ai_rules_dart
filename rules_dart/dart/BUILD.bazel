@@ -222,6 +222,21 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
+# Whether the `dart_analyze` aspect eagerly declares `dart_fix` staging
+# (`.layout`), `DartFix` actions, and `dart_fix_fixes` / `dart_fix_manifest`
+# output groups on every analyzed target. Defaults to `True` so direct
+# `--aspects=@rules_dart//dart:analyze.bzl%dart_analyze` invocations asking for
+# `dart_fix_*` keep working. `dart/consumer.bazelrc` sets
+# `test --@rules_dart//dart:analyzer_fix_outputs=false` so `bazel test //...`
+# avoids allocating per-target `.layout`, `.eligible`, and `DartFix` artifacts
+# and actions in Bazel's heap, while `dart_fix` rules transition this setting
+# back to `True` on their `target`.
+bool_flag(
+    name = "analyzer_fix_outputs",
+    build_setting_default = True,
+    visibility = ["//visibility:public"],
+)
+
 # Experimental. The worker `dart_analyze` runs on supported SDKs (3.13 to 3.14,
 # bounded by `ANALYZER_MIN_LANGUAGE_VERSION` and
 # `ANALYZER_MAX_LANGUAGE_VERSION`) in both summary and full-source modes:

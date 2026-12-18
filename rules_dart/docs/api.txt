@@ -737,6 +737,7 @@
 @rules_dart//dart:utils.bzl stable_path param path mandatory
 
 flag @rules_dart//dart:analysis_config label_flag default="//dart/private:empty_analysis_config"
+flag @rules_dart//dart:analyzer_fix_outputs bool_flag default=True
 flag @rules_dart//dart:analyzer_split_summaries bool_flag default=False [experimental]
 flag @rules_dart//dart:analyzer_summaries bool_flag default=True [experimental]
 flag @rules_dart//dart:analyzer_summary_tool label_flag default="@rules_dart_tools//:analyzer_summary" [experimental]

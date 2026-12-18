@@ -54,6 +54,7 @@ load("//dart/private:dart_analyzer_summary.bzl", "BIG_ANALYSIS_MIN_SOURCES", "an
 load(
     "//dart/private:dart_kernel.bzl",
     "EXEC_TOOLS_TOOLCHAIN",
+    "add_library_digest_args",
     "add_module_source_args",
     "clean_entry_needs_scan",
     "find_kernel_module_tools",
@@ -1707,6 +1708,49 @@ def _name_shards_test_impl(ctx):
     return unittest.end(env)
 
 _name_shards_test = unittest.make(_name_shards_test_impl)
+
+def _add_library_digest_args_dir_test_impl(ctx):
+    env = unittest.begin(ctx)
+    recorded = []
+
+    def _add(*values):
+        for v in values:
+            recorded.append(str(v))
+
+    def _add_all(items, before_each = None, map_each = None, expand_directories = True):
+        _ = expand_directories
+        for item in items:
+            if before_each != None:
+                recorded.append(before_each)
+            recorded.append(map_each(item) if map_each != None else (item if type(item) == "string" else item.path))
+
+    fake_args = struct(add = _add, add_all = _add_all)
+    klib_dir = struct(path = "out/mod.klib", is_directory = True)
+    dep_outline = struct(path = "out/dep.koutline")
+    dep_klib = struct(path = "out/dep.klib", is_directory = True)
+    add_library_digest_args(
+        fake_args,
+        [struct(koutline = dep_outline, dir = dep_klib, files = [dep_klib])],
+        struct(dir = klib_dir, files = [klib_dir], shards = 1, keys = ["pkg/lib/a.dart"]),
+    )
+    asserts.equals(
+        env,
+        [
+            "--input-library-digests",
+            "out/dep.koutline",
+            "out/dep.klib",
+            "--output-library-digests",
+            "out/mod.klib",
+            "--name-shards",
+            "1",
+            "--library-digest",
+            "pkg/lib/a.dart",
+        ],
+        recorded,
+    )
+    return unittest.end(env)
+
+_add_library_digest_args_dir_test = unittest.make(_add_library_digest_args_dir_test_impl)
 _unused_inputs_wiring_test = unittest.make(_unused_inputs_wiring_test_impl)
 _worker_execution_requirements_test = unittest.make(_worker_execution_requirements_test_impl)
 _outline_publish_execution_requirements_test = unittest.make(_outline_publish_execution_requirements_test_impl)
@@ -2255,6 +2299,7 @@ def kernel_test_suite(name):
         _modular_tools_off_test,
         _has_cross_pkg_cycle_test,
         _name_shards_test,
+        _add_library_digest_args_dir_test,
         _unused_inputs_wiring_test,
         _worker_execution_requirements_test,
         _clean_entry_needs_scan_unit_test,
