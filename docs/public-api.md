@@ -470,6 +470,7 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_dart//:package_metadata` (package_metadata)
 - `@rules_dart//dart:consumer.bazelrc` (file)
 - `@rules_dart//dart:consumer_big_module.bazelrc` (file)
+- `@rules_dart//dart:consumer_low_ram.bazelrc` (file)
 - `@rules_dart//dart:dev.bazelrc` (file)
 - `@rules_dart//dart:analyze.bzl` (file)
 - `@rules_dart//dart:defs.bzl` (file)

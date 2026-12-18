@@ -10,6 +10,7 @@ exports_files(
     [
         "consumer.bazelrc",
         "consumer_big_module.bazelrc",
+        "consumer_low_ram.bazelrc",
         "dev.bazelrc",
     ],
     visibility = ["//visibility:public"],

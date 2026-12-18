@@ -999,6 +999,13 @@ Each setting, and what it saves:
   `-c dbg` and `-c opt` with a disk or remote cache reuses cached modules and
   links; left opt-in because mapped workers run sandboxed and add ~5% on a
   clean single-mode build, and the flag is experimental in Bazel 9.
+- Conservative worker pool caps (`--worker_max_instances=DartAnalyzeBig=1`,
+  `DartAnalyzerSummaryBig=1`, `DartKernelBig=1`, `DartKernelLink=1` with
+  `--max-cache-mb=512`, `DartFormat=1`, `DartBuildRunner=1`, `DartAnalyze=2`,
+  `DartAnalyzerSummary=2`) bound persistent worker RSS on large workspaces
+  instead of spawning four multi-GB copies of each pool, while remaining a no-op
+  on small repositories. Commented `startup --host_jvm_args=-Xmx2g` and
+  `-XX:+UseG1GC` lines show how to bound Bazel's own JVM on large builds.
 
 None of them relaxes a gate, the lockfile mode, sandboxing or a checksum.
 Earlier versions of the file also set `--reuse_sandbox_directories` and
@@ -1013,9 +1020,15 @@ worker was evicted with the file as shipped or with
 workers left); only a 500 MB limit evicted idle workers (742 MB left)
 ([#844](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/844)).
 
-On a machine short of memory (under about 1 GB per core), set a limit for the
-persistent workers (the module compiler, the analyzer, `build_runner`) of
-about a third of the RAM, in MB (800 on the 2 GB machine measured below):
+On a machine short of memory (4-8 GB hosts or constrained CI VMs), import
+`dart/consumer_low_ram.bazelrc` after `consumer.bazelrc`: it caps Bazel's JVM
+heap (`startup --host_jvm_args=-Xmx1536m` and `-XX:+UseG1GC`), enables
+`--experimental_total_worker_memory_limit_mb=3072` with
+`--experimental_shrink_worker_pool` and
+`--experimental_worker_metrics_poll_interval=2s`, caps every Dart worker pool to
+one instance, and tightens worker-internal cache, module, and session budgets.
+You can also set a smaller worker memory limit in `.bazelrc.user` (e.g.
+800 MB on a 2 GB machine):
 
 ```
 # .bazelrc.user
@@ -1254,8 +1267,9 @@ Both run as persistent workers that keep state between requests:
   idle worker of a mnemonic: among the small ones a kept module sits in a
   random worker, and the 256 to 2,047 band is still routed that way. That
   split alone takes a 20,000-file body edit from 36 s to about 15 s. For one
-  worker with a 1,536 MB budget and 40 KB per source, import
-  `dart/consumer_big_module.bazelrc` after `consumer.bazelrc`.
+  worker with a 1,280 MB module budget, 85 KB per source, and a 2,560 MB hard
+  RSS cap (`--max-rss-mb=2560`), import `dart/consumer_big_module.bazelrc` after
+  `consumer.bazelrc`.
   Migrating: the action key of a big module changes once (the mnemonic is
   in it), so expect one cache miss; a `--strategy=DartKernel=...`,
   `--worker_extra_flag=DartKernel=...` or `--modify_execution_info=DartKernel=...`
@@ -1304,12 +1318,14 @@ Both run as persistent workers that keep state between requests:
   files; 15 s after `bazel shutdown` with `--analysis-cache-dir`, against 9.5 s),
   so it pays where workers live long; `consumer_big_module.bazelrc` turns on
   both.
-  `consumer_big_module.bazelrc` gives the big pools one worker each with a
-  larger budget, and enables `--analysis-cache-dir=rules_dart_analysis_cache`
-  by default for `DartAnalyzeBig` (about 25 KB per analyzed file on disk,
-  bounded by the 4096 MB default of `--analysis-cache-dir-mb`;
-  `DartAnalyzerSummaryBig` leaves the disk tier off because its fine-grained
-  summary links stay in memory only). Override the directory or disk budget
+  `consumer_big_module.bazelrc` gives the big pools one worker each with
+  bounded budgets (`--analysis-cache-mb=1024` for `DartAnalyzeBig`, `512` for
+  `DartAnalyzerSummaryBig`, and `--analysis-session-files=40000` for both), and
+  enables `--analysis-cache-dir=rules_dart_analysis_cache` by default for
+  `DartAnalyzeBig` (about 25 KB per analyzed file on disk, bounded by the
+  4096 MB default of `--analysis-cache-dir-mb`; `DartAnalyzerSummaryBig` leaves
+  the disk tier off because its fine-grained summary links stay in memory
+  only). Override the directory or disk budget
   with later `--worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir=<dir>` or
   `--worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir-mb=N` flags; to
   disable the disk tier, copy the remaining `consumer_big_module.bazelrc` lines
