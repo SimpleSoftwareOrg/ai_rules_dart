@@ -122,7 +122,6 @@ import 'package:yaml/yaml.dart' show loadYaml;
 
 import 'lib/layering_message.dart';
 import 'lib/worker_protocol.dart';
-import 'lib/worker_serve.dart';
 import 'lib/worker_timing.dart';
 import 'library_names.dart';
 import 'module_closure.dart';

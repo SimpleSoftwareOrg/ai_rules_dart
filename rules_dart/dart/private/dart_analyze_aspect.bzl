@@ -87,6 +87,7 @@ load(
     "validate_config_baseline",
     _stage_config_project = "stage_config_project",
 )
+load("//dart/private:aot_tool.bzl", "aot_tool_launch")
 load("//dart/private:closure_facts.bzl", "facts_of", "lib_roots_of", "owner_fields", "owner_index", "root_key", "roots_containing")
 load("//dart/private:common.bzl", "kernel_sdk_mismatch_error", "owned_package_records", "writable_home_env")
 load("//dart/private:dart_analyze_summary_fallback.bzl", "analyze_summaries", "fallback_summary_ready")
@@ -176,14 +177,7 @@ def _extract_format_options(ctx, options_files):
     if not options_files:
         return []
     dart_sdk_info = toolchain.dart_sdk_info
-    mismatch = kernel_sdk_mismatch_error(
-        ctx.label,
-        "_format_tool",
-        ctx.attr._format_tool,
-        dart_sdk_info.version,
-    )
-    if mismatch != None:
-        fail(mismatch)
+    launch = aot_tool_launch(ctx, "_format_tool", dart_sdk_info, dart_sdk_info.analyze_files)
     stand_ins = [
         ctx.actions.declare_file(ctx.label.name + ".format_options/" + f.short_path)
         for f in options_files
@@ -196,12 +190,12 @@ def _extract_format_options(ctx, options_files):
         args.add(orig)
         args.add(stand_ins[i])
     ctx.actions.run(
-        executable = dart_sdk_info.dart,
-        arguments = [ctx.executable._format_tool.path, args],
-        inputs = depset(direct = [ctx.executable._format_tool] + options_files),
+        executable = launch.executable,
+        arguments = launch.prefix + [args],
+        inputs = depset(direct = launch.inputs + options_files, transitive = [launch.sdk_inputs]),
         tools = depset(
-            direct = [ctx.executable._format_tool, dart_sdk_info.dart],
-            transitive = [dart_sdk_info.runtime_files],
+            direct = launch.inputs,
+            transitive = [launch.runtime_files],
         ),
         outputs = stand_ins,
         mnemonic = "DartFormatOptions",
@@ -676,18 +670,23 @@ def _format(ctx, name, layout, own_paths, language_version):
     check on every target above it, with nothing it reads changed.
 
     When `resolve_format_mode` selects in-process formatting, only
-    `runtime_files` are declared in `sdk_inputs`; when falling back to the
-    SDK's `dart format` CLI, `compile_files` are included as well.
+    `launch.sdk_inputs` (`dartaotruntime` when AOT, or `runtime_files` for
+    kernel) are declared; when falling back to the SDK's `dart format` CLI,
+    `compile_files` are included as well.
     """
     dart_sdk_info = ctx.toolchains[_TOOLCHAIN].dart_sdk_info
-    mismatch = kernel_sdk_mismatch_error(ctx.label, "_format_tool", ctx.attr._format_tool, dart_sdk_info.version)
-    if mismatch != None:
-        fail(mismatch)
+    launch = aot_tool_launch(ctx, "_format_tool", dart_sdk_info, dart_sdk_info.analyze_files)
+    is_aot = launch.executable != dart_sdk_info.dart
     mode = resolve_format_mode(dart_sdk_info.version, language_version)
-    sdk_transitive = [dart_sdk_info.runtime_files]
+    sdk_transitive = [launch.sdk_inputs]
     if not mode.in_process:
-        sdk_transitive = [dart_sdk_info.compile_files, dart_sdk_info.runtime_files]
-    sdk_inputs = depset(direct = [dart_sdk_info.dart], transitive = sdk_transitive)
+        sdk_transitive = [dart_sdk_info.compile_files, dart_sdk_info.runtime_files, launch.sdk_inputs]
+    elif not is_aot:
+        sdk_transitive = [dart_sdk_info.runtime_files]
+    sdk_direct = [f for f in launch.inputs if f != ctx.executable._format_tool]
+    if (not mode.in_process or not is_aot) and dart_sdk_info.dart not in sdk_direct:
+        sdk_direct.append(dart_sdk_info.dart)
+    sdk_inputs = depset(direct = sdk_direct, transitive = sdk_transitive)
     manifest = ctx.actions.declare_file(name + ".format_manifest")
     ctx.actions.write(
         output = manifest,
@@ -709,13 +708,17 @@ def _format(ctx, name, layout, own_paths, language_version):
     # formatter's `latestLanguageVersion` nor a staged config can answer instead.
     args.add("--language-version", mode.language_version)
     env = writable_home_env(dart_sdk_info.dart, stamp)
+    tools_direct = list(launch.inputs)
+    if not mode.in_process and dart_sdk_info.dart not in tools_direct:
+        tools_direct.append(dart_sdk_info.dart)
+    tools_transitive = [launch.runtime_files] + ([dart_sdk_info.runtime_files] if not mode.in_process else [])
     ctx.actions.run(
-        executable = dart_sdk_info.dart,
-        arguments = [ctx.executable._format_tool.path, args],
+        executable = launch.executable,
+        arguments = (["--old_gen_heap_size=512"] if is_aot else []) + launch.prefix + [args],
         inputs = depset(direct = [ctx.executable._format_tool, manifest], transitive = [staged.inputs, sdk_inputs]),
         tools = depset(
-            direct = [ctx.executable._format_tool, dart_sdk_info.dart],
-            transitive = [dart_sdk_info.runtime_files],
+            direct = tools_direct,
+            transitive = tools_transitive,
         ),
         outputs = [stamp, staged.dir],
         mnemonic = "DartFormat",
@@ -723,6 +726,7 @@ def _format(ctx, name, layout, own_paths, language_version):
         env = env,
         execution_requirements = {
             "supports-workers": "1",
+            "supports-multiplex-workers": "1",
             "requires-worker-protocol": "proto",
         },
         toolchain = _TOOLCHAIN,

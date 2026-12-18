@@ -4,12 +4,13 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:pub_semver/pub_semver.dart';
+import 'package:rules_dart_worker/worker_protocol.dart';
 import 'package:runfiles/runfiles.dart';
 import 'package:test/test.dart';
 
 import 'format_options.dart' show extractFormatOptionsBytes;
 import 'format_runner.dart'
-    show FormatMode, resolveFormatMode, runFormatRequest;
+    show FormatCleanCache, FormatMode, resolveFormatMode, runFormatRequest;
 
 /// The `dart` of every SDK the rules list, one each.
 late List<String> _sdkDartPaths;
@@ -29,6 +30,10 @@ String _sdkVersionOf(String dartBin) =>
     File('${File(dartBin).parent.parent.path}/version')
         .readAsStringSync()
         .trim();
+
+String _defaultAotRuntime() =>
+    '${File(_defaultDartPath).parent.path}/dartaotruntime'
+    '${Platform.isWindows ? '.exe' : ''}';
 
 void main(List<String> args) {
   final r = Runfiles.create();
@@ -475,12 +480,33 @@ void main(List<String> args) {
     },
   );
 
+  test('FormatCleanCache stores bounded LRU entries by digest', () {
+    final cache = FormatCleanCache(maxEntries: 2);
+    final Uint8List d1 = sha256Of(Uint8List.fromList([1]));
+    final Uint8List d2 = sha256Of(Uint8List.fromList([2]));
+    final Uint8List d3 = sha256Of(Uint8List.fromList([3]));
+    final Uint8List d1Edited = sha256Of(Uint8List.fromList([9]));
+
+    cache.put('a.dart', d1);
+    cache.put('b.dart', d2);
+    // Hitting a.dart refreshes it to MRU so b.dart is evicted next.
+    expect(cache.hit('a.dart', d1), isTrue);
+    expect(cache.hit('a.dart', d1Edited), isFalse);
+
+    cache.put('c.dart', d3);
+    expect(cache.hit('b.dart', d2), isFalse);
+    expect(cache.hit('a.dart', d1), isTrue);
+    expect(cache.hit('c.dart', d3), isTrue);
+
+    cache.remove('a.dart');
+    expect(cache.hit('a.dart', d1), isFalse);
+  });
+
   test(
     'persistent worker answers a failing request and logs to stderr',
     skip: _toolDillPath.isEmpty ? 'format_runner worker not in runfiles' : null,
     () async {
-      final String dartBin = _defaultDartPath;
-      final Process proc = await Process.start(dartBin, [
+      final Process proc = await Process.start(_defaultAotRuntime(), [
         _toolDillPath,
         '--persistent_worker',
       ]);
@@ -505,6 +531,73 @@ void main(List<String> args) {
       await proc.stdin.close();
       expect(await proc.exitCode, 0);
       expect(await stderrFuture, contains('unhandled exception'));
+    },
+  );
+
+  test(
+    'multiplex AOT worker handles concurrent requests and caches clean digests',
+    skip: _toolDillPath.isEmpty ? 'format_runner worker not in runfiles' : null,
+    () async {
+      final String sdkVersion = _sdkVersionOf(_defaultDartPath);
+      final List<String> reqs = [];
+      for (final name in ['p1', 'p2']) {
+        final proj = '${_tmp.path}/$name';
+        Directory('$proj/src/lib').createSync(recursive: true);
+        File('$proj/src/lib/a.dart').writeAsStringSync('void $name() {}\n');
+        File('$proj/manifest.txt').writeAsStringSync('src/lib/a.dart\n');
+        reqs.add(proj);
+      }
+      List<String> argsFor(String proj, String stampName) => [
+        '--dart',
+        _defaultDartPath,
+        '--sdk-version',
+        sdkVersion,
+        '--project',
+        proj,
+        '--manifest',
+        '$proj/manifest.txt',
+        '--stamp',
+        '$proj/$stampName',
+        '--language-version',
+        'latest',
+      ];
+
+      final Process proc = await Process.start(_defaultAotRuntime(), [
+        '--old_gen_heap_size=512',
+        _toolDillPath,
+        '--persistent_worker',
+      ]);
+      // Queue two concurrent requests back-to-back, then a repeat of p1.
+      proc.stdin.add(_requestFrameForTest(argsFor(reqs[0], 's1'), 10));
+      proc.stdin.add(_requestFrameForTest(argsFor(reqs[1], 's1'), 11));
+      proc.stdin.add(_requestFrameForTest(argsFor(reqs[0], 's2'), 12));
+      await proc.stdin.flush();
+      await proc.stdin.close();
+
+      final List<Uint8List> rawFrames = await WorkerFrames(proc.stdout)
+          .toList()
+          .timeout(const Duration(minutes: 2));
+      expect(await proc.exitCode, 0);
+      final got = <(int, int)>[];
+      for (final frame in rawFrames) {
+        final reader = WorkerReader(frame);
+        var exitCode = 0;
+        var requestId = 0;
+        while (!reader.isDone) {
+          final int tag = reader.varint();
+          switch (tag >> 3) {
+            case 1:
+              exitCode = reader.varint();
+            case 3:
+              requestId = reader.varint();
+            default:
+              reader.skip(tag & 7);
+          }
+        }
+        got.add((requestId, exitCode));
+      }
+      expect(got, unorderedEquals([(10, 0), (11, 0), (12, 0)]));
+      expect(File('${reqs[0]}/s2').existsSync(), isTrue);
     },
   );
 
@@ -687,7 +780,7 @@ analyzer:
           ..writeAsStringSync(
             '--format-options\n${inFile.path}\n${outFile.path}\n',
           );
-        final ProcessResult res = Process.runSync(_defaultDartPath, [
+        final ProcessResult res = Process.runSync(_defaultAotRuntime(), [
           _toolDillPath,
           '@${params.path}',
         ]);

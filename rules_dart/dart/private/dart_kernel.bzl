@@ -1384,10 +1384,11 @@ def kernel_link_action(
         mnemonic = "DartKernelLink",
         progress_message = "Linking Dart kernel %s" % ctx.label,
         env = writable_home_env(exec_sdk.dart if exec_sdk != None else executable, output),
-        # Singleplex on purpose: `kernel_link` serves one request at a time and keeps its
-        # manifest and `.dill` caches unsynchronized, so it cannot answer concurrent requests.
+        # Multiplexed: `linkOne()` is synchronous, so one worker answers up to
+        # 4 concurrent link requests while sharing a single hot cache.
         execution_requirements = {
             "supports-workers": "1",
+            "supports-multiplex-workers": "1",
             "requires-worker-protocol": "proto",
             "supports-path-mapping": "1",
         },
