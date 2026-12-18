@@ -1,6 +1,6 @@
 # Running stock Flutter and Bazel side by side
 
-A project can keep stock `flutter run`, `flutter test`, and `flutter build` working alongside `bazel build` and `bazel test`. If you have not added the Bazel files yet, start with [migrating.md](migrating.md).
+A project can keep stock `flutter run`, `flutter test`, and `flutter build` working alongside `bazel build` and `bazel test`. If you have not added the Bazel files yet, start with [migrating.md](migrating.md); for a command-by-command mapping and coding-agent notes, see [cli-parity.md](cli-parity.md).
 
 ## File ownership
 

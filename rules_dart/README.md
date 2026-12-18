@@ -100,11 +100,13 @@ bazel test //...
 | Native / FFI assets              | [Build hooks](docs/pub.md#build-hooks), [Recorded uses and link hooks](#recorded-uses-and-link-hooks), [`e2e/ext_exemplar/`](e2e/ext_exemplar/)                                    |
 | Gazelle                          | [BUILD file generation with Gazelle](#build-file-generation-with-gazelle)                                                                                                          |
 | Shipping a binary                | [Ship a program](#ship-a-program)                                                                                                                                                  |
+| Coming from `dart` CLI           | [Command mapping and coding-agent notes](docs/cli-parity.md)                                                                                                                       |
 
 ## Contents
 
 - [Quick start](#quick-start)
 - [Next step](#next-step)
+- [Coming from `dart` commands](docs/cli-parity.md): stock command mapping, `pub publish`, and notes for coding agents
 - [Installation](#installation)
   - [Upgrading](#upgrading)
 - [Usage](#usage)
@@ -178,13 +180,23 @@ repository, not in the release archive). Each release note links to it.
 ### Running the Dart SDK
 
 No separate Dart SDK installation is needed. The toolchain downloads the SDK
-automatically. To run the `dart` CLI directly:
+automatically. `@rules_dart//dart` passes every argument directly to the pinned
+SDK's `dart` binary in your current working directory:
 
 ```shell
 bazel run @rules_dart//dart -- --version
 bazel run @rules_dart//dart -- analyze lib/
 bazel run @rules_dart//dart -- format lib/
+bazel run @rules_dart//dart -- create my_app
+bazel run @rules_dart//dart -- doc
+bazel run @rules_dart//dart -- info
+bazel run @rules_dart//dart -- devtools
 ```
+
+Commands run through `@rules_dart//dart -- <command>` are **not cached** by
+Bazel. For the full mapping from stock `dart` commands to Bazel targets (`dart
+test`, `dart fix`, `dart format`, `dart pub publish`) and notes for coding
+agents, see [Coming from `dart` commands](docs/cli-parity.md).
 
 > **Tip**: Consider using [`bazel_env`](https://github.com/buildbuddy-io/bazel_env.bzl)
 > to put Bazel-managed tool binaries on your `PATH` for IDE and shell use.
@@ -1903,9 +1915,12 @@ migrations: [`real_apps/`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/tr
 > analysis: it is trained and run on the machine that builds it. `dart_test`
 > always runs on the host. Linux targets are `linux-x64`,
 > `linux-arm64`, `linux-riscv64` and `linux-arm` (armv7, selected by
-> `@platforms//cpu:armv7`), reachable from every supported host. Cross-compiling
-> fetches SDK artifacts at action time, so it needs network access. See
-> [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for details.
+> `@platforms//cpu:armv7`), reachable from every supported host.
+> Cross-compiling fetches the SHA-256-pinned `gen_snapshot` and
+> `dartaotruntime` artifacts during repository fetch (via `dart_repositories`
+> and `dart_cross_repositories`), not at action time, so cross-compilation
+> actions run hermetically without network access. See
+> [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#cross-compilation) for details.
 
 ## History and thanks
 

@@ -93,6 +93,7 @@ bazel test //...
 | Web | [Web](#web) |
 | Desktop | [macOS](#macos), [Linux](#linux), [Windows](#windows) |
 | Migration guide | [Migration guide](docs/migrating.md), [Side-by-side file ownership](docs/side-by-side.md) |
+| Coming from `flutter` CLI | [Command mapping and coding-agent notes](docs/cli-parity.md) |
 
 > **API stability.** What is public, how a name is deprecated, and what is experimental: [API stability](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/API-STABILITY.md).
 
@@ -114,6 +115,7 @@ If `flutter build` works for you, here is what Bazel adds:
 - [Getting started](#getting-started)
 - [BUILD files](#build-files): generating `flutter_library` and `flutter_test` targets with Gazelle
 - [Migrating an existing app](docs/migrating.md) and [running side by side](docs/side-by-side.md)
+- [Coming from `flutter` commands](docs/cli-parity.md): stock command mapping and notes for coding agents
 - [Upgrading](#upgrading): the steps of an upgrade and one entry per breaking change
 - [Flutter SDK versions](docs/flutter-sdk-versions.md): pins, custom releases, offline SDKs, mirrors
 - [Dependencies](#dependencies): pub packages, [plugin support by platform](docs/plugin-support.md), build hooks, native code
@@ -137,6 +139,8 @@ Moving an existing Flutter project? Follow the [step-by-step migration guide](do
 | Linux | A C++ toolchain. From macOS, an LLVM cross-toolchain. |
 | Windows | MSVC for native builds. From macOS or Linux, a C++ cross-toolchain, debug builds only. |
 | Web | Nothing extra. Compiling Dart to WASM or JavaScript is fully hermetic. |
+
+> **Hot reload (`flutter_dev`).** `bazel build` and `bazel test` need no local Flutter installation, but the hot-reload dev loop (`@rules_flutter//tools/flutter_dev`) hands off to stock `flutter run` and `flutter attach`, so it requires a stock Flutter installation matching your pinned Flutter release (default `3.47.9`; see [The dev loop](#the-dev-loop)).
 
 Which Flutter, Dart, Bazel, Xcode, Android Gradle plugin and JDK versions and which hosts are tested, how long each
 stays supported, and which platforms are stable, beta or experimental:
@@ -306,7 +310,7 @@ bazel build //:my_app_macos
 bazel run @rules_flutter//tools/flutter_dev -- run --bazel-target=//:my_app_macos -d macos
 ```
 
-The second command runs from the Flutter project directory; see [The dev loop](#the-dev-loop).
+The second command runs from the Flutter project directory and needs a stock Flutter installation matching the pinned Flutter release; see [The dev loop](#the-dev-loop).
 
 ### BUILD files
 

@@ -1,6 +1,6 @@
 # Migrating an existing Flutter app
 
-Add Bazel alongside your existing Flutter project without changing your Dart sources or removing stock `flutter` tooling. For file ownership when running both side by side, see [side-by-side.md](side-by-side.md).
+Add Bazel alongside your existing Flutter project without changing your Dart sources or removing stock `flutter` tooling. For file ownership when running both side by side, see [side-by-side.md](side-by-side.md); for a command mapping from stock `flutter` and `dart` commands and notes for coding agents, see [cli-parity.md](cli-parity.md).
 
 ## 1. Workspace files
 
