@@ -8,6 +8,7 @@ exports_files([
     "Apk.java",
     "AppVersion.java",
     "Bundle.java",
+    "BundleDeflate.java",
     "Crashlytics.java",
     "Dexing.java",
     "GradleAar.java",
@@ -23,6 +24,8 @@ exports_files([
     "Resources.java",
     "Sign.java",
     "ToolArgs.java",
+    "WorkerLoop.java",
+    "ZipArchive.java",
     "model.init.gradle",
 ])
 

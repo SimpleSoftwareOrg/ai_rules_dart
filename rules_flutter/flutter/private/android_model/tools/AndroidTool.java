@@ -1,6 +1,7 @@
 // The build-side tool of the Android model: every action that runs one of AGP's own libraries (D8 and
 // L8 from R8, the manifest merger, the R class writer, the APK signer) goes through this program, as a
-// one-shot process or as a Bazel persistent worker (JSON protocol), so that an edit pays no JVM start.
+// one-shot process or as a Bazel multiplexed persistent worker (JSON protocol), so that an edit pays
+// no JVM start and packaging actions run concurrently inside one JVM pool.
 //
 //   AndroidTool --persistent_worker        worker mode: one JSON request per line on stdin
 //   AndroidTool <command> <arguments>      one shot; `@file` arguments are read as one argument per line
@@ -13,7 +14,6 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import java.io.BufferedReader;
-import java.io.ByteArrayOutputStream;
 import java.io.InputStreamReader;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
@@ -23,6 +23,32 @@ import java.util.ArrayList;
 import java.util.List;
 
 public final class AndroidTool {
+  private static final Gson GSON = new Gson();
+
+  private static final WorkerLoop.Codec JSON_CODEC = new WorkerLoop.Codec() {
+    @Override
+    public WorkerLoop.Request decode(String line) {
+      JsonObject req = GSON.fromJson(line, JsonObject.class);
+      if (req == null) throw new IllegalArgumentException("null JSON request");
+      boolean hasId = req.has("requestId") && !req.get("requestId").isJsonNull();
+      int requestId = hasId ? req.get("requestId").getAsInt() : 0;
+      boolean cancel = req.has("cancel") && !req.get("cancel").isJsonNull() && req.get("cancel").getAsBoolean();
+      List<String> args = new ArrayList<>();
+      JsonArray arr = req.getAsJsonArray("arguments");
+      if (arr != null) for (JsonElement e : arr) args.add(e.getAsString());
+      return new WorkerLoop.Request(requestId, hasId, cancel, args);
+    }
+
+    @Override
+    public String encode(int exitCode, String output, Integer requestId, boolean wasCancelled) {
+      JsonObject resp = new JsonObject();
+      resp.addProperty("exitCode", exitCode);
+      resp.addProperty("output", output);
+      if (requestId != null) resp.addProperty("requestId", requestId);
+      if (wasCancelled) resp.addProperty("wasCancelled", true);
+      return GSON.toJson(resp);
+    }
+  };
   /**
    * Sets a boolean option of an R8 or D8 builder when this R8 release has the setter, and says whether
    * it did. The tools compile against the libraries of the Android Gradle plugin the pin names, and the
@@ -61,34 +87,12 @@ public final class AndroidTool {
     if (!worker) {
       System.exit(run(expand(List.of(args)), System.err));
     }
-    PrintStream realOut = System.out;
     BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
-    Gson gson = new Gson();
-    String line;
-    while ((line = in.readLine()) != null) {
-      if (line.isBlank()) continue;
-      JsonObject req = gson.fromJson(line, JsonObject.class);
-      List<String> a = new ArrayList<>();
-      JsonArray arr = req.getAsJsonArray("arguments");
-      if (arr != null) for (JsonElement e : arr) a.add(e.getAsString());
-      ByteArrayOutputStream buf = new ByteArrayOutputStream();
-      PrintStream ps = new PrintStream(buf, true, StandardCharsets.UTF_8);
-      int code;
-      System.setOut(ps);
-      System.setErr(ps);
-      try {
-        code = run(expand(a), ps);
-      } catch (Throwable t) {
-        t.printStackTrace(ps);
-        code = 1;
-      }
-      JsonObject resp = new JsonObject();
-      resp.addProperty("exitCode", code);
-      resp.addProperty("output", buf.toString(StandardCharsets.UTF_8));
-      if (req.has("requestId")) resp.add("requestId", req.get("requestId"));
-      realOut.println(gson.toJson(resp));
-      realOut.flush();
-    }
+    serveWorker(in, System.out, System.err);
+  }
+
+  static void serveWorker(BufferedReader in, PrintStream out, PrintStream err) throws Exception {
+    WorkerLoop.serve(in, out, err, JSON_CODEC, AndroidTool::run);
   }
 
   private static List<String> expand(List<String> args) throws Exception {
@@ -111,6 +115,8 @@ public final class AndroidTool {
         case "dex": Dexing.dex(rest, err); return 0;
         case "dexmerge": Dexing.merge(rest, err); return 0;
         case "globals-dex": Dexing.globalsDex(rest, err); return 0;
+        case "l8desugar": Dexing.l8Desugar(rest, err); return 0;
+        case "l8trace": Dexing.l8Trace(rest, err); return 0;
         case "l8": Dexing.l8(rest, err); return 0;
         case "r8": return Release.r8(rest, err);
         case "artprofile": return Release.artProfile(rest, err);
@@ -119,7 +125,7 @@ public final class AndroidTool {
         case "appversion": return AppVersion.resolve(rest, err);
         case "versiontext": return AppVersion.text(rest, err);
         case "rescompile": return Resources.rescompile(rest, err);
-        case "symbols": Resources.symbols(rest); return 0;
+        case "symbols": Resources.symbols(rest, err); return 0;
         case "crashlyticsid": return Crashlytics.id(rest, err);
         case "rjar": Resources.rjar(rest); return 0;
         case "pack": Apk.pack(rest); return 0;

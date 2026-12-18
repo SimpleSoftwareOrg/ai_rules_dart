@@ -232,7 +232,7 @@ def _declare_hub_stubs():
         srcs = [],
         tags = ["manual"],
     )
-    for tool_name in ("_gs_tool", "_gs_tool_once", "_gs_aapt2", "_gs_llvm_strip"):
+    for tool_name in ("_gs_tool", "_gs_aapt2", "_gs_llvm_strip"):
         _stub_exec(name = tool_name, tags = ["manual"])
 
 def android_global_synthetics_test_suite(name):

@@ -48,17 +48,21 @@ def _origins(ctx):
 _ORIGINS_ATTR = attr.string_list(doc = """Where each of `srcs` comes from, in the same order, as the 16 KB
     page check names it (a Maven coordinate, a Gradle project); the label of the source when empty.""")
 
-_WORKER = {
+ANDROID_WORKER_EXECUTION_REQUIREMENTS = {
     "requires-worker-protocol": "json",
+    "supports-multiplex-workers": "1",
     "supports-workers": "1",
+    "worker-key-mnemonic": "AndroidTool",
 }
+
+_WORKER = ANDROID_WORKER_EXECUTION_REQUIREMENTS
 
 def _tool_args(ctx, command):
     args = ctx.actions.args()
     args.add(command)
     return args
 
-def _tool(ctx, args, inputs, outputs, mnemonic, progress, worker = False):
+def _tool(ctx, args, inputs, outputs, mnemonic, progress):
     args.use_param_file("@%s", use_always = True)
     args.set_param_file_format("multiline")
     ctx.actions.run(
@@ -69,7 +73,7 @@ def _tool(ctx, args, inputs, outputs, mnemonic, progress, worker = False):
         outputs = outputs,
         mnemonic = mnemonic,
         progress_message = progress,
-        execution_requirements = _WORKER if worker else {},
+        execution_requirements = _WORKER,
     )
 
 FlutterAndroidDebugKeyInfo = provider(
@@ -121,9 +125,9 @@ def _add_debug_key(ctx, args):
     """Adds the debug key's arguments to `args`; returns its key store file."""
     key = (ctx.attr.debug_key or ctx.attr._debug_key_flag)[FlutterAndroidDebugKeyInfo]
     args.add("--keystore", key.keystore)
-    args.add("--ks-pass", key.keystore_password)
-    args.add("--key-alias", key.alias)
-    args.add("--key-pass", key.key_password)
+    args.add("--ks-pass=" + key.keystore_password)
+    args.add("--key-alias=" + key.alias)
+    args.add("--key-pass=" + key.key_password)
     return key.keystore
 
 # ---------------------------------------------------------------------------------------------------
@@ -157,7 +161,7 @@ def _rdf_dex_impl(ctx):
     args.add("--output", out)
     args.add("--globals", globals)
     args.add_all(jars)
-    _tool(ctx, args, depset(inputs, transitive = [classpath]), [out, globals], "RdfDex", "D8 %{label}", worker = True)
+    _tool(ctx, args, depset(inputs, transitive = [classpath]), [out, globals], "RdfDex", "D8 %{label}")
     return [
         DefaultInfo(files = depset([out])),
         RdfDexInfo(archive = out, globals = globals),
@@ -200,7 +204,7 @@ def _rdf_dex_merge_impl(ctx):
     args.add_all(globals, before_each = "--globals")
     args.add("--output", out)
     args.add_all(archives)
-    _tool(ctx, args, archives + globals + [ctx.file.android_jar], [out], "RdfDexMerge", "Merging dex %{label}", worker = True)
+    _tool(ctx, args, archives + globals + [ctx.file.android_jar], [out], "RdfDexMerge", "Merging dex %{label}")
     return [DefaultInfo(files = depset([out]))]
 
 rdf_dex_merge = rule(
@@ -241,7 +245,6 @@ def _rdf_global_synthetics_impl(ctx):
         [out],
         "RdfGlobalSynthetics",
         "Global synthetics dex %{label}",
-        worker = True,
     )
     return [DefaultInfo(files = depset([out]))]
 
@@ -260,38 +263,130 @@ rdf_global_synthetics = rule(
 
 def _rdf_l8_impl(ctx):
     out = ctx.actions.declare_file(ctx.label.name + ".zip")
-    args = _tool_args(ctx, "l8")
+    boot_libs = [f for f in ctx.files.libraries if f != ctx.file.android_jar]
+    boot = [ctx.file.android_jar] + boot_libs
+
+    if not ctx.files.app_dex:
+        args = _tool_args(ctx, "l8")
+        if not ctx.attr.debuggable:
+            args.add("--release")
+        if ctx.attr.store:
+            args.add("--store")
+        args.add("--min-api", ctx.attr.min_sdk)
+        args.add("--lib", ctx.file.android_jar)
+        args.add("--desugared-lib-config", ctx.file.desugared_lib_config)
+        args.add_all(boot_libs, before_each = "--lib")
+        extra = list(ctx.files.libraries)
+        outputs = [out]
+        groups = {}
+        if ctx.file.mapping:
+            # With the app's mapping file L8 adds its own part: the whole is what retraces the app.
+            mapping = ctx.actions.declare_file(ctx.label.name + "/mapping.txt")
+            args.add("--mapping", ctx.file.mapping)
+            args.add("--out-mapping", mapping)
+            extra.append(ctx.file.mapping)
+            outputs.append(mapping)
+            groups["mapping"] = depset([mapping])
+        if ctx.file.profile:
+            # The baseline profile's rules for the desugared library, rewritten as R8 rewrites the app's.
+            profile = ctx.actions.declare_file(ctx.label.name + "_baseline-prof.txt")
+            args.add("--profile", ctx.file.profile)
+            args.add("--out-profile", profile)
+            extra.append(ctx.file.profile)
+            outputs.append(profile)
+            groups["profile"] = depset([profile])
+        args.add("--output", out)
+        args.add_all(ctx.files.jars)
+        _tool(ctx, args, ctx.files.jars + extra + [ctx.file.android_jar, ctx.file.desugared_lib_config], outputs, "RdfL8", "L8 %{label}")
+        return [DefaultInfo(files = depset([out])), OutputGroupInfo(**groups)]
+
+    # Shrinking: split into desugar (independent of app code), trace (app dex + mapping id), L8
+    # (independent of app_dex and full mapping), and mapping concatenation.
+    desugared_jar = ctx.actions.declare_file(ctx.label.name + "/desugared.jar")
+    desugar_args = _tool_args(ctx, "l8desugar")
     if not ctx.attr.debuggable:
-        args.add("--release")
-    if ctx.attr.store:
-        args.add("--store")
-    args.add("--min-api", ctx.attr.min_sdk)
-    args.add("--lib", ctx.file.android_jar)
-    args.add("--desugared-lib-config", ctx.file.desugared_lib_config)
-    args.add_all([f for f in ctx.files.libraries if f != ctx.file.android_jar], before_each = "--lib")
-    args.add_all(ctx.files.app_dex, before_each = "--app-dex")
-    extra = ctx.files.libraries + ctx.files.app_dex
-    outputs = [out]
-    groups = {}
+        desugar_args.add("--release")
+    desugar_args.add("--min-api", ctx.attr.min_sdk)
+    desugar_args.add("--lib", ctx.file.android_jar)
+    desugar_args.add("--desugared-lib-config", ctx.file.desugared_lib_config)
+    desugar_args.add_all(boot_libs, before_each = "--lib")
+    desugar_args.add("--output", desugared_jar)
+    desugar_args.add_all(ctx.files.jars)
+    _tool(
+        ctx,
+        desugar_args,
+        ctx.files.jars + boot + [ctx.file.desugared_lib_config],
+        [desugared_jar],
+        "RdfL8Desugar",
+        "Desugaring core library %{label}",
+    )
+
+    keep_rules = ctx.actions.declare_file(ctx.label.name + "/keep_rules.txt")
+    map_id = ctx.actions.declare_file(ctx.label.name + "/map_id.txt")
+    trace_args = _tool_args(ctx, "l8trace")
+    trace_args.add("--desugared-jar", desugared_jar)
+    trace_args.add_all(boot, before_each = "--lib")
+    trace_args.add_all(ctx.files.app_dex, before_each = "--app-dex")
+    trace_inputs = [desugared_jar] + boot + ctx.files.app_dex
     if ctx.file.mapping:
-        # With the app's mapping file L8 adds its own part: the whole is what retraces the app.
-        mapping = ctx.actions.declare_file(ctx.label.name + "/mapping.txt")
-        args.add("--mapping", ctx.file.mapping)
-        args.add("--out-mapping", mapping)
-        extra.append(ctx.file.mapping)
-        outputs.append(mapping)
-        groups["mapping"] = depset([mapping])
+        trace_args.add("--mapping", ctx.file.mapping)
+        trace_inputs.append(ctx.file.mapping)
+    trace_args.add("--out-keep-rules", keep_rules)
+    trace_args.add("--out-map-id", map_id)
+    _tool(
+        ctx,
+        trace_args,
+        trace_inputs,
+        [keep_rules, map_id],
+        "RdfL8Trace",
+        "Tracing core library references %{label}",
+    )
+
+    l8_args = _tool_args(ctx, "l8")
+    if not ctx.attr.debuggable:
+        l8_args.add("--release")
+    if ctx.attr.store:
+        l8_args.add("--store")
+    l8_args.add("--min-api", ctx.attr.min_sdk)
+    l8_args.add("--lib", ctx.file.android_jar)
+    l8_args.add("--desugared-lib-config", ctx.file.desugared_lib_config)
+    l8_args.add_all(boot_libs, before_each = "--lib")
+    l8_args.add("--desugared-jar", desugared_jar)
+    l8_args.add("--keep-rules", keep_rules)
+    l8_args.add("--map-id", map_id)
+    l8_inputs = ctx.files.jars + boot + [ctx.file.desugared_lib_config, desugared_jar, keep_rules, map_id]
+    l8_outputs = [out]
+    groups = {}
+    l8_mapping = None
+    if ctx.file.mapping:
+        l8_mapping = ctx.actions.declare_file(ctx.label.name + "/l8_mapping.txt")
+        l8_args.add("--out-mapping", l8_mapping)
+        l8_outputs.append(l8_mapping)
     if ctx.file.profile:
         # The baseline profile's rules for the desugared library, rewritten as R8 rewrites the app's.
         profile = ctx.actions.declare_file(ctx.label.name + "_baseline-prof.txt")
-        args.add("--profile", ctx.file.profile)
-        args.add("--out-profile", profile)
-        extra.append(ctx.file.profile)
-        outputs.append(profile)
+        l8_args.add("--profile", ctx.file.profile)
+        l8_args.add("--out-profile", profile)
+        l8_inputs.append(ctx.file.profile)
+        l8_outputs.append(profile)
         groups["profile"] = depset([profile])
-    args.add("--output", out)
-    args.add_all(ctx.files.jars)
-    _tool(ctx, args, ctx.files.jars + extra + [ctx.file.android_jar, ctx.file.desugared_lib_config], outputs, "RdfL8", "L8 %{label}", worker = bool(ctx.files.app_dex))
+    l8_args.add("--output", out)
+    l8_args.add_all(ctx.files.jars)
+    _tool(ctx, l8_args, l8_inputs, l8_outputs, "RdfL8", "L8 %{label}")
+
+    if ctx.file.mapping:
+        # With the app's mapping file L8 adds its own part: the whole is what retraces the app.
+        mapping = ctx.actions.declare_file(ctx.label.name + "/mapping.txt")
+        ctx.actions.run_shell(
+            inputs = [ctx.file.mapping, l8_mapping],
+            outputs = [mapping],
+            command = 'cat "$1" "$2" > "$3"',
+            arguments = [ctx.file.mapping.path, l8_mapping.path, mapping.path],
+            mnemonic = "RdfL8Mapping",
+            toolchain = None,
+            progress_message = "Joining mapping %{label}",
+        )
+        groups["mapping"] = depset([mapping])
     return [DefaultInfo(files = depset([out])), OutputGroupInfo(**groups)]
 
 rdf_l8 = rule(
@@ -435,9 +530,9 @@ def _rdf_r8_impl(ctx):
     args.add_all(ctx.files.libraries, before_each = "--lib")
     args.add_all(ctx.files.configs, before_each = "--config")
     args.add_all(res_jars, before_each = "--java-res")
-    args.add_all(ctx.attr.excludes, before_each = "--exclude")
-    args.add_all(ctx.attr.pick_firsts, before_each = "--pick-first")
-    args.add_all(ctx.attr.merges, before_each = "--merge")
+    args.add_all(ctx.attr.excludes, format_each = "--exclude=%s")
+    args.add_all(ctx.attr.pick_firsts, format_each = "--pick-first=%s")
+    args.add_all(ctx.attr.merges, format_each = "--merge=%s")
     args.add_all(ctx.files.profiles, before_each = "--profile")
     inputs = [program, res_jars, depset(ctx.files.rules_jars + ctx.files.classpath + ctx.files.libraries + ctx.files.configs + ctx.files.profiles)]
     if ctx.file.desugared_lib_config:
@@ -471,7 +566,7 @@ def _rdf_r8_impl(ctx):
 
     # A worker: R8 is minutes of work for a cold JVM and far less for a warm one, and it runs again on
     # every code edit of a release build (inside Gradle it runs in the daemon for the same reason).
-    _tool(ctx, args, depset(transitive = inputs), outputs, "RdfR8", "R8 %{label}", worker = True)
+    _tool(ctx, args, depset(transitive = inputs), outputs, "RdfR8", "R8 %{label}")
     return [
         DefaultInfo(files = depset([dex])),
         OutputGroupInfo(
@@ -585,13 +680,13 @@ def _rdf_manifest_merge_impl(ctx):
     args.add("--main", ctx.file.main)
     args.add_all(ctx.files.overlays, before_each = "--overlay")
     args.add_all(ctx.files.libs, before_each = "--lib")
-    args.add("--namespace", ctx.attr.namespace)
-    args.add("--type", ctx.attr.merge_type)
+    args.add("--namespace=" + ctx.attr.namespace)
+    args.add("--type=" + ctx.attr.merge_type)
     for k, v in ctx.attr.properties.items():
-        args.add("--property", "%s=%s" % (k, v))
+        args.add("--property=%s=%s" % (k, v))
     for k, v in (ctx.attr.placeholders | ctx.attr.placeholder_overrides).items():
-        args.add("--placeholder", "%s=%s" % (k, v))
-    args.add_all(ctx.attr.merger_features, before_each = "--feature")
+        args.add("--placeholder=%s=%s" % (k, v))
+    args.add_all(ctx.attr.merger_features, format_each = "--feature=%s")
     inputs = [ctx.file.main] + ctx.files.overlays + ctx.files.libs
     if ctx.file.version:
         args.add("--version", ctx.file.version)
@@ -645,13 +740,13 @@ def _rdf_app_version_impl(ctx):
     args.add("--version-file", version_file)
     if ctx.attr.code_from_version:
         args.add("--code-from-version")
-        args.add("--max-offset", str(ctx.attr.max_code_offset))
+        args.add("--max-offset=%s" % ctx.attr.max_code_offset)
     elif ctx.attr.code:
-        args.add("--code", ctx.attr.code)
+        args.add("--code=" + ctx.attr.code)
     if ctx.attr.has_name:
-        args.add("--name", ctx.attr.name_template)
+        args.add("--name=" + ctx.attr.name_template)
         if ctx.attr.name_marker:
-            args.add("--name-marker", ctx.attr.name_marker)
+            args.add("--name-marker=" + ctx.attr.name_marker)
     args.add("--out", out)
     _tool(ctx, args, [version_file], [out], "RdfAppVersion", "Android version of %{label}")
     return [DefaultInfo(files = depset([out]))]
@@ -706,7 +801,7 @@ rdf_version_text = rule(
 def _rdf_symbols_impl(ctx):
     out = ctx.actions.declare_file(ctx.label.name + "/R-def.txt")
     args = _tool_args(ctx, "symbols")
-    args.add("--package", ctx.attr.package)
+    args.add("--package=" + ctx.attr.package)
     args.add("--android-jar", ctx.file.android_jar)
     args.add("--out", out)
     args.add_all(ctx.files.srcs)
@@ -727,7 +822,7 @@ rdf_symbols = rule(
 def _rdf_crashlytics_id_impl(ctx):
     outputs = []
     args = _tool_args(ctx, "crashlyticsid")
-    args.add("--application-id", ctx.attr.application_id)
+    args.add("--application-id=" + ctx.attr.application_id)
     args.add("--mapping", ctx.file.mapping)
     if ctx.attr.out:
         out = ctx.actions.declare_file(ctx.attr.out)
@@ -758,10 +853,10 @@ rdf_crashlytics_id = rule(
 def _rdf_r_jar_impl(ctx):
     out = ctx.actions.declare_file(ctx.label.name + ".jar")
     args = _tool_args(ctx, "rjar")
-    args.add("--mode", ctx.attr.mode)
+    args.add("--mode=" + ctx.attr.mode)
     inputs = []
     if ctx.attr.package:
-        args.add("--package", ctx.attr.package)
+        args.add("--package=" + ctx.attr.package)
     if ctx.attr.final_ids:
         args.add("--final-ids")
     if ctx.file.local:
@@ -835,7 +930,7 @@ def _rdf_native_libs_impl(ctx):
         args.add("--strip", ctx.executable.strip)
         if ctx.attr.min_sdk:
             args.add("--min-sdk", ctx.attr.min_sdk)
-            args.add_all(ctx.attr.above_min_sdk, before_each = "--above-min-sdk")
+            args.add_all(ctx.attr.above_min_sdk, format_each = "--above-min-sdk=%s")
         args.add("--out", out)
         args.add(f)
         _tool(ctx, args, depset([f, ctx.executable.strip]), [out], "RdfStrip", "Stripping %s" % f.short_path)
@@ -906,7 +1001,7 @@ def _rdf_native_dir_impl(ctx):
     args.add("--strip", ctx.executable.strip)
     if ctx.attr.min_sdk:
         args.add("--min-sdk", ctx.attr.min_sdk)
-        args.add_all(ctx.attr.above_min_sdk, before_each = "--above-min-sdk")
+        args.add_all(ctx.attr.above_min_sdk, format_each = "--above-min-sdk=%s")
     args.add("--out", out)
     args.add_all(ctx.files.srcs, expand_directories = False)
     if not ctx.attr.symbols:
@@ -947,7 +1042,7 @@ def _rdf_page_size_check_impl(ctx):
     args = _tool_args(ctx, "pagesize")
     args.add("--level", ctx.attr.level)
     args.add("--out", out)
-    args.add_all(ctx.attr.jni_excludes, before_each = "--jni-exclude")
+    args.add_all(ctx.attr.jni_excludes, format_each = "--jni-exclude=%s")
     inputs = []
     for t in ctx.attr.natives:
         for lib in t[RdfNativeOriginsInfo].libs:
@@ -957,13 +1052,13 @@ def _rdf_page_size_check_impl(ctx):
             # walks: `args.add` refuses a directory, and expanding it would break the pairing of
             # each --lib with one --lib-file.
             args.add_all("--lib-file", [lib.file], expand_directories = False)
-            args.add("--lib-origin", lib.origin)
+            args.add("--lib-origin=" + lib.origin)
             inputs.append(lib.file)
     for t, origin in ctx.attr.zips.items():
         # lint-allow: depset-flatten the own files of a direct zip part (no closure), each paired with its origin
         for f in t.files.to_list():
             args.add("--zip", f)
-            args.add("--zip-origin", origin)
+            args.add("--zip-origin=" + origin)
             inputs.append(f)
     _tool(ctx, args, depset(inputs), [out], "RdfPageSizeCheck", "Checking the native libraries of %{label} for 16 KB pages")
     return [DefaultInfo(files = depset([out]))]
@@ -1045,7 +1140,7 @@ def _rdf_zip_part_impl(ctx):
             fail("%s: %s is under none of the roots %s" % (ctx.label, rel, ctx.attr.roots))
         args.add("%s=%s" % (name, f.path))
         inputs.append(f)
-    _tool(ctx, args, depset(inputs, transitive = trees), [out], "RdfZip", "Zipping %{label}", worker = True)
+    _tool(ctx, args, depset(inputs, transitive = trees), [out], "RdfZip", "Zipping %{label}")
     return [DefaultInfo(files = depset([out]))]
 
 rdf_zip_part = rule(
@@ -1092,14 +1187,14 @@ def _rdf_apk_impl(ctx):
     if ctx.attr.native_compress:
         args.add("--native-compress")
     args.add_all(ctx.files.zips, before_each = "--zip")
-    args.add_all(ctx.attr.abis, before_each = "--abi")
+    args.add_all(ctx.attr.abis, format_each = "--abi=%s")
     args.add_all(ctx.files.resources, before_each = "--resources")
     args.add_all(res_jars, before_each = "--java-res")
-    args.add_all(ctx.attr.excludes, before_each = "--exclude")
-    args.add_all(ctx.attr.pick_firsts, before_each = "--pick-first")
-    args.add_all(ctx.attr.merges, before_each = "--merge")
-    args.add_all(ctx.attr.jni_excludes, before_each = "--jni-exclude")
-    args.add_all(ctx.attr.jni_pick_firsts, before_each = "--jni-pick-first")
+    args.add_all(ctx.attr.excludes, format_each = "--exclude=%s")
+    args.add_all(ctx.attr.pick_firsts, format_each = "--pick-first=%s")
+    args.add_all(ctx.attr.merges, format_each = "--merge=%s")
+    args.add_all(ctx.attr.jni_excludes, format_each = "--jni-exclude=%s")
+    args.add_all(ctx.attr.jni_pick_firsts, format_each = "--jni-pick-first=%s")
     if ctx.attr.release:
         args.add("--release")
     inputs = ctx.files.dex + ctx.files.native_libs + ctx.files.zips + ctx.files.resources + res_jars
@@ -1118,7 +1213,7 @@ def _rdf_apk_impl(ctx):
             args.add("--no-v2")
         if ctx.attr.v3_signing == "true":
             args.add("--v3")
-    _tool(ctx, args, depset(inputs, transitive = entries + stored), [out], "RdfApk", "Packaging and signing %{label}", worker = True)
+    _tool(ctx, args, depset(inputs, transitive = entries + stored), [out], "RdfApk", "Packaging and signing %{label}")
     providers = [
         DefaultInfo(files = depset([out])),
         OutputGroupInfo(_validation = depset(ctx.files.validations)),
@@ -1189,13 +1284,13 @@ def _rdf_bundle_impl(ctx):
         args.add("--uncompressed-native-libs")
     args.add_all(ctx.files.zips, before_each = "--zip")
     args.add_all(res_jars, before_each = "--java-res")
-    args.add_all(ctx.attr.excludes, before_each = "--exclude")
-    args.add_all(ctx.attr.pick_firsts, before_each = "--pick-first")
-    args.add_all(ctx.attr.merges, before_each = "--merge")
-    args.add_all(ctx.attr.jni_excludes, before_each = "--jni-exclude")
-    args.add_all(ctx.attr.jni_pick_firsts, before_each = "--jni-pick-first")
-    args.add_all(ctx.attr.no_splits, before_each = "--no-split")
-    args.add_all(ctx.attr.uncompressed_globs, before_each = "--uncompressed-glob")
+    args.add_all(ctx.attr.excludes, format_each = "--exclude=%s")
+    args.add_all(ctx.attr.pick_firsts, format_each = "--pick-first=%s")
+    args.add_all(ctx.attr.merges, format_each = "--merge=%s")
+    args.add_all(ctx.attr.jni_excludes, format_each = "--jni-exclude=%s")
+    args.add_all(ctx.attr.jni_pick_firsts, format_each = "--jni-pick-first=%s")
+    args.add_all(ctx.attr.no_splits, format_each = "--no-split=%s")
+    args.add_all(ctx.attr.uncompressed_globs, format_each = "--uncompressed-glob=%s")
     if not ctx.attr.store_archive:
         args.add("--no-store-archive")
     args.add("--min-sdk", ctx.attr.min_sdk)
@@ -1215,10 +1310,10 @@ def _rdf_dependency_report_impl(ctx):
     out = ctx.actions.declare_file(ctx.label.name + ".pb")
     args = _tool_args(ctx, "dependencies")
     args.add("--out", out)
-    args.add_all(ctx.attr.libraries, before_each = "--library")
-    args.add_all(ctx.attr.library_dependencies, before_each = "--library-dependencies")
-    args.add_all(ctx.attr.module_dependencies, before_each = "--module-dependency")
-    args.add_all(ctx.attr.repositories, before_each = "--repository")
+    args.add_all(ctx.attr.libraries, format_each = "--library=%s")
+    args.add_all(ctx.attr.library_dependencies, format_each = "--library-dependencies=%s")
+    args.add_all(ctx.attr.module_dependencies, format_each = "--module-dependency=%s")
+    args.add_all(ctx.attr.repositories, format_each = "--repository=%s")
     _tool(ctx, args, depset(), [out], "RdfDependencyReport", "Dependency report of %{label}")
     return [DefaultInfo(files = depset([out]))]
 
@@ -1274,40 +1369,40 @@ def _rdf_pin_check_impl(ctx):
     out = ctx.actions.declare_file(ctx.label.name + ".ok")
     args = _tool_args(ctx, "pincheck")
     args.add("--out", out)
-    args.add("--model", ctx.attr.model)
-    args.add("--pin", ctx.attr.pin_command)
+    args.add("--model=" + ctx.attr.model)
+    args.add("--pin=" + ctx.attr.pin_command)
     by_path = {}
     for f in ctx.files.srcs:
         path = _package_relative(f)
         by_path[path.removeprefix(ctx.attr.hub_prefix) if ctx.attr.hub_prefix else path] = f
     for path, sha in ctx.attr.inputs.items():
         f = by_path.get(path)
-        args.add("--input", "%s=%s=%s" % (path, sha, f.path if f else ""))
+        args.add("--input=%s=%s=%s" % (path, sha, f.path if f else ""))
     for path, sha in ctx.attr.optional_inputs.items():
         f = by_path.get(path)
-        args.add("--optional-input", "%s=%s=%s" % (path, sha, f.path if f else ""))
+        args.add("--optional-input=%s=%s=%s" % (path, sha, f.path if f else ""))
 
     # A directory's list of files, against the pin's hash of it.
     for d, sha in ctx.attr.input_dirs.items():
-        args.add("--input-dir", "%s=%s" % (d, sha))
-        args.add_all(sorted([p for p in by_path if p.startswith(d + "/")]), before_each = "--input-dir-file")
+        args.add("--input-dir=%s=%s" % (d, sha))
+        args.add_all(sorted([p for p in by_path if p.startswith(d + "/")]), format_each = "--input-dir-file=%s")
 
     # Files and folders above the app, where the hub links them (`ws/<path>`), named `//<path>`.
     by_ws = {_package_relative(f).removeprefix("ws/"): f for f in ctx.files.workspace_srcs}
     for path, sha in ctx.attr.workspace_inputs.items():
         f = by_ws.get(path)
-        args.add("--input", "//%s=%s=%s" % (path, sha, f.path if f else ""))
+        args.add("--input=//%s=%s=%s" % (path, sha, f.path if f else ""))
     for d, sha in ctx.attr.workspace_input_dirs.items():
-        args.add("--input-dir", "//%s=%s" % (d, sha))
-        args.add_all(["//" + p for p in sorted(by_ws) if p.startswith(d + "/")], before_each = "--input-dir-file")
+        args.add("--input-dir=//%s=%s" % (d, sha))
+        args.add_all(["//" + p for p in sorted(by_ws) if p.startswith(d + "/")], format_each = "--input-dir-file=%s")
 
     # The plugins of the lock that have an Android side: the pin's against the build's.
     if ctx.attr.check_plugins and ctx.files.plugin_list:
         args.add("--plugin-list", ctx.files.plugin_list[0])
-        args.add_all(ctx.attr.plugins, before_each = "--plugin")
+        args.add_all(ctx.attr.plugins, format_each = "--plugin=%s")
         if ctx.attr.records_packages:
             args.add("--pin-records-packages")
-            args.add_all(ctx.attr.packages, before_each = "--pin-package")
+            args.add_all(ctx.attr.packages, format_each = "--pin-package=%s")
     _tool(ctx, args, ctx.files.srcs + ctx.files.workspace_srcs + ctx.files.plugin_list, [out], "RdfPinCheck", "Checking that %s is current" % ctx.attr.model)
     return [DefaultInfo(files = depset([out]))]
 

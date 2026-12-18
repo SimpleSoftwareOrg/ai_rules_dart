@@ -23,8 +23,8 @@ final class Aar {
     Path classes = Paths.get(a.one("--classes"));
     boolean hasManifest = false;
     boolean hasClasses = false;
-    try (Apk.ZipIn in = new Apk.ZipIn(aar); Apk.ZipWriter part = new Apk.ZipWriter(Paths.get(a.one("--part")))) {
-      for (Apk.Entry e : in.entries) {
+    try (ZipArchive.ZipIn in = new ZipArchive.ZipIn(aar); Apk.ZipWriter part = new Apk.ZipWriter(Paths.get(a.one("--part")))) {
+      for (ZipArchive.Entry e : in.entries) {
         String n = e.name;
         if (n.endsWith("/")) continue;
         if (n.equals("AndroidManifest.xml")) {
