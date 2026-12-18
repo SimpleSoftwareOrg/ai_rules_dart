@@ -426,3 +426,9 @@ repos:
         language: system
         files: ^rules_flutter/(docs/android-model\.md|flutter/private/android_model/testing/DebugKeyTest\.java)$
         pass_filenames: false
+      - id: android-outputs-doc-test
+        name: android model hosts and output files table against rules and CI
+        entry: python3 -I docs/android_outputs_doc_test.py
+        language: system
+        files: ^(docs/android_outputs_doc_test\.py|rules_flutter/(README\.md|docs/android-model\.md|flutter/private/android_model/(extension|rules|targets)\.bzl|flutter/private/android_model/tools/Sign\.java|e2e/hello_world/BUILD\.bazel))$
+        pass_filenames: false

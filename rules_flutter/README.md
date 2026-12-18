@@ -1461,6 +1461,8 @@ code on the Dart side).
 | `//:app_release_mapping`, `_symbols` | R8's mapping file; the Dart symbols (`<application>.<platform>-<arch>.symbols` per ABI) and obfuscation map (`<application>.<platform>-<arch>.obfuscation_map.json`) when the application sets `split_debug_info` and `obfuscate` (output groups `debug_info` and `obfuscation_map`). |
 | `//:app_release_sign`, `_bundle_sign` | `bazel run` targets that sign a release whose signing configuration is not the debug one, outside the build. |
 
+See [Output files](docs/android-model.md#output-files) for the `bazel-bin/` path of every target alongside the stock Flutter file, plus the fastlane `supply` recipe.
+
 `flutter_android_app` takes `application`, `variant` (a variant of the Gradle project: `debug`,
 `profile`, `release`, `devRelease`, ...), `abis`, `split_per_abi`, `native_built_elsewhere`,
 `native_above_min_sdk` (file names of prebuilt Dart-side libraries allowed to target a higher API than

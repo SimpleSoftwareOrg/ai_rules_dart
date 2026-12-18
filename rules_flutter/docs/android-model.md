@@ -527,6 +527,35 @@ log.
   put theirs), or into `-- --out <directory>`. `bazel run //:app_release_bundle_sign` does the same
   for the bundle (`build/app/outputs/bundle/release/app-release.aab`), signed as a jar.
 
+### Output files
+
+Every `flutter_android_app(name = "app", ...)` (and `"app_release"` for `variant = "release"`) builds the same deliverables under `bazel-bin/<package>/` (shown below at the repository root `//`) that Flutter writes under `build/app/outputs/`:
+
+| Stock command | Stock file | Our target | Our file |
+|---|---|---|---|
+| `flutter run` | Built and installed on device | `bazel run //:app_install` (over debug splits `//:app`) | Launcher executable; builds `bazel-bin/app_base.apk`, `app_split_app.apk`, `app_split_dart.apk`, `app_split_<plugin>.apk`, installs changed splits and starts the app (when build-signed; in release, `//:app` is `//:app_apk`) |
+| `flutter build apk --debug` | `build/app/outputs/flutter-apk/app-debug.apk` | `bazel build //:app_apk` | `bazel-bin/app_apk.apk` |
+| `flutter build apk --release` | `build/app/outputs/flutter-apk/app-release.apk` | `bazel build //:app_release_apk` | `bazel-bin/app_release_apk.apk` (when signed with the debug key), or `bazel-bin/app_release_apk-unsigned.apk` (when release-signed outside the build) |
+| `flutter build apk --release --split-per-abi` | `build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk`, `app-arm64-v8a-release.apk`, `app-x86_64-release.apk` | `bazel build //:app_release_apk_armeabi_v7a` `//:app_release_apk_arm64_v8a` `//:app_release_apk_x86_64` (with `split_per_abi = True`) | `bazel-bin/app_release_apk_<abi>.apk` (or `bazel-bin/app_release_apk_<abi>-unsigned.apk` when release-signed) |
+| `flutter build appbundle` | `build/app/outputs/bundle/release/app-release.aab` | `bazel build //:app_release_bundle` | `bazel-bin/app_release_bundle.aab` (or `bazel-bin/app_release_bundle-unsigned.aab` when release-signed) |
+| `flutter build apk --release` (R8 mapping) | `build/app/outputs/mapping/release/mapping.txt` | `bazel build //:app_release_mapping` | `bazel-bin/app_release_r8/mapping.txt` (or `bazel-bin/app_release_desugared_lib_dex/mapping.txt` when `core_library_desugaring` is enabled) |
+| `flutter build ... --split-debug-info=<dir> --obfuscate` | `<dir>/app.android-<arch>.symbols` and obfuscation map JSON | `bazel build //:app_release_symbols` | `bazel-bin/<application>.android-<arch>.symbols` (output group `debug_info`) and `bazel-bin/<application>.android-<arch>.obfuscation_map.json` (output group `obfuscation_map`) |
+| `flutter build apk --release` (signed output) | `build/app/outputs/flutter-apk/app-release.apk` (and `app-<abi>-release.apk` with `--split-per-abi`) | `bazel run //:app_release_sign` | `build/app/outputs/flutter-apk/app-release.apk` (and `app-<abi>-release.apk` with `split_per_abi = True`, or `-- --out <directory>`) |
+| `flutter build appbundle` (signed output) | `build/app/outputs/bundle/release/app-release.aab` | `bazel run //:app_release_bundle_sign` | `build/app/outputs/bundle/release/app-release.aab` (or `-- --out <directory>`) |
+
+If the `flutter_android_app` target is in a subpackage `//<pkg>`, replace `bazel-bin/` above with `bazel-bin/<pkg>/`.
+
+To upload a release bundle and its R8 mapping file to Google Play with fastlane `supply`:
+
+```sh
+bazel build //:app_release_mapping
+bazel run //:app_release_bundle_sign
+fastlane supply --aab build/app/outputs/bundle/release/app-release.aab \
+  --mapping bazel-bin/app_release_r8/mapping.txt --track internal
+```
+
+If the Gradle model enables `core_library_desugaring`, `--mapping` takes `bazel-bin/app_release_desugared_lib_dex/mapping.txt` instead. If the release variant uses `signingConfigs.debug` (so `_bundle_sign` is omitted), build `//:app_release_bundle` and pass `--aab bazel-bin/app_release_bundle.aab`.
+
 ### Debug key
 
 The key that signs a debug build (and a release whose signing configuration is the debug one) is,
@@ -914,8 +943,16 @@ reason: ...
 
 ## Hosts
 
-The pin records aapt2 for Linux, macOS and Windows, and the hub picks the host's and the NDK's host
-directory. Only Linux x86_64 has been run.
+The pin records `aapt2` for Linux, macOS and Windows, and the hub (`_host` in
+`rules_flutter/flutter/private/android_model/extension.bzl`) picks the host's tools and the NDK's
+host directory:
+
+| Host | Support | CI proof |
+|---|---|---|
+| Linux `x86_64` | Tested across all Android e2e workspaces | `.github/workflows/flutter-ci.yaml` (`e2e-linux-android`, `e2e-linux-app`, `e2e-linux-examples`, `e2e-linux-integration`) and `.github/workflows/flutter-full.yaml` (`e2e-android-example`) |
+| macOS `arm64` | Tested on `e2e/hello_world` (nightly) | `.github/workflows/flutter-full.yaml` (`e2e-macos`, step `Android on a macOS host (e2e/hello_world)`) |
+| Windows `x86_64` | Tested on `e2e/hello_world` targets without `no-windows-ci` (pushes to `main`, nightlies, dispatches) | `.github/workflows/flutter-ci.yaml` (`e2e-windows`, leg `hello_world android`): `:android_pin`, `:hello_world_android`, `:hello_world_android_apk`, `:hello_world_android_bundle`, `:hello_world_android_install`, `:hello_world_android_symbols`, `:android_build_test`, `:android_app_outputs_test`, `:android_apk_outputs_test`, `:android_bundle_outputs_test`, `:android_install_outputs_test`, `:android_symbols_outputs_test`, and `:android_internals_test` (`:android_apk_test` and `:verify_android_platform_assets_test` carry `no-windows-ci` because `windows-latest` runs with `--noenable_runfiles`, and `:verify_android_app_test` is `manual`) |
+| Linux `arm64` (`aarch64`) | Refused at repository fetch | `_host` in `rules_flutter/flutter/private/android_model/extension.bzl` fails with `"android_model: the Android SDK has no build tools for Linux on <arch>"` |
 
 ## Integration and drive tests
 
