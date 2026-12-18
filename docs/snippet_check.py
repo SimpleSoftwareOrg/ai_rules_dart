@@ -62,7 +62,6 @@ EXPECTED_BLOCKS: dict[str, dict[str, str]] = {
     },
     "rules_flutter/README.md": {
         "start-bazelversion": "text",
-        "start-bazelrc": "bazelrc",
         "start-module": "starlark",
         "start-pubspec": "yaml",
         "start-pub": "sh",
@@ -665,8 +664,14 @@ def _validate_doc_blocks(
             for ln in non_comments:
                 if not _BAZELRC_LINE_RE.match(ln):
                     errors.append(f"{where}: invalid bazelrc directive '{ln}'")
-            if "--tool_java_language_version=25" not in b.content or "--tool_java_runtime_version=remotejdk_25" not in b.content:
-                errors.append(f"{where}: bazelrc snippet must pin Java 25 tool flags")
+            if b.id == "step-1-bazelrc" and "--windows_enable_symlinks" not in b.content:
+                errors.append(f"{where}: bazelrc snippet must enable --windows_enable_symlinks")
+            for m in re.finditer(r"--tool_java_language_version=(\d+)", b.content):
+                if int(m.group(1)) < 17:
+                    errors.append(f"{where}: bazelrc snippet must not pin --tool_java_language_version below 17")
+            for m in re.finditer(r"--tool_java_runtime_version=remotejdk_(\d+)", b.content):
+                if int(m.group(1)) < 17:
+                    errors.append(f"{where}: bazelrc snippet must not pin --tool_java_runtime_version below remotejdk_17")
 
         elif b.lang == "starlark":
             tree, star_errs = _check_starlark(b.content, where, root)

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import pathlib
+import re
 import shutil
 import sys
 import tempfile
@@ -85,13 +86,13 @@ class SnippetExtractorAndCheckerTest(unittest.TestCase):
 
             flutter_out = tmp / "flutter_ws"
             flutter_files = sc.assemble_workspace("rules_flutter/README.md", flutter_out, local_checkout=True)
-            self.assertIn(".bazelrc", flutter_files)
             self.assertIn("lib/main.dart", flutter_files)
             self.assertIn("test/widget_test.dart", flutter_files)
             self.assertIn("flutter.pub(", (flutter_out / "MODULE.bazel").read_text(encoding="utf-8"))
 
             mig_out = tmp / "mig_ws"
             mig_files = sc.assemble_workspace("rules_flutter/docs/migrating.md", mig_out, local_checkout=True)
+            self.assertIn(".bazelrc", mig_files)
             self.assertIn(".gitignore", mig_files)
             self.assertIn("analysis_options.yaml", mig_files)
             self.assertEqual("9.3.0", (mig_out / ".bazelversion").read_text(encoding="utf-8").strip())
@@ -193,7 +194,8 @@ class SnippetExtractorAndCheckerTest(unittest.TestCase):
         self.assertTrue(any("dart_version '3.99.9' is not in rules_dart TOOL_VERSIONS" in e for e in errors), errors)
 
         flutter_readme = (sc.ROOT / "rules_flutter/README.md").read_text(encoding="utf-8")
-        bad_flutter = flutter_readme.replace('flutter_version = "3.47.7"', 'flutter_version = "3.99.9"', 1)
+        bad_flutter = re.sub(r'flutter_version = "[^"]+"', 'flutter_version = "3.99.9"', flutter_readme, count=1)
+        self.assertNotEqual(bad_flutter, flutter_readme)
         errors2 = self._with_temp_repo({"rules_flutter/README.md": bad_flutter})
         self.assertTrue(any("flutter_version '3.99.9' is not in rules_flutter FLUTTER_VERSIONS" in e for e in errors2), errors2)
 
@@ -231,9 +233,21 @@ class SnippetExtractorAndCheckerTest(unittest.TestCase):
         errors = self._with_temp_repo({"rules_flutter/docs/migrating.md": bad_yaml})
         self.assertTrue(any("must not contain literal tabs" in e for e in errors), errors)
 
-        bad_rc = mig.replace("common --tool_java_language_version=25", "bogus_cmd --foo", 1)
+        bad_rc = mig.replace("startup --windows_enable_symlinks", "bogus_cmd --foo", 1)
         errors2 = self._with_temp_repo({"rules_flutter/docs/migrating.md": bad_rc})
         self.assertTrue(any("invalid bazelrc directive" in e for e in errors2), errors2)
+
+        no_symlinks_rc = mig.replace("startup --windows_enable_symlinks", "common --nobuild_runfile_links", 1)
+        errors_sym = self._with_temp_repo({"rules_flutter/docs/migrating.md": no_symlinks_rc})
+        self.assertTrue(any("must enable --windows_enable_symlinks" in e for e in errors_sym), errors_sym)
+
+        old_jdk_rc = mig.replace(
+            "startup --windows_enable_symlinks",
+            "startup --windows_enable_symlinks\ncommon --tool_java_language_version=11",
+            1,
+        )
+        errors_jdk = self._with_temp_repo({"rules_flutter/docs/migrating.md": old_jdk_rc})
+        self.assertTrue(any("below 17" in e for e in errors_jdk), errors_jdk)
 
         bad_gi = mig.replace("/bazel-*", "/other-*", 1)
         errors3 = self._with_temp_repo({"rules_flutter/docs/migrating.md": bad_gi})
