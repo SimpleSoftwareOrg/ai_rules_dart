@@ -131,6 +131,11 @@ BazelFlow _flow(
   List<String> command = const ['build', '-c', 'dbg'],
   List<String> targets = const ['//app:app'],
   bool cold = false,
+  bool? warm,
+  bool clean = false,
+  List<String> cleanArgs = const [],
+  bool warmUp = true,
+  List<List<String>> setUpSteps = const [],
 }) => BazelFlow(
   id: id,
   tool: 'rules_flutter',
@@ -138,8 +143,12 @@ BazelFlow _flow(
   flow: flow,
   state: state,
   tags: const {'heavy', '61k', 'on_request'},
-  warm: !cold,
+  warm: warm ?? (!cold && !clean),
   coldServer: cold,
+  clean: clean,
+  cleanArgs: cleanArgs,
+  warmUp: warmUp,
+  setUpSteps: setUpSteps,
   workspace: app61kWorkspace,
   command: command,
   targets: targets,
@@ -152,13 +161,12 @@ BazelFlow _flow(
 /// `models_member` (a member added to a model no importer calls),
 /// `models_name` (a name added to the barrel), `feature_body` (a body edit in
 /// a feature module, then the app), `test_body` (a widget test edited and run
-/// alone), `lint_body` (the same big-package edit with the analyze and format
-/// aspects) and `cold_body` (the server restarted before the big-package
-/// edit). The `lint_*` flows check one target with the analyze aspect after
-/// an edit: `lint_body` and `lint_api` the big package after a body and an
-/// API edit of its own leaf, `lint_dep_api` the big package after the model
-/// API edit (a dependency's summary changes), `lint_feature_body` a feature
-/// module after a body edit of its own.
+/// alone), `lint_body` (the same big-package edit with the analyze aspect),
+/// `lint_api`, `lint_dep_api`, `lint_feature_body`, `cold_body` (the server
+/// restarted before the big-package edit), `clean_build` (clean build of
+/// `//app:app` with no disk cache), `lint_all` (whole-repo `dart_analyze`
+/// over `//...`), `test_all` (whole-repo `bazel test //...`), and
+/// `test_lint_all` (whole-repo `bazel test //...` with `dart_analyze`).
 List<Flow> app61kFlows() => [
   _flow('app61k.big_body.rules', 'app_edit', 'edit_body', [bigBody]),
   _flow('app61k.models_api.rules', 'app_edit', 'edit_api', [modelApi]),
@@ -208,4 +216,43 @@ List<Flow> app61kFlows() => [
   _flow('app61k.cold_body.rules', 'cold_server_edit', 'edit_body', [
     bigBody,
   ], cold: true),
+  _flow(
+    'app61k.clean_build.rules',
+    'clean_build',
+    'clean',
+    const [],
+    clean: true,
+    cleanArgs: const ['--disk_cache='],
+    warmUp: false,
+    setUpSteps: const [
+      ['build', '--nobuild', '//app:app'],
+    ],
+  ),
+  _flow(
+    'app61k.lint_all.rules',
+    'lint_all',
+    'warm',
+    const [],
+    command: const ['build', ...analyzeOnly],
+    targets: const ['//...'],
+    warm: false,
+  ),
+  _flow(
+    'app61k.test_all.rules',
+    'test_all',
+    'warm',
+    const [],
+    command: const ['test'],
+    targets: const ['//...'],
+    warm: false,
+  ),
+  _flow(
+    'app61k.test_lint_all.rules',
+    'test_lint_all',
+    'warm',
+    const [],
+    command: const ['test', ...analyzeOnly],
+    targets: const ['//...'],
+    warm: false,
+  ),
 ];

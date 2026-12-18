@@ -4,22 +4,30 @@ library;
 /// `bazel info` keys read after a flow, in the order they are asked for.
 const List<String> serverHeapInfoKeys = [
   'max-heap-size',
+  'used-heap-size',
   'used-heap-size-after-gc',
 ];
 
 /// Heap sizes in bytes of the measured server, or why they are unknown.
 final class ServerHeap {
   /// Creates a heap reading.
-  const ServerHeap({required this.maxHeapBytes, required this.usedAfterGcBytes})
-    : error = null;
+  const ServerHeap({
+    required this.maxHeapBytes,
+    required this.usedAfterGcBytes,
+    this.usedBytes,
+  }) : error = null;
 
   /// Creates a reading that could not be taken because of [error].
   const ServerHeap.unavailable(String this.error)
     : maxHeapBytes = 0,
+      usedBytes = null,
       usedAfterGcBytes = 0;
 
   /// `max-heap-size` in bytes.
   final int maxHeapBytes;
+
+  /// `used-heap-size` in bytes, or null when not reported.
+  final int? usedBytes;
 
   /// `used-heap-size-after-gc` in bytes.
   final int usedAfterGcBytes;
@@ -32,14 +40,30 @@ final class ServerHeap {
       ? {'error': error}
       : {
           'max_heap_bytes': maxHeapBytes,
+          if (usedBytes != null) 'used_heap_bytes': usedBytes,
           'used_heap_after_gc_bytes': usedAfterGcBytes,
         };
+
+  /// The `Row.extra` entries in MB for this reading (empty when unavailable).
+  Map<String, Object?> toExtra({bool setup = false}) {
+    if (error != null) return const {};
+    final prefix = setup ? 'setup_' : '';
+    return {
+      '${prefix}server_heap_max_mb': _round1Mb(maxHeapBytes),
+      if (usedBytes != null)
+        '${prefix}server_heap_used_mb': _round1Mb(usedBytes!),
+      '${prefix}server_heap_used_after_gc_mb': _round1Mb(usedAfterGcBytes),
+    };
+  }
 }
+
+double _round1Mb(int bytes) =>
+    double.parse((bytes / (1 << 20)).toStringAsFixed(1));
 
 /// Parses the `key: value` lines of `bazel info max-heap-size ...` output.
 ///
 /// A value is a byte count, or a count with a `KB`, `MB` or `GB` suffix.
-/// Throws a [FormatException] naming the key when a figure is missing.
+/// Throws a [FormatException] naming the key when a required figure is missing.
 ServerHeap parseServerHeap(String infoOutput) {
   final values = <String, String>{};
   for (final line in infoOutput.split('\n')) {
@@ -64,7 +88,10 @@ ServerHeap parseServerHeap(String infoOutput) {
   }
 
   return ServerHeap(
-    maxHeapBytes: bytes(serverHeapInfoKeys[0]),
-    usedAfterGcBytes: bytes(serverHeapInfoKeys[1]),
+    maxHeapBytes: bytes('max-heap-size'),
+    usedBytes: values.containsKey('used-heap-size')
+        ? bytes('used-heap-size')
+        : null,
+    usedAfterGcBytes: bytes('used-heap-size-after-gc'),
   );
 }

@@ -385,7 +385,7 @@ Future<Map<String, Object?>?> _runSlots(
     acc.servers.add(others);
     acc.waited.add(waitedS);
     if (timedOut) acc.settleTimeouts++;
-    final spid = ob == null ? null : serverPid(ob);
+    final spid = ob == null ? null : serverPid(ob, host: c.host);
     final before = spid == null ? <int>{} : c.host.workers(spid);
     if (i == 0) workersBefore = before.length;
     final m = await flow.measure(c, i);
@@ -394,23 +394,27 @@ Future<Map<String, Object?>?> _runSlots(
     if (flow.warm && ob != null) {
       final now = killedUnknown(ob);
       if (now > killed!) {
-        // The workers did not stay warm: this run fails and is not kept.
-        final why =
-            'run ${i + 1} discarded: KILLED_UNKNOWN in the server log grew '
-            'from $killed to $now (${m.value.toStringAsFixed(3)} ${flow.unit})';
-        say?.call('  $why');
-        notes.write('; $why');
-        killed = now;
-        acc.loads.removeLast();
-        acc.servers.removeLast();
-        acc.waited.removeLast();
-        if (timedOut) acc.settleTimeouts--;
-        if (++discarded > maxDiscarded) {
-          throw StateError(
-            'more than $maxDiscarded runs lost their warm workers',
-          );
+        if (c.options['ignore_killed_unknown'] == 'true') {
+          killed = now;
+        } else {
+          // The workers did not stay warm: this run fails and is not kept.
+          final why =
+              'run ${i + 1} discarded: KILLED_UNKNOWN in the server log grew '
+              'from $killed to $now (${m.value.toStringAsFixed(3)} ${flow.unit})';
+          say?.call('  $why');
+          notes.write('; $why');
+          killed = now;
+          acc.loads.removeLast();
+          acc.servers.removeLast();
+          acc.waited.removeLast();
+          if (timedOut) acc.settleTimeouts--;
+          if (++discarded > maxDiscarded) {
+            throw StateError(
+              'more than $maxDiscarded runs lost their warm workers',
+            );
+          }
+          continue;
         }
-        continue;
       }
     }
     acc.runs.add(round3(m.value));

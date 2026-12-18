@@ -8,6 +8,7 @@ import '../bazel.dart';
 import '../flow.dart';
 import '../host.dart';
 import '../proc.dart';
+import '../server_heap.dart';
 import '../workspace.dart';
 
 /// Where a flow's workspace comes from: made (copied or generated) on first
@@ -162,6 +163,8 @@ final class BazelFlow extends Flow {
   Arm? _arm;
   bool _armSwitched = false;
   double? _setUpBuildSeconds;
+  MemorySummary? _setUpMemory;
+  ServerHeap? _setUpHeap;
   String? _outputBase;
 
   @override
@@ -191,17 +194,48 @@ final class BazelFlow extends Flow {
     'time: Bazel "Elapsed time"',
   ].join('; ');
 
+  bool _wantsMemory(Ctx c) =>
+      c.profile || c.options['measure_memory'] == 'true';
+
+  Future<ServerHeap> _readServerHeap() async {
+    try {
+      final info = await _bazel!.run(['info', ...serverHeapInfoKeys]);
+      if (!info.ok) {
+        return ServerHeap.unavailable('bazel info exited ${info.exitCode}');
+      }
+      return parseServerHeap(info.stdout);
+    } on FormatException catch (e) {
+      return ServerHeap.unavailable(e.message);
+    } on Object catch (e) {
+      return ServerHeap.unavailable('$e');
+    }
+  }
+
   @override
   Future<void> setUp(Ctx c) async {
+    _setUpBuildSeconds = null;
+    _setUpMemory = null;
+    _setUpHeap = null;
     _ws = await workspace(c);
     final b = _bazel = c.bazelIn(_ws, id);
-    if (c.profile) _outputBase = await b.outputBase();
+    if (_wantsMemory(c)) _outputBase = await b.outputBase();
     for (final step in setUpSteps) {
       await b.must(step);
     }
     if (warmUp) {
-      final built = await b.must([...command, ...targets]);
+      final ob = _wantsMemory(c) ? _outputBase : null;
+      final sampler = ob == null
+          ? null
+          : (RssSampler(() => serverPid(ob, host: c.host), host: c.host)
+              ..start());
+      final Done built;
+      try {
+        built = await b.must([...command, ...targets]);
+      } finally {
+        _setUpMemory = sampler?.stopSummary();
+      }
       _setUpBuildSeconds = elapsedSeconds(built.stderr);
+      if (ob != null) _setUpHeap = await _readServerHeap();
     }
     // Two edited builds, untimed, so the timed runs find workers that have
     // served requests already (on this machine the first DartKernelLink
@@ -238,12 +272,13 @@ final class BazelFlow extends Flow {
     final profile = '${c.scratch}/logs/$id.profile.json.gz';
     if (c.profile) rmrf(profile);
     // Asked for in set-up: asking now would start a stopped server.
-    final ob = c.profile ? _outputBase : null;
+    final ob = _wantsMemory(c) ? _outputBase : null;
     final rss = ob == null
         ? null
-        : (RssSampler(() => serverPid(ob), host: c.host)..start());
+        : (RssSampler(() => serverPid(ob, host: c.host), host: c.host)
+            ..start());
     final Done done;
-    double? peakMb;
+    MemorySummary? memory;
     try {
       done = await _bazel!.run([
         ...command,
@@ -254,11 +289,12 @@ final class BazelFlow extends Flow {
         ...targets,
       ]);
     } finally {
-      peakMb = rss?.stop();
+      memory = rss?.stopSummary();
     }
     if (!done.ok) {
       throw StateError('run ${run + 1} failed: ${done.tail()}');
     }
+    final heap = ob == null ? null : await _readServerHeap();
     return Measured(
       elapsedSeconds(done.stderr) ?? done.seconds,
       mnemonics: mnemonicsOfFile(execLog),
@@ -267,8 +303,11 @@ final class BazelFlow extends Flow {
         // The set-up build of a workspace made fresh is its clean build.
         if (run == 0 && _setUpBuildSeconds != null)
           'setup_build_s': _setUpBuildSeconds,
-        if (peakMb != null)
-          'peak_rss_mb': double.parse(peakMb.toStringAsFixed(1)),
+        if (run == 0 && _setUpMemory != null)
+          ..._setUpMemory!.toExtra(setup: true),
+        if (run == 0 && _setUpHeap != null) ..._setUpHeap!.toExtra(setup: true),
+        if (memory != null) ...memory.toExtra(),
+        if (heap != null) ...heap.toExtra(),
         if (c.profile) ...profileExtra(profile),
         if (c.profile) 'linked_bytes': linkedBytes(_ws, targets),
       },
