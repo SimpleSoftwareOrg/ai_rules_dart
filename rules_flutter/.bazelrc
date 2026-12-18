@@ -19,7 +19,6 @@ common --config=ruleset
 test --aspects=@rules_dart//dart:analyze.bzl%dart_analyze
 test --output_groups=+dart_analyze
 test --output_groups=+dart_format
-test --@rules_dart//dart:analyzer_fix_outputs=false
 common --@rules_dart//dart:analysis_config=//:analysis_config
 
 # Bazel settings that apply to this repository.

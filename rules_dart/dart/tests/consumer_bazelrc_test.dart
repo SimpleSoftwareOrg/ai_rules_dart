@@ -68,11 +68,14 @@ void main(List<String> args) {
         'common --worker_max_instances=DartFormat=1',
         'common --worker_max_instances=DartBuildRunner=1',
         'common --worker_max_instances=DartAnalyze=2',
-        'test --@rules_dart//dart:analyzer_fix_outputs=false',
       ]),
     );
     expect(
       lines.where((String l) => l.contains('DartAnalyzerSummary=')),
+      isEmpty,
+    );
+    expect(
+      lines.where((String l) => l.contains('analyzer_fix_outputs')),
       isEmpty,
     );
     expect(consumerRaw, contains('# startup --host_jvm_args=-Xmx2g'));

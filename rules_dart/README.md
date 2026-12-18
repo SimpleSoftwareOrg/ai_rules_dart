@@ -1554,7 +1554,7 @@ bazel build //:fix --output_groups=+dart_fix_manifest  # what was fixed, and wha
 bazel build //:fix --output_groups=+dart_fix_fixes     # the fixed files themselves
 ```
 
-`dart/consumer.bazelrc` also sets `test --@rules_dart//dart:analyzer_fix_outputs=false` so `bazel test //...` does not allocate per-target `DartFix` actions and full-closure `.layout` manifests in Bazel's heap when only `dart_analyze` and `dart_format` are requested (`dart_fix` rules transition the setting back to `True` on their `target`).
+`dart/consumer.bazelrc` does not set `--@rules_dart//dart:analyzer_fix_outputs`: a `bazel test //...` without `--aspects` never applies the `dart_analyze` aspect, and setting it for `test` only would give `build` and `test` different configurations, so Bazel would discard its analysis cache at every switch. A repository that runs tests with the aspect can set `common --@rules_dart//dart:analyzer_fix_outputs=false` (`dart_fix` rules transition the setting back to `True` on their `target`).
 
 #### Analysis baseline
 
