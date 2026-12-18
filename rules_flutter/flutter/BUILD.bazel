@@ -1,5 +1,5 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
-load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_flag")
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_flag", "string_list_flag")
 load("//flutter/private:build_settings.bzl", "dart_defines_flag")
 load("//flutter/private:flutter_pub.bzl", "flutter_pub")
 load("//flutter/private:flutter_sdk_cli.bzl", "flutter_sdk_cli")
@@ -197,6 +197,17 @@ string_flag(
 config_setting(
     name = "swiftpm_swift_version_check_off",
     flag_values = {":swiftpm_swift_version_check": "off"},
+    visibility = ["//visibility:public"],
+)
+
+# Android ABIs built and packaged by a debug `flutter_android_app`, instead of
+# every ABI of the target or Gradle model. Empty (the default) keeps all of the
+# target's ABIs. Profile and release builds ignore this setting.
+#
+#   bazel build //app --@rules_flutter//flutter:android_abis=x86_64
+string_list_flag(
+    name = "android_abis",
+    build_setting_default = [],
     visibility = ["//visibility:public"],
 )
 

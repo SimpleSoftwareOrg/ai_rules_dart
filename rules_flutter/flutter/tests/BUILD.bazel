@@ -206,6 +206,11 @@ android_aar_test_suite(name = "android_aar_test")
 
 android_compiler_plugins_test_suite(name = "android_compiler_plugins_test")
 
+test_suite(
+    name = "android_debug_abis_test",
+    tests = ["//flutter/tests/android_debug_abis_fixture:android_debug_abis_test"],
+)
+
 android_emulator_snapshot_test_suite(name = "android_emulator_snapshot_test")
 
 android_firebase_perf_test_suite(name = "android_firebase_perf_test")
@@ -678,6 +683,8 @@ _FLUTTER_STARLARK_DATA = [
     "//flutter/tests/agent_uris_other:BUILD.bazel",
     "//flutter/tests/analyze_fixture:BUILD.bazel",
     "//flutter/tests/analyze_plugin_fixture:BUILD.bazel",
+    "//flutter/tests/android_debug_abis_fixture:BUILD.bazel",
+    "//flutter/tests/android_debug_abis_fixture:fixture.bzl",
     "//flutter/tests/corpus:BUILD.bazel",
     "//flutter/tests/corpus:aspects.bzl",
     "//flutter/tests/corpus/flutter_test_stub:BUILD.bazel",
