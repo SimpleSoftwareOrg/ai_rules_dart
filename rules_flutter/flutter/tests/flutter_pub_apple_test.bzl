@@ -6,7 +6,9 @@ load(
     "apple_plugin_targets",
     "apple_swiftpm_pins",
     "detect_apple_swiftpm_deps",
+    "keep_apple_own_ios_library",
     "plugin_apple_libs_arg",
+    "plugin_privacy_files_arg",
     "select_apple_swiftpm_deps",
     "with_apple_swiftpm_deps",
 )
@@ -511,16 +513,51 @@ def _deps_render_test_impl(ctx):
 
 def _swiftpm_plugin_keeps_its_library_in_a_model_app_test_impl(ctx):
     env = unittest.begin(ctx)
-    branch = "plugins_from_model_on"
+    model_branch = '"@rules_flutter//flutter/private/settings:plugins_from_model_on": [],'
+    ios_model_branch = '"@rules_flutter//flutter/private/settings:plugins_from_model_ios_on": ['
     libs = plugin_apple_libs_arg("p", [], ["ios/p/Sources/p"]) + apple_plugin_targets("p", ["ios/p/Sources/p"], [], "ios")
-    asserts.true(env, branch in libs, "a plugin gives up its library to the pods of a model by default")
+    asserts.true(env, model_branch in libs, "a plugin gives up its library to the pods of a model by default")
+    asserts.false(env, ios_model_branch in libs)
 
-    # A plugin whose SwiftPM products resolved is built from its packages in a model app, beside the pods'.
-    asserts.false(env, branch in with_apple_swiftpm_deps(libs, "p", [], ["@deps__x//:X"]))
-    asserts.true(env, branch in with_apple_swiftpm_deps(libs, "p", [], []))
+    # A plugin whose SwiftPM products resolved keeps its iOS library under plugins_from_model via
+    # plugins_from_model_ios_on while retaining plugins_from_model_on: [] for non-iOS branches.
+    kept = with_apple_swiftpm_deps(libs, "p", [], ["@deps__x//:X"])
+    asserts.true(env, ios_model_branch in kept, kept)
+    asserts.true(env, model_branch in kept, kept)
+
+    no_ios = with_apple_swiftpm_deps(libs, "p", [], [])
+    asserts.false(env, ios_model_branch in no_ios, no_ios)
+    asserts.true(env, model_branch in no_ios, no_ios)
 
     # The stand-in of a refused side is no package: a pod-built plugin must not reach it in a model app.
-    asserts.true(env, branch in with_apple_swiftpm_deps(libs, "p", [], [":p_apple_ios_unbuildable"], own_library = False))
+    refused = with_apple_swiftpm_deps(libs, "p", [], [":p_apple_ios_unbuildable"], own_library = False)
+    asserts.false(env, ios_model_branch in refused, refused)
+    asserts.true(env, model_branch in refused, refused)
+
+    # Mixed macOS + iOS plugin with privacy manifests and model resource libs:
+    # keep_apple_own_ios_library is idempotent and keeps plugins_from_model_on: [] for macOS.
+    plugin = 'flutter_plugin(\n    name = "p",\n    visibility = ["//visibility:public"],\n)\n'
+    both = (
+        apple_plugin_targets("p", ["macos/p/Sources/p"], [], "macos") +
+        apple_plugin_targets("p", ["ios/p/Sources/p"], [], "ios") +
+        plugin +
+        plugin_apple_libs_arg("p", ["macos/p/Sources/p"], ["ios/p/Sources/p"]) +
+        plugin_privacy_files_arg(["macos/PrivacyInfo.xcprivacy"], ["ios/PrivacyInfo.xcprivacy"])
+    )
+    sha = "0" * 64
+    both_patched = with_apple_swiftpm_deps(
+        both,
+        "p",
+        ["@swift_m_" + sha + "//:M"],
+        ["@swift_i_" + sha + "//:I"],
+    )
+    both_idempotent = keep_apple_own_ios_library(both_patched)
+    asserts.equals(env, both_patched, both_idempotent)
+    asserts.equals(env, 3, both_patched.count("plugins_from_model_ios_on"))
+    asserts.equals(env, 4, both_patched.count(model_branch))
+    macos_libs_block = both_patched.partition("    macos_libs = select({")[2].partition("    }),")[0]
+    asserts.false(env, "plugins_from_model_ios_on" in macos_libs_block, macos_libs_block)
+    asserts.true(env, model_branch in macos_libs_block, macos_libs_block)
     return unittest.end(env)
 
 _swiftpm_plugin_keeps_its_library_in_a_model_app_test = unittest.make(_swiftpm_plugin_keeps_its_library_in_a_model_app_test_impl)
@@ -533,7 +570,7 @@ def _model_label_lists_resource_target_test_impl(ctx):
     asserts.false(env, "ios_libs" in pinned)
     model = with_apple_swiftpm_deps(content, "spm_bigint_plugin", [], ["@swift_bigint_" + "0" * 64 + "//:BigInt"])
     asserts.equals(env, 1, model.count("    ios_libs = select({"))
-    asserts.equals(env, 1, model.count(":_spm_bigint_plugin_apple_ios__apple_resources"))
+    asserts.equals(env, 2, model.count(":_spm_bigint_plugin_apple_ios__apple_resources"))
     asserts.false(env, "macos_libs" in model)
     return unittest.end(env)
 
