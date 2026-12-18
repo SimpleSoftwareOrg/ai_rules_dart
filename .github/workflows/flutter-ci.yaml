@@ -52,10 +52,11 @@
 #     plus the Android leg against every declared dependency floor; the Apple
 #     legs skip themselves via target_compatible_with), and the run_home
 #     hermeticity gate, in two legs
-#   e2e-linux-android:   15 legs, one runner each: integration_android (three) and
-#     aar_host, which boot the Android emulator (with KVM), and eleven legs of
+#   e2e-linux-android:   16 legs, one runner each: integration_android (three) and
+#     aar_host, which boot the Android emulator (with KVM), and twelve legs of
 #     the Android workspaces that build from the Gradle model (android_agp8 and android_agp812,
-#     apps on Android Gradle plugin 8 that also run on the emulator; 812 is experimental, android_model_red,
+#     apps on Android Gradle plugin 8 that also run on the emulator; 812 is experimental, android_crashlytics,
+#     android_kotlin_plugins, android_model_red,
 #     android_modules, android_plugins, android_gradle_fallback, android_sharedprefs, android_template,
 #     stock_dev_loop), other_line, a listed line that is not the default
 #     (the default is the customers' line, Flutter 3.47.7; it selects 3.50.1), and oldest_line, the
@@ -1297,6 +1298,12 @@ jobs:
           - leg: gradle models 11
             shard: android-models-7
             folders: e2e/android_crashlytics
+            emulator: true
+            timeout: 40
+          # An app with Kotlin serialization, parcelize, and background_downloader, debug + release + emulator.
+          - leg: gradle models 13
+            shard: android-models-9
+            folders: e2e/android_kotlin_plugins
             emulator: true
             timeout: 40
     env:
