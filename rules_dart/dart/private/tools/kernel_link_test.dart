@@ -12,6 +12,9 @@ import 'dart:typed_data';
 import 'package:runfiles/runfiles.dart';
 import 'package:test/test.dart';
 
+import 'kernel_link.dart' show KernelLinkCache;
+import 'lib/worker_protocol.dart' show WorkerFrames, WorkerReader;
+
 late String _toolDillPath;
 late String _dartBin;
 late Directory _tmp;
@@ -36,6 +39,10 @@ void main(List<String> args) {
 
   tearDown(() {
     _tmp.deleteSync(recursive: true);
+  });
+
+  test('default cache cap is 512 MB for one shared multiplex worker', () {
+    expect(KernelLinkCache().maxCacheBytes, 512 * 1024 * 1024);
   });
 
   test(
@@ -469,6 +476,68 @@ void main(List<String> args) {
         );
         expect(off.exitCode, 0, reason: '${off.stderr}');
         expect(off.stderr, isEmpty);
+      },
+    );
+
+    test(
+      'multiplex worker serves concurrent requests sharing cache',
+      skip: skip,
+      () async {
+        final List<String> args = writeModules();
+        final out1 = '${_tmp.path}/out1.dill';
+        final out2 = '${_tmp.path}/out2.dill';
+        final Process proc = await Process.start(_dartBin, [
+          _toolDillPath,
+          '--persistent_worker',
+          '--worker-timing',
+        ]);
+        final Future<String> stderrFuture = proc.stderr
+            .transform(utf8.decoder)
+            .join();
+        // Send two concurrent requests back-to-back without awaiting the first.
+        proc.stdin.add(
+          _requestFrameForTest([out1, ...args.skip(1)], 10, inputs: digests(4)),
+        );
+        proc.stdin.add(
+          _requestFrameForTest([out2, ...args.skip(1)], 11, inputs: digests(4)),
+        );
+        await proc.stdin.flush();
+        await proc.stdin.close();
+        final List<Uint8List> frames = await WorkerFrames(proc.stdout)
+            .toList()
+            .timeout(const Duration(minutes: 2));
+        expect(await proc.exitCode, 0);
+        final got = <(int, String, int)>[];
+        for (final frame in frames) {
+          final reader = WorkerReader(frame);
+          var code = 0;
+          var output = '';
+          var requestId = 0;
+          while (!reader.isDone) {
+            final int tag = reader.varint();
+            switch (tag >> 3) {
+              case 1:
+                code = reader.varint();
+              case 2:
+                output = utf8.decode(reader.bytes());
+              case 3:
+                requestId = reader.varint();
+              default:
+                reader.skip(tag & 7);
+            }
+          }
+          got.add((code, output, requestId));
+        }
+        expect(got, [(0, '', 10), (0, '', 11)]);
+        expect(File(out1).readAsStringSync(), 'entrydep');
+        expect(File(out2).readAsStringSync(), 'entrydep');
+        final List<String> lines = const LineSplitter().convert(
+          await stderrFuture,
+        );
+        expect(lines, [
+          matches(RegExp(' hits=0 reads=4 ')),
+          matches(RegExp(' hits=4 reads=0 ')),
+        ]);
       },
     );
   });

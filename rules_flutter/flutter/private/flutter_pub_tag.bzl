@@ -131,8 +131,8 @@ flutter_pub_tag = tag_class(
         ),
         "swift_package_resolved": attr.label(
             doc = "Deprecated: an iOS app uses `swiftpm_model` (`bazel run //:swiftpm_pin`) instead, " +
-                  "or `apple_model.pin` if it builds its plugins with CocoaPods; kept for macOS, " +
-                  "which has no model yet, until 2.0.0. " +
+                  "or `apple_model.pin` if it builds its plugins with CocoaPods, and a macOS app " +
+                  "uses `swiftpm_model_macos` (`bazel run //:swiftpm_pin_macos`); kept until 2.0.0. " +
                   "Label of the Xcode `Package.resolved` file pinning the " +
                   "app's SwiftPM dependencies " +
                   "(`ios/.../xcshareddata/swiftpm/Package.resolved`). Each " +
@@ -145,8 +145,8 @@ flutter_pub_tag = tag_class(
         ),
         "swift_package_sha256": attr.string_dict(
             doc = "Deprecated: an iOS app uses `swiftpm_model` (`bazel run //:swiftpm_pin`) instead, " +
-                  "or `apple_model.pin` if it builds its plugins with CocoaPods; kept for macOS, " +
-                  "which has no model yet, until 2.0.0. " +
+                  "or `apple_model.pin` if it builds its plugins with CocoaPods, and a macOS app " +
+                  "uses `swiftpm_model_macos` (`bazel run //:swiftpm_pin_macos`); kept until 2.0.0. " +
                   "SwiftPM package identity -> SHA-256 hex digest of the " +
                   "pinned source archive (the `github.com/<owner>/<repo>/archive/" +
                   "`revision`.tar.gz` the pin resolves to). Every pin needs " +
@@ -157,8 +157,8 @@ flutter_pub_tag = tag_class(
         ),
         "swift_package_build_files": attr.string_keyed_label_dict(
             doc = "Deprecated: an iOS app uses `swiftpm_model` (`bazel run //:swiftpm_pin`) instead, " +
-                  "or `apple_model.pin` if it builds its plugins with CocoaPods; kept for macOS, " +
-                  "which has no model yet, until 2.0.0. " +
+                  "or `apple_model.pin` if it builds its plugins with CocoaPods, and a macOS app " +
+                  "uses `swiftpm_model_macos` (`bazel run //:swiftpm_pin_macos`); kept until 2.0.0. " +
                   "SwiftPM package identity -> label of a hand-written BUILD " +
                   "file replacing the generated one for that package. Each " +
                   "label resolves in the module that writes this tag (like " +
@@ -222,6 +222,26 @@ flutter_pub_tag = tag_class(
                   "`swift_package_product_deps` entry, so none is written by hand. A key given in both is an " +
                   "error. A hub without it declares no such repository. Root-module-only.",
             allow_single_file = True,
+        ),
+        "swiftpm_model_macos": attr.label(
+            doc = "The checked-in `swiftpm_model_macos.json` of this hub's macOS app, written by " +
+                  "`bazel run //:swiftpm_pin_macos`. The hub reads it: each package the model's macOS plugins " +
+                  "reach becomes one lazily fetched repository `swift_<identity>_<sha256>`, and each product " +
+                  "the macOS plugins name resolves for macOS plugins without writing `swift_package_product_deps` " +
+                  "by hand. A key given in both `swiftpm_model_macos` and `swift_package_product_deps` is an " +
+                  "error. Root-module-only.",
+            allow_single_file = True,
+        ),
+        "windows_plugin_link_libs": attr.string_list_dict(
+            doc = "Flutter plugin name -> Windows system libraries to link instead of " +
+                  "reading `windows/CMakeLists.txt` (for example " +
+                  "`{\"webview_windows\": [\"shlwapi\", \"version\"]}`). Each entry " +
+                  "accepts bare names or `.lib` names; setting an entry (including `[]`) " +
+                  "overrides CMake library discovery and clears unsupported CMake " +
+                  "diagnostics for that plugin. A key naming no locked package, a " +
+                  "Flutter SDK package, an overlay-covered plugin, or a plugin with no " +
+                  "Windows sources fails.",
+            default = {},
         ),
     } | HOOK_TAG_ATTRS,
     doc = "Resolves a `pubspec.lock` into one spoke repository per package " +

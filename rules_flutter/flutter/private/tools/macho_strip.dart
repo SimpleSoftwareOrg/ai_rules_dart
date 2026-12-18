@@ -81,31 +81,46 @@ class StrippedSymbols {
   final List<LoadCommand> commands;
 }
 
-/// Drops every local symbol and stab entry from [inputBytes]' symbol table,
-/// `strip -x` style: what `flutter build` runs on the AOT dylib after
-/// gen_snapshot, because gen_snapshot's `--strip` drops only the DWARF
-/// sections on Apple while the locals and stabs keep every unobfuscated
-/// function name.
+/// Drops every local symbol, stab entry, and `__DWARF` segment from
+/// [inputBytes], `strip -x` style: what `flutter build` runs on the AOT dylib
+/// after `gen_snapshot`, because `gen_snapshot`'s `--strip` drops only DWARF
+/// sections while locals and stabs keep unobfuscated function names, and
+/// `--apple_generate_dsym` leaves `gen_snapshot` unstripped until `dsymutil`
+/// runs.
 ///
 /// Only exported (`N_EXT`, stab-free) and undefined symbols survive, in that
-/// order. `LC_SYMTAB` and the `LC_DYSYMTAB` index groups are rebuilt over a
-/// string table holding just the survivors' names; the indirect symbol table
-/// is remapped through the new indices; every other `__LINKEDIT` payload
-/// (export trie, code signature blob, ...) moves down byte-identical so the
-/// file shrinks. The loader-facing commands and the embedded code signature
+/// order; any `__DWARF` segment load command is removed and its file bytes are
+/// cleared or truncated. `LC_SYMTAB` and the `LC_DYSYMTAB` index groups are
+/// rebuilt over a string table holding just the survivors' names; the indirect
+/// symbol table is remapped through the new indices; every other `__LINKEDIT`
+/// payload (export trie, code signature blob, ...) moves down byte-identical so
+/// the file shrinks. The loader-facing commands and the embedded code signature
 /// (recomputed by the surrounding patch step) keep working: no load command
 /// the loader needs is touched.
 ///
-/// Binaries without an `LC_SYMTAB` come back unchanged. Anything the rewrite
-/// cannot remap (table-of-contents, module, reference-symbol or relocation
-/// tables, payloads outside `__LINKEDIT`) throws a [FormatException] rather
-/// than shipping a corrupt binary.
+/// Binaries without an `LC_SYMTAB` or `__DWARF` segment come back unchanged.
+/// Anything the rewrite cannot remap (table-of-contents, module,
+/// reference-symbol or relocation tables, payloads outside `__LINKEDIT`) throws
+/// a [FormatException] rather than shipping a corrupt binary.
 StrippedSymbols stripLocalSymbols(
   Uint8List inputBytes,
   List<LoadCommand> commands,
 ) {
   final int symtabIndex = commands.indexWhere((c) => c.cmd == lcSymtab);
-  if (symtabIndex < 0) return StrippedSymbols(inputBytes, commands);
+  if (symtabIndex < 0) {
+    if (!commands.any(_isDwarfSegment)) {
+      return StrippedSymbols(inputBytes, commands);
+    }
+    final out = Uint8List.fromList(inputBytes);
+    _zeroDwarfBytes(out, commands, maxOffset: out.length);
+    return StrippedSymbols(
+      out,
+      <LoadCommand>[
+        for (final LoadCommand lc in commands)
+          if (!_isDwarfSegment(lc)) lc,
+      ],
+    );
+  }
   final _SymtabTable table = _readSymtab(inputBytes, commands[symtabIndex]);
   return _StripPlan(
     input: inputBytes,
@@ -115,6 +130,29 @@ StrippedSymbols stripLocalSymbols(
     symtabIndex: symtabIndex,
     dysymtabIndex: commands.indexWhere((c) => c.cmd == lcDysymtab),
   ).emit();
+}
+
+bool _isDwarfSegment(LoadCommand lc) =>
+    lc.cmd == lcSegment64 &&
+    lc.bytes.length >= 72 &&
+    segmentNameOf(lc) == '__DWARF';
+
+void _zeroDwarfBytes(
+  Uint8List out,
+  List<LoadCommand> commands, {
+  required int maxOffset,
+}) {
+  for (final lc in commands) {
+    if (!_isDwarfSegment(lc)) continue;
+    final bd = ByteData.sublistView(lc.bytes);
+    final int fileoff = bd.getUint64(40, Endian.little);
+    final int filesize = bd.getUint64(48, Endian.little);
+    if (filesize <= 0 || fileoff < 0 || fileoff >= maxOffset) continue;
+    final int end = fileoff + filesize > maxOffset
+        ? maxOffset
+        : fileoff + filesize;
+    if (end > fileoff) out.fillRange(fileoff, end, 0);
+  }
 }
 
 /// The `LC_SYMTAB` table contents: decoded entries plus string table bounds.
@@ -580,6 +618,18 @@ void _checkNoPayloadPastLinkedit(
         '(load command 0x19).',
       );
     }
+    if (name == '__DWARF') {
+      final int dwarfOff = bd.getUint64(40, Endian.little);
+      final int dwarfSize = bd.getUint64(48, Endian.little);
+      if (dwarfSize > 0 &&
+          dwarfOff < linkeditOff &&
+          !rangeWithinFile(dwarfOff, dwarfSize, linkeditOff)) {
+        throw const FormatException(
+          'Cannot strip local symbols: segment __DWARF reaches into __LINKEDIT.',
+        );
+      }
+      continue;
+    }
     _checkRangeOutsideLinkedit(
       linkeditOff,
       bd.getUint64(40, Endian.little),
@@ -747,6 +797,7 @@ class _StripPlan {
     }
     _throwOnInPlaceOverlap(remapped);
     final out = Uint8List.fromList(input);
+    _zeroDwarfBytes(out, commands, maxOffset: out.length);
     out.setRange(table.symoff, table.symoff + newSymtab.length, newSymtab);
     final int newStroff = table.symoff + newSymtab.length;
     out.setRange(newStroff, newStroff + newStrings.length, newStrings);
@@ -809,6 +860,7 @@ class _StripPlan {
         continue;
       }
       if (lc.cmd == lcSegment64) {
+        if (_isDwarfSegment(lc)) continue;
         throwOnInPlaceSegmentOverlap(lc, touched);
         continue;
       }
@@ -893,6 +945,7 @@ class _StripPlan {
 
     final out = Uint8List(linkeditOff + newLinkeditSize);
     out.setRange(0, linkeditOff, input);
+    _zeroDwarfBytes(out, commands, maxOffset: linkeditOff);
     final moved = <int, int>{};
     for (final payload in payloads) {
       out.setRange(
@@ -944,6 +997,9 @@ class _StripPlan {
     var seenDysymtab = false;
     for (var i = 0; i < commands.length; i++) {
       final LoadCommand lc = commands[i];
+      if (_isDwarfSegment(lc)) {
+        continue;
+      }
       if (i == symtabIndex && !seenSymtab) {
         seenSymtab = true;
         updated.add(

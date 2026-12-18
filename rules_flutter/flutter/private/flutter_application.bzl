@@ -16,6 +16,7 @@ This rule produces outputs that platform-specific wrappers consume:
 load("@bazel_skylib//lib:dicts.bzl", "dicts")
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_dart//dart:providers.bzl", "DartInfo")
+load("@rules_dart//dart:utils.bzl", "collect_transitive_srcs")
 
 # buildifier: disable=bzl-visibility
 load("@rules_dart//dart/internal:utils.bzl", "DartDefinesInfo", "MODULAR_KERNEL_ATTRS", "MODULAR_KERNEL_TOOLCHAINS", "dart_link_hook_actions", "hook_target", "link_hook_runner_attr")
@@ -23,7 +24,7 @@ load("//flutter:providers.bzl", "FlutterApplicationInfo")
 load("//flutter/private:code_assets.bzl", "FLUTTER_CODE_ASSETS_ATTRS", "flutter_code_assets")
 load("//flutter/private:common.bzl", "COPY_TO_DIRECTORY_TOOLCHAINS", "FLUTTER_APPLICATION_ATTRS", "FLUTTER_DEPS_DOC", "PLATFORM_CONSTRAINT_ATTRS", "check_hook_errors", "collect_native_libs", "declare_flutter_assets_dir", "detect_target_platform", "flutter_build_mode", "flutter_compile_kernel", "make_kernel_inputs", "make_kernel_target", "resolve_flutter_sdk_info")
 load("//flutter/private:flutter_aot_compile.bzl", "flutter_aot_elf_action", "flutter_aot_gen_snapshot_flags", "flutter_aot_macho_action", "is_android_arm", "macho_snapshot_options")
-load("//flutter/private:flutter_bundle.bzl", "APP_VERSION_FLAG_ATTRS", "BUNDLE_ATTRS", "app_version", "app_version_outputs", "flutter_bundle", "implements_android", "lock_android_plugins")
+load("//flutter/private:flutter_bundle.bzl", "APP_VERSION_FLAG_ATTRS", "BUNDLE_ATTRS", "FlutterPubPackagesInfo", "app_version", "app_version_outputs", "flutter_bundle", "implements_android", "lock_android_plugins")
 load("//flutter/private:flutter_defines_files.bzl", "DART_DEFINES_DOC", "SHARE_FLAVOUR_MODULES_ATTRS", "app_deps_transition", "app_modules_transition", "effective_flavor")
 load("//flutter/private:flutter_info.bzl", "collect_flutter_plugin_deps", "flutter_info_forward_aspect", "flutter_infos_of")
 load("//flutter/private:flutter_kernel_module.bzl", "flutter_app_kernel_module_aspect")
@@ -118,6 +119,7 @@ def _compile_application_aot(ctx, flutter_sdk_info, is_debug, is_ios, is_macos, 
     if is_debug:
         return struct(
             aot_output = None,
+            aot_object = None,
             debug_info_output = None,
             obfuscation_map_output = None,
             size_output = None,
@@ -133,8 +135,15 @@ def _compile_application_aot(ctx, flutter_sdk_info, is_debug, is_ios, is_macos, 
             if f.basename == ctx.label.name + "_size.json":
                 size_output = f
                 break
+    aot_object = None
     if is_ios or is_macos:
         aot_output = ctx.actions.declare_file(ctx.label.name + ".dylib")
+
+        # When iOS dSYM generation is enabled, keep DWARF in a separate
+        # --macho-object file and leave the dylib unstripped so dsymutil can link
+        # DWARF by N_OSO before the framework rule strips the shipped binary.
+        if is_ios and ctx.fragments.cpp.apple_generate_dsym:
+            aot_object = ctx.actions.declare_file(ctx.label.name + ".o")
         flutter_aot_macho_action(
             ctx = ctx,
             gen_snapshot = flutter_sdk_info.gen_snapshot,
@@ -142,8 +151,9 @@ def _compile_application_aot(ctx, flutter_sdk_info, is_debug, is_ios, is_macos, 
             output = aot_output,
             macho = macho_snapshot_options(
                 min_os_version = min_os_version if min_os_version else None,
+                object_file = aot_object,
             ),
-            strip = strip,
+            strip = False if aot_object else strip,
             extra_flags = extra_flags,
             extra_outputs = extra_outputs,
         )
@@ -161,6 +171,7 @@ def _compile_application_aot(ctx, flutter_sdk_info, is_debug, is_ios, is_macos, 
         )
     return struct(
         aot_output = aot_output,
+        aot_object = aot_object,
         debug_info_output = debug_info_output,
         obfuscation_map_output = obfuscation_map_output,
         size_output = size_output,
@@ -281,6 +292,56 @@ def flutter_application_info(ctx, flutter_sdk_info, mode, version, version_file,
         **fields
     )
 
+# Deliberately path-dependent: writes the local checkout's `file:///` workspace URIs and source
+# text into the seed kernel for `flutter_dev`. Local action cache is per output base (per
+# checkout), so remote execution and shared/disk caches must be bypassed (`no-remote`, `no-cache`).
+# Scoped exclusively to the dev-only `seed_kernel` / `flutter_stock_dev_seed_apk` output group.
+SEED_KERNEL_EXECUTION_REQUIREMENTS = {
+    "no-remote": "1",
+    "no-cache": "1",
+}
+
+def _seed_source_arg(f):
+    return "%s\t%s\t%s" % ("1" if f.is_source else "0", f.short_path, f.path)
+
+def _declare_android_seed_kernel(ctx, kernel_dill, package_config):
+    """Registers `FlutterSeedKernel` for a debug Android build's dev-only output group."""
+    seed_kernel = ctx.actions.declare_file(ctx.label.name + "_seed.dill")
+    all_srcs = depset(
+        ([ctx.file.main] if ctx.file.main else []) + list(ctx.files.srcs),
+        transitive = [collect_transitive_srcs(ctx.attr.deps)],
+    )
+    app_package = ""
+    if ctx.file.pubspec and ctx.file.pubspec.is_source and not ctx.file.pubspec.short_path.startswith("../"):
+        app_package = ctx.file.pubspec.short_path.rpartition("/")[0]
+    elif not ctx.label.workspace_root:
+        app_package = ctx.label.package
+    pub = ctx.attr.pub_packages or ctx.attr._hub_packages
+    path_packages = (
+        pub[FlutterPubPackagesInfo].path_packages if pub != None and FlutterPubPackagesInfo in pub else {}
+    )
+    args = ctx.actions.args()
+    args.add("--kernel", kernel_dill)
+    args.add("--package-config", package_config)
+    args.add("--output", seed_kernel)
+    args.add("--app-package=%s" % app_package)
+    for pkg_name, rel_path in sorted(path_packages.items()):
+        args.add("--path-package=%s=%s" % (pkg_name, rel_path))
+    args.add_all(all_srcs, before_each = "--source", map_each = _seed_source_arg)
+    args.use_param_file("@%s", use_always = True)
+    args.set_param_file_format("multiline")
+    ctx.actions.run(
+        executable = ctx.executable._seed_kernel_tool,
+        arguments = [args],
+        inputs = depset([kernel_dill, package_config], transitive = [all_srcs]),
+        outputs = [seed_kernel],
+        mnemonic = "FlutterSeedKernel",
+        progress_message = "Writing Flutter seed kernel %s" % seed_kernel.short_path,
+        execution_requirements = SEED_KERNEL_EXECUTION_REQUIREMENTS,
+        toolchain = None,
+    )
+    return seed_kernel
+
 def _application_providers(ctx, flutter_sdk_info, mode, outputs, plugins, android_plugins = None):
     """Assembles the result providers for the compiled application."""
     is_debug = mode == "debug"
@@ -297,6 +358,8 @@ def _application_providers(ctx, flutter_sdk_info, mode, outputs, plugins, androi
         output_groups["obfuscation_map"] = depset([outputs.obfuscation_map_output])
     if outputs.size_output:
         output_groups["analyze_size"] = depset([outputs.size_output])
+    if outputs.seed_kernel:
+        output_groups["seed_kernel"] = depset([outputs.seed_kernel])
 
     # Every hook runs whenever the app builds, even one that emits no asset, so
     # its verdict on the program is never skipped; the strict-layering check
@@ -314,6 +377,7 @@ def _application_providers(ctx, flutter_sdk_info, mode, outputs, plugins, androi
             debug_info = outputs.debug_info_output,
             aot_output = outputs.aot_output,
             aot_strip = outputs.aot_strip,
+            aot_object = outputs.aot_object,
             obfuscation_map = outputs.obfuscation_map_output,
             kernel_dill = outputs.kernel_dill if is_debug else None,
             flutter_assets = outputs.flutter_assets,
@@ -471,8 +535,13 @@ def _flutter_application_impl(ctx):
         built.size_output,
     ) + built.bundled_code_assets
 
+    seed_kernel = None
+    if is_debug and flutter_sdk_info.target_os == "android" and compilation.package_config != None:
+        seed_kernel = _declare_android_seed_kernel(ctx, compilation.kernel_dill, compilation.package_config)
+
     outputs = struct(
         kernel_dill = compilation.kernel_dill,
+        seed_kernel = seed_kernel,
         package_config = compilation.package_config,
         native_assets_manifest_file = assets.manifest_file,
         bundled_code_assets = assets.bundled_code_assets,
@@ -482,6 +551,7 @@ def _flutter_application_impl(ctx):
         version_file = version_outputs.json,
         aot_output = aot.aot_output,
         aot_strip = aot.strip,
+        aot_object = aot.aot_object,
         debug_info_output = aot.debug_info_output,
         obfuscation_map_output = aot.obfuscation_map_output,
         size_output = aot.size_output,
@@ -524,6 +594,7 @@ def _flutter_application_macro_impl(name, visibility, **kwargs):
 _flutter_application_rule = rule(
     implementation = _flutter_application_impl,
     initializer = _flutter_application_initializer,
+    fragments = ["cpp"],
     attrs = dicts.add(
         FLUTTER_APPLICATION_ATTRS | MODULAR_KERNEL_ATTRS | BUNDLE_ATTRS | FLUTTER_CODE_ASSETS_ATTRS | SHARE_FLAVOUR_MODULES_ATTRS,
         {
@@ -561,6 +632,12 @@ _flutter_application_rule = rule(
                 doc = DART_DEFINES_DOC,
                 providers = [DartDefinesInfo],
                 cfg = app_modules_transition,
+            ),
+            "_seed_kernel_tool": attr.label(
+                doc = "Tool that rewrites a debug kernel's source URIs and embeds source text for Android seed APKs.",
+                default = Label("//flutter/private/tools:seed_kernel"),
+                executable = True,
+                cfg = "exec",
             ),
         },
         PLATFORM_CONSTRAINT_ATTRS,

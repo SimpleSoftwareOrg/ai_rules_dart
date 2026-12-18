@@ -10,6 +10,7 @@ exports_files(
     [
         "consumer.bazelrc",
         "consumer_big_module.bazelrc",
+        "consumer_low_ram.bazelrc",
         "dev.bazelrc",
     ],
     visibility = ["//visibility:public"],
@@ -138,6 +139,20 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
+# Whether `dart_library` targets eagerly compile and attach their own VM
+# kernel module (`DartKernelInfo` / `.kmod`) for `bazel build //lib:lib`.
+# Defaults to `True`. In Flutter-only workspaces where apps compile with
+# Flutter's module compiler and never consume `dart_library` VM modules,
+# setting `common --@rules_dart//dart:library_vm_modules=false` skips
+# registering per-library VM module actions and providers on `dart_library`
+# targets (pure-Dart `dart_binary` and `dart_test` targets still compile needed
+# VM modules on demand through `dart_kernel_module_aspect`).
+bool_flag(
+    name = "library_vm_modules",
+    build_setting_default = True,
+    visibility = ["//visibility:public"],
+)
+
 # Seconds an app-JIT snapshot training waits for its keyed training lock
 # (`/tmp/rules_dart_jit-<key>.lock`, where `<key>` is 16 lowercase hex
 # characters of a deterministic digest of the declared output's root-relative
@@ -208,15 +223,48 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
+# Whether the `dart_analyze` aspect eagerly declares `dart_fix` staging
+# (`.layout`), `DartFix` actions, and `dart_fix_fixes` / `dart_fix_manifest`
+# output groups on every analyzed target. Defaults to `True` so direct
+# `--aspects=@rules_dart//dart:analyze.bzl%dart_analyze` invocations asking for
+# `dart_fix_*` keep working. A repository that runs tests with the aspect may
+# set it to `False` for every command (`common`, not `test`, so `build` and
+# `test` keep one configuration and one analysis cache); `dart_fix` rules
+# transition it back to `True` on their `target`.
+bool_flag(
+    name = "analyzer_fix_outputs",
+    build_setting_default = True,
+    visibility = ["//visibility:public"],
+)
+
+# Experimental. Opt-in: when true, `dart_build_runner` receives body-stripped
+# outline copies of first-party dependency `.dart` files instead of full
+# dependency sources, so a body-only edit in a dependency does not re-run
+# `DartBuildRunner`. Off by default because builders that read dependency bodies
+# (such as `drift_dev` reading `Table` getters) or depend on exact character
+# offsets in dependency files (`json_serializable` ordering inherited fields
+# across files) can fail or change output; a target with `dep_outlines = False`
+# opts out when the flag is on.
+bool_flag(
+    name = "build_runner_dep_outlines",
+    build_setting_default = False,
+    visibility = ["//visibility:public"],
+)
+
 # Experimental. The worker `dart_analyze` runs on supported SDKs (3.13 to 3.14,
 # bounded by `ANALYZER_MIN_LANGUAGE_VERSION` and
 # `ANALYZER_MAX_LANGUAGE_VERSION`) in both summary and full-source modes:
 #   bazel test //... --@rules_dart//dart:analyzer_summary_tool=//my:worker
 # Custom lints and analyzer plugins are unsupported, and the worker protocol and
 # CLI flags are internal and may change in any minor release.
+# `scope = "universal"` keeps the override in the exec configuration where the
+# analysis aspects' `_summary_tool` / `_tool` attributes read it, even under
+# `--incompatible_exclude_starlark_flags_from_exec_config` (Bazel 10 default
+# and `dart/consumer.bazelrc`).
 label_flag(
     name = "analyzer_summary_tool",
     build_setting_default = "@rules_dart_tools//:analyzer_summary",
+    scope = "universal",
     visibility = ["//visibility:public"],
 )
 

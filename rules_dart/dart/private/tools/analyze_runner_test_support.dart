@@ -149,6 +149,7 @@ void _defineRunnerCeilingSubprocessTest(
     expect(ok.stamped, isTrue);
     expect(ok.stdout, contains('lib/sample.dart:2:3'));
     expect(ok.stdout, contains('baselined (2/2)'));
+    expect(ok.stdout, contains('2 issues found.'));
 
     final _RunnerOutcome low = harness.run(
       project,
@@ -157,6 +158,7 @@ void _defineRunnerCeilingSubprocessTest(
     );
     expect(low.exitCode, isNonZero);
     expect(low.stamped, isFalse);
+    expect(low.stdout, contains('2 issues found.'));
     expect(low.stdout, contains('observed 2, ceiling 1'));
 
     final _RunnerOutcome missing = harness.run(

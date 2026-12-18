@@ -503,6 +503,7 @@ Assembled assemble(
   Map<String, List<({String package, String product})>> wanted, [
   Map<String, Map<String, Object?>> own = const {},
   Map<String, String> versions = const {},
+  Map<String, List<String>> extraProducts = const {},
 ]) {
   final Map<String, Evaluated> byIdentity = {
     for (final Evaluated e in evaluated) e.identity: e,
@@ -530,7 +531,8 @@ Assembled assemble(
     final Object? members = e.products[product];
     if (members == null) {
       throw PinException(
-        '$context needs product `$product`, which package ${e.identity} does not have',
+        '$context needs product `$product`, which package ${e.identity} does not have '
+        '(known products: ${_knownProducts(e)})',
       );
     }
     if (neededProducts.putIfAbsent(e.identity, () => {}).add(product)) {
@@ -575,6 +577,19 @@ Assembled assemble(
       if (versions[w.key] != null) 'version': versions[w.key],
       if (own[w.key] != null) 'own': own[w.key],
     };
+  }
+  for (final String id in extraProducts.keys.toList()..sort()) {
+    final Evaluated? e = byIdentity[id.toLowerCase()];
+    if (e == null) {
+      final List<String> known = byIdentity.keys.toList()..sort();
+      throw PinException(
+        'extra_products names package `$id`, which no plugin of this app brings in '
+        '(known packages: ${known.isEmpty ? '(none)' : known.join(', ')})',
+      );
+    }
+    for (final String product in extraProducts[id]!) {
+      addProduct(e, product, 'extra_products');
+    }
   }
   while (work.isNotEmpty) {
     final (Evaluated e, String target, String context) = work.removeLast();
@@ -675,4 +690,10 @@ Map<String, Object?> _finishDep(
     ).identity;
   }
   return out;
+}
+
+String _knownProducts(Evaluated e) {
+  if (e.products.isEmpty) return '(none)';
+  final List<String> keys = e.products.keys.toList()..sort();
+  return keys.join(', ');
 }

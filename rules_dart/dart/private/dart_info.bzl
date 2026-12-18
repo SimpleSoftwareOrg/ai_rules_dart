@@ -79,7 +79,7 @@ say: `language_version = ""` remains legal and keeps its meaning, which
 """
 
 load("//dart:providers.bzl", "DartAnalyzableInfo", "DartCodeAssetInfo", "DartInfo", "DartPackageInfo")
-load("//dart/private:closure_facts.bzl", "closure_facts")
+load("//dart/private:closure_facts.bzl", "closure_facts", "extend_closure_facts", "facts_of")
 
 visibility(["//dart/..."])
 
@@ -424,6 +424,67 @@ def dart_analyzable_info_with_package(
         ),
         srcs = depset(srcs),
         package_srcs = depset(package_srcs),
+    )
+
+def _extend_dart_info(base_info, extra_deps):
+    """Extends `base_info` with `extra_deps` without rebuilding its base deps closure."""
+    if not extra_deps:
+        return base_info
+    extra_infos = [dep[DartInfo] for dep in extra_deps]
+    return DartInfo(
+        package_name = base_info.package_name,
+        lib_root = base_info.lib_root,
+        owned_packages = base_info.owned_packages,
+        transitive_srcs = depset(
+            transitive = [base_info.transitive_srcs] + [info.transitive_srcs for info in extra_infos],
+        ),
+        transitive_resources = depset(
+            transitive = [base_info.transitive_resources] + [info.transitive_resources for info in extra_infos],
+        ),
+        package_files = getattr(base_info, "package_files", []),
+        transitive_package_files = depset(
+            transitive = [getattr(base_info, "transitive_package_files", depset())] + [
+                getattr(info, "transitive_package_files", depset())
+                for info in extra_infos
+            ],
+        ),
+        transitive_packages = depset(
+            transitive = [base_info.transitive_packages] + [info.transitive_packages for info in extra_infos],
+        ),
+        transitive_native_assets = depset(
+            transitive = [getattr(base_info, "transitive_native_assets", depset())] + [
+                info.transitive_native_assets
+                for info in extra_infos
+                if hasattr(info, "transitive_native_assets")
+            ],
+        ),
+        closure_facts = extend_closure_facts(
+            facts_of(base_info),
+            extra_infos,
+            [str(dep.label) for dep in extra_deps],
+        ),
+    )
+
+def dart_analyzable_info_extending(base_info, extra_deps = [], package_srcs = []):
+    """Builds a `DartAnalyzableInfo` by extending an existing `DartInfo` with `extra_deps`.
+
+    Used by `flutter_library` and `flutter_plugin`, which already constructed
+    `DartInfo` over `deps` and need only merge `_sky_engine` into their
+    `DartAnalyzableInfo.dart_info` without duplicating the primary closure.
+
+    Args:
+      base_info: The rule's already-constructed `DartInfo`.
+      extra_deps: Extra analysis-only targets providing `DartInfo` (e.g. `_sky_engine`).
+      package_srcs: The target's own Dart sources under `lib/`.
+
+    Returns:
+      A `DartAnalyzableInfo`.
+    """
+    srcs_set = depset(package_srcs)
+    return DartAnalyzableInfo(
+        dart_info = _extend_dart_info(base_info, extra_deps),
+        srcs = srcs_set,
+        package_srcs = srcs_set,
     )
 
 def derived_package_info(pkg, lib_root = None, native_assets = None, link_hook = None, hook_error = None):

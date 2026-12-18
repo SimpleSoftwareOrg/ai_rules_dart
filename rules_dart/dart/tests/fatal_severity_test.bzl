@@ -23,18 +23,20 @@ load(":summaries_flag_test_lib.bzl", "SUMMARIES_FLAG")
 visibility(["//dart/..."])
 
 _ANALYSIS_CONFIG_FLAG = str(Label("//dart:analysis_config"))
+_FIX_OUTPUTS_FLAG = str(Label("//dart:analyzer_fix_outputs"))
 _TESTING_ASPECT = util.make_testing_aspect([dart_analyze, dart_analyzer_summary])
 
 def _config_transition_impl(_settings, attr):
     return {
         _ANALYSIS_CONFIG_FLAG: str(attr.analysis_config),
+        _FIX_OUTPUTS_FLAG: True,
         SUMMARIES_FLAG: attr.summaries,
     }
 
 _config_transition = transition(
     implementation = _config_transition_impl,
     inputs = [],
-    outputs = [_ANALYSIS_CONFIG_FLAG, SUMMARIES_FLAG],
+    outputs = [_ANALYSIS_CONFIG_FLAG, _FIX_OUTPUTS_FLAG, SUMMARIES_FLAG],
 )
 
 def _analyzed_report_probe_impl(ctx):

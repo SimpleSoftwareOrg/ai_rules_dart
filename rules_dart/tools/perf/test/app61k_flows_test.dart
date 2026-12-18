@@ -23,6 +23,10 @@ void main() {
       'app61k.lint_dep_api.rules',
       'app61k.lint_feature_body.rules',
       'app61k.cold_body.rules',
+      'app61k.clean_build.rules',
+      'app61k.lint_all.rules',
+      'app61k.test_all.rules',
+      'app61k.test_lint_all.rules',
     ]);
     final ids = [for (final f in catalogue()) f.id];
     expect(ids.toSet(), hasLength(ids.length));
@@ -38,7 +42,16 @@ void main() {
   test('the edited files exist in the plan and hold the anchor', () {
     final big = app61kPlan.pkg(bigName);
     expect(bigBody.file, startsWith('pkgs/core_big/lib/src/d'));
-    expect(bigBody.file, endsWith('/f${big.split.main - 1}.dart'));
+    // The body edit is of a file the barrel exports, so a rebuild has
+    // something to compile; the API edit stays on the last file.
+    final edited = lastExported(big);
+    expect(bigBody.file, endsWith('/f$edited.dart'));
+    expect(
+      barrelSource(app61kProfile, big),
+      contains("export '${mainPath(app61kProfile, edited)}';"),
+    );
+    expect(mainSource(app61kPlan, big, edited), contains(app61kAnchor));
+    expect(bigApi.file, endsWith('/f${big.split.main - 1}.dart'));
     expect(modelApi.file, 'pkgs/api_models/lib/src/d0/f0.dart');
     expect(modelApi.to, contains('{n}'));
     expect(modelMember.file, 'pkgs/api_models/lib/src/d0/f5.dart');
@@ -85,9 +98,30 @@ void main() {
       '//${pkgDir(editedFeature)}',
     );
     expect(featureBody.file, startsWith(pkgDir(editedFeature)));
-    expect(bigApi.file, bigBody.file);
+    expect(bigApi.file, lastFile(app61kPlan.pkg(bigName)));
     expect(flows['app61k.cold_body.rules']!.coldServer, isTrue);
     expect(flows['app61k.big_body.rules']!.coldServer, isFalse);
+
+    final cleanBuild = flows['app61k.clean_build.rules']!;
+    expect(cleanBuild.clean, isTrue);
+    expect(cleanBuild.warmUp, isFalse);
+    expect(cleanBuild.warm, isFalse);
+    expect(cleanBuild.cleanArgs, ['--disk_cache=']);
+    expect(cleanBuild.setUpSteps, [
+      ['build', '--nobuild', '//app:app'],
+    ]);
+    expect(cleanBuild.command, ['build', '-c', 'dbg']);
+    expect(cleanBuild.targets, ['//app:app']);
+
+    expect(flows['app61k.lint_all.rules']!.command, ['build', ...analyzeOnly]);
+    expect(flows['app61k.lint_all.rules']!.targets, ['//...']);
+    expect(flows['app61k.test_all.rules']!.command, ['test']);
+    expect(flows['app61k.test_all.rules']!.targets, ['//...']);
+    expect(flows['app61k.test_lint_all.rules']!.command, [
+      'test',
+      ...analyzeOnly,
+    ]);
+    expect(flows['app61k.test_lint_all.rules']!.targets, ['//...']);
   });
 
   test('another rule archive spec makes another workspace', () async {

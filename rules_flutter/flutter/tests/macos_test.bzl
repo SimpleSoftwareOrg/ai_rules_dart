@@ -982,6 +982,7 @@ def _apple_surface_tests(name):
         "_" + runner_name + "__apple_plugins_aggregator": "flutter_apple_plugins_aggregator",
         runner_name: "swift_library",
         plugin_name: "swift_library",
+        "__" + app_name + "_entitlements_base": "flutter_apple_plist_values_internal",
         "__" + app_name + "_registrant": "flutter_macos_registrant",
         "__" + app_name + "_app_framework": "flutter_macos_framework",
         "__" + app_name + "_kernel_blob": "flutter_macos_kernel_blob",
@@ -992,8 +993,10 @@ def _apple_surface_tests(name):
         "__" + app_name + "_menu_xib": "expand_template",
         "__" + app_name + "_runner": "swift_library",
         app_name + "_version": "flutter_apple_bundle_version",
+        "__" + app_name + "_info_plist": "flutter_apple_plist_values_internal",
         "__" + app_name + "_info_plist_version": "flutter_apple_info_plist_version",
         app_name: "macos_application",
+        app_name + "_symbols": "flutter_apple_symbols",
     }
 
     app_rule = all_rules[app_name]
@@ -1012,7 +1015,7 @@ def _apple_surface_tests(name):
         "__" + app_name + "_privacy_manifests": "Resources",
     }
 
-    public_names = [fg_name, eng_name, reg_name, runner_name, plugin_name, app_name, app_name + "_version"]
+    public_names = [fg_name, eng_name, reg_name, runner_name, plugin_name, app_name, app_name + "_version", app_name + "_symbols"]
     visibility_problems = []
     for k in new_names:
         rule = all_rules[k]

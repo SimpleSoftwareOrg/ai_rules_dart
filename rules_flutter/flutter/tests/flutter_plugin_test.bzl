@@ -226,6 +226,25 @@ def _cycle_and_overlay_plugins_test_impl(ctx):
 
 _cycle_and_overlay_plugins_test = analysistest.make(_cycle_and_overlay_plugins_test_impl)
 
+def _git_refs_lock_plugins_test_impl(ctx):
+    """`flutter_pub_packages(git_refs = ...)` appends the commit ONLY to git packages."""
+    env = analysistest.begin(ctx)
+    info = analysistest.target_under_test(env)[FlutterPubPackagesInfo]
+    sha = "56f97d516e642f41dd628107d95f87a3c05e0678"
+    asserts.equals(env, ["lock_android_plugin 1.2.3 " + sha], info.android_plugins)
+    asserts.equals(
+        env,
+        [
+            "lock_android_plugin 1.2.3 " + sha,
+            "lock_facing_plugin 3.0.0",
+            "lock_ios_plugin 2.0.0",
+        ],
+        info.packages,
+    )
+    return analysistest.end(env)
+
+_git_refs_lock_plugins_test = analysistest.make(_git_refs_lock_plugins_test_impl)
+
 def flutter_plugin_test_suite(name):
     """Defines unit and analysis tests for `flutter_plugin` and Apple plugin library routing.
 
@@ -355,9 +374,23 @@ def flutter_plugin_test_suite(name):
         left_out = ["dev_only_plugin"],
         tags = ["manual"],
     )
+    flutter_pub_packages(
+        name = name + "_git_lock_packages",
+        deps = [
+            ":" + name + "_lock_facing_plugin",
+            ":" + name + "_lock_ios_plugin",
+            ":" + name + "_lock_android_plugin",
+        ],
+        git_refs = {"lock_android_plugin": "56f97d516e642f41dd628107d95f87a3c05e0678"},
+        tags = ["manual"],
+    )
     _lock_android_plugins_test(
         name = name + "_lock_android_plugins",
         target_under_test = ":" + name + "_lock_packages",
+    )
+    _git_refs_lock_plugins_test(
+        name = name + "_git_refs_lock_plugins",
+        target_under_test = ":" + name + "_git_lock_packages",
     )
     _cycle_and_overlay_plugins_test(
         name = name + "_cycle_and_overlay_plugins",
@@ -376,6 +409,7 @@ def flutter_plugin_test_suite(name):
             ":" + name + "_explicit_attr_routing",
             ":" + name + "_bare_apple_libs_fails",
             ":" + name + "_lock_android_plugins",
+            ":" + name + "_git_refs_lock_plugins",
             ":" + name + "_cycle_and_overlay_plugins",
         ] + shape_tests,
     )

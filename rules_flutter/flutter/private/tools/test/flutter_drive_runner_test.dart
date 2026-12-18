@@ -157,7 +157,21 @@ void _registerConfigTests() {
       expect(cfg.driver.executable, '/rf/_main/driver_bin');
       expect(cfg.driver.args, isEmpty);
       expect(cfg.tmp, '/scratch');
+      expect(cfg.snapshotDir, isNull);
       expect(vmServiceEnv, 'VM_SERVICE_URL');
+    });
+
+    test('resolves optional FLUTTER_DRIVE_ANDROID_SNAPSHOT when set', () {
+      final cfg = DriveConfig.fromEnv(<String, String>{
+        'FLUTTER_DRIVE_ANDROID_APK': '_main/app.apk',
+        'FLUTTER_DRIVE_ANDROID_PACKAGE': 'com.example.app',
+        'FLUTTER_DRIVE_ANDROID_EMULATOR': 'rt/sdk/emulator/emulator',
+        'FLUTTER_DRIVE_ANDROID_ADB': 'rt/sdk/platform-tools/adb',
+        'FLUTTER_DRIVE_ANDROID_SNAPSHOT': '_main/android_emulator_snapshot',
+        'FLUTTER_DRIVE_DRIVER': '_main/driver_bin',
+        'TEST_TMPDIR': '/scratch',
+      }, runfiles);
+      expect(cfg.snapshotDir, '/rf/_main/android_emulator_snapshot');
     });
 
     test(
@@ -617,12 +631,13 @@ class _Fakes {
   void driverExit(int code) =>
       File('${root.path}/driver_exit').writeAsStringSync('$code');
 
-  DriveConfig config({String? driverPath}) => DriveConfig(
+  DriveConfig config({String? driverPath, String? snapshotDir}) => DriveConfig(
     apk: '${root.path}/app.apk',
     package: _pkg,
     runtime: (emulator: emulator, adb: adb),
     driver: (executable: driverPath ?? driver, args: const <String>[]),
     tmp: tmp,
+    snapshotDir: snapshotDir,
     kvmPath: kvm,
     budgetScale: 0.05,
   );
@@ -715,8 +730,14 @@ void runDriveTests() {
     await fakes.expectCleanup(forwarded: false);
   });
 
-  test('a boot that never completes times out and cleans up', () async {
+  test('a boot that never completes times out, logs emulator output, and cleans up', () async {
     fakes.marker('never_boot');
+    _Fakes._script(
+      fakes.emulator,
+      'echo \$\$ > "${root.path}/emulator.pid"\n'
+      'echo "emulator-probe: boot stalled line"\n'
+      'exec /bin/sleep 300\n',
+    );
     final err = StringBuffer();
     final int code = await IOOverrides.runZoned(
       () => runDrive(fakes.config()),
@@ -727,6 +748,45 @@ void runDriveTests() {
       err.toString(),
       contains('timed out after 9s during step "emulator boot"'),
     );
+    expect(err.toString(), contains('emulator-probe: boot stalled line'));
     await fakes.expectCleanup(forwarded: false);
   });
+
+  test(
+    'boots from snapshot copy and falls back to cold boot on refusal',
+    () async {
+      final snapDir = Directory('${root.path}/snap_avd')
+        ..createSync(recursive: true);
+      File('${snapDir.path}/config.ini').writeAsStringSync(
+        'AvdId=test\nfastboot.forceColdBoot=no\n',
+      );
+      _Fakes._script(
+        fakes.emulator,
+        'echo "\$*" >> "${root.path}/emu_calls.log"\n'
+        'case "\$*" in\n'
+        '  *"-snapshot rdf"*)\n'
+        '    echo "WARNING      | Failed to load snapshot \'rdf\'"\n'
+        '    exec /bin/sleep 300\n'
+        '    ;;\n'
+        '  *)\n'
+        '    echo \$\$ > "${root.path}/emulator.pid"\n'
+        '    exec /bin/sleep 300\n'
+        '    ;;\n'
+        'esac\n',
+      );
+      final err = StringBuffer();
+      final int code = await IOOverrides.runZoned(
+        () => runDrive(fakes.config(snapshotDir: snapDir.path)),
+        stderr: () => _Capture(err),
+      );
+      expect(code, 0);
+      expect(err.toString(), contains('falling back to clean cold boot'));
+      final List<String> calls = File('${root.path}/emu_calls.log')
+          .readAsLinesSync();
+      expect(calls, hasLength(2));
+      expect(calls[0], contains('-snapshot rdf'));
+      expect(calls[1], contains('-wipe-data'));
+      await fakes.expectCleanup(forwarded: true);
+    },
+  );
 }

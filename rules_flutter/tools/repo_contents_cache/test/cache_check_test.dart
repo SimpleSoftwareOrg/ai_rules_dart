@@ -158,4 +158,67 @@ void main() {
       );
     });
   });
+
+  group('resolveRepoNames', () {
+    test(
+      'resolves root, android_model, rules_flutter, and canonical names',
+      () {
+        final dumped = <String>[];
+        final mappings = <String, Map<String, Object?>>{
+          '': <String, Object?>{
+            'android_model': 'ai_rules_flutter++android_model+android_model',
+            'rules_flutter': 'ai_rules_flutter+',
+            'rules_dart': 'ai_rules_dart+',
+            'deps': 'ai_rules_flutter++flutter+deps',
+          },
+          'ai_rules_flutter++android_model+android_model': <String, Object?>{
+            'am_foo_1_0': 'ai_rules_flutter++android_model+am_foo_1_0',
+          },
+          'ai_rules_flutter+': <String, Object?>{
+            'flutter_pub_hubs': 'ai_rules_flutter++flutter+flutter_pub_hubs',
+          },
+          'ai_rules_dart+': <String, Object?>{
+            'dart_yaml2json': 'ai_rules_dart++dart+dart_yaml2json',
+          },
+        };
+
+        final ResolvedRepos resolved = resolveRepoNames(
+          <String>[
+            '@deps',
+            '@am_foo_1_0',
+            '@flutter_pub_hubs',
+            '@dart_yaml2json',
+            '@@explicit+repo',
+          ],
+          (String repo) {
+            dumped.add(repo);
+            return mappings[repo];
+          },
+        );
+
+        expect(resolved.error, isNull);
+        expect(resolved.canonical, <String, String>{
+          '@deps': 'ai_rules_flutter++flutter+deps',
+          '@am_foo_1_0': 'ai_rules_flutter++android_model+am_foo_1_0',
+          '@flutter_pub_hubs': 'ai_rules_flutter++flutter+flutter_pub_hubs',
+          '@dart_yaml2json': 'ai_rules_dart++dart+dart_yaml2json',
+          '@@explicit+repo': 'explicit+repo',
+        });
+        expect(dumped, <String>[
+          '',
+          'ai_rules_flutter++android_model+android_model',
+          'ai_rules_flutter+',
+          'ai_rules_dart+',
+        ]);
+      },
+    );
+
+    test('reports an error when a repo cannot be resolved', () {
+      final ResolvedRepos resolved = resolveRepoNames(
+        <String>['@missing_repo'],
+        (String _) => const <String, Object?>{},
+      );
+      expect(resolved.error, 'cannot resolve repo @missing_repo');
+    });
+  });
 }

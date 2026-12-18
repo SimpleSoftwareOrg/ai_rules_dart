@@ -61,6 +61,7 @@
 @rules_dart//dart/pub:extensions.bzl plan_scope_sccs param spoke_prefix mandatory
 @rules_dart//dart/pub:extensions.bzl pub module_extension
 @rules_dart//dart/pub:extensions.bzl pub tag from_lock
+@rules_dart//dart/pub:extensions.bzl pub tag from_lock attr build_runner_aot BOOLEAN default=False
 @rules_dart//dart/pub:extensions.bzl pub tag from_lock attr hook_data LABEL_STRING_DICT default={}
 @rules_dart//dart/pub:extensions.bzl pub tag from_lock attr hook_network STRING_LIST default=[]
 @rules_dart//dart/pub:extensions.bzl pub tag from_lock attr isolated BOOLEAN default=False
@@ -140,6 +141,7 @@
 @rules_dart//dart:defs.bzl dart_build_runner param build_runner_args default=[]
 @rules_dart//dart:defs.bzl dart_build_runner param checked_in default=False
 @rules_dart//dart:defs.bzl dart_build_runner param data default=[]
+@rules_dart//dart:defs.bzl dart_build_runner param dep_outlines default=None
 @rules_dart//dart:defs.bzl dart_build_runner param deps default=[]
 @rules_dart//dart:defs.bzl dart_build_runner param name mandatory
 @rules_dart//dart:defs.bzl dart_build_runner param outs mandatory
@@ -582,6 +584,7 @@
 @rules_dart//dart:utils.bzl hook_target function
 @rules_dart//dart:utils.bzl hook_target param ctx mandatory
 @rules_dart//dart:utils.bzl kernel_compile_settings function
+@rules_dart//dart:utils.bzl kernel_compile_settings param embed_sources default=False
 @rules_dart//dart:utils.bzl kernel_compile_settings param extra_frontend_flags default=[]
 @rules_dart//dart:utils.bzl kernel_compile_settings param platform_dill default=None
 @rules_dart//dart:utils.bzl kernel_compile_settings param product default=True
@@ -737,15 +740,18 @@
 @rules_dart//dart:utils.bzl stable_path param path mandatory
 
 flag @rules_dart//dart:analysis_config label_flag default="//dart/private:empty_analysis_config"
+flag @rules_dart//dart:analyzer_fix_outputs bool_flag default=True
 flag @rules_dart//dart:analyzer_split_summaries bool_flag default=False [experimental]
 flag @rules_dart//dart:analyzer_summaries bool_flag default=True [experimental]
 flag @rules_dart//dart:analyzer_summary_tool label_flag default="@rules_dart_tools//:analyzer_summary" [experimental]
 flag @rules_dart//dart:auto_binary_mode string_flag default="kernel"
+flag @rules_dart//dart:build_runner_dep_outlines bool_flag default=False [experimental]
 flag @rules_dart//dart:closed_outlines bool_flag default=False [experimental]
 flag @rules_dart//dart:extra_dart_defines dart_defines_flag default=[]
 flag @rules_dart//dart:hook_android_api int_flag default=24
 flag @rules_dart//dart:jit_snapshot_fallback bool_flag default=False
 flag @rules_dart//dart:jit_snapshot_lock_timeout int_flag default=300
+flag @rules_dart//dart:library_vm_modules bool_flag default=True
 flag @rules_dart//dart:link_modules bool_flag default=True
 flag @rules_dart//dart:refused_dart_libraries refused_dart_libraries_flag default=[]
 flag @rules_dart//dart:test_runner_snapshot bool_flag default=True
