@@ -1,0 +1,36 @@
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("@rules_cc//cc:defs.bzl", "cc_library")
+load("@rules_flutter//flutter:defs.bzl", "flutter_application")
+load("@rules_flutter//flutter:linux.bzl", "flutter_linux_app")
+
+exports_files(["pubspec.lock"])
+
+cc_library(
+    name = "custom_probe",
+    srcs = ["custom_probe.cc"],
+    hdrs = ["custom_probe.h"],
+    defines = ["E2E_PKG_CONFIG_DEFINE=99"],
+    includes = ["."],
+    visibility = ["//visibility:public"],
+)
+
+flutter_application(
+    name = "probe_dart_app",
+    package_name = "pkg_config_probe",
+    main = "lib/main.dart",
+    pub_packages = "@pkg_config_deps//packages",
+    deps = [
+        "@pkg_config_deps//:flutter",
+        "@pkg_config_deps//:pkg_config_probe_plugin",
+    ],
+)
+
+flutter_linux_app(
+    name = "probe_linux_app",
+    application = ":probe_dart_app",
+)
+
+build_test(
+    name = "pkg_config_probe_build_test",
+    targets = [":probe_linux_app"],
+)

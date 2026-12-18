@@ -51,6 +51,7 @@ load(
     "apply_apple_native_deps",
 )
 load("//flutter/private:flutter_pub_git.bzl", "fetch_git_package")
+load("//flutter/private:flutter_pub_linux_libs.bzl", "resolve_linux_cmake_for_spoke")
 load(
     "//flutter/private:flutter_pub_mirror.bzl",
     "detect_case_insensitive_host",
@@ -203,6 +204,7 @@ def _member_spoke_ctx(ctx, name):
             package_name = name,
             hub_name = ctx.attr.hub_name,
             hub_packages = ctx.attr.hub_packages,
+            desktop_libraries = ctx.attr.desktop_libraries,
             plugin_defines = ctx.attr.apple_plugin_defines.get(name, []),
             plugin_native_deps = ctx.attr.apple_plugin_deps.get(name, None),
             overlay_roots = ctx.attr.overlay_roots,
@@ -378,6 +380,11 @@ def _emit_single_member_build(ctx, name, p, plugin_block):
         has_override = has_win_libs,
         override_libs = ctx.attr.windows_plugin_link_libs.get(name, []),
     )
+    linux_cmake = resolve_linux_cmake_for_spoke(
+        mctx,
+        name,
+        desktop.linux if desktop else "",
+    )
 
     plugin = struct(
         platforms_json = platforms_json,
@@ -385,8 +392,11 @@ def _emit_single_member_build(ctx, name, p, plugin_block):
         hook_error = hooks.hook_error,
         link_hook = hooks.link_hook,
         package_files = p.package_files,
+        hub_name = ctx.attr.hub_name,
         windows_linkopts = win_cmake.linkopts,
         windows_unsupported = win_cmake.unsupported,
+        linux_pkg_config_modules = linux_cmake.modules,
+        linux_unsupported = linux_cmake.unsupported,
     )
     member_build = make_scc_member_build_content(
         package_name = name,
@@ -464,6 +474,11 @@ flutter_pub_scc_package = repository_rule(
             allow_single_file = True,
             default = None,
             doc = "The hub's `pub_packages.json`, read only by an Apple member that names a sibling plugin.",
+        ),
+        "desktop_libraries": attr.label(
+            allow_single_file = True,
+            default = None,
+            doc = "The hub's `desktop_libraries.bzl` containing `LINUX_PKG_CONFIG`.",
         ),
         "apple_plugin_defines": attr.string_list_dict(
             default = {},

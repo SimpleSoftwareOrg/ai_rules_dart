@@ -427,7 +427,27 @@ def _format_string_list_attr(attr_name, values):
         lines = "\n".join(lines),
     )
 
-def desktop_plugin_target(name, src_dir, platform, linkopts = [], unsupported = []):
+def _format_linux_deps_attr(modules):
+    """Renders `deps = select(...)` referencing `LINUX_PKG_CONFIG[...]` on Linux."""
+    if not modules:
+        return ""
+    lines = ["            LINUX_PKG_CONFIG[" + starlark_string_literal(m) + "]," for m in modules]
+    return (
+        "    deps = select({\n" +
+        '        "@platforms//os:linux": [\n' +
+        "\n".join(lines) +
+        "\n        ],\n" +
+        '        "//conditions:default": [],\n' +
+        "    }),\n"
+    )
+
+def desktop_plugin_target(
+        name,
+        src_dir,
+        platform,
+        linkopts = [],
+        unsupported = [],
+        linux_pkg_config_modules = []):
     """The `flutter_<platform>_plugin_library` target for one desktop platform.
 
     Args:
@@ -438,6 +458,8 @@ def desktop_plugin_target(name, src_dir, platform, linkopts = [], unsupported = 
             or overridden by `windows_plugin_link_libs`.
         unsupported: Diagnostic messages for CMake constructs that could not be
             statically resolved.
+        linux_pkg_config_modules: Linux-only pkg-config module keys in
+            `LINUX_PKG_CONFIG` to add to `deps` under `@platforms//os:linux`.
 
     Returns:
         The BUILD snippet text declaring the plugin library target.
@@ -447,7 +469,9 @@ def desktop_plugin_target(name, src_dir, platform, linkopts = [], unsupported = 
     # `platform` is `"linux"` or `"windows"` at every call site.
     srcs, hdrs = split_glob_block([src_dir], _DESKTOP_C_EXTS, _DESKTOP_HDR_EXTS)
     extra_attrs = ""
-    if platform == "windows":
+    if platform == "linux":
+        extra_attrs += _format_linux_deps_attr(linux_pkg_config_modules)
+    elif platform == "windows":
         extra_attrs += _format_string_list_attr("linkopts", linkopts)
     extra_attrs += _format_string_list_attr("unsupported", unsupported)
     return """
@@ -465,7 +489,13 @@ flutter_{platform}_plugin_library(
         extra_attrs = extra_attrs,
     )
 
-def plugin_extra_loads(apple_macos_srcs_dirs, apple_ios_srcs_dirs, linux_src_dir, windows_src_dir):
+def plugin_extra_loads(
+        apple_macos_srcs_dirs,
+        apple_ios_srcs_dirs,
+        linux_src_dir,
+        windows_src_dir,
+        hub_name = "",
+        linux_pkg_config_modules = []):
     """The extra `load` lines a plugin spoke needs, joined for the template.
 
     Args:
@@ -473,6 +503,9 @@ def plugin_extra_loads(apple_macos_srcs_dirs, apple_ios_srcs_dirs, linux_src_dir
         apple_ios_srcs_dirs: Detected iOS Apple source dirs.
         linux_src_dir: Linux C/C++ source dir, or "".
         windows_src_dir: Windows C/C++ source dir, or "".
+        hub_name: Hub repository name, used to load `LINUX_PKG_CONFIG` when
+            `linux_pkg_config_modules` is non-empty.
+        linux_pkg_config_modules: Resolved Linux pkg-config module keys.
 
     Returns:
         The `load(...)` lines joined with newlines.
@@ -482,6 +515,9 @@ def plugin_extra_loads(apple_macos_srcs_dirs, apple_ios_srcs_dirs, linux_src_dir
         extra_loads.append('load("@rules_flutter//flutter:macos.bzl", "flutter_apple_plugin_library")')
     if linux_src_dir:
         extra_loads.append('load("@rules_flutter//flutter:linux.bzl", "flutter_linux_plugin_library")')
+        if linux_pkg_config_modules:
+            effective_hub = hub_name or "deps"
+            extra_loads.append('load("@%s//:desktop_libraries.bzl", "LINUX_PKG_CONFIG")' % effective_hub)
     if windows_src_dir:
         extra_loads.append('load("@rules_flutter//flutter:windows.bzl", "flutter_windows_plugin_library")')
     return "\n".join(extra_loads)
@@ -496,7 +532,9 @@ def plugin_extra_targets(
         windows_src_dir,
         plugin_defines = [],
         windows_linkopts = [],
-        windows_unsupported = []):
+        windows_unsupported = [],
+        linux_pkg_config_modules = [],
+        linux_unsupported = []):
     """The per-platform plugin library targets, joined for the template.
 
     A plugin's Android Kotlin/Java sources are not built from the spoke: an
@@ -514,6 +552,8 @@ def plugin_extra_targets(
             order given. Empty emits no attribute.
         windows_linkopts: Linker flags for the Windows library.
         windows_unsupported: Unsupported CMake diagnostics for the Windows library.
+        linux_pkg_config_modules: Linux pkg-config module keys in `LINUX_PKG_CONFIG`.
+        linux_unsupported: Unsupported CMake/pkg-config diagnostics for Linux.
 
     Returns:
         The rendered per-platform library targets joined with newlines.
@@ -536,7 +576,13 @@ def plugin_extra_targets(
             plugin_defines,
         ))
     if linux_src_dir:
-        extra_targets.append(desktop_plugin_target(name, linux_src_dir, "linux"))
+        extra_targets.append(desktop_plugin_target(
+            name,
+            linux_src_dir,
+            "linux",
+            unsupported = linux_unsupported,
+            linux_pkg_config_modules = linux_pkg_config_modules,
+        ))
     if windows_src_dir:
         extra_targets.append(desktop_plugin_target(
             name,

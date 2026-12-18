@@ -35,6 +35,7 @@ load("@rules_dart//dart/pub/internal:pub_scc.bzl", "spoke_planned_deps_error")
 
 # buildifier: disable=bzl-visibility
 load("@rules_dart//dart/pub/internal:yaml.bzl", "pubspec_deps", "pubspec_environment_error", "pubspec_sdk_constraint", "yaml_to_json")
+load("//flutter/private:flutter_pub_linux_libs.bzl", "resolve_linux_cmake_for_spoke")
 load("//flutter/private:flutter_pub_plugin_defines.bzl", "check_plugin_defines", "plugin_defines_attr")
 load("//flutter/private:flutter_pub_plugin_deps.bzl", "check_plugin_native_deps")
 load("//flutter/private:flutter_pub_windows_libs.bzl", "check_windows_link_libs", "resolve_windows_cmake_for_spoke")
@@ -228,7 +229,10 @@ def make_flutter_plugin_build_content(
         plugin_defines = [],
         hooks = "",
         windows_linkopts = [],
-        windows_unsupported = []):
+        windows_unsupported = [],
+        hub_name = "",
+        linux_pkg_config_modules = [],
+        linux_unsupported = []):
     """Generate BUILD content for a Flutter plugin spoke.
 
     Emits a `flutter_plugin` plus optional per-platform
@@ -268,6 +272,11 @@ def make_flutter_plugin_build_content(
             `flutter_windows_plugin_library`.
         windows_unsupported: Diagnostic strings for unsupported CMake
             constructs in `windows/CMakeLists.txt`.
+        hub_name: Hub repository name used to load `@<hub>//:desktop_libraries.bzl`.
+        linux_pkg_config_modules: Linux pkg-config module keys in
+            `LINUX_PKG_CONFIG`.
+        linux_unsupported: Diagnostic strings for unsupported CMake or
+            unmapped pkg-config modules in `linux/CMakeLists.txt`.
 
     Returns:
         BUILD.bazel content as a string.
@@ -278,7 +287,14 @@ def make_flutter_plugin_build_content(
     """
     deps_block = _spoke_deps_block(deps)
 
-    extra_loads = _plugin_extra_loads(apple_macos_srcs_dirs, apple_ios_srcs_dirs, linux_src_dir, windows_src_dir)
+    extra_loads = _plugin_extra_loads(
+        apple_macos_srcs_dirs,
+        apple_ios_srcs_dirs,
+        linux_src_dir,
+        windows_src_dir,
+        hub_name = hub_name,
+        linux_pkg_config_modules = linux_pkg_config_modules,
+    )
     extra_targets = _plugin_extra_targets(
         name,
         apple_macos_srcs_dirs,
@@ -290,6 +306,8 @@ def make_flutter_plugin_build_content(
         plugin_defines,
         windows_linkopts = windows_linkopts,
         windows_unsupported = windows_unsupported,
+        linux_pkg_config_modules = linux_pkg_config_modules,
+        linux_unsupported = linux_unsupported,
     )
 
     apple_libs_arg = _plugin_apple_libs_arg(name, apple_macos_srcs_dirs, apple_ios_srcs_dirs)
@@ -886,6 +904,7 @@ def _build_plugin_spoke_content(ctx, pubspec, dep_labels, assets):
     apple = _detect_apple_plugin_sources(ctx, package_name, pubspec.plugin_block)
     desktop = _detect_desktop_plugin_sources(ctx, package_name, pubspec.plugin_block)
     win_cmake = resolve_windows_cmake_for_spoke(ctx, package_name, desktop.windows)
+    linux_cmake = resolve_linux_cmake_for_spoke(ctx, package_name, desktop.linux)
 
     # A plugin with `own` in its model gets its resource bundles from it, so the manifests those hold are not also loose.
     own = swiftpm_own_plan(ctx, package_name)
@@ -909,6 +928,9 @@ def _build_plugin_spoke_content(ctx, pubspec, dep_labels, assets):
         plugin_defines = ctx.attr.plugin_defines,
         windows_linkopts = win_cmake.linkopts,
         windows_unsupported = win_cmake.unsupported,
+        hub_name = ctx.attr.hub_name,
+        linux_pkg_config_modules = linux_cmake.modules,
+        linux_unsupported = linux_cmake.unsupported,
     )
     build_content = apply_apple_native_deps(ctx, package_name, apple, build_content)
     if own:
@@ -1180,6 +1202,11 @@ _FLUTTER_SPOKE_ATTRS = {
         doc = "The hub's `pub_packages.json`, read only by an Apple plugin that names a " +
               "sibling plugin outside its own dependencies (`planned_deps`), so no other " +
               "spoke depends on the hub's package list.",
+        allow_single_file = True,
+        default = None,
+    ),
+    "desktop_libraries": attr.label(
+        doc = "The hub's `desktop_libraries.bzl` containing `LINUX_PKG_CONFIG`.",
         allow_single_file = True,
         default = None,
     ),

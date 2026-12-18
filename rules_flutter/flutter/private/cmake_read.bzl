@@ -3,9 +3,10 @@
 Parses CMake statements without I/O so both repository rules and Starlark unit
 tests drive it with plain strings.
 
-Currently extracts linked system libraries for Windows plugins (#455); the
-statement parser and state dispatch are structured so future issues (#459
-sources/defines/includes, #484 Linux CMake) can extend the same pass.
+Currently extracts linked system libraries for Windows plugins (#455) and
+pkg_check_modules dependencies for Linux plugins (#484); the statement parser
+and state dispatch are structured so future issues (#459 sources/defines/includes)
+can extend the same pass.
 
 Outside test blocks (`if(${include_..._tests})` / `BUILD_TESTING`), constructs
 the reader cannot statically resolve (unresolved `${...}` expressions,
@@ -45,6 +46,29 @@ _UNSUPPORTED_COMMANDS = {
     "execute_process": "execute_process",
     "add_subdirectory": "add_subdirectory",
 }
+
+_PKG_CONFIG_KEYWORDS = {
+    "REQUIRED": True,
+    "QUIET": True,
+    "NO_CMAKE_PATH": True,
+    "NO_CMAKE_ENVIRONMENT_PATH": True,
+    "IMPORTED_TARGET": True,
+    "GLOBAL": True,
+}
+
+_LINUX_BASELINE_PKG_CONFIG_MODULES = {
+    "gtk+-3.0": True,
+    "glib-2.0": True,
+    "gio-2.0": True,
+}
+
+_PKG_CONFIG_VAR_SUFFIXES = (
+    "_LIBRARIES",
+    "_LDFLAGS",
+    "_STATIC_LIBRARIES",
+    "_STATIC_LDFLAGS",
+    "_LINK_LIBRARIES",
+)
 
 def _is_ident_char(ch):
     return (
@@ -324,13 +348,30 @@ def _is_test_block_args(args):
         return True
     return False
 
-def _unsupported_msg(plugin, cmake_path, line, reason, snippet):
+def _unsupported_msg(plugin, cmake_path, line, reason, snippet, platform = "windows"):
+    if platform == "linux":
+        return (
+            'Flutter plugin "%s": %s:%d uses %s (%s), which rules_flutter cannot ' +
+            "statically resolve from CMake. Map pkg-config dependencies with " +
+            "`flutter.linux_pkg_config(modules = {...})` or replace the " +
+            "plugin's BUILD file with an overlay (`flutter.plugin_overlays`)."
+        ) % (plugin, cmake_path, line, reason, snippet)
     return (
         'Flutter plugin "%s": %s:%d uses %s (%s), which rules_flutter cannot ' +
         "statically resolve from CMake. Override link libraries with " +
         '`flutter.pub(windows_plugin_link_libs = {"%s": [...]})` or replace ' +
         "the plugin's BUILD file with an overlay (`flutter.plugin_overlays`)."
     ) % (plugin, cmake_path, line, reason, snippet, plugin)
+
+def _state_unsupported(state, line, reason, snippet):
+    state.unsupported.append(_unsupported_msg(
+        state.plugin,
+        state.cmake_path,
+        line,
+        reason,
+        snippet,
+        platform = state.platform,
+    ))
 
 def _strip_lib_suffix(name):
     if len(name) > 4 and name.lower().endswith(".lib"):
@@ -389,25 +430,13 @@ def _handle_add_library(state, stmt):
         return
     arg_vals = [_expand_vars(a.value, state.vars) for a in stmt.args]
     if "IMPORTED" in arg_vals:
-        state.unsupported.append(_unsupported_msg(
-            state.plugin,
-            state.cmake_path,
-            stmt.line,
-            "an imported CMake target",
-            stmt.snippet,
-        ))
+        _state_unsupported(state, stmt.line, "an imported CMake target", stmt.snippet)
         return
     if "ALIAS" in arg_vals:
         return
     target = arg_vals[0]
     if _has_unresolved_expr(target):
-        state.unsupported.append(_unsupported_msg(
-            state.plugin,
-            state.cmake_path,
-            stmt.line,
-            "an unresolved CMake variable in add_library",
-            stmt.snippet,
-        ))
+        _state_unsupported(state, stmt.line, "an unresolved CMake variable in add_library", stmt.snippet)
         return
     state.plugin_targets[target] = True
     state.plugin_targets_lower[target.lower()] = True
@@ -415,13 +444,7 @@ def _handle_add_library(state, stmt):
 def _handle_set_target_properties(state, stmt):
     for arg in stmt.args:
         if arg.value.startswith("IMPORTED_"):
-            state.unsupported.append(_unsupported_msg(
-                state.plugin,
-                state.cmake_path,
-                stmt.line,
-                "an imported target property (%s)" % arg.value,
-                stmt.snippet,
-            ))
+            _state_unsupported(state, stmt.line, "an imported target property (%s)" % arg.value, stmt.snippet)
             return
 
 def _handle_include(state, stmt):
@@ -430,33 +453,152 @@ def _handle_include(state, stmt):
     mod = _expand_vars(stmt.args[0].value, state.vars)
     mod_lower = mod.lower()
     if mod_lower == "fetchcontent" or "fetchcontent" in mod_lower:
-        state.unsupported.append(_unsupported_msg(
-            state.plugin,
-            state.cmake_path,
-            stmt.line,
-            "FetchContent",
-            stmt.snippet,
-        ))
+        _state_unsupported(state, stmt.line, "FetchContent", stmt.snippet)
         return
     if mod in _SAFE_INCLUDE_MODULES:
         return
-    state.unsupported.append(_unsupported_msg(
-        state.plugin,
-        state.cmake_path,
-        stmt.line,
-        "external CMake include(%s)" % mod,
-        stmt.snippet,
-    ))
+    _state_unsupported(state, stmt.line, "external CMake include(%s)" % mod, stmt.snippet)
 
 def _handle_file(state, stmt):
     if stmt.args and stmt.args[0].value.upper() in ("DOWNLOAD", "UPLOAD", "ARCHIVE_EXTRACT"):
-        state.unsupported.append(_unsupported_msg(
-            state.plugin,
-            state.cmake_path,
+        _state_unsupported(state, stmt.line, "file(%s)" % stmt.args[0].value.upper(), stmt.snippet)
+
+def _strip_pkg_config_version(spec):
+    """Extracts the pkg-config module name before any version constraint operator."""
+    cut = -1
+    for op in (">=", "<=", "=", ">", "<"):
+        idx = spec.find(op)
+        if idx >= 0 and (cut < 0 or idx < cut):
+            cut = idx
+    if cut >= 0:
+        return spec[:cut].strip()
+    return spec.strip()
+
+def _ends_with_pkg_config_op(tok):
+    """Returns True when `tok` ends with a trailing pkg-config version operator."""
+    for op in (">=", "<=", "=", ">", "<"):
+        if tok.endswith(op):
+            return True
+    return False
+
+def _handle_pkg_check_modules(state, stmt, is_conditional):
+    """Extracts pkg-config module names from a `pkg_check_modules(...)` call."""
+    if len(stmt.args) < 2:
+        return
+    prefix = _expand_vars(stmt.args[0].value, state.vars)
+    if prefix and not _has_unresolved_expr(prefix):
+        state.pkg_prefixes[prefix] = True
+
+    tokens = []
+    for arg in stmt.args[1:]:
+        expanded = _expand_vars(arg.value, state.vars)
+        parts = _split_unquoted_semicolons(expanded) if not arg.quoted else [expanded]
+        for part in parts:
+            stripped = part.strip()
+            if stripped:
+                tokens.append(stripped)
+
+    is_required = "REQUIRED" in tokens
+    is_required_call = is_required and not is_conditional
+    skip_next_version = False
+    for tok in tokens:
+        if skip_next_version:
+            skip_next_version = False
+            continue
+        if tok in _PKG_CONFIG_KEYWORDS:
+            continue
+        if tok in (">=", "<=", "=", ">", "<"):
+            skip_next_version = True
+            continue
+        if _ends_with_pkg_config_op(tok):
+            skip_next_version = True
+        if _has_unresolved_expr(tok):
+            if is_required_call:
+                _state_unsupported(
+                    state,
+                    stmt.line,
+                    "an unresolved CMake expression '%s' in pkg_check_modules" % tok,
+                    stmt.snippet,
+                )
+            else:
+                state.notes.append(
+                    'Flutter plugin "%s": %s:%d optionally checks unresolved pkg-config expression "%s".' % (
+                        state.plugin,
+                        state.cmake_path,
+                        stmt.line,
+                        tok,
+                    ),
+                )
+            continue
+        mod_name = _strip_pkg_config_version(tok)
+        if not mod_name or mod_name in _LINUX_BASELINE_PKG_CONFIG_MODULES:
+            continue
+        if is_required_call:
+            if mod_name not in state.seen_modules:
+                state.seen_modules[mod_name] = True
+                state.modules.append(mod_name)
+        elif mod_name not in state.seen_optional:
+            state.seen_optional[mod_name] = True
+            state.optional_modules.append(mod_name)
+            state.notes.append(
+                'Flutter plugin "%s": %s:%d optionally checks pkg-config module "%s".' % (
+                    state.plugin,
+                    state.cmake_path,
+                    stmt.line,
+                    mod_name,
+                ),
+            )
+
+def _is_pkg_config_link_var(token):
+    """Whether `token` is a `${<PREFIX>_LIBRARIES}`-style pkg-config output variable."""
+    if not (token.startswith("${") and token.endswith("}")):
+        return False
+    inner = token[2:-1]
+    for suffix in _PKG_CONFIG_VAR_SUFFIXES:
+        if inner.endswith(suffix):
+            return True
+    return False
+
+def _handle_linux_target_link_libraries(state, stmt):
+    """Validates `target_link_libraries(...)` on Linux without rejecting `PkgConfig::*`."""
+    if not stmt.args:
+        return
+    target = _expand_vars(stmt.args[0].value, state.vars)
+    if _has_unresolved_expr(target):
+        _state_unsupported(
+            state,
             stmt.line,
-            "file(%s)" % stmt.args[0].value.upper(),
+            "an unresolved target '%s' in target_link_libraries" % stmt.args[0].value,
             stmt.snippet,
-        ))
+        )
+        return
+    match_target = _is_known_plugin_target(state, target)
+    for arg in stmt.args[1:]:
+        expanded = _expand_vars(arg.value, state.vars)
+        parts = _split_unquoted_semicolons(expanded) if not arg.quoted else [expanded]
+        for part in parts:
+            if not part or part in _IGNORED_LINK_KEYWORDS:
+                continue
+            if part.startswith("PkgConfig::") or _is_pkg_config_link_var(part):
+                continue
+            if _has_unresolved_expr(part):
+                _state_unsupported(
+                    state,
+                    arg.line,
+                    "an unresolved CMake expression '%s' in target_link_libraries" % part,
+                    stmt.snippet,
+                )
+                continue
+            if "::" in part:
+                _state_unsupported(
+                    state,
+                    arg.line,
+                    "an imported target '%s' in target_link_libraries" % part,
+                    stmt.snippet,
+                )
+                continue
+            if not match_target:
+                continue
 
 def _record_link_token(state, token, line, snippet):
     """Processes one expanded token from `target_link_libraries(...)`."""
@@ -465,40 +607,16 @@ def _record_link_token(state, token, line, snippet):
     if token in _IGNORED_LINK_KEYWORDS:
         return
     if _has_unresolved_expr(token):
-        state.unsupported.append(_unsupported_msg(
-            state.plugin,
-            state.cmake_path,
-            line,
-            "an unresolved CMake expression '%s' in target_link_libraries" % token,
-            snippet,
-        ))
+        _state_unsupported(state, line, "an unresolved CMake expression '%s' in target_link_libraries" % token, snippet)
         return
     if "::" in token:
-        state.unsupported.append(_unsupported_msg(
-            state.plugin,
-            state.cmake_path,
-            line,
-            "an imported target '%s' in target_link_libraries" % token,
-            snippet,
-        ))
+        _state_unsupported(state, line, "an imported target '%s' in target_link_libraries" % token, snippet)
         return
     if "/" in token or "\\" in token:
-        state.unsupported.append(_unsupported_msg(
-            state.plugin,
-            state.cmake_path,
-            line,
-            "a library path '%s' in target_link_libraries" % token,
-            snippet,
-        ))
+        _state_unsupported(state, line, "a library path '%s' in target_link_libraries" % token, snippet)
         return
     if token.startswith("-"):
-        state.unsupported.append(_unsupported_msg(
-            state.plugin,
-            state.cmake_path,
-            line,
-            "a linker flag '%s' in target_link_libraries" % token,
-            snippet,
-        ))
+        _state_unsupported(state, line, "a linker flag '%s' in target_link_libraries" % token, snippet)
         return
     stem = _strip_lib_suffix(token)
     if not stem:
@@ -527,13 +645,12 @@ def _handle_target_link_libraries(state, stmt):
         return
     target = _expand_vars(stmt.args[0].value, state.vars)
     if _has_unresolved_expr(target):
-        state.unsupported.append(_unsupported_msg(
-            state.plugin,
-            state.cmake_path,
+        _state_unsupported(
+            state,
             stmt.line,
             "an unresolved target '%s' in target_link_libraries" % stmt.args[0].value,
             stmt.snippet,
-        ))
+        )
         return
 
     # If `add_library` targets exist and this target is not among them, skip collecting
@@ -553,31 +670,13 @@ def _handle_target_link_libraries(state, stmt):
                 continue
             _record_link_token(state, part, arg.line, stmt.snippet)
 
-def read_windows_cmake(plugin, content, cmake_path = "windows/CMakeLists.txt"):
-    """Parses a Windows plugin's `CMakeLists.txt` for linked system libraries.
-
-    Args:
-        plugin: Pub package name of the plugin, used in diagnostics.
-        content: Raw UTF-8 text of `windows/CMakeLists.txt`.
-        cmake_path: Package-relative path shown in unsupported diagnostics.
-
-    Returns:
-        `struct(libs, unsupported, targets)`:
-        - `libs`: `list[str]` of deduplicated literal system library stems
-          (optional `.lib` stripped), excluding `flutter`, `flutter_wrapper_*`,
-          `gtest*`, `gmock*`, and any test blocks.
-        - `unsupported`: `list[str]` of diagnostic messages for constructs that
-          could not be statically resolved outside test blocks. Empty when clean.
-        - `targets`: `list[str]` of discovered non-imported plugin CMake target names.
-    """
-    if not content:
-        return struct(libs = [], unsupported = [], targets = [])
-
+def _run_cmake_pass(plugin, content, cmake_path, platform):
+    """Shared CMakeLists.txt statement walker for Windows and Linux plugin readers."""
     parsed = _parse_cmake_statements(content)
     if parsed.error:
         err_line, err_msg = parsed.error
         return struct(
-            libs = [],
+            error = True,
             unsupported = [
                 _unsupported_msg(
                     plugin,
@@ -585,19 +684,27 @@ def read_windows_cmake(plugin, content, cmake_path = "windows/CMakeLists.txt"):
                     err_line,
                     "CMake syntax error (%s)" % err_msg,
                     _line_snippet(parsed.lines, err_line),
+                    platform = platform,
                 ),
             ],
-            targets = [],
+            state = None,
         )
 
     state = struct(
         plugin = plugin,
         cmake_path = cmake_path,
+        platform = platform,
         vars = {},
         plugin_targets = {},
         plugin_targets_lower = {},
         libs = [],
         seen_libs_lower = {},
+        pkg_prefixes = {},
+        modules = [],
+        seen_modules = {},
+        optional_modules = [],
+        seen_optional = {},
+        notes = [],
         unsupported = [],
     )
     if_stack = []
@@ -626,31 +733,27 @@ def read_windows_cmake(plugin, content, cmake_path = "windows/CMakeLists.txt"):
             continue
 
         if cmd.startswith("fetchcontent_"):
-            state.unsupported.append(_unsupported_msg(
-                plugin,
-                cmake_path,
-                stmt.line,
-                "FetchContent",
-                stmt.snippet,
-            ))
+            _state_unsupported(state, stmt.line, "FetchContent", stmt.snippet)
             continue
         if _check_nuget_mention(stmt):
-            state.unsupported.append(_unsupported_msg(
-                plugin,
-                cmake_path,
-                stmt.line,
-                "NuGet",
-                stmt.snippet,
-            ))
+            _state_unsupported(state, stmt.line, "NuGet", stmt.snippet)
             continue
+        if platform == "linux" and cmd == "find_package":
+            pkg_name = _expand_vars(stmt.args[0].value, state.vars).lower() if stmt.args else ""
+            if pkg_name == "pkgconfig":
+                continue
+            if if_stack or not any([a.value == "REQUIRED" for a in stmt.args]):
+                state.notes.append(
+                    'Flutter plugin "%s": %s:%d optionally calls find_package(%s).' % (
+                        plugin,
+                        cmake_path,
+                        stmt.line,
+                        stmt.args[0].value if stmt.args else "",
+                    ),
+                )
+                continue
         if cmd in _UNSUPPORTED_COMMANDS:
-            state.unsupported.append(_unsupported_msg(
-                plugin,
-                cmake_path,
-                stmt.line,
-                _UNSUPPORTED_COMMANDS[cmd],
-                stmt.snippet,
-            ))
+            _state_unsupported(state, stmt.line, _UNSUPPORTED_COMMANDS[cmd], stmt.snippet)
             continue
 
         if cmd == "project":
@@ -665,11 +768,78 @@ def read_windows_cmake(plugin, content, cmake_path = "windows/CMakeLists.txt"):
             _handle_include(state, stmt)
         elif cmd == "file":
             _handle_file(state, stmt)
+        elif platform == "linux" and cmd == "pkg_check_modules":
+            _handle_pkg_check_modules(state, stmt, is_conditional = bool(if_stack))
         elif cmd == "target_link_libraries":
-            _handle_target_link_libraries(state, stmt)
+            if platform == "linux":
+                _handle_linux_target_link_libraries(state, stmt)
+            else:
+                _handle_target_link_libraries(state, stmt)
 
+    return struct(error = False, unsupported = state.unsupported, state = state)
+
+def read_windows_cmake(plugin, content, cmake_path = "windows/CMakeLists.txt"):
+    """Parses a Windows plugin's `CMakeLists.txt` for linked system libraries.
+
+    Args:
+        plugin: Pub package name of the plugin, used in diagnostics.
+        content: Raw UTF-8 text of `windows/CMakeLists.txt`.
+        cmake_path: Package-relative path shown in unsupported diagnostics.
+
+    Returns:
+        `struct(libs, unsupported, targets)`:
+        - `libs`: `list[str]` of deduplicated literal system library stems
+          (optional `.lib` stripped), excluding `flutter`, `flutter_wrapper_*`,
+          `gtest*`, `gmock*`, and any test blocks.
+        - `unsupported`: `list[str]` of diagnostic messages for constructs that
+          could not be statically resolved outside test blocks. Empty when clean.
+        - `targets`: `list[str]` of discovered non-imported plugin CMake target names.
+    """
+    if not content:
+        return struct(libs = [], unsupported = [], targets = [])
+    res = _run_cmake_pass(plugin, content, cmake_path, "windows")
+    if res.error:
+        return struct(libs = [], unsupported = res.unsupported, targets = [])
     return struct(
-        libs = state.libs,
+        libs = res.state.libs,
+        unsupported = res.state.unsupported,
+        targets = res.state.plugin_targets.keys(),
+    )
+
+def read_linux_cmake(plugin, content, cmake_path = "linux/CMakeLists.txt"):
+    """Parses a Linux plugin's `CMakeLists.txt` for `pkg_check_modules` dependencies.
+
+    Skips baseline GTK3 libraries (`gtk+-3.0`, `glib-2.0`, `gio-2.0`) and
+    allows `find_package(PkgConfig ...)` and `PkgConfig::*` link targets.
+    Non-`REQUIRED` `pkg_check_modules` calls and calls inside `if()` fallback
+    blocks are recorded as `optional_modules` / `notes` rather than errors.
+
+    Args:
+        plugin: Pub package name of the plugin, used in diagnostics.
+        content: Raw UTF-8 text of `linux/CMakeLists.txt`.
+        cmake_path: Package-relative path shown in unsupported diagnostics.
+
+    Returns:
+        `struct(modules, optional_modules, notes, unsupported, targets)`:
+        - `modules`: `list[str]` of deduplicated required non-baseline pkg-config
+          module names (version constraints stripped).
+        - `optional_modules`: `list[str]` of optional or `if()`-conditional
+          non-baseline pkg-config module names not already in `modules`.
+        - `notes`: `list[str]` of diagnostic notes for optional/conditional calls.
+        - `unsupported`: `list[str]` of diagnostic error messages for unsupported
+          CMake constructs outside test blocks. Empty when clean.
+        - `targets`: `list[str]` of discovered non-imported plugin CMake target names.
+    """
+    if not content:
+        return struct(modules = [], optional_modules = [], notes = [], unsupported = [], targets = [])
+    res = _run_cmake_pass(plugin, content, cmake_path, "linux")
+    if res.error:
+        return struct(modules = [], optional_modules = [], notes = [], unsupported = res.unsupported, targets = [])
+    state = res.state
+    return struct(
+        modules = state.modules,
+        optional_modules = [m for m in state.optional_modules if m not in state.seen_modules],
+        notes = state.notes,
         unsupported = state.unsupported,
         targets = state.plugin_targets.keys(),
     )

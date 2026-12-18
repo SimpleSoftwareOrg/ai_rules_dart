@@ -1593,7 +1593,7 @@ my_app_linux/
 
 **GTK3 and your C++ toolchain.** rules_flutter ships its own hermetic sysroot for the GTK3 headers and libraries, and links those libraries as explicit files. It adds no `-L` and no `-lgtk-3` flags. Your toolchain's `--sysroot` stays the only owner of libc, libm, and the rest of the C runtime. This matters because a Debian sysroot's `libm.so` is a linker script with absolute paths that `lld` rewrites only for scripts under `--sysroot`; a second sysroot on the search path would break `-lm` with a "no such file" error naming a file that exists.
 
-**Plugins.** Pub plugins with C/C++ sources directly under `linux/` and a `pluginClass` compile into the runner against GTK3 and the engine headers, and Dart build hooks (`hook/build.dart`) bundle into `lib/`. `linux/CMakeLists.txt` is not read, so extra system libraries, custom compiler flags, CMake downloads, bundled `.so` lists, and FFI `src/` builds need an overlay or a custom runner; see [Plugin support on Linux](docs/plugin-support.md#linux).
+**Plugins.** Pub plugins with C/C++ sources directly under `linux/` and a `pluginClass` compile into the runner against GTK3 and the engine headers, and Dart build hooks (`hook/build.dart`) bundle into `lib/`. `linux/CMakeLists.txt` is read for `pkg_check_modules(...)` dependencies: baseline GTK3 (`gtk+-3.0`, `glib-2.0`, `gio-2.0`) and built-in Bullseye sysroot targets (`gtk+-unix-print-3.0`, `epoxy`, `libpulse`) are wired automatically, and custom C/C++ dependencies map via `flutter.linux_pkg_config(modules = ...)` (see [below](#linux-plugins-and-pkg-config-libraries)). Custom compiler flags, CMake downloads, bundled `.so` lists, and FFI `src/` builds still need an overlay or a custom runner; see [Plugin support on Linux](docs/plugin-support.md#linux).
 
 **Cross-compiling from macOS** works in debug mode only, because Flutter publishes no cross-compiling `gen_snapshot` for desktop targets. See [Cross-compiling](#cross-compiling).
 
@@ -1629,6 +1629,30 @@ flutter_linux_bundle(
 ```
 
 </details>
+
+#### Linux plugins and pkg-config libraries
+
+For each pub plugin with Linux sources, `flutter.pub` reads `linux/CMakeLists.txt` for required `pkg_check_modules(...)` module names (stripping version constraints like `>=0.18.4` and skipping baseline GTK3 `gtk+-3.0`, `glib-2.0`, `gio-2.0`; non-`REQUIRED` and `if(...)` fallback calls are recorded as notes). Mapped targets attach to `flutter_linux_plugin_library(deps = ...)` only under `@platforms//os:linux`, so non-Linux builds never fetch or configure them.
+
+| Plugin | Library (`pkg-config`) | What to write |
+|---|---|---|
+| Standard GTK3 plugins (e.g. `url_launcher_linux`) | `gtk+-3.0`, `glib-2.0`, `gio-2.0` | Nothing (linked automatically by the runner) |
+| Print plugins (e.g. `printing`) | `gtk+-unix-print-3.0` | Nothing (built-in `@flutter_toolchains//linux_sysroot:gtk+-unix-print-3.0`) |
+| Audio plugins (e.g. `audioplayers_linux`) | `libpulse` | Nothing (built-in `@flutter_toolchains//linux_sysroot:libpulse`) |
+| OpenGL / EGL plugins | `epoxy` | Nothing (built-in `@flutter_toolchains//linux_sysroot:epoxy`) |
+| Custom system / BCR libraries (e.g. `flutter_secure_storage_linux`) | e.g. `libsecret-1` | Map in root `MODULE.bazel`: `flutter.linux_pkg_config(modules = {"libsecret-1": "//third_party/libsecret"})` |
+
+If a plugin requires an unmapped module or uses unsupported CMake (`FetchContent`, non-`PkgConfig` `find_package`, unresolved `${...}` outside test blocks), `flutter_test` and Android builds still succeed; only a Linux app reaching that plugin fails with a message naming the plugin, module, and `flutter.linux_pkg_config`:
+
+```starlark
+flutter.linux_pkg_config(
+    modules = {
+        "libsecret-1": "//third_party/libsecret",
+    },
+)
+```
+
+For workspace plugins, pass `CcInfo`-providing targets directly via `flutter_linux_plugin_library(deps = [...])`.
 
 ### Windows
 

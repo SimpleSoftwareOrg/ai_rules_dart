@@ -826,6 +826,8 @@ until it updates this file, so the diff of this file is the API change of the pu
     - `pin_target` (attribute)
     - `swiftpm_model` (attribute)
 - `flutter` (module extension)
+  - tag `linux_pkg_config`
+    - `modules` (attribute)
   - tag `plugin_overlays`
     - `roots` (attribute)
   - tag `pub`
@@ -1117,6 +1119,7 @@ until it updates this file, so the diff of this file is the API change of the pu
     - `app_name` (attribute)
 - `flutter_linux_engine` (rule)
 - `flutter_linux_plugin_library` (rule)
+  - `deps` (attribute)
   - `hdrs` (attribute)
   - `includes` (attribute)
   - `srcs` (attribute)
@@ -1344,6 +1347,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `transitive_native_libs` (field)
   - `windows_plugin_libraries` (field)
 - `FlutterLinuxPluginInfo` (provider)
+  - `cc_info` (field)
   - `hdrs` (field)
   - `include_dirs` (field)
   - `srcs` (field)

@@ -258,6 +258,7 @@ bzl_library(
         "//flutter/private:flutter_pub_cycle_breaks",
         "//flutter/private:flutter_pub_git",
         "//flutter/private:flutter_pub_hubs",
+        "//flutter/private:flutter_pub_linux_libs",
         "//flutter/private:flutter_pub_lock_hub",
         "//flutter/private:flutter_pub_overlays",
         "//flutter/private:flutter_pub_path",

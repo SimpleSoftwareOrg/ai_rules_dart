@@ -1,7 +1,15 @@
 """Pure Starlark unit tests for `cmake_read.bzl` and `flutter_pub_windows_libs.bzl`."""
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("//flutter/private:cmake_read.bzl", "read_windows_cmake")
+load("//flutter/private:cmake_read.bzl", "read_linux_cmake", "read_windows_cmake")
+load(
+    "//flutter/private:flutter_pub_linux_libs.bzl",
+    "BUILTIN_LINUX_PKG_CONFIG",
+    "collect_linux_pkg_config",
+    "linux_pkg_config_invalid_module_reason",
+    "resolve_linux_cmake_for_spoke",
+)
+load("//flutter/private:flutter_pub_lock_hub.bzl", "hub_desktop_libraries_bzl_content")
 load(
     "//flutter/private:flutter_pub_windows_libs.bzl",
     "normalize_windows_link_libs",
@@ -291,6 +299,154 @@ def _windows_link_libs_helpers_test_impl(ctx):
     asserts.equals(env, "", windows_link_libs_sources_error("url_launcher_windows", False, ""))
     return unittest.end(env)
 
+def _linux_pkg_check_modules_baseline_and_multi_test_impl(ctx):
+    env = unittest.begin(ctx)
+    cmake = """
+cmake_minimum_required(VERSION 3.10)
+set(PROJECT_NAME "printing")
+project(${PROJECT_NAME} LANGUAGES CXX)
+
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(GTK REQUIRED IMPORTED_TARGET gtk+-3.0 glib-2.0 gio-2.0)
+pkg_check_modules(GTK_PRINT REQUIRED IMPORTED_TARGET
+  gtk+-unix-print-3.0>=3.24.0
+  libpulse >= 0.18.4
+  epoxy
+)
+
+add_library(printing_plugin SHARED
+  "printing_plugin.cc"
+)
+target_link_libraries(printing_plugin PRIVATE
+  flutter
+  PkgConfig::GTK
+  PkgConfig::GTK_PRINT
+  ${GTK_PRINT_LIBRARIES}
+)
+"""
+    res = read_linux_cmake("printing", cmake)
+    asserts.equals(env, [], res.unsupported)
+    asserts.equals(env, [], res.optional_modules)
+    asserts.equals(env, [], res.notes)
+    asserts.equals(env, ["gtk+-unix-print-3.0", "libpulse", "epoxy"], res.modules)
+
+    # Space only after operator (`libpulse>= 0.18.4`) must skip `0.18.4` rather than treating it as a module.
+    res_attached = read_linux_cmake(
+        "pulse_op",
+        "pkg_check_modules(PULSE REQUIRED libpulse>= 0.18.4 epoxy >=1.5)\n",
+    )
+    asserts.equals(env, [], res_attached.unsupported)
+    asserts.equals(env, ["libpulse", "epoxy"], res_attached.modules)
+    return unittest.end(env)
+
+def _linux_pkg_check_modules_optional_and_if_fallback_test_impl(ctx):
+    env = unittest.begin(ctx)
+    cmake = """
+cmake_minimum_required(VERSION 3.10)
+project(tray_manager LANGUAGES CXX)
+
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(GTK REQUIRED IMPORTED_TARGET gtk+-3.0)
+pkg_check_modules(OPTIONAL_PULSE libpulse)
+
+if(USE_AYATANA)
+  pkg_check_modules(APPINDICATOR REQUIRED ayatana-appindicator3-0.1>=0.5.0)
+else()
+  pkg_check_modules(APPINDICATOR REQUIRED appindicator3-0.1)
+endif()
+
+if(BUILD_TESTING)
+  pkg_check_modules(TEST_ONLY REQUIRED gtk+-2.0)
+endif()
+
+add_library(tray_manager_plugin SHARED "tray_manager_plugin.cc")
+target_link_libraries(tray_manager_plugin PRIVATE flutter PkgConfig::GTK ${OPTIONAL_PULSE_LIBRARIES} ${APPINDICATOR_LIBRARIES})
+"""
+    res = read_linux_cmake("tray_manager", cmake)
+    asserts.equals(env, [], res.unsupported)
+    asserts.equals(env, [], res.modules)
+    asserts.equals(
+        env,
+        ["libpulse", "ayatana-appindicator3-0.1", "appindicator3-0.1"],
+        res.optional_modules,
+    )
+    asserts.equals(env, 3, len(res.notes))
+    return unittest.end(env)
+
+def _linux_cmake_unsupported_hint_test_impl(ctx):
+    env = unittest.begin(ctx)
+    cmake = """
+cmake_minimum_required(VERSION 3.14)
+project(custom_linux LANGUAGES CXX)
+find_package(OpenGL REQUIRED)
+add_library(custom_linux_plugin SHARED "plugin.cc")
+"""
+    res = read_linux_cmake("custom_linux", cmake)
+    asserts.equals(env, 1, len(res.unsupported))
+    asserts.true(env, "flutter.linux_pkg_config" in res.unsupported[0], res.unsupported[0])
+    asserts.true(env, "custom_linux" in res.unsupported[0], res.unsupported[0])
+    return unittest.end(env)
+
+def _linux_pkg_config_helpers_and_spoke_resolution_test_impl(ctx):
+    env = unittest.begin(ctx)
+    asserts.equals(env, None, linux_pkg_config_invalid_module_reason("libsecret-1"))
+    asserts.equals(env, None, linux_pkg_config_invalid_module_reason("gtk+-unix-print-3.0"))
+    asserts.true(env, linux_pkg_config_invalid_module_reason("") != None)
+    asserts.true(env, linux_pkg_config_invalid_module_reason("libpulse >= 0.18") != None)
+    asserts.true(env, linux_pkg_config_invalid_module_reason("epoxy=1.0") != None)
+
+    merged = collect_linux_pkg_config([
+        struct(
+            name = "root",
+            is_root = True,
+            tags = struct(
+                linux_pkg_config = [
+                    struct(modules = {"libsecret-1": Label("//third_party:secret")}),
+                ],
+            ),
+        ),
+        struct(
+            name = "dep_mod",
+            is_root = False,
+            tags = struct(linux_pkg_config = []),
+        ),
+    ])
+    asserts.equals(env, BUILTIN_LINUX_PKG_CONFIG["epoxy"], merged["epoxy"])
+    asserts.equals(env, BUILTIN_LINUX_PKG_CONFIG["libpulse"], merged["libpulse"])
+    asserts.equals(env, BUILTIN_LINUX_PKG_CONFIG["gtk+-unix-print-3.0"], merged["gtk+-unix-print-3.0"])
+    asserts.equals(env, str(Label("//third_party:secret")), merged["libsecret-1"])
+
+    desktop_bzl = hub_desktop_libraries_bzl_content(merged)
+    asserts.true(env, "LINUX_PKG_CONFIG = " in desktop_bzl, desktop_bzl)
+
+    def _spoke_ctx(cmake_text):
+        return struct(
+            attr = struct(desktop_libraries = "@deps//:desktop_libraries.bzl"),
+            path = lambda rel: struct(exists = (rel == "linux/CMakeLists.txt")),
+            read = lambda target: desktop_bzl if str(target) == "@deps//:desktop_libraries.bzl" else cmake_text,
+        )
+
+    ok_res = resolve_linux_cmake_for_spoke(
+        _spoke_ctx("pkg_check_modules(DEPS REQUIRED libpulse>=0.18.4 libsecret-1 gtk+-3.0)\n"),
+        "audio_secret",
+        "linux",
+    )
+    asserts.equals(env, [], ok_res.unsupported)
+    asserts.equals(env, ["libpulse", "libsecret-1"], ok_res.modules)
+
+    missing_res = resolve_linux_cmake_for_spoke(
+        _spoke_ctx("pkg_check_modules(DEPS REQUIRED libmissing-1)\n"),
+        "missing_plugin",
+        "linux",
+    )
+    asserts.equals(env, [], missing_res.modules)
+    asserts.equals(env, 1, len(missing_res.unsupported))
+    msg = missing_res.unsupported[0]
+    asserts.true(env, "missing_plugin" in msg, msg)
+    asserts.true(env, "libmissing-1" in msg, msg)
+    asserts.true(env, "flutter.linux_pkg_config" in msg, msg)
+    return unittest.end(env)
+
 _url_launcher_windows_test = unittest.make(_url_launcher_windows_test_impl)
 _connectivity_plus_test = unittest.make(_connectivity_plus_test_impl)
 _share_plus_test = unittest.make(_share_plus_test_impl)
@@ -304,6 +460,10 @@ _sqlite3_fetchcontent_unsupported_test = unittest.make(_sqlite3_fetchcontent_uns
 _unresolved_vars_and_imported_target_test = unittest.make(_unresolved_vars_and_imported_target_test_impl)
 _comments_dedup_and_ignored_libs_test = unittest.make(_comments_dedup_and_ignored_libs_test_impl)
 _windows_link_libs_helpers_test = unittest.make(_windows_link_libs_helpers_test_impl)
+_linux_pkg_check_modules_baseline_and_multi_test = unittest.make(_linux_pkg_check_modules_baseline_and_multi_test_impl)
+_linux_pkg_check_modules_optional_and_if_fallback_test = unittest.make(_linux_pkg_check_modules_optional_and_if_fallback_test_impl)
+_linux_cmake_unsupported_hint_test = unittest.make(_linux_cmake_unsupported_hint_test_impl)
+_linux_pkg_config_helpers_and_spoke_resolution_test = unittest.make(_linux_pkg_config_helpers_and_spoke_resolution_test_impl)
 
 def cmake_read_test_suite(name):
     small_unittest_suite(
@@ -321,4 +481,8 @@ def cmake_read_test_suite(name):
         _unresolved_vars_and_imported_target_test,
         _comments_dedup_and_ignored_libs_test,
         _windows_link_libs_helpers_test,
+        _linux_pkg_check_modules_baseline_and_multi_test,
+        _linux_pkg_check_modules_optional_and_if_fallback_test,
+        _linux_cmake_unsupported_hint_test,
+        _linux_pkg_config_helpers_and_spoke_resolution_test,
     )

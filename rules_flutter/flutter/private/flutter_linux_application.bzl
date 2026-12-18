@@ -180,28 +180,9 @@ def _flutter_linux_runner_lib_impl(ctx):
     # dependency graph. The runner compiles them in the same cc_common.compile()
     # pass as its own sources so the registrant's
     # `<plugin>_register_with_registrar` symbols resolve at link time.
-    plugin_srcs = []
-    plugin_hdrs = []
-    plugin_include_dirs = []
-    plugin_unsupported = []
-    if ctx.attr.application:
-        # lint-allow: depset-flatten terminal: the application's plugin source bundles, bounded by its plugins
-        for entry in ctx.attr.application[FlutterApplicationInfo].linux_plugin_libraries.to_list():
-            for msg in getattr(entry, "unsupported", ()):
-                if msg not in plugin_unsupported:
-                    plugin_unsupported.append(msg)
-
-            # lint-allow: depset-flatten terminal: one plugin's own sources, headers or include dirs
-            plugin_srcs.extend(entry.srcs.to_list())
-
-            # lint-allow: depset-flatten terminal: one plugin's own sources, headers or include dirs
-            plugin_hdrs.extend(entry.hdrs.to_list())
-
-            # lint-allow: depset-flatten terminal: one plugin's own sources, headers or include dirs
-            plugin_include_dirs.extend(entry.include_dirs.to_list())
-
-    if plugin_unsupported:
-        fail("\n".join(plugin_unsupported))
+    plugins = (
+        collect_linux_plugin_inputs(ctx.attr.application[FlutterApplicationInfo].linux_plugin_libraries) if ctx.attr.application else linux_plugin_inputs([])
+    )
 
     runner_binary = compile_linux_runner(
         ctx,
@@ -211,7 +192,7 @@ def _flutter_linux_runner_lib_impl(ctx):
         runner = linux_runner_inputs(runner_srcs, runner_hdrs),
         registrant = linux_registrant_inputs(registrant_srcs, registrant_hdrs),
         target_arch = flutter_sdk_info.target_arch,
-        plugins = linux_plugin_inputs(plugin_srcs, plugin_hdrs, plugin_include_dirs),
+        plugins = plugins,
     )
 
     return [
@@ -402,7 +383,7 @@ def linux_registrant_inputs(srcs, hdrs = []):
     """
     return struct(srcs = srcs, hdrs = hdrs)
 
-def linux_plugin_inputs(srcs, hdrs = [], include_dirs = []):
+def linux_plugin_inputs(srcs, hdrs = [], include_dirs = [], cc_infos = []):
     """Builds the `plugins` struct `compile_linux_runner` reads.
 
     Args:
@@ -410,11 +391,52 @@ def linux_plugin_inputs(srcs, hdrs = [], include_dirs = []):
         hdrs: Header files contributed by native plugins. Defaults to an empty list.
         include_dirs: Include directories, relative to each plugin package root, added as `-I` flags.
             Defaults to an empty list.
+        cc_infos: `CcInfo` providers from plugin `deps`, folded into compile and link.
+            Defaults to an empty list.
 
     Returns:
-        A struct with `srcs`, `hdrs` and `include_dirs` fields.
+        A struct with `srcs`, `hdrs`, `include_dirs`, and `cc_infos` fields.
     """
-    return struct(srcs = srcs, hdrs = hdrs, include_dirs = include_dirs)
+    return struct(srcs = srcs, hdrs = hdrs, include_dirs = include_dirs, cc_infos = cc_infos)
+
+def collect_linux_plugin_inputs(linux_plugin_libraries):
+    """Collects plugin sources, headers, include dirs, and `CcInfo`s; fails on `unsupported`.
+
+    Args:
+        linux_plugin_libraries: `depset` of `FlutterInfo.linux_plugin_libraries` structs.
+
+    Returns:
+        A `linux_plugin_inputs(...)` struct for `compile_linux_runner`.
+    """
+    plugin_srcs = []
+    plugin_hdrs = []
+    plugin_include_dirs = []
+    plugin_cc_infos = []
+    plugin_unsupported = []
+
+    # lint-allow: depset-flatten terminal: the application's plugin source bundles, bounded by its plugins
+    for entry in linux_plugin_libraries.to_list():
+        for msg in getattr(entry, "unsupported", ()):
+            if msg not in plugin_unsupported:
+                plugin_unsupported.append(msg)
+
+        # lint-allow: depset-flatten terminal: one plugin's own sources, headers or include dirs
+        plugin_srcs.extend(entry.srcs.to_list())
+
+        # lint-allow: depset-flatten terminal: one plugin's own sources, headers or include dirs
+        plugin_hdrs.extend(entry.hdrs.to_list())
+
+        # lint-allow: depset-flatten terminal: one plugin's own sources, headers or include dirs
+        plugin_include_dirs.extend(entry.include_dirs.to_list())
+
+        cc_info = getattr(entry, "cc_info", None)
+        if cc_info != None:
+            plugin_cc_infos.append(cc_info)
+
+    if plugin_unsupported:
+        fail("\n".join(plugin_unsupported))
+
+    return linux_plugin_inputs(plugin_srcs, plugin_hdrs, plugin_include_dirs, plugin_cc_infos)
 
 def compile_linux_runner(
         ctx,
@@ -506,6 +528,7 @@ def compile_linux_runner(
             system_include_dirs = system_include_dirs,
             compile_inputs = sysroot.compile_headers,
             link_inputs = sysroot.link_libs,
+            cc_infos = getattr(plugins, "cc_infos", []),
         ),
         link_libraries_by_path = True,
     )

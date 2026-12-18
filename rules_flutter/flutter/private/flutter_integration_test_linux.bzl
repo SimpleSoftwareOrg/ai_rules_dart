@@ -82,9 +82,9 @@ load(
 )
 load(
     "//flutter/private:flutter_linux_application.bzl",
+    "collect_linux_plugin_inputs",
     "compile_linux_runner",
     "linux_engine_runtime_files",
-    "linux_plugin_inputs",
     "linux_registrant_inputs",
     "linux_runner_defines",
     "linux_runner_inputs",
@@ -244,28 +244,7 @@ def _linux_integration_test_runner(ctx, setup, sources):
     native_registrant_cc = generate_native_plugin_registrant(ctx, sources.plugins.all_plugins, "linux")
     native_registrant_h = generate_native_plugin_registrant_header(ctx, "linux")
 
-    plugin_srcs = []
-    plugin_hdrs = []
-    plugin_include_dirs = []
-    plugin_unsupported = []
-
-    # lint-allow: depset-flatten terminal: the application's plugin source bundles, bounded by its plugins
-    for entry in sources.plugins.linux_plugin_libraries.to_list():
-        for msg in getattr(entry, "unsupported", ()):
-            if msg not in plugin_unsupported:
-                plugin_unsupported.append(msg)
-
-        # lint-allow: depset-flatten terminal: one plugin's own sources, headers or include dirs
-        plugin_srcs.extend(entry.srcs.to_list())
-
-        # lint-allow: depset-flatten terminal: one plugin's own sources, headers or include dirs
-        plugin_hdrs.extend(entry.hdrs.to_list())
-
-        # lint-allow: depset-flatten terminal: one plugin's own sources, headers or include dirs
-        plugin_include_dirs.extend(entry.include_dirs.to_list())
-
-    if plugin_unsupported:
-        fail("\n".join(plugin_unsupported))
+    plugins = collect_linux_plugin_inputs(sources.plugins.linux_plugin_libraries)
 
     # lint-allow: depset-flatten the engine's own files (SDK), not a Dart closure
     engine_files = setup.sdk.engine_library.files.to_list()
@@ -277,7 +256,7 @@ def _linux_integration_test_runner(ctx, setup, sources):
         runner = linux_runner_inputs([ctx.file._linux_runner_source]),
         registrant = linux_registrant_inputs([native_registrant_cc], [native_registrant_h]),
         target_arch = setup.sdk.target_arch,
-        plugins = linux_plugin_inputs(plugin_srcs, plugin_hdrs, plugin_include_dirs),
+        plugins = plugins,
     )
     return struct(
         binary = runner_binary,

@@ -282,6 +282,8 @@
 @rules_flutter//flutter:extensions.bzl apple_model tag pin attr pin_target STRING default="apple_pin"
 @rules_flutter//flutter:extensions.bzl apple_model tag pin attr swiftpm_model LABEL default=None
 @rules_flutter//flutter:extensions.bzl flutter module_extension
+@rules_flutter//flutter:extensions.bzl flutter tag linux_pkg_config
+@rules_flutter//flutter:extensions.bzl flutter tag linux_pkg_config attr modules LABEL_DICT_UNARY default={}
 @rules_flutter//flutter:extensions.bzl flutter tag plugin_overlays
 @rules_flutter//flutter:extensions.bzl flutter tag plugin_overlays attr roots LABEL_LIST default=[]
 @rules_flutter//flutter:extensions.bzl flutter tag pub
@@ -563,6 +565,7 @@
 @rules_flutter//flutter:linux.bzl flutter_linux_bundle param name mandatory
 @rules_flutter//flutter:linux.bzl flutter_linux_bundle param runner mandatory
 @rules_flutter//flutter:linux.bzl flutter_linux_engine rule
+@rules_flutter//flutter:linux.bzl flutter_linux_plugin_library attr deps LABEL_LIST default=[]
 @rules_flutter//flutter:linux.bzl flutter_linux_plugin_library attr hdrs LABEL_LIST default=[]
 @rules_flutter//flutter:linux.bzl flutter_linux_plugin_library attr includes STRING_LIST default=[]
 @rules_flutter//flutter:linux.bzl flutter_linux_plugin_library attr srcs LABEL_LIST default=[]
@@ -779,6 +782,7 @@
 @rules_flutter//flutter:providers.bzl FlutterInfo field transitive_native_libs
 @rules_flutter//flutter:providers.bzl FlutterInfo field windows_plugin_libraries
 @rules_flutter//flutter:providers.bzl FlutterInfo provider
+@rules_flutter//flutter:providers.bzl FlutterLinuxPluginInfo field cc_info
 @rules_flutter//flutter:providers.bzl FlutterLinuxPluginInfo field hdrs
 @rules_flutter//flutter:providers.bzl FlutterLinuxPluginInfo field include_dirs
 @rules_flutter//flutter:providers.bzl FlutterLinuxPluginInfo field srcs

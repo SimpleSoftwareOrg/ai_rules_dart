@@ -555,6 +555,7 @@ def _make_scc_repo_test_ctx(members, pubspecs):
             members_json = json.encode(members),
             deps = [],
             hub_packages = None,
+            desktop_libraries = None,
             apple_plugin_defines = {},
             apple_plugin_deps = {},
             windows_plugin_link_libs = {},

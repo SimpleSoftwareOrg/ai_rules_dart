@@ -33,10 +33,19 @@ register_toolchains(
 )
 
 flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")
+flutter.linux_pkg_config(
+    modules = {
+        "custom_probe_pkg": "//pkg_config_probe:custom_probe",
+    },
+)
 flutter.pub(
     name = "deps",
     lock = "//:pubspec.lock",
 )
-use_repo(flutter, "deps", "flutter_toolchains")
+flutter.pub(
+    name = "pkg_config_deps",
+    lock = "//pkg_config_probe:pubspec.lock",
+)
+use_repo(flutter, "deps", "flutter_toolchains", "pkg_config_deps")
 
 register_toolchains("@flutter_toolchains//:all")

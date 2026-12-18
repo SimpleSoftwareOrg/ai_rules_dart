@@ -219,6 +219,7 @@ def _spoke_attr_parity_test_impl(ctx):
         asserts.equals(env, True, attrs["has_windows_link_libs"])
         asserts.equals(env, {"scc_pkg": "deps__scc__other__scc_pkg"}, attrs["cycle_deps"])
         asserts.equals(env, "@deps//:pub_packages.json", attrs["hub_packages"])
+        asserts.equals(env, "@deps//:desktop_libraries.bzl", attrs["desktop_libraries"])
         asserts.equals(env, ["//ext:BUILD.bazel"], attrs["overlay_roots"])
         asserts.equals(env, "//:Package.resolved", attrs["package_resolved"])
         asserts.equals(env, "@deps//:swift_package_sha256.json", attrs["package_sha256"])

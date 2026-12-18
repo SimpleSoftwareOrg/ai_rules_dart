@@ -18,7 +18,7 @@ commands:
       output_not_contains: apps are beta
   - name: test all targets
     run: bazel test //... --test_output=errors
-    min_tests_executed: 5
+    min_tests_executed: 10
   - name: modular debug kernel is consistent and loads in the dart VM
     run: bazel test //:kernel_consistency_test --test_output=errors
     min_tests_executed: 1
@@ -49,6 +49,10 @@ commands:
               dev_dependency = True,
           )
         to: ''
+  - name: stock host gcc links pkg_config_probe plugin deps
+    os: [linux]
+    run: bazel test //pkg_config_probe:pkg_config_probe_build_test --test_output=errors
+    min_tests_executed: 1
   - name: a committed registrant that lacks a plugin fails and says how to write it again
     run: bazel build //stale_registrant:app
     expect:
