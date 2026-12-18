@@ -65,15 +65,25 @@ PkgPlan get testedFeature => app61kPlan.packages.firstWhere(
   (p) => p.kind == PkgKind.feature && p.tests > 0,
 );
 
-/// A leaf body edit in the big package: a file nothing imports.
+/// The last hand-written file of [pkg] that its barrel exports, so that the
+/// package's libraries reach it (no library imports [lastFile]).
+int lastExported(PkgPlan pkg) {
+  for (var m = pkg.split.main - 1; m >= 0; m--) {
+    if (exported(pkg, m)) return m;
+  }
+  throw StateError('${pkg.name} exports no file');
+}
+
+/// A body edit in the big package, of a file its barrel exports: an edit of
+/// a file nothing reaches would leave nothing to rebuild.
 final bigBody = EditSpec(
-  lastFile(app61kPlan.pkg(bigName)),
+  fileOf(app61kPlan.pkg(bigName), lastExported(app61kPlan.pkg(bigName))),
   EditKind.body,
   anchor: app61kAnchor,
 );
 
-/// An API edit of the same leaf: a public function appended, so the big
-/// package's summary changes.
+/// An API edit of the big package's last file: a public function appended,
+/// so the big package's summary changes.
 final bigApi = EditSpec(lastFile(app61kPlan.pkg(bigName)), EditKind.api);
 
 /// The first feature module, whose body [featureBody] edits.
@@ -116,8 +126,8 @@ final testBody = EditSpec(
   anchor: 'void main() {',
 );
 
-/// The analyze aspect without the format check: the generated files are not
-/// `dart format` clean, so the format group fails on them at once.
+/// The analyze aspect without the format check, which these flows do not
+/// time.
 const analyzeOnly = [
   '--aspects=@rules_dart//dart:analyze.bzl%dart_analyze',
   '--output_groups=+dart_analyze',
@@ -156,7 +166,8 @@ BazelFlow _flow(
 );
 
 /// The flows of the tier, `app61k.<edit>.rules`:
-/// `big_body` (a leaf body edit in the 20k-file package, then the app),
+/// `big_body` (a body edit of an exported file of the 20k-file package, then
+/// the app),
 /// `models_api` (a member added to a model the 56 importers call),
 /// `models_member` (a member added to a model no importer calls),
 /// `models_name` (a name added to the barrel), `feature_body` (a body edit in
