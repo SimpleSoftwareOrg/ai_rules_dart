@@ -14,6 +14,7 @@ load(
     "//dart/private:closure_facts.bzl",
     "clean_closure",
     "closure_facts",
+    "extend_closure_facts",
     "lib_roots_of",
     "name_key",
     "owner_fields",
@@ -241,6 +242,36 @@ def _shared_source_scan_test_impl(ctx):
 
 _shared_source_scan_test = unittest.make(_shared_source_scan_test_impl)
 
+def _extend_facts_parity_test_impl(ctx):
+    """`extend_closure_facts` matches rebuilding `closure_facts` over `deps + extra`."""
+    env = unittest.begin(ctx)
+    dep = _lib("//dep", [_rec("dep", "dep", native_assets = ("dep.hook",))])
+    sky = _lib("//sky", [_rec("sky_engine", "third_party/sky")], resources = [_file("third_party/sky/lib/_embedder.yaml")])
+    own_pkg = [_rec("app", "app")]
+    own_res = [_file("app/lib/data.txt")]
+
+    base = closure_facts("//app", own_pkg, own_res, [dep], ["//dep"])
+    expected = closure_facts("//app", own_pkg, own_res, [dep, sky], ["//dep", "//sky"])
+    actual = extend_closure_facts(base, [sky], ["//sky"])
+
+    asserts.equals(env, expected.root_names, actual.root_names)
+    asserts.equals(env, expected.embedders, actual.embedders)
+    asserts.equals(env, expected.sky_engines, actual.sky_engines)
+    asserts.equals(env, expected.nested_roots, actual.nested_roots)
+    asserts.equals(env, expected.native_assets, actual.native_assets)
+    asserts.equals(env, expected.hook_errors, actual.hook_errors)
+    asserts.equals(env, expected.merged, actual.merged)
+    asserts.equals(env, sorted(expected.owners.to_list()), sorted(actual.owners.to_list()))
+    asserts.equals(env, sorted(expected.owner_keys.to_list()), sorted(actual.owner_keys.to_list()))
+
+    asserts.equals(env, None, extend_closure_facts(None, [sky], ["//sky"]))
+    bare = struct(transitive_packages = depset(), transitive_resources = depset())
+    asserts.equals(env, None, extend_closure_facts(base, [bare], ["//bare"]))
+    asserts.equals(env, base, extend_closure_facts(base, [], []))
+    return unittest.end(env)
+
+_extend_facts_parity_test = unittest.make(_extend_facts_parity_test_impl)
+
 def closure_facts_test_suite(name):
     """Declares the closure facts unit tests and their `test_suite`.
 
@@ -256,4 +287,5 @@ def closure_facts_test_suite(name):
         _own_lib_parity_test,
         _index_test,
         _shared_source_scan_test,
+        _extend_facts_parity_test,
     )

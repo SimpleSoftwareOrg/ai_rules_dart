@@ -241,6 +241,8 @@ For iOS and macOS, a cache flag makes the first build several times faster (`e2e
 
 For local iOS and macOS Objective-C edits and pod builds, `flutter/dev.bazelrc` sets `build:dev --strategy=ObjcCompile=local` so Clang's implicit module cache survives between `ObjcCompile` actions (`--config=dev`, or `build --config=dev` in `.bazelrc.user`; 5.62 s to 3.44 s on a plugin edit and 41.94 s to 7.78 s on 62 clean pod compiles). Keep it out of CI and remote builds; see [Keeping the Objective-C module cache](docs/ios-build-cache.md#keeping-the-objective-c-module-cache).
 
+In large Flutter-only workspaces that do not run `bazel build //lib:lib` for standalone `dart_library` VM `.kmod` artifacts, adding `common --@rules_dart//dart:library_vm_modules=false` to `.bazelrc` skips eager VM module registration on `dart_library` targets (`dart_binary` and `dart_test` targets still compile VM modules on demand).
+
 ### Your first app
 
 Start from a project made with `flutter create`. It has `lib/main.dart`, a `pubspec.yaml`, and one folder per platform. rules_flutter reads those files as they are. You add a `BUILD.bazel`:

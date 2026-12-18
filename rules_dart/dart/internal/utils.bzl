@@ -50,6 +50,7 @@ load(
 )
 load(
     "//dart/private:dart_info.bzl",
+    _dart_analyzable_info_extending = "dart_analyzable_info_extending",
     _dart_analyzable_info_with_package = "dart_analyzable_info_with_package",
     _dart_info_multi = "dart_info_multi",
 )
@@ -149,6 +150,7 @@ visibility("public")
 
 dart_info_multi = _dart_info_multi
 dart_package_identity = _dart_package_identity
+dart_analyzable_info_extending = _dart_analyzable_info_extending
 dart_analyzable_info_with_package = _dart_analyzable_info_with_package
 owned_package_records = _owned_package_records
 collect_transitive_resources = _collect_transitive_resources

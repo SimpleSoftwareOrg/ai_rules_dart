@@ -138,6 +138,20 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
+# Whether `dart_library` targets eagerly compile and attach their own VM
+# kernel module (`DartKernelInfo` / `.kmod`) for `bazel build //lib:lib`.
+# Defaults to `True`. In Flutter-only workspaces where apps compile with
+# Flutter's module compiler and never consume `dart_library` VM modules,
+# setting `common --@rules_dart//dart:library_vm_modules=false` skips
+# registering per-library VM module actions and providers on `dart_library`
+# targets (pure-Dart `dart_binary` and `dart_test` targets still compile needed
+# VM modules on demand through `dart_kernel_module_aspect`).
+bool_flag(
+    name = "library_vm_modules",
+    build_setting_default = True,
+    visibility = ["//visibility:public"],
+)
+
 # Seconds an app-JIT snapshot training waits for its keyed training lock
 # (`/tmp/rules_dart_jit-<key>.lock`, where `<key>` is 16 lowercase hex
 # characters of a deterministic digest of the declared output's root-relative

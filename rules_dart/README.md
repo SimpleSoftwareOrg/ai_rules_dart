@@ -412,6 +412,13 @@ module; another set compiles the closure's modules once more. A `dart_binary`
 carries its `defines` this way only when it can link modules (`kernel`, or
 `link_modules`, on by default).
 
+In Flutter-only workspaces whose apps compile with Flutter's own module
+compiler and never consume `dart_library`'s eager VM modules (`bazel build
+//lib:lib`), you can also set `common --@rules_dart//dart:library_vm_modules=false`
+in `.bazelrc` to skip registering VM module actions and `DartKernelInfo` on
+`dart_library` targets (pure-Dart `dart_binary` and `dart_test` targets still
+compile needed VM modules on demand through `dart_kernel_module_aspect`).
+
 ### Running snapshots and split debug info
 
 A `dart_binary(compile_mode = "aot-snapshot")` or

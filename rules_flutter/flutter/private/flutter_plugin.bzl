@@ -371,7 +371,7 @@ def _plugin_dart_infos(ctx, package_name, lib_root):
     return [
         DefaultInfo(files = depset(ctx.files.srcs + ctx.files.resources)),
         info,
-        flutter_analyzable_info(ctx, package_name, lib_root),
+        flutter_analyzable_info(ctx, package_name, lib_root, base_info = info),
         coverage_common.instrumented_files_info(
             ctx,
             source_attributes = ["srcs"],
