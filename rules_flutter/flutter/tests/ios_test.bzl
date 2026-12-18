@@ -1683,12 +1683,12 @@ def _native_frameworks_dsym_test_impl(ctx):
     bundle_basenames = sorted([f.basename for f in tut[AppleDsymBundleInfo].transitive_dsyms.to_list()])
     import_basenames = sorted([f.basename for f in tut[AppleFrameworkImportInfo].dsym_imports.to_list()])
     if ctx.attr.expect_dsym:
-        asserts.equals(env, 1, len(dsym_actions), "expected one native asset dsymutil action")
-        asserts.equals(env, ["foo.framework.dSYM"], dsym_basenames)
-        asserts.equals(env, ["foo.framework.dSYM"], bundle_basenames)
-        asserts.equals(env, ["foo.framework.dSYM"], import_basenames)
+        asserts.equals(env, len(ctx.attr.expected_dsyms), len(dsym_actions), "expected %d native asset dsymutil action(s)" % len(ctx.attr.expected_dsyms))
+        asserts.equals(env, ctx.attr.expected_dsyms, dsym_basenames)
+        asserts.equals(env, ctx.attr.expected_dsyms, bundle_basenames)
+        asserts.equals(env, ctx.attr.expected_dsyms, import_basenames)
     else:
-        asserts.equals(env, 0, len(dsym_actions), "must not run dsymutil without --apple_generate_dsym")
+        asserts.equals(env, 0, len(dsym_actions), "must not run dsymutil")
         asserts.equals(env, [], dsym_basenames)
         asserts.equals(env, [], bundle_basenames)
         asserts.equals(env, [], import_basenames)
@@ -1749,12 +1749,18 @@ _framework_dsym_on_test = analysistest.make(
 )
 _native_frameworks_dsym_test = analysistest.make(
     _native_frameworks_dsym_test_impl,
-    attrs = {"expect_dsym": attr.bool(mandatory = True)},
+    attrs = {
+        "expect_dsym": attr.bool(mandatory = True),
+        "expected_dsyms": attr.string_list(default = ["foo.framework.dSYM"]),
+    },
     config_settings = _dsym_config(True),
 )
 _native_frameworks_dsym_off_test = analysistest.make(
     _native_frameworks_dsym_test_impl,
-    attrs = {"expect_dsym": attr.bool(mandatory = True)},
+    attrs = {
+        "expect_dsym": attr.bool(mandatory = True),
+        "expected_dsyms": attr.string_list(default = []),
+    },
     config_settings = _dsym_config(False),
 )
 _ios_app_dsyms_test = analysistest.make(
@@ -1835,6 +1841,29 @@ def _dsym_tests(name):
         minimum_os_version = "15.0",
         tags = ["manual"],
     )
+    fake_application(
+        name = name + "_dsym_fake_allow_non_macho_app",
+        aot_object = True,
+        aot_strip = True,
+        debug = False,
+        macho_aot = True,
+        native_libs = ["libfoo.dylib", "libbar.dylib"],
+        tags = ["manual"],
+    )
+    flutter_ios_framework(
+        name = name + "_dsym_allow_non_macho_framework",
+        allow_non_macho = ["App"],
+        application = ":" + name + "_dsym_fake_stripped_app",
+        minimum_os_version = "15.0",
+        tags = ["manual"],
+    )
+    flutter_ios_native_frameworks(
+        name = name + "_dsym_allow_non_macho_native_frameworks",
+        allow_non_macho = ["foo"],
+        application = ":" + name + "_dsym_fake_allow_non_macho_app",
+        minimum_os_version = "15.0",
+        tags = ["manual"],
+    )
 
     dsym_app = name + "_dsym_app"
     flutter_ios_app(
@@ -1895,6 +1924,16 @@ def _dsym_tests(name):
         name = name + "_xcarchive_adhoc_signing",
         target_under_test = ":" + name + "_dsym_xcarchive",
     )
+    _framework_dsym_off_test(
+        name = name + "_framework_dsym_allow_non_macho_skips_dsymutil",
+        target_under_test = ":" + name + "_dsym_allow_non_macho_framework",
+    )
+    _native_frameworks_dsym_test(
+        name = name + "_native_frameworks_dsym_allow_non_macho_skips_match",
+        target_under_test = ":" + name + "_dsym_allow_non_macho_native_frameworks",
+        expect_dsym = True,
+        expected_dsyms = ["bar.framework.dSYM"],
+    )
     return [
         name + "_framework_dsym_off",
         name + "_framework_dsym_on_stripped",
@@ -1904,6 +1943,8 @@ def _dsym_tests(name):
         name + "_app_dsyms",
         name + "_xcarchive_dsyms",
         name + "_xcarchive_adhoc_signing",
+        name + "_framework_dsym_allow_non_macho_skips_dsymutil",
+        name + "_native_frameworks_dsym_allow_non_macho_skips_match",
     ]
 
 def _ios_registrant_swift_groups_test_impl(ctx):

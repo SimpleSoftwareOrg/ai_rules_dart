@@ -14,11 +14,13 @@ library;
 // rather than a stray debugging statement.
 // ignore_for_file: avoid_print
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'ios_bundle_reader.dart';
 
 const String _ipaName = 'app_release_dsym_device_app.ipa';
+const String _obfuscatedIpaName = 'app_release_obfuscated_dsym_device_app.ipa';
 
 void main() {
   final srcDir = Platform.environment['TEST_SRCDIR'];
@@ -68,27 +70,32 @@ void main() {
       '${appBundle.path}/Frameworks/DsymProbePlugin.framework/DsymProbePlugin',
     );
 
+    final plainFiles = files
+        .where(
+          (f) => !f.path.contains('app_release_obfuscated_dsym_device_app'),
+        )
+        .toList();
     final runnerDsym = takeSingle(
-      files,
+      plainFiles,
       (f) => f.path.endsWith(
         '$bundleBasename.dSYM/Contents/Resources/DWARF/$exeName',
       ),
       'Runner $bundleBasename.dSYM DWARF binary',
     );
     final appDsym = takeSingle(
-      files,
+      plainFiles,
       (f) => f.path.endsWith('App.framework.dSYM/Contents/Resources/DWARF/App'),
       'App.framework.dSYM DWARF binary',
     );
     final flutterDsym = takeSingle(
-      files,
+      plainFiles,
       (f) => f.path.endsWith(
         'Flutter.framework.dSYM/Contents/Resources/DWARF/Flutter',
       ),
       'Flutter.framework.dSYM DWARF binary',
     );
     final pluginDsym = takeSingle(
-      files,
+      plainFiles,
       (f) => f.path.endsWith(
         'DsymProbePlugin.framework.dSYM/Contents/Resources/DWARF/DsymProbePlugin',
       ),
@@ -112,6 +119,8 @@ void main() {
       pluginDsym,
     );
     _checkAtosSymbolicatesDart(report, appDsym);
+
+    _checkObfuscatedDsymApp(report, files);
 
     if (!report.passed) exit(1);
     print(
@@ -243,4 +252,58 @@ void _checkAtosSymbolicatesDart(BundleReport report, File appDsym) {
     ok: atos.exitCode == 0 && resolved.contains('MyApp'),
     found: 'exit=${atos.exitCode} stdout="$resolved" stderr="${atos.stderr}"',
   );
+}
+
+void _checkObfuscatedDsymApp(BundleReport report, List<File> files) {
+  final obfIpa = takeSingle(
+    files,
+    (f) => f.path.endsWith('/$_obfuscatedIpaName'),
+    'one $_obfuscatedIpaName in runfiles',
+  );
+  final tmp = Directory.systemTemp.createTempSync('ios_obf_dsym_verify_');
+  try {
+    final unzipped = Process.runSync('unzip', [
+      '-q',
+      obfIpa.path,
+      '-d',
+      tmp.path,
+    ]);
+    if (unzipped.exitCode != 0) {
+      abort('FAIL: could not extract ${obfIpa.path}: ${unzipped.stderr}');
+    }
+    final appBinary = takeSingle(
+      allFiles(Directory('${tmp.path}/Payload')),
+      (f) => f.path.endsWith('/Frameworks/App.framework/App'),
+      'obfuscated App.framework/App binary',
+    );
+    final obfDsym = takeSingle(
+      files,
+      (f) =>
+          f.path.contains('app_release_obfuscated_dsym_device_app') &&
+          f.path.endsWith('App.framework.dSYM/Contents/Resources/DWARF/App'),
+      'obfuscated App.framework.dSYM DWARF binary',
+    );
+    final bytes = readOrAbort(appBinary);
+    final macho = parseMachO(bytes);
+    report
+      ..check(
+        'obfuscated App.framework/App is stripped (nlocalsym 0)',
+        ok: macho.localSymbolCount == 0 && macho.stabSymbolCount == 0,
+        found:
+            'locals=${macho.localSymbolCount} stabs=${macho.stabSymbolCount}',
+      )
+      ..check(
+        'obfuscated App.framework/App drops __DWARF segment',
+        ok: !macho.segmentNames.contains('__DWARF'),
+        found: 'segments=${macho.segmentNames}',
+      )
+      ..check(
+        'obfuscated App.framework/App omits MyApp Dart symbol bytes',
+        ok: !hasBytes(bytes, utf8.encode('MyApp')),
+        found: 'MyApp literal in ${appBinary.path}',
+      );
+    _checkUuidParity(report, 'Obfuscated App.framework', appBinary, obfDsym);
+  } finally {
+    if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+  }
 }

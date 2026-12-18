@@ -1,7 +1,5 @@
 /// XML property-list scanning, parsing and variable substitution.
 ///
-/// XML property-list scanning, parsing and variable substitution.
-///
 /// Provides [PlistScanner] and [PlistEntry] for `merge_plists.dart`, and reads
 /// the top-level `<dict>` entries of an XML plist and substitutes Xcode-style
 /// `$(VAR)`, `${VAR}`, and `$(VAR:default=x)` placeholders.
@@ -266,6 +264,8 @@ String readPlistAsXml(String path, {String? source}) {
     final ProcessResult res = Process.runSync(
       plutil,
       <String>['-convert', 'xml1', '-o', '-', path],
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
       environment: const <String, String>{},
       includeParentEnvironment: false,
     );
@@ -296,7 +296,7 @@ String escapeXml(String text) => text
     .replaceAll("'", '&apos;');
 
 /// Substitutes `$(VAR)`, `${VAR}`, `$(VAR:default=x)`, and `:rfc1034identifier`
-/// placeholders in [text] using [variables].
+/// placeholders outside `<!-- ... -->` XML comments in [text] using [variables].
 ///
 /// Variables in [preserved] that are not overridden in [variables] pass through
 /// verbatim so downstream tools (`rules_apple`, `apple_bundle_version`) can fill
@@ -333,56 +333,80 @@ String substitutePlistVariables(
     }
   }
 
-  return text.replaceAllMapped(_plistVarRefPattern, (Match match) {
-    final String raw = match.group(0)!;
-    final String name = match.group(1) ?? match.group(3)!;
-    final String? modifier = match.group(1) != null
-        ? match.group(2)
-        : match.group(4);
+  String replaceSegment(String segment) => segment.replaceAllMapped(
+    _plistVarRefPattern,
+    (Match match) {
+      final String raw = match.group(0)!;
+      final String name = match.group(1) ?? match.group(3)!;
+      final String? modifier = match.group(1) != null
+          ? match.group(2)
+          : match.group(4);
 
-    if (modifier == null) {
-      if (variables.containsKey(name)) {
-        return escapeXml(variables[name]!);
-      }
-      if (preserved.contains(name)) {
-        return raw;
-      }
-      throw FormatException(
-        'Unknown plist variable "$raw" in $source. Add "$name" to $hint, '
-        'or supply a default like \$($name:default=value).',
-      );
-    }
-
-    if (modifier == 'rfc1034identifier') {
-      if (variables.containsKey(name)) {
-        return escapeXml(convertToRfc1034(variables[name]!));
-      }
-      if (preserved.contains(name)) {
-        return raw;
-      }
-      throw FormatException(
-        'Unknown plist variable "$raw" in $source. Add "$name" to $hint.',
-      );
-    }
-
-    if (modifier.startsWith('default=')) {
-      final String defaultValue = modifier.substring('default='.length);
-      if (_anyVarRefPattern.hasMatch(defaultValue) ||
-          defaultValue.contains(r'$(') ||
-          defaultValue.contains(r'${')) {
+      if (modifier == null) {
+        if (variables.containsKey(name)) {
+          return escapeXml(variables[name]!);
+        }
+        if (preserved.contains(name)) {
+          return raw;
+        }
         throw FormatException(
-          'Default value for "$name" in "$raw" ($source) must not contain '
-          r'another variable reference ($(...) or ${...}).',
+          'Unknown plist variable "$raw" in $source. Add "$name" to $hint, '
+          'or supply a default like \$($name:default=value).',
         );
       }
-      final String resolved = variables.containsKey(name)
-          ? variables[name]!
-          : defaultValue;
-      return escapeXml(resolved);
-    }
 
-    throw FormatException(
-      'Unsupported plist variable modifier ":$modifier" in "$raw" ($source).',
-    );
-  });
+      if (modifier == 'rfc1034identifier') {
+        if (variables.containsKey(name)) {
+          return escapeXml(convertToRfc1034(variables[name]!));
+        }
+        if (preserved.contains(name)) {
+          return raw;
+        }
+        throw FormatException(
+          'Unknown plist variable "$raw" in $source. Add "$name" to $hint.',
+        );
+      }
+
+      if (modifier.startsWith('default=')) {
+        final String defaultValue = modifier.substring('default='.length);
+        if (_anyVarRefPattern.hasMatch(defaultValue) ||
+            defaultValue.contains(r'$(') ||
+            defaultValue.contains(r'${')) {
+          throw FormatException(
+            'Default value for "$name" in "$raw" ($source) must not contain '
+            r'another variable reference ($(...) or ${...}).',
+          );
+        }
+        final String resolved = variables.containsKey(name)
+            ? variables[name]!
+            : defaultValue;
+        return escapeXml(resolved);
+      }
+
+      throw FormatException(
+        'Unsupported plist variable modifier ":$modifier" in "$raw" ($source).',
+      );
+    },
+  );
+
+  final out = StringBuffer();
+  var pos = 0;
+  while (pos < text.length) {
+    final int commentStart = text.indexOf('<!--', pos);
+    if (commentStart < 0) {
+      out.write(replaceSegment(text.substring(pos)));
+      break;
+    }
+    if (commentStart > pos) {
+      out.write(replaceSegment(text.substring(pos, commentStart)));
+    }
+    final int commentEnd = text.indexOf('-->', commentStart + 4);
+    if (commentEnd < 0) {
+      out.write(text.substring(commentStart));
+      break;
+    }
+    out.write(text.substring(commentStart, commentEnd + 3));
+    pos = commentEnd + 3;
+  }
+  return out.toString();
 }
