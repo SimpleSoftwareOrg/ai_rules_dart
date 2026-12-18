@@ -140,23 +140,39 @@ def _problems_unit_test_impl(ctx):
     ):
         asserts.equals(env, [], _problems_for(plugin_jars = [jar]), "expected %s to be accepted" % jar)
 
-    # Known handled jars (kapt/KSP/stdlib/annotations) remain accepted.
+    # Known handled jars (kapt/KSP/compiler/stdlib/annotations) remain accepted.
     asserts.equals(
         env,
         [],
         _problems_for(plugin_jars = [
             "annotations-13.0.jar",
             "kotlin-annotation-processing-gradle-2.4.10.jar",
+            "kotlin-build-tools-api-2.4.20.jar",
+            "kotlin-compiler-embeddable-2.4.20.jar",
+            "kotlin-daemon-embeddable-2.4.20.jar",
+            "kotlin-script-runtime-2.4.20.jar",
             "kotlin-stdlib-2.4.0.jar",
+            "kotlinx-coroutines-core-jvm-1.8.0.jar",
+            "kotlinx-serialization-core-jvm-1.9.0.jar",
             "symbol-processing-api-2.3.14.jar",
         ]),
     )
 
-    # Unknown compiler plugins are still refused.
+    # Unknown compiler plugins (including kotlinx-* plugins) are still refused.
     asserts.equals(
         env,
         ["project :app: Kotlin compiler plugin kotlin-allopen-compiler-plugin-2.4.0.jar"],
         _problems_for(plugin_jars = ["kotlin-allopen-compiler-plugin-2.4.0.jar"]),
+    )
+    asserts.equals(
+        env,
+        ["project :app: Kotlin compiler plugin kotlinx-atomicfu-compiler-plugin-0.25.0.jar"],
+        _problems_for(plugin_jars = ["kotlinx-atomicfu-compiler-plugin-0.25.0.jar"]),
+    )
+    asserts.equals(
+        env,
+        ["project :app: Kotlin compiler plugin kotlinx-rpc-compiler-plugin-0.4.0.jar"],
+        _problems_for(plugin_jars = ["kotlinx-rpc-compiler-plugin-0.4.0.jar"]),
     )
 
     # Known plugin options are accepted when their plugin is applied.
@@ -463,6 +479,14 @@ def android_compiler_plugins_test_suite(name):
         tags = ["manual"],
     )
     android_model_app(
+        name = "_cp_app_bad_kotlinx_plugin",
+        model = _model(plugin_jars = ["kotlinx-atomicfu-compiler-plugin-0.25.0.jar"]),
+        info = _INFO,
+        hub = hub,
+        variant = "debug",
+        tags = ["manual"],
+    )
+    android_model_app(
         name = "_cp_app_bad_option",
         model = _model(
             plugin_jars = ["kotlin-parcelize-compiler-2.4.0.jar"],
@@ -532,6 +556,12 @@ def android_compiler_plugins_test_suite(name):
         target_under_test = ":_cp_app_bad_plugin",
     )
     _refused_app_test(
+        name = name + "_bad_kotlinx_plugin_refused_test",
+        size = "small",
+        expected = "Kotlin compiler plugin kotlinx-atomicfu-compiler-plugin-0.25.0.jar",
+        target_under_test = ":_cp_app_bad_kotlinx_plugin",
+    )
+    _refused_app_test(
         name = name + "_bad_option_refused_test",
         size = "small",
         expected = "Kotlin compiler plugin option plugin:org.jetbrains.kotlin.parcelize:unknownOpt=foo",
@@ -549,6 +579,7 @@ def android_compiler_plugins_test_suite(name):
         ":" + name + "_set_opts_wired_test",
         ":" + name + "_parc_opts_wired_test",
         ":" + name + "_bad_plugin_refused_test",
+        ":" + name + "_bad_kotlinx_plugin_refused_test",
         ":" + name + "_bad_option_refused_test",
         ":" + name + "_orphan_option_refused_test",
     ]

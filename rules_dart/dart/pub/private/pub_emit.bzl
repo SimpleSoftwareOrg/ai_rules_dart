@@ -210,6 +210,8 @@ def _hub_specs(specs, resolution, scopes, scope_sccs, scope_plans):
         scope, sccs, plans = by_prefix[prefix]
         explicit = [] if isolated else [n for n in names if n in resolution.explicit]
         unavailable = getattr(resolution, "unavailable", {}).get(hub_name, {})
+        build_runner_aot = getattr(resolution, "build_runner_aot", {}).get(hub_name, False)
+        extra_attrs = {"build_runner_aot": True} if build_runner_aot else {}
         _add(specs, hub_name, "pub_lock_hub", dict(
             hub_name = hub_name,
             spoke_prefix = prefix,
@@ -226,7 +228,7 @@ def _hub_specs(specs, resolution, scopes, scope_sccs, scope_plans):
                 for member, repo in sccs.members.items()
                 if member in packages
             },
-            **_hub_graph_attrs(names, scope, plans, sccs, explicit)
+            **(_hub_graph_attrs(names, scope, plans, sccs, explicit) | extra_attrs)
         ))
 
 def pub_repo_specs(resolution, scope_plans, hook_settings):

@@ -1,0 +1,17 @@
+name: android_git_plugins
+publish_to: none
+environment:
+  sdk: ^3.13.0
+dependencies:
+  flutter:
+    sdk: flutter
+  git_alpha:
+    git:
+      url: git_plugins.git
+      path: plugins/alpha
+  git_beta:
+    git:
+      url: git_plugins.git
+      path: plugins/beta
+dev_dependencies:
+  very_good_analysis: ^10.3.0

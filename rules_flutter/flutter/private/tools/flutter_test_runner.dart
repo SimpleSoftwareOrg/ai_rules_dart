@@ -1012,26 +1012,17 @@ class _Harness {
       results.recordError('suite did not load');
       return;
     }
-    Map<String, dynamic>? selected;
-    try {
-      selected = selection.select(root);
-    } on FormatException catch (e) {
-      // An `include_tags` attribute selection that matches no test: a tag
-      // name nobody carries is a typo, and passing an empty suite would
-      // hide it. Recorded as a suite error so the target fails with the
-      // message; a `--test_env` selection that matches nothing still
-      // passes with the note below.
-      results.recordError(e.message);
-    }
+    final Map<String, dynamic>? selected = selectSuiteTests(
+      selection: selection,
+      root: root,
+      runnerName: 'flutter_test',
+      onError: results.recordError,
+      onEmptySelection: results.markEmptySelection,
+    );
     if (selected != null) {
       await _runGroup(
         seed == null ? selected : shuffleSuite(selected, seed),
         results,
-      );
-    } else if (!results.hasFailure && selection.narrows) {
-      stdout.writeln(
-        'flutter_test: no test case in this suite matches this run\'s '
-        '--test_filter, tags or shard.',
       );
     }
   }
@@ -1383,14 +1374,36 @@ final class _DialBackTimedOut extends _DialBack {
   const _DialBackTimedOut();
 }
 
+/// Whether a `flutter_test` run must be reported as a failure, given its counts.
+///
+/// A suite that neither ran nor skipped any test case (zero discovered tests)
+/// is a failure, not a pass, unless [emptySelection] records that a narrowing
+/// selection (`--test_filter`, `--test_env` tags, or an empty shard) matched
+/// no test cases from a non-empty suite.
+bool testRunFailed({
+  required int passed,
+  required int failed,
+  required int skipped,
+  required bool suiteError,
+  bool emptySelection = false,
+}) =>
+    failed > 0 ||
+    suiteError ||
+    (!emptySelection && passed + failed + skipped == 0);
+
 class _Results implements TestResultSink {
   int passed = 0;
   int failed = 0;
   int skipped = 0;
   bool _suiteError = false;
+  bool _emptySelection = false;
 
   /// Every case in the order it ran, for the JUnit report.
   final List<TestCaseResult> cases = [];
+
+  void markEmptySelection() {
+    _emptySelection = true;
+  }
 
   void recordSuccess(String name, Duration elapsed, String output) {
     passed++;
@@ -1432,7 +1445,13 @@ class _Results implements TestResultSink {
     stderr.writeln('flutter_test: $message');
   }
 
-  bool get hasFailure => failed > 0 || _suiteError;
+  bool get hasFailure => testRunFailed(
+    passed: passed,
+    failed: failed,
+    skipped: skipped,
+    suiteError: _suiteError,
+    emptySelection: _emptySelection,
+  );
 
   String summary() => summarizeTestResults(
     passed: passed,

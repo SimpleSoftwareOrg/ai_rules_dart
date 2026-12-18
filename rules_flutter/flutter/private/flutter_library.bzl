@@ -4,7 +4,7 @@ load("@rules_dart//dart:providers.bzl", "DartCodeAssetInfo", "DartInfo")
 load("@rules_dart//dart:utils.bzl", "dart_info", "derive_lib_root", "derive_package_name")
 
 # buildifier: disable=bzl-visibility
-load("@rules_dart//dart/internal:utils.bzl", "BUILD_HOOK_ATTRS", "BUILD_HOOK_FRAGMENTS", "MODULAR_KERNEL_TOOLCHAINS", "dart_analyzable_info_with_package", "dart_package_identity", "declare_hooks", "forward_origins", "native_defines_reset", "register_hook_actions")
+load("@rules_dart//dart/internal:utils.bzl", "BUILD_HOOK_ATTRS", "BUILD_HOOK_FRAGMENTS", "MODULAR_KERNEL_TOOLCHAINS", "dart_analyzable_info_extending", "dart_analyzable_info_with_package", "dart_package_identity", "declare_hooks", "forward_origins", "native_defines_reset", "register_hook_actions")
 load("//flutter/private:flutter_info.bzl", "LINK_HOOK_ATTR", "flutter_info", "flutter_info_forward_aspect")
 load("//flutter/private:flutter_kernel_tools.bzl", "check_library_module_compiler")
 
@@ -18,7 +18,7 @@ SKY_ENGINE_ATTR = attr.label(
     providers = [DartInfo],
 )
 
-def flutter_analyzable_info(ctx, package_name, lib_root):
+def flutter_analyzable_info(ctx, package_name, lib_root, base_info = None):
     """The package a Flutter library rule declares, as the analyzer sees it.
 
     The same package its `DartInfo` records, with `package:sky_engine` added.
@@ -32,10 +32,19 @@ def flutter_analyzable_info(ctx, package_name, lib_root):
         `language_version`, `version` and `_sky_engine` (`SKY_ENGINE_ATTR`).
       package_name: The Dart package name the rule's `DartInfo` uses.
       lib_root: The package root the rule's `DartInfo` uses.
+      base_info: Optional already-constructed `DartInfo` for this rule; when
+        supplied, `_sky_engine` is merged onto it without rebuilding the
+        primary `deps` closure.
 
     Returns:
       A `DartAnalyzableInfo` whose package map adds `package:sky_engine` to the `DartInfo` one.
     """
+    if base_info != None:
+        return dart_analyzable_info_extending(
+            base_info,
+            extra_deps = [ctx.attr._sky_engine],
+            package_srcs = ctx.files.srcs,
+        )
     return dart_analyzable_info_with_package(
         label = ctx.label,
         package = dart_package_identity(
@@ -109,7 +118,7 @@ def _flutter_library_impl(ctx):
             runfiles = ctx.runfiles(files = ctx.files.srcs + ctx.files.resources + ctx.files.data),
         ),
         info,
-        flutter_analyzable_info(ctx, package_name, lib_root),
+        flutter_analyzable_info(ctx, package_name, lib_root, base_info = info),
         flutter_info(deps = ctx.attr.deps),
         coverage_common.instrumented_files_info(
             ctx,

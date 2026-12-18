@@ -14,7 +14,7 @@ that reaches it fails. A `binary` target becomes an alias of the xcframework imp
 repository (`swiftpm_binary.bzl`).
 """
 
-load(":swiftpm_binary.bzl", "swiftpm_binary_alias_block", "swiftpm_binary_source_free_build")
+load(":swiftpm_binary.bzl", "swiftpm_binary_alias_block", "swiftpm_binary_source_free_build", "swiftpm_binary_source_unused")
 load(":swiftpm_clang.bzl", "swiftpm_clang_module_spec", "swiftpm_generated_modulemap_content")
 load(":swiftpm_paths.bzl", "swiftpm_join_path", "swiftpm_normalize_relative_path")
 load(":swiftpm_resources.bzl", "swiftpm_clang_accessor", "swiftpm_resource_contribution", "swiftpm_resource_plan")
@@ -91,6 +91,9 @@ def swiftpm_model_reached_packages(model):
     for plugin in model["plugins"].values():
         for product in plugin["products"]:
             stack.append((product["package"], product["name"], True))
+    for identity, products in model.get("extra_products", {}).items():
+        for product in products:
+            stack.append((identity, product, True))
 
     # A target pushes its deps once, when first reached, so the pops are bounded by the pushes.
     deps = 0
@@ -137,6 +140,33 @@ def swiftpm_model_product_deps(model):
             repo = swiftpm_model_repo_name(identity, packages[identity]["source"]["sha256"])
             deps[identity + ":" + product["name"]] = "@{}//:{}".format(repo, product["name"])
     return deps
+
+def swiftpm_model_hub_products(model):
+    """The `@<hub>//spm/<identity>:<product>` alias map a model implies.
+
+    Args:
+        model: The decoded and validated `swiftpm_model.json`.
+
+    Returns:
+        A dict of `<identity>` to `{<product>: "@swift_<identity>_<sha256>//:<product>"}` for
+        every reached package and its products.
+    """
+    reached = swiftpm_model_reached_packages(model)
+    packages = model["packages"]
+    out = {}
+    for identity in sorted(reached.keys()):
+        pkg = packages[identity]
+        repo = swiftpm_model_repo_name(identity, pkg["source"]["sha256"])
+        source_unused = swiftpm_binary_source_unused(pkg, reached[identity])
+        products = {}
+        for product in sorted(pkg["products"].keys()):
+            members = pkg["products"][product]
+            if source_unused and [m for m in members if pkg["targets"][m]["kind"] != "binary"]:
+                continue
+            products[product] = "@{}//:{}".format(repo, product)
+        if products:
+            out[identity] = products
+    return out
 
 def swiftpm_model_dep_packages(package):
     """The identities of the other packages one package's targets depend on.
@@ -326,6 +356,7 @@ def swiftpm_model_package_build(identity, package, dep_repos, private_headers, r
     modes = []
     resource_blocks = []
     resource_loads = []
+    macos_resource_refusals = {}
     for name in sorted(targets.keys()):
         target = targets[name]
         if target["kind"] == "binary":
@@ -347,6 +378,10 @@ def swiftpm_model_package_build(identity, package, dep_repos, private_headers, r
             generated.update(contribution.files)
             resource_blocks += contribution.blocks
             resource_loads += [text for text in contribution.loads if text not in resource_loads]
+            if plan.bundle:
+                macos_resource_refusals[name] = (
+                    "{who} has resource bundle {bundle}, which is not supported on macOS yet (see #566)"
+                ).format(who = _who(identity, name), bundle = repr(plan.bundle))
         names.append(name)
         adapted[name] = _adapt_target(name, target, traits)
         modes += _language_modes(target)
@@ -356,7 +391,12 @@ def swiftpm_model_package_build(identity, package, dep_repos, private_headers, r
             made = _generated_map(identity, name, adapted[name], files, _umbrella_in_public(target))
             if made:
                 generated[made[0]] = made[1]
-    edges = {name: _edges(identity, adapted[name], dep_repos) for name in names}
+    edges = {}
+    for name in names:
+        target_edges = _edges(identity, adapted[name], dep_repos)
+        if name in macos_resource_refusals:
+            target_edges.append(struct(text = ":" + name + "_macos_resources_unsupported", platforms = ["macos"]))
+        edges[name] = target_edges
     products = [struct(kind = "library", name = product, targets = package["products"][product], line = 0) for product in sorted(package["products"].keys())]
     model = struct(
         tools_major = 5,
@@ -373,11 +413,16 @@ def swiftpm_model_package_build(identity, package, dep_repos, private_headers, r
     # The products come last in the emitted text, and a product alias names `<target>_lib`, so
     # an unsupported target needs a rule of that name too.
     blocks = [b.text for b in binary_blocks]
-    needs_unsupported = bool(unsupported) or [b for b in binary_blocks if b.needs_unsupported]
+    needs_unsupported = bool(unsupported) or bool(macos_resource_refusals) or [b for b in binary_blocks if b.needs_unsupported]
     for name in sorted(unsupported.keys()):
         blocks.append("swiftpm_unsupported(\n    name = {name},\n    message = {message},\n    tags = [\"manual\"],\n    visibility = [\"//visibility:public\"],\n)".format(
             name = repr(name + "_lib"),
             message = repr(unsupported[name]),
+        ))
+    for name in sorted(macos_resource_refusals.keys()):
+        blocks.append("swiftpm_unsupported(\n    name = {name},\n    message = {message},\n    tags = [\"manual\"],\n)".format(
+            name = repr(name + "_macos_resources_unsupported"),
+            message = repr(macos_resource_refusals[name]),
         ))
     text = emitted.text
     if resource_blocks:

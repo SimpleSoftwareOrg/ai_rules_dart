@@ -630,7 +630,7 @@ def _compile_hook(ctx, launch, sdk, records, dart_closure, script, kernel, packa
     args.add("--script", STABLE_SCHEME + ":///" + stable_entry_path(ctx, script.path))
     args.add("--out", kernel)
     args.add("--unused-inputs-list", unused_inputs)
-    args.add_all(dart_closure, before_each = "--input")
+    args.add_all(dart_closure, before_each = "--input", expand_directories = False)
     ctx.actions.run(
         executable = launch.executable,
         arguments = [launch.tool.path, "compile", args],

@@ -799,4 +799,239 @@ dev_dependencies:
       );
     });
   });
+
+  group('hub path: packages', () {
+    late String workspace;
+    late String outputBase;
+    setUp(() {
+      final String realTmp = tmp.resolveSymbolicLinksSync();
+      workspace = '$realTmp/ws';
+      outputBase = '$realTmp/ob';
+      Directory(workspace).createSync();
+      Directory(outputBase).createSync();
+    });
+
+    void mirrorFile(String spokeDir, String sourceDir, String rel) {
+      final src = File('$sourceDir/$rel')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('// $rel\n');
+      Link('$spokeDir/$rel').createSync(src.path, recursive: true);
+    }
+
+    test('maps unpatched in-workspace, nested, and SCC path packages to source tree', () {
+      final pkgA = '$workspace/packages/pkg_a';
+      final pkgNested = '$workspace/packages/group/nested_pkg';
+      final pkgCycle = '$workspace/packages/cycle_a';
+
+      final spokeA = '$outputBase/external/deps__pkg_a';
+      final spokeNested = '$outputBase/external/deps__nested_pkg';
+      final spokeCycle =
+          '$outputBase/external/deps__scc__cycle_a__cycle_b/cycle_a';
+
+      for (final (String spoke, String src) in <(String, String)>[
+        (spokeA, pkgA),
+        (spokeNested, pkgNested),
+        (spokeCycle, pkgCycle),
+      ]) {
+        File('$spoke/BUILD.bazel')
+          ..createSync(recursive: true)
+          ..writeAsStringSync('# bazel\n');
+        mirrorFile(spoke, src, 'pubspec.yaml');
+        mirrorFile(spoke, src, 'lib/entry.dart');
+      }
+      // File added in source tree after Bazel fetched the spoke: still valid.
+      File('$pkgA/lib/new_file.dart')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('// added\n');
+      // Nested BUILD.bazel in source tree (skipped by mirror) does not break match.
+      File('$pkgA/BUILD.bazel').writeAsStringSync('# user build\n');
+
+      final bazelCfg = <String, Object?>{
+        'configVersion': 2,
+        'packages': <Object?>[
+          <String, Object?>{
+            'name': 'pkg_a',
+            'rootUri': 'org-dartlang-app:///external/deps__pkg_a/',
+            'packageUri': 'lib/',
+          },
+          <String, Object?>{
+            'name': 'nested_pkg',
+            'rootUri': 'org-dartlang-app:///external/deps__nested_pkg/',
+            'packageUri': 'lib/',
+          },
+          <String, Object?>{
+            'name': 'cycle_a',
+            'rootUri': 'org-dartlang-app:///external/deps__scc__cycle_a__cycle_b/cycle_a/',
+            'packageUri': 'lib/',
+          },
+          <String, Object?>{
+            'name': 'hosted_pkg',
+            'rootUri': 'org-dartlang-app:///external/deps__hosted_pkg/',
+            'packageUri': 'lib/',
+          },
+        ],
+      };
+      File('$outputBase/external/deps__hosted_pkg/pubspec.yaml')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('name: hosted_pkg\n');
+
+      // Explicit pathPackages map from dev_files aspect.
+      final Map<String, String> roots = resolvePathPackageRoots(
+        workspace: workspace,
+        outputBase: outputBase,
+        bazelConfig: bazelCfg,
+        pathPackages: const <String, String>{
+          'pkg_a': 'packages/pkg_a',
+          'nested_pkg': 'packages/group/nested_pkg',
+          'cycle_a': 'packages/cycle_a',
+        },
+      );
+      expect(roots, <String, String>{
+        'pkg_a': pkgA,
+        'nested_pkg': pkgNested,
+        'cycle_a': pkgCycle,
+      });
+
+      // Fallback without pathPackages still resolves hub spokes via pubspec.yaml symlink.
+      final Map<String, String> fallbackRoots = resolvePathPackageRoots(
+        workspace: workspace,
+        outputBase: outputBase,
+        bazelConfig: bazelCfg,
+      );
+      expect(fallbackRoots, roots);
+
+      final Map<String, Object?> stock = idePackageConfig(
+        bazelCfg,
+        workspace: workspace,
+        outputBase: outputBase,
+        flutterRoot: '/sdk',
+        packageRoots: roots,
+      );
+      final stockByName = <String, String>{
+        for (final p
+            in (stock['packages']! as List<Object?>)
+                .cast<Map<String, Object?>>())
+          p['name']! as String: p['rootUri']! as String,
+      };
+      expect(stockByName['pkg_a'], Uri.directory(pkgA).toString());
+      expect(stockByName['nested_pkg'], Uri.directory(pkgNested).toString());
+      expect(stockByName['cycle_a'], Uri.directory(pkgCycle).toString());
+      expect(
+        stockByName['hosted_pkg'],
+        Uri.directory('$outputBase/external/deps__hosted_pkg').toString(),
+      );
+    });
+
+    test('keeps spoke root for out-of-workspace, patched, generated, and excluded spokes', () {
+      final outside = '${Directory(workspace).parent.path}/outside_pkg';
+      final spokeOutside = '$outputBase/external/deps__outside_pkg';
+      File('$spokeOutside/BUILD.bazel')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('# bazel\n');
+      mirrorFile(spokeOutside, outside, 'pubspec.yaml');
+      mirrorFile(spokeOutside, outside, 'lib/outside.dart');
+
+      // Symlink under workspace pointing outside workspace must also keep spoke root.
+      Directory('$workspace/packages').createSync(recursive: true);
+      Link('$workspace/packages/escaped_pkg').createSync(outside);
+      final spokeEscaped = '$outputBase/external/deps__escaped_pkg';
+      File('$spokeEscaped/BUILD.bazel')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('# bazel\n');
+      mirrorFile(spokeEscaped, outside, 'pubspec.yaml');
+
+      // Spoke holding a patched/extra non-Bazel regular file keeps spoke root.
+      final patchedSrc = '$workspace/packages/patched_pkg';
+      final spokePatched = '$outputBase/external/deps__patched_pkg';
+      File('$spokePatched/BUILD.bazel')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('# bazel\n');
+      mirrorFile(spokePatched, patchedSrc, 'pubspec.yaml');
+      File('$spokePatched/lib/patched.dart')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('// patched in spoke\n');
+
+      // Spoke whose symlink points elsewhere than the source tree keeps spoke root.
+      final overlaidSrc = '$workspace/packages/overlaid_pkg';
+      final spokeOverlaid = '$outputBase/external/deps__overlaid_pkg';
+      File('$spokeOverlaid/BUILD.bazel')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('# bazel\n');
+      mirrorFile(spokeOverlaid, overlaidSrc, 'pubspec.yaml');
+      final altTarget = File('${Directory(workspace).parent.path}/alt.dart')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('// alt\n');
+      File('$overlaidSrc/lib/a.dart')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('// orig\n');
+      Link('$spokeOverlaid/lib/a.dart')
+          .createSync(altTarget.path, recursive: true);
+
+      // Excluded (e.g. #950 generated Dart sources) keeps synthesized root.
+      final genSrc = '$workspace/packages/gen_pkg';
+      final spokeGen = '$outputBase/external/deps__gen_pkg';
+      File('$spokeGen/BUILD.bazel')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('# bazel\n');
+      mirrorFile(spokeGen, genSrc, 'pubspec.yaml');
+
+      // Non-hub Bazel module inside workspace is never remapped.
+      final extModDir = '$workspace/.ext_gen_pkg';
+      File('$extModDir/pubspec.yaml')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('name: ext_mod\n');
+      Link('$outputBase/external/ext_mod+').createSync(extModDir);
+
+      final bazelCfg = <String, Object?>{
+        'configVersion': 2,
+        'packages': <Object?>[
+          <String, Object?>{
+            'name': 'outside_pkg',
+            'rootUri': 'org-dartlang-app:///external/deps__outside_pkg/',
+            'packageUri': 'lib/',
+          },
+          <String, Object?>{
+            'name': 'escaped_pkg',
+            'rootUri': 'org-dartlang-app:///external/deps__escaped_pkg/',
+            'packageUri': 'lib/',
+          },
+          <String, Object?>{
+            'name': 'patched_pkg',
+            'rootUri': 'org-dartlang-app:///external/deps__patched_pkg/',
+            'packageUri': 'lib/',
+          },
+          <String, Object?>{
+            'name': 'overlaid_pkg',
+            'rootUri': 'org-dartlang-app:///external/deps__overlaid_pkg/',
+            'packageUri': 'lib/',
+          },
+          <String, Object?>{
+            'name': 'gen_pkg',
+            'rootUri': 'org-dartlang-app:///external/deps__gen_pkg/',
+            'packageUri': 'lib/',
+          },
+          <String, Object?>{
+            'name': 'ext_mod',
+            'rootUri': 'org-dartlang-app:///external/ext_mod+/',
+            'packageUri': 'lib/',
+          },
+        ],
+      };
+
+      final Map<String, String> roots = resolvePathPackageRoots(
+        workspace: workspace,
+        outputBase: outputBase,
+        bazelConfig: bazelCfg,
+        pathPackages: const <String, String>{
+          'outside_pkg': '../outside_pkg',
+          'escaped_pkg': 'packages/escaped_pkg',
+          'patched_pkg': 'packages/patched_pkg',
+          'overlaid_pkg': 'packages/overlaid_pkg',
+          'gen_pkg': 'packages/gen_pkg',
+        },
+        excluded: const <String>{'gen_pkg'},
+      );
+      expect(roots, isEmpty);
+    });
+  });
 }

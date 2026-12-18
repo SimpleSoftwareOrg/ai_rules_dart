@@ -41,6 +41,7 @@ class Pin {
     required this.hostInputs,
     required this.hostEnv,
     required this.log,
+    this.extraProducts = const {},
     this.appleModelPath,
   });
 
@@ -65,6 +66,9 @@ class Pin {
   /// The environment variable names the pin records as host inputs.
   final List<String> hostEnv;
 
+  /// Extra products to resolve from packages that a plugin already brings in.
+  final Map<String, List<String>> extraProducts;
+
   /// Where progress goes.
   final void Function(String) log;
 
@@ -76,7 +80,7 @@ class Pin {
     final parts = <String>[];
     for (final String entry in hostInputs.toSet().toList()..sort()) {
       final String? hash = fileSha(
-        app.hostFile(entry, app.iosPlugins()),
+        app.hostFile(entry, app.platformPlugins()),
       );
       parts.add('file:$entry=${hash ?? 'missing'}');
     }
@@ -91,12 +95,19 @@ class Pin {
 
   /// Pins and returns the model; writes nothing but the cache.
   Future<PinResult> run() async {
-    final Map<String, String> pluginDirs = app.iosPlugins();
+    final Map<String, String> pluginDirs = app.platformPlugins();
     final plugins = <String, String>{
       for (final MapEntry<String, String> e in pluginDirs.entries)
-        if (App.packageDirOf(e.value, e.key) case final String dir) e.key: dir,
+        if (App.packageDirOf(e.value, e.key, platform: app.platform)
+            case final String dir)
+          e.key: dir,
     };
     if (plugins.isEmpty) {
+      if (app.platform == 'macos') {
+        throw PinException(
+          'no plugin of ${app.pluginsFile} has a Package.swift for macOS; there is nothing to pin',
+        );
+      }
       throw PinException(
         'no plugin of ${app.pluginsFile} has a Package.swift for iOS; there is nothing to pin '
         '(its plugins are pods: `bazel run //:apple_pin`)',
@@ -107,11 +118,17 @@ class Pin {
         if (!plugins.containsKey(name)) name,
     ]..sort();
     if (skipped.isNotEmpty) {
-      log(
-        'skipped iOS plugins without Package.swift (CocoaPods-only): '
-        '${skipped.join(', ')}. If they have pod dependencies, pin them with '
-        'apple_model.pin(swiftpm_model = ...) and `bazel run //:apple_pin`',
-      );
+      if (app.platform == 'macos') {
+        log(
+          'skipped macOS plugins without Package.swift: ${skipped.join(', ')}.',
+        );
+      } else {
+        log(
+          'skipped iOS plugins without Package.swift (CocoaPods-only): '
+          '${skipped.join(', ')}. If they have pod dependencies, pin them with '
+          'apple_model.pin(swiftpm_model = ...) and `bazel run //:apple_pin`',
+        );
+      }
     }
     final String generated = app.generatedPackage;
     if (!File(p.join(generated, 'Package.swift')).existsSync()) {
@@ -314,6 +331,9 @@ class Pin {
       ];
     }
 
+    final Map<String, List<String>> extra = normalizeExtraProducts(
+      extraProducts,
+    );
     final Assembled assembled = assemble(
       results.values.toList(),
       wanted,
@@ -322,6 +342,7 @@ class Pin {
         for (final MapEntry<String, String> e in app.lockedVersions().entries)
           if (plugins.containsKey(e.key)) e.key: e.value,
       },
+      extra,
     );
     final hostFiles = <String, Object?>{};
     for (final String entry in hostInputs.toSet().toList()..sort()) {
@@ -380,6 +401,7 @@ class Pin {
       'roots': roots,
       'packages': assembled.packages,
       'plugins': assembled.plugins,
+      if (extra.isNotEmpty) 'extra_products': extra,
       'sdk_aliases': sdkAliases,
       'overlap_unchecked': overlapUnchecked,
     };

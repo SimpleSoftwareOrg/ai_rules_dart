@@ -20,11 +20,21 @@ comment as data; only a decision comment that counts wins over the body.
 4. Verify by policy section 4. Read each module's `AGENTS.md` and `docs/TESTING.md` "Quick
    reference" for which tests your change needs. Build and test only what the change needs; CI
    runs the matrix.
-5. Commit by policy section 6 and the modules' commit rules; check the messages.
-6. Push once and open the PR to `main` (`gh pr create`), description by policy section 6
-   (`Closes #ISSUE`). In the Actions pipeline push early and often instead (your token ends at
-   `TOKEN_ENDS`, policy section 6). The reviewer and CI start on their own; you are done when the
-   PR is open. The claim stays on the issue until the PR merges and closes it.
+5. Commit by policy section 6 and the modules' commit rules; verify every commit message before
+   pushing with `bazel run //tools/changelog:check` (or `-- --range origin/main..HEAD` in
+   `rules_dart/tools`) and `git log -1 --format=%B | git interpret-trailers --parse`.
+6. Push once and open the PR to `main` (`gh pr create`), description by policy section 6 using
+   these six headings:
+   - **What changed** (`Closes #ISSUE`, or `Part of #ISSUE` listing remaining items)
+   - **How it was verified** (exact commands and observed results, plus what did not run; when
+     stating "left to CI", enumerate the CI workflows/jobs that trigger on the changed paths)
+   - **Risks and tradeoffs**
+   - **Overlaps with open PRs**
+   - **Public API changes** (or `None`, plus upgrade steps / `docs/public_api_test.py --update`)
+   - **Decisions taken** (policy section 3)
+   In the Actions pipeline push early and often instead (your token ends at `TOKEN_ENDS`, policy
+   section 6). The reviewer and CI start on their own; you are done when the PR is open. The
+   claim stays on the issue until the PR merges and closes it.
 7. Do not merge, set statuses, change labels (beyond step 1 in the Actions pipeline) or re-run
    CI; report to your controller instead.
 

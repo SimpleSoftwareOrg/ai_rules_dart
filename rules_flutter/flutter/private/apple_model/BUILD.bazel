@@ -74,6 +74,7 @@ bzl_library(
     deps = [
         ":store",
         "//flutter/private:download",
+        "//flutter/private:flutter_pub_git",
         "@bazel_tools//tools/build_defs/repo:git_worker.bzl",
     ],
 )
@@ -86,6 +87,7 @@ bzl_library(
         ":pod_source",
         "//flutter/private/swiftpm_model:mixed",
         "//flutter/private/swiftpm_model:validate",
+        "@rules_dart//dart/pub/internal:pinned_sources",
         "@rules_dart//dart/pub/internal:yaml",
     ],
 )

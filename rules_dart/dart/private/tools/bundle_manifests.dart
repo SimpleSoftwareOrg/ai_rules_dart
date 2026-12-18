@@ -44,9 +44,10 @@ final class BundleManifests {
   /// entries an earlier one stored check requirements against those IDs.
   final ByteStore? store;
 
-  /// The manifests the last library context was given, and each as bytes:
-  /// the builder changes the manifests it starts from, so it is given
-  /// copies.
+  /// The manifests the last library context was given, and non-SDK library
+  /// manifests as bytes: the builder changes the manifests it starts from, so
+  /// it is given copies. SDK (`dart:*`) manifests are only serialized lazily
+  /// when writing the base cache entry (`_writeBase`), never pinned in `_bytes`.
   Map<Uri, LibraryManifestHandle> _handles = {};
   final Map<Uri, Uint8List> _bytes = {};
 
@@ -209,10 +210,11 @@ final class BundleManifests {
     }
     _handles = {..._handles, ...built};
     for (final MapEntry(key: uri, value: handle) in built.entries) {
+      if (uri.isScheme('dart')) continue;
       final LibraryManifest manifest = handle.instance;
       _bytes[uri] = manifest.toBytes();
       _sinceBase.add(uri);
-      if (!uri.isScheme('dart') && _hasConflicts(manifest)) {
+      if (_hasConflicts(manifest)) {
         _conflicting.add(uri);
       } else {
         _conflicting.remove(uri);
@@ -251,22 +253,34 @@ final class BundleManifests {
   }
 
   void _writeBase() {
+    final ByteStore? store = this.store;
+    if (store == null) {
+      _sinceBase.clear();
+      return;
+    }
     final id = ManifestItemId.generate();
     _base = '${id.hi32}.${id.lo32}';
     _sinceBase.clear();
-    _write(bundleManifestsKey, _bytes.keys);
+    _write(store, bundleManifestsKey, {
+      for (final MapEntry(key: uri, value: handle) in _handles.entries)
+        uri: _bytes[uri] ?? handle.instance.toBytes(),
+    });
   }
 
-  void _writeChanges() => _write(bundleManifestChangesKey, _sinceBase);
-
-  void _write(String key, Iterable<Uri> libraries) {
+  void _writeChanges() {
     final ByteStore? store = this.store;
     if (store == null) return;
+    _write(store, bundleManifestChangesKey, {
+      for (final Uri uri in _sinceBase) uri: _bytes[uri]!,
+    });
+  }
+
+  void _write(ByteStore store, String key, Map<Uri, Uint8List> manifests) {
     final writer = BinaryWriter();
     writer
       ..writeStringReference(_base)
       ..writeMap(
-        {for (final Uri uri in libraries) uri: _bytes[uri]!},
+        manifests,
         writeKey: writer.writeUri,
         writeValue: writer.writeUint8List,
       )
