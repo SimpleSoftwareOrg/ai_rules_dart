@@ -932,23 +932,36 @@ String _appMain(AppPlan plan) {
   for (final f in features) {
     b.writeln("import 'package:${f.name}/${f.name}.dart' as ${f.name};");
   }
+  final children = [
+    for (final f in features)
+      if (widgets(f).isNotEmpty)
+        '${f.name}.${plan.widget(f, widgets(f).first)}()',
+  ];
   b
     ..writeln()
     ..writeln('void main() {')
-    ..writeln('  runApp(')
-    ..writeln('    const Column(')
-    ..writeln('      children: [');
-  for (final f in features) {
-    final w = widgets(f);
-    if (w.isNotEmpty)
-      b.writeln('        ${f.name}.${plan.widget(f, w.first)}(),');
-  }
-  b
-    ..writeln('      ],')
-    ..writeln('    ),')
-    ..writeln('  );')
+    ..write(runAppColumn(children))
     ..writeln('}');
   return b.toString();
+}
+
+/// `runApp(const Column(children: [...]));` laid out the way `dart format`
+/// lays it out in a function body: each of `runApp(`, `const Column(` and
+/// `children: [` keeps what it holds on its own line when that line fits in
+/// 80 columns, else one child per line.
+String runAppColumn(List<String> children) {
+  final list = children.join(', ');
+  final one = '  runApp(const Column(children: [$list]));';
+  if (one.length <= 80) return '$one\n';
+  final column = '    const Column(children: [$list]),';
+  if (column.length <= 80) return '  runApp(\n$column\n  );\n';
+  final field = '      children: [$list],';
+  if (field.length <= 80) {
+    return '  runApp(\n    const Column(\n$field\n    ),\n  );\n';
+  }
+  final each = children.map((c) => '        $c,\n').join();
+  return '  runApp(\n    const Column(\n      children: [\n$each'
+      '      ],\n    ),\n  );\n';
 }
 
 /// Writes the package [pkg] of [plan] under [out].
