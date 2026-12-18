@@ -8,8 +8,8 @@ here loads `rules_android`.
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_java//java/common:java_info.bzl", "JavaInfo")
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
-load("//flutter/private:flutter_bundle_info.bzl", "make_flutter_bundle_info")
 load("//flutter/private:constants.bzl", "ANDROID_TOOL_MIN_JDK")
+load("//flutter/private:flutter_bundle_info.bzl", "make_flutter_bundle_info")
 
 RdfDexInfo = provider(
     doc = "One jar (or one project's jars) dexed in D8's intermediate mode, AGP's first dex step.",

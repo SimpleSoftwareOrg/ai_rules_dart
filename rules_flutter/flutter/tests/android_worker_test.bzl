@@ -190,6 +190,9 @@ def _rdf_bundle_worker_requirements_test_impl(ctx):
             uncompressed_globs = [],
             store_archive = True,
             min_sdk = 24,
+            application_id = "",
+            flutter_bundles = [],
+            flutter_mode = "release",
         ),
         file = struct(resources = res_file),
         files = struct(
