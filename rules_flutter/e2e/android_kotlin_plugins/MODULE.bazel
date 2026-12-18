@@ -1,0 +1,68 @@
+"""E2e test: Kotlin serialization and parcelize compiler plugins in the app and background_downloader.
+
+`android/` applies `org.jetbrains.kotlin.plugin.serialization` and
+`org.jetbrains.kotlin.plugin.parcelize` in the app project, and `pubspec.yaml` pulls in
+`background_downloader` (which applies `org.jetbrains.kotlin.plugin.serialization`).
+`android_model.json` is written by `bazel run //:android_pin` without `gradle_fallback`.
+"""
+
+module(name = "rules_flutter_android_kotlin_plugins")
+
+bazel_dep(name = "ai_rules_flutter", version = "0.0.0", repo_name = "rules_flutter")
+bazel_dep(name = "ai_rules_dart", version = "1.1.0", repo_name = "rules_dart")
+bazel_dep(name = "rules_kotlin", version = "2.4.20")
+bazel_dep(name = "platforms", version = "1.1.0")
+
+local_path_override(
+    module_name = "ai_rules_flutter",
+    path = "../..",
+)
+
+local_path_override(
+    module_name = "ai_rules_dart",
+    path = "../../../rules_dart",
+)
+
+flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")
+
+# The app's `sdk: ^3.14.0` and Android Gradle plugin 9.3.1 are Flutter 3.50.1's template.
+flutter.toolchain(flutter_version = "3.50.1")
+flutter.pub(
+    name = "deps",
+    lock = "//:pubspec.lock",
+)
+use_repo(
+    flutter,
+    "deps",
+    "flutter_android_headless_runtime",
+    "flutter_toolchains",
+)
+
+register_toolchains("@flutter_toolchains//:all")
+
+# The NDK C toolchain, for the native code the Dart side builds (libdartjni.so of package:jni, which
+# path_provider uses).
+bazel_dep(name = "rules_android_ndk", version = "0.1.5")
+archive_override(
+    module_name = "rules_android_ndk",
+    sha256 = "0f566314be1257379d42630e068618169e410e4ecf964b28e0c72559e2196658",
+    strip_prefix = "rules_android_ndk-987213e7f982de48696f3b9cd031ff4e3e065c7c",
+    urls = ["https://github.com/bazelbuild/rules_android_ndk/archive/987213e7f982de48696f3b9cd031ff4e3e065c7c.tar.gz"],
+)
+
+android_ndk_repository_extension = use_extension(
+    "@rules_android_ndk//:extension.bzl",
+    "android_ndk_repository_extension",
+)
+
+# Native code for the app's minSdk (24): rules_android_ndk targets API 31 by default.
+android_ndk_repository_extension.configure(api_level = 24)
+use_repo(android_ndk_repository_extension, "androidndk")
+
+register_toolchains("@androidndk//:all")
+
+android_model = use_extension("@rules_flutter//flutter:android.bzl", "android_model")
+android_model.pin(model = "//:android_model.json")
+use_repo(android_model, "android_model")
+
+register_toolchains("@android_model//:kotlin_toolchain")

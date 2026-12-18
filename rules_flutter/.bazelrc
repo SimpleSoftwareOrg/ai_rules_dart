@@ -74,12 +74,9 @@ common --lockfile_mode=error
 # separate module with no pip dependency, so it never reads this lock. If it
 # ever disagrees, measure rather than relaxing `--lockfile_mode` again.
 
-# rules_jvm_external 7+ and rules_android 0.7.2+ ship internal tool jars
-# compiled at Java 21+. Bazel's `--tool_java_runtime_version` defaults to
-# `remotejdk_11`, which produces UnsupportedClassVersionError at action
-# execution time, and `--tool_java_language_version` defaults to 8/11
-# (older than the Records syntax in those rulesets' source). Pin to the
-# current LTS so the toolchain compiles and runs them cleanly.
+# Android build tools run on Java 17+ automatically via a Starlark transition,
+# while this repository's own `.bazelrc` and most e2e workspaces continue to
+# pin tool actions to the current LTS (`remotejdk_25`).
 common --tool_java_language_version=25
 common --tool_java_runtime_version=remotejdk_25
 

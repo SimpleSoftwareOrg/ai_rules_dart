@@ -162,13 +162,16 @@ cd e2e/windows_example && bazel test //...  # Windows-only (target_compatible_wi
 # A slow or loaded machine may need longer than the default 300 s to boot the emulator; each boot
 # prints its time ("Android emulator booted in N s") and a timeout names the stage it stopped in:
 #   bazel test //... --test_env=FLUTTER_INTEGRATION_TEST_ANDROID_BOOT_TIMEOUT=300
+# Multi-test runs can opt into a host-local AVD snapshot (built once per host without caching,
+# automatically falling back to cold boot if the snapshot refuses to load):
+#   bazel test //... --@rules_flutter//flutter:android_emulator_snapshot
 ```
 
 **Platform notes:**
 - macOS-only targets (macos bundle tests, ios_example) are skipped on other platforms via `target_compatible_with`.
 - Linux-only targets (linux bundle tests, linux_example) are skipped on macOS/Windows.
 - Windows-only targets (windows_example) are skipped on macOS/Linux.
-- The Android workspaces (`android_example`, `android_template`, `android_plugins`, `android_modules`, `android_sharedprefs`, `android_gradle_fallback`, `aar_host`, `integration_android`, `plugin_example`, `hello_world`, `min_versions`, `stock_dev_loop`, `android_model_red`, `android_agp8`, `android_agp812`, `android_crashlytics`) need `ANDROID_HOME` set to the Android SDK path for repository rules (`--repo_env=ANDROID_HOME=...`); those with native code (FFI libraries, `package:jni`) also need `ANDROID_NDK_HOME`, the versioned NDK directory. Each builds its Android side from its checked-in pin (`android_model.json`); `bazel run //:android_pin -- --check` says whether a pin is what Gradle gives now.
+- The Android workspaces (`android_example`, `android_template`, `android_plugins`, `android_modules`, `android_sharedprefs`, `android_git_plugins`, `android_gradle_fallback`, `aar_host`, `integration_android`, `plugin_example`, `hello_world`, `min_versions`, `stock_dev_loop`, `android_model_red`, `android_agp8`, `android_agp812`, `android_crashlytics`, `android_kotlin_plugins`) need `ANDROID_HOME` set to the Android SDK path for repository rules (`--repo_env=ANDROID_HOME=...`); those with native code (FFI libraries, `package:jni`) also need `ANDROID_NDK_HOME`, the versioned NDK directory. Each builds its Android side from its checked-in pin (`android_model.json`); `bazel run //:android_pin -- --check` says whether a pin is what Gradle gives now.
 - Android builds need no platform flags: `flutter_android_app` builds the Dart payload for each ABI of the app through `flutter_android_bundle`, which transitions the application to the matching Android platform.
 - If Xcode beta causes `local_config_xcode` errors, add `--repo_env=DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.
 - **After an Xcode upgrade**, a workspace that has not built since can fail with
@@ -239,6 +242,8 @@ cd e2e/windows_example && bazel test //...  # Windows-only (target_compatible_wi
 | android_example | The stock Android project from its pinned Gradle model: debug (split APKs and one APK), profile, release with obfuscation and split debug info, the app bundle, an FFI library; APK and bundle content verification + web build |
 | android_template | The app `flutter create` makes, untouched, at the Android Gradle plugin, Kotlin and Gradle versions its template names (the other Android workspaces are on the oldest the Flutter tool accepts): debug, profile and release APKs, the APKs of `--split-per-abi`, the app bundle, the AAR; APK and bundle content verification |
 | android_crashlytics | An app with Firebase Crashlytics (its Gradle plugin, a fake `google-services.json`): the mapping file id in the debug and release APKs (resource shrinking keeps it; the release's is that of its mapping file), that no resource reads Kotlin and R8 no Dart, and the debug app run on the emulator (Linux) |
+| android_kotlin_plugins | An app using the Kotlin serialization (`@Serializable`), parcelize (`@Parcelize`), and `background_downloader` (`@Serializable`, built without `gradle_fallback`) compiler plugins: debug and `-c opt` R8 release APK builds, R8 keep-rule verification, and emulator round-trip verification via `MethodChannel` (Linux) |
+| android_git_plugins | An app pinning and building two Android plugins from `path:` subdirectories of one local git repository (`git_plugins.git`, `ws:git_plugins.git` in `android_model.json`) under one shared checkout without `gradle_fallback`, plus stale `resolved-ref` failure checking |
 | linux_example | Linux desktop app (2 approaches: flutter_linux_app, Bazel-generated runner) + bundle structure verification |
 | windows_example | Windows desktop app (3 approaches: flutter_windows_app, Bazel-generated runner, custom cc_binary) + bundle structure verification |
 

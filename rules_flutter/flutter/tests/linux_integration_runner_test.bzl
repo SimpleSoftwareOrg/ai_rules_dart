@@ -82,10 +82,35 @@ def _linux_integration_runner_compiles_test_impl(ctx):
         any(["-fPIE" in a.argv for a in compile_actions]),
         "the Linux integration test runner must compile with -fPIE",
     )
+    for compile_action in compile_actions:
+        compile_paths = [f.path for f in compile_action.inputs.to_list()]
+        bad_so = [
+            p
+            for p in compile_paths
+            if ("sysroot" in p and (p.endswith(".so") or ".so." in p)) or p.endswith("/libflutter_linux_gtk.so")
+        ]
+        asserts.equals(
+            env,
+            [],
+            bad_so,
+            "CppCompile must not take sysroot or engine .so inputs, got %r" % (bad_so,),
+        )
     link_actions = [a for a in actions if a.mnemonic == "CppLink"]
     asserts.equals(env, 1, len(link_actions), "expected one CppLink action, got %s" % (mnemonics,))
     if link_actions:
         link_argv = link_actions[0].argv
+        link_paths = [f.path for f in link_actions[0].inputs.to_list()]
+        bad_headers = [
+            p
+            for p in link_paths
+            if p.endswith(".h") or "/x11_include/" in p or ("sysroot" in p and "/include/" in p)
+        ]
+        asserts.equals(
+            env,
+            [],
+            bad_headers,
+            "CppLink must not take header or sysroot include inputs, got %r" % (bad_headers,),
+        )
         for flag in ["-pie", "-Wl,--build-id=sha1", "-Wl,-rpath,$ORIGIN/lib"]:
             asserts.true(
                 env,
@@ -126,10 +151,33 @@ def _linux_integration_runner_compiles_test_impl(ctx):
         "the Linux integration test must assemble its desktop bundle, got %s" % (mnemonics,),
     )
     bundle = [a for a in actions if a.mnemonic == "FlutterLinuxBundle"][0]
-    asserts.true(env, len(bundle.argv) > 0)
-    asserts.true(env, any(["bundle" in arg or "--output" in arg or "--assets" in arg for arg in bundle.argv]))
+    asserts.true(
+        env,
+        len(bundle.argv) >= 2 and (bundle.argv[0].endswith("/bundle_app") or bundle.argv[0].endswith("/bundle_app.exe")),
+        "expected FlutterLinuxBundle argv[0] to invoke bundle_app directly, got %r" % (bundle.argv,),
+    )
+    if len(bundle.argv) >= 2:
+        asserts.equals(env, "--config", bundle.argv[1])
+    asserts.false(
+        env,
+        any(["bundle_app.dill" in arg for arg in bundle.argv]),
+        "expected no bundle_app.dill in FlutterLinuxBundle argv, got %r" % (bundle.argv,),
+    )
     bundle_inputs = [f.basename for f in bundle.inputs.to_list()]
-    asserts.true(env, any([f.endswith(".so") or f.endswith(".json") or f == "icudtl.dat" for f in bundle_inputs]))
+    bundle_input_paths = [f.path for f in bundle.inputs.to_list()]
+    asserts.true(env, "libflutter_linux_gtk.so" in bundle_inputs, "expected libflutter_linux_gtk.so in bundle inputs, got %r" % (bundle_inputs,))
+    asserts.equals(
+        env,
+        [],
+        [p for p in bundle_input_paths if p.endswith(".h")],
+        "expected no C header files in FlutterLinuxBundle inputs",
+    )
+    asserts.equals(
+        env,
+        [],
+        [p for p in bundle_input_paths if p.endswith("/bundle_app.dill") or "/dart-sdk/" in p],
+        "expected no bundle_app.dill or Dart VM runtime in FlutterLinuxBundle inputs",
+    )
     return analysistest.end(env)
 
 _linux_runner_defaults_test = unittest.make(_linux_runner_defaults_test_impl)

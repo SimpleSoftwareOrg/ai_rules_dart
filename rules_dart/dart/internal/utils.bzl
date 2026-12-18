@@ -39,6 +39,7 @@ load(
     _owned_package_records = "owned_package_records",
     _stable_entry_path = "stable_entry_path",
     _stable_path = "stable_path",
+    _writable_home_env = "writable_home_env",
 )
 load(
     "//dart/private:coverage_map.bzl",
@@ -50,6 +51,7 @@ load(
 )
 load(
     "//dart/private:dart_info.bzl",
+    _dart_analyzable_info_extending = "dart_analyzable_info_extending",
     _dart_analyzable_info_with_package = "dart_analyzable_info_with_package",
     _dart_info_multi = "dart_info_multi",
 )
@@ -86,6 +88,9 @@ load(
     _kernel_package_config = "kernel_package_config",
     _kernel_packages_consistent = "kernel_packages_consistent",
     _kernel_tools_for = "kernel_tools_for",
+    _kernel_worker_flags = "kernel_worker_flags",
+    _kernel_worker_startup_args = "kernel_worker_startup_args",
+    _kernel_worker_vm_flags = "kernel_worker_vm_flags",
     _library_kernel_info = "library_kernel_info",
     _library_module_source = "library_module_source",
     _library_source_uri = "library_source_uri",
@@ -146,6 +151,7 @@ visibility("public")
 
 dart_info_multi = _dart_info_multi
 dart_package_identity = _dart_package_identity
+dart_analyzable_info_extending = _dart_analyzable_info_extending
 dart_analyzable_info_with_package = _dart_analyzable_info_with_package
 owned_package_records = _owned_package_records
 collect_transitive_resources = _collect_transitive_resources
@@ -186,6 +192,10 @@ BIG_MODULE_MIN_SOURCES = _BIG_MODULE_MIN_SOURCES
 KEEP_MODULE_MIN_SOURCES = _KEEP_MODULE_MIN_SOURCES
 kernel_keep_args = _kernel_keep_args
 kernel_mnemonic = _kernel_mnemonic
+kernel_worker_flags = _kernel_worker_flags
+kernel_worker_startup_args = _kernel_worker_startup_args
+kernel_worker_vm_flags = _kernel_worker_vm_flags
+writable_home_env = _writable_home_env
 entry_sources = _entry_sources
 kernel_package_config = _kernel_package_config
 kernel_packages_consistent = _kernel_packages_consistent

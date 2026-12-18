@@ -17,7 +17,12 @@ the same bytes as `dart run build_runner build`.
   a package that depends on `build`, `build_config` or `source_gen` and whose
   whole dependency closure is in the lock. Its entry point is written from those
   packages' `build.yaml`, as `build_runner` writes
-  `.dart_tool/build/entrypoint/build.dart`. rules_dart names no builder.
+  `.dart_tool/build/entrypoint/build.dart`. rules_dart names no builder. By
+  default the runner compiles as a JIT `kernel` (`build_runner_aot = False`),
+  which supports builders using `dart:mirrors`; pass
+  `build_runner_aot = True` on `pub.from_lock()` to compile ahead of time
+  (`aot-snapshot`) for lower worker memory use when no builder requires
+  `dart:mirrors`.
 - The action runs as a persistent worker (mnemonic `DartBuildRunner`). The
   worker keeps `build_runner`'s build state per target, so an edit rebuilds only
   what `build_runner watch` would rebuild.
@@ -25,11 +30,23 @@ the same bytes as `dart run build_runner build`.
   below them, for the versions of `build_runner` and `analyzer` known to allow
   it. Any other lock builds the same files, only more slowly; see
   [Limits](#limits).
-- An edit in a package runs the builders of every target above it, also when
-  only a function body changed. A builder may read any part of a library, and
+- By default, an edit in a package runs the builders of every target above it,
+  also when only a function body changed, while unread dependency files and
+  resources are reported via `unused_inputs_list` so edits to unread files do
+  not re-run the generator. A builder may read any part of a library, and
   `json_serializable`, for one, orders inherited fields by their position in
-  their files, which such an edit moves. Without the run, the file could differ
+  their files, which a body edit moves. Without the run, the file could differ
   from the one `build_runner` writes.
+- **Experimental opt-in (`--@rules_dart//dart:build_runner_dep_outlines=true` or
+  `dep_outlines = True`)**: first-party dependency `.dart` sources pass through
+  body-stripped outlines (`DartBuildRunnerOutline`), so a body-only edit in a
+  dependency produces the same outline and does not re-run `DartBuildRunner`,
+  while signature, annotation, `const`, and directive edits still do. Do not
+  enable it for targets whose builders read dependency bodies (such as
+  `drift_dev` reading a `Table` in a dependency package) or require exact
+  source character offsets in dependencies (`json_serializable` ordering
+  inherited fields across files); use `dep_outlines = False` on those targets
+  when enabling the flag workspace-wide.
 - Outputs are byte-equal to `dart run build_runner build`.
   `e2e/build_runner` checks this against checked-in references in
   `e2e/build_runner/reference`.
@@ -45,7 +62,7 @@ the same bytes as `dart run build_runner build`.
 
 ## Setup
 
-The lock needs `build_runner` 2.16.1 or later, plus the builder packages you use
+The lock needs `build_runner` 2.15.1 or later, plus the builder packages you use
 (usually as dev dependencies):
 
 ```sh
@@ -66,8 +83,12 @@ use_repo(pub, "pub_deps")
 The hub then has:
 
 - `@pub_deps//build_runner`: the runner, for `dart_build_runner.runner`;
-- `@pub_deps//build_runner:runner`: the runner binary, for
-  `build_runner_sdk_summary.runner`;
+- `@pub_deps//build_runner:runner`: the runner executable, for
+  `build_runner_sdk_summary.runner` (`compile_mode = "kernel"` with its
+  launcher by default, or `runner.aot` behind a launcher when
+  `build_runner_aot = True` is set on `pub.from_lock()`, where
+  `DefaultInfo.files` holds `runner.aot` and `DefaultInfo.executable` /
+  `files_to_run` runs the launcher);
 - `@pub_deps//:package_graph.json`: the lock's package graph, in the shape of
   pub's `.dart_tool/package_graph.json`.
 
@@ -126,6 +147,7 @@ targets:
 | `sdk_summary`       | A `build_runner_sdk_summary`, for a package that imports Flutter. Defaults to the runner's plain Dart one.                                                                                                                            |
 | `build_runner_args` | `build_runner build` flags: `--release`, `--define=<builder>=<option>=<value>`, `--config=<name>`.                                                                                                                                    |
 | `checked_in`        | Default `False`. When `True`, `outs` stay checked in as source files, the builder writes to `<name>.generated/<out>`, and the macro adds `<name>.check` beside `<name>.update`.                                                       |
+| `dep_outlines`      | Experimental. Default `None` (follows `--@rules_dart//dart:build_runner_dep_outlines`, `False` by default). `True` passes body-stripped outlines for first-party dependencies; `False` opts out when the flag is enabled.             |
 
 Common attributes (`visibility`, `tags`, ...) work as usual.
 
@@ -463,10 +485,11 @@ A lock without `build_runner` fails every target that uses its runner:
 The lock of the pub hub "pub_deps" has no build_runner, which runs the builders of `dart_build_runner`. Add it as a dev dependency (`dart pub add dev:build_runner`) and run `dart pub get`.
 ```
 
-A lock with `build_runner` older than 2.16.1:
+A lock with `build_runner` older than 2.15.1 names any packages in the lock that
+depend on `build_runner`, `build`, or `analyzer` and may hold it back:
 
 ```text
-The lock of the pub hub "pub_deps" has build_runner 2.16.0; `dart_build_runner` supports build_runner 2.16.1 and later. Upgrade it (`dart pub upgrade build_runner`).
+The lock of the pub hub "pub_deps" has build_runner 2.4.13; `dart_build_runner` supports build_runner 2.15.1 and later. Upgrade it (`dart pub upgrade build_runner`). Packages in the lock that depend on `build_runner`, `build`, or `analyzer` and may hold it back: build_resolvers 2.4.2, build_runner_core 7.3.2, dart_style 2.3.6, json_serializable 6.8.0, source_gen 1.5.0, source_helper 1.3.5. Run `dart pub outdated build_runner analyzer` to see which constraints hold them back.
 ```
 
 A file in `outs` that no builder writes:
@@ -511,13 +534,47 @@ Other checks:
 
 - Gazelle predicts the generated files from the sources; see
   [Gazelle](#gazelle) for where the prediction can be wrong.
-- Verified with `build_runner` 2.16.1 (rules_dart's e2e) and 2.17.1
-  (rules_flutter's e2e). The runner does not compile with older versions, so a
-  lock with one is refused. With `analyzer` 14.5 or later, take `build_runner`
-  2.16.2 or later: 2.16.1 itself does not compile with those.
+- Verified with `build_runner` 2.15.1 (`rules_dart/e2e/build_runner/v2_15_1`),
+  2.16.1 (`rules_dart/e2e/build_runner`) and 2.17.1 (`rules_flutter/e2e/build_runner`).
+  With `analyzer` 14.5 or later, take `build_runner` 2.16.2 or later: 2.16.1
+  itself does not compile with those.
+- By default (`build_runner_aot = False`), the runner compiles as a JIT
+  `kernel` so builders that use `dart:mirrors` work out of the box; set
+  `build_runner_aot = True` on `pub.from_lock()` in `MODULE.bazel` to compile
+  that hub's runner ahead of time (`aot-snapshot`) for lower worker RAM when
+  no builder in the lock requires `dart:mirrors`.
 - Targets share analysis with `build_runner` 2.16.1, 2.16.2 and 2.17.1 together
   with `analyzer` 14.1.0 or 14.3.0 to 14.7.0. Each worker keeps up to 512 MB of
   it per SDK summary.
+
+### Tested `build_runner` versions
+
+| `build_runner`  | Status    | Analysis sharing | Notes                                                                                                                                                                         |
+| --------------- | --------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `2.17.1`        | Supported | Shared           | Verified in `rules_flutter/e2e/build_runner` (`analyzer` 14.7.0).                                                                                                             |
+| `2.16.1–2.16.2` | Supported | Shared           | `2.16.1` verified in `rules_dart/e2e/build_runner` (`analyzer` 14.1.0); use `2.16.2+` for `analyzer` 14.5+.                                                                   |
+| `2.15.3–2.16.0` | Supported | Per-target       | Uses compat shim (`List<AssetChange>` filter + `actualStepResults` globs; non-root file deletes drop worker state).                                                           |
+| `2.15.1–2.15.2` | Supported | Per-target       | `2.15.1` verified in `rules_dart/e2e/build_runner` (`v2_15_1`, `kept_state_2_15_1_test`, `analyzer` 13.3.0).                                                                  |
+| `<= 2.15.0`     | Refused   | —                | `2.15.0` / `2.14.x` lack `BuildSpec`, `BuildStepPlan`, `BuildPlan.load(spec)`, and `ReaderWriter.using(...)`; `2.13.x` / `2.11.x` also lack `BuildPaths` and `ResolversImpl`. |
+
+### Upgrade `build_runner` first
+
+When `dart pub upgrade build_runner` leaves `build_runner` on an older version,
+another package's constraint on `build_runner`, `build`, or `analyzer` is holding
+it back. Check what is blocking the solve and upgrade in dependency order:
+
+```sh
+dart pub outdated build_runner analyzer
+```
+
+Upgrade `build_runner` and `analyzer` first, then the generator packages that
+pin them—usually in this order:
+
+1. `analyzer` (and `build_runner` itself)
+2. `freezed` (and `freezed_annotation`)
+3. `json_serializable` (and `json_annotation`)
+4. `riverpod` (and `riverpod_generator` / `riverpod_annotation`)
+
 - If a library names a `part` whose file is missing, and you move declarations
   from another part into that file or back, a worker may keep the old order of
   the generated members. Such a library does not compile; the file is right

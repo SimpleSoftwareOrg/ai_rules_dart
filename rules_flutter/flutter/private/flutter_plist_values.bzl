@@ -16,6 +16,24 @@ _STANDALONE_PRESERVE_VARS = [
     "FLUTTER_BUILD_NUMBER",
 ]
 
+_VAR_NAME_FIRST = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_"
+_VAR_NAME_REST = _VAR_NAME_FIRST + "0123456789"
+
+def _validate_var_name(label, attr_name, key):
+    if not key or key[0] not in _VAR_NAME_FIRST:
+        fail("%s: invalid plist variable name %r in %s; names must match [A-Za-z_][A-Za-z0-9_]*" % (
+            label,
+            key,
+            attr_name,
+        ))
+    for ch in key.elems():
+        if ch not in _VAR_NAME_REST:
+            fail("%s: invalid plist variable name %r in %s; names must match [A-Za-z_][A-Za-z0-9_]*" % (
+                label,
+                key,
+                attr_name,
+            ))
+
 def _flutter_apple_plist_values_impl(ctx):
     overlap = [k for k in ctx.attr.values if k in ctx.attr.value_files]
     if overlap:
@@ -23,6 +41,20 @@ def _flutter_apple_plist_values_impl(ctx):
             ctx.label,
             ", ".join(sorted(overlap)),
         ))
+
+    default_values = dict(getattr(ctx.attr, "default_values", {}))
+    if hasattr(ctx.attr, "development_language"):
+        if not ctx.attr.development_language:
+            fail("%s: development_language must not be empty" % ctx.label)
+        default_values["DEVELOPMENT_LANGUAGE"] = ctx.attr.development_language
+
+    for attr_name, mapping in (
+        ("default_values", default_values),
+        ("values", ctx.attr.values),
+        ("value_files", ctx.attr.value_files),
+    ):
+        for key in sorted(mapping.keys()):
+            _validate_var_name(ctx.label, attr_name, key)
 
     output = ctx.actions.declare_file("%s/%s" % (ctx.label.name, ctx.file.src.basename))
     arguments = [
@@ -38,12 +70,6 @@ def _flutter_apple_plist_values_impl(ctx):
 
     for var in getattr(ctx.attr, "preserve_vars", _STANDALONE_PRESERVE_VARS):
         arguments += ["--preserve", var]
-
-    default_values = dict(getattr(ctx.attr, "default_values", {}))
-    if hasattr(ctx.attr, "development_language"):
-        if not ctx.attr.development_language:
-            fail("%s: development_language must not be empty" % ctx.label)
-        default_values["DEVELOPMENT_LANGUAGE"] = ctx.attr.development_language
 
     for key, value in sorted(default_values.items()):
         arguments += ["--default-var", "%s=%s" % (key, value)]

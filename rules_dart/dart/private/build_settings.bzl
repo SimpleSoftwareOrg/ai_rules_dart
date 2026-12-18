@@ -380,3 +380,22 @@ def executable_dart_defines(ctx):
         defines = ctx.attr._executable_dart_defines[BuildSettingInfo].value,
         flagfile = ctx.attr._executable_dart_defines_file[DartDefinesInfo].flagfile,
     )
+
+LIBRARY_VM_MODULES_ATTR = {
+    "_library_vm_modules": attr.label(
+        doc = "The //dart:library_vm_modules build setting controlling eager VM module providers on dart_library.",
+        default = Label("//dart:library_vm_modules"),
+        providers = [BuildSettingInfo],
+    ),
+}
+
+def library_vm_modules_enabled(ctx):
+    """Whether `dart_library` should eagerly attach its own VM module providers.
+
+    Args:
+      ctx: The `dart_library` rule context carrying `LIBRARY_VM_MODULES_ATTR`.
+
+    Returns:
+      True when `//dart:library_vm_modules` is enabled (the default), False otherwise.
+    """
+    return ctx.attr._library_vm_modules[BuildSettingInfo].value

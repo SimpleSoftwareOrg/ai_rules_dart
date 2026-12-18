@@ -22,16 +22,23 @@ diverge in include layout, link libs, and runner integration; unifying
 would push that divergence into per-rule conditionals.
 """
 
+load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
+load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("//flutter/private:flutter_desktop_plugin_info.bzl", "FlutterLinuxPluginInfo")
 
 visibility(["//flutter/..."])
 
 def _flutter_linux_plugin_library_impl(ctx):
+    cc_info = cc_common.merge_cc_infos(
+        cc_infos = [dep[CcInfo] for dep in ctx.attr.deps],
+    ) if ctx.attr.deps else None
     return [
         FlutterLinuxPluginInfo(
             srcs = depset(ctx.files.srcs),
             hdrs = depset(ctx.files.hdrs),
             include_dirs = depset(ctx.attr.includes),
+            cc_info = cc_info,
+            unsupported = tuple(ctx.attr.unsupported),
         ),
         DefaultInfo(files = depset(ctx.files.srcs + ctx.files.hdrs)),
     ]
@@ -52,6 +59,18 @@ flutter_linux_plugin_library = rule(
             doc = "Relative include directories under the plugin package " +
                   "root (e.g. `[\"linux/include\"]`). The runner adds them as " +
                   "`-I` flags when compiling plugin srcs.",
+        ),
+        "deps": attr.label_list(
+            doc = "C/C++ library dependencies (`CcInfo`) required by this plugin " +
+                  "(e.g. `cc_library` or `cc_import` targets for system or " +
+                  "pkg-config libraries). The Linux runner folds their headers " +
+                  "and libraries into its compile and link.",
+            providers = [CcInfo],
+        ),
+        "unsupported": attr.string_list(
+            doc = "Diagnostic messages for unsupported CMake constructs. Stored " +
+                  "here without failing so non-Linux builds and `flutter_test` " +
+                  "succeed; the Linux runner fails if it reaches a non-empty entry.",
         ),
     },
     doc = "Bundle a Flutter Linux plugin's C++ sources for the runner to compile + link.",

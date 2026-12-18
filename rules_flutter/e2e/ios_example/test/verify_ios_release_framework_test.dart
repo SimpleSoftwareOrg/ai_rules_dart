@@ -99,7 +99,12 @@ void main() {
   final report = BundleReport();
   final releaseBytes = readOrAbort(releaseApp);
   final twinBytes = readOrAbort(twinApp);
-  _checkMachO(report, 'release', releaseApp.path, releaseBytes);
+  final releaseMacho = _checkMachO(
+    report,
+    'release',
+    releaseApp.path,
+    releaseBytes,
+  );
   _checkMachO(report, 'twin', twinApp.path, twinBytes);
   _checkFeatures(report, 'release', releaseApp.path, releaseBytes);
   _checkFeatures(report, 'twin', twinApp.path, twinBytes);
@@ -110,7 +115,7 @@ void main() {
     twinBytes,
     twinApp.path,
   );
-  _checkSymbols(report, symbols);
+  _checkSymbols(report, symbols, releaseMacho?.uuid);
   _checkIconSubset(report, releaseFont, _readDebugFont(debugIpa));
 
   if (!report.passed) exit(1);
@@ -146,7 +151,7 @@ bool _isDebugIpa(File file) => file.path.endsWith('/$_debugIpaName');
 
 /// Checks [bytes] is a 64-bit arm64 Mach-O for iOS exporting the snapshot
 /// with a stripped symbol table.
-void _checkMachO(
+MachO? _checkMachO(
   BundleReport report,
   String role,
   String path,
@@ -161,7 +166,7 @@ void _checkMachO(
       ok: false,
       found: '$e in $path',
     );
-    return;
+    return null;
   }
   report
     ..check(
@@ -201,6 +206,7 @@ void _checkMachO(
       ok: macho.stabSymbolCount == 0,
       found: '${macho.stabSymbolCount} stab entries in $path',
     );
+  return macho;
 }
 
 /// Checks the snapshot was compiled for iOS on arm64, not for macOS.
@@ -259,8 +265,9 @@ void _checkObfuscation(
     );
 }
 
-/// Checks the `.symbols` file is non-empty and carries an object magic.
-void _checkSymbols(BundleReport report, File symbols) {
+/// Checks the `.symbols` file is non-empty, carries an object magic, and
+/// shares the shipped binary's `LC_UUID` build id.
+void _checkSymbols(BundleReport report, File symbols, String? appUuid) {
   final bytes = readOrAbort(symbols);
   report.check(
     'a non-empty split-debug-info .symbols file',
@@ -287,6 +294,28 @@ void _checkSymbols(BundleReport report, File symbols) {
         isElf,
     found: 'first bytes 0x${magic.toRadixString(16)} at ${symbols.path}',
   );
+  late final MachO symbolsMacho;
+  try {
+    symbolsMacho = parseMachO(bytes);
+  } on FormatException catch (e) {
+    report.check(
+      'a .symbols file whose Mach-O header and load commands parse',
+      ok: false,
+      found: '$e in ${symbols.path}',
+    );
+    return;
+  }
+  report
+    ..check(
+      'a .symbols file with an LC_UUID build id',
+      ok: symbolsMacho.uuid != null && symbolsMacho.uuid!.isNotEmpty,
+      found: 'uuid ${symbolsMacho.uuid} at ${symbols.path}',
+    )
+    ..check(
+      'the .symbols LC_UUID matches the shipped App binary ($appUuid)',
+      ok: appUuid != null && symbolsMacho.uuid == appUuid,
+      found: 'symbols uuid ${symbolsMacho.uuid} vs app uuid $appUuid',
+    );
 }
 
 /// Checks the release icon font is a small, still-valid subset of the debug
