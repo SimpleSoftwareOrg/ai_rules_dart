@@ -304,6 +304,7 @@ dart_binary(
 
 dart_binary(
     name = "merge_plists",
+    srcs = ["plist_parse.dart"],
     compile_mode = "exe",
     main = "merge_plists.dart",
     target_compatible_with = HOST_COMPATIBLE,
@@ -516,6 +517,7 @@ _TOOL_SRCS = {
         "sha256.dart",
         "test/macho_test_support.dart",
     ],
+    "merge_plists.dart": ["plist_parse.dart"],
     "web_guard.dart": ["directive_guard.dart"],
     "bundle_app.dart": ["chmod.dart"],
     "plist_values.dart": ["plist_parse.dart"],
