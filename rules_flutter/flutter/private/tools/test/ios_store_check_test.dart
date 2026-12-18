@@ -1,3 +1,10 @@
+/// Unit tests for `ios_store_check.dart`.
+///
+/// Tagged `runfiles`: `ios_store_check.dart` imports `package:runfiles`,
+/// which Bazel supplies via `@rules_dart//dart/runfiles` on its `dart_test`.
+@Tags(['runfiles'])
+library;
+
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
