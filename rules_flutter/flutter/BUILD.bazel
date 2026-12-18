@@ -1,5 +1,5 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
-load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_flag")
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_flag", "string_list_flag")
 load("//flutter/private:build_settings.bzl", "dart_defines_flag")
 load("//flutter/private:flutter_pub.bzl", "flutter_pub")
 
@@ -199,6 +199,17 @@ config_setting(
     visibility = ["//visibility:public"],
 )
 
+# Android ABIs built and packaged by a debug `flutter_android_app`, instead of
+# every ABI of the target or Gradle model. Empty (the default) keeps all of the
+# target's ABIs. Profile and release builds ignore this setting.
+#
+#   bazel build //app --@rules_flutter//flutter:android_abis=x86_64
+string_list_flag(
+    name = "android_abis",
+    build_setting_default = [],
+    visibility = ["//visibility:public"],
+)
+
 # `dart pub`, run from the pinned toolchain against the current workspace, so
 # that the SDK which resolves pubspec.lock is the SDK which compiles it:
 #
@@ -343,6 +354,7 @@ bzl_library(
         "//flutter/private:flutter_plist_merge",
         "//flutter/private:ios_app",
         "//flutter/private:ios_sim_debug",
+        "//flutter/private:ios_store_check",
         "//flutter/private:swiftpm_pin",
         "//flutter/private/apple_model:extension",
         "@bazel_skylib//rules:build_test",

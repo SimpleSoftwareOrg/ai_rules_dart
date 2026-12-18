@@ -91,31 +91,48 @@ def read_linux_pkg_config_modules(ctx):
         fail("Expected LINUX_PKG_CONFIG dict in %s" % desktop_libraries)
     return parsed
 
-def resolve_linux_cmake_for_spoke(ctx, package_name, linux_src_dir):
-    """Reads `linux/CMakeLists.txt` in a spoke repo and resolves pkg-config deps.
+def resolve_linux_cmake_for_spoke(ctx, package_name, linux_src_dir, allow_cmake_only = False):
+    """Reads `linux/CMakeLists.txt` in a spoke repo and resolves pkg-config deps and outside sources.
 
     Args:
         ctx: `repository_ctx` of the spoke repo.
         package_name: Pub package name of the plugin.
-        linux_src_dir: Non-empty relative path to Linux plugin sources, or `None`.
+        linux_src_dir: Non-empty relative path to Linux plugin sources, or `""`.
+        allow_cmake_only: When `True`, still probe `linux/CMakeLists.txt` even
+            if `linux_src_dir` is empty (for plugins whose sources live outside
+            `linux/`).
 
     Returns:
-        `struct(modules, notes, unsupported)` where `modules` lists mapped
-        pkg-config module keys in `LINUX_PKG_CONFIG`, `notes` lists diagnostic
-        notes for optional/conditional modules, and `unsupported` lists clear
-        failure messages for unsupported CMake constructs or unmapped required
-        modules.
+        `struct(modules, notes, unsupported, outside_srcs, outside_hdrs,
+        outside_hdr_dirs, extra_includes)`.
     """
-    if not linux_src_dir:
-        return struct(modules = [], notes = [], unsupported = [])
+    empty = struct(
+        modules = [],
+        notes = [],
+        unsupported = [],
+        outside_srcs = [],
+        outside_hdrs = [],
+        outside_hdr_dirs = [],
+        extra_includes = [],
+    )
+    if not linux_src_dir and not allow_cmake_only:
+        return empty
     cmake_rel = "linux/CMakeLists.txt"
     if not ctx.path(cmake_rel).exists:
-        return struct(modules = [], notes = [], unsupported = [])
+        return empty
     res = read_linux_cmake(package_name, ctx.read(cmake_rel), cmake_path = cmake_rel)
     unsupported = list(res.unsupported)
     notes = list(res.notes)
     if not res.modules and not res.optional_modules:
-        return struct(modules = [], notes = notes, unsupported = unsupported)
+        return struct(
+            modules = [],
+            notes = notes,
+            unsupported = unsupported,
+            outside_srcs = res.outside_srcs,
+            outside_hdrs = res.outside_hdrs,
+            outside_hdr_dirs = res.outside_hdr_dirs,
+            extra_includes = res.extra_includes,
+        )
 
     pkg_map = read_linux_pkg_config_modules(ctx)
     resolved_modules = []
@@ -142,4 +159,8 @@ def resolve_linux_cmake_for_spoke(ctx, package_name, linux_src_dir):
         modules = resolved_modules,
         notes = notes,
         unsupported = unsupported,
+        outside_srcs = res.outside_srcs,
+        outside_hdrs = res.outside_hdrs,
+        outside_hdr_dirs = res.outside_hdr_dirs,
+        extra_includes = res.extra_includes,
     )

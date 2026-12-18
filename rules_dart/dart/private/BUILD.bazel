@@ -659,8 +659,28 @@ bzl_library(
     srcs = ["toolchains_repo.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":platforms",
         ":versions",
     ],
+)
+
+bzl_library(
+    name = "platforms",
+    srcs = ["platforms.bzl"],
+    visibility = ["//visibility:public"],
+)
+
+bzl_library(
+    name = "sdk_repo",
+    srcs = ["sdk_repo.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [":download"],
+)
+
+bzl_library(
+    name = "semver",
+    srcs = ["semver.bzl"],
+    visibility = ["//visibility:public"],
 )
 
 bzl_library(
@@ -697,7 +717,7 @@ bzl_library(
     deps = [
         ":build_settings",
         ":download",
-        ":toolchains_repo",
+        ":platforms",
         "//dart:providers",
     ],
 )
@@ -712,13 +732,14 @@ bzl_library(
     name = "apple_hook_replacements",
     srcs = ["apple_hook_replacements.bzl"],
     visibility = ["//visibility:public"],
-    deps = [":versions"],
+    deps = [":semver"],
 )
 
 bzl_library(
     name = "versions",
     srcs = ["versions.bzl"],
     visibility = ["//visibility:public"],
+    deps = [":semver"],
 )
 
 dart_analysis_config(

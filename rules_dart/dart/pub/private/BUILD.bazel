@@ -204,7 +204,7 @@ bzl_library(
     srcs = ["pub_scanner_sdk.bzl"],
     visibility = ["//visibility:public"],
     deps = [
-        "//dart/private:toolchains_repo",
+        "//dart/private:platforms",
     ],
 )
 
@@ -260,7 +260,7 @@ bzl_library(
     srcs = ["version.bzl"],
     visibility = ["//visibility:public"],
     deps = [
-        "//dart/private:versions",
+        "//dart/private:semver",
     ],
 )
 

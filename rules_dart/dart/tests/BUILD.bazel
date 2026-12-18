@@ -563,3 +563,33 @@ test_suite(
 path_mapping_test_suite(name = "path_mapping_test")
 
 library_vm_modules_test_suite(name = "library_vm_modules_test")
+
+# No repository rule of a pub package, the scanner, the prebuilt tools or an
+# SDK loads `versions.bzl`: a new SDK version would fetch them all again (#790).
+dart_test(
+    name = "repo_load_closure_test",
+    size = "small",
+    args = [
+        "$(rlocationpaths //dart/pub/private:pub_lock_package)",
+        "$(rlocationpaths //dart/private:sdk_repo)",
+    ],
+    data = [
+        "//dart:extensions",
+        "//dart:repositories",
+        "//dart/private:prebuilt_tools",
+        "//dart/private:sdk_repo",
+        "//dart/private:toolchains_repo",
+        "//dart/private:versions",
+        "//dart/pub:extensions",
+        "//dart/pub/internal:pub_lock_package",
+        "//dart/pub/internal:pub_lock_scc",
+        "//dart/pub/internal:pub_scanner",
+        "//dart/pub/private:pub_lock_package",
+        "//dart/pub/private:pub_repository",
+    ],
+    main = "repo_load_closure_test.dart",
+    deps = [
+        "//dart/runfiles",
+        "@ext_pub_deps//:test",
+    ],
+)

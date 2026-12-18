@@ -57,3 +57,43 @@ build_test(
     target_compatible_with = ["@platforms//os:linux"],
     targets = [":good_linux_app"],
 )
+
+flutter_application(
+    name = "drop_dart_app",
+    package_name = "drop_linux_fixture",
+    main = "lib/main.dart",
+    tags = ["manual"],
+    deps = ["//flutter/tests/linux_plugin_fixture/drop_plugin"],
+)
+
+flutter_linux_engine(
+    name = "drop_linux_engine",
+    tags = ["manual"],
+)
+
+flutter_linux_registrant_gen(
+    name = "drop_linux_registrant",
+    application = ":drop_dart_app",
+    tags = ["manual"],
+)
+
+flutter_linux_runner_lib_gen(
+    name = "drop_linux_runner",
+    application = ":drop_dart_app",
+    engine = ":drop_linux_engine",
+    registrant = ":drop_linux_registrant",
+    tags = ["manual"],
+)
+
+flutter_linux_app(
+    name = "drop_linux_app",
+    application = ":drop_dart_app",
+    tags = ["manual"],
+)
+
+build_test(
+    name = "drop_linux_app_build_test",
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+    targets = [":drop_linux_app"],
+)
