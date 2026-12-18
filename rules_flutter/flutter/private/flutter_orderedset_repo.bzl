@@ -63,6 +63,8 @@ swift_library(
 """
 
 def _flutter_orderedset_repo_impl(ctx):
+    if ctx.attr.conflict:
+        fail(ctx.attr.conflict)
     swiftpm_repo = ctx.attr.swiftpm_repo
     if not swiftpm_repo:
         pinned_download_and_extract(
@@ -77,6 +79,10 @@ def _flutter_orderedset_repo_impl(ctx):
 flutter_orderedset_repo = repository_rule(
     implementation = _flutter_orderedset_repo_impl,
     attrs = {
+        "conflict": attr.string(
+            default = "",
+            doc = "When set, the fetch fails with this message: the workspace's `swiftpm_model` files pin `OrderedSet` in more than one version.",
+        ),
         "swiftpm_repo": attr.string(
             default = "",
             doc = "Existing `swift_orderedset_<sha256>` repo name when `swiftpm_model` already provides `OrderedSet`.",

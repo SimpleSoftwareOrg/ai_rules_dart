@@ -1240,7 +1240,7 @@ def _declare_swiftpm_model_repos(module_ctx, pub_yaml):
     binary_specs = {}
     package_specs = {}
     package_entries = {}
-    orderedset_repo = ""
+    orderedset_repos = []
     for index, (label, locks, is_macos) in enumerate(_swiftpm_model_labels(module_ctx)):
         model = read_swiftpm_model_if_present(module_ctx, label)
         if model == None:
@@ -1280,10 +1280,8 @@ def _declare_swiftpm_model_repos(module_ctx, pub_yaml):
                     binary_specs[repo]["version_checks"].append(check_label)
         for identity in sorted(reached.keys()):
             repo = repos[identity]
-            if identity == "orderedset":
-                if orderedset_repo and orderedset_repo != repo:
-                    fail("swiftpm_model: package 'orderedset' resolves to multiple repositories ({}, {}); keep one OrderedSet version per workspace.".format(orderedset_repo, repo))
-                orderedset_repo = repo
+            if identity == "orderedset" and repo not in orderedset_repos:
+                orderedset_repos.append(repo)
             dep_repos = {dep: repos[dep] for dep in swiftpm_model_dep_packages(packages[identity])}
             source_unused = swiftpm_binary_source_unused(packages[identity], reached[identity])
             if repo in package_specs:
@@ -1311,7 +1309,7 @@ def _declare_swiftpm_model_repos(module_ctx, pub_yaml):
     for repo in sorted(package_specs.keys()):
         spec = dict(package_specs[repo], package_json = json.encode(package_entries[repo]))
         swiftpm_model_package(name = repo, **spec)
-    return struct(checks_by_model = checks_by_model, orderedset_repo = orderedset_repo)
+    return struct(checks_by_model = checks_by_model, orderedset_repos = orderedset_repos)
 
 def _toolchain_extension(module_ctx):
     pub_yaml, first_locks = _read_pub_yaml(module_ctx)
@@ -1325,9 +1323,14 @@ def _toolchain_extension(module_ctx):
     # Reuses swiftpm_model's OrderedSet repo when already present to avoid
     # duplicate linking, and is never fetched unless flutter_inappwebview_ios
     # is reached on iOS.
+    orderedset_repos = swiftpm_info.orderedset_repos
     flutter_orderedset_repo(
         name = "flutter_orderedset",
-        swiftpm_repo = swiftpm_info.orderedset_repo,
+        swiftpm_repo = orderedset_repos[0] if len(orderedset_repos) == 1 else "",
+        conflict = "" if len(orderedset_repos) < 2 else (
+            "flutter_inappwebview_ios: the swiftpm_model files of this workspace pin OrderedSet in more than one version ({}), " +
+            "and the plugin links one. Pin one OrderedSet version in every swiftpm_model.json (bazel run //:swiftpm_pin)."
+        ).format(", ".join(orderedset_repos)),
     )
 
     # Custom versions first: every later lookup resolves against the merged
