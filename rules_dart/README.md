@@ -1043,7 +1043,8 @@ workers left); only a 500 MB limit evicted idle workers (742 MB left)
 
 On a machine short of memory (4-8 GB hosts or constrained CI VMs), import
 `dart/consumer_low_ram.bazelrc` after `consumer.bazelrc`: it caps Bazel's JVM
-heap (`startup --host_jvm_args=-Xmx1536m` and `-XX:+UseG1GC`), enables
+heap (`startup --host_jvm_args=-Xmx1536m`; it chooses no garbage collector, so
+your own `.bazelrc` may pick one), enables
 `--experimental_total_worker_memory_limit_mb=3072` with
 `--experimental_shrink_worker_pool` and
 `--experimental_worker_metrics_poll_interval=2s`, caps every Dart worker pool to
