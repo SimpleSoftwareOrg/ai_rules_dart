@@ -1316,12 +1316,12 @@ def _with_apple_resource_libs(content, package_name, platform):
     if not sep:
         return content
 
-    # The iOS branch is refined by the model's setting, as in `apple_libs`.
+    # The branch is refined by the model's setting, as in `apple_libs`.
     attr = """    {platform}_libs = select({{
         "@platforms//os:{platform}": [":_{name}_apple_{platform}__apple_resources"],
 {model_branch}        "//conditions:default": [],
     }}),
-""".format(platform = platform, name = package_name, model_branch = _MODEL_BRANCH if platform == "ios" else "")
+""".format(platform = platform, name = package_name, model_branch = _MODEL_BRANCH)
     return head + sep + attr + tail
 
 def _with_apple_swiftpm_platform_deps(content, package_name, platform, labels):
@@ -1368,23 +1368,53 @@ def _with_apple_swiftpm_platform_deps(content, package_name, platform, labels):
         )
     return head + sep + vis_head + "\n" + deps_block + vis_sep + vis_tail
 
+_IOS_BRANCH_PREFIX = '        "@platforms//os:ios": '
+_MODEL_IOS_BRANCH_PREFIX = '        "@rules_flutter//flutter/private/settings:plugins_from_model_ios_on": '
+
+def _ios_branch_for_model(part):
+    select_idx = part.rfind("select({\n")
+    if select_idx == -1:
+        return ""
+    body = part[select_idx + len("select({\n"):]
+    if _MODEL_IOS_BRANCH_PREFIX in body:
+        return ""
+    ios_idx = body.rfind(_IOS_BRANCH_PREFIX)
+    if ios_idx == -1:
+        return ""
+    ios_value = body[ios_idx + len(_IOS_BRANCH_PREFIX):]
+    for line in ios_value.split("\n")[1:]:
+        if line.startswith('        "'):
+            return ""
+    return _MODEL_IOS_BRANCH_PREFIX + ios_value
+
 def keep_apple_own_ios_library(content):
-    """Drop `plugins_from_model_on` overrides so a SwiftPM plugin keeps its iOS spoke library.
+    """Preserve a SwiftPM plugin's iOS spoke library under `plugins_from_model`.
 
     In mixed-mode apps (`flutter.pub(swiftpm_model = ...)` with
     `apple_model.pin(swiftpm_model = ...)`), CocoaPods skips plugins that ship an
     iOS or Darwin `Package.swift`, so only plugins without a `Package.swift` come
-    from the model's pods. Leaving `_MODEL_BRANCH` intact would drop both the
-    plugin's native iOS library (`apple_libs`) and privacy manifest
-    (`apple_privacy_files`) under `@apple_model` apps.
+    from the model's pods. Leaving only `_MODEL_BRANCH` would drop both the
+    plugin's native iOS library (`apple_libs`, `ios_libs`) and privacy manifest
+    (`apple_privacy_files`) under `@apple_model` apps, while dropping
+    `_MODEL_BRANCH` entirely would re-enable macOS/desktop targets when debug
+    `module_deps` sets `plugins_from_model = True` on the host platform. Add a
+    more-specific `plugins_from_model_ios_on` branch mirroring `@platforms//os:ios`
+    while keeping `plugins_from_model_on: []`. Idempotent.
 
     Args:
         content: The rendered spoke BUILD content.
 
     Returns:
-        The BUILD content without `_MODEL_BRANCH`.
+        The BUILD content with `plugins_from_model_ios_on` preserving iOS branches.
     """
-    return content.replace(_MODEL_BRANCH, "")
+    if _MODEL_BRANCH not in content:
+        return content
+    parts = content.split(_MODEL_BRANCH)
+    out = []
+    for part in parts[:-1]:
+        out.append(part + _ios_branch_for_model(part) + _MODEL_BRANCH)
+    out.append(parts[-1])
+    return "".join(out)
 
 def with_apple_swiftpm_deps(content, package_name, macos_labels, ios_labels, own_library = True):
     """Splice SwiftPM product labels into the rendered Apple library targets.

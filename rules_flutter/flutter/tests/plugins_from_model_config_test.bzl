@@ -88,6 +88,7 @@ _ProbeInfo = provider(
         "exec_tool_path",
         "kmods",
         "deps_entries",
+        "module_entries",
         "pub_packages_entries",
     ],
 )
@@ -103,6 +104,11 @@ def _probe_impl(ctx):
         for dep in ctx.attr.deps
         for e in dep[_PkgProbeInfo].entries.to_list()
     }
+    module_entries = {
+        e.label: e
+        for dep in ctx.attr.module_deps
+        for e in dep[_PkgProbeInfo].entries.to_list()
+    }
     pub_entries = {
         e.label: e
         for e in ctx.attr.pub_packages[_PkgProbeInfo].entries.to_list()
@@ -115,6 +121,7 @@ def _probe_impl(ctx):
         exec_tool_path = ctx.file.tool.path if ctx.file.tool else "",
         kmods = sorted([f.path for f in kmods]),
         deps_entries = deps_entries,
+        module_entries = module_entries,
         pub_packages_entries = pub_entries,
     )]
 
@@ -124,7 +131,7 @@ _probe = rule(
         "deps": attr.label_list(cfg = app_deps_transition, aspects = [_pkg_probe_aspect]),
         "module_deps": attr.label_list(
             cfg = app_modules_transition,
-            aspects = [flutter_kernel_module_aspect],
+            aspects = [flutter_kernel_module_aspect, _pkg_probe_aspect],
         ),
         "pub_packages": attr.label(
             cfg = "exec",
@@ -260,6 +267,14 @@ def _fake_windows_plugin_lib_impl(_ctx):
     ]
 
 _fake_windows_plugin_lib = rule(implementation = _fake_windows_plugin_lib_impl)
+
+def _failing_plugin_lib_impl(ctx):
+    fail(ctx.attr.message)
+
+_failing_plugin_lib = rule(
+    implementation = _failing_plugin_lib_impl,
+    attrs = {"message": attr.string(mandatory = True)},
+)
 
 def _exec_and_model_test_impl(ctx):
     """Checks exec tools share one configuration while target & pub_packages select()s behave properly."""
@@ -433,6 +448,54 @@ _pub_packages_host_probe = rule(
     },
 )
 
+def _ios_debug_macos_host_test_impl(ctx):
+    """Checks iOS `-c dbg` on a macOS host keeps iOS apple_libs while suppressing unbuildable macOS in module_deps."""
+    env = analysistest.begin(ctx)
+    probe = analysistest.target_under_test(env)[_ProbeInfo]
+    plugin_label = str(Label("//flutter/tests:_pfm_unbuildable_macos_plugin"))
+    asserts.equals(env, ctx.attr.expected_deps_model, probe.deps_entries[plugin_label].plugins_from_model)
+    asserts.equals(env, ("_pfm_apple_ios_lib",), probe.deps_entries[plugin_label].apple_libs)
+    asserts.true(env, probe.module_entries[plugin_label].plugins_from_model, "debug module_deps must force plugins_from_model=True")
+    asserts.equals(env, (), probe.module_entries[plugin_label].apple_libs)
+    return analysistest.end(env)
+
+_ios_debug_macos_host_test = analysistest.make(
+    _ios_debug_macos_host_test_impl,
+    attrs = {"expected_deps_model": attr.bool(mandatory = True)},
+    config_settings = {
+        "//command_line_option:compilation_mode": "dbg",
+        "//command_line_option:host_platform": str(Label("//flutter/platforms:macos_arm64")),
+        "//command_line_option:platforms": str(Label("@apple_support//platforms:ios_arm64")),
+        _PLUGINS_FROM_MODEL: False,
+    },
+)
+
+_ios_mixed_model_macos_host_test = analysistest.make(
+    _ios_debug_macos_host_test_impl,
+    attrs = {"expected_deps_model": attr.bool(mandatory = True)},
+    config_settings = {
+        "//command_line_option:compilation_mode": "dbg",
+        "//command_line_option:host_platform": str(Label("//flutter/platforms:macos_arm64")),
+        "//command_line_option:platforms": str(Label("@apple_support//platforms:ios_arm64")),
+        _PLUGINS_FROM_MODEL: True,
+    },
+)
+
+def _real_macos_unbuildable_fails_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    asserts.expect_failure(env, "unbuildable on macOS")
+    return analysistest.end(env)
+
+_real_macos_unbuildable_fails_test = analysistest.make(
+    _real_macos_unbuildable_fails_test_impl,
+    expect_failure = True,
+    config_settings = {
+        "//command_line_option:compilation_mode": "dbg",
+        "//command_line_option:platforms": str(Label("//flutter/platforms:macos_arm64")),
+        _PLUGINS_FROM_MODEL: False,
+    },
+)
+
 def plugins_from_model_config_test_suite(name):
     """Registers `plugins_from_model` scoping and exec-sharing tests.
 
@@ -567,6 +630,51 @@ def plugins_from_model_config_test_suite(name):
         size = "small",
     )
 
+    _failing_plugin_lib(
+        name = "_pfm_unbuildable_macos",
+        message = "unbuildable on macOS",
+        tags = ["manual"],
+    )
+    flutter_plugin(
+        name = "_pfm_unbuildable_macos_plugin",
+        package_name = "pfm_unbuildable_macos_plugin",
+        srcs = [":_pfm_plugin_dart"],
+        apple_libs = select({
+            "@platforms//os:macos": [":_pfm_unbuildable_macos"],
+            "@platforms//os:ios": [":_pfm_apple_ios_lib"],
+            "//flutter/private/settings:plugins_from_model_ios_on": [":_pfm_apple_ios_lib"],
+            "//flutter/private/settings:plugins_from_model_on": [],
+            "//conditions:default": [],
+        }),
+        platforms = ["ios", "macos"],
+        tags = ["manual"],
+    )
+    _probe(
+        name = "_pfm_unbuildable_probe",
+        deps = [":_pfm_unbuildable_macos_plugin"],
+        module_deps = [":_pfm_unbuildable_macos_plugin"],
+        pub_packages = ":_pfm_pub_packages",
+        tool = ":_pfm_exec_tool",
+        tags = ["manual"],
+    )
+    _ios_debug_macos_host_test(
+        name = name + "_ios_debug_macos_host",
+        target_under_test = ":_pfm_unbuildable_probe",
+        expected_deps_model = False,
+        size = "small",
+    )
+    _ios_mixed_model_macos_host_test(
+        name = name + "_ios_mixed_model_macos_host",
+        target_under_test = ":_pfm_unbuildable_probe",
+        expected_deps_model = True,
+        size = "small",
+    )
+    _real_macos_unbuildable_fails_test(
+        name = name + "_real_macos_unbuildable_fails",
+        target_under_test = ":_pfm_unbuildable_macos_plugin",
+        size = "small",
+    )
+
     native.test_suite(
         name = name,
         tests = [
@@ -575,5 +683,8 @@ def plugins_from_model_config_test_suite(name):
             ":" + name + "_real_model_wrapper",
             ":" + name + "_real_plist_exec_tools",
             ":" + name + "_pub_packages_macos_exec",
+            ":" + name + "_ios_debug_macos_host",
+            ":" + name + "_ios_mixed_model_macos_host",
+            ":" + name + "_real_macos_unbuildable_fails",
         ],
     )

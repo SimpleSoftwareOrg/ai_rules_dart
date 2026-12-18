@@ -1212,6 +1212,66 @@ def _unused_inputs_wiring_test_impl(ctx):
         "--unused-inputs-list" not in flags,
         "the default passes no --unused-inputs-list to kernel_module",
     )
+    asserts.true(
+        env,
+        "--embed-sources" not in flags,
+        "the default passes no --embed-sources to kernel_module",
+    )
+    return unittest.end(env)
+
+def _embed_sources_wiring_test_impl(ctx):
+    env = unittest.begin(ctx)
+    added = []
+
+    def _declare_file(name, sibling = None):  # buildifier: disable=unused-variable (the real one places the file beside `sibling`)
+        return struct(basename = name, path = "out/" + name, short_path = name)
+
+    def _args():
+        return struct(
+            use_param_file = lambda *_a, **_kw: None,
+            set_param_file_format = lambda *_a, **_kw: None,
+            add = lambda *_a: added.append(_a),
+            add_all = lambda *_a, **_kw: None,
+        )
+
+    fake_ctx = struct(
+        label = struct(name = "manual_target", package = "flutter/tests/foo"),
+        attr = struct(tags = ["manual"], _kernel_link = None),
+        rule = struct(attr = struct(tags = ["manual"])),
+        bin_dir = struct(path = "bazel-out/k8-fastbuild/bin"),
+        executable = struct(_kernel_link = _declare_file("kernel_link.dill")),
+        toolchains = {},
+        actions = struct(
+            declare_file = _declare_file,
+            write = lambda **_kw: None,
+            args = _args,
+            run = lambda **_kw: None,
+        ),
+    )
+    fake_tools = struct(
+        dartaotruntime = _declare_file("dartaotruntime"),
+        module_compiler = _declare_file("module_compiler.aot"),
+        platform_dill = _declare_file("vm_platform_strong.dill"),
+        version = "3.11.0",
+    )
+    kernel_module_action(
+        ctx = fake_ctx,
+        tools = fake_tools,
+        inputs = kernel_module_inputs(
+            sources = [struct(uri = "package:a/a.dart", file = _declare_file("a.dart"))],
+            packages = [_pkg("a", "pkg/a", "3.9")],
+            dep_kmods = depset(),
+        ),
+        outputs = kernel_module_outputs(output = _declare_file("manual_target.kmod")),
+        options = kernel_module_options(defines = [], droppable = False),
+        compile = kernel_compile_settings(embed_sources = True),
+    )
+    flags = [a[0] for a in added]
+    asserts.true(
+        env,
+        "--embed-sources" in flags,
+        "embed_sources = True forwards --embed-sources to kernel_module",
+    )
     return unittest.end(env)
 
 def _entry_unused_inputs_test_impl(ctx):
@@ -1398,6 +1458,7 @@ def _test_modular_product_test_impl(ctx):
     kernel_actions = [a for a in actions if a.mnemonic == "DartKernel"]
     asserts.equals(env, 1, len(kernel_actions), "modular dart_test registers one DartKernel entry action")
     _assert_vm_product(env, kernel_actions[0], False, "dart_test modular entry action")
+    asserts.false(env, "--embed-sources" in kernel_actions[0].argv, "dart_test entry omits --embed-sources")
     return analysistest.end(env)
 
 _test_modular_product_test = analysistest.make(
@@ -1423,6 +1484,7 @@ def _library_product_test_impl(ctx):
     kernel_actions = [a for a in actions if a.mnemonic == "DartKernel"]
     asserts.equals(env, 1, len(kernel_actions), "dart_library registers one DartKernel module action")
     _assert_vm_product(env, kernel_actions[0], ctx.attr.expect_product, "dart_library module action")
+    asserts.false(env, "--embed-sources" in kernel_actions[0].argv, "dart_library module omits --embed-sources")
     return analysistest.end(env)
 
 _library_product_attrs = {"expect_product": attr.bool()}
@@ -1769,6 +1831,7 @@ def _add_library_digest_args_dir_test_impl(ctx):
 
 _add_library_digest_args_dir_test = unittest.make(_add_library_digest_args_dir_test_impl)
 _unused_inputs_wiring_test = unittest.make(_unused_inputs_wiring_test_impl)
+_embed_sources_wiring_test = unittest.make(_embed_sources_wiring_test_impl)
 _worker_execution_requirements_test = unittest.make(_worker_execution_requirements_test_impl)
 _outline_publish_execution_requirements_test = unittest.make(_outline_publish_execution_requirements_test_impl)
 _module_execution_requirements_test = unittest.make(_module_execution_requirements_test_impl)
@@ -2318,6 +2381,7 @@ def kernel_test_suite(name):
         _name_shards_test,
         _add_library_digest_args_dir_test,
         _unused_inputs_wiring_test,
+        _embed_sources_wiring_test,
         _worker_execution_requirements_test,
         _clean_entry_needs_scan_unit_test,
         _outline_publish_execution_requirements_test,

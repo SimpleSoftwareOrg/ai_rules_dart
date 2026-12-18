@@ -145,6 +145,7 @@ def _references_impl(ctx):
     model["plugins"]["firebase_core"]["products"].append({"package": "promises", "name": "Missing"})
     problems = validate_model(model, _FILE)
     asserts.equals(env, 3, len(problems), "problems: %s" % problems)
+    _has(env, problems[2], "known products: FBLPromises")
     return unittest.end(env)
 
 _references_test = unittest.make(_references_impl)
@@ -179,6 +180,30 @@ def _non_string_refs_impl(ctx):
     return unittest.end(env)
 
 _non_string_refs_test = unittest.make(_non_string_refs_impl)
+
+def _extra_products_validation_impl(ctx):
+    env = unittest.begin(ctx)
+    model = _firebase()
+    model["extra_products"] = {"firebase-ios-sdk": ["FirebaseCore"]}
+    asserts.equals(env, [], validate_model(model, _FILE))
+
+    # Unknown package in extra_products.
+    bad_pkg = _firebase()
+    bad_pkg["extra_products"] = {"missing-pkg": ["Foo"]}
+    _has(env, _only(env, validate_model(bad_pkg, _FILE)), "extra_products.missing-pkg", "missing-pkg")
+
+    # Unknown product lists known products.
+    bad_prod = _firebase()
+    bad_prod["extra_products"] = {"firebase-ios-sdk": ["MissingProd"]}
+    _has(env, _only(env, validate_model(bad_prod, _FILE)), "extra_products.firebase-ios-sdk", "MissingProd", "known products: FirebaseCore, FirebaseInstallations")
+
+    # Non-dict extra_products fails.
+    bad_type = _firebase()
+    bad_type["extra_products"] = ["FirebaseCore"]
+    _has(env, _only(env, validate_model(bad_type, _FILE)), "extra_products", "must be a dict")
+    return unittest.end(env)
+
+_extra_products_validation_test = unittest.make(_extra_products_validation_impl)
 
 # ---------------------------------------------------------------------------------------------
 # One SDK through both models
@@ -550,6 +575,7 @@ def swiftpm_model_test_suite(name):
             _missing_field_test,
             _references_test,
             _non_string_refs_test,
+            _extra_products_validation_test,
             _overlap_git_test,
             _overlap_alias_test,
             _overlap_unchecked_test,

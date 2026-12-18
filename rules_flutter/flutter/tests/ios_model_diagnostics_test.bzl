@@ -174,13 +174,16 @@ def _spoke_emits_notice_without_model_test_impl(ctx):
         asserts.true(env, "flutter_ios_swiftpm_notice(" in without_model, without_model)
         asserts.true(env, '":_plain_spm__ios_swiftpm_notice"' in without_model, without_model)
         asserts.true(env, '"@rules_flutter//flutter/private/settings:plugins_from_model_on": [],' in without_model, without_model)
+        asserts.false(env, "plugins_from_model_ios_on" in without_model, without_model)
 
         with_model = apply_apple_native_deps(_fake_spoke(files, has_swiftpm_model = True), "plain_spm", apple, base)
         asserts.false(env, "flutter_ios_swiftpm_notice" in with_model, with_model)
 
         # Local-only Package.swift plugins (0 external packages) must still keep their
-        # spoke library & privacy manifest under plugins_from_model in mixed-mode apps.
-        asserts.false(env, '"@rules_flutter//flutter/private/settings:plugins_from_model_on": [],' in with_model, with_model)
+        # spoke library & privacy manifest under plugins_from_model in mixed-mode apps
+        # while retaining plugins_from_model_on: [] for non-iOS branches.
+        asserts.true(env, '"@rules_flutter//flutter/private/settings:plugins_from_model_ios_on": [' in with_model, with_model)
+        asserts.true(env, '"@rules_flutter//flutter/private/settings:plugins_from_model_on": [],' in with_model, with_model)
 
         darwin_manifest = {"darwin/plain_spm/Package.swift": _MINIMAL_MANIFEST}
         with_darwin_model = apply_apple_native_deps(
@@ -189,7 +192,8 @@ def _spoke_emits_notice_without_model_test_impl(ctx):
             struct(macos_srcs = [], ios_srcs = ["darwin/plain_spm/Sources/plain_spm"], macos_podspec = None, ios_podspec = None),
             _spoke_plugin_content("plain_spm", ["darwin/plain_spm/Sources/plain_spm"], target_name = target_name),
         )
-        asserts.false(env, '"@rules_flutter//flutter/private/settings:plugins_from_model_on": [],' in with_darwin_model, with_darwin_model)
+        asserts.true(env, '"@rules_flutter//flutter/private/settings:plugins_from_model_ios_on": [' in with_darwin_model, with_darwin_model)
+        asserts.true(env, '"@rules_flutter//flutter/private/settings:plugins_from_model_on": [],' in with_darwin_model, with_darwin_model)
 
         with_refused_manifest = apply_apple_native_deps(
             _fake_spoke({"ios/plain_spm/Package.swift": _UNREADABLE_MANIFEST}, has_swiftpm_model = True),
@@ -197,6 +201,7 @@ def _spoke_emits_notice_without_model_test_impl(ctx):
             apple,
             base,
         )
+        asserts.false(env, "plugins_from_model_ios_on" in with_refused_manifest, with_refused_manifest)
         asserts.true(env, '"@rules_flutter//flutter/private/settings:plugins_from_model_on": [],' in with_refused_manifest, with_refused_manifest)
 
         with_native_deps = apply_apple_native_deps(
@@ -221,6 +226,7 @@ def _spoke_emits_notice_without_model_test_impl(ctx):
         struct(macos_srcs = [], ios_srcs = ["ios/Classes"], macos_podspec = None, ios_podspec = None),
         _spoke_plugin_content("plain_spm", ["ios/Classes"]),
     )
+    asserts.false(env, "plugins_from_model_ios_on" in pods_only_with_model, pods_only_with_model)
     asserts.true(env, '"@rules_flutter//flutter/private/settings:plugins_from_model_on": [],' in pods_only_with_model, pods_only_with_model)
 
     # A macOS plugin whose `own` Package.swift target declares resources is refused on macOS (#485, #566).

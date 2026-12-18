@@ -8,6 +8,7 @@ header of each pod, its prefix header, and the `Info.plist` of its framework and
 
 load("@bazel_tools//tools/build_defs/repo:git_worker.bzl", "git_repo")
 load("//flutter/private:download.bzl", "pinned_download_and_extract")
+load("//flutter/private:flutter_pub_git.bzl", "fetch_git_package")
 load(":store.bzl", "pod_store")
 
 visibility(["//flutter/private/apple_model/..."])
@@ -96,8 +97,13 @@ def _check_tree(ctx, top, shown):
                 fail("apple_model: %s of the Flutter SDK holds the build file %s; its sources cannot be read as one package (%s)" % (shown, child.basename, ctx.attr.model))
     fail("apple_model: %s holds more directories than these rules walk" % ctx.name)
 
-def _fetch(ctx, fetch):
-    """Fetches the source into `src`."""
+def fetch_pod_source(ctx, fetch):
+    """Fetches one pod source into `src`.
+
+    Args:
+        ctx: The repository context.
+        fetch: Decoded `fetch` JSON dict (`kind` and source-specific fields).
+    """
     if fetch["kind"] == "flutter_sdk":
         # A plugin of the Flutter SDK (integration_test): linked from the SDK's packages, which the
         # Flutter toolchain of the build already has, as the Android model links its project.
@@ -112,6 +118,18 @@ def _fetch(ctx, fetch):
         # Only a source with git submodules comes here: CocoaPods clones it the same way.
         git_repo(ctx, ctx.path("src"))
         ctx.delete("src/.git")
+        return
+    if fetch["kind"] == "pub_git":
+        fetch_git_package(
+            ctx,
+            package_name = fetch["package"],
+            version = fetch.get("version", ""),
+            url = fetch["url"],
+            resolved_ref = fetch["resolved_ref"],
+            path = ".",
+            rule = "apple_model",
+            output = "src",
+        )
         return
     pinned_download_and_extract(
         ctx,
@@ -143,7 +161,7 @@ def flattened_root(children, appledouble):
 
 def _pod_root(ctx, fetch):
     """Returns the directory CocoaPods calls the pod's root."""
-    if fetch["kind"] != "git" and fetch.get("flatten"):
+    if fetch["kind"] not in ("git", "pub_git") and fetch.get("flatten"):
         root = flattened_root(ctx.path("src").readdir(), system_tar(fetch))
         if root:
             return "src/" + root
@@ -152,7 +170,7 @@ def _pod_root(ctx, fetch):
 def _pod_source_impl(ctx):
     spec = json.decode(ctx.attr.spec)
     fetch = json.decode(ctx.attr.fetch)
-    _fetch(ctx, fetch)
+    fetch_pod_source(ctx, fetch)
     top = _pod_root(ctx, fetch)
     if fetch["kind"] != "flutter_sdk":
         _clean_tree(ctx, "src", system_tar(fetch))
@@ -182,7 +200,7 @@ pod_source = repository_rule(
     implementation = _pod_source_impl,
     attrs = {
         "commit": attr.string(doc = "For a git source: the commit the pin resolved the tag to."),
-        "fetch": attr.string(mandatory = True, doc = "JSON: how the source is fetched (`kind`, and for an archive `url`, `sha256`, `type`, `strip_prefix`, `flatten`; for a plugin of the Flutter SDK, `kind` `flutter_sdk` and its `package`)."),
+        "fetch": attr.string(mandatory = True, doc = "JSON: how the source is fetched (`kind`, and for an archive `url`, `sha256`, `type`, `strip_prefix`, `flatten`; for a git pub plugin, `kind` `pub_git`, `package`, `url`, `resolved_ref` and `version`; for a plugin of the Flutter SDK, `kind` `flutter_sdk` and its `package`)."),
         "init_submodules": attr.bool(doc = "For a git source, as `git_repository`."),
         "model": attr.string(mandatory = True, doc = "The pin file, for messages."),
         "recursive_init_submodules": attr.bool(doc = "For a git source, as `git_repository`."),

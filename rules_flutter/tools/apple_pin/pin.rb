@@ -57,6 +57,7 @@ require 'fileutils'
 require 'json'
 require 'open3'
 require 'shellwords'
+require 'uri'
 require 'yaml'
 
 locked_gems = Bundler::LockfileParser.new(File.read(PIN_LOCK)).specs.to_h { |s| [s.name, s.version.to_s] }
@@ -294,6 +295,44 @@ fetch_seconds = Time.now - started - install_seconds
 # ---------------------------------------------------------------------------
 # 2. Pub packages behind local pods (`:path` into the pub cache).
 
+def normalize_git_path(raw)
+  return nil if raw.nil?
+
+  s = raw.to_s.strip.tr('\\', '/')
+  s = s.delete_prefix('./') while s.start_with?('./')
+  s = s.delete_suffix('/') while s.end_with?('/')
+  s.empty? || s == '.' ? nil : s
+end
+
+def git_url(raw, app_dir)
+  url = raw.to_s.strip
+  return url if url.empty?
+
+  if url.start_with?('file://')
+    path = begin
+      URI(url).path
+    rescue URI::InvalidURIError
+      nil
+    end
+    if path && File.exist?(path)
+      r = rooted(path)
+      return r unless r.start_with?('abs:')
+    end
+    return url
+  end
+  return url if url.include?('://')
+
+  colon = url.index(':')
+  slash = url.index('/')
+  return url if colon && colon > 1 && (slash.nil? || colon < slash)
+
+  expanded = File.expand_path(url, app_dir.to_s)
+  r = File.exist?(expanded) ? rooted(expanded) : nil
+  return r if r && !r.start_with?('abs:')
+
+  url
+end
+
 pub_lock = YAML.safe_load((app_dir + 'pubspec.lock').read)['packages']
 plugins_file = app_dir + '.flutter-plugins-dependencies'
 plugins = plugins_file.exist? ? JSON.parse(plugins_file.read).dig('plugins', 'ios') || [] : []
@@ -304,6 +343,11 @@ pub_packages = plugins.to_h do |plugin|
   if locked['source'] == 'hosted'
     entry['sha256'] = description['sha256']
     entry['archive'] = "#{description['url']}/api/archives/#{description['name']}-#{locked['version']}.tar.gz"
+  elsif locked['source'] == 'git'
+    entry['url'] = git_url(description['url'], app_dir)
+    entry['resolved-ref'] = description['resolved-ref']
+    git_path = normalize_git_path(description['path'])
+    entry['path'] = git_path if git_path
   end
   [plugin['name'], entry]
 end
