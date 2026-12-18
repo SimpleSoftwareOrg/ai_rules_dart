@@ -78,6 +78,7 @@ load(":ios_integration_test_test.bzl", "ios_integration_test_test_suite")
 load(":ios_model_diagnostics_test.bzl", "ios_model_diagnostics_test_suite")
 load(":ios_plugin_deps_test.bzl", "ios_plugin_deps_test_suite")
 load(":ios_split_debug_assets_test.bzl", "ios_split_debug_assets_test_suite")
+load(":ios_store_check_test.bzl", "ios_store_check_test_suite")
 load(":ios_test.bzl", "ios_apple_plugin_test_suite", "ios_test_suite")
 load(":ipad_app_icon_test.bzl", "ipad_app_icon_test_suite")
 load(":kernel_manifest_test.bzl", "kernel_manifest_test_suite")
@@ -285,6 +286,8 @@ define_flagfiles_test_suite(name = "define_flagfiles_test")
 defines_files_test_suite(name = "defines_files_test")
 
 ios_test_suite(name = "ios_test")
+
+ios_store_check_test_suite(name = "ios_store_check_test")
 
 ios_split_debug_assets_test_suite(name = "ios_split_debug_assets_test")
 
@@ -639,6 +642,7 @@ _FLUTTER_STARLARK_DATA = [
     "//flutter/private:android_emulator_snapshot_bzl",
     "//flutter/private:build_settings",
     "//flutter/private:flutter_pub",
+    "//flutter/private:ios_store_check",
     "//flutter/private:swiftpm_resource_bundle",
     "//flutter/private:swiftpm_swift_header.bzl",
     "//flutter/private:swiftpm_unsupported",

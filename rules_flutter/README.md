@@ -1187,6 +1187,22 @@ flutter_ios_simulator_build_test(
 )
 ```
 
+#### Checking an iOS app for the App Store
+
+Add `flutter_ios_store_check_test` beside your iOS app target to catch common App Store submission mistakes before uploading — template `AppIcon.appiconset` icons, template `LaunchImage.imageset` splash images, wrong icon pixel dimensions, a `com.example` bundle identifier, or missing `CFBundleDisplayName` / `CFBundleShortVersionString` / `CFBundleVersion` / `MinimumOSVersion` keys:
+
+```starlark
+load("@rules_flutter//flutter:ios.bzl", "flutter_ios_store_check_test")
+
+flutter_ios_store_check_test(
+    name = "store_check",
+    app = ":app_ios",
+    allow = ["launch_image"],  # waive individual checks if needed
+)
+```
+
+The rule builds `app` in the caller's configuration without forcing a device build, so it runs on simulator builds with no signing identity. Valid `allow` entries: `app_icon`, `bundle_id`, `display_name`, `icon_size`, `launch_image`, `minimum_os_version`, `version`.
+
 #### Symbols and crash reports
 
 Build with `--apple_generate_dsym` to emit `.dSYM` bundles alongside a release (or profile) iOS app for crash symbolication with `atos` or Crashlytics:

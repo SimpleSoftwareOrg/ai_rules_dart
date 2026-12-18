@@ -22,6 +22,7 @@
 @rules_flutter//flutter/private/tools:defines_files	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:extract_library_tags	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:generate_asset_manifest	exec build tool (AOT); outputs only, no CLI spawn
+@rules_flutter//flutter/private/tools:ios_store_check	test binary for flutter_ios_store_check_test; reads bundle Runfiles only, no CLI spawn
 @rules_flutter//flutter/private/tools:ipad_app_icon	exec build tool (AOT); copies app icon sets, outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:kernel_filter	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:macho_edit	exec build tool (AOT); outputs only, no CLI spawn
@@ -70,6 +71,7 @@
 @rules_flutter//flutter/private/tools:flutter_test_runner_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:generate_asset_manifest_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:ios_simulator_boot_test	Dart unit test; no CLI spawn
+@rules_flutter//flutter/private/tools:ios_store_check_test	Dart unit test over a temporary directory; no CLI spawn
 @rules_flutter//flutter/private/tools:ipad_app_icon_test	Dart unit test over a temporary directory; no CLI spawn
 @rules_flutter//flutter/private/tools:kernel_define_flagfiles_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:kernel_filter_test	Dart unit test; no CLI spawn

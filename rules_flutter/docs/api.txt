@@ -481,6 +481,9 @@
 @rules_flutter//flutter:ios.bzl flutter_ios_simulator_build_test param targets mandatory
 @rules_flutter//flutter:ios.bzl flutter_ios_simulator_debug_app attr app LABEL mandatory
 @rules_flutter//flutter:ios.bzl flutter_ios_simulator_debug_app rule
+@rules_flutter//flutter:ios.bzl flutter_ios_store_check_test attr allow STRING_LIST default=[]
+@rules_flutter//flutter:ios.bzl flutter_ios_store_check_test attr app LABEL mandatory
+@rules_flutter//flutter:ios.bzl flutter_ios_store_check_test test_rule
 @rules_flutter//flutter:ios.bzl flutter_ios_xcframeworks function [experimental]
 @rules_flutter//flutter:ios.bzl flutter_ios_xcframeworks kwarg device_app_framework LABEL mandatory [experimental]
 @rules_flutter//flutter:ios.bzl flutter_ios_xcframeworks kwarg device_registrant LABEL mandatory [experimental]
