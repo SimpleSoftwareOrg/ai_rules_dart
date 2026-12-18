@@ -53,6 +53,10 @@ Output directory structure:
         flutter_assets/          (fonts, images, shaders, asset manifest)
         icudtl.dat               (ICU internationalization data)
 
+Run the compiled app directly on a Linux host with:
+    bazel run //:my_linux_app -- --some-app-argument
+Use `args = [...]` on the target for default CLI arguments, or `flutter_dev` for hot reload.
+
 Cross-compilation: build from macOS/Windows for Linux with:
     bazel build //target --platforms=@rules_flutter//flutter/platforms:linux_x64
 """

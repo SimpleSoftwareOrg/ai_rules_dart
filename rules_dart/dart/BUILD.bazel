@@ -347,6 +347,7 @@ bzl_library(
         "//dart/private:dart_analysis_test",
         "//dart/private:dart_analyze_aspect",
         "//dart/private:dart_binary",
+        "//dart/private:dart_binary_bundle",
         "//dart/private:dart_code_asset",
         "//dart/private:dart_fix",
         "//dart/private:dart_format",

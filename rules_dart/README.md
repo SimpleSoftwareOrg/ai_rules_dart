@@ -99,6 +99,7 @@ bazel test //...
 | Web / JS / WASM                  | [Web compilation](#web-compilation)                                                                                                                                                |
 | Native / FFI assets              | [Build hooks](docs/pub.md#build-hooks), [Recorded uses and link hooks](#recorded-uses-and-link-hooks), [`e2e/ext_exemplar/`](e2e/ext_exemplar/)                                    |
 | Gazelle                          | [BUILD file generation with Gazelle](#build-file-generation-with-gazelle)                                                                                                          |
+| Shipping a binary                | [Ship a program](#ship-a-program)                                                                                                                                                  |
 | Coming from `dart` CLI           | [Command mapping and coding-agent notes](docs/cli-parity.md)                                                                                                                       |
 
 ## Contents
@@ -121,6 +122,7 @@ bazel test //...
   - [Static analysis and formatting](#static-analysis-and-formatting)
   - [Web compilation](#web-compilation)
   - [Recorded uses and link hooks](#recorded-uses-and-link-hooks)
+  - [Ship a program](#ship-a-program)
 - [Examples](#examples)
 - [History and thanks](#history-and-thanks)
 
@@ -1834,6 +1836,34 @@ id in `data_assets`, since Bazel names every output before the hooks run; the
 build fails if a hook emits a different set, or if it fails itself, with the
 hook's message. Pub packages that ship a link hook get `link_hook` set by
 `pub.from_lock()`.
+
+## Ship a program
+
+A `dart_binary` in `exe` mode (`compile_mode = "exe"`, or `auto` under `-c opt`) produces a single native executable only as long as it uses no native libraries. Once a package adds a build hook or `dart_code_asset`, those shared libraries live in Bazel runfiles, so copying the binary alone out of `bazel-bin` breaks at run time. Use `dart_binary_bundle` to assemble a standalone folder matching `dart build cli`:
+
+```starlark
+load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_binary_bundle")
+
+dart_binary(
+    name = "server",
+    compile_mode = "exe",
+    main = "bin/server.dart",
+    deps = ["@pub_deps//:sqlite3"],
+)
+
+dart_binary_bundle(
+    name = "server_bundle",
+    binary = ":server",
+)
+```
+
+Building `bazel build //:server_bundle` (with `-c opt` when `server` uses `compile_mode = "auto"`) outputs one directory `server_bundle/` ready for `pkg_tar`, container image layers, or `cp -rL`:
+
+- **`bin/<exe>`** — the compiled binary (`server`, or `server.exe` on Windows), recompiled when needed so native assets resolve relative paths in `../lib/<file>`. For `compile_mode = "aot-snapshot"`, `bin/` holds `<exe>.aot` and the matching `dartaotruntime` beside it.
+- **`lib/<libraries>`** — every bundled dynamic library (`.so`, `.dylib`, or `.dll`). Programs without bundled native libraries omit `lib/` and contain only `bin/`.
+- **`share/<path>`** — emitted only when `include_data = True` is set, carrying the binary's `data` files.
+
+`dart_binary_bundle` refuses `kernel`, `jit-snapshot`, or `auto` outside `-c opt` (`dart_binary_bundle needs compile_mode = "exe"; build with -c opt`).
 
 ## Examples
 
