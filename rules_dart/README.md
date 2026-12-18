@@ -421,6 +421,18 @@ in `.bazelrc` to skip registering VM module actions and `DartKernelInfo` on
 `dart_library` targets (pure-Dart `dart_binary` and `dart_test` targets still
 compile needed VM modules on demand through `dart_kernel_module_aspect`).
 
+A `dart_test` compiles its closure with `dart.vm.product = false`, as `dart
+test` runs on the non-product VM. By default it does so by moving its whole
+closure to a configuration of its own, so a library below a test and a binary
+is analyzed, import-checked and linted twice. Experimental: `common
+--@rules_dart//dart:test_module_aspect` in `.bazelrc` keeps the closure in the
+binaries' configuration and compiles only the test's modules once more, under
+`_test_vm/` (`dart_test_module_aspect`), so the rest is done once. With it on,
+build a custom `package:test` runner with `dart_test_runner_binary`
+(`@rules_dart//dart:utils.bzl`), which takes the attributes of `dart_binary`:
+a `dart_binary` runner links product modules. The runners that `dart_pub`
+generates already use it.
+
 ### Running snapshots and split debug info
 
 A `dart_binary(compile_mode = "aot-snapshot")` or
