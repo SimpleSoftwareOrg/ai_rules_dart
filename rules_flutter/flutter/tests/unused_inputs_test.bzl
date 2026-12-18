@@ -16,6 +16,9 @@ dependant.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/internal:utils.bzl", "BIG_MODULE_MIN_SOURCES", "KEEP_MODULE_MIN_SOURCES")
 load("//flutter/private:app_entrypoint.bzl", "APP_SCHEME")
 load("//flutter/private:flutter_kernel_module.bzl", "FlutterKernelModuleInfo", "closed_dep_outline_inputs", "closed_dep_static_outlines", "flutter_kernel_module_action", "flutter_kernel_module_aspect", "publish_outline")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
@@ -87,7 +90,7 @@ def _fake_args(added):
     # pairs, so tests can assert both forwarded flags and multi-root values.
     # `add_all(..., before_each = flag)` also records a `struct(before_each, values)`.
     return struct(
-        add = lambda *a, **_kw: added.append(a[0] if len(a) == 1 else a),
+        add = lambda *a, **_kw: added.append((a[0].path if hasattr(a[0], "path") else a[0]) if len(a) == 1 else a),
         add_all = lambda *a, **kw: _record_add_all(added, *a, **kw),
         set_param_file_format = lambda *a, **_kw: None,
         use_param_file = lambda *a, **_kw: None,
@@ -657,6 +660,7 @@ def _module_execution_requirements_test_impl(ctx):
             expected_reqs = {} if "manual" in tags else {
                 "supports-workers": "1",
                 "requires-worker-protocol": "proto",
+                "supports-path-mapping": "1",
             }
             asserts.equals(
                 env,
@@ -669,8 +673,77 @@ def _module_execution_requirements_test_impl(ctx):
             asserts.equals(env, ["output", "progress_message", "target_file"], sorted(s.keys()), "publish_outline symlink carries no execution_requirements")
     return unittest.end(env)
 
+def _worker_startup_args_test_impl(ctx):
+    """Both `DartKernel` and `DartKernelBig` pass pool heap/RSS limits and keep thresholds."""
+    env = unittest.begin(ctx)
+    for count, expected_mnemonic, expected_flags in [
+        (1, "DartKernel", ["--old_gen_heap_size=1536", "module_compiler.aot", "--evict-others-above-mb=1024", "--max-rss-mb=1536", "--keep-module-min-sources=0"]),
+        (BIG_MODULE_MIN_SOURCES, "DartKernelBig", ["--old_gen_heap_size=3072", "module_compiler.aot", "--evict-others-above-mb=2048", "--max-rss-mb=3072", "--keep-module-min-sources=%d" % KEEP_MODULE_MIN_SOURCES]),
+    ]:
+        added = []
+        runs = []
+        fake_ctx = struct(
+            label = struct(name = "mod_target", package = "app/foo"),
+            attr = struct(tags = [], _kernel_module = None),
+            executable = struct(_kernel_module = _fake_file("kernel_module.dill")),
+            actions = struct(
+                declare_file = lambda name, **_kw: _fake_file("bazel-out/bin/fake/" + name),
+                write = lambda **_kw: None,
+                args = lambda: _fake_args(added),
+                run = lambda **kw: runs.append(kw),
+            ),
+        )
+        fake_tools = struct(
+            dart = _fake_file("dart"),
+            dartvm = _fake_file("dartvm"),
+            runtime_files = None,
+            dartaotruntime = _fake_file("dartaotruntime"),
+            module_compiler = _fake_file("module_compiler.aot"),
+            platform_dill = _fake_file("platform_strong.dill"),
+            libraries_json = _fake_file("libraries.json"),
+            version = "3.13.5",
+        )
+        flutter_kernel_module_action(
+            ctx = fake_ctx,
+            tools = fake_tools,
+            module = struct(
+                sources = [struct(uri = "package:foo/f%d.dart" % i, file = _fake_file("f%d.dart" % i)) for i in range(count)],
+                packages = [],
+                dep_kmods = depset(),
+                output = _fake_file("out/mod.flutter.kmod"),
+                koutline = None,
+                closed_outline = False,
+                extra_inputs = None,
+                closure_excluded = None,
+                library_digests = None,
+                dep_library_digests = (),
+            ),
+            options = struct(
+                defines = [],
+                define_file = None,
+                exclude_non_sources = True,
+                droppable = True,
+                target = "flutter",
+                platform_dill = fake_tools.platform_dill,
+                libraries_json = None,
+                libraries_platform = None,
+                extra_libraries = ["ui", "nativewrappers"],
+                scheme = APP_SCHEME,
+                extra_frontend_flags = [],
+                native_assets = None,
+                unused_inputs = False,
+            ),
+        )
+        asserts.equals(env, 1, len(runs))
+        asserts.equals(env, expected_mnemonic, runs[0]["mnemonic"])
+        asserts.equals(env, "1", runs[0]["execution_requirements"].get("supports-path-mapping"))
+        startup = [v.path if hasattr(v, "path") else v for v in added if type(v) == "string" or hasattr(v, "path")]
+        asserts.equals(env, expected_flags, startup[:len(expected_flags)], "unexpected startup flags for %s" % expected_mnemonic)
+    return unittest.end(env)
+
 _outline_publish_execution_requirements_test = unittest.make(_outline_publish_execution_requirements_test_impl)
 _module_execution_requirements_test = unittest.make(_module_execution_requirements_test_impl)
+_worker_startup_args_test = unittest.make(_worker_startup_args_test_impl)
 
 def unused_inputs_test_suite(name):
     """Defines tests for the kernel `unused_inputs_list` wiring.
@@ -690,6 +763,7 @@ def unused_inputs_test_suite(name):
         _static_inputs_test,
         _outline_publish_execution_requirements_test,
         _module_execution_requirements_test,
+        _worker_startup_args_test,
     )
     _entry_unused_inputs_test(
         name = name + "_entry",

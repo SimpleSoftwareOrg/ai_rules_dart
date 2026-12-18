@@ -1073,10 +1073,18 @@ def _kmod_args(args, request):
         args.add_all(request.direct_packages, before_each = "--direct-package")
         args.add_all(request.refused_libraries, before_each = "--refused-library")
 
-# Over this many megabytes after a request, a module compiler worker drops
-# the front-end states of other targets and environments, never the one in
-# use (see `--evict-others-above-mb` in `tools/module_compiler.dart`).
-_MODULE_COMPILER_EVICT_OTHERS_ABOVE_MB = 2048
+# Over these megabytes after a request, a module compiler worker drops
+# idle kept modules and the front-end states of other targets and environments,
+# never the one in use (`--evict-others-above-mb`), or drops even the active
+# state when over the hard limit (`--max-rss-mb`). `dartaotruntime` gets
+# `--old_gen_heap_size` in MB per mnemonic pool.
+_SMALL_EVICT_OTHERS_ABOVE_MB = 1024
+_SMALL_MAX_RSS_MB = 1536
+_SMALL_OLD_GEN_HEAP_MB = 1536
+
+_BIG_EVICT_OTHERS_ABOVE_MB = 2048
+_BIG_MAX_RSS_MB = 3072
+_BIG_OLD_GEN_HEAP_MB = 3072
 
 # A module of at least `KEEP_MODULE_MIN_SOURCES` sources is one the worker keeps
 # for its next request (the worker's `--keep-module-min-sources`, which
@@ -1105,18 +1113,63 @@ def kernel_mnemonic(sources):
     return "DartKernelBig" if len(sources) >= BIG_MODULE_MIN_SOURCES else "DartKernel"
 
 def kernel_keep_args(mnemonic):
-    """The worker's startup flag for the keep threshold of a `DartKernelBig` action.
+    """The worker's startup flag for the keep threshold of a module action.
 
-    A small module's action is left as it was (the worker's default is the same
-    number), so its key does not change and no cache entry is lost.
+    `DartKernelBig` keeps modules of at least `KEEP_MODULE_MIN_SOURCES` sources;
+    `DartKernel` passes `--keep-module-min-sources=0` so medium modules do not
+    pin front-end state in the small-module worker pool.
 
     Args:
       mnemonic: The action's mnemonic, from `kernel_mnemonic`.
 
     Returns:
-      A list: the flag, from `KEEP_MODULE_MIN_SOURCES`, for `DartKernelBig`; else none.
+      A list: `["--keep-module-min-sources=..."]` for the pool.
     """
-    return ["--keep-module-min-sources=%d" % KEEP_MODULE_MIN_SOURCES] if mnemonic == "DartKernelBig" else []
+    return ["--keep-module-min-sources=%d" % (KEEP_MODULE_MIN_SOURCES if mnemonic == "DartKernelBig" else 0)]
+
+def kernel_worker_vm_flags(mnemonic):
+    """VM flags passed before `module_compiler` to `dartaotruntime`.
+
+    Args:
+      mnemonic: The action's mnemonic, from `kernel_mnemonic`.
+
+    Returns:
+      A list of VM flags (`--old_gen_heap_size=...`).
+    """
+    mb = _BIG_OLD_GEN_HEAP_MB if mnemonic == "DartKernelBig" else _SMALL_OLD_GEN_HEAP_MB
+    return ["--old_gen_heap_size=%d" % mb]
+
+def kernel_worker_flags(mnemonic):
+    """Default worker flags passed after `module_compiler`.
+
+    Args:
+      mnemonic: The action's mnemonic, from `kernel_mnemonic`.
+
+    Returns:
+      A list of worker RSS and module-keep flags.
+    """
+    is_big = mnemonic == "DartKernelBig"
+    return [
+        "--evict-others-above-mb=%d" % (_BIG_EVICT_OTHERS_ABOVE_MB if is_big else _SMALL_EVICT_OTHERS_ABOVE_MB),
+        "--max-rss-mb=%d" % (_BIG_MAX_RSS_MB if is_big else _SMALL_MAX_RSS_MB),
+    ] + kernel_keep_args(mnemonic)
+
+def kernel_worker_startup_args(ctx, tool, mnemonic):
+    """A kernel worker's startup arguments: VM flags, the tool `File`, then worker flags.
+
+    Args:
+      ctx: The rule context.
+      tool: The `module_compiler` snapshot `File` (kept as a `File` for path mapping).
+      mnemonic: The action's mnemonic, from `kernel_mnemonic`.
+
+    Returns:
+      An `Args` object for the worker startup flags.
+    """
+    args = ctx.actions.args()
+    args.add_all(kernel_worker_vm_flags(mnemonic))
+    args.add(tool)
+    args.add_all(kernel_worker_flags(mnemonic))
+    return args
 
 def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
     """Compiles one module with the SDK's module compiler.
@@ -1205,14 +1258,13 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
     ctx.actions.run(
         executable = tools.dartaotruntime,
         # The startup arguments name the SDK's compiler, so every module of one
-        # SDK shares a worker. Bazel sends each request's arguments through the
-        # params file. A worker over its memory budget after a request drops
-        # what it keeps for other targets and environments, and keeps the
-        # state in use: at about 60k files one state is 1-3 GB, and every
-        # flavour shares the pool. A user's
-        # `--worker_extra_flag=DartKernel=--evict-others-above-mb=N` comes
-        # later and wins; `--max-rss-mb=N` drops the state in use too.
-        arguments = [_startup_args(ctx, tools.module_compiler, ["--evict-others-above-mb=%d" % _MODULE_COMPILER_EVICT_OTHERS_ABOVE_MB] + kernel_keep_args(mnemonic)), args],
+        # SDK shares a worker per mnemonic pool (`DartKernel` vs `DartKernelBig`).
+        # Bazel sends each request's arguments through the params file. A
+        # worker over `--evict-others-above-mb` drops idle kept modules and other
+        # targets/environments; over `--max-rss-mb` it drops the active state
+        # too. A user's `--worker_extra_flag=DartKernel=--max-rss-mb=N` comes
+        # later and wins.
+        arguments = [kernel_worker_startup_args(ctx, tools.module_compiler, mnemonic), args],
         inputs = depset(
             direct = direct_inputs,
             transitive = [inputs.dep_kmods] + ([inputs.extra_inputs] if inputs.extra_inputs else []) + dep_digest_inputs,
@@ -2194,10 +2246,3 @@ def _dirname(f):
 
 def _root_path(f):
     return f.root.path
-
-def _startup_args(ctx, tool, flags):
-    """A worker's startup arguments: the tool File (which path mapping can map), then `flags`."""
-    args = ctx.actions.args()
-    args.add(tool)
-    args.add_all(flags)
-    return args

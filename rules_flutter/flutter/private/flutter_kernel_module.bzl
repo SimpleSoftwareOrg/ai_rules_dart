@@ -35,11 +35,11 @@ load(
     "duplicated_source_owners",
     "entry_point_library",
     "entry_sources_from_library",
-    "kernel_keep_args",
     "kernel_link_action",
     "kernel_mnemonic",
     "kernel_package_config",
     "kernel_packages_consistent",
+    "kernel_worker_startup_args",
     "library_module_source",
     "no_kernel_module",
     "owned_package_records",
@@ -269,9 +269,10 @@ def _module_roots(ctx, files):
         files: The Files the compile reads, the target's own (bounded).
 
     Returns:
-        The list of exec-root-relative root directories, `.` for the exec root;
-        empty when there is no file (the compiler then uses its working
-        directory, the exec root).
+        `(gen_files, has_source)` where `gen_files` has one generated `File` per
+        distinct `APP_SCHEME` output directory (passed via `map_each` so path
+        mapping rewrites each directory) and `has_source` is True when any
+        source file is read from `.`.
     """
     seen = {}
     for f in files:
@@ -284,8 +285,16 @@ def _module_roots(ctx, files):
         if f.is_source:
             source = True
         else:
-            generated[app_scheme_location(f).root] = True
-    return generated.keys() + (["."] if source else [])
+            root = app_scheme_location(f).root
+            if root not in generated:
+                generated[root] = f
+    return generated.values(), source
+
+def _app_scheme_root(f):
+    return app_scheme_location(f).root
+
+def _dirname(f):
+    return f.dirname
 
 def _kernel_module_inputs(ctx, sources, output, extra_inputs, packages, scheme):
     """Dedups sources and names what the compile reads; returns `(sources, package_config, roots, records)`.
@@ -335,7 +344,10 @@ def _kernel_module_base_args(ctx, package_config, roots, records, platform, opti
     args.add("--packages-file", package_config)
     if records != None:
         add_package_records(args, records)
-    args.add_all(roots, before_each = "--multi-root")
+    gen_files, has_source = roots
+    args.add_all(gen_files, before_each = "--multi-root", map_each = _app_scheme_root, expand_directories = False)
+    if has_source:
+        args.add_all(["."], before_each = "--multi-root")
     args.add("--multi-root-scheme", options.scheme)
 
     # The defines file first: a `-D` of the same key (the target's own defines, the global flag) wins, as in the
@@ -360,9 +372,11 @@ def _kernel_module_source_args(args, module, excluded, unused_inputs_list, optio
     """
     args.add_all(module.dep_kmods, before_each = "--input-kmod", expand_directories = False)
     add_module_source_args(args, module.sources, unused_inputs_list != None)
-    args.add("--output", module.output.path)
+
+    # Directories/files passed directly as Files so Bazel's path mapping maps them.
+    args.add_all([module.output], before_each = "--output", expand_directories = False)
     if module.koutline != None:
-        args.add("--output-outline", module.koutline.path)
+        args.add_all([module.koutline], before_each = "--output-outline", expand_directories = False)
         if getattr(module, "closed_outline", False) == "static":
             args.add("--static-outline")
         elif getattr(module, "closed_outline", False):
@@ -499,9 +513,6 @@ def _closed_outline_fields(outline_inputs, static_outlines = None):
         fields["static_outlines"] = static_outlines
     return fields
 
-def _fixup_dep_args(dep):
-    return ["--fixup-dep", dep.outline.path, dep.marker.path, dep.shared_outline.path]
-
 def _add_fixup_args(args, fixup):
     """Appends a per-flavour fix-up's flags (`flavour_module_kernels`) to `args`.
 
@@ -511,13 +522,20 @@ def _add_fixup_args(args, fixup):
     shared = fixup.shared
     args.add("--fixup-of")
     args.add_all([shared.kmod, shared.koutline, shared.excluded, shared.unused, shared.env_record], expand_directories = False)
-    args.add(shared.library_digests.root if shared.library_digests != None else "")
+    if shared.library_digests != None:
+        args.add_all(shared.library_digests.files[:1], map_each = _dirname)
+    else:
+        args.add("")
     args.add("--fixup-marker", fixup.marker)
-    args.add_all(fixup.deps, map_each = _fixup_dep_args)
-    for outline, root in fixup.dep_digests:
+
+    # lint-allow: depset-flatten terminal: flavour fix-up is an app-level terminal step and passes Files for path mapping
+    for dep in fixup.deps.to_list():
+        args.add("--fixup-dep")
+        args.add_all([dep.outline, dep.marker, dep.shared_outline], expand_directories = False)
+    for outline, shared_digests in fixup.dep_digests:
         args.add("--fixup-dep-digests")
-        args.add(outline.path)
-        args.add(root)
+        args.add_all([outline], expand_directories = False)
+        args.add_all(shared_digests.files[:1], map_each = _dirname)
 
 def flutter_kernel_module_action(ctx, tools, module, options):
     """Compiles one Flutter kernel module, reading its sources in place.
@@ -622,11 +640,9 @@ def flutter_kernel_module_action(ctx, tools, module, options):
     ctx.actions.run(
         # The module compiler of the Dart SDK inside Flutter, run by that SDK's `dartaotruntime`.
         executable = tools.dartaotruntime,
-        # As rules_dart's module action: above 2048 MB a worker drops the state
-        # of other flavours and keeps the one in use. A user's
-        # `--worker_extra_flag=DartKernel=--evict-others-above-mb=N` comes later
-        # and wins; `--max-rss-mb=N` drops the state in use too.
-        arguments = [tools.module_compiler.path, "--evict-others-above-mb=2048"] + kernel_keep_args(mnemonic) + [args],
+        # Uses the same startup args and path-mapping support as rules_dart's
+        # `kernel_module_action` so Dart and Flutter modules share worker pools.
+        arguments = [kernel_worker_startup_args(ctx, tools.module_compiler, mnemonic), args],
         inputs = depset(
             direct = direct_inputs,
             transitive = [module.dep_kmods] + ([module.extra_inputs] if module.extra_inputs else []) +
@@ -642,6 +658,7 @@ def flutter_kernel_module_action(ctx, tools, module, options):
         execution_requirements = {} if _is_manual(ctx) else {
             "supports-workers": "1",
             "requires-worker-protocol": "proto",
+            "supports-path-mapping": "1",
         },
         toolchain = None,
     )
@@ -1603,7 +1620,7 @@ def _flavour_fixup(ctx, node, part, env, dep_outlines, deps):
                 shared = part.shared,
                 marker = marker,
                 deps = depset(order = "postorder", transitive = [d.fixup_deps for d in deps]),
-                dep_digests = [(d.library_digests.koutline, d.shared_digests.root) for d in digest_deps],
+                dep_digests = [(d.library_digests.koutline, d.shared_digests) for d in digest_deps],
                 inputs = depset(
                     [part.shared.kmod, part.shared.koutline, part.shared.excluded, part.shared.unused, part.shared.env_record] +
                     (list(part.shared.library_digests.files) if part.shared.library_digests != None else []),
