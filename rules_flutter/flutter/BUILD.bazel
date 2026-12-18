@@ -2,6 +2,7 @@ load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_flag", "string_list_flag")
 load("//flutter/private:build_settings.bzl", "dart_defines_flag")
 load("//flutter/private:flutter_pub.bzl", "flutter_pub")
+load("//flutter/private:flutter_sdk_cli.bzl", "flutter_sdk_cli")
 
 # This is the target rule authors should put in their "toolchains"
 # attribute in order to get a runtime for the correct platform.
@@ -222,6 +223,17 @@ flutter_pub(
     visibility = ["//visibility:public"],
 )
 
+# Stock `flutter` CLI matching the pinned Flutter release, downloaded and verified
+# on first `bazel run` into the per-user cache (`$XDG_CACHE_HOME/rules_flutter/sdk/<version>`):
+#
+#   bazel run @rules_flutter//flutter:flutter -- --version
+#
+# Never downloads during `bazel build //...`.
+flutter_sdk_cli(
+    name = "flutter",
+    visibility = ["//visibility:public"],
+)
+
 # The local dev-loop Bazel settings a consumer imports or copies; see README.md.
 exports_files(
     [
@@ -297,6 +309,7 @@ bzl_library(
         "//flutter/internal:repositories",
         "//flutter/private:artifact_urls",
         "//flutter/private:flutter_assets_tool_repo",
+        "//flutter/private:flutter_cli_sdk_repo",
         "//flutter/private:flutter_l10n_repo",
         "//flutter/private:flutter_pub_apple_swiftpm",
         "//flutter/private:flutter_pub_apple_swiftpm_repo",

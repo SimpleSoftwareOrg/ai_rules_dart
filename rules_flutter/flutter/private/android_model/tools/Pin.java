@@ -69,6 +69,8 @@ public final class Pin {
     String ignoredPlugins = "";
     String ignoredTasks = "";
     String init = null;
+    String pubGetHelper = null;
+    String cliInfo = null;
     boolean check = false;
     List<String> gradleArgs = new ArrayList<>();
     List<String> extraInits = new ArrayList<>();
@@ -81,10 +83,12 @@ public final class Pin {
         case "--ignored-plugins": ignoredPlugins = args[++i]; break;
         case "--ignored-tasks": ignoredTasks = args[++i]; break;
         case "--init": init = args[++i]; break;
+        case "--pub-get-helper": pubGetHelper = args[++i]; break;
+        case "--cli-info": cliInfo = args[++i]; break;
         case "--init-extra": extraInits.add(args[++i]); break;
         case "--check": check = true; break;
         case "--": gradleArgs.addAll(Arrays.asList(args).subList(i + 1, args.length)); i = args.length; break;
-        default: die("unknown argument " + args[i] + " (known: --check, --variants a,b, -- <gradle arguments>; the pin target passes --app, --out, --init, --init-extra, --fallback, --ignored-plugins and --ignored-tasks)");
+        default: die("unknown argument " + args[i] + " (known: --check, --variants a,b, -- <gradle arguments>; the pin target passes --app, --out, --init, --pub-get-helper, --cli-info, --init-extra, --fallback, --ignored-plugins and --ignored-tasks)");
       }
     }
     List<String> extraInitArgs = List.of();
@@ -106,6 +110,18 @@ public final class Pin {
     Path local = android.resolve("local.properties");
     // `flutter pub get` writes what Gradle reads: the SDK paths, and the plugin list when there are plugins.
     Path config = appDir.resolve(".dart_tool").resolve("package_config.json");
+    if ((!Files.isRegularFile(local) || !Files.isRegularFile(config)) && !check && pubGetHelper != null) {
+      List<String> pubCmd = new ArrayList<>();
+      pubCmd.add(Paths.get(pubGetHelper).toAbsolutePath().normalize().toString());
+      pubCmd.add("--app-dir");
+      pubCmd.add(appDir.toString());
+      if (cliInfo != null) {
+        pubCmd.add("--cli-info");
+        pubCmd.add(Paths.get(cliInfo).toAbsolutePath().normalize().toString());
+      }
+      int pubRc = new ProcessBuilder(pubCmd).inheritIO().start().waitFor();
+      if (pubRc != 0) System.exit(pubRc);
+    }
     if (!Files.isRegularFile(local) || !Files.isRegularFile(config)) {
       die("run `flutter pub get` in " + appDir + " first: Gradle reads the plugin list and the SDK paths it writes");
     }
