@@ -3,6 +3,7 @@ load("@rules_dart//dart:defs.bzl", "dart_library", "dart_test")
 load("@rules_java//java:defs.bzl", "java_binary")
 load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
 load("//flutter/private:flutter_aot_target.bzl", "flutter_aot_target")
+load("//flutter/private/android_model:targets.bzl", "ANDROID_TOOL_JVM_FLAGS")
 load(":action_inputs_test.bzl", "action_inputs_test_suite")
 load(":agent_uris_test.bzl", "agent_uris_test_suite")
 load(":analysis_closure_shape_test.bzl", "analysis_closure_shape_test_suite")
@@ -219,6 +220,7 @@ java_binary(
         "//flutter/private/android_model/tools:WorkerLoop.java",
     ],
     javacopts = ["-XepDisableAllChecks"],
+    jvm_flags = ANDROID_TOOL_JVM_FLAGS,
     main_class = "rules_flutter.android.AppVersionWorkerHarness",
     tags = ["manual"],
 )

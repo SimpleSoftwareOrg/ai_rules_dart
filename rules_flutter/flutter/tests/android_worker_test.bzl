@@ -33,6 +33,7 @@ load(
     "rdf_version_text",
     "rdf_zip_part",
 )
+load("//flutter/private/android_model:targets.bzl", "ANDROID_TOOL_JVM_FLAGS")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
 visibility(["//flutter/tests/..."])
@@ -129,6 +130,20 @@ def _gradle_aar_requirements_test_impl(ctx):
     return unittest.end(env)
 
 _gradle_aar_requirements_test = unittest.make(_gradle_aar_requirements_test_impl)
+
+def _tool_jvm_flags_test_impl(ctx):
+    env = unittest.begin(ctx)
+    asserts.equals(
+        env,
+        ["-Xshare:auto", "-XX:+UseG1GC", "-Xmx1536m", "-Xss4m"],
+        ANDROID_TOOL_JVM_FLAGS,
+    )
+    asserts.true(env, "-XX:+UseG1GC" in ANDROID_TOOL_JVM_FLAGS)
+    asserts.true(env, "-Xmx1536m" in ANDROID_TOOL_JVM_FLAGS)
+    asserts.false(env, "-XX:+UseParallelGC" in ANDROID_TOOL_JVM_FLAGS)
+    return unittest.end(env)
+
+_tool_jvm_flags_test = unittest.make(_tool_jvm_flags_test_impl)
 
 def _action_by_mnemonic(env, actions, mnemonic):
     matches = [a for a in actions if a.mnemonic == mnemonic]
@@ -323,6 +338,7 @@ def android_worker_test_suite(name):
         name + "_unit",
         _worker_requirements_test,
         _gradle_aar_requirements_test,
+        _tool_jvm_flags_test,
     )
     tests = [":" + name + "_unit"]
     for suffix, target_suffix, mnemonics in cases:

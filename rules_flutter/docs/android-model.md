@@ -255,7 +255,9 @@ compiles with Kotlin 2.3/2.4 and fits `kotlinx-serialization-core` 1.7.x and new
 1.5.x and older runtimes built for pre-2.0 Kotlin compiler ABIs may not match `rules_kotlin`'s
 compiler plugin). In release builds, R8 reads the keep rules bundled in `kotlinx-serialization-core`
 (`META-INF/com.android.tools/r8/`) and AGP's default `Parcelable.CREATOR` rule. `rules_android` and
-`rules_jvm_external` are not used, and `rules_flutter` does not depend on them.
+`rules_jvm_external` are not used, and `rules_flutter` does not depend on them. The persistent `AndroidTool`
+worker JVM runs with `-XX:+UseG1GC -Xmx1536m` by default; pass `--jvmopt=-Xmx...` if a large R8 build needs a
+higher heap ceiling.
 
 The pin belongs to one Flutter version: the Java embedding and `libflutter.so` are Maven artifacts of
 that version's engine. A build whose Flutter SDK has another engine fails and says to pin again.
