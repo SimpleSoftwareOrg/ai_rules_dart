@@ -45,6 +45,16 @@ final class Host {
     }
   }
 
+  /// Where the stderr of [pid] goes (`/proc/<pid>/fd/2`), or null: a Bazel
+  /// worker's is `bazel-workers/[multiplex-]worker-<id>-<Mnemonic>.log`.
+  String? stderrPath(int pid) {
+    try {
+      return Link('$procRoot/$pid/fd/2').targetSync();
+    } on Object {
+      return null;
+    }
+  }
+
   /// The command line of [pid], or null when it has gone.
   List<String>? cmdline(int pid) {
     try {
@@ -221,7 +231,18 @@ bool _isDartExecutable(String base) => const {
 /// `DartAnalyzerSummaryBig`, `DartAnalyze`, `DartAnalyzerSummary`,
 /// `DartKernelBig`, `DartKernel`, `DartKernelLink`, `DartFormat`,
 /// `DartBuildRunner`, `AndroidTool`, `dart_child`, or `other`).
-String classifyProcess(List<String>? cmdline) {
+///
+/// A Bazel worker is classified by the mnemonic in the name of its log
+/// ([stderrPath], `worker-<id>-<Mnemonic>.log`), which is the pool it runs
+/// in; its flags are only a fallback, since a `.bazelrc` can give any pool any
+/// flag (`--keep-module-min-sources=0` is on every `DartKernel` worker since
+/// 1.1.0, and was read as `DartKernelBig`).
+String classifyProcess(List<String>? cmdline, {String? stderrPath}) {
+  final log = stderrPath == null
+      ? null
+      : RegExp(r'(?:^|[/\\])(?:multiplex-)?worker-\d+-(\w+)\.log$')
+            .firstMatch(stderrPath);
+  if (log != null) return log[1]!;
   if (cmdline == null || cmdline.isEmpty) return 'other';
   if (cmdline.any((a) => a.endsWith('A-server.jar'))) {
     return 'bazel_server';
@@ -247,8 +268,8 @@ String classifyProcess(List<String>? cmdline) {
   if (bases.any((b) => _matchesTool(b, 'module_compiler'))) {
     final big = cmdline.any(
       (a) =>
-          a.startsWith('--keep-module-min-sources=') ||
-          a.startsWith('--module-budget-mb='),
+          a.startsWith('--keep-module-min-sources=') &&
+          a != '--keep-module-min-sources=0',
     );
     return big ? 'DartKernelBig' : 'DartKernel';
   }
@@ -578,7 +599,7 @@ final class RssSampler {
         final args = host.cmdline(pid);
         acc = _byPid[pid] = _PidAcc(
           pid,
-          classifyProcess(args),
+          classifyProcess(args, stderrPath: host.stderrPath(pid)),
           _summarizeCmd(args),
         );
       }

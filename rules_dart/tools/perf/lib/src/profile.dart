@@ -154,6 +154,30 @@ final class AppProfile {
       sharedRate = 0.05,
       sharedPool = 12;
 
+  /// This profile with every file, package, importer and test count times
+  /// [f] (the shares stay those of the audited app; small packages keep their
+  /// average size), for a tier that fits a smaller machine.
+  AppProfile scaled(double f) {
+    int by(int n, int least) => max(least, (n * f).round());
+    return AppProfile(
+      seed: seed,
+      files: by(files, 1),
+      modelsFiles: by(modelsFiles, 2),
+      bigFiles: by(bigFiles, 2),
+      appFiles: by(appFiles, 2),
+      appMainFiles: by(appMainFiles, 2),
+      featureModules: by(featureModules, 1),
+      modelImporters: by(modelImporters, 1),
+      tests: by(tests, 0),
+      smallAverage: smallAverage,
+      filesPerDir: filesPerDir,
+      structure: structure,
+      names: names,
+      sharedRate: sharedRate,
+      sharedPool: sharedPool,
+    );
+  }
+
   /// This profile with another seed.
   AppProfile withSeed(int seed) => AppProfile(
     seed: seed,
