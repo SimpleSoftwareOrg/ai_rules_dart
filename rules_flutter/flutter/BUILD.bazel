@@ -130,7 +130,8 @@ bool_flag(
 # Whether a debug application embeds source text for its dependency libraries in
 # its kernel modules, so DevTools and IDE debuggers show `package:flutter` and
 # package sources. False omits non-entry source text for smaller, faster debug
-# builds; `flutter_test`, profile, and release builds are unaffected:
+# builds. A `flutter_test` with `track_widget_creation = True` embeds it too;
+# other tests, profile, and release builds are unaffected:
 #
 #   bazel build -c dbg //app --@rules_flutter//flutter:embed_sources=false
 bool_flag(

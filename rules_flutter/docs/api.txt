@@ -259,6 +259,7 @@
 @rules_flutter//flutter:defs.bzl flutter_test kwarg pubspec_srcs LABEL_LIST default=(none)
 @rules_flutter//flutter:defs.bzl flutter_test kwarg srcs LABEL_LIST default=(none)
 @rules_flutter//flutter:defs.bzl flutter_test kwarg test_assets LABEL default=(none)
+@rules_flutter//flutter:defs.bzl flutter_test kwarg track_widget_creation BOOLEAN default=False
 @rules_flutter//flutter:defs.bzl flutter_test param **kwargs
 @rules_flutter//flutter:defs.bzl flutter_test param name mandatory
 @rules_flutter//flutter:defs.bzl flutter_test_assets attr asset_transformers LABEL_STRING_DICT default={}

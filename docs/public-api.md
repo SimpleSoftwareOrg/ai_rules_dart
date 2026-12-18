@@ -807,6 +807,7 @@ until it updates this file, so the diff of this file is the API change of the pu
     - `pubspec_srcs` (attribute)
     - `srcs` (attribute)
     - `test_assets` (attribute)
+    - `track_widget_creation` (attribute)
 - `flutter_test_assets` (rule)
   - `asset_transformers` (attribute)
   - `build_name` (attribute)
