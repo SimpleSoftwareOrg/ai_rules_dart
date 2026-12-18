@@ -160,6 +160,42 @@ void main() {
         ),
       );
     });
+
+    test('skips variable placeholders inside XML comments', () {
+      const input =
+          r'<!-- <string>$(DEVELOPMENT_TEAM)</string> '
+          r'<string>${UNSET_COMMENTED}</string> -->'
+          '\n'
+          r'<string>$(APP_NAME)</string>'
+          '\n'
+          r'<!-- trailing $(IGNORED) -->';
+      final String out = substitutePlistVariables(input, <String, String>{
+        'APP_NAME': 'MyApp',
+      });
+      expect(
+        out,
+        r'<!-- <string>$(DEVELOPMENT_TEAM)</string> '
+        r'<string>${UNSET_COMMENTED}</string> -->'
+        '\n<string>MyApp</string>\n'
+        r'<!-- trailing $(IGNORED) -->',
+      );
+    });
+
+    test('rejects = in variable key names', () {
+      expect(
+        () => substitutePlistVariables(
+          '<string>ok</string>',
+          const <String, String>{'BAD=KEY': 'value'},
+        ),
+        throwsA(
+          isA<FormatException>().having(
+            (FormatException e) => e.message,
+            'message',
+            contains('Invalid plist variable name "BAD=KEY"'),
+          ),
+        ),
+      );
+    });
   });
 
   group('plist_values CLI', () {

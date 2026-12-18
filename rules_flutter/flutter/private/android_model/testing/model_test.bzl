@@ -6,6 +6,7 @@ load(
     "//flutter/private/android_model:extension.bzl",
     "android_model_schema_error",
     "merge_android_model_artifacts",
+    "pub_git_plan",
     "pub_source_dirs",
 )
 load(":v1_0_android_model.bzl", "V1_0_ANDROID_MODEL_JSON")
@@ -30,6 +31,14 @@ def _v1_0_fixture_and_extra_keys_impl(ctx):
     extra["projects"][first_proj]["future_project_key"] = "ignored"
     first_var = sorted(extra["projects"][first_proj]["variants"].keys())[0]
     extra["projects"][first_proj]["variants"][first_var]["future_variant_key"] = "ignored"
+    extra["projects"][first_proj]["variants"][first_var]["firebase_perf"] = {
+        "ignored": False,
+        "instrumentation_enabled": True,
+    }
+    extra["projects"][first_proj]["variants"][first_var]["crashlytics"] = {
+        "mapping_file_upload": True,
+        "native_symbol_upload": False,
+    }
     extra["projects"][first_proj]["variants"][first_var]["sources"]["future_source_meta"] = {"kind": "extra"}
     first_art = sorted(extra["artifacts"].keys())[0]
     extra["artifacts"][first_art]["future_artifact_key"] = "ignored"
@@ -60,6 +69,62 @@ def _schema_error_impl(ctx):
 
 _schema_error_test = unittest.make(_schema_error_impl)
 
+def _pub_git_plan_impl(ctx):
+    """Git plan groups shared `(url, commit)` into one fetch, materializes per-path or whole checkout."""
+    env = unittest.begin(ctx)
+    v1_0 = json.decode(V1_0_ANDROID_MODEL_JSON)
+    asserts.equals(env, [], pub_git_plan(v1_0), "hosted-only 1.0 model has empty git plan")
+
+    sha = "56f97d516e642f41dd628107d95f87a3c05e0678"
+    sha2 = "0123456789abcdef0123456789abcdef01234567"
+
+    # Two packages sharing `(url, sha)`: one fetch, two package-path materializations.
+    shared_model = {
+        "projects": {
+            ":pkg_a": {
+                "dir": "pub:git/mono-1111/pkgs/pkg_a/android",
+                "variants": {"debug": {"sources": {"java": ["pub:git/mono-1111/pkgs/pkg_a/android/src/main/java"]}}},
+            },
+            ":pkg_b": {
+                "dir": "pub:git/mono-1111/pkgs/pkg_b/android",
+                "variants": {"debug": {"sources": {"kotlin": ["pub:git/mono-1111/pkgs/pkg_b/android/src/main/kotlin"]}}},
+            },
+            ":outside": {
+                "dir": "pub:git/ext-2222/pkgs/ext/android",
+                "variants": {
+                    "debug": {
+                        "sources": {
+                            "java": [
+                                "pub:git/ext-2222/pkgs/ext/android/src/main/java",
+                                "pub:git/ext-2222/shared/java",
+                            ],
+                        },
+                    },
+                },
+            },
+            ":fallback": {
+                "dir": "pub:git/fb-3333/pkgs/fb/android",
+                "gradle_fallback": True,
+                "variants": {"debug": {"sources": {"java": ["pub:git/fb-3333/shared/java"]}}},
+            },
+        },
+        "pub_packages": {
+            "pkg_a-0.1.0": {"checkout": "mono-1111", "path": "pkgs/pkg_a", "resolved_ref": sha, "url": "https://example.com/mono.git"},
+            "pkg_b-0.2.0": {"checkout": "mono-1111", "path": "pkgs/pkg_b", "resolved_ref": sha, "url": "https://example.com/mono.git"},
+            "ext-1.0.0": {"checkout": "ext-2222", "path": "pkgs/ext", "resolved_ref": sha2, "url": "ws:vendor/ext"},
+        },
+    }
+    plan = pub_git_plan(shared_model)
+    asserts.equals(env, 2, len(plan), "two unique (url, commit) groups")
+    asserts.equals(env, "https://example.com/mono.git", plan[0].url)
+    asserts.equals(env, 1, len(plan[0].checkouts))
+    asserts.equals(env, ["pkgs/pkg_a", "pkgs/pkg_b"], plan[0].checkouts[0].paths, "shared repo materializes only each package path")
+    asserts.equals(env, "ws:vendor/ext", plan[1].url)
+    asserts.equals(env, ["."], plan[1].checkouts[0].paths, "source outside package path materializes whole checkout")
+    return unittest.end(env)
+
+_pub_git_plan_test = unittest.make(_pub_git_plan_impl)
+
 def android_model_compat_test_suite(name):
     """Declares the Android model 1.0 compatibility unit tests.
 
@@ -71,5 +136,6 @@ def android_model_compat_test_suite(name):
         *[partial.make(test, size = "small") for test in [
             _v1_0_fixture_and_extra_keys_test,
             _schema_error_test,
+            _pub_git_plan_test,
         ]]
     )

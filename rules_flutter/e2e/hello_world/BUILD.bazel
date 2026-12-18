@@ -1310,19 +1310,35 @@ app_outputs_test(
     target = ":hello_world_macos_version",
 )
 
+app_outputs_test(
+    name = "macos_symbols_outputs_test",
+    files_count = 1,
+    files_end_with = [".missing_symbols"],
+    output_groups = [
+        "debug_info",
+        "obfuscation_map",
+    ],
+    target = ":hello_world_macos_symbols",
+    target_compatible_with = ["@platforms//os:macos"],
+)
+
 app_internals_test(
     name = "macos_internals_test",
     app = "hello_world_macos",
     public = [
         "",
         "_version",
+        "_symbols",
     ],
 )
 
 app_internals_test(
     name = "ios_internals_test",
     app = "hello_world_ios",
-    public = [""],
+    public = [
+        "",
+        "_symbols",
+    ],
 )
 
 app_internals_test(

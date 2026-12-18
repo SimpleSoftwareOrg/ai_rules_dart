@@ -85,7 +85,7 @@ SUFFIX = "${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-in
 # self-hosted Mac or route to it (the agents, the macOS legs of Full and their fallback, the watcher of the Mac).
 KEEP = re.compile(r"rb-(misc-release|release-gate|agent|mac-dart-full|mac-flutter-full|misc-mac-watch)")
 # Jobs that keep their shared group in unlimited mode: they open or update issues, and two at once would open duplicates.
-KEEP_JOBS = {("ci-main-red.yaml", "report"), ("flake-sweep-report.yaml", "report")}
+KEEP_JOBS = {("ci-main-red.yaml", "report"), ("flake-sweep-report.yaml", "report"), ("last-rc-report.yaml", "report")}
 # Unlimited mode comments out each job-level `concurrency:` block whose group has SUFFIX, line by line, with this mark.
 MARK = "#u|"
 

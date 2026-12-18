@@ -5,9 +5,9 @@ import 'package:integration_test/integration_test.dart';
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  // Firebase starts the Crashlytics SDK with the app (its content provider); the SDK reads the
-  // mapping file id the build wrote (the APK tests check the string itself).
-  testWidgets('Firebase and Crashlytics start', (tester) async {
-    expect(await startCrashlytics(), 'crashlytics ready');
+  // Firebase starts Crashlytics and Performance with the app (content provider); Crashlytics reads
+  // the mapping file id the build wrote, and Performance runs Dart traces without the Gradle plugin.
+  testWidgets('Firebase Crashlytics and Performance start', (tester) async {
+    expect(await startFirebase(), 'firebase ready');
   });
 }

@@ -56,18 +56,34 @@ void main() {
     failed = true;
   }
 
-  // Engine library.
+  // Engine library (runtime shared objects only — no C headers shipped in lib/).
   check(
     'libflutter_linux_gtk.so',
     '$bundlePath/lib/libflutter_linux_gtk.so',
     nonEmpty: true,
   );
+  final libDir = Directory('$bundlePath/lib');
+  if (libDir.existsSync()) {
+    final headerFiles = libDir
+        .listSync(recursive: true)
+        .whereType<File>()
+        .where((f) => f.path.endsWith('.h'))
+        .map((f) => f.path)
+        .toList();
+    if (headerFiles.isNotEmpty) {
+      stderr.writeln(
+        'FAIL: C headers must not be bundled in lib/: $headerFiles',
+      );
+      failed = true;
+    } else {
+      print('OK: no C headers in lib/');
+    }
+  }
 
   // In release mode libapp.so exists; in debug mode data/flutter_assets/kernel_blob.bin exists.
   final hasAotLib = File('$bundlePath/lib/libapp.so').existsSync();
-  final hasKernelBlob = File(
-    '$bundlePath/data/flutter_assets/kernel_blob.bin',
-  ).existsSync();
+  final hasKernelBlob = File('$bundlePath/data/flutter_assets/kernel_blob.bin')
+      .existsSync();
   if (hasAotLib) {
     check(
       'AOT snapshot (release)',
@@ -233,12 +249,7 @@ bool _verifyRunnerElf(String runnerPath) {
   return !failed;
 }
 
-bool _hasGnuBuildIdNote(
-  Uint8List bytes,
-  ByteData data,
-  int offset,
-  int size,
-) {
+bool _hasGnuBuildIdNote(Uint8List bytes, ByteData data, int offset, int size) {
   var cursor = offset;
   final end = offset + size;
   while (cursor + 12 <= end) {

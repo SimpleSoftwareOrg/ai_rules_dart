@@ -37,10 +37,10 @@ visibility(["//flutter/..."])
 FlutterPubPackagesInfo = provider(
     doc = "What a `flutter_pub_packages` target knows about its lock besides the packages.",
     fields = {
-        "android_plugins": "list[str]: `<name> <version>` of every package of the lock that is a Flutter plugin with an Android implementation (as `.flutter-plugins-dependencies` lists them), sorted. What an app's Android pin depends on of the lock.",
+        "android_plugins": "list[str]: `<name> <version>` (or `<name> <version> <commit>` for git packages) of every package of the lock that is a Flutter plugin with an Android implementation (as `.flutter-plugins-dependencies` lists them), sorted. What an app's Android pin depends on of the lock.",
         "package_graph": "File or None: the lock's package graph, in the shape of pub's `.dart_tool/package_graph.json`, without the project's own package.",
         "left_out": "list[str]: the packages of the lock the target leaves out (`:main` leaves out those only dev dependencies reach), whose plugins `android_plugins` cannot say.",
-        "packages": "list[str]: `<name> <version>` of every package the target holds, sorted, whatever its target says of plugins. An Android pin check tells by it a plugin whose target declares no Android side (an overlay that leaves it out) from one the lock no longer holds.",
+        "packages": "list[str]: `<name> <version>` (or `<name> <version> <commit>` for git packages) of every package the target holds, sorted, whatever its target says of plugins. An Android pin check tells by it a plugin whose target declares no Android side (an overlay that leaves it out) from one the lock no longer holds.",
         "path_packages": "dict[str, str]: workspace-relative source directory of each `source: path` package in the hub's lock.",
     },
 )
@@ -722,17 +722,23 @@ def implements_android(plugin):
     android = plugin.platforms.get("android")
     return type(android) == "dict" and "default_package" not in android
 
-def _lock_plugins(deps):
+def _format_package_entry(name, version, git_refs):
+    ref = git_refs.get(name, "")
+    return "%s %s %s" % (name, version, ref) if ref else "%s %s" % (name, version)
+
+def _lock_plugins(deps, git_refs = {}):
     """What `deps`, the packages of one lock, say of the lock: its Android plugins and its packages.
 
     `deps` are the packages of one lock, a target each. A dependency says which plugins it defines
     (`FlutterInfo.own_plugins`) and at which version (its own package records); what a plugin is on
     each platform is in the entries of `FlutterInfo.plugins`, which hold the dependency's closure,
-    so the entries are read once for all of them and kept by name.
+    so the entries are read once for all of them and kept by name. For git packages listed in
+    `git_refs`, the locked commit is appended so commit changes fail the stale-pin check.
 
     Returns:
-        `struct(android_plugins, packages)`: `<name> <version>` of the plugins `deps` themselves
-        define that have an Android implementation, and of every package they own.
+        `struct(android_plugins, packages)`: `<name> <version>` (plus ` <commit>` for git packages)
+        of the plugins `deps` themselves define that have an Android implementation, and of every
+        package they own.
     """
     held = {}
     versions = {}
@@ -753,8 +759,8 @@ def _lock_plugins(deps):
         if entry.name in versions and entry.name not in found:
             found[entry.name] = implements_android(plugin_metadata(entry))
     return struct(
-        android_plugins = sorted(["%s %s" % (name, versions[name]) for name, android in found.items() if android]),
-        packages = sorted(["%s %s" % (name, version) for name, version in held.items()]),
+        android_plugins = sorted([_format_package_entry(name, versions[name], git_refs) for name, android in found.items() if android]),
+        packages = sorted([_format_package_entry(name, version, git_refs) for name, version in held.items()]),
     )
 
 _PLUGINS_FROM_MODEL = str(Label("//flutter/private/settings:plugins_from_model"))
@@ -762,12 +768,13 @@ _PLUGINS_FROM_MODEL = str(Label("//flutter/private/settings:plugins_from_model")
 def _no_apple_libraries_impl(_settings, _attr):
     return {_PLUGINS_FROM_MODEL: True}
 
-# An app's `pub_packages` are analysed in the exec configuration, which on a Mac is a macOS one, so
-# every plugin package of the lock would reach its macOS library: an app for Android or the web
-# built on a Mac would need the macOS side of each of its plugins to be buildable (a `Package.swift`
-# the reader refuses fails analysis there). The packages are read for their files and plugin
-# records only, never their native libraries; under `plugins_from_model` a plugin package of a hub
-# brings no Apple library and no privacy manifest of its own.
+# An app's `pub_packages` are analysed in the exec configuration, which on a
+# Mac is a macOS one (and on Linux/Windows matches that host OS), so every
+# plugin package of the lock would otherwise reach the host OS's native library
+# (`apple_libs`, `linux_libs`, or `windows_libs`). The packages are read for
+# their files and plugin records only, never their native libraries; under
+# `plugins_from_model` a plugin package of a hub drops its platform libraries
+# and Apple privacy manifests.
 _no_apple_libraries = transition(
     implementation = _no_apple_libraries_impl,
     inputs = [],
@@ -775,7 +782,7 @@ _no_apple_libraries = transition(
 )
 
 def _flutter_pub_packages_impl(ctx):
-    lock = _lock_plugins(ctx.attr.deps)
+    lock = _lock_plugins(ctx.attr.deps, ctx.attr.git_refs)
     return [
         dart_info_no_package(deps = ctx.attr.deps),
         FlutterPubPackagesInfo(
@@ -795,6 +802,9 @@ flutter_pub_packages = rule(
     attrs = {
         "left_out": attr.string_list(
             doc = "The packages of the lock `deps` leave out (those only dev dependencies reach).",
+        ),
+        "git_refs": attr.string_dict(
+            doc = "Locked `resolved-ref` commit SHA for each `git` package in `deps`, keyed by package name.",
         ),
         "deps": attr.label_list(
             doc = "The lock's packages, or those of them the target holds.",

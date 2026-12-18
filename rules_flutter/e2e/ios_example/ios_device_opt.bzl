@@ -115,3 +115,49 @@ ios_device_opt_dsym_bundle = rule(
     },
     doc = "Re-exposes a release device .ipa and its `dsyms` output group built with `--apple_generate_dsym`.",
 )
+
+def _ios_device_opt_adhoc_dsym_transition_impl(_settings, _attr):
+    return {
+        "//command_line_option:apple_generate_dsym": True,
+        "//command_line_option:compilation_mode": "opt",
+        "//command_line_option:ios_multi_cpus": ["arm64"],
+        "//command_line_option:platforms": [
+            Label("@apple_support//platforms:ios_arm64"),
+        ],
+        "@rules_apple//apple/build_settings:signing_certificate_name": "-",
+    }
+
+_ios_device_opt_adhoc_dsym_transition = transition(
+    implementation = _ios_device_opt_adhoc_dsym_transition_impl,
+    inputs = [],
+    outputs = [
+        "//command_line_option:apple_generate_dsym",
+        "//command_line_option:compilation_mode",
+        "//command_line_option:ios_multi_cpus",
+        "//command_line_option:platforms",
+        "@rules_apple//apple/build_settings:signing_certificate_name",
+    ],
+)
+
+def _ios_device_opt_xcarchive_bundle_impl(ctx):
+    archive = ctx.attr.archive[0]
+    files = archive[DefaultInfo].files
+    return [DefaultInfo(
+        files = files,
+        runfiles = ctx.runfiles(transitive_files = files),
+    )]
+
+ios_device_opt_xcarchive_bundle = rule(
+    implementation = _ios_device_opt_xcarchive_bundle_impl,
+    attrs = {
+        "archive": attr.label(
+            cfg = _ios_device_opt_adhoc_dsym_transition,
+            mandatory = True,
+            doc = "The xcarchive target to build for arm64 release with `--apple_generate_dsym` and ad-hoc signing (`-`).",
+        ),
+        "_allowlist_function_transition": attr.label(
+            default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
+        ),
+    },
+    doc = "Re-exposes a release device `.xcarchive` built with `--apple_generate_dsym` and ad-hoc signing (`-`).",
+)

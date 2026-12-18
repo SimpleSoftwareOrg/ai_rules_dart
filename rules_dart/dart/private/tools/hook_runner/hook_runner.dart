@@ -177,6 +177,9 @@ Future<int> _compileHook(ArgResults args) async {
         depfileReads: depfileReads,
         execRoot: Directory.current.absolute.path,
         resolvedExecRoot: _resolvedCurrentDirectory(),
+        scheme: args['scheme'] as String,
+        binRoot: args['bin-root'] as String,
+        isDirectory: FileSystemEntity.isDirectorySync,
       );
       _writeUnusedInputsList(unusedInputsList, unused);
     }
@@ -438,6 +441,7 @@ Future<int> _runHook(String hook, ArgResults args) async {
         resolvedExecRoot: _resolvedCurrentDirectory(),
         packageRoot: layout.packageRoot(packageName).toFilePath(),
         resolveSymlinks: _resolveSymlinksIfExists,
+        isDirectory: FileSystemEntity.isDirectorySync,
       );
       _writeUnusedInputsList(unusedInputsList, unused);
     }

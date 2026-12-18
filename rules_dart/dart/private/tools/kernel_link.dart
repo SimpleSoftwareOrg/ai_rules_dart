@@ -27,14 +27,14 @@
 // and a `dart_test` can name it as an executable attribute.
 //
 // Supports both one-shot execution (with `@flagfile` expansion) and Bazel's
-// `--persistent_worker` binary protobuf protocol over stdin/stdout, caching
-// parsed `index.json` manifests, `--base-keys` sets, and `.dill` bytes across
-// requests. The caches hold at most `--max-cache-mb=N` megabytes together
-// (1024 by default, enough for every kernel of an app of about 60k files),
-// least recently used first out; `--max-cache-mb=0` keeps nothing. The flag
-// is a startup argument: `--worker_extra_flag=DartKernelLink=--max-cache-mb=N`.
-// The linked kernel is written as it is read, so the output is never held in
-// memory whole.
+// multiplexed `--persistent_worker` binary protobuf protocol over
+// stdin/stdout, caching parsed `index.json` manifests, `--base-keys` sets, and
+// `.dill` bytes across requests. The caches hold at most `--max-cache-mb=N`
+// megabytes together (512 by default, shared across concurrent requests in one
+// multiplexed worker), least recently used first out; `--max-cache-mb=0` keeps
+// nothing. The flag is a startup argument:
+// `--worker_extra_flag=DartKernelLink=--max-cache-mb=N`. The linked kernel is
+// written as it is read, so the output is never held in memory whole.
 //
 // With `--worker-timing` (or `RULES_DART_WORKER_TIMING=1`; see
 // `lib/worker_timing.dart`) each request also writes one line to stderr: the
@@ -167,10 +167,10 @@ class KernelLinkCache {
            maxSingleDillBytes ??
            _share(maxCacheBytes, singleDillShare, minMaxSingleDillBytes);
 
-  /// The default budget of all caches together. The kernels an app of about
-  /// 60k files links come to about 850 MB: with less, every link evicts what
-  /// the next one reads.
-  static const int defaultMaxCacheBytes = 1024 * 1024 * 1024;
+  /// The default budget of all caches together: one multiplexed worker keeps
+  /// one shared hot cache across concurrent link requests instead of
+  /// duplicating per-worker caches.
+  static const int defaultMaxCacheBytes = 512 * 1024 * 1024;
 
   /// The parsed `index.json` manifests, and the `--base-keys` sets, may each
   /// take up to this share of the budget (an app of about 600 modules has
@@ -606,43 +606,42 @@ Future<void> _runPersistentWorker(
   required bool timing,
 }) async {
   var served = 0;
-  await for (final bytes in WorkerFrames(stdin)) {
-    final request = WorkerRequest.read(bytes, copyDigests: false);
-    if (request.cancel) continue;
-    final output = StringBuffer();
-    var code = 1;
-    final WorkerTiming? timed = timing ? WorkerTiming(_tool) : null;
-    try {
-      final List<String> expanded = expandParamFiles(request.arguments);
-      code = linkOne(
-        expanded,
-        cache: cache,
-        inputs: request.inputs,
-        errSink: output,
-        timing: timed,
-      );
-    } on Object catch (e, st) {
-      // A worker must answer every request, so this stays broad; the error
-      // goes to the work response and to stderr (Bazel keeps worker stderr
-      // in the worker log).
-      stderr.writeln('kernel_link: unhandled exception: $e');
-      stderr.writeln(st);
-      output
-        ..writeln('kernel_link: unhandled exception: $e')
-        ..writeln(st);
-      code = 1;
-    }
-    if (timed != null) _reportTiming(timed, cache, code, served);
-    served++;
-    stdout.add(
-      WorkerResponse(
-        exitCode: code,
-        output: output.toString(),
-        requestId: request.requestId,
-      ).write(),
-    );
-    await stdout.flush();
-  }
+  await serveWorker(
+    input: stdin,
+    output: stdout,
+    maxConcurrent: 4,
+    handle: (Uint8List bytes, Future<void> _) async {
+      final request = WorkerRequest.read(bytes, copyDigests: false);
+      final output = StringBuffer();
+      var code = 1;
+      final WorkerTiming? timed = timing ? WorkerTiming(_tool) : null;
+      try {
+        // `linkOne` and `_reportTiming` are fully synchronous, so concurrent
+        // slots in `serveWorker` never interleave inside `cache` or `served`.
+        final List<String> expanded = expandParamFiles(request.arguments);
+        code = linkOne(
+          expanded,
+          cache: cache,
+          inputs: request.inputs,
+          errSink: output,
+          timing: timed,
+        );
+      } on Object catch (e, st) {
+        // A worker must answer every request, so this stays broad; the error
+        // goes to the work response and to stderr (Bazel keeps worker stderr
+        // in the worker log).
+        stderr.writeln('kernel_link: unhandled exception: $e');
+        stderr.writeln(st);
+        output
+          ..writeln('kernel_link: unhandled exception: $e')
+          ..writeln(st);
+        code = 1;
+      }
+      if (timed != null) _reportTiming(timed, cache, code, served);
+      served++;
+      return (exitCode: code, output: output.toString());
+    },
+  );
 }
 
 int linkOne(

@@ -187,6 +187,11 @@ ext.rdfKnownPlugins = [
   // Firebase Crashlytics (`com.google.firebase.crashlytics`, 3.x): its one resource, the mapping file id,
   // is written by the build (see `crashlytics` of an app variant); its upload tasks are not run.
   'com.google.firebase.crashlytics.buildtools.gradle.CrashlyticsPlugin',
+  // Firebase Performance (`com.google.firebase.firebase-perf`): bytecode instrumentation of Java and
+  // Kotlin network calls (URLConnection, OkHttp, HttpClient) and `@AddTrace`; adds no resources,
+  // manifest entries or dependencies. Accepted without running the transform; the build warns unless
+  // instrumentation is disabled or the plugin is listed in `ignored_gradle_plugins`.
+  'com.google.firebase.perf.plugin.FirebasePerfPlugin',
 ]
 
 def rdfPluginMatches(List list, String cls) {
@@ -206,6 +211,8 @@ ext.rdfReplayedTaskClasses = [
   'org.jetbrains.kotlin.',
   'com.google.devtools.ksp.',
   'com.google.gms.googleservices.',
+  'com.google.firebase.crashlytics.buildtools.gradle.tasks.InjectMappingFileIdTask',
+  'com.google.firebase.crashlytics.buildtools.gradle.tasks.InjectVersionControlInfoTask',
   'com.flutter.gradle.',
 ]
 
@@ -309,6 +316,57 @@ def rdfCrashlytics(Object p, Object v, boolean minify) {
   return new TreeMap([
     mapping_file_upload: rdfTry({ ext?.mappingFileUploadEnabled?.getOrElse(minify) }, minify) == true,
     native_symbol_upload: rdfTry({ ext?.nativeSymbolUploadEnabled?.getOrElse(false) }, false) == true,
+  ])
+}
+
+// What the Firebase Performance Gradle plugin (`com.google.firebase.firebase-perf`) does for an
+// app variant: bytecode instrumentation of Java and Kotlin network calls and `@AddTrace`. Enabled
+// by default; disabled by project property `firebasePerformanceInstrumentationEnabled=false` or in a
+// buildType/productFlavor's `FirebasePerformance { instrumentationEnabled = false }` block (buildType
+// wins over productFlavors, matching the plugin's `InstrumentationFlagState`). Null when not applied.
+def rdfFirebasePerf(Object p, Object v, Object a) {
+  def plugin = rdfTry({ p.plugins.find { it.class.name.replaceAll(/_Decorated$/, '') == 'com.google.firebase.perf.plugin.FirebasePerfPlugin' } })
+  if (plugin == null) return null
+  Boolean enabled = null
+  if (p.hasProperty('firebasePerformanceInstrumentationEnabled')) {
+    def raw = rdfTry({ p.property('firebasePerformanceInstrumentationEnabled')?.toString()?.trim()?.toLowerCase() })
+    if (raw == 'true') enabled = true
+    else if (raw == 'false') enabled = false
+  }
+  if (enabled == null) {
+    def varExtCls = rdfTry({ plugin.class.classLoader.loadClass('com.google.firebase.perf.plugin.FirebasePerfVariantExtension') })
+    def varExt = varExtCls != null ? rdfTry({ v.getExtension(varExtCls) }) : null
+    def val = rdfTry({ varExt?.instrumentationEnabled?.getOrNull() })
+    if (val instanceof Boolean) enabled = val
+  }
+  if (enabled == null && a != null) {
+    def extCls = rdfTry({ plugin.class.classLoader.loadClass('com.google.firebase.perf.plugin.FirebasePerfExtension') })
+    def readExt = { owner ->
+      if (owner == null) return null
+      def exts = rdfTry({ owner.extensions })
+      if (exts == null) return null
+      def ext = (extCls != null ? rdfTry({ exts.findByType(extCls) }) : null) ?:
+          rdfTry({ exts.findByName('FirebasePerformance') }) ?:
+          rdfTry({ exts.findByName('firebasePerformance') })
+      if (ext == null) return null
+      def v1 = rdfTry({ ext.isInstrumentationEnabled() })
+      if (v1 instanceof java.util.Optional) return v1.present ? v1.get() : null
+      if (v1 instanceof Boolean) return v1
+      def v2 = rdfTry({ ext.instrumentationEnabled })
+      if (v2 instanceof org.gradle.api.provider.Provider) v2 = rdfTry({ v2.getOrNull() })
+      if (v2 instanceof java.util.Optional) return v2.present ? v2.get() : null
+      return (v2 instanceof Boolean) ? v2 : null
+    }
+    enabled = readExt(rdfTry({ a.buildTypes.findByName(v.buildType) }))
+    if (enabled == null) {
+      for (fn in rdfTry({ v.productFlavors.collect { it.second } }, [])) {
+        enabled = readExt(rdfTry({ a.productFlavors.findByName(fn) }))
+        if (enabled != null) break
+      }
+    }
+  }
+  return new TreeMap([
+    instrumentation_enabled: enabled != false,
   ])
 }
 
@@ -747,6 +805,7 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
     pj.type = p.pluginManager.hasPlugin('com.android.application') ? 'application' : 'library'
     // Gradle instantiates some plugin classes through a generated subclass, `<class>_Decorated`.
     pj.gradle_plugins = p.plugins.collect { it.class.name.replaceAll(/_Decorated$/, '') }.findAll { !it.startsWith('org.gradle.') }.sort().unique()
+    def perfIgnored = false
     if (fallback.contains(p.path)) {
       pj.gradle_fallback = true
     } else {
@@ -755,6 +814,7 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
       pj.gradle_plugins.each { cls ->
         def listed = ignoredPlugins.findAll { cls == it || (it.endsWith('.') && cls.startsWith(it)) }
         ignoredUsed.addAll(listed)
+        if (cls == 'com.google.firebase.perf.plugin.FirebasePerfPlugin' && listed) perfIgnored = true
         def known = rdfPluginMatches(rdfKnownPlugins, cls)
         def playAuto = known && cls == 'com.github.triplet.gradle.play.PlayPublisherPlugin' ? rdfPlayVersionCode(p) : []
         if (known && !playAuto) return
@@ -942,6 +1002,11 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
           // symbol upload, which the rules do not do.
           if (crashlytics.native_symbol_upload)
             problems << "project ${p.path}, variant ${v.name}: Firebase Crashlytics' nativeSymbolUploadEnabled is on, and the rules do not write the build ids of native libraries it needs; turn it off for the variants a Bazel build makes"
+        }
+        def firebasePerf = rdfFirebasePerf(p, v, a)
+        if (firebasePerf != null) {
+          if (perfIgnored) firebasePerf.ignored = true
+          vj.firebase_perf = firebasePerf
         }
       }
       vj.min_sdk = rdfVersionNum(rdfTry({ v.minSdk }) ?: rdfTry({ v.minSdkVersion }))
@@ -1168,6 +1233,86 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   ctx.classpaths.keySet().toList().each { if (!usedCp.contains(it)) ctx.classpaths.remove(it) }
   def usedArtifacts = ctx.classpaths.values().flatten() as Set
   ctx.pruneArtifacts = { extra -> ctx.artifacts.keySet().toList().each { if (!usedArtifacts.contains(it) && !extra.contains(it)) ctx.artifacts.remove(it) } }
+  def lockFile = new File(appRoot, 'pubspec.lock')
+  if (!lockFile.isFile() && roots.ws != null) {
+    def wsFile = new File(roots.ws)
+    for (def d = appRoot.parentFile; d != null && d.absolutePath.startsWith(wsFile.absolutePath); d = d.parentFile) {
+      def candidate = new File(d, 'pubspec.lock')
+      if (candidate.isFile()) { lockFile = candidate; break }
+      if (d == wsFile) break
+    }
+  }
+  def gitEntries = lockFile.isFile() ? RdfGitLock.parsePubspecLockGit(lockFile.getText('UTF-8'), lockFile.parentFile, roots.ws) : [:]
+  def localToKey = new LinkedHashMap()
+  def entriesByKey = new LinkedHashMap()
+  if (gitEntries && roots.pub != null) {
+    def pubGitCanon = rdfTry({ new File(roots.pub, 'git').canonicalPath })
+    def recordGitCheckout = { String name, File dir ->
+      def e = gitEntries[name]
+      if (e == null || dir == null) return
+      def r = rdfRel(dir, roots)
+      if (!r.startsWith('pub:git/') && pubGitCanon != null) {
+        def cp = rdfTry({ dir.canonicalPath })
+        if (cp != null && cp.startsWith(pubGitCanon + File.separator)) {
+          r = 'pub:git/' + cp.substring(pubGitCanon.length() + 1).replace(File.separator, '/')
+        }
+      }
+      if (r.startsWith('pub:git/')) {
+        def rest = r.substring(8)
+        def slash = rest.indexOf('/')
+        def localDir = slash < 0 ? rest : rest.substring(0, slash)
+        localToKey[localDir] = e.checkoutKey
+        def list = entriesByKey.computeIfAbsent(e.checkoutKey, { [] })
+        if (!list.any { it.name == e.name }) list << e
+      }
+    }
+    def pkgConfigFile = new File(lockFile.parentFile, '.dart_tool/package_config.json')
+    if (!pkgConfigFile.isFile()) pkgConfigFile = new File(appRoot, '.dart_tool/package_config.json')
+    if (pkgConfigFile.isFile()) {
+      rdfTry({
+        def baseUri = pkgConfigFile.parentFile.toURI()
+        new groovy.json.JsonSlurper().parse(pkgConfigFile).packages.each { pkg ->
+          if (pkg.name && pkg.rootUri && gitEntries.containsKey(pkg.name.toString())) {
+            def dir = new File(baseUri.resolve(pkg.rootUri.toString()))
+            recordGitCheckout(pkg.name.toString(), dir)
+          }
+        }
+      })
+    }
+    def pf = new File(appRoot, '.flutter-plugins-dependencies')
+    if (pf.isFile()) {
+      rdfTry({
+        new groovy.json.JsonSlurper().parse(pf).plugins.android.each { pkg ->
+          if (pkg.name && pkg.path && gitEntries.containsKey(pkg.name.toString())) {
+            recordGitCheckout(pkg.name.toString(), new File(pkg.path.toString()))
+          }
+        }
+      })
+    }
+  }
+  if (localToKey) {
+    projects.each { pp, pj ->
+      pj.dir = RdfGitLock.mapGitPath(pj.dir, localToKey)
+      if (pj.external_native_build) {
+        pj.external_native_build.each { k, val ->
+          if (val instanceof String) pj.external_native_build[k] = RdfGitLock.mapGitPath(val, localToKey)
+        }
+      }
+      pj.variants.each { vn, vj ->
+        vj.sources.each { kind, list ->
+          if (list instanceof List) vj.sources[kind] = list.collect { RdfGitLock.mapGitPath(it, localToKey) }
+        }
+        if (vj.proguard_files) vj.proguard_files = vj.proguard_files.collect { RdfGitLock.mapGitPath(it, localToKey) }
+        if (vj.consumer_proguard_files) vj.consumer_proguard_files = vj.consumer_proguard_files.collect { RdfGitLock.mapGitPath(it, localToKey) }
+      }
+    }
+    ctx.classpaths.each { id, entries ->
+      ctx.classpaths[id] = entries.collect { e ->
+        e.startsWith('file:pub:git/') ? ('file:' + RdfGitLock.mapGitPath(e.substring(5), localToKey)) : e
+      }
+    }
+  }
+
   model.projects = projects
   model.proguard_texts = ctx.proguardTexts
 
@@ -1181,12 +1326,37 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   // How the pubspec's version shows in `version_code` and `version_name` of the app's variants.
   model.pubspec_version_markers = new TreeMap([code: rdfVersionCodeMarker as Long, name: rdfVersionNameMarker])
 
-  // The pub packages whose android/ projects are part of the build, with the archive hash pub recorded.
+  // The pub packages whose android/ projects are part of the build, with the archive hash (hosted)
+  // or git coordinates (url, resolved_ref, path, checkout) from pubspec.lock.
   def pubPkgs = new TreeMap()
-  def pubRef = { String rooted ->
+  def pubRef = { String rooted, String projectDir ->
+    if (rooted.startsWith('pub:git/')) {
+      def rest = rooted.substring(8)
+      def slash = rest.indexOf('/')
+      def key = slash < 0 ? rest : rest.substring(0, slash)
+      def e = RdfGitLock.matchEntry(entriesByKey[key], projectDir)
+      if (e == null) {
+        problems << "${rooted}: git package in the pub cache has no matching git entry in pubspec.lock; run `flutter pub get`"
+        return
+      }
+      if (!e.url) { problems << "git package ${e.name} in pubspec.lock has no url; run `flutter pub get`"; return }
+      if (!(e.resolvedRef ==~ /^[0-9a-f]{40}$/)) {
+        problems << "git package ${e.name} in pubspec.lock requires a full 40-hex resolved-ref, got '${e.resolvedRef}'; run `flutter pub get`"
+        return
+      }
+      def nv = e.version ? "${e.name}-${e.version}".toString() : e.name
+      if (pubPkgs.containsKey(nv)) return
+      def rec = new TreeMap()
+      rec.checkout = e.checkoutKey
+      rec.path = e.path
+      rec.resolved_ref = e.resolvedRef
+      rec.url = e.url
+      pubPkgs[nv] = rec
+      return
+    }
     def m = (rooted =~ /^pub:hosted\/([^\/]+)\/([^\/]+)(\/|$)/)
     if (!m.find()) {
-      if (rooted.startsWith('pub:')) problems << "${rooted}: only packages hosted on a pub server are supported (not git or path overrides in the pub cache)"
+      if (rooted.startsWith('pub:')) problems << "${rooted}: only hosted and git packages in the pub cache are supported"
       return
     }
     def host = m.group(1); def nv = m.group(2)
@@ -1199,11 +1369,13 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
     pubPkgs[nv] = rec
   }
   projects.each { pp, pj ->
-    // A git package of the pub cache has no archive to pin. When Gradle builds the project itself
-    // (gradle_fallback) the hub reads nothing of it, so it needs no pin either.
+    // When Gradle builds the project itself (gradle_fallback) the hub reads nothing of it, so it needs no pin.
     if (pj.gradle_fallback && pj.dir.startsWith('pub:git/')) return
-    pubRef(pj.dir)
-    pj.variants.each { vn, vj -> vj.sources.each { kind, list -> list.each { pubRef(it) } } }
+    pubRef(pj.dir, pj.dir)
+    pj.variants.each { vn, vj ->
+      vj.sources.each { kind, list -> list.each { pubRef(it, pj.dir) } }
+      (vj.consumer_proguard_files ?: []).each { pubRef(it, pj.dir) }
+    }
   }
   model.pub_packages = pubPkgs
 
@@ -1342,17 +1514,27 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   def pluginsFile = new File(appRoot, '.flutter-plugins-dependencies')
   if (new File(appRoot, 'pubspec.yaml').isFile()) {
     def versions = [:]
-    rdfTry({ new groovy.json.JsonSlurper().parse(new File(appRoot, '.dart_tool/package_graph.json')).packages.each { versions[it.name] = it.version } })
+    def pgFile = new File(lockFile.parentFile, '.dart_tool/package_graph.json')
+    if (!pgFile.isFile()) pgFile = new File(appRoot, '.dart_tool/package_graph.json')
+    rdfTry({ new groovy.json.JsonSlurper().parse(pgFile).packages.each { versions[it.name] = it.version } })
     // Not a plugin of the Flutter SDK itself (integration_test): the Dart side has it as a package
     // like any other, and it changes with the Flutter version, which the build checks apart.
     def sdkRoot = roots.flutter != null ? roots.flutter + File.separator : null
     model.android_plugins = (rdfTry({ new groovy.json.JsonSlurper().parse(pluginsFile).plugins.android }) ?: [])
         .findAll { sdkRoot == null || !new File(it.path.toString()).absolutePath.startsWith(sdkRoot) }
-        .collect { "${it.name} ${versions[it.name] ?: ''}".toString() }.unique().sort()
-    // Every package of the lock, with its version: a build tells by it a package Gradle saw at this
-    // version with no Android side (one whose overlay gives it one, which pinning again cannot add)
-    // from one the pin predates. Not compared by `--check`: a Dart-only change needs no new pin.
-    model.lock_packages = versions.collect { k, v -> "${k} ${v ?: ''}".toString() }.sort()
+        .collect {
+          def ge = gitEntries[it.name]
+          def v = versions[it.name] ?: ''
+          ge != null && ge.resolvedRef ? "${it.name} ${v} ${ge.resolvedRef}".toString() : "${it.name} ${v}".toString()
+        }.unique().sort()
+    // Every package of the lock, with its version (and resolved-ref for git): a build tells by it a
+    // package Gradle saw at this version with no Android side (one whose overlay gives it one, which
+    // pinning again cannot add) from one the pin predates. Not compared by `--check`: a Dart-only
+    // change needs no new pin.
+    model.lock_packages = versions.collect { k, v ->
+      def ge = gitEntries[k]
+      ge != null && ge.resolvedRef ? "${k} ${v ?: ''} ${ge.resolvedRef}".toString() : "${k} ${v ?: ''}".toString()
+    }.sort()
   }
 
   // AGP's own tools, so that Bazel runs the same D8, manifest merger, aapt2 and signer as the stock
@@ -1413,3 +1595,279 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
 }
 
 ext.rdfWriteModel = this.&rdfWriteModel
+
+// --- RdfGitLock ---
+class RdfGitLock {
+  static final class GitEntry {
+    final String name;
+    final String version;
+    final String url;
+    final String resolvedRef;
+    final String path;
+    final String checkoutKey;
+
+    GitEntry(String name, String version, String url, String resolvedRef, String path, String checkoutKey) {
+      this.name = name;
+      this.version = version;
+      this.url = url;
+      this.resolvedRef = resolvedRef;
+      this.path = path;
+      this.checkoutKey = checkoutKey;
+    }
+  }
+
+  /** Strips YAML single/double quotes or unquoted inline comments from a scalar value. */
+  static String unquote(String raw) {
+    String s = raw.trim();
+    if (s.isEmpty() || s.startsWith("#")) return "";
+    if (s.length() >= 2 && s.charAt(0) == '"' && s.charAt(s.length() - 1) == '"') {
+      StringBuilder out = new StringBuilder();
+      for (int i = 1; i < s.length() - 1; i++) {
+        char c = s.charAt(i);
+        if (c == '\\' && i + 1 < s.length() - 1) {
+          char n = s.charAt(++i);
+          if (n == 'n') out.append('\n');
+          else if (n == 't') out.append('\t');
+          else if (n == 'r') out.append('\r');
+          else out.append(n);
+        } else {
+          out.append(c);
+        }
+      }
+      return out.toString();
+    }
+    if (s.length() >= 2 && s.charAt(0) == '\'' && s.charAt(s.length() - 1) == '\'') {
+      return s.substring(1, s.length() - 1).replace("''", "'");
+    }
+    for (int i = 0; i < s.length(); i++) {
+      if (s.charAt(i) == '#' && i > 0 && (s.charAt(i - 1) == ' ' || s.charAt(i - 1) == '\t')) {
+        return s.substring(0, i).trim();
+      }
+    }
+    return s;
+  }
+
+  /** Normalizes a git package's `path:` subdirectory (`"."` for root). */
+  static String normalizeGitPath(String raw) {
+    if (raw == null) return ".";
+    String s = raw.trim().replace('\\', '/');
+    while (s.startsWith("./")) s = s.substring(2);
+    while (s.endsWith("/")) s = s.substring(0, s.length() - 1);
+    return (s.isEmpty() || s.equals(".")) ? "." : s;
+  }
+
+  /**
+   * Normalizes a git `url` from `pubspec.lock`: relative paths resolve against `lockDir`, and
+   * local paths or `file:` URLs inside `wsRoot` become `ws:<path>` so the pin is deterministic
+   * across machines.
+   */
+  static String normalizeGitUrl(String rawUrl, java.io.File lockDir, String wsRoot) {
+    String url = rawUrl == null ? "" : rawUrl.trim();
+    if (url.isEmpty()) return "";
+    String wsNorm = null;
+    if (wsRoot != null && !wsRoot.isEmpty()) {
+      wsNorm = new java.io.File(wsRoot).toPath().toAbsolutePath().normalize().toString().replace('\\', '/');
+      if (wsNorm.endsWith("/") && wsNorm.length() > 1) wsNorm = wsNorm.substring(0, wsNorm.length() - 1);
+    }
+    if (url.startsWith("file:")) {
+      try {
+        String p = new java.io.File(new java.net.URI(url)).toPath().normalize().toString().replace('\\', '/');
+        if (wsNorm != null && (p.equals(wsNorm) || p.startsWith(wsNorm + "/"))) {
+          String rel = p.equals(wsNorm) ? "" : p.substring(wsNorm.length() + 1);
+          return "ws:" + rel + (url.endsWith("/") && !rel.isEmpty() ? "/" : "");
+        }
+      } catch (Exception ignored) {
+      }
+      return url;
+    }
+    if (url.contains("://")) return url;
+    int colon = url.indexOf(':');
+    int slash = url.indexOf('/');
+    int bslash = url.indexOf('\\');
+    int firstSep = (slash >= 0 && bslash >= 0) ? Math.min(slash, bslash) : Math.max(slash, bslash);
+    if (colon > 1 && (firstSep < 0 || colon < firstSep)) return url;
+    java.nio.file.Path resolved;
+    boolean isDrive = url.length() >= 2 && Character.isLetter(url.charAt(0)) && url.charAt(1) == ':';
+    if (url.startsWith("/") || url.startsWith("\\") || isDrive) {
+      resolved = java.nio.file.Paths.get(url).toAbsolutePath().normalize();
+    } else if (lockDir != null) {
+      resolved = lockDir.toPath().toAbsolutePath().resolve(url).normalize();
+    } else {
+      return url;
+    }
+    String p = resolved.toString().replace('\\', '/');
+    if (wsNorm != null && (p.equals(wsNorm) || p.startsWith(wsNorm + "/"))) {
+      String rel = p.equals(wsNorm) ? "" : p.substring(wsNorm.length() + 1);
+      return "ws:" + rel;
+    }
+    return resolved.toUri().toString();
+  }
+
+  /** Stable checkout directory name under `pub:git/` for `(normalizedUrl, resolvedRef)`. */
+  static String checkoutKey(String normalizedUrl, String resolvedRef) {
+    String u = normalizedUrl.replace('\\', '/');
+    while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
+    int slash = Math.max(u.lastIndexOf('/'), u.lastIndexOf(':'));
+    String stem = slash >= 0 ? u.substring(slash + 1) : u;
+    if (stem.endsWith(".git")) stem = stem.substring(0, stem.length() - 4);
+    StringBuilder clean = new StringBuilder();
+    for (int i = 0; i < stem.length(); i++) {
+      char c = stem.charAt(i);
+      if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-') {
+        clean.append(c);
+      } else {
+        clean.append('_');
+      }
+    }
+    String label = clean.length() == 0 ? "git" : clean.toString();
+    try {
+      java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+      byte[] digest = md.digest((normalizedUrl + "\n" + resolvedRef).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+      StringBuilder hex = new StringBuilder();
+      for (int i = 0; i < 8; i++) {
+        hex.append(String.format(java.util.Locale.ROOT, "%02x", digest[i] & 0xff));
+      }
+      return label + "-" + hex.toString();
+    } catch (Exception e) {
+      throw new RuntimeException(e);
+    }
+  }
+
+  /**
+   * Parses `source: git` entries from `pubspec.lock` without a YAML library.
+   *
+   * Reads `packages:`, handling arbitrary consistent indentation, comments, quoted scalars,
+   * `path:`, `dependency_overrides` (`dependency: "direct overridden"`), and `source:` in any order.
+   */
+  static java.util.Map<String, GitEntry> parsePubspecLockGit(String lockText, java.io.File lockDir, String wsRoot) {
+    java.util.Map<String, GitEntry> out = new java.util.TreeMap<>();
+    if (lockText == null || lockText.isEmpty()) return out;
+    String[] lines = lockText.split("\r?\n");
+    boolean inPackages = false;
+    int pkgIndent = -1;
+    int fieldIndent = -1;
+    int descIndent = -1;
+    String curPkg = null;
+    String curSource = "";
+    String curVersion = "";
+    String curUrl = "";
+    String curRef = "";
+    String curPath = ".";
+    boolean inDesc = false;
+
+    for (int i = 0; i <= lines.length; i++) {
+      String raw = i < lines.length ? lines[i] : null;
+      if (raw != null) {
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty() || trimmed.startsWith("#")) continue;
+      }
+      int indent = 0;
+      if (raw != null) {
+        while (indent < raw.length() && raw.charAt(indent) == ' ') indent++;
+      }
+      if (raw == null || indent == 0) {
+        if (curPkg != null && "git".equals(curSource)) {
+          String normUrl = normalizeGitUrl(curUrl, lockDir, wsRoot);
+          String normPath = normalizeGitPath(curPath);
+          out.put(curPkg, new GitEntry(curPkg, curVersion, normUrl, curRef, normPath, checkoutKey(normUrl, curRef)));
+        }
+        curPkg = null;
+        inDesc = false;
+        if (raw == null) break;
+        String key = raw.trim();
+        if (key.equals("packages:") || key.startsWith("packages: #") || key.startsWith("packages:\t#")) {
+          inPackages = true;
+          pkgIndent = -1;
+          fieldIndent = -1;
+          descIndent = -1;
+        } else {
+          inPackages = false;
+        }
+        continue;
+      }
+      if (!inPackages) continue;
+      String body = raw.substring(indent);
+      int colon = body.indexOf(':');
+      if (colon < 0) continue;
+      String k = unquote(body.substring(0, colon));
+      String v = unquote(body.substring(colon + 1));
+
+      if (pkgIndent < 0 || indent <= pkgIndent) {
+        if (curPkg != null && "git".equals(curSource)) {
+          String normUrl = normalizeGitUrl(curUrl, lockDir, wsRoot);
+          String normPath = normalizeGitPath(curPath);
+          out.put(curPkg, new GitEntry(curPkg, curVersion, normUrl, curRef, normPath, checkoutKey(normUrl, curRef)));
+        }
+        pkgIndent = indent;
+        fieldIndent = -1;
+        descIndent = -1;
+        curPkg = k;
+        curSource = "";
+        curVersion = "";
+        curUrl = "";
+        curRef = "";
+        curPath = ".";
+        inDesc = false;
+        continue;
+      }
+      if (fieldIndent < 0 || indent <= fieldIndent) {
+        fieldIndent = indent;
+        descIndent = -1;
+        inDesc = false;
+        if ("source".equals(k)) curSource = v;
+        else if ("version".equals(k)) curVersion = v;
+        else if ("description".equals(k) && v.isEmpty()) inDesc = true;
+        continue;
+      }
+      if (inDesc) {
+        if (descIndent < 0 || indent <= descIndent) {
+          descIndent = indent;
+          if ("url".equals(k)) curUrl = v;
+          else if ("resolved-ref".equals(k)) curRef = v;
+          else if ("path".equals(k)) curPath = v;
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Maps `pub:git/<localDir>/<rest>` to `pub:git/<checkoutKey>/<rest>` when `localDir` is known. */
+  static String mapGitPath(String rooted, java.util.Map<String, String> localToKey) {
+    if (rooted == null || !rooted.startsWith("pub:git/")) return rooted;
+    String rest = rooted.substring(8);
+    int slash = rest.indexOf('/');
+    String localDir = slash < 0 ? rest : rest.substring(0, slash);
+    String key = localToKey.get(localDir);
+    if (key == null) return rooted;
+    return slash < 0 ? ("pub:git/" + key) : ("pub:git/" + key + "/" + rest.substring(slash + 1));
+  }
+
+  /** Picks the git entry in `entries` whose `path` owns `projectDir` (longest prefix match). */
+  static GitEntry matchEntry(java.util.List<GitEntry> entries, String projectDir) {
+    if (entries == null || entries.isEmpty()) return null;
+    if (entries.size() == 1) return entries.get(0);
+    String rel = "";
+    if (projectDir != null && projectDir.startsWith("pub:git/")) {
+      String rest = projectDir.substring(8);
+      int slash = rest.indexOf('/');
+      rel = slash < 0 ? "" : rest.substring(slash + 1);
+    }
+    GitEntry best = null;
+    int bestLen = -1;
+    for (GitEntry e : entries) {
+      if (".".equals(e.path)) {
+        if (bestLen < 0) {
+          best = e;
+          bestLen = 0;
+        }
+      } else if (rel.equals(e.path) || rel.startsWith(e.path + "/")) {
+        if (e.path.length() > bestLen) {
+          best = e;
+          bestLen = e.path.length();
+        }
+      }
+    }
+    return best != null ? best : entries.get(0);
+  }
+}
+// --- end RdfGitLock ---

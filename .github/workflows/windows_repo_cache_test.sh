@@ -34,6 +34,11 @@ grep -q "if: $cold\$" <<< "$point" || bad "Bazel is pointed at the cache outside
 grep -q 'common --repository_cache=D:/_bazel-repo' <<< "$point" || bad "Bazel is not pointed at D:/_bazel-repo"
 # Downloads only, in the shards and in the saver: extracted repositories would be reused unchecked (and were 4 GB).
 grep -q 'common --repo_contents_cache="$' <<< "$point" || bad "the shards keep extracted repositories in the cache"
+cold_contents="$(step "$ci" 'Disable shared repository contents cache on cold runs (Windows)')"
+[ -n "$cold_contents" ] || bad "dart-ci.yaml has no step 'Disable shared repository contents cache on cold runs (Windows)'"
+grep -q "if: (github.event_name == 'schedule' || inputs.uncached) && matrix.os == 'windows-latest'\$" <<< "$cold_contents" \
+  || bad "cold Windows contents-cache step has wrong condition"
+grep -q 'common --repo_contents_cache=' <<< "$cold_contents" || bad "cold Windows runs still share --repo_contents_cache"
 grep -q '^            common --repo_contents_cache=$' "$saver" || bad "the saver keeps extracted repositories in the cache"
 grep -q 'path: D:/_bazel-repo' <<< "$restore" || bad "the restore does not fill D:/_bazel-repo"
 ! grep -n 'actions/cache/save' "$ci" || bad "dart-ci.yaml saves a cache with actions/cache/save"

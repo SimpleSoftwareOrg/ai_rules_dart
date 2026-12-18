@@ -15,11 +15,18 @@ e2e/digest_mismatch/fixture.bin -text
 examples export-ignore
 
 # Development files: editor and agent settings, CI, the development docs.
+/.buildifier.json export-ignore
 /.claude/ export-ignore
 /.devcontainer/ export-ignore
 /.github/ export-ignore
 /.gitattributes export-ignore
+/.gitignore export-ignore
+/.pre-commit-config.yaml export-ignore
+/.prettierignore export-ignore
+/.typos.toml export-ignore
 /ai-docs/ export-ignore
+/cliff.toml export-ignore
+/MODULE.bazel.lock export-ignore
 
 # The e2e workspaces are checked out only for development. The archive keeps
 # `e2e/smoke`, which the registry entry (`.bcr/rules_dart/presubmit.yml` at the
@@ -38,6 +45,18 @@ examples export-ignore
 
 # Dev-only fixture package for the exported import check's test.
 /dev/ export-ignore
+
+# Dev-only tooling (nested module ignored by REPO.bazel). Keep the two bazelrc
+# presets that `/.bazelrc` imports.
+/tools/* export-ignore
+/tools/preset.bazelrc -export-ignore
+/tools/strict.bazelrc -export-ignore
+
+# Dev-only documentation checker (`//tool/doc_check`) and the `//docs` BUILD
+# file that invokes it and defines `starlark_doc_extract` targets (run from the
+# checkout during release_prep). Markdown under `/docs/` stays for README links.
+/tool/ export-ignore
+/docs/BUILD.bazel export-ignore
 
 # Stamps the archive marker `//:analysis_config` reads to drop the options
 # packages that /dart/tests/ no longer provides.

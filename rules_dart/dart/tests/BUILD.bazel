@@ -61,10 +61,12 @@ load(
     "library_import_check_test",
 )
 load(":library_test.bzl", "library_test_suite")
+load(":library_vm_modules_test.bzl", "library_vm_modules_test_suite")
 load(":modular_chain_test.bzl", "modular_chain_test_suite")
 load(":module_compiler_pin_test.bzl", "module_compiler_pin_test_suite")
 load(":one_debug_path_test.bzl", "refused_unpinned_sdk_test", "source_dir_module_test")
 load(":options_staging_test.bzl", "options_staging_test_suite")
+load(":path_mapping_test.bzl", "path_mapping_test_suite")
 load(":pinned_sources_test.bzl", "pinned_sources_test_suite")
 load(":prebuilt_tools_test.bzl", "prebuilt_tools_test_suite")
 load(":project_staging_test.bzl", "project_staging_test_suite")
@@ -486,6 +488,26 @@ dart_test(
     ],
 )
 
+# Validates `consumer.bazelrc`, `consumer_big_module.bazelrc`, and `consumer_low_ram.bazelrc`.
+dart_test(
+    name = "consumer_bazelrc_test",
+    args = [
+        "$(rlocationpath //dart:consumer.bazelrc)",
+        "$(rlocationpath //dart:consumer_big_module.bazelrc)",
+        "$(rlocationpath //dart:consumer_low_ram.bazelrc)",
+    ],
+    data = [
+        "//dart:consumer.bazelrc",
+        "//dart:consumer_big_module.bazelrc",
+        "//dart:consumer_low_ram.bazelrc",
+    ],
+    main = "consumer_bazelrc_test.dart",
+    deps = [
+        "//dart/runfiles",
+        "@ext_pub_deps//:test",
+    ],
+)
+
 # `//dart:refused_dart_libraries`: the check actions of an executable and of a
 # source-set library carry `--refused-library` only when the setting is set, and
 # a malformed entry fails analysis.
@@ -537,3 +559,7 @@ test_suite(
     name = "import_check_export_test",
     tests = ["//dart/tests/import_check_export:import_check_export_test"],
 )
+
+path_mapping_test_suite(name = "path_mapping_test")
+
+library_vm_modules_test_suite(name = "library_vm_modules_test")

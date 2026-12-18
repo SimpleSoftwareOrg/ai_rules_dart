@@ -119,15 +119,51 @@ Future<int> _session(
   final state = State.load(projectDir);
   final List<String> known = state.generators[target] ?? const <String>[];
   const groups = <String>[stockDevGroup, generatedGroup];
+  final bool wantsSeedApk =
+      options.command == 'run' &&
+      options.mode == Mode.debug &&
+      !options.web &&
+      !options.hasOption('--initialize-from-dill');
+  final buildGroups = wantsSeedApk
+      ? <String>[...groups, seedGroup, seedApkGroup]
+      : <String>[...groups, seedGroup];
   // A file older than this is what the build compiled (see `writeSeed`).
   final DateTime buildStart = markBuildStart('$projectDir/$toolDir');
-  final BuildOutputs out = options.web
-      ? await bazel.build(<String>[target], groups: groups, withDefault: false)
-      : await bazel.build(
-          <String>[target, ...known],
-          groups: <String>[...groups, seedGroup],
-          withDefault: true,
-        );
+  bool buildWithDefault = !options.web;
+  BuildOutputs out;
+  if (options.web) {
+    out = await bazel.build(
+      <String>[target],
+      groups: groups,
+      withDefault: false,
+    );
+  } else if (wantsSeedApk && state.seedApkTargets.contains(target)) {
+    buildWithDefault = false;
+    out = await bazel.build(
+      <String>[target, ...known],
+      groups: buildGroups,
+      withDefault: false,
+    );
+    if (_seedApkFile(out, target) == null &&
+        out.files(target, 'default').isEmpty) {
+      state.seedApkTargets.remove(target);
+      buildWithDefault = true;
+      out = await bazel.build(
+        <String>[target, ...known],
+        groups: <String>[...groups, seedGroup],
+        withDefault: true,
+      );
+    }
+  } else {
+    out = await bazel.build(
+      <String>[target, ...known],
+      groups: buildGroups,
+      withDefault: true,
+    );
+    if (wantsSeedApk && _seedApkFile(out, target) != null) {
+      state.seedApkTargets.add(target);
+    }
+  }
   final app = AppInfo.from(out, target);
   if (app.isWeb && options.command == 'run' && !options.web) {
     throw UsageException(
@@ -170,7 +206,7 @@ Future<int> _session(
   }.toList()..sort();
   var top = out;
   if (generators.isNotEmpty &&
-      (options.web || !generators.every(known.contains))) {
+      (!buildWithDefault || !generators.every(known.contains))) {
     top = await bazel.build(
       generators,
       groups: const <String>[],
@@ -299,30 +335,73 @@ Future<int> _session(
       '`default-flavor` in pubspec.yaml if set.',
     );
   }
-  final String? seed = _seed(
-    options,
-    app,
-    <String>[...defines, ...flavorArgs, ...commandArgs],
-    appEnvironment,
-    bazelConfig,
-    config,
-    projectDir,
-    buildStart,
-  );
+  final String? seedApkRel = wantsSeedApk ? _seedApkFile(out, target) : null;
+  final String? seedKernelRel = wantsSeedApk
+      ? _seedKernelFile(out, target)
+      : null;
+  final stockCheckArgs = <String>[
+    ...defines,
+    ...flavorArgs,
+    ...commandArgs,
+  ];
+  String? seed;
   var seededLaunch = false;
   final args = <String>[...options.globalArgs, options.command!];
-  if (options.command == 'run') {
+  if (seedApkRel != null && seedKernelRel != null) {
+    final SeedKernel? kernel = app.kernel;
+    if (kernel != null && appEnvironment != null) {
+      final String? mismatch = seedMismatch(
+        stockCheckArgs,
+        trackWidgetCreation: kernel.trackWidgetCreation,
+        environment: appEnvironment,
+      );
+      if (mismatch != null) {
+        stderr.writeln(
+          'flutter_dev: the stock tool compiles the whole app, not from the kernel Bazel built: '
+          '$mismatch.',
+        );
+      } else {
+        seed = out.absolute(seedKernelRel);
+        seededLaunch = true;
+      }
+    }
     if (!options.hasOption('--pub') && !options.hasOption('--no-pub')) {
       args.add('--no-pub');
     }
-    if (!options.web) {
-      final ({String binary, bool seeded}) handed = _handedOver(
-        _appBinary(out, target),
-        projectDir,
-        seed: seed,
+    final String apkPath = seededLaunch || out.files(target, 'default').isEmpty
+        ? out.absolute(seedApkRel)
+        : _appBinary(out, target);
+    if (seededLaunch) {
+      stderr.writeln(
+        'flutter_dev: the Android app launches from the seed at $apkPath, '
+        'without a post-launch hot restart',
       );
-      seededLaunch = handed.seeded;
-      args.addAll(<String>['--use-application-binary', handed.binary]);
+    }
+    args.addAll(<String>['--use-application-binary', apkPath]);
+  } else {
+    seed = _seed(
+      options,
+      app,
+      stockCheckArgs,
+      appEnvironment,
+      bazelConfig,
+      config,
+      projectDir,
+      buildStart,
+    );
+    if (options.command == 'run') {
+      if (!options.hasOption('--pub') && !options.hasOption('--no-pub')) {
+        args.add('--no-pub');
+      }
+      if (!options.web) {
+        final ({String binary, bool seeded}) handed = _handedOver(
+          _appBinary(out, target),
+          projectDir,
+          seed: seed,
+        );
+        seededLaunch = handed.seeded;
+        args.addAll(<String>['--use-application-binary', handed.binary]);
+      }
     }
   }
   final bool restart =
@@ -609,6 +688,22 @@ int _ide(
     }
   }
   return (binary: binary, seeded: false);
+}
+
+/// The seed APK in `flutter_stock_dev_seed_apk` of [target], or null when absent.
+String? _seedApkFile(BuildOutputs out, String target) {
+  for (final String f in out.files(target, seedApkGroup)) {
+    if (f.endsWith('.apk')) return f;
+  }
+  return null;
+}
+
+/// The seed kernel `.dill` in `flutter_stock_dev_seed_apk` of [target], or null when absent.
+String? _seedKernelFile(BuildOutputs out, String target) {
+  for (final String f in out.files(target, seedApkGroup)) {
+    if (f.endsWith('.dill')) return f;
+  }
+  return null;
 }
 
 /// The application binary the stock tool takes with `--use-application-binary`.
