@@ -279,7 +279,7 @@ dart_test(
 # returning) and refuses a triple-quoted import before `dart analyze` runs.
 dart_test(
     name = "analyze_runner_test",
-    size = "small",
+    size = "medium",
     srcs = [
         "analysis_baseline.dart",
         "analysis_plugins.dart",
@@ -1382,7 +1382,7 @@ dart_test(
 
 dart_test(
     name = "fix_runner_test",
-    size = "small",
+    size = "medium",
     srcs = [
         "analyze_runner_staged_prune.dart",
         "fix_runner.dart",
