@@ -1,3 +1,12 @@
+// Tagged `runfiles`: the launcher under test imports
+// `package:rules_flutter_stock_flutter` and `package:runfiles`, which Bazel
+// supplies via the deps its `dart_test` declares. A bare `dart test` resolves
+// only this package's pubspec, where those imports do not exist, so the file
+// fails to load rather than failing a test.
+// Coverage comes from //flutter/private/tools:flutter_cli_test.
+@Tags(['runfiles'])
+library;
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
