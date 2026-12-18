@@ -119,6 +119,13 @@ MODULAR_KERNEL_ATTRS = _DART_MODULAR_KERNEL_ATTRS | {
 # compiles with `--track-widget-creation`. Only the application's aspect takes it; the `flutter_test` aspect does not.
 TRACK_WIDGET_CREATION_FLAG = "--track-widget-creation"
 _TRACK_ATTR = {"track_widget_creation": attr.bool(doc = "Whether the app tracks widget creation.", default = False)}
+_EMBED_SOURCES_ATTR = {
+    "_embed_sources": attr.label(
+        doc = "The //flutter:embed_sources build setting: whether a debug application embeds dependency source text.",
+        default = Label("//flutter:embed_sources"),
+        providers = [BuildSettingInfo],
+    ),
+}
 
 def _no_flutter_kernel_module(reason = None):
     """The provider of a target that compiles no module, saying why (`DartKernelInfo.not_modular`)."""
@@ -355,6 +362,8 @@ def _kernel_module_base_args(ctx, package_config, roots, records, platform, opti
     # Several files are read in order, and a later file's key wins.
     args.add_all(_define_files(options), before_each = "--define-file")
     args.add_all(options.defines, format_each = "-D%s")
+    if getattr(options, "embed_sources", False):
+        args.add("--embed-sources")
     args.add_all(options.extra_frontend_flags)
     return args
 
@@ -912,7 +921,7 @@ def _with_version_defines(env, version_defines):
     """
     return struct(defines = env.defines, flagfile = env.flagfile, more_flagfiles = [version_defines] if version_defines != None else [])
 
-def _flutter_module_options(env, platform_dill, droppable, frontend_flags, extra_defines = [], native_assets = None, sdk_defines = [], unused_inputs = True):
+def _flutter_module_options(env, platform_dill, droppable, frontend_flags, extra_defines = [], native_assets = None, sdk_defines = [], unused_inputs = True, embed_sources = False):
     """The `flutter_kernel_module_action` options of a Flutter-target module compile.
 
     Args:
@@ -925,6 +934,7 @@ def _flutter_module_options(env, platform_dill, droppable, frontend_flags, extra
         sdk_defines: The SDK's version defines (`sdk_dart_defines`), last: the same for every module of a
             toolchain, so they split no sharing.
         unused_inputs: Whether the compile writes an `.unused_inputs` list.
+        embed_sources: Whether the module compile embeds source text (`--embed-sources`).
 
     Returns:
         The `options` struct for `flutter_kernel_module_action`.
@@ -943,6 +953,7 @@ def _flutter_module_options(env, platform_dill, droppable, frontend_flags, extra
         scheme = APP_SCHEME,
         extra_frontend_flags = frontend_flags,
         native_assets = native_assets,
+        embed_sources = embed_sources,
         unused_inputs = unused_inputs,
     )
 
@@ -999,6 +1010,7 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec):
             spec.frontend_flags,
             extra_defines,
             sdk_defines = sdk_defines,
+            embed_sources = spec.embed_sources,
         ),
     )
     if koutline_raw != None:
@@ -1014,6 +1026,7 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec):
             frontend_flags = tuple(spec.frontend_flags),
             extra_defines = tuple(extra_defines),
             sdk_defines = tuple(sdk_defines),
+            embed_sources = spec.embed_sources,
             shared = struct(
                 kmod = kmod,
                 koutline = koutline,
@@ -1131,6 +1144,7 @@ def _compile_target_kernels(ctx, tools, flutter_sdk_info, target_name, package_n
         closed_outline = ("static" if job.static_outline else True) if job.dep_outline_inputs != None else False,
         upstream_excluded = job.upstream_excluded,
         frontend_flags = job.frontend_flags,
+        embed_sources = job.embed_sources,
         dep_library_digests = job.dep_library_digests,
         record_env = job.recipes != None,
     )
@@ -1189,6 +1203,7 @@ def _flutter_kernel_module_aspect_impl(target, ctx):
     # the `flutter_test` aspect's outputs for a library both reach in one configuration.
     app = hasattr(ctx.attr, "track_widget_creation")
     tracked = getattr(ctx.attr, "track_widget_creation", False)
+    embed_sources = app and ctx.var["COMPILATION_MODE"] == "dbg" and ctx.attr._embed_sources[BuildSettingInfo].value
     if DartInfo not in target or (app and ctx.var["COMPILATION_MODE"] != "dbg"):
         return _no_flutter_kernel_module()
 
@@ -1282,6 +1297,7 @@ def _flutter_kernel_module_aspect_impl(target, ctx):
             base_kmods = base_kmods,
             flutter_tracked = dep.flutter_tracked,
             frontend_flags = [TRACK_WIDGET_CREATION_FLAG] if tracked else [],
+            embed_sources = embed_sources,
             dep_library_digests = dep_library_digests(dep.dep_kernels),
             recipes = dep.recipes,
         ),
@@ -1314,7 +1330,7 @@ def _module_aspect(extra_attrs):
     )
 
 flutter_kernel_module_aspect = _module_aspect({})
-flutter_app_kernel_module_aspect = _module_aspect(_TRACK_ATTR)
+flutter_app_kernel_module_aspect = _module_aspect(_TRACK_ATTR | _EMBED_SOURCES_ATTR)
 
 def _compile_flutter_entry_module(
         ctx,
@@ -1684,6 +1700,7 @@ def _flavour_fixup(ctx, node, part, env, dep_outlines, deps):
             list(part.extra_defines),
             sdk_defines = list(part.sdk_defines),
             unused_inputs = False,
+            embed_sources = getattr(part, "embed_sources", False),
         ),
     )
     if koutline_raw != None:

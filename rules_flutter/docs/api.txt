@@ -1124,6 +1124,7 @@ flag @rules_flutter//flutter:android_emulator_snapshot bool_flag default=False
 flag @rules_flutter//flutter:build_name string_flag default=""
 flag @rules_flutter//flutter:build_number string_flag default=""
 flag @rules_flutter//flutter:desktop_beta_notice bool_flag default=True
+flag @rules_flutter//flutter:embed_sources bool_flag default=True
 flag @rules_flutter//flutter:extra_dart_defines dart_defines_flag default=[]
 flag @rules_flutter//flutter:profile bool_flag default=False
 flag @rules_flutter//flutter:share_flavour_modules bool_flag default=True

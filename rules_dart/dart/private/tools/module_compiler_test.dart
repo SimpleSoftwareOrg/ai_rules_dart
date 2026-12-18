@@ -5497,6 +5497,219 @@ void main() => print('${greetPkg()}|${greetCanonical()}|${leafValue()}');
       );
     });
   });
+
+  group('--embed-sources', () {
+    test('non-entry modules omit source text by default and keep it with '
+        '--embed-sources', () {
+      _compile(_moduleArgs('leaf'));
+      final Map<String, ({Uint8List text, List<int> lineStarts})> textless =
+          _moduleSourceEntries('out/leaf.kmod');
+      expect(
+        textless['package:leaf/leaf.dart']?.text,
+        isEmpty,
+        reason: 'default non-entry module omits own source text',
+      );
+      expect(
+        textless['package:leaf/leaf.dart']?.lineStarts,
+        isNotEmpty,
+        reason: 'default non-entry module retains line starts',
+      );
+
+      _compile(
+        _moduleArgs('leaf', out: 'embedded', extra: ['--embed-sources']),
+      );
+      final Map<String, ({Uint8List text, List<int> lineStarts})> embedded =
+          _moduleSourceEntries('embedded/leaf.kmod');
+      expect(
+        utf8.decode(embedded['package:leaf/leaf.dart']!.text),
+        _leaf,
+        reason: '--embed-sources preserves own source text',
+      );
+      expect(
+        utf8.decode(embedded['package:leaf/mixins.dart']!.text),
+        _mixins,
+        reason: '--embed-sources preserves mixin source text',
+      );
+
+      _write('leaf_app/main.dart', '''
+import 'package:leaf/leaf.dart';
+
+void main() => print(greet('world'));
+''');
+      _compile(
+        _entryArgs('leaf_app/main.dart', deps: ['leaf'], out: 'embedded'),
+      );
+      final Map<String, ({Uint8List text, List<int> lineStarts})> entry =
+          _moduleSourceEntries('embedded/entry.kmod');
+      final String entryUri = entry.keys.singleWhere(
+        (u) => u.endsWith('leaf_app/main.dart'),
+      );
+      expect(
+        entry[entryUri]?.text,
+        isNotEmpty,
+        reason: 'entry module always preserves its own source text',
+      );
+    });
+
+    test('dependant modules and entry link cleanly against an '
+        '--embed-sources mixin module without source disagreement', () {
+      _compile(
+        _moduleArgs('leaf', out: 'embedded', extra: ['--embed-sources']),
+      );
+      _compile(
+        _moduleArgs(
+          'mid',
+          deps: ['leaf'],
+          out: 'embedded',
+          extra: ['--embed-sources'],
+        ),
+      );
+      _compile(
+        _moduleArgs(
+          'top',
+          deps: ['leaf', 'mid'],
+          out: 'embedded',
+          extra: ['--embed-sources'],
+        ),
+      );
+      _compile(
+        _entryArgs(
+          'app/main.dart',
+          deps: ['leaf', 'mid', 'top'],
+          out: 'embedded',
+        ),
+      );
+      final ProcessResult result = _runLinked('embedded/entry.kmod', [
+        'embedded/leaf.kmod',
+        'embedded/mid.kmod',
+        'embedded/top.kmod',
+      ]);
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+      final List<String> lines = const LineSplitter().convert(
+        result.stdout as String,
+      );
+      expect(lines[0], 'HELLO TOP! 8 0 1');
+      expect(lines[2], contains('package:leaf/mixins.dart:3:23'));
+
+      // Every non-placeholder source entry across all linked components must
+      // agree in both text and line starts.
+      final seen = <String, ({Uint8List text, List<int> lineStarts})>{};
+      for (final module in [
+        'embedded/entry.kmod',
+        'embedded/leaf.kmod',
+        'embedded/mid.kmod',
+        'embedded/top.kmod',
+      ]) {
+        for (final MapEntry(key: String uri, value: entry)
+            in _moduleSourceEntries(module).entries) {
+          if (entry.text.isEmpty && entry.lineStarts.isEmpty) continue;
+          final ({Uint8List text, List<int> lineStarts})? prev = seen[uri];
+          if (prev == null) {
+            seen[uri] = entry;
+          } else {
+            expect(
+              _sameBytes(prev.text, entry.text),
+              isTrue,
+              reason: '$uri text differs across linked modules',
+            );
+            expect(
+              _sameBytes(prev.lineStarts, entry.lineStarts),
+              isTrue,
+              reason: '$uri lineStarts differ across linked modules',
+            );
+          }
+        }
+      }
+      expect(utf8.decode(seen['package:leaf/mixins.dart']!.text), _mixins);
+      expect(utf8.decode(seen['package:mid/mid.dart']!.text), _mid);
+    });
+
+    test('body-only edits to non-mixin libraries still leave outline and '
+        'library digests unchanged with --embed-sources', () {
+      _compile([..._digestArgs('leaf'), '--embed-sources']);
+      _write('leaf/lib/leaf.dart', _leaf.replaceFirst('n * 2', 'n * 3'));
+      _compile([..._digestArgs('leaf', out: 'edited'), '--embed-sources']);
+      expect(
+        _read('out/leaf.koutline/outline.dill'),
+        _read('edited/leaf.koutline/outline.dill'),
+      );
+      expect(
+        _read('out/leaf.klib/leaf/lib/leaf.dart'),
+        _read('edited/leaf.klib/leaf/lib/leaf.dart'),
+      );
+      expect(
+        _differingKernels('out/leaf.kmod', 'edited/leaf.kmod'),
+        isNotEmpty,
+      );
+    });
+  });
+}
+
+/// Reads non-placeholder source-table entries from every `.dill` in [dir].
+Map<String, ({Uint8List text, List<int> lineStarts})> _moduleSourceEntries(
+  String dir,
+) {
+  final out = <String, ({Uint8List text, List<int> lineStarts})>{};
+  for (final List<int> kernel in _kernelsOf(dir)) {
+    final bytes = Uint8List.fromList(kernel);
+    final bd = ByteData.sublistView(bytes);
+    final int libraries = bd.getUint32(bytes.length - 8);
+    final int index = bytes.length - (libraries + 12) * 4;
+    final int sources = bd.getUint32(index);
+    final int constants = bd.getUint32(index + 4);
+    final reader = _BinaryReader(bytes, sources + 4, constants);
+    for (var i = 0; i < bd.getUint32(sources); i++) {
+      final String uri = utf8.decode(reader.run());
+      final Uint8List text = reader.run();
+      final int count = reader.u30();
+      final lineStarts = <int>[for (var j = 0; j < count; j++) reader.u30()];
+      final String importUri = utf8.decode(reader.run());
+      reader.skipRun();
+      if (text.isEmpty && lineStarts.isEmpty) continue;
+      out[importUri.isNotEmpty ? importUri : uri] = (
+        text: text,
+        lineStarts: lineStarts,
+      );
+    }
+  }
+  return out;
+}
+
+class _BinaryReader {
+  _BinaryReader(this.bytes, this.pos, this.limit);
+
+  final Uint8List bytes;
+  final int limit;
+  int pos;
+
+  int _next() {
+    if (pos >= limit) throw const FormatException('truncated source table');
+    return bytes[pos++];
+  }
+
+  int u30() {
+    final int b0 = _next();
+    if (b0 & 0x80 == 0) return b0;
+    if (b0 & 0x40 == 0) return ((b0 & 0x3f) << 8) | _next();
+    final int b1 = _next();
+    final int b2 = _next();
+    return ((b0 & 0x3f) << 24) | (b1 << 16) | (b2 << 8) | _next();
+  }
+
+  Uint8List run() {
+    final int n = u30();
+    if (pos + n > limit) throw const FormatException('truncated string');
+    final out = Uint8List.sublistView(bytes, pos, pos + n);
+    pos += n;
+    return out;
+  }
+
+  void skipRun() {
+    final int n = u30();
+    for (var i = 0; i < n; i++) {
+      u30();
+    }
+  }
 }
 
 const _timingEnv = 'RULES_DART_WORKER_TIMING';

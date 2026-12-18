@@ -12,7 +12,8 @@
 //
 //  * the module (`--output`, a directory): one kernel per strongly connected
 //    component of the module's libraries, with offsets and line starts and
-//    without the source text, and an `index.json` that lists each kernel, the
+//    without the source text (or with it when `--embed-sources` is passed),
+//    and an `index.json` that lists each kernel, the
 //    keys of the libraries it defines and the keys it imports. `kernel_link`
 //    links the kernels an executable reaches. A module of
 //    `_defaultBundleMinKernels` or more components writes them in bundles of
@@ -206,6 +207,8 @@ class Request {
           nativeAssets = value(++i);
         case '--track-widget-creation':
           trackWidgetCreation = true;
+        case '--embed-sources':
+          embedSources = true;
         case '--check-imports':
           checkImports = true;
         case '--target-label':
@@ -343,6 +346,10 @@ class Request {
   Map<String, String> defines = {};
   final List<String> experiments = [];
   bool trackWidgetCreation = false;
+
+  /// Whether library modules keep their own files' source text
+  /// (`--embed-sources`), instead of writing textless kernels.
+  bool embedSources = false;
 
   /// The outline directory of each dependency module.
   final List<String> inputModules = [];
@@ -3224,7 +3231,7 @@ class Compiler {
       final files = <String, Object>{};
       final bytesOf = <Uint8List>[];
       var serialized = 0;
-      _withTextless(component, ownFiles, () {
+      _withTextless(component, r.embedSources ? const [] : ownFiles, () {
         final fingerprinter = _SourceFingerprinter();
         try {
           for (final (int i, List<Library> group) in groups.indexed) {
@@ -3362,6 +3369,7 @@ class Compiler {
               own,
               whole,
               ownFiles,
+              embedSources: r.embedSources,
               before: before,
               reused: reused,
               written: written,
@@ -3386,7 +3394,11 @@ class Compiler {
         }
         if (whole.isNotEmpty) {
           builder.add(
-            _serialize(component, whole.contains, textless: ownFiles),
+            _serialize(
+              component,
+              whole.contains,
+              textless: r.embedSources ? const [] : ownFiles,
+            ),
           );
         }
         bytes = builder.takeBytes();
@@ -3441,6 +3453,7 @@ Map<Library, String> _digestsOf(
   List<Library> own,
   Set<Library> whole,
   List<Uri> ownFiles, {
+  bool embedSources = false,
   required _Written? before,
   required Set<Library> reused,
   required _Written? written,
@@ -3448,7 +3461,7 @@ Map<Library, String> _digestsOf(
 }) {
   final digests = Map<Library, String>.identity();
   var serialized = 0;
-  _withTextless(component, ownFiles, () {
+  _withTextless(component, embedSources ? const [] : ownFiles, () {
     final fingerprinter = _SourceFingerprinter();
     for (final Library library in own) {
       final bool isWhole = whole.contains(library);
