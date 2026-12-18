@@ -41,6 +41,7 @@ load("//flutter/private:flutter_desktop_cross_repo.bzl", "flutter_desktop_cross_
 load("//flutter/private:flutter_desktop_engine_repo.bzl", "flutter_desktop_engine_repo")
 load("//flutter/private:flutter_dev_root_repo.bzl", "flutter_dev_root_repo")
 load("//flutter/private:flutter_ios_engine_repo.bzl", "flutter_ios_engine_repos")
+load("//flutter/private:flutter_linux_deb_repo.bzl", "flutter_linux_deb_repo")
 load("//flutter/private:flutter_linux_sysroot_repo.bzl", "flutter_linux_sysroot_repo")
 load("//flutter/private:flutter_macos_engine_repo.bzl", "flutter_macos_engine_repo")
 load("//flutter/private:flutter_profile_repo.bzl", "flutter_profile_repo", "local_host_profile_downloads")
@@ -728,6 +729,20 @@ def _register_shared_toolchains(name):
     android_headless_runtime_repo(
         name = name + "_android_headless_runtime",
     )
+
+    # Pinned Debian Bullseye libraries for Linux plugins (lazy — only fetched
+    # when a Linux app links a plugin requiring libsecret-1 or ayatana-appindicator3-0.1).
+    for arch in ("x64", "arm64"):
+        for bundle in ("libsecret", "appindicator"):
+            flutter_linux_deb_repo(
+                name = "{name}_linux_{bundle}_{arch}".format(
+                    name = name,
+                    bundle = bundle,
+                    arch = arch,
+                ),
+                bundle = bundle,
+                target_arch = arch,
+            )
 
     flutter_toolchains_repo(
         name = name + "_toolchains",

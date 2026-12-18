@@ -214,10 +214,45 @@ def _two_archives_one_name_test_impl(ctx):
 
 _two_archives_one_name_test = analysistest.make(_two_archives_one_name_test_impl, expect_failure = True)
 
+def _git_collision_impl(ctx):
+    model = _model({"*": _ALL + ["git_a", "git_b"]})
+    sha = "5" * 40
+    model["pods"]["git_a"] = _pod({"path": "pub:git/a-" + sha + "/ios"})
+    model["pods"]["git_b"] = _pod({"path": "pub:git/b-" + sha + "/ios"})
+    model["pub_packages"]["git_a"] = {
+        "dir": "pub:git/a-" + sha,
+        "resolved-ref": sha,
+        "source": "git",
+        "url": "https://github.com/org/b-c.git",
+        "version": "1.0.0",
+    }
+    model["pub_packages"]["git_b"] = {
+        "dir": "pub:git/b-" + sha,
+        "resolved-ref": sha,
+        "source": "git",
+        "url": "https://github.com/org/b_c.git",
+        "version": "1.0.0",
+    }
+    plan_pin(ctx.label.name, "//:apple_model.json", model)
+    return []
+
+_git_collision = rule(
+    doc = "Plans a pin whose git plugins collide on sanitized repository name.",
+    implementation = _git_collision_impl,
+)
+
+def _git_collision_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    asserts.expect_failure(env, "the pods git_a and git_b name two sources whose repository names differ only in case")
+    return analysistest.end(env)
+
+_git_collision_test = analysistest.make(_git_collision_test_impl, expect_failure = True)
+
 def _stale_plugins_test_impl(ctx):
     env = unittest.begin(ctx)
     hub = plan_pin("pin", "//:apple_model.json", _model({"*": _ALL})).hub
     asserts.equals(env, {"my_plugin": "1.2.3", "no_pod_plugin": "1.0.0"}, hub["plugin_versions"])
+    asserts.equals(env, {}, hub["plugin_refs"])
     locked = {"my_plugin": {"version": "1.2.3"}, "no_pod_plugin": {"version": "1.0.0"}, "path": {"version": "1.9.1"}}
     asserts.equals(env, [], stale_plugins(hub["plugin_versions"], locked))
 
@@ -227,9 +262,164 @@ def _stale_plugins_test_impl(ctx):
         "my_plugin 1.2.3 (pubspec.lock has 1.2.4)",
         "no_pod_plugin 1.0.0 (pubspec.lock has no such package)",
     ], stale_plugins(hub["plugin_versions"], locked))
+
+    # A git plugin: matching resolved-ref passes; changed resolved-ref at the same version fails.
+    sha_old = "5" * 40
+    sha_new = "a" * 40
+    git_model = _model({"*": _ALL + ["git_plugin"]})
+    git_model["pods"]["git_plugin"] = _pod({"path": "pub:git/repo-" + sha_old + "/ios"}, dependencies = ["Flutter"])
+    git_model["pub_packages"]["git_plugin"] = {
+        "dir": "pub:git/repo-" + sha_old,
+        "resolved-ref": sha_old,
+        "source": "git",
+        "url": "https://github.com/example/repo.git",
+        "version": "1.0.0",
+    }
+    git_hub = plan_pin("pin", "//:apple_model.json", git_model).hub
+    asserts.equals(env, {"git_plugin": sha_old}, git_hub["plugin_refs"])
+    git_locked = {
+        "my_plugin": {"version": "1.2.3"},
+        "no_pod_plugin": {"version": "1.0.0"},
+        "git_plugin": {"version": "1.0.0", "source": "git", "description": {"resolved-ref": sha_old}},
+    }
+    asserts.equals(env, [], stale_plugins(git_hub["plugin_versions"], git_locked, git_hub["plugin_refs"]))
+
+    git_locked["git_plugin"]["description"]["resolved-ref"] = sha_new
+    asserts.equals(env, [
+        "git_plugin 1.0.0 %s (pubspec.lock has %s)" % (sha_old, sha_new),
+    ], stale_plugins(git_hub["plugin_versions"], git_locked, git_hub["plugin_refs"]))
+
+    # Switching a plugin from git to hosted (or hosted to git) at the same version is also stale.
+    git_locked["git_plugin"] = {"version": "1.0.0", "source": "hosted"}
+    asserts.equals(env, [
+        "git_plugin 1.0.0 (pinned from git %s, pubspec.lock has hosted)" % sha_old,
+    ], stale_plugins(git_hub["plugin_versions"], git_locked, git_hub["plugin_refs"]))
+
+    git_locked["git_plugin"] = {"version": "1.0.0", "source": "git", "description": {"resolved-ref": sha_old}}
+    git_locked["my_plugin"] = {"version": "1.2.3", "source": "git", "description": {"resolved-ref": sha_new}}
+    asserts.equals(env, [
+        "my_plugin 1.2.3 (pinned as non-git, pubspec.lock has git %s)" % sha_new,
+    ], stale_plugins(git_hub["plugin_versions"], git_locked, git_hub["plugin_refs"]))
     return unittest.end(env)
 
 _stale_plugins_test = unittest.make(_stale_plugins_test_impl)
+
+def _git_plugin_test_impl(ctx):
+    env = unittest.begin(ctx)
+    sha_a = "56f97d516e642f41dd628107d95f87a3c05e0678"
+    sha_b = "0123456789abcdef0123456789abcdef01234567"
+
+    # Two plugins from one git repository with different `path`s (`ios` and `darwin` pod roots),
+    # one root git plugin at another commit, one hosted plugin, and one workspace `path:` plugin.
+    model = _model({"*": _ALL + ["mono_a", "mono_b", "root_git", "ws_path"]})
+    model["pods"]["mono_a"] = _pod({"path": "pub:git/mono-" + sha_a + "/pkgs/mono_a/ios"}, dependencies = ["Flutter"], linkage = "static")
+    model["pods"]["mono_b"] = _pod({"path": "pub:git/mono-" + sha_a + "/pkgs/mono_b/darwin"}, dependencies = ["Flutter"], linkage = "static")
+    model["pods"]["root_git"] = _pod({"path": "pub:git/mono-" + sha_b + "/ios"}, dependencies = ["Flutter"], linkage = "static")
+    model["pods"]["ws_path"] = _pod({"path": "app:plugins/ws_path/ios"}, dependencies = ["Flutter"], linkage = "static")
+    model["pub_packages"]["mono_a"] = {
+        "dir": "pub:git/mono-" + sha_a + "/pkgs/mono_a",
+        "path": "pkgs/mono_a",
+        "resolved-ref": sha_a,
+        "source": "git",
+        "url": "https://github.com/example/mono.git",
+        "version": "0.2.0",
+    }
+    model["pub_packages"]["mono_b"] = {
+        "dir": "pub:git/mono-" + sha_a + "/pkgs/mono_b",
+        "path": "./pkgs/mono_b/",
+        "resolved-ref": sha_a,
+        "source": "git",
+        "url": "https://github.com/example/mono.git",
+        "version": "0.3.0",
+    }
+    model["pub_packages"]["root_git"] = {
+        "dir": "pub:git/mono-" + sha_b,
+        "resolved-ref": sha_b,
+        "source": "git",
+        "url": "https://github.com/example/mono.git",
+        "version": "0.4.0",
+    }
+    model["pub_packages"]["ws_path"] = {
+        "dir": "app:plugins/ws_path",
+        "source": "path",
+        "version": "0.1.0",
+    }
+
+    plan = plan_pin("pin", "//:apple_model.json", model, struct(repo = "", package = "apps/demo", workspace = "/ws"))
+    asserts.equals(env, None, plan.unusable)
+
+    # `mono_a` and `mono_b` share one repository (single fetch for `(url, sha_a)`); `root_git` at `sha_b`
+    # gets its own repository; hosted `my_plugin` is unchanged; `ws_path` stays in `plan.packages`.
+    mono_repo_a = "pin__pub_git_https___github_com_example_mono_git_" + sha_a
+    mono_repo_b = "pin__pub_git_https___github_com_example_mono_git_" + sha_b
+    asserts.equals(env, [
+        "pin__dl_example_com_named",
+        "pin__github_com_x_liba_archive_abc",
+        "pin__github_com_x_libb_archive_abc",
+        "pin__github_com_x_lonely_archive_abc",
+        mono_repo_b,
+        mono_repo_a,
+        "pin__pub_my_plugin",
+    ], sorted(plan.sources))
+    asserts.equals(env, ["apps/demo/plugins/ws_path"], sorted(plan.packages))
+
+    shared = plan.sources[mono_repo_a]
+    asserts.equals(env, "pub_git", shared.fetch["kind"])
+    asserts.equals(env, "https://github.com/example/mono.git", shared.fetch["url"])
+    asserts.equals(env, sha_a, shared.fetch["resolved_ref"])
+    asserts.equals(env, {}, shared.git)
+    asserts.equals(env, ["mono_a", "mono_b"], sorted(shared.spec["pods"]))
+    asserts.equals(env, "r/pkgs/mono_a/ios", shared.spec["deps"]["mono_a"]["root"])
+    asserts.equals(env, "r/pkgs/mono_b/darwin", shared.spec["deps"]["mono_b"]["root"])
+    asserts.equals(env, "@" + mono_repo_a + "//:mono_a", plan.hub["labels"]["mono_a"])
+    asserts.equals(env, "@" + mono_repo_a + "//:mono_b", plan.hub["labels"]["mono_b"])
+
+    root_src = plan.sources[mono_repo_b]
+    asserts.equals(env, ["root_git"], sorted(root_src.spec["pods"]))
+    asserts.equals(env, "r/ios", root_src.spec["deps"]["root_git"]["root"])
+
+    # Hosted and path: plugins are unchanged.
+    asserts.equals(env, "r/ios", plan.sources["pin__pub_my_plugin"].spec["deps"]["my_plugin"]["root"])
+    asserts.equals(env, "@@//apps/demo/plugins/ws_path:ws_path", plan.hub["labels"]["ws_path"])
+
+    # Relative / `app:` git URL resolves against `app.workspace` + `app.package`; scp-like stays verbatim.
+    rel_model = _model({"*": _ALL + ["rel_git", "ssh_git"]})
+    rel_model["pods"]["rel_git"] = _pod({"path": "pub:git/local-" + sha_a + "/darwin"})
+    rel_model["pods"]["ssh_git"] = _pod({"path": "pub:git/ssh-" + sha_b + "/ios"})
+    rel_model["pub_packages"]["rel_git"] = {
+        "dir": "pub:git/local-" + sha_a,
+        "resolved-ref": sha_a,
+        "source": "git",
+        "url": "../vendor/local_repo",
+        "version": "1.0.0",
+    }
+    rel_model["pub_packages"]["ssh_git"] = {
+        "dir": "pub:git/ssh-" + sha_b,
+        "resolved-ref": sha_b,
+        "source": "git",
+        "url": "git@github.com:org/private_plugin.git",
+        "version": "1.0.0",
+    }
+    rel_plan = plan_pin("pin", "//:apple_model.json", rel_model, struct(repo = "", package = "apps/demo", workspace = "/ws"))
+    asserts.equals(env, None, rel_plan.unusable)
+    asserts.equals(env, "file:///ws/apps/vendor/local_repo", rel_plan.sources["pin__pub_git____vendor_local_repo_" + sha_a].fetch["url"])
+    asserts.equals(env, "git@github.com:org/private_plugin.git", rel_plan.sources["pin__pub_git_git_github_com_org_private_plugin_git_" + sha_b].fetch["url"])
+
+    # Invalid resolved-ref produces plan.unusable cleanly.
+    bad_model = _model({"*": _ALL + ["bad_git"]})
+    bad_model["pods"]["bad_git"] = _pod({"path": "pub:git/bad/ios"})
+    bad_model["pub_packages"]["bad_git"] = {
+        "dir": "pub:git/bad",
+        "resolved-ref": "main",
+        "source": "git",
+        "url": "https://github.com/example/bad.git",
+        "version": "1.0.0",
+    }
+    bad_plan = plan_pin("pin", "//:apple_model.json", bad_model)
+    asserts.true(env, bad_plan.unusable and "40-hex resolved-ref" in bad_plan.unusable, str(bad_plan.unusable))
+    return unittest.end(env)
+
+_git_plugin_test = unittest.make(_git_plugin_test_impl)
 
 def _per_configuration_test_impl(ctx):
     env = unittest.begin(ctx)
@@ -294,6 +484,7 @@ def plan_test_suite(name):
             _one_source_two_spellings_test,
             _per_configuration_test,
             _stale_plugins_test,
+            _git_plugin_test,
             _v1_0_fixture_and_extra_keys_test,
         ]]
     )
@@ -302,4 +493,10 @@ def plan_test_suite(name):
         name = name + "_two_archives_one_name",
         size = "small",
         target_under_test = ":" + name + "_two_archives_fixture",
+    )
+    _git_collision(name = name + "_git_collision_fixture", tags = ["manual"])
+    _git_collision_test(
+        name = name + "_git_collision",
+        size = "small",
+        target_under_test = ":" + name + "_git_collision_fixture",
     )

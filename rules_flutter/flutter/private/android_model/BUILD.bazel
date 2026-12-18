@@ -28,6 +28,7 @@ bzl_library(
     visibility = ["//visibility:public"],
     deps = [
         "//flutter:providers",
+        "//flutter/private:constants",
         "//flutter/private:flutter_bundle_info",
         "@bazel_skylib//rules:common_settings",
         "@rules_java//java/common",
@@ -61,6 +62,7 @@ bzl_library(
         ":maven",
         ":names",
         "//flutter/private:download",
+        "//flutter/private:flutter_pub_git",
         "@rules_dart//dart/pub/internal:yaml",
     ],
 )
@@ -69,5 +71,8 @@ bzl_library(
     name = "pin",
     srcs = ["pin.bzl"],
     visibility = ["//flutter:__subpackages__"],
-    deps = ["@rules_java//java:core_rules"],
+    deps = [
+        ":rules",
+        "@rules_java//java:core_rules",
+    ],
 )

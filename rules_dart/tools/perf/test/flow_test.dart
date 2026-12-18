@@ -92,6 +92,7 @@ Ctx _ctx(
   List<Arm> arms = const [],
   int runs = 5,
   bool profile = false,
+  Map<String, String> options = const {},
 }) => Ctx(
   repo: '/repo',
   scratch: Directory.systemTemp.createTempSync('scratch').path,
@@ -103,6 +104,7 @@ Ctx _ctx(
   settle: settle,
   host: Host(procRoot: proc),
   profile: profile,
+  options: options,
 );
 
 void main() {
@@ -477,6 +479,22 @@ packages:
       final bad = await measureFlow(always, _ctx(proc.path));
       expect(bad.status, 'failed');
       expect(bad.notes, contains('lost their warm workers'));
+
+      File(log).writeAsStringSync('start\n');
+      final ignored = _WithServer(ob.path, [1, 2, 3], killAt: -1, warm: true)
+        ..log = log;
+      final kept = await measureFlow(
+        ignored,
+        _ctx(
+          proc.path,
+          runs: 3,
+          options: const {'ignore_killed_unknown': 'true'},
+        ),
+      );
+      expect(kept.status, 'ok');
+      expect(kept.runs, [1, 2, 3]);
+      expect(kept.workers?['killed_unknown'], [0, 3]);
+      expect(kept.workers?['runs_discarded'], 0);
     },
   );
 
@@ -651,6 +669,98 @@ packages:
     test('linkedBytes is null for a target with no file', () {
       expect(linkedBytes(dir.path, ['//bin:exe', 'not-a-label']), isNull);
     });
+
+    test('records setUp and timed per-process memory and Bazel server heap', () async {
+      Directory('${dir.path}/ws').createSync(recursive: true);
+      final ob = Directory('${dir.path}/ob')..createSync(recursive: true);
+      Directory('${ob.path}/server').createSync(recursive: true);
+      File('${ob.path}/server/server.pid.txt').writeAsStringSync('500\n');
+      final fakeProc = Directory('${dir.path}/proc')..createSync();
+      File('${fakeProc.path}/loadavg').writeAsStringSync('1.0 1.0 1.0 1/1 1\n');
+      void putProc(int pid, int ppid, List<String> argv, int mb) {
+        final d = Directory('${fakeProc.path}/$pid')..createSync();
+        File('${d.path}/cmdline')
+            .writeAsStringSync('${argv.join('\u0000')}\u0000');
+        File('${d.path}/stat').writeAsStringSync('$pid (p) S $ppid 1 1 0');
+        File('${d.path}/statm').writeAsStringSync('100 ${mb * 256} 0 0 0 0 0');
+        File('${d.path}/smaps_rollup').writeAsStringSync(
+          'Rss: ${mb * 1024} kB\nPss: ${(mb - 10) * 1024} kB\n',
+        );
+        File('${d.path}/status')
+            .writeAsStringSync('VmHWM: ${(mb + 20) * 1024} kB\n');
+      }
+
+      putProc(500, 1, [
+        'bazel(ws)',
+        '-jar',
+        '/ob/A-server.jar',
+        '--output_base=${ob.path}',
+      ], 200);
+      putProc(501, 500, [
+        '/sdk/dartaotruntime',
+        '/t/kernel_link.aot',
+        '--persistent_worker',
+      ], 100);
+
+      final profile = File('${dir.path}/recorded.json.gz')
+        ..writeAsBytesSync(
+          gzip.encode(utf8.encode(jsonEncode({'traceEvents': const []}))),
+        );
+      final f = BazelFlow(
+        id: 'x.mem.rules',
+        tool: 'rules_dart',
+        corpus: 'c',
+        flow: 'f',
+        state: 's',
+        tags: const {},
+        workspace: (_) async => '${dir.path}/ws',
+        command: const ['build'],
+        targets: const ['//bin:exe'],
+        warmUp: true,
+      );
+      final c = _ctx(
+        fakeProc.path,
+        runs: 1,
+        profile: true,
+        bazel: [
+          'sh',
+          '-c',
+          'case "\$1" in\n'
+              '  info)\n'
+              '    if [ "\$2" = "output_base" ]; then echo "${ob.path}"; else\n'
+              '      echo "max-heap-size: 2048MB"\n'
+              '      echo "used-heap-size: 900MB"\n'
+              '      echo "used-heap-size-after-gc: 450MB"\n'
+              '    fi;;\n'
+              '  *)\n'
+              '    for a in "\$@"; do case \$a in --profile=*) cp ${profile.path} '
+              '"\${a#--profile=}";; esac; done\n'
+              '    echo "Elapsed time: 1.2s" >&2;;\n'
+              'esac',
+          'bazel',
+        ],
+      );
+      final row = await measureFlow(f, c);
+      expect(row.status, 'ok');
+      expect(row.extra['setup_build_s'], [1.2]);
+      expect(row.extra['setup_peak_rss_mb'], [300.0]);
+      expect(row.extra['setup_peak_pss_mb'], [280.0]);
+      expect(row.extra['setup_peak_vm_hwm_mb'], [340.0]);
+      expect(row.extra['setup_server_heap_max_mb'], [2048.0]);
+      expect(row.extra['setup_server_heap_used_mb'], [900.0]);
+      expect(row.extra['setup_server_heap_used_after_gc_mb'], [450.0]);
+
+      expect(row.extra['peak_rss_mb'], [300.0]);
+      expect(row.extra['peak_pss_mb'], [280.0]);
+      expect(row.extra['peak_vm_hwm_mb'], [340.0]);
+      expect(row.extra['steady_rss_mb'], [300.0]);
+      expect(row.extra['steady_pss_mb'], [280.0]);
+      expect(row.extra['server_heap_max_mb'], [2048.0]);
+      expect(row.extra['server_heap_used_mb'], [900.0]);
+      expect(row.extra['server_heap_used_after_gc_mb'], [450.0]);
+      final byRole = (row.extra['memory_by_role'] as List).single as Map;
+      expect(byRole.keys, ['bazel_server', 'DartKernelLink']);
+    }, skip: Platform.isWindows ? 'the fake Bazel is a POSIX sh script' : null);
   });
 }
 

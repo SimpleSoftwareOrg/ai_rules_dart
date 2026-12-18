@@ -159,6 +159,35 @@ def _patch_ios_app_binary(
         toolchain = "@rules_dart//dart:exec_tools_toolchain_type",
     )
 
+def _strip_ext(name):
+    dot = name.rfind(".")
+    return name[:dot] if dot > 0 else name
+
+def _matches_allow_non_macho(allow_list, paths):
+    """Returns whether any path candidate matches `allow_non_macho` (mirrors macho_cli.dart)."""
+    if not allow_list:
+        return False
+    if "*" in allow_list:
+        return True
+    candidates = {}
+    for raw in paths:
+        if not raw:
+            continue
+        candidates[raw] = True
+        norm = raw.replace("\\", "/")
+        parts = [seg for seg in norm.split("/") if seg]
+        base = parts[-1] if parts else raw
+        candidates[base] = True
+        stem = _strip_ext(base)
+        candidates[stem] = True
+        if stem.startswith("lib") and len(stem) > 3:
+            candidates[stem[3:]] = True
+        for seg in parts:
+            if seg.endswith(".framework"):
+                candidates[seg] = True
+                candidates[seg[:-len(".framework")]] = True
+    return any([entry in candidates for entry in allow_list])
+
 def _run_dsymutil(ctx, binary, dsym_name, mnemonic, progress_message, extra_inputs = []):
     """Extracts a `.dSYM` bundle directory for `binary` via `xcrun dsymutil`."""
     dsym_dir = ctx.actions.declare_directory(dsym_name)
@@ -422,7 +451,19 @@ def _flutter_ios_framework_impl(ctx):
         # When --apple_generate_dsym is enabled, retag first without stripping,
         # extract App.framework.dSYM with dsymutil (linking DWARF from
         # aot_object via N_OSO), and only then strip local/stab symbols.
-        if ctx.fragments.cpp.apple_generate_dsym:
+        # Skip dsymutil when allow_non_macho explicitly permits this binary.
+        allow_app_non_macho = _matches_allow_non_macho(
+            ctx.attr.allow_non_macho,
+            [
+                app_info.aot_output.path,
+                app_info.aot_output.basename,
+                framework_binary.path,
+                framework_binary.basename,
+                "App.framework",
+                "@rpath/App.framework/App",
+            ],
+        )
+        if ctx.fragments.cpp.apple_generate_dsym and not allow_app_non_macho:
             dsym_inputs = [app_info.aot_object] if app_info.aot_object else []
             if app_info.aot_strip:
                 unstripped_binary = ctx.actions.declare_file("%s/%s.App.unstripped" % (ctx.label.name, ctx.label.name))
@@ -672,7 +713,17 @@ def _flutter_ios_native_frameworks_impl(ctx):
             progress_message = "Wrapping %s into %s.framework" % (dylib.basename, name),
             toolchain = "@rules_dart//dart:exec_tools_toolchain_type",
         )
-        if ctx.fragments.cpp.apple_generate_dsym:
+        if ctx.fragments.cpp.apple_generate_dsym and not _matches_allow_non_macho(
+            ctx.attr.allow_non_macho,
+            [
+                dylib.path,
+                dylib.basename,
+                binary.path,
+                binary.basename,
+                "%s.framework" % name,
+                "@rpath/%s.framework/%s" % (name, name),
+            ],
+        ):
             dsyms.append(_run_dsymutil(
                 ctx,
                 binary,

@@ -8,8 +8,10 @@ release a hash of what decides R8's mapping file.
 load("@android_model//:defs.bzl", "flutter_android_apk_test", "flutter_android_app")
 load("@bazel_skylib//rules:diff_test.bzl", "diff_test")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("@rules_dart//dart:defs.bzl", "dart_test")
 load("@rules_flutter//flutter:android.bzl", "flutter_android_pin")
 load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_integration_test", "flutter_library")
+load(":upload_absent_test.bzl", "crashlytics_upload_absent_test")
 
 flutter_library(
     name = "lib",
@@ -18,6 +20,7 @@ flutter_library(
     deps = [
         "@deps//:firebase_core",
         "@deps//:firebase_crashlytics",
+        "@deps//:firebase_performance",
         "@deps//:flutter",
     ],
 )
@@ -52,11 +55,14 @@ flutter_android_app(
     variant = "release",
 )
 
-# A debug build carries the plugin's blank id.
+# A debug build carries the plugin's blank id and Firebase Performance classes.
 flutter_android_apk_test(
     name = "android_test",
     app = "android",
-    classes = ["Lio/flutter/plugins/firebase/crashlytics/FlutterFirebaseCrashlyticsPlugin;"],
+    classes = [
+        "Lio/flutter/plugins/firebase/crashlytics/FlutterFirebaseCrashlyticsPlugin;",
+        "Lio/flutter/plugins/firebase/performance/FlutterFirebasePerformancePlugin;",
+    ],
     strings = {"com.google.firebase.crashlytics.mapping_file_id": "0{32}"},
 )
 
@@ -67,6 +73,62 @@ flutter_android_apk_test(
     app = "android_release",
     string_files = {"com.google.firebase.crashlytics.mapping_file_id": ":android_release_crashlytics_id"},
     strings = {"com.google.firebase.crashlytics.mapping_file_id": "(?!0{32})[0-9a-f]{32}"},
+)
+
+# Same release app with Dart obfuscation and split debug info: stages all ABIs' `.symbols` files
+# alongside R8's mapping file for `//:android_obfuscated_release_crashlytics_upload`.
+flutter_application(
+    name = "app_obfuscated",
+    package_name = "android_crashlytics",
+    main = "lib/main.dart",
+    obfuscate = True,
+    split_debug_info = True,
+    target_compatible_with = select({
+        "@platforms//os:ios": ["@platforms//:incompatible"],
+        "@platforms//os:macos": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    deps = [":lib"],
+)
+
+flutter_android_app(
+    name = "android_obfuscated_release",
+    application = ":app_obfuscated",
+    variant = "release",
+)
+
+flutter_android_apk_test(
+    name = "android_obfuscated_release_test",
+    app = "android_obfuscated_release",
+    string_files = {"com.google.firebase.crashlytics.mapping_file_id": ":android_obfuscated_release_crashlytics_id"},
+    strings = {"com.google.firebase.crashlytics.mapping_file_id": "(?!0{32})[0-9a-f]{32}"},
+)
+
+dart_test(
+    name = "android_release_upload_test",
+    size = "small",
+    args = [
+        "--plain-upload",
+        "$(rootpath :android_release_crashlytics_upload)",
+        "--plain-id",
+        "$(rootpath :android_release_crashlytics_id)",
+        "--obf-upload",
+        "$(rootpath :android_obfuscated_release_crashlytics_upload)",
+        "--obf-id",
+        "$(rootpath :android_obfuscated_release_crashlytics_id)",
+    ],
+    data = [
+        ":android_obfuscated_release_crashlytics_id",
+        ":android_obfuscated_release_crashlytics_upload",
+        ":android_release_crashlytics_id",
+        ":android_release_crashlytics_upload",
+    ],
+    main = "test/crashlytics_upload_test.dart",
+)
+
+crashlytics_upload_absent_test(
+    name = "debug_no_upload_test",
+    app = "android",
 )
 
 # The id is one fixed file in the resources R8 and aapt2 read, in a debug build and a release: they read
@@ -128,6 +190,7 @@ flutter_integration_test(
         ":lib",
         "@deps//:firebase_core",
         "@deps//:firebase_crashlytics",
+        "@deps//:firebase_performance",
         "@deps//:flutter",
         "@deps//:flutter_test",
         "@deps//:integration_test",

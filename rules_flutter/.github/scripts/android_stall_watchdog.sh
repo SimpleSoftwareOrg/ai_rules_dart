@@ -3,7 +3,8 @@
 #
 #   android_stall_watchdog.sh <command> [args...]
 #
-# A stall is: the command printed nothing for STALL_SILENCE_SECONDS (default 420).
+# A stall is: the command printed nothing for STALL_SILENCE_SECONDS (default 420), OR a single attempt stayed
+# running for STALL_MAX_ATTEMPT_SECONDS (default 900, 0 disables) even if it kept printing lines.
 # There is no boot rule: the launcher runs the emulator on its own adb server (an ephemeral ANDROID_ADB_SERVER_PORT only
 # its children know), so nothing outside it can read `sys.boot_completed`; the launcher fails a slow boot itself at 300 s
 # (`defaultAndroidBootTimeout`), and that failure is output, not silence.
@@ -12,9 +13,9 @@
 # leg stayed under 35 s. 420 s is five times the longest. The survey's timeouts sat in the step for the whole 30 min,
 # so a stall costs 7 min instead of 30. Only CI runs it: it kills processes by pattern (of this user).
 #
-# On a stall: a diagnostics group (ps, the Gradle daemons, the last output; `adb` best effort), the command's process
-# group is killed, then the emulator and the Gradle daemons. A TERM or INT to this script (the sampler's timeout) kills
-# the same, so nothing is orphaned. Then:
+# On a stall: a diagnostics group (ps, the emulator/adb/Gradle/Java processes, `jstack` on Gradle/Java PIDs,
+# the last output; `adb` best effort), the command's process group is killed, then the emulator and the Gradle daemons.
+# A TERM or INT to this script (the sampler's timeout) kills the same, so nothing is orphaned. Then:
 #   - if the command had already printed test results, the stall fails the step (status 75): a run that has begun to
 #     report is never repeated;
 #   - else, the first stall of the job (STALL_RETRY_STATE, a file shared by the workspaces of one job) prints a
@@ -22,8 +23,8 @@
 #     both attempts in the log.
 # A command that exits on its own, with any status, is not a stall: its status is the script's.
 #
-# For tests: ADB, STALL_EMULATOR_PATTERN (default `qemu-system`), STALL_GRADLE_PATTERN (default `GradleDaemon`),
-# STALL_POLL_SECONDS (default 5), STALL_RESULT_PATTERN.
+# For tests: ADB, JSTACK, STALL_EMULATOR_PATTERN (default `qemu-system`), STALL_GRADLE_PATTERN (default `GradleDaemon`),
+# STALL_POLL_SECONDS (default 5), STALL_MAX_ATTEMPT_SECONDS (default 900), STALL_RESULT_PATTERN.
 set -o nounset
 [ -n "${GITHUB_ACTIONS:-}" ] || { echo "android_stall_watchdog.sh: refusing to run outside GitHub Actions (GITHUB_ACTIONS is not set): it kills the emulator and Gradle daemons of this user" >&2; exit 2; }
 [ "$#" -ge 1 ] || { echo "android_stall_watchdog.sh: usage: android_stall_watchdog.sh <command> [args...]" >&2; exit 2; }
@@ -31,7 +32,11 @@ set -o nounset
 num() { # name value
     [[ "$2" =~ ^[1-9][0-9]*$ ]] || { echo "android_stall_watchdog.sh: $1 must be a positive integer, got '$2'" >&2; exit 2; }
 }
+nonneg() { # name value
+    [[ "$2" =~ ^(0|[1-9][0-9]*)$ ]] || { echo "android_stall_watchdog.sh: $1 must be a non-negative integer, got '$2'" >&2; exit 2; }
+}
 silence_limit="${STALL_SILENCE_SECONDS:-420}"; num STALL_SILENCE_SECONDS "$silence_limit"
+max_attempt="${STALL_MAX_ATTEMPT_SECONDS:-900}"; nonneg STALL_MAX_ATTEMPT_SECONDS "$max_attempt"
 poll="${STALL_POLL_SECONDS:-5}"; num STALL_POLL_SECONDS "$poll"
 emulator_pattern="${STALL_EMULATOR_PATTERN:-qemu-system}"
 gradle_pattern="${STALL_GRADLE_PATTERN:-GradleDaemon}"
@@ -41,6 +46,8 @@ result_pattern="${STALL_RESULT_PATTERN:-^//[^ ]+ .*(PASSED|FAILED|TIMEOUT|FLAKY)
 retry_state="${STALL_RETRY_STATE:-}"
 adb_bin="${ADB:-$(command -v adb 2>/dev/null || true)}"
 if [[ -z "$adb_bin" && -x "${ANDROID_HOME:-}/platform-tools/adb" ]]; then adb_bin="$ANDROID_HOME/platform-tools/adb"; fi
+jstack_bin="${JSTACK:-$(command -v jstack 2>/dev/null || true)}"
+if [[ -z "$jstack_bin" && -n "${JAVA_HOME:-}" && -x "$JAVA_HOME/bin/jstack" ]]; then jstack_bin="$JAVA_HOME/bin/jstack"; fi
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -48,8 +55,17 @@ trap 'rm -rf "$tmp"' EXIT
 diagnostics() { # reason
     echo "::group::stall diagnostics ($1) at $(date -u +%T)"
     ps -eo pid,etimes,stat,rss,comm --sort=-rss | head -n 12
-    echo "emulator, adb and Gradle processes:"
-    ps -eo pid,etimes,stat,rss,args | grep -E "$emulator_pattern|adb|$gradle_pattern" | grep -v grep | cut -c1-200 || true
+    echo "emulator, adb, Gradle and Java processes:"
+    ps -eo pid,etimes,stat,rss,args | grep -E "$emulator_pattern|adb|$gradle_pattern|java" | grep -v grep | cut -c1-200 || true
+    if [[ -n "$jstack_bin" ]]; then
+        local jpid count=0
+        for jpid in $({ pgrep -u "$(id -u)" -f "$gradle_pattern" 2>/dev/null || true; pgrep -g "${pid:-0}" -a 2>/dev/null | awk '$2 ~ /(^|\/)java$/ { print $1 }' || true; } | awk -v self="$$" '$0 != self && !seen[$0]++'); do
+            echo "jstack of PID $jpid:"
+            timeout 5 "$jstack_bin" -l "$jpid" 2>&1 | head -n 80 || echo "jstack failed or timed out for $jpid"
+            count=$(( count + 1 ))
+            (( count >= 3 )) && break
+        done
+    fi
     if [[ -n "$adb_bin" ]]; then
         echo "adb (best effort: the launcher's adb server is private to it, so this may list nothing):"
         timeout 10 "$adb_bin" devices -l 2>&1 || echo "adb devices failed or timed out"
@@ -63,16 +79,21 @@ diagnostics() { # reason
     echo "::endgroup::"
 }
 
-# Watches pid $1 until it ends or stalls (a silent output file); sets $reason to the stall, or leaves it empty. Not run
+# Watches pid $1 until it ends or stalls (silent output file or attempt timeout); sets $reason to the stall, or leaves it empty. Not run
 # in a command substitution, and the poll is a `wait`, so a TERM reaches the trap at once.
 watch_command() {
-    local now last
+    local started now last
+    started="$(date +%s)"
     reason=""
     while kill -0 "$1" 2>/dev/null; do
         now="$(date +%s)"
         last="$(stat -c %Y "$out" 2>/dev/null || echo "$now")"
         if (( now - last >= silence_limit )); then
             reason="no output for $(( now - last )) s (limit ${silence_limit} s)"
+            return 0
+        fi
+        if (( max_attempt > 0 && now - started >= max_attempt )); then
+            reason="still running after $(( now - started )) s (limit ${max_attempt} s)"
             return 0
         fi
         sleep "$poll" &

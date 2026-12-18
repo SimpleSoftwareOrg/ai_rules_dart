@@ -2782,17 +2782,26 @@ void uPrint() {
       ]);
     });
 
-    test('outlives --evict-others-above-mb, and not --max-rss-mb', () async {
-      final _Worker soft = await _Worker.start(
+    test('evicts idle kept modules on --evict-others-above-mb, and active '
+        'module only on --max-rss-mb', () async {
+      final _Worker softIdle = await _Worker.start(
         flags: ['--worker-timing', keep, '--evict-others-above-mb=100'],
+      );
+      final _Worker softActive = await _Worker.start(
+        flags: [
+          '--worker-timing',
+          keep,
+          '--evict-others-above-mb=100',
+          '--max-rss-mb=200',
+        ],
       );
       final _Worker hard = await _Worker.start(
         flags: ['--worker-timing', keep, '--max-rss-mb=100'],
       );
-      for (final worker in [soft, hard]) {
+      for (final worker in [softIdle, hard]) {
         for (final List<String> args in [
           big('kept', ['--rss-mb-for-test', '50']),
-          // Another module, after which the worker holds too much.
+          // Another module, after which the worker holds too much while `kept` is idle.
           _moduleArgs(
             'kdep',
             out: 'between',
@@ -2807,7 +2816,26 @@ void uPrint() {
         }
         expect(await worker.close(), 0);
       }
-      expect(bigLines(soft), [
+      for (final List<String> args in [
+        big('kept', ['--rss-mb-for-test', '150']),
+        big('kept', ['--rss-mb-for-test', '50']),
+      ]) {
+        final ({int exitCode, String output}) result = await softActive.request(
+          args,
+        );
+        expect(result.exitCode, 0, reason: result.output);
+      }
+      expect(await softActive.close(), 0);
+      expect(bigLines(softIdle), [
+        matches(' state=module-fresh '),
+        matches(
+          RegExp(
+            ' state=module-fresh .* reason=max-rss: the worker held 150 MB '
+            r'after a request, over --evict-others-above-mb=100$',
+          ),
+        ),
+      ]);
+      expect(bigLines(softActive), [
         matches(' state=module-fresh '),
         matches(' state=module-kept '),
       ]);
@@ -2963,6 +2991,26 @@ void uPrint() {
       expect((await worker.request(big('kept'))).exitCode, 0);
       expect(await worker.close(), 0);
       expect(bigLines(worker), [matches(' state=fresh ')]);
+    });
+
+    test('compact source digests skip unchanged kernels and catch source '
+        'changes identically to fresh compile', () async {
+      final _Worker worker = await _Worker.start(
+        flags: ['--worker-timing', keep],
+      );
+      expect((await worker.request(big('kept'))).exitCode, 0);
+      expect((await worker.request(big('kept'))).exitCode, 0);
+      _edit('kbig/lib/src/f2.dart', 'i * 2]', 'i * 2 /* edit */]\n');
+      _compile(big('cold'));
+      expect((await worker.request(big('kept'))).exitCode, 0);
+      expect(await worker.close(), 0);
+      expect(_sameTree('cold/kbig.kmod', 'kept/kbig.kmod'), isTrue);
+      expect(_sameTree('cold/kbig.koutline', 'kept/kbig.koutline'), isTrue);
+      expect(bigLines(worker), [
+        matches(' state=module-fresh '),
+        matches(RegExp(' state=module-kept .* kernels=0/')),
+        matches(RegExp(' state=module-kept .* kernels=1/')),
+      ]);
     });
   });
 
@@ -3129,6 +3177,62 @@ void uPrint() {
         1,
       );
       expect(await unbundled.close(), 0);
+    });
+
+    test('cleans up stale outputs when a warm worker grows from 1 component to bundled >=2 and back', () async {
+      final _Worker worker = await _Worker.start(flags: ['--bundle-kernels=2']);
+      Future<void> run(_Worker w, List<String> args) async {
+        final ({int exitCode, String output}) result = await w.request(args);
+        expect(result.exitCode, 0, reason: result.output);
+      }
+
+      // Start with 1 component (unbundled -> 0.dill, version 1).
+      File('${_ws.path}/leaf/lib/mixins.dart').deleteSync();
+      File('${_ws.path}/leaf/lib/src/shapes.dart').deleteSync();
+      _write('leaf/lib/leaf.dart', 'String greet(String name) => name;\n');
+      await run(worker, _moduleArgs('leaf'));
+      expect(_tree('out/leaf.kmod').keys.toSet(), {'index.json', '0.dill'});
+      expect(
+        (jsonDecode(_text('out/leaf.kmod/index.json'))
+            as Map<String, dynamic>)['version'],
+        1,
+      );
+      final List<List<int>> oneKernel = _kernelsOf('out/leaf.kmod');
+      expect(oneKernel, hasLength(1));
+
+      // Grow to 3 independent components (bundled -> k0.bin, k1.bin, version 2),
+      // removing stale 0.dill.
+      _write('leaf/lib/src/shapes.dart', _shapes);
+      _write('leaf/lib/mixins.dart', _mixins);
+      _write('leaf/lib/leaf.dart', _leaf);
+      await run(worker, _moduleArgs('leaf'));
+      expect(_tree('out/leaf.kmod').keys.toSet(), {
+        'index.json',
+        'k0.bin',
+        'k1.bin',
+      });
+      expect(_dills('out/leaf.kmod'), isEmpty);
+      expect(
+        (jsonDecode(_text('out/leaf.kmod/index.json'))
+            as Map<String, dynamic>)['version'],
+        2,
+      );
+      expect(_kernelsOf('out/leaf.kmod'), hasLength(3));
+
+      // Shrink back to 1 component (unbundled -> 0.dill, version 1),
+      // removing stale k0.bin and k1.bin.
+      File('${_ws.path}/leaf/lib/mixins.dart').deleteSync();
+      File('${_ws.path}/leaf/lib/src/shapes.dart').deleteSync();
+      _write('leaf/lib/leaf.dart', 'String greet(String name) => name;\n');
+      await run(worker, _moduleArgs('leaf'));
+      expect(_tree('out/leaf.kmod').keys.toSet(), {'index.json', '0.dill'});
+      expect(
+        (jsonDecode(_text('out/leaf.kmod/index.json'))
+            as Map<String, dynamic>)['version'],
+        1,
+      );
+      expect(_kernelsOf('out/leaf.kmod'), oneKernel);
+      expect(await worker.close(), 0);
     });
   });
 
@@ -3539,6 +3643,74 @@ void main() => print('$fromRequest|$fromFile|$overridden');
         'deps.',
       ),
     );
+  });
+
+  test('an undeclared transitive package omitted from --record emits a clear layering diagnostic', () {
+    _compile(_moduleArgs('leaf', extra: ['--write-closure']));
+    _compile(_moduleArgs('mid', deps: ['leaf'], extra: ['--write-closure']));
+
+    List<String> directOnlyArgs() {
+      final List<String> args = _moduleArgs(
+        'top',
+        deps: ['leaf'],
+        extra: [
+          '--write-closure',
+          '--check-imports',
+          '--target-label',
+          '//top',
+          '--own-package',
+          'top',
+          '--direct-package',
+          'leaf',
+        ],
+      );
+      // `direct_package_records(deps)` omits transitive package `mid` from
+      // `--record` as well as from `--input-kmod`.
+      expect(args, isNot(contains('mid|mid|')));
+      return args;
+    }
+
+    final ProcessResult importResult = _run(directOnlyArgs());
+    expect(importResult.exitCode, 1);
+    expect(
+      importResult.stderr,
+      contains(
+        "//top: top/lib/top.dart imports 'package:mid/mid.dart', but package "
+        "'mid' is not a direct dependency of //top, only of something it "
+        "depends on. Add the target that provides package 'mid' to //top's "
+        'deps.',
+      ),
+    );
+    expect(importResult.stderr, isNot(contains('Not found')));
+
+    _write('top/lib/top.dart', "export 'package:mid/mid.dart';\n");
+    final ProcessResult exportResult = _run(directOnlyArgs());
+    expect(exportResult.exitCode, 1);
+    expect(
+      exportResult.stderr,
+      contains(
+        "//top: top/lib/top.dart imports 'package:mid/mid.dart', but package "
+        "'mid' is not a direct dependency of //top",
+      ),
+    );
+    expect(exportResult.stderr, isNot(contains('Not found')));
+
+    _write(
+      'top/lib/top.dart',
+      "import 'package:leaf/leaf.dart'\n"
+          "    if (dart.library.html) 'package:mid/mid.dart';\n"
+          "String headline() => greet('top');\n",
+    );
+    final ProcessResult condResult = _run(directOnlyArgs());
+    expect(condResult.exitCode, 1);
+    expect(
+      condResult.stderr,
+      contains(
+        "//top: top/lib/top.dart imports 'package:mid/mid.dart', but package "
+        "'mid' is not a direct dependency of //top",
+      ),
+    );
+    expect(condResult.stderr, isNot(contains('Not found')));
   });
 
   test('the layering check reads the branch of a conditional import the '
@@ -5325,6 +5497,219 @@ void main() => print('${greetPkg()}|${greetCanonical()}|${leafValue()}');
       );
     });
   });
+
+  group('--embed-sources', () {
+    test('non-entry modules omit source text by default and keep it with '
+        '--embed-sources', () {
+      _compile(_moduleArgs('leaf'));
+      final Map<String, ({Uint8List text, List<int> lineStarts})> textless =
+          _moduleSourceEntries('out/leaf.kmod');
+      expect(
+        textless['package:leaf/leaf.dart']?.text,
+        isEmpty,
+        reason: 'default non-entry module omits own source text',
+      );
+      expect(
+        textless['package:leaf/leaf.dart']?.lineStarts,
+        isNotEmpty,
+        reason: 'default non-entry module retains line starts',
+      );
+
+      _compile(
+        _moduleArgs('leaf', out: 'embedded', extra: ['--embed-sources']),
+      );
+      final Map<String, ({Uint8List text, List<int> lineStarts})> embedded =
+          _moduleSourceEntries('embedded/leaf.kmod');
+      expect(
+        utf8.decode(embedded['package:leaf/leaf.dart']!.text),
+        _leaf,
+        reason: '--embed-sources preserves own source text',
+      );
+      expect(
+        utf8.decode(embedded['package:leaf/mixins.dart']!.text),
+        _mixins,
+        reason: '--embed-sources preserves mixin source text',
+      );
+
+      _write('leaf_app/main.dart', '''
+import 'package:leaf/leaf.dart';
+
+void main() => print(greet('world'));
+''');
+      _compile(
+        _entryArgs('leaf_app/main.dart', deps: ['leaf'], out: 'embedded'),
+      );
+      final Map<String, ({Uint8List text, List<int> lineStarts})> entry =
+          _moduleSourceEntries('embedded/entry.kmod');
+      final String entryUri = entry.keys.singleWhere(
+        (u) => u.endsWith('leaf_app/main.dart'),
+      );
+      expect(
+        entry[entryUri]?.text,
+        isNotEmpty,
+        reason: 'entry module always preserves its own source text',
+      );
+    });
+
+    test('dependant modules and entry link cleanly against an '
+        '--embed-sources mixin module without source disagreement', () {
+      _compile(
+        _moduleArgs('leaf', out: 'embedded', extra: ['--embed-sources']),
+      );
+      _compile(
+        _moduleArgs(
+          'mid',
+          deps: ['leaf'],
+          out: 'embedded',
+          extra: ['--embed-sources'],
+        ),
+      );
+      _compile(
+        _moduleArgs(
+          'top',
+          deps: ['leaf', 'mid'],
+          out: 'embedded',
+          extra: ['--embed-sources'],
+        ),
+      );
+      _compile(
+        _entryArgs(
+          'app/main.dart',
+          deps: ['leaf', 'mid', 'top'],
+          out: 'embedded',
+        ),
+      );
+      final ProcessResult result = _runLinked('embedded/entry.kmod', [
+        'embedded/leaf.kmod',
+        'embedded/mid.kmod',
+        'embedded/top.kmod',
+      ]);
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+      final List<String> lines = const LineSplitter().convert(
+        result.stdout as String,
+      );
+      expect(lines[0], 'HELLO TOP! 8 0 1');
+      expect(lines[2], contains('package:leaf/mixins.dart:3:23'));
+
+      // Every non-placeholder source entry across all linked components must
+      // agree in both text and line starts.
+      final seen = <String, ({Uint8List text, List<int> lineStarts})>{};
+      for (final module in [
+        'embedded/entry.kmod',
+        'embedded/leaf.kmod',
+        'embedded/mid.kmod',
+        'embedded/top.kmod',
+      ]) {
+        for (final MapEntry(key: String uri, value: entry)
+            in _moduleSourceEntries(module).entries) {
+          if (entry.text.isEmpty && entry.lineStarts.isEmpty) continue;
+          final ({Uint8List text, List<int> lineStarts})? prev = seen[uri];
+          if (prev == null) {
+            seen[uri] = entry;
+          } else {
+            expect(
+              _sameBytes(prev.text, entry.text),
+              isTrue,
+              reason: '$uri text differs across linked modules',
+            );
+            expect(
+              _sameBytes(prev.lineStarts, entry.lineStarts),
+              isTrue,
+              reason: '$uri lineStarts differ across linked modules',
+            );
+          }
+        }
+      }
+      expect(utf8.decode(seen['package:leaf/mixins.dart']!.text), _mixins);
+      expect(utf8.decode(seen['package:mid/mid.dart']!.text), _mid);
+    });
+
+    test('body-only edits to non-mixin libraries still leave outline and '
+        'library digests unchanged with --embed-sources', () {
+      _compile([..._digestArgs('leaf'), '--embed-sources']);
+      _write('leaf/lib/leaf.dart', _leaf.replaceFirst('n * 2', 'n * 3'));
+      _compile([..._digestArgs('leaf', out: 'edited'), '--embed-sources']);
+      expect(
+        _read('out/leaf.koutline/outline.dill'),
+        _read('edited/leaf.koutline/outline.dill'),
+      );
+      expect(
+        _read('out/leaf.klib/leaf/lib/leaf.dart'),
+        _read('edited/leaf.klib/leaf/lib/leaf.dart'),
+      );
+      expect(
+        _differingKernels('out/leaf.kmod', 'edited/leaf.kmod'),
+        isNotEmpty,
+      );
+    });
+  });
+}
+
+/// Reads non-placeholder source-table entries from every `.dill` in [dir].
+Map<String, ({Uint8List text, List<int> lineStarts})> _moduleSourceEntries(
+  String dir,
+) {
+  final out = <String, ({Uint8List text, List<int> lineStarts})>{};
+  for (final List<int> kernel in _kernelsOf(dir)) {
+    final bytes = Uint8List.fromList(kernel);
+    final bd = ByteData.sublistView(bytes);
+    final int libraries = bd.getUint32(bytes.length - 8);
+    final int index = bytes.length - (libraries + 12) * 4;
+    final int sources = bd.getUint32(index);
+    final int constants = bd.getUint32(index + 4);
+    final reader = _BinaryReader(bytes, sources + 4, constants);
+    for (var i = 0; i < bd.getUint32(sources); i++) {
+      final String uri = utf8.decode(reader.run());
+      final Uint8List text = reader.run();
+      final int count = reader.u30();
+      final lineStarts = <int>[for (var j = 0; j < count; j++) reader.u30()];
+      final String importUri = utf8.decode(reader.run());
+      reader.skipRun();
+      if (text.isEmpty && lineStarts.isEmpty) continue;
+      out[importUri.isNotEmpty ? importUri : uri] = (
+        text: text,
+        lineStarts: lineStarts,
+      );
+    }
+  }
+  return out;
+}
+
+class _BinaryReader {
+  _BinaryReader(this.bytes, this.pos, this.limit);
+
+  final Uint8List bytes;
+  final int limit;
+  int pos;
+
+  int _next() {
+    if (pos >= limit) throw const FormatException('truncated source table');
+    return bytes[pos++];
+  }
+
+  int u30() {
+    final int b0 = _next();
+    if (b0 & 0x80 == 0) return b0;
+    if (b0 & 0x40 == 0) return ((b0 & 0x3f) << 8) | _next();
+    final int b1 = _next();
+    final int b2 = _next();
+    return ((b0 & 0x3f) << 24) | (b1 << 16) | (b2 << 8) | _next();
+  }
+
+  Uint8List run() {
+    final int n = u30();
+    if (pos + n > limit) throw const FormatException('truncated string');
+    final out = Uint8List.sublistView(bytes, pos, pos + n);
+    pos += n;
+    return out;
+  }
+
+  void skipRun() {
+    final int n = u30();
+    for (var i = 0; i < n; i++) {
+      u30();
+    }
+  }
 }
 
 const _timingEnv = 'RULES_DART_WORKER_TIMING';

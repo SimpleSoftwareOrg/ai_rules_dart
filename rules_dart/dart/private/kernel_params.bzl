@@ -56,7 +56,8 @@ def kernel_compile_settings(
         platform_dill = None,
         scheme = STABLE_SCHEME,
         extra_frontend_flags = [],
-        product = True):
+        product = True,
+        embed_sources = False):
     """The frontend settings every kernel compile of a build shares.
 
     The same struct reaches `kernel_module_action()`,
@@ -74,6 +75,9 @@ def kernel_compile_settings(
         `--track-widget-creation`, `--enable-experiment=<name>`.
       product: The value of `-Ddart.vm.product` for a `vm` target: `True`
         for kernel binaries, `False` for tests (as under `dart test`).
+      embed_sources: Whether library modules embed their own source text
+        (`--embed-sources`). False by default, so `dart_test` and Dart CLI
+        tools keep textless modules.
 
     Returns:
       A struct with those fields.
@@ -84,6 +88,7 @@ def kernel_compile_settings(
         platform_dill = platform_dill,
         scheme = scheme,
         extra_frontend_flags = extra_frontend_flags,
+        embed_sources = embed_sources,
     )
 
 def kernel_link_options(use_base_dill = False, platform_dill = None):

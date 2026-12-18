@@ -58,3 +58,12 @@ the same sharing words on another file are not retried).
 - Rows 1, 2: infra; the owner may want a watchdog step that kills a stuck emulator after 12 minutes.
 - Flutter CI's E2E loops (`E2E Linux app`, `integration`) have no retry either; they were left alone because their
   steps are not one folder command like `test` and `e2e-floor`.
+
+## Later resolved Windows flakes
+
+- **`LINK : fatal error LNK1285: corrupt PDB file` (`__app_runner_windows_runner.pdb`)** in Flutter CI
+  `E2E (windows_example, windows-latest)`: when `bazel build //stale_registrant:app` ran without `--keep_going`, the
+  expected `FlutterRegistrantCheck` `_validation` failure aborted a parallel `CppLink` mid-write, leaving a corrupt PDB
+  from `fastbuild` for the follow-up `--features=-flutter_registrant_check` build. Fixed by disabling unconsumed PDBs
+  in non-`dbg` Windows runner builds (`flutter_windows_application.bzl`) and passing `--keep_going` on intentionally
+  failing Windows builds in `.github/workflows/flutter-ci.yaml`.

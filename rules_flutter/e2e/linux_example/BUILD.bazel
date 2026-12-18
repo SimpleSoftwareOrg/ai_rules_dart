@@ -207,15 +207,34 @@ debug_kernel(
     target_compatible_with = ["@platforms//os:linux"],
 )
 
+# The same debug kernel with `@rules_flutter//flutter:embed_sources=false`:
+# dependency modules omit source text while the entry keeps its own.
+debug_kernel(
+    name = "app_debug_kernel_no_sources",
+    app = ":app_flutter_registrant",
+    embed_sources = False,
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
 # Kernel consistency: the linked modular debug kernel holds no two disagreeing
-# Source entries for one URI, and the pinned SDK `dart` VM loads it past
-# `kernel_loader`. #421 shipped a kernel that failed both on a Linux build no
-# test ever loaded into a VM.
+# Source entries for one URI, embeds source text for package:flutter and
+# dependencies by default (and omits non-entry source text when
+# embed_sources=false), and the pinned SDK `dart` VM loads it past
+# `kernel_loader`. #421 shipped a kernel where the module strip had emptied the
+# text of `org-dartlang-sdk:` entries while the link kept the platform
+# dill's copies.
 dart_test(
     name = "kernel_consistency_test",
     size = "medium",
-    data = [":app_debug_kernel"],
-    env = {"APP_DILL": "$(rlocationpath :app_debug_kernel)"},
+    data = [
+        ":app_debug_kernel",
+        ":app_debug_kernel_no_sources",
+    ],
+    env = {
+        "APP_DILL": "$(rlocationpath :app_debug_kernel)",
+        "NO_SOURCES_DILL": "$(rlocationpath :app_debug_kernel_no_sources)",
+    },
     main = "test/kernel_consistency_test.dart",
     target_compatible_with = ["@platforms//os:linux"],
 )

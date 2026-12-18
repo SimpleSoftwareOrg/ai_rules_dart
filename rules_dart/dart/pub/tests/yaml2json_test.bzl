@@ -7,6 +7,7 @@ with the pinned `yaml2json` binary; these tests check what it produced.
 load("@bazel_skylib//lib:partial.bzl", "partial")
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
 load("@yaml2json_probe//:results.bzl", "RESULTS")
+load("//dart/pub/private:yaml2json.bzl", "yaml2json_repository_impl")
 load("//dart/pub/tests:yaml2json_probe.bzl", "DOCUMENTS", "MUST_FAIL")
 
 visibility(["//dart/..."])
@@ -97,9 +98,26 @@ def _must_fail_test_impl(ctx):
         asserts.false(env, sorted(DOCUMENTS.keys())[0] in error, "%s: %s" % (name, error))
     return unittest.end(env)
 
+def _yaml2json_repo_metadata_test_impl(ctx):
+    env = unittest.begin(ctx)
+    files = {}
+    downloads = []
+    fake_rctx = struct(
+        os = struct(name = "linux", arch = "x86_64"),
+        download = lambda **kwargs: downloads.append(kwargs),
+        file = lambda path, content: files.update({path: content}),
+        repo_metadata = lambda reproducible: struct(reproducible = reproducible),
+    )
+    metadata = yaml2json_repository_impl(fake_rctx)
+    asserts.true(env, metadata != None and metadata.reproducible)
+    asserts.equals(env, 1, len(downloads))
+    asserts.true(env, "BUILD.bazel" in files)
+    return unittest.end(env)
+
 _documents_test = unittest.make(_documents_test_impl)
 _same_file_twice_test = unittest.make(_same_file_twice_test_impl)
 _must_fail_test = unittest.make(_must_fail_test_impl)
+_yaml2json_repo_metadata_test = unittest.make(_yaml2json_repo_metadata_test_impl)
 
 def yaml2json_test_suite(name):
     """Declares the `yaml_to_json` behaviour tests.
@@ -112,4 +130,5 @@ def yaml2json_test_suite(name):
         partial.make(_documents_test, size = "small"),
         partial.make(_same_file_twice_test, size = "small"),
         partial.make(_must_fail_test, size = "small"),
+        partial.make(_yaml2json_repo_metadata_test, size = "small"),
     )

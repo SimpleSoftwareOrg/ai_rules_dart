@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:perf/src/bazel.dart';
+import 'package:perf/src/server_heap.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -128,6 +129,50 @@ void main() {
       expect(s.criticalPath, isEmpty);
       expect(s.handleDiffs, 0);
       expect(profileExtraOf(s)['largest_action'], isNull);
+    });
+  });
+
+  group('server heap', () {
+    test('parses max, used and used-after-gc heap sizes', () {
+      expect(serverHeapInfoKeys, [
+        'max-heap-size',
+        'used-heap-size',
+        'used-heap-size-after-gc',
+      ]);
+      final h = parseServerHeap(
+        'max-heap-size: 2048MB\n'
+        'used-heap-size: 1024 MB\n'
+        'used-heap-size-after-gc: 512MB\n',
+      );
+      expect(h.maxHeapBytes, 2048 * (1 << 20));
+      expect(h.usedBytes, 1024 * (1 << 20));
+      expect(h.usedAfterGcBytes, 512 * (1 << 20));
+      expect(h.toJson(), {
+        'max_heap_bytes': 2048 * (1 << 20),
+        'used_heap_bytes': 1024 * (1 << 20),
+        'used_heap_after_gc_bytes': 512 * (1 << 20),
+      });
+      expect(h.toExtra(), {
+        'server_heap_max_mb': 2048.0,
+        'server_heap_used_mb': 1024.0,
+        'server_heap_used_after_gc_mb': 512.0,
+      });
+      expect(h.toExtra(setup: true), {
+        'setup_server_heap_max_mb': 2048.0,
+        'setup_server_heap_used_mb': 1024.0,
+        'setup_server_heap_used_after_gc_mb': 512.0,
+      });
+    });
+
+    test('parses without used-heap-size and reports unavailable', () {
+      final h = parseServerHeap(
+        'max-heap-size: 2GB\nused-heap-size-after-gc: 256MB\n',
+      );
+      expect(h.maxHeapBytes, 2 * (1 << 30));
+      expect(h.usedBytes, isNull);
+      expect(h.usedAfterGcBytes, 256 * (1 << 20));
+      expect(const ServerHeap.unavailable('no server').toExtra(), isEmpty);
+      expect(() => parseServerHeap('other: 10MB\n'), throwsFormatException);
     });
   });
 }

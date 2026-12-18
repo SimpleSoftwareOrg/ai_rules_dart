@@ -2,6 +2,7 @@ load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_apple//apple:ios.bzl", "ios_application", "ios_framework")
 load("@rules_apple//apple:versioning.bzl", "apple_bundle_version")
+load("@rules_apple//apple:xcarchive.bzl", "xcarchive")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:objc_library.bzl", "objc_library")
 load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options", "dart_test")
@@ -23,7 +24,7 @@ load(
     "flutter_ios_simulator_build_test",
 )
 load("@rules_swift//swift:swift.bzl", "swift_library")
-load(":ios_device_opt.bzl", "ios_device_opt_bundle", "ios_device_opt_dsym_bundle")
+load(":ios_device_opt.bzl", "ios_device_opt_bundle", "ios_device_opt_dsym_bundle", "ios_device_opt_xcarchive_bundle")
 load(":plugin_dep/plugin_ios_build.bzl", "plugin_ios_build")
 load(":simulator_mode_test.bzl", "simulator_fastbuild_refused_test")
 
@@ -347,6 +348,50 @@ ios_device_opt_dsym_bundle(
     name = "app_release_dsym_device",
     testonly = True,
     app = ":app_release_dsym_device_app",
+    target_compatible_with = ["@platforms//os:macos"],
+)
+
+# Release device `.xcarchive` built with `--apple_generate_dsym` and ad-hoc
+# signing (`-`) so macOS CI checks `Products/Applications/*.app`, `dSYMs/`, and
+# `Info.plist` version metadata without an Apple Distribution certificate.
+flutter_ios_app(
+    name = "app_release_archive_app",
+    additional_deps = [":dsym_probe_framework"],
+    application = ":app_flutter_release_plain",
+    bundle_id = "com.rulesflutter.ios.example.archive",
+    entitlements = False,
+    minimum_os_version = IOS_MINIMUM_OS_VERSION,
+    provisioning_profile = ":dsym_placeholder_profile",
+)
+
+xcarchive(
+    name = "app_release_archive",
+    bundle = ":app_release_archive_app",
+    tags = ["manual"],
+)
+
+ios_device_opt_xcarchive_bundle(
+    name = "app_release_archive_device",
+    testonly = True,
+    archive = ":app_release_archive",
+    target_compatible_with = ["@platforms//os:macos"],
+)
+
+flutter_ios_app(
+    name = "app_release_obfuscated_dsym_device_app",
+    additional_deps = [":dsym_probe_framework"],
+    application = ":app_flutter_release",
+    bundle_id = "com.rulesflutter.ios.example.obfdsym",
+    entitlements = False,
+    features = ["disable_legacy_signing"],
+    minimum_os_version = IOS_MINIMUM_OS_VERSION,
+    provisioning_profile = ":dsym_placeholder_profile",
+)
+
+ios_device_opt_dsym_bundle(
+    name = "app_release_obfuscated_dsym_device",
+    testonly = True,
+    app = ":app_release_obfuscated_dsym_device_app",
     target_compatible_with = ["@platforms//os:macos"],
 )
 
@@ -717,8 +762,20 @@ dart_test(
     name = "verify_ios_dsym_test",
     size = "medium",
     srcs = ["test/ios_bundle_reader.dart"],
-    data = [":app_release_dsym_device"],
+    data = [
+        ":app_release_dsym_device",
+        ":app_release_obfuscated_dsym_device",
+    ],
     main = "test/verify_ios_dsym_test.dart",
+    target_compatible_with = ["@platforms//os:macos"],
+)
+
+dart_test(
+    name = "verify_ios_xcarchive_test",
+    size = "medium",
+    srcs = ["test/ios_bundle_reader.dart"],
+    data = [":app_release_archive_device"],
+    main = "test/verify_ios_xcarchive_test.dart",
     target_compatible_with = ["@platforms//os:macos"],
 )
 

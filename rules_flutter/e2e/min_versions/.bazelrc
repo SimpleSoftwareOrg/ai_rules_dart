@@ -1,7 +1,5 @@
-# Use a remote JDK so the Android build works without a local Java installation.
-common --java_runtime_version=remotejdk_25
-common --tool_java_language_version=25
-common --tool_java_runtime_version=remotejdk_25
+# No --java_* or --tool_java_* flags: exercises the automatic Java 17 transition
+# for Android tools (#474) alongside non-Android targets.
 
 # Every e2e workspace leaves its lock stale: each one is overridden onto a
 # sibling rules_dart in local development, and refreshing produces a large

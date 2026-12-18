@@ -57,7 +57,7 @@ load a private file.
 
 ### rules_dart boundary
 
-The Dart side comes from `ai_rules_dart` 1.0.0, which this module names
+The Dart side comes from `ai_rules_dart` 1.1.0, which this module names
 `rules_dart` (`MODULE.bazel:129`). `flutter/private/flutter_library.bzl:3-4`
 loads `DartInfo`, `DartCodeAssetInfo` and the constructors `dart_info`,
 `dart_package_identity`, `dart_analyzable_info_with_package` and friends from
@@ -100,9 +100,10 @@ linux, macos and windows macros) and `flutter_web_bundle` (under
 (its entry, `srcs` and `app_srcs` against the direct `deps`, with `package_name`
 counting as provided) and `flutter_drive_test`. Each returns the check beside its other `_validation`
 entries (an application keeps its link-hook verdicts). Every Flutter program
-rule is checked but one target, the `flutter_application` that the iOS `flutter_integration_test` builds for
-its generated bootstrap, which imports packages by design: it is built with the
-feature off. The Android helper app is not checked either. A rule that joins the list adopts the helper and is added here.
+rule is checked but one target, the `flutter_application` that an iOS or
+Android `flutter_integration_test` builds for its generated bootstrap, which
+imports packages by design: it is built with the feature off. A rule that joins
+the list adopts the helper and is added here.
 
 ## 2. Provider contracts
 
@@ -263,10 +264,10 @@ kernel is always the entry module linked with the closure's modules
 and `dart_defines` are the configuration of the `deps`, the native-assets
 manifest rides the entry module, `--track-widget-creation` is a module
 configuration, and the staged agent, native agent and registrant compile into
-the entry under constant URIs with the closure's registrant twin of the SDK
-`flutter` module. A debug program whose shape cannot be modular fails at
-analysis, naming the target and the reason (another front-end flag, a
-registrant with no twin, a dependency without a module). AOT, profile and
+the entry under constant URIs; the SDK `flutter` module always carries the
+constant registrant URI define directly. A debug program whose shape cannot be
+modular fails at analysis, naming the target and the reason (another front-end
+flag, a registrant with no `flutter`, a dependency without a module). AOT, profile and
 release take the whole-program `flutter_kernel_compile_action`
 (`flutter/private/flutter_compile.bzl`), behind the `kernel_filter` read
 guard; so do the integration-test apps and a custom rule that calls it.
@@ -425,7 +426,6 @@ These are true of the tree and are not yet fixed. Do not describe them as done.
   checksum-locked by this repository. `docs/dependencies.md:243-245` explains
   why the lock belongs at the consumer's root module. The defect has its own
   work item.
-- **Private loads from facades.** The two exceptions in section 1 remain.
 
 ## Related documents
 

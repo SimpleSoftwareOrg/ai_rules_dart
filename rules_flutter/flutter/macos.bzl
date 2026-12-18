@@ -80,6 +80,7 @@ load(
 load("//flutter/private:flutter_macos_registrant.bzl", _flutter_macos_registrant_rule = "flutter_macos_registrant")
 load("//flutter/private:flutter_plist_merge.bzl", _flutter_entitlements_merge = "flutter_entitlements_merge")
 load("//flutter/private:macos_app.bzl", _flutter_macos_app = "flutter_macos_app", _flutter_macos_engine = "flutter_macos_engine")
+load("//flutter/private:swiftpm_pin.bzl", _flutter_swiftpm_pin = "flutter_swiftpm_pin")
 
 visibility("public")
 
@@ -100,6 +101,7 @@ flutter_entitlements_merge = _flutter_entitlements_merge
 # rule_test_coverage: no-actions
 flutter_apple_xcframework_import = _flutter_apple_xcframework_import
 flutter_bundle_info = _flutter_bundle_info
+flutter_swiftpm_pin = _flutter_swiftpm_pin
 
 # Tier 1 app assembly and engine import live in flutter/private/macos_app.bzl;
 # re-exported here so user BUILD files are unaffected.

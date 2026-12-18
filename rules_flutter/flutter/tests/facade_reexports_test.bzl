@@ -11,8 +11,8 @@ load("@rules_dart//dart:providers.bzl", "DartTestRunnerInfo", "DartTestRunnerSna
 load("//flutter:android.bzl", "FlutterAndroidDebugKeyInfo", "android_model", "flutter_android_aar", "flutter_android_bundle", "flutter_android_debug_key", "flutter_android_pin")
 load("//flutter:defs.bzl", "flutter_apple_plist_values", _defs_flutter_bundle_info = "flutter_bundle_info")
 load("//flutter:extensions.bzl", _ext_android_model = "android_model", _ext_apple_model = "apple_model", _ext_flutter = "flutter")
-load("//flutter:ios.bzl", "apple_model", "flutter_ios_framework", _ios_flutter_bundle_info = "flutter_bundle_info")
-load("//flutter:macos.bzl", "flutter_apple_plugin_objc_library", "flutter_apple_plugin_objc_settings", _macos_flutter_bundle_info = "flutter_bundle_info")
+load("//flutter:ios.bzl", "apple_model", "flutter_ios_framework", _ios_flutter_bundle_info = "flutter_bundle_info", _ios_swiftpm_pin = "flutter_swiftpm_pin")
+load("//flutter:macos.bzl", "flutter_apple_plugin_objc_library", "flutter_apple_plugin_objc_settings", _macos_flutter_bundle_info = "flutter_bundle_info", _macos_swiftpm_pin = "flutter_swiftpm_pin")
 load("//flutter:providers.bzl", "FlutterBundleInfo", "FlutterLinuxPluginInfo", "FlutterWindowsPluginInfo")
 load("//flutter:toolchain.bzl", "flutter_sdk_binary")
 load(
@@ -60,6 +60,8 @@ def _apple_facades_test_impl(ctx):
     asserts.true(env, flutter_ios_framework != None)
     asserts.true(env, flutter_apple_plugin_objc_library != None)
     asserts.true(env, flutter_apple_plugin_objc_settings != None)
+    asserts.true(env, _ios_swiftpm_pin != None)
+    asserts.equals(env, _ios_swiftpm_pin, _macos_swiftpm_pin)
     return unittest.end(env)
 
 def _extensions_facade_test_impl(ctx):

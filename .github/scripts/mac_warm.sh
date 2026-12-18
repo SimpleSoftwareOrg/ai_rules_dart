@@ -59,6 +59,14 @@ parent() { # what GitHub says of the run that dispatched this one: "<event> <hea
      | [.event, .head_branch] + [.pull_requests[]?.base.ref] | join(\" \")"
 }
 
+gb() { # <variable> <default>: the variable's value in GB when it is a whole number, else (with a warning) the default
+  local value="${!1:-}"
+  if [ -z "$value" ]; then echo "$2"; return; fi
+  if [[ "$value" =~ ^[0-9]{1,6}$ ]]; then echo "$((10#$value))"; return; fi
+  echo "::warning title=Warm tree::$1=$value is no whole number of GB: using $2" >&2
+  echo "$2"
+}
+
 within() { # <size in KB> <cap in GB> <what>: says whether it is within the cap; warns from 80% of it on
   local size="$1" cap="$2" what="$3" max
   max=$((cap * ${MAC_WARM_GB_KB:-1048576})) # KB in a GB; tests set less
@@ -112,7 +120,7 @@ setup() {
     return 0
   fi
 
-  local runner_root="${MAC_WARM_ROOT:-$HOME/.cache/ai-rules-warm}/${RUNNER_NAME:?}" now size max free
+  local runner_root="${MAC_WARM_ROOT:-$HOME/.cache/ai-rules-warm}/${RUNNER_NAME:?}" now size max free min_free
   local root="$runner_root/$lane"
   if ! now="$(key)"; then
     echo "::warning title=Warm tree::could not read macOS, the simulator runtimes or .bazelversion: this job stays cold"
@@ -120,21 +128,29 @@ setup() {
   fi
   mkdir -p "$runner_root"
   free="$(free_gb "$runner_root")"
-  if [ "$free" -lt "${MAC_WARM_MIN_FREE_GB:-30}" ]; then
-    echo "::warning title=Warm tree::$free GB free, under ${MAC_WARM_MIN_FREE_GB:-30}: the kept trees go and this job stays cold"
+  min_free="$(gb MAC_WARM_MIN_FREE_GB 30)"
+  if [ "$free" -lt "$min_free" ]; then
+    echo "::warning title=Warm tree::$free GB free, under $min_free: the kept trees go and this job stays cold"
     wipe "$runner_root"
     return 0
   fi
   if [ -f "$runner_root/key" ] && [ "$(cat "$runner_root/key")" = "$now" ]; then
-    # main/bazel first, under a cap of its own: over it, only main/bazel starts again (the e2e trees stay).
+    # main/bazel first, under a cap of its own: over it, only main/bazel starts again (the e2e trees stay). Every
+    # byte is measured once: main/bazel, then everything else (main/bazel is most of it, some 24 GB).
+    local bazel_kb=0 rest_kb=0 entry
     if [ -d "$runner_root/main/bazel" ]; then
-      size="$(du -sk "$runner_root/main/bazel" | cut -f1)"
-      if ! within "$size" "${MAC_WARM_BAZEL_MAX_GB:-30}" "main's output base (main/bazel)"; then
+      bazel_kb="$(du -sk "$runner_root/main/bazel" | cut -f1)"
+      if ! within "$bazel_kb" "$(gb MAC_WARM_BAZEL_MAX_GB 30)" "main's output base (main/bazel)"; then
         wipe "$runner_root/main/bazel"
+        bazel_kb=0
       fi
     fi
-    size="$(du -sk "$runner_root" | cut -f1)"
-    if within "$size" "${MAC_WARM_MAX_GB:-40}" "the kept trees"; then
+    for entry in "$runner_root"/* "$runner_root"/main/*; do
+      case "$entry" in "$runner_root/main" | "$runner_root/main/bazel") continue ;; esac
+      [ -e "$entry" ] && rest_kb=$((rest_kb + $(du -sk "$entry" | cut -f1)))
+    done
+    size=$((bazel_kb + rest_kb))
+    if within "$size" "$(gb MAC_WARM_MAX_GB 40)" "the kept trees"; then
       echo "kept trees: $((size / 1024)) MB in $runner_root, this job uses $lane"
     else
       wipe "$runner_root"

@@ -58,8 +58,8 @@ def _tree_lib_test_impl(ctx):
         i = argv.index("--lib") if "--lib" in argv else -1
         asserts.equals(
             env,
-            ["--lib", "lib/x86_64/", "--lib-file", trees[0].path, "--lib-origin", "//:app (build hooks)"],
-            argv[i:i + 6],
+            ["--lib", "lib/x86_64/", "--lib-file", trees[0].path, "--lib-origin=//:app (build hooks)"],
+            argv[i:i + 5],
             "one --lib for the directory, its path as --lib-file: %s" % argv,
         )
     return analysistest.end(env)

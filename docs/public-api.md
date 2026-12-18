@@ -76,6 +76,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `sdk_summary` (parameter)
   - `build_runner_args` (parameter)
   - `checked_in` (parameter)
+  - `dep_outlines` (parameter)
   - `**kwargs`: the other attributes of rule `dart_build_runner_rule`
     - `output_prefix` (attribute)
     - `package_files` (attribute)
@@ -283,6 +284,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `package_deps` (parameter)
 - `pub` (module extension)
   - tag `from_lock`
+    - `build_runner_aot` (attribute)
     - `hook_data` (attribute)
     - `hook_network` (attribute)
     - `isolated` (attribute)
@@ -470,6 +472,7 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_dart//:package_metadata` (package_metadata)
 - `@rules_dart//dart:consumer.bazelrc` (file)
 - `@rules_dart//dart:consumer_big_module.bazelrc` (file)
+- `@rules_dart//dart:consumer_low_ram.bazelrc` (file)
 - `@rules_dart//dart:dev.bazelrc` (file)
 - `@rules_dart//dart:analyze.bzl` (file)
 - `@rules_dart//dart:defs.bzl` (file)
@@ -485,10 +488,13 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_dart//dart:jit_snapshot_fallback` (bool_flag)
 - `@rules_dart//dart:auto_binary_mode` (string_flag)
 - `@rules_dart//dart:link_modules` (bool_flag)
+- `@rules_dart//dart:library_vm_modules` (bool_flag)
 - `@rules_dart//dart:hook_android_api` (int_flag)
 - `@rules_dart//dart:jit_snapshot_lock_timeout` (int_flag)
 - `@rules_dart//dart:analyzer_summaries` (bool_flag) **experimental**
 - `@rules_dart//dart:analyzer_split_summaries` (bool_flag) **experimental**
+- `@rules_dart//dart:analyzer_fix_outputs` (bool_flag)
+- `@rules_dart//dart:build_runner_dep_outlines` (bool_flag) **experimental**
 - `@rules_dart//dart:analyzer_summary_tool` (label_flag) **experimental**
 - `@rules_dart//dart:toolchain_type` (toolchain_type)
 - `@rules_dart//dart:exec_tools_toolchain_type` (toolchain_type)
@@ -507,6 +513,9 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_dart//dart:analysis_config` (label_flag)
 - `@rules_dart//dart:analyze` (bzl_library)
 - `@rules_dart//dart/build_runner:runner/bin/gen_entry.dart` (file)
+- `@rules_dart//dart/build_runner:runner/compat.dart` (file)
+- `@rules_dart//dart/build_runner:runner/compat_2_15_1.dart` (file)
+- `@rules_dart//dart/build_runner:runner/compat_2_15_3.dart` (file)
 - `@rules_dart//dart/build_runner:runner/declared_paths.dart` (file)
 - `@rules_dart//dart/build_runner:runner/lib/runner.dart` (file)
 - `@rules_dart//dart/build_runner:runner/own_analysis.dart` (file)
@@ -580,7 +589,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `ignored_gradle_plugins` (parameter)
   - `ignored_gradle_tasks` (parameter)
   - `init_scripts` (parameter)
-  - `**kwargs` (parameter)
+  - `**kwargs`: the other attributes of rule `rdf_android_tool`
 - `flutter_drive_test` (macro or function)
   - `name` (parameter)
   - `app` (parameter)
@@ -663,13 +672,16 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `ios_bundle_id` (parameter)
   - `ios_runner_srcs` (parameter)
   - `ios_info_plist` (parameter)
-  - `**kwargs`: the other attributes of rules `_flutter_android_integration_app`, `_flutter_android_integration_test`, `_flutter_integration_test`, `_flutter_linux_integration_test`, `flutter_application`, `flutter_ios_integration_test`
+  - `**kwargs`: the other attributes of rules `_flutter_android_integration_test`, `_flutter_integration_test`, `_flutter_linux_integration_test`, `dart_defines`, `flutter_application`, `flutter_ios_integration_test`
     - `app_srcs` (attribute)
     - `asset_transformers` (attribute)
     - `build_name` (attribute)
     - `build_number` (attribute)
     - `compiler` (attribute)
+    - `dart_defines` (attribute)
     - `data` (attribute)
+    - `default_flavor` (attribute)
+    - `define_flagfiles` (attribute)
     - `defines` (attribute)
     - `defines_files` (attribute)
     - `enable_experiments` (attribute)
@@ -769,8 +781,10 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `test_path` (attribute)
 - `flutter_pub_packages` (rule)
   - `deps` (attribute)
+  - `git_refs` (attribute)
   - `left_out` (attribute)
   - `package_graph` (attribute)
+  - `path_packages` (attribute)
 - `flutter_test` (macro or function)
   - `name` (parameter)
   - `**kwargs`: the other attributes of rule `flutter_test`
@@ -818,6 +832,8 @@ until it updates this file, so the diff of this file is the API change of the pu
     - `pin_target` (attribute)
     - `swiftpm_model` (attribute)
 - `flutter` (module extension)
+  - tag `linux_pkg_config`
+    - `modules` (attribute)
   - tag `plugin_overlays`
     - `roots` (attribute)
   - tag `pub`
@@ -836,6 +852,8 @@ until it updates this file, so the diff of this file is the API change of the pu
     - `swift_package_resolved` (attribute) **deprecated**
     - `swift_package_sha256` (attribute) **deprecated**
     - `swiftpm_model` (attribute)
+    - `swiftpm_model_macos` (attribute)
+    - `windows_plugin_link_libs` (attribute)
   - tag `swiftpm_model`
     - `lock` (attribute)
     - `model` (attribute)
@@ -1039,6 +1057,8 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `host_inputs` (parameter)
   - `host_env` (parameter)
   - `resolved` (parameter)
+  - `platform` (parameter)
+  - `extra_products` (parameter)
   - `**kwargs`: the other attributes of rule `_flutter_swiftpm_pin`
 - `ios_sim_debug_app` (rule) **deprecated**
   - `app` (attribute)
@@ -1057,13 +1077,16 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `ios_bundle_id` (parameter)
   - `ios_runner_srcs` (parameter)
   - `ios_info_plist` (parameter)
-  - `**kwargs`: the other attributes of rules `_flutter_android_integration_app`, `_flutter_android_integration_test`, `_flutter_integration_test`, `_flutter_linux_integration_test`, `flutter_application`, `flutter_ios_integration_test`
+  - `**kwargs`: the other attributes of rules `_flutter_android_integration_test`, `_flutter_integration_test`, `_flutter_linux_integration_test`, `dart_defines`, `flutter_application`, `flutter_ios_integration_test`
     - `app_srcs` (attribute)
     - `asset_transformers` (attribute)
     - `build_name` (attribute)
     - `build_number` (attribute)
     - `compiler` (attribute)
+    - `dart_defines` (attribute)
     - `data` (attribute)
+    - `default_flavor` (attribute)
+    - `define_flagfiles` (attribute)
     - `defines` (attribute)
     - `defines_files` (attribute)
     - `enable_experiments` (attribute)
@@ -1108,9 +1131,11 @@ until it updates this file, so the diff of this file is the API change of the pu
     - `application_id` (attribute)
 - `flutter_linux_engine` (rule)
 - `flutter_linux_plugin_library` (rule)
+  - `deps` (attribute)
   - `hdrs` (attribute)
   - `includes` (attribute)
   - `srcs` (attribute)
+  - `unsupported` (attribute)
 - `flutter_linux_registrant_gen` (rule)
   - `application` (attribute)
 - `flutter_linux_runner_lib_gen` (macro or function)
@@ -1263,6 +1288,15 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `backend` (parameter)
   - `runner_provided_plugins` (parameter)
   - `**kwargs` (parameter)
+- `flutter_swiftpm_pin` (macro or function)
+  - `name` (parameter)
+  - `out` (parameter)
+  - `host_inputs` (parameter)
+  - `host_env` (parameter)
+  - `resolved` (parameter)
+  - `platform` (parameter)
+  - `extra_products` (parameter)
+  - `**kwargs`: the other attributes of rule `_flutter_swiftpm_pin`
 
 ### `@rules_flutter//flutter:native_assets.bzl`
 
@@ -1339,9 +1373,11 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `transitive_native_libs` (field)
   - `windows_plugin_libraries` (field)
 - `FlutterLinuxPluginInfo` (provider)
+  - `cc_info` (field)
   - `hdrs` (field)
   - `include_dirs` (field)
   - `srcs` (field)
+  - `unsupported` (field)
 - `FlutterNativeLibraryInfo` (provider)
   - `binding_contract` (field) **deprecated**
   - `libraries` (field)
@@ -1384,7 +1420,9 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `FlutterWindowsPluginInfo` (provider)
   - `hdrs` (field)
   - `include_dirs` (field)
+  - `linkopts` (field)
   - `srcs` (field)
+  - `unsupported` (field)
 - `resolve_exec_dart` (macro or function)
   - `ctx` (parameter)
 - `resolve_exec_dart_vm` (macro or function)
@@ -1457,10 +1495,11 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `FLUTTER_MODULAR_KERNEL_TOOLCHAINS` (value)
 - `FLUTTER_TEST_BOOTSTRAP_ATTRS` (value)
 - `FlutterKernelModuleInfo` (provider)
+  - `flutter_tracked` (field)
   - `kernel_info` (field)
   - `recipe_id` (field)
   - `recipes` (field)
-  - `registrant_twins` (field)
+  - `registrant_twins` (field) **deprecated**
 - `compile_package_config` (macro or function)
   - `ctx` (parameter)
   - `packages` (parameter)
@@ -1532,13 +1571,16 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `ios_bundle_id` (parameter)
   - `ios_runner_srcs` (parameter)
   - `ios_info_plist` (parameter)
-  - `**kwargs`: the other attributes of rules `_flutter_android_integration_app`, `_flutter_android_integration_test`, `_flutter_integration_test`, `_flutter_linux_integration_test`, `flutter_application`, `flutter_ios_integration_test`
+  - `**kwargs`: the other attributes of rules `_flutter_android_integration_test`, `_flutter_integration_test`, `_flutter_linux_integration_test`, `dart_defines`, `flutter_application`, `flutter_ios_integration_test`
     - `app_srcs` (attribute)
     - `asset_transformers` (attribute)
     - `build_name` (attribute)
     - `build_number` (attribute)
     - `compiler` (attribute)
+    - `dart_defines` (attribute)
     - `data` (attribute)
+    - `default_flavor` (attribute)
+    - `define_flagfiles` (attribute)
     - `defines` (attribute)
     - `defines_files` (attribute)
     - `enable_experiments` (attribute)
@@ -1663,7 +1705,9 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `flutter_windows_plugin_library` (rule)
   - `hdrs` (attribute)
   - `includes` (attribute)
+  - `linkopts` (attribute)
   - `srcs` (attribute)
+  - `unsupported` (attribute)
 - `flutter_windows_registrant_gen` (rule)
   - `application` (attribute)
 - `flutter_windows_runner_lib_gen` (macro or function)
@@ -1686,17 +1730,21 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_flutter//flutter:material_icons_toolchain_type` (alias)
 - `@rules_flutter//flutter:font_subset_toolchain_type` (alias)
 - `@rules_flutter//flutter:profile` (bool_flag)
+- `@rules_flutter//flutter:android_emulator_snapshot` (bool_flag)
+- `@rules_flutter//flutter:android_emulator_snapshot_on` (config_setting)
 - `@rules_flutter//flutter:build_name` (string_flag)
 - `@rules_flutter//flutter:build_number` (string_flag)
 - `@rules_flutter//flutter:desktop_beta_notice` (bool_flag)
 - `@rules_flutter//flutter:release` (config_setting)
 - `@rules_flutter//flutter:share_flavour_modules` (bool_flag)
+- `@rules_flutter//flutter:embed_sources` (bool_flag)
 - `@rules_flutter//flutter:test_assets` (label_flag)
 - `@rules_flutter//flutter:android_debug_key` (label_flag)
 - `@rules_flutter//flutter:extra_dart_defines` (dart_defines_flag)
 - `@rules_flutter//flutter:swiftpm_swift_version_check` (string_flag)
 - `@rules_flutter//flutter:swiftpm_swift_version_check_off` (config_setting)
 - `@rules_flutter//flutter:pub` (flutter_pub)
+- `@rules_flutter//flutter:dev.bazelrc` (file)
 - `@rules_flutter//flutter:android.bzl` (file)
 - `@rules_flutter//flutter:defs.bzl` (file)
 - `@rules_flutter//flutter:extensions.bzl` (file)

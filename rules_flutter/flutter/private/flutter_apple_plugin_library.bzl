@@ -108,6 +108,7 @@ def _emit_apple_engine_framework(name, platform, imports, visibility):
     apple_framework_modulemap_import(
         name = name,
         dep = ":" + name + "_raw",
+        forward_framework_import = False,
         tags = ["manual"],
         target_compatible_with = compatible,
         visibility = visibility,

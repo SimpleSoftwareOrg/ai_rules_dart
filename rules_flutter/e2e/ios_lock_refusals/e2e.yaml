@@ -25,7 +25,7 @@ commands:
       non_zero: true
       output_contains:
         - 'Flutter plugin "firebase_core": its macos side cannot be built'
-        - 'macOS apps have no `swiftpm_model` yet'
+        - 'pin the app''s macOS Swift packages with `bazel run //:swiftpm_pin_macos`'
         - 'Map it with flutter.pub(swift_package_product_deps = '
   - name: an iOS app with firebase_core is refused where it reaches the plugin's iOS side
     os: [linux]
@@ -50,7 +50,7 @@ commands:
       non_zero: true
       output_contains:
         - 'Flutter plugin "firebase_core": its macos side cannot be built'
-        - 'macOS apps have no `swiftpm_model` yet'
+        - 'pin the app''s macOS Swift packages with `bazel run //:swiftpm_pin_macos`'
         - 'Map it with flutter.pub(swift_package_product_deps = '
   - name: on a Mac, an iOS app with firebase_core is refused where it reaches the plugin's iOS side
     os: [macos]
@@ -100,7 +100,7 @@ commands:
       non_zero: true
       output_contains:
         - 'Flutter plugin "firebase_core": its macos side cannot be built'
-        - 'macOS apps have no `swiftpm_model` yet'
+        - 'pin the app''s macOS Swift packages with `bazel run //:swiftpm_pin_macos`'
         - 'Map it with flutter.pub(swift_package_product_deps = '
   - name: Flutter 3.50.1, an iOS app with firebase_core is refused where it reaches the plugin's iOS side
     os: [linux]
@@ -125,7 +125,7 @@ commands:
       non_zero: true
       output_contains:
         - 'Flutter plugin "firebase_core": its macos side cannot be built'
-        - 'macOS apps have no `swiftpm_model` yet'
+        - 'pin the app''s macOS Swift packages with `bazel run //:swiftpm_pin_macos`'
         - 'Map it with flutter.pub(swift_package_product_deps = '
   - name: Flutter 3.50.1, on a Mac, an iOS app with firebase_core is refused where it reaches the plugin's iOS side
     os: [macos]

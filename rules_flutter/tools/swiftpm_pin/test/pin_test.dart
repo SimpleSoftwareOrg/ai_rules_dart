@@ -734,4 +734,239 @@ void main() {
       expect(badFlag.err, contains('does not exist (--resolved)'));
     },
   );
+
+  test(
+    'ignores native_build: false iOS plugins without CocoaPods-only skipped messages',
+    () async {
+      final pluginsFile = File(p.join(f.app, '.flutter-plugins-dependencies'));
+      final decoded =
+          jsonDecode(pluginsFile.readAsStringSync()) as Map<String, Object?>;
+      final ios = (decoded['plugins']! as Map)['ios']! as List<Object?>;
+      ios.add({
+        'name': 'ffi_plugin',
+        'path': p.join(f.root.path, 'app/ffi_plugin/'),
+        'native_build': false,
+      });
+      pluginsFile.writeAsStringSync(jsonEncode(decoded));
+
+      final RunResult withPod = await f.run([]);
+      expect(withPod.code, 0, reason: withPod.err);
+      expect(withPod.err, contains('pod_plugin'));
+      expect(withPod.err, isNot(contains('ffi_plugin')));
+
+      ios.removeWhere((Object? e) => e is Map && e['name'] == 'pod_plugin');
+      pluginsFile.writeAsStringSync(jsonEncode(decoded));
+
+      final RunResult onlyFfi = await f.run([]);
+      expect(onlyFfi.code, 0, reason: onlyFfi.err);
+      expect(onlyFfi.err, isNot(contains('ffi_plugin')));
+      expect(onlyFfi.err, isNot(contains('skipped iOS plugins')));
+    },
+  );
+
+  test(
+    '--platform macos pins macOS plugins, reads macOS paths, ignores apple_model.json, and writes swiftpm_model_macos.json',
+    () async {
+      // Remove ios plugin Package.swift and wire macos plugin alongside an apple_model.json that
+      // would overlap on iOS.
+      File(
+        p.join(f.app, 'apple_model.json'),
+      ).writeAsStringSync(
+        '{"pods": {"LibA": {"source": {"git": "https://example.com/lib-a"}}}}',
+      );
+      Directory(p.join(f.root.path, 'app/mac_plugin/macos/mac_plugin'))
+          .createSync(
+            recursive: true,
+          );
+      File(
+        p.join(f.root.path, 'app/mac_plugin/macos/mac_plugin/Package.swift'),
+      ).writeAsStringSync(
+        '// swift-tools-version: 5.9\nimport PackageDescription\n',
+      );
+      Directory(p.join(f.root.path, 'app/mac_pod_plugin/macos')).createSync(
+        recursive: true,
+      );
+      File(p.join(f.app, '.flutter-plugins-dependencies')).writeAsStringSync(
+        jsonEncode({
+          'plugins': {
+            'ios': [
+              {
+                'name': 'fake_plugin',
+                'path': p.join(f.root.path, 'app/plugin/'),
+              },
+            ],
+            'macos': [
+              {
+                'name': 'mac_plugin',
+                'path': p.join(f.root.path, 'app/mac_plugin/'),
+              },
+              {
+                'name': 'mac_pod_plugin',
+                'path': p.join(f.root.path, 'app/mac_pod_plugin/'),
+              },
+            ],
+          },
+        }),
+      );
+      File(p.join(f.app, 'pubspec.lock')).writeAsStringSync('''
+packages:
+  mac_plugin:
+    dependency: "direct main"
+    description:
+      name: mac_plugin
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.4.0"
+''');
+      Directory(
+        p.join(
+          f.app,
+          'macos/Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage',
+        ),
+      ).createSync(recursive: true);
+      File(
+        p.join(
+          f.app,
+          'macos/Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage/Package.swift',
+        ),
+      ).writeAsStringSync('// generated macos\n');
+      final String macResolved = p.join(
+        f.app,
+        'macos/Runner.xcworkspace/xcshareddata/swiftpm/Package.resolved',
+      );
+      Directory(p.dirname(macResolved)).createSync(recursive: true);
+      File(f.resolved).copySync(macResolved);
+
+      final stubData = Directory(p.join(f.root.path, 'stub_data'))
+        ..createSync(recursive: true);
+      for (final FileSystemEntity entity in Directory(testdata()).listSync()) {
+        if (entity is File) {
+          entity.copySync(p.join(stubData.path, p.basename(entity.path)));
+        }
+      }
+      File(p.join(stubData.path, 'mac_plugin.dump.json')).writeAsStringSync(
+        jsonEncode({
+          'name': 'mac_plugin',
+          'toolsVersion': {'_version': '5.9.0'},
+          'targets': [
+            {
+              'name': 'mac_plugin',
+              'type': 'regular',
+              'path': 'Sources/mac_plugin',
+              'dependencies': [
+                {
+                  'product': [
+                    'LibA',
+                    'LibA',
+                    null,
+                    {
+                      'platformNames': ['macos'],
+                    },
+                  ],
+                },
+              ],
+              'settings': <Object?>[],
+              'resources': <Object?>[],
+            },
+          ],
+          'products': [
+            {
+              'name': 'mac-plugin',
+              'targets': ['mac_plugin'],
+              'type': {
+                'library': ['automatic'],
+              },
+            },
+          ],
+        }),
+      );
+      File(p.join(stubData.path, 'mac_plugin.describe.json')).writeAsStringSync(
+        jsonEncode({
+          'name': 'mac_plugin',
+          'targets': <Object?>[],
+        }),
+      );
+      final RunResult run = await f.run(
+        ['--platform', 'macos'],
+        env: {'STUB_DATA': stubData.path},
+      );
+      expect(run.code, 0, reason: run.err);
+      expect(
+        run.err,
+        contains(
+          'skipped macOS plugins without Package.swift: mac_pod_plugin.',
+        ),
+      );
+      expect(run.err, isNot(contains('apple_pin')));
+      final String macOut = p.join(f.app, 'swiftpm_model_macos.json');
+      expect(File(macOut).existsSync(), isTrue);
+      final decoded =
+          jsonDecode(File(macOut).readAsStringSync()) as Map<String, Object?>;
+      expect(
+        (decoded['roots']! as Map)['flutter_pub:mac_plugin'],
+        'macos/mac_plugin',
+      );
+      final RunResult checked = await f.run(
+        ['--platform', 'macos', '--check'],
+        swift: false,
+      );
+      expect(checked.code, 0, reason: checked.err);
+    },
+  );
+
+  test(
+    '--extra-product resolves extra products from plugin packages and records extra_products',
+    () async {
+      final RunResult r = await f.run([
+        '--extra-product',
+        'liba:Unused',
+        '--extra-product',
+        'liba:Unused',
+      ]);
+      expect(r.code, 0, reason: r.err);
+      final model =
+          jsonDecode(File(f.model).readAsStringSync()) as Map<String, Object?>;
+      expect(model['extra_products'], {
+        'liba': ['Unused'],
+      });
+      final liba =
+          (model['packages']! as Map<String, Object?>)['liba']!
+              as Map<String, Object?>;
+      expect(
+        (liba['products']! as Map<String, Object?>).keys,
+        containsAll(['LibA', 'Unused']),
+      );
+    },
+  );
+
+  test(
+    '--extra-product fails with known products or packages when unknown, or on bad syntax',
+    () async {
+      final RunResult unknownProduct = await f.run([
+        '--extra-product',
+        'liba:NoSuchProduct',
+      ]);
+      expect(unknownProduct.code, 1);
+      expect(unknownProduct.err, contains('NoSuchProduct'));
+      expect(unknownProduct.err, contains('known products: LibA, Unused'));
+
+      final RunResult unknownPackage = await f.run([
+        '--extra-product',
+        'no-such-pkg:Prod',
+      ]);
+      expect(unknownPackage.code, 1);
+      expect(unknownPackage.err, contains('no plugin of this app brings in'));
+      expect(unknownPackage.err, contains('liba'));
+
+      final RunResult badSyntax = await f.run([
+        '--extra-product',
+        'missing_colon',
+      ]);
+      expect(badSyntax.code, 1);
+      expect(
+        badSyntax.err,
+        contains('expected <package-identity>:<product>'),
+      );
+    },
+  );
 }

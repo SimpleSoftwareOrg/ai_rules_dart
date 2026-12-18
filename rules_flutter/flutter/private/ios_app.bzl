@@ -14,6 +14,7 @@ load("@rules_apple//apple:resources.bzl", "apple_resource_group")
 load("@rules_swift//swift:swift.bzl", "swift_library")
 load("//flutter/private:apple_backend.bzl", "apple_backend_error", "apple_backend_message")
 load("//flutter/private:apple_bundle_version.bzl", "apple_app_version", "apple_info_plist_version")
+load("//flutter/private:apple_symbols.bzl", "declare_apple_app_symbols")
 load("//flutter/private:asset_catalog.bzl", "accent_color_plist", "discover_asset_catalog")
 load("//flutter/private:constants.bzl", _IOS_MINIMUM_OS_VERSION = "IOS_MINIMUM_OS_VERSION")
 load("//flutter/private:flutter_apple_plugins_aggregator.bzl", _flutter_apple_plugins_aggregator = "flutter_apple_plugins_aggregator")
@@ -1306,3 +1307,9 @@ def flutter_ios_app_for_model(
         kwargs = kwargs,
     )
     _ios_emit_rules_apple_bundle(name, bundle)
+    declare_apple_app_symbols(
+        name,
+        meta.tags,
+        meta.visibility,
+        testonly = kwargs.get("testonly", False),
+    )
