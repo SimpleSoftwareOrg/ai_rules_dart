@@ -50,7 +50,7 @@ enum StockFlutterSource {
   /// Workspace `flutter.toolchain(local_path = ...)` SDK.
   localPath('local_path');
 
-  const StockFlutterSource(this.label);
+  StockFlutterSource(this.label);
 
   /// Human-readable label for logs.
   final String label;
@@ -100,6 +100,10 @@ bool hasSdkExecutable(String root, {bool? isWindows}) {
 }
 
 /// Returns the per-user directory holding unpacked Flutter SDK versions.
+///
+/// Only `bazel run` tools call this, never a build action: the SDK cache is
+/// per user and must sit outside the output base (#489), so it is found from
+/// the home directory variables, as stock Flutter and Dart do.
 String defaultSdkCacheParent(
   Map<String, String> environment, {
   bool? isWindows,
@@ -107,25 +111,22 @@ String defaultSdkCacheParent(
 }) {
   final bool win = isWindows ?? Platform.isWindows;
   final bool mac = isMacOS ?? Platform.isMacOS;
-  final String? xdg = environment['XDG_CACHE_HOME'];
+  // ignore: no_home_env_reads — `bazel run` tool, not an action: the per-user SDK cache (#489)
+  final String xdg = environment['XDG_CACHE_HOME'] ?? '';
   final String base;
-  if (xdg != null && xdg.isNotEmpty) {
+  if (xdg.isNotEmpty) {
     base = xdg;
   } else if (win) {
-    final String? local = environment['LOCALAPPDATA'];
-    if (local != null && local.isNotEmpty) {
-      base = local;
-    } else {
-      final String home =
-          environment['USERPROFILE'] ?? environment['HOME'] ?? '.';
-      base = p.join(home, 'AppData', 'Local');
-    }
-  } else if (mac) {
-    final String home = environment['HOME'] ?? '.';
-    base = p.join(home, 'Library', 'Caches');
+    // ignore: no_home_env_reads — `bazel run` tool, not an action: the per-user SDK cache (#489)
+    final String local = environment['LOCALAPPDATA'] ?? '';
+    final String home =
+        // ignore: no_home_env_reads — `bazel run` tool, not an action: the per-user SDK cache (#489)
+        environment['USERPROFILE'] ?? environment['HOME'] ?? '.';
+    base = local.isNotEmpty ? local : p.join(home, 'AppData', 'Local');
   } else {
+    // ignore: no_home_env_reads — `bazel run` tool, not an action: the per-user SDK cache (#489)
     final String home = environment['HOME'] ?? '.';
-    base = p.join(home, '.cache');
+    base = mac ? p.join(home, 'Library', 'Caches') : p.join(home, '.cache');
   }
   return p.join(base, 'rules_flutter', 'sdk');
 }
@@ -170,7 +171,7 @@ String? findOnPath(
 }) {
   final bool win = isWindows ?? Platform.isWindows;
   final String rawPath = environment['PATH'] ?? environment['Path'] ?? '';
-  final String sep = win ? ';' : ':';
+  final sep = win ? ';' : ':';
   for (final String dir in rawPath.split(sep)) {
     if (dir.isEmpty) continue;
     final String candidatePath = p.join(dir, name);
@@ -217,7 +218,7 @@ ResolvedStockFlutter findStockFlutter({
 
   void ensureComplete(String root, String contextLabel) {
     if (!hasSdkExecutable(root, isWindows: win)) {
-      final String binName = win ? 'bin\\flutter.bat' : 'bin/flutter';
+      final binName = win ? r'bin\flutter.bat' : 'bin/flutter';
       throw StockFlutterException(
         'cannot find the stock `flutter` tool ($contextLabel has no $binName in $root). '
         'Run `$fetchFlutterCommand`, put Flutter on PATH, set FLUTTER_ROOT, or pass --bazel-flutter=<path>.',
@@ -245,11 +246,11 @@ ResolvedStockFlutter findStockFlutter({
   }
 
   // PATH lookup: split by `;` on Windows (`flutter.bat`) and `:` on POSIX (`flutter`).
-  final String exeName = win ? 'flutter.bat' : 'flutter';
+  final exeName = win ? 'flutter.bat' : 'flutter';
   String? firstPathRoot;
   String? firstPathVersion;
   final String rawPath = environment['PATH'] ?? environment['Path'] ?? '';
-  final String sep = win ? ';' : ':';
+  final sep = win ? ';' : ':';
   for (final String dir in rawPath.split(sep)) {
     if (dir.isEmpty) continue;
     final candidate = File(p.join(dir, exeName));
@@ -360,14 +361,14 @@ class CliSdkInfo {
   /// Decodes [jsonText].
   factory CliSdkInfo.fromJson(String jsonText) {
     final map = jsonDecode(jsonText) as Map<String, Object?>;
-    final rawArchives = map['archives'];
+    final Object? rawArchives = map['archives'];
     final parsed = <String, ({String archive, String sha256})>{};
     if (rawArchives is Map) {
       for (final MapEntry<Object?, Object?> e in rawArchives.entries) {
         if (e.key is String && e.value is Map) {
           final v = e.value! as Map;
-          final a = v['archive'];
-          final s = v['sha256'];
+          final Object? a = v['archive'];
+          final Object? s = v['sha256'];
           if (a is String && s is String) {
             parsed[e.key! as String] = (archive: a, sha256: s);
           }
