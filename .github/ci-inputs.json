@@ -207,7 +207,7 @@
       "E2E Linux Android (gradle models 5)": {"job": "e2e-linux-android", "only": "main", "reads": ["flutter:apple", "flutter:e2e/android_modules", "flutter:e2e/android_sharedprefs", "flutter:tools"]},
       "E2E Linux Android (gradle models 6)": {"job": "e2e-linux-android", "only": "main", "reads": ["flutter:apple", "flutter:e2e/android_agp8", "flutter:e2e/android_model_red", "flutter:e2e/stock_dev_loop", "flutter:tools"]},
       "E2E Linux Android (gradle models 10)": {"job": "e2e-linux-android", "only": "main", "reads": ["flutter:apple", "flutter:e2e/android_agp812", "flutter:tools"]},
-      "E2E Linux Android (gradle models 12)": {"job": "e2e-linux-android", "only": "main", "reads": ["flutter:apple", "flutter:e2e/android_gradle_fallback", "flutter:tools"]},
+      "E2E Linux Android (gradle models 12)": {"job": "e2e-linux-android", "only": "main", "reads": ["flutter:apple", "flutter:e2e/android_git_plugins", "flutter:e2e/android_gradle_fallback", "flutter:tools"]},
       "E2E Linux Android (gradle models 11)": {"job": "e2e-linux-android", "only": "main", "reads": ["flutter:apple", "flutter:e2e/android_crashlytics", "flutter:tools"]},
       "E2E Linux Android (gradle models 13)": {"job": "e2e-linux-android", "only": "main", "reads": ["flutter:apple", "flutter:e2e/android_kotlin_plugins", "flutter:tools"]},
       "E2E Linux examples (linux_example)": {"job": "e2e-linux-examples", "only": "main", "reads": ["flutter:apple", "flutter:e2e/linux_example"]},
