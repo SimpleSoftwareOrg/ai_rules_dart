@@ -56,6 +56,11 @@ load(
 
 _TOOL_SOURCES = ["Aar.java", "AndroidTool.java", "Apk.java", "AppVersion.java", "Bundle.java", "BundleDeflate.java", "Crashlytics.java", "Dexing.java", "GradleAar.java", "HostPaths.java", "NativeApi.java", "NoCompress.java", "PageSize.java", "PinCheck.java", "Release.java", "Resources.java", "Sign.java", "ToolArgs.java", "WorkerLoop.java", "ZipArchive.java"]
 
+# Bounds the persistent `AndroidTool` worker JVM heap to 1.5 GB with G1GC so
+# unused heap returns to the host OS; consumers needing a larger R8 heap can
+# pass `--jvmopt=-Xmx...` (which Bazel's Java launcher appends after `jvm_flags`).
+ANDROID_TOOL_JVM_FLAGS = ["-Xshare:auto", "-XX:+UseG1GC", "-Xmx1536m", "-Xss4m"]
+
 # ABIs the Dart side can build native code for (the AOT library of a profile or release build, FFI
 # libraries, code assets).
 _DART_ABIS = ["armeabi-v7a", "arm64-v8a", "x86_64"]
@@ -982,7 +987,7 @@ def android_model_hub_targets(name, model, info):
     java_binary(
         name = "tool_raw",
         main_class = "rules_flutter.android.AndroidTool",
-        jvm_flags = ["-Xshare:auto", "-XX:+UseParallelGC", "-Xss4m"],
+        jvm_flags = ANDROID_TOOL_JVM_FLAGS,
         runtime_deps = [":tool_lib"],
     )
     rdf_android_tool(
