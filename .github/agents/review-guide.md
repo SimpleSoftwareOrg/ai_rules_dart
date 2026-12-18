@@ -189,8 +189,11 @@ Each one is a finding; most are blocking.
 - **One-host tests.** A test that passes only on the reviewer's OS.
   - #982: Linux AOT tests marked compatible with every host failed at analysis on macOS and
     Windows.
-  - Run `bazel build --nobuild` of the test package for the other host platforms, or check its
-    `target_compatible_with`.
+  - `analysistest` rules setting OS-specific `config_settings` (such as `_LINUX_X64`,
+    `_LINUX_ARM64`, or Apple platform transitions) must set `target_compatible_with` on the test
+    target so cross-platform `bazel build //...` skips them cleanly.
+  - Run `bazel build --nobuild --host_platform=//flutter/platforms:macos_arm64 --platforms=//flutter/platforms:macos_arm64 //flutter/tests:<suite>`
+    (from Linux) or `linux_x64` (from macOS) on affected tests, and check `target_compatible_with`.
 - **A CI leg claimed but not run on PRs.** Find the changed paths' area in
   `.github/ci-inputs.json` (`rules`), the `parts` that read it, and whether those parts run on
   pull requests. Then confirm on the PR itself: `gh pr checks N`, and the job ran, not skipped.
@@ -201,19 +204,27 @@ Each one is a finding; most are blocking.
     default-deny.
 - **Hermeticity and cache keys.**
   - `--test_env=PATH`, or an action reading `PATH`, that makes results depend on the host.
-  - Absolute paths in outputs.
+  - Absolute paths or worker-instance paths (`bazel-workers/worker-*/<ws>`, `sandbox/.../execroot/<ws>`)
+    baked into shared disk cache salts or outputs so `--worker_sandboxing` respawns miss keys.
+  - Symlink-following reads/cleanups (`File.existsSync`, `Directory.existsSync`) on staged
+    builder/hook directories — require `FileSystemEntity.typeSync(..., followLinks: false)` and
+    never traverse symlinks or leave `.old` artifacts inside a staged package root.
+  - Unhandled `FileSystemException` in unawaited async worker disk tasks (e.g. `DiskTier._trim()`),
+    or touching active `.tmp` files during concurrent trims.
+  - Obfuscated/stripped Apple Mach-O binaries leaking local/stab symbols or `__DWARF` segments, or
+    `allow_non_macho` not gating downstream tools like `dsymutil`.
   - Timestamps or other non-reproducible bytes.
   - An input that changes the result but is not in the action key. Example: #968, where a
     cached hook library could come from a different Xcode than its key named, when
     `xcode-select` and the configured Xcode differ.
 - **Public API.** A new, renamed or removed rule, macro, attribute, flag, provider or public
-  function is listed in the PR. Once #974 merges, its public API list is updated in the same PR
+  function is listed in the PR and its public API list is updated in the same PR
   (`docs/public_api_test.py --update`). Example: #982 widened `flutter_kernel_compile_action`'s
   flags with no API note.
 - **Breaking changes.** Anything that can make a working build fail, or change its outputs, has:
   - `!` in the subject;
   - a `Changelog:` entry that says what users do;
-  - upgrade text, in `docs/upgrading.md` once it exists and in the PR body until then.
+  - upgrade text in `docs/upgrading.md` in the same commit.
 
   Example: #980 changed how quoted `.env` values come out, with no `!` and no upgrade note.
 - **Deprecations** follow the #432 policy. A warning that says it "will become an error" after

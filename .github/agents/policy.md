@@ -90,9 +90,10 @@ Your runner has 4 CPUs, 16 GB and no display. CI runs everything else.
   `rules_flutter`): it analyses every target in seconds and builds nothing. `bazel test` of the
   packages you touched does not load the ones that depend on them, `//docs` above all, where a
   `load` without its `bzl_library` in `deps` fails.
-- On a Mac, also analyse a change of `rules_flutter` for a Linux host, in `rules_flutter`:
-  `bazel build --nobuild --host_platform=//flutter/platforms:linux_x64 --platforms=//flutter/platforms:linux_x64 //flutter/tests/...`
-  (20 s). It finds a rule that came to need an Apple toolchain, which no test on a Mac shows.
+- On Linux or macOS, also analyse cross-platform `analysistest` changes in `rules_flutter`:
+  `bazel build --nobuild --host_platform=//flutter/platforms:macos_arm64 --platforms=//flutter/platforms:macos_arm64 //flutter/tests:...`
+  (or `linux_x64` from a Mac, 20 s). It catches OS-pinned `config_settings` tests missing
+  `target_compatible_with` and rules that came to need another OS's toolchain.
 - Look at `git show --stat` of every commit before the push: only files you meant to add, nothing a
   tool downloaded. `.github/large_blobs.sh origin/main HEAD` fails on a file over 1 MiB in any commit.
 - A spec (`e2e.yaml`) you add or change has run through `//tools/e2e_runner` from its first command
@@ -139,8 +140,7 @@ changes how a release is built or published. A PR that touches them needs both r
     with no blank line between them (CI refuses the push otherwise; #260 lost a round to it);
   - a `Co-Authored-By:` trailer that names the model, such as
     `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`;
-  - a breaking change also changes `docs/upgrading.md` in the same commit, once that file
-    exists; until then its upgrade steps go in the PR description.
+  - a breaking change also changes `docs/upgrading.md` in the same commit.
 - Until #941 merges, the hook `windows-repo-cache-test` can stage the deletion of every file
   during `git commit`. Run `git diff --cached --stat` right before and right after each commit.
   If it shows deletions you did not make, undo a commit that recorded them
@@ -156,8 +156,8 @@ changes how a release is built or published. A PR that touches them needs both r
   - risks and tradeoffs, such as build-time or CI-time cost;
   - overlaps with open PRs that change the same files or behaviour;
   - public API changes (rules, macros, attributes, flags, providers added, renamed or removed),
-    with the upgrade steps of a breaking one. Once #974 merges, a public API change runs
-    `docs/public_api_test.py --update` and commits the result;
+    with the upgrade steps of a breaking one; run `docs/public_api_test.py --update` and commit
+    the result.
   - any decision taken by section 3.
 - You cannot push a change under `.github/workflows/`: GitHub refuses it to the Claude App. Put
   such changes in a commit of their own, last on the branch, so that everything else can be
