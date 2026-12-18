@@ -11,9 +11,9 @@
 # "Recommended Bazel settings" section lists each setting.
 #
 # No setting here relaxes a gate, a lockfile mode, sandboxing, hermeticity or
-# a checksum. Each line also appears, with the same value, in this
-# repository's own `.bazelrc` (through `tools/preset.bazelrc`) where it
-# carries one.
+# a checksum. This repository's own `.bazelrc` (through `tools/preset.bazelrc`)
+# sets the general Bazel flags below with the same values; the worker pool caps
+# apply only to builds that run Dart worker mnemonics.
 
 # Do not create a runfiles tree for a binary or test until it is run, which
 # saves linking every runfile on each build. Run a built binary outside
@@ -29,6 +29,27 @@ common --nobuild_runfile_links
 # for other rule sets' tools, such as a `genrule`'s, in a closure with
 # `defines`.
 common --incompatible_exclude_starlark_flags_from_exec_config
+
+# Bound persistent worker pools to prevent multi-GB host RAM explosions in large
+# workspaces (default Bazel pool size is 4 instances per mnemonic): one worker
+# for heavy big-module/singleton pools and at most two for standard analysis.
+# Small repos run one instance at a time anyway, so these caps are a no-op there.
+common --worker_max_instances=DartAnalyzeBig=1
+common --worker_max_instances=DartAnalyzerSummaryBig=1
+common --worker_max_instances=DartKernelBig=1
+common --worker_max_instances=DartKernelLink=1
+common --worker_extra_flag=DartKernelLink=--max-cache-mb=512
+common --worker_max_instances=DartFormat=1
+common --worker_max_instances=DartBuildRunner=1
+common --worker_max_instances=DartAnalyze=2
+common --worker_max_instances=DartAnalyzerSummary=2
+
+# Recommended JVM bounds for the Bazel server itself on large workspaces
+# (keep `startup` in your own `.bazelrc` before commands, or import
+# `dart/consumer_low_ram.bazelrc` on 4-8 GB hosts):
+#
+# startup --host_jvm_args=-Xmx2g
+# startup --host_jvm_args=-XX:+UseG1GC
 
 # Opt-in: strip the configuration segment (`k8-fastbuild`, `k8-opt`, etc.) from
 # output paths of actions that declare `supports-path-mapping` (`DartKernel`,
