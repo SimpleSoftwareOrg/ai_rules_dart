@@ -1,5 +1,6 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
+load(":android_emulator_snapshot.bzl", _android_emulator_snapshot = "android_emulator_snapshot")
 load(":flutter_apple_plugin_library.bzl", "apple_engine_framework_targets")
 load(":flutter_test_assets.bzl", "flutter_test_assets")
 
@@ -78,6 +79,35 @@ toolchain_type(
 
 toolchain_type(
     name = "font_subset_toolchain_type",
+    visibility = ["//visibility:public"],
+)
+
+bzl_library(
+    name = "android_emulator_snapshot_bzl",
+    srcs = ["android_emulator_snapshot.bzl"],
+    visibility = ["//visibility:public"],
+)
+
+_android_emulator_snapshot(
+    name = "android_emulator_snapshot",
+    tags = ["manual"],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "no_android_emulator_snapshot",
+    srcs = [],
+    tags = ["manual"],
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "android_emulator_snapshot_maybe",
+    actual = select({
+        "//flutter:android_emulator_snapshot_on": ":android_emulator_snapshot",
+        "//conditions:default": ":no_android_emulator_snapshot",
+    }),
+    tags = ["manual"],
     visibility = ["//visibility:public"],
 )
 
