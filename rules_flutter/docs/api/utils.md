@@ -134,7 +134,8 @@ Modular Flutter kernel info for a DartInfo target.
 | Field | Description |
 | --- | --- |
 | `kernel_info` | DartKernelInfo compiled for the Flutter target and patched SDK. |
-| `registrant_twins` | Depset of `struct(plain, kmod, koutline)` registrant twins in the closure, or None. |
+| `flutter_tracked` | Whether the closure's SDK `flutter` module compiled with `--track-widget-creation`, or None when the closure has no `flutter`. |
+| `registrant_twins` | Deprecated: always None; package:flutter now compiles once with the registrant define. |
 | `recipes` | An application's debug modules only: a postorder depset of the closure's module recipes, from which the application fixes each module up for its flavour (`flavour_module_kernels`). |
 | `recipe_id` | The id of this target's recipe in `recipes`, or None. |
 

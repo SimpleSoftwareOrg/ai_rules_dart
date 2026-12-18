@@ -8,6 +8,7 @@ bzl_library(
     srcs = ["apk_test.bzl"],
     visibility = ["//docs:__pkg__"],
     deps = [
+        "//flutter/private/android_model:rules",
         "@rules_java//java:core_rules",
         "@rules_java//java:rules",
         "@rules_java//java/private:proto_support",

@@ -78,6 +78,7 @@ Two tiers of API:
 - [`flutter_macos_privacy_manifests_gen`](#flutter_macos_privacy_manifests_gen)
 - [`flutter_macos_registrant_gen`](#flutter_macos_registrant_gen)
 - [`flutter_macos_runner_lib_gen`](#flutter_macos_runner_lib_gen)
+- [`flutter_swiftpm_pin`](#flutter_swiftpm_pin)
 
 ## `flutter_apple_plugins_aggregator`
 
@@ -498,3 +499,7 @@ linker pulls in each transitive plugin's static archive.
 ### Attributes forwarded via `**kwargs`
 
 Forwards additional target attributes to `@rules_swift//swift:swift.bzl#swift_library`.
+
+## `flutter_swiftpm_pin`
+
+*Macro* — Re-exported from [`@rules_flutter//flutter:ios.bzl`](ios.md#flutter_swiftpm_pin).

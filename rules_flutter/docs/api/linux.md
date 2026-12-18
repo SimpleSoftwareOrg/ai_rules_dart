@@ -101,9 +101,11 @@ Bundle a Flutter Linux plugin's C++ sources for the runner to compile + link.
 | Attribute | Type | Mandatory | Default | Description |
 | --- | --- | --- | --- | --- |
 | `name` | `NAME` | Yes | — | A unique name for this target. |
+| `deps` | `LABEL_LIST` | No | `[]` | C/C++ library dependencies (`CcInfo`) required by this plugin (e.g. `cc_library` or `cc_import` targets for system or pkg-config libraries). The Linux runner folds their headers and libraries into its compile and link. |
 | `hdrs` | `LABEL_LIST` | No | `[]` | Header files (`.h`, `.hh`, `.hpp`). |
 | `includes` | `STRING_LIST` | No | `[]` | Relative include directories under the plugin package root (e.g. `["linux/include"]`). The runner adds them as `-I` flags when compiling plugin srcs. |
 | `srcs` | `LABEL_LIST` | No | `[]` | C/C++ source files (`.cc`, `.cpp`, `.c`). |
+| `unsupported` | `STRING_LIST` | No | `[]` | Diagnostic messages for unsupported CMake constructs. Stored here without failing so non-Linux builds and `flutter_test` succeed; the Linux runner fails if it reaches a non-empty entry. |
 
 ## `flutter_linux_registrant_gen`
 

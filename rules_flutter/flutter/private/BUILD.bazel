@@ -818,6 +818,7 @@ bzl_library(
         ":app_entrypoint",
         ":common",
         ":flutter_application",
+        ":flutter_gen_l10n",
         ":flutter_integration_test_bundle_id",
         ":integration_test_bootstrap_snippets",
         ":ios_app",

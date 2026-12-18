@@ -31,15 +31,18 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_dart/`.
 | Flag | Kind | Default | Status |
 | --- | --- | --- | --- |
 | `@rules_dart//dart:analysis_config` | `label_flag` | `"//dart/private:empty_analysis_config"` | stable |
+| `@rules_dart//dart:analyzer_fix_outputs` | `bool_flag` | `True` | stable |
 | `@rules_dart//dart:analyzer_split_summaries` | `bool_flag` | `False` | experimental |
 | `@rules_dart//dart:analyzer_summaries` | `bool_flag` | `True` | experimental |
 | `@rules_dart//dart:analyzer_summary_tool` | `label_flag` | `"@rules_dart_tools//:analyzer_summary"` | experimental |
 | `@rules_dart//dart:auto_binary_mode` | `string_flag` | `"kernel"` | stable |
+| `@rules_dart//dart:build_runner_dep_outlines` | `bool_flag` | `False` | experimental |
 | `@rules_dart//dart:closed_outlines` | `bool_flag` | `False` | experimental |
 | `@rules_dart//dart:extra_dart_defines` | `dart_defines_flag` | `[]` | stable |
 | `@rules_dart//dart:hook_android_api` | `int_flag` | `24` | stable |
 | `@rules_dart//dart:jit_snapshot_fallback` | `bool_flag` | `False` | stable |
 | `@rules_dart//dart:jit_snapshot_lock_timeout` | `int_flag` | `300` | stable |
+| `@rules_dart//dart:library_vm_modules` | `bool_flag` | `True` | stable |
 | `@rules_dart//dart:link_modules` | `bool_flag` | `True` | stable |
 | `@rules_dart//dart:refused_dart_libraries` | `refused_dart_libraries_flag` | `[]` | stable |
 | `@rules_dart//dart:test_runner_snapshot` | `bool_flag` | `True` | stable |
@@ -136,7 +139,7 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_dart/`.
 | [`hook_errors`](utils.md#hook_errors) | function | `@rules_dart//dart:utils.bzl` | The error for a closure holding a package whose build hook cannot run. |
 | [`hook_target`](utils.md#hook_target) | function | `@rules_dart//dart:utils.bzl` | The hook's target OS and architecture, in `package:code_assets` names. |
 | [`kernel_compile_settings`](utils.md#kernel_compile_settings) | function | `@rules_dart//dart:utils.bzl` | The frontend settings every kernel compile of a build shares. |
-| [`kernel_keep_args`](utils.md#kernel_keep_args) | function | `@rules_dart//dart:utils.bzl` | The worker's startup flag for the keep threshold of a `DartKernelBig` action. |
+| [`kernel_keep_args`](utils.md#kernel_keep_args) | function | `@rules_dart//dart:utils.bzl` | The worker's startup flag for the keep threshold of a module action. |
 | [`kernel_link_action`](utils.md#kernel_link_action) | function | `@rules_dart//dart:utils.bzl` | Links an executable's or base module's kernel from reachable module kernels. |
 | [`kernel_mnemonic`](utils.md#kernel_mnemonic) | function | `@rules_dart//dart:utils.bzl` | The mnemonic of a module of `sources`: `DartKernelBig` for a package of thousands of files. |
 | [`kernel_module_action`](utils.md#kernel_module_action) | function | `@rules_dart//dart:utils.bzl` | Compiles one module with the SDK's module compiler. |

@@ -287,8 +287,10 @@ Packages of a pub lock, for an app's `pub_packages`. A Flutter hub declares two:
 | --- | --- | --- | --- | --- |
 | `name` | `NAME` | Yes | — | A unique name for this target. |
 | `deps` | `LABEL_LIST` | No | `[]` | The lock's packages, or those of them the target holds. |
+| `git_refs` | `STRING_DICT` | No | `{}` | Locked `resolved-ref` commit SHA for each `git` package in `deps`, keyed by package name. |
 | `left_out` | `STRING_LIST` | No | `[]` | The packages of the lock `deps` leave out (those only dev dependencies reach). |
 | `package_graph` | `LABEL` | No | `None` | The lock's package graph (`@<hub>//:package_graph.json`), which the asset tool completes with the project's own package and the packages the lock does not plan. |
+| `path_packages` | `STRING_DICT` | No | `{}` | Workspace-relative source directory of each `source: path` package in the hub's lock. |
 
 ## `flutter_test_assets`
 
@@ -431,11 +433,11 @@ runtime, and the package's `ios/Runner` sources).
 | `app` | No | `None` | Optional library target for the app under test, merged with `deps`. |
 | `platform` | No | `"web"` | Target platform (`"web"`, `"linux"`, `"android"`, or `"ios"`, defaults to `"web"`). |
 | `android_app` | No | `None` | Required when `platform = "android"`: `flutter_android_app` of the pin's `defs.bzl` (`load("@android_model//:defs.bzl", "flutter_android_app")`, passed as the function). The test app's Android side (manifest, resources, plugins, application id) is built from the app's Gradle model, as `flutter test integration_test` builds it from the Gradle project. |
-| `android_variant` | No | `"debug"` | The app variant the test builds when `platform = "android"`: a debuggable variant of the pin (`debug` by default; `devDebug` for a flavor). |
+| `android_variant` | No | `"debug"` | The app variant the test builds when `platform = "android"`: a debuggable variant of the pin (`debug` by default; `devDebug` for a flavor; `profile` or `devProfile` for profile mode). When `profile = True`, `"debug"` maps to `"profile"` and `"<flavor>Debug"` maps to `"<flavor>Profile"` (`"profile"` and `"<flavor>Profile"` stay unchanged). Passing `"profile"` or `"<flavor>Profile"` directly also builds the Dart payload in profile mode. |
 | `ios_bundle_id` | No | `""` | Optional iOS bundle ID when `platform = "ios"`. Used verbatim when set. Defaults to `"com.example.<package path>.<name>.<label hash>"`, where the hash covers the test target's full label, so two tests never share an id; pass `ios_bundle_id` to keep a fixed id. The test runs with the `exclusive` tag (merged with `tags`), so Bazel never runs two simulator tests at once. |
 | `ios_runner_srcs` | No | `None` | Optional Runner Swift sources when `platform = "ios"`. Defaults to `None`, which discovers the package's `ios/Runner/*.swift`. |
 | `ios_info_plist` | No | `None` | Optional `Info.plist` override when `platform = "ios"`. Defaults to `None`, which preprocesses the package's `ios/Runner/Info.plist`. |
-| `**kwargs` | No | — | Additional attributes forwarded to the rule (`main`, `srcs`, `app_srcs`, `assets`, `shaders`, `compiler`, `renderer`, `native_deps`, `defines`, `data`, `env`, `shard_count`, etc.). With `platform = "android"`, `defines_files` (`.json` / `.env` files of Dart defines) is also accepted and reaches the app the test builds. |
+| `**kwargs` | No | — | Additional attributes forwarded to the rule (`main`, `srcs`, `app_srcs`, `assets`, `shaders`, `compiler`, `renderer`, `profile`, `native_deps`, `defines`, `data`, `env`, `shard_count`, etc.). When `profile = True` on `platform = "android"`, `android_variant` is mapped to its profile build type (`debug` -> `profile`, `<flavor>Debug` -> `<flavor>Profile`), and the pin must include that profile variant. With `platform = "android"` or `platform = "linux"`, `defines_files` (`.json` / `.env` files of Dart defines) is also accepted and reaches the app the test builds (`platform = "linux"` also accepts `define_flagfiles` and `dart_defines`). |
 
 ### Attributes forwarded via `**kwargs`
 
@@ -448,6 +450,7 @@ Forwards keyword arguments to `linux_integration_test_rule`, `web_integration_te
 | `build_name` | `STRING` | No | `""` | The version name, as `flutter build --build-name` takes it; by default the pubspec's `version`. An application's `--@rules_flutter//flutter:build_name` wins over it. It reaches `version.json`. |
 | `build_number` | `STRING` | No | `""` | The build number, as `flutter build --build-number` takes it; by default the pubspec's. An application's `--@rules_flutter//flutter:build_number` wins over it. It reaches `version.json`. |
 | `compiler` | `STRING` | No | `"dart2js"` | Web compiler: 'dart2js' (default) or 'dart2wasm'. |
+| `dart_defines` | `LABEL` | No | `None` | A `dart_defines` target: Dart environment defines from files and values, parsed once per configuration. Precedence (lowest to highest): its defines, then `defines`, then the flavor, then `//flutter:extra_dart_defines`. In a debug build every dependency module compiles with it, so applications naming the same target (with equal `defines` and flavor) share their modules. `flutter_application`'s `defines_files` and `define_flagfiles` arguments are a spelling of it. |
 | `data` | `LABEL_LIST` | No | `[]` | Runtime data files made available in test runfiles. |
 | `defines` | `STRING_LIST` | No | `[]` | Dart environment defines (-D flags). |
 | `enable_experiments` | `STRING_LIST` | No | `[]` | Dart language experiments to enable. |
@@ -465,7 +468,7 @@ Forwards keyword arguments to `linux_integration_test_rule`, `web_integration_te
 | `native_null_assertions` | `BOOLEAN` | No | `True` | Whether to check JS interop nullability at runtime. |
 | `optimization_level_js` | `STRING` | No | `"1"` | The `-O` level for dart2js compilation. |
 | `optimization_level_wasm` | `STRING` | No | `"0"` | The `-O` level for dart2wasm compilation. |
-| `profile` | `BOOLEAN` | No | `False` | Whether to compile in profile mode. |
+| `profile` | `BOOLEAN` | No | `False` | Whether to compile in profile mode. On `platform = "android"`, also maps `android_variant` to its profile build type (`debug` -> `profile`, `<flavor>Debug` -> `<flavor>Profile`). |
 | `pub_packages` | `LABEL` | No | `None` | The packages of the lock the package config the tool reads lists, besides those of `deps`; `NOTICES` holds their licences. By default (set by the macros) `@<hub>//packages:main`, the packages the project's regular dependencies reach, of the `flutter.pub` hub whose lock is in the target's package or the nearest enclosing one; failing that, of the hub the first of `deps` that comes from one belongs to; without a hub, the packages of `deps`. `@<hub>//packages` is every package of the lock, dev dependencies too, as `pub get` writes the package config, for their licences in `NOTICES`. |
 | `pubspec` | `LABEL` | No | `None` | The app's `pubspec.yaml`, which says what is bundled, as it does for `flutter build`. Its directory is the project directory. Without one, the bundle holds only what the packages of `deps` contribute. |
 | `pubspec_srcs` | `LABEL_LIST` | No | `[]` | The files `pubspec.yaml` names (assets, fonts, shaders, `web/`), and `l10n.yaml` with the files it names. A file the pubspec names that is not listed here fails the build, naming it. |

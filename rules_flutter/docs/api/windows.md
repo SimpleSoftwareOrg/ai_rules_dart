@@ -99,7 +99,9 @@ Bundle a Flutter Windows plugin's C++ sources for the runner to compile + link.
 | `name` | `NAME` | Yes | — | A unique name for this target. |
 | `hdrs` | `LABEL_LIST` | No | `[]` | Header files (`.h`, `.hh`, `.hpp`). |
 | `includes` | `STRING_LIST` | No | `[]` | Relative include directories under the plugin package root (e.g. `["windows/include"]`). The runner adds them as `-I` flags when compiling plugin srcs. |
+| `linkopts` | `STRING_LIST` | No | `[]` | Windows linker options (e.g. system `.lib` files like `["shlwapi.lib"]`) forwarded to the Windows runner link. |
 | `srcs` | `LABEL_LIST` | No | `[]` | C/C++ source files (`.cc`, `.cpp`, `.c`). |
+| `unsupported` | `STRING_LIST` | No | `[]` | Diagnostic messages for unsupported CMake constructs. Stored here without failing so non-Windows builds and `flutter_test` succeed; the Windows runner fails if it reaches a non-empty entry. |
 
 ## `flutter_windows_registrant_gen`
 

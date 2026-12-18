@@ -432,7 +432,7 @@ Forwards keyword arguments to `dart_binary`.
 ```starlark
 load("@rules_dart//dart:defs.bzl", "dart_build_runner")
 
-dart_build_runner(name, outs, runner, srcs = None, deps = [], data = [], pubspec = "pubspec.yaml", sdk_summary = None, build_runner_args = [], checked_in = False, **kwargs)
+dart_build_runner(name, outs, runner, srcs = None, deps = [], data = [], pubspec = "pubspec.yaml", sdk_summary = None, build_runner_args = [], checked_in = False, dep_outlines = None, **kwargs)
 ```
 
 Builds a Dart package's generated files with the builders in the lock.
@@ -466,6 +466,7 @@ files against the builder's outputs.
 | `sdk_summary` | No | `None` | A `build_runner_sdk_summary`, for a package that imports Flutter. Defaults to the runner's plain Dart one. |
 | `build_runner_args` | No | `[]` | `build_runner build` flags: `--release`, `--define=<builder>=<option>=<value>`, `--config=<name>`. |
 | `checked_in` | No | `False` | When `True`, keep generated files checked into git as normal source files, build `dart_build_runner` outputs under `<name>.generated/`, and add `<name>.check` alongside `<name>.update`. |
+| `dep_outlines` | No | `None` | Whether first-party dependency `.dart` sources are passed as body-stripped outline files so body-only edits in dependencies do not re-run the generator. `None` (default) follows `--@rules_dart//dart:build_runner_dep_outlines` (`False` by default); `True` enables outlines for this target; `False` keeps full dependency sources even when the flag is on (required for builders that read dependency function bodies or depend on exact source offsets). |
 | `**kwargs` | No | — | Common attributes (`visibility`, `tags`, ...). |
 
 ### Attributes forwarded via `**kwargs`

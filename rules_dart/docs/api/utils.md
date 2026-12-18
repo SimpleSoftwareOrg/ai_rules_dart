@@ -1410,7 +1410,7 @@ the hook protocol knows.
 ```starlark
 load("@rules_dart//dart:utils.bzl", "kernel_compile_settings")
 
-kernel_compile_settings(target = "vm", platform_dill = None, scheme = "org-dartlang-root", extra_frontend_flags = [], product = True)
+kernel_compile_settings(target = "vm", platform_dill = None, scheme = "org-dartlang-root", extra_frontend_flags = [], product = True, embed_sources = False)
 ```
 
 The frontend settings every kernel compile of a build shares.
@@ -1428,6 +1428,7 @@ stated for one compile cannot be forgotten for another.
 | `scheme` | No | `"org-dartlang-root"` | The multi-root URI scheme (`STABLE_SCHEME` by default). |
 | `extra_frontend_flags` | No | `[]` | Extra flags for the module compiler: `--track-widget-creation`, `--enable-experiment=<name>`. |
 | `product` | No | `True` | The value of `-Ddart.vm.product` for a `vm` target: `True` for kernel binaries, `False` for tests (as under `dart test`). |
+| `embed_sources` | No | `False` | Whether library modules embed their own source text (`--embed-sources`). False by default, so `dart_test` and Dart CLI tools keep textless modules. |
 
 ### Returns
 
@@ -1443,10 +1444,11 @@ load("@rules_dart//dart:utils.bzl", "kernel_keep_args")
 kernel_keep_args(mnemonic)
 ```
 
-The worker's startup flag for the keep threshold of a `DartKernelBig` action.
+The worker's startup flag for the keep threshold of a module action.
 
-A small module's action is left as it was (the worker's default is the same
-number), so its key does not change and no cache entry is lost.
+`DartKernelBig` keeps modules of at least `KEEP_MODULE_MIN_SOURCES` sources;
+`DartKernel` passes `--keep-module-min-sources=0` so medium modules do not
+pin front-end state in the small-module worker pool.
 
 ### Parameters
 
@@ -1456,7 +1458,7 @@ number), so its key does not change and no cache entry is lost.
 
 ### Returns
 
-A list: the flag, from `KEEP_MODULE_MIN_SOURCES`, for `DartKernelBig`; else none.
+A list: `["--keep-module-min-sources=..."]` for the pool.
 
 ## `kernel_link_action`
 

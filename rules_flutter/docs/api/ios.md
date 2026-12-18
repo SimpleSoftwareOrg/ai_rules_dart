@@ -791,25 +791,27 @@ Forwards keyword arguments to `flutter_ios_xcframework`.
 ```starlark
 load("@rules_flutter//flutter:ios.bzl", "flutter_swiftpm_pin")
 
-flutter_swiftpm_pin(name = "swiftpm_pin", out = "swiftpm_model.json", host_inputs = [], host_env = [], resolved = None, **kwargs)
+flutter_swiftpm_pin(name = "swiftpm_pin", out = "swiftpm_model.json", host_inputs = [], host_env = [], resolved = None, platform = "ios", extra_products = {}, **kwargs)
 ```
 
 `bazel run //:swiftpm_pin`: SwiftPM evaluates the app's packages, once.
 
 Call it in the BUILD file beside the app's `pubspec.yaml`. Running it resolves and evaluates the
-Swift packages of the plugins that have a `Package.swift` for iOS (`swift package resolve`,
-`dump-package`, `describe`, `show-dependencies`), merges what they report, and writes `out`: every
-package the plugins reach with its source, targets, settings, dependencies and resources, with no
-absolute path. Check that file in, with the app's `Package.resolved`. Needs a Swift toolchain (macOS).
-An app without the file builds as before; `swift_package_*` is not touched.
+Swift packages of the plugins that have a `Package.swift` for `platform` (`ios` or `macos`:
+`swift package resolve`, `dump-package`, `describe`, `show-dependencies`), merges what they
+report, and writes `out`: every package the plugins reach with its source, targets, settings,
+dependencies and resources, with no absolute path. Check that file in, with the app's
+`Package.resolved`. Needs a Swift toolchain (macOS). An app without the file builds as before;
+`swift_package_*` is not touched.
 
 Packages are evaluated in parallel and the result is cached by manifest and revision: pinning
 again evaluates nothing, and after one package changed, only that one.
 
 `bazel run //:swiftpm_pin -- --check` fails, naming the first stale file, when a plugin's
-`Package.swift`, `Package.resolved` or a `host_inputs` file changed; when `swift` is on the
-host, it also compares `toolchain.swift` with `swift --version` (warning by default, failing with
-`--swift-version-check=error`, skipping with `--swift-version-check=off`). See docs/swiftpm-model.md.
+`Package.swift`, `Package.resolved`, a `host_inputs` file or `extra_products` changed; when `swift`
+is on the host, it also compares `toolchain.swift` with `swift --version` (warning by default,
+failing with `--swift-version-check=error`, skipping with `--swift-version-check=off`). See
+docs/swiftpm-model.md.
 
 A manifest that reads the host (environment, files outside its package) gives a result that
 depends on it. The pin cannot discover that: declare the files in `host_inputs` and the variable
@@ -820,10 +822,12 @@ names in `host_env`. A manifest that reads the host without a declaration is not
 | Parameter | Required | Default | Description |
 | --- | --- | --- | --- |
 | `name` | No | `"swiftpm_pin"` | target name; `swiftpm_pin` is what messages name. |
-| `out` | No | `"swiftpm_model.json"` | the model file, relative to this package. |
+| `out` | No | `"swiftpm_model.json"` | the model file, relative to this package. Defaults to `"swiftpm_model.json"` for `platform = "ios"` and `"swiftpm_model_macos.json"` for `platform = "macos"`. |
 | `host_inputs` | No | `[]` | files a manifest reads outside its package, `"app:<path>"` (relative to the app) or `"flutter_pub:<plugin>:<path>"`; hashed into the model and by `--check`. |
 | `host_env` | No | `[]` | names of the environment variables a manifest reads; recorded in the model. |
-| `resolved` | No | `None` | the app's `Package.resolved`, relative to this package; by default the one Xcode writes under `ios/Runner.xcworkspace`. |
+| `resolved` | No | `None` | the app's `Package.resolved`, relative to this package; by default the one Xcode writes under `<platform>/Runner.xcworkspace`. |
+| `platform` | No | `"ios"` | Apple platform to pin (`"ios"` default, or `"macos"`). |
+| `extra_products` | No | `{}` | extra SwiftPM products to resolve from packages that a plugin already brings in, as `{<package identity>: [<product>, ...]}`. Each product becomes `@<hub>//spm/<identity>:<product>`. |
 | `**kwargs` | No | — | common attributes (`tags`, `visibility`). |
 
 ### Attributes forwarded via `**kwargs`

@@ -182,7 +182,7 @@ Gradle gives now, without writing it.
 
 ### Attributes forwarded via `**kwargs`
 
-Forwards common Bazel target attributes (such as `tags` and `visibility`) to `@rules_java//java:java_binary.bzl#java_binary`.
+Forwards common Bazel target attributes (such as `tags` and `visibility`) to the Android pin executable rule.
 
 ## `flutter_drive_test`
 

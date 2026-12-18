@@ -111,8 +111,8 @@ const Map<String, List<ForwardedRuleSpec>> defaultFlutterForwardedRules = {
   '//flutter:android.bzl#flutter_android_pin': [
     ForwardedRuleSpec(
       fileLabel: '',
-      symbolName: 'java_binary',
-      note: 'Forwards common Bazel target attributes (such as `tags` and `visibility`) to `@rules_java//java:java_binary.bzl#java_binary`.',
+      symbolName: 'rdf_android_tool',
+      note: 'Forwards common Bazel target attributes (such as `tags` and `visibility`) to the Android pin executable rule.',
     ),
   ],
   '//flutter:android.bzl#flutter_drive_test': [
@@ -135,6 +135,13 @@ const Map<String, List<ForwardedRuleSpec>> defaultFlutterForwardedRules = {
     ),
   ],
   '//flutter:ios.bzl#flutter_swiftpm_pin': [
+    ForwardedRuleSpec(
+      fileLabel: '',
+      symbolName: '_flutter_swiftpm_pin',
+      note: 'Forwards common Bazel target attributes (such as `tags` and `visibility`) to the SwiftPM pin executable rule.',
+    ),
+  ],
+  '//flutter:macos.bzl#flutter_swiftpm_pin': [
     ForwardedRuleSpec(
       fileLabel: '',
       symbolName: '_flutter_swiftpm_pin',

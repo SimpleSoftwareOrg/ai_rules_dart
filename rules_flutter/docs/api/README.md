@@ -38,10 +38,13 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_flutter/`.
 | --- | --- | --- | --- |
 | `@rules_flutter//flutter/debug_agent:flutter` | `label_flag` | `":flutter_unset"` | stable |
 | `@rules_flutter//flutter/settings:apple_backend` | `string_flag` | `"rules_apple"` | stable |
+| `@rules_flutter//flutter:android_abis` | `string_list_flag` | `[]` | stable |
 | `@rules_flutter//flutter:android_debug_key` | `label_flag` | `"//flutter/private/android_model:debug_key"` | stable |
+| `@rules_flutter//flutter:android_emulator_snapshot` | `bool_flag` | `False` | stable |
 | `@rules_flutter//flutter:build_name` | `string_flag` | `""` | stable |
 | `@rules_flutter//flutter:build_number` | `string_flag` | `""` | stable |
 | `@rules_flutter//flutter:desktop_beta_notice` | `bool_flag` | `True` | stable |
+| `@rules_flutter//flutter:embed_sources` | `bool_flag` | `True` | stable |
 | `@rules_flutter//flutter:extra_dart_defines` | `dart_defines_flag` | `[]` | stable |
 | `@rules_flutter//flutter:profile` | `bool_flag` | `False` | stable |
 | `@rules_flutter//flutter:share_flavour_modules` | `bool_flag` | `True` | stable |
