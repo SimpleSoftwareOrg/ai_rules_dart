@@ -92,14 +92,14 @@ bazel test //...
 
 ## Next step
 
-| Topic                            | Where to go                                                                                                                                     |
-| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| Pub dependencies                 | [Using pub.dev packages](#using-pubdev-packages), [`docs/pub.md`](docs/pub.md)                                                                  |
-| Code generation (`build_runner`) | [Code generation](#code-generation), [`docs/build_runner.md`](docs/build_runner.md)                                                             |
-| Web / JS / WASM                  | [Web compilation](#web-compilation)                                                                                                             |
-| Native / FFI assets              | [Build hooks](docs/pub.md#build-hooks), [Recorded uses and link hooks](#recorded-uses-and-link-hooks), [`e2e/ext_exemplar/`](e2e/ext_exemplar/) |
-| Gazelle                          | [BUILD file generation with Gazelle](#build-file-generation-with-gazelle)                                                                       |
-| Coming from `dart` CLI           | [Command mapping and coding-agent notes](docs/cli-parity.md)                                                                                    |
+| Topic                            | Where to go                                                                                                                                                                        |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pub dependencies                 | [Using pub.dev packages](#using-pubdev-packages), [`docs/pub.md`](docs/pub.md), [Changing dependencies](docs/pub.md#changing-dependencies), [Update bots](docs/pub.md#update-bots) |
+| Code generation (`build_runner`) | [Code generation](#code-generation), [`docs/build_runner.md`](docs/build_runner.md)                                                                                                |
+| Web / JS / WASM                  | [Web compilation](#web-compilation)                                                                                                                                                |
+| Native / FFI assets              | [Build hooks](docs/pub.md#build-hooks), [Recorded uses and link hooks](#recorded-uses-and-link-hooks), [`e2e/ext_exemplar/`](e2e/ext_exemplar/)                                    |
+| Gazelle                          | [BUILD file generation with Gazelle](#build-file-generation-with-gazelle)                                                                                                          |
+| Coming from `dart` CLI           | [Command mapping and coding-agent notes](docs/cli-parity.md)                                                                                                                       |
 
 ## Contents
 
@@ -553,21 +553,20 @@ shader directories outside `lib/` already reach a Flutter build through
 rules_flutter's own asset targets; `package_files` is not a second mechanism
 for those.
 
-> **Note**: `pub.from_lock()` resolves **hosted** packages (i.e. packages
-> from a pub registry such as pub.dev) and **git** packages. Packages with
-> `path`, `sdk`, or any other source in the lock file are skipped: no
-> repository is created for them, so `package:` imports of those packages fail
-> to resolve unless they are provided another way. `sdk` packages (e.g.
-> Flutter's) come from the SDK itself, not pub. For `path` dependencies,
-> declare them with `pub.package()` or as local `dart_library` targets. Each
-> `from_lock()` prints one summary of everything it skipped, grouped by
-> source.
->
-> A `git` package is pinned by its lock file's `resolved-ref`, the full
-> 40-hex commit SHA it is checked out at — the commit SHA is the pin, rather
-> than a `sha256` as for hosted packages. When the lock records a `path` for
-> the package, only that subdirectory of the repository is fetched. A package
-> whose symlinks escape its root fails the fetch.
+> **Note**: `pub.from_lock()` resolves **hosted** packages (`sha256`-pinned)
+> and **git** packages (pinned by the lock's 40-hex `resolved-ref`, fetching only
+> the locked `path` subdirectory if given; symlinks escaping the root fail the
+> fetch). Relative **`path`** packages inside the module resolve as aliases
+> (`@pub_deps//:<name>` to `//<dir>:<name>`); a missing `BUILD` file fails when
+> the target is used, and a path outside the module fails evaluation. **`sdk`**
+> packages (such as Flutter's) fail when used with a message naming
+> `flutter.pub`, and any other `source` fails evaluation. See
+> [Where each package comes from](docs/pub.md#where-each-package-comes-from).
+
+To add, upgrade, or inspect dependencies, see
+[Changing dependencies](docs/pub.md#changing-dependencies) (`bazel run @rules_dart//dart -- pub ...`).
+If Dependabot or Renovate updates `pubspec.lock`, see
+[Update bots](docs/pub.md#update-bots) for refreshing `MODULE.bazel.lock`.
 
 Set `isolated = True` on a `pub.from_lock()` to keep that hub out of the shared
 registry: its spokes are namespaced `<hub>__<pkg>`, it pins the versions in its
@@ -1030,13 +1029,15 @@ Each setting, and what it saves:
   worker key, so a Flutter workspace on those runs up to two workers per key.
 - Conservative worker pool caps (`--worker_max_instances=DartAnalyzeBig=1`,
   `DartAnalyzerSummaryBig=1`, `DartKernelBig=1`, `DartKernelLink=1` with
-  `--max-cache-mb=512`, `DartFormat=4`, `DartBuildRunner=1`, `DartAnalyze=2` —
-  which covers both small `DartAnalyze` and small `DartAnalyzerSummary` via
-  `worker-key-mnemonic = "DartAnalyze"`) bound persistent worker RSS on large
-  workspaces instead of spawning four multi-GB copies of each pool, while
-  remaining a no-op on small repositories. `DartKernelLink` runs in one multiplex
-  process, which `--worker_max_instances` does not bound: its `=1` applies only
-  where Bazel falls back to singleplex workers. Commented `startup --host_jvm_args=-Xmx2g`
+  `--max-cache-mb=512`, `DartBuildRunner=1`) bound persistent worker RSS on
+  large workspaces instead of spawning four multi-GB copies of each pool, while
+  remaining a no-op on small repositories. `DartFormat=4` and `DartAnalyze=4`
+  (the latter covers both small `DartAnalyze` and small `DartAnalyzerSummary`
+  via `worker-key-mnemonic = "DartAnalyze"`) are not caps: they pin Bazel's
+  default of four, which a per-mnemonic setting keeps even when your own
+  `.bazelrc` sets a global `--worker_max_instances`. `DartKernelLink` runs in
+  one multiplex process, which `--worker_max_instances` does not bound: its
+  `=1` applies only where Bazel falls back to singleplex workers. Commented `startup --host_jvm_args=-Xmx2g`
   and `-XX:+UseG1GC` lines show how to bound Bazel's own JVM on large builds.
 
 None of them relaxes a gate, the lockfile mode, sandboxing or a checksum.
