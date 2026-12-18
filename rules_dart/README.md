@@ -1006,6 +1006,16 @@ Each setting, and what it saves:
   `-c dbg` and `-c opt` with a disk or remote cache reuses cached modules and
   links; left opt-in because mapped workers run sandboxed and add ~5% on a
   clean single-mode build, and the flag is experimental in Bazel 9.
+- `--worker_max_instances=DartKernel=2` runs two module-compiler workers per
+  worker key instead of Bazel's default four; each holds one front-end state
+  of about 250 MB. On a 12,810-file Dart and Flutter workspace built with
+  rules_flutter 1.1.0 (two `DartKernel` worker keys, four kernel workers in
+  all) the clean-lint peak was 16% lower and the total idle RSS (workers and
+  the Bazel server) was 14% lower, with edits, builds and tests within noise
+  and a clean lint +9% (inside the noise)
+  ([#1291](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1291)).
+  rules_flutter 1.1.0 and earlier compile Flutter modules under a second
+  worker key, so a Flutter workspace on those runs up to two workers per key.
 - Conservative worker pool caps (`--worker_max_instances=DartAnalyzeBig=1`,
   `DartAnalyzerSummaryBig=1`, `DartKernelBig=1`, `DartKernelLink=1` with
   `--max-cache-mb=512`, `DartFormat=1`, `DartBuildRunner=1`, `DartAnalyze=2` —
@@ -1183,7 +1193,10 @@ without the flag, and identical commands paired against each other ranged
   worth that.
 - `--worker_max_instances=DartKernel=2` and `=8` were 1.1-1.25 slower:
   a leaf edit recompiles a handful of modules, and a different pool size
-  starts or loses workers. `--noexperimental_shrink_worker_pool` measured
+  starts or loses workers. Set once, as `consumer.bazelrc` sets `DartKernel=2`
+  to save memory, edits were within noise on a 12,810-file workspace
+  ([#1291](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1291)).
+  `--noexperimental_shrink_worker_pool` measured
   1.07-1.08 (0.84-1.34 over repeats), which is noise: without a worker memory
   limit the flag does nothing either way.
 - VM flags for `dart_test` gain about 5% (a separate measurement), within the

@@ -30,6 +30,13 @@ common --nobuild_runfile_links
 # `defines`.
 common --incompatible_exclude_starlark_flags_from_exec_config
 
+# Two `DartKernel` (module compiler) workers per worker key instead of Bazel's
+# default four: each holds one front-end state of ~250 MB. Measured at 12.8k
+# files: clean-lint peak -16 %, idle -14 %, edits unchanged. rules_flutter
+# 1.1.0 and earlier compile Flutter modules under a second worker key, so a
+# Flutter workspace on those runs up to two workers for each of the two keys.
+common --worker_max_instances=DartKernel=2
+
 # Bound persistent worker pools to prevent multi-GB host RAM explosions in large
 # workspaces (default Bazel pool size is 4 instances per mnemonic): one worker
 # for heavy big-module/singleton pools and at most two for standard analysis.
