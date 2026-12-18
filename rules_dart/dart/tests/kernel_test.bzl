@@ -35,6 +35,8 @@ load(
     "kernel_module_outputs",
     "kernel_package_config",
     "kernel_packages_consistent",
+    "kernel_worker_flags",
+    "kernel_worker_vm_flags",
     "library_source_uri",
     "modular_executable_kernel",
     "modular_executable_tools",
@@ -91,7 +93,19 @@ def _kernel_mnemonic_test_impl(ctx):
     asserts.equals(env, "DartKernel", kernel_mnemonic([]))
     asserts.equals(env, "DartKernel", kernel_mnemonic([struct(uri = "package:p/", file = None, dir = "d")]), "a source directory is one source: a pub package stays in the small pool")
     asserts.equals(env, ["--keep-module-min-sources=%d" % KEEP_MODULE_MIN_SOURCES], kernel_keep_args("DartKernelBig"), "the worker flag comes from the same constant")
-    asserts.equals(env, [], kernel_keep_args("DartKernel"), "a small module's action is unchanged, so its key is")
+    asserts.equals(env, ["--keep-module-min-sources=0"], kernel_keep_args("DartKernel"), "small modules keep no state in the small pool")
+    asserts.equals(env, ["--old_gen_heap_size=1536"], kernel_worker_vm_flags("DartKernel"))
+    asserts.equals(env, ["--old_gen_heap_size=3072"], kernel_worker_vm_flags("DartKernelBig"))
+    asserts.equals(
+        env,
+        ["--evict-others-above-mb=1024", "--max-rss-mb=1536", "--keep-module-min-sources=0"],
+        kernel_worker_flags("DartKernel"),
+    )
+    asserts.equals(
+        env,
+        ["--evict-others-above-mb=2048", "--max-rss-mb=3072", "--keep-module-min-sources=%d" % KEEP_MODULE_MIN_SOURCES],
+        kernel_worker_flags("DartKernelBig"),
+    )
     return unittest.end(env)
 
 _kernel_mnemonic_test = unittest.make(_kernel_mnemonic_test_impl)

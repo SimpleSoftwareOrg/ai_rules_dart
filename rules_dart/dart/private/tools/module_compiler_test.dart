@@ -2782,17 +2782,26 @@ void uPrint() {
       ]);
     });
 
-    test('outlives --evict-others-above-mb, and not --max-rss-mb', () async {
-      final _Worker soft = await _Worker.start(
+    test('evicts idle kept modules on --evict-others-above-mb, and active '
+        'module only on --max-rss-mb', () async {
+      final _Worker softIdle = await _Worker.start(
         flags: ['--worker-timing', keep, '--evict-others-above-mb=100'],
+      );
+      final _Worker softActive = await _Worker.start(
+        flags: [
+          '--worker-timing',
+          keep,
+          '--evict-others-above-mb=100',
+          '--max-rss-mb=200',
+        ],
       );
       final _Worker hard = await _Worker.start(
         flags: ['--worker-timing', keep, '--max-rss-mb=100'],
       );
-      for (final worker in [soft, hard]) {
+      for (final worker in [softIdle, hard]) {
         for (final List<String> args in [
           big('kept', ['--rss-mb-for-test', '50']),
-          // Another module, after which the worker holds too much.
+          // Another module, after which the worker holds too much while `kept` is idle.
           _moduleArgs(
             'kdep',
             out: 'between',
@@ -2807,7 +2816,26 @@ void uPrint() {
         }
         expect(await worker.close(), 0);
       }
-      expect(bigLines(soft), [
+      for (final List<String> args in [
+        big('kept', ['--rss-mb-for-test', '150']),
+        big('kept', ['--rss-mb-for-test', '50']),
+      ]) {
+        final ({int exitCode, String output}) result = await softActive.request(
+          args,
+        );
+        expect(result.exitCode, 0, reason: result.output);
+      }
+      expect(await softActive.close(), 0);
+      expect(bigLines(softIdle), [
+        matches(' state=module-fresh '),
+        matches(
+          RegExp(
+            ' state=module-fresh .* reason=max-rss: the worker held 150 MB '
+            r'after a request, over --evict-others-above-mb=100$',
+          ),
+        ),
+      ]);
+      expect(bigLines(softActive), [
         matches(' state=module-fresh '),
         matches(' state=module-kept '),
       ]);
@@ -2963,6 +2991,26 @@ void uPrint() {
       expect((await worker.request(big('kept'))).exitCode, 0);
       expect(await worker.close(), 0);
       expect(bigLines(worker), [matches(' state=fresh ')]);
+    });
+
+    test('compact source digests skip unchanged kernels and catch source '
+        'changes identically to fresh compile', () async {
+      final _Worker worker = await _Worker.start(
+        flags: ['--worker-timing', keep],
+      );
+      expect((await worker.request(big('kept'))).exitCode, 0);
+      expect((await worker.request(big('kept'))).exitCode, 0);
+      _edit('kbig/lib/src/f2.dart', 'i * 2]', 'i * 2 /* edit */]\n');
+      _compile(big('cold'));
+      expect((await worker.request(big('kept'))).exitCode, 0);
+      expect(await worker.close(), 0);
+      expect(_sameTree('cold/kbig.kmod', 'kept/kbig.kmod'), isTrue);
+      expect(_sameTree('cold/kbig.koutline', 'kept/kbig.koutline'), isTrue);
+      expect(bigLines(worker), [
+        matches(' state=module-fresh '),
+        matches(RegExp(' state=module-kept .* kernels=0/')),
+        matches(RegExp(' state=module-kept .* kernels=1/')),
+      ]);
     });
   });
 
