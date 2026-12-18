@@ -259,6 +259,20 @@ String? packageAgreementError(List<LayoutPackage> records) {
   return blocks.isEmpty ? null : blocks.join('\n');
 }
 
+/// Returns the number of own `.dart` files listed in layout manifest [text].
+int countManifestOwnDartFiles(String text) {
+  var count = 0;
+  for (final String raw in text.split('\n')) {
+    final String line = raw.endsWith('\r')
+        ? raw.substring(0, raw.length - 1)
+        : raw;
+    if (!line.startsWith('own\t')) continue;
+    final List<String> f = line.split('\t');
+    if (f.length >= 3 && f[2].endsWith('.dart')) count++;
+  }
+  return count;
+}
+
 /// Removes `--layout <manifest>` from [args] and lays out the project the
 /// `--project` argument names. Returns the remaining arguments and the project
 /// laid out (null when [args] carry no `--layout`).

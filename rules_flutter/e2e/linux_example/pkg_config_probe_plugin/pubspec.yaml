@@ -1,0 +1,17 @@
+name: pkg_config_probe_plugin
+description: Test plugin exercising pkg_check_modules and flutter.linux_pkg_config.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.13.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      linux:
+        pluginClass: PkgConfigProbePlugin

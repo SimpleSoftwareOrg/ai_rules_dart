@@ -54,7 +54,7 @@ grep -q '^  conclusion:$' "$full" && bad "dart-full.yaml has a conclusion job: i
 for f in "$ci" "$full"; do
   got="$(awk '/^  [A-Za-z0-9_-]+:$/ {k = $1} /^    continue-on-error: true *$/ {sub(/:$/, "", k); print k}' "$f" | sort | tr '\n' ' ')"
   case "$f" in
-    "$ci") want="apple-hooks flake-sweep last_rc strict " ;;
+    "$ci") want="apple-hooks flake-sweep last_rc last_rc-windows strict " ;;
     *) want="flake-sweep-nightly " ;;
   esac
   [ "$got" = "$want" ] || bad "${f##*/}: the jobs that cannot fail the run are '$got', want '$want'"

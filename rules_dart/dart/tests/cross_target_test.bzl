@@ -267,3 +267,32 @@ def _make_abi_manifest_test(platform_name):
 riscv64_abi_test = _make_abi_manifest_test("linux_riscv64")
 
 armv7_abi_test = _make_abi_manifest_test("linux_arm")
+
+def _cross_aot_runfiles_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    names = [f.basename.removesuffix(".exe") for f in target[DefaultInfo].default_runfiles.files.to_list()]
+    for expected in ctx.attr.expected_present:
+        asserts.true(
+            env,
+            expected in names,
+            "expected %s in cross aot-snapshot default_runfiles, got %s" % (expected, sorted(names)),
+        )
+    for unwanted in ctx.attr.expected_absent:
+        asserts.false(
+            env,
+            unwanted in names,
+            "unexpected JIT runtime file %s in cross aot-snapshot default_runfiles: %s" % (unwanted, sorted(names)),
+        )
+    return analysistest.end(env)
+
+riscv64_aot_runfiles_test = analysistest.make(
+    _cross_aot_runfiles_test_impl,
+    attrs = {
+        "expected_present": attr.string_list(mandatory = True),
+        "expected_absent": attr.string_list(mandatory = True),
+    },
+    config_settings = {
+        "//command_line_option:platforms": [_platform_label("linux_riscv64")],
+    },
+)

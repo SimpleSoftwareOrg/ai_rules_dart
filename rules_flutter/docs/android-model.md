@@ -20,6 +20,13 @@ build.
 4. A release or profile build is another `flutter_android_app` with `variant = "release"` (or
    `"profile"`); see "Release and profile builds" below.
 
+No `.bazelrc` Java flags are required: `android_pin` and Android build, install, signing, and check
+targets transition automatically to Java 17+ (`remotejdk_17` by default, tested on JDK 17, 21, and
+25) while preserving any `--tool_java_*` setting at `17` or newer. If an app uses third-party
+Java 17+ KSP or annotation processors inside Kotlin compilation (which runs in `rules_kotlin`'s
+worker rather than the Android tool wrapper), set `common --tool_java_language_version=17` and
+`common --tool_java_runtime_version=remotejdk_17` (or `25`).
+
 Pin again when a Gradle file of the app (or its `buildSrc`, a `google-services.json`, see below)
 changes, or the plugins of `pubspec.lock` that have an Android
 side do (one added, removed, or at another version). A build whose files or plugins differ from what the
@@ -74,7 +81,8 @@ files, `android_pin --check` reports that pin as not current after the upgrade: 
 The rest of `pubspec.lock` is not the Android side's business: a package that is Dart only can be
 added or upgraded without a new pin. The pin holds the list (`android_plugins`: the names
 `.flutter-plugins-dependencies` gives for Android, with the versions of
-`.dart_tool/package_graph.json`, both written by `flutter pub get`), and the build compares it with
+`.dart_tool/package_graph.json`, and for a `git` dependency its `resolved-ref` commit from
+`pubspec.lock`), and the build compares it with
 what the app's `pub_packages` say of the lock; an app that names no lock (`pub_packages` and no
 package of a `flutter.pub` hub in `deps`) is not compared. A plugin of a package only dev
 dependencies reach, which the default `pub_packages` (`@<hub>//packages:main`) leave out and the app
@@ -216,10 +224,15 @@ register_toolchains("@androidndk//:all")
 | `//:app` | split APKs: `base` (manifest, resources, R classes, Maven code, native libraries, assets), one split per Gradle project (its dex), `dart` (`flutter_assets`) | `RdfDexMerge` for the Maven code, one `RdfApk` per split (the `dart` split packs its payload itself) |
 | `//:app_apk` | the whole app as one APK, as `flutter build apk --debug` gives | `RdfDexMerge` per scope, one `RdfApk` |
 
-A plugin of the pub cache is built from its archive, fetched by the hash pub recorded. A project of
-the workspace other than the app (a library module of the app, a plugin under development as a path
-dependency) is built through a link to its directory, so an edit there rebuilds that project only. The
-app's own sources are read in the package that calls `flutter_android_app`.
+A hosted plugin of the pub cache is built from its archive, fetched by the hash pub recorded. A git
+plugin of the pub cache is fetched from its repository at the `url`, `resolved-ref` commit and `path`
+recorded from `pubspec.lock` (shared `(url, commit)` checkouts are fetched once; if a `build.gradle`
+reads files outside its `path` in the same checkout, the whole checkout is materialized; repositories
+with git submodules are refused, and SSH/private repositories use the host git transport
+configuration). A project of the workspace other than the app (a library module of the app, a plugin
+under development as a path dependency) is built through a link to its directory, so an edit there
+rebuilds that project only. The app's own sources are read in the package that calls
+`flutter_android_app`.
 
 A plugin of the pub cache is fetched once more for this, by the same hash, although the pub layer has
 the same archive: the Android model is its own module extension, and a repository of one extension
@@ -248,7 +261,9 @@ compiles with Kotlin 2.3/2.4 and fits `kotlinx-serialization-core` 1.7.x and new
 1.5.x and older runtimes built for pre-2.0 Kotlin compiler ABIs may not match `rules_kotlin`'s
 compiler plugin). In release builds, R8 reads the keep rules bundled in `kotlinx-serialization-core`
 (`META-INF/com.android.tools/r8/`) and AGP's default `Parcelable.CREATOR` rule. `rules_android` and
-`rules_jvm_external` are not used, and `rules_flutter` does not depend on them.
+`rules_jvm_external` are not used, and `rules_flutter` does not depend on them. The persistent `AndroidTool`
+worker JVM runs with `-XX:+UseG1GC -Xmx1536m` by default; pass `--jvmopt=-Xmx...` if a large R8 build needs a
+higher heap ceiling.
 
 The pin belongs to one Flutter version: the Java embedding and `libflutter.so` are Maven artifacts of
 that version's engine. A build whose Flutter SDK has another engine fails and says to pin again.
@@ -642,6 +657,46 @@ variant, whether the plugin would upload the mapping file and the native symbols
 (`nativeSymbolUploadEnabled`) needs the build ids of the native libraries (`build_ids_*` resources),
 which the rules do not write: the pin fails on it.
 
+**CI upload step.** When the pin says Crashlytics is on, each release variant gets an executable
+target `<name>_crashlytics_upload` (omitted for debug and profile variants, and when Crashlytics is
+not applied):
+
+```
+bazel run //:app_release_crashlytics_upload -- --dry-run
+GOOGLE_APPLICATION_CREDENTIALS=/path/to/service-account.json bazel run //:app_release_crashlytics_upload
+```
+
+The upload never runs during `bazel build`, so builds stay offline and need no credentials. Running
+`<name>_crashlytics_upload`:
+
+1. Reads the Firebase app id from the pin's `google_app_id` (from `google-services`; pass
+   `-- --app <id>` to override it).
+2. Locates `firebase` via `FIREBASE_CLI` or `PATH` (including `firebase.cmd` on Windows) without
+   downloading anything; prints install instructions (`npm install -g firebase-tools`) if missing.
+3. Prints each command before running it (with `-- --dry-run`, prints without running):
+   - `firebase crashlytics:mappingfile:upload --app=<APP_ID> --resource-file=<values.xml> <mapping.txt>`
+     from `<name>_crashlytics_id` and `<name>_mapping` (skipped with a message if R8/minify or
+     `mappingFileUploadEnabled` is off);
+   - `firebase crashlytics:symbols:upload --app=<APP_ID> <folder>` from a temporary directory holding
+     every ABI's `.symbols` file of `<name>_symbols` (when `split_debug_info = True` on
+     `flutter_application`; skipped with a message when none are built).
+
+### Firebase Performance
+
+An app whose Gradle file applies the Firebase Performance Gradle plugin
+(`com.google.firebase.firebase-perf`) pins and builds without running the plugin. The plugin only
+rewrites Java and Kotlin bytecode to measure network calls (`URLConnection`, `OkHttp`, `HttpClient`)
+and `@AddTrace` annotations; it writes no resources, manifest entries or dependencies. The Firebase
+Performance Android SDK starts from the `google-services` values and its own registrar, and Dart
+traces and `HttpMetric` are unaffected.
+
+Every build of an instrumented variant prints one warning (`the Firebase Performance Gradle plugin is
+not run: network calls of Java and Kotlin code get no automatic traces; Dart traces are not
+affected`). The warning is omitted when `instrumentationEnabled` is `false` for the variant (in
+`FirebasePerformance { ... }` or `firebasePerformanceInstrumentationEnabled=false` in
+`gradle.properties`) or when the plugin is listed in `ignored_gradle_plugins` of
+`flutter_android_pin` (for example `ignored_gradle_plugins = ["com.google.firebase.perf."]`).
+
 ### What a release build has that differs from the stock one
 
 - `META-INF/version-control-info.textproto` (the commit of the checkout) and
@@ -688,9 +743,6 @@ repository has, or a module whose file Gradle looks for under a name it does not
 remapped to a Maven coordinate with `resolutionStrategy.eachDependency { useTarget(...) }` is looked up
 as `<requested name>-<version>.aar`). Gradle's own artifact views hide such failures, and the pin used
 to finish without the artifact.
-
-A package of the pub cache that comes from git has no archive to pin, so the pin refuses it, unless
-the project is in `gradle_fallback`: Gradle builds that project itself and the hub reads nothing of it.
 
 `flutter_android_pin(init_scripts = ["//:pin.init.gradle"])` adds init scripts to the pin run only
 (`gradlew -I <script>` after the rules' own), for what the app's Gradle files should not carry for
@@ -740,6 +792,7 @@ class of that package and below counts.
 | Kotlin parcelize | `org.jetbrains.kotlin.gradle.internal.ParcelizeSubplugin` | built |
 | google-services | `com.google.gms.googleservices.GoogleServicesPlugin` | built: the pin runs its task once and records the resource values it generates |
 | Firebase Crashlytics | `com.google.firebase.crashlytics.buildtools.gradle.CrashlyticsPlugin` | built: the build writes the mapping file id resource it generates; the upload tasks are not run (see [Firebase Crashlytics](#firebase-crashlytics)) |
+| Firebase Performance | `com.google.firebase.perf.plugin.FirebasePerfPlugin` | ignored: accepted, not run; network calls of Java and Kotlin code get no automatic traces (Dart traces are not affected); builds warn unless instrumentation is off or the plugin is in `ignored_gradle_plugins` (see [Firebase Performance](#firebase-performance)) |
 | Kotlin build metrics | `org.jetbrains.kotlin.gradle.plugin.BuildMetricsPlugin` | ignored: reports build metrics |
 | android-junit5 | `de.mannodermaus.gradle.plugins.junit5.AndroidJUnitPlatformPlugin` | ignored: JUnit 5 for tests; the packaging excludes it adds are in the pin, as the variant has them |
 | ktlint-gradle | `org.jlleitschuh.gradle.ktlint.` | ignored: style checks |
@@ -768,7 +821,7 @@ app project cannot.
 ### Gradle tasks
 
 The pin runs no task that builds a variant; the rules stand in for the tasks of AGP, Kotlin (kapt
-too), KSP, google-services and Flutter's Gradle plugin (Flutter's `copyFlutterAssets<Variant>`, a
+too), KSP, google-services, Crashlytics' resource tasks and Flutter's Gradle plugin (Flutter's `copyFlutterAssets<Variant>`, a
 plain `Copy` before Flutter 3.50, included). A task of any other kind that a variant's build waits
 for makes files that are then missing from the app: an `Exec`, `Copy` or `Download` task, or a task
 class of `buildSrc` or of another plugin. So the pin follows the task dependencies of `preBuild`,

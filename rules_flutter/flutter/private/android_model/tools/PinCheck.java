@@ -85,20 +85,20 @@ final class PinCheck {
         String is = now.get(name);
         if (was == null) {
           String pinnedAt = pinPackages.get(name);
-          boolean sameVersion = pinnedAt != null && (pinnedAt.equals(is) || pinnedAt.isEmpty() || is.isEmpty());
+          boolean sameVersion = pinnedAt != null && samePluginSpec(pinnedAt, is);
           if (recorded && sameVersion) added.add(name + " " + is);
           else plugins.add(name + " " + is + " (not in the pin)");
         } else if (is == null) {
           String locked = held.get(name);
           if (uncovered.contains(name)) continue;
-          if (locked != null && !locked.equals(was) && !locked.isEmpty() && !was.isEmpty()) {
+          if (locked != null && !samePluginSpec(locked, was)) {
             plugins.add(name + " " + locked + " (the pin has " + was + ")");
           } else if (locked != null) {
             unseen.add(name + " " + was);
           } else if (complete) {
             plugins.add(name + " " + was + " (in the pin, no longer in pubspec.lock)");
           }
-        } else if (!was.equals(is) && !was.isEmpty() && !is.isEmpty()) {
+        } else if (!samePluginSpec(was, is)) {
           // A package whose target states no version (one the workspace writes itself) is known by name.
           plugins.add(name + " " + is + " (the pin has " + was + ")");
         }
@@ -139,6 +139,19 @@ final class PinCheck {
     Path out = Paths.get(a.one("--out"));
     Files.writeString(out, "ok\n");
     return 0;
+  }
+
+  /** Whether two `<version>[ <commit>]` specs agree (absent version or absent commit on either side stays compatible). */
+  static boolean samePluginSpec(String a, String b) {
+    int sa = a.indexOf(' ');
+    int sb = b.indexOf(' ');
+    String va = sa < 0 ? a : a.substring(0, sa);
+    String vb = sb < 0 ? b : b.substring(0, sb);
+    if (!va.isEmpty() && !vb.isEmpty() && !va.equals(vb)) return false;
+    String ra = sa < 0 ? "" : a.substring(sa + 1);
+    String rb = sb < 0 ? "" : b.substring(sb + 1);
+    if (!ra.isEmpty() && !rb.isEmpty() && !ra.equals(rb)) return false;
+    return true;
   }
 
   /** Adds the input's path to `changed` when the file differs from what the pin recorded. */

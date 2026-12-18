@@ -16,6 +16,10 @@ cat >"$tmp/fx_tests.txt" <<'EOF'
   Error downloading [https://github.com/x.tar.gz]: Connect timed out
 Executed 1 out of 1 test: 1 fails locally.
 EOF
+cat >"$tmp/fx_cocoapods.txt" <<'EOF'
+[!] CDN: trunk URL couldn't be downloaded: https://cdn.cocoapods.org/all_pods_versions_1_2_3.txt Response: Timeout was reached
+from /usr/local/bundle/gems/cocoapods-1.16.2/lib/cocoapods/source/cdn_source.rb:326:in 'download_file'
+EOF
 cat >"$tmp/fx_other.txt" <<'EOF'
 ERROR: build failed: lib/main.dart:3:1: Error: Expected ';'
 EOF
@@ -33,6 +37,7 @@ run() { # name fixture failing-attempts expected-status expected-calls
 }
 run "network blip runs again"     fx_network.txt 1 0 2
 check "output is shown" 1 "$(grep -c '^built$' "$tmp/out")"
+run "CocoaPods CDN blip runs again" fx_cocoapods.txt 1 0 2
 run "failure with test results"   fx_tests.txt   9 1 1
 run "other failure"               fx_other.txt   9 1 1
 run "success"                     fx_other.txt   0 0 1

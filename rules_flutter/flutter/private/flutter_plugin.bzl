@@ -17,7 +17,7 @@ Platform-specific native dependencies use select() in BUILD files:
     )
 """
 
-load("@rules_apple//apple:providers.bzl", "AppleResourceInfo")
+load("@rules_apple//apple:providers.bzl", "AppleFrameworkImportInfo", "AppleResourceInfo")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("@rules_dart//dart:providers.bzl", "DartCodeAssetInfo", "DartInfo")
 load("@rules_dart//dart:utils.bzl", "dart_info", "derive_lib_root", "derive_package_name")
@@ -260,9 +260,11 @@ def _collect_extra_apple_libraries(libs, platform, package_name, attr_name):
             sdk_frameworks = tuple(info.sdk_frameworks) if info != None else (),
             sdk_dylibs = tuple(info.sdk_dylibs) if info != None else (),
             # The resource bundles of a model library (a SwiftPM target's `<Package>_<Target>.bundle`),
-            # which the spoke's `flutter_apple_plugin_resources` target carries in `macos_libs`/`ios_libs`:
-            # the aggregator hands them to the app, which bundles them.
+            # and any dynamic framework imports (such as SwiftPM binary xcframeworks), which the spoke's
+            # `flutter_apple_plugin_resources` target carries in `macos_libs`/`ios_libs`: the aggregator
+            # hands them to the app, which bundles and signs them.
             resource_info = lib[AppleResourceInfo] if AppleResourceInfo in lib else None,
+            framework_import_info = lib[AppleFrameworkImportInfo] if AppleFrameworkImportInfo in lib else None,
             swiftpm_notice = notice,
             package = package_name,
         ))
@@ -289,6 +291,9 @@ def _collect_desktop_plugin_libraries(libs, provider, provider_name, rule_name, 
             hdrs = info.hdrs,
             include_dirs = info.include_dirs,
             package = package_name,
+            cc_info = getattr(info, "cc_info", None),
+            linkopts = getattr(info, "linkopts", ()),
+            unsupported = getattr(info, "unsupported", ()),
         ))
     return entries
 
@@ -369,7 +374,7 @@ def _plugin_dart_infos(ctx, package_name, lib_root):
     return [
         DefaultInfo(files = depset(ctx.files.srcs + ctx.files.resources)),
         info,
-        flutter_analyzable_info(ctx, package_name, lib_root),
+        flutter_analyzable_info(ctx, package_name, lib_root, base_info = info),
         coverage_common.instrumented_files_info(
             ctx,
             source_attributes = ["srcs"],

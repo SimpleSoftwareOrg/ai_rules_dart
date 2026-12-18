@@ -82,7 +82,9 @@ public final class GradlePluginsTest {
         "com.diffplug.gradle.spotless.SpotlessPlugin",
         "org.jetbrains.dokka.gradle.DokkaPlugin",
         "com.github.benmanes.gradle.versions.VersionsPlugin",
-        "com.github.triplet.gradle.play.PlayPublisherPlugin")) {
+        "com.github.triplet.gradle.play.PlayPublisherPlugin",
+        "com.google.firebase.crashlytics.buildtools.gradle.CrashlyticsPlugin",
+        "com.google.firebase.perf.plugin.FirebasePerfPlugin")) {
       expect("accepted without a setting: " + cls, matches(known, cls));
     }
     for (String cls : List.of(
@@ -104,6 +106,10 @@ public final class GradlePluginsTest {
         script.contains("applies the Gradle plugin ${cls}, which the rules cannot stand in for; if it leaves the app as it is (it only tests, checks or uploads), list it in `ignored_gradle_plugins` of the pin target"));
     expect("the pin reads -Prdf.ignored_plugins", script.contains("prop('rdf.ignored_plugins')"));
     expect("the pin records the ignored classes", script.contains("pj.ignored_gradle_plugins = ignored"));
+    expect("the pin reads Firebase Performance state", script.contains("def rdfFirebasePerf(Object p, Object v, Object a)"));
+    expect("the pin checks firebasePerformanceInstrumentationEnabled", script.contains("firebasePerformanceInstrumentationEnabled"));
+    expect("the pin records vj.firebase_perf", script.contains("vj.firebase_perf = firebasePerf"));
+    expect("the pin records Firebase Performance ignored flag", script.contains("if (perfIgnored) firebasePerf.ignored = true"));
 
     // Tasks: classes seen in the task graphs of real pins (AGP 8 and 9, Flutter 3.47) are replayed;
     // a task class of Gradle itself, of buildSrc or of another plugin is not.
@@ -117,7 +123,9 @@ public final class GradlePluginsTest {
         "org.jetbrains.kotlin.gradle.tasks.KotlinCompile",
         "org.jetbrains.kotlin.gradle.internal.KaptGenerateStubsTask",
         "com.google.devtools.ksp.gradle.KspAATask",
-        "com.google.gms.googleservices.GoogleServicesTask")) {
+        "com.google.gms.googleservices.GoogleServicesTask",
+        "com.google.firebase.crashlytics.buildtools.gradle.tasks.InjectMappingFileIdTask",
+        "com.google.firebase.crashlytics.buildtools.gradle.tasks.InjectVersionControlInfoTask")) {
       expect("task class replayed: " + cls, matches(replayed, cls));
     }
     for (String cls : List.of(

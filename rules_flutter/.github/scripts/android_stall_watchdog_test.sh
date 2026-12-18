@@ -27,6 +27,13 @@ EOF
 chmod +x "$tmp/adb"
 export ADB="$tmp/adb"
 
+cat >"$tmp/jstack" <<'EOF'
+#!/usr/bin/env bash
+echo "fake-jstack $*"
+EOF
+chmod +x "$tmp/jstack"
+export JSTACK="$tmp/jstack"
+
 # The fake step. Attempt N runs mode $MODE_N: what it does is below. It counts its own calls in $CNT.
 cat >"$tmp/step.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -34,10 +41,13 @@ n=$(( $(cat "$CNT" 2>/dev/null || echo 0) + 1 )); echo "$n" >"$CNT"
 mode_var="MODE_$n"; mode="${!mode_var:-ok}"
 rm -f "$BOOTED"
 emu() { ( exec -a "$STALL_EMULATOR_PATTERN" sleep 600 ) & emu_pid=$!; }
+gradle() { ( exec -a "$STALL_GRADLE_PATTERN" sleep 600 ) & gradle_pid=$!; }
 case "$mode" in
   ok) echo "step ok" ;;
   exit7) echo "step failing on its own"; exit 7 ;;
   hang) echo "step started"; sleep 600 ;;
+  noisy_hang) for i in $(seq 1 600); do echo "heartbeat $i"; sleep 1; done ;;
+  gradle_hang) gradle; echo "gradle started"; sleep 600 ;;
   emu_flow) emu; for i in $(seq 1 12); do echo "emulator up, output $i"; sleep 1; done; kill "$emu_pid" 2>/dev/null; echo "step done" ;;
   color_results_hang) printf '\033[32m//apps:a_test\033[0m   \033[1mPASSED\033[0m in 1.2s\n'; sleep 600 ;;
   silent_after_boot) emu; sleep 1; : >"$BOOTED"; echo "booted"; sleep 600 ;;
@@ -60,7 +70,7 @@ run() { # name expected-status expected-calls modes... (env: MODE_1.. STALL_*)
 count() { grep -c -- "$1" "$tmp/out" || true; }
 leftover() { pgrep -f "$STALL_EMULATOR_PATTERN" >/dev/null 2>&1 && echo yes || echo no; }
 
-export STALL_SILENCE_SECONDS=4
+export STALL_SILENCE_SECONDS=4 STALL_MAX_ATTEMPT_SECONDS=0
 unset MODE_1 MODE_2 STALL_RETRY_STATE
 
 # A step that hangs without output: stopped, run again once, stopped again, failed with the diagnostics.
@@ -129,10 +139,22 @@ msg="$(env -u GITHUB_ACTIONS "$wd" "$tmp/step.sh" 2>&1)"; rc=$?
 check "outside CI: status" 2 "$rc"
 check "outside CI: says why" 1 "$(grep -c 'refusing to run outside GitHub Actions' <<<"$msg")"
 
+# A step that keeps printing lines past STALL_MAX_ATTEMPT_SECONDS is stopped, retried once, and failed on a second overrun.
+STALL_SILENCE_SECONDS=20 STALL_MAX_ATTEMPT_SECONDS=3 MODE_1=noisy_hang MODE_2=noisy_hang run "noisy hang twice" 75 2
+check "noisy hang: names the limit" 2 "$(count '::error::stall: still running after')"
+
+# A hung Gradle process emits jstack diagnostics and is killed cleanly.
+MODE_1=gradle_hang MODE_2=ok run "gradle hang emits jstack" 0 2
+check "gradle hang: jstack ran" 1 "$(count 'fake-jstack -l')"
+check "gradle hang: gradle killed" no "$(pgrep -f "$STALL_GRADLE_PATTERN" >/dev/null 2>&1 && echo yes || echo no)"
+
 # Bad settings end at once, naming the variable.
 msg="$(STALL_SILENCE_SECONDS=abc "$wd" "$tmp/step.sh" 2>&1)"; rc=$?
 check "bad STALL_SILENCE_SECONDS: status" 2 "$rc"
 check "bad STALL_SILENCE_SECONDS: names it" 1 "$(grep -c 'STALL_SILENCE_SECONDS must be a positive integer' <<<"$msg")"
+msg="$(STALL_MAX_ATTEMPT_SECONDS=abc "$wd" "$tmp/step.sh" 2>&1)"; rc=$?
+check "bad STALL_MAX_ATTEMPT_SECONDS: status" 2 "$rc"
+check "bad STALL_MAX_ATTEMPT_SECONDS: names it" 1 "$(grep -c 'STALL_MAX_ATTEMPT_SECONDS must be a non-negative integer' <<<"$msg")"
 "$wd" >/dev/null 2>&1; check "no command: status" 2 "$?"
 
 [ "$fail" -eq 0 ] && echo "STALL WATCHDOG TESTS OK"

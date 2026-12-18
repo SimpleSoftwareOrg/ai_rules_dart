@@ -37,7 +37,7 @@ load(
     "//flutter/private:flutter_kernel_module.bzl",
     "compile_flutter_modular_app_kernel",
     "flutter_closure_packages",
-    "flutter_closure_twins",
+    "flutter_closure_tracked",
     "flutter_module_tools",
     "module_deps_of",
 )
@@ -56,6 +56,13 @@ EXTRA_DART_DEFINES_ATTR = _EXTRA_DART_DEFINES_ATTR
 collect_define_flagfiles = _collect_define_flagfiles
 merge_dart_defines = _merge_dart_defines
 sdk_dart_defines = _sdk_dart_defines
+
+IntegrationBootstrapInfo = provider(
+    doc = "Sources already owned by an integration test's deps (such as `app_srcs` owned by a `flutter_library` or attached `_l10n` outputs) excluded from modular entry compilation.",
+    fields = {
+        "excluded_srcs": "Dict mapping workspace-relative `short_path` to `True` for files in `srcs` or `app_srcs` already owned by `deps`.",
+    },
+)
 
 def check_hook_errors(label, deps, records = None):
     """Returns the error for a closure reaching a package whose build hook cannot run.
@@ -360,27 +367,34 @@ def make_kernel_inputs(
 
 _CONSTANT_REGISTRANT_URI = "%s:///%s/plugin_registrant.dart" % (APP_SCHEME, AGENT_DIR)
 
-def _debug_module_shape(ctx, constant, reg, flags, twins):
+def debug_module_shape(ctx, constant, reg, flags, flutter_tracked):
     """Fails when a debug Flutter program's own shape cannot ride the entry module.
 
     The registrant compiles into the entry module under its constant URI, and the SDK `flutter`
-    module it replaces is the closure's registrant twin.
+    module reads that URI from `-Dflutter.dart_plugin_registrant=...`.
     Every frontend flag but `--track-widget-creation` has no module configuration, and that one
-    must match the twin's.
+    must match the closure's `flutter` module.
+
+    Args:
+        ctx: The rule context.
+        constant: Whether the registrant is staged at the constant debug layout.
+        reg: Struct with `registrant` and `location` fields.
+        flags: Struct with `extra_frontend` field.
+        flutter_tracked: `None` or `bool` from `flutter_closure_tracked`.
     """
     reasons = []
     if reg.registrant:
         if not constant:
             reasons.append("its plugin registrant is not staged at the constant debug layout")
-        elif not twins:
-            reasons.append("its closure has no registrant twin of the SDK `flutter` module, which the plugin registrant needs: put `flutter` (or a library depending on it) under `deps`")
+        elif flutter_tracked == None:
+            reasons.append("its closure has no SDK `flutter` module, which the plugin registrant needs: put `flutter` (or a library depending on it) under `deps`")
         elif not (reg.location and reg.location.uri == _CONSTANT_REGISTRANT_URI):
             reasons.append("its plugin registrant is not at %s" % _CONSTANT_REGISTRANT_URI)
-    tracked = ["--track-widget-creation"] if twins and twins[0].tracked else []
+    tracked = ["--track-widget-creation"] if flutter_tracked else []
     other = [f for f in flags.extra_frontend if f != "--track-widget-creation"]
     if other:
         reasons.append("frontend flag(s) %s cannot be given to a kernel module compile" % ", ".join(other))
-    elif twins and flags.extra_frontend != tracked:
+    elif flutter_tracked != None and flags.extra_frontend != tracked:
         reasons.append("`track_widget_creation` is %s, and its closure's modules were compiled with it %s" % (
             "on" if flags.extra_frontend else "off",
             "on" if tracked else "off",
@@ -440,7 +454,7 @@ def _compile_full_kernel(ctx, flutter_sdk_info, st, reg, flags, plan):
 # the whole-program compile names it with `--source`.
 _REGISTRANT_LOOKUP_LIBRARY = "package:flutter/src/dart_plugin_registrant.dart"
 
-def _registrant_lookup_anchor(ctx):
+def registrant_lookup_anchor(ctx):
     """A library that imports `_REGISTRANT_LOOKUP_LIBRARY`, for the modular entry module.
 
     The link keeps only the kernels the entry's imports reach, so without this
@@ -467,11 +481,13 @@ def _run_kernel_compile(ctx, flutter_sdk_info, st, constant, reg, flags, plan):
     # to build it. AOT (profile, release, `aot = True`) compiles the whole program.
     if plan.aot:
         return _compile_full_kernel(ctx, flutter_sdk_info, st, reg, flags, plan)
-    twins = flutter_closure_twins(ctx)
-    _debug_module_shape(ctx, constant, reg, flags, twins)
-    own_files = [ctx.file.main] + [f for f in ctx.files.srcs if f != ctx.file.main]
+    flutter_tracked = flutter_closure_tracked(ctx)
+    debug_module_shape(ctx, constant, reg, flags, flutter_tracked)
+    excluded = ctx.attr.main[IntegrationBootstrapInfo].excluded_srcs if ctx.attr.main != None and IntegrationBootstrapInfo in ctx.attr.main else {}
+    extra_own = [f for f in ctx.files.srcs if f != ctx.file.main and f.short_path not in excluded]
+    own_files = [ctx.file.main] + extra_own
     modular_tools = flutter_module_tools(ctx, flutter_sdk_info, own_files, st.packages, closure = st.closure)
-    files = [reg.registrant, _registrant_lookup_anchor(ctx)] if reg.registrant else []
+    files = [reg.registrant, registrant_lookup_anchor(ctx)] if reg.registrant else []
     compile_flutter_modular_app_kernel(
         ctx,
         modular_tools,
@@ -479,12 +495,13 @@ def _run_kernel_compile(ctx, flutter_sdk_info, st, constant, reg, flags, plan):
         st.packages,
         plan.kernel_dill,
         plan.platform_dill,
-        struct(files = files, twins = twins, flags = flags.extra_frontend) if files else None,
+        struct(files = files, flags = flags.extra_frontend) if files else None,
         native_assets = plan.native_assets_manifest if plan.native_assets else None,
         # The version defines are the app's environment too: `package:flutter`'s `appBuildName` reads them, so
         # the app fixes its modules up for them (whether or not it shares them across flavours).
         fixes_up_flavour = fixes_up_flavour(ctx) or plan.version_defines != None,
         version_defines = plan.version_defines,
+        extra_srcs = extra_own,
     )
 
     # An application still publishes its package config; a kernel target has none to give.

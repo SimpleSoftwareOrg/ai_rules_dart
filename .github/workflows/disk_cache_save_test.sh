@@ -106,4 +106,40 @@ scope false 1 "$main"$'\n'"refs/pull/7/merge 1" refs/pull/7/merge main
 scope false 2 "$main"$'\n'"refs/heads/side 2" refs/pull/7/merge side
 scope false 1 "$main"$'\n'"refs/heads/side 2" refs/heads/side
 scope false 1 "$main"$'\n'"refs/pull/7/merge fail" refs/pull/7/merge main
+
+# dart-ci.yaml: setup-bazel saves only on shard 1 of main pushes, and conclusion reports cache usage and prunes older setup-bazel / prek caches.
+dart_ci="$here/dart-ci.yaml"
+grep -q 'cache-save: \${{ matrix.shard == 1 && github.ref == '\''refs/heads/main'\'' && github.event_name != '\''schedule'\'' && !inputs.uncached }}' "$dart_ci" \
+  || bad "dart-ci.yaml: test-steps setup-bazel does not scope cache-save to shard 1 on main"
+grep -q 'repos/\$REPO/actions/cache/usage' "$dart_ci" || bad "dart-ci.yaml: conclusion lacks Actions cache usage report"
+awk '/- name: Prune older CI tool caches \(main push\)/ {f=1} f && /^        run: \|$/ {r=1; next} r && /^          / {sub(/^          /, ""); print; next} r {exit}' "$dart_ci" > "$tmp/dart_prune.sh"
+[ -s "$tmp/dart_prune.sh" ] || bad "cannot extract dart-ci tool cache prune step"
+cat > "$tmp/bin/gh" <<'G'
+#!/usr/bin/env bash
+if [ "$2" = "-X" ]; then echo "$4" >> "$FAKE_DELETES"; exit 0; fi
+jq_expr=""
+while [ "$#" -gt 0 ]; do if [ "$1" = "--jq" ]; then jq_expr="$2"; fi; shift; done
+jq -r "$jq_expr" "$FAKE_LIST"
+G
+chmod +x "$tmp/bin/gh"
+cat > "$tmp/dart_list.json" <<'J'
+{"actions_caches": [
+ {"id": 101, "key": "setup-bazel-3-linux-x64-bazelisk-new", "ref": "refs/heads/main", "created_at": "2026-12-06T10:00:00Z", "size_in_bytes": 20971520},
+ {"id": 102, "key": "setup-bazel-2-linux-x64-bazelisk-old", "ref": "refs/heads/main", "created_at": "2026-12-05T10:00:00Z", "size_in_bytes": 10485760},
+ {"id": 103, "key": "setup-bazel-3-win32-x64-bazelisk-new", "ref": "refs/heads/main", "created_at": "2026-12-06T11:00:00Z", "size_in_bytes": 31457280},
+ {"id": 104, "key": "setup-bazel-3-win32-x64-bazelisk-old", "ref": "refs/heads/main", "created_at": "2026-12-05T11:00:00Z", "size_in_bytes": 10485760},
+ {"id": 105, "key": "prek-v1|Linux|X64|1", "ref": "refs/heads/main", "created_at": "2026-12-05T12:00:00Z", "size_in_bytes": 95420416},
+ {"id": 106, "key": "prek-v1|Linux|X64|2", "ref": "refs/heads/main", "created_at": "2026-12-06T12:00:00Z", "size_in_bytes": 95420416},
+ {"id": 107, "key": "dart-win-repo-v1-abc", "ref": "refs/heads/main", "created_at": "2026-12-04T12:00:00Z", "size_in_bytes": 104857600},
+ {"id": 108, "key": "ff-disk-Linux-linux-app-abc-500-1", "ref": "refs/heads/main", "created_at": "2026-12-04T12:00:00Z", "size_in_bytes": 104857600}
+]}
+J
+: > "$tmp/deletes"
+FAKE_LIST="$tmp/dart_list.json" FAKE_DELETES="$tmp/deletes" PATH="$tmp/bin:$PATH" REPO=o/r GH_TOKEN=x \
+  bash -e "$tmp/dart_prune.sh" > "$tmp/dart_out" 2>&1 || bad "dart-ci prune step failed: $(cat "$tmp/dart_out")"
+got_dart="$(sed 's#.*/##' "$tmp/deletes" | sort | paste -sd, -)"
+[ "$got_dart" = "102,104,105" ] || bad "dart-ci prune deleted [$got_dart], want 102,104,105"
+grep -q 'kept setup-bazel cache: setup-bazel-3-linux-x64-bazelisk-new (20 MiB)' "$tmp/dart_out" || bad "dart-ci prune did not report kept linux bazelisk size"
+grep -q 'kept prek cache: prek-v1|Linux|X64|2 (91 MiB)' "$tmp/dart_out" || bad "dart-ci prune did not report kept prek size"
+
 if [ "$fails" -eq 0 ]; then echo "disk_cache_save_test: ok"; else echo "disk_cache_save_test: $fails failed"; exit 1; fi

@@ -41,7 +41,6 @@ load(
     "FLUTTER_DEPS_DOC",
     "KERNEL_COMPILE_ATTRS",
     "merge_dart_defines",
-    "resolve_exec_dart_vm",
     "resolve_flutter_sdk_info",
     "sdk_dart_defines",
 )
@@ -457,18 +456,14 @@ def _web_write_bundle(ctx, flutter_sdk_info, program, build):
             "copy_dirs": [{"src": tool_dir.path, "dst": "."}],
             "extracts": extracts,
         }))
-        exec_dart, dart_vm_files = resolve_exec_dart_vm(ctx)
         ctx.actions.run(
-            executable = exec_dart,
-            arguments = [ctx.executable._bundle_tool.path, "--config", config.path],
-            inputs = depset(
-                direct = [tool_dir, config, ctx.executable._bundle_tool] + native_module_files + program.dart2js_dirs[:1],
-                transitive = [dart_vm_files],
-            ),
+            executable = ctx.executable._bundle_tool,
+            arguments = ["--config", config.path],
+            inputs = [tool_dir, config] + native_module_files + program.dart2js_dirs[:1],
             outputs = [output_dir] + ([dump_info_file] if dump_info_file else []),
             mnemonic = "FlutterWebNativeModules",
             progress_message = "Adding the native modules of %s" % ctx.label,
-            toolchain = "@rules_dart//dart:exec_tools_toolchain_type",
+            toolchain = None,
         )
     output_groups = layering_output_groups(ctx, "dump_info", [dump_info_file] if dump_info_file else [])
     return output_dir, output_groups

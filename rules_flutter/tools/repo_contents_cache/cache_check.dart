@@ -105,6 +105,60 @@ CachedCheck checkCachedRepo(FetchedRepo fetched) {
   return (problems: problems, entry: entry);
 }
 
+/// The canonical repo names for the requested ones, or the first failure.
+typedef ResolvedRepos = ({Map<String, String> canonical, String? error});
+
+const List<String> _nestedMappingRepos = <String>[
+  'android_model',
+  'rules_flutter',
+  'rules_dart',
+];
+
+/// Maps each name in [repos] to its canonical repo directory name.
+///
+/// A name written `@@canonical` is taken as is; an apparent `@name` is looked
+/// up in the main repository's mapping (`""`) first, then in the mappings of
+/// `android_model`, `rules_flutter`, and `rules_dart` when present in the
+/// root mapping so extension-internal repositories (such as `maven_artifact`
+/// `am_*` repos, `flutter_pub_hubs`, and `dart_yaml2json`) resolve by
+/// apparent name as well.
+ResolvedRepos resolveRepoNames(
+  List<String> repos,
+  Map<String, Object?>? Function(String repo) dumpMapping,
+) {
+  final mappings = <String, Map<String, Object?>?>{};
+  final canonical = <String, String>{};
+  Map<String, Object?>? mappingFor(String repo) =>
+      mappings.putIfAbsent(repo, () => dumpMapping(repo));
+
+  for (final repo in repos) {
+    if (repo.startsWith('@@')) {
+      canonical[repo] = repo.substring(2);
+      continue;
+    }
+    final String apparent = repo.replaceFirst('@', '');
+    final Map<String, Object?>? root = mappingFor('');
+    Object? name = root?[apparent];
+    if (name is! String) {
+      for (final String scope in _nestedMappingRepos) {
+        final Object? scopeCanonical = root?[scope];
+        if (scopeCanonical is String && scopeCanonical.isNotEmpty) {
+          final Object? candidate = mappingFor(scopeCanonical)?[apparent];
+          if (candidate is String) {
+            name = candidate;
+            break;
+          }
+        }
+      }
+    }
+    if (name is! String) {
+      return (canonical: canonical, error: 'cannot resolve repo $repo');
+    }
+    canonical[repo] = name;
+  }
+  return (canonical: canonical, error: null);
+}
+
 /// Checks that `fetched` is a real directory, as an unmarked repo must be.
 List<String> checkRealDirectory(FetchedRepo fetched) {
   final String path = externalPath(fetched);

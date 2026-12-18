@@ -8,3 +8,6 @@ commands:
   - name: test
     run: bazel test //... --test_output=errors
     min_tests_executed: 5
+  # Dry-run of the Crashlytics upload target prints the Firebase CLI command without network.
+  - name: dry-run
+    run: bazel run //:android_release_crashlytics_upload -- --dry-run
