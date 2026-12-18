@@ -383,9 +383,7 @@ _android_internal_manual_tag_test = analysistest.make(
 )
 missing_main_fails_test = _missing_main_fails_test
 
-def _l10n_select_ok_test_impl(ctx):
-    """`l10n.yaml` + `select(...)` `srcs` excludes generated l10n outputs from entrypoints and attaches `_l10n`."""
-    env = analysistest.begin(ctx)
+def _assert_l10n_bootstrap_excludes_generated(env):
     subs = _template_substitutions(env)
     imports = subs.get("{test_imports}", "")
     test_run = subs.get("{test_run}", "")
@@ -393,12 +391,44 @@ def _l10n_select_ok_test_impl(ctx):
     asserts.true(env, "test_a.dart" in imports, "expected test_a.dart import, got %r" % imports)
     asserts.false(env, "app_localizations.dart" in imports, "generated l10n output must be excluded from entrypoints: %r" % imports)
     asserts.equals(env, "  await Future(test_entrypoint.main);", test_run)
+
+def _l10n_select_ok_test_impl(ctx):
+    """`l10n.yaml` + `select(...)` `srcs` excludes generated l10n outputs from entrypoints and attaches `_l10n`."""
+    env = analysistest.begin(ctx)
+    _assert_l10n_bootstrap_excludes_generated(env)
     all_inputs = [f.path for a in analysistest.target_actions(env) for f in a.inputs.to_list()]
     asserts.true(env, any(["_l10n" in p or "_gen_l10n" in p for p in all_inputs]), "expected attached _l10n inputs, got %r" % all_inputs)
     return analysistest.end(env)
 
+def _l10n_select_bootstrap_ok_test_impl(ctx):
+    """Android bootstrap target excludes generated l10n outputs from `select(...)` `srcs`."""
+    env = analysistest.begin(ctx)
+    _assert_l10n_bootstrap_excludes_generated(env)
+    return analysistest.end(env)
+
+def _l10n_select_app_ok_test_impl(ctx):
+    """Android `_flutter_application` attaches `_l10n` and excludes generated l10n from entry kernel."""
+    env = analysistest.begin(ctx)
+    actions = analysistest.target_actions(env)
+    all_inputs = [f.path for a in actions for f in a.inputs.to_list()]
+    asserts.true(env, any(["_l10n" in p or "_gen_l10n" in p for p in all_inputs]), "expected attached _l10n inputs, got %r" % all_inputs)
+    entry_kernels = [a for a in actions if a.mnemonic == "DartKernel" and "--no-drop" in a.argv]
+    asserts.equals(env, 1, len(entry_kernels), "expected one modular entry DartKernel action, got %s" % len(entry_kernels))
+    if entry_kernels:
+        argv = " ".join(entry_kernels[0].argv)
+        asserts.false(env, "app_localizations.dart" in argv, "generated l10n output must not be in entry DartKernel argv: %s" % argv)
+    return analysistest.end(env)
+
 l10n_select_ok_test = analysistest.make(
     _l10n_select_ok_test_impl,
+    config_settings = _DBG,
+)
+l10n_select_bootstrap_ok_test = analysistest.make(
+    _l10n_select_bootstrap_ok_test_impl,
+    config_settings = _DBG,
+)
+l10n_select_app_ok_test = analysistest.make(
+    _l10n_select_app_ok_test_impl,
     config_settings = _DBG,
 )
 
@@ -459,7 +489,12 @@ def l10n_select_fixture_targets(name):
         size = "small",
         target_under_test = ":web_select_l10n",
     )
-    l10n_select_ok_test(
+    l10n_select_bootstrap_ok_test(
+        name = "android_select_l10n_bootstrap_test",
+        size = "small",
+        target_under_test = ":__android_select_l10n_bootstrap",
+    )
+    l10n_select_app_ok_test(
         name = "android_select_l10n_test",
         size = "small",
         target_under_test = ":__android_select_l10n_app",
@@ -473,6 +508,7 @@ def l10n_select_fixture_targets(name):
         name = name,
         tests = [
             ":web_select_l10n_test",
+            ":android_select_l10n_bootstrap_test",
             ":android_select_l10n_test",
             ":web_select_only_l10n_fails_test",
         ],
@@ -605,7 +641,7 @@ def flutter_integration_test_test_suite(name):
     )
     _multi_file_bootstrap_analysis_test(
         name = name + "_android_multi_bootstrap",
-        target_under_test = ":___it_android_multi_app",
+        target_under_test = ":___it_android_multi_bootstrap",
     )
     _multi_file_env_and_shard_analysis_test(
         name = name + "_android_multi_env_shard",

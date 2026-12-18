@@ -123,6 +123,8 @@
 @rules_flutter//flutter:defs.bzl flutter_integration_test kwarg compiler STRING default="dart2js"
 @rules_flutter//flutter:defs.bzl flutter_integration_test kwarg dart_defines LABEL default=(none)
 @rules_flutter//flutter:defs.bzl flutter_integration_test kwarg data LABEL_LIST default=(none)
+@rules_flutter//flutter:defs.bzl flutter_integration_test kwarg default_flavor STRING default=""
+@rules_flutter//flutter:defs.bzl flutter_integration_test kwarg define_flagfiles LABEL_LIST default=(none)
 @rules_flutter//flutter:defs.bzl flutter_integration_test kwarg defines STRING_LIST default=(none)
 @rules_flutter//flutter:defs.bzl flutter_integration_test kwarg defines_files LABEL_LIST default=(none)
 @rules_flutter//flutter:defs.bzl flutter_integration_test kwarg enable_experiments STRING_LIST default=(none)
@@ -511,6 +513,8 @@
 @rules_flutter//flutter:linux.bzl flutter_integration_test kwarg compiler STRING default="dart2js"
 @rules_flutter//flutter:linux.bzl flutter_integration_test kwarg dart_defines LABEL default=(none)
 @rules_flutter//flutter:linux.bzl flutter_integration_test kwarg data LABEL_LIST default=(none)
+@rules_flutter//flutter:linux.bzl flutter_integration_test kwarg default_flavor STRING default=""
+@rules_flutter//flutter:linux.bzl flutter_integration_test kwarg define_flagfiles LABEL_LIST default=(none)
 @rules_flutter//flutter:linux.bzl flutter_integration_test kwarg defines STRING_LIST default=(none)
 @rules_flutter//flutter:linux.bzl flutter_integration_test kwarg defines_files LABEL_LIST default=(none)
 @rules_flutter//flutter:linux.bzl flutter_integration_test kwarg enable_experiments STRING_LIST default=(none)
@@ -962,6 +966,8 @@
 @rules_flutter//flutter:web.bzl flutter_integration_test kwarg compiler STRING default="dart2js"
 @rules_flutter//flutter:web.bzl flutter_integration_test kwarg dart_defines LABEL default=(none)
 @rules_flutter//flutter:web.bzl flutter_integration_test kwarg data LABEL_LIST default=(none)
+@rules_flutter//flutter:web.bzl flutter_integration_test kwarg default_flavor STRING default=""
+@rules_flutter//flutter:web.bzl flutter_integration_test kwarg define_flagfiles LABEL_LIST default=(none)
 @rules_flutter//flutter:web.bzl flutter_integration_test kwarg defines STRING_LIST default=(none)
 @rules_flutter//flutter:web.bzl flutter_integration_test kwarg defines_files LABEL_LIST default=(none)
 @rules_flutter//flutter:web.bzl flutter_integration_test kwarg enable_experiments STRING_LIST default=(none)

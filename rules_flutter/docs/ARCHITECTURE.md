@@ -100,9 +100,10 @@ linux, macos and windows macros) and `flutter_web_bundle` (under
 (its entry, `srcs` and `app_srcs` against the direct `deps`, with `package_name`
 counting as provided) and `flutter_drive_test`. Each returns the check beside its other `_validation`
 entries (an application keeps its link-hook verdicts). Every Flutter program
-rule is checked but one target, the `flutter_application` that the iOS `flutter_integration_test` builds for
-its generated bootstrap, which imports packages by design: it is built with the
-feature off. The Android helper app is not checked either. A rule that joins the list adopts the helper and is added here.
+rule is checked but one target, the `flutter_application` that an iOS or
+Android `flutter_integration_test` builds for its generated bootstrap, which
+imports packages by design: it is built with the feature off. A rule that joins
+the list adopts the helper and is added here.
 
 ## 2. Provider contracts
 
@@ -425,7 +426,6 @@ These are true of the tree and are not yet fixed. Do not describe them as done.
   checksum-locked by this repository. `docs/dependencies.md:243-245` explains
   why the lock belongs at the consumer's root module. The defect has its own
   work item.
-- **Private loads from facades.** The two exceptions in section 1 remain.
 
 ## Related documents
 

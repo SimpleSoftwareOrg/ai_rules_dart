@@ -230,6 +230,8 @@ def _attached_l10n_paths(ctx):
                 paths[f.short_path] = True
     return paths
 
+attached_l10n_paths = _attached_l10n_paths
+
 def resolve_main_and_srcs(ctx):
     """Resolve the integration test entrypoint File(s) and additional source Files.
 
