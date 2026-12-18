@@ -23,6 +23,10 @@ void main() {
       'app61k.lint_dep_api.rules',
       'app61k.lint_feature_body.rules',
       'app61k.cold_body.rules',
+      'app61k.clean_build.rules',
+      'app61k.lint_all.rules',
+      'app61k.test_all.rules',
+      'app61k.test_lint_all.rules',
     ]);
     final ids = [for (final f in catalogue()) f.id];
     expect(ids.toSet(), hasLength(ids.length));
@@ -88,6 +92,27 @@ void main() {
     expect(bigApi.file, bigBody.file);
     expect(flows['app61k.cold_body.rules']!.coldServer, isTrue);
     expect(flows['app61k.big_body.rules']!.coldServer, isFalse);
+
+    final cleanBuild = flows['app61k.clean_build.rules']!;
+    expect(cleanBuild.clean, isTrue);
+    expect(cleanBuild.warmUp, isFalse);
+    expect(cleanBuild.warm, isFalse);
+    expect(cleanBuild.cleanArgs, ['--disk_cache=']);
+    expect(cleanBuild.setUpSteps, [
+      ['build', '--nobuild', '//app:app'],
+    ]);
+    expect(cleanBuild.command, ['build', '-c', 'dbg']);
+    expect(cleanBuild.targets, ['//app:app']);
+
+    expect(flows['app61k.lint_all.rules']!.command, ['build', ...analyzeOnly]);
+    expect(flows['app61k.lint_all.rules']!.targets, ['//...']);
+    expect(flows['app61k.test_all.rules']!.command, ['test']);
+    expect(flows['app61k.test_all.rules']!.targets, ['//...']);
+    expect(flows['app61k.test_lint_all.rules']!.command, [
+      'test',
+      ...analyzeOnly,
+    ]);
+    expect(flows['app61k.test_lint_all.rules']!.targets, ['//...']);
   });
 
   test('another rule archive spec makes another workspace', () async {
