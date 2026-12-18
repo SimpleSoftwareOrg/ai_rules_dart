@@ -1016,6 +1016,9 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `**kwargs` (parameter)
 - `flutter_ios_simulator_debug_app` (rule)
   - `app` (attribute)
+- `flutter_ios_store_check_test` (rule)
+  - `allow` (attribute)
+  - `app` (attribute)
 - `flutter_ios_xcframeworks` (macro or function) **experimental**
   - `name` (parameter)
   - `application` (parameter)
