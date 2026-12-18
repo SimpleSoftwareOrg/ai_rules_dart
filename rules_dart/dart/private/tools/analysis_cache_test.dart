@@ -914,7 +914,28 @@ void main() {
           p.join(tmp.path, 'ob-sandbox', 'rules_dart_analysis_cache'),
         );
 
-        for (final bad in ['', '.', '..', '../escape', 'a/../../escape']) {
+        expect(
+          takeAnalysisCacheFlags([
+            '--analysis-cache-dir=rules_dart_analysis_cache',
+            '--analysis-cache-dir=',
+          ], currentDirectory: execCwd)!.store.disk,
+          isNull,
+        );
+        expect(
+          takeAnalysisCacheFlags([
+            '--analysis-cache-dir=',
+          ], currentDirectory: p.join(tmp.path, 'not-bazel'))!.store.disk,
+          isNull,
+        );
+        expect(
+          takeAnalysisCacheFlags([
+            '--analysis-cache-mb=0',
+            '--analysis-cache-dir=rules_dart_analysis_cache',
+          ], currentDirectory: execCwd),
+          isNull,
+        );
+
+        for (final bad in ['.', '..', '../escape', 'a/../../escape']) {
           expect(
             () => takeAnalysisCacheFlags([
               '--analysis-cache-dir=$bad',
@@ -1191,6 +1212,93 @@ void main() {
         expectSame(await run(args, cache: second, timing: secondTiming), fresh);
         expect(secondTiming.line(), contains('puts=0'));
         expect(secondTiming.line(), contains('verify=same'));
+      });
+
+      test('requestSalt matches across worker respawns and sandbox execroots', () {
+        const ob = '/var/bazel/ob1';
+        const execRoot = '$ob/execroot/_main';
+        const worker1Root = '$ob/bazel-workers/worker-1-DartAnalyze/_main';
+        const worker2Root = '$ob/bazel-workers/worker-2-DartAnalyze/_main';
+        const sandboxRoot = '$ob/sandbox/linux-sandbox/4/execroot/_main';
+
+        final pkgConfig = File(p.join(tmp.path, 'salt_pkg_config.json'))
+          ..writeAsStringSync('{"configVersion":2,"packages":[]}');
+        final sdkSumDigest = Uint8List.fromList([1, 2, 3, 4]);
+        final depSumDigest = Uint8List.fromList([5, 6, 7, 8]);
+
+        String saltFor(
+          String root, {
+          String? differentSuffix,
+          Uint8List? depDigest,
+        }) {
+          final sdkSumPath = '$root/external/rules_dart+/sdk.sum';
+          final depSumPath =
+              '$root/bazel-out/k8-fastbuild/bin/${differentSuffix ?? 'a.sum'}';
+          final posix = p.Context(style: p.Style.posix);
+          return requestSalt(
+            sdkPath: '$root/external/rules_dart+/dart-sdk',
+            sdkSummaryPath: sdkSumPath,
+            summaryPaths: [depSumPath],
+            packageConfigPath: pkgConfig.path,
+            inputDigests: {
+              posix.normalize(sdkSumPath): sdkSumDigest,
+              posix.normalize(depSumPath): depDigest ?? depSumDigest,
+            },
+            summaryDigests: !Platform.isWindows,
+            pathContext: posix,
+          );
+        }
+
+        final String execSalt = saltFor(execRoot);
+        expect(saltFor(worker1Root), execSalt);
+        expect(saltFor(worker2Root), execSalt);
+        expect(saltFor(sandboxRoot), execSalt);
+        expect(saltFor(worker2Root, differentSuffix: 'b.sum'), isNot(execSalt));
+        if (!Platform.isWindows) {
+          expect(
+            saltFor(worker2Root, depDigest: Uint8List.fromList([9, 9, 9, 9])),
+            isNot(execSalt),
+          );
+        }
+      });
+
+      test('DiskTier skips .tmp files and tolerates vanished or unwritable dirs', () async {
+        // An existing regular file at the cache dir path cannot be created as a
+        // directory: DiskTier disables itself cleanly instead of throwing.
+        final blocker = File(p.join(tmp.path, 'cache-blocker'))
+          ..writeAsStringSync('not a dir');
+        final disabledTier = DiskTier(blocker.path, maxBytes: 4096);
+        expect(disabledTier.disabled, isTrue);
+        disabledTier.put('k1', Uint8List.fromList([1, 2, 3]));
+        expect(disabledTier.get('k1'), isNull);
+        await disabledTier.flush();
+
+        // In a real cache dir, concurrent `.tmp` files are preserved by _trim()
+        // and write failures on read-only subdirectories never surface async errors.
+        final String trimDir = p.join(tmp.path, 'disk-trim-tmp');
+        final tier = DiskTier(trimDir, maxBytes: 200);
+        final activeTmp = File(p.join(trimDir, 'ab', 'abcdef.999.tmp'))
+          ..parent.createSync(recursive: true)
+          ..writeAsBytesSync(Uint8List(400));
+        // Writing enough bytes triggers _trim() inside _write().
+        tier.put('key-a', Uint8List.fromList(List<int>.filled(60, 1)));
+        tier.put('key-b', Uint8List.fromList(List<int>.filled(60, 2)));
+        await tier.flush();
+        expect(activeTmp.existsSync(), isTrue);
+
+        if (!Platform.isWindows) {
+          final roSubdir = Directory(p.join(trimDir, 'ro'))
+            ..createSync(recursive: true);
+          Process.runSync('chmod', ['0555', roSubdir.path]);
+          addTearDown(() => Process.runSync('chmod', ['0755', roSubdir.path]));
+          final roTier = DiskTier(
+            p.join(roSubdir.path, 'nested'),
+            maxBytes: 1024,
+          );
+          expect(roTier.disabled, isTrue);
+          roTier.put('ro-key', Uint8List.fromList([7, 8, 9]));
+          await roTier.flush();
+        }
       });
     });
   }

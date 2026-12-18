@@ -409,6 +409,7 @@ class _Runner {
     final previousDir = Directory.current;
     late final BuildResult result;
     late final bool allPlanned;
+    String? pendingScratch;
     try {
       Set<AssetId>? updates;
       if (state != null && digests != null) {
@@ -445,6 +446,7 @@ class _Runner {
                 () => p.join(_scratch.path, 'targets', '${_stateCount++}'),
               )
             : p.join(_scratch.path, 'targets', '${_stateCount++}');
+        pendingScratch = scratch;
         state = await _TargetState.create(
           request: request,
           model: model,
@@ -463,6 +465,7 @@ class _Runner {
           // workers would break this.
           beforeLoad: (rootPath) => Directory.current = rootPath,
         );
+        pendingScratch = null;
       }
       Directory.current = state.rootPath;
       // Also for a kept state: its first build may not have read the summary,
@@ -487,6 +490,13 @@ class _Runner {
     } catch (_) {
       Directory.current = previousDir;
       await state?.close(deleteScratch: true);
+      if (state == null && pendingScratch != null) {
+        try {
+          _deleteDirectorySync(pendingScratch);
+        } on FileSystemException {
+          // Best effort: the directory is under the system temp.
+        }
+      }
       _targetDirs.remove(request.target);
       rethrow;
     }
@@ -537,7 +547,8 @@ class _Runner {
       var bytes = state.fs.outputBytes(state.rootPath, root, entry.key);
       if (bytes == null && !state.diskStage.isStaged(entry.key)) {
         final diskPath = declaredPath(state.rootPath, entry.key);
-        if (File(diskPath).existsSync()) {
+        if (FileSystemEntity.typeSync(diskPath, followLinks: false) ==
+            FileSystemEntityType.file) {
           bytes = File(diskPath).readAsBytesSync();
           readFromDisk = true;
         }
@@ -1442,7 +1453,7 @@ class _RootDiskStage {
         final rel = posixAssetPath(rootDir, entity.path);
         if (entity is Directory) {
           if (!allowedDirs.contains(rel)) {
-            _deleteDirectorySync(entity.path);
+            _deleteDirectorySync(entity.path, renameFallback: false);
           } else {
             cleanDir(entity);
           }
@@ -1524,7 +1535,16 @@ class _RootDiskStage {
   }
 }
 
-void _clearReadOnly(String path) {
+int _renameCounter = 0;
+
+String _chmodBinary() {
+  for (final candidate in const ['/bin/chmod', '/usr/bin/chmod']) {
+    if (File(candidate).existsSync()) return candidate;
+  }
+  return 'chmod';
+}
+
+void _clearReadOnly(String path, {required bool isDirectory}) {
   if (Platform.isWindows) {
     Process.runSync(
       'attrib',
@@ -1534,53 +1554,104 @@ void _clearReadOnly(String path) {
     );
   } else {
     Process.runSync(
-      'chmod',
-      ['u+w', path],
+      _chmodBinary(),
+      [isDirectory ? 'u+rwx' : 'u+w', path],
       environment: Platform.environment,
       includeParentEnvironment: false,
     );
   }
 }
 
-void _deleteDirectorySync(String path) {
+void _deleteDirectorySync(
+  String path, {
+  bool renameFallback = true,
+  void Function(String path, {required bool isDirectory}) clearReadOnly =
+      _clearReadOnly,
+}) {
+  final type = FileSystemEntity.typeSync(path, followLinks: false);
+  if (type == FileSystemEntityType.notFound) return;
+  if (type != FileSystemEntityType.directory) {
+    _deleteEntity(
+      path,
+      renameFallback: renameFallback,
+      clearReadOnly: clearReadOnly,
+    );
+    return;
+  }
   final dir = Directory(path);
-  if (!dir.existsSync()) return;
   try {
     dir.deleteSync(recursive: true);
   } on FileSystemException {
-    _clearReadOnly(path);
+    clearReadOnly(path, isDirectory: true);
     for (final entity in dir.listSync(followLinks: false)) {
-      if (entity is Directory) {
-        _deleteDirectorySync(entity.path);
+      final entityType = FileSystemEntity.typeSync(
+        entity.path,
+        followLinks: false,
+      );
+      if (entityType == FileSystemEntityType.directory) {
+        _deleteDirectorySync(
+          entity.path,
+          renameFallback: false,
+          clearReadOnly: clearReadOnly,
+        );
       } else {
-        _deleteFileOrLinkSync(entity.path);
+        _deleteEntity(
+          entity.path,
+          renameFallback: false,
+          clearReadOnly: clearReadOnly,
+        );
       }
     }
     dir.deleteSync();
   }
 }
 
-void _writeWritableBytesSync(String path, Uint8List bytes) {
+void _writeWritableBytesSync(
+  String path,
+  Uint8List bytes, {
+  bool renameFallback = false,
+}) {
   final file = File(path);
   file.parent.createSync(recursive: true);
-  _deleteEntity(path, renameFallback: true);
+  _deleteEntity(path, renameFallback: renameFallback);
   file.writeAsBytesSync(bytes);
 }
 
-void _deleteFileOrLinkSync(String path) =>
-    _deleteEntity(path, renameFallback: true);
+void _deleteFileOrLinkSync(String path, {bool renameFallback = false}) =>
+    _deleteEntity(path, renameFallback: renameFallback);
 
 void _deleteOutputIfExists(String path) =>
     _deleteEntity(path, renameFallback: false);
 
-void _deleteEntity(String path, {required bool renameFallback}) {
+void _renameEntitySync(String path, FileSystemEntityType type) {
+  final target = '$path.$pid.$_renameCounter.old';
+  if (type == FileSystemEntityType.directory) {
+    Directory(path).renameSync(target);
+  } else if (type == FileSystemEntityType.link) {
+    Link(path).renameSync(target);
+  } else {
+    File(path).renameSync(target);
+  }
+  _renameCounter++;
+}
+
+void _deleteEntity(
+  String path, {
+  required bool renameFallback,
+  void Function(String path, {required bool isDirectory}) clearReadOnly =
+      _clearReadOnly,
+}) {
   final type = FileSystemEntity.typeSync(path, followLinks: false);
   if (type == FileSystemEntityType.notFound) return;
   void deleteOnce() {
     if (type == FileSystemEntityType.link) {
       Link(path).deleteSync();
     } else if (type == FileSystemEntityType.directory) {
-      _deleteDirectorySync(path);
+      _deleteDirectorySync(
+        path,
+        renameFallback: renameFallback,
+        clearReadOnly: clearReadOnly,
+      );
     } else {
       File(path).deleteSync();
     }
@@ -1589,17 +1660,41 @@ void _deleteEntity(String path, {required bool renameFallback}) {
   try {
     deleteOnce();
   } on FileSystemException {
-    _clearReadOnly(path);
+    if (type != FileSystemEntityType.link) {
+      clearReadOnly(path, isDirectory: type == FileSystemEntityType.directory);
+    }
     try {
       deleteOnce();
     } on FileSystemException {
       if (!renameFallback) rethrow;
       // A read-only copy an older runner or builder left: rename it aside.
-      final stamp = DateTime.now().microsecondsSinceEpoch;
-      File(path).renameSync('$path.$pid.$stamp.old');
+      _renameEntitySync(path, type);
     }
   }
 }
+
+/// Deletes [path] using the runner's directory cleanup logic; exposed for tests.
+void deleteDirectoryForTesting(
+  String path, {
+  bool renameFallback = true,
+  void Function(String path, {required bool isDirectory})? clearReadOnly,
+}) => _deleteDirectorySync(
+  path,
+  renameFallback: renameFallback,
+  clearReadOnly: clearReadOnly ?? _clearReadOnly,
+);
+
+/// Deletes or renames aside [path] using the runner's cleanup logic; exposed
+/// for tests.
+void deleteEntityForTesting(
+  String path, {
+  required bool renameFallback,
+  void Function(String path, {required bool isDirectory})? clearReadOnly,
+}) => _deleteEntity(
+  path,
+  renameFallback: renameFallback,
+  clearReadOnly: clearReadOnly ?? _clearReadOnly,
+);
 
 void _deleteEntityAndPruneParents(String path, String stopAtDir) {
   _deleteFileOrLinkSync(path);

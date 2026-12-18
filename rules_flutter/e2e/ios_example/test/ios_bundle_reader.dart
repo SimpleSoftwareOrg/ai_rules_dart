@@ -42,6 +42,9 @@ const machOLcCodeSignature = 0x1d;
 /// `LC_UUID` load command number.
 const machOLcUuid = 0x1b;
 
+/// `LC_SEGMENT_64` load command number.
+const machOLcSegment64 = 0x19;
+
 /// `LC_BUILD_VERSION` platform number of iOS (7 would be the simulator).
 const machOPlatformIos = 2;
 
@@ -163,6 +166,7 @@ class MachO {
     required this.stabSymbolCount,
     required this.hasCodeSignature,
     required this.uuid,
+    this.segmentNames = const <String>{},
   });
 
   /// The header `cputype` (arm64 expected).
@@ -186,6 +190,9 @@ class MachO {
 
   /// The 16-byte `LC_UUID` build ID as lowercase hex, or null when absent.
   final String? uuid;
+
+  /// `LC_SEGMENT_64` segment names (e.g. `__TEXT`, `__LINKEDIT`, `__DWARF`).
+  final Set<String> segmentNames;
 }
 
 /// Parses the Mach-O header and load commands of [bytes].
@@ -212,6 +219,7 @@ MachO parseMachO(Uint8List bytes) {
   var stabSymbolCount = 0;
   var hasCodeSignature = false;
   String? uuid;
+  final segmentNames = <String>{};
   int? symtabAt;
   int? dysymtabAt;
   for (var i = 0; i < ncmds; i++) {
@@ -225,6 +233,8 @@ MachO parseMachO(Uint8List bytes) {
       );
     }
     switch (command) {
+      case machOLcSegment64:
+        segmentNames.add(_segment64Name(bytes, commandAt, cmdsize));
       case machOLcBuildVersion:
         platform ??= _buildVersionPlatform(bytes, commandAt);
       case machOLcSymtab:
@@ -261,7 +271,18 @@ MachO parseMachO(Uint8List bytes) {
     stabSymbolCount: stabSymbolCount,
     hasCodeSignature: hasCodeSignature,
     uuid: uuid,
+    segmentNames: segmentNames,
   );
+}
+
+String _segment64Name(Uint8List bytes, int commandAt, int cmdsize) {
+  if (cmdsize < 24) {
+    throw FormatException('LC_SEGMENT_64 at $commandAt too short ($cmdsize)');
+  }
+  final nameBytes = bytes.sublist(commandAt + 8, commandAt + 24);
+  final nul = nameBytes.indexOf(0);
+  final slice = nul >= 0 ? nameBytes.sublist(0, nul) : nameBytes;
+  return latin1.decode(slice);
 }
 
 /// The platform field of the `LC_BUILD_VERSION` at [commandAt].

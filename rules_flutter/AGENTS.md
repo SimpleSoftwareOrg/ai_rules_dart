@@ -153,3 +153,12 @@ anything (RELEASING.md, "Verification dispatches pass `legs`").
    alone leaves a trailing `/DEBUG:FASTLINK`. Any CI step running an
    intentionally failing Windows build with parallel C++ actions must also pass
    `--keep_going` so Bazel does not kill `link.exe` mid-write.
+8. **Cross-platform `analysistest`, iOS dSYMs & plist values.** Any
+   `analysistest` with OS-pinned `config_settings` (such as `_LINUX_X64` /
+   `_LINUX_ARM64`) must set `target_compatible_with`, verified with
+   `bazel build --nobuild --host_platform=//flutter/platforms:macos_arm64 --platforms=//flutter/platforms:macos_arm64 //flutter/tests:<suite>`.
+   Stripped Mach-O binaries (`--strip-symbols`) must remove any `__DWARF`
+   segment alongside locals/stabs, `allow_non_macho` must gate downstream
+   `dsymutil` actions, and plist variable substitution must validate
+   `[A-Za-z_][A-Za-z0-9_]*` keys in Starlark and skip `<!-- ... -->` XML
+   comments.

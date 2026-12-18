@@ -31,6 +31,9 @@ common --worker_extra_flag=DartKernelBig=--module-kb-per-source=85
 # memory plus its disk store under `$(bazel info output_base)/rules_dart_analysis_cache`
 # (~25 KB per analyzed file, bounded by `--analysis-cache-dir-mb` 4,096 MB by
 # default; `bazel clean --expunge` removes it with the output base);
+# override with `--worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir=<dir>`
+# or pass `--worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir=` to turn
+# off the disk tier while keeping the in-memory cache enabled.
 # `DartAnalyzerSummaryBig` uses 512 MB in memory and leaves the disk tier off
 # because with fine-grained dependencies its linked cycles stay in memory only.
 common --worker_max_instances=DartAnalyzeBig=1

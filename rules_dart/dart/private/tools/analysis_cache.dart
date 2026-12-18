@@ -68,8 +68,8 @@ const String analysisFineDependenciesFlag = '--analysis-fine-dependencies';
 
 /// The startup flag naming a directory (absolute, or relative to Bazel's
 /// output base) the store also keeps its entries in, so a new worker (after
-/// `bazel shutdown`, or a changed worker flag) starts from them; unset, the
-/// store lives in memory only.
+/// `bazel shutdown`, or a changed worker flag) starts from them; unset or
+/// empty (`--analysis-cache-dir=`), the store lives in memory only.
 const String analysisCacheDirFlag = '--analysis-cache-dir';
 
 /// The startup flag bounding [analysisCacheDirFlag]'s directory, in MB.
@@ -112,7 +112,7 @@ const int defaultSessionOverheadFiles = 1600;
 const String _unlinkedSuffix = '.unlinked2';
 
 /// Bumped whenever what goes into a salt changes meaning.
-const String _saltFormat = 'rules_dart-analysis-cache-2';
+const String _saltFormat = 'rules_dart-analysis-cache-3';
 
 /// An LRU byte store bounded by the total length of its values, backed by a
 /// [DiskTier] when one is given.
@@ -193,15 +193,25 @@ final class AnalysisByteCache {
 /// simply not there next time.
 final class DiskTier {
   /// Opens [dir], first deleting its least recently written entries until
-  /// it holds at most 80 % of [maxBytes].
+  /// it holds at most 80 % of [maxBytes]. If [dir] cannot be created or opened,
+  /// the disk tier disables itself instead of failing worker startup.
   DiskTier(this.dir, {required this.maxBytes}) {
-    Directory(dir).createSync(recursive: true);
+    try {
+      Directory(dir).createSync(recursive: true);
+    } on FileSystemException {
+      _disabled = true;
+      return;
+    }
     _trim();
   }
 
   final String dir;
   final int maxBytes;
+  bool _disabled = false;
   int _written = 0;
+
+  /// Whether startup failed to create [dir] so disk operations are no-ops.
+  bool get disabled => _disabled;
 
   static const int _maxInFlight = 16;
   final List<(String, Uint8List)> _queue = [];
@@ -215,6 +225,7 @@ final class DiskTier {
   }
 
   Uint8List? get(String key) {
+    if (_disabled) return null;
     final file = File(_path(key));
     final Uint8List bytes;
     try {
@@ -242,6 +253,7 @@ final class DiskTier {
 
   /// Queues [value] to be written under [key].
   void put(String key, Uint8List value) {
+    if (_disabled) return;
     final String path = _path(key);
     if (!_queued.add(path)) return;
     _queue.add((path, value));
@@ -250,7 +262,9 @@ final class DiskTier {
 
   /// Completes once every queued entry is written.
   Future<void> flush() {
-    if (_queue.isEmpty && _inFlight == 0) return Future<void>.value();
+    if (_disabled || (_queue.isEmpty && _inFlight == 0)) {
+      return Future<void>.value();
+    }
     return (_idle ??= Completer<void>()).future;
   }
 
@@ -273,6 +287,7 @@ final class DiskTier {
   }
 
   Future<void> _write(String path, Uint8List value) async {
+    if (_disabled) return;
     final tmp = File('$path.$pid.tmp');
     try {
       if (File(path).existsSync()) return;
@@ -291,11 +306,24 @@ final class DiskTier {
   }
 
   void _trim() {
+    if (_disabled) return;
+    final List<FileSystemEntity> entries;
+    try {
+      entries = Directory(dir).listSync(recursive: true, followLinks: false);
+    } on FileSystemException {
+      return;
+    }
     final files = <(File, int, DateTime)>[];
     var total = 0;
-    for (final FileSystemEntity e in Directory(dir).listSync(recursive: true)) {
-      if (e is! File) continue;
-      final FileStat stat = e.statSync();
+    for (final e in entries) {
+      if (e is! File || e.path.endsWith('.tmp')) continue;
+      final FileStat stat;
+      try {
+        stat = e.statSync();
+      } on FileSystemException {
+        continue;
+      }
+      if (stat.type != FileSystemEntityType.file) continue;
       files.add((e, stat.size, stat.modified));
       total += stat.size;
     }
@@ -1124,25 +1152,50 @@ String resolveAnalysisCacheDir(
   return resolved;
 }
 
-String? _bazelOutputBase(String cwd, p.Context path) {
-  if (!path.isAbsolute(cwd)) return null;
-  final List<String> parts = path.split(path.normalize(cwd));
-  final int n = parts.length;
-  if (n >= 4 &&
-      parts[n - 3] == 'bazel-workers' &&
-      parts[n - 2].startsWith('worker-')) {
-    return path.joinAll(parts.sublist(0, n - 3));
-  }
-  if (n >= 3 && parts[n - 2] == 'execroot') {
-    if (n >= 6 &&
-        parts[n - 5] == 'sandbox' &&
-        (parts[n - 4].endsWith('-sandbox') ||
-            int.tryParse(parts[n - 3]) != null)) {
-      return path.joinAll(parts.sublist(0, n - 5));
+({String outputBase, String relPath})? _splitExecroot(
+  String absPath,
+  p.Context path,
+) {
+  if (!path.isAbsolute(absPath)) return null;
+  final List<String> parts = path.split(path.normalize(absPath));
+  for (int i = parts.length - 1; i >= 0; i--) {
+    if (parts[i] == 'bazel-workers' &&
+        i + 2 < parts.length &&
+        parts[i + 1].startsWith('worker-')) {
+      return (
+        outputBase: path.joinAll(parts.sublist(0, i)),
+        relPath: p.posix.joinAll(parts.sublist(i + 2)),
+      );
     }
-    return path.joinAll(parts.sublist(0, n - 2));
+    if (parts[i] == 'execroot' && i + 1 < parts.length) {
+      final String outputBase =
+          i >= 3 &&
+              parts[i - 3] == 'sandbox' &&
+              (parts[i - 2].endsWith('-sandbox') ||
+                  int.tryParse(parts[i - 1]) != null)
+          ? path.joinAll(parts.sublist(0, i - 3))
+          : path.joinAll(parts.sublist(0, i));
+      return (
+        outputBase: outputBase,
+        relPath: p.posix.joinAll(parts.sublist(i + 1)),
+      );
+    }
   }
   return null;
+}
+
+String? _bazelOutputBase(String cwd, p.Context path) {
+  final ({String outputBase, String relPath})? split = _splitExecroot(
+    cwd,
+    path,
+  );
+  if (split == null || split.relPath.contains('/')) return null;
+  return split.outputBase;
+}
+
+String _saltPath(String rawPath, p.Context path) {
+  final String norm = path.normalize(path.absolute(rawPath));
+  return _splitExecroot(norm, path)?.relPath ?? norm;
 }
 
 /// The settings a worker's startup flags give the cache, with those flags
@@ -1204,11 +1257,14 @@ AnalysisCache? takeAnalysisCacheFlags(
       }
       storeMinInputs = value;
     } else if (arg.startsWith('$analysisCacheDirFlag=')) {
-      dir = resolveAnalysisCacheDir(
-        arg.substring(analysisCacheDirFlag.length + 1),
-        currentDirectory: currentDirectory,
-        pathContext: pathContext,
-      );
+      final String rawDir = arg.substring(analysisCacheDirFlag.length + 1);
+      dir = rawDir.isEmpty
+          ? null
+          : resolveAnalysisCacheDir(
+              rawDir,
+              currentDirectory: currentDirectory,
+              pathContext: pathContext,
+            );
     } else if (arg.startsWith('$analysisCacheDirMbFlag=')) {
       final int? value = int.tryParse(
         arg.substring(analysisCacheDirMbFlag.length + 1),
@@ -1256,6 +1312,10 @@ String inputDigest(String path, Map<String, Uint8List> inputDigests) {
 /// summary, [packageConfigPath] the package config the request reads,
 /// [sdkPath] the SDK directory. [inputDigests] maps normalized absolute
 /// paths to the digests of the request's inputs.
+///
+/// Paths inside Bazel worker/sandbox execroots (`bazel-workers/worker-*/<ws>`,
+/// `sandbox/<kind>/<id>/execroot/<ws>`, `execroot/<ws>`) are relativized so
+/// `--worker_sandboxing` worker respawns hit shared [DiskTier] entries.
 String requestSalt({
   required String sdkPath,
   required String sdkSummaryPath,
@@ -1263,18 +1323,22 @@ String requestSalt({
   required String packageConfigPath,
   required Map<String, Uint8List> inputDigests,
   bool summaryDigests = true,
+  p.Context? pathContext,
 }) {
+  final p.Context path = pathContext ?? p.context;
+  final summaries = <({String key, String abs})>[
+    for (final String raw in summaryPaths)
+      (key: _saltPath(raw, path), abs: path.normalize(path.absolute(raw))),
+  ]..sort((a, b) => a.key.compareTo(b.key));
   final lines = <String>[
     _saltFormat,
-    'sdk\t${p.normalize(p.absolute(sdkPath))}',
+    'sdk\t${_saltPath(sdkPath, path)}',
     'sdk-summary\t${inputDigest(sdkSummaryPath, inputDigests)}',
-    for (final String s in ([
-      for (final String path in summaryPaths) p.normalize(p.absolute(path)),
-    ]..sort()))
+    for (final s in summaries)
       if (summaryDigests)
-        'summary\t$s\t${inputDigest(s, inputDigests)}'
+        'summary\t${s.key}\t${inputDigest(s.abs, inputDigests)}'
       else
-        'summary\t$s',
+        'summary\t${s.key}',
   ];
   final config = File(packageConfigPath);
   lines.add(
