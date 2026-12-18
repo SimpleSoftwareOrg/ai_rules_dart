@@ -111,7 +111,6 @@ void main(List<String> args) {
       lines,
       containsAll([
         'startup --host_jvm_args=-Xmx1536m',
-        'startup --host_jvm_args=-XX:+UseG1GC',
         'common --experimental_total_worker_memory_limit_mb=3072',
         'common --experimental_shrink_worker_pool',
         'common --experimental_worker_metrics_poll_interval=2s',
@@ -134,6 +133,10 @@ void main(List<String> args) {
     );
     expect(
       lines.where((String l) => l.contains('DartAnalyzerSummary=')),
+      isEmpty,
+    );
+    expect(
+      lines.where((String l) => l.contains(RegExp(r'-XX:\+Use\w+GC'))),
       isEmpty,
     );
   });
