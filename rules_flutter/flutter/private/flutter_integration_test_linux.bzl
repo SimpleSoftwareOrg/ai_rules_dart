@@ -19,19 +19,32 @@ load(
 # buildifier: disable=bzl-visibility
 load(
     "@rules_dart//dart/internal:utils.bzl",
+    "DartDefinesInfo",
     "MODULAR_KERNEL_TOOLCHAINS",
+    "entry_point_library",
 )
 load(
     "//flutter/private:app_entrypoint.bzl",
+    "agent_layout_path",
     "app_main_location",
+    "app_scheme_location",
+    "synthesize_app_package",
 )
 load(
     "//flutter/private:common.bzl",
     "COPY_TO_DIRECTORY_TOOLCHAINS",
     "FLUTTER_DEPS_DOC",
     "compute_desktop_bundle_copies",
+    "debug_module_shape",
     "make_desktop_bundle_artifacts",
     "make_desktop_bundle_libs",
+    "merge_dart_defines",
+    "registrant_lookup_anchor",
+)
+load(
+    "//flutter/private:flutter_defines_files.bzl",
+    "DART_DEFINES_DOC",
+    "debug_defines_transition",
 )
 load("//flutter/private:flutter_info.bzl", "flutter_info_forward_aspect")
 load(
@@ -49,6 +62,7 @@ load(
     "integration_test_kernel",
     "integration_test_native_assets",
     "integration_test_native_libs",
+    "integration_test_plugins",
     "integration_test_providers",
     "integration_test_recorded_uses",
     "integration_test_runner_executable",
@@ -60,7 +74,11 @@ load(
 )
 load(
     "//flutter/private:flutter_kernel_module.bzl",
-    "flutter_kernel_module_aspect",
+    "compile_flutter_modular_app_kernel",
+    "flutter_app_kernel_module_aspect",
+    "flutter_closure_packages",
+    "flutter_closure_tracked",
+    "flutter_module_tools",
 )
 load(
     "//flutter/private:flutter_linux_application.bzl",
@@ -74,6 +92,7 @@ load(
 load("//flutter/private:layering_check.bzl", "LAYERING_CHECK_ASPECT")
 load(
     "//flutter/private:plugin_registrant.bzl",
+    "generate_dart_plugin_registrant",
     "generate_native_plugin_registrant",
     "generate_native_plugin_registrant_header",
 )
@@ -116,27 +135,100 @@ def _linux_integration_test_setup(ctx):
     return setup
 
 def _linux_integration_test_sources(ctx, setup):
-    """Generates the Linux bootstrap and registrant, and its package config.
+    """Generates the Linux bootstrap and registrant, and its package config (or module inputs in debug).
 
     Args:
         ctx: The rule context of the rule implementation that calls this helper.
         setup: The `_linux_integration_test_setup` struct.
 
     Returns:
-        An `integration_test_dart_sources` struct.
+        An `integration_test_dart_sources`-compatible struct.
     """
-    test_entries = [
-        struct(
-            import_uri = app_main_location(setup.package_name, setup.lib_root, f).uri,
-            name = f.short_path,
+    test_entries = []
+    for f in setup.entry_files:
+        entry_point = entry_point_library(f, ctx.attr.deps) if setup.is_debug else None
+        test_entries.append(
+            struct(
+                import_uri = entry_point.uri if entry_point != None else app_main_location(setup.package_name, setup.lib_root, f).uri,
+                name = f.short_path,
+            ),
         )
-        for f in setup.entry_files
-    ]
     content = make_linux_integration_bootstrap_content(
         has_integration_test = exposes_package(ctx.attr.deps, ["integration_test"]),
         test_entries = test_entries,
     )
-    return integration_test_dart_sources(ctx, setup, "linux", content)
+    if not setup.is_debug:
+        return integration_test_dart_sources(ctx, setup, "linux", content)
+
+    closure = flutter_closure_packages(ctx.attr.deps)
+    packages = synthesize_app_package(
+        ctx.label,
+        closure.packages,
+        setup.package_name,
+        setup.lib_root,
+        ctx.attr.language_version,
+    )
+    bootstrap = ctx.actions.declare_file(ctx.label.name + "_linux_bootstrap.dart")
+    ctx.actions.expand_template(
+        template = ctx.file._bootstrap_template,
+        output = bootstrap,
+        substitutions = content,
+    )
+    plugins = integration_test_plugins(ctx)
+    registrant = generate_dart_plugin_registrant(
+        ctx,
+        plugins.all_plugins,
+        target_platform = "linux",
+        declared_path = agent_layout_path(ctx, "plugin_registrant.dart"),
+    )
+    return struct(
+        bootstrap = bootstrap,
+        bootstrap_location = app_scheme_location(bootstrap),
+        closure = closure,
+        packages = packages,
+        plugins = plugins,
+        registrant = registrant,
+        registrant_location = app_scheme_location(registrant) if registrant else None,
+    )
+
+def _linux_integration_test_kernel(ctx, setup, sources, native_assets, recorded_uses):
+    """Compiles the test's kernel: modular in debug mode, whole-program in profile/release."""
+    merge_dart_defines(ctx)
+    if not setup.is_debug:
+        return integration_test_kernel(ctx, setup.sdk, sources, native_assets, setup.aot, setup.mode, recorded_uses, target_platform = "linux")
+
+    flutter_tracked = flutter_closure_tracked(ctx)
+    flags = ["--track-widget-creation"] if ctx.attr.track_widget_creation else []
+    debug_module_shape(
+        ctx,
+        True,
+        struct(registrant = sources.registrant, location = sources.registrant_location),
+        struct(extra_frontend = flags),
+        flutter_tracked,
+    )
+    own_files = setup.entry_files + setup.extra_srcs
+    modular_tools = flutter_module_tools(ctx, setup.sdk, own_files, sources.packages, closure = sources.closure)
+    files = [sources.registrant, registrant_lookup_anchor(ctx)] if sources.registrant else []
+    kernel_dill = ctx.actions.declare_file(ctx.label.name + ".dill")
+    compile_flutter_modular_app_kernel(
+        ctx,
+        modular_tools,
+        setup.lib_root,
+        sources.packages,
+        kernel_dill,
+        setup.sdk.platform_kernel_dill,
+        debug = struct(
+            files = files,
+            flags = flags,
+        ),
+        native_assets = native_assets.manifest if native_assets.any else None,
+        fixes_up_flavour = False,
+        main_file = setup.entry_files[0],
+        extra_srcs = setup.entry_files[1:] + setup.extra_srcs,
+        package_name = setup.package_name,
+        bootstrap = sources.bootstrap,
+    )
+    return kernel_dill
 
 def _linux_integration_test_runner(ctx, setup, sources):
     """Compiles the GTK runner and the native plugin registrant sources.
@@ -316,7 +408,7 @@ def _flutter_linux_integration_test_impl(ctx):
     native_assets = integration_test_native_assets(ctx)
     sources = _linux_integration_test_sources(ctx, setup)
     recorded_uses = integration_test_recorded_uses(ctx, setup.sdk, setup.is_debug)
-    kernel_dill = integration_test_kernel(ctx, setup.sdk, sources, native_assets, setup.aot, setup.mode, recorded_uses, target_platform = "linux")
+    kernel_dill = _linux_integration_test_kernel(ctx, setup, sources, native_assets, recorded_uses)
     aot_output = integration_test_aot(ctx, setup.sdk, kernel_dill, setup.is_debug, setup.strip)
     assets = integration_test_assets(
         ctx,
@@ -336,7 +428,17 @@ _LINUX_INTEGRATION_TEST_ATTRS = dict(COMMON_INTEGRATION_TEST_ATTRS)
 _LINUX_INTEGRATION_TEST_ATTRS["deps"] = attr.label_list(
     doc = FLUTTER_DEPS_DOC,
     providers = [DartInfo],
-    aspects = [flutter_kernel_module_aspect, LAYERING_CHECK_ASPECT, flutter_info_forward_aspect],
+    aspects = [flutter_app_kernel_module_aspect, LAYERING_CHECK_ASPECT, flutter_info_forward_aspect],
+    cfg = debug_defines_transition,
+)
+_LINUX_INTEGRATION_TEST_ATTRS["dart_defines"] = attr.label(
+    doc = DART_DEFINES_DOC,
+    providers = [DartDefinesInfo],
+    cfg = debug_defines_transition,
+)
+_LINUX_INTEGRATION_TEST_ATTRS["_allowlist_function_transition"] = attr.label(
+    doc = "Function-transition allowlist the `deps` edge's defines transition requires.",
+    default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
 )
 _LINUX_INTEGRATION_TEST_ATTRS["native_deps"] = attr.label_list(
     doc = "Native shared library targets (cc_library) for dart:ffi bundled into lib/.",

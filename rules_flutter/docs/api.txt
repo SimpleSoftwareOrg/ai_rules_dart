@@ -121,6 +121,7 @@
 @rules_flutter//flutter:defs.bzl flutter_integration_test kwarg build_name STRING default=(none)
 @rules_flutter//flutter:defs.bzl flutter_integration_test kwarg build_number STRING default=(none)
 @rules_flutter//flutter:defs.bzl flutter_integration_test kwarg compiler STRING default="dart2js"
+@rules_flutter//flutter:defs.bzl flutter_integration_test kwarg dart_defines LABEL default=(none)
 @rules_flutter//flutter:defs.bzl flutter_integration_test kwarg data LABEL_LIST default=(none)
 @rules_flutter//flutter:defs.bzl flutter_integration_test kwarg defines STRING_LIST default=(none)
 @rules_flutter//flutter:defs.bzl flutter_integration_test kwarg defines_files LABEL_LIST default=(none)
@@ -504,6 +505,7 @@
 @rules_flutter//flutter:linux.bzl flutter_integration_test kwarg build_name STRING default=(none)
 @rules_flutter//flutter:linux.bzl flutter_integration_test kwarg build_number STRING default=(none)
 @rules_flutter//flutter:linux.bzl flutter_integration_test kwarg compiler STRING default="dart2js"
+@rules_flutter//flutter:linux.bzl flutter_integration_test kwarg dart_defines LABEL default=(none)
 @rules_flutter//flutter:linux.bzl flutter_integration_test kwarg data LABEL_LIST default=(none)
 @rules_flutter//flutter:linux.bzl flutter_integration_test kwarg defines STRING_LIST default=(none)
 @rules_flutter//flutter:linux.bzl flutter_integration_test kwarg defines_files LABEL_LIST default=(none)
@@ -944,6 +946,7 @@
 @rules_flutter//flutter:web.bzl flutter_integration_test kwarg build_name STRING default=(none)
 @rules_flutter//flutter:web.bzl flutter_integration_test kwarg build_number STRING default=(none)
 @rules_flutter//flutter:web.bzl flutter_integration_test kwarg compiler STRING default="dart2js"
+@rules_flutter//flutter:web.bzl flutter_integration_test kwarg dart_defines LABEL default=(none)
 @rules_flutter//flutter:web.bzl flutter_integration_test kwarg data LABEL_LIST default=(none)
 @rules_flutter//flutter:web.bzl flutter_integration_test kwarg defines STRING_LIST default=(none)
 @rules_flutter//flutter:web.bzl flutter_integration_test kwarg defines_files LABEL_LIST default=(none)

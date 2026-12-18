@@ -637,6 +637,7 @@ bzl_library(
         ":app_entrypoint",
         ":common",
         ":flutter_bundle",
+        ":flutter_defines_files",
         ":flutter_gen_l10n",
         ":flutter_integration_test_android",
         ":flutter_integration_test_bootstrap",
@@ -669,6 +670,7 @@ bzl_library(
         ":flutter_aot_compile",
         ":flutter_bundle",
         ":flutter_compile",
+        ":flutter_defines_files",
         ":flutter_info",
         ":flutter_integration_test_ios",
         ":flutter_kernel_module",
@@ -711,6 +713,7 @@ bzl_library(
     deps = [
         ":app_entrypoint",
         ":common",
+        ":flutter_defines_files",
         ":flutter_info",
         ":flutter_integration_test_bootstrap",
         ":flutter_integration_test_common",

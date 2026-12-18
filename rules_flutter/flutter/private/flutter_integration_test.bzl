@@ -66,6 +66,7 @@ load(
     "FLUTTER_DEPS_DOC",
 )
 load("//flutter/private:flutter_bundle.bzl", "project_pub_packages")
+load("//flutter/private:flutter_defines_files.bzl", _dart_defines = "dart_defines")
 load("//flutter/private:flutter_gen_l10n.bzl", "l10n_attach", "project_language_version", "project_pubspec_identity")
 load(
     "//flutter/private:flutter_integration_test_android.bzl",
@@ -311,8 +312,10 @@ def flutter_integration_test(
             mapped to its profile build type (`debug` -> `profile`,
             `<flavor>Debug` -> `<flavor>Profile`), and the pin must include that
             profile variant. With
-            `platform = "android"`, `defines_files` (`.json` / `.env` files of Dart
-            defines) is also accepted and reaches the app the test builds.
+            `platform = "android"` or `platform = "linux"`, `defines_files`
+            (`.json` / `.env` files of Dart defines) is also accepted and
+            reaches the app the test builds (`platform = "linux"` also accepts
+            `define_flagfiles` and `dart_defines`).
     """
     merged_deps = _merge_integration_test_deps(deps, app_deps, app)
 
@@ -355,6 +358,24 @@ def flutter_integration_test(
             kwargs = kwargs,
         )
     elif platform == "linux":
+        defines_files = kwargs.pop("defines_files", None)
+        define_flagfiles = kwargs.pop("define_flagfiles", None)
+        if defines_files or define_flagfiles:
+            if kwargs.get("dart_defines"):
+                fail("%s: set `dart_defines` or `defines_files`/`define_flagfiles`, not both" % name)
+
+            # Leave `testonly` unset: `debug_defines_transition` sets
+            # `@rules_dart//dart/private:executable_dart_defines_file` to this
+            # target, which non-`testonly` `sky_engine` and production `deps` read.
+            _dart_defines(
+                name = name + "_dart_defines",
+                srcs = defines_files or [],
+                flagfiles = define_flagfiles or [],
+                tags = ["manual"],
+                visibility = ["//visibility:private"],
+            )
+            kwargs["dart_defines"] = ":" + name + "_dart_defines"
+
         # The GTK app runs under the hermetic Xvfb: a Linux target, so another
         # host skips the test rather than failing its analysis.
         kwargs["target_compatible_with"] = _with_linux_constraint(kwargs.get("target_compatible_with", []))

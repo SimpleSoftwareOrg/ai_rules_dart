@@ -1731,7 +1731,11 @@ def compile_flutter_modular_app_kernel(
         debug = None,
         native_assets = None,
         fixes_up_flavour = False,
-        version_defines = None):
+        version_defines = None,
+        main_file = None,
+        extra_srcs = None,
+        package_name = None,
+        bootstrap = None):
     """Compiles a Flutter kernel target's entry module and links it with dependency modules and `platform_dill`.
 
     Args:
@@ -1749,13 +1753,24 @@ def compile_flutter_modular_app_kernel(
         (`flavour_module_kernels`) before the entry compiles against them and the link links them.
       version_defines: The application's version defines File (`app_version_outputs`), or None. The entry and
         the fix-ups read it; give it with `fixes_up_flavour`.
+      main_file: Optional entry-point `File` overriding `ctx.file.main`.
+      extra_srcs: Optional additional `.dart` `File`s overriding `ctx.files.srcs`.
+      package_name: Optional Dart package name overriding `ctx.attr.package_name`.
+      bootstrap: Optional generated bootstrap `.dart` `File` compiled as the kernel's entry point
+        ahead of `main_file` and `extra_srcs`.
     """
-    own = [ctx.file.main] + [f for f in ctx.files.srcs if f != ctx.file.main]
-    sources = [struct(uri = app_main_location(ctx.attr.package_name, lib_root, f).uri, file = f) for f in own]
+    resolved_main = main_file if main_file != None else ctx.file.main
+    resolved_extra = extra_srcs if extra_srcs != None else ctx.files.srcs
+    resolved_package = package_name if package_name != None else ctx.attr.package_name
+    own = [resolved_main] + [f for f in resolved_extra if f != resolved_main]
+    sources = ([struct(uri = app_scheme_location(bootstrap).uri, file = bootstrap)] if bootstrap != None else []) + [
+        struct(uri = app_main_location(resolved_package, lib_root, f).uri, file = f)
+        for f in own
+    ]
 
     # A `main` a library in `deps` lists is that library's: the entry names it by the library's
     # `package:` URI and the module compiler links it from that library's module.
-    sources = entry_sources_from_library(sources, entry_point_library(ctx.file.main, module_deps_of(ctx)))
+    sources = entry_sources_from_library(sources, entry_point_library(resolved_main, module_deps_of(ctx)))
     sources += [struct(uri = app_scheme_location(f).uri, file = f) for f in (debug.files if debug else [])]
 
     infos = [dep[FlutterKernelModuleInfo] for dep in module_deps_of(ctx) if FlutterKernelModuleInfo in dep]

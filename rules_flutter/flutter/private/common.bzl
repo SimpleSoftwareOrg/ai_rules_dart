@@ -360,13 +360,20 @@ def make_kernel_inputs(
 
 _CONSTANT_REGISTRANT_URI = "%s:///%s/plugin_registrant.dart" % (APP_SCHEME, AGENT_DIR)
 
-def _debug_module_shape(ctx, constant, reg, flags, flutter_tracked):
+def debug_module_shape(ctx, constant, reg, flags, flutter_tracked):
     """Fails when a debug Flutter program's own shape cannot ride the entry module.
 
     The registrant compiles into the entry module under its constant URI, and the SDK `flutter`
     module reads that URI from `-Dflutter.dart_plugin_registrant=...`.
     Every frontend flag but `--track-widget-creation` has no module configuration, and that one
     must match the closure's `flutter` module.
+
+    Args:
+        ctx: The rule context.
+        constant: Whether the registrant is staged at the constant debug layout.
+        reg: Struct with `registrant` and `location` fields.
+        flags: Struct with `extra_frontend` field.
+        flutter_tracked: `None` or `bool` from `flutter_closure_tracked`.
     """
     reasons = []
     if reg.registrant:
@@ -440,7 +447,7 @@ def _compile_full_kernel(ctx, flutter_sdk_info, st, reg, flags, plan):
 # the whole-program compile names it with `--source`.
 _REGISTRANT_LOOKUP_LIBRARY = "package:flutter/src/dart_plugin_registrant.dart"
 
-def _registrant_lookup_anchor(ctx):
+def registrant_lookup_anchor(ctx):
     """A library that imports `_REGISTRANT_LOOKUP_LIBRARY`, for the modular entry module.
 
     The link keeps only the kernels the entry's imports reach, so without this
@@ -468,10 +475,10 @@ def _run_kernel_compile(ctx, flutter_sdk_info, st, constant, reg, flags, plan):
     if plan.aot:
         return _compile_full_kernel(ctx, flutter_sdk_info, st, reg, flags, plan)
     flutter_tracked = flutter_closure_tracked(ctx)
-    _debug_module_shape(ctx, constant, reg, flags, flutter_tracked)
+    debug_module_shape(ctx, constant, reg, flags, flutter_tracked)
     own_files = [ctx.file.main] + [f for f in ctx.files.srcs if f != ctx.file.main]
     modular_tools = flutter_module_tools(ctx, flutter_sdk_info, own_files, st.packages, closure = st.closure)
-    files = [reg.registrant, _registrant_lookup_anchor(ctx)] if reg.registrant else []
+    files = [reg.registrant, registrant_lookup_anchor(ctx)] if reg.registrant else []
     compile_flutter_modular_app_kernel(
         ctx,
         modular_tools,
