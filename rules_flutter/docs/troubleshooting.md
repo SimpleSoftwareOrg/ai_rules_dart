@@ -4,28 +4,28 @@ Common build, SDK, pin, and device errors in `rules_flutter`, their causes, and 
 
 ## `UnsupportedClassVersionError` or `could not locate class file for java.lang.Record`
 
-<!-- external: jdk-tool-version | Java / javac / Android toolchains print this when Bazel builds or runs tools below Java 21 -->
+<!-- external: jdk-tool-version | Java / javac print this when a Java tool runs or compiles on a tool JDK older than the one its classes need -->
 ```text
-java.lang.UnsupportedClassVersionError: ... has been compiled by a more recent version of the Java Runtime (class file version 65.0), this version of the Java Runtime only recognizes class file versions up to ...
+java.lang.UnsupportedClassVersionError: ... has been compiled by a more recent version of the Java Runtime (class file version 61.0), this version of the Java Runtime only recognizes class file versions up to ...
 ```
 
-Or during Android / Java compilation:
+Or during Java or Kotlin compilation:
 
 ```text
 error: cannot access java.lang.Record
   bad class file: ...
-    class file has wrong version 65.0, should be ...
+    class file has wrong version 61.0, should be ...
   Please remove or make sure it appears in the correct subdirectory of the classpath.
   could not locate class file for java.lang.Record
 ```
 
-**Cause:** Bazel is compiling or running Java build tools (such as Android model checks, D8/R8, or desugar) on a host JDK older than Java 21.
+**Cause:** A Java tool runs on Bazel's default tool JDK, which is older than Java 17. The Android build, pin, install, signing and check tools of `rules_flutter` pick their own Java 17+ and need no flags; the usual source is a Java 17+ KSP or annotation processor inside Kotlin compilation, which runs in `rules_kotlin`'s worker (see [`docs/android-model.md`](android-model.md)).
 
-**Fix:** Set Bazel's tool JDK to Java 21 in `.bazelrc`:
+**Fix:** Set Bazel's tool JDK to Java 17 or newer in `.bazelrc`:
 
 ```ini
-build --tool_java_language_version=21
-build --tool_java_runtime_version=remotejdk_21
+common --tool_java_language_version=17
+common --tool_java_runtime_version=remotejdk_17
 ```
 
 ## `Could not be compared against non-existent file` in golden tests
