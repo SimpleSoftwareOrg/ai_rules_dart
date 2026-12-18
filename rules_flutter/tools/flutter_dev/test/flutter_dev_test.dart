@@ -1419,6 +1419,257 @@ esac
     );
   });
 
+  group('android seed apk launch', () {
+    const st = 'bazel-out/android_x86_64-dbg-ST-1/bin';
+    const top = 'bazel-out/k8-dbg/bin';
+
+    void enableSeedApk({bool withDefaultApk = true}) {
+      _write('$execRoot/$top/app_seed.apk', 'seed-apk');
+      (File(
+        '$execRoot/$st/app_flutter_seed.dill',
+      )..createSync(recursive: true)).writeAsBytesSync(
+        writeComponent(
+          Component(
+            sources: <Source>[Source('file://$ws/lib/main.dart')],
+          ),
+        ),
+      );
+      if (!withDefaultApk) {
+        appGroups[('//:app', 'default')] = <String>[];
+      }
+      appGroups[('//:app', 'flutter_stock_dev_seed_apk')] = <String>[
+        '$top/app_seed.apk',
+        '$st/app_flutter_seed.dill',
+      ];
+      _write('${tmp.path}/bep_app.json', _events(appGroups));
+    }
+
+    test(
+      'run --machine hands seed APK and Bazel seed dill, skips hot restart, and caches target for subsequent runs',
+      () async {
+        enableSeedApk();
+        final outFile = File('${tmp.path}/stdout_android_seed');
+        final IOSink output = outFile.openWrite();
+        final int code = await flutterDev(
+          <String>[
+            'run',
+            '--machine',
+            '--bazel-target=//:app',
+            '-d',
+            'emulator-5554',
+          ],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+          input: Stream<List<int>>.value(utf8.encode('{}\n')),
+          output: output,
+        );
+        await output.close();
+        expect(code, 0);
+
+        final List<String> lines = log();
+        expect(
+          lines.firstWhere((String l) => l.startsWith('bazel ')),
+          contains(
+            '--output_groups=+flutter_stock_dev,+flutter_stock_dev_generated,'
+            '+flutter_stock_dev_seed,+flutter_stock_dev_seed_apk',
+          ),
+        );
+        expect(
+          lines.firstWhere((String l) => l.startsWith('flutter ')),
+          allOf(
+            contains(
+              '--use-application-binary $execRoot/$top/app_seed.apk',
+            ),
+            contains(
+              '--initialize-from-dill=$execRoot/$st/app_flutter_seed.dill',
+            ),
+            contains('--flavor dev'),
+          ),
+        );
+        expect(
+          lines.where((String l) => l.contains('"app.restart"')),
+          isEmpty,
+          reason: 'Android seed APK launch skips post-launch hot restart',
+        );
+        expect(
+          File('$ws/.dart_tool/flutter_dev/seed.dill').existsSync(),
+          isFalse,
+          reason: 'reuses Bazel seed dill without duplicate seed write',
+        );
+
+        // Second run skips building default plain APK (`withDefault: false`).
+        File(_log).deleteSync();
+        enableSeedApk(withDefaultApk: false);
+        final int code2 = await flutterDev(
+          <String>[
+            'run',
+            '--machine',
+            '--bazel-target=//:app',
+            '-d',
+            'emulator-5554',
+          ],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+          input: Stream<List<int>>.value(utf8.encode('{}\n')),
+          output: File('${tmp.path}/stdout_android_seed2').openWrite(),
+        );
+        expect(code2, 0);
+        final List<String> lines2 = log();
+        expect(
+          lines2.firstWhere((String l) => l.startsWith('bazel ')),
+          allOf(
+            contains(
+              '--output_groups=flutter_stock_dev,flutter_stock_dev_generated,'
+              'flutter_stock_dev_seed,flutter_stock_dev_seed_apk',
+            ),
+            endsWith('-- //:app //:l10n'),
+          ),
+        );
+        expect(
+          lines2.firstWhere((String l) => l.startsWith('flutter ')),
+          contains('--use-application-binary $execRoot/$top/app_seed.apk'),
+        );
+      },
+    );
+
+    test(
+      'run in a terminal on Android with seed APK skips --pid-file and SIGUSR2',
+      () async {
+        enableSeedApk();
+        final int code = await flutterDev(
+          <String>['run', '--bazel-target=//:app', '-d', 'emulator-5554'],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+        );
+        expect(code, 0);
+        final String flutterLine = log().firstWhere(
+          (String l) => l.startsWith('flutter '),
+        );
+        expect(
+          flutterLine,
+          contains('--use-application-binary $execRoot/$top/app_seed.apk'),
+        );
+        expect(flutterLine, isNot(contains('--pid-file')));
+        expect(log(), isNot(contains('signal USR2')));
+      },
+    );
+
+    test(
+      'falls back to plain APK and hot restart on --initialize-from-dill, attach, profile, and seed mismatch',
+      () async {
+        enableSeedApk();
+        final customInput = StreamController<List<int>>();
+        final IOSink customOutput = File(
+          '${tmp.path}/stdout_custom_dill',
+        ).openWrite();
+        final int codeCustomDill = await flutterDev(
+          <String>[
+            'run',
+            '--machine',
+            '--bazel-target=//:app',
+            '-d',
+            'emulator-5554',
+            '--initialize-from-dill=custom.dill',
+          ],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+          input: customInput.stream,
+          output: customOutput,
+        );
+        await customOutput.close();
+        await customInput.close();
+        expect(codeCustomDill, 0);
+        expect(
+          log().firstWhere((String l) => l.startsWith('bazel ')),
+          isNot(contains('flutter_stock_dev_seed_apk')),
+        );
+        expect(
+          log().firstWhere((String l) => l.startsWith('flutter ')),
+          contains('--use-application-binary $execRoot/$top/app.apk'),
+        );
+        expect(
+          log().where((String l) => l.contains('"app.restart"')),
+          hasLength(1),
+        );
+
+        File(_log).deleteSync();
+        final mismatchInput = StreamController<List<int>>();
+        final IOSink mismatchOutput = File(
+          '${tmp.path}/stdout_mismatch',
+        ).openWrite();
+        final int codeMismatch = await flutterDev(
+          <String>[
+            'run',
+            '--machine',
+            '--bazel-target=//:app',
+            '-d',
+            'emulator-5554',
+            '--dart-define=APP_ENV=prod',
+          ],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+          input: mismatchInput.stream,
+          output: mismatchOutput,
+        );
+        await mismatchOutput.close();
+        await mismatchInput.close();
+        expect(codeMismatch, 0);
+        expect(
+          log().firstWhere((String l) => l.startsWith('flutter ')),
+          allOf(
+            contains('--use-application-binary $execRoot/$top/app.apk'),
+            isNot(contains('app_flutter_seed.dill')),
+          ),
+        );
+        expect(
+          log().where((String l) => l.contains('"app.restart"')),
+          hasLength(1),
+        );
+
+        File(_log).deleteSync();
+        final int codeProfile = await flutterDev(
+          <String>[
+            'run',
+            '--machine',
+            '--bazel-target=//:app',
+            '-d',
+            'emulator-5554',
+            '--profile',
+          ],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+          input: Stream<List<int>>.value(utf8.encode('{}\n')),
+          output: File('${tmp.path}/stdout_profile').openWrite(),
+        );
+        expect(codeProfile, 0);
+        expect(
+          log().firstWhere((String l) => l.startsWith('bazel ')),
+          isNot(contains('flutter_stock_dev_seed_apk')),
+        );
+
+        File(_log).deleteSync();
+        final int codeAttach = await flutterDev(
+          <String>[
+            'attach',
+            '--machine',
+            '--bazel-target=//:app',
+            '-d',
+            'emulator-5554',
+          ],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+          input: Stream<List<int>>.value(utf8.encode('{}\n')),
+          output: File('${tmp.path}/stdout_attach').openWrite(),
+        );
+        expect(codeAttach, 0);
+        expect(
+          log().firstWhere((String l) => l.startsWith('bazel ')),
+          isNot(contains('flutter_stock_dev_seed_apk')),
+        );
+      },
+    );
+  });
+
   group('flutter_web_bundle targets', () {
     const top = 'bazel-out/k8-dbg/bin';
 

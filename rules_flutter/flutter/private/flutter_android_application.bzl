@@ -296,9 +296,13 @@ def _flutter_android_bundle_impl(ctx):
     kernel_dill = app_info.kernel_dill
 
     # Debug mode: include kernel_blob.bin in flutter_assets for JIT execution.
+    debug_seed_kernel = depset()
     debug_files = {"kernel_blob": [], "vm_snapshot": [], "isolate_snapshot": []}
     if kernel_dill and not app_info.aot_output:
         flutter_assets = _copy_assets_with_kernel(ctx, flutter_assets, kernel_dill, flutter_sdk_info)
+        app_groups = ctx.attr.application[OutputGroupInfo] if OutputGroupInfo in ctx.attr.application else None
+        if app_groups != None and hasattr(app_groups, "seed_kernel"):
+            debug_seed_kernel = app_groups.seed_kernel
         debug_files = {
             "kernel_blob": [kernel_dill],
             "vm_snapshot": [flutter_sdk_info.vm_isolate_snapshot] if flutter_sdk_info.vm_isolate_snapshot else [],
@@ -342,6 +346,7 @@ def _flutter_android_bundle_impl(ctx):
         # What that action adds to them, each as it is (`kernel_blob.bin`, `vm_snapshot_data`,
         # `isolate_snapshot_data`), so a debug split packs the payload without the copy.
         "debug_kernel_blob": depset(debug_files["kernel_blob"]),
+        "debug_seed_kernel": debug_seed_kernel,
         "debug_vm_snapshot": depset(debug_files["vm_snapshot"]),
         "debug_isolate_snapshot": depset(debug_files["isolate_snapshot"]),
         # The app's version (`FlutterApplicationInfo.version_file`), in this payload's configuration:

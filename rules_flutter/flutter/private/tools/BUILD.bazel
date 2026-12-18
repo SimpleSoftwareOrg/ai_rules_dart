@@ -59,12 +59,33 @@ exports_files(
         "extract_library_tags.dart",
         "test_support.dart",
         "lib/macho_reader.dart",
+        "lib/kernel_seed.dart",
     ],
     visibility = [
         "//flutter:__subpackages__",
         # launch_test compares the AVD of real_apps' launch with the launcher's.
         "//tools/real_apps:__pkg__",
     ],
+)
+
+dart_library(
+    name = "kernel_seed",
+    package_name = "rules_flutter_kernel_seed",
+    srcs = ["lib/kernel_seed.dart"],
+    visibility = [
+        "//flutter:__subpackages__",
+        "//tools/flutter_dev:__pkg__",
+    ],
+)
+
+dart_binary(
+    name = "seed_kernel",
+    compile_mode = "exe",
+    main = "seed_kernel.dart",
+    modular_kernel = False,
+    target_compatible_with = HOST_COMPATIBLE,
+    visibility = ["//flutter:__subpackages__"],
+    deps = [":kernel_seed"],
 )
 
 # Shared by e2e workspaces that inspect the Mach-O slices an xcframework
@@ -428,6 +449,10 @@ _UNIT_TESTS = {
         ["@tool_deps//:boolean_selector"],
     ),
     "extract_library_tags_test": ("extract_library_tags.dart", []),
+    "seed_kernel_test": (
+        "seed_kernel.dart",
+        [":kernel_seed"],
+    ),
     # The run_home helper's own tests, including the Dart/shell flag
     # agreement checks against `//flutter/private:run_home.bzl`.
     "run_home_test": (
