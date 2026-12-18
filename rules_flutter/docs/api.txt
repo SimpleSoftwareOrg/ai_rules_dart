@@ -497,6 +497,7 @@
 @rules_flutter//flutter:ios.bzl flutter_ios_xcframeworks param name mandatory [experimental]
 @rules_flutter//flutter:ios.bzl flutter_swiftpm_pin function
 @rules_flutter//flutter:ios.bzl flutter_swiftpm_pin param **kwargs
+@rules_flutter//flutter:ios.bzl flutter_swiftpm_pin param extra_products default={}
 @rules_flutter//flutter:ios.bzl flutter_swiftpm_pin param host_env default=[]
 @rules_flutter//flutter:ios.bzl flutter_swiftpm_pin param host_inputs default=[]
 @rules_flutter//flutter:ios.bzl flutter_swiftpm_pin param name default="swiftpm_pin"
@@ -723,6 +724,7 @@
 @rules_flutter//flutter:macos.bzl flutter_macos_runner_lib_gen param runner_provided_plugins default=[]
 @rules_flutter//flutter:macos.bzl flutter_swiftpm_pin function
 @rules_flutter//flutter:macos.bzl flutter_swiftpm_pin param **kwargs
+@rules_flutter//flutter:macos.bzl flutter_swiftpm_pin param extra_products default={}
 @rules_flutter//flutter:macos.bzl flutter_swiftpm_pin param host_env default=[]
 @rules_flutter//flutter:macos.bzl flutter_swiftpm_pin param host_inputs default=[]
 @rules_flutter//flutter:macos.bzl flutter_swiftpm_pin param name default="swiftpm_pin"
@@ -1118,9 +1120,11 @@
 flag @rules_flutter//flutter/debug_agent:flutter label_flag default=":flutter_unset"
 flag @rules_flutter//flutter/settings:apple_backend string_flag default="rules_apple"
 flag @rules_flutter//flutter:android_debug_key label_flag default="//flutter/private/android_model:debug_key"
+flag @rules_flutter//flutter:android_emulator_snapshot bool_flag default=False
 flag @rules_flutter//flutter:build_name string_flag default=""
 flag @rules_flutter//flutter:build_number string_flag default=""
 flag @rules_flutter//flutter:desktop_beta_notice bool_flag default=True
+flag @rules_flutter//flutter:embed_sources bool_flag default=True
 flag @rules_flutter//flutter:extra_dart_defines dart_defines_flag default=[]
 flag @rules_flutter//flutter:profile bool_flag default=False
 flag @rules_flutter//flutter:share_flavour_modules bool_flag default=True

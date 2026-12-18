@@ -26,7 +26,7 @@ Create `.bazelversion`:
 ```starlark
 # MODULE.bazel
 bazel_dep(name = "ai_rules_flutter", version = "0.51.0", repo_name = "rules_flutter")
-bazel_dep(name = "ai_rules_dart", version = "1.0.0", repo_name = "rules_dart")
+bazel_dep(name = "ai_rules_dart", version = "1.1.0", repo_name = "rules_dart")
 archive_override(module_name = "ai_rules_flutter", strip_prefix = "rules_flutter-0.51.0",
     integrity = "sha256-CM4gorTx7dYHx0g04kfFA7Sn+6mGyto9hD1EmgJo8Xk=",
     urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_flutter-v0.51.0/rules_flutter-v0.51.0.tar.gz"])
@@ -148,7 +148,7 @@ stays supported, and which platforms are stable, beta or experimental:
 
 ```starlark
 bazel_dep(name = "ai_rules_flutter", version = "<version>", repo_name = "rules_flutter")
-bazel_dep(name = "ai_rules_dart", version = "1.0.0", repo_name = "rules_dart")
+bazel_dep(name = "ai_rules_dart", version = "1.1.0", repo_name = "rules_dart")
 
 archive_override(
     module_name = "ai_rules_flutter",
@@ -206,12 +206,12 @@ Two extensions cover the rest. A root-registered custom release (an older stable
 
 #### Overriding `rules_dart`
 
-`rules_flutter` uses APIs from [`ai_rules_dart`](https://github.com/SimpleSoftwareOrg/ai_rules_dart) (`@rules_dart//dart:defs.bzl` and `@rules_dart//dart:utils.bzl`) that are not in upstream's `rules_dart` releases on the Bazel Central Registry. Its floor is `ai_rules_dart` 1.0.0, released on GitHub under that module name with `repo_name = "rules_dart"`. The `archive_override` pair in [MODULE.bazel](#modulebazel) above is the supported setup; every downloaded byte is verified against its `integrity` hash.
+`rules_flutter` uses APIs from [`ai_rules_dart`](https://github.com/SimpleSoftwareOrg/ai_rules_dart) (`@rules_dart//dart:defs.bzl` and `@rules_dart//dart:utils.bzl`) that are not in upstream's `rules_dart` releases on the Bazel Central Registry. Its floor is `ai_rules_dart` 1.1.0, released on GitHub under that module name with `repo_name = "rules_dart"`. The `archive_override` pair in [MODULE.bazel](#modulebazel) above is the supported setup; every downloaded byte is verified against its `integrity` hash.
 
 To live at the heads instead of these releases (local development against a checkout of this repository), replace the two `archive_override` blocks with overrides onto your clone, which holds both modules. Because Bzlmod ignores module overrides in non-root modules, the overrides go in your root `MODULE.bazel`:
 
 ```starlark
-bazel_dep(name = "ai_rules_dart", version = "1.0.0", repo_name = "rules_dart")
+bazel_dep(name = "ai_rules_dart", version = "1.1.0", repo_name = "rules_dart")
 
 git_override(
     module_name = "ai_rules_dart",
@@ -355,6 +355,8 @@ Bazel's compilation mode flag selects how the Dart is compiled:
 | `-c opt --@rules_flutter//flutter:profile` | Profile | AOT native code, stripped, with the Dart VM service | Measuring performance with DevTools |
 
 Note that a plain `bazel build` is a release build, not a debug one. That matters for [permissions](#release-builds-and-permissions).
+
+In debug mode (`-c dbg`), a `flutter_application` embeds source text for `package:flutter` and its dependency packages by default so DevTools and IDE debuggers show source when stepping into framework or package code. Pass `--@rules_flutter//flutter:embed_sources=false` to omit non-entry source text for smaller, faster debug builds. `flutter_test`, profile, and release builds are unaffected.
 
 Running tests with `-c dbg` does not make them reuse the debug application's kernel modules. `flutter_application` and `flutter_test` compile separate modules for the same library, because their compiler flags and outputs differ; that is the cost of keeping the two apart (see ADR 0003).
 
@@ -699,7 +701,7 @@ What a plain consumer's module graph pulls in, by feature. Floors are what `rule
 
 | Feature | Modules | Notes |
 |---|---|---|
-| Every app | `ai_rules_dart` 1.0.0 (repo_name `rules_dart`; the `Mivr` fork release, taken via `archive_override` above), `bazel_skylib`, `platforms`, `package_metadata` | Dart compilation, hooks, codegen. |
+| Every app | `ai_rules_dart` 1.1.0 (repo_name `rules_dart`; the `Mivr` fork release, taken via `archive_override` above), `bazel_skylib`, `platforms`, `package_metadata` | Dart compilation, hooks, codegen. |
 | iOS / macOS bundles | `rules_apple` ≥ 4.5.3, `rules_swift`, `apple_support`, `rules_cc` | 4.5.3 is the proven floor: `e2e/min_versions` pins it exactly and builds both Apple legs. `rules_swift`/`apple_support` float to the graph's maxima (4.5.3 accepts Swift at compatibility level 3). |
 | Android (APK, bundle, AAR) | `rules_kotlin` ≥ 2.3.0, `rules_java` | The app's Android side is built from its pinned Gradle model with AGP's own tools, fetched by the hashes in the pin: no `rules_android`, no `rules_jvm_external`, no Maven lock file and no Go toolchain. `rules_kotlin` compiles the Kotlin of the app and its plugins on the standard library Gradle resolved; 2.3.0 is the oldest release whose compiler reads the Kotlin 2.4.0 of a Flutter 3.47 app, and each workspace declares the release it wants (`e2e/min_versions` builds on the floor). |
 | Repository tools | Resolved inside `rules_flutter` | `rules_flutter_tool_deps` is the ruleset's own isolated `pub.from_lock` hub in rules_dart's `pub` extension, shipped with its plan, so a consumer makes no pub request for it and never names it. |
@@ -1457,6 +1459,56 @@ An extension can have a higher `minimum_os_version` than the app. rules_apple ac
 **Signing.** rules_apple signs each extension in its own target, so the app's `provisioning_profile` does not reach its extensions. Give each extension its own `provisioning_profile`. On macOS, an extension without one is signed with the build's `--@rules_apple//apple/build_settings:signing_certificate_name`, and with none set, ad hoc, so it has no team and loses its App Group even inside a team-signed app. A profile can only grant an App Group if it is made for an explicit App ID that has the group, so a device build with groups needs an App ID and a profile for the app and for each extension, registered in the developer portal. The team wildcard profile (`iOS Team Provisioning Profile: *`) covers any bundle id but grants no App Group, and a device build that asks for an entitlement its profile lacks fails. `e2e/ios_example` has a device variant, `:app_extensions_device`, signed with the wildcard; it leaves the App Group out of the app and its extensions for that reason. On macOS the wildcard is enough with a team-prefixed group: `e2e/macos_example`'s `:app_extensions_team` gives the app and each extension the `Mac Team Provisioning Profile: *` wildcard, and the app writes into its group container. Its profile and group live in a git-ignored `//device` package made from `device.example/`, because the group carries the team id. A macOS `local_provisioning_profile` needs `profile_extension = ".provisionprofile"`; rules_apple otherwise looks for a `.mobileprovision`. `codesign --verify --deep --strict` passes on an app whose extension was signed ad hoc, so it does not catch a missing profile; compare `TeamIdentifier` across the bundles instead, as `:verify_macos_team_signing_test` does.
 
 `e2e/ios_example` and `e2e/macos_example` each build an app with a widget extension holding a widget and a control, and a share extension, and check where each lands, what each declares, and that all share one App Group.
+
+| Extension kind | `NSExtensionPointIdentifier` | Notes |
+|---|---|---|
+| Widget / Control Center control | `com.apple.widgetkit-extension` | Pass the library with intents to `app_intents` as well as `deps`; Control Center controls need iOS 18+ / macOS 26+. |
+| Share extension | `com.apple.share-services` | Use an App Group to share data with the Flutter app. |
+| Notification Service Extension | `com.apple.usernotifications.service` | Set `NSExtensionPrincipalClass` to `$(PRODUCT_MODULE_NAME).NotificationService`; link SwiftPM products via `@deps//spm/<identity>:<product>`. |
+| Notification Content Extension | `com.apple.usernotifications.content-extension` | Declare `UNNotificationExtensionCategory` under `NSExtensionAttributes`. |
+| Action Extension | `com.apple.services` / `com.apple.ui-services` | Set `NSExtensionAttributes` activation rules. |
+| Safari Web Extension | `com.apple.Safari.web-extension` | Bundle web resources via `data` / `resources`. |
+
+**SwiftPM packages in extensions.** An extension can link any SwiftPM product from a package in the app's `swiftpm_model.json` using the public hub label `@<hub>//spm/<package identity>:<product>`, without duplicating the package build when the extension uses the same `minimum_os_version` as the app (`-fapplication-extension` is passed on the extension's link step):
+
+```starlark
+load("@rules_apple//apple:ios.bzl", "ios_extension")
+load("@rules_flutter//flutter:ios.bzl", "IOS_MINIMUM_OS_VERSION", "flutter_ios_app", "flutter_swiftpm_pin")
+load("@rules_swift//swift:swift.bzl", "swift_library")
+
+# If no Flutter plugin already uses FirebaseMessaging, request it via extra_products
+# on flutter_swiftpm_pin (for packages a plugin already brings in, e.g. firebase_core):
+flutter_swiftpm_pin(
+    name = "swiftpm_pin",
+    extra_products = {"firebase-ios-sdk": ["FirebaseMessaging"]},
+)
+
+swift_library(
+    name = "notification_service_lib",
+    srcs = ["ios/NotificationService/NotificationService.swift"],
+    module_name = "NotificationService",
+    deps = ["@deps//spm/firebase-ios-sdk:FirebaseMessaging"],
+)
+
+ios_extension(
+    name = "notification_service",
+    bundle_id = "com.example.myapp.NotificationService",
+    families = ["iphone", "ipad"],
+    infoplists = ["ios/NotificationService/Info.plist"],
+    minimum_os_version = IOS_MINIMUM_OS_VERSION,
+    version = ":my_app_ios_version",
+    deps = [":notification_service_lib"],
+)
+
+flutter_ios_app(
+    name = "my_app_ios",
+    application = ":my_app",
+    bundle_id = "com.example.myapp",
+    extensions = [":notification_service"],
+)
+```
+
+Resource bundles declared by those SwiftPM targets flow into the extension's `.appex` bundle, and dynamic binary products (`apple_dynamic_xcframework_import`) are embedded in the host app's `Frameworks/` rather than inside the `.appex`. `e2e/ios_spm_model` builds `//:app_with_extension` with a `NotificationService` extension linking `@deps//spm/firebase-ios-sdk:FirebaseMessaging`.
 
 ### Android
 
@@ -2314,7 +2366,7 @@ For `platform = "web"`, add `flutter_web_sdk` and `flutter_chrome_headless_shell
 
 For `platform = "linux"`, the rule compiles the Linux desktop GTK runner, Dart kernel (or AOT `libapp.so`), bundled `flutter_assets/`, and any transitive native Linux plugins (`flutter_linux_plugin_library`) into a Linux application bundle. At test time, the runner starts a hermetic `Xvfb` virtual display (`@flutter_linux_headless_runtime`, choosing a free display via `-displayfd`) and runs the app against sha256-pinned GTK3, GLib, fontconfig, and Mesa `llvmpipe` software-rasterizer shared libraries — requiring no host X server, `Xvfb`, or GTK installation. The test carries `target_compatible_with = ["@platforms//os:linux"]` (merged with yours), so `bazel test //...` skips it on macOS and Windows.
 
-For `platform = "android"`, the test app's Android side is the app's own Android project, built from its pinned Gradle model (see [docs/android-model.md](docs/android-model.md)): load `flutter_android_app` from the pin's `defs.bzl` and pass the function as `android_app = flutter_android_app` (`android_variant` names a variant other than `debug`, such as `devDebug` for a flavor or `profile` / `devProfile` for profile mode; `profile = True` automatically maps `debug` -> `profile` and `<flavor>Debug` -> `<flavor>Profile`). Add `flutter_android_headless_runtime` to `use_repo(flutter, ...)` in `MODULE.bazel`. The rule compiles the app with the integration test as its entrypoint and hands that Dart program to the app macro, so the APK has the app's manifest, resources, application id and the plugins of its `pubspec.yaml`, as with `flutter test integration_test`. At test time on Linux (`x86_64` with `/dev/kvm`), the runner boots a hermetic sha256-pinned Android 35 `aosp_atd` `x86_64` emulator headless (`-no-window`, `-gpu swiftshader_indirect`, `-accel on`) against its pinned shared-library closure (`@flutter_android_headless_runtime`), installs the APK and starts its launcher activity via `adb`, forwards the test harness WebSocket port over `adb reverse`, and fails the test on any assertion failure, uncaught error, native crash, ANR, or timeout.
+For `platform = "android"`, the test app's Android side is the app's own Android project, built from its pinned Gradle model (see [docs/android-model.md](docs/android-model.md)): load `flutter_android_app` from the pin's `defs.bzl` and pass the function as `android_app = flutter_android_app` (`android_variant` names a variant other than `debug`, such as `devDebug` for a flavor or `profile` / `devProfile` for profile mode; `profile = True` automatically maps `debug` -> `profile` and `<flavor>Debug` -> `<flavor>Profile`). Add `flutter_android_headless_runtime` to `use_repo(flutter, ...)` in `MODULE.bazel`. The rule compiles the app with the integration test as its entrypoint and hands that Dart program to the app macro, so the APK has the app's manifest, resources, application id and the plugins of its `pubspec.yaml`, as with `flutter test integration_test`. At test time on Linux (`x86_64` with `/dev/kvm`), the runner boots a hermetic sha256-pinned Android 35 `aosp_atd` `x86_64` emulator headless (`-no-window`, `-gpu swiftshader_indirect`, `-accel on`) against its pinned shared-library closure (`@flutter_android_headless_runtime`), installs the APK and starts its launcher activity via `adb`, forwards the test harness WebSocket port over `adb reverse`, and fails the test on any assertion failure, uncaught error, native crash, ANR, or timeout. Passing `--@rules_flutter//flutter:android_emulator_snapshot` saves a host-local AVD snapshot once per build and boots Android integration and drive tests from a private copy (falling back to cold boot if snapshot loading fails); see [docs/TESTING.md](docs/TESTING.md).
 
 ### integration_test on the iOS simulator
 

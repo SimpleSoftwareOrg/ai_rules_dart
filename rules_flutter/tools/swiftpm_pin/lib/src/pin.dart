@@ -41,6 +41,7 @@ class Pin {
     required this.hostInputs,
     required this.hostEnv,
     required this.log,
+    this.extraProducts = const {},
     this.appleModelPath,
   });
 
@@ -64,6 +65,9 @@ class Pin {
 
   /// The environment variable names the pin records as host inputs.
   final List<String> hostEnv;
+
+  /// Extra products to resolve from packages that a plugin already brings in.
+  final Map<String, List<String>> extraProducts;
 
   /// Where progress goes.
   final void Function(String) log;
@@ -327,6 +331,9 @@ class Pin {
       ];
     }
 
+    final Map<String, List<String>> extra = normalizeExtraProducts(
+      extraProducts,
+    );
     final Assembled assembled = assemble(
       results.values.toList(),
       wanted,
@@ -335,6 +342,7 @@ class Pin {
         for (final MapEntry<String, String> e in app.lockedVersions().entries)
           if (plugins.containsKey(e.key)) e.key: e.value,
       },
+      extra,
     );
     final hostFiles = <String, Object?>{};
     for (final String entry in hostInputs.toSet().toList()..sort()) {
@@ -393,6 +401,7 @@ class Pin {
       'roots': roots,
       'packages': assembled.packages,
       'plugins': assembled.plugins,
+      if (extra.isNotEmpty) 'extra_products': extra,
       'sdk_aliases': sdkAliases,
       'overlap_unchecked': overlapUnchecked,
     };

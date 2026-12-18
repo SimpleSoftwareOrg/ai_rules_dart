@@ -1054,6 +1054,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `host_env` (parameter)
   - `resolved` (parameter)
   - `platform` (parameter)
+  - `extra_products` (parameter)
   - `**kwargs`: the other attributes of rule `_flutter_swiftpm_pin`
 - `ios_sim_debug_app` (rule) **deprecated**
   - `app` (attribute)
@@ -1287,6 +1288,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `host_env` (parameter)
   - `resolved` (parameter)
   - `platform` (parameter)
+  - `extra_products` (parameter)
   - `**kwargs`: the other attributes of rule `_flutter_swiftpm_pin`
 
 ### `@rules_flutter//flutter:native_assets.bzl`
@@ -1710,11 +1712,14 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_flutter//flutter:material_icons_toolchain_type` (alias)
 - `@rules_flutter//flutter:font_subset_toolchain_type` (alias)
 - `@rules_flutter//flutter:profile` (bool_flag)
+- `@rules_flutter//flutter:android_emulator_snapshot` (bool_flag)
+- `@rules_flutter//flutter:android_emulator_snapshot_on` (config_setting)
 - `@rules_flutter//flutter:build_name` (string_flag)
 - `@rules_flutter//flutter:build_number` (string_flag)
 - `@rules_flutter//flutter:desktop_beta_notice` (bool_flag)
 - `@rules_flutter//flutter:release` (config_setting)
 - `@rules_flutter//flutter:share_flavour_modules` (bool_flag)
+- `@rules_flutter//flutter:embed_sources` (bool_flag)
 - `@rules_flutter//flutter:test_assets` (label_flag)
 - `@rules_flutter//flutter:android_debug_key` (label_flag)
 - `@rules_flutter//flutter:extra_dart_defines` (dart_defines_flag)

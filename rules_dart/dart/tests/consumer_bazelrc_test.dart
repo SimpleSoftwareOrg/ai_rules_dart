@@ -60,19 +60,23 @@ void main(List<String> args) {
       containsAll([
         'common --nobuild_runfile_links',
         'common --incompatible_exclude_starlark_flags_from_exec_config',
+        'common --worker_max_instances=DartKernel=2',
         'common --worker_max_instances=DartAnalyzeBig=1',
         'common --worker_max_instances=DartAnalyzerSummaryBig=1',
         'common --worker_max_instances=DartKernelBig=1',
         'common --worker_max_instances=DartKernelLink=1',
         'common --worker_extra_flag=DartKernelLink=--max-cache-mb=512',
-        'common --worker_max_instances=DartFormat=1',
+        'common --worker_max_instances=DartFormat=4',
         'common --worker_max_instances=DartBuildRunner=1',
         'common --worker_max_instances=DartAnalyze=2',
-        'test --@rules_dart//dart:analyzer_fix_outputs=false',
       ]),
     );
     expect(
       lines.where((String l) => l.contains('DartAnalyzerSummary=')),
+      isEmpty,
+    );
+    expect(
+      lines.where((String l) => l.contains('analyzer_fix_outputs')),
       isEmpty,
     );
     expect(consumerRaw, contains('# startup --host_jvm_args=-Xmx2g'));

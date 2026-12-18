@@ -1045,6 +1045,8 @@ def _kmod_args(args, request):
     if request.define_file != None:
         args.add("--define-file", request.define_file)
     args.add_all(request.defines, format_each = "-D%s")
+    if getattr(request, "embed_sources", False):
+        args.add("--embed-sources")
     args.add_all(request.extra_frontend_flags)
 
     # A module directory is one argument, not its files: `expand_directories` is off.
@@ -1228,6 +1230,7 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
         defines = options.defines,
         define_file = options.define_file,
         extra_frontend_flags = settings.extra_frontend_flags,
+        embed_sources = getattr(settings, "embed_sources", False),
         scheme = settings.scheme,
         sources = inputs.sources,
         dep_kmods = inputs.dep_kmods,

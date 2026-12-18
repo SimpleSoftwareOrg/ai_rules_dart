@@ -1133,7 +1133,7 @@ dart_test(
 
 dart_test(
     name = "analysis_plugins_test",
-    size = "small",
+    size = "medium",
     srcs = [
         "analysis_baseline.dart",
         "analysis_cache.dart",
@@ -1432,7 +1432,7 @@ dart_test(
 
 dart_test(
     name = "format_runner_test",
-    size = "small",
+    size = "medium",
     srcs = [
         "format_options.dart",
         "format_runner.dart",

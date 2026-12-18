@@ -9,7 +9,7 @@ the `DartKernelLink`, `DartAnalyzerSummary`, `DartAnalyzerSummaryBig`,
 load("@rules_testing//lib:analysis_test.bzl", "analysis_test")
 load("@rules_testing//lib:util.bzl", "util")
 load("//dart:providers.bzl", "DartCompileInfo")
-load("//dart/private:dart_analyze_aspect.bzl", "dart_analyze")
+load("//dart/private:dart_analyze_aspect.bzl", "FORMAT_EXECUTION_REQUIREMENTS", "dart_analyze")
 load("//dart/private:dart_analyzer_summary.bzl", "dart_analyzer_summary")
 load(":pruned_inputs.bzl", "pruned_inputs_settings")
 load(":summaries_flag_test_lib.bzl", "SUMMARIES_FLAG")
@@ -168,6 +168,19 @@ def _format_runs_aot_test_impl(env, target):
         for unwanted in _UNWANTED_SDK_TOOL_OR_SOURCE_NAMES:
             env.expect.that_bool(unwanted in names).equals(False)
 
+def _format_is_singleplex_worker_test_impl(env, target):
+    """Asserts `DartFormat` runs in a singleplex worker, so `--worker_max_instances=DartFormat=N` runs N checks at once.
+
+    Starlark `Action` objects do not expose their execution requirements, so
+    this pins the dict the `DartFormat` action is registered with.
+    """
+    found = [a for a in target.actions if a.mnemonic == "DartFormat"]
+    env.expect.that_int(len(found)).is_greater_than(0)
+    env.expect.that_dict(FORMAT_EXECUTION_REQUIREMENTS).contains_exactly({
+        "supports-workers": "1",
+        "requires-worker-protocol": "proto",
+    })
+
 def aot_tools_test_suite(name):
     """Declares the AOT tool tests.
 
@@ -256,6 +269,13 @@ def aot_tools_test_suite(name):
         attr_values = {"size": "small"},
         config_settings = pruned_inputs_settings(),
         impl = _format_runs_aot_test_impl,
+        target = "//dart/tests/analyze_mode_parity_fixture/consumer:consumer",
+        testing_aspect = _TESTING_ASPECT,
+    )
+    analysis_test(
+        name = name + "_format_is_singleplex_worker",
+        attr_values = {"size": "small"},
+        impl = _format_is_singleplex_worker_test_impl,
         target = "//dart/tests/analyze_mode_parity_fixture/consumer:consumer",
         testing_aspect = _TESTING_ASPECT,
     )

@@ -583,6 +583,7 @@
 @rules_dart//dart:utils.bzl hook_target function
 @rules_dart//dart:utils.bzl hook_target param ctx mandatory
 @rules_dart//dart:utils.bzl kernel_compile_settings function
+@rules_dart//dart:utils.bzl kernel_compile_settings param embed_sources default=False
 @rules_dart//dart:utils.bzl kernel_compile_settings param extra_frontend_flags default=[]
 @rules_dart//dart:utils.bzl kernel_compile_settings param platform_dill default=None
 @rules_dart//dart:utils.bzl kernel_compile_settings param product default=True

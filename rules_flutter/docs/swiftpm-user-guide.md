@@ -100,6 +100,44 @@ Moving both plugins (`firebase_messaging` 17.1.0) pinned
 (`evaluated 5, from cache 10`: a package whose manifests are unchanged is not evaluated again), checked as
 current, and built (32 actions re-run: the packages that changed, and what depends on them).
 
+## App extensions and `extra_products`
+
+An iOS app extension (`ios_extension`) can link SwiftPM products from packages resolved in
+`swiftpm_model.json` using the public hub labels `@<hub>//spm/<package identity>:<product>` (for
+example `@deps//spm/firebase-ios-sdk:FirebaseMessaging`):
+
+```starlark
+swift_library(
+    name = "notification_service_lib",
+    srcs = ["ios/NotificationService/NotificationService.swift"],
+    module_name = "NotificationService",
+    deps = ["@deps//spm/firebase-ios-sdk:FirebaseMessaging"],
+)
+```
+
+When an extension needs a product from a package that a plugin already brings in (for instance,
+`firebase_core` brings in `firebase-ios-sdk` while no plugin asks for `FirebaseMessaging`), declare
+it on `flutter_swiftpm_pin`:
+
+```starlark
+flutter_swiftpm_pin(
+    name = "swiftpm_pin",
+    extra_products = {"firebase-ios-sdk": ["FirebaseMessaging"]},
+)
+```
+
+Then re-run `bazel run //:swiftpm_pin`. `bazel run //:swiftpm_pin -- --check` reports staleness when
+`extra_products` changes, and requesting an unknown product name fails with the package's list of
+known products.
+
+- If the extension uses the same `minimum_os_version` as the app, SwiftPM package targets are built
+  once and shared (`-fapplication-extension` is passed only on the extension's link action). Raising
+  the extension's `minimum_os_version` compiles its dependencies separately for that OS version.
+- Resource bundles on SwiftPM targets flow into the extension's `.appex` bundle; dynamic products
+  are embedded in the app's `Frameworks/` rather than inside the extension.
+- `e2e/ios_spm_model` builds `//:app_with_extension` with a `NotificationService` extension linking
+  `@deps//spm/firebase-ios-sdk:FirebaseMessaging`.
+
 ## Mixed pods and packages
 
 A plugin with a `Package.swift` for iOS goes to `swiftpm_model.json`; one that has only a podspec goes to

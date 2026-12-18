@@ -8,6 +8,7 @@
 #   actions   the count of actions of the app's configuration, per mnemonic, is within actions_budget.txt
 #   build     builds the app into the shared disk cache (the one build of the spec from nothing)
 #   again     the first build repeated, flags (the disk cache too) included, runs exactly one action
+#   extension builds app_with_extension, checks PlugIns/notification_service.appex, bundles, -fapplication-extension, and single-config packages
 #   start     the app starts on the simulator and stays up, and FirebaseCore answers
 # Run it as `bazel run //:check_app -- <check>` (what e2e.yaml does: the e2e runner stages this directory in a
 # temporary folder and starts only bazel) or by hand, `bash check_app.sh <check>`, from a checkout.
@@ -207,8 +208,67 @@ start() {
   grep -F "$code" "$work/log.txt" | head -1 | cut -c1-200
 }
 
-check="${1:?usage: check_app.sh symbols|bundles|closure|actions|build|again|start}"
+extension() {
+  bzl build //:app_with_extension "${flags[@]}" --disk_cache="$disk_cache" > /dev/null 2>&1 || fail "bazel build //:app_with_extension ${flags[*]} failed"
+  local ipa=bazel-bin/app_with_extension.ipa
+  [ -f "$ipa" ] || fail "$ipa does not exist"
+  mkdir "$work/ext_ipa" && unzip -q "$ipa" -d "$work/ext_ipa"
+  local ext_app="$work/ext_ipa/Payload/app_with_extension.app"
+  local appex="$ext_app/PlugIns/notification_service.appex"
+  [ -f "$appex/notification_service" ] || fail "missing $appex/notification_service"
+  echo "extension binary PlugIns/notification_service.appex/notification_service"
+
+  nm "$appex/notification_service" > "$work/ext_nm.txt"
+  grep -q -F -- 'FIRMessagingExtensionHelper' "$work/ext_nm.txt" || fail "extension binary has no FIRMessagingExtensionHelper"
+  echo "extension links FirebaseMessaging"
+
+  # Neither app nor extension links a duplicate dynamic copy of any package library.
+  otool -L "$ext_app/app_with_extension" > "$work/app_otool.txt"
+  otool -L "$appex/notification_service" > "$work/ext_otool.txt"
+  if grep -E 'Firebase|GoogleUtilities|GoogleDataTransport|nanopb|Promises' "$work/app_otool.txt" "$work/ext_otool.txt"; then
+    fail "unexpected dynamic SwiftPM framework linkage"
+  fi
+
+  # Resource bundles from FirebaseMessaging and its transitive dependencies must be in the .appex.
+  for bundle in Firebase_FirebaseCore.bundle Firebase_FirebaseMessaging.bundle nanopb_nanopb.bundle Promises_FBLPromises.bundle; do
+    [ -f "$appex/$bundle/Info.plist" ] || fail "extension missing resource bundle $bundle"
+    echo "extension bundle $bundle"
+  done
+
+  # Each SwiftPM package target is compiled in only one configuration across app and extension.
+  bzl aquery 'deps(//:app_with_extension)' "${flags[@]}" --output=text 2> /dev/null > "$work/ext_aquery.txt"
+  python3 -I - "$work/ext_aquery.txt" << 'PY' || fail "duplicate package builds or missing -fapplication-extension"
+import re, sys
+blocks = open(sys.argv[1]).read().split("\n\n")
+configs_by_target = {}
+ext_link_has_flag = False
+for block in blocks:
+    m_target = re.search(r"^  Target: (.+)$", block, re.M)
+    m_mnem = re.search(r"^  Mnemonic: (.+)$", block, re.M)
+    m_cfg = re.search(r"^  Configuration: (.+)$", block, re.M)
+    if not (m_target and m_mnem and m_cfg):
+        continue
+    target, mnem, cfg = m_target.group(1), m_mnem.group(1), m_cfg.group(1)
+    if mnem in ("ObjcCompile", "CppCompile", "SwiftCompile", "CppArchive") and "swift_" in target:
+        configs_by_target.setdefault(target, set()).add(cfg)
+    if mnem == "ObjcLink" and target == "//:notification_service" and "-fapplication-extension" in block:
+        ext_link_has_flag = True
+dups = {t: sorted(cs) for t, cs in configs_by_target.items() if len(cs) > 1}
+if dups:
+    print("DUPLICATE package configurations:", dups, file=sys.stderr)
+    sys.exit(1)
+if not configs_by_target:
+    print("no swift_ compile/archive actions found", file=sys.stderr)
+    sys.exit(1)
+if not ext_link_has_flag:
+    print("missing -fapplication-extension on //:notification_service ObjcLink", file=sys.stderr)
+    sys.exit(1)
+print(f"single configuration for {len(configs_by_target)} SwiftPM targets; -fapplication-extension set on extension link")
+PY
+}
+
+check="${1:?usage: check_app.sh symbols|bundles|closure|actions|build|again|extension|start}"
 case "$check" in
-  symbols | bundles | closure | actions | build | again | start) "$check" ;;
-  *) fail "unknown check $check (symbols|bundles|closure|actions|build|again|start)" ;;
+  symbols | bundles | closure | actions | build | again | extension | start) "$check" ;;
+  *) fail "unknown check $check (symbols|bundles|closure|actions|build|again|extension|start)" ;;
 esac
