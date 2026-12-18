@@ -283,6 +283,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `package_deps` (parameter)
 - `pub` (module extension)
   - tag `from_lock`
+    - `build_runner_aot` (attribute)
     - `hook_data` (attribute)
     - `hook_network` (attribute)
     - `isolated` (attribute)

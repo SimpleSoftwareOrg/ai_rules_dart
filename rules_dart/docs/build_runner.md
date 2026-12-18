@@ -17,7 +17,12 @@ the same bytes as `dart run build_runner build`.
   a package that depends on `build`, `build_config` or `source_gen` and whose
   whole dependency closure is in the lock. Its entry point is written from those
   packages' `build.yaml`, as `build_runner` writes
-  `.dart_tool/build/entrypoint/build.dart`. rules_dart names no builder.
+  `.dart_tool/build/entrypoint/build.dart`. rules_dart names no builder. By
+  default the runner compiles as a JIT `kernel` (`build_runner_aot = False`),
+  which supports builders using `dart:mirrors`; pass
+  `build_runner_aot = True` on `pub.from_lock()` to compile ahead of time
+  (`aot-snapshot`) for lower worker memory use when no builder requires
+  `dart:mirrors`.
 - The action runs as a persistent worker (mnemonic `DartBuildRunner`). The
   worker keeps `build_runner`'s build state per target, so an edit rebuilds only
   what `build_runner watch` would rebuild.
@@ -66,8 +71,12 @@ use_repo(pub, "pub_deps")
 The hub then has:
 
 - `@pub_deps//build_runner`: the runner, for `dart_build_runner.runner`;
-- `@pub_deps//build_runner:runner`: the runner binary, for
-  `build_runner_sdk_summary.runner`;
+- `@pub_deps//build_runner:runner`: the runner executable, for
+  `build_runner_sdk_summary.runner` (`compile_mode = "kernel"` with its
+  launcher by default, or `runner.aot` behind a launcher when
+  `build_runner_aot = True` is set on `pub.from_lock()`, where
+  `DefaultInfo.files` holds `runner.aot` and `DefaultInfo.executable` /
+  `files_to_run` runs the launcher);
 - `@pub_deps//:package_graph.json`: the lock's package graph, in the shape of
   pub's `.dart_tool/package_graph.json`.
 
@@ -516,6 +525,11 @@ Other checks:
   2.16.1 (`rules_dart/e2e/build_runner`) and 2.17.1 (`rules_flutter/e2e/build_runner`).
   With `analyzer` 14.5 or later, take `build_runner` 2.16.2 or later: 2.16.1
   itself does not compile with those.
+- By default (`build_runner_aot = False`), the runner compiles as a JIT
+  `kernel` so builders that use `dart:mirrors` work out of the box; set
+  `build_runner_aot = True` on `pub.from_lock()` in `MODULE.bazel` to compile
+  that hub's runner ahead of time (`aot-snapshot`) for lower worker RAM when
+  no builder in the lock requires `dart:mirrors`.
 - Targets share analysis with `build_runner` 2.16.1, 2.16.2 and 2.17.1 together
   with `analyzer` 14.1.0 or 14.3.0 to 14.7.0. Each worker keeps up to 512 MB of
   it per SDK summary.

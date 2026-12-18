@@ -119,7 +119,19 @@ ${[for (final name in dependencies) '  $name: any\n'].join()}dev_dependencies:
 
   String _runfile(String variable) => _runfilesOf(variable).single;
 
-  String get _runner => _runfile(runnerEnv);
+  String get _runner {
+    final path = _runfile(runnerEnv);
+    if (path.endsWith('.aot')) {
+      final ext = Platform.isWindows ? '.bat' : '.sh';
+      final launcher = File('${path.substring(0, path.length - 4)}$ext');
+      if (launcher.existsSync()) return launcher.path;
+      throw StateError(
+        '$runnerEnv points to the raw AOT snapshot $path, '
+        'and no sibling launcher ${launcher.path} is present.',
+      );
+    }
+    return path;
+  }
 
   late final List<String> _extraInputFiles = [
     for (final envVar in inputPackages) ..._runfilesOf(envVar),
