@@ -50,7 +50,7 @@ enum StockFlutterSource {
   /// Workspace `flutter.toolchain(local_path = ...)` SDK.
   localPath('local_path');
 
-  StockFlutterSource(this.label);
+  const StockFlutterSource(this.label);
 
   /// Human-readable label for logs.
   final String label;
