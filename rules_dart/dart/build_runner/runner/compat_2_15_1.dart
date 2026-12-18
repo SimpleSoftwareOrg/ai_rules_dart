@@ -35,3 +35,16 @@ Iterable<GlobId> evaluatedGlobs(BuildResult result) => {
       in result.buildState?.actualStepResults ?? const <BuildStepResult>[])
     ...step.globsEvaluated,
 };
+
+/// Returns every asset ID read or matched during the build that produced [result].
+Iterable<AssetId> readOrMatchedAssets(BuildResult result) {
+  final buildState = result.buildState;
+  if (buildState == null) return const [];
+  return {
+    for (final id in buildState.sources)
+      if (!buildState.isUnreadSource(id)) id,
+    for (final step in buildState.actualStepResults) ...step.inputs,
+    for (final globId in evaluatedGlobs(result))
+      ...?buildState.globResultFor(globId)?.results,
+  };
+}

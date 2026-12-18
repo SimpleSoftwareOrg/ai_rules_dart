@@ -2,7 +2,7 @@ schema: mivr-e2e-spec/1
 commands:
   - name: test
     run: bazel test --test_output=errors //...
-    min_tests_executed: 45
+    min_tests_executed: 46
   - name: root_dbg_build
     run: bazel build -c dbg //:gen
   - name: root_opt_build
@@ -194,3 +194,40 @@ commands:
   - name: aot_runner_opt_in_worker_test
     run: bazel test --test_output=errors //worker:kept_state_own_analysis_test
     min_tests_executed: 1
+  - name: unused_dep_file_seed
+    run: bazel build //pkgs/transitive_model:gen
+    write_files:
+      pkgs/transitive_core/lib/unused_helper.dart: "int unusedHelperValue = 1;\n"
+  - name: unused_dep_file_edit_no_rerun
+    run: bazel build --subcommands //pkgs/transitive_model:gen
+    write_files:
+      pkgs/transitive_core/lib/unused_helper.dart: "int unusedHelperValue = 2;\n"
+    expect:
+      output_not_contains:
+        - "Running build_runner builders for //pkgs/transitive_model:gen"
+  - name: dep_outlines_seed_body_fn
+    run: bazel build --@rules_dart//dart:build_runner_dep_outlines=true //pkgs/transitive_model:gen
+    replace_in_files:
+      pkgs/transitive_core/lib/core.dart:
+        - find: "mixin Titled {"
+          replace: "String helperLabel(int n) => 'v1 $n';\n\nmixin Titled {"
+  - name: dep_outlines_body_edit_no_rerun
+    run: bazel build --@rules_dart//dart:build_runner_dep_outlines=true --subcommands //pkgs/transitive_model:gen
+    replace_in_files:
+      pkgs/transitive_core/lib/core.dart:
+        - find: "String helperLabel(int n) => 'v1 $n';"
+          replace: "String helperLabel(int n) {\n  return 'v2 much longer body $n';\n}"
+    expect:
+      output_contains:
+        - "Outlining Dart dependency //pkgs/transitive_core:transitive_core"
+      output_not_contains:
+        - "Running build_runner builders for //pkgs/transitive_model:gen"
+  - name: dep_outlines_signature_edit_reruns
+    run: bazel build --@rules_dart//dart:build_runner_dep_outlines=true --subcommands //pkgs/transitive_model:gen
+    replace_in_files:
+      pkgs/transitive_core/lib/core.dart:
+        - find: "  String title = '';"
+          replace: "  String title = '';\n  String subtitle = '';"
+    expect:
+      output_contains:
+        - "Running build_runner builders for //pkgs/transitive_model:gen"

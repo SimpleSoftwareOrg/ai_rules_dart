@@ -22,6 +22,7 @@ load("//dart/build_runner/private:build_runner.bzl", "PackageDepsInfo", "build_r
 load("//dart/build_runner/private:versions.bzl", "compat_for_build_runner", "shares_analysis")
 load("//dart/internal:utils.bzl", "dart_package_identity")
 load("//dart/private:dart_info.bzl", "dart_info", "dart_info_no_package")
+load(":pruned_inputs.bzl", "pruned_inputs_settings")
 
 visibility(["//dart/tests/..."])
 
@@ -230,7 +231,10 @@ def _explicit_srcs_test_impl(ctx):
     asserts.false(env, any([p.endswith("/main.dart") for p in inputs]), "explicit srcs must not be widened: %s" % inputs)
     return analysistest.end(env)
 
-_explicit_srcs_test = analysistest.make(_explicit_srcs_test_impl)
+_explicit_srcs_test = analysistest.make(
+    _explicit_srcs_test_impl,
+    config_settings = pruned_inputs_settings(),
+)
 
 def _default_srcs_test_impl(ctx):
     env = analysistest.begin(ctx)
@@ -240,7 +244,47 @@ def _default_srcs_test_impl(ctx):
     asserts.true(env, any([p.endswith("/main.dart") for p in inputs]), "omitted srcs must default to package glob: %s" % inputs)
     return analysistest.end(env)
 
-_default_srcs_test = analysistest.make(_default_srcs_test_impl)
+_default_srcs_test = analysistest.make(
+    _default_srcs_test_impl,
+    config_settings = pruned_inputs_settings(),
+)
+
+def _dep_inputs_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    action = [a for a in target.actions if a.mnemonic == "DartBuildRunner"][0]
+    outputs = [f.basename for f in action.outputs.to_list()]
+    asserts.true(
+        env,
+        any([o.endswith(".build_runner.unused_inputs") for o in outputs]),
+        "DartBuildRunner must declare unused_inputs_list output, got %s" % outputs,
+    )
+    inputs = [f.short_path for f in action.inputs.to_list()]
+    has_outline = any([p.endswith("dep_pkg.bro/lib/dep.dart") for p in inputs])
+    has_raw = any([p.endswith("dep_pkg/lib/dep.dart") for p in inputs])
+    if ctx.attr.expect_outlines:
+        asserts.true(env, has_outline, "expected dep outline input in %s" % inputs)
+        asserts.false(env, has_raw, "expected raw dep source excluded in %s" % inputs)
+    else:
+        asserts.true(env, has_raw, "expected raw dep source in %s" % inputs)
+        asserts.false(env, has_outline, "expected no dep outline input in %s" % inputs)
+    return analysistest.end(env)
+
+_DEP_INPUTS_ATTRS = {
+    "expect_outlines": attr.bool(mandatory = True),
+}
+
+_dep_raw_default_test = analysistest.make(
+    _dep_inputs_test_impl,
+    attrs = _DEP_INPUTS_ATTRS,
+    config_settings = pruned_inputs_settings(),
+)
+
+_dep_outlines_flag_test = analysistest.make(
+    _dep_inputs_test_impl,
+    attrs = _DEP_INPUTS_ATTRS,
+    config_settings = pruned_inputs_settings({str(Label("//dart:build_runner_dep_outlines")): True}),
+)
 
 def _runner_aot_test_impl(ctx):
     env = analysistest.begin(ctx)
@@ -317,6 +361,30 @@ def build_runner_config_test_suite(name):
     _root_excluded_test(name = name + "_root_excluded", size = "small")
     _explicit_srcs_test(name = name + "_explicit_srcs", target_under_test = _FIXTURE + ":gen", size = "small")
     _default_srcs_test(name = name + "_default_srcs", target_under_test = _FIXTURE + ":gen_default_srcs", size = "small")
+    _dep_raw_default_test(
+        name = name + "_dep_raw_default",
+        expect_outlines = False,
+        size = "small",
+        target_under_test = _FIXTURE + ":gen_with_dep",
+    )
+    _dep_outlines_flag_test(
+        name = name + "_dep_outlines_flag",
+        expect_outlines = True,
+        size = "small",
+        target_under_test = _FIXTURE + ":gen_with_dep",
+    )
+    _dep_raw_default_test(
+        name = name + "_dep_outlines_attr",
+        expect_outlines = True,
+        size = "small",
+        target_under_test = _FIXTURE + ":gen_with_dep_outlines",
+    )
+    _dep_outlines_flag_test(
+        name = name + "_dep_outlines_opt_out",
+        expect_outlines = False,
+        size = "small",
+        target_under_test = _FIXTURE + ":gen_with_dep_opt_out",
+    )
     native.test_suite(
         name = name,
         tests = [
@@ -333,6 +401,10 @@ def build_runner_config_test_suite(name):
                 "_root_excluded",
                 "_explicit_srcs",
                 "_default_srcs",
+                "_dep_raw_default",
+                "_dep_outlines_flag",
+                "_dep_outlines_attr",
+                "_dep_outlines_opt_out",
             )
         ],
     )

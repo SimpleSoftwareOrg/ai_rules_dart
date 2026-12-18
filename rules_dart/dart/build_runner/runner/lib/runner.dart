@@ -22,7 +22,11 @@
 ///   --package-graph <path>          the lock's package graph, as pub writes
 ///                                   `.dart_tool/package_graph.json`
 ///   --sdk-summary <path>            the SDK summary the analyzer uses
-///   --in <path>                     a declared input
+///   --in <path>                     a declared input (never pruned)
+///   --dep-in <path>                 a dependency input eligible for
+///                                   `--unused-inputs-out`
+///   --outline-dir <name>=<dir>      an outline root directory for package <name>
+///   --unused-inputs-out <path>      writes unused `--dep-in` paths for Bazel
 ///   --out <asset path>=<path>       a declared output of the package
 ///   --undeclared <asset path>       a file of the package that is not an
 ///                                   input; a builder glob that could see it
@@ -135,8 +139,12 @@ class _Request {
   String? embedder;
   final List<String> embedderYamls = [];
   final packageDirs = <_PackageDir>[];
+  final outlineDirs = <_PackageDir>[];
   final languageVersions = <String, String>{};
   final inputs = <String>[];
+  final keepInputs = <String>{};
+  final depInputs = <String, String>{};
+  String? unusedInputsOut;
   final outputs = <String, String>{};
   final undeclared = <String>[];
 
@@ -166,7 +174,18 @@ class _Request {
 
       switch (a) {
         case '--in':
-          r.inputs.add(abs(next()));
+          final path = abs(next());
+          r.inputs.add(path);
+          r.keepInputs.add(path);
+          continue;
+        case '--dep-in':
+          final raw = next();
+          final path = abs(raw);
+          r.inputs.add(path);
+          r.depInputs[path] = raw;
+          continue;
+        case '--unused-inputs-out':
+          r.unusedInputsOut = abs(next());
           continue;
         case '--out':
           final kv = next();
@@ -208,6 +227,14 @@ class _Request {
           }
           r.packageDirs.add(_PackageDir(parts[0], abs(parts[1])));
           if (parts[2].isNotEmpty) r.languageVersions[parts[0]] = parts[2];
+        case '--outline-dir':
+          final eq = value.indexOf('=');
+          if (eq <= 0 || eq == value.length - 1) {
+            throw ArgumentError('--outline-dir wants <name>=<dir>');
+          }
+          r.outlineDirs.add(
+            _PackageDir(value.substring(0, eq), abs(value.substring(eq + 1))),
+          );
         case '--dep':
           final parts = value.split('=');
           if (parts.length != 2)
@@ -616,6 +643,11 @@ class _Runner {
       return false;
     }
 
+    state.recordTouched(model);
+    if (request.unusedInputsOut != null) {
+      _writeUnusedInputs(request, model, result, state);
+    }
+
     // Never keep worker state when a target ran unfiltered or read outputs from
     // disk, so leftover files on disk cannot leak into subsequent builds and
     // skipped incremental steps cannot omit disk-written files.
@@ -731,6 +763,11 @@ class _PackageModel {
     for (final d in request.packageDirs) {
       if (d.package == root) continue;
       addDir(d.package, d.dir);
+    }
+    for (final d in request.outlineDirs) {
+      if (d.package == root) continue;
+      final list = dirs.putIfAbsent(d.package, () => []);
+      if (!list.contains(d.dir)) list.add(d.dir);
     }
 
     // Each input belongs to the package with the longest matching directory.
@@ -929,6 +966,10 @@ class _TargetState {
   Map<String, AssetId> assets;
 
   final Map<String, String> packagePaths;
+
+  /// Assets and raw disk paths read or matched during this target's kept state.
+  final touchedAssets = <AssetId>{};
+  final touchedRawPaths = <String>{};
 
   _TargetState._(
     this.signature,
@@ -1133,6 +1174,15 @@ class _TargetState {
     final first = a.toSet();
     final second = b.toSet();
     return first.length == second.length && first.containsAll(second);
+  }
+
+  void recordTouched(_PackageModel model) {
+    for (final diskPath in fs.touchedDiskPaths) {
+      touchedRawPaths.add(diskPath);
+      final asset = model.assets[diskPath];
+      if (asset != null) touchedAssets.add(asset);
+    }
+    fs.touchedDiskPaths.clear();
   }
 
   /// Points [fs] and the asset finder's [assetsByPackage] at the declared
@@ -1719,6 +1769,9 @@ class _DeclaredFilesystem implements Filesystem {
   /// a path spelled another way than the declared one finds nothing here.
   final List<String> misses = [];
 
+  /// Disk paths whose bytes were read since the last flush.
+  final Set<String> touchedDiskPaths = {};
+
   /// A sample of the declared paths, to read [misses] against.
   List<String> get declared => [
     ..._disk.keys.where((k) => k.endsWith('.dart')).take(5),
@@ -1773,6 +1826,7 @@ class _DeclaredFilesystem implements Filesystem {
       _miss(path);
       throw FileSystemException('not a declared input', path);
     }
+    touchedDiskPaths.add(d);
     return File(d).readAsBytesSync();
   }
 
@@ -1805,6 +1859,44 @@ class _DeclaredFilesystem implements Filesystem {
     String contents, {
     Encoding encoding = utf8,
   }) => writeAsBytesSync(path, encoding.encode(contents));
+}
+
+/// Writes dependency inputs that this build never read or matched to
+/// `--unused-inputs-out`, so Bazel skips re-running when they are edited.
+void _writeUnusedInputs(
+  _Request request,
+  _PackageModel model,
+  BuildResult result,
+  _TargetState state,
+) {
+  final out = File(request.unusedInputsOut!);
+  out.parent.createSync(recursive: true);
+  if (result.buildState == null) {
+    out.writeAsStringSync('');
+    return;
+  }
+  final usedAssets = <AssetId>{
+    ...readOrMatchedAssets(result),
+    ...state.touchedAssets,
+  };
+  final configPattern = RegExp(r'^build(\.[^/]+)?\.yaml$');
+  final unused = <String>[];
+  for (final entry in request.depInputs.entries) {
+    final absPath = entry.key;
+    if (request.keepInputs.contains(absPath)) continue;
+    if (state.touchedRawPaths.contains(absPath)) continue;
+    final id = model.assets[absPath];
+    if (id != null) {
+      if (id.package == model.root) continue;
+      if (id.path == 'pubspec.yaml' || configPattern.hasMatch(id.path)) {
+        continue;
+      }
+      if (usedAssets.contains(id)) continue;
+    }
+    unused.add(entry.value);
+  }
+  unused.sort();
+  out.writeAsStringSync(unused.isEmpty ? '' : '${unused.join('\n')}\n');
 }
 
 /// Collects what `build_runner` prints, so the worker protocol on stdout stays

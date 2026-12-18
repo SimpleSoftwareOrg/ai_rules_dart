@@ -80,6 +80,7 @@ dart_binary(
         ("kept_state_own_analysis_test", "kept_state_test.dart", "own_analysis", "per target"),
         ("kept_state_2_15_1_test", "kept_state_test.dart", "br_2_15_1", "per target"),
         ("undeclared_dep_test", "undeclared_dep_test.dart", "pub_deps", "shared between targets"),
+        ("unused_inputs_test", "unused_inputs_test.dart", "pub_deps", "shared between targets"),
     ]
 ]
 

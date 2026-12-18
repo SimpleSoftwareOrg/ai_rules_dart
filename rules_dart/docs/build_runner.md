@@ -30,11 +30,23 @@ the same bytes as `dart run build_runner build`.
   below them, for the versions of `build_runner` and `analyzer` known to allow
   it. Any other lock builds the same files, only more slowly; see
   [Limits](#limits).
-- An edit in a package runs the builders of every target above it, also when
-  only a function body changed. A builder may read any part of a library, and
+- By default, an edit in a package runs the builders of every target above it,
+  also when only a function body changed, while unread dependency files and
+  resources are reported via `unused_inputs_list` so edits to unread files do
+  not re-run the generator. A builder may read any part of a library, and
   `json_serializable`, for one, orders inherited fields by their position in
-  their files, which such an edit moves. Without the run, the file could differ
+  their files, which a body edit moves. Without the run, the file could differ
   from the one `build_runner` writes.
+- **Experimental opt-in (`--@rules_dart//dart:build_runner_dep_outlines=true` or
+  `dep_outlines = True`)**: first-party dependency `.dart` sources pass through
+  body-stripped outlines (`DartBuildRunnerOutline`), so a body-only edit in a
+  dependency produces the same outline and does not re-run `DartBuildRunner`,
+  while signature, annotation, `const`, and directive edits still do. Do not
+  enable it for targets whose builders read dependency bodies (such as
+  `drift_dev` reading a `Table` in a dependency package) or require exact
+  source character offsets in dependencies (`json_serializable` ordering
+  inherited fields across files); use `dep_outlines = False` on those targets
+  when enabling the flag workspace-wide.
 - Outputs are byte-equal to `dart run build_runner build`.
   `e2e/build_runner` checks this against checked-in references in
   `e2e/build_runner/reference`.
@@ -135,6 +147,7 @@ targets:
 | `sdk_summary`       | A `build_runner_sdk_summary`, for a package that imports Flutter. Defaults to the runner's plain Dart one.                                                                                                                            |
 | `build_runner_args` | `build_runner build` flags: `--release`, `--define=<builder>=<option>=<value>`, `--config=<name>`.                                                                                                                                    |
 | `checked_in`        | Default `False`. When `True`, `outs` stay checked in as source files, the builder writes to `<name>.generated/<out>`, and the macro adds `<name>.check` beside `<name>.update`.                                                       |
+| `dep_outlines`      | Experimental. Default `None` (follows `--@rules_dart//dart:build_runner_dep_outlines`, `False` by default). `True` passes body-stripped outlines for first-party dependencies; `False` opts out when the flag is enabled.             |
 
 Common attributes (`visibility`, `tags`, ...) work as usual.
 

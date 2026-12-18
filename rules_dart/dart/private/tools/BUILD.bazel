@@ -642,6 +642,20 @@ dart_test(
 )
 
 dart_binary(
+    name = "build_runner_outline",
+    code_assets_from_deps = False,
+    compile_mode = "kernel",
+    launcher = True,
+    main = "build_runner_outline.dart",
+    modular_kernel = False,
+    visibility = ["//dart:__subpackages__"],
+    deps = [
+        ":worker_protocol",
+        "@ext_pub_deps//:analyzer",
+    ],
+)
+
+dart_binary(
     name = "format_runner",
     srcs = [
         "format_options.dart",
@@ -1455,6 +1469,21 @@ dart_test(
         "@ext_pub_deps//:pub_semver",
         "@ext_pub_deps//:test",
         "@ext_pub_deps//:yaml",
+    ],
+)
+
+dart_test(
+    name = "build_runner_outline_test",
+    size = "small",
+    srcs = ["build_runner_outline.dart"],
+    data = [":build_runner_outline"],
+    env = {"OUTLINE_TOOL": "$(rlocationpath :build_runner_outline)"},
+    main = "build_runner_outline_test.dart",
+    deps = [
+        ":worker_protocol",
+        "//dart/runfiles",
+        "@ext_pub_deps//:analyzer",
+        "@ext_pub_deps//:test",
     ],
 )
 

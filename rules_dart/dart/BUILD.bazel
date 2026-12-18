@@ -237,6 +237,20 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
+# Experimental. Opt-in: when true, `dart_build_runner` receives body-stripped
+# outline copies of first-party dependency `.dart` files instead of full
+# dependency sources, so a body-only edit in a dependency does not re-run
+# `DartBuildRunner`. Off by default because builders that read dependency bodies
+# (such as `drift_dev` reading `Table` getters) or depend on exact character
+# offsets in dependency files (`json_serializable` ordering inherited fields
+# across files) can fail or change output; a target with `dep_outlines = False`
+# opts out when the flag is on.
+bool_flag(
+    name = "build_runner_dep_outlines",
+    build_setting_default = False,
+    visibility = ["//visibility:public"],
+)
+
 # Experimental. The worker `dart_analyze` runs on supported SDKs (3.13 to 3.14,
 # bounded by `ANALYZER_MIN_LANGUAGE_VERSION` and
 # `ANALYZER_MAX_LANGUAGE_VERSION`) in both summary and full-source modes:
