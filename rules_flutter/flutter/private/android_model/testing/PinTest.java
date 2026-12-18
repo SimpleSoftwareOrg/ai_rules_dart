@@ -6,9 +6,12 @@
 package rules_flutter.android;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.List;
 import java.util.Properties;
 import java.util.concurrent.TimeUnit;
@@ -284,15 +287,31 @@ public final class PinTest {
     expect("a copy a killed write left is removed", !Files.exists(PinVersion.partialOf(file)));
     expect("a copy a killed write left does not change the file", java.util.Arrays.equals(Files.readAllBytes(file), original));
 
-    // A killed run's backup is renamed back too.
+    // A killed run's backup is recovered atomically too. Hold an open fd on
+    // the marked inode across recovery so POSIX filesystems cannot free and
+    // immediately reuse that inode number on a later `replace(...)`.
     Path ready = dir.resolve("ready");
     Process killed = child("--hold", file, ready);
     await(ready);
     killed.destroyForcibly().waitFor();
     Object marked = inode(file);
-    PinVersion.open(file).close();
-    expect("after a killed run: the backup is renamed into place", marked == null || !marked.equals(inode(file)));
+    try (FileChannel held = marked != null ? FileChannel.open(file, StandardOpenOption.READ) : null) {
+      PinVersion.open(file).close();
+      expect("after a killed run: the backup is renamed into place", marked == null || !marked.equals(inode(file)));
+      if (held != null) {
+        ByteBuffer buf = ByteBuffer.allocate((int) held.size());
+        while (buf.hasRemaining() && held.read(buf) >= 0) {}
+        expect(
+            "after a killed run: the unlinked inode keeps the markers",
+            new String(buf.array(), StandardCharsets.ISO_8859_1).contains(PinVersion.CODE_MARKER));
+      }
+    }
     expect("after a killed run: the same bytes", java.util.Arrays.equals(Files.readAllBytes(file), original));
+    expect(
+        "after a killed run: no backup or copy left behind",
+        !Files.exists(PinVersion.backupOf(file))
+            && !Files.exists(PinVersion.markedOf(file))
+            && !Files.exists(PinVersion.partialOf(file)));
   }
 
   /** The warning when the pin has a version code of its own and the app's Gradle file reads the key itself. */

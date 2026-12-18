@@ -1,0 +1,26 @@
+# Bazel settings for the local edit loop (edit a file, rebuild, repeat) and
+# local macOS/iOS builds. They are opt-in: each applies only under
+# `--config=dev`, leaving CI and remote builds untouched.
+#
+# Import it from your own `.bazelrc` (after `rules_dart`'s `dev.bazelrc` if
+# you use it):
+#
+#   import %workspace%/path/to/rules_flutter/flutter/dev.bazelrc
+#
+# For a module dependency, copy `flutter/dev.bazelrc` into your repository (or
+# add the line below to your gitignored `.bazelrc.user`), and build with
+# `bazel build --config=dev //:app`, or put `build --config=dev` in
+# `.bazelrc.user`. Do not use `--config=dev` on CI or with remote execution:
+# `--strategy=ObjcCompile=local` runs Objective-C compiles outside the sandbox
+# so Clang's implicit module cache survives between actions.
+#
+# Only settings with a paired A/B measurement against the same command without
+# them are listed here; `flutter/tests/dev_bazelrc_test` enforces this.
+
+# Keep Clang's implicit Objective-C module cache (`_objc_module_cache`)
+# across `ObjcCompile` actions instead of discarding it when each sandboxed
+# action finishes. Measured on macOS (Xcode 26.6, Flutter 3.47.7, 3 CPUs):
+#   - Objective-C plugin edit (`e2e/ios_path_plugin`, 12 pairs): 5.62 -> 3.44 s (-39.7%)
+#   - Clean Objective-C pods (`e2e/ios_pods`, 62 ObjcCompile, 8 pairs): 41.94 -> 7.78 s (-82.1%)
+# Clear the cache with `bazel clean` if a stale module ever causes errors.
+build:dev --strategy=ObjcCompile=local

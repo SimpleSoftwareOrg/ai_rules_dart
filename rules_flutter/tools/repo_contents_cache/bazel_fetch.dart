@@ -4,6 +4,8 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'cache_check.dart';
+
 /// How to reach Bazel and which caches the fetches share.
 typedef FetchConfig = ({
   String bazel,
@@ -46,42 +48,33 @@ String? fetchInto(FetchConfig config, String outputBase, List<String> repos) {
       '${result.stderr}';
 }
 
-/// The canonical repo names for the requested ones, or the first failure.
-typedef ResolvedRepos = ({Map<String, String> canonical, String? error});
-
 /// Maps each name in [repos] to its canonical repo directory name.
 ///
 /// A name written `@@canonical` is taken as is; an apparent name is looked up
-/// in the main repository's mapping (`bazel mod dump_repo_mapping ""`).
+/// in the main repository's mapping (`bazel mod dump_repo_mapping ""`) and,
+/// when absent there, in `android_model`, `rules_flutter`, and `rules_dart`.
 /// Returns the error text for the first name it cannot resolve in `error`.
 ResolvedRepos resolveRepos(
   FetchConfig config,
   String outputBase,
   List<String> repos,
 ) {
-  Map<String, Object?>? mapping;
-  final canonical = <String, String>{};
-  for (final repo in repos) {
-    if (repo.startsWith('@@')) {
-      canonical[repo] = repo.substring(2);
-      continue;
-    }
-    mapping ??= _dumpMapping(config, outputBase);
-    final Object? name = mapping?[repo.replaceFirst('@', '')];
-    if (name is! String) {
-      return (canonical: canonical, error: 'cannot resolve repo $repo');
-    }
-    canonical[repo] = name;
-  }
-  return (canonical: canonical, error: null);
+  return resolveRepoNames(
+    repos,
+    (String repo) => _dumpMapping(config, outputBase, repo),
+  );
 }
 
-Map<String, Object?>? _dumpMapping(FetchConfig config, String outputBase) {
+Map<String, Object?>? _dumpMapping(
+  FetchConfig config,
+  String outputBase, [
+  String repo = '',
+]) {
   final ProcessResult result = runBazel(config, <String>[
     ...startupOptions(outputBase),
     'mod',
     'dump_repo_mapping',
-    '',
+    repo,
   ]);
   if (result.exitCode != 0) return null;
   for (final String line in const LineSplitter().convert(

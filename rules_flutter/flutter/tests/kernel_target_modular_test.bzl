@@ -1,9 +1,10 @@
-"""A debug `flutter_kernel_target` whose closure holds the registrant twin compiles modularly.
+"""A debug `flutter_kernel_target` compiles modularly, with `flutter` compiled once carrying the registrant define.
 
-The entry module carries the staged registrant, and the link uses the twin in place of the plain SDK
-`flutter` module. A define stays modular: it is the configuration of the target's `deps`, so every
-dependency module compiles with it, and so does the entry. A closure without `flutter` (so without the
-twin, and with no plugin) links its modules too, and stages nothing at the constant layout.
+The entry module carries the staged registrant, and the link uses the SDK `flutter` module directly.
+A define stays modular: it is the configuration of the target's `deps`, so every dependency module compiles
+with it, and so does the entry. A closure without `flutter` (so with no plugin) links its modules too,
+and stages nothing at the constant layout. A `dart_library`'s own module and its Flutter module compile
+with one `env`, so they share one `DartKernel` worker key.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
@@ -31,7 +32,7 @@ def _has_output(action, suffix):
     return any([f.basename.endswith(suffix) for f in action.outputs.to_list()])
 
 def assert_kernel_target_dbg_modular(env):
-    """Asserts a debug non-AOT `flutter_kernel_target` with the twin registers modules and one link.
+    """Asserts a debug non-AOT `flutter_kernel_target` with `flutter` registers modules and one link.
 
     Args:
         env: The analysis test environment.
@@ -47,8 +48,8 @@ def assert_kernel_target_dbg_modular(env):
             asserts.true(env, any([p.endswith(suffix) for p in paths]), "entry compiles %s: %s" % (suffix, paths))
     if links:
         paths = _paths(links[0])
-        asserts.true(env, any([".flutter_registrant.kmod" in p for p in paths]), "the link uses the twin: %s" % paths)
-        asserts.false(env, any([".flutter.flutter.kmod" in p for p in paths]), "the link drops the plain SDK module")
+        asserts.true(env, any(["/flutter.flutter.kmod" in p or "/flutter.app_debug" in p for p in paths]), "the link uses the SDK flutter module: %s" % paths)
+        asserts.false(env, any([".flutter_registrant." in p for p in paths]), "no registrant twin is linked: %s" % paths)
 
 def _no_flutter_impl(ctx):
     """A closure without `flutter` (so no twin, and no plugin) links its modules, with nothing at the constant layout."""
@@ -88,10 +89,19 @@ def _source_reach_impl(ctx):
     reading = [a for a in modules if any([p.endswith("registrant_twin_fixture/app/lib/app.dart") for p in _paths(a)])]
     names = sorted([[f.basename for f in a.outputs.to_list() if f.basename.endswith(".kmod")][0] for a in reading])
     asserts.equals(env, ["app.flutter.kmod"], names, "only the edited package's module reads its sources")
+    reading_flutter = {
+        f.path: f.basename
+        for a in modules
+        if any(["registrant_twin_fixture/flutter/lib/flutter.dart" in arg for arg in a.argv])
+        for f in a.outputs.to_list()
+        if f.basename.endswith(".kmod")
+    }
+    asserts.equals(env, ["flutter.flutter.kmod"], sorted(reading_flutter.values()), "the SDK flutter package compiles once, with no twin")
     link = _by_mnemonic(env, "DartKernelLink")[0]
     asserts.false(env, any(["app.dart" in p for p in _paths(link)]), "the link reads modules, not sources")
-    plain = [p for p in _paths(link) if p.endswith("flutter.flutter.kmod")]
-    asserts.equals(env, [], plain, "the plain SDK module is not linked")
+    linked_flutter = [p for p in _paths(link) if p.endswith("/flutter.flutter.kmod")]
+    asserts.equals(env, 1, len(linked_flutter), "the single SDK flutter module is linked: %s" % linked_flutter)
+    asserts.false(env, any([".flutter_registrant." in p for p in _paths(link)]), "no registrant twin is linked")
     return analysistest.end(env)
 
 def _define_modular_impl(ctx):
@@ -107,7 +117,25 @@ def _define_modular_impl(ctx):
         asserts.true(env, "-DA=1" in action.argv, "%s compiles with the define: %s" % (name, action.argv))
     return analysistest.end(env)
 
+def _one_worker_key_impl(ctx):
+    """A Dart dependency's own module and its Flutter module compile with one `env`, so one worker key."""
+    env = analysistest.begin(ctx)
+    actions = analysistest.target_under_test(env)[_ActionsInfo].actions
+    modules = [a for a in actions if a.mnemonic == "DartKernel"]
+    flutter = [a for a in modules if _has_output(a, ".flutter.kmod") or _has_output(a, ".flutter_entry.kmod")]
+    dart = [a for a in modules if a not in flutter]
+    asserts.true(env, len(flutter) > 0, "registers Flutter modules")
+    asserts.true(env, len(dart) > 0, "registers the dart_library's own module")
+    envs = {str(sorted(a.env.items())): True for a in modules}
+    asserts.equals(env, 1, len(envs), "Dart and Flutter modules share one env: %s" % envs.keys())
+    return analysistest.end(env)
+
 _no_flutter_test = analysistest.make(_no_flutter_impl, config_settings = _DBG)
+_one_worker_key_test = analysistest.make(
+    _one_worker_key_impl,
+    config_settings = _DBG,
+    extra_target_under_test_aspects = [_inspect_aspect],
+)
 _define_modular_test = analysistest.make(
     _define_modular_impl,
     config_settings = _DBG,
@@ -147,10 +175,18 @@ def kernel_target_modular_test_suite(name):
         tags = ["manual"],
         deps = ["//flutter/tests/registrant_twin_fixture/other"],
     )
+    flutter_kernel_target(
+        name = "_kernel_target_dart_dep",
+        package_name = "inputs_fixture",
+        main = "lib/language_version_main.dart",
+        tags = ["manual"],
+        deps = ["//flutter/tests/layering_fixture/leaf"],
+    )
     _define_modular_test(name = name + "_define", target_under_test = ":_kernel_target_twin_define")
+    _one_worker_key_test(name = name + "_one_worker_key", target_under_test = ":_kernel_target_dart_dep")
     _no_flutter_test(name = name + "_no_twin", target_under_test = ":_kernel_target_no_twin")
     _source_reach_test(name = name + "_source_reach", target_under_test = ":kernel_target_modular_twin")
     native.test_suite(
         name = name,
-        tests = [name + "_define", name + "_no_twin", name + "_source_reach"],
+        tests = [name + "_define", name + "_no_twin", name + "_one_worker_key", name + "_source_reach"],
     )

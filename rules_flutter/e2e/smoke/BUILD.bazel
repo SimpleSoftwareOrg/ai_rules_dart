@@ -18,6 +18,12 @@ build_test(
     ],
 )
 
+# Verify `flutter/dev.bazelrc` is exported and included in release archives.
+build_test(
+    name = "dev_bazelrc_exported_test",
+    targets = ["@rules_flutter//flutter:dev.bazelrc"],
+)
+
 # Cross-module proof for `@rules_flutter//flutter:utils.bzl`: a rule defined
 # in this (other) module composes over `FLUTTER_KERNEL_COMPILE_ATTRS` /
 # `FLUTTER_KERNEL_COMPILE_TOOLCHAINS` and builds kernels — one with

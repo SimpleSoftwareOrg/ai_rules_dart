@@ -316,13 +316,13 @@ def _module_platform(settings):
     return neutral
 
 _SHARE = str(Label("//flutter:share_flavour_modules"))
+_PLUGINS_FROM_MODEL = str(Label("//flutter/private/settings:plugins_from_model"))
 
 def _app_modules_impl(settings, attr):
     if str(settings[_MODE]) != "dbg":
-        return executable_defines_settings() | _platform_unchanged(settings)
-    if settings[_SHARE]:
-        return executable_defines_settings() | _module_platform(settings)
-    return _target_settings(attr) | _module_platform(settings)
+        return executable_defines_settings() | _platform_unchanged(settings) | {_PLUGINS_FROM_MODEL: settings[_PLUGINS_FROM_MODEL]}
+    base = executable_defines_settings() if settings[_SHARE] else _target_settings(attr)
+    return base | _module_platform(settings) | {_PLUGINS_FROM_MODEL: True}
 
 # `flutter_application.module_deps`: the edge its debug modules compile on. In a debug build the modules compile
 # without the app's defines, flavor and `dart_defines`, so every flavour shares them, and the app fixes each up
@@ -330,12 +330,13 @@ def _app_modules_impl(settings, attr):
 # of the closure, and every module compiles with them. An Apple app's platform is replaced by the host platform,
 # so the iOS, iOS simulator and macOS apps share every module; an Android app's platform likewise, and its
 # `dynamic_mode = "off"` is reset to `"default"`, so the split APKs' three ABIs share modules with each other and
-# with host desktop builds. In profile and release no module compiles, and the
-# edge keeps the configuration of `deps`.
+# with host desktop builds. Debug module compiles also force `plugins_from_model = True` so pure Dart module
+# graphs never analyze native host plugin libraries (e.g. macOS unbuildable stand-ins on an iOS app). In profile
+# and release no module compiles, and the edge keeps the configuration of `deps`.
 app_modules_transition = transition(
     implementation = _app_modules_impl,
-    inputs = [_MODE, _PLATFORMS, _DYNAMIC_MODE, _HOST_PLATFORM, _HOST_CPU, _SHARE] + _APPLE_PLATFORM_OPTIONS.keys(),
-    outputs = _SETTINGS + [_PLATFORMS, _DYNAMIC_MODE] + _APPLE_PLATFORM_OPTIONS.keys(),
+    inputs = [_MODE, _PLATFORMS, _DYNAMIC_MODE, _HOST_PLATFORM, _HOST_CPU, _SHARE, _PLUGINS_FROM_MODEL] + _APPLE_PLATFORM_OPTIONS.keys(),
+    outputs = _SETTINGS + [_PLATFORMS, _DYNAMIC_MODE, _PLUGINS_FROM_MODEL] + _APPLE_PLATFORM_OPTIONS.keys(),
 )
 
 SHARE_FLAVOUR_MODULES_ATTRS = {

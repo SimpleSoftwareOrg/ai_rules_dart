@@ -296,14 +296,37 @@ class _DirectDiskBuilder implements Builder {
       final spec = assetsYaml.readAsStringSync().trim();
       final outMain = File(p.join('lib', 'gen', 'assets.gen.dart'));
       outMain.parent.createSync(recursive: true);
-      outMain.writeAsStringSync(
-        '// direct_disk\n// spec=$spec\nconst String directDiskTag = \'direct_disk\';\n',
-      );
-      if (spec.contains('make_readonly=true')) {
+      final symlinkPrefix = 'make_symlink=';
+      final symlinkLine = spec
+          .split('\n')
+          .where((l) => l.startsWith(symlinkPrefix))
+          .firstOrNull;
+      if (symlinkLine != null) {
+        final target = symlinkLine.substring(symlinkPrefix.length).trim();
+        Link(outMain.path).createSync(target);
+      } else {
+        outMain.writeAsStringSync(
+          '// direct_disk\n// spec=$spec\nconst String directDiskTag = \'direct_disk\';\n',
+        );
+        if (spec.contains('make_readonly=true')) {
+          if (Platform.isWindows) {
+            Process.runSync('attrib', ['+R', outMain.path]);
+          } else {
+            Process.runSync('chmod', ['0444', outMain.path]);
+          }
+        }
+      }
+      if (spec.contains('make_readonly_dir=true')) {
+        final roDir = Directory(p.join('lib', 'gen', 'ro_dir'))
+          ..createSync(recursive: true);
+        final roFile = File(p.join(roDir.path, 'sub.gen.dart'))
+          ..writeAsStringSync('// readonly_dir_disk\n');
         if (Platform.isWindows) {
-          Process.runSync('attrib', ['+R', outMain.path]);
+          Process.runSync('attrib', ['+R', roFile.path]);
+          Process.runSync('attrib', ['+R', roDir.path]);
         } else {
-          Process.runSync('chmod', ['0444', outMain.path]);
+          Process.runSync('chmod', ['0444', roFile.path]);
+          Process.runSync('chmod', ['0555', roDir.path]);
         }
       }
       final outNested = File(p.join('lib', 'gen', 'sub', 'nested.gen.dart'));

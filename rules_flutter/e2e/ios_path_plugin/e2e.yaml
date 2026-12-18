@@ -186,9 +186,9 @@ commands:
       non_zero: true
       output_contains:
         - "the model lists files of it that are not on disk: path_greeter/Sources/path_greeter/RdfObjcGreetingGone.m."
-  # The pin as it would be of a plugin from git, and of one outside the workspace: refused where the
-  # pin is read, and the hub still loads, so that the pin can be written again.
-  - name: a plugin from git is refused
+  # The pin as it would be of an incomplete git entry, and of one outside the workspace: refused where
+  # the pin is read, and the hub still loads, so that the pin can be written again.
+  - name: a git plugin without url and resolved-ref is refused
     os: [linux]
     replace_in_files:
       - path: apple_model.json
@@ -201,8 +201,8 @@ commands:
     expect:
       non_zero: true
       output_contains:
-        - "apple_model: //:apple_model.json: the plugin path_greeter is a git dependency of the app."
-        - "a plugin from git is not built from the model yet."
+        - "apple_model: //:apple_model.json: the plugin path_greeter is a git dependency of the app,"
+        - "does not record its git url and resolved-ref."
   - name: a plugin outside the workspace is refused
     os: [linux]
     replace_in_files:
