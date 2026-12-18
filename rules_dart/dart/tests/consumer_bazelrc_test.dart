@@ -68,9 +68,12 @@ void main(List<String> args) {
         'common --worker_max_instances=DartFormat=1',
         'common --worker_max_instances=DartBuildRunner=1',
         'common --worker_max_instances=DartAnalyze=2',
-        'common --worker_max_instances=DartAnalyzerSummary=2',
         'test --@rules_dart//dart:analyzer_fix_outputs=false',
       ]),
+    );
+    expect(
+      lines.where((String l) => l.contains('DartAnalyzerSummary=')),
+      isEmpty,
     );
     expect(consumerRaw, contains('# startup --host_jvm_args=-Xmx2g'));
     expect(consumerRaw, contains('# startup --host_jvm_args=-XX:+UseG1GC'));
@@ -110,7 +113,6 @@ void main(List<String> args) {
         'common --experimental_worker_metrics_poll_interval=2s',
         'common --worker_max_instances=DartAnalyze=1',
         'common --worker_max_instances=DartAnalyzeBig=1',
-        'common --worker_max_instances=DartAnalyzerSummary=1',
         'common --worker_max_instances=DartAnalyzerSummaryBig=1',
         'common --worker_max_instances=DartKernel=1',
         'common --worker_max_instances=DartKernelBig=1',
@@ -123,9 +125,12 @@ void main(List<String> args) {
         'common --worker_extra_flag=DartKernelLink=--max-cache-mb=384',
         'common --worker_extra_flag=DartAnalyze=--analysis-cache-mb=512',
         'common --worker_extra_flag=DartAnalyzeBig=--analysis-cache-mb=512',
-        'common --worker_extra_flag=DartAnalyzerSummary=--analysis-cache-mb=384',
         'common --worker_extra_flag=DartAnalyzerSummaryBig=--analysis-cache-mb=384',
       ]),
+    );
+    expect(
+      lines.where((String l) => l.contains('DartAnalyzerSummary=')),
+      isEmpty,
     );
   });
 }

@@ -20,10 +20,10 @@ common --experimental_total_worker_memory_limit_mb=3072
 common --experimental_shrink_worker_pool
 common --experimental_worker_metrics_poll_interval=2s
 
-# Cap every Dart worker pool to one instance at a time.
+# Cap every Dart worker pool to one instance at a time (small
+# `DartAnalyzerSummary` shares the `DartAnalyze` worker pool).
 common --worker_max_instances=DartAnalyze=1
 common --worker_max_instances=DartAnalyzeBig=1
-common --worker_max_instances=DartAnalyzerSummary=1
 common --worker_max_instances=DartAnalyzerSummaryBig=1
 common --worker_max_instances=DartKernel=1
 common --worker_max_instances=DartKernelBig=1
@@ -43,7 +43,5 @@ common --worker_extra_flag=DartAnalyze=--analysis-cache-mb=512
 common --worker_extra_flag=DartAnalyze=--analysis-session-files=15000
 common --worker_extra_flag=DartAnalyzeBig=--analysis-cache-mb=512
 common --worker_extra_flag=DartAnalyzeBig=--analysis-session-files=20000
-common --worker_extra_flag=DartAnalyzerSummary=--analysis-cache-mb=384
-common --worker_extra_flag=DartAnalyzerSummary=--analysis-session-files=15000
 common --worker_extra_flag=DartAnalyzerSummaryBig=--analysis-cache-mb=384
 common --worker_extra_flag=DartAnalyzerSummaryBig=--analysis-session-files=20000

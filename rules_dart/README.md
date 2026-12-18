@@ -1008,11 +1008,12 @@ Each setting, and what it saves:
   clean single-mode build, and the flag is experimental in Bazel 9.
 - Conservative worker pool caps (`--worker_max_instances=DartAnalyzeBig=1`,
   `DartAnalyzerSummaryBig=1`, `DartKernelBig=1`, `DartKernelLink=1` with
-  `--max-cache-mb=512`, `DartFormat=1`, `DartBuildRunner=1`, `DartAnalyze=2`,
-  `DartAnalyzerSummary=2`) bound persistent worker RSS on large workspaces
-  instead of spawning four multi-GB copies of each pool, while remaining a no-op
-  on small repositories. Commented `startup --host_jvm_args=-Xmx2g` and
-  `-XX:+UseG1GC` lines show how to bound Bazel's own JVM on large builds.
+  `--max-cache-mb=512`, `DartFormat=1`, `DartBuildRunner=1`, `DartAnalyze=2` —
+  which covers both small `DartAnalyze` and small `DartAnalyzerSummary` via
+  `worker-key-mnemonic = "DartAnalyze"`) bound persistent worker RSS on large
+  workspaces instead of spawning four multi-GB copies of each pool, while
+  remaining a no-op on small repositories. Commented `startup --host_jvm_args=-Xmx2g`
+  and `-XX:+UseG1GC` lines show how to bound Bazel's own JVM on large builds.
 
 None of them relaxes a gate, the lockfile mode, sandboxing or a checksum.
 Earlier versions of the file also set `--reuse_sandbox_directories` and
@@ -1287,11 +1288,14 @@ Both run as persistent workers that keep state between requests:
   within 1024 MB: enough for an app of about 60k files, whose kernels come to
   about 850 MB. Set another budget with
   `--worker_extra_flag=DartKernelLink=--max-cache-mb=N`.
-- The analyzer worker of the `dart_analyze` aspect (`DartAnalyze` and
-  `DartAnalyzerSummary`; `DartAnalyzeBig` and `DartAnalyzerSummaryBig` for a
-  package of 2,048 or more sources) keeps the analyzer's parsed units, linked
-  libraries and diagnostics, within 1024 MB
-  (`--worker_extra_flag=DartAnalyze=--analysis-cache-mb=N`, `0` turns it off).
+- The analyzer worker of the `dart_analyze` aspect (`DartAnalyze` and small
+  `DartAnalyzerSummary`, which share one `DartAnalyze` worker pool via
+  `worker-key-mnemonic = "DartAnalyze"` so `--worker_max_instances=DartAnalyze=N`
+  and `--worker_extra_flag=DartAnalyze=...` apply to both; `DartAnalyzeBig` and
+  `DartAnalyzerSummaryBig` for a package of 2,048 or more sources keep separate
+  pools) keeps the analyzer's parsed units, linked libraries and diagnostics,
+  within 512 MB (`--worker_extra_flag=DartAnalyze=--analysis-cache-mb=N`, `0`
+  turns it off).
   It skips the store for requests with fewer than 16 non-`.sum` inputs
   (`--analysis-store-min-inputs=N`, `0` uses the store for every request), so
   small targets do not pay per-summary key hashing across large dependency
@@ -1350,7 +1354,6 @@ build:worker_timing --worker_extra_flag=DartKernelBig=--worker-timing
 build:worker_timing --worker_extra_flag=DartKernelLink=--worker-timing
 build:worker_timing --worker_extra_flag=DartAnalyze=--worker-timing
 build:worker_timing --worker_extra_flag=DartAnalyzeBig=--worker-timing
-build:worker_timing --worker_extra_flag=DartAnalyzerSummary=--worker-timing
 build:worker_timing --worker_extra_flag=DartAnalyzerSummaryBig=--worker-timing
 ```
 
