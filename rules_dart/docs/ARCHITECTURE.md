@@ -85,7 +85,7 @@ accepted ADR in [adr/](./adr/README.md).
 
 ## Cross-Compilation
 
-Dart's AOT compiler supports cross-compilation to Linux targets (`exe` and `aot-snapshot`) from any host OS. `rules_dart` fetches both the host SDK and the pair-specific cross-compilation artifacts (`gen_snapshot_<host_os>_<host_arch>_<target_os>_<target_arch>[.exe]` and `dartaotruntime_<target_os>_<target_arch>`) via Bazel repository rules (`dart_repositories` and `dart_cross_repositories`), pinned by SHA-256 in `dart/private/versions.bzl`.
+Dart's AOT compiler supports cross-compilation to Linux targets (`exe` and `aot-snapshot`) from any host OS. `rules_dart` fetches both the host SDK and the pair-specific cross-compilation artifacts (`gen_snapshot_<host_os>_<host_arch>_<target_os>_<target_arch>[.exe]` and `dartaotruntime_<target_os>_<target_arch>`) via Bazel repository rules (`dart_repositories` and `dart_cross_repositories`), pinned by SHA-256 in `dart/private/versions.bzl`. `dart_register_toolchains` creates them with `dart_sdk_repo` and `dart_cross_sdk_repo` (`dart/private/sdk_repo.bzl`), which take the resolved URLs and checksums as attributes and load no version table, so a new SDK version fetches no unchanged SDK again; the pub package rules stay off `versions.bzl` too (`semver.bzl`, `platforms.bzl`), and `dart/tests/repo_load_closure_test` holds both.
 
 ### How It Works
 
@@ -97,7 +97,7 @@ Each SDK repository generates both a **native** `dart_toolchain` target (no `tar
 
 When `--platforms` is set, Bazel's toolchain resolution picks the cross toolchain. `DartSdkInfo` carries `target_os`, `target_arch`, `cross_gen_snapshot`, and `cross_dartaotruntime`, which `dart_compile_action` adds to the `DartCompile` action's declared inputs and passes to `app_jit_snapshot.dart --aot` (`--gen-snapshot` and `--dartaotruntime`) so cross-compilation runs hermetically with `--nosandbox_default_allow_network`.
 
-Two platform tables in `dart/private/toolchains_repo.bzl` and two cross-checksum tables in `dart/private/versions.bzl` (`CROSS_GEN_SNAPSHOT_VERSIONS` and `CROSS_DARTAOTRUNTIME_VERSIONS`) drive this. `PLATFORMS` holds the hosts (each entry has a full SDK archive SHA-256 in `TOOL_VERSIONS`). `TARGET_ONLY_PLATFORMS` holds destinations that are never built _on_ (`linux-riscv64` and `linux-arm`, since Bazel publishes no release for either CPU). `TARGET_PLATFORMS` is the union and is what a cross target is looked up in.
+Two platform tables in `dart/private/platforms.bzl` and two cross-checksum tables in `dart/private/versions.bzl` (`CROSS_GEN_SNAPSHOT_VERSIONS` and `CROSS_DARTAOTRUNTIME_VERSIONS`) drive this. `PLATFORMS` holds the hosts (each entry has a full SDK archive SHA-256 in `TOOL_VERSIONS`). `TARGET_ONLY_PLATFORMS` holds destinations that are never built _on_ (`linux-riscv64` and `linux-arm`, since Bazel publishes no release for either CPU). `TARGET_PLATFORMS` is the union and is what a cross target is looked up in.
 
 ### Supported Cross-Compilation Matrix
 
