@@ -23,6 +23,17 @@ flutter_application(
     ],
 )
 
+flutter_application(
+    name = "app_flutter_release",
+    package_name = "windows_example",
+    main = "lib/main.dart",
+    obfuscate = True,
+    split_debug_info = True,
+    deps = [
+        "@deps//:flutter",
+    ],
+)
+
 # =============================================================================
 # Shared Tier 2 targets (used by approaches 2 & 3)
 # =============================================================================
@@ -50,6 +61,26 @@ flutter_windows_registrant_gen(
 flutter_windows_app(
     name = "app",
     application = ":app_flutter",
+    target_compatible_with = ["@platforms//os:windows"],
+)
+
+flutter_windows_app(
+    name = "app_release",
+    application = ":app_flutter_release",
+    target_compatible_with = ["@platforms//os:windows"],
+)
+
+filegroup(
+    name = "app_release_debug_info",
+    srcs = [":app_release"],
+    output_group = "debug_info",
+    target_compatible_with = ["@platforms//os:windows"],
+)
+
+filegroup(
+    name = "app_release_obfuscation_map",
+    srcs = [":app_release"],
+    output_group = "obfuscation_map",
     target_compatible_with = ["@platforms//os:windows"],
 )
 
@@ -138,6 +169,26 @@ dart_test(
     size = "small",
     data = [":app"],
     main = "test/verify_windows_bundle_test.dart",
+    target_compatible_with = ["@platforms//os:windows"],
+    deps = ["@rules_dart//dart/runfiles"],
+)
+
+dart_test(
+    name = "verify_windows_release_symbols_test",
+    size = "small",
+    data = [
+        ":app_release",
+        ":app_release_debug_info",
+        ":app_release_obfuscation_map",
+        ":app_release_symbols",
+    ],
+    env = {
+        "RELEASE_APP_BUNDLE": "$(rlocationpath :app_release)",
+        "RELEASE_DEBUG_INFO": "$(rlocationpaths :app_release_debug_info)",
+        "RELEASE_OBFUSCATION_MAP": "$(rlocationpaths :app_release_obfuscation_map)",
+        "RELEASE_SYMBOLS": "$(rlocationpaths :app_release_symbols)",
+    },
+    main = "test/verify_windows_release_symbols_test.dart",
     target_compatible_with = ["@platforms//os:windows"],
     deps = ["@rules_dart//dart/runfiles"],
 )

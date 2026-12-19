@@ -36,16 +36,23 @@ flutter_application(
     ],
 )
 
+flutter_linux_app(
+    name = "app_release",
+    application = ":app_flutter_release",
+    gtk_app_id = "com.example.linuxexample",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
 filegroup(
     name = "app_release_debug_info",
-    srcs = [":app_flutter_release"],
+    srcs = [":app_release"],
     output_group = "debug_info",
     target_compatible_with = ["@platforms//os:linux"],
 )
 
 filegroup(
     name = "app_release_obfuscation_map",
-    srcs = [":app_flutter_release"],
+    srcs = [":app_release"],
     output_group = "obfuscation_map",
     target_compatible_with = ["@platforms//os:linux"],
 )
@@ -54,9 +61,14 @@ dart_test(
     name = "verify_linux_release_symbols_test",
     size = "small",
     data = [
+        ":app_release",
         ":app_release_debug_info",
         ":app_release_obfuscation_map",
+        ":app_release_symbols",
     ],
+    env = {
+        "RELEASE_SYMBOLS": "$(rlocationpaths :app_release_symbols)",
+    },
     main = "test/verify_linux_release_symbols_test.dart",
     target_compatible_with = ["@platforms//os:linux"],
 )

@@ -143,6 +143,12 @@ internal targets automatically.
 If no `windows/runner/` directory exists, falls back to the built-in
 runner template from rules_flutter.
 
+Also forwards `application`'s `debug_info` and `obfuscation_map` output
+groups on `<name>` and declares `<name>_symbols` (`tags = ["manual"]`)
+collecting `<application>.windows-<arch>.symbols` and
+`.obfuscation_map.json` when `application` sets `split_debug_info = True`
+(and `obfuscate = True`).
+
 ### Parameters
 
 | Parameter | Required | Default | Description |
@@ -175,7 +181,9 @@ Assembles a Windows application directory from a runner and application.
 
 This is the public assembler rule — equivalent to macos_application
 (rules_apple) or android_binary (rules_android). Takes a pre-compiled
-runner executable and FlutterApplicationInfo, produces the bundle directory.
+runner executable and FlutterApplicationInfo, produces the bundle directory
+and forwards the application's `debug_info` and `obfuscation_map` output
+groups.
 
 ### Parameters
 

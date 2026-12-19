@@ -61,6 +61,7 @@ Cross-compilation: build from macOS/Windows for Linux with:
     bazel build //target --platforms=@rules_flutter//flutter/platforms:linux_x64
 """
 
+load("//flutter/private:desktop_symbols.bzl", "declare_desktop_app_symbols")
 load("//flutter/private:flutter_integration_test.bzl", _flutter_integration_test = "flutter_integration_test")
 load("//flutter/private:flutter_linux_application.bzl", _flutter_linux_bundle_rule = "flutter_linux_bundle_rule", _flutter_linux_runner_lib = "flutter_linux_runner_lib")
 load("//flutter/private:flutter_linux_engine_rule.bzl", _flutter_linux_engine_rule = "flutter_linux_engine_rule")
@@ -137,7 +138,9 @@ def flutter_linux_bundle(name, application, runner, **kwargs):
 
     This is the public assembler rule — equivalent to macos_application
     (rules_apple) or android_binary (rules_android). Takes a pre-compiled
-    runner executable and FlutterApplicationInfo, produces the bundle directory.
+    runner executable and FlutterApplicationInfo, produces the bundle directory
+    and forwards the application's `debug_info` and `obfuscation_map` output
+    groups.
 
     Args:
         name: Name of the target that produces the Linux application directory.
@@ -170,6 +173,11 @@ def flutter_linux_app(
 
     If no `linux/runner/` directory exists, falls back to the built-in
     runner template from rules_flutter.
+
+    Also forwards `application`'s `debug_info` and `obfuscation_map` output
+    groups on `<name>` and declares `<name>_symbols` (`tags = ["manual"]`)
+    collecting `<application>.linux-<arch>.symbols` and `.obfuscation_map.json`
+    when `application` sets `split_debug_info = True` (and `obfuscate = True`).
 
     Args:
         name: Target name (Bazel identifier).
@@ -261,4 +269,12 @@ def flutter_linux_app(
         app_name = app_name or None,
         application_id = application_id,
         **dict(common, **kwargs)
+    )
+    declare_desktop_app_symbols(
+        name = name,
+        application = application,
+        tags = tags,
+        visibility = kwargs.get("visibility", None),
+        target_compatible_with = target_compatible_with,
+        testonly = kwargs.get("testonly", False),
     )

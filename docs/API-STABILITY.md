@@ -31,7 +31,7 @@ that test until the list says the same. The rule it applies:
   `@android_model//:defs.bzl`; `flutter_ios_app` in `@apple_model//:defs.bzl`), the targets the pub hubs make for each
   package, and the targets a documented macro makes beside the one you name (`<name>_symbols`, `<name>_mapping` and
   `<name>_crashlytics_id` of `flutter_android_app`; `<name>_symbols` and `<name>_version` of `flutter_ios_app` and
-  `flutter_macos_app`).
+  `flutter_macos_app`; `<name>_symbols` of `flutter_linux_app` and `flutter_windows_app`).
 - **Output groups** named in a module's README:
 
   | Module | Output group | On |
@@ -41,6 +41,10 @@ that test until the list says the same. The rule it applies:
   | `rules_dart` | `dart_fix_manifest`, `dart_fix_fixes` | `dart_fix` targets only, not the aspect on other targets (#822) |
   | `rules_dart` | `dart_ide_packages`, `dart_ide_generated` | every target the `dart_ide_files` aspect visits |
   | `rules_flutter` | `obfuscation_map`, `debug_info`, `version` | `flutter_application` |
+  | `rules_flutter` | `debug_info`, `obfuscation_map` | `flutter_linux_app` |
+  | `rules_flutter` | `debug_info`, `obfuscation_map` | `flutter_linux_bundle` |
+  | `rules_flutter` | `debug_info`, `obfuscation_map` | `flutter_windows_app` |
+  | `rules_flutter` | `debug_info`, `obfuscation_map` | `flutter_windows_bundle` |
   | `rules_flutter` | `flutter_assets` | `flutter_ios_framework` with `split_debug_assets` |
   | `rules_flutter` | `hdrs`, `srcs` | `flutter_ios_registrant_gen` |
   | `rules_flutter` | `engine_maven` | `flutter_android_aar` |

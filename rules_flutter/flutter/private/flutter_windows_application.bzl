@@ -26,6 +26,7 @@ load("//flutter/private:cc_runner_compile.bzl", "compile_and_link_runner", "make
 load("//flutter/private:common.bzl", "compute_desktop_bundle_copies", "make_desktop_bundle_artifacts", "make_desktop_bundle_libs", "resolve_flutter_sdk_info")
 load("//flutter/private:desktop_beta.bzl", "REGISTRANT_CHECK_ATTRS", "desktop_beta_notice", "registrant_check", "shown_label")
 load("//flutter/private:desktop_launcher.bzl", "DESKTOP_LAUNCHER_ATTRS", "create_desktop_launcher")
+load("//flutter/private:desktop_symbols.bzl", "desktop_app_symbols_outputs")
 load("//flutter/private:engine_helpers.bzl", "find_engine_header_dir")
 load("//flutter/private:flutter_bundle_info.bzl", "make_flutter_bundle_info")
 
@@ -654,6 +655,7 @@ def _flutter_windows_bundle_impl(ctx):
         print(desktop_beta_notice(shown_label(ctx.label), "windows", app_name, app_info.plugins))
 
     launcher_info = create_desktop_launcher(ctx, bundle_dir, app_name, "windows")
+    debug_info, obfuscation_map = desktop_app_symbols_outputs(ctx.attr.application)
 
     return [
         DefaultInfo(
@@ -661,11 +663,16 @@ def _flutter_windows_bundle_impl(ctx):
             executable = launcher_info.executable,
             runfiles = launcher_info.runfiles,
         ),
+        OutputGroupInfo(
+            debug_info = debug_info,
+            obfuscation_map = obfuscation_map,
+        ),
         make_flutter_bundle_info(
             platform = "windows",
             bundle = bundle_dir,
             executable_path = app_name + ".exe",
             app_name = app_name,
+            symbols = debug_info,
             application = app_info,
         ),
     ]
