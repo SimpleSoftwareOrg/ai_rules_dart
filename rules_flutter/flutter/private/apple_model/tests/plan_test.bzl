@@ -119,6 +119,27 @@ def _hub_test_impl(ctx):
     asserts.equals(env, ["B=1"], runner["defines"])
     asserts.equals(env, [], hub["aggregates"]["Pods-RunnerTests"]["defines"])
 
+    # A pod that both the app and an extension aggregate target name lands in both aggregates, while
+    # a pod added only to the extension target stays out of Pods-Runner.
+    ext_model = _model({"*": _ALL})
+    ext_model["pods"]["ShareKit"] = _pod(_archive("sharekit"), dependencies = ["LibB"], user_flags = {"GCC_PREPROCESSOR_DEFINITIONS": ["SHARE=1"]})
+    ext_model["aggregate_targets"]["Pods-Runner-ShareExtension"] = {
+        "platform": {"deployment_target": "15.0", "name": "ios"},
+        "pods": {"*": ["LibB", "ShareKit"]},
+        "user_targets": ["ShareExtension"],
+    }
+    ext_hub = plan_pin("pin", "//:apple_model.json", ext_model).hub
+    asserts.equals(env, ["Pods-Runner", "Pods-Runner-ShareExtension", "Pods-RunnerTests"], sorted(ext_hub["aggregates"]))
+    ext = ext_hub["aggregates"]["Pods-Runner-ShareExtension"]
+    asserts.equals(env, ["LibB", "ShareKit"], ext["pods"]["Debug"])
+    asserts.equals(env, ["LibB", "ShareKit"], ext["pods"]["Release"])
+    asserts.false(env, "ShareKit" in ext_hub["aggregates"]["Pods-Runner"]["pods"]["Debug"])
+    asserts.equals(env, ["B=1", "SHARE=1"], sorted(ext["defines"]))
+    asserts.equals(env, ["B=1"], ext_hub["aggregates"]["Pods-Runner"]["defines"])
+    ext_settings = apple_model_app_settings(ext_hub | {"pin_command": "bazel run //:apple_pin"}, "@pin//", "Pods-Runner-ShareExtension")
+    asserts.equals(env, "@pin//Pods-Runner-ShareExtension", ext_settings.aggregate)
+    asserts.equals(env, "15.0", ext_settings.minimum_os_version)
+
     # The app's plugins as the pin saw them: with a pod, and without (no podspec).
     asserts.equals(env, ["my_plugin"], hub["plugins"])
     asserts.equals(env, ["no_pod_plugin"], hub["plugins_without_pod"])
@@ -469,6 +490,30 @@ def _v1_0_fixture_and_extra_keys_test_impl(ctx):
 
 _v1_0_fixture_and_extra_keys_test = unittest.make(_v1_0_fixture_and_extra_keys_test_impl)
 
+def _mismatched_deployment_targets_impl(ctx):
+    model = _model({"*": _ALL})
+    model["aggregate_targets"]["Pods-Runner-ShareExtension"] = {
+        "platform": {"deployment_target": "16.0", "name": "ios"},
+        "pods": {"*": ["LibB"]},
+        "user_targets": ["ShareExtension"],
+    }
+    plan_pin(ctx.label.name, "//:apple_model.json", model)
+    return []
+
+_mismatched_deployment_targets = rule(
+    doc = "Plans a pin whose aggregate targets have different deployment targets.",
+    implementation = _mismatched_deployment_targets_impl,
+)
+
+def _mismatched_deployment_targets_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    asserts.expect_failure(env, "Pods-Runner (15.0), Pods-Runner-ShareExtension (16.0)")
+    asserts.expect_failure(env, "platform :ios, '<version>'")
+    asserts.expect_failure(env, "ios/Podfile")
+    return analysistest.end(env)
+
+_mismatched_deployment_targets_test = analysistest.make(_mismatched_deployment_targets_test_impl, expect_failure = True)
+
 def plan_test_suite(name):
     """Declares the suite: one `small` test target per test.
 
@@ -499,4 +544,10 @@ def plan_test_suite(name):
         name = name + "_git_collision",
         size = "small",
         target_under_test = ":" + name + "_git_collision_fixture",
+    )
+    _mismatched_deployment_targets(name = name + "_mismatched_deployment_targets_fixture", tags = ["manual"])
+    _mismatched_deployment_targets_test(
+        name = name + "_mismatched_deployment_targets",
+        size = "small",
+        target_under_test = ":" + name + "_mismatched_deployment_targets_fixture",
     )

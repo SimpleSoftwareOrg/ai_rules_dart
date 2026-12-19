@@ -470,7 +470,12 @@ def plan_pin(name, shown, model, app = struct(repo = "", package = "", workspace
     targets = {aggregate: target for aggregate, target in model["aggregate_targets"].items() if target["user_targets"]}
     deployment_targets = sorted({target["platform"]["deployment_target"]: True for target in targets.values()})
     if len(deployment_targets) != 1:
-        fail("apple_model: %s: the aggregate targets of the Podfile have the deployment targets %s; these rules build the pods of a pin for one." % (shown, ", ".join(deployment_targets) or "(none)"))
+        by_target = ", ".join(["%s (%s)" % (aggregate, targets[aggregate]["platform"]["deployment_target"]) for aggregate in sorted(targets)]) or "(none)"
+        fail(
+            "apple_model: %s: aggregate targets have different deployment targets: %s; " % (shown, by_target) +
+            "these rules build all pods of a pin for one deployment target. " +
+            "Set one `platform :ios, '<version>'` line in ios/Podfile (and remove or match any per-target `platform :ios` block), then pin again.",
+        )
     project = model.get("pods_project", {}).get("build_settings", {})
     project = {
         configuration: {key: value for key, value in settings.items() if key in ("CLANG_CXX_LANGUAGE_STANDARD", "GCC_C_LANGUAGE_STANDARD", "GCC_PREPROCESSOR_DEFINITIONS")}
