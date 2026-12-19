@@ -107,8 +107,9 @@ List<FatSlice> extractFatSlices(Uint8List bytes) {
         ? bd.getUint32(entryOff + 24, headerEndian)
         : bd.getUint32(entryOff + 16, headerEndian);
     if (sliceOffset < tableEnd ||
-        sliceSize == 0 ||
-        sliceOffset + sliceSize > bytes.length) {
+        sliceSize <= 0 ||
+        sliceOffset > bytes.length ||
+        sliceSize > bytes.length - sliceOffset) {
       throw FormatException(
         'Fat Mach-O slice $i (offset $sliceOffset, size $sliceSize) is out of '
         'bounds (file length ${bytes.length}).',
