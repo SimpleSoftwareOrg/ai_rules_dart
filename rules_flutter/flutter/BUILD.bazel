@@ -144,8 +144,8 @@ bool_flag(
 
 # Start each `flutter_test` from an app-jit snapshot of the shared framework
 # base (`package:flutter`, `flutter_test` and their dependencies) on Linux and
-# macOS instead of concatenating and JIT-compiling the framework kernel on
-# every test run. False keeps the base-dill concatenation path (for machines
+# macOS instead of concatenating and loading the framework kernel on every
+# test run. False keeps the base-dill concatenation path (for machines
 # short of memory; Windows always uses base-dill concatenation).
 #
 #   bazel test //... --@rules_flutter//flutter:test_snapshot=false

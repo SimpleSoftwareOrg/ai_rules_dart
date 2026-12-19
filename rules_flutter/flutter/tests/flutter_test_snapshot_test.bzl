@@ -40,12 +40,33 @@ _tracked_module_inspect_aspect = aspect(
     doc = "Collects `flutter_app_kernel_module_aspect` actions on a module target.",
 )
 
+_NO_COMPILE_ALL = "app-jit must not pass --compile_all: it triples the action's peak memory (about 900 against 250 MB) and doubles each running widget test's (#1356)"
+
 def _snapshot_command_two_files_test_impl(ctx):
     env = unittest.begin(ctx)
     cmd = flutter_test_snapshot_command("two_files")
     asserts.true(env, "--deterministic" in cmd, "core and app-jit must pass --deterministic")
     asserts.true(env, "--enable_mirrors=false --enable_asserts" in cmd, "must disable mirrors and enable asserts")
-    asserts.true(env, "--compile_all" in cmd, "app-jit must pass --compile_all")
+    asserts.false(env, "--compile_all" in cmd, _NO_COMPILE_ALL)
+    asserts.equals(
+        env,
+        "\n".join([
+            "set -eu",
+            'out="$4"',
+            'work="$out/_work"',
+            'mkdir -p "$work"',
+            'cat "$2" "$3" > "$work/all.dill"',
+            '"$1" --deterministic --snapshot_kind=core --enable_mirrors=false --enable_asserts ' +
+            '--snapshot_data="$out/vm_snapshot_data.bin" --snapshot_text="$out/vm_snapshot_instructions.bin" "$work/all.dill"',
+            '"$1" --deterministic --snapshot_kind=app-jit --enable_mirrors=false --enable_asserts ' +
+            '--load_vm_snapshot_data="$out/vm_snapshot_data.bin" --load_vm_snapshot_instructions="$out/vm_snapshot_instructions.bin" ' +
+            '--load_isolate_snapshot_data="$out/vm_snapshot_data.bin" --load_isolate_snapshot_instructions="$out/vm_snapshot_instructions.bin" ' +
+            '--snapshot_data="$out/isolate_snapshot_data.bin" --snapshot_text="$out/isolate_snapshot_instructions.bin" "$work/all.dill"',
+            'rm -rf "$work"',
+        ]),
+        cmd,
+        "two_files: the whole script, both gen_snapshot command lines included",
+    )
     asserts.true(
         env,
         '--snapshot_data="$out/vm_snapshot_data.bin" --snapshot_text="$out/vm_snapshot_instructions.bin"' in cmd,
@@ -68,6 +89,27 @@ def _snapshot_command_four_files_test_impl(ctx):
     env = unittest.begin(ctx)
     cmd = flutter_test_snapshot_command("four_files")
     asserts.true(env, "--deterministic" in cmd, "four_files must pass --deterministic")
+    asserts.false(env, "--compile_all" in cmd, _NO_COMPILE_ALL)
+    asserts.equals(
+        env,
+        "\n".join([
+            "set -eu",
+            'out="$4"',
+            'work="$out/_work"',
+            'mkdir -p "$work"',
+            'cat "$2" "$3" > "$work/all.dill"',
+            '"$1" --deterministic --snapshot_kind=core --enable_mirrors=false --enable_asserts ' +
+            '--vm_snapshot_data="$out/vm_snapshot_data.bin" --vm_snapshot_instructions="$out/vm_snapshot_instructions.bin" ' +
+            '--isolate_snapshot_data="$work/core_isolate_data.bin" --isolate_snapshot_instructions="$work/core_isolate_instructions.bin" "$work/all.dill"',
+            '"$1" --deterministic --snapshot_kind=app-jit --enable_mirrors=false --enable_asserts ' +
+            '--load_vm_snapshot_data="$out/vm_snapshot_data.bin" --load_vm_snapshot_instructions="$out/vm_snapshot_instructions.bin" ' +
+            '--load_isolate_snapshot_data="$work/core_isolate_data.bin" --load_isolate_snapshot_instructions="$work/core_isolate_instructions.bin" ' +
+            '--isolate_snapshot_data="$out/isolate_snapshot_data.bin" --isolate_snapshot_instructions="$out/isolate_snapshot_instructions.bin" "$work/all.dill"',
+            'rm -rf "$work"',
+        ]),
+        cmd,
+        "four_files (Flutter 3.44): the whole script, both gen_snapshot command lines included",
+    )
     asserts.true(
         env,
         '--vm_snapshot_data="$out/vm_snapshot_data.bin" --vm_snapshot_instructions="$out/vm_snapshot_instructions.bin" ' +

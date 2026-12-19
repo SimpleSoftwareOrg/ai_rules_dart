@@ -1103,6 +1103,15 @@ def flutter_test_snapshot_command(flag_form):
     Arguments passed to the shell (`$1..$4`): `gen_snapshot`, `platform_dill`,
     `base_dill`, and the output `snapshot_dir`.
 
+    The app-jit snapshot holds the framework loaded, not compiled: it has no
+    compiled code, so a test JIT-compiles every function on its first call, as
+    from the base `.dill`. Without `--compile_all` the action peaks at about
+    250 MB instead of about 900 MB, the snapshot is 144 MB instead of 252 MB
+    and a running widget test's `flutter_tester` peaks at about 140 MB instead
+    of about 290 MB; a widget test starts at base-dill speed again, about 1.3
+    times as long (1.06 s against 0.80 s), and pure-Dart tests are unchanged
+    (#1356).
+
     Args:
       flag_form: Snapshot CLI flag style (`"two_files"` or `"four_files"`).
 
@@ -1140,7 +1149,7 @@ def flutter_test_snapshot_command(flag_form):
         'mkdir -p "$work"',
         'cat "$2" "$3" > "$work/all.dill"',
         '"$1" --deterministic --snapshot_kind=core --enable_mirrors=false --enable_asserts ' + core_outputs + ' "$work/all.dill"',
-        '"$1" --deterministic --snapshot_kind=app-jit --enable_mirrors=false --enable_asserts --compile_all ' +
+        '"$1" --deterministic --snapshot_kind=app-jit --enable_mirrors=false --enable_asserts ' +
         '--load_vm_snapshot_data="$out/vm_snapshot_data.bin" ' +
         '--load_vm_snapshot_instructions="$out/vm_snapshot_instructions.bin" ' +
         "--load_isolate_snapshot_data=" + core_iso_data + " " +
