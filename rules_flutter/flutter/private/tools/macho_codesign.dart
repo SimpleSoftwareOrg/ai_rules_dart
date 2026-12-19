@@ -19,7 +19,7 @@ import 'macho_constants.dart';
 import 'macho_parse.dart'
     show CommandRange, LoadCommand, fileRangesOf, parseLoadCommands;
 import 'macho_ranges.dart' show notePayloadRange, rangeWithinFile;
-import 'macho_stub.dart' show sha256;
+import 'sha256.dart' show sha256Range;
 
 /// `CS_CodeDirectory` versions carrying a `codeLimit64` word at offset 56.
 const _cdVersionCodeLimit64 = 0x20300;
@@ -422,10 +422,11 @@ Uint8List _hashPages(
         'reaches past the end of the file.',
       );
     }
-    final Uint8List digest = sha256(
-      Uint8List.sublistView(fileBytes, start, end),
+    out.setRange(
+      slot * 32,
+      (slot + 1) * 32,
+      sha256Range(fileBytes, start, end),
     );
-    out.setRange(slot * 32, (slot + 1) * 32, digest);
   }
   return out;
 }
