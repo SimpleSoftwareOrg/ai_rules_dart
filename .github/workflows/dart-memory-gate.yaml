@@ -77,16 +77,19 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/mem-out"
           status=0
           for flows in memgate. memgate_low_ram.; do
-            # Each config's output base is deleted after it: the runner's disk holds one at a time.
+            # Each config's output base is deleted after it: the runner's disk holds one at a time. The output base is
+            # named on the command line: setup-bazel's ~/.bazelrc sets `startup --output_base=~/.bazel`, which
+            # --output_user_root does not override, so both configs shared one and the second set-up build was warm.
             root="$RUNNER_TEMP/ur-${flows%.}"
             (cd tools-src/rules_dart/tools && bazel --max_idle_secs=60 --output_base="$RUNNER_TEMP/tooling-outbase" run //perf:bench -- run \
               --flows="$flows" \
               --runs=3 \
               --repo="$GITHUB_WORKSPACE/rules-head" \
               --scratch="$RUNNER_TEMP/bench" \
-              --bazel="bazel --output_user_root=$root" \
+              --bazel="bazel --output_user_root=$root --output_base=$root/base" \
               --out="$GITHUB_WORKSPACE/mem-out/rows.jsonl") || status=1
             chmod -R u+w "$root" 2>/dev/null || true
+            df -h "$RUNNER_TEMP" | tail -n 1
             rm -rf "$root"
           done
           exit "$status"
