@@ -196,13 +196,13 @@ void _registerIdleTests() {
     compactHeap(report: true);
   });
 
-  test('a heap more than a quarter in swap is not compacted', () {
+  test('a heap more than a tenth in swap is not compacted', () {
     String status(int rssKb, int swapKb) =>
         'Name:\tdartaotruntime\nVmPeak:\t 9000000 kB\n'
         'VmRSS:\t  $rssKb kB\nRssAnon:\t  $rssKb kB\nVmSwap:\t  $swapKb kB\n';
     expect(swappedOut(status(400000, 0)), isFalse);
-    expect(swappedOut(status(300000, 100000)), isFalse);
-    expect(swappedOut(status(299000, 101000)), isTrue);
+    expect(swappedOut(status(360000, 40000)), isFalse);
+    expect(swappedOut(status(359600, 40400)), isTrue);
     expect(swappedOut(status(100000, 300000)), isTrue);
     expect(swappedOut('VmRSS:\t  1000 kB\n'), isFalse);
     expect(swappedOut(''), isFalse);

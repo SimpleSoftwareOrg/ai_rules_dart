@@ -634,7 +634,7 @@ final void Function()? _compaction = lookUpHeapCompaction(
 
 /// The share of a worker's memory (`VmRSS + VmSwap`) in swap above which
 /// [compactHeap] leaves the heap alone. A judgement call, not a measurement.
-const double swapSkipShare = 0.25;
+const double swapSkipShare = 0.10;
 
 /// Whether [status], the text of a Linux `/proc/<pid>/status`, shows more
 /// than [swapSkipShare] of the process's memory in swap. False when either
@@ -657,7 +657,7 @@ int? _statusKb(String status, String field) {
 String _procStatus() {
   try {
     return File('/proc/self/status').readAsStringSync();
-  } on FileSystemException {
+  } on Object {
     return '';
   }
 }
