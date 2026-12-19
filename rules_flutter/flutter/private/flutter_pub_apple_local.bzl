@@ -856,19 +856,6 @@ def apply_apple_native_deps(ctx, plugin, apple, content):
     has_swiftpm_model = getattr(ctx.attr, "has_swiftpm_model", False)
     has_plugin_native_deps = bool(getattr(ctx.attr, "plugin_native_deps", None))
     has_ios_manifest = _has_ios_swiftpm_manifest(ctx, plugin) if apple.ios_srcs else False
-    swiftpm_own_macos = getattr(ctx.attr, "swiftpm_own_macos", "")
-    if "macos" not in errors and apple.macos_srcs and swiftpm_own_macos:
-        own_targets = json.decode(swiftpm_own_macos).get("own", {}).get("targets", {})
-        res_targets = sorted([t for t, entry in own_targets.items() if entry.get("resources")])
-        if res_targets:
-            apple_refused(
-                errors,
-                "macos",
-                (
-                    "its `Package.swift` target {targets} declares resource bundles, " +
-                    "which are not supported on macOS yet (see #566)"
-                ).format(targets = ", ".join([repr(t) for t in res_targets])),
-            )
     if (
         "ios" not in errors and
         has_swiftpm_model and

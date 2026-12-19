@@ -939,6 +939,8 @@ def _build_plugin_spoke_content(ctx, pubspec, dep_labels, assets):
 
     # A plugin with `own` in its model gets its resource bundles from it, so the manifests those hold are not also loose.
     own = swiftpm_own_plan(ctx, package_name)
+    own_macos = swiftpm_own_plan(ctx, package_name, platform = "macos")
+    macos_manifests = [m for m in apple.macos_manifests if not own_macos or m not in own_macos.owned]
     ios_manifests = [m for m in apple.ios_manifests if not own or m not in own.owned]
     build_content = make_flutter_plugin_build_content(
         name = package_name,
@@ -951,7 +953,7 @@ def _build_plugin_spoke_content(ctx, pubspec, dep_labels, assets):
         apple_ios_srcs_dirs = apple.ios_srcs,
         apple_macos_include_dirs = apple.macos_includes,
         apple_ios_include_dirs = apple.ios_includes,
-        apple_macos_privacy_manifests = apple.macos_manifests,
+        apple_macos_privacy_manifests = macos_manifests,
         apple_ios_privacy_manifests = ios_manifests,
         linux_src_dir = desktop.linux,
         windows_src_dir = desktop.windows,
@@ -975,6 +977,8 @@ def _build_plugin_spoke_content(ctx, pubspec, dep_labels, assets):
     build_content = apply_apple_native_deps(ctx, package_name, apple, build_content)
     if own:
         build_content = swiftpm_own_content(build_content, package_name, own)
+    if own_macos:
+        build_content = swiftpm_own_content(build_content, package_name, own_macos)
     return struct(build_content = build_content)
 
 def _build_library_spoke_content(ctx, pubspec, dep_labels, assets):

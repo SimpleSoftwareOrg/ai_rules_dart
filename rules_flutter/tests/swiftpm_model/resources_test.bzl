@@ -102,6 +102,14 @@ def _swift_build_impl(ctx):
     asserts.true(env, "swiftpm_resource_bundle(\n    name = 'T_resources'," in text.replace("\"", "'"), text)
     asserts.true(env, "bundle = \"Pkg_T.bundle\"" in text, text)
     asserts.true(env, "data = [\":T_bundle\"]" in text, text)
+
+    # Bundle.module searches main resourceURL, bundle(for:), next to binary, and fallback bundleURL (#566).
+    accessor = built.files["Sources/T/T_resource_bundle_accessor.swift"]
+    asserts.true(env, "Bundle.main.resourceURL," in accessor, accessor)
+    asserts.true(env, "Bundle(for: SwiftPMBundleFinder.self).resourceURL," in accessor, accessor)
+    asserts.true(env, "Bundle.main.executableURL?.deletingLastPathComponent()," in accessor, accessor)
+    asserts.true(env, "Bundle(for: SwiftPMBundleFinder.self).bundleURL.deletingLastPathComponent()," in accessor, accessor)
+    asserts.true(env, "Bundle.main.bundleURL," in accessor, accessor)
     asserts.true(env, "apple_bundle_import(" in text, text)
     asserts.true(env, "<string>en</string>" in text, text)
     return unittest.end(env)
@@ -207,6 +215,9 @@ def _refused_kind_impl(ctx):
         asserts.true(env, "which `process` compiles in stock SwiftPM" in refused.error and reason in refused.error and repr(name) in refused.error, refused.error)
         asserts.equals(env, [], refused.compiled)
         asserts.true(env, _plan([{"path": name, "rule": "copy"}], {name: files}).ok, name)
+    bad_rule = _plan([{"path": "data.bin", "rule": "bundle_unknown"}], {"data.bin": ["data.bin"]})
+    asserts.false(env, bad_rule.ok)
+    asserts.true(env, "bundle_unknown" in bad_rule.error, bad_rule.error)
     return unittest.end(env)
 
 _refused_kind_test = unittest.make(_refused_kind_impl)
@@ -345,24 +356,91 @@ def _own_bundle_impl(ctx):
 
 _own_bundle_test = unittest.make(_own_bundle_impl)
 
-def _macos_resources_refused_impl(ctx):
+def _macos_resources_allowed_impl(ctx):
     env = unittest.begin(ctx)
 
-    # A target with a resource bundle is allowed on iOS and gets a macOS-selected refusal rule (#485, #566).
+    # A target with a resource bundle is allowed on both iOS and macOS (#566): no macOS refusal rule.
     built = _build({"T": _target("swift", _RES)}, {"T": _LISTING}, name = "Pkg")
     asserts.true(env, built.ok, built.error)
-    asserts.true(env, "name = \"T_macos_resources_unsupported\"" in built.text, built.text)
-    asserts.true(env, "\"@platforms//os:macos\": [\n            \":T_macos_resources_unsupported\"" in built.text, built.text)
-    asserts.true(env, "not supported on macOS yet (see #566)" in built.text, built.text)
+    asserts.false(env, "T_macos_resources_unsupported" in built.text, built.text)
+    asserts.false(env, "not supported on macOS yet (see #566)" in built.text, built.text)
     asserts.true(env, "\"Pkg_T.bundle\"" in built.text, built.text)
 
-    # embed_in_code compiles into sources directly with no resource bundle, so it emits no macOS refusal.
-    embedded = _build({"T": _target("swift", [{"path": "blob.bin", "rule": "embed_in_code"}])}, {"T": {"blob.bin": ["blob.bin"]}})
-    asserts.true(env, embedded.ok, embedded.error)
-    asserts.false(env, "_macos_resources_unsupported" in embedded.text, embedded.text)
+    # macOS own builds emit `_macos` suffixed targets and explicit `platform = "macos"` on plain bundles.
+    own_macos = {
+        "name": "firebase_messaging",
+        "products": {},
+        "targets": {
+            "firebase_messaging": _target("clang", [{"path": "Resources/PrivacyInfo.xcprivacy", "rule": "process"}], ["M.m"]),
+        },
+        "traits": [],
+    }
+    built_own_macos = swiftpm_model_own_build(
+        "firebase_messaging",
+        own_macos,
+        {"firebase_messaging": {"Resources/PrivacyInfo.xcprivacy": ["Resources/PrivacyInfo.xcprivacy"]}},
+        target_suffix = "_macos",
+        platform = "macos",
+    )
+    asserts.true(env, built_own_macos.ok, built_own_macos.error)
+    asserts.equals(env, {"firebase_messaging": "firebase_messaging_firebase_messaging.bundle"}, built_own_macos.bundles)
+    asserts.true(env, "name = \"firebase_messaging_macos_resources\"" in built_own_macos.text, built_own_macos.text)
+    asserts.true(env, "name = \"firebase_messaging_macos_bundle\"" in built_own_macos.text, built_own_macos.text)
+    asserts.true(env, "platform = \"macos\"" in built_own_macos.text, built_own_macos.text)
+    asserts.true(env, "name = \"firebase_messaging_macos_resource_accessor\"" in built_own_macos.text, built_own_macos.text)
+    src = built_own_macos.files["_swiftpm_own_macos/firebase_messaging/firebase_messaging_macos_resource_bundle_accessor.m"]
+    asserts.true(env, "URLByDeletingLastPathComponent" in src, src)
+    asserts.true(env, "selfBundle.resourceURL" in src, src)
+
+    # Own target with compiled resources preserves its generated Info.plist in `files`.
+    own_compiled = {
+        "name": "mac_assets",
+        "products": {},
+        "targets": {
+            "mac_assets": _target("swift", [{"path": "Resources", "rule": "process"}]),
+        },
+        "traits": [],
+    }
+    built_own_compiled = swiftpm_model_own_build(
+        "mac_assets",
+        own_compiled,
+        {"mac_assets": {"Resources": ["Resources/A.xcassets/Contents.json"]}},
+        target_suffix = "_macos",
+        platform = "macos",
+    )
+    asserts.true(env, built_own_compiled.ok, built_own_compiled.error)
+    asserts.true(env, "Sources/T/mac_assets_macos_resource_bundle_Info.plist" in built_own_compiled.files, built_own_compiled.files.keys())
+
+    # Duplicate bundle name across targets in one package or own entry fails cleanly.
+    dup_own = swiftpm_model_own_build(
+        "p",
+        {
+            "name": "P",
+            "products": {},
+            "targets": {
+                "Foo": _target("swift", [{"path": "a.txt", "rule": "process"}]),
+                "foo": _target("swift", [{"path": "b.txt", "rule": "process"}]),
+            },
+            "traits": [],
+        },
+        {"Foo": {"a.txt": ["a.txt"]}, "foo": {"b.txt": ["b.txt"]}},
+    )
+    asserts.false(env, dup_own.ok)
+    asserts.true(env, "both produce resource bundle" in dup_own.error, dup_own.error)
+
+    dup_pkg = _build(
+        {
+            "Foo": _target("swift", [{"path": "a.txt", "rule": "process"}]),
+            "foo": _target("swift", [{"path": "b.txt", "rule": "process"}]),
+        },
+        {"Foo": {"a.txt": ["a.txt"]}, "foo": {"b.txt": ["b.txt"]}},
+        name = "P",
+    )
+    asserts.false(env, dup_pkg.ok)
+    asserts.true(env, "both produce resource bundle" in dup_pkg.error, dup_pkg.error)
     return unittest.end(env)
 
-_macos_resources_refused_test = unittest.make(_macos_resources_refused_impl)
+_macos_resources_allowed_test = unittest.make(_macos_resources_allowed_impl)
 
 def swiftpm_resources_test_suite(name):
     unittest.suite(
@@ -382,5 +460,5 @@ def swiftpm_resources_test_suite(name):
         partial.make(_separate_actions_test, size = "small"),
         partial.make(_compiled_build_test, size = "small"),
         partial.make(_own_bundle_test, size = "small"),
-        partial.make(_macos_resources_refused_test, size = "small"),
+        partial.make(_macos_resources_allowed_test, size = "small"),
     )

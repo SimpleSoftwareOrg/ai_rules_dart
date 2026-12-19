@@ -229,7 +229,7 @@ def _spoke_emits_notice_without_model_test_impl(ctx):
     asserts.false(env, "plugins_from_model_ios_on" in pods_only_with_model, pods_only_with_model)
     asserts.true(env, '"@rules_flutter//flutter/private/settings:plugins_from_model_on": [],' in pods_only_with_model, pods_only_with_model)
 
-    # A macOS plugin whose `own` Package.swift target declares resources is refused on macOS (#485, #566).
+    # A macOS plugin whose `own` Package.swift target declares resources is supported on macOS (#566).
     mac_own_spec = json.encode({
         "own": {
             "name": "mac_own",
@@ -242,14 +242,14 @@ def _spoke_emits_notice_without_model_test_impl(ctx):
         "root": "macos/mac_own",
     })
     mac_own_content = apple_plugin_targets("mac_own", [], ["macos/Classes"], "macos")
-    mac_own_refused = apply_apple_native_deps(
+    mac_own_allowed = apply_apple_native_deps(
         _fake_spoke({}, swiftpm_own_macos = mac_own_spec),
         "mac_own",
         struct(macos_srcs = ["macos/Classes"], ios_srcs = [], macos_podspec = None, ios_podspec = None),
         mac_own_content,
     )
-    asserts.true(env, "mac_own_apple_macos_unbuildable" in mac_own_refused, mac_own_refused)
-    asserts.true(env, "not supported on macOS yet (see #566)" in mac_own_refused, mac_own_refused)
+    asserts.false(env, "mac_own_apple_macos_unbuildable" in mac_own_allowed, mac_own_allowed)
+    asserts.false(env, "not supported on macOS yet (see #566)" in mac_own_allowed, mac_own_allowed)
 
     # Refused Package.swift: fails analysis via unbuildable, no extra notice.
     refused = apply_apple_native_deps(
