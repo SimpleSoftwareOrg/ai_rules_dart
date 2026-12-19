@@ -1,3 +1,10 @@
+/// Unit tests for `macos_notarize.dart`.
+///
+/// Tagged `runfiles`: `macos_notarize.dart` imports `package:runfiles`,
+/// which Bazel supplies via `@rules_dart//dart/runfiles` on its `dart_test`.
+@Tags(['runfiles'])
+library;
+
 import 'dart:convert';
 import 'dart:io';
 
