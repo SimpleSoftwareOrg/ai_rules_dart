@@ -324,7 +324,7 @@ read_env = transition(
 
 READ_ENV_ATTRS = {
     "env_keys": attr.string_list(
-        doc = "Dart environment keys (`String.fromEnvironment`, `int.fromEnvironment`, `bool.fromEnvironment`, `bool.hasEnvironment`) that this library and its transitive dependencies read; `\"*\"` (the default) means unknown and keeps every executable define. Generated pub spokes populate this automatically from a static scan of `lib/**/*.dart` closed over their dependencies. When `\"*\"` is omitted, `read_env` trims executable `defines` to only keys listed here, compilation fails if the module reads any other key, and analysis fails if a dependency's `env_keys` (or its `\"*\"`) are not all listed here.",
+        doc = "Experimental. Dart environment keys (`String.fromEnvironment`, `int.fromEnvironment`, `bool.fromEnvironment`, `bool.hasEnvironment`) that this library and its transitive dependencies read; `\"*\"` (the default) means unknown and keeps every executable define. Generated pub spokes populate this automatically from a static scan of `lib/**/*.dart` closed over their dependencies. When `\"*\"` is omitted, `read_env` trims executable `defines` to only keys listed here, compilation fails if the module reads any other key, and analysis fails if a dependency's `env_keys` (or its `\"*\"`) are not all listed here.",
         default = ["*"],
     ),
     "_allowlist_function_transition": attr.label(
@@ -358,6 +358,11 @@ def env_keys_info(ctx, deps):
     for dep in deps:
         keys = dep[DartEnvKeysInfo].keys if DartEnvKeysInfo in dep else ["*"]
         missing = [key for key in keys if key not in own]
+        if "*" in missing:
+            fail(("%s: env_keys = %s, but the keys of its dependency %s are unknown (env_keys = [\"*\"]): " +
+                  "it could read a define that %s drops. Set env_keys = [\"*\"] on %s, " +
+                  "or declare the env_keys of %s.") %
+                 (ctx.label, json.encode(own), dep.label, ctx.label, ctx.label, dep.label))
         if missing:
             fail(("%s: env_keys = %s leaves out %s, which the env_keys of its dependency %s hold: " +
                   "that dependency would read them unset. Add them to the env_keys of %s, " +

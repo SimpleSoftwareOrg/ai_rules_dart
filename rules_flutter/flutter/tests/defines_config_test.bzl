@@ -226,8 +226,8 @@ def defines_config_test_suite(name):
             name = name + "_uncovered_" + target,
             target_under_test = "//flutter/tests/defines_config_fixture/bad:" + target,
             message = (
-                "bad:%s: env_keys = [\"A\"] leaves out [\"*\"], which the env_keys of its dependency " +
-                "@@//flutter/tests/defines_config_fixture:plugin hold"
+                "bad:%s: env_keys = [\"A\"], but the keys of its dependency " +
+                "@@//flutter/tests/defines_config_fixture:plugin are unknown (env_keys = [\"*\"])"
             ) % target,
         )
 

@@ -319,8 +319,10 @@ def executable_defines_test_suite(name):
         name = name + "_uncovered_any",
         target_under_test = _FIXTURE + "/uncovered:uncovered_bin",
         messages = [
-            "uncovered:a_over_any: env_keys = [\"A\"] leaves out [\"*\"], which the env_keys of its dependency ",
-            "uncovered/reads_b:reads_b hold: that dependency would read them unset.",
+            "uncovered:a_over_any: env_keys = [\"A\"], but the keys of its dependency ",
+            "uncovered/reads_b:reads_b are unknown (env_keys = [\"*\"])",
+            "Set env_keys = [\"*\"] on ",
+            "or declare the env_keys of ",
         ],
         size = "small",
     )
