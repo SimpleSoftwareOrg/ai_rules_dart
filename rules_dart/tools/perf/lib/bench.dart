@@ -8,6 +8,8 @@
 /// bazel run //perf:bench -- run --flows=dart.body.small.rules --scratch=/tmp/bench
 /// bazel run //perf:bench -- run --flows=all --scratch=... --out=rows.jsonl
 /// bazel run //perf:bench -- check --flows=tag:cheap --baseline=rows.jsonl --scratch=...
+/// bazel run //perf:bench -- check --flows=tag:memgate --memory-budgets=perf/data/memgate.budgets.json --scratch=...
+/// bazel run //perf:bench -- budgets --rows=a.jsonl,b.jsonl --out=budgets.json
 /// bazel run //perf:bench -- agree --a=pass1.jsonl --b=pass2.jsonl
 /// bazel run //perf:bench -- gate --rows=tonight.jsonl --history=nights/ --sha=SHA --out=gate-out
 /// bazel run //perf:bench -- table --rows=rows.jsonl --out=table.md
@@ -18,6 +20,7 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'src/check.dart';
 import 'src/flow.dart';
@@ -43,7 +46,12 @@ usage: bench <command> [options]
 commands:
   list      the flows, with their tags
   run       measure flows and write rows
-  check     measure flows and compare them with baseline rows (exit 1 on a regression)
+  check     measure flows (or read --rows) and compare them with baseline rows
+            and/or memory budgets (exit 1 on a regression)
+  budgets   memory budgets from repeated runs of one commit:
+            --rows=FILE[,FILE] --out=FILE [--margin=0.15] [--floor-mb=32]
+            [--how=TEXT]; each budgeted figure's reference is its largest
+            value over the rows; prints each figure's spread
   agree     compare two passes of the same flows, --a=FILE --b=FILE or
             --rows=FILE (exit 1 when one disagrees)
   table     write the plan's table from rows
@@ -148,6 +156,15 @@ check options:
   --baseline=FILE        rows to compare with
   --margin=X             allowed slowdown as a fraction (default 0.25)
   --floor=S              and in seconds (default 0.05)
+  --memory-budgets=FILE  memory budgets (`budgets` writes them): per flow the
+                         peak PSS of each role, the peak and steady PSS of the
+                         server's process tree and the server's used heap after
+                         GC, of the timed runs and of the set-up build; a figure
+                         above its reference by more than the file's margin and
+                         floor fails, and so does a role with no budget
+  --memory-report=FILE   write the memory figures, references and limits here
+                         (markdown)
+  --rows=FILE[,FILE]     check these rows instead of measuring
 ''';
 
 /// Runs the harness with [args]; returns the exit code.
@@ -169,6 +186,8 @@ Future<int> bench(List<String> args) async {
         return rows.every((r) => r.status != 'failed') ? 0 : 1;
       case 'check':
         return await _check(opts);
+      case 'budgets':
+        return _budgets(opts);
       case 'gate':
         return _gate(opts);
       case 'calibrate':
@@ -645,14 +664,41 @@ Future<int> _check(_Opts o) async {
       '--arm is for `run`; `check` compares each flow with its baseline row',
     );
   }
-  final baseline = readRows(o.required('baseline'));
-  final rows = await _measure(o);
-  final verdicts = compareRows(
-    rows,
-    baseline,
-    margin: double.parse(o['margin'] ?? '0.25'),
-    floor: double.parse(o['floor'] ?? '0.05'),
-  );
+  final baselineFile = o['baseline'];
+  final budgetsFile = o['memory-budgets'];
+  if (baselineFile == null && budgetsFile == null) {
+    throw const UsageError('--baseline or --memory-budgets is required');
+  }
+  final baseline = baselineFile == null ? null : readRows(baselineFile);
+  final budgets = budgetsFile == null
+      ? null
+      : MemoryBudgets.fromJson(
+          (jsonDecode(File(budgetsFile).readAsStringSync()) as Map)
+              .cast<String, Object?>(),
+        );
+  final given = o['rows'];
+  final rows = given == null
+      ? await _measure(o)
+      : [for (final p in given.split(',')) ...readRows(p)];
+  final verdicts = [
+    if (baseline != null)
+      ...compareRows(
+        rows,
+        baseline,
+        margin: double.parse(o['margin'] ?? '0.25'),
+        floor: double.parse(o['floor'] ?? '0.05'),
+      ),
+    if (budgets != null) ...checkMemory(rows, budgets),
+  ];
+  if (budgets != null) {
+    final report = memoryReport(rows, budgets);
+    final out = o['memory-report'];
+    if (out == null) {
+      stdout.write(report);
+    } else {
+      File(out).writeAsStringSync(report);
+    }
+  }
   for (final v in verdicts) {
     stdout.writeln('${v.pass ? 'PASS' : 'FAIL'} ${v.id}: ${v.summary}');
     for (final f in v.failures) {
@@ -660,6 +706,43 @@ Future<int> _check(_Opts o) async {
     }
   }
   return verdicts.every((v) => v.pass) ? 0 : 1;
+}
+
+int _budgets(_Opts o) {
+  final rows = [for (final p in o.required('rows').split(',')) ...readRows(p)];
+  final budgets = deriveBudgets(
+    rows,
+    margin: double.parse(o['margin'] ?? '0.15'),
+    floorMb: double.parse(o['floor-mb'] ?? '32'),
+    how: o['how'] ?? '',
+  );
+  if (budgets.flows.isEmpty) {
+    throw const UsageError('no ok rows with memory figures in --rows');
+  }
+  File(o.required('out')).writeAsStringSync(
+    '${const JsonEncoder.withIndent('  ').convert(budgets.toJson())}\n',
+  );
+  for (final id in budgets.flows.keys) {
+    stdout.writeln(id);
+    final values = <String, List<double>>{};
+    for (final r in rows) {
+      if (r.id != id || r.status != 'ok') continue;
+      for (final e in memoryFigures(r).entries) {
+        if (budgeted(e.key)) (values[e.key] ??= []).add(e.value);
+      }
+    }
+    for (final k in values.keys.toList()..sort()) {
+      final v = values[k]!;
+      final lo = v.reduce(math.min);
+      final hi = v.reduce(math.max);
+      stdout.writeln(
+        '  $k: ${lo.toStringAsFixed(1)}-${hi.toStringAsFixed(1)} MB '
+        'over ${v.length} rows (spread ${lo == 0 ? '-' : '${((hi / lo - 1) * 100).toStringAsFixed(0)}%'}), '
+        'limit ${budgets.limit(budgets.flows[id]![k]!).toStringAsFixed(1)} MB',
+      );
+    }
+  }
+  return 0;
 }
 
 int _agree(_Opts o) {
