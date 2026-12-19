@@ -645,7 +645,7 @@
 @rules_dart//dart:utils.bzl kernel_module_options param defines mandatory
 @rules_dart//dart:utils.bzl kernel_module_options param direct_packages default=()
 @rules_dart//dart:utils.bzl kernel_module_options param droppable mandatory
-@rules_dart//dart:utils.bzl kernel_module_options param env_keys default=None
+@rules_dart//dart:utils.bzl kernel_module_options param env_keys default=None [experimental]
 @rules_dart//dart:utils.bzl kernel_module_options param native_assets default=None
 @rules_dart//dart:utils.bzl kernel_module_options param own_packages default=()
 @rules_dart//dart:utils.bzl kernel_module_options param refused_libraries default=()
@@ -671,7 +671,7 @@
 @rules_dart//dart:utils.bzl library_kernel_info param library mandatory
 @rules_dart//dart:utils.bzl library_kernel_info param options mandatory
 @rules_dart//dart:utils.bzl library_kernel_options function
-@rules_dart//dart:utils.bzl library_kernel_options param env_keys default=["*"]
+@rules_dart//dart:utils.bzl library_kernel_options param env_keys default=["*"] [experimental]
 @rules_dart//dart:utils.bzl library_kernel_options param non_standalone default=False
 @rules_dart//dart:utils.bzl library_kernel_options param opaque mandatory
 @rules_dart//dart:utils.bzl library_kernel_options param rule_deps default=None
@@ -692,9 +692,6 @@
 @rules_dart//dart:utils.bzl library_source_uri param package_name mandatory
 @rules_dart//dart:utils.bzl library_source_uri param short_path mandatory
 @rules_dart//dart:utils.bzl link_hook_runner_attr function
-@rules_dart//dart:utils.bzl merge_env_keys function
-@rules_dart//dart:utils.bzl merge_env_keys param dep_key_lists default=[]
-@rules_dart//dart:utils.bzl merge_env_keys param own_keys mandatory
 @rules_dart//dart:utils.bzl modular_executable_kernel function
 @rules_dart//dart:utils.bzl modular_executable_kernel param compile mandatory
 @rules_dart//dart:utils.bzl modular_executable_kernel param ctx mandatory

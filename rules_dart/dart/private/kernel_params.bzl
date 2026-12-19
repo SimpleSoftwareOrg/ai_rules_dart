@@ -180,8 +180,8 @@ def kernel_module_options(
         False) takes one.
       refused_libraries: The `dart:` libraries (`//dart:refused_dart_libraries`) the
         import check refuses in the module's own sources.
-      env_keys: Optional list/tuple of allowed Dart environment keys when
-        checked at compile time, or None when unchecked (`*`).
+      env_keys: Experimental. Optional list/tuple of allowed Dart environment
+        keys when checked at compile time, or None when unchecked (`*`).
 
     Returns:
       A struct with those fields.
@@ -295,7 +295,8 @@ def library_kernel_options(
       test_vm: True for a test's module (`dart_test_module_aspect`): it
         compiles against the dependencies' test modules and its outputs sit
         under `_test_vm/`, beside the library's own module.
-      env_keys: Declared `env_keys` of the library (`["*"]` when unchecked).
+      env_keys: Experimental. Declared `env_keys` of the library (`["*"]` when
+        unchecked).
 
     Returns:
       A struct with those fields.
