@@ -89,18 +89,25 @@ Verdict _verdict(Row r, Row? b, double margin, double floor) {
 }
 
 /// The totals the memory gate budgets, with `setup_` for the set-up build:
-/// peak and steady (after the command) PSS of the server's process tree, and
-/// the server's used heap after a collection.
+/// peak and steady (after the command) PSS of the server's process tree, the
+/// server's used heap after a collection, and the server's own PSS at the end
+/// of an idle sample (`IdleFlow`; only its rows have it).
 const memoryTotals = [
   'peak_pss_mb',
   'steady_pss_mb',
   'server_heap_used_after_gc_mb',
+  'idle_server_pss_mb',
 ];
 
+/// Totals of a row that are reported but not budgeted: the server's RSS at the
+/// end of an idle sample.
+const reportedTotals = ['idle_server_rss_mb'];
+
 /// Roles whose peak PSS is reported and counted in the totals, but not
-/// budgeted on its own: the server (its heap after GC is budgeted; its PSS
-/// follows the collector, 650-1,200 MB over three runs of one commit), and
-/// the short-lived processes that are not a worker pool.
+/// budgeted on its own: the server (its heap after GC is budgeted, and its PSS
+/// after an idle wait; right after a command its PSS follows the collector,
+/// 650-1,200 MB over three runs of one commit), and the short-lived processes
+/// that are not a worker pool.
 const reportedRoles = {'bazel_server', 'dart_child', 'other'};
 
 /// Whether the memory gate budgets figure [name] of [memoryFigures]: a total
@@ -115,7 +122,7 @@ bool budgeted(String name) {
 }
 
 /// The memory figures of [row] in MB by name, each the largest over the runs
-/// that have it: [memoryTotals], `role.<role>.peak_pss_mb` and
+/// that have it: [memoryTotals], [reportedTotals], `role.<role>.peak_pss_mb` and
 /// `role.<role>.steady_pss_mb` for the timed runs, and the same with
 /// `setup_` for the set-up build (run 0 only).
 Map<String, double> memoryFigures(Row row) {
@@ -128,7 +135,7 @@ Map<String, double> memoryFigures(Row row) {
 
   List<Object?> perRun(Object? v) => v is List ? v : [v];
   for (final p in const ['', 'setup_']) {
-    for (final t in memoryTotals) {
+    for (final t in [...memoryTotals, ...reportedTotals]) {
       for (final v in perRun(row.extra['$p$t'])) {
         put('$p$t', v);
       }

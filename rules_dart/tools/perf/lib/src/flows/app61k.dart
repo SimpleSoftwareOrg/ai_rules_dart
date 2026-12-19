@@ -293,6 +293,10 @@ final memGateProfile = app61kProfile.scaled(memGateScale);
 /// The plan of the memory gate's app.
 final memGatePlan = planApp(memGateProfile);
 
+/// How long the memory gate leaves each config's server and workers idle
+/// before its idle sample: the 120 s idle figure of the RAM epic (#1298).
+const memGateIdle = Duration(seconds: 120);
+
 /// The `.bazelrc.user` lines of every memory gate workspace: the hosted
 /// runner's 4 CPUs and 16 GB, so a bigger machine sizes the server's heap,
 /// its collector and the number of concurrent actions the same way.
@@ -318,7 +322,9 @@ List<String> memGateRcLines(Ctx c, {required bool lowRam}) => [
 /// the clean build from a new server, its runs the same command again),
 /// `lint_body` (a body edit of `core_big`, then its analyze check) and
 /// `models_api` (an API edit of the barrel package every importer uses, then
-/// the app). The figures are checked against `data/memgate.budgets.json`.
+/// the app) and `idle` (one sample after [memGateIdle] with the server and
+/// workers of the flows before it alive). The figures are checked against
+/// `data/memgate.budgets.json`.
 List<Flow> memGateFlows() => [
   for (final lowRam in [false, true])
     ...() {
@@ -368,6 +374,14 @@ List<Flow> memGateFlows() => [
           targets: const ['//pkgs/core_big'],
         ),
         gate('models_api', 'app_edit', 'edit_api', [modelApiIn(memGatePlan)]),
+        IdleFlow(
+          id: '$group.idle.rules',
+          tool: 'rules_flutter',
+          corpus: 'gen-${memGateProfile.name}',
+          tags: const {'heavy', 'memgate', 'on_request'},
+          workspace: workspace,
+          idle: memGateIdle,
+        ),
       ];
     }(),
 ];

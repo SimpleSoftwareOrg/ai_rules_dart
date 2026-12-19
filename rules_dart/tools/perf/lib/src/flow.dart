@@ -232,6 +232,10 @@ abstract class Flow {
   /// Whether persistent workers must stay warm across the runs.
   bool get warm => false;
 
+  /// The runs this flow always takes whatever [Ctx.runs] asks (a one-off
+  /// sample), or null for [Ctx.runs].
+  int? get runs => null;
+
   /// Labels for selecting flows: `cheap` (seconds; the regression check's
   /// set), `heavy`, `android`, `emulator`, `mirror`, `stock`.
   Set<String> get tags;
@@ -266,7 +270,8 @@ abstract class Flow {
 /// before the flow fails.
 const maxDiscarded = 2;
 
-/// Measures [flow] [Ctx.runs] times and returns its row; without arms.
+/// Measures [flow] [Ctx.runs] times (or its own [Flow.runs]) and returns its
+/// row; without arms.
 Future<Row> measureFlow(Flow flow, Ctx c, {void Function(String)? say}) async =>
     (await measureArms(flow, c, say: say)).first;
 
@@ -298,8 +303,8 @@ List<(int, int)> armSlots(int arms, int runs) => [
       (idx, pos),
 ];
 
-/// Measures [flow] [Ctx.runs] times for each of [Ctx.arms] (once without
-/// arms) and returns a row per arm. Run i of every arm is measured in the
+/// Measures [flow] [Ctx.runs] times (or its own [Flow.runs]) for each of
+/// [Ctx.arms] (once without arms) and returns a row per arm. Run i of every arm is measured in the
 /// same repeat, and the arms' order alternates from repeat to repeat.
 Future<List<Row>> measureArms(
   Flow flow,
@@ -339,7 +344,8 @@ Future<List<Row>> measureArms(
       notes.write('; tear-down failed: $e');
     }
   }
-  if (status == 'ok' && accs.any((a) => a.runs.length < c.runs)) {
+  if (status == 'ok' &&
+      accs.any((a) => a.runs.length < (flow.runs ?? c.runs))) {
     status = 'failed';
   }
   return [
@@ -356,7 +362,8 @@ Future<Map<String, Object?>?> _runSlots(
   StringBuffer notes,
   void Function(String)? say,
 ) async {
-  final slots = armSlots(accs.length, c.runs);
+  final runs = flow.runs ?? c.runs;
+  final slots = armSlots(accs.length, runs);
   final ob = await flow.server?.outputBase();
   final killedBefore = ob == null ? null : killedUnknown(ob);
   var killed = killedBefore;
@@ -422,7 +429,7 @@ Future<Map<String, Object?>?> _runSlots(
     acc.extras.add({...m.extra, if (acc.arm != null) 'position': pos});
     slot++;
     say?.call(
-      '  ${acc.arm == null ? '' : 'arm ${acc.arm!.name} '}run ${acc.runs.length}/${c.runs}: '
+      '  ${acc.arm == null ? '' : 'arm ${acc.arm!.name} '}run ${acc.runs.length}/$runs: '
       '${m.value.toStringAsFixed(3)} ${flow.unit}'
       ' (load $load, noisy above ${c.noisyLoad}'
       '${c.settle > Duration.zero ? ', settled ${waitedS.toStringAsFixed(0)} s of ${c.settle.inSeconds}${timedOut ? ', limit reached' : ''}' : ''}'

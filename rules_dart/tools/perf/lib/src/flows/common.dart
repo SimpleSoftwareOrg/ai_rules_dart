@@ -197,19 +197,7 @@ final class BazelFlow extends Flow {
   bool _wantsMemory(Ctx c) =>
       c.profile || c.options['measure_memory'] == 'true';
 
-  Future<ServerHeap> _readServerHeap() async {
-    try {
-      final info = await _bazel!.run(['info', ...serverHeapInfoKeys]);
-      if (!info.ok) {
-        return ServerHeap.unavailable('bazel info exited ${info.exitCode}');
-      }
-      return parseServerHeap(info.stdout);
-    } on FormatException catch (e) {
-      return ServerHeap.unavailable(e.message);
-    } on Object catch (e) {
-      return ServerHeap.unavailable('$e');
-    }
-  }
+  Future<ServerHeap> _readServerHeap() => readServerHeap(_bazel!);
 
   @override
   Future<void> setUp(Ctx c) async {
@@ -318,6 +306,110 @@ final class BazelFlow extends Flow {
   Future<void> tearDown(Ctx c) async {
     _arm = null;
     _edits.restore();
+  }
+}
+
+/// The heap figures of [b]'s server from `bazel info`, or why there are none.
+Future<ServerHeap> readServerHeap(Bazel b) async {
+  try {
+    final info = await b.run(['info', ...serverHeapInfoKeys]);
+    if (!info.ok) {
+      return ServerHeap.unavailable('bazel info exited ${info.exitCode}');
+    }
+    return parseServerHeap(info.stdout);
+  } on FormatException catch (e) {
+    return ServerHeap.unavailable(e.message);
+  } on Object catch (e) {
+    return ServerHeap.unavailable('$e');
+  }
+}
+
+/// What a workspace's Bazel server and its workers hold when left idle, once,
+/// after the flows before it in the same workspace left them running: one run
+/// that waits [idle] with no command, sampling the server's process tree. The
+/// totals are those over the wait (`peak_*`) and at its end (`steady_*`), with
+/// the server's own PSS and RSS at the end (`idle_server_pss_mb`,
+/// `idle_server_rss_mb`) and its used heap after a collection read after it.
+final class IdleFlow extends Flow {
+  /// An idle sample of [workspace]'s server.
+  IdleFlow({
+    required this.id,
+    required this.tool,
+    required this.corpus,
+    required this.tags,
+    required this.workspace,
+    this.idle = const Duration(seconds: 120),
+  });
+
+  @override
+  final String id;
+  @override
+  final String tool;
+  @override
+  final String corpus;
+  @override
+  String get flow => 'idle';
+  @override
+  String get state => 'idle';
+  @override
+  final Set<String> tags;
+
+  /// The workspace whose server is sampled.
+  final WorkspaceFn workspace;
+
+  /// How long the server and its workers stay idle before the sample ends.
+  final Duration idle;
+
+  @override
+  int? get runs => 1;
+
+  Bazel? _bazel;
+  String? _outputBase;
+
+  @override
+  Bazel? get server => _bazel;
+
+  @override
+  String describe(Ctx c) =>
+      'no command: ${idle.inSeconds} s idle, the server and workers of the '
+      'flows before it alive; memory sampled over the wait, the server heap '
+      'read after it; time: the wait';
+
+  @override
+  Future<void> setUp(Ctx c) async {
+    final b = _bazel = c.bazelIn(await workspace(c), id);
+    final ob = _outputBase = await b.outputBase();
+    final pid = serverPid(ob, host: c.host);
+    if (pid == null || c.host.workers(pid).isEmpty) {
+      throw StateError(
+        'no server with workers in ${b.workspace}: $id samples the server '
+        'the flows before it in the same workspace left running',
+      );
+    }
+  }
+
+  @override
+  Future<Measured> measure(Ctx c, int run) async {
+    final ob = _outputBase!;
+    final sampler = RssSampler(() => serverPid(ob, host: c.host), host: c.host)
+      ..start();
+    MemorySummary memory;
+    try {
+      await Future<void>.delayed(idle);
+    } finally {
+      memory = sampler.stopSummary();
+    }
+    final heap = await readServerHeap(_bazel!);
+    final server = memory.byRole['bazel_server']?.toJson();
+    return Measured(
+      idle.inMilliseconds / 1000,
+      extra: {
+        ...memory.toExtra(),
+        ...heap.toExtra(),
+        if (server != null) 'idle_server_pss_mb': server['steady_pss_mb'],
+        if (server != null) 'idle_server_rss_mb': server['steady_rss_mb'],
+      },
+    );
   }
 }
 

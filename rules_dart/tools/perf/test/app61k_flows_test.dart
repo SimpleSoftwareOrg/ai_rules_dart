@@ -162,20 +162,40 @@ void main() {
   });
 
   group('memory gate', () {
-    final gate = {for (final f in memGateFlows()) f.id: f as BazelFlow};
+    final flows = memGateFlows();
+    final gate = {
+      for (final f in flows)
+        if (f is BazelFlow) f.id: f,
+    };
 
-    test('one workspace per config, three flows each, on request', () {
-      expect(gate.keys, [
-        for (final g in ['memgate', 'memgate_low_ram'])
-          for (final c in ['lint_all', 'lint_body', 'models_api'])
-            '$g.$c.rules',
-      ]);
+    test('one workspace per config, three flows and an idle sample each', () {
+      expect(
+        [for (final f in flows) f.id],
+        [
+          for (final g in ['memgate', 'memgate_low_ram'])
+            for (final c in ['lint_all', 'lint_body', 'models_api', 'idle'])
+              '$g.$c.rules',
+        ],
+      );
       final ids = [for (final f in catalogue()) f.id];
-      expect(ids, containsAll(gate.keys));
-      for (final f in gate.values) {
+      expect(ids, containsAll(flows.map((f) => f.id)));
+      for (final f in flows) {
         expect(f.tags, containsAll(['memgate', 'on_request']));
         expect(f.corpus, 'gen-${memGateProfile.name}');
       }
+      final idle = flows.whereType<IdleFlow>().toList();
+      expect(idle.map((f) => f.id), [
+        'memgate.idle.rules',
+        'memgate_low_ram.idle.rules',
+      ]);
+      for (final f in idle) {
+        expect(f.idle, const Duration(seconds: 120));
+        expect(f.runs, 1);
+      }
+      expect(
+        ids.indexOf('memgate.idle.rules'),
+        ids.indexOf('memgate.models_api.rules') + 1,
+      );
       expect(gate['memgate.lint_all.rules']!.warm, isFalse);
       expect(gate['memgate.lint_all.rules']!.warmUp, isTrue);
       expect(gate['memgate.lint_all.rules']!.targets, ['//...']);

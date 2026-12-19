@@ -475,6 +475,50 @@ void main() {
       },
     );
 
+    test('the idle sample budgets the server\'s PSS and reports its RSS', () {
+      expect(budgeted('idle_server_pss_mb'), isTrue);
+      expect(budgeted('idle_server_rss_mb'), isFalse);
+      Map<String, Object?> idle({num? pss = 560}) => {
+        ..._mem(peak: [900], steady: [850], heap: [180]),
+        'idle_server_pss_mb': [pss],
+        'idle_server_rss_mb': [600],
+      };
+      final f = memoryFigures(_row('i', [120], extra: idle()));
+      expect(f['idle_server_pss_mb'], 560);
+      expect(f['idle_server_rss_mb'], 600);
+      final b = deriveBudgets([
+        _row('a', [1], extra: _mem()),
+        _row('i', [120], extra: idle()),
+      ]);
+      expect(b.flows['i']!['idle_server_pss_mb'], 560);
+      expect(b.flows['i']!.containsKey('idle_server_rss_mb'), isFalse);
+      expect(b.flows['a']!.containsKey('idle_server_pss_mb'), isFalse);
+      expect(
+        checkMemory([
+          _row('a', [1], extra: _mem()),
+          _row('i', [120], extra: idle()),
+        ], b).every((v) => v.pass),
+        isTrue,
+      );
+      expect(
+        checkMemory([
+          _row('i', [120], extra: idle(pss: 700)),
+        ], b).first.failures.single,
+        startsWith('idle_server_pss_mb: 700.0 MB, over the limit'),
+      );
+      expect(
+        checkMemory([
+          _row('i', [120], extra: idle(pss: null)),
+        ], b).first.failures,
+        ['idle_server_pss_mb: not measured'],
+      );
+      final noIdle = checkMemory([
+        _row('a', [1], extra: _mem()),
+      ], b);
+      expect(noIdle.last.id, 'i');
+      expect(noIdle.last.failures.single, 'budgeted but not measured');
+    });
+
     test('the report lists every figure with its limit and mark', () {
       final md = memoryReport([
         _row('a', [1], extra: _mem(peak: [2000])),

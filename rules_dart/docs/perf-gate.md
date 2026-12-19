@@ -93,7 +93,13 @@ The timed runs of `lint_all` rebuild nothing, and those of `lint_body` analyze
 one edited file in well under a second: their figures are the idle state of
 the server and its workers after a lint, not another peak. `models_api` is
 the heavy timed step (the kernel compile and link of the app after an API
-edit).
+edit). Each config ends with `idle`: one sample, whatever `--runs` says, that
+leaves the server and the workers of the flows before it alive for 120 s with
+no command (the RAM epic's idle figure, #1298). Its `peak_` figures are over
+the wait, its `steady_` figures at its end, and it adds the server's own PSS
+(`idle_server_pss_mb`, budgeted) and RSS (`idle_server_rss_mb`, reported).
+It fails when its workspace has no server with workers: run it after the
+flows of its config, not alone.
 
     bench check --flows=memgate.,memgate_low_ram. --scratch=NEW_DIR \
         --memory-budgets=perf/data/memgate.budgets.json [--memory-report=FILE]
@@ -113,7 +119,8 @@ In the set-up build the pools' figures include the rules' own tools, built
 from source by the `local_path_override` workspace and classified as
 `DartKernel` or `DartAnalyzerSummary` by their pool. A role's steady PSS is
 reported, not budgeted, and so is the peak PSS of the server (its heap after
-GC is budgeted; its PSS follows the collector) and of the short-lived
+GC is budgeted, and its PSS after the idle wait; right after a command its PSS
+follows the collector) and of the short-lived
 `dart_child` and `other` processes. A figure fails above
 `max(reference x (1 + margin), reference + floor)` (the file's `margin`, 15%,
 and `floor_mb`, 32 MB); a pool with no budget fails above the floor, a pool
