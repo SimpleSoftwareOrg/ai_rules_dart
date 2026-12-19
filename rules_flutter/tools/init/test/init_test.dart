@@ -1,7 +1,11 @@
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
+import 'package:pbxproj/pbxproj.dart';
 import 'package:rules_flutter_init/init.dart';
+import 'package:rules_flutter_init/src/inspect.dart';
+import 'package:rules_flutter_init/src/platforms.dart';
+import 'package:rules_flutter_init/src/targets.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -951,6 +955,95 @@ register_toolchains("@flutter_toolchains//:all")
         2,
       );
       expect(badPlatformErr.toString(), contains('Unknown platform `bogus`'));
+    },
+  );
+
+  test(
+    'escapes newlines and tabs in Starlark string attrs and collapses comment newlines',
+    () {
+      final layout = ProjectLayout(
+        projectDir: tempRoot.path,
+        workspaceRoot: tempRoot.path,
+        packagePrefix: '',
+        packageName: 'crafted_app',
+        isPubWorkspaceRoot: false,
+        workspaceMembers: const <String>[],
+        hasFlutterDependency: true,
+        hasFlutterLints: false,
+        hasPubspecLock: false,
+        hasPluginsDependencies: false,
+        platforms: const <String>['android', 'ios', 'macos'],
+        localPlatforms: const <String>['android', 'ios', 'macos'],
+        missingRequestedPlatforms: const <String>[],
+        platformConfigs: const PlatformConfigs(
+          android: AndroidPlatformInfo(
+            hasModelJson: true,
+            flavors: <String>['dev\ninjected_call()'],
+          ),
+          ios: ApplePlatformInfo(
+            platform: 'ios',
+            hasPbxproj: true,
+            hasPlugins: false,
+            hasPodfile: false,
+            hasModelJson: false,
+            summary: PbxProjectSummary(
+              hasAppTarget: true,
+              productName: 'My\nApp\tTitle',
+              bundleId: 'com.example.app\r\ninjected',
+              extensionTargets: <String>['ShareExt\nevil_rule()'],
+              familiesIssue: 'line1\r\nline2',
+            ),
+          ),
+          macos: ApplePlatformInfo(
+            platform: 'macos',
+            hasPbxproj: true,
+            hasPlugins: false,
+            hasPodfile: false,
+            hasModelJson: false,
+            summary: PbxProjectSummary(
+              hasAppTarget: true,
+              bundleIdIssue: 'missing\nbad_code()',
+              minimumOsVersionIssue: 'ver\r\nbad_os()',
+            ),
+          ),
+        ),
+        moduleBazelContent: null,
+        bazelVersionContent: null,
+        bazelRcContent: null,
+        gitignoreContent: null,
+        analysisOptionsContent: null,
+        rootBuildContent: null,
+        projectBuildContent: null,
+      );
+
+      final PlatformTargetsPlan plan = planPlatformTargets(
+        layout,
+        existingBuildStripped: '',
+      );
+      final String joined = plan.blocks.join('\n');
+
+      expect(joined, contains(r'app_name = "My\nApp\tTitle"'));
+      expect(joined, contains(r'bundle_id = "com.example.app\r\ninjected"'));
+      expect(
+        joined,
+        contains('# Product flavors found (dev injected_call()):'),
+      );
+      expect(joined, contains('(ShareExt evil_rule())'));
+      expect(joined, contains('# TODO: check families (line1 line2)'));
+      expect(
+        joined,
+        contains('# TODO: set bundle_id = "..." (missing bad_code())'),
+      );
+      expect(
+        joined,
+        contains('# TODO: check minimum_os_version (ver bad_os())'),
+      );
+      for (final String line in joined.split('\n')) {
+        expect(line, isNot(startsWith('injected_call')));
+        expect(line, isNot(startsWith('evil_rule')));
+        expect(line, isNot(startsWith('bad_code')));
+        expect(line, isNot(startsWith('bad_os')));
+      }
     },
   );
 }

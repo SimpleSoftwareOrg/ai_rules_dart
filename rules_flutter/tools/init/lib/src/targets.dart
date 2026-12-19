@@ -116,7 +116,7 @@ PlatformTargetsPlan planPlatformTargets(
       final buf = StringBuffer();
       if (android.flavors.isNotEmpty) {
         buf.writeln(
-          '# Product flavors found (${android.flavors.join(', ')}): building the default variant; add flutter_android_app(variant = "<flavor>Debug") for others.',
+          '# Product flavors found (${_commentText(android.flavors.join(', '))}): building the default variant; add flutter_android_app(variant = "<flavor>Debug") for others.',
         );
         warnings.add(
           'android/app/build.gradle defines productFlavors (${android.flavors.join(', ')}); '
@@ -241,7 +241,9 @@ PlatformTargetsPlan planPlatformTargets(
         final String issue =
             linux.gtkAppIdIssue ??
             'APPLICATION_ID not found in linux/CMakeLists.txt';
-        buf.writeln('    # TODO: set gtk_app_id = "..." ($issue)');
+        buf.writeln(
+          '    # TODO: set gtk_app_id = "..." (${_commentText(issue)})',
+        );
         warnings.add(
           'Linux: could not read APPLICATION_ID ($issue); added TODO.',
         );
@@ -268,7 +270,7 @@ PlatformTargetsPlan planPlatformTargets(
         }
       } else if (windows.binaryNameIssue != null) {
         buf.writeln(
-          '    # TODO: set app_name = "..." (${windows.binaryNameIssue})',
+          '    # TODO: set app_name = "..." (${_commentText(windows.binaryNameIssue!)})',
         );
         warnings.add(
           'Windows: could not read BINARY_NAME (${windows.binaryNameIssue}); added TODO.',
@@ -324,7 +326,7 @@ String _renderAppleAppTarget({
   if (!info.hasPbxproj || summary == null) {
     final missingFile = '${info.platform}/Runner.xcodeproj/project.pbxproj';
     buf.writeln(
-      '# TODO: $missingFile not found; set bundle_id before building.',
+      '# TODO: ${_commentText(missingFile)} not found; set bundle_id before building.',
     );
     buf.writeln('$ruleName(');
     buf.writeln('    name = "$targetName",');
@@ -340,7 +342,7 @@ String _renderAppleAppTarget({
   if (summary.extensionTargets.isNotEmpty) {
     final String exts = summary.extensionTargets.join(', ');
     buf.writeln(
-      '# App extension target(s) in Xcode project ($exts): wire manually with ios_extension / macos_extension if needed.',
+      '# App extension target(s) in Xcode project (${_commentText(exts)}): wire manually with ios_extension / macos_extension if needed.',
     );
     warnings.add(
       '$platformLabel: Xcode project defines app extension target(s) ($exts); '
@@ -361,7 +363,7 @@ String _renderAppleAppTarget({
   } else {
     final String issue =
         summary.bundleIdIssue ?? 'PRODUCT_BUNDLE_IDENTIFIER not set';
-    buf.writeln('    # TODO: set bundle_id = "..." ($issue)');
+    buf.writeln('    # TODO: set bundle_id = "..." (${_commentText(issue)})');
     warnings.add(
       '$platformLabel: could not read bundle_id ($issue); added TODO.',
     );
@@ -374,7 +376,9 @@ String _renderAppleAppTarget({
           .join(', ');
       buf.writeln('    families = [$rendered],');
     } else if (summary.familiesIssue != null) {
-      buf.writeln('    # TODO: check families (${summary.familiesIssue})');
+      buf.writeln(
+        '    # TODO: check families (${_commentText(summary.familiesIssue!)})',
+      );
       warnings.add(
         '$platformLabel: could not read TARGETED_DEVICE_FAMILY '
         '(${summary.familiesIssue}); added TODO.',
@@ -400,7 +404,7 @@ String _renderAppleAppTarget({
     }
   } else if (summary.minimumOsVersionIssue != null) {
     buf.writeln(
-      '    # TODO: check minimum_os_version (${summary.minimumOsVersionIssue})',
+      '    # TODO: check minimum_os_version (${_commentText(summary.minimumOsVersionIssue!)})',
     );
     warnings.add(
       '$platformLabel: could not read deployment target '
@@ -524,5 +528,11 @@ String _sanitizeTargetPrefix(String raw) {
   return lower;
 }
 
-String _escapeStarlark(String raw) =>
-    raw.replaceAll(r'\', r'\\').replaceAll('"', r'\"');
+String _escapeStarlark(String raw) => raw
+    .replaceAll(r'\', r'\\')
+    .replaceAll('"', r'\"')
+    .replaceAll('\n', r'\n')
+    .replaceAll('\r', r'\r')
+    .replaceAll('\t', r'\t');
+
+String _commentText(String raw) => raw.replaceAll(RegExp(r'[\r\n]+'), ' ');
