@@ -56,6 +56,7 @@ load(":flavor_ios_test.bzl", "flavor_ios_test_suite")
 load(":flavor_test.bzl", "flavor_test_suite")
 load(":flutter_apple_xcframework_import_test.bzl", "flutter_apple_xcframework_import_test_suite")
 load(":flutter_application_test.bzl", "flutter_application_test_suite")
+load(":flutter_dist_test.bzl", "flutter_dist_test_suite")
 load(":flutter_drive_test_test.bzl", "flutter_drive_test_test_suite")
 load(":flutter_inappwebview_overlay_test.bzl", "flutter_inappwebview_overlay_test_suite")
 load(":flutter_info_test.bzl", "flutter_info_test_suite")
@@ -651,6 +652,8 @@ flavor_test_suite(name = "flavor_test")
 flavor_ios_test_suite(name = "flavor_ios_test")
 
 bundle_info_test_suite(name = "bundle_info_test")
+
+flutter_dist_test_suite(name = "flutter_dist_test")
 
 _FLUTTER_STARLARK_DATA = [
     "//flutter:BUILD.bazel",

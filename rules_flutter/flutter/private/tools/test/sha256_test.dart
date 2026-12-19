@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:test/test.dart';
@@ -46,6 +47,18 @@ void main() {
       final List<int> digest = sha256(List.filled(1000000, 0x61));
       expect(digest, hasLength(32));
       expect(_hex(digest), _expectedHex['a1M']);
+    });
+    test('sha256FileHex matches multi-chunk 1M vector', () {
+      final Directory dir = Directory.systemTemp.createTempSync(
+        'sha256_file_test_',
+      );
+      try {
+        final file = File('${dir.path}/a1m.bin')
+          ..writeAsBytesSync(List.filled(1000000, 0x61));
+        expect(sha256FileHex(file), _expectedHex['a1M']);
+      } finally {
+        dir.deleteSync(recursive: true);
+      }
     });
   });
 }

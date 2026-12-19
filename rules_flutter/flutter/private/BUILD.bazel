@@ -8,6 +8,7 @@ exports_files(
     [
         "BUILD.bazel",
         "flutter_bundle_info.bzl",
+        "flutter_dist.bzl",
         "swiftpm_swift_header.bzl",
     ],
     visibility = ["//flutter/tests:__pkg__"],
@@ -358,6 +359,20 @@ bzl_library(
         ":common",
         "//flutter:providers",
         "@rules_apple//apple",
+    ],
+)
+
+bzl_library(
+    name = "flutter_dist",
+    srcs = ["flutter_dist.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":common",
+        ":flutter_bundle_info",
+        "//flutter:providers",
+        "@platforms//host:constraints_lib",
+        "@rules_apple//apple",
+        "@rules_dart//dart:utils",
     ],
 )
 
