@@ -802,6 +802,23 @@ One build makes the app for one CPU type, the one of the Mac that builds it. `fl
 
 `--macos_cpus` with one CPU type that is not the building Mac's (`x86_64` on an Apple silicon Mac) fails at analysis with Bazel's own error on the `flutter_application`: `While resolving toolchains for target //:app_flutter: No matching toolchains found for types: @@ai_rules_flutter+//flutter:toolchain_type`. It means that no Flutter SDK of this build compiles Dart code for that CPU type on the Mac that runs the tools. Build the app on a Mac of that CPU type, or register an execution platform of one (`--extra_execution_platforms=@rules_flutter//flutter/platforms:macos_x64` with remote execution on an Intel Mac).
 
+#### Faster rebuilds after a Dart edit (opt-in)
+
+After a Dart edit of a debug app, most of the rebuild is packaging, not compiling: rules_apple zips the bundle (`BundleApp`), then unzips, signs and zips it again (`ProcessAndSign`). Its tree-artifact outputs bundle and sign in one action and leave a `.app` directory in place of the `.zip`. Turn them on for the debug loop only, with a config of its own:
+
+```
+# .bazelrc
+build:apple_dev --@rules_apple//apple/build_settings:use_tree_artifacts_outputs=true
+```
+
+```sh
+bazel build --config=apple_dev -c dbg //:my_app_macos
+```
+
+On `e2e/hello_world` (a 107 MB debug app, a hosted `macos-26` runner with 3 CPUs), the build after one Dart edit took 2.91 s instead of 5.10 s (median of 10 alternating pairs, faster in all 10); the two apps hold the same files and links, and `codesign --verify --deep --strict` accepts both. A release build (`-c opt`) saves about the same 1.5 to 2 s of packaging, a smaller share of its time.
+
+The flag is one for the whole build: with it, no Apple app of that build writes its `.zip`, and Bazel leaves the `.app` read-only. A test or script that reads the `.zip` needs the default, so keep the config out of CI. `bazel cquery --config=apple_dev --output=files //:my_app_macos` names the `.app`; `flutter_dev run` takes it as it takes the `.zip`. For the iOS simulator, [the iOS example](e2e/ios_example/README.md#faster-rebuilds-after-a-dart-edit-opt-in) shows the same flag with `simctl install`.
+
 <details>
 <summary>Composable rules</summary>
 
