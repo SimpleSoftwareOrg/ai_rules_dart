@@ -258,6 +258,10 @@ _EXPECTED_TOOL_FILES = [
     "core.dart",
     "dart",
     "dart2js.dart.snapshot",
+    "dartdev.dart.snapshot",
+    "dartdev_aot.dart.snapshot",
+    "dartdevc.dart.snapshot",
+    "dartdevc_aot.dart.snapshot",
     "dartvm",
     "gen_kernel_aot.dart.snapshot",
     "kernel-service.dart.snapshot",
@@ -268,6 +272,8 @@ _EXPECTED_TOOL_FILES = [
 
 _EXPECTED_COMPILE_FILES = [
     "dart",
+    "dartdev.dart.snapshot",
+    "dartdev_aot.dart.snapshot",
     "dartvm",
     "gen_kernel_aot.dart.snapshot",
     "kernel-service.dart.snapshot",
@@ -278,6 +284,8 @@ _EXPECTED_COMPILE_FILES = [
 
 _EXPECTED_RUNTIME_FILES = [
     "dart",
+    "dartdev.dart.snapshot",
+    "dartdev_aot.dart.snapshot",
     "dartvm",
     "kernel-service.dart.snapshot",
     "libraries.json",
@@ -289,6 +297,8 @@ _EXPECTED_ANALYZE_FILES = [
     "analysis_server.dart.snapshot",
     "core.dart",
     "dart",
+    "dartdev.dart.snapshot",
+    "dartdev_aot.dart.snapshot",
     "libraries.json",
     "version",
 ]

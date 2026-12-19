@@ -1104,7 +1104,12 @@ your own `.bazelrc` may pick one), enables
 `--experimental_total_worker_memory_limit_mb=3072` with
 `--experimental_shrink_worker_pool` and
 `--experimental_worker_metrics_poll_interval=2s`, caps every Dart worker pool to
-one instance, and tightens worker-internal cache, module, and session budgets.
+one instance, except `DartAnalyze` (two instances, with no analysis store or
+session pool: `--analysis-cache-mb=0`), and tightens worker-internal cache,
+module, and session budgets. On a 12,810-file workspace a public-API edit took
+15.3 s with one `DartAnalyze` worker and 8.5 s with two and no store, at the
+same memory
+([#1297](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1297)).
 You can also set a smaller worker memory limit in `.bazelrc.user` (e.g.
 800 MB on a 2 GB machine):
 

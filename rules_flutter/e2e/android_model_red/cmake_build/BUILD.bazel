@@ -1,0 +1,25 @@
+load("@red_cmake_build//:defs.bzl", "flutter_android_app")
+load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_test")
+
+flutter_android_app(
+    name = "app",
+    abis = [
+        "arm64-v8a",
+        "x86_64",
+    ],
+    cmake_build = [":plugin_cpp"],
+    variant = "debug",
+)
+
+dart_test(
+    name = "cmake_verify_test",
+    size = "small",
+    data = [":app_cmake"],
+    main = "cmake_verify_test.dart",
+)
+
+dart_binary(
+    name = "hash_tool",
+    data = [":app_cmake"],
+    main = "hash_tool.dart",
+)

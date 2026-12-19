@@ -1,5 +1,5 @@
 load("//dart:defs.bzl", "dart_binary", "dart_library", "dart_test")
-load("//dart/tests:project_defaults_test.bzl", "project_defaults_refused_test", "project_defaults_test", "rejects_identity_from_pubspec_test")
+load("//dart/tests:project_defaults_test.bzl", "add_project_files_test", "partition_test_tree_names_test", "project_defaults_refused_test", "project_defaults_test", "rejects_identity_from_pubspec_test")
 
 exports_files(["pubspec.lock"])
 
@@ -167,5 +167,15 @@ project_defaults_refused_test(
 
 rejects_identity_from_pubspec_test(
     name = "rejects_identity_from_pubspec_test",
+    size = "small",
+)
+
+partition_test_tree_names_test(
+    name = "partition_test_tree_names_test",
+    size = "small",
+)
+
+add_project_files_test(
+    name = "add_project_files_test",
     size = "small",
 )
