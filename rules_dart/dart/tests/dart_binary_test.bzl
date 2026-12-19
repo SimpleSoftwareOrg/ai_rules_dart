@@ -262,6 +262,35 @@ def _script_action_packages_test_impl(ctx):
 
 _script_action_packages_test = analysistest.make(_script_action_packages_test_impl)
 
+def _test_runner_snapshot_training_flags_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    actions = analysistest.target_actions(env)
+    if target[DartTestRunnerSnapshotInfo].snapshot == None:
+        asserts.equals(env, 0, len(actions), "unbuilt dart_test_runner_snapshot must register no actions")
+        return analysistest.end(env)
+    snap_actions = [a for a in actions if a.mnemonic == "DartTestRunnerSnapshot"]
+    asserts.equals(env, 1, len(snap_actions), "expected one DartTestRunnerSnapshot action")
+    argv = snap_actions[0].argv
+    asserts.true(
+        env,
+        "--reporter=expanded" in argv,
+        "DartTestRunnerSnapshot must train with --reporter=expanded: %s" % argv,
+    )
+    asserts.true(
+        env,
+        "--timeout=300s" in argv,
+        "DartTestRunnerSnapshot must train with --timeout=300s: %s" % argv,
+    )
+    asserts.false(
+        env,
+        any([a.startswith("--file-reporter=") for a in argv]),
+        "DartTestRunnerSnapshot must omit --file-reporter= (JsonReporter breaks determinism): %s" % argv,
+    )
+    return analysistest.end(env)
+
+_test_runner_snapshot_training_flags_test = analysistest.make(_test_runner_snapshot_training_flags_test_impl)
+
 _exe_windows_test = unittest.make(_exe_gets_dot_exe_on_windows_test_impl)
 _exe_other_test = unittest.make(_exe_bare_off_windows_test_impl)
 _snapshot_test = unittest.make(_snapshot_modes_fixed_extensions_test_impl)
@@ -732,6 +761,11 @@ def dart_binary_test_suite(name):
         size = "small",
         target_under_test = ":test_runner_snapshot_fixture",
     )
+    _test_runner_snapshot_training_flags_test(
+        name = "dart_test_runner_snapshot_training_flags_test",
+        size = "small",
+        target_under_test = ":test_runner_snapshot_fixture",
+    )
     native.test_suite(
         name = name,
         tests = [
@@ -767,5 +801,6 @@ def dart_binary_test_suite(name):
             ":dart_jit_snapshot_packages_test",
             ":dart_kernel_wrapper_packages_test",
             ":dart_test_runner_snapshot_packages_test",
+            ":dart_test_runner_snapshot_training_flags_test",
         ],
     )
