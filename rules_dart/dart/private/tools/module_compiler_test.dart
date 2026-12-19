@@ -1683,6 +1683,24 @@ String web() => '';
         expect(off.exitCode, 0, reason: '${off.stderr}');
         expect(off.stderr, isEmpty);
       });
+
+      test(
+        'clears dummyTreeNodes parent pointers after each request',
+        () async {
+          final _Worker worker = await _Worker.start(
+            flags: ['--max-rss-mb=1', '--worker-timing'],
+          );
+          final ({int exitCode, String output}) first = await worker.request(
+            platform('w0', ['--check-dummy-parents-for-test']),
+          );
+          expect(first.exitCode, 0, reason: first.output);
+          final ({int exitCode, String output}) second = await worker.request(
+            platform('w1', ['-Da=1', '--check-dummy-parents-for-test']),
+          );
+          expect(second.exitCode, 0, reason: second.output);
+          expect(await worker.close(), 0);
+        },
+      );
     });
   });
 
