@@ -130,7 +130,7 @@ void main() {
       expect(log.toString(), contains('--record needs'));
     });
 
-    test('reads closure records from --closure-file while keeping own record first and keeping --closure-file', () {
+    test('reads closure records from --closure-file while skipping -D defines and keeping own record first', () {
       final out = '${dir.path}/m.package_config.json';
       final closure = '${dir.path}/m.kmod.closure';
       File(closure).writeAsStringSync(
@@ -139,7 +139,8 @@ void main() {
         '--record\n'
         'top|other/top|\n'
         '--input-kmod\n'
-        'out/leaf.koutline\n',
+        'out/leaf.koutline\n'
+        '-DFOO=bar\n',
       );
       final log = StringBuffer();
       final List<String>? rest = materializePackageConfig([

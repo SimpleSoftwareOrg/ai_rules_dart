@@ -78,6 +78,9 @@ def _record_add_all(added, *a, **kw):
     items = a[0].to_list() if type(a[0]) == "depset" else list(a[0])
     map_each = kw.get("map_each")
     mapped = [map_each(x) for x in items] if map_each != None else items
+    fmt = kw.get("format_each")
+    if fmt != None:
+        mapped = [fmt % (v.path if hasattr(v, "path") else v) for v in mapped]
     added.append(a[0])
     if "before_each" in kw:
         added.append(struct(before_each = kw["before_each"], values = mapped))
@@ -804,7 +807,7 @@ def _closure_file_wiring_test_impl(ctx):
             use_param_file = base.use_param_file,
         )
 
-    def _run_case(fixup = None, unused_inputs = True):
+    def _run_case(fixup = None, unused_inputs = True, closure_defines = True):
         runs = []
         writes = []
         fake_ctx = struct(
@@ -828,6 +831,7 @@ def _closure_file_wiring_test_impl(ctx):
             platform_dill = _fake_file("platform_strong.dill"),
             libraries_json = _fake_file("libraries.json"),
             version = "3.13.5",
+            closure_defines = closure_defines,
         )
         flutter_kernel_module_action(
             ctx = fake_ctx,
@@ -846,7 +850,7 @@ def _closure_file_wiring_test_impl(ctx):
                 fixup = fixup,
             ),
             options = struct(
-                defines = [],
+                defines = ["FOO=bar"],
                 define_file = None,
                 exclude_non_sources = True,
                 droppable = True,
@@ -878,6 +882,16 @@ def _closure_file_wiring_test_impl(ctx):
     closure_flags = _recorded_flags(closure_writes[0][1].items)
     asserts.true(env, "--record" in closure_flags, "closure file holds transitive --record")
     asserts.true(env, "--input-kmod" in closure_flags, "closure file holds --input-kmod")
+    asserts.true(env, "-DFOO=bar" in closure_writes[0][1].items, "closure file holds -D defines when closure_defines = True")
+    asserts.false(env, "-DFOO=bar" in argv_items, "argv omits -D defines when closure_defines = True")
+
+    # ABI 1 fallback: writes .closure for records/kmods, keeps -D defines inline in argv.
+    runs_abi1, writes_abi1 = _run_case(fixup = None, unused_inputs = True, closure_defines = False)
+    argv_items_abi1 = runs_abi1[0]["arguments"][1].items
+    closure_writes_abi1 = [w for w in writes_abi1 if w[0] != None and w[0].basename.endswith(".closure")]
+    asserts.equals(env, 1, len(closure_writes_abi1), "ABI 1 writes one .closure file")
+    asserts.true(env, "-DFOO=bar" in argv_items_abi1, "ABI 1 keeps -D defines inline in argv")
+    asserts.false(env, "-DFOO=bar" in closure_writes_abi1[0][1].items, "ABI 1 keeps -D defines out of .closure")
 
     # Per-flavour fix-up: keeps --record and --input-kmod as args, writes no .closure file.
     fixup = struct(

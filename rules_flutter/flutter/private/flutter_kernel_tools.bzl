@@ -10,6 +10,8 @@ load("//flutter/private:tools_pin.bzl", "TOOLS_PIN_DOCS")
 
 visibility(["//flutter/..."])
 
+_FLUTTER_TOOLCHAIN = Label("//flutter:toolchain_type")
+
 def is_same_sdk(exec_tools, flutter_sdk_info):
     """Returns True when `exec_tools` and `flutter_sdk_info` refer to the same Dart SDK.
 
@@ -39,7 +41,7 @@ def is_same_sdk(exec_tools, flutter_sdk_info):
         return exec_version == flutter_version
     return False
 
-def find_flutter_kernel_module_tools(flutter_sdk_info, exec_tools = None):
+def find_flutter_kernel_module_tools(flutter_sdk_info, exec_tools = None, closure_file = True, closure_defines = True):
     """Selects kernel module tools matching `flutter_sdk_info`'s bundled Dart SDK.
 
     The module compiler is built from the tag of the Dart SDK that runs it, and
@@ -55,6 +57,9 @@ def find_flutter_kernel_module_tools(flutter_sdk_info, exec_tools = None):
     Args:
       flutter_sdk_info: `FlutterSdkInfo` from the active Flutter toolchain.
       exec_tools: Optional struct from `kernel_tools_for(ctx)`.
+      closure_file: Whether the fallback `module_compiler` accepts `--closure-file`.
+      closure_defines: Whether the fallback `module_compiler` accepts `-D` defines
+        inside `--closure-file`.
 
     Returns:
       A kernel tools struct whose `dartaotruntime` and `module_compiler` are
@@ -76,6 +81,8 @@ def find_flutter_kernel_module_tools(flutter_sdk_info, exec_tools = None):
         module_compiler = module_compiler,
         platform_dill = flutter_sdk_info.platform_kernel_dill,
         version = exec_tools.version if exec_tools != None else flutter_sdk_info.version,
+        closure_file = closure_file,
+        closure_defines = closure_defines,
     )
 
 def flutter_kernel_tools_for(ctx, flutter_sdk_info):
@@ -90,7 +97,13 @@ def flutter_kernel_tools_for(ctx, flutter_sdk_info):
     """
     if flutter_sdk_info == None:
         return None
-    return find_flutter_kernel_module_tools(flutter_sdk_info, exec_tools = kernel_tools_for(ctx))
+    flutter_tc = ctx.toolchains[_FLUTTER_TOOLCHAIN] if _FLUTTER_TOOLCHAIN in ctx.toolchains else None
+    return find_flutter_kernel_module_tools(
+        flutter_sdk_info,
+        exec_tools = kernel_tools_for(ctx),
+        closure_file = getattr(flutter_tc, "dart_module_compiler_closure_file", True) if flutter_tc != None else True,
+        closure_defines = getattr(flutter_tc, "dart_module_compiler_closure_defines", True) if flutter_tc != None else True,
+    )
 
 def no_flutter_module_compiler_error(label, flutter_sdk_info):
     """The analysis error for a target whose Flutter toolchain has no module compiler.

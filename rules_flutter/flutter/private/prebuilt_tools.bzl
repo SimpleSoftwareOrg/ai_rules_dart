@@ -97,7 +97,7 @@ def _flutter_prebuilt_tool_set_impl(ctx):
         "dart_version": info.dart_sdk_version,
         "assets_tool": _stage(ctx, tool.snapshot, outputs),
         "module_compiler": _stage(ctx, info.dart_module_compiler, outputs),
-        "module_compiler_abi": 1,
+        "module_compiler_abi": 2,
         "tools": {},
     }
     for target in ctx.attr.tools:

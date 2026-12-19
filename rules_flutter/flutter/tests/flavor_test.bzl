@@ -24,11 +24,22 @@ def _kernel_compile_action(env):
     )
     return actions[0] if actions else None
 
+def _request_argv(actions, action):
+    """The request of a kernel compile: its `argv`, followed by the lines of its `--closure-file`."""
+    argv = action.argv
+    if "--closure-file" not in argv:
+        return argv
+    path = argv[argv.index("--closure-file") + 1]
+    for a in actions:
+        if a.content != None and [f for f in a.outputs.to_list() if f.path == path]:
+            return argv + a.content.split("\n")
+    fail("no action writes %s" % path)
+
 def _flavored_compile_defines_test_impl(ctx):
     """Flavored application compiles with FLUTTER_APP_FLAVOR=<flavor>."""
     env = analysistest.begin(ctx)
     action = _kernel_compile_action(env)
-    argv = action.argv if action else []
+    argv = _request_argv(analysistest.target_actions(env), action) if action else []
     expected_define = "-DFLUTTER_APP_FLAVOR=" + ctx.attr.expected_flavor
     asserts.true(
         env,
@@ -41,7 +52,7 @@ def _unflavored_compile_defines_test_impl(ctx):
     """Unflavored application compiles without FLUTTER_APP_FLAVOR."""
     env = analysistest.begin(ctx)
     action = _kernel_compile_action(env)
-    argv = action.argv if action else []
+    argv = _request_argv(analysistest.target_actions(env), action) if action else []
     flavor_args = [arg for arg in argv if "FLUTTER_APP_FLAVOR" in arg]
     asserts.equals(
         env,

@@ -100,8 +100,22 @@ def _app_compiles(actions):
     return [
         a
         for a in actions
-        if a.mnemonic == "FlutterKernelCompile" or (a.mnemonic == "DartKernel" and "--no-drop" in a.argv)
+        if a.mnemonic == "FlutterKernelCompile" or (action_is_debug_entry(a))
     ]
+
+def action_is_debug_entry(a):
+    return a.mnemonic == "DartKernel" and "--no-drop" in a.argv
+
+def _request_argv(actions, action):
+    """The request of a kernel compile: its `argv`, followed by the lines of its `--closure-file`."""
+    argv = action.argv
+    if "--closure-file" not in argv:
+        return argv
+    path = argv[argv.index("--closure-file") + 1]
+    for a in actions:
+        if a.content != None and [f for f in a.outputs.to_list() if f.path == path]:
+            return argv + a.content.split("\n")
+    fail("no action writes %s" % path)
 
 def _input_paths(action):
     """Short paths of all inputs to `action`."""
@@ -118,7 +132,7 @@ def _assert_compile_defines(env, actions, flavor, mode):
     other = _other(flavor)
     compiles = _app_compiles(actions)
     asserts.equals(env, 1, len(compiles), "expected exactly one compile of the application's sources")
-    argv = compiles[0].argv if compiles else []
+    argv = _request_argv(actions, compiles[0]) if compiles else []
     asserts.true(env, "-DFLUTTER_APP_FLAVOR=" + flavor in argv, "missing %s define in %s" % (flavor, argv))
     asserts.false(env, "-DFLUTTER_APP_FLAVOR=" + other in argv, "unexpected %s define in %s" % (other, argv))
     if mode == "profile":

@@ -36,6 +36,17 @@ _inspect_aspect = aspect(
     doc = "Exposes the actions of the target, the kernel module aspect's among them.",
 )
 
+def _request_argv(actions, action):
+    """A module compile's request: its `argv`, then the lines of its `--closure-file`, which the worker reads in place."""
+    argv = action.argv
+    if "--closure-file" not in argv:
+        return argv
+    path = argv[argv.index("--closure-file") + 1]
+    for a in actions:
+        if a.content != None and [f for f in a.outputs.to_list() if f.path == path]:
+            return argv + a.content.split("\n")
+    fail("no action writes %s" % path)
+
 def _compiles(env):
     """The module compiles registered for the target under test."""
     actions = analysistest.target_under_test(env)[_ActionsInfo].actions
@@ -52,7 +63,8 @@ def _single_flutter_impl(ctx):
     asserts.equals(env, ["flutter.flutter.kmod"], sorted(by_out.keys()))
     mod = by_out.get("flutter.flutter.kmod")
     if mod:
-        defines = [a for a in mod.argv if a.endswith(_DEFINE + _URI)]
+        actions = analysistest.target_under_test(env)[_ActionsInfo].actions
+        defines = [a for a in _request_argv(actions, mod) if a.endswith(_DEFINE + _URI)]
         asserts.equals(env, 1, len(defines), "the flutter module carries the registrant define once")
         asserts.true(env, "--output-library-digests" in mod.argv, "the flutter module writes its library digests")
     target = analysistest.target_under_test(env)
@@ -67,7 +79,8 @@ def _other_impl(ctx):
     asserts.equals(env, ["other.flutter.kmod"], sorted(by_out.keys()))
     mod = by_out.get("other.flutter.kmod")
     if mod:
-        asserts.equals(env, [], [a for a in mod.argv if _DEFINE in a], "non-flutter modules take no registrant define")
+        actions = analysistest.target_under_test(env)[_ActionsInfo].actions
+        asserts.equals(env, [], [a for a in _request_argv(actions, mod) if _DEFINE in a], "non-flutter modules take no registrant define")
     target = analysistest.target_under_test(env)
     asserts.false(env, hasattr(target[OutputGroupInfo], "flutter_registrant_twin"))
     asserts.equals(env, None, getattr(target[FlutterKernelModuleInfo], "flutter_tracked", "missing"))

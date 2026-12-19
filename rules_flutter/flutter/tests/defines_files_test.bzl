@@ -63,6 +63,17 @@ def _action_paths(action):
     """The exec paths of the action's declared inputs."""
     return [f.path for f in action.inputs.to_list()] if action else []
 
+def _request_argv(actions, action):
+    """The request of a kernel compile: its `argv`, followed by the lines of its `--closure-file`."""
+    argv = action.argv
+    if "--closure-file" not in argv:
+        return argv
+    path = argv[argv.index("--closure-file") + 1]
+    for a in actions:
+        if a.content != None and [f for f in a.outputs.to_list() if f.path == path]:
+            return argv + a.content.split("\n")
+    fail("no action writes %s" % path)
+
 def _defines_files_test_impl(ctx):
     """The app's compile reads the `dart_defines` output before its own defines, and no value reaches the argv."""
     env = analysistest.begin(ctx)
@@ -71,11 +82,12 @@ def _defines_files_test_impl(ctx):
         flagfiles = [p for p in _action_paths(kernel_act) if p.endswith("_dart_defines.dart_defines")]
         asserts.equals(env, 1, len(flagfiles), "expected one dart_defines input, got %s" % flagfiles)
         argv = kernel_act.argv
+        req_argv = _request_argv(analysistest.target_actions(env), kernel_act)
         for secret in ["secret_from_json", "secret_from_env", "env_val", "from_json", "user_flagfile_val"]:
-            for arg in argv:
+            for arg in req_argv:
                 asserts.false(env, secret in arg, "secret value %r leaked into kernel argv %s" % (secret, arg))
         for define in [_VISIBLE_DEFINE, _OVERRIDDEN_DEFINE]:
-            asserts.true(env, "-D" + define in argv, "expected -D%s in kernel argv, got %s" % (define, argv))
+            asserts.true(env, "-D" + define in req_argv, "expected -D%s in kernel request, got %s" % (define, req_argv))
         if flagfiles and "@" + flagfiles[0] in argv:
             # Behaviour, not layout: the JSON file and `defines` both set
             # OVERRIDDEN, and the front end takes the last `-D` of a key, so
@@ -124,10 +136,11 @@ def _no_defines_files_test_impl(ctx):
 
     action = _kernel_action(env)
     argv = action.argv if action else []
+    req_argv = _request_argv(analysistest.target_actions(env), action) if action else []
     asserts.true(
         env,
-        "-D" + _VISIBLE_DEFINE in argv,
-        "expected -D%s in kernel argv, got %s" % (_VISIBLE_DEFINE, argv),
+        "-D" + _VISIBLE_DEFINE in req_argv,
+        "expected -D%s in kernel request, got %s" % (_VISIBLE_DEFINE, req_argv),
     )
     for a in argv:
         asserts.false(

@@ -99,7 +99,7 @@ String buildPackageConfig(List<PackageRecord> records, String scheme) {
 }
 
 /// Collects `--record` entries from a `--closure-file` at [path] into [records],
-/// skipping `--input-kmod` entries and blank lines.
+/// skipping `--input-kmod` entries, `-D` define entries, and blank lines.
 void _readClosureRecords(String path, List<PackageRecord> records) {
   final List<String> lines = File(path).readAsLinesSync();
   for (var i = 0; i < lines.length; i++) {

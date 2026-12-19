@@ -112,8 +112,16 @@ def _flutter_test_runfiles_test_impl(ctx):
 def _flutter_test_defines_modular_test_impl(ctx):
     """A `flutter_test` with its own `defines` stays modular: its `deps` compile with them, and so does its entry."""
     env = analysistest.begin(ctx)
+    actions = analysistest.target_actions(env)
     entry = _find_action(env, ["DartKernel"])
-    asserts.true(env, "-DFOO=1" in entry.argv, "expected -DFOO=1 in the entry compile, got %s" % entry.argv)
+    req = entry.argv
+    if "--closure-file" in req:
+        path = req[req.index("--closure-file") + 1]
+        for a in actions:
+            if a.content != None and [f for f in a.outputs.to_list() if f.path == path]:
+                req = req + a.content.split("\n")
+                break
+    asserts.true(env, "-DFOO=1" in req, "expected -DFOO=1 in the entry compile, got %s" % entry.argv)
     modular_links = [a for a in analysistest.target_actions(env) if a.mnemonic == "DartKernelLink"]
     asserts.equals(env, 1, len(modular_links), "a flutter_test with own defines must link modularly")
     whole_program = [a for a in analysistest.target_actions(env) if a.mnemonic == "FlutterKernelCompile"]
