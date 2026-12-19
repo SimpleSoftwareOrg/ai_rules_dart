@@ -57,7 +57,7 @@ load(
     "rdf_zip_part",
 )
 
-_TOOL_SOURCES = ["Aar.java", "AndroidTool.java", "Apk.java", "AppVersion.java", "Bundle.java", "BundleDeflate.java", "Cmake.java", "Crashlytics.java", "Dexing.java", "GradleAar.java", "HostPaths.java", "NativeApi.java", "NoCompress.java", "PageSize.java", "PinCheck.java", "Release.java", "Resources.java", "Sign.java", "ToolArgs.java", "WorkerLoop.java", "ZipArchive.java"]
+_TOOL_SOURCES = ["Aar.java", "AndroidTool.java", "Apk.java", "AppVersion.java", "Bundle.java", "BundleDeflate.java", "Cmake.java", "Crashlytics.java", "Dexing.java", "GradleAar.java", "HostPaths.java", "NativeApi.java", "NoCompress.java", "PackagingPatterns.java", "PageSize.java", "PinCheck.java", "Release.java", "Resources.java", "Sign.java", "ToolArgs.java", "WorkerLoop.java", "ZipArchive.java"]
 
 # Bounds the persistent `AndroidTool` worker JVM heap to 1.5 GB with G1GC so
 # unused heap returns to the host OS; consumers needing a larger R8 heap can
@@ -502,8 +502,8 @@ APP_DSL_BLOCKS = {
     "androidComponents": "used",
     "androidResources": "used",
     "androidResources.generateLocaleConfig": "warned",
-    "androidResources.localeFilters": "warned",
-    "androidResources.noCompress": "warned",
+    "androidResources.localeFilters": "used",
+    "androidResources.noCompress": "used",
     "assetPacks": "warned",
     "buildFeatures.androidResources": "used",
     "buildFeatures.buildConfig": "used",
@@ -544,11 +544,11 @@ APP_DSL_BLOCKS = {
     "ndkPath": "used",
     "ndkVersion": "used",
     "packaging": "used",
-    "packaging.jniLibs.keepDebugSymbols": "warned",
+    "packaging.jniLibs.keepDebugSymbols": "used",
     "prefab": "refused",
     "productFlavors": "used",
     "renderScript": "refused",
-    "resConfigs": "warned",
+    "resConfigs": "used",
     "shaders": "refused",
     "signingConfigs": "used",
     "sourceSets": "used",
@@ -611,6 +611,7 @@ def android_model_problems(model, path, p, v):
     """Returns the unsupported-feature problems recorded for one project variant."""
     return _problems(model, path, p, v)
 
+# buildifier: disable=unused-variable
 def android_model_warnings(model, app_path, p, v):
     """Returns deduplicated warning messages for settings the model records but does not apply.
 
@@ -639,12 +640,6 @@ def android_model_warnings(model, app_path, p, v):
         out.append("project %s: `assetPacks` module `%s` is not built by Bazel; the app will be built without asset packs" % (app_path, pack))
     if p.get("generate_locale_config"):
         out.append("project %s: `androidResources.generateLocaleConfig` is not built by Bazel; the app will be built without `_generated_res_locale_config.xml` and `android:localeConfig`" % app_path)
-    if p.get("no_compress"):
-        out.append("project %s: `androidResources.noCompress` (%s) is used for bundle packaging only and is not applied to APKs yet" % (app_path, ", ".join([repr(x) for x in p["no_compress"]])))
-    if v.get("locale_filters"):
-        out.append("project %s: `localeFilters` / `resConfigs` (%s) is not applied yet; all locale resources are kept" % (app_path, ", ".join(v["locale_filters"])))
-    if (v.get("packaging") or {}).get("jni_keep_debug_symbols"):
-        out.append("project %s: `packaging.jniLibs.keepDebugSymbols` (%s) is not applied yet; native libraries are stripped as usual" % (app_path, ", ".join(v["packaging"]["jni_keep_debug_symbols"])))
     return {w: True for w in out}.keys()
 
 def _has_kotlin_plugin(p):
@@ -2096,6 +2091,8 @@ def android_model_app(
     legacy_jni = v["packaging"].get("jni_use_legacy")
     if legacy_jni == None:
         legacy_jni = min_sdk < 23
+    no_compress = p.get("no_compress") or []
+    locale_filters = v.get("locale_filters") or []
     compiled = []
     for e in reversed(runtime):
         # Dependencies first, the app last, so that the app wins.
@@ -2143,6 +2140,8 @@ def android_model_app(
             android_jar = sdk_jar,
             min_sdk_version = str(v["min_sdk"]),
             target_sdk_version = str(v["target_sdk"]),
+            no_compress = no_compress,
+            locale_filters = locale_filters,
             proto = shrink_resources,
             aapt2 = hub + "aapt2",
             **t
@@ -2424,22 +2423,24 @@ def android_model_app(
     bundle_options = v.get("bundle") or {}
     symbol_level = bundle_options.get("native_debug_symbols")
     symbols = {"symbols": symbol_level, "objcopy": hub + "llvm_objcopy"} if symbol_level in ("symbol_table", "full") else {}
+    keep_debug_symbols = packaging.get("jni_keep_debug_symbols") or []
+    native_opts = symbols | ({"keep_debug_symbols": keep_debug_symbols} if keep_debug_symbols else {})
     symbol_parts = []
     symbol_parts_by_abi = {}
     if narrow_debug and not abis:
-        rdf_native_libs(name = name + "_native", srcs = native_srcs, origins = native_origins, abis = [], strip = hub + "llvm_strip", tool = hub + "tool", **(symbols | t))
+        rdf_native_libs(name = name + "_native", srcs = native_srcs, origins = native_origins, abis = [], strip = hub + "llvm_strip", tool = hub + "tool", **(native_opts | t))
         native_of[""] = [":" + name + "_native"]
         native_parts.append(":" + name + "_native")
         symbol_parts.append(name + "_native")
         for abi in _ANDROID_ABIS:
             target = name + "_native_" + abi.replace("-", "_")
-            rdf_native_libs(name = target, srcs = native_srcs, origins = native_origins, abis = [abi], strip = hub + "llvm_strip", tool = hub + "tool", **(symbols | t))
+            rdf_native_libs(name = target, srcs = native_srcs, origins = native_origins, abis = [abi], strip = hub + "llvm_strip", tool = hub + "tool", **(native_opts | t))
             native_of[abi] = [":" + target]
             symbol_parts_by_abi[abi] = symbol_parts_by_abi.get(abi, []) + [target]
     else:
         for abi in abis or [""]:
             target = name + "_native" + ("_" + abi.replace("-", "_") if abi else "")
-            rdf_native_libs(name = target, srcs = native_srcs, origins = native_origins, abis = [abi] if abi else [], strip = hub + "llvm_strip", tool = hub + "tool", **(symbols | t))
+            rdf_native_libs(name = target, srcs = native_srcs, origins = native_origins, abis = [abi] if abi else [], strip = hub + "llvm_strip", tool = hub + "tool", **(native_opts | t))
             native_of[abi] = [":" + target]
             native_parts.append(":" + target)
             symbol_parts.append(target)
@@ -2480,7 +2481,7 @@ def android_model_app(
                 above_min_sdk = native_above_min_sdk,
                 strip = hub + "llvm_strip",
                 tool = hub + "tool",
-                **(symbols | t)
+                **(native_opts | t)
             )
             dart_libs = [":" + bundle + "_native_stripped"]
             symbol_parts.append(bundle + "_native_stripped")
@@ -2497,7 +2498,7 @@ def android_model_app(
                 above_min_sdk = native_above_min_sdk,
                 strip = hub + "llvm_strip",
                 tool = hub + "tool",
-                **(symbols | t)
+                **(native_opts | t)
             )
             native_dir_parts.append(":" + bundle + "_native_dir")
             dart_native_dir_of[abi] = [":" + bundle + "_native_dir"]
@@ -2515,7 +2516,7 @@ def android_model_app(
                     rename = "libapp.so",
                     strip = hub + "llvm_strip",
                     tool = hub + "tool",
-                    **(symbols | t)
+                    **(native_opts | t)
                 )
                 dart_libs.append(":" + bundle + "_libapp")
                 symbol_parts.append(bundle + "_libapp")
@@ -2559,7 +2560,7 @@ def android_model_app(
                     assets.append(":%s_app_flutter_assets_%s" % (name, abi.replace("-", "_")))
             rdf_native_assets(name = name + "_native_assets_manifest", assets = assets, tool = hub + "tool", **t)
             files = {":" + name + "_native_assets_manifest": "assets/flutter_assets/NativeAssetsManifest.json"}
-        rdf_zip_part(name = name + "_dart", trees = trees, files = files, release = not debuggable, tool = hub + "tool", **t)
+        rdf_zip_part(name = name + "_dart", trees = trees, files = files, no_compress = no_compress, release = not debuggable, tool = hub + "tool", **t)
         dart_zip = [":" + name + "_dart"]
         if not aot:
             for g in ("kernel_blob", "seed_kernel", "vm_snapshot", "isolate_snapshot"):
@@ -2580,7 +2581,7 @@ def android_model_app(
                 abi = abi,
                 strip = hub + "llvm_strip",
                 tool = hub + "tool",
-                **(symbols | t)
+                **(native_opts | t)
             )
             native_dir_parts.append(":" + part)
             gradle_native_dir_of[abi] = [":" + part]
@@ -2662,7 +2663,7 @@ def android_model_app(
             asset_srcs.append(hub + artifact_target(e[1]) + "_assets")
             if "aar/assets" not in asset_roots:
                 asset_roots.append("aar/assets")
-    rdf_zip_part(name = name + "_assets", srcs = asset_srcs, roots = asset_roots, trees = asset_trees, release = not debuggable, tool = hub + "tool", **t)
+    rdf_zip_part(name = name + "_assets", srcs = asset_srcs, roots = asset_roots, trees = asset_trees, no_compress = no_compress, release = not debuggable, tool = hub + "tool", **t)
 
     # The marker file AGP puts in every APK.
     write_file(
@@ -2694,6 +2695,7 @@ def android_model_app(
         merges = packaging["merges"],
         jni_excludes = packaging["jni_excludes"],
         jni_pick_firsts = packaging["jni_pick_firsts"],
+        no_compress = no_compress,
         validations = validations,
         release = not debuggable,
         signing = "debug" if sign_here else "none",
@@ -2799,6 +2801,8 @@ def android_model_app(
             android_jar = sdk_jar,
             min_sdk_version = str(v["min_sdk"]),
             target_sdk_version = str(v["target_sdk"]),
+            no_compress = no_compress,
+            locale_filters = locale_filters,
             proto = True,
             aapt2 = hub + "aapt2",
             **t

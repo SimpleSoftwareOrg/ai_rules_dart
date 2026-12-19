@@ -451,6 +451,15 @@ rdf_res_compile = rule(
 # ---------------------------------------------------------------------------------------------------
 # aapt2 link: merged manifest plus compiled resources to the resource APK and its symbol list.
 
+def _aapt2_locale(locale):
+    """Formats one locale filter tag (`en`, `pt-rBR`, `pt-BR`, `b+zh+Hans`) for `aapt2 link -c`."""
+    if "+" in locale or "-" not in locale:
+        return locale
+    parts = locale.split("-")
+    if len(parts) == 2 and parts[1].startswith("r") and len(parts[1]) == 3 and parts[1][1:].isalpha() and parts[1][1:].isupper():
+        return locale
+    return "b+" + locale.replace("-", "+")
+
 def _rdf_aapt2_link_impl(ctx):
     ap = ctx.actions.declare_file(ctx.label.name + ".ap_")
     rtxt = ctx.actions.declare_file(ctx.label.name + "_R.txt")
@@ -469,6 +478,8 @@ def _rdf_aapt2_link_impl(ctx):
     if ctx.attr.target_sdk_version:
         args.add("--target-sdk-version", ctx.attr.target_sdk_version)
     args.add_all(ctx.attr.no_compress, before_each = "-0")
+    if ctx.attr.locale_filters:
+        args.add("-c", ",".join([_aapt2_locale(c) for c in ctx.attr.locale_filters]))
     args.add_all(ctx.files.compiled, before_each = "-R")
     args.add("--output-text-symbols", rtxt)
     ctx.actions.run(
@@ -491,6 +502,7 @@ rdf_aapt2_link = rule(
         "aapt2": attr.label(executable = True, cfg = "exec", allow_single_file = True, mandatory = True),
         "android_jar": attr.label(allow_single_file = True, mandatory = True),
         "compiled": attr.label_list(allow_files = True, doc = "Compiled resources, lowest priority first."),
+        "locale_filters": attr.string_list(),
         "manifest": attr.label(allow_single_file = True, mandatory = True),
         "min_sdk_version": attr.string(),
         "no_compress": attr.string_list(),
@@ -973,9 +985,12 @@ def _rdf_native_libs_impl(ctx):
         # the app's `pickFirsts`, or an error).
         out = ctx.actions.declare_file("%s/%s%s" % (ctx.label.name, "dup%d/" % n if n else "", key))
 
-        # As AGP does: a library llvm-strip cannot read is packaged as it is, with a warning.
+        # As AGP does: a library llvm-strip cannot read is packaged as it is, with a warning;
+        # a library matched by keepDebugSymbols is copied verbatim without stripping.
         args = _tool_args(ctx, "strip")
         args.add("--strip", ctx.executable.strip)
+        args.add("--entry", "lib/" + key)
+        args.add_all(ctx.attr.keep_debug_symbols, format_each = "--keep-debug-symbols=%s")
         if ctx.attr.min_sdk:
             args.add("--min-sdk", ctx.attr.min_sdk)
             args.add_all(ctx.attr.above_min_sdk, format_each = "--above-min-sdk=%s")
@@ -994,6 +1009,7 @@ def _rdf_native_libs_impl(ctx):
     args = _tool_args(ctx, "nativesymbols")
     args.add("--objcopy", ctx.executable.objcopy)
     args.add("--level", ctx.attr.symbols)
+    args.add_all(ctx.attr.keep_debug_symbols, format_each = "--keep-debug-symbols=%s")
     args.add("--out", symbols)
     for abi, f, out in pairs:
         args.add("%s=%s=%s" % (abi, f.path, out.path))
@@ -1014,7 +1030,10 @@ _MIN_SDK_ATTR = attr.int(doc = """The app's minSdk: a library the NDK built for 
 _ABOVE_MIN_SDK_ATTR = attr.string_list(doc = """File names of libraries packaged even though they
     target a higher API than `min_sdk` (`native_above_min_sdk` of `flutter_android_app`).""")
 
+_KEEP_DEBUG_SYMBOLS_ATTR = attr.string_list(doc = """Glob patterns (`packaging.jniLibs.keepDebugSymbols`) whose matched native libraries are neither stripped nor emitted as symbol files.""")
+
 _SYMBOL_ATTRS = {
+    "keep_debug_symbols": _KEEP_DEBUG_SYMBOLS_ATTR,
     "objcopy": attr.label(executable = True, cfg = "exec", allow_single_file = True, doc = "The NDK's llvm-objcopy; needed with `symbols`."),
     "symbols": attr.string(
         values = ["", "symbol_table", "full"],
@@ -1047,6 +1066,7 @@ def _rdf_native_dir_impl(ctx):
     args = _tool_args(ctx, "nativedir")
     args.add("--abi", ctx.attr.abi)
     args.add("--strip", ctx.executable.strip)
+    args.add_all(ctx.attr.keep_debug_symbols, format_each = "--keep-debug-symbols=%s")
     if ctx.attr.min_sdk:
         args.add("--min-sdk", ctx.attr.min_sdk)
         args.add_all(ctx.attr.above_min_sdk, format_each = "--above-min-sdk=%s")
@@ -1256,6 +1276,7 @@ def _rdf_zip_part_impl(ctx):
         args.add("--store")
     if ctx.attr.release:
         args.add("--release")
+    args.add_all(ctx.attr.no_compress, format_each = "--no-compress=%s")
     args.add("--out", out)
     inputs = []
     trees = []
@@ -1286,6 +1307,7 @@ rdf_zip_part = rule(
     implementation = _rdf_zip_part_impl,
     attrs = {
         "files": attr.label_keyed_string_dict(allow_files = True, doc = "File to its path in the APK; wins over the same path in a tree."),
+        "no_compress": attr.string_list(),
         "prefix": attr.string(default = "assets"),
         "release": attr.bool(doc = "Compress as a release build does."),
         "roots": attr.string_list(doc = "Package-relative directories of `srcs`; a file's name in the APK is `prefix` and its path under its root."),
@@ -1367,6 +1389,7 @@ def _rdf_apk_impl(ctx):
     args.add_all(ctx.attr.merges, format_each = "--merge=%s")
     args.add_all(ctx.attr.jni_excludes, format_each = "--jni-exclude=%s")
     args.add_all(ctx.attr.jni_pick_firsts, format_each = "--jni-pick-first=%s")
+    args.add_all(ctx.attr.no_compress, format_each = "--no-compress=%s")
     if ctx.attr.release:
         args.add("--release")
     inputs = ctx.files.dex + ctx.files.native_libs + ctx.files.zips + ctx.files.resources + res_jars
@@ -1437,6 +1460,7 @@ rdf_apk = rule(
         "min_sdk": attr.int(mandatory = True),
         "native_compress": attr.bool(doc = "Legacy packaging: native libraries compressed, extracted at install."),
         "native_libs": attr.label_list(allow_files = True),
+        "no_compress": attr.string_list(),
         "pick_firsts": attr.string_list(),
         "release": attr.bool(doc = "Compress as a release build does."),
         "resources": attr.label_list(allow_files = True),

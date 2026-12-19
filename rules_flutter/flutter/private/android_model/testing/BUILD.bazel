@@ -46,7 +46,7 @@ java_test(
     use_testrunner = False,
 )
 
-# What a zip part stores rather than deflates (the debug kernel among it), checked on every host.
+# What a zip part stores rather than deflates (the debug kernel and `noCompress`), checked on any host.
 java_test(
     name = "no_compress_test",
     size = "small",
@@ -56,6 +56,19 @@ java_test(
     ],
     javacopts = ["-XepDisableAllChecks"],
     main_class = "rules_flutter.android.NoCompressTest",
+    use_testrunner = False,
+)
+
+# AGP packaging glob rules (`keepDebugSymbols`, `excludes`, `pickFirsts`), checked on any host.
+java_test(
+    name = "packaging_patterns_test",
+    size = "small",
+    srcs = [
+        "PackagingPatternsTest.java",
+        "//flutter/private/android_model/tools:PackagingPatterns.java",
+    ],
+    javacopts = ["-XepDisableAllChecks"],
+    main_class = "rules_flutter.android.PackagingPatternsTest",
     use_testrunner = False,
 )
 

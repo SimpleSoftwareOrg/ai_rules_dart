@@ -213,6 +213,49 @@ public final class ToolsTest {
     }
   }
 
+  private static void packagingSettings(Path tmp) throws Exception {
+    if (System.getProperty("os.name").toLowerCase().contains("win")) return;
+    Path lib = tmp.resolve("libkeep.so");
+    byte[] rawBytes = new byte[] {0x7f, 'E', 'L', 'F', 1, 2, 3, 4, 5};
+    Files.write(lib, rawBytes);
+    Path failStrip = script(tmp, "strip_must_not_run", "echo 'strip must not run' >&2; exit 1");
+    Path keptOut = tmp.resolve("libkeep_out.so");
+    ByteArrayOutputStream err = new ByteArrayOutputStream();
+    int stripCode = Apk.strip(
+        List.of("--strip", failStrip.toString(), "--entry", "lib/arm64-v8a/libkeep.so",
+            "--keep-debug-symbols", "**/libkeep.so", "--out", keptOut.toString(), lib.toString()),
+        new PrintStream(err));
+    check(stripCode == 0 && Arrays.equals(Files.readAllBytes(keptOut), rawBytes),
+        "keepDebugSymbols skips llvm-strip and keeps exact input bytes");
+
+    Path symbolsZip = tmp.resolve("kept_symbols.zip");
+    int symCode = Apk.nativeSymbols(
+        List.of("--objcopy", failStrip.toString(), "--level", "symbol_table",
+            "--keep-debug-symbols", "**/libkeep.so", "--out", symbolsZip.toString(),
+            "arm64-v8a=" + lib + "=" + keptOut),
+        new PrintStream(err));
+    check(symCode == 0 && names(symbolsZip).isEmpty(),
+        "keepDebugSymbols writes no symbol file in symbols.zip");
+
+    Path srcDir = Files.createDirectories(tmp.resolve("zip_assets"));
+    Files.write(srcDir.resolve("x.model"), "model-payload-to-store-or-deflate-0123456789".repeat(4).getBytes(StandardCharsets.UTF_8));
+    Files.write(srcDir.resolve("x.bin"), "bin-payload-to-store-or-deflate-0123456789".repeat(4).getBytes(StandardCharsets.UTF_8));
+    Path zipModel = tmp.resolve("part_model.zip");
+    Apk.zip(List.of("--release", "--no-compress=model", "--out", zipModel.toString(), "assets=" + srcDir));
+    try (ZipFile z = new ZipFile(zipModel.toFile())) {
+      check(z.getEntry("assets/x.model").getMethod() == ZipEntry.STORED,
+          "noCompress=model stores assets/x.model");
+      check(z.getEntry("assets/x.bin").getMethod() == ZipEntry.DEFLATED,
+          "noCompress=model still deflates assets/x.bin");
+    }
+    Path zipAll = tmp.resolve("part_all.zip");
+    Apk.zip(List.of("--release", "--no-compress=", "--out", zipAll.toString(), "assets=" + srcDir));
+    try (ZipFile z = new ZipFile(zipAll.toFile())) {
+      check(z.getEntry("assets/x.bin").getMethod() == ZipEntry.STORED,
+          "noCompress empty string stores every asset");
+    }
+  }
+
   /** One class, as bytecode: what D8 dexes below. */
   private static byte[] helloClass() {
     org.objectweb.asm.ClassWriter w = new org.objectweb.asm.ClassWriter(0);
@@ -1370,6 +1413,7 @@ public final class ToolsTest {
     resourceDirectories(tmp);
     dexing(tmp, androidJar);
     strip(tmp);
+    packagingSettings(tmp);
     nativeAssets(tmp);
     storedPayload(tmp);
     bundleDeflate(tmp);

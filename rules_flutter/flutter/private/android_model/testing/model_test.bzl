@@ -158,23 +158,10 @@ def _dsl_blocks_and_warnings_impl(ctx):
             _base_model(project_overrides = {"generate_locale_config": True}),
             ["generateLocaleConfig"],
         ),
-        "androidResources.noCompress": (
-            _base_model(project_overrides = {"no_compress": [".model"]}),
-            ["noCompress", ".model"],
-        ),
-        "androidResources.localeFilters": (
-            _base_model(variant_overrides = {"locale_filters": ["en", "de"]}),
-            ["localeFilters", "en, de"],
-        ),
-        "resConfigs": (
-            _base_model(variant_overrides = {"locale_filters": ["fr"]}),
-            ["resConfigs", "fr"],
-        ),
-        "packaging.jniLibs.keepDebugSymbols": (
-            _base_model(variant_overrides = {"packaging": {"jni_keep_debug_symbols": ["**/libfoo.so"]}}),
-            ["keepDebugSymbols", "**/libfoo.so"],
-        ),
     }
+    for block in ("androidResources.noCompress", "androidResources.localeFilters", "resConfigs", "packaging.jniLibs.keepDebugSymbols"):
+        asserts.equals(env, "used", APP_DSL_BLOCKS[block], "expected %s to be marked used" % block)
+
     for block, status in APP_DSL_BLOCKS.items():
         if status != "warned":
             continue
@@ -185,12 +172,12 @@ def _dsl_blocks_and_warnings_impl(ctx):
         for needle in expected_substrings:
             asserts.true(env, needle in warnings[0], "warning %r missing %r" % (warnings[0], needle))
 
-    # Empty sets and old 1.0 pin produce no warnings.
-    empty_m, empty_p, empty_v = _base_model(
-        project_overrides = {"dynamic_features": [], "asset_packs": [], "generate_locale_config": False, "no_compress": []},
-        variant_overrides = {"locale_filters": [], "packaging": {"jni_keep_debug_symbols": []}},
+    # Empty sets, honored packaging settings, and old 1.0 pin produce no warnings.
+    honored_m, honored_p, honored_v = _base_model(
+        project_overrides = {"dynamic_features": [], "asset_packs": [], "generate_locale_config": False, "no_compress": [".model", ""]},
+        variant_overrides = {"locale_filters": ["en", "de", "pt-rBR"], "packaging": {"jni_keep_debug_symbols": ["**/libfoo.so"]}},
     )
-    asserts.equals(env, [], android_model_warnings(empty_m, ":app", empty_p, empty_v))
+    asserts.equals(env, [], android_model_warnings(honored_m, ":app", honored_p, honored_v))
     v1_0 = json.decode(V1_0_ANDROID_MODEL_JSON)
     v1_0_app = v1_0["projects"][":app"]
     v1_0_var = v1_0_app["variants"]["debug"]
