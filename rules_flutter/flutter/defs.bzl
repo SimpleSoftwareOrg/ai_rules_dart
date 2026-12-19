@@ -37,6 +37,9 @@ internally. They are exported for advanced use cases like custom pipelines.
     native code (ELF .so or Mach-O dylib).
 - `flutter_pub_packages`: Every package of a pub lock, for an app's
     `pub_packages`. A Flutter hub declares one as `@<hub>//packages`.
+- `flutter_symbols_archive`: Packages `.symbols` and `.obfuscation_map.json`
+    files of one release into a reproducible zip with `manifest.json`
+    recording each file's ELF `.note.gnu.build-id` or Mach-O `LC_UUID`.
 - `flutter_apple_plist_values`: Substitutes `$(VAR)` / `${VAR}` placeholders in
     an Apple `Info.plist` or `.entitlements` file for standalone `rules_apple`
     targets (such as app extensions).
@@ -67,6 +70,7 @@ load("//flutter/private:flutter_native_library.bzl", _flutter_native_library = "
 load("//flutter/private:flutter_plist_values.bzl", _flutter_apple_plist_values = "flutter_apple_plist_values")
 load("//flutter/private:flutter_plugin.bzl", _flutter_plugin = "flutter_plugin")
 load("//flutter/private:flutter_prebuilt_test.bzl", _flutter_prebuilt_test = "flutter_prebuilt_test")
+load("//flutter/private:flutter_symbols_archive.bzl", _flutter_symbols_archive = "flutter_symbols_archive")
 load("//flutter/private:flutter_test.bzl", _flutter_test = "flutter_test")
 load("//flutter/private:flutter_test_assets.bzl", "project_test_assets", _flutter_test_assets = "flutter_test_assets")
 
@@ -181,6 +185,7 @@ flutter_native_library = _flutter_native_library
 flutter_plugin = _flutter_plugin
 flutter_prebuilt_test = _flutter_prebuilt_test
 flutter_pub_packages = _flutter_pub_packages
+flutter_symbols_archive = _flutter_symbols_archive
 flutter_test_assets = _flutter_test_assets
 
 def flutter_test(name, **kwargs):

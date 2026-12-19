@@ -4,7 +4,7 @@ load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_shared_library.bzl", "cc_shared_library")
 load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options", "dart_analysis_test", "dart_test")
 load("@rules_flutter//flutter:android.bzl", "flutter_android_bundle", "flutter_android_pin")
-load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_library")
+load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_library", "flutter_symbols_archive")
 load("@rules_flutter//flutter:web.bzl", "flutter_web_bundle")
 load(":release_build.bzl", "release_build")
 
@@ -128,6 +128,23 @@ flutter_android_app(
 )
 
 flutter_android_app(
+    name = "app_release_multi",
+    abis = [
+        "armeabi-v7a",
+        "arm64-v8a",
+        "x86_64",
+    ],
+    application = ":app_flutter_release",
+    variant = "release",
+)
+
+flutter_symbols_archive(
+    name = "app_release_symbols_archive",
+    application = ":app_flutter_release",
+    symbols = [":app_release_multi_symbols"],
+)
+
+flutter_android_app(
     name = "app_release_plain",
     abis = ["arm64-v8a"],
     application = ":app_flutter_release_plain",
@@ -228,6 +245,17 @@ dart_test(
         ":app_release_symbols",
     ],
     main = "test/verify_android_release_symbols_test.dart",
+)
+
+dart_test(
+    name = "verify_symbols_archive_test",
+    size = "medium",
+    srcs = ["test/android_artifact_reader.dart"],
+    data = [
+        ":app_release_multi_bundle",
+        ":app_release_symbols_archive",
+    ],
+    main = "test/verify_symbols_archive_test.dart",
 )
 
 dart_test(

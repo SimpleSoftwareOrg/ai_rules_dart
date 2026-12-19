@@ -2195,6 +2195,32 @@ flutter_application(
 
 **Obfuscated releases.** `obfuscate` renames Dart identifiers and forces `--strip`, so pair it with `split_debug_info` to keep the symbols for deobfuscation. `gen_snapshot` writes `<name>.<platform>-<arch>.symbols` (`debug_info` output group) and `<name>.<platform>-<arch>.obfuscation_map.json` (`obfuscation_map` output group, or read `FlutterApplicationInfo.obfuscation_map`), matching stock `flutter`'s platform-arch names (`android-arm`, `android-arm64`, `android-x64`, `linux-x64`, `linux-arm64`, `windows-x64`, `ios-arm64`, `darwin-arm64`, `darwin-x86_64`); fetch them with `bazel build :my_app --output_groups=debug_info,obfuscation_map`. For an Android, iOS, or macOS build, `<name>_symbols` of a profile or release `flutter_android_app`, `flutter_ios_app`, or `flutter_macos_app` (`bazel build -c opt //:app_ios_symbols` — keep these `.symbols` and `.obfuscation_map.json` files for each release to symbolicate crash reports) holds the files of the exact configuration that ships in the bundle: the `.symbols` file of each architecture (output group `debug_info`) and the obfuscation map (output group `obfuscation_map`), with distinct `<application>.<platform>-<arch>.symbols` and `.obfuscation_map.json` names so copying them into one directory does not overwrite earlier architectures. On iOS and macOS, `<name>_symbols` is tagged `manual` so `bazel build //...` still passes when `split_debug_info` is off, and building it without `split_debug_info` or in debug mode fails in an action explaining what to set. `extra_gen_snapshot_options` is an allow-list: only flags that read or write no file and change neither the snapshot kind, outputs, target nor debugging info. `--save-obfuscation-map` and `--save-debugging-info` fail analysis — use `obfuscate` and `split_debug_info` instead; `--print-instructions-sizes-to` fails analysis — use `analyze_size = True` instead — and `--no-strip` fails with `obfuscate`.
 
+### Keep these files for every release
+
+Archive all `.symbols` files and `.obfuscation_map.json` maps of a release together with their ELF `.note.gnu.build-id` or Mach-O `LC_UUID` build IDs using `flutter_symbols_archive` from `@rules_flutter//flutter:defs.bzl`:
+
+```starlark
+load("@rules_flutter//flutter:defs.bzl", "flutter_symbols_archive")
+
+flutter_symbols_archive(
+    name = "symbols",
+    application = ":app_flutter",
+    symbols = [
+        ":app_android_symbols",
+        ":app_ios_symbols",
+        ":app_linux_symbols",
+    ],
+)
+```
+
+Build the archive in release mode (`bazel build -c opt //:symbols`) and retain the resulting `<name>.zip` artifact as long as that release is in use. The archive is deterministic (sorted entries, fixed timestamps) and contains:
+
+- `<os>-<arch>/app.<os>-<arch>.symbols` — split Dart debug info per platform and ABI/architecture
+- `<os>-<arch>/obfuscation_map.json` — identifier obfuscation map when `obfuscate = True`
+- `manifest.json` — `app`, `version`, and `build_number` (resolved from `--@rules_flutter//flutter:build_name` / `build_number`, attributes, or `version_file` / `application`), plus each symbol entry's `file`, `os`, `arch`, `build_id`, and `sha256`
+
+Two different files for the same `<os>-<arch>` fail naming both targets; byte-identical duplicates are deduplicated. Cross-OS releases (such as iOS on macOS and Android on Linux) build their own per-job archive on each host.
+
 **Application flavors.** The `flavor` attribute selects the application flavor, defining `FLUTTER_APP_FLAVOR=<flavor>` in every compile mode (read via `appFlavor` from `package:flutter/services.dart`) and bundling the pubspec's assets as `flutter build --flavor` does (unconditional entries and matching flavor entries are kept; non-matching entries are omitted). Declare one target per flavor, and let platform app targets wrap each flavor's application target:
 
 ```starlark
