@@ -1,0 +1,44 @@
+load("@rules_dart//dart:defs.bzl", "build_runner_sdk_summary", "dart_build_runner")
+load("@rules_flutter//flutter:defs.bzl", "flutter_library", "flutter_test")
+
+flutter_library(
+    name = "app",
+    package_name = "app",
+    srcs = [
+        "lib/routes.dart",
+        ":lib/routes.g.dart",
+    ],
+    visibility = ["//visibility:public"],
+    deps = ["@deps//:flutter"],
+)
+
+flutter_test(
+    name = "routes_test",
+    package_name = "app",
+    srcs = [":test/routes_test.g.dart"],
+    main = "test/routes_test.dart",
+    deps = [
+        ":app",
+        "@deps//:flutter_test",
+    ],
+)
+
+dart_build_runner(
+    name = "gen",
+    outs = [
+        "lib/routes.g.dart",
+        "test/routes_test.g.dart",
+    ],
+    runner = "@build_deps//build_runner",
+    sdk_summary = ":flutter_sdk_summary",
+    deps = [
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+)
+
+build_runner_sdk_summary(
+    name = "flutter_sdk_summary",
+    embedder = "@flutter_sky_engine//:sky_engine",
+    runner = "@build_deps//build_runner:runner",
+)

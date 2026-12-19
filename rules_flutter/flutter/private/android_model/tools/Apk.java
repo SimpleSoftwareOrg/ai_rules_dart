@@ -33,10 +33,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.stream.Stream;
 import java.util.zip.CRC32;
-import java.util.zip.Deflater;
-import java.util.zip.Inflater;
 
 final class Apk {
   static final int STORE = 0;
@@ -46,89 +46,6 @@ final class Apk {
   // The timestamp AGP's packager writes on every entry: 1981-01-01 01:01:02.
   private static final int DOS_TIME = (1 << 11) | (1 << 5) | 1;
   private static final int DOS_DATE = (1 << 9) | (1 << 5) | 1;
-
-  /** One entry of a zip file being read. */
-  static final class Entry {
-    String name;
-    int method;
-    long crc;
-    long csize;
-    long usize;
-    long headerOffset;
-  }
-
-  /** Reads a zip file's central directory and gives the stored bytes of its entries. */
-  static final class ZipIn implements Closeable {
-    final Path path;
-    final FileChannel ch;
-    final List<Entry> entries = new ArrayList<>();
-
-    ZipIn(Path path) throws IOException {
-      this.path = path;
-      ch = FileChannel.open(path, StandardOpenOption.READ);
-      long size = ch.size();
-      int tail = (int) Math.min(size, 65557);
-      ByteBuffer t = read(size - tail, tail);
-      int eocd = -1;
-      for (int i = tail - 22; i >= 0; i--) {
-        if (t.getInt(i) == 0x06054b50) {
-          eocd = i;
-          break;
-        }
-      }
-      if (eocd < 0) throw new IOException(path + " is not a zip file");
-      int count = t.getShort(eocd + 10) & 0xffff;
-      long cdSize = t.getInt(eocd + 12) & 0xffffffffL;
-      long cdOffset = t.getInt(eocd + 16) & 0xffffffffL;
-      if (count == 0xffff || cdOffset == 0xffffffffL) throw new IOException(path + ": zip64 archives are not supported");
-      ByteBuffer cd = read(cdOffset, (int) cdSize);
-      int p = 0;
-      for (int i = 0; i < count; i++) {
-        if (cd.getInt(p) != 0x02014b50) throw new IOException(path + ": bad central directory");
-        Entry e = new Entry();
-        e.method = cd.getShort(p + 10) & 0xffff;
-        e.crc = cd.getInt(p + 16) & 0xffffffffL;
-        e.csize = cd.getInt(p + 20) & 0xffffffffL;
-        e.usize = cd.getInt(p + 24) & 0xffffffffL;
-        int n = cd.getShort(p + 28) & 0xffff;
-        int m = cd.getShort(p + 30) & 0xffff;
-        int k = cd.getShort(p + 32) & 0xffff;
-        e.headerOffset = cd.getInt(p + 42) & 0xffffffffL;
-        byte[] name = new byte[n];
-        cd.position(p + 46);
-        cd.get(name);
-        e.name = new String(name, StandardCharsets.UTF_8);
-        entries.add(e);
-        p += 46 + n + m + k;
-      }
-    }
-
-    private ByteBuffer read(long offset, int length) throws IOException {
-      ByteBuffer b = ByteBuffer.allocate(length).order(ByteOrder.LITTLE_ENDIAN);
-      while (b.hasRemaining()) {
-        int r = ch.read(b, offset + b.position());
-        if (r < 0) throw new IOException(path + ": truncated");
-      }
-      b.flip();
-      return b;
-    }
-
-    long dataOffset(Entry e) throws IOException {
-      ByteBuffer h = read(e.headerOffset, 30);
-      return e.headerOffset + 30 + (h.getShort(26) & 0xffff) + (h.getShort(28) & 0xffff);
-    }
-
-    /** The entry's content, uncompressed. */
-    byte[] content(Entry e) throws IOException {
-      byte[] raw = read(dataOffset(e), (int) e.csize).array();
-      return e.method == 0 ? raw : inflate(raw, (int) e.usize);
-    }
-
-    @Override
-    public void close() throws IOException {
-      ch.close();
-    }
-  }
 
   /** Writes a zip file: fixed timestamps, entries in the order given, stored entries aligned. */
   static final class ZipWriter implements Closeable {
@@ -191,7 +108,7 @@ final class Apk {
     void add(String name, byte[] data, int how, int align) throws IOException {
       CRC32 crc = new CRC32();
       crc.update(data);
-      byte[] packed = how == STORE ? null : deflate(data, how);
+      byte[] packed = how == STORE ? null : ZipArchive.deflate(data, how);
       if (packed != null && packed.length < data.length) {
         header(name, 8, crc.getValue(), packed.length, data.length, 1);
         write(ByteBuffer.wrap(packed));
@@ -202,7 +119,7 @@ final class Apk {
     }
 
     /** Copies an entry of another zip file without touching its bytes. */
-    void copy(ZipIn in, Entry e, String name, int align) throws IOException {
+    void copy(ZipArchive.ZipIn in, ZipArchive.Entry e, String name, int align) throws IOException {
       header(name, e.method, e.crc, e.csize, e.usize, align);
       long from = in.dataOffset(e);
       long left = e.csize;
@@ -256,40 +173,6 @@ final class Apk {
     }
   }
 
-  static byte[] deflate(byte[] data, int level) {
-    Deflater d = new Deflater(level, true);
-    try {
-      d.setInput(data);
-      d.finish();
-      ByteArrayOutputStream out = new ByteArrayOutputStream(Math.max(64, data.length / 2));
-      byte[] buf = new byte[1 << 16];
-      while (!d.finished()) out.write(buf, 0, d.deflate(buf));
-      return out.toByteArray();
-    } finally {
-      d.end();
-    }
-  }
-
-  static byte[] inflate(byte[] raw, int size) throws IOException {
-    Inflater i = new Inflater(true);
-    try {
-      i.setInput(raw);
-      byte[] out = new byte[size];
-      int n = 0;
-      while (n < size) {
-        int r = i.inflate(out, n, size - n);
-        if (r == 0 && (i.finished() || i.needsInput())) break;
-        n += r;
-      }
-      if (n != size) throw new IOException("bad deflate stream");
-      return out;
-    } catch (java.util.zip.DataFormatException e) {
-      throw new IOException(e);
-    } finally {
-      i.end();
-    }
-  }
-
   /** The ELF machine (`e_machine`) of each Android ABI's native libraries. */
   static final Map<String, Integer> ELF_MACHINE = Map.of("armeabi-v7a", 40, "arm64-v8a", 183, "x86", 3, "x86_64", 62);
 
@@ -336,23 +219,43 @@ final class Apk {
     Files.copy(in, out, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
   }
 
-  /** `strip --strip <llvm-strip> --out out.so library.so`: one library of an app, stripped (see {@link #stripLibrary}). */
+  /**
+   * `strip --strip <llvm-strip> [--min-sdk <api> [--above-min-sdk <file name>]...] --out out.so library.so`:
+   * one library of an app, stripped (see {@link #stripLibrary}). With `--min-sdk`, a library the NDK
+   * built for a higher API fails the build (see {@link NativeApi#problem}), unless its file name is
+   * one of `--above-min-sdk`.
+   */
   static int strip(List<String> args, java.io.PrintStream err) throws Exception {
     AndroidTool.Args a = new AndroidTool.Args(args, List.of());
     if (a.rest.size() != 1) throw new IllegalArgumentException("strip takes one library, got " + a.rest);
-    stripLibrary(a.one("--strip"), Paths.get(a.rest.get(0)), Paths.get(a.one("--out")), err);
+    Path in = Paths.get(a.rest.get(0));
+    String problem = NativeApi.check(in.toString(), in, minSdk(a), a.all("--above-min-sdk"));
+    if (problem != null) {
+      err.println(problem);
+      return 1;
+    }
+    stripLibrary(a.one("--strip"), in, Paths.get(a.one("--out")), err);
     return 0;
   }
 
+  /** The app's minSdk that the libraries of a command are checked against; 0 for no check. */
+  static int minSdk(AndroidTool.Args a) {
+    String v = a.opt("--min-sdk");
+    return v == null ? 0 : Integer.parseInt(v);
+  }
+
   /**
-   * `nativedir --abi <abi> --strip <llvm-strip> --out part.zip <dir>...`: the native libraries of
-   * directories whose content is known only when it is built (the libraries of build hooks), as one
-   * zip part under `lib/<abi>/`, each checked to be of the ABI and stripped as AGP strips.
+   * `nativedir --abi <abi> --strip <llvm-strip> [--min-sdk <api> [--above-min-sdk <file name>]...] --out part.zip <dir>...`: the native
+   * libraries of directories whose content is known only when it is built (the libraries of build
+   * hooks), as one zip part under `lib/<abi>/`, each checked to be of the ABI (and with `--min-sdk`,
+   * built for at most that API) and stripped as AGP strips.
    */
   static int nativeDir(List<String> args, java.io.PrintStream err) throws Exception {
     AndroidTool.Args a = new AndroidTool.Args(args, List.of());
     String abi = a.one("--abi");
     String strip = a.one("--strip");
+    int minSdk = minSdk(a);
+    List<String> aboveMinSdk = a.all("--above-min-sdk");
     Path tmp = Files.createTempFile(Paths.get(a.one("--out")).toAbsolutePath().getParent(), "strip", ".so");
     String symbolsOut = a.all("--symbols-out").isEmpty() ? null : a.one("--symbols-out");
     try (ZipWriter z = new ZipWriter(Paths.get(a.one("--out")));
@@ -373,6 +276,11 @@ final class Apk {
             return 1;
           }
           checkElf(entry, f);
+          String problem = NativeApi.check(entry + " (" + f + ")", f, minSdk, aboveMinSdk);
+          if (problem != null) {
+            err.println(problem);
+            return 1;
+          }
           stripLibrary(strip, f, tmp, err);
           z.add(entry, Files.readAllBytes(tmp), STORE, 4);
           if (symbols != null && !addSymbols(symbols, a.one("--objcopy"), a.one("--level"), abi + "/" + f.getFileName(), f, tmp, err)) return 1;
@@ -397,9 +305,13 @@ final class Apk {
     if (Files.size(library) == Files.size(stripped) || z.has(entry)) return true;
     Path out = Files.createTempFile(stripped.toAbsolutePath().getParent(), "symbols", full ? ".dbg" : ".sym");
     try {
-      Process p = new ProcessBuilder(objcopy, full ? "--only-keep-debug" : "--strip-debug", library.toString(), out.toString()).inheritIO().start();
+      Process p = new ProcessBuilder(objcopy, full ? "--only-keep-debug" : "--strip-debug", library.toString(), out.toString())
+          .redirectErrorStream(true)
+          .start();
+      String output = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
       if (p.waitFor() != 0) {
         err.println("llvm-objcopy failed on " + library);
+        if (!output.isBlank()) err.println(output.stripTrailing());
         return false;
       }
       z.add(entry, Files.readAllBytes(out), DEFLATE_DEFAULT, 1);
@@ -518,8 +430,8 @@ final class Apk {
   }
 
   private static final class JavaResource {
-    ZipIn zip;
-    Entry entry;
+    ZipArchive.ZipIn zip;
+    ZipArchive.Entry entry;
     List<byte[]> merged; // set when the path is merged from several jars
   }
 
@@ -527,13 +439,13 @@ final class Apk {
    * Java resources: everything in the runtime jars that is not a class, under the app's
    * `packaging { resources { excludes, pickFirsts, merges } }`, in classpath order.
    */
-  static void writeJavaResources(ZipWriter z, List<ZipIn> open, List<String> jars, Patterns excludes, Patterns pickFirsts, Patterns merges, int level, String prefix) throws IOException {
+  static void writeJavaResources(ZipWriter z, List<ZipArchive.ZipIn> open, List<String> jars, Patterns excludes, Patterns pickFirsts, Patterns merges, int level, String prefix) throws IOException {
     Map<String, JavaResource> resources = new LinkedHashMap<>();
     for (String jar : jars) {
-      ZipIn in = new ZipIn(Paths.get(jar));
+      ZipArchive.ZipIn in = new ZipArchive.ZipIn(Paths.get(jar));
       open.add(in);
       if (isAar(in)) continue;
-      for (Entry e : in.entries) {
+      for (ZipArchive.Entry e : in.entries) {
         String n = e.name;
         if (n.endsWith("/") || n.endsWith(".class") || (n.startsWith("lib/") && n.endsWith(".so"))) continue;
         if (excludes.matches(n)) continue;
@@ -581,10 +493,10 @@ final class Apk {
    * the AAR's parts at its root, `AndroidManifest.xml` and `classes.jar`. They are not Java resources,
    * and several such archives would collide on them (`R.txt` is in both, with other content).
    */
-  static boolean isAar(ZipIn in) {
+  static boolean isAar(ZipArchive.ZipIn in) {
     boolean manifest = false;
     boolean classes = false;
-    for (Entry e : in.entries) {
+    for (ZipArchive.Entry e : in.entries) {
       if (e.name.equals("AndroidManifest.xml")) manifest = true;
       else if (e.name.equals("classes.jar")) classes = true;
     }
@@ -593,29 +505,47 @@ final class Apk {
 
   /** The Java resources of the runtime jars as one jar, merged as AGP's mergeJavaResource merges them. */
   static void mergeJavaResources(Path out, List<String> jars, List<String> excludes, List<String> pickFirsts, List<String> merges, int level) throws IOException {
-    List<ZipIn> open = new ArrayList<>();
+    List<ZipArchive.ZipIn> open = new ArrayList<>();
     try (ZipWriter z = new ZipWriter(out)) {
       writeJavaResources(z, open, jars, new Patterns(excludes), new Patterns(pickFirsts), new Patterns(merges), level, "");
     } finally {
-      for (ZipIn in : open) in.close();
+      for (ZipArchive.ZipIn in : open) in.close();
     }
   }
 
-  private static final Map<String, ApkSigner.SignerConfig> SIGNERS = new HashMap<>();
+  private static final ConcurrentMap<String, ApkSigner.SignerConfig> SIGNERS = new ConcurrentHashMap<>();
 
-  static synchronized ApkSigner.SignerConfig signer(String keystore, String storePass, String alias, String keyPass) throws Exception {
-    String key = keystore + "\n" + alias;
-    ApkSigner.SignerConfig c = SIGNERS.get(key);
-    if (c == null) {
-      KeyStore ks = KeyStore.getInstance(new File(keystore), storePass.toCharArray());
-      PrivateKey pk = (PrivateKey) ks.getKey(alias, keyPass.toCharArray());
-      if (pk == null) throw new IOException("no key " + alias + " in " + keystore);
-      List<X509Certificate> certs = new ArrayList<>();
-      for (Certificate cert : ks.getCertificateChain(alias)) certs.add((X509Certificate) cert);
-      c = new ApkSigner.SignerConfig.Builder(alias.toUpperCase(java.util.Locale.ROOT), pk, certs).build();
-      SIGNERS.put(key, c);
+  /**
+   * The signer of a key store's key, JKS or PKCS12. Kept for the worker's next request, by the key
+   * store's content: the user's key store can change between builds at the same path.
+   */
+  static ApkSigner.SignerConfig signer(String keystore, String storePass, String alias, String keyPass) throws Exception {
+    byte[] content = Files.readAllBytes(Paths.get(keystore));
+    String key = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(content))
+        + "\n" + alias + "\n" + storePass + "\n" + keyPass;
+    ApkSigner.SignerConfig cached = SIGNERS.get(key);
+    if (cached != null) return cached;
+    KeyStore ks;
+    try {
+      ks = KeyStore.getInstance(new File(keystore), storePass.toCharArray());
+    } catch (java.security.KeyStoreException | IOException e) {
+      throw new IOException("cannot open the debug key store " + keystore + " with its password (keystore_password of the flutter_android_debug_key): " + e.getMessage(), e);
     }
-    return c;
+    if (!ks.containsAlias(alias)) {
+      throw new IOException("no key " + alias + " in " + keystore + " (alias of the flutter_android_debug_key); it has " + java.util.Collections.list(ks.aliases()));
+    }
+    PrivateKey pk;
+    try {
+      pk = (PrivateKey) ks.getKey(alias, keyPass.toCharArray());
+    } catch (java.security.UnrecoverableKeyException e) {
+      throw new IOException("cannot read the key " + alias + " of " + keystore + " with its password (key_password of the flutter_android_debug_key)", e);
+    }
+    if (pk == null) throw new IOException("no key " + alias + " in " + keystore);
+    List<X509Certificate> certs = new ArrayList<>();
+    for (Certificate cert : ks.getCertificateChain(alias)) certs.add((X509Certificate) cert);
+    ApkSigner.SignerConfig created = new ApkSigner.SignerConfig.Builder(alias.toUpperCase(java.util.Locale.ROOT), pk, certs).build();
+    ApkSigner.SignerConfig existing = SIGNERS.putIfAbsent(key, created);
+    return existing != null ? existing : created;
   }
 
   /**
@@ -666,7 +596,7 @@ final class Apk {
     Patterns merges = new Patterns(a.all("--merge"));
     Patterns jniExcludes = new Patterns(a.all("--jni-exclude"));
     Patterns jniPickFirsts = new Patterns(a.all("--jni-pick-first"));
-    List<ZipIn> open = new ArrayList<>();
+    List<ZipArchive.ZipIn> open = new ArrayList<>();
     try {
       try (ZipWriter z = new ZipWriter(unsigned)) {
         for (String spec : a.all("--entry")) {
@@ -680,16 +610,27 @@ final class Apk {
         int dex = 0;
         boolean dexStore = a.has("--dex-store");
         for (String d : a.all("--dex")) {
-          ZipIn in = new ZipIn(Paths.get(d));
+          if (d.endsWith(".dex")) {
+            dex++;
+            String name = dex == 1 ? "classes.dex" : "classes" + dex + ".dex";
+            Path p = Paths.get(d);
+            if (dexStore) {
+              z.store(name, p, 4);
+            } else {
+              z.add(name, Files.readAllBytes(p), level, 4);
+            }
+            continue;
+          }
+          ZipArchive.ZipIn in = new ZipArchive.ZipIn(Paths.get(d));
           open.add(in);
-          List<Entry> es = new ArrayList<>(in.entries);
+          List<ZipArchive.Entry> es = new ArrayList<>(in.entries);
           es.removeIf(e -> !e.name.endsWith(".dex"));
           es.sort((x, y) -> {
             // classes.dex, classes2.dex, ... classes10.dex
             int c = Integer.compare(x.name.length(), y.name.length());
             return c != 0 ? c : x.name.compareTo(y.name);
           });
-          for (Entry e : es) {
+          for (ZipArchive.Entry e : es) {
             dex++;
             String name = dex == 1 ? "classes.dex" : "classes" + dex + ".dex";
             if ((e.method == 0) == dexStore) {
@@ -726,9 +667,9 @@ final class Apk {
         writeStoredFiles(z, a);
         List<String> abis = a.all("--abi");
         for (String part : a.all("--zip")) {
-          ZipIn in = new ZipIn(Paths.get(part));
+          ZipArchive.ZipIn in = new ZipArchive.ZipIn(Paths.get(part));
           open.add(in);
-          for (Entry e : in.entries) {
+          for (ZipArchive.Entry e : in.entries) {
             if (e.name.endsWith("/") || z.has(e.name)) continue;
             // A part can carry native libraries (an AAR of the build): only this APK's ABIs, and a
             // stored library at a page boundary like any other.
@@ -739,25 +680,28 @@ final class Apk {
           }
         }
         for (String ap : a.all("--resources")) {
-          ZipIn in = new ZipIn(Paths.get(ap));
+          ZipArchive.ZipIn in = new ZipArchive.ZipIn(Paths.get(ap));
           open.add(in);
-          for (Entry e : in.entries) {
+          for (ZipArchive.Entry e : in.entries) {
             if (!e.name.endsWith("/") && !z.has(e.name)) z.copy(in, e, e.name, 4);
           }
         }
         writeJavaResources(z, open, a.all("--java-res"), excludes, pickFirsts, merges, level, "");
       }
     } finally {
-      for (ZipIn in : open) in.close();
+      for (ZipArchive.ZipIn in : open) in.close();
     }
-    if (a.has("--unsigned")) {
-      // Signed outside the build (see Sign.java): the aligned, unsigned APK is the build's output.
-      Files.move(unsigned, out, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-      return;
+    try {
+      if (a.has("--unsigned")) {
+        // Signed outside the build (see Sign.java): the aligned, unsigned APK is the build's output.
+        Files.move(unsigned, out, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        return;
+      }
+      ApkSigner.SignerConfig config = signer(a.one("--keystore"), a.one("--ks-pass"), a.one("--key-alias"), a.one("--key-pass"));
+      sign(config, unsigned, out, Integer.parseInt(a.one("--min-sdk")), a.has("--v1"), !a.has("--no-v2"), a.has("--v3"));
+    } finally {
+      Files.deleteIfExists(unsigned);
     }
-    ApkSigner.SignerConfig config = signer(a.one("--keystore"), a.one("--ks-pass"), a.one("--key-alias"), a.one("--key-pass"));
-    sign(config, unsigned, out, Integer.parseInt(a.one("--min-sdk")), a.has("--v1"), !a.has("--no-v2"), a.has("--v3"));
-    Files.delete(unsigned);
   }
 
   /**

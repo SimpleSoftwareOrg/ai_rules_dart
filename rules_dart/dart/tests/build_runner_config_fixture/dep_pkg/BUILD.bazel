@@ -1,0 +1,9 @@
+load("//dart:defs.bzl", "dart_library")
+
+dart_library(
+    name = "dep_pkg",
+    package_name = "dep_pkg",
+    srcs = ["lib/dep.dart"],
+    tags = ["manual"],
+    visibility = ["//dart/tests:__subpackages__"],
+)

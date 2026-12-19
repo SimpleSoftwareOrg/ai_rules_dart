@@ -8,7 +8,8 @@ under `reference/<package>/` (`stock_reference_test` in `reference.bzl`, one
 `diff_test` per file). The packages cover the builders of
 `json_serializable`, `freezed`, `drift_dev`, `mockito`, `built_value_generator`,
 `injectable_generator` (including a micro-package dependency, `injectable_micro`),
-`retrofit_generator` and `riverpod_generator`, all of them in one package
+`retrofit_generator`, `riverpod_generator` and `envied_generator` (reading a
+`.env` file), all of them except `envied_generator` in one package
 (`combined`), `--release` (`json_release`) and `--define` (`json_define`).
 `transitive_model` generates code from what `transitive_core` and a pub package
 declare; only `transitive_mid`, between them, depends on those.

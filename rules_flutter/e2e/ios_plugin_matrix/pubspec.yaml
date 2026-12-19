@@ -23,3 +23,4 @@ dependencies:
   flutter_inappwebview_ios: 1.1.2
   google_mlkit_commons: 0.13.0
   stripe_ios: 14.2.0
+  sqflite_darwin: 2.4.6

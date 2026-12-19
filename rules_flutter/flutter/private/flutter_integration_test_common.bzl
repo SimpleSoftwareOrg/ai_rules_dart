@@ -16,7 +16,6 @@ load(
     "collect_packages",
     "collect_transitive_srcs",
     "derive_lib_root",
-    "runfiles_path",
 )
 load(
     "//flutter/private:app_entrypoint.bzl",
@@ -31,13 +30,14 @@ load(
     "KERNEL_COMPILE_ATTRS",
     "LIBRARY_TAGS_TOOL_ATTR",
     "PLATFORM_CONSTRAINT_ATTRS",
+    "aot_kernel_frontend_flags",
     "check_hook_errors",
     "collect_native_libs",
     "declare_flutter_assets_dir",
-    "extract_library_tags_action",
     "flutter_build_mode",
     "merge_dart_defines",
     "resolve_flutter_sdk_info",
+    "sdk_dart_defines",
 )
 load(
     "//flutter/private:flutter_aot_compile.bzl",
@@ -54,6 +54,10 @@ load(
     "flutter_kernel_sources",
 )
 load(
+    "//flutter/private:flutter_defines_files.bzl",
+    "entry_dart_env",
+)
+load(
     "//flutter/private:flutter_info.bzl",
     "collect_flutter_plugin_deps",
     "flutter_infos_of",
@@ -63,6 +67,7 @@ load(
     "RESERVED_TAG_ENV_KEYS",
     "build_analyzable_and_coverage_infos",
     "exposes_package",
+    "extract_integration_test_tags",
     "resolve_main_and_srcs",
     "test_tag_env",
 )
@@ -85,7 +90,7 @@ def integration_test_common_setup(ctx):
         ctx: The rule context of the rule implementation that calls this helper.
 
     Returns:
-        A struct with `aot`, `extra_srcs`, `is_debug`, `lib_root`, `main_file`,
+        A struct with `aot`, `entry_files`, `extra_srcs`, `is_debug`, `lib_root`,
         `mode`, `package_name`, `sdk` and `strip`.
     """
     if not exposes_package(ctx.attr.deps, ["flutter_test"]):
@@ -98,16 +103,16 @@ def integration_test_common_setup(ctx):
     if hook_err != None:
         fail(hook_err)
 
-    main_file, extra_srcs = resolve_main_and_srcs(ctx)
+    entry_files, extra_srcs = resolve_main_and_srcs(ctx)
 
     mode = "profile" if ctx.attr.profile else flutter_build_mode(ctx)
     is_debug = mode == "debug"
     return struct(
         aot = not is_debug,
+        entry_files = entry_files,
         extra_srcs = extra_srcs,
         is_debug = is_debug,
         lib_root = derive_lib_root(ctx.label.workspace_root, ctx.label.package),
-        main_file = main_file,
         mode = mode,
         package_name = ctx.attr.package_name or ctx.label.name,
         sdk = resolve_flutter_sdk_info(ctx),
@@ -156,7 +161,8 @@ def integration_test_dart_sources(ctx, setup, platform, content):
         list(setup.extra_srcs) +
         # lint-allow: depset-flatten terminal: a whole-program compile places every source of its closure, once
         collect_transitive_srcs(ctx.attr.deps).to_list() +
-        [setup.main_file, bootstrap] +
+        list(setup.entry_files) +
+        [bootstrap] +
         ([registrant] if registrant else [])
     )
     pc = compile_kernel_package_config(
@@ -219,25 +225,29 @@ def integration_test_runner_executable(ctx):
     )
     return executable
 
-def integration_test_env(ctx, env, main_file):
+def integration_test_env(ctx, env, entry_files):
     """Completes a platform env dict with the caller's overrides and tags.
 
     Args:
         ctx: Rule context carrying `env`, `include_tags` and `exclude_tags`.
         env: The platform env dict to complete.
-        main_file: The entrypoint whose `@Tags` the runner receives.
+        entry_files: Resolved test entrypoint `File` list whose `@Tags` the
+            runner receives.
 
     Returns:
-        The `library_tags` File the runner reads.
+        The list of `library_tags` JSON `File`s the runner reads.
     """
-    workspace_name = ctx.workspace_name
     test_tag_env(ctx, env)
 
-    # The entrypoint's own `@Tags`, extracted at build time (see
+    # The entrypoint(s)' own `@Tags`, extracted at build time (see
     # `extract_library_tags_action`): the runner injects them as the root
-    # group's metadata, so they inherit down to every test in the suite.
-    library_tags = extract_library_tags_action(ctx, main_file)
-    env["FLUTTER_TEST_LIBRARY_TAGS"] = runfiles_path(library_tags, workspace_name)
+    # group's (or each file's group's) metadata, so they inherit down to every
+    # test in that file.
+    tags_info = extract_integration_test_tags(ctx, entry_files)
+    if tags_info.library_tags_path:
+        env["FLUTTER_TEST_LIBRARY_TAGS"] = tags_info.library_tags_path
+    if tags_info.group_tags != None:
+        env["FLUTTER_INTEGRATION_TEST_GROUP_TAGS"] = json.encode(tags_info.group_tags)
     for key, value in ctx.attr.env.items():
         if key in env or key in RESERVED_TAG_ENV_KEYS:
             fail((
@@ -245,7 +255,7 @@ def integration_test_env(ctx, env, main_file):
                 "rule itself and cannot be overridden."
             ).format(name = ctx.label.name, key = key))
         env[key] = value
-    return library_tags
+    return tags_info.tag_files
 
 def _integration_test_runfiles(ctx, runtime_files):
     """The runner's runfiles: its inputs, the caller's data and the tool's own.
@@ -271,7 +281,7 @@ def integration_test_providers(ctx, sources, run):
 
     Args:
         ctx: The rule context of the rule implementation that calls this helper.
-        sources: struct with `package_name`, `lib_root`, `main_file`, `extra_srcs`.
+        sources: struct with `package_name`, `lib_root`, `entry_files`, `extra_srcs`.
         run: struct with `executable`, `env` and `runtime_files`.
 
     Returns:
@@ -282,7 +292,7 @@ def integration_test_providers(ctx, sources, run):
         ctx,
         sources.package_name,
         sources.lib_root,
-        sources.main_file,
+        sources.entry_files,
         sources.extra_srcs,
     )
     return [
@@ -327,18 +337,21 @@ def _integration_test_platform_dill(flutter_sdk_info, aot, mode):
         )
     return platform_dill
 
-def _integration_test_kernel_flags(ctx, mode, aot):
+def _integration_test_kernel_flags(ctx, flutter_sdk_info, mode, aot, target_platform = None):
     """The defines and frontend flags the kernel compile passes.
 
     Args:
         ctx: Rule context carrying `track_widget_creation`.
+        flutter_sdk_info: The resolved Flutter SDK info, whose version defines every compile carries.
         mode: The build mode.
         aot: Whether the build is AOT (non-debug).
+        target_platform: Optional target platform string ("linux", "android",
+            etc.), or None.
 
     Returns:
         A struct with `defines` and `frontend_flags`.
     """
-    all_defines = list(merge_dart_defines(ctx))
+    all_defines = list(merge_dart_defines(ctx)) + sdk_dart_defines(flutter_sdk_info)
     if mode == "profile":
         all_defines.append("dart.vm.profile=true")
     elif aot:
@@ -346,6 +359,7 @@ def _integration_test_kernel_flags(ctx, mode, aot):
     frontend_flags = []
     if ctx.attr.track_widget_creation and mode != "release":
         frontend_flags.append("--track-widget-creation")
+    frontend_flags.extend(aot_kernel_frontend_flags(mode, aot, target_platform))
     return struct(
         defines = all_defines,
         frontend_flags = frontend_flags,
@@ -369,7 +383,7 @@ def integration_test_recorded_uses(ctx, flutter_sdk_info, is_debug):
         return None
     return ctx.actions.declare_file(ctx.label.name + ".recorded_uses.json")
 
-def integration_test_kernel(ctx, flutter_sdk_info, sources, native_assets, aot, mode, recorded_uses = None):
+def integration_test_kernel(ctx, flutter_sdk_info, sources, native_assets, aot, mode, recorded_uses = None, target_platform = None):
     """Runs the kernel compile the dart:io test rules share.
 
     Args:
@@ -381,12 +395,15 @@ def integration_test_kernel(ctx, flutter_sdk_info, sources, native_assets, aot, 
         aot: Whether the build is AOT (non-debug).
         mode: The build mode.
         recorded_uses: The File the compile records its uses to, or None.
+        target_platform: Optional target platform string ("linux", "android",
+            etc.), or None.
 
     Returns:
         The compiled kernel `.dill` File.
     """
     platform_dill = _integration_test_platform_dill(flutter_sdk_info, aot, mode)
-    flags = _integration_test_kernel_flags(ctx, mode, aot)
+    flags = _integration_test_kernel_flags(ctx, flutter_sdk_info, mode, aot, target_platform)
+    define_flagfiles = [f for f in [entry_dart_env(ctx).flagfile] if f != None] if hasattr(ctx.attr, "dart_defines") else []
     kernel_dill = ctx.actions.declare_file(ctx.label.name + ".dill")
     flutter_kernel_compile_action(
         ctx,
@@ -408,6 +425,7 @@ def integration_test_kernel(ctx, flutter_sdk_info, sources, native_assets, aot, 
         flutter_kernel_options(
             aot = aot,
             defines = flags.defines,
+            define_flagfiles = define_flagfiles,
             target = "flutter",
             extra_flags = flags.frontend_flags,
         ),
@@ -441,7 +459,7 @@ def integration_test_aot(ctx, flutter_sdk_info, kernel_dill, is_debug, strip):
     )
     return aot_output
 
-def integration_test_assets(ctx, flutter_sdk_info, target_platform, recorded_uses, is_debug, native_assets, kernel_dill = None):
+def integration_test_assets(ctx, flutter_sdk_info, target_platform, recorded_uses, is_debug, native_assets, kernel_dill = None, mode = None):
     """Builds the `flutter_assets/` tree from the app's pubspec.
 
     Args:
@@ -457,18 +475,21 @@ def integration_test_assets(ctx, flutter_sdk_info, target_platform, recorded_use
             manifest.
         kernel_dill: The app's kernel, which the icon tree shaker reads on a
             line whose shaker reads the kernel (`icon_tree_shaker`).
+        mode: Optional explicit Flutter build mode (`"debug"`, `"profile"`, or
+            `"release"`). Defaults to deriving from `is_debug` and `ctx.attr.profile`.
 
     Returns:
         The declared `flutter_assets` directory.
     """
     flavor = ctx.attr.flavor if hasattr(ctx.attr, "flavor") and ctx.attr.flavor else None
+    resolved_mode = mode if mode != None else ("debug" if is_debug else ("profile" if getattr(ctx.attr, "profile", False) else "release"))
     flutter_assets = declare_flutter_assets_dir(ctx)
     flutter_bundle(
         ctx,
         flutter_sdk_info,
         flutter_assets,
         target_platform = target_platform,
-        mode = "debug" if is_debug else ("profile" if getattr(ctx.attr, "profile", False) else "release"),
+        mode = resolved_mode,
         flavor = flavor,
         recorded_uses = _icon_uses(flutter_sdk_info, recorded_uses, is_debug, kernel_dill),
         data_assets = native_assets.data_assets,
@@ -516,7 +537,7 @@ INTEGRATION_TEST_BUILD_ATTRS = KERNEL_COMPILE_ATTRS | BUNDLE_ATTRS | FLUTTER_COD
 COMMON_INTEGRATION_TEST_ATTRS = dict(INTEGRATION_TEST_BUILD_ATTRS)
 COMMON_INTEGRATION_TEST_ATTRS["main"] = attr.label(
     doc = "The integration test .dart entry point. Optional when `srcs` " +
-          "contains a single `.dart` file.",
+          "contains a single `.dart` file or one or more `*_test.dart` files.",
     allow_single_file = [".dart"],
 )
 COMMON_INTEGRATION_TEST_ATTRS["package_name"] = attr.string(
@@ -536,7 +557,9 @@ COMMON_INTEGRATION_TEST_ATTRS["platform"] = attr.string(
     values = ["web", "linux", "android", "ios"],
 )
 COMMON_INTEGRATION_TEST_ATTRS["profile"] = attr.bool(
-    doc = "Whether to compile in profile mode.",
+    doc = "Whether to compile in profile mode. On `platform = \"android\"`, " +
+          "also maps `android_variant` to its profile build type (`debug` -> " +
+          "`profile`, `<flavor>Debug` -> `<flavor>Profile`).",
     default = False,
 )
 COMMON_INTEGRATION_TEST_ATTRS["flavor"] = attr.string(

@@ -17,10 +17,15 @@ loaders of the shared helpers import them from this file now.
 load("@rules_dart//dart:providers.bzl", "DartInfo")
 load(
     "@rules_dart//dart:utils.bzl",
-    "dart_analyzable_info_with_package",
-    "dart_package_identity",
     "derive_lib_root",
     "runfiles_path",
+)
+
+# buildifier: disable=bzl-visibility
+load(
+    "@rules_dart//dart/internal:utils.bzl",
+    "dart_analyzable_info_with_package",
+    "dart_package_identity",
 )
 load("//flutter/private:app_entrypoint.bzl", "package_lib_prefix")
 load(
@@ -32,13 +37,14 @@ load(
     "extract_library_tags_action",
 )
 load("//flutter/private:flutter_application.bzl", _flutter_application = "flutter_application")
+load("//flutter/private:flutter_gen_l10n.bzl", "L10N_LIBRARY")
 load("//flutter/private:flutter_integration_test_bundle_id.bzl", "resolve_ios_bundle_id")
 load(
     "//flutter/private:integration_test_bootstrap_snippets.bzl",
     "IOS_HARNESS_URL_PROLOGUE",
 )
 load("//flutter/private:ios_app.bzl", "flutter_ios_app")
-load("//flutter/private:ios_sim_debug.bzl", "ios_sim_debug_app")
+load("//flutter/private:ios_sim_debug.bzl", "flutter_ios_simulator_debug_app")
 load("//flutter/private:layering_check.bzl", "LAYERING_CHECK_ASPECT", "LAYERING_CHECK_ATTRS", "LAYERING_CHECK_TOOLCHAINS", "layering_check_integration")
 
 visibility(["//flutter/..."])
@@ -91,7 +97,67 @@ RESERVED_TAG_ENV_KEYS = [
     "FLUTTER_TEST_TAGS_ATTR",
     "FLUTTER_TEST_EXCLUDE_TAGS_ATTR",
     "FLUTTER_TEST_LIBRARY_TAGS",
+    "FLUTTER_INTEGRATION_TEST_GROUP_TAGS",
 ]
+
+def integration_test_suite_path(ctx, entry_files):
+    """Display/JUnit suite path for an integration test target.
+
+    Single-file suites keep the entrypoint's `short_path` unchanged; multi-file
+    suites name the target itself so reports do not attribute every case to
+    only the first file.
+
+    Args:
+        ctx: Rule context.
+        entry_files: Resolved test entrypoint `File` list.
+
+    Returns:
+        Suite path string for `FLUTTER_INTEGRATION_TEST_PATH`.
+    """
+    if len(entry_files) == 1:
+        return entry_files[0].short_path
+    return (ctx.label.package + "/" + ctx.label.name) if ctx.label.package else ctx.label.name
+
+def extract_integration_test_tags(ctx, entry_files):
+    """Extracts build-time `@Tags` for single- or multi-file integration tests.
+
+    Single-file suites extract one file to `FLUTTER_TEST_LIBRARY_TAGS` (root
+    group metadata). Multi-file suites extract each file to its own JSON so the
+    runner attaches each file's `@Tags` strictly to that file's `group`.
+
+    Args:
+        ctx: Rule context carrying `_library_tags_tool`.
+        entry_files: Resolved test entrypoint `File` list.
+
+    Returns:
+        A struct with `library_tags_path` (runfiles path or `None`),
+        `group_tags` (`{group_name: runfiles_path}` dict or `None`), and
+        `tag_files` (declared JSON `File` list for runfiles).
+    """
+    workspace_name = ctx.workspace_name
+    if len(entry_files) == 1:
+        library_tags = extract_library_tags_action(ctx, entry_files[0])
+        return struct(
+            group_tags = None,
+            library_tags_path = runfiles_path(library_tags, workspace_name),
+            tag_files = [library_tags],
+        )
+
+    group_tags = {}
+    tag_files = []
+    for i, entry_file in enumerate(entry_files):
+        tag_file = extract_library_tags_action(
+            ctx,
+            entry_file,
+            output_name = "%s_%d.library_tags.json" % (ctx.label.name, i),
+        )
+        group_tags[entry_file.short_path] = runfiles_path(tag_file, workspace_name)
+        tag_files.append(tag_file)
+    return struct(
+        group_tags = group_tags,
+        library_tags_path = None,
+        tag_files = tag_files,
+    )
 
 def ios_integration_test_env(
         target_name,
@@ -101,7 +167,8 @@ def ios_integration_test_env(
         user_env,
         library_tags_runfiles_path,
         include_tags,
-        exclude_tags):
+        exclude_tags,
+        group_tags = None):
     """Builds the runner-contract env dict for an iOS integration test.
 
     The simulator runner locates everything through these keys: the platform,
@@ -115,11 +182,14 @@ def ios_integration_test_env(
         target_name: The test target name (for the collision error).
         ipa_runfiles_path: Runfiles path of the simulator-debug `.ipa`.
         bundle_id: CFBundleIdentifier of the app under test.
-        test_path: Short path of the test entrypoint `.dart` file.
+        test_path: Short path of the test entrypoint `.dart` file (or suite label).
         user_env: The rule's `env` attribute (declared extra variables).
-        library_tags_runfiles_path: Runfiles path of the extracted `@Tags`.
+        library_tags_runfiles_path: Runfiles path of the extracted `@Tags`, or
+            empty/None for multi-file suites using `group_tags`.
         include_tags: The rule's `include_tags` attribute.
         exclude_tags: The rule's `exclude_tags` attribute.
+        group_tags: Optional `{group_name: runfiles_path}` mapping for
+            multi-file suites.
 
     Returns:
         The env dict for `testing.TestEnvironment`.
@@ -130,8 +200,11 @@ def ios_integration_test_env(
         "FLUTTER_INTEGRATION_TEST_IOS_BUNDLE_ID": bundle_id,
         "FLUTTER_INTEGRATION_TEST_PATH": test_path,
         "FLUTTER_INTEGRATION_TEST_DECLARED_ENV": json.encode(user_env),
-        "FLUTTER_TEST_LIBRARY_TAGS": library_tags_runfiles_path,
     }
+    if library_tags_runfiles_path:
+        env["FLUTTER_TEST_LIBRARY_TAGS"] = library_tags_runfiles_path
+    if group_tags != None:
+        env["FLUTTER_INTEGRATION_TEST_GROUP_TAGS"] = json.encode(group_tags)
     if include_tags:
         env["FLUTTER_TEST_TAGS_ATTR"] = ",".join(include_tags)
     if exclude_tags:
@@ -145,58 +218,85 @@ def ios_integration_test_env(
         env[key] = value
     return env
 
-def resolve_main_and_srcs(ctx):
-    """Resolve the integration test entrypoint File and additional source Files.
+def _attached_l10n_paths(ctx):
+    """Workspace-relative `short_path`s of `_l10n` outputs attached in `ctx.attr.deps`."""
+    paths = {}
+    for dep in ctx.attr.deps:
+        if type(dep) != "Target":
+            continue
+        if dep.label.package == ctx.label.package and (dep.label.name == L10N_LIBRARY or dep.label.name.startswith(L10N_LIBRARY + "_")):
+            # lint-allow: depset-flatten terminal: an integration test expands only its own package's generated `_l10n` files, once
+            for f in dep[DefaultInfo].files.to_list():
+                paths[f.short_path] = True
+    return paths
 
-    Prefers `main`, then a single `srcs` file, then a single `*_test.dart`
-    candidate; anything ambiguous fails telling the caller to set `main`.
+attached_l10n_paths = _attached_l10n_paths
+
+def resolve_main_and_srcs(ctx):
+    """Resolve the integration test entrypoint File(s) and additional source Files.
+
+    Prefers explicit `main`, then a single `srcs` file, then one or more
+    `*_test.dart` files in `srcs` (in deterministic sorted `short_path` order);
+    anything missing fails telling the caller to set `main`. Source files
+    matching an attached `_l10n` library's generated files (e.g. when `srcs`
+    is a `select()` in an `l10n.yaml` package) are excluded so they never
+    collide with `_l10n`.
 
     Args:
-        ctx: Rule context carrying `main`, `srcs`, and `app_srcs`.
+        ctx: Rule context carrying `main`, `srcs`, `app_srcs`, and `deps`.
 
     Returns:
-        A `(main_file, extra_srcs)` tuple.
+        A `(entry_files, extra_srcs)` tuple where `entry_files` is a non-empty
+        list of `File`s.
     """
+    generated = _attached_l10n_paths(ctx)
+    if generated:
+        src_files = [f for f in ctx.files.srcs if not (f.is_source and f.short_path in generated)]
+    else:
+        src_files = ctx.files.srcs
+
     if ctx.file.main != None:
         main_file = ctx.file.main
         extra_srcs = [
             f
-            for f in (ctx.files.srcs + ctx.files.app_srcs)
+            for f in (src_files + ctx.files.app_srcs)
             if f != main_file
         ]
-        return main_file, extra_srcs
+        return [main_file], extra_srcs
 
-    if len(ctx.files.srcs) == 1:
-        main_file = ctx.files.srcs[0]
+    if len(src_files) == 1:
+        main_file = src_files[0]
         extra_srcs = [f for f in ctx.files.app_srcs if f != main_file]
-        return main_file, extra_srcs
+        return [main_file], extra_srcs
 
-    test_candidates = [
-        f
-        for f in ctx.files.srcs
-        if f.short_path.endswith("_test.dart")
-    ]
-    if len(test_candidates) == 1:
-        main_file = test_candidates[0]
+    seen = {}
+    test_candidates = []
+    for f in src_files:
+        if f.short_path.endswith("_test.dart") and f not in seen:
+            seen[f] = True
+            test_candidates.append(f)
+
+    if test_candidates:
+        entry_files = sorted(test_candidates, key = lambda f: f.short_path)
         extra_srcs = [
             f
-            for f in (ctx.files.srcs + ctx.files.app_srcs)
-            if f != main_file
+            for f in (src_files + ctx.files.app_srcs)
+            if f not in seen
         ]
-        return main_file, extra_srcs
+        return entry_files, extra_srcs
 
     fail(
-        "%s: specify `main` (or pass a single test file in `srcs`)." % ctx.label,
+        "%s: specify `main` (or pass one or more `*_test.dart` files in `srcs`)." % ctx.label,
     )
 
-def build_analyzable_and_coverage_infos(ctx, package_name, lib_root, main_file, extra_srcs):
+def build_analyzable_and_coverage_infos(ctx, package_name, lib_root, main_files, extra_srcs):
     """Build the coverage and analyzable providers for an integration test.
 
     Args:
         ctx: Rule context carrying `deps`, `language_version`, and `_sky_engine`.
         package_name: Dart package name (from `pubspec.yaml`).
         lib_root: Package `lib/` root the entrypoint resolves against.
-        main_file: The resolved test entrypoint File.
+        main_files: The resolved test entrypoint `File` or list of `File`s.
         extra_srcs: Additional source Files compiled with the entrypoint.
 
     Returns:
@@ -208,10 +308,11 @@ def build_analyzable_and_coverage_infos(ctx, package_name, lib_root, main_file, 
         dependency_attributes = ["deps"],
     )
 
+    entry_list = main_files if type(main_files) == "list" else [main_files]
     prefix = package_lib_prefix(lib_root)
     in_pkg_srcs = []
     non_pkg_srcs = []
-    for f in [main_file] + extra_srcs:
+    for f in entry_list + list(extra_srcs):
         if f.short_path.startswith(prefix):
             in_pkg_srcs.append(f)
         else:
@@ -308,7 +409,7 @@ _IOS_INTEGRATION_TEST_ATTRS = {
     "srcs": KERNEL_COMPILE_ATTRS["srcs"],
     "main": attr.label(
         doc = "The integration test .dart entry point. Optional when `srcs` " +
-              "contains a single `.dart` file.",
+              "contains a single `.dart` file or one or more `*_test.dart` files.",
         allow_single_file = [".dart"],
     ),
     "app_srcs": attr.label_list(
@@ -376,7 +477,7 @@ def _flutter_ios_integration_test_impl(ctx):
             "package:flutter_test. Add `@<hub>//:flutter_test` to deps."
         ).format(name = ctx.label.name))
 
-    main_file, extra_srcs = resolve_main_and_srcs(ctx)
+    entry_files, extra_srcs = resolve_main_and_srcs(ctx)
     package_name = ctx.attr.package_name or ctx.label.name
     lib_root = derive_lib_root(ctx.label.workspace_root, ctx.label.package)
 
@@ -403,23 +504,25 @@ def _flutter_ios_integration_test_impl(ctx):
 
     # The entrypoint's own `@Tags`, extracted at build time (see
     # `extract_library_tags_action`): the runner injects them as the root
-    # group's metadata, so they inherit down to every test in the suite.
-    library_tags = extract_library_tags_action(ctx, main_file)
+    # group's (or each file's group's) metadata, so they inherit down to every
+    # test in that file.
+    tags_info = extract_integration_test_tags(ctx, entry_files)
     env = ios_integration_test_env(
         ctx.label.name,
         runfiles_path(ipa_file, workspace_name),
         ctx.attr.ios_bundle_id,
-        main_file.short_path,
+        integration_test_suite_path(ctx, entry_files),
         ctx.attr.env,
-        runfiles_path(library_tags, workspace_name),
+        tags_info.library_tags_path,
         ctx.attr.include_tags,
         ctx.attr.exclude_tags,
+        group_tags = tags_info.group_tags,
     )
 
     env_info = testing.TestEnvironment(env)
 
     runfiles = ctx.runfiles(
-        files = [ipa_file, library_tags] + ctx.files.data,
+        files = [ipa_file] + tags_info.tag_files + ctx.files.data,
     )
     runfiles = runfiles.merge(tool[DefaultInfo].default_runfiles)
     for data_target in ctx.attr.data:
@@ -429,7 +532,7 @@ def _flutter_ios_integration_test_impl(ctx):
         ctx,
         package_name,
         lib_root,
-        main_file,
+        entry_files,
         extra_srcs,
     )
 
@@ -442,9 +545,9 @@ def _flutter_ios_integration_test_impl(ctx):
         instrumented_files_info,
         analyzable_info,
         OutputGroupInfo(_validation = layering_check_integration(ctx, struct(
+            entry_files = entry_files,
             extra_srcs = extra_srcs,
             lib_root = lib_root,
-            main_file = main_file,
             package_name = package_name,
         ))),
     ]
@@ -472,7 +575,7 @@ def assemble_ios_integration_test(
     This is the `platform = "ios"` branch of `flutter_integration_test`: it
     bundles the test bootstrap (the `flutter_application` main, resolved by
     the caller into `bootstrap`) into a `flutter_ios_app`, rebuilds that app
-    for the simulator in debug through `ios_sim_debug_app` (`-c dbg` plus
+    for the simulator in debug through `flutter_ios_simulator_debug_app` (`-c dbg` plus
     `--ios_multi_cpus=sim_arm64` on the app only), and runs it through
     `flutter_ios_integration_test` on macOS.
 
@@ -541,7 +644,7 @@ def assemble_ios_integration_test(
         target_compatible_with = _MACOS_ONLY,
     )
 
-    ios_sim_debug_app(
+    flutter_ios_simulator_debug_app(
         name = "__%s_sim_debug" % name,
         app = ":__%s_ios" % name,
         tags = helper_tags,

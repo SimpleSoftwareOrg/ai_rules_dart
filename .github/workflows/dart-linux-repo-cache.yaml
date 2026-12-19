@@ -1,0 +1,84 @@
+name: Dart Linux repository cache
+# The single saver of the repository cache that mod-tidy of dart-ci.yaml restores on a pull request ("Restore the
+# repository cache (pull requests)"). mod-tidy is cold on purpose: it must see that every module and every download
+# still resolves. Its cold fetches took 2 to 4 of its 3.6 to 5.3 min (2026-12-15), and with the merge queue the longest
+# quick job of a pull request sets the pull request's wait. A pull request restores this cache; the merge queue, a
+# push and the nightly stay cold, so the gate before main still fetches every URL.
+#
+# As dart-windows-repo-cache.yaml for the Windows shards: the key (windows_repo_cache_key.sh dart-linux-repo-v1-)
+# changes with a MODULE.bazel, a lock file or the Bazel version of rules_dart, and the paths below start the job for
+# the same files. The job starts from an empty cache and fetches what mod-tidy fetches on a pull request (the tidy and
+# the lockfile refresh; not the query of every select branch, which a pull request skips), saves downloads only (`--repo_contents_cache=`: Bazel finds each by its checksum, so
+# a stale or missing entry only costs time), then deletes main's older entries of the prefix. linux_repo_cache_test.sh
+# checks it.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'rules_dart/**/MODULE.bazel'
+      - 'rules_dart/**/MODULE.bazel.lock'
+      - 'rules_dart/.bazelversion'
+      - '.github/workflows/dart-linux-repo-cache.yaml'
+      - '.github/scripts/repo_cache_prune.sh'
+      - '.github/scripts/windows_repo_cache_key.sh'
+permissions:
+  contents: read
+jobs:
+  linux-repo-cache:
+    name: save the Linux repository cache of mod-tidy
+    runs-on: ubuntu-latest
+#u|    concurrency:
+#u|      group: rb-full${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: write
+    defaults:
+      run:
+        working-directory: rules_dart
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - id: key
+        run: echo "key=$(bash ../.github/scripts/windows_repo_cache_key.sh dart-linux-repo-v1-)" | tee -a "$GITHUB_OUTPUT"
+      - id: have
+        uses: actions/cache/restore@v4
+        with:
+          path: /home/runner/.cache/dart-linux-repo
+          key: ${{ steps.key.outputs.key }}
+          lookup-only: true
+      - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
+        if: steps.have.outputs.cache-hit != 'true'
+        with:
+          module-root: rules_dart
+          bazelisk-cache: false
+          disk-cache: false
+          external-cache: false
+          repository-cache: false
+          cache-save: false
+          bazelrc: |
+            common --announce_rc
+            common --repository_cache=/home/runner/.cache/dart-linux-repo
+            common --repo_contents_cache=
+      - name: Fetch what mod-tidy fetches on a pull request
+        if: steps.have.outputs.cache-hit != 'true'
+        run: |
+          bazel mod tidy --lockfile_mode=refresh
+          bazel build --nobuild --lockfile_mode=update //...
+          bazel shutdown
+          git diff --stat
+          du -sh /home/runner/.cache/dart-linux-repo
+      - uses: actions/cache/save@v4
+        if: steps.have.outputs.cache-hit != 'true'
+        with:
+          path: /home/runner/.cache/dart-linux-repo
+          key: ${{ steps.key.outputs.key }}
+      - name: Delete main's older entries of this cache
+        if: steps.have.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          KEY: ${{ steps.key.outputs.key }}
+        run: bash ../.github/scripts/repo_cache_prune.sh dart-linux-repo-v1-

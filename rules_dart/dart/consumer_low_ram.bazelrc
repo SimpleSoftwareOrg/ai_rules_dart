@@ -1,0 +1,49 @@
+# Optional: strict RAM ceiling for 4-8 GB hosts and constrained CI VMs.
+# Import it from your own `.bazelrc`, after `consumer.bazelrc`:
+#
+#   import %workspace%/path/to/rules_dart/dart/consumer.bazelrc
+#   import %workspace%/path/to/rules_dart/dart/consumer_low_ram.bazelrc
+#
+# Caps Bazel's JVM heap, enables Bazel's worker memory pressure manager with a
+# 3,072 MB total limit across all persistent workers, caps every Dart worker
+# mnemonic to 1 instance, and tightens worker-internal caches and session pools.
+#
+# No setting here relaxes a gate, a lockfile mode, sandboxing, hermeticity or
+# a checksum.
+
+# Cap Bazel's own server JVM heap. No collector is chosen here: G1 is the
+# JVM's default on a host with two or more CPUs and 1,792 MB, and
+# `host_jvm_args` add up, so a second collector in your own `.bazelrc` would
+# stop the server from starting.
+startup --host_jvm_args=-Xmx1536m
+
+# Evict idle workers and shrink busy pools above 3,072 MB total worker RSS.
+common --experimental_total_worker_memory_limit_mb=3072
+common --experimental_shrink_worker_pool
+common --experimental_worker_metrics_poll_interval=2s
+
+# Cap every Dart worker pool to one instance at a time (small
+# `DartAnalyzerSummary` shares the `DartAnalyze` worker pool).
+common --worker_max_instances=DartAnalyze=1
+common --worker_max_instances=DartAnalyzeBig=1
+common --worker_max_instances=DartAnalyzerSummaryBig=1
+common --worker_max_instances=DartKernel=1
+common --worker_max_instances=DartKernelBig=1
+common --worker_max_instances=DartKernelLink=1
+common --worker_max_instances=DartFormat=1
+common --worker_max_instances=DartBuildRunner=1
+
+# Tighten per-worker cache, module, and session budgets.
+common --worker_extra_flag=DartKernel=--max-rss-mb=1536
+common --worker_extra_flag=DartKernel=--evict-others-above-mb=1024
+common --worker_extra_flag=DartKernel=--module-budget-mb=512
+common --worker_extra_flag=DartKernelBig=--max-rss-mb=1536
+common --worker_extra_flag=DartKernelBig=--module-budget-mb=768
+common --worker_extra_flag=DartKernelBig=--module-kb-per-source=85
+common --worker_extra_flag=DartKernelLink=--max-cache-mb=384
+common --worker_extra_flag=DartAnalyze=--analysis-cache-mb=512
+common --worker_extra_flag=DartAnalyze=--analysis-session-files=15000
+common --worker_extra_flag=DartAnalyzeBig=--analysis-cache-mb=512
+common --worker_extra_flag=DartAnalyzeBig=--analysis-session-files=20000
+common --worker_extra_flag=DartAnalyzerSummaryBig=--analysis-cache-mb=384
+common --worker_extra_flag=DartAnalyzerSummaryBig=--analysis-session-files=20000

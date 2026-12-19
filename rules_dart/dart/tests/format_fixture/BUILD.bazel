@@ -3,6 +3,7 @@ load(
     "//dart/tests:analyze_test.bzl",
     "analyzed_test",
     "aspect_applies_test",
+    "fix_checked_test",
     "format_action_test",
     "formatted_test",
     "governing_options_paths_test",
@@ -87,6 +88,12 @@ formatted_test(
 
 analyzed_test(
     name = "relative_include_analyzed_test",
+    size = "small",
+    target = "//dart/tests/format_fixture/rel_include",
+)
+
+fix_checked_test(
+    name = "relative_include_fix_test",
     size = "small",
     target = "//dart/tests/format_fixture/rel_include",
 )

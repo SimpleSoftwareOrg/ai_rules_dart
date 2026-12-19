@@ -68,7 +68,8 @@ import 'package:analyzer/src/generated/source.dart'
 import 'package:analyzer/src/summary/api_signature.dart' show ApiSignature;
 // ignore: implementation_imports
 import 'package:analyzer/src/summary/package_bundle_reader.dart'
-    show InSummarySource, InSummaryUriResolver;
+    show InSummarySource, InSummaryUriResolver, SummaryDataStore;
+import 'package:analyzer/src/summary/summary_sdk.dart' show SummaryBasedDartSdk;
 import 'package:analyzer/src/summary2/bundle_writer.dart' show BundleWriter;
 import 'package:analyzer/src/summary2/linked_element_factory.dart'
     show LinkedElementFactory;
@@ -86,6 +87,7 @@ import 'package:rules_dart_worker/worker_tool_fs.dart';
 import 'analysis_baseline.dart';
 import 'analysis_cache.dart';
 import 'analysis_model.dart';
+import 'analysis_plugins.dart';
 import 'analyzed_files.dart';
 import 'analyzer_summary_lints.dart';
 import 'bundle_manifests.dart';
@@ -148,7 +150,7 @@ Future<void> main(List<String> rawArgs) async {
     keepMissingArg: true,
   );
   if (args.contains('--persistent_worker')) {
-    await _runPersistentWorker(args);
+    await runPersistentWorker(args);
     exit(0);
   }
   final int code = await runSingleRequest(
@@ -160,22 +162,42 @@ Future<void> main(List<String> rawArgs) async {
   exit(code);
 }
 
+/// Default delay after the last request before an idle analyzer worker trims
+/// transient byte caches.
+const Duration defaultIdleTrimDelay = Duration(seconds: 45);
+
 /// Runs the Bazel persistent worker loop reading `WorkRequest` protobuf frames
 /// from stdin and writing `WorkResponse` frames to stdout.
 ///
 /// [startupArgs] are the worker's own command line: `--persistent_worker`,
 /// then any `--worker_extra_flag`s, which are [workerTimingFlag],
-/// [analysisCacheMbFlag], [analysisSessionFilesFlag] and
+/// [analysisCacheMbFlag], [analysisMaxRssMbFlag], [analysisSessionFilesFlag],
+/// [analysisSessionMinFilesFlag], [analysisStoreMinInputsFlag] and
 /// [verifyAnalysisCacheFlag]. Any other startup flag fails every request,
 /// naming it: a flag that is ignored would measure or check nothing.
-Future<void> _runPersistentWorker(List<String> startupArgs) async {
+Future<void> runPersistentWorker(
+  List<String> startupArgs, {
+  Stream<List<int>>? input,
+  IOSink? output,
+  String? sessionTempDir,
+  int Function()? currentRssBytes,
+  Duration? idleTrimDelay,
+  Map<String, String>? environment,
+}) async {
   _ensureLintRulesRegistered();
+  final Stream<List<int>> inStream = input ?? stdin;
+  final Map<String, String> env = environment ?? Platform.environment;
   final flags = [...startupArgs]..remove('--persistent_worker');
   final bool timing = takeWorkerTiming(flags);
+  int maxRssMb = defaultAnalysisMaxRssMb;
   AnalysisCache? analysisCache;
   String? startupError;
   try {
-    analysisCache = takeAnalysisCacheFlags(flags);
+    maxRssMb = takeAnalysisMaxRssMb(flags, environment: env);
+    analysisCache = takeAnalysisCacheFlags(
+      flags,
+      sessionTempDir: sessionTempDir,
+    );
   } on FormatException catch (e) {
     startupError = 'analyzer_summary: ${e.message}';
   }
@@ -183,14 +205,18 @@ Future<void> _runPersistentWorker(List<String> startupArgs) async {
     startupError =
         'analyzer_summary: unknown worker startup flags: ${flags.join(' ')}';
   }
-  final disableCache = Platform.environment['ANALYZER_SUMMARY_NO_CACHE'] == '1';
-  final int? envTotalMb = int.tryParse(
-    Platform.environment['ANALYZER_SUMMARY_CACHE_MB'] ?? '',
-  );
+  final disableCache = env['ANALYZER_SUMMARY_NO_CACHE'] == '1';
+  final int? envTotalMb = int.tryParse(env['ANALYZER_SUMMARY_CACHE_MB'] ?? '');
   final int? envInstances = int.tryParse(
-    Platform.environment['ANALYZER_SUMMARY_WORKER_INSTANCES'] ?? '',
+    env['ANALYZER_SUMMARY_WORKER_INSTANCES'] ?? '',
   );
+  final int? defaultPoolSummaryBytes =
+      (envTotalMb == null || envTotalMb <= 0) &&
+          (analysisCache?.store.disk != null || maxRssMb >= 2048)
+      ? 16 * 1024 * 1024
+      : null;
   final summaryCache = SummaryByteCache(
+    maxCacheBytes: defaultPoolSummaryBytes,
     totalBudgetBytes: envTotalMb != null && envTotalMb > 0
         ? envTotalMb * 1024 * 1024
         : SummaryByteCache.defaultTotalBudgetBytes,
@@ -198,84 +224,162 @@ Future<void> _runPersistentWorker(List<String> startupArgs) async {
         ? envInstances
         : SummaryByteCache.defaultWorkerInstances,
   );
+  final AnalyzeShortDir? fallbackShortDir = analysisCache == null
+      ? AnalyzeShortDir(tempDir: sessionTempDir)
+      : null;
+  final AnalyzeShortDir shortDir = analysisCache?.shortDir ?? fallbackShortDir!;
+  final Duration effectiveIdleDelay = idleTrimDelay ?? defaultIdleTrimDelay;
+  Timer? idleTimer;
 
-  await for (final bytes in WorkerFrames(stdin)) {
-    final request = WorkerRequest.read(bytes);
-    if (request.cancel) {
-      continue;
-    }
-    final output = StringBuffer();
-    int exitCode = _failed;
-    if (startupError != null) {
-      stdout.add(
+  try {
+    await for (final bytes in WorkerFrames(inStream)) {
+      final request = WorkerRequest.read(bytes);
+      if (request.cancel) {
+        continue;
+      }
+      idleTimer?.cancel();
+      idleTimer = null;
+      final outputBuf = StringBuffer();
+      int exitCode = _failed;
+      if (startupError != null) {
+        (output ?? stdout).add(
+          WorkerResponse(
+            exitCode: _usage,
+            output: '$startupError\n',
+            requestId: request.requestId,
+          ).write(),
+        );
+        await (output ?? stdout).flush();
+        continue;
+      }
+      final WorkerTiming? requestTiming = timing
+          ? WorkerTiming('analyzer_summary')
+          : null;
+      try {
+        final List<String> expandedArgs = expandParamFiles(
+          request.arguments,
+          skipEmptyLines: true,
+          keepMissingArg: true,
+        );
+        final fs.ResourceProvider provider;
+        if (disableCache) {
+          provider = PhysicalResourceProvider.INSTANCE;
+        } else {
+          summaryCache.beginRequest(request.inputs);
+          provider = SummaryCachingResourceProvider(
+            PhysicalResourceProvider.INSTANCE,
+            summaryCache,
+          );
+        }
+        final String cwd = p.current;
+        final inputDigests = <String, Uint8List>{
+          for (final MapEntry<String, Uint8List> e in request.inputs.entries)
+            absoluteInputPath(e.key, cwd): e.value,
+        };
+        try {
+          exitCode = await runCachedRequest(
+            expandedArgs,
+            outSink: outputBuf,
+            errSink: outputBuf,
+            resourceProvider: provider,
+            requestInputPaths: inputDigests.keys.toSet(),
+            analysisCache: disableCache ? null : analysisCache,
+            inputDigests: inputDigests,
+            timing: requestTiming,
+            shortDir: shortDir,
+          );
+        } finally {
+          if (!disableCache) summaryCache.endRequest();
+        }
+      } on Object catch (e, st) {
+        outputBuf
+          ..writeln('analyzer_summary: unhandled exception: $e')
+          ..writeln(st);
+        exitCode = _failed;
+      }
+      final int rssBytes = maxRssMb > 0 || requestTiming != null
+          ? (currentRssBytes ?? () => ProcessInfo.currentRss)()
+          : 0;
+      if (maxRssMb > 0 && rssBytes > maxRssMb * 1024 * 1024) {
+        await _evictForRssPressure(summaryCache, analysisCache);
+        requestTiming?.reason(
+          'max-rss: the worker held ${rssBytes >> 20} MB after a request, '
+          'over $analysisMaxRssMbFlag=$maxRssMb',
+        );
+      }
+      if (requestTiming != null) {
+        if (analysisCache != null) {
+          requestTiming
+            ..fact('storeMb', analysisCache.store.bytes ~/ (1024 * 1024))
+            ..fact('storeEntries', analysisCache.store.length)
+            ..fact('rss', '${rssBytes >> 20}MB');
+        }
+        stderr.writeln(requestTiming.line());
+      }
+      (output ?? stdout).add(
         WorkerResponse(
-          exitCode: _usage,
-          output: '$startupError\n',
+          exitCode: exitCode,
+          output: outputBuf.toString(),
           requestId: request.requestId,
         ).write(),
       );
-      await stdout.flush();
-      continue;
-    }
-    final WorkerTiming? requestTiming = timing
-        ? WorkerTiming('analyzer_summary')
-        : null;
-    try {
-      final List<String> expandedArgs = expandParamFiles(
-        request.arguments,
-        skipEmptyLines: true,
-        keepMissingArg: true,
-      );
-      final fs.ResourceProvider provider;
-      if (disableCache) {
-        provider = PhysicalResourceProvider.INSTANCE;
-      } else {
-        summaryCache.beginRequest(request.inputs);
-        provider = SummaryCachingResourceProvider(
-          PhysicalResourceProvider.INSTANCE,
-          summaryCache,
+      await (output ?? stdout).flush();
+      if (effectiveIdleDelay > Duration.zero) {
+        idleTimer = Timer(
+          effectiveIdleDelay,
+          () => _trimIdleCaches(summaryCache, analysisCache),
         );
       }
-      final String cwd = p.current;
-      final inputDigests = <String, Uint8List>{
-        for (final MapEntry<String, Uint8List> e in request.inputs.entries)
-          absoluteInputPath(e.key, cwd): e.value,
-      };
-      exitCode = await runCachedRequest(
-        expandedArgs,
-        outSink: output,
-        errSink: output,
-        resourceProvider: provider,
-        requestInputPaths: inputDigests.keys.toSet(),
-        analysisCache: disableCache ? null : analysisCache,
-        inputDigests: inputDigests,
-        timing: requestTiming,
-      );
-    } on Object catch (e, st) {
-      output
-        ..writeln('analyzer_summary: unhandled exception: $e')
-        ..writeln(st);
-      exitCode = _failed;
     }
-    if (requestTiming != null) {
-      if (analysisCache != null) {
-        requestTiming
-          ..fact('storeMb', analysisCache.store.bytes ~/ (1024 * 1024))
-          ..fact('storeEntries', analysisCache.store.length);
-      }
-      stderr.writeln(requestTiming.line());
-    }
-    stdout.add(
-      WorkerResponse(
-        exitCode: exitCode,
-        output: output.toString(),
-        requestId: request.requestId,
-      ).write(),
-    );
-    await stdout.flush();
+  } finally {
+    idleTimer?.cancel();
+    idleTimer = null;
+    await analysisCache?.store.disk?.flush();
+    await analysisCache?.clear();
+    await fallbackShortDir?.close();
   }
-  await analysisCache?.store.disk?.flush();
-  await analysisCache?.clear();
+}
+
+/// Drops transient byte caches during worker idle windows without closing active
+/// analysis sessions.
+void _trimIdleCaches(
+  SummaryByteCache summaryCache,
+  AnalysisCache? analysisCache,
+) {
+  summaryCache.clear();
+  if (analysisCache == null) return;
+  analysisCache.summaryRecords.trimTo(0);
+  analysisCache.summarizeMemo.clear();
+  if (analysisCache.store.disk != null) {
+    analysisCache.store.evictCold();
+  }
+}
+
+/// Evicts caches and stale open sessions when RSS exceeds `--analysis-max-rss-mb`.
+Future<void> _evictForRssPressure(
+  SummaryByteCache summaryCache,
+  AnalysisCache? analysisCache,
+) async {
+  int evictedBytes = summaryCache.totalBytes;
+  summaryCache.clear();
+  if (analysisCache == null) return;
+  evictedBytes += analysisCache.summaryRecords.bytes;
+  analysisCache.summaryRecords.clear();
+  analysisCache.summarizeMemo.clear();
+  if (analysisCache.store.disk != null) {
+    evictedBytes += analysisCache.store.evictCold();
+  } else {
+    evictedBytes += analysisCache.store.bytes;
+    analysisCache.store.clear();
+  }
+  final AnalysisSessions? sessions = analysisCache.sessions;
+  if (sessions == null) return;
+  while (sessions.length > 1) {
+    if (!await sessions.evictOldest()) break;
+  }
+  if (sessions.length == 1 && evictedBytes < 16 * 1024 * 1024) {
+    await sessions.evictOldest();
+  }
 }
 
 /// The flags naming files a request writes, compared by
@@ -294,7 +398,10 @@ Future<int> runCachedRequest(
   AnalysisCache? analysisCache,
   Map<String, Uint8List> inputDigests = const {},
   WorkerTiming? timing,
+  AnalyzeShortDir? shortDir,
 }) async {
+  final AnalyzeShortDir? effectiveShortDir =
+      shortDir ?? analysisCache?.shortDir;
   if (analysisCache == null || !analysisCache.verify) {
     return await runSingleRequest(
       args,
@@ -305,6 +412,7 @@ Future<int> runCachedRequest(
       analysisCache: analysisCache,
       inputDigests: inputDigests,
       timing: timing,
+      shortDir: effectiveShortDir,
     );
   }
   final List<String> outputs = _requestOutputs(args);
@@ -329,6 +437,7 @@ Future<int> runCachedRequest(
     analysisCache: analysisCache,
     inputDigests: inputDigests,
     timing: timing,
+    shortDir: effectiveShortDir,
   );
   final Map<String, Uint8List?> cachedFiles = written();
   clear();
@@ -339,6 +448,7 @@ Future<int> runCachedRequest(
     errSink: freshText,
     resourceProvider: resourceProvider,
     requestInputPaths: requestInputPaths,
+    shortDir: effectiveShortDir,
   );
   timing?.lap('verify');
   final Map<String, Uint8List?> freshFiles = written();
@@ -410,6 +520,142 @@ bool _sameBytes(Uint8List? a, Uint8List? b) {
 
 /// Executes a single `sdk`, `summarize`, or `analyze` invocation.
 Future<int> runSingleRequest(
+  List<String> rawArgs, {
+  required StringSink outSink,
+  required StringSink errSink,
+  required fs.ResourceProvider resourceProvider,
+  Set<String>? requestInputPaths,
+  AnalysisCache? analysisCache,
+  Map<String, Uint8List> inputDigests = const {},
+  WorkerTiming? timing,
+  AnalyzeShortDir? shortDir,
+}) async {
+  _ensureLintRulesRegistered();
+  _requestCwd = null;
+  final SymlinkResolutionCache? previousSymlinkCache = _activeSymlinkCache;
+  final requestSymlinkCache = SymlinkResolutionCache();
+  _activeSymlinkCache = requestSymlinkCache;
+  try {
+    final args = [...rawArgs];
+    try {
+      takeAnalysisMaxRssMb(args);
+    } on FormatException catch (e) {
+      return _usageError(errSink, e.message);
+    }
+    if (args.isEmpty) {
+      return _usageError(
+        errSink,
+        'a mode is required: `summarize` or `analyze`',
+      );
+    }
+    // The store pays per request for every summary the request lists (its
+    // salts and identity hash one line per summary) and gains in proportion to
+    // the request's own inputs: a request with few non-`.sum` inputs runs
+    // without it, while still keeping `workerShortDir` below for sessionless
+    // `analyze`.
+    final AnalysisCache? effectiveCache =
+        analysisCache != null &&
+            analysisCache.storeMinInputs > 0 &&
+            inputDigests.keys.where((String k) => !k.endsWith('.sum')).length <
+                analysisCache.storeMinInputs
+        ? null
+        : analysisCache;
+    if (effectiveCache?.sessions case final AnalysisSessions sessions
+        when args.first == 'analyze') {
+      final int? code = await _analyzeInSession(
+        args,
+        sessions: sessions,
+        outSink: outSink,
+        errSink: errSink,
+        resourceProvider: resourceProvider,
+        cache: (
+          cache: effectiveCache,
+          inputDigests: inputDigests,
+          timing: timing,
+        ),
+      );
+      if (code != null) return code;
+    }
+    // Lay a sessionless `analyze` project out under a short directory rather
+    // than the deep execroot output path, and map printed paths back to the
+    // request's `--project` directory.
+    final int layoutAt = args.indexOf(layoutFlag);
+    final int projectAt = args.indexOf('--project');
+    if (args.first == 'analyze' &&
+        layoutAt >= 0 &&
+        layoutAt + 1 < args.length &&
+        projectAt >= 0 &&
+        projectAt + 1 < args.length) {
+      final String requestProject = _absNorm(args[projectAt + 1]);
+      final AnalyzeShortDir? workerShortDir =
+          shortDir ?? analysisCache?.shortDir;
+      Directory? oneShotDir;
+      final String root;
+      if (workerShortDir != null) {
+        root = workerShortDir.dir();
+      } else {
+        // One-shot request without a persistent worker: removed in `finally`.
+        // ignore: no_wall_clock_in_actions
+        oneShotDir = Directory.systemTemp.createTempSync('rda_');
+        root = oneShotDir.resolveSymbolicLinksSync();
+      }
+      final String shortProject = p.join(root, p.basename(requestProject));
+      final moved = [...args];
+      moved[projectAt + 1] = shortProject;
+      final out = StringBuffer();
+      final err = StringBuffer();
+      final String from = p.dirname(shortProject);
+      final String to = p.dirname(requestProject);
+      try {
+        return await _runLaidOut(
+          moved,
+          outSink: out,
+          errSink: err,
+          resourceProvider: resourceProvider,
+          requestInputPaths: requestInputPaths,
+          analysisCache: effectiveCache,
+          inputDigests: inputDigests,
+          timing: timing,
+        );
+      } finally {
+        outSink.write(remapRequestPaths(out.toString(), from: from, to: to));
+        errSink.write(remapRequestPaths(err.toString(), from: from, to: to));
+        if (oneShotDir != null && oneShotDir.existsSync()) {
+          try {
+            oneShotDir.deleteSync(recursive: true);
+          } on FileSystemException {
+            // Best-effort cleanup for transient locks on Windows.
+          }
+        }
+      }
+    }
+    return await _runLaidOut(
+      args,
+      outSink: outSink,
+      errSink: errSink,
+      resourceProvider: resourceProvider,
+      requestInputPaths: requestInputPaths,
+      analysisCache: effectiveCache,
+      inputDigests: inputDigests,
+      timing: timing,
+    );
+  } finally {
+    requestSymlinkCache.clear();
+    _activeSymlinkCache = previousSymlinkCache;
+  }
+}
+
+/// Maps printed paths from a laid-out directory [from] back to the request's
+/// directory [to], handling both native and `/` separators.
+String remapRequestPaths(
+  String text, {
+  required String from,
+  required String to,
+}) => text
+    .replaceAll(from, to)
+    .replaceAll(from.replaceAll(r'\', '/'), to.replaceAll(r'\', '/'));
+
+Future<int> _runLaidOut(
   List<String> args, {
   required StringSink outSink,
   required StringSink errSink,
@@ -419,23 +665,6 @@ Future<int> runSingleRequest(
   Map<String, Uint8List> inputDigests = const {},
   WorkerTiming? timing,
 }) async {
-  _ensureLintRulesRegistered();
-  _requestCwd = null;
-  if (args.isEmpty) {
-    return _usageError(errSink, 'a mode is required: `summarize` or `analyze`');
-  }
-  if (analysisCache?.sessions case final AnalysisSessions sessions
-      when args.first == 'analyze') {
-    final int? code = await _analyzeInSession(
-      args,
-      sessions: sessions,
-      outSink: outSink,
-      errSink: errSink,
-      resourceProvider: resourceProvider,
-      cache: (cache: analysisCache, inputDigests: inputDigests, timing: timing),
-    );
-    if (code != null) return code;
-  }
   // An `analyze` request may name its project by a layout manifest: the
   // project is built here, before anything reads it, and removed afterwards.
   final ({List<String> args, String? project}) laidOut;
@@ -581,39 +810,118 @@ String inferSummarizeRoot(
   return root;
 }
 
-String? _reanchorThroughSymlink(String rootDir, String targetPath) {
-  final String resolvedRoot;
+/// Optional hook invoked whenever `_resolveDirectoryLinks` resolves a
+/// directory's symbolic links via the OS filesystem (used by tests).
+void Function(String path)? onResolveDirectoryLinks;
+
+SymlinkResolutionCache? _activeSymlinkCache;
+
+String? _resolveDirectoryLinks(String dir) {
+  onResolveDirectoryLinks?.call(dir);
   try {
-    resolvedRoot = p.normalize(Directory(rootDir).resolveSymbolicLinksSync());
+    return p.normalize(Directory(dir).resolveSymbolicLinksSync());
   } on FileSystemException {
     return null;
   }
-  if (p.equals(resolvedRoot, targetPath)) {
-    return rootDir;
+}
+
+/// Per-request cache of resolved directory symlinks and per-root ancestor
+/// anchors used by [reanchorThroughSymlink] and [BoundedResourceProvider].
+final class SymlinkResolutionCache {
+  /// Creates a per-request symlink resolution cache.
+  SymlinkResolutionCache({
+    p.Context? pathContext,
+    String? Function(String dir)? resolveDir,
+  }) : _pathContext = pathContext ?? p.context,
+       _resolveDir = resolveDir ?? _resolveDirectoryLinks;
+
+  final p.Context _pathContext;
+  final String? Function(String dir) _resolveDir;
+  final Map<String, String?> _resolvedDirs = <String, String?>{};
+  final Map<String, Map<String, String?>> _anchorsByRoot =
+      <String, Map<String, String?>>{};
+  int _generation = 0;
+
+  /// Clears all cached directory resolutions and path anchors.
+  void clear() {
+    _generation++;
+    _resolvedDirs.clear();
+    _anchorsByRoot.clear();
   }
-  if (p.isWithin(resolvedRoot, targetPath)) {
-    return p.normalize(
-      p.join(rootDir, p.relative(targetPath, from: resolvedRoot)),
+
+  String? _resolveDirectory(String dir) {
+    if (_resolvedDirs.containsKey(dir)) {
+      return _resolvedDirs[dir];
+    }
+    return _resolvedDirs[dir] = _resolveDir(dir);
+  }
+
+  /// Re-anchors [targetPath] under [rootDir] when an ancestor of [targetPath]
+  /// resolves to the same physical directory as [rootDir].
+  String? reanchor(String rootDir, String targetPath) {
+    final String? resolvedRoot = _resolveDirectory(rootDir);
+    if (resolvedRoot == null) return null;
+    final p.Context ctx = _pathContext;
+    if (ctx.equals(resolvedRoot, targetPath)) {
+      return rootDir;
+    }
+    if (ctx.isWithin(resolvedRoot, targetPath)) {
+      return ctx.normalize(
+        ctx.join(rootDir, ctx.relative(targetPath, from: resolvedRoot)),
+      );
+    }
+    final Map<String, String?> anchors = _anchorsByRoot.putIfAbsent(
+      rootDir,
+      () => <String, String?>{},
+    );
+    final String startDir = ctx.dirname(targetPath);
+    final String? anchor;
+    if (anchors.containsKey(startDir)) {
+      anchor = anchors[startDir];
+    } else {
+      final visited = <String>[];
+      var cur = startDir;
+      String? found;
+      while (true) {
+        if (anchors.containsKey(cur)) {
+          found = anchors[cur];
+          break;
+        }
+        visited.add(cur);
+        final String? resolvedCur = _resolveDirectory(cur);
+        if (resolvedCur != null && ctx.equals(resolvedCur, resolvedRoot)) {
+          found = cur;
+          break;
+        }
+        final String parent = ctx.dirname(cur);
+        if (parent == cur) {
+          found = null;
+          break;
+        }
+        cur = parent;
+      }
+      anchor = found;
+      for (final dir in visited) {
+        anchors[dir] = anchor;
+      }
+    }
+    if (anchor == null) return null;
+    return ctx.normalize(
+      ctx.join(rootDir, ctx.relative(targetPath, from: anchor)),
     );
   }
-  String cur = p.dirname(targetPath);
-  while (true) {
-    try {
-      final String resolvedCur = p.normalize(
-        Directory(cur).resolveSymbolicLinksSync(),
-      );
-      if (p.equals(resolvedCur, resolvedRoot)) {
-        return p.normalize(p.join(rootDir, p.relative(targetPath, from: cur)));
-      }
-    } on FileSystemException {
-      // Keep walking up until an existing ancestor is found or root is reached.
-    }
-    final String parent = p.dirname(cur);
-    if (parent == cur) break;
-    cur = parent;
-  }
-  return null;
 }
+
+/// Re-anchors [targetPath] under [rootDir] when an ancestor of [targetPath]
+/// resolves to the same physical directory as [rootDir].
+String? reanchorThroughSymlink(
+  String rootDir,
+  String targetPath, {
+  SymlinkResolutionCache? cache,
+}) => (cache ?? _activeSymlinkCache ?? SymlinkResolutionCache()).reanchor(
+  rootDir,
+  targetPath,
+);
 
 /// Writes the summary of one package's libraries.
 ///
@@ -624,8 +932,10 @@ String? _reanchorThroughSymlink(String rootDir, String targetPath) {
 /// `--dep-dir` a link to the input directory its `--dep-dir-from` names, and
 /// `--packages` is written from the `--package-record`s (`name`, `lib_root`,
 /// `language_version`, tab-separated, in order): an `--own-root` (`name`, tab,
-/// directory, empty for none) roots an own package, and every other package
-/// is rooted at `_deps/<name>` under the `--summary-root`.
+/// directory, empty for none) roots an own package, and any other package with
+/// staged files or a directory under `_deps/<name>` below `--summary-root`
+/// is rooted there; packages read from `--summary` with nothing staged under
+/// `_deps` are omitted.
 Future<int> _summarize(
   AnalyzerArgs args, {
   required List<String> rawArgs,
@@ -652,7 +962,9 @@ Future<int> _summarize(
     cache.timing?.fact('replay', replayed ? 'hit' : 'miss');
     if (replayed) return 0;
     final AnalysisSessions? sessions = cache.cache?.sessions;
-    if (sessions != null) {
+    if (sessions != null &&
+        args.all('source').length + args.all('dep-source').length >=
+            sessions.minFiles) {
       final int? code = await _summarizeInSession(
         rawArgs,
         identity.key,
@@ -671,7 +983,7 @@ Future<int> _summarize(
     }
   }
   try {
-    final String? error = _layOutSummary(args, stageDir);
+    final String? error = layOutSummary(args, stageDir);
     if (error != null) return _usageError(errSink, error);
     cache.timing?.lap('layout');
     return await _summarizeStaged(
@@ -791,6 +1103,7 @@ Future<int?> _summarizeInSession(
       cache: cache,
     );
   } finally {
+    if (!sessions.contains(stageAbs)) await sessions.release(stageAbs);
     errSink.write(err.toString().replaceAll(dir, stageAbs));
   }
 }
@@ -858,7 +1171,7 @@ Future<int?> _summarizeInSessionDir(
   if (links.length != targets.length) return null;
   if (links.length < sessions.minFiles) return null;
   _removeDirectory(dir);
-  final String? error = _layOutSummary(args, dir);
+  final String? error = layOutSummary(args, dir);
   if (error != null) {
     _removeDirectory(dir);
     return null;
@@ -1173,7 +1486,7 @@ void _emptyDirectory(String dir) {
 
 /// Lays out one summarize request's sources and package config (see
 /// [_summarize]). Returns an error message, or null.
-String? _layOutSummary(AnalyzerArgs args, String stageDir) {
+String? layOutSummary(AnalyzerArgs args, String stageDir) {
   _emptyDirectory(stageDir);
   String? linkAll(String linkFlag, String fromFlag) {
     final List<String> links = args.all(linkFlag);
@@ -1202,33 +1515,77 @@ String? _layOutSummary(AnalyzerArgs args, String stageDir) {
       linkAll('dep-dir', 'dep-dir-from');
   if (error != null) return error;
 
+  final ({String? configJson, String? error}) built = buildSummaryPackageConfig(
+    args,
+  );
+  if (built.error != null) return built.error;
+  final String? configJson = built.configJson;
+  if (configJson == null) return null;
+  final file = File(args.single('packages'));
+  file.parent.createSync(recursive: true);
+  file.writeAsStringSync(configJson);
+  return null;
+}
+
+/// Builds the `package_config.json` contents for a `summarize` request from
+/// its `--package-record`, `--own-root`, `--dep-source`, and `--dep-dir`
+/// arguments.
+///
+/// Only packages that are own packages (`--own-root`) or have staged files or
+/// directories under `_deps/<name>` below `--summary-root` are included;
+/// packages read from summaries with nothing staged under `_deps` are omitted.
+({String? configJson, String? error}) buildSummaryPackageConfig(
+  AnalyzerArgs args, {
+  p.Context? context,
+}) {
   final List<String> records = args.all('package-record');
-  if (records.isEmpty) return null;
-  final String config = args.single('packages');
-  final String configDir = p.dirname(p.normalize(config));
+  if (records.isEmpty) return (configJson: null, error: null);
+  final p.Context ctx = context ?? p.context;
+  final String configDir = ctx.dirname(ctx.normalize(args.single('packages')));
   final String summaryRoot = args.single('summary-root');
   final ownRoots = <String, String>{
     for (final String entry in args.all('own-root'))
       entry.split('\t').first: entry.split('\t').last,
   };
+  final String depsDir = ctx.normalize(
+    ctx.absolute(ctx.join(summaryRoot, '_deps')),
+  );
+  final stagedDepDirs = <String>{};
+  for (final String link in [
+    ...args.all('dep-source'),
+    ...args.all('dep-dir'),
+  ]) {
+    final String norm = ctx.normalize(ctx.absolute(link));
+    if (ctx.isWithin(depsDir, norm)) {
+      stagedDepDirs.add(ctx.split(ctx.relative(norm, from: depsDir)).first);
+    }
+  }
   final entries = <String>[];
   for (final record in records) {
     final List<String> f = record.split('\t');
-    if (f.length != 3) return 'bad --package-record `$record`';
+    if (f.length != 3) {
+      return (configJson: null, error: 'bad --package-record `$record`');
+    }
     final String name = f[0];
     final String libRoot = f[1];
     final String languageVersion = f[2];
-    // An own package with no staged files has no root, as before.
-    final String? root = switch (ownRoots[name]) {
-      null => '$summaryRoot/_deps/${_mangle(name)}',
-      '' => null,
-      final String own => own,
-    };
     final String rootUri;
-    if (root != null) {
-      rootUri = packageRootUri(root, configDir);
-    } else if (libRoot.isEmpty) {
-      rootUri = packageRootUri('.', configDir);
+    if (ownRoots.containsKey(name)) {
+      // An own package with no staged files has no root, as before.
+      final String own = ownRoots[name]!;
+      if (own.isNotEmpty) {
+        rootUri = packageRootUri(own, configDir, context: ctx);
+      } else if (libRoot.isEmpty) {
+        rootUri = packageRootUri('.', configDir, context: ctx);
+      } else {
+        continue;
+      }
+    } else if (stagedDepDirs.contains(_mangle(name))) {
+      rootUri = packageRootUri(
+        '$summaryRoot/_deps/${_mangle(name)}',
+        configDir,
+        context: ctx,
+      );
     } else {
       continue;
     }
@@ -1239,13 +1596,12 @@ String? _layOutSummary(AnalyzerArgs args, String stageDir) {
       '    {"name": "$name", "rootUri": "$rootUri", "packageUri": "lib/"$lv}',
     );
   }
-  final file = File(config);
-  file.parent.createSync(recursive: true);
-  file.writeAsStringSync(
-    '{\n  "configVersion": 2,\n  "packages": [\n'
-    '${entries.join(',\n')}\n  ]\n}\n',
+  return (
+    configJson:
+        '{\n  "configVersion": 2,\n  "packages": [\n'
+        '${entries.join(',\n')}\n  ]\n}\n',
+    error: null,
   );
-  return null;
 }
 
 /// The `rootUri` of a `package_config.json` in [configDir] for the package
@@ -1255,11 +1611,19 @@ String? _layOutSummary(AnalyzerArgs args, String stageDir) {
 /// same context before they are compared; `p.posix.relative` of a `/` path
 /// from a `\` one climbs out of a single segment and names a directory that
 /// does not exist, and every package of the summary then fails to resolve.
+///
+/// When no relative path reaches [root] (on Windows, another drive or root),
+/// `relative` returns it absolute; split and joined, that would read
+/// `D:\/a/...`, which no resolver can follow. The root is then named by its
+/// `file:` URI instead.
 String packageRootUri(String root, String configDir, {p.Context? context}) {
   final p.Context ctx = context ?? p.context;
-  return ctx
-      .split(ctx.relative(ctx.normalize(root), from: ctx.normalize(configDir)))
-      .join('/');
+  final String relative = ctx.relative(
+    ctx.normalize(root),
+    from: ctx.normalize(configDir),
+  );
+  if (ctx.isAbsolute(relative)) return ctx.toUri(relative).toString();
+  return ctx.split(relative).join('/');
 }
 
 /// `mangle_package_dir`: path-hostile characters become `_`.
@@ -1414,22 +1778,31 @@ typedef _SummaryOpened = ({
           requirementEntries: fineDependencies ? {} : null,
         );
   final bool fine = fineDependencies && store != null;
+  final Map<String, PackageBundleReader> bundles = _readSummaryBundles(
+    boundedProvider,
+    summaryPaths,
+  );
   final collection = AnalysisContextCollectionImpl(
     resourceProvider: boundedProvider,
     includedPaths: [normSources.first],
     sdkPath: sdkPath,
     sdkSummaryPath: sdkSummaryPath,
     packageConfigFile: packagesPath,
-    librarySummaryPaths: summaryPaths,
+    librarySummaryPaths: const <String>[],
     byteStore: store,
     withFineDependencies: fine,
   );
-  _installFileAwareSummaryResolver(collection, boundedProvider.pathContext);
+  _installFileAwareSummaryResolver(
+    collection,
+    boundedProvider.pathContext,
+    bundles: bundles,
+  );
   final AnalysisDriver driver = collection.contexts.single.driver;
   summariesOf[driver] = (
     provider: boundedProvider,
     paths: [...summaryPaths, sdkSummaryPath],
   );
+  preReadSummariesOf[driver] = _withSdkBundle(driver, bundles, sdkSummaryPath);
   if (fine) {
     // Building them loads every library, and the unused-inputs list tells
     // what a link used by what it loaded: so it is done apart.
@@ -1608,7 +1981,7 @@ String _normalizeSummarizeSource(String raw, String packagesDir) {
   if (p.equals(packagesDir, abs) || p.isWithin(packagesDir, abs)) {
     return abs;
   }
-  return _reanchorThroughSymlink(packagesDir, abs) ?? abs;
+  return reanchorThroughSymlink(packagesDir, abs) ?? abs;
 }
 
 /// Refuses missing staged sources.
@@ -1904,10 +2277,21 @@ final Expando<String> _digestOf = Expando<String>('library digest');
 /// `import '../lib/foo.dart';` from `test/` or `bin/`) resolve to the
 /// summary's `package:` library instead of looking for an unstaged file on
 /// disk.
+///
+/// With [bundles], the collection was opened without summary paths, and the
+/// resolver serves the libraries of [bundles] instead.
 void _installFileAwareSummaryResolver(
   AnalysisContextCollectionImpl collection,
-  p.Context pathContext,
-) {
+  p.Context pathContext, {
+  Map<String, PackageBundleReader>? bundles,
+}) {
+  SummaryDataStore? store;
+  if (bundles != null) {
+    store = SummaryDataStore();
+    for (final MapEntry(:key, :value) in bundles.entries) {
+      store.addBundle(key, value);
+    }
+  }
   for (final DriverBasedAnalysisContext context in collection.contexts) {
     final SourceFactory sourceFactory = context.driver.sourceFactory;
     if (sourceFactory is SourceFactoryImpl) {
@@ -1918,7 +2302,7 @@ void _installFileAwareSummaryResolver(
         final UriResolver resolver = resolvers[i];
         if (resolver is InSummaryUriResolver) {
           resolvers[i] = _FileAwareInSummaryUriResolver(
-            resolver,
+            store == null ? resolver : InSummaryUriResolver(store),
             packageUriResolver,
             pathContext,
           );
@@ -1963,6 +2347,42 @@ final class _FileAwareInSummaryUriResolver extends UriResolver {
   }
 }
 
+/// The summary at each of [paths], read and parsed once for a collection
+/// opened without them: its summary resolver and the first library context
+/// of its driver take these (see [preReadSummariesOf]), where the analyzer
+/// would read every file for its own store and the offsets again.
+///
+/// A listed summary is read past the bounds when not under any restricted
+/// root: the bounds would let it through at the path the request names, at
+/// the cost of path normalization and `isWithin` checks per file.
+Map<String, PackageBundleReader> _readSummaryBundles(
+  BoundedResourceProvider provider,
+  List<String> paths,
+) => {
+  for (final String path in paths)
+    path: PackageBundleReader(
+      (provider.allowedFiles.contains(path) &&
+                  !provider._isUnderRestrictedRoot(path)
+              ? provider._delegate.getFile(path)
+              : provider.getFile(path))
+          .readAsBytesSync(),
+    ),
+};
+
+/// [bundles] and the SDK summary [driver]'s SDK read, at [sdkSummaryPath].
+Map<String, PackageBundleReader> _withSdkBundle(
+  AnalysisDriver driver,
+  Map<String, PackageBundleReader> bundles,
+  String? sdkSummaryPath,
+) {
+  final Object? sdk = driver.sourceFactory.dartSdk;
+  return {
+    ...bundles,
+    if (sdkSummaryPath != null && sdk is SummaryBasedDartSdk)
+      sdkSummaryPath: sdk.bundle,
+  };
+}
+
 /// Whether the Dart file at [path] is a `part` of a library, rather than one.
 bool _isPart(String path) {
   final CompilationUnit unit = parseString(
@@ -1995,7 +2415,7 @@ String resolveProjectSource(
     }
   }
   if (pathContext == null) {
-    final String? reanchored = _reanchorThroughSymlink(normProject, normAbs);
+    final String? reanchored = reanchorThroughSymlink(normProject, normAbs);
     if (reanchored != null) {
       return reanchored;
     }
@@ -2023,8 +2443,10 @@ Future<int> _analyze(
   final String project = prepared.project;
   final String stamp = prepared.stamp;
   final bool fatalInfos = prepared.fatalInfos;
+  final bool fatalWarnings = prepared.fatalWarnings;
   final List<String> explicitSources = prepared.explicitSources;
   final Set<String>? allowedSrcPaths = prepared.allowedSrcPaths;
+  final bool filterAllowedOptions = prepared.filterAllowedOptions;
   final String sdkPath = p.normalize(p.absolute(args.single('sdk')));
   final String sdkSummaryPath = _absNorm(args.single('sdk-summary'));
   final String packagesPath = p.normalize(p.join(project, _packageConfig));
@@ -2090,11 +2512,17 @@ Future<int> _analyze(
   cache.timing?.lap('open');
   var kept = false;
   try {
-    final DriverBasedAnalysisContext context = collection.contexts.single;
+    final DriverBasedAnalysisContext context = collection.contexts.first;
+    DriverBasedAnalysisContext contextFor(String path) =>
+        collection.contexts.length == 1 ? context : collection.contextFor(path);
     final files = AnalyzedFiles(project, context);
     final List<String> candidates =
         knownAnalyzed ??
-        _stagedPaths(project, allowedSrcPaths: allowedSrcPaths);
+        _stagedPaths(
+          project,
+          allowedSrcPaths: allowedSrcPaths,
+          filterOptions: filterAllowedOptions,
+        );
     files.readOptions(candidates);
     final List<String> analyzed = knownAnalyzed ?? files.among(candidates);
     if (knownAnalyzed == null &&
@@ -2108,6 +2536,17 @@ Future<int> _analyze(
         ), errSink: errSink)) {
       return _failed;
     }
+    final String? pluginWarning = _checkAnalyzerPlugins(
+      project: project,
+      analyzed: analyzed,
+      explicitSources: explicitSources,
+      ignorePlugins: prepared.ignorePlugins,
+      boundedProvider: boundedProvider,
+      errSink: errSink,
+    );
+    if (pluginWarning != null && prepared.fatalPlugins) {
+      return _failed;
+    }
     // Load every library's elements before resolving any: on a new context
     // over 20,000 files that took the relink after a dependency's API edit
     // from 6.9-8.2 s to 4.7-6.0 s; linking interleaved with resolution costs
@@ -2115,11 +2554,13 @@ Future<int> _analyze(
     // loaded but what an edit unloaded.
     try {
       for (final path in analyzed) {
-        if (path.endsWith('.dart')) loadLibrary(context.driver, path);
+        if (path.endsWith('.dart')) loadLibrary(contextFor(path).driver, path);
       }
     } on LinkFailure {
       // Thrown again, and reported, when a library that needs it is analyzed.
-      _replaceLibraryContext(context.driver);
+      for (final DriverBasedAnalysisContext ctx in collection.contexts) {
+        _replaceLibraryContext(ctx.driver);
+      }
     }
     requirements
       ?..keepHashes(context.driver)
@@ -2128,7 +2569,7 @@ Future<int> _analyze(
     final byFile = <String, List<AnalysisFinding>>{};
     final _Findings? findings = await _collectAnalyzeFindings(
       project: project,
-      context: context,
+      contextFor: contextFor,
       analyzed: analyzed,
       boundedProvider: boundedProvider,
       errSink: errSink,
@@ -2151,7 +2592,8 @@ Future<int> _analyze(
     if (keep != null &&
         store != null &&
         findings.complete &&
-        !files.dependsOnLibraries) {
+        !files.dependsOnLibraries &&
+        collection.contexts.length == 1) {
       keep((
         collection: collection,
         context: context,
@@ -2163,6 +2605,7 @@ Future<int> _analyze(
         roots: projectStagedRoots(project),
         prepared: prepared,
         byFile: byFile,
+        pluginWarning: pluginWarning,
       ));
       kept = true;
     }
@@ -2171,8 +2614,10 @@ Future<int> _analyze(
       findings: findings.all,
       complete: findings.complete,
       fatalInfos: fatalInfos,
+      fatalWarnings: fatalWarnings,
       baseline: prepared.baseline,
       outSink: outSink,
+      pluginWarning: pluginWarning,
     );
   } finally {
     if (!kept) {
@@ -2218,6 +2663,7 @@ typedef _Opened = ({
   List<String> roots,
   _Prepared prepared,
   Map<String, List<AnalysisFinding>> byFile,
+  String? pluginWarning,
 });
 
 /// What an analyze session is opened with: a request of the same is
@@ -2360,7 +2806,6 @@ Future<int?> _analyzeInSession(
 }) async {
   final Map<String, Uint8List> digests = cache.inputDigests;
   if (digests.isEmpty || digests.values.any((d) => d.isEmpty)) return null;
-  if (digests.length < sessions.minFiles) return null;
   final int layoutAt = args.indexOf(layoutFlag);
   final int projectAt = args.indexOf('--project');
   if (layoutAt < 0 || layoutAt + 1 >= args.length) return null;
@@ -2371,38 +2816,39 @@ Future<int?> _analyzeInSession(
   } on FileSystemException {
     return null;
   }
+  if (countManifestOwnDartFiles(manifestText) < sessions.minFiles) return null;
   final String project = _absNorm(args[projectAt + 1]);
   final String sessionProject = sessions.projectDir(project);
-  final sessionArgs = <String>[
-    for (var i = 0; i < args.length; i++)
-      if (i == projectAt + 1)
-        sessionProject
-      else if (i != layoutAt && i != layoutAt + 1)
-        args[i],
-  ];
-  final AnalyzerArgs parsed;
-  try {
-    parsed = AnalyzerArgs.parse(sessionArgs.sublist(1));
-  } on AnalyzerUsageException {
-    return null;
-  }
-  final key = _AnalyzeKey(Directory.current.path, [
-    for (var i = 0; i < sessionArgs.length; i++)
-      if (!(i > 0 && sessionArgs[i - 1] == '--stamp') &&
-          sessionArgs[i] != '--stamp' &&
-          !sessionArgs[i].startsWith('--stamp='))
-        sessionArgs[i],
-  ], manifestText);
-  final String? baseline = switch (parsed.optional('baseline')) {
-    final String path => _absNorm(path),
-    null => null,
-  };
   // Printed paths name the request's project, not the session's.
   final String from = p.dirname(sessionProject);
   final String to = p.dirname(project);
   final out = StringBuffer();
   final err = StringBuffer();
   try {
+    final sessionArgs = <String>[
+      for (var i = 0; i < args.length; i++)
+        if (i == projectAt + 1)
+          sessionProject
+        else if (i != layoutAt && i != layoutAt + 1)
+          args[i],
+    ];
+    final AnalyzerArgs parsed;
+    try {
+      parsed = AnalyzerArgs.parse(sessionArgs.sublist(1));
+    } on AnalyzerUsageException {
+      return null;
+    }
+    final key = _AnalyzeKey(Directory.current.path, [
+      for (var i = 0; i < sessionArgs.length; i++)
+        if (!(i > 0 && sessionArgs[i - 1] == '--stamp') &&
+            sessionArgs[i] != '--stamp' &&
+            !sessionArgs[i].startsWith('--stamp='))
+          sessionArgs[i],
+    ], manifestText);
+    final String? baseline = switch (parsed.optional('baseline')) {
+      final String path => _absNorm(path),
+      null => null,
+    };
     final session = sessions.take(project) as _AnalyzeSession?;
     if (session != null) {
       final ({List<String>? changed, bool relink, String? why}) check =
@@ -2517,12 +2963,10 @@ Future<int?> _analyzeInSession(
       cache: cache,
     );
   } finally {
+    if (!sessions.contains(project)) await sessions.release(project);
     // Guard findings spell paths with `/` on every platform.
-    String requestPaths(String text) => text
-        .replaceAll(from, to)
-        .replaceAll(from.replaceAll(r'\', '/'), to.replaceAll(r'\', '/'));
-    outSink.write(requestPaths(out.toString()));
-    errSink.write(requestPaths(err.toString()));
+    outSink.write(remapRequestPaths(out.toString(), from: from, to: to));
+    errSink.write(remapRequestPaths(err.toString(), from: from, to: to));
   }
 }
 
@@ -2637,8 +3081,12 @@ Future<int> _relinkSession(
         project: was.project,
         stamp: parsed.single('stamp'),
         fatalInfos: parsed.flag('fatal-infos'),
+        fatalWarnings: !parsed.flag('no-fatal-warnings'),
+        ignorePlugins: parsed.flag('ignore-plugins'),
+        fatalPlugins: parsed.flag('fatal-plugins'),
         explicitSources: was.explicitSources,
         allowedSrcPaths: was.allowedSrcPaths,
+        filterAllowedOptions: was.filterAllowedOptions,
         baseline: baseline.value,
       ),
       knownAnalyzed: session.opened.analyzed,
@@ -3018,7 +3466,7 @@ Future<int?> _answerFromSession(
     var reused = 0;
     final _Findings? findings = await _collectAnalyzeFindings(
       project: session.project,
-      context: o.context,
+      contextFor: (_) => o.context,
       analyzed: o.analyzed,
       boundedProvider: o.provider,
       errSink: errSink,
@@ -3066,12 +3514,23 @@ Future<int?> _answerFromSession(
       keep = false;
       return _failed;
     }
+    final String? pluginWarning = parsed.flag('ignore-plugins')
+        ? null
+        : o.pluginWarning;
+    if (pluginWarning != null) {
+      errSink.write(pluginWarning);
+      if (parsed.flag('fatal-plugins')) {
+        return _failed;
+      }
+    }
     return reportAnalyzeFindings(
       stamp: parsed.single('stamp'),
       findings: findings.all,
       fatalInfos: parsed.flag('fatal-infos'),
+      fatalWarnings: !parsed.flag('no-fatal-warnings'),
       baseline: baseline.value,
       outSink: outSink,
+      pluginWarning: pluginWarning,
     );
   } on LinkFailure {
     keep = false;
@@ -3098,6 +3557,10 @@ AnalysisContextCollectionImpl _openAnalyzeCollection({
   FileContentCache? fileContentCache,
   bool fineDependencies = false,
 }) {
+  final Map<String, PackageBundleReader> bundles = _readSummaryBundles(
+    boundedProvider,
+    summaryPaths,
+  );
   final collection = AnalysisContextCollectionImpl(
     byteStore: byteStore,
     fileContentCache: fileContentCache,
@@ -3106,14 +3569,23 @@ AnalysisContextCollectionImpl _openAnalyzeCollection({
     sdkPath: sdkPath,
     sdkSummaryPath: sdkSummaryPath,
     packageConfigFile: packagesPath,
-    librarySummaryPaths: summaryPaths,
+    librarySummaryPaths: const <String>[],
     withFineDependencies: fineDependencies,
   );
-  _installFileAwareSummaryResolver(collection, boundedProvider.pathContext);
+  _installFileAwareSummaryResolver(
+    collection,
+    boundedProvider.pathContext,
+    bundles: bundles,
+  );
   for (final DriverBasedAnalysisContext context in collection.contexts) {
     summariesOf[context.driver] = (
       provider: boundedProvider,
       paths: [...summaryPaths, sdkSummaryPath],
+    );
+    preReadSummariesOf[context.driver] = _withSdkBundle(
+      context.driver,
+      bundles,
+      sdkSummaryPath,
     );
     _prepareLibraryContext(context.driver);
   }
@@ -3248,8 +3720,12 @@ typedef _Prepared = ({
   String project,
   String stamp,
   bool fatalInfos,
+  bool fatalWarnings,
+  bool ignorePlugins,
+  bool fatalPlugins,
   List<String> explicitSources,
   Set<String>? allowedSrcPaths,
+  bool filterAllowedOptions,
   AnalysisBaseline? baseline,
 });
 
@@ -3295,8 +3771,9 @@ _Prepared? _prepareProject(AnalyzerArgs args, {required StringSink errSink}) {
   ];
   final _BaselineRead baseline = _readBaseline(args, errSink: errSink);
   if (baseline.failed) return null;
+  final Set<String>? prunedSrcPaths = pruneStagedSrcFiles(project);
   final Set<String>? allowedSrcPaths =
-      pruneStagedSrcFiles(project) ??
+      prunedSrcPaths ??
       explicitAllowedSources(args.all('summary'), explicitSources);
   // No staged source may read the host (see `_summarize`): the default
   // summary-mode analysis never ran the directive guard, so a climbing
@@ -3319,8 +3796,12 @@ _Prepared? _prepareProject(AnalyzerArgs args, {required StringSink errSink}) {
     project: project,
     stamp: args.single('stamp'),
     fatalInfos: args.flag('fatal-infos'),
+    fatalWarnings: !args.flag('no-fatal-warnings'),
+    ignorePlugins: args.flag('ignore-plugins'),
+    fatalPlugins: args.flag('fatal-plugins'),
     explicitSources: explicitSources,
     allowedSrcPaths: allowedSrcPaths,
+    filterAllowedOptions: prunedSrcPaths != null,
     baseline: baseline.value,
   );
 }
@@ -3418,13 +3899,55 @@ Iterable<FileState> _includedBy(FileState file) => file.kind.partIncludes
 /// library of it.
 typedef _Findings = ({List<AnalysisFinding> all, bool complete});
 
+/// Checks governing user `analysis_options.yaml` files for top-level `plugins:`,
+/// writing any warning to [errSink] and returning the formatted warning text.
+String? _checkAnalyzerPlugins({
+  required String project,
+  required List<String> analyzed,
+  required List<String> explicitSources,
+  required bool ignorePlugins,
+  required BoundedResourceProvider boundedProvider,
+  required StringSink errSink,
+}) {
+  if (ignorePlugins) return null;
+  final List<String> analyzedDart = [
+    for (final String path in analyzed)
+      if (path.endsWith('.dart')) path,
+  ];
+  final List<String> sources = analyzedDart.isNotEmpty
+      ? analyzedDart
+      : [
+          for (final String path in explicitSources)
+            if (path.endsWith('.dart')) path,
+        ];
+  final List<PluginWarning> warnings = findAnalyzerPlugins(
+    project: project,
+    sources: sources,
+    fileExists: (String path) => boundedProvider.getFile(path).exists,
+    readFile: (String path) {
+      final fs.File file = boundedProvider.getFile(path);
+      if (!file.exists) return null;
+      try {
+        return file.readAsStringSync();
+      } on fs.FileSystemException {
+        return null;
+      }
+    },
+    pathContext: boundedProvider.pathContext,
+  );
+  if (warnings.isEmpty) return null;
+  final String text = formatPluginWarnings(warnings);
+  errSink.write(text);
+  return text;
+}
+
 /// The diagnostics of every analyzed file, most severe first.
 ///
 /// A library the analyzer throws an exception on is reported, and the others
 /// analyzed. Returns null after reporting a file the driver cannot analyze.
 Future<_Findings?> _collectAnalyzeFindings({
   required String project,
-  required DriverBasedAnalysisContext context,
+  required DriverBasedAnalysisContext Function(String path) contextFor,
   required List<String> analyzed,
   required BoundedResourceProvider boundedProvider,
   required StringSink errSink,
@@ -3433,9 +3956,8 @@ Future<_Findings?> _collectAnalyzeFindings({
   SaltedByteStore? store,
   LibraryRequirements? requirements,
 }) async {
-  final AnalysisDriver driver = context.driver;
   final findings = <AnalysisFinding>[];
-  final failures = _AnalyzerFailures(project, driver, analyzed, errSink);
+  final failures = _AnalyzerFailures(project, contextFor, analyzed, errSink);
   for (final path in analyzed) {
     if (reuse != null && reuse(path)) {
       final List<AnalysisFinding>? kept = byFile?[path];
@@ -3444,6 +3966,8 @@ Future<_Findings?> _collectAnalyzeFindings({
         continue;
       }
     }
+    final DriverBasedAnalysisContext context = contextFor(path);
+    final AnalysisDriver driver = context.driver;
     final int from = findings.length;
     final AnalysisOptions options = context.getAnalysisOptionsForFile(
       boundedProvider.getFile(path),
@@ -3523,10 +4047,15 @@ void _replaceLibraryContext(AnalysisDriver driver) {
 /// The libraries of a project the analyzer threw an exception on, each
 /// reported as it is added.
 final class _AnalyzerFailures {
-  _AnalyzerFailures(this._project, this._driver, this._analyzed, this._errSink);
+  _AnalyzerFailures(
+    this._project,
+    this._contextFor,
+    this._analyzed,
+    this._errSink,
+  );
 
   final String _project;
-  final AnalysisDriver _driver;
+  final DriverBasedAnalysisContext Function(String path) _contextFor;
   final List<String> _analyzed;
   final StringSink _errSink;
 
@@ -3543,14 +4072,17 @@ final class _AnalyzerFailures {
   bool reach(String path) =>
       _files.isNotEmpty &&
       (_files.contains(path) ||
-          _unlinked.contains(libraryOfFile(_driver, path).libraryCycle));
+          _unlinked.contains(
+            libraryOfFile(_contextFor(path).driver, path).libraryCycle,
+          ));
 
   /// Reports what was thrown for the file at [path] and gives the driver a
   /// new library context.
   void add(String path, Object exception, StackTrace stackTrace) {
+    final AnalysisDriver driver = _contextFor(path).driver;
     final List<LibraryFileKind> libraries = exception is LinkFailure
         ? exception.cycle.libraries
-        : [libraryOfFile(_driver, path)];
+        : [libraryOfFile(driver, path)];
     for (final library in libraries) {
       _files.addAll([for (final file in library.files) file.path]);
     }
@@ -3563,7 +4095,7 @@ final class _AnalyzerFailures {
       )
       ..writeln(stackTrace);
     if (exception is LinkFailure) {
-      final int dependents = _addDependents(exception.cycle);
+      final int dependents = _addDependents(driver, exception.cycle);
       if (dependents > 0) {
         _errSink.writeln(
           'analyzer_summary: not analyzed, as they depend on it: '
@@ -3571,16 +4103,16 @@ final class _AnalyzerFailures {
         );
       }
     }
-    _replaceLibraryContext(_driver);
+    _replaceLibraryContext(driver);
   }
 
   /// Adds [failed] and the cycles that depend on it to [_unlinked], and
   /// returns how many of the files to analyze those hold.
-  int _addDependents(LibraryCycle failed) {
+  int _addDependents(AnalysisDriver driver, LibraryCycle failed) {
     // A cycle is told its users as they are made.
     final List<LibraryCycle> ofFiles = [
       for (final path in _analyzed)
-        if (path.endsWith('.dart')) libraryOfFile(_driver, path).libraryCycle,
+        if (path.endsWith('.dart')) libraryOfFile(driver, path).libraryCycle,
     ];
     final added = <LibraryCycle>{};
     final reached = <LibraryCycle>[failed];
@@ -3609,8 +4141,10 @@ int reportAnalyzeFindings({
   required List<AnalysisFinding> findings,
   required bool fatalInfos,
   required StringSink outSink,
+  bool fatalWarnings = true,
   AnalysisBaseline? baseline,
   bool complete = true,
+  String? pluginWarning,
 }) {
   final List<AnalysisFinding> shown = [
     for (final f in findings)
@@ -3618,10 +4152,18 @@ int reportAnalyzeFindings({
   ];
   final BaselineReport? report = _baselineReport(shown, baseline);
   if (shown.isNotEmpty) _writeAnalyzeFindings(outSink, shown, report);
-  if (!complete || _findingsFail(shown, fatalInfos, report)) {
+  if (!complete ||
+      _findingsFail(shown, fatalInfos, report, fatalWarnings: fatalWarnings)) {
     return _failed;
   }
-  File(stamp).writeAsStringSync('analyzed\n');
+  final stampBuf = StringBuffer('analyzed\n');
+  if (pluginWarning != null && pluginWarning.isNotEmpty) {
+    stampBuf.write(pluginWarning);
+  }
+  if (shown.isNotEmpty) {
+    _writeAnalyzeFindings(stampBuf, shown, report);
+  }
+  File(stamp).writeAsStringSync(stampBuf.toString());
   return 0;
 }
 
@@ -3671,12 +4213,14 @@ void _writeAnalyzeFindings(
 bool _findingsFail(
   List<AnalysisFinding> shown,
   bool fatalInfos,
-  BaselineReport? report,
-) {
+  BaselineReport? report, {
+  bool fatalWarnings = true,
+}) {
   if (report != null) return !report.passes;
-  if (shown.any(
-    (f) => f.level == Severity.error || f.level == Severity.warning,
-  )) {
+  if (shown.any((f) => f.level == Severity.error)) {
+    return true;
+  }
+  if (fatalWarnings && shown.any((f) => f.level == Severity.warning)) {
     return true;
   }
   return fatalInfos && shown.any((f) => f.level == Severity.info);
@@ -3684,7 +4228,11 @@ bool _findingsFail(
 
 /// Every Dart file and options file under the project, but for those below
 /// `src` that [allowedSrcPaths] leaves out.
-List<String> _stagedPaths(String project, {Set<String>? allowedSrcPaths}) {
+List<String> _stagedPaths(
+  String project, {
+  Set<String>? allowedSrcPaths,
+  bool filterOptions = true,
+}) {
   final String srcDir = p.normalize(p.join(project, 'src'));
   final paths = <String>[];
   for (final FileSystemEntity entity in listTreeSync(
@@ -3698,7 +4246,9 @@ List<String> _stagedPaths(String project, {Set<String>? allowedSrcPaths}) {
     final String name = p.basename(path);
     if (!name.endsWith('.dart') && name != _optionsBasename) continue;
     if (p.isWithin(srcDir, path)) {
-      if (allowedSrcPaths != null && !allowedSrcPaths.contains(path)) {
+      if (allowedSrcPaths != null &&
+          (filterOptions || name.endsWith('.dart')) &&
+          !allowedSrcPaths.contains(path)) {
         continue;
       }
     }
@@ -3820,7 +4370,9 @@ final class BoundedResourceProvider implements fs.ResourceProvider {
     Set<String> extraRestrictedRoots = const {},
     Set<String>? allowedUnderRestrictedRoot,
     this.blockAnalysisOptions = false,
-  }) : primaryRoot = _norm(_delegate.pathContext, primaryRoot),
+    SymlinkResolutionCache? symlinkCache,
+  }) : _explicitSymlinkCache = symlinkCache,
+       primaryRoot = _norm(_delegate.pathContext, primaryRoot),
        boundaryRoots = {
          _norm(_delegate.pathContext, primaryRoot),
          for (final r in boundaryRoots) _norm(_delegate.pathContext, r),
@@ -3876,6 +4428,11 @@ final class BoundedResourceProvider implements fs.ResourceProvider {
   }
 
   final fs.ResourceProvider _delegate;
+  final SymlinkResolutionCache? _explicitSymlinkCache;
+  SymlinkResolutionCache? _fallbackSymlinkCache;
+  SymlinkResolutionCache? _lastSymlinkCache;
+  int _lastSymlinkGeneration = -1;
+  final Map<String, String> _resolvedPaths = <String, String>{};
   final String primaryRoot;
   final Set<String> boundaryRoots;
   final Set<String> allowedFiles;
@@ -3883,6 +4440,13 @@ final class BoundedResourceProvider implements fs.ResourceProvider {
   final Set<String> restrictedRoots;
   final Set<String>? allowedUnderRestrictedRoot;
   final bool blockAnalysisOptions;
+
+  SymlinkResolutionCache get _symlinkCache {
+    final SymlinkResolutionCache? explicit = _explicitSymlinkCache;
+    if (explicit != null) return explicit;
+    return _activeSymlinkCache ??
+        (_fallbackSymlinkCache ??= SymlinkResolutionCache());
+  }
 
   static const Set<String> _alwaysBlockedWorkspaceBasenames = {
     'BUILD.gn',
@@ -3907,14 +4471,33 @@ final class BoundedResourceProvider implements fs.ResourceProvider {
   };
 
   String _resolveToPrimaryRoot(String rawPath) {
+    final SymlinkResolutionCache cache = _symlinkCache;
+    if (!identical(cache, _lastSymlinkCache) ||
+        _lastSymlinkGeneration != cache._generation) {
+      _resolvedPaths.clear();
+      _lastSymlinkCache = cache;
+      _lastSymlinkGeneration = cache._generation;
+    }
+    final String? cached = _resolvedPaths[rawPath];
+    if (cached != null) return cached;
     final p.Context ctx = pathContext;
     final String norm = _norm(ctx, rawPath);
+    if (rawPath != norm) {
+      final String? normCached = _resolvedPaths[norm];
+      if (normCached != null) {
+        return _resolvedPaths[rawPath] = normCached;
+      }
+    }
+    final String resolved;
     if (ctx.style != p.context.style ||
         ctx.equals(primaryRoot, norm) ||
         ctx.isWithin(primaryRoot, norm)) {
-      return norm;
+      resolved = norm;
+    } else {
+      resolved = cache.reanchor(primaryRoot, norm) ?? norm;
     }
-    return _reanchorThroughSymlink(primaryRoot, norm) ?? norm;
+    _resolvedPaths[norm] = resolved;
+    return _resolvedPaths[rawPath] = resolved;
   }
 
   bool isBoundaryFolder(String normPath) =>
@@ -3938,11 +4521,22 @@ final class BoundedResourceProvider implements fs.ResourceProvider {
   /// Whether [normPath] sits under a restricted root without an allowance.
   bool _isUnderRestrictedRoot(String normPath) {
     final p.Context ctx = pathContext;
+    final posix = ctx.style == p.Style.posix;
     return restrictedRoots.isNotEmpty &&
         allowedUnderRestrictedRoot != null &&
-        restrictedRoots.any((r) => ctx.isWithin(r, normPath)) &&
+        restrictedRoots.any(
+          (r) => posix ? _posixWithin(r, normPath) : ctx.isWithin(r, normPath),
+        ) &&
         !allowedUnderRestrictedRoot!.contains(normPath);
   }
+
+  /// `p.isWithin(root, path)` for normalized absolute POSIX paths, which both
+  /// are here: a prefix test instead of the general comparison.
+  static bool _posixWithin(String root, String path) => root == '/'
+      ? path.length > 1 && path.startsWith('/')
+      : path.length > root.length + 1 &&
+            path.codeUnitAt(root.length) == 0x2F &&
+            path.startsWith(root);
 
   /// Whether [base] names an options file the analysis must not read.
   bool _isBlockedOptionsBasename(String base) =>
@@ -4210,6 +4804,16 @@ final class SummaryByteCache {
         );
       }
     }
+  }
+
+  /// Releases per-request input digest mappings once the request completes.
+  void endRequest() => _currentInputDigests.clear();
+
+  /// Evicts all cached summary bytes and per-request digests.
+  void clear() {
+    _entries.clear();
+    _currentInputDigests.clear();
+    _totalBytes = 0;
   }
 
   Uint8List readBytes(fs.File delegate) {

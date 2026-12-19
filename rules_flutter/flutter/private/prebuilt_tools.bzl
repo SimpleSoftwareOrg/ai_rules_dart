@@ -3,8 +3,9 @@
 The rules_flutter side of `@rules_dart//dart/private:prebuilt_tools.bzl`,
 which says how a release builds, checks and ships them. A Flutter release's
 set, per host platform, is the module compiler of the Dart SDK the release
-bundles, rules_dart's AOT snapshot tools (`SNAPSHOT_TOOLS`: the compile
-wrapper, the layering check and the kernel linker) built by that SDK, the
+bundles, rules_dart's AOT snapshot tools (`DART_SNAPSHOT_TOOLS`: the analyzer
+summary tool, the compile wrapper, the layering check and the kernel linker)
+built by that SDK, the
 asset tool (`flutter_assets_tool.bzl`) and the Android bundle tool. The
 released module's `//flutter/private:prebuilt_tools.json` is keyed by the
 Flutter version:
@@ -20,13 +21,17 @@ compiler and asset tool instead of building them (the asset tool still reads
 the framework's shaders and service worker from the release's sources), and
 its Dart toolchain carries the archive's snapshot tools, so a Flutter
 workspace builds none of them whatever Dart its Flutter bundles. The
-Android bundle tool, a self-contained `exe`, is
-`@rules_flutter_tools//:android_bundle`, an alias that selects the archive of
-the exec platform.
+Android bundle tool, test runner, library-tags extractor, kernel filter,
+web guard, and defines-files tool are self-contained `exe` targets under
+`@rules_flutter_tools//:<tool>`, each an alias that selects the archive of
+the exec platform and falls back to its source target when no archive is
+pinned.
 """
 
-load("@rules_dart//dart:prebuilt_tools.bzl", "SNAPSHOT_TOOLS", "prebuilt_tools_table")
 load("@rules_dart//dart:providers.bzl", "DartCompileInfo")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/internal:prebuilt_tools.bzl", "PREBUILT_TOOLS", "SNAPSHOT_TOOLS", "prebuilt_tools_table")
 load("//flutter/private:download.bzl", "pinned_download_and_extract")
 load("//flutter/private:toolchains_repo.bzl", "HOST_PLATFORMS")
 
@@ -36,23 +41,33 @@ visibility(["//flutter/..."])
 # `//flutter/private/tools`, with the form they compile to.
 FLUTTER_PREBUILT_TOOLS = {
     "android_bundle": "exe",
+    "defines_files": "exe",
+    "extract_library_tags": "exe",
+    "flutter_test_runner": "exe",
+    "kernel_filter": "exe",
+    "web_guard": "exe",
 }
+
+# rules_dart's AOT snapshot tools that rules_dart lets an archive lack
+# (its `OPTIONAL_SNAPSHOT_TOOLS`) and that a release of this rules_flutter
+# builds and ships too.
+_OPTIONAL_DART_TOOLS = ["analyzer_summary"]
+
+# Of those, the ones the rules_dart in the build has. Computed from
+# `PREBUILT_TOOLS` rather than loaded, so the oldest rules_dart this module
+# supports, which has no `OPTIONAL_SNAPSHOT_TOOLS`, still loads it.
+OPTIONAL_DART_SNAPSHOT_TOOLS = [
+    name
+    for name in _OPTIONAL_DART_TOOLS
+    if PREBUILT_TOOLS.get(name) == "aot-snapshot" and name not in SNAPSHOT_TOOLS
+]
+
+# rules_dart's AOT snapshot tools in an archive of this rules_flutter.
+DART_SNAPSHOT_TOOLS = sorted(SNAPSHOT_TOOLS + OPTIONAL_DART_SNAPSHOT_TOOLS)
 
 _TABLE = Label("//flutter/private:prebuilt_tools.json")
 _HUB = "rules_flutter_tools"
 _FLUTTER_TOOLCHAIN = Label("//flutter:toolchain_type")
-
-def table_platform(host_platform):
-    """rules_dart's key (`macos-arm64`) of a Flutter host platform (`darwin-arm64`).
-
-    Args:
-      host_platform: A key of `HOST_PLATFORMS`.
-
-    Returns:
-      The table's platform key.
-    """
-    meta = HOST_PLATFORMS[host_platform]
-    return "%s-%s" % (meta.os, meta.arch)
 
 def _host_platform(table_key):
     for host, meta in HOST_PLATFORMS.items():
@@ -96,8 +111,8 @@ def _flutter_prebuilt_tool_set_impl(ctx):
         }
     for name, target in ctx.attr.dart_tools.items():
         compiled = target[DartCompileInfo]
-        if name not in SNAPSHOT_TOOLS or compiled.compile_mode != "aot-snapshot":
-            fail("%s: %s is not one of rules_dart's AOT snapshot tools %s" % (ctx.label, name, SNAPSHOT_TOOLS))
+        if name not in DART_SNAPSHOT_TOOLS or compiled.compile_mode != "aot-snapshot":
+            fail("%s: %s is not one of rules_dart's AOT snapshot tools %s" % (ctx.label, name, DART_SNAPSHOT_TOOLS))
         if compiled.sdk_version != info.dart_sdk_version:
             fail("%s: %s was built by Dart %s, Flutter %s bundles Dart %s" % (ctx.label, name, compiled.sdk_version, info.version, info.dart_sdk_version))
         manifest["tools"][name] = {
@@ -105,7 +120,7 @@ def _flutter_prebuilt_tool_set_impl(ctx):
             "sdk_version": compiled.sdk_version,
             "file": _stage(ctx, target[DefaultInfo].files_to_run.executable, outputs),
         }
-    missing = [n for n in FLUTTER_PREBUILT_TOOLS.keys() + SNAPSHOT_TOOLS if n not in manifest["tools"]]
+    missing = [n for n in FLUTTER_PREBUILT_TOOLS.keys() + DART_SNAPSHOT_TOOLS if n not in manifest["tools"]]
     if missing:
         fail("%s: the set lacks %s" % (ctx.label, ", ".join(missing)))
     tools_json = ctx.actions.declare_file(ctx.label.name + "/tools.json")
@@ -122,7 +137,7 @@ flutter_prebuilt_tool_set = rule(
             providers = [DartCompileInfo],
         ),
         "dart_tools": attr.string_keyed_label_dict(
-            doc = "rules_dart's `SNAPSHOT_TOOLS` by name, to their source targets: a Flutter workspace's exec Dart toolchain is the bundled SDK, which builds them.",
+            doc = "rules_dart's AOT snapshot tools (`DART_SNAPSHOT_TOOLS`) by name, to their source targets: a Flutter workspace's exec Dart toolchain is the bundled SDK, which builds them.",
             cfg = "exec",
             providers = [DartCompileInfo],
         ),
@@ -130,7 +145,15 @@ flutter_prebuilt_tool_set = rule(
     toolchains = [_FLUTTER_TOOLCHAIN],
 )
 
-def _archive_repo_impl(rctx):
+def flutter_tools_archive_repo_impl(rctx):
+    """Fetches a release's prebuilt Flutter tools archive and generates its BUILD file.
+
+    Args:
+      rctx: The repository context.
+
+    Returns:
+      Reproducible repository metadata.
+    """
     pinned_download_and_extract(rctx, url = rctx.attr.url, sha256 = rctx.attr.sha256)
     manifest = json.decode(rctx.read("tools.json"))
     if manifest.get("flutter_version") != rctx.attr.flutter_version:
@@ -142,13 +165,13 @@ def _archive_repo_impl(rctx):
         ))
     lines = [
         "# Generated by rules_flutter's prebuilt_tools.bzl.",
-        "load(%r, \"prebuilt_dart_tool\")" % str(Label("@rules_dart//dart:prebuilt_tools.bzl")),
+        "load(%r, \"prebuilt_dart_tool\")" % str(Label("@rules_dart//dart/internal:prebuilt_tools.bzl")),
         "",
         "alias(name = \"module_compiler\", actual = %r, visibility = [\"//visibility:public\"])" % (":" + manifest["module_compiler"]),
         "alias(name = \"assets_tool\", actual = %r, visibility = [\"//visibility:public\"])" % (":" + manifest["assets_tool"]),
     ]
     modes = dict(FLUTTER_PREBUILT_TOOLS)
-    modes.update({name: "aot-snapshot" for name in SNAPSHOT_TOOLS})
+    modes.update({name: "aot-snapshot" for name in DART_SNAPSHOT_TOOLS})
     for name, mode in sorted(modes.items()):
         tool = manifest["tools"].get(name)
         if tool == None or tool["compile_mode"] != mode:
@@ -165,7 +188,7 @@ prebuilt_dart_tool(
     return rctx.repo_metadata(reproducible = True)
 
 flutter_tools_archive_repo = repository_rule(
-    implementation = _archive_repo_impl,
+    implementation = flutter_tools_archive_repo_impl,
     doc = "One archive of a release's prebuilt Flutter tools: one Flutter version, one platform.",
     attrs = {
         "url": attr.string(mandatory = True, doc = "Where the release published the archive."),
@@ -174,7 +197,15 @@ flutter_tools_archive_repo = repository_rule(
     },
 )
 
-def _hub_repo_impl(rctx):
+def flutter_tools_hub_repo_impl(rctx):
+    """Generates the `@rules_flutter_tools` hub BUILD file.
+
+    Args:
+      rctx: The repository context.
+
+    Returns:
+      Reproducible repository metadata.
+    """
     lines = ["# Generated by rules_flutter's prebuilt_tools.bzl: which tools the rules run."]
     for host in rctx.attr.platforms:
         lines.append("""
@@ -198,7 +229,7 @@ alias(
     return rctx.repo_metadata(reproducible = True)
 
 flutter_tools_hub_repo = repository_rule(
-    implementation = _hub_repo_impl,
+    implementation = flutter_tools_hub_repo_impl,
     doc = "The hub the rules name their tools through (`@rules_flutter_tools//:<tool>`).",
     attrs = {
         "flutter_version": attr.string(doc = "The Flutter version whose prebuilt tools the hub offers."),
@@ -207,13 +238,21 @@ flutter_tools_hub_repo = repository_rule(
     },
 )
 
-def flutter_prebuilt_tools(module_ctx, default_version):
+def flutter_prebuilt_tools(
+        module_ctx,
+        default_version,
+        archive_rule = flutter_tools_archive_repo,
+        hub_rule = flutter_tools_hub_repo):
     """Reads the table and declares the archive repositories and the hub.
 
     Args:
       module_ctx: The `flutter` module extension context.
       default_version: The Flutter version of the default toolchain; the hub
         offers that version's prebuilt tools.
+      archive_rule: Repository rule declaring one archive repository (overridable
+        in unit tests).
+      hub_rule: Repository rule declaring the hub repository (overridable in
+        unit tests).
 
     Returns:
       `{flutter version: {host platform: archive repository name}}`, for the
@@ -227,14 +266,14 @@ def flutter_prebuilt_tools(module_ctx, default_version):
             if host == None:
                 continue
             repo = _archive_repo_name(version, host)
-            flutter_tools_archive_repo(
+            archive_rule(
                 name = repo,
                 url = entry["url"],
                 sha256 = entry["sha256"],
                 flutter_version = version,
             )
             repos.setdefault(version, {})[host] = repo
-    flutter_tools_hub_repo(
+    hub_rule(
         name = _HUB,
         flutter_version = default_version,
         platforms = sorted(repos.get(default_version, {}).keys()),

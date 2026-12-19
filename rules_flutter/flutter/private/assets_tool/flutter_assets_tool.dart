@@ -7,9 +7,10 @@
 // with its package config, an `Environment` and the context globals) out of
 // the files the action declares, and calls it.
 //
-// Usage: flutter_assets_tool <assets|web|gen-l10n> @<params file>
+// Usage: flutter_assets_tool <assets|web|gen-l10n|version> @<params file>
 //
-// The params file holds one option per line; see `_parser` for the options.
+// The params file holds one option per line; see `_parser` for the options
+// (and `_versionParser` for those of `version`).
 
 import 'dart:async';
 import 'dart:convert';
@@ -43,6 +44,7 @@ import 'package:flutter_tools/src/build_system/targets/web.dart';
 import 'package:flutter_tools/src/cache.dart';
 import 'package:flutter_tools/src/dart/package_map.dart';
 import 'package:flutter_tools/src/devfs.dart';
+import 'package:flutter_tools/src/flutter_manifest.dart';
 import 'package:flutter_tools/src/git.dart';
 import 'package:flutter_tools/src/isolated/native_assets/dart_hook_result.dart';
 import 'package:flutter_tools/src/isolated/native_assets/native_assets.dart'
@@ -70,6 +72,9 @@ ArgParser get _parser => ArgParser()
   ..addMultiOption('engine', splitCommas: false)
   // `<path under shader_lib/>=<file>`: impellerc's include files.
   ..addMultiOption('shader-lib', splitCommas: false)
+  // A `flutter_assets/` tree bundled from the same SDK for the same platform:
+  // the framework's own shaders are copied from it, not compiled again.
+  ..addOption('framework-shaders')
   // `<path under the project>=<file>`: the project's own files.
   ..addMultiOption('project-file', splitCommas: false)
   // `<name>=<root directory>=<language version>`: every package of the
@@ -132,15 +137,30 @@ ArgParser get _parser => ArgParser()
   ..addFlag('use-local-canvaskit')
   ..addFlag('verbose');
 
+// The options of `version`, which reads only the pubspec.
+ArgParser get _versionParser => ArgParser()
+  ..addOption('pubspec')
+  ..addOption('build-name')
+  ..addOption('build-number')
+  ..addOption('out', mandatory: true)
+  // The same values as Dart defines, one `-DKEY=VALUE` line each, as
+  // `FlutterCommand.getBuildInfo` adds them: a value nothing gives has none.
+  ..addOption('defines-out');
+
 Future<void> main(List<String> argv) async {
   if (argv.isEmpty ||
-      !const <String>{'assets', 'web', 'gen-l10n'}.contains(argv.first)) {
+      !const <String>{
+        'assets',
+        'web',
+        'gen-l10n',
+        'version',
+      }.contains(argv.first)) {
     io.stderr.writeln(
-      'usage: flutter_assets_tool <assets|web|gen-l10n> @<params file>',
+      'usage: flutter_assets_tool <assets|web|gen-l10n|version> @<params file>',
     );
     io.exit(64);
   }
-  final ArgResults args = _parser.parse(<String>[
+  final options = <String>[
     for (final String arg in argv.skip(1))
       if (arg.startsWith('@'))
         ...io.File(arg.substring(1))
@@ -148,11 +168,61 @@ Future<void> main(List<String> argv) async {
             .where((String l) => l.isNotEmpty)
       else
         arg,
-  ]);
-  final int code = await _run(argv.first, args);
+  ];
+  final int code = argv.first == 'version'
+      ? _version(_versionParser.parse(options))
+      : await _run(argv.first, _parser.parse(options));
   await io.stdout.flush();
   await io.stderr.flush();
   io.exit(code);
+}
+
+/// Writes the app's version, `{"build_name": ..., "build_number": ...}`:
+/// `--build-name` and `--build-number` when given, else what `flutter build`
+/// takes from the pubspec's `version` (`FlutterManifest.buildName` and
+/// `buildNumber`). A value none of them gives is an empty text. With
+/// `--defines-out`, also the `FLUTTER_BUILD_NAME` and `FLUTTER_BUILD_NUMBER`
+/// defines of the values there are.
+int _version(ArgResults args) {
+  String? buildName = args.option('build-name');
+  String? buildNumber = args.option('build-number');
+  final String? pubspec = args.option('pubspec');
+  if (pubspec != null && (buildName == null || buildNumber == null)) {
+    const Platform platform = LocalPlatform();
+    final logger = StdoutLogger(
+      terminal: AnsiTerminal(stdio: Stdio(), platform: platform),
+      stdio: Stdio(),
+      outputPreferences: OutputPreferences(wrapText: false),
+    );
+    final FlutterManifest? manifest = FlutterManifest.createFromString(
+      io.File(pubspec).readAsStringSync(),
+      logger: logger,
+    );
+    if (manifest == null) {
+      logger.printError('$pubspec is not a valid pubspec');
+      return 1;
+    }
+    buildName ??= manifest.buildName;
+    buildNumber ??= manifest.buildNumber;
+  }
+  io.File(args.option('out')!).writeAsStringSync(
+    jsonEncode(<String, String>{
+      'build_name': buildName ?? '',
+      'build_number': buildNumber ?? '',
+    }),
+  );
+  final String? definesOut = args.option('defines-out');
+  if (definesOut != null) {
+    io.File(definesOut).writeAsStringSync(
+      <String>[
+        if (buildName != null && buildName.isNotEmpty)
+          '-DFLUTTER_BUILD_NAME=$buildName\n',
+        if (buildNumber != null && buildNumber.isNotEmpty)
+          '-DFLUTTER_BUILD_NUMBER=$buildNumber\n',
+      ].join(),
+    );
+  }
+  return 0;
 }
 
 /// The action's working directory. The tool reads the current directory as
@@ -214,6 +284,13 @@ Future<int> _run(String command, ArgResults args) async {
     dartBinary: dartBinary,
     transformers: _pairs(args.multiOption('transformer'), _abs),
     fontSubset: artifacts.getArtifactPath(Artifact.fontSubset),
+    impellerc: artifacts.getHostArtifact(HostArtifact.impellerc).path,
+    frameworkSources: fs.path.join(flutterRoot.path, 'packages', 'flutter'),
+    out: out,
+    frameworkShaders: switch (args.option('framework-shaders')) {
+      null => null,
+      final String tree => _abs(tree),
+    },
   );
   final Directory project = _stageProject(
     fs,
@@ -1078,8 +1155,22 @@ Future<void> _genL10n(Environment environment, ArgResults args) async {
       }),
     );
   }
-  await target.build(environment);
   final String project = environment.projectDir.path;
+  // The untranslated messages file is written without its directory being
+  // made; a stock project has `build/` from earlier builds, the staged project
+  // has nothing but its sources.
+  final String? untranslated = parseLocalizationsOptionsFromYAML(
+    file: environment.projectDir.childFile('l10n.yaml'),
+    logger: environment.logger,
+    fileSystem: fs,
+    defaultArbDir: fs.path.join('lib', 'l10n'),
+  ).untranslatedMessagesFile;
+  if (untranslated != null) {
+    fs.file(fs.path.join(project, untranslated)).parent.createSync(
+      recursive: true,
+    );
+  }
+  await target.build(environment);
   final record = jsonDecode(
     environment.buildDir
         .childFile('gen_l10n_inputs_and_outputs.json')
@@ -1093,12 +1184,6 @@ Future<void> _genL10n(Environment environment, ArgResults args) async {
   final List<String> expected = args.multiOption('output');
   // The record lists the untranslated messages file only when there are no
   // untranslated messages; the file is written either way.
-  final String? untranslated = parseLocalizationsOptionsFromYAML(
-    file: environment.projectDir.childFile('l10n.yaml'),
-    logger: environment.logger,
-    fileSystem: fs,
-    defaultArbDir: fs.path.join('lib', 'l10n'),
-  ).untranslatedMessagesFile;
   if (untranslated != null &&
       fs.isFileSync(fs.path.join(project, untranslated))) {
     written.add(fs.path.normalize(untranslated));
@@ -1227,8 +1312,9 @@ void _explainMissingFiles(
 }
 
 /// Runs an asset transformer's `dart run <package>` as the Bazel-built
-/// executable of that package, and hands font-subset its input so that its
-/// stdin is always closed. Every other process runs as asked.
+/// executable of that package, hands font-subset its input so that its
+/// stdin is always closed, and copies a framework shader that is compiled
+/// already instead of running impellerc. Every other process runs as asked.
 ///
 /// `dart run` resolves the package against pub's own package config and
 /// cache, and re-resolves (with the network) when it sees another; the
@@ -1240,6 +1326,10 @@ class _TransformerShim implements ProcessManager {
     required this.dartBinary,
     required this.transformers,
     required this.fontSubset,
+    required this.impellerc,
+    required this.frameworkSources,
+    required this.out,
+    this.frameworkShaders,
   });
 
   final ProcessManager _delegate;
@@ -1248,6 +1338,52 @@ class _TransformerShim implements ProcessManager {
 
   /// The font-subset the icon tree shaker starts.
   final String fontSubset;
+
+  /// The shader compiler, the staged `packages/flutter` and the tree written.
+  final String impellerc;
+  final String frameworkSources;
+  final String out;
+
+  /// A tree that holds the framework's shaders compiled for this platform, or
+  /// null to compile them.
+  final String? frameworkShaders;
+
+  /// Writes the framework shader [command] compiles from [frameworkShaders],
+  /// at the same path under its tree: the input is the SDK's and the target
+  /// platform the same, so the bytes are too. Null, to run [command], for
+  /// any other command, an app's or package's own shader, or a shader the
+  /// tree does not hold.
+  io.ProcessResult? _compiledShader(List<Object> command) {
+    final String? tree = frameworkShaders;
+    if (tree == null || command.isEmpty || '${command.first}' != impellerc) {
+      return null;
+    }
+    String? input;
+    String? output;
+    for (final Object argument in command.skip(1)) {
+      final value = '$argument';
+      if (value.startsWith('--input=')) {
+        input = value.substring('--input='.length);
+      } else if (value.startsWith('--sl=')) {
+        output = value.substring('--sl='.length);
+      }
+    }
+    final path = const LocalFileSystem().path;
+    if (input == null ||
+        output == null ||
+        !path.isWithin(frameworkSources, input) ||
+        !path.isWithin(out, output)) {
+      return null;
+    }
+    final compiled = io.File(
+      path.join(tree, path.relative(output, from: out)),
+    );
+    if (!compiled.existsSync()) {
+      return null;
+    }
+    io.File(output).writeAsBytesSync(compiled.readAsBytesSync());
+    return io.ProcessResult(0, 0, '', '');
+  }
 
   List<Object> _map(List<Object> command) {
     if (command.length < 3 ||
@@ -1297,15 +1433,17 @@ class _TransformerShim implements ProcessManager {
     bool runInShell = false,
     Encoding? stdoutEncoding = io.systemEncoding,
     Encoding? stderrEncoding = io.systemEncoding,
-  }) => _delegate.run(
-    _map(command),
-    workingDirectory: workingDirectory,
-    environment: environment,
-    includeParentEnvironment: includeParentEnvironment,
-    runInShell: runInShell,
-    stdoutEncoding: stdoutEncoding,
-    stderrEncoding: stderrEncoding,
-  );
+  }) async =>
+      _compiledShader(command) ??
+      await _delegate.run(
+        _map(command),
+        workingDirectory: workingDirectory,
+        environment: environment,
+        includeParentEnvironment: includeParentEnvironment,
+        runInShell: runInShell,
+        stdoutEncoding: stdoutEncoding,
+        stderrEncoding: stderrEncoding,
+      );
 
   @override
   io.ProcessResult runSync(

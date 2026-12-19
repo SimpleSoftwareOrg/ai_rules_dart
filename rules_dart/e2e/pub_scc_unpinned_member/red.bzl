@@ -5,7 +5,8 @@ its own pin: a hosted member without a sha256 must fail the merged
 repository before it downloads anything.
 """
 
-load("@rules_dart//dart/pub:pub_lock_scc.bzl", "pub_lock_scc_package")
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:pub_lock_scc.bzl", "pub_lock_scc_package")
 
 visibility("private")
 

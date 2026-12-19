@@ -13,10 +13,10 @@ load("@rules_apple//apple/internal:providers.bzl", "AppleBundleInfo")
 load("@rules_cc//cc:objc_library.bzl", "objc_library")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("@rules_swift//swift:swift.bzl", "SwiftInfo")
-load("//flutter:macos.bzl", "flutter_apple_plugin_library")
+load("//flutter:macos.bzl", "flutter_apple_plugin_library", "flutter_apple_plugin_objc_library")
 load("//flutter:providers.bzl", "FlutterApplePluginInfo", "FlutterApplicationInfo")
 
-visibility(["//flutter/tests/...", "//tests/rules_testing:__pkg__"])
+visibility(["//flutter/private/apple_model/tests/...", "//flutter/tests/...", "//tests/rules_testing:__pkg__"])
 
 def _write_fake_macho(ctx, out_file, install_name):
     if ctx.attr.fat_macho:
@@ -82,6 +82,19 @@ def _write_fake_macho(ctx, out_file, install_name):
             toolchain = "@rules_dart//dart:exec_tools_toolchain_type",
         )
 
+def _fake_code_asset_dir(ctx):
+    """The code-asset bundle directory when asked for, else None."""
+    if not ctx.attr.code_asset_dir:
+        return None
+    bundle = ctx.actions.declare_directory(ctx.label.name + "/app.native_assets")
+    ctx.actions.run_shell(
+        outputs = [bundle],
+        command = "mkdir -p \"$1\"",
+        arguments = [bundle.path],
+        toolchain = None,
+    )
+    return bundle
+
 def _fake_application_impl(ctx):
     """Placeholder outputs, every one declared under this target's name.
 
@@ -109,6 +122,7 @@ def _fake_application_impl(ctx):
     # re-tag it in a real `build_test`.
     if ctx.attr.debug:
         aot_output = None
+        aot_object = None
         kernel_dill = ctx.actions.declare_file(ctx.label.name + "/app.dill")
         ctx.actions.write(kernel_dill, str(ctx.label))
     else:
@@ -122,6 +136,10 @@ def _fake_application_impl(ctx):
             )
         else:
             ctx.actions.write(aot_output, str(ctx.label))
+        aot_object = None
+        if ctx.attr.aot_object:
+            aot_object = ctx.actions.declare_file(ctx.label.name + "/app.o")
+            ctx.actions.write(aot_object, str(ctx.label))
 
     asset_manifest = ctx.actions.declare_file(ctx.label.name + "/_staging/AssetManifest.bin")
     ctx.actions.write(asset_manifest, "")
@@ -165,7 +183,6 @@ def _fake_application_impl(ctx):
         if FlutterApplePluginInfo not in lib:
             fail("fake_application: apple_libs entry %s must provide FlutterApplePluginInfo" % lib.label)
         platform_name = lib[FlutterApplePluginInfo].platform
-        fw_infos = getattr(lib[FlutterApplePluginInfo], "framework_infos", None)
         apple_plugin_libs.append(struct(
             platform = platform_name,
             label = lib.label,
@@ -174,40 +191,48 @@ def _fake_application_impl(ctx):
             files = lib[DefaultInfo].files,
             sdk_frameworks = tuple(lib[FlutterApplePluginInfo].sdk_frameworks),
             sdk_dylibs = tuple(lib[FlutterApplePluginInfo].sdk_dylibs),
-            framework_infos = fw_infos if fw_infos != None else depset(),
             package = ctx.attr.plugin_name or lib.label.name,
         ))
 
     return [FlutterApplicationInfo(
         aot_output = aot_output,
         # The fixture synthesizes its binary (a Mach-O stub or plain text),
-        # never a stripped gen_snapshot output.
-        aot_strip = False,
+        # never a stripped gen_snapshot output unless a test requests aot_strip.
+        aot_strip = ctx.attr.aot_strip,
+        aot_object = aot_object,
         kernel_dill = kernel_dill,
         is_debug = ctx.attr.debug,
         flutter_assets = flutter_assets,
         native_libs = [libs[path] for path in ctx.attr.native_libs],
-        bundled_code_assets = [],
+        bundled_code_assets = struct(directory = _fake_code_asset_dir(ctx), libraries = []),
         apple_privacy_manifests = depset(ctx.files.apple_privacy_manifests),
         plugins = plugins,
         apple_plugin_libraries = depset(apple_plugin_libs),
         linux_plugin_libraries = depset(),
         windows_plugin_libraries = depset(),
         icu_data = icu_data,
+        minimum_os_version = ctx.attr.minimum_os_version or None,
     )]
 
 fake_application = rule(
     implementation = _fake_application_impl,
     attrs = {
+        "aot_object": attr.bool(default = False),
+        "aot_strip": attr.bool(default = False),
         "apple_libs": attr.label_list(),
         "apple_plugin_libraries": attr.label_list(),
         "apple_privacy_manifests": attr.label_list(
             allow_files = True,
             doc = "Privacy manifest files exposed on `FlutterApplicationInfo.apple_privacy_manifests`.",
         ),
+        "code_asset_dir": attr.bool(
+            default = False,
+            doc = "Give `bundled_code_assets` an (empty) bundle directory, as a macOS app's native-assets manifest does.",
+        ),
         "debug": attr.bool(default = False),
         "fat_macho": attr.bool(default = False),
         "macho_aot": attr.bool(default = True),
+        "minimum_os_version": attr.string(default = ""),
         "native_libs": attr.string_list(),
         "plugin_class": attr.string(default = ""),
         "plugin_name": attr.string(default = ""),
@@ -780,6 +805,37 @@ def apple_plugin_fixtures(name, platform):
     )
     pure_objc_kinds = _created_rules(before, native.existing_rules())
 
+    # A Swift plugin whose Objective-C is a local target of its package, as the spoke of a SwiftPM
+    # plugin with a C-family target writes it (`image_picker_ios`).
+    local_swift = prefix + "_local_swift"
+    local_objc = prefix + "_local_objc"
+    write_file(
+        name = local_swift + "_src",
+        out = local_swift + ".swift",
+        content = ["import Flutter", "public class LocalSwiftPlugin {}"],
+    )
+    write_file(
+        name = local_objc + "_src",
+        out = local_objc + ".m",
+        content = ["#import <Foundation/Foundation.h>"],
+    )
+    flutter_apple_plugin_objc_library(
+        name = local_objc,
+        srcs = [":" + local_objc + ".m"],
+        module_name = local_objc + "_module",
+        platform = platform,
+    )
+    before = native.existing_rules().keys()
+    flutter_apple_plugin_library(
+        name = local_swift,
+        srcs = [":" + local_swift + ".swift"],
+        module_name = local_swift + "_module",
+        platform = platform,
+        deps = [":" + local_objc],
+        tags = ["manual"],
+    )
+    local_swift_kinds = _created_rules(before, native.existing_rules())
+
     before = native.existing_rules().keys()
     flutter_apple_plugin_library(
         name = mixed,
@@ -870,6 +926,8 @@ def apple_plugin_fixtures(name, platform):
     return struct(
         pure_swift = pure_swift,
         pure_objc = pure_objc,
+        local_swift = local_swift,
+        local_objc = local_objc,
         mixed = mixed,
         mixed_module = module,
         shadow_mixed = shadow_mixed,
@@ -882,6 +940,7 @@ def apple_plugin_fixtures(name, platform):
         bridging_swift_copts = bridging_swift["copts"],
         pure_swift_kinds = pure_swift_kinds,
         pure_objc_kinds = pure_objc_kinds,
+        local_swift_kinds = local_swift_kinds,
         mixed_kinds = mixed_kinds,
     )
 
@@ -924,6 +983,38 @@ _ios_apple_plugin_public_test = analysistest.make(
     config_settings = _IOS_APPLE_PLUGIN_TEST_SETTINGS,
 )
 
+def _apple_plugin_own_archives_test_impl(ctx):
+    """The public target's default outputs hold the archives of its own package's native code.
+
+    A `swift_library` builds only its Swift: without these, `bazel build` of a plugin with
+    Objective-C compiled none of it, and only an app's link did (#928). Archives of other packages
+    (the engine, other plugins, SwiftPM packages) stay out.
+    """
+    env = analysistest.begin(ctx)
+    tut = analysistest.target_under_test(env)
+    files = tut[DefaultInfo].files.to_list()
+    names = [f.basename for f in files]
+
+    # An `objc_library` that always links names its archive `.lo`, which
+    # `--incompatible_objc_alwayslink_by_default` (`--config=strict`) makes
+    # every one; the same archive either way.
+    archives = [n[:-len(".lo")] + ".a" if n.endswith(".lo") else n for n in names]
+    for archive in ctx.attr.expected_archives:
+        asserts.true(env, archive in archives, "Expected %s (or its `.lo`) in the default outputs of %s, got: %s" % (archive, tut.label, names))
+    foreign = [
+        f.path
+        for f in files
+        if f.extension in ("a", "lo") and (f.owner.repo_name != tut.label.repo_name or f.owner.package != tut.label.package)
+    ]
+    asserts.equals(env, [], foreign, "archives of another package in the default outputs of %s" % tut.label)
+    return analysistest.end(env)
+
+_ios_own_archives_test = analysistest.make(
+    _apple_plugin_own_archives_test_impl,
+    attrs = {"expected_archives": attr.string_list(mandatory = True)},
+    config_settings = _IOS_APPLE_PLUGIN_TEST_SETTINGS,
+)
+
 _macos_mixed_plugin_swift_header_test = analysistest.make(
     _mixed_plugin_swift_header_test_impl,
     attrs = {"expected_header_name": attr.string(mandatory = True)},
@@ -936,6 +1027,11 @@ _macos_mixed_plugin_objc_input_test = analysistest.make(
         "expected_header_basename": attr.string(),
         "expected_modulemap_suffix": attr.string(mandatory = True),
     },
+    config_settings = _MACOS_APPLE_PLUGIN_TEST_SETTINGS,
+)
+_macos_own_archives_test = analysistest.make(
+    _apple_plugin_own_archives_test_impl,
+    attrs = {"expected_archives": attr.string_list(mandatory = True)},
     config_settings = _MACOS_APPLE_PLUGIN_TEST_SETTINGS,
 )
 _macos_apple_plugin_public_test = analysistest.make(
@@ -1050,7 +1146,12 @@ def _apple_plugin_analysis_tests(
     pure_objc_kinds = {
         "_" + fixtures.pure_objc + "__swift_placeholder": "_write_file",
         "_" + fixtures.pure_objc + "__objc": "objc_library",
-        fixtures.pure_objc: "swift_library",
+        "_" + fixtures.pure_objc + "__swift": "swift_library",
+        fixtures.pure_objc: "flutter_apple_plugin_bundle",
+    }
+    local_swift_kinds = {
+        "_" + fixtures.local_swift + "__swift": "swift_library",
+        fixtures.local_swift: "flutter_apple_plugin_bundle",
     }
     mixed_kinds = {
         "_" + fixtures.mixed + "__objc_module": "objc_library",
@@ -1084,6 +1185,29 @@ def _apple_plugin_analysis_tests(
         expected_kinds = pure_objc_kinds,
         observed_kinds = fixtures.pure_objc_kinds,
     )
+    local_swift_name = name + "_local_swift_surface"
+    _apple_plugin_surface_test(
+        name = local_swift_name,
+        expected_kinds = local_swift_kinds,
+        observed_kinds = fixtures.local_swift_kinds,
+    )
+
+    # `bazel build` of the public target compiles the plugin's own Objective-C (#928).
+    own_archives_test = _ios_own_archives_test if platform == "ios" else _macos_own_archives_test
+    archive_names = []
+    for plugin, archives in (
+        (fixtures.pure_objc, ["lib_%s__objc.a" % fixtures.pure_objc]),
+        (fixtures.mixed, ["lib_%s__objc.a" % fixtures.mixed, "lib_%s__swift.a" % fixtures.mixed]),
+        (fixtures.local_swift, ["lib_%s__objc.a" % fixtures.local_objc, "lib_%s__swift.a" % fixtures.local_swift]),
+    ):
+        archive_name = "%s_%s_own_archives" % (name, plugin)
+        own_archives_test(
+            name = archive_name,
+            size = "small",
+            target_under_test = ":" + plugin,
+            expected_archives = archives,
+        )
+        archive_names.append(archive_name)
 
     return [
         swift_header_name,
@@ -1098,7 +1222,8 @@ def _apple_plugin_analysis_tests(
         surface_name,
         pure_swift_name,
         pure_objc_name,
-    ]
+        local_swift_name,
+    ] + archive_names
 
 def ios_apple_plugin_analysis_tests(name, fixtures):
     """Declare the iOS plugin analysis tests over `fixtures`.

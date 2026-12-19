@@ -7,6 +7,11 @@
 // `dart/private/coverage_map.bzl` writes, after the `--coverage-map` tag:
 //
 //   <out>                                  where to write the finished map
+//   --unused-inputs-out <file>             optional; where to write the exec
+//                                          paths of non-directory source inputs
+//                                          for `unused_inputs_list`
+//   --scheme <scheme>                      optional; multi-root URI scheme
+//                                          (default `org-dartlang-root`)
 //   --package <name> <prefix> <lib_root>   a package the compile resolves against;
 //                                          <prefix> is its `lib/` short path
 //   --origin-map <file>                    a `dart_source_set` origin map, once per set
@@ -22,6 +27,9 @@ import 'dart:io';
 
 /// The first line of a params file that asks for a coverage map.
 const String requestTag = '--coverage-map';
+
+/// The default multi-root URI scheme used when `--scheme` is omitted.
+const String defaultScheme = 'org-dartlang-root';
 
 /// A failure to read the request or to map a file. The message is for the log.
 class CoverageMapError implements Exception {
@@ -75,6 +83,8 @@ class CoverageMapRequest {
     required this.originMaps,
     required this.dirs,
     required this.files,
+    this.unusedInputsOut,
+    this.scheme = defaultScheme,
   });
 
   final String out;
@@ -82,6 +92,22 @@ class CoverageMapRequest {
   final List<String> originMaps;
   final List<SourceDir> dirs;
   final List<MemberFile> files;
+
+  /// Where to write non-directory source exec paths for `unused_inputs_list`.
+  final String? unusedInputsOut;
+
+  /// The multi-root URI scheme (without trailing colon or slashes).
+  final String scheme;
+}
+
+String _normalizeScheme(String raw) {
+  final String scheme = raw.endsWith(':')
+      ? raw.substring(0, raw.length - 1)
+      : raw;
+  if (scheme.isEmpty || scheme.contains('/') || scheme.contains(':')) {
+    throw CoverageMapError('invalid URI scheme "$raw"');
+  }
+  return scheme;
 }
 
 /// Parses the params file's lines after the tag.
@@ -95,6 +121,8 @@ CoverageMapRequest parseCoverageMapRequest(List<String> lines) {
   }
 
   final String out = next();
+  String? unusedInputsOut;
+  String scheme = defaultScheme;
   final packages = <PackageRoot>[];
   final originMaps = <String>[];
   final dirs = <SourceDir>[];
@@ -102,6 +130,10 @@ CoverageMapRequest parseCoverageMapRequest(List<String> lines) {
   while (i < lines.length) {
     final String tag = next();
     switch (tag) {
+      case '--unused-inputs-out':
+        unusedInputsOut = next();
+      case '--scheme':
+        scheme = _normalizeScheme(next());
       case '--package':
         packages.add(
           PackageRoot(name: next(), libPrefix: next(), libRoot: next()),
@@ -130,6 +162,8 @@ CoverageMapRequest parseCoverageMapRequest(List<String> lines) {
     originMaps: originMaps,
     dirs: dirs,
     files: files,
+    unusedInputsOut: unusedInputsOut,
+    scheme: scheme,
   );
 }
 
@@ -147,13 +181,16 @@ String _rootedAt(List<PackageRoot> packages, String shortPath, String path) {
 
 /// The entries for Dart files outside every directory source.
 ///
-/// Each file gets its `org-dartlang-root:` URI and, when it is under the `lib/`
-/// of a package, its `package:` URI. The deepest matching `lib/` wins, and the
-/// first package listed wins a tie. Both name the file's exec path.
+/// Each file gets its multi-root [scheme] URI (default `org-dartlang-root`)
+/// and, when it is under the `lib/` of a package, its `package:` URI. The
+/// deepest matching `lib/` wins, and the first package listed wins a tie. Both
+/// name the file's exec path.
 Map<String, String> plainEntries({
   required List<PackageRoot> packages,
   required List<MemberFile> files,
+  String scheme = defaultScheme,
 }) {
+  final String normScheme = _normalizeScheme(scheme);
   final byPrefix = <String, PackageRoot>{};
   for (final pkg in packages) {
     byPrefix.putIfAbsent(pkg.libPrefix, () => pkg);
@@ -162,7 +199,7 @@ Map<String, String> plainEntries({
   for (final file in files) {
     final String execPath = _slash(file.path);
     final String shortPath = _slash(file.shortPath);
-    entries['org-dartlang-root:///${_stable(shortPath)}'] = execPath;
+    entries['$normScheme:///${_stable(shortPath)}'] = execPath;
     final PackageRoot? owner = _deepestOwner(byPrefix, shortPath);
     if (owner != null) {
       final String rel = shortPath.substring(owner.libPrefix.length);
@@ -185,14 +222,17 @@ PackageRoot? _deepestOwner(Map<String, PackageRoot> byPrefix, String path) {
 /// The entries [files] add to a coverage map.
 ///
 /// [origins] maps a staged file's path to the exec path of its input. Each file
-/// gets its `org-dartlang-root:` URI, its `package:` URI when it is under the
-/// `lib/` of the package its directory roots, and, when it was staged, its own
-/// path, so the `file:` URI the VM reports for the staged file resolves too.
+/// gets its multi-root [scheme] URI (default `org-dartlang-root`), its `package:`
+/// URI when it is under the `lib/` of the package its directory roots, and, when
+/// it was staged, its own path, so the `file:` URI the VM reports for the staged
+/// file resolves too.
 Map<String, String> expandDirectories({
   required List<SourceDir> dirs,
   required List<MemberFile> files,
   required Map<String, String> origins,
+  String scheme = defaultScheme,
 }) {
+  final String normScheme = _normalizeScheme(scheme);
   final normOrigins = <String, String>{
     for (final e in origins.entries) _slash(e.key): _slash(e.value),
   };
@@ -203,7 +243,7 @@ Map<String, String> expandDirectories({
     final SourceDir dir = _owner(dirs, path);
     final String dirPath = _slash(dir.path);
     final String origin = normOrigins[path] ?? path;
-    entries['org-dartlang-root:///${_stable(shortPath)}'] = origin;
+    entries['$normScheme:///${_stable(shortPath)}'] = origin;
     final String rel = path.substring(dirPath.length + 1);
     if (rel.startsWith('lib/')) {
       entries['package:${dir.packageName}/${rel.substring(4)}'] = origin;
@@ -250,29 +290,55 @@ Map<String, String> _readStringMap(String path) {
 }
 
 /// Runs a request: reads the maps it names and writes the finished one.
+///
+/// When `--unused-inputs-out` is set, also writes one exec path per line for
+/// every `--file` outside every `--dir` (non-directory source inputs). Directory
+/// sources (`--dir`), files inside them, `--origin-map` files, params files,
+/// and tools are omitted so Bazel continues to track them as used inputs.
 void writeCoverageMap(List<String> lines) {
   final CoverageMapRequest request = parseCoverageMapRequest(lines);
+  final List<MemberFile> plain;
+  final Map<String, String> entries;
   if (request.dirs.isEmpty) {
-    final Map<String, String> entries = _sortedByKey(
-      plainEntries(packages: request.packages, files: request.files),
+    plain = request.files;
+    entries = _sortedByKey(
+      plainEntries(
+        packages: request.packages,
+        files: plain,
+        scheme: request.scheme,
+      ),
     );
-    File(request.out).writeAsStringSync(jsonEncode(entries));
-    return;
+  } else {
+    final origins = <String, String>{};
+    for (final String path in request.originMaps) {
+      origins.addAll(_readStringMap(path));
+    }
+    final List<MemberFile> inDir = [];
+    plain = [];
+    for (final MemberFile file in request.files) {
+      (_isInside(request.dirs, file) ? inDir : plain).add(file);
+    }
+    entries = <String, String>{
+      ..._sortedByKey(
+        plainEntries(
+          packages: request.packages,
+          files: plain,
+          scheme: request.scheme,
+        ),
+      ),
+      ...expandDirectories(
+        dirs: request.dirs,
+        files: inDir,
+        origins: origins,
+        scheme: request.scheme,
+      ),
+    };
   }
-  final origins = <String, String>{};
-  for (final String path in request.originMaps) {
-    origins.addAll(_readStringMap(path));
-  }
-  final List<MemberFile> inDir = [];
-  final List<MemberFile> plain = [];
-  for (final MemberFile file in request.files) {
-    (_isInside(request.dirs, file) ? inDir : plain).add(file);
-  }
-  final entries = <String, String>{
-    ..._sortedByKey(plainEntries(packages: request.packages, files: plain)),
-    ...expandDirectories(dirs: request.dirs, files: inDir, origins: origins),
-  };
   File(request.out).writeAsStringSync(jsonEncode(entries));
+  if (request.unusedInputsOut case final String unusedOut) {
+    final unused = <String>{for (final MemberFile file in plain) file.path};
+    File(unusedOut).writeAsStringSync(unused.map((String p) => '$p\n').join());
+  }
 }
 
 /// [map] in key order, which is how the analysis-time `json.encode` wrote the

@@ -1,4 +1,5 @@
 load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options", "dart_library", "dart_test")
+load("@rules_dart//dart/pub:defs.bzl", "pub_lock_test")
 
 exports_files([
     "pubspec.lock",
@@ -29,4 +30,15 @@ dart_test(
     size = "small",
     main = "test/root_test.dart",
     deps = [":pub_workspace_root"],
+)
+
+pub_lock_test(
+    name = "pubspec_lock_test",
+    lock = "pubspec.lock",
+    pubspec = "pubspec.yaml",
+    workspace_members = [
+        "//a:pubspec.yaml",
+        "//b:pubspec.yaml",
+        "//c:pubspec.yaml",
+    ],
 )

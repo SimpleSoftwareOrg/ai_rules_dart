@@ -11,7 +11,7 @@ import 'dart:io';
 Future<void> main(List<String> args) async {
   try {
     if (args.isNotEmpty && args.first == 'compile') {
-      _runWebCompile(args.sublist(1));
+      _runWebCompile(expandDefineFiles(args.sublist(1)));
     } else {
       stderr.writeln('Usage: web_template compile wasm|js <args>');
       exitCode = 64;
@@ -24,6 +24,31 @@ Future<void> main(List<String> args) async {
   // lets the VM drain them first.
   await stdout.flush();
   await stderr.flush();
+}
+
+/// [args] with each `--define-file=<path>` replaced, in place, by the `-D`
+/// arguments of the file's `-DKEY=VALUE` lines (the app's version defines),
+/// so a later `-D` of the same key wins, as with the kernel compiles.
+List<String> expandDefineFiles(List<String> args) {
+  const flag = '--define-file=';
+  final expanded = <String>[];
+  for (final arg in args) {
+    if (!arg.startsWith(flag)) {
+      expanded.add(arg);
+      continue;
+    }
+    final String path = arg.substring(flag.length);
+    for (final String line in File(path).readAsLinesSync()) {
+      if (line.isEmpty) continue;
+      if (!line.startsWith('-D') || line.indexOf('=') < 3) {
+        throw FormatException(
+          "$path: expected a '-DKEY=VALUE' line, got '$line'.",
+        );
+      }
+      expanded.add(line);
+    }
+  }
+  return expanded;
 }
 
 /// Ends the compile with [code] once `main` has flushed stdout and stderr.
@@ -265,7 +290,7 @@ void _runDart2Wasm(List<String> args) {
     String? outputWasm,
     String? packagesPath,
   })
-  parsed = _parseDart2WasmArgs(args);
+  parsed = parseDart2WasmArgs(args);
   final String? packagesPath = parsed.packagesPath;
   final String? outputWasm = parsed.outputWasm;
   final String? mainDart = parsed.mainDart;
@@ -303,7 +328,7 @@ void _runDart2Wasm(List<String> args) {
   List<String> extraOptions,
   List<String> forwardArgs,
 })
-_parseDart2WasmArgs(List<String> args) {
+parseDart2WasmArgs(List<String> args) {
   String? packagesPath;
   String? outputWasm;
   String? mainDart;
@@ -330,6 +355,16 @@ _parseDart2WasmArgs(List<String> args) {
     } else if (arg == '--no-source-maps') {
       noSourceMaps = true;
       forwardArgs.add(arg);
+    } else if (RegExp(r'^-O[0-9]$').hasMatch(arg)) {
+      // As `dart compile wasm` hands the level to the compiler: spelled out,
+      // and from -O1 up with the `opt` phase, which runs wasm-opt. Without
+      // the phase the compiler stops after code generation and a release
+      // module ships unoptimized (3.6 times the size).
+      final int level = int.parse(arg.substring(2));
+      forwardArgs.add('--optimization-level=$level');
+      if (level >= 1) {
+        forwardArgs.add('--phases=cfe,tfa,codegen,opt');
+      }
     } else if (arg.startsWith('-')) {
       forwardArgs.add(arg);
     } else {

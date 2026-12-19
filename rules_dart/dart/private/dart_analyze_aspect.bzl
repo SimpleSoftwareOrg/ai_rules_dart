@@ -22,12 +22,14 @@ target out of analysis (its fixes stay available to `dart_fix`), and
 `no-dart-format` out of the format check; each leaves the other in place.
 
 Options come from the `dart_analysis_config` the `analysis_config` flag names.
-Every `analysis_options.yaml` it lists is staged at its real workspace path,
-and the SDK's own rule picks the nearest one for each file — exactly what the
-IDE does with the same tree. Nothing on the Bazel side decides which options
-govern which file. A relative `include:` resolves against the staged copy, so
-it can only reach what is staged; the one way to share a yaml that governs no
-directory is a `package:` include of a package in the options target's `deps`.
+Each listed `analysis_options.yaml` at or above the target's own files is
+staged at its real workspace path, and the SDK's own rule picks the nearest
+one for each file — exactly what the IDE does with the same tree. Nothing on
+the Bazel side decides which options govern which file. A relative `include:`
+resolves against the staged copy, so it can only reach listed options files
+above the target (sibling relative includes are not staged); the one way to
+share a yaml that governs no directory, or sits in a sibling package, is a
+`package:` include of a package in the options target's `deps`.
 The formatter finds its `formatter:` section by the same walk, so both checks
 read one file's options from the same place, and
 `dart_format` stages the same options the same way (`stage_config_project`) for
@@ -85,11 +87,14 @@ load(
     "validate_config_baseline",
     _stage_config_project = "stage_config_project",
 )
+load("//dart/private:aot_tool.bzl", "aot_tool_launch")
 load("//dart/private:closure_facts.bzl", "facts_of", "lib_roots_of", "owner_fields", "owner_index", "root_key", "roots_containing")
 load("//dart/private:common.bzl", "kernel_sdk_mismatch_error", "owned_package_records", "writable_home_env")
 load("//dart/private:dart_analyze_summary_fallback.bzl", "analyze_summaries", "fallback_summary_ready")
 load(
     "//dart/private:dart_analyzer_summary.bzl",
+    "ANALYZER_MAX_LANGUAGE_VERSION",
+    "ANALYZER_MIN_LANGUAGE_VERSION",
     "CONFLICT_PREFIX",
     "DartAnalyzerSummaryInfo",
     "adds_split_libraries",
@@ -126,16 +131,33 @@ NO_ANALYZE_TAG = "no-dart-analyze"
 # A target carrying this tag is not format-checked; analysis is unaffected.
 NO_FORMAT_TAG = "no-dart-format"
 
+# `DartFormat` workers. Not multiplexed: the formatter is synchronous, so one
+# multiplex process would check one target at a time, and Bazel does not apply
+# `--worker_max_instances` to multiplex pools.
+FORMAT_EXECUTION_REQUIREMENTS = {
+    "supports-workers": "1",
+    "requires-worker-protocol": "proto",
+}
+
 DartAnalysisConfigInfo = provider(
     doc = "Every `analysis_options.yaml` in a repository, for the `dart_analyze` aspect and `dart_format`.",
     fields = {
         "options_files": "list[File]: every listed `analysis_options.yaml`, staged at its workspace path.",
+        "format_options_files": (
+            "list[File] | None: stand-in files holding only the formatter keys " +
+            "of each entry in `options_files`, in the same order, or `None` " +
+            "when no exec toolchain is registered."
+        ),
         "packages": "list[DartPackageInfo]: packages the listed files `include:` by `package:` URI.",
         "files": "list[File]: those packages' sources and resources, staged for resolution only.",
         "baseline": (
             "File | None: the optional whole per-file, per-rule diagnostic " +
             "baseline the aspect slices per target."
         ),
+        "ignore_plugins": "bool: True to suppress warnings when a governing `analysis_options.yaml` configures top-level `plugins:`.",
+        "fatal_plugins": "bool: True to fail analysis when a governing `analysis_options.yaml` configures top-level `plugins:`.",
+        "fatal_infos": "bool: True to fail analysis on info-level diagnostics; False to print them and write them to the analysis report without failing.",
+        "fatal_warnings": "bool: True to fail analysis on warning-level diagnostics; False to print warnings and infos and write them to the analysis report without failing.",
     },
 )
 
@@ -155,8 +177,48 @@ DartFixOutputsInfo = provider(
     },
 )
 
+def _extract_format_options(ctx, options_files):
+    """Declares `DartFormatOptions` writing formatter stand-ins for `options_files`."""
+    toolchain = ctx.toolchains[_TOOLCHAIN]
+    if toolchain == None:
+        return None
+    if not options_files:
+        return []
+    dart_sdk_info = toolchain.dart_sdk_info
+    launch = aot_tool_launch(ctx, "_format_tool", dart_sdk_info, dart_sdk_info.analyze_files)
+    stand_ins = [
+        ctx.actions.declare_file(ctx.label.name + ".format_options/" + f.short_path)
+        for f in options_files
+    ]
+    args = ctx.actions.args()
+    args.use_param_file("@%s", use_always = True)
+    args.set_param_file_format("multiline")
+    args.add("--format-options")
+    for i, orig in enumerate(options_files):
+        args.add(orig)
+        args.add(stand_ins[i])
+    ctx.actions.run(
+        executable = launch.executable,
+        arguments = launch.prefix + [args],
+        inputs = depset(direct = launch.inputs + options_files, transitive = [launch.sdk_inputs]),
+        tools = depset(
+            direct = launch.inputs,
+            transitive = [launch.runtime_files],
+        ),
+        outputs = stand_ins,
+        mnemonic = "DartFormatOptions",
+        progress_message = "Extracting Dart format options for %s" % ctx.label,
+        env = writable_home_env(dart_sdk_info.dart, stand_ins[0]),
+        toolchain = _TOOLCHAIN,
+    )
+    return stand_ins
+
 def _dart_analysis_config_impl(ctx):
     """Validates and collects a repository's options files and optional baseline."""
+    if ctx.attr.ignore_plugins and ctx.attr.fatal_plugins:
+        fail("%s: `ignore_plugins` and `fatal_plugins` cannot both be True." % ctx.label)
+    if ctx.attr.fatal_infos and not ctx.attr.fatal_warnings:
+        fail("%s: `fatal_infos` cannot be True when `fatal_warnings` is False." % ctx.label)
     options_files = []
     packages = []
     files = []
@@ -188,18 +250,36 @@ def _dart_analysis_config_impl(ctx):
         packages.extend(opts.packages)
         files.extend(opts.transitive_srcs.to_list() + opts.transitive_resources.to_list())
 
+    format_options_files = _extract_format_options(ctx, options_files)
     validated = validate_config_baseline(ctx)
+    toolchain = ctx.toolchains[_TOOLCHAIN]
+    if toolchain != None:
+        sdk_version = toolchain.dart_sdk_info.version
+        if not analyzer_summaries_supported(sdk_version):
+            # buildifier: disable=print
+            print(
+                ("NOTE: dart_analyze falls back to stock SDK `dart analyze` on Dart %s " +
+                 "(the pinned analyzer worker supports %s–%s).") % (
+                    sdk_version,
+                    ANALYZER_MIN_LANGUAGE_VERSION,
+                    ANALYZER_MAX_LANGUAGE_VERSION,
+                ),
+            )
     info = DartAnalysisConfigInfo(
         options_files = options_files,
+        format_options_files = format_options_files,
         packages = packages,
         files = files,
         baseline = ctx.file.baseline,
+        ignore_plugins = ctx.attr.ignore_plugins,
+        fatal_plugins = ctx.attr.fatal_plugins,
+        fatal_infos = ctx.attr.fatal_infos,
+        fatal_warnings = ctx.attr.fatal_warnings,
     )
     if validated != None:
         return [DefaultInfo(files = depset([validated])), info]
     return [info]
 
-# rule_test_coverage: no-actions
 dart_analysis_config = rule(
     implementation = _dart_analysis_config_impl,
     attrs = {
@@ -223,12 +303,58 @@ dart_analysis_config = rule(
             ),
             allow_single_file = True,
         ),
+        "ignore_plugins": attr.bool(
+            doc = (
+                "Suppress the warning when a governing `analysis_options.yaml` " +
+                "(or an included file) configures top-level `plugins:`. Cannot " +
+                "be set together with `fatal_plugins`. Defaults to `False`."
+            ),
+            default = False,
+        ),
+        "fatal_plugins": attr.bool(
+            doc = (
+                "Fail analysis when a governing `analysis_options.yaml` (or an " +
+                "included file) configures top-level `plugins:`. Recommended for " +
+                "CI because Bazel does not replay passing action stderr on " +
+                "cached builds. Cannot be set together with `ignore_plugins`. " +
+                "Defaults to `False`."
+            ),
+            default = False,
+        ),
+        "fatal_infos": attr.bool(
+            doc = (
+                "Fail analysis on info-level diagnostics. When `False`, infos " +
+                "are printed and written to the analysis report without failing " +
+                "the build. Cannot be `True` when `fatal_warnings` is `False`. " +
+                "Defaults to `True`."
+            ),
+            default = True,
+        ),
+        "fatal_warnings": attr.bool(
+            doc = (
+                "Fail analysis on warning-level diagnostics. When `False`, " +
+                "warnings and infos are printed and written to the analysis " +
+                "report without failing the build (`fatal_infos` must also be " +
+                "`False`). Errors always fail. Defaults to `True`."
+            ),
+            default = True,
+        ),
         "_baseline_tool": attr.label(
             doc = (
                 "Executable validating the analysis baseline file. Defaults " +
                 "to `//dart/private/tools:baseline_slice`."
             ),
             default = "//dart/private/tools:baseline_slice",
+            executable = True,
+            cfg = "exec",
+        ),
+        "_format_tool": attr.label(
+            doc = (
+                "Executable extracting formatter options from " +
+                "`analysis_options.yaml` files. Defaults to " +
+                "`//dart/private/tools:format_runner`."
+            ),
+            default = "//dart/private/tools:format_runner",
             executable = True,
             cfg = "exec",
         ),
@@ -243,7 +369,7 @@ dart_analysis_config = rule(
     ),
 )
 
-def _analyze(ctx, name, layout, sdk_inputs, own_paths, baseline):
+def _analyze(ctx, name, layout, sdk_inputs, own_paths, baseline, ignore_plugins = False, fatal_plugins = False, fatal_infos = True, fatal_warnings = True):
     """Declares the `dart analyze` action; returns the stamp it writes on success."""
     dart_sdk_info = ctx.toolchains[_TOOLCHAIN].dart_sdk_info
     mismatch = kernel_sdk_mismatch_error(ctx.label, "_analyze_tool", ctx.attr._analyze_tool, dart_sdk_info.version)
@@ -255,7 +381,13 @@ def _analyze(ctx, name, layout, sdk_inputs, own_paths, baseline):
     args.add("--dart", dart_sdk_info.dart)
     add_layout_args(args, staged)
     args.add("--stamp", stamp)
-    args.add("--fatal-infos")
+    args.add("--fatal-infos" if fatal_infos else "--no-fatal-infos")
+    if not fatal_warnings:
+        args.add("--no-fatal-warnings")
+    if ignore_plugins:
+        args.add("--ignore-plugins")
+    if fatal_plugins:
+        args.add("--fatal-plugins")
     if baseline != None:
         args.add("--baseline", baseline)
     args.add_all(own_paths, format_each = "src/%s", before_each = "--source")
@@ -546,18 +678,23 @@ def _format(ctx, name, layout, own_paths, language_version):
     check on every target above it, with nothing it reads changed.
 
     When `resolve_format_mode` selects in-process formatting, only
-    `runtime_files` are declared in `sdk_inputs`; when falling back to the
-    SDK's `dart format` CLI, `compile_files` are included as well.
+    `launch.sdk_inputs` (`dartaotruntime` when AOT, or `runtime_files` for
+    kernel) are declared; when falling back to the SDK's `dart format` CLI,
+    `compile_files` are included as well.
     """
     dart_sdk_info = ctx.toolchains[_TOOLCHAIN].dart_sdk_info
-    mismatch = kernel_sdk_mismatch_error(ctx.label, "_format_tool", ctx.attr._format_tool, dart_sdk_info.version)
-    if mismatch != None:
-        fail(mismatch)
+    launch = aot_tool_launch(ctx, "_format_tool", dart_sdk_info, dart_sdk_info.analyze_files)
+    is_aot = launch.executable != dart_sdk_info.dart
     mode = resolve_format_mode(dart_sdk_info.version, language_version)
-    sdk_transitive = [dart_sdk_info.runtime_files]
+    sdk_transitive = [launch.sdk_inputs]
     if not mode.in_process:
-        sdk_transitive = [dart_sdk_info.compile_files, dart_sdk_info.runtime_files]
-    sdk_inputs = depset(direct = [dart_sdk_info.dart], transitive = sdk_transitive)
+        sdk_transitive = [dart_sdk_info.compile_files, dart_sdk_info.runtime_files, launch.sdk_inputs]
+    elif not is_aot:
+        sdk_transitive = [dart_sdk_info.runtime_files]
+    sdk_direct = [f for f in launch.inputs if f != ctx.executable._format_tool]
+    if (not mode.in_process or not is_aot) and dart_sdk_info.dart not in sdk_direct:
+        sdk_direct.append(dart_sdk_info.dart)
+    sdk_inputs = depset(direct = sdk_direct, transitive = sdk_transitive)
     manifest = ctx.actions.declare_file(name + ".format_manifest")
     ctx.actions.write(
         output = manifest,
@@ -579,41 +716,46 @@ def _format(ctx, name, layout, own_paths, language_version):
     # formatter's `latestLanguageVersion` nor a staged config can answer instead.
     args.add("--language-version", mode.language_version)
     env = writable_home_env(dart_sdk_info.dart, stamp)
+    tools_direct = list(launch.inputs)
+    if not mode.in_process and dart_sdk_info.dart not in tools_direct:
+        tools_direct.append(dart_sdk_info.dart)
+    tools_transitive = [launch.runtime_files] + ([dart_sdk_info.runtime_files] if not mode.in_process else [])
     ctx.actions.run(
-        executable = dart_sdk_info.dart,
-        arguments = [ctx.executable._format_tool.path, args],
+        executable = launch.executable,
+        arguments = (["--old_gen_heap_size=512"] if is_aot else []) + launch.prefix + [args],
         inputs = depset(direct = [ctx.executable._format_tool, manifest], transitive = [staged.inputs, sdk_inputs]),
         tools = depset(
-            direct = [ctx.executable._format_tool, dart_sdk_info.dart],
-            transitive = [dart_sdk_info.runtime_files],
+            direct = tools_direct,
+            transitive = tools_transitive,
         ),
         outputs = [stamp, staged.dir],
         mnemonic = "DartFormat",
         progress_message = "Checking Dart formatting of %{label}",
         env = env,
-        execution_requirements = {
-            "supports-workers": "1",
-            "requires-worker-protocol": "proto",
-        },
+        execution_requirements = FORMAT_EXECUTION_REQUIREMENTS,
         toolchain = _TOOLCHAIN,
     )
     return struct(stamp = stamp, mode = mode, sdk_inputs = sdk_inputs, env = env, sdk_version = dart_sdk_info.version)
 
-def _analyze_summary_or_source(ctx, info, srcs, opts):
+def _analyze_summary_or_source(ctx, info, srcs, opts, get_staged, get_sdk_inputs):
     """Runs the summary-mode or source-mode analyze action.
 
     Args:
       ctx: The aspect context.
       info: The target's `DartInfo` closure.
-      srcs: `struct(name, staged, own, generated, own_paths)`: the
-        full-closure project layout and the target's own files, built once by
-        `_dart_analyze_aspect_impl`.
-      opts: `struct(sdk_inputs, sdk_version, config)`: the SDK inputs,
-        toolchain version and analysis config.
+      srcs: `struct(name, own, generated, own_paths, deps_complete)`: the
+        target's own files, built once by `_dart_analyze_aspect_impl`.
+      opts: `struct(sdk_version, config)`: the toolchain version and analysis
+        config.
+      get_staged: Zero-arg function returning the cached full-closure project
+        layout (`_analyze_stage_all`), built lazily only when source/fallback
+        mode runs.
+      get_sdk_inputs: Zero-arg function returning the SDK inputs depset for
+        stock SDK `dart analyze` fallback.
 
     Returns:
-      The tuple `(output, summary_mode, summary_staged)`: a depset holding the analysis output,
-      whether summary mode ran, and the summary-mode project layout, or `None` in source mode.
+      The tuple `(output, summary_mode)`: a depset holding the analysis output,
+      and whether summary mode ran.
     """
 
     # The SDK check is the analyzing toolchain's own: the same one the
@@ -626,21 +768,41 @@ def _analyze_summary_or_source(ctx, info, srcs, opts):
         _summaries_ready(ctx, info, has_own_lib, summary_files, srcs.deps_complete)
     )
     baseline = slice_target_baseline(ctx, srcs.name, opts.config, srcs.own_paths)
-    sdk_summary = _embedder_sdk_summary(ctx) or ctx.file._sdk_summary
+    embedder_sdk = _embedder_sdk_summary(ctx)
+    sdk_summary = embedder_sdk or ctx.file._sdk_summary
+    ignore_plugins = getattr(opts.config, "ignore_plugins", False)
+    fatal_plugins = getattr(opts.config, "fatal_plugins", False)
+    fatal_infos = getattr(opts.config, "fatal_infos", True)
+    fatal_warnings = getattr(opts.config, "fatal_warnings", True)
     if not summary_mode:
-        if fallback_summary_ready(info, opts.sdk_version, _embedder_sdk_summary(ctx)):
+        staged = get_staged()
+        if fallback_summary_ready(info, opts.sdk_version, embedder_sdk):
             return depset([analyze_summaries(
                 ctx,
                 srcs.name,
-                srcs.staged,
+                staged,
                 depset(),
                 depset(),
                 sdk_summary,
-                opts.sdk_inputs,
                 srcs.own_paths,
                 baseline,
-            )]), False, None
-        return depset([_analyze(ctx, srcs.name, srcs.staged, opts.sdk_inputs, srcs.own_paths, baseline)]), False, None
+                ignore_plugins = ignore_plugins,
+                fatal_plugins = fatal_plugins,
+                fatal_infos = fatal_infos,
+                fatal_warnings = fatal_warnings,
+            )]), False
+        return depset([_analyze(
+            ctx,
+            srcs.name,
+            staged,
+            get_sdk_inputs(),
+            srcs.own_paths,
+            baseline,
+            ignore_plugins = ignore_plugins,
+            fatal_plugins = fatal_plugins,
+            fatal_infos = fatal_infos,
+            fatal_warnings = fatal_warnings,
+        )]), False
 
     # Only the target's own files are staged: its dependencies come from
     # their summaries, so no closure is read and no closure edit reaches
@@ -667,12 +829,15 @@ def _analyze_summary_or_source(ctx, info, srcs, opts):
         _dependency_summaries(ctx),
         _dependency_digests(ctx),
         sdk_summary,
-        opts.sdk_inputs,
         srcs.own_paths,
         baseline,
-    )]), True, summary_staged
+        ignore_plugins = ignore_plugins,
+        fatal_plugins = fatal_plugins,
+        fatal_infos = fatal_infos,
+        fatal_warnings = fatal_warnings,
+    )]), True
 
-def _analyze_format_checks(ctx, info, srcs, opts, summary_staged):
+def _analyze_format_checks(ctx, info, srcs, opts):
     """Runs one format check per language version.
 
     Args:
@@ -683,25 +848,22 @@ def _analyze_format_checks(ctx, info, srcs, opts, summary_staged):
         ignored).
       opts: `struct(sdk_version, config, ...)`: the toolchain version and
         analysis config (extra fields ignored).
-      summary_staged: The summary-mode project layout, or None.
 
     Returns:
       The list of format-check outputs, one per language version, sorted by version.
     """
     by_version = _format_language_versions(info, srcs.own_paths)
-    if summary_staged != None and not srcs.generated:
-        format_staged = summary_staged
-    else:
-        format_staged = project_layout(
-            ctx,
-            opts.config,
-            [],
-            [srcs.own.values()],
-            srcs.own.values(),
-            srcs.name + ".format",
-            opts.sdk_version,
-            all_packages_named = False,
-        )
+    format_staged = project_layout(
+        ctx,
+        opts.config,
+        [],
+        [srcs.own.values()],
+        srcs.own.values(),
+        srcs.name + ".format",
+        opts.sdk_version,
+        all_packages_named = False,
+        format_options = True,
+    )
     return [
         _format(
             ctx,
@@ -843,31 +1005,38 @@ def _dart_analyze_aspect_impl(target, ctx):
 
     name = ctx.label.name + ".dart_analyze"
     config = ctx.attr._config[DartAnalysisConfigInfo]
-    sdk_version = ctx.toolchains[_TOOLCHAIN].dart_sdk_info.version
-    staged = _analyze_stage_all(ctx, info, entry, own, generated, name, sdk_version, config)
-
     dart_sdk_info = ctx.toolchains[_TOOLCHAIN].dart_sdk_info
+    sdk_version = dart_sdk_info.version
+    staged_cache = []
+    sdk_inputs_cache = []
 
-    # The analyzer and `dart fix` read the SDK's launcher, its analysis snapshots
-    # and its `lib/` sources, which is the analyze subset, plus `runtime_files`
-    # so the launcher can run the `.dill` runner tools (`analyze_runner`,
-    # `analyzer_summary`, `fix_runner`).
-    sdk_inputs = depset(
-        direct = [dart_sdk_info.dart],
-        transitive = [dart_sdk_info.analyze_files, dart_sdk_info.runtime_files],
-    )
+    def _get_staged():
+        if not staged_cache:
+            staged_cache.append(_analyze_stage_all(ctx, info, entry, own, generated, name, sdk_version, config))
+        return staged_cache[0]
+
+    def _get_sdk_inputs():
+        if not sdk_inputs_cache:
+            # Stock `dart analyze` (`analyze_runner`) and `dart fix` (`fix_runner`) read
+            # the SDK's launcher, its analysis snapshots and its `lib/` sources, which
+            # is the analyze subset, plus `runtime_files` so the launcher can run those
+            # `.dill` runner tools (`analyze_summaries` gets its SDK inputs from
+            # `aot_tool_launch` only when running a non-AOT tool).
+            sdk_inputs_cache.append(depset(
+                direct = [dart_sdk_info.dart],
+                transitive = [dart_sdk_info.analyze_files, dart_sdk_info.runtime_files],
+            ))
+        return sdk_inputs_cache[0]
 
     tags = getattr(ctx.rule.attr, "tags", [])
     groups = {}
     summary_mode = False
-    summary_staged = None
 
     # The values the analyze and format branches read travel together, so they
     # are structs built once here and passed down, rather than a parameter
     # per value.
     analyze_srcs = struct(
         name = name,
-        staged = staged,
         own = own,
         generated = generated,
         own_paths = own_paths,
@@ -880,16 +1049,17 @@ def _dart_analyze_aspect_impl(target, ctx):
         ),
     )
     analyze_opts = struct(
-        sdk_inputs = sdk_inputs,
         sdk_version = sdk_version,
         config = config,
     )
     if NO_ANALYZE_TAG not in tags:
-        groups["dart_analyze"], summary_mode, summary_staged = _analyze_summary_or_source(
+        groups["dart_analyze"], summary_mode = _analyze_summary_or_source(
             ctx,
             info,
             analyze_srcs,
             analyze_opts,
+            _get_staged,
+            _get_sdk_inputs,
         )
     format_checks = []
     if NO_FORMAT_TAG not in tags:
@@ -898,32 +1068,33 @@ def _dart_analyze_aspect_impl(target, ctx):
             info,
             analyze_srcs,
             analyze_opts,
-            summary_staged,
         )
         groups["dart_format"] = depset([c.stamp for c in format_checks])
 
-    # Write-back is limited to the target's own hand-written files, decided
-    # from Bazel's record of what each file is rather than from its name:
-    # `dart fix`'s built-in generated-file skip matches `*.g.dart` and nothing
-    # else, so a `.freezed.dart` part would otherwise be rewritten.
-    fix_mismatch = kernel_sdk_mismatch_error(ctx.label, "_fix_tool", ctx.attr._fix_tool, dart_sdk_info.version)
-    if fix_mismatch != None:
-        fail(fix_mismatch)
-    fixes, manifest = _analyze_fix_outputs(ctx, name, staged, own_paths, sdk_inputs, dart_sdk_info)
+    providers = []
+    if ctx.attr._fix_outputs[BuildSettingInfo].value:
+        # Write-back is limited to the target's own hand-written files, decided
+        # from Bazel's record of what each file is rather than from its name:
+        # `dart fix`'s built-in generated-file skip matches `*.g.dart` and nothing
+        # else, so a `.freezed.dart` part would otherwise be rewritten.
+        fix_mismatch = kernel_sdk_mismatch_error(ctx.label, "_fix_tool", ctx.attr._fix_tool, dart_sdk_info.version)
+        if fix_mismatch != None:
+            fail(fix_mismatch)
+        fixes, manifest = _analyze_fix_outputs(ctx, name, _get_staged(), own_paths, _get_sdk_inputs(), dart_sdk_info)
+        groups["dart_fix_fixes"] = depset([fixes])
+        groups["dart_fix_manifest"] = depset([manifest])
+        providers.append(DartFixOutputsInfo(fixes = fixes, manifest = manifest))
 
     return [
         OutputGroupInfo(
             dart_analyzer_summaries = summary_outputs,
-            dart_fix_fixes = depset([fixes]),
-            dart_fix_manifest = depset([manifest]),
             **groups
         ),
-        DartFixOutputsInfo(fixes = fixes, manifest = manifest),
         DartAnalysisModeInfo(
             summaries = summary_mode,
             format_checks = format_checks,
         ),
-    ]
+    ] + providers
 
 dart_analyze = aspect(
     implementation = _dart_analyze_aspect_impl,
@@ -943,6 +1114,11 @@ dart_analyze = aspect(
         "_split_summaries": attr.label(
             doc = "Build setting: analyze a target that only adds libraries to a package its dependency covers against that dependency's summary. Defaults to `//dart:analyzer_split_summaries`.",
             default = "//dart:analyzer_split_summaries",
+            providers = [BuildSettingInfo],
+        ),
+        "_fix_outputs": attr.label(
+            doc = "Build setting: declare `dart_fix` actions and output groups on the aspect. Defaults to `//dart:analyzer_fix_outputs`.",
+            default = "//dart:analyzer_fix_outputs",
             providers = [BuildSettingInfo],
         ),
         "_sdk_summary": attr.label(

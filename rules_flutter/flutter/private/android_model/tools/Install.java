@@ -343,7 +343,15 @@ public final class Install {
       List<String> cmd = new ArrayList<>(List.of("install-multiple", "-r", "-t", "-d"));
       if (!all) cmd.addAll(List.of("-p", pkg));
       for (String name : all ? new ArrayList<>(now.keySet()) : changed) cmd.add(splits.get(name).toString());
-      run(true, cmd.toArray(new String[0]));
+      try {
+        run(true, cmd.toArray(new String[0]));
+      } catch (Fail f) {
+        if (!f.getMessage().contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE")) throw f;
+        throw new Fail(f.getMessage().stripTrailing() + "\n\n" + pkg + " is installed on the device with another signing key (for example a build of"
+            + " `flutter run`, or one signed before this app's debug key changed). Android updates an app only with the key it was"
+            + " installed with. Uninstall it once, which deletes its data, and run again:\n  "
+            + String.join(" ", adb) + " uninstall " + pkg);
+      }
     }
     // One adb call writes the state (only after the install succeeded) and starts the app.
     StringBuilder sh = new StringBuilder();

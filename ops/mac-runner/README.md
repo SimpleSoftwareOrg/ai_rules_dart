@@ -16,7 +16,7 @@ minutes sends jobs to hosted macOS. Jobs from untrusted issues never take the Ma
 
 1. Register the runner (Settings > Actions > Runners > New self-hosted runner, macOS ARM64) in
    a folder on the SSD, with the label `ai-rules-mac`:
-   `./config.sh --url https://github.com/Mivr/ai_rules_dart --token <token> --labels ai-rules-mac`.
+   `./config.sh --url https://github.com/SimpleSoftwareOrg/ai_rules_dart --token <token> --labels ai-rules-mac`.
 2. From a checkout that stays (the heartbeat sets a repository variable, so its `gh` login must
    be a repository admin):
 
@@ -32,7 +32,7 @@ minutes sends jobs to hosted macOS. Jobs from untrusted issues never take the Ma
    leg), and the heartbeat kept `MAC_RUNNER_HEARTBEAT` fresh.
 3. Grant Full Disk Access to `~/gh-runner-launcher/runner-launcher` (System Settings > Privacy &
    Security > Full Disk Access), then run `install.sh` again to restart the service.
-4. Check: `gh variable get MAC_RUNNER_HEARTBEAT --repo Mivr/ai_rules_dart` changes every 2
+4. Check: `gh variable get MAC_RUNNER_HEARTBEAT --repo SimpleSoftwareOrg/ai_rules_dart` changes every 2
    minutes, and the runner shows Idle on the repository's Runners page.
 
 ### Why a launcher
@@ -62,9 +62,11 @@ from anything in the commit, and fails every other job:
   second field, to try one branch by push or dispatch without the list.
 
 Never: fork pull requests (their head repository is another), tags (no ruleset protects them,
-so release-gate runs on a tag stay on hosted macOS), other events on a branch, and the optlab
-study (`refs/heads/optlab/*`, pull requests from it, `optlab.yaml`), which runs on hosted
-runners only. A refused job fails; it does not fall back to hosted, so routes ask the same
+so release-gate runs on a tag stay on hosted macOS), other events on a branch, and the branches
+in the hook's `refused_refs` with pull requests from or into them: the optlab study
+(`refs/heads/optlab/*`) and `refs/heads/real-apps-gate`, where `real-apps.yaml` builds other
+people's apps; and the workflows in `refused_workflows` (`optlab.yaml`, `real-apps.yaml`) on any
+branch, main included. They run on hosted runners only. A refused job fails; it does not fall back to hosted, so routes ask the same
 questions first: `runner-route.yaml` sends a run here only when `ours` holds, with the list from
 the repository variable `MAC_RUNNER_ACTORS` that `heartbeat.sh` publishes from `allow-actors`
 when it changes. No list, or `none`: only main's runs.
@@ -119,7 +121,7 @@ Bazel servers and, only while the SSD has under 100 GB free, deletes caches olde
 - `ai-rules-agent`: both instances. The light agent roles (triage, design, design-review) of
   trusted issues, which `agent-run.yaml` accepts only for those roles with `trusted=true`.
 
-Add a label with `gh api -X POST repos/Mivr/ai_rules_dart/actions/runners/<id>/labels -f 'labels[]=<label>'`
+Add a label with `gh api -X POST repos/SimpleSoftwareOrg/ai_rules_dart/actions/runners/<id>/labels -f 'labels[]=<label>'`
 or at registration (`config.sh --labels`).
 
 ## Capacity

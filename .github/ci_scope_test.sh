@@ -28,7 +28,7 @@ expect() {
 expect "dart: flutter-only PR" dart 0 inert $'rules_flutter/flutter/defs.bzl\nrules_flutter/e2e/hello_world/BUILD.bazel\n.github/workflows/flutter-ci.yaml'
 expect "dart: release workflows" dart 0 inert $'.github/workflows/dart-release.yaml\n.github/workflows/auto-release.yaml\n.github/workflows/auto_release.sh\n.github/workflows/release_issue.sh\n.github/workflows/release_check.sh\n.github/release_token_test.py\n.github/workflows/dart-floor-pr.yaml\n.github/workflows/floor_pr.sh\n.github/workflows/floor_pr_test.sh'
 expect "dart: macos classifiers incl. legs" dart 0 inert $'.github/macos_relevance_legs.sh\n.github/macos_relevance_legs.txt\n.github/macos_relevance_legs_test.sh\n.github/macos_inert_paths.txt'
-expect "dart: ops and root notes" dart 0 inert $'ops/ci-runner/Dockerfile\nRELEASING.md\nREADME.md\n.bcr/metadata.json'
+expect "dart: ops and root notes" dart 0 inert $'ops/ci-runner/Dockerfile\nRELEASING.md\nREADME.md\nSECURITY.md\n.bcr/metadata.json'
 expect "dart: the agent pipeline" dart 0 inert $'.github/agents/policy.md\n.github/agents/review.md\n.github/workflows/agent-dispatch.yaml\n.github/workflows/agent-run.yaml\n.github/workflows/agent-review.yaml\n.github/workflows/runner-route.yaml'
 expect "flutter: the agent pipeline" flutter 0 inert $'.github/agents/implement.md\n.github/workflows/agent-dispatch.yaml\n.github/workflows/runner-route.yaml'
 expect "dart: another .github/agents neighbour stays relevant" dart 1 "relevant .github/agentsx/a.sh" ".github/agentsx/a.sh"
@@ -37,6 +37,7 @@ expect "dart: rules_dart docs BUILD.bazel is not inert" dart 1 "relevant rules_d
 expect "dart: rules_dart docs, ai-docs and notes are inert" dart 0 inert $'rules_dart/docs/ARCHITECTURE.md\nrules_dart/docs/adr/0001.md\nrules_dart/ai-docs/performance/kernel-closure.md\nrules_dart/ai-docs/performance/results/main_6d99c78.json\nrules_dart/README.md\nrules_dart/CONTRIBUTING.md\nrules_dart/tools/closed_outlines_survey.sh'
 expect "dart: ai-docs harness scripts are inert" dart 0 inert $'rules_dart/ai-docs/performance/harness/run.py\nrules_dart/ai-docs/performance/harness/restart/gen_package.py'
 expect "dart: a harness script with a change beside it stays relevant" dart 1 "relevant rules_dart/dart/defs.bzl" $'rules_dart/ai-docs/performance/harness/run.py\nrules_dart/dart/defs.bzl'
+expect "dart: release tooling stays relevant (dart-ci tests the tools folder, //release:release_test included)" dart 1 "relevant rules_dart/tools/release/bin/release.dart" $'rules_dart/tools/release/bin/release.dart\nRELEASING.md'
 expect "dart: another tools script stays relevant" dart 1 "relevant rules_dart/tools/other.sh" "rules_dart/tools/other.sh"
 expect "dart: an e2e README stays relevant" dart 1 "relevant rules_dart/e2e/closed_outlines/README.md" "rules_dart/e2e/closed_outlines/README.md"
 expect "dart: rules_dart LICENSE is not inert" dart 1 "relevant rules_dart/LICENSE" "rules_dart/LICENSE"
@@ -46,6 +47,7 @@ expect "dart: the classifier test" dart 1 "relevant .github/ci_scope_test.sh" ".
 expect "dart: shared CI scripts" dart 1 "relevant .github/scripts/ci_remote_cache.sh" ".github/scripts/ci_remote_cache.sh"
 expect "dart: a new top-level directory" dart 1 "relevant newdir/file" "newdir/file"
 expect "dart: the large-blob check" dart 0 inert ".github/large_blobs.sh" ".github/large_blobs_test.sh"
+expect "dart: the upgrade-entry check" dart 0 inert ".github/upgrade_entry.sh" ".github/upgrade_entry_test.sh"
 expect "dart: pre-commit config" dart 1 "relevant .pre-commit-config.yaml" ".pre-commit-config.yaml"
 expect "dart: nested README is not a top-level note" dart 1 "relevant rules_dart/dart/README.md" "rules_dart/dart/README.md"
 
@@ -56,7 +58,8 @@ expect "flutter: the survey script and rules_dart/.github" flutter 0 inert $'rul
 expect "flutter: rules_flutter/.github is not inert" flutter 1 "relevant rules_flutter/.github/scripts/with_resource_sampler.sh" "rules_flutter/.github/scripts/with_resource_sampler.sh"
 expect "flutter: dart workflows" flutter 0 inert $'.github/workflows/dart-ci.yaml\n.github/workflows/dart-full.yaml\n.github/workflows/flutter-full.yaml'
 expect "flutter: rules_flutter/docs BUILD is not inert" flutter 1 "relevant rules_flutter/docs/BUILD.bazel" "rules_flutter/docs/BUILD.bazel"
-expect "flutter: docs of both modules" flutter 0 inert $'rules_flutter/docs/android-model.md\nrules_flutter/README.md\nrules_dart/README.md\nCHANGELOG.md\nrules_dart/LICENSE'
+expect "flutter: docs of both modules" flutter 0 inert $'rules_flutter/docs/android-model.md\nrules_flutter/AGENTS.md\nrules_dart/README.md\nCHANGELOG.md\nrules_dart/LICENSE'
+expect "flutter: the README's provider tables are tested" flutter 1 "relevant rules_flutter/README.md" "rules_flutter/README.md"
 expect "flutter: release tooling" flutter 0 inert $'rules_dart/tools/release/lib/floor.dart\nrules_dart/tools/changelog/bin/x.dart\n.github/release.json'
 expect "flutter: rules_dart/dart is a dependency" flutter 1 "relevant rules_dart/dart/private/dart_kernel.bzl" $'rules_dart/docs/a.md\nrules_dart/dart/private/dart_kernel.bzl'
 expect "flutter: third_party is a dependency" flutter 1 "relevant rules_dart/third_party/dart_linter/x.dart" "rules_dart/third_party/dart_linter/x.dart"
@@ -70,6 +73,7 @@ expect "flutter: the classifier itself" flutter 1 "relevant .github/ci_scope.sh"
 expect "flutter: shared CI scripts" flutter 1 "relevant .github/scripts/ci_cache_report.sh" ".github/scripts/ci_cache_report.sh"
 expect "flutter: a new top-level directory" flutter 1 "relevant newdir/file" "newdir/file"
 expect "flutter: the large-blob check" flutter 0 inert ".github/large_blobs.sh" ".github/large_blobs_test.sh"
+expect "flutter: the upgrade-entry check" flutter 0 inert ".github/upgrade_entry.sh" ".github/upgrade_entry_test.sh"
 expect "flutter: pre-commit config" flutter 1 "relevant .pre-commit-config.yaml" ".pre-commit-config.yaml"
 
 # --- flutter-others: what only Apple jobs can see is inert for the Android, example, web and Windows legs ---
@@ -79,14 +83,15 @@ for f in flutter/private/swiftpm_translate.bzl flutter/private/flutter_pub_apple
   expect "others: $f is seen by every platform" flutter-others 1 "relevant rules_flutter/$f" $'rules_flutter/e2e/ios_spm/a\n'"rules_flutter/$f"
 done
 expect "others: an Apple workspace is still relevant for flutter" flutter 1 "relevant rules_flutter/e2e/ios_spm/pubspec.yaml" "rules_flutter/e2e/ios_spm/pubspec.yaml"
+expect "others: the README is read by a unit test only" flutter-others 0 inert "rules_flutter/README.md"
 expect "others: the workflow itself" flutter-others 1 "relevant .github/workflows/flutter-ci.yaml" ".github/workflows/flutter-ci.yaml"
 # The evidence: the legs that skip on this answer name none of the listed workspaces.
 if [ -f "$here/workflows/flutter-ci.yaml" ]; then
   hits="$(awk '/^  [a-z0-9-]+:$/ { job = $1 } job ~ /^e2e-(linux-(android|examples|integration)|windows):$/ && $0 !~ /^ *#/ && /e2e\/(ios_|macos_example|apple_pin)|ios_bundle|swiftpm/ { print job, $0 }' "$here/workflows/flutter-ci.yaml")"
   if [ -z "$hits" ]; then PASS=$((PASS + 1)); else FAILS=$((FAILS + 1)); echo "FAIL a leg that skips for Apple-only changes uses one of their paths: $hits"; fi
-  # And those legs, no others, wait for the answer.
+  # And those legs, no others, wait for the answer (e2e-windows runs on no pull request, where the answer is given).
   legs="$(awk '/^  [a-z0-9-]+:$/ { job = $1 } /^    if: .*outputs\.others != / { print job }' "$here/workflows/flutter-ci.yaml" | sort | tr '\n' ' ')"
-  if [ "$legs" = "e2e-linux-android: e2e-linux-examples: e2e-linux-integration: e2e-windows: " ]; then PASS=$((PASS + 1)); else FAILS=$((FAILS + 1)); echo "FAIL the legs gated on outputs.others are: $legs"; fi
+  if [ "$legs" = "e2e-linux-android: e2e-linux-examples: e2e-linux-integration: " ]; then PASS=$((PASS + 1)); else FAILS=$((FAILS + 1)); echo "FAIL the legs gated on outputs.others are: $legs"; fi
 fi
 
 expect "flutter: module compiler unit tests only" flutter 0 inert $'rules_dart/dart/private/tools/module_compiler_test.dart\nrules_dart/dart/private/tools/module_closure_test.dart'
@@ -173,10 +178,35 @@ fi
 #    - the literals `*.md`, `ai-docs`, `"docs/` and the survey script in rules_dart's BUILD/.bzl/e2e.yaml/*.sh.
 #    Allowlist (each is a synthetic tree or a manual tool, never a CI input): the probe repository of yaml2json_probe.bzl,
 #    the release tool and its tests (they edit a temporary checkout), the inventory test's fake tree, the swiftpm test's
-#    fake package, floor_pr_test.sh's fake output, and the manual perf harness under rules_flutter/ai-docs.
+#    fake package, floor_pr_test.sh's fake output, the manual perf harness under rules_flutter/ai-docs, and
+#    gradle_plugins_doc_test.sh and android_pin_workflow_doc_test.sh, pre-commit hooks that compare
+#    docs/android-model.md with the pin's list of Gradle plugins and the e2e example workflow (the
+#    pre-commit job runs on every change, whatever the scope). Also the scripts that name
+#    docs/upgrading.md, inert for both modules themselves: the upgrade-entry check, its test, and the release notes.
 # The agent workflows (.github/workflows/agent-*.yaml) are left out of the scan: they hand the
 # agent instructions in .github/agents/*.md to a model at run time, and no job of dart-ci.yaml
 # or flutter-ci.yaml reads those files, so a change to them is rightly inert for both modules.
+# names_relevant_md <repo root> <names file> <path:line:text>: whether a BUILD line the glob check matched names
+# Markdown only by label, each a tracked file no module calls inert (rules_flutter/README.md, which a test reads), and
+# holds no glob: then it takes in no docs. `//:X.md` and `//pkg:X.md` are from the module root, others from the line's
+# directory.
+names_relevant_md() {
+  local r="$1" names="$2" hit="$3" file dir mod tok path found=1
+  file="${hit%%:*}"; dir="$(dirname "$file")"; mod="${file%%/*}"
+  printf '%s\n' "$hit" | grep -qE 'glob\(|"(\*\*?|\*\*/\*)"' && return 1
+  for tok in $(printf '%s\n' "$hit" | grep -oE '"[^" ]*\.md"' | tr -d '"'); do
+    case "$tok" in
+      //*) path="$mod/${tok#//}"; path="${path/://}"; path="${path//\/\//\/}" ;;
+      :*) path="$dir/${tok#:}" ;;
+      *) path="$dir/$tok" ;;
+    esac
+    git -C "$r" ls-files --error-unmatch "$path" >/dev/null 2>&1 || return 1
+    ! grep -qFx "$path" "$names" || return 1
+    found=0
+  done
+  return "$found"
+}
+
 inert_reference_hits() {
   local r="$1" names bare quoted hits="" mod d
   names="$(mktemp)"; bare="$(mktemp)"; quoted="$(mktemp)"
@@ -185,7 +215,10 @@ inert_reference_hits() {
       *.md | */ai-docs/* | */docs/*.md | rules_dart/tools/closed_outlines_survey.sh) ;;
       *) continue ;;
     esac
-    for m in dart flutter; do
+    # rules_dart never reads rules_flutter, so a rules_flutter path is a name only when Flutter calls it inert.
+    local mods="dart flutter"
+    case "$f" in rules_flutter/*) mods=flutter ;; esac
+    for m in $mods; do
       if printf '%s\n' "$f" | bash "$script" "$m" >/dev/null 2>&1; then
         printf '%s\n' "$f"
         # the path from the module root, and a module's top-level note by its bare name
@@ -198,16 +231,17 @@ inert_reference_hits() {
   # bare top-level notes: "<module>/<NAME>.md" -> NAME.md, searched inside <module>/ and .github/ only
   sed -e 's/.*/"&"/' "$names.paths" >"$quoted"; sed -e "s/.*/'&'/" "$names.paths" >>"$quoted"
   local nocomment='^[^:]*:[0-9]+:\s*(#|//)'
-  hits="$(git -C "$r" ls-files '*BUILD' '*BUILD.bazel' '*e2e.yaml' '*.sh' '.github/workflows/*.yaml' ':!:rules_dart/third_party' ':!:.github/workflows/agent-*.yaml' ':!:.github/ci_scope_test.sh' ':!:.github/macos_relevance_test.sh' ':!:.github/macos_relevance_legs_test.sh' ':!:.github/workflows/macos_skip_test.sh' ':!:.github/workflows/push_skip_test.sh' ':!:.github/workflows/floor_pr_test.sh' ':!:rules_dart/.github/workflows/release_gate_test.sh' ':!:rules_flutter/.github/workflows/release_gate_test.sh' ':!:ops/*' | (cd "$r" && xargs grep -nHF -f "$names.paths" 2>/dev/null) | grep -vE "$nocomment" || true)"
+  hits="$(git -C "$r" ls-files '*BUILD' '*BUILD.bazel' '*e2e.yaml' '*.sh' '.github/workflows/*.yaml' ':!:rules_dart/third_party' ':!:.github/workflows/agent-*.yaml' ':!:.github/ci_scope_test.sh' ':!:.github/macos_relevance_test.sh' ':!:.github/macos_relevance_legs_test.sh' ':!:.github/workflows/macos_skip_test.sh' ':!:.github/workflows/push_skip_test.sh' ':!:.github/workflows/floor_pr_test.sh' ':!:rules_dart/.github/workflows/release_gate_test.sh' ':!:rules_flutter/.github/workflows/release_gate_test.sh' ':!:rules_flutter/flutter/private/android_model/testing/gradle_plugins_doc_test.sh' ':!:rules_flutter/flutter/private/android_model/testing/android_pin_workflow_doc_test.sh' ':!:ops/*' ':!:.github/upgrade_entry*.sh' ':!:.github/workflows/release_prep*.sh' | (cd "$r" && xargs grep -nHF -f "$names.paths" 2>/dev/null) | grep -vE "$nocomment" || true)"
   for mod in $(git -C "$r" ls-files | grep -E '^rules_[a-z]+/[^/]+\.md$' | cut -d/ -f1 | sort -u); do
-    git -C "$r" ls-files "$mod/*.md" | grep -E "^$mod/[^/]+\.md$" | sed "s#^$mod/##" >"$bare"
+    git -C "$r" ls-files "$mod/*.md" | grep -E "^$mod/[^/]+\.md$" | { grep -Fxf "$names" || true; } | sed "s#^$mod/##" >"$bare"
     hits="$hits
 $(git -C "$r" ls-files "$mod/*BUILD" "$mod/*BUILD.bazel" "$mod/*e2e.yaml" "$mod/*.sh" ".github/*.sh" ".github/workflows/*.yaml" ':!:rules_dart/third_party' ':!:.github/workflows/agent-*.yaml' ':!:.github/ci_scope_test.sh' ':!:.github/workflows/floor_pr_test.sh' ':!:*release_gate_test.sh' ':!:*_test.sh' | (cd "$r" && xargs grep -nHwF -f "$bare" 2>/dev/null) | grep -vE "$nocomment" || true)"
   done
   hits="$hits
 $(git -C "$r" ls-files '*.bzl' ':!:rules_dart/third_party' ':!:rules_flutter/flutter/tests/swiftpm_package_test.bzl' | (cd "$r" && xargs grep -nHF -f "$quoted" 2>/dev/null) | grep -vE "$nocomment" || true)"
+  # .github/old_links_test.py reads the SECURITY.md files, but runs in dart-ci's unconditional `pre-commit` job.
   hits="$hits
-$(git -C "$r" ls-files 'rules_*/*.dart' 'rules_*/*.py' '.github/*.py' ':!:rules_dart/third_party' ':!:rules_flutter/third_party' ':!:rules_dart/tools/release/*' ':!:rules_dart/tools/inventory/test/subsystems_test.dart' ':!:rules_flutter/ai-docs/performance/harness/*' | (cd "$r" && xargs grep -nHE "ai-docs|\.md['\"\`]|\*\.md|closed_outlines_survey" 2>/dev/null; cd "$r" && git ls-files 'rules_*/*.dart' 'rules_*/*.py' ':!:rules_dart/third_party' ':!:rules_flutter/third_party' ':!:rules_dart/tools/release/*' ':!:rules_dart/tools/inventory/test/subsystems_test.dart' ':!:rules_flutter/ai-docs/performance/harness/*' | xargs grep -nHF -f "$names.paths" 2>/dev/null) | grep -vE "$nocomment" || true)"
+$(git -C "$r" ls-files 'rules_*/*.dart' 'rules_*/*.py' '.github/*.py' ':!:.github/ci_select*.py' ':!:.github/old_links_test.py' ':!:rules_dart/third_party' ':!:rules_flutter/third_party' ':!:rules_dart/tools/release/*' ':!:rules_dart/tools/inventory/test/subsystems_test.dart' ':!:rules_flutter/ai-docs/performance/harness/*' | (cd "$r" && xargs grep -nHE "ai-docs|\.md['\"\`]|\*\.md|closed_outlines_survey" 2>/dev/null; cd "$r" && git ls-files 'rules_*/*.dart' 'rules_*/*.py' ':!:rules_dart/third_party' ':!:rules_flutter/third_party' ':!:rules_dart/tools/release/*' ':!:rules_dart/tools/inventory/test/subsystems_test.dart' ':!:rules_flutter/ai-docs/performance/harness/*' | xargs grep -nHF -f "$names.paths" 2>/dev/null) | grep -vE "$nocomment" || true)"
   # a glob in the BUILD file of a directory that holds an inert path, or contains one
   git -C "$r" ls-files | grep -v '^\.github/ci_scope_fixtures/' | while IFS= read -r f; do
     case "$f" in *.md | */ai-docs/* | */docs/*.md | rules_dart/tools/closed_outlines_survey.sh) ;; *) continue ;; esac
@@ -218,6 +252,8 @@ $(git -C "$r" ls-files 'rules_*/*.dart' 'rules_*/*.py' '.github/*.py' ':!:rules_
     for b in BUILD BUILD.bazel; do
       [ -f "$r/$d/$b" ] && grep -nHE 'glob\(\s*\[?\s*"(\*\*?|\*\*/\*)"|^\s*"(\*\*?|\*\*/\*)",?\s*$|\.md"' "$r/$d/$b" | grep -vE "$nocomment" | sed "s#^$r/##" || true
     done
+  done | while IFS= read -r hit; do
+    names_relevant_md "$r" "$names" "$hit" || printf '%s\n' "$hit"
   done >"$names.globs"
   hits="$hits
 $(cat "$names.globs")
@@ -262,6 +298,8 @@ if command -v git >/dev/null 2>&1 && [ -n "$root" ]; then
   expect_loud "shell script naming a doc" "rules_dart/tools/run.sh=cat docs/g.md"
   expect_loud "bzl naming a doc as a string" "rules_dart/dart/x.bzl=_DOC = \"docs/g.md\""
   expect_quiet "bzl docstring mentioning a doc" "rules_dart/dart/x.bzl=_DOC = \"see docs/g.md for details\""
+  expect_quiet "labels of the README a Flutter test reads" "rules_flutter/README.md=n" "rules_flutter/docs/x.md=n" "rules_flutter/BUILD.bazel=exports_files([\"README.md\"])" "rules_flutter/docs/BUILD.bazel=filegroup(name = \"d\", srcs = [\"//:README.md\"])"
+  expect_loud "label of an inert Flutter note" "rules_flutter/AGENTS.md=n" "rules_flutter/docs/x.md=n" "rules_flutter/docs/BUILD.bazel=filegroup(name = \"d\", srcs = [\"//:AGENTS.md\"])"
 fi
 
 # --- lint: the ban-list lint reads the sources of both modules -----------------------------------
@@ -314,6 +352,27 @@ PY
 fi
 grep -q 'ops-tests' "$here/workflows/dart-ci.yaml" && sed -n '/^  conclusion:/,/runs-on/p' "$here/workflows/dart-ci.yaml" | grep -q -- '- ops-tests' \
   && PASS=$((PASS + 1)) || { FAILS=$((FAILS + 1)); echo "FAIL ops: ops-tests is not in the conclusion job's needs"; }
+
+# --- custom-release: e2e/custom_release runs on a pull request unless every path is known not to reach it ---
+expect "custom: docs, other workspaces, Apple-only files and CI tests" custom-release 0 inert $'rules_flutter/docs/flutter-sdk-versions.md
+rules_flutter/e2e/hello_world/BUILD.bazel
+rules_flutter/e2e/smoke/MODULE.bazel
+rules_flutter/e2e/ios_spm/a
+rules_dart/e2e/smoke/BUILD.bazel
+.github/ci_scope_test.sh
+.github/workflows/ci_parts_test.py
+.github/workflows/dart-ci.yaml'
+for f in rules_flutter/e2e/custom_release/MODULE.bazel rules_flutter/e2e/_overlay_tests/a rules_flutter/MODULE.bazel rules_dart/MODULE.bazel \
+  rules_flutter/flutter/private/flutter_assets_tool_repo.bzl rules_flutter/flutter/private/assets_tool/main.dart rules_flutter/flutter/private/download.bzl \
+  rules_dart/dart/private/module_compiler.bzl rules_dart/dart/private/tools/module_compiler.dart rules_flutter/flutter/private/new_file.bzl \
+  rules_flutter/docs/BUILD.bazel .github/workflows/flutter-ci.yaml .github/scripts/e2e_with_fetch_retry.sh .github/ci_scope.sh rules_flutter/e2e/top_level_file; do
+  expect "custom: $f reaches it" custom-release 1 "relevant $f" $'rules_flutter/e2e/hello_world/a
+'"$f"
+done
+if [ -f "$here/workflows/flutter-ci.yaml" ]; then
+  # The step asks this question and runs unless the answer is inert.
+  if grep -q 'bash "$scope" custom-release' "$here/workflows/flutter-ci.yaml" && grep -q "outputs.custom_release != 'false'" "$here/workflows/flutter-ci.yaml"; then PASS=$((PASS + 1)); else FAILS=$((FAILS + 1)); echo "FAIL flutter-ci.yaml does not gate e2e/custom_release on ci_scope.sh custom-release"; fi
+fi
 
 # --- both modules read the same diff differently ------------------------------------------------
 expect "both: a rules_flutter-only PR is inert for dart, relevant for flutter" dart 0 inert "rules_flutter/flutter/a.bzl"

@@ -15,6 +15,14 @@ _FLAG = str(Label("//flutter:test_assets"))
 def _bundles(env):
     return [a for a in analysistest.target_actions(env) if a.mnemonic == "FlutterAssets"]
 
+def _framework_shaders(action):
+    # The tree `--framework-shaders` names, or None.
+    argv = action.argv
+    for i, arg in enumerate(argv[:-1]):
+        if arg == "--framework-shaders":
+            return argv[i + 1]
+    return None
+
 def _tree_basenames(env):
     return [f.basename for f in analysistest.target_under_test(env)[OutputGroupInfo].test_assets.to_list()]
 
@@ -40,16 +48,26 @@ def _own_tree_test_impl(ctx):
     return analysistest.end(env)
 
 def _default_test_impl(ctx):
-    """Without the flag, a pubspec-less test bundles its own tree."""
+    """Without the flag, a pubspec-less test bundles its own tree, copying the framework's shaders."""
     env = analysistest.begin(ctx)
-    asserts.equals(env, 1, len(_bundles(env)))
+    bundles = _bundles(env)
+    asserts.equals(env, 1, len(bundles))
     asserts.equals(env, ["_default_assets_test_flutter_assets"], _tree_basenames(env))
+    if bundles:
+        # The shared shader tree is an input and named as one: #370.
+        shaders = [f for f in bundles[0].inputs.to_list() if f.basename == "tester_shaders_flutter_assets"]
+        asserts.equals(env, 1, len(shaders))
+        if shaders:
+            asserts.equals(env, shaders[0].path, _framework_shaders(bundles[0]))
     return analysistest.end(env)
 
 def _shared_rule_test_impl(ctx):
-    """`flutter_test_assets` registers one bundle and provides its tree."""
+    """`flutter_test_assets` registers one bundle, compiling its shaders, and provides its tree."""
     env = analysistest.begin(ctx)
-    asserts.equals(env, 1, len(_bundles(env)))
+    bundles = _bundles(env)
+    asserts.equals(env, 1, len(bundles))
+    if bundles:
+        asserts.equals(env, None, _framework_shaders(bundles[0]))
     asserts.equals(
         env,
         ["_shared_test_assets_flutter_assets"],

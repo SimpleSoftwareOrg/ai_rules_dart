@@ -1,10 +1,12 @@
-"""Tests that `exe` and `aot-snapshot` compiles run the AOT compile wrapper.
+"""Tests that compile actions run the AOT compile wrapper and fall back cleanly.
 
-The `DartKernel` (`gen_kernel`) and `DartCompile` actions of an `exe` or
-`aot-snapshot` `dart_binary` start the prebuilt AOT snapshot of the wrapper
-under `dartaotruntime`, instead of the VM parsing and JIT-compiling
-`app_jit_snapshot.dart` on every action. A `jit-snapshot` binary keeps running
-the tool from source, so its training action's argv is as it always was.
+The `DartKernel` (`gen_kernel`), `DartCompile`, and `DartJitSnapshot` actions
+of a `dart_binary` start the prebuilt AOT snapshot of the wrapper under
+`dartaotruntime` by default, instead of the VM parsing and JIT-compiling
+`app_jit_snapshot.dart` on every action. When `use_compile_wrapper = False`
+(as on the bootstrap `//dart/private/tools:compile_wrapper` target itself),
+the actions fall back to running `app_jit_snapshot.dart` from source under
+the VM with a `--packages=` config.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
@@ -20,11 +22,11 @@ _POSIX_ONLY = select({
     "//conditions:default": [],
 })
 
-def _argv_for(env, mnemonic):
-    """The argv of the target's action with `mnemonic`, or None if absent."""
+def _action_for(env, mnemonic):
+    """The target's action with `mnemonic`, or None if absent."""
     for action in analysistest.target_actions(env):
         if action.mnemonic == mnemonic:
-            return action.argv
+            return action
     return None
 
 def _from_source(argv):
@@ -34,18 +36,27 @@ def _from_source(argv):
 def _wrapper_test_impl(ctx):
     env = analysistest.begin(ctx)
     for mnemonic in ctx.attr.mnemonics:
-        argv = _argv_for(env, mnemonic)
-        if argv == None:
+        action = _action_for(env, mnemonic)
+        if action == None:
             asserts.true(env, False, "expected a %s action" % mnemonic)
             continue
+        argv = action.argv
+        input_basenames = [f.basename for f in action.inputs.to_list()]
         if ctx.attr.aot:
             asserts.true(env, argv[0].endswith("/dartaotruntime"), "%s must run under dartaotruntime: %s" % (mnemonic, argv))
             asserts.true(env, argv[1].endswith("/compile_wrapper.aot"), "%s must start the AOT wrapper: %s" % (mnemonic, argv))
             asserts.false(env, _from_source(argv), "%s must not run %s from source: %s" % (mnemonic, _ENTRY, argv))
+            asserts.true(env, "compile_wrapper.aot" in input_basenames, "%s must take compile_wrapper.aot in inputs: %s" % (mnemonic, input_basenames))
+            asserts.false(env, _ENTRY in input_basenames, "%s must keep %s out of inputs: %s" % (mnemonic, _ENTRY, input_basenames))
+            asserts.false(env, "comma_patch.dart" in input_basenames, "%s must keep comma_patch.dart out of inputs: %s" % (mnemonic, input_basenames))
+            if mnemonic == "DartJitSnapshot":
+                asserts.true(env, "dart" in input_basenames, "DartJitSnapshot must keep dart in inputs for training: %s" % input_basenames)
         else:
             asserts.false(env, argv[0].endswith("/dartaotruntime"), "%s must keep running the VM: %s" % (mnemonic, argv))
             asserts.true(env, _from_source(argv), "%s must keep running %s from source: %s" % (mnemonic, _ENTRY, argv))
             asserts.true(env, argv[1].startswith("--packages="), "%s keeps its `--packages` argument: %s" % (mnemonic, argv))
+            asserts.true(env, _ENTRY in input_basenames, "%s must take %s in inputs: %s" % (mnemonic, _ENTRY, input_basenames))
+            asserts.false(env, "compile_wrapper.aot" in input_basenames, "%s must not take compile_wrapper.aot in inputs: %s" % (mnemonic, input_basenames))
     return analysistest.end(env)
 
 _wrapper_test = analysistest.make(
@@ -63,21 +74,24 @@ def compile_wrapper_test_suite(name):
       name: Aggregating `test_suite` target name.
     """
     tests = []
-    for mode, aot, mnemonics in [
-        ("exe", True, ["DartKernel", "DartCompile"]),
-        ("aot-snapshot", True, ["DartKernel", "DartCompile"]),
-        ("jit-snapshot", False, ["DartKernel", "DartJitSnapshot"]),
+    for label, mode, use_wrapper, aot, mnemonics in [
+        ("exe", "exe", True, True, ["DartKernel", "DartCompile"]),
+        ("aot_snapshot", "aot-snapshot", True, True, ["DartKernel", "DartCompile"]),
+        ("jit_snapshot", "jit-snapshot", True, True, ["DartKernel", "DartJitSnapshot"]),
+        ("jit_snapshot_source", "jit-snapshot", False, False, ["DartKernel", "DartJitSnapshot"]),
+        ("aot_snapshot_source", "aot-snapshot", False, False, ["DartKernel", "DartCompile"]),
     ]:
-        fixture = "compile_wrapper_%s_fixture" % mode.replace("-", "_")
+        fixture = "compile_wrapper_%s_fixture" % label
         dart_binary(
             name = fixture,
             compile_mode = mode,
             main = "//dart/private/tools:noop.dart",
             # The wrapper runs the source path's front end; a modular build links kernels instead.
             modular_kernel = False,
+            use_compile_wrapper = use_wrapper,
             tags = ["manual"],
         )
-        test = "compile_wrapper_%s_test" % mode.replace("-", "_")
+        test = "compile_wrapper_%s_test" % label
         _wrapper_test(
             name = test,
             size = "small",
@@ -87,4 +101,13 @@ def compile_wrapper_test_suite(name):
             target_under_test = ":" + fixture,
         )
         tests.append(":" + test)
+    _wrapper_test(
+        name = "compile_wrapper_bootstrap_test",
+        size = "small",
+        aot = False,
+        mnemonics = ["DartKernel", "DartCompile"],
+        target_compatible_with = _POSIX_ONLY,
+        target_under_test = "//dart/private/tools:compile_wrapper",
+    )
+    tests.append(":compile_wrapper_bootstrap_test")
     native.test_suite(name = name, tests = tests)

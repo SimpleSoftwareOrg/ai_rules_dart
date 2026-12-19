@@ -179,7 +179,7 @@ def swiftpm_generated_modulemap_content(module_name, umbrella_header, public_dir
     lines.append("}")
     return "\n".join(lines) + "\n"
 
-def swiftpm_render_clang_library(lib):
+def swiftpm_render_clang_library(lib, version_checks = []):
     """Render one C-family target's `cc_library`/`objc_library`.
 
     The library carries the public headers in `hdrs` and the private
@@ -213,6 +213,8 @@ def swiftpm_render_clang_library(lib):
             same way); `struct(text, platforms)` C-family, C++, link option,
             public include, target-local include and dependency entries;
             the manual-tag list.
+        version_checks: Optional check labels appended to `implementation_deps`
+            (each carries an empty `CcInfo`).
 
     Returns:
         The rule text (the caller loads `swift_interop_hint` when the
@@ -264,7 +266,7 @@ def swiftpm_render_clang_library(lib):
     # the target's headers are inputs of the compile, and `copts` names its response file.
     implementation_deps = ([":{name}_private_headers".format(name = lib.library_name)] if lib.private_includes else []) + (
         [":{name}_module_maps".format(name = lib.library_name)] if with_maps else []
-    )
+    ) + list(version_checks)
     if implementation_deps:
         lines.append("    implementation_deps = [{items}],".format(items = ", ".join([repr(item) for item in implementation_deps])))
     deps = swiftpm_render_list_attr("deps", [], lib.deps)

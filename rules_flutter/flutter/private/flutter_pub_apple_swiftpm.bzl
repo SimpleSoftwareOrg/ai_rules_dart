@@ -14,10 +14,10 @@ that reaches it fails. A `binary` target becomes an alias of the xcframework imp
 repository (`swiftpm_binary.bzl`).
 """
 
-load(":swiftpm_binary.bzl", "swiftpm_binary_alias_block", "swiftpm_binary_source_free_build")
+load(":swiftpm_binary.bzl", "swiftpm_binary_alias_block", "swiftpm_binary_source_free_build", "swiftpm_binary_source_unused")
 load(":swiftpm_clang.bzl", "swiftpm_clang_module_spec", "swiftpm_generated_modulemap_content")
 load(":swiftpm_paths.bzl", "swiftpm_join_path", "swiftpm_normalize_relative_path")
-load(":swiftpm_resources.bzl", "swiftpm_resource_contribution", "swiftpm_resource_plan")
+load(":swiftpm_resources.bzl", "swiftpm_clang_accessor", "swiftpm_resource_contribution", "swiftpm_resource_plan")
 load(":swiftpm_translate.bzl", "swiftpm_c99name", "swiftpm_emit_build")
 
 visibility(["//flutter/...", "//tests/..."])
@@ -26,6 +26,8 @@ visibility(["//flutter/...", "//tests/..."])
 _APPLE_PLATFORMS = ["ios", "macos"]
 
 _UNSUPPORTED_LOAD = "load(\"@rules_flutter//flutter/private:swiftpm_unsupported.bzl\", \"swiftpm_unsupported\")"
+
+_OBJC_LIBRARY_LOAD = "load(\"@rules_cc//cc:objc_library.bzl\", \"objc_library\")"
 
 _SETTING_KINDS = {
     "define": "define",
@@ -89,6 +91,9 @@ def swiftpm_model_reached_packages(model):
     for plugin in model["plugins"].values():
         for product in plugin["products"]:
             stack.append((product["package"], product["name"], True))
+    for identity, products in model.get("extra_products", {}).items():
+        for product in products:
+            stack.append((identity, product, True))
 
     # A target pushes its deps once, when first reached, so the pops are bounded by the pushes.
     deps = 0
@@ -135,6 +140,33 @@ def swiftpm_model_product_deps(model):
             repo = swiftpm_model_repo_name(identity, packages[identity]["source"]["sha256"])
             deps[identity + ":" + product["name"]] = "@{}//:{}".format(repo, product["name"])
     return deps
+
+def swiftpm_model_hub_products(model):
+    """The `@<hub>//spm/<identity>:<product>` alias map a model implies.
+
+    Args:
+        model: The decoded and validated `swiftpm_model.json`.
+
+    Returns:
+        A dict of `<identity>` to `{<product>: "@swift_<identity>_<sha256>//:<product>"}` for
+        every reached package and its products.
+    """
+    reached = swiftpm_model_reached_packages(model)
+    packages = model["packages"]
+    out = {}
+    for identity in sorted(reached.keys()):
+        pkg = packages[identity]
+        repo = swiftpm_model_repo_name(identity, pkg["source"]["sha256"])
+        source_unused = swiftpm_binary_source_unused(pkg, reached[identity])
+        products = {}
+        for product in sorted(pkg["products"].keys()):
+            members = pkg["products"][product]
+            if source_unused and [m for m in members if pkg["targets"][m]["kind"] != "binary"]:
+                continue
+            products[product] = "@{}//:{}".format(repo, product)
+        if products:
+            out[identity] = products
+    return out
 
 def swiftpm_model_dep_packages(package):
     """The identities of the other packages one package's targets depend on.
@@ -292,7 +324,7 @@ def _generated_map(identity, name, adapted, files, umbrella):
     header = umbrella if umbrella else spec.umbrella_header
     return (spec.module_map, swiftpm_generated_modulemap_content(module, header, spec.include_dir, files.public_hdrs))
 
-def swiftpm_model_package_build(identity, package, dep_repos, private_headers, resource_files = {}, binary_repos = {}, reached_targets = [], source_unused = False):
+def swiftpm_model_package_build(identity, package, dep_repos, private_headers, resource_files = {}, binary_repos = {}, reached_targets = [], source_unused = False, version_checks = []):
     """The BUILD text and generated files of one model package.
 
     Args:
@@ -305,6 +337,7 @@ def swiftpm_model_package_build(identity, package, dep_repos, private_headers, r
         binary_repos: A dict of the name of each reached binary target to its repository name.
         reached_targets: The names of the package's reached targets (read when `source_unused`).
         source_unused: True when every reached target is binary: the BUILD holds the aliases only.
+        version_checks: Optional check labels attached to each source target.
 
     Returns:
         `struct(ok, error, text, files)`: `files` is a dict of package-relative path to content (the
@@ -323,6 +356,7 @@ def swiftpm_model_package_build(identity, package, dep_repos, private_headers, r
     modes = []
     resource_blocks = []
     resource_loads = []
+    macos_resource_refusals = {}
     for name in sorted(targets.keys()):
         target = targets[name]
         if target["kind"] == "binary":
@@ -344,6 +378,10 @@ def swiftpm_model_package_build(identity, package, dep_repos, private_headers, r
             generated.update(contribution.files)
             resource_blocks += contribution.blocks
             resource_loads += [text for text in contribution.loads if text not in resource_loads]
+            if plan.bundle:
+                macos_resource_refusals[name] = (
+                    "{who} has resource bundle {bundle}, which is not supported on macOS yet (see #566)"
+                ).format(who = _who(identity, name), bundle = repr(plan.bundle))
         names.append(name)
         adapted[name] = _adapt_target(name, target, traits)
         modes += _language_modes(target)
@@ -353,7 +391,12 @@ def swiftpm_model_package_build(identity, package, dep_repos, private_headers, r
             made = _generated_map(identity, name, adapted[name], files, _umbrella_in_public(target))
             if made:
                 generated[made[0]] = made[1]
-    edges = {name: _edges(identity, adapted[name], dep_repos) for name in names}
+    edges = {}
+    for name in names:
+        target_edges = _edges(identity, adapted[name], dep_repos)
+        if name in macos_resource_refusals:
+            target_edges.append(struct(text = ":" + name + "_macos_resources_unsupported", platforms = ["macos"]))
+        edges[name] = target_edges
     products = [struct(kind = "library", name = product, targets = package["products"][product], line = 0) for product in sorted(package["products"].keys())]
     model = struct(
         tools_major = 5,
@@ -363,18 +406,23 @@ def swiftpm_model_package_build(identity, package, dep_repos, private_headers, r
         pkg_deps = [],
         modes = modes,
     )
-    emitted = swiftpm_emit_build(identity, model, names, edges, files_by_target)
+    emitted = swiftpm_emit_build(identity, model, names, edges, files_by_target, version_checks = version_checks)
     if not emitted.ok:
         return struct(ok = False, error = emitted.error, text = "", files = {})
 
     # The products come last in the emitted text, and a product alias names `<target>_lib`, so
     # an unsupported target needs a rule of that name too.
     blocks = [b.text for b in binary_blocks]
-    needs_unsupported = bool(unsupported) or [b for b in binary_blocks if b.needs_unsupported]
+    needs_unsupported = bool(unsupported) or bool(macos_resource_refusals) or [b for b in binary_blocks if b.needs_unsupported]
     for name in sorted(unsupported.keys()):
         blocks.append("swiftpm_unsupported(\n    name = {name},\n    message = {message},\n    tags = [\"manual\"],\n    visibility = [\"//visibility:public\"],\n)".format(
             name = repr(name + "_lib"),
             message = repr(unsupported[name]),
+        ))
+    for name in sorted(macos_resource_refusals.keys()):
+        blocks.append("swiftpm_unsupported(\n    name = {name},\n    message = {message},\n    tags = [\"manual\"],\n)".format(
+            name = repr(name + "_macos_resources_unsupported"),
+            message = repr(macos_resource_refusals[name]),
         ))
     text = emitted.text
     if resource_blocks:
@@ -391,7 +439,11 @@ def swiftpm_model_own_build(plugin, own, resource_files = {}):
     The plugin's code stays on the Apple (pods) model, so only what a target's resources add is built:
     for each target with resources, a `<target>_resources` rule that makes `<Package>_<Target>.bundle`
     (the privacy manifest goes inside it) and the `<target>_bundle` import that carries it into an app.
-    No accessor is written: that is a source of the code, which this does not build.
+    A Clang target also gets the `SWIFTPM_MODULE_BUNDLE` accessor stock writes for it, as the
+    `<target>_resource_accessor` library: stock compiles every source of the target with `-include` of
+    the accessor's header, which imports Foundation, and some plugins rely on that (`sqflite_darwin`,
+    #892). The spoke gives the plugin's library that `-include` (`flutter_pub_swiftpm_own.bzl`). A Swift
+    target gets no `Bundle.module`: that is a source of the code, which this does not build.
 
     Args:
         plugin: The plugin's name (its key in the model), for messages.
@@ -399,12 +451,17 @@ def swiftpm_model_own_build(plugin, own, resource_files = {}):
         resource_files: A dict of target name to what `swiftpm_list_resource_files` listed for it.
 
     Returns:
-        `struct(ok, error, text, bundles)`: `bundles` is a dict of target name to the bundle's name; on a
-        refusal `ok` is False and `error` names it.
+        `struct(ok, error, text, bundles, accessors, files)`: `bundles` is a dict of target name to the
+        bundle's name; `accessors` a dict of the name of a Clang target with a bundle to
+        `struct(label, header)`, the accessor library's label and the header's file name for `-include`;
+        `files` the accessors' files (path relative to the spoke to content), for the spoke to write. On
+        a refusal `ok` is False and `error` names it.
     """
     blocks = []
     loads = []
     bundles = {}
+    accessors = {}
+    files = {}
     for name in sorted(own["targets"].keys()):
         target = own["targets"][name]
         if not target.get("resources"):
@@ -412,13 +469,30 @@ def swiftpm_model_own_build(plugin, own, resource_files = {}):
         root = swiftpm_normalize_relative_path(target["path"]).path
         plan = swiftpm_resource_plan(own["name"], name, root, target["resources"], resource_files.get(name, {}), own.get("default_localization", ""))
         if not plan.ok:
-            return struct(ok = False, error = "plugin {plugin}: target {name} has {error}".format(plugin = repr(plugin), name = repr(name), error = plan.error), text = "", bundles = {})
+            return _own_refusal("plugin {plugin}: target {name} has {error}".format(plugin = repr(plugin), name = repr(name), error = plan.error))
         if plan.embeds:
-            return struct(ok = False, error = "plugin {plugin}: target {name} has an `embed_in_code` resource, which is code and stays on the Apple model: no bundle can hold it".format(plugin = repr(plugin), name = repr(name)), text = "", bundles = {})
+            return _own_refusal("plugin {plugin}: target {name} has an `embed_in_code` resource, which is code and stays on the Apple model: no bundle can hold it".format(plugin = repr(plugin), name = repr(name)))
         contribution = swiftpm_resource_contribution(name, target["kind"], root, plan)
         blocks += contribution.blocks
         loads += [text for text in contribution.loads if text not in loads]
         if plan.bundle:
             bundles[name] = plan.bundle
+        if plan.bundle and target["kind"] == "clang":
+            # Outside the plugin's source directories, so the plugin library's `glob` does not take it too.
+            accessor = swiftpm_clang_accessor(name, plan.bundle, "_swiftpm_own/" + swiftpm_c99name(name))
+            files.update(accessor.files)
+            library = name + "_resource_accessor"
+            accessors[name] = struct(label = ":" + library, header = accessor.header)
+            blocks.append("objc_library(\n    name = {name},\n    srcs = [{src}],\n    hdrs = [{hdr}],\n    includes = [{include}],\n    tags = [\"manual\"],\n)".format(
+                name = repr(library),
+                src = repr(accessor.src),
+                hdr = repr(accessor.hdr),
+                include = repr(accessor.hdr.rsplit("/", 1)[0]),
+            ))
+            if _OBJC_LIBRARY_LOAD not in loads:
+                loads.append(_OBJC_LIBRARY_LOAD)
     text = "\n".join(loads) + "\n\n" + "\n\n".join(blocks) + "\n" if blocks else ""
-    return struct(ok = True, error = "", text = text, bundles = bundles)
+    return struct(ok = True, error = "", text = text, bundles = bundles, accessors = accessors, files = files)
+
+def _own_refusal(error):
+    return struct(ok = False, error = error, text = "", bundles = {}, accessors = {}, files = {})

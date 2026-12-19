@@ -1,0 +1,34 @@
+#!/bin/bash
+# mac-warm-wrapper (a copy of this file elsewhere on PATH is never taken for the real Bazel)
+# `bazel` for the jobs on the Mac mini, first on PATH there (mac_warm.sh). It runs the real Bazel, and first writes the
+# working directory and output base of the command into MAC_WARM_SERVERS, so the job's last step (`mac_warm.sh stop`)
+# can stop every server the job started, also after a failure or a cancel. `shutdown` stops as asked: the generic step
+# stops each workspace's server before the next one, and xcode_config_refresh.sh and check_fetches.sh need a real stop.
+# With MAC_WARM_SERVERS empty or unset it is the real Bazel. mac_warm_test.sh tests it.
+real="${MAC_WARM_REAL_BAZEL:-}"
+if [ -z "$real" ]; then
+  IFS=: read -r -a dirs <<<"$PATH"
+  for dir in "${dirs[@]}"; do
+    if [ -x "$dir/bazel" ] && [ "$(sed -n 2p "$dir/bazel" 2>/dev/null | cut -c1-18)" != "# mac-warm-wrapper" ]; then
+      real="$dir/bazel"
+      break
+    fi
+  done
+fi
+[ -n "$real" ] || { echo "mac_warm: no bazel on PATH after this wrapper" >&2; exit 127; }
+[ -n "${MAC_WARM_SERVERS:-}" ] || exec "$real" "$@"
+
+# Startup options come before the command; `--output_base` names the server's output base.
+output_base=""
+args=("$@")
+for ((i = 0; i < ${#args[@]}; i++)); do
+  case "${args[i]}" in
+    --output_base=*) output_base="${args[i]#--output_base=}" ;;
+    --output_base) output_base="${args[i + 1]:-}"; i=$((i + 1)) ;;
+    -*) ;;
+    *) break ;;
+  esac
+done
+printf '%s\t%s\n' "$PWD" "$output_base" >>"$MAC_WARM_SERVERS"
+
+exec "$real" "$@"

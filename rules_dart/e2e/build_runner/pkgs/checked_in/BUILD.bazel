@@ -1,0 +1,33 @@
+load("@rules_dart//dart:defs.bzl", "dart_build_runner", "dart_library", "dart_test")
+
+OUTS = ["lib/model.g.dart"]
+
+dart_build_runner(
+    name = "gen",
+    outs = OUTS,
+    checked_in = True,
+    runner = "@pub_deps//build_runner",
+    deps = ["@pub_deps//:json_annotation"],
+)
+
+# Builds directly from the committed `lib/model.g.dart` without depending on `:gen`.
+dart_library(
+    name = "checked_in_pkg",
+    package_name = "checked_in_pkg",
+    srcs = glob(["lib/**/*.dart"]),
+    language_version = "3.13",
+    visibility = ["//visibility:public"],
+    deps = ["@pub_deps//:json_annotation"],
+)
+
+dart_test(
+    name = "model_test",
+    package_name = "checked_in_pkg",
+    size = "small",
+    language_version = "3.13",
+    main = "test/model_test.dart",
+    deps = [
+        ":checked_in_pkg",
+        "@pub_deps//:test",
+    ],
+)

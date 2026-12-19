@@ -22,7 +22,7 @@ fails = []
 # The matrix of flake-sweep has no `xeon` key, and its Xeon branch is never taken: the job does not run on pull requests.
 MATRIX_EXEMPT = {("dart-ci.yaml", "flake-sweep")}
 # The routed set of dart-ci.yaml: job -> (matrix entries, entries with `xeon: true`).
-ROUTED = {"test": (19, 2), "e2e-floor": (12, 1)}
+ROUTED = {"test": (21, 2), "e2e-floor": (12, 1)}
 
 
 def fail(msg):

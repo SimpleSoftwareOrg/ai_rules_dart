@@ -106,6 +106,132 @@ def _recorded_uses_guard_test(env, target):
         matching.str_matches("*`dart compile kernel` records no uses*"),
     )
 
+def _jit_launch_probe_impl(ctx):
+    """Calls `dart_compile_action` in `jit-snapshot` mode with a custom `jit_tool` and optional `compile_wrapper`."""
+    dart_sdk_info = ctx.toolchains[_TOOLCHAIN].dart_sdk_info
+    package_config = ctx.actions.declare_file(ctx.label.name + ".package_config.json")
+    ctx.actions.write(output = package_config, content = '{"configVersion": 2, "packages": []}\n')
+    custom_tool = ctx.actions.declare_file(ctx.label.name + "/app_jit_snapshot.dart")
+    ctx.actions.write(output = custom_tool, content = "void main() {}\n")
+    custom_comma_patch = ctx.actions.declare_file(ctx.label.name + "/comma_patch.dart")
+    ctx.actions.write(output = custom_comma_patch, content = "void patch() {}\n")
+    wrapper = None
+    if ctx.attr.with_wrapper:
+        wrapper = ctx.actions.declare_file(ctx.label.name + "/custom_wrapper.aot")
+        ctx.actions.write(output = wrapper, content = "fake aot wrapper\n")
+    cfg_fields = {
+        "main": ctx.file.main,
+        "srcs": [ctx.file.main],
+        "package_config": package_config,
+        "output": ctx.actions.declare_file(ctx.label.name + ".jit"),
+        "compile_mode": "jit-snapshot",
+        "target_os": "",
+        "target_arch": "",
+        "extra_flags": [],
+        "defines": [],
+        "main_path": None,
+        "recorded_uses": None,
+        "jit_tool": [custom_tool],
+        "comma_patch": custom_comma_patch,
+        "native_assets_yaml": None,
+        "embed_sources": True,
+        "jit_snapshot_fallback": False,
+    }
+    if wrapper != None:
+        cfg_fields["compile_wrapper"] = wrapper
+    dart_compile_action(
+        ctx = ctx,
+        dart_sdk_info = dart_sdk_info,
+        cfg = struct(**cfg_fields),
+    )
+    return [DefaultInfo()]
+
+_jit_launch_probe = rule(
+    implementation = _jit_launch_probe_impl,
+    attrs = {
+        "main": attr.label(
+            doc = "The entrypoint `.dart` File.",
+            allow_single_file = [".dart"],
+            mandatory = True,
+        ),
+        "with_wrapper": attr.bool(
+            doc = "Whether `cfg` supplies a prebuilt `compile_wrapper`.",
+            mandatory = True,
+        ),
+    },
+    toolchains = [_TOOLCHAIN],
+)
+
+def _custom_jit_tool_source_fallback_test(env, target):
+    """Asserts a custom `jit_tool` without `compile_wrapper` falls back to source."""
+    kernel = action_of(env, target, "DartKernel").actual
+    kernel_argv = kernel.argv
+    kernel_inputs = [f.basename for f in kernel.inputs.to_list()]
+    env.expect.that_bool(kernel_argv[0].endswith("/dartaotruntime") or kernel_argv[0].endswith("/dartaotruntime.exe")).equals(False)
+    env.expect.that_bool(any([a.endswith("/app_jit_snapshot.dart") for a in kernel_argv])).equals(True)
+    env.expect.that_bool("app_jit_snapshot.dart" in kernel_inputs).equals(True)
+
+    if exe_extension(env):
+        # On Windows jit-snapshot compiles through `_compile_aot_wrapper` (`DartCompile`),
+        # which runs `wrapper_launch` -> `dart.exe --packages=... app_jit_snapshot.dart --aot --mode=jit-snapshot`.
+        compile_action = action_of(env, target, "DartCompile").actual
+        compile_argv = compile_action.argv
+        compile_inputs = [f.basename for f in compile_action.inputs.to_list()]
+        env.expect.that_bool(compile_argv[0].endswith("/dart.exe")).equals(True)
+        env.expect.that_bool(compile_argv[1].startswith("--packages=")).equals(True)
+        env.expect.that_bool(compile_argv[2].endswith("/app_jit_snapshot.dart")).equals(True)
+        env.expect.that_bool("--aot" in compile_argv).equals(True)
+        env.expect.that_bool("--mode=jit-snapshot" in compile_argv).equals(True)
+        env.expect.that_bool("app_jit_snapshot.dart" in compile_inputs).equals(True)
+        env.expect.that_bool("comma_patch.dart" in compile_inputs).equals(True)
+        env.expect.that_bool("custom_wrapper.aot" in compile_inputs).equals(False)
+        return
+
+    jit = action_of(env, target, "DartJitSnapshot").actual
+    jit_argv = jit.argv
+    jit_inputs = [f.basename for f in jit.inputs.to_list()]
+    env.expect.that_bool(jit_argv[0].endswith("/dart")).equals(True)
+    env.expect.that_bool(jit_argv[1].startswith("--packages=")).equals(True)
+    env.expect.that_bool(jit_argv[1].endswith(".jit_package_config.json")).equals(True)
+    env.expect.that_bool(jit_argv[2].endswith("/app_jit_snapshot.dart")).equals(True)
+    env.expect.that_bool("app_jit_snapshot.dart" in jit_inputs).equals(True)
+    env.expect.that_bool("comma_patch.dart" in jit_inputs).equals(True)
+
+def _jit_snapshot_aot_wrapper_direct_test(env, target):
+    """Asserts `jit-snapshot` with `compile_wrapper` launches it via `dartaotruntime`."""
+    kernel = action_of(env, target, "DartKernel").actual
+    kernel_argv = kernel.argv
+    kernel_inputs = [f.basename for f in kernel.inputs.to_list()]
+    env.expect.that_bool(kernel_argv[0].endswith("/dartaotruntime") or kernel_argv[0].endswith("/dartaotruntime.exe")).equals(True)
+    env.expect.that_bool(kernel_argv[1].endswith("/custom_wrapper.aot")).equals(True)
+    env.expect.that_bool("app_jit_snapshot.dart" in kernel_inputs).equals(False)
+
+    if exe_extension(env):
+        # On Windows jit-snapshot compiles through `_compile_aot_wrapper` (`DartCompile`),
+        # which runs `wrapper_launch` -> `dartaotruntime.exe custom_wrapper.aot --aot --mode=jit-snapshot`.
+        compile_action = action_of(env, target, "DartCompile").actual
+        compile_argv = compile_action.argv
+        compile_inputs = [f.basename for f in compile_action.inputs.to_list()]
+        env.expect.that_bool(compile_argv[0].endswith("/dartaotruntime.exe")).equals(True)
+        env.expect.that_bool(compile_argv[1].endswith("/custom_wrapper.aot")).equals(True)
+        env.expect.that_bool("--aot" in compile_argv).equals(True)
+        env.expect.that_bool("--mode=jit-snapshot" in compile_argv).equals(True)
+        env.expect.that_bool("custom_wrapper.aot" in compile_inputs).equals(True)
+        env.expect.that_bool("dart.exe" in compile_inputs).equals(True)
+        env.expect.that_bool("app_jit_snapshot.dart" in compile_inputs).equals(False)
+        env.expect.that_bool("comma_patch.dart" in compile_inputs).equals(False)
+        return
+
+    jit = action_of(env, target, "DartJitSnapshot").actual
+    jit_argv = jit.argv
+    jit_inputs = [f.basename for f in jit.inputs.to_list()]
+    env.expect.that_bool(jit_argv[0].endswith("/dartaotruntime")).equals(True)
+    env.expect.that_bool(jit_argv[1].endswith("/custom_wrapper.aot")).equals(True)
+    env.expect.that_bool("custom_wrapper.aot" in jit_inputs).equals(True)
+    env.expect.that_bool("app_jit_snapshot.dart" in jit_inputs).equals(False)
+    env.expect.that_bool("comma_patch.dart" in jit_inputs).equals(False)
+    env.expect.that_bool("dart" in jit_inputs).equals(True)
+
 def compile_action_direct_test_suite(name):
     """Declares the `dart_compile_action` argv and guard tests and their `test_suite`.
 
@@ -132,6 +258,18 @@ def compile_action_direct_test_suite(name):
         main = _MAIN,
         tags = ["manual"],
     )
+    _jit_launch_probe(
+        name = name + "_custom_jit_tool_fixture",
+        main = _MAIN,
+        with_wrapper = False,
+        tags = ["manual"],
+    )
+    _jit_launch_probe(
+        name = name + "_jit_wrapper_fixture",
+        main = _MAIN,
+        with_wrapper = True,
+        tags = ["manual"],
+    )
     analysis_test(
         name = name + "_jit_input_dill_test",
         attr_values = {"size": "small"},
@@ -152,11 +290,27 @@ def compile_action_direct_test_suite(name):
         impl = _recorded_uses_guard_test,
         target = ":" + name + "_kernel_uses_fixture",
     )
+    analysis_test(
+        name = name + "_custom_jit_tool_source_fallback_test",
+        attr_values = {"size": "small"},
+        attrs = WINDOWS_ATTR,
+        impl = _custom_jit_tool_source_fallback_test,
+        target = ":" + name + "_custom_jit_tool_fixture",
+    )
+    analysis_test(
+        name = name + "_jit_snapshot_aot_wrapper_direct_test",
+        attr_values = {"size": "small"},
+        attrs = WINDOWS_ATTR,
+        impl = _jit_snapshot_aot_wrapper_direct_test,
+        target = ":" + name + "_jit_wrapper_fixture",
+    )
     native.test_suite(
         name = name,
         tests = [
             ":" + name + "_jit_input_dill_test",
             ":" + name + "_aot_kernel_flags_test",
             ":" + name + "_recorded_uses_guard_test",
+            ":" + name + "_custom_jit_tool_source_fallback_test",
+            ":" + name + "_jit_snapshot_aot_wrapper_direct_test",
         ],
     )

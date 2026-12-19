@@ -4,16 +4,21 @@
 //   ApkCheck --apk app.apk [--split name=split.apk ...] [--class Lpkg/Name; ...] [--no-class ...]
 //            [--entry path ...] [--no-entry glob ...] [--split-class name=Lpkg/Name; ...]
 //            [--version-name 1.0.0] [--version-code 4] [--badging "application-label:'Name'" ...]
-//            [--aapt2 path]
+//            [--string name=regex ...] [--string-file name=values.xml ...] [--aapt2 path] [--certificate-sha256 AB:CD:...] [--page-size true|false]
+//   ApkCheck --bundle app.aab [--entry path ...] [--no-entry glob ...] [--version-name 1.0.0]
+//            [--version-code 4] [--aapt2 path] [--signed false] [--certificate-sha256 AB:CD:...] [--page-size true|false]
 package rules_flutter.android.testing;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystems;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.PathMatcher;
 import java.nio.file.Paths;
 import java.util.ArrayList;
@@ -25,6 +30,8 @@ import java.util.Map;
 import java.util.TreeSet;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
+import java.util.zip.ZipOutputStream;
+import rules_flutter.android.PageSize;
 
 public final class ApkCheck {
   private static final List<String> failures = new ArrayList<>();
@@ -32,8 +39,55 @@ public final class ApkCheck {
   // False for a release left unsigned by the build (its key signs it outside the build).
   private static boolean expectSigned = true;
 
+  // The SHA-256 fingerprint of the certificate every signature must carry (hex, colons allowed), or null.
+  private static String expectCertificate = null;
+
   private static void check(boolean ok, String message) {
     if (!ok) failures.add(message);
+  }
+
+  static String fingerprint(byte[] der) throws Exception {
+    return java.util.HexFormat.ofDelimiter(":").withUpperCase().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(der));
+  }
+
+  private static void checkCertificate(String path, List<byte[]> certificates) throws Exception {
+    if (expectCertificate == null || !expectSigned) return;
+    String want = expectCertificate.replace(":", "").toUpperCase(java.util.Locale.ROOT);
+    List<String> got = new ArrayList<>();
+    for (byte[] c : certificates) got.add(fingerprint(c));
+    check(got.size() == 1 && got.get(0).replace(":", "").equals(want), path + " is signed with " + got + ", not with the certificate " + expectCertificate);
+  }
+
+  private static ByteBuffer lengthPrefixed(ByteBuffer b) {
+    int n = b.getInt();
+    ByteBuffer s = b.slice(b.position(), n).order(ByteOrder.LITTLE_ENDIAN);
+    b.position(b.position() + n);
+    return s;
+  }
+
+  /** The certificates of the v2 signers (block id 0x7109871a) of an APK Signing Block. */
+  static List<byte[]> v2Certificates(byte[] block) {
+    List<byte[]> out = new ArrayList<>();
+    ByteBuffer b = ByteBuffer.wrap(block).order(ByteOrder.LITTLE_ENDIAN);
+    for (int at = 8; at + 12 <= block.length - 24;) {
+      long length = b.getLong(at);
+      if (b.getInt(at + 8) == 0x7109871a) {
+        ByteBuffer signers = lengthPrefixed(b.slice(at + 12, (int) length - 4).order(ByteOrder.LITTLE_ENDIAN));
+        while (signers.hasRemaining()) {
+          ByteBuffer signedData = lengthPrefixed(lengthPrefixed(signers));
+          lengthPrefixed(signedData); // digests
+          ByteBuffer certificates = lengthPrefixed(signedData);
+          while (certificates.hasRemaining()) {
+            ByteBuffer c = lengthPrefixed(certificates);
+            byte[] der = new byte[c.remaining()];
+            c.get(der);
+            out.add(der);
+          }
+        }
+      }
+      at += 8 + (int) length;
+    }
+    return out;
   }
 
   /** The class descriptors a dex file defines. */
@@ -99,9 +153,19 @@ public final class ApkCheck {
         raw.readFully(magic);
         boolean signed = new String(magic, StandardCharsets.US_ASCII).equals("APK Sig Block 42");
         check(signed == expectSigned, path + (expectSigned ? " has no APK signature block (v2)" : " is signed, and the build should have left it unsigned"));
+        if (signed && expectCertificate != null) {
+          byte[] footer = new byte[24];
+          raw.seek(cdOffset - 24);
+          raw.readFully(footer);
+          byte[] block = new byte[(int) ByteBuffer.wrap(footer, 0, 8).order(ByteOrder.LITTLE_ENDIAN).getLong() + 8];
+          raw.seek(cdOffset - block.length);
+          raw.readFully(block);
+          checkCertificate(path, v2Certificates(block));
+        }
         for (Enumeration<? extends ZipEntry> e = z.entries(); e.hasMoreElements();) {
           ZipEntry entry = e.nextElement();
           entries.put(entry.getName(), entry);
+          pageSize(z, entry, path);
           if (entry.getName().matches("classes\\d*\\.dex")) {
             try (InputStream in = z.getInputStream(entry)) {
               classes.addAll(dexClasses(in.readAllBytes()));
@@ -112,6 +176,25 @@ public final class ApkCheck {
     }
   }
 
+  // False for an app that packages a 64-bit library not ready for 16 KB pages on purpose.
+  private static boolean checkPageSize = true;
+
+  /** A 64-bit native library of an APK (`lib/<abi>/x.so`) or of a bundle module (`base/lib/<abi>/x.so`). */
+  private static boolean library64(String entry) {
+    return entry.matches("([^/]+/)?lib/(arm64-v8a|x86_64)/[^/]+\\.so");
+  }
+
+  /** The 16 KB page check of the build (PageSize), on what the build packaged. */
+  private static void pageSize(ZipFile z, ZipEntry entry, String path) throws Exception {
+    if (!checkPageSize || !library64(entry.getName())) return;
+    byte[] content;
+    try (InputStream in = z.getInputStream(entry)) {
+      content = in.readAllBytes();
+    }
+    List<String> problems = PageSize.problems(ByteBuffer.wrap(content));
+    check(problems.isEmpty(), entry.getName() + " in " + path + " is not ready for 16 KB memory pages: " + String.join("; ", problems));
+  }
+
   private static boolean synthetic(String cls) {
     return cls.contains("$$ExternalSynthetic") || cls.contains("$r8$") || cls.contains("/r8/");
   }
@@ -120,6 +203,8 @@ public final class ApkCheck {
     Map<String, List<String>> opt = new HashMap<>();
     for (int i = 0; i + 1 < args.length; i += 2) opt.computeIfAbsent(args[i], k -> new ArrayList<>()).add(args[i + 1]);
     expectSigned = !opt.getOrDefault("--signed", List.of("true")).get(0).equals("false");
+    expectCertificate = opt.containsKey("--certificate-sha256") ? opt.get("--certificate-sha256").get(0) : null;
+    checkPageSize = !opt.getOrDefault("--page-size", List.of("true")).get(0).equals("false");
     if (opt.containsKey("--bundle")) {
       bundle(opt);
       return;
@@ -146,15 +231,42 @@ public final class ApkCheck {
       }
     }
     if (opt.containsKey("--version-name") || opt.containsKey("--version-code") || opt.containsKey("--badging")) {
-      Process p = new ProcessBuilder(opt.get("--aapt2").get(0), "dump", "badging", apk.path).redirectErrorStream(true).start();
+      String badging = badging(opt.get("--aapt2").get(0), apk.path);
+      checkVersion(opt, badging, apk.path);
+      // A line of the badging, as aapt2 prints it (`application-label:'Name'`), checks what the merged manifest says.
+      for (String line : opt.getOrDefault("--badging", List.of())) check(badging.lines().anyMatch(line::equals), apk.path + " has no badging line " + line + ":\n" + badging);
+    }
+
+    if (opt.containsKey("--string") || opt.containsKey("--string-file")) {
+      // A string resource of the default configuration, as `aapt2 dump resources` prints it: the line
+      // `resource 0x7f... string/<name>`, then its values, `() "<value>"` for the default one.
+      Process p = new ProcessBuilder(opt.get("--aapt2").get(0), "dump", "resources", apk.path).redirectErrorStream(true).start();
       ByteArrayOutputStream out = new ByteArrayOutputStream();
       p.getInputStream().transferTo(out);
       p.waitFor();
-      String badging = out.toString(StandardCharsets.UTF_8);
-      for (String v : opt.getOrDefault("--version-name", List.of())) check(badging.contains("versionName='" + v + "'"), apk.path + " does not have versionName " + v + ": " + badging.lines().findFirst().orElse(""));
-      for (String v : opt.getOrDefault("--version-code", List.of())) check(badging.contains("versionCode='" + v + "'"), apk.path + " does not have versionCode " + v);
-      // A line of the badging, as aapt2 prints it (`application-label:'Name'`), checks what the merged manifest says.
-      for (String line : opt.getOrDefault("--badging", List.of())) check(badging.lines().anyMatch(line::equals), apk.path + " has no badging line " + line + ":\n" + badging);
+      List<String> lines = out.toString(StandardCharsets.UTF_8).lines().toList();
+      List<String> wanted = new ArrayList<>(opt.getOrDefault("--string", List.of()));
+      for (String s : opt.getOrDefault("--string-file", List.of())) {
+        // The value a values file gives the string, exactly.
+        String[] kv = s.split("=", 2);
+        String xml = new String(java.nio.file.Files.readAllBytes(Paths.get(kv[1])), StandardCharsets.UTF_8);
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("<string name=\"" + java.util.regex.Pattern.quote(kv[0]) + "\"[^>]*>([^<]*)</string>").matcher(xml);
+        check(m.find(), kv[1] + " has no string " + kv[0]);
+        wanted.add(kv[0] + "=" + java.util.regex.Pattern.quote(m.find(0) ? m.group(1) : ""));
+      }
+      for (String s : wanted) {
+        String[] kv = s.split("=", 2);
+        String value = null;
+        for (int i = 0; i < lines.size() && value == null; i++) {
+          if (!lines.get(i).trim().matches("resource 0x[0-9a-f]+ string/" + java.util.regex.Pattern.quote(kv[0]))) continue;
+          for (int j = i + 1; j < lines.size() && !lines.get(j).trim().startsWith("resource "); j++) {
+            String v = lines.get(j).trim();
+            if (v.startsWith("() \"") && v.endsWith("\"")) value = v.substring(4, v.length() - 1);
+          }
+        }
+        check(value != null, "string resource " + kv[0] + " is not in " + apk.path);
+        if (value != null) check(value.matches(kv[1]), "string resource " + kv[0] + " of " + apk.path + " is \"" + value + "\", which does not match " + kv[1]);
+      }
     }
 
     // The splits: together the same app; each project's code in its own split.
@@ -193,6 +305,13 @@ public final class ApkCheck {
           check(has == s.getKey().equals(kv[0]), "class " + kv[1] + (has ? " is in split " : " is not in split ") + s.getKey());
         }
       }
+      // Android installs splits together only when each has the base's versionCode.
+      for (String v : opt.getOrDefault("--version-code", List.of())) {
+        for (Map.Entry<String, Apk> s : splits.entrySet()) {
+          String badging = badging(opt.get("--aapt2").get(0), s.getValue().path);
+          check(badging.contains("versionCode='" + v + "'"), "split " + s.getKey() + " does not have versionCode " + v + ": " + badging.lines().findFirst().orElse(""));
+        }
+      }
       for (String se : opt.getOrDefault("--split-entry", List.of())) {
         String[] kv = se.split("=", 2);
         for (Map.Entry<String, Apk> s : splits.entrySet()) {
@@ -213,7 +332,11 @@ public final class ApkCheck {
     String path = opt.get("--bundle").get(0);
     TreeSet<String> entries = new TreeSet<>();
     try (ZipFile z = new ZipFile(path)) {
-      for (Enumeration<? extends ZipEntry> e = z.entries(); e.hasMoreElements();) entries.add(e.nextElement().getName());
+      for (Enumeration<? extends ZipEntry> e = z.entries(); e.hasMoreElements();) {
+        ZipEntry entry = e.nextElement();
+        entries.add(entry.getName());
+        pageSize(z, entry, path);
+      }
     }
     for (String e : List.of("BundleConfig.pb", "base/manifest/AndroidManifest.xml", "base/resources.pb", "base/dex/classes.dex")) {
       check(entries.contains(e), "entry " + e + " is not in " + path);
@@ -223,13 +346,61 @@ public final class ApkCheck {
       PathMatcher m = FileSystems.getDefault().getPathMatcher("glob:" + g);
       for (String e : entries) check(!m.matches(Paths.get(e)), "entry " + e + " (" + g + ") is in " + path);
     }
+    if (opt.containsKey("--version-name") || opt.containsKey("--version-code")) {
+      // aapt2 reads the manifest of the base module as an APK in the proto format: its manifest and
+      // resource table at the root.
+      String dir = System.getenv("TEST_TMPDIR");
+      Path base = dir == null ? Files.createTempFile("base", ".apk") : Files.createTempFile(Path.of(dir), "base", ".apk");
+      try (ZipFile z = new ZipFile(path); OutputStream os = Files.newOutputStream(base); ZipOutputStream out = new ZipOutputStream(os)) {
+        for (String[] e : new String[][] {{"base/manifest/AndroidManifest.xml", "AndroidManifest.xml"}, {"base/resources.pb", "resources.pb"}}) {
+          ZipEntry entry = z.getEntry(e[0]);
+          if (entry == null) continue;
+          out.putNextEntry(new ZipEntry(e[1]));
+          try (InputStream in = z.getInputStream(entry)) {
+            in.transferTo(out);
+          }
+          out.closeEntry();
+        }
+      }
+      checkVersion(opt, badging(opt.get("--aapt2").get(0), base.toString()), path);
+    }
     boolean signed = entries.stream().anyMatch(e -> e.startsWith("META-INF/") && e.endsWith(".SF"));
     check(signed == expectSigned, path + (expectSigned ? " is not signed" : " is signed, and the build should have left it unsigned"));
+    if (signed && expectCertificate != null) {
+      // Signed as a jar: the signer of the manifest's entries, verified.
+      try (java.util.jar.JarFile jar = new java.util.jar.JarFile(new java.io.File(path), true)) {
+        java.util.jar.JarEntry entry = jar.getJarEntry("base/manifest/AndroidManifest.xml");
+        if (entry != null) {
+          try (InputStream in = jar.getInputStream(entry)) {
+            in.readAllBytes();
+          }
+          List<byte[]> certificates = new ArrayList<>();
+          for (java.security.cert.Certificate c : entry.getCertificates() == null ? new java.security.cert.Certificate[0] : entry.getCertificates()) {
+            certificates.add(c.getEncoded());
+          }
+          checkCertificate(path, certificates);
+        }
+      }
+    }
     if (!failures.isEmpty()) {
       for (String f : failures) System.err.println("FAIL: " + f);
       System.exit(1);
     }
     System.out.println("ok: " + entries.size() + " entries");
+  }
+
+  /** What `aapt2 dump badging` prints for an APK. */
+  private static String badging(String aapt2, String apk) throws Exception {
+    Process p = new ProcessBuilder(aapt2, "dump", "badging", apk).redirectErrorStream(true).start();
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    p.getInputStream().transferTo(out);
+    p.waitFor();
+    return out.toString(StandardCharsets.UTF_8);
+  }
+
+  private static void checkVersion(Map<String, List<String>> opt, String badging, String path) {
+    for (String v : opt.getOrDefault("--version-name", List.of())) check(badging.contains("versionName='" + v + "'"), path + " does not have versionName " + v + ": " + badging.lines().findFirst().orElse(""));
+    for (String v : opt.getOrDefault("--version-code", List.of())) check(badging.contains("versionCode='" + v + "'"), path + " does not have versionCode " + v + ": " + badging.lines().findFirst().orElse(""));
   }
 
   private static String symmetric(TreeSet<String> a, TreeSet<String> b) {

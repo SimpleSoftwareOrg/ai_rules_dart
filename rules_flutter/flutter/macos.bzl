@@ -59,13 +59,13 @@ Two tiers of API:
 
 load("@bazel_skylib//rules:expand_template.bzl", "expand_template")
 load("@rules_swift//swift:swift.bzl", "swift_library")
+load("//flutter/private:apple_backend.bzl", "apple_backend_error", "apple_backend_message")
 load("//flutter/private:constants.bzl", _MACOS_MINIMUM_OS_VERSION = "MACOS_MINIMUM_OS_VERSION")
 load(
     "//flutter/private:flutter_apple_plugin_library.bzl",
     _flutter_apple_plugin_library_macro = "flutter_apple_plugin_library",
     _flutter_apple_plugin_objc_library = "flutter_apple_plugin_objc_library",
     _flutter_apple_plugin_objc_settings = "flutter_apple_plugin_objc_settings",
-    _flutter_xtool_apple_plugin_library = "flutter_xtool_apple_plugin_library",
 )
 load("//flutter/private:flutter_apple_plugins_aggregator.bzl", _flutter_apple_plugins_aggregator = "flutter_apple_plugins_aggregator")
 load("//flutter/private:flutter_apple_xcframework_import.bzl", _flutter_apple_xcframework_import = "flutter_apple_xcframework_import")
@@ -78,8 +78,8 @@ load(
 )
 load("//flutter/private:flutter_macos_registrant.bzl", _flutter_macos_registrant_rule = "flutter_macos_registrant")
 load("//flutter/private:flutter_plist_merge.bzl", _flutter_entitlements_merge = "flutter_entitlements_merge")
-load("//flutter/private:flutter_xtool_bundle.bzl", _flutter_darwin_xcframework_import = "flutter_darwin_xcframework_import", _flutter_xtool_bundle_version = "flutter_xtool_bundle_version", _flutter_xtool_macos_bundle = "flutter_xtool_macos_bundle")
 load("//flutter/private:macos_app.bzl", _flutter_macos_app = "flutter_macos_app", _flutter_macos_engine = "flutter_macos_engine")
+load("//flutter/private:swiftpm_pin.bzl", _flutter_swiftpm_pin = "flutter_swiftpm_pin")
 
 visibility("public")
 
@@ -96,17 +96,10 @@ MACOS_MINIMUM_OS_VERSION = _MACOS_MINIMUM_OS_VERSION
 # Tier 2 users assembling a macos_application themselves.
 flutter_entitlements_merge = _flutter_entitlements_merge
 
-# Host-agnostic xtool framework import, versioning, and macOS bundle rules.
-# rule_test_coverage: no-actions
-flutter_darwin_xcframework_import = _flutter_darwin_xcframework_import
-
-# Imports one prebuilt .xcframework or .framework on the selected Apple
-# backend, for iOS and macOS alike.
+# Imports one prebuilt .xcframework or .framework, for iOS and macOS alike.
 # rule_test_coverage: no-actions
 flutter_apple_xcframework_import = _flutter_apple_xcframework_import
-
-flutter_xtool_bundle_version = _flutter_xtool_bundle_version
-flutter_xtool_macos_bundle = _flutter_xtool_macos_bundle
+flutter_swiftpm_pin = _flutter_swiftpm_pin
 
 # Tier 1 app assembly and engine import live in flutter/private/macos_app.bzl;
 # re-exported here so user BUILD files are unaffected.
@@ -122,19 +115,19 @@ flutter_macos_app = _flutter_macos_app
 # build (host configuration) is wrong everywhere and fails outright on
 # non-macOS hosts.
 
-def flutter_macos_framework_gen(name, minimum_os_version = MACOS_MINIMUM_OS_VERSION, **kwargs):
+def flutter_macos_framework_gen(name, minimum_os_version = None, **kwargs):
     """Generates App.framework. See `flutter_macos_framework`.
 
     Args:
         name: Name of the target that produces `App.framework`.
-        minimum_os_version: Minimum macOS deployment target.
+        minimum_os_version: Minimum macOS deployment target. Defaults to `MACOS_MINIMUM_OS_VERSION`.
         **kwargs: Forwarded to the underlying rule. `tags` defaults to
             `["manual"]` — build via the consuming `macos_application`.
     """
     tags = kwargs.pop("tags", ["manual"])
     _flutter_macos_framework_rule(
         name = name,
-        minimum_os_version = minimum_os_version,
+        minimum_os_version = minimum_os_version or "",
         tags = tags,
         **kwargs
     )
@@ -274,16 +267,18 @@ def flutter_macos_runner_lib_gen(
             plugins' macOS Swift modules + link inputs into the runner;
             optional only for legacy Tier-2 setups with no native plugins.
         module_name: Swift module name (default "Runner").
-        backend: Apple bundling backend: `"rules_apple"` (default) or
-            `"xtool"` (explicit opt-in).
+        backend: Apple bundling backend: `"rules_apple"`, the default and the
+            only one. `"xtool"` was removed in 1.0.0 and fails at analysis.
         runner_provided_plugins: Pub package names of plugins whose native
             code the runner provides itself: the aggregator leaves their
             Apple plugin libraries out, so nothing builds or links them.
         **kwargs: Additional arguments passed to swift_library.
     """
-    if backend not in ("rules_apple", "xtool"):
-        fail("flutter_macos_runner_lib_gen: backend must be 'rules_apple' or 'xtool', got %r" % backend)
     tags = kwargs.pop("tags", ["manual"])
+    error = apple_backend_message("flutter_macos_runner_lib_gen", name, backend)
+    if error:
+        apple_backend_error(name = name, message = error, tags = tags, visibility = kwargs.get("visibility"))
+        return
     internal_tags = tags if "manual" in tags else tags + ["manual"]
 
     deps = [engine]
@@ -304,24 +299,13 @@ def flutter_macos_runner_lib_gen(
         "@rules_flutter//flutter/private/runners/macos:AppDelegate.swift",
         "@rules_flutter//flutter/private/runners/macos:MainFlutterWindow.swift",
     ]
-    if backend == "rules_apple":
-        swift_library(
-            name = name,
-            srcs = runner_srcs,
-            module_name = module_name,
-            tags = tags,
-            deps = deps,
-            **kwargs
-        )
-    else:
-        _flutter_xtool_apple_plugin_library(
-            name = name,
-            srcs = runner_srcs,
-            module_name = module_name,
-            platform = "macos",
-            deps = deps,
-            tags = tags,
-            **kwargs
-        )
+    swift_library(
+        name = name,
+        srcs = runner_srcs,
+        module_name = module_name,
+        tags = tags,
+        deps = deps,
+        **kwargs
+    )
 
 # -- Convenience macro (Tier 1) -----------------------------------------------

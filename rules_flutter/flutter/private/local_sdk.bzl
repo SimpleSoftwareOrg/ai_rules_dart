@@ -55,8 +55,9 @@ def read_local_sdk_version(repository_ctx, sdk_root):
         sdk_root: The SDK root path, from `resolve_local_sdk_root`.
 
     Returns:
-        `struct(flutter_version, engine_revision)` parsed out of the SDK's own
-        `bin/cache/flutter.version.json`.
+        `struct(flutter_version, engine_revision, framework_revision, channel,
+        git_url)` parsed out of the SDK's own `bin/cache/flutter.version.json`;
+        the last three are `""` when the manifest does not say.
     """
     manifest = sdk_root.get_child("bin/cache/flutter.version.json")
     if not manifest.exists:
@@ -78,7 +79,35 @@ def read_local_sdk_version(repository_ctx, sdk_root):
     return struct(
         flutter_version = flutter_version,
         engine_revision = engine_revision,
+        framework_revision = parsed.get("frameworkRevision", "") or "",
+        channel = parsed.get("channel", "") or "",
+        git_url = parsed.get("repositoryUrl", "") or "",
     )
+
+def version_stamp_attrs(sdk_version):
+    """The `flutter_toolchain` attribute lines of what `flutter --version` reports of a local SDK.
+
+    A listed release needs none: the toolchain reads them from
+    `FLUTTER_VERSIONS`. A local SDK says them in its own manifest, which may
+    name another channel, a fork or a commit no table lists.
+
+    Args:
+        sdk_version: `read_local_sdk_version`'s struct, or None (download mode).
+
+    Returns:
+        The attribute lines, each with its newline, or "".
+    """
+    if sdk_version == None:
+        return ""
+    return "".join([
+        "    %s = %s,\n" % (name, json.encode(value))
+        for name, value in [
+            ("channel", sdk_version.channel),
+            ("framework_revision", sdk_version.framework_revision),
+            ("git_url", sdk_version.git_url),
+        ]
+        if value
+    ])
 
 def missing_local_source_message(sdk_rel, what, root):
     """Renders the failure message for a local-SDK piece that is absent.

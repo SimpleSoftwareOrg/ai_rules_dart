@@ -2,7 +2,7 @@
 
 Covers:
 1. Hub root BUILD.bazel and android/BUILD.bazel rendering with empty and populated scc_targets.
-2. Cross-spoke spoke_dep_labels, SwiftPM sibling plugin, and CocoaPods sibling plugin routing to
+2. SwiftPM sibling plugin and CocoaPods sibling plugin routing to
    scc_targets vs singletons.
 3. cycle_breaks applied before SCC computation: broken 2-cycle, unbroken 2-cycle/3-cycle,
    3-cycle with one edge broken, and sub-cycle retention.
@@ -12,21 +12,18 @@ Covers:
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("@rules_dart//dart/pub:pub_plan.bzl", "plan_scope_sccs")
-load("@rules_dart//dart/pub:pub_scc.bzl", "spoke_planned_deps_error")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:pub_plan.bzl", "plan_scope_sccs")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:pub_scc.bzl", "spoke_planned_deps_error")
 load(
     "//flutter/private:flutter_pub_apple.bzl",
     "apple_swiftpm_pins",
     "select_apple_swiftpm_deps",
 )
-load(
-    "//flutter/private:flutter_pub_apple_pods.bzl",
-    "detect_apple_cocoapods_deps",
-    "precompute_hub_apple_pods",
-    "spoke_ios_pods",
-)
 load("//flutter/private:flutter_pub_cycle_breaks.bzl", "apply_cycle_breaks")
-load("//flutter/private:flutter_pub_package.bzl", "spoke_dep_labels")
 load(
     "//flutter/private:flutter_pub_path.bzl",
     "collect_path_deps",
@@ -41,30 +38,26 @@ load(
     "scc_flutter_test_package_bzl_content",
 )
 load(
+    "//flutter/private:flutter_pub_scc_spoke.bzl",
+    "flutter_pub_scc_package_impl",
+)
+load(
     "//flutter/private:flutter_pub_scc_target.bzl",
     "flutter_pub_scc_member_target",
 )
-load("//flutter/private:podfile_lock.bzl", "read_podfile_lock")
 load("//flutter/tests:fake_yaml2json.bzl", "fake_yaml2json_execute", "fake_yaml2json_watch")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
 visibility(["//flutter/tests/..."])
 
 def _spoke_dep_labels_routing_test_impl(ctx):
-    """Spoke deps go through the hub; SwiftPM and CocoaPods sibling plugins resolve via scc_targets."""
+    """Spoke deps go through the hub; SwiftPM sibling plugins resolve via scc_targets."""
     env = unittest.begin(ctx)
 
     scc_targets = {
         "cycle_a": "@hub__scc__cycle_a__cycle_b//:cycle_a",
         "cycle_b": "@hub__scc__cycle_a__cycle_b//:cycle_b",
     }
-    asserts.equals(
-        env,
-        ["@hub//:cycle_a", "@hub//:other"],
-        spoke_dep_labels(["@hub//:cycle_a", "@hub//:other"]),
-    )
-    asserts.equals(env, ["@hub//:cycle_a"], spoke_dep_labels(["@hub//:cycle_a"]))
-
     pins = apple_swiftpm_pins(
         '{"pins": [], "version": 2}',
         None,
@@ -98,63 +91,7 @@ let package = Package(
     )
     asserts.equals(env, "", selected.error)
     asserts.equals(env, ["@hub__scc__cycle_a__cycle_b//:cycle_b_apple_ios"], selected.labels)
-
-    _check_cocoapods_scc_routing(env, scc_targets)
     return unittest.end(env)
-
-def _check_cocoapods_scc_routing(env, scc_targets):
-    """Verify CocoaPods sibling plugin resolution routes through scc_targets."""
-    podfile_text = {
-        "PODS": [
-            "Flutter (1.0.0)",
-            {"cycle_a (0.1.0)": ["Flutter", "cycle_b (= 0.1.0)"]},
-            {"cycle_b (0.1.0)": ["Flutter"]},
-        ],
-        "DEPENDENCIES": [
-            "cycle_a (from `.symlinks/plugins/cycle_a/ios`)",
-            "cycle_b (from `.symlinks/plugins/cycle_b/ios`)",
-        ],
-        "EXTERNAL SOURCES": {
-            "cycle_a": {":path": ".symlinks/plugins/cycle_a/ios"},
-            "cycle_b": {":path": ".symlinks/plugins/cycle_b/ios"},
-        },
-        "COCOAPODS": "1.14.3",
-    }
-    parsed = read_podfile_lock(podfile_text, "//:Podfile.lock")
-    precomputed = precompute_hub_apple_pods(
-        "hub",
-        ["cycle_a", "cycle_b"],
-        parsed,
-        "//:Podfile.lock",
-        {},
-        [],
-    )
-    hub_json = json.encode({"swift_package_product_deps": {}, "version": 1})
-
-    # No `Podfile.lock` among the files: the member reads only its own
-    # slice, passed as an attribute.
-    files = {
-        "//:ios_native_deps.json": hub_json,
-        "//:pub_packages.json": json.encode({"packages": ["cycle_a", "cycle_b"], "scc_targets": scc_targets}),
-    }
-    pod_ctx = struct(
-        attr = struct(
-            hub_name = "hub",
-            podfile_lock = "//:Podfile.lock",
-            ios_pods = spoke_ios_pods(parsed, precomputed)["cycle_a"],
-            ios_native_deps = "//:ios_native_deps.json",
-            hub_packages = "//:pub_packages.json",
-        ),
-        read = lambda p: files[str(p)],
-        path = lambda _p: struct(exists = True),
-    )
-    pod_deps = detect_apple_cocoapods_deps(
-        pod_ctx,
-        "cycle_a",
-        struct(macos_srcs = [], ios_srcs = ["ios/Classes"]),
-        lambda _ctx, _pkg, _plat: [],
-    )
-    asserts.equals(env, ["@hub__scc__cycle_a__cycle_b//:cycle_b_apple_ios"], pod_deps.ios)
 
 def _plan_sccs(deps, cycle_breaks):
     """Plans one hub's cycles the way `flutter.pub` does: breaks first, then rules_dart's planner."""
@@ -274,7 +211,7 @@ def _merged_spoke_build_2cycle_test_impl(ctx):
     asserts.true(env, "shaders/shader.frag" in member_build, member_build)
     asserts.true(env, "PrivacyInfo.xcprivacy" in member_build, member_build)
     asserts.true(env, "cycle_a_apple_macos" in member_build, member_build)
-    asserts.true(env, "cycle_a_apple_ios_xtool" in member_build, member_build)
+    asserts.true(env, "cycle_a_apple_ios" in member_build, member_build)
     asserts.true(env, "cycle_a_linux" in member_build, member_build)
     asserts.true(env, "cycle_a_windows" in member_build, member_build)
     asserts.true(env, 'link_hook = "hook/link.dart"' in member_build, member_build)
@@ -500,12 +437,211 @@ def _check_windows_refusals(env, ws_root, win_root_real):
     ok_drive = resolve_path_pubspec(drive_root, "D:/", "deps", "pkg", "pkg", "windows")
     asserts.equals(env, None, ok_drive.error)
 
+def _make_scc_ws_node(tree, rel_parts):
+    """Creates a minimal fake workspace path node for `_make_scc_repo_test_ctx`."""
+    node = tree
+    for seg in rel_parts:
+        if type(node) != "dict" or seg not in node:
+            node = None
+            break
+        node = node[seg]
+    rel = "/".join(rel_parts)
+    real = "/workspace/" + rel if rel else "/workspace"
+    is_dir = type(node) == "dict"
+
+    def _readdir(watch = "auto"):
+        _ = watch
+        if not is_dir:
+            return []
+        return [_make_scc_ws_node(tree, rel_parts + [k]) for k in sorted(node.keys())]
+
+    return struct(
+        basename = rel_parts[-1] if rel_parts else "",
+        exists = node != None,
+        is_dir = is_dir,
+        is_symlink = False,
+        realpath = real,
+        get_child = lambda *more: _make_scc_ws_node(tree, rel_parts + list(more)),
+        readdir = _readdir,
+    )
+
+def _make_scc_repo_test_ctx(members, pubspecs):
+    """Builds a minimal fake repository context for `flutter_pub_scc_package_impl`."""
+    files = {}
+    repo_entries = {}
+    ws_root = _make_scc_ws_node({
+        "packages": {
+            m["name"]: {
+                "pubspec.yaml": "name: %s\n" % m["name"],
+                "lib": {},
+            }
+            for m in members
+            if m.get("source", "hosted") == "path"
+        },
+    }, [])
+
+    def _repo_path(target):
+        if type(target) != "string":
+            return struct(
+                exists = True,
+                kind = "scanner_snapshot" if "scanner" in str(target) else "tool",
+                dirname = struct(get_child = lambda _name: struct(exists = True)),
+            )
+        if target in repo_entries:
+            return struct(
+                exists = True,
+                is_dir = False,
+                is_symlink = False,
+                realpath = "/repo/" + target,
+                readdir = lambda: [],
+                target = target,
+            )
+        if target in [m["name"] for m in members]:
+            return struct(
+                exists = True,
+                is_dir = True,
+                is_symlink = False,
+                realpath = "/repo/" + target,
+                readdir = lambda: [],
+                target = target,
+            )
+        return struct(
+            exists = False,
+            is_dir = False,
+            is_symlink = False,
+            realpath = "/repo/" + target,
+            readdir = lambda: [],
+            target = target,
+        )
+
+    def _download(**kwargs):
+        repo_entries[kwargs["output"]] = "archive-bytes"
+        return struct(success = True, sha256 = kwargs["sha256"])
+
+    def _extract(_archive, output = ""):
+        repo_entries[output + "/pubspec.yaml"] = "pubspec"
+
+    def _delete(path):
+        repo_entries.pop(path, None)
+
+    def _symlink(_target, link_name):
+        repo_entries[link_name] = "symlink"
+
+    def _read(p, watch = "auto"):
+        _ = watch
+        return repo_entries.get(p, "")
+
+    def _execute(args, **_kwargs):
+        if len(args) >= 2 and "scanner_snapshot" in str(args[1]):
+            return struct(return_code = 0, stdout = '{"ok": true}\n', stderr = "")
+        lines = []
+        for arg in args:
+            for name, data in pubspecs.items():
+                if str(_repo_path(name + "/pubspec.yaml")) == str(arg):
+                    lines.append(json.encode({
+                        "data": data,
+                        "doc": 0,
+                        "duplicate_keys": False,
+                        "file": str(arg),
+                    }))
+        return struct(return_code = 0, stdout = "\n".join(lines) + "\n", stderr = "")
+
+    return struct(
+        os = struct(name = "linux", arch = "amd64"),
+        workspace_root = ws_root,
+        attr = struct(
+            repo_name = "hub__scc__pkg_a__pkg_b",
+            hub_name = "hub",
+            members_json = json.encode(members),
+            deps = [],
+            hub_packages = None,
+            desktop_libraries = None,
+            apple_plugin_defines = {},
+            apple_plugin_deps = {},
+            windows_plugin_link_libs = {},
+            overlay_roots = [],
+            package_resolved = None,
+            package_sha256 = None,
+            ios_native_deps = None,
+            has_swiftpm_model = False,
+            has_swiftpm_model_macos = False,
+            swiftpm_own_macos = {},
+            pubspec_lock = None,
+        ),
+        path = _repo_path,
+        download = _download,
+        extract = _extract,
+        delete = _delete,
+        symlink = _symlink,
+        read = _read,
+        file = lambda path, content: files.update({path: content}),
+        watch = fake_yaml2json_watch,
+        execute = _execute,
+        repo_metadata = lambda reproducible: struct(reproducible = reproducible),
+    )
+
+def _scc_repo_metadata_test_impl(ctx):
+    """Hosted-only SCC is reproducible; any `path` member marks it non-reproducible."""
+    env = unittest.begin(ctx)
+    sha = "a" * 64
+    pubspecs = {
+        "pkg_a": {
+            "name": "pkg_a",
+            "version": "1.0.0",
+            "environment": {"sdk": "^3.4.0"},
+            "dependencies": {"pkg_b": "^1.0.0"},
+        },
+        "pkg_b": {
+            "name": "pkg_b",
+            "version": "1.0.0",
+            "environment": {"sdk": "^3.4.0"},
+            "dependencies": {"pkg_a": "^1.0.0"},
+        },
+    }
+
+    hosted_members = [
+        {
+            "source": "hosted",
+            "name": "pkg_a",
+            "version": "1.0.0",
+            "sha256": sha,
+            "url": "https://pub.dev/api/archives/pkg_a-1.0.0.tar.gz",
+            "planned_deps": ["pkg_b"],
+        },
+        {
+            "source": "hosted",
+            "name": "pkg_b",
+            "version": "1.0.0",
+            "sha256": sha,
+            "url": "https://pub.dev/api/archives/pkg_b-1.0.0.tar.gz",
+            "planned_deps": ["pkg_a"],
+        },
+    ]
+    hosted_meta = flutter_pub_scc_package_impl(_make_scc_repo_test_ctx(hosted_members, pubspecs))
+    asserts.true(env, hosted_meta != None and hosted_meta.reproducible)
+
+    mixed_members = [
+        {
+            "source": "path",
+            "name": "pkg_a",
+            "path": "packages/pkg_a",
+            "version": "1.0.0",
+            "planned_deps": ["pkg_b"],
+        },
+        hosted_members[1],
+    ]
+    mixed_meta = flutter_pub_scc_package_impl(_make_scc_repo_test_ctx(mixed_members, pubspecs))
+    asserts.true(env, mixed_meta != None and not mixed_meta.reproducible)
+
+    return unittest.end(env)
+
 _spoke_dep_labels_routing_test = unittest.make(_spoke_dep_labels_routing_test_impl)
 _cycle_breaks_before_scc_2cycle_test = unittest.make(_cycle_breaks_before_scc_2cycle_test_impl)
 _cycle_breaks_before_scc_3cycle_test = unittest.make(_cycle_breaks_before_scc_3cycle_test_impl)
 _merged_spoke_build_2cycle_test = unittest.make(_merged_spoke_build_2cycle_test_impl)
 _merged_spoke_build_3cycle_test = unittest.make(_merged_spoke_build_3cycle_test_impl)
 _windows_path_pubspec_test = unittest.make(_windows_path_pubspec_test_impl)
+_scc_repo_metadata_test = unittest.make(_scc_repo_metadata_test_impl)
 
 def flutter_pub_scc_test_suite(name):
     """Defines the flutter.pub SCC planner and spoke test suite."""
@@ -517,4 +653,5 @@ def flutter_pub_scc_test_suite(name):
         _merged_spoke_build_2cycle_test,
         _merged_spoke_build_3cycle_test,
         _windows_path_pubspec_test,
+        _scc_repo_metadata_test,
     )

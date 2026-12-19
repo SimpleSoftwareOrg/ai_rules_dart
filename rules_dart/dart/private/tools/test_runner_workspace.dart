@@ -53,15 +53,21 @@ String _unescapeManifest(String text) => text.replaceAllMapped(
 /// run here. Where the manifest or workspace is unknown there is nothing to
 /// check, so the answer is yes. Otherwise every manifest entry under
 /// `<workspace>/` must already exist at its workspace-relative path.
-bool workspaceInPlace({String? testPath, String? manifest, String? workspace}) {
+bool workspaceInPlace({
+  String? testPath,
+  String? manifest,
+  List<String>? manifestLines,
+  String? workspace,
+}) {
   if (testPath != null && !File(testPath).existsSync()) {
     return false;
   }
-  if (manifest == null || workspace == null) {
+  if ((manifest == null && manifestLines == null) || workspace == null) {
     return true;
   }
   final prefix = '$workspace/';
-  for (final String line in File(manifest).readAsLinesSync()) {
+  final List<String> lines = manifestLines ?? File(manifest!).readAsLinesSync();
+  for (final line in lines) {
     final ({String path, String real})? entry = parseManifestLine(line);
     if (entry == null || !entry.path.startsWith(prefix)) continue;
     final String relative = entry.path.substring(prefix.length);

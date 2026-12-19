@@ -7,7 +7,6 @@ _DOC_EXTRACTS = [
     ":dart_binary_rule.doc_extract",
     ":dart_defs.doc_extract",
     ":dart_extensions.doc_extract",
-    ":dart_import_check.doc_extract",
     ":dart_library_rule.doc_extract",
     ":dart_providers.doc_extract",
     ":dart_repositories.doc_extract",
@@ -16,15 +15,7 @@ _DOC_EXTRACTS = [
     ":dart_utils.doc_extract",
     ":pub_defs.doc_extract",
     ":pub_extensions.doc_extract",
-    ":pub_pinned_sources.doc_extract",
-    ":pub_lock_hub.doc_extract",
-    ":pub_lock_package.doc_extract",
-    ":pub_lock_scc.doc_extract",
-    ":pub_plan.doc_extract",
-    ":pub_scan.doc_extract",
-    ":pub_scanner.doc_extract",
-    ":pub_scc.doc_extract",
-    ":pub_yaml.doc_extract",
+    ":pub_plan_defs.doc_extract",
 ]
 
 filegroup(
@@ -76,12 +67,6 @@ starlark_doc_extract(
 )
 
 starlark_doc_extract(
-    name = "dart_import_check.doc_extract",
-    src = "//dart:import_check.bzl",
-    deps = ["//dart:import_check_bzl"],
-)
-
-starlark_doc_extract(
     name = "dart_providers.doc_extract",
     src = "//dart:providers.bzl",
     deps = ["//dart:providers"],
@@ -118,57 +103,9 @@ starlark_doc_extract(
 )
 
 starlark_doc_extract(
-    name = "pub_pinned_sources.doc_extract",
-    src = "//dart/pub:pinned_sources.bzl",
-    deps = ["//dart/pub:pinned_sources"],
-)
-
-starlark_doc_extract(
-    name = "pub_lock_hub.doc_extract",
-    src = "//dart/pub:pub_lock_hub.bzl",
-    deps = ["//dart/pub:pub_lock_hub"],
-)
-
-starlark_doc_extract(
-    name = "pub_lock_package.doc_extract",
-    src = "//dart/pub:pub_lock_package.bzl",
-    deps = ["//dart/pub:pub_lock_package"],
-)
-
-starlark_doc_extract(
-    name = "pub_lock_scc.doc_extract",
-    src = "//dart/pub:pub_lock_scc.bzl",
-    deps = ["//dart/pub:pub_lock_scc"],
-)
-
-starlark_doc_extract(
-    name = "pub_plan.doc_extract",
-    src = "//dart/pub:pub_plan.bzl",
-    deps = ["//dart/pub:pub_plan"],
-)
-
-starlark_doc_extract(
-    name = "pub_scan.doc_extract",
-    src = "//dart/pub:pub_scan.bzl",
-    deps = ["//dart/pub:pub_scan"],
-)
-
-starlark_doc_extract(
-    name = "pub_scanner.doc_extract",
-    src = "//dart/pub:pub_scanner.bzl",
-    deps = ["//dart/pub:pub_scanner"],
-)
-
-starlark_doc_extract(
-    name = "pub_scc.doc_extract",
-    src = "//dart/pub:pub_scc.bzl",
-    deps = ["//dart/pub:pub_scc"],
-)
-
-starlark_doc_extract(
-    name = "pub_yaml.doc_extract",
-    src = "//dart/pub:yaml.bzl",
-    deps = ["//dart/pub:yaml"],
+    name = "pub_plan_defs.doc_extract",
+    src = "//dart/pub/plan:defs.bzl",
+    deps = ["//dart/pub/plan:defs"],
 )
 
 _DECLARED_EXTRACTS = [
@@ -178,8 +115,8 @@ _DECLARED_EXTRACTS = [
 ]
 
 _ = (
-    None if len(_DECLARED_EXTRACTS) == 22 and sorted(_DECLARED_EXTRACTS) == sorted(_DOC_EXTRACTS) else fail(
-        "expected 22 starlark_doc_extract targets matching _DOC_EXTRACTS, found {}".format(
+    None if len(_DECLARED_EXTRACTS) == 13 and sorted(_DECLARED_EXTRACTS) == sorted(_DOC_EXTRACTS) else fail(
+        "expected 13 starlark_doc_extract targets matching _DOC_EXTRACTS, found {}".format(
             len(_DECLARED_EXTRACTS),
         ),
     )
@@ -203,6 +140,27 @@ dart_test(
         for dep in r["deps"]
     ],
     main = "//tool/doc_check:test/doc_check_runner.dart",
+    deps = [
+        "//dart/runfiles",
+        "//tool/doc_check:doc_check_lib",
+        "@ext_pub_deps//:test",
+    ],
+)
+
+# `docs/api.txt` is the public API, one line per item; `api_test` fails when
+# its extract lines (those starting with `@`) are not what the extracts give.
+# `python3 -I docs/public_api_test.py --update` at the repository root writes
+# the file again: it runs `bazel run //docs:api_test -- --write=PATH` for the
+# extract lines and adds the flag lines itself.
+dart_test(
+    name = "api_test",
+    size = "small",
+    args = ["$(rlocationpaths :all_doc_extracts)"],
+    data = [
+        "api.txt",
+        ":all_doc_extracts",
+    ],
+    main = "//tool/doc_check:test/api_text_runner.dart",
     deps = [
         "//dart/runfiles",
         "//tool/doc_check:doc_check_lib",

@@ -1,0 +1,36 @@
+"""First lock: `flutter.pub` hubs whose lock does not exist yet, or is empty.
+
+`//:pubspec.lock` is not checked in and `//sub:pubspec.lock` is an empty file.
+Both read as locks without packages, so the extension evaluates and
+`bazel run @rules_flutter//flutter:pub -- get` (which needs this extension's
+toolchain) can write them. Until then each hub is empty, and its BUILD file
+stops with the lock and the command. The spec checks both messages, twice,
+that a lock with content but no `packages` still fails, and then writes both
+locks with the pinned toolchain.
+"""
+
+module(name = "rules_flutter_pub_first_lock")
+
+bazel_dep(name = "ai_rules_flutter", version = "0.0.0", repo_name = "rules_flutter")
+bazel_dep(name = "ai_rules_dart", version = "1.1.0", repo_name = "rules_dart")
+
+local_path_override(
+    module_name = "ai_rules_flutter",
+    path = "../..",
+)
+
+local_path_override(
+    module_name = "ai_rules_dart",
+    path = "../../../rules_dart",
+)
+
+flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")
+flutter.pub(
+    name = "deps",
+    lock = "//:pubspec.lock",
+)
+flutter.pub(
+    name = "sub_deps",
+    lock = "//sub:pubspec.lock",
+)
+use_repo(flutter, "deps", "sub_deps")

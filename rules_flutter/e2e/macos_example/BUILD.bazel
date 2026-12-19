@@ -99,6 +99,9 @@ flutter_library(
     package_name = "macos_example",
     srcs = glob(["lib/**/*.dart"]),
     deps = _APP_DEPS + [
+        # lib/hooks_main.dart, the main of :hooks_flutter.
+        "@deps//:objective_c",
+        "@deps//:sqlite3",
         # Supplies `lib/_embedder.yaml`, the only way the analyzer resolves
         # `dart:ui`. Without it every Flutter import fails to resolve.
     ],
@@ -137,6 +140,32 @@ flutter_macos_app(
     app_name = "Driver App",
     application = ":driver_flutter",
     bundle_id = "com.example.flutterapp.driver",
+    target_compatible_with = ["@platforms//os:macos"],
+)
+
+# An app on two packages whose native code arrives through build hooks
+# (#427): objective_c, whose own hook builds objective_c.dylib on the Mac, and
+# sqlite3, whose library is rules_dart's Bazel-built replacement on Apple
+# OSes. :verify_macos_hooks_app_test checks the bundle and runs it.
+flutter_application(
+    name = "hooks_flutter",
+    package_name = "macos_example",
+    main = "lib/hooks_main.dart",
+    pub_packages = "@deps//packages",
+    # Every app here shares the pubspec, which names the asset.
+    pubspec_srcs = glob(["assets/**"]),
+    deps = [
+        "@deps//:flutter",
+        "@deps//:objective_c",
+        "@deps//:sqlite3",
+    ],
+)
+
+flutter_macos_app(
+    name = "app_hooks",
+    app_name = "Hooks App",
+    application = ":hooks_flutter",
+    bundle_id = "com.example.flutterapp.hooks",
     target_compatible_with = ["@platforms//os:macos"],
 )
 
@@ -198,6 +227,27 @@ flutter_macos_app(
     app_name = "Flutter App",
     application = ":app_flutter",
     bundle_id = "com.example.flutterapp",
+    target_compatible_with = ["@platforms//os:macos"],
+)
+
+# Release obfuscated app + split debug info, verified via :app_release_symbols.
+flutter_application(
+    name = "app_flutter_release",
+    package_name = "macos_example",
+    main = "lib/main.dart",
+    native_deps = [":sub"],
+    obfuscate = True,
+    pub_packages = "@deps//packages",
+    pubspec_srcs = glob(["assets/**"]),
+    split_debug_info = True,
+    deps = _APP_DEPS,
+)
+
+flutter_macos_app(
+    name = "app_release",
+    app_name = "Flutter App Release",
+    application = ":app_flutter_release",
+    bundle_id = "com.example.flutterapp.release",
     target_compatible_with = ["@platforms//os:macos"],
 )
 
@@ -397,6 +447,42 @@ dart_test(
     target_compatible_with = ["@platforms//os:macos"],
 )
 
+dart_test(
+    name = "verify_macos_release_symbols_test",
+    size = "medium",
+    data = [
+        ":app_release",
+        ":app_release_symbols",
+    ],
+    main = "test/verify_macos_release_symbols_test.dart",
+    target_compatible_with = ["@platforms//os:macos"],
+)
+
+# Launches :app_release outside the darwin sandbox, captures its obfuscated
+# release stack trace, and symbolizes it against :app_release_symbols.
+dart_test(
+    name = "verify_macos_release_stack_trace_test",
+    size = "medium",
+    data = [
+        ":app_release",
+        ":app_release_symbols",
+    ],
+    env = {"VERIFY_MACOS_STACK_TRACE": "1"},
+    main = "test/verify_macos_release_symbols_test.dart",
+    tags = [
+        "exclusive",
+        "manual",
+    ],
+    target_compatible_with = ["@platforms//os:macos"],
+)
+
+dart_analysis_test(
+    name = "verify_macos_release_stack_trace_test_analysis",
+    size = "small",
+    target_compatible_with = ["@platforms//os:macos"],
+    targets = [":verify_macos_release_stack_trace_test"],
+)
+
 # Reads the entitlements blob codesign embedded in the built bundle. Bazel's
 # default fastbuild is not `-c dbg`, so this bundle carries the *release*
 # entitlements — finding the network keys proves additional_entitlements
@@ -461,6 +547,35 @@ dart_analysis_test(
     size = "small",
     target_compatible_with = ["@platforms//os:macos"],
     targets = [":verify_macos_app_test"],
+)
+
+# :app_hooks: its hook libraries in Contents/Frameworks, signed, and the app
+# launched, calling into both. Needs a GUI session, so `manual`; the macOS CI
+# leg (flutter-full, macos_example) runs it by name.
+dart_test(
+    name = "verify_macos_hooks_app_test",
+    size = "medium",
+    data = [":app_hooks"],
+    main = "test/verify_macos_hooks_app_test.dart",
+    tags = [
+        "exclusive",
+        "manual",
+    ],
+    target_compatible_with = ["@platforms//os:macos"],
+)
+
+dart_analysis_test(
+    name = "verify_macos_hooks_app_test_analysis",
+    size = "small",
+    target_compatible_with = ["@platforms//os:macos"],
+    targets = [":verify_macos_hooks_app_test"],
+)
+
+build_test(
+    name = "macos_hooks_app_build_test",
+    size = "small",
+    target_compatible_with = ["@platforms//os:macos"],
+    targets = [":app_hooks"],
 )
 
 # :app built in Flutter profile mode regardless of the command line, so the

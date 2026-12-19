@@ -1,5 +1,7 @@
 /// Verifies the macOS .app bundle has the expected structure,
-/// including the native dylib with the correct filename.
+/// including the native dylib with the correct filename, and the library
+/// native_sub's own build hook built: in Contents/Frameworks, with the
+/// install name `@rpath/libnative_sub.dylib`, and signed.
 ///
 /// rules_apple outputs a .zip — we extract it to a temp dir and verify.
 library;
@@ -81,6 +83,23 @@ void main() {
       'sqlite3 code-asset dylib libsqlite3.dylib exists',
       '$bundlePath/Contents/Frameworks/libsqlite3.dylib',
     );
+    // The library of a package whose own build hook ran on the Mac.
+    final hookLib = '$bundlePath/Contents/Frameworks/libnative_sub.dylib';
+    check('Build-hook dylib libnative_sub.dylib exists', hookLib);
+    if (File(hookLib).existsSync()) {
+      final otool = Process.runSync('otool', ['-D', hookLib]);
+      final lines = '${otool.stdout}'.trim().split('\n');
+      if (otool.exitCode != 0 ||
+          lines.last.trim() != '@rpath/libnative_sub.dylib') {
+        stderr.writeln(
+          'FAIL: libnative_sub.dylib install name is not '
+          '@rpath/libnative_sub.dylib: ${otool.stdout}${otool.stderr}',
+        );
+        failed = true;
+      } else {
+        print('OK: libnative_sub.dylib install name is @rpath');
+      }
+    }
     final appFw = '$bundlePath/Contents/Frameworks/App.framework';
     check(
       'App.framework exists',
@@ -132,6 +151,21 @@ void main() {
       'Info.plist exists',
       '$bundlePath/Contents/Info.plist',
     );
+
+    final codesign = Process.runSync('codesign', [
+      '--verify',
+      '--deep',
+      '--strict',
+      bundlePath,
+    ]);
+    if (codesign.exitCode != 0) {
+      stderr.writeln(
+        'FAIL: codesign --verify --deep --strict: ${codesign.stderr}',
+      );
+      failed = true;
+    } else {
+      print('OK: codesign --verify --deep --strict');
+    }
 
     if (failed) {
       final fwDir = Directory('$bundlePath/Contents/Frameworks');

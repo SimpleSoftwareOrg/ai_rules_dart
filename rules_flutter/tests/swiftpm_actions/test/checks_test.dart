@@ -2,6 +2,7 @@
 // is refused with the problem named.
 import 'package:swiftpm_actions/actions.dart';
 import 'package:swiftpm_actions/checks.dart';
+import 'package:swiftpm_actions/shape_budget.dart';
 import 'package:test/test.dart';
 
 const _sha = 'a80d06fb907c97a3525c53255f4fc2f7f2cdf57b97fb136f64b7d23982e1dc01';
@@ -240,6 +241,19 @@ void main() {
     test('a malformed budget line is refused', () {
       expect(() => parseBudget('ObjcCompile many'), throwsFormatException);
     });
+    test(
+      'shapeBudget is sorted and tracks FlutterApple mnemonics in place of AppleBundleVersion',
+      () {
+        final Map<String, int> parsed = parseBudget(shapeBudget);
+        final List<String> keys = parsed.keys.toList();
+        expect(keys, orderedEquals([...keys]..sort()));
+        expect(parsed, isNot(contains('AppleBundleVersion')));
+        expect(parsed['CompileRootInfoPlist'], 1);
+        expect(parsed['FlutterAppleBundleVersion'], 1);
+        expect(parsed['FlutterAppleInfoPlistVersion'], 1);
+        expect(checkShape(parsed, parsed), isEmpty);
+      },
+    );
   });
 
   group('remote cache', () {

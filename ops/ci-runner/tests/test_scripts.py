@@ -69,7 +69,7 @@ class CacheScriptTest(unittest.TestCase):
         base = {"AIRD_REPO_CACHE": str(self.tmp / "job-repos"), "AIRD_REPO_CACHE_SEED": str(self.tmp / "seed"),
                 "RUNNER_ENVIRONMENT": "self-hosted", "AIRD_BAZELRC": str(self.rc),
                 "AIRD_IMAGE_ID_FILE": str(self.tmp / "image-id"), "AIRD_CACHE_ENDPOINT": f"127.0.0.1:{self.port}",
-                "GITHUB_REPOSITORY": "Mivr/ai_rules_dart"}
+                "GITHUB_REPOSITORY": "SimpleSoftwareOrg/ai_rules_dart"}
         base.update(env)
         return sh([str(CACHE), module], base)
 
@@ -261,7 +261,7 @@ class CacheScriptTest(unittest.TestCase):
 
     def test_branch_push_and_same_repo_pr_only_read(self):
         ev = self.tmp / "event.json"
-        ev.write_text(json.dumps({"pull_request": {"head": {"repo": {"full_name": "Mivr/ai_rules_dart"}}}}))
+        ev.write_text(json.dumps({"pull_request": {"head": {"repo": {"full_name": "SimpleSoftwareOrg/ai_rules_dart"}}}}))
         for env in ({"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/feature"},
                     {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_REF": "refs/pull/5/merge", "GITHUB_EVENT_PATH": str(ev)}):
             self.rc.unlink(missing_ok=True)

@@ -1,6 +1,6 @@
 // Opens the release web build and the release APK and counts the glyphs of
 // their MaterialIcons font: the full font has 8661, a shaken one what the
-// program's constants name. On Flutter 3.50.1, which this workspace selects,
+// program's constants name. On Flutter 3.50.3, which this workspace selects,
 // the shaker reads the uses the compilers record: 6 in this project's web
 // build, as stock 3.50.1 gives, and 8 in its APK. Stock 3.47.7 kept 67 on the
 // web (its shaker read the whole CFE kernel, framework included). Reads the

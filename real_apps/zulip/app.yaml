@@ -1,0 +1,44 @@
+# Zulip, built by the real-app gate (real_apps/README.md).
+schema: real-app/1
+repository: https://github.com/zulip/zulip-flutter
+commit: e7c106057a9cd0316581fae9fbd4be4c378277bf
+licence: Apache-2.0
+# The pubspec's version: the checks of the release builds (overlay/BUILD.bazel) expect it.
+version: 30.0.274+274
+# Stock Flutter for `flutter pub get`, which the pin steps read (the build itself takes the
+# Flutter release of overlay/MODULE.bazel). The app asks for Flutter 3.49 or later and Dart 3.14;
+# its lock is accepted by 3.50.1 as it is (`--enforce-lockfile`), so no file of the app is replaced.
+flutter: 3.50.1
+# Android on Linux, iOS on macOS: the `os` of each command of e2e.yaml.
+hosts: [linux, macos]
+pub_get: ["."]
+# Each entry: the e2e.yaml command that fails, texts its output holds, and the open issue of
+# this repository that tracks it. A failure no entry matches makes the job red.
+known_failures:
+  # sodium's build hook runs libsodium's ./configure and make, programs a hook's action does not
+  # have (its PATH names no tools); Android and the iOS simulator stop there.
+  - command: android release apk and app bundle, checked
+    output_contains: ["Running the build hook of sodium failed", "./configure failed with exit code"]
+    issue: https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/667
+  - command: ios simulator app with its notification extension, checked
+    output_contains: "Running the build hook of sodium failed"
+    issue: https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/667
+  # Build hooks do not run for an iOS device yet (sqlite3 has a Bazel replacement, sodium none).
+  - command: unsigned ios release app with its notification extension, checked
+    output_contains: "of package:sodium does not run for"
+    issue: https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/430
+# After the build the gate starts the app and takes a picture of its first screen (RELEASING.md,
+# "Release candidate", step 4): the release APK in the pinned Android emulator, and the debug build
+# of the simulator in the iOS simulator. `built_by`: the e2e.yaml command that builds it; when it
+# failed (as the known failures above say), the app is not started.
+launch:
+  - device: android_emulator
+    target: //:android_release_apk
+    flags: [--config=android]
+    id: com.zulipmobile
+    built_by: android release apk and app bundle, checked
+  - device: ios_simulator
+    target: //:ios
+    flags: [-c, dbg, --ios_multi_cpus=sim_arm64]
+    id: org.zulip.Zulip
+    built_by: ios simulator app with its notification extension, checked

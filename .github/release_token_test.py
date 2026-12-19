@@ -553,19 +553,25 @@ class Cache(unittest.TestCase):
     # What release_gate.sh takes as a cold run: the title that each workflow gives itself.
     UNCACHED = "(github.event_name == 'schedule' || inputs.uncached%s) && '%s (cold)' || ''"
     COLD = {"dart-ci": UNCACHED % ("", "Dart CI"), "dart-full": UNCACHED % ("", "Dart Full"), "flutter-ci": UNCACHED % ("", "Flutter CI"),
-            "flutter-full": "inputs.legs && inputs.legs != 'all' && format('Flutter Full (partial: {0})', inputs.legs) || "
+            "flutter-full": "inputs.legs && inputs.legs != 'all' && format('Flutter Full (partial: {0}{1})', inputs.legs, "
+                            "inputs.mac && format(' for {0}', inputs.mac) || '') || "
                             + UNCACHED % (" && inputs.macos_legs != 'nightly'", "Flutter Full")}
     # Neither restores anything: looked through at what the workflows give them.
     COLD_ACTIONS = {"dart-lang/setup-dart", "actions/setup-python", "./rules_flutter/.github/actions/android-ndk",
                     "./rules_flutter/.github/actions/disk-report", "./rules_flutter/.github/actions/free-disk"}
-    # False on the nightly and on an `uncached` dispatch.
+    # False on the nightly and on an `uncached` dispatch. Further `&& <name> == '<word>'` terms (one runner OS of a
+    # matrix, the output of a step) only narrow it.
     NOT_COLD = re.compile(r"""(\$\{\{ )?(runner\.environment != 'self-hosted' && )?(github\.event_name != 'schedule' && !inputs\.uncached"""
-                          r"""( && [\w.']+ \|\| false)?|github\.event_name == '(push|pull_request)'( && [^|]+)?)( \}\})?""")
+                          r"""( && [\w.']+ \|\| false|( && [\w.-]+ == '[\w-]+')+)?|github\.event_name == '(push|pull_request)'( && [^|]+)?)( \}\})?""")
 
     def test_a_cold_run_restores_none(self):
         for name, title in self.COLD.items():
             wf = WORKFLOWS[f"{name}.yaml"]
             self.assertEqual(wf["run-name"], "${{ " + title + " }}")
+            if name == "flutter-full":  # Legs on the Mac mini, with its own caches: always a partial run.
+                refusal = next(x for x in wf["jobs"]["dedupe"]["steps"] if x.get("id") == "mac")
+                self.assertEqual(refusal["if"], "inputs.mac && (inputs.legs == '' || inputs.legs == 'all')")
+                self.assertIn("exit 2", refusal["run"])
             for job_name, job in wf["jobs"].items():
                 for step in job.get("steps", []):
                     action, given = step.get("uses", "").split("@")[0], step.get("with", {})

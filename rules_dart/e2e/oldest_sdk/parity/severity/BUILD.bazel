@@ -1,0 +1,19 @@
+load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options", "dart_library")
+
+dart_analysis_options(
+    name = "options",
+    src = "analysis_options.yaml",
+)
+
+dart_analysis_config(
+    name = "no_fatal_warnings_config",
+    fatal_infos = False,
+    fatal_warnings = False,
+    options = [":options"],
+)
+
+dart_library(
+    name = "lib",
+    srcs = ["lib/print_bad.dart"],
+    tags = ["manual"],
+)

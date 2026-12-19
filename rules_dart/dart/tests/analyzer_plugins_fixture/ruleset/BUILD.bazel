@@ -1,0 +1,14 @@
+load("//dart:defs.bzl", "dart_library")
+
+package(default_visibility = ["//dart/tests:__subpackages__"])
+
+dart_library(
+    name = "plugin_ruleset",
+    package_name = "plugin_ruleset",
+    srcs = ["lib/ruleset.dart"],
+    resources = [
+        "lib/inner/plugins.yaml",
+        "lib/ruleset.yaml",
+    ],
+    tags = ["manual"],
+)

@@ -1,11 +1,11 @@
 """Module extension for declaring pub.dev package dependencies."""
 
-load("//dart/pub:pub_lock_package.bzl", "pub_lock_package_sha256_error")
 load("//dart/pub/private:build_content.bzl", "PACKAGE_FILES_ATTR_DOC")
 load("//dart/pub/private:pin_checks.bzl", "lock_package_error")
 load("//dart/pub/private:project.bzl", "register_dart_projects")
 load("//dart/pub/private:pub_emit.bzl", "SPOKE_PREFIX", "instantiate_pub_repos", "pub_repo_specs", "pub_scopes")
 load("//dart/pub/private:pub_hooks.bzl", "HOOK_TAG_ATTRS", "lock_hook_settings")
+load("//dart/pub/private:pub_lock_package.bzl", "pub_lock_package_sha256_error")
 load("//dart/pub/private:pub_plan.bzl", "plan_pub_graph", "read_pub_plans")
 load("//dart/pub/private:pub_root_pin.bzl", "best_entry", "decl_lock_sha_conflict", "git_path_conflict", "git_ref_conflict", "git_version_error", "hosted_sha_conflict", "hosted_version_error", "select_all_explicit")
 load("//dart/pub/private:pub_scanner_sdk.bzl", "scanner_runtime_label")
@@ -66,7 +66,9 @@ _from_lock = tag_class(
             mandatory = True,
         ),
         "lock": attr.label(
-            doc = "The pubspec.lock file to parse.",
+            doc = "The pubspec.lock file to parse. In the root module it may not exist yet, or be empty: " +
+                  "then the hub has no packages, and a build that uses one fails naming the command that " +
+                  "writes the lock, `bazel run @rules_dart//dart -- pub get`.",
             mandatory = True,
             allow_single_file = True,
         ),
@@ -104,6 +106,13 @@ _from_lock = tag_class(
                   "its users ships its plan with it, so they never plan it. Unset by default.",
             allow_single_file = True,
             default = None,
+        ),
+        "build_runner_aot": attr.bool(
+            doc = "Whether this hub's `dart_build_runner` runner compiles ahead of time " +
+                  "(`aot-snapshot`, `True`) instead of as a JIT kernel (`False`, default). " +
+                  "Enable for lower worker memory use when no builder in the lock requires " +
+                  "`dart:mirrors`, which an AOT runner cannot load.",
+            default = False,
         ),
     } | HOOK_TAG_ATTRS,
 )
@@ -162,6 +171,7 @@ def _resolve_state():
         # the message of a hub target that fails when used (`sdk` packages).
         "path_packages": {},
         "unavailable": {},
+        "build_runner_aot": {},
     }
 
 def _resolve_hub_scope(state, lock_tag):
@@ -171,6 +181,7 @@ def _resolve_hub_scope(state, lock_tag):
     if hub_name in state["isolated_hubs"] and state["isolated_hubs"][hub_name] != isolated:
         return hub_name, isolated, "Hub \"%s\" is declared both isolated and non-isolated." % hub_name
     state["isolated_hubs"][hub_name] = isolated
+    state["build_runner_aot"][hub_name] = state["build_runner_aot"].get(hub_name, False) or getattr(lock_tag, "build_runner_aot", False)
     state["hub_packages"].setdefault(hub_name, {})
     if isolated:
         state["isolated_hub_packages"].setdefault(hub_name, {})
@@ -582,6 +593,7 @@ def resolve_pub_packages(package_tags, lock_tags):
         warnings = state["warnings"],
         path_packages = state["path_packages"],
         unavailable = state["unavailable"],
+        build_runner_aot = state["build_runner_aot"],
     )
 
 def _path_source_conflict(state, explicit):
@@ -599,8 +611,53 @@ def _path_source_conflict(state, explicit):
                 return local_entry_conflict(name, here, "declared with pub.package()", pkg.lock)
     return None
 
+def _first_lock_message(hub_name, lock, state):
+    """What a `from_lock` hub without a lock yet says when something uses it: the lock and the command that writes it."""
+    directory = " --directory " + lock.package if lock.package else ""
+    return (
+        "pub.from_lock hub \"{hub}\": //{package}:{name} {state}, so the hub has no packages.\n" +
+        "Run: bazel run @rules_dart//dart -- pub get{directory}"
+    ).format(hub = hub_name, package = lock.package, name = lock.name, state = state, directory = directory)
+
+def _read_locks(ctx, lock_fields, project_files):
+    """Reads every lock in one `yaml2json` process.
+
+    A root-module `from_lock` lock that does not exist yet, or is empty, reads
+    as a lock without packages, and its hub says so when it is used.
+
+    Args:
+        ctx: The module extension context.
+        lock_fields: One dict per `from_lock` tag, in tag order, with at
+            least `name`, `lock` (the lock's label), `is_root` and `module`.
+        project_files: The labels of the root module's `project` locks.
+
+    Returns:
+        `(lock_data, project_data, first_locks)`: the decoded `from_lock`
+        locks and `project` locks, in order, and the message of each hub whose
+        lock is a first lock.
+    """
+    files = [f["lock"] for f in lock_fields] + project_files
+    states = {}
+    for f in lock_fields:
+        if ctx.path(f["lock"]).exists:
+            continue
+        if not f["is_root"]:
+            fail('pub.from_lock(name = "{hub}") of module {module}: {lock} does not exist.'.format(hub = f["name"], module = f["module"], lock = f["lock"]))
+        states[f["lock"]] = "does not exist yet"
+    present = [f for f in files if f not in states]
+    decoded = dict(zip(present, yaml_to_json(ctx, present, [str(f) for f in present])))
+    for f in lock_fields:
+        if f["is_root"] and f["lock"] not in states and decoded[f["lock"]] == {}:
+            states[f["lock"]] = "is empty"
+    first_locks = {}
+    for f in lock_fields:
+        if f["lock"] in states:
+            decoded[f["lock"]] = {"packages": {}}
+            first_locks.setdefault(f["name"], _first_lock_message(f["name"], f["lock"], states[f["lock"]]))
+    return [decoded[f["lock"]] for f in lock_fields], [decoded[f] for f in project_files], first_locks
+
 def _pub_collect_tags(ctx):
-    """Collects package/lock tags across modules. Returns (package_tags, lock_tags, root_repos, plan_files, project_locks)."""
+    """Collects package/lock tags across modules. Returns (package_tags, lock_tags, root_repos, plan_files, project_locks, first_locks)."""
 
     # Repos the root module names, mapped to whether every naming is a
     # `dev_dependency = True` usage: Bazel checks the root's `use_repo` calls
@@ -636,6 +693,7 @@ def _pub_collect_tags(ctx):
                 lock = lock_tag.lock,
                 on_version_conflict = lock_tag.on_version_conflict,
                 isolated = lock_tag.isolated,
+                build_runner_aot = lock_tag.build_runner_aot,
                 package_files = lock_tag.package_files,
                 workspace_members = lock_tag.workspace_members,
                 hook_data = lock_tag.hook_data,
@@ -650,18 +708,17 @@ def _pub_collect_tags(ctx):
         ctx.watch(lock)
 
     # Every lock of every module in one `yaml2json` process.
-    files = [f["lock"] for f in lock_fields] + project_files
-    locks = yaml_to_json(ctx, files, [str(f) for f in files])
+    locks, projects, first_locks = _read_locks(ctx, lock_fields, project_files)
     lock_tags = [
         struct(packages = lock_packages(locks[i], str(fields["lock"])), **fields)
         for i, fields in enumerate(lock_fields)
     ]
     project_locks = [
-        (lock, lock_packages(locks[len(lock_fields) + i], str(lock)))
+        (lock, lock_packages(projects[i], str(lock)))
         for i, lock in enumerate(project_files)
     ]
     check_workspaces(ctx, package_tags, lock_tags)
-    return package_tags, lock_tags, root_repos, plan_files, project_locks
+    return package_tags, lock_tags, root_repos, plan_files, project_locks, first_locks
 
 def _pub_extension_metadata(ctx, root_repos, recorded):
     """Returns this evaluation's metadata: the root's direct deps plus the planning facts for the lockfile.
@@ -678,7 +735,7 @@ def _pub_extension_metadata(ctx, root_repos, recorded):
     )
 
 def _pub_impl(ctx):
-    package_tags, lock_tags, root_repos, plan_files, project_locks = _pub_collect_tags(ctx)
+    package_tags, lock_tags, root_repos, plan_files, project_locks, first_locks = _pub_collect_tags(ctx)
 
     resolution = resolve_pub_packages(package_tags, lock_tags)
     if resolution.error:
@@ -704,7 +761,10 @@ def _pub_impl(ctx):
         touch_scanner_runtime_label(ctx)
     recorded = {}
     scope_plans = plan_pub_graph(ctx, scopes, recorded, read_pub_plans(ctx, plan_files))
-    instantiate_pub_repos(pub_repo_specs(resolution, scope_plans, lock_hook_settings(ctx, lock_tags, SPOKE_PREFIX)))
+    specs = pub_repo_specs(resolution, scope_plans, lock_hook_settings(ctx, lock_tags, SPOKE_PREFIX))
+    for hub_name, message in first_locks.items():
+        specs[hub_name].attrs["fail_message"] = message
+    instantiate_pub_repos(specs)
 
     # What each project of the root module's locks says about itself, for
     # the macros of `//dart:defs.bzl`. rules_dart imports it, and only a root

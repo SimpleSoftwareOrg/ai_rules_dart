@@ -1,4 +1,4 @@
-load("//dart:defs.bzl", "dart_binary")
+load("//dart:defs.bzl", "dart_binary", "dart_test")
 load("//dart/tests:executable_package_test.bzl", "executable_package_refused_test")
 
 # `exec_pkg` is rooted one directory up, where its library is; this BUILD file
@@ -16,4 +16,21 @@ executable_package_refused_test(
     size = "small",
     message = "states package \"exec_pkg\" rooted at `dart/tests/exec_package_fixture/bin`, but @@//dart/tests/exec_package_fixture:lib supplies package \"exec_pkg\" rooted at `dart/tests/exec_package_fixture`",
     target_under_test = ":elsewhere",
+)
+
+# `dart_test` with `srcs` (not `main`) outside this package's root (`_outside_root_error`).
+dart_test(
+    name = "srcs_outside_root",
+    package_name = "bin_pkg",
+    srcs = ["//dart/tests/exec_package_fixture:test/member_test.dart"],
+    language_version = "3.8",
+    main = "main.dart",
+    tags = ["manual"],
+)
+
+executable_package_refused_test(
+    name = "srcs_outside_root_test",
+    size = "small",
+    message = "its source `dart/tests/exec_package_fixture/test/member_test.dart` is outside that directory",
+    target_under_test = ":srcs_outside_root",
 )

@@ -13,26 +13,40 @@
 #   touches only the given paths, so there is no caller-HOME telemetry to
 #   suppress and no launcher env to scrub.
 @rules_flutter//flutter/private/tools:android_bundle	exec build tool (AOT); outputs only, no CLI spawn
+@rules_flutter//flutter/private/tools:android_emulator_snapshot_builder	exec build tool (AOT); boots headless Android emulator once to save snapshot rdf and rewrites .ini paths inside TEST_TMPDIR/output dir
+@rules_flutter//flutter/private/tools:apple_bundle_version	exec build tool (AOT); turns the app version file into the bundle version JSON and writes the versioned Info.plist, outputs only, no CLI spawn
+@rules_flutter//flutter/private/tools:apple_symbols	exec build tool (AOT); outputs only, prints missing-symbols diagnostic and exits non-zero, no CLI spawn
 @rules_flutter//flutter/private/tools:bundle_app	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:compile_shader	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:const_finder	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:defines_files	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:extract_library_tags	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:generate_asset_manifest	exec build tool (AOT); outputs only, no CLI spawn
+@rules_flutter//flutter/private/tools:ios_store_check	test binary for flutter_ios_store_check_test; reads bundle Runfiles only, no CLI spawn
+@rules_flutter//flutter/private/tools:ipad_app_icon	exec build tool (AOT); copies app icon sets, outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:kernel_filter	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:macho_edit	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:macho_fat_archive_test	unit test of the fat-archive writer; runs on the host, spawns no CLI
 @rules_flutter//flutter/private/tools:merge_android_manifests	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:merge_plists	exec build tool (AOT); outputs only, no CLI spawn
+@rules_flutter//flutter/private/tools:plist_values	exec build tool (AOT); substitutes Info.plist and entitlements variables, outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:pub_runner	exec runner for //flutter:pub; covered via the //flutter:pub registry row
+@rules_flutter//flutter/private/tools:flutter_cli_runner	exec runner for //flutter:flutter; runs with --suppress-analytics --no-version-check and per-user SDK cache
+@rules_flutter//flutter/private/tools:flutter_pub_get	exec helper for android_pin running flutter pub get via shared stock_flutter helper with --suppress-analytics --no-version-check
+@rules_flutter//flutter/private/tools:flutter_cli_test	Dart unit test of the //flutter:flutter launcher over temp directories and a local loopback HTTP server; no external network or HOME writes
 @rules_flutter//flutter/private/tools:flutter_test_runner	exec runner for flutter_test; covered via the widget_test registry rows
 @rules_flutter//flutter/private/tools:flutter_integration_test_runner	exec runner for flutter_integration_test; covered via the app_test registry rows
 @rules_flutter//flutter/private/tools:flutter_drive_runner	exec runner for flutter_drive_test; needs emulator + Android SDK; its launcher env is the flutter_integration_test android one
+@rules_flutter//flutter/private/tools:registrant_check	exec build tool (kernel); validation action that reads the committed desktop plugin registrants and writes an empty stamp, no CLI spawn
+@rules_flutter//flutter/private/tools:seed_kernel	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:strip_native_libs	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:web_template	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:web_guard	exec build tool (AOT); outputs only, no CLI spawn
-@rules_flutter//flutter/private/tools:xtool_pack	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/gen_l10n:gen_l10n	exec build tool (AOT); outputs only, no CLI spawn
+# - //flutter/private:tester_shaders is a flutter_test_assets target, not
+#   executable: `kind(test, ...)` returns it only because the rule's name
+#   holds "test". It is only built, as flutter_test's shared shader tree.
+@rules_flutter//flutter/private:tester_shaders	flutter_test_assets tree, not executable (matched by name only); built, never run, no CLI spawn
 # - The //flutter/private/... unit tests are `bazel run`-able Dart test
 #   binaries, but they test pure functions (bytes in, bytes out) and never
 #   spawn the telemetry CLIs; rules_dart's dart_test launcher already
@@ -40,7 +54,10 @@
 #   `bazel test //flutter/private/tools/...`.
 @rules_flutter//flutter/private/dartdev_patch:patch_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:android_bundle_test	Dart unit test; no CLI spawn
+@rules_flutter//flutter/private/tools:android_emulator_boot_test	Dart unit test of AndroidEmulatorSession (pure Dart with fake emulator/adb); writes temp AVD dir under TEST_TMPDIR only
+@rules_flutter//flutter/private/tools:android_emulator_snapshot_test	Dart unit test of android_emulator_snapshot (pure Dart with fake emulator/adb); writes temp AVD dir under TEST_TMPDIR only
 @rules_flutter//flutter/private/tools:apk_overlay_test	Dart unit test; no CLI spawn
+@rules_flutter//flutter/private/tools:apple_bundle_version_test	Dart unit test over a temporary directory; no CLI spawn
 @rules_flutter//flutter/private/tools:bazel_test_protocol_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:bundle_app_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:chmod_test	Dart unit test; no CLI spawn
@@ -53,9 +70,12 @@
 @rules_flutter//flutter/private/tools:flutter_integration_test_android_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:flutter_integration_test_ios_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:flutter_integration_test_runner_test	Dart unit test; no CLI spawn
+@rules_flutter//flutter/private/tools:flutter_test_coverage_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:flutter_test_runner_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:generate_asset_manifest_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:ios_simulator_boot_test	Dart unit test; no CLI spawn
+@rules_flutter//flutter/private/tools:ios_store_check_test	Dart unit test over a temporary directory; no CLI spawn
+@rules_flutter//flutter/private/tools:ipad_app_icon_test	Dart unit test over a temporary directory; no CLI spawn
 @rules_flutter//flutter/private/tools:kernel_define_flagfiles_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:kernel_filter_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:kernel_read_set_test	Dart unit test; no CLI spawn
@@ -65,12 +85,14 @@
 @rules_flutter//flutter/private/tools:merge_android_manifests_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:merge_plists_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:native_exe_output_test	Dart unit test; no CLI spawn
+@rules_flutter//flutter/private/tools:plist_values_test	Dart unit test over a temporary directory; no CLI spawn
+@rules_flutter//flutter/private/tools:registrant_check_test	Dart unit test over a temporary directory; no CLI spawn
 @rules_flutter//flutter/private/tools:run_home_test	Dart unit test; no CLI spawn
+@rules_flutter//flutter/private/tools:seed_kernel_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:sha256_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:strip_native_libs_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:web_guard_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:web_template_test	Dart unit test; no CLI spawn
-@rules_flutter//flutter/private/tools:xtool_pack_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:zlib_raw_static_test	Dart unit test; no CLI spawn
 # - //flutter/tests/... holds the Starlark/build test fixtures: analysis
 #   tests, action-input tests, and flutter_test/flutter_integration_test
@@ -120,9 +142,25 @@ e2e/drive_ios:ios_dart_side_build_test	build_test over the portable Dart side of
 e2e/drive_ios:ios_dart_analysis_test	dart_analysis_test over e2e/drive_ios Dart sources; run by e2e/drive_ios, no CLI spawn
 e2e/drive_ios:drive_pass_test	flutter_drive_test on the iOS simulator; needs macOS, Xcode and a simulator runtime, run by e2e/drive_ios
 e2e/drive_ios:drive_fail_test	red-twin flutter_drive_test whose driver exits 1; needs macOS, Xcode and a simulator runtime, run by e2e/drive_ios
+@rules_flutter//flutter/private/android_model/testing:app_version_test	Java unit test of the Android version tool (pure JDK); starts no program and writes files under TEST_TMPDIR only
+@rules_flutter//flutter/private/android_model/testing:bundle_deflate_test	Java unit test of parallel release app bundle entry deflation (pure JDK); writes temp zips under TEST_TMPDIR only
+@rules_flutter//flutter/private/android_model/testing:crashlytics_test	Java unit test of the Crashlytics mapping file id (pure JDK); starts no program and writes files under TEST_TMPDIR only
+@rules_flutter//flutter/private/android_model/testing:crashlytics_upload_test	Java unit test of the Crashlytics upload tool; runs fake firebase scripts under TEST_TMPDIR only; no network
+@rules_flutter//flutter/private/android_model/testing:debug_key_test	Java unit test of the checked-in debug keystore (pure JDK); reads it from the class path, starts no program and writes no file
+@rules_flutter//flutter/private/android_model/testing:git_lock_test	Java unit test of the pubspec.lock git line reader extracted from model.init.gradle (pure JDK); starts no program and writes no file
 @rules_flutter//flutter/private/android_model/testing:gradle_aar_test	Java unit test of the Gradle fallback tool; runs a fake gradlew shell script it writes, with GRADLE_USER_HOME and its other files under TEST_TMPDIR only; no Gradle, no network
+@rules_flutter//flutter/private/android_model/testing:gradle_plugins_test	Java unit test of the Gradle plugin list (pure JDK); only reads the model.init.gradle runfile; starts no program and writes no file
 @rules_flutter//flutter/private/android_model/testing:host_paths_test	Java unit test of a path function (pure JDK); starts no program and writes no file
 @rules_flutter//flutter/private/android_model/testing:install_test	Java unit test of the install tool; runs a fake adb shell script it writes, with the device files and every other file under TEST_TMPDIR only; no adb, no device, no network
+@rules_flutter//flutter/private/android_model/testing:native_api_test	Java unit test of the native library API level reader (pure JDK); starts no program and writes small ELF files into a temp directory only; no CLI spawn, no network
+@rules_flutter//flutter/private/android_model/testing:model_test	Starlark unittest suite of loading a 1.0 android_model.json pin and extra keys; runs under `bazel test`, starts no program and writes no file
+@rules_flutter//flutter/private/android_model/testing:model_test_test_0	generated member of the model_test Starlark unittest suite; runs under `bazel test`, starts no program and writes no file
+@rules_flutter//flutter/private/android_model/testing:model_test_test_1	generated member of the model_test Starlark unittest suite; runs under `bazel test`, starts no program and writes no file
+@rules_flutter//flutter/private/android_model/testing:model_test_test_2	generated member of the model_test Starlark unittest suite; runs under `bazel test`, starts no program and writes no file
+@rules_flutter//flutter/private/android_model/testing:model_test_test_3	generated member of the model_test Starlark unittest suite; runs under `bazel test`, starts no program and writes no file
 @rules_flutter//flutter/private/android_model/testing:no_compress_test	Java unit test of the zip store list (pure JDK); starts no program and writes no file
+@rules_flutter//flutter/private/android_model/testing:page_size_test	Java unit test of the 16 KB page check (pure JDK); starts no program and writes made-up ELF files and a zip under a temporary directory only
 @rules_flutter//flutter/private/android_model/testing:pin_check_test	Java unit test of the stale-pin check (pure JDK); starts no program and writes files under TEST_TMPDIR only
 @rules_flutter//flutter/private/android_model/testing:pin_test	Java unit test of what the pin check compares (pure JDK); starts no program and writes no file
+@rules_flutter//flutter/private/android_model/testing:v1_0_android_model_bzl_test	diff_test that the checked-in 1.0 model .bzl matches the one generated from the JSON fixture; compares two files, starts no other program and writes no file
+@rules_flutter//flutter/private/android_model/testing:worker_loop_test	Java unit test of WorkerLoop JSON worker dispatch and stream isolation (pure JDK); starts no program and writes no file

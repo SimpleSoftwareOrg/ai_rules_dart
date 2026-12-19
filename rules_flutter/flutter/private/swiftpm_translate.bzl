@@ -439,7 +439,7 @@ def _swiftpm_build_string(text):
     """
     return "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
-def _swiftpm_emit_swift_library(identity, model, target, edges, files, mode):
+def _swiftpm_emit_swift_library(identity, model, target, edges, files, mode, version_checks = []):
     """Emit one `swift_library` for a reached Swift target.
 
     `swiftSettings` `.define` entries become target-local `-D` flags in
@@ -447,7 +447,11 @@ def _swiftpm_emit_swift_library(identity, model, target, edges, files, mode):
     upcoming and experimental feature settings become `copts` flags,
     `linkerSettings` become `linkopts`, and `.when(platforms:)`-gated
     settings and dependencies render as `select()`s on the target
-    platform's OS.
+    platform's OS. `cSettings`/`cxxSettings` reach the Clang importer as
+    SwiftPM passes them: `.define` as `-Xcc -D...` in `copts`,
+    `.headerSearchPath` through a `<target>_search_paths` helper in
+    `private_deps`, with the headers and module maps under the path in
+    `swiftc_inputs`.
 
     Args:
         identity: The SwiftPM package identity.
@@ -457,9 +461,11 @@ def _swiftpm_emit_swift_library(identity, model, target, edges, files, mode):
         files: `struct(dir, srcs)` with the target's directory and
             explicit Swift sources, package-root relative.
         mode: The language mode struct.
+        version_checks: Optional check labels attached to `swiftpm_swift_header`.
 
     Returns:
-        `struct(ok, error, text)`.
+        `struct(ok, error, text, wrapped, search_paths)`: `search_paths`
+        when the text holds the helper `cc_library`.
     """
     settings = swiftpm_target_setting_entries(target, files.dir, "swift")
     if not settings.ok:
@@ -495,6 +501,10 @@ def _swiftpm_emit_swift_library(identity, model, target, edges, files, mode):
         lists = swiftpm_render_list_attr(attr, [], values)
         if lists:
             lines.append(lists)
+    search_paths = target.name + "_search_paths"
+    if settings.private_includes:
+        lines.append("    private_deps = [{label}],".format(label = repr(":" + search_paths)))
+        lines.append("    swiftc_inputs = glob([{items}], allow_empty = True),".format(items = ", ".join([repr(p) for p in _swiftpm_search_path_globs(settings.private_includes)])))
     data = getattr(files, "data", [])
     if data:
         lines.append("    data = [{items}],".format(items = ", ".join([repr(label) for label in data])))
@@ -503,6 +513,9 @@ def _swiftpm_emit_swift_library(identity, model, target, edges, files, mode):
     if wrapped:
         c99 = swiftpm_c99name(target.name)
         header = c99 + "-Swift.h"
+        checks_line = (
+            ["    checks = [{items}],".format(items = ", ".join([repr(c) for c in version_checks]))] if version_checks else []
+        )
         lines.extend([
             "",
             "swiftpm_swift_header(",
@@ -510,6 +523,7 @@ def _swiftpm_emit_swift_library(identity, model, target, edges, files, mode):
             "    dep = {dep},".format(dep = repr(":" + target.name + "_swift")),
             "    header_name = {header},".format(header = repr(header)),
             "    module_name = {module},".format(module = repr(c99)),
+        ] + checks_line + [
             ")",
             "",
             "swift_interop_hint(",
@@ -525,7 +539,55 @@ def _swiftpm_emit_swift_library(identity, model, target, edges, files, mode):
             "    visibility = [\"//visibility:public\"],",
             ")",
         ])
-    return struct(ok = True, error = "", text = "\n".join(lines), wrapped = wrapped)
+    if settings.private_includes:
+        lines.extend([""] + _swiftpm_swift_search_paths(search_paths, settings.private_includes))
+    return struct(ok = True, error = "", text = "\n".join(lines), wrapped = wrapped, search_paths = bool(settings.private_includes))
+
+def _swiftpm_search_path_globs(private_includes):
+    """The glob patterns of the headers and module maps under a Swift target's search paths.
+
+    Args:
+        private_includes: The `struct(text, platforms)` search paths.
+
+    Returns:
+        The patterns, once each, in order (every platform's: an extra
+        input is harmless).
+    """
+    patterns = []
+    for entry in private_includes:
+        prefix = "" if entry.text == "." else entry.text + "/"
+        for suffix in ("**/*.h", "**/*.modulemap"):
+            if prefix + suffix not in patterns:
+                patterns.append(prefix + suffix)
+    return patterns
+
+def _swiftpm_swift_search_paths(name, private_includes):
+    """Render the helper carrying a Swift target's `.headerSearchPath` directories.
+
+    SwiftPM passes a Swift target's C-family header search paths to the
+    Clang importer (`-Xcc -I<dir>`). A `cc_library` with `includes` gets
+    them there with the repository's exec path. The `swift_library`
+    reaches it through `private_deps`, so the paths stay target-local,
+    and `no_module` keeps rules_swift from writing a module map for it.
+    rules_swift takes header inputs from Clang modules only, so the
+    headers and module maps under the paths are the `swift_library`'s
+    `swiftc_inputs` instead.
+
+    Args:
+        name: The helper's target name.
+        private_includes: The `struct(text, platforms)` search paths.
+
+    Returns:
+        The helper rule's text lines.
+    """
+    return [
+        "cc_library(",
+        "    name = {name},".format(name = repr(name)),
+        swiftpm_render_list_attr("includes", [], private_includes),
+        "    aspect_hints = [\"@rules_swift//swift:no_module\"],",
+        "    tags = [\"manual\"],",
+        ")",
+    ]
 
 def _swiftpm_emit_fail(error):
     """Failure result for C-family and target block emission."""
@@ -537,7 +599,7 @@ def _swiftpm_emit_fail(error):
         text = "",
     )
 
-def _swiftpm_emit_clang_library(identity, target, edges, files):
+def _swiftpm_emit_clang_library(identity, target, edges, files, version_checks = []):
     """Emit one `cc_library`/`objc_library` for a reached C-family target.
 
     The interop hint points at the target's module map, explicit or
@@ -557,6 +619,7 @@ def _swiftpm_emit_clang_library(identity, target, edges, files):
             explicit_map, map_in_include)` with the target's directory,
             sources, headers and explicit module map, package-root
             relative.
+        version_checks: Optional check labels appended to `implementation_deps`.
 
     Returns:
         `struct(ok, error, text, rule, needs_hint)`: `rule` is
@@ -610,7 +673,7 @@ def _swiftpm_emit_clang_library(identity, target, edges, files):
         private_includes = settings.private_includes,
         deps = edges.get(target.name, []),
         tags = ["manual"],
-    ))
+    ), version_checks = version_checks)
     return struct(ok = True, error = "", text = text, rule = rule, needs_hint = spec.module_map != None)
 
 _SWIFTPM_MODULE_MAPS_LOAD = "load(\"@rules_flutter//flutter/private:swiftpm_module_maps.bzl\", \"swiftpm_module_maps\")"
@@ -632,7 +695,7 @@ def _swiftpm_clang_load_for(rule):
         return "load(\"@rules_cc//cc:cc_library.bzl\", \"cc_library\")"
     return ""
 
-def _swiftpm_emit_target_block(identity, model, by_name, target_name, edges, files, mode):
+def _swiftpm_emit_target_block(identity, model, by_name, target_name, edges, files, mode, version_checks = []):
     """Emit one reached target's `swift_library` or C-family library.
 
     A target mixing Swift and C-family sources fails: it has no single
@@ -646,6 +709,7 @@ def _swiftpm_emit_target_block(identity, model, by_name, target_name, edges, fil
         edges: The dep entry map from `swiftpm_reachable_targets`.
         files: The target's collected files struct.
         mode: The language mode struct.
+        version_checks: Optional check labels attached to the emitted target.
 
     Returns:
         `struct(ok, error, text, rule, needs_hint)`: `rule` is
@@ -656,16 +720,16 @@ def _swiftpm_emit_target_block(identity, model, by_name, target_name, edges, fil
     if files.srcs and c_srcs:
         return _swiftpm_emit_fail("SwiftPM package {identity}: target {name} mixes Swift and C-family sources, which has no Bazel translation.".format(identity = repr(identity), name = repr(target_name)))
     if c_srcs:
-        emitted = _swiftpm_emit_clang_library(identity, by_name[target_name], edges, files)
+        emitted = _swiftpm_emit_clang_library(identity, by_name[target_name], edges, files, version_checks = version_checks)
         if not emitted.ok:
             return _swiftpm_emit_fail(emitted.error)
         return struct(ok = True, error = "", text = emitted.text, rule = emitted.rule, needs_hint = emitted.needs_hint)
-    emitted = _swiftpm_emit_swift_library(identity, model, by_name[target_name], edges, files, mode)
+    emitted = _swiftpm_emit_swift_library(identity, model, by_name[target_name], edges, files, mode, version_checks = version_checks)
     if not emitted.ok:
         return _swiftpm_emit_fail(emitted.error)
     if emitted.wrapped:
         return struct(ok = True, error = "", text = emitted.text, rule = "cc_library", needs_hint = True, swift_header = True)
-    return struct(ok = True, error = "", text = emitted.text, rule = "", needs_hint = False)
+    return struct(ok = True, error = "", text = emitted.text, rule = "cc_library" if emitted.search_paths else "", needs_hint = False)
 
 def _swiftpm_emit_product_block(product):
     """Emit one product's `alias` or `swift_library_group`.
@@ -681,7 +745,7 @@ def _swiftpm_emit_product_block(product):
     deps = [_swiftpm_build_string(":" + target_name + "_lib") for target_name in product.targets]
     return "swift_library_group(\n    name = {name},\n    deps = [\n        {deps},\n    ],\n    visibility = [\"//visibility:public\"],\n)".format(name = repr(product.name), deps = ",\n        ".join(deps))
 
-def swiftpm_emit_build(identity, model, names, edges, files_by_target):
+def swiftpm_emit_build(identity, model, names, edges, files_by_target, version_checks = []):
     """Emit the spoke BUILD file for one translated package.
 
     One `swift_library` per reached Swift target (named `<target>_lib`),
@@ -701,6 +765,7 @@ def swiftpm_emit_build(identity, model, names, edges, files_by_target):
         files_by_target: Dict of reached target name to `struct(dir,
             srcs)` (plus `c_srcs`, `public_hdrs`, `private_hdrs`,
             `explicit_map` and `map_in_include` for C-family targets).
+        version_checks: Optional check labels attached to each target.
 
     Returns:
         `struct(ok, error, text)`.
@@ -712,7 +777,7 @@ def swiftpm_emit_build(identity, model, names, edges, files_by_target):
     for name in names:
         if name not in files_by_target:
             return struct(ok = False, error = "SwiftPM package {identity}: target {name} has no resolved sources.".format(identity = repr(identity), name = repr(name)), text = "")
-        emitted = _swiftpm_emit_target_block(identity, model, by_name, name, edges, files_by_target[name], mode)
+        emitted = _swiftpm_emit_target_block(identity, model, by_name, name, edges, files_by_target[name], mode, version_checks = version_checks)
         if not emitted.ok:
             return struct(ok = False, error = emitted.error, text = "")
         rule_load = _swiftpm_clang_load_for(emitted.rule)

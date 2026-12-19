@@ -79,11 +79,17 @@ def _dart_web_compile(ctx, compile_mode):
 
     # `dart compile wasm` writes more than the module: the `.mjs` loader that
     # instantiates it, the `.support.js` feature check a page runs first, and
-    # a source map unless told not to. Undeclared, Bazel discards them and the
-    # `.wasm` cannot be run.
+    # a source map unless told not to. Both `js` and `wasm` also write
+    # deferred-import parts (`<name>.js_<N>.part.js` / `<name>_module<N>.wasm`)
+    # whose count is only known at compile time. `DartCompileWeb` compiles into
+    # the `web_dir` tree artifact (exposed via `OutputGroupInfo`), and
+    # `DartCopyWebOutputs` copies the fixed top-level outputs so
+    # `DefaultInfo.files` and single-file output groups stay unchanged.
+    web_dir = ctx.actions.declare_directory(ctx.label.name + ".web")
+    main_basename = ctx.label.name + (".js" if compile_mode == "js" else ".wasm")
     output_groups = {}
     if compile_mode == "js":
-        output = ctx.actions.declare_file(ctx.label.name + ".js")
+        output = ctx.actions.declare_file(main_basename)
 
         # `dart compile js` writes a source map next to the output unless told
         # not to. Declared in the `source_map` group, as `dart_wasm_binary`
@@ -91,7 +97,7 @@ def _dart_web_compile(ctx, compile_mode):
         if "--no-source-maps" not in ctx.attr.dart_compile_flags:
             output_groups["source_map"] = ctx.actions.declare_file(ctx.label.name + ".js.map")
     else:
-        output = ctx.actions.declare_file(ctx.label.name + ".wasm")
+        output = ctx.actions.declare_file(main_basename)
         output_groups["mjs"] = ctx.actions.declare_file(ctx.label.name + ".mjs")
         output_groups["support_js"] = ctx.actions.declare_file(ctx.label.name + ".support.js")
         if "--no-source-maps" not in ctx.attr.dart_compile_flags:
@@ -102,6 +108,7 @@ def _dart_web_compile(ctx, compile_mode):
     args.add(ctx.executable._web_compile_tool.path)
     args.add("--dart=" + dart_sdk_info.dart.path)
     args.add("--project=" + staged.proj_path)
+    args.add("--output-dir=" + web_dir.path)
     args.add("compile")
     args.add(compile_mode)
     args.add_all(_get_web_compilation_mode_flags(ctx, compile_mode))
@@ -131,7 +138,7 @@ def _dart_web_compile(ctx, compile_mode):
     for d in merge_dart_defines(ctx):
         args.add("-D" + d)
     args.add_all(ctx.attr.dart_compile_flags)
-    args.add("-o", output)
+    args.add("-o", web_dir.path + "/" + main_basename)
 
     # The entrypoint is addressed through `STABLE_SCHEME` rooted at the staged
     # project directory, so the compiler reads the staged entrypoint — never
@@ -154,7 +161,7 @@ def _dart_web_compile(ctx, compile_mode):
             direct = [ctx.executable._web_compile_tool, copy_tc.dart, dart_sdk_info.dart],
             transitive = [copy_tc.runtime_files],
         ),
-        outputs = outputs,
+        outputs = [web_dir],
         mnemonic = "DartCompileWeb",
         progress_message = "Compiling Dart %s %s" % (compile_mode, ctx.label),
         env = env,
@@ -162,11 +169,39 @@ def _dart_web_compile(ctx, compile_mode):
         toolchain = COPY_TO_DIRECTORY_TOOLCHAINS[0],
     )
 
+    copy_args = ctx.actions.args()
+    copy_args.add(ctx.executable._web_compile_tool.path)
+    copy_args.add("copy")
+    copy_args.add("--from-dir=" + web_dir.path)
+    for out in outputs:
+        copy_args.add(out.basename + "=" + out.path)
+
+    ctx.actions.run(
+        executable = copy_tc.dart,
+        arguments = [copy_args],
+        inputs = depset(
+            direct = [ctx.executable._web_compile_tool, web_dir],
+            transitive = [copy_tc.runtime_files],
+        ),
+        tools = depset(
+            direct = [ctx.executable._web_compile_tool, copy_tc.dart],
+            transitive = [copy_tc.runtime_files],
+        ),
+        outputs = outputs,
+        mnemonic = "DartCopyWebOutputs",
+        progress_message = "Copying Dart %s outputs %s" % (compile_mode, ctx.label),
+        # The executable is the copy toolchain's `dart`.
+        toolchain = COPY_TO_DIRECTORY_TOOLCHAINS[0],
+    )
+
+    output_group_depsets = {k: depset([v]) for k, v in output_groups.items()}
+    output_group_depsets["web_dir"] = depset([web_dir])
+
     return [
         DefaultInfo(
             files = depset(outputs),
         ),
-        OutputGroupInfo(**{k: depset([v]) for k, v in output_groups.items()}),
+        OutputGroupInfo(**output_group_depsets),
         # See `dart_binary`: a web entrypoint is as analyzable as a VM one, and
         # as invalid a `deps` entry.
         own.analyzable,
@@ -210,7 +245,9 @@ dart_js_binary = rule(
     implementation = _dart_js_binary_impl,
     attrs = _WEB_BINARY_ATTRS,
     toolchains = ["//dart:toolchain_type"] + COPY_TO_DIRECTORY_TOOLCHAINS,
-    doc = "Compiles a Dart web application to JavaScript via `dart compile js`.",
+    doc = "Compiles a Dart web application to JavaScript via `dart compile js`.\n\n" +
+          "Outputs `<name>.js` and `<name>.js.map` (unless `dart_compile_flags` has `--no-source-maps`), " +
+          "and exposes the full output directory (including deferred-import `.part.js` files) in the `web_dir` output group.",
 )
 
 dart_wasm_binary = rule(
@@ -220,5 +257,6 @@ dart_wasm_binary = rule(
     doc = "Compiles a Dart web application to WebAssembly via `dart compile wasm`. Requires a browser with WasmGC support.\n\n" +
           "Outputs `<name>.wasm`, the `<name>.mjs` loader that instantiates it, `<name>.support.js`, and " +
           "`<name>.wasm.map` unless `dart_compile_flags` has `--no-source-maps`. Each file but the module is " +
-          "also an output group (`mjs`, `support_js`, `source_map`), so a `filegroup` can pick one out.",
+          "also an output group (`mjs`, `support_js`, `source_map`), and `web_dir` exposes the full output " +
+          "directory (including deferred-import `*_module*.wasm` files) so a `filegroup` can pick them out.",
 )

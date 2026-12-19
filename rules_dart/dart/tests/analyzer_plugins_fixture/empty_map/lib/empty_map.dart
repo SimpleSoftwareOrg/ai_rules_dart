@@ -1,0 +1,1 @@
+int emptyMap() => 1;

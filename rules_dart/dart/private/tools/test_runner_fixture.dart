@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:test/test.dart';
 
@@ -57,16 +58,22 @@ Future<void> main(List<String> args) async {
         stdout.writeln('arg:$arg');
       }
       if (rest.any(_isSeedOption)) exit(3);
+    case ['isolate-run']:
+      final int value = await Isolate.run(() => _isolatedValue(21));
+      stdout.writeln('isolated:$value');
     case ['suite', ...]:
       _declareSuite(args);
     default:
       stderr.writeln(
         'usage: stream | leak <release> | linger <release> | read-cwd <path> '
-        '| env-probe | args-probe <arg>... | suite <arg>...',
+        '| env-probe | args-probe <arg>... | isolate-run | suite <arg>...',
       );
       exit(2);
   }
 }
+
+/// Exercised inside `Isolate.run` so coverage tests verify child-isolate hits.
+int _isolatedValue(int x) => x * 2;
 
 /// How many ordering cases `suite` declares: enough that a shuffled order is
 /// all but never the declared one by chance.
@@ -87,5 +94,8 @@ void _declareSuite(List<String> args) {
   test('sees the launcher arguments without the seed', () {
     stdout.writeln('suite-args:${jsonEncode(args)}');
     expect(args.where(_isSeedOption), isEmpty);
+  });
+  test('collects coverage across Isolate.run', () async {
+    expect(await Isolate.run(() => _isolatedValue(21)), 42);
   });
 }

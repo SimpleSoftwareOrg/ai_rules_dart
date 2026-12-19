@@ -11,10 +11,26 @@ compiled against `packages/flutter_tools` of the release's tag
 (`FlutterSdkInfo.assets_tool`), as rules_dart builds its module compiler.
 """
 
-load("@rules_dart//dart:utils.bzl", "native_defines_reset")
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/internal:utils.bzl", "native_defines_reset")
 load("//flutter/private:sdk_lines.bzl", "flutter_sdk_line")
+load("//flutter/private:tools_pin.bzl", "TOOLS_PIN_DOCS")
 
 visibility(["//flutter/..."])
+
+def assets_tool_link_flags(output, macho):
+    """The `gen_snapshot` flags that link the tool's snapshot to `output`.
+
+    A macOS `dartaotruntime` of Dart 3.14 is killed (SIGKILL, exit 137) when
+    it loads an `app-aot-elf` snapshot (#909), so on macOS the tool is linked
+    as a Mach-O dylib, which the bundled Dart SDKs of every supported line
+    (3.12 and later) write and load; every other host keeps ELF. The same
+    choice as rules_dart's `//dart/private:snapshot_link.bzl`, which this
+    module cannot load (it is visible to `//dart/...` only).
+    """
+    if macho:
+        return ["--snapshot_kind=app-aot-macho-dylib", "--macho=" + output]
+    return ["--snapshot_kind=app-aot-elf", "--elf=" + output]
 
 FlutterAssetsToolSourcesInfo = provider(
     doc = "The pinned source closure the asset tool of one Flutter release is built from.",
@@ -207,8 +223,7 @@ def _flutter_assets_tool_impl(ctx):
         executable = sdk["gen_snapshot"],
         arguments = [
             "--deterministic",
-            "--snapshot_kind=app-aot-elf",
-            "--elf=" + snapshot.path,
+        ] + assets_tool_link_flags(snapshot.path, ctx.attr.macho) + [
             kernel.path,
         ],
         inputs = [kernel],
@@ -256,6 +271,10 @@ flutter_assets_tool = rule(
             doc = "The Flutter version, for messages.",
             mandatory = True,
         ),
+        "macho": attr.bool(
+            doc = "Whether the bundled Dart SDK is a macOS one, whose `dartaotruntime` loads a Mach-O snapshot and not an ELF one. The engine repository sets it from its host platform.",
+            default = False,
+        ),
         "prebuilt": attr.label(
             doc = "A release's prebuilt snapshot of this tool for this version and host (see `prebuilt_tools.bzl`); None builds it.",
             allow_single_file = True,
@@ -276,6 +295,23 @@ flutter_assets_tool = rule(
     },
 )
 
+def no_asset_tool_pin_error(label, version):
+    """The analysis error for an asset bundle of a Flutter release with no asset tool pin.
+
+    Args:
+      label: The target that needs the tool.
+      version: The Flutter version.
+
+    Returns:
+      The message.
+    """
+    return (
+        "%s: Flutter %s has no pinned asset tool sources, so its asset bundle cannot be built. " +
+        "rules_flutter does not list this release: give it a tools pin in the root module, " +
+        "`tools_pin` on its `flutter.version` (or on `flutter.toolchain` with `local_path`). " +
+        "%s shows how to write the file by hand."
+    ) % (label, version, TOOLS_PIN_DOCS)
+
 def flutter_assets_tool_of(flutter_sdk_info, label):
     """The asset tool of a Flutter toolchain, failing when it has none.
 
@@ -290,9 +326,5 @@ def flutter_assets_tool_of(flutter_sdk_info, label):
     if tool == None:
         fail("%s: the Flutter %s toolchain names no asset tool, so no asset bundle can be built." % (label, flutter_sdk_info.version))
     if tool.unsupported_version:
-        fail((
-            "%s: Flutter %s has no pinned asset tool sources, so its asset bundle cannot be built. " +
-            "Add the version to FLUTTER_ASSETS_TOOL_SOURCES in " +
-            "@rules_flutter//flutter/private:flutter_assets_tool_versions.bzl."
-        ) % (label, tool.unsupported_version))
+        fail(no_asset_tool_pin_error(label, tool.unsupported_version))
     return tool

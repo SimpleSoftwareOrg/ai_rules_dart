@@ -47,3 +47,6 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+// The pin records a script applied from a build file (e2e.yaml changes it).
+apply(from = "scripts/rdf_extra.gradle")

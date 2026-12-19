@@ -8,7 +8,8 @@ helpers build; these probes pin what those dicts do against a real git binary:
 `git_export_subst_probe` (archive byte channels).
 """
 
-load("@rules_dart//dart/pub:pinned_sources.bzl", "git_materialize", "git_transport_fetch", "normalize_git_file_url")
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:pinned_sources.bzl", "git_materialize", "git_transport_fetch", "normalize_git_file_url")
 
 visibility("private")
 

@@ -23,7 +23,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 
 /// Supported host platforms and their `(os, arch)` Dart SDK identifiers.
-/// Mirrors `PLATFORMS` in `dart/private/toolchains_repo.bzl`.
+/// Mirrors `PLATFORMS` in `dart/private/platforms.bzl`.
 const Map<String, (String, String)> hostPlatforms = {
   'macos-arm64': ('macos', 'arm64'),
   'macos-x64': ('macos', 'x64'),
@@ -34,7 +34,7 @@ const Map<String, (String, String)> hostPlatforms = {
 
 /// Supported cross-compilation target platforms and their `(os, arch)` Dart SDK
 /// identifiers. Mirrors `PLATFORMS` + `TARGET_ONLY_PLATFORMS` in
-/// `dart/private/toolchains_repo.bzl`.
+/// `dart/private/platforms.bzl`.
 const Map<String, (String, String)> crossTargetPlatforms = {
   'linux-arm': ('linux', 'arm'),
   'linux-arm64': ('linux', 'arm64'),
@@ -43,7 +43,7 @@ const Map<String, (String, String)> crossTargetPlatforms = {
 };
 
 /// Supported `(host -> targets)` cross-compilation pairs.
-/// Mirrors `CROSS_TARGETS` in `dart/private/toolchains_repo.bzl`.
+/// Mirrors `CROSS_TARGETS` in `dart/private/platforms.bzl`.
 const Map<String, List<String>> crossTargets = {
   'macos-arm64': ['linux-x64', 'linux-arm64', 'linux-riscv64', 'linux-arm'],
   'macos-x64': ['linux-x64', 'linux-arm64', 'linux-riscv64', 'linux-arm'],

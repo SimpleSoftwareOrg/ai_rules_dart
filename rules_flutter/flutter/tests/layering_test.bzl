@@ -154,7 +154,7 @@ def layering_integration_targets(name, deps, package = _PACKAGE, entry = _ENTRY,
         name = "drive_it",
         app = ":stub_app",
         driver = entry,
-        package_name = "com.example.layering",
+        android_package = "com.example.layering",
         srcs = [app],
         **common
     )

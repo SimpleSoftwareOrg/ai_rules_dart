@@ -10,6 +10,7 @@ exports_files(
     [
         "consumer.bazelrc",
         "consumer_big_module.bazelrc",
+        "consumer_low_ram.bazelrc",
         "dev.bazelrc",
     ],
     visibility = ["//visibility:public"],
@@ -20,13 +21,21 @@ exports_files(
         "analyze.bzl",
         "defs.bzl",
         "extensions.bzl",
-        "import_check.bzl",
         "providers.bzl",
         "repositories.bzl",
         "toolchain.bzl",
         "utils.bzl",
     ],
     visibility = ["//visibility:public"],
+)
+
+# Read by the doc extracts of //docs (the API snapshot); the files are public by load visibility.
+exports_files(
+    [
+        "prebuilt_tools.bzl",
+        "project.bzl",
+    ],
+    visibility = ["//docs:__pkg__"],
 )
 
 # Dart environment declarations folded into every Dart compile, after any
@@ -129,6 +138,37 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
+# Whether `dart_library` targets eagerly compile and attach their own VM
+# kernel module (`DartKernelInfo` / `.kmod`) for `bazel build //lib:lib`.
+# Defaults to `True`. In Flutter-only workspaces where apps compile with
+# Flutter's module compiler and never consume `dart_library` VM modules,
+# setting `common --@rules_dart//dart:library_vm_modules=false` skips
+# registering per-library VM module actions and providers on `dart_library`
+# targets. `dart_binary` and `dart_test` targets still compile the modules they
+# need on demand, through `dart_library_module_aspect`: one per library, with
+# the same unused-inputs pruning as by default.
+bool_flag(
+    name = "library_vm_modules",
+    build_setting_default = True,
+    visibility = ["//visibility:public"],
+)
+
+# Experimental. Whether `dart_test` and `dart_test_kernel` keep their libraries
+# in the configuration binaries use, so a library below a test and a binary is
+# analyzed, import-checked and linted once. The test's own `dart.vm.product =
+# false` modules then come from `dart_test_module_aspect` on `deps`, under
+# `_test_vm/`. Off by default: a test moves its closure to a configuration of
+# its own, as before. With it on, a custom `package:test` runner must be a
+# `dart_test_runner_binary` (`@rules_dart//dart:utils.bzl`), not a
+# `dart_binary`, or it links product modules. To turn it on, put
+#   common --@rules_dart//dart:test_module_aspect
+# in `.bazelrc`.
+bool_flag(
+    name = "test_module_aspect",
+    build_setting_default = False,
+    visibility = ["//visibility:public"],
+)
+
 # Seconds an app-JIT snapshot training waits for its keyed training lock
 # (`/tmp/rules_dart_jit-<key>.lock`, where `<key>` is 16 lowercase hex
 # characters of a deterministic digest of the declared output's root-relative
@@ -156,11 +196,12 @@ int_flag(
     visibility = ["//visibility:public"],
 )
 
-# Whether `dart_analyze` checks each target against per-package summaries of its
-# dependencies, rather than analyzing from full transitive source staging.
-# Summary mode is faster, and a body edit in a library stops re-analyzing the
-# libraries above it, since a summary holds no function bodies. On by default.
-# Turn it off in `.bazelrc` to analyze from staged transitive sources:
+# Experimental. Whether `dart_analyze` checks each target against per-package
+# summaries of its dependencies, rather than analyzing from full transitive
+# source staging. Summary mode is faster, and a body edit in a library stops
+# re-analyzing the libraries above it, since a summary holds no function bodies.
+# On by default. Turn it off in `.bazelrc` to analyze from staged transitive
+# sources:
 #   common --@rules_dart//dart:analyzer_summaries=false
 #
 # In both modes, `analyzer_summary` is the sole analysis engine on every supported
@@ -181,16 +222,16 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
-# Opt-in: with summaries on, a `dart_library` that only adds libraries to a
-# package its dependency already summarizes (one package split over several
-# targets) gets a summary of its own files, so its dependents stay in summary
-# mode instead of falling back to source. The target itself is analyzed against
-# the summaries of the package's other targets, not from the source of its
-# closure, with the same findings. Off by default because a `part` listed in a
-# different target than its library cannot be told from such a library in
-# Starlark: it is in neither summary, so its own target, its library's target
-# and a dependent that uses what it declares get errors that source analysis
-# would not give.
+# Experimental. Opt-in: with summaries on, a `dart_library` that only adds
+# libraries to a package its dependency already summarizes (one package split
+# over several targets) gets a summary of its own files, so its dependents stay
+# in summary mode instead of falling back to source. The target itself is
+# analyzed against the summaries of the package's other targets, not from the
+# source of its closure, with the same findings. Off by default because a `part`
+# listed in a different target than its library cannot be told from such a
+# library in Starlark: it is in neither summary, so its own target, its
+# library's target and a dependent that uses what it declares get errors that
+# source analysis would not give.
 #   common --@rules_dart//dart:analyzer_split_summaries=true
 bool_flag(
     name = "analyzer_split_summaries",
@@ -198,15 +239,48 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
-# The worker `dart_analyze` runs on supported SDKs (3.13 to 3.14, bounded by
-# `ANALYZER_MIN_LANGUAGE_VERSION` and `ANALYZER_MAX_LANGUAGE_VERSION`) in both
-# summary and full-source modes. A `label_flag` (rather than a direct label)
-# so downstream rulesets can swap in an extended worker with the hosted
-# project rules they need:
+# Whether the `dart_analyze` aspect eagerly declares `dart_fix` staging
+# (`.layout`), `DartFix` actions, and `dart_fix_fixes` / `dart_fix_manifest`
+# output groups on every analyzed target. Defaults to `True` so direct
+# `--aspects=@rules_dart//dart:analyze.bzl%dart_analyze` invocations asking for
+# `dart_fix_*` keep working. A repository that runs tests with the aspect may
+# set it to `False` for every command (`common`, not `test`, so `build` and
+# `test` keep one configuration and one analysis cache); `dart_fix` rules
+# transition it back to `True` on their `target`.
+bool_flag(
+    name = "analyzer_fix_outputs",
+    build_setting_default = True,
+    visibility = ["//visibility:public"],
+)
+
+# Experimental. Opt-in: when true, `dart_build_runner` receives body-stripped
+# outline copies of first-party dependency `.dart` files instead of full
+# dependency sources, so a body-only edit in a dependency does not re-run
+# `DartBuildRunner`. Off by default because builders that read dependency bodies
+# (such as `drift_dev` reading `Table` getters) or depend on exact character
+# offsets in dependency files (`json_serializable` ordering inherited fields
+# across files) can fail or change output; a target with `dep_outlines = False`
+# opts out when the flag is on.
+bool_flag(
+    name = "build_runner_dep_outlines",
+    build_setting_default = False,
+    visibility = ["//visibility:public"],
+)
+
+# Experimental. The worker `dart_analyze` runs on supported SDKs (3.13 to 3.14,
+# bounded by `ANALYZER_MIN_LANGUAGE_VERSION` and
+# `ANALYZER_MAX_LANGUAGE_VERSION`) in both summary and full-source modes:
 #   bazel test //... --@rules_dart//dart:analyzer_summary_tool=//my:worker
+# Custom lints and analyzer plugins are unsupported, and the worker protocol and
+# CLI flags are internal and may change in any minor release.
+# `scope = "universal"` keeps the override in the exec configuration where the
+# analysis aspects' `_summary_tool` / `_tool` attributes read it, even under
+# `--incompatible_exclude_starlark_flags_from_exec_config` (Bazel 10 default
+# and `dart/consumer.bazelrc`).
 label_flag(
     name = "analyzer_summary_tool",
-    build_setting_default = "//dart/private/tools:analyzer_summary",
+    build_setting_default = "@rules_dart_tools//:analyzer_summary",
+    scope = "universal",
     visibility = ["//visibility:public"],
 )
 
@@ -271,7 +345,9 @@ bzl_library(
     visibility = ["//visibility:public"],
     deps = [
         ":toolchain",
-        "//dart/private:download",
+        "//dart/private:module_compiler_repo",
+        "//dart/private:prebuilt_tools",
+        "//dart/private:sdk_repo",
         "//dart/private:toolchains_repo",
         "//dart/private:versions",
     ],
@@ -288,6 +364,7 @@ bzl_library(
         "//dart/private:dart_analysis_test",
         "//dart/private:dart_analyze_aspect",
         "//dart/private:dart_binary",
+        "//dart/private:dart_binary_bundle",
         "//dart/private:dart_code_asset",
         "//dart/private:dart_fix",
         "//dart/private:dart_format",
@@ -306,8 +383,8 @@ bzl_library(
 bzl_library(
     name = "project",
     srcs = ["project.bzl"],
-    visibility = ["//visibility:public"],
-    deps = ["//dart/private:project_defaults"],
+    visibility = ["//dart:__subpackages__"],
+    deps = ["//dart/internal:project"],
 )
 
 bzl_library(
@@ -319,7 +396,7 @@ bzl_library(
         "//dart/private:module_compiler_repo",
         "//dart/private:prebuilt_tools",
         "//dart/private:toolchain_selection",
-        "//dart/pub:pub_scanner",
+        "//dart/pub/internal:pub_scanner",
         "//dart/pub/private:yaml2json",
     ],
 )
@@ -327,19 +404,15 @@ bzl_library(
 bzl_library(
     name = "import_check_bzl",
     srcs = ["import_check.bzl"],
-    visibility = ["//visibility:public"],
-    deps = [
-        "//dart/private:build_settings",
-        "//dart/private:dart_import_check",
-        "//dart/private:dart_kernel",
-    ],
+    visibility = ["//dart:__subpackages__"],
+    deps = ["//dart/internal:import_check"],
 )
 
 bzl_library(
     name = "prebuilt_tools",
     srcs = ["prebuilt_tools.bzl"],
-    visibility = ["//visibility:public"],
-    deps = ["//dart/private:prebuilt_tools"],
+    visibility = ["//dart:__subpackages__"],
+    deps = ["//dart/internal:prebuilt_tools"],
 )
 
 bzl_library(
@@ -368,21 +441,10 @@ bzl_library(
     visibility = ["//visibility:public"],
     deps = [
         ":providers",
-        "//dart/private:build_hooks",
-        "//dart/private:build_settings",
+        "//dart/internal:utils",
         "//dart/private:common",
         "//dart/private:dart_info",
-        "//dart/private:dart_info_params",
-        "//dart/private:dart_kernel",
         "//dart/private:dart_library",
-        "//dart/private:dart_link_hook",
-        "//dart/private:dart_test",
-        "//dart/private:dart_test_runner",
-        "//dart/private:download",
-        "//dart/private:entry_point",
-        "//dart/private:kernel_library_state",
-        "//dart/private:kernel_params",
-        "//dart/private:source_set",
     ],
 )
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# The `changes` job of dart-ci.yaml and flutter-ci.yaml, on a push to main: may this module's jobs
-# be skipped because the commit is already proven?
+# The `changes` job of dart-ci.yaml and flutter-ci.yaml, on a push to main or a merge group of the
+# merge queue: may this module's jobs be skipped because the commit is already proven? A merge group
+# takes rules 1 to 3 as a push does (rule 0 is about a push after the queue).
 #
 # Writes to $GITHUB_OUTPUT: `skip=true|false`; `proof-of=<sha>` (rule 1) or `proof-run=<url>`
 # (rules 2 and 3) when it skips; `inert-since-green=true|false` (rule 1 alone: a same-tree match proves
@@ -11,7 +12,14 @@
 # classifier error, no proof within the bound) says so on stderr and answers `skip=false`.
 # Only a usage error fails the step.
 #
-# Three proofs, each is enough; anything else runs everything:
+# Five proofs, each is enough; anything else runs everything:
+#   G. THE GROUP AHEAD (a merge group only). The pull request's own diff, from the group's base to this
+#      commit, is inert for the module: the group ahead (or main), which merges first, proves the rest.
+#      Writes `group-ahead=<base>` and `proof-of=<base>`, and `inert-since-green=true`.
+#   0. THE MERGE GROUP OF THIS COMMIT (a push only). A successful `merge_group` run of this workflow
+#      on a gh-readonly-queue/main/ branch whose head is this very commit: the merge queue (method
+#      MERGE) moves main to the commit it tested. Writes `merge-group=true` and `proof-run=<url>`:
+#      the main-only jobs ran there, so they skip here too.
 #   1. INERT SINCE GREEN. Walk main's first-parent history (at most PUSH_SKIP_ANCESTORS, default 50)
 #      from the newest ancestor S0 whose push run of this workflow passed the module's PROOF_JOB for
 #      real (a run that skipped its jobs is not a proof, so a chain of skips never drifts). The WHOLE
@@ -38,7 +46,8 @@
 # Env: MODULE (dart|flutter), WORKFLOW (e.g. dart-ci.yaml), PROOF_JOB (name prefix of the module's
 #      job whose success means it ran), EVENT, SHA, REPO, GH_TOKEN. Optional: PUSH_SKIP_CACHE_KEYS,
 #      PUSH_SKIP_ANCESTORS, PUSH_SKIP_PR_RUNS (pull request runs to read, default 30),
-#      PUSH_SKIP_PR_ANCESTORS, PUSH_SKIP_LINT=1 with OPS_RE (the ops pattern).
+#      PUSH_SKIP_PR_ANCESTORS, PUSH_SKIP_LINT=1 with OPS_RE (the ops pattern), PUSH_SKIP_GROUP_BASE (a merge
+#      group's merge_group.base_sha, rule G).
 set -o errexit -o nounset -o pipefail
 
 : "${MODULE:?push_skip: MODULE is required}"
@@ -76,7 +85,7 @@ run_all() { # run_all <why> [inert-since-green]
 doubt() { run_all "$1"; }
 
 case "$EVENT" in
-  push) ;;
+  push | merge_group) ;;
   *) run_all "a $EVENT run always runs everything" ;;
 esac
 git rev-parse --git-dir >/dev/null 2>&1 || run_all "no git checkout (the changes job needs fetch-depth: 0)"
@@ -171,6 +180,7 @@ finish_skip() {
     emit ops "$ops"
   fi
   emit inert-since-green "$([ "$1" = inert ] && echo true || echo false)"
+  [ -z "$group_ahead_of" ] || emit group-ahead "$group_ahead_of"
   emit skip true
   exit 0
 }
@@ -179,6 +189,92 @@ head_tree="$(git rev-parse "$SHA^{tree}")" || doubt "cannot read the tree of $SH
 scope="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/push_skip_ci_scope.$$.sh"
 trap 'rm -f "$scope"' EXIT
 files=""
+group_ahead_of="" # rule G: the base of the group ahead that proves the module, written once the skip is final
+
+# ---- Rule 0: the merge group of this very commit passed ----
+# The merge queue (method MERGE) moves main to the commit its merge group tested. A push whose commit a
+# successful merge_group run of this workflow tested needs nothing again: that run ran every job of a push
+# but the Dart flake sweep, or the selection proved them. A run still going is waited for a while
+# (PUSH_SKIP_QUEUE_WAIT seconds, default 300): main moves as soon as the required checks pass.
+if [ "$EVENT" = push ]; then
+  waited=0
+  while :; do
+    queued="$(gh run list --repo "$REPO" --workflow "$WORKFLOW" --event merge_group --commit "$SHA" --limit 5 \
+      --json databaseId,headBranch,status,conclusion \
+      --jq '.[] | select(.headBranch | startswith("gh-readonly-queue/main/")) | "\(.databaseId) \(.status) \(.conclusion)"')" \
+      || doubt "listing the merge group runs of $SHA failed"
+    proof0=""
+    while read -r id status conclusion; do
+      [ -n "$id" ] && [ "$status" = completed ] && [ "$conclusion" = success ] || continue
+      rc=0
+      from_this_repo "$id" || rc=$?
+      [ "$rc" -ne 2 ] || doubt "reading merge group run $id failed"
+      if [ "$rc" -eq 0 ]; then proof0="$id"; break; fi
+    done <<<"$queued"
+    if [ -n "$proof0" ]; then
+      # Main alone saves the caches with these keys: a push that changes one runs (as in rule 2).
+      before="${PUSH_SKIP_BEFORE:-}"
+      git rev-parse -q --verify "${before:-x}^{commit}" >/dev/null 2>&1 || before="$SHA^1"
+      own="$(git diff --no-renames --name-only "$before" "$SHA" 2>/dev/null)" || doubt "git diff of $SHA failed"
+      if key="$(touches_cache_key "$own")"; then
+        run_all "$key changed in this push and is hashed into a cache key (only main saves it)"
+      fi
+      summary "$MODULE jobs skipped, proof-of commit $SHA: merge group run $server/$REPO/actions/runs/$proof0 tested this exact commit and passed (the nightly still runs everything)"
+      emit proof-run "$server/$REPO/actions/runs/$proof0"
+      emit merge-group true
+      finish_skip tree
+    fi
+    grep -q ' in_progress \| queued \| waiting \| pending \| requested ' <<<"$queued " || break
+    [ "$waited" -lt "${PUSH_SKIP_QUEUE_WAIT:-300}" ] || break
+    echo "push_skip: merge group run of $SHA still going; waiting"
+    sleep 30
+    waited=$((waited + 30))
+  done
+fi
+
+# ---- Rule G: the group ahead (a merge group only) ----
+# The merge queue builds each group on the group ahead of it (or on main) and merges the groups in order: a group
+# merges only after the group ahead passed its own checks, and a group ahead that fails rebuilds every group behind
+# it. So when the pull request's own diff, from the group's base (merge_group.base_sha, PUSH_SKIP_GROUP_BASE) to
+# this commit, is inert for the module, the module's result here is its result on the base, which the group ahead
+# (or main) proves. Exact as rule 1 is: the commit must be a merge onto the base, the classifier is the base's
+# copy (an edit of it, or of a CI workflow, is never inert), the whole diff is classified, and a file hashed into a
+# cache key runs everything. Pushes, pull requests and the nightly never read the variable.
+# SAFE ONLY WHILE THE QUEUE'S GROUPING IS ALLGREEN (the `main` ruleset, merge_queue.grouping_strategy): every
+# group's own required checks must pass before it merges, so the group ahead is proven before this one lands.
+# Under HEADGREEN an inner group merges on the checks of the group behind it, and a module this rule skips
+# there would land on main proven by nothing: switch this rule off before changing the grouping.
+group_base="${PUSH_SKIP_GROUP_BASE:-}"
+if [ "$EVENT" = merge_group ] && [ -n "$group_base" ]; then
+  base_commit="$(git rev-parse -q --verify "$group_base^{commit}" 2>/dev/null)" || base_commit=""
+  if [ -z "$base_commit" ]; then
+    echo "push_skip: the group's base ${group_base:0:12} is not in the checkout: no proof by the group ahead"
+  elif [ "$(git rev-parse -q --verify "$SHA^1" 2>/dev/null)" != "$base_commit" ]; then
+    echo "push_skip: ${SHA:0:12} is not a merge onto the group's base ${group_base:0:12}: no proof by the group ahead"
+  elif ! git show "$base_commit:.github/ci_scope.sh" >"$scope" 2>/dev/null; then
+    echo "push_skip: the group's base ${group_base:0:12} has no .github/ci_scope.sh: no proof by the group ahead"
+  else
+    paths="$(git diff --no-renames --name-only "$base_commit" "$SHA")" || doubt "git diff ${group_base:0:12} $SHA failed"
+    if key="$(touches_cache_key "$paths")"; then
+      run_all "$key changed in this group's pull request and is hashed into a cache key (only main saves it)"
+    fi
+    rc=0
+    if [ -n "$paths" ]; then classify "$scope" "$MODULE" "$paths" >/dev/null || rc=$?; fi
+    case "$rc" in
+      0)
+        summary "$MODULE jobs skipped, proved by group ahead $base_commit: this pull request's own diff ($(grep -c . <<<"$paths" || true) files) is inert for $MODULE, and the queue merges this group only after the group ahead (or main) passed"
+        emit proof-of "$base_commit"
+        # group-ahead is written by finish_skip, only once the skip is final: a doubt in it runs everything, and
+        # the conclusion must not record a proof then.
+        group_ahead_of="$base_commit"
+        files="$paths"
+        finish_skip inert
+        ;;
+      1) echo "push_skip: the group's own diff from ${group_base:0:12} is relevant for $MODULE" ;;
+      *) doubt "ci_scope.sh failed (exit $rc) on the group's own diff" ;;
+    esac
+  fi
+fi
 
 # ---- Rule 1: inert since green ----
 proof1=""

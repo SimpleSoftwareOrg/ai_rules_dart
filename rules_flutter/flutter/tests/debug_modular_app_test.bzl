@@ -1,6 +1,6 @@
 """Analysis tests: a debug `flutter_application` compiles kernel modules and links them; there is no other path.
 
-- a debug app that is plain, tracks widget creation or sits over the registrant twin closure: `DartKernel`
+- a debug app that is plain, tracks widget creation or sits over the registrant closure: `DartKernel`
   modules, one `DartKernelLink`, no `FlutterKernelCompile`;
 - a define, a define file and a flavor (alone or beside tracking) stay modular: the app's `module_deps` compile
   without them, shared by every flavour, and the app fixes each module up for its environment (one `DartKernel`
@@ -12,8 +12,8 @@
   the native-assets mapping (`--native-assets`);
 - `track_widget_creation` is on by default, as in stock `flutter`: a debug app that does not set it tracks, and its
   release build compiles without the flag; the fixtures below set it to False unless they name tracking;
-- `track_widget_creation` stays modular: every module of its closure (the SDK `flutter` module and its registrant
-  twin, the entry) compiles with `--track-widget-creation`, and a plain app's modules carry none;
+- `track_widget_creation` stays modular: every module of its closure (including the SDK `flutter` module
+  and the entry) compiles with `--track-widget-creation`, and a plain app's modules carry none;
 - a release build (plain or tracking): one `FlutterKernelCompile`, no link;
 - a tracking app, a plain app and a `flutter_test` over one library in one debug configuration analyse without
   conflicting actions, and so do two `flutter_test` targets whose names differ only in their directory;
@@ -32,11 +32,13 @@ load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("//flutter:defs.bzl", "flutter_application", "flutter_library", "flutter_test")
 load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
+load("//flutter/private:flutter_kernel_module.bzl", "flutter_app_kernel_module_aspect", "flutter_kernel_module_aspect")
 load(":kernel_target_modular_test.bzl", "assert_kernel_target_dbg_modular")
 
 visibility(["//flutter/tests/..."])
 
 _DBG = {"//command_line_option:compilation_mode": "dbg", str(Label("//flutter:profile")): False}
+_DBG_NO_EMBED_SOURCES = _DBG | {str(Label("//flutter:embed_sources")): False}
 _DBG_UNSHARED = _DBG | {str(Label("//flutter:share_flavour_modules")): False}
 _DBG_GLOBAL_DEFINE = _DBG | {str(Label("//flutter:extra_dart_defines")): ["GLOBAL=1"]}
 _OPT = {"//command_line_option:compilation_mode": "opt", str(Label("//flutter:profile")): False}
@@ -83,7 +85,7 @@ def _link_modules(env):
     return [f.short_path for f in links[0].inputs.to_list() if f.short_path.endswith(".kmod")] if links else []
 
 def _tracking_modular_impl(ctx):
-    """A tracking debug app is modular, and every module (SDK, registrant twin and entry too) tracks.
+    """A tracking debug app is modular, and every module (SDK `flutter` and entry too) tracks.
 
     The aspect's module actions are not the target's own, so the closure is read off the link's inputs: the
     tracking set carries the `.tracked` stem, the entry action's argv carries the flag itself.
@@ -97,7 +99,8 @@ def _tracking_modular_impl(ctx):
         asserts.true(env, "--track-widget-creation" in action.argv, "the entry tracks: %s" % action.argv)
     modules = [m for m in _link_modules(env) if ".flutter_entry.kmod" not in m]
     asserts.true(env, len(modules) > 1, "dependency modules: %s" % modules)
-    asserts.true(env, any([".flutter_registrant.kmod" in m for m in modules]), "the SDK twin is linked: %s" % modules)
+    asserts.true(env, any(["flutter.app_debug.tracked.flutter.kmod" in m for m in modules]), "the SDK flutter module is linked: %s" % modules)
+    asserts.false(env, any([".flutter_registrant." in m for m in modules]), "no registrant twin is linked: %s" % modules)
     for module in modules:
         asserts.true(env, ".tracked." in module, "module of the tracking set: " + module)
     return analysistest.end(env)
@@ -136,12 +139,32 @@ def _modular_env_impl(ctx):
         for action in fixups:
             asserts.false(env, "--output-env-record" in action.argv, "a fix-up records no environment")
             asserts.true(env, "--fixup-marker" in action.argv, "a fix-up says what it did")
+            asserts.false(
+                env,
+                any([".flutter_registrant." in f.path for f in action.outputs.to_list()]),
+                "no registrant twin fix-up: %s" % action.outputs.to_list(),
+            )
+        flutter_fixups = [a for a in fixups if any(["/flutter.app_debug" in f.path for f in a.outputs.to_list()])]
+        asserts.equals(env, 1, len(flutter_fixups), "one fix-up for the SDK flutter module: %s" % flutter_fixups)
+        if flutter_fixups:
+            asserts.true(
+                env,
+                "-Dflutter.dart_plugin_registrant=org-dartlang-app:///_flutter_debug_agent/plugin_registrant.dart" in flutter_fixups[0].argv,
+                "the SDK flutter fix-up carries the registrant define: %s" % flutter_fixups[0].argv,
+            )
     else:
         asserts.equals(env, [], fixups, "no fix-up")
         asserts.equals(env, 1, len(_mnemonics(env, "DartKernel")), "the entry is the target's own module action")
     for action in actions:
         for want in ctx.attr.expected:
             asserts.true(env, want in action.argv, "%s carries %s: %s" % (action.outputs.to_list()[0].short_path, want, action.argv))
+    for action in fixups:
+        asserts.equals(
+            env,
+            ctx.attr.embed_sources,
+            "--embed-sources" in action.argv,
+            "%s fixup embed_sources=%s: %s" % (action.outputs.to_list()[0].short_path, ctx.attr.embed_sources, action.argv),
+        )
     return analysistest.end(env)
 
 def _native_asset_impl(ctx):
@@ -183,20 +206,147 @@ _modular_test = analysistest.make(_modular_impl, config_settings = _DBG)
 _native_asset_test = analysistest.make(_native_asset_impl, attrs = {"app": attr.bool(default = True)}, config_settings = _DBG)
 _env_test = analysistest.make(
     _modular_env_impl,
-    attrs = {"expected": attr.string_list(), "fixups": attr.bool(default = True)},
+    attrs = {"expected": attr.string_list(), "fixups": attr.bool(default = True), "embed_sources": attr.bool(default = True)},
     config_settings = _DBG,
 )
+_no_embed_env_test = analysistest.make(
+    _modular_env_impl,
+    attrs = {"expected": attr.string_list(), "fixups": attr.bool(default = True), "embed_sources": attr.bool(default = False)},
+    config_settings = _DBG_NO_EMBED_SOURCES,
+)
+
+def _flavour_fixup_outline_copy_impl(ctx):
+    """Flavour fix-up publishes workspace outlines via `Symlink` and writes external outlines directly."""
+    env = analysistest.begin(ctx)
+    fixups = _fixups(env)
+    asserts.true(env, len(fixups) > 1, "expected per-flavour fix-up actions")
+
+    workspace_fixups = [a for a in fixups if any(["/_main/" in f.short_path for f in a.outputs.to_list()])]
+    external_fixups = [a for a in fixups if any(["/runfiles.app_debug.flutter.kmod" in f.short_path for f in a.outputs.to_list()])]
+    asserts.true(env, len(workspace_fixups) > 0, "expected workspace flavour fix-up actions")
+    asserts.equals(env, 1, len(external_fixups), "expected one external flavour fix-up action for runfiles")
+
+    for action in workspace_fixups:
+        at = action.argv.index("--output-outline") if "--output-outline" in action.argv else -1
+        asserts.true(env, at >= 0 and action.argv[at + 1].endswith(".koutline.raw"), "workspace fix-up writes .koutline.raw: %s" % action.argv)
+
+    for action in external_fixups:
+        at = action.argv.index("--output-outline") if "--output-outline" in action.argv else -1
+        asserts.true(env, at >= 0 and action.argv[at + 1].endswith(".koutline"), "external fix-up writes .koutline directly: %s" % action.argv)
+        asserts.false(env, any([f.basename.endswith(".koutline.raw") for f in action.outputs.to_list()]), "external fix-up declares no .koutline.raw")
+
+    asserts.equals(env, [], _mnemonics(env, "DartOutlineStable"), "no DartOutlineStable copy action is registered")
+    published = [
+        a
+        for a in _mnemonics(env, "Symlink")
+        if any([".flavour/" in f.short_path and f.basename.endswith(".koutline") for f in a.outputs.to_list()])
+    ]
+    asserts.equals(env, len(workspace_fixups), len(published), "publish_outline symlink runs only for workspace fix-ups")
+    for action in published:
+        outs = [f.short_path for f in action.outputs.to_list()]
+        asserts.true(env, all(["/_main/" in p for p in outs]), "every published flavour outline is a workspace fix-up: %s" % outs)
+
+    for action in fixups:
+        outs = action.outputs.to_list()
+        klib_outs = [f for f in outs if ".klib" in f.path]
+        asserts.equals(env, 1, len(klib_outs), "expected one .klib TreeArtifact on fix-up, got %s" % klib_outs)
+        if klib_outs:
+            asserts.true(env, klib_outs[0].is_directory and klib_outs[0].basename.endswith(".klib"), "expected directory .klib output: %s" % klib_outs[0])
+        asserts.equals(env, [], [f for f in outs if f.basename.endswith(".unused_inputs")], "fix-up declares no .unused_inputs")
+    return analysistest.end(env)
+
+_flavour_fixup_outline_copy_test = analysistest.make(_flavour_fixup_outline_copy_impl, config_settings = _DBG)
 _unshared_env_test = analysistest.make(
     _modular_env_impl,
-    attrs = {"expected": attr.string_list(), "fixups": attr.bool(default = False)},
+    attrs = {"expected": attr.string_list(), "fixups": attr.bool(default = False), "embed_sources": attr.bool(default = True)},
     config_settings = _DBG_UNSHARED,
 )
 _global_define_test = analysistest.make(
     _modular_env_impl,
-    attrs = {"expected": attr.string_list(), "fixups": attr.bool(default = False)},
+    attrs = {"expected": attr.string_list(), "fixups": attr.bool(default = False), "embed_sources": attr.bool(default = True)},
     config_settings = _DBG_GLOBAL_DEFINE,
 )
 _release_test = analysistest.make(_whole_program_impl, config_settings = _OPT)
+
+_ActionsInfo = provider(
+    doc = "The actions registered for the target by a kernel module aspect.",
+    fields = ["actions"],
+)
+
+def _inspect_impl(target, _ctx):
+    return [_ActionsInfo(actions = target.actions)]
+
+_app_inspect_aspect = aspect(
+    implementation = _inspect_impl,
+    requires = [flutter_app_kernel_module_aspect],
+    doc = "Exposes the actions registered by flutter_app_kernel_module_aspect.",
+)
+
+_test_inspect_aspect = aspect(
+    implementation = _inspect_impl,
+    requires = [flutter_kernel_module_aspect],
+    doc = "Exposes the actions registered by flutter_kernel_module_aspect.",
+)
+
+def _module_embed_sources_impl(ctx):
+    env = analysistest.begin(ctx)
+    actions = [
+        a
+        for a in analysistest.target_under_test(env)[_ActionsInfo].actions
+        if a.mnemonic == "DartKernel"
+    ]
+    if ctx.attr.expect_actions:
+        asserts.true(env, len(actions) > 0, "expected DartKernel module actions")
+    else:
+        asserts.equals(env, [], actions, "no DartKernel module actions outside debug")
+    for action in actions:
+        asserts.equals(
+            env,
+            ctx.attr.expected,
+            "--embed-sources" in action.argv,
+            "%s embed_sources=%s: %s" % (action.outputs.to_list()[0].short_path, ctx.attr.expected, action.argv),
+        )
+    return analysistest.end(env)
+
+_app_module_embed_sources_test = analysistest.make(
+    _module_embed_sources_impl,
+    attrs = {
+        "expected": attr.bool(),
+        "expect_actions": attr.bool(default = True),
+        "track_widget_creation": attr.bool(default = False),
+    },
+    config_settings = _DBG,
+    extra_target_under_test_aspects = [_app_inspect_aspect],
+)
+
+_app_module_no_embed_sources_test = analysistest.make(
+    _module_embed_sources_impl,
+    attrs = {
+        "expected": attr.bool(default = False),
+        "expect_actions": attr.bool(default = True),
+        "track_widget_creation": attr.bool(default = False),
+    },
+    config_settings = _DBG_NO_EMBED_SOURCES,
+    extra_target_under_test_aspects = [_app_inspect_aspect],
+)
+
+_app_module_opt_test = analysistest.make(
+    _module_embed_sources_impl,
+    attrs = {
+        "expected": attr.bool(default = False),
+        "expect_actions": attr.bool(default = False),
+        "track_widget_creation": attr.bool(default = False),
+    },
+    config_settings = _OPT,
+    extra_target_under_test_aspects = [_app_inspect_aspect],
+)
+
+_test_module_no_embed_sources_test = analysistest.make(
+    _module_embed_sources_impl,
+    attrs = {"expected": attr.bool(default = False), "expect_actions": attr.bool(default = True)},
+    config_settings = _DBG,
+    extra_target_under_test_aspects = [_test_inspect_aspect],
+)
 
 def _shared_lib_test_impl(ctx):
     """The test target analyses beside an app over the same library: no conflicting actions."""
@@ -497,6 +647,213 @@ def _same_basename_cases(name):
         tests.append(test)
     return tests
 
+_LinkInspectInfo = provider(doc = "The entry argv and linked dependency module paths of a target.", fields = ["entry_argv", "linked_kmods"])
+
+def _link_inspect_aspect_impl(target, _ctx):
+    entry_argv = []
+    linked_kmods = []
+    for a in target.actions:
+        if a.mnemonic == "DartKernel" and any([f.basename.endswith(".flutter_entry.kmod") for f in a.outputs.to_list()]):
+            entry_argv = list(a.argv)
+        elif a.mnemonic == "DartKernelLink":
+            linked_kmods = sorted([
+                f.path
+                for f in a.inputs.to_list()
+                if f.path.endswith(".kmod") and ".flutter_entry.kmod" not in f.basename
+            ])
+    return [_LinkInspectInfo(entry_argv = entry_argv, linked_kmods = linked_kmods)]
+
+_link_inspect_aspect = aspect(implementation = _link_inspect_aspect_impl)
+
+def _dbg_transition_impl(_settings, _attr):
+    return {"//command_line_option:compilation_mode": "dbg", str(Label("//flutter:profile")): False}
+
+_dbg_transition = transition(
+    implementation = _dbg_transition_impl,
+    inputs = [],
+    outputs = ["//command_line_option:compilation_mode", str(Label("//flutter:profile"))],
+)
+
+_CompareSharingInfo = provider(doc = "Inspected app/test targets.", fields = ["entries"])
+
+def _compare_sharing_impl(ctx):
+    return [_CompareSharingInfo(entries = {
+        "app": ctx.attr.app[0][_LinkInspectInfo],
+        "test": ctx.attr.test[_LinkInspectInfo],
+        "untracked_app": ctx.attr.untracked_app[0][_LinkInspectInfo],
+        "untracked_test": ctx.attr.untracked_test[_LinkInspectInfo],
+        "defined_test": ctx.attr.defined_test[_LinkInspectInfo],
+    })]
+
+_compare_sharing = rule(
+    implementation = _compare_sharing_impl,
+    attrs = {
+        "app": attr.label(cfg = _dbg_transition, aspects = [_link_inspect_aspect]),
+        "test": attr.label(aspects = [_link_inspect_aspect]),
+        "untracked_app": attr.label(cfg = _dbg_transition, aspects = [_link_inspect_aspect]),
+        "untracked_test": attr.label(aspects = [_link_inspect_aspect]),
+        "defined_test": attr.label(aspects = [_link_inspect_aspect]),
+    },
+)
+
+def _test_tracking_impl(ctx):
+    """A `flutter_test` is untracked by default and tracks widget creation with `track_widget_creation = True`."""
+    env = analysistest.begin(ctx)
+    asserts.equals(env, [], _mnemonics(env, "FlutterKernelCompile"), "no FlutterKernelCompile")
+    asserts.equals(env, 1, len(_mnemonics(env, "DartKernelLink")), "one DartKernelLink")
+    entry = _entry(env)
+    asserts.equals(env, 1, len(entry), "one entry module")
+    tracked = ctx.attr.tracked
+    for action in entry:
+        asserts.equals(
+            env,
+            tracked,
+            "--track-widget-creation" in action.argv,
+            "flutter_test entry tracking=%s: %s" % (tracked, action.argv),
+        )
+    modules = [m for m in _link_modules(env) if ".flutter_entry.kmod" not in m]
+    asserts.true(env, len(modules) > 1, "dependency modules: %s" % modules)
+    for module in modules:
+        asserts.equals(env, tracked, ".app_debug.tracked." in module, "tracking=%s module stem: %s" % (tracked, module))
+        if not tracked:
+            asserts.false(env, ".app_debug." in module, "an untracked test keeps its own module stem: " + module)
+    for want in ctx.attr.expected_defines:
+        for action in entry:
+            asserts.true(env, want in action.argv, "expected %s in entry argv: %s" % (want, action.argv))
+    return analysistest.end(env)
+
+_test_tracked_fastbuild_test = analysistest.make(
+    _test_tracking_impl,
+    attrs = {"tracked": attr.bool(default = True), "expected_defines": attr.string_list()},
+)
+_test_tracked_dbg_test = analysistest.make(
+    _test_tracking_impl,
+    attrs = {"tracked": attr.bool(default = True), "expected_defines": attr.string_list()},
+    config_settings = _DBG,
+)
+
+def _test_app_sharing_impl(ctx):
+    """`flutter_test` and debug `flutter_application` link the exact same `.kmod` output paths."""
+    env = analysistest.begin(ctx)
+    e = analysistest.target_under_test(env)[_CompareSharingInfo].entries
+    app_kmods = e["app"].linked_kmods
+    test_kmods = e["test"].linked_kmods
+    asserts.true(env, len(app_kmods) > 1, "debug app links modules: %s" % app_kmods)
+    asserts.equals(env, app_kmods, test_kmods, "tracked flutter_test and debug flutter_application share every module path")
+    asserts.true(
+        env,
+        any(["flutter.app_debug.tracked.flutter.kmod" in p for p in test_kmods]),
+        "shared closure includes tracked SDK flutter module: %s" % test_kmods,
+    )
+    asserts.true(env, "--track-widget-creation" in e["test"].entry_argv, "tracked flutter_test entry tracks")
+
+    untracked_app = e["untracked_app"].linked_kmods
+    untracked_test = e["untracked_test"].linked_kmods
+    asserts.true(env, len(untracked_test) > 1, "untracked flutter_test links modules: %s" % untracked_test)
+    asserts.equals(
+        env,
+        [],
+        [p for p in untracked_test if p in untracked_app],
+        "default (untracked) flutter_test compiles its own modules, as in 1.1, shared with no app",
+    )
+    asserts.false(env, "--track-widget-creation" in e["untracked_test"].entry_argv, "untracked flutter_test entry does not track")
+    asserts.equals(env, [], [p for p in untracked_test if p in test_kmods], "tracked and untracked kmods are distinct")
+
+    defined_test = e["defined_test"].linked_kmods
+    asserts.equals(env, len(test_kmods), len(defined_test), "test with defines compiles the closure once")
+    asserts.equals(env, [], [p for p in defined_test if p in test_kmods], "test with defines isolates its module closure")
+    asserts.true(env, "-DA=1" in e["defined_test"].entry_argv, "test with defines passes -DA=1 to its entry")
+    return analysistest.end(env)
+
+_test_app_sharing_test = analysistest.make(_test_app_sharing_impl)
+
+def _flutter_test_sharing_cases(name):
+    """Tests `flutter_test` widget tracking default/opt-in, defines isolation, and app module sharing."""
+    test_deps = _DEPS + ["//flutter/tests/flutter_test_analyze_fixture/fake_test_api"]
+    flutter_test(
+        name = "_sharing_flutter_test_default",
+        package_name = "shared_lib_test",
+        main = "lib/web_fixture_main.dart",
+        deps = test_deps,
+        tags = ["manual"],
+    )
+    flutter_test(
+        name = "_sharing_flutter_test_tracked",
+        package_name = "shared_lib_test",
+        main = "lib/web_fixture_main.dart",
+        track_widget_creation = True,
+        deps = test_deps,
+        tags = ["manual"],
+    )
+    flutter_test(
+        name = "_sharing_flutter_test_defined",
+        package_name = "shared_lib_test",
+        main = "lib/web_fixture_main.dart",
+        defines = ["A=1"],
+        track_widget_creation = True,
+        deps = test_deps,
+        tags = ["manual"],
+    )
+    flutter_application(
+        name = "_sharing_app_default",
+        package_name = "inputs_fixture",
+        main = "lib/language_version_main.dart",
+        deps = test_deps,
+        tags = ["manual"],
+        target_compatible_with = HOST_COMPATIBLE,
+    )
+    flutter_application(
+        name = "_sharing_app_untracked",
+        package_name = "inputs_fixture",
+        main = "lib/language_version_main.dart",
+        track_widget_creation = False,
+        deps = test_deps,
+        tags = ["manual"],
+        target_compatible_with = HOST_COMPATIBLE,
+    )
+    _compare_sharing(
+        name = "_sharing_app_test_compare",
+        app = ":_sharing_app_default",
+        test = ":_sharing_flutter_test_tracked",
+        untracked_app = ":_sharing_app_untracked",
+        untracked_test = ":_sharing_flutter_test_default",
+        defined_test = ":_sharing_flutter_test_defined",
+        tags = ["manual"],
+        testonly = True,
+    )
+    _test_tracked_fastbuild_test(
+        name = name + "_flutter_test_default_untracked",
+        target_under_test = ":_sharing_flutter_test_default",
+        tracked = False,
+    )
+    _test_tracked_fastbuild_test(
+        name = name + "_flutter_test_tracked",
+        target_under_test = ":_sharing_flutter_test_tracked",
+        tracked = True,
+    )
+    _test_tracked_dbg_test(
+        name = name + "_flutter_test_dbg_tracks",
+        target_under_test = ":_sharing_flutter_test_tracked",
+        tracked = True,
+    )
+    _test_tracked_fastbuild_test(
+        name = name + "_flutter_test_defines_tracks",
+        target_under_test = ":_sharing_flutter_test_defined",
+        tracked = True,
+        expected_defines = ["-DA=1"],
+    )
+    _test_app_sharing_test(
+        name = name + "_flutter_test_shares_app_modules",
+        target_under_test = ":_sharing_app_test_compare",
+    )
+    return [
+        name + "_flutter_test_default_untracked",
+        name + "_flutter_test_tracked",
+        name + "_flutter_test_dbg_tracks",
+        name + "_flutter_test_defines_tracks",
+        name + "_flutter_test_shares_app_modules",
+    ]
+
 def debug_modular_app_test_suite(name):
     """Declares the fixture applications and the analysis tests.
 
@@ -516,7 +873,7 @@ def debug_modular_app_test_suite(name):
             "deps": _DEPS + ["//flutter/tests/modular_app_native_fixture:plugin"],
         },
         "widget_tracking": {"track_widget_creation": True},
-        # The closure holds the registrant twin of the SDK `flutter` module (`_DEPS`), so the generated registrant is in play.
+        # The closure holds the SDK `flutter` module (`_DEPS`), so the generated registrant is in play.
         "registrant": {},
         "native_asset": {"deps": _DEPS + ["//flutter/tests/modular_app_native_fixture:plugin"]},
     }
@@ -543,7 +900,7 @@ def debug_modular_app_test_suite(name):
         target_under_test = ":_modular_app_widget_tracking",
         expected = ["-DGLOBAL=1", "--track-widget-creation"],
     )
-    tests = _shared_lib_cases(name) + _tracking_shared_cases(name) + _same_basename_cases(name) + _main_in_lib_cases(name) + _shared_src_cases(name) + _two_roots_cases(name) + [
+    tests = _shared_lib_cases(name) + _tracking_shared_cases(name) + _same_basename_cases(name) + _main_in_lib_cases(name) + _shared_src_cases(name) + _two_roots_cases(name) + _flutter_test_sharing_cases(name) + [
         name + "_widget_tracking",
         name + "_plain_untracked",
         name + "_release_tracking",
@@ -568,6 +925,35 @@ def debug_modular_app_test_suite(name):
         _env_test(name = "%s_%s" % (name, variant), target_under_test = ":_modular_app_" + variant, expected = expected)
         _unshared_env_test(name = "%s_%s_unshared" % (name, variant), target_under_test = ":_modular_app_" + variant, expected = expected)
         tests += ["%s_%s" % (name, variant), "%s_%s_unshared" % (name, variant)]
+    _no_embed_env_test(name = name + "_flavor_no_embed_sources", target_under_test = ":_modular_app_flavor", expected = ["-DFLUTTER_APP_FLAVOR=prod"])
+    tests.append(name + "_flavor_no_embed_sources")
+    for target, suffix in [
+        ("//flutter/tests/registrant_twin_fixture/flutter", "sdk_flutter"),
+        ("//flutter/tests/registrant_twin_fixture/other", "dep"),
+    ]:
+        _app_module_embed_sources_test(
+            name = "%s_app_module_%s_embeds_sources" % (name, suffix),
+            target_under_test = target,
+            expected = True,
+        )
+        _app_module_no_embed_sources_test(
+            name = "%s_app_module_%s_no_embed_sources" % (name, suffix),
+            target_under_test = target,
+        )
+        _app_module_opt_test(
+            name = "%s_app_module_%s_opt_no_modules" % (name, suffix),
+            target_under_test = target,
+        )
+        _test_module_no_embed_sources_test(
+            name = "%s_test_module_%s_textless" % (name, suffix),
+            target_under_test = target,
+        )
+        tests += [
+            "%s_app_module_%s_embeds_sources" % (name, suffix),
+            "%s_app_module_%s_no_embed_sources" % (name, suffix),
+            "%s_app_module_%s_opt_no_modules" % (name, suffix),
+            "%s_test_module_%s_textless" % (name, suffix),
+        ]
     for variant in ["native_asset", "tracking_native_asset"]:
         _native_asset_test(name = "%s_%s" % (name, variant), target_under_test = ":_modular_app_" + variant)
         tests.append("%s_%s" % (name, variant))
@@ -580,4 +966,13 @@ def debug_modular_app_test_suite(name):
     )
     _native_asset_test(name = name + "_flutter_test_native_asset", target_under_test = ":_native_asset_flutter_test", app = False)
     tests.append(name + "_flutter_test_native_asset")
+    flutter_application(
+        name = "_modular_app_flavor_with_external",
+        **(_APP | {"deps": _DEPS + ["@rules_dart//dart/runfiles:runfiles"], "flavor": "prod"})
+    )
+    _flavour_fixup_outline_copy_test(
+        name = name + "_flavour_fixup_outline_copy",
+        target_under_test = ":_modular_app_flavor_with_external",
+    )
+    tests.append(name + "_flavour_fixup_outline_copy")
     native.test_suite(name = name, tests = tests)

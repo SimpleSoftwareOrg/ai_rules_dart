@@ -154,6 +154,18 @@ commands:
       non_zero: true
       output_contains:
         - 'Couldn''t read file "undeclared_include/shared.yaml"'
+  - name: a sibling relative include fails the analysis
+    run: bazel test --output_groups=-dart_analyze,-dart_format,+dart_analyze //sibling_include/pkg_a
+    expect:
+      non_zero: true
+      output_contains:
+        - "The URI '../pkg_b/analysis_options.yaml' included in 'sibling_include/pkg_a/analysis_options.yaml' can't be found"
+  - name: a sibling relative include fails the format check
+    run: bazel test --output_groups=-dart_analyze,-dart_format,+dart_format //sibling_include/pkg_a
+    expect:
+      non_zero: true
+      output_contains:
+        - 'Couldn''t read file "sibling_include/pkg_a/../pkg_b/analysis_options.yaml"'
   - name: the format check runs only when requested
     run: bazel build --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,-dart_format //fmt
   - name: dart_analysis_test fails on a manual target's violation
@@ -162,3 +174,120 @@ commands:
       non_zero: true
       output_contains:
         - "manual/lib/manual_bad.dart:4:3 - Dead code"
+  - name: invalid fatal_infos/fatal_warnings combination fails analysis
+    run: bazel build //fatal_severity:invalid_fatal_config
+    expect:
+      non_zero: true
+      output_contains:
+        - //fatal_severity:invalid_fatal_config
+        - fatal_infos
+        - fatal_warnings
+  - name: fatal_infos = False allows info-only target in summary mode and prints it
+    run: bazel build --@rules_dart//dart:analysis_config=//fatal_severity:no_fatal_infos_config --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format //fatal_severity:info_lib
+    expect:
+      output_contains:
+        - "fatal_severity/lib/info.dart:3:3"
+        - avoid_print
+  - name: fatal_infos = False allows info-only target without analyzer summaries and prints it
+    run: bazel build --@rules_dart//dart:analyzer_summaries=false --@rules_dart//dart:analysis_config=//fatal_severity:no_fatal_infos_config --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format //fatal_severity:info_lib
+    expect:
+      output_contains:
+        - "fatal_severity/lib/info.dart:3:3"
+        - avoid_print
+  - name: fatal_infos = False still fails on warnings in summary mode
+    run: bazel build --@rules_dart//dart:analysis_config=//fatal_severity:no_fatal_infos_config --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format //fatal_severity:warning_lib
+    expect:
+      non_zero: true
+      output_contains:
+        - "fatal_severity/lib/warning.dart:8:3"
+        - dead_code
+  - name: fatal_infos = False still fails on warnings without analyzer summaries
+    run: bazel build --@rules_dart//dart:analyzer_summaries=false --@rules_dart//dart:analysis_config=//fatal_severity:no_fatal_infos_config --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format //fatal_severity:warning_lib
+    expect:
+      non_zero: true
+      output_contains:
+        - "fatal_severity/lib/warning.dart:8:3"
+        - dead_code
+  - name: fatal_warnings = False allows warnings and infos in summary mode and prints them
+    run: bazel build --@rules_dart//dart:analysis_config=//fatal_severity:no_fatal_warnings_config --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format //fatal_severity:warning_lib
+    expect:
+      output_contains:
+        - dead_code
+        - avoid_print
+  - name: fatal_warnings = False allows warnings and infos without analyzer summaries and prints them
+    run: bazel build --@rules_dart//dart:analyzer_summaries=false --@rules_dart//dart:analysis_config=//fatal_severity:no_fatal_warnings_config --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format //fatal_severity:warning_lib
+    expect:
+      output_contains:
+        - dead_code
+        - avoid_print
+  - name: fatal_warnings = False still fails on errors in summary mode
+    run: bazel build --@rules_dart//dart:analysis_config=//fatal_severity:no_fatal_warnings_config --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format //fatal_severity:error_lib
+    expect:
+      non_zero: true
+      output_contains:
+        - undefined_identifier
+  - name: fatal_warnings = False still fails on errors without analyzer summaries
+    run: bazel build --@rules_dart//dart:analyzer_summaries=false --@rules_dart//dart:analysis_config=//fatal_severity:no_fatal_warnings_config --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format //fatal_severity:error_lib
+    expect:
+      non_zero: true
+      output_contains:
+        - undefined_identifier
+  - name: baseline still counts infos even when fatal_infos and fatal_warnings are False (summary mode)
+    run: bazel build --@rules_dart//dart:analysis_config=//fatal_severity:no_fatal_warnings_baseline_config --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format //fatal_severity:over_baseline_lib
+    expect:
+      non_zero: true
+      output_contains:
+        - fatal_severity/lib/over_baseline.dart
+        - avoid_print
+        - observed 2, ceiling 1
+  - name: baseline still counts infos even when fatal_infos and fatal_warnings are False (without summaries)
+    run: bazel build --@rules_dart//dart:analyzer_summaries=false --@rules_dart//dart:analysis_config=//fatal_severity:no_fatal_warnings_baseline_config --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format //fatal_severity:over_baseline_lib
+    expect:
+      non_zero: true
+      output_contains:
+        - fatal_severity/lib/over_baseline.dart
+        - avoid_print
+        - observed 2, ceiling 1
+  - name: skipped analyzer plugins warn visibly by default
+    run: bazel build --@rules_dart//dart:analysis_config=//plugins:default_config --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format //plugins:lib
+    expect:
+      output_contains:
+        - "lists analyzer plugins: custom_plugin"
+  - name: fatal_plugins = True fails when plugins are configured
+    run: bazel build --@rules_dart//dart:analysis_config=//plugins:fatal_config --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format //plugins:lib
+    expect:
+      non_zero: true
+      output_contains:
+        - "lists analyzer plugins: custom_plugin"
+  - name: ignore_plugins = True silences plugin warnings
+    run: bazel build --@rules_dart//dart:analysis_config=//plugins:ignore_config --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format //plugins:lib
+    expect:
+      output_not_contains:
+        - "lists analyzer plugins"
+  - name: unknown lint fails by default in summary mode
+    run: bazel build --@rules_dart//dart:analysis_config=//unknown_lint:fatal_config --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format //unknown_lint:lib
+    expect:
+      non_zero: true
+      output_contains:
+        - undefined_lint
+        - unknown_lint_rule_for_e2e
+  - name: unknown lint fails by default without analyzer summaries
+    run: bazel build --@rules_dart//dart:analyzer_summaries=false --@rules_dart//dart:analysis_config=//unknown_lint:fatal_config --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format //unknown_lint:lib
+    expect:
+      non_zero: true
+      output_contains:
+        - undefined_lint
+        - unknown_lint_rule_for_e2e
+  - name: unknown lint warns and passes when fatal_warnings = False
+    run: bazel build --@rules_dart//dart:analysis_config=//unknown_lint:warn_only_config --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format //unknown_lint:lib
+    expect:
+      output_contains:
+        - undefined_lint
+        - unknown_lint_rule_for_e2e
+  - name: included unknown lint emits included_file_warning
+    run: bazel build --@rules_dart//dart:analysis_config=//unknown_lint/include_options:fatal_config --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format //unknown_lint/include_options:lib
+    expect:
+      non_zero: true
+      output_contains:
+        - included_file_warning
+        - unknown_included_lint_rule_for_e2e

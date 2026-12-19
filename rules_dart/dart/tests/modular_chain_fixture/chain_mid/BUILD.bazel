@@ -7,3 +7,10 @@ dart_library(
     visibility = ["//dart/tests:__subpackages__"],
     deps = ["//dart/tests/modular_chain_fixture/chain_leaf"],
 )
+
+dart_library(
+    name = "chain_mid_facade",
+    srcs = [],
+    visibility = ["//dart/tests:__subpackages__"],
+    deps = [":chain_mid"],
+)

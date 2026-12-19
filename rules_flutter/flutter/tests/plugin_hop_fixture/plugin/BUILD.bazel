@@ -29,3 +29,8 @@ cc_info_stub(
     name = "plugin_macos",
     tags = ["manual"],
 )
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

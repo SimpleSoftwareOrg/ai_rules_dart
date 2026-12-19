@@ -4,15 +4,18 @@ Renders root spoke BUILD files, member BUILD files, and member android/BUILD.baz
 targets for strongly connected component (SCC) pub packages.
 """
 
+# buildifier: disable=bzl-visibility
 load(
-    "@rules_dart//dart/pub:pub_lock_scc.bzl",
+    "@rules_dart//dart/pub/internal:pub_lock_scc.bzl",
     "make_dart_package_member_build_content",
 )
 load(
     "//flutter/private:flutter_pub_apple.bzl",
     "apple_plugin_targets",
     "desktop_plugin_target",
+    "has_desktop_plugin_target",
     "plugin_apple_libs_arg",
+    "plugin_desktop_libs_arg",
     "plugin_extra_loads",
     "plugin_privacy_files_arg",
 )
@@ -74,7 +77,7 @@ def _merge_load_blocks(blocks):
             out.append(block)
     return "\n".join(out)
 
-def make_scc_merged_spoke_build_content(repo_name, members, dep_labels, apple_aliases = []):
+def make_scc_merged_spoke_build_content(repo_name, members, dep_labels, apple_aliases = [], env_keys = False):
     """Generates the root BUILD.bazel content of a merged SCC spoke repository.
 
     Args:
@@ -82,6 +85,8 @@ def make_scc_merged_spoke_build_content(repo_name, members, dep_labels, apple_al
         members: Sorted list of member names in the SCC.
         dep_labels: Dependencies leaving the SCC.
         apple_aliases: Optional alias declarations for Apple/desktop targets.
+        env_keys: When True, load `ENV_KEYS` from `:env_keys.bzl` and pass
+            `env_keys = ENV_KEYS` to the merged `dart_library`.
 
     Returns:
         The content string for the root BUILD.bazel file.
@@ -138,19 +143,24 @@ def make_scc_merged_spoke_build_content(repo_name, members, dep_labels, apple_al
     for alias_target in apple_aliases:
         alias_lines.append(alias_target)
 
-    return """load("@rules_dart//dart:defs.bzl", "dart_library")
-load("@rules_flutter//flutter:utils.bzl", "flutter_pub_scc_member_target")
+    env_keys_load = 'load(":env_keys.bzl", "ENV_KEYS")\n' if env_keys else ""
+    env_keys_block = "    env_keys = ENV_KEYS,\n" if env_keys else ""
 
+    return """load("@rules_dart//dart:defs.bzl", "dart_library")
+load("@rules_flutter//flutter/internal:utils.bzl", "flutter_pub_scc_member_target")
+{env_keys_load}
 dart_library(
     name = "merged",
-{members}{deps})
+{members}{deps}{env_keys})
 
 {targets}
 
 {aliases}
 """.format(
+        env_keys_load = env_keys_load,
         members = members_block,
         deps = deps_block,
+        env_keys = env_keys_block,
         targets = "\n\n".join(targets),
         aliases = "\n\n".join(alias_lines),
     )
@@ -224,7 +234,23 @@ def _render_dart_member_content(package_name, language_version, version, plugin,
     )
     return 'load(":flutter_test_package.bzl", "flutter_test_package")\n' + patched
 
-def _member_extra_targets(package_name, apple, desktop, defines):
+def _member_extra_targets(
+        package_name,
+        apple,
+        desktop,
+        defines,
+        windows_linkopts = [],
+        windows_unsupported = [],
+        linux_pkg_config_modules = [],
+        linux_unsupported = [],
+        linux_outside_srcs = [],
+        linux_outside_hdr_dirs = [],
+        linux_outside_hdrs = [],
+        linux_extra_includes = [],
+        windows_outside_srcs = [],
+        windows_outside_hdr_dirs = [],
+        windows_outside_hdrs = [],
+        windows_extra_includes = []):
     """Renders Apple and desktop plugin library targets for one SCC member."""
     extra_targets = []
     if apple and apple.macos_srcs:
@@ -233,10 +259,44 @@ def _member_extra_targets(package_name, apple, desktop, defines):
         )
     if apple and apple.ios_srcs:
         extra_targets.append(apple_plugin_targets(package_name, apple.ios_srcs, apple.ios_includes, "ios", defines))
-    if desktop and desktop.linux:
-        extra_targets.append(desktop_plugin_target(package_name, desktop.linux, "linux"))
-    if desktop and desktop.windows:
-        extra_targets.append(desktop_plugin_target(package_name, desktop.windows, "windows"))
+    linux_src = desktop.linux if desktop else ""
+    windows_src = desktop.windows if desktop else ""
+    if has_desktop_plugin_target(
+        linux_src,
+        linux_outside_srcs,
+        linux_outside_hdrs,
+        linux_extra_includes,
+        linux_unsupported,
+    ):
+        extra_targets.append(desktop_plugin_target(
+            package_name,
+            linux_src,
+            "linux",
+            unsupported = linux_unsupported,
+            linux_pkg_config_modules = linux_pkg_config_modules,
+            extra_srcs = linux_outside_srcs,
+            extra_hdrs_dirs = linux_outside_hdr_dirs,
+            extra_hdrs = linux_outside_hdrs,
+            extra_includes = linux_extra_includes,
+        ))
+    if has_desktop_plugin_target(
+        windows_src,
+        windows_outside_srcs,
+        windows_outside_hdrs,
+        windows_extra_includes,
+        windows_unsupported,
+    ):
+        extra_targets.append(desktop_plugin_target(
+            package_name,
+            windows_src,
+            "windows",
+            linkopts = windows_linkopts,
+            unsupported = windows_unsupported,
+            extra_srcs = windows_outside_srcs,
+            extra_hdrs_dirs = windows_outside_hdr_dirs,
+            extra_hdrs = windows_outside_hdrs,
+            extra_includes = windows_extra_includes,
+        ))
     return ("\n" + "\n".join(extra_targets) + "\n") if extra_targets else ""
 
 def make_scc_member_build_content(
@@ -266,14 +326,51 @@ def make_scc_member_build_content(
     linux_src = desktop.linux if desktop else ""
     windows_src = desktop.windows if desktop else ""
     defines = plugin.defines if plugin and hasattr(plugin, "defines") else []
+    windows_linkopts = plugin.windows_linkopts if plugin and hasattr(plugin, "windows_linkopts") else []
+    windows_unsupported = plugin.windows_unsupported if plugin and hasattr(plugin, "windows_unsupported") else []
+    hub_name = plugin.hub_name if plugin and hasattr(plugin, "hub_name") else ""
+    linux_pkg_config_modules = plugin.linux_pkg_config_modules if plugin and hasattr(plugin, "linux_pkg_config_modules") else []
+    linux_unsupported = plugin.linux_unsupported if plugin and hasattr(plugin, "linux_unsupported") else []
+    linux_outside_srcs = plugin.linux_outside_srcs if plugin and hasattr(plugin, "linux_outside_srcs") else []
+    linux_outside_hdr_dirs = plugin.linux_outside_hdr_dirs if plugin and hasattr(plugin, "linux_outside_hdr_dirs") else []
+    linux_outside_hdrs = plugin.linux_outside_hdrs if plugin and hasattr(plugin, "linux_outside_hdrs") else []
+    linux_extra_includes = plugin.linux_extra_includes if plugin and hasattr(plugin, "linux_extra_includes") else []
+    windows_outside_srcs = plugin.windows_outside_srcs if plugin and hasattr(plugin, "windows_outside_srcs") else []
+    windows_outside_hdr_dirs = plugin.windows_outside_hdr_dirs if plugin and hasattr(plugin, "windows_outside_hdr_dirs") else []
+    windows_outside_hdrs = plugin.windows_outside_hdrs if plugin and hasattr(plugin, "windows_outside_hdrs") else []
+    windows_extra_includes = plugin.windows_extra_includes if plugin and hasattr(plugin, "windows_extra_includes") else []
     platforms_json = plugin.platforms_json if plugin and hasattr(plugin, "platforms_json") else ""
+
+    linux_has_target = has_desktop_plugin_target(
+        linux_src,
+        linux_outside_srcs,
+        linux_outside_hdrs,
+        linux_extra_includes,
+        linux_unsupported,
+    )
+    windows_has_target = has_desktop_plugin_target(
+        windows_src,
+        windows_outside_srcs,
+        windows_outside_hdrs,
+        windows_extra_includes,
+        windows_unsupported,
+    )
 
     dart_content = _render_dart_member_content(package_name, language_version, version, plugin, assets)
     dart_loads, dart_body = _split_loads_and_body(dart_content)
-    extra_loads, _ = _split_loads_and_body(plugin_extra_loads(macos_srcs, ios_srcs, linux_src, windows_src))
+    extra_loads, _ = _split_loads_and_body(plugin_extra_loads(
+        macos_srcs,
+        ios_srcs,
+        linux_src,
+        windows_src,
+        hub_name = hub_name,
+        linux_pkg_config_modules = linux_pkg_config_modules,
+        linux_has_target = linux_has_target,
+        windows_has_target = windows_has_target,
+    ))
     apple_libs_arg = plugin_apple_libs_arg(package_name, macos_srcs, ios_srcs)
-    linux_libs_arg = '    linux_libs = [":{name}_linux"],\n'.format(name = package_name) if linux_src else ""
-    windows_libs_arg = '    windows_libs = [":{name}_windows"],\n'.format(name = package_name) if windows_src else ""
+    linux_libs_arg = plugin_desktop_libs_arg(package_name, linux_src, "linux", active = linux_has_target)
+    windows_libs_arg = plugin_desktop_libs_arg(package_name, windows_src, "windows", active = windows_has_target)
     privacy_arg = plugin_privacy_files_arg(_apple_macos_privacy(apple), _apple_ios_privacy(apple))
     pub_attrs = _format_scc_pub_attrs(assets)
     is_plugin = bool(
@@ -313,7 +410,24 @@ exports_files(glob(["**/*"], exclude = ["BUILD*", "WORKSPACE*"]))
         info_rule = info_rule,
         name = package_name,
         member_info_attrs = info_attrs,
-        extra_targets = _member_extra_targets(package_name, apple, desktop, defines),
+        extra_targets = _member_extra_targets(
+            package_name,
+            apple,
+            desktop,
+            defines,
+            windows_linkopts,
+            windows_unsupported,
+            linux_pkg_config_modules,
+            linux_unsupported,
+            linux_outside_srcs = linux_outside_srcs,
+            linux_outside_hdr_dirs = linux_outside_hdr_dirs,
+            linux_outside_hdrs = linux_outside_hdrs,
+            linux_extra_includes = linux_extra_includes,
+            windows_outside_srcs = windows_outside_srcs,
+            windows_outside_hdr_dirs = windows_outside_hdr_dirs,
+            windows_outside_hdrs = windows_outside_hdrs,
+            windows_extra_includes = windows_extra_includes,
+        ),
     )
 
 def _strip_overlay_info_srcs(tail):

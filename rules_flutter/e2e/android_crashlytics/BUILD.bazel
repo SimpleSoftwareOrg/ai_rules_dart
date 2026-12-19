@@ -1,0 +1,198 @@
+"""E2e: an app with Firebase Crashlytics, built debug and release from the pinned Gradle model, and run.
+
+The Crashlytics SDK reads the string resource `com.google.firebase.crashlytics.mapping_file_id`, which
+its Gradle plugin writes and the build writes here: in a debug build the plugin's blank id, in a
+release a hash of what decides R8's mapping file.
+"""
+
+load("@android_model//:defs.bzl", "flutter_android_apk_test", "flutter_android_app")
+load("@bazel_skylib//rules:diff_test.bzl", "diff_test")
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("@rules_dart//dart:defs.bzl", "dart_test")
+load("@rules_flutter//flutter:android.bzl", "flutter_android_pin")
+load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_integration_test", "flutter_library")
+load(":upload_absent_test.bzl", "crashlytics_upload_absent_test")
+
+flutter_library(
+    name = "lib",
+    package_name = "android_crashlytics",
+    srcs = glob(["lib/**/*.dart"]),
+    deps = [
+        "@deps//:firebase_core",
+        "@deps//:firebase_crashlytics",
+        "@deps//:firebase_performance",
+        "@deps//:flutter",
+    ],
+)
+
+flutter_application(
+    name = "app",
+    package_name = "android_crashlytics",
+    main = "lib/main.dart",
+    # Built for Android only: the Apple sides of the Firebase plugins are not set up.
+    target_compatible_with = select({
+        "@platforms//os:ios": ["@platforms//:incompatible"],
+        "@platforms//os:macos": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    deps = [":lib"],
+)
+
+# `bazel run //:android_pin` writes android_model.json (Gradle evaluates the build once).
+flutter_android_pin(name = "android_pin")
+
+# `flutter build apk --debug`: `//:android_apk`.
+flutter_android_app(
+    name = "android",
+    application = ":app",
+)
+
+# `flutter build apk --release`: R8 and resource shrinking; `//:android_release_crashlytics_id` is the
+# values file with the mapping file id, which names the mapping file `//:android_release_mapping`.
+flutter_android_app(
+    name = "android_release",
+    application = ":app",
+    variant = "release",
+)
+
+# A debug build carries the plugin's blank id and Firebase Performance classes.
+flutter_android_apk_test(
+    name = "android_test",
+    app = "android",
+    classes = [
+        "Lio/flutter/plugins/firebase/crashlytics/FlutterFirebaseCrashlyticsPlugin;",
+        "Lio/flutter/plugins/firebase/performance/FlutterFirebasePerformancePlugin;",
+    ],
+    strings = {"com.google.firebase.crashlytics.mapping_file_id": "0{32}"},
+)
+
+# A release carries the id of its mapping file (`//:android_release_crashlytics_id`), kept by the
+# resource shrinker: written over the placeholder after R8 ran.
+flutter_android_apk_test(
+    name = "android_release_test",
+    app = "android_release",
+    string_files = {"com.google.firebase.crashlytics.mapping_file_id": ":android_release_crashlytics_id"},
+    strings = {"com.google.firebase.crashlytics.mapping_file_id": "(?!0{32})[0-9a-f]{32}"},
+)
+
+# Same release app with Dart obfuscation and split debug info: stages all ABIs' `.symbols` files
+# alongside R8's mapping file for `//:android_obfuscated_release_crashlytics_upload`.
+flutter_application(
+    name = "app_obfuscated",
+    package_name = "android_crashlytics",
+    main = "lib/main.dart",
+    obfuscate = True,
+    split_debug_info = True,
+    target_compatible_with = select({
+        "@platforms//os:ios": ["@platforms//:incompatible"],
+        "@platforms//os:macos": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    deps = [":lib"],
+)
+
+flutter_android_app(
+    name = "android_obfuscated_release",
+    application = ":app_obfuscated",
+    variant = "release",
+)
+
+flutter_android_apk_test(
+    name = "android_obfuscated_release_test",
+    app = "android_obfuscated_release",
+    string_files = {"com.google.firebase.crashlytics.mapping_file_id": ":android_obfuscated_release_crashlytics_id"},
+    strings = {"com.google.firebase.crashlytics.mapping_file_id": "(?!0{32})[0-9a-f]{32}"},
+)
+
+dart_test(
+    name = "android_release_upload_test",
+    size = "small",
+    args = [
+        "--plain-upload",
+        "$(rootpath :android_release_crashlytics_upload)",
+        "--plain-id",
+        "$(rootpath :android_release_crashlytics_id)",
+        "--obf-upload",
+        "$(rootpath :android_obfuscated_release_crashlytics_upload)",
+        "--obf-id",
+        "$(rootpath :android_obfuscated_release_crashlytics_id)",
+    ],
+    data = [
+        ":android_obfuscated_release_crashlytics_id",
+        ":android_obfuscated_release_crashlytics_upload",
+        ":android_release_crashlytics_id",
+        ":android_release_crashlytics_upload",
+    ],
+    main = "test/crashlytics_upload_test.dart",
+)
+
+crashlytics_upload_absent_test(
+    name = "debug_no_upload_test",
+    app = "android",
+)
+
+# The id is one fixed file in the resources R8 and aapt2 read, in a debug build and a release: they read
+# none of the app's Kotlin or Java sources, so a Kotlin edit compiles no resource.
+genquery(
+    name = "resource_sources",
+    expression = "filter('^//.*\\.(kt|java)$', deps(//:android_project_res) + deps(//:android_release_project_res))",
+    scope = [
+        ":android_project_res",
+        ":android_release_project_res",
+    ],
+)
+
+write_file(
+    name = "empty",
+    out = "empty.txt",
+    content = [],
+)
+
+diff_test(
+    name = "resource_sources_test",
+    file1 = ":resource_sources",
+    file2 = ":empty",
+)
+
+# R8 reads no Dart file: a Dart edit runs no R8 and keeps the id. The one dependency on the Dart side
+# is the app's version (the manifest and BuildConfig take versionCode and versionName from the version
+# file of the Dart payload, `android_release_app_version`); R8 reruns only when that text changes, not
+# on a Dart edit. So the nodes on a path from R8 to a Dart file, less those that lie below the version
+# file, are exactly the ones that lead to the version: r8_dart_paths.txt. A second path adds nodes.
+genquery(
+    name = "r8_dart_paths",
+    expression = "allpaths(//:android_release_r8, filter('\\.dart$', deps(//:android_release_r8))) except allpaths(//:android_release_app_version_file, filter('\\.dart$', deps(//:android_release_r8)))",
+    scope = [
+        ":android_release_app_version_file",
+        ":android_release_r8",
+    ],
+)
+
+diff_test(
+    name = "r8_dart_sources_test",
+    file1 = ":r8_dart_paths",
+    file2 = "r8_dart_paths.txt",
+)
+
+# The debug app installed on the emulator and run: Firebase and the Crashlytics SDK start (KVM: Linux
+# only).
+flutter_integration_test(
+    name = "app_test",
+    package_name = "android_crashlytics",
+    size = "large",
+    srcs = ["integration_test/app_test.dart"],
+    android_app = flutter_android_app,
+    app_srcs = ["lib/main.dart"],
+    platform = "android",
+    pubspec = "pubspec.yaml",
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        ":lib",
+        "@deps//:firebase_core",
+        "@deps//:firebase_crashlytics",
+        "@deps//:firebase_performance",
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+        "@deps//:integration_test",
+    ],
+)

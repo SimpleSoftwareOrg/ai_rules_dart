@@ -51,9 +51,11 @@ load(
     "//dart/private:build_settings.bzl",
     "EXECUTABLE_DEFINES_ATTRS",
     "EXTRA_DART_DEFINES_ATTR",
+    "LIBRARY_VM_MODULES_ATTR",
     "REFUSED_DART_LIBRARIES_ATTR",
     "canonical_dart_defines",
     "executable_dart_defines",
+    "library_vm_modules_enabled",
     "resolve_compile_mode",
     "resolve_link_modules",
     "validate_dart_defines",
@@ -75,8 +77,10 @@ load("//dart/private:kernel_exec_link.bzl", "exec_base_dill", "exec_link_closure
 load(
     "//dart/private:kernel_library_state.bzl",
     "DartKernelCycleInfo",
+    "DartTestModuleInfo",
     "LAYERING_FEATURE",
     "add_package_records",
+    "direct_package_records",
     "direct_packages",
     "lib_has_cross",
     "lib_kernel_base",
@@ -100,6 +104,7 @@ load(
     "library_closed_outlines",
     "library_kernel_options",
     "library_kernel_sources",
+    "library_vm_product",
 )
 
 visibility(["//dart/..."])
@@ -141,7 +146,7 @@ MODULAR_KERNEL_ATTRS = dict(KERNEL_MODULE_ATTRS)
 BINARY_MODULAR_KERNEL_ATTRS = {
     "modular_kernel": attr.bool(
         default = True,
-        doc = "Whether `compile_mode = \"kernel\"` compiles as kernel modules linked into one kernel (`exe` and `aot-snapshot` compile from sources unless `link_modules = True` opts them in, see `compile_mode`). `True` by default; a shape the modules cannot take then fails the build, naming the reason. `False` compiles the whole program from sources with `gen_kernel`: only the rule set's own tools do, because the link tool cannot link itself.",
+        doc = "Internal. Whether `compile_mode = \"kernel\"` compiles as kernel modules linked into one kernel (`exe` and `aot-snapshot` compile from sources unless `link_modules = True` opts them in, see `compile_mode`). `True` by default; a shape the modules cannot take then fails the build, naming the reason. `False` compiles the whole program from sources with `gen_kernel`: only the rule set's own tools do, because the link tool cannot link itself.",
     ),
     "_kernel_link": attr.label(
         doc = "The tool that links an executable's kernel from the kernels its entry reaches, when `compile_mode` is `kernel`, `exe` or `aot-snapshot`.",
@@ -264,18 +269,23 @@ def add_module_source_args(args, sources, own_files):
       own_files: Whether to name each source file as the module's own (`--own-source-file`), which the
         unused-inputs list never names.
     """
+    plain = []
     for s in sources:
         if getattr(s, "dir", None) != None:
             args.add("--source-dir", s.uri)
-            args.add(s.dir)
-            continue
-        args.add("--source", s.uri)
-        if s.file == None:
-            # An entry point a dependency module defines: no file is compiled.
-            continue
-        args.add("--input-source", s.file)
-        if own_files:
-            args.add("--own-source-file", s.file)
+            if getattr(s, "file", None) != None:
+                args.add_all([s.file], map_each = _dir_lib, expand_directories = False)
+            else:
+                args.add(s.dir)
+        else:
+            plain.append(s)
+    if plain:
+        args.add_all([s.uri for s in plain], before_each = "--source")
+        files = [s.file for s in plain if s.file != None]
+        if files:
+            args.add_all(files, before_each = "--input-source")
+            if own_files:
+                args.add_all(files, before_each = "--own-source-file")
 
 def kernel_package_config(packages, scheme = STABLE_SCHEME):
     """The package config a module or an entry compiles against.
@@ -798,8 +808,10 @@ def no_module_compiler_error(label, dart_sdk_info):
     """
     return ("%s compiles as kernel modules, but the module compiler cannot be built for Dart SDK %s: " +
             "its version has no pinned sources in `MODULE_COMPILER_SOURCES` " +
-            "(@rules_dart//dart/private:module_compiler_versions.bzl), or its toolchain names no " +
-            "`module_compiler_sources`. Use an SDK version that table lists.") % (
+            "(@rules_dart//dart/private:module_compiler_versions.bzl), and its toolchain was given none " +
+            "(`declare_dart_sdk_toolchains(module_compiler_sources = ...)`; for the Dart SDK of a Flutter " +
+            "release rules_flutter does not list, the `module_compiler` part of the root module's `tools_pin`). " +
+            "Use an SDK version that table lists, or give its sources.") % (
         label,
         dart_sdk_info.version,
     )
@@ -819,6 +831,24 @@ def dep_kernels_or_none(deps):
             return None
         out.append(dep[DartKernelInfo])
     return out
+
+def _linked_kernel(dep):
+    if DartTestModuleInfo in dep:
+        return dep[DartTestModuleInfo].kernel
+    return dep[DartKernelInfo] if DartKernelInfo in dep else None
+
+def linked_kernels(deps):
+    """The `DartKernelInfo` an executable links for each dependency.
+
+    Args:
+      deps: The executable's dependencies, each with a `DartKernelInfo`.
+
+    Returns:
+      For each, its test modules (`DartTestModuleInfo`, from
+      `dart_test_module_aspect` while `//dart:test_module_aspect` is on), else
+      the library's own `DartKernelInfo`.
+    """
+    return [_linked_kernel(dep) for dep in deps]
 
 def no_kernel_module(reason = None):
     """The `DartKernelInfo` of a library that compiles no module and is not modular.
@@ -872,11 +902,14 @@ def _kmod_declare_outputs(ctx, output, packages, scheme, unused_inputs):
 def _name_shards(sources):
     """How many shards a module of `sources` source files writes its exported names in.
 
-    The smallest power of two at least `sources`, from 16 to 4096: a name the
-    module adds reruns a dependant only when the name's shard holds a name the
-    dependant looks up, so more shards rerun fewer dependants, and each is a
-    file of the module and an input of each dependant.
+    1 when `sources` is below 16, else the smallest power of two at least
+    `sources`, from 16 to 4096: a name the module adds reruns a dependant only
+    when the name's shard holds a name the dependant looks up, so more shards
+    rerun fewer dependants, and each is a file of the module and an input of
+    each dependant.
     """
+    if sources < 16:
+        return 1
     shards = 16
     for _ in range(8):
         if shards >= sources or shards >= 4096:
@@ -933,32 +966,34 @@ def declare_library_digests(ctx, name, koutline, srcs):
     )
 
 def publish_outline(ctx, raw, published):
-    """Registers the action that copies a module's outline to the directory dependants declare.
+    """Registers the action that publishes a module's outline as the directory dependants declare.
 
-    A body edit rewrites the outline with the bytes it had. Bazel treats the
-    rewritten directory as changed, so every dependant that declares it, which
-    with the whole outline closure declared is every module above it, is
-    evaluated again. This copy is an action-cache hit when the raw outline's
-    bytes are equal, so the published directory keeps its value and the
-    dependants are not evaluated. The closure stays declared in full.
+    A body edit rewrites the outline with the bytes it had, and the module's
+    `.kmod` with new ones. A dependant reads an output through the action that
+    wrote it, so with the outline written by the compile it would be evaluated
+    again for every edit, which with the whole outline closure declared is
+    every module above it. The published directory is written by an action of
+    its own, a symlink to the raw directory: its value is the raw directory's
+    contents, so equal bytes are expected to leave it, and every dependant,
+    unchanged. That is not measured for the symlink: the action-cache hit and
+    the Skyframe change pruning were measured for the copy it replaces. The
+    closure stays declared in full.
+
+    Bazel makes the symlink itself, with no spawn: no shell, no tool and no
+    toolchain, so no spawn strategy has to run it, and the sandboxes
+    (`--spawn_strategy=sandboxed`, the strict hermetic Linux one with no /bin)
+    never see it.
 
     Args:
-      ctx: The rule context.
+      ctx: The rule or aspect context.
       raw: The directory File the module compile writes its outline to.
-      published: The directory File to copy it to, which dependants name as
+      published: The directory File to publish it as, which dependants name as
         `--input-kmod` and `DartKernelInfo.koutline` reports.
     """
-    ctx.actions.run_shell(
-        inputs = [raw],
-        outputs = [published],
-        command = 'cp -R "$1"/. "$2"/',
-        arguments = [raw.path, published.path],
-        mnemonic = "DartOutlineStable",
-        toolchain = None,
+    ctx.actions.symlink(
+        output = published,
+        target_file = raw,
         progress_message = "Publishing Dart outline %s" % published.short_path,
-        # A spawn per library: no sandbox to set up, no remote execution, and
-        # the remote cache still serves the result.
-        execution_requirements = {"no-sandbox": "1", "no-remote-exec": "1"},
     )
 
 def dep_library_digests(dep_kernels):
@@ -987,18 +1022,26 @@ def add_library_digest_args(args, dep_digests, library_digests):
     """
     for digests in dep_digests:
         args.add("--input-library-digests")
-        args.add(digests.koutline.path)
-        args.add(digests.root)
+        args.add_all([digests.koutline], expand_directories = False)
+        dir = getattr(digests, "dir", None)
+        if dir != None:
+            args.add_all([dir], expand_directories = False)
+        else:
+            args.add_all(digests.files[:1], map_each = _dirname)
     if library_digests != None:
-        args.add("--output-library-digests", library_digests.root)
+        args.add("--output-library-digests")
+        dir = getattr(library_digests, "dir", None)
+        if dir != None:
+            args.add_all([dir], expand_directories = False)
+        else:
+            args.add_all(library_digests.files[:1], map_each = _dirname)
         args.add("--name-shards", str(library_digests.shards))
         args.add_all(library_digests.keys, before_each = "--library-digest")
 
-def _kmod_args(ctx, args, request):
+def _kmod_args(args, request):
     """Adds one module compile's request to `args`.
 
     Args:
-      ctx: The rule context, for `ctx.bin_dir`.
       args: The params-file args object to add to.
       request: The module-compile struct (see `kernel_module_action`).
     """
@@ -1008,7 +1051,9 @@ def _kmod_args(ctx, args, request):
     if request.package_records != None:
         add_package_records(args, request.package_records)
     args.add("--multi-root", ".")
-    args.add("--multi-root", ctx.bin_dir.path)
+
+    # The output's root, not `ctx.bin_dir.path`: path mapping maps a File's root.
+    args.add_all([request.output], before_each = "--multi-root", map_each = _root_path, expand_directories = False)
     args.add("--multi-root-scheme", request.scheme)
     if request.target == "vm":
         args.add_all([
@@ -1022,14 +1067,18 @@ def _kmod_args(ctx, args, request):
     if request.define_file != None:
         args.add("--define-file", request.define_file)
     args.add_all(request.defines, format_each = "-D%s")
+    if getattr(request, "embed_sources", False):
+        args.add("--embed-sources")
     args.add_all(request.extra_frontend_flags)
 
     # A module directory is one argument, not its files: `expand_directories` is off.
     args.add_all(request.dep_kmods, before_each = "--input-kmod", expand_directories = False)
     add_module_source_args(args, request.sources, request.unused_inputs_list != None)
-    args.add("--output", request.output.path)
+
+    # Directories as Files (path mapping maps a File, not a `.path` string), one value each.
+    args.add_all([request.output], before_each = "--output", expand_directories = False)
     if request.koutline != None:
-        args.add("--output-outline", request.koutline.path)
+        args.add_all([request.koutline], before_each = "--output-outline", expand_directories = False)
         if request.closed_outline == "static":
             args.add("--static-outline")
         elif request.closed_outline:
@@ -1048,6 +1097,7 @@ def _kmod_args(ctx, args, request):
         args.add("--native-assets", request.native_assets)
     if request.extra_inputs:
         args.add_all(request.extra_inputs, before_each = "--input-source")
+    env_keys = getattr(request, "env_keys", None)
     if request.check_imports:
         args.add("--check-imports")
         if request.target_label:
@@ -1055,11 +1105,24 @@ def _kmod_args(ctx, args, request):
         args.add_all(request.own_packages, before_each = "--own-package")
         args.add_all(request.direct_packages, before_each = "--direct-package")
         args.add_all(request.refused_libraries, before_each = "--refused-library")
+    elif env_keys != None and request.target_label:
+        args.add("--target-label", request.target_label)
+    if env_keys != None:
+        args.add("--check-env-keys")
+        args.add_all(env_keys, before_each = "--env-key")
 
-# Over this many megabytes after a request, a module compiler worker drops
-# the front-end states of other targets and environments, never the one in
-# use (see `--evict-others-above-mb` in `tools/module_compiler.dart`).
-_MODULE_COMPILER_EVICT_OTHERS_ABOVE_MB = 2048
+# Over these megabytes after a request, a module compiler worker drops
+# idle kept modules and the front-end states of other targets and environments,
+# never the one in use (`--evict-others-above-mb`), or drops even the active
+# state when over the hard limit (`--max-rss-mb`). `dartaotruntime` gets
+# `--old_gen_heap_size` in MB per mnemonic pool.
+_SMALL_EVICT_OTHERS_ABOVE_MB = 1024
+_SMALL_MAX_RSS_MB = 1536
+_SMALL_OLD_GEN_HEAP_MB = 1536
+
+_BIG_EVICT_OTHERS_ABOVE_MB = 2048
+_BIG_MAX_RSS_MB = 3072
+_BIG_OLD_GEN_HEAP_MB = 3072
 
 # A module of at least `KEEP_MODULE_MIN_SOURCES` sources is one the worker keeps
 # for its next request (the worker's `--keep-module-min-sources`, which
@@ -1088,18 +1151,63 @@ def kernel_mnemonic(sources):
     return "DartKernelBig" if len(sources) >= BIG_MODULE_MIN_SOURCES else "DartKernel"
 
 def kernel_keep_args(mnemonic):
-    """The worker's startup flag for the keep threshold of a `DartKernelBig` action.
+    """The worker's startup flag for the keep threshold of a module action.
 
-    A small module's action is left as it was (the worker's default is the same
-    number), so its key does not change and no cache entry is lost.
+    `DartKernelBig` keeps modules of at least `KEEP_MODULE_MIN_SOURCES` sources;
+    `DartKernel` passes `--keep-module-min-sources=0` so medium modules do not
+    pin front-end state in the small-module worker pool.
 
     Args:
       mnemonic: The action's mnemonic, from `kernel_mnemonic`.
 
     Returns:
-      A list: the flag, from `KEEP_MODULE_MIN_SOURCES`, for `DartKernelBig`; else none.
+      A list: `["--keep-module-min-sources=..."]` for the pool.
     """
-    return ["--keep-module-min-sources=%d" % KEEP_MODULE_MIN_SOURCES] if mnemonic == "DartKernelBig" else []
+    return ["--keep-module-min-sources=%d" % (KEEP_MODULE_MIN_SOURCES if mnemonic == "DartKernelBig" else 0)]
+
+def kernel_worker_vm_flags(mnemonic):
+    """VM flags passed before `module_compiler` to `dartaotruntime`.
+
+    Args:
+      mnemonic: The action's mnemonic, from `kernel_mnemonic`.
+
+    Returns:
+      A list of VM flags (`--old_gen_heap_size=...`).
+    """
+    mb = _BIG_OLD_GEN_HEAP_MB if mnemonic == "DartKernelBig" else _SMALL_OLD_GEN_HEAP_MB
+    return ["--old_gen_heap_size=%d" % mb]
+
+def kernel_worker_flags(mnemonic):
+    """Default worker flags passed after `module_compiler`.
+
+    Args:
+      mnemonic: The action's mnemonic, from `kernel_mnemonic`.
+
+    Returns:
+      A list of worker RSS and module-keep flags.
+    """
+    is_big = mnemonic == "DartKernelBig"
+    return [
+        "--evict-others-above-mb=%d" % (_BIG_EVICT_OTHERS_ABOVE_MB if is_big else _SMALL_EVICT_OTHERS_ABOVE_MB),
+        "--max-rss-mb=%d" % (_BIG_MAX_RSS_MB if is_big else _SMALL_MAX_RSS_MB),
+    ] + kernel_keep_args(mnemonic)
+
+def kernel_worker_startup_args(ctx, tool, mnemonic):
+    """A kernel worker's startup arguments: VM flags, the tool `File`, then worker flags.
+
+    Args:
+      ctx: The rule context.
+      tool: The `module_compiler` snapshot `File` (kept as a `File` for path mapping).
+      mnemonic: The action's mnemonic, from `kernel_mnemonic`.
+
+    Returns:
+      An `Args` object for the worker startup flags.
+    """
+    args = ctx.actions.args()
+    args.add_all(kernel_worker_vm_flags(mnemonic))
+    args.add(tool)
+    args.add_all(kernel_worker_flags(mnemonic))
+    return args
 
 def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
     """Compiles one module with the SDK's module compiler.
@@ -1141,7 +1249,7 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
     args = ctx.actions.args()
     args.use_param_file("@%s", use_always = True)
     args.set_param_file_format("multiline")
-    _kmod_args(ctx, args, struct(
+    _kmod_args(args, struct(
         platform = platform,
         package_config = package_config,
         package_records = package_records,
@@ -1150,6 +1258,7 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
         defines = options.defines,
         define_file = options.define_file,
         extra_frontend_flags = settings.extra_frontend_flags,
+        embed_sources = getattr(settings, "embed_sources", False),
         scheme = settings.scheme,
         sources = inputs.sources,
         dep_kmods = inputs.dep_kmods,
@@ -1168,6 +1277,7 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
         own_packages = options.own_packages,
         direct_packages = options.direct_packages,
         refused_libraries = getattr(options, "refused_libraries", ()),
+        env_keys = getattr(options, "env_keys", None),
     ))
 
     direct_inputs = [platform] + [s.file for s in inputs.sources if s.file != None]
@@ -1188,14 +1298,13 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
     ctx.actions.run(
         executable = tools.dartaotruntime,
         # The startup arguments name the SDK's compiler, so every module of one
-        # SDK shares a worker. Bazel sends each request's arguments through the
-        # params file. A worker over its memory budget after a request drops
-        # what it keeps for other targets and environments, and keeps the
-        # state in use: at about 60k files one state is 1-3 GB, and every
-        # flavour shares the pool. A user's
-        # `--worker_extra_flag=DartKernel=--evict-others-above-mb=N` comes
-        # later and wins; `--max-rss-mb=N` drops the state in use too.
-        arguments = [tools.module_compiler.path, "--evict-others-above-mb=%d" % _MODULE_COMPILER_EVICT_OTHERS_ABOVE_MB] + kernel_keep_args(mnemonic) + [args],
+        # SDK shares a worker per mnemonic pool (`DartKernel` vs `DartKernelBig`).
+        # Bazel sends each request's arguments through the params file. A
+        # worker over `--evict-others-above-mb` drops idle kept modules and other
+        # targets/environments; over `--max-rss-mb` it drops the active state
+        # too. A user's `--worker_extra_flag=DartKernel=--max-rss-mb=N` comes
+        # later and wins.
+        arguments = [kernel_worker_startup_args(ctx, tools.module_compiler, mnemonic), args],
         inputs = depset(
             direct = direct_inputs,
             transitive = [inputs.dep_kmods] + ([inputs.extra_inputs] if inputs.extra_inputs else []) + dep_digest_inputs,
@@ -1216,6 +1325,7 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
         execution_requirements = {
             "supports-workers": "1",
             "requires-worker-protocol": "proto",
+            "supports-path-mapping": "1",
         },
         # `tools` come from the exec tools toolchain (`kernel_tools_for`). A rule
         # that resolves none hands over tools of its own, from no toolchain.
@@ -1263,13 +1373,13 @@ def kernel_link_action(
         args.add("--write-keys", write_keys)
     if base_keys != None:
         args.add("--base-keys", base_keys)
-    for seed in seed_modules:
-        args.add("--seed-module", seed.path)
+    if seed_modules:
+        args.add_all(seed_modules, before_each = "--seed-module", expand_directories = False)
     if platform_dill != None:
         args.add("--platform", platform_dill)
     args.add(output)
     if entry != None:
-        args.add(entry.path)
+        args.add_all([entry], expand_directories = False)
     args.add_all(dep_kmods, expand_directories = False)
 
     direct_inputs = []
@@ -1314,11 +1424,13 @@ def kernel_link_action(
         mnemonic = "DartKernelLink",
         progress_message = "Linking Dart kernel %s" % ctx.label,
         env = writable_home_env(exec_sdk.dart if exec_sdk != None else executable, output),
-        # Singleplex on purpose: `kernel_link` serves one request at a time and keeps its
-        # manifest and `.dill` caches unsynchronized, so it cannot answer concurrent requests.
+        # Multiplexed: `linkOne()` is synchronous, so one worker answers up to
+        # 4 concurrent link requests while sharing a single hot cache.
         execution_requirements = {
             "supports-workers": "1",
+            "supports-multiplex-workers": "1",
             "requires-worker-protocol": "proto",
+            "supports-path-mapping": "1",
         },
         # Without the exec SDK the executable is the implicit `_kernel_link`.
         toolchain = EXEC_TOOLS_TOOLCHAIN if exec_sdk != None else None,
@@ -1501,7 +1613,8 @@ def modular_executable_tools(
     # The executable's entry compile reads the same closure: hand the one
     # flattened copy over with the tools, so `modular_executable_kernel` does
     # not flatten it again.
-    return struct(closure_scan = scan, clean_closure = closure, entry_point = entry_point, **_struct_fields(tools))
+    clean = struct(records = closure.records, keys = closure.keys, own_record = own_record) if closure != None else None
+    return struct(closure_scan = scan, clean_closure = clean, entry_point = entry_point, **_struct_fields(tools))
 
 def _struct_fields(value):
     """The fields of a struct as a dict, for rebuilding it with one more field."""
@@ -1561,14 +1674,15 @@ def shared_source_scan_needed(dep_infos, own_paths):
     clean = clean_closure(closure_facts(None, [], [], dep_infos, []))
     return clean == None or _clean_own_in_lib(own_paths, clean.keys)
 
-def _clean_entry_needs_scan(sources, keys):
+def clean_entry_needs_scan(sources, keys):
     """Whether a clean closure's entry still needs the cross-package scan.
 
-    `_cyclic_source_paths` finds nothing to add for a clean closure when the
-    entry has one source that lies in no closure package's `lib/`: every
-    package then has one owner, each owner's sources map to its own package,
-    and the executable names no package of its own. Any other entry takes the
-    scan, which gives the precise answer.
+    A clean closure has one owner per package, so each module was compiled
+    with every library its sources can import, and none is left to the entry.
+    Only an own file of the entry that lies in a closure package's `lib/` can
+    be what a module lacked; such an entry takes the scan, which gives the
+    precise answer. How many sources the entry has does not matter: a test's
+    bootstrap and its `main` lie outside every `lib/`.
 
     Args:
       sources: The entry's `struct(uri, file)` list.
@@ -1577,12 +1691,7 @@ def _clean_entry_needs_scan(sources, keys):
     Returns:
       True when the scan has to run.
     """
-    if not sources:
-        # The entry compiles no file of its own (its `main` is a library's).
-        return False
-    if len(sources) != 1:
-        return True
-    return _clean_own_in_lib([sources[0].file.short_path], keys)
+    return _clean_own_in_lib([s.file.short_path for s in sources], keys)
 
 def _closure_scan(dep_kernels):
     """The closure ownership an executable checks, flattened once.
@@ -1625,11 +1734,12 @@ def _exec_entry_inputs(ctx, dep_kernels, packages, sources, closure = None, clea
         order = "postorder",
         transitive = [k.transitive_koutlines for k in dep_kernels],
     )
-    if clean != None and not _clean_entry_needs_scan(sources, clean.keys):
+    if clean != None and not clean_entry_needs_scan(sources, clean.keys):
         return dep_closure, dep_outline_closure, depset(transitive = [k.cross_pkg_srcs for k in dep_kernels])
     if packages == None:
         # lint-allow: depset-flatten terminal executable entry whose cross-package scan needs every record
-        packages = clean.records.to_list()
+        records = clean.records.to_list()
+        packages = ([clean.own_record] + records) if getattr(clean, "own_record", None) != None else records
     if closure == None or closure.kernels != dep_kernels:
         closure = _closure_scan(dep_kernels)
     exec_owned = closure.owned
@@ -1719,8 +1829,9 @@ def modular_executable_kernel(
         # The records are one per name already, in the order the merged list
         # would have, so the worker gets the same `--record` arguments from
         # the depset that it would from the list. A clean closure with no
-        # record has an empty index.
-        entry_packages = ([], clean.records) if clean.keys else []
+        # record and no own package has an empty index.
+        own = [clean.own_record] if getattr(clean, "own_record", None) != None else []
+        entry_packages = (own, clean.records) if own or clean.keys else []
     else:
         entry_packages = (packages, depset()) if packages else packages
     entry = ctx.actions.declare_directory(ctx.label.name + ".entry.kmod")
@@ -1787,7 +1898,7 @@ def _kmod_pkg_name(kmod):
     name = kmod.basename
     return name[:-len(".kmod")] if name.endswith(".kmod") else name
 
-def _lib_kernel_gate(ctx, opaque, rule_deps):
+def _lib_kernel_gate(ctx, opaque, rule_deps, test_vm = False):
     """Returns (tools, deps, dep_kernels, env), or a reason string when no module is built.
 
     `env` is `struct(defines, define_file)`: the environment of the executable
@@ -1809,9 +1920,11 @@ def _lib_kernel_gate(ctx, opaque, rule_deps):
             fail(no_module_compiler_error(ctx.label, exec_tc.dart_sdk_info))
         return "%s compiles no module: the build registers no exec tools toolchain (`@rules_dart//dart:exec_tools_toolchain_type`)" % ctx.label
     deps = rule_deps if rule_deps != None else ctx.attr.deps
-    dep_kernels = dep_kernels_or_none(deps)
-    if dep_kernels == None:
-        missing = [str(dep.label) for dep in deps if DartKernelInfo not in dep]
+
+    # A test module compiles against its dependencies' test modules.
+    dep_kernels = linked_kernels(deps) if test_vm else dep_kernels_or_none(deps)
+    if dep_kernels == None or None in dep_kernels:
+        missing = [str(dep.label) for dep in deps if DartKernelInfo not in dep and DartTestModuleInfo not in dep]
         return "%s compiles no module: its dependencies %s provide none (`DartKernelInfo`)" % (ctx.label, ", ".join(missing))
     return tools, deps, dep_kernels, env
 
@@ -1869,7 +1982,12 @@ def _lib_kernel_cyclic_srcs(deps, dep_kernels, own_srcs, single_package_name, ra
 def _lib_kernel_sources(package_name, lib_root, own_srcs, own_records, pkgs):
     """Returns the module's `struct(uri, file)` sources, named per owning member."""
     if len(own_records) == 1:
-        return [library_module_source(package_name, lib_root, f) for f in own_srcs]
+        cut = len(package_lib_prefix(lib_root))
+        base = "package:%s/" % package_name
+        return [
+            library_module_source(package_name, lib_root, f) if f.is_directory else struct(uri = base + f.short_path[cut:], file = f)
+            for f in own_srcs
+        ]
 
     # A merged library's sources span its members' roots: each file is
     # named by the member package whose `lib/` holds it.
@@ -1878,11 +1996,14 @@ def _lib_kernel_sources(package_name, lib_root, own_srcs, own_records, pkgs):
         for f in own_srcs
     ]
 
-def _lib_kernel_seed_base(ctx, dep_closure, kmod, package_name, own_records, target):
+# Exposed for unit tests in //dart/tests.
+lib_kernel_sources = _lib_kernel_sources
+
+def _lib_kernel_seed_base(ctx, name, dep_closure, kmod, package_name, own_records, target):
     """Links the shared test base dill. Returns a struct with `base_dill`, `base_keys`, `base_kmods`, and `unseeded_base_kmods`, or None."""
     if target == "vm" and hasattr(ctx.executable, "_kernel_link") and "test" in [package_name] + [r.package_name for r in own_records]:
-        base_dill = ctx.actions.declare_file(ctx.label.name + ".base.dill")
-        base_keys = ctx.actions.declare_file(ctx.label.name + ".base.keys")
+        base_dill = ctx.actions.declare_file(name + ".base.dill")
+        base_keys = ctx.actions.declare_file(name + ".base.keys")
         seeded_dep_kmods = [
             k
             for k in dep_closure.to_list()
@@ -1986,7 +2107,11 @@ def library_kernel_info(ctx, library, compile, options):
     Returns:
       A `DartKernelInfo`.
     """
-    gated = _lib_kernel_gate(ctx, options.opaque, options.rule_deps)
+
+    # A test's module (`dart.vm.product` false, from `dart_test_module_aspect`) sits beside the library's own.
+    test_vm = options.test_vm
+    name = ("_test_vm/" if test_vm else "") + ctx.label.name
+    gated = _lib_kernel_gate(ctx, options.opaque, options.rule_deps, test_vm)
     if type(gated) == "string":
         return no_kernel_module(gated)
     tools, deps, dep_kernels, env = gated
@@ -2013,37 +2138,51 @@ def library_kernel_info(ctx, library, compile, options):
     if not library.own_srcs:
         return lib_kernel_facade(graph, bases, cross_pkg_srcs)
 
-    kmod = ctx.actions.declare_directory(ctx.label.name + ".kmod")
+    kmod = ctx.actions.declare_directory(name + ".kmod")
     closed = library_closed_outlines(ctx)
 
     # An external module (another repository) is declared in full by every
     # dependant and carried by no outline, so it exists once: see
     # `ai-docs/performance/kernel-closure.md`.
-    static = closed and bool(ctx.label.workspace_name)
+    is_external = bool(ctx.label.workspace_name)
+    static = closed and is_external
 
-    # The compile writes the outline to a private directory and a copy action
-    # publishes it as the directory dependants declare: see `publish_outline`.
-    koutline_raw = ctx.actions.declare_directory(ctx.label.name + ".koutline.raw")
-    koutline = ctx.actions.declare_directory(ctx.label.name + ".koutline")
+    # A workspace module writes its outline to a private directory and a symlink
+    # action publishes it (`publish_outline`), so equal-byte body edits stop at
+    # the published outline. An external-repository module writes its published
+    # outline directly.
+    koutline = ctx.actions.declare_directory(name + ".koutline")
+    koutline_raw = None if is_external else ctx.actions.declare_directory(name + ".koutline.raw")
     sources = _lib_kernel_sources(library.package_name, library.lib_root, library.own_srcs, own_records, graph.pkgs)
 
     # Only the rule's own module, which writes an unused-inputs list, writes
     # and reads library digests: the aspect's fallback compile is registered
     # by several evaluations, which must declare the same outputs.
-    library_digests = declare_library_digests(ctx, ctx.label.name, koutline, library.own_srcs) if options.unused_inputs else None
+    library_digests = declare_library_digests(ctx, name, koutline, library.own_srcs) if options.unused_inputs else None
+    check_imports = LAYERING_FEATURE not in ctx.disabled_features and not ctx.label.workspace_name
+
+    # With strict layering on, a main-repo module without dependency sources to
+    # compile can import only its own and direct dependencies' packages, so its
+    # package config needs only those records instead of the whole closure.
+    packages = (
+        (own_records, direct_package_records(deps)) if check_imports and not dep_cross_pkg_srcs else state.module_packages
+    )
+    env_keys = getattr(options, "env_keys", ["*"])
+    checked_env_keys = None if "*" in env_keys else env_keys
+    target_label = ("//%s:%s" % (ctx.label.package, ctx.label.name)) if not ctx.label.workspace_name else str(ctx.label)
     excluded = kernel_module_action(
         ctx,
         tools,
         kernel_module_inputs(
             sources = sources,
-            packages = state.module_packages,
+            packages = packages,
             dep_kmods = depset(transitive = [graph.dep_outline_inputs, graph.dep_static_outlines]) if closed and not static else graph.dep_outline_closure,
             extra_inputs = dep_cross_pkg_srcs,
             dep_library_digests = dep_library_digests(dep_kernels) if options.unused_inputs else (),
         ),
         kernel_module_outputs(
             output = kmod,
-            koutline = koutline_raw,
+            koutline = koutline_raw or koutline,
             unused_inputs = options.unused_inputs,
             library_digests = library_digests,
             closed_outline = "static" if static else closed,
@@ -2052,16 +2191,18 @@ def library_kernel_info(ctx, library, compile, options):
             defines = env.defines,
             define_file = env.define_file,
             droppable = True,
-            check_imports = LAYERING_FEATURE not in ctx.disabled_features and not ctx.label.workspace_name,
-            target_label = "//%s:%s" % (ctx.label.package, ctx.label.name),
+            check_imports = check_imports,
+            target_label = target_label,
             own_packages = own_packages(own_records, library.package_name),
             direct_packages = direct_packages(deps),
             refused_libraries = ctx.attr._refused_dart_libraries[BuildSettingInfo].value if hasattr(ctx.attr, "_refused_dart_libraries") else (),
+            env_keys = checked_env_keys,
         ),
         compile,
     )
-    publish_outline(ctx, koutline_raw, koutline)
-    seeded = _lib_kernel_seed_base(ctx, graph.dep_closure, kmod, library.package_name, own_records, compile.target)
+    if koutline_raw != None:
+        publish_outline(ctx, koutline_raw, koutline)
+    seeded = _lib_kernel_seed_base(ctx, name, graph.dep_closure, kmod, library.package_name, own_records, compile.target)
     if seeded != None:
         bases = seeded
     return DartKernelInfo(
@@ -2083,6 +2224,93 @@ def library_kernel_info(ctx, library, compile, options):
         unseeded_base_kmods = bases.unseeded_base_kmods,
     )
 
+def library_own_module(ctx, rule_attr, rule_files, info):
+    """The providers of a `dart_library`'s own module compile, if it has one.
+
+    The one module a library compiles with an unused-inputs list and library
+    digests. The `dart_library` rule registers it by default;
+    `dart_library_module_aspect` registers it in its place when
+    `//dart:library_vm_modules` is off. Either way one registration serves
+    every kernel module aspect evaluation of the library. A library with no
+    module (opaque, or unresolvable against its dependencies) yields nothing,
+    and `dart_kernel_module_aspect` states why for it
+    (`DartKernelInfo.not_modular`).
+
+    Args:
+      ctx: The rule or aspect context.
+      rule_attr: The library's attributes (`ctx.attr` or `ctx.rule.attr`).
+      rule_files: The library's files (`ctx.files` or `ctx.rule.files`).
+      info: The library's `DartInfo`.
+
+    Returns:
+      `[DartKernelInfo, DartKernelCycleInfo]`, or `[]`.
+    """
+    module_inputs = library_module_inputs(rule_attr, rule_files, info)
+    kernel_info = library_kernel_info(
+        ctx,
+        library_kernel_sources(
+            package_name = module_inputs.package_name,
+            lib_root = module_inputs.lib_root,
+            own_srcs = module_inputs.own_srcs,
+            own_record = module_inputs.own_record,
+            own_records = module_inputs.own_records,
+        ),
+        kernel_compile_settings(product = library_vm_product(ctx)),
+        library_kernel_options(
+            opaque = module_inputs.opaque_reason,
+            rule_deps = module_inputs.rule_deps,
+            unused_inputs = True,
+            env_keys = getattr(rule_attr, "env_keys", ["*"]),
+        ),
+    )
+    if not kernel_info.modular:
+        return []
+    single = module_inputs.package_name if len(module_inputs.own_records) == 1 else ""
+    has_cross = lib_has_cross(single, module_inputs.rule_deps, False)
+    return [kernel_info, DartKernelCycleInfo(has_cross = has_cross)]
+
+def _dart_library_module_aspect_impl(target, ctx):
+    if ctx.rule.kind != "dart_library" or library_vm_modules_enabled(ctx):
+        return []
+    return library_own_module(ctx, ctx.rule.attr, ctx.rule.files, target[DartInfo])
+
+dart_library_module_aspect = aspect(
+    implementation = _dart_library_module_aspect_impl,
+    attr_aspects = ["deps", "library"],
+    attrs = KERNEL_MODULE_ATTRS | EXTRA_DART_DEFINES_ATTR | LIBRARY_VM_MODULES_ATTR,
+    toolchains = MODULAR_KERNEL_TOOLCHAINS,
+    doc = "Compiles each `dart_library`'s own module once, for every `dart_kernel_module_aspect` evaluation, when `//dart:library_vm_modules` is off. It has no parameters, so executables with different `compile_mode` or `link_modules` share it.",
+)
+
+def _aspect_module(target, ctx, product, test_vm):
+    """Compiles the module of the library `target` from an aspect. Returns its `DartKernelInfo` and `has_cross`."""
+    inputs = library_module_inputs(ctx.rule.attr, ctx.rule.files, target[DartInfo])
+    single = inputs.package_name if len(inputs.own_records) == 1 else ""
+
+    # A library's test module is registered once, by the one parameterless aspect, as its own module is by the rule.
+    own_module = test_vm and DartKernelInfo in target
+    non_standalone = not own_module and _has_no_analyze_tag(ctx)
+    info = library_kernel_info(
+        ctx,
+        library_kernel_sources(
+            package_name = inputs.package_name,
+            lib_root = inputs.lib_root,
+            own_srcs = inputs.own_srcs,
+            own_record = inputs.own_record,
+            own_records = inputs.own_records,
+        ),
+        kernel_compile_settings(product = product),
+        library_kernel_options(
+            opaque = inputs.opaque_reason,
+            rule_deps = inputs.rule_deps,
+            unused_inputs = own_module,
+            non_standalone = non_standalone,
+            test_vm = test_vm,
+            env_keys = getattr(ctx.rule.attr, "env_keys", ["*"]),
+        ),
+    )
+    return info, lib_has_cross(single, inputs.rule_deps, non_standalone)
+
 def _dart_kernel_module_aspect_impl(target, ctx):
     if DartKernelInfo in target:
         return []
@@ -2097,31 +2325,13 @@ def _dart_kernel_module_aspect_impl(target, ctx):
     library = getattr(ctx.rule.attr, "library", None)
     if library != None and DartKernelInfo in library:
         return [library[provider] for provider in (DartKernelInfo, DartKernelCycleInfo) if provider in library]
-
-    inputs = library_module_inputs(ctx.rule.attr, ctx.rule.files, target[DartInfo])
-    single = inputs.package_name if len(inputs.own_records) == 1 else ""
-    non_standalone = _has_no_analyze_tag(ctx)
-    info = library_kernel_info(
-        ctx,
-        library_kernel_sources(
-            package_name = inputs.package_name,
-            lib_root = inputs.lib_root,
-            own_srcs = inputs.own_srcs,
-            own_record = inputs.own_record,
-            own_records = inputs.own_records,
-        ),
-        kernel_compile_settings(product = ctx.attr._vm_product[BuildSettingInfo].value),
-        library_kernel_options(
-            opaque = inputs.opaque_reason,
-            rule_deps = inputs.rule_deps,
-            non_standalone = non_standalone,
-        ),
-    )
-    return [info, DartKernelCycleInfo(has_cross = lib_has_cross(single, inputs.rule_deps, non_standalone))]
+    info, has_cross = _aspect_module(target, ctx, product = ctx.attr._vm_product[BuildSettingInfo].value, test_vm = False)
+    return [info, DartKernelCycleInfo(has_cross = has_cross)]
 
 dart_kernel_module_aspect = aspect(
     implementation = _dart_kernel_module_aspect_impl,
     attr_aspects = ["deps", "library"],
+    requires = [dart_library_module_aspect],
     attrs = KERNEL_MODULE_ATTRS | EXTRA_DART_DEFINES_ATTR | {
         "compile_mode": attr.string(
             doc = "The originating executable's `compile_mode` (`kernel` for `dart_test`). Defaults to `kernel`.",
@@ -2147,3 +2357,47 @@ dart_kernel_module_aspect = aspect(
     toolchains = MODULAR_KERNEL_TOOLCHAINS,
     doc = "Compiles each `dart_library` in a modular executable's or test's closure to a `.kmod` directory.",
 )
+
+def _dart_test_module_aspect_impl(target, ctx):
+    if DartInfo not in target or not ctx.attr._test_module_aspect[BuildSettingInfo].value:
+        return []
+    library = getattr(ctx.rule.attr, "library", None)
+    if library != None and (DartKernelInfo in library or DartTestModuleInfo in library):
+        # A target that forwards a library, with its `DartKernelInfo` or without.
+        return [library[DartTestModuleInfo]] if DartTestModuleInfo in library else []
+    if DartKernelInfo in target:
+        kmod = target[DartKernelInfo].kmod
+        if library != None or (kmod != None and kmod.owner != ctx.label):
+            return []  # It forwards a library this aspect does not reach, whose own module serves the test.
+    info, has_cross = _aspect_module(target, ctx, product = False, test_vm = True)
+    return [DartTestModuleInfo(kernel = info, has_cross = has_cross)]
+
+# Parameterless: an aspect with parameters evaluates once for each way a rule
+# states them, and a module that writes an unused-inputs list can only be
+# registered once. It returns only `DartTestModuleInfo`, beside the
+# `dart_kernel_module_aspect` of the same edge, which keeps the `DartKernelInfo`
+# of a library without a module of its own.
+dart_test_module_aspect = aspect(
+    implementation = _dart_test_module_aspect_impl,
+    attr_aspects = ["deps", "library"],
+    # With `//dart:library_vm_modules` off, the library's own module comes from this aspect.
+    requires = [dart_library_module_aspect],
+    attrs = KERNEL_MODULE_ATTRS | EXTRA_DART_DEFINES_ATTR | {
+        "_test_module_aspect": attr.label(
+            doc = "The `//dart:test_module_aspect` setting: off, this aspect registers nothing.",
+            default = Label("//dart:test_module_aspect"),
+            providers = [BuildSettingInfo],
+        ),
+    },
+    toolchains = MODULAR_KERNEL_TOOLCHAINS,
+    doc = "While `//dart:test_module_aspect` is on, compiles each `dart_library` in a test's closure (through `deps` and `library`) once more, with `dart.vm.product` false, under `_test_vm/`. A library registers its own module alone, so one that no test reaches pays nothing.",
+)
+
+def _dir_lib(f):
+    return f.path + "/lib"
+
+def _dirname(f):
+    return f.dirname
+
+def _root_path(f):
+    return f.root.path

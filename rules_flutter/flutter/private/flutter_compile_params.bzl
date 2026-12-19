@@ -119,17 +119,18 @@ def flutter_kernel_options(
         action input; its contents are never read at analysis. `kernel_filter`
         and the incremental worker expand the files recursively and refuse a
         line that is not a `-D` argument.
-      extra_flags: Additional `frontend_server` flags: only `--incremental`
-        and `--track-widget-creation`, which read no file and cannot change
-        which files the compile reads. Each entry must be a bare `--flag`
-        from that list; any other flag fails the build at analysis — with a
-        more specific message for a flag naming a file the compile does not
-        declare (`--packages`, `--platform`, `--filesystem-root`, `--source`,
-        `--native-assets`, `--recorded-uses`, `--from-dill`, `--import-dill`,
-        `--output-dill` and similar) and for any spelling of
-        `--[no-]print-incremental-dependencies` (the compile controls the
-        dependency report it verifies). Each entry must be single-line, like
-        every other argv-bound string.
+      extra_flags: Additional `frontend_server` flags: `--incremental`,
+        `--track-widget-creation`, `--target-os <os>` (for `android`, `ios`,
+        `linux`, `macos`, `windows`), and `--delete-tostring-package-uri=<uri>`
+        (with a `dart:` or `package:` URI), which read no file and cannot change
+        which files the compile reads. Any other flag fails the build at
+        analysis — with a more specific message for a flag naming a file the
+        compile does not declare (`--packages`, `--platform`,
+        `--filesystem-root`, `--source`, `--native-assets`, `--recorded-uses`,
+        `--from-dill`, `--import-dill`, `--output-dill` and similar) and for
+        any spelling of `--[no-]print-incremental-dependencies` (the compile
+        controls the dependency report it verifies). Each entry must be
+        single-line, like every other argv-bound string.
       target: Frontend server target model (`"flutter"` or `"dartdevc"` for
         web).
       vm_flags: Optional Dart VM flags placed right after `dartaotruntime`,

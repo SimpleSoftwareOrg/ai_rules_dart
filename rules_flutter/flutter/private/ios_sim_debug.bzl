@@ -47,23 +47,42 @@ _ios_sim_debug_transition = transition(
     ],
 )
 
-def _ios_sim_debug_app_impl(ctx):
+def _flutter_ios_simulator_debug_app_impl(ctx):
     # A 1:1 transition makes `app` a single-element list.
     return [DefaultInfo(files = ctx.attr.app[0][DefaultInfo].files)]
 
+def _legacy_ios_sim_debug_app_impl(ctx):
+    # buildifier: disable=print
+    print(
+        "%s: `ios_sim_debug_app` is deprecated and will be removed in 2.0.0; " % ctx.label +
+        "use `flutter_ios_simulator_debug_app` instead: " +
+        "buildozer 'set kind flutter_ios_simulator_debug_app' //...:%ios_sim_debug_app " +
+        "(and update load(\"@rules_flutter//flutter:ios.bzl\", ...) to `flutter_ios_simulator_debug_app`)",
+    )
+    return _flutter_ios_simulator_debug_app_impl(ctx)
+
+_IOS_SIM_DEBUG_ATTRS = {
+    "app": attr.label(
+        cfg = _ios_sim_debug_transition,
+        mandatory = True,
+        doc = "The ios_application to rebuild for the simulator in debug.",
+    ),
+    "_allowlist_function_transition": attr.label(
+        default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
+        doc = "Allowlist for the function transition on `app`.",
+    ),
+}
+
+# rule_test_coverage: no-actions
+flutter_ios_simulator_debug_app = rule(
+    implementation = _flutter_ios_simulator_debug_app_impl,
+    attrs = _IOS_SIM_DEBUG_ATTRS,
+    doc = "Re-exposes an iOS app built for the simulator in debug (JIT) mode, with the profile build setting cleared.",
+)
+
 # rule_test_coverage: no-actions
 ios_sim_debug_app = rule(
-    implementation = _ios_sim_debug_app_impl,
-    attrs = {
-        "app": attr.label(
-            cfg = _ios_sim_debug_transition,
-            mandatory = True,
-            doc = "The ios_application to rebuild for the simulator in debug.",
-        ),
-        "_allowlist_function_transition": attr.label(
-            default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
-            doc = "Allowlist for the function transition on `app`.",
-        ),
-    },
-    doc = "Re-exposes an iOS app built for the simulator in debug (JIT) mode, with the profile build setting cleared.",
+    implementation = _legacy_ios_sim_debug_app_impl,
+    attrs = _IOS_SIM_DEBUG_ATTRS,
+    doc = "Deprecated. Use `flutter_ios_simulator_debug_app` instead; removed in 2.0.0.",
 )

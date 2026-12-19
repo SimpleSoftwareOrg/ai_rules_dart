@@ -18,6 +18,7 @@ This module loads only `dart_info.bzl` from the rest of `dart/private`:
 load("//dart/private:dart_info.bzl", "package_lib_prefix")
 
 _COPY_TOOLCHAIN_TYPE = Label("//dart:copy_toolchain_type")
+_DEFAULT_SCHEME = "org-dartlang-root"
 
 # The toolchain that supplies `copy_tree`, which also completes a map for
 # directory sources.
@@ -31,16 +32,17 @@ Private to rules_dart: `dart_source_set` returns it, `dart_library` forwards it 
     fields = {
         "maps": "depset of JSON files, each an object of a staged file's path to the exec path of its input.",
         "generated": "depset of the generated Dart files that rules the instrumentation filter selects own.",
+        "sources": "depset of the Dart files (source and generated) that rules the instrumentation filter selects own.",
     },
 )
 
 def forward_origins(targets, direct = [], generated = []):
-    """The `CoverageOriginInfo` a rule returns: its own maps and generated files plus those of `targets`.
+    """The `CoverageOriginInfo` a rule returns: its own maps, generated files, and instrumented sources plus those of `targets`.
 
     Args:
-      targets: Targets whose origin maps and generated files are forwarded; those without any are skipped.
+      targets: Targets whose origin maps and instrumented files are forwarded; those without any are skipped.
       direct: Origin map Files this rule writes itself.
-      generated: The rule's own source Files; see `instrumented_generated`.
+      generated: The rule's own source Files; see `instrumented_generated` and `instrumented_sources`.
 
     Returns:
       A `CoverageOriginInfo`.
@@ -54,7 +56,26 @@ def forward_origins(targets, direct = [], generated = []):
             direct = instrumented_generated(generated),
             transitive = [t[CoverageOriginInfo].generated for t in targets if CoverageOriginInfo in t],
         ),
+        sources = depset(
+            direct = instrumented_sources(generated),
+            transitive = [t[CoverageOriginInfo].sources for t in targets if CoverageOriginInfo in t],
+        ),
     )
+
+def instrumented_sources(files):
+    """The Dart files among `files` (both source and generated).
+
+    A rule calls this for its own sources when the instrumentation filter selects
+    it (`ctx.coverage_instrumented()`), and passes nothing otherwise, so `dart_test`
+    can stage them in runfiles under `bazel coverage` for `// coverage:ignore-*` lookup.
+
+    Args:
+      files: Files a rule owns.
+
+    Returns:
+      The non-directory `.dart` Files among them.
+    """
+    return [f for f in files if f.extension == "dart" and not f.is_directory]
 
 def instrumented_generated(files):
     """The generated Dart files among `files`.
@@ -110,29 +131,42 @@ def _package_record(pkg):
     """The `--package` record for one `DartPackageInfo`."""
     return ["--package", pkg.package_name, package_lib_prefix(pkg.lib_root), pkg.lib_root]
 
-def write_coverage_map(ctx, dep_srcs, own_files, packages):
+def write_coverage_map(ctx, dep_srcs, own_files, packages, scheme = _DEFAULT_SCHEME):
     """Writes `<name>.coverage_map.json` with an action.
 
     The sources reach the action as lazily expanded records of a params file, so
     analysis never flattens the closure. The action maps each Dart file to its
-    `org-dartlang-root:` and `package:` URIs, and a directory source to its files.
+    multi-root (`scheme`, default `org-dartlang-root`) and `package:` URIs, and
+    a directory source to its files.
+    It also writes `<name>.coverage_map.unused_inputs` listing the non-directory
+    source inputs: the action reads only their paths from the params file and
+    never opens them, so body edits to plain `.dart` files do not rerun it,
+    while added, removed, or renamed plain sources change the params file and
+    directory sources (`srcs_dir`) stay ordinary used inputs.
 
     Args:
-      ctx: The `dart_test` rule context, with the copy toolchain.
+      ctx: The test rule context, with the copy toolchain.
       dep_srcs: Depset of the Files of the test's dependencies' transitive sources.
       own_files: The test's own source Files.
       packages: The `DartPackageInfo` records the compile resolves against.
+      scheme: Multi-root URI scheme for files without a `package:` URI; defaults
+        to `"org-dartlang-root"`.
 
     Returns:
       The `<name>.coverage_map.json` File.
     """
     out = ctx.actions.declare_file(ctx.label.name + ".coverage_map.json")
+    unused_inputs = ctx.actions.declare_file(ctx.label.name + ".coverage_map.unused_inputs")
     maps = forward_origins(ctx.attr.deps).maps
     args = ctx.actions.args()
     args.use_param_file("@%s", use_always = True)
     args.set_param_file_format("multiline")
     args.add("--coverage-map")
     args.add(out.path)
+    args.add("--unused-inputs-out")
+    args.add(unused_inputs.path)
+    if scheme and scheme != _DEFAULT_SCHEME:
+        args.add("--scheme", scheme)
     args.add_all(packages, map_each = _package_record)
     args.add_all(maps, before_each = "--origin-map")
     for srcs in [dep_srcs, own_files]:
@@ -146,7 +180,8 @@ def write_coverage_map(ctx, dep_srcs, own_files, packages):
             direct = [copy_tc.copy_tree] + own_files,
             transitive = [copy_tc.runtime_files, maps, dep_srcs],
         ),
-        outputs = [out],
+        outputs = [out, unused_inputs],
+        unused_inputs_list = unused_inputs,
         mnemonic = "DartCoverageMap",
         progress_message = "Mapping coverage sources of %{label}",
         toolchain = _COPY_TOOLCHAIN_TYPE,

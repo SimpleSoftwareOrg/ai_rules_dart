@@ -49,15 +49,26 @@ cannot write there.
 load("@rules_dart//dart:providers.bzl", "DartInfo")
 load(
     "@rules_dart//dart:utils.bzl",
+    "collect_transitive_srcs",
+    "derive_lib_root",
+)
+
+# buildifier: disable=bzl-visibility
+load(
+    "@rules_dart//dart/internal:utils.bzl",
+    "COVERAGE_MAP_TOOLCHAINS",
     "MODULAR_KERNEL_ATTRS",
     "MODULAR_KERNEL_TOOLCHAINS",
     "dart_analyzable_info_with_package",
     "dart_package_identity",
-    "derive_lib_root",
     "entry_point_library",
+    "forward_origins",
+    "write_coverage_map",
+    "write_generated_list",
 )
 load(
     "//flutter/private:app_entrypoint.bzl",
+    "APP_SCHEME",
     "app_main_location",
     "synthesize_app_package",
 )
@@ -76,15 +87,19 @@ load(
 load(
     "//flutter/private:flutter_bundle.bzl",
     "BUNDLE_ATTRS",
+    "app_version",
+    "app_version_outputs",
     "flutter_bundle",
 )
-load("//flutter/private:flutter_defines_files.bzl", "defines_transition")
+load("//flutter/private:flutter_defines_files.bzl", "defines_transition", "test_modules_transition")
 load(
     "//flutter/private:flutter_kernel_module.bzl",
     "compile_flutter_modular_test_kernel",
+    "flutter_app_kernel_module_aspect",
     "flutter_closure_packages",
     "flutter_kernel_module_aspect",
     "flutter_module_tools",
+    "module_deps_of",
 )
 load(
     "//flutter/private:flutter_test_common.bzl",
@@ -103,6 +118,7 @@ load(
     "LAYERING_CHECK_TOOLCHAINS",
     "layering_check",
 )
+load("//flutter/private:validation.bzl", "validate_dart_defines")
 
 visibility(["//flutter/..."])
 
@@ -165,7 +181,7 @@ def _flutter_test_sources(ctx, closure):
     # `package:flutter_test`.
     lib_root = derive_lib_root(ctx.label.workspace_root, ctx.label.package)
     bootstrap = ctx.actions.declare_file(ctx.label.name + "_bootstrap.dart")
-    entry_point = entry_point_library(ctx.file.main, ctx.attr.deps)
+    entry_point = entry_point_library(ctx.file.main, module_deps_of(ctx))
     test_import = entry_point.uri if entry_point != None else app_main_location(ctx.attr.package_name, lib_root, ctx.file.main).uri
 
     # The project's `flutter_test_config.dart` nearest the test, which
@@ -208,6 +224,12 @@ def _flutter_test_kernel(ctx, flutter_sdk_info, sources, native_assets):
     kernel_dill = ctx.actions.declare_file(ctx.label.name + ".dill")
     own_files = [ctx.file.main] + [f for f in ctx.files.srcs if f != ctx.file.main]
     modular_tools = flutter_module_tools(ctx, flutter_sdk_info, own_files, sources.packages, closure = sources.closure)
+
+    # `FLUTTER_BUILD_NAME` and `FLUTTER_BUILD_NUMBER`, as `flutter test` passes them on 3.47 and later:
+    # the test's `build_name` and `build_number`, else its pubspec's `version` (not the flags, which
+    # `flutter test` does not take either). Only the entry module reads them; the closure's modules
+    # stay the ones every test and app shares.
+    version_defines = app_version_outputs(ctx, flutter_sdk_info, app_version(ctx), defines = True).defines
     base_dill = compile_flutter_modular_test_kernel(
         ctx,
         flutter_sdk_info,
@@ -218,13 +240,31 @@ def _flutter_test_kernel(ctx, flutter_sdk_info, sources, native_assets):
         sources.packages,
         kernel_dill,
         native_assets = native_assets.manifest if native_assets.any else None,
+        version_defines = version_defines,
     )
     return struct(
         kernel_dill = kernel_dill,
         base_dill = base_dill,
     )
 
+_NO_TEST_ASSETS = Label("//flutter/private:no_test_assets")
+
 def _shared_test_assets(ctx, native_assets):
+    # The shared `flutter_assets/` tree to run with instead of bundling one,
+    # or None to bundle the test's own. Tests with code assets always bundle
+    # their own so `NativeAssetsManifest.json` lands in `flutter_assets/`.
+    if native_assets.any:
+        return None
+    if ctx.attr.test_assets != None:
+        if ctx.attr.test_assets.label == _NO_TEST_ASSETS:
+            return None
+
+        # lint-allow: depset-flatten test_assets names one flutter_test_assets target whose DefaultInfo is a single tree artifact
+        files = ctx.attr.test_assets[DefaultInfo].files.to_list()
+        if len(files) != 1:
+            fail("%s: `test_assets` must name one `flutter_test_assets` target." % ctx.label)
+        return files[0]
+
     # The tree `//flutter:test_assets` names, for a test with nothing of its
     # own to bundle; None when the flag is unset or the test has something.
     # lint-allow: depset-flatten the flag names one flutter_test_assets target whose DefaultInfo is a single tree artifact
@@ -232,7 +272,7 @@ def _shared_test_assets(ctx, native_assets):
     if not files:
         return None
     if (ctx.file.pubspec or ctx.files.pubspec_srcs or ctx.attr.asset_transformers or
-        ctx.attr.build_name or ctx.attr.build_number or native_assets.any):
+        ctx.attr.build_name or ctx.attr.build_number):
         return None
     if len(files) != 1:
         fail("%s: //flutter:test_assets must name one `flutter_test_assets` target." % ctx.label)
@@ -256,6 +296,8 @@ def _flutter_test_assets(ctx, flutter_sdk_info, native_assets):
         target_platform = "tester",
         mode = "debug",
         native_assets_manifest = native_assets.manifest if native_assets.any and flutter_sdk_info.line.test_bundle_native_assets_manifest else None,
+        # The framework's shaders, compiled once for every test (#370).
+        framework_shaders = ctx.file._tester_shaders,
     )
     return flutter_assets
 
@@ -283,11 +325,37 @@ def test_coverage_libraries(package_name, lib_root, main, srcs):
             libraries.append(uri)
     return libraries
 
-def _flutter_test_run(ctx, artifacts, native_assets):
+def _flutter_test_run(ctx, artifacts, native_assets, sources):
     # The entrypoint's own `@Tags`, extracted at build time (see
     # `extract_library_tags_action`): the runner injects them as the root
     # group's metadata, so they inherit down to every test in the suite.
     library_tags = extract_library_tags_action(ctx, ctx.file.main)
+
+    # Under `bazel coverage`, build the URI-to-exec-path map and stage
+    # instrumented Dart sources into runfiles so the runner emits workspace
+    # `SF:` paths, obeys `--instrumentation_filter` / `--instrument_test_targets`,
+    # and resolves `// coverage:ignore-*` comments inside sandboxed runs.
+    # Zero coverage actions are registered when coverage is disabled.
+    coverage_map = None
+    coverage_generated = None
+    coverage_transitive_files = []
+    if ctx.configuration.coverage_enabled:
+        own_files = [ctx.file.main] + [f for f in ctx.files.srcs if f != ctx.file.main]
+        coverage_map = write_coverage_map(
+            ctx,
+            collect_transitive_srcs(module_deps_of(ctx)),
+            own_files,
+            [p for p in sources.packages if p.package_name],
+            scheme = APP_SCHEME,
+        )
+        coverage_generated = write_generated_list(ctx, own_files, module_deps_of(ctx))
+        coverage_transitive_files = [
+            forward_origins(
+                module_deps_of(ctx),
+                [],
+                own_files if ctx.coverage_instrumented() else [],
+            ).sources,
+        ]
 
     # The test run itself: the executable symlink, the `FLUTTER_TEST_*` env and
     # the runfiles, all from the implementation `flutter_prebuilt_test`
@@ -299,6 +367,8 @@ def _flutter_test_run(ctx, artifacts, native_assets):
             base_dill = artifacts.base_dill,
             assets_dir = artifacts.flutter_assets,
             library_tags = library_tags,
+            coverage_map = coverage_map,
+            coverage_generated = coverage_generated,
         ),
         selection = _make_test_selection(
             test_path = ctx.file.main.short_path,
@@ -318,8 +388,9 @@ def _flutter_test_run(ctx, artifacts, native_assets):
         # The code assets' bundle directory ships here, at the
         # runfiles-relative path the manifest names; the `pubspec` makes the
         # project directory the tester runs in exist in runfiles.
-        extra_files = native_assets.bundled + ([ctx.file.pubspec] if ctx.file.pubspec else []) +
-                      ([artifacts.flutter_assets] if _shared_test_assets(ctx, native_assets) else []),
+        # (`artifacts.flutter_assets` is already in runfiles via `flutter_test_runner`.)
+        extra_files = native_assets.bundled + ([ctx.file.pubspec] if ctx.file.pubspec else []),
+        extra_transitive_files = coverage_transitive_files,
     )
     return struct(
         executable = runner.executable,
@@ -333,6 +404,7 @@ def _flutter_test_providers(ctx, sources, artifacts, runner):
         ctx,
         source_attributes = ["srcs", "main"],
         dependency_attributes = ["deps"],
+        extensions = ["dart"],
     )
 
     generated_dart_srcs = [
@@ -416,8 +488,9 @@ def _flutter_test_providers(ctx, sources, artifacts, runner):
     ]
 
 def _flutter_test_impl(ctx):
+    validate_dart_defines(ctx.attr.defines, "the `defines` attribute of %s" % ctx.label)
     flutter_sdk_info = _flutter_test_sdk_info(ctx)
-    closure = flutter_closure_packages(ctx.attr.deps)
+    closure = flutter_closure_packages(module_deps_of(ctx))
     _check_flutter_test_deps(ctx, closure)
 
     native_assets = _flutter_test_native_assets(ctx)
@@ -428,7 +501,7 @@ def _flutter_test_impl(ctx):
         base_dill = kernel.base_dill,
         flutter_assets = _flutter_test_assets(ctx, flutter_sdk_info, native_assets),
     )
-    runner = _flutter_test_run(ctx, artifacts, native_assets)
+    runner = _flutter_test_run(ctx, artifacts, native_assets, sources)
     return _flutter_test_providers(ctx, sources, artifacts, runner)
 
 # flutter_test takes the compilation attrs plus the asset-bundle attrs: the
@@ -448,6 +521,7 @@ _TEST_ATTRS = {
         "language_version",
         "_extra_dart_defines",
         "package_name",
+        "track_widget_creation",
     )
 } | BUNDLE_ATTRS
 _TEST_ATTRS["deps"] = attr.label_list(
@@ -457,6 +531,20 @@ _TEST_ATTRS["deps"] = attr.label_list(
     # The test's own `defines` are the configuration of its `deps`, so every module compiles with them and the
     # test stays modular.
     cfg = defines_transition,
+)
+_TEST_ATTRS["track_widget_creation"] = attr.bool(
+    doc = "Compile the test and its modules with `--track-widget-creation`, as stock `flutter test` does. " +
+          "With True, the test shares its compiled modules with debug `flutter_application` targets (unless it " +
+          "sets `defines`), and widget error messages name where each widget was created. Default False. " +
+          "Not configurable: a `select()` here fails when the test is declared.",
+    default = False,
+)
+_TEST_ATTRS["module_deps"] = attr.label_list(
+    doc = "Set to `deps` by the rule when `track_widget_creation` is True; leave it unset. The edge a tracked " +
+          "test's modules compile on: a debug application's, so it shares every module with it.",
+    providers = [DartInfo],
+    aspects = [flutter_app_kernel_module_aspect],
+    cfg = test_modules_transition,
 )
 
 # Standard `data` attr — files made available at test runtime via runfiles.
@@ -493,10 +581,26 @@ _TEST_ATTRS["data"] = attr.label_list(
 # silently honoured or silently dropped. Tag selection is the exception with
 # its own channel: a `--test_env=FLUTTER_TEST_TAGS=...` (or
 # `FLUTTER_TEST_EXCLUDE_TAGS`) value at run time overrides the attribute.
+_TEST_ATTRS["test_assets"] = attr.label(
+    doc = "A `flutter_test_assets` target whose `flutter_assets/` tree the test runs " +
+          "with instead of bundling its own. In a project's package (`PROJECTS`), " +
+          "tests with the project's `pubspec.yaml`, matching `pubspec_srcs` and no " +
+          "`asset_transformers`, `build_name`, `build_number` or code assets share " +
+          "one per-package target automatically; set `test_assets = False` in the " +
+          "macro to keep a test's own per-test bundle.",
+)
+
 _TEST_ATTRS["_test_assets"] = attr.label(
     doc = "The shared `flutter_assets/` tree (`//flutter:test_assets`), used by a test " +
           "with nothing of its own to bundle.",
     default = Label("//flutter:test_assets"),
+)
+
+_TEST_ATTRS["_tester_shaders"] = attr.label(
+    doc = "A `flutter_assets/` tree of nothing for `flutter_tester`: the framework's " +
+          "shaders, compiled once for every test that bundles its own tree.",
+    default = Label("//flutter/private:tester_shaders"),
+    allow_single_file = True,
 )
 
 _TEST_ATTRS["enable_impeller"] = attr.bool(
@@ -545,7 +649,7 @@ _TEST_ATTRS["_library_tags_tool"] = LIBRARY_TAGS_TOOL_ATTR
 _TEST_ATTRS["_tool"] = attr.label(
     doc = "The test runner binary that hosts the `package:test` protocol " +
           "and drives `flutter_tester`, built for the exec configuration.",
-    default = Label("//flutter/private/tools:flutter_test_runner"),
+    default = Label("@rules_flutter_tools//:flutter_test_runner"),
     cfg = "exec",
 )
 
@@ -574,13 +678,46 @@ _TEST_ATTRS["_sky_engine"] = attr.label(
     providers = [DartInfo],
 )
 
+def track_widget_creation_problem(value):
+    """The error for a `track_widget_creation` value the initializer cannot read, or None.
+
+    The initializer runs before configuration, so it sees a `select()` as such and not the value it resolves
+    to. It must decide there whether the test's modules compile on `module_deps`, so only a plain bool is
+    accepted; anything else would build the entry module tracked and its modules untracked, with no error.
+
+    Args:
+      value: The `track_widget_creation` value the target was declared with; None when unset.
+
+    Returns:
+      The error text, or None when the value is a plain bool or unset.
+    """
+    if value == None or type(value) == "bool":
+        return None
+    return ("`track_widget_creation` takes True or False, not a %s: the test decides when it is declared whether its " +
+            "modules compile tracked, so a configured value would build a test that is tracked only in part. Use " +
+            "two flutter_test targets instead.") % type(value)
+
+def _flutter_test_initializer(name = None, deps = None, track_widget_creation = None, **_kwargs):
+    problem = track_widget_creation_problem(track_widget_creation)
+    if problem:
+        fail("flutter_test %s: %s" % (name, problem))
+
+    # A tracked test compiles its modules on `module_deps`, `deps` on the edge of `test_modules_transition`; an
+    # untracked one leaves it empty and compiles them on `deps`, so its closure is configured once.
+    return {"module_deps": deps if track_widget_creation else None}
+
 flutter_test = rule(
     implementation = _flutter_test_impl,
+    initializer = _flutter_test_initializer,
     attrs = _TEST_ATTRS,
     test = True,
     toolchains = [
         "@rules_flutter//flutter:toolchain_type",
     ] + COPY_TO_DIRECTORY_TOOLCHAINS + [
+        t
+        for t in COVERAGE_MAP_TOOLCHAINS
+        if t not in COPY_TO_DIRECTORY_TOOLCHAINS and t not in MODULAR_KERNEL_TOOLCHAINS
+    ] + [
         t
         for t in LAYERING_CHECK_TOOLCHAINS
         if t not in MODULAR_KERNEL_TOOLCHAINS

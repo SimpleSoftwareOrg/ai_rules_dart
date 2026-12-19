@@ -42,7 +42,9 @@ jobs:
     # macOS, which has a queue of its own, started jobs within 2 min.
     runs-on: ${{ inputs.runs_on == 'hosted-macos' && 'macos-26' || 'ubuntu-latest' }}
     concurrency:
-      group: rb-agent-review
+      # The agent workflows, which anyone starts with an issue or a pull request, take one slot of their own: never one
+      # that a job of a release gate's runs takes (runner_slots.py, outside_problems).
+      group: rb-agent
       queue: max
     timeout-minutes: 90
     permissions:

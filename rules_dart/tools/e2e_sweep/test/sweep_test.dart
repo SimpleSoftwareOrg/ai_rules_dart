@@ -106,13 +106,13 @@ more
 
     test('Linux runs the analyses and refusals of ios_path_plugin', () {
       final plan = linuxPlans['rules_flutter/ios_path_plugin']!;
-      expect(plan.commands, hasLength(13));
+      expect(plan.commands, hasLength(14));
       expect(plan.needs, isNull);
       expect(plan.commands.where((c) => c.contains('analyse')), hasLength(6));
-      // Six refusals, and the pin target still building while the model is refused.
+      // Seven refusals, and the pin target still building while the model is refused.
       expect(
         plan.commands.where((c) => c.endsWith('is refused')),
-        hasLength(7),
+        hasLength(8),
       );
       expect(planArguments(plan), [
         for (final c in plan.commands) '--command=$c',

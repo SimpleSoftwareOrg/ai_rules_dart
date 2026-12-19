@@ -1,0 +1,10 @@
+load("//dart:defs.bzl", "dart_library")
+
+dart_library(
+    name = "trimmed_lib",
+    package_name = "executable_defines_trimmed",
+    srcs = ["lib/trimmed_lib.dart"],
+    env_keys = ["A"],
+    visibility = ["//dart/tests:__subpackages__"],
+    deps = ["//dart/tests/executable_defines_fixture/empty:empty_env_lib"],
+)

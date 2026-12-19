@@ -15,11 +15,13 @@ load("//dart/pub/tests:semver_test.bzl", "semver_test_suite")
 load("//dart/pub/tests:yaml2json_test.bzl", "yaml2json_test_suite")
 load(":analyze_mode_parity_test.bzl", "analyze_mode_parity_test_suite")
 load(":analyze_summary_group_test.bzl", "analyze_summary_group_test_suite")
+load(":analyzer_plugins_test.bzl", "analyzer_plugins_test_suite")
 load(":analyzer_summary_test.bzl", "analyzer_summary_test_suite")
 load(":analyzer_summary_tool_test.bzl", "analyzer_summary_tool_test_suite")
 load(":aot_tools_test.bzl", "aot_tools_test_suite")
 load(":architecture_invariants_test.bzl", "architecture_invariants_test_suite")
 load(":build_hooks_test.bzl", "build_hooks_test_suite")
+load(":build_runner_checked_in_test.bzl", "build_runner_checked_in_test_suite")
 load(":build_runner_config_test.bzl", "build_runner_config_test_suite")
 load(":closure_facts_test.bzl", "closure_facts_test_suite")
 load(":code_asset_test.bzl", "code_asset_test_suite")
@@ -27,10 +29,11 @@ load(":common_test.bzl", "common_test_suite")
 load(":compile_action_direct_test.bzl", "compile_action_direct_test_suite")
 load(":compile_flags_test.bzl", "compile_flags_test_suite")
 load(":compile_wrapper_test.bzl", "compile_wrapper_test_suite")
-load(":coverage_map_analysis_test.bzl", "coverage_off_test", "coverage_on_test")
+load(":coverage_map_analysis_test.bzl", "coverage_map_scheme_wiring_test", "coverage_map_unused_inputs_wiring_test", "coverage_off_test", "coverage_on_test")
 load(":dart_analysis_config_direct_test.bzl", "dart_analysis_config_direct_test_suite")
 load(":dart_analysis_options_direct_test.bzl", "dart_analysis_options_direct_test_suite")
 load(":dart_analysis_test_direct_test.bzl", "dart_analysis_test_direct_test_suite")
+load(":dart_binary_bundle_test.bzl", "dart_binary_bundle_test_suite")
 load(":dart_binary_test.bzl", "dart_binary_test_suite")
 load(":dart_code_asset_direct_test.bzl", "dart_code_asset_direct_test_suite")
 load(":dart_fix_direct_test.bzl", "dart_fix_direct_test_suite")
@@ -43,6 +46,8 @@ load(":dart_test_tags_test.bzl", "dart_test_tags_test_suite")
 load(":dart_wasm_binary_direct_test.bzl", "dart_wasm_binary_direct_test_suite")
 load(":defines_test.bzl", "defines_test_suite")
 load(":executable_defines_test.bzl", "executable_defines_test_suite")
+load(":executable_package_test.bzl", "executable_package_test_suite")
+load(":fatal_severity_test.bzl", "fatal_severity_test_suite")
 load(":foreign_tool_config_test.bzl", "foreign_tool_config_test_suite")
 load(":git_host_config_test.bzl", "git_host_config_test_suite")
 load(":instrumented_files_test.bzl", "instrumented_files_test")
@@ -57,10 +62,14 @@ load(
     "library_import_check_test",
 )
 load(":library_test.bzl", "library_test_suite")
+load(":library_vm_modules_test.bzl", "library_vm_modules_test_suite")
 load(":modular_chain_test.bzl", "modular_chain_test_suite")
 load(":module_compiler_pin_test.bzl", "module_compiler_pin_test_suite")
 load(":one_debug_path_test.bzl", "refused_unpinned_sdk_test", "source_dir_module_test")
+load(":options_staging_test.bzl", "options_staging_test_suite")
+load(":path_mapping_test.bzl", "path_mapping_test_suite")
 load(":pinned_sources_test.bzl", "pinned_sources_test_suite")
+load(":prebuilt_tools_test.bzl", "prebuilt_tools_test_suite")
 load(":project_staging_test.bzl", "project_staging_test_suite")
 load(":provider_shape_test.bzl", "provider_shape_probe")
 load(":ruleset_api_reexports_test.bzl", "ruleset_api_reexports_test_suite")
@@ -95,6 +104,36 @@ build_hooks_test_suite(name = "build_hooks_test")
 
 dart_binary_test_suite(name = "dart_binary_test")
 
+dart_binary_bundle_test_suite(name = "dart_binary_bundle_test")
+
+dart_test(
+    name = "bundle_runtime_test",
+    size = "small",
+    args = [
+        "$(rlocationpath :bundle_plain_exe_bundle)",
+        "$(rlocationpath :bundle_plain_aot_bundle)",
+        "$(rlocationpath :bundle_plain_exe_with_data_bundle)",
+        "$(rlocationpath :bundle_asset_exe_bundle)",
+    ] + select({
+        "@platforms//os:linux": ["$(rlocationpath :bundle_asset_exe_arm64)"],
+        "//conditions:default": [],
+    }),
+    data = [
+        ":bundle_asset_exe_bundle",
+        ":bundle_plain_aot_bundle",
+        ":bundle_plain_exe_bundle",
+        ":bundle_plain_exe_with_data_bundle",
+    ] + select({
+        "@platforms//os:linux": [":bundle_asset_exe_arm64"],
+        "//conditions:default": [],
+    }),
+    main = "bundle_runtime_test.dart",
+    deps = [
+        "//dart/runfiles",
+        "@ext_pub_deps//:test",
+    ],
+)
+
 dart_test_tags_test_suite(name = "dart_test_tags_test")
 
 jit_fallback_test_suite(name = "jit_fallback_test")
@@ -105,7 +144,11 @@ defines_test_suite(name = "defines_test")
 
 executable_defines_test_suite(name = "executable_defines_test")
 
+executable_package_test_suite(name = "executable_package_test")
+
 build_runner_config_test_suite(name = "build_runner_config_test")
+
+build_runner_checked_in_test_suite(name = "build_runner_checked_in_test")
 
 foreign_tool_config_test_suite(name = "foreign_tool_config_test")
 
@@ -160,6 +203,8 @@ snapshot_patch_test_suite(name = "snapshot_patch_test")
 analyzer_summary_test_suite(name = "analyzer_summary_version_test")
 
 analyzer_summary_tool_test_suite(name = "analyzer_summary_tool")
+
+prebuilt_tools_test_suite(name = "prebuilt_tools_test")
 
 # A library under an SDK without a module compiler fails at analysis, so the
 # synthetic SDK names a stand-in one: these toolchains serve analysis tests
@@ -251,6 +296,10 @@ analyze_mode_parity_test_suite(name = "analyze_mode_parity_test")
 
 analyze_summary_group_test_suite(name = "analyze_summary_group_test")
 
+analyzer_plugins_test_suite(name = "analyzer_plugins_test")
+
+fatal_severity_test_suite(name = "fatal_severity_test")
+
 aot_tools_test_suite(name = "aot_tools_test")
 
 dart_analysis_config_direct_test_suite(name = "dart_analysis_config_direct")
@@ -280,6 +329,8 @@ dart_package_metadata_direct_test_suite(name = "dart_package_metadata_direct")
 dart_source_set_direct_test_suite(name = "dart_source_set_direct")
 
 dart_wasm_binary_direct_test_suite(name = "dart_wasm_binary_direct")
+
+options_staging_test_suite(name = "options_staging_test")
 
 provider_shape_probe(
     name = "provider_shape_probe_target",
@@ -319,7 +370,18 @@ coverage_on_test(
         "dart/tests/coverage_map_fixture/golden/subject.dart",
     ],
     expected_output = "subject.coverage_map.json",
+    expected_unused_inputs = "subject.coverage_map.unused_inputs",
     target_under_test = "//dart/tests/coverage_map_fixture/golden:subject",
+)
+
+coverage_map_unused_inputs_wiring_test(
+    name = "coverage_map_unused_inputs_wiring_test",
+    size = "small",
+)
+
+coverage_map_scheme_wiring_test(
+    name = "coverage_map_scheme_wiring_test",
+    size = "small",
 )
 
 # `bazel coverage` support: each rule that owns Dart sources returns
@@ -457,6 +519,26 @@ dart_test(
     ],
 )
 
+# Validates `consumer.bazelrc`, `consumer_big_module.bazelrc`, and `consumer_low_ram.bazelrc`.
+dart_test(
+    name = "consumer_bazelrc_test",
+    args = [
+        "$(rlocationpath //dart:consumer.bazelrc)",
+        "$(rlocationpath //dart:consumer_big_module.bazelrc)",
+        "$(rlocationpath //dart:consumer_low_ram.bazelrc)",
+    ],
+    data = [
+        "//dart:consumer.bazelrc",
+        "//dart:consumer_big_module.bazelrc",
+        "//dart:consumer_low_ram.bazelrc",
+    ],
+    main = "consumer_bazelrc_test.dart",
+    deps = [
+        "//dart/runfiles",
+        "@ext_pub_deps//:test",
+    ],
+)
+
 # `//dart:refused_dart_libraries`: the check actions of an executable and of a
 # source-set library carry `--refused-library` only when the setting is set, and
 # a malformed entry fails analysis.
@@ -507,4 +589,38 @@ layering_refused_bad_test(
 test_suite(
     name = "import_check_export_test",
     tests = ["//dart/tests/import_check_export:import_check_export_test"],
+)
+
+path_mapping_test_suite(name = "path_mapping_test")
+
+library_vm_modules_test_suite(name = "library_vm_modules_test")
+
+# No repository rule of a pub package, the scanner, the prebuilt tools or an
+# SDK loads `versions.bzl`: a new SDK version would fetch them all again (#790).
+dart_test(
+    name = "repo_load_closure_test",
+    size = "small",
+    args = [
+        "$(rlocationpaths //dart/pub/private:pub_lock_package)",
+        "$(rlocationpaths //dart/private:sdk_repo)",
+    ],
+    data = [
+        "//dart:extensions",
+        "//dart:repositories",
+        "//dart/private:prebuilt_tools",
+        "//dart/private:sdk_repo",
+        "//dart/private:toolchains_repo",
+        "//dart/private:versions",
+        "//dart/pub:extensions",
+        "//dart/pub/internal:pub_lock_package",
+        "//dart/pub/internal:pub_lock_scc",
+        "//dart/pub/internal:pub_scanner",
+        "//dart/pub/private:pub_lock_package",
+        "//dart/pub/private:pub_repository",
+    ],
+    main = "repo_load_closure_test.dart",
+    deps = [
+        "//dart/runfiles",
+        "@ext_pub_deps//:test",
+    ],
 )

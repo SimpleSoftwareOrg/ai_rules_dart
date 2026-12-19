@@ -1,0 +1,10 @@
+load("//dart:defs.bzl", "dart_library")
+
+dart_library(
+    name = "mid",
+    package_name = "exec_pkg_mid",
+    srcs = ["lib/mid.dart"],
+    language_version = "3.8",
+    visibility = ["//dart/tests/exec_package_fixture:__subpackages__"],
+    deps = ["//dart/tests/exec_package_fixture:lib"],
+)

@@ -3,3 +3,9 @@ commands:
   - name: test all targets
     run: bazel test //... --test_output=errors
     min_tests_executed: 4
+  # On a Mac the macOS app carries the library native_sub's own build hook
+  # built (install name `@rpath/...`, signed), and launched it answers.
+  - name: the macOS app runs the library of a package's own build hook
+    os: [macos]
+    run: bazel test //:verify_macos_bundle_test //:verify_macos_runtime_test --test_tag_filters= --strategy=TestRunner=standalone --test_output=errors
+    min_tests_executed: 2

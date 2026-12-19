@@ -21,8 +21,11 @@ so we skip the frontend_server kernel compilation step used by desktop/mobile.
 """
 
 load("@rules_dart//dart:providers.bzl", "DartInfo")
-load("@rules_dart//dart:utils.bzl", "MODULAR_KERNEL_TOOLCHAINS", "collect_packages", "collect_transitive_srcs", "colocate_packages", "dart_analyzable_info_with_package", "dart_package_identity", "derive_lib_root", "generate_package_config")
-load("//flutter:providers.bzl", "FlutterNativeLibraryInfo")
+load("@rules_dart//dart:utils.bzl", "collect_packages", "collect_transitive_srcs", "derive_lib_root", "generate_package_config")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/internal:utils.bzl", "MODULAR_KERNEL_TOOLCHAINS", "colocate_packages", "dart_analyzable_info_with_package", "dart_package_identity")
+load("//flutter:providers.bzl", "FlutterNativeLibraryInfo", "FlutterWebInfo")
 load(
     "//flutter/private:app_entrypoint.bzl",
     "app_scheme_rel_path",
@@ -38,10 +41,10 @@ load(
     "FLUTTER_DEPS_DOC",
     "KERNEL_COMPILE_ATTRS",
     "merge_dart_defines",
-    "resolve_exec_dart_vm",
     "resolve_flutter_sdk_info",
+    "sdk_dart_defines",
 )
-load("//flutter/private:flutter_bundle.bzl", "BUNDLE_ATTRS", write_web_bundle = "flutter_web_bundle")
+load("//flutter/private:flutter_bundle.bzl", "APP_VERSION_FLAG_ATTRS", "BUNDLE_ATTRS", "app_version", "app_version_outputs", write_web_bundle = "flutter_web_bundle")
 load("//flutter/private:flutter_info.bzl", "collect_flutter_plugin_deps", "flutter_info_forward_aspect")
 load("//flutter/private:flutter_kernel_module.bzl", "MODULAR_KERNEL_ATTRS", "flutter_kernel_module_aspect")
 load(
@@ -176,7 +179,7 @@ def _web_inject_registrant(ctx, packages, all_srcs):
         )
         packages = packages + [stub_pkg]
         all_srcs = all_srcs + [web_plugins_stub]
-    return plugins, registrant, packages, all_srcs
+    return plugins, registrant, packages, all_srcs, registrant != None and not has_real_web_plugins
 
 def _web_build_package_config(ctx, packages, all_srcs, is_debug):
     """Writes the BUILD package_config the debugger reads URIs through (debug only).
@@ -408,6 +411,7 @@ def _web_write_bundle(ctx, flutter_sdk_info, program, build):
         flutter_sdk_info,
         tool_dir,
         mode = build.mode,
+        version = app_version(ctx),
         web_build = program.compile_outputs + program.dart2js_dirs,
         # lint-allow: depset-flatten only flutter.js and the renderer are picked out of the web SDK's files by path, which Args cannot do for inputs
         web_sdk_files = ctx.attr._web_sdk[DefaultInfo].files.to_list() if ctx.attr._web_sdk else [],
@@ -452,18 +456,14 @@ def _web_write_bundle(ctx, flutter_sdk_info, program, build):
             "copy_dirs": [{"src": tool_dir.path, "dst": "."}],
             "extracts": extracts,
         }))
-        exec_dart, dart_vm_files = resolve_exec_dart_vm(ctx, flutter_sdk_info)
         ctx.actions.run(
-            executable = exec_dart,
-            arguments = [ctx.executable._bundle_tool.path, "--config", config.path],
-            inputs = depset(
-                direct = [tool_dir, config, ctx.executable._bundle_tool] + native_module_files + program.dart2js_dirs[:1],
-                transitive = [dart_vm_files],
-            ),
+            executable = ctx.executable._bundle_tool,
+            arguments = ["--config", config.path],
+            inputs = [tool_dir, config] + native_module_files + program.dart2js_dirs[:1],
             outputs = [output_dir] + ([dump_info_file] if dump_info_file else []),
             mnemonic = "FlutterWebNativeModules",
             progress_message = "Adding the native modules of %s" % ctx.label,
-            toolchain = "@rules_dart//dart:exec_tools_toolchain_type",
+            toolchain = None,
         )
     output_groups = layering_output_groups(ctx, "dump_info", [dump_info_file] if dump_info_file else [])
     return output_dir, output_groups
@@ -550,7 +550,7 @@ def _web_stage_ddc_files(ctx, dev_bootstrap_js):
     ddc_files.append(dev_bootstrap_js)
     return ddc_files
 
-def _web_debug_result(ctx, debug, output_dir, output_groups, analyzable_info):
+def _web_debug_result(ctx, debug, output_dir, output_groups, analyzable_info, web_info):
     """Assembles the debug-mode providers: the DDC files and the package configs.
 
     Args:
@@ -560,6 +560,7 @@ def _web_debug_result(ctx, debug, output_dir, output_groups, analyzable_info):
         output_dir: The bundled web directory.
         output_groups: The bundler's output groups.
         analyzable_info: The Dart analysis closure.
+        web_info: The `FlutterWebInfo` provider for `flutter_dev`.
     """
     ddc_files = _web_stage_ddc_files(ctx, debug.dev_bootstrap_js)
     if debug.build_package_config:
@@ -576,7 +577,7 @@ def _web_debug_result(ctx, debug, output_dir, output_groups, analyzable_info):
     if debug.registrant:
         ddc_files.append(debug.registrant)
 
-    return [DefaultInfo(files = depset([output_dir] + ddc_files)), output_groups, analyzable_info]
+    return [DefaultInfo(files = depset([output_dir] + ddc_files)), output_groups, analyzable_info, web_info]
 
 def _flutter_web_bundle_impl(ctx):
     renderer = _web_validate_attrs(ctx)
@@ -586,6 +587,11 @@ def _flutter_web_bundle_impl(ctx):
     # Merged once for all compile actions below (dart2wasm, dart2js).
     user_defines = merge_dart_defines(ctx)
     user_defines = user_defines + web_canvaskit_url_defines(user_defines, flutter_sdk_info.engine_revision, ctx.attr.use_local_canvaskit)
+    user_defines = user_defines + sdk_dart_defines(flutter_sdk_info)
+
+    # The app's `FLUTTER_BUILD_NAME` and `FLUTTER_BUILD_NUMBER`, as `flutter build web` passes them: the
+    # flags, else the attributes, else (in an action) the pubspec.
+    version_defines = app_version_outputs(ctx, flutter_sdk_info, app_version(ctx), defines = True).defines
 
     # The build mode drives the mode defines of every compile action below,
     # the same way the native kernel path switches on COMPILATION_MODE.
@@ -602,12 +608,15 @@ def _flutter_web_bundle_impl(ctx):
     lib_root = sources.lib_root
 
     # Generate web wrapper main with ui_web.bootstrapEngine().
-    _, registrant, packages, all_srcs = _web_inject_registrant(ctx, packages, all_srcs)
+    _, registrant, packages, all_srcs, stubbed_web_plugins = _web_inject_registrant(ctx, packages, all_srcs)
 
     build_package_config, build_package_dirs = _web_build_package_config(ctx, packages, all_srcs, is_debug)
 
     wrapped = _web_write_wrapper(ctx, packages, all_srcs, lib_root, registrant)
     config_file = wrapped.config_file
+    dev_package_config = (
+        records_package_config(ctx, sources.packages, filename = ctx.label.name + ".dev_package_config.json") if stubbed_web_plugins else config_file
+    )
     all_srcs = wrapped.all_srcs
 
     # Step 2: Compile to WASM (with JS fallback) or JS only.
@@ -624,6 +633,7 @@ def _flutter_web_bundle_impl(ctx):
         package_config = config_file,
         mode = mode,
         defines = user_defines,
+        define_files = [version_defines] if version_defines != None else [],
         renderer = renderer,
         web_compile_tool = ctx.executable._web_template_tool,
         web_compile_inputs = web_compile_tool_inputs(flutter_sdk_info.dart_vm_files),
@@ -653,6 +663,10 @@ def _flutter_web_bundle_impl(ctx):
     ))
 
     analyzable_info = _web_analyzable_info(ctx, lib_root)
+    web_info = FlutterWebInfo(
+        is_debug = is_debug,
+        package_config = dev_package_config,
+    )
 
     # In debug mode, output DDC dev files alongside the web directory.
     # The dev tool discovers these in the build output list (same pattern as native).
@@ -664,13 +678,13 @@ def _flutter_web_bundle_impl(ctx):
             build_package_dirs = build_package_dirs,
             config_file = config_file,
         )
-        return _web_debug_result(ctx, debug, output_dir, output_groups, analyzable_info)
+        return _web_debug_result(ctx, debug, output_dir, output_groups, analyzable_info, web_info)
 
-    return [DefaultInfo(files = depset([output_dir])), output_groups, analyzable_info]
+    return [DefaultInfo(files = depset([output_dir])), output_groups, analyzable_info, web_info]
 
 # The web-only additions to the shared compile bundle. Web builds don't use
 # native_deps, obfuscate, split_debug_info, extra_gen_snapshot_options, or
-# min_os_version, so those stay unnamed.
+# minimum_os_version, so those stay unnamed.
 #
 # `profile` is deliberately NOT lifted from there either, even though the web
 # rule has one: the shared attr documents itself in gen_snapshot terms ("AOT
@@ -693,7 +707,17 @@ _WEB_APPLICATION_ATTRS["deps"] = attr.label_list(
     providers = [DartInfo],
     aspects = [flutter_kernel_module_aspect, LAYERING_CHECK_ASPECT, flutter_info_forward_aspect],
 )
-_WEB_APPLICATION_ATTRS.update(MODULAR_KERNEL_ATTRS | LAYERING_CHECK_ATTRS | BUNDLE_ATTRS)
+_WEB_APPLICATION_ATTRS.update(MODULAR_KERNEL_ATTRS | LAYERING_CHECK_ATTRS | BUNDLE_ATTRS | APP_VERSION_FLAG_ATTRS)
+_WEB_APPLICATION_ATTRS["default_flavor"] = attr.string(
+    default = "",
+    doc = "The `default-flavor` of the project's `pubspec.yaml`: defines " +
+          "`FLUTTER_APP_FLAVOR` (read via `appFlavor`) in every compile, as " +
+          "`flutter build web` does. A web bundle has no `flavor` of its own, and " +
+          "its assets are not filtered by flavor (nor are stock's). The " +
+          "`flutter_web_app` macro sets it from the pubspec in a project of a " +
+          "`flutter.pub` lock whose `pubspec` is the package's own, and fails on " +
+          "another value; `\"\"` written out there builds without a flavor.",
+)
 
 # Reaches the analysis closure only — see `analyzable_info` in the impl. No
 # BUILD file names it and no compile action's inputs change.

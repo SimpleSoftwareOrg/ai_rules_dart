@@ -1,7 +1,8 @@
 // `bazel run //:app_install` (Install.java) against a fake `adb`, checked on every host with a Unix shell:
 // what is sent, and above all that a split whose bytes changed is sent again whatever the remembered
 // digests say (same size and a new mtime, the old mtime and new bytes, a file renamed over it, a damaged
-// or foreign state line, an app the device lost).
+// or foreign state line, an app the device lost), and what it says when the device has the app with
+// another key.
 package rules_flutter.android;
 
 import java.io.ByteArrayOutputStream;
@@ -46,7 +47,8 @@ public final class InstallTest {
     Path adb = sdk.resolve("platform-tools/adb");
     write(adb, "#!/bin/sh\n[ \"$1\" = -s ] && shift 2\ncmd=$1; shift\ncase \"$cmd\" in\n"
         + "  shell) c=$(printf '%s' \"$1\" | sed \"s#/data/local/tmp#" + f + "/tmp#g\"); PATH=\"" + f + "/bin:$PATH\" sh -c \"$c\" ;;\n"
-        + "  install-multiple) echo \"install-multiple $*\" >> " + f + "/log; touch " + f + "/installed ;;\n"
+        + "  install-multiple) [ -e " + f + "/other-key ] && { echo 'Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: Existing package dev.t.app signatures do not match newer version; ignoring!]'; exit 1; }\n"
+        + "    echo \"install-multiple $*\" >> " + f + "/log; touch " + f + "/installed ;;\n"
         + "  *) echo \"unexpected adb $cmd\" >&2; exit 2 ;;\nesac\n");
     adb.toFile().setExecutable(true);
     write(fake.resolve("bin/pm"), "#!/bin/sh\n[ -e " + f + "/installed ] && echo package:/data/app/x/base.apk || exit 1\n");
@@ -190,6 +192,29 @@ public final class InstallTest {
     Install.quietNanos = 50_000_000L;
   }
 
+  /** The app is on the device with another key (a stock Flutter build): the message says why and how to uninstall. */
+  private static void testOtherKey() throws Exception {
+    // Installed, but not by this tool: no state file.
+    freshSplits();
+    Files.writeString(fake.resolve("installed"), "");
+    Files.deleteIfExists(fake.resolve("tmp/rdf-install-dev.t.app.txt"));
+    Files.deleteIfExists(fake.resolve("tmp/rdf-install-dev.t.app.fp"));
+    Files.writeString(fake.resolve("other-key"), "");
+    String message = null;
+    try {
+      install(false);
+    } catch (RuntimeException e) {
+      message = e.getMessage();
+    } finally {
+      Files.delete(fake.resolve("other-key"));
+    }
+    check("another key: the install fails", message != null);
+    if (message == null) return;
+    check("another key: adb's answer is kept", message.contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE"));
+    check("another key: the reason is given", message.contains("installed on the device with another signing key"));
+    check("another key: the uninstall command is given", message.contains(sdk.resolve("platform-tools/adb") + " uninstall dev.t.app"));
+  }
+
   public static void main(String[] args) throws Exception {
     if (System.getProperty("os.name").toLowerCase().contains("windows")) {
       System.out.println("ok (skipped: needs a Unix shell)");
@@ -201,6 +226,7 @@ public final class InstallTest {
     testRoundTrip();
     testSequence();
     testFreshFileIsNotRemembered();
+    testOtherKey();
     if (failures > 0) System.exit(1);
     System.out.println("ok");
   }

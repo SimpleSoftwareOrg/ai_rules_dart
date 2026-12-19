@@ -13,3 +13,8 @@ flutter_library(
         "lib/src/widgets/icon_data.dart",
     ],
 )
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

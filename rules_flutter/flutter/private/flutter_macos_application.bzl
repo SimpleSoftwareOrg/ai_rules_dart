@@ -11,8 +11,9 @@ Three rules:
    a framework built with `split_debug_kernel`, so a Dart edit does not
    rebuild `App.framework.zip`.
 
-3. `flutter_macos_native_libs` — stages native .dylib files, flat under their
-   basenames, for bundling via additional_contents.
+3. `flutter_macos_native_libs` — stages native .dylib files and the
+   app's code-asset libraries, flat under their basenames, for bundling via
+   additional_contents.
 
 These are exported as `flutter_macos_framework_gen`, `flutter_macos_kernel_blob_gen`
 and `flutter_macos_native_libs_gen` from flutter/macos.bzl.
@@ -26,8 +27,11 @@ load("@rules_apple//apple/internal:framework_import_support.bzl", "framework_imp
 
 # buildifier: disable=bzl-visibility
 load("@rules_apple//apple/internal:providers.bzl", "new_applebinaryinfo", "new_applebundleinfo")
-load("//flutter:providers.bzl", "FlutterApplicationInfo", "FlutterDarwinFrameworkInfo")
+load("//flutter:providers.bzl", "FlutterApplicationInfo")
+load("//flutter/private:apple_backend.bzl", "apple_backend_flag_attr", "apple_backend_flag_error")
 load("//flutter/private:constants.bzl", "MACOS_MINIMUM_OS_VERSION")
+load("//flutter/private:macos_one_cpu.bzl", "MACOS_ONE_CPU_ATTR")
+load("//flutter/private:validation.bzl", "warn_minimum_os_version_mismatch")
 
 visibility(["//flutter/..."])
 
@@ -132,7 +136,6 @@ def _macos_framework_assemble_inputs(
         flutter_assets,
         prepared_binary,
         prepared_plist,
-        stage_dir,
         framework_zip,
         split_kernel):
     """Builds the assemble action's inputs and args, including debug kernel inputs.
@@ -156,8 +159,6 @@ def _macos_framework_assemble_inputs(
         prepared_plist.path,
         "--assets",
         flutter_assets.path,
-        "--output-dir",
-        stage_dir,
         "--output-zip",
         framework_zip.path,
     ]
@@ -202,17 +203,14 @@ def _flutter_macos_framework_impl(ctx):
     the versioned layout travels between actions ONLY as the deterministic
     `App.framework.zip` below — never as a tree artifact. Every consumer
     extracts it locally with the rules' own tools (`extractFrameworkZip` in
-    `macho_edit.dart`, used directly and via `xtool_pack.dart`), which
+    `macho_edit.dart`), which
     recreate the `Versions/Current`, `App`, and `Resources` symlinks exactly.
 
-    The assembly runs in `<App.framework.zip>.stage`, a staging directory that
-    the assemble step clears before every run. That directory is deliberately
-    not a declared output, so Bazel neither owns nor forwards it; the tool
-    removes `App.framework` (or `--output-dir` itself when it ends in
-    `.framework`) before it copies anything, including stale files, directories
-    and symlinks at any depth. `App.framework.zip` therefore holds exactly the
-    current action inputs even when the action runs unsandboxed or a cache
-    replays an earlier result.
+    The assemble step writes `App.framework.zip` straight from the action's
+    inputs (the binary, `Info.plist`, the asset tree with its links followed,
+    the snapshots and the version links), with no framework directory on disk,
+    so the zip holds exactly the current inputs even when the action runs
+    unsandboxed or a cache replays an earlier result.
 
     Returning `AppleBundleInfo(archive = framework_zip)` causes rules_apple's
     `macos_additional_contents_partial` to merge `App.framework.zip` via
@@ -227,11 +225,26 @@ def _flutter_macos_framework_impl(ctx):
     bundle. The zip's inputs no longer include the kernel, so a Dart edit
     does not rebuild it. A release or profile build ignores the attribute.
     """
+    apple_backend_flag_error(ctx)
     app_info = ctx.attr.application[FlutterApplicationInfo]
-    flutter_sdk_info = ctx.toolchains["@rules_flutter//flutter:toolchain_type"].flutter_sdk_info
+    flutter_toolchain = ctx.toolchains["@rules_flutter//flutter:toolchain_type"]
+    if not flutter_toolchain:
+        # Optional only so that the `--macos_cpus` check comes first; the
+        # application needs the toolchain in this configuration as well.
+        fail(("%s: no Flutter toolchain builds Dart code for this macOS CPU type on an execution " +
+              "platform of this build. Build the app on a Mac of that CPU type, or register an " +
+              "execution platform of it. See the macOS section of the rules_flutter README.") % ctx.label)
+    flutter_sdk_info = flutter_toolchain.flutter_sdk_info
     is_debug = app_info.is_debug
     flutter_assets = app_info.flutter_assets
-    minimum_os_version = ctx.attr.minimum_os_version
+    minimum_os_version = ctx.attr.minimum_os_version or MACOS_MINIMUM_OS_VERSION
+    warn_minimum_os_version_mismatch(
+        ctx,
+        "flutter_macos_app",
+        "flutter_macos_framework",
+        app_info,
+        minimum_os_version,
+    )
     target_arch = apple_support.target_arch_from_rule_ctx(ctx)
     stub_arch = "arm64" if target_arch == "arm64" else "x86_64"
 
@@ -239,14 +252,12 @@ def _flutter_macos_framework_impl(ctx):
     # for `AppleBundleInfo.archive` so `rules_apple`'s `bundletool` preserves
     # the `Versions/Current`, `App`, and `Resources` symlinks. The zip sits
     # directly under this target's directory so two apps in one package never
-    # share an output. The assembly staging directory is deliberately NOT a
-    # declared output: a tree artifact carrying the version links must never
-    # reach a consumer, because Bazel's input staging materializes directory
-    # symlinks as real directories (see the rule docstring). It is a staging
-    # directory the assemble step clears before every run, so `outputs` stays
-    # `[framework_zip]` and no stale stage content can enter the zip.
+    # share an output. The assemble step writes it straight from the inputs,
+    # with no framework directory on disk: a tree artifact carrying the version
+    # links must never reach a consumer, because Bazel's input staging
+    # materializes directory symlinks as real directories (see the rule
+    # docstring), and a staged copy cost a second write of every file.
     framework_zip = ctx.actions.declare_file("%s/App.framework.zip" % ctx.label.name)
-    stage_dir = framework_zip.path + ".stage"
     prepared_binary = _prepare_macos_framework_binary(
         ctx,
         app_info,
@@ -265,7 +276,6 @@ def _flutter_macos_framework_impl(ctx):
         flutter_assets,
         prepared_binary,
         prepared_plist,
-        stage_dir,
         framework_zip,
         ctx.attr.split_debug_kernel,
     )
@@ -302,13 +312,6 @@ def _flutter_macos_framework_impl(ctx):
             deps = [],
             framework_imports = [framework_zip],
         ),
-        FlutterDarwinFrameworkInfo(
-            framework_name = "App",
-            framework_files = depset([framework_zip]),
-            framework_dir = framework_zip.path,
-            headers = depset(),
-            is_dynamic = True,
-        ),
     ]
 
 flutter_macos_framework = rule(
@@ -316,6 +319,7 @@ flutter_macos_framework = rule(
     attrs = dicts.add(
         apple_support.platform_constraint_attrs(),
         {
+            "_apple_backend": apple_backend_flag_attr(),
             "allow_non_macho": attr.string_list(
                 doc = "Explicit allow-list of binary or framework names allowed to pass through unpatched when they are not 64-bit or universal Mach-O binaries. A 64-bit or universal Mach-O binary is always patched (and stripped when requested); patch failures are errors even for allowed names.",
                 default = [],
@@ -326,8 +330,8 @@ flutter_macos_framework = rule(
                 providers = [FlutterApplicationInfo],
             ),
             "minimum_os_version": attr.string(
-                doc = "Minimum macOS deployment target version.",
-                default = MACOS_MINIMUM_OS_VERSION,
+                doc = "Minimum macOS deployment target version. Defaults to `MACOS_MINIMUM_OS_VERSION` when empty.",
+                default = "",
             ),
             "split_debug_kernel": attr.bool(
                 doc = "Leave the debug (JIT) `kernel_blob.bin` out of `App.framework.zip`, so a Dart edit does not rebuild the zip. The bundle must then carry a `flutter_macos_kernel_blob` target at `Frameworks/App.framework/Versions/A/Resources/flutter_assets`, or the app has no Dart code. Ignored by a release or profile build. `flutter_macos_app` sets it on the `rules_apple` backend.",
@@ -339,18 +343,23 @@ flutter_macos_framework = rule(
                 cfg = "exec",
                 doc = "The `macho_edit` host tool validating and patching Mach-O binaries.",
             ),
+            "_macos_one_cpu": MACOS_ONE_CPU_ATTR,
         },
     ),
+    # Optional, so that `--macos_cpus=x86_64,arm64` (rules_apple configures
+    # the bundle for the first CPU type) on an Apple silicon Mac reaches the
+    # `application` edge and fails there with the reason
+    # (`macos_one_cpu.bzl`), not with "No matching toolchains" for this
+    # target. The application needs the toolchain in the same configuration.
     toolchains = [
-        "@rules_flutter//flutter:toolchain_type",
+        config_common.toolchain_type("@rules_flutter//flutter:toolchain_type", mandatory = False),
         config_common.toolchain_type("@rules_dart//dart:exec_tools_toolchain_type", mandatory = False),
     ],
     doc = (
         "Assembles the Flutter AOT dylib and assets into App.framework for macOS. " +
-        "The framework is assembled in a staging directory beside the zip " +
-        "(`<App.framework.zip>.stage`) that every run clears before use, so the " +
-        "shipped zip always holds exactly the current inputs; the staging tree " +
-        "is not an output and never reaches a consumer."
+        "The framework is written as `App.framework.zip` straight from the inputs, " +
+        "with no framework directory on disk, so the zip always holds exactly the " +
+        "current inputs."
     ),
 )
 
@@ -406,6 +415,7 @@ flutter_macos_kernel_blob = rule(
             mandatory = True,
             providers = [FlutterApplicationInfo],
         ),
+        "_macos_one_cpu": MACOS_ONE_CPU_ATTR,
     },
     doc = (
         "The debug kernel as `kernel_blob.bin`, for a `flutter_macos_framework` " +
@@ -421,9 +431,9 @@ def _flutter_macos_native_libs_impl(ctx):
     """Stages native .dylib files flat, for bundling via additional_contents.
 
     Includes both the legacy `native_libs` set (from `native_deps`-style
-    FFI cc_library targets) and the `bundled_code_assets`, the
-    `dart_code_asset` libraries (on macOS no build hook runs yet, so none
-    comes from a hook).
+    FFI cc_library targets) and the `bundled_code_assets`: the bundle
+    directory of the app's native-assets manifest, which holds every library
+    a build hook built and every `dart_code_asset` library of the closure.
     rules_apple's `additional_contents = {target: "Frameworks"}` machinery
     code-signs the dylibs as part of the outer `macos_application` build —
     no bespoke codesign action needed here.
@@ -444,13 +454,28 @@ def _flutter_macos_native_libs_impl(ctx):
     output.
 
     Two different libraries with the same basename would overwrite one another
-    there, so that fails the build and names both.
+    there, so that fails the build and names both. The names in the code-asset
+    directory are known only when the action runs, so `macho_edit` checks
+    those: the manifest action has already refused two code assets with one
+    name (naming both packages), and `macho_edit` refuses a code asset whose
+    name a different `native_libs` library has.
+
+    A `native_libs` library is retagged for `minimum_os_version`, as before. A
+    code asset keeps the platform and lowest OS it was built with (a build
+    hook builds for the app's lowest OS, `--macos_minimum_os`, which
+    rules_apple sets from the app's), and gets the install name
+    `@rpath/<file>`.
     """
     app_info = ctx.attr.application[FlutterApplicationInfo]
 
+    # The code-asset bundle directory, whose files only the action lists; a
+    # provider made by another rule may still give libraries by name.
+    code_assets = app_info.bundled_code_assets
+    code_asset_dirs = [code_assets.directory] if code_assets.directory else []
+
     # One library can arrive by both routes; the same path is the same library.
     libs_by_path = {}
-    for lib in app_info.native_libs + app_info.bundled_code_assets:
+    for lib in app_info.native_libs + code_assets.libraries:
         libs_by_path[lib.path] = lib
 
     libs_by_basename = {}
@@ -472,7 +497,7 @@ def _flutter_macos_native_libs_impl(ctx):
             )
         libs_by_basename[lib.basename] = lib
 
-    if not libs_by_basename:
+    if not libs_by_basename and not code_asset_dirs:
         return [DefaultInfo(files = depset())]
 
     minimum_os_version = ctx.attr.minimum_os_version
@@ -488,6 +513,10 @@ def _flutter_macos_native_libs_impl(ctx):
     for allowed in ctx.attr.allow_non_macho:
         args.add("--allow-non-macho")
         args.add(allowed)
+    for code_asset_dir in code_asset_dirs:
+        # The path, not the File: `Args.add` refuses a directory, and
+        # `add_all` would expand it into its files.
+        args.add("--code-assets-dir", code_asset_dir.path)
     args.add("--output-dir")
     args.add(staged.path)
     for basename, lib in libs_by_basename.items():
@@ -497,7 +526,7 @@ def _flutter_macos_native_libs_impl(ctx):
         executable = ctx.executable._macho_edit,
         arguments = [args],
         inputs = depset(
-            direct = list(libs_by_basename.values()) + [ctx.executable._macho_edit],
+            direct = list(libs_by_basename.values()) + code_asset_dirs + [ctx.executable._macho_edit],
         ),
         outputs = [staged],
         mnemonic = "FlutterMacOSNativeLibs",
@@ -528,12 +557,14 @@ flutter_macos_native_libs = rule(
             cfg = "exec",
             doc = "The `macho_edit` host tool validating and patching Mach-O binaries.",
         ),
+        "_macos_one_cpu": MACOS_ONE_CPU_ATTR,
     },
+    # Optional, as on flutter_macos_framework.
     toolchains = [
-        "@rules_flutter//flutter:toolchain_type",
+        config_common.toolchain_type("@rules_flutter//flutter:toolchain_type", mandatory = False),
         config_common.toolchain_type("@rules_dart//dart:exec_tools_toolchain_type", mandatory = False),
     ],
-    doc = "Stages native .dylib files under their basenames for macOS bundling via additional_contents.",
+    doc = "Stages native .dylib files and the app's code-asset libraries under their basenames for macOS bundling via additional_contents.",
 )
 
 # -- flutter_macos_privacy_manifests (xcprivacy bundling) ---------------------
@@ -567,6 +598,7 @@ flutter_macos_privacy_manifests = rule(
             mandatory = True,
             providers = [FlutterApplicationInfo],
         ),
+        "_macos_one_cpu": MACOS_ONE_CPU_ATTR,
     },
     doc = "Extracts plugin `PrivacyInfo.xcprivacy` files for macOS bundling via additional_contents.",
 )

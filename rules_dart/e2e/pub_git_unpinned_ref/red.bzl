@@ -4,7 +4,8 @@ A git source is pinned only by its full 40-hex commit SHA: a branch name
 would track a moving ref, so the spoke must fail before cloning anything.
 """
 
-load("@rules_dart//dart/pub:pub_lock_package.bzl", "pub_lock_git_package")
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:pub_lock_package.bzl", "pub_lock_git_package")
 
 visibility("private")
 

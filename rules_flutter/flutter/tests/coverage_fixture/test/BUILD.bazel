@@ -1,0 +1,18 @@
+load("//flutter:defs.bzl", "flutter_test")
+
+flutter_test(
+    name = "cov_flutter_test",
+    package_name = "cov_fixture_test",
+    main = "test/main_test.dart",
+    tags = ["manual"],
+    visibility = ["//flutter/tests:__pkg__"],
+    deps = [
+        "//flutter/tests/coverage_fixture/plugin:cov_plugin",
+        "//flutter/tests/flutter_test_analyze_fixture/fake_test_api",
+    ],
+)
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

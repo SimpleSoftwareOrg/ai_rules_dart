@@ -36,3 +36,11 @@ dart_analysis_test(
         ":modular_dbg_assert_flutter_test",
     ],
 )
+
+exports_files(
+    [
+        "BUILD.bazel",
+        "dbg_flutter_test.bzl",
+    ],
+    visibility = ["//flutter/tests:__pkg__"],
+)

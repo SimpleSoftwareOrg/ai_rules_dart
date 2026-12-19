@@ -709,17 +709,20 @@ def check_swiftpm_config_present(resolved, sha256_by_identity, build_files):
         return ""
     return "flutter.pub: {problems}; set `swift_package_resolved` first.".format(problems = "; ".join(problems))
 
-def read_ios_native_deps(content, label, hub_name):
-    """Read a hub's `ios_native_deps.json` into its product mapping.
+def read_ios_native_deps(content, label, hub_name, platform = "ios"):
+    """Read a hub's `ios_native_deps.json` into its product mapping for `platform`.
 
     The file is the hub's own output, so a missing, malformed or
     wrong-shaped file means a broken hub, never an empty mapping: every
-    failure names the hub and the file.
+    failure names the hub and the file. When `platform == "macos"` and
+    `macos_swift_package_product_deps` is present, that mapping is returned
+    instead of the iOS mapping.
 
     Args:
         content: The full text of the file that is being parsed.
         label: The file label, for messages.
         hub_name: The `flutter.pub` hub name, for messages.
+        platform: `"ios"` or `"macos"`.
 
     Returns:
         `struct(ok, error, product_deps)`: `product_deps` maps
@@ -758,6 +761,18 @@ def read_ios_native_deps(content, label, hub_name):
             ).format(hub = repr(hub_name), label = label),
             product_deps = {},
         )
+    if platform == "macos" and "macos_swift_package_product_deps" in data:
+        macos_deps = data["macos_swift_package_product_deps"]
+        if type(macos_deps) != "dict":
+            return struct(
+                ok = False,
+                error = (
+                    "flutter.pub hub {hub}: {label} has a non-object " +
+                    "`macos_swift_package_product_deps` field."
+                ).format(hub = repr(hub_name), label = label),
+                product_deps = {},
+            )
+        product_deps = macos_deps
     for key in product_deps:
         if type(key) != "string" or type(product_deps[key]) != "string":
             return struct(
@@ -806,26 +821,9 @@ pub_spoke_ios_native_deps_attr = attr.label(
 
 pub_spoke_plugin_native_deps_attr = attr.label(
     doc = "Target providing native Apple dependencies for this plugin spoke, " +
-          "from `flutter.pub(ios_plugin_deps = ...)`. When set, replaces " +
+          "from `flutter.pub(apple_plugin_deps = ...)`. When set, replaces " +
           "reading the plugin's lock entry, podspec or Package.swift.",
     default = None,
-)
-
-pub_spoke_podfile_lock_attr = attr.label(
-    doc = "Label of the hub's `ios_podfile_lock` file, named in messages and " +
-          "never read: set means CocoaPods mode, where the plugin's pods come " +
-          "from `ios_pods`. Unset (the default) means SwiftPM mode.",
-    allow_single_file = True,
-    default = None,
-)
-
-pub_spoke_ios_pods_attr = attr.string(
-    doc = "In CocoaPods mode, this plugin's own slice of `ios_podfile_lock`: " +
-          "JSON `{\"kept\": [pod], \"pods\": {pod: resolution}}`, the pods " +
-          "its lock entries depend on, each resolved as the hub resolves it. " +
-          "Empty when the lock lists no pod for the package. Only a change to " +
-          "this slice refetches the spoke, not every `Podfile.lock` edit.",
-    default = "",
 )
 
 pub_spoke_swiftpm_own_attr = attr.string(
@@ -835,6 +833,27 @@ pub_spoke_swiftpm_own_attr = attr.string(
           "the privacy manifests those bundles hold leave the plugin's loose `apple_privacy_files`. " +
           "Empty (the default) for a plugin without `own`: the spoke does not change.",
     default = "",
+)
+
+pub_spoke_has_swiftpm_model_attr = attr.bool(
+    doc = "Whether the `flutter.pub` hub sets `swiftpm_model` or the root module declares a matching " +
+          "`flutter.swiftpm_model` tag. Used to emit a missing-model notice when an iOS `Package.swift` " +
+          "plugin has no `swiftpm_model`, and to fail analysis when a pods-only plugin with pod " +
+          "dependencies is built under `swiftpm_model` without `apple_model`.",
+    default = False,
+)
+
+pub_spoke_swiftpm_own_macos_attr = attr.string(
+    doc = "From a `swiftpm_model_macos.json` with `plugins.<name>.own` (schema 2): JSON " +
+          "`{\"own\": <the plugin's own package>, \"root\": <the plugin's SwiftPM directory>}`. " +
+          "Empty (the default) when absent.",
+    default = "",
+)
+
+pub_spoke_has_swiftpm_model_macos_attr = attr.bool(
+    doc = "Whether the `flutter.pub` hub sets `swiftpm_model_macos` or the root module declares a matching " +
+          "macOS `flutter.swiftpm_model` tag.",
+    default = False,
 )
 
 def pub_spoke_swiftpm_rule_attrs(attrs):
@@ -848,19 +867,26 @@ def pub_spoke_swiftpm_rule_attrs(attrs):
 
     Returns:
         The same dict with `package_resolved`, `package_sha256`,
-        `ios_native_deps`, `plugin_native_deps`, `podfile_lock` and
-        `ios_pods` added.
+        `ios_native_deps`, `plugin_native_deps`, `swiftpm_own`,
+        `has_swiftpm_model`, `swiftpm_own_macos` and `has_swiftpm_model_macos` added.
     """
     attrs["package_resolved"] = pub_spoke_package_resolved_attr
     attrs["package_sha256"] = pub_spoke_package_sha256_attr
     attrs["ios_native_deps"] = pub_spoke_ios_native_deps_attr
     attrs["plugin_native_deps"] = pub_spoke_plugin_native_deps_attr
-    attrs["podfile_lock"] = pub_spoke_podfile_lock_attr
-    attrs["ios_pods"] = pub_spoke_ios_pods_attr
     attrs["swiftpm_own"] = pub_spoke_swiftpm_own_attr
+    attrs["has_swiftpm_model"] = pub_spoke_has_swiftpm_model_attr
+    attrs["swiftpm_own_macos"] = pub_spoke_swiftpm_own_macos_attr
+    attrs["has_swiftpm_model_macos"] = pub_spoke_has_swiftpm_model_macos_attr
     return attrs
 
-def pub_spoke_swiftpm_attrs(pub_tag, include_ios_native_deps = False, plugin_name = ""):
+def pub_spoke_swiftpm_attrs(
+        pub_tag,
+        include_ios_native_deps = False,
+        plugin_name = "",
+        has_standalone_swiftpm_model = False,
+        apple_plugin_deps = None,
+        has_standalone_swiftpm_model_macos = False):
     """The SwiftPM repository arguments every pub spoke receives.
 
     A pub spoke gets constant labels: the hub's resolved file and checksum
@@ -878,12 +904,17 @@ def pub_spoke_swiftpm_attrs(pub_tag, include_ios_native_deps = False, plugin_nam
             `ios_native_deps.json` label. The extension passes True for
             every pub spoke; a tag that itself declares
             `swift_package_product_deps` also gets it.
-        plugin_name: The pub package name to look up in `ios_plugin_deps`.
+        plugin_name: The pub package name to look up in `apple_plugin_deps`.
+        has_standalone_swiftpm_model: Whether the root module declares a
+            `flutter.swiftpm_model` tag covering this hub's lock.
+        apple_plugin_deps: Optional pre-resolved plugin-deps dict (for example
+            after resolving `apple_plugin_deps` / deprecated `ios_plugin_deps`).
+        has_standalone_swiftpm_model_macos: Whether the root module declares a
+            macOS `flutter.swiftpm_model` tag covering this hub's lock.
 
     Returns:
-        `struct(package_resolved, package_sha256[, podfile_lock][, ios_native_deps][, plugin_deps])`:
-        the resolved label, the checksum-file label, the CocoaPods lock
-        label when the tag declares one or native deps are requested, the
+        `struct(package_resolved, package_sha256[, ios_native_deps][, plugin_deps])`:
+        the resolved label, the checksum-file label, the
         native-deps-file label when requested, and the plugin's mapped
         native dependency label. Each is None when unset; the native-deps
         label is constant for every spoke of a named hub.
@@ -891,19 +922,23 @@ def pub_spoke_swiftpm_attrs(pub_tag, include_ios_native_deps = False, plugin_nam
     resolved = pub_tag.swift_package_resolved
     hub_name = pub_tag.name if hasattr(pub_tag, "name") else ""
     include_native_deps = include_ios_native_deps or hasattr(pub_tag, "swift_package_product_deps")
-    include_plugin = plugin_name != "" or hasattr(pub_tag, "ios_plugin_deps")
+    plugin_deps_map = (
+        apple_plugin_deps if apple_plugin_deps != None else getattr(pub_tag, "apple_plugin_deps", None) or getattr(pub_tag, "ios_plugin_deps", {})
+    )
+    include_plugin = plugin_name != "" or apple_plugin_deps != None or hasattr(pub_tag, "apple_plugin_deps") or hasattr(pub_tag, "ios_plugin_deps")
     sha256 = ("@%s//:swift_package_sha256.json" % hub_name) if (hub_name and resolved != None) else None
     out = {
         "package_resolved": resolved,
         "package_sha256": sha256,
     }
-    if hasattr(pub_tag, "ios_podfile_lock") or include_native_deps:
-        out["podfile_lock"] = pub_tag.ios_podfile_lock if hasattr(pub_tag, "ios_podfile_lock") else None
     if include_native_deps:
         out["ios_native_deps"] = ("@%s//:ios_native_deps.json" % hub_name) if hub_name else None
+    if include_ios_native_deps:
+        out["has_swiftpm_model"] = bool(getattr(pub_tag, "swiftpm_model", None)) or bool(has_standalone_swiftpm_model)
+        out["has_swiftpm_model_macos"] = bool(getattr(pub_tag, "swiftpm_model_macos", None)) or bool(has_standalone_swiftpm_model_macos)
     if include_plugin:
         out["plugin_deps"] = (
-            pub_tag.ios_plugin_deps.get(plugin_name) if hasattr(pub_tag, "ios_plugin_deps") and plugin_name else None
+            plugin_deps_map.get(plugin_name) if plugin_deps_map and plugin_name else None
         )
     return struct(**out)
 

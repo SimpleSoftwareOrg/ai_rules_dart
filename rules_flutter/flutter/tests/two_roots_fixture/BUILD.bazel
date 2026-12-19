@@ -15,3 +15,8 @@ flutter_library(
         "//flutter/tests/two_roots_fixture/b:split",
     ],
 )
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

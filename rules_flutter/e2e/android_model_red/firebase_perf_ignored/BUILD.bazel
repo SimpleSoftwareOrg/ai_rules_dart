@@ -1,0 +1,5 @@
+load("@red_firebase_perf_ignored//:defs.bzl", "flutter_android_app")
+
+flutter_android_app(
+    name = "app",
+)

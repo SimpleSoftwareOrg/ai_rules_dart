@@ -1,13 +1,16 @@
 """Analysis tests for `flutter_drive_test`: its shape, its required inputs, its tags and the iOS leg."""
 
-load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
+load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("//flutter:android.bzl", "flutter_drive_test")
 load(
     "//flutter:ios.bzl",
+    "flutter_ios_simulator_debug_app",
     "ios_sim_debug_app",
     ios_flutter_drive_test = "flutter_drive_test",
 )
+load("//flutter/private:flutter_drive_test.bzl", "flutter_drive_test_error")
 load("//flutter/private/android_model:rules.bzl", "RdfApkInfo")
+load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
 visibility(["//flutter/tests/..."])
 
@@ -37,7 +40,7 @@ _app_stub = rule(
 )
 
 def _ios_app_stub_impl(ctx):
-    """Stands in for `ios_sim_debug_app`: one `.ipa` in `DefaultInfo`.
+    """Stands in for `flutter_ios_simulator_debug_app`: one `.ipa` in `DefaultInfo`.
 
     Args:
         ctx: The rule context.
@@ -114,11 +117,20 @@ def _shape_test_impl(ctx):
         asserts.false(env, p.startswith("/"), "host path in runfiles: %s" % p)
     exec_reqs = target[testing.ExecutionInfo].requirements
     asserts.true(env, "no-sandbox" in exec_reqs, "expected no-sandbox in ExecutionInfo")
+    asserts.equals(
+        env,
+        ctx.attr.expected_android_package,
+        target[RunEnvironmentInfo].environment["FLUTTER_DRIVE_ANDROID_PACKAGE"],
+    )
     return analysistest.end(env)
 
 _shape_test = analysistest.make(
     _shape_test_impl,
     attrs = {
+        "expected_android_package": attr.string(
+            default = "com.example.drive",
+            doc = "Expected `FLUTTER_DRIVE_ANDROID_PACKAGE` environment value.",
+        ),
         "expected_driver_suffixes": attr.string_list(
             doc = "Runfile suffixes expected from the `driver` input; defaults to `[]`.",
         ),
@@ -248,6 +260,20 @@ _not_android_app_test = analysistest.make(
     doc = "Verifies that passing a non-Android target to `app` fails analysis naming `app`.",
 )
 
+def _both_packages_test_impl(ctx):
+    """Checks that setting both `android_package` and `package_name` fails analysis."""
+    env = analysistest.begin(ctx)
+    asserts.expect_failure(env, "android_package")
+    asserts.expect_failure(env, "package_name")
+    asserts.expect_failure(env, "not both")
+    return analysistest.end(env)
+
+_both_packages_test = analysistest.make(
+    _both_packages_test_impl,
+    expect_failure = True,
+    doc = "Verifies that passing both `android_package` and `package_name` fails analysis.",
+)
+
 def _tags_size_test_impl(ctx):
     """Checks that Android `size` is `large`, `tags` keeps caller tags + `manual`, and OS is unrestricted.
 
@@ -296,8 +322,13 @@ def _declare_drive_fixtures(name):
         srcs = [":" + name + "_ios_app_stub"],
         tags = ["manual"],
     )
-    ios_sim_debug_app(
+    flutter_ios_simulator_debug_app(
         name = name + "_ios_sim_app",
+        app = ":" + name + "_ios_app_stub",
+        tags = ["manual"],
+    )
+    ios_sim_debug_app(
+        name = name + "_legacy_ios_sim_app",
         app = ":" + name + "_ios_app_stub",
         tags = ["manual"],
     )
@@ -305,7 +336,12 @@ def _declare_drive_fixtures(name):
         name = name + "_ios",
         app = ":" + name + "_ios_sim_app",
         driver = ":" + name + "_driver_stub",
-        package_name = "com.example.drive",
+        android_package = "com.example.drive",
+    )
+    ios_flutter_drive_test(
+        name = name + "_ios_legacy_sim",
+        app = ":" + name + "_legacy_ios_sim_app",
+        driver = ":" + name + "_driver_stub",
     )
     ios_flutter_drive_test(
         name = name + "_ios_stub_direct",
@@ -316,25 +352,38 @@ def _declare_drive_fixtures(name):
         name = name + "_ok",
         app = ":" + name + "_app_stub",
         driver = ":" + name + "_driver_stub",
-        package_name = "com.example.drive",
+        android_package = "com.example.drive",
         tags = ["extra"],
+    )
+    flutter_drive_test(
+        name = name + "_legacy_package",
+        app = ":" + name + "_app_stub",
+        driver = ":" + name + "_driver_stub",
+        package_name = "com.example.legacy",
+    )
+    flutter_drive_test(
+        name = name + "_both_packages",
+        app = ":" + name + "_app_stub",
+        driver = ":" + name + "_driver_stub",
+        android_package = "com.example.new",
+        package_name = "com.example.old",
     )
     flutter_drive_test(
         name = name + "_script",
         app = ":" + name + "_app_stub",
         driver = "lib/language_version_main.dart",
-        package_name = "com.example.drive",
+        android_package = "com.example.drive",
     )
     flutter_drive_test(
         name = name + "_no_driver",
         app = ":" + name + "_app_stub",
-        package_name = "com.example.drive",
+        android_package = "com.example.drive",
     )
     flutter_drive_test(
         name = name + "_bad_app",
         app = ":" + name + "_not_android",
         driver = ":" + name + "_driver_stub",
-        package_name = "com.example.drive",
+        android_package = "com.example.drive",
     )
 
 def _declare_ios_drive_tests(name):
@@ -348,6 +397,14 @@ def _declare_ios_drive_tests(name):
         target_under_test = ":" + name + "_ios",
         name_of_test = name + "_ios",
         expected_bundle_id = "com.example.drive",
+        expected_driver_suffixes = ["_driver_stub"],
+        size = "small",
+    )
+    _ios_shape_test(
+        name = name + "_ios_legacy_sim_shape",
+        target_under_test = ":" + name + "_ios_legacy_sim",
+        name_of_test = name + "_ios_legacy_sim",
+        expected_bundle_id = "",
         expected_driver_suffixes = ["_driver_stub"],
         size = "small",
     )
@@ -377,6 +434,15 @@ def _declare_ios_drive_tests(name):
         size = "small",
     )
 
+def _rejects_ios_attr_test_impl(ctx):
+    env = unittest.begin(ctx)
+    err = flutter_drive_test_error({"ios": True})
+    asserts.true(env, err != None and "`ios`" in err, err)
+    asserts.equals(env, None, flutter_drive_test_error({"bundle_id": "com.example.app"}))
+    return unittest.end(env)
+
+_rejects_ios_attr_test = unittest.make(_rejects_ios_attr_test_impl)
+
 def flutter_drive_test_test_suite(name):
     """Declares the fixtures and analysis tests for `flutter_drive_test`.
 
@@ -396,6 +462,19 @@ def flutter_drive_test_test_suite(name):
         target_under_test = ":" + name + "_script",
         name_of_test = name + "_script",
         expected_driver_suffixes = ["language_version_main.dart", "_script_driver.dill"],
+        size = "small",
+    )
+    _shape_test(
+        name = name + "_legacy_package_shape",
+        target_under_test = ":" + name + "_legacy_package",
+        name_of_test = name + "_legacy_package",
+        expected_android_package = "com.example.legacy",
+        expected_driver_suffixes = ["_driver_stub"],
+        size = "small",
+    )
+    _both_packages_test(
+        name = name + "_both_packages_fail",
+        target_under_test = ":" + name + "_both_packages",
         size = "small",
     )
     declared = native.existing_rule(name + "_ok")
@@ -418,14 +497,19 @@ def flutter_drive_test_test_suite(name):
         size = "small",
     )
     _declare_ios_drive_tests(name)
+    small_unittest_suite(name + "_unit", _rejects_ios_attr_test)
     native.test_suite(
         name = name,
         tests = [
+            ":" + name + "_unit",
             ":" + name + "_shape",
             ":" + name + "_script_shape",
+            ":" + name + "_legacy_package_shape",
+            ":" + name + "_both_packages_fail",
             ":" + name + "_missing_driver",
             ":" + name + "_not_android_app",
             ":" + name + "_ios_shape",
+            ":" + name + "_ios_legacy_sim_shape",
             ":" + name + "_ios_stub_shape",
             ":" + name + "_ios_tags",
             ":" + name + "_ios_stub_tags",

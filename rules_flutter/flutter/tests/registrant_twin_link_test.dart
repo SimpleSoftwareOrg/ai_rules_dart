@@ -21,11 +21,15 @@ bool _holdsUri(String envVar) {
 }
 
 void main() {
-  test('the plain link does not hold the registrant URI', () {
-    expect(_holdsUri('PLAIN_DILL'), isFalse);
+  test('the plain link holds the constant registrant URI', () {
+    expect(_holdsUri('PLAIN_DILL'), isTrue);
   });
 
-  test('the link over the twin holds the constant registrant URI', () {
-    expect(_holdsUri('SWAPPED_DILL'), isTrue);
+  test('the flavored link holds the constant registrant URI', () {
+    expect(_holdsUri('FLAVOR_DILL'), isTrue);
+  });
+
+  test('a closure without flutter does not hold the registrant URI', () {
+    expect(_holdsUri('OTHER_DILL'), isFalse);
   });
 }

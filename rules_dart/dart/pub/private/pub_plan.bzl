@@ -37,7 +37,7 @@ Git packages have no API: they are cloned and read the same way.
 
 load("//dart/private:download.bzl", "pinned_download")
 load("//dart/pub/private:pinned_sources.bzl", "git_materialize", "git_transport_fetch", "pinned_source_error")
-load("//dart/pub/private:pub_lock_package.bzl", "archive_fetch_error", "trim_gzip_trailing_nulls")
+load("//dart/pub/private:pub_lock_package.bzl", "archive_fetch_error", "trim_pub_archive_padding")
 load("//dart/pub/private:pub_scan.bzl", "run_pub_archive_scans")
 load("//dart/pub/private:pub_scc_facts.bzl", "scope_pubspec_path")
 load("//dart/pub/private:pubspec_data.bzl", "pubspec_deps", "pubspec_sdk_constraint")
@@ -420,10 +420,7 @@ def _fetch_fallback_archives(ctx, hosted_fallback):
     for s in started:
         if not s.token.wait().success:
             fail(archive_fetch_error(s.name, s.version, s.url, s.listing, s.version_document))
-        raw = ctx.read(s.archive, watch = "no")
-        trimmed = trim_gzip_trailing_nulls(raw)
-        if trimmed != raw:
-            ctx.file(s.archive, trimmed, executable = False)
+        trim_pub_archive_padding(ctx, s.archive)
         pending.append(s)
     return pending
 

@@ -1,4 +1,4 @@
-load("@rules_dart//dart:defs.bzl", "dart_binary")
+load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_test")
 
 alias(
     name = "leaf",
@@ -50,4 +50,18 @@ dart_binary(
         ":leaf",
         ":mid",
     ],
+)
+
+# RED: a dependency library (`//bad_lib`) imports `package:leaf` without
+# declaring it; caught during module compile on linked executables and tests.
+dart_binary(
+    name = "lib_user",
+    main = "lib_user.dart",
+    deps = ["//bad_lib"],
+)
+
+dart_test(
+    name = "lib_test",
+    main = "lib_test.dart",
+    deps = ["//bad_lib"],
 )

@@ -1,6 +1,29 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
 load("//flutter:defs.bzl", "flutter_test")
 load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
 load("//flutter/tests:layering_test.bzl", "layering_on_test")
+
+# Used by `unused_inputs_test` to pin `flutter_kernel_module`'s `direct_package_records`
+# narrowing: `mid` depends on `leaf`, so `:top` sees `mid` (not `leaf`) in `--record`
+# while `:top_optout` (`-dart_layering_check`) still sees `leaf`.
+dart_library(
+    name = "top",
+    package_name = "layering_fixture",
+    srcs = ["lib/own.dart"],
+    tags = ["manual"],
+    visibility = ["//flutter/tests:__pkg__"],
+    deps = ["//flutter/tests/layering_fixture/mid"],
+)
+
+dart_library(
+    name = "top_optout",
+    package_name = "layering_fixture",
+    srcs = ["lib/own.dart"],
+    features = ["-dart_layering_check"],
+    tags = ["manual"],
+    visibility = ["//flutter/tests:__pkg__"],
+    deps = ["//flutter/tests/layering_fixture/mid"],
+)
 
 # `package:leaf` reaches the tests only through `mid`. `:bad_test` imports it
 # without declaring it, which the layering check refuses when the target
@@ -59,4 +82,9 @@ layering_on_test(
         "flutter/tests/layering_fixture/test/good_test.dart",
     ],
     target_under_test = ":good_test",
+)
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
 )

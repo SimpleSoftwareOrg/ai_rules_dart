@@ -17,8 +17,9 @@ rules that compile Dart code, bundle assets, and run tests.
     flagfiles and values, for `flutter_application.dart_defines`. Applications
     naming the same target share their debug modules.
 - `flutter_test`: Runs Flutter widget tests using the flutter_tester runtime.
-- `flutter_test_assets`: One `flutter_assets/` tree shared by the `flutter_test`s with nothing of
-    their own to bundle (`--@rules_flutter//flutter:test_assets`).
+- `flutter_test_assets`: One `flutter_assets/` tree shared by `flutter_test`s,
+    either per project automatically or via `flutter_test.test_assets` /
+    `--@rules_flutter//flutter:test_assets`.
 - `flutter_prebuilt_test`: Runs an already built test kernel under the same
     flutter_tester runtime, for custom compile pipelines that feed it a
     `flutter_test`'s output groups or their own kernel.
@@ -36,6 +37,9 @@ internally. They are exported for advanced use cases like custom pipelines.
     native code (ELF .so or Mach-O dylib).
 - `flutter_pub_packages`: Every package of a pub lock, for an app's
     `pub_packages`. A Flutter hub declares one as `@<hub>//packages`.
+- `flutter_apple_plist_values`: Substitutes `$(VAR)` / `${VAR}` placeholders in
+    an Apple `Info.plist` or `.entitlements` file for standalone `rules_apple`
+    targets (such as app extensions).
 
 ## Platform packaging
 
@@ -51,18 +55,19 @@ artifacts:
 
 load("@flutter_projects//:index.bzl", "PROJECTS")
 load("//flutter/private:flutter_aot_target.bzl", _flutter_aot_target = "flutter_aot_target")
-load("//flutter/private:flutter_application.bzl", _flutter_application = "flutter_application")
+load("//flutter/private:flutter_application.bzl", "flutter_application_error", _flutter_application = "flutter_application")
 load("//flutter/private:flutter_bundle.bzl", "project_pub_packages", _flutter_pub_packages = "flutter_pub_packages")
 load("//flutter/private:flutter_defines_files.bzl", _dart_defines = "dart_defines")
-load("//flutter/private:flutter_gen_l10n.bzl", "l10n_attach", "project_language_version", "project_license", "project_test_data")
+load("//flutter/private:flutter_gen_l10n.bzl", "l10n_attach", "project_language_version", "project_license", "project_pubspec_identity", "project_test_data")
 load("//flutter/private:flutter_integration_test.bzl", _flutter_integration_test = "flutter_integration_test")
 load("//flutter/private:flutter_kernel_target.bzl", _flutter_kernel_target = "flutter_kernel_target")
 load("//flutter/private:flutter_library.bzl", _flutter_library = "flutter_library")
 load("//flutter/private:flutter_native_library.bzl", _flutter_native_library = "flutter_native_library")
+load("//flutter/private:flutter_plist_values.bzl", _flutter_apple_plist_values = "flutter_apple_plist_values")
 load("//flutter/private:flutter_plugin.bzl", _flutter_plugin = "flutter_plugin")
 load("//flutter/private:flutter_prebuilt_test.bzl", _flutter_prebuilt_test = "flutter_prebuilt_test")
 load("//flutter/private:flutter_test.bzl", _flutter_test = "flutter_test")
-load("//flutter/private:flutter_test_assets.bzl", _flutter_test_assets = "flutter_test_assets")
+load("//flutter/private:flutter_test_assets.bzl", "project_test_assets", _flutter_test_assets = "flutter_test_assets")
 
 visibility("public")
 
@@ -71,10 +76,13 @@ flutter_aot_target = _flutter_aot_target
 def flutter_application(name, package_name = "", defines_files = None, define_flagfiles = None, **kwargs):
     """Compiles a Flutter application with stable package: URIs for hot reload.
 
-    Auto-derives `package_name` from the rule name if not explicitly set.
-    This ensures the kernel uses `package:<name>/main.dart` URIs instead of
-    sandbox `file:///` URIs, which is required for hot reload incremental
-    deltas to match the running application's library URIs.
+    `package_name` is the `name:` of the project's `pubspec.yaml`, as for
+    `flutter build`, and `default_flavor` its `flutter: default-flavor:`: in a
+    project of a `flutter.pub` lock whose `pubspec` is the package's own, both
+    are read from it, and a different value fails. Elsewhere `package_name`
+    defaults to the target's name. The kernel then uses
+    `package:<name>/main.dart` URIs instead of sandbox `file:///` URIs, which
+    hot reload needs to match the running application's library URIs.
 
     `pubspec` defaults to the package's `pubspec.yaml`: it says what the
     asset bundle holds, as it does for `flutter build`, and `pubspec_srcs`
@@ -87,14 +95,19 @@ def flutter_application(name, package_name = "", defines_files = None, define_fl
     their defines.
 
     Args:
-        name: Name of the `flutter_application` target; also the default Dart package name.
-        package_name: Dart package name (from pubspec.yaml). Defaults to name.
+        name: Name of the `flutter_application` target; the Dart package name
+            outside a project of a `flutter.pub` lock.
+        package_name: Dart package name. Defaults to the pubspec's `name:` in a
+            project of a `flutter.pub` lock (where another value fails), else to name.
         defines_files: Files of Dart environment defines in `.json` or `.env`
             format (see `dart_defines.srcs`).
         define_flagfiles: Files of already-spelled `-Dname=value` lines (see
             `dart_defines.flagfiles`).
         **kwargs: All other arguments forwarded to the underlying rule.
     """
+    err = flutter_application_error(name, kwargs)
+    if err:
+        fail(err)
     if defines_files or define_flagfiles:
         if kwargs.get("dart_defines"):
             fail("%s: set `dart_defines` or `defines_files`/`define_flagfiles`, not both" % name)
@@ -109,13 +122,15 @@ def flutter_application(name, package_name = "", defines_files = None, define_fl
         kwargs["dart_defines"] = ":" + name + "_dart_defines"
     if "pubspec" not in kwargs and native.glob(["pubspec.yaml"], allow_empty = True):
         kwargs["pubspec"] = "pubspec.yaml"
+    kwargs["package_name"] = package_name
+    project_pubspec_identity(name, kwargs, PROJECTS, flavor = "default_flavor")
     project_language_version(kwargs, PROJECTS)
     l10n_attach(name, kwargs, PROJECTS)
     project_license(kwargs, PROJECTS)
     project_pub_packages(kwargs)
+    kwargs["package_name"] = kwargs["package_name"] or name
     _flutter_application(
         name = name,
-        package_name = package_name or name,
         **kwargs
     )
 
@@ -159,6 +174,7 @@ def flutter_library(name, **kwargs):
     l10n_attach(name, kwargs, PROJECTS)
     _flutter_library(name = name, **kwargs)
 
+flutter_apple_plist_values = _flutter_apple_plist_values
 flutter_native_library = _flutter_native_library
 flutter_plugin = _flutter_plugin
 flutter_prebuilt_test = _flutter_prebuilt_test
@@ -177,9 +193,20 @@ def flutter_test(name, **kwargs):
     `flutter test` lets a test read the project; other project files a test
     reads by path go in `data`. `test_data = False` leaves those fixtures out
     (the test's `data` is then what it names); it defaults to True, which
-    makes a fixture edit rerun every test of the package. The `flutter_test_config.dart` nearest
+    makes a fixture edit rerun every test of the package. In such a package,
+    `package_name` defaults to the pubspec's `name:`, and a different value
+    fails (unless `pubspec` names another package's file); elsewhere it is
+    required. The `flutter_test_config.dart` nearest
     `main` joins `srcs` when `srcs` names none, and the test runs in the
     project's directory, as under `flutter test`.
+
+    In a project's own package, tests whose `pubspec` is `pubspec.yaml` with
+    matching `pubspec_srcs` and no `asset_transformers`, `build_name`,
+    `build_number`, or code assets share one hidden `flutter_test_assets` target
+    automatically (whose `NOTICES` holds the project's `pub_packages`, as stock
+    `flutter test` does, rather than each test's `deps` closure). Set
+    `test_assets` to name a `flutter_test_assets` target, or `test_assets = False`
+    to keep the test's own per-test bundle.
 
     A legacy macro over the `flutter_test` rule (the kind `bazel query`
     reports): its arguments are the rule's attributes, listed in the README
@@ -190,9 +217,17 @@ def flutter_test(name, **kwargs):
         **kwargs: The `flutter_test` rule's attributes (`main`, `srcs`,
             `deps`, `pubspec`, ...), forwarded to it.
     """
+    project_pubspec_identity(name, kwargs, PROJECTS)
     project_language_version(kwargs, PROJECTS)
     l10n_attach(name, kwargs, PROJECTS, always = True)
     project_license(kwargs, PROJECTS)
     project_test_data(kwargs, PROJECTS)
     project_pub_packages(kwargs)
-    _flutter_test(name = name, **kwargs)
+    project_test_assets(name, kwargs, PROJECTS)
+    if "module_deps" in kwargs:
+        fail("%s: `module_deps` is internal and cannot be set" % name)
+
+    # `module_deps` is internal: the rule's initializer sets it for a tracked test. Naming it next to a copy of
+    # `kwargs` keeps it out of the public API (`docs/public_api_test.py` excludes such keywords).
+    rule_kwargs = {k: v for k, v in kwargs.items()}
+    _flutter_test(name = name, module_deps = None, **rule_kwargs)

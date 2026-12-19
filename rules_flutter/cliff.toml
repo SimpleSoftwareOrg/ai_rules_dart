@@ -34,7 +34,10 @@ body = """
 No user-facing changes.
 {% endif %}
 """
-footer = ""
+footer = """
+
+What a release may change, and how a name is deprecated: [API stability](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/API-STABILITY.md).
+"""
 trim = false
 
 [git]

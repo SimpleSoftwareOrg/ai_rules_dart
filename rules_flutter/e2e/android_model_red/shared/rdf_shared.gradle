@@ -1,0 +1,3 @@
+// A script of the repository above the app, applied by its build (`apply from:`): //above's pin
+// records it (workspace_inputs), so a change of it makes the pin stale (e2e.yaml).
+ext.rdfShared = true

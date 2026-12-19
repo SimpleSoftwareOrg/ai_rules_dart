@@ -57,8 +57,58 @@ package with a hook failed the build or was declared away with
 - Cross-hook assets (`assetsForBuild`) are not passed between hooks.
 - A hook that needs a tool the C toolchain does not provide (CMake, cargo)
   fails in its own action, naming what it lacks.
-- On macOS and iOS hooks do not run yet, because nothing has run them on
-  macOS CI: a hook action there fails, naming the package. `sqlite3`,
-  `webcrypto` and `objective_c` keep their Bazel replacements on Apple OSes
-  only (`//dart/private:apple_hook_replacements.bzl`, rules_flutter's
-  `ext/objective_c`). This goes when build hooks are proven on macOS CI.
+- On a macOS host, hooks run for macOS targets (since 1.0.0, #424): the
+  generated compiler, archiver and linker export the Apple toolchain's
+  environment, and the hook action carries its Xcode version in its own
+  environment, so Bazel gives it that Xcode's `DEVELOPER_DIR` and `SDKROOT`
+  (as for its own Apple actions) and the version is part of the action key.
+  A library a hook links names itself `@rpath/<file name>` unless the hook
+  chose a relative name (`@loader_path/...`), so two runs give the same
+  file, and is built for the lowest OS of the app above it
+  (`--macos_minimum_os`, `--ios_minimum_os`, read through a transition). A
+  hook library that needs a newer OS than the app's explicit minimum fails
+  the build, naming the package, unless `dart_hook_minimum_os_check` is off
+  (#426). A Flutter macOS app carries the libraries in
+  `Contents/Frameworks` (since 1.0.0, #427): its manifest action copies every
+  bundled library into one directory, as for Linux, and fails, naming both
+  packages, when two different libraries have one file name; rules_flutter
+  copies that directory into the app, and rules_apple signs it. objective_c's
+  own hook builds its library there (since 1.0.0, #427).
+- For the iOS simulator hooks run too (since 1.0.0, #429): the hook gets the
+  SDK the C toolchain links for (`target_gnu_system_name` ending in
+  `-simulator`), not one guessed from the CPU. A Flutter iOS app embeds every
+  library as `Frameworks/<name>.framework`. A `dart_code_asset`'s library is a
+  File known at analysis and goes through rules_apple's framework import, as
+  before. A hook's libraries are named only in its `assets.json`, after the
+  action, and rules_apple groups imported framework files by a
+  `<name>.framework` path known at analysis, so they cannot go through the
+  import. Two ways were weighed: (A) declare the library names before the
+  build (in the pub hub or an attribute) and check them against `assets.json`,
+  or (B) build one tree, the app's `Frameworks` directory with a framework per
+  library, and copy it to the app root through `structured_resources` (an
+  `ios_application` has no `additional_contents`), as the split debug assets
+  go. B was taken: no name has to be declared, nobody can know them before
+  the hook runs, and the tree merges with the imported frameworks into one
+  `Frameworks`, which rules_apple signs as a whole (it signs every entry of
+  `Frameworks`, imported or not, for a device and for a signed simulator
+  build); each library keeps the hook's own platform and lowest OS, gets the
+  install name `@rpath/<name>.framework/<name>` and an Info.plist, and its
+  linker signature is recomputed, which is what a debug simulator app (not
+  signed by rules_apple) loads. The manifest action copies only the hook
+  libraries into its directory there (`--bundle-hook-libraries-only`) and
+  checks the framework names of both kinds together, naming both packages on
+  a clash; the tree action checks them against `native_deps` libraries. The
+  cost of B: nothing in the framework import carries the tree, so a
+  hand-written `ios_application` that does not copy it would build and fail
+  only when a library loads. A validation (`check-hook-frameworks`) fails
+  that build instead, naming the libraries, unless the target says
+  `hook_frameworks_embedded = True` (`flutter_ios_app` does). A
+  static library a hook returns fails the manifest action, naming the package.
+  Signed device builds with hook frameworks wait for device hooks (#430);
+  until then the device SDK refuses the hook, so B is unproven there.
+- For an iOS device (`iphoneos`) build hooks do not run yet, and link hooks do
+  not run for iOS at all: those actions fail, naming the package
+  (`_REFUSED_HOOK_SDKS`, `_REFUSED_LINK_HOOK_OSES` in `build_hooks.bzl`).
+  `sqlite3` and `webcrypto` keep their Bazel replacements on macOS and iOS
+  (`//dart/private:apple_hook_replacements.bzl`), and `objective_c` keeps
+  rules_flutter's `ext/objective_c` on iOS.

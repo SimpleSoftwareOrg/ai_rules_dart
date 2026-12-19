@@ -834,8 +834,20 @@ def generate_stable_package_config(packages, all_srcs, roots = None, scheme = ST
 
     index = package_index(packages)
     used = {name: True for name in (roots or {})}
+
+    # Files in one directory share all directory prefixes, so only one lookup
+    # per directory is needed unless an entry can match a `lib_root` itself
+    # (a directory File, an exact `index` match, or a file/dir named `lib`).
+    seen_dirs = {}
     for f in all_srcs:
-        name = package_for_index(f.short_path, index)
+        short_path = f.short_path
+        cut = short_path.rfind("/") + 1
+        if not f.is_directory and short_path[cut:] != "lib" and short_path not in index:
+            prefix = short_path[:cut]
+            if prefix in seen_dirs:
+                continue
+            seen_dirs[prefix] = True
+        name = package_for_index(short_path, index)
         if name != None:
             used[name] = True
 

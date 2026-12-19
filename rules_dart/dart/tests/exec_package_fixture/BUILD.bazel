@@ -7,11 +7,23 @@ something its `deps` contradict, is tagged `manual`, and is pinned by the error
 that names both sides.
 """
 
-load("//dart:defs.bzl", "dart_binary", "dart_library", "dart_package_metadata", "dart_test")
+load(
+    "//dart:defs.bzl",
+    "dart_binary",
+    "dart_js_binary",
+    "dart_library",
+    "dart_package_metadata",
+    "dart_test",
+    "dart_wasm_binary",
+)
+load("//dart/internal:utils.bzl", "dart_test_kernel")
 load(
     "//dart/tests:executable_package_test.bzl",
+    "executable_package_clean_closure_test",
+    "executable_package_closure_probe",
     "executable_package_refused_test",
     "package_config_probe_test",
+    "stated_package_actions_test",
 )
 
 exports_files(["test/member_test.dart"])
@@ -46,6 +58,222 @@ package_config_probe_test(
     expected_language_version = "3.8",
     expected_package_name = "exec_pkg",
     target_under_test = ":member_test",
+)
+
+# Probe verifying `executable_package` keeps the clean closure when stating a
+# package already supplied in `deps`.
+executable_package_closure_probe(
+    name = "member_closure_probe",
+    check_dep_pkg = "exec_pkg_mid",
+    main = "test/member_test.dart",
+    package = ":meta",
+    tags = ["manual"],
+    deps = [
+        ":lib",
+        "//dart/tests/exec_package_fixture/mid",
+    ],
+)
+
+executable_package_clean_closure_test(
+    name = "member_closure_clean_test",
+    size = "small",
+    check_dep_pkg = "exec_pkg_mid",
+    expect_clean = True,
+    expected_language_version = "3.8",
+    expected_package_name = "exec_pkg",
+    target_under_test = ":member_closure_probe",
+)
+
+# Targets for `kernel_test.bzl` (`_clean_entry_skips_scan_test`).
+dart_test(
+    name = "member_runner_mid_test",
+    size = "small",
+    main = "test/member_runner_test.dart",
+    package = ":meta",
+    visibility = ["//dart/tests:__pkg__"],
+    deps = [
+        ":lib",
+        "//dart/tests/exec_package_fixture/mid",
+        "@ext_pub_deps//:test",
+    ],
+)
+
+dart_test(
+    name = "member_with_lib_src_test",
+    srcs = ["lib/extra_helper.dart"],
+    main = "test/member_test.dart",
+    package = ":meta",
+    tags = ["manual"],
+    visibility = ["//dart/tests:__pkg__"],
+    deps = [
+        ":lib",
+        "//dart/tests/exec_package_fixture/mid",
+    ],
+)
+
+# --- Every executable rule stating a package over a clean closure -----------
+
+dart_binary(
+    name = "member_kernel_bin",
+    compile_mode = "kernel",
+    main = "tool/exec_main.dart",
+    package = ":meta",
+    tags = ["manual"],
+    deps = [":lib"],
+)
+
+dart_binary(
+    name = "member_exe_bin",
+    compile_mode = "exe",
+    main = "tool/exec_main.dart",
+    package = ":meta",
+    tags = ["manual"],
+    deps = [":lib"],
+)
+
+dart_binary(
+    name = "member_exe_source_bin",
+    compile_mode = "exe",
+    link_modules = False,
+    main = "tool/exec_main.dart",
+    package = ":meta",
+    tags = ["manual"],
+    deps = [":lib"],
+)
+
+dart_binary(
+    name = "member_aot_bin",
+    compile_mode = "aot-snapshot",
+    main = "tool/exec_main.dart",
+    package = ":meta",
+    tags = ["manual"],
+    deps = [":lib"],
+)
+
+dart_binary(
+    name = "member_jit_bin",
+    compile_mode = "jit-snapshot",
+    main = "tool/exec_main.dart",
+    package = ":meta",
+    tags = ["manual"],
+    deps = [":lib"],
+)
+
+dart_binary(
+    name = "member_auto_bin",
+    compile_mode = "auto",
+    main = "tool/exec_main.dart",
+    package = ":meta",
+    tags = ["manual"],
+    deps = [":lib"],
+)
+
+dart_test_kernel(
+    name = "member_test_kernel",
+    main = "test/member_runner_test.dart",
+    package = ":meta",
+    tags = ["manual"],
+    deps = [
+        ":lib",
+        "@ext_pub_deps//:test",
+    ],
+)
+
+dart_js_binary(
+    name = "member_js_bin",
+    main = "tool/exec_main.dart",
+    package = ":meta",
+    tags = ["manual"],
+    deps = [":lib"],
+)
+
+dart_wasm_binary(
+    name = "member_wasm_bin",
+    main = "tool/exec_main.dart",
+    package = ":meta",
+    tags = ["manual"],
+    deps = [":lib"],
+)
+
+# Same rules with a stated package absent from `deps` (only `chain_leaf` in deps).
+dart_binary(
+    name = "absent_pkg_kernel_bin",
+    package_name = "exec_pkg_absent",
+    compile_mode = "kernel",
+    language_version = "3.8",
+    main = "tool/exec_main.dart",
+    tags = ["manual"],
+    deps = ["//dart/tests/modular_chain_fixture/chain_leaf"],
+)
+
+dart_test(
+    name = "absent_pkg_dart_test",
+    package_name = "exec_pkg_absent",
+    language_version = "3.8",
+    main = "test/member_test.dart",
+    tags = ["manual"],
+    deps = ["//dart/tests/modular_chain_fixture/chain_leaf"],
+)
+
+[
+    stated_package_actions_test(
+        name = target + "_actions_test",
+        size = "small",
+        check_analyzable = target != "member_test_kernel",
+        expect_modular_record = "exec_pkg|dart/tests/exec_package_fixture|3.8",
+        expect_package_roots_line = "exec_pkg\tdart/tests/exec_package_fixture" if is_test else "",
+        expected_dep_records = ["exec_pkg|dart/tests/exec_package_fixture|3.8"],
+        expected_language_version = "3.8",
+        expected_package_name = "exec_pkg",
+        target_under_test = ":" + target,
+    )
+    for target, is_test in [
+        ("member_kernel_bin", False),
+        ("member_exe_bin", False),
+        ("member_aot_bin", False),
+        ("member_auto_bin", False),
+        ("member_test", True),
+        ("member_runner_mid_test", True),
+        ("member_test_kernel", False),
+    ]
+]
+
+[
+    stated_package_actions_test(
+        name = target + "_actions_test",
+        size = "small",
+        expected_config_entries = [config_entry],
+        expected_language_version = "3.8",
+        expected_package_name = "exec_pkg",
+        target_under_test = ":" + target,
+    )
+    for target, config_entry in [
+        ("member_exe_source_bin", '"name": "exec_pkg", "rootUri": "org-dartlang-root:///dart/tests/exec_package_fixture", "packageUri": "lib/", "languageVersion": "3.8"'),
+        ("member_jit_bin", '"name": "exec_pkg", "rootUri": "org-dartlang-root:///dart/tests/exec_package_fixture", "packageUri": "lib/", "languageVersion": "3.8"'),
+        ("member_js_bin", '"name": "exec_pkg", "rootUri": "../src/dart/tests/exec_package_fixture", "packageUri": "lib/", "languageVersion": "3.8"'),
+        ("member_wasm_bin", '"name": "exec_pkg", "rootUri": "../src/dart/tests/exec_package_fixture", "packageUri": "lib/", "languageVersion": "3.8"'),
+    ]
+]
+
+stated_package_actions_test(
+    name = "absent_pkg_kernel_bin_actions_test",
+    size = "small",
+    expect_modular_record = "exec_pkg_absent|dart/tests/exec_package_fixture|3.8",
+    expected_dep_records = ["chain_leaf|dart/tests/modular_chain_fixture/chain_leaf|"],
+    expected_language_version = "3.8",
+    expected_package_name = "exec_pkg_absent",
+    target_under_test = ":absent_pkg_kernel_bin",
+)
+
+stated_package_actions_test(
+    name = "absent_pkg_dart_test_actions_test",
+    size = "small",
+    expect_modular_record = "exec_pkg_absent|dart/tests/exec_package_fixture|3.8",
+    expect_package_roots_line = "exec_pkg_absent\tdart/tests/exec_package_fixture",
+    expected_dep_records = ["chain_leaf|dart/tests/modular_chain_fixture/chain_leaf|"],
+    expected_language_version = "3.8",
+    expected_package_name = "exec_pkg_absent",
+    target_under_test = ":absent_pkg_dart_test",
 )
 
 # --- contradictions the build must refuse -----------------------------------
@@ -118,4 +346,104 @@ executable_package_refused_test(
     size = "small",
     message = "lies inside package \"inner_pkg\" (root `dart/tests/exec_package_fixture/inner`",
     target_under_test = ":swallowed",
+)
+
+# `dart_test` stating `package_name = "test"` without `package:test` in `deps`.
+dart_test(
+    name = "test_pkg_without_runner_dep",
+    package_name = "test",
+    language_version = "3.8",
+    main = "test/member_test.dart",
+    tags = ["manual"],
+)
+
+executable_package_refused_test(
+    name = "test_pkg_without_runner_dep_test",
+    size = "small",
+    message = "depends on `package:test` without listing it in `deps`",
+    target_under_test = ":test_pkg_without_runner_dep",
+)
+
+# `dart_test` stating no language version when `:lib` states 3.8.
+dart_test(
+    name = "silent_exec_over_versioned_dep",
+    package_name = "exec_pkg",
+    main = "test/member_test.dart",
+    tags = ["manual"],
+    deps = [":lib"],
+)
+
+executable_package_refused_test(
+    name = "silent_exec_over_versioned_dep_test",
+    size = "small",
+    message = "states package \"exec_pkg\" at language version none, but @@//dart/tests/exec_package_fixture:lib, the same package, states 3.8",
+    target_under_test = ":silent_exec_over_versioned_dep",
+)
+
+# `dart_test` with `srcs` inside a deeper dep package root (`_nested_root_error`).
+dart_test(
+    name = "srcs_nested_root",
+    srcs = ["//dart/tests/exec_package_fixture/inner:bin/inner_main.dart"],
+    main = "test/member_test.dart",
+    package = ":meta",
+    tags = ["manual"],
+    deps = [
+        ":lib",
+        "//dart/tests/exec_package_fixture/inner",
+    ],
+)
+
+executable_package_refused_test(
+    name = "srcs_nested_root_test",
+    size = "small",
+    message = "lies inside package \"inner_pkg\"",
+    target_under_test = ":srcs_nested_root",
+)
+
+# Error parity across the remaining executable rules.
+dart_test_kernel(
+    name = "test_kernel_bad_version",
+    package_name = "exec_pkg",
+    language_version = "3.7",
+    main = "test/member_test.dart",
+    tags = ["manual"],
+    deps = [":lib"],
+)
+
+executable_package_refused_test(
+    name = "test_kernel_bad_version_test",
+    size = "small",
+    message = "states package \"exec_pkg\" at language version 3.7, but @@//dart/tests/exec_package_fixture:lib, the same package, states 3.8",
+    target_under_test = ":test_kernel_bad_version",
+)
+
+dart_js_binary(
+    name = "js_renamed",
+    package_name = "renamed_pkg",
+    main = "tool/exec_main.dart",
+    tags = ["manual"],
+    deps = [":lib"],
+)
+
+executable_package_refused_test(
+    name = "js_renamed_test",
+    size = "small",
+    message = "declares the same directory `dart/tests/exec_package_fixture` as package \"exec_pkg\"",
+    target_under_test = ":js_renamed",
+)
+
+dart_wasm_binary(
+    name = "wasm_pubspec_bad_version",
+    package_name = "exec_pkg",
+    language_version = "3.7",
+    main = "tool/exec_main.dart",
+    tags = ["manual"],
+    deps = [":lib"],
+)
+
+executable_package_refused_test(
+    name = "wasm_pubspec_bad_version_test",
+    size = "small",
+    message = "states package \"exec_pkg\" at language version 3.7, but @@//dart/tests/exec_package_fixture:lib, the same package, states 3.8",
+    target_under_test = ":wasm_pubspec_bad_version",
 )

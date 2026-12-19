@@ -1,0 +1,1 @@
+gazelle: dart: app: skipping integration_test/ files; declare flutter_integration_test targets manually

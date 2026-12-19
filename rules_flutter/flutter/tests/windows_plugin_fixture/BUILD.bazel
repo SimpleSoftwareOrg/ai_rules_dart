@@ -1,0 +1,77 @@
+load("//flutter:defs.bzl", "flutter_plugin")
+load("//flutter:linux.bzl", "flutter_linux_plugin_library")
+load("//flutter:windows.bzl", "flutter_windows_plugin_library")
+
+package(default_visibility = [
+    "//flutter/tests:__subpackages__",
+    "//tests/rules_testing:__subpackages__",
+])
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)
+
+flutter_windows_plugin_library(
+    name = "bad_win_lib",
+    srcs = ["windows/bad_win_plugin.cpp"],
+    linkopts = ["shlwapi.lib"],
+    tags = ["manual"],
+    unsupported = [
+        'Flutter plugin "bad_win": windows/CMakeLists.txt:4 uses FetchContent (FetchContent_Declare), unsupported.',
+    ],
+)
+
+flutter_linux_plugin_library(
+    name = "bad_linux_lib",
+    srcs = ["linux/bad_win_plugin.cc"],
+    tags = ["manual"],
+    unsupported = [
+        'Flutter plugin "bad_win": linux/CMakeLists.txt:4 uses FetchContent (FetchContent_Declare), unsupported.',
+    ],
+)
+
+flutter_plugin(
+    name = "bad_plugin",
+    package_name = "bad_win",
+    srcs = ["lib/bad_win.dart"],
+    linux_libs = select({
+        "@platforms//os:linux": [":bad_linux_lib"],
+        "//flutter/private/settings:plugins_from_model_on": [],
+        "//conditions:default": [],
+    }),
+    platforms = [
+        "android",
+        "linux",
+        "windows",
+    ],
+    tags = ["manual"],
+    windows_libs = select({
+        "@platforms//os:windows": [":bad_win_lib"],
+        "//flutter/private/settings:plugins_from_model_on": [],
+        "//conditions:default": [],
+    }),
+)
+
+flutter_windows_plugin_library(
+    name = "good_win_lib",
+    srcs = ["windows/bad_win_plugin.cpp"],
+    linkopts = [
+        "shlwapi.lib",
+        "dwmapi.lib",
+    ],
+    tags = ["manual"],
+)
+
+flutter_plugin(
+    name = "good_win_plugin",
+    package_name = "bad_win",
+    srcs = ["lib/bad_win.dart"],
+    platforms = ["windows"],
+    tags = ["manual"],
+    windows_libs = select({
+        "@platforms//os:windows": [":good_win_lib"],
+        "//flutter/private/settings:plugins_from_model_on": [],
+        "//conditions:default": [],
+    }),
+)
