@@ -129,7 +129,7 @@ void main(List<String> args) {
         'common --experimental_total_worker_memory_limit_mb=3072',
         'common --experimental_shrink_worker_pool',
         'common --experimental_worker_metrics_poll_interval=2s',
-        'common --worker_max_instances=DartAnalyze=1',
+        'common --worker_max_instances=DartAnalyze=2',
         'common --worker_max_instances=DartAnalyzeBig=1',
         'common --worker_max_instances=DartAnalyzerSummaryBig=1',
         'common --worker_max_instances=DartKernel=1',
@@ -141,7 +141,7 @@ void main(List<String> args) {
         'common --worker_extra_flag=DartKernelBig=--max-rss-mb=1536',
         'common --worker_extra_flag=DartKernelBig=--module-budget-mb=768',
         'common --worker_extra_flag=DartKernelLink=--max-cache-mb=384',
-        'common --worker_extra_flag=DartAnalyze=--analysis-cache-mb=512',
+        'common --worker_extra_flag=DartAnalyze=--analysis-cache-mb=0',
         'common --worker_extra_flag=DartAnalyzeBig=--analysis-cache-mb=512',
         'common --worker_extra_flag=DartAnalyzerSummaryBig=--analysis-cache-mb=384',
       ]),
@@ -154,5 +154,14 @@ void main(List<String> args) {
       lines.where((String l) => l.contains(RegExp(r'-XX:\+Use\w+GC'))),
       isEmpty,
     );
+    expect(
+      lines.where(
+        (String l) => l.contains('--worker_max_instances=DartAnalyze='),
+      ),
+      ['common --worker_max_instances=DartAnalyze=2'],
+    );
+    expect(lines.where((String l) => l.contains('extra_flag=DartAnalyze=')), [
+      'common --worker_extra_flag=DartAnalyze=--analysis-cache-mb=0',
+    ]);
   });
 }
