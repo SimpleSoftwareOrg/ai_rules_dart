@@ -41,3 +41,32 @@ mixin ImportEndListener on Listener {
   void endImport(Token importKeyword, Token? augmentToken, Token? semicolon) =>
       importEnded();
 }
+
+/// Verifies kernel dummy type-parameter lists start empty on Dart 3.12.
+void initKernelDummyTypeParameters() {
+  if (dummyClass.typeParameters.isNotEmpty ||
+      dummyExtensionTypeDeclaration.typeParameters.isNotEmpty) {
+    throw StateError('Expected empty kernel dummy parameter lists at startup');
+  }
+}
+
+/// Clears [cls]'s type-parameter list when non-empty.
+void resetClassTypeParameters(Class cls) {
+  if (cls.typeParameters.isNotEmpty) cls.typeParameters.clear();
+}
+
+/// Clears [ext]'s type-parameter list when non-empty.
+void resetExtensionTypeParameters(ExtensionTypeDeclaration ext) {
+  if (ext.typeParameters.isNotEmpty) ext.typeParameters.clear();
+}
+
+/// Populates [target] and [extTarget]'s type-parameter lists from [source]
+/// in tests.
+void setDummyClassTypeParametersForTest(
+  Class target,
+  ExtensionTypeDeclaration extTarget,
+  Class source,
+) {
+  target.typeParameters.addAll(source.typeParameters);
+  extTarget.typeParameters.addAll(source.typeParameters);
+}

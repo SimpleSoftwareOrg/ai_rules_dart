@@ -131,9 +131,10 @@ MODULE_COMPILER_SOURCES = {
 # The directory of `//dart/private/tools:front_end_compat` whose
 # `front_end_compat.dart` the module compiler of a Dart SDK line is built
 # with: the calls into the front end whose API differs by line. A line this
-# table does not list takes `current`, the API of Dart 3.13 and later.
+# table does not list takes `current`, the API of Dart 3.14 and later.
 FRONT_END_COMPAT = {
     "3.12": "sdk_3_12",
+    "3.13": "sdk_3_13",
 }
 
 def front_end_compat_dir(version):

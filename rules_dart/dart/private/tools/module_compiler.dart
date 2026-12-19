@@ -1619,8 +1619,10 @@ class Compiler {
         for (final Library library in own) {
           if (!module.libraries.contains(library)) continue;
           reused.add(library);
-          if (_filesOf(library, fileOf)
-              .any((Uri u) => changed.contains(_collapseSlashes(u)))) {
+          if (_filesOf(
+            library,
+            fileOf,
+          ).any((Uri u) => changed.contains(_collapseSlashes(u)))) {
             _dropModule(
               moduleId!,
               'reused-wrong: the front end reused a library whose source '
@@ -2359,8 +2361,10 @@ class Compiler {
   ) async {
     final affected = <Uri>{
       for (final Library library in from.libraries)
-        if (_filesOf(library, fileOf)
-            .any((Uri u) => changedFiles.contains(_collapseSlashes(u))))
+        if (_filesOf(
+          library,
+          fileOf,
+        ).any((Uri u) => changedFiles.contains(_collapseSlashes(u))))
           library.importUri,
     };
     if (depEditRule == 'direct') {
@@ -5230,17 +5234,13 @@ void Function() _withoutImports(
     ..addAll(dependencies);
 }
 
-final _emptyClassTypeParameters = dummyClass.typeParameters;
-final _emptyExtensionTypeParameters =
-    dummyExtensionTypeDeclaration.typeParameters;
 final _emptyFunctionTypeParameters = dummyFunctionNode.typeParameters;
 final _emptyPositionalParameters = dummyFunctionNode.positionalParameters;
 final _emptyNamedParameters = dummyFunctionNode.namedParameters;
 
 void _initKernelDummies() {
-  if (_emptyClassTypeParameters.isNotEmpty ||
-      _emptyExtensionTypeParameters.isNotEmpty ||
-      _emptyFunctionTypeParameters.isNotEmpty ||
+  initKernelDummyTypeParameters();
+  if (_emptyFunctionTypeParameters.isNotEmpty ||
       _emptyPositionalParameters.isNotEmpty ||
       _emptyNamedParameters.isNotEmpty) {
     throw StateError('Expected empty kernel dummy parameter lists at startup');
@@ -5305,9 +5305,7 @@ void _clearKernelDummies() {
   if (dummyClass.implementedTypes.isNotEmpty) {
     dummyClass.implementedTypes.clear();
   }
-  if (!identical(dummyClass.typeParameters, _emptyClassTypeParameters)) {
-    dummyClass.typeParameters = _emptyClassTypeParameters;
-  }
+  resetClassTypeParameters(dummyClass);
   if (dummyClass.annotations.isNotEmpty) {
     dummyClass.annotations = const <Expression>[];
   }
@@ -5353,13 +5351,7 @@ void _clearKernelDummies() {
   if (dummyExtensionTypeDeclaration.annotations.isNotEmpty) {
     dummyExtensionTypeDeclaration.annotations = const <Expression>[];
   }
-  if (!identical(
-    dummyExtensionTypeDeclaration.typeParameters,
-    _emptyExtensionTypeParameters,
-  )) {
-    dummyExtensionTypeDeclaration.typeParameters =
-        _emptyExtensionTypeParameters;
-  }
+  resetExtensionTypeParameters(dummyExtensionTypeDeclaration);
   _resetNamedDummy(dummyTypedef);
 
   dummyFunctionNode.lazyBuilder = null;
@@ -5401,8 +5393,11 @@ void _mutateDummyParameterListsForTest(Component component) {
   for (final Library library in component.libraries) {
     for (final Class cls in library.classes) {
       if (cls.typeParameters.isNotEmpty && dummyClass.typeParameters.isEmpty) {
-        dummyClass.typeParameters = cls.typeParameters;
-        dummyExtensionTypeDeclaration.typeParameters = cls.typeParameters;
+        setDummyClassTypeParametersForTest(
+          dummyClass,
+          dummyExtensionTypeDeclaration,
+          cls,
+        );
       }
     }
     for (final Procedure proc in library.procedures) {
