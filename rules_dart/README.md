@@ -13,7 +13,7 @@
 
 # Bazel rules for Dart
 
-Bazel rules (`ai_rules_dart`, `@rules_dart`) for Dart libraries, binaries, tests, pub packages, analysis, formatting, codegen, and web builds. Core Dart rules, pub locks, and testing are **stable**; Apple-OS build hooks and Gazelle package-split modes are **beta** ([support policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/SUPPORT.md)). **Requirements:** Bazel `9.3.0`+ (`.bazelversion` below); `dart.toolchain` fetches Dart `3.14.2`; Linux C build hooks or `dart_code_asset` also need a C/C++ toolchain.
+Bazel rules (`ai_rules_dart`, `@rules_dart`) for Dart libraries, binaries, tests, pub packages, analysis, formatting, codegen, and web builds. Core Dart rules, pub locks, and testing are **stable**; Apple-OS build hooks and Gazelle package-split modes are **beta** ([support policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/SUPPORT.md)). **Requirements:** Bazel `9.3.0`+ (`.bazelversion` below); `dart.toolchain` fetches Dart `3.14.2`; Linux C build hooks or `dart_code_asset` also need a C/C++ toolchain. Common errors and fixes: [Troubleshooting](docs/troubleshooting.md).
 
 ## Quick start
 
@@ -101,12 +101,14 @@ bazel test //...
 | Gazelle                          | [BUILD file generation with Gazelle](#build-file-generation-with-gazelle)                                                                                                          |
 | Shipping a binary                | [Ship a program](#ship-a-program)                                                                                                                                                  |
 | Coming from `dart` CLI           | [Command mapping and coding-agent notes](docs/cli-parity.md)                                                                                                                       |
+| Troubleshooting                  | [Common error messages and fixes](docs/troubleshooting.md)                                                                                                                         |
 
 ## Contents
 
 - [Quick start](#quick-start)
 - [Next step](#next-step)
 - [Coming from `dart` commands](docs/cli-parity.md): stock command mapping, `pub publish`, and notes for coding agents
+- [Troubleshooting](docs/troubleshooting.md)
 - [Installation](#installation)
   - [Upgrading](#upgrading)
 - [Usage](#usage)

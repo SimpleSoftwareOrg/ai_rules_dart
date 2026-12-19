@@ -36,6 +36,7 @@ load(":artifact_urls_test.bzl", "artifact_urls_test_suite")
 load(":asset_catalog_test.bzl", "asset_catalog_test_suite")
 load(":assets_tool_link_test.bzl", "assets_tool_link_test_suite")
 load(":build_version_defines_test.bzl", "build_version_defines_test_suite")
+load(":bundle_info_test.bzl", "bundle_info_test_suite")
 load(":cc_runner_compile_test.bzl", "cc_runner_compile_test_suite")
 load(":cmake_read_test.bzl", "cmake_read_test_suite")
 load(":common_test.bzl", "common_test_suite")
@@ -55,6 +56,7 @@ load(":flavor_test.bzl", "flavor_test_suite")
 load(":flutter_apple_xcframework_import_test.bzl", "flutter_apple_xcframework_import_test_suite")
 load(":flutter_application_test.bzl", "flutter_application_test_suite")
 load(":flutter_drive_test_test.bzl", "flutter_drive_test_test_suite")
+load(":flutter_inappwebview_overlay_test.bzl", "flutter_inappwebview_overlay_test_suite")
 load(":flutter_info_test.bzl", "flutter_info_test_suite")
 load(":flutter_integration_test_test.bzl", "flutter_integration_test_test_suite")
 load(":flutter_library_test.bzl", "flutter_library_test_suite")
@@ -355,6 +357,8 @@ flutter_pub_git_test_suite(name = "flutter_pub_git_test")
 
 flutter_pub_overlays_test_suite(name = "flutter_pub_overlays_test")
 
+flutter_inappwebview_overlay_test_suite(name = "flutter_inappwebview_overlay_test")
+
 flutter_pubspec_test_suite(name = "flutter_pubspec_test")
 
 flutter_sdk_package_test_suite(name = "flutter_sdk_package_test")
@@ -642,6 +646,8 @@ flavor_test_suite(name = "flavor_test")
 
 flavor_ios_test_suite(name = "flavor_ios_test")
 
+bundle_info_test_suite(name = "bundle_info_test")
+
 _FLUTTER_STARLARK_DATA = [
     "//flutter:BUILD.bazel",
     "//flutter:android",
@@ -667,6 +673,7 @@ _FLUTTER_STARLARK_DATA = [
     "//flutter/private:BUILD.bazel",
     "//flutter/private:android_emulator_snapshot_bzl",
     "//flutter/private:build_settings",
+    "//flutter/private:flutter_bundle_info.bzl",
     "//flutter/private:flutter_cli_sdk_repo",
     "//flutter/private:flutter_pub",
     "//flutter/private:flutter_sdk_cli",
@@ -727,6 +734,9 @@ _FLUTTER_STARLARK_DATA = [
     "//flutter/tests/dbg_assert_fixture:BUILD.bazel",
     "//flutter/tests/dbg_assert_fixture:dbg_flutter_test.bzl",
     "//flutter/tests/defines_config_fixture:BUILD.bazel",
+    "//flutter/tests/defines_config_fixture/bad:BUILD.bazel",
+    "//flutter/tests/defines_config_fixture/trimmed:BUILD.bazel",
+    "//flutter/tests/defines_config_fixture/trimmed_plugin:BUILD.bazel",
     "//flutter/tests/flutter_test_analyze_fixture:BUILD.bazel",
     "//flutter/tests/flutter_test_analyze_fixture/fake_test_api:BUILD.bazel",
     "//flutter/tests/flutter_web_analyze_fixture:BUILD.bazel",

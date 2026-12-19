@@ -2527,6 +2527,7 @@ def android_model_app(
         stored = {":" + name + "_art_prof": "assets/dexopt/baseline.prof", ":" + name + "_art_profm": "assets/dexopt/baseline.profm"}
 
     # 1. The whole app as one APK, as `flutter build apk` gives; with `split_per_abi`, one per ABI.
+    all_dart_bundles = [":" + name + "_bundle_" + a.replace("-", "_") for a in dart_abis] if application else []
     for o in outputs:
         if narrow_debug and not o.suffix:
             native_libs = selected_native_all
@@ -2543,6 +2544,13 @@ def android_model_app(
                 native_libs += native_of.get(abi, [])
             out_dir_parts = native_dir_parts
             out_debug_attrs = {}
+        apk_bundles = []
+        if application and narrow_debug:
+            apk_bundles = [first_bundle]
+        elif application:
+            apk_bundles = [":" + name + "_bundle_" + a.replace("-", "_") for a in (o.abis or dart_abis) if a in dart_abis]
+            if not apk_bundles:
+                apk_bundles = [all_dart_bundles[0]]
         apk_extra = {}
         if dart_payload and sign_here:
             seed_apk = name + "_apk" + o.suffix + "_seed"
@@ -2576,6 +2584,8 @@ def android_model_app(
             native_libs = native_libs,
             zips = dart_zip + [":" + name + "_assets"] + aar_parts + out_dir_parts,
             abis = o.abis,
+            flutter_bundles = apk_bundles,
+            flutter_mode = mode,
             visibility = visibility,
             **(common | java_resources | apk_extra | out_debug_attrs | t)
         )
@@ -2663,6 +2673,7 @@ def android_model_app(
                 bundle_symbols.append(":" + part + "_symbols")
     rdf_bundle(
         name = name + "_bundle",
+        application_id = v["application_id"],
         symbols = bundle_symbols,
         resources = bundle_res,
         root_entries = metadata,
@@ -2671,6 +2682,8 @@ def android_model_app(
         native_libs = all_native,
         native_compress = bool(legacy_jni),
         zips = dart_zip + [":" + name + "_assets"] + aar_parts + bundle_dir_parts,
+        flutter_bundles = [first_bundle] if (application and narrow_debug) else all_dart_bundles,
+        flutter_mode = mode,
         no_splits = [d for d, key in (("ABI", "abi_split"), ("SCREEN_DENSITY", "density_split"), ("LANGUAGE", "language_split")) if bundle_options.get(key) == False],
         store_archive = bundle_options.get("store_archive") != False,
         uncompressed_globs = bundle_options.get("uncompressed_globs") or [],

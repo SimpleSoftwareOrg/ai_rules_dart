@@ -6,12 +6,17 @@ Flutter assets, fonts, shaders, and plugins.
 """
 
 # buildifier: disable=bzl-visibility
+load("@rules_dart//dart/internal:utils.bzl", "merge_env_keys")
+
+# buildifier: disable=bzl-visibility
 load("@rules_dart//dart/pub/internal:pinned_sources.bzl", "pinned_source_error")
 
 # buildifier: disable=bzl-visibility
 load(
     "@rules_dart//dart/pub/internal:pub_lock_package.bzl",
     "derive_language_version",
+    "make_spoke_env_keys_bzl",
+    "scan_lib_env_keys",
     "trim_gzip_trailing_nulls",
 )
 
@@ -69,6 +74,7 @@ load(
 load(
     "//flutter/private:flutter_pub_package_helpers.bzl",
     "check_pubspec_identity_mismatch",
+    "hub_dep_env_labels",
 )
 load(
     "//flutter/private:flutter_pub_path.bzl",
@@ -451,12 +457,20 @@ def _emit_scc_root_build(ctx, member_names, apple_aliases):
     outside the cycle, as the hub's alias, plus `flutter` when the lock pins it.
     """
     outside_list = list(ctx.attr.deps)
+    own_env_keys = []
+    for name in member_names:
+        own_env_keys = merge_env_keys(own_env_keys, [scan_lib_env_keys(ctx, root = name)])
+    ctx.file("env_keys.bzl", make_spoke_env_keys_bzl(
+        own_env_keys,
+        hub_dep_env_labels(ctx.attr.hub_name, outside_list),
+    ))
 
     ctx.file("BUILD.bazel", make_scc_merged_spoke_build_content(
         repo_name = ctx.attr.repo_name,
         members = member_names,
         dep_labels = sorted(outside_list),
         apple_aliases = sorted(apple_aliases),
+        env_keys = True,
     ))
 
 def _flutter_pub_scc_package_impl(ctx):

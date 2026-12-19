@@ -19,7 +19,10 @@ exports_files(
         "extension.bzl",
         "targets.bzl",
     ],
-    visibility = ["//flutter/tests:__pkg__"],
+    visibility = [
+        "//docs:__pkg__",
+        "//flutter/tests:__pkg__",
+    ],
 )
 
 # Matchers for --@rules_flutter//flutter:android_abis used by select() in android_model_app.
@@ -64,7 +67,9 @@ bzl_library(
     srcs = ["rules.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        "//flutter:providers",
         "//flutter/private:constants",
+        "//flutter/private:flutter_bundle_info",
         "@bazel_skylib//rules:common_settings",
         "@rules_java//java/common",
     ],

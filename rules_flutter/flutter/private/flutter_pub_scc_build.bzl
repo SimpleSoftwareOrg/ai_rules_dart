@@ -77,7 +77,7 @@ def _merge_load_blocks(blocks):
             out.append(block)
     return "\n".join(out)
 
-def make_scc_merged_spoke_build_content(repo_name, members, dep_labels, apple_aliases = []):
+def make_scc_merged_spoke_build_content(repo_name, members, dep_labels, apple_aliases = [], env_keys = False):
     """Generates the root BUILD.bazel content of a merged SCC spoke repository.
 
     Args:
@@ -85,6 +85,8 @@ def make_scc_merged_spoke_build_content(repo_name, members, dep_labels, apple_al
         members: Sorted list of member names in the SCC.
         dep_labels: Dependencies leaving the SCC.
         apple_aliases: Optional alias declarations for Apple/desktop targets.
+        env_keys: When True, load `ENV_KEYS` from `:env_keys.bzl` and pass
+            `env_keys = ENV_KEYS` to the merged `dart_library`.
 
     Returns:
         The content string for the root BUILD.bazel file.
@@ -141,19 +143,24 @@ def make_scc_merged_spoke_build_content(repo_name, members, dep_labels, apple_al
     for alias_target in apple_aliases:
         alias_lines.append(alias_target)
 
+    env_keys_load = 'load(":env_keys.bzl", "ENV_KEYS")\n' if env_keys else ""
+    env_keys_block = "    env_keys = ENV_KEYS,\n" if env_keys else ""
+
     return """load("@rules_dart//dart:defs.bzl", "dart_library")
 load("@rules_flutter//flutter/internal:utils.bzl", "flutter_pub_scc_member_target")
-
+{env_keys_load}
 dart_library(
     name = "merged",
-{members}{deps})
+{members}{deps}{env_keys})
 
 {targets}
 
 {aliases}
 """.format(
+        env_keys_load = env_keys_load,
         members = members_block,
         deps = deps_block,
+        env_keys = env_keys_block,
         targets = "\n\n".join(targets),
         aliases = "\n\n".join(alias_lines),
     )

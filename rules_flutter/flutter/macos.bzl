@@ -69,6 +69,7 @@ load(
 )
 load("//flutter/private:flutter_apple_plugins_aggregator.bzl", _flutter_apple_plugins_aggregator = "flutter_apple_plugins_aggregator")
 load("//flutter/private:flutter_apple_xcframework_import.bzl", _flutter_apple_xcframework_import = "flutter_apple_xcframework_import")
+load("//flutter/private:flutter_bundle_info.bzl", _flutter_bundle_info = "flutter_bundle_info")
 load(
     "//flutter/private:flutter_macos_application.bzl",
     _flutter_macos_framework_rule = "flutter_macos_framework",
@@ -99,6 +100,7 @@ flutter_entitlements_merge = _flutter_entitlements_merge
 # Imports one prebuilt .xcframework or .framework, for iOS and macOS alike.
 # rule_test_coverage: no-actions
 flutter_apple_xcframework_import = _flutter_apple_xcframework_import
+flutter_bundle_info = _flutter_bundle_info
 flutter_swiftpm_pin = _flutter_swiftpm_pin
 
 # Tier 1 app assembly and engine import live in flutter/private/macos_app.bzl;

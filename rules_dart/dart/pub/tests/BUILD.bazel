@@ -1,3 +1,4 @@
+load(":env_scan_test.bzl", "env_scan_test_suite")
 load(":project_index_test.bzl", "project_index_test_suite")
 load(":pub_lock_test_test.bzl", "pub_lock_test_test_suite")
 load(":pub_plan_test.bzl", "pub_plan_test_suite")
@@ -24,6 +25,7 @@ platform(
 
 exports_files(
     [
+        "env_scan_test.bzl",
         "language_version_test.bzl",
         "link_hook_test.bzl",
         "pin_checks_test.bzl",
@@ -45,6 +47,8 @@ exports_files(
     ],
     visibility = ["//dart:__subpackages__"],
 )
+
+env_scan_test_suite(name = "env_scan_test")
 
 project_index_test_suite(name = "project_index_test")
 

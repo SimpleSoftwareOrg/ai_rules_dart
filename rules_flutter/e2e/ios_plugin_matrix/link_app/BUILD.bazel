@@ -8,6 +8,7 @@ load("@rules_apple//apple:ios.bzl", "ios_application")
 load("@rules_cc//cc:objc_library.bzl", "objc_library")
 
 _PLUGINS = [
+    "flutter_inappwebview_ios",
     "image_picker_ios",
     "permission_handler_apple",
     "url_launcher_ios",

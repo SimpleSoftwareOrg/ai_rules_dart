@@ -260,10 +260,12 @@ func ParsePubspecName(dir string) string {
 		return ""
 	}
 	for _, line := range strings.Split(string(data), "\n") {
-		if strings.HasPrefix(line, "name:") {
-			name := strings.TrimSpace(strings.TrimPrefix(line, "name:"))
-			name = strings.Trim(name, "\"'")
-			return name
+		cleaned := stripYamlComment(strings.TrimRight(line, "\r"))
+		if cleaned == "" || cleaned[0] == ' ' || cleaned[0] == '\t' {
+			continue
+		}
+		if key, val, ok := splitYamlKeyValue(strings.TrimSpace(cleaned)); ok && key == "name" {
+			return unquoteYaml(val)
 		}
 	}
 	return ""

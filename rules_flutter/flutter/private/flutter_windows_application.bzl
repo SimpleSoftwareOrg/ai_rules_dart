@@ -27,6 +27,7 @@ load("//flutter/private:common.bzl", "compute_desktop_bundle_copies", "make_desk
 load("//flutter/private:desktop_beta.bzl", "REGISTRANT_CHECK_ATTRS", "desktop_beta_notice", "registrant_check", "shown_label")
 load("//flutter/private:desktop_launcher.bzl", "DESKTOP_LAUNCHER_ATTRS", "create_desktop_launcher")
 load("//flutter/private:engine_helpers.bzl", "find_engine_header_dir")
+load("//flutter/private:flutter_bundle_info.bzl", "make_flutter_bundle_info")
 
 visibility(["//flutter/..."])
 
@@ -654,11 +655,20 @@ def _flutter_windows_bundle_impl(ctx):
 
     launcher_info = create_desktop_launcher(ctx, bundle_dir, app_name, "windows")
 
-    return [DefaultInfo(
-        files = depset([bundle_dir]),
-        executable = launcher_info.executable,
-        runfiles = launcher_info.runfiles,
-    )]
+    return [
+        DefaultInfo(
+            files = depset([bundle_dir]),
+            executable = launcher_info.executable,
+            runfiles = launcher_info.runfiles,
+        ),
+        make_flutter_bundle_info(
+            platform = "windows",
+            bundle = bundle_dir,
+            executable_path = app_name + ".exe",
+            app_name = app_name,
+            application = app_info,
+        ),
+    ]
 
 flutter_windows_bundle_rule = rule(
     implementation = _flutter_windows_bundle_impl,

@@ -77,3 +77,28 @@ dart_binary(
     tags = ["manual"],
     deps = [":env_lib"],
 )
+
+[
+    dart_test(
+        name = name,
+        size = "small",
+        defines = defines,
+        main = "trimmed_main.dart",
+        tags = ["manual"],
+        deps = ["//dart/tests/executable_defines_fixture/trimmed:trimmed_lib"],
+    )
+    for name, defines in {
+        "trimmed_test_1": [
+            "A=1",
+            "EXTRA=foo",
+        ],
+        "trimmed_test_2": [
+            "A=1",
+            "EXTRA=bar",
+        ],
+        "trimmed_test_3": [
+            "A=2",
+            "EXTRA=foo",
+        ],
+    }.items()
+]

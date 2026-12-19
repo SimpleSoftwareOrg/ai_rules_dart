@@ -66,9 +66,10 @@
 #     the repo checks in one job. Repo checks: `bazel mod tidy` leaves the lockfile unchanged and
 #     //tools/repo_contents_cache (repos marked reproducible are shared through
 #     the repo contents cache)
-#   e2e-windows:         (main and dispatches only, never on pull requests) hello_world, windows_example, and plugin_example's
-#     windows_bundle_build_test (Windows), and other_line's
-#     and oldest_line's widget tests and web builds (its Android targets stay on Linux, as hello_world's)
+#   e2e-windows:         (main and dispatches only, never on pull requests) hello_world (including its Android
+#     targets without `no-windows-ci` and its lockfile check), windows_example, and plugin_example's
+#     windows_bundle_build_test (Windows), and other_line's and oldest_line's widget tests and web builds
+#     (their Android targets stay on Linux in e2e-linux-android)
 # android_example runs in full.yaml (nightly) only: its APK + Kotlin actions
 # would make a push job the longest one.
 # plugin_example's Apple targets run in full.yaml only: on Linux every target it
@@ -212,6 +213,8 @@ jobs:
           repository-cache: false
           cache-save: false
           bazelrc: |
+            # apple_support's C/ObjC layering_check off: no package of ours turns it on (rules_flutter/docs/apple-layering-check.md).
+            common --repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0
             common --http_timeout_scaling=2
             # The patch edits .bzl files an extension loads, so every lockfile
             # is stale for this checkout: the experiment runs without one.
@@ -286,6 +289,8 @@ jobs:
           repository-cache: false
           cache-save: false
           bazelrc: |
+            # apple_support's C/ObjC layering_check off: no package of ours turns it on (rules_flutter/docs/apple-layering-check.md).
+            common --repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0
             common --http_timeout_scaling=2
       - name: Point Bazel at the disk cache
         run: |
@@ -352,6 +357,8 @@ jobs:
           repository-cache: false
           cache-save: false
           bazelrc: |
+            # apple_support's C/ObjC layering_check off: no package of ours turns it on (rules_flutter/docs/apple-layering-check.md).
+            common --repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0
             common --http_timeout_scaling=2
       - name: Point Bazel at the disk cache
         run: |
@@ -903,6 +910,10 @@ jobs:
         timeout-minutes: 27
         if: matrix.leg == 'tools'
         run: .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/pub_sources --bazel=bazel
+      - name: Run e2e/gazelle
+        timeout-minutes: 27
+        if: matrix.leg == 'tools'
+        run: .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/gazelle --bazel=bazel
       - name: Run e2e/pubspec_assets
         timeout-minutes: 27
         if: matrix.leg == 'smoke'
@@ -1056,13 +1067,13 @@ jobs:
           "--command=a wildcard build of the workspace with the README example succeeds on this host"
           "--command=a macOS build of firebase_core is refused where it reaches the plugin's macOS side"
           "--command=an iOS app with firebase_core is refused where it reaches the plugin's iOS side"
-          "--command=an iOS app with flutter_inappwebview_ios is refused where it reaches the plugin's iOS side"
+          "--command=an iOS app with refused_plugin is refused where it reaches the plugin's iOS side"
           "--command=Flutter 3.50.1, the tests pass on this host"
           "--command=Flutter 3.50.1, the apps without plugins analyse with a macOS execution platform"
           "--command=Flutter 3.50.1, the tests analyse with a macOS execution platform"
           "--command=Flutter 3.50.1, a macOS build of firebase_core is refused where it reaches the plugin's macOS side"
           "--command=Flutter 3.50.1, an iOS app with firebase_core is refused where it reaches the plugin's iOS side"
-          "--command=Flutter 3.50.1, an iOS app with flutter_inappwebview_ios is refused where it reaches the plugin's iOS side"
+          "--command=Flutter 3.50.1, an iOS app with refused_plugin is refused where it reaches the plugin's iOS side"
       - name: Run e2e/build_runner
         timeout-minutes: 27
         if: matrix.leg == 'refusals'

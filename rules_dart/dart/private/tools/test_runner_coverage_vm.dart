@@ -36,8 +36,19 @@ class CoverageSession {
 
   /// Starts collecting from [vm], which must have been started with
   /// [CoverageConfig.vmFlags].
-  factory CoverageSession.attach(CoverageConfig config, Process vm) {
-    return CoverageSession._(config, _collect(config, vm));
+  ///
+  /// When [runnerIsRoot] is true (`package:test`'s runner is the VM's root
+  /// isolate named `'main'`), the runner's isolate group is excluded from
+  /// coverage collection so only the spawned suite group(s) are collected.
+  factory CoverageSession.attach(
+    CoverageConfig config,
+    Process vm, {
+    bool runnerIsRoot = false,
+  }) {
+    return CoverageSession._(
+      config,
+      _collect(config, vm, runnerIsRoot: runnerIsRoot),
+    );
   }
 
   final CoverageConfig _config;
@@ -100,16 +111,25 @@ class CoverageSession {
 
 /// Collects from [vm]; if that fails, kills it, since a VM paused at exit
 /// would otherwise wait for a collector that is gone until Bazel's timeout.
-Future<_Collected> _collect(CoverageConfig config, Process vm) async {
-  final _Collected collected = await _collectFrom(config, vm.exitCode);
+Future<_Collected> _collect(
+  CoverageConfig config,
+  Process vm, {
+  required bool runnerIsRoot,
+}) async {
+  final _Collected collected = await _collectFrom(
+    config,
+    vm.exitCode,
+    runnerIsRoot: runnerIsRoot,
+  );
   if (collected.hitMaps == null) vm.kill();
   return collected;
 }
 
 Future<_Collected> _collectFrom(
   CoverageConfig config,
-  Future<int> exited,
-) async {
+  Future<int> exited, {
+  required bool runnerIsRoot,
+}) async {
   try {
     final CoverageInputs inputs = readCoverageInputs(config);
     final Set<String> scope = collectionScope(inputs);
@@ -126,6 +146,7 @@ Future<_Collected> _collectFrom(
           final Set<String>? manifest = inputs.manifest;
           return manifest == null || manifest.contains(resolved);
         },
+        runnerIsRoot: runnerIsRoot,
       );
       return (
         hitMaps: collected.hitMaps,
@@ -161,6 +182,7 @@ Future<ServiceCoverage> collectCoverageFromService(
   VmService service, {
   Set<String> scopedPackages = const <String>{},
   bool Function(String scriptUri)? includeScript,
+  bool runnerIsRoot = false,
 }) async {
   final hitMaps = <String, HitMap>{};
   final problems = <String>[];
@@ -178,7 +200,7 @@ Future<ServiceCoverage> collectCoverageFromService(
       isolatesCollected++;
       hitMaps.merge(groupHits);
     }
-  });
+  }, runnerIsRoot: runnerIsRoot);
 
   return (
     hitMaps: hitMaps,
@@ -226,22 +248,71 @@ Future<VmService> _connectVmService(Uri serviceUri, Duration timeout) async {
   }
 }
 
-Future<List<R>> _mapBatched<T, R>(
-  Iterable<T> items,
-  Future<R> Function(T) fn, {
-  int concurrency = 16,
-}) async {
-  final List<T> list = items.toList();
-  final results = <R>[];
-  for (var i = 0; i < list.length; i += concurrency) {
-    final int end = i + concurrency < list.length
-        ? i + concurrency
-        : list.length;
-    results.addAll(
-      await Future.wait([for (var j = i; j < end; j++) fn(list[j])]),
+/// Memoizes and pipelines `getObject` calls for one isolate's coverage pass.
+///
+/// Prefetches target `Script`s immediately, and as each `Script` or `Library`
+/// response arrives, immediately prefetches its `Library` or `Class`es without
+/// waiting for sibling responses. Speculative prefetch futures always have an
+/// error listener attached so un-awaited failures never raise unhandled async
+/// exceptions if collection aborts early, while still propagating when awaited.
+class _IsolateObjectCache {
+  _IsolateObjectCache(this._service, this._isolateId);
+
+  final VmService _service;
+  final String _isolateId;
+  final Map<String, Future<Obj>> _objects = <String, Future<Obj>>{};
+
+  /// Returns the cached or in-flight `getObject` future for [objectId].
+  Future<Obj> getObject(String objectId, {bool prefetchChildren = false}) {
+    final Future<Obj>? existing = _objects[objectId];
+    if (existing != null) return existing;
+    final future = Future<Obj>.sync(
+      () => _service.getObject(_isolateId, objectId),
     );
+    _objects[objectId] = future;
+    // Ignore both errors on [future] and any errors thrown inside the
+    // continuation (e.g., if the service is disposed before it runs), while
+    // keeping any error on [future] itself when awaited.
+    future.then<void>((Obj object) {
+      if (!prefetchChildren) return;
+      switch (object) {
+        case Script(:final library):
+          prefetch(library?.id);
+        case Library(:final classes):
+          for (final ClassRef cls in classes ?? const <ClassRef>[]) {
+            prefetch(cls.id);
+          }
+      }
+    }).ignore();
+    return future;
   }
-  return results;
+
+  /// Awaits all [ids] via [getObject] and returns those that are [T], keyed by id.
+  Future<Map<String, T>> getTypedObjects<T extends Obj>(
+    Iterable<String> ids,
+  ) async {
+    if (ids.isEmpty) return <String, T>{};
+    final List<Obj> objects = await Future.wait([
+      for (final id in ids) getObject(id),
+    ]);
+    final result = <String, T>{};
+    for (final obj in objects) {
+      final String? id = obj.id;
+      if (obj is T && id != null) result[id] = obj;
+    }
+    return result;
+  }
+
+  /// Starts fetching [objectId] and its downstream coverage objects if
+  /// non-empty and not already cached or in flight.
+  void prefetch(String? objectId) {
+    if (objectId == null ||
+        objectId.isEmpty ||
+        _objects.containsKey(objectId)) {
+      return;
+    }
+    getObject(objectId, prefetchChildren: true).ignore();
+  }
 }
 
 bool _isCollectibleScript(
@@ -297,21 +368,14 @@ Future<Map<String, HitMap>?> _collectIsolateGroup(
       }
     }
 
-    // Batch-fetch only the target Scripts, then their Libraries, then Classes.
-    final scriptsById = <String, Script>{};
-    if (targetScriptRefs.isNotEmpty) {
-      final List<Script?> fetchedScripts = await _mapBatched(
-        targetScriptRefs.values,
-        (ScriptRef ref) async {
-          final Obj obj = await service.getObject(isolateId, ref.id!);
-          return obj is Script ? obj : null;
-        },
-      );
-      for (final script in fetchedScripts) {
-        final String? id = script?.id;
-        if (script != null && id != null) scriptsById[id] = script;
-      }
-    }
+    // Pipelined prefetch: request every target Script immediately without
+    // waiting, and chain Script -> Library -> Classes as each response arrives.
+    final cache = _IsolateObjectCache(service, isolateId);
+    targetScriptRefs.keys.forEach(cache.prefetch);
+
+    final Map<String, Script> scriptsById = await cache.getTypedObjects<Script>(
+      targetScriptRefs.keys,
+    );
 
     final targetLibRefs = <String, LibraryRef>{};
     for (final range in ranges) {
@@ -325,20 +389,8 @@ Future<Map<String, HitMap>?> _collectIsolateGroup(
       }
     }
 
-    final librariesById = <String, Library>{};
-    if (targetLibRefs.isNotEmpty) {
-      final List<Library?> fetchedLibs = await _mapBatched(
-        targetLibRefs.values,
-        (LibraryRef ref) async {
-          final Obj obj = await service.getObject(isolateId, ref.id!);
-          return obj is Library ? obj : null;
-        },
-      );
-      for (final lib in fetchedLibs) {
-        final String? id = lib?.id;
-        if (lib != null && id != null) librariesById[id] = lib;
-      }
-    }
+    final Map<String, Library> librariesById = await cache
+        .getTypedObjects<Library>(targetLibRefs.keys);
 
     final targetClassRefs = <String, ClassRef>{};
     for (final Library lib in librariesById.values) {
@@ -349,25 +401,13 @@ Future<Map<String, HitMap>?> _collectIsolateGroup(
       }
     }
 
-    final classesById = <String, Class>{};
-    final classNamesById = <String, String>{};
-    if (targetClassRefs.isNotEmpty) {
-      final List<Class?> fetchedClasses = await _mapBatched(
-        targetClassRefs.values,
-        (ClassRef ref) async {
-          final Obj obj = await service.getObject(isolateId, ref.id!);
-          return obj is Class ? obj : null;
-        },
-      );
-      for (final cls in fetchedClasses) {
-        final String? id = cls?.id;
-        if (cls != null && id != null) {
-          classesById[id] = cls;
-          final String? name = cls.name;
-          if (name != null) classNamesById[id] = name;
-        }
-      }
-    }
+    final Map<String, Class> classesById = await cache.getTypedObjects<Class>(
+      targetClassRefs.keys,
+    );
+    final classNamesById = <String, String>{
+      for (final MapEntry<String, Class> entry in classesById.entries)
+        if (entry.value.name case final String name) entry.key: name,
+    };
 
     final processedLibs = <String>{};
 
@@ -388,7 +428,7 @@ Future<Map<String, HitMap>?> _collectIsolateGroup(
           if (cached != null) {
             ownerName = cached;
           } else if (!classesById.containsKey(ownerId)) {
-            final Obj obj = await service.getObject(isolateId, ownerId);
+            final Obj obj = await cache.getObject(ownerId);
             if (obj is Class) {
               classesById[ownerId] = obj;
               final String? clsName = obj.name;
@@ -409,7 +449,7 @@ Future<Map<String, HitMap>?> _collectIsolateGroup(
       var resolved = funcRef;
       SourceLocation? location = resolved.location;
       if (location == null && funcRef.id != null) {
-        final Obj obj = await service.getObject(isolateId, funcRef.id!);
+        final Obj obj = await cache.getObject(funcRef.id!);
         if (obj is! Func) return;
         if ((obj.implicit ?? false) || (obj.isAbstract ?? false)) return;
         resolved = obj;
@@ -428,7 +468,7 @@ Future<Map<String, HitMap>?> _collectIsolateGroup(
         if (locScriptId == null) return;
         Script? targetScript = scriptsById[locScriptId];
         if (targetScript == null) {
-          final Obj obj = await service.getObject(isolateId, locScriptId);
+          final Obj obj = await cache.getObject(locScriptId);
           if (obj is! Script) return;
           targetScript = obj;
           scriptsById[locScriptId] = targetScript;
@@ -519,18 +559,29 @@ Future<Map<String, HitMap>?> _collectIsolateGroup(
 Future<void> _waitForIsolatesAndCollect(
   VmService service,
   List<String> problems,
-  Future<void> Function(String isolateId) onCollect,
-) async {
+  Future<void> Function(String isolateId) onCollect, {
+  bool runnerIsRoot = false,
+}) async {
   final groups = <String, _IsolateGroupState>{};
   final pendingCollections = <Future<void>>{};
   var numIsolates = 0;
   var finishedListening = false;
   IsolateRef? mainIsolate;
   var hasMainIsolate = false;
+  String? runnerGroupId;
   final done = Completer<void>();
 
+  String groupIdOf(IsolateRef ref) {
+    final String? groupId = ref.isolateGroupId;
+    if (groupId != null && groupId.isNotEmpty) return groupId;
+    return ref.id ?? '';
+  }
+
+  bool isRunnerGroup(String groupId) =>
+      runnerIsRoot && runnerGroupId != null && groupId == runnerGroupId;
+
   _IsolateGroupState groupOf(IsolateRef ref) =>
-      groups[ref.isolateGroupId ?? ref.id ?? ''] ??= _IsolateGroupState();
+      groups[groupIdOf(ref)] ??= _IsolateGroupState();
 
   void onStart(IsolateRef ref) {
     if (finishedListening) return;
@@ -539,11 +590,13 @@ Future<void> _waitForIsolatesAndCollect(
     if (!hasMainIsolate && ref.name == 'main') {
       mainIsolate = ref;
       hasMainIsolate = true;
+      runnerGroupId = groupIdOf(ref);
     }
   }
 
   Future<void> onPause(IsolateRef ref) async {
     if (finishedListening) return;
+    final String groupId = groupIdOf(ref);
     final _IsolateGroupState group = groupOf(ref)..pause(ref);
     if (ref.id == mainIsolate?.id) {
       if (!done.isCompleted) done.complete();
@@ -553,7 +606,7 @@ Future<void> _waitForIsolatesAndCollect(
     if (isLastInGroup) group.collected = true;
     Future<void>? task;
     try {
-      if (isLastInGroup && ref.id != null) {
+      if (isLastInGroup && !isRunnerGroup(groupId) && ref.id != null) {
         task = onCollect(ref.id!);
         pendingCollections.add(task);
         await task;
@@ -575,9 +628,13 @@ Future<void> _waitForIsolatesAndCollect(
 
   void onExit(IsolateRef ref) {
     if (finishedListening) return;
+    final String groupId = groupIdOf(ref);
     final _IsolateGroupState group = groupOf(ref)..exit(ref);
     numIsolates--;
-    if (group.running.isEmpty && group.paused.isEmpty && !group.collected) {
+    if (group.running.isEmpty &&
+        group.paused.isEmpty &&
+        !group.collected &&
+        !isRunnerGroup(groupId)) {
       problems.add(
         'ERROR: An isolate exited without pausing, causing coverage data to be '
         'lost for group ${ref.isolateGroupId ?? ref.id}.',
@@ -658,8 +715,10 @@ Future<void> _waitForIsolatesAndCollect(
 
     final VM vm = await service.getVM();
     final List<IsolateRef> isolates = vm.isolates ?? const <IsolateRef>[];
+    // Register all live isolates first so `mainIsolate` and `runnerGroupId`
+    // are known before any isolate's `PauseExit` is handled.
+    isolates.forEach(handleStart);
     for (final ref in isolates) {
-      handleStart(ref);
       final String? id = ref.id;
       if (id == null) continue;
       try {
@@ -680,7 +739,9 @@ Future<void> _waitForIsolatesAndCollect(
     finishedListening = true;
 
     final List<Future<void>> tasks = pendingCollections.toList();
-    for (final _IsolateGroupState group in groups.values) {
+    for (final MapEntry<String, _IsolateGroupState> entry in groups.entries) {
+      if (isRunnerGroup(entry.key)) continue;
+      final _IsolateGroupState group = entry.value;
       if (!group.collected) {
         group.collected = true;
         final IsolateRef? iso =

@@ -118,21 +118,22 @@ bazel test //tools/flutter_dev/...
 ```
 
 The end-to-end check needs a device and the stock tool of the rules' Flutter release
-(`flutter_dev` refuses another). `agent_e2e` starts `e2e/stock_dev_loop` with
-`flutter_dev run --machine` and drives it the way an agent does: every
-`ext.rules_flutter.*` command of the debug agent through `app.callServiceExtension`, the widget
-tree, the example's own plugin extension, and `device.takeScreenshot` where the device has one;
-then a hot restart and a hot reload, and all of it again. It prints a JSON report and exits 1 when
-a check failed.
+(`flutter_dev` refuses another). `agent_e2e` copies `e2e/stock_dev_loop` into a temporary
+directory, starts it with `flutter_dev run --machine`, and verifies: first frame built, every
+`ext.rules_flutter.*` command of the debug agent, Dart edit + hot reload keeping widget state,
+`.arb` edit visible after hot reload, VM service breakpoint binding to a line, hot restart resetting
+state, and clean exit with zero orphan child processes. Nightly CI runs this automatically in
+`.github/workflows/flutter-full.yaml` (`e2e-hot-reload-linux` and `e2e-hot-reload-android`). It
+prints a JSON report, tails the app log on failure, and exits 1 when a check failed.
 
 ```sh
 cd e2e/stock_dev_loop   # Android also needs .bazelrc.user with the SDK and NDK
 bazel build @rules_flutter//tools/flutter_dev
 FLUTTER_DEV=$PWD/$(bazel cquery @rules_flutter//tools/flutter_dev --output=files 2>/dev/null)
-bazel run @rules_flutter//tools/flutter_dev:agent_e2e -- --screenshot=/tmp/shot.png -- \
-  "$FLUTTER_DEV" run --machine --bazel-target=//:app_x64 -d emulator-5554
-xvfb-run -a bazel run @rules_flutter//tools/flutter_dev:agent_e2e -- -- \
-  "$FLUTTER_DEV" run --machine --bazel-target=//:app_linux -d linux
+bazel run @rules_flutter//tools/flutter_dev:agent_e2e -- --device=emulator-5554 \
+  --target=//:app_x64 --flutter-dev="$FLUTTER_DEV" --screenshot=/tmp/shot.png
+xvfb-run -a bazel run @rules_flutter//tools/flutter_dev:agent_e2e -- --device=linux \
+  --target=//:app_linux --flutter-dev="$FLUTTER_DEV"
 ```
 
 ## 3. E2E workspaces (automated)

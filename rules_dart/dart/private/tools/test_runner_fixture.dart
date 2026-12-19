@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:test/test.dart';
 
@@ -11,6 +12,9 @@ import 'package:test/test.dart';
 /// - `env-probe`: prints its whole environment, one `KEY=VALUE` line per
 ///   variable, so the driver can check which variables the launcher passed
 ///   through to the program it started.
+/// - `vm-flags-probe`: prints `vm-flags:<json>` of
+///   `Platform.executableArguments`, so the driver can check which VM flags
+///   the launcher passed.
 /// - `leak <release>`: starts a copy of itself in `linger` mode that shares
 ///   this process's stdio, then exits without waiting for it.
 /// - `linger <release>`: holds that stdio open until `<release>` exists.
@@ -52,21 +56,30 @@ Future<void> main(List<String> args) async {
           in Platform.environment.entries) {
         stdout.writeln('${entry.key}=${entry.value}');
       }
+    case ['vm-flags-probe']:
+      stdout.writeln('vm-flags:${jsonEncode(Platform.executableArguments)}');
     case ['args-probe', ...final rest]:
       for (final arg in rest) {
         stdout.writeln('arg:$arg');
       }
       if (rest.any(_isSeedOption)) exit(3);
+    case ['isolate-run']:
+      final int value = await Isolate.run(() => _isolatedValue(21));
+      stdout.writeln('isolated:$value');
     case ['suite', ...]:
       _declareSuite(args);
     default:
       stderr.writeln(
         'usage: stream | leak <release> | linger <release> | read-cwd <path> '
-        '| env-probe | args-probe <arg>... | suite <arg>...',
+        '| env-probe | vm-flags-probe | args-probe <arg>... | isolate-run '
+        '| suite <arg>...',
       );
       exit(2);
   }
 }
+
+/// Exercised inside `Isolate.run` so coverage tests verify child-isolate hits.
+int _isolatedValue(int x) => x * 2;
 
 /// How many ordering cases `suite` declares: enough that a shuffled order is
 /// all but never the declared one by chance.
@@ -87,5 +100,8 @@ void _declareSuite(List<String> args) {
   test('sees the launcher arguments without the seed', () {
     stdout.writeln('suite-args:${jsonEncode(args)}');
     expect(args.where(_isSeedOption), isEmpty);
+  });
+  test('collects coverage across Isolate.run', () async {
+    expect(await Isolate.run(() => _isolatedValue(21)), 42);
   });
 }

@@ -28,6 +28,7 @@ load("//flutter/private:common.bzl", "compute_desktop_bundle_copies", "make_desk
 load("//flutter/private:desktop_beta.bzl", "REGISTRANT_CHECK_ATTRS", "desktop_beta_notice", "registrant_check", "shown_label")
 load("//flutter/private:desktop_launcher.bzl", "DESKTOP_LAUNCHER_ATTRS", "create_desktop_launcher")
 load("//flutter/private:engine_helpers.bzl", "find_engine_header_dir", "linux_multiarch_triple")
+load("//flutter/private:flutter_bundle_info.bzl", "make_flutter_bundle_info")
 
 visibility(["//flutter/..."])
 
@@ -746,11 +747,21 @@ def _flutter_linux_bundle_impl(ctx):
 
     launcher_info = create_desktop_launcher(ctx, bundle_dir, app_name, "linux")
 
-    return [DefaultInfo(
-        files = depset([bundle_dir]),
-        executable = launcher_info.executable,
-        runfiles = launcher_info.runfiles,
-    )]
+    return [
+        DefaultInfo(
+            files = depset([bundle_dir]),
+            executable = launcher_info.executable,
+            runfiles = launcher_info.runfiles,
+        ),
+        make_flutter_bundle_info(
+            platform = "linux",
+            bundle = bundle_dir,
+            executable_path = app_name,
+            app_name = app_name,
+            application_id = ctx.attr.application_id,
+            application = app_info,
+        ),
+    ]
 
 flutter_linux_bundle_rule = rule(
     implementation = _flutter_linux_bundle_impl,
@@ -768,6 +779,9 @@ flutter_linux_bundle_rule = rule(
             ),
             "app_name": attr.string(
                 doc = "Name of the application binary and bundle directory (defaults to target name). The bundle directory sits under a directory named after the target, `<target name>/<app_name>`, so bundles in one package may share an `app_name`.",
+            ),
+            "application_id": attr.string(
+                doc = "GTK application identifier for `FlutterBundleInfo.application_id` (set by `flutter_linux_app`).",
             ),
             "_bundle_tool": attr.label(
                 default = Label("//flutter/private/tools:bundle_app"),
