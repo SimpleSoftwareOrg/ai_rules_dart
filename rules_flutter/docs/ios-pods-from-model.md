@@ -246,8 +246,11 @@ How extension linking and flags work:
   both `Pods-Runner` and `Pods-Runner-ShareExtension` is linked into **both** the app binary and the
   `.appex` binary. A pod listed only inside `target 'ShareExtension' do` stays in
   `@apple_model//:Pods-Runner-ShareExtension` and is not linked into the app's `Runner` binary. In
-  Debug, dynamic pods from CocoaPods are embedded in the app's `Frameworks/` while static pods link into
-  the target that depends on them.
+  Debug, `flutter_ios_app` embeds dynamic pods from `Pods-Runner` into the app's `Frameworks/`,
+  whereas extension targets depend on `@apple_model//:Pods-Runner-ShareExtension` (the pods' static
+  `alwayslink` libraries; `<pod>.framework` does not set `extension_safe = True`), so both
+  extension-only and shared dynamic pods link statically into the `.appex` binary unless explicitly
+  wrapped.
 - **Deployment targets:** Every aggregate target in `apple_model.json` must share one deployment target.
   If `Runner` and an extension aggregate target declare different deployment targets in `ios/Podfile`,
   pin loading stops with:
