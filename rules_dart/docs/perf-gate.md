@@ -93,7 +93,13 @@ The timed runs of `lint_all` rebuild nothing, and those of `lint_body` analyze
 one edited file in well under a second: their figures are the idle state of
 the server and its workers after a lint, not another peak. `models_api` is
 the heavy timed step (the kernel compile and link of the app after an API
-edit).
+edit). Each config ends with `idle`: one sample, whatever `--runs` says, that
+leaves the server and the workers of the flows before it alive for 120 s with
+no command (the RAM epic's idle figure, #1298). Its `peak_` figures are over
+the wait, its `steady_` figures at its end, and it adds the server's own PSS
+(`idle_server_pss_mb`, budgeted) and RSS (`idle_server_rss_mb`, reported).
+It fails when its workspace has no server with workers: run it after the
+flows of its config, not alone.
 
     bench check --flows=memgate.,memgate_low_ram. --scratch=NEW_DIR \
         --memory-budgets=perf/data/memgate.budgets.json [--memory-report=FILE]
@@ -113,7 +119,8 @@ In the set-up build the pools' figures include the rules' own tools, built
 from source by the `local_path_override` workspace and classified as
 `DartKernel` or `DartAnalyzerSummary` by their pool. A role's steady PSS is
 reported, not budgeted, and so is the peak PSS of the server (its heap after
-GC is budgeted; its PSS follows the collector) and of the short-lived
+GC is budgeted, and its PSS after the idle wait; right after a command its PSS
+follows the collector) and of the short-lived
 `dart_child` and `other` processes. A figure fails above
 `max(reference x (1 + margin), reference + floor)` (the file's `margin`, 15%,
 and `floor_mb`, 32 MB); a pool with no budget fails above the floor, a pool
@@ -124,12 +131,16 @@ spread; the file's `how` says which commit and runs. After an accepted change
 in memory, take the budgets again from three or more runs of the new commit.
 
 The budgets in the file are taken on the hosted runner (#1326): from dispatched
-runs of one commit of main, each on a runner of its own, so three of them stand
-in for three nights. Across those runs a whole-flow figure varies by up to 14%
-(`models_api`'s set-up peak) and a pool by up to 30% (`DartAnalyze`), a small
-one more (`DartKernelLink`'s set-up peak, 102 to 172 MB, in the low-RAM
-`models_api`); the totals are within 6% of the budgets first taken on a
-32-core host with the runner's settings pinned. Each config gets its own output
+runs, each on a runner of its own, so each run stands in for a night. Every
+reference is the largest value over all valid runs: 6 for `memgate_low_ram.`
+(the runs with each config on its own output base) and 9 for `memgate.`, of
+main 0d8bcd9d7 and of #1349's head (`TrimNativeHeapInterval`); the idle flows
+come from the last 3, the only runs that had them. The file's `how` lists the
+runs. Across those runs a whole-flow figure varies by up to 23% (the low-RAM
+`lint_all` set-up peak, 2,407 to 2,968 MB) and a pool by up to 46%
+(`DartAnalyze`, 418 to 612 MB), a small one more (`DartKernelLink`'s set-up
+peak, 102 to 172 MB, in the low-RAM `models_api`; the low-RAM idle
+`DartAnalyze`, 128 to 217 MB over 3 runs). Each config gets its own output
 base on the command line: setup-bazel's `~/.bazelrc` names one
 (`startup --output_base=~/.bazel`) that `--output_user_root` does not override,
 and with it the second config's set-up build was warm.

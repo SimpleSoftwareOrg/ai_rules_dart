@@ -761,6 +761,104 @@ packages:
       final byRole = (row.extra['memory_by_role'] as List).single as Map;
       expect(byRole.keys, ['bazel_server', 'DartKernelLink']);
     }, skip: Platform.isWindows ? 'the fake Bazel is a POSIX sh script' : null);
+
+    group('an idle sample', () {
+      late Directory ob;
+      late Directory fakeProc;
+      late List<String> bazel;
+
+      void putProc(int pid, int ppid, List<String> argv, int mb) {
+        final d = Directory('${fakeProc.path}/$pid')..createSync();
+        File('${d.path}/cmdline')
+            .writeAsStringSync('${argv.join('\u0000')}\u0000');
+        File('${d.path}/stat').writeAsStringSync('$pid (p) S $ppid 1 1 0');
+        File('${d.path}/statm').writeAsStringSync('100 ${mb * 256} 0 0 0 0 0');
+        File('${d.path}/smaps_rollup').writeAsStringSync(
+          'Rss: ${mb * 1024} kB\nPss: ${(mb - 10) * 1024} kB\n',
+        );
+        File('${d.path}/status')
+            .writeAsStringSync('VmHWM: ${(mb + 20) * 1024} kB\n');
+      }
+
+      setUp(() {
+        Directory('${dir.path}/iws').createSync(recursive: true);
+        ob = Directory('${dir.path}/iob')..createSync(recursive: true);
+        Directory('${ob.path}/server').createSync(recursive: true);
+        File('${ob.path}/server/server.pid.txt').writeAsStringSync('600\n');
+        fakeProc = Directory('${dir.path}/iproc')..createSync();
+        File('${fakeProc.path}/loadavg')
+            .writeAsStringSync('1.0 1.0 1.0 1/1 1\n');
+        putProc(600, 1, [
+          'bazel(ws)',
+          '-jar',
+          '/ob/A-server.jar',
+          '--output_base=${ob.path}',
+        ], 300);
+        bazel = [
+          'sh',
+          '-c',
+          'case "\$1" in\n'
+              '  info)\n'
+              '    if [ "\$2" = "output_base" ]; then echo "${ob.path}"; else\n'
+              '      echo "max-heap-size: 2048MB"\n'
+              '      echo "used-heap-size: 400MB"\n'
+              '      echo "used-heap-size-after-gc: 180MB"\n'
+              '    fi;;\n'
+              '  *) exit 2;;\n'
+              'esac',
+          'bazel',
+        ];
+      });
+
+      IdleFlow idleFlow() => IdleFlow(
+        id: 'x.idle.rules',
+        tool: 'rules_dart',
+        corpus: 'c',
+        tags: const {},
+        workspace: (_) async => '${dir.path}/iws',
+        idle: const Duration(milliseconds: 500),
+      );
+
+      test(
+        'runs once, whatever the runs asked, and records the idle server',
+        () async {
+          putProc(601, 600, [
+            '/sdk/dartaotruntime',
+            '/t/kernel_link.aot',
+            '--persistent_worker',
+          ], 100);
+          final row = await measureFlow(
+            idleFlow(),
+            _ctx(fakeProc.path, runs: 3, bazel: bazel),
+          );
+          expect(row.status, 'ok', reason: row.notes);
+          expect(row.runs, [0.5]);
+          expect(row.flow, 'idle');
+          expect(row.extra['steady_pss_mb'], [380.0]);
+          expect(row.extra['peak_pss_mb'], [380.0]);
+          expect(row.extra['idle_server_pss_mb'], [290.0]);
+          expect(row.extra['idle_server_rss_mb'], [300.0]);
+          expect(row.extra['server_heap_used_after_gc_mb'], [180.0]);
+          final byRole = (row.extra['memory_by_role'] as List).single as Map;
+          expect(byRole.keys, ['bazel_server', 'DartKernelLink']);
+        },
+        skip: Platform.isWindows ? 'the fake Bazel is a POSIX sh script' : null,
+      );
+
+      test(
+        'fails without a server whose workers the flows before it left',
+        () async {
+          final row = await measureFlow(
+            idleFlow(),
+            _ctx(fakeProc.path, runs: 3, bazel: bazel),
+          );
+          expect(row.status, 'failed');
+          expect(row.runs, isEmpty);
+          expect(row.notes, contains('no server with workers'));
+        },
+        skip: Platform.isWindows ? 'the fake Bazel is a POSIX sh script' : null,
+      );
+    });
   });
 }
 
