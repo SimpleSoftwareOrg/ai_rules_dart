@@ -210,6 +210,83 @@ void main() {
       expect(within.single.pass, isTrue);
     });
 
+    group('with the earlier runs (2 of 3 fail)', () {
+      List<Row> run(num heap) => [
+        _row('a', [1], extra: _mem(heap: [200, heap])),
+      ];
+
+      test('a figure over in this run only passes, said in the summary', () {
+        final v = checkMemory(run(250), budgets, history: [run(210), run(220)]);
+        expect(v.single.pass, isTrue, reason: v.single.failures.join());
+        expect(
+          v.single.summary,
+          endsWith(
+            'over in this run only (2 of 3 fail): server_heap_used_after_gc_mb',
+          ),
+        );
+      });
+
+      test('a figure over in this run and an earlier one fails', () {
+        final v = checkMemory(run(250), budgets, history: [run(210), run(260)]);
+        expect(
+          v.single.failures.single,
+          allOf(
+            startsWith('server_heap_used_after_gc_mb: 250.0 MB'),
+            endsWith('also in 1 of 2 earlier runs'),
+          ),
+        );
+      });
+
+      test('earlier runs over do not fail a run within its budgets', () {
+        final v = checkMemory(run(210), budgets, history: [run(260), run(260)]);
+        expect(v.single.pass, isTrue, reason: v.single.failures.join());
+      });
+
+      test('an earlier run that failed or lacks the flow does not count', () {
+        final failed = [
+          _row(
+            'a',
+            [1],
+            status: 'failed',
+            extra: _mem(heap: [200, 260]),
+          ),
+        ];
+        final other = [
+          _row('b', [1], extra: _mem(heap: [200, 260])),
+        ];
+        final v = checkMemory(run(250), budgets, history: [failed, other]);
+        expect(v.single.pass, isTrue, reason: v.single.failures.join());
+      });
+
+      test('without earlier runs this run alone decides', () {
+        final v = checkMemory(run(250), budgets);
+        expect(v.single.failures.single, endsWith('(reference 210.0 MB)'));
+      });
+
+      test('a missing figure or a pool with no budget still fails at once', () {
+        final v = checkMemory(
+          [
+            _row(
+              'a',
+              [1],
+              extra: _mem(
+                peak: [null],
+                roles: [
+                  {
+                    'DartKernel': {'peak_pss_mb': 400},
+                    'DartFormat': {'peak_pss_mb': 100},
+                  },
+                ],
+              ),
+            ),
+          ],
+          budgets,
+          history: [run(210), run(210)],
+        );
+        expect(v.single.failures, hasLength(2));
+      });
+    });
+
     test('a small figure may grow by the floor', () {
       final small = deriveBudgets([
         _row('a', [1], extra: _mem(heap: [20])),

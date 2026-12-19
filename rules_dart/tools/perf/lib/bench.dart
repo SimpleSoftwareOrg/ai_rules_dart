@@ -164,6 +164,10 @@ check options:
                          floor fails, and so does a role with no budget
   --memory-report=FILE   write the memory figures, references and limits here
                          (markdown)
+  --memory-history=FILE[,FILE]
+                         rows of earlier runs, one file per run: a figure over
+                         its memory budget then fails only when it is also over
+                         in one of them (2 of the last 3 with two files)
   --rows=FILE[,FILE]     check these rows instead of measuring
 ''';
 
@@ -688,7 +692,15 @@ Future<int> _check(_Opts o) async {
         margin: double.parse(o['margin'] ?? '0.25'),
         floor: double.parse(o['floor'] ?? '0.05'),
       ),
-    if (budgets != null) ...checkMemory(rows, budgets),
+    if (budgets != null)
+      ...checkMemory(
+        rows,
+        budgets,
+        history: [
+          for (final p in (o['memory-history'] ?? '').split(','))
+            if (p.isNotEmpty) readRows(p),
+        ],
+      ),
   ];
   if (budgets != null) {
     final report = memoryReport(rows, budgets);

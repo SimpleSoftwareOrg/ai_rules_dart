@@ -234,7 +234,17 @@ MemoryBudgets deriveBudgets(
 /// none of the worker pools it has budgets for (a classifier that lost them
 /// must not pass silently); a budgeted flow with no row fails too. A pool that
 /// no longer runs passes while another budgeted pool still does.
-List<Verdict> checkMemory(List<Row> rows, MemoryBudgets budgets) {
+///
+/// [history] holds the rows of earlier runs, one list per run (the nightly
+/// passes the last two). With a history, a figure above its limit fails only
+/// when it is also above that limit in at least one earlier run, so it fails
+/// in 2 of the last 3; one noisy run is reported in the summary, not failed.
+/// Without a history the run alone decides.
+List<Verdict> checkMemory(
+  List<Row> rows,
+  MemoryBudgets budgets, {
+  List<List<Row>> history = const [],
+}) {
   final seen = <String>{};
   final verdicts = <Verdict>[];
   for (final r in rows) {
@@ -250,6 +260,7 @@ List<Verdict> checkMemory(List<Row> rows, MemoryBudgets budgets) {
     }
     final now = memoryFigures(r);
     final failures = <String>[];
+    final once = <String>[];
     for (final e in budget.entries) {
       final got = now[e.key];
       if (got == null) {
@@ -259,12 +270,19 @@ List<Verdict> checkMemory(List<Row> rows, MemoryBudgets budgets) {
         continue;
       }
       final limit = budgets.limit(e.value);
-      if (got > limit) {
-        failures.add(
-          '${e.key}: ${_mb(got)} MB, over the limit ${_mb(limit)} MB '
-          '(reference ${_mb(e.value)} MB)',
-        );
+      if (got <= limit) continue;
+      final earlier = history
+          .where((run) => _overIn(run, r.id, e.key, limit))
+          .length;
+      if (history.isNotEmpty && earlier == 0) {
+        once.add(e.key);
+        continue;
       }
+      failures.add(
+        '${e.key}: ${_mb(got)} MB, over the limit ${_mb(limit)} MB '
+        '(reference ${_mb(e.value)} MB)'
+        '${history.isEmpty ? '' : ', also in $earlier of ${history.length} earlier runs'}',
+      );
     }
     final pools = budget.keys.where(_isPool).toList();
     if (pools.isNotEmpty && !now.keys.any(_isPool)) {
@@ -288,7 +306,8 @@ List<Verdict> checkMemory(List<Row> rows, MemoryBudgets budgets) {
         r.id,
         failures,
         'peak PSS ${fig('peak_pss_mb')} MB, steady ${fig('steady_pss_mb')} MB, '
-        'set-up peak ${fig('setup_peak_pss_mb')} MB (now/limit)',
+        'set-up peak ${fig('setup_peak_pss_mb')} MB (now/limit)'
+        '${once.isEmpty ? '' : '; over in this run only (2 of 3 fail): ${once.join(', ')}'}',
       ),
     );
   }
@@ -336,5 +355,10 @@ String memoryReport(List<Row> rows, MemoryBudgets budgets) {
 }
 
 bool _isPool(String name) => budgeted(name) && name.contains('role.');
+
+bool _overIn(List<Row> run, String id, String figure, double limit) => run.any(
+  (r) =>
+      r.id == id && r.status == 'ok' && (memoryFigures(r)[figure] ?? 0) > limit,
+);
 
 String _mb(double v) => v.toStringAsFixed(1);

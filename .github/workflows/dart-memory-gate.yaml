@@ -9,7 +9,8 @@ name: Dart Memory Gate
 # server, each worker mnemonic), of the server's process tree and the server's used heap after GC. The check fails on a
 # budgeted figure above its reference in rules_dart/tools/perf/data/memgate.budgets.json (of the tooling checkout) by
 # more than the file's margin and floor, or on a pool with no budget; until the repository variable MEMGATE_ENFORCE is
-# 'true' (or a dispatch sets `enforce`) it only warns. The report
+# 'true' (or a dispatch sets `enforce`) it only warns. A nightly figure over its budget fails only when it was over in one
+# of the last 2 nights too (2 of 3); a dispatch is judged alone. The report
 # goes to the step summary; the rows, the report and the bench logs are uploaded. New budgets: `bench budgets
 # --rows=<rows of 3 runs of one commit of main>`, each run on a runner of its own.
 on:
@@ -27,6 +28,7 @@ on:
         default: false
         type: boolean
 permissions:
+  actions: read # gh run list / gh run download: the rows of the last 2 nights (2 of 3 fail)
   contents: read
 jobs:
   memory:
@@ -93,6 +95,20 @@ jobs:
             rm -rf "$root"
           done
           exit "$status"
+      - name: Fetch the last 2 nights' rows
+        # A nightly figure over its budget fails only when it was over in one of the last 2 nights too (2 of 3,
+        # #1326). Without them (the first nights, expired artifacts) tonight's run alone decides.
+        if: ${{ !cancelled() && github.event_name == 'schedule' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ids=$(gh run list --workflow dart-memory-gate.yaml --branch main --event schedule --status completed --limit 2 \
+            --json databaseId --jq '.[].databaseId') || { echo "::warning::gh run list failed: tonight alone decides"; exit 0; }
+          for id in $ids; do
+            gh run download "$id" --name dart-memory-gate --dir "$RUNNER_TEMP/nights/$id" ||
+              echo "::warning::no rows from run $id: judged without it"
+          done
       - name: Check the memory budgets
         # Report-only (#1285, #1326): a figure over its budget fails the job only
         # with the repository variable MEMGATE_ENFORCE set to 'true' or a dispatch with `enforce`.
@@ -101,8 +117,10 @@ jobs:
           ENFORCE: ${{ vars.MEMGATE_ENFORCE == 'true' || inputs.enforce == true }}
         run: |
           status=0
+          nights=$(find "$RUNNER_TEMP/nights" -name rows.jsonl 2>/dev/null | sort | paste -sd, -)
           (cd tools-src/rules_dart/tools && bazel --max_idle_secs=60 --output_base="$RUNNER_TEMP/tooling-outbase" run //perf:bench -- check \
             --rows="$GITHUB_WORKSPACE/mem-out/rows.jsonl" \
+            ${nights:+--memory-history="$nights"} \
             --memory-budgets="$GITHUB_WORKSPACE/tools-src/rules_dart/tools/perf/data/memgate.budgets.json" \
             --memory-report="$GITHUB_WORKSPACE/mem-out/report.md") || status=$?
           cat "$GITHUB_WORKSPACE/mem-out/report.md" >> "$GITHUB_STEP_SUMMARY" || true
