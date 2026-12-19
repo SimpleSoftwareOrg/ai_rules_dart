@@ -1,6 +1,9 @@
 /// The regression check of the merge gate: each flow against its baseline
-/// row, failing on a slower median or on an action of a new kind.
+/// row, failing on a slower median or on an action of a new kind; and the
+/// memory gate: each flow's memory figures against their budgets.
 library;
+
+import 'dart:math' as math;
 
 import 'ledger.dart';
 
@@ -84,3 +87,234 @@ Verdict _verdict(Row r, Row? b, double margin, double floor) {
   }
   return Verdict(r.id, failures, summary);
 }
+
+/// The totals the memory gate budgets, with `setup_` for the set-up build:
+/// peak and steady (after the command) PSS of the server's process tree, and
+/// the server's used heap after a collection.
+const memoryTotals = [
+  'peak_pss_mb',
+  'steady_pss_mb',
+  'server_heap_used_after_gc_mb',
+];
+
+/// Whether the memory gate budgets figure [name] of [memoryFigures]: a total
+/// or a role's peak PSS (a role's steady PSS is reported only).
+bool budgeted(String name) {
+  final n = name.startsWith('setup_') ? name.substring(6) : name;
+  return memoryTotals.contains(n) ||
+      (n.startsWith('role.') && n.endsWith('.peak_pss_mb'));
+}
+
+/// The memory figures of [row] in MB by name, each the largest over the runs
+/// that have it: [memoryTotals], `role.<role>.peak_pss_mb` and
+/// `role.<role>.steady_pss_mb` for the timed runs, and the same with
+/// `setup_` for the set-up build (run 0 only).
+Map<String, double> memoryFigures(Row row) {
+  final out = <String, double>{};
+  void put(String name, Object? value) {
+    if (value is! num) return;
+    final v = value.toDouble();
+    if (v > (out[name] ?? double.negativeInfinity)) out[name] = v;
+  }
+
+  List<Object?> perRun(Object? v) => v is List ? v : [v];
+  for (final p in const ['', 'setup_']) {
+    for (final t in memoryTotals) {
+      for (final v in perRun(row.extra['$p$t'])) {
+        put('$p$t', v);
+      }
+    }
+    for (final roles in perRun(row.extra['${p}memory_by_role'])) {
+      if (roles is! Map) continue;
+      for (final e in roles.entries) {
+        final m = e.value;
+        if (m is! Map) continue;
+        put('${p}role.${e.key}.peak_pss_mb', m['peak_pss_mb']);
+        put('${p}role.${e.key}.steady_pss_mb', m['steady_pss_mb']);
+      }
+    }
+  }
+  return out;
+}
+
+/// The memory gate's reference figures of each flow, in MB, and how far a
+/// figure may go over its reference: by [margin] (a fraction) and by at least
+/// [floorMb], so a small role's noise does not fail the gate.
+final class MemoryBudgets {
+  /// Budgets of [flows] (flow id to figure name to MB).
+  const MemoryBudgets({
+    required this.flows,
+    this.margin = 0.15,
+    this.floorMb = 32,
+    this.how = '',
+  });
+
+  /// Reads the form [toJson] writes.
+  factory MemoryBudgets.fromJson(Map<String, Object?> j) => MemoryBudgets(
+    margin: (j['margin'] as num? ?? 0.15).toDouble(),
+    floorMb: (j['floor_mb'] as num? ?? 32).toDouble(),
+    how: j['how'] as String? ?? '',
+    flows: {
+      for (final f in ((j['flows'] as Map?) ?? const {}).entries)
+        f.key as String: {
+          for (final e in (f.value as Map).entries)
+            e.key as String: (e.value as num).toDouble(),
+        },
+    },
+  );
+
+  /// Flow id to figure name to its reference in MB.
+  final Map<String, Map<String, double>> flows;
+
+  /// How far over its reference a figure may go, as a fraction.
+  final double margin;
+
+  /// The least a figure may go over its reference, in MB.
+  final double floorMb;
+
+  /// How the references were taken.
+  final String how;
+
+  /// The largest figure [reference] allows.
+  double limit(double reference) =>
+      math.max(reference * (1 + margin), reference + floorMb);
+
+  /// The JSON form, figures sorted by name.
+  Map<String, Object?> toJson() => {
+    'how': how,
+    'margin': margin,
+    'floor_mb': floorMb,
+    'flows': {
+      for (final id in flows.keys.toList()..sort())
+        id: {
+          for (final k in flows[id]!.keys.toList()..sort()) k: flows[id]![k],
+        },
+    },
+  };
+}
+
+/// Budgets from repeated runs of the same commit: each budgeted figure's
+/// reference is its largest value over the `ok` rows of [rows] (one row per
+/// flow and repeat).
+MemoryBudgets deriveBudgets(
+  List<Row> rows, {
+  double margin = 0.15,
+  double floorMb = 32,
+  String how = '',
+}) {
+  final flows = <String, Map<String, double>>{};
+  for (final r in rows) {
+    if (r.status != 'ok') continue;
+    final f = flows.putIfAbsent(r.id, () => {});
+    for (final e in memoryFigures(r).entries) {
+      if (!budgeted(e.key)) continue;
+      f[e.key] = math.max(f[e.key] ?? 0, e.value);
+    }
+  }
+  return MemoryBudgets(
+    flows: flows,
+    margin: margin,
+    floorMb: floorMb,
+    how: how,
+  );
+}
+
+/// Checks [rows] against [budgets]: a flow fails when it did not run, has no
+/// budget, lacks a total it is budgeted for, has a figure above its limit, or
+/// has a role with no budget whose peak PSS is above the floor; a budgeted
+/// flow with no row fails too. A role that no longer runs passes.
+List<Verdict> checkMemory(List<Row> rows, MemoryBudgets budgets) {
+  final seen = <String>{};
+  final verdicts = <Verdict>[];
+  for (final r in rows) {
+    seen.add(r.id);
+    final budget = budgets.flows[r.id];
+    if (r.status != 'ok') {
+      verdicts.add(Verdict(r.id, ['the flow did not run: ${r.notes}'], ''));
+      continue;
+    }
+    if (budget == null) {
+      verdicts.add(Verdict(r.id, ['no memory budget for ${r.id}'], ''));
+      continue;
+    }
+    final now = memoryFigures(r);
+    final failures = <String>[];
+    for (final e in budget.entries) {
+      final got = now[e.key];
+      if (got == null) {
+        if (!e.key.contains('role.')) {
+          failures.add('${e.key}: not measured');
+        }
+        continue;
+      }
+      final limit = budgets.limit(e.value);
+      if (got > limit) {
+        failures.add(
+          '${e.key}: ${_mb(got)} MB, over the limit ${_mb(limit)} MB '
+          '(reference ${_mb(e.value)} MB)',
+        );
+      }
+    }
+    for (final e in now.entries) {
+      if (!budgeted(e.key) || budget.containsKey(e.key)) continue;
+      if (e.value > budgets.floorMb) {
+        failures.add('${e.key}: ${_mb(e.value)} MB, a role with no budget');
+      }
+    }
+    String fig(String k) => [
+      now[k] == null ? '?' : _mb(now[k]!),
+      if (budget[k] != null) _mb(budgets.limit(budget[k]!)),
+    ].join('/');
+    verdicts.add(
+      Verdict(
+        r.id,
+        failures,
+        'peak PSS ${fig('peak_pss_mb')} MB, steady ${fig('steady_pss_mb')} MB, '
+        'set-up peak ${fig('setup_peak_pss_mb')} MB (now/limit)',
+      ),
+    );
+  }
+  for (final id in budgets.flows.keys) {
+    if (!seen.contains(id)) {
+      verdicts.add(Verdict(id, ['budgeted but not measured'], ''));
+    }
+  }
+  return verdicts;
+}
+
+/// A markdown report of [rows] against [budgets]: per flow, every figure of
+/// [memoryFigures] (peak and steady PSS per role, the totals, the heap) with
+/// its reference and limit when it has one.
+String memoryReport(List<Row> rows, MemoryBudgets budgets) {
+  final out = StringBuffer('## Memory gate\n');
+  for (final r in rows) {
+    final budget = budgets.flows[r.id] ?? const {};
+    out
+      ..write('\n### ${r.id}${r.status == 'ok' ? '' : ' (${r.status})'}\n\n')
+      ..write('| figure | now (MB) | reference (MB) | limit (MB) | |\n')
+      ..write('|---|---:|---:|---:|---|\n');
+    final now = memoryFigures(r);
+    for (final k in {...now.keys, ...budget.keys}.toList()..sort()) {
+      final got = now[k];
+      final ref = budget[k];
+      final limit = ref == null ? null : budgets.limit(ref);
+      final mark = !budgeted(k)
+          ? ''
+          : got == null
+          ? (k.contains('role.') ? 'gone' : 'MISSING')
+          : limit == null
+          ? (got > budgets.floorMb ? 'NO BUDGET' : '')
+          : got > limit
+          ? 'OVER'
+          : 'ok';
+      out.write(
+        '| $k | ${got == null ? '' : _mb(got)} | '
+        '${ref == null ? '' : _mb(ref)} | '
+        '${limit == null ? '' : _mb(limit)} | $mark |\n',
+      );
+    }
+  }
+  return out.toString();
+}
+
+String _mb(double v) => v.toStringAsFixed(1);
