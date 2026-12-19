@@ -65,5 +65,5 @@ Set up VS Code, Android Studio / IntelliJ IDEA, Neovim, and Zed for a `rules_dar
 ## The editor shows red lines
 
 1. **Re-run `bazel run @rules_dart//dart:ide`** after updating `pubspec.lock`, `BUILD.bazel`, or generator inputs. If your editor ran `dart pub get` on save and overwrote `.dart_tool/package_config.json`, re-run `bazel run @rules_dart//dart:ide` and set `"dart.runPubGetOnPubspecChanges": "never"`.
-2. **Check the SDK path and `bazel-*/**` exclude**: confirm the editor's Dart SDK matches `dart.toolchain` in `MODULE.bazel` and `analysis_options.yaml` excludes `"bazel-*/**"`.
+2. **Check the SDK path and excludes**: confirm the editor's Dart SDK matches `dart.toolchain` in `MODULE.bazel` and `analysis_options.yaml` excludes `"bazel-*/**"`.
 3. **Restart the analysis server**: in VS Code run **Dart: Restart Analysis Server**; in Android Studio / IntelliJ choose **Restart Dart Analysis Server** in the Dart Analysis window.
