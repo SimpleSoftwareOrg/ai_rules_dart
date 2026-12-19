@@ -57,7 +57,7 @@ load(
     "rdf_zip_part",
 )
 
-_TOOL_SOURCES = ["Aar.java", "AndroidTool.java", "Apk.java", "AppVersion.java", "Bundle.java", "BundleDeflate.java", "Cmake.java", "Crashlytics.java", "Dexing.java", "GradleAar.java", "HostPaths.java", "NativeApi.java", "NoCompress.java", "PageSize.java", "PinCheck.java", "Release.java", "Resources.java", "Sign.java", "ToolArgs.java", "WorkerLoop.java", "ZipArchive.java"]
+_TOOL_SOURCES = ["Aar.java", "AndroidTool.java", "Apk.java", "AppVersion.java", "Bundle.java", "BundleDeflate.java", "Cmake.java", "Crashlytics.java", "Dexing.java", "GradleAar.java", "HostPaths.java", "Install.java", "NativeApi.java", "NoCompress.java", "PageSize.java", "PinCheck.java", "Release.java", "ReleaseInstall.java", "Resources.java", "Sign.java", "ToolArgs.java", "WorkerLoop.java", "ZipArchive.java"]
 
 # Bounds the persistent `AndroidTool` worker JVM heap to 1.5 GB with G1GC so
 # unused heap returns to the host OS; consumers needing a larger R8 heap can
@@ -2887,8 +2887,8 @@ def android_model_app(
         **(java_resources | key_kwargs | bundle_debug_attrs | t)
     )
 
-    install = ["--split", "base=$(rootpath :%s_apk)" % name]
-    install_data = [":" + name + "_apk"]
+    install = []
+    install_data = []
     if not debuggable:
         # R8 works on the whole program, so a release build has no per-project splits.
         native.filegroup(name = name, srcs = [":" + name + "_apk"], visibility = visibility, **t)
@@ -2970,8 +2970,8 @@ def android_model_app(
         install = ["--split", "base=$(rootpath :%s_base)" % name] + [arg for split in parts for arg in ["--split", "%s=$(rootpath :%s_split_%s)" % (split, name, split)]]
         install_data = splits
 
-    if sign_here:
-        # `bazel run :<name>_install`: sends the APKs that changed to the device and starts the app.
+    if debuggable:
+        # `bazel run :<name>_install`: sends the debug splits that changed to the device and starts the app.
         java_binary(
             name = name + "_install_raw",
             main_class = "rules_flutter.android.Install",
@@ -2988,6 +2988,62 @@ def android_model_app(
             **t
         )
     else:
+        # `bazel run :<name>_install`: signs (when external key or `--debug-key`), builds device APKs
+        # from `--bundle` when `--from-bundle` is passed, selects the device's ABI with `split_per_abi`,
+        # installs, and starts the app.
+        rel_install_data = [":" + name + "_apk" + o.suffix for o in outputs] + [":" + name + "_bundle"]
+        rel_install_args = [
+            "--package",
+            v["application_id"],
+            "--app",
+            native.package_name() or ".",
+            "--min-sdk",
+            str(min_sdk),
+            "--config",
+            signing.get("name") or "release",
+            "--split",
+            "base=$(rootpath :%s_apk)" % name,
+            "--bundle",
+            "$(rootpath :%s_bundle)" % name,
+        ]
+        for o in outputs:
+            if o.suffix:
+                rel_install_args += ["--abi-apk", "%s=$(rootpath :%s_apk%s)" % (o.abis[0], name, o.suffix)]
+        if not sign_here:
+            rel_install_args.append("--needs-sign")
+            for n in ("v1", "v2", "v3"):
+                if signing.get(n) != None:
+                    rel_install_args += ["--" + n, str(bool(signing[n])).lower()]
+        install_args_name = name + "_install_args"
+        pkg = native.package_name()
+        install_file = (pkg + "/" if pkg else "") + install_args_name + ".sign_args"
+        debug_key_kw = {"debug_key": debug_key} if debug_key != None else {}
+        rdf_android_sign_args(
+            name = install_args_name,
+            args_list = rel_install_args,
+            data = rel_install_data,
+            include_debug_key = True,
+            tags = ["manual"],
+            visibility = ["//visibility:private"],
+            **debug_key_kw
+        )
+        java_binary(
+            name = name + "_install_raw",
+            main_class = "rules_flutter.android.ReleaseInstall",
+            runtime_deps = [hub + "tool_lib"],
+            jvm_flags = ["-Drules_flutter.install_file=" + install_file],
+            tags = ["manual"],
+            visibility = ["//visibility:private"],
+        )
+        rdf_android_tool(
+            name = name + "_install",
+            binary = ":" + name + "_install_raw",
+            data = rel_install_data + [":" + install_args_name],
+            visibility = visibility,
+            **t
+        )
+
+    if not sign_here:
         # `bazel run :<name>_sign`: signs the APKs with the user's key, outside the build. The key
         # store and its passwords come from the environment of that run (or a key.properties file
         # that is not checked in), so they are in no action, no output of the build and no log.
