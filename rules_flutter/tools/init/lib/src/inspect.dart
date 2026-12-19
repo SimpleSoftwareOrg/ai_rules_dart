@@ -4,6 +4,7 @@ library;
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
+import 'package:rules_flutter_init/src/platforms.dart';
 import 'package:yaml/yaml.dart';
 
 /// Platform folder names scanned in a Flutter project.
@@ -45,7 +46,11 @@ class ProjectLayout {
     required this.hasFlutterDependency,
     required this.hasFlutterLints,
     required this.hasPubspecLock,
+    required this.hasPluginsDependencies,
     required this.platforms,
+    required this.localPlatforms,
+    required this.missingRequestedPlatforms,
+    required this.platformConfigs,
     required this.moduleBazelContent,
     required this.bazelVersionContent,
     required this.bazelRcContent,
@@ -82,8 +87,20 @@ class ProjectLayout {
   /// Whether `pubspec.lock` already exists in [projectDir].
   final bool hasPubspecLock;
 
+  /// Whether `.flutter-plugins-dependencies` exists in [projectDir].
+  final bool hasPluginsDependencies;
+
   /// Sorted platform directory names discovered (`android`, `ios`, `macos`, ...).
   final List<String> platforms;
+
+  /// Active platform directory names present directly in [projectDir].
+  final List<String> localPlatforms;
+
+  /// Platform names explicitly passed via `--platforms` whose folders are absent.
+  final List<String> missingRequestedPlatforms;
+
+  /// Inspected configuration metadata for [localPlatforms].
+  final PlatformConfigs platformConfigs;
 
   /// Contents of `workspaceRoot/MODULE.bazel`, or `null` if absent.
   final String? moduleBazelContent;
@@ -126,7 +143,7 @@ class ProjectLayout {
 
 /// Inspects [cwd] and any enclosing Bazel workspace, throwing [InitProjectException]
 /// if `pubspec.yaml` is missing or if a legacy `WORKSPACE`-only repository is found.
-ProjectLayout inspectProject(String cwd) {
+ProjectLayout inspectProject(String cwd, {List<String>? selectedPlatforms}) {
   final String projectDir = p.canonicalize(cwd);
   final pubspecFile = File(p.join(projectDir, 'pubspec.yaml'));
   if (!pubspecFile.existsSync()) {
@@ -147,10 +164,31 @@ ProjectLayout inspectProject(String cwd) {
   );
   final packagePrefix = rel == '.' ? '' : rel;
 
-  final List<String> platforms = _discoverPlatforms(
+  final List<String> discoveredPlatforms = _discoverPlatforms(
     projectDir,
     workspaceMembers: pubspec.workspaceMembers,
   );
+  final discoveredLocal = <String>[
+    for (final String platform in knownPlatforms)
+      if (Directory(p.join(projectDir, platform)).existsSync()) platform,
+  ]..sort();
+
+  final List<String> activePlatforms = selectedPlatforms == null
+      ? discoveredPlatforms
+      : discoveredPlatforms
+            .where((String p) => selectedPlatforms.contains(p))
+            .toList();
+  final List<String> activeLocal = selectedPlatforms == null
+      ? discoveredLocal
+      : discoveredLocal
+            .where((String p) => selectedPlatforms.contains(p))
+            .toList();
+  final missingRequested = selectedPlatforms == null
+      ? const <String>[]
+      : <String>[
+          for (final String requested in selectedPlatforms)
+            if (!discoveredPlatforms.contains(requested)) requested,
+        ];
 
   final String? rootBuild = _readBuildFile(workspaceRoot);
   final String? projectBuild = packagePrefix.isEmpty
@@ -167,7 +205,13 @@ ProjectLayout inspectProject(String cwd) {
     hasFlutterDependency: pubspec.hasFlutterDependency,
     hasFlutterLints: pubspec.hasFlutterLints,
     hasPubspecLock: File(p.join(projectDir, 'pubspec.lock')).existsSync(),
-    platforms: platforms,
+    hasPluginsDependencies: File(
+      p.join(projectDir, '.flutter-plugins-dependencies'),
+    ).existsSync(),
+    platforms: activePlatforms,
+    localPlatforms: activeLocal,
+    missingRequestedPlatforms: missingRequested,
+    platformConfigs: inspectPlatforms(projectDir, activeLocal),
     moduleBazelContent: _readIfExists(p.join(workspaceRoot, 'MODULE.bazel')),
     bazelVersionContent: _readIfExists(p.join(workspaceRoot, '.bazelversion')),
     bazelRcContent: _readIfExists(p.join(workspaceRoot, '.bazelrc')),
