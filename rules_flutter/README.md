@@ -97,6 +97,7 @@ bazel test //...
 | Migration guide | [Migration guide](docs/migrating.md), [Side-by-side file ownership](docs/side-by-side.md) |
 | Coming from `flutter` CLI | [Command mapping and coding-agent notes](docs/cli-parity.md) |
 | Troubleshooting | [Common error messages and fixes](docs/troubleshooting.md) |
+| Release pipelines | [Play, TestFlight, fastlane, CI, and attestations](docs/release-pipelines.md) |
 
 > **API stability.** What is public, how a name is deprecated, and what is experimental: [API stability](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/API-STABILITY.md).
 
@@ -1276,7 +1277,7 @@ This emits `.dSYM` bundles for the runner executable, `App.framework`, `Flutter.
 
 For Dart-level stack-trace symbolication (`flutter symbolize`), `split_debug_info = True` on `flutter_application` also emits the `.symbols` file exposed by `:my_app_ios_symbols` (and `:my_app_macos_symbols` for macOS; output groups `debug_info` and `obfuscation_map`). Linux and Windows symbol packaging is tracked in #535.
 
-For distribution signing, packaging an `.xcarchive`, and uploading to TestFlight or App Store Connect, see [Releasing an iOS app to TestFlight and the App Store](docs/ios-release.md).
+For distribution signing, packaging an `.xcarchive`, and uploading to TestFlight or App Store Connect, see [Releasing an iOS app to TestFlight and the App Store](docs/ios-release.md) and [Release pipelines](docs/release-pipelines.md).
 
 #### iOS plugin registrant
 
@@ -1627,7 +1628,7 @@ code on the Dart side).
 | `//:app_release_sign`, `_bundle_sign` | `bazel run` targets that sign a release whose signing configuration is not the debug one, outside the build. |
 | `//:app_release_crashlytics_upload` | `bazel run` target that uploads R8's mapping file and Dart `.symbols` files to Firebase Crashlytics (for release variants with Crashlytics enabled). |
 
-See [Output files](docs/android-model.md#output-files) for the `bazel-bin/` path of every target alongside the stock Flutter file, plus the fastlane `supply` recipe.
+See [Output files](docs/android-model.md#output-files) for the `bazel-bin/` path of every target alongside the stock Flutter file, plus the fastlane `supply` recipe, and [Release pipelines](docs/release-pipelines.md) for CI signing, TestFlight, Firebase App Distribution, and build provenance attestations.
 
 `flutter_android_app` takes `application`, `variant` (a variant of the Gradle project: `debug`,
 `profile`, `release`, `devRelease`, ...), `abis`, `split_per_abi`, `native_built_elsewhere`,

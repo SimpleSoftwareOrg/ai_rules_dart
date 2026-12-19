@@ -214,6 +214,8 @@ In Xcode's **Organizer** window (**Window > Organizer**), select the archive
 and click **Validate App** or **Distribute App** to upload to TestFlight and
 the App Store.
 
+For CI fastlane `upload_to_testflight`, Firebase App Distribution, and build provenance attestations, see [Release pipelines](release-pipelines.md).
+
 ## 5. Symbols
 
 Building with `--apple_generate_dsym` produces `.dSYM` bundles for the runner
