@@ -1533,7 +1533,7 @@ An extension can have a higher `minimum_os_version` than the app. rules_apple ac
 |---|---|---|
 | Widget / Control Center control | `com.apple.widgetkit-extension` | Pass the library with intents to `app_intents` as well as `deps`; Control Center controls need iOS 18+ / macOS 26+. |
 | Share extension | `com.apple.share-services` | Use an App Group to share data with the Flutter app. |
-| Notification Service Extension | `com.apple.usernotifications.service` | Set `NSExtensionPrincipalClass` to `$(PRODUCT_MODULE_NAME).NotificationService`; link SwiftPM products via `@deps//spm/<identity>:<product>`. |
+| Notification Service Extension | `com.apple.usernotifications.service` | Set `NSExtensionPrincipalClass` to `<module>.NotificationService`, with the `module_name` of the extension's `swift_library` written out: rules_apple does not expand Xcode's `$(PRODUCT_MODULE_NAME)` in an extension's plist (only `flutter_ios_app` does, in the runner's). Link SwiftPM products via `@deps//spm/<identity>:<product>`. |
 | Notification Content Extension | `com.apple.usernotifications.content-extension` | Declare `UNNotificationExtensionCategory` under `NSExtensionAttributes`. |
 | Action Extension | `com.apple.services` / `com.apple.ui-services` | Set `NSExtensionAttributes` activation rules. |
 | Safari Web Extension | `com.apple.Safari.web-extension` | Bundle web resources via `data` / `resources`. |
