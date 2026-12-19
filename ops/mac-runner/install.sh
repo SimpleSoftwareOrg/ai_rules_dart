@@ -35,6 +35,9 @@ done
 
 [ -f "$runner_dir/.runner" ] || { echo "no registered runner in $runner_dir (run config.sh first)"; exit 1; }
 mkdir -p "$bin" "$state/hooks" "$state/home" "$state/tmp"
+# The launcher holds Full Disk Access and launchd runs the scripts beside it: only the owner may
+# read, change or replace them (a job running as another user must not swap heartbeat.sh).
+chmod 700 "$bin"
 
 # The launcher: the one binary that holds Full Disk Access. Rebuilding it changes its code
 # signature, so only rebuild when the source changed, or the grant would be lost.

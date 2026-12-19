@@ -40,8 +40,19 @@ both=Mivr:19507580\ mayaganeva:91487174
 
 check "no list" none
 mkdir "$t/allow-actors"
-check "a list it cannot read: nothing, the last value stays" "" "$runner"
+check "a list that is a directory: nothing, the last value stays" "" "$runner"
 rmdir "$t/allow-actors"
+if [ "$my_uid" != 0 ]; then # root reads a mode-000 file anyway
+  printf 'Mivr 19507580\n' > "$t/allow-actors"
+  chmod 000 "$t/allow-actors"
+  check "a list it may not read (EPERM under launchd): nothing, the last value stays" "" "$runner"
+  rm -f "$t/allow-actors"
+fi
+printf 'Mivr 19507580\n\377\376 not UTF-8\n' > "$t/allow-actors"
+check "a list that is not UTF-8: nothing, the last value stays" "" "$runner"
+AI_RULES_ALLOW_ACTORS="$t/allow-actors" AI_RULES_RUNNER_USER="$runner" bash "$here/heartbeat.sh" --actors 2>/dev/null ||
+  { echo "FAIL a list that is not UTF-8: --actors exits non-zero, which would stop the sweep"; fails=$((fails + 1)); }
+rm -f "$t/allow-actors"
 printf '# login id\nMivr 19507580\nmayaganeva 91487174  # a comment\nbroken\nsomeone notanid\n' > "$t/allow-actors"
 check "no marker: Mivr only" Mivr:19507580
 marker "$t/h1" "$runner" 644
