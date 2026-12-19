@@ -1548,11 +1548,15 @@ void main(List<String> args) {
         stage([
           'runner.dill',
           '--precompiled=precompiled',
+          '--reporter=expanded',
+          '--timeout=300s',
           'dart/private/tools/runner_training_test.dart',
         ]),
         [
           '${trainDir.path}/runner.dill',
           '--precompiled=${trainDir.path}/precompiled',
+          '--reporter=expanded',
+          '--timeout=300s',
           // The runner joins the test path it is given onto the absolute
           // `--precompiled` directory itself, so the test path must stay
           // relative even though its source is staged.

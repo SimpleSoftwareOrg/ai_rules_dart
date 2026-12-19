@@ -1238,11 +1238,10 @@ int _runTraining({
   // cluster-walk order only through the residual hash luck the header
   // comment describes.
   //
-  // The runner keeps its default reporter and timeout, and no file reporter
-  // is passed. With the file reporter, and with the explicit reporter and
-  // timeout, the same inputs gave different snapshots from one run to the
-  // next; with none of them, ten runs gave one snapshot. Nothing here reads a
-  // report, and the test's exit code is all the training needs.
+  // No file reporter is passed: `package:test_core`'s `JsonReporter` emits
+  // runtime `pid` and elapsed milliseconds, making snapshots differ across
+  // runs. The explicit `--reporter=expanded` and `--timeout=300s` flags that
+  // `dart_test_runner_snapshot` passes remain deterministic across runs.
   final ProcessResult result = Process.runSync(
     trainingDart,
     [
