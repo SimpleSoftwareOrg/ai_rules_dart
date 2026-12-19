@@ -122,10 +122,20 @@ the largest value over repeated rows of one commit and prints each figure's
 spread; the file's `how` says which commit and runs. After an accepted change
 in memory, take the budgets again from three or more runs of the new commit.
 
-The gate starts report-only: the budgets in the file were taken on a 32-core
-host with the runner's settings pinned, before #1308, #1312 and #1172. The
-nightly writes the report and uploads the rows; the check fails the job only
-when the repository variable `MEMGATE_ENFORCE` is `true` (or a dispatch sets
-`enforce`). To turn it on: after three nights on the runner, download their
+The budgets in the file are taken on the hosted runner (#1326): from dispatched
+runs of one commit of main, each on a runner of its own, so three of them stand
+in for three nights. Across those runs a whole-flow figure varies by up to 14%
+(`models_api`'s set-up peak) and a pool by up to 30% (`DartAnalyze`), a small
+one more (`DartKernelLink`'s set-up peak, 102 to 172 MB, in the low-RAM
+`models_api`); the totals are within 6% of the budgets first taken on a
+32-core host with the runner's settings pinned. Each config gets its own output
+base on the command line: setup-bazel's `~/.bazelrc` names one
+(`startup --output_base=~/.bazel`) that `--output_user_root` does not override,
+and with it the second config's set-up build was warm.
+
+The gate stays report-only until the repository variable `MEMGATE_ENFORCE` is
+`true` (or a dispatch sets `enforce`); until then the nightly writes the report
+and uploads the rows, and an over-budget figure only warns. To take the budgets
+again: dispatch the workflow three times on one commit of main, download their
 `rows.jsonl`, run `bench budgets --rows=N1,N2,N3 --out=perf/data/memgate.budgets.json`,
-commit the file, then set `MEMGATE_ENFORCE` to `true`.
+and commit the file.
