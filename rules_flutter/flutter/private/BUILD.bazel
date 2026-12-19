@@ -329,8 +329,8 @@ bzl_library(
     srcs = ["flutter_bundle_info.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":common",
         "//flutter:providers",
-        "@bazel_skylib//rules:common_settings",
         "@rules_apple//apple",
     ],
 )

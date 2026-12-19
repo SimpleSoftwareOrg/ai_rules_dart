@@ -477,7 +477,9 @@ FlutterWindowsPluginInfo = provider(
 )
 
 FlutterBundleInfo = provider(
-    doc = """Uniform metadata for a packaged Flutter application or library archive.
+    doc = """Experimental. Uniform metadata for a packaged Flutter application or library archive. \
+Its fields may still change until the first rule that reads it (the distribution target, #551) \
+settles them.
 
 Returned by the platform bundle and packaging rules for Linux \
 (`flutter_linux_bundle`, `flutter_linux_app`), Windows \

@@ -663,7 +663,7 @@ until it updates this file, so the diff of this file is the API change of the pu
     - `srcs` (attribute)
     - `track_widget_creation` (attribute)
     - `tree_shake_icons` (attribute)
-- `flutter_bundle_info` (rule)
+- `flutter_bundle_info` (rule) **experimental**
   - `app` (attribute)
 - `flutter_integration_test` (macro or function)
   - `name` (parameter)
@@ -929,7 +929,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `sdk_frameworks` (parameter)
   - `weak_sdk_frameworks` (parameter)
   - `sdk_dylibs` (parameter)
-- `flutter_bundle_info` (rule)
+- `flutter_bundle_info` (rule) **experimental**
   - `app` (attribute)
 - `flutter_drive_test` (macro or function)
   - `name` (parameter)
@@ -1217,7 +1217,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `sdk_frameworks` (parameter)
   - `weak_sdk_frameworks` (parameter)
   - `sdk_dylibs` (parameter)
-- `flutter_bundle_info` (rule)
+- `flutter_bundle_info` (rule) **experimental**
   - `app` (attribute)
 - `flutter_entitlements_merge` (macro or function)
   - `name` (parameter)
@@ -1358,7 +1358,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `target_os` (field)
   - `version_file` (field)
   - `windows_plugin_libraries` (field)
-- `FlutterBundleInfo` (provider)
+- `FlutterBundleInfo` (provider) **experimental**
   - `app_name` (field)
   - `application` (field)
   - `application_id` (field)

@@ -2846,7 +2846,7 @@ A Flutter workspace's Dart toolchain is the Dart SDK bundled with its Flutter re
 | `minimum_os_version` | `str` or `None` | Explicit minimum Apple OS deployment target passed to `flutter_application`, or `None` when unset. Default `None`. |
 | `apple_plugin_libraries`, `linux_plugin_libraries`, `windows_plugin_libraries` | `depset[struct]` | Unstable: only the rules' own macros read them. |
 
-**`FlutterBundleInfo`** is carried by every platform packaging rule (`flutter_linux_bundle`, `flutter_linux_app`, `flutter_windows_bundle`, `flutter_windows_app`, `flutter_web_bundle`, `flutter_web_app`, `flutter_android_app` APK / per-ABI APK / AAB targets, and `flutter_android_aar`). For iOS and macOS (`flutter_ios_app`, `flutter_macos_app`, `ios_application`, `macos_application`), pass the app target to `flutter_bundle_info(name, app)` (from `@rules_flutter//flutter:defs.bzl`, `ios.bzl`, or `macos.bzl`) without wrapping the runnable Apple target:
+**`FlutterBundleInfo`** (experimental: its fields may still change until the distribution target of #551 reads it) is carried by every platform packaging rule (`flutter_linux_bundle`, `flutter_linux_app`, `flutter_windows_bundle`, `flutter_windows_app`, `flutter_web_bundle`, `flutter_web_app`, `flutter_android_app` APK / per-ABI APK / AAB targets, and `flutter_android_aar`). For iOS and macOS (`flutter_ios_app`, `flutter_macos_app`, `ios_application`, `macos_application`), pass the app target to `flutter_bundle_info(name, app)` (from `@rules_flutter//flutter:defs.bzl`, `ios.bzl`, or `macos.bzl`) without wrapping the runnable Apple target:
 
 ```starlark
 # Inside a custom packaging rule:

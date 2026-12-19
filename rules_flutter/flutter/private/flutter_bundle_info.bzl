@@ -1,8 +1,8 @@
 """Helper and Apple adapter rule producing `FlutterBundleInfo`."""
 
-load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_apple//apple:providers.bzl", "AppleBundleInfo", "AppleBundleVersionInfo", "AppleDsymBundleInfo")
 load("//flutter:providers.bzl", "FlutterApplicationInfo", "FlutterBundleInfo")
+load("//flutter/private:common.bzl", "BUILD_MODE_ATTR", "flutter_build_mode")
 
 visibility(["//flutter/..."])
 
@@ -119,13 +119,6 @@ def _apple_executable_path(apple):
         return "Payload/%s/%s" % (bundle_dir, apple.executable_name)
     return "%s/%s" % (bundle_dir, apple.executable_name)
 
-def _fallback_mode(ctx):
-    if ctx.var.get("COMPILATION_MODE", "fastbuild") == "dbg":
-        return "debug"
-    if ctx.attr._profile[BuildSettingInfo].value:
-        return "profile"
-    return "release"
-
 def _flutter_bundle_info_impl(ctx):
     app_target = ctx.attr.app
     if FlutterBundleInfo in app_target:
@@ -148,7 +141,7 @@ def _flutter_bundle_info_impl(ctx):
 
     info = make_flutter_bundle_info(
         platform = apple.platform_type,
-        mode = app_info.mode if app_info else _fallback_mode(ctx),
+        mode = app_info.mode if app_info else flutter_build_mode(ctx),
         bundle = apple.archive,
         executable_path = _apple_executable_path(apple),
         app_name = apple.bundle_name,
@@ -165,7 +158,7 @@ def _flutter_bundle_info_impl(ctx):
 # rule_test_coverage: no-actions
 flutter_bundle_info = rule(
     implementation = _flutter_bundle_info_impl,
-    doc = """Adapts an iOS or macOS `rules_apple` bundle (`flutter_ios_app`, \
+    doc = """Experimental. Adapts an iOS or macOS `rules_apple` bundle (`flutter_ios_app`, \
 `flutter_macos_app`, `ios_application`, `macos_application`) to provide \
 `FlutterBundleInfo`.
 
@@ -179,9 +172,5 @@ when given a Linux, Windows, Web, or Android bundle target.""",
             providers = [[AppleBundleInfo], [FlutterBundleInfo]],
             aspects = [_apple_flutter_bundle_aspect],
         ),
-        "_profile": attr.label(
-            default = Label("//flutter:profile"),
-            providers = [BuildSettingInfo],
-        ),
-    },
+    } | BUILD_MODE_ATTR,
 )
