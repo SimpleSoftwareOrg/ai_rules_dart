@@ -176,12 +176,13 @@ final class Bundle {
       }
       // Native debug symbols, as AGP's bundle task adds them: <abi>/<library>.sym (or .dbg).
       java.util.Set<String> symbols = new java.util.TreeSet<>();
+      Path symbolsRoot = work.resolve("symbols").normalize();
       for (String zip : a.all("--symbols")) {
         ZipArchive.ZipIn in = new ZipArchive.ZipIn(Paths.get(zip));
         open.add(in);
         for (ZipArchive.Entry e : in.entries) {
           if (e.name.endsWith("/") || !symbols.add(e.name)) continue;
-          Path file = work.resolve("symbols").resolve(e.name);
+          Path file = resolveSymbolPath(symbolsRoot, e.name, zip);
           Files.createDirectories(file.getParent());
           Files.write(file, in.content(e));
           command.addMetadataFile("com.android.tools.build.debugsymbols", e.name, file);
@@ -205,6 +206,20 @@ final class Bundle {
       }
       Release.deleteTree(work);
     }
+  }
+
+  /** Resolves a debug symbol zip entry under [symbolsRoot], rejecting path traversal or absolute paths. */
+  static Path resolveSymbolPath(Path symbolsRoot, String entryName, String zipPath) throws IOException {
+    Path root = symbolsRoot.normalize();
+    Path resolved = root.resolve(entryName).normalize();
+    if (entryName.startsWith("/")
+        || entryName.startsWith("\\")
+        || Paths.get(entryName).isAbsolute()
+        || resolved.equals(root)
+        || !resolved.startsWith(root)) {
+      throw new IOException("invalid symbol zip entry " + entryName + " in " + zipPath);
+    }
+    return resolved;
   }
 
   /**

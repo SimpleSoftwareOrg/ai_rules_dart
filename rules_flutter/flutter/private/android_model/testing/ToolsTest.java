@@ -262,7 +262,7 @@ public final class ToolsTest {
         "lib/arm64-v8a/libc++_shared.so",
         "lib/arm64-v8a/libplugin.so")), "libc++_shared.so packaged once: " + zipNames);
 
-    // Different .so with same name across two dirs fails without --jni-pick-first and succeeds with it.
+    // Different .so with same name across two dirs fails naming both origins without --jni-pick-first and succeeds with it.
     Files.write(d1.resolve("liboverlap.so"), arm64ElfBytes("from-d1"));
     Files.write(d2.resolve("liboverlap.so"), arm64ElfBytes("from-d2"));
     ByteArrayOutputStream dupErr = new ByteArrayOutputStream();
@@ -271,8 +271,11 @@ public final class ToolsTest {
         "--strip", fakeStrip.toString(),
         "--out", tmp.resolve("nd/fail.zip").toString(),
         d1.toString(), d2.toString()), new PrintStream(dupErr));
-    check(failRc == 1 && dupErr.toString(StandardCharsets.UTF_8).contains("comes from two directories"),
-        "different overlapping .so fails without pickFirsts: " + dupErr);
+    String dupMsg = dupErr.toString(StandardCharsets.UTF_8);
+    check(failRc == 1
+            && dupMsg.contains(d1.resolve("liboverlap.so").toString())
+            && dupMsg.contains(d2.resolve("liboverlap.so").toString()),
+        "different overlapping .so names both origins without pickFirsts: " + dupMsg);
 
     Path pfZip = tmp.resolve("nd/pf.zip");
     ByteArrayOutputStream pfErr = new ByteArrayOutputStream();
@@ -288,7 +291,7 @@ public final class ToolsTest {
       check(java.util.Arrays.equals(kept, arm64ElfBytes("from-d1")), "first dir wins with pickFirsts");
     }
 
-    // Apk.pack: Maven AAR (--native) + CMake zip (--zip) collision fails unless jni-pick-first matches (AAR wins).
+    // Apk.pack: Maven AAR (--native) + CMake zip (--zip) collision fails naming both origins unless jni-pick-first matches (AAR wins).
     Path aarSo = tmp.resolve("nd/aar_liboverlap.so");
     Files.write(aarSo, arm64ElfBytes("from-aar"));
     try {
@@ -299,7 +302,11 @@ public final class ToolsTest {
           "--zip", pfZip.toString()));
       check(false, "Maven AAR vs CMake zip collision without pickFirsts must fail");
     } catch (java.io.IOException expected) {
-      check(expected.getMessage().contains("pickFirsts"), "collision asks for pickFirsts: " + expected.getMessage());
+      String msg = expected.getMessage();
+      check(msg.contains("pickFirsts")
+              && msg.contains(aarSo.toString())
+              && msg.contains(pfZip.toString()),
+          "collision names both origins and asks for pickFirsts: " + msg);
     }
 
     Path pickedApk = tmp.resolve("nd/picked.apk");
@@ -312,6 +319,63 @@ public final class ToolsTest {
     try (ZipFile z = new ZipFile(pickedApk.toFile())) {
       byte[] kept = z.getInputStream(z.getEntry("lib/arm64-v8a/liboverlap.so")).readAllBytes();
       check(java.util.Arrays.equals(kept, arm64ElfBytes("from-aar")), "Maven AAR wins on jniLibs.pickFirsts");
+    }
+
+    // Glob --jni-pick-first (`**/libc++_shared.so`) resolves distinct libc++_shared.so across two zips cleanly.
+    Path stlZip1 = tmp.resolve("nd/stl1.zip");
+    Path stlZip2 = tmp.resolve("nd/stl2.zip");
+    writeZipBytes(stlZip1, Map.of("lib/arm64-v8a/libc++_shared.so", arm64ElfBytes("stl-1")));
+    writeZipBytes(stlZip2, Map.of("lib/arm64-v8a/libc++_shared.so", arm64ElfBytes("stl-2")));
+    Path globApk = tmp.resolve("nd/glob.apk");
+    Apk.pack(List.of(
+        "--unsigned",
+        "--out", globApk.toString(),
+        "--jni-pick-first", "**/libc++_shared.so",
+        "--zip", stlZip1.toString(),
+        "--zip", stlZip2.toString()));
+    try (ZipFile z = new ZipFile(globApk.toFile())) {
+      byte[] kept = z.getInputStream(z.getEntry("lib/arm64-v8a/libc++_shared.so")).readAllBytes();
+      check(java.util.Arrays.equals(kept, arm64ElfBytes("stl-1")), "glob **/libc++_shared.so picks first zip");
+    }
+
+    // Two distinct zip parts colliding without pickFirsts name both zip archives.
+    try {
+      Apk.pack(List.of(
+          "--unsigned",
+          "--out", tmp.resolve("nd/zip_collision.apk").toString(),
+          "--zip", stlZip1.toString(),
+          "--zip", stlZip2.toString()));
+      check(false, "distinct zip .so collision without pickFirsts must fail");
+    } catch (java.io.IOException expected) {
+      String msg = expected.getMessage();
+      check(msg.contains(stlZip1.toString()) && msg.contains(stlZip2.toString()),
+          "zip collision names both archives: " + msg);
+    }
+
+    // Malformed lib/<name>.so zip entry (not lib/<abi>/<name>.so) is rejected cleanly.
+    Path badLibZip = tmp.resolve("nd/bad_lib.zip");
+    writeZipBytes(badLibZip, Map.of("lib/foo.so", arm64ElfBytes("bad")));
+    try {
+      Apk.pack(List.of(
+          "--unsigned",
+          "--out", tmp.resolve("nd/bad_lib.apk").toString(),
+          "--zip", badLibZip.toString()));
+      check(false, "malformed lib/foo.so entry must fail");
+    } catch (java.io.IOException expected) {
+      check(expected.getMessage().contains("lib/foo.so"), "rejects malformed lib/foo.so: " + expected.getMessage());
+    }
+
+    // Bundle debug symbol resolution rejects path traversal and absolute zip-slip entries.
+    Path symRoot = tmp.resolve("nd/symbols");
+    check(Bundle.resolveSymbolPath(symRoot, "arm64-v8a/libdemo.so.sym", "syms.zip").startsWith(symRoot),
+        "valid symbol entry stays under symbols root");
+    for (String bad : List.of("../escape.sym", "/abs/escape.sym")) {
+      try {
+        Bundle.resolveSymbolPath(symRoot, bad, "syms.zip");
+        check(false, "zip-slip symbol entry must fail: " + bad);
+      } catch (java.io.IOException expected) {
+        check(expected.getMessage().contains(bad), "zip-slip rejection names entry: " + expected.getMessage());
+      }
     }
   }
 

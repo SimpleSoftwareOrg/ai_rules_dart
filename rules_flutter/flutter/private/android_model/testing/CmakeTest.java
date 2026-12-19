@@ -218,15 +218,31 @@ public final class CmakeTest {
             && dlErr.toString(StandardCharsets.UTF_8).contains("not supported"),
         "download failure message explains offline refusal: " + dlErr);
 
+    // stl=c++_shared fails loudly when libc++_shared.so is missing from the NDK sysroot.
+    Path missingOut = root.resolve("out_missing_stl");
+    List<String> sharedArgs = new ArrayList<>(args);
+    sharedArgs.set(sharedArgs.indexOf("c++_static"), "c++_shared");
+    sharedArgs.set(sharedArgs.indexOf(outDir.toString()), missingOut.toString());
+    try {
+      Cmake.run(sharedArgs, new PrintStream(errBuf, true, StandardCharsets.UTF_8), env);
+      check(false, "c++_shared must fail loudly when libc++_shared.so is missing");
+    } catch (java.io.IOException expected) {
+      String msg = expected.getMessage();
+      check(
+          msg != null
+              && msg.contains("arm64-v8a")
+              && msg.contains("c++_shared")
+              && msg.contains(root.resolve("ndk/28").toString()),
+          "missing libc++_shared.so error names ABI, stl, and NDK root: " + msg);
+    }
+
     // stl=c++_shared collects libc++_shared.so from the NDK sysroot into outDir once.
     Path sysrootLib =
         Files.createDirectories(
             root.resolve("ndk/28/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android"));
     Files.writeString(sysrootLib.resolve("libc++_shared.so"), "shared_stl_bytes");
     Path sharedOut = root.resolve("out_shared");
-    List<String> sharedArgs = new ArrayList<>(args);
-    sharedArgs.set(sharedArgs.indexOf("c++_static"), "c++_shared");
-    sharedArgs.set(sharedArgs.indexOf(outDir.toString()), sharedOut.toString());
+    sharedArgs.set(sharedArgs.indexOf(missingOut.toString()), sharedOut.toString());
     int sharedRc = Cmake.run(sharedArgs, new PrintStream(errBuf, true, StandardCharsets.UTF_8), env);
     check(sharedRc == 0, "c++_shared fake cmake run succeeds: " + errBuf);
     check(

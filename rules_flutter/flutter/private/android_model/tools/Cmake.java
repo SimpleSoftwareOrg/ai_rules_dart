@@ -428,12 +428,14 @@ final class Cmake {
 
   static void copySharedStl(Path ndkRoot, String abi, Path outDir) throws IOException {
     Path dest = outDir.resolve("libc++_shared.so");
-    if (Files.exists(dest) || ndkRoot == null) return;
-    Path src = findSharedStl(ndkRoot, abi);
-    if (src != null) {
-      Files.createDirectories(outDir);
-      Files.copy(src, dest, StandardCopyOption.REPLACE_EXISTING);
+    if (Files.exists(dest)) return;
+    Path src = ndkRoot == null ? null : findSharedStl(ndkRoot, abi);
+    if (src == null) {
+      throw new IOException(
+          "libc++_shared.so not found for ABI " + abi + " (stl=c++_shared) under NDK root " + ndkRoot);
     }
+    Files.createDirectories(outDir);
+    Files.copy(src, dest, StandardCopyOption.REPLACE_EXISTING);
   }
 
   static Path findSharedStl(Path ndkRoot, String abi) throws IOException {

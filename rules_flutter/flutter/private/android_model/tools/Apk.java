@@ -260,6 +260,7 @@ final class Apk {
     Path tmp = Files.createTempFile(Paths.get(a.one("--out")).toAbsolutePath().getParent(), "strip", ".so");
     String symbolsOut = a.all("--symbols-out").isEmpty() ? null : a.one("--symbols-out");
     Map<String, byte[]> written = new HashMap<>();
+    Map<String, String> origins = new HashMap<>();
     try (ZipWriter z = new ZipWriter(Paths.get(a.one("--out")));
         ZipWriter symbols = symbolsOut == null ? null : new ZipWriter(Paths.get(symbolsOut))) {
       for (String dir : a.rest) {
@@ -286,11 +287,13 @@ final class Apk {
           byte[] stripped = Files.readAllBytes(tmp);
           if (z.has(entry)) {
             if (Arrays.equals(written.get(entry), stripped)) continue;
-            err.println(entry + " comes from two directories of native libraries; Android can load only one");
+            err.println(entry + " comes from " + origins.get(entry) + " and from " + f + " with different content; "
+                + "choose one with `packaging { jniLibs { pickFirsts += \"" + entry + "\" } }` in the app's Gradle file and pin again");
             return 1;
           }
           z.add(entry, stripped, STORE, 4);
           written.put(entry, stripped);
+          origins.put(entry, f.toString());
           if (symbols != null && !addSymbols(symbols, a.one("--objcopy"), a.one("--level"), abi + "/" + f.getFileName(), f, tmp, err)) return 1;
         }
       }
@@ -714,6 +717,7 @@ final class Apk {
       throws IOException {
     Map<String, ZipArchive.ZipIn> zipLibIn = new HashMap<>();
     Map<String, ZipArchive.Entry> zipLibEntry = new HashMap<>();
+    Map<String, String> zipLibPart = new HashMap<>();
     for (String part : zipParts) {
       ZipArchive.ZipIn in = new ZipArchive.ZipIn(Paths.get(part));
       open.add(in);
@@ -724,7 +728,11 @@ final class Apk {
           if (!z.has(e.name)) z.copy(in, e, e.name, defaultAlign);
           continue;
         }
-        if (jniExcludes.matches(e.name) || (!abis.isEmpty() && !abis.contains(e.name.split("/")[1]))) continue;
+        String[] parts = e.name.split("/", -1);
+        if (parts.length != 3 || parts[1].isEmpty() || parts[2].isEmpty()) {
+          throw new IOException("invalid native library zip entry " + e.name + " in " + part + "; expected lib/<abi>/<name>.so");
+        }
+        if (jniExcludes.matches(e.name) || (!abis.isEmpty() && !abis.contains(parts[1]))) continue;
         if (z.has(e.name)) {
           if (jniPickFirsts.matches(e.name)) continue;
           byte[] incoming = in.content(e);
@@ -732,12 +740,16 @@ final class Apk {
               ? Files.readAllBytes(natives.get(e.name))
               : (zipLibIn.containsKey(e.name) ? zipLibIn.get(e.name).content(zipLibEntry.get(e.name)) : null);
           if (existing != null && Arrays.equals(existing, incoming)) continue;
-          throw new IOException(e.name + " comes from two sources with different content; "
+          String firstOrigin = natives.containsKey(e.name)
+              ? natives.get(e.name).toString()
+              : zipLibPart.getOrDefault(e.name, "<existing>");
+          throw new IOException(e.name + " comes from " + firstOrigin + " and from " + part + " with different content; "
               + "choose one with `packaging { jniLibs { pickFirsts += \"" + e.name + "\" } }` in the app's Gradle file and pin again");
         }
         checkElf(e.name, in.content(e));
         zipLibIn.put(e.name, in);
         zipLibEntry.put(e.name, e);
+        zipLibPart.put(e.name, part);
         z.copy(in, e, e.name, libAlign > 1 && e.method == 0 ? libAlign : defaultAlign);
       }
     }
