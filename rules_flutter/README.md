@@ -95,6 +95,7 @@ bazel test //...
 | Web | [Web](#web) |
 | Desktop | [macOS](#macos), [Linux](#linux), [Windows](#windows) |
 | Migration guide | [Migration guide](docs/migrating.md), [Side-by-side file ownership](docs/side-by-side.md) |
+| IDE setup | [IDE guide](docs/ide.md) |
 | Coming from `flutter` CLI | [Command mapping and coding-agent notes](docs/cli-parity.md) |
 | Troubleshooting | [Common error messages and fixes](docs/troubleshooting.md) |
 
@@ -117,6 +118,7 @@ If `flutter build` works for you, here is what Bazel adds:
 - [Next step](#next-step)
 - [Troubleshooting](docs/troubleshooting.md)
 - [Getting started](#getting-started)
+- [IDE guide](docs/ide.md): VS Code, Android Studio, IntelliJ, Neovim, Zed, and Xcode
 - [BUILD files](#build-files): generating `flutter_library` and `flutter_test` targets with Gazelle
 - [Migrating an existing app](docs/migrating.md) and [running side by side](docs/side-by-side.md)
 - [Coming from `flutter` commands](docs/cli-parity.md): stock command mapping and notes for coding agents
@@ -130,7 +132,7 @@ If `flutter build` works for you, here is what Bazel adds:
 
 ## Getting started
 
-Moving an existing Flutter project? Follow the [step-by-step migration guide](docs/migrating.md) and check [side-by-side file ownership](docs/side-by-side.md) to keep stock `flutter` and Bazel working together.
+Moving an existing Flutter project? Follow the [step-by-step migration guide](docs/migrating.md) and check [side-by-side file ownership](docs/side-by-side.md) to keep stock `flutter` and Bazel working together. To set up VS Code, Android Studio / IntelliJ, Neovim, Zed, or Xcode for a Bazel project, see the [IDE guide](docs/ide.md).
 
 ### Requirements
 
@@ -2968,7 +2970,7 @@ bazel run @rules_flutter//tools/flutter_dev -- run --bazel-target=//:my_app_andr
 The stock tool must be the Flutter release the rules build with. See
 [its README](tools/flutter_dev/README.md) for what it writes into the project, IDE launch
 configurations, and a table that maps the old `flutter_bazel` command's flags to their
-replacements.
+replacements, and the [IDE guide](docs/ide.md) for full editor setup.
 
 The Bazel half of the loop has two `--config=dev` presets you can combine: rules_dart's `dart/dev.bazelrc`
 (`common:dev --watchfs`, which `rules_flutter` consumers already have through `rules_dart`; its measurements are of
