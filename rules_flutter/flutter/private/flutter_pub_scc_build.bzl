@@ -13,6 +13,7 @@ load(
     "//flutter/private:flutter_pub_apple.bzl",
     "apple_plugin_targets",
     "desktop_plugin_target",
+    "has_desktop_plugin_target",
     "plugin_apple_libs_arg",
     "plugin_desktop_libs_arg",
     "plugin_extra_loads",
@@ -241,7 +242,15 @@ def _member_extra_targets(
         windows_linkopts = [],
         windows_unsupported = [],
         linux_pkg_config_modules = [],
-        linux_unsupported = []):
+        linux_unsupported = [],
+        linux_outside_srcs = [],
+        linux_outside_hdr_dirs = [],
+        linux_outside_hdrs = [],
+        linux_extra_includes = [],
+        windows_outside_srcs = [],
+        windows_outside_hdr_dirs = [],
+        windows_outside_hdrs = [],
+        windows_extra_includes = []):
     """Renders Apple and desktop plugin library targets for one SCC member."""
     extra_targets = []
     if apple and apple.macos_srcs:
@@ -250,21 +259,43 @@ def _member_extra_targets(
         )
     if apple and apple.ios_srcs:
         extra_targets.append(apple_plugin_targets(package_name, apple.ios_srcs, apple.ios_includes, "ios", defines))
-    if desktop and desktop.linux:
+    linux_src = desktop.linux if desktop else ""
+    windows_src = desktop.windows if desktop else ""
+    if has_desktop_plugin_target(
+        linux_src,
+        linux_outside_srcs,
+        linux_outside_hdrs,
+        linux_extra_includes,
+        linux_unsupported,
+    ):
         extra_targets.append(desktop_plugin_target(
             package_name,
-            desktop.linux,
+            linux_src,
             "linux",
             unsupported = linux_unsupported,
             linux_pkg_config_modules = linux_pkg_config_modules,
+            extra_srcs = linux_outside_srcs,
+            extra_hdrs_dirs = linux_outside_hdr_dirs,
+            extra_hdrs = linux_outside_hdrs,
+            extra_includes = linux_extra_includes,
         ))
-    if desktop and desktop.windows:
+    if has_desktop_plugin_target(
+        windows_src,
+        windows_outside_srcs,
+        windows_outside_hdrs,
+        windows_extra_includes,
+        windows_unsupported,
+    ):
         extra_targets.append(desktop_plugin_target(
             package_name,
-            desktop.windows,
+            windows_src,
             "windows",
             linkopts = windows_linkopts,
             unsupported = windows_unsupported,
+            extra_srcs = windows_outside_srcs,
+            extra_hdrs_dirs = windows_outside_hdr_dirs,
+            extra_hdrs = windows_outside_hdrs,
+            extra_includes = windows_extra_includes,
         ))
     return ("\n" + "\n".join(extra_targets) + "\n") if extra_targets else ""
 
@@ -300,7 +331,30 @@ def make_scc_member_build_content(
     hub_name = plugin.hub_name if plugin and hasattr(plugin, "hub_name") else ""
     linux_pkg_config_modules = plugin.linux_pkg_config_modules if plugin and hasattr(plugin, "linux_pkg_config_modules") else []
     linux_unsupported = plugin.linux_unsupported if plugin and hasattr(plugin, "linux_unsupported") else []
+    linux_outside_srcs = plugin.linux_outside_srcs if plugin and hasattr(plugin, "linux_outside_srcs") else []
+    linux_outside_hdr_dirs = plugin.linux_outside_hdr_dirs if plugin and hasattr(plugin, "linux_outside_hdr_dirs") else []
+    linux_outside_hdrs = plugin.linux_outside_hdrs if plugin and hasattr(plugin, "linux_outside_hdrs") else []
+    linux_extra_includes = plugin.linux_extra_includes if plugin and hasattr(plugin, "linux_extra_includes") else []
+    windows_outside_srcs = plugin.windows_outside_srcs if plugin and hasattr(plugin, "windows_outside_srcs") else []
+    windows_outside_hdr_dirs = plugin.windows_outside_hdr_dirs if plugin and hasattr(plugin, "windows_outside_hdr_dirs") else []
+    windows_outside_hdrs = plugin.windows_outside_hdrs if plugin and hasattr(plugin, "windows_outside_hdrs") else []
+    windows_extra_includes = plugin.windows_extra_includes if plugin and hasattr(plugin, "windows_extra_includes") else []
     platforms_json = plugin.platforms_json if plugin and hasattr(plugin, "platforms_json") else ""
+
+    linux_has_target = has_desktop_plugin_target(
+        linux_src,
+        linux_outside_srcs,
+        linux_outside_hdrs,
+        linux_extra_includes,
+        linux_unsupported,
+    )
+    windows_has_target = has_desktop_plugin_target(
+        windows_src,
+        windows_outside_srcs,
+        windows_outside_hdrs,
+        windows_extra_includes,
+        windows_unsupported,
+    )
 
     dart_content = _render_dart_member_content(package_name, language_version, version, plugin, assets)
     dart_loads, dart_body = _split_loads_and_body(dart_content)
@@ -311,10 +365,12 @@ def make_scc_member_build_content(
         windows_src,
         hub_name = hub_name,
         linux_pkg_config_modules = linux_pkg_config_modules,
+        linux_has_target = linux_has_target,
+        windows_has_target = windows_has_target,
     ))
     apple_libs_arg = plugin_apple_libs_arg(package_name, macos_srcs, ios_srcs)
-    linux_libs_arg = plugin_desktop_libs_arg(package_name, linux_src, "linux")
-    windows_libs_arg = plugin_desktop_libs_arg(package_name, windows_src, "windows")
+    linux_libs_arg = plugin_desktop_libs_arg(package_name, linux_src, "linux", active = linux_has_target)
+    windows_libs_arg = plugin_desktop_libs_arg(package_name, windows_src, "windows", active = windows_has_target)
     privacy_arg = plugin_privacy_files_arg(_apple_macos_privacy(apple), _apple_ios_privacy(apple))
     pub_attrs = _format_scc_pub_attrs(assets)
     is_plugin = bool(
@@ -363,6 +419,14 @@ exports_files(glob(["**/*"], exclude = ["BUILD*", "WORKSPACE*"]))
             windows_unsupported,
             linux_pkg_config_modules,
             linux_unsupported,
+            linux_outside_srcs = linux_outside_srcs,
+            linux_outside_hdr_dirs = linux_outside_hdr_dirs,
+            linux_outside_hdrs = linux_outside_hdrs,
+            linux_extra_includes = linux_extra_includes,
+            windows_outside_srcs = windows_outside_srcs,
+            windows_outside_hdr_dirs = windows_outside_hdr_dirs,
+            windows_outside_hdrs = windows_outside_hdrs,
+            windows_extra_includes = windows_extra_includes,
         ),
     )
 

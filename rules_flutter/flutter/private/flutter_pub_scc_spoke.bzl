@@ -345,10 +345,23 @@ def _emit_single_member_build(ctx, name, p, plugin_block):
     has_win_libs = name in ctx.attr.windows_plugin_link_libs
     if has_win_libs:
         desktop_for_check = detect_desktop_plugin_sources(mctx, name, plugin_block) if not overlay_content else None
+        win_src_for_check = desktop_for_check.windows if desktop_for_check else ""
+        if not win_src_for_check and not overlay_content:
+            win_has_class = bool(plugin_block.platforms.get("windows", {}).get("pluginClass", ""))
+            if win_has_class and mctx.path("windows/CMakeLists.txt").exists:
+                win_probe = resolve_windows_cmake_for_spoke(
+                    mctx,
+                    name,
+                    "",
+                    has_override = False,
+                    allow_cmake_only = True,
+                )
+                if win_probe.outside_srcs or win_probe.outside_hdrs or win_probe.extra_includes:
+                    win_src_for_check = "windows"
         check_windows_link_libs(
             name,
             True,
-            desktop_for_check.windows if desktop_for_check else "",
+            win_src_for_check,
             bool(overlay_content),
         )
 
@@ -385,11 +398,13 @@ def _emit_single_member_build(ctx, name, p, plugin_block):
         desktop.windows if desktop else "",
         has_override = has_win_libs,
         override_libs = ctx.attr.windows_plugin_link_libs.get(name, []),
+        allow_cmake_only = bool(plugin_block.platforms.get("windows", {}).get("pluginClass", "")) if plugin_block.present else False,
     )
     linux_cmake = resolve_linux_cmake_for_spoke(
         mctx,
         name,
         desktop.linux if desktop else "",
+        allow_cmake_only = bool(plugin_block.platforms.get("linux", {}).get("pluginClass", "")) if plugin_block.present else False,
     )
 
     plugin = struct(
@@ -403,6 +418,14 @@ def _emit_single_member_build(ctx, name, p, plugin_block):
         windows_unsupported = win_cmake.unsupported,
         linux_pkg_config_modules = linux_cmake.modules,
         linux_unsupported = linux_cmake.unsupported,
+        linux_outside_srcs = linux_cmake.outside_srcs,
+        linux_outside_hdr_dirs = linux_cmake.outside_hdr_dirs,
+        linux_outside_hdrs = linux_cmake.outside_hdrs,
+        linux_extra_includes = linux_cmake.extra_includes,
+        windows_outside_srcs = win_cmake.outside_srcs,
+        windows_outside_hdr_dirs = win_cmake.outside_hdr_dirs,
+        windows_outside_hdrs = win_cmake.outside_hdrs,
+        windows_extra_includes = win_cmake.extra_includes,
     )
     member_build = make_scc_member_build_content(
         package_name = name,

@@ -1,5 +1,5 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
-load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_flag")
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_flag", "string_list_flag")
 load("//flutter/private:build_settings.bzl", "dart_defines_flag")
 load("//flutter/private:flutter_pub.bzl", "flutter_pub")
 
@@ -130,7 +130,8 @@ bool_flag(
 # Whether a debug application embeds source text for its dependency libraries in
 # its kernel modules, so DevTools and IDE debuggers show `package:flutter` and
 # package sources. False omits non-entry source text for smaller, faster debug
-# builds; `flutter_test`, profile, and release builds are unaffected:
+# builds. A `flutter_test` with `track_widget_creation = True` embeds it too;
+# other tests, profile, and release builds are unaffected:
 #
 #   bazel build -c dbg //app --@rules_flutter//flutter:embed_sources=false
 bool_flag(
@@ -196,6 +197,17 @@ string_flag(
 config_setting(
     name = "swiftpm_swift_version_check_off",
     flag_values = {":swiftpm_swift_version_check": "off"},
+    visibility = ["//visibility:public"],
+)
+
+# Android ABIs built and packaged by a debug `flutter_android_app`, instead of
+# every ABI of the target or Gradle model. Empty (the default) keeps all of the
+# target's ABIs. Profile and release builds ignore this setting.
+#
+#   bazel build //app --@rules_flutter//flutter:android_abis=x86_64
+string_list_flag(
+    name = "android_abis",
+    build_setting_default = [],
     visibility = ["//visibility:public"],
 )
 
@@ -343,6 +355,7 @@ bzl_library(
         "//flutter/private:flutter_plist_merge",
         "//flutter/private:ios_app",
         "//flutter/private:ios_sim_debug",
+        "//flutter/private:ios_store_check",
         "//flutter/private:swiftpm_pin",
         "//flutter/private/apple_model:extension",
         "@bazel_skylib//rules:build_test",

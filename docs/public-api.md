@@ -65,6 +65,9 @@ until it updates this file, so the diff of this file is the API change of the pu
     - `split_debug_info` (attribute)
     - `srcs` (attribute)
     - `use_compile_wrapper` (attribute)
+- `dart_binary_bundle` (rule)
+  - `binary` (attribute)
+  - `include_data` (attribute)
 - `dart_build_runner` (macro or function)
   - `name` (parameter)
   - `outs` (parameter)
@@ -490,6 +493,7 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_dart//dart:auto_binary_mode` (string_flag)
 - `@rules_dart//dart:link_modules` (bool_flag)
 - `@rules_dart//dart:library_vm_modules` (bool_flag)
+- `@rules_dart//dart:test_module_aspect` (bool_flag) **experimental**
 - `@rules_dart//dart:hook_android_api` (int_flag)
 - `@rules_dart//dart:jit_snapshot_lock_timeout` (int_flag)
 - `@rules_dart//dart:analyzer_summaries` (bool_flag) **experimental**
@@ -807,6 +811,7 @@ until it updates this file, so the diff of this file is the API change of the pu
     - `pubspec_srcs` (attribute)
     - `srcs` (attribute)
     - `test_assets` (attribute)
+    - `track_widget_creation` (attribute)
 - `flutter_test_assets` (rule)
   - `asset_transformers` (attribute)
   - `build_name` (attribute)
@@ -1035,6 +1040,9 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `targets` (parameter)
   - `**kwargs` (parameter)
 - `flutter_ios_simulator_debug_app` (rule)
+  - `app` (attribute)
+- `flutter_ios_store_check_test` (rule)
+  - `allow` (attribute)
   - `app` (attribute)
 - `flutter_ios_xcframeworks` (macro or function) **experimental**
   - `name` (parameter)
@@ -1728,6 +1736,7 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_flutter//flutter:extra_dart_defines` (dart_defines_flag)
 - `@rules_flutter//flutter:swiftpm_swift_version_check` (string_flag)
 - `@rules_flutter//flutter:swiftpm_swift_version_check_off` (config_setting)
+- `@rules_flutter//flutter:android_abis` (string_list_flag)
 - `@rules_flutter//flutter:pub` (flutter_pub)
 - `@rules_flutter//flutter:dev.bazelrc` (file)
 - `@rules_flutter//flutter:android.bzl` (file)

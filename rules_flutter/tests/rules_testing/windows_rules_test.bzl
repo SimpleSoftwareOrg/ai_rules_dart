@@ -474,6 +474,81 @@ def _windows_runner_unsupported_cmake_fails_test(name):
         attr_values = {"target_compatible_with": ["@platforms//os:windows"]},
     )
 
+def _windows_app_executable_test_impl(env, target):
+    env.expect.that_target(target).has_provider(DefaultInfo)
+    expected_bundle = "%s/%s/My App" % (target.label.package, target.label.name)
+    files = target[DefaultInfo].files.to_list()
+    env.expect.that_collection([f.short_path for f in files]).contains_exactly([
+        expected_bundle,
+    ])
+    executable = target[DefaultInfo].files_to_run.executable
+    env.expect.that_bool(executable != None).equals(True)
+    if executable != None:
+        env.expect.that_bool(
+            executable.basename == target.label.name + ".sh" or
+            executable.basename == target.label.name + ".bat",
+        ).equals(True)
+    runfiles = target[DefaultInfo].default_runfiles.files.to_list()
+    env.expect.that_collection([f.short_path for f in runfiles]).contains_at_least([
+        expected_bundle,
+    ])
+    expect_action(
+        env,
+        target,
+        "TemplateExpand",
+    )
+
+def _windows_bundle_executable_test(name):
+    fake_application(
+        name = name + "_app",
+        debug = False,
+        tags = ["manual"],
+        target_compatible_with = ["@platforms//os:windows"],
+    )
+    write_file(
+        name = name + "_runner",
+        out = name + "_runner.exe",
+        content = ["MZ"],
+        tags = ["manual"],
+    )
+    flutter_windows_bundle(
+        name = name + "_subject",
+        application = name + "_app",
+        runner = name + "_runner",
+        app_name = "My App",
+        args = ["--flag", "two words"],
+        tags = ["manual"],
+    )
+    analysis_test(
+        name = name,
+        impl = _windows_app_executable_test_impl,
+        target = name + "_subject",
+        config_settings = _WINDOWS_CONFIG,
+    )
+
+def _windows_app_executable_test(name):
+    fake_application(
+        name = name + "_app",
+        debug = False,
+        tags = ["manual"],
+        target_compatible_with = ["@platforms//os:windows"],
+    )
+    flutter_windows_app(
+        name = name + "_subject",
+        application = name + "_app",
+        app_name = "My App",
+        args = ["--flag", "two words"],
+        tags = ["manual"],
+        target_compatible_with = ["@platforms//os:windows"],
+    )
+    analysis_test(
+        name = name,
+        impl = _windows_app_executable_test_impl,
+        target = name + "_subject",
+        config_settings = _WINDOWS_CONFIG,
+        attr_values = {"target_compatible_with": ["@platforms//os:windows"]},
+    )
+
 def windows_rules_test_suite(name):
     """Direct analysis tests for Windows rules.
 
@@ -492,7 +567,9 @@ def windows_rules_test_suite(name):
             _windows_runner_unsupported_cmake_fails_test,
             _windows_registrant_gen_test,
             _windows_bundle_test,
+            _windows_bundle_executable_test,
             _windows_app_test,
+            _windows_app_executable_test,
             _windows_apps_share_app_name_test,
         ],
     )

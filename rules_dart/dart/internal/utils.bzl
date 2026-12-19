@@ -42,6 +42,7 @@ load(
     _owned_package_records = "owned_package_records",
     _stable_entry_path = "stable_entry_path",
     _stable_path = "stable_path",
+    _writable_home_env = "writable_home_env",
 )
 load(
     "//dart/private:coverage_map.bzl",
@@ -50,6 +51,10 @@ load(
     _forward_origins = "forward_origins",
     _write_coverage_map = "write_coverage_map",
     _write_generated_list = "write_generated_list",
+)
+load(
+    "//dart/private:dart_binary.bzl",
+    _dart_test_runner_binary = "dart_test_runner_binary",
 )
 load(
     "//dart/private:dart_info.bzl",
@@ -197,6 +202,7 @@ kernel_mnemonic = _kernel_mnemonic
 kernel_worker_flags = _kernel_worker_flags
 kernel_worker_startup_args = _kernel_worker_startup_args
 kernel_worker_vm_flags = _kernel_worker_vm_flags
+writable_home_env = _writable_home_env
 entry_sources = _entry_sources
 kernel_package_config = _kernel_package_config
 kernel_packages_consistent = _kernel_packages_consistent
@@ -241,6 +247,7 @@ parse_data_asset_ids = _parse_data_asset_ids
 
 dart_test_kernel = _dart_test_kernel
 dart_test_package = _dart_test_package
+dart_test_runner_binary = _dart_test_runner_binary
 dart_test_runner_main = _dart_test_runner_main
 dart_test_runner_snapshot = _dart_test_runner_snapshot
 pinned_download = _pinned_download

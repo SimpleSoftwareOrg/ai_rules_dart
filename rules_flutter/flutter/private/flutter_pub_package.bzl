@@ -40,9 +40,11 @@ load("//flutter/private:flutter_pub_plugin_defines.bzl", "check_plugin_defines",
 load("//flutter/private:flutter_pub_plugin_deps.bzl", "check_plugin_native_deps")
 load("//flutter/private:flutter_pub_windows_libs.bzl", "check_windows_link_libs", "resolve_windows_cmake_for_spoke")
 load("//flutter/private:flutter_pubspec.bzl", "parse_flutter_plugin_block", "plugin_platforms_json", "pubspec_file_roots")
+load(":cmake_read.bzl", "read_windows_cmake")
 load(
     ":flutter_pub_apple.bzl",
     _detect_apple_plugin_sources = "detect_apple_plugin_sources",
+    _has_desktop_plugin_target = "has_desktop_plugin_target",
     _has_files_under = "has_files_under",
     _plugin_apple_libs_arg = "plugin_apple_libs_arg",
     _plugin_desktop_libs_arg = "plugin_desktop_libs_arg",
@@ -241,6 +243,14 @@ def make_flutter_plugin_build_content(
         hub_name = "",
         linux_pkg_config_modules = [],
         linux_unsupported = [],
+        linux_outside_srcs = [],
+        linux_outside_hdr_dirs = [],
+        linux_outside_hdrs = [],
+        linux_extra_includes = [],
+        windows_outside_srcs = [],
+        windows_outside_hdr_dirs = [],
+        windows_outside_hdrs = [],
+        windows_extra_includes = [],
         env_keys = False):
     """Generate BUILD content for a Flutter plugin spoke.
 
@@ -286,6 +296,14 @@ def make_flutter_plugin_build_content(
             `LINUX_PKG_CONFIG`.
         linux_unsupported: Diagnostic strings for unsupported CMake or
             unmapped pkg-config modules in `linux/CMakeLists.txt`.
+        linux_outside_srcs: Linux C/C++ source paths outside `linux/` listed in CMake.
+        linux_outside_hdr_dirs: Linux outside folders globbed for headers.
+        linux_outside_hdrs: Linux explicit outside headers not in globbed folders.
+        linux_extra_includes: Additional Linux `includes` paths from CMake.
+        windows_outside_srcs: Windows C/C++ source paths outside `windows/` listed in CMake.
+        windows_outside_hdr_dirs: Windows outside folders globbed for headers.
+        windows_outside_hdrs: Windows explicit outside headers not in globbed folders.
+        windows_extra_includes: Additional Windows `includes` paths from CMake.
         env_keys: When True, load `ENV_KEYS` from `:env_keys.bzl` and pass
             `env_keys = ENV_KEYS` to `flutter_plugin`.
 
@@ -298,6 +316,20 @@ def make_flutter_plugin_build_content(
     """
     deps_block = _spoke_deps_block(deps)
 
+    linux_has_target = _has_desktop_plugin_target(
+        linux_src_dir,
+        linux_outside_srcs,
+        linux_outside_hdrs,
+        linux_extra_includes,
+        linux_unsupported,
+    )
+    windows_has_target = _has_desktop_plugin_target(
+        windows_src_dir,
+        windows_outside_srcs,
+        windows_outside_hdrs,
+        windows_extra_includes,
+        windows_unsupported,
+    )
     extra_loads = _plugin_extra_loads(
         apple_macos_srcs_dirs,
         apple_ios_srcs_dirs,
@@ -305,6 +337,8 @@ def make_flutter_plugin_build_content(
         windows_src_dir,
         hub_name = hub_name,
         linux_pkg_config_modules = linux_pkg_config_modules,
+        linux_has_target = linux_has_target,
+        windows_has_target = windows_has_target,
     )
     extra_targets = _plugin_extra_targets(
         name,
@@ -319,11 +353,19 @@ def make_flutter_plugin_build_content(
         windows_unsupported = windows_unsupported,
         linux_pkg_config_modules = linux_pkg_config_modules,
         linux_unsupported = linux_unsupported,
+        linux_outside_srcs = linux_outside_srcs,
+        linux_outside_hdr_dirs = linux_outside_hdr_dirs,
+        linux_outside_hdrs = linux_outside_hdrs,
+        linux_extra_includes = linux_extra_includes,
+        windows_outside_srcs = windows_outside_srcs,
+        windows_outside_hdr_dirs = windows_outside_hdr_dirs,
+        windows_outside_hdrs = windows_outside_hdrs,
+        windows_extra_includes = windows_extra_includes,
     )
 
     apple_libs_arg = _plugin_apple_libs_arg(name, apple_macos_srcs_dirs, apple_ios_srcs_dirs)
-    linux_libs_arg = _plugin_desktop_libs_arg(name, linux_src_dir, "linux")
-    windows_libs_arg = _plugin_desktop_libs_arg(name, windows_src_dir, "windows")
+    linux_libs_arg = _plugin_desktop_libs_arg(name, linux_src_dir, "linux", active = linux_has_target)
+    windows_libs_arg = _plugin_desktop_libs_arg(name, windows_src_dir, "windows", active = windows_has_target)
 
     # Apple PrivacyInfo.xcprivacy files: thread through `apple_privacy_files`
     # on the flutter_plugin so they propagate via FlutterInfo to the platform
@@ -918,8 +960,20 @@ def _build_plugin_spoke_content(ctx, pubspec, dep_labels, assets):
     package_name = ctx.attr.package_name
     apple = _detect_apple_plugin_sources(ctx, package_name, pubspec.plugin_block)
     desktop = _detect_desktop_plugin_sources(ctx, package_name, pubspec.plugin_block)
-    win_cmake = resolve_windows_cmake_for_spoke(ctx, package_name, desktop.windows)
-    linux_cmake = resolve_linux_cmake_for_spoke(ctx, package_name, desktop.linux)
+    linux_has_class = bool(pubspec.plugin_block.platforms.get("linux", {}).get("pluginClass", ""))
+    windows_has_class = bool(pubspec.plugin_block.platforms.get("windows", {}).get("pluginClass", ""))
+    win_cmake = resolve_windows_cmake_for_spoke(
+        ctx,
+        package_name,
+        desktop.windows,
+        allow_cmake_only = windows_has_class,
+    )
+    linux_cmake = resolve_linux_cmake_for_spoke(
+        ctx,
+        package_name,
+        desktop.linux,
+        allow_cmake_only = linux_has_class,
+    )
 
     # A plugin with `own` in its model gets its resource bundles from it, so the manifests those hold are not also loose.
     own = swiftpm_own_plan(ctx, package_name)
@@ -946,6 +1000,14 @@ def _build_plugin_spoke_content(ctx, pubspec, dep_labels, assets):
         hub_name = ctx.attr.hub_name,
         linux_pkg_config_modules = linux_cmake.modules,
         linux_unsupported = linux_cmake.unsupported,
+        linux_outside_srcs = linux_cmake.outside_srcs,
+        linux_outside_hdr_dirs = linux_cmake.outside_hdr_dirs,
+        linux_outside_hdrs = linux_cmake.outside_hdrs,
+        linux_extra_includes = linux_cmake.extra_includes,
+        windows_outside_srcs = win_cmake.outside_srcs,
+        windows_outside_hdr_dirs = win_cmake.outside_hdr_dirs,
+        windows_outside_hdrs = win_cmake.outside_hdrs,
+        windows_extra_includes = win_cmake.extra_includes,
         env_keys = True,
     )
     build_content = apply_apple_native_deps(ctx, package_name, apple, build_content)
@@ -1184,10 +1246,21 @@ def _generate_spoke(ctx, pubspec_data = None):
         desktop_for_check = (
             _detect_desktop_plugin_sources(ctx, ctx.attr.package_name, pubspec.plugin_block) if not overlay_content else None
         )
+        win_src_for_check = desktop_for_check.windows if desktop_for_check else ""
+        if not win_src_for_check and not overlay_content:
+            win_has_class = bool(pubspec.plugin_block.platforms.get("windows", {}).get("pluginClass", ""))
+            if win_has_class and ctx.path("windows/CMakeLists.txt").exists:
+                win_probe = read_windows_cmake(
+                    ctx.attr.package_name,
+                    ctx.read("windows/CMakeLists.txt"),
+                    "windows/CMakeLists.txt",
+                )
+                if win_probe.outside_srcs or win_probe.outside_hdrs or win_probe.extra_includes:
+                    win_src_for_check = "windows"
         check_windows_link_libs(
             ctx.attr.package_name,
             has_win_libs,
-            desktop_for_check.windows if desktop_for_check else "",
+            win_src_for_check,
             bool(overlay_content),
         )
 

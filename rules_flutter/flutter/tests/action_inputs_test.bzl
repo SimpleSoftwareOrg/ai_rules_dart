@@ -78,11 +78,13 @@ def _flutter_test_runfiles_test_impl(ctx):
     )
 
     # By default (`modular_kernel = True`), `flutter_test` compiles its entry module
-    # with `DartKernel` against upstream `.flutter.koutline` summaries (without
-    # staging upstream `.flutter.kmod` or transitive `.dart` sources) and links
-    # with `DartKernelLink` against `.flutter.kmod`, emitting no whole-program
+    # with `DartKernel` (untracked: `track_widget_creation` defaults to False) against
+    # upstream `.flutter.koutline` summaries (without staging upstream
+    # `.flutter.kmod` or transitive `.dart` sources) and links with
+    # `DartKernelLink` against `.flutter.kmod`, emitting no whole-program
     # `FlutterKernelCompile`.
     kernel_action = _find_action(env, ["DartKernel"])
+    asserts.false(env, "--track-widget-creation" in kernel_action.argv, "flutter_test DartKernel must not track widget creation by default")
     kernel_inputs = _input_paths(kernel_action)
     _assert_some_path_contains(
         env,
