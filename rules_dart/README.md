@@ -1112,6 +1112,17 @@ Each setting, and what it saves:
   `.bazelrc` picks another collector. The file sets no `-Xmx`: a cap saved
   nothing on top of these flags and can fail a very large graph;
   `consumer_low_ram.bazelrc` (below) sets one for small hosts.
+- `startup --host_jvm_args=-XX:TrimNativeHeapInterval=30000` gives back the
+  server's native memory as well: glibc keeps memory the JVM freed outside its
+  Java heap until it is trimmed, and the JVM now trims it every 30 s. On the
+  12,810-file workspace, after 120 s idle, the server held 40% less and server
+  and workers together 11% less, with the peak unchanged and no timed step
+  slower; a 60 s interval saved less
+  ([#1348](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1348)).
+  The flag is a product option of the JDK that Bazel 9 and later embed
+  (JDK 25). It works on Linux with glibc only; on macOS, Windows and musl the
+  JVM turns it off and writes one warning line to the server's `jvm.out`, and
+  the server starts as usual.
 
 None of them relaxes a gate, the lockfile mode, sandboxing or a checksum.
 Earlier versions of the file also set `--reuse_sandbox_directories` and
@@ -1133,7 +1144,12 @@ your own `.bazelrc` may pick one), enables
 `--experimental_total_worker_memory_limit_mb=3072` with
 `--experimental_shrink_worker_pool` and
 `--experimental_worker_metrics_poll_interval=2s`, caps every Dart worker pool to
-one instance, and tightens worker-internal cache, module, and session budgets.
+one instance, except `DartAnalyze` (two instances, with no analysis store or
+session pool: `--analysis-cache-mb=0`), and tightens worker-internal cache,
+module, and session budgets. On a 12,810-file workspace a public-API edit took
+15.3 s with one `DartAnalyze` worker and 8.5 s with two and no store, at the
+same memory
+([#1297](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1297)).
 You can also set a smaller worker memory limit in `.bazelrc.user` (e.g.
 800 MB on a 2 GB machine):
 
@@ -1151,6 +1167,19 @@ needed. On a clean build of a generated 600-library workspace (4 CPUs of
 swap 367-511 MB and take 57.3-60.6 s, against 54.6-55.7 s without the cap; with
 the two lines above it did not swap and took 55.7-60.5 s. Three rounds show that
 the pair stops the swapping, not that it is faster.
+
+The rules also set Dart VM flags for their long-lived workers, which no bazelrc
+can reach (they come before the worker's snapshot), and which no setting turns
+off. `dartaotruntime` starts each module compiler (`DartKernel`,
+`DartKernelBig`, Dart and Flutter modules alike) and each analyzer
+(`DartAnalyze`, `DartAnalyzeBig`, `DartAnalyzerSummary`,
+`DartAnalyzerSummaryBig`) with an old-generation cap
+(`--old_gen_heap_size`, 1,536 MB, or 3,072 MB in the `Big` pools) and
+`--new_gen_semi_max_size=8`, a young generation of at most 8 MB per semispace
+instead of the VM's 32 MB. On a 12,810-file Dart and Flutter workspace the young
+generation cap lowered the body-edit peak by 9 % and the workers' peak by 9-12 %,
+with idle memory and every timed step unchanged
+([#1350](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1350)).
 
 #### A disk cache
 

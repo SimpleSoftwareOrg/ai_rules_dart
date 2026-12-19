@@ -1147,6 +1147,76 @@ rdf_native_part_group = rule(
 )
 
 # ---------------------------------------------------------------------------------------------------
+# CMake: one Android Gradle project and one ABI, built offline with Ninja and the NDK.
+
+CMAKE_EXECUTION_REQUIREMENTS = {"block-network": "1"}
+
+def _rdf_cmake_impl(ctx):
+    if ctx.attr.prefab:
+        fail("android_model: CMake project %s requires `prefab` packages, which are not supported. Build it with `gradle_fallback` on the pin target instead." % (ctx.attr.project or str(ctx.label)))
+    if not ctx.executable.cmake or not ctx.executable.ninja:
+        ver = (ctx.attr.cmake_version or "3.22.1").removesuffix("+")
+        fail("android_model: Android SDK lacks cmake;%s. Install with: sdkmanager \"cmake;%s\"" % (ver, ver))
+    out = ctx.actions.declare_directory(ctx.label.name)
+    args = _tool_args(ctx, "cmake")
+    args.add("--cmake", ctx.executable.cmake)
+    args.add("--ninja", ctx.executable.ninja)
+    args.add("--toolchain", ctx.file.toolchain)
+    args.add("--cmakelists", ctx.file.cmake_lists)
+    args.add("--abi", ctx.attr.abi)
+    args.add("--platform", ctx.attr.platform)
+    args.add("--stl", ctx.attr.stl)
+    args.add("--build-type", ctx.attr.build_type)
+    args.add("--out", out.path)
+    if ctx.attr.project:
+        args.add("--project", ctx.attr.project)
+    args.add_all(ctx.attr.arguments, before_each = "--arg")
+    args.add_all(ctx.attr.c_flags, before_each = "--cflag")
+    args.add_all(ctx.attr.cpp_flags, before_each = "--cppflag")
+    args.add_all(ctx.attr.targets, before_each = "--target")
+    args.use_param_file("@%s", use_always = True)
+    args.set_param_file_format("multiline")
+    inputs = depset([ctx.file.cmake_lists, ctx.file.toolchain] + ctx.files.srcs + ctx.files.ndk_files + ctx.files.cmake_files)
+    ctx.actions.run(
+        toolchain = None,
+        executable = ctx.executable.tool,
+        arguments = [args],
+        inputs = inputs,
+        tools = [ctx.executable.cmake, ctx.executable.ninja],
+        outputs = [out],
+        mnemonic = "RdfCmake",
+        progress_message = "CMake %s (%s) %%{label}" % (ctx.attr.project or "", ctx.attr.abi),
+        execution_requirements = CMAKE_EXECUTION_REQUIREMENTS,
+    )
+    return [DefaultInfo(files = depset([out]), runfiles = ctx.runfiles(files = [out]))]
+
+rdf_cmake = rule(
+    doc = "Runs CMake and Ninja offline for one Android Gradle project and one ABI; outputs a directory of `.so` files.",
+    implementation = _rdf_cmake_impl,
+    attrs = {
+        "abi": attr.string(mandatory = True, doc = "Target Android ABI, for example `arm64-v8a` or `x86_64`."),
+        "arguments": attr.string_list(doc = "CMake arguments from the Gradle model."),
+        "build_type": attr.string(default = "Debug", doc = "CMake build type (`Debug`, `Release`, `RelWithDebInfo`, `MinSizeRel`)."),
+        "c_flags": attr.string_list(doc = "C compiler flags from the Gradle model."),
+        "cmake": attr.label(allow_single_file = True, executable = True, cfg = "exec", doc = "The `cmake` executable of the Android SDK."),
+        "cmake_files": attr.label_list(allow_files = True, doc = "Supporting files of the SDK's CMake installation (`share/`, etc.)."),
+        "cmake_lists": attr.label(allow_single_file = True, mandatory = True, doc = "The project's `CMakeLists.txt`."),
+        "cmake_version": attr.string(doc = "The CMake version the project asks for (used in the missing-SDK error message)."),
+        "cpp_flags": attr.string_list(doc = "C++ compiler flags from the Gradle model."),
+        "ndk_files": attr.label_list(allow_files = True, doc = "Files of the Android NDK (`build/cmake/`, `toolchains/`, `meta/`, `source.properties`)."),
+        "ninja": attr.label(allow_single_file = True, executable = True, cfg = "exec", doc = "The `ninja` executable."),
+        "platform": attr.string(mandatory = True, doc = "Android platform level (`ANDROID_PLATFORM`, for example `android-24`)."),
+        "prefab": attr.bool(doc = "Whether the project requires `prefab` packages (refused)."),
+        "project": attr.string(doc = "Gradle project path (for error messages and progress)."),
+        "srcs": attr.label_list(allow_files = True, doc = "Project sources, including files referenced outside `android/` such as `../src`."),
+        "stl": attr.string(default = "c++_static", doc = "C++ STL (`ANDROID_STL`, for example `c++_static` or `c++_shared`)."),
+        "targets": attr.string_list(doc = "CMake targets to build; all default targets when empty."),
+        "tool": attr.label(executable = True, cfg = "exec", mandatory = True),
+        "toolchain": attr.label(allow_single_file = True, mandatory = True, doc = "The NDK's `android.toolchain.cmake`."),
+    },
+)
+
+# ---------------------------------------------------------------------------------------------------
 # A zip part: files that go into an APK as they are (assets), compressed once here.
 
 def _package_relative(f):

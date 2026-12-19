@@ -166,6 +166,7 @@ Experimental in 1.0.0 (public-api.md marks those that are Starlark names):
 | `flutter_dev` on iOS and macOS | `@rules_flutter//tools/flutter_dev` | its tests run in CI (planned for 1.2.0) |
 | `flutter_dev` with Windows and Linux targets | `@rules_flutter//tools/flutter_dev` | the desktop platforms are stable |
 | Add-to-app: `flutter_ios_xcframeworks`, `flutter_android_aar` | `ios.bzl`, `android.bzl` | planned for 1.6.0 |
+| `FlutterBundleInfo` and the `flutter_bundle_info` rule (new in 1.2.0) | `@rules_flutter//flutter:providers.bzl`; `defs.bzl`, `ios.bzl`, `macos.bzl` | #551's distribution target reads it |
 | `analyzer_summaries`, `analyzer_split_summaries` | `@rules_dart//dart:analyzer_summaries`, `@rules_dart//dart:analyzer_split_summaries` | analysis summary optimizations settle (upcoming issues may change or remove them) |
 | `analyzer_summary_tool` | `@rules_dart//dart:analyzer_summary_tool` | worker CLI and protocol settle (custom lints remain unsupported) |
 | Worker mnemonics and `--worker_extra_flag` tuning options | `rules_dart/README.md`, `dart/consumer_big_module.bazelrc`, `dart/consumer_low_ram.bazelrc` | not planned: worker pools and flags change as optimization work lands |

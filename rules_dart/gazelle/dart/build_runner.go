@@ -463,7 +463,38 @@ func claimedOutputs(f *rule.File) map[string]bool {
 
 // codegenRules writes the rules of a Dart package in its own directory.
 func codegenRules(args language.GenerateArgs, cg *codegen, pkgName string, files []scannedFile, splitDirs map[string]bool) language.GenerateResult {
-	isFlutterPkg := flutterRulesEnabled(args.Config) && isFlutterPubspec(args.Dir)
+	return (&dartLang{}).codegenRules(args, cg, pkgName, files, splitDirs)
+}
+
+func (d *dartLang) codegenRules(args language.GenerateArgs, cg *codegen, pkgName string, files []scannedFile, splitDirs map[string]bool) language.GenerateResult {
+	flutterOn := flutterRulesEnabled(args.Config)
+	pubspecBytes, pubspecErr := os.ReadFile(filepath.Join(args.Dir, "pubspec.yaml"))
+	pubspecSrc := ""
+	if pubspecErr == nil {
+		pubspecSrc = string(pubspecBytes)
+	}
+	isFlutterDep := flutterOn && pubspecHasFlutterDep(pubspecSrc)
+	hasPluginBlock := flutterOn && hasFlutterPluginBlock(pubspecSrc)
+
+	var pluginDef flutterPluginDef
+	var isPlugin bool
+	if flutterOn && (hasPluginBlock || d.pluginFactsFlag != "") {
+		var factsLoaded bool
+		var loadErr error
+		var hub string
+		pluginDef, isPlugin, factsLoaded, loadErr, hub = d.pluginEntryFor(args.Config, args.Rel)
+		if hasPluginBlock && !isPlugin {
+			if !factsLoaded {
+				// Without the facts the package would become a flutter_library,
+				// and `-mode=diff` would pass on a wrong BUILD file.
+				d.fatal = append(d.fatal, fmt.Sprintf("dart: %s: pubspec.yaml declares flutter.plugin, but Gazelle "+
+					"cannot write its flutter_plugin without the plugin metadata: %v", rootLabel(args.Rel), loadErr))
+			} else {
+				log.Printf("dart: %s: pubspec.yaml declares flutter.plugin, but package is missing from @%s//flutter:plugins.json", rootLabel(args.Rel), hub)
+			}
+		}
+	}
+	isFlutterPkg := isFlutterDep || isPlugin
 	var l10nOuts map[string]bool
 	if isFlutterPkg {
 		l10nOuts = l10nGeneratedFiles(args.Dir)
@@ -537,12 +568,36 @@ func codegenRules(args language.GenerateArgs, cg *codegen, pkgName string, files
 		libKind = "flutter_library"
 		otherKind = "dart_library"
 	}
-	if len(libSrcs) > 0 {
+	libPresent := false
+	if isPlugin {
+		pluginGen, pluginImps, pluginEmpty, skipPlugin := buildFlutterPluginRules(args, pluginDef, pkgName, libSrcs, libImports)
+		res.Empty = append(res.Empty, pluginEmpty...)
+		res.Gen = append(res.Gen, pluginGen...)
+		for _, imp := range pluginImps {
+			if imp == nil {
+				res.Imports = append(res.Imports, nil)
+			} else {
+				res.Imports = append(res.Imports, imp)
+			}
+		}
+		if skipPlugin || len(pluginGen) > 0 {
+			libPresent = true
+		}
+	} else if len(libSrcs) > 0 {
 		skipLib, emptyLib := transitionRules(args.Config, args.File, otherKind, func(old *rule.Rule) bool {
 			return old.Name() == pkgName || old.AttrString("package_name") == pkgName
 		})
 		res.Empty = append(res.Empty, emptyLib...)
-		if !skipLib {
+		skipPluginOld, emptyPluginOld := transitionRules(args.Config, args.File, "flutter_plugin", func(old *rule.Rule) bool {
+			return old.Name() == pkgName || old.AttrString("package_name") == pkgName
+		})
+		res.Empty = append(res.Empty, emptyPluginOld...)
+		if skipPluginOld {
+			skipLib = true
+		}
+		if skipLib {
+			libPresent = true
+		} else {
 			sort.Strings(libSrcs)
 			r := rule.NewRule(libKind, pkgName)
 			r.SetAttr("srcs", libSrcs)
@@ -550,6 +605,14 @@ func codegenRules(args language.GenerateArgs, cg *codegen, pkgName string, files
 			r.SetAttr("visibility", []string{"//visibility:public"})
 			res.Gen = append(res.Gen, r)
 			res.Imports = append(res.Imports, libImports)
+			libPresent = true
+		}
+	}
+
+	if isFlutterPkg && !isPlugin && !hasPluginBlock {
+		if appRule, appImps := buildFlutterApplicationRule(args, pkgName, files, libPresent); appRule != nil {
+			res.Gen = append(res.Gen, appRule)
+			res.Imports = append(res.Imports, appImps)
 		}
 	}
 
@@ -578,7 +641,7 @@ func codegenRules(args language.GenerateArgs, cg *codegen, pkgName string, files
 		}
 		srcs, imports := reach(f, scope, pkgName, byPath, outSet)
 		imports.preferFlutterHub = isFlutterPkg || kind == "flutter_test"
-		if len(libSrcs) > 0 && imports.packages[pkgName] {
+		if libPresent && imports.packages[pkgName] {
 			// The library of this file, not one of the same package_name
 			// that a BUILD file left from the per-directory layout declares.
 			imports.self = pkgName

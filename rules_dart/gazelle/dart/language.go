@@ -27,6 +27,11 @@ type dartLang struct {
 	factsFlag string
 	// facts caches each hub's builder facts for the run.
 	facts map[string]*factsResult
+	// pluginFactsFlag is -flutter_plugin_facts: a plugins.json to read
+	// instead of the hub's in the runfiles.
+	pluginFactsFlag string
+	// pluginFacts caches each hub's Flutter plugin metadata for the run.
+	pluginFacts map[string]*pluginFactsResult
 	// hubs caches the hub of each value of `dart_pub_deps_repo` (pub_hub.go),
 	// and module the pub hubs of the root MODULE.bazel.
 	hubs   map[string]*hubChoice
@@ -52,6 +57,9 @@ func (d *dartLang) RegisterFlags(fs *flag.FlagSet, cmd string, c *config.Config)
 	fs.StringVar(&d.factsFlag, "dart_build_runner_facts", "",
 		"builder facts (a pub hub's build_runner/builders.json) to read instead of the hub's in the runfiles; "+
 			"relative to the repository root")
+	fs.StringVar(&d.pluginFactsFlag, "flutter_plugin_facts", "",
+		"Flutter plugin metadata JSON (a pub hub's flutter/plugins.json) to read instead of the hub's in the runfiles; "+
+			"relative to the repository root")
 }
 func (*dartLang) CheckFlags(fs *flag.FlagSet, c *config.Config) error { return nil }
 
@@ -63,6 +71,7 @@ func (*dartLang) KnownDirectives() []string {
 		splitLimitDirective,
 		perDirectoryDirective,
 		flutterRulesDirective,
+		flutterPubspecSrcsDirective,
 		testKindDirective,
 	}
 }
@@ -116,6 +125,11 @@ func (d *dartLang) Configure(c *config.Config, rel string, f *rule.File) {
 				c.Exts = make(map[string]interface{})
 			}
 			c.Exts[flutterRulesDirective] = parseBoolDirective(dDirective.Value, rel, flutterRulesDirective)
+		case flutterPubspecSrcsDirective:
+			if c.Exts == nil {
+				c.Exts = make(map[string]interface{})
+			}
+			c.Exts[flutterPubspecSrcsDirective] = parseBoolDirective(dDirective.Value, rel, flutterPubspecSrcsDirective)
 		case testKindDirective:
 			val, ok := parseTestKind(dDirective.Value)
 			if !ok {
@@ -172,7 +186,19 @@ func (*dartLang) ApparentLoads(moduleToApparentName func(string) string) []rule.
 		},
 		{
 			Name:    "@" + rulesFlutter + "//flutter:defs.bzl",
-			Symbols: []string{"flutter_library", "flutter_test"},
+			Symbols: []string{"flutter_library", "flutter_test", "flutter_application", "flutter_plugin"},
+		},
+		{
+			Name:    "@" + rulesFlutter + "//flutter:linux.bzl",
+			Symbols: []string{"flutter_linux_plugin_library"},
+		},
+		{
+			Name:    "@" + rulesFlutter + "//flutter:windows.bzl",
+			Symbols: []string{"flutter_windows_plugin_library"},
+		},
+		{
+			Name:    "@" + rulesFlutter + "//flutter:macos.bzl",
+			Symbols: []string{"flutter_apple_plugin_library"},
 		},
 	}
 }

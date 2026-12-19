@@ -1,0 +1,25 @@
+name: device_badge
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ^3.13.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: dev.rdf.device_badge
+        pluginClass: DeviceBadgePlugin
+      ios:
+        pluginClass: DeviceBadgePlugin
+      linux:
+        dartPluginClass: DeviceBadgeLinux

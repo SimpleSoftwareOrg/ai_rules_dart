@@ -8,6 +8,7 @@ load(":action_inputs_test.bzl", "action_inputs_test_suite")
 load(":agent_uris_test.bzl", "agent_uris_test_suite")
 load(":analysis_closure_shape_test.bzl", "analysis_closure_shape_test_suite")
 load(":android_aar_test.bzl", "android_aar_test_suite")
+load(":android_cmake_test.bzl", "android_cmake_test_suite")
 load(":android_compiler_plugins_test.bzl", "android_compiler_plugins_test_suite")
 load(":android_crashlytics_upload_test.bzl", "android_crashlytics_upload_test_suite")
 load(":android_emulator_snapshot_test.bzl", "android_emulator_snapshot_test_suite")
@@ -77,6 +78,7 @@ load(":flutter_pubspec_test.bzl", "flutter_pubspec_test_suite")
 load(":flutter_sdk_package_test.bzl", "flutter_sdk_package_test_suite")
 load(":flutter_test_bootstrap_test.bzl", "flutter_test_bootstrap_test_suite")
 load(":flutter_test_coverage_test.bzl", "flutter_test_coverage_test_suite")
+load(":flutter_test_snapshot_test.bzl", "flutter_test_snapshot_test_suite")
 load(":ios_integration_test_test.bzl", "ios_integration_test_test_suite")
 load(":ios_model_diagnostics_test.bzl", "ios_model_diagnostics_test_suite")
 load(":ios_plugin_deps_test.bzl", "ios_plugin_deps_test_suite")
@@ -208,6 +210,8 @@ application_info_test_suite(name = "application_info_test")
 build_version_defines_test_suite(name = "build_version_defines_test")
 
 android_aar_test_suite(name = "android_aar_test")
+
+android_cmake_test_suite(name = "android_cmake_test")
 
 android_compiler_plugins_test_suite(name = "android_compiler_plugins_test")
 
@@ -844,6 +848,8 @@ dart_test(
 )
 
 architecture_fixtures(name = "arch_inv")
+
+flutter_test_snapshot_test_suite(name = "flutter_test_snapshot_test")
 
 # FF6 architecture invariants (Gate 13 section D): the provider analysis cases.
 test_suite(

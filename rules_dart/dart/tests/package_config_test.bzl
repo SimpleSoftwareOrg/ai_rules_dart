@@ -11,6 +11,17 @@ load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
 
 visibility(["//dart/..."])
 
+def _request_argv(actions, action):
+    """The request of a module compile: its `argv`, followed by the lines of its `--closure-file`."""
+    argv = action.argv or []
+    if "--closure-file" not in argv:
+        return argv
+    path = argv[argv.index("--closure-file") + 1]
+    for a in actions:
+        if a.content != None and [f for f in a.outputs.to_list() if f.path == path]:
+            return argv + a.content.split("\n")
+    fail("no action writes %s" % path)
+
 def _package_config_listing(env):
     """Finds the action writing the package config and what it lists.
 
@@ -23,13 +34,14 @@ def _package_config_listing(env):
       `(found, listed, detail)`: whether an action writes a package config,
       whether the own-srcs package is in it, and what was read.
     """
-    for action in analysistest.target_actions(env):
+    actions = analysistest.target_actions(env)
+    for action in actions:
         for out in action.outputs.to_list():
             if not out.basename.endswith(".package_config.json"):
                 continue
             if action.content != None:
                 return True, '"name": "pc_own_srcs_fixture"' in action.content, action.content
-            argv = action.argv or []
+            argv = _request_argv(actions, action)
             records = [argv[i + 1] for i in range(len(argv) - 1) if argv[i] == "--record"]
             return True, any([r.startswith("pc_own_srcs_fixture|") for r in records]), records
     return False, False, None

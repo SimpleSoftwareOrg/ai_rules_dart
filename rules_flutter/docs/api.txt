@@ -838,6 +838,7 @@
 @rules_flutter//flutter:providers.bzl FlutterSdkInfo field font_subset
 @rules_flutter//flutter:providers.bzl FlutterSdkInfo field frontend_server
 @rules_flutter//flutter:providers.bzl FlutterSdkInfo field gen_snapshot
+@rules_flutter//flutter:providers.bzl FlutterSdkInfo field host_gen_snapshot
 @rules_flutter//flutter:providers.bzl FlutterSdkInfo field icu_data
 @rules_flutter//flutter:providers.bzl FlutterSdkInfo field impellerc
 @rules_flutter//flutter:providers.bzl FlutterSdkInfo field isolate_snapshot
@@ -871,6 +872,7 @@
 @rules_flutter//flutter:providers.bzl resolve_flutter_sdk_info function
 @rules_flutter//flutter:providers.bzl resolve_flutter_sdk_info param ctx mandatory
 @rules_flutter//flutter:toolchain.bzl flutter_aot_toolchain attr gen_snapshot LABEL default=None
+@rules_flutter//flutter:toolchain.bzl flutter_aot_toolchain attr host_gen_snapshot LABEL default=None
 @rules_flutter//flutter:toolchain.bzl flutter_aot_toolchain rule
 @rules_flutter//flutter:toolchain.bzl flutter_desktop_engine_toolchain attr engine_library LABEL default=None
 @rules_flutter//flutter:toolchain.bzl flutter_desktop_engine_toolchain attr linux_sysroot LABEL default=None
@@ -905,6 +907,7 @@
 @rules_flutter//flutter:toolchain.bzl flutter_toolchain attr frontend_server LABEL mandatory
 @rules_flutter//flutter:toolchain.bzl flutter_toolchain attr gen_snapshot LABEL default=None
 @rules_flutter//flutter:toolchain.bzl flutter_toolchain attr git_url STRING default=""
+@rules_flutter//flutter:toolchain.bzl flutter_toolchain attr host_gen_snapshot LABEL default=None
 @rules_flutter//flutter:toolchain.bzl flutter_toolchain attr icu_data LABEL mandatory
 @rules_flutter//flutter:toolchain.bzl flutter_toolchain attr impellerc LABEL default=None
 @rules_flutter//flutter:toolchain.bzl flutter_toolchain attr isolate_snapshot LABEL default=None
@@ -928,6 +931,7 @@
 @rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo field recipe_id
 @rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo field recipes
 @rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo field registrant_twins [deprecated]
+@rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo field test_snapshot
 @rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo provider
 @rules_flutter//flutter:utils.bzl compile_package_config function
 @rules_flutter//flutter:utils.bzl compile_package_config param all_srcs mandatory
@@ -1157,6 +1161,7 @@ flag @rules_flutter//flutter:profile bool_flag default=False
 flag @rules_flutter//flutter:share_flavour_modules bool_flag default=True
 flag @rules_flutter//flutter:swiftpm_swift_version_check string_flag default="warn"
 flag @rules_flutter//flutter:test_assets label_flag default="//flutter/private:no_test_assets"
+flag @rules_flutter//flutter:test_snapshot bool_flag default=True
 
 # Output groups (by hand): output_group <rule or macro> <group>
 output_group flutter_android_aar engine_maven

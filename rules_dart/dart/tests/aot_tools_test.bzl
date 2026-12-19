@@ -1,9 +1,11 @@
-"""Tests that `kernel_link`, `analyzer_summary`, `format_runner`, and `copy_tree` are AOT executables.
+"""Tests that `kernel_link`, `analyzer_summary`, `format_runner`, `copy_tree`, `baseline_slice`, and `web_compile_runner` are AOT executables.
 
 These tools are `aot-snapshot` binaries run by `dartaotruntime`. No action of
 the `DartKernelLink`, `DartAnalyzerSummary`, `DartAnalyzerSummaryBig`,
-`DartAnalyzerSdkSummary`, `DartAnalyze`, `DartAnalyzeBig`, `DartCopyTree`, or
-`DartCoverageMap` mnemonics may run a `.dill` under `dart`.
+`DartAnalyzerSdkSummary`, `DartAnalyze`, `DartAnalyzeBig`, `DartFormat`,
+`DartCopyTree`, `DartCoverageMap`, `DartBaselineValidate`, `DartBaselineSlice`,
+`DartCompileWeb`, or `DartCopyWebOutputs` mnemonics may run a `.dill` under
+`dart`.
 """
 
 load("@rules_testing//lib:analysis_test.bzl", "analysis_test")
@@ -38,7 +40,9 @@ def _check_action(env, action):
     env.expect.that_str(exe.split("/")[-1]).contains("dartaotruntime")
     env.expect.that_bool(any([a.endswith(".dill") and "kernel_link" in a for a in action.argv])).equals(False)
     env.expect.that_bool(any([a.endswith("analyzer_summary.dill") for a in action.argv])).equals(False)
-    env.expect.that_bool(any([a.endswith(".aot") for a in action.argv[:3]])).equals(True)
+
+    # The first argument after the VM flags (`--old_gen_heap_size=...`, ...) is the snapshot.
+    env.expect.that_bool([a for a in action.argv[1:] if not a.startswith("--")][0].endswith(".aot")).equals(True)
 
 def _actions_run_aot_test_impl(env, target):
     """Asserts that every action of the tool mnemonics runs the AOT executable."""
@@ -72,6 +76,8 @@ _UNWANTED_SDK_TOOL_OR_SOURCE_NAMES = [
 
 _TOOL_FLAG = str(Label("//dart:analyzer_summary_tool"))
 _KERNEL_SUMMARY_TOOL = Label("//dart/private/tools:analyzer_summary_reference")
+_ANALYSIS_CONFIG_FLAG = str(Label("//dart:analysis_config"))
+_BASELINE_CONFIG = str(Label("//dart/tests/fatal_severity_fixture:no_fatal_warnings_baseline_config"))
 
 def _has_sdk_core_dart(inputs):
     return any([
@@ -93,6 +99,7 @@ def _assert_non_aot_keeps_sdk_inputs(env, action):
     """Asserts a `dart`-launched analyzer action still stages `analyze_files` and `runtime_files`."""
     exe = action.argv[0].split("/")[-1].removesuffix(".exe")
     env.expect.that_str(exe).equals("dart")
+    env.expect.that_bool(any([a.startswith("--new_gen_semi_max_size=") for a in action.argv])).equals(False)
     env.expect.that_bool(any([a.endswith("analyzer_summary_reference.dill") for a in action.argv[:2]])).equals(True)
     inputs = action.inputs.to_list()
     names = [f.basename.removesuffix(".exe") for f in inputs]
@@ -113,6 +120,7 @@ def _summary_and_analyze_omit_sdk_inputs_test_impl(env, target):
         expected_heap = "--old_gen_heap_size=%d" % (3072 if is_big else 1536)
         expected_rss = "2560" if is_big else "1536"
         env.expect.that_str(action.argv[1]).equals(expected_heap)
+        env.expect.that_str(action.argv[2]).equals("--new_gen_semi_max_size=8")
         env.expect.that_bool(any([a.startswith("--analysis-max-rss-mb=") for a in action.argv])).equals(False)
         env.expect.that_str(action.env.get("RULES_DART_ANALYSIS_MAX_RSS_MB", "")).equals(expected_rss)
 
@@ -123,6 +131,8 @@ def _analyze_fallback_omits_sdk_inputs_test_impl(env, target):
     for action in analyze_actions:
         _assert_aot_omits_sdk_sources_and_vm(env, action)
         is_big = action.mnemonic.endswith("Big")
+        env.expect.that_str(action.argv[1]).equals("--old_gen_heap_size=%d" % (3072 if is_big else 1536))
+        env.expect.that_str(action.argv[2]).equals("--new_gen_semi_max_size=8")
         env.expect.that_bool(any([a.startswith("--analysis-max-rss-mb=") for a in action.argv])).equals(False)
         env.expect.that_str(action.env.get("RULES_DART_ANALYSIS_MAX_RSS_MB", "")).equals("2560" if is_big else "1536")
 
@@ -195,13 +205,46 @@ def _copy_tree_runs_aot_test_impl(env, target):
         for unwanted in _UNWANTED_SDK_TOOL_OR_SOURCE_NAMES:
             env.expect.that_bool(unwanted in names).equals(False)
 
+def _baseline_runs_aot_test_impl(env, target):
+    """Asserts `DartBaselineValidate` and `DartBaselineSlice` run `baseline_slice.aot` under `dartaotruntime` without SDK VM/sources."""
+    found = [a for a in target.actions if a.mnemonic in ("DartBaselineValidate", "DartBaselineSlice")]
+    env.expect.that_int(len(found)).is_greater_than(0)
+    for action in found:
+        _check_action(env, action)
+        env.expect.that_bool(any([a.endswith("baseline_slice.dill") for a in action.argv])).equals(False)
+        env.expect.that_bool(any(["baseline_slice.aot" in a for a in action.argv[:3]])).equals(True)
+        inputs = action.inputs.to_list()
+        names = [f.basename.removesuffix(".exe") for f in inputs]
+        env.expect.that_bool("dartaotruntime" in names).equals(True)
+        env.expect.that_bool(_has_sdk_core_dart(inputs)).equals(False)
+        for unwanted in _UNWANTED_SDK_TOOL_OR_SOURCE_NAMES:
+            env.expect.that_bool(unwanted in names).equals(False)
+
+def _web_compile_runs_aot_test_impl(env, target):
+    """Asserts `DartCompileWeb` and `DartCopyWebOutputs` run `web_compile_runner.aot` under `dartaotruntime`."""
+    compile_actions = [a for a in target.actions if a.mnemonic == "DartCompileWeb"]
+    copy_actions = [a for a in target.actions if a.mnemonic == "DartCopyWebOutputs"]
+    env.expect.that_int(len(compile_actions)).equals(1)
+    env.expect.that_int(len(copy_actions)).equals(1)
+    for action in compile_actions + copy_actions:
+        argv = action.argv
+        env.expect.that_str(argv[0].split("/")[-1]).contains("dartaotruntime")
+        env.expect.that_str(argv[1]).contains("web_compile_runner.aot")
+        env.expect.that_bool(any([a.endswith("web_compile_runner.dill") for a in argv])).equals(False)
+        names = [f.basename.removesuffix(".exe") for f in action.inputs.to_list()]
+        env.expect.that_bool("dartaotruntime" in names).equals(True)
+    for action in copy_actions:
+        names = [f.basename.removesuffix(".exe") for f in action.inputs.to_list()]
+        for unwanted in _UNWANTED_SDK_TOOL_OR_SOURCE_NAMES:
+            env.expect.that_bool(unwanted in names).equals(False)
+
 def aot_tools_test_suite(name):
     """Declares the AOT tool tests.
 
     Args:
       name: Prefix for declared test targets.
     """
-    for tool in ["kernel_link", "analyzer_summary", "format_runner", "copy_tree"]:
+    for tool in ["kernel_link", "analyzer_summary", "format_runner", "copy_tree", "baseline_slice", "web_compile_runner"]:
         analysis_test(
             name = "%s_%s_is_aot" % (name, tool),
             attr_values = {"size": "small"},
@@ -323,4 +366,35 @@ def aot_tools_test_suite(name):
         config_settings = pruned_inputs_settings(),
         impl = _copy_tree_runs_aot_test_impl,
         target = "//dart/tests:bundle_plain_exe_bundle",
+    )
+    analysis_test(
+        name = name + "_baseline_validate_runs_aot",
+        attr_values = {"size": "small"},
+        config_settings = pruned_inputs_settings(),
+        impl = _baseline_runs_aot_test_impl,
+        target = "//dart/tests/fatal_severity_fixture:no_fatal_warnings_baseline_config",
+    )
+    analysis_test(
+        name = name + "_baseline_slice_runs_aot",
+        attr_values = {"size": "small"},
+        config_settings = pruned_inputs_settings({
+            _ANALYSIS_CONFIG_FLAG: _BASELINE_CONFIG,
+        }),
+        impl = _baseline_runs_aot_test_impl,
+        target = "//dart/tests/fatal_severity_fixture:baselined_lib",
+        testing_aspect = _TESTING_ASPECT,
+    )
+    analysis_test(
+        name = name + "_js_runs_aot",
+        attr_values = {"size": "small"},
+        config_settings = pruned_inputs_settings(),
+        impl = _web_compile_runs_aot_test_impl,
+        target = "//dart/tests/pc_fixture:pc_web",
+    )
+    analysis_test(
+        name = name + "_wasm_runs_aot",
+        attr_values = {"size": "small"},
+        config_settings = pruned_inputs_settings(),
+        impl = _web_compile_runs_aot_test_impl,
+        target = "//dart/tests:dart_wasm_binary_direct_subject",
     )

@@ -8,6 +8,7 @@
 // patched owner check for another user's uid, while a real second-user
 // training runs in environments with two uids, not here.
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:ffi' as ffi;
 import 'dart:io';
@@ -1548,11 +1549,15 @@ void main(List<String> args) {
         stage([
           'runner.dill',
           '--precompiled=precompiled',
+          '--reporter=expanded',
+          '--timeout=300s',
           'dart/private/tools/runner_training_test.dart',
         ]),
         [
           '${trainDir.path}/runner.dill',
           '--precompiled=${trainDir.path}/precompiled',
+          '--reporter=expanded',
+          '--timeout=300s',
           // The runner joins the test path it is given onto the absolute
           // `--precompiled` directory itself, so the test path must stay
           // relative even though its source is staged.
@@ -4383,6 +4388,7 @@ void main(List<String> args) {
       String name,
       Uint8List bytes, {
       Set<String> declaredKeys = const {'app/main.dart'},
+      List<String> fsRoots = const ['.'],
       Map<String, String> packageKeyPrefixes = const {},
       bool hasNativeAssetsManifest = false,
     }) {
@@ -4391,7 +4397,7 @@ void main(List<String> args) {
         outputPath: out.path,
         declaredKeys: declaredKeys,
         multiRootPrefix: prefix,
-        fsRoots: const ['.'],
+        fsRoots: fsRoots,
         packageKeyPrefixes: packageKeyPrefixes,
         hasNativeAssetsManifest: hasNativeAssetsManifest,
       );
@@ -4691,6 +4697,379 @@ void main(List<String> args) {
       );
       expect(errors, isNotEmpty);
       expect(errors.join('\n'), contains('references vm:ffi:native-assets'));
+    });
+
+    test(
+      'multi-root references accept declared files and refuse undeclared ones',
+      () {
+        expect(
+          verify(
+            'mr_ok.dill',
+            verifyDill(
+              sources: [
+                ('${prefix}app/main.dart', '${prefix}app/main.dart'),
+                ('${prefix}app/gen.dart', '${prefix}app/gen.dart'),
+              ],
+              libraries: [
+                (0, '${prefix}app/main.dart'),
+                (1, '${prefix}app/gen.dart'),
+              ],
+            ),
+            declaredKeys: const {'app/main.dart', 'app/gen.dart'},
+            fsRoots: const ['.', 'bazel-out/k8-fastbuild/bin'],
+          ),
+          isEmpty,
+        );
+
+        final List<String> badLib = verify(
+          'mr_bad_lib.dill',
+          verifyDill(
+            sources: [('${prefix}app/main.dart', '${prefix}app/main.dart')],
+            libraries: [(0, '${prefix}app/undeclared.dart')],
+          ),
+        );
+        expect(
+          badLib.join('\n'),
+          contains('references ${prefix}app/undeclared.dart'),
+        );
+
+        final List<String> badRoot = verify(
+          'mr_bad_root.dill',
+          verifyDill(
+            sources: [('${prefix}app/main.dart', '${prefix}app/main.dart')],
+            libraries: [(0, '${prefix}app/main.dart')],
+            extraRoots: ['${prefix}app/../host/evil.dart'],
+          ),
+        );
+        expect(
+          badRoot.join('\n'),
+          contains('references ${prefix}app/../host/evil.dart'),
+        );
+      },
+    );
+
+    test(
+      'package references accept declared files and refuse undeclared ones',
+      () {
+        expect(
+          verify(
+            'pkg_ok.dill',
+            verifyDill(
+              sources: [
+                ('${prefix}pkg/lib/a.dart', 'package:pkg/a.dart'),
+                ('${prefix}app/main.dart', 'package:root_pkg/app/main.dart'),
+              ],
+              libraries: [
+                (0, 'package:pkg/a.dart'),
+                (1, 'package:root_pkg/app/main.dart'),
+              ],
+            ),
+            declaredKeys: const {'pkg/lib/a.dart', 'app/main.dart'},
+            packageKeyPrefixes: const {'pkg': 'pkg/lib', 'root_pkg': ''},
+          ),
+          isEmpty,
+        );
+
+        for (final badUri in [
+          'package:pkg/missing.dart',
+          'package:other/a.dart',
+          'package:pkg/../evil.dart',
+        ]) {
+          final List<String> errors = verify(
+            'pkg_bad_${badUri.hashCode}.dill',
+            verifyDill(
+              sources: [('${prefix}pkg/lib/a.dart', 'package:pkg/a.dart')],
+              libraries: [(0, badUri)],
+            ),
+            declaredKeys: const {'pkg/lib/a.dart'},
+            packageKeyPrefixes: const {'pkg': 'pkg/lib'},
+          );
+          expect(
+            errors.join('\n'),
+            contains('references $badUri'),
+            reason: badUri,
+          );
+        }
+
+        final List<String> smuggled = verify(
+          'pkg_smuggled.dill',
+          verifyDill(
+            sources: [('${prefix}pkg/lib/a.dart', 'package:pkg/a.dart')],
+            libraries: [(0, 'package:pkg/a.dart')],
+            extraRoots: ['package:pkg/missing.dart'],
+          ),
+          declaredKeys: const {'pkg/lib/a.dart'},
+          packageKeyPrefixes: const {'pkg': 'pkg/lib'},
+        );
+        expect(
+          smuggled.join('\n'),
+          contains('references package:pkg/missing.dart'),
+        );
+      },
+    );
+
+    test('relative and file references are classified cleanly', () {
+      final String cwdUri = Uri.directory(Directory.current.path)
+          .toString()
+          .replaceFirst(RegExp(r'/+$'), '');
+      expect(
+        verify(
+          'file_ok.dill',
+          verifyDill(
+            sources: [
+              (
+                '$cwdUri/bazel-out/k8-fastbuild/bin/app/gen.dart',
+                '${prefix}app/gen.dart',
+              ),
+            ],
+            libraries: [(0, '$cwdUri/bazel-out/k8-fastbuild/bin/app/gen.dart')],
+          ),
+          declaredKeys: const {'app/gen.dart'},
+          fsRoots: const ['.', 'bazel-out/k8-fastbuild/bin'],
+        ),
+        isEmpty,
+      );
+
+      final List<String> undeclaredFile = verify(
+        'file_bad.dill',
+        verifyDill(
+          sources: [('$cwdUri/app/main.dart', '${prefix}app/main.dart')],
+          libraries: [(0, '$cwdUri/app/undeclared.dart')],
+        ),
+      );
+      expect(
+        undeclaredFile.join('\n'),
+        contains('references $cwdUri/app/undeclared.dart'),
+      );
+
+      // A bare identifier (no `/` or `:`) names no file, whereas a schemeless
+      // relative path with `/` cannot resolve in a kernel table and fails.
+      expect(
+        verify(
+          'bare_id_ok.dill',
+          verifyDill(
+            sources: [('${prefix}app/main.dart', '${prefix}app/main.dart')],
+            libraries: [(0, 'main')],
+          ),
+        ),
+        isEmpty,
+      );
+      for (final relRef in [
+        'app/main.dart',
+        './app/main.dart',
+        '../evil.dart',
+      ]) {
+        final List<String> relErr = verify(
+          'rel_bad_${relRef.hashCode}.dill',
+          verifyDill(
+            sources: [('${prefix}app/main.dart', '${prefix}app/main.dart')],
+            libraries: [(0, relRef)],
+          ),
+        );
+        expect(
+          relErr.join('\n'),
+          contains('references $relRef'),
+          reason: relRef,
+        );
+      }
+    });
+
+    test('percent-encoded multi-root and package filenames decode once', () {
+      // A file literally named `app/a%20b.dart` is recorded in URI syntax as
+      // `a%2520b.dart`; raw `a%20b.dart` names `app/a b.dart` (undeclared).
+      expect(
+        verify(
+          'pct_mr_ok.dill',
+          verifyDill(
+            sources: [
+              ('${prefix}app/a%2520b.dart', '${prefix}app/a%2520b.dart'),
+            ],
+            libraries: [(0, '${prefix}app/a%2520b.dart')],
+          ),
+          declaredKeys: const {'app/a%20b.dart'},
+        ),
+        isEmpty,
+      );
+      final List<String> pctMrRaw = verify(
+        'pct_mr_raw.dill',
+        verifyDill(
+          sources: [('${prefix}app/a%20b.dart', '${prefix}app/a%20b.dart')],
+          libraries: [(0, '${prefix}app/a%20b.dart')],
+        ),
+        declaredKeys: const {'app/a%20b.dart'},
+      );
+      expect(pctMrRaw.join('\n'), contains('reads ${prefix}app/a%20b.dart'));
+      expect(
+        pctMrRaw.join('\n'),
+        contains('references ${prefix}app/a%20b.dart'),
+      );
+
+      // A file with a space in its name decodes `%20` to `' '`.
+      expect(
+        verify(
+          'space_mr_ok.dill',
+          verifyDill(
+            sources: [('${prefix}app/a%20b.dart', '${prefix}app/a%20b.dart')],
+            libraries: [(0, '${prefix}app/a%20b.dart')],
+          ),
+          declaredKeys: const {'app/a b.dart'},
+        ),
+        isEmpty,
+      );
+
+      // Package URIs decode percent-escapes once like multi-root URIs.
+      expect(
+        verify(
+          'pct_pkg_ok.dill',
+          verifyDill(
+            sources: [
+              ('${prefix}pkg/lib/a%2520b.dart', 'package:pkg/a%2520b.dart'),
+            ],
+            libraries: [(0, 'package:pkg/a%2520b.dart')],
+          ),
+          declaredKeys: const {'pkg/lib/a%20b.dart'},
+          packageKeyPrefixes: const {'pkg': 'pkg/lib'},
+        ),
+        isEmpty,
+      );
+      final List<String> pctPkgRaw = verify(
+        'pct_pkg_raw.dill',
+        verifyDill(
+          sources: [
+            ('${prefix}pkg/lib/a%2520b.dart', 'package:pkg/a%20b.dart'),
+          ],
+          libraries: [(0, 'package:pkg/a%20b.dart')],
+        ),
+        declaredKeys: const {'pkg/lib/a%20b.dart'},
+        packageKeyPrefixes: const {'pkg': 'pkg/lib'},
+      );
+      expect(
+        pctPkgRaw.join('\n'),
+        contains('references package:pkg/a%20b.dart'),
+      );
+
+      expect(
+        verify(
+          'space_pkg_ok.dill',
+          verifyDill(
+            sources: [
+              ('${prefix}pkg/lib/a%20b.dart', 'package:pkg/a%20b.dart'),
+            ],
+            libraries: [(0, 'package:pkg/a%20b.dart')],
+          ),
+          declaredKeys: const {'pkg/lib/a b.dart'},
+          packageKeyPrefixes: const {'pkg': 'pkg/lib'},
+        ),
+        isEmpty,
+      );
+    });
+
+    test('does not iterate declaredKeys or packageKeyPrefixes to build a spelling set', () {
+      final rawKeys = <String>{
+        for (var i = 0; i < 300; i++)
+          for (var j = 0; j < 10; j++) 'pkg_$i/lib/f_$j.dart',
+      };
+      final rawPackages = <String, String>{
+        for (var i = 0; i < 300; i++) 'pkg_$i': 'pkg_$i/lib',
+      };
+      final keys = _LookupOnlySet(rawKeys);
+      final pkgs = _LookupOnlyMap(rawPackages);
+
+      final List<String> okErrors = verify(
+        'no_set_ok.dill',
+        verifyDill(
+          sources: [
+            ('${prefix}pkg_0/lib/f_0.dart', '${prefix}pkg_0/lib/f_0.dart'),
+            ('${prefix}pkg_1/lib/f_0.dart', 'package:pkg_1/f_0.dart'),
+          ],
+          libraries: [
+            (0, '${prefix}pkg_0/lib/f_0.dart'),
+            (1, 'package:pkg_1/f_0.dart'),
+          ],
+        ),
+        declaredKeys: keys,
+        packageKeyPrefixes: pkgs,
+      );
+      expect(okErrors, isEmpty);
+      expect(keys.iterations, 0);
+      expect(pkgs.keyIterations, 0);
+
+      final List<String> badErrors = verify(
+        'no_set_bad.dill',
+        verifyDill(
+          sources: [
+            ('${prefix}pkg_0/lib/f_0.dart', '${prefix}pkg_0/lib/f_0.dart'),
+          ],
+          libraries: [(0, 'package:pkg_1/missing.dart')],
+        ),
+        declaredKeys: keys,
+        packageKeyPrefixes: pkgs,
+      );
+      expect(
+        badErrors.join('\n'),
+        contains('references package:pkg_1/missing.dart'),
+      );
+      expect(keys.iterations, 0);
+      expect(pkgs.keyIterations, 0);
+    });
+
+    test('scanGenKernelDirectives handles overlapping, dot-prefixed, and changing fsRoots', () {
+      final ws = Directory('${tmp.path}/roots_ws')..createSync(recursive: true);
+      final Directory prevCwd = Directory.current;
+      Directory.current = ws;
+      try {
+        Directory('app').createSync();
+        Directory('bazel-out/k8-fastbuild/bin/app').createSync(recursive: true);
+        Directory('bazel-out/k8-fastbuild/bin/sub/pkg')
+            .createSync(recursive: true);
+        final main = File('app/main.dart')
+          ..writeAsStringSync("import 'gen.dart';\n");
+        final gen = File('bazel-out/k8-fastbuild/bin/app/gen.dart')
+          ..writeAsStringSync('void gen() {}\n');
+        final sub = File('bazel-out/k8-fastbuild/bin/sub/pkg/a.dart')
+          ..writeAsStringSync("import '../../app/gen.dart';\n");
+
+        final roots1 = <String>[
+          '.',
+          './',
+          r'./bazel-out\k8-fastbuild/bin/',
+          'bazel-out/k8-fastbuild/bin/sub',
+        ];
+        expect(
+          snapshot.scanGenKernelDirectives([main.path, gen.path], roots1),
+          isEmpty,
+        );
+
+        // Mutate the same list instance in-place to confirm the root cache
+        // does not return stale prefixes from the earlier list contents.
+        roots1[2] = 'other-out/bin';
+        final List<String> afterMutate = snapshot.scanGenKernelDirectives([
+          main.path,
+          gen.path,
+        ], roots1);
+        expect(
+          afterMutate.join('\n'),
+          contains("import 'gen.dart' is not a declared input"),
+        );
+
+        // Overlapping root `sub` strips longest root (`pkg/a.dart`), so `../../`
+        // climbs past `pkg` and resolves to `app/gen.dart` in multi-root space.
+        final roots2 = <String>[
+          '.',
+          'bazel-out/k8-fastbuild/bin',
+          'bazel-out/k8-fastbuild/bin/sub',
+        ];
+        expect(
+          snapshot.scanGenKernelDirectives([
+            main.path,
+            gen.path,
+            sub.path,
+          ], roots2),
+          isEmpty,
+        );
+      } finally {
+        Directory.current = prevCwd;
+      }
     });
   });
 
@@ -5577,4 +5956,61 @@ void main(List<String> args) {
       },
     );
   });
+}
+
+final class _LookupOnlySet extends SetBase<String> {
+  _LookupOnlySet(this._inner);
+
+  final Set<String> _inner;
+  int iterations = 0;
+
+  @override
+  bool contains(Object? element) => _inner.contains(element);
+
+  @override
+  Iterator<String> get iterator {
+    iterations++;
+    return _inner.iterator;
+  }
+
+  @override
+  int get length => _inner.length;
+
+  @override
+  String? lookup(Object? element) => _inner.lookup(element);
+
+  @override
+  bool add(String value) => throw UnsupportedError('read-only');
+
+  @override
+  bool remove(Object? value) => throw UnsupportedError('read-only');
+
+  @override
+  Set<String> toSet() => Set<String>.of(_inner);
+}
+
+final class _LookupOnlyMap extends MapBase<String, String> {
+  _LookupOnlyMap(this._inner);
+
+  final Map<String, String> _inner;
+  int keyIterations = 0;
+
+  @override
+  String? operator [](Object? key) => _inner[key];
+
+  @override
+  Iterable<String> get keys {
+    keyIterations++;
+    return _inner.keys;
+  }
+
+  @override
+  void operator []=(String key, String value) =>
+      throw UnsupportedError('read-only');
+
+  @override
+  void clear() => throw UnsupportedError('read-only');
+
+  @override
+  String? remove(Object? key) => throw UnsupportedError('read-only');
 }

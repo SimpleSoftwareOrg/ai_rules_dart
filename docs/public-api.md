@@ -564,6 +564,7 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `# gazelle:dart_pub_deps_repo`
 - `# gazelle:dart_split_limit`
 - `# gazelle:dart_test_kind`
+- `# gazelle:flutter_pubspec_srcs`
 
 ## rules_flutter
 
@@ -1417,6 +1418,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `font_subset` (field)
   - `frontend_server` (field)
   - `gen_snapshot` (field)
+  - `host_gen_snapshot` (field)
   - `icu_data` (field)
   - `impellerc` (field)
   - `isolate_snapshot` (field)
@@ -1454,6 +1456,7 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `FLUTTER_OPTIONAL_TOOLCHAINS` (value)
 - `flutter_aot_toolchain` (rule)
   - `gen_snapshot` (attribute)
+  - `host_gen_snapshot` (attribute)
 - `flutter_desktop_engine_toolchain` (rule)
   - `engine_library` (attribute)
   - `linux_sysroot` (attribute)
@@ -1488,6 +1491,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `frontend_server` (attribute)
   - `gen_snapshot` (attribute)
   - `git_url` (attribute)
+  - `host_gen_snapshot` (attribute)
   - `icu_data` (attribute)
   - `impellerc` (attribute)
   - `isolate_snapshot` (attribute)
@@ -1519,6 +1523,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `recipe_id` (field)
   - `recipes` (field)
   - `registrant_twins` (field) **deprecated**
+  - `test_snapshot` (field)
 - `compile_package_config` (macro or function)
   - `ctx` (parameter)
   - `packages` (parameter)
@@ -1758,6 +1763,7 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_flutter//flutter:release` (config_setting)
 - `@rules_flutter//flutter:share_flavour_modules` (bool_flag)
 - `@rules_flutter//flutter:embed_sources` (bool_flag)
+- `@rules_flutter//flutter:test_snapshot` (bool_flag)
 - `@rules_flutter//flutter:test_assets` (label_flag)
 - `@rules_flutter//flutter:android_debug_key` (label_flag)
 - `@rules_flutter//flutter:extra_dart_defines` (dart_defines_flag)

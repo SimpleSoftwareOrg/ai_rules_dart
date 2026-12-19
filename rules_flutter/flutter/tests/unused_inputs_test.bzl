@@ -421,6 +421,17 @@ _inspect_aspect = aspect(
     doc = "Exposes the actions of the target, the kernel module aspect's among them.",
 )
 
+def _request_argv(actions, action):
+    """The request of a module compile: its `argv`, followed by the lines of its `--closure-file`, which the worker reads in place."""
+    argv = action.argv
+    if "--closure-file" not in argv:
+        return argv
+    path = argv[argv.index("--closure-file") + 1]
+    for a in actions:
+        if a.content != None and [f for f in a.outputs.to_list() if f.path == path]:
+            return argv + a.content.split("\n")
+    fail("no action writes %s" % path)
+
 def _library_digests_test_impl(ctx):
     """The aspect's module of `:a` writes its library digests and reads those of `:b`, `:c` and `:d`."""
     env = analysistest.begin(ctx)
@@ -437,7 +448,7 @@ def _library_digests_test_impl(ctx):
     if not compiles or digests == None:
         return analysistest.end(env)
     action = compiles[0]
-    argv = action.argv
+    argv = _request_argv(target[_ActionsInfo].actions, action)
     asserts.false(env, "--write-closure" in argv, "a module writes no closure unless closed outlines are on")
     asserts.equals(env, None, getattr(target[FlutterKernelModuleInfo].kernel_info, "outline_inputs", None), "it sets no outline_inputs")
 
@@ -500,7 +511,7 @@ def _closed_outlines_test_impl(ctx):
     asserts.equals(env, 1, len(compiles), "the aspect compiles one module of :a")
     if not compiles:
         return analysistest.end(env)
-    argv = compiles[0].argv
+    argv = _request_argv(target[_ActionsInfo].actions, compiles[0])
     asserts.true(env, "--write-closure" in argv, "the compile writes its closure: %s" % argv)
     kmods = sorted([argv[i + 1].split("/")[-1] for i in range(len(argv) - 1) if argv[i] == "--input-kmod"])
     asserts.equals(env, ["b.flutter.koutline", "c.flutter.koutline", "d.flutter.koutline"], kmods, "it names the direct dependencies' outlines only")
@@ -556,7 +567,12 @@ def _direct_records_test_impl(ctx):
     ]
     asserts.equals(env, 1, len(compiles), "the aspect compiles one module of %s" % target.label)
     if compiles:
-        argv = compiles[0].argv
+        raw_argv = compiles[0].argv
+        asserts.true(env, "--closure-file" in raw_argv, "library module passes --closure-file")
+        asserts.false(env, "--input-kmod" in raw_argv, "library module omits --input-kmod from argv")
+        raw_pkgs = [raw_argv[i + 1].split("|")[0] for i in range(len(raw_argv) - 1) if raw_argv[i] == "--record"]
+        asserts.equals(env, ["layering_fixture"], raw_pkgs, "only own package stays in argv --record: %s" % raw_pkgs)
+        argv = _request_argv(target[_ActionsInfo].actions, compiles[0])
         record_pkgs = [argv[i + 1].split("|")[0] for i in range(len(argv) - 1) if argv[i] == "--record"]
         asserts.true(env, "layering_fixture" in record_pkgs, "own package is in --record: %s" % record_pkgs)
         asserts.true(env, "mid" in record_pkgs, "direct dependency is in --record: %s" % record_pkgs)
@@ -706,8 +722,8 @@ def _worker_startup_args_test_impl(ctx):
     """Both `DartKernel` and `DartKernelBig` pass pool heap/RSS limits and keep thresholds."""
     env = unittest.begin(ctx)
     for count, expected_mnemonic, expected_flags in [
-        (1, "DartKernel", ["--old_gen_heap_size=1536", "module_compiler.aot", "--evict-others-above-mb=1024", "--max-rss-mb=1536", "--keep-module-min-sources=0"]),
-        (BIG_MODULE_MIN_SOURCES, "DartKernelBig", ["--old_gen_heap_size=3072", "module_compiler.aot", "--evict-others-above-mb=2048", "--max-rss-mb=3072", "--keep-module-min-sources=%d" % KEEP_MODULE_MIN_SOURCES]),
+        (1, "DartKernel", ["--old_gen_heap_size=1536", "--new_gen_semi_max_size=8", "module_compiler.aot", "--evict-others-above-mb=1024", "--max-rss-mb=1536", "--keep-module-min-sources=0"]),
+        (BIG_MODULE_MIN_SOURCES, "DartKernelBig", ["--old_gen_heap_size=3072", "--new_gen_semi_max_size=8", "module_compiler.aot", "--evict-others-above-mb=2048", "--max-rss-mb=3072", "--keep-module-min-sources=%d" % KEEP_MODULE_MIN_SOURCES]),
     ]:
         added = []
         runs = []
@@ -770,9 +786,128 @@ def _worker_startup_args_test_impl(ctx):
         asserts.equals(env, expected_flags, startup[:len(expected_flags)], "unexpected startup flags for %s" % expected_mnemonic)
     return unittest.end(env)
 
+def _closure_file_wiring_test_impl(ctx):
+    """Library modules put closure records and `--input-kmod` in `.closure`; flavour fix-ups keep them in argv."""
+    env = unittest.begin(ctx)
+    own_rec = struct(package_name = "own", lib_root = "pkg/own", language_version = "3.9")
+    dep_rec = struct(package_name = "dep", lib_root = "pkg/dep", language_version = "")
+    dep_koutline = _fake_file("out/dep.flutter.koutline")
+
+    def _isolated_args():
+        items = []
+        base = _fake_args(items)
+        return struct(
+            items = items,
+            add = base.add,
+            add_all = base.add_all,
+            set_param_file_format = base.set_param_file_format,
+            use_param_file = base.use_param_file,
+        )
+
+    def _run_case(fixup = None, unused_inputs = True):
+        runs = []
+        writes = []
+        fake_ctx = struct(
+            label = struct(name = "mod_target", package = "flutter/tests/foo"),
+            attr = struct(tags = ["manual"], _kernel_module = None),
+            executable = struct(_kernel_module = _fake_file("kernel_module.dill")),
+            actions = struct(
+                declare_file = lambda name, **_kw: _fake_file("bazel-out/bin/fake/" + name),
+                symlink = lambda **_kw: None,
+                write = lambda output = None, content = None, **_kw: writes.append((output, content)),
+                args = _isolated_args,
+                run = lambda **run_kw: runs.append(run_kw),
+            ),
+        )
+        fake_tools = struct(
+            dart = _fake_file("dart"),
+            dartvm = _fake_file("dartvm"),
+            runtime_files = None,
+            dartaotruntime = _fake_file("dartaotruntime"),
+            module_compiler = _fake_file("module_compiler.aot"),
+            platform_dill = _fake_file("platform_strong.dill"),
+            libraries_json = _fake_file("libraries.json"),
+            version = "3.13.5",
+        )
+        flutter_kernel_module_action(
+            ctx = fake_ctx,
+            tools = fake_tools,
+            module = struct(
+                sources = [struct(uri = "package:own/a.dart", file = _fake_file("pkg/own/lib/a.dart"))],
+                packages = ([own_rec], depset([dep_rec])),
+                dep_kmods = depset([dep_koutline]),
+                output = _fake_file("manual_target.flutter.kmod"),
+                koutline = _fake_file("manual_target.flutter.koutline"),
+                closed_outline = False,
+                extra_inputs = None,
+                closure_excluded = None,
+                library_digests = None,
+                dep_library_digests = (),
+                fixup = fixup,
+            ),
+            options = struct(
+                defines = [],
+                define_file = None,
+                exclude_non_sources = True,
+                droppable = True,
+                target = "flutter",
+                platform_dill = fake_tools.platform_dill,
+                libraries_json = None,
+                libraries_platform = None,
+                extra_libraries = [],
+                scheme = APP_SCHEME,
+                extra_frontend_flags = [],
+                native_assets = None,
+                unused_inputs = unused_inputs,
+            ),
+        )
+        return runs, writes
+
+    # Normal library module: writes <output>.closure, passes --closure-file, keeps own record in argv.
+    runs, writes = _run_case(fixup = None, unused_inputs = True)
+    argv_items = runs[0]["arguments"][1].items
+    flags = _recorded_flags(argv_items)
+    closure_writes = [w for w in writes if w[0] != None and w[0].basename.endswith(".closure")]
+    asserts.equals(env, 1, len(closure_writes), "writes one .closure file")
+    asserts.equals(env, "manual_target.flutter.kmod.closure", closure_writes[0][0].basename)
+    asserts.true(env, "--closure-file" in flags, "passes --closure-file")
+    asserts.false(env, "--input-kmod" in flags, "moves --input-kmod into .closure")
+    record_vals = [v for a in argv_items if type(a) == "struct" and a.before_each == "--record" for v in a.values]
+    asserts.equals(env, ["own|pkg/own|3.9"], record_vals, "keeps only own record in argv")
+    asserts.true(env, closure_writes[0][0] in runs[0]["inputs"].to_list(), ".closure is a direct input")
+    closure_flags = _recorded_flags(closure_writes[0][1].items)
+    asserts.true(env, "--record" in closure_flags, "closure file holds transitive --record")
+    asserts.true(env, "--input-kmod" in closure_flags, "closure file holds --input-kmod")
+
+    # Per-flavour fix-up: keeps --record and --input-kmod as args, writes no .closure file.
+    fixup = struct(
+        shared = struct(
+            kmod = _fake_file("s.kmod"),
+            koutline = _fake_file("s.koutline"),
+            excluded = _fake_file("s.excluded"),
+            unused = _fake_file("s.unused"),
+            env_record = _fake_file("s.env"),
+            library_digests = None,
+        ),
+        marker = _fake_file("m.fixup"),
+        deps = depset(),
+        dep_digests = [],
+        inputs = depset(),
+    )
+    runs_f, writes_f = _run_case(fixup = fixup, unused_inputs = False)
+    argv_items_f = runs_f[0]["arguments"][1].items
+    flags_f = _recorded_flags(argv_items_f)
+    asserts.equals(env, [], [w for w in writes_f if w[0] != None and w[0].basename.endswith(".closure")], "fixup writes no .closure")
+    asserts.false(env, "--closure-file" in flags_f, "fixup passes no --closure-file")
+    asserts.true(env, "--input-kmod" in flags_f, "fixup keeps --input-kmod in argv")
+    record_vals_f = [v for a in argv_items_f if type(a) == "struct" and a.before_each == "--record" for v in a.values]
+    asserts.equals(env, ["own|pkg/own|3.9", "dep|pkg/dep|"], record_vals_f, "fixup keeps all records in argv")
+    return unittest.end(env)
+
 _outline_publish_execution_requirements_test = unittest.make(_outline_publish_execution_requirements_test_impl)
 _module_execution_requirements_test = unittest.make(_module_execution_requirements_test_impl)
 _worker_startup_args_test = unittest.make(_worker_startup_args_test_impl)
+_closure_file_wiring_test = unittest.make(_closure_file_wiring_test_impl)
 
 def unused_inputs_test_suite(name):
     """Defines tests for the kernel `unused_inputs_list` wiring.
@@ -793,6 +928,7 @@ def unused_inputs_test_suite(name):
         _outline_publish_execution_requirements_test,
         _module_execution_requirements_test,
         _worker_startup_args_test,
+        _closure_file_wiring_test,
     )
     _entry_unused_inputs_test(
         name = name + "_entry",

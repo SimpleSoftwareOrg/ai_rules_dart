@@ -42,6 +42,7 @@ dart_js_binary(
     srcs = ["lib/util.dart"],
     defines = ["banner=hello world"],
     main = "bin/main.dart",
+    visibility = ["//dart/tests:__pkg__"],
     deps = [":pc_facade_lib"],
 )
 

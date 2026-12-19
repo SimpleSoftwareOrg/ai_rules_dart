@@ -638,6 +638,7 @@
 @rules_dart//dart:utils.bzl kernel_module_inputs param dep_kmods mandatory
 @rules_dart//dart:utils.bzl kernel_module_inputs param dep_library_digests default=()
 @rules_dart//dart:utils.bzl kernel_module_inputs param extra_inputs default=None
+@rules_dart//dart:utils.bzl kernel_module_inputs param list_closure default=False
 @rules_dart//dart:utils.bzl kernel_module_inputs param packages mandatory
 @rules_dart//dart:utils.bzl kernel_module_inputs param sources mandatory
 @rules_dart//dart:utils.bzl kernel_module_options function

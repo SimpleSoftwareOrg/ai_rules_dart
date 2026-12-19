@@ -68,6 +68,41 @@ commands:
     expect:
       output_contains:
         - "api 43 10"
+  # Adding a dependency at the bottom of the graph whose outline is not read
+  # above must not recompile upper library modules or the entry module, thanks
+  # to `.kmod.closure` being listed in `unused_inputs_list`.
+  - name: warm good_app before adding leaf dependency
+    run: bazel build --disk_cache= //pkg:good_app
+  - name: adding a leaf dependency skips recompiling upper modules and entry
+    run: bazel build --disk_cache= --subcommands //pkg:good_app
+    write_files:
+      extra_dep/BUILD.bazel: |
+        load("@rules_dart//dart:defs.bzl", "dart_library")
+
+        dart_library(
+            name = "extra_dep",
+            package_name = "extra_dep",
+            srcs = ["lib/extra.dart"],
+            visibility = ["//visibility:public"],
+        )
+      extra_dep/lib/extra.dart: |
+        const String extraValue = 'extra';
+    replace_in_files:
+      dep/BUILD.bazel:
+        - find: '    srcs = ["lib/d.dart"],'
+          replace: "    srcs = [\"lib/d.dart\"],\n    deps = [\"//extra_dep\"],"
+    expect:
+      output_contains:
+        - "Compiling Dart kernel module extra_dep/extra_dep.kmod"
+        - "Compiling Dart kernel module dep/dep.kmod"
+      output_not_contains:
+        - "Compiling Dart kernel module pkg/good_lib.kmod"
+        - "Compiling Dart kernel module pkg/good_app.entry.kmod"
+  - name: good_app still runs after adding leaf dependency
+    run: bazel run //pkg:good_app
+    expect:
+      output_contains:
+        - "dep"
   # A syntax error in a dependency's own source fails that dependency's
   # module, naming the error, before any module or entry that imports it
   # compiles. Last: the edit stays for the commands after it.

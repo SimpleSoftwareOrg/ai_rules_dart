@@ -46,7 +46,7 @@ compiles its module.
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("//dart:providers.bzl", "DartInfo", _DartKernelInfo = "DartKernelInfo")
-load("//dart/private:aot_tool.bzl", "aot_tool_launch")
+load("//dart/private:aot_tool.bzl", "AOT_WORKER_VM_FLAGS", "aot_tool_launch")
 load(
     "//dart/private:build_settings.bzl",
     "EXECUTABLE_DEFINES_ATTRS",
@@ -61,7 +61,7 @@ load(
     "validate_dart_defines",
     _global_dart_defines = "global_dart_defines",
 )
-load("//dart/private:closure_facts.bzl", "clean_closure", "closure_facts", "lib_roots_of", "root_key")
+load("//dart/private:closure_facts.bzl", "clean_closure", "closure_facts", "lib_roots_of", "root_key", "roots_containing")
 load(
     "//dart/private:common.bzl",
     "STABLE_SCHEME",
@@ -794,7 +794,19 @@ def kernel_tools_for(ctx):
     toolchain = ctx.toolchains[EXEC_TOOLS_TOOLCHAIN]
     if toolchain == None:
         return None
-    return find_kernel_module_tools(toolchain.dart_sdk_info)
+    tools = find_kernel_module_tools(toolchain.dart_sdk_info)
+    if tools == None:
+        return None
+    return struct(
+        dart = tools.dart,
+        dartvm = tools.dartvm,
+        runtime_files = tools.runtime_files,
+        dartaotruntime = tools.dartaotruntime,
+        module_compiler = tools.module_compiler,
+        platform_dill = tools.platform_dill,
+        version = tools.version,
+        closure_file = getattr(toolchain, "module_compiler_closure_file", True),
+    )
 
 def no_module_compiler_error(label, dart_sdk_info):
     """The analysis error for an executable whose SDK has no module compiler.
@@ -1072,7 +1084,10 @@ def _kmod_args(args, request):
     args.add_all(request.extra_frontend_flags)
 
     # A module directory is one argument, not its files: `expand_directories` is off.
-    args.add_all(request.dep_kmods, before_each = "--input-kmod", expand_directories = False)
+    if getattr(request, "closure_list", None) != None:
+        args.add("--closure-file", request.closure_list)
+    else:
+        args.add_all(request.dep_kmods, before_each = "--input-kmod", expand_directories = False)
     add_module_source_args(args, request.sources, request.unused_inputs_list != None)
 
     # Directories as Files (path mapping maps a File, not a `.path` string), one value each.
@@ -1172,10 +1187,10 @@ def kernel_worker_vm_flags(mnemonic):
       mnemonic: The action's mnemonic, from `kernel_mnemonic`.
 
     Returns:
-      A list of VM flags (`--old_gen_heap_size=...`).
+      A list of VM flags: `--old_gen_heap_size=...`, then `AOT_WORKER_VM_FLAGS`.
     """
     mb = _BIG_OLD_GEN_HEAP_MB if mnemonic == "DartKernelBig" else _SMALL_OLD_GEN_HEAP_MB
-    return ["--old_gen_heap_size=%d" % mb]
+    return ["--old_gen_heap_size=%d" % mb] + AOT_WORKER_VM_FLAGS
 
 def kernel_worker_flags(mnemonic):
     """Default worker flags passed after `module_compiler`.
@@ -1208,6 +1223,73 @@ def kernel_worker_startup_args(ctx, tool, mnemonic):
     args.add(tool)
     args.add_all(kernel_worker_flags(mnemonic))
     return args
+
+def write_closure_file(ctx, output, dep_kmods, records = None):
+    """Writes the arguments of a module compile that grow with its closure to a file. Returns the File.
+
+    As arguments of the action they would be part of its key, so a package that
+    joins the closure anywhere below would rerun every module above it. The
+    compile names this file in its unused-inputs list: a module that read none
+    of the new outlines compiles to the same bytes, and the ones it read are
+    inputs of their own. It leaves the file out of the list when it left a
+    source out, as a new module may then define what was missing.
+
+    Args:
+      ctx: The rule or aspect context.
+      output: The module's directory File, which the file is declared beside.
+      dep_kmods: The depset of outline directory Files.
+      records: The depset of the closure's package records, or None when the
+        action's arguments name every record. The record that decides the
+        language version of an own source must be an argument too: an outline
+        holds the version of the libraries it describes, and nothing but the
+        argument holds the module's own.
+
+    Returns:
+      The declared `<output>.closure` File.
+    """
+    closure_file = ctx.actions.declare_file(output.basename + ".closure", sibling = output)
+    lines = ctx.actions.args()
+    lines.set_param_file_format("multiline")
+    if records != None:
+        add_package_records(lines, ([], records))
+    lines.add_all(dep_kmods, before_each = "--input-kmod", expand_directories = False)
+    ctx.actions.write(closure_file, lines)
+    return closure_file
+
+def _entry_key_records(sources, clean, deps):
+    """The package records a clean closure's entry has to name in its action key, or None when one is out of reach.
+
+    A source outside every `lib/` takes its language version from the package
+    whose root holds it. When the executable states its package that is its own
+    record; otherwise it is the record of the innermost root of the closure,
+    which a direct dependency normally owns. With no such root no record
+    applies, and a package that brings one later changes what this returns, and
+    so the key.
+
+    Args:
+      sources: The entry's `struct(uri, file)` list, less the sources a library
+        compiles.
+      clean: The clean closure with its `own_record`.
+      deps: The executable's `deps`.
+
+    Returns:
+      A list of `DartPackageInfo`, or None: the compile then names every record
+      in its arguments.
+    """
+    if getattr(clean, "own_record", None) != None:
+        return [clean.own_record]
+    roots = {}
+    for s in sources:
+        for root in roots_containing(s.file.short_path):
+            if root_key(root) in clean.keys:
+                roots[root] = True
+                break
+    if not roots:
+        return []
+
+    # lint-allow: depset-flatten terminal executable entry: finds direct packages owning an own source's root
+    found = [record for record in direct_package_records(deps).to_list() if record.lib_root in roots]
+    return found if len(found) == len(roots) else None
 
 def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
     """Compiles one module with the SDK's module compiler.
@@ -1244,7 +1326,21 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
         settings.scheme,
         outputs.unused_inputs,
     )
+    exec_tc = ctx.toolchains[EXEC_TOOLS_TOOLCHAIN] if EXEC_TOOLS_TOOLCHAIN in ctx.toolchains else None
+    supports_closure_file = getattr(tools, "closure_file", True) and (
+        exec_tc == None or getattr(exec_tc, "module_compiler_closure_file", True)
+    )
     package_records = inputs.packages if type(inputs.packages) == "tuple" else None
+    closure_list = None
+    if supports_closure_file and getattr(inputs, "list_closure", False) and unused_inputs_list != None:
+        closure_list = write_closure_file(
+            ctx,
+            outputs.output,
+            inputs.dep_kmods,
+            package_records[1] if package_records != None else None,
+        )
+        if package_records != None:
+            package_records = (package_records[0], depset())
 
     args = ctx.actions.args()
     args.use_param_file("@%s", use_always = True)
@@ -1262,6 +1358,7 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
         scheme = settings.scheme,
         sources = inputs.sources,
         dep_kmods = inputs.dep_kmods,
+        closure_list = closure_list,
         dep_library_digests = getattr(inputs, "dep_library_digests", ()),
         output = outputs.output,
         koutline = outputs.koutline,
@@ -1286,6 +1383,8 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
         for digests in getattr(inputs, "dep_library_digests", ())
     ] if unused_inputs_list != None else []
     library_digests = getattr(outputs, "library_digests", None)
+    if closure_list != None:
+        direct_inputs.append(closure_list)
     if options.define_file != None:
         direct_inputs.append(options.define_file)
     if options.native_assets != None:
@@ -1293,7 +1392,6 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
     if package_records == None:
         # An inline-written config is an input; a worker-written one is an output.
         direct_inputs.append(package_config)
-    exec_tc = ctx.toolchains[EXEC_TOOLS_TOOLCHAIN] if EXEC_TOOLS_TOOLCHAIN in ctx.toolchains else None
     mnemonic = kernel_mnemonic(inputs.sources)
     ctx.actions.run(
         executable = tools.dartaotruntime,
@@ -1831,9 +1929,12 @@ def modular_executable_kernel(
         # the depset that it would from the list. A clean closure with no
         # record and no own package has an empty index.
         own = [clean.own_record] if getattr(clean, "own_record", None) != None else []
-        entry_packages = (own, clean.records) if own or clean.keys else []
+        key_records = _entry_key_records([s for s in sources if s.file != None], clean, ctx.attr.deps) if not cross_pkg_srcs else None
+        list_closure = key_records != None and bool(own or clean.keys)
+        entry_packages = (key_records if list_closure else own, clean.records) if own or clean.keys else []
     else:
         entry_packages = (packages, depset()) if packages else packages
+        list_closure = False
     entry = ctx.actions.declare_directory(ctx.label.name + ".entry.kmod")
     kernel_module_action(
         ctx,
@@ -1847,6 +1948,7 @@ def modular_executable_kernel(
             packages = entry_packages,
             dep_kmods = dep_outline_closure,
             extra_inputs = cross_pkg_srcs,
+            list_closure = list_closure,
         ),
         kernel_module_outputs(
             output = entry,
@@ -2179,6 +2281,7 @@ def library_kernel_info(ctx, library, compile, options):
             dep_kmods = depset(transitive = [graph.dep_outline_inputs, graph.dep_static_outlines]) if closed and not static else graph.dep_outline_closure,
             extra_inputs = dep_cross_pkg_srcs,
             dep_library_digests = dep_library_digests(dep_kernels) if options.unused_inputs else (),
+            list_closure = type(packages) == "tuple" and not dep_cross_pkg_srcs,
         ),
         kernel_module_outputs(
             output = kmod,

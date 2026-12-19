@@ -1,0 +1,331 @@
+"""Unit and analysis tests for `flutter_test` framework snapshots (#793)."""
+
+load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
+load("//flutter:defs.bzl", "flutter_test")
+load(
+    "//flutter/private:flutter_kernel_module.bzl",
+    "FlutterKernelModuleInfo",
+    "TEST_SNAPSHOT_FILES",
+    "flutter_app_kernel_module_aspect",
+    "flutter_kernel_module_aspect",
+    "flutter_test_snapshot_command",
+)
+load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
+
+visibility(["//flutter/tests/..."])
+
+_ActionsInfo = provider(
+    doc = "Actions collected across a target and its `deps` closure.",
+    fields = ["actions"],
+)
+
+def _inspect_impl(target, ctx):
+    actions = list(target.actions)
+    for dep in getattr(ctx.rule.attr, "deps", []):
+        if _ActionsInfo in dep:
+            actions += dep[_ActionsInfo].actions
+    return [_ActionsInfo(actions = actions)]
+
+_untracked_inspect_aspect = aspect(
+    implementation = _inspect_impl,
+    attr_aspects = ["deps"],
+    requires = [flutter_kernel_module_aspect],
+    doc = "Collects `flutter_kernel_module_aspect` actions on untracked `flutter_test` closures.",
+)
+
+_tracked_module_inspect_aspect = aspect(
+    implementation = _inspect_impl,
+    attr_aspects = ["deps"],
+    requires = [flutter_app_kernel_module_aspect],
+    doc = "Collects `flutter_app_kernel_module_aspect` actions on a module target.",
+)
+
+def _snapshot_command_two_files_test_impl(ctx):
+    env = unittest.begin(ctx)
+    cmd = flutter_test_snapshot_command("two_files")
+    asserts.true(env, "--deterministic" in cmd, "core and app-jit must pass --deterministic")
+    asserts.true(env, "--enable_mirrors=false --enable_asserts" in cmd, "must disable mirrors and enable asserts")
+    asserts.true(env, "--compile_all" in cmd, "app-jit must pass --compile_all")
+    asserts.true(
+        env,
+        '--snapshot_data="$out/vm_snapshot_data.bin" --snapshot_text="$out/vm_snapshot_instructions.bin"' in cmd,
+        "two_files core uses --snapshot_data/--snapshot_text",
+    )
+    asserts.true(
+        env,
+        '--snapshot_data="$out/isolate_snapshot_data.bin" --snapshot_text="$out/isolate_snapshot_instructions.bin"' in cmd,
+        "two_files app-jit uses --snapshot_data/--snapshot_text",
+    )
+    asserts.false(env, "--vm_snapshot_data" in cmd, "3.47/3.50 gen_snapshot rejects --vm_snapshot_data")
+    asserts.false(env, "--isolate_snapshot_data" in cmd, "3.47/3.50 gen_snapshot rejects --isolate_snapshot_data")
+    asserts.true(env, 'cat "$2" "$3" > "$work/all.dill"' in cmd, "must concatenate platform and base dill")
+    asserts.true(env, 'rm -rf "$work"' in cmd, "must clean up temporary work directory inside TreeArtifact")
+    return unittest.end(env)
+
+_snapshot_command_two_files_test = unittest.make(_snapshot_command_two_files_test_impl)
+
+def _snapshot_command_four_files_test_impl(ctx):
+    env = unittest.begin(ctx)
+    cmd = flutter_test_snapshot_command("four_files")
+    asserts.true(env, "--deterministic" in cmd, "four_files must pass --deterministic")
+    asserts.true(
+        env,
+        '--vm_snapshot_data="$out/vm_snapshot_data.bin" --vm_snapshot_instructions="$out/vm_snapshot_instructions.bin" ' +
+        '--isolate_snapshot_data="$work/core_isolate_data.bin" --isolate_snapshot_instructions="$work/core_isolate_instructions.bin"' in cmd,
+        "four_files core uses four-file flags with temporary isolate outputs",
+    )
+    asserts.true(
+        env,
+        '--load_isolate_snapshot_data="$work/core_isolate_data.bin" --load_isolate_snapshot_instructions="$work/core_isolate_instructions.bin" ' +
+        '--isolate_snapshot_data="$out/isolate_snapshot_data.bin" --isolate_snapshot_instructions="$out/isolate_snapshot_instructions.bin"' in cmd,
+        "four_files app-jit loads temporary core isolate files and writes final isolate files",
+    )
+    asserts.false(env, "--snapshot_data" in cmd, "3.44 gen_snapshot rejects --snapshot_data")
+    asserts.false(env, "--snapshot_text" in cmd, "3.44 gen_snapshot rejects --snapshot_text")
+    asserts.equals(
+        env,
+        (
+            "vm_snapshot_data.bin",
+            "vm_snapshot_instructions.bin",
+            "isolate_snapshot_data.bin",
+            "isolate_snapshot_instructions.bin",
+        ),
+        TEST_SNAPSHOT_FILES,
+        "snapshot output file names match flutter_test_runner expectations",
+    )
+    return unittest.end(env)
+
+_snapshot_command_four_files_test = unittest.make(_snapshot_command_four_files_test_impl)
+
+def _assert_snapshot_state(ctx, expect_snapshot, expect_tracked = False, check_aspect_actions = True):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    snapshot_actions = [a for a in target[_ActionsInfo].actions if a.mnemonic == "FlutterTestSnapshot"] if check_aspect_actions else []
+    runfiles = [f.basename for f in target[DefaultInfo].default_runfiles.files.to_list()]
+    run_env = target[RunEnvironmentInfo].environment
+    base_group = [f.basename for f in target[OutputGroupInfo].test_base_kernel.to_list()]
+
+    asserts.true(
+        env,
+        any([name.endswith(".flutter_base.dill") for name in base_group]),
+        "test_base_kernel output group always keeps base dill for prebuilt tests: %s" % base_group,
+    )
+
+    if expect_snapshot:
+        if check_aspect_actions:
+            asserts.equals(env, 1, len(snapshot_actions), "expected one FlutterTestSnapshot action, got %d" % len(snapshot_actions))
+        suffix = ".app_debug.tracked.flutter_base_snapshot" if expect_tracked else ".flutter_base_snapshot"
+        asserts.true(
+            env,
+            any([name.endswith(suffix) for name in runfiles]),
+            "runfiles must stage %s directory: %s" % (suffix, runfiles),
+        )
+        asserts.false(
+            env,
+            any([name.endswith(".flutter_base.dill") for name in runfiles]),
+            "runfiles must omit .flutter_base.dill when snapshotted: %s" % runfiles,
+        )
+        asserts.true(env, "FLUTTER_TEST_SNAPSHOT" in run_env, "FLUTTER_TEST_SNAPSHOT must be set: %s" % run_env)
+        asserts.false(env, "FLUTTER_TEST_BASE_DILL" in run_env, "FLUTTER_TEST_BASE_DILL must be omitted: %s" % run_env)
+    else:
+        if check_aspect_actions:
+            asserts.equals(env, [], snapshot_actions, "must not register FlutterTestSnapshot when disabled or on Windows")
+        asserts.false(
+            env,
+            any([name.endswith(".flutter_base_snapshot") for name in runfiles]),
+            "runfiles must omit .flutter_base_snapshot when disabled or on Windows: %s" % runfiles,
+        )
+        asserts.true(
+            env,
+            any([name.endswith(".flutter_base.dill") for name in runfiles]),
+            "runfiles must stage .flutter_base.dill when snapshotting is disabled or on Windows: %s" % runfiles,
+        )
+        asserts.true(env, "FLUTTER_TEST_BASE_DILL" in run_env, "FLUTTER_TEST_BASE_DILL must be set: %s" % run_env)
+        asserts.false(env, "FLUTTER_TEST_SNAPSHOT" in run_env, "FLUTTER_TEST_SNAPSHOT must be omitted: %s" % run_env)
+
+    return analysistest.end(env)
+
+def _snapshot_enabled_impl(ctx):
+    return _assert_snapshot_state(ctx, expect_snapshot = True)
+
+def _snapshot_tracked_enabled_impl(ctx):
+    return _assert_snapshot_state(ctx, expect_snapshot = True, expect_tracked = True, check_aspect_actions = False)
+
+def _snapshot_disabled_impl(ctx):
+    return _assert_snapshot_state(ctx, expect_snapshot = False)
+
+def _snapshot_tracked_disabled_impl(ctx):
+    return _assert_snapshot_state(ctx, expect_snapshot = False, check_aspect_actions = False)
+
+def _windows_module_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    snapshot_actions = [a for a in target[_ActionsInfo].actions if a.mnemonic == "FlutterTestSnapshot"]
+    asserts.equals(env, [], snapshot_actions, "must not register FlutterTestSnapshot when module target platform is Windows")
+    asserts.equals(
+        env,
+        None,
+        getattr(target[FlutterKernelModuleInfo], "test_snapshot", None),
+        "FlutterKernelModuleInfo.test_snapshot must be None on Windows",
+    )
+    return analysistest.end(env)
+
+def _tracked_module_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    snapshot_actions = [a for a in target[_ActionsInfo].actions if a.mnemonic == "FlutterTestSnapshot"]
+    asserts.equals(env, 1, len(snapshot_actions), "expected one FlutterTestSnapshot action on tracked module")
+    snap = getattr(target[FlutterKernelModuleInfo], "test_snapshot", None)
+    asserts.true(env, snap != None, "FlutterKernelModuleInfo.test_snapshot must be set on tracked module")
+    asserts.true(
+        env,
+        snap.basename.endswith(".app_debug.tracked.flutter_base_snapshot"),
+        "tracked snapshot directory must use .app_debug.tracked stem: %s" % snap.basename,
+    )
+    return analysistest.end(env)
+
+def _make_snapshot_test(impl, config_settings, aspect = _untracked_inspect_aspect, tracked = False):
+    return analysistest.make(
+        impl,
+        attrs = {"track_widget_creation": attr.bool(default = True)} if tracked else {},
+        config_settings = config_settings,
+        extra_target_under_test_aspects = [aspect] if aspect != None else [],
+    )
+
+_linux_default_test = _make_snapshot_test(
+    _snapshot_enabled_impl,
+    {
+        "//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64")),
+        "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:linux_x64"))],
+    },
+)
+
+_macos_default_test = _make_snapshot_test(
+    _snapshot_enabled_impl,
+    {
+        "//command_line_option:platforms": str(Label("//flutter/platforms:macos_arm64")),
+        "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:macos_arm64"))],
+    },
+)
+
+_windows_module_test = _make_snapshot_test(
+    _windows_module_impl,
+    {
+        "//command_line_option:platforms": str(Label("//flutter/platforms:windows_x64")),
+        "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:windows_x64"))],
+    },
+)
+
+_flag_disabled_test = _make_snapshot_test(
+    _snapshot_disabled_impl,
+    {
+        str(Label("//flutter:test_snapshot")): False,
+    },
+)
+
+_linux_tracked_test = _make_snapshot_test(
+    _snapshot_tracked_enabled_impl,
+    {
+        "//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64")),
+        "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:linux_x64"))],
+    },
+    aspect = None,
+)
+
+_tracked_flag_disabled_test = _make_snapshot_test(
+    _snapshot_tracked_disabled_impl,
+    {
+        str(Label("//flutter:test_snapshot")): False,
+    },
+    aspect = None,
+)
+
+_tracked_module_test = _make_snapshot_test(
+    _tracked_module_impl,
+    {
+        "//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64")),
+        "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:linux_x64"))],
+        str(Label("//flutter/private/settings:debug_modules")): True,
+    },
+    aspect = _tracked_module_inspect_aspect,
+    tracked = True,
+)
+
+def flutter_test_snapshot_test_suite(name):
+    """Declares unit and analysis tests for `flutter_test` framework snapshots.
+
+    Args:
+      name: The test_suite target name.
+    """
+    flutter_test(
+        name = "_snapshot_fixture_test",
+        package_name = "snapshot_fixture",
+        main = "lib/language_version_main.dart",
+        tags = ["manual"],
+        deps = ["//flutter/tests/modular_api_sdk_fixture:fake_flutter_test_sdk"],
+    )
+    flutter_test(
+        name = "_snapshot_tracked_fixture_test",
+        package_name = "snapshot_tracked_fixture",
+        main = "lib/language_version_main.dart",
+        tags = ["manual"],
+        track_widget_creation = True,
+        deps = ["//flutter/tests/modular_api_sdk_fixture:fake_flutter_test_sdk"],
+    )
+
+    unit_suite = name + "_unit"
+    small_unittest_suite(
+        unit_suite,
+        _snapshot_command_two_files_test,
+        _snapshot_command_four_files_test,
+    )
+
+    _linux_default_test(
+        name = name + "_linux_default",
+        size = "small",
+        target_under_test = ":_snapshot_fixture_test",
+    )
+    _macos_default_test(
+        name = name + "_macos_default",
+        size = "small",
+        target_under_test = ":_snapshot_fixture_test",
+    )
+    _windows_module_test(
+        name = name + "_windows_module",
+        size = "small",
+        target_under_test = "//flutter/tests/modular_api_sdk_fixture:fake_flutter_test_sdk",
+    )
+    _flag_disabled_test(
+        name = name + "_flag_disabled",
+        size = "small",
+        target_under_test = ":_snapshot_fixture_test",
+    )
+    _linux_tracked_test(
+        name = name + "_linux_tracked",
+        size = "small",
+        target_under_test = ":_snapshot_tracked_fixture_test",
+    )
+    _tracked_flag_disabled_test(
+        name = name + "_tracked_flag_disabled",
+        size = "small",
+        target_under_test = ":_snapshot_tracked_fixture_test",
+    )
+    _tracked_module_test(
+        name = name + "_tracked_module",
+        size = "small",
+        target_under_test = "//flutter/tests/modular_api_sdk_fixture:fake_flutter_test_sdk",
+    )
+
+    native.test_suite(
+        name = name,
+        tests = [
+            ":" + unit_suite,
+            ":" + name + "_linux_default",
+            ":" + name + "_macos_default",
+            ":" + name + "_windows_module",
+            ":" + name + "_flag_disabled",
+            ":" + name + "_linux_tracked",
+            ":" + name + "_tracked_flag_disabled",
+            ":" + name + "_tracked_module",
+        ],
+    )

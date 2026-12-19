@@ -265,6 +265,8 @@ _RESERVED_TEST_ENV_KEYS = [
     "FLUTTER_TEST_TAGS_ATTR",
     "FLUTTER_TEST_EXCLUDE_TAGS_ATTR",
     "FLUTTER_TEST_LIBRARY_TAGS",
+    "FLUTTER_TEST_BASE_DILL",
+    "FLUTTER_TEST_SNAPSHOT",
 ]
 
 def _declare_test_executable(ctx):
@@ -289,7 +291,8 @@ def make_test_artifacts(
         library_tags = None,
         coverage_roots = None,
         coverage_map = None,
-        coverage_generated = None):
+        coverage_generated = None,
+        snapshot_dir = None):
     """The files one `flutter_tester` run executes.
 
     Args:
@@ -306,14 +309,18 @@ def make_test_artifacts(
             for `bazel coverage`, or None.
         coverage_generated: Optional newline-delimited File of generated `.dart`
             exec paths to instrument under `bazel coverage`, or None.
+        snapshot_dir: Optional app-jit framework snapshot directory File
+            (`FLUTTER_TEST_SNAPSHOT`), or None.
 
     Returns:
-        A struct with `dill`, `base_dill`, `assets_dir`, `library_tags`,
-        `coverage_roots`, `coverage_map` and `coverage_generated`.
+        A struct with `dill`, `base_dill`, `snapshot_dir`, `assets_dir`,
+        `library_tags`, `coverage_roots`, `coverage_map` and
+        `coverage_generated`.
     """
     return struct(
         dill = dill,
         base_dill = base_dill,
+        snapshot_dir = snapshot_dir,
         assets_dir = assets_dir,
         library_tags = library_tags,
         coverage_roots = coverage_roots,
@@ -378,6 +385,8 @@ def _base_runner_env(ctx, flutter_sdk_info, artifacts, selection):
         env["FLUTTER_TEST_ASSETS"] = runfiles_path(artifacts.assets_dir, workspace_name)
     if artifacts.base_dill != None:
         env["FLUTTER_TEST_BASE_DILL"] = runfiles_path(artifacts.base_dill, workspace_name)
+    if getattr(artifacts, "snapshot_dir", None) != None:
+        env["FLUTTER_TEST_SNAPSHOT"] = runfiles_path(artifacts.snapshot_dir, workspace_name)
 
     # Tag selection, as `flutter test --tags` / `--exclude-tags` resolve it.
     # Forwarded under `_ATTR` keys: a `--test_env=FLUTTER_TEST_TAGS=...` (or
@@ -511,6 +520,8 @@ def flutter_test_runner(ctx, artifacts, selection, user_env = {}, data = [], ext
         runtime_files.append(artifacts.coverage_generated)
     if artifacts.base_dill != None:
         runtime_files.append(artifacts.base_dill)
+    if getattr(artifacts, "snapshot_dir", None) != None:
+        runtime_files.append(artifacts.snapshot_dir)
     runfiles = _assemble_test_runfiles(ctx, tool, runtime_files, data, extra_files, extra_transitive_files)
 
     return struct(
