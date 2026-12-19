@@ -1,7 +1,7 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options", "dart_binary", "dart_test")
-load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_library")
+load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_dist", "flutter_library")
 load(
     "@rules_flutter//flutter:linux.bzl",
     "flutter_linux_app",
@@ -225,6 +225,30 @@ dart_test(
     ],
     main = "test/verify_bazel_run_test.dart",
     target_compatible_with = ["@platforms//os:linux"],
+)
+
+flutter_dist(
+    name = "dist",
+    app_name = "linux_example",
+    outputs = {
+        "ios": ":ios_unbuilt_on_linux",
+        "linux": ":app",
+        "linux-smoke": ":run_smoke_app",
+    },
+    symbols = ":app_release_debug_info",
+    tags = ["manual"],
+)
+
+dart_test(
+    name = "verify_linux_dist_test",
+    size = "small",
+    data = [":dist"],
+    env = {
+        "DIST_BIN": "$(rlocationpath :dist)",
+    },
+    main = "test/verify_linux_dist_test.dart",
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_dart//dart/runfiles"],
 )
 
 # The modular debug kernel of the registrant app, built under `-c dbg`.

@@ -94,6 +94,7 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_flutter/`.
 | [`flutter_bundle_info`](defs.md#flutter_bundle_info) | rule (experimental) | `@rules_flutter//flutter:defs.bzl` | Adapts an iOS or macOS `rules_apple` bundle (`flutter_ios_app`, `flutter_macos_app`, `ios_application`, `macos_application`) to provide `FlutterBundleInfo`. |
 | [`flutter_data_asset`](native_assets.md#flutter_data_asset) | rule | `@rules_flutter//flutter:native_assets.bzl` | Captures a Native Assets `DataAsset` declaration. |
 | [`flutter_desktop_engine_toolchain`](toolchain.md#flutter_desktop_engine_toolchain) | rule | `@rules_flutter//flutter:toolchain.bzl` | Lazy sub-toolchain providing the desktop Flutter engine and Linux sysroot. |
+| [`flutter_dist`](defs.md#flutter_dist) | macro | `@rules_flutter//flutter:defs.bzl` | Collects packaged Flutter build outputs and symbols into one folder with stable names. |
 | [`flutter_drive_test`](android.md#flutter_drive_test) | macro | `@rules_flutter//flutter:android.bzl` | Runs a host-side Dart driver against an app on the Android emulator or iOS simulator. |
 | [`flutter_entitlements_merge`](ios.md#flutter_entitlements_merge) | macro | `@rules_flutter//flutter:ios.bzl` | Merges entitlement additions into a base entitlements file. |
 | [`flutter_font_subset_toolchain`](toolchain.md#flutter_font_subset_toolchain) | rule | `@rules_flutter//flutter:toolchain.bzl` | Lazy sub-toolchain providing the `const_finder` and `font-subset` icon tree-shaking tools. |

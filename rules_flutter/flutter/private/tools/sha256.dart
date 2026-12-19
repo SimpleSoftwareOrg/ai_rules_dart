@@ -5,6 +5,8 @@
 /// never trusts a digest it did not compute itself.
 library;
 
+import 'dart:io';
+
 // ignore: avoid_js_rounded_ints — every intermediate value is masked to 32
 // bits before it can exceed the integer precision.
 
@@ -89,25 +91,28 @@ List<int> _pad(List<int> bytes) {
   return padded;
 }
 
-/// The SHA-256 digest of [bytes] as 32 bytes.
-List<int> sha256(List<int> bytes) {
-  var h0 = 0x6a09e667;
-  var h1 = 0xbb67ae85;
-  var h2 = 0x3c6ef372;
-  var h3 = 0xa54ff53a;
-  var h4 = 0x510e527f;
-  var h5 = 0x9b05688c;
-  var h6 = 0x1f83d9ab;
-  var h7 = 0x5be0cd19;
-  final List<int> padded = _pad(bytes);
-  final w = List<int>.filled(64, 0);
-  for (var off = 0; off < padded.length; off += 64) {
+List<int> _compress(
+  List<int> bytes,
+  int length,
+  int offset,
+  List<int> h,
+  List<int> w,
+) {
+  int h0 = h[0];
+  int h1 = h[1];
+  int h2 = h[2];
+  int h3 = h[3];
+  int h4 = h[4];
+  int h5 = h[5];
+  int h6 = h[6];
+  int h7 = h[7];
+  for (var off = offset; off < length; off += 64) {
     for (var i = 0; i < 16; i++) {
       w[i] =
-          (padded[off + i * 4] << 24) |
-          (padded[off + i * 4 + 1] << 16) |
-          (padded[off + i * 4 + 2] << 8) |
-          padded[off + i * 4 + 3];
+          (bytes[off + i * 4] << 24) |
+          (bytes[off + i * 4 + 1] << 16) |
+          (bytes[off + i * 4 + 2] << 8) |
+          bytes[off + i * 4 + 3];
     }
     for (var i = 16; i < 64; i++) {
       final int s0 =
@@ -123,15 +128,15 @@ List<int> sha256(List<int> bytes) {
     var e = h4;
     var f = h5;
     var g = h6;
-    var h = h7;
+    var hVal = h7;
     for (var i = 0; i < 64; i++) {
       final int s1 = _rotr(e, 6) ^ _rotr(e, 11) ^ _rotr(e, 25);
       final int ch = (e & f) ^ ((~e) & g);
-      final int t1 = (h + s1 + ch + _k[i] + w[i]) & 0xffffffff;
+      final int t1 = (hVal + s1 + ch + _k[i] + w[i]) & 0xffffffff;
       final int s0 = _rotr(a, 2) ^ _rotr(a, 13) ^ _rotr(a, 22);
       final int maj = (a & b) ^ (a & c) ^ (b & c);
       final int t2 = (s0 + maj) & 0xffffffff;
-      h = g;
+      hVal = g;
       g = f;
       f = e;
       e = (d + t1) & 0xffffffff;
@@ -147,23 +152,82 @@ List<int> sha256(List<int> bytes) {
     h4 = (h4 + e) & 0xffffffff;
     h5 = (h5 + f) & 0xffffffff;
     h6 = (h6 + g) & 0xffffffff;
-    h7 = (h7 + h) & 0xffffffff;
+    h7 = (h7 + hVal) & 0xffffffff;
   }
+  return [h0, h1, h2, h3, h4, h5, h6, h7];
+}
+
+List<int> _digestToBytes(List<int> h) {
   final out = <int>[];
-  for (final v in [h0, h1, h2, h3, h4, h5, h6, h7]) {
+  for (final v in h) {
     out.addAll([(v >> 24) & 0xff, (v >> 16) & 0xff, (v >> 8) & 0xff, v & 0xff]);
   }
   return out;
 }
 
+const _initState = <int>[
+  0x6a09e667,
+  0xbb67ae85,
+  0x3c6ef372,
+  0xa54ff53a,
+  0x510e527f,
+  0x9b05688c,
+  0x1f83d9ab,
+  0x5be0cd19,
+];
+
+/// The SHA-256 digest of [bytes] as 32 bytes.
+List<int> sha256(List<int> bytes) {
+  final List<int> padded = _pad(bytes);
+  final w = List<int>.filled(64, 0);
+  return _digestToBytes(_compress(padded, padded.length, 0, _initState, w));
+}
+
 const _hex = '0123456789abcdef';
 
-/// The SHA-256 digest of [bytes] as 64 lowercase hex characters.
-String sha256Hex(List<int> bytes) {
+String _formatHex(List<int> digest) {
   final out = StringBuffer();
-  for (final int b in sha256(bytes)) {
+  for (final b in digest) {
     out.write(_hex[(b >> 4) & 0xf]);
     out.write(_hex[b & 0xf]);
   }
   return out.toString();
+}
+
+/// The SHA-256 digest of [bytes] as 64 lowercase hex characters.
+String sha256Hex(List<int> bytes) => _formatHex(sha256(bytes));
+
+/// The SHA-256 digest of [file] streamed in fixed-size blocks as 64 hex chars.
+String sha256FileHex(File file) {
+  var h = List<int>.of(_initState);
+  final w = List<int>.filled(64, 0);
+  final buf = List<int>.filled(64 * 1024, 0);
+  final tail = <int>[];
+  var totalBytes = 0;
+  final RandomAccessFile raf = file.openSync();
+  try {
+    while (true) {
+      final int read = raf.readIntoSync(buf);
+      if (read == 0) break;
+      totalBytes += read;
+      tail.addAll(buf.sublist(0, read));
+      final int usable = tail.length & ~63;
+      if (usable > 0) {
+        h = _compress(tail, usable, 0, h, w);
+        tail.removeRange(0, usable);
+      }
+    }
+  } finally {
+    raf.closeSync();
+  }
+  final padded = <int>[...tail, 0x80];
+  while ((padded.length % 64) != 56) {
+    padded.add(0);
+  }
+  final int bitLength = totalBytes * 8;
+  for (var i = 7; i >= 0; i--) {
+    padded.add((bitLength >> (i * 8)) & 0xff);
+  }
+  h = _compress(padded, padded.length, 0, h, w);
+  return _formatHex(_digestToBytes(h));
 }
