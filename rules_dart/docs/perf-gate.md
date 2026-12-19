@@ -88,21 +88,44 @@ app build. The flows pin the runner's 4 CPUs and 16 GB in `.bazelrc.user`
 (`--jobs`, `--local_resources=cpu`, the server JVM's `MaxRAM` and processor
 count), so a larger machine measures what the runner does.
 
-    bench check --flows=memgate.,memgate_low_ram. --scratch=DIR \
+The heavy step of the lint flows is the set-up build (the `setup_` figures).
+The timed runs of `lint_all` rebuild nothing, and those of `lint_body` analyze
+one edited file in well under a second: their figures are the idle state of
+the server and its workers after a lint, not another peak. `models_api` is
+the heavy timed step (the kernel compile and link of the app after an API
+edit).
+
+    bench check --flows=memgate.,memgate_low_ram. --scratch=NEW_DIR \
         --memory-budgets=perf/data/memgate.budgets.json [--memory-report=FILE]
     bench check --rows=ROWS --memory-budgets=...    # rows measured earlier
     bench budgets --rows=A,B,C --out=perf/data/memgate.budgets.json --how=TEXT
+
+Use a new `--scratch` (and output user root) for every measurement taken for
+budgets: a scratch measured before keeps its generated workspaces, and their
+output bases stay warm, so the set-up build is no longer a clean build.
 
 Each flow's figures are the largest over its runs: the peak PSS of every role
 (the Bazel server, each worker by its pool's mnemonic), the peak and steady
 (right after the command) PSS of the server's process tree, and the server's
 used heap after GC, for the timed runs and with `setup_` for the set-up build.
-A role's steady PSS is reported, not budgeted, and so is the peak PSS of the
-server (its heap after GC is budgeted; its PSS follows the collector) and of
-the short-lived `dart_child` and `other` processes. A figure fails above
+In the set-up build the pools' figures include the rules' own tools, built
+from source by the `local_path_override` workspace and classified as
+`DartKernel` or `DartAnalyzerSummary` by their pool. A role's steady PSS is
+reported, not budgeted, and so is the peak PSS of the server (its heap after
+GC is budgeted; its PSS follows the collector) and of the short-lived
+`dart_child` and `other` processes. A figure fails above
 `max(reference x (1 + margin), reference + floor)` (the file's `margin`, 15%,
-and `floor_mb`, 32 MB); a role with no budget fails above the floor, a role
-that no longer runs passes. `bench budgets` takes each reference as the
-largest value over repeated rows of one commit and prints each figure's
+and `floor_mb`, 32 MB); a pool with no budget fails above the floor, a pool
+that no longer runs passes, and a flow with none of its budgeted pools fails
+(a classifier that lost the workers). `bench budgets` takes each reference as
+the largest value over repeated rows of one commit and prints each figure's
 spread; the file's `how` says which commit and runs. After an accepted change
 in memory, take the budgets again from three or more runs of the new commit.
+
+The gate starts report-only: the budgets in the file were taken on a 32-core
+host with the runner's settings pinned, before #1308, #1312 and #1172. The
+nightly writes the report and uploads the rows; the check fails the job only
+when the repository variable `MEMGATE_ENFORCE` is `true` (or a dispatch sets
+`enforce`). To turn it on: after three nights on the runner, download their
+`rows.jsonl`, run `bench budgets --rows=N1,N2,N3 --out=perf/data/memgate.budgets.json`,
+commit the file, then set `MEMGATE_ENFORCE` to `true`.

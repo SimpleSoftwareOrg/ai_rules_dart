@@ -229,9 +229,11 @@ MemoryBudgets deriveBudgets(
 }
 
 /// Checks [rows] against [budgets]: a flow fails when it did not run, has no
-/// budget, lacks a total it is budgeted for, has a figure above its limit, or
-/// has a role with no budget whose peak PSS is above the floor; a budgeted
-/// flow with no row fails too. A role that no longer runs passes.
+/// budget, lacks a total it is budgeted for, has a figure above its limit,
+/// has a role with no budget whose peak PSS is above the floor, or measured
+/// none of the worker pools it has budgets for (a classifier that lost them
+/// must not pass silently); a budgeted flow with no row fails too. A pool that
+/// no longer runs passes while another budgeted pool still does.
 List<Verdict> checkMemory(List<Row> rows, MemoryBudgets budgets) {
   final seen = <String>{};
   final verdicts = <Verdict>[];
@@ -263,6 +265,13 @@ List<Verdict> checkMemory(List<Row> rows, MemoryBudgets budgets) {
           '(reference ${_mb(e.value)} MB)',
         );
       }
+    }
+    final pools = budget.keys.where(_isPool).toList();
+    if (pools.isNotEmpty && !now.keys.any(_isPool)) {
+      failures.add(
+        'no budgeted worker pool measured (${pools.length} budgeted): '
+        'were the workers classified?',
+      );
     }
     for (final e in now.entries) {
       if (!budgeted(e.key) || budget.containsKey(e.key)) continue;
@@ -325,5 +334,7 @@ String memoryReport(List<Row> rows, MemoryBudgets budgets) {
   }
   return out.toString();
 }
+
+bool _isPool(String name) => budgeted(name) && name.contains('role.');
 
 String _mb(double v) => v.toStringAsFixed(1);

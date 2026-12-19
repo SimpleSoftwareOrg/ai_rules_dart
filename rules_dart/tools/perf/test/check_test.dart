@@ -247,6 +247,20 @@ void main() {
         over.single.failures.single,
         startsWith('role.DartKernel.peak_pss_mb: 500.0 MB'),
       );
+      final two = deriveBudgets([
+        _row(
+          'a',
+          [1],
+          extra: _mem(
+            roles: [
+              {
+                'DartKernel': {'peak_pss_mb': 400},
+                'DartFormat': {'peak_pss_mb': 100},
+              },
+            ],
+          ),
+        ),
+      ]);
       final gone = checkMemory([
         _row(
           'a',
@@ -254,12 +268,12 @@ void main() {
           extra: _mem(
             roles: [
               {
-                'bazel_server': {'peak_pss_mb': 600},
+                'DartKernel': {'peak_pss_mb': 400},
               },
             ],
           ),
         ),
-      ], budgets);
+      ], two);
       expect(gone.single.pass, isTrue);
     });
 
@@ -283,6 +297,27 @@ void main() {
       expect(
         budgets.flows['a']!.keys,
         isNot(contains('role.bazel_server.peak_pss_mb')),
+      );
+    });
+
+    test('no budgeted worker pool measured fails', () {
+      final v = checkMemory([
+        _row(
+          'a',
+          [1],
+          extra: _mem(
+            roles: [
+              {
+                'bazel_server': {'peak_pss_mb': 600},
+                'other': {'peak_pss_mb': 20},
+              },
+            ],
+          ),
+        ),
+      ], budgets);
+      expect(
+        v.single.failures.single,
+        startsWith('no budgeted worker pool measured'),
       );
     });
 

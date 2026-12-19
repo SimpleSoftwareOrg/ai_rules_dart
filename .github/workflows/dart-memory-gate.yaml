@@ -8,8 +8,10 @@ name: Dart Memory Gate
 # and an API edit of the barrel package with the app build; for each, the peak and steady PSS of every role (the Bazel
 # server, each worker mnemonic), of the server's process tree and the server's used heap after GC. The check fails on a
 # budgeted figure above its reference in rules_dart/tools/perf/data/memgate.budgets.json (of the tooling checkout) by
-# more than the file's margin and floor, or on a role with no budget. The report goes to the step summary; the rows,
-# the report and the bench logs are uploaded. New budgets: `bench budgets --rows=<rows of several nights>`.
+# more than the file's margin and floor, or on a pool with no budget; until the repository variable MEMGATE_ENFORCE is
+# 'true' (or a dispatch sets `enforce`) it only warns, since the budgets are not yet taken on this runner. The report
+# goes to the step summary; the rows, the report and the bench logs are uploaded. New budgets: `bench budgets
+# --rows=<rows of several nights>`.
 on:
   schedule:
     - cron: "41 2 * * *"
@@ -19,6 +21,11 @@ on:
         description: "Git ref under measurement; on main a commit of main, else start the workflow on the branch"
         required: true
         type: string
+      enforce:
+        description: "Fail the job on a figure over its budget (else the report only; the nightly enforces when the repository variable MEMGATE_ENFORCE is 'true')"
+        required: false
+        default: false
+        type: boolean
 permissions:
   contents: read
 jobs:
@@ -34,6 +41,7 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           path: tools-src
+          persist-credentials: false
       - name: Enable and verify Linux user namespaces
         run: tools-src/rules_dart/.github/scripts/enable_linux_sandbox.sh
       - name: Set up Bazel
@@ -55,6 +63,7 @@ jobs:
           ref: ${{ inputs.head_ref || github.sha }}
           path: rules-head
           fetch-depth: 0
+          persist-credentials: false
       - name: On main only commits of main
         # A run on main can write to the Actions cache that CI restores from, and the commit's code runs
         # here. To measure a branch, start the workflow on it: `--ref <branch> -f head_ref=<branch>`.
@@ -82,7 +91,11 @@ jobs:
           done
           exit "$status"
       - name: Check the memory budgets
+        # Report-only until the budgets are taken on this runner (#1285): a figure over its budget fails the job only
+        # with the repository variable MEMGATE_ENFORCE set to 'true' or a dispatch with `enforce`.
         if: ${{ !cancelled() }}
+        env:
+          ENFORCE: ${{ vars.MEMGATE_ENFORCE == 'true' || inputs.enforce == true }}
         run: |
           status=0
           (cd tools-src/rules_dart/tools && bazel --max_idle_secs=60 --output_base="$RUNNER_TEMP/tooling-outbase" run //perf:bench -- check \
@@ -90,6 +103,10 @@ jobs:
             --memory-budgets="$GITHUB_WORKSPACE/tools-src/rules_dart/tools/perf/data/memgate.budgets.json" \
             --memory-report="$GITHUB_WORKSPACE/mem-out/report.md") || status=$?
           cat "$GITHUB_WORKSPACE/mem-out/report.md" >> "$GITHUB_STEP_SUMMARY" || true
+          if [ "$status" -ne 0 ] && [ "$ENFORCE" != "true" ]; then
+            echo "::warning::memory gate: over budget or not measured (exit $status); report-only until MEMGATE_ENFORCE is 'true'"
+            exit 0
+          fi
           exit "$status"
       - name: Shut down tooling Bazel server
         if: ${{ always() }}
