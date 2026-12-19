@@ -209,7 +209,10 @@ start() {
 }
 
 extension() {
-  bzl build //:app_with_extension "${flags[@]}" --disk_cache="$disk_cache" > /dev/null 2>&1 || fail "bazel build //:app_with_extension ${flags[*]} failed"
+  if ! bzl build //:app_with_extension "${flags[@]}" --disk_cache="$disk_cache" > "$work/ext_build.log" 2>&1; then
+    tail -n 120 "$work/ext_build.log" >&2
+    fail "bazel build //:app_with_extension ${flags[*]} failed"
+  fi
   local ipa=bazel-bin/app_with_extension.ipa
   [ -f "$ipa" ] || fail "$ipa does not exist"
   mkdir "$work/ext_ipa" && unzip -q "$ipa" -d "$work/ext_ipa"
