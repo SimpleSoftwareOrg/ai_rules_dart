@@ -810,4 +810,53 @@ void main() {
       contains('launch: boot iOS simulator'),
     );
   });
+
+  test('AgentE2eOptions.parse and macOS process detection handle -d macos and spaced app names', () {
+    final macOpts = AgentE2eOptions.parse(
+      <String>[
+        '--cwd=e2e/stock_dev_loop',
+        '--device=macos',
+        '--target=//:app_macos',
+        '--flutter-dev=tools/fd',
+        '--flutter=sdk/bin/flutter',
+      ],
+      environment: const <String, String>{},
+      currentDirectory: '/repo/rf',
+    );
+    expect(macOpts.bootIosSimulator, isFalse);
+    expect(commandTargetsMacos(macOpts.command), isTrue);
+    expect(
+      commandTargetsMacos(<String>['flutter_dev', 'run', '-d', 'linux']),
+      isFalse,
+    );
+    expect(macOpts.command, <String>[
+      '/repo/rf/tools/fd',
+      'run',
+      '--machine',
+      '--bazel-target=//:app_macos',
+      '--bazel-flutter=/repo/rf/sdk/bin/flutter',
+      '-d',
+      'macos',
+    ]);
+
+    const psSample = '''
+  101 /System/Applications/TextEdit.app/Contents/MacOS/TextEdit
+  202 /var/folders/xx/T/flutter_tools.ABC/My App.app/Contents/MacOS/My App
+  303 /tmp/agent_e2e_123/stock_dev_loop/.dart_tool/flutter_dev/launch/99/My App.app/Contents/MacOS/My App
+  404 /Applications/Xcode.app/Contents/MacOS/Xcode
+  505 /Users/ci/Library/Caches/My App.app/Contents/MacOS/My App
+''';
+    expect(
+      parseMacosLaunchedAppPids(
+        psSample,
+        appName: 'My App',
+        workspacePath: '/tmp/agent_e2e_123/stock_dev_loop',
+      ),
+      <int>{202, 303, 505},
+    );
+    expect(
+      parseMacosLaunchedAppPids(psSample),
+      <int>{202, 303},
+    );
+  });
 }
