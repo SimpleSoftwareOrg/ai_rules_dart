@@ -459,15 +459,98 @@ def _crunch(p, build_type):
             return bool(b.get("crunch_pngs"))
     return False
 
-def _native_problems(path, p, built_elsewhere):
-    """A CMake or ndk-build library the model records; the rules do not run those builds."""
+def android_model_native_problems(path, p, built_elsewhere = []):
+    """A CMake or ndk-build library the model records; the rules do not run those builds.
+
+    Args:
+      path: Gradle project path (for example `":app"`).
+      p: project dictionary from the pinned model.
+      built_elsewhere: project paths built by Bazel on the Dart side (`native_built_elsewhere`).
+
+    Returns:
+      List of problem messages for unbuilt native builds in this project.
+    """
     enb = p.get("external_native_build") or {}
-    native = enb.get("cmake") or enb.get("ndk_build")
+    native_path = enb.get("cmake") or enb.get("ndk_build")
 
     # Flutter's own Gradle plugin points every app at an empty CMake project of the SDK.
-    if not native or native.startswith("flutter:") or path in built_elsewhere:
+    if not native_path or native_path.startswith("flutter:") or path in built_elsewhere:
         return []
-    return ["project %s: native code built by %s (%s). If Bazel builds that library on the Dart side, list the project in `native_built_elsewhere` of `flutter_android_app`" % (path, "CMake" if enb.get("cmake") else "ndk-build", native)]
+    return ["project %s: native code built by %s (%s). If Bazel builds that library on the Dart side, list the project in `native_built_elsewhere` of `flutter_android_app`" % (path, "CMake" if enb.get("cmake") else "ndk-build", native_path)]
+
+# All Android Gradle plugin application DSL blocks and settings (`ApplicationExtension`) and how
+# these rules handle them:
+# - "used": recorded in the pin and built or honored by Bazel targets.
+# - "no effect": lint, test, install, or daemon setting with no effect on built app artifacts
+#   (or omitted for build reproducibility).
+# - "warned": recorded in the pin; `flutter_android_app` prints a warning naming the setting once
+#   and builds the app without it.
+# - "refused": recorded in the pin and rejected in `_problems` / `android_model_native_problems`
+#   (or during pinning for multi-output `splits`).
+APP_DSL_BLOCKS = {
+    "aaptOptions": "used",
+    "adbOptions": "no effect",
+    "aidl": "refused",
+    "androidComponents": "used",
+    "androidResources": "used",
+    "androidResources.generateLocaleConfig": "warned",
+    "androidResources.localeFilters": "warned",
+    "androidResources.noCompress": "warned",
+    "assetPacks": "warned",
+    "buildFeatures.androidResources": "used",
+    "buildFeatures.buildConfig": "used",
+    "buildFeatures.compose": "refused",
+    "buildFeatures.dataBinding": "refused",
+    "buildFeatures.mlModelBinding": "refused",
+    "buildFeatures.prefab": "refused",
+    "buildFeatures.prefabPublishing": "refused",
+    "buildFeatures.renderScript": "refused",
+    "buildFeatures.resValues": "used",
+    "buildFeatures.viewBinding": "refused",
+    "buildToolsVersion": "used",
+    "buildTypes": "used",
+    "buildTypes.minifyEnabled (debuggable)": "refused",
+    "bundle": "used",
+    "compileOptions": "used",
+    "compileSdk": "used",
+    "compileSdkExtension": "used",
+    "compileSdkPreview": "used",
+    "compose": "refused",
+    "composeOptions": "refused",
+    "dataBinding": "refused",
+    "defaultConfig": "used",
+    "dependenciesInfo": "used",
+    "dexOptions": "no effect",
+    "dynamicFeatures": "warned",
+    "externalNativeBuild": "refused",
+    "flavorDimensions": "used",
+    "installation": "no effect",
+    "jacoco": "no effect",
+    "javaResources": "refused",
+    "kotlin": "used",
+    "kotlinOptions": "used",
+    "lint": "no effect",
+    "lintOptions": "no effect",
+    "mlModelBinding": "refused",
+    "namespace": "used",
+    "ndkPath": "used",
+    "ndkVersion": "used",
+    "packaging": "used",
+    "packaging.jniLibs.keepDebugSymbols": "warned",
+    "prefab": "refused",
+    "productFlavors": "used",
+    "renderScript": "refused",
+    "resConfigs": "warned",
+    "shaders": "refused",
+    "signingConfigs": "used",
+    "sourceSets": "used",
+    "splits": "refused",
+    "testBuildType": "no effect",
+    "testCoverage": "no effect",
+    "testOptions": "no effect",
+    "useLibrary": "used",
+    "viewBinding": "refused",
+}
 
 def _problems(model, path, p, v):
     """What the model records for one project variant and these rules do not build."""
@@ -512,6 +595,42 @@ def _problems(model, path, p, v):
 def android_model_problems(model, path, p, v):
     """Returns the unsupported-feature problems recorded for one project variant."""
     return _problems(model, path, p, v)
+
+def android_model_warnings(model, app_path, p, v):
+    """Returns deduplicated warning messages for settings the model records but does not apply.
+
+    Args:
+      model: decoded pinned `android_model.json` dictionary.
+      app_path: Gradle project path of the application (for example `":app"`).
+      p: application project dictionary from `model["projects"]`.
+      v: selected variant dictionary from `p["variants"]`.
+
+    Returns:
+      List of distinct warning strings to print once for `app_path`.
+    """
+    out = []
+    dynamic_features = p.get("dynamic_features") or []
+    for mod in dynamic_features:
+        out.append("project %s: `dynamicFeatures` module `%s` is not built by Bazel; the app will be built without dynamic feature modules" % (app_path, mod))
+    listed_df = {m: True for m in dynamic_features}
+    for q in sorted(model.get("projects", {}).keys()):
+        proj = model["projects"][q]
+        if proj.get("type") == "application":
+            continue
+        has_df_plugin = bool(proj.get("dynamic_feature_plugin")) or "com.android.build.gradle.DynamicFeaturePlugin" in (proj.get("gradle_plugins") or [])
+        if has_df_plugin and q not in listed_df:
+            out.append("project %s uses `com.android.dynamic-feature` (`DynamicFeaturePlugin`) and is not named in `dynamicFeatures` of %s; Bazel builds the app without dynamic feature modules" % (q, app_path))
+    for pack in p.get("asset_packs") or []:
+        out.append("project %s: `assetPacks` module `%s` is not built by Bazel; the app will be built without asset packs" % (app_path, pack))
+    if p.get("generate_locale_config"):
+        out.append("project %s: `androidResources.generateLocaleConfig` is not built by Bazel; the app will be built without `_generated_res_locale_config.xml` and `android:localeConfig`" % app_path)
+    if p.get("no_compress"):
+        out.append("project %s: `androidResources.noCompress` (%s) is used for bundle packaging only and is not applied to APKs yet" % (app_path, ", ".join([repr(x) for x in p["no_compress"]])))
+    if v.get("locale_filters"):
+        out.append("project %s: `localeFilters` / `resConfigs` (%s) is not applied yet; all locale resources are kept" % (app_path, ", ".join(v["locale_filters"])))
+    if (v.get("packaging") or {}).get("jni_keep_debug_symbols"):
+        out.append("project %s: `packaging.jniLibs.keepDebugSymbols` (%s) is not applied yet; native libraries are stripped as usual" % (app_path, ", ".join(v["packaging"]["jni_keep_debug_symbols"])))
+    return {w: True for w in out}.keys()
 
 def _has_kotlin_plugin(p):
     return bool([c for c in p["gradle_plugins"] if c.startswith("org.jetbrains.kotlin.")])
@@ -1642,12 +1761,15 @@ def android_model_app(
         if ignored:
             # buildifier: disable=print
             print("android_model: project %s: Gradle task %s not run (ignored_gradle_tasks of %s)" % (q, ", ".join(ignored), info["pin_command"]))
+    for warning in android_model_warnings(model, app_path, p, v):
+        # buildifier: disable=print
+        print("android_model: %s" % warning)
     perf_warning = firebase_perf_warning(app_path, p, v)
     if perf_warning:
         # buildifier: disable=print
         print(perf_warning)
 
-    problems = _pin_problems(model, info) + _problems(model, app_path, p, v) + _native_problems(app_path, p, native_built_elsewhere)
+    problems = _pin_problems(model, info) + _problems(model, app_path, p, v) + android_model_native_problems(app_path, p, native_built_elsewhere)
     if min_sdk < 21:
         problems.append("project %s: minSdk %d (below 21 an app needs a main dex list)" % (app_path, min_sdk))
     for q, qv in reached:
@@ -1655,7 +1777,7 @@ def android_model_app(
         if not project.get("gradle_fallback"):
             # Everything at once, the libraries' too (the hub would say the same when it loads).
             problems += _problems(model, q, project, project["variants"][qv])
-            problems += _native_problems(q, project, native_built_elsewhere)
+            problems += android_model_native_problems(q, project, native_built_elsewhere)
     for f in v.get("proguard_files") or []:
         if not f.startswith("text:") and _path(f, True, info) == None:
             problems.append("project %s: the shrinker rules file %s is outside the app" % (app_path, f))

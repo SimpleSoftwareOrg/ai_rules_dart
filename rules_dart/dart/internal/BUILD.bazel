@@ -34,6 +34,7 @@ bzl_library(
         "//dart/private:build_settings",
         "//dart/private:common",
         "//dart/private:coverage_map",
+        "//dart/private:dart_binary",
         "//dart/private:dart_info",
         "//dart/private:dart_info_params",
         "//dart/private:dart_kernel",

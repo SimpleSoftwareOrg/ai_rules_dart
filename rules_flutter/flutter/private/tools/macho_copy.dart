@@ -8,7 +8,8 @@ import 'dart:typed_data';
 
 import 'macho_cli.dart';
 import 'macho_constants.dart' show mhMagic64;
-import 'macho_framework.dart' show writeFrameworkZip;
+import 'macho_framework.dart'
+    show FrameworkZipInput, writeFrameworkZipFromInputs;
 import 'macho_fat.dart'
     show FatSlice, buildFatMachO, isFatMachO, isMachO32, isMachO64;
 import 'macho_patch.dart' show PatchOptions, patchMachO;
@@ -168,7 +169,6 @@ class _AssembleArgs {
     required this.binaryPath,
     required this.infoPlistPath,
     required this.assetsPath,
-    required this.outputDirPath,
     required this.outputZipPath,
     required this.kernelBlobPath,
     required this.vmSnapshotPath,
@@ -178,7 +178,6 @@ class _AssembleArgs {
   final String? binaryPath;
   final String? infoPlistPath;
   final String? assetsPath;
-  final String? outputDirPath;
   final String? outputZipPath;
   final String? kernelBlobPath;
   final String? vmSnapshotPath;
@@ -190,7 +189,6 @@ _AssembleArgs _parseAssembleArgs(List<String> args) {
   String? binaryPath;
   String? infoPlistPath;
   String? assetsPath;
-  String? outputDirPath;
   String? outputZipPath;
   String? kernelBlobPath;
   String? vmSnapshotPath;
@@ -205,8 +203,6 @@ _AssembleArgs _parseAssembleArgs(List<String> args) {
         infoPlistPath = flags.take('--info-plist');
       case '--assets':
         assetsPath = flags.take('--assets');
-      case '--output-dir':
-        outputDirPath = flags.take('--output-dir');
       case '--output-zip':
         outputZipPath = flags.take('--output-zip');
       case '--kernel-blob':
@@ -223,7 +219,6 @@ _AssembleArgs _parseAssembleArgs(List<String> args) {
     binaryPath: binaryPath,
     infoPlistPath: infoPlistPath,
     assetsPath: assetsPath,
-    outputDirPath: outputDirPath,
     outputZipPath: outputZipPath,
     kernelBlobPath: kernelBlobPath,
     vmSnapshotPath: vmSnapshotPath,
@@ -231,71 +226,87 @@ _AssembleArgs _parseAssembleArgs(List<String> args) {
   );
 }
 
-/// Runs the `assemble-macos-framework` subcommand: parses [args] and assembles the `.framework` directory.
+/// Runs the `assemble-macos-framework` subcommand: parses [args] and writes
+/// the archive of the versioned `App.framework` straight from its inputs:
+/// the binary, `Info.plist`, the asset tree (links followed, as a copy
+/// follows them), the kernel and VM snapshots when given, and the version
+/// links. No framework directory is staged on disk.
 void runAssembleMacosFramework(List<String> args) {
   final _AssembleArgs parsed = _parseAssembleArgs(args);
   final String? binaryPath = parsed.binaryPath;
   final String? infoPlistPath = parsed.infoPlistPath;
   final String? assetsPath = parsed.assetsPath;
-  final String? outputDirPath = parsed.outputDirPath;
+  final String? outputZipPath = parsed.outputZipPath;
   if (binaryPath == null ||
       infoPlistPath == null ||
       assetsPath == null ||
-      outputDirPath == null) {
+      outputZipPath == null ||
+      outputZipPath.isEmpty) {
     usageError(
       'assemble-macos-framework requires --binary, --info-plist, --assets, '
-      'and --output-dir',
+      'and --output-zip',
     );
   }
 
-  final fwDir = outputDirPath.endsWith('.framework')
-      ? Directory(outputDirPath)
-      : Directory('$outputDirPath/App.framework');
+  const root = 'App.framework';
+  const name = 'App';
+  const resources = '$root/Versions/A/Resources';
+  const assets = '$resources/flutter_assets';
+  final inputs = <FrameworkZipInput>[
+    _fileInput('$root/Versions/A/$name', binaryPath, isExecutable: true),
+    _fileInput('$resources/Info.plist', infoPlistPath),
+  ];
+  _addTreeInputs(Directory(assetsPath), assets, inputs);
+  for (final (String? path, String file) in [
+    (parsed.kernelBlobPath, 'kernel_blob.bin'),
+    (parsed.vmSnapshotPath, 'vm_snapshot_data'),
+    (parsed.isolateSnapshotPath, 'isolate_snapshot_data'),
+  ]) {
+    if (path != null && path.isNotEmpty) {
+      inputs.add(_fileInput('$assets/$file', path));
+    }
+  }
+  inputs.addAll([
+    _linkInput('$root/Versions/Current', 'A'),
+    _linkInput('$root/$name', 'Versions/Current/$name'),
+    _linkInput('$root/Resources', 'Versions/Current/Resources'),
+  ]);
+  writeFrameworkZipFromInputs(inputs, outputZipPath);
+}
 
-  // The output directory is a staging directory, not a fresh sandbox: local
-  // and standalone spawn strategies reuse it between runs. Clear the
-  // framework tree first so the zip can only ever hold this run's inputs.
-  removeDirectoryTreeSync(fwDir);
-  final String fwDirName = fwDir.uri.pathSegments
-      .where((s) => s.isNotEmpty)
-      .last;
-  final String fwName = fwDirName.substring(
-    0,
-    fwDirName.length - '.framework'.length,
-  );
-  final versionADir = Directory('${fwDir.path}/Versions/A');
-  final resourcesDir = Directory('${versionADir.path}/Resources');
-  final assetsDestDir = Directory('${resourcesDir.path}/flutter_assets');
-  assetsDestDir.createSync(recursive: true);
+/// A regular file of the framework archive.
+FrameworkZipInput _fileInput(
+  String path,
+  String file, {
+  bool isExecutable = false,
+}) => (path: path, file: file, linkTarget: null, isExecutable: isExecutable);
 
-  File(binaryPath).copySync('${versionADir.path}/$fwName');
-  File(infoPlistPath).copySync('${resourcesDir.path}/Info.plist');
-  copyDirDereferencingSync(Directory(assetsPath), assetsDestDir);
-  copySnapshotBlobs(
-    parsed.kernelBlobPath,
-    parsed.vmSnapshotPath,
-    parsed.isolateSnapshotPath,
-    assetsDestDir.path,
-  );
+/// A symbolic link of the framework archive.
+FrameworkZipInput _linkInput(String path, String target) =>
+    (path: path, file: null, linkTarget: target, isExecutable: false);
 
-  createSymlinkReplacingSync('${fwDir.path}/Versions/Current', 'A');
-  createSymlinkReplacingSync(
-    '${fwDir.path}/$fwName',
-    'Versions/Current/$fwName',
-  );
-  createSymlinkReplacingSync(
-    '${fwDir.path}/Resources',
-    'Versions/Current/Resources',
-  );
-
-  final String? outputZipPath = parsed.outputZipPath;
-  if (outputZipPath != null && outputZipPath.isNotEmpty) {
-    writeFrameworkZip(
-      fwDir,
-      outputZipPath,
-      archiveRootName: fwDirName,
-      executableRelPaths: {'$fwDirName/Versions/A/$fwName'},
-    );
+/// Adds every file below [directory] to [into] under [prefix], following
+/// links to files and directories as [copyDirDereferencingSync] does.
+void _addTreeInputs(
+  Directory directory,
+  String prefix,
+  List<FrameworkZipInput> into,
+) {
+  if (!directory.existsSync()) return;
+  for (final FileSystemEntity entity in directory.listSync(
+    followLinks: false,
+  )) {
+    final String entry = entity.uri.pathSegments
+        .where((s) => s.isNotEmpty)
+        .last;
+    final String path = entity is Link
+        ? entity.resolveSymbolicLinksSync()
+        : entity.path;
+    if (FileSystemEntity.isDirectorySync(path)) {
+      _addTreeInputs(Directory(path), '$prefix/$entry', into);
+    } else {
+      into.add(_fileInput('$prefix/$entry', path));
+    }
   }
 }
 

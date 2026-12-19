@@ -45,6 +45,7 @@ load(
     "dart_info_no_package",
     "dart_test_kernel",
     "dart_test_package",
+    "dart_test_runner_binary",
     "dart_test_runner_main",
     "dart_test_runner_snapshot",
     "derive_lib_root",
@@ -85,6 +86,7 @@ load(
     _int_dart_kernel_module_aspect = "dart_kernel_module_aspect",
     _int_dart_test_kernel = "dart_test_kernel",
     _int_dart_test_package = "dart_test_package",
+    _int_dart_test_runner_binary = "dart_test_runner_binary",
     _int_dart_test_runner_main = "dart_test_runner_main",
     _int_dart_test_runner_snapshot = "dart_test_runner_snapshot",
     _int_executable_defines_transition = "executable_defines_transition",
@@ -221,6 +223,7 @@ def _utils_test_impl(ctx):
 
     asserts.equals(env, _int_dart_test_kernel, dart_test_kernel)
     asserts.equals(env, _int_dart_test_package, dart_test_package)
+    asserts.equals(env, _int_dart_test_runner_binary, dart_test_runner_binary)
     asserts.equals(env, _int_dart_test_runner_main, dart_test_runner_main)
     asserts.equals(env, _int_dart_test_runner_snapshot, dart_test_runner_snapshot)
     asserts.equals(env, _int_pinned_download, pinned_download)
