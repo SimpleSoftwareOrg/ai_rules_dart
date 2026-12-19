@@ -1,10 +1,10 @@
 {
-  "how": "The largest value over dispatched runs of dart-memory-gate.yaml on 2026-12-19, each on its own GitHub-hosted ubuntu-latest runner (4 CPUs, 16 GB) with a new scratch and output base per config and 3 runs per flow. memgate_low_ram. from 6 runs with each config on its own output base: 50440324283, 50440542229 and 50440767779 (main 0d8bcd9d7), and 50450705791, 50450714050 and 50450722188 (#1349's head 1f780c79e, main d1c1315dd with TrimNativeHeapInterval=30000, tooling of the branch that adds the idle flows). memgate. from those 6 and 50437061755, 50437505193 and 50437790852 (main 0d8bcd9d7, before the output base fix of #1326, whose memgate_low_ram. rows are not used): 9 runs. The idle flows exist only in the last 3 runs. Re-derive after an accepted change in memory: bench budgets --rows=<rows.jsonl of 3 or more runs of the new commit>.",
+  "how": "The largest value over dispatched runs of dart-memory-gate.yaml on 2026-12-19, each on its own GitHub-hosted ubuntu-latest runner (4 CPUs, 16 GB) with a new scratch and output base per config and 3 runs per flow. memgate_low_ram. from 6 runs with each config on its own output base: 50440324283, 50440542229 and 50440767779 (main 0d8bcd9d7), and 50450705791, 50450714050 and 50450722188 (#1349's head 1f780c79e, main d1c1315dd with TrimNativeHeapInterval=30000, tooling of the branch that adds the idle flows). memgate. from those 6 and 50437061755, 50437505193 and 50437790852 (main 0d8bcd9d7, before the output base fix of #1326, whose memgate_low_ram. rows are not used): 9 runs. The idle flows exist only in the last 3 runs. Re-derive after an accepted change in memory: bench budgets --rows=<rows.jsonl of 3 or more runs of the new commit>. One exception: memgate.idle.rules idle_server_pss_mb is the median of 3 runs of #1429 (50522877094, 50522911226 and 50522944729: 902.1, 899.2 and 894.9 MB), which drops the heap free-ratio pair from consumer.bazelrc, so the idle server keeps more heap.",
   "margin": 0.15,
   "floor_mb": 32.0,
   "flows": {
     "memgate.idle.rules": {
-      "idle_server_pss_mb": 538.3,
+      "idle_server_pss_mb": 899.2,
       "peak_pss_mb": 4032.0,
       "role.DartAnalyze.peak_pss_mb": 612.0,
       "role.DartAnalyzeBig.peak_pss_mb": 286.4,

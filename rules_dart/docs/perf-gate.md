@@ -143,7 +143,9 @@ peak, 102 to 172 MB, in the low-RAM `models_api`; the low-RAM idle
 `DartAnalyze`, 128 to 217 MB over 3 runs). Each config gets its own output
 base on the command line: setup-bazel's `~/.bazelrc` names one
 (`startup --output_base=~/.bazel`) that `--output_user_root` does not override,
-and with it the second config's set-up build was warm.
+and with it the second config's set-up build was warm. One figure differs:
+the standard idle server's PSS is the median of 3 runs of #1429, which moved
+the heap free-ratio pair to the low-RAM file.
 
 The gate stays report-only until the repository variable `MEMGATE_ENFORCE` is
 `true` (or a dispatch sets `enforce`); until then the nightly writes the report
