@@ -103,13 +103,12 @@ pkg_tar(
         ":desktop_entry",
         ":hicolor_icon_256",
     ],
-    compressor = "gzip",
+    extension = "tar.gz",
 )
 
 pkg_deb(
     name = "app_deb",
     architecture = "amd64",
-    built_using = "rules_flutter",
     data = ":app_tar",
     depends = [
         "libgtk-3-0",
@@ -149,6 +148,7 @@ pkg_rpm(
         ":hicolor_icon_256",
     ],
     architecture = "x86_64",
+    description = "My Flutter Linux application",
     license = "MIT",
     package_name = "my-app",
     release = "1",
