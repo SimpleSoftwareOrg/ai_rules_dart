@@ -16,5 +16,7 @@ flutter:
     platforms:
       android:
         dartPluginClass: CounterPlugin
+      ios:
+        dartPluginClass: CounterPlugin
       linux:
         dartPluginClass: CounterPlugin
