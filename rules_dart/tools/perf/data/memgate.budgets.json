@@ -1,8 +1,20 @@
 {
-  "how": "The largest value over runs of main 0d8bcd9d7 on 2026-12-19, each on its own GitHub-hosted ubuntu-latest runner (4 CPUs, 16 GB) with a new scratch and output base per config and 3 runs per flow: workflow_dispatch runs 50440324283, 50440542229 and 50440767779 of dart-memory-gate.yaml (both configs), and for memgate. also runs 50437061755, 50437505193 and 50437790852 (before the output base fix of #1326, which left memgate_low_ram. on a warm output base, so their memgate_low_ram. rows are not used). Re-derive after an accepted change in memory: bench budgets --rows=<rows.jsonl of 3 runs of the new commit>.",
+  "how": "The largest value over runs of main 0d8bcd9d7 on 2026-12-19, each on its own GitHub-hosted ubuntu-latest runner (4 CPUs, 16 GB) with a new scratch and output base per config and 3 runs per flow: workflow_dispatch runs 50440324283, 50440542229 and 50440767779 of dart-memory-gate.yaml (both configs), and for memgate. also runs 50437061755, 50437505193 and 50437790852 (before the output base fix of #1326, which left memgate_low_ram. on a warm output base, so their memgate_low_ram. rows are not used). The two idle flows (memgate.idle.rules, memgate_low_ram.idle.rules) are from workflow_dispatch runs 50450705791, 50450714050 and 50450722188, started on the branch that adds them, measuring #1349's head 1f780c79e (main d1c1315dd with TrimNativeHeapInterval=30000, then queued). Re-derive after an accepted change in memory: bench budgets --rows=<rows.jsonl of 3 runs of the new commit>.",
   "margin": 0.15,
   "floor_mb": 32.0,
   "flows": {
+    "memgate.idle.rules": {
+      "idle_server_pss_mb": 538.3,
+      "peak_pss_mb": 4032.0,
+      "role.DartAnalyze.peak_pss_mb": 612.0,
+      "role.DartAnalyzeBig.peak_pss_mb": 286.4,
+      "role.DartAnalyzerSummaryBig.peak_pss_mb": 281.4,
+      "role.DartKernel.peak_pss_mb": 1642.2,
+      "role.DartKernelBig.peak_pss_mb": 412.0,
+      "role.DartKernelLink.peak_pss_mb": 239.9,
+      "server_heap_used_after_gc_mb": 176.0,
+      "steady_pss_mb": 3303.9
+    },
     "memgate.lint_all.rules": {
       "peak_pss_mb": 3459.5,
       "role.DartAnalyze.peak_pss_mb": 541.6,
@@ -63,6 +75,18 @@
       "setup_server_heap_used_after_gc_mb": 175.0,
       "setup_steady_pss_mb": 4206.5,
       "steady_pss_mb": 4553.5
+    },
+    "memgate_low_ram.idle.rules": {
+      "idle_server_pss_mb": 533.1,
+      "peak_pss_mb": 2801.1,
+      "role.DartAnalyze.peak_pss_mb": 216.8,
+      "role.DartAnalyzeBig.peak_pss_mb": 282.9,
+      "role.DartAnalyzerSummaryBig.peak_pss_mb": 282.7,
+      "role.DartKernel.peak_pss_mb": 931.1,
+      "role.DartKernelBig.peak_pss_mb": 479.4,
+      "role.DartKernelLink.peak_pss_mb": 96.6,
+      "server_heap_used_after_gc_mb": 177.0,
+      "steady_pss_mb": 2490.6
     },
     "memgate_low_ram.lint_all.rules": {
       "peak_pss_mb": 2725.2,
