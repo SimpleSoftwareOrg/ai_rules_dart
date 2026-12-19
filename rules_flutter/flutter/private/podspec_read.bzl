@@ -391,7 +391,7 @@ def _filtered_pod_dependencies(raw_deps, pod_name):
             out.append(dep)
     return out
 
-def _dispatch_statement_attr(assign, content, plugin, podspec_path, collected, top_level = True):
+def _dispatch_statement_attr(assign, content, plugin, podspec_path, collected, top_level = True, skip_vendored = False):
     """Dispatch a recognized podspec attribute assignment to its POD-12 handler; the refusal, or None."""
     attr = assign.attr
     raw_rhs = format_rhs_raw(content, assign.rhs)
@@ -401,6 +401,8 @@ def _dispatch_statement_attr(assign, content, plugin, podspec_path, collected, t
         if parsed_name and len(parsed_name) == 1:
             collected.pod_name["value"] = parsed_name[0]
     elif attr in ("vendored_frameworks", "vendored_framework", "vendored_libraries", "vendored_library"):
+        if skip_vendored:
+            return None
         return podspec_unsupported_field_error(plugin, podspec_path, assign.line, attr, raw_rhs)
     elif attr in ("frameworks", "framework"):
         return _handle_link_field(assign.rhs, raw_rhs, meta, collected.frameworks, False)
@@ -444,7 +446,7 @@ def _step_keyword_at_stmt_start(tokens, n, idx, block_stack):
         return skip_condition_header(tokens, n, idx, kw in ("while", "until", "for"))
     return -1
 
-def read_plugin_podspec(text, podspec_path, plugin, platform):
+def read_plugin_podspec(text, podspec_path, plugin, platform, skip_vendored = False):
     """Statically parse a plugin `.podspec` for SDK link settings and privacy manifests.
 
     Args:
@@ -452,6 +454,7 @@ def read_plugin_podspec(text, podspec_path, plugin, platform):
         podspec_path: Repository-relative path string of the `.podspec`.
         plugin: Pub plugin name string.
         platform: Target Apple platform (`"ios"` or `"macos"`).
+        skip_vendored: Whether to ignore `vendored_frameworks` / `vendored_libraries` lines.
 
     Returns:
         `struct(frameworks, weak_frameworks, libraries, privacy_manifests,
@@ -544,6 +547,7 @@ def read_plugin_podspec(text, podspec_path, plugin, platform):
                 podspec_path,
                 collected,
                 top_level = stmt.top_level,
+                skip_vendored = skip_vendored,
             )
             if error:
                 return _refused_podspec(error)
@@ -680,6 +684,10 @@ def with_apple_podspecs(ctx, plugin, apple):
         return apple
     macos_srcs = apple.macos_srcs if hasattr(apple, "macos_srcs") else []
     ios_srcs = apple.ios_srcs if hasattr(apple, "ios_srcs") else []
+    skip_ios_vendored = getattr(ctx.attr, "has_swiftpm_model", False) and (
+        ctx.path("ios/" + plugin + "/Package.swift").exists or
+        ctx.path("darwin/" + plugin + "/Package.swift").exists
+    )
     detected = detect_apple_podspecs(
         ctx,
         plugin,
@@ -687,6 +695,7 @@ def with_apple_podspecs(ctx, plugin, apple):
         ios_srcs,
         _has_darwin_srcs(macos_srcs),
         _has_darwin_srcs(ios_srcs),
+        skip_ios_vendored = skip_ios_vendored,
     )
     return struct(
         macos_srcs = macos_srcs,
@@ -770,7 +779,7 @@ def detect_apple_privacy_manifests(ctx, source_dirs):
                 manifests[relpath] = True
     return sorted(manifests.keys())
 
-def _read_platform_podspecs(ctx, plugin, platform, srcs, shared_darwin):
+def _read_platform_podspecs(ctx, plugin, platform, srcs, shared_darwin, skip_vendored = False):
     """Read and merge podspec(s) and existing privacy manifests for one Apple platform.
 
     Returns `(podspec or None, manifests, refusal or None)`; a refused
@@ -793,7 +802,7 @@ def _read_platform_podspecs(ctx, plugin, platform, srcs, shared_darwin):
     dependencies = []
     for spec_path in spec_paths:
         spec_dir = spec_path[:spec_path.rfind("/")]
-        parsed = read_plugin_podspec(ctx.read(spec_path), spec_path, plugin, platform)
+        parsed = read_plugin_podspec(ctx.read(spec_path), spec_path, plugin, platform, skip_vendored = skip_vendored)
         if parsed.error:
             return None, dir_manifests, parsed.error
         _accumulate_unique(frameworks, parsed.frameworks)
@@ -826,7 +835,8 @@ def detect_apple_podspecs(
         macos_srcs,
         ios_srcs,
         macos_shared_darwin,
-        ios_shared_darwin):
+        ios_shared_darwin,
+        skip_ios_vendored = False):
     """Detect and parse platform podspecs, merging existing `.xcprivacy` manifests.
 
     Args:
@@ -836,6 +846,8 @@ def detect_apple_podspecs(
         ios_srcs: List of iOS source dirs.
         macos_shared_darwin: Bool for macOS `sharedDarwinSource`.
         ios_shared_darwin: Bool for iOS `sharedDarwinSource`.
+        skip_ios_vendored: Whether to ignore `vendored_frameworks` / `vendored_libraries` on iOS
+            (true when the app uses `swiftpm_model` and the plugin has an iOS/Darwin `Package.swift`).
 
     Returns:
         `struct(macos_podspec, ios_podspec, macos_manifests, ios_manifests,
@@ -855,6 +867,7 @@ def detect_apple_podspecs(
         "ios",
         ios_srcs,
         ios_shared_darwin,
+        skip_vendored = skip_ios_vendored,
     )
     return struct(
         macos_podspec = macos_podspec,

@@ -172,9 +172,12 @@ plugin is not caught by that comparison.
   models and their mapping models, `.metal` and `.mlmodel`, which `rules_apple` compiles. `e2e/swiftpm_model_reader`
   compares one bundle per compiled kind with what `xcodebuild` puts in it, and `stripe_ios` in
   `e2e/ios_plugin_matrix` is a plugin whose package has asset catalogs.
-- **A plugin's own resource bundle**, with the plugin's `PrivacyInfo.xcprivacy` in it, when the plugin's own
-  `Package.swift` declares resources (`firebase_messaging` in `e2e/ios_spm_model`). It needs a model of schema 2,
-  which the pin writes; a model of schema 1 is refused with the request to pin again.
+- **A plugin's own resource bundle and binary targets**, when the plugin's own `Package.swift` declares
+  resources (`firebase_messaging` in `e2e/ios_spm_model`) or `.binaryTarget`s (both `url:`+`checksum:` and
+  `path:`, static and dynamic; shared dynamic frameworks are embedded once). It needs a model of schema 2
+  with `own.binary_targets` written by `swiftpm_pin`; an older schema 2 pin without `own.binary_targets` only
+  stops an app whose plugin uses a binary target (with a request to pin again), and a schema 1 model is refused
+  with the request to pin again.
 - **Binary targets of a package** (`.binaryTarget(url:, checksum:)`), static and dynamic, from the URL and the
   checksum of the manifest. `cloud_firestore` and `sentry_flutter` in the matrix use them.
 
@@ -187,7 +190,8 @@ The pin refuses, and writes no model, for:
 
 - a build-configuration condition (`.when(configuration: ...)`), or a setting kind the model cannot hold;
 - a plugin that reaches a target of a kind the model cannot hold (a macro, a system library);
-- a binary target without a `url` (`.binaryTarget(path:)`);
+- a binary target without a `url` (`.binaryTarget(path:)`) in a third-party package, or a plugin binary target
+  whose `url`, `checksum`, or `path` is computed with `#if` or environment values;
 - a package pinned from a local path, or an absolute path in the output.
 
 The build refuses a package's target, when an app reaches it, for:
@@ -200,8 +204,10 @@ The build refuses a package's target, when an app reaches it, for:
 
 A plugin is refused, where an iOS build reaches it, when:
 
-- its podspec declares vendored frameworks or libraries, or resources other than a privacy manifest, or has syntax
-  the rules' reader cannot follow. The podspec is read also when the plugin has a `Package.swift`.
+- for a plugin without a `Package.swift` for iOS (or when building without `swiftpm_model`), its podspec declares
+  vendored frameworks or libraries; or, for any plugin, its podspec declares resources other than a privacy manifest,
+  or has syntax the rules' reader cannot follow. When `swiftpm_model` builds a plugin that has a `Package.swift` for iOS,
+  the vendored lines of its podspec are not read.
   When no built-in `ext/` overlay matches (for example, `flutter_inappwebview_ios` 1.x ships a built-in
   `ext/flutter_inappwebview_ios/1/` overlay that compiles its storyboard and wires `OrderedSet` so all
   fourteen plugins in `e2e/ios_plugin_matrix` resolve), the message names the way out, an overlay for
@@ -211,7 +217,6 @@ A plugin is refused, where an iOS build reaches it, when:
   under `swiftpm_model` without `apple_model`: an iOS build fails analysis (`flutter_apple_plugin_unbuildable`)
   and directs you to pin its pods with `apple_model.pin(swiftpm_model = ...)` (and load `flutter_ios_app` from
   `@apple_model//:defs.bzl`, or map it via `flutter.pub(apple_plugin_deps = ...)`);
-- its own `Package.swift` reaches a `binaryTarget`;
 - its own `Package.swift` declares a package dependency or several targets, and is in a form the rules' reader
   cannot translate: `unsafeFlags`, a build-configuration condition or a setting such as `interoperabilityMode`, for
   example. The plugin's own code is not in the model: the rules read it from the plugin's manifest.

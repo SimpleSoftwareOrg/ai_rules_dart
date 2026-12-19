@@ -14,6 +14,8 @@ load(
     "swiftpm_binary_repo_name",
     "swiftpm_binary_repos",
     "swiftpm_binary_source_unused",
+    "swiftpm_own_binary_repo_name",
+    "swiftpm_own_binary_repos",
 )
 load("//flutter/private/swiftpm_model:validate.bzl", "validate_model")
 
@@ -145,6 +147,7 @@ def _pick_impl(ctx):
     asserts.equals(env, "A.xcframework", swiftpm_binary_pick_xcframework(["A.xcframework"], "Other").path)
     asserts.equals(env, "d/B.xcframework", swiftpm_binary_pick_xcframework(["A.xcframework", "d/B.xcframework"], "B").path)
     asserts.true(env, "none is named C.xcframework" in swiftpm_binary_pick_xcframework(["A.xcframework", "B.xcframework"], "C").error)
+    asserts.true(env, "2 are named C.xcframework" in swiftpm_binary_pick_xcframework(["x/C.xcframework", "y/C.xcframework"], "C").error)
     asserts.true(env, "no .xcframework" in swiftpm_binary_pick_xcframework([], "C").error)
     return unittest.end(env)
 
@@ -199,6 +202,49 @@ def _only_reached_binary_impl(ctx):
 
 _only_reached_binary_test = unittest.make(_only_reached_binary_impl)
 
+def _own_binary_repos_impl(ctx):
+    env = unittest.begin(ctx)
+    model = {
+        "plugins": {
+            "plugin_a": {
+                "products": [],
+                "own": {
+                    "name": "PluginA",
+                    "targets": {},
+                    "binary_targets": {
+                        "WebRTC": {"url": "https://example.com/WebRTC.zip", "checksum": _SUM_A},
+                        "LocalBin": {"path": "Frameworks/LocalBin.xcframework"},
+                    },
+                },
+            },
+            "plugin_b": {
+                "products": [],
+                "own": {
+                    "name": "PluginB",
+                    "targets": {},
+                    "binary_targets": {
+                        "WebRTC": {"url": "https://example.com/WebRTC.zip", "checksum": _SUM_A},
+                    },
+                },
+            },
+        },
+    }
+    repos = swiftpm_own_binary_repos(model)
+    shared_repo = swiftpm_own_binary_repo_name("WebRTC", _SUM_A)
+    asserts.equals(env, "swift_binary_own_WebRTC_" + _SUM_A, shared_repo)
+
+    # `path:` targets get no remote repo; two plugins using the same `url:`+`checksum:` share one repo.
+    asserts.equals(env, {"plugin_a": {"WebRTC": shared_repo}, "plugin_b": {"WebRTC": shared_repo}}, repos)
+
+    # Plugin binary mismatch messages name the plugin(s), target, url and checksum.
+    single = swiftpm_binary_mismatch_message("flutter_webrtc", "WebRTC", "https://example.com/w.zip", _SUM_A, "bad sha", plugin = True)
+    asserts.true(env, 'SwiftPM plugin "flutter_webrtc"' in single and '"WebRTC"' in single, single)
+    multi = swiftpm_binary_mismatch_message("plugin_a, plugin_b", "WebRTC", "https://example.com/w.zip", _SUM_A, "bad sha", plugin = True)
+    asserts.true(env, 'SwiftPM plugins "plugin_a", "plugin_b"' in multi, multi)
+    return unittest.end(env)
+
+_own_binary_repos_test = unittest.make(_own_binary_repos_impl)
+
 def swiftpm_binary_test_suite(name):
     unittest.suite(
         name,
@@ -211,4 +257,5 @@ def swiftpm_binary_test_suite(name):
         partial.make(_build_test, size = "small"),
         partial.make(_both_test, size = "small"),
         partial.make(_only_reached_binary_test, size = "small"),
+        partial.make(_own_binary_repos_test, size = "small"),
     )

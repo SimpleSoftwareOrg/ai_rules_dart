@@ -22,6 +22,7 @@ load(
     "apple_refused",
     "detect_apple_swiftpm_deps",
     "keep_apple_own_ios_library",
+    "with_apple_resource_libs",
     "with_apple_swiftpm_deps",
 )
 load(":flutter_pub_apple_byname.bzl", "apple_swiftpm_names_product", "apple_swiftpm_nonprimary_product_error")
@@ -36,6 +37,7 @@ load(
     _with_apple_local_targets = "with_apple_local_targets",
 )
 load(":flutter_pub_apple_unbuildable.bzl", "tool_configuration_public", "unbuildable_apple_bzl")
+load(":flutter_pub_swiftpm_own.bzl", "swiftpm_own_binary_plan")
 load(":flutter_pub_walk.bzl", "PUB_WALK_BOUND", "has_files_bound_error")
 load(":podspec_read.bzl", "splice_apple_podspec_link_settings", "with_apple_podspecs")
 load(":podspec_read_xcconfig.bzl", "active_podspec_defines")
@@ -47,7 +49,7 @@ load(":swiftpm_translate.bzl", "swiftpm_c99name", "swiftpm_is_model_label")
 
 visibility(["//flutter/..."])
 
-_LOCAL_SPECIAL_KINDS = ["executableTarget", "binaryTarget", "systemLibrary", "plugin", "macro"]
+_LOCAL_SPECIAL_KINDS = ["executableTarget", "systemLibrary", "plugin", "macro"]
 
 _LOCAL_SKIPPED_ARGS = ["resources", "plugins", "defaultLocalization", "pkgConfig", "providers", "packageAccess"]
 
@@ -62,10 +64,16 @@ def _local_special_error(plugin, target):
         The refusal string.
     """
     kind = getattr(target, "kind", "target")
-    if kind == "binaryTarget":
-        return "binary targets in plugin manifests land in POD-10"
     msg = "Flutter plugin %r: target %r has unsupported kind `%s`."
     return msg % (plugin, getattr(target, "name", ""), kind)
+
+def _local_missing_binary_error(plugin, name, platform, has_swiftpm_model):
+    """Refusal naming a reached binary target whose `own.binary_targets` entry is absent."""
+    if platform == "macos":
+        return "Flutter plugin %r: binary target %r in its macOS `Package.swift` is not supported yet (see #485 / #565)." % (plugin, name)
+    if has_swiftpm_model:
+        return "Flutter plugin %r: its `Package.swift` reaches binary target %r, which is not in `swiftpm_model.json` (`own.binary_targets`). Please pin again with `bazel run //:swiftpm_pin`." % (plugin, name)
+    return "Flutter plugin %r: its `Package.swift` reaches binary target %r, which requires `swiftpm_model.json`: pin again with `bazel run //:swiftpm_pin` and set `flutter.pub(swiftpm_model = \"//:swiftpm_model.json\")`." % (plugin, name)
 
 def _local_target_dir(manifest_dir, target):
     """The package-relative directory one manifest target lives in.
@@ -116,7 +124,17 @@ def _local_primary_target(model, manifest_dir, primary_dir):
             return target
     return None
 
-def _local_append_reached(plugin, target, reached, stack):
+def _local_binary_label(binary_labels, name):
+    """Look up a binary target's label by exact or case-insensitive name, or None."""
+    if name in binary_labels:
+        return binary_labels[name]
+    lower = name.lower()
+    for k, v in binary_labels.items():
+        if k.lower() == lower:
+            return v
+    return None
+
+def _local_append_reached(plugin, target, reached, stack, platform = "ios", binary_labels = {}, has_swiftpm_model = False):
     """Mark one target reached and queue it for the same-dependency walk.
 
     Args:
@@ -124,6 +142,9 @@ def _local_append_reached(plugin, target, reached, stack):
         target: The target struct to visit.
         reached: The reached-name dict (mutated in place).
         stack: The pending-name list (mutated in place).
+        platform: `"ios"` or `"macos"`.
+        binary_labels: Map of `own.binary_targets` name to Bazel import label.
+        has_swiftpm_model: Whether the hub uses a `swiftpm_model.json`.
 
     Returns:
         "" or the refusal naming an untranslatable special target.
@@ -134,6 +155,12 @@ def _local_append_reached(plugin, target, reached, stack):
     if name in reached:
         return ""
     kind = getattr(target, "kind", "target")
+    if kind == "binaryTarget":
+        if _local_binary_label(binary_labels, name) == None:
+            return _local_missing_binary_error(plugin, name, platform, has_swiftpm_model)
+        reached[name] = name
+        reached[name.lower()] = name
+        return ""
     if kind in _LOCAL_SPECIAL_KINDS:
         return _local_special_error(plugin, target)
     if kind == "testTarget":
@@ -143,7 +170,7 @@ def _local_append_reached(plugin, target, reached, stack):
     stack.append(name)
     return ""
 
-def _local_seed_products(plugin, model, reached, stack):
+def _local_seed_products(plugin, model, reached, stack, platform = "ios", binary_labels = {}, has_swiftpm_model = False):
     """Seed reachability from every `.library` product's targets.
 
     Args:
@@ -151,6 +178,9 @@ def _local_seed_products(plugin, model, reached, stack):
         model: The parsed plugin manifest model.
         reached: The reached-name dict (mutated in place).
         stack: The pending-name list (mutated in place).
+        platform: `"ios"` or `"macos"`.
+        binary_labels: Map of `own.binary_targets` name to Bazel import label.
+        has_swiftpm_model: Whether the hub uses a `swiftpm_model.json`.
 
     Returns:
         "" or the refusal for an unknown or untranslatable target.
@@ -162,7 +192,7 @@ def _local_seed_products(plugin, model, reached, stack):
             target = _local_target_by_name(getattr(model, "targets", []), name)
             if target == None:
                 return "Flutter plugin %r: product %r names unknown target %r." % (plugin, getattr(product, "name", ""), name)
-            refused = _local_append_reached(plugin, target, reached, stack)
+            refused = _local_append_reached(plugin, target, reached, stack, platform = platform, binary_labels = binary_labels, has_swiftpm_model = has_swiftpm_model)
             if refused:
                 return refused
     return ""
@@ -182,7 +212,7 @@ def _local_dep_applies(dep, platform):
         return True
     return platform in getattr(condition, "platforms", [])
 
-def _local_follow_dependencies(plugin, model, primary, reached, stack, platform):
+def _local_follow_dependencies(plugin, model, primary, reached, stack, platform, binary_labels = {}, has_swiftpm_model = False):
     """Follow the queued targets' same-package dependencies.
 
     Args:
@@ -192,6 +222,8 @@ def _local_follow_dependencies(plugin, model, primary, reached, stack, platform)
         reached: The reached-name dict (mutated in place).
         stack: The pending-name list (mutated in place).
         platform: `"ios"` or `"macos"`.
+        binary_labels: Map of `own.binary_targets` name to Bazel import label.
+        has_swiftpm_model: Whether the hub uses a `swiftpm_model.json`.
 
     Returns:
         "" or the refusal for an unknown or untranslatable target.
@@ -214,12 +246,12 @@ def _local_follow_dependencies(plugin, model, primary, reached, stack, platform)
             target = _local_target_by_name(targets, name)
             if target == None:
                 return "Flutter plugin %r: target %r depends on unknown target %r." % (plugin, getattr(current, "name", ""), name)
-            refused = _local_append_reached(plugin, target, reached, stack)
+            refused = _local_append_reached(plugin, target, reached, stack, platform = platform, binary_labels = binary_labels, has_swiftpm_model = has_swiftpm_model)
             if refused:
                 return refused
     return ""
 
-def _local_walk_reachable(plugin, model, primary, platform):
+def _local_walk_reachable(plugin, model, primary, platform, binary_labels = {}, has_swiftpm_model = False):
     """Collect the library products and same-target dependencies reached.
 
     Args:
@@ -227,20 +259,22 @@ def _local_walk_reachable(plugin, model, primary, platform):
         model: The parsed plugin manifest model.
         primary: The primary target struct.
         platform: `"ios"` or `"macos"`.
+        binary_labels: Map of `own.binary_targets` name to Bazel import label.
+        has_swiftpm_model: Whether the hub uses a `swiftpm_model.json`.
 
     Returns:
         `struct(ok, error, reached)`: `reached` maps target names to True.
     """
     reached = {}
     stack = []
-    error = _local_seed_products(plugin, model, reached, stack)
-    error = error or _local_append_reached(plugin, primary, reached, stack)
-    error = error or _local_follow_dependencies(plugin, model, primary, reached, stack, platform)
+    error = _local_seed_products(plugin, model, reached, stack, platform = platform, binary_labels = binary_labels, has_swiftpm_model = has_swiftpm_model)
+    error = error or _local_append_reached(plugin, primary, reached, stack, platform = platform, binary_labels = binary_labels, has_swiftpm_model = has_swiftpm_model)
+    error = error or _local_follow_dependencies(plugin, model, primary, reached, stack, platform, binary_labels = binary_labels, has_swiftpm_model = has_swiftpm_model)
     if error:
         return struct(ok = False, error = error, reached = {})
     return struct(ok = True, error = "", reached = reached)
 
-def _local_edges(plugin, platform, target, reached, primary_name):
+def _local_edges(plugin, platform, target, reached, primary_name, binary_labels = {}):
     """The rendered same-package library labels one local target needs.
 
     Args:
@@ -249,6 +283,7 @@ def _local_edges(plugin, platform, target, reached, primary_name):
         target: The parsed target struct.
         reached: The reached-name dict.
         primary_name: The primary target's manifest name.
+        binary_labels: Map of `own.binary_targets` name to Bazel import label.
 
     Returns:
         The `struct(text, platforms)` dependency entries.
@@ -264,14 +299,17 @@ def _local_edges(plugin, platform, target, reached, primary_name):
         platforms = getattr(condition, "platforms", None) if condition else None
         if platforms and platform not in platforms:
             continue
-        if name == primary_name:
+        bin_label = _local_binary_label(binary_labels, name)
+        if bin_label != None:
+            label = bin_label
+        elif name == primary_name:
             label = ":%s_apple_%s" % (plugin, platform)
         else:
             label = ":%s" % local_library_name(plugin, platform, name)
         edges.append(struct(text = label, platforms = platforms))
     return edges
 
-def plugin_local_targets(plugin, model, manifest_dir, primary_dir, platform):
+def plugin_local_targets(plugin, model, manifest_dir, primary_dir, platform, binary_labels = {}, has_swiftpm_model = False):
     """Collect the reached same-package targets of one plugin manifest.
 
     Args:
@@ -280,30 +318,41 @@ def plugin_local_targets(plugin, model, manifest_dir, primary_dir, platform):
         manifest_dir: The manifest's package-relative directory.
         primary_dir: The primary target's package-relative directory.
         platform: `"ios"` or `"macos"`.
+        binary_labels: Map of `own.binary_targets` name to Bazel import label.
+        has_swiftpm_model: Whether the hub uses a `swiftpm_model.json`.
 
     Returns:
-        `struct(ok, error, targets, primary)`: `targets` holds the
-        reached sibling targets in manifest order.
+        `struct(ok, error, targets, primary, binary_deps, has_binaries)`: `targets` holds the
+        reached sibling targets in manifest order, `binary_deps` holds binary import labels reached
+        by the primary target or directly by `.library` products, and `has_binaries` is True when any
+        binary target was reached.
     """
     primary = _local_primary_target(model, manifest_dir, primary_dir)
     if primary == None:
-        return struct(ok = True, error = "", targets = [], primary = None)
+        return struct(ok = True, error = "", targets = [], primary = None, binary_deps = [], has_binaries = False)
     primary_name = getattr(primary, "name", "")
-    walked = _local_walk_reachable(plugin, model, primary, platform)
+    walked = _local_walk_reachable(plugin, model, primary, platform, binary_labels = binary_labels, has_swiftpm_model = has_swiftpm_model)
     if not walked.ok:
-        return struct(ok = False, error = walked.error, targets = [], primary = primary)
+        return struct(ok = False, error = walked.error, targets = [], primary = primary, binary_deps = [], has_binaries = False)
     out = []
+    reached_binary_names = {}
     for target in getattr(model, "targets", []):
         name = getattr(target, "name", "")
         if walked.reached.get(name) == None or name == primary_name:
             continue
+        kind = getattr(target, "kind", "target")
+        if kind == "binaryTarget":
+            reached_binary_names[name] = True
+            continue
         target_dir = _local_target_dir(manifest_dir, target)
-        if getattr(target, "kind", "target") != "target":
+        if kind != "target":
             return struct(
                 ok = False,
                 error = _local_special_error(plugin, target),
                 targets = [],
                 primary = primary,
+                binary_deps = [],
+                has_binaries = False,
             )
         settings = local_settings_bundle(target, target_dir)
         out.append(struct(
@@ -312,14 +361,34 @@ def plugin_local_targets(plugin, model, manifest_dir, primary_dir, platform):
             directory = target_dir,
             path = target_dir,
             module_name = swiftpm_c99name(name),
-            kind = getattr(target, "kind", "target"),
+            kind = kind,
             target = target,
             settings = settings.settings,
             clang_settings = settings.clang_settings,
             swift_settings = settings.swift_settings,
-            edges = _local_edges(plugin, platform, target, walked.reached, primary_name),
+            edges = _local_edges(plugin, platform, target, walked.reached, primary_name, binary_labels = binary_labels),
         ))
-    return struct(ok = True, error = "", targets = out, primary = primary)
+    binary_deps = []
+    for edge in _local_edges(plugin, platform, primary, walked.reached, primary_name, binary_labels = binary_labels):
+        if edge.text in binary_labels.values() and edge.text not in binary_deps:
+            binary_deps.append(edge.text)
+    for product in getattr(model, "products", []):
+        if getattr(product, "kind", "") != "library":
+            continue
+        for tname in getattr(product, "targets", []):
+            canonical = walked.reached.get(tname, walked.reached.get(tname.lower(), ""))
+            if canonical in reached_binary_names:
+                label = _local_binary_label(binary_labels, canonical)
+                if label != None and label not in binary_deps:
+                    binary_deps.append(label)
+    return struct(
+        ok = True,
+        error = "",
+        targets = out,
+        primary = primary,
+        binary_deps = binary_deps,
+        has_binaries = bool(reached_binary_names),
+    )
 
 def _apple_local_read_tree(ctx, root, plugin):
     """Read a target directory into the selector's file and dir dicts.
@@ -580,7 +649,7 @@ def _primary_is_swift(ctx, plugin, primary_dir):
         swift = swift or path.endswith(".swift")
     return swift
 
-def _detect_platform_local_targets(ctx, plugin, platform, srcs_dirs, podspec_defines, errors = None, product_labels = []):
+def _detect_platform_local_targets(ctx, plugin, platform, srcs_dirs, podspec_defines, errors = None, product_labels = [], binary_labels = {}, has_swiftpm_model = False):
     """Read and render one platform's plugin-local targets.
 
     Args:
@@ -592,12 +661,14 @@ def _detect_platform_local_targets(ctx, plugin, platform, srcs_dirs, podspec_def
         errors: None to fail on a `Package.swift` refusal, or a dict that
             receives it under `platform` (the platform then renders nothing).
         product_labels: The SwiftPM product labels the primary target links.
+        binary_labels: Map of `own.binary_targets` name to Bazel import label.
+        has_swiftpm_model: Whether the hub uses a `swiftpm_model.json`.
 
     Returns:
-        `struct(ok, error, text, labels, primary)`: `primary` holds the
+        `struct(ok, error, text, labels, primary, binary_deps, has_binaries)`: `primary` holds the
         `primary_settings_attrs` of the primary target.
     """
-    empty = struct(ok = True, error = "", text = "", labels = [], primary = [])
+    empty = struct(ok = True, error = "", text = "", labels = [], primary = [], binary_deps = [], has_binaries = False)
     if not srcs_dirs:
         return empty
     user_defines = ctx.attr.plugin_defines if hasattr(ctx.attr, "plugin_defines") else []
@@ -624,7 +695,15 @@ def _detect_platform_local_targets(ctx, plugin, platform, srcs_dirs, podspec_def
         if env_error:
             apple_refused(errors, platform, env_error)
             return empty
-        locals = plugin_local_targets(plugin, parsed.model, manifest_dir, primary_dir, platform)
+        locals = plugin_local_targets(
+            plugin,
+            parsed.model,
+            manifest_dir,
+            primary_dir,
+            platform,
+            binary_labels = binary_labels,
+            has_swiftpm_model = has_swiftpm_model,
+        )
         if not locals.ok:
             apple_refused(errors, platform, locals.error)
             return empty
@@ -634,10 +713,20 @@ def _detect_platform_local_targets(ctx, plugin, platform, srcs_dirs, podspec_def
         if not primary.ok:
             apple_refused(errors, platform, primary.error)
             return empty
-        if not locals.targets:
+        if not locals.targets and not locals.binary_deps and not locals.has_binaries:
             if primary.attrs:
-                return struct(ok = True, error = "", text = "", labels = [], primary = primary.attrs)
+                return struct(ok = True, error = "", text = "", labels = [], primary = primary.attrs, binary_deps = [], has_binaries = False)
             continue
+        if not locals.targets:
+            return struct(
+                ok = True,
+                error = "",
+                text = "",
+                labels = [],
+                primary = primary.attrs,
+                binary_deps = locals.binary_deps,
+                has_binaries = locals.has_binaries,
+            )
         files = local_target_files(ctx, plugin, locals.targets)
         if not files.ok:
             apple_refused(errors, platform, files.error)
@@ -659,10 +748,12 @@ def _detect_platform_local_targets(ctx, plugin, platform, srcs_dirs, podspec_def
             text = rendered.text,
             labels = rendered.labels,
             primary = primary.attrs,
+            binary_deps = locals.binary_deps,
+            has_binaries = locals.has_binaries,
         )
     return empty
 
-def detect_apple_local_targets(ctx, plugin, apple, errors = None, product_labels = None):
+def detect_apple_local_targets(ctx, plugin, apple, errors = None, product_labels = None, ios_binary_labels = {}):
     """Detect and render the plugin-local targets of both Apple platforms.
 
     Args:
@@ -673,13 +764,15 @@ def detect_apple_local_targets(ctx, plugin, apple, errors = None, product_labels
             receives it under the platform.
         product_labels: `struct(macos, ios)` of the SwiftPM product labels the primary target
             links on each platform, which the plugin's sibling targets get too.
+        ios_binary_labels: Map of `own.binary_targets` name to Bazel import label for iOS.
 
     Returns:
         `struct(macos, ios)`: each platform's rendered local targets.
     """
     if hasattr(ctx.attr, "plugin_native_deps") and ctx.attr.plugin_native_deps != None:
-        empty = struct(ok = True, error = "", text = "", labels = [])
+        empty = struct(ok = True, error = "", text = "", labels = [], binary_deps = [], has_binaries = False)
         return struct(macos = empty, ios = empty)
+    has_swiftpm_model = getattr(ctx.attr, "has_swiftpm_model", False)
     return struct(
         macos = _detect_platform_local_targets(
             ctx,
@@ -698,6 +791,8 @@ def detect_apple_local_targets(ctx, plugin, apple, errors = None, product_labels
             active_podspec_defines(apple, "ios"),
             errors,
             product_labels.ios if product_labels else [],
+            binary_labels = ios_binary_labels,
+            has_swiftpm_model = has_swiftpm_model,
         ),
     )
 
@@ -829,7 +924,7 @@ flutter_ios_swiftpm_notice(
         )
     return content
 
-def apply_apple_native_deps(ctx, plugin, apple, content):
+def apply_apple_native_deps(ctx, plugin, apple, content, own = None):
     """Wire a plugin's podspec link settings, SwiftPM products and local targets into its BUILD.
 
     A podspec or `Package.swift` the readers refuse does not fail the fetch:
@@ -843,6 +938,7 @@ def apply_apple_native_deps(ctx, plugin, apple, content):
         plugin: The pub plugin name.
         apple: The `detect_apple_plugin_sources` struct.
         content: The rendered spoke BUILD content.
+        own: Optional `swiftpm_own_plan` struct carrying `binary_labels` and `binary_error`.
 
     Returns:
         The BUILD content with both kinds of Apple dependency wired in.
@@ -856,6 +952,10 @@ def apply_apple_native_deps(ctx, plugin, apple, content):
     has_swiftpm_model = getattr(ctx.attr, "has_swiftpm_model", False)
     has_plugin_native_deps = bool(getattr(ctx.attr, "plugin_native_deps", None))
     has_ios_manifest = _has_ios_swiftpm_manifest(ctx, plugin) if apple.ios_srcs else False
+    binary_plan = own if own != None else swiftpm_own_binary_plan(ctx, plugin)
+    if "ios" not in errors and binary_plan.binary_error:
+        apple_refused(errors, "ios", binary_plan.binary_error)
+    ios_binary_labels = {} if "ios" in errors else binary_plan.binary_labels
     swiftpm_own_macos = getattr(ctx.attr, "swiftpm_own_macos", "")
     if "macos" not in errors and apple.macos_srcs and swiftpm_own_macos:
         own_targets = json.decode(swiftpm_own_macos).get("own", {}).get("targets", {})
@@ -883,7 +983,7 @@ def apply_apple_native_deps(ctx, plugin, apple, content):
     content = splice_apple_podspec_link_settings(content, plugin, apple)
     reachable = _apple_without(apple, list(errors))
     swiftpm = detect_apple_swiftpm_deps(ctx, plugin, reachable, errors)
-    local = detect_apple_local_targets(ctx, plugin, reachable, errors, swiftpm)
+    local = detect_apple_local_targets(ctx, plugin, reachable, errors, swiftpm, ios_binary_labels = ios_binary_labels)
     ios_swiftpm_labels = [] if "ios" in errors else swiftpm.ios
     content = with_apple_swiftpm_deps(
         content,
@@ -891,9 +991,12 @@ def apply_apple_native_deps(ctx, plugin, apple, content):
         [] if "macos" in errors else swiftpm.macos,
         ios_swiftpm_labels,
     )
-    empty = struct(ok = True, error = "", text = "", labels = [])
+    empty = struct(ok = True, error = "", text = "", labels = [], binary_deps = [], has_binaries = False)
     content = with_apple_local_targets(content, plugin, "macos", empty if "macos" in errors else local.macos)
-    content = with_apple_local_targets(content, plugin, "ios", empty if "ios" in errors else local.ios)
+    ios_local = empty if "ios" in errors else local.ios
+    content = with_apple_local_targets(content, plugin, "ios", ios_local)
+    if getattr(ios_local, "has_binaries", False):
+        content = with_apple_resource_libs(content, plugin, "ios")
 
     # In mixed mode (`flutter.pub(swiftpm_model = ...)` + `apple_model.pin(swiftpm_model = ...)`),
     # CocoaPods skips every plugin with an iOS/Darwin `Package.swift`, even when it has no

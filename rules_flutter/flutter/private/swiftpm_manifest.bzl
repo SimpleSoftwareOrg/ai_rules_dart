@@ -621,12 +621,19 @@ def _swiftpm_parse_target_element(identity, element, lenient):
         kwargs = _swiftpm_split_kwargs(head.args)
         if not kwargs.ok:
             return struct(ok = False, error = _swiftpm_fail(identity, line, kwargs.detail), target = None)
+        target_name = ""
         for kwarg in kwargs.kwargs:
             if kwarg.key == "name":
                 one = _swiftpm_single_string(kwarg.value)
                 if not one.ok:
                     return struct(ok = False, error = _swiftpm_fail(identity, kwarg.line, one.detail), target = None)
-                return struct(ok = True, error = "", target = _swiftpm_target_struct(head.name, one.text, {}, line))
+                target_name = one.text
+            elif head.name == "binaryTarget" and kwarg.key in ("url", "checksum", "path"):
+                one = _swiftpm_single_string(kwarg.value)
+                if not one.ok:
+                    return struct(ok = False, error = _swiftpm_fail(identity, kwarg.line, one.detail), target = None)
+        if target_name:
+            return struct(ok = True, error = "", target = _swiftpm_target_struct(head.name, target_name, {}, line))
         return struct(ok = False, error = _swiftpm_fail(identity, line, "a `.{kind}(...)` target without a `name:`".format(kind = head.name)), target = None)
     return struct(ok = False, error = _swiftpm_fail(identity, line, "unknown target kind `.{kind}(...)`".format(kind = head.name)), target = None)
 
