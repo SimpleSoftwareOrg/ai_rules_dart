@@ -558,6 +558,24 @@ String _copyMinimalDartBin(String sourceDartPath, Directory into) {
   return '${targetBin.path}/$dartName';
 }
 
+/// Deletes [dir] and everything in it.
+///
+/// On Windows, a VM that has just exited can still hold the `dart.exe` or
+/// `dartvm.exe` that [_copyMinimalDartBin] copied into [dir] for a moment
+/// (errno 32, "being used by another process"). So the delete is retried for up
+/// to 10 s there; a process that holds a file longer still fails the test.
+Future<void> _deleteTree(Directory dir) async {
+  for (var attempt = 1; ; attempt++) {
+    try {
+      dir.deleteSync(recursive: true);
+      return;
+    } on FileSystemException {
+      if (!Platform.isWindows || attempt >= 50) rethrow;
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+  }
+}
+
 /// Real-VM coverage tests driving the launcher with `COVERAGE_OUTPUT_FILE`
 /// set on both the `package:test` runner path and the direct `main()` path.
 void _coverageIsolationTests(String launcher, List<String> args) {
@@ -573,7 +591,7 @@ void _coverageIsolationTests(String launcher, List<String> args) {
     final Directory tmp = await Directory.systemTemp.createTemp(
       'test_runner_cov_',
     );
-    addTearDown(() => tmp.deleteSync(recursive: true));
+    addTearDown(() => _deleteTree(tmp));
 
     final r = Runfiles.create();
     final runfilesDir = Directory('${tmp.path}/runfiles')..createSync();
