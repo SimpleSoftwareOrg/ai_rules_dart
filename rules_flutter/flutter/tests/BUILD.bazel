@@ -28,6 +28,7 @@ load(":aot_kernel_flags_test.bzl", "aot_kernel_flags_test_suite")
 load(":app_entrypoint_test.bzl", "app_entrypoint_test_suite")
 load(":app_module_config_test.bzl", "app_module_config_test_suite")
 load(":apple_objc_deps_test.bzl", "apple_objc_deps_test_suite")
+load(":apple_privacy_bundles_test.bzl", "apple_privacy_bundles_test_suite")
 load(":apple_private_headers_test.bzl", "apple_private_headers_test_suite")
 load(":apple_shared_engine_test.bzl", "apple_shared_engine_test_suite")
 load(":apple_symbols_test.bzl", "apple_symbols_test_suite")
@@ -651,6 +652,8 @@ flavor_test_suite(name = "flavor_test")
 flavor_ios_test_suite(name = "flavor_ios_test")
 
 bundle_info_test_suite(name = "bundle_info_test")
+
+apple_privacy_bundles_test_suite(name = "apple_privacy_bundles_test")
 
 _FLUTTER_STARLARK_DATA = [
     "//flutter:BUILD.bazel",

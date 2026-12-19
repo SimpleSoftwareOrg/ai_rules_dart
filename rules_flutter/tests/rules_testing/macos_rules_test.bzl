@@ -1,5 +1,6 @@
 """Direct `rules_testing` analysis tests for macOS rules."""
 
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_testing//lib:analysis_test.bzl", "analysis_test", "test_suite")
 load("@rules_testing//lib:truth.bzl", "matching")
 load(
@@ -70,6 +71,42 @@ def _macos_privacy_manifests_gen_test(name):
     analysis_test(
         name = name,
         impl = _macos_privacy_manifests_gen_test_impl,
+        target = name + "_subject",
+        config_settings = _MACOS_CONFIG,
+    )
+
+def _macos_privacy_manifests_bundles_gen_test_impl(env, target):
+    env.expect.that_target(target).has_provider(DefaultInfo)
+    env.expect.that_target(target).default_outputs().contains_exactly([
+        "{package}/{name}_subject".format(
+            package = env.ctx.label.package,
+            name = env.ctx.label.name,
+        ),
+    ])
+    expect_action(env, target, "FileWrite")
+    expect_action(env, target, "FlutterMacOSPrivacyManifests")
+
+def _macos_privacy_manifests_bundles_gen_test(name):
+    write_file(
+        name = name + "_manifest",
+        out = name + "_PrivacyInfo.xcprivacy",
+        content = ["<plist></plist>"],
+        tags = ["manual"],
+    )
+    fake_application(
+        name = name + "_app",
+        debug = False,
+        apple_privacy_manifests = [":" + name + "_manifest"],
+        tags = ["manual"],
+    )
+    flutter_macos_privacy_manifests_gen(
+        name = name + "_subject",
+        application = name + "_app",
+        tags = ["manual"],
+    )
+    analysis_test(
+        name = name,
+        impl = _macos_privacy_manifests_bundles_gen_test_impl,
         target = name + "_subject",
         config_settings = _MACOS_CONFIG,
     )
@@ -194,6 +231,7 @@ def macos_rules_test_suite(name):
         tests = [
             _macos_engine_test,
             _macos_privacy_manifests_gen_test,
+            _macos_privacy_manifests_bundles_gen_test,
             _macos_info_plist_gen_test,
             _macos_menu_xib_gen_test,
             _macos_native_libs_gen_test,

@@ -228,7 +228,9 @@ def make_flutter_plugin_build_content(
         windows_outside_hdr_dirs = [],
         windows_outside_hdrs = [],
         windows_extra_includes = [],
-        env_keys = False):
+        env_keys = False,
+        apple_macos_privacy_bundles = {},
+        apple_ios_privacy_bundles = {}):
     """Generate BUILD content for a Flutter plugin spoke.
 
     Emits a `flutter_plugin` plus optional per-platform
@@ -283,6 +285,10 @@ def make_flutter_plugin_build_content(
         windows_extra_includes: Additional Windows `includes` paths from CMake.
         env_keys: When True, load `ENV_KEYS` from `:env_keys.bzl` and pass
             `env_keys = ENV_KEYS` to `flutter_plugin`.
+        apple_macos_privacy_bundles: `{path: bundle_name}` map from macOS
+            podspec `resource_bundles`, or empty `{}`.
+        apple_ios_privacy_bundles: `{path: bundle_name}` map from iOS
+            podspec `resource_bundles`, or empty `{}`.
 
     Returns:
         BUILD.bazel content as a string.
@@ -345,11 +351,13 @@ def make_flutter_plugin_build_content(
     windows_libs_arg = _plugin_desktop_libs_arg(name, windows_src_dir, "windows", active = windows_has_target)
 
     # Apple PrivacyInfo.xcprivacy files: thread through `apple_privacy_files`
-    # on the flutter_plugin so they propagate via FlutterInfo to the platform
-    # application rule, which bundles them via Resources/.
+    # (and optional `apple_privacy_bundles`) on the flutter_plugin so they
+    # propagate via FlutterInfo to the platform application rule.
     apple_privacy_files_arg = _plugin_privacy_files_arg(
         apple_macos_privacy_manifests,
         apple_ios_privacy_manifests,
+        apple_macos_privacy_bundles = apple_macos_privacy_bundles,
+        apple_ios_privacy_bundles = apple_ios_privacy_bundles,
     )
 
     pub_attrs = _pub_attrs(data_patterns)
@@ -940,6 +948,11 @@ def _build_plugin_spoke_content(ctx, pubspec, dep_labels, assets):
     # A plugin with `own` in its model gets its resource bundles from it, so the manifests those hold are not also loose.
     own = swiftpm_own_plan(ctx, package_name)
     ios_manifests = [m for m in apple.ios_manifests if not own or m not in own.owned]
+    ios_privacy_bundles = {
+        m: b
+        for m, b in apple.ios_privacy_bundles.items()
+        if not own or m not in own.owned
+    }
     build_content = make_flutter_plugin_build_content(
         name = package_name,
         deps = dep_labels,
@@ -953,6 +966,8 @@ def _build_plugin_spoke_content(ctx, pubspec, dep_labels, assets):
         apple_ios_include_dirs = apple.ios_includes,
         apple_macos_privacy_manifests = apple.macos_manifests,
         apple_ios_privacy_manifests = ios_manifests,
+        apple_macos_privacy_bundles = apple.macos_privacy_bundles,
+        apple_ios_privacy_bundles = ios_privacy_bundles,
         linux_src_dir = desktop.linux,
         windows_src_dir = desktop.windows,
         data_patterns = assets.data_patterns,

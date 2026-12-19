@@ -387,6 +387,7 @@ def _application_providers(ctx, flutter_sdk_info, mode, outputs, plugins, androi
             bundled_code_assets = outputs.code_assets,
             bundled_data_assets = outputs.transitive_data_assets,
             apple_privacy_manifests = plugins.apple_privacy_manifests,
+            apple_privacy_bundles = plugins.apple_privacy_bundles,
             plugins = plugins.all_plugins,
             apple_plugin_libraries = plugins.apple_plugin_libraries,
             linux_plugin_libraries = plugins.linux_plugin_libraries,

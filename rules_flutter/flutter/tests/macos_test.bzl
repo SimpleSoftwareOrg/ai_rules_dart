@@ -1368,6 +1368,90 @@ def _macos_min_os_comparison_tests(name):
         tests.append(test_name)
     return tests
 
+def _macos_privacy_bundles_target_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    tut = analysistest.target_under_test(env)
+    files = tut[DefaultInfo].files.to_list()
+    asserts.equals(env, 1, len(files), "expected single staged tree artifact: %s" % files)
+    if files:
+        asserts.true(env, files[0].is_directory, "expected TreeArtifact output")
+
+    actions = analysistest.target_actions(env)
+    plist_writes = [a for a in actions if a.mnemonic == "FileWrite"]
+    asserts.equals(env, 3, len(plist_writes))
+    for action in plist_writes:
+        content = getattr(action, "content", "")
+        if content:
+            asserts.true(env, "<key>CFBundlePackageType</key>\n\t<string>BNDL</string>" in content, content)
+            asserts.false(env, "CFBundleExecutable" in content, content)
+
+    stage_actions = [a for a in actions if a.mnemonic == "FlutterMacOSPrivacyManifests"]
+    asserts.equals(env, 1, len(stage_actions))
+    if stage_actions:
+        argv = stage_actions[0].argv
+        for expected_dir in ("CustomCameraPrivacy.bundle", "plugin_a_privacy.bundle", "plugin_a_privacy_2.bundle"):
+            asserts.true(env, expected_dir in argv, "missing %s in staging args: %s" % (expected_dir, argv))
+    return analysistest.end(env)
+
+_macos_privacy_bundles_target_test = analysistest.make(
+    _macos_privacy_bundles_target_test_impl,
+    config_settings = {
+        "//command_line_option:platforms": str(Label("//flutter/platforms:macos_arm64")),
+    },
+)
+
+def _macos_privacy_manifest_bundling_tests(name):
+    m_own = name + "_mac_plugin_a_own/PrivacyInfo.xcprivacy"
+    m_vendored = name + "_mac_plugin_a_vendored/PrivacyInfo.xcprivacy"
+    m_named = name + "_mac_plugin_b_named/PrivacyInfo.xcprivacy"
+    for suffix, out_path in [
+        ("_mac_own_privacy", m_own),
+        ("_mac_vendored_privacy", m_vendored),
+        ("_mac_named_privacy", m_named),
+    ]:
+        write_file(
+            name = name + suffix,
+            out = out_path,
+            content = ["<plist/>"],
+            tags = ["manual"],
+        )
+
+    fake_application(
+        name = name + "_privacy_macos_app_info",
+        debug = False,
+        macho_aot = True,
+        apple_privacy_manifests = [
+            ":" + name + "_mac_own_privacy",
+            ":" + name + "_mac_vendored_privacy",
+            ":" + name + "_mac_named_privacy",
+        ],
+        apple_privacy_bundles = {
+            m_own: "plugin_a:plugin_a_privacy",
+            m_vendored: "plugin_a:plugin_a_privacy",
+            m_named: "plugin_b:CustomCameraPrivacy",
+        },
+        tags = ["manual"],
+    )
+    app_name = name + "_privacy_macos_app"
+    flutter_macos_app(
+        name = app_name,
+        application = ":" + name + "_privacy_macos_app_info",
+        bundle_id = "com.example.privacy.macos",
+        srcs = [
+            "@rules_flutter//flutter/private/runners/macos:AppDelegate.swift",
+            "@rules_flutter//flutter/private/runners/macos:MainFlutterWindow.swift",
+        ],
+        info_plist = "@rules_flutter//flutter/private/runners/macos:Info.plist",
+        entitlements = ":" + name + "_sample_macos_entitlements",
+        engine = ":" + name + "_fake_macos_xcframework",
+        tags = ["manual"],
+    )
+    _macos_privacy_bundles_target_test(
+        name = name + "_privacy_macos_bundles_target",
+        target_under_test = ":__%s_privacy_manifests" % app_name,
+    )
+    return [name + "_privacy_macos_bundles_target"]
+
 def macos_test_suite(name):
     small_unittest_suite(name + "_bundle_id", _t0_test, _t1_test, _t2_test)
     small_unittest_suite(name + "_minimum_os_version", _t3_test)
@@ -1380,7 +1464,8 @@ def macos_test_suite(name):
                      _code_asset_tests(name) +
                      _version_tests(name) +
                      _split_kernel_tests(name) +
-                     _macos_min_os_comparison_tests(name)
+                     _macos_min_os_comparison_tests(name) +
+                     _macos_privacy_manifest_bundling_tests(name)
         ] + ["//flutter/tests/macos_xib_fixture:discovered_menu_xib_test"],
     )
 

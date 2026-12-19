@@ -194,6 +194,25 @@ def _fake_application_impl(ctx):
             package = ctx.attr.plugin_name or lib.label.name,
         ))
 
+    apple_privacy_bundles = []
+    for f in ctx.files.apple_privacy_manifests:
+        rel = f.short_path
+        if ctx.label.package and rel.startswith(ctx.label.package + "/"):
+            rel = rel[len(ctx.label.package) + 1:]
+        spec = ctx.attr.apple_privacy_bundles.get(
+            rel,
+            ctx.attr.apple_privacy_bundles.get(
+                f.owner.name if f.owner else "",
+                ctx.attr.apple_privacy_bundles.get(f.basename, ""),
+            ),
+        )
+        if spec:
+            pkg, sep, bname = spec.partition(":")
+            if not sep:
+                pkg = ctx.attr.plugin_name or "fake_plugin"
+                bname = spec
+            apple_privacy_bundles.append(struct(package = pkg, bundle_name = bname, file = f))
+
     return [FlutterApplicationInfo(
         aot_output = aot_output,
         # The fixture synthesizes its binary (a Mach-O stub or plain text),
@@ -206,6 +225,7 @@ def _fake_application_impl(ctx):
         native_libs = [libs[path] for path in ctx.attr.native_libs],
         bundled_code_assets = struct(directory = _fake_code_asset_dir(ctx), libraries = []),
         apple_privacy_manifests = depset(ctx.files.apple_privacy_manifests),
+        apple_privacy_bundles = depset(apple_privacy_bundles),
         plugins = plugins,
         apple_plugin_libraries = depset(apple_plugin_libs),
         linux_plugin_libraries = depset(),
@@ -224,6 +244,10 @@ fake_application = rule(
         "apple_privacy_manifests": attr.label_list(
             allow_files = True,
             doc = "Privacy manifest files exposed on `FlutterApplicationInfo.apple_privacy_manifests`.",
+        ),
+        "apple_privacy_bundles": attr.string_dict(
+            default = {},
+            doc = "Optional `{file_name_or_basename: '[pkg:]bundle_name'}` exposed on `FlutterApplicationInfo.apple_privacy_bundles`.",
         ),
         "code_asset_dir": attr.bool(
             default = False,

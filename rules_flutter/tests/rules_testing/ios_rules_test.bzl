@@ -1,6 +1,7 @@
 """Direct `rules_testing` analysis tests for iOS rules."""
 
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("@rules_apple//apple:providers.bzl", "AppleResourceInfo")
 load("@rules_testing//lib:analysis_test.bzl", "analysis_test", "test_suite")
 load("@rules_testing//lib:truth.bzl", "matching")
 load(
@@ -186,7 +187,10 @@ def _ios_native_frameworks_gen_test(name):
 
 def _ios_privacy_manifests_gen_test_impl(env, target):
     env.expect.that_target(target).has_provider(DefaultInfo)
+    env.expect.that_target(target).default_outputs().contains_exactly([])
+    env.expect.that_target(target).has_provider(AppleResourceInfo)
     expect_action(env, target, "Symlink")
+    expect_action(env, target, "FileWrite")
 
 def _ios_privacy_manifests_gen_test(name):
     write_file(
