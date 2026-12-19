@@ -1,5 +1,5 @@
-// The AOT `kernel_link` and `analyzer_summary` write the same bytes as the
-// kernel (`.dill`) forms they replaced, for the same inputs.
+// The AOT `kernel_link`, `analyzer_summary`, and `baseline_slice` write the
+// same bytes as the kernel (`.dill`) forms they replaced, for the same inputs.
 import 'dart:convert';
 import 'dart:io';
 
@@ -21,6 +21,8 @@ void main(List<String> args) {
             as Map<String, dynamic>)['module_compiler']
         as String,
   );
+  final String aotBaselineSlice = runfiles.rlocation(args[6]);
+  final String kernelBaselineSlice = runfiles.rlocation(args[7]);
   final String sdkDir = p.dirname(p.dirname(Platform.resolvedExecutable));
   final exe = Platform.isWindows ? '.exe' : '';
   final String dart = Platform.resolvedExecutable;
@@ -163,5 +165,75 @@ void main(List<String> args) {
     final List<int> aotBytes = File(aotOut).readAsBytesSync();
     expect(aotBytes, isNotEmpty);
     expect(aotBytes, File(kernelOut).readAsBytesSync());
+  });
+
+  test('baseline_slice validate and slice outputs equal the kernel form', () {
+    final baselineFile = File(p.join(tmp.path, 'analysis_baseline.json'))
+      ..writeAsStringSync(
+        jsonEncode({
+          'pkg/lib/b.dart': {'UNUSED_IMPORT': 2, 'avoid_print': 1},
+          'pkg/lib/a.dart': {'prefer_const_constructors': 3},
+          'other/lib/c.dart': {'dead_code': 1},
+        }),
+      );
+
+    List<int> runSlice(
+      String runtime,
+      String tool,
+      String name,
+      List<String> extraArgs,
+    ) {
+      final String outPath = p.join(tmp.path, '$name.json');
+      final params = File(p.join(tmp.path, '$name.params'))
+        ..writeAsStringSync(
+          [
+            ...extraArgs,
+            '--config',
+            '//:analysis_config',
+            '--baseline',
+            baselineFile.path,
+            '--baseline-display',
+            'analysis_baseline.json',
+            '--out',
+            outPath,
+          ].join('\n'),
+        );
+      final ProcessResult res = Process.runSync(runtime, [
+        tool,
+        '@${params.path}',
+      ]);
+      expect(res.exitCode, 0, reason: '${res.stdout}\n${res.stderr}');
+      return File(outPath).readAsBytesSync();
+    }
+
+    final List<int> aotValidated = runSlice(
+      aotRuntime,
+      aotBaselineSlice,
+      'aot_validate',
+      ['--validate-only'],
+    );
+    final List<int> kernelValidated = runSlice(
+      dart,
+      kernelBaselineSlice,
+      'kernel_validate',
+      ['--validate-only'],
+    );
+    expect(aotValidated, isNotEmpty);
+    expect(aotValidated, kernelValidated);
+
+    final List<int> aotSliced = runSlice(
+      aotRuntime,
+      aotBaselineSlice,
+      'aot_slice',
+      ['--file', 'pkg/lib/b.dart', '--file', 'pkg/lib/a.dart'],
+    );
+    final List<int> kernelSliced = runSlice(
+      dart,
+      kernelBaselineSlice,
+      'kernel_slice',
+      ['--file', 'pkg/lib/b.dart', '--file', 'pkg/lib/a.dart'],
+    );
+    expect(aotSliced, isNotEmpty);
+    expect(aotSliced, kernelSliced);
   });
 }
