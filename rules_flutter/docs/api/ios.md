@@ -65,6 +65,7 @@ Two tiers of API:
 - [`flutter_apple_plugins_aggregator`](#flutter_apple_plugins_aggregator)
 - [`flutter_ios_framework`](#flutter_ios_framework)
 - [`flutter_ios_simulator_debug_app`](#flutter_ios_simulator_debug_app)
+- [`flutter_ios_store_check_test`](#flutter_ios_store_check_test)
 - [`ios_sim_debug_app`](#ios_sim_debug_app)
 - [`flutter_apple_pin`](#flutter_apple_pin)
 - [`flutter_apple_plugin_library`](#flutter_apple_plugin_library)
@@ -145,6 +146,39 @@ Re-exposes an iOS app built for the simulator in debug (JIT) mode, with the prof
 | --- | --- | --- | --- | --- |
 | `name` | `NAME` | Yes | — | A unique name for this target. |
 | `app` | `LABEL` | Yes | — | The ios_application to rebuild for the simulator in debug. |
+
+## `flutter_ios_store_check_test`
+
+*Test rule*
+
+```starlark
+load("@rules_flutter//flutter:ios.bzl", "flutter_ios_store_check_test")
+```
+
+Checks an iOS app bundle and its source assets for App Store release mistakes.
+
+Inspects the built `.ipa`, `.zip`, or `.app` `Info.plist` and the app's source
+icon and launch-image files, reporting one line per problem:
+
+- `bundle_id`: `CFBundleIdentifier` is missing or starts with `com.example`.
+- `display_name`: `CFBundleDisplayName` and `CFBundleName` are both missing.
+- `version`: `CFBundleShortVersionString` or `CFBundleVersion` is missing (also prints a warning when the version is `1.0` with no own version set).
+- `minimum_os_version`: `MinimumOSVersion` is missing.
+- `app_icon`: no `app_icons` are set, or any PNG matches the Flutter SDK template icons.
+- `icon_size`: an icon PNG's pixel dimensions disagree with its `Contents.json` `size` and `scale`.
+- `launch_image`: any PNG in `LaunchImage.imageset` matches the Flutter SDK template launch image.
+
+The `app` target is built in the caller's configuration and never forced onto a
+device build, so it runs on simulator builds without a signing identity. Pass
+`allow` entries such as `["launch_image"]` to waive individual checks.
+
+### Attributes
+
+| Attribute | Type | Mandatory | Default | Description |
+| --- | --- | --- | --- | --- |
+| `name` | `NAME` | Yes | — | A unique name for this target. |
+| `app` | `LABEL` | Yes | — | The iOS app target under test (a `flutter_ios_app`, `ios_application`, `flutter_ios_simulator_build`, or bundle archive). |
+| `allow` | `STRING_LIST` | No | `[]` | Checks to skip. Supported entries: `app_icon`, `bundle_id`, `display_name`, `icon_size`, `launch_image`, `minimum_os_version`, `version`. |
 
 ## `ios_sim_debug_app`
 

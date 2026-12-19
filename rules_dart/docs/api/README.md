@@ -45,6 +45,7 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_dart/`.
 | `@rules_dart//dart:library_vm_modules` | `bool_flag` | `True` | stable |
 | `@rules_dart//dart:link_modules` | `bool_flag` | `True` | stable |
 | `@rules_dart//dart:refused_dart_libraries` | `refused_dart_libraries_flag` | `[]` | stable |
+| `@rules_dart//dart:test_module_aspect` | `bool_flag` | `False` | experimental |
 | `@rules_dart//dart:test_runner_snapshot` | `bool_flag` | `True` | stable |
 
 ## Symbols
@@ -86,6 +87,7 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_dart/`.
 | [`dart_analyzable_info_with_package`](utils.md#dart_analyzable_info_with_package) | function | `@rules_dart//dart:utils.bzl` | Builds a `DartAnalyzableInfo` for an executable that contributes a package. |
 | [`dart_analyze`](analyze.md#dart_analyze) | aspect | `@rules_dart//dart:analyze.bzl` | Runs `dart analyze` and `dart format` on a Dart target's own files; see `@rules_dart//dart:analyze.bzl`. |
 | [`dart_binary`](defs.md#dart_binary) | macro | `@rules_dart//dart:defs.bzl` | The `dart_binary` rule, a member of its project's package by default. |
+| [`dart_binary_bundle`](defs.md#dart_binary_bundle) | rule | `@rules_dart//dart:defs.bzl` | Assembles a standalone directory containing `bin/<exe>` and `lib/<libraries>` for a `dart_binary`. |
 | [`dart_build_runner`](defs.md#dart_build_runner) | macro | `@rules_dart//dart:defs.bzl` | Builds a Dart package's generated files with the builders in the lock. |
 | [`dart_code_asset`](defs.md#dart_code_asset) | rule | `@rules_dart//dart:defs.bzl` | Binds a native dynamic library — a Bazel-built `cc_shared_library` or a pinned prebuilt file — to a Dart code-asset id, for a `dart_library`'s `code_assets` (or a `dart_test`/`dart_binary`'s). |
 | [`dart_cross_repositories`](repositories.md#dart_cross_repositories) | repository rule | `@rules_dart//dart:repositories.bzl` | Fetch the cross-compilation SDK artifacts (gen_snapshot and dartaotruntime) for a given version, host platform, and target platform |
@@ -109,6 +111,7 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_dart/`.
 | [`dart_test`](defs.md#dart_test) | macro | `@rules_dart//dart:defs.bzl` | The `dart_test` rule, run as `dart test` runs it by default. |
 | [`dart_test_kernel`](utils.md#dart_test_kernel) | rule | `@rules_dart//dart:utils.bzl` | Compiles a test to the kernel that `dart_test` runs under the `package:test` runner, without a runner of its own. |
 | [`dart_test_package`](utils.md#dart_test_package) | rule | `@rules_dart//dart:utils.bzl` | `package:test` as a dependency, carrying the runner built from it. |
+| [`dart_test_runner_binary`](utils.md#dart_test_runner_binary) | executable rule | `@rules_dart//dart:utils.bzl` | A `package:test` runner: `dart_binary` (same attributes) that links the modules `dart_test` links. |
 | [`dart_test_runner_main`](utils.md#dart_test_runner_main) | rule | `@rules_dart//dart:utils.bzl` | Writes the entrypoint the `package:test` runner is compiled from. |
 | [`dart_test_runner_snapshot`](utils.md#dart_test_runner_snapshot) | rule | `@rules_dart//dart:utils.bzl` | Runs one training test under the `package:test` runner and keeps the app-JIT snapshot that run writes. |
 | [`dart_toolchain`](toolchain.md#dart_toolchain) | rule | `@rules_dart//dart:toolchain.bzl` | Defines a Dart SDK toolchain. |

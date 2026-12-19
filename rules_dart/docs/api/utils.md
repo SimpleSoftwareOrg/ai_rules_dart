@@ -13,6 +13,7 @@ construction.
 - [`dart_kernel_module_aspect`](#dart_kernel_module_aspect)
 - [`dart_test_kernel`](#dart_test_kernel)
 - [`dart_test_package`](#dart_test_package)
+- [`dart_test_runner_binary`](#dart_test_runner_binary)
 - [`dart_test_runner_main`](#dart_test_runner_main)
 - [`dart_test_runner_snapshot`](#dart_test_runner_snapshot)
 - [`DartDefinesInfo`](#dartdefinesinfo)
@@ -153,6 +154,41 @@ load("@rules_dart//dart:utils.bzl", "dart_test_package")
 | `library` | `LABEL` | Yes | — | The `package:test` `dart_library`. |
 | `runner` | `LABEL` | Yes | — | A kernel-mode `dart_binary` built from `library`. |
 | `snapshot` | `LABEL` | No | `None` | A `dart_test_runner_snapshot` of `runner`. Its snapshot runs in place of the kernel when one was built. |
+
+## `dart_test_runner_binary`
+
+*Executable rule*
+
+```starlark
+load("@rules_dart//dart:utils.bzl", "dart_test_runner_binary")
+```
+
+A `package:test` runner: `dart_binary` (same attributes) that links the modules `dart_test` links. Build a custom `package:test` runner with it when `//dart:test_module_aspect` is on.
+
+### Attributes
+
+| Attribute | Type | Mandatory | Default | Description |
+| --- | --- | --- | --- | --- |
+| `name` | `NAME` | Yes | — | A unique name for this target. |
+| `main` | `LABEL` | Yes | — | The runner's entrypoint: a `dart_test_runner_main`, or a file with a top-level `main()` that runs `package:test`. |
+| `code_assets` | `LABEL_LIST` | No | `[]` | `dart_code_asset` targets the binary's `@Native` FFI bindings resolve against, besides the code assets its `deps` bring (their packages' build hooks, and their own `code_assets`). The program embeds the mapping, and the libraries ship in runfiles, in one directory resolved relative to the executable. |
+| `code_assets_from_deps` | `BOOLEAN` | No | `True` | Whether to take the native code assets of `deps`: the outputs of their packages' build hooks, and their `code_assets`. Defaults to `True`. Leave this on for a program that runs the packages it depends on. Turn it off for a `dart_binary` used purely as a *build tool* — a code generator, a linter — which imports pub packages for their Dart API but never loads their native libraries: no build hook then runs for it (`drift_dev` depends on `package:sqlite3`, but generating code never calls into libsqlite3). The rule set's own tools set it to `False`. |
+| `compile_mode` | `STRING` | No | `"exe"` | The `dart compile` mode. Determines the output format: - `exe` (default): Self-contained native machine code. No Dart SDK needed at runtime. Best for deployment. - `aot-snapshot`: AOT-compiled snapshot. Requires `dartaotruntime` to execute. Smaller than `exe`. - `kernel`: Dart kernel binary (`.dill`). Requires `dart` to execute. Fastest compilation, useful for development. Compiles as kernel modules linked into one kernel: the entry module against the dependency `.koutline` outlines, then the link. `defines` and the `-D` entries of `dart_compile_flags` are the environment every module of the closure compiles with; code assets ride the entry module's native-assets mapping. A shape the modules cannot take (any other `dart_compile_flags` entry, a dependency with no module, a package at two roots, a source in two targets) fails at analysis, naming the target and the reason. `modular_kernel = False` compiles the whole program with `gen_kernel` instead: only the rule set's own tools do, because the link tool cannot link itself. - `auto`: `kernel` when the `--@rules_dart//dart:auto_binary_mode` setting is `kernel` and the Bazel compilation mode (`-c`) is not `opt`, otherwise `exe`. The setting defaults to `kernel`, so an `auto` binary is a linked kernel behind a native launcher (always: `launcher` is implied) in `fastbuild` and `dbg`, with the fast edit loop of the `kernel` mode, and a native executable in `opt`. A build that wants the native executable everywhere sets `--@rules_dart//dart:auto_binary_mode=exe` (for example in `.bazelrc`), and one target sets `compile_mode = "exe"`. The binary's mode is the resolved one everywhere: the output name, `DartCompileInfo.compile_mode`, `launcher`, and the `kernel` mode's analysis-time refusals apply to an `auto` binary that resolves to `kernel`; the `exe` mode's `split_debug_info` and `link_modules` apply to one that resolves to `exe`. Do not use it for a binary another rule runs by its `.dill` or native executable name (the resolved mode changes the output). - `jit-snapshot`: JIT snapshot with trained profile data. Requires `dart` to execute. Fastest startup after warmup. The program is trained once, with no arguments, at the keyed absolute path for its output (`/tmp/rules_dart_jit-<key>`, where `<key>` is 16 lowercase hex characters of a deterministic digest of the output's root-relative path) used as its working directory and with no `--packages` value, so the snapshot is byte-identical across builds. The snapshot is reproducible only if that training run is deterministic: a program that reads the clock, random numbers, or files outside the build gives a different snapshot each build (see `app_jit_snapshot.dart`). The training runs from a copy of the SDK's `dart`, so the snapshot does not depend on where the SDK is installed or where the build runs. A training waits for the keyed lock up to `--@rules_dart//dart:jit_snapshot_lock_timeout` seconds (default 300), printing the holder's PID while it waits; when the keyed training path is blocked by an entry another user owns, or the lock stays held past the deadline, the action fails and names the entry rather than training elsewhere under the same action key; `--@rules_dart//dart:jit_snapshot_fallback=true` allows the non-reproducible private-scratch fallback instead. A fallback-trained snapshot stays cached under the same action key (in the local action cache and the output tree) until `bazel clean`, so a build after the host is fixed keeps the fallback bytes. With the flag on, both snapshot actions carry `no-cache`, so they are never uploaded to or served from a disk or remote cache. `exe` and `aot-snapshot` compile from sources with `link_modules = False`: the whole-program front end reads every transitive `.dart` file, then `dart compile` runs, whatever `modular_kernel` says. Per-library modules are compiled against the JIT platform, so the source path keeps the AOT answers to `dart.library.*`. By default (`link_modules = True`; `link_modules = False`, or `--@rules_dart//dart:link_modules=false` for every binary, compiles from sources) they take the per-library kernel modules joined into one kernel instead, when the target is eligible for modular compilation (the `kernel` mode's rules, plus `dart.vm.product` true and not the `dbg` compilation mode): a body edit in one library recompiles that module only, then the whole-program steps (tree shaking, `gen_snapshot`) run over the joined kernel and no `.dart` source is an input of them. An ineligible target takes the source path silently. A linking binary also runs a validation that refuses a closure using `dart:mirrors` or `dart.library.mirrors` (see `link_modules`). `jit-snapshot` always compiles from sources. |
+| `dart_compile_flags` | `STRING_LIST` | No | `[]` | Extra compiler flags, appended after the compilation-mode defaults so they can override them (e.g., `--extra-gen-snapshot-options=--optimization_level=3`). Each flag goes to the stage that consumes it. A source entrypoint is first compiled to a kernel by `gen_kernel`, the Dart front end, and then by `dart compile`. The front end takes these flags, so they go to `gen_kernel`: - `--enable-experiment=<name>`, or `--enable-experiment <name>` - `-D<KEY=VALUE>`, `--define=<KEY=VALUE>`, or `-D <KEY=VALUE>`, `--define <KEY=VALUE>` - `--enable-asserts` Every other flag goes to `dart compile`. In the `kernel` mode a `-D` entry is a define of the closure's modules, and any other entry fails the build: a module compile takes no other front-end flag (set `modular_kernel = False` to pass them to `gen_kernel`). For a pre-built kernel, all flags go to `dart compile`. The `jit-snapshot` mode takes no `dart compile` flags, so any other flag there is an error. A comma-containing `-D`/`--define` value takes the same comma-safe path as `defines`: the compile runs the toolchain's patched `gen_kernel` snapshot. |
+| `data` | `LABEL_LIST` | No | `[]` | Additional files needed at runtime. These are added to runfiles so they can be found via the runfiles tree when using `bazel run`. |
+| `defines` | `STRING_LIST` | No | `[]` | Dart environment declarations (`key=value`) of the runner, as on `dart_binary`: each becomes a `-Dkey=value` flag. |
+| `deps` | `LABEL_LIST` | No | `[]` | `dart_library` targets the runner depends on (`package:test`), as for `dart_binary`. With `//dart:test_module_aspect` on, it links their test modules, the ones its tests link. |
+| `language_version` | `STRING` | No | `""` | Dart language version of the package this executable is part of, in `<major>.<minor>` form. Emitted as the package's `languageVersion` in the generated `package_config.json`, so the entrypoint compiles, analyzes and is format-checked at it. For an executable whose Bazel package has no `dart_library` to state it. Must equal the version a `dart_library` of the same package states. Set this or `package`, not both. |
+| `launcher` | `BOOLEAN` | No | `False` | Whether `compile_mode = "kernel"` (an `auto` binary that resolves to `kernel` always does) also emits a native launcher executable as `DefaultInfo.executable` so the target can be invoked directly with `bazel run` or `ctx.executable`, while `DartCompileInfo.executable` continues to carry the compiled `.dill` kernel for rules that run it on their own VM. |
+| `link_modules` | `BOOLEAN` | No | `True` | Whether `compile_mode` `exe` and `aot-snapshot` link per-library kernel modules instead of compiling from sources. On by default; `--@rules_dart//dart:link_modules=false` turns it off for every binary. On, an eligible target (the rules of `modular_kernel`: no `dart_compile_flags` or `code_assets`, no package split, not the `dbg` compilation mode, `dart.vm.product` true) compiles each library to a module, links them, and runs the whole-program steps over the linked kernel with no `.dart` source as an input: a body edit recompiles one module. An ineligible target silently takes the source path, as `kernel` mode does. Modules compile against the JIT platform and a module compile has no AOT target at SDK 3.13.5. Of every `dart.library.*` key, only `dart.library.mirrors` differs (true on the JIT VM, false in AOT), so a linked binary would answer it wrongly. Building a linking `exe` or `aot-snapshot` target therefore runs one validation action over every `.dart` file of the dependency closure, other repositories' packages included. It fails with one `<path>:<line>: <what>` line per `import` or `export` of `dart:mirrors`, per `dart.library.mirrors` key of an `if (...)` configuration, and per `bool.fromEnvironment` call naming it; comments are skipped. A name built at run time is out of reach. Set `link_modules = False` on the target to compile such a closure from sources. |
+| `modular_kernel` | `BOOLEAN` | No | `True` | Internal. Whether `compile_mode = "kernel"` compiles as kernel modules linked into one kernel (`exe` and `aot-snapshot` compile from sources unless `link_modules = True` opts them in, see `compile_mode`). `True` by default; a shape the modules cannot take then fails the build, naming the reason. `False` compiles the whole program from sources with `gen_kernel`: only the rule set's own tools do, because the link tool cannot link itself. |
+| `package` | `LABEL` | No | `None` | A `dart_package_metadata` declaring this Dart package's `package_name` and `language_version`. Mutually exclusive with the inline `package_name` / `language_version` attributes: set `package` to state those facts once for every rule building this package, or set them inline, but never both. Referencing a target is what lets rules in *different* BUILD files share one declaration, which a macro cannot do. |
+| `package_name` | `STRING` | No | `""` | The Dart package this executable is part of. Optional: set it (or `language_version`, or `package`) only to make this target a member of a package rooted at its Bazel package directory, as a `dart_library` there would be; left unset, the target contributes no package and its entrypoint takes the version of the package whose root contains it. Defaults to the last component of the Bazel package path when only `language_version` is set. Must agree with every package in `deps` that shares its name or root. Set this or `package`, not both. |
+| `record_use` | `BOOLEAN` | No | `False` | Record the uses of `@RecordUse` definitions (`package:meta`) as `<name>.recorded_uses.json`, provided as `DartRecordedUsesInfo` for `dart_link_hook`. In the `exe` and `aot-snapshot` modes the compiler records them as it tree-shakes. The `kernel` and `jit-snapshot` modes do not tree-shake, so nothing is recorded and the file is the empty JSON object `{}` (`kind = "empty"`). |
+| `snapshot_launcher` | `BOOLEAN` | No | `True` | Whether `aot-snapshot` and `jit-snapshot` also emit a run launcher as `DefaultInfo.executable`. On by default. Turn it off only for a build-time tool that executes its raw snapshot directly through `dartaotruntime` or `dart` (for example rules_dart's own `kernel_link` worker), where the raw file must stay the executable. |
+| `split_debug_info` | `BOOLEAN` | No | `False` | Whether to compile with `--save-debugging-info` and `--dwarf-stack-traces` and declare a separate DWARF symbols file. Only `compile_mode = "exe"` and `compile_mode = "aot-snapshot"` support it; setting it on `kernel` or `jit-snapshot` fails analysis naming `compile_mode`. The symbols file is `<name>.debug` and is exposed through the `debug_info` output group (and `DefaultInfo.files`). Off by default, so no extra file is produced. |
+| `srcs` | `LABEL_LIST` | No | `[]` | Additional Dart source files that are part of this binary's package but not reachable via `deps`. |
+| `use_compile_wrapper` | `BOOLEAN` | No | `True` | Whether the `exe`, `aot-snapshot`, `jit-snapshot` and `gen_kernel` actions run the prebuilt AOT snapshot of the compile wrapper. When off they run the wrapper from source. Only `//dart/private/tools:compile_wrapper`, the snapshot itself, turns it off, because it cannot be built by itself; it also skips the layering-check tool, itself compiled through the snapshot. |
 
 ## `dart_test_runner_main`
 
@@ -1580,7 +1616,7 @@ A struct with those fields.
 ```starlark
 load("@rules_dart//dart:utils.bzl", "kernel_module_options")
 
-kernel_module_options(defines, droppable, check_imports = False, target_label = None, own_packages = (), direct_packages = (), define_file = None, native_assets = None, refused_libraries = ())
+kernel_module_options(defines, droppable, check_imports = False, target_label = None, own_packages = (), direct_packages = (), define_file = None, native_assets = None, refused_libraries = (), env_keys = None)
 ```
 
 How a module compile treats its sources.
@@ -1598,6 +1634,7 @@ How a module compile treats its sources.
 | `define_file` | No | `None` | A File of `-DKEY=VALUE` lines whose defines go before `defines` (a Flutter app's `dart_defines`), or None. |
 | `native_assets` | No | `None` | The native-assets mapping (`native_assets.yaml`) an executable's entry module embeds, or None. Only an entry (`droppable` False) takes one. |
 | `refused_libraries` | No | `()` | The `dart:` libraries (`//dart:refused_dart_libraries`) the import check refuses in the module's own sources. |
+| `env_keys` | No | `None` | Experimental. Optional list/tuple of allowed Dart environment keys when checked at compile time, or None when unchecked (`*`). |
 
 ### Returns
 
@@ -1766,7 +1803,7 @@ A `DartKernelInfo`.
 ```starlark
 load("@rules_dart//dart:utils.bzl", "library_kernel_options")
 
-library_kernel_options(opaque, rule_deps = None, unused_inputs = False, non_standalone = False)
+library_kernel_options(opaque, rule_deps = None, unused_inputs = False, non_standalone = False, test_vm = False, env_keys = ["*"])
 ```
 
 How `library_kernel_info()` reaches the module's dependencies.
@@ -1779,6 +1816,8 @@ How `library_kernel_info()` reaches the module's dependencies.
 | `rule_deps` | No | `None` | Optional list of dependency targets (defaults to `ctx.attr.deps`). |
 | `unused_inputs` | No | `False` | Whether `kernel_module_action` writes an unused-inputs list. True when the caller registers the action once (the `dart_library` rule compiles its own module); False in the aspect's fallback compile, where several evaluations register it. |
 | `non_standalone` | No | `False` | True when the target carries the `no-dart-analyze` tag. The aspect computes this from its host; the rule passes nothing. |
+| `test_vm` | No | `False` | True for a test's module (`dart_test_module_aspect`): it compiles against the dependencies' test modules and its outputs sit under `_test_vm/`, beside the library's own module. |
+| `env_keys` | No | `["*"]` | Experimental. Declared `env_keys` of the library (`["*"]` when unchecked). |
 
 ### Returns
 
@@ -1995,7 +2034,7 @@ The URI string, e.g. `org-dartlang-root:///pkg/a`.
 ```starlark
 load("@rules_dart//dart:utils.bzl", "native_assets_manifest")
 
-native_assets_manifest(ctx, assets, target, name, style = "relative", relative_to = None, lib_dir = "", runfiles_prefix = "", bundle = True, bundle_path = None, format = "dart", bundle_hook_libraries_only = False)
+native_assets_manifest(ctx, assets, target, name, style = "relative", relative_to = None, relative_to_bundle = None, lib_dir = "", runfiles_prefix = "", bundle = True, bundle_path = None, format = "dart", bundle_hook_libraries_only = False)
 ```
 
 Writes an app's native-assets manifest and bundles its libraries.
@@ -2015,6 +2054,7 @@ own `KernelAssets`), and copies each bundled library into one directory.
 | `name` | Yes | — | Prefix of the declared outputs. |
 | `style` | No | `"relative"` | How the manifest names a bundled library: `relative` (to `relative_to`), `basename` (the loader finds it by name, as a Flutter app's are), `runfiles` (`runfiles_prefix` + its path in the bundle) or `framework` (an Apple framework). |
 | `relative_to` | No | `None` | Directory (exec path) a `relative` path starts from. |
+| `relative_to_bundle` | No | `None` | Subdirectory inside `bundle_dir` used as `relative_to` when `relative_to` is omitted and `bundle` is True. |
 | `lib_dir` | No | `""` | Subdirectory of the bundle the libraries go to. |
 | `runfiles_prefix` | No | `""` | Prefix of a `runfiles` path. |
 | `bundle` | No | `True` | Whether to copy the libraries (into `<name>.native_assets/`). |

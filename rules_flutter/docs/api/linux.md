@@ -57,6 +57,10 @@ Output directory structure:
         flutter_assets/          (fonts, images, shaders, asset manifest)
         icudtl.dat               (ICU internationalization data)
 
+Run the compiled app directly on a Linux host with:
+    bazel run //:my_linux_app -- --some-app-argument
+Use `args = [...]` on the target for default CLI arguments, or `flutter_dev` for hot reload.
+
 Cross-compilation: build from macOS/Windows for Linux with:
     bazel build //target --platforms=@rules_flutter//flutter/platforms:linux_x64
 
@@ -135,7 +139,7 @@ Generates the C++ native plugin registrant (.cc and .h) for Linux.
 ```starlark
 load("@rules_flutter//flutter:linux.bzl", "flutter_linux_app")
 
-flutter_linux_app(name, application, app_name = None, gtk_app_id = "com.example.flutter", window_title = None, **kwargs)
+flutter_linux_app(name, application, app_name = None, gtk_app_id = "com.example.flutter", window_title = None, generated_registrant = True, **kwargs)
 ```
 
 Builds a Flutter Linux application directory from a flutter_application target.
@@ -156,6 +160,7 @@ runner template from rules_flutter.
 | `app_name` | No | `None` | Bundle/binary name (defaults to target name). The bundle is `<name>/<app_name>/` in the package's output directory. |
 | `gtk_app_id` | No | `"com.example.flutter"` | GTK application identifier (default "com.example.flutter"). |
 | `window_title` | No | `None` | Title of the window (defaults to `app_name`, then the target name). Used by the built-in runner; a `linux/runner/` from `flutter create` sets its own title in `my_application.cc`. |
+| `generated_registrant` | No | `True` | Generate the plugin registrant (`flutter/generated_plugin_registrant.cc` and `.h`) from the plugins of `application`, as `flutter pub get` would write it (default). A committed `linux/flutter/generated_plugin_registrant.*` is then not used, so a stale one cannot leave a plugin unregistered. `False` compiles the committed pair instead, for one edited by hand; the registrant check fails the build if it misses a plugin. |
 | `**kwargs` | No | — | Passed through to flutter_linux_bundle. |
 
 ### Attributes forwarded via `**kwargs`

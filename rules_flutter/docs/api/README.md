@@ -107,6 +107,7 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_flutter/`.
 | [`flutter_ios_simulator_build`](ios.md#flutter_ios_simulator_build) | macro | `@rules_flutter//flutter:ios.bzl` | Builds iOS apps for the simulator in debug mode, whatever `-c` says. |
 | [`flutter_ios_simulator_build_test`](ios.md#flutter_ios_simulator_build_test) | macro | `@rules_flutter//flutter:ios.bzl` | A build test of iOS simulator apps, built with `-c dbg`. |
 | [`flutter_ios_simulator_debug_app`](ios.md#flutter_ios_simulator_debug_app) | rule | `@rules_flutter//flutter:ios.bzl` | Re-exposes an iOS app built for the simulator in debug (JIT) mode, with the profile build setting cleared. |
+| [`flutter_ios_store_check_test`](ios.md#flutter_ios_store_check_test) | test rule | `@rules_flutter//flutter:ios.bzl` | Checks an iOS app bundle and its source assets for App Store release mistakes. |
 | [`flutter_ios_xcframeworks`](ios.md#flutter_ios_xcframeworks) | macro (experimental) | `@rules_flutter//flutter:ios.bzl` | Builds the xcframework set an existing Xcode app links (add-to-app). |
 | [`flutter_kernel_compile_action`](utils.md#flutter_kernel_compile_action) | function | `@rules_flutter//flutter:utils.bzl` | Creates a Flutter kernel compilation action. |
 | [`flutter_kernel_compile_tools`](utils.md#flutter_kernel_compile_tools) | function | `@rules_flutter//flutter:utils.bzl` | Resolves the tool Files a `flutter_kernel_compile_action` call needs. |

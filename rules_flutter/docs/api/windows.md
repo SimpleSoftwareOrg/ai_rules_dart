@@ -54,6 +54,10 @@ Output directory structure:
         flutter_assets/      (fonts, images, shaders, asset manifest)
         icudtl.dat           (ICU internationalization data)
 
+Run the compiled app directly on a Windows host with:
+    bazel run //:my_windows_app -- --some-app-argument
+Use `args = [...]` on the target for default CLI arguments, or `flutter_dev` for hot reload.
+
 Cross-compilation (debug only): build from macOS/Linux for Windows with:
     bazel build //target -c dbg --platforms=@rules_flutter//flutter/platforms:windows_x64
 
@@ -127,7 +131,7 @@ Generates the C++ native plugin registrant (.cc and .h) for Windows.
 ```starlark
 load("@rules_flutter//flutter:windows.bzl", "flutter_windows_app")
 
-flutter_windows_app(name, application, app_name = None, **kwargs)
+flutter_windows_app(name, application, app_name = None, generated_registrant = True, **kwargs)
 ```
 
 Builds a Flutter Windows application directory from a flutter_application target.
@@ -146,6 +150,7 @@ runner template from rules_flutter.
 | `name` | Yes | — | Target name (Bazel identifier). |
 | `application` | Yes | — | A flutter_application target (required). |
 | `app_name` | No | `None` | Bundle/binary name (defaults to target name). The bundle is `<name>/<app_name>/` in the package's output directory. |
+| `generated_registrant` | No | `True` | Generate the plugin registrant (`flutter/generated_plugin_registrant.cc` and `.h`) from the plugins of `application`, as `flutter pub get` would write it (default). A committed `windows/flutter/generated_plugin_registrant.*` is then not used, so a stale one cannot leave a plugin unregistered. `False` compiles the committed pair instead, for one edited by hand; the registrant check fails the build if it misses a plugin. |
 | `**kwargs` | No | — | Passed through to flutter_windows_bundle. |
 
 ### Attributes forwarded via `**kwargs`

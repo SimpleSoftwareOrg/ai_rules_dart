@@ -10,6 +10,7 @@ Load this file from your BUILD files to access the following rules:
 - `dart_package_metadata`: Declares a Dart package's name and language version once, for every rule that builds part of it.
 - `dart_source_set`: Assembles Dart sources (hand-written + generated) into one directory.
 - `dart_binary`: Compiles a Dart application (`exe`, `aot-snapshot`, `kernel`, `jit-snapshot`, or `auto`, which picks `exe` or `kernel` from the `//dart:auto_binary_mode` setting).
+- `dart_binary_bundle`: Packages a `dart_binary` into a standalone folder with `bin/<exe>` and `lib/<libraries>` (and optional `share/<data>`).
 - `dart_test`: Runs a Dart test file using the Dart VM.
 - `dart_analysis_options`: An `analysis_options.yaml` plus the packages its `include:` directives resolve against.
 - `dart_analysis_config`: Lists every `dart_analysis_options` for the `dart_analyze` aspect (`//dart:analyze.bzl`), which runs `dart analyze` and the `dart format` check under `bazel test`.
@@ -29,6 +30,7 @@ Load this file from your BUILD files to access the following rules:
 - [`dart_analysis_config`](#dart_analysis_config)
 - [`dart_analysis_options`](#dart_analysis_options)
 - [`dart_analysis_test`](#dart_analysis_test)
+- [`dart_binary_bundle`](#dart_binary_bundle)
 - [`dart_code_asset`](#dart_code_asset)
 - [`dart_fix`](#dart_fix)
 - [`dart_format`](#dart_format)
@@ -141,6 +143,24 @@ dart_analysis_test(
 | --- | --- | --- | --- | --- |
 | `name` | `NAME` | Yes | — | A unique name for this target. |
 | `targets` | `LABEL_LIST` | Yes | — | The Dart targets to check. Each gets both checks — analysis and the format check — less any its `no-dart-analyze` or `no-dart-format` tag removes. |
+
+## `dart_binary_bundle`
+
+*Rule*
+
+```starlark
+load("@rules_dart//dart:defs.bzl", "dart_binary_bundle")
+```
+
+Assembles a standalone directory containing `bin/<exe>` and `lib/<libraries>` for a `dart_binary`.
+
+### Attributes
+
+| Attribute | Type | Mandatory | Default | Description |
+| --- | --- | --- | --- | --- |
+| `name` | `NAME` | Yes | — | A unique name for this target. |
+| `binary` | `LABEL` | Yes | — | The `dart_binary` target to bundle into `bin/` and `lib/`. |
+| `include_data` | `BOOLEAN` | No | `False` | Whether to copy `binary`'s runtime `data` files under `share/<path>`. Defaults to `False`. |
 
 ## `dart_code_asset`
 
@@ -513,6 +533,7 @@ Forwards keyword arguments to `dart_library`.
 | `code_assets` | `LABEL_LIST` | No | `[]` | Native code assets this package owns (see the `dart_code_asset` rule): Bazel-built libraries, for a package whose native code Bazel builds rather than a build hook. Assets declared here propagate to every `dart_binary`/`dart_test` that depends on this library, directly or transitively, exactly like the code assets of a build hook. Each `asset_id` must be namespaced to this library's `package_name`. |
 | `data` | `LABEL_LIST` | No | `[]` | Files this package ships outside `lib/` that a program reads at run time or a tool finds by walking the package root: `pubspec.yaml`, `LICENSE`, a `hook/` script, an asset directory a pubspec declares. They ride `DefaultInfo.runfiles` of this library and of every `dart_binary`/`dart_test` that reaches it through `deps`, and `DartInfo.transitive_package_files` carries their closure. They are never in `DefaultInfo.files`, never in `DartInfo.transitive_resources`, and never in any action's inputs, so a package that ships one compiles, analyzes and generates byte-identically to one that does not. `.dart` files belong in `srcs`; files under `lib/` that are not compiled belong in `resources`. |
 | `deps` | `LABEL_LIST` | No | `[]` | Other `dart_library` targets this library depends on. Their sources and package metadata are propagated transitively. |
+| `env_keys` | `STRING_LIST` | No | `["*"]` | Dart environment keys (`String.fromEnvironment`, `int.fromEnvironment`, `bool.fromEnvironment`, `bool.hasEnvironment`) that this library and its transitive dependencies read; `"*"` (the default) means unknown and keeps every executable define. Generated pub spokes populate this automatically from a static scan of `lib/**/*.dart` closed over their dependencies. When `"*"` is omitted, `read_env` trims executable `defines` to only keys listed here, compilation fails if the module reads any other key, and analysis fails if a dependency's `env_keys` (or its `"*"`) are not all listed here. |
 | `hook_data` | `LABEL_LIST` | No | `[]` | Files outside the package that the build hook reads, such as a source file a user define names. `pub.from_lock(hook_data = ...)` sets it for pub packages. |
 | `hook_network` | `BOOLEAN` | No | `False` | Let this package's build hook use the network. Off by default: a hook that downloads at build time fails with a message naming the package. `pub.from_lock(hook_network = [...])` sets it. |
 | `hook_pubspec` | `STRING` | No | `""` | Exec-root-relative path of the `pubspec.yaml` the user defines come from. The hook resolves relative paths in them against its directory, as in a stock build. |
