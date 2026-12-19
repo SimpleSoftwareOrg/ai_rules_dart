@@ -632,6 +632,38 @@ final void Function()? _compaction = lookUpHeapCompaction(
   DynamicLibrary.executable(),
 );
 
+/// The share of a worker's memory (`VmRSS + VmSwap`) in swap above which
+/// [compactHeap] leaves the heap alone. A judgement call, not a measurement.
+const double swapSkipShare = 0.25;
+
+/// Whether [status], the text of a Linux `/proc/<pid>/status`, shows more
+/// than [swapSkipShare] of the process's memory in swap. False when either
+/// field is missing.
+bool swappedOut(String status) {
+  final int? rss = _statusKb(status, 'VmRSS');
+  final int? swap = _statusKb(status, 'VmSwap');
+  if (rss == null || swap == null) return false;
+  return swap > (rss + swap) * swapSkipShare;
+}
+
+int? _statusKb(String status, String field) {
+  final Match? match = RegExp(
+    '^$field:\\s+(\\d+) kB',
+    multiLine: true,
+  ).firstMatch(status);
+  return match == null ? null : int.parse(match.group(1)!);
+}
+
+String _procStatus() {
+  try {
+    return File('/proc/self/status').readAsStringSync();
+  } on FileSystemException {
+    return '';
+  }
+}
+
+var _skipReported = false;
+
 /// Has the VM run a compacting collection and give back the pages it empties.
 ///
 /// A worker that went idle keeps every heap page its last request touched: a
@@ -646,12 +678,26 @@ final void Function()? _compaction = lookUpHeapCompaction(
 /// the VM can collect there as it does inside any other native call.
 /// `dartaotruntime` and `dart` export the function on Linux and macOS (every
 /// supported SDK); where the runtime does not export it (Windows), this does
-/// nothing and prints nothing. With [report] it writes
+/// nothing and prints nothing.
+///
+/// On Linux it skips the compaction while [swappedOut] holds for the worker's
+/// `/proc/self/status`: compacting a heap that is largely in swap reads it all
+/// back into memory, and a request that arrives meanwhile waits seconds.
+///
+/// With [report] it writes
 /// `idle-compact: rss <before> -> <after> MB in <ms> ms` to stderr, the
-/// worker's log, as the `--worker-timing` lines do.
+/// worker's log, as the `--worker-timing` lines do, and the first skip for
+/// swap as `idle-compact: skipped, heap in swap`.
 void compactHeap({bool report = false}) {
   final void Function()? compact = _compaction;
   if (compact == null) return;
+  if (Platform.isLinux && swappedOut(_procStatus())) {
+    if (report && !_skipReported) {
+      _skipReported = true;
+      stderr.writeln('idle-compact: skipped, heap in swap');
+    }
+    return;
+  }
   if (!report) {
     compact();
     return;
