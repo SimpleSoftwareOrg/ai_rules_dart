@@ -24,6 +24,7 @@ load("//flutter/private:flutter_aot_target.bzl", "flutter_aot_target")
 load("//flutter/private:flutter_kernel_target.bzl", "flutter_kernel_target")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 load(":android_app_stub.bzl", "stub_android_app")
+load(":aot_kernel_inspect.bzl", "AotKernelInspectInfo", "aot_kernel_inspect_aspect")
 
 visibility(["//flutter/tests/..."])
 
@@ -120,7 +121,10 @@ def _unit_aot_flags_test_impl(ctx):
 _unit_aot_flags_test = unittest.make(_unit_aot_flags_test_impl)
 
 def _kernel_compile_action(env):
+    target = analysistest.target_under_test(env)
     actions = [a for a in analysistest.target_actions(env) if a.mnemonic == "FlutterKernelCompile"]
+    if not actions and AotKernelInspectInfo in target:
+        actions = [a for a in target[AotKernelInspectInfo].kernel_actions if a.mnemonic == "FlutterKernelCompile"]
     asserts.equals(env, 1, len(actions), "expected one FlutterKernelCompile action, got %s" % ([a.mnemonic for a in analysistest.target_actions(env)],))
     return actions[0] if actions else None
 
@@ -206,6 +210,7 @@ _release_android_test = analysistest.make(
     _aot_kernel_with_os_test_impl,
     attrs = {"expected_os": attr.string(mandatory = True)},
     config_settings = _OPT_ANDROID,
+    extra_target_under_test_aspects = [aot_kernel_inspect_aspect],
 )
 _profile_linux_test = analysistest.make(
     _aot_kernel_with_os_test_impl,
