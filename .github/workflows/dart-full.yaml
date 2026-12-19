@@ -469,7 +469,7 @@ jobs:
                 echo "darwin-scoped tests ($(wc -l <"$logdir/$slug.targets" | tr -d ' ')):" &&
                 cat "$logdir/$slug.targets" &&
                 [ -s "$logdir/$slug.targets" ] &&
-                bazel --output_base="$outbasedir/$slug" test --test_output=errors --target_pattern_file="$logdir/$slug.targets"
+                bazel --output_base="$outbasedir/$slug" test --test_output=errors --skip_incompatible_explicit_targets --target_pattern_file="$logdir/$slug.targets"
               elif [ -f "$ws/$folder/e2e.yaml" ]; then
                 cd "$ws/tools" &&
                 bazel --output_base="$outbasedir/$slug" run //e2e_runner:e2e_runner -- --workspace="../$folder" --bazel=bazel
