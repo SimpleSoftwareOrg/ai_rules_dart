@@ -1202,6 +1202,75 @@ def _unused_inputs_wiring_test_impl(ctx):
         "unused_inputs = True reports own sources for the used-input check",
     )
 
+    # list_closure = True writes <output>.closure when unused_inputs = True, and keeps own records in argv.
+    def _isolated_args():
+        items = []
+
+        def _add_all_isolated(*a, **kw):
+            if "before_each" in kw:
+                values = a[0].to_list() if type(a[0]) == "depset" else list(a[0])
+                if values:
+                    items.append((kw["before_each"], values))
+
+        return struct(
+            items = items,
+            use_param_file = lambda *_a, **_kw: None,
+            set_param_file_format = lambda *_a, **_kw: None,
+            add = lambda *_a: items.append(_a),
+            add_all = _add_all_isolated,
+        )
+
+    writes = []
+    fake_actions_with_write = struct(
+        declare_file = _declare_file,
+        write = lambda output = None, content = None, **_kw: writes.append((output, content)),
+        args = _isolated_args,
+        run = lambda **kw: runs.append(kw),
+    )
+    fake_ctx_with_write = struct(
+        label = fake_ctx.label,
+        attr = fake_ctx.attr,
+        rule = fake_ctx.rule,
+        bin_dir = fake_ctx.bin_dir,
+        executable = fake_ctx.executable,
+        toolchains = fake_ctx.toolchains,
+        actions = fake_actions_with_write,
+    )
+    for unused in [True, False]:
+        writes.clear()
+        runs.clear()
+        kernel_module_action(
+            ctx = fake_ctx_with_write,
+            tools = fake_tools,
+            inputs = kernel_module_inputs(
+                sources = [struct(uri = "package:a/a.dart", file = _declare_file("a.dart"))],
+                packages = ([_pkg("a", "pkg/a", "3.9")], depset([_pkg("b", "pkg/b", "")])),
+                dep_kmods = depset([_declare_file("b.koutline")]),
+                list_closure = True,
+            ),
+            outputs = kernel_module_outputs(
+                output = _declare_file("manual_target.kmod"),
+                unused_inputs = unused,
+            ),
+            options = kernel_module_options(defines = [], droppable = False),
+            compile = kernel_compile_settings(),
+        )
+        closure_writes = [w for w in writes if w[0].basename.endswith(".closure")]
+        flags = [a[0] for a in runs[0]["arguments"][1].items]
+        if unused:
+            asserts.equals(env, 1, len(closure_writes), "list_closure + unused_inputs writes .closure file")
+            asserts.equals(env, "manual_target.kmod.closure", closure_writes[0][0].basename)
+            asserts.true(env, "--closure-file" in flags, "--closure-file is passed when list_closure + unused_inputs")
+            asserts.false(env, "--input-kmod" in flags, "--input-kmod moves out of argv into .closure")
+            asserts.true(env, closure_writes[0][0] in runs[0]["inputs"].to_list(), ".closure is a direct input")
+            closure_flags = [a[0] for a in closure_writes[0][1].items]
+            asserts.true(env, "--record" in closure_flags, "closure file holds transitive --record")
+            asserts.true(env, "--input-kmod" in closure_flags, "closure file holds --input-kmod")
+        else:
+            asserts.equals(env, 0, len(closure_writes), "without unused_inputs, no .closure file is written")
+            asserts.false(env, "--closure-file" in flags, "without unused_inputs, --closure-file is omitted")
+            asserts.true(env, "--input-kmod" in flags, "without unused_inputs, --input-kmod stays in argv")
+
     runs.clear()
     added.clear()
     _compile()
@@ -1279,6 +1348,89 @@ def _embed_sources_wiring_test_impl(ctx):
     )
     return unittest.end(env)
 
+def _closure_file_fallback_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    def _run_case(closure_file_supported):
+        writes = []
+        runs = []
+
+        def _declare_file(name, sibling = None):  # buildifier: disable=unused-variable
+            return struct(basename = name, path = "out/" + name, short_path = name)
+
+        def _args():
+            items = []
+            return struct(
+                items = items,
+                use_param_file = lambda *_a, **_kw: None,
+                set_param_file_format = lambda *_a, **_kw: None,
+                add = lambda *a: items.append(a),
+                add_all = lambda *a, **kw: items.append((a, kw)),
+            )
+
+        fake_ctx = struct(
+            label = struct(name = "lib", package = "dart/tests/foo"),
+            attr = struct(tags = ["manual"], _kernel_link = None),
+            rule = struct(attr = struct(tags = ["manual"])),
+            bin_dir = struct(path = "bazel-out/k8-fastbuild/bin"),
+            executable = struct(_kernel_link = _declare_file("kernel_link.dill")),
+            toolchains = {},
+            actions = struct(
+                declare_file = _declare_file,
+                write = lambda *a, **kw: writes.append((a, kw)),
+                args = _args,
+                run = lambda **kw: runs.append(kw),
+            ),
+        )
+        fake_tools = struct(
+            dartaotruntime = _declare_file("dartaotruntime"),
+            module_compiler = _declare_file("module_compiler.aot"),
+            platform_dill = _declare_file("vm_platform_strong.dill"),
+            version = "3.11.0",
+            closure_file = closure_file_supported,
+        )
+        own = _pkg("own", "pkg/own", "3.9")
+        trans = _pkg("trans", "pkg/trans", "3.9")
+        dep_kmod = _declare_file("dep.kmod")
+        kernel_module_action(
+            ctx = fake_ctx,
+            tools = fake_tools,
+            inputs = kernel_module_inputs(
+                sources = [struct(uri = "package:own/own.dart", file = _declare_file("own.dart"))],
+                packages = (depset([own]), depset([trans])),
+                dep_kmods = depset([dep_kmod]),
+                list_closure = True,
+            ),
+            outputs = kernel_module_outputs(
+                output = _declare_file("lib.kmod"),
+                unused_inputs = True,
+            ),
+            options = kernel_module_options(defines = [], droppable = False),
+            compile = kernel_compile_settings(),
+        )
+        return runs[0]["arguments"][1].items, writes, runs
+
+    added_off, writes_off, runs_off = _run_case(False)
+    flags_off = [a[0] for a in added_off if type(a[0]) == "string"]
+    all_before_each_off = [a[1].get("before_each") for a in added_off if len(a) == 2 and type(a[1]) == "dict"]
+    asserts.false(env, "--closure-file" in flags_off, "closure_file = False omits --closure-file")
+    asserts.true(env, "--input-kmod" in all_before_each_off, "closure_file = False keeps --input-kmod inline")
+    asserts.equals(env, 0, len(writes_off), "closure_file = False writes no .closure file")
+    asserts.true(env, runs_off[0]["unused_inputs_list"] != None, "closure_file = False keeps unused_inputs_list")
+
+    added_on, writes_on, runs_on = _run_case(True)
+    flags_on = [a[0] for a in added_on if type(a[0]) == "string"]
+    all_before_each_on = [a[1].get("before_each") for a in added_on if len(a) == 2 and type(a[1]) == "dict"]
+    closure_before_each = [a[1].get("before_each") for a in writes_on[0][0][1].items if len(a) == 2 and type(a[1]) == "dict"]
+    asserts.true(env, "--closure-file" in flags_on, "closure_file = True passes --closure-file")
+    asserts.false(env, "--input-kmod" in all_before_each_on, "closure_file = True moves --input-kmod out of args")
+    asserts.equals(env, 1, len(writes_on), "closure_file = True writes one .closure file")
+    asserts.true(env, "--input-kmod" in closure_before_each, ".closure file contains --input-kmod")
+    asserts.true(env, runs_on[0]["unused_inputs_list"] != None, "closure_file = True keeps unused_inputs_list")
+    return unittest.end(env)
+
+_closure_file_fallback_test = unittest.make(_closure_file_fallback_test_impl)
+
 def _entry_unused_inputs_test_impl(ctx):
     env = analysistest.begin(ctx)
     target = analysistest.target_under_test(env)
@@ -1291,6 +1443,21 @@ def _entry_unused_inputs_test_impl(ctx):
         env,
         target.label.name + ".entry.kmod.unused_inputs" in kernel_out_basenames,
         "DartKernel entry action declares the unused-inputs list",
+    )
+    asserts.true(
+        env,
+        "--closure-file" in kernel_actions[0].argv,
+        "DartKernel clean-closure entry passes --closure-file",
+    )
+    asserts.false(
+        env,
+        "--input-kmod" in kernel_actions[0].argv,
+        "DartKernel clean-closure entry moves --input-kmod out of argv",
+    )
+    asserts.true(
+        env,
+        target.label.name + ".entry.kmod.closure" in [f.basename for f in kernel_actions[0].inputs.to_list()],
+        "DartKernel entry declares .entry.kmod.closure as an input",
     )
     return analysistest.end(env)
 
@@ -1308,6 +1475,21 @@ def _library_unused_inputs_test_impl(ctx):
         env,
         target.label.name + ".kmod.unused_inputs" in kernel_out_basenames,
         "DartKernel module action declares the unused-inputs list",
+    )
+    asserts.true(
+        env,
+        "--closure-file" in kernel_actions[0].argv,
+        "DartKernel library action passes --closure-file",
+    )
+    asserts.false(
+        env,
+        "--input-kmod" in kernel_actions[0].argv,
+        "DartKernel library action moves --input-kmod out of argv",
+    )
+    asserts.true(
+        env,
+        target.label.name + ".kmod.closure" in [f.basename for f in kernel_actions[0].inputs.to_list()],
+        "DartKernel library action declares .kmod.closure as an input",
     )
     return analysistest.end(env)
 
@@ -1357,6 +1539,17 @@ _library_digests_test = analysistest.make(
     config_settings = pruned_inputs_settings(),
 )
 
+def _request_argv(actions, action):
+    """The request of a module compile: its `argv`, followed by the lines of its `--closure-file`, which the worker reads in place."""
+    argv = action.argv
+    if "--closure-file" not in argv:
+        return argv
+    path = argv[argv.index("--closure-file") + 1]
+    for a in actions:
+        if a.content != None and [f for f in a.outputs.to_list() if f.path == path]:
+            return argv + a.content.split("\n")
+    fail("no action writes %s" % path)
+
 def _outline_publish_test_impl(ctx):
     env = analysistest.begin(ctx)
     actions = analysistest.target_actions(env)
@@ -1365,7 +1558,7 @@ def _outline_publish_test_impl(ctx):
     # The compile writes the outline to a private directory...
     kernel_actions = [a for a in actions if a.mnemonic == "DartKernel"]
     asserts.equals(env, 1, len(kernel_actions), "dart_library registers one DartKernel module action")
-    argv = kernel_actions[0].argv
+    argv = _request_argv(actions, kernel_actions[0])
     at = argv.index("--output-outline") if "--output-outline" in argv else -1
     asserts.true(env, at >= 0 and argv[at + 1].endswith(pkg + "/part_lib.koutline.raw"), "the compile writes the outline to <name>.koutline.raw")
 
@@ -1419,9 +1612,10 @@ _external_outline_direct_test = analysistest.make(_external_outline_direct_test_
 
 def _closed_outline_test_impl(ctx):
     env = analysistest.begin(ctx)
-    kernel_actions = [a for a in analysistest.target_actions(env) if a.mnemonic == "DartKernel"]
+    actions = analysistest.target_actions(env)
+    kernel_actions = [a for a in actions if a.mnemonic == "DartKernel"]
     asserts.equals(env, 1, len(kernel_actions), "dart_library registers one DartKernel module action")
-    argv = kernel_actions[0].argv
+    argv = _request_argv(actions, kernel_actions[0])
     pkg = "dart/tests/closed_outline_fixture"
     kmods = [argv[i + 1] for i in range(len(argv) - 1) if argv[i] == "--input-kmod"]
     declared = [f.short_path for f in kernel_actions[0].inputs.to_list()]
@@ -2600,6 +2794,7 @@ def kernel_test_suite(name):
         _add_library_digest_args_dir_test,
         _unused_inputs_wiring_test,
         _embed_sources_wiring_test,
+        _closure_file_fallback_test,
         _worker_execution_requirements_test,
         _clean_entry_needs_scan_unit_test,
         _outline_publish_execution_requirements_test,

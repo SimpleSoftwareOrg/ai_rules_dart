@@ -129,5 +129,71 @@ void main() {
       expect(materializePackageConfig(['--record', 'a|pkg/a|'], log), isNull);
       expect(log.toString(), contains('--record needs'));
     });
+
+    test('reads closure records from --closure-file while keeping own record first and keeping --closure-file', () {
+      final out = '${dir.path}/m.package_config.json';
+      final closure = '${dir.path}/m.kmod.closure';
+      File(closure).writeAsStringSync(
+        '--record\n'
+        'leaf|../ext+leaf/leaf|\n'
+        '--record\n'
+        'top|other/top|\n'
+        '--input-kmod\n'
+        'out/leaf.koutline\n',
+      );
+      final log = StringBuffer();
+      final List<String>? rest = materializePackageConfig([
+        '--target',
+        'vm',
+        '--packages-file',
+        out,
+        '--record',
+        'top|dart/tests/top|3.9',
+        '--multi-root-scheme',
+        'org-dartlang-root',
+        '--closure-file',
+        closure,
+      ], log);
+      expect(rest, [
+        '--target',
+        'vm',
+        '--packages-file',
+        out,
+        '--multi-root-scheme',
+        'org-dartlang-root',
+        '--closure-file',
+        closure,
+      ]);
+      expect(
+        File(out).readAsStringSync(),
+        '{\n'
+        '  "configVersion": 2,\n'
+        '  "packages": [\n'
+        '    {"name": "top", "rootUri": "org-dartlang-root:///dart/tests/top", '
+        '"packageUri": "lib/", "languageVersion": "3.9"},\n'
+        '    {"name": "leaf", '
+        '"rootUri": "org-dartlang-root:///external/ext+leaf/leaf", '
+        '"packageUri": "lib/"}\n'
+        '  ]\n'
+        '}\n',
+      );
+      expect(log.toString(), isEmpty);
+    });
+
+    test(
+      'leaves a request with --closure-file containing no records untouched',
+      () {
+        final closure = '${dir.path}/m.kmod.closure';
+        File(closure).writeAsStringSync('--input-kmod\nout/leaf.koutline\n');
+        final args = [
+          '--packages-file',
+          '${dir.path}/never.json',
+          '--closure-file',
+          closure,
+        ];
+        expect(materializePackageConfig(args, StringBuffer()), same(args));
+        expect(File('${dir.path}/never.json').existsSync(), isFalse);
+      },
+    );
   });
 }

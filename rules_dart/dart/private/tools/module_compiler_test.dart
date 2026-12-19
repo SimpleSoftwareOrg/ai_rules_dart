@@ -5803,6 +5803,142 @@ int fn0() => 0;
       },
     );
   });
+
+  group('--closure-file', () {
+    setUp(() {
+      _write('core/lib/core.dart', "String coreGreeting() => 'hi';\n");
+      _write('user/lib/user.dart', '''
+import 'package:core/core.dart';
+
+String userGreeting() => coreGreeting();
+''');
+      _write('unused_dep/lib/unused_dep.dart', 'int extra() => 1;\n');
+    });
+
+    test('produces byte-identical outputs and marks --closure-file unused when nothing is left out', () {
+      _compile(_moduleArgs('core'));
+      _compile(_moduleArgs('unused_dep'));
+      _compile(_moduleArgs('user', deps: ['core']));
+
+      _write(
+        'out/user_filed.kmod.closure',
+        '--record\n'
+            'core|core|\n'
+            '--record\n'
+            'unused_dep|unused_dep|\n'
+            '--input-kmod\n'
+            'out/core.koutline\n'
+            '--input-kmod\n'
+            'out/unused_dep.koutline\n',
+      );
+      _compile([
+        ..._common('out/user_filed.package_config.json', ['user']),
+        '--closure-file',
+        'out/user_filed.kmod.closure',
+        '--source',
+        'package:user/user.dart',
+        '--input-source',
+        'user/lib/user.dart',
+        '--own-source-file',
+        'user/lib/user.dart',
+        '--output',
+        'out/user_filed.kmod',
+        '--output-outline',
+        'out/user_filed.koutline',
+        '--excluded-output',
+        'out/user_filed.excluded',
+        '--unused-inputs-list',
+        'out/user_filed.unused',
+      ]);
+
+      expect(_sameTree('out/user.kmod', 'out/user_filed.kmod'), isTrue);
+      expect(_sameTree('out/user.koutline', 'out/user_filed.koutline'), isTrue);
+      expect(
+        _unused('user_filed'),
+        containsAll(['out/user_filed.kmod.closure', 'out/unused_dep.koutline']),
+      );
+      expect(_unused('user_filed'), isNot(contains('out/core.koutline')));
+    });
+
+    test('keeps --closure-file used when a source is left out', () {
+      _compile(_moduleArgs('core'));
+      _write('user/lib/bad.dart', "import 'dart:html';\nint bad() => 0;\n");
+      _write(
+        'out/user_drop.kmod.closure',
+        '--record\n'
+            'core|core|\n'
+            '--input-kmod\n'
+            'out/core.koutline\n',
+      );
+      _compile([
+        ..._common('out/user_drop.package_config.json', ['user']),
+        '--closure-file',
+        'out/user_drop.kmod.closure',
+        '--source',
+        'package:user/bad.dart',
+        '--input-source',
+        'user/lib/bad.dart',
+        '--own-source-file',
+        'user/lib/bad.dart',
+        '--source',
+        'package:user/user.dart',
+        '--input-source',
+        'user/lib/user.dart',
+        '--own-source-file',
+        'user/lib/user.dart',
+        '--output',
+        'out/user_drop.kmod',
+        '--output-outline',
+        'out/user_drop.koutline',
+        '--excluded-output',
+        'out/user_drop.excluded',
+        '--unused-inputs-list',
+        'out/user_drop.unused',
+      ]);
+
+      expect(_unused('user_drop'), isEmpty);
+    });
+
+    test('works in a persistent worker with --verify-dep-edit', () async {
+      _compile(_moduleArgs('core'));
+      _write(
+        'out/user_w.kmod.closure',
+        '--record\n'
+            'core|core|\n'
+            '--input-kmod\n'
+            'out/core.koutline\n',
+      );
+      final List<String> args = [
+        ..._common('out/user_w.package_config.json', ['user']),
+        '--closure-file',
+        'out/user_w.kmod.closure',
+        '--source',
+        'package:user/user.dart',
+        '--input-source',
+        'user/lib/user.dart',
+        '--own-source-file',
+        'user/lib/user.dart',
+        '--output',
+        'out/user_w.kmod',
+        '--output-outline',
+        'out/user_w.koutline',
+        '--excluded-output',
+        'out/user_w.excluded',
+        '--unused-inputs-list',
+        'out/user_w.unused',
+      ];
+      final _Worker worker = await _Worker.start(
+        flags: ['--keep-module-min-sources=1', '--verify-dep-edit'],
+      );
+      final ({int exitCode, String output}) r1 = await worker.request(args);
+      expect(r1.exitCode, 0, reason: r1.output);
+      _edit('user/lib/user.dart', 'coreGreeting()', "'edited'");
+      final ({int exitCode, String output}) r2 = await worker.request(args);
+      expect(r2.exitCode, 0, reason: r2.output);
+      expect(await worker.close(), 0);
+      expect(_unused('user_w'), contains('out/user_w.kmod.closure'));
+    });
+  });
 }
 
 /// Reads non-placeholder source-table entries from every `.dill` in [dir].

@@ -39,6 +39,7 @@ dart_library(
 dart_binary(
     name = "good_app",
     compile_mode = "kernel",
+    launcher = True,
     main = "bin/use_good.dart",
     deps = [":good_lib"],
 )

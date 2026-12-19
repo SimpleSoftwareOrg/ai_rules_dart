@@ -27,6 +27,7 @@ load(
     "ALL_SNAPSHOT_TOOLS",
     "OPTIONAL_SNAPSHOT_TOOLS",
     "PREBUILT_TOOLS",
+    "PrebuiltToolAbiInfo",
     "SNAPSHOT_TOOLS",
     "prebuilt_dart_tool",
     "prebuilt_tool_labels",
@@ -147,6 +148,36 @@ def _analyze_override_beats_prebuilt_test_impl(env, target):
     inputs = [f.basename for f in action.actual.inputs.to_list()]
     env.expect.that_bool(any(["noop" in b for b in inputs])).equals(True)
     env.expect.that_bool(any(["fake_prebuilt_analyzer_summary.aot" in b for b in inputs])).equals(False)
+
+def _module_compiler_abi_default_test_impl(env, target):
+    """Checks `prebuilt_dart_tool` defaults `PrebuiltToolAbiInfo.abi` to 0."""
+    env.expect.that_int(target[PrebuiltToolAbiInfo].abi).equals(0)
+
+def _module_compiler_abi_set_test_impl(env, target):
+    """Checks `prebuilt_dart_tool(abi = 1)` records `PrebuiltToolAbiInfo.abi == 1`."""
+    env.expect.that_int(target[PrebuiltToolAbiInfo].abi).equals(1)
+
+def _toolchain_closure_file_false_test_impl(env, target):
+    """Checks an external `module_compiler` without ABI disables `--closure-file`."""
+    env.expect.that_bool(target[platform_common.ToolchainInfo].module_compiler_closure_file).equals(False)
+
+def _toolchain_closure_file_true_test_impl(env, target):
+    """Checks a `module_compiler` with ABI >= 1 enables `--closure-file`."""
+    env.expect.that_bool(target[platform_common.ToolchainInfo].module_compiler_closure_file).equals(True)
+
+def _kernel_omits_closure_file_without_abi_test_impl(env, target):
+    """Checks `dart_library` falls back to inline `--input-kmod` when `module_compiler_closure_file = False`."""
+    action = env.expect.that_target(target).action_named("DartKernel").actual
+    env.expect.that_bool("--closure-file" in action.argv).equals(False)
+    env.expect.that_bool("--input-kmod" in action.argv).equals(True)
+    env.expect.that_bool("consumer.kmod.closure" in [f.basename for f in action.inputs.to_list()]).equals(False)
+
+def _kernel_uses_closure_file_with_abi_test_impl(env, target):
+    """Checks `dart_library` passes `--closure-file` when `module_compiler_closure_file = True`."""
+    action = env.expect.that_target(target).action_named("DartKernel").actual
+    env.expect.that_bool("--closure-file" in action.argv).equals(True)
+    env.expect.that_bool("--input-kmod" in action.argv).equals(False)
+    env.expect.that_bool("consumer.kmod.closure" in [f.basename for f in action.inputs.to_list()]).equals(True)
 
 def prebuilt_tools_test_suite(name):
     """Declares unit and analysis tests for `PREBUILT_TOOLS` and `analyzer_summary` hub wiring.
@@ -276,6 +307,83 @@ def prebuilt_tools_test_suite(name):
         testing_aspect = _TESTING_ASPECT,
     )
 
+    fake_mc_aot = name + "_fake_prebuilt_mc_aot"
+    write_file(
+        name = fake_mc_aot,
+        out = name + "_fake_prebuilt_module_compiler.aot",
+        content = ["fake prebuilt module_compiler"],
+        tags = ["manual"],
+    )
+    fake_mc_prebuilt = name + "_fake_prebuilt_module_compiler"
+    prebuilt_dart_tool(
+        name = fake_mc_prebuilt,
+        src = ":" + fake_mc_aot,
+        compile_mode = "aot-snapshot",
+        sdk_version = TOOL_VERSIONS.keys()[0],
+        abi = 1,
+        tags = ["manual"],
+    )
+    abi_mc_tc = name + "_abi_mc_dart_toolchain"
+    dart_toolchain(
+        name = abi_mc_tc,
+        analyze_files = "@dart_toolchains//sdk/default:analyze_files",
+        compile_files = "@dart_toolchains//sdk/default:compile_files",
+        dart = "@dart_toolchains//sdk/default:dart",
+        module_compiler = ":" + fake_mc_prebuilt,
+        runtime_files = "@dart_toolchains//sdk/default:runtime_files",
+        sdk_root = "@dart_toolchains//sdk/default:sdk_root",
+        tags = ["manual"],
+        version = TOOL_VERSIONS.keys()[0],
+    )
+    abi_mc_exec_tc = name + "_abi_mc_exec_toolchain"
+    native.toolchain(
+        name = abi_mc_exec_tc,
+        toolchain = ":" + abi_mc_tc,
+        toolchain_type = "//dart:exec_tools_toolchain_type",
+    )
+    abi_mc_config = {
+        "//command_line_option:extra_toolchains": [str(Label(":" + abi_mc_exec_tc))],
+    }
+
+    analysis_test(
+        name = name + "_prebuilt_abi_default",
+        attr_values = {"size": "small"},
+        impl = _module_compiler_abi_default_test_impl,
+        target = ":" + fake_prebuilt,
+    )
+    analysis_test(
+        name = name + "_prebuilt_abi_set",
+        attr_values = {"size": "small"},
+        impl = _module_compiler_abi_set_test_impl,
+        target = ":" + fake_mc_prebuilt,
+    )
+    analysis_test(
+        name = name + "_toolchain_closure_file_false",
+        attr_values = {"size": "small"},
+        impl = _toolchain_closure_file_false_test_impl,
+        target = ":" + prebuilt_dart_tc,
+    )
+    analysis_test(
+        name = name + "_toolchain_closure_file_true",
+        attr_values = {"size": "small"},
+        impl = _toolchain_closure_file_true_test_impl,
+        target = ":" + abi_mc_tc,
+    )
+    analysis_test(
+        name = name + "_kernel_omits_closure_file_without_abi",
+        attr_values = {"size": "small"},
+        config_settings = prebuilt_config,
+        impl = _kernel_omits_closure_file_without_abi_test_impl,
+        target = "//dart/tests/analyze_mode_parity_fixture/consumer:consumer",
+    )
+    analysis_test(
+        name = name + "_kernel_uses_closure_file_with_abi",
+        attr_values = {"size": "small"},
+        config_settings = abi_mc_config,
+        impl = _kernel_uses_closure_file_with_abi_test_impl,
+        target = "//dart/tests/analyze_mode_parity_fixture/consumer:consumer",
+    )
+
     native.test_suite(
         name = name,
         tests = [
@@ -289,5 +397,11 @@ def prebuilt_tools_test_suite(name):
             ":" + name + "_analyze_fallback_mode_prebuilt",
             ":" + name + "_analyze_override_beats_prebuilt",
             ":" + name + "_analyze_fallback_override_beats_prebuilt",
+            ":" + name + "_prebuilt_abi_default",
+            ":" + name + "_prebuilt_abi_set",
+            ":" + name + "_toolchain_closure_file_false",
+            ":" + name + "_toolchain_closure_file_true",
+            ":" + name + "_kernel_omits_closure_file_without_abi",
+            ":" + name + "_kernel_uses_closure_file_with_abi",
         ],
     )

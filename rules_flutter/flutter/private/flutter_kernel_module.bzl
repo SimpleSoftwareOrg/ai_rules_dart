@@ -46,6 +46,7 @@ load(
     "package_of_source",
     "shared_source_scan_needed",
     "writable_home_env",
+    "write_closure_file",
     _DART_MODULAR_KERNEL_ATTRS = "MODULAR_KERNEL_ATTRS",
 )
 load(
@@ -384,7 +385,7 @@ def _kernel_module_base_args(ctx, package_config, roots, records, platform, opti
             args.add("--target-label", target_label)
     return args
 
-def _kernel_module_source_args(args, module, excluded, unused_inputs_list, options):
+def _kernel_module_source_args(args, module, excluded, unused_inputs_list, options, closure_file = None):
     """Append the per-source and output flags to the module compiler args.
 
     Args:
@@ -395,8 +396,13 @@ def _kernel_module_source_args(args, module, excluded, unused_inputs_list, optio
         excluded: The sidecar File listing the sources left out (`--excluded-output`).
         unused_inputs_list: The unused-inputs list File, or None.
         options: struct with the compile options (`droppable`).
+        closure_file: The `write_closure_file` File naming the outlines and
+            transitive records, or None.
     """
-    args.add_all(module.dep_kmods, before_each = "--input-kmod", expand_directories = False)
+    if closure_file != None:
+        args.add("--closure-file", closure_file)
+    else:
+        args.add_all(module.dep_kmods, before_each = "--input-kmod", expand_directories = False)
     add_module_source_args(args, module.sources, unused_inputs_list != None)
 
     # Directories/files passed directly as Files so Bazel's path mapping maps them.
@@ -629,6 +635,14 @@ def flutter_kernel_module_action(ctx, tools, module, options):
     else:
         unused_inputs_list = None
 
+    # What grows with the closure goes to a file the compile marks as unread, so
+    # a module that joins the closure reruns nothing that does not read it.
+    # Not for a per-flavour fix-up, whose arguments name its closure anyway.
+    closure_file = None
+    if getattr(tools, "closure_file", True) and records != None and unused_inputs_list != None and not module.extra_inputs and getattr(module, "fixup", None) == None:
+        closure_file = write_closure_file(ctx, module.output, module.dep_kmods, records[1])
+        records = (records[0], depset())
+
     args = _kernel_module_base_args(
         ctx = ctx,
         package_config = package_config,
@@ -643,6 +657,7 @@ def flutter_kernel_module_action(ctx, tools, module, options):
         excluded = excluded,
         unused_inputs_list = unused_inputs_list,
         options = options,
+        closure_file = closure_file,
     )
     env_record = getattr(module, "env_record", None)
     if env_record != None:
@@ -663,6 +678,8 @@ def flutter_kernel_module_action(ctx, tools, module, options):
     if records == None:
         direct_inputs = [package_config] + direct_inputs
     config_outputs = [package_config] if records != None else []
+    if closure_file != None:
+        direct_inputs.append(closure_file)
 
     mnemonic = kernel_mnemonic(module.sources)
     ctx.actions.run(
