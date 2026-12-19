@@ -13,6 +13,8 @@ _AppleSymbolsInfo = provider(
     },
 )
 
+AppleSymbolsInfo = _AppleSymbolsInfo
+
 # Edges from `ios_application` / `macos_application` down to `flutter_application`:
 # - `deps` carries the split-transitioned runner, app framework, and native frameworks.
 # - `additional_contents` carries macOS App.framework / native libs / kernel blob.
@@ -119,6 +121,8 @@ def _dedup_by_basename(files):
             seen[f.basename] = True
             unique.append(f)
     return unique
+
+dedup_apple_symbols = _dedup_by_basename
 
 def _flutter_apple_symbols_impl(ctx):
     info = ctx.attr.app[_AppleSymbolsInfo]

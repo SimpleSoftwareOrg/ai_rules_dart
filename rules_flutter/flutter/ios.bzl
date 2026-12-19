@@ -77,7 +77,14 @@ load(
 )
 load("//flutter/private:flutter_ios_registrant.bzl", _flutter_ios_registrant_rule = "flutter_ios_registrant")
 load("//flutter/private:flutter_ios_xcframework.bzl", _flutter_ios_xcframeworks = "flutter_ios_xcframeworks")
-load("//flutter/private:flutter_plist_merge.bzl", _flutter_entitlements_merge = "flutter_entitlements_merge")
+load(
+    "//flutter/private:flutter_plist_merge.bzl",
+    _flutter_entitlements_merge = "flutter_entitlements_merge",
+)
+load(
+    "//flutter/private:flutter_symbols_upload.bzl",
+    _flutter_symbols_upload = "flutter_symbols_upload",
+)
 load(
     "//flutter/private:ios_app.bzl",
     _IOS_DEFAULT_LAUNCH_STORYBOARD = "IOS_DEFAULT_LAUNCH_STORYBOARD",
@@ -118,6 +125,7 @@ flutter_entitlements_merge = _flutter_entitlements_merge
 # rule_test_coverage: no-actions
 flutter_apple_xcframework_import = _flutter_apple_xcframework_import
 flutter_bundle_info = _flutter_bundle_info
+flutter_symbols_upload = _flutter_symbols_upload
 
 # Tier 1 app assembly and engine import live in flutter/private/ios_app.bzl;
 # re-exported here so user BUILD files are unaffected.
