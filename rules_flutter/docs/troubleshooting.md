@@ -248,12 +248,14 @@ project :<plugin>: native code built by CMake (<path>). If Bazel builds that lib
 
 **Cause:** An Android plugin in `android_model.json` declares CMake or `ndk-build` native compilation that Bazel does not invoke directly from Gradle.
 
-**Fix:** Build the native `.so` via a Bazel C/C++/Rust target (or `dart_build_hook` / `package:jni` native assets) and list that Gradle project name in `native_built_elsewhere` on `flutter_android_app`:
+**Fix:** For a CMake project, list it in `cmake_build` on `flutter_android_app`, or build the native `.so` via a Bazel C/C++/Rust target (or `dart_build_hook` / `package:jni` native assets) and list that Gradle project name in `native_built_elsewhere` on `flutter_android_app`:
 
 ```starlark
 flutter_android_app(
     name = "app",
     # ...
-    native_built_elsewhere = [":<plugin>"],
+    cmake_build = [":<plugin>"],
+    # Or, when Bazel builds the library on the Dart side:
+    # native_built_elsewhere = [":<plugin>"],
 )
 ```

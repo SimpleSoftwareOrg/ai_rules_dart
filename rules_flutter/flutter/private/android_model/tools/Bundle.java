@@ -135,17 +135,7 @@ final class Bundle {
           }
         }
         for (Map.Entry<String, Path> n : natives.entrySet()) z.store(n.getKey(), n.getValue(), 1);
-        for (String part : a.all("--zip")) {
-          ZipArchive.ZipIn in = new ZipArchive.ZipIn(Paths.get(part));
-          open.add(in);
-          for (ZipArchive.Entry e : in.entries) {
-            if (e.name.endsWith("/") || z.has(e.name)) continue;
-            boolean lib = e.name.startsWith("lib/") && e.name.endsWith(".so");
-            if (lib && jniExcludes.matches(e.name)) continue;
-            if (lib) Apk.checkElf(e.name, in.content(e));
-            z.copy(in, e, e.name, 1);
-          }
-        }
+        Apk.copyZipEntries(z, open, a.all("--zip"), List.of(), jniExcludes, jniPickFirsts, natives, 1, 1);
         for (String spec : a.all("--root-entry")) {
           int eq = spec.indexOf('=');
           z.add("root/" + spec.substring(0, eq), Files.readAllBytes(Paths.get(spec.substring(eq + 1))), Apk.DEFLATE_DEFAULT, 1);

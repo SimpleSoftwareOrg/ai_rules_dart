@@ -1046,7 +1046,7 @@ def _cmake_build_type(v, enb):
         return "MinSizeRel"
     return "RelWithDebInfo"
 
-def _cmake_project_files(target_stem, p, cmake_path, info, local = False, tag_kw = {}):
+def _cmake_project_files(target_stem, p, cmake_path, info, local = False, tag_kw = {}, filegroup_fn = None):
     cmake_rel = _path(cmake_path, local, info)
     proj_rel = _path(p["dir"], local, info)
     if cmake_rel == None or proj_rel == None:
@@ -1063,16 +1063,17 @@ def _cmake_project_files(target_stem, p, cmake_path, info, local = False, tag_kw
         roots = [proj_rel]
     if cmake_dir and not any([cmake_dir == r or cmake_dir.startswith(r + "/") for r in roots]):
         roots.append(cmake_dir)
-    native.filegroup(
+    fg = filegroup_fn or native.filegroup
+    fg(
         name = target_stem + "_cmake_srcs",
         srcs = native.glob(
-            [r + "/**" for r in roots],
+            [(r + "/**" if r else "**") for r in roots],
             exclude = ["**/.*", "**/.*/**", "**/build/**", "**/.cxx/**", "**/.gradle/**"],
             allow_empty = True,
         ),
         **tag_kw
     )
-    native.filegroup(name = target_stem + "_cmake_lists", srcs = [cmake_rel], **tag_kw)
+    fg(name = target_stem + "_cmake_lists", srcs = [cmake_rel], **tag_kw)
 
 def _res_dirs(p, v):
     # A project Gradle builds always has a symbol list (its AAR's R.txt, which may be empty).
@@ -2003,9 +2004,11 @@ def android_model_app(
         aar_parts.append(":%s_part" % parts)
 
     # CMake builds of listed projects, one action per project and ABI.
+    cmake_abis = abis or _ANDROID_ABIS
+    cmake_srcs_by_abi = {}
+    cmake_origins_by_abi = {}
     if cmake_build:
         cmake_targets = []
-        cmake_abis = abis or _ANDROID_ABIS
         for q, qv in [(app_path, variant)] + reached:
             if q not in cmake_build:
                 continue
@@ -2014,10 +2017,11 @@ def android_model_app(
             enb = pv.get("external_native_build") or {}
             req = enb.get("cmake_version") or (project.get("external_native_build") or {}).get("cmake_version") or "3.22.1"
             san = _san_ver(req)
-            proj_abis = [a for a in cmake_abis if not enb.get("abi_filters") or a in enb["abi_filters"]]
+            abi_filters = enb.get("abi_filters") or pv.get("ndk_abi_filters") or []
+            proj_abis = [a for a in cmake_abis if not abi_filters or a in abi_filters]
             stem = project_target(q, qv)
             if _is_local(project):
-                _cmake_project_files(name + "_" + stem, project, project["external_native_build"]["cmake"], info, local = True, tag_kw = t)
+                _cmake_project_files(name + "_" + stem, project, project["external_native_build"]["cmake"], info, local = True, tag_kw = t, filegroup_fn = r.native.filegroup)
                 srcs_label = ":%s_%s_cmake_srcs" % (name, stem)
                 lists_label = ":%s_%s_cmake_lists" % (name, stem)
             else:
@@ -2049,6 +2053,8 @@ def android_model_app(
                     visibility = visibility,
                     **t
                 )
+                cmake_srcs_by_abi.setdefault(abi, []).append(":" + tname)
+                cmake_origins_by_abi.setdefault(abi, []).append("Gradle project %s (cmake_build)" % q)
 
                 # A debug build narrowed by `--@rules_flutter//flutter:android_abis` builds only those ABIs.
                 if narrow_debug:
@@ -2587,6 +2593,27 @@ def android_model_app(
             symbol_parts.append(part)
             symbol_parts_by_abi.setdefault(abi, []).append(part)
 
+    # Native libraries built by CMake actions (`cmake_build`), per ABI.
+    cmake_native_dir_of = {}
+    for abi in cmake_abis:
+        if abi not in cmake_srcs_by_abi:
+            continue
+        part = "%s_cmake_native_dir_%s" % (name, abi.replace("-", "_"))
+        rdf_native_dir(
+            name = part,
+            srcs = cmake_srcs_by_abi[abi],
+            origins = cmake_origins_by_abi[abi],
+            abi = abi,
+            jni_pick_firsts = packaging["jni_pick_firsts"],
+            strip = hub + "llvm_strip",
+            tool = hub + "tool",
+            **(symbols | t)
+        )
+        native_dir_parts.append(":" + part)
+        cmake_native_dir_of[abi] = [":" + part]
+        symbol_parts.append(part)
+        symbol_parts_by_abi.setdefault(abi, []).append(part)
+
     # Debug ABI narrowing: select only the active ABIs' native library and code-asset targets so
     # unselected ABIs never enter the configured action graph.
     debug_allowed_abis = abis or (_DART_ABIS if application else _ANDROID_ABIS)
@@ -2599,7 +2626,7 @@ def android_model_app(
                 abi_libs = native_of.get(abi, []) + dart_native_of.get(abi, [])
                 if abi_libs:
                     selected_native_all.append(_select_abi_target(name + "_sel_native_" + ident, abi, _wrap_group(name + "_all_native_" + ident, abi_libs, rdf_native_part_group, tags = tags), empty_target, native.alias, tags = tags))
-                abi_dirs = dart_native_dir_of.get(abi, []) + gradle_native_dir_of.get(abi, [])
+                abi_dirs = dart_native_dir_of.get(abi, []) + gradle_native_dir_of.get(abi, []) + cmake_native_dir_of.get(abi, [])
                 if abi_dirs:
                     selected_dirs_all.append(_select_abi_target(name + "_sel_dirs_" + ident, abi, _wrap_group(name + "_all_dirs_" + ident, abi_dirs, rdf_native_part_group, tags = tags), empty_target, native.alias, tags = tags))
         else:
@@ -2630,7 +2657,7 @@ def android_model_app(
                 abi_libs = native_of.get(abi, []) + dart_native_of.get(abi, [])
                 if abi_libs:
                     selected_native_all.append(_select_abi_when_explicit(name + "_sel_native_" + ident, abi, _wrap_group(name + "_all_native_" + ident, abi_libs, rdf_native_part_group, tags = tags), empty_target, native.alias, tags = tags))
-                abi_dirs = dart_native_dir_of.get(abi, []) + gradle_native_dir_of.get(abi, [])
+                abi_dirs = dart_native_dir_of.get(abi, []) + gradle_native_dir_of.get(abi, []) + cmake_native_dir_of.get(abi, [])
                 if abi_dirs:
                     selected_dirs_all.append(_select_abi_when_explicit(name + "_sel_dirs_" + ident, abi, _wrap_group(name + "_all_dirs_" + ident, abi_dirs, rdf_native_part_group, tags = tags), empty_target, native.alias, tags = tags))
 
@@ -2723,13 +2750,20 @@ def android_model_app(
         elif narrow_debug:
             out_abi = o.abis[0]
             native_libs = native_of.get(out_abi, []) + dart_native_of.get(out_abi, [])
-            out_dir_parts = dart_native_dir_of.get(out_abi, []) + gradle_native_dir_of.get(out_abi, [])
+            out_dir_parts = dart_native_dir_of.get(out_abi, []) + gradle_native_dir_of.get(out_abi, []) + cmake_native_dir_of.get(out_abi, [])
             out_debug_attrs = dict(check_debug_abis = True, debug_allowed_abis = o.abis)
         else:
             native_libs = []
             for abi in o.abis or [""]:
                 native_libs += native_of.get(abi, [])
-            out_dir_parts = native_dir_parts
+            if not o.suffix:
+                out_dir_parts = native_dir_parts
+            else:
+                out_dir_parts = [
+                    part
+                    for abi in o.abis
+                    for part in dart_native_dir_of.get(abi, []) + gradle_native_dir_of.get(abi, []) + cmake_native_dir_of.get(abi, [])
+                ]
             out_debug_attrs = {}
         apk_bundles = []
         if application and narrow_debug:

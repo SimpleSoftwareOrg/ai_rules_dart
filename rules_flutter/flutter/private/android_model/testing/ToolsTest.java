@@ -213,6 +213,108 @@ public final class ToolsTest {
     }
   }
 
+  private static byte[] arm64ElfBytes(String tag) {
+    byte[] tagBytes = tag.getBytes(StandardCharsets.UTF_8);
+    byte[] b = new byte[64 + tagBytes.length];
+    b[0] = 0x7f;
+    b[1] = 'E';
+    b[2] = 'L';
+    b[3] = 'F';
+    b[4] = 2; // ELF64
+    b[5] = 1; // little endian
+    b[6] = 1;
+    b[18] = (byte) 0xB7; // EM_AARCH64 = 183
+    b[19] = 0;
+    System.arraycopy(tagBytes, 0, b, 64, tagBytes.length);
+    return b;
+  }
+
+  private static void nativeDirAndJniPickFirsts(Path tmp) throws Exception {
+    if (System.getProperty("os.name").toLowerCase().contains("win")) return;
+    Path d1 = Files.createDirectories(tmp.resolve("nd/d1"));
+    Path d2 = Files.createDirectories(tmp.resolve("nd/d2"));
+    byte[] stl = arm64ElfBytes("libc++-shared");
+    Files.write(d1.resolve("libc++_shared.so"), stl);
+    Files.write(d2.resolve("libc++_shared.so"), stl);
+    Files.write(d1.resolve("libappnative.so"), arm64ElfBytes("app"));
+    Files.write(d2.resolve("libplugin.so"), arm64ElfBytes("plugin"));
+
+    // Simulate llvm-strip & llvm-objcopy deterministically appending a byte so symbols differ from input.
+    Path fakeStrip = script(tmp, "and_strip", "cp \"$4\" \"$3\"");
+    Path fakeObjcopy = script(tmp, "and_objcopy", "cp \"$2\" \"$3\"");
+
+    // Two CMake dirs with identical libc++_shared.so package it once cleanly.
+    Path outZip = tmp.resolve("nd/cmake.zip");
+    Path outSyms = tmp.resolve("nd/cmake_syms.zip");
+    ByteArrayOutputStream err = new ByteArrayOutputStream();
+    int rc = Apk.nativeDir(List.of(
+        "--abi", "arm64-v8a",
+        "--strip", fakeStrip.toString(),
+        "--objcopy", fakeObjcopy.toString(),
+        "--level", "symbol_table",
+        "--symbols-out", outSyms.toString(),
+        "--out", outZip.toString(),
+        d1.toString(), d2.toString()), new PrintStream(err));
+    check(rc == 0, "identical libc++_shared.so across two CMake dirs succeeds: " + err);
+    List<String> zipNames = names(outZip);
+    check(zipNames.equals(List.of(
+        "lib/arm64-v8a/libappnative.so",
+        "lib/arm64-v8a/libc++_shared.so",
+        "lib/arm64-v8a/libplugin.so")), "libc++_shared.so packaged once: " + zipNames);
+
+    // Different .so with same name across two dirs fails without --jni-pick-first and succeeds with it.
+    Files.write(d1.resolve("liboverlap.so"), arm64ElfBytes("from-d1"));
+    Files.write(d2.resolve("liboverlap.so"), arm64ElfBytes("from-d2"));
+    ByteArrayOutputStream dupErr = new ByteArrayOutputStream();
+    int failRc = Apk.nativeDir(List.of(
+        "--abi", "arm64-v8a",
+        "--strip", fakeStrip.toString(),
+        "--out", tmp.resolve("nd/fail.zip").toString(),
+        d1.toString(), d2.toString()), new PrintStream(dupErr));
+    check(failRc == 1 && dupErr.toString(StandardCharsets.UTF_8).contains("comes from two directories"),
+        "different overlapping .so fails without pickFirsts: " + dupErr);
+
+    Path pfZip = tmp.resolve("nd/pf.zip");
+    ByteArrayOutputStream pfErr = new ByteArrayOutputStream();
+    int pfRc = Apk.nativeDir(List.of(
+        "--abi", "arm64-v8a",
+        "--strip", fakeStrip.toString(),
+        "--jni-pick-first", "lib/arm64-v8a/liboverlap.so",
+        "--out", pfZip.toString(),
+        d1.toString(), d2.toString()), new PrintStream(pfErr));
+    check(pfRc == 0, "overlapping .so succeeds with --jni-pick-first: " + pfErr);
+    try (ZipFile z = new ZipFile(pfZip.toFile())) {
+      byte[] kept = z.getInputStream(z.getEntry("lib/arm64-v8a/liboverlap.so")).readAllBytes();
+      check(java.util.Arrays.equals(kept, arm64ElfBytes("from-d1")), "first dir wins with pickFirsts");
+    }
+
+    // Apk.pack: Maven AAR (--native) + CMake zip (--zip) collision fails unless jni-pick-first matches (AAR wins).
+    Path aarSo = tmp.resolve("nd/aar_liboverlap.so");
+    Files.write(aarSo, arm64ElfBytes("from-aar"));
+    try {
+      Apk.pack(List.of(
+          "--unsigned",
+          "--out", tmp.resolve("nd/collision.apk").toString(),
+          "--native", "arm64-v8a=" + aarSo,
+          "--zip", pfZip.toString()));
+      check(false, "Maven AAR vs CMake zip collision without pickFirsts must fail");
+    } catch (java.io.IOException expected) {
+      check(expected.getMessage().contains("pickFirsts"), "collision asks for pickFirsts: " + expected.getMessage());
+    }
+
+    Path pickedApk = tmp.resolve("nd/picked.apk");
+    Apk.pack(List.of(
+        "--unsigned",
+        "--out", pickedApk.toString(),
+        "--native", "arm64-v8a=" + aarSo,
+        "--jni-pick-first", "lib/arm64-v8a/liboverlap.so",
+        "--zip", pfZip.toString()));
+    try (ZipFile z = new ZipFile(pickedApk.toFile())) {
+      byte[] kept = z.getInputStream(z.getEntry("lib/arm64-v8a/liboverlap.so")).readAllBytes();
+      check(java.util.Arrays.equals(kept, arm64ElfBytes("from-aar")), "Maven AAR wins on jniLibs.pickFirsts");
+    }
+  }
+
   /** One class, as bytecode: what D8 dexes below. */
   private static byte[] helloClass() {
     org.objectweb.asm.ClassWriter w = new org.objectweb.asm.ClassWriter(0);
@@ -1370,6 +1472,7 @@ public final class ToolsTest {
     resourceDirectories(tmp);
     dexing(tmp, androidJar);
     strip(tmp);
+    nativeDirAndJniPickFirsts(tmp);
     nativeAssets(tmp);
     storedPayload(tmp);
     bundleDeflate(tmp);

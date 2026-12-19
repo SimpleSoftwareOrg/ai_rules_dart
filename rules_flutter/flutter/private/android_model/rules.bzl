@@ -1050,6 +1050,7 @@ def _rdf_native_dir_impl(ctx):
     if ctx.attr.min_sdk:
         args.add("--min-sdk", ctx.attr.min_sdk)
         args.add_all(ctx.attr.above_min_sdk, format_each = "--above-min-sdk=%s")
+    args.add_all(ctx.attr.jni_pick_firsts, format_each = "--jni-pick-first=%s")
     args.add("--out", out)
     args.add_all(ctx.files.srcs, expand_directories = False)
     if not ctx.attr.symbols:
@@ -1077,6 +1078,7 @@ rdf_native_dir = rule(
     attrs = {
         "abi": attr.string(mandatory = True),
         "above_min_sdk": _ABOVE_MIN_SDK_ATTR,
+        "jni_pick_firsts": attr.string_list(),
         "min_sdk": _MIN_SDK_ATTR,
         "origins": _ORIGINS_ATTR,
         "srcs": attr.label_list(allow_files = True, doc = "Directories."),

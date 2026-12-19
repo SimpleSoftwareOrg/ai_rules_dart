@@ -217,6 +217,21 @@ public final class CmakeTest {
         dlErr.toString(StandardCharsets.UTF_8).contains("network downloads")
             && dlErr.toString(StandardCharsets.UTF_8).contains("not supported"),
         "download failure message explains offline refusal: " + dlErr);
+
+    // stl=c++_shared collects libc++_shared.so from the NDK sysroot into outDir once.
+    Path sysrootLib =
+        Files.createDirectories(
+            root.resolve("ndk/28/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android"));
+    Files.writeString(sysrootLib.resolve("libc++_shared.so"), "shared_stl_bytes");
+    Path sharedOut = root.resolve("out_shared");
+    List<String> sharedArgs = new ArrayList<>(args);
+    sharedArgs.set(sharedArgs.indexOf("c++_static"), "c++_shared");
+    sharedArgs.set(sharedArgs.indexOf(outDir.toString()), sharedOut.toString());
+    int sharedRc = Cmake.run(sharedArgs, new PrintStream(errBuf, true, StandardCharsets.UTF_8), env);
+    check(sharedRc == 0, "c++_shared fake cmake run succeeds: " + errBuf);
+    check(
+        "shared_stl_bytes".equals(Files.readString(sharedOut.resolve("libc++_shared.so"))),
+        "libc++_shared.so copied from NDK sysroot when stl=c++_shared");
   }
 
   public static void main(String[] args) throws Exception {

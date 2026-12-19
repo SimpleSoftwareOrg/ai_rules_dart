@@ -256,8 +256,10 @@ final class Apk {
     String strip = a.one("--strip");
     int minSdk = minSdk(a);
     List<String> aboveMinSdk = a.all("--above-min-sdk");
+    Patterns jniPickFirsts = new Patterns(a.all("--jni-pick-first"));
     Path tmp = Files.createTempFile(Paths.get(a.one("--out")).toAbsolutePath().getParent(), "strip", ".so");
     String symbolsOut = a.all("--symbols-out").isEmpty() ? null : a.one("--symbols-out");
+    Map<String, byte[]> written = new HashMap<>();
     try (ZipWriter z = new ZipWriter(Paths.get(a.one("--out")));
         ZipWriter symbols = symbolsOut == null ? null : new ZipWriter(Paths.get(symbolsOut))) {
       for (String dir : a.rest) {
@@ -271,9 +273,8 @@ final class Apk {
             err.println(f + ": a file that is not a shared library (.so) in a directory of native libraries; an APK loads only lib/<abi>/*.so");
             return 1;
           }
-          if (z.has(entry)) {
-            err.println(entry + " comes from two directories of native libraries; Android can load only one");
-            return 1;
+          if (z.has(entry) && jniPickFirsts.matches(entry)) {
+            continue;
           }
           checkElf(entry, f);
           String problem = NativeApi.check(entry + " (" + f + ")", f, minSdk, aboveMinSdk);
@@ -282,7 +283,14 @@ final class Apk {
             return 1;
           }
           stripLibrary(strip, f, tmp, err);
-          z.add(entry, Files.readAllBytes(tmp), STORE, 4);
+          byte[] stripped = Files.readAllBytes(tmp);
+          if (z.has(entry)) {
+            if (Arrays.equals(written.get(entry), stripped)) continue;
+            err.println(entry + " comes from two directories of native libraries; Android can load only one");
+            return 1;
+          }
+          z.add(entry, stripped, STORE, 4);
+          written.put(entry, stripped);
           if (symbols != null && !addSymbols(symbols, a.one("--objcopy"), a.one("--level"), abi + "/" + f.getFileName(), f, tmp, err)) return 1;
         }
       }
@@ -666,19 +674,7 @@ final class Apk {
         }
         writeStoredFiles(z, a);
         List<String> abis = a.all("--abi");
-        for (String part : a.all("--zip")) {
-          ZipArchive.ZipIn in = new ZipArchive.ZipIn(Paths.get(part));
-          open.add(in);
-          for (ZipArchive.Entry e : in.entries) {
-            if (e.name.endsWith("/") || z.has(e.name)) continue;
-            // A part can carry native libraries (an AAR of the build): only this APK's ABIs, and a
-            // stored library at a page boundary like any other.
-            boolean lib = e.name.startsWith("lib/") && e.name.endsWith(".so");
-            if (lib && (jniExcludes.matches(e.name) || (!abis.isEmpty() && !abis.contains(e.name.split("/")[1])))) continue;
-            if (lib) checkElf(e.name, in.content(e));
-            z.copy(in, e, e.name, lib && e.method == 0 ? pageAlign : 4);
-          }
-        }
+        copyZipEntries(z, open, a.all("--zip"), abis, jniExcludes, jniPickFirsts, natives, pageAlign, 4);
         for (String ap : a.all("--resources")) {
           ZipArchive.ZipIn in = new ZipArchive.ZipIn(Paths.get(ap));
           open.add(in);
@@ -701,6 +697,49 @@ final class Apk {
       sign(config, unsigned, out, Integer.parseInt(a.one("--min-sdk")), a.has("--v1"), !a.has("--no-v2"), a.has("--v3"));
     } finally {
       Files.deleteIfExists(unsigned);
+    }
+  }
+
+  /** Copies entries from zip parts, checking ELF headers, ABI filters, and `jniLibs.pickFirsts` collisions. */
+  static void copyZipEntries(
+      ZipWriter z,
+      List<ZipArchive.ZipIn> open,
+      List<String> zipParts,
+      List<String> abis,
+      Patterns jniExcludes,
+      Patterns jniPickFirsts,
+      Map<String, Path> natives,
+      int libAlign,
+      int defaultAlign)
+      throws IOException {
+    Map<String, ZipArchive.ZipIn> zipLibIn = new HashMap<>();
+    Map<String, ZipArchive.Entry> zipLibEntry = new HashMap<>();
+    for (String part : zipParts) {
+      ZipArchive.ZipIn in = new ZipArchive.ZipIn(Paths.get(part));
+      open.add(in);
+      for (ZipArchive.Entry e : in.entries) {
+        if (e.name.endsWith("/")) continue;
+        boolean lib = e.name.startsWith("lib/") && e.name.endsWith(".so");
+        if (!lib) {
+          if (!z.has(e.name)) z.copy(in, e, e.name, defaultAlign);
+          continue;
+        }
+        if (jniExcludes.matches(e.name) || (!abis.isEmpty() && !abis.contains(e.name.split("/")[1]))) continue;
+        if (z.has(e.name)) {
+          if (jniPickFirsts.matches(e.name)) continue;
+          byte[] incoming = in.content(e);
+          byte[] existing = natives.containsKey(e.name)
+              ? Files.readAllBytes(natives.get(e.name))
+              : (zipLibIn.containsKey(e.name) ? zipLibIn.get(e.name).content(zipLibEntry.get(e.name)) : null);
+          if (existing != null && Arrays.equals(existing, incoming)) continue;
+          throw new IOException(e.name + " comes from two sources with different content; "
+              + "choose one with `packaging { jniLibs { pickFirsts += \"" + e.name + "\" } }` in the app's Gradle file and pin again");
+        }
+        checkElf(e.name, in.content(e));
+        zipLibIn.put(e.name, in);
+        zipLibEntry.put(e.name, e);
+        z.copy(in, e, e.name, libAlign > 1 && e.method == 0 ? libAlign : defaultAlign);
+      }
     }
   }
 
