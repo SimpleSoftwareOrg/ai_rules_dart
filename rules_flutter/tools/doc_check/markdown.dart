@@ -387,6 +387,11 @@ const List<RunnableTargetDoc> defaultFlutterRunnableTargets = [
     example: 'bazel run @rules_flutter//flutter:pub -- upgrade',
   ),
   RunnableTargetDoc(
+    label: '@rules_flutter//tools/doctor',
+    summary: 'Checks host requirements (Bazel, Android SDK, and Xcode) without building user targets.',
+    example: 'bazel run @rules_flutter//tools/doctor',
+  ),
+  RunnableTargetDoc(
     label: '@rules_flutter//tools/flutter_dev',
     summary: 'Launches a Flutter app in development mode with hot reload and DevTools.',
     example: 'bazel run @rules_flutter//tools/flutter_dev -- //app:linux_app',

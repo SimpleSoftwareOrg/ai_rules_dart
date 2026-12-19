@@ -2,6 +2,8 @@
 
 Common build, SDK, pin, and device errors in `rules_flutter`, their causes, and exact fixes. For `pubspec.lock`, Gazelle `@pub_deps`, `lib/` layout, strict-layering imports, Windows symlinks, and `archive_override` checksums, also see [`rules_dart/docs/troubleshooting.md`](../../rules_dart/docs/troubleshooting.md).
 
+Run `bazel run @rules_flutter//tools/doctor` to verify Bazel, Android SDK (`ANDROID_HOME`), and Xcode on your host before building.
+
 ## `UnsupportedClassVersionError` or `could not locate class file for java.lang.Record`
 
 <!-- external: jdk-tool-version | Java / javac print this when a Java tool runs or compiles on a tool JDK older than the one its classes need -->
