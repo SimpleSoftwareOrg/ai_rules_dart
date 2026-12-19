@@ -4,6 +4,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -108,7 +109,12 @@ typedef _Rig = ({
   Future<List<_Answer>> Function() finish,
 });
 
-_Rig _createRig(WorkHandler handle, {int maxConcurrent = 4}) {
+_Rig _createRig(
+  WorkHandler handle, {
+  int maxConcurrent = 4,
+  Duration idleDelay = Duration.zero,
+  void Function() onIdle = _noIdleStep,
+}) {
   final input = StreamController<List<int>>();
   final output = StreamController<List<int>>();
   final bytes = <int>[];
@@ -118,6 +124,8 @@ _Rig _createRig(WorkHandler handle, {int maxConcurrent = 4}) {
     output: IOSink(output),
     handle: handle,
     maxConcurrent: maxConcurrent,
+    idleDelay: idleDelay,
+    onIdle: onIdle,
   );
   Future<List<_Answer>> answers() =>
       WorkerFrames(Stream<List<int>>.value(List<int>.of(bytes)))
@@ -139,6 +147,8 @@ _Rig _createRig(WorkHandler handle, {int maxConcurrent = 4}) {
   );
 }
 
+void _noIdleStep() {}
+
 String _argumentOf(Uint8List frame) =>
     WorkerRequest.read(frame).arguments.single;
 
@@ -146,6 +156,55 @@ void main() {
   _registerMultiplexInMemoryTests();
   _registerCancelInMemoryTests();
   _registerBadFrameInMemoryTests();
+  _registerIdleTests();
+}
+
+void _registerIdleTests() {
+  test('the idle step runs once per idle spell, never mid-request', () async {
+    var idleSteps = 0;
+    final release = Completer<void>();
+    final _Rig rig = _createRig(
+      (Uint8List frame, Future<void> _) async {
+        if (_argumentOf(frame) == 'slow') await release.future;
+        return (exitCode: 0, output: '');
+      },
+      idleDelay: const Duration(milliseconds: 50),
+      onIdle: () => idleSteps++,
+    );
+    rig.send(_request(1, ['fast']));
+    await rig.waitForAnswers(1);
+    rig.send(_request(2, ['slow']));
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(idleSteps, 0, reason: 'a request came before the delay ran out');
+    release.complete();
+    await rig.waitForAnswers(2);
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(idleSteps, 1, reason: 'one step after the last answer');
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(idleSteps, 1, reason: 'no second step without a new request');
+    await rig.finish();
+  });
+
+  test('compactHeap runs where the runtime exports the VM function', () {
+    final void Function()? compact = lookUpHeapCompaction(
+      DynamicLibrary.executable(),
+    );
+    if (Platform.isLinux || Platform.isMacOS) {
+      expect(compact, isNotNull, reason: 'dart exports $notifyDestroyedSymbol');
+    }
+    compactHeap();
+    compactHeap(report: true);
+  });
+
+  test('a runtime without the export gives no compaction and no error', () {
+    expect(
+      lookUpHeapCompaction(
+        DynamicLibrary.executable(),
+        'Dart_NoSuchExport_rules_dart_test',
+      ),
+      isNull,
+    );
+  });
 }
 
 void _registerMultiplexInMemoryTests() {

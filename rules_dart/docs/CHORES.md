@@ -86,7 +86,12 @@ Change them only when the version they name leaves the table.
    every `DartKernel*` and `DartAnalyze*` worker. From the new SDK's directory,
    `bin/dartaotruntime <each flag> bin/snapshots/frontend_server_aot.dart.snapshot --help 2>&1 | grep 'Setting VM flags failed'`
    must print nothing. A flag the new line rejects stays only for the lines
-   that accept it
+   that accept it. Check too that its `dartaotruntime` still exports
+   `Dart_NotifyDestroyed`, which idle workers call to give memory back
+   (`compactHeap` in `dart/private/tools/lib/worker_protocol.dart`):
+   `nm -D --defined-only bin/dartaotruntime | grep -w Dart_NotifyDestroyed`
+   (`nm -gU` on macOS) must print it. Without it the workers still work, but
+   an idle worker keeps its memory
 4. If the version becomes the default: set `dart_version` in `MODULE.bazel` and
    the `README.md` snippet; check that `e2e/root_sdk_pin` still pins a version
    other than the default

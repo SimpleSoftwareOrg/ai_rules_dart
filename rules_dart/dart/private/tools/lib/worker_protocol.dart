@@ -13,6 +13,7 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -611,6 +612,59 @@ _Job _createJob(int requestId) {
   );
 }
 
+/// How long a worker waits with no request in flight before it runs its
+/// idle step, [compactHeap] unless [serveWorker] is given another.
+const Duration idleCompactDelay = Duration(seconds: 30);
+
+/// The VM embedding API function [compactHeap] calls.
+const String notifyDestroyedSymbol = 'Dart_NotifyDestroyed';
+
+/// [notifyDestroyedSymbol] (or [symbol]) as exported by [runtime], or null
+/// when [runtime] does not export it. Prints nothing either way.
+void Function()? lookUpHeapCompaction(
+  DynamicLibrary runtime, [
+  String symbol = notifyDestroyedSymbol,
+]) => runtime.providesSymbol(symbol)
+    ? runtime.lookupFunction<Void Function(), void Function()>(symbol)
+    : null;
+
+final void Function()? _compaction = lookUpHeapCompaction(
+  DynamicLibrary.executable(),
+);
+
+/// Has the VM run a compacting collection and give back the pages it empties.
+///
+/// A worker that went idle keeps every heap page its last request touched: a
+/// mark-sweep frees objects but not pages, and the VM's own idle collection
+/// does not compact while its incremental compactor is on (the default). A
+/// compaction moves what is alive together, so the emptied pages are unmapped.
+///
+/// It calls `Dart_NotifyDestroyed` of the VM's embedding API ("the embedder
+/// expects the application's working set has recently shrunk significantly";
+/// it needs a current isolate). A non-leaf FFI call runs on the isolate's own
+/// thread, with the isolate entered and the thread moved to native state, so
+/// the VM can collect there as it does inside any other native call.
+/// `dartaotruntime` and `dart` export the function on Linux and macOS (every
+/// supported SDK); where the runtime does not export it (Windows), this does
+/// nothing and prints nothing. With [report] it writes
+/// `idle-compact: rss <before> -> <after> MB in <ms> ms` to stderr, the
+/// worker's log, as the `--worker-timing` lines do.
+void compactHeap({bool report = false}) {
+  final void Function()? compact = _compaction;
+  if (compact == null) return;
+  if (!report) {
+    compact();
+    return;
+  }
+  final int before = ProcessInfo.currentRss;
+  final watch = Stopwatch()..start();
+  compact();
+  stderr.writeln(
+    'idle-compact: rss ${before >> 20} -> ${ProcessInfo.currentRss >> 20} MB '
+    'in ${watch.elapsedMilliseconds} ms',
+  );
+}
+
 /// Answers every request read from [input] on [output] until [input] ends.
 ///
 /// At most [maxConcurrent] requests run at once; the rest wait their turn.
@@ -618,20 +672,34 @@ _Job _createJob(int requestId) {
 /// runs, and a result that arrives after that is dropped. Every request is
 /// answered exactly once, even one whose handler throws: a worker that closes
 /// stdout without a `WorkResponse` fails the action with no diagnostics.
+///
+/// Once no request has been in flight for [idleDelay], [onIdle] runs, once
+/// per idle spell ([compactHeap] by default, so an idle worker gives back the
+/// heap pages its requests emptied).
 Future<void> serveWorker({
   required Stream<List<int>> input,
   required IOSink output,
   required WorkHandler handle,
   required int maxConcurrent,
+  Duration idleDelay = idleCompactDelay,
+  void Function() onIdle = compactHeap,
 }) async {
   final jobs = <int, _Job>{};
   final running = <Future<void>>{};
   final _Slots slots = _createSlots(maxConcurrent);
   final Future<void> Function(WorkerResponse) send = _serialWriter(output);
+  Timer? idle;
+  var reading = true;
   Future<void> answer(_Job job, WorkerResponse response) async {
     if (!job.markAnswered()) return;
     jobs.remove(job.requestId);
     await send(response);
+    if (reading && jobs.isEmpty && idleDelay > Duration.zero) {
+      idle?.cancel();
+      idle = Timer(idleDelay, () {
+        if (jobs.isEmpty) onIdle();
+      });
+    }
   }
 
   Future<void> serve(_Job job, Uint8List frame) async {
@@ -680,6 +748,7 @@ Future<void> serveWorker({
   }
 
   await for (final Uint8List frame in WorkerFrames(input)) {
+    idle?.cancel();
     final _Header header = _peekHeader(frame);
     if (header.error != null) {
       // Not a job: its id may belong to a request in flight.
@@ -695,6 +764,8 @@ Future<void> serveWorker({
     jobs[job.requestId] = job;
     track(serve(job, frame));
   }
+  reading = false;
+  idle?.cancel();
   await Future.wait(running.toList());
 }
 

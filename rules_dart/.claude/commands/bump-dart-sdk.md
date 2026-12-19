@@ -8,7 +8,7 @@ Bump the Dart SDK to version $ARGUMENTS.
 
 3. Check the new `module_compiler_versions.bzl` row's `language_versions` against the `sdk:` lower bounds in the five SDK packages' pubspecs, as CHORES.md says.
 
-4. Run the suites of CHORES.md step 3 with each listed version selected. If the module compiler does not build for $ARGUMENTS, stop and report: that is a change to `module_compiler.dart`, and the version stays unlisted. Also run the `AOT_WORKER_VM_FLAGS` check of CHORES.md step 3 on the $ARGUMENTS SDK; if it prints `Setting VM flags failed`, stop and report the flag.
+4. Run the suites of CHORES.md step 3 with each listed version selected. If the module compiler does not build for $ARGUMENTS, stop and report: that is a change to `module_compiler.dart`, and the version stays unlisted. Also run the `AOT_WORKER_VM_FLAGS` check of CHORES.md step 3 on the $ARGUMENTS SDK; if it prints `Setting VM flags failed`, stop and report the flag. Also run its `Dart_NotifyDestroyed` export check; if `nm` does not print the symbol, stop and report it.
 
 5. If $ARGUMENTS becomes the default: set `dart_version` in the root `MODULE.bazel` and the `README.md` installation snippet, and check that `e2e/root_sdk_pin` still pins a different listed version.
 
