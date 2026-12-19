@@ -89,6 +89,7 @@ bzl_library(
     srcs = ["analyze_targets.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":aot_tool",
         ":common",
         ":dart_analyzer_summary",
         ":project_layout",
