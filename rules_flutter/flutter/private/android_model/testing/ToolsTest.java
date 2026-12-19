@@ -1355,6 +1355,32 @@ public final class ToolsTest {
     }
   }
 
+  private static void artProfile(Path tmp) throws Exception {
+    Path dir = Files.createDirectories(tmp.resolve("artprofile"));
+    Path dexZip = tmp.resolve("hello-dex.zip");
+    Path rawDex = tmp.resolve("globals-dex/out/g1.dex");
+    Path profTxt = dir.resolve("baseline-prof.txt");
+    Files.writeString(profTxt, "HSPLp/Hello;->greet()V\n");
+    Path outProf = dir.resolve("baseline.prof");
+    Path outProfm = dir.resolve("baseline.profm");
+    ByteArrayOutputStream err = new ByteArrayOutputStream();
+    int rc = Release.artProfile(
+        List.of(
+            "--profile", profTxt.toString(),
+            "--dex", dexZip.toString(),
+            "--dex", rawDex.toString(),
+            "--out-prof", outProf.toString(),
+            "--out-profm", outProfm.toString()),
+        new PrintStream(err, true, StandardCharsets.UTF_8));
+    check(rc == 0, "artProfile failed (" + rc + "): " + err.toString(StandardCharsets.UTF_8));
+    byte[] profBytes = Files.exists(outProf) ? Files.readAllBytes(outProf) : new byte[0];
+    byte[] profmBytes = Files.exists(outProfm) ? Files.readAllBytes(outProfm) : new byte[0];
+    check(profBytes.length > 4 && profBytes[0] == 'p' && profBytes[1] == 'r' && profBytes[2] == 'o' && profBytes[3] == 0,
+        "baseline.prof missing magic header: len=" + profBytes.length);
+    check(profmBytes.length > 4 && profmBytes[0] == 'p' && profmBytes[1] == 'r' && profmBytes[2] == 'm' && profmBytes[3] == 0,
+        "baseline.profm missing magic header: len=" + profmBytes.length);
+  }
+
   public static void main(String[] args) throws Exception {
     String verbose = null;
     String androidJar = null;
@@ -1369,6 +1395,7 @@ public final class ToolsTest {
     javaResources(tmp);
     resourceDirectories(tmp);
     dexing(tmp, androidJar);
+    artProfile(tmp);
     strip(tmp);
     nativeAssets(tmp);
     storedPayload(tmp);

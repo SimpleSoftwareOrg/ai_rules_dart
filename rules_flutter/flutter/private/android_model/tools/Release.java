@@ -528,6 +528,40 @@ final class Release {
     com.android.tools.profgen.ProfgenUtilsKt.expandWildcards(in.toString(), out.toString(), paths, message -> err.println("baseline profile: " + message));
   }
 
+  private static Object invokeStatic(java.lang.reflect.Method m, Object... args) throws Exception {
+    try {
+      return m.invoke(null, args);
+    } catch (java.lang.reflect.InvocationTargetException e) {
+      if (e.getCause() instanceof Exception) throw (Exception) e.getCause();
+      throw e;
+    }
+  }
+
+  /**
+   * Parses one `.dex` stream into `profgen`'s `DexFile` list. AGP 9.4 replaced
+   * `DexDataKt.DexFile(InputStream, String)` with `DexFileParserKt.parseDexFiles(InputStream, int)`.
+   */
+  @SuppressWarnings("unchecked")
+  static void parseDexFiles(InputStream in, List<com.android.tools.profgen.DexFile> out) throws Exception {
+    try {
+      java.lang.reflect.Method m = Class.forName("com.android.tools.profgen.DexFileParserKt")
+          .getMethod("parseDexFiles", InputStream.class, int.class);
+      out.addAll((List<com.android.tools.profgen.DexFile>) invokeStatic(m, in, out.size()));
+      return;
+    } catch (ClassNotFoundException | NoSuchMethodException ignored) {
+    }
+    try {
+      java.lang.reflect.Method m = Class.forName("com.android.tools.profgen.DexDataKt")
+          .getMethod("DexFile", InputStream.class, String.class);
+      int index = out.size() + 1;
+      String name = index == 1 ? "classes.dex" : "classes" + index + ".dex";
+      out.add((com.android.tools.profgen.DexFile) invokeStatic(m, in, name));
+      return;
+    } catch (ClassNotFoundException | NoSuchMethodException e) {
+      throw new IllegalStateException("profgen's DexFile parser has a signature these tools do not know", e);
+    }
+  }
+
   /**
    * `artprofile --profile f ... --dex zip ... --out-prof f --out-profm f`: the baseline profile as
    * the binary files an APK carries in `assets/dexopt/` (AGP's compileArtProfile): the rules, already
@@ -550,9 +584,8 @@ final class Release {
       List<com.android.tools.profgen.DexFile> dexFiles = new ArrayList<>();
       for (String zip : a.all("--dex")) {
         if (zip.endsWith(".dex")) {
-          int index = dexFiles.size() + 1;
           try (InputStream in = Files.newInputStream(Paths.get(zip))) {
-            dexFiles.add(com.android.tools.profgen.DexDataKt.DexFile(in, index == 1 ? "classes.dex" : "classes" + index + ".dex"));
+            parseDexFiles(in, dexFiles);
           }
           continue;
         }
@@ -563,9 +596,8 @@ final class Release {
             if (n.endsWith(".dex")) names.add(n);
           }
           for (String n : names) {
-            int index = dexFiles.size() + 1;
             try (InputStream in = z.getInputStream(z.getEntry(n))) {
-              dexFiles.add(com.android.tools.profgen.DexDataKt.DexFile(in, index == 1 ? "classes.dex" : "classes" + index + ".dex"));
+              parseDexFiles(in, dexFiles);
             }
           }
         }
