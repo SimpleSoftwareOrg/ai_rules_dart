@@ -558,6 +558,65 @@ public final class InstallTest {
     }
     check("unauthorized device gives clear USB debugging prompt error",
         unauth != null && unauth.contains("unauthorized") && unauth.contains("USB debugging") && unauth.contains("dev-123"));
+
+    // When ANDROID_HOME/ANDROID_SDK_ROOT are unset and adb is on PATH, --from-bundle passes the resolved absolute path (never --adb=adb).
+    resetDeviceState();
+    Files.deleteIfExists(fake.resolve("bt-argv"));
+    new Install().execute(
+        new String[] {"--package", "dev.t.app", "--needs-sign", "--from-bundle", "--bundle", aab.toString(), "--no-launch"},
+        Map.of(
+            "PATH", sdk.resolve("platform-tools") + java.io.File.pathSeparator + System.getenv("PATH"),
+            "RDF_BUNDLETOOL_BIN", fake.resolve("bin/fake-bundletool").toString(),
+            "BUILD_WORKSPACE_DIRECTORY", ws.toString(),
+            "ANDROID_KEYSTORE_FILE", keystore.toString(),
+            "ANDROID_KEYSTORE_PASSWORD", storePassword,
+            "ANDROID_KEY_ALIAS", keyAlias,
+            "ANDROID_KEY_PASSWORD", storePassword),
+        new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
+    String pathAdbBtArgv = Files.readString(fake.resolve("bt-argv"));
+    check("--from-bundle resolves adb from PATH to absolute path when ANDROID_HOME unset",
+        pathAdbBtArgv.contains("--adb=" + sdk.resolve("platform-tools/adb").toAbsolutePath())
+            && !pathAdbBtArgv.contains("--adb=adb"));
+
+    // When neither ANDROID_HOME nor PATH provides adb, --from-bundle omits --adb= instead of passing --adb=adb.
+    List<List<String>> recordedBtCalls = new ArrayList<>();
+    try {
+      new Install(
+          (key, in, out, minSdk, v1, v2, v3) -> {},
+          (btCallArgs, btCallEnv) -> {
+            recordedBtCalls.add(btCallArgs);
+            throw new Install.Fail("stop after install-apks capture");
+          })
+          .execute(
+              new String[] {"--package", "dev.t.app", "--needs-sign", "--from-bundle", "--bundle", aab.toString(), "--no-launch"},
+              Map.of(
+                  "PATH", dir.resolve("empty-path").toString(),
+                  "BUILD_WORKSPACE_DIRECTORY", ws.toString(),
+                  "ANDROID_KEYSTORE_FILE", keystore.toString(),
+                  "ANDROID_KEYSTORE_PASSWORD", storePassword,
+                  "ANDROID_KEY_ALIAS", keyAlias,
+                  "ANDROID_KEY_PASSWORD", storePassword),
+              new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
+    } catch (Install.Fail ignored) {
+      // Expected sentinel after recording build-apks args.
+    }
+    check("--from-bundle omits --adb when adb cannot be resolved",
+        !recordedBtCalls.isEmpty() && recordedBtCalls.get(0).stream().noneMatch(a -> a.startsWith("--adb=")));
+
+    // Trailing value flags without an argument fail with Install.Fail instead of ArrayIndexOutOfBoundsException.
+    for (String trailingFlag : List.of("-s", "--key-properties")) {
+      String missingVal = null;
+      try {
+        new Install().execute(
+            new String[] {"--package", "dev.t.app", trailingFlag},
+            Map.of("ANDROID_HOME", sdk.toString()),
+            new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
+      } catch (Install.Fail f) {
+        missingVal = f.getMessage();
+      }
+      check("trailing " + trailingFlag + " without value fails cleanly",
+          missingVal != null && missingVal.contains(trailingFlag) && missingVal.contains("requires an argument"));
+    }
   }
 
   public static void main(String[] args) throws Exception {

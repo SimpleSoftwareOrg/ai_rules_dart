@@ -586,6 +586,36 @@ public final class Install {
     }
   }
 
+  /** Resolves an executable `adb` from `ANDROID_HOME`, `ANDROID_SDK_ROOT`, or `PATH`, else null. */
+  static Path resolveAdb(Map<String, String> env) {
+    String binName = System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("windows") ? "adb.exe" : "adb";
+    String home = env.get("ANDROID_HOME") != null ? env.get("ANDROID_HOME") : env.get("ANDROID_SDK_ROOT");
+    if (home != null && !home.isEmpty()) {
+      Path sdkAdb = Paths.get(home, "platform-tools", binName);
+      if (Files.isRegularFile(sdkAdb) && Files.isExecutable(sdkAdb)) {
+        return sdkAdb.toAbsolutePath();
+      }
+    }
+    String pathEnv = env.get("PATH");
+    if (pathEnv != null && !pathEnv.isEmpty()) {
+      for (String entry : pathEnv.split(java.util.regex.Pattern.quote(java.io.File.pathSeparator))) {
+        if (entry.isEmpty()) continue;
+        Path cand = Paths.get(entry, binName);
+        if (Files.isRegularFile(cand) && Files.isExecutable(cand)) {
+          return cand.toAbsolutePath();
+        }
+      }
+    }
+    return null;
+  }
+
+  private static String nextArg(String[] args, int index, String flag) {
+    if (index >= args.length) {
+      throw new Fail(flag + " requires an argument");
+    }
+    return args[index];
+  }
+
   void execute(String[] args, Map<String, String> env, PrintStream log) throws Exception {
     String pkg = null;
     String app = ".";
@@ -621,43 +651,45 @@ public final class Install {
     args = allArgs.toArray(new String[0]);
 
     for (int i = 0; i < args.length; i++) {
-      switch (args[i]) {
-        case "--package": pkg = args[++i]; break;
-        case "--app": app = args[++i]; break;
-        case "--config": config = args[++i]; break;
-        case "--min-sdk": minSdk = Integer.parseInt(args[++i]); break;
-        case "--v1": v1 = Boolean.parseBoolean(args[++i]); break;
-        case "--v2": v2 = Boolean.parseBoolean(args[++i]); break;
-        case "--v3": v3 = Boolean.parseBoolean(args[++i]); break;
+      String flag = args[i];
+      switch (flag) {
+        case "--package": pkg = nextArg(args, ++i, flag); break;
+        case "--app": app = nextArg(args, ++i, flag); break;
+        case "--config": config = nextArg(args, ++i, flag); break;
+        case "--min-sdk": minSdk = Integer.parseInt(nextArg(args, ++i, flag)); break;
+        case "--v1": v1 = Boolean.parseBoolean(nextArg(args, ++i, flag)); break;
+        case "--v2": v2 = Boolean.parseBoolean(nextArg(args, ++i, flag)); break;
+        case "--v3": v3 = Boolean.parseBoolean(nextArg(args, ++i, flag)); break;
         case "--needs-sign": needsSign = true; break;
         case "--debug-key": useDebugKey = true; break;
         case "--from-bundle": fromBundle = true; break;
-        case "--key-properties": keyProperties = args[++i]; break;
-        case "--bundle": bundlePathArg = args[++i]; break;
-        case "--debug-keystore": debugKeystoreArg = args[++i]; break;
-        case "--debug-alias": debugAlias = args[++i]; break;
-        case "--debug-store-pass": debugStorePass = args[++i]; break;
-        case "--debug-key-pass": debugKeyPass = args[++i]; break;
+        case "--key-properties": keyProperties = nextArg(args, ++i, flag); break;
+        case "--bundle": bundlePathArg = nextArg(args, ++i, flag); break;
+        case "--debug-keystore": debugKeystoreArg = nextArg(args, ++i, flag); break;
+        case "--debug-alias": debugAlias = nextArg(args, ++i, flag); break;
+        case "--debug-store-pass": debugStorePass = nextArg(args, ++i, flag); break;
+        case "--debug-key-pass": debugKeyPass = nextArg(args, ++i, flag); break;
         case "--split": {
-          String[] kv = args[++i].split("=", 2);
+          String[] kv = nextArg(args, ++i, flag).split("=", 2);
+          if (kv.length != 2) throw new Fail(flag + " expects name=path");
           splits.put(kv[0], Paths.get(kv[1]));
           break;
         }
         case "--abi-apk": {
-          String[] kv = args[++i].split("=", 2);
+          String[] kv = nextArg(args, ++i, flag).split("=", 2);
+          if (kv.length != 2) throw new Fail(flag + " expects abi=path");
           abiApks.put(kv[0], Paths.get(kv[1]));
           break;
         }
-        case "-s": case "--device": serial = args[++i]; break;
+        case "-s": case "--device": serial = nextArg(args, ++i, flag); break;
         case "--no-launch": launch = false; break;
-        default: throw new Fail("unknown argument " + args[i] + " (known: -s <device>, --no-launch, --debug-key, --key-properties <file>, --from-bundle)");
+        default: throw new Fail("unknown argument " + flag + " (known: -s <device>, --no-launch, --debug-key, --key-properties <file>, --from-bundle)");
       }
     }
     if (pkg == null) throw new Fail("no --package");
 
-    String home = env.get("ANDROID_HOME") != null ? env.get("ANDROID_HOME") : env.get("ANDROID_SDK_ROOT");
-    Path sdkAdb = home == null ? null : Paths.get(home, "platform-tools", System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("windows") ? "adb.exe" : "adb");
-    String adbExe = sdkAdb != null && Files.isExecutable(sdkAdb) ? sdkAdb.toString() : "adb";
+    Path resolvedAdb = resolveAdb(env);
+    String adbExe = resolvedAdb != null ? resolvedAdb.toString() : "adb";
     adb.clear();
     adb.add(adbExe);
     if (serial != null) adb.addAll(List.of("-s", serial));
@@ -698,8 +730,8 @@ public final class Install {
             "build-apks",
             "--bundle=" + bundlePath.toAbsolutePath(),
             "--output=" + apksOut.toAbsolutePath(),
-            "--connected-device",
-            "--adb=" + adbExe));
+            "--connected-device"));
+        if (resolvedAdb != null) buildCmd.add("--adb=" + resolvedAdb);
         if (serial != null) buildCmd.add("--device-id=" + serial);
         buildCmd.addAll(List.of(
             "--ks=" + key.store.toAbsolutePath(),
@@ -719,8 +751,8 @@ public final class Install {
         List<String> installCmd = new ArrayList<>(List.of(
             "install-apks",
             "--apks=" + apksOut.toAbsolutePath(),
-            "--adb=" + adbExe,
             "--allow-downgrade"));
+        if (resolvedAdb != null) installCmd.add("--adb=" + resolvedAdb);
         if (serial != null) installCmd.add("--device-id=" + serial);
         try {
           runner.run(installCmd, Map.of());
