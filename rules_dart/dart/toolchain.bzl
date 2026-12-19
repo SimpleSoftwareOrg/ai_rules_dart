@@ -360,7 +360,10 @@ _COMPILE_FILE_PATTERNS = [
     "bin/dartaotruntime*",
     "bin/*.dll",
     "bin/utils/**",
-    "bin/snapshots/dartdev*",
+    # dartdev, which `dart <command>` runs. Not `dartdev*`: that also takes the
+    # DDC snapshots (`dartdevc*.dart.snapshot`, 80 MB), which nothing here runs.
+    "bin/snapshots/dartdev.dart.snapshot",
+    "bin/snapshots/dartdev_aot.dart.snapshot",
     "bin/snapshots/gen_kernel*",
     "bin/snapshots/frontend_server*",
     "bin/snapshots/kernel-service*",
@@ -381,7 +384,10 @@ _RUNTIME_FILE_PATTERNS = [
     "bin/dart.sym",
     "bin/dartvm*",
     "bin/*.dll",
-    "bin/snapshots/dartdev*",
+    # dartdev, which `dart <command>` runs. Not `dartdev*`: that also takes the
+    # DDC snapshots (`dartdevc*.dart.snapshot`, 80 MB), which nothing here runs.
+    "bin/snapshots/dartdev.dart.snapshot",
+    "bin/snapshots/dartdev_aot.dart.snapshot",
     "bin/snapshots/kernel-service*",
     "lib/_internal/vm_platform*.dill",
     "lib/_internal/allowed_experiments.json",
