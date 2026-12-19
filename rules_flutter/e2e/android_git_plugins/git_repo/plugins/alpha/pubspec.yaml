@@ -1,0 +1,14 @@
+name: git_alpha
+version: 0.1.0
+publish_to: none
+environment:
+  sdk: ^3.13.0
+dependencies:
+  flutter:
+    sdk: flutter
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: dev.rdf.git_alpha
+        pluginClass: GitAlphaPlugin

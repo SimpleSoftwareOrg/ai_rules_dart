@@ -300,6 +300,72 @@ def _check_gen_snapshot_options(label, entries, want):
         saw_dwarf = saw_dwarf,
     )
 
+def aot_target_platform_arch(os_name, is_arm64, is_x86_64, is_arm = False):
+    """Returns stock Flutter's `<platform>-<arch>` suffix for split debug info.
+
+    Matches `getNameForTargetPlatform` / `DarwinArch` in `flutter_tools`:
+    `android-{arm,arm64,x64}`, `linux-{arm64,x64}`, `windows-{arm64,x64}`,
+    `ios-{arm64,x86_64}`, `darwin-{arm64,x86_64}`.
+
+    Args:
+        os_name: Target OS string (`"android"`, `"ios"`, `"macos"`, `"linux"`, `"windows"`).
+        is_arm64: Whether the target CPU is 64-bit ARM (`aarch64` / `arm64`).
+        is_x86_64: Whether the target CPU is 64-bit x86 (`x86_64`).
+        is_arm: Whether the target CPU is 32-bit ARM (`armv7`).
+
+    Returns:
+        The `<platform>-<arch>` string, or `""` when the OS or CPU is unknown.
+    """
+    platform = "darwin" if os_name == "macos" else os_name
+    if not platform:
+        return ""
+    if os_name in ("ios", "macos"):
+        if is_arm64:
+            arch = "arm64"
+        elif is_x86_64:
+            arch = "x86_64"
+        elif is_arm:
+            arch = "armv7"
+        else:
+            return ""
+    elif is_arm64:
+        arch = "arm64"
+    elif is_x86_64:
+        arch = "x64"
+    elif is_arm:
+        arch = "arm"
+    else:
+        return ""
+    return platform + "-" + arch
+
+def _has_platform_constraint(ctx, attr_name):
+    """Returns True when `ctx` carries `attr_name` and the target platform matches it."""
+    if not hasattr(ctx, "target_platform_has_constraint") or not hasattr(ctx.attr, attr_name):
+        return False
+    return ctx.target_platform_has_constraint(getattr(ctx.attr, attr_name)[platform_common.ConstraintValueInfo])
+
+def _aot_target_platform_arch_from_ctx(ctx):
+    """Reads `<platform>-<arch>` from `ctx`'s `PLATFORM_CONSTRAINT_ATTRS`."""
+    os_name = ""
+    for attr_name, candidate in (
+        ("_ios_constraint", "ios"),
+        ("_macos_constraint", "macos"),
+        ("_linux_constraint", "linux"),
+        ("_windows_constraint", "windows"),
+        ("_android_constraint", "android"),
+    ):
+        if _has_platform_constraint(ctx, attr_name):
+            os_name = candidate
+            break
+    if not os_name:
+        return ""
+    return aot_target_platform_arch(
+        os_name = os_name,
+        is_arm64 = _has_platform_constraint(ctx, "_arm64_constraint"),
+        is_x86_64 = _has_platform_constraint(ctx, "_x86_64_constraint"),
+        is_arm = _has_platform_constraint(ctx, "_armv7_constraint"),
+    )
+
 def flutter_aot_gen_snapshot_flags(ctx, strip):
     """Build gen_snapshot extra flags/outputs from a rule's AOT attrs.
 
@@ -331,9 +397,11 @@ def flutter_aot_gen_snapshot_flags(ctx, strip):
     embeds full DWARF debugging info carrying the original, unobfuscated names
     unless `--strip` is passed (it warns about this itself), so an unstripped
     "obfuscated" snapshot still leaks every class name. gen_snapshot also
-    writes a declared obfuscation map then, exposed through the
-    `obfuscation_map` output group; without `obfuscate` nothing extra is
-    declared.
+    writes `<name>.<platform>-<arch>.obfuscation_map.json`, exposed through
+    the `obfuscation_map` output group; without `obfuscate` nothing extra is
+    declared. With `split_debug_info`, gen_snapshot writes
+    `<name>.<platform>-<arch>.symbols`, exposed through the `debug_info`
+    output group.
 
     Args:
         ctx: Rule context carrying the AOT attributes.
@@ -353,6 +421,9 @@ def flutter_aot_gen_snapshot_flags(ctx, strip):
     debug_info_output = None
     obfuscation_map_output = None
 
+    platform_arch = _aot_target_platform_arch_from_ctx(ctx)
+    stem = "%s.%s" % (ctx.label.name, platform_arch) if platform_arch else ctx.label.name
+
     if getattr(ctx.attr, "analyze_size", False) or ("analyze_size" in getattr(ctx, "features", [])):
         size_output = ctx.actions.declare_file(ctx.label.name + "_size.json")
         extra_flags.append("--print-instructions-sizes-to=" + size_output.path)
@@ -362,7 +433,7 @@ def flutter_aot_gen_snapshot_flags(ctx, strip):
         extra_flags.append("--obfuscate")
 
     if ctx.attr.split_debug_info:
-        debug_info_output = ctx.actions.declare_file(ctx.label.name + ".symbols")
+        debug_info_output = ctx.actions.declare_file(stem + ".symbols")
         if not checked.saw_dwarf:
             extra_flags.append("--dwarf-stack-traces")
         extra_flags.append("--save-debugging-info=" + debug_info_output.path)
@@ -371,7 +442,7 @@ def flutter_aot_gen_snapshot_flags(ctx, strip):
     if ctx.attr.obfuscate:
         if checked.has_no_strip:
             fail("%s: extra_gen_snapshot_options %r cannot be used with `obfuscate = True`: obfuscation needs stripping (gen_snapshot keeps the original names in unstripped debugging info); remove `--no-strip`" % (ctx.label, checked.no_strip_raw))
-        obfuscation_map_output = ctx.actions.declare_file(ctx.label.name + ".obfuscation_map.json")
+        obfuscation_map_output = ctx.actions.declare_file(stem + ".obfuscation_map.json")
         extra_flags.append("--save-obfuscation-map=" + obfuscation_map_output.path)
         extra_outputs.append(obfuscation_map_output)
 
@@ -429,21 +500,25 @@ def flutter_aot_elf_action(ctx, gen_snapshot, kernel_dill, output, strip = True,
 def macho_snapshot_options(
         min_os_version = None,
         install_name = "@rpath/App.framework/App",
-        rpath = "@executable_path/Frameworks,@loader_path/Frameworks"):
+        rpath = "@executable_path/Frameworks,@loader_path/Frameworks",
+        object_file = None):
     """Mach-O dylib naming options for `flutter_aot_macho_action`.
 
     Args:
         min_os_version: Optional minimum OS version for LC_BUILD_VERSION.
         install_name: Mach-O LC_ID_DYLIB install name.
         rpath: Comma-separated LC_RPATH entries to embed in the Mach-O dylib.
+        object_file: Optional unlinked Mach-O object File (`--macho-object`) for
+            DWARF emission consumed by `dsymutil`.
 
     Returns:
-        A struct with `install_name`, `min_os_version` and `rpath`.
+        A struct with `install_name`, `min_os_version`, `rpath` and `object_file`.
     """
     return struct(
         install_name = install_name,
         min_os_version = min_os_version,
         rpath = rpath,
+        object_file = object_file,
     )
 
 def flutter_aot_macho_action(
@@ -468,11 +543,15 @@ def flutter_aot_macho_action(
         extra_outputs: Additional output Files (e.g. debug info).
     """
     macho_flags = list(extra_flags)
+    macho_outputs = list(extra_outputs)
     macho_flags.append("--macho-install-name=" + macho.install_name)
     if macho.min_os_version:
         macho_flags.append("--macho-min-os-version=" + macho.min_os_version)
     if macho.rpath:
         macho_flags.append("--macho-rpath=" + macho.rpath)
+    if getattr(macho, "object_file", None):
+        macho_flags.append("--macho-object=" + macho.object_file.path)
+        macho_outputs.append(macho.object_file)
     _flutter_aot_action(
         ctx = ctx,
         gen_snapshot = gen_snapshot,
@@ -483,7 +562,7 @@ def flutter_aot_macho_action(
             output_flag = "--macho",
             strip = strip,
             extra_flags = macho_flags,
-            extra_outputs = extra_outputs,
+            extra_outputs = macho_outputs,
             mnemonic = "FlutterAotMacho",
         ),
     )

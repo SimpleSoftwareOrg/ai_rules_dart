@@ -1,12 +1,10 @@
-"""The project index, for a rule set that keeps its own (rules_flutter's `flutter` extension).
+# public-api: shim
 
-Public facade of `//dart/pub/private:project.bzl`, which says what a project's
-entry of the index holds; rules_dart's own index is `@dart_projects`, declared by
-the `pub` extension. The macro side is `//dart:project.bzl`.
-"""
+"""Compatibility shim for `//dart/pub/internal:project.bzl` (removed after one release)."""
 
 load(
-    "//dart/pub/private:project.bzl",
+    "//dart/pub/internal:project.bzl",
+    _DART_PROJECTS_JSON = "DART_PROJECTS_JSON",
     _SCAN_BUILD = "SCAN_BUILD",
     _SCAN_FILE = "SCAN_FILE",
     _index_bzl = "index_bzl",
@@ -20,10 +18,10 @@ load(
 
 visibility("public")
 
-# The packages `@dart_projects` indexes, as a JSON list: what an extension
-# reads to tell whether rules_dart's macros know a project.
-DART_PROJECTS_JSON = Label("@dart_projects//:projects.json")
+# buildifier: disable=print
+print("DEPRECATED: @rules_dart//dart/pub:project.bzl moved to @rules_dart//dart/pub/internal:project.bzl; the old path will be removed after one release.")
 
+DART_PROJECTS_JSON = _DART_PROJECTS_JSON
 SCAN_BUILD = _SCAN_BUILD
 SCAN_FILE = _SCAN_FILE
 index_bzl = _index_bzl

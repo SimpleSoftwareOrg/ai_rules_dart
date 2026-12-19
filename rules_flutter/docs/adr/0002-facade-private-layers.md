@@ -20,16 +20,17 @@ The evidence is in `docs/ARCHITECTURE.md` section 1.
 - **One flat `flutter/` directory with no private split.** Every helper becomes
   public, and every rename becomes a breaking change for consumers.
 - **Private files loading facades for shared constants.** It is the shortcut
-  that produced the two current exceptions:
-  `flutter/private/flutter_integration_android_app.bzl:7` and
-  `flutter/private/flutter_integration_test.bzl:65` load `//flutter:android.bzl`
+  that produced the two historical exceptions:
+  `flutter/private/flutter_integration_android_app.bzl` (now deleted; Android
+  integration tests build via `flutter_application`) and
+  `flutter/private/flutter_integration_test.bzl` loading `//flutter:android.bzl`
   for two constants. Shared constants belong in `flutter/private/constants.bzl`.
 
 ## Consequence
 
 A constant that a private file needs goes in `flutter/private/constants.bzl`,
-not in a facade. The two exceptions stay listed in `docs/ARCHITECTURE.md`
-section 1 until they are removed; a change must not add a third. The
+not in a facade. Both historical exceptions have since been removed (see
+`docs/ARCHITECTURE.md` section 1); a change must not add a new one. The
 `bzl.layer.violations` metric measures the layer assignment, which is the facade
 and implementation split. It does not measure the rules_dart boundary, which ADR
 0001 records.

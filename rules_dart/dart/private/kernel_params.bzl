@@ -56,7 +56,8 @@ def kernel_compile_settings(
         platform_dill = None,
         scheme = STABLE_SCHEME,
         extra_frontend_flags = [],
-        product = True):
+        product = True,
+        embed_sources = False):
     """The frontend settings every kernel compile of a build shares.
 
     The same struct reaches `kernel_module_action()`,
@@ -74,6 +75,9 @@ def kernel_compile_settings(
         `--track-widget-creation`, `--enable-experiment=<name>`.
       product: The value of `-Ddart.vm.product` for a `vm` target: `True`
         for kernel binaries, `False` for tests (as under `dart test`).
+      embed_sources: Whether library modules embed their own source text
+        (`--embed-sources`). False by default, so `dart_test` and Dart CLI
+        tools keep textless modules.
 
     Returns:
       A struct with those fields.
@@ -84,6 +88,7 @@ def kernel_compile_settings(
         platform_dill = platform_dill,
         scheme = scheme,
         extra_frontend_flags = extra_frontend_flags,
+        embed_sources = embed_sources,
     )
 
 def kernel_link_options(use_base_dill = False, platform_dill = None):
@@ -147,7 +152,8 @@ def kernel_module_options(
         direct_packages = (),
         define_file = None,
         native_assets = None,
-        refused_libraries = ()):
+        refused_libraries = (),
+        env_keys = None):
     """How a module compile treats its sources.
 
     Args:
@@ -174,6 +180,8 @@ def kernel_module_options(
         False) takes one.
       refused_libraries: The `dart:` libraries (`//dart:refused_dart_libraries`) the
         import check refuses in the module's own sources.
+      env_keys: Experimental. Optional list/tuple of allowed Dart environment
+        keys when checked at compile time, or None when unchecked (`*`).
 
     Returns:
       A struct with those fields.
@@ -188,6 +196,7 @@ def kernel_module_options(
         own_packages = own_packages,
         direct_packages = direct_packages,
         refused_libraries = refused_libraries,
+        env_keys = env_keys,
     )
 
 def kernel_module_outputs(output, koutline = None, unused_inputs = False, library_digests = None, closed_outline = False):
@@ -200,7 +209,7 @@ def kernel_module_outputs(output, koutline = None, unused_inputs = False, librar
       koutline: Optional directory File to receive the module's outline, the
         sources it left out and an `index.json`, which dependant modules
         compile against. A library's module passes a private directory here
-        and publishes a copy with `publish_outline`, so a rewrite with equal
+        and publishes it with `publish_outline`, so a rewrite with equal
         bytes does not invalidate its dependants.
       unused_inputs: Whether the compile writes its unused-inputs list — the
         declared inputs no compile of this action read — and takes it as the
@@ -265,7 +274,9 @@ def library_kernel_options(
         opaque,
         rule_deps = None,
         unused_inputs = False,
-        non_standalone = False):
+        non_standalone = False,
+        test_vm = False,
+        env_keys = ["*"]):
     """How `library_kernel_info()` reaches the module's dependencies.
 
     Args:
@@ -281,6 +292,11 @@ def library_kernel_options(
         fallback compile, where several evaluations register it.
       non_standalone: True when the target carries the `no-dart-analyze` tag.
         The aspect computes this from its host; the rule passes nothing.
+      test_vm: True for a test's module (`dart_test_module_aspect`): it
+        compiles against the dependencies' test modules and its outputs sit
+        under `_test_vm/`, beside the library's own module.
+      env_keys: Experimental. Declared `env_keys` of the library (`["*"]` when
+        unchecked).
 
     Returns:
       A struct with those fields.
@@ -290,4 +306,6 @@ def library_kernel_options(
         rule_deps = rule_deps,
         unused_inputs = unused_inputs,
         non_standalone = non_standalone,
+        test_vm = test_vm,
+        env_keys = env_keys,
     )

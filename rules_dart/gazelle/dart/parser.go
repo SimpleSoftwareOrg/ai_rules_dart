@@ -72,6 +72,7 @@ type dartDirectives struct {
 	Imports []DartImport // imports and exports, with every conditional alternate
 	Parts   []string     // URIs of its `part` directives
 	PartOf  string       // URI of its `part of '<uri>'` directive, "" when it has none
+	HasMain bool         // it declares a top-level main()
 }
 
 // parseDartDirectives reads a Dart file once for its imports, exports, parts
@@ -116,8 +117,140 @@ func parseDartDirectives(path string) (dartDirectives, error) {
 			}
 		}
 	}
-	return dartDirectives{Imports: imports, Parts: parts, PartOf: partOf}, nil
+	hasMain := strings.Contains(string(data), "main") && hasTopLevelMain(string(data))
+	return dartDirectives{Imports: imports, Parts: parts, PartOf: partOf, HasMain: hasMain}, nil
 }
+
+// hasTopLevelMain reports whether Dart source declares a top-level `main`
+// function: the identifier `main` followed by `(`, outside every `{}` block,
+// comment and string. Comments (`//`, nested `/* */`) and strings (`'`, `"`,
+// their triple-quoted forms, raw `r'...'`, and the `${...}` inside) are skipped.
+func hasTopLevelMain(src string) bool {
+	depth := 0
+	for i := 0; i < len(src); {
+		c := src[i]
+		switch {
+		case strings.HasPrefix(src[i:], "//"):
+			for i < len(src) && src[i] != '\n' {
+				i++
+			}
+		case strings.HasPrefix(src[i:], "/*"):
+			i = skipBlockComment(src, i)
+		case c == '\'' || c == '"':
+			i = skipString(src, i, false)
+		case (c == 'r' || c == 'R') && i+1 < len(src) && (src[i+1] == '\'' || src[i+1] == '"') && !identByte(src, i-1):
+			i = skipString(src, i+1, true)
+		case c == '{':
+			depth++
+			i++
+		case c == '}':
+			if depth > 0 {
+				depth--
+			}
+			i++
+		case identStart(c):
+			j := i
+			for j < len(src) && identPart(src[j]) {
+				j++
+			}
+			if depth == 0 && src[i:j] == "main" && !identByte(src, i-1) && (i == 0 || src[i-1] != '.') {
+				k := j
+				for k < len(src) && (src[k] == ' ' || src[k] == '\t' || src[k] == '\n' || src[k] == '\r') {
+					k++
+				}
+				if k < len(src) && src[k] == '(' {
+					return true
+				}
+			}
+			i = j
+		default:
+			i++
+		}
+	}
+	return false
+}
+
+// skipBlockComment returns the index after the block comment at i; Dart's
+// block comments nest.
+func skipBlockComment(src string, i int) int {
+	nest := 0
+	for i < len(src) {
+		switch {
+		case strings.HasPrefix(src[i:], "/*"):
+			nest++
+			i += 2
+		case strings.HasPrefix(src[i:], "*/"):
+			nest--
+			i += 2
+			if nest == 0 {
+				return i
+			}
+		default:
+			i++
+		}
+	}
+	return i
+}
+
+// skipString returns the index after the string literal whose quote is at i.
+// A raw string has no escapes and no interpolation.
+func skipString(src string, i int, raw bool) int {
+	q := src[i]
+	quote := string(q)
+	if strings.HasPrefix(src[i:], strings.Repeat(quote, 3)) {
+		quote = strings.Repeat(quote, 3)
+	}
+	i += len(quote)
+	for i < len(src) {
+		switch {
+		case strings.HasPrefix(src[i:], quote):
+			return i + len(quote)
+		case len(quote) == 1 && src[i] == '\n':
+			return i // an unterminated one-line string ends at the line
+		case !raw && src[i] == '\\':
+			i += 2
+		case !raw && strings.HasPrefix(src[i:], "${"):
+			i = skipInterpolation(src, i+2)
+		default:
+			i++
+		}
+	}
+	return i
+}
+
+// skipInterpolation returns the index after the `}` that closes a `${` whose
+// expression starts at i, skipping the strings and braces inside it.
+func skipInterpolation(src string, i int) int {
+	depth := 1
+	for i < len(src) {
+		c := src[i]
+		switch {
+		case c == '\'' || c == '"':
+			i = skipString(src, i, false)
+		case c == '{':
+			depth++
+			i++
+		case c == '}':
+			depth--
+			i++
+			if depth == 0 {
+				return i
+			}
+		default:
+			i++
+		}
+	}
+	return i
+}
+
+func identStart(c byte) bool {
+	return c == '_' || c == '$' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+func identPart(c byte) bool { return identStart(c) || c >= '0' && c <= '9' }
+
+// identByte reports whether src[i] exists and is part of an identifier.
+func identByte(src string, i int) bool { return i >= 0 && i < len(src) && identPart(src[i]) }
 
 // ParsePubspecName reads pubspec.yaml in dir and returns the package name,
 // or "" if not found.

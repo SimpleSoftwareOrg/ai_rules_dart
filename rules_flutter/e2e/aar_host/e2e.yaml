@@ -27,10 +27,43 @@ commands:
     min_tests_executed: 1
     expect:
       exit_code: 0
-  - name: a native library of another machine fails the packer, which names the file
+  # The 16 KB page check, on a release bundle (targetSdk 36) that carries a library linked for 4 KB pages.
+  - name: unset, page_size_check fails a release that targets 35 or higher, naming the library and its origin
     replace_in_files:
       - path: BUILD.bazel
         from: 'aars = [":module_aar"],'
+        to: 'aars = [":page_4k_aar"],'
+    run: bazel build //:host_app_bundle
+    expect:
+      non_zero: true
+      output_contains:
+        - 'error: 1 native library is not ready for Android devices with 16 KB memory pages'
+        - 'lib/arm64-v8a/libpage_4k.so (from //:page_4k_aar (an AAR of this build)): a LOAD segment is aligned to 4 KB, not 16 KB'
+        - '1 February 2027'
+  - name: with page_size_check = "warn" the release bundle builds, with the warning
+    replace_in_files:
+      - path: BUILD.bazel
+        from: 'variant = "release",'
+        to: 'variant = "release", page_size_check = "warn",'
+    run: bazel build //:host_app_bundle
+    expect:
+      exit_code: 0
+      output_contains:
+        - 'warning: 1 native library is not ready for Android devices with 16 KB memory pages'
+        - 'lib/arm64-v8a/libpage_4k.so (from //:page_4k_aar (an AAR of this build))'
+  - name: with page_size_check = "off" nothing is checked
+    replace_in_files:
+      - path: BUILD.bazel
+        from: 'page_size_check = "warn",'
+        to: 'page_size_check = "off",'
+    run: bazel build //:host_app_bundle
+    expect:
+      exit_code: 0
+      output_not_contains: '16 KB memory pages'
+  - name: a native library of another machine fails the packer, which names the file
+    replace_in_files:
+      - path: BUILD.bazel
+        from: 'aars = [":page_4k_aar"],'
         to: 'aars = [":wrong_machine_aar"],'
     run: bazel build //:host_app_apk
     expect:

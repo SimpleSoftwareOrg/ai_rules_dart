@@ -1,0 +1,20 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
+
+exports_files(["lib/ext_gen_sub.dart"])
+
+genrule(
+    name = "sub_gen",
+    outs = ["lib/sub_gen.dart"],
+    cmd = "printf '%s\\n' '/// Generated value in a nested subdir package.' \"const String subGeneratedValue = 'hello from ext_gen_sub';\" > $@",
+    visibility = ["//visibility:public"],
+)
+
+dart_library(
+    name = "ext_gen_sub",
+    package_name = "ext_gen_sub",
+    srcs = [
+        "lib/ext_gen_sub.dart",
+        ":sub_gen",
+    ],
+    visibility = ["//visibility:public"],
+)

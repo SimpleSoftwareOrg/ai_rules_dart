@@ -17,18 +17,21 @@ Platform-specific native dependencies use select() in BUILD files:
     )
 """
 
-load("@rules_apple//apple:providers.bzl", "AppleResourceInfo")
+load("@rules_apple//apple:providers.bzl", "AppleFrameworkImportInfo", "AppleResourceInfo")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("@rules_dart//dart:providers.bzl", "DartCodeAssetInfo", "DartInfo")
-load("@rules_dart//dart:utils.bzl", "BUILD_HOOK_ATTRS", "BUILD_HOOK_FRAGMENTS", "MODULAR_KERNEL_TOOLCHAINS", "dart_info", "dart_package_identity", "declare_hooks", "derive_lib_root", "derive_package_name", "native_defines_reset", "register_hook_actions")
+load("@rules_dart//dart:utils.bzl", "dart_info", "derive_lib_root", "derive_package_name")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/internal:utils.bzl", "BUILD_HOOK_ATTRS", "BUILD_HOOK_FRAGMENTS", "MODULAR_KERNEL_TOOLCHAINS", "READ_ENV_ATTRS", "dart_package_identity", "declare_hooks", "env_keys_info", "forward_origins", "native_defines_reset", "read_env", "register_hook_actions")
 load("@rules_swift//swift:swift.bzl", "SwiftInfo")
 load("//flutter:providers.bzl", "FlutterApplePluginInfo", "FlutterDataAssetInfo")
-load("//flutter/private:common.bzl", "collect_binding_contracts", "collect_native_libs")
+load("//flutter/private:common.bzl", "collect_native_libs")
 load("//flutter/private:flutter_desktop_plugin_info.bzl", "FlutterLinuxPluginInfo", "FlutterWindowsPluginInfo")
 load("//flutter/private:flutter_info.bzl", "LINK_HOOK_ATTR", "flutter_asset_channels", "flutter_info", "flutter_info_forward_aspect", "flutter_native_channels", "flutter_plugin_libraries")
+load("//flutter/private:flutter_ios_swiftpm_notice.bzl", "FlutterIosSwiftpmNoticeInfo")
 load("//flutter/private:flutter_library.bzl", "SKY_ENGINE_ATTR", "flutter_analyzable_info")
 load("//flutter/private:flutter_pubspec.bzl", "FLUTTER_PLUGIN_PLATFORMS")
-load("//flutter/private:native_sources.bzl", "collect_native_source_pairs", "native_sources_aspect")
 
 visibility(["//flutter/..."])
 
@@ -217,15 +220,12 @@ def _plugin_platforms_and_implements(ctx, package_name):
         plugin_platforms[p] = info
     return plugin_platforms, ""
 
-def _collect_native_lib_sources(ctx):
-    """Pair native libraries with the sources their bindings were generated from."""
-    return collect_native_source_pairs(ctx.attr.native_deps)
-
 def _collect_extra_apple_libraries(libs, platform, package_name, attr_name):
     """Collect one `apple_libs`/`macos_libs`/`ios_libs` attr into extra-library structs."""
     entries = []
     for lib in libs:
         info = lib[FlutterApplePluginInfo] if FlutterApplePluginInfo in lib else None
+        notice = lib[FlutterIosSwiftpmNoticeInfo] if FlutterIosSwiftpmNoticeInfo in lib else None
         if attr_name == "apple_libs":
             if info == None:
                 fail(
@@ -259,11 +259,13 @@ def _collect_extra_apple_libraries(libs, platform, package_name, attr_name):
             files = lib[DefaultInfo].files,
             sdk_frameworks = tuple(info.sdk_frameworks) if info != None else (),
             sdk_dylibs = tuple(info.sdk_dylibs) if info != None else (),
-            framework_infos = getattr(info, "framework_infos", depset()),
             # The resource bundles of a model library (a SwiftPM target's `<Package>_<Target>.bundle`),
-            # which the spoke's `flutter_apple_plugin_resources` target carries in `macos_libs`/`ios_libs`:
-            # the aggregator hands them to the app, which bundles them.
+            # and any dynamic framework imports (such as SwiftPM binary xcframeworks), which the spoke's
+            # `flutter_apple_plugin_resources` target carries in `macos_libs`/`ios_libs`: the aggregator
+            # hands them to the app, which bundles and signs them.
             resource_info = lib[AppleResourceInfo] if AppleResourceInfo in lib else None,
+            framework_import_info = lib[AppleFrameworkImportInfo] if AppleFrameworkImportInfo in lib else None,
+            swiftpm_notice = notice,
             package = package_name,
         ))
     return entries
@@ -289,6 +291,9 @@ def _collect_desktop_plugin_libraries(libs, provider, provider_name, rule_name, 
             hdrs = info.hdrs,
             include_dirs = info.include_dirs,
             package = package_name,
+            cc_info = getattr(info, "cc_info", None),
+            linkopts = getattr(info, "linkopts", ()),
+            unsupported = getattr(info, "unsupported", ()),
         ))
     return entries
 
@@ -369,7 +374,18 @@ def _plugin_dart_infos(ctx, package_name, lib_root):
     return [
         DefaultInfo(files = depset(ctx.files.srcs + ctx.files.resources)),
         info,
-        flutter_analyzable_info(ctx, package_name, lib_root),
+        flutter_analyzable_info(ctx, package_name, lib_root, base_info = info),
+        coverage_common.instrumented_files_info(
+            ctx,
+            source_attributes = ["srcs"],
+            dependency_attributes = ["deps"],
+            extensions = ["dart"],
+        ),
+        forward_origins(
+            ctx.attr.deps,
+            [],
+            ctx.files.srcs if ctx.coverage_instrumented() else [],
+        ),
     ]
 
 def _plugin_flutter_info(ctx, plugin, extra):
@@ -387,8 +403,6 @@ def _plugin_flutter_info(ctx, plugin, extra):
         ),
         native_channels = flutter_native_channels(
             native_libs = extra.native_libs,
-            native_lib_sources = extra.native_lib_sources,
-            binding_contracts = extra.binding_contracts,
             data_assets = extra.data_assets,
         ),
     )
@@ -409,15 +423,6 @@ def _flutter_plugin_impl(ctx):
 
     # Collect native libs from native_deps.
     native_libs = collect_native_libs(ctx.attr.native_deps)
-
-    # And what their bindings were generated from, for the ones whose build said
-    # so. Carried to the app rather than used here: a plugin bundles nothing, and
-    # the app is where the dev config that a reload reads is written.
-    binding_contracts = collect_binding_contracts(ctx.attr.native_deps)
-
-    # `native_deps` and the Native Assets alike: an asset's own rule pairs the
-    # library it declares with its sources, on its `FlutterInfo`.
-    native_lib_sources = _collect_native_lib_sources(ctx)
 
     # Pull CcInfo + SwiftInfo from the per-platform Apple plugin libraries
     # so the runner aggregator can merge them into the runner's
@@ -448,20 +453,19 @@ def _flutter_plugin_impl(ctx):
     # the dependencies.
     extra = struct(
         native_libs = native_libs,
-        binding_contracts = binding_contracts,
-        native_lib_sources = native_lib_sources,
         apple = extra_apple_plugin_libraries,
         linux = extra_linux_plugin_libraries,
         windows = extra_windows_plugin_libraries,
         privacy = extra_apple_privacy_manifests,
         data_assets = extra_data_assets,
     )
-    return _plugin_dart_infos(ctx, package_name, lib_root) + [_plugin_flutter_info(ctx, plugin, extra)]
+    return _plugin_dart_infos(ctx, package_name, lib_root) + [_plugin_flutter_info(ctx, plugin, extra), env_keys_info(ctx, ctx.attr.deps)]
 
 # Without a build hook; a hook's actions are rules_dart's, tested there.
 # rule_test_coverage: no-actions
 flutter_plugin = rule(
     implementation = _flutter_plugin_impl,
+    cfg = read_env,
     attrs = {
         "_sky_engine": SKY_ENGINE_ATTR,
         "srcs": attr.label_list(
@@ -520,7 +524,6 @@ flutter_plugin = rule(
         # once, whatever environment the application's Dart modules compile with.
         "native_deps": attr.label_list(
             doc = "Native dependencies. Use select() for platform-conditional deps.",
-            aspects = [native_sources_aspect],
             cfg = native_defines_reset,
         ),
         "code_assets": attr.label_list(
@@ -581,7 +584,7 @@ flutter_plugin = rule(
             doc = "`PrivacyInfo.xcprivacy` files this plugin contributes to the iOS / macOS app bundle. Apple requires every framework to ship a privacy manifest since iOS 17.4 / macOS 14.4; the App Store submission validator walks the bundle and aggregates them. Propagated through `FlutterInfo.apple_privacy_manifests` and threaded into the platform application bundle's `Resources/<pkg>/PrivacyInfo.xcprivacy` slot. Auto-detected by `flutter_pub_package` from both layouts pub plugins use (`Sources/<pkg>/PrivacyInfo.xcprivacy` and `Sources/<pkg>/Resources/PrivacyInfo.xcprivacy`).",
             allow_files = [".xcprivacy"],
         ),
-    } | BUILD_HOOK_ATTRS,
+    } | READ_ENV_ATTRS | BUILD_HOOK_ATTRS,
     # The Dart exec tools are the build hook's.
     toolchains = MODULAR_KERNEL_TOOLCHAINS,
     fragments = BUILD_HOOK_FRAGMENTS,

@@ -13,3 +13,9 @@ bool isPrime(int n) {
   }
   return true;
 }
+
+/// Whether this library was compiled for the product VM (`dart.vm.product`).
+///
+/// A test links its libraries compiled for the non-product VM that `dart test`
+/// runs on, so a test sees `false` here; a kernel binary sees `true`.
+const bool compiledForProduct = bool.fromEnvironment('dart.vm.product');

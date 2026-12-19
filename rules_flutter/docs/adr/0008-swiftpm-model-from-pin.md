@@ -96,3 +96,37 @@ directory, the spoke builds the bundles, lists a `flutter_apple_plugin_resources
 the manifests the bundles hold from the loose `apple_privacy_files` (`flutter_pub_swiftpm_own.bzl`). An app without a model,
 and a plugin without `own`, get the same BUILD file as before. The plugin's code is still built from the Apple model: moving
 it into `own` stays a follow-up.
+
+## Addendum: the Apple dependency modes for 1.0.0 (#756)
+
+Decision 7 said "no deprecation now". For the 1.0.0 API freeze it is replaced by this table (the owner's
+decision on #756, comment 7739361599; it supersedes an earlier one that recommended `swiftpm_model`):
+
+| Way | In 1.0.0 |
+|---|---|
+| `apple_model.pin` (CocoaPods) | stable on iOS, fully supported for all of 1.x, new features included |
+| `swiftpm_model` | stable on iOS and supported (Flutter's default since 3.44), not prioritised |
+| `swift_package_resolved`, `swift_package_sha256`, `swift_package_build_files` | deprecated in the docs, no message; removed in 2.0.0 (#758) |
+| `ios_podfile_lock`, `ios_pod_deps`, `ios_pod_ignore` | removed |
+
+`swift_package_product_deps`, `ios_plugin_deps` and `ios_plugin_defines` stay stable.
+
+Neither model is recommended over the other: an app picks by whether SwiftPM is on in its pubspec (CocoaPods
+apps `apple_model.pin`, SwiftPM apps `swiftpm_model`, apps with both both). The owner's production apps use
+CocoaPods, so CocoaPods work comes first; the known `swiftpm_model` failures are in 1.1.0.
+
+Why: the two models are the two halves of stock Flutter (SwiftPM, and CocoaPods for plugins without
+`Package.swift`, or for every plugin when SwiftPM is off), and each builds real plugins in CI. `ios_podfile_lock` built no pod itself: its binary-pod
+and pod-to-SwiftPM resolvers were stubs, and 9 of the 13 matrix plugins were refused. Keeping it would freeze a
+promise that it does not keep (policy 3.1). The `Package.resolved` reader stays because it is the only pinned way
+for macOS until #485. It prints nothing, because a macOS user cannot act on a warning.
+
+Rejected: keeping `ios_podfile_lock` as experimental (the CocoaPods registry is frozen, so its stubs would never be
+filled); deprecating `apple_model.pin` (stock Flutter still falls back to CocoaPods); removing the reader in 1.0.0
+(no macOS replacement); calling `swiftpm_model` experimental because of #867, #891 and #892 (each fails with an error,
+none is a silent wrong result, and fixing them does not change the API).
+
+A needed package that neither model nor `swift_package_product_deps` provides now fails with an error that names the
+fix for its platform: on iOS, `bazel run //:swiftpm_pin` and `swiftpm_model`, or `bazel run //:apple_pin` for an app
+that builds its plugins with CocoaPods; on macOS, `swift_package_product_deps`.
+The deprecated `swift_package_resolved` is no longer suggested.

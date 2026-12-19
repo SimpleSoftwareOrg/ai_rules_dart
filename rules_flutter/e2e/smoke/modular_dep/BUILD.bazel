@@ -1,0 +1,10 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_library")
+
+# Separate Bazel package so its `lib_root` (`modular_dep`) does not collide
+# with the root package's `consumer_modular_kernel`.
+flutter_library(
+    name = "modular_dep",
+    package_name = "modular_dep",
+    srcs = ["lib/modular_dep.dart"],
+    visibility = ["//:__pkg__"],
+)

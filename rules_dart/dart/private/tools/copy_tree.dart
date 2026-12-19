@@ -42,6 +42,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'bundle_binary.dart' as bundle_binary;
 import 'coverage_map_expand.dart' as coverage_map;
 
 /// The number of files copied at once, as the Go tool's copy workers.
@@ -494,8 +495,15 @@ Future<void> main(List<String> args) async {
       coverage_map.writeCoverageMap(lines.skip(1).toList());
       return;
     }
+    if (lines.isNotEmpty && lines.first == bundle_binary.requestTag) {
+      bundle_binary.writeBinaryBundle(lines.skip(1).toList());
+      return;
+    }
     await copyTree(parseRequest(lines));
   } on CopyError catch (e) {
+    stderr.writeln('copy_tree: ${e.message}');
+    exitCode = 1;
+  } on bundle_binary.BundleError catch (e) {
     stderr.writeln('copy_tree: ${e.message}');
     exitCode = 1;
   } on coverage_map.CoverageMapError catch (e) {

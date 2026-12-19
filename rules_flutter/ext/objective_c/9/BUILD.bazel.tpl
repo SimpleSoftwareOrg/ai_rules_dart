@@ -1,17 +1,17 @@
 # Bazel-native replacement for `package:objective_c` 9.x's build hook, on
-# Apple OSes only.
+# iOS only.
 #
-# Build hooks run through the SDK's hook runner on Linux, Android and
-# Windows, where objective_c's own `hook/build.dart` runs (and builds
-# nothing: it targets macOS and iOS only). On macOS and iOS hooks are not
-# proven yet, so there this overlay keeps what served objective_c before:
-# every `.c`/`.m` under `src/` (plus, up to 9.4, the macOS `test/util.c`
-# memory helper) compiled into `objective_c.dylib`, bound to the asset id
+# Build hooks run through the SDK's hook runner on Linux, Android, Windows
+# and macOS, where objective_c's own `hook/build.dart` runs (it builds
+# `objective_c.dylib` for macOS, and nothing elsewhere). On iOS a build hook
+# runs for the simulator but not yet for a device, so there this overlay
+# keeps what served objective_c before: every `.c`/`.m` under `src/`
+# compiled into `objective_c.dylib`, bound to the asset id
 # `package:objective_c/objective_c.dylib` that its `DynamicLibrary` lookup
 # uses. rules_dart's `apple_hook_replacements.bzl` does the same for sqlite3
 # and webcrypto.
 #
-# Goes when build hooks are proven on macOS CI.
+# Goes when build hooks run for an iOS device.
 #
 # Placeholders (HUB_NAME, PKG, VERSION, LANGUAGE_VERSION, DEPS — written
 # in braces below, and deliberately not in this comment, because
@@ -30,15 +30,13 @@ load("@rules_flutter//flutter:defs.bzl", "flutter_plugin")
 # `platforms` list carries the code asset and the hook alike.
 flutter_plugin(
     name = "{PKG}",
-    # The package's own hook, off Apple OSes.
+    # The package's own hook, off iOS.
     build_hook = select({
-        "@platforms//os:macos": None,
         "@platforms//os:ios": None,
         "//conditions:default": "hook/build.dart",
     }),
-    # The replacement, on them.
+    # The replacement, on iOS.
     code_assets = select({
-        "@platforms//os:macos": [":{PKG}_code_asset"],
         "@platforms//os:ios": [":{PKG}_code_asset"],
         "//conditions:default": [],
     }),
@@ -48,7 +46,6 @@ flutter_plugin(
         allow_empty = True,
     ),
     hook_srcs = select({
-        "@platforms//os:macos": [],
         "@platforms//os:ios": [],
         "//conditions:default": glob(
             ["**"],
@@ -70,7 +67,8 @@ flutter_plugin(
 )
 
 # Every C / Objective-C file under src/ in one archive, `-fobjc-arc` for
-# `.m` files as the hook sets it.
+# `.m` files as the hook sets it. (Up to 9.4 the hook also compiled the
+# macOS-only `test/util.c`; iOS never did.)
 objc_library(
     name = "_{PKG}_objc",
     srcs = glob(
@@ -79,19 +77,7 @@ objc_library(
             "src/**/*.m",
         ],
         allow_empty = False,
-    ) + select({
-        # Up to 9.4 the hook compiled test/util.c on macOS only — iOS skips
-        # it because mach_vm_region, which util.c calls, is unavailable
-        # there. 9.5.0 deleted the file and moved its replacements behind
-        # the `include_test_utils` user define, which only objective_c's own
-        # test suite sets; a consumer never gets them. A glob spans both:
-        # named literally, the label would not resolve on 9.5+.
-        "@platforms//os:macos": glob(
-            ["test/util.c"],
-            allow_empty = True,
-        ),
-        "//conditions:default": [],
-    }),
+    ),
     hdrs = glob(
         [
             "src/**/*.h",
@@ -104,7 +90,6 @@ objc_library(
     ],
     includes = ["src"],
     target_compatible_with = select({
-        "@platforms//os:macos": [],
         "@platforms//os:ios": [],
         "//conditions:default": ["@platforms//:incompatible"],
     }),
@@ -115,7 +100,6 @@ cc_shared_library(
     name = "_{PKG}_dylib",
     shared_lib_name = "objective_c.dylib",
     target_compatible_with = select({
-        "@platforms//os:macos": [],
         "@platforms//os:ios": [],
         "//conditions:default": ["@platforms//:incompatible"],
     }),
@@ -128,7 +112,7 @@ cc_shared_library(
         # Foundation, rather than the `-undefined dynamic_lookup` the
         # package's own hook passes: every symbol this dylib leaves undefined
         # is a system one (libobjc, Foundation, libSystem), checked with
-        # `nm -u` on the macOS and iOS-simulator slices (72, no `Dart_*`).
+        # `nm -u` on the iOS-simulator slice (72, no `Dart_*`).
         # A dropped symbol is then a link error here rather than a crash at
         # `dlopen`, and Apple deprecates `dynamic_lookup` on iOS-simulator.
         "-Wl,-framework,Foundation",
@@ -142,7 +126,6 @@ dart_code_asset(
     asset_id = "package:{PKG}/objective_c.dylib",
     shared_library = ":_{PKG}_dylib",
     target_compatible_with = select({
-        "@platforms//os:macos": [],
         "@platforms//os:ios": [],
         "//conditions:default": ["@platforms//:incompatible"],
     }),

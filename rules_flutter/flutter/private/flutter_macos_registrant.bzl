@@ -4,6 +4,7 @@ Generates GeneratedPluginRegistrant.swift from FlutterApplicationInfo plugin met
 """
 
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
+load("//flutter/private:macos_one_cpu.bzl", "MACOS_ONE_CPU_ATTR")
 load("//flutter/private:plugin_registrant.bzl", "generate_native_plugin_registrant")
 
 visibility(["//flutter/..."])
@@ -26,6 +27,7 @@ flutter_macos_registrant = rule(
             mandatory = True,
             providers = [FlutterApplicationInfo],
         ),
+        "_macos_one_cpu": MACOS_ONE_CPU_ATTR,
     },
     doc = "Generates the Swift native plugin registrant for macOS.",
 )

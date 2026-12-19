@@ -5,7 +5,8 @@ How `rules_flutter` picks, pins, extends, and mirrors the Flutter SDK.
 ## Stock releases
 
 `flutter/private/versions.bzl` lists every supported release: `FLUTTER_VERSIONS`
-maps the tag to its engine revision, material-fonts GCS path, and framework
+maps the tag to its framework commit (which `FlutterVersion.frameworkRevision`
+reports), engine revision, material-fonts GCS path, and framework
 source-tarball sha256; `ARTIFACT_CHECKSUMS` maps each engine artifact to its
 sha256. Every repository rule reads its checksums through
 `flutter_source_sha256()` / `flutter_artifact_sha256()`, and a missing entry
@@ -15,13 +16,14 @@ sha256.
 
 ## Release lines
 
-The tables list three stable lines: 3.47.7, the default, 3.50.1, the
-current stable line (`flutter.toolchain(flutter_version = "3.50.1")`), and
+The tables list three stable lines: 3.47.9, the default, and the older patch
+3.47.7 (`flutter.toolchain(flutter_version = "3.47.7")`), 3.50.3 and 3.50.1, the
+current stable line (`flutter.toolchain(flutter_version = "3.50.3")`), and
 3.44.8, for apps not yet on 3.47 (`flutter.toolchain(flutter_version =
 "3.44.8")`; the 3.44 line is held at the release its users run, not its newest
 patch). The
 default is the line the rules' users are on, not the newest listed release: a
-workspace that names no version gets 3.47.7. Where stock builds differently from one line to the next, the
+workspace that names no version gets 3.47.9. Where stock builds differently from one line to the next, the
 rules follow the line of the SDK they build with, and
 `flutter/private/sdk_lines.bzl` is the one place that says how:
 `FLUTTER_SDK_LINES` has an entry per line, each field naming the stock change
@@ -35,19 +37,19 @@ rules call `flutter_sdk_line(version)`.
 | `framework_shader_dirs` | `material/shaders`, `widgets/shaders` | as 3.50 | `material/shaders` | `widgets/shaders` is new in 3.47 |
 | `assets_tool_api` | `api_3_50` | `api_3_47` | `api_3_47` | `TargetPlatform.fromName`, `writeBundle(platform:)` |
 | `test_bundle_native_assets_manifest` | yes | no | no | #192800 |
-| `android_gradle_plugin` (oldest the apps use, template) | 9.1.1, 9.3.1 | 9.1.0, 9.1.0 | 9.0.1, 9.0.1 | `templateAndroidGradlePluginVersion`; the floors stay stock's |
+| `android_gradle_plugin` (oldest and newest the e2e apps pin) | 9.1.1, 9.3.1 | 8.11.1, 9.1.1 | 9.0.1, 9.0.1 | the AGP of the pins CI builds; the floors stay stock's; plugin 8 is tested at 8.11.1 alone |
 
 A line is a release's `<major>.<minor>`: every patch, a custom release and a
 local SDK take their line's entry by the version they carry, and a version
 between two lines takes the older one's. Every e2e workspace builds on the
 default unless it exists for the other line and says so; `e2e/other_line` is
 the proof of the line that is not the default: a project stock 3.47.7 made,
-locked and pinned again with stock 3.50.1, built and shipped on 3.50.1.
+locked with stock 3.50.1 and pinned again with stock 3.50.3, built and shipped on 3.50.3.
 `e2e/oldest_line` is the proof of the oldest line: a project stock 3.44 made,
 pinned with stock 3.44.8, built and shipped on 3.44.8; `e2e/ios_path_plugin`
 builds its iOS app on 3.44.8 too (`line_3_44/`, with the 3.44 project's own
 `pubspec.yaml`, whose Dart floor is 3.12). `rules_dart`'s `e2e/other_sdk` does
-the same for Dart 3.14.1, and its `e2e/oldest_sdk` for Dart 3.12.2.
+the same for Dart 3.13.5, and its `e2e/oldest_sdk` for Dart 3.12.2.
 
 ## Root-pin-wins selection
 
@@ -82,7 +84,7 @@ older stable, a rebuild, an enterprise engine. Budget for it up front: every
 release needs its `engine_revision`, `source_sha256`, `material_fonts_url`,
 and one `artifact_sha256` entry per artifact the repositories fetch — 60 for
 each listed release, the same set `ARTIFACT_CHECKSUMS` lists per stock version
-(`e2e/smoke`'s `3.47.70` tag copies the default 3.47.7's set verbatim):
+(`e2e/smoke`'s `3.47.70` tag copies the default 3.47.9's set verbatim):
 
 ```starlark
 flutter.version(
@@ -121,8 +123,126 @@ directory, a vendored source tarball). They are per-release origins, not
 general mirrors: plain host mirroring stays Bazel's job — see below.
 
 `e2e/smoke` registers release `3.47.70`, an enterprise-style rebuild label
-over the default 3.47.7's bytes, and resolves a toolchain from it. `material_fonts_url`
+over the default 3.47.9's bytes, and resolves a toolchain from it. `material_fonts_url`
 takes a GCS path as above; a full `https://` URL is used as-is.
+
+That is enough to fetch the release, not to build an app with it: its asset
+tool and, when it brings a Dart version rules_dart does not list, its module
+compiler are built from sources that a table inside the rules pins per
+version. A custom release gives both in its tools pin (next section).
+
+## Tools pin
+
+Two tools of a build are compiled per release from pinned sources: the asset
+tool, from the release's own `flutter_tools` and the hosted packages it
+imports (`FLUTTER_ASSETS_TOOL_SOURCES`,
+`flutter/private/flutter_assets_tool_versions.bzl`), and the module compiler,
+from the Dart SDK's own front end at the tag of the Dart version the release
+bundles (`MODULE_COMPILER_SOURCES`, rules_dart's
+`dart/private/module_compiler_versions.bzl`). A release those tables do not
+list builds no asset bundle (`Flutter 3.47.5 has no pinned asset tool
+sources`), and with a Dart version rules_dart does not list, no Dart library
+compiles to a kernel module either. The root module gives both rows in one
+JSON file, `tools_pin`:
+
+```starlark
+flutter.version(
+    version = "3.47.5",
+    # ... engine_revision, source_sha256, material_fonts_url, artifact_sha256
+    # as above ...
+    tools_pin = "//:flutter_3_47_5.json",
+)
+flutter.toolchain(flutter_version = "3.47.5")
+
+# A local SDK of such a release takes it on its toolchain:
+flutter.toolchain(
+    name = "local",
+    local_path = "third_party/flutter",
+    tools_pin = "//:flutter_3_47_5.json",
+)
+```
+
+```json
+{
+  "asset_tool": {
+    "api": "api_3_47",
+    "flutter_tools_language_version": "3.11",
+    "source_packages": {},
+    "packages": {
+      "archive": {
+        "version": "3.6.1",
+        "sha256": "cb6a278ef2dbb298455e1a713bda08524a175630ec643a242c399c932a0a1f7d",
+        "language_version": "3.0"
+      }
+    }
+  },
+  "module_compiler": {
+    "dart_version": "3.13.4",
+    "revision": "b530c21f7de367b94fb04787bfed9d8e989d75e8",
+    "sha256": "8a6040a7998e157e4ff6ec29141a78478aac000b372a2b065a9c53ba40cf8fa9",
+    "language_versions": {
+      "_fe_analyzer_shared": "3.11",
+      "build_integration": "3.13",
+      "front_end": "3.13",
+      "kernel": "3.13",
+      "vm": "3.12"
+    }
+  }
+}
+```
+
+(`packages` is cut to one entry here; `e2e/custom_release/flutter_3_47_5.json`
+is a whole file, for Flutter 3.47.5 and Dart 3.13.4.) To write one by hand,
+with the release's stock SDK extracted:
+
+- `asset_tool.api`: the `assets_tool_api` of the release's line in the table
+  above (`api_3_47` for 3.44 and 3.47, `api_3_50` for 3.50).
+- `asset_tool.flutter_tools_language_version`: the language version of
+  `packages/flutter_tools/pubspec.yaml` (its `sdk:` lower bound, `^3.11.0-0`
+  is `3.11`).
+- `asset_tool.source_packages`: each directory of
+  `packages/flutter_tools/packages/` with its pubspec's language version
+  (`{}` before 3.50).
+- `asset_tool.packages`: each hosted package the tool's import closure
+  reaches, at the version and with the `sha256` of
+  `packages/flutter_tools/pubspec.lock`, and its own pubspec's language
+  version. The row of the nearest listed release of the same line is the
+  place to start: compare each version and `sha256` with the lock. Every
+  package of the closure must be there; one that is missing fails the
+  tool's compile, naming it.
+- `module_compiler`: for the Dart version of `bin/cache/dart-sdk/version`.
+  `revision` is `bin/cache/dart-sdk/revision`; `sha256` is the checksum of the
+  tag's source archive,
+  `https://github.com/dart-lang/sdk/archive/refs/tags/<dart_version>.tar.gz`;
+  `language_versions` are the `sdk:` lower bounds of `pkg/<name>/pubspec.yaml`
+  in that archive for the five packages above. `url` and `strip_prefix` name
+  another source archive of that SDK and its top directory (default: the tag's
+  archive and `sdk-<dart_version>`). Leave the part out when rules_dart lists
+  the release's Dart version; when it does, its own row is used anyway.
+
+The checks:
+
+- Only the root module sets `tools_pin` (it sets `flutter.version` and
+  `local_path` alone), and on `flutter.toolchain` only with `local_path`. The
+  file must be one of the root module's own repository: a label into another
+  repository fails.
+- A listed release is never replaced by a pin: a pin for one fails, naming
+  the version. A local SDK's version is read when its repositories are
+  fetched, so that is where its pin is checked.
+- The release's line must be one this version of rules_flutter knows (the
+  table above), and `api` must be that line's. A newer line fails with
+  `Flutter line 3.53 is new: this version of rules_flutter does not support
+  it`: its `flutter_tools` may take calls the asset tool does not know.
+- `module_compiler.dart_version` must be the release's own Dart version, and
+  `module_compiler.revision` its Dart SDK's `revision` file. Both are checked
+  when the SDK's repositories are fetched, before anything is built.
+- A file with a missing field, an unknown key or a malformed checksum fails
+  when the module extension reads it, naming the field.
+
+`e2e/custom_release` builds and tests an app with an image and a font on
+Flutter 3.47.5 with Dart 3.13.4, which no table lists, from its root module
+alone, and checks that the same release without a pin fails naming
+`tools_pin`.
 
 ## Offline SDKs (`local_path`)
 

@@ -1,2 +1,4 @@
 arb-dir: lib/l10n
 template-arb-file: app_en.arb
+# In a directory the staged project does not have: gen-l10n writes the file without making it.
+untranslated-messages-file: build/untranslated_messages.json

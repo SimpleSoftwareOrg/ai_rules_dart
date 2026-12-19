@@ -18,16 +18,18 @@ load(
     "flutter_ios_runner_lib_gen",
     "flutter_ios_simulator_build",
     "flutter_ios_simulator_build_test",
-    "ios_sim_debug_app",
+    "flutter_ios_simulator_debug_app",
+    "flutter_ios_store_check_test",
 )
 load("@rules_flutter//flutter:linux.bzl", "flutter_linux_app")
-load("@rules_flutter//flutter:macos.bzl", "flutter_macos_app", "flutter_xtool_macos_bundle")
+load("@rules_flutter//flutter:macos.bzl", "flutter_macos_app")
 load("@rules_flutter//flutter:web.bzl", "flutter_web_app")
 load("@rules_flutter//flutter:windows.bzl", "flutter_windows_app")
 load(":custom_modular_test_kernel.bzl", "custom_modular_app_kernel", "custom_modular_test_kernel")
 load(":custom_test_kernel.bzl", "custom_test_kernel")
 load(":dev_files_test.bzl", "dev_files_test")
 load(":mixed_identity.bzl", "mixed_closed_outlines_identity_test")
+load(":outputs_test.bzl", "app_internals_test", "app_outputs_test")
 
 exports_files(["pubspec.lock"])
 
@@ -87,17 +89,12 @@ flutter_application(
 
 flutter_macos_app(
     name = "hello_world_macos",
+    # The colour set of macos/Runner/Assets.xcassets that `verify_asset_catalog_test` finds as
+    # the accent colour (Xcode's ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME).
+    accent_color = "BrandColor",
     app_name = "Hello World",
     application = ":hello_world_app",
     bundle_id = "com.example.helloworld",
-    target_compatible_with = ["@platforms//os:macos"],
-)
-
-flutter_xtool_macos_bundle(
-    name = "hello_world_xtool_macos_bundle",
-    app_name = "Hello World",
-    bundle_id = "com.example.helloworld",
-    executable = "lib/main.dart",
     target_compatible_with = ["@platforms//os:macos"],
 )
 
@@ -105,6 +102,8 @@ flutter_xtool_macos_bundle(
 
 flutter_ios_app(
     name = "hello_world_ios",
+    # As on macOS: a colour set of ios/Runner/Assets.xcassets as the accent colour.
+    accent_color = "BrandColor",
     app_name = "Hello World",
     application = ":hello_world_app",
     bundle_id = "com.example.helloworld",
@@ -136,9 +135,22 @@ flutter_ios_simulator_build(
     targets = [":hello_world_ios"],
 )
 
+# Runs the App Store check on the real simulator bundle while waiving the
+# sample's intentional template icon, launch image, and com.example bundle id.
+flutter_ios_store_check_test(
+    name = "hello_world_ios_store_check_test",
+    allow = [
+        "app_icon",
+        "bundle_id",
+        "launch_image",
+    ],
+    app = ":hello_world_ios_simulator",
+    target_compatible_with = ["@platforms//os:macos"],
+)
+
 # The app as `flutter_dev run` builds it for the simulator (`-c dbg --ios_multi_cpus=sim_arm64`), and the
 # test that `flutter_dev`'s aspect describes it with the one record of its application.
-ios_sim_debug_app(
+flutter_ios_simulator_debug_app(
     name = "hello_world_ios_sim_debug",
     testonly = True,
     app = ":hello_world_ios",
@@ -396,7 +408,7 @@ flutter_test(
 
 # Verifies Dart environment defines: the `defines` attr, the
 # --@rules_flutter//flutter:extra_dart_defines flag (set in .bazelrc), and
-# flag-beats-attr precedence.
+# flag-beats-attr precedence, and the SDK's version defines (#854).
 flutter_test(
     name = "dart_defines_test",
     package_name = "hello_world",
@@ -408,6 +420,7 @@ flutter_test(
     main = "test/dart_defines_test.dart",
     target_compatible_with = _HOST_COMPATIBLE,
     deps = [
+        "@deps//:flutter",
         "@deps//:flutter_test",
     ],
 )
@@ -450,8 +463,9 @@ flutter_test(
 
 # Exercises: the coverage scope. Same suite as `:hello_coverage_test` without
 # the `COVERAGE_OUTPUT_FILE` env, so `bazel coverage` alone drives the run and
-# `check_coverage_scope_report.sh` reads the report it produces: the test's own
-# code is in it, the Flutter framework is not.
+# `//coverage_ignore:check_coverage_ignore` (and `check_coverage_scope_report.sh`)
+# reads the report it produces: the test's own code is in it, the Flutter
+# framework is not.
 flutter_test(
     name = "hello_coverage_scope_test",
     package_name = "hello_world",
@@ -839,10 +853,7 @@ build_test(
     name = "macos_bundle_build_test",
     size = "small",
     target_compatible_with = ["@platforms//os:macos"],
-    targets = [
-        ":hello_world_macos",
-        ":hello_world_xtool_macos_bundle",
-    ],
+    targets = [":hello_world_macos"],
 )
 
 # Unit tests for `test/bazel_client.dart`, the resolver the macOS stage-clean
@@ -1129,6 +1140,35 @@ dart_test(
     target_compatible_with = ["@platforms//os:macos"],
 )
 
+# The whole Runner asset catalog, on iOS and macOS (#423): `assetutil --info`
+# on each bundle's Assets.car lists the colour set and the image set the
+# runner's AppDelegate loads (and iOS's LaunchImage), AppIcon but not the
+# AppIcon-dev set beside it; the Info.plist names the icon and the accent
+# colour.
+dart_test(
+    name = "verify_asset_catalog_test",
+    size = "medium",
+    data = [
+        ":hello_world_ios_simulator",
+        ":hello_world_macos",
+    ],
+    main = "test/verify_asset_catalog_test.dart",
+    target_compatible_with = ["@platforms//os:macos"],
+)
+
+# Translated texts, the app's privacy manifest and the Firebase file of
+# <platform>/Runner reach both bundles without a BUILD line (#425).
+dart_test(
+    name = "verify_runner_resources_test",
+    size = "medium",
+    data = [
+        ":hello_world_ios_simulator",
+        ":hello_world_macos",
+    ],
+    main = "test/verify_runner_resources_test.dart",
+    target_compatible_with = ["@platforms//os:macos"],
+)
+
 # The workspace's lint ruleset, bundled with the pub package its `include:`
 # resolves against. Named here rather than in any library's `deps`: a lint
 # ruleset is not a dependency of the code it lints, and listing it there would
@@ -1162,4 +1202,147 @@ flutter_library(
         "@deps//:flutter",
         "@deps//:flutter_localized_locales",
     ],
+)
+
+# -- What each app gives (#436) -------------------------------------------------
+# One test per row of the Outputs tables in the rules_flutter README, in this
+# build's mode (a plain build is a release of the Dart side; the Android app is
+# the pin's debug variant), and that the other targets an app macro makes are
+# private and `manual`. The iOS row needs a device or simulator configuration
+# and is checked by `ios_bundle_build_test`.
+
+app_outputs_test(
+    name = "android_app_outputs_test",
+    files_end_with = [".apk"],
+    target = ":hello_world_android",
+)
+
+app_outputs_test(
+    name = "android_apk_outputs_test",
+    files_count = 1,
+    files_end_with = [".apk"],
+    target = ":hello_world_android_apk",
+)
+
+app_outputs_test(
+    name = "android_bundle_outputs_test",
+    files_count = 1,
+    files_end_with = [".aab"],
+    target = ":hello_world_android_bundle",
+)
+
+app_outputs_test(
+    name = "android_install_outputs_test",
+    executable = True,
+    target = ":hello_world_android_install",
+)
+
+# Empty in a debug build; android_example checks a release's files.
+app_outputs_test(
+    name = "android_symbols_outputs_test",
+    no_files = True,
+    output_groups = [
+        "debug_info",
+        "obfuscation_map",
+    ],
+    target = ":hello_world_android_symbols",
+)
+
+app_internals_test(
+    name = "android_internals_test",
+    app = "hello_world_android",
+    public = [
+        "",
+        "_apk",
+        "_bundle",
+        "_install",
+        "_symbols",
+    ],
+)
+
+app_outputs_test(
+    name = "linux_app_outputs_test",
+    files_count = 1,
+    files_end_with = ["hello_world_linux"],
+    target = ":hello_world_linux",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+app_internals_test(
+    name = "linux_internals_test",
+    app = "hello_world_linux",
+    public = [""],
+)
+
+app_outputs_test(
+    name = "windows_app_outputs_test",
+    files_count = 1,
+    files_end_with = ["hello_world_windows"],
+    target = ":hello_world_windows",
+    target_compatible_with = ["@platforms//os:windows"],
+)
+
+app_internals_test(
+    name = "windows_internals_test",
+    app = "hello_world_windows",
+    public = [""],
+)
+
+app_outputs_test(
+    name = "web_app_outputs_test",
+    files_end_with = ["hello_world_web_web"],
+    output_groups = ["dump_info"],
+    target = ":hello_world_web",
+)
+
+app_outputs_test(
+    name = "macos_app_outputs_test",
+    files_count = 1,
+    files_end_with = [".zip"],
+    target = ":hello_world_macos",
+    target_compatible_with = ["@platforms//os:macos"],
+)
+
+app_outputs_test(
+    name = "macos_version_outputs_test",
+    files_count = 1,
+    files_end_with = [".apple_version.json"],
+    target = ":hello_world_macos_version",
+)
+
+app_outputs_test(
+    name = "macos_symbols_outputs_test",
+    files_count = 1,
+    files_end_with = [".missing_symbols"],
+    output_groups = [
+        "debug_info",
+        "obfuscation_map",
+    ],
+    target = ":hello_world_macos_symbols",
+    target_compatible_with = ["@platforms//os:macos"],
+)
+
+app_internals_test(
+    name = "macos_internals_test",
+    app = "hello_world_macos",
+    public = [
+        "",
+        "_version",
+        "_symbols",
+    ],
+)
+
+app_internals_test(
+    name = "ios_internals_test",
+    app = "hello_world_ios",
+    public = [
+        "",
+        "_symbols",
+    ],
+)
+
+app_internals_test(
+    name = "ios_framework_internals_test",
+    app = "hello_world_ios_framework",
+    public = [""],
 )

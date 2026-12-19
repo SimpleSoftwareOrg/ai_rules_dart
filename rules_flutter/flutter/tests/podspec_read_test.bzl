@@ -5,10 +5,6 @@ load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("//flutter:ios.bzl", "flutter_apple_plugin_library")
 load(
-    "//flutter/private:flutter_apple_plugin_library.bzl",
-    "weak_sdk_frameworks_xtool_refusal",
-)
-load(
     "//flutter/private:flutter_pub_apple.bzl",
     "apple_plugin_targets",
     "detect_apple_plugin_sources",
@@ -147,6 +143,37 @@ Pod::Spec.new do |s|
 end
 """
 
+_DEPENDENCY_PODSPEC = """\
+Pod::Spec.new do |s|
+  s.name = 'google_maps_flutter_ios'
+  s.dependency 'Flutter'
+  s.dependency 'FlutterMacOS'
+  s.dependency 'google_maps_flutter_ios/Core'
+  s.dependency 'GoogleMaps', '>= 8.4', '< 11.0'
+  s.dependency("Google-Maps-iOS-Utils", "~> 5.0")
+  s.ios.dependency 'IosOnlyPod',
+                   '~> 1.0'
+  s.osx.dependency 'MacOnlyPod'
+  s.dependency 'ConditionalPod' if ENV['COND']
+  s.dependency('ParenCondPod') if cond('x')
+  s.dependency('ParenUnlessPod', '~> 2.0') unless ENV['SKIP']
+  s.dependency ('ParenCommaPod'), '~> 1.0'
+  s.dependency ('ParenMultiConstraintPod'), '>= 1.0', '< 2.0' if ENV['COND']
+  s.ios.dependency ('IosParenCommaPod'), '~> 1.0'
+  s.dependency "#{s.name}/DynamicSubspec"
+  s.subspec 'Maps' do |ss|
+    ss.dependency 'SubspecPod'
+    ss.dependency 'GoogleMaps'
+  end
+  s.test_spec 'Tests' do |ts|
+    ts.dependency 'OCMock'
+  end
+  s.ios.app_spec 'App' do |aspect|
+    aspect.dependency 'AppSpecPod'
+  end
+end
+"""
+
 def _make_mock_repo_ctx(files, dirs = None):
     """Build a mock repository `ctx` supporting both `readdir` and file-map lookups."""
     dirs_map = dirs if dirs != None else {}
@@ -183,7 +210,6 @@ def _make_mock_repo_ctx(files, dirs = None):
             package_resolved = None,
             package_sha256 = None,
             plugin_native_deps = None,
-            podfile_lock = None,
             pubspec_lock = None,
         ),
         path = _path,
@@ -365,7 +391,7 @@ def _refusal_is_per_platform_test_impl(ctx):
 _refusal_is_per_platform_test = unittest.make(_refusal_is_per_platform_test_impl)
 
 def _error_message_wording_test_impl(ctx):
-    """Verify exact Message 5 wording and `xtool` `weak_sdk_frameworks` refusal helper."""
+    """Verify exact Message 5 wording."""
     env = unittest.begin(ctx)
     msg = podspec_unsupported_field_error(
         "flutter_inappwebview_ios",
@@ -380,12 +406,208 @@ def _error_message_wording_test_impl(ctx):
         "Replace the plugin's BUILD file with an overlay (flutter.plugin_overlays)."
     )
     asserts.equals(env, expected, msg)
-
-    xtool_msg = weak_sdk_frameworks_xtool_refusal("my_plugin")
-    asserts.true(env, "my_plugin" in xtool_msg and "weak_sdk_frameworks" in xtool_msg and "xtool" in xtool_msg)
     return unittest.end(env)
 
 _error_message_wording_test = unittest.make(_error_message_wording_test_impl)
+
+def _pod_dependencies_test_impl(ctx):
+    """Verify `s.dependency` extraction: platform scoping, subspecs, parens, Flutter/self filtering."""
+    env = unittest.begin(ctx)
+    ios_res = read_plugin_podspec(_DEPENDENCY_PODSPEC, "ios/google_maps_flutter_ios.podspec", "google_maps_flutter_ios", "ios")
+    asserts.equals(env, None, ios_res.error)
+    asserts.equals(
+        env,
+        [
+            "GoogleMaps",
+            "Google-Maps-iOS-Utils",
+            "IosOnlyPod",
+            "ConditionalPod",
+            "ParenCondPod",
+            "ParenUnlessPod",
+            "ParenCommaPod",
+            "ParenMultiConstraintPod",
+            "IosParenCommaPod",
+            "SubspecPod",
+        ],
+        ios_res.dependencies,
+    )
+
+    macos_res = read_plugin_podspec(_DEPENDENCY_PODSPEC, "macos/google_maps_flutter_ios.podspec", "google_maps_flutter_ios", "macos")
+    asserts.equals(env, None, macos_res.error)
+    asserts.equals(
+        env,
+        [
+            "GoogleMaps",
+            "Google-Maps-iOS-Utils",
+            "MacOnlyPod",
+            "ConditionalPod",
+            "ParenCondPod",
+            "ParenUnlessPod",
+            "ParenCommaPod",
+            "ParenMultiConstraintPod",
+            "SubspecPod",
+        ],
+        macos_res.dependencies,
+    )
+
+    bad_paren_deps = read_plugin_podspec(
+        "Pod::Spec.new do |s|\n  s.dependency ('Bad', '~> 1.0'), '~> 2.0'\n  s.dependency ('Plus') + 'x'\n  s.dependency ('Dangling'),\nend\n",
+        "ios/bad_paren.podspec",
+        "bad_paren",
+        "ios",
+    )
+    asserts.equals(env, None, bad_paren_deps.error)
+    asserts.equals(env, [], bad_paren_deps.dependencies)
+
+    flutter_only = read_plugin_podspec(
+        "Pod::Spec.new do |s|\n  s.name = 'plain_plugin'\n  s.dependency 'Flutter'\nend\n",
+        "ios/plain_plugin.podspec",
+        "plain_plugin",
+        "ios",
+    )
+    asserts.equals(env, None, flutter_only.error)
+    asserts.equals(env, [], flutter_only.dependencies)
+
+    # `ss.name` inside `s.subspec` must not overwrite root `pod_name` (self-subspec filtering).
+    subspec_named = read_plugin_podspec(
+        """\
+Pod::Spec.new do |s|
+  s.name = 'ActualPod'
+  s.dependency 'Flutter'
+  s.dependency 'ActualPod/Core'
+  s.subspec 'Core' do |ss|
+    ss.name = 'Core'
+    ss.dependency 'ActualPod/Other'
+  end
+  s.subspec 'Other' do |so|
+    so.name = 'Other'
+    so.dependency 'ExternalPod', '~> 1.0'
+  end
+end
+""",
+        "ios/wrapper_plugin.podspec",
+        "wrapper_plugin",
+        "ios",
+    )
+    asserts.equals(env, None, subspec_named.error)
+    asserts.equals(env, ["ExternalPod"], subspec_named.dependencies)
+    return unittest.end(env)
+
+_pod_dependencies_test = unittest.make(_pod_dependencies_test_impl)
+
+def _unscoped_subspec_platform_test_impl(ctx):
+    """Verify unscoped `s.subspec` blocks setting `ss.platform` / `ss.platforms` skip inactive platforms."""
+    env = unittest.begin(ctx)
+    podspec = """\
+Pod::Spec.new do |s|
+  s.name = 'darwin_plugin'
+  s.frameworks = 'Foundation'
+  s.subspec 'macOS' do |ss|
+    ss.platform = :osx, '10.15'
+    ss.frameworks = 'AppKit'
+    ss.vendored_frameworks = 'Mac.xcframework'
+    ss.dependency 'MacSubspecPod'
+    ss.subspec 'MacNested' do |ns|
+      ns.dependency 'MacNestedPod'
+    end
+    if ENV['EXTRA']
+      ss.dependency 'MacExtraPod'
+    end
+  end
+  s.subspec('BraceMac') { |ms| ms.platform = :osx; ms.vendored_frameworks = 'BraceMac.xcframework'; ms.dependency 'BraceMacPod' }
+  s.subspec 'iOS' do |ss|
+    ss.platform = :ios, '12.0'
+    ss.frameworks = 'UIKit'
+    ss.dependency 'IosSubspecPod'
+  end
+  s.subspec 'MultiPlat' do |ss|
+    ss.platforms = { :ios => '12.0', :osx => '10.15' }
+    ss.dependency 'SharedSubspecPod'
+  end
+  s.subspec 'TvOnly' do |ss|
+    ss.platforms = [:tvos]
+    ss.vendored_frameworks = 'TV.xcframework'
+    ss.dependency 'TvPod'
+  end
+end
+"""
+    ios_res = read_plugin_podspec(podspec, "darwin/darwin_plugin.podspec", "darwin_plugin", "ios")
+    asserts.equals(env, None, ios_res.error)
+    asserts.equals(env, ["Foundation", "UIKit"], ios_res.frameworks)
+    asserts.equals(env, ["IosSubspecPod", "SharedSubspecPod"], ios_res.dependencies)
+
+    macos_res = read_plugin_podspec(podspec, "darwin/darwin_plugin.podspec", "darwin_plugin", "macos")
+    asserts.true(env, "declares vendored_frameworks ('Mac.xcframework')" in macos_res.error, macos_res.error)
+
+    macos_ok_spec = podspec.replace("    ss.vendored_frameworks = 'Mac.xcframework'\n", "").replace(" ms.vendored_frameworks = 'BraceMac.xcframework';", "")
+    macos_ok = read_plugin_podspec(macos_ok_spec, "darwin/darwin_plugin.podspec", "darwin_plugin", "macos")
+    asserts.equals(env, None, macos_ok.error)
+    asserts.equals(env, ["Foundation", "AppKit"], macos_ok.frameworks)
+    asserts.equals(
+        env,
+        ["MacSubspecPod", "MacNestedPod", "MacExtraPod", "BraceMacPod", "SharedSubspecPod"],
+        macos_ok.dependencies,
+    )
+    return unittest.end(env)
+
+_unscoped_subspec_platform_test = unittest.make(_unscoped_subspec_platform_test_impl)
+
+def _statement_order_and_toplevel_platform_test_impl(ctx):
+    """Verify `platform` / `platforms` gates prior statements in unscoped subspecs and top-level specs."""
+    env = unittest.begin(ctx)
+    ordered_subspec = """\
+Pod::Spec.new do |s|
+  s.name = 'ordered_subspec'
+  s.frameworks = 'Foundation'
+  s.subspec 'macOS' do |ss|
+    ss.frameworks = 'AppKit'
+    ss.vendored_frameworks = 'MacLate.xcframework'
+    ss.resources = 'MacAssets.bundle'
+    ss.dependency 'MacLatePod'
+    ss.subspec 'Nested' do |ns|
+      ns.dependency 'MacLateNestedPod'
+    end
+    ss.platform = :osx, '10.15'
+  end
+  s.subspec 'MacHash' do |ss|
+    ss.dependency 'MacHashPod'
+    ss.vendored_frameworks = 'MacHash.xcframework'
+    ss.platforms = { :osx => '10.15' }
+  end
+  s.subspec 'iOS' do |ss|
+    ss.dependency 'IosEarlyPod'
+    ss.platform = :ios, '12.0'
+  end
+end
+"""
+    ios_res = read_plugin_podspec(ordered_subspec, "darwin/ordered_subspec.podspec", "ordered_subspec", "ios")
+    asserts.equals(env, None, ios_res.error)
+    asserts.equals(env, ["Foundation"], ios_res.frameworks)
+    asserts.equals(env, ["IosEarlyPod"], ios_res.dependencies)
+
+    mac_refusal = read_plugin_podspec(ordered_subspec, "darwin/ordered_subspec.podspec", "ordered_subspec", "macos")
+    asserts.true(env, "vendored_frameworks" in mac_refusal.error, mac_refusal.error)
+
+    toplevel_mac_only = """\
+Pod::Spec.new do |s|
+  s.name = 'mac_only'
+  s.frameworks = 'AppKit'
+  s.vendored_frameworks = 'MacTop.xcframework'
+  s.resources = 'MacTop.bundle'
+  s.dependency 'MacTopPod'
+  s.platform = :osx, '10.15'
+end
+"""
+    ios_top = read_plugin_podspec(toplevel_mac_only, "darwin/mac_only.podspec", "mac_only", "ios")
+    asserts.equals(env, None, ios_top.error)
+    asserts.equals(env, [], ios_top.frameworks)
+    asserts.equals(env, [], ios_top.dependencies)
+
+    mac_top = read_plugin_podspec(toplevel_mac_only, "darwin/mac_only.podspec", "mac_only", "macos")
+    asserts.true(env, "vendored_frameworks" in mac_top.error, mac_top.error)
+    return unittest.end(env)
+
+_statement_order_and_toplevel_platform_test = unittest.make(_statement_order_and_toplevel_platform_test_impl)
 
 def _plugin_macro_surface_test_impl(ctx):
     """Verify pure-Swift and ObjC SDK `linkopts` on `flutter_apple_plugin_library`."""
@@ -441,7 +663,6 @@ def _podspec_failure_probe_impl(ctx):
                 package_resolved = None,
                 package_sha256 = None,
                 plugin_native_deps = '{"flutter_inappwebview_ios": ["//override:target"]}',
-                podfile_lock = "//:Podfile.lock",
                 pubspec_lock = None,
             ),
             path = mock_ctx.path,
@@ -644,7 +865,7 @@ def _declare_failure_probes(name):
     return test_names
 
 def _declare_plugin_library_tests(name):
-    """Declare `flutter_apple_plugin_library` pure-Swift, ObjC, and `xtool` tests."""
+    """Declare `flutter_apple_plugin_library` pure-Swift and ObjC tests."""
     write_file(
         name = name + "_swift_src",
         out = name + "_PureSwift.swift",
@@ -680,17 +901,6 @@ def _declare_plugin_library_tests(name):
         sdk_dylibs = ["sqlite3"],
         tags = ["manual"],
     )
-    xtool_weak_plugin = name + "_xtool_weak_plugin"
-    flutter_apple_plugin_library(
-        name = xtool_weak_plugin,
-        srcs = [name + "_PureSwift.swift"],
-        module_name = "xtool_weak_plugin",
-        platform = "ios",
-        backend = "xtool",
-        weak_sdk_frameworks = ["MetricKit"],
-        target_compatible_with = [],
-        tags = ["manual"],
-    )
     after = native.existing_rules()
     swift_target = after[swift_plugin]
     objc_inner = after["_" + objc_plugin + "__objc"]
@@ -703,15 +913,9 @@ def _declare_plugin_library_tests(name):
         name = name + "_pure_swift_ccinfo_test",
         target_under_test = ":" + swift_plugin,
     )
-    _expect_failure_test(
-        name = name + "_xtool_weak_refusal_analysis_test",
-        target_under_test = ":" + xtool_weak_plugin,
-        expected_messages = [xtool_weak_plugin, "weak_sdk_frameworks", "xtool"],
-    )
     return [
         ":" + name + "_plugin_macro_surface_test",
         ":" + name + "_pure_swift_ccinfo_test",
-        ":" + name + "_xtool_weak_refusal_analysis_test",
     ]
 
 def podspec_read_test_suite(name):
@@ -728,6 +932,9 @@ def podspec_read_test_suite(name):
         _legacy_privacy_and_darwin_discovery_test,
         _refusal_is_per_platform_test,
         _error_message_wording_test,
+        _pod_dependencies_test,
+        _unscoped_subspec_platform_test,
+        _statement_order_and_toplevel_platform_test,
     )
     native.test_suite(
         name = name,

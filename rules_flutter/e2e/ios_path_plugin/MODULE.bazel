@@ -1,14 +1,19 @@
-"""E2e test: an iOS app with a plugin of its own workspace, built from a pinned model, on Flutter 3.47.7.
+"""E2e test: an iOS app with plugins of its own workspace, built from a pinned model, on Flutter 3.47.7.
 
-The project is what stock 3.47.7 made: `flutter create --platforms=ios`, a plugin of the workspace
+The project is what stock 3.47.7 made: `flutter create --platforms=ios`, two plugins of the workspace
 taken by `path:` (`plugins/path_greeter`, from `flutter create --template=plugin`, with Swift and an
-Objective-C file with a public header in one module) and one hosted plugin (`url_launcher`), in
+Objective-C file with a public header in one module; `plugins/umbrella_picker`, Objective-C laid out
+as file_picker's iOS side is, with a `framework module` map of its own that names its own umbrella
+header) and one hosted plugin (`url_launcher`), in
 CocoaPods mode (`enable-swift-package-manager: false`). `apple_model.json` is what CocoaPods computed
 for it, written by `bazel run //:apple_pin`; `ios/Podfile.lock` is the lock of that install.
 
-The path plugin's pod is a package of this repository: `plugins/path_greeter/BUILD.bazel` declares its
+A path plugin's pod is a package of this repository: `plugins/path_greeter/BUILD.bazel` declares its
 targets from the model, over the plugin's own files, so that an edit of one of them is an ordinary
-build. The hosted plugin's pod is fetched as `e2e/ios_pods` fetches its pods.
+build. The hosted plugin's pod is fetched as `e2e/ios_pods` fetches its pods. `integration_test`, a
+plugin of the Flutter SDK the stock template lists under `dev_dependencies`, has its pod built from the
+`packages/` tree of the Flutter SDK the build uses (#1021): CocoaPods links it in every mode, and the
+app's registrant, made from the app's Dart dependencies, leaves it out.
 
 Nothing here builds on Linux: `--config=linux_analysis` analyses the whole Apple graph there
 (`.bazelrc`); compiling, linking and launching need macOS.
@@ -17,7 +22,7 @@ Nothing here builds on Linux: `--config=linux_analysis` analyses the whole Apple
 module(name = "rules_flutter_ios_path_plugin")
 
 bazel_dep(name = "ai_rules_flutter", version = "0.0.0", repo_name = "rules_flutter")
-bazel_dep(name = "ai_rules_dart", version = "0.45.1", repo_name = "rules_dart")
+bazel_dep(name = "ai_rules_dart", version = "1.1.0", repo_name = "rules_dart")
 bazel_dep(name = "bazel_skylib", version = "1.9.2")
 bazel_dep(name = "apple_support", version = "2.9.1")
 bazel_dep(name = "rules_apple", version = "5.2.0")

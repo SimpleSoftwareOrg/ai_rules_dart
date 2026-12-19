@@ -3,11 +3,13 @@
 // `dart analyze` produces no output artifact, but a Bazel action must; this
 // runner forwards the analyzer's diagnostics and writes the stamp file only
 // on success. Pure Dart (no shell) so the action is portable to Windows.
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:rules_dart_guard/directive_guard.dart';
 
 import 'analysis_baseline.dart';
+import 'analysis_plugins.dart';
 import 'analyze_runner_machine.dart';
 import 'analyze_runner_staged_prune.dart';
 import 'cli_flags.dart';
@@ -61,17 +63,40 @@ void _analyze(List<String> args) {
     exit(1);
   }
 
-  // The stock SDK `dart analyze` does not know the project lint rules: when
-  // the staged options enable any, analyze a writable copy with those keys
-  // stripped instead of the read-only staged tree (never through its
-  // symlinks), and map the diagnostics back from the copy's paths.
+  String? pluginWarning;
+  if (!parsed.ignorePlugins) {
+    final List<PluginWarning> warnings = findAnalyzerPlugins(
+      project: project,
+      sources: [
+        for (final String s in parsed.sources)
+          if (s.endsWith('.dart')) s,
+      ],
+    );
+    if (warnings.isNotEmpty) {
+      pluginWarning = formatPluginWarnings(warnings);
+      stderr.write(pluginWarning);
+      if (parsed.fatalPlugins) {
+        exit(1);
+      }
+    }
+  }
+
+  // The stock SDK `dart analyze` does not know the project lint rules (and
+  // would try to download/load top-level `plugins:`): when staged options
+  // enable any, analyze a writable copy with those keys stripped instead of
+  // the read-only staged tree (never through its symlinks), and map the
+  // diagnostics back from the copy's paths.
   final String? stripped = stageStrippedProjectCopy(project, allowed);
   final String effective = stripped ?? project;
   var exitCode = 0;
   try {
     exitCode = parsed.baseline != null
-        ? _analyzeWithBaseline(parsed, effective)
-        : _analyzeWithoutBaseline(parsed, effective);
+        ? _analyzeWithBaseline(parsed, effective, pluginWarning: pluginWarning)
+        : _analyzeWithoutBaseline(
+            parsed,
+            effective,
+            pluginWarning: pluginWarning,
+          );
   } finally {
     if (stripped != null) {
       _removeStagingCopy(stripped);
@@ -83,7 +108,11 @@ void _analyze(List<String> args) {
 }
 
 /// Runs `dart analyze` without a baseline and returns its exit code.
-int _analyzeWithoutBaseline(_AnalyzeArgs parsed, String effective) {
+int _analyzeWithoutBaseline(
+  _AnalyzeArgs parsed,
+  String effective, {
+  String? pluginWarning,
+}) {
   final ProcessResult result = _runDartAnalyze(
     parsed,
     effective,
@@ -92,26 +121,33 @@ int _analyzeWithoutBaseline(_AnalyzeArgs parsed, String effective) {
   // Bazel echoes any action output, so a clean run stays silent rather than
   // printing the analyzer's "No issues found!" on every build.
   stderr.write(unstage(result.stderr as String, effective));
+  final String unstagedOut = unstage(result.stdout as String, effective);
   if (result.exitCode != 0) {
-    stdout.write(unstage(result.stdout as String, effective));
+    stdout.write(unstagedOut);
     return result.exitCode;
   }
-  File(parsed.stamp).writeAsStringSync('analyzed\n');
+  final String? report = _nonFailingDiagnosticsReport(unstagedOut);
+  if (report != null) {
+    stdout.write(report);
+  }
+  _writeStamp(parsed.stamp, pluginWarning, diagnosticsReport: report);
   return 0;
 }
 
 /// Copies the staged project into a scratch directory with the project lint
-/// rule keys stripped from its options copies, or returns null when the
-/// staged options enable none.
+/// rule keys and top-level `plugins:` stripped from its options copies, or
+/// returns null when the staged options enable none.
 ///
 /// Returns the scratch directory holding the stripped copy.
 String? stageStrippedProjectCopy(String project, Set<String>? allowed) {
-  if (findStagedProjectLintOptions(project).isEmpty) {
+  final String normProject = _trimTrailingSlash(project);
+  final String? extDir = _extpkgsSibling(normProject);
+  final bool hasProjectLints = findStagedProjectLintOptions(project).isNotEmpty;
+  final bool hasSrcPlugins = _hasYamlWithPlugins(project);
+  final bool hasExtPlugins = extDir != null && _hasYamlWithPlugins(extDir);
+  if (!hasProjectLints && !hasSrcPlugins && !hasExtPlugins) {
     return null;
   }
-  final String normProject = project.endsWith('/') || project.endsWith(r'\')
-      ? project.substring(0, project.length - 1)
-      : project;
   final scratch = Directory('$normProject.stripped');
   _removeStagingCopy(scratch.path);
   copyStagedTree(
@@ -123,7 +159,18 @@ String? stageStrippedProjectCopy(String project, Set<String>? allowed) {
         : {for (final entry in allowed) 'src/$entry'},
   );
   stripStagedProjectLintOptions(scratch.path);
+  _stripPluginsInTree(scratch.path);
   repointPackageConfig(project, scratch.path);
+  if (hasExtPlugins) {
+    final scratchExt = '${scratch.path}.extpkgs';
+    copyStagedTree(extDir, scratchExt, projectRoot: extDir);
+    _stripPluginsInTree(scratchExt);
+    _repointExtpkgsInConfig(
+      scratch.path,
+      extName: _basename(extDir),
+      scratchExtName: _basename(scratchExt),
+    );
+  }
   return scratch.path;
 }
 
@@ -132,12 +179,14 @@ String? stageStrippedProjectCopy(String project, Set<String>? allowed) {
 /// A failed recursive delete on Windows (a child still holds the directory)
 /// must not mask the analysis' own result.
 void _removeStagingCopy(String scratch) {
-  final dir = Directory(scratch);
-  if (!dir.existsSync()) return;
-  try {
-    dir.deleteSync(recursive: true);
-  } on FileSystemException {
-    // Ignore cleanup errors; see the documentation above.
+  for (final path in [scratch, '$scratch.extpkgs']) {
+    final dir = Directory(path);
+    if (!dir.existsSync()) continue;
+    try {
+      dir.deleteSync(recursive: true);
+    } on FileSystemException {
+      // Ignore cleanup errors; see the documentation above.
+    }
   }
 }
 
@@ -151,13 +200,18 @@ ProcessResult _runDartAnalyze(
     'analyze',
     if (machine) '--format=machine',
     if (parsed.fatalInfos) '--fatal-infos',
+    if (!parsed.fatalWarnings) '--no-fatal-warnings',
     project,
   ], environment: env),
 );
 
 /// Runs `dart analyze --format=machine` and decides the verdict from the
 /// baseline ceilings instead of the analyzer's exit code.
-int _analyzeWithBaseline(_AnalyzeArgs parsed, String project) {
+int _analyzeWithBaseline(
+  _AnalyzeArgs parsed,
+  String project, {
+  String? pluginWarning,
+}) {
   final AnalysisBaseline? baseline = _loadBaseline(parsed.baseline!);
   if (baseline == null) return 1;
   final ProcessResult result = _runDartAnalyze(parsed, project, machine: true);
@@ -175,8 +229,136 @@ int _analyzeWithBaseline(_AnalyzeArgs parsed, String project) {
   }
   final BaselineReport report = _writeBaselineReport(diagnostics, baseline);
   if (!report.passes) return 1;
-  File(parsed.stamp).writeAsStringSync('analyzed\n');
+  final String formatted = formatBaselineReport(
+    diagnostics,
+    report,
+    includeFailures: false,
+  );
+  _writeStamp(
+    parsed.stamp,
+    pluginWarning,
+    diagnosticsReport: formatted.isEmpty ? null : formatted,
+  );
   return 0;
+}
+
+void _writeStamp(
+  String stampPath,
+  String? pluginWarning, {
+  String? diagnosticsReport,
+}) {
+  final buf = StringBuffer('analyzed\n');
+  if (pluginWarning != null && pluginWarning.isNotEmpty) {
+    buf.write(pluginWarning);
+  }
+  if (diagnosticsReport != null && diagnosticsReport.isNotEmpty) {
+    buf.write(diagnosticsReport);
+  }
+  File(stampPath).writeAsStringSync(buf.toString());
+}
+
+String? _nonFailingDiagnosticsReport(String unstagedOut) {
+  final List<String> lines = const LineSplitter().convert(unstagedOut);
+  final List<String> nonEmpty = [
+    for (final line in lines)
+      if (line.trim().isNotEmpty) line.trim(),
+  ];
+  if (nonEmpty.isEmpty || nonEmpty.last == 'No issues found!') {
+    return null;
+  }
+  final start =
+      lines.isNotEmpty && lines.first.trimLeft().startsWith('Analyzing ')
+      ? 1
+      : 0;
+  final String body = lines.sublist(start).join('\n').trimRight();
+  return body.isEmpty ? null : '$body\n';
+}
+
+String _trimTrailingSlash(String path) {
+  var result = path;
+  while (result.length > 1 && (result.endsWith('/') || result.endsWith(r'\'))) {
+    result = result.substring(0, result.length - 1);
+  }
+  return result;
+}
+
+String? _extpkgsSibling(String normProject) {
+  if (!normProject.endsWith('.proj')) return null;
+  final candidate =
+      '${normProject.substring(0, normProject.length - '.proj'.length)}.extpkgs';
+  return Directory(candidate).existsSync() ? candidate : null;
+}
+
+bool _hasYamlWithPlugins(String root) {
+  final dir = Directory(root);
+  if (!dir.existsSync()) return false;
+  for (final FileSystemEntity entity in dir.listSync(recursive: true)) {
+    if (entity is! File) continue;
+    final String path = entity.path;
+    if (!path.endsWith('.yaml')) continue;
+    if (path.contains('.dart_tool')) continue;
+    if (yamlHasTopLevelPlugins(entity.readAsStringSync())) return true;
+  }
+  return false;
+}
+
+void _stripPluginsInTree(String root) {
+  final dir = Directory(root);
+  if (!dir.existsSync()) return;
+  for (final FileSystemEntity entity in dir.listSync(
+    recursive: true,
+    followLinks: false,
+  )) {
+    if (entity is! File || !entity.path.endsWith('.yaml')) continue;
+    if (entity.path.contains('.dart_tool')) continue;
+    final String content = entity.readAsStringSync();
+    if (!yamlHasTopLevelPlugins(content)) continue;
+    entity.writeAsStringSync(stripTopLevelPlugins(content));
+  }
+}
+
+void _repointExtpkgsInConfig(
+  String scratch, {
+  required String extName,
+  required String scratchExtName,
+}) {
+  final configFile = File('$scratch/.dart_tool/package_config.json');
+  if (!configFile.existsSync()) return;
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(configFile.readAsStringSync());
+  } on FormatException {
+    return;
+  }
+  if (decoded is! Map<Object?, Object?>) return;
+  final Object? packages = decoded['packages'];
+  if (packages is! List<Object?>) return;
+  final oldPrefix = '../../$extName/';
+  final newPrefix = '../../$scratchExtName/';
+  var changed = false;
+  for (final Object? entry in packages) {
+    if (entry is! Map<Object?, Object?>) continue;
+    final Object? rootUri = entry['rootUri'];
+    if (rootUri is String && rootUri.startsWith(oldPrefix)) {
+      entry['rootUri'] = '$newPrefix${rootUri.substring(oldPrefix.length)}';
+      changed = true;
+    } else if (rootUri == '../../$extName') {
+      entry['rootUri'] = '../../$scratchExtName';
+      changed = true;
+    }
+  }
+  if (changed) {
+    configFile.writeAsStringSync(
+      '${const JsonEncoder.withIndent('  ').convert(decoded)}\n',
+    );
+  }
+}
+
+String _basename(String path) {
+  final int slash = path.lastIndexOf('/');
+  final int backslash = path.lastIndexOf(r'\');
+  final cut = slash > backslash ? slash : backslash;
+  return cut < 0 ? path : path.substring(cut + 1);
 }
 
 AnalysisBaseline? _loadBaseline(String baselinePath) {
@@ -207,7 +389,11 @@ bool _reconcileExitCode(
   if (exitCode == 0) return true;
   if (exitCode < 0 || exitCode > 3) return false;
   if (exitCode <=
-      maxDiagnosticRank(diagnostics, fatalInfos: parsed.fatalInfos)) {
+      maxDiagnosticRank(
+        diagnostics,
+        fatalInfos: parsed.fatalInfos,
+        fatalWarnings: parsed.fatalWarnings,
+      )) {
     return true;
   }
   final ProcessResult fallback = _runDartAnalyze(
@@ -218,7 +404,11 @@ bool _reconcileExitCode(
   final fallbackOut = fallback.stdout as String;
   diagnostics.addAll(parseContextDiagnostics(fallbackOut, project));
   if (exitCode <=
-      maxDiagnosticRank(diagnostics, fatalInfos: parsed.fatalInfos)) {
+      maxDiagnosticRank(
+        diagnostics,
+        fatalInfos: parsed.fatalInfos,
+        fatalWarnings: parsed.fatalWarnings,
+      )) {
     return true;
   }
   stderr.write(unstage(fallback.stderr as String, project));
@@ -226,23 +416,55 @@ bool _reconcileExitCode(
   return false;
 }
 
+List<String> _formatBaselineLines(
+  List<BaselineDiagnostic> diagnostics,
+  BaselineReport report,
+) => [
+  for (final diagnostic in diagnostics)
+    () {
+      final BaselineGroup? group = diagnostic.keyed
+          ? report.groupFor(diagnostic.path, diagnostic.code)
+          : null;
+      final marker = group != null && group.withinCeiling
+          ? ' - ${baselinedMarker(group)}'
+          : '';
+      return '${diagnostic.text}$marker';
+    }(),
+];
+
+/// Formats baseline diagnostics and summary footer matching `analyzer_summary`.
+///
+/// Returns an empty string when [diagnostics] is empty. When [includeFailures]
+/// is true, over-ceiling group failure lines follow the issue-count footer.
+String formatBaselineReport(
+  List<BaselineDiagnostic> diagnostics,
+  BaselineReport report, {
+  bool includeFailures = true,
+}) {
+  if (diagnostics.isEmpty) return '';
+  final buf = StringBuffer()..writeln();
+  _formatBaselineLines(diagnostics, report).forEach(buf.writeln);
+  buf.writeln();
+  buf.writeln(
+    diagnostics.length == 1
+        ? '1 issue found.'
+        : '${diagnostics.length} issues found.',
+  );
+  if (includeFailures) {
+    for (final BaselineGroup group in report.groups) {
+      if (!group.withinCeiling) buf.writeln(baselineFailureLine(group));
+    }
+  }
+  return buf.toString();
+}
+
 BaselineReport _writeBaselineReport(
   List<BaselineDiagnostic> diagnostics,
   AnalysisBaseline baseline,
 ) {
   final report = BaselineReport.of(diagnostics, baseline);
-  for (final diagnostic in diagnostics) {
-    final BaselineGroup? group = diagnostic.keyed
-        ? report.groupFor(diagnostic.path, diagnostic.code)
-        : null;
-    final marker = group != null && group.withinCeiling
-        ? ' - ${baselinedMarker(group)}'
-        : '';
-    stdout.writeln('${diagnostic.text}$marker');
-  }
-  for (final BaselineGroup group in report.groups) {
-    if (!group.withinCeiling) stdout.writeln(baselineFailureLine(group));
-  }
+  final String text = formatBaselineReport(diagnostics, report);
+  if (text.isNotEmpty) stdout.write(text);
   return report;
 }
 
@@ -252,6 +474,9 @@ typedef _AnalyzeArgs = ({
   String project,
   String stamp,
   bool fatalInfos,
+  bool fatalWarnings,
+  bool ignorePlugins,
+  bool fatalPlugins,
   List<String> sources,
   String? baseline,
 });
@@ -264,13 +489,17 @@ _AnalyzeArgs _parseAnalyzeArgs(List<String> args) {
     args,
     valueFlags: {'--dart', '--project', '--stamp', '--baseline'},
     listFlags: {'--source'},
-    boolFlags: {'--fatal-infos'},
+    boolFlags: {'--ignore-plugins', '--fatal-plugins'},
+    negatableFlags: {'--fatal-infos': false, '--fatal-warnings': true},
   );
   return (
     dart: flags.require('--dart', requiredSummary),
     project: flags.require('--project', requiredSummary),
     stamp: flags.require('--stamp', requiredSummary),
     fatalInfos: flags.flag('--fatal-infos'),
+    fatalWarnings: flags.flag('--fatal-warnings'),
+    ignorePlugins: flags.flag('--ignore-plugins'),
+    fatalPlugins: flags.flag('--fatal-plugins'),
     sources: flags.values('--source'),
     baseline: flags.optional('--baseline'),
   );

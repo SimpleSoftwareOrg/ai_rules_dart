@@ -206,6 +206,32 @@ decide "a later push does not heal it" "- - - - - -"
 run schedule dart-ci dart-full
 decide "a later green nightly does" "rules_dart v0.45.0 $(head) - - -"
 
+# The flake sweeps report apart and never rule a commit out; a red test job does. ends <workflow> <job>: how GitHub
+# concludes a run of the real workflow whose only red job is that one. A job marked `continue-on-error: true` does
+# not fail the run (Dart CI dispatch 45450110629: `apple hooks on` failed, the run passed).
+ends() {
+  awk -v n="  $2:" '$0 == n {f = 1; next} f && /^  [A-Za-z0-9_-]+:/ {exit} f && /^    continue-on-error: true *$/ {c = 1}
+    END {print !f ? "no-job-" n : c ? "success" : "failure"}' "$here/$1.yaml"
+}
+for red in "dart-ci flake-sweep" "dart-full flake-sweep-nightly" "dart-ci test" "dart-full coverage" "dart-full test-macos"; do
+  fresh
+  day=1
+  commit
+  good="$(head)"
+  nightly
+  entry rules_dart 0.45.0
+  commit
+  run push dart-ci dart-full
+  case "$red" in
+    dart-ci*) result="$(ends $red)" run push dart-ci; run schedule dart-ci dart-full ;;
+    *) run schedule dart-ci; result="$(ends $red)" run schedule dart-full ;;
+  esac
+  case "$red" in
+    *sweep*) decide "only $red is red: it rules nothing out" "rules_dart v0.45.0 $(head) - - -" ;;
+    *) decide "$red is red: it rules the commit out" "rules_dart v0.45.0 $good - - -" ;;
+  esac
+done
+
 # The cold runs that the tag workflow starts before it tags.
 for ended in failure cancelled; do
   fresh

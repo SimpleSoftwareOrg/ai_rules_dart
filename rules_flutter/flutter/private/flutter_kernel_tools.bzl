@@ -4,7 +4,9 @@ Picks the module compiler and `dartaotruntime` of the Flutter SDK's own Dart
 SDK.
 """
 
-load("@rules_dart//dart:utils.bzl", "kernel_tools_for")
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/internal:utils.bzl", "kernel_tools_for")
+load("//flutter/private:tools_pin.bzl", "TOOLS_PIN_DOCS")
 
 visibility(["//flutter/..."])
 
@@ -103,10 +105,13 @@ def no_flutter_module_compiler_error(label, flutter_sdk_info):
     return ("%s compiles Flutter kernel modules, but the module compiler cannot be built for the Dart SDK " +
             "of Flutter %s (Dart %s): that Dart version has no pinned sources in `MODULE_COMPILER_SOURCES` " +
             "(@rules_dart//dart/private:module_compiler_versions.bzl), or the Flutter toolchain names no " +
-            "`dart_toolchain`. Use a Flutter version whose Dart SDK that table lists.") % (
+            "`dart_toolchain`. Use a Flutter version whose Dart SDK that table lists, or give the release " +
+            "a tools pin with a `module_compiler` part in the root module (`tools_pin` on its " +
+            "`flutter.version`, or on `flutter.toolchain` with `local_path`; %s shows how to write it).") % (
         label,
         flutter_sdk_info.version if flutter_sdk_info != None else "(none)",
         getattr(flutter_sdk_info, "dart_sdk_version", None) or "unknown",
+        TOOLS_PIN_DOCS,
     )
 
 def required_flutter_kernel_tools(ctx, flutter_sdk_info):

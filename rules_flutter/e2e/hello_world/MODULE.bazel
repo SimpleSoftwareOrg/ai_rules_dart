@@ -3,7 +3,7 @@
 module(name = "rules_flutter_hello_world")
 
 bazel_dep(name = "ai_rules_flutter", version = "0.0.0", repo_name = "rules_flutter")
-bazel_dep(name = "ai_rules_dart", version = "0.45.1", repo_name = "rules_dart")
+bazel_dep(name = "ai_rules_dart", version = "1.1.0", repo_name = "rules_dart")
 bazel_dep(name = "bazel_skylib", version = "1.9.2")
 bazel_dep(name = "apple_support", version = "2.9.1")
 bazel_dep(name = "rules_apple", version = "5.2.0")
@@ -58,12 +58,16 @@ android_ndk_repository_extension = use_extension(
     "@rules_android_ndk//:extension.bzl",
     "android_ndk_repository_extension",
 )
+
+# Native code for the app's minSdk (24): rules_android_ndk targets API 31 by default, and a library
+# built for 31 fails to load on Android 9 and older (`unsupported ELF TLS symbol`).
+android_ndk_repository_extension.configure(api_level = 24)
 use_repo(android_ndk_repository_extension, "androidndk")
 
 register_toolchains("@androidndk//:all")
 
 # The app's Android side is built from the pinned Gradle model, written by `bazel run //:android_pin`.
-android_model = use_extension("@rules_flutter//flutter:android.bzl", "android_model")
+android_model = use_extension("@rules_flutter//flutter:extensions.bzl", "android_model")
 android_model.pin(model = "//:android_model.json")
 use_repo(android_model, "android_model")
 

@@ -18,8 +18,17 @@ class ToolArgs {
       if (booleans.contains(a)) {
         named.computeIfAbsent(a, k -> new ArrayList<>()).add("true");
       } else if (a.startsWith("--")) {
-        if (i + 1 >= args.size()) throw new IllegalArgumentException("missing value of " + a);
-        named.computeIfAbsent(a, k -> new ArrayList<>()).add(args.get(++i));
+        int eq = a.indexOf('=');
+        if (eq > 2) {
+          String key = a.substring(0, eq);
+          if (booleans.contains(key)) {
+            throw new IllegalArgumentException("boolean flag takes no value: " + a);
+          }
+          named.computeIfAbsent(key, k -> new ArrayList<>()).add(a.substring(eq + 1));
+        } else {
+          if (i + 1 >= args.size()) throw new IllegalArgumentException("missing value of " + a);
+          named.computeIfAbsent(a, k -> new ArrayList<>()).add(args.get(++i));
+        }
       } else {
         rest.add(a);
       }

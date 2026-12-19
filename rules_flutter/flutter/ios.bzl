@@ -59,15 +59,17 @@ Two tiers of API:
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_apple//apple:apple.bzl", "apple_dynamic_framework_import")
 load("@rules_swift//swift:swift.bzl", "swift_library")
+load("//flutter/private:apple_backend.bzl", "apple_backend_error", "apple_backend_message")
 load("//flutter/private:apple_pin.bzl", _flutter_apple_pin = "flutter_apple_pin")
 load("//flutter/private:constants.bzl", _IOS_MINIMUM_OS_VERSION = "IOS_MINIMUM_OS_VERSION")
 load("//flutter/private:debug_build.bzl", _debug_build = "debug_build")
-load("//flutter/private:flutter_apple_plugin_library.bzl", _flutter_apple_plugin_library_macro = "flutter_apple_plugin_library", _flutter_xtool_apple_plugin_library = "flutter_xtool_apple_plugin_library")
+load("//flutter/private:flutter_apple_plugin_library.bzl", _flutter_apple_plugin_library_macro = "flutter_apple_plugin_library")
 load("//flutter/private:flutter_apple_plugins_aggregator.bzl", _flutter_apple_plugins_aggregator = "flutter_apple_plugins_aggregator")
 load("//flutter/private:flutter_apple_xcframework_import.bzl", _flutter_apple_xcframework_import = "flutter_apple_xcframework_import")
 load(
     "//flutter/private:flutter_ios_application.bzl",
     _flutter_ios_application = "flutter_ios_application",
+    _flutter_ios_dsym_dep_rule = "flutter_ios_dsym_dep",
     _flutter_ios_framework_rule = "flutter_ios_framework",
     _flutter_ios_native_frameworks_rule = "flutter_ios_native_frameworks",
     _flutter_ios_privacy_manifests_rule = "flutter_ios_privacy_manifests",
@@ -75,7 +77,6 @@ load(
 load("//flutter/private:flutter_ios_registrant.bzl", _flutter_ios_registrant_rule = "flutter_ios_registrant")
 load("//flutter/private:flutter_ios_xcframework.bzl", _flutter_ios_xcframeworks = "flutter_ios_xcframeworks")
 load("//flutter/private:flutter_plist_merge.bzl", _flutter_entitlements_merge = "flutter_entitlements_merge")
-load("//flutter/private:flutter_xtool_bundle.bzl", _flutter_darwin_xcframework_import = "flutter_darwin_xcframework_import", _flutter_xtool_bundle_version = "flutter_xtool_bundle_version", _flutter_xtool_ios_bundle = "flutter_xtool_ios_bundle")
 load(
     "//flutter/private:ios_app.bzl",
     _IOS_DEFAULT_LAUNCH_STORYBOARD = "IOS_DEFAULT_LAUNCH_STORYBOARD",
@@ -86,7 +87,12 @@ load(
 load(
     "//flutter/private:ios_sim_debug.bzl",
     _flutter_drive_test = "flutter_drive_test",
+    _flutter_ios_simulator_debug_app = "flutter_ios_simulator_debug_app",
     _ios_sim_debug_app = "ios_sim_debug_app",
+)
+load(
+    "//flutter/private:ios_store_check.bzl",
+    _flutter_ios_store_check_test = "flutter_ios_store_check_test",
 )
 load("//flutter/private:swiftpm_pin.bzl", _flutter_swiftpm_pin = "flutter_swiftpm_pin")
 load("//flutter/private/apple_model:extension.bzl", _apple_model = "apple_model")
@@ -107,17 +113,9 @@ IOS_DEFAULT_MAIN_STORYBOARD = _IOS_DEFAULT_MAIN_STORYBOARD
 # users assembling an ios_application themselves.
 flutter_entitlements_merge = _flutter_entitlements_merge
 
-# Host-agnostic xtool xcframework import, versioning, and iOS bundle rules.
-# rule_test_coverage: no-actions
-flutter_darwin_xcframework_import = _flutter_darwin_xcframework_import
-
-# Imports one prebuilt .xcframework or .framework on the selected Apple
-# backend, for iOS and macOS alike.
+# Imports one prebuilt .xcframework or .framework, for iOS and macOS alike.
 # rule_test_coverage: no-actions
 flutter_apple_xcframework_import = _flutter_apple_xcframework_import
-
-flutter_xtool_bundle_version = _flutter_xtool_bundle_version
-flutter_xtool_ios_bundle = _flutter_xtool_ios_bundle
 
 # Tier 1 app assembly and engine import live in flutter/private/ios_app.bzl;
 # re-exported here so user BUILD files are unaffected.
@@ -136,8 +134,8 @@ flutter_swiftpm_pin = _flutter_swiftpm_pin
 # See docs/ios-pods-from-model.md.
 apple_model = _apple_model
 
-def flutter_ios_xcframeworks(name, application = None, minimum_os_version = IOS_MINIMUM_OS_VERSION, **kwargs):
-    """Builds the xcframework set an existing Xcode app links (add-to-app).
+def flutter_ios_xcframeworks(name, application = None, minimum_os_version = None, **kwargs):
+    """Experimental. Builds the xcframework set an existing Xcode app links (add-to-app).
 
     This is Flutter's documented embedding path: an app that already has an
     Xcode project links `App.xcframework`, `Flutter.xcframework`,
@@ -184,7 +182,7 @@ def flutter_ios_xcframeworks(name, application = None, minimum_os_version = IOS_
             application's transitive native plugins become xcframeworks.
         minimum_os_version: Minimum iOS deployment target written into every
             framework plist (`App.framework` keeps its own from the framework
-            rule).
+            rule). Defaults to `IOS_MINIMUM_OS_VERSION`.
         **kwargs: Common target attributes, for example `visibility`, `tags`
             or `target_compatible_with`. `tags` defaults to `["manual"]`;
             the target is macOS-only by default because the AOT slices need a
@@ -203,6 +201,9 @@ def flutter_ios_xcframeworks(name, application = None, minimum_os_version = IOS_
 # no flags. Used by `flutter_integration_test(platform = "ios")`; also handy
 # for hand-rolled simulator tests. See `flutter_ios_simulator_build` below
 # for the `-c dbg`-only variant.
+# rule_test_coverage: no-actions
+flutter_ios_simulator_debug_app = _flutter_ios_simulator_debug_app
+
 # rule_test_coverage: no-actions
 ios_sim_debug_app = _ios_sim_debug_app
 
@@ -251,6 +252,28 @@ def flutter_ios_registrant_gen(name, language = "swift", exclude_plugins = [], *
 def flutter_ios_native_frameworks_gen(name, minimum_os_version = IOS_MINIMUM_OS_VERSION, **kwargs):
     """Wraps native dylibs in .frameworks for iOS bundling. See `flutter_ios_native_frameworks`.
 
+    The libraries build hooks built (an iOS simulator app) are the
+    `hook_frameworks` output group: one tree, `<name>/hook_frameworks/Frameworks`,
+    whose framework names only the hooks know. `flutter_ios_app` copies it to
+    the app root; a hand-written `ios_application` does the same with
+    `structured_resources`:
+
+        native.filegroup(
+            name = "my_hook_frameworks",
+            srcs = [":my_native_frameworks"],
+            output_group = "hook_frameworks",
+        )
+        apple_resource_group(
+            name = "my_hook_frameworks_group",
+            structured_resources = [":my_hook_frameworks"],
+            strip_structured_resources_prefixes = ["my_native_frameworks/hook_frameworks"],
+        )
+        # ios_application(..., resources = [":my_hook_frameworks_group"])
+
+    and sets `hook_frameworks_embedded = True` here. Without it, a library a
+    build hook built fails the build, naming the library, so an app can never
+    build without one and fail only when it loads it.
+
     Args:
         name: Name of the target that exposes the `.framework` wrappers of the native dylibs.
         minimum_os_version: Minimum iOS deployment target.
@@ -288,7 +311,7 @@ flutter_apple_plugin_library = _flutter_apple_plugin_library_macro
 # rule_test_coverage: no-actions
 flutter_apple_plugins_aggregator = _flutter_apple_plugins_aggregator
 
-def flutter_ios_framework_gen(name, application, minimum_os_version = IOS_MINIMUM_OS_VERSION, **kwargs):
+def flutter_ios_framework_gen(name, application, minimum_os_version = None, **kwargs):
     """Generates App.framework and wraps it as apple_dynamic_framework_import.
 
     Chains: flutter_application → intermediates → framework assembly → import.
@@ -300,7 +323,7 @@ def flutter_ios_framework_gen(name, application, minimum_os_version = IOS_MINIMU
     Args:
         name: Target name. Add to ios_application deps.
         application: A flutter_application target.
-        minimum_os_version: Minimum iOS deployment target.
+        minimum_os_version: Minimum iOS deployment target. Defaults to `IOS_MINIMUM_OS_VERSION`.
         **kwargs: Additional arguments (e.g. visibility, tags).
     """
     tags = kwargs.pop("tags", ["manual"])
@@ -310,18 +333,37 @@ def flutter_ios_framework_gen(name, application, minimum_os_version = IOS_MINIMU
         name = "__%s_intermediates" % name,
         application = application,
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
 
     _flutter_ios_framework_rule(
         name = "__%s_framework" % name,
         application = "__%s_intermediates" % name,
-        minimum_os_version = minimum_os_version,
+        minimum_os_version = minimum_os_version or "",
         tags = internal_tags,
+        visibility = ["//visibility:private"],
+    )
+
+    native.filegroup(
+        name = "__%s_dsyms" % name,
+        srcs = [":__%s_framework" % name],
+        output_group = "dsyms",
+        tags = internal_tags,
+        visibility = ["//visibility:private"],
+    )
+
+    _flutter_ios_dsym_dep_rule(
+        name = "__%s_dsym_dep" % name,
+        target = ":__%s_framework" % name,
+        tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
 
     apple_dynamic_framework_import(
         name = name,
         framework_imports = ["__%s_framework" % name],
+        dsym_imports = [":__%s_dsyms" % name],
+        deps = kwargs.pop("deps", []) + [":__%s_dsym_dep" % name],
         bundle_only = select({
             Label("@rules_flutter//flutter/private:dbg"): True,
             "//conditions:default": False,
@@ -402,7 +444,7 @@ def flutter_ios_info_plist_gen(name, app_name, module_name = "Runner", **kwargs)
         **kwargs
     )
 
-def flutter_ios_runner_lib_gen(name, registrant, engine, application = None, module_name = "Runner", backend = "rules_apple", runner_provided_plugins = [], **kwargs):
+def flutter_ios_runner_lib_gen(name, registrant, engine, application = None, module_name = "Runner", backend = "rules_apple", runner_provided_plugins = [], exclude_plugins = [], **kwargs):
     """Generates a swift_library for the default iOS runner.
 
     Uses template AppDelegate.swift and SceneDelegate.swift from rules_flutter.
@@ -422,25 +464,38 @@ def flutter_ios_runner_lib_gen(name, registrant, engine, application = None, mod
             plugins' iOS Swift modules + link inputs into the runner;
             optional only for legacy Tier-2 setups with no native plugins.
         module_name: Swift module name (default "Runner").
-        backend: Apple bundling backend: `"rules_apple"` (default) or
-            `"xtool"` (explicit opt-in).
+        backend: Apple bundling backend: `"rules_apple"`, the default and the
+            only one. `"xtool"` was removed in 1.0.0 and fails at analysis.
         runner_provided_plugins: Pub package names of plugins whose native
             code the runner provides itself: the aggregator leaves their
             Apple plugin libraries out, so nothing builds or links them.
+        exclude_plugins: Pub package names of plugins excluded from the app:
+            the aggregator leaves their Apple plugin libraries out, so
+            nothing builds or links them.
         **kwargs: Additional arguments passed to swift_library.
     """
-    if backend not in ("rules_apple", "xtool"):
-        fail("flutter_ios_runner_lib_gen: backend must be 'rules_apple' or 'xtool', got %r" % backend)
     tags = kwargs.pop("tags", ["manual"])
+    error = apple_backend_message("flutter_ios_runner_lib_gen", name, backend)
+    if error:
+        apple_backend_error(name = name, message = error, tags = tags, visibility = kwargs.get("visibility"))
+        return
     internal_tags = tags if "manual" in tags else tags + ["manual"]
 
-    deps = [engine]
+    engine_dsym_dep_name = "_%s__engine_dsym_dep" % name
+    _flutter_ios_dsym_dep_rule(
+        name = engine_dsym_dep_name,
+        target = engine,
+        tags = internal_tags,
+        visibility = ["//visibility:private"],
+    )
+    deps = [engine, ":" + engine_dsym_dep_name]
     if application:
         aggregator_name = "_%s__apple_plugins_aggregator" % name
         _flutter_apple_plugins_aggregator(
             name = aggregator_name,
             application = application,
             platform = "ios",
+            exclude_plugins = exclude_plugins,
             runner_provided_plugins = runner_provided_plugins,
             tags = internal_tags,
             visibility = ["//visibility:private"],
@@ -452,28 +507,17 @@ def flutter_ios_runner_lib_gen(name, registrant, engine, application = None, mod
         "@rules_flutter//flutter/private/runners/ios:AppDelegate.swift",
         "@rules_flutter//flutter/private/runners/ios:SceneDelegate.swift",
     ]
-    if backend == "rules_apple":
-        swift_library(
-            name = name,
-            srcs = runner_srcs,
-            data = [
-                "@rules_flutter//flutter/private/runners/ios:Base.lproj/Main.storyboard",
-            ],
-            module_name = module_name,
-            tags = tags,
-            deps = deps,
-            **kwargs
-        )
-    else:
-        _flutter_xtool_apple_plugin_library(
-            name = name,
-            srcs = runner_srcs,
-            module_name = module_name,
-            platform = "ios",
-            deps = deps,
-            tags = tags,
-            **kwargs
-        )
+    swift_library(
+        name = name,
+        srcs = runner_srcs,
+        data = [
+            "@rules_flutter//flutter/private/runners/ios:Base.lproj/Main.storyboard",
+        ],
+        module_name = module_name,
+        tags = tags,
+        deps = deps,
+        **kwargs
+    )
 
 # -- Convenience macro (Tier 1) -----------------------------------------------
 
@@ -517,9 +561,14 @@ def flutter_ios_simulator_build_test(name, targets, **kwargs):
         targets = targets,
         tags = ["manual"],
         testonly = True,
+        visibility = ["//visibility:private"],
     )
     build_test(
         name = name,
         targets = ["__%s_dbg" % name],
         **kwargs
     )
+
+# Store readiness check test for iOS `.ipa`, `.zip`, and `.app` bundles.
+# rule_test_coverage: no-actions
+flutter_ios_store_check_test = _flutter_ios_store_check_test

@@ -1,6 +1,55 @@
-load("@rules_dart//dart:defs.bzl", "dart_test")
+load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_test")
+
+# buildifier: disable=bzl-visibility - e2e worker test wraps disk_test_runner as a build_runner_tool.
+load("@rules_dart//dart/build_runner/private:build_runner.bzl", "build_runner_tool")
+load(":runner_launcher.bzl", "runner_launcher")
 
 exports_files(["own_analysis/pubspec.lock"])
+
+dart_binary(
+    name = "disk_test_runner",
+    compile_mode = "kernel",
+    launcher = True,
+    main = "disk_test_runner.dart",
+    visibility = ["//worker:__subpackages__"],
+    deps = [
+        "@pub_deps//:build",
+        "@pub_deps//:build_runner",
+        "@pub_deps//:package_config",
+        "@pub_deps//:path",
+        "@pub_deps//build_runner:runner_lib",
+    ],
+)
+
+build_runner_tool(
+    name = "disk_tool",
+    package_graph = "@pub_deps//:package_graph.json",
+    runner = ":disk_test_runner",
+    sdk_summary = "@pub_deps//build_runner:sdk_summary",
+    visibility = ["//worker:__subpackages__"],
+)
+
+dart_binary(
+    name = "disk_test_runner_own_analysis",
+    compile_mode = "kernel",
+    launcher = True,
+    main = "disk_test_runner.dart",
+    deps = [
+        "@own_analysis//:build",
+        "@own_analysis//:build_runner",
+        "@own_analysis//:package_config",
+        "@own_analysis//:path",
+        "@own_analysis//build_runner:runner_lib",
+    ],
+)
+
+[
+    runner_launcher(
+        name = "%s_runner" % hub,
+        target = "@%s//build_runner:runner" % hub,
+    )
+    for hub in ("pub_deps", "own_analysis", "br_2_15_1")
+]
 
 [
     dart_test(
@@ -8,16 +57,16 @@ exports_files(["own_analysis/pubspec.lock"])
         size = "medium",
         srcs = ["harness.dart"],
         data = [
+            ":%s_runner" % hub,
             "@%s//:json_annotation" % hub,
             "@%s//:package_graph.json" % hub,
-            "@%s//build_runner:runner" % hub,
             "@%s//build_runner:sdk_summary" % hub,
         ],
         env = {
             "ANALYSIS": analysis,
             "JSON_ANNOTATION": "$(rlocationpaths @%s//:json_annotation)" % hub,
             "PACKAGE_GRAPH": "$(rlocationpath @%s//:package_graph.json)" % hub,
-            "RUNNER": "$(rlocationpath @%s//build_runner:runner)" % hub,
+            "RUNNER": "$(rlocationpath :%s_runner)" % hub,
             "SDK_SUMMARY": "$(rlocationpath @%s//build_runner:sdk_summary)" % hub,
         },
         main = main,
@@ -29,6 +78,49 @@ exports_files(["own_analysis/pubspec.lock"])
     for name, main, hub, analysis in [
         ("kept_state_test", "kept_state_test.dart", "pub_deps", "shared between targets"),
         ("kept_state_own_analysis_test", "kept_state_test.dart", "own_analysis", "per target"),
+        ("kept_state_2_15_1_test", "kept_state_test.dart", "br_2_15_1", "per target"),
         ("undeclared_dep_test", "undeclared_dep_test.dart", "pub_deps", "shared between targets"),
+        ("unused_inputs_test", "unused_inputs_test.dart", "pub_deps", "shared between targets"),
     ]
 ]
+
+dart_test(
+    name = "package_on_disk_test",
+    size = "medium",
+    srcs = ["harness.dart"],
+    data = [
+        ":disk_test_runner",
+        ":disk_test_runner_own_analysis",
+        ":pub_deps_runner",
+        "@pub_deps//:envied",
+        "@pub_deps//:json_annotation",
+        "@pub_deps//:package_graph.json",
+        "@pub_deps//build_runner:sdk_summary",
+    ],
+    env = {
+        "DISK_RUNNER": "$(rlocationpath :disk_test_runner)",
+        "DISK_RUNNER_OWN": "$(rlocationpath :disk_test_runner_own_analysis)",
+        "ENVIED": "$(rlocationpaths @pub_deps//:envied)",
+        "JSON_ANNOTATION": "$(rlocationpaths @pub_deps//:json_annotation)",
+        "PACKAGE_GRAPH": "$(rlocationpath @pub_deps//:package_graph.json)",
+        "RUNNER": "$(rlocationpath :pub_deps_runner)",
+        "SDK_SUMMARY": "$(rlocationpath @pub_deps//build_runner:sdk_summary)",
+    },
+    main = "package_on_disk_test.dart",
+    deps = [
+        "@pub_deps//:path",
+        "@pub_deps//:test",
+        "@rules_dart//dart/runfiles",
+    ],
+)
+
+dart_test(
+    name = "runner_cleanup_test",
+    size = "small",
+    main = "runner_cleanup_test.dart",
+    deps = [
+        "@pub_deps//:path",
+        "@pub_deps//:test",
+        "@pub_deps//build_runner:runner_lib",
+    ],
+)

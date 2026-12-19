@@ -14,3 +14,8 @@ exports_files(
     ],
     visibility = ["//visibility:public"],
 )
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

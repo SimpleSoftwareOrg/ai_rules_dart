@@ -49,3 +49,13 @@ license(
 
 # Exported for the dependency-floor test, which reads the declared minimums.
 exports_files(["MODULE.bazel"])
+
+# Read by //docs:readme_providers_test (provider tables) and
+# //flutter/tests:dev_bazelrc_test (dev.bazelrc docs).
+exports_files(
+    ["README.md"],
+    visibility = [
+        "//docs:__pkg__",
+        "//flutter/tests:__pkg__",
+    ],
+)

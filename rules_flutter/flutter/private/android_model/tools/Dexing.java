@@ -16,6 +16,8 @@ import com.android.tools.r8.D8Command;
 import com.android.tools.r8.DexIndexedConsumer;
 import com.android.tools.r8.DiagnosticsHandler;
 import com.android.tools.r8.GlobalSyntheticsConsumer;
+import com.android.tools.r8.GlobalSyntheticsGenerator;
+import com.android.tools.r8.GlobalSyntheticsGeneratorCommand;
 import com.android.tools.r8.L8;
 import com.android.tools.r8.L8Command;
 import com.android.tools.r8.origin.Origin;
@@ -27,6 +29,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.List;
@@ -38,8 +41,19 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 final class Dexing {
-  /** Errors are thrown by D8 itself; its notes and warnings about library code are not the user's to fix. */
-  private static final class Quiet implements DiagnosticsHandler {
+  /** Errors are sent to `err`; notes and warnings about library code are not the user's to fix. */
+  static final class Quiet implements DiagnosticsHandler {
+    private final PrintStream err;
+
+    Quiet(PrintStream err) {
+      this.err = err;
+    }
+
+    @Override
+    public synchronized void error(com.android.tools.r8.Diagnostic d) {
+      err.println(d.getDiagnosticMessage());
+    }
+
     @Override
     public void info(com.android.tools.r8.Diagnostic d) {}
 
@@ -48,7 +62,7 @@ final class Dexing {
   }
 
   // One pool for the life of a worker: Bazel already runs several workers side by side.
-  private static final ExecutorService POOL = Executors.newFixedThreadPool(
+  static final ExecutorService POOL = Executors.newFixedThreadPool(
       Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors() / 4)),
       r -> {
         Thread t = new Thread(r, "rdf-d8");
@@ -90,7 +104,7 @@ final class Dexing {
   static void dex(List<String> args, PrintStream err) throws Exception {
     AndroidTool.Args a = new AndroidTool.Args(args, List.of("--release", "--store"));
     boolean debug = !a.has("--release");
-    D8Command.Builder b = D8Command.builder(new Quiet());
+    D8Command.Builder b = D8Command.builder(new Quiet(err));
     for (String in : a.rest) b.addProgramFiles(Paths.get(in));
     DexOut out = new DexOut();
     ByteArrayOutputStream globals = new ByteArrayOutputStream();
@@ -127,7 +141,7 @@ final class Dexing {
     boolean debug = !a.has("--release");
     DexOut out = new DexOut();
     int inputs = 0;
-    D8Command.Builder b = D8Command.builder(new Quiet());
+    D8Command.Builder b = D8Command.builder(new Quiet(err));
     b.setDisableDesugaring(true);
     AndroidTool.optionalSetter(b, "setEnableVerboseSyntheticNames", true);
     b.setIncludeClassesChecksum(debug);
@@ -165,11 +179,97 @@ final class Dexing {
     out.write(a.one("--output"), a.has("--store"));
   }
 
-  /** The desugared core library itself as dex: AGP's l8DexDesugarLib task for a build without shrinking. */
+  /**
+   * `globals-dex --min-api N --lib android.jar --output out.dex`: AGP 9.3+'s universal global
+   * synthetics dex (API stubs and shared R8 helpers) for debug and profile builds.
+   */
+  static void globalsDex(List<String> args, PrintStream err) throws Exception {
+    AndroidTool.Args a = new AndroidTool.Args(args, List.of());
+    int minSdk = Integer.parseInt(a.one("--min-api"));
+    Path androidJar = Paths.get(a.one("--lib"));
+    Path output = Paths.get(a.one("--output")).toAbsolutePath();
+    Path parent = output.getParent();
+    if (parent != null) Files.createDirectories(parent);
+    // Temp file must not end in `.zip`, or D8 reads it as a zip of per-class entries.
+    Path globalsPath = Files.createTempFile(parent, "globals", ".globals");
+    Path tmpOut = Files.createTempFile(parent, "globals-dex", ".dex.tmp");
+    try {
+      GlobalSyntheticsGeneratorCommand.Builder gb = GlobalSyntheticsGeneratorCommand.builder(new Quiet(err));
+      gb.setMinApiLevel(minSdk);
+      gb.addLibraryFiles(androidJar);
+      gb.setGlobalSyntheticsOutput(globalsPath);
+      GlobalSyntheticsGenerator.run(gb.build());
+
+      DexOut out = new DexOut();
+      D8Command.Builder b = D8Command.builder(new Quiet(err));
+      b.addGlobalSyntheticsFiles(globalsPath);
+      b.setDisableDesugaring(true);
+      b.addLibraryFiles(androidJar);
+      b.setMinApiLevel(minSdk);
+      b.setMode(CompilationMode.RELEASE);
+      b.setIncludeClassesChecksum(false);
+      b.setIntermediate(false);
+      b.setProgramConsumer(out);
+      D8.run(b.build(), POOL);
+      if (out.files.size() != 1) {
+        throw new IllegalStateException("expected 1 global synthetics dex file, got " + out.files.size());
+      }
+      Files.write(tmpOut, out.files.values().iterator().next());
+      Files.move(tmpOut, output, StandardCopyOption.REPLACE_EXISTING);
+    } finally {
+      Files.deleteIfExists(globalsPath);
+      Files.deleteIfExists(tmpOut);
+    }
+  }
+
+  private static void writeDexDir(Path dexDir, String outPath, boolean store, int level) throws Exception {
+    DexOut out = new DexOut();
+    List<Path> files = new ArrayList<>();
+    try (java.util.stream.Stream<Path> s = Files.list(dexDir)) {
+      s.filter(p -> p.getFileName().toString().endsWith(".dex")).sorted().forEach(files::add);
+    }
+    for (int i = 0; i < files.size(); i++) out.files.put(i, Files.readAllBytes(files.get(i)));
+    out.write(outPath, store, level);
+  }
+
+  /** Step 1 of shrunk L8: desugar the core library jars to class files. */
+  static void l8Desugar(List<String> args, PrintStream err) throws Exception {
+    AndroidTool.Args a = new AndroidTool.Args(args, List.of("--release"));
+    List<Path> jars = new ArrayList<>();
+    for (String in : a.rest) jars.add(Paths.get(in).toAbsolutePath());
+    List<Path> boot = new ArrayList<>();
+    for (String lib : a.all("--lib")) boot.add(Paths.get(lib).toAbsolutePath());
+    Release.l8Desugar(
+        jars,
+        Files.readString(Paths.get(a.one("--desugared-lib-config")), StandardCharsets.UTF_8),
+        boot,
+        Integer.parseInt(a.one("--min-api")),
+        !a.has("--release"),
+        Paths.get(a.one("--output")).toAbsolutePath(),
+        err);
+  }
+
+  /** Step 2 of shrunk L8: trace app dex references into the desugared library and extract R8's map id. */
+  static void l8Trace(List<String> args, PrintStream err) throws Exception {
+    AndroidTool.Args a = new AndroidTool.Args(args, List.of());
+    List<Path> boot = new ArrayList<>();
+    for (String lib : a.all("--lib")) boot.add(Paths.get(lib).toAbsolutePath());
+    List<Path> appDex = new ArrayList<>();
+    for (String d : a.all("--app-dex")) appDex.add(Paths.get(d).toAbsolutePath());
+    Release.l8Trace(
+        Paths.get(a.one("--desugared-jar")).toAbsolutePath(),
+        boot,
+        appDex,
+        a.has("--mapping") ? Paths.get(a.one("--mapping")).toAbsolutePath() : null,
+        Paths.get(a.one("--out-keep-rules")).toAbsolutePath(),
+        Paths.get(a.one("--out-map-id")).toAbsolutePath(),
+        err);
+  }
+
+  /** The desugared core library itself as dex: shrunk L8 (split or unsplit) or AGP's unshrunk l8DexDesugarLib. */
   static void l8(List<String> args, PrintStream err) throws Exception {
     AndroidTool.Args a = new AndroidTool.Args(args, List.of("--release", "--store"));
-    DexOut out = new DexOut();
-    if (!a.all("--app-dex").isEmpty()) {
+    if (a.has("--keep-rules") || !a.all("--app-dex").isEmpty()) {
       // A build that shrinks: the library reduced to what the app's final dex uses (AGP's own steps).
       Path target = Paths.get(a.one("--output")).toAbsolutePath();
       Path work = Files.createTempDirectory(target.getParent(), "l8");
@@ -178,35 +278,62 @@ final class Dexing {
         for (String in : a.rest) jars.add(Paths.get(in).toAbsolutePath());
         List<Path> boot = new ArrayList<>();
         for (String lib : a.all("--lib")) boot.add(Paths.get(lib).toAbsolutePath());
-        List<Path> appDex = new ArrayList<>();
-        for (String d : a.all("--app-dex")) appDex.add(Paths.get(d).toAbsolutePath());
+        String config = Files.readString(Paths.get(a.one("--desugared-lib-config")), StandardCharsets.UTF_8);
+        int minApi = Integer.parseInt(a.one("--min-api"));
+        boolean debuggable = !a.has("--release");
         Path dexDir = Files.createDirectories(work.resolve("out"));
-        Release.shrunkL8(jars, Files.readString(Paths.get(a.one("--desugared-lib-config")), StandardCharsets.UTF_8), boot,
-            Integer.parseInt(a.one("--min-api")), !a.has("--release"), appDex,
-            a.has("--mapping") ? Paths.get(a.one("--mapping")).toAbsolutePath() : null,
-            a.has("--out-mapping") ? Paths.get(a.one("--out-mapping")).toAbsolutePath() : null,
-            a.has("--profile") ? Paths.get(a.one("--profile")).toAbsolutePath() : null,
-            a.has("--out-profile") ? Paths.get(a.one("--out-profile")).toAbsolutePath() : null,
-            dexDir, work, err);
-        List<Path> files = new ArrayList<>();
-        try (java.util.stream.Stream<Path> s = Files.list(dexDir)) {
-          s.filter(p -> p.getFileName().toString().endsWith(".dex")).sorted().forEach(files::add);
+        Path outMapping = a.has("--out-mapping") ? Paths.get(a.one("--out-mapping")).toAbsolutePath() : null;
+        Path profileIn = a.has("--profile") ? Paths.get(a.one("--profile")).toAbsolutePath() : null;
+        Path profileOut = a.has("--out-profile") ? Paths.get(a.one("--out-profile")).toAbsolutePath() : null;
+        if (a.has("--keep-rules")) {
+          Release.l8Shrunk(
+              jars,
+              config,
+              boot,
+              minApi,
+              debuggable,
+              a.has("--desugared-jar") ? Paths.get(a.one("--desugared-jar")).toAbsolutePath() : null,
+              Paths.get(a.one("--keep-rules")).toAbsolutePath(),
+              a.has("--map-id") ? Paths.get(a.one("--map-id")).toAbsolutePath() : null,
+              outMapping,
+              profileIn,
+              profileOut,
+              dexDir,
+              work,
+              err);
+        } else {
+          List<Path> appDex = new ArrayList<>();
+          for (String d : a.all("--app-dex")) appDex.add(Paths.get(d).toAbsolutePath());
+          Release.shrunkL8(
+              jars,
+              config,
+              boot,
+              minApi,
+              debuggable,
+              appDex,
+              a.has("--mapping") ? Paths.get(a.one("--mapping")).toAbsolutePath() : null,
+              outMapping,
+              profileIn,
+              profileOut,
+              dexDir,
+              work,
+              err);
         }
-        for (int i = 0; i < files.size(); i++) out.files.put(i, Files.readAllBytes(files.get(i)));
+        writeDexDir(dexDir, a.one("--output"), a.has("--store"), a.has("--release") ? Apk.DEFLATE_DEFAULT : Apk.DEFLATE_FAST);
       } finally {
         Release.deleteTree(work);
       }
-      out.write(a.one("--output"), a.has("--store"), a.has("--release") ? Apk.DEFLATE_DEFAULT : Apk.DEFLATE_FAST);
       return;
     }
-    L8Command.Builder b = L8Command.builder(new Quiet());
+    DexOut out = new DexOut();
+    L8Command.Builder b = L8Command.builder(new Quiet(err));
     for (String in : a.rest) b.addProgramFiles(Paths.get(in));
     b.addSpecialLibraryConfiguration(Files.readString(Paths.get(a.one("--desugared-lib-config")), StandardCharsets.UTF_8));
     for (String lib : a.all("--lib")) b.addLibraryFiles(Paths.get(lib));
     b.setMinApiLevel(Integer.parseInt(a.one("--min-api")));
     b.setMode(mode(a));
     b.setProgramConsumer(out);
-    L8.run(b.build(), POOL);
+    L8.run(b.build());
     out.write(a.one("--output"), a.has("--store"));
   }
 }

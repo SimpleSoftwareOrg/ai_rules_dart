@@ -44,6 +44,7 @@ dart_binary(
         "dart_analyze_api_flows",
         "dart_binary_flows",
         "flow",
+        "format",
         "gate",
         "generate",
         "host",

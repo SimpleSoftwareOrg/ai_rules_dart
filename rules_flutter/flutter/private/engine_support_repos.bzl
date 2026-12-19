@@ -31,6 +31,8 @@ def flutter_patched_sdk_product_repo_impl(repository_ctx):
         )
         _write_patched_sdk_product_build(repository_ctx)
         return download_mode_metadata(repository_ctx)
+    if not repository_ctx.attr.engine_revision:
+        fail("flutter_patched_sdk_product_repo: engine_revision is required when local_path is not set.")
     url = engine_artifact_url(
         repository_ctx.attr.engine_revision,
         "flutter_patched_sdk_product.zip",
@@ -102,6 +104,8 @@ def flutter_material_fonts_repo_impl(repository_ctx):
         _write_material_fonts_build(repository_ctx)
         return download_mode_metadata(repository_ctx)
     fonts_path = repository_ctx.attr.material_fonts_url
+    if not fonts_path:
+        fail("flutter_material_fonts_repo: material_fonts_url is required when local_path is not set.")
     if fonts_path.startswith("https://"):
         url = fonts_path
     else:
@@ -185,6 +189,8 @@ def flutter_font_subset_repo_impl(repository_ctx):
             )
         _write_font_subset_build(repository_ctx)
         return download_mode_metadata(repository_ctx)
+    if not repository_ctx.attr.engine_revision:
+        fail("flutter_font_subset_repo: engine_revision is required when local_path is not set.")
     font_subset_path = "{platform}/font-subset.zip".format(platform = repository_ctx.attr.platform)
     url = engine_artifact_url(
         repository_ctx.attr.engine_revision,
@@ -255,6 +261,8 @@ def flutter_host_tools_release_repo_impl(repository_ctx):
         )
         _write_host_tools_release_build(repository_ctx)
         return download_mode_metadata(repository_ctx)
+    if not repository_ctx.attr.engine_revision:
+        fail("flutter_host_tools_release_repo: engine_revision is required when local_path is not set.")
     release_tools_path = host_artifacts_path(repository_ctx.attr.platform, mode = "release")
     url = engine_artifact_url(
         repository_ctx.attr.engine_revision,

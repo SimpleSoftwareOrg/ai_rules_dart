@@ -15,14 +15,17 @@ run-name: "${{ (github.event_name == 'schedule' || inputs.uncached) && 'Dart Ful
 # cache of any kind is restored and nothing is saved, so every test really
 # executes instead of replaying the disk cache. Branch pushes never trigger this workflow; pass
 # `uncached: true` to a manual dispatch for a cold run. A tag run (release dispatch)
-# runs every job, matrix entry and step below: no job skips work on
+# runs every job, matrix entry and step below except `flake-sweep-nightly`,
+# which is no part of the proof: no other job skips work on
 # a tag run that the nightly `schedule` run does. It has no 7-minute target. Its
 # macOS work is one job (two shards of every folder took 53 + 37 min on
 # the v0.28.3 tag).
 # One job is not macOS: `flake-sweep-nightly` runs every test in the root
 # workspace ten times on Linux, the cases in random order, to catch a test
 # that fails only now and then or only in some order. It is not push coverage
-# repeated, so it lives here, on the nightly schedule and dispatches only.
+# repeated, so it lives here, on the nightly schedule and dispatches only. It
+# is no part of the release proof: a red sweep fails neither the run nor a
+# release, and flake-sweep-report.yaml opens an issue per test instead.
 # The `coverage` job's last_green step is nightly and dispatch only too.
 on:
   push:
@@ -81,9 +84,11 @@ jobs:
     # CI_LINUX_RUNNER is `xeon` (ops/ci-runner/README.md); unset, or a pull request from a
     # fork, it is the hosted runner.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_LINUX_RUNNER == 'xeon' && fromJSON('["self-hosted","linux","x64","aird-xeon"]') || 'ubuntu-latest' }}
-    concurrency:
-      group: rb-full-1
-      queue: max
+#u|    concurrency:
+#u|      # A nightly or a dispatch is a release's proof: its jobs take a slot of their own, never one that background work or
+#u|      # anything that anyone can start takes (runner_slots.py, outside_problems). Pushes take the one slot of background work.
+#u|      group: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'rb-release-full' || 'rb-full' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     # A cold e2e/coverage coverage run, then a cold root-workspace coverage run
     # of //dart/runfiles; healthy runs finish well inside this. The last_green
     # step below has its own limit and adds the e2e workspaces.
@@ -247,9 +252,10 @@ jobs:
   dedupe:
     name: macOS already proven on this commit
     runs-on: ubuntu-slim
-    concurrency:
-      group: rb-tiny-route
-      queue: max
+#u|    concurrency:
+#u|      # The short jobs that decide or report share one slot with the conclusions (runner-slots.json gives CI the rest).
+#u|      group: rb-tiny-conclusion${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     timeout-minutes: 10
     permissions:
       actions: read
@@ -311,6 +317,8 @@ jobs:
             parallelism: 3
             # Longest first, so the long folders never start last.
             # - e2e/link_hook: native assets through link hooks, Apple linker.
+            # - e2e/build_hooks: build and link hooks of pub and path packages
+            #   compiled with Xcode's clang, loaded by a test and an AOT app.
             # - e2e/gazelle: Go gazelle binary linked by apple_support's cc.
             # - e2e/cross_compile: exe and AOT for four Linux targets from a
             #   darwin host.
@@ -326,6 +334,7 @@ jobs:
             #   (Dart 3.12.2), its module compiler, tests and AOT binary.
             folders: |
               e2e/link_hook
+              e2e/build_hooks
               e2e/gazelle
               e2e/cross_compile
               e2e/hello_world
@@ -548,13 +557,18 @@ jobs:
   # other tests run in a second invocation without it: a `go_test` rejects
   # the unknown option and would fail every run.
   # Bazel counts a FLAKY test as passed in its exit code, so the last step
-  # reads the build events and fails on any FLAKY test, on a test shard whose
-  # p95 is over half of its timeout (its `size`, or its `timeout` where it
-  # states one), and on an unsharded test whose p95 is over 120 s, which
-  # needs a `shard_count`. Exit code 4 (no test ran) fails the sweep. It runs
-  # on the nightly schedule and on dispatches (tag runs included), never on a
-  # push to main or a pull request; its cache inputs follow `test-macos`', so
-  # nightly runs restore no disk or external cache.
+  # reads the build events (flake_sweep_check.py) and fails on any FLAKY or
+  # failed test, on a test shard whose p95 is over half of its timeout (its
+  # `size`, or its `timeout` where it states one), and on an unsharded test
+  # whose p95 is over 120 s, which needs a `shard_count`. Exit code 4 (no test
+  # ran) fails the sweep. It runs on the nightly schedule and on dispatches,
+  # never on a tag, a push to main or a pull request; its cache inputs follow
+  # `test-macos`', so nightly runs restore no disk or external cache.
+  # It reports and never blocks (owner decision 2026-12-15): `continue-on-error`
+  # keeps a red sweep from failing the run, so neither the release gate nor
+  # auto_release.sh, which judge the run, see it, and flake-sweep-report.yaml
+  # files what it found. A flake in a test job still fails that job and the run.
+  # Not on tags: the gate waits for the whole run, and nothing there needs it.
   flake-sweep-nightly:
     defaults:
       run:
@@ -562,14 +576,17 @@ jobs:
     # Not on pushes to main (CI-05): ten sweeps took 28 min of a runner on
     # every push and no gate waits on them. A flaky test is first seen by the
     # nightly (at most a day later) or by the two-run sweep of a push to main (dart-ci.yaml `flake-sweep`).
-    if: inputs.legs != 'macos' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref_type == 'tag')
+    if: inputs.legs != 'macos' && github.ref_type != 'tag' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    continue-on-error: true
     # Linux jobs of the Full run go to the Xeon runners when the repository variable
     # CI_LINUX_RUNNER is `xeon` (ops/ci-runner/README.md); unset, or a pull request from a
     # fork, it is the hosted runner.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_LINUX_RUNNER == 'xeon' && fromJSON('["self-hosted","linux","x64","aird-xeon"]') || 'ubuntu-latest' }}
-    concurrency:
-      group: rb-full-2
-      queue: max
+#u|    concurrency:
+#u|      # A nightly or a dispatch is a release's proof: its jobs take a slot of their own, never one that background work or
+#u|      # anything that anyone can start takes (runner_slots.py, outside_problems). Pushes take the one slot of background work.
+#u|      group: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'rb-release-full' || 'rb-full' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     # A cold build of the root workspace plus ten runs of every test, with
     # headroom for a slow night. GitHub caps jobs at 6 h.
     timeout-minutes: 240
@@ -623,92 +640,18 @@ jobs:
           sweep dart --test_lang_filters=dart --test_arg=--test-randomize-ordering-seed=random
           sweep other --test_lang_filters=-dart
           exit "$failed"
-      # Runs after a failed sweep too, so a night with a failing test still
-      # reports the FLAKY tests and timings beside it.
-      - name: Fail on any FLAKY test or a p95 over its size or shard_count
+      # Runs after a failed sweep too, so a night with a failing test still reports the FLAKY tests and timings beside it.
+      - name: Fail on any FLAKY or failed test, or a p95 over its size or shard_count
         if: ${{ !cancelled() }}
         shell: bash
         run: |
-          python3 - "$RUNNER_TEMP/flake_nightly_dart.json" "$RUNNER_TEMP/flake_nightly_other.json" <<'PY'
-          import json
-          import math
-          import sys
-
-          # The longest an unsharded test may take at p95, in seconds, before
-          # it has to be split into shards.
-          UNSHARDED_CEILING = 120.0
-
-
-          def seconds(duration):
-              """A protobuf Duration as JSON ("12.5s"), in seconds."""
-              return float(duration.rstrip("s"))
-
-
-          def read(paths):
-              """FLAKY labels, shard counts, timeouts and run times by shard."""
-              flaky, shards, timeouts, runs = set(), {}, {}, {}
-              for path in paths:
-                  with open(path, encoding="utf-8") as handle:
-                      for line in handle:
-                          if line.strip():
-                              note(json.loads(line), flaky, shards, timeouts, runs)
-              return flaky, shards, timeouts, runs
-
-
-          def note(event, flaky, shards, timeouts, runs):
-              """Records what one build event says about a test."""
-              ident = event.get("id", {})
-              if "testSummary" in ident:
-                  label = ident["testSummary"]["label"]
-                  summary = event.get("testSummary", {})
-                  shards[label] = summary.get("shardCount", 1)
-                  if summary.get("overallStatus") == "FLAKY":
-                      flaky.add(label)
-              elif "testResult" in ident:
-                  label = ident["testResult"]["label"]
-                  result = event.get("testResult", {})
-                  if result.get("status") == "FLAKY":
-                      flaky.add(label)
-                  shard = ident["testResult"].get("shard", 1)
-                  duration = seconds(result.get("testAttemptDuration", "0s"))
-                  runs.setdefault((label, shard), []).append(duration)
-              elif "targetCompleted" in ident and "aspect" not in ident["targetCompleted"]:
-                  timeout = event.get("completed", {}).get("testTimeout")
-                  if timeout:
-                      timeouts[ident["targetCompleted"]["label"]] = seconds(timeout)
-
-
-          def p95(values):
-              """The nearest-rank 95th percentile of values."""
-              ordered = sorted(values)
-              return ordered[max(0, math.ceil(0.95 * len(ordered)) - 1)]
-
-
-          def timing_problems(shards, timeouts, runs):
-              """Each shard whose p95 is over half of its test's timeout, and
-              each unsharded test whose p95 is over the ceiling."""
-              problems = []
-              for (label, shard), values in sorted(runs.items()):
-                  late = p95(values)
-                  timeout = timeouts.get(label)
-                  if timeout is None:
-                      problems.append(label + ": no test timeout in the build events")
-                  elif late > timeout / 2:
-                      problems.append("%s shard %s: p95 %.1fs is over half of its %.0fs timeout" % (label, shard, late, timeout))
-                  if shards.get(label, 1) <= 1 and late > UNSHARDED_CEILING:
-                      problems.append("%s: unsharded p95 %.1fs is over %.0fs; give it a shard_count" % (label, late, UNSHARDED_CEILING))
-              return problems
-
-
-          flaky, shards, timeouts, runs = read(sys.argv[1:])
-          if not shards:
-              print("ERROR: no test summaries in the build events")
-              sys.exit(1)
-          problems = ["%s: FLAKY" % label for label in sorted(flaky)]
-          problems += timing_problems(shards, timeouts, runs)
-          for problem in problems:
-              print("ERROR: " + problem)
-          if problems:
-              sys.exit(1)
-          print("OK: %d tests, none FLAKY, every p95 within its size and shard_count" % len(shards))
-          PY
+          python3 -I ../.github/workflows/flake_sweep_check.py --timing --report "$RUNNER_TEMP/flake-report" \
+            "$RUNNER_TEMP/flake_nightly_dart.json" "$RUNNER_TEMP/flake_nightly_other.json"
+      - name: Keep what the sweep found for the report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: flake-sweep-nightly-report
+          path: ${{ runner.temp }}/flake-report
+          if-no-files-found: ignore
+          retention-days: 7

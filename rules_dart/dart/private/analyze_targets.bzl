@@ -7,6 +7,7 @@ module holds the helpers they call, including the project staging that
 
 load("//dart/private:common.bzl", "kernel_sdk_mismatch_error", "merge_package_records", "writable_home_env")
 load("//dart/private:dart_analyzer_summary.bzl", "DartAnalyzerSummaryInfo", "closure_attrs")
+load("//dart/private:project_layout.bzl", "ancestor_dirs", "governing_options_files")
 load("//dart/private:project_staging.bzl", "pubspec_stub", "stage_dart_project")
 
 visibility(["//dart/..."])
@@ -35,19 +36,6 @@ def closure_summary_outputs(target, ctx):
             sets.append(d[DartAnalyzerSummaryInfo].embedder_sdk_summaries)
     return depset(transitive = sets)
 
-def _is_under_dir(path, directory):
-    """Returns whether `path` sits inside `directory` (or anywhere when empty).
-
-    Args:
-      path: The workspace-relative `short_path` to test.
-      directory: The directory `short_path`, or the empty string for the
-        workspace root.
-
-    Returns:
-      True when `path` is `directory` itself or sits below it.
-    """
-    return directory == "" or path.startswith(directory + "/")
-
 def governing_options_paths(config, own_paths):
     """Returns `short_path`s of `config.options_files` governing any `own_paths`.
 
@@ -60,10 +48,13 @@ def governing_options_paths(config, own_paths):
       The `short_path`s of every listed `analysis_options.yaml` whose directory
       contains at least one of `own_paths`, in the config's own order.
     """
+    if not own_paths:
+        return []
+    ancestors = ancestor_dirs(own_paths)
     return [
         f.short_path
         for f in config.options_files
-        if any([_is_under_dir(p, f.short_path.rpartition("/")[0]) for p in own_paths])
+        if f.short_path.rpartition("/")[0] in ancestors
     ]
 
 def _wrapper_options(excluded):
@@ -94,15 +85,17 @@ def _wrapper_options(excluded):
     return "\n".join(lines) + "\n"
 
 def stage_config_project(ctx, config, packages, files, own, name, sdk_version, opts = None):
-    """Stages a project holding every options file `config` lists.
+    """Stages a project holding the options files `config` lists.
 
     The one place a project is laid out for options to be found in: the
-    `dart_analyze` aspect stages its target here, and `dart_format` stages the
-    same options here for `bazel run`, so a check and a run cannot see
-    different settings for the same file. Every listed `analysis_options.yaml`
+    `dart_analyze` aspect stages its target here when needed, and `dart_format`
+    stages all listed options here for `bazel run`, so a check and a run cannot
+    see different settings for the same file. Every staged `analysis_options.yaml`
     sits at its workspace path under `src/`, with the packages its `include:`s
     resolve against, and the wrapper above them all ends the walk up for
-    options inside the project.
+    options inside the project. When `own` is non-empty, only the listed options
+    files at or above one of `own` are staged; when `own` is empty (`dart_format`),
+    every listed options file is staged.
 
     Args:
       ctx: The rule or aspect context (must carry `COPY_TO_DIRECTORY_TOOLCHAINS`).
@@ -129,8 +122,8 @@ def stage_config_project(ctx, config, packages, files, own, name, sdk_version, o
     copy_external = opts.copy_external if opts else True
     all_packages_named = opts.all_packages_named if opts else False
     packages = merge_package_records(packages + config.packages)
-    staged_files = files + config.files + config.options_files
-    own_paths = [f.short_path for f in own]
+    options_files = governing_options_files(config, own) if own else config.options_files
+    staged_files = files + config.files + options_files
     own_set = {f.path: True for f in own}
 
     staged = stage_dart_project(
@@ -152,11 +145,7 @@ def stage_config_project(ctx, config, packages, files, own, name, sdk_version, o
     # except the options files above one of the own files. Their own
     # diagnostics (an `include:` that does not resolve, an unknown lint)
     # belong to every target whose files they may govern, and to no other.
-    governing = {
-        f.path: True
-        for f in config.options_files
-        if [p for p in own_paths if _is_under_dir(p, f.short_path.rpartition("/")[0])]
-    }
+    governing = {f.path: True for f in options_files} if own else {}
     excluded = {}
     for f in staged.src_files:
         if f.short_path.startswith("../") or f.path in own_set or f.path in governing:

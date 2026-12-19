@@ -1,8 +1,13 @@
-load("//dart:defs.bzl", "dart_binary")
+load("//dart:defs.bzl", "dart_binary", "dart_test")
 load(
     "//dart/tests:layering_check_test.bzl",
     "layering_action_test",
+    "layering_binary_dbg_test",
+    "layering_binary_no_layering_test",
+    "layering_binary_no_link_modules_test",
+    "layering_binary_opt_test",
     "layering_binary_test",
+    "layering_dummy_asset",
     "layering_probe",
     "layering_probe_test",
 )
@@ -66,6 +71,252 @@ layering_probe_test(
 layering_binary_test(
     name = "app_test",
     size = "small",
+    expect_import_stamps = 4,
+    expect_linked = 0,
     expect_stamps = 4,
     target_under_test = ":app",
+)
+
+# Linked executables skip redundant transitive library `.import_check` stamps
+# because their module compiles already ran `--check-imports`.
+dart_binary(
+    name = "app_linked_exe",
+    package_name = "app_linked_exe",
+    main = "bin/app.dart",
+    tags = ["manual"],
+    deps = ["//dart/tests/layering_check_fixture/user"],
+)
+
+dart_binary(
+    name = "app_linked_aot",
+    package_name = "app_linked_aot",
+    compile_mode = "aot-snapshot",
+    main = "bin/app.dart",
+    tags = ["manual"],
+    deps = ["//dart/tests/layering_check_fixture/user"],
+)
+
+dart_binary(
+    name = "app_linked_kernel",
+    package_name = "app_linked_kernel",
+    compile_mode = "kernel",
+    main = "bin/app.dart",
+    tags = ["manual"],
+    deps = ["//dart/tests/layering_check_fixture/user"],
+)
+
+dart_binary(
+    name = "app_linked_auto",
+    package_name = "app_linked_auto",
+    compile_mode = "auto",
+    main = "bin/app.dart",
+    tags = ["manual"],
+    deps = ["//dart/tests/layering_check_fixture/user"],
+)
+
+dart_test(
+    name = "test_linked",
+    main = "bin/app.dart",
+    tags = ["manual"],
+    deps = ["//dart/tests/layering_check_fixture/user"],
+)
+
+# Source-compiled executables (beyond `link_modules = False`) still keep every
+# transitive library `.import_check` stamp in `_validation`.
+dart_binary(
+    name = "app_source_kernel",
+    package_name = "app_source_kernel",
+    compile_mode = "kernel",
+    main = "bin/app.dart",
+    modular_kernel = False,
+    tags = ["manual"],
+    deps = ["//dart/tests/layering_check_fixture/user"],
+)
+
+dart_binary(
+    name = "app_source_jit",
+    package_name = "app_source_jit",
+    compile_mode = "jit-snapshot",
+    main = "bin/app.dart",
+    tags = ["manual"],
+    deps = ["//dart/tests/layering_check_fixture/user"],
+)
+
+dart_binary(
+    name = "app_source_flags",
+    package_name = "app_source_flags",
+    dart_compile_flags = ["--extra-gen-snapshot-options=--optimization_level=3"],
+    main = "bin/app.dart",
+    tags = ["manual"],
+    deps = ["//dart/tests/layering_check_fixture/user"],
+)
+
+layering_dummy_asset(
+    name = "dummy_asset",
+    tags = ["manual"],
+)
+
+dart_binary(
+    name = "app_source_assets",
+    package_name = "app_source_assets",
+    code_assets = [":dummy_asset"],
+    main = "bin/app.dart",
+    tags = ["manual"],
+    deps = ["//dart/tests/layering_check_fixture/user"],
+)
+
+layering_binary_test(
+    name = "app_linked_exe_test",
+    size = "small",
+    expect_import_stamps = 1,
+    expect_linked = 1,
+    expect_module_checks = 3,
+    expect_stamps = 2,
+    target_under_test = ":app_linked_exe",
+)
+
+layering_binary_test(
+    name = "app_linked_aot_test",
+    size = "small",
+    expect_import_stamps = 1,
+    expect_linked = 1,
+    expect_module_checks = 3,
+    expect_stamps = 2,
+    target_under_test = ":app_linked_aot",
+)
+
+layering_binary_test(
+    name = "app_linked_kernel_test",
+    size = "small",
+    expect_import_stamps = 1,
+    expect_linked = 1,
+    expect_module_checks = 3,
+    expect_stamps = 1,
+    target_under_test = ":app_linked_kernel",
+)
+
+layering_binary_test(
+    name = "app_linked_auto_test",
+    size = "small",
+    expect_import_stamps = 1,
+    expect_linked = 1,
+    expect_module_checks = 3,
+    expect_stamps = 1,
+    target_under_test = ":app_linked_auto",
+)
+
+layering_binary_test(
+    name = "test_linked_test",
+    size = "small",
+    expect_import_stamps = 1,
+    expect_linked = 1,
+    expect_module_checks = 3,
+    expect_stamps = 1,
+    target_under_test = ":test_linked",
+)
+
+layering_binary_test(
+    name = "app_source_kernel_test",
+    size = "small",
+    expect_import_stamps = 4,
+    expect_linked = 0,
+    expect_stamps = 4,
+    target_under_test = ":app_source_kernel",
+)
+
+layering_binary_test(
+    name = "app_source_jit_test",
+    size = "small",
+    expect_import_stamps = 4,
+    expect_linked = 0,
+    expect_stamps = 4,
+    target_under_test = ":app_source_jit",
+)
+
+layering_binary_test(
+    name = "app_source_flags_test",
+    size = "small",
+    expect_import_stamps = 4,
+    expect_linked = 0,
+    expect_stamps = 5,
+    target_under_test = ":app_source_flags",
+)
+
+layering_binary_test(
+    name = "app_source_assets_test",
+    size = "small",
+    expect_import_stamps = 4,
+    expect_linked = 0,
+    expect_stamps = 5,
+    target_under_test = ":app_source_assets",
+)
+
+layering_binary_opt_test(
+    name = "app_linked_auto_opt_test",
+    size = "small",
+    expect_import_stamps = 1,
+    expect_linked = 1,
+    expect_module_checks = 3,
+    expect_stamps = 2,
+    target_under_test = ":app_linked_auto",
+)
+
+layering_binary_opt_test(
+    name = "app_linked_exe_opt_test",
+    size = "small",
+    expect_import_stamps = 1,
+    expect_linked = 1,
+    expect_module_checks = 3,
+    expect_stamps = 2,
+    target_under_test = ":app_linked_exe",
+)
+
+layering_binary_dbg_test(
+    name = "app_linked_exe_dbg_test",
+    size = "small",
+    expect_import_stamps = 4,
+    expect_linked = 0,
+    expect_stamps = 5,
+    target_under_test = ":app_linked_exe",
+)
+
+layering_binary_dbg_test(
+    name = "app_linked_auto_dbg_test",
+    size = "small",
+    expect_import_stamps = 1,
+    expect_linked = 1,
+    expect_module_checks = 3,
+    expect_stamps = 1,
+    target_under_test = ":app_linked_auto",
+)
+
+layering_binary_no_link_modules_test(
+    name = "app_linked_exe_no_link_modules_test",
+    size = "small",
+    expect_import_stamps = 4,
+    expect_linked = 0,
+    expect_stamps = 4,
+    target_under_test = ":app_linked_exe",
+)
+
+layering_binary_no_layering_test(
+    name = "app_linked_exe_no_layering_test",
+    size = "small",
+    expect_import_stamps = 0,
+    expect_linked = 1,
+    expect_module_checks = 0,
+    expect_own_check = False,
+    expect_stamps = 1,
+    target_under_test = ":app_linked_exe",
+)
+
+layering_binary_no_layering_test(
+    name = "test_linked_no_layering_test",
+    size = "small",
+    expect_import_stamps = 0,
+    expect_linked = 1,
+    expect_module_checks = 0,
+    expect_own_check = False,
+    expect_stamps = 0,
+    target_under_test = ":test_linked",
 )

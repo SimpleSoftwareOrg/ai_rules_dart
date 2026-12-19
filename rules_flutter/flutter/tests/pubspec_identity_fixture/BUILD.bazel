@@ -1,0 +1,12 @@
+load("//flutter/tests:pubspec_identity_test.bzl", "pubspec_identity_fixture_tests")
+
+# A project whose pubspec names `my_app` and `default-flavor: dev`, as the project index
+# (`PROJECTS`) would hold it: the tests hand the macro's helper a table with this package's entry.
+package(default_visibility = ["//flutter/tests:__subpackages__"])
+
+pubspec_identity_fixture_tests(name = "pubspec_identity_test")
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

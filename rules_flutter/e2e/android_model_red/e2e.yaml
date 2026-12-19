@@ -12,14 +12,43 @@ commands:
     expect:
       non_zero: true
       output_contains: '//schema:android_model.json has schema 1 and these rules read schema 4. Pin again: `bazel run //schema:android_pin`'
-  - name: a Gradle file changed after the pin fails the build and names the file
+  - name: a Gradle file changed after the pin, or a google-services.json added where the pin found none, fails the build and names the file
     run: bazel build //stale:app_pin_check
     expect:
       non_zero: true
       output_contains:
         - '//stale:android_model.json is stale'
         - 'android/app/build.gradle.kts'
+        - 'android/app/src/debug/google-services.json (added)'
         - 'bazel run //stale:android_pin'
+  - name: a current pin with files above the app, in another package, passes the check
+    run: bazel build //above:app_pin_check
+  - name: what Gradle and IDEs write into build logic above the app needs no new pin
+    write_files:
+      shared/build-logic/build/classes/java/main/RdfShared.class: "not a source\n"
+      shared/build-logic/.gradle/9.3.1/checksums.lock: "not a source\n"
+    run: bazel build //above:app_pin_check
+  - name: a script above the app that changed after the pin fails the build and names it by its path in the workspace
+    replace_in_files:
+      - path: shared/rdf_shared.gradle
+        from: 'ext.rdfShared = true'
+        to: 'ext.rdfShared = false'
+    run: bazel build //above:app_pin_check
+    expect:
+      non_zero: true
+      output_contains:
+        - '//above:android_model.json is stale'
+        - '  //shared/rdf_shared.gradle'
+        - 'bazel run //above:android_pin'
+  - name: a file added to build logic above the app fails the build and names the folder
+    write_files:
+      shared/build-logic/src/main/java/Added.java: "public final class Added {}\n"
+    run: bazel build //above:app_pin_check
+    expect:
+      non_zero: true
+      output_contains:
+        - '//above:android_model.json is stale'
+        - '//shared/build-logic/ (files added or removed)'
   - name: what the rules do not build is named, project by project
     run: bazel build --nobuild //unsupported:app
     expect:
@@ -27,16 +56,50 @@ commands:
       output_contains:
         - 'project :lib: build feature `viewBinding`'
         - 'project :lib: AIDL sources'
-        - 'project :lib: Kotlin compiler plugin kotlin-parcelize-compiler-2.4.0.jar'
+        - 'project :lib: Kotlin compiler plugin kotlin-allopen-compiler-plugin-2.4.0.jar'
+        - 'project :lib: Kotlin compiler plugin option plugin:org.jetbrains.kotlin.allopen:annotation=dev.rdf.Open'
         - 'project :lib: Kotlin compiler argument -Xsome-flag'
         - 'project :app: file dependency app:android/app/libs/local.jar'
         - 'project :app: native code built by CMake'
         - 'project :app: `minifyEnabled` on the debuggable build type `debug`'
+        - 'android_model: project :app: Gradle plugin com.example.FooPlugin not run (ignored_gradle_plugins of bazel run //unsupported:android_pin)'
+        - 'android_model: project :app: Gradle task :app:setupLibs not run (ignored_gradle_tasks of bazel run //unsupported:android_pin)'
+  # AGP takes an empty manifest for a library without one (zulip_plugin, a plugin with only code):
+  # nomanifest is the pin of `unsupported` with what these rules do not build taken out and the
+  # library's AndroidManifest.xml gone.
+  - name: a library project with no manifest gets an empty one
+    run: bazel query --output=build @red_nomanifest//:p_lib__debug_manifest
+    expect:
+      output_contains:
+        - 'main = "@red_nomanifest//:p_lib__debug_empty_manifest"'
   - name: a variant the pin does not hold names the ones it has
     run: bazel build --nobuild //variant:app
     expect:
       non_zero: true
       output_contains: 'has no variant `release` of the app (it has debug)'
+  - name: Firebase Performance prints one clear warning when active (even with Crashlytics)
+    run: bazel build --nobuild //firebase_perf:app
+    expect:
+      exit_code: 0
+      output_contains:
+        - 'android_model: project :app: the Firebase Performance Gradle plugin is not run: network calls of Java and Kotlin code get no automatic traces; Dart traces are not affected'
+      output_regex:
+        - '^(?:(?!the Firebase Performance Gradle plugin is not run)[\s\S])*android_model: project :app: the Firebase Performance Gradle plugin is not run: network calls of Java and Kotlin code get no automatic traces; Dart traces are not affected(?:(?!the Firebase Performance Gradle plugin is not run)[\s\S])*$'
+      output_not_contains:
+        - 'ignored_gradle_plugins'
+  - name: Firebase Performance prints no warning when instrumentationEnabled is disabled
+    run: bazel build --nobuild //firebase_perf_disabled:app
+    expect:
+      exit_code: 0
+      output_not_contains:
+        - 'the Firebase Performance Gradle plugin is not run'
+  - name: Firebase Performance prints no warning when suppressed via ignored_gradle_plugins
+    run: bazel build --nobuild //firebase_perf_ignored:app
+    expect:
+      exit_code: 0
+      output_not_contains:
+        - 'the Firebase Performance Gradle plugin is not run'
+        - 'ignored_gradle_plugins'
   - name: an artifact whose first address refuses comes from the next one
     run: bazel build --repository_cache= --http_connector_attempts=1 @second_address_answers//:jar
     expect:
@@ -74,15 +137,31 @@ commands:
         - 'cannot fetch the Maven artifact fixture:ok:1.0'
         - 'file:///'
         - '/localrepo/repo/fixture/ok/1.0/missing-1.0.jar'
-  - name: init_scripts are data of the pin target and reach the tool as --init-extra, in order
+  - name: init_scripts, ignored_gradle_plugins and ignored_gradle_tasks of the pin target reach the tool as --init-extra, in order, --ignored-plugins and --ignored-tasks
     run: bazel query --output=build //initscripts:android_pin
     expect:
       output_contains:
         - '"--init-extra"'
         - '//initscripts:extra.init.gradle'
         - '//initscripts:second.init.gradle'
+        - '"--ignored-plugins"'
+        - '"com.example.FooPlugin,com.example.lint."'
+        - '"--ignored-tasks"'
+        - '"setupLibs,:app:lint"'
   - name: the pin tool takes --init-extra (it gets as far as the Gradle project the app lacks)
     run: bazel run //initscripts:android_pin
     expect:
       non_zero: true
       output_contains: 'is not a Gradle project'
+  - name: Gradle settings the model records but does not apply warn once naming the setting and module, and the app still builds
+    run: bazel build --nobuild //warnings:app
+    expect:
+      exit_code: 0
+      output_contains:
+        - 'android_model: project :app: `dynamicFeatures` module `:feature` is not built by Bazel'
+        - 'android_model: project :unlisted_feature uses `com.android.dynamic-feature` (`DynamicFeaturePlugin`) and is not named in `dynamicFeatures` of :app'
+        - 'android_model: project :app: `assetPacks` module `:pack` is not built by Bazel'
+        - 'android_model: project :app: `androidResources.generateLocaleConfig` is not built by Bazel'
+        - 'android_model: project :app: `androidResources.noCompress` (".model") is used for bundle packaging only and is not applied to APKs yet'
+        - 'android_model: project :app: `localeFilters` / `resConfigs` (en, de) is not applied yet'
+        - 'android_model: project :app: `packaging.jniLibs.keepDebugSymbols` (**/libfoo.so) is not applied yet'

@@ -1,0 +1,9 @@
+exports_files(
+    ["beta_test.dart"],
+    visibility = ["//flutter/tests/layering_integ_fixture:__pkg__"],
+)
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

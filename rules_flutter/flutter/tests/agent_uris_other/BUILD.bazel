@@ -14,3 +14,8 @@ flutter_kernel_target(
         "//flutter/tests/registrant_twin_fixture/plugin",
     ],
 )
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

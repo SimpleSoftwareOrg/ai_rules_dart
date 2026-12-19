@@ -23,3 +23,8 @@ commands:
         - unused_element
         - lib/bad_flutter.dart
       output_not_contains: uri_does_not_exist
+  - name: sandboxed modular Flutter kernel build
+    os: [linux, macos]
+    run: bazel build -c dbg --disk_cache= --spawn_strategy=sandboxed //:consumer_modular_kernel
+    expect:
+      exit_code: 0

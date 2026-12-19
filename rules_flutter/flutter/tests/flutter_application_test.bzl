@@ -2,6 +2,7 @@
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
 load("//flutter/private:common.bzl", "detect_target_platform")
+load("//flutter/private:flutter_application.bzl", "flutter_application_error")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
 visibility(["//flutter/tests/..."])
@@ -79,12 +80,20 @@ def _ios_priority_over_macos_test_impl(ctx):
     asserts.equals(env, "ios", result)
     return unittest.end(env)
 
+def _rejects_module_deps_test_impl(ctx):
+    env = unittest.begin(ctx)
+    err = flutter_application_error("my_app", {"module_deps": [":a"]})
+    asserts.true(env, err != None and "module_deps" in err, err)
+    asserts.equals(env, None, flutter_application_error("my_app", {"deps": [":a"]}))
+    return unittest.end(env)
+
 _t0_test = unittest.make(_ios_detection_test_impl)
 _t1_test = unittest.make(_macos_detection_test_impl)
 _t2_test = unittest.make(_linux_detection_test_impl)
 _t3_test = unittest.make(_windows_detection_test_impl)
 _t4_test = unittest.make(_android_detection_test_impl)
 _t5_test = unittest.make(_ios_priority_over_macos_test_impl)
+_t6_test = unittest.make(_rejects_module_deps_test_impl)
 
 def flutter_application_test_suite(name):
     small_unittest_suite(
@@ -95,4 +104,5 @@ def flutter_application_test_suite(name):
         _t3_test,
         _t4_test,
         _t5_test,
+        _t6_test,
     )

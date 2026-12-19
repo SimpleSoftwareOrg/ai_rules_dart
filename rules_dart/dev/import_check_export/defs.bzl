@@ -1,13 +1,15 @@
 """A test-only executable rule defined outside `//dart`, using the exported import check."""
 
+load("@rules_dart//dart:providers.bzl", "DartInfo")
+
+# buildifier: disable=bzl-visibility
 load(
-    "@rules_dart//dart:import_check.bzl",
+    "@rules_dart//dart/internal:import_check.bzl",
     "EXECUTABLE_IMPORT_CHECK_ATTRS",
     "EXECUTABLE_IMPORT_CHECK_TOOLCHAINS",
     "dart_import_check_aspect",
     "executable_import_check",
 )
-load("@rules_dart//dart:providers.bzl", "DartInfo")
 
 def _outside_exe_impl(ctx):
     """Declares a placeholder executable and returns the import check as its validation."""

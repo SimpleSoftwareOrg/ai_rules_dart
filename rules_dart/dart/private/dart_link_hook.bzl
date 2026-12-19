@@ -215,5 +215,5 @@ fails if a hook emits an asset not listed, or does not emit one that is. Each la
     } | link_hook_runner_attr() | HOOK_TARGET_ATTRS,
     provides = [DartDataAssetInfo],
     toolchains = ["//dart:exec_tools_toolchain_type"],
-    doc = "Runs the `hook/link.dart` of each package in `deps` over an executable's recorded uses and collects the data assets they emit.",
+    doc = "Experimental. Runs the `hook/link.dart` of each package in `deps` over an executable's recorded uses and collects the data assets they emit.",
 )

@@ -7,7 +7,7 @@ YAML syntax itself is `yaml2json_test`'s business.
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
 load(
-    "//dart/pub:yaml.bzl",
+    "//dart/pub/internal:yaml.bzl",
     "lock_packages",
     "lock_packages_or_error",
     "pubspec_deps",

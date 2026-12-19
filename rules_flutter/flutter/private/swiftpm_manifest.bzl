@@ -2,8 +2,9 @@
 
 Reads the manifest subset `flutter.pub` translates (see the README section
 "iOS native (SwiftPM) dependencies"): the tools-version first line, `import
-PackageDescription`, three top-level string/`Version`/`String` literal
-constants folded by `swiftpm_manifest_consts.bzl`, and one literal `let
+PackageDescription` (and `import Foundation`), the top-level constants folded
+by `swiftpm_manifest_consts.bzl` (string/`Version`/`String` literals, a
+`ProcessInfo` environment test and a ternary on it), and one literal `let
 package = Package(...)`. Anything else — another top-level statement, `#if`,
 any other string interpolation, other variables, or a mutation of `package` —
 fails with a message naming the identity, `Package.swift`, the line and the
@@ -47,9 +48,13 @@ def _swiftpm_fail(identity, line, detail):
         detail = detail,
     )
 
+# `Foundation` is what a manifest imports for `ProcessInfo`; an import adds no
+# statement the parser would have to read.
+_SWIFTPM_IMPORTS = {"Foundation": True, "PackageDescription": True}
+
 _SWIFTPM_VARIABLE_REFUSAL = "variables are not supported: the manifest must declare one literal `let package = Package(...)`"
 
-_SWIFTPM_PLUGIN_DEPS_HINT = " For a plugin manifest, list its native dependencies with flutter.pub(ios_plugin_deps = {{{identity}: \"<label>\"}})"
+_SWIFTPM_PLUGIN_DEPS_HINT = " For a plugin manifest, list its native dependencies with flutter.pub(apple_plugin_deps = {{{identity}: \"<label>\"}})"
 
 _SWIFTPM_PACKAGE_BUILD_HINT = " For a package manifest, replace its translation with flutter.pub(swift_package_build_files = {{{identity}: \"<label>\"}})"
 
@@ -840,10 +845,10 @@ def _swiftpm_parse_statement(identity, seg, acc, lenient):
     """
     line = seg[0].line if seg else 0
     snippet = " ".join([seg[i].text if i < len(seg) else "" for i in range(3)])
-    if len(seg) == 2 and seg[0].kind == "word" and seg[0].text == "import" and seg[1].kind == "word" and seg[1].text == "PackageDescription":
+    if len(seg) == 2 and seg[0].kind == "word" and seg[0].text == "import" and seg[1].kind == "word" and seg[1].text in _SWIFTPM_IMPORTS:
         return struct(ok = True, error = "", acc = acc)
     if seg and seg[0].kind == "word" and seg[0].text == "import":
-        return struct(ok = False, error = _swiftpm_fail(identity, line, "only `import PackageDescription` is supported, not `{snippet}`".format(snippet = snippet)), acc = acc)
+        return struct(ok = False, error = _swiftpm_fail(identity, line, "only `import PackageDescription` and `import Foundation` are supported, not `{snippet}`".format(snippet = snippet)), acc = acc)
     head = [(t.kind, t.text) for t in seg[:3]]
     if len(seg) >= 4 and head[0] in [("word", "let"), ("word", "var")] and head[1:] == [("word", "package"), ("punct", "=")]:
         if acc.has_package:
@@ -913,7 +918,8 @@ def _swiftpm_parse_text(identity, text, lenient):
 
     Returns:
         `struct(ok, error, model)`: `model` holds `tools_major`,
-        `tools_minor`, `products`, `targets`, `pkg_deps` and `modes`.
+        `tools_minor`, `products`, `targets`, `pkg_deps`, `modes` and
+        `env_reads` (see `fold_manifest_constants`).
     """
     first = swiftpm_first_content_line(text)
     if not first.ok:
@@ -953,7 +959,38 @@ def _swiftpm_parse_text(identity, text, lenient):
         targets = acc.targets,
         pkg_deps = acc.pkg_deps,
         modes = acc.modes,
+        env_reads = folded.env_reads,
     ))
+
+def swiftpm_env_set_error(identity, env_reads, ctx, plugin):
+    """The refusal for an environment variable a manifest reads that is set.
+
+    The fold reads every `ProcessInfo` environment test as unset, so a
+    build where the variable is set would silently take the other branch
+    than Xcode. A repository rule calls this with its context: `ctx.getenv`
+    also makes the repository depend on each variable read, and a manifest
+    that reads none never touches it.
+
+    Args:
+        identity: The SwiftPM package identity or pub plugin name.
+        env_reads: The parsed model's `env_reads`.
+        ctx: The repository rule's context (only `getenv` is used).
+        plugin: True for a pub plugin's manifest (the fix is
+            `apple_plugin_deps`), False for a package's.
+
+    Returns:
+        "" or the error naming the variable, the package and the fix.
+    """
+    for read in env_reads:
+        if ctx.getenv(read.name) == None:
+            continue
+        if plugin:
+            fix = "To link the product the variable selects, list the plugin's native dependencies with flutter.pub(apple_plugin_deps = {{{identity}: \"<label>\"}})".format(identity = repr(identity))
+        else:
+            fix = "To build the branch the variable selects, replace the package's translation with flutter.pub(swift_package_build_files = {{{identity}: \"<label>\"}})".format(identity = repr(identity))
+        detail = "the manifest reads the environment variable {var}, which is set; the Bazel build always reads it as unset, so it would not take the branch the variable selects. Unset {var} (also in --repo_env), or choose explicitly. {fix}".format(var = read.name, fix = fix)
+        return _swiftpm_fail(identity, read.line, detail)
+    return ""
 
 def parse_swiftpm_package(identity, text):
     """Parse a `Package.swift` manifest into the translator's model.

@@ -7,12 +7,33 @@ failing case, covered by `e2e/layering_check`.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
-load("//dart:providers.bzl", "DartImportCheckInfo", "DartInfo")
+load("//dart:providers.bzl", "DartCodeAssetInfo", "DartImportCheckInfo", "DartInfo", "DartKernelInfo")
 load("//dart/private:dart_import_check.bzl", "dart_import_check_aspect")
+load("//dart/tests:pruned_inputs.bzl", "pruned_inputs_settings")
 
 LayeringActionsInfo = provider(
     doc = "The actions registered for a target, as an aspect sees them.",
     fields = {"actions": "list[Action]: `target.actions` after `dart_import_check_aspect` ran."},
+)
+
+_DepKernelChecksInfo = provider(
+    doc = "Library `DartKernel` actions in a target's `deps` closure that carry `--check-imports`.",
+    fields = {"actions": "depset[Action]: `DartKernel` actions with `--check-imports`."},
+)
+
+def _dep_kernel_checks_aspect_impl(target, ctx):
+    deps = getattr(ctx.rule.attr, "deps", [])
+    own = []
+    if DartKernelInfo in target and target[DartKernelInfo].kmod != None:
+        own = [a for a in target.actions if a.mnemonic == "DartKernel" and "--check-imports" in a.argv]
+    return [_DepKernelChecksInfo(
+        actions = depset(own, transitive = [d[_DepKernelChecksInfo].actions for d in deps if _DepKernelChecksInfo in d]),
+    )]
+
+_dep_kernel_checks_aspect = aspect(
+    implementation = _dep_kernel_checks_aspect_impl,
+    attr_aspects = ["deps"],
+    doc = "Collects library `DartKernel` actions with `--check-imports` across `deps`.",
 )
 
 def _actions_aspect_impl(target, _ctx):
@@ -142,15 +163,109 @@ def _binary_test_impl(ctx):
     env = analysistest.begin(ctx)
     target = analysistest.target_under_test(env)
     validation = target[OutputGroupInfo]._validation.to_list()
-    asserts.equals(env, ctx.attr.expect_stamps, len(validation), "the executable's own stamp and one per library")
+    if ctx.attr.expect_stamps >= 0:
+        asserts.equals(env, ctx.attr.expect_stamps, len(validation), "expected total `_validation` stamps")
+    import_stamps = [f for f in validation if f.basename.endswith(".import_check")]
+    if ctx.attr.expect_import_stamps >= 0:
+        asserts.equals(
+            env,
+            ctx.attr.expect_import_stamps,
+            len(import_stamps),
+            "expected `.import_check` stamps in `_validation`, got %s" % [f.basename for f in import_stamps],
+        )
     _assert_no_module_stamp(env, validation)
     own_checks = [a for a in analysistest.target_actions(env) if a.mnemonic == "DartImportCheck"]
-    asserts.equals(env, 1, len(own_checks), "the executable runs one check over its own sources")
+    asserts.equals(
+        env,
+        1 if ctx.attr.expect_own_check else 0,
+        len(own_checks),
+        "executable's own DartImportCheck count",
+    )
+    if own_checks:
+        asserts.true(
+            env,
+            own_checks[0].outputs.to_list()[0] in import_stamps,
+            "executable's own `.import_check` stamp is in `_validation`",
+        )
+    if ctx.attr.expect_linked != -1:
+        is_linked = "DartKernelLink" in [a.mnemonic for a in analysistest.target_actions(env)]
+        asserts.equals(
+            env,
+            ctx.attr.expect_linked == 1,
+            is_linked,
+            "whether the executable links modules (`DartKernelLink`)",
+        )
+    if ctx.attr.expect_module_checks >= 0:
+        dep_checks = target[_DepKernelChecksInfo].actions.to_list()
+        asserts.equals(
+            env,
+            ctx.attr.expect_module_checks,
+            len(dep_checks),
+            "library `DartKernel` actions with `--check-imports`",
+        )
     return analysistest.end(env)
+
+_BINARY_TEST_ATTRS = {
+    "expect_stamps": attr.int(doc = "Expected total `_validation` stamps, or -1 to skip.", default = -1),
+    "expect_import_stamps": attr.int(doc = "Expected `.import_check` stamps in `_validation`, or -1 to skip.", default = -1),
+    "expect_own_check": attr.bool(doc = "Whether the executable registers its own `DartImportCheck`.", default = True),
+    "expect_linked": attr.int(doc = "1 if `DartKernelLink` must exist, 0 if absent, -1 to skip.", default = -1),
+    "expect_module_checks": attr.int(doc = "Expected library `DartKernel` actions with `--check-imports`, or -1 to skip.", default = -1),
+}
 
 layering_binary_test = analysistest.make(
     _binary_test_impl,
-    attrs = {"expect_stamps": attr.int(doc = "The expected number of `_validation` stamps.", mandatory = True)},
+    attrs = _BINARY_TEST_ATTRS,
+    extra_target_under_test_aspects = [_dep_kernel_checks_aspect],
+    config_settings = pruned_inputs_settings(),
+)
+
+layering_binary_opt_test = analysistest.make(
+    _binary_test_impl,
+    attrs = _BINARY_TEST_ATTRS,
+    extra_target_under_test_aspects = [_dep_kernel_checks_aspect],
+    config_settings = pruned_inputs_settings({"//command_line_option:compilation_mode": "opt"}),
+)
+
+layering_binary_dbg_test = analysistest.make(
+    _binary_test_impl,
+    attrs = _BINARY_TEST_ATTRS,
+    extra_target_under_test_aspects = [_dep_kernel_checks_aspect],
+    config_settings = pruned_inputs_settings({"//command_line_option:compilation_mode": "dbg"}),
+)
+
+layering_binary_no_link_modules_test = analysistest.make(
+    _binary_test_impl,
+    attrs = _BINARY_TEST_ATTRS,
+    extra_target_under_test_aspects = [_dep_kernel_checks_aspect],
+    config_settings = pruned_inputs_settings({str(Label("//dart:link_modules")): False}),
+)
+
+layering_binary_no_layering_test = analysistest.make(
+    _binary_test_impl,
+    attrs = _BINARY_TEST_ATTRS,
+    extra_target_under_test_aspects = [_dep_kernel_checks_aspect],
+    config_settings = pruned_inputs_settings({"//command_line_option:features": ["-dart_layering_check"]}),
+)
+
+def _dummy_asset_impl(ctx):
+    """A placeholder `DartCodeAssetInfo` target for forcing source compile."""
+    out = ctx.actions.declare_file(ctx.label.name + ".so")
+    ctx.actions.write(output = out, content = "fake-so\n")
+    return [
+        DefaultInfo(files = depset([out])),
+        DartCodeAssetInfo(
+            asset_id = "package:layering_check_fixture/ffi.dart",
+            link_mode = "dynamic_loading_bundle",
+            dynamic_library = out,
+            system_uri = "",
+            files = (out,),
+        ),
+    ]
+
+layering_dummy_asset = rule(
+    implementation = _dummy_asset_impl,
+    doc = "Placeholder code asset for forcing a `dart_binary` onto the source compile path.",
 )
 
 def _library_import_check_test_impl(ctx):

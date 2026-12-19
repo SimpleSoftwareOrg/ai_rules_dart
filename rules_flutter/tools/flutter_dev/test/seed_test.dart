@@ -88,6 +88,23 @@ void main() {
         mismatch(<String>[for (final d in same) '-D$d', '--flavor', 'prod']),
         contains('(FLUTTER_APP_FLAVOR)'),
       );
+      // An unflavored app mismatches an explicit --flavor.
+      expect(
+        seedMismatch(
+          <String>[for (final d in same) '-D$d', '--flavor', 'dev'],
+          trackWidgetCreation: true,
+          environment: const <String, String>{
+            'APP_ENV': 'dev',
+            'API_URL': 'https://dev.example.com',
+          },
+        ),
+        contains('(FLUTTER_APP_FLAVOR)'),
+      );
+      // On attach (no --flavor on the stock command line), FLUTTER_APP_FLAVOR does not mismatch.
+      expect(
+        mismatch(<String>[for (final d in same) '-D$d']),
+        isNull,
+      );
     });
 
     test('widget tracking, define files and front-end options', () {
@@ -128,6 +145,8 @@ void main() {
           'app': 'org-dartlang-app:///',
           'flutter': 'org-dartlang-app:///external/hub__flutter',
           'inner': 'org-dartlang-app:///external/hub__flutter/inner/',
+          'ext_root': 'org-dartlang-app:///external/ext_root+',
+          'ext_sub': 'org-dartlang-app:///external/ext_root+/sub/pkg',
           'sky_engine': 'file:///sdk/sky_engine/',
           'gone': 'org-dartlang-app:///external/gone/',
         }),
@@ -135,6 +154,8 @@ void main() {
           'app': 'file:///ws/',
           'flutter': 'file:///ob/external/hub__flutter',
           'inner': 'file:///elsewhere/inner/',
+          'ext_root': 'file:///ws/.dart_tool/flutter_dev/packages/ext_root/',
+          'ext_sub': 'file:///ws/.dart_tool/flutter_dev/packages/ext_sub/',
           'sky_engine': 'file:///sdk/sky_engine/',
         }),
       );
@@ -149,6 +170,14 @@ void main() {
       expect(
         map('org-dartlang-app:///external/hub__flutter/inner/lib/a.dart'),
         'file:///elsewhere/inner/lib/a.dart',
+      );
+      expect(
+        map('org-dartlang-app:///external/ext_root+/lib/gen.dart'),
+        'file:///ws/.dart_tool/flutter_dev/packages/ext_root/lib/gen.dart',
+      );
+      expect(
+        map('org-dartlang-app:///external/ext_root+/sub/pkg/lib/sub_gen.dart'),
+        'file:///ws/.dart_tool/flutter_dev/packages/ext_sub/lib/sub_gen.dart',
       );
       // A package the stock config lacks falls to the root around it: no file, so no text.
       expect(
@@ -288,6 +317,100 @@ void main() {
         ),
       );
       expect(write(k).stats, isNotNull, reason: 'another kernel');
+    });
+
+    test('remaps synthesized external package URIs and reads through symlinks by mtime', () {
+      final DateTime before = start.subtract(const Duration(minutes: 1));
+      final extChecked =
+          File('$ws/ob/external/ext_mod+/sub/pkg/lib/checked.dart')
+            ..createSync(recursive: true)
+            ..writeAsStringSync('// checked\n')
+            ..setLastModifiedSync(before);
+      final extGen =
+          File(
+              '$ws/ob/execroot/_main/bazel-out/k8-dbg/bin/external/ext_mod+/sub/pkg/lib/gen.dart',
+            )
+            ..createSync(recursive: true)
+            ..writeAsStringSync('// gen\n')
+            ..setLastModifiedSync(DateTime.now());
+
+      final pkgDir = '$ws/app/.dart_tool/flutter_dev/packages/ext_pkg';
+      Link('$pkgDir/lib/checked.dart').createSync(
+        extChecked.path,
+        recursive: true,
+      );
+      Link('$pkgDir/lib/gen.dart').createSync(extGen.path, recursive: true);
+
+      bazel = _config(<String, String>{
+        'app': 'org-dartlang-app:///',
+        'flutter': 'org-dartlang-app:///external/hub__flutter/',
+        'ext_pkg': 'org-dartlang-app:///external/ext_mod+/sub/pkg',
+      });
+      stock = _config(<String, String>{
+        'app': Uri.directory('$ws/app').toString(),
+        'flutter': Uri.directory(flutter).toString(),
+        'ext_pkg': Uri.directory(pkgDir).toString(),
+      });
+
+      final SeedKernel k = kernel(<Source>[
+        Source(
+          'org-dartlang-app:///external/ext_mod+/sub/pkg/lib/checked.dart',
+        ),
+        Source('org-dartlang-app:///external/ext_mod+/sub/pkg/lib/gen.dart'),
+      ]);
+      final ({String path, Object? stats}) seed = write(k);
+      final Component got = readComponent(File(seed.path).readAsBytesSync());
+      expect(
+        <String, String>{for (final s in got.sources) s.uri: s.text},
+        <String, String>{
+          'file://$pkgDir/lib/checked.dart': '// checked\n',
+          'file://$pkgDir/lib/gen.dart': '',
+        },
+      );
+      expect(seed.stats.toString(), contains('sources=1'));
+    });
+
+    test('remaps hub path: package URIs to workspace source files', () {
+      final DateTime before = start.subtract(const Duration(minutes: 1));
+      final pathSrc = File('$ws/packages/counter_lib/lib/counter_lib.dart')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('// counter_lib\n')
+        ..setLastModifiedSync(before);
+      final editedSrc = File('$ws/packages/counter_lib/lib/edited.dart')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('// edited\n')
+        ..setLastModifiedSync(DateTime.now());
+      expect(pathSrc.existsSync(), isTrue);
+      expect(editedSrc.existsSync(), isTrue);
+
+      bazel = _config(<String, String>{
+        'app': 'org-dartlang-app:///',
+        'flutter': 'org-dartlang-app:///external/hub__flutter/',
+        'counter_lib': 'org-dartlang-app:///external/hub__counter_lib/',
+      });
+      stock = _config(<String, String>{
+        'app': Uri.directory('$ws/app').toString(),
+        'flutter': Uri.directory(flutter).toString(),
+        'counter_lib': Uri.directory('$ws/packages/counter_lib').toString(),
+      });
+
+      final SeedKernel k = kernel(<Source>[
+        Source(
+          'org-dartlang-app:///external/hub__counter_lib/lib/counter_lib.dart',
+        ),
+        Source('org-dartlang-app:///external/hub__counter_lib/lib/edited.dart'),
+      ]);
+      final ({String path, Object? stats}) seed = write(k);
+      final Component got = readComponent(File(seed.path).readAsBytesSync());
+      expect(
+        <String, String>{for (final s in got.sources) s.uri: s.text},
+        <String, String>{
+          'file://$ws/packages/counter_lib/lib/counter_lib.dart':
+              '// counter_lib\n',
+          'file://$ws/packages/counter_lib/lib/edited.dart': '',
+        },
+      );
+      expect(seed.stats.toString(), contains('sources=1'));
     });
   });
 }

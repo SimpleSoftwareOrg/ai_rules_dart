@@ -53,6 +53,10 @@ Output directory structure:
         flutter_assets/          (fonts, images, shaders, asset manifest)
         icudtl.dat               (ICU internationalization data)
 
+Run the compiled app directly on a Linux host with:
+    bazel run //:my_linux_app -- --some-app-argument
+Use `args = [...]` on the target for default CLI arguments, or `flutter_dev` for hot reload.
+
 Cross-compilation: build from macOS/Windows for Linux with:
     bazel build //target --platforms=@rules_flutter//flutter/platforms:linux_x64
 """
@@ -156,6 +160,7 @@ def flutter_linux_app(
         app_name = None,
         gtk_app_id = "com.example.flutter",
         window_title = None,
+        generated_registrant = True,
         **kwargs):
     """Builds a Flutter Linux application directory from a flutter_application target.
 
@@ -175,6 +180,13 @@ def flutter_linux_app(
         window_title: Title of the window (defaults to `app_name`, then the
             target name). Used by the built-in runner; a `linux/runner/`
             from `flutter create` sets its own title in `my_application.cc`.
+        generated_registrant: Generate the plugin registrant
+            (`flutter/generated_plugin_registrant.cc` and `.h`) from the plugins
+            of `application`, as `flutter pub get` would write it (default). A
+            committed `linux/flutter/generated_plugin_registrant.*` is then not
+            used, so a stale one cannot leave a plugin unregistered. `False`
+            compiles the committed pair instead, for one edited by hand; the
+            registrant check fails the build if it misses a plugin.
         **kwargs: Passed through to flutter_linux_bundle.
     """
     tags = kwargs.pop("tags", [])
@@ -187,34 +199,41 @@ def flutter_linux_app(
     if target_compatible_with:
         common["target_compatible_with"] = target_compatible_with
 
+    # The steps of the build are internal: another package cannot name them, and
+    # `bazel build //pkg:all` builds them only as a dependency of the app.
+    internal = dict(common, tags = tags + ["manual"], visibility = ["//visibility:private"])
+
     # 1. Engine target.
     _flutter_linux_engine_rule(
         name = "__%s_engine" % name,
-        **common
+        **internal
     )
 
-    # 2. Registrant target.
-    #    If flutter create registrant files exist, use them directly (they match
-    #    the #include "flutter/generated_plugin_registrant.h" path expected by
-    #    flutter create runner code). Otherwise, generate from FlutterInfo.
-    flutter_create_registrant = native.glob(
-        [
-            "linux/flutter/generated_plugin_registrant.cc",
-            "linux/flutter/generated_plugin_registrant.h",
-        ],
-        allow_empty = True,
-    )
-    if flutter_create_registrant:
-        native.filegroup(
-            name = "__%s_registrant" % name,
-            srcs = flutter_create_registrant,
-            **common
-        )
-    else:
+    # 2. Registrant target. Generated from the plugins of `application` into
+    #    `__<name>_registrant/flutter/`, the directory the runner's
+    #    `#include "flutter/generated_plugin_registrant.h"` finds (#454). With
+    #    `generated_registrant = False` the committed pair, which the
+    #    registrant check of the runner compares with the plugins.
+    if generated_registrant:
         _flutter_linux_registrant(
             name = "__%s_registrant" % name,
             application = application,
-            **common
+            **internal
+        )
+    else:
+        committed = native.glob(
+            [
+                "linux/flutter/generated_plugin_registrant.cc",
+                "linux/flutter/generated_plugin_registrant.h",
+            ],
+            allow_empty = True,
+        )
+        if len(committed) != 2:
+            fail("flutter_linux_app %s: generated_registrant = False needs linux/flutter/generated_plugin_registrant.cc and .h in %s" % (name, native.package_name() or "the root package"))
+        native.filegroup(
+            name = "__%s_registrant" % name,
+            srcs = committed,
+            **internal
         )
 
     # 3. Runner target — discover flutter create output or use template.
@@ -230,7 +249,7 @@ def flutter_linux_app(
         window_title = window_title or app_name or name,
         srcs = runner_srcs if runner_srcs else [],
         hdrs = runner_hdrs if runner_hdrs else [],
-        **common
+        **internal
     )
 
     # 4. Bundle assembly.

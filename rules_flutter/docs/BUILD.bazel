@@ -1,29 +1,42 @@
 load("@rules_dart//dart:defs.bzl", "dart_test")
 
-# Five public `flutter/*.bzl` entries have no `starlark_doc_extract` target:
-# `starlark_doc_extract` refuses a load closure that reaches a Starlark module
-# with no `bzl_library` target.
-#
-# - `android.bzl`, `defs.bzl`, `linux.bzl` and `web.bzl`: until the Android
-#   side moved to the pinned Gradle model their closures reached
-#   `@rules_android//android:rules.bzl` and `@rules_kotlin//kotlin:android.bzl`,
-#   which no `bzl_library` covers. They no longer do; extracting the four has
-#   not been tried yet (`android.bzl` now reaches the Android model's
-#   extension and pin, which have `bzl_library` targets).
-# - `extensions.bzl`: its closure loads `@rules_dart//dart/pub:pub_scan.bzl`,
-#   `@rules_dart//dart/pub:pub_archive_scan.bzl` and
-#   `@rules_dart//dart/pub:pub_scanner_sdk.bzl`, which have no `bzl_library`
-#   at the pinned rules_dart v0.28.3. (`version.bzl` and `pub_scc_verify.bzl`
-#   have targets, with restricted visibility.)
-#
-# Each of the five keeps its `bzl_library` and its `exports_files` entry in
-# `flutter/BUILD.bazel`; only the doc extract is omitted here.
+starlark_doc_extract(
+    name = "android.doc_extract",
+    src = "//flutter:android.bzl",
+    deps = [
+        "//flutter:android",
+    ],
+)
 
 starlark_doc_extract(
-    name = "dev_files.doc_extract",
-    src = "//flutter:dev_files.bzl",
+    name = "defs.doc_extract",
+    src = "//flutter:defs.bzl",
     deps = [
-        "//flutter:dev_files",
+        "//flutter:defs",
+    ],
+)
+
+starlark_doc_extract(
+    name = "extensions.doc_extract",
+    src = "//flutter:extensions.bzl",
+    deps = [
+        "//flutter:extensions",
+    ],
+)
+
+starlark_doc_extract(
+    name = "linux.doc_extract",
+    src = "//flutter:linux.bzl",
+    deps = [
+        "//flutter:linux",
+    ],
+)
+
+starlark_doc_extract(
+    name = "web.doc_extract",
+    src = "//flutter:web.bzl",
+    deps = [
+        "//flutter:web",
     ],
 )
 
@@ -60,14 +73,6 @@ starlark_doc_extract(
 )
 
 starlark_doc_extract(
-    name = "repositories.doc_extract",
-    src = "//flutter:repositories.bzl",
-    deps = [
-        "//flutter:repositories",
-    ],
-)
-
-starlark_doc_extract(
     name = "toolchain.doc_extract",
     src = "//flutter:toolchain.bzl",
     deps = [
@@ -94,14 +99,17 @@ starlark_doc_extract(
 filegroup(
     name = "all_doc_extracts",
     srcs = [
-        ":dev_files.doc_extract",
+        ":android.doc_extract",
+        ":defs.doc_extract",
+        ":extensions.doc_extract",
         ":ios.doc_extract",
+        ":linux.doc_extract",
         ":macos.doc_extract",
         ":native_assets.doc_extract",
         ":providers.doc_extract",
-        ":repositories.doc_extract",
         ":toolchain.doc_extract",
         ":utils.doc_extract",
+        ":web.doc_extract",
         ":windows.doc_extract",
     ],
     visibility = ["//visibility:public"],
@@ -116,15 +124,18 @@ dart_test(
     srcs = ["//tools/doc_check:lib"],
     data = [
         ":all_doc_extracts",
-        "//flutter:dev_files",
+        "//flutter:android",
+        "//flutter:defs",
+        "//flutter:extensions",
         "//flutter:ios",
+        "//flutter:linux",
         "//flutter:macos",
         "//flutter:native_assets",
         "//flutter:providers",
         "//flutter:providers.bzl",
-        "//flutter:repositories",
         "//flutter:toolchain",
         "//flutter:utils",
+        "//flutter:web",
         "//flutter:windows",
         "//tools/doc_check:allowlist.txt",
         "//tools/doc_check:shared_phrasings.txt",
@@ -136,6 +147,51 @@ dart_test(
         "DOC_CHECK_SHARED_RLOCATION": "$(rlocationpath //tools/doc_check:shared_phrasings.txt)",
     },
     main = "//tools/doc_check:doc_check_docs_test.dart",
+    deps = [
+        "@rules_dart//dart/runfiles",
+        "@tool_deps//:test",
+    ],
+)
+
+# The README's table of `FlutterApplicationInfo` names exactly the provider's
+# fields, read from its doc extract.
+dart_test(
+    name = "readme_providers_test",
+    size = "small",
+    srcs = ["//tools/doc_check:lib"],
+    data = [
+        ":providers.doc_extract",
+        "//:README.md",
+    ],
+    env = {
+        "PROVIDERS_EXTRACT_RLOCATION": "$(rlocationpath :providers.doc_extract)",
+        "README_RLOCATION": "$(rlocationpath //:README.md)",
+    },
+    main = "//tools/doc_check:readme_providers_test.dart",
+    deps = [
+        "@rules_dart//dart/runfiles",
+        "@tool_deps//:test",
+    ],
+)
+
+# `docs/api.txt` is the public API, one line per item; `api_test` fails when
+# its extract lines (those starting with `@`) are not what the extracts give.
+# `python3 -I docs/public_api_test.py --update` at the repository root writes
+# the file again: it runs `bazel run //docs:api_test -- --write=PATH` for the
+# extract lines and adds the flag lines itself.
+dart_test(
+    name = "api_test",
+    size = "small",
+    srcs = ["//tools/doc_check:lib"],
+    data = [
+        "api.txt",
+        ":all_doc_extracts",
+    ],
+    env = {
+        "API_TEXT_RLOCATION": "$(rlocationpath api.txt)",
+        "DOC_CHECK_EXTRACTS_RLOCATIONS": "$(rlocationpaths :all_doc_extracts)",
+    },
+    main = "//tools/doc_check:api_text_test.dart",
     deps = [
         "@rules_dart//dart/runfiles",
         "@tool_deps//:test",

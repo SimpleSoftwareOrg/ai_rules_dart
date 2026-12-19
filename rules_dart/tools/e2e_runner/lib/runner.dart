@@ -289,26 +289,66 @@ final class _ExecContext {
     required this.stagedDir,
     required this.outputBase,
     required this.environment,
+    this.kept = false,
   });
 
+  /// Whether [outputBase] is kept between runs (`E2E_KEEP_ROOT`).
+  final bool kept;
   final String stagedDir;
   final String outputBase;
   final Map<String, String> environment;
+}
+
+/// A kept folder of a workspace and the lock that makes it this run's.
+typedef _Kept = ({String dir, RandomAccessFile lock});
+
+/// The kept folder of [config]'s workspace under `E2E_KEEP_ROOT`, locked for
+/// this run, or null: when the variable is unset (CI), or when another run
+/// holds the folder (then this run stages from nothing, as without it).
+_Kept? _keptFolder(RunnerConfig config) {
+  final root = Platform.environment['E2E_KEEP_ROOT'];
+  if (root == null || root.isEmpty) return null;
+  final dir = keptDirFor(root, config.workspaceDir);
+  Directory(dir).createSync(recursive: true);
+  final lock = File('$dir/.lock').openSync(mode: FileMode.append);
+  try {
+    lock.lockSync(FileLock.exclusive);
+  } on FileSystemException {
+    lock.closeSync();
+    stderr.writeln('e2e_runner: $dir is in use; staging from nothing');
+    return null;
+  }
+  return (dir: dir, lock: lock);
 }
 
 /// Stages [config]'s workspace and runs its commands in order.
 ///
 /// Returns 0 on success or 1 on failure; `bazel shutdown` runs on the staged
 /// `--output_base` on every exit path.
+///
+/// With `E2E_KEEP_ROOT` set (a warm lane on a machine of its own), the staged
+/// copy and the output base stay in a folder per workspace under it: the copy
+/// is staged from nothing as always, then only the files that differ are
+/// written into the kept one, so Bazel's caches in the kept output base serve
+/// what did not change. Test results are never taken from a cache either way.
 int runSpec(RunnerConfig config) {
   final scratch = _createScratchDir();
+  final kept = _keptFolder(config);
+  final home = kept?.dir ?? scratch.path;
   final context = _ExecContext(
-    stagedDir: normalizePath('${scratch.path}/ws'),
-    outputBase: normalizePath('${scratch.path}/ob'),
+    stagedDir: normalizePath('$home/ws'),
+    outputBase: normalizePath('$home/ob'),
     environment: innerEnvironment(Platform.environment),
+    kept: kept != null,
   );
   try {
-    stageWorkspace(config.workspaceDir, context.stagedDir, config.repoRoot);
+    if (kept == null) {
+      stageWorkspace(config.workspaceDir, context.stagedDir, config.repoRoot);
+    } else {
+      final fresh = normalizePath('${scratch.path}/ws');
+      stageWorkspace(config.workspaceDir, fresh, config.repoRoot);
+      syncTree(fresh, context.stagedDir);
+    }
     final commands = config.spec.commands;
     for (var i = 0; i < commands.length; i++) {
       _runOne(
@@ -325,6 +365,7 @@ int runSpec(RunnerConfig config) {
   } finally {
     _shutdown(config.client, context);
     _deleteScratch(scratch);
+    kept?.lock.closeSync();
   }
 }
 
@@ -343,6 +384,9 @@ void _runOne(
   }
   applyWriteFiles(command, context.stagedDir);
   applyReplaceInFiles(command, context.stagedDir, config.specPath);
+  // A kept output base still holds earlier runs' test logs: a command whose
+  // event log names none must not be judged by them.
+  if (context.kept) clearTestLogs(context.outputBase);
   final argv = resolveArgv(
     command.argv,
     client: config.client,

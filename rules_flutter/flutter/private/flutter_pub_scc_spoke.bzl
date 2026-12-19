@@ -5,26 +5,42 @@ repository with multi-package dart_library and per-member targets carrying
 Flutter assets, fonts, shaders, and plugins.
 """
 
-load("@rules_dart//dart/pub:pinned_sources.bzl", "pinned_source_error")
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/internal:utils.bzl", "merge_env_keys")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:pinned_sources.bzl", "pinned_source_error")
+
+# buildifier: disable=bzl-visibility
 load(
-    "@rules_dart//dart/pub:pub_lock_package.bzl",
+    "@rules_dart//dart/pub/internal:pub_lock_package.bzl",
     "derive_language_version",
+    "make_spoke_env_keys_bzl",
+    "scan_lib_env_keys",
     "trim_gzip_trailing_nulls",
 )
-load("@rules_dart//dart/pub:pub_lock_scc.bzl", "scc_member_hook_error")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:pub_lock_scc.bzl", "scc_member_hook_error")
+
+# buildifier: disable=bzl-visibility
 load(
-    "@rules_dart//dart/pub:pub_scan.bzl",
+    "@rules_dart//dart/pub/internal:pub_scan.bzl",
     "check_package_symlinks",
     "run_pub_archive_scan",
 )
+
+# buildifier: disable=bzl-visibility
 load(
-    "@rules_dart//dart/pub:pub_scc.bzl",
+    "@rules_dart//dart/pub/internal:pub_scc.bzl",
     "scc_member_deps_error",
     "scc_members_connectivity_error",
     "scc_planned_deps_error",
 )
+
+# buildifier: disable=bzl-visibility
 load(
-    "@rules_dart//dart/pub:yaml.bzl",
+    "@rules_dart//dart/pub/internal:yaml.bzl",
     "pubspec_deps",
     "pubspec_environment_error",
     "pubspec_sdk_constraint",
@@ -40,6 +56,7 @@ load(
     "apply_apple_native_deps",
 )
 load("//flutter/private:flutter_pub_git.bzl", "fetch_git_package")
+load("//flutter/private:flutter_pub_linux_libs.bzl", "resolve_linux_cmake_for_spoke")
 load(
     "//flutter/private:flutter_pub_mirror.bzl",
     "detect_case_insensitive_host",
@@ -57,6 +74,7 @@ load(
 load(
     "//flutter/private:flutter_pub_package_helpers.bzl",
     "check_pubspec_identity_mismatch",
+    "hub_dep_env_labels",
 )
 load(
     "//flutter/private:flutter_pub_path.bzl",
@@ -78,6 +96,11 @@ load(
     "make_scc_member_build_content",
     "make_scc_merged_spoke_build_content",
     "scc_flutter_test_package_bzl_content",
+)
+load(
+    "//flutter/private:flutter_pub_windows_libs.bzl",
+    "check_windows_link_libs",
+    "resolve_windows_cmake_for_spoke",
 )
 load(
     "//flutter/private:flutter_pubspec.bzl",
@@ -187,14 +210,16 @@ def _member_spoke_ctx(ctx, name):
             package_name = name,
             hub_name = ctx.attr.hub_name,
             hub_packages = ctx.attr.hub_packages,
-            plugin_defines = ctx.attr.ios_plugin_defines.get(name, []),
-            plugin_native_deps = ctx.attr.ios_plugin_deps.get(name, None),
+            desktop_libraries = ctx.attr.desktop_libraries,
+            plugin_defines = ctx.attr.apple_plugin_defines.get(name, []),
+            plugin_native_deps = ctx.attr.apple_plugin_deps.get(name, None),
             overlay_roots = ctx.attr.overlay_roots,
             package_resolved = ctx.attr.package_resolved,
             package_sha256 = ctx.attr.package_sha256,
             ios_native_deps = ctx.attr.ios_native_deps,
-            podfile_lock = ctx.attr.podfile_lock,
-            ios_pods = ctx.attr.ios_pods.get(name, ""),
+            has_swiftpm_model = ctx.attr.has_swiftpm_model,
+            has_swiftpm_model_macos = ctx.attr.has_swiftpm_model_macos,
+            swiftpm_own_macos = ctx.attr.swiftpm_own_macos.get(name, ""),
             pubspec_lock = ctx.attr.pubspec_lock,
         ),
     )
@@ -284,9 +309,7 @@ def _member_target_aliases(name, member_build):
     aliases = []
     suffixes = (
         "_apple_macos",
-        "_apple_macos_xtool",
         "_apple_ios",
-        "_apple_ios_xtool",
         "_linux",
         "_windows",
     )
@@ -319,6 +342,28 @@ def _emit_single_member_build(ctx, name, p, plugin_block):
     apple_for_check = detect_apple_plugin_sources(mctx, name, plugin_block) if has_deps else None
     check_plugin_defines(mctx, name, plugin_block, bool(overlay_content))
     check_plugin_native_deps(mctx, name, apple_for_check, bool(overlay_content))
+    has_win_libs = name in ctx.attr.windows_plugin_link_libs
+    if has_win_libs:
+        desktop_for_check = detect_desktop_plugin_sources(mctx, name, plugin_block) if not overlay_content else None
+        win_src_for_check = desktop_for_check.windows if desktop_for_check else ""
+        if not win_src_for_check and not overlay_content:
+            win_has_class = bool(plugin_block.platforms.get("windows", {}).get("pluginClass", ""))
+            if win_has_class and mctx.path("windows/CMakeLists.txt").exists:
+                win_probe = resolve_windows_cmake_for_spoke(
+                    mctx,
+                    name,
+                    "",
+                    has_override = False,
+                    allow_cmake_only = True,
+                )
+                if win_probe.outside_srcs or win_probe.outside_hdrs or win_probe.extra_includes:
+                    win_src_for_check = "windows"
+        check_windows_link_libs(
+            name,
+            True,
+            win_src_for_check,
+            bool(overlay_content),
+        )
 
     if name == "test":
         ctx.file("test/flutter_test_package.bzl", scc_flutter_test_package_bzl_content(ctx))
@@ -347,12 +392,40 @@ def _emit_single_member_build(ctx, name, p, plugin_block):
         desktop = detect_desktop_plugin_sources(mctx, name, plugin_block)
         platforms_json = plugin_platforms_json(plugin_block)
 
+    win_cmake = resolve_windows_cmake_for_spoke(
+        mctx,
+        name,
+        desktop.windows if desktop else "",
+        has_override = has_win_libs,
+        override_libs = ctx.attr.windows_plugin_link_libs.get(name, []),
+        allow_cmake_only = bool(plugin_block.platforms.get("windows", {}).get("pluginClass", "")) if plugin_block.present else False,
+    )
+    linux_cmake = resolve_linux_cmake_for_spoke(
+        mctx,
+        name,
+        desktop.linux if desktop else "",
+        allow_cmake_only = bool(plugin_block.platforms.get("linux", {}).get("pluginClass", "")) if plugin_block.present else False,
+    )
+
     plugin = struct(
         platforms_json = platforms_json,
-        defines = ctx.attr.ios_plugin_defines.get(name, []),
+        defines = ctx.attr.apple_plugin_defines.get(name, []),
         hook_error = hooks.hook_error,
         link_hook = hooks.link_hook,
         package_files = p.package_files,
+        hub_name = ctx.attr.hub_name,
+        windows_linkopts = win_cmake.linkopts,
+        windows_unsupported = win_cmake.unsupported,
+        linux_pkg_config_modules = linux_cmake.modules,
+        linux_unsupported = linux_cmake.unsupported,
+        linux_outside_srcs = linux_cmake.outside_srcs,
+        linux_outside_hdr_dirs = linux_cmake.outside_hdr_dirs,
+        linux_outside_hdrs = linux_cmake.outside_hdrs,
+        linux_extra_includes = linux_cmake.extra_includes,
+        windows_outside_srcs = win_cmake.outside_srcs,
+        windows_outside_hdr_dirs = win_cmake.outside_hdr_dirs,
+        windows_outside_hdrs = win_cmake.outside_hdrs,
+        windows_extra_includes = win_cmake.extra_includes,
     )
     member_build = make_scc_member_build_content(
         package_name = name,
@@ -384,12 +457,20 @@ def _emit_scc_root_build(ctx, member_names, apple_aliases):
     outside the cycle, as the hub's alias, plus `flutter` when the lock pins it.
     """
     outside_list = list(ctx.attr.deps)
+    own_env_keys = []
+    for name in member_names:
+        own_env_keys = merge_env_keys(own_env_keys, [scan_lib_env_keys(ctx, root = name)])
+    ctx.file("env_keys.bzl", make_spoke_env_keys_bzl(
+        own_env_keys,
+        hub_dep_env_labels(ctx.attr.hub_name, outside_list),
+    ))
 
     ctx.file("BUILD.bazel", make_scc_merged_spoke_build_content(
         repo_name = ctx.attr.repo_name,
         members = member_names,
         dep_labels = sorted(outside_list),
         apple_aliases = sorted(apple_aliases),
+        env_keys = True,
     ))
 
 def _flutter_pub_scc_package_impl(ctx):
@@ -400,6 +481,9 @@ def _flutter_pub_scc_package_impl(ctx):
     member_names = sorted(parsed.keys())
     apple_aliases = _emit_scc_member_builds(ctx, member_names, parsed)
     _emit_scc_root_build(ctx, member_names, apple_aliases)
+    return ctx.repo_metadata(reproducible = not any([m.get("source", "hosted") == "path" for m in members]))
+
+flutter_pub_scc_package_impl = _flutter_pub_scc_package_impl
 
 flutter_pub_scc_package = repository_rule(
     implementation = _flutter_pub_scc_package_impl,
@@ -428,13 +512,22 @@ flutter_pub_scc_package = repository_rule(
             default = None,
             doc = "The hub's `pub_packages.json`, read only by an Apple member that names a sibling plugin.",
         ),
-        "ios_plugin_defines": attr.string_list_dict(
+        "desktop_libraries": attr.label(
+            allow_single_file = True,
+            default = None,
+            doc = "The hub's `desktop_libraries.bzl` containing `LINUX_PKG_CONFIG`.",
+        ),
+        "apple_plugin_defines": attr.string_list_dict(
             default = {},
             doc = "Preprocessor defines for Apple plugins.",
         ),
-        "ios_plugin_deps": attr.string_dict(
+        "apple_plugin_deps": attr.string_dict(
             default = {},
             doc = "Canonical labels for per-plugin Apple native dependencies.",
+        ),
+        "windows_plugin_link_libs": attr.string_list_dict(
+            default = {},
+            doc = "Windows link library overrides per cycle member.",
         ),
         "overlay_roots": attr.label_list(
             allow_files = True,
@@ -454,17 +547,19 @@ flutter_pub_scc_package = repository_rule(
         "ios_native_deps": attr.label(
             allow_single_file = True,
             default = None,
-            doc = "SwiftPM and CocoaPods native deps mapping label.",
+            doc = "SwiftPM native deps mapping label.",
         ),
-        "podfile_lock": attr.label(
-            allow_single_file = True,
-            default = None,
-            doc = "CocoaPods Podfile.lock label, named in messages and never read: set means CocoaPods mode.",
+        "has_swiftpm_model": attr.bool(
+            default = False,
+            doc = "Whether the `flutter.pub` hub sets `swiftpm_model`.",
         ),
-        "ios_pods": attr.string_dict(
+        "has_swiftpm_model_macos": attr.bool(
+            default = False,
+            doc = "Whether the `flutter.pub` hub sets `swiftpm_model_macos`.",
+        ),
+        "swiftpm_own_macos": attr.string_dict(
             default = {},
-            doc = "In CocoaPods mode, each member plugin's own slice of the Podfile.lock " +
-                  "(`spoke_ios_pods`), keyed by member. A member the lock lists no pod for has no entry.",
+            doc = "Per-member JSON-encoded `swiftpm_own` spec from `swiftpm_model_macos`.",
         ),
         "pubspec_lock": attr.label(
             allow_single_file = True,

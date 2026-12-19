@@ -1,0 +1,22 @@
+load("//dart:defs.bzl", "dart_library", "dart_test")
+
+dart_library(
+    name = "bad_env_lib",
+    package_name = "executable_defines_bad",
+    srcs = ["lib/bad_env_lib.dart"],
+    env_keys = ["A"],
+    tags = ["manual"],
+    visibility = ["//dart/tests:__subpackages__"],
+)
+
+dart_test(
+    name = "bad_env_test",
+    size = "small",
+    defines = [
+        "A=1",
+        "B=2",
+    ],
+    main = "bad_main.dart",
+    tags = ["manual"],
+    deps = [":bad_env_lib"],
+)

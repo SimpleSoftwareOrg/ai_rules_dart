@@ -1,0 +1,18 @@
+# Each target needs a package of one hub, or its `packages`. Before the lock is
+# written, building it fails with the hub's message; `pubspec.lock` is not
+# checked in on purpose.
+filegroup(
+    name = "uses_deps",
+    srcs = ["@deps//:flutter"],
+)
+
+filegroup(
+    name = "uses_sub_deps",
+    srcs = ["@sub_deps//:meta"],
+)
+
+# What an app in this package gets as its default `pub_packages`.
+filegroup(
+    name = "uses_packages",
+    srcs = ["@deps//packages:main"],
+)

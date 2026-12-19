@@ -11,7 +11,7 @@ mkdir -p "$t/h1" "$t/h2"
 fails=0
 my_uid="$(id -u)"
 runner="$(/usr/bin/python3 -c 'import pwd; print(pwd.getpwuid(1).pw_name)')"
-repo=Mivr/ai_rules_dart
+repo=SimpleSoftwareOrg/ai_rules_dart
 printf '{"repository":{"full_name":"%s"},"sender":{"id":91487174}}\n' "$repo" > "$t/maya.json"
 awk "/<<'PY'/ {on = 1; next} /^PY\$/ {on = 0} on" "$here/hooks/job_started.sh" > "$t/hook.py"
 
@@ -39,6 +39,9 @@ marker() { # DIR CONTENT MODE: a marker this user (the stand-in for root) owns
 both=Mivr:19507580\ mayaganeva:91487174
 
 check "no list" none
+mkdir "$t/allow-actors"
+check "a list it cannot read: nothing, the last value stays" "" "$runner"
+rmdir "$t/allow-actors"
 printf '# login id\nMivr 19507580\nmayaganeva 91487174  # a comment\nbroken\nsomeone notanid\n' > "$t/allow-actors"
 check "no marker: Mivr only" Mivr:19507580
 marker "$t/h1" "$runner" 644

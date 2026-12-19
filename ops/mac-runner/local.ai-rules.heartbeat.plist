@@ -6,7 +6,7 @@
   <string>local.ai-rules.heartbeat</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/bin/bash</string>
+    <string>RUNNER_LAUNCHER</string>
     <string>HEARTBEAT_SCRIPT</string>
   </array>
   <key>StartInterval</key>

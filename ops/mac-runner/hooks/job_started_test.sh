@@ -10,7 +10,7 @@ mkdir -p "$t/bin" "$t/hooks" "$t/home"
 cp "$here/job_started.sh" "$t/hooks/"
 printf '#!/bin/sh\necho "%s/dd"\n' "$t" > "$t/bin/defaults"
 chmod +x "$t/bin/defaults"
-repo=Mivr/ai_rules_dart
+repo=SimpleSoftwareOrg/ai_rules_dart
 wf=$repo/.github/workflows
 S=8adc95ce2aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 O=1111111111111111111111111111111111111111
@@ -186,6 +186,22 @@ check "optlab.yaml on a listed person's branch" "$wf/optlab.yaml@refs/heads/feat
 check "optlab.yaml on main" "$wf/optlab.yaml@refs/heads/main" 1 kept
 echo refs/heads/optlab/L1/x > "$t/hooks/allow-refs"
 check "optlab branch in allow-refs" "$wf/flutter-full.yaml@refs/heads/optlab/L1/x" 1 kept
+printf 'refs/heads/optlab/L1/x\nrefs/heads/real-apps-gate\n' > "$t/hooks/allow-refs"
+# real-apps-gate: real-apps.yaml builds other people's apps there; never, whoever asks
+gate="$wf/real-apps.yaml@refs/heads/real-apps-gate"
+event pr-gate.json $repo $repo 19507580 real-apps-gate
+check "a push to real-apps-gate by a listed person" "$gate" 1 kept "${me[@]}" GITHUB_EVENT_PATH="$t/mine.json"
+grep -q 'never on this runner: refs/heads/real-apps-gate' "$t/log" || { echo "FAIL the refusal of real-apps-gate does not say why"; fails=$((fails + 1)); }
+check "a dispatch on real-apps-gate by a listed person" "$gate" 1 kept "${me[@]}" GITHUB_EVENT_NAME=workflow_dispatch GITHUB_EVENT_PATH="$t/mine.json"
+check "a pull request from real-apps-gate by a listed person" "$pr" 1 kept "${me[@]}" GITHUB_EVENT_NAME=pull_request GITHUB_EVENT_PATH="$t/pr-gate.json" GITHUB_HEAD_REF=real-apps-gate
+check "a pull request into real-apps-gate by a listed person" "$pr" 1 kept "${me[@]}" GITHUB_EVENT_NAME=pull_request GITHUB_EVENT_PATH="$t/pr-mine.json" GITHUB_HEAD_REF=feature GITHUB_BASE_REF=real-apps-gate
+check "real-apps-gate in allow-refs" "$gate" 1 kept
+check "real-apps.yaml on a listed person's branch" "$wf/real-apps.yaml@refs/heads/feature" 1 kept "${me[@]}" GITHUB_EVENT_PATH="$t/mine.json"
+grep -q 'refusing real-apps.yaml' "$t/log" || { echo "FAIL the refusal of real-apps.yaml does not say why"; fails=$((fails + 1)); }
+check "real-apps.yaml on main" "$wf/real-apps.yaml@refs/heads/main" 1 kept
+check "real-apps.yml on main" "$wf/real-apps.yml@refs/heads/main" 1 kept
+check "a workflow that only ends like real-apps.yaml" "$wf/not-real-apps.yaml@refs/heads/main" 0 gone
+check "a branch that only starts like the gate" "$wf/flutter-full.yaml@refs/heads/real-apps-gate-2" 0 gone "${me[@]}" GITHUB_EVENT_PATH="$t/mine.json"
 rm "$t/hooks/allow-refs"
 # A job sets PATH as it likes: the event is still read by /usr/bin/python3.
 mkdir -p "$t/evil"; printf '#!/bin/sh\necho allowed; exit 0\n' > "$t/evil/python3"; chmod +x "$t/evil/python3"

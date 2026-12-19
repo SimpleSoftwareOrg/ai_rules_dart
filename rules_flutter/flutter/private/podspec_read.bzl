@@ -120,12 +120,121 @@ def _is_scope_active(scope, platform):
         return platform == "macos"
     return False
 
+_KNOWN_PODSPEC_PLATFORMS = ("ios", "osx", "macos", "tvos", "watchos", "visionos")
+
 def _is_skipping(block_stack):
     """True when any active enclosing block on `block_stack` skips statements."""
     for entry in block_stack:
-        if entry.skip:
+        if entry["skip"]:
             return True
     return False
+
+def _is_pod_spec_header(header):
+    """True when `header` opens a top-level `Pod::Spec.new` block."""
+    return (
+        len(header) >= 5 and
+        header[0].kind == "word" and header[0].text == "Pod" and
+        header[1].text == "::" and
+        header[2].kind == "word" and header[2].text == "Spec" and
+        header[3].kind == "op" and header[3].text == "." and
+        header[4].kind == "word" and header[4].text == "new"
+    )
+
+def _stmt_is_skipped(blocks):
+    """True when any enclosing block in `blocks` is skipped or inactive for `platform`."""
+    for b in blocks:
+        if b["skip"] or b.get("platform_active") == False:
+            return True
+    return False
+
+def _is_subspec_header(header):
+    """True when `header` opens a `subspec` block (`<recv>[.<scope>].subspec ...`)."""
+    if (
+        len(header) >= 3 and
+        header[0].kind == "word" and
+        header[1].kind == "op" and header[1].text == "." and
+        header[2].kind == "word" and header[2].text == "subspec"
+    ):
+        return True
+    return (
+        len(header) >= 5 and
+        header[0].kind == "word" and
+        header[1].kind == "op" and header[1].text == "." and
+        header[2].kind == "word" and
+        header[3].kind == "op" and header[3].text == "." and
+        header[4].kind == "word" and header[4].text == "subspec"
+    )
+
+def _extract_platform_name(tok):
+    """Extract a CocoaPods platform name from `:sym` or `'str'` token, or `None`."""
+    if tok.kind == "other" and tok.text.startswith(":"):
+        name = tok.text[1:]
+        return name if name in _KNOWN_PODSPEC_PLATFORMS else None
+    if tok.kind == "str" and not tok.interp:
+        return tok.text if tok.text in _KNOWN_PODSPEC_PLATFORMS else None
+    return None
+
+def _subspec_platform_active(assign, platform):
+    """Return False for an inactive subspec `platform`/`platforms`, True for active, or None."""
+    if assign.scope or assign.attr not in ("platform", "platforms") or not assign.rhs:
+        return None
+    rhs = assign.rhs
+    if assign.attr == "platform":
+        name = _extract_platform_name(rhs[0])
+        if name == None:
+            return None
+        if len(rhs) > 1 and not (rhs[1].kind == "op" and rhs[1].text == ","):
+            return None
+        return _is_scope_active(name, platform)
+    if len(rhs) == 1:
+        name = _extract_platform_name(rhs[0])
+        return _is_scope_active(name, platform) if name != None else None
+    if len(rhs) >= 3 and rhs[0].kind == "op" and rhs[0].text == "[" and rhs[-1].kind == "op" and rhs[-1].text == "]":
+        names = []
+        expect_item = True
+        for tok in rhs[1:-1]:
+            if expect_item:
+                name = _extract_platform_name(tok)
+                if name == None:
+                    return None
+                names.append(name)
+                expect_item = False
+            elif tok.kind == "op" and tok.text == ",":
+                expect_item = True
+            else:
+                return None
+        if not names:
+            return None
+        for name in names:
+            if _is_scope_active(name, platform):
+                return True
+        return False
+    if len(rhs) >= 5 and rhs[0].kind == "op" and rhs[0].text == "{" and rhs[-1].kind == "op" and rhs[-1].text == "}":
+        names = []
+        i = 1
+        end = len(rhs) - 1
+        for _ in range(end):
+            if i >= end:
+                break
+            name = _extract_platform_name(rhs[i])
+            if name == None or i + 2 >= end or rhs[i + 1].kind != "op" or rhs[i + 1].text != "=>":
+                return None
+            names.append(name)
+            i += 2
+            for _ in range(end - i + 1):
+                if i >= end:
+                    break
+                if rhs[i].kind == "op" and rhs[i].text == ",":
+                    i += 1
+                    break
+                i += 1
+        if not names:
+            return None
+        for name in names:
+            if _is_scope_active(name, platform):
+                return True
+        return False
+    return None
 
 def _should_skip_opened_block(header, platform):
     """True when `header` opens a `test_spec`, `app_spec`, or inactive platform `subspec`."""
@@ -210,12 +319,88 @@ def _handle_resource_bundles(rhs_tokens, raw_rhs, meta, privacy_manifests):
             return None
     return podspec_unsupported_field_error(meta.plugin, meta.path, meta.line, meta.attr, raw_rhs)
 
-def _dispatch_statement_attr(assign, content, plugin, podspec_path, collected):
+def _parse_dependency_call(stmt_tokens):
+    """Parse `<recv>[.<scope>].dependency[(] <str> [, ...] [)]` from `stmt_tokens`, or `None`."""
+    m = len(stmt_tokens)
+    if m < 4 or stmt_tokens[0].kind != "word" or stmt_tokens[0].text in _STMT_SKIP_RECVS:
+        return None
+    if stmt_tokens[1].kind != "op" or stmt_tokens[1].text != "." or stmt_tokens[2].kind != "word":
+        return None
+    if stmt_tokens[2].text == "dependency":
+        scope = ""
+        args = stmt_tokens[3:]
+    elif (
+        m >= 6 and
+        stmt_tokens[3].kind == "op" and stmt_tokens[3].text == "." and
+        stmt_tokens[4].kind == "word" and stmt_tokens[4].text == "dependency"
+    ):
+        scope = stmt_tokens[2].text
+        args = stmt_tokens[5:]
+    else:
+        return None
+    if not args:
+        return None
+    if args[0].kind == "op" and args[0].text == "(":
+        depth = 0
+        close_idx = -1
+        for i in range(len(args)):
+            t = args[i]
+            if t.kind == "op" and t.text == "(":
+                depth += 1
+            elif t.kind == "op" and t.text == ")":
+                depth -= 1
+                if depth == 0:
+                    close_idx = i
+                    break
+        if close_idx < 2:
+            return None
+        trailing = args[close_idx + 1:]
+        if trailing:
+            if trailing[0].kind == "op" and trailing[0].text == ",":
+                if close_idx != 2 or len(trailing) < 2:
+                    return None
+            elif not (trailing[0].kind == "word" and trailing[0].text in ("if", "unless")):
+                return None
+        args = args[1:close_idx]
+    if not args:
+        return None
+    first = args[0]
+    if first.kind != "str" or first.interp or not first.text:
+        return None
+    if len(args) > 1 and not (
+        (args[1].kind == "op" and args[1].text == ",") or
+        (args[1].kind == "word" and args[1].text in ("if", "unless"))
+    ):
+        return None
+    return struct(scope = scope, name = first.text)
+
+def _podspec_stem(podspec_path):
+    """Basename of `podspec_path` without `.podspec`, for self-subspec filtering."""
+    base = podspec_path.rpartition("/")[2] if "/" in podspec_path else podspec_path
+    return base[:-len(".podspec")] if base.endswith(".podspec") else base
+
+def _filtered_pod_dependencies(raw_deps, pod_name):
+    """Drop Flutter engine pods and self-subspecs from `raw_deps`, preserving order."""
+    out = []
+    for dep in raw_deps:
+        if dep in ("Flutter", "FlutterMacOS"):
+            continue
+        if pod_name and (dep == pod_name or dep.startswith(pod_name + "/")):
+            continue
+        if dep not in out:
+            out.append(dep)
+    return out
+
+def _dispatch_statement_attr(assign, content, plugin, podspec_path, collected, top_level = True):
     """Dispatch a recognized podspec attribute assignment to its POD-12 handler; the refusal, or None."""
     attr = assign.attr
     raw_rhs = format_rhs_raw(content, assign.rhs)
     meta = struct(plugin = plugin, path = podspec_path, line = assign.line, attr = attr)
-    if attr in ("vendored_frameworks", "vendored_framework", "vendored_libraries", "vendored_library"):
+    if attr == "name" and not assign.scope and top_level:
+        parsed_name = parse_string_list_tokens(assign.rhs)
+        if parsed_name and len(parsed_name) == 1:
+            collected.pod_name["value"] = parsed_name[0]
+    elif attr in ("vendored_frameworks", "vendored_framework", "vendored_libraries", "vendored_library"):
         return podspec_unsupported_field_error(plugin, podspec_path, assign.line, attr, raw_rhs)
     elif attr in ("frameworks", "framework"):
         return _handle_link_field(assign.rhs, raw_rhs, meta, collected.frameworks, False)
@@ -237,14 +422,14 @@ def _step_keyword_at_stmt_start(tokens, n, idx, block_stack):
     if tok.kind == "nl" or (tok.kind == "op" and tok.text == ";"):
         return idx + 1
     if tok.kind == "op" and tok.text == "}":
-        if block_stack and block_stack[-1].closer == "}":
+        if block_stack and block_stack[-1]["closer"] == "}":
             block_stack.pop()
         return idx + 1
     if tok.kind != "word":
         return -1
     kw = tok.text
     if kw == "end":
-        if block_stack and block_stack[-1].closer == "end":
+        if block_stack and block_stack[-1]["closer"] == "end":
             block_stack.pop()
         return idx + 1
     if kw in ("else", "ensure"):
@@ -252,10 +437,10 @@ def _step_keyword_at_stmt_start(tokens, n, idx, block_stack):
     if kw in ("elsif", "when", "rescue"):
         return skip_condition_header(tokens, n, idx, False)
     if kw == "begin":
-        block_stack.append(struct(closer = "end", skip = _is_skipping(block_stack), line = tok.line))
+        block_stack.append({"closer": "end", "skip": _is_skipping(block_stack), "line": tok.line})
         return idx + 1
     if kw in END_OPENERS:
-        block_stack.append(struct(closer = "end", skip = _is_skipping(block_stack), line = tok.line))
+        block_stack.append({"closer": "end", "skip": _is_skipping(block_stack), "line": tok.line})
         return skip_condition_header(tokens, n, idx, kw in ("while", "until", "for"))
     return -1
 
@@ -270,28 +455,35 @@ def read_plugin_podspec(text, podspec_path, plugin, platform):
 
     Returns:
         `struct(frameworks, weak_frameworks, libraries, privacy_manifests,
-        defines, sdk_frameworks, weak_sdk_frameworks, sdk_dylibs, error)`;
+        defines, dependencies, sdk_frameworks, weak_sdk_frameworks,
+        sdk_dylibs, error)`;
         `defines` holds the static `GCC_PREPROCESSOR_DEFINITIONS` entries,
-        last wins. `error` is None, or the refusal of a podspec the reader
-        cannot translate, and then every list is empty.
+        last wins. `dependencies` holds external pod dependency names (not
+        `Flutter` / `FlutterMacOS` or self-subspecs). `error` is None, or the
+        refusal of a podspec the reader cannot translate, and then every list
+        is empty.
     """
     frameworks = []
     weak_frameworks = []
     libraries = []
     privacy_manifests = []
     defines = []
+    raw_dependencies = []
+    pod_name = {"value": _podspec_stem(podspec_path)}
     collected = struct(
         frameworks = frameworks,
         weak_frameworks = weak_frameworks,
         libraries = libraries,
         privacy_manifests = privacy_manifests,
         defines = defines,
+        pod_name = pod_name,
     )
     checked = checked_podspec_tokens(lex_podspec_checked(text), plugin, podspec_path)
     if checked.error:
         return _refused_podspec(checked.error)
     tokens = checked.tokens
     n = len(tokens)
+    statements = []
     block_stack = []
     idx = 0
     for _ in range(n + 1):
@@ -306,22 +498,55 @@ def read_plugin_podspec(text, podspec_path, plugin, platform):
         idx = item.next_idx
         if item.is_block:
             skip = _is_skipping(block_stack) or _should_skip_opened_block(item.header, platform)
-            block_stack.append(struct(closer = item.closer, skip = skip, line = start_line))
+            block_stack.append({
+                "closer": item.closer,
+                "skip": skip,
+                "line": start_line,
+                "can_gate": _is_pod_spec_header(item.header) or _is_subspec_header(item.header),
+                "platform_active": None,
+            })
             continue
         if item.open_line:
             return _refused_podspec(podspec_syntax_error(plugin, podspec_path, item.open_line, "an unclosed block"))
         if _is_skipping(block_stack) or not item.tokens:
             continue
         assign = _parse_attr_assignment(item.tokens)
+        if assign != None and block_stack and block_stack[-1].get("can_gate"):
+            active = _subspec_platform_active(assign, platform)
+            if active != None:
+                block_stack[-1]["platform_active"] = active
+        statements.append(struct(
+            tokens = item.tokens,
+            assign = assign,
+            blocks = list(block_stack),
+            top_level = len(block_stack) <= 1,
+        ))
+    if block_stack:
+        open_line = block_stack[0]["line"]
+        return _refused_podspec(podspec_syntax_error(plugin, podspec_path, open_line, "an unclosed block (missing `end` or `}`)"))
+
+    for stmt in statements:
+        if _stmt_is_skipped(stmt.blocks):
+            continue
+        assign = stmt.assign
         if assign == None:
-            collected.defines.extend(xcconfig_merge_defines(item.tokens, platform))
+            dep_call = _parse_dependency_call(stmt.tokens)
+            if dep_call != None:
+                if _is_scope_active(dep_call.scope, platform):
+                    raw_dependencies.append(dep_call.name)
+            else:
+                collected.defines.extend(xcconfig_merge_defines(stmt.tokens, platform))
         elif _is_scope_active(assign.scope, platform):
-            error = _dispatch_statement_attr(assign, text, plugin, podspec_path, collected)
+            error = _dispatch_statement_attr(
+                assign,
+                text,
+                plugin,
+                podspec_path,
+                collected,
+                top_level = stmt.top_level,
+            )
             if error:
                 return _refused_podspec(error)
-    if block_stack:
-        open_line = block_stack[0].line
-        return _refused_podspec(podspec_syntax_error(plugin, podspec_path, open_line, "an unclosed block (missing `end` or `}`)"))
 
     return struct(
         frameworks = frameworks,
@@ -329,6 +554,7 @@ def read_plugin_podspec(text, podspec_path, plugin, platform):
         libraries = libraries,
         privacy_manifests = privacy_manifests,
         defines = dedupe_plugin_defines(defines),
+        dependencies = _filtered_pod_dependencies(raw_dependencies, pod_name["value"]),
         sdk_frameworks = frameworks,
         weak_sdk_frameworks = weak_frameworks,
         sdk_dylibs = libraries,
@@ -343,6 +569,7 @@ def _refused_podspec(error):
         libraries = [],
         privacy_manifests = [],
         defines = [],
+        dependencies = [],
         sdk_frameworks = [],
         weak_sdk_frameworks = [],
         sdk_dylibs = [],
@@ -421,15 +648,12 @@ def splice_apple_podspec_link_settings(content, plugin, apple):
         if not lines and not defines:
             continue
         insert_text = "\n".join(lines) + "\n" if lines else ""
-        for suffix in ("", "_xtool"):
-            # The xtool backend compiles in one swiftc call with no define flags, so a
-            # podspec's defines reach the rules_apple target only.
-            content = _splice_apple_target(
-                content,
-                '    name = "%s_apple_%s%s",\n' % (plugin, platform, suffix),
-                insert_text,
-                [] if suffix else defines,
-            )
+        content = _splice_apple_target(
+            content,
+            '    name = "%s_apple_%s",\n' % (plugin, platform),
+            insert_text,
+            defines,
+        )
     return content
 
 def _has_darwin_srcs(srcs):
@@ -566,6 +790,7 @@ def _read_platform_podspecs(ctx, plugin, platform, srcs, shared_darwin):
     libraries = []
     raw_manifests = []
     defines = []
+    dependencies = []
     for spec_path in spec_paths:
         spec_dir = spec_path[:spec_path.rfind("/")]
         parsed = read_plugin_podspec(ctx.read(spec_path), spec_path, plugin, platform)
@@ -575,6 +800,7 @@ def _read_platform_podspecs(ctx, plugin, platform, srcs, shared_darwin):
         _accumulate_unique(weak_frameworks, parsed.weak_frameworks)
         _accumulate_unique(libraries, parsed.libraries)
         _accumulate_unique(raw_manifests, parsed.privacy_manifests)
+        _accumulate_unique(dependencies, parsed.dependencies)
         defines.extend(parsed.defines)
         for rel_m in parsed.privacy_manifests:
             full_p = resolve_podspec_privacy_path(spec_dir, rel_m, plugin, spec_path)
@@ -586,6 +812,7 @@ def _read_platform_podspecs(ctx, plugin, platform, srcs, shared_darwin):
         libraries = libraries,
         privacy_manifests = raw_manifests,
         defines = dedupe_plugin_defines(defines),
+        dependencies = dependencies,
         sdk_frameworks = frameworks,
         weak_sdk_frameworks = weak_frameworks,
         sdk_dylibs = libraries,

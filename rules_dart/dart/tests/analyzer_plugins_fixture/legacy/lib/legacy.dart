@@ -1,0 +1,1 @@
+int legacyVal() => 1;

@@ -105,6 +105,11 @@ because the per-outline pruning of `.unused_inputs` is lost.
 
 ## The pick: S1 (stable outline copy)
 
+Since #906 the published outline is a symlink action (`ctx.actions.symlink`, raw -> published) instead of a copy: the
+copy was a spawn, which `--spawn_strategy=sandboxed` and the strict hermetic Linux sandbox (no /bin) could not run. The
+measurements on this page are for the copy. Whether the symlink keeps the cut-off (an equal published value when the
+raw bytes are equal) is not measured yet.
+
 A library compile writes its outline to a private directory; a second action copies it to the directory dependents
 declare. Dependents' compile actions declare, and pass as `--input-kmod`, the published copies exactly as they do today
 the raw outlines.

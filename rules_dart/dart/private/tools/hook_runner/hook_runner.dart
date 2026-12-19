@@ -15,7 +15,9 @@
 //   hook_runner build    --dart <dart> --package <name> --hook-kernel <dill>
 //                        --record <name|root|languageVersion>... --target-os <os>
 //                        --target-arch <arch> [--cc <clang> --ar <ar> --ld <ld>
-//                        [--developer-prompt <bat>]]
+//                        [--developer-prompt <bat>]] [--pass-env <name>...]
+//                        [--macos-version <x.y> | --ios-version <x.y>]
+//                        [--minimum-os-check fail|warn]
 //                        [--user-defines <json> --pubspec <path>] --out <dir>
 //   hook_runner link     ... --build-assets <dir>... [--recorded-uses <json>]
 //                        [--declare <name>=<file>...] --out <dir>
@@ -36,9 +38,14 @@ import 'package:hooks/hooks.dart';
 import 'package:hooks_runner/hooks_runner.dart';
 import 'package:logging/logging.dart';
 import 'package:package_config/package_config.dart';
+import 'package:path/path.dart' as p;
 
+import 'hook_apple_app.dart';
+import 'hook_apple_min_os.dart';
+import 'hook_bundle.dart';
 import 'hook_c_compiler.dart';
 import 'hook_file_system.dart';
+import 'hook_unused_inputs.dart';
 
 Future<void> main(List<String> arguments) async {
   if (arguments.isEmpty) {
@@ -87,6 +94,8 @@ ArgParser _hookParser() => ArgParser()
   ..addOption('developer-prompt')
   ..addOption('path', defaultsTo: '/nonexistent')
   ..addMultiOption('env', splitCommas: false)
+  ..addMultiOption('pass-env', splitCommas: false)
+  ..addOption('minimum-os-check', allowed: ['fail', 'warn'], defaultsTo: 'warn')
   ..addOption('user-defines')
   ..addOption('pubspec')
   ..addFlag('linking')
@@ -94,7 +103,9 @@ ArgParser _hookParser() => ArgParser()
   ..addMultiOption('build-assets', splitCommas: false)
   ..addOption('recorded-uses')
   ..addMultiOption('declare', splitCommas: false)
-  ..addOption('out', mandatory: true);
+  ..addOption('out', mandatory: true)
+  ..addOption('unused-inputs-list')
+  ..addMultiOption('input', splitCommas: false);
 
 ArgParser _compileParser() => ArgParser()
   ..addOption('dartaotruntime', mandatory: true)
@@ -104,7 +115,9 @@ ArgParser _compileParser() => ArgParser()
   ..addOption('bin-root', mandatory: true)
   ..addMultiOption('record', splitCommas: false)
   ..addOption('script', mandatory: true)
-  ..addOption('out', mandatory: true);
+  ..addOption('out', mandatory: true)
+  ..addOption('unused-inputs-list')
+  ..addMultiOption('input', splitCommas: false);
 
 /// Compiles a hook to kernel as its own action: the kernel then depends only
 /// on the hook's Dart closure and the SDK, not on the target or the toolchain,
@@ -118,11 +131,15 @@ ArgParser _compileParser() => ArgParser()
 /// output base or machine it was built on, and a shared cache can serve it.
 Future<int> _compileHook(ArgResults args) async {
   final out = args['out'] as String;
+  final unusedInputsList = args['unused-inputs-list'] as String?;
   final Directory work = _scratch(out);
   try {
     // Relative to the exec root (the working directory), as every path of
     // the command line is.
     final configPath = '$out.work/package_config.json';
+    final String? depfilePath = unusedInputsList == null
+        ? null
+        : '$out.work/hook.d';
     File(configPath).writeAsStringSync(
       stablePackageConfigJson(
         args['record'] as List<String>,
@@ -139,6 +156,7 @@ Future<int> _compileHook(ArgResults args) async {
         binRoot: args['bin-root'] as String,
         out: out,
         script: args['script'] as String,
+        depfile: depfilePath,
       ),
       environment: {'HOME': work.path},
       includeParentEnvironment: false,
@@ -147,8 +165,25 @@ Future<int> _compileHook(ArgResults args) async {
       stderr
         ..write(result.stdout)
         ..write(result.stderr);
+      return result.exitCode;
     }
-    return result.exitCode;
+    if (unusedInputsList != null) {
+      final File? depFile = depfilePath == null ? null : File(depfilePath);
+      final List<String> depfileReads = depFile != null && depFile.existsSync()
+          ? parseDepfile(depFile.readAsStringSync())
+          : const [];
+      final List<String> unused = unusedCompileInputs(
+        candidateInputs: args['input'] as List<String>,
+        depfileReads: depfileReads,
+        execRoot: Directory.current.absolute.path,
+        resolvedExecRoot: _resolvedCurrentDirectory(),
+        scheme: args['scheme'] as String,
+        binRoot: args['bin-root'] as String,
+        isDirectory: FileSystemEntity.isDirectorySync,
+      );
+      _writeUnusedInputsList(unusedInputsList, unused);
+    }
+    return 0;
   } finally {
     work.deleteSync(recursive: true);
   }
@@ -166,6 +201,7 @@ List<String> genKernelArguments({
   required String binRoot,
   required String out,
   required String script,
+  String? depfile,
 }) => [
   genKernel,
   '--platform',
@@ -178,6 +214,7 @@ List<String> genKernelArguments({
   '.',
   '--filesystem-root',
   binRoot,
+  if (depfile != null) ...['--depfile', depfile],
   '-Ddart.vm.product=true',
   '-o',
   out,
@@ -189,6 +226,9 @@ ArgParser _manifestParser() => ArgParser()
   ..addMultiOption('assets', splitCommas: false)
   ..addOption('manifest', mandatory: true)
   ..addOption('bundle')
+  // With --bundle: copy only the libraries build hooks built. A
+  // `dart_code_asset`'s library is a File the app's rules embed themselves.
+  ..addFlag('bundle-hook-libraries-only')
   ..addOption(
     'style',
     allowed: ['relative', 'basename', 'runfiles', 'framework'],
@@ -296,6 +336,10 @@ Future<int> _runHook(String hook, ArgResults args) async {
       'BAZEL_EXECROOT': cwd,
       for (final e in args['env'] as List<String>)
         e.substring(0, e.indexOf('=')): e.substring(e.indexOf('=') + 1),
+      // What Bazel set for this action and the hook's tools need: on a Mac,
+      // the developer directory and SDK of the Xcode Bazel is configured for.
+      for (final name in args['pass-env'] as List<String>)
+        if (Platform.environment[name] case final String value) name: value,
     };
     final runner = NativeAssetsBuildRunner(
       logger: logger,
@@ -313,6 +357,12 @@ Future<int> _runHook(String hook, ArgResults args) async {
     ];
 
     final out = Directory(args['out'] as String)..createSync(recursive: true);
+    final cc = args['cc'] as String?;
+    final String? sandboxZigCache = hook == 'build' && cc != null
+        ? defaultSandboxZigCacheDir
+        : null;
+    final bool hadSandboxZigCache =
+        sandboxZigCache != null && Directory(sandboxZigCache).existsSync();
     final Object? failure;
     final Map<String, Object?> json;
     if (hook == 'build') {
@@ -365,7 +415,38 @@ Future<int> _runHook(String hook, ArgResults args) async {
       );
       return 1;
     }
+    // `--repo_env=HERMETIC_CC_TOOLCHAIN_CACHE_PREFIX=...` is baked into
+    // `zig-wrapper` at repository fetch time rather than passed into action
+    // environments, so `createdSandboxCache` being false suppresses the hint
+    // there while `Platform.environment` guards against `--action_env`.
+    final String? hint = zigCacheHint(
+      cc: cc,
+      environment: Platform.environment,
+      createdSandboxCache:
+          sandboxZigCache != null &&
+          !hadSandboxZigCache &&
+          Directory(sandboxZigCache).existsSync(),
+    );
+    if (hint != null) stderr.writeln(hint);
+    final unusedInputsList = args['unused-inputs-list'] as String?;
+    if (unusedInputsList != null && hook == 'build') {
+      final List<Uri> declaredDependencies = _readBuildOutputDependencies(
+        work,
+        packageName,
+      );
+      final List<String> unused = unusedBuildHookInputs(
+        ownDartInputs: args['input'] as List<String>,
+        declaredDependencies: declaredDependencies,
+        execRoot: cwd,
+        resolvedExecRoot: _resolvedCurrentDirectory(),
+        packageRoot: layout.packageRoot(packageName).toFilePath(),
+        resolveSymlinks: _resolveSymlinksIfExists,
+        isDirectory: FileSystemEntity.isDirectorySync,
+      );
+      _writeUnusedInputsList(unusedInputsList, unused);
+    }
     _writeAssetDirectory(json, out, packageName);
+    if (!_checkMinimumOs(args, out, packageName)) return 1;
     return _copyDeclaredDataAssets(
       json,
       packageName,
@@ -377,6 +458,81 @@ Future<int> _runHook(String hook, ArgResults args) async {
     await opened?.closeLockFiles();
     work.deleteSync(recursive: true);
   }
+}
+
+/// Reports each library in a build hook's output [out] whose lowest OS
+/// version is above the app's (`--macos-version`, `--ios-version`), as an
+/// error or a warning (`--minimum-os-check`). The library itself is left as
+/// the hook made it. False when the build must fail.
+bool _checkMinimumOs(ArgResults args, Directory out, String packageName) {
+  final String? os = switch (args['target-os']) {
+    'macos' => 'macOS',
+    'ios' => 'iOS',
+    _ => null,
+  };
+  final appMinimum =
+      (os == 'macOS' ? args['macos-version'] : args['ios-version']) as String?;
+  if (os == null || appMinimum == null || !out.existsSync()) return true;
+  final fail = args['minimum-os-check'] == 'fail';
+  var ok = true;
+  final List<File> files =
+      out.listSync(recursive: true).whereType<File>().toList()
+        ..sort((a, b) => a.path.compareTo(b.path));
+  for (final file in files) {
+    final String? message = minimumOsMessage(
+      packageName: packageName,
+      library: file.uri.pathSegments.last,
+      os: os,
+      appMinimum: appMinimum,
+      slices: machOSlices(file.readAsBytesSync()),
+      fail: fail,
+    );
+    if (message == null) continue;
+    stderr.writeln(message);
+    if (fail) ok = false;
+  }
+  return ok;
+}
+
+void _writeUnusedInputsList(String path, List<String> lines) {
+  File(path).writeAsStringSync(lines.map((l) => '$l\n').join());
+}
+
+String? _resolvedCurrentDirectory() {
+  try {
+    return Directory.current.resolveSymbolicLinksSync();
+  } on FileSystemException {
+    return null;
+  }
+}
+
+String? _resolveSymlinksIfExists(String path) {
+  try {
+    if (FileSystemEntity.typeSync(path, followLinks: false) ==
+        FileSystemEntityType.notFound) {
+      return null;
+    }
+    return File(path).resolveSymbolicLinksSync();
+  } on FileSystemException {
+    return null;
+  }
+}
+
+List<Uri> _readBuildOutputDependencies(Directory work, String packageName) {
+  final pkgDir = Directory('${work.path}/.dart_tool/hooks_runner/$packageName');
+  if (!pkgDir.existsSync()) return const [];
+  for (final FileSystemEntity entry in pkgDir.listSync(recursive: true)) {
+    if (entry is File && p.basename(entry.path) == 'output.json') {
+      final Object? decoded = jsonDecode(entry.readAsStringSync());
+      if (decoded is Map<String, Object?>) {
+        final output = BuildOutputMaybeFailure(decoded);
+        if (output is BuildOutput) {
+          return output.dependencies;
+        }
+      }
+    }
+  }
+  return const [];
 }
 
 CodeAssetExtension _codeAssetExtension(
@@ -398,11 +554,11 @@ CodeAssetExtension _codeAssetExtension(
         ? null
         : IOSCodeConfig(
             targetSdk: IOSSdk.fromString(iosSdk),
-            targetVersion: int.parse(args['ios-version'] as String),
+            targetVersion: majorVersion(args['ios-version'] as String),
           ),
     macOS: macosVersion == null
         ? null
-        : MacOSCodeConfig(targetVersion: int.parse(macosVersion)),
+        : MacOSCodeConfig(targetVersion: majorVersion(macosVersion)),
     cCompiler: cCompilerConfig(
       targetOS: os,
       cc: args['cc'] as String?,
@@ -643,16 +799,22 @@ String hookFailureMessage(
 }
 
 /// Writes the native-assets manifest the compiler embeds, and copies each
-/// bundled library to where the app loads it from.
+/// bundled library to where the app loads it from. Fails, naming both
+/// packages, for two different libraries with one name in the bundle
+/// ([BundledNames]), and, naming the package, for an iOS app (no `--bundle`)
+/// that a hook built a library for ([appleAppHookRefusal]).
 int writeManifest(ArgResults args) {
   final target = Target.fromString(args['target'] as String);
   final style = args['style'] as String;
   final bundle = args['bundle'] as String?;
+  final hookLibrariesOnly = args['bundle-hook-libraries-only'] as bool;
   final libDir = args['lib-dir'] as String;
   final relativeTo = args['relative-to'] as String?;
   if (bundle != null) Directory(bundle).createSync(recursive: true);
   final assets = <KernelAsset>[];
   final owners = <String, String>{};
+  final hookAssets = <CodeAsset>[];
+  final bundled = BundledNames();
   for (final dir in args['assets'] as List<String>) {
     final Map<String, Object?> json = readAssetDirectory(dir);
     for (final Object? raw
@@ -660,6 +822,14 @@ int writeManifest(ArgResults args) {
       final encoded = EncodedAsset.fromJson(raw! as Map<String, Object?>);
       if (!encoded.isCodeAsset) continue;
       final CodeAsset asset = encoded.asCodeAsset;
+      // A hook's output is a directory; a `dart_code_asset`'s index a file.
+      final bool fromHook = !dir.endsWith('.json');
+      if (fromHook) hookAssets.add(asset);
+      final String? unsupported = unsupportedLinkMode(asset);
+      if (unsupported != null) {
+        stderr.write(unsupported);
+        return 1;
+      }
       final String? previous = owners[asset.id];
       if (previous != null) {
         stderr.writeln(
@@ -669,6 +839,19 @@ int writeManifest(ArgResults args) {
         return 1;
       }
       owners[asset.id] = dir;
+      if (bundle != null && asset.linkMode is DynamicLoadingBundled) {
+        final source = File.fromUri(asset.file!);
+        final String name = source.uri.pathSegments.last;
+        final String? clash = bundled.add(
+          bundledName(name, style: style, libDir: libDir),
+          source.absolute.path,
+          asset.id,
+        );
+        if (clash != null) {
+          stderr.write(clash);
+          return 1;
+        }
+      }
       assets.add(
         KernelAsset(
           id: asset.id,
@@ -677,6 +860,7 @@ int writeManifest(ArgResults args) {
             asset,
             style: style,
             bundle: bundle,
+            copy: !hookLibrariesOnly || fromHook,
             libDir: libDir,
             relativeTo: relativeTo,
             runfilesPrefix: args['runfiles-prefix'] as String,
@@ -684,6 +868,15 @@ int writeManifest(ArgResults args) {
         ),
       );
     }
+  }
+  final String? refusal = appleAppHookRefusal(
+    targetOS: target.os,
+    bundles: bundle != null,
+    hookAssets: hookAssets,
+  );
+  if (refusal != null) {
+    stderr.write(refusal);
+    return 1;
   }
   File(args['manifest'] as String).writeAsStringSync(
     args['format'] == 'flutter'
@@ -711,6 +904,7 @@ KernelAssetPath _kernelPath(
   CodeAsset asset, {
   required String style,
   required String? bundle,
+  required bool copy,
   required String libDir,
   required String? relativeTo,
   required String runfilesPrefix,
@@ -733,7 +927,7 @@ KernelAssetPath _kernelPath(
   final source = File.fromUri(asset.file!);
   final String name = source.uri.pathSegments.last;
   final inBundle = libDir.isEmpty ? name : '$libDir/$name';
-  if (bundle != null) {
+  if (bundle != null && copy) {
     final target = File('$bundle/$inBundle')
       ..parent.createSync(recursive: true);
     if (!target.existsSync()) source.copySync(target.path);
@@ -770,16 +964,4 @@ KernelAssetPath _kernelPath(
       ].join('/');
       return KernelAssetRelativePath(Uri.file(rel));
   }
-}
-
-/// The framework an Apple app wraps a bundled library in, as flutter_tools
-/// names it (`frameworkUri`): `.dylib` and a leading `lib` dropped, then only
-/// `[A-Za-z0-9_-]` kept.
-String frameworkName(String fileName) {
-  var name = fileName;
-  if (name.endsWith('.dylib')) {
-    name = name.substring(0, name.length - '.dylib'.length);
-    if (name.startsWith('lib')) name = name.substring(3);
-  }
-  return name.replaceAll(RegExp('[^A-Za-z0-9_-]'), '');
 }

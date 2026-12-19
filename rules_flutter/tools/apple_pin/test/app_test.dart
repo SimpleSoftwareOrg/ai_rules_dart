@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:apple_pin/apple_pin.dart';
 import 'package:apple_pin/src/app.dart';
+import 'package:apple_pin/src/run.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -197,4 +198,214 @@ void main() {
   test('outside bazel run the tool says so', () async {
     expect(await applePin(['--check'], environment: const {}), 1);
   });
+
+  test(
+    'pubCache finds the cache for git-only plugins, including path: and dependency_overrides',
+    () {
+      const sha = '56f97d516e642f41dd628107d95f87a3c05e0678';
+      final String gitPubCache = p.join(_root.path, 'git', 'custom-pub-cache');
+      final String monoRoot = p.join(gitPubCache, 'git', 'mono-$sha');
+      final String rootPlugin = p.join(gitPubCache, 'git', 'root_plugin-$sha');
+      final String pathPlugin = p.join(_app, 'plugins', 'git', 'local_hosted');
+
+      _write(p.join(_app, 'pubspec.lock'), '''
+packages:
+  mono_a:
+    dependency: "direct main"
+    description:
+      path: "pkgs/git/mono_a"
+      ref: main
+      resolved-ref: "$sha"
+      url: "https://github.com/example/mono.git"
+    source: git
+    version: "0.2.0"
+  mono_b:
+    dependency: "direct overridden"
+    description:
+      path: "pkgs/mono_b"
+      ref: main
+      resolved-ref: "$sha"
+      url: "https://github.com/example/mono.git"
+    source: git
+    version: "0.3.0"
+  root_plugin:
+    dependency: transitive
+    description:
+      ref: HEAD
+      resolved-ref: "$sha"
+      url: "https://github.com/example/root_plugin.git"
+    source: git
+    version: "1.0.0"
+  local_plugin:
+    dependency: "direct main"
+    description:
+      path: "plugins/git/local_hosted"
+      relative: true
+    source: path
+    version: "0.1.0"
+''');
+
+      // A `path:` plugin whose path happens to contain `git` does not fool pubCache().
+      _write(
+        p.join(_app, '.flutter-plugins-dependencies'),
+        jsonEncode({
+          'plugins': {
+            'ios': [
+              {'name': 'local_plugin', 'path': '$pathPlugin/'},
+              {
+                'name': 'mono_a',
+                'path': '${p.join(monoRoot, 'pkgs', 'git', 'mono_a')}/',
+              },
+              {'name': 'mono_b', 'path': p.join(monoRoot, 'pkgs', 'mono_b')},
+              {'name': 'root_plugin', 'path': '$rootPlugin/'},
+            ],
+          },
+        }),
+      );
+
+      final app = App(_app);
+      expect(app.pubCache(), gitPubCache);
+      expect(app.lockedVersions(['mono_a', 'mono_b', 'root_plugin']), {
+        'mono_a': '0.2.0',
+        'mono_b': '0.3.0',
+        'root_plugin': '1.0.0',
+      });
+      expect(
+        app.lockedGitRefs(['mono_a', 'mono_b', 'root_plugin', 'local_plugin']),
+        {
+          'mono_a': sha,
+          'mono_b': sha,
+          'root_plugin': sha,
+        },
+      );
+
+      // PinRun passes the discovered pubCache through without local machine paths.
+      final run = PinRun(
+        app: app,
+        toolDir: _root.path,
+        cacheDir: null,
+        flutterRoot: _flutter,
+        pubCache: app.pubCache(),
+        verbose: false,
+        environment: const {},
+      );
+      expect(run.pubCache, gitPubCache);
+    },
+  );
+
+  test(
+    '--check passes for git plugins (with dependency_overrides) and fails when resolved-ref changes',
+    () async {
+      const shaA = '56f97d516e642f41dd628107d95f87a3c05e0678';
+      const shaB = '0123456789abcdef0123456789abcdef01234567';
+
+      void writeGitApp({required String refA, required String refB}) {
+        _write(p.join(_app, 'pubspec.lock'), '''
+packages:
+  mono_a:
+    dependency: "direct main"
+    description:
+      path: "pkgs/mono_a"
+      ref: main
+      resolved-ref: "$refA"
+      url: "https://github.com/example/mono.git"
+    source: git
+    version: "0.2.0"
+  mono_b:
+    dependency: "direct overridden"
+    description:
+      path: "pkgs/mono_b"
+      ref: feature
+      resolved-ref: "$refB"
+      url: "https://github.com/example/mono.git"
+    source: git
+    version: "0.3.0"
+''');
+        _write(
+          p.join(_app, '.flutter-plugins-dependencies'),
+          jsonEncode({
+            'plugins': {
+              'ios': [
+                {
+                  'name': 'mono_a',
+                  'path':
+                      '${p.join(_pubCache, 'git', 'mono-$refA', 'pkgs', 'mono_a')}/',
+                },
+                {
+                  'name': 'mono_b',
+                  'path':
+                      '${p.join(_pubCache, 'git', 'mono-$refB', 'pkgs', 'mono_b')}/',
+                },
+              ],
+            },
+          }),
+        );
+        _write(p.join(_app, 'ios', 'Podfile.lock'), '''
+PODS:
+  - Flutter (1.0.0)
+  - mono_a (0.2.0):
+    - Flutter
+  - mono_b (0.3.0):
+    - Flutter
+
+PODFILE CHECKSUM: ${sha1.convert(utf8.encode(_podfile))}
+''');
+        _write(
+          p.join(_app, 'apple_model.json'),
+          jsonEncode({
+            'schema': 1,
+            'podfile': {
+              'checksum': sha1.convert(utf8.encode(_podfile)).toString(),
+            },
+            'pub_packages': {
+              'mono_a': {
+                'dir': 'pub:git/mono-$shaA/pkgs/mono_a',
+                'path': 'pkgs/mono_a',
+                'resolved-ref': shaA,
+                'source': 'git',
+                'url': 'https://github.com/example/mono.git',
+                'version': '0.2.0',
+              },
+              'mono_b': {
+                'dir': 'pub:git/mono-$shaA/pkgs/mono_b',
+                'path': 'pkgs/mono_b',
+                'resolved-ref': shaA,
+                'source': 'git',
+                'url': 'https://github.com/example/mono.git',
+                'version': '0.3.0',
+              },
+            },
+            'pods': {
+              'Flutter': {
+                'version': '1.0.0',
+                'specs': ['Flutter'],
+              },
+              'mono_a': {
+                'version': '0.2.0',
+                'specs': ['mono_a'],
+              },
+              'mono_b': {
+                'version': '0.3.0',
+                'specs': ['mono_b'],
+              },
+            },
+          }),
+        );
+      }
+
+      final args = <String>[
+        '--check',
+        '--app',
+        'app',
+        '--target',
+        '//app:apple_pin',
+      ];
+      writeGitApp(refA: shaA, refB: shaA);
+      expect(await applePin(args, environment: _env), 0);
+
+      // Bumping resolved-ref in pubspec.lock without changing version must fail --check.
+      writeGitApp(refA: shaA, refB: shaB);
+      expect(await applePin(args, environment: _env), 1);
+    },
+  );
 }

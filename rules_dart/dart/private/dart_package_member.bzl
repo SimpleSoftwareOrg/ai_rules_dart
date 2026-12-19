@@ -155,7 +155,7 @@ dart_package_member = rule(
             allow_single_file = [".dart"],
         ),
         "hook_error": attr.string(
-            doc = "Why this member's build hook (`hook/build.dart`) cannot run, or empty. A member of a merged pub dependency cycle has no library of its own to run it; an executable reaching the member fails with this message.",
+            doc = "Internal. Why this member's build hook (`hook/build.dart`) cannot run, or empty. A member of a merged pub dependency cycle has no library of its own to run it; an executable reaching the member fails with this message.",
         ),
         "package_name": attr.string(
             doc = "The Dart package name used in `package:` imports. If omitted, defaults to the last component of the Bazel package path. Set this or `package`, not both.",

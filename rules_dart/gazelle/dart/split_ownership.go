@@ -302,16 +302,29 @@ func logDangling(args language.GenerateArgs, r *rule.Rule, gone map[string]bool)
 	}
 }
 
+// retireTo is what writes the rules of a package whose split rules go.
+type retireTo int
+
+const (
+	// The per-directory rules (no package, or `dart_per_directory`).
+	retireToDirectories retireTo = iota
+	// The package's rules with code generation (generateCodegenPackage).
+	retireToCodegen
+	// The package's rules without it (generateWholePackage).
+	retireToPackage
+)
+
 // retireSplit takes the split's rules out of a BUILD file that it no longer
-// writes: the split is off, or code generation writes the package (codegen) and
-// puts the rules of replaced in the same file.
+// writes: the split is off, and the per-directory rules replace them, or the
+// package's one BUILD file (by retireToCodegen or retireToPackage) puts the
+// rules of replaced in the same file.
 //
 // Owned rules go, with two exceptions that only lose the tag, so they are a
 // person's from then on: one that a rule of replaced merges into, and a binary
 // or test on which a person set an attribute. The metadata stays while a rule
 // that stays names it. The result holds the rules whose `deps` Gazelle has kept
 // on the modules, to be resolved again; what Gazelle cannot correct is logged.
-func retireSplit(args language.GenerateArgs, codegen bool, replaced []*rule.Rule) language.GenerateResult {
+func retireSplit(args language.GenerateArgs, by retireTo, replaced []*rule.Rule) language.GenerateResult {
 	var res language.GenerateResult
 	f := args.File
 	if f == nil {
@@ -389,9 +402,12 @@ func retireSplit(args language.GenerateArgs, codegen bool, replaced []*rule.Rule
 		return res
 	}
 	switch {
-	case codegen:
+	case by == retireToCodegen:
 		log.Printf("dart: %s: the package has code generation, so %s are removed; its one library replaces them.",
 			rootLabel(args.Rel), joinAnd(what))
+	case by == retireToPackage:
+		log.Printf("dart: %s: %s is off, so %s are removed; the package's one library replaces them.",
+			rootLabel(args.Rel), splitLimitDirective, joinAnd(what))
 	case splitLimitOf(args.Config) == 0:
 		log.Printf("dart: %s: %s is off, so %s are removed; the per-directory rules replace them.",
 			rootLabel(args.Rel), splitLimitDirective, joinAnd(what))
@@ -430,7 +446,7 @@ func retireSplit(args language.GenerateArgs, codegen bool, replaced []*rule.Rule
 				"depend on any more. Remove it, or write its `deps`.", rootLabel(args.Rel), r.Name())
 		}
 	}
-	if !codegen && len(moved) > 0 {
+	if by == retireToDirectories && len(moved) > 0 {
 		log.Printf("dart: %s: rules that are not the split's stay, but their files are in directories that have "+
 			"BUILD files of their own now: %s. Move the rules there.", rootLabel(args.Rel), strings.Join(moved, ", "))
 	}
@@ -461,9 +477,11 @@ func mergeTarget(c *config.Config, f *rule.File, g *rule.Rule) *rule.Rule {
 // mainPath returns the file a binary or test starts from.
 func mainPath(r *rule.Rule) string { return strings.TrimPrefix(r.AttrString("main"), ":") }
 
-// inMainDirs reports whether a file is in bin/ or test/, whose binaries and
-// tests the split writes.
-func inMainDirs(f string) bool { return strings.HasPrefix(f, "bin/") || strings.HasPrefix(f, "test/") }
+// inMainDirs reports whether a file is in bin/, test/, tool/ or example/, whose
+// binaries and tests the split writes.
+func inMainDirs(f string) bool {
+	return strings.HasPrefix(f, "bin/") || strings.HasPrefix(f, "test/") || inProgramDirs(f)
+}
 
 // refreshDeps returns a rule to merge into r so that Gazelle resolves its
 // `deps` again, for a rule of a person whose `deps` the split kept up to date: the

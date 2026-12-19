@@ -16,8 +16,11 @@ dependant.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/internal:utils.bzl", "BIG_MODULE_MIN_SOURCES", "KEEP_MODULE_MIN_SOURCES")
 load("//flutter/private:app_entrypoint.bzl", "APP_SCHEME")
-load("//flutter/private:flutter_kernel_module.bzl", "FlutterKernelModuleInfo", "closed_dep_outline_inputs", "closed_dep_static_outlines", "flutter_kernel_module_action", "flutter_kernel_module_aspect")
+load("//flutter/private:flutter_kernel_module.bzl", "FlutterKernelModuleInfo", "closed_dep_outline_inputs", "closed_dep_static_outlines", "flutter_kernel_module_action", "flutter_kernel_module_aspect", "publish_outline")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
 visibility(["//flutter/tests/..."])
@@ -63,6 +66,7 @@ def _fake_file(path):
     short_path = path
     return struct(
         basename = short_path.split("/")[-1],
+        dirname = "/".join(short_path.split("/")[:-1]),
         is_directory = False,
         is_source = True,
         path = short_path,
@@ -70,18 +74,23 @@ def _fake_file(path):
     )
 
 def _record_add_all(added, *a, **kw):
-    """Records an `add_all` call; a `before_each` call also leaves a `struct` with its flag and values."""
+    """Records an `add_all` call; `before_each` records `struct(before_each, values)`, else flattened values."""
+    items = a[0].to_list() if type(a[0]) == "depset" else list(a[0])
+    map_each = kw.get("map_each")
+    mapped = [map_each(x) for x in items] if map_each != None else items
     added.append(a[0])
     if "before_each" in kw:
-        values = a[0].to_list() if type(a[0]) == "depset" else list(a[0])
-        added.append(struct(before_each = kw["before_each"], values = values))
+        added.append(struct(before_each = kw["before_each"], values = mapped))
+    else:
+        for v in mapped:
+            added.append(v.path if hasattr(v, "path") else v)
 
 def _fake_args(added):
     # Records single-argument adds as strings and `--flag value` adds as
     # pairs, so tests can assert both forwarded flags and multi-root values.
     # `add_all(..., before_each = flag)` also records a `struct(before_each, values)`.
     return struct(
-        add = lambda *a, **_kw: added.append(a[0] if len(a) == 1 else a),
+        add = lambda *a, **_kw: added.append((a[0].path if hasattr(a[0], "path") else a[0]) if len(a) == 1 else a),
         add_all = lambda *a, **kw: _record_add_all(added, *a, **kw),
         set_param_file_format = lambda *a, **_kw: None,
         use_param_file = lambda *a, **_kw: None,
@@ -153,6 +162,14 @@ def _compile(added, runs, **kw):
     )
     flutter_kernel_module_action(ctx = fake_ctx, tools = fake_tools, module = module, options = options)
 
+def _recorded_flags(added):
+    """Returns flag names recorded from `add` and non-empty `add_all(..., before_each = ...)` calls."""
+    return (
+        [a for a in added if type(a) == "string"] +
+        [a[0] for a in added if type(a) == "tuple"] +
+        [a.before_each for a in added if type(a) == "struct" and a.values]
+    )
+
 def _library_unused_inputs_test_impl(ctx):
     env = unittest.begin(ctx)
     added = []
@@ -175,7 +192,7 @@ def _library_unused_inputs_test_impl(ctx):
         runs[0]["unused_inputs_list"].basename,
         "the list file sits next to the module output",
     )
-    flags = [a for a in added if type(a) == "string"] + [a[0] for a in added if type(a) == "tuple"]
+    flags = _recorded_flags(added)
     for flag in ["--unused-inputs-list", "--own-source-file", "--input-source"]:
         asserts.true(
             env,
@@ -248,7 +265,7 @@ def _default_no_list_test_impl(ctx):
         runs[0]["unused_inputs_list"] == None,
         "the default registers the historical action with no list",
     )
-    flags = [a for a in added if type(a) == "string"] + [a[0] for a in added if type(a) == "tuple"]
+    flags = _recorded_flags(added)
     asserts.true(
         env,
         "--unused-inputs-list" not in flags,
@@ -324,12 +341,13 @@ def _digest_wiring_test_impl(ctx):
         for f in own.files:
             asserts.true(env, f.path in outputs, "the module's digest %s is an output" % f.path)
         pairs = [a for a in added if type(a) == "tuple"]
-        asserts.true(env, ("--output-library-digests", own.root) in pairs, "names where its digests go: %s" % pairs)
+        flat = [a for a in added if type(a) == "string"]
+        out_idx = flat.index("--output-library-digests") if "--output-library-digests" in flat else -1
+        asserts.true(env, out_idx >= 0 and flat[out_idx + 1] == own.root, "names where its digests go: %s" % flat)
         batches = [a.values for a in added if type(a) == "struct" and a.before_each == "--library-digest"]
         asserts.equals(env, [own.keys], batches, "names the key of each digest it writes")
         asserts.true(env, ("--name-shards", "16") in pairs, "names how many name shards it writes: %s" % pairs)
         inputs = [f.path for f in runs[0]["inputs"].to_list()]
-        flat = [a for a in added if type(a) == "string"]
         reads = "--input-library-digests" in flat
         if unused_inputs:
             i = flat.index("--input-library-digests") if reads else 0
@@ -423,13 +441,16 @@ def _library_digests_test_impl(ctx):
     asserts.false(env, "--write-closure" in argv, "a module writes no closure unless closed outlines are on")
     asserts.equals(env, None, getattr(target[FlutterKernelModuleInfo].kernel_info, "outline_inputs", None), "it sets no outline_inputs")
 
-    # The compile writes its outline to a private directory and one copy action publishes it, from the raw directory alone.
+    # The compile writes its outline to a private directory and one symlink action publishes it, from the raw directory alone.
     at = argv.index("--output-outline") if "--output-outline" in argv else -1
     asserts.true(env, at >= 0 and argv[at + 1].endswith("/a.flutter.koutline.raw"), "the compile writes the outline to <name>.koutline.raw: %s" % argv)
-    copies = [a for a in target[_ActionsInfo].actions if a.mnemonic == "DartOutlineStable" and [f for f in a.outputs.to_list() if f.basename == "a.flutter.koutline"]]
-    asserts.equals(env, 1, len(copies), "one DartOutlineStable action publishes the module's outline")
-    if copies:
-        asserts.equals(env, ["a.flutter.koutline.raw"], [f.basename for f in copies[0].inputs.to_list()], "the copy reads only the raw outline")
+    published = [a for a in target[_ActionsInfo].actions if [f for f in a.outputs.to_list() if f.basename == "a.flutter.koutline"]]
+    asserts.equals(env, 1, len(published), "one action publishes the module's outline")
+    if published:
+        asserts.equals(env, "Symlink", published[0].mnemonic, "the published outline is a symlink action")
+        asserts.equals(env, ["a.flutter.koutline.raw"], [f.basename for f in published[0].inputs.to_list()], "the symlink points at the raw outline alone")
+        asserts.equals(env, None, published[0].argv, "Bazel makes the symlink itself: no spawn, no shell")
+    asserts.equals(env, [], [a for a in target[_ActionsInfo].actions if a.mnemonic == "DartOutlineStable"], "no outline copy spawn is left")
     kmods = [argv[j + 1] for j in range(len(argv) - 1) if argv[j] == "--input-kmod"]
     asserts.true(env, len(kmods) > 0, "the module compiles against its dependencies' outlines")
     for k in kmods:
@@ -493,6 +514,65 @@ _closed_outlines_test = analysistest.make(
     extra_target_under_test_aspects = [_inspect_aspect],
 )
 
+def _external_outline_direct_test_impl(ctx):
+    """An external-repository target writes its Flutter outline directly without `publish_outline`."""
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    actions = target[_ActionsInfo].actions
+    compiles = [
+        a
+        for a in actions
+        if a.mnemonic == "DartKernel" and [f for f in a.outputs.to_list() if f.basename == "runfiles.flutter.kmod"]
+    ]
+    asserts.equals(env, 1, len(compiles), "the aspect compiles one module of @rules_dart//dart/runfiles:runfiles")
+    if compiles:
+        argv = compiles[0].argv
+        at = argv.index("--output-outline") if "--output-outline" in argv else -1
+        asserts.true(env, at >= 0 and argv[at + 1].endswith("/runfiles.flutter.koutline"), "external compile writes outline directly to <name>.flutter.koutline: %s" % argv)
+        asserts.false(env, any([f.basename.endswith(".koutline.raw") for f in compiles[0].outputs.to_list()]), "external compile declares no .koutline.raw")
+    symlinks = [a for a in actions if a.mnemonic == "Symlink"]
+    asserts.equals(env, [], symlinks, "external target registers no Symlink outline action")
+    copies = [a for a in actions if a.mnemonic == "DartOutlineStable"]
+    asserts.equals(env, [], copies, "external target registers no DartOutlineStable copy action")
+    info = target[FlutterKernelModuleInfo].kernel_info
+    asserts.true(env, info.koutline != None and info.koutline.basename == "runfiles.flutter.koutline", "kernel_info.koutline names the published outline")
+    return analysistest.end(env)
+
+_external_outline_direct_test = analysistest.make(
+    _external_outline_direct_test_impl,
+    config_settings = _DBG,
+    extra_target_under_test_aspects = [_inspect_aspect],
+)
+
+def _direct_records_test_impl(ctx):
+    """When `dart_layering_check` is active, a module's `--record` args name direct deps only."""
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    kmod_name = target.label.name + ".flutter.kmod"
+    compiles = [
+        a
+        for a in target[_ActionsInfo].actions
+        if a.mnemonic == "DartKernel" and [f for f in a.outputs.to_list() if f.basename == kmod_name]
+    ]
+    asserts.equals(env, 1, len(compiles), "the aspect compiles one module of %s" % target.label)
+    if compiles:
+        argv = compiles[0].argv
+        record_pkgs = [argv[i + 1].split("|")[0] for i in range(len(argv) - 1) if argv[i] == "--record"]
+        asserts.true(env, "layering_fixture" in record_pkgs, "own package is in --record: %s" % record_pkgs)
+        asserts.true(env, "mid" in record_pkgs, "direct dependency is in --record: %s" % record_pkgs)
+        if ctx.attr.expect_transitive:
+            asserts.true(env, "leaf" in record_pkgs, "transitive dependency is in --record when opt-out: %s" % record_pkgs)
+        else:
+            asserts.false(env, "leaf" in record_pkgs, "transitive dependency is omitted from --record: %s" % record_pkgs)
+    return analysistest.end(env)
+
+_direct_records_test = analysistest.make(
+    _direct_records_test_impl,
+    attrs = {"expect_transitive": attr.bool(mandatory = True)},
+    config_settings = _DBG,
+    extra_target_under_test_aspects = [_inspect_aspect],
+)
+
 _library_unused_inputs_test = unittest.make(_library_unused_inputs_test_impl)
 _write_closure_wiring_test = unittest.make(_write_closure_wiring_test_impl)
 _digest_wiring_test = unittest.make(_digest_wiring_test_impl)
@@ -500,6 +580,199 @@ _entry_extra_inputs_test = unittest.make(_entry_extra_inputs_test_impl)
 _declared_sources_test = unittest.make(_declared_sources_test_impl)
 _default_no_list_test = unittest.make(_default_no_list_test_impl)
 _roots_in_place_test = unittest.make(_roots_in_place_test_impl)
+
+def _assert_remote_executable_reqs(env, action_kwargs, mnemonic):
+    """Asserts a captured action's `execution_requirements` allow remote execution."""
+    reqs = action_kwargs.get("execution_requirements") or {}
+    for key in ["no-remote-exec", "local", "no-sandbox"]:
+        asserts.false(
+            env,
+            key in reqs,
+            "%s must not carry %s: %s" % (mnemonic, key, reqs),
+        )
+
+def _outline_publish_execution_requirements_test_impl(ctx):
+    env = unittest.begin(ctx)
+    symlinks, spawns = [], []
+    fake_ctx = struct(
+        actions = struct(
+            symlink = lambda **kw: symlinks.append(kw),
+            run = lambda **kw: spawns.append(kw),
+            run_shell = lambda **kw: spawns.append(kw),
+        ),
+    )
+    raw = _fake_file("out/a.flutter.koutline.raw")
+    published = _fake_file("out/a.flutter.koutline")
+    publish_outline(fake_ctx, raw, published)
+
+    # A symlink Bazel makes itself: no spawn, so no shell and nothing for a sandbox to run.
+    asserts.equals(env, [], spawns, "publish_outline registers no spawn action")
+    asserts.equals(env, 1, len(symlinks), "publish_outline registers one symlink action")
+    if symlinks:
+        asserts.equals(env, published, symlinks[0]["output"], "the published outline is the symlink")
+        asserts.equals(env, raw, symlinks[0]["target_file"], "it points at the raw outline")
+        _assert_remote_executable_reqs(env, symlinks[0], "Symlink")
+        asserts.equals(env, ["output", "progress_message", "target_file"], sorted(symlinks[0].keys()), "and carries no execution requirements")
+    return unittest.end(env)
+
+def _module_execution_requirements_test_impl(ctx):
+    """Neither `flutter_kernel_module_action` nor `publish_outline` sets `no-remote-exec`, `local`, or `no-sandbox`."""
+    env = unittest.begin(ctx)
+    for tags in [[], ["manual"]]:
+        added = []
+        runs = []
+        symlinks = []
+        shells = []
+        fake_actions = struct(
+            declare_file = lambda name, **_kw: _fake_file("bazel-out/bin/fake/" + name),
+            symlink = lambda **kw: symlinks.append(kw),
+            write = lambda **_kw: None,
+            args = lambda: _fake_args(added),
+            run = lambda **kw: runs.append(kw),
+            run_shell = lambda **kw: shells.append(kw),
+        )
+        fake_ctx = struct(
+            label = struct(name = "mod_target", package = "app/foo"),
+            attr = struct(tags = tags, _kernel_module = None),
+            executable = struct(_kernel_module = _fake_file("kernel_module.dill")),
+            actions = fake_actions,
+        )
+        fake_tools = struct(
+            dart = _fake_file("dart"),
+            dartvm = _fake_file("dartvm"),
+            runtime_files = None,
+            dartaotruntime = _fake_file("dartaotruntime"),
+            module_compiler = _fake_file("module_compiler.aot"),
+            platform_dill = _fake_file("platform_strong.dill"),
+            libraries_json = _fake_file("libraries.json"),
+            version = "3.13.5",
+        )
+        koutline_raw = _fake_file("out/mod.flutter.koutline.raw")
+        koutline = _fake_file("out/mod.flutter.koutline")
+        flutter_kernel_module_action(
+            ctx = fake_ctx,
+            tools = fake_tools,
+            module = struct(
+                sources = [struct(uri = "package:foo/a.dart", file = _fake_file("a.dart"))],
+                packages = [],
+                dep_kmods = depset(),
+                output = _fake_file("out/mod.flutter.kmod"),
+                koutline = koutline_raw,
+                closed_outline = False,
+                extra_inputs = None,
+                closure_excluded = None,
+                library_digests = None,
+                dep_library_digests = (),
+            ),
+            options = struct(
+                defines = [],
+                define_file = None,
+                exclude_non_sources = True,
+                droppable = True,
+                target = "flutter",
+                platform_dill = fake_tools.platform_dill,
+                libraries_json = None,
+                libraries_platform = None,
+                extra_libraries = ["ui", "nativewrappers"],
+                scheme = APP_SCHEME,
+                extra_frontend_flags = [],
+                native_assets = None,
+                unused_inputs = True,
+            ),
+        )
+        publish_outline(fake_ctx, koutline_raw, koutline)
+        asserts.equals(env, 1, len(runs), "registers one DartKernel action")
+        asserts.equals(env, [], shells, "publish_outline registers no shell action")
+        asserts.equals(env, 1, len(symlinks), "registers one publish_outline symlink action")
+        for r in runs:
+            _assert_remote_executable_reqs(env, r, r.get("mnemonic"))
+            expected_reqs = {} if "manual" in tags else {
+                "supports-workers": "1",
+                "requires-worker-protocol": "proto",
+                "supports-path-mapping": "1",
+            }
+            asserts.equals(
+                env,
+                expected_reqs,
+                r.get("execution_requirements"),
+                "unexpected execution_requirements for tags=%s" % tags,
+            )
+        for s in symlinks:
+            _assert_remote_executable_reqs(env, s, "Symlink")
+            asserts.equals(env, ["output", "progress_message", "target_file"], sorted(s.keys()), "publish_outline symlink carries no execution_requirements")
+    return unittest.end(env)
+
+def _worker_startup_args_test_impl(ctx):
+    """Both `DartKernel` and `DartKernelBig` pass pool heap/RSS limits and keep thresholds."""
+    env = unittest.begin(ctx)
+    for count, expected_mnemonic, expected_flags in [
+        (1, "DartKernel", ["--old_gen_heap_size=1536", "module_compiler.aot", "--evict-others-above-mb=1024", "--max-rss-mb=1536", "--keep-module-min-sources=0"]),
+        (BIG_MODULE_MIN_SOURCES, "DartKernelBig", ["--old_gen_heap_size=3072", "module_compiler.aot", "--evict-others-above-mb=2048", "--max-rss-mb=3072", "--keep-module-min-sources=%d" % KEEP_MODULE_MIN_SOURCES]),
+    ]:
+        added = []
+        runs = []
+        fake_ctx = struct(
+            label = struct(name = "mod_target", package = "app/foo"),
+            attr = struct(tags = [], _kernel_module = None),
+            executable = struct(_kernel_module = _fake_file("kernel_module.dill")),
+            actions = struct(
+                declare_file = lambda name, **_kw: _fake_file("bazel-out/bin/fake/" + name),
+                write = lambda **_kw: None,
+                args = lambda: _fake_args(added),
+                run = lambda **kw: runs.append(kw),
+            ),
+        )
+        fake_tools = struct(
+            dart = _fake_file("dart"),
+            dartvm = _fake_file("dartvm"),
+            runtime_files = None,
+            dartaotruntime = _fake_file("dartaotruntime"),
+            module_compiler = _fake_file("module_compiler.aot"),
+            platform_dill = _fake_file("platform_strong.dill"),
+            libraries_json = _fake_file("libraries.json"),
+            version = "3.13.5",
+        )
+        flutter_kernel_module_action(
+            ctx = fake_ctx,
+            tools = fake_tools,
+            module = struct(
+                sources = [struct(uri = "package:foo/f%d.dart" % i, file = _fake_file("f%d.dart" % i)) for i in range(count)],
+                packages = [],
+                dep_kmods = depset(),
+                output = _fake_file("out/mod.flutter.kmod"),
+                koutline = None,
+                closed_outline = False,
+                extra_inputs = None,
+                closure_excluded = None,
+                library_digests = None,
+                dep_library_digests = (),
+            ),
+            options = struct(
+                defines = [],
+                define_file = None,
+                exclude_non_sources = True,
+                droppable = True,
+                target = "flutter",
+                platform_dill = fake_tools.platform_dill,
+                libraries_json = None,
+                libraries_platform = None,
+                extra_libraries = ["ui", "nativewrappers"],
+                scheme = APP_SCHEME,
+                extra_frontend_flags = [],
+                native_assets = None,
+                unused_inputs = False,
+            ),
+        )
+        asserts.equals(env, 1, len(runs))
+        asserts.equals(env, expected_mnemonic, runs[0]["mnemonic"])
+        asserts.equals(env, "1", runs[0]["execution_requirements"].get("supports-path-mapping"))
+        startup = [v.path if hasattr(v, "path") else v for v in added if type(v) == "string" or hasattr(v, "path")]
+        asserts.equals(env, expected_flags, startup[:len(expected_flags)], "unexpected startup flags for %s" % expected_mnemonic)
+    return unittest.end(env)
+
+_outline_publish_execution_requirements_test = unittest.make(_outline_publish_execution_requirements_test_impl)
+_module_execution_requirements_test = unittest.make(_module_execution_requirements_test_impl)
+_worker_startup_args_test = unittest.make(_worker_startup_args_test_impl)
 
 def unused_inputs_test_suite(name):
     """Defines tests for the kernel `unused_inputs_list` wiring.
@@ -517,6 +790,9 @@ def unused_inputs_test_suite(name):
         _digest_wiring_test,
         _write_closure_wiring_test,
         _static_inputs_test,
+        _outline_publish_execution_requirements_test,
+        _module_execution_requirements_test,
+        _worker_startup_args_test,
     )
     _entry_unused_inputs_test(
         name = name + "_entry",
@@ -529,4 +805,18 @@ def unused_inputs_test_suite(name):
     _closed_outlines_test(
         name = name + "_closed_outlines",
         target_under_test = "//flutter/tests/unused_inputs_fixture/a",
+    )
+    _external_outline_direct_test(
+        name = name + "_external_outline_direct",
+        target_under_test = "@rules_dart//dart/runfiles:runfiles",
+    )
+    _direct_records_test(
+        name = name + "_direct_records_layering_on",
+        expect_transitive = False,
+        target_under_test = "//flutter/tests/layering_fixture:top",
+    )
+    _direct_records_test(
+        name = name + "_direct_records_layering_off",
+        expect_transitive = True,
+        target_under_test = "//flutter/tests/layering_fixture:top_optout",
     )

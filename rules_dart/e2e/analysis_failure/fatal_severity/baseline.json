@@ -1,0 +1,5 @@
+{
+  "fatal_severity/lib/over_baseline.dart": {
+    "avoid_print": 1
+  }
+}

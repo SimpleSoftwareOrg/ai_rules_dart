@@ -1,1 +1,11 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
+
 # gazelle:dart_build_runner off
+
+dart_library(
+    name = "off",
+    package_name = "off",
+    srcs = ["lib/user.dart"],
+    visibility = ["//visibility:public"],
+    deps = ["@pub_deps//:json_annotation"],
+)

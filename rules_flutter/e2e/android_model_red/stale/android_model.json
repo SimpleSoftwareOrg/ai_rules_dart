@@ -608,6 +608,10 @@
     "inputs": {
         "android/app/build.gradle.kts": "0000000000000000000000000000000000000000000000000000000000000000"
     },
+    "optional_inputs": {
+        "android/app/google-services.json": "absent",
+        "android/app/src/debug/google-services.json": "absent"
+    },
     "projects": {
         ":app": {
             "build_features": {},

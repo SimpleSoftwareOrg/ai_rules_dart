@@ -29,9 +29,10 @@ jobs:
     name: save the Windows repository cache
     runs-on: windows-latest
     # A slot of its own, taken from the CI test slots (runner-slots.json: 43 to 42), so the Linux side stays at 60.
-    concurrency:
-      group: rb-misc-win-repo-cache
-      queue: max
+#u|    concurrency:
+#u|      # One slot for all background jobs (nightlies, perf, agents, caches, reports): runner-slots.json gives CI the rest.
+#u|      group: rb-full${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     timeout-minutes: 60
     permissions:
       contents: read

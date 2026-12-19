@@ -9,13 +9,16 @@ written by `build_runner_targets` below), so the builders, their versions and
 """
 
 load("@bazel_skylib//lib:paths.bzl", "paths")
+load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("//dart:providers.bzl", "DartInfo")
+load("//dart/build_runner/private:versions.bzl", "parse_build_runner_version")
 load("//dart/private:build_settings.bzl", "tool_reset")
 load("//dart/private:common.bzl", "owned_package_records")
 load("//dart/private:dart_analyzer_summary.bzl", "embedder_in_closure")
 load("//dart/private:dart_binary.bzl", _dart_binary = "dart_binary")
 load("//dart/private:dart_library.bzl", _dart_library = "dart_library")
 load("//dart/private:kernel_library_state.bzl", "direct_packages")
+load("//dart/private:source_files.bzl", "source_files_check_test", "source_files_update")
 
 visibility("public")
 
@@ -37,30 +40,19 @@ BuildRunnerSdkSummaryInfo = provider(
 )
 
 # The oldest `build_runner` the runner compiles with. It calls the engine's
-# internal libraries, which older versions lack or declare differently.
-MIN_BUILD_RUNNER = (2, 16, 1)
+# internal libraries (`BuildSpec`, `BuildStepPlan`, `BuildPaths`), which
+# `2.15.0` and older versions lack or declare differently.
+MIN_BUILD_RUNNER = (2, 15, 1)
 
-def _version_tuple(version):
-    """`2.16.1` as `(2, 16, 1)`; a pre-release sorts below its release."""
-    core = version.split("+")[0]
-    pre = "-" in core
-    core = core.split("-")[0]
-    parts = core.split(".")
-    nums = []
-    for part in parts[:3]:
-        if not part.isdigit():
-            return None
-        nums.append(int(part))
-    if len(nums) != 3:
-        return None
-    return (nums[0], nums[1], nums[2], 0 if pre else 1)
-
-def build_runner_version_error(hub, version):
+def build_runner_version_error(hub, version, holding_packages = []):
     """The message for a lock whose `build_runner` the runner cannot drive.
 
     Args:
       hub: The hub's name.
       version: The locked `build_runner` version, or "" when the lock has none.
+      holding_packages: Optional list of `"<name> <version>"` strings for
+        packages in the lock that depend on `build_runner`, `build`, or
+        `analyzer` and may hold `build_runner` back.
 
     Returns:
       The message, or None when the version is supported.
@@ -71,12 +63,20 @@ def build_runner_version_error(hub, version):
             "`dart_build_runner`. Add it as a dev dependency (`dart pub add dev:build_runner`) " +
             "and run `dart pub get`."
         ) % hub
-    parsed = _version_tuple(version)
+    parsed = parse_build_runner_version(version)
     if parsed == None or parsed < MIN_BUILD_RUNNER + (1,):
-        return (
+        base = (
             "The lock of the pub hub \"%s\" has build_runner %s; `dart_build_runner` supports " +
             "build_runner %s and later. Upgrade it (`dart pub upgrade build_runner`)."
         ) % (hub, version, ".".join([str(n) for n in MIN_BUILD_RUNNER]))
+        if holding_packages:
+            return (
+                base +
+                " Packages in the lock that depend on `build_runner`, `build`, or `analyzer` " +
+                "and may hold it back: %s. Run `dart pub outdated build_runner analyzer` to see " +
+                "which constraints hold them back."
+            ) % ", ".join(holding_packages)
+        return base + " Run `dart pub outdated build_runner analyzer` to see which constraints hold it back."
     return None
 
 def _unavailable_impl(ctx):
@@ -260,7 +260,32 @@ _RUNNER_DEPS = [
     "yaml",
 ]
 
-def build_runner_targets(name, hub, version, builder_packages):
+def build_runner_binary_attrs(aot = False):
+    """Returns the `_dart_binary` compilation attributes for the hub's runner.
+
+    Args:
+      aot: Whether to compile the runner ahead of time (`True`) or as a JIT
+        kernel (`False`, default, supporting builders that use `dart:mirrors`).
+
+    Returns:
+      Dict of `compile_mode`, `link_modules`, and `launcher` attributes.
+    """
+    if aot:
+        return dict(
+            compile_mode = "aot-snapshot",
+            # Linking modules refuses any reachable `dart:mirrors` (such as
+            # `package:matcher`, pulled in by `build_runner`'s own tests in the
+            # lock); a whole-program AOT compile shakes out unreachable mirror code.
+            link_modules = False,
+            launcher = False,
+        )
+    return dict(
+        compile_mode = "kernel",
+        link_modules = True,
+        launcher = True,
+    )
+
+def build_runner_targets(name, hub, version, builder_packages, holding_packages = [], aot = False):
     """The targets of a hub's `build_runner` package, written by the hub.
 
     Args:
@@ -274,8 +299,14 @@ def build_runner_targets(name, hub, version, builder_packages):
         file group, for every package of the lock that may define builders
         (it depends on `build`, `build_config` or `source_gen`, and its whole
         closure is in the lock).
+      holding_packages: Optional list of `"<name> <version>"` strings for
+        packages in the lock that depend on `build_runner`, `build`, or
+        `analyzer`.
+      aot: Whether to compile `:runner` ahead of time (`aot-snapshot`, `True`)
+        instead of as a JIT `kernel` (`False`, default). Only enable when no
+        builder in the lock requires `dart:mirrors`.
     """
-    err = build_runner_version_error(hub, version)
+    err = build_runner_version_error(hub, version, holding_packages = holding_packages)
     if err:
         build_runner_unavailable(
             name = name,
@@ -300,13 +331,14 @@ def build_runner_targets(name, hub, version, builder_packages):
         )
         return
 
-    # Which of the two files the lock got (`shares_analysis`), for the e2e tests.
-    native.exports_files(["lib/analysis.dart"], visibility = ["//visibility:public"])
+    # Which of the analysis/compat files the lock got, for the e2e tests.
+    native.exports_files(["lib/analysis.dart", "lib/compat.dart"], visibility = ["//visibility:public"])
     _dart_library(
         name = "runner_lib",
         package_name = "rules_dart_build_runner",
-        srcs = ["lib/analysis.dart", "lib/declared_paths.dart", "lib/runner.dart"],
+        srcs = ["lib/analysis.dart", "lib/compat.dart", "lib/declared_paths.dart", "lib/runner.dart"],
         language_version = "3.4",
+        visibility = ["//visibility:public"],
         deps = ["//:" + d for d in _RUNNER_DEPS],
     )
     _dart_binary(
@@ -337,10 +369,9 @@ def build_runner_targets(name, hub, version, builder_packages):
         # A builder's dependency may ship a build hook (drift_dev's sqlite3):
         # code generation never loads native code.
         code_assets_from_deps = False,
-        compile_mode = "kernel",
-        launcher = True,
         visibility = ["//visibility:public"],
         deps = [":runner_lib"] + ["//:" + p for p in sorted(builder_packages.keys())],
+        **build_runner_binary_attrs(aot)
     )
     build_runner_sdk_summary(
         name = "sdk_summary",
@@ -362,6 +393,95 @@ PackageDepsInfo = provider(
     },
 )
 
+_DepOutlinesInfo = provider(
+    doc = "Body-stripped dependency outlines for `dart_build_runner` when `dep_outlines` is enabled.",
+    fields = {
+        "outline_files": "depset[File]: outline `.dart` files built for first-party dependencies.",
+        "outline_dirs": "depset[str]: `<package>=<exec_dir>` roots for `outline_files`.",
+        "raw_srcs": "depset[File]: dependency `.dart` files kept unstripped (external repos, directories, non-`lib/` sources).",
+    },
+)
+
+def _package_record_for_src(records, short_path):
+    """Returns the owned `DartPackageInfo` matching `short_path` under its `lib/`, or None."""
+    best = None
+    best_len = -1
+    for record in records:
+        prefix = (record.lib_root + "/lib/") if record.lib_root else "lib/"
+        if short_path.startswith(prefix) and len(prefix) > best_len:
+            best = record
+            best_len = len(prefix)
+    return best
+
+def _build_dep_outlines(target, ctx, deps, own_records, transitive_packages):
+    """Declares `DartBuildRunnerOutline` for a local target's own `.dart` files."""
+    if ctx.label.workspace_root:
+        return _DepOutlinesInfo(
+            outline_files = depset(),
+            outline_dirs = depset(),
+            raw_srcs = target[DartInfo].transitive_srcs,
+        )
+
+    dep_infos = [d[_DepOutlinesInfo] for d in deps if _DepOutlinesInfo in d]
+    if not own_records or (not deps and len(transitive_packages) > len(own_records)):
+        return _DepOutlinesInfo(
+            outline_files = depset(transitive = [d.outline_files for d in dep_infos]),
+            outline_dirs = depset(transitive = [d.outline_dirs for d in dep_infos]),
+            raw_srcs = target[DartInfo].transitive_srcs if not deps else depset(transitive = [d.raw_srcs for d in dep_infos]),
+        )
+
+    # lint-allow: depset-flatten target's own DefaultInfo files, not transitive
+    own_files = target[DefaultInfo].files.to_list()
+    multi = len(own_records) > 1
+    in_files = []
+    out_files = []
+    extra_raw = []
+    dir_entries = {}
+    args = ctx.actions.args()
+    args.set_param_file_format("multiline")
+    args.use_param_file("@%s", use_always = True)
+    for f in own_files:
+        if f.is_directory:
+            extra_raw.append(f)
+            continue
+        if f.extension != "dart":
+            continue
+        record = _package_record_for_src(own_records, f.short_path)
+        if record == None:
+            extra_raw.append(f)
+            continue
+        prefix = (record.lib_root + "/lib/") if record.lib_root else "lib/"
+        asset_path = "lib/" + f.short_path[len(prefix):]
+        rel_out = ctx.label.name + ".bro/" + ((record.package_name + "/") if multi else "") + asset_path
+        out = ctx.actions.declare_file(rel_out)
+        out_dir = out.path[:-len(asset_path) - 1]
+        dir_entries["%s=%s" % (record.package_name, out_dir)] = True
+        in_files.append(f)
+        out_files.append(out)
+        args.add("--in", f)
+        args.add("--out", out)
+
+    if out_files:
+        ctx.actions.run(
+            executable = ctx.executable._outline_tool,
+            arguments = [args],
+            inputs = in_files,
+            outputs = out_files,
+            mnemonic = "DartBuildRunnerOutline",
+            toolchain = None,
+            progress_message = "Outlining Dart dependency %{label}",
+            execution_requirements = {
+                "supports-workers": "1",
+                "requires-worker-protocol": "proto",
+            },
+        )
+
+    return _DepOutlinesInfo(
+        outline_files = depset(out_files, transitive = [d.outline_files for d in dep_infos]),
+        outline_dirs = depset(dir_entries.keys(), transitive = [d.outline_dirs for d in dep_infos]),
+        raw_srcs = depset(extra_raw, transitive = [d.raw_srcs for d in dep_infos]),
+    )
+
 def _package_deps_aspect_impl(target, ctx):
     if DartInfo not in target:
         return []
@@ -370,7 +490,9 @@ def _package_deps_aspect_impl(target, ctx):
     library = getattr(ctx.rule.attr, "library", None)
     if type(library) == "Target" and DartInfo in library:
         deps = deps + [library]
-    owned = [record.package_name for record in owned_package_records(target[DartInfo])]
+    own_records = owned_package_records(target[DartInfo])
+    owned = [record.package_name for record in own_records]
+    transitive_packages = []
     if not owned:
         direct = []
     elif deps:
@@ -379,15 +501,26 @@ def _package_deps_aspect_impl(target, ctx):
         # The packages below a rule that takes them another way (a generator's
         # runtime library, an attribute of its own): each may be a direct one.
         # lint-allow: depset-flatten only for a target with no Dart `deps`, whose closure is its own package or a generator's runtime
-        direct = [record.package_name for record in target[DartInfo].transitive_packages.to_list()]
-    return [PackageDepsInfo(edges = depset(
-        ["%s=%s" % (name, dep) for name in owned for dep in direct + owned if dep != name],
-        transitive = [d[PackageDepsInfo].edges for d in deps if PackageDepsInfo in d],
-    ))]
+        transitive_packages = target[DartInfo].transitive_packages.to_list()
+        direct = [record.package_name for record in transitive_packages]
+    return [
+        PackageDepsInfo(edges = depset(
+            ["%s=%s" % (name, dep) for name in owned for dep in direct + owned if dep != name],
+            transitive = [d[PackageDepsInfo].edges for d in deps if PackageDepsInfo in d],
+        )),
+        _build_dep_outlines(target, ctx, deps, own_records, transitive_packages),
+    ]
 
 package_deps_aspect = aspect(
     implementation = _package_deps_aspect_impl,
     attr_aspects = ["deps", "library"],
+    attrs = {
+        "_outline_tool": attr.label(
+            default = Label("//dart/private/tools:build_runner_outline"),
+            executable = True,
+            cfg = "exec",
+        ),
+    },
     doc = """Collects which package of a closure depends on which, for `dart_build_runner`.
 
 `build_runner` sees the packages the root package's `pubspec.yaml` leads to. A
@@ -429,8 +562,13 @@ def _dart_build_runner_impl(ctx):
                       "SDK summary lacks. Set `sdk_summary` to a `build_runner_sdk_summary` whose " +
                       "`embedder` is Flutter's `sky_engine`.") % ctx.label)
 
+    ws_prefix = ("../" + ctx.label.workspace_name + "/") if ctx.label.workspace_root else ""
     short_prefix = paths.dirname(pubspec.short_path)
     short_prefix = short_prefix + "/" if short_prefix else ""
+    output_prefix = ctx.attr.output_prefix
+    if output_prefix and not output_prefix.endswith("/"):
+        output_prefix = output_prefix + "/"
+    expected_out_prefix = ws_prefix + package_prefix + output_prefix + dart_prefix
     outputs = []
     args = ctx.actions.args()
     args.set_param_file_format("multiline")
@@ -444,9 +582,9 @@ def _dart_build_runner_impl(ctx):
         args.add("--arg", flag)
     outs = []
     for f in ctx.outputs.outs:
-        rel = f.short_path[len(short_prefix):] if f.short_path.startswith(short_prefix) else None
+        rel = f.short_path[len(expected_out_prefix):] if f.short_path.startswith(expected_out_prefix) else None
         if rel == None:
-            fail("%s: output %s is outside the Dart package at %s." % (ctx.label, f.short_path, short_prefix or "."))
+            fail("%s: output %s is outside the Dart package at %s." % (ctx.label, f.short_path, expected_out_prefix or "."))
         outputs.append(f)
         outs.append(rel)
         args.add("--out", "%s=%s" % (rel, f.path))
@@ -474,21 +612,43 @@ def _dart_build_runner_impl(ctx):
         depset(transitive = [d[PackageDepsInfo].edges for d in ctx.attr.deps]),
         before_each = "--dep",
     )
-    package_inputs = depset(
-        ctx.files.srcs + ctx.files.data + [pubspec],
-        transitive = [i.transitive_srcs for i in dep_infos] +
-                     [i.transitive_resources for i in dep_infos],
-    )
-    args.add_all(package_inputs, before_each = "--in")
+
+    outlines_mode = ctx.attr.dep_outlines
+    use_outlines = (outlines_mode == "on") or (outlines_mode == "auto" and ctx.attr._dep_outlines_setting[BuildSettingInfo].value)
+    if use_outlines:
+        outline_infos = [d[_DepOutlinesInfo] for d in ctx.attr.deps if _DepOutlinesInfo in d]
+        args.add_all(
+            depset(transitive = [o.outline_dirs for o in outline_infos]),
+            before_each = "--outline-dir",
+            uniquify = True,
+        )
+        dep_inputs = depset(
+            transitive = [o.outline_files for o in outline_infos] +
+                         [o.raw_srcs for o in outline_infos] +
+                         [i.transitive_resources for i in dep_infos],
+        )
+    else:
+        dep_inputs = depset(
+            transitive = [i.transitive_srcs for i in dep_infos] +
+                         [i.transitive_resources for i in dep_infos],
+        )
+
+    root_inputs = ctx.files.srcs + ctx.files.data + [pubspec]
+    args.add_all(root_inputs, before_each = "--in")
+    args.add_all(dep_inputs, before_each = "--dep-in")
+
+    unused_inputs = ctx.actions.declare_file(ctx.label.name + ".build_runner.unused_inputs")
+    args.add("--unused-inputs-out", unused_inputs)
 
     ctx.actions.run(
         executable = tool.runner,
         arguments = [args],
         inputs = depset(
-            [tool.package_graph, summary.file],
-            transitive = [package_inputs],
+            [tool.package_graph, summary.file] + root_inputs,
+            transitive = [dep_inputs],
         ),
-        outputs = outputs,
+        outputs = outputs + [unused_inputs],
+        unused_inputs_list = unused_inputs,
         mnemonic = "DartBuildRunner",
         # The executable is an exec-configured attribute, not a toolchain.
         toolchain = None,
@@ -512,7 +672,17 @@ dart_build_runner_rule = rule(
         "runner": attr.label(mandatory = True, providers = [BuildRunnerInfo], cfg = "exec"),
         "sdk_summary": attr.label(providers = [BuildRunnerSdkSummaryInfo], cfg = "exec"),
         "build_runner_args": attr.string_list(),
+        "output_prefix": attr.string(),
         "package_files": attr.string_list(),
+        "dep_outlines": attr.string(
+            default = "auto",
+            doc = "Controls whether first-party dependency `.dart` sources are passed as body-stripped outlines (`\"auto\"` follows `//dart:build_runner_dep_outlines`, `\"on\"` enables, `\"off\"` disables).",
+            values = ["auto", "on", "off"],
+        ),
+        "_dep_outlines_setting": attr.label(
+            default = Label("//dart:build_runner_dep_outlines"),
+            providers = [BuildSettingInfo],
+        ),
     },
 )
 
@@ -526,6 +696,78 @@ _EXCLUDED = [
     "**/.dart_tool/**",
 ]
 
+_ROOT_EXCLUDED = [
+    "bazel-*/**",
+    ".git/**",
+    "node_modules/**",
+    ".fvm/**",
+    "ios/Pods/**",
+    "macos/Pods/**",
+    "android/.gradle/**",
+]
+
+def build_runner_excluded(package_name):
+    """Returns the glob exclude patterns for `dart_build_runner` in a package.
+
+    In the root package (`""`), Bazel convenience symlinks and workspace
+    clutter are excluded so output files and VCS metadata do not enter
+    `srcs` or `package_files`.
+
+    Args:
+      package_name: Bazel package name (`native.package_name()`).
+
+    Returns:
+      A list of glob patterns passed as `exclude` to `native.glob`.
+    """
+    if package_name == "":
+        return _EXCLUDED + _ROOT_EXCLUDED
+    return _EXCLUDED
+
+_GENERATED_SUFFIXES = (
+    ".g.dart",
+    ".freezed.dart",
+    ".mocks.dart",
+    ".gr.dart",
+    ".config.dart",
+    ".module.dart",
+    ".chopper.dart",
+    ".mapper.dart",
+    ".reflectable.dart",
+    ".g.part",
+    ".injectable.json",
+)
+
+_SUBTARGET_KWARGS = (
+    "compatible_with",
+    "deprecation",
+    "features",
+    "restricted_to",
+    "tags",
+    "target_compatible_with",
+    "testonly",
+    "visibility",
+)
+
+def _has_generated_suffix(path):
+    for suffix in _GENERATED_SUFFIXES:
+        if path.endswith(suffix):
+            return True
+    return False
+
+def build_runner_update_command(package_name, name):
+    """Returns the `bazel run` command for a `dart_build_runner` update target.
+
+    Args:
+      package_name: Bazel package name (`native.package_name()`).
+      name: Name of the `dart_build_runner` target.
+
+    Returns:
+      The `bazel run` command string (`bazel run //<pkg>:<name>.update`, or
+      `bazel run //:<name>.update` in the root package).
+    """
+    pkg = "//" + package_name if package_name else "//"
+    return "bazel run %s:%s.update" % (pkg, name)
+
 def dart_build_runner(
         name,
         outs,
@@ -536,6 +778,8 @@ def dart_build_runner(
         pubspec = "pubspec.yaml",
         sdk_summary = None,
         build_runner_args = [],
+        checked_in = False,
+        dep_outlines = None,
         **kwargs):
     """Builds a Dart package's generated files with the builders in the lock.
 
@@ -546,9 +790,19 @@ def dart_build_runner(
     keeps `build_runner`'s build state between builds, so an edit rebuilds
     what `build_runner watch` would.
 
+    In default mode (`checked_in = False`), `outs` are declared at their
+    workspace paths and the macro also defines `<name>.update` to copy them into
+    the source tree for editors or stock tools. With `checked_in = True`, the
+    action writes to `<name>.generated/<out>` instead so committed files stay
+    plain source files, leaves committed files out of `srcs`, and defines both
+    `<name>.update` and a `<name>.check` test target comparing the committed
+    files against the builder's outputs.
+
     Args:
       name: Target name. Its outputs go in the package's `dart_library`
-        `srcs`.
+        `srcs` when `checked_in = False`, or are copied/checked against
+        committed files via `<name>.update` and `<name>.check` when
+        `checked_in = True`.
       outs: The generated files to build, relative to the Dart package root
         (`lib/src/user.g.dart`). Each must be one `build_runner build` writes:
         a declared file no builder writes fails the action. Files of
@@ -570,16 +824,55 @@ def dart_build_runner(
         Flutter. Defaults to the runner's plain Dart one.
       build_runner_args: `build_runner build` flags: `--release`,
         `--define=<builder>=<option>=<value>`, `--config=<name>`.
+      checked_in: When `True`, keep generated files checked into git as normal
+        source files, build `dart_build_runner` outputs under
+        `<name>.generated/`, and add `<name>.check` alongside `<name>.update`.
+      dep_outlines: Whether first-party dependency `.dart` sources are passed
+        as body-stripped outline files so body-only edits in dependencies do
+        not re-run the generator. `None` (default) follows
+        `--@rules_dart//dart:build_runner_dep_outlines` (`False` by default);
+        `True` enables outlines for this target; `False` keeps full dependency
+        sources even when the flag is on (required for builders that read
+        dependency function bodies or depend on exact source offsets).
       **kwargs: Common attributes (`visibility`, `tags`, ...).
     """
-    package_files = native.glob(["**"], exclude = _EXCLUDED, allow_empty = True)
+    if dep_outlines == None:
+        dep_outlines_mode = "auto"
+    elif type(dep_outlines) == "bool":
+        dep_outlines_mode = "on" if dep_outlines else "off"
+    else:
+        fail("%s: `dep_outlines` must be True, False, or None, got %r." % (name, dep_outlines))
+
+    output_prefix = (name + ".generated/") if checked_in else ""
+    excludes = build_runner_excluded(native.package_name())
+    if checked_in:
+        excludes = excludes + [output_prefix + "**"]
+    package_files = native.glob(
+        ["**"],
+        exclude = excludes,
+        allow_empty = True,
+    )
+    pubspec = paths.normalize(pubspec)
+    outs = [paths.normalize(o) for o in outs]
     dart_dir = paths.dirname(pubspec)
-    outs = [(dart_dir + "/" + o if dart_dir else o) for o in outs]
+    dart_prefix = dart_dir + "/" if dart_dir else ""
+    committed_outs = [paths.normalize(dart_prefix + o) for o in outs]
+    rule_outs = [output_prefix + o for o in committed_outs]
+
     if srcs == None:
-        srcs = [f for f in package_files if f not in outs and f != pubspec]
+        srcs = [f for f in package_files if f not in committed_outs and f != pubspec]
+    elif checked_in and type(srcs) == "list":
+        excluded_committed = committed_outs + [":" + o for o in committed_outs]
+        srcs = [
+            f
+            for f in srcs
+            if (paths.normalize(f) if type(f) == "string" and not f.startswith(":") else f) not in excluded_committed
+        ]
+
     dart_build_runner_rule(
         name = name,
-        outs = outs,
+        outs = rule_outs,
+        output_prefix = output_prefix,
         runner = runner,
         srcs = srcs,
         deps = deps,
@@ -588,5 +881,38 @@ def dart_build_runner(
         sdk_summary = sdk_summary,
         build_runner_args = build_runner_args,
         package_files = package_files,
+        dep_outlines = dep_outlines_mode,
         **kwargs
     )
+
+    files_map = {":" + rule_outs[i]: committed_outs[i] for i in range(len(committed_outs))}
+    stale_candidates = [
+        f
+        for f in package_files
+        if f.startswith(dart_prefix) and f not in committed_outs and _has_generated_suffix(f)
+    ]
+    update_command = build_runner_update_command(native.package_name(), name)
+    sub_kwargs = {k: kwargs[k] for k in _SUBTARGET_KWARGS if k in kwargs}
+
+    source_files_update(
+        name = name + ".update",
+        files = files_map,
+        scan_dir = dart_dir,
+        stale_candidates = stale_candidates,
+        stale_suffixes = list(_GENERATED_SUFFIXES),
+        update_command = update_command,
+        **sub_kwargs
+    )
+
+    if checked_in:
+        existing_committed = native.glob(committed_outs, allow_empty = True)
+        missing_committed = [o for o in committed_outs if o not in existing_committed]
+        source_files_check_test(
+            name = name + ".check",
+            committed = existing_committed,
+            files = files_map,
+            missing = missing_committed,
+            stale_candidates = stale_candidates,
+            update_command = update_command,
+            **sub_kwargs
+        )

@@ -218,6 +218,7 @@ dart_test(
     ],
     data = [
         "//dart/private:analyzer_sdk_summary",
+        "//dart/private:dart_sdk_analyze_files",
         "//dart/private/tools:analyze_runner",
         "//dart/private/tools:analyzer_summary",
         "//dart/private/tools:fix_runner",

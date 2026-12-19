@@ -3,9 +3,16 @@
 `android_model.json` is the one of `e2e/android_sharedprefs` with two projects listed in the pin's
 `gradle_fallback`, which is what `flutter_android_pin(gradle_fallback = [...])` writes:
 
-- `:shared_preferences_android`: an AAR with `classes.jar`, a bundled `libs/vendor.jar` and native
-  libraries for four ABIs (the app ships two of them);
-- `:jni`: an AAR with native libraries only, no code at all.
+- `:shared_preferences_android`: an AAR with `classes.jar`, two bundled jars (`libs/vendor.jar` and
+  `libs/vendor-rules.jar`, each with a shrinker rule `META-INF/proguard/vendor.pro`), consumer rules
+  (`proguard.txt`), a baseline profile (`baseline-prof.txt`) and native libraries for four ABIs (the
+  app ships two of them);
+- `:jni`: an AAR with native libraries only: no code, no rules, no profile.
+
+The model has a `release` variant, made from its `debug` variant as the pin writes one (the release
+engine, the release variant of each project). Its bundle settings and dependency report are those of
+the real release pin of `e2e/other_line`, whose Maven classpath is this one but for the engine version,
+with this model's engine.
 
 Gradle is not run: `android/gradlew` stands in for it and hands out the AARs of `android/fixtures/`
 (made with the JDK's `javac` and the NDK's `clang`: one stub plugin class and one vendor class in the
@@ -16,6 +23,7 @@ which Gradle's template ignores and this workspace checks in.
 """
 
 load("@android_model//:defs.bzl", "flutter_android_apk_test", "flutter_android_app")
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_flutter//flutter:defs.bzl", "flutter_application")
 
 flutter_application(
@@ -78,4 +86,48 @@ flutter_android_apk_test(
         "app",
         "dart",
     ],
+)
+
+# The release app: R8 over the whole program, with what the AARs Gradle gave hand to it.
+flutter_android_app(
+    name = "app_release",
+    abis = [
+        "arm64-v8a",
+        "x86_64",
+    ],
+    application = ":app_flutter",
+    variant = "release",
+)
+
+# What R8 kept: a class that only the AAR's consumer rule keeps (proguard.txt), the two classes of
+# the bundled jars that only their rule files of one name keep, and not a class no rule keeps.
+flutter_android_apk_test(
+    name = "app_release_apk_test",
+    absent_classes = ["Lio/flutter/plugins/sharedpreferences/Unused;"],
+    absent_entries = ["lib/x86/**"],
+    app = "app_release",
+    classes = [
+        "Lcom/vendor/sdk/Other;",
+        "Lcom/vendor/sdk/Vendor;",
+        "Lio/flutter/plugins/sharedpreferences/KeptByConsumerRule;",
+    ],
+    entries = [
+        "assets/dexopt/baseline.prof",
+        "lib/arm64-v8a/libapp.so",
+        "lib/arm64-v8a/libvendor.so",
+        "lib/x86_64/libnative_only.so",
+    ],
+)
+
+# The AAR's baseline profile is in the app's merged profile (the build fails when it is not).
+genrule(
+    name = "aar_profile_merged",
+    srcs = [":app_release_merged_profile"],
+    outs = ["aar_profile_merged.txt"],
+    cmd = "grep -qxF 'Lio/flutter/plugins/sharedpreferences/KeptByConsumerRule;' $< && touch $@",
+)
+
+build_test(
+    name = "aar_profile_merged_test",
+    targets = [":aar_profile_merged"],
 )

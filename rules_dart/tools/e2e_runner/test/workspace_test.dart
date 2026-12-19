@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:e2e_runner/test_count.dart';
 import 'package:e2e_runner/workspace.dart';
 import 'package:test/test.dart';
 
@@ -226,6 +227,126 @@ local_path_override(
       expect(Directory(tree.path).existsSync(), isFalse);
       // The link target must survive: deleteTree must not follow the link.
       expect(File('${target.path}/t.txt').existsSync(), isTrue);
+    });
+  });
+
+  group('syncTree', () {
+    late Directory tmp;
+    setUp(() => tmp = Directory.systemTemp.createTempSync('sync_tree_'));
+    tearDown(() => deleteTree(tmp.path));
+
+    void write(String path, String text) {
+      File(path)
+        ..createSync(recursive: true)
+        ..writeAsStringSync(text);
+    }
+
+    test('makes the target equal and keeps unchanged files untouched', () {
+      final src = '${tmp.path}/src';
+      final dst = '${tmp.path}/dst';
+      write('$src/same.txt', 'same');
+      write('$src/changed.txt', 'new');
+      write('$src/sub/added.txt', 'added');
+      Link('$src/link').createSync('same.txt');
+      write('$dst/same.txt', 'same');
+      write('$dst/changed.txt', 'old');
+      write('$dst/gone.txt', 'gone');
+      write('$dst/gone_dir/x.txt', 'x');
+      Directory('$dst/sub.txt').createSync(recursive: true);
+      Link('$dst/link').createSync('changed.txt');
+      Link('$dst/bazel-out').createSync('/nowhere');
+      final before = DateTime(2000);
+      File('$dst/same.txt').setLastModifiedSync(before);
+      write('$src/sub.txt', 'a file where a folder was');
+
+      syncTree(src, dst);
+
+      expect(File('$dst/same.txt').lastModifiedSync(), before);
+      expect(File('$dst/changed.txt').readAsStringSync(), 'new');
+      expect(File('$dst/sub/added.txt').readAsStringSync(), 'added');
+      expect(
+        File('$dst/sub.txt').readAsStringSync(),
+        'a file where a folder was',
+      );
+      expect(Link('$dst/link').targetSync(), 'same.txt');
+      expect(File('$dst/gone.txt').existsSync(), isFalse);
+      expect(Directory('$dst/gone_dir').existsSync(), isFalse);
+      expect(Link('$dst/bazel-out').targetSync(), '/nowhere');
+    });
+
+    test('keeps bazel-* entries at the top only', () {
+      final src = '${tmp.path}/src';
+      final dst = '${tmp.path}/dst';
+      write('$src/sub/a.txt', 'a');
+      write('$dst/sub/bazel-stale.txt', 'stale');
+      syncTree(src, dst);
+      expect(File('$dst/sub/bazel-stale.txt').existsSync(), isFalse);
+    });
+
+    test('rewrites a file whose size and bytes are equal but mode differs', () {
+      if (Platform.isWindows) return;
+      final src = '${tmp.path}/src';
+      final dst = '${tmp.path}/dst';
+      write('$src/run.sh', 'x');
+      write('$dst/run.sh', 'x');
+      Process.runSync('chmod', ['755', '$src/run.sh']);
+      syncTree(src, dst);
+      expect(
+        File('$dst/run.sh').statSync().mode,
+        File('$src/run.sh').statSync().mode,
+      );
+    });
+
+    test('a file of the same size with other bytes is rewritten', () {
+      final src = '${tmp.path}/src';
+      final dst = '${tmp.path}/dst';
+      write('$src/a', 'uvw');
+      write('$dst/a', 'xyz');
+      final before = DateTime(2000);
+      File('$dst/a').setLastModifiedSync(before);
+      File('$src/a').setLastModifiedSync(before);
+      syncTree(src, dst);
+      expect(File('$dst/a').readAsStringSync(), 'uvw');
+    });
+  });
+
+  group('clearTestLogs', () {
+    test('an empty event log finds no earlier test.xml after it', () {
+      final tmp = Directory.systemTemp.createTempSync('clear_logs_');
+      addTearDown(() => deleteTree(tmp.path));
+      final ob = '${tmp.path}/ob';
+      final logs = '$ob/execroot/_main/bazel-out/darwin-fastbuild/testlogs/t';
+      File('$logs/test.xml')
+        ..createSync(recursive: true)
+        ..writeAsStringSync(
+          '<testsuites><testsuite><testcase name="old"/></testsuite></testsuites>',
+        );
+      File('$logs/test.log').writeAsStringSync('old log');
+      File('$ob/execroot/_main/bazel-out/darwin-fastbuild/bin/x')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('kept');
+      expect(countNonSkippedTests('', testLogsDir: ob), 1);
+      clearTestLogs(ob);
+      expect(countNonSkippedTests('', testLogsDir: ob), 0);
+      expect(
+        File('$ob/execroot/_main/bazel-out/darwin-fastbuild/bin/x')
+            .existsSync(),
+        isTrue,
+      );
+      clearTestLogs('${tmp.path}/none');
+    });
+  });
+
+  group('keptDirFor', () {
+    test('one folder per workspace, under the root, named after its path', () {
+      // An absolute root on every host: `/keep` is relative on Windows.
+      final root = normalizePath('${Directory.systemTemp.path}/keep');
+      final a = keptDirFor(root, '/repo/rules_dart/e2e/a');
+      final b = keptDirFor(root, '/repo/rules_dart/e2e/b');
+      expect(a, startsWith('$root${Platform.pathSeparator}'));
+      expect(a, isNot(b));
+      expect(a, keptDirFor(root, '/repo/rules_dart/e2e/a'));
+      expect(a.substring(root.length + 1), isNot(matches(r'[/\\]')));
     });
   });
 }

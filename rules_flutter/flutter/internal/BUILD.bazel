@@ -1,0 +1,81 @@
+load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)
+
+exports_files(
+    [
+        "dev_files.bzl",
+        "repositories.bzl",
+        "toolchain.bzl",
+        "utils.bzl",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+bzl_library(
+    name = "dev_files",
+    srcs = ["dev_files.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//flutter:providers",
+        "//flutter/private:dev_files",
+        "//flutter/private:flutter_bundle",
+        "//flutter/private:flutter_defines_files",
+        "@rules_dart//dart:providers",
+        "@rules_dart//dart/internal:utils",
+    ],
+)
+
+bzl_library(
+    name = "repositories",
+    srcs = ["repositories.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//flutter/private:android_headless_runtime_repo",
+        "//flutter/private:artifact_urls",
+        "//flutter/private:chrome_headless_shell_repo",
+        "//flutter/private:constants",
+        "//flutter/private:engine_artifacts_repo",
+        "//flutter/private:engine_helpers",
+        "//flutter/private:flutter_android_engine_repo",
+        "//flutter/private:flutter_cross_repo",
+        "//flutter/private:flutter_desktop_cross_repo",
+        "//flutter/private:flutter_desktop_engine_repo",
+        "//flutter/private:flutter_dev_root_repo",
+        "//flutter/private:flutter_ios_engine_repo",
+        "//flutter/private:flutter_linux_deb_repo",
+        "//flutter/private:flutter_linux_sysroot_repo",
+        "//flutter/private:flutter_macos_engine_repo",
+        "//flutter/private:flutter_profile_repo",
+        "//flutter/private:flutter_sky_engine_repo",
+        "//flutter/private:flutter_web_sdk_repo",
+        "//flutter/private:linux_headless_runtime_repo",
+        "//flutter/private:prebuilt_tools",
+        "//flutter/private:toolchains_repo",
+        "//flutter/private:versions",
+    ],
+)
+
+bzl_library(
+    name = "toolchain",
+    srcs = ["toolchain.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//flutter/private:flutter_assets_tool",
+    ],
+)
+
+bzl_library(
+    name = "utils",
+    srcs = ["utils.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//flutter/private:common",
+        "//flutter/private:download",
+        "//flutter/private:flutter_aot_compile",
+        "//flutter/private:flutter_pub_scc_target",
+    ],
+)

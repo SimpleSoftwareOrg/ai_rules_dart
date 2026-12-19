@@ -1,0 +1,60 @@
+load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
+
+# True in the configuration of an iOS app that takes its CocoaPods plugins from a pinned model
+# (`apple_model.json`). `flutter_ios_app` sets it, by a transition, for the Dart graph of such an
+# app (`flutter_ios_model_application`); nobody sets it on a command line. Under it a plugin package
+# of a `flutter.pub` hub contributes no Apple library and no privacy manifest of its own: the
+# model's pods are the plugins' native side.
+#
+# Not in the exec configuration (`scope = "target"`): build tools (the module compiler, kernel
+# linker, plist merger, asset tool) share one exec configuration whether an app sets this flag or
+# not. `flutter_pub_packages` sets it explicitly on its `deps` edge (`_no_apple_libraries`), because
+# those packages are analysed in an exec configuration (macOS on a Mac) for their files and plugin
+# records only, and an app for Android or the web built on a Mac must not need its plugins' macOS
+# sides.
+#
+# It lives with `visibility = ["//visibility:public"]` so generated pub hub repositories can select
+# on `:plugins_from_model_on` while staying outside the public `//flutter/settings` package.
+bool_flag(
+    name = "plugins_from_model",
+    build_setting_default = False,
+    scope = "target",
+    visibility = ["//visibility:public"],
+)
+
+# True in the configuration debug kernel modules compile in: the `module_deps` edge of a debug
+# `flutter_application` and of a tracked `flutter_test` (`app_modules_transition`,
+# `test_modules_transition`), both in `fastbuild`. `flutter_app_kernel_module_aspect` compiles modules
+# under it or in `-c dbg`, so a `fastbuild` (release) application registers none. Nobody sets it on a
+# command line.
+bool_flag(
+    name = "debug_modules",
+    build_setting_default = False,
+    scope = "target",
+    visibility = ["//flutter:__subpackages__"],
+)
+
+config_setting(
+    name = "plugins_from_model_on",
+    flag_values = {":plugins_from_model": "true"},
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "plugins_from_model_ios_on",
+    constraint_values = ["@platforms//os:ios"],
+    flag_values = {":plugins_from_model": "true"},
+    visibility = ["//visibility:public"],
+)
+
+bzl_library(
+    name = "apple_backend_bzl",
+    srcs = ["apple_backend.bzl"],
+    visibility = ["//flutter:__subpackages__"],
+)
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

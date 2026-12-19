@@ -310,11 +310,33 @@ def _own_bundle_impl(ctx):
     asserts.true(env, "dests = ['PrivacyInfo.xcprivacy']" in built.text.replace("\"", "'"), built.text)
     asserts.true(env, "name = \"firebase_messaging_bundle\"" in built.text, built.text)
     asserts.false(env, "plain" in built.text, built.text)
+
+    # A Swift target gets no accessor: `Bundle.module` would be a source of the code, which stays on the Apple model.
     asserts.false(env, "accessor" in built.text, built.text)
+    asserts.equals(env, ({}, {}), (built.accessors, built.files))
+
+    # A Clang target gets stock's `SWIFTPM_MODULE_BUNDLE` accessor (#892): its header imports Foundation, and the spoke
+    # compiles the plugin with `-include` of it. The files lie outside the plugin's sources, so its `glob` misses them.
+    clang = dict(own, targets = {"firebase_messaging": _target("clang", [{"path": "Resources/PrivacyInfo.xcprivacy", "rule": "process"}], ["M.m"])})
+    built = swiftpm_model_own_build("firebase_messaging", clang, {"firebase_messaging": {"Resources/PrivacyInfo.xcprivacy": ["Resources/PrivacyInfo.xcprivacy"]}})
+    asserts.true(env, built.ok, built.error)
+    header = "_swiftpm_own/firebase_messaging/firebase_messaging_resource_bundle_accessor.h"
+    source = "_swiftpm_own/firebase_messaging/firebase_messaging_resource_bundle_accessor.m"
+    asserts.equals(env, sorted([header, source]), sorted(built.files.keys()))
+    asserts.true(env, "#import <Foundation/Foundation.h>" in built.files[header], built.files[header])
+    asserts.true(env, "#define SWIFTPM_MODULE_BUNDLE firebase_messaging_SWIFTPM_MODULE_BUNDLE()" in built.files[header], built.files[header])
+    asserts.true(env, "firebase_messaging_firebase_messaging.bundle" in built.files[source], built.files[source])
+    asserts.equals(env, {"firebase_messaging": struct(label = ":firebase_messaging_resource_accessor", header = "firebase_messaging_resource_bundle_accessor.h")}, built.accessors)
+    library = built.text[built.text.index("objc_library(\n"):]
+    library = library[:library.index("\n)")]
+    asserts.true(env, "name = \"firebase_messaging_resource_accessor\"" in library, library)
+    asserts.true(env, "srcs = [\"" + source + "\"]" in library and "hdrs = [\"" + header + "\"]" in library, library)
+    asserts.true(env, "includes = [\"_swiftpm_own/firebase_messaging\"]" in library, library)
+    asserts.true(env, "load(\"@rules_cc//cc:objc_library.bzl\", \"objc_library\")" in built.text, built.text)
 
     # No resources, no BUILD text; embedded resources are code and refused by name.
     none = swiftpm_model_own_build("p", {"name": "P", "products": {}, "targets": {"plain": _target("swift", [])}, "traits": []})
-    asserts.equals(env, struct(ok = True, error = "", text = "", bundles = {}), none)
+    asserts.equals(env, struct(ok = True, error = "", text = "", bundles = {}, accessors = {}, files = {}), none)
     own["targets"]["firebase_messaging"]["resources"] = [{"path": "blob.bin", "rule": "embed_in_code"}]
     refused = swiftpm_model_own_build("firebase_messaging", own, {"firebase_messaging": {"blob.bin": ["blob.bin"]}})
     asserts.false(env, refused.ok)
@@ -322,6 +344,25 @@ def _own_bundle_impl(ctx):
     return unittest.end(env)
 
 _own_bundle_test = unittest.make(_own_bundle_impl)
+
+def _macos_resources_refused_impl(ctx):
+    env = unittest.begin(ctx)
+
+    # A target with a resource bundle is allowed on iOS and gets a macOS-selected refusal rule (#485, #566).
+    built = _build({"T": _target("swift", _RES)}, {"T": _LISTING}, name = "Pkg")
+    asserts.true(env, built.ok, built.error)
+    asserts.true(env, "name = \"T_macos_resources_unsupported\"" in built.text, built.text)
+    asserts.true(env, "\"@platforms//os:macos\": [\n            \":T_macos_resources_unsupported\"" in built.text, built.text)
+    asserts.true(env, "not supported on macOS yet (see #566)" in built.text, built.text)
+    asserts.true(env, "\"Pkg_T.bundle\"" in built.text, built.text)
+
+    # embed_in_code compiles into sources directly with no resource bundle, so it emits no macOS refusal.
+    embedded = _build({"T": _target("swift", [{"path": "blob.bin", "rule": "embed_in_code"}])}, {"T": {"blob.bin": ["blob.bin"]}})
+    asserts.true(env, embedded.ok, embedded.error)
+    asserts.false(env, "_macos_resources_unsupported" in embedded.text, embedded.text)
+    return unittest.end(env)
+
+_macos_resources_refused_test = unittest.make(_macos_resources_refused_impl)
 
 def swiftpm_resources_test_suite(name):
     unittest.suite(
@@ -341,4 +382,5 @@ def swiftpm_resources_test_suite(name):
         partial.make(_separate_actions_test, size = "small"),
         partial.make(_compiled_build_test, size = "small"),
         partial.make(_own_bundle_test, size = "small"),
+        partial.make(_macos_resources_refused_test, size = "small"),
     )

@@ -1,14 +1,16 @@
 """How the compile wrapper (`app_jit_snapshot.dart`) is launched by compile actions.
 
-The `exe` and `aot-snapshot` compiles and the `gen_kernel` step run the
-wrapper (see `dart_compile.bzl`). Run from source, every action makes the VM
-parse and JIT-compile the whole tool before it does any work. The module
-compiler avoids that cost by being an AOT snapshot run by `dartaotruntime`; the
-wrapper does the same: `//dart/private/tools:compile_wrapper` is the
-prebuilt AOT snapshot of the very same sources, compiled once (by the tool run
-from source, so it cannot depend on itself), and the compile actions
-run it under the SDK's `dartaotruntime`. Only the `jit-snapshot` training keeps
-running the tool from source, since its job is to train a JIT snapshot.
+The `exe`, `aot-snapshot`, and `jit-snapshot` compiles and the `gen_kernel`
+step run the wrapper (see `dart_compile.bzl`). Run from source, every action
+makes the VM parse and JIT-compile the whole tool before it does any work. The
+module compiler avoids that cost by being an AOT snapshot run by
+`dartaotruntime`; the wrapper does the same:
+`//dart/private/tools:compile_wrapper` is the prebuilt AOT snapshot of the very
+same sources, compiled once (by the tool run from source, so it cannot depend
+on itself), and the compile actions run it under the SDK's `dartaotruntime`.
+For `jit-snapshot`, the wrapper only starts the training VM as a child process
+with its own arguments, so running the wrapper itself as an AOT snapshot
+produces the exact same trained snapshot.
 """
 
 load("//dart/private:dart_import_check.bzl", "import_check_for_binary")
@@ -45,10 +47,10 @@ def _wrapper_default(use_compile_wrapper):
 COMPILE_WRAPPER_ATTRS = dict(_JIT_TOOL_ATTRS, **{
     "use_compile_wrapper": attr.bool(
         default = True,
-        doc = "Whether the `exe`, `aot-snapshot` and `gen_kernel` actions run the prebuilt AOT snapshot of the compile wrapper. When off they run the wrapper from source, as the `jit-snapshot` mode always does. Only `//dart/private/tools:compile_wrapper`, the snapshot itself, turns it off, because it cannot be built by itself; it also skips the layering-check tool, itself compiled through the snapshot.",
+        doc = "Whether the `exe`, `aot-snapshot`, `jit-snapshot` and `gen_kernel` actions run the prebuilt AOT snapshot of the compile wrapper. When off they run the wrapper from source. Only `//dart/private/tools:compile_wrapper`, the snapshot itself, turns it off, because it cannot be built by itself; it also skips the layering-check tool, itself compiled through the snapshot.",
     ),
     "_compile_wrapper": attr.label(
-        doc = "The prebuilt AOT snapshot of the compile wrapper, run by `dartaotruntime` in the `exe`, `aot-snapshot` and `gen_kernel` actions.",
+        doc = "The prebuilt AOT snapshot of the compile wrapper, run by `dartaotruntime` in the `exe`, `aot-snapshot`, `jit-snapshot` and `gen_kernel` actions.",
         default = _wrapper_default,
         executable = True,
         cfg = "exec",
@@ -114,10 +116,10 @@ def wrapper_launch(ctx, st, source_exe, aotruntime):
     """How a compile action starts the wrapper.
 
     With `st.compile_wrapper` the action runs the AOT snapshot under
-    `aotruntime` and needs nothing else of the tool. Without it (the
-    `jit-snapshot` mode, or a caller that passes no snapshot) the VM runs the
-    tool from source: `source_exe` runs the entry beside the rest of the bundle
-    under a package config, as before.
+    `aotruntime` and needs nothing else of the tool. Without it (when
+    `use_compile_wrapper` is False on the wrapper itself, or a caller passes no
+    snapshot) the VM runs the tool from source: `source_exe` runs the entry
+    beside the rest of the bundle under a package config, as before.
 
     Args:
         ctx: The rule context.

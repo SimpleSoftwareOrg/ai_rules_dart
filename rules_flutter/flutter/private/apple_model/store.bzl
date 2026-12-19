@@ -44,6 +44,86 @@ _BUNDLE_KEYS = """
   <key>CFBundleName</key>
   <string>%s</string>"""
 
+def without_framework(module_map):
+    """A module map with `framework` taken off its module declarations, as CocoaPods does.
+
+    CocoaPods copies a pod's own module map into the pod's framework as it is, and takes the word
+    off (`^(\\s*)framework\\s+(module[^{}]+){`) when it builds the pod as a library instead.
+
+    Args:
+        module_map: The module map's text.
+
+    Returns:
+        The text without the word, and whether it had it.
+    """
+    lines = []
+    changed = False
+    for line in module_map.split("\n"):
+        stripped = line.lstrip(" \t")
+        rest = stripped.removeprefix("framework")
+        if rest != stripped and rest[:1] in (" ", "\t") and rest.lstrip(" \t").startswith("module"):
+            line = line[:len(line) - len(stripped)] + rest.lstrip(" \t")
+            changed = True
+        lines.append(line)
+    return "\n".join(lines), changed
+
+def module_map_headers(module_map):
+    """The headers a module map names that a framework holds in `Headers`.
+
+    Args:
+        module_map: The module map's text.
+
+    Returns:
+        The names of its `header` and `umbrella header` declarations, without the private and
+        excluded ones (`PrivateHeaders`, or not part of the module).
+    """
+    names = []
+    for line in module_map.split("\n"):
+        rest = line
+        for _ in range(len(line)):
+            at = rest.find('header "')
+            if at < 0:
+                break
+            before = [w for w in rest[:at].replace("{", " ").replace("}", " ").replace("\t", " ").split(" ") if w]
+            end = rest.find('"', at + len('header "'))
+            if end < 0:
+                break
+            name = rest[at + len('header "'):end]
+            if "private" not in before and "exclude" not in before:
+                names.append(name)
+            rest = rest[end + 1:]
+    return names
+
+def _own_module_map(name, pod, framework_headers, served, model):
+    """The pod's own module map, where clang finds what a `framework module` names.
+
+    Xcode builds the pod as a framework: the module map, copied as it is, is in `Modules` and what
+    it names is in `Headers`, beside the public headers (file_picker's `file_picker-umbrella.h`).
+    Here it goes beside the same headers without the word `framework`, as CocoaPods writes it for a
+    library: clang looks for a framework module's headers in a `Headers` directory beside the map,
+    which the pod's own directory does not have. A module map without the word is left where it is.
+    """
+    if not pod.get("generated_module_map"):
+        return {}
+    module_map, framework = without_framework(pod["generated_module_map"])
+    if not framework:
+        return {}
+    missing = [h for h in module_map_headers(module_map) if h not in served]
+    if missing:
+        fail(("apple_model: pod %s (%s): its module map %s names %s, which %s none of the pod's public " +
+              "headers. Xcode builds the pod as a framework and looks for what the module map names in " +
+              "the framework's Headers directory, which holds only the public headers. Make %s public " +
+              "(`public_header_files` of the podspec), or take the pod out of the Podfile, then pin " +
+              "again.") % (
+            name,
+            model,
+            pod["module_map"],
+            ", ".join(missing),
+            "is" if len(missing) == 1 else "are",
+            ", ".join(missing),
+        ))
+    return {framework_headers + "/module.modulemap": module_map}
+
 def _module_files(name, pod, framework_headers, model):
     """The module other pods import (`@import FirebaseCore;`), for a pod without Swift.
 
@@ -52,7 +132,7 @@ def _module_files(name, pod, framework_headers, model):
     directory above is on the include path of every dependent, where clang looks for
     `<Module>/module.modulemap`. Only the word `framework` goes: the directory is not laid out as
     one. A pod with Swift gets its module map from rules_swift (it has to name the generated
-    header), a pod with a module map of its own keeps that.
+    header); a pod with a module map of its own gets that (`_own_module_map`).
     """
     files = {}
     module = pod["build"]["module_name"]
@@ -99,7 +179,12 @@ def pod_store(name, pod, model):
             served = served.rsplit("/", 1)[-1]
         links.setdefault(framework_headers + "/" + served, path)
 
-    files = _module_files(name, pod, framework_headers, model)
+    has_swift = len([s for s in pod["sources"] if s.endswith(".swift")]) > 0
+    if pod.get("module_map") and not has_swift:
+        served = {path.removeprefix(framework_headers + "/"): True for path in links if path.startswith(framework_headers + "/")}
+        files = _own_module_map(name, pod, framework_headers, served, model)
+    else:
+        files = _module_files(name, pod, framework_headers, model)
     if pod.get("generated_prefix_header"):
         files["gen/%s-prefix.h" % name] = pod["generated_prefix_header"]
     files["gen/%s-Info.plist" % name] = _INFO_PLIST % ("FMWK", pod["version"], _FRAMEWORK_KEYS)

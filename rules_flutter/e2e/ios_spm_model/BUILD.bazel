@@ -1,6 +1,9 @@
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("@rules_apple//apple:ios.bzl", "ios_extension")
 load("@rules_flutter//flutter:defs.bzl", "flutter_application")
-load("@rules_flutter//flutter:ios.bzl", "flutter_ios_app", "flutter_swiftpm_pin")
+load("@rules_flutter//flutter:ios.bzl", "IOS_MINIMUM_OS_VERSION", "flutter_ios_app", "flutter_swiftpm_pin")
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+load("@rules_swift//swift:swift.bzl", "swift_library")
 
 exports_files([
     "pubspec.lock",
@@ -32,6 +35,58 @@ flutter_ios_app(
     name = "app",
     application = ":app_flutter",
     bundle_id = "dev.rdf.iosSpmModel",
+    resources = ["ios/Flutter/AppFrameworkInfo.plist"],
+)
+
+# A notification service extension linking FirebaseMessaging through its public hub label.
+# Built into `app_with_extension` so `//:app` keeps its baseline action budget untouched.
+swift_library(
+    name = "notification_service_lib",
+    srcs = ["ios/NotificationService/NotificationService.swift"],
+    module_name = "NotificationService",
+    tags = ["manual"],
+    deps = ["@deps//spm/firebase-ios-sdk:FirebaseMessaging"],
+)
+
+ios_extension(
+    name = "notification_service",
+    bundle_id = "dev.rdf.iosSpmModel.NotificationService",
+    families = [
+        "iphone",
+        "ipad",
+    ],
+    infoplists = ["ios/NotificationService/Info.plist"],
+    minimum_os_version = IOS_MINIMUM_OS_VERSION,
+    tags = ["manual"],
+    version = ":app_with_extension_version",
+    deps = [":notification_service_lib"],
+)
+
+flutter_ios_app(
+    name = "app_with_extension",
+    application = ":app_flutter",
+    bundle_id = "dev.rdf.iosSpmModel",
+    extensions = [":notification_service"],
+    resources = ["ios/Flutter/AppFrameworkInfo.plist"],
+)
+
+# The app for a device in release (`-c opt --ios_multi_cpus=arm64`): the AOT engine, the app's AOT
+# snapshot and every package of the model linked into the app binary. rules_apple builds no device
+# bundle without a provisioning profile; nothing here has a signing identity, so the profile is an
+# empty stand-in and `disable_legacy_signing` leaves every binary unsigned, as `flutter build ios
+# --release --no-codesign` does (the same as `e2e/ios_pods`'s `//:app_device`).
+write_file(
+    name = "placeholder_profile",
+    out = "placeholder.mobileprovision",
+    content = [],
+)
+
+flutter_ios_app(
+    name = "app_device",
+    application = ":app_flutter",
+    bundle_id = "dev.rdf.iosSpmModel",
+    features = ["disable_legacy_signing"],
+    provisioning_profile = ":placeholder.mobileprovision",
     resources = ["ios/Flutter/AppFrameworkInfo.plist"],
 )
 

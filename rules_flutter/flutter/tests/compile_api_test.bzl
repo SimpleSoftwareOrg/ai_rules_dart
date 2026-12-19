@@ -493,6 +493,15 @@ def _resource_set_test_impl(ctx):
     )
     return analysistest.end(env)
 
+def _extra_flags_aot_allowed_test_impl(ctx):
+    """`--target-os` and `--delete-tostring-package-uri` pass through `extra_flags` into the argv."""
+    env = analysistest.begin(ctx)
+    action = _kernel_action(env)
+    argv = _compile_argv(env, action)
+    for expected in ctx.attr.expected_args:
+        asserts.true(env, expected in argv, "expected %r in %r" % (expected, argv))
+    return analysistest.end(env)
+
 _DBG = {
     "//command_line_option:compilation_mode": "dbg",
     str(Label("//flutter:profile")): False,
@@ -522,6 +531,11 @@ _extra_roots_test = analysistest.make(_extra_roots_test_impl, config_settings = 
 _no_extra_roots_test = analysistest.make(_no_extra_roots_test_impl, config_settings = _DBG)
 _reproducible_default_test = analysistest.make(_reproducible_default_test_impl, config_settings = _DBG)
 _resource_set_test = analysistest.make(_resource_set_test_impl, config_settings = _DBG)
+_extra_flags_aot_allowed_test = analysistest.make(
+    _extra_flags_aot_allowed_test_impl,
+    config_settings = _DBG,
+    attrs = {"expected_args": attr.string_list(mandatory = True)},
+)
 
 def compile_api_test_suite(name):
     """Fixtures and tests for the public compile API.
@@ -678,6 +692,53 @@ def compile_api_test_suite(name):
         name = "_compile_api_bad_extra_silencer_value",
         main = "compile_api_main.dart",
         extra_flags = ["--no-print-incremental-dependencies=false"],
+        tags = ["manual"],
+    )
+    _compile_api_caller(
+        name = "_compile_api_extra_flags_aot",
+        main = "compile_api_main.dart",
+        extra_flags = [
+            "--target-os",
+            "linux",
+            "--delete-tostring-package-uri=dart:ui",
+            "--delete-tostring-package-uri=package:flutter",
+        ],
+        tags = ["manual"],
+    )
+    _compile_api_caller(
+        name = "_compile_api_extra_flags_target_os_eq",
+        main = "compile_api_main.dart",
+        extra_flags = ["--target-os=android"],
+        tags = ["manual"],
+    )
+    _compile_api_caller(
+        name = "_compile_api_bad_extra_target_os_missing",
+        main = "compile_api_main.dart",
+        extra_flags = ["--target-os"],
+        tags = ["manual"],
+    )
+    _compile_api_caller(
+        name = "_compile_api_bad_extra_target_os_bogus",
+        main = "compile_api_main.dart",
+        extra_flags = ["--target-os", "bogus"],
+        tags = ["manual"],
+    )
+    _compile_api_caller(
+        name = "_compile_api_bad_extra_target_os_bare",
+        main = "compile_api_main.dart",
+        extra_flags = ["linux"],
+        tags = ["manual"],
+    )
+    _compile_api_caller(
+        name = "_compile_api_bad_extra_tostring_bare",
+        main = "compile_api_main.dart",
+        extra_flags = ["--delete-tostring-package-uri"],
+        tags = ["manual"],
+    )
+    _compile_api_caller(
+        name = "_compile_api_bad_extra_tostring_file",
+        main = "compile_api_main.dart",
+        extra_flags = ["--delete-tostring-package-uri=file:///tmp/x"],
         tags = ["manual"],
     )
     _compile_api_caller(
@@ -877,6 +938,45 @@ def compile_api_test_suite(name):
         target_under_test = ":_compile_api_bad_extra_silencer_value",
         expected_substrings = ["extra_flags", "--no-print-incremental-dependencies=false", "controls"],
     )
+    _extra_flags_aot_allowed_test(
+        name = name + "_extra_flags_aot",
+        target_under_test = ":_compile_api_extra_flags_aot",
+        expected_args = [
+            "--target-os",
+            "linux",
+            "--delete-tostring-package-uri=dart:ui",
+            "--delete-tostring-package-uri=package:flutter",
+        ],
+    )
+    _extra_flags_aot_allowed_test(
+        name = name + "_extra_flags_target_os_eq",
+        target_under_test = ":_compile_api_extra_flags_target_os_eq",
+        expected_args = ["--target-os=android"],
+    )
+    _extra_flags_message_reject_test(
+        name = name + "_extra_flags_target_os_missing",
+        target_under_test = ":_compile_api_bad_extra_target_os_missing",
+        expected_substrings = ["extra_flags", "--target-os", "requires"],
+    )
+    _extra_flags_message_reject_test(
+        name = name + "_extra_flags_target_os_bogus",
+        target_under_test = ":_compile_api_bad_extra_target_os_bogus",
+        expected_substrings = ["extra_flags", "--target-os", "bogus"],
+    )
+    _extra_flags_reject_test(
+        name = name + "_extra_flags_target_os_bare",
+        target_under_test = ":_compile_api_bad_extra_target_os_bare",
+    )
+    _extra_flags_message_reject_test(
+        name = name + "_extra_flags_tostring_bare",
+        target_under_test = ":_compile_api_bad_extra_tostring_bare",
+        expected_substrings = ["extra_flags", "--delete-tostring-package-uri"],
+    )
+    _extra_flags_message_reject_test(
+        name = name + "_extra_flags_tostring_file",
+        target_under_test = ":_compile_api_bad_extra_tostring_file",
+        expected_substrings = ["extra_flags", "--delete-tostring-package-uri"],
+    )
     _undeclared_staged_out_test(
         name = name + "_undeclared_staged_out",
         target_under_test = ":_compile_api_undeclared",
@@ -949,6 +1049,13 @@ def compile_api_test_suite(name):
             ":" + name + "_extra_flags_silencer_underscore",
             ":" + name + "_extra_flags_silencer_case",
             ":" + name + "_extra_flags_silencer_value",
+            ":" + name + "_extra_flags_aot",
+            ":" + name + "_extra_flags_target_os_eq",
+            ":" + name + "_extra_flags_target_os_missing",
+            ":" + name + "_extra_flags_target_os_bogus",
+            ":" + name + "_extra_flags_target_os_bare",
+            ":" + name + "_extra_flags_tostring_bare",
+            ":" + name + "_extra_flags_tostring_file",
             ":" + name + "_undeclared_staged_out",
             ":" + name + "_extra_roots",
             ":" + name + "_no_extra_roots",

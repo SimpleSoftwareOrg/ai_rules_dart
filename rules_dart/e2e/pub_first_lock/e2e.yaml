@@ -1,0 +1,18 @@
+schema: mivr-e2e-spec/1
+# A build that needs a package of a hub whose lock does not exist yet stops
+# with the lock and the command that writes it, on every build.
+commands:
+  - name: a hub whose lock does not exist yet names the lock and the command
+    run: bazel build --lockfile_mode=error //:uses_deps
+    expect:
+      non_zero: true
+      output_contains:
+        - 'pub.from_lock hub "deps": //:pubspec.lock does not exist yet, so the hub has no packages.'
+        - "Run: bazel run @rules_dart//dart -- pub get"
+  - name: the second build shows the command again
+    run: bazel build //:uses_deps
+    expect:
+      non_zero: true
+      output_contains:
+        - 'pub.from_lock hub "deps": //:pubspec.lock does not exist yet, so the hub has no packages.'
+        - "Run: bazel run @rules_dart//dart -- pub get"

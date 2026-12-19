@@ -78,11 +78,13 @@ def _flutter_test_runfiles_test_impl(ctx):
     )
 
     # By default (`modular_kernel = True`), `flutter_test` compiles its entry module
-    # with `DartKernel` against upstream `.flutter.koutline` summaries (without
-    # staging upstream `.flutter.kmod` or transitive `.dart` sources) and links
-    # with `DartKernelLink` against `.flutter.kmod`, emitting no whole-program
+    # with `DartKernel` (untracked: `track_widget_creation` defaults to False) against
+    # upstream `.flutter.koutline` summaries (without staging upstream
+    # `.flutter.kmod` or transitive `.dart` sources) and links with
+    # `DartKernelLink` against `.flutter.kmod`, emitting no whole-program
     # `FlutterKernelCompile`.
     kernel_action = _find_action(env, ["DartKernel"])
+    asserts.false(env, "--track-widget-creation" in kernel_action.argv, "flutter_test DartKernel must not track widget creation by default")
     kernel_inputs = _input_paths(kernel_action)
     _assert_some_path_contains(
         env,
@@ -522,7 +524,7 @@ _inspect_analyze_actions_aspect = aspect(
 )
 
 def _dart_toolchain_inputs_test_impl(ctx):
-    """Bundled `dart_toolchain` stages `compile_files` for compile and `analyze_files` for analysis."""
+    """Bundled `dart_toolchain` stages `compile_files` for compile, `dartaotruntime` + SDK summary for AOT analysis, and `analyze_files` for `DartFix`."""
     env = analysistest.begin(ctx)
     target = analysistest.target_under_test(env)
     all_actions = target[_InspectActionsInfo].actions
@@ -563,8 +565,8 @@ def _dart_toolchain_inputs_test_impl(ctx):
         env,
         analyze_paths,
         [
-            "dart-sdk/bin/snapshots/analysis_server",
-            "dart-sdk/lib/core/",
+            "dart-sdk/bin/dartaotruntime",
+            "analyzer_sdk_summary.sum",
         ],
         "DartAnalyze",
     )
@@ -573,10 +575,40 @@ def _dart_toolchain_inputs_test_impl(ctx):
         analyze_paths,
         [
             "/patched-sdk/",
+            "dart-sdk/bin/snapshots/analysis_server",
+            "dart-sdk/bin/snapshots/dart2wasm",
+            "dart-sdk/bin/utils/wasm-opt",
+            "dart-sdk/lib/core/",
+        ],
+        "DartAnalyze",
+    )
+
+    fix_found = [a for a in all_actions if a.mnemonic == "DartFix"]
+    asserts.equals(
+        env,
+        1,
+        len(fix_found),
+        "expected one DartFix action, got %s" % [a.mnemonic for a in all_actions],
+    )
+    fix_paths = _input_paths(fix_found[0] if fix_found else None)
+    _assert_some_path_contains(
+        env,
+        fix_paths,
+        [
+            "dart-sdk/bin/snapshots/analysis_server",
+            "dart-sdk/lib/core/",
+        ],
+        "DartFix",
+    )
+    _assert_no_path_contains(
+        env,
+        fix_paths,
+        [
+            "/patched-sdk/",
             "dart-sdk/bin/snapshots/dart2wasm",
             "dart-sdk/bin/utils/wasm-opt",
         ],
-        "DartAnalyze",
+        "DartFix",
     )
     return analysistest.end(env)
 
@@ -890,6 +922,9 @@ _web_inputs_test = analysistest.make(_web_inputs_test_impl, config_settings = _O
 _pub_runfiles_test = analysistest.make(_pub_runfiles_test_impl)
 _dart_toolchain_inputs_test = analysistest.make(
     _dart_toolchain_inputs_test_impl,
+    config_settings = {
+        str(Label("@rules_dart//dart:analyzer_fix_outputs")): True,
+    },
     extra_target_under_test_aspects = [_inspect_analyze_actions_aspect],
 )
 _reverse_toolchain_flutter_test = analysistest.make(

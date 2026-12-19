@@ -1,0 +1,12 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_plugin")
+
+# A native Windows plugin, metadata only: the registrant check reads its
+# `plugin_class`, and the stale registrant never calls it, so nothing links it.
+flutter_plugin(
+    name = "native_greeter",
+    package_name = "native_greeter",
+    platforms = ["windows"],
+    plugin_class = "NativeGreeterPluginCApi",
+    tags = ["manual"],
+    visibility = ["//stale_registrant:__pkg__"],
+)

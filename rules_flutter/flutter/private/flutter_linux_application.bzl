@@ -21,14 +21,20 @@ output directory:
         icudtl.dat
 """
 
+load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
 load("//flutter/private:cc_runner_compile.bzl", "compile_and_link_runner", "make_runner_engine", "make_runner_extras", "make_runner_flags")
-load("//flutter/private:common.bzl", "compute_desktop_bundle_copies", "make_desktop_bundle_artifacts", "make_desktop_bundle_libs", "resolve_exec_dart_vm", "resolve_flutter_sdk_info")
+load("//flutter/private:common.bzl", "compute_desktop_bundle_copies", "make_desktop_bundle_artifacts", "make_desktop_bundle_libs", "resolve_flutter_sdk_info")
+load("//flutter/private:desktop_beta.bzl", "REGISTRANT_CHECK_ATTRS", "desktop_beta_notice", "registrant_check", "shown_label")
+load("//flutter/private:desktop_launcher.bzl", "DESKTOP_LAUNCHER_ATTRS", "create_desktop_launcher")
 load("//flutter/private:engine_helpers.bzl", "find_engine_header_dir", "linux_multiarch_triple")
 
 visibility(["//flutter/..."])
 
 # GTK3 include subdirectories within the Chromium sysroot.
+# Never add bare `usr/include`: that would put the sysroot's libc headers on
+# the search path alongside the cc toolchain's own libc. X11 headers are staged
+# separately under `x11_include/X11` by `flutter_linux_sysroot_repo.bzl`.
 _GTK3_INCLUDE_SUBDIRS = [
     "usr/include/gtk-3.0",
     "usr/include/glib-2.0",
@@ -48,6 +54,7 @@ _GTK3_INCLUDE_SUBDIRS = [
     "usr/include/libpng16",
     "usr/include/libmount",
     "usr/include/blkid",
+    "x11_include",
 ]
 
 # GTK3 shared libraries the runner links against, by file name within the
@@ -174,20 +181,9 @@ def _flutter_linux_runner_lib_impl(ctx):
     # dependency graph. The runner compiles them in the same cc_common.compile()
     # pass as its own sources so the registrant's
     # `<plugin>_register_with_registrar` symbols resolve at link time.
-    plugin_srcs = []
-    plugin_hdrs = []
-    plugin_include_dirs = []
-    if ctx.attr.application:
-        # lint-allow: depset-flatten terminal: the application's plugin source bundles, bounded by its plugins
-        for entry in ctx.attr.application[FlutterApplicationInfo].linux_plugin_libraries.to_list():
-            # lint-allow: depset-flatten terminal: one plugin's own sources, headers or include dirs
-            plugin_srcs.extend(entry.srcs.to_list())
-
-            # lint-allow: depset-flatten terminal: one plugin's own sources, headers or include dirs
-            plugin_hdrs.extend(entry.hdrs.to_list())
-
-            # lint-allow: depset-flatten terminal: one plugin's own sources, headers or include dirs
-            plugin_include_dirs.extend(entry.include_dirs.to_list())
+    plugins = (
+        collect_linux_plugin_inputs(ctx.attr.application[FlutterApplicationInfo].linux_plugin_libraries) if ctx.attr.application else linux_plugin_inputs([])
+    )
 
     runner_binary = compile_linux_runner(
         ctx,
@@ -197,13 +193,34 @@ def _flutter_linux_runner_lib_impl(ctx):
         runner = linux_runner_inputs(runner_srcs, runner_hdrs),
         registrant = linux_registrant_inputs(registrant_srcs, registrant_hdrs),
         target_arch = flutter_sdk_info.target_arch,
-        plugins = linux_plugin_inputs(plugin_srcs, plugin_hdrs, plugin_include_dirs),
+        plugins = plugins,
     )
 
-    return [DefaultInfo(
-        files = depset([runner_binary]),
-        executable = runner_binary,
-    )]
+    return [
+        DefaultInfo(
+            files = depset([runner_binary]),
+            executable = runner_binary,
+        ),
+        OutputGroupInfo(_validation = depset(registrant_check(ctx, registrant_srcs, "linux"))),
+    ]
+
+def linux_engine_runtime_files(engine_files):
+    """Filters Linux engine files to runtime shared libraries (`.so` / `.so.*`).
+
+    Excludes C headers (`flutter_linux/*.h`) and non-library files so only
+    runtime libraries are staged into `lib/` and passed as bundle inputs.
+
+    Args:
+        engine_files: List of Files from the Linux engine target.
+
+    Returns:
+        List of runtime shared library Files.
+    """
+    return [
+        f
+        for f in engine_files
+        if f.basename.endswith(".so") or ".so." in f.basename
+    ]
 
 def _find_linux_engine_so(engine_files):
     """Separates the engine shared library from its headers."""
@@ -220,10 +237,23 @@ def _find_linux_engine_so(engine_files):
              "engine archive may have changed its layout.")
     return engine_so, header_files
 
-def _linux_sysroot_flags(linux_sysroot, target_arch):
-    """Computes GTK3 include dirs, link flags, libraries and sysroot files.
+def _is_sysroot_compile_input(f):
+    """Returns True for sysroot headers/includes, False for link libraries/scripts."""
+    path = "/" + f.path
+    return "/include/" in path or "/x11_include/" in path or f.basename.endswith((".h", ".hpp", ".hh", ".inc"))
+
+def linux_sysroot_flags(linux_sysroot, target_arch):
+    """Computes GTK3 include dirs, link flags, libraries and split sysroot inputs.
 
     The sysroot is mandatory — there is no fallback to system headers.
+
+    Args:
+        linux_sysroot: The Chromium sysroot target (`DefaultInfo` files).
+        target_arch: Target architecture string (`"x64"`, `"arm64"`, or empty to infer).
+
+    Returns:
+        A struct with `system_include_dirs`, `sysroot_link_flags`, `gtk_libs`,
+        `compile_headers`, and `link_libs`.
     """
     if not linux_sysroot:
         fail("linux_sysroot is required for Linux runner compilation. " +
@@ -233,14 +263,13 @@ def _linux_sysroot_flags(linux_sysroot, target_arch):
     # lint-allow: depset-flatten the sysroot's own files, not a Dart closure
     sysroot_files = linux_sysroot[DefaultInfo].files.to_list()
 
-    # Determine sysroot root path from the first file.
+    # Determine sysroot root path from any file under `/usr/`.
     sysroot_root = ""
-    if sysroot_files:
-        # Files are at paths like <repo>/usr/include/...; find the root.
-        first = sysroot_files[0].path
-        usr_idx = first.find("/usr/")
+    for f in sysroot_files:
+        usr_idx = f.path.find("/usr/")
         if usr_idx >= 0:
-            sysroot_root = first[:usr_idx]
+            sysroot_root = f.path[:usr_idx]
+            break
 
     # Determine multiarch triple from target architecture.
     # For native builds target_arch may be empty; infer from the sysroot paths.
@@ -264,14 +293,18 @@ def _linux_sysroot_flags(linux_sysroot, target_arch):
     system_include_dirs.append(sysroot_root + "/usr/lib/" + triple + "/glib-2.0/include")
     system_include_dirs.append(sysroot_root + "/usr/lib/" + triple + "/dbus-1.0/include")
 
+    compile_headers = [f for f in sysroot_files if _is_sysroot_compile_input(f)]
+    link_libs = [f for f in sysroot_files if not _is_sysroot_compile_input(f)]
+
     # GTK3 libraries, selected as files from the sysroot filegroup and handed to
     # the linker as explicit inputs (see _GTK3_LIB_FILES for why not `-L`/`-l`).
-    gtk3 = gtk3_sysroot_link_inputs(sysroot_files, sysroot_root + "/usr/lib/" + triple)
+    gtk3 = gtk3_sysroot_link_inputs(link_libs, sysroot_root + "/usr/lib/" + triple)
     return struct(
         system_include_dirs = system_include_dirs,
         sysroot_link_flags = gtk3.link_flags,
         gtk_libs = gtk3.libs,
-        sysroot_files = sysroot_files,
+        compile_headers = compile_headers,
+        link_libs = link_libs,
     )
 
 def _append_header_include_dirs(extra_compile, seen, headers):
@@ -282,11 +315,18 @@ def _append_header_include_dirs(extra_compile, seen, headers):
             seen[d] = True
             extra_compile.append("-I" + d)
 
-def _linux_runner_include_flags(runner_hdrs, registrant_hdrs, plugin_hdrs, plugin_srcs, plugin_include_dirs):
+def _linux_runner_include_flags(
+        runner_hdrs,
+        registrant_hdrs,
+        plugin_hdrs,
+        plugin_srcs,
+        plugin_include_dirs,
+        plugin_resolved_include_dirs = []):
     """Builds `-I` flags for registrant, runner and plugin headers.
 
-    Each plugin's package root is computed from one of its source files;
-    plugin-supplied include_dirs (e.g. "linux/include") are appended to it.
+    Prefers pre-resolved package-root include directories from each plugin
+    entry's `label`, while still supporting fallback relative `include_dirs`
+    resolved against plugin package roots inferred from `/linux/` source paths.
     """
     extra_compile = []
     seen = {}
@@ -305,6 +345,10 @@ def _linux_runner_include_flags(runner_hdrs, registrant_hdrs, plugin_hdrs, plugi
                 extra_compile.append("-I" + grandparent)
     _append_header_include_dirs(extra_compile, seen, runner_hdrs)
     _append_header_include_dirs(extra_compile, seen, plugin_hdrs)
+    for full in plugin_resolved_include_dirs:
+        if full not in seen:
+            seen[full] = True
+            extra_compile.append("-I" + full)
     plugin_pkg_roots = {}
     for f in plugin_srcs:
         path = f.path
@@ -351,7 +395,7 @@ def linux_registrant_inputs(srcs, hdrs = []):
     """
     return struct(srcs = srcs, hdrs = hdrs)
 
-def linux_plugin_inputs(srcs, hdrs = [], include_dirs = []):
+def linux_plugin_inputs(srcs, hdrs = [], include_dirs = [], cc_infos = [], resolved_include_dirs = []):
     """Builds the `plugins` struct `compile_linux_runner` reads.
 
     Args:
@@ -359,11 +403,90 @@ def linux_plugin_inputs(srcs, hdrs = [], include_dirs = []):
         hdrs: Header files contributed by native plugins. Defaults to an empty list.
         include_dirs: Include directories, relative to each plugin package root, added as `-I` flags.
             Defaults to an empty list.
+        cc_infos: `CcInfo` providers from plugin `deps`, folded into compile and link.
+            Defaults to an empty list.
+        resolved_include_dirs: Include directories already resolved to execroot
+            paths from each plugin target's `label`. Defaults to an empty list.
 
     Returns:
-        A struct with `srcs`, `hdrs` and `include_dirs` fields.
+        A struct with `srcs`, `hdrs`, `include_dirs`, `cc_infos`, and
+        `resolved_include_dirs` fields.
     """
-    return struct(srcs = srcs, hdrs = hdrs, include_dirs = include_dirs)
+    return struct(
+        srcs = srcs,
+        hdrs = hdrs,
+        include_dirs = include_dirs,
+        cc_infos = cc_infos,
+        resolved_include_dirs = resolved_include_dirs,
+    )
+
+def _resolve_entry_include_dirs(entry):
+    """Resolves `entry.include_dirs` against `entry.label`'s package root."""
+    pkg_parts = []
+    if entry.label.workspace_root:
+        pkg_parts.append(entry.label.workspace_root)
+    if entry.label.package:
+        pkg_parts.append(entry.label.package)
+    pkg_root = "/".join(pkg_parts)
+    resolved = []
+
+    # lint-allow: depset-flatten terminal: one plugin's own sources, headers or include dirs
+    for raw_inc in entry.include_dirs.to_list():
+        inc = raw_inc.strip("/")
+        if inc in ("", "."):
+            resolved.append(pkg_root if pkg_root else ".")
+        else:
+            resolved.append((pkg_root + "/" + inc) if pkg_root else inc)
+    return resolved
+
+def collect_linux_plugin_inputs(linux_plugin_libraries):
+    """Collects plugin sources, headers, include dirs, and `CcInfo`s; fails on `unsupported`.
+
+    Args:
+        linux_plugin_libraries: `depset` of `FlutterInfo.linux_plugin_libraries` structs.
+
+    Returns:
+        A `linux_plugin_inputs(...)` struct for `compile_linux_runner`.
+    """
+    plugin_srcs = []
+    plugin_hdrs = []
+    plugin_include_dirs = []
+    plugin_resolved_include_dirs = []
+    plugin_cc_infos = []
+    plugin_unsupported = []
+
+    # lint-allow: depset-flatten terminal: the application's plugin source bundles, bounded by its plugins
+    for entry in linux_plugin_libraries.to_list():
+        for msg in getattr(entry, "unsupported", ()):
+            if msg not in plugin_unsupported:
+                plugin_unsupported.append(msg)
+
+        # lint-allow: depset-flatten terminal: one plugin's own sources, headers or include dirs
+        plugin_srcs.extend(entry.srcs.to_list())
+
+        # lint-allow: depset-flatten terminal: one plugin's own sources, headers or include dirs
+        plugin_hdrs.extend(entry.hdrs.to_list())
+
+        if getattr(entry, "label", None) != None:
+            plugin_resolved_include_dirs.extend(_resolve_entry_include_dirs(entry))
+        else:
+            # lint-allow: depset-flatten terminal: one plugin's own sources, headers or include dirs
+            plugin_include_dirs.extend(entry.include_dirs.to_list())
+
+        cc_info = getattr(entry, "cc_info", None)
+        if cc_info != None:
+            plugin_cc_infos.append(cc_info)
+
+    if plugin_unsupported:
+        fail("\n".join(plugin_unsupported))
+
+    return linux_plugin_inputs(
+        plugin_srcs,
+        plugin_hdrs,
+        plugin_include_dirs,
+        plugin_cc_infos,
+        resolved_include_dirs = plugin_resolved_include_dirs,
+    )
 
 def compile_linux_runner(
         ctx,
@@ -404,11 +527,10 @@ def compile_linux_runner(
     additional_srcs = list(registrant.srcs)
 
     # Compute GTK3 include/link flags from the hermetic Chromium sysroot.
-    sysroot = _linux_sysroot_flags(linux_sysroot, target_arch)
+    sysroot = linux_sysroot_flags(linux_sysroot, target_arch)
     system_include_dirs = sysroot.system_include_dirs
     sysroot_link_flags = sysroot.sysroot_link_flags
     gtk_libs = sysroot.gtk_libs
-    sysroot_files = sysroot.sysroot_files
 
     # Include registrant headers and runner headers as additional inputs so
     # #include directives resolve.  Also add their directories to the include
@@ -420,6 +542,7 @@ def compile_linux_runner(
         plugins.hdrs,
         plugins.srcs,
         plugins.include_dirs,
+        getattr(plugins, "resolved_include_dirs", ()),
     )
 
     return compile_and_link_runner(
@@ -432,16 +555,33 @@ def compile_linux_runner(
             include_dir = header_dir,
         ),
         flags = make_runner_flags(
-            compile_flags = extra_compile,
-            link_flags = sysroot_link_flags + ["-Wl,-rpath,$ORIGIN/lib"],
+            compile_flags = extra_compile + ["-fPIE"],
+            link_flags = sysroot_link_flags + [
+                "-pie",
+                "-Wl,--build-id=sha1",
+                # Chromium sysroot `.so` files are stripped ELF stubs (no
+                # code/data sections, out-of-range st_shndx) and `libglib-2.0.so`
+                # references `libpcre.so.3` in `lib/<triple>` alongside Debian's
+                # glibc. `lld` defaults to `--allow-shlib-undefined` for
+                # executables, whereas GNU `ld.bfd` defaults to
+                # `--no-allow-shlib-undefined` and rejects versioned `OBJECT`
+                # symbols such as `ffi_type_uint32@LIBFFI_BASE_7.0` in the
+                # stripped `libffi.so.7` stub. Undefined symbols in the runner's
+                # own object files are still rejected.
+                "-Wl,--allow-shlib-undefined",
+                "-Wl,-rpath,$ORIGIN/lib",
+            ],
             defines = defines,
         ),
         extras = make_runner_extras(
             additional_srcs = additional_srcs + plugins.srcs,
             system_libraries = gtk_libs,
             system_include_dirs = system_include_dirs,
-            additional_inputs = sysroot_files,
+            compile_inputs = sysroot.compile_headers,
+            link_inputs = sysroot.link_libs,
+            cc_infos = getattr(plugins, "cc_infos", []),
         ),
+        link_libraries_by_path = True,
     )
 
 flutter_linux_runner_lib = rule(
@@ -489,14 +629,17 @@ flutter_linux_runner_lib = rule(
             default = "@bazel_tools//tools/cpp:current_cc_toolchain",
             doc = "C++ toolchain used to compile and link the runner.",
         ),
-    },
+    } | REGISTRANT_CHECK_ATTRS,
     fragments = ["cpp"],
     toolchains = [
         "@bazel_tools//tools/cpp:toolchain_type",
         "@rules_flutter//flutter:toolchain_type",
         config_common.toolchain_type("@rules_flutter//flutter/private:desktop_engine_toolchain_type", mandatory = False),
+        config_common.toolchain_type("@rules_dart//dart:exec_tools_toolchain_type", mandatory = False),
     ],
-    doc = "Compiles a GTK Linux runner binary from C++ sources with engine and registrant.",
+    doc = "Compiles a GTK Linux runner binary from C++ sources with engine and registrant. " +
+          "A registrant that is a source file (from `flutter pub get`) must register every native " +
+          "plugin of `application`, or the build fails; `--features=-flutter_registrant_check` turns this off.",
 )
 
 # =============================================================================
@@ -507,9 +650,10 @@ def _flutter_linux_bundle_impl(ctx):
     app_info = ctx.attr.application[FlutterApplicationInfo]
     flutter_assets = app_info.flutter_assets
     icu_data = app_info.icu_data
-    native_libs = list(app_info.native_libs)
-    code_asset_dirs = app_info.bundled_code_assets
-    is_debug = app_info.is_debug
+    code_assets = app_info.bundled_code_assets
+    native_libs = list(app_info.native_libs) + code_assets.libraries
+    code_asset_dirs = [code_assets.directory] if code_assets.directory else []
+    is_debug = app_info.mode == "debug"
 
     flutter_sdk_info = resolve_flutter_sdk_info(ctx)
 
@@ -530,6 +674,7 @@ def _flutter_linux_bundle_impl(ctx):
 
     # lint-allow: depset-flatten the engine's own files (SDK), not a Dart closure
     engine_files = flutter_sdk_info.engine_library[DefaultInfo].files.to_list()
+    engine_runtime_files = linux_engine_runtime_files(engine_files)
 
     # Build the bundle config JSON for the Dart bundler tool. Both
     # `native_libs` (the legacy FFI cc_library outputs) and the libraries of
@@ -544,7 +689,7 @@ def _flutter_linux_bundle_impl(ctx):
             icu_data_path = icu_data.path,
         ),
         libs = make_desktop_bundle_libs(
-            engine_basenames = [(f.path, f.basename) for f in engine_files],
+            engine_basenames = [(f.path, f.basename) for f in engine_runtime_files],
             native_basenames = [(lib.path, lib.basename) for lib in native_libs],
         ),
     )
@@ -580,54 +725,67 @@ def _flutter_linux_bundle_impl(ctx):
     config_file = ctx.actions.declare_file(ctx.label.name + "_bundle_config.json")
     ctx.actions.write(config_file, json.encode(config))
 
-    inputs = [config_file, flutter_assets, icu_data, runner_binary] + extra_inputs + native_libs + code_asset_dirs + engine_files
+    inputs = [config_file, flutter_assets, icu_data, runner_binary] + extra_inputs + native_libs + code_asset_dirs + engine_runtime_files
 
-    dart_exe, dart_vm_files = resolve_exec_dart_vm(ctx, flutter_sdk_info)
     ctx.actions.run(
-        executable = dart_exe,
+        executable = ctx.executable._bundle_tool,
         arguments = [
-            ctx.executable._bundle_tool.path,
             "--config",
             config_file.path,
         ],
-        inputs = depset(
-            direct = inputs + [ctx.executable._bundle_tool],
-            transitive = [dart_vm_files],
-        ),
+        inputs = inputs,
         outputs = [bundle_dir],
         mnemonic = "FlutterLinuxBundle",
         progress_message = "Bundling Linux app %s" % ctx.label,
-        toolchain = "@rules_dart//dart:exec_tools_toolchain_type",
+        toolchain = None,
     )
 
-    return [DefaultInfo(files = depset([bundle_dir]))]
+    if ctx.attr._desktop_beta_notice[BuildSettingInfo].value:
+        # buildifier: disable=print
+        print(desktop_beta_notice(shown_label(ctx.label), "linux", app_name, app_info.plugins))
+
+    launcher_info = create_desktop_launcher(ctx, bundle_dir, app_name, "linux")
+
+    return [DefaultInfo(
+        files = depset([bundle_dir]),
+        executable = launcher_info.executable,
+        runfiles = launcher_info.runfiles,
+    )]
 
 flutter_linux_bundle_rule = rule(
     implementation = _flutter_linux_bundle_impl,
-    attrs = {
-        "application": attr.label(
-            doc = "A flutter_application target providing the compiled artifacts.",
-            mandatory = True,
-            providers = [FlutterApplicationInfo],
-        ),
-        "runner": attr.label(
-            doc = "A pre-compiled runner executable (from flutter_linux_runner_lib_gen or cc_binary).",
-            mandatory = True,
-        ),
-        "app_name": attr.string(
-            doc = "Name of the application binary and bundle directory (defaults to target name). The bundle directory sits under a directory named after the target, `<target name>/<app_name>`, so bundles in one package may share an `app_name`.",
-        ),
-        "_bundle_tool": attr.label(
-            default = Label("//flutter/private/tools:bundle_app"),
-            executable = True,
-            cfg = "exec",
-            doc = "Bundler binary assembling the Linux application directory.",
-        ),
-    },
+    executable = True,
+    attrs = dict(
+        {
+            "application": attr.label(
+                doc = "A flutter_application target providing the compiled artifacts.",
+                mandatory = True,
+                providers = [FlutterApplicationInfo],
+            ),
+            "runner": attr.label(
+                doc = "A pre-compiled runner executable (from flutter_linux_runner_lib_gen or cc_binary).",
+                mandatory = True,
+            ),
+            "app_name": attr.string(
+                doc = "Name of the application binary and bundle directory (defaults to target name). The bundle directory sits under a directory named after the target, `<target name>/<app_name>`, so bundles in one package may share an `app_name`.",
+            ),
+            "_bundle_tool": attr.label(
+                default = Label("//flutter/private/tools:bundle_app"),
+                executable = True,
+                cfg = "exec",
+                doc = "Bundler binary assembling the Linux application directory.",
+            ),
+            "_desktop_beta_notice": attr.label(
+                default = Label("//flutter:desktop_beta_notice"),
+                providers = [BuildSettingInfo],
+                doc = "Whether to print the notice that Linux apps are beta.",
+            ),
+        },
+        **DESKTOP_LAUNCHER_ATTRS
+    ),
     toolchains = [
         "@rules_flutter//flutter:toolchain_type",
         config_common.toolchain_type("@rules_flutter//flutter/private:desktop_engine_toolchain_type", mandatory = False),
-        config_common.toolchain_type("@rules_dart//dart:exec_tools_toolchain_type", mandatory = False),
     ],
     doc = "Assembles a Linux application directory from a pre-compiled runner and flutter_application artifacts.",
 )

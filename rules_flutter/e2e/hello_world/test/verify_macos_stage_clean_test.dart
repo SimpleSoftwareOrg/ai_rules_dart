@@ -1,12 +1,12 @@
 /// macOS rebuild guard: a local rebuild must not ship a deleted asset.
 ///
-/// The `FlutterMacOSFramework` action writes `App.framework` into a staging
-/// directory beside its zip. When the action runs under a local strategy that
-/// directory survives between builds, so an assemble step that only adds and
-/// overwrites would keep files from the previous run in the new zip.
+/// The `FlutterMacOSFramework` action writes `App.framework.zip` straight from
+/// its inputs (it once assembled the framework in a staging directory beside
+/// the zip, which survived between local builds). Under a local strategy
+/// nothing but the current inputs may reach the new zip.
 ///
 /// This test drives real builds of `//:hello_world_macos` on macOS. It builds
-/// once with the framework action local (so the stage is populated), deletes
+/// once with the framework action local, deletes
 /// `assets/stage_clean.txt` (declared through a glob in `BUILD.bazel`, so the
 /// file becomes undeclared without editing the build file), rebuilds with the
 /// framework action local again, and asserts the removed asset is absent from
@@ -33,8 +33,8 @@ import 'bazel_client.dart';
 /// The asset the test removes between the two builds.
 const _assetRelPath = 'assets/stage_clean.txt';
 
-/// Runs only the framework action unsandboxed, so its staging directory is
-/// the real output directory and survives the next build.
+/// Runs only the framework action unsandboxed, so what it leaves in the output
+/// directory survives the next build.
 const _localFramework = '--strategy=FlutterMacOSFramework=local';
 
 /// The teardown steps that release the private output base.
@@ -124,7 +124,12 @@ void _extractZip(String zipPath, Directory dest, String step) {
 
 /// Builds `//:hello_world_macos` with only the framework action local.
 void _buildMacosApp(String root, String outputBase, String step) {
-  const args = ['build', '//:hello_world_macos', _localFramework];
+  final args = [
+    'build',
+    '//:hello_world_macos',
+    _localFramework,
+    ...macosTempItemsWritableArgs(outputBase, step: step),
+  ];
   _expectOk(_bazel(root, outputBase, args, step), step);
 }
 

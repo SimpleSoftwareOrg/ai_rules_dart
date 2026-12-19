@@ -1,4 +1,5 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options", "dart_binary", "dart_test")
 load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_library")
 load(
@@ -21,6 +22,42 @@ flutter_application(
     deps = [
         "@deps//:flutter",
     ],
+)
+
+flutter_application(
+    name = "app_flutter_release",
+    main = "lib/main.dart",
+    obfuscate = True,
+    pub_packages = "@deps//packages",
+    split_debug_info = True,
+    deps = [
+        "@deps//:flutter",
+    ],
+)
+
+filegroup(
+    name = "app_release_debug_info",
+    srcs = [":app_flutter_release"],
+    output_group = "debug_info",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+filegroup(
+    name = "app_release_obfuscation_map",
+    srcs = [":app_flutter_release"],
+    output_group = "obfuscation_map",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+dart_test(
+    name = "verify_linux_release_symbols_test",
+    size = "small",
+    data = [
+        ":app_release_debug_info",
+        ":app_release_obfuscation_map",
+    ],
+    main = "test/verify_linux_release_symbols_test.dart",
+    target_compatible_with = ["@platforms//os:linux"],
 )
 
 # The app again, over a pure-Dart plugin with `dartPluginClass`, so its debug
@@ -127,6 +164,33 @@ dart_test(
     target_compatible_with = ["@platforms//os:linux"],
 )
 
+cc_binary(
+    name = "run_smoke_runner",
+    srcs = ["test/smoke_runner.cc"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+flutter_linux_bundle(
+    name = "run_smoke_app",
+    app_name = "Smoke App",
+    application = ":app_flutter",
+    args = ["--from-args-attr"],
+    runner = ":run_smoke_runner",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+dart_test(
+    name = "verify_bazel_run_test",
+    size = "small",
+    data = [
+        ":app",
+        ":app_bazel_runner",
+        ":run_smoke_app",
+    ],
+    main = "test/verify_bazel_run_test.dart",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
 # The modular debug kernel of the registrant app, built under `-c dbg`.
 debug_kernel(
     name = "app_debug_kernel",
@@ -135,15 +199,34 @@ debug_kernel(
     target_compatible_with = ["@platforms//os:linux"],
 )
 
+# The same debug kernel with `@rules_flutter//flutter:embed_sources=false`:
+# dependency modules omit source text while the entry keeps its own.
+debug_kernel(
+    name = "app_debug_kernel_no_sources",
+    app = ":app_flutter_registrant",
+    embed_sources = False,
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
 # Kernel consistency: the linked modular debug kernel holds no two disagreeing
-# Source entries for one URI, and the pinned SDK `dart` VM loads it past
-# `kernel_loader`. #421 shipped a kernel that failed both on a Linux build no
-# test ever loaded into a VM.
+# Source entries for one URI, embeds source text for package:flutter and
+# dependencies by default (and omits non-entry source text when
+# embed_sources=false), and the pinned SDK `dart` VM loads it past
+# `kernel_loader`. #421 shipped a kernel where the module strip had emptied the
+# text of `org-dartlang-sdk:` entries while the link kept the platform
+# dill's copies.
 dart_test(
     name = "kernel_consistency_test",
     size = "medium",
-    data = [":app_debug_kernel"],
-    env = {"APP_DILL": "$(rlocationpath :app_debug_kernel)"},
+    data = [
+        ":app_debug_kernel",
+        ":app_debug_kernel_no_sources",
+    ],
+    env = {
+        "APP_DILL": "$(rlocationpath :app_debug_kernel)",
+        "NO_SOURCES_DILL": "$(rlocationpath :app_debug_kernel_no_sources)",
+    },
     main = "test/kernel_consistency_test.dart",
     target_compatible_with = ["@platforms//os:linux"],
 )

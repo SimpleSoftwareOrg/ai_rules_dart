@@ -47,7 +47,15 @@ def _slice_binary(ctx, xcframework):
         for entry in sorted(slice_dir.readdir(), key = lambda p: p.basename):
             name = entry.basename
             if name.endswith(".framework"):
-                return entry.get_child(name[:-len(".framework")])
+                stem = name[:-len(".framework")]
+                binary = entry.get_child(stem)
+                if binary.exists:
+                    return binary
+                for sub in (("Versions", "Current", stem), ("Versions", "A", stem)):
+                    alt = entry.get_child(*sub)
+                    if alt.exists:
+                        return alt
+                return binary
             if name.endswith(".a") or name.endswith(".dylib"):
                 return entry
     return None
@@ -82,7 +90,7 @@ def _impl(ctx):
     kind = swiftpm_binary_linkage(read(0), read)
     if kind.error:
         fail("SwiftPM package {identity}: binary target {target}: {path} is {error}.".format(identity = repr(identity), target = repr(target), path = binary, error = kind.error))
-    ctx.file("BUILD.bazel", swiftpm_binary_build(identity, target, picked.path, kind.linkage))
+    ctx.file("BUILD.bazel", swiftpm_binary_build(identity, target, picked.path, kind.linkage, version_checks = ctx.attr.version_checks))
     return ctx.repo_metadata(reproducible = True)
 
 swiftpm_binary_target = repository_rule(
@@ -93,5 +101,6 @@ swiftpm_binary_target = repository_rule(
         "identity": attr.string(mandatory = True, doc = "The SwiftPM identity of the package."),
         "target": attr.string(mandatory = True, doc = "The binary target's name."),
         "url": attr.string(mandatory = True, doc = "The zip's URL."),
+        "version_checks": attr.string_list(doc = "Analysis-time Swift version check labels for the models that reach this target."),
     },
 )

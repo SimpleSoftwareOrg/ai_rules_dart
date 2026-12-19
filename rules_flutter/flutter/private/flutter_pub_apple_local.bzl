@@ -8,12 +8,12 @@ the pub spoke used to build only the one target whose directory matched
 `Sources/<pkg>`, so the others were never compiled.
 
 This file walks the plugin manifest's library products and same-package
-target dependencies, then renders one library per reached target. The
-primary library depends on those libraries on the `rules_apple` backend;
-on `xtool` their files join the one xtool library, matching xtool's
-single-module compile. The walk keeps the manifest's target settings so
-`.headerSearchPath`, `.define`, `exclude:` and `publicHeadersPath:` reach
-the generated libraries exactly as they do for a hub SwiftPM package.
+target dependencies, then renders one library per reached target, and
+translates the primary target's own settings onto the primary library. The
+primary library depends on those libraries. The walk keeps the manifest's
+target settings so `.headerSearchPath`, `.define`, `exclude:` and
+`publicHeadersPath:` reach the generated libraries exactly as they do for a
+hub SwiftPM package.
 """
 
 load(":flutter_apple_plugin_defines.bzl", "dedupe_plugin_defines")
@@ -21,6 +21,7 @@ load(
     ":flutter_pub_apple.bzl",
     "apple_refused",
     "detect_apple_swiftpm_deps",
+    "keep_apple_own_ios_library",
     "with_apple_swiftpm_deps",
 )
 load(":flutter_pub_apple_byname.bzl", "apple_swiftpm_names_product", "apple_swiftpm_nonprimary_product_error")
@@ -30,6 +31,7 @@ load(
     "local_library_name",
     "local_missing_dir_error",
     "local_settings_bundle",
+    "primary_settings_attrs",
     _render_local_target_blocks = "render_local_target_blocks",
     _with_apple_local_targets = "with_apple_local_targets",
 )
@@ -38,10 +40,10 @@ load(":flutter_pub_walk.bzl", "PUB_WALK_BOUND", "has_files_bound_error")
 load(":podspec_read.bzl", "splice_apple_podspec_link_settings", "with_apple_podspecs")
 load(":podspec_read_xcconfig.bzl", "active_podspec_defines")
 load(":starlark_literal.bzl", "starlark_string_literal")
-load(":swiftpm_manifest.bzl", "parse_swiftpm_package")
+load(":swiftpm_manifest.bzl", "parse_swiftpm_package", "swiftpm_env_set_error")
 load(":swiftpm_manifest_lex.bzl", "lex_swiftpm_manifest", "swiftpm_first_content_line")
 load(":swiftpm_package.bzl", "swiftpm_is_code_file", "swiftpm_select_target_files")
-load(":swiftpm_translate.bzl", "swiftpm_c99name")
+load(":swiftpm_translate.bzl", "swiftpm_c99name", "swiftpm_is_model_label")
 
 visibility(["//flutter/..."])
 
@@ -534,12 +536,12 @@ def render_local_target_blocks(plugin, platform, targets, files_by_target, plugi
         platform: `"ios"` or `"macos"`.
         targets: The `plugin_local_targets(...).targets` list.
         files_by_target: Dict of target name to the selector's result.
-        plugin_defines: The plugin's `ios_plugin_defines` entries.
+        plugin_defines: The plugin's `apple_plugin_defines` entries.
         product_labels: The SwiftPM product labels the primary target links, which every
             reached sibling gets too.
 
     Returns:
-        `struct(ok, error, text, labels, xtool_files)`.
+        `struct(ok, error, text, labels)`.
     """
     return _render_local_target_blocks(plugin, platform, targets, files_by_target, plugin_defines, product_labels)
 
@@ -560,6 +562,24 @@ def _local_other_source_dirs(ctx, manifest_dir, primary_dir):
     primary = str(ctx.path(primary_dir))
     return [str(e) for e in sources.readdir() if e.is_dir and str(e) != primary]
 
+def _primary_is_swift(ctx, plugin, primary_dir):
+    """Whether the primary target's sources are Swift (it has `.swift` files and no `.m`/`.mm`).
+
+    Args:
+        ctx: The spoke's repository context.
+        plugin: The pub plugin name, for the bound failure.
+        primary_dir: The primary target's package-relative directory.
+
+    Returns:
+        True for a Swift target, False for a C-family (or mixed) one.
+    """
+    swift = False
+    for path in _apple_local_read_tree(ctx, primary_dir, plugin).files:
+        if path.endswith(".m") or path.endswith(".mm"):
+            return False
+        swift = swift or path.endswith(".swift")
+    return swift
+
 def _detect_platform_local_targets(ctx, plugin, platform, srcs_dirs, podspec_defines, errors = None, product_labels = []):
     """Read and render one platform's plugin-local targets.
 
@@ -574,9 +594,10 @@ def _detect_platform_local_targets(ctx, plugin, platform, srcs_dirs, podspec_def
         product_labels: The SwiftPM product labels the primary target links.
 
     Returns:
-        `struct(ok, error, text, labels, xtool_files)`.
+        `struct(ok, error, text, labels, primary)`: `primary` holds the
+        `primary_settings_attrs` of the primary target.
     """
-    empty = struct(ok = True, error = "", text = "", labels = [], xtool_files = [])
+    empty = struct(ok = True, error = "", text = "", labels = [], primary = [])
     if not srcs_dirs:
         return empty
     user_defines = ctx.attr.plugin_defines if hasattr(ctx.attr, "plugin_defines") else []
@@ -599,11 +620,23 @@ def _detect_platform_local_targets(ctx, plugin, platform, srcs_dirs, podspec_def
         parsed = res.parsed
         if not parsed.ok:
             continue
+        env_error = swiftpm_env_set_error(plugin, parsed.model.env_reads, ctx, True)
+        if env_error:
+            apple_refused(errors, platform, env_error)
+            return empty
         locals = plugin_local_targets(plugin, parsed.model, manifest_dir, primary_dir, platform)
         if not locals.ok:
             apple_refused(errors, platform, locals.error)
             return empty
+        primary = struct(ok = True, error = "", attrs = [])
+        if locals.primary != None:
+            primary = primary_settings_attrs(plugin, locals.primary, primary_dir, _primary_is_swift(ctx, plugin, primary_dir))
+        if not primary.ok:
+            apple_refused(errors, platform, primary.error)
+            return empty
         if not locals.targets:
+            if primary.attrs:
+                return struct(ok = True, error = "", text = "", labels = [], primary = primary.attrs)
             continue
         files = local_target_files(ctx, plugin, locals.targets)
         if not files.ok:
@@ -620,7 +653,13 @@ def _detect_platform_local_targets(ctx, plugin, platform, srcs_dirs, podspec_def
         if not rendered.ok:
             apple_refused(errors, platform, rendered.error)
             return empty
-        return rendered
+        return struct(
+            ok = True,
+            error = "",
+            text = rendered.text,
+            labels = rendered.labels,
+            primary = primary.attrs,
+        )
     return empty
 
 def detect_apple_local_targets(ctx, plugin, apple, errors = None, product_labels = None):
@@ -639,7 +678,7 @@ def detect_apple_local_targets(ctx, plugin, apple, errors = None, product_labels
         `struct(macos, ios)`: each platform's rendered local targets.
     """
     if hasattr(ctx.attr, "plugin_native_deps") and ctx.attr.plugin_native_deps != None:
-        empty = struct(ok = True, error = "", text = "", labels = [], xtool_files = [])
+        empty = struct(ok = True, error = "", text = "", labels = [])
         return struct(macos = empty, ios = empty)
     return struct(
         macos = _detect_platform_local_targets(
@@ -727,6 +766,69 @@ def _apple_without(apple, refused):
         fields[platform + "_srcs"] = []
     return struct(**fields)
 
+def _has_ios_swiftpm_manifest(ctx, plugin):
+    """Whether the spoke ships an iOS or shared Darwin `Package.swift`."""
+    for manifest_dir in ("ios/" + plugin, "darwin/" + plugin):
+        if ctx.path(manifest_dir + "/Package.swift").exists:
+            return True
+    return False
+
+def _pods_only_swiftpm_error(plugin, pod_deps):
+    """The refusal when a `swiftpm_model` hub reaches a pods-only plugin with pod dependencies."""
+    return (
+        "it has no `Package.swift` and its podspec depends on {what} {pods}: " +
+        "pin its pods with `apple_model.pin(swiftpm_model = ...)` and `bazel run //:apple_pin`, " +
+        "and load `flutter_ios_app` from `@apple_model//:defs.bzl` (or map it with " +
+        "`flutter.pub(apple_plugin_deps = {{{plugin}: \"<label>\"}})`)."
+    ).format(
+        what = "pod" if len(pod_deps) == 1 else "pods",
+        pods = ", ".join(pod_deps),
+        plugin = repr(plugin),
+    )
+
+def _has_flutter_plugin_attr(tail, attr_name):
+    """Whether a `flutter_plugin(...)` call block already sets `attr_name`."""
+    call_attrs = tail.partition("\n)")[0]
+    for line in call_attrs.split("\n"):
+        stripped = line.lstrip()
+        if stripped.startswith(attr_name + " ") or stripped.startswith(attr_name + "="):
+            return True
+    return False
+
+def _with_ios_swiftpm_notice(content, plugin, hub_name):
+    """Wire a `flutter_ios_swiftpm_notice` target into the spoke's `flutter_plugin` `ios_libs`."""
+    for target_name in (plugin, "_flutter_info"):
+        marker = 'flutter_plugin(\n    name = "{name}",\n'.format(name = target_name)
+        head, sep, tail = content.partition(marker)
+        if not sep:
+            continue
+        if _has_flutter_plugin_attr(tail, "ios_libs"):
+            return content
+        attr = """    ios_libs = select({{
+        "@platforms//os:ios": [":_{name}__ios_swiftpm_notice"],
+        "@rules_flutter//flutter/private/settings:plugins_from_model_on": [],
+        "//conditions:default": [],
+    }}),
+""".format(name = plugin)
+        target = """
+flutter_ios_swiftpm_notice(
+    name = "_{name}__ios_swiftpm_notice",
+    hub_name = {hub_name},
+    plugin = {plugin},
+    tags = ["manual"],
+    visibility = ["//visibility:private"],
+)
+""".format(
+            name = plugin,
+            hub_name = starlark_string_literal(hub_name),
+            plugin = starlark_string_literal(plugin),
+        )
+        return (
+            'load("@rules_flutter//flutter/private:flutter_ios_swiftpm_notice.bzl", "flutter_ios_swiftpm_notice")\n' +
+            head + sep + attr + tail + target
+        )
+    return content
+
 def apply_apple_native_deps(ctx, plugin, apple, content):
     """Wire a plugin's podspec link settings, SwiftPM products and local targets into its BUILD.
 
@@ -751,22 +853,68 @@ def apply_apple_native_deps(ctx, plugin, apple, content):
         refusal = getattr(apple, platform + "_podspec_error", None)
         if refusal:
             apple_refused(errors, platform, refusal)
+    has_swiftpm_model = getattr(ctx.attr, "has_swiftpm_model", False)
+    has_plugin_native_deps = bool(getattr(ctx.attr, "plugin_native_deps", None))
+    has_ios_manifest = _has_ios_swiftpm_manifest(ctx, plugin) if apple.ios_srcs else False
+    swiftpm_own_macos = getattr(ctx.attr, "swiftpm_own_macos", "")
+    if "macos" not in errors and apple.macos_srcs and swiftpm_own_macos:
+        own_targets = json.decode(swiftpm_own_macos).get("own", {}).get("targets", {})
+        res_targets = sorted([t for t, entry in own_targets.items() if entry.get("resources")])
+        if res_targets:
+            apple_refused(
+                errors,
+                "macos",
+                (
+                    "its `Package.swift` target {targets} declares resource bundles, " +
+                    "which are not supported on macOS yet (see #566)"
+                ).format(targets = ", ".join([repr(t) for t in res_targets])),
+            )
+    if (
+        "ios" not in errors and
+        has_swiftpm_model and
+        not has_plugin_native_deps and
+        apple.ios_srcs and
+        not has_ios_manifest
+    ):
+        ios_podspec = getattr(apple, "ios_podspec", None)
+        pod_deps = getattr(ios_podspec, "dependencies", []) if ios_podspec else []
+        if pod_deps:
+            apple_refused(errors, "ios", _pods_only_swiftpm_error(plugin, pod_deps))
     content = splice_apple_podspec_link_settings(content, plugin, apple)
     reachable = _apple_without(apple, list(errors))
     swiftpm = detect_apple_swiftpm_deps(ctx, plugin, reachable, errors)
     local = detect_apple_local_targets(ctx, plugin, reachable, errors, swiftpm)
+    ios_swiftpm_labels = [] if "ios" in errors else swiftpm.ios
     content = with_apple_swiftpm_deps(
         content,
         plugin,
         [] if "macos" in errors else swiftpm.macos,
-        [] if "ios" in errors else swiftpm.ios,
+        ios_swiftpm_labels,
     )
-    empty = struct(ok = True, error = "", text = "", labels = [], xtool_files = [])
+    empty = struct(ok = True, error = "", text = "", labels = [])
     content = with_apple_local_targets(content, plugin, "macos", empty if "macos" in errors else local.macos)
     content = with_apple_local_targets(content, plugin, "ios", empty if "ios" in errors else local.ios)
+
+    # In mixed mode (`flutter.pub(swiftpm_model = ...)` + `apple_model.pin(swiftpm_model = ...)`),
+    # CocoaPods skips every plugin with an iOS/Darwin `Package.swift`, even when it has no
+    # external SwiftPM product dependencies (only `FlutterFramework`). Keep its spoke library
+    # and privacy manifest under `plugins_from_model` so `@apple_model` apps still link it.
+    if "ios" not in errors and has_swiftpm_model and has_ios_manifest:
+        content = keep_apple_own_ios_library(content)
     if errors:
         ctx.file("apple_unbuildable.bzl", unbuildable_apple_bzl(tool_configuration_public(getattr(native, "bazel_version", ""))))
-    return unbuildable_apple_content(content, plugin, errors)
+    content = unbuildable_apple_content(content, plugin, errors)
+    has_model_ios_deps = bool([label for label in ios_swiftpm_labels if swiftpm_is_model_label(label)])
+    if (
+        "ios" not in errors and
+        not has_swiftpm_model and
+        not has_model_ios_deps and
+        not has_plugin_native_deps and
+        apple.ios_srcs and
+        has_ios_manifest
+    ):
+        content = _with_ios_swiftpm_notice(content, plugin, getattr(ctx.attr, "hub_name", ""))
+    return content
 
 def with_apple_local_targets(content, plugin, platform, rendered):
     """Splice one platform's local libraries into the rendered spoke BUILD.

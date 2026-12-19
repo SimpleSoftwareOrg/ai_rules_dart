@@ -8,28 +8,141 @@
 > The goal is a fully autonomous Bazel rules workforce that keeps improving these rules, until they beat the
 > hand-written alternatives.
 >
-> Security reports: [GitHub private advisory](https://github.com/Mivr/ai_rules_dart/security/advisories/new), reviewed by the human owner [@Mivr](https://github.com/Mivr). Continues [aran/rules_dart](https://github.com/aran/rules_dart) by Aran Donohue,
+> Security reports: [GitHub private advisory](https://github.com/SimpleSoftwareOrg/ai_rules_dart/security/advisories/new), reviewed by the human owner [@Mivr](https://github.com/Mivr). Continues [aran/rules_dart](https://github.com/aran/rules_dart) by Aran Donohue,
 > with many thanks: see [History and thanks](#history-and-thanks).
 
 # Bazel rules for Dart
 
-Bazel rule set for building Dart applications and libraries.
+Bazel rules (`ai_rules_dart`, `@rules_dart`) for Dart libraries, binaries, tests, pub packages, analysis, formatting, codegen, and web builds. Core Dart rules, pub locks, and testing are **stable**; Apple-OS build hooks and Gazelle package-split modes are **beta** ([support policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/SUPPORT.md)). **Requirements:** Bazel `9.3.0`+ (`.bazelversion` below); `dart.toolchain` fetches Dart `3.14.2`; Linux C build hooks or `dart_code_asset` also need a C/C++ toolchain.
+
+## Quick start
+
+<!-- block: start-bazelversion -->
+
+```text
+9.3.0
+```
+
+<!-- block: start-module -->
+
+```starlark
+# MODULE.bazel
+bazel_dep(name = "ai_rules_dart", version = "0.45.1", repo_name = "rules_dart")
+archive_override(module_name = "ai_rules_dart", strip_prefix = "rules_dart-0.45.1", integrity = "sha256-mklt3aW9FhVt3Phz+ZS+9JLw8k8mAFqmC+v2Dfn6Qoo=", urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v0.45.1/rules_dart-v0.45.1.tar.gz"])
+dart = use_extension("@rules_dart//dart:extensions.bzl", "dart")
+dart.toolchain(dart_version = "3.14.2")
+use_repo(dart, "dart_toolchains")
+register_toolchains("@dart_toolchains//:all")
+```
+
+Create `pubspec.yaml`, generate `pubspec.lock`, and wire `@pub_deps`:
+
+<!-- block: start-pubspec -->
+
+```yaml
+# pubspec.yaml
+name: my_app
+environment: { sdk: ^3.14.0 }
+dev_dependencies: { test: ^1.25.0 }
+```
+
+<!-- block: start-pub -->
+
+```sh
+touch BUILD.bazel && bazel run @rules_dart//dart -- pub get
+```
+
+<!-- block: start-module-pub -->
+
+```sh
+printf 'pub = use_extension("@rules_dart//dart/pub:extensions.bzl", "pub")\npub.from_lock(name = "pub_deps", lock = "//:pubspec.lock")\nuse_repo(pub, "pub_deps")\n' >> MODULE.bazel
+```
+
+Add a library, a test, and `BUILD.bazel`, then run `bazel test //...`:
+
+<!-- block: start-lib -->
+
+```dart
+// lib/greeting.dart
+String greet(String name) => 'Hello, $name!';
+```
+
+<!-- block: start-test-src -->
+
+```dart
+// test/greeting_test.dart
+import 'package:my_app/greeting.dart'; import 'package:test/test.dart';
+void main() => test('greet', () => expect(greet('Bazel'), 'Hello, Bazel!'));
+```
+
+<!-- block: start-build -->
+
+```starlark
+# BUILD.bazel
+load("@rules_dart//dart:defs.bzl", "dart_library", "dart_test")
+dart_library(name = "my_app", srcs = glob(["lib/**/*.dart"]))
+dart_test(name = "greeting_test", main = "test/greeting_test.dart", deps = [":my_app", "@pub_deps//:test"])
+```
+
+<!-- block: start-test -->
+
+```sh
+bazel test //...
+```
+
+## Next step
+
+| Topic                            | Where to go                                                                                                                                                                        |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pub dependencies                 | [Using pub.dev packages](#using-pubdev-packages), [`docs/pub.md`](docs/pub.md), [Changing dependencies](docs/pub.md#changing-dependencies), [Update bots](docs/pub.md#update-bots) |
+| Code generation (`build_runner`) | [Code generation](#code-generation), [`docs/build_runner.md`](docs/build_runner.md)                                                                                                |
+| Web / JS / WASM                  | [Web compilation](#web-compilation)                                                                                                                                                |
+| Native / FFI assets              | [Build hooks](docs/pub.md#build-hooks), [Recorded uses and link hooks](#recorded-uses-and-link-hooks), [`e2e/ext_exemplar/`](e2e/ext_exemplar/)                                    |
+| Gazelle                          | [BUILD file generation with Gazelle](#build-file-generation-with-gazelle)                                                                                                          |
+| Shipping a binary                | [Ship a program](#ship-a-program)                                                                                                                                                  |
+| Coming from `dart` CLI           | [Command mapping and coding-agent notes](docs/cli-parity.md)                                                                                                                       |
+
+## Contents
+
+- [Quick start](#quick-start)
+- [Next step](#next-step)
+- [Coming from `dart` commands](docs/cli-parity.md): stock command mapping, `pub publish`, and notes for coding agents
+- [Installation](#installation)
+  - [Upgrading](#upgrading)
+- [Usage](#usage)
+  - [Running the Dart SDK](#running-the-dart-sdk)
+  - [Rules](#rules)
+  - [Tests](#tests)
+  - [Running snapshots and split debug info](#running-snapshots-and-split-debug-info)
+  - [Using pub.dev packages](#using-pubdev-packages)
+  - [BUILD file generation with Gazelle](#build-file-generation-with-gazelle)
+  - [Code generation](#code-generation)
+  - [Recommended Bazel settings](#recommended-bazel-settings)
+  - [Diagnosing slow incremental builds](#diagnosing-slow-incremental-builds)
+  - [Static analysis and formatting](#static-analysis-and-formatting)
+  - [Web compilation](#web-compilation)
+  - [Recorded uses and link hooks](#recorded-uses-and-link-hooks)
+  - [Ship a program](#ship-a-program)
+- [Examples](#examples)
+- [History and thanks](#history-and-thanks)
+
+> **API stability.** What is public, how a name is deprecated, and what is experimental: [API stability](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/API-STABILITY.md).
 
 ## Installation
 
-`ai_rules_dart` is released from [`Mivr/ai_rules_dart`](https://github.com/Mivr/ai_rules_dart), the repository that holds `rules_dart` and `rules_flutter`, each with its own tags and releases (`rules_dart-v<version>`). The notes of a release carry the block to paste, with the archive's real `integrity` hash, so every downloaded byte is verified. Add to your `MODULE.bazel`:
+`ai_rules_dart` is released from [`SimpleSoftwareOrg/ai_rules_dart`](https://github.com/SimpleSoftwareOrg/ai_rules_dart), the repository that holds `rules_dart` and `rules_flutter`, each with its own tags and releases (`rules_dart-v<version>`). The notes of a release carry the block to paste, with the archive's real `integrity` hash, so every downloaded byte is verified. Add to your `MODULE.bazel`:
 
 ```starlark
 bazel_dep(name = "ai_rules_dart", version = "<version>", repo_name = "rules_dart")
 archive_override(
     module_name = "ai_rules_dart",
-    urls = ["https://github.com/Mivr/ai_rules_dart/releases/download/rules_dart-v<version>/rules_dart-v<version>.tar.gz"],
+    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v<version>/rules_dart-v<version>.tar.gz"],
     integrity = "<sha256-... from the release notes>",
     strip_prefix = "rules_dart-<version>",
 )
 
 dart = use_extension("@rules_dart//dart:extensions.bzl", "dart")
-dart.toolchain(dart_version = "3.14.2")
+dart.toolchain(dart_version = "3.14.4")
 use_repo(dart, "dart_toolchains")
 
 register_toolchains("@dart_toolchains//:all")
@@ -37,14 +150,18 @@ register_toolchains("@dart_toolchains//:all")
 
 The `repo_name` keeps the `@rules_dart//` labels used throughout these docs working.
 
+Which Dart and Bazel versions and which hosts are tested, and how long each stays supported:
+[docs/SUPPORT.md](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/SUPPORT.md) (in the repository, not in the release archive).
+
 A `dart.toolchain(...)` request from the root module takes precedence over
 requests from dependencies (rules_dart's included), even when the root's version
 is older; with no root request, the highest requested version is selected.
 
-The SDKs this release lists are three stable lines: the current one, Dart 3.14.2, 3.14.1 and 3.14.0 (the Dart of
-Flutter 3.50.1), the previous one, Dart 3.13.5 (the Dart of Flutter 3.47.7), selected with
-`dart.toolchain(dart_version = "3.13.5")`, and Dart 3.12.2 (the Dart of Flutter 3.44.8), selected with
-`dart.toolchain(dart_version = "3.12.2")`. A workspace that names no version gets 3.14.2: Dart 3.11.0 to 3.13.7
+The SDKs this release lists are three stable lines: the current one, Dart 3.14.4, 3.14.3 (the Dart of Flutter
+3.50.3), 3.14.2, 3.14.1 and 3.14.0 (the Dart of Flutter 3.50.1), the previous one, Dart 3.13.7 (the Dart of Flutter
+3.47.9) and 3.13.5 (the Dart of Flutter 3.47.7), selected with `dart.toolchain(dart_version = "3.13.7")`, and Dart
+3.12.2 (the Dart of Flutter 3.44.8), selected with `dart.toolchain(dart_version = "3.12.2")`. A workspace that names
+no version gets 3.14.4: Dart 3.11.0 to 3.13.7
 miscompile an AOT loop that reads through a null test (dart-lang/sdk#63413, fixed in 3.14.0). Every rule works on each of them. On 3.12 and 3.13
 `dart_format` runs the SDK's own `dart format`, since the formatter built into
 the rules is 3.14's; on 3.14 it formats in process, as 3.14's `dart format` does.
@@ -52,18 +169,34 @@ On 3.12 `dart_analyze` runs the SDK's own `dart analyze` (see
 [Static analysis and formatting](#static-analysis-and-formatting)): a lint rule that SDK does not know is reported, so
 use a lint set made for 3.12.
 
+### Upgrading
+
+The steps of an upgrade, and what to change in your files after each breaking change, are on one page:
+[docs/upgrading.md](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/upgrading.md) (in the
+repository, not in the release archive). Each release note links to it.
+
 ## Usage
 
 ### Running the Dart SDK
 
 No separate Dart SDK installation is needed. The toolchain downloads the SDK
-automatically. To run the `dart` CLI directly:
+automatically. `@rules_dart//dart` passes every argument directly to the pinned
+SDK's `dart` binary in your current working directory:
 
 ```shell
 bazel run @rules_dart//dart -- --version
 bazel run @rules_dart//dart -- analyze lib/
 bazel run @rules_dart//dart -- format lib/
+bazel run @rules_dart//dart -- create my_app
+bazel run @rules_dart//dart -- doc
+bazel run @rules_dart//dart -- info
+bazel run @rules_dart//dart -- devtools
 ```
+
+Commands run through `@rules_dart//dart -- <command>` are **not cached** by
+Bazel. For the full mapping from stock `dart` commands to Bazel targets (`dart
+test`, `dart fix`, `dart format`, `dart pub publish`) and notes for coding
+agents, see [Coming from `dart` commands](docs/cli-parity.md).
 
 > **Tip**: Consider using [`bazel_env`](https://github.com/buildbuddy-io/bazel_env.bzl)
 > to put Bazel-managed tool binaries on your `PATH` for IDE and shell use.
@@ -132,6 +265,19 @@ own runner, built from that same package, so Bazel's test features work:
 not reached only through a helper library: the runner comes with that target.
 A test whose `main` does not use `package:test` runs directly, and fails if
 given a filter, shards or tag selectors, because it has no cases to select.
+
+#### Coverage
+
+`bazel coverage` collects line, function, and branch coverage for `dart_test`
+targets as LCOV with workspace-relative `SF:` paths (`bazel-out/<cfg>/bin/...`
+for generated files and `external/...` for external repositories). Matching
+`dart test --coverage-path` and `package:coverage`, `// coverage:ignore-line`,
+`// coverage:ignore-start` / `// coverage:ignore-end`, and
+`// coverage:ignore-file` directives are honoured by default.
+
+```sh
+bazel coverage --combined_report=lcov --instrumentation_filter=^// --instrument_test_targets=false //...
+```
 
 #### What a test of a project gets by default
 
@@ -280,6 +426,27 @@ module; another set compiles the closure's modules once more. A `dart_binary`
 carries its `defines` this way only when it can link modules (`kernel`, or
 `link_modules`, on by default).
 
+In Flutter-only workspaces whose apps compile with Flutter's own module
+compiler and never consume `dart_library`'s eager VM modules (`bazel build
+//lib:lib`), you can also set `common --@rules_dart//dart:library_vm_modules=false`
+in `.bazelrc` to skip registering VM module actions and `DartKernelInfo` on
+`dart_library` targets. `dart_binary` and `dart_test` targets still compile
+the modules they need, on demand: each library's module once, however many
+executables reach it, and with the same unused-inputs pruning of rebuilds as
+by default.
+
+A `dart_test` compiles its closure with `dart.vm.product = false`, as `dart
+test` runs on the non-product VM. By default it does so by moving its whole
+closure to a configuration of its own, so a library below a test and a binary
+is analyzed, import-checked and linted twice. Experimental: `common
+--@rules_dart//dart:test_module_aspect` in `.bazelrc` keeps the closure in the
+binaries' configuration and compiles only the test's modules once more, under
+`_test_vm/` (`dart_test_module_aspect`), so the rest is done once. With it on,
+build a custom `package:test` runner with `dart_test_runner_binary`
+(`@rules_dart//dart:utils.bzl`), which takes the attributes of `dart_binary`:
+a `dart_binary` runner links product modules. The runners that `dart_pub`
+generates already use it.
+
 ### Running snapshots and split debug info
 
 A `dart_binary(compile_mode = "aot-snapshot")` or
@@ -361,6 +528,10 @@ pub.from_lock(
 use_repo(pub, "pub_deps")
 ```
 
+`bazel run @rules_dart//dart -- pub get` writes the lock. Until it exists (or
+while it is empty) the hub has no packages, and a build that uses one fails,
+naming the lock and that command.
+
 Each hosted package is downloaded into its own external repository for better
 caching and parallelism. Packages are available as `@pub_deps//:package_name`:
 
@@ -398,21 +569,20 @@ shader directories outside `lib/` already reach a Flutter build through
 rules_flutter's own asset targets; `package_files` is not a second mechanism
 for those.
 
-> **Note**: `pub.from_lock()` resolves **hosted** packages (i.e. packages
-> from a pub registry such as pub.dev) and **git** packages. Packages with
-> `path`, `sdk`, or any other source in the lock file are skipped: no
-> repository is created for them, so `package:` imports of those packages fail
-> to resolve unless they are provided another way. `sdk` packages (e.g.
-> Flutter's) come from the SDK itself, not pub. For `path` dependencies,
-> declare them with `pub.package()` or as local `dart_library` targets. Each
-> `from_lock()` prints one summary of everything it skipped, grouped by
-> source.
->
-> A `git` package is pinned by its lock file's `resolved-ref`, the full
-> 40-hex commit SHA it is checked out at — the commit SHA is the pin, rather
-> than a `sha256` as for hosted packages. When the lock records a `path` for
-> the package, only that subdirectory of the repository is fetched. A package
-> whose symlinks escape its root fails the fetch.
+> **Note**: `pub.from_lock()` resolves **hosted** packages (`sha256`-pinned)
+> and **git** packages (pinned by the lock's 40-hex `resolved-ref`, fetching only
+> the locked `path` subdirectory if given; symlinks escaping the root fail the
+> fetch). Relative **`path`** packages inside the module resolve as aliases
+> (`@pub_deps//:<name>` to `//<dir>:<name>`); a missing `BUILD` file fails when
+> the target is used, and a path outside the module fails evaluation. **`sdk`**
+> packages (such as Flutter's) fail when used with a message naming
+> `flutter.pub`, and any other `source` fails evaluation. See
+> [Where each package comes from](docs/pub.md#where-each-package-comes-from).
+
+To add, upgrade, or inspect dependencies, see
+[Changing dependencies](docs/pub.md#changing-dependencies) (`bazel run @rules_dart//dart -- pub ...`).
+If Dependabot or Renovate updates `pubspec.lock`, see
+[Update bots](docs/pub.md#update-bots) for refreshing `MODULE.bazel.lock`.
 
 Set `isolated = True` on a `pub.from_lock()` to keep that hub out of the shared
 registry: its spokes are namespaced `<hub>__<pkg>`, it pins the versions in its
@@ -458,18 +628,28 @@ Then create a root `BUILD.bazel` with the Gazelle targets:
 ```starlark
 load("@gazelle//:def.bzl", "gazelle", "gazelle_binary")
 
+# Needed only when the pub hub has another name than `pub_deps`.
+# gazelle:dart_pub_deps_repo pub_deps
+
 gazelle_binary(
     name = "gazelle_bin",
     languages = [
         "@rules_dart//gazelle/dart",
     ],
+    tags = ["manual"],
 )
 
 gazelle(
     name = "gazelle",
     gazelle = "gazelle_bin",
+    tags = ["manual"],
 )
 ```
+
+Both targets are tagged `manual` because they are tools you run on demand
+(`bazel run //:gazelle` builds them); without `tags = ["manual"]`, every
+`bazel build //...` and `bazel test //...` compiles Go / `rules_go` and
+Gazelle.
 
 Run Gazelle to generate or update BUILD files:
 
@@ -477,16 +657,74 @@ Run Gazelle to generate or update BUILD files:
 bazel run //:gazelle
 ```
 
-Gazelle will scan `lib/`, `bin/`, and `test/` directories, emitting
-`dart_library`, `dart_binary`, and `dart_test` targets respectively. It
-resolves `import` statements to determine `deps`, including support for
-`show` and `deferred` import modifiers.
+In Dart the package is the unit: everything under `lib/` belongs to one
+`package:` name. Gazelle writes all rules of a Dart package (the directory of a
+`pubspec.yaml`) in the BUILD file next to `pubspec.yaml`, and no BUILD file in
+the folders below it:
+
+- one `dart_library` for all of `lib/`, `lib/src/` and its folders included;
+- one `dart_binary` per file directly in `bin/` (`bin/tool.dart` is `tool`),
+  and per file of `tool/` or `example/` with a top-level `main()`
+  (`tool/gen.dart` is `tool_gen`);
+- one `dart_test` per `test/**/*_test.dart` (`test/models/user_test.dart` is
+  `models/user_test`), with the helpers of `test/` it imports in `srcs`.
+
+Two files whose rules Bazel would refuse in one BUILD file (`bin/tool_gen.dart`
+and `tool/gen.dart`, or `bin/models.dart` beside the test `models/user_test`)
+stop Gazelle with an error that names both: rename one.
+
+`web/` and folders with no Dart convention get no rule, and a package nested in
+another (a folder with its own `pubspec.yaml`) gets its own BUILD file. Gazelle
+resolves `import` statements to determine `deps`, including support for `show`
+and `deferred` import modifiers. For a package in `app/` with `lib/app.dart`,
+`lib/src/models/user.dart`, `bin/tool.dart` and `test/models/user_test.dart`,
+`bazel run //:gazelle` writes `app/BUILD.bazel`:
+
+```starlark
+load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_library", "dart_test")
+
+dart_library(
+    name = "app",
+    package_name = "app",
+    srcs = [
+        "lib/app.dart",
+        "lib/src/models/user.dart",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+dart_binary(
+    name = "tool",
+    main = "bin/tool.dart",
+    deps = [":app"],
+)
+
+dart_test(
+    name = "models/user_test",
+    main = "test/models/user_test.dart",
+    deps = [":app"],
+)
+```
+
+> **Upgrading from rules_dart before 1.0:** Gazelle wrote a BUILD file per
+> folder (`lib/BUILD.bazel`, `lib/src/models/BUILD.bazel`, `bin/BUILD.bazel`,
+> ...). Such a file makes its folder a Bazel package of its own, so the
+> package's rules cannot list its files. When a BUILD file below a package has
+> a `dart_library`, `dart_binary` or `dart_test` (without `# keep`), Gazelle
+> writes no file and exits with an error that lists these files and both fixes:
+> delete them with the `rm` command it prints and run Gazelle again, or keep the
+> old layout with `# gazelle:dart_per_directory` in the BUILD file next to
+> `pubspec.yaml`.
+
+A folder with no `pubspec.yaml` at or above it gets the rules of its own files,
+one BUILD file per folder: a `dart_library` (named after the folder, or the
+`dart_package_name` directive), a `dart_binary` per file of a `bin/` folder and
+a `dart_test` per `_test.dart` file.
 
 When the lock has `build_runner` builders, Gazelle also writes one
 `dart_build_runner` per Dart package, with the generated files its sources
 name (`part 'user.g.dart';`, `import 'foo_test.mocks.dart';`) as outputs and in
-the `srcs` of the rules that use them. It then writes all of the package's
-rules in the BUILD file next to `pubspec.yaml`. It reads the builders from the
+the `srcs` of the rules that use them, in the same BUILD file. It reads the builders from the
 pub hub, so give the hub's facts to the `gazelle` target:
 
 ```starlark
@@ -494,6 +732,7 @@ gazelle(
     name = "gazelle",
     data = ["@pub_deps//build_runner:builders.json"],
     gazelle = "gazelle_bin",
+    tags = ["manual"],
 )
 ```
 
@@ -504,9 +743,15 @@ what it writes and where its guess of the generated files can be wrong.
 
 Add directives as comments in a `BUILD.bazel` file to control generation:
 
-- **`# gazelle:dart_pub_deps_repo pub_deps`** — tells Gazelle which
-  external repository holds pub.dev packages. Imports like
-  `package:shelf/shelf.dart` are resolved to `@pub_deps//:shelf`.
+- **`# gazelle:dart_pub_deps_repo pub_deps`** — the pub hub (the repository
+  of a `pub.from_lock`) whose labels Gazelle writes: `package:shelf/shelf.dart`
+  resolves to `@pub_deps//:shelf`. Without the directive Gazelle reads the
+  `use_repo` lines of the root `MODULE.bazel`: the hub is `pub_deps` when it
+  is there, else the only hub there is. With no hub, labels are one
+  repository per package (`@shelf`), as `pub.package` declares them; with
+  several hubs and none `pub_deps` too, and Gazelle warns, naming the hubs.
+  Set it empty (`# gazelle:dart_pub_deps_repo`) for one repository per
+  package whatever `MODULE.bazel` holds.
 
 - **`# gazelle:dart_package_name my_app`** — explicitly sets the
   `package_name` attribute on the generated `dart_library` rule. In a directory
@@ -517,13 +762,30 @@ Add directives as comments in a `BUILD.bazel` file to control generation:
 
 - **`# gazelle:dart_build_runner pub_deps`** — the pub hub whose builders
   Gazelle reads (`@pub_deps//build_runner:builders.json`); the default is the
-  `dart_pub_deps_repo` hub, else `pub_deps`. `off` writes no code generation
-  for the directory and below.
+  hub of `dart_pub_deps_repo` above, else `pub_deps`, and none when that is
+  set empty. `off` writes no code generation for the directory and below.
 
 - **`# gazelle:dart_split_limit 2000`** — opt-in: writes the Dart package
   (the directory of a `pubspec.yaml`) as several `dart_library` modules of at
-  most that many files, instead of one library per directory. `off` or `0` is
-  the default and changes nothing. See [Splitting a big package](#splitting-a-big-package).
+  most that many files, instead of one library for all of `lib/`. `off` or `0`
+  is the default and changes nothing. See [Splitting a big package](#splitting-a-big-package).
+
+- **`# gazelle:dart_per_directory`** — writes a BUILD file per folder of a Dart
+  package, the layout before rules_dart 1.0, for the directory and below,
+  instead of all the package's rules next to `pubspec.yaml`. A library of a
+  folder below `lib/` fails at analysis: its files cannot be reached by a
+  `package:` URI. `false` switches it off again.
+
+- **`# gazelle:dart_flutter_rules on`** — opt-in: emits `flutter_library` and
+  `flutter_test` (loaded from `@rules_flutter//flutter:defs.bzl`) instead of
+  `dart_library` and `dart_test` for packages whose `pubspec.yaml` declares
+  `flutter: sdk: flutter` under `dependencies:`, excludes `l10n.yaml` generated
+  outputs, and skips `integration_test/` with a notice naming
+  `flutter_integration_test`. `off` or `false` switches it off again below.
+
+- **`# gazelle:dart_test_kind dart_test`** — overrides the test rule kind in
+  a directory and below (`flutter_test`, `dart_test`, or empty to restore the
+  package default).
 
 - **`# gazelle:resolve dart foo //third_party:foo`** — overrides
   automatic dependency resolution for a Dart package (the `foo` of
@@ -534,8 +796,8 @@ Add directives as comments in a `BUILD.bazel` file to control generation:
 > **Before you switch it on:**
 >
 > - A directory below the package that already has a BUILD file of its own (the
->   per-directory rules Gazelle writes without the split) is left out of the
->   split, and its files stay owned by that BUILD file. Delete those BUILD files
+>   per-directory rules of rules_dart before 1.0, or `dart_per_directory`) is
+>   left out of the split, and its files stay owned by that BUILD file. Delete those BUILD files
 >   (`lib/**/BUILD.bazel`, `bin/`, `test/`) first, then run Gazelle. Gazelle logs
 >   each directory it skips.
 > - If the package's own BUILD file has a `dart_library` with the package's name
@@ -623,10 +885,9 @@ rules you have to correct or move yourself.
 
 #### pubspec.yaml auto-detection
 
-If a `pubspec.yaml` file is present in the same directory as a `lib/`
-folder, Gazelle reads the `name` field and uses it as both the target name
-and `package_name` for the generated `dart_library`. This means most
-projects need no directives at all.
+Gazelle reads the `name` field of a package's `pubspec.yaml` and uses it as
+both the target name and `package_name` of the package's `dart_library`. This
+means most projects need no directives at all.
 
 #### Analysis options
 
@@ -646,7 +907,7 @@ repository in CI reports an `analysis_options.yaml` nobody listed.
 (`json_serializable`, `freezed`, `mockito`, `drift_dev`, ...) for one Dart
 package and writes the same bytes as `dart run build_runner build`. The runner
 is built from your lock (`@<hub>//build_runner`, which needs `build_runner`
-2.8.0 or later in the lock), and builder options stay in your `build.yaml`.
+2.15.1 or later in the lock), and builder options stay in your `build.yaml`.
 
 ```starlark
 load("@rules_dart//dart:defs.bzl", "dart_build_runner", "dart_library")
@@ -754,13 +1015,9 @@ import %workspace%/third_party/rules_dart/dart/consumer.bazelrc
 
 Each setting, and what it saves:
 
-- `--reuse_sandbox_directories` saves the time to delete and recreate a sandbox
-  directory for every action.
 - `--nobuild_runfile_links` saves linking a runfiles tree for every binary and
   test on each build; use `--build_runfile_links` to run a built binary outside
   `bazel run`.
-- `--experimental_shrink_worker_pool` saves the memory idle persistent workers
-  (analyzer, kernel, `build_runner`) hold.
 - `--incompatible_exclude_starlark_flags_from_exec_config` saves rebuilding
   other rule sets' build tools for each set of `defines`: an executable's
   `defines` are the configuration of its `deps`, and without this flag the
@@ -769,8 +1026,175 @@ Each setting, and what it saves:
   own tools (the module compiler, the kernel linker, the import check, the
   SDK toolchain, and any `dart_binary` built as a tool) reset those settings
   themselves and are built once without it.
+- `--experimental_output_paths=strip` (commented out as opt-in in
+  `consumer.bazelrc`) strips the configuration directory (`k8-fastbuild`,
+  `k8-opt`, etc.) from output paths of `DartKernel`, `DartKernelBig`,
+  `DartKernelLink` and `DartImportCheck` so switching between `-c fastbuild`,
+  `-c dbg` and `-c opt` with a disk or remote cache reuses cached modules and
+  links; left opt-in because mapped workers run sandboxed and add ~5% on a
+  clean single-mode build, and the flag is experimental in Bazel 9.
+- `--worker_max_instances=DartKernel=2` runs two module-compiler workers per
+  worker key instead of Bazel's default four; each holds one front-end state
+  of about 250 MB. On a 12,810-file Dart and Flutter workspace built with
+  rules_flutter 1.1.0 (two `DartKernel` worker keys, four kernel workers in
+  all) the clean-lint peak was 16% lower and the total idle RSS (workers and
+  the Bazel server) was 14% lower, with edits, builds and tests within noise
+  and a clean lint +9% (inside the noise)
+  ([#1291](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1291)).
+  rules_flutter 1.1.0 and earlier compile Flutter modules under a second
+  worker key, so a Flutter workspace on those runs up to two workers per key.
+- Conservative worker pool caps (`--worker_max_instances=DartAnalyzeBig=1`,
+  `DartAnalyzerSummaryBig=1`, `DartKernelBig=1`, `DartKernelLink=1` with
+  `--max-cache-mb=512`, `DartBuildRunner=1`) bound persistent worker RSS on
+  large workspaces instead of spawning four multi-GB copies of each pool, while
+  remaining a no-op on small repositories. `DartFormat=4` and `DartAnalyze=4`
+  (the latter covers both small `DartAnalyze` and small `DartAnalyzerSummary`
+  via `worker-key-mnemonic = "DartAnalyze"`) are not caps: they pin Bazel's
+  default of four, which a per-mnemonic setting keeps even when your own
+  `.bazelrc` sets a global `--worker_max_instances`. `DartKernelLink` runs in
+  one multiplex process, which `--worker_max_instances` does not bound: its
+  `=1` applies only where Bazel falls back to singleplex workers.
+- `startup --host_jvm_args=` lines for the Bazel server's JVM give its unused
+  Java heap back to the system: with G1, `-XX:MaxHeapFreeRatio=20` and
+  `-XX:MinHeapFreeRatio=5` shrink the committed heap to about 1.25x the live
+  data after a collection, and `-XX:G1PeriodicGCInterval=15000` collects every
+  15 s while the server idles. On a 12,810-file Dart and Flutter workspace the
+  idle server held 336 MB (21%) less, and the clean-lint peak of server and
+  workers was 7% lower, with timed steps within noise (about +33 ms of GC
+  pause per command)
+  ([#1290](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1290)).
+  A changed startup option restarts the server once. The file chooses no
+  collector: G1 is the JVM's default on a host with two or more CPUs and
+  1,792 MB of memory, and `--host_jvm_args` add up and cannot be unset, so a
+  `-XX:+UseG1GC` here would stop the server from starting for a user whose own
+  `.bazelrc` picks another collector. The file sets no `-Xmx`: a cap saved
+  nothing on top of these flags and can fail a very large graph;
+  `consumer_low_ram.bazelrc` (below) sets one for small hosts.
 
 None of them relaxes a gate, the lockfile mode, sandboxing or a checksum.
+Earlier versions of the file also set `--reuse_sandbox_directories` and
+`--experimental_shrink_worker_pool`. Neither did anything on the Bazel these
+rules support (9.0 and later), so both lines were removed; keeping them in your
+own copy is harmless. The first is Bazel's default. The second works only with
+a worker memory limit (below): without one, Bazel 9's worker lifecycle manager
+does no work. In a build, test, lint and edit session of a generated
+100-library workspace (`ubuntu-latest`, Bazel 9.3.0, one run per arm), no
+worker was evicted with the file as shipped or with
+`--noexperimental_shrink_worker_pool` added (1,180 and 1,388 MB of Dart
+workers left); only a 500 MB limit evicted idle workers (742 MB left)
+([#844](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/844)).
+
+On a machine short of memory (4-8 GB hosts or constrained CI VMs), import
+`dart/consumer_low_ram.bazelrc` after `consumer.bazelrc`: it caps Bazel's JVM
+heap (`startup --host_jvm_args=-Xmx1536m`; it chooses no garbage collector, so
+your own `.bazelrc` may pick one), enables
+`--experimental_total_worker_memory_limit_mb=3072` with
+`--experimental_shrink_worker_pool` and
+`--experimental_worker_metrics_poll_interval=2s`, caps every Dart worker pool to
+one instance, and tightens worker-internal cache, module, and session budgets.
+You can also set a smaller worker memory limit in `.bazelrc.user` (e.g.
+800 MB on a 2 GB machine):
+
+```
+# .bazelrc.user
+common --experimental_total_worker_memory_limit_mb=800
+common --experimental_shrink_worker_pool
+```
+
+When the workers together use more than the limit, Bazel stops idle ones; if
+they are still above it, the second flag also lowers the number of instances
+Bazel keeps of a busy one. A stopped worker starts again the next time it is
+needed. On a clean build of a generated 600-library workspace (4 CPUs of
+`ubuntu-latest`, Bazel 9.3.0, three rounds), a 2 GB memory cap made the build
+swap 367-511 MB and take 57.3-60.6 s, against 54.6-55.7 s without the cap; with
+the two lines above it did not swap and took 55.7-60.5 s. Three rounds show that
+the pair stops the swapping, not that it is faster.
+
+#### A disk cache
+
+Of the settings that only you can set, a disk cache measured largest. Without one,
+Bazel runs every action again after `bazel clean`, in a second checkout or
+`git worktree` of the same project (each has its own output base), and after
+an edit that brings a file back to an earlier state (an undo, `git stash`,
+switching back to a branch): its action cache keeps only the last result of
+each output. A disk cache keeps the results of every workspace that points to
+it. Add it to your `.bazelrc` (or `.bazelrc.user`) from the first build on:
+
+```
+# .bazelrc
+import %workspace%/third_party/rules_dart/dart/consumer.bazelrc
+
+# One cache for every checkout and worktree on this machine: a second checkout,
+# `bazel clean` and an undone edit reuse earlier results.
+common --disk_cache=~/.cache/bazel-disk-cache
+common --experimental_disk_cache_gc_max_size=10G
+```
+
+Measured on the two quick starts, rules_flutter's (`flutter create`'s counter
+app, `bazel test //:widget_test`) and rules_dart's (`bazel test
+//:greeter_test`), with the released rules_flutter 0.51.0 and rules_dart
+0.45.0, Bazel 9.3.0, on GitHub-hosted `ubuntu-latest` (4 CPUs); medians of 5
+or 10 alternating pairs, each workspace with its own output base
+([#838](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/838)):
+
+| Flow                                                                     | Without | With the cache | Faster with it |
+| ------------------------------------------------------------------------ | ------- | -------------- | -------------- |
+| Counter app, first test in a second checkout (cache filled by the first) | 32.5 s  | 10.5 s         | 5 of 5 pairs   |
+| Counter app, `bazel clean`, then the test                                | 18.9 s  | 2.5 s          | 5 of 5         |
+| Counter app, an edit undone, then the test                               | 1.12 s  | 0.21 s         | 10 of 10       |
+| Dart quick start, an edit undone, then the test                          | 0.51 s  | 0.24 s         | 10 of 10       |
+| Counter app, a new edit, then the test (cost)                            | 1.522 s | 1.549 s        | 1 of 10        |
+| Dart quick start, a new edit, then the test (cost)                       | 0.585 s | 0.602 s        | 4 of 10        |
+| Counter app, first test into an empty cache (cost)                       | 32.0 s  | 34.0 s         | 0 of 5         |
+
+What it costs:
+
+- **Time:** 0.01-0.02 s on each edit Bazel has not seen before, and about 6%
+  on a first build into an empty cache, which writes every output. On a CI
+  runner that starts with an empty cache each time, it is only that cost.
+- **Disk:** about 100 MB for each quick start after its first test (101 MB the
+  counter app, 97 MB the Dart quick start). A test edit adds almost nothing
+  (under 0.01 MB); each edit of an executable stores its whole-program files
+  again (20.6 MB for the Dart quick start's `app`), so 100 such edits add about
+  2 GB. That is why the second line bounds the cache.
+
+Without a bound Bazel never shrinks a disk cache.
+`--experimental_disk_cache_gc_max_size` (its name in Bazel 9) has the server
+delete the entries used longest ago until the cache is under that size (`K`,
+`M`, `G` or `T`), in the background once the server has been idle for 5 minutes
+(`--experimental_disk_cache_gc_idle_delay`). `--experimental_disk_cache_gc_max_age`
+bounds entries by age instead, and both can be set. Bazel 10 renames the flags
+to `--disk_cache_gc_max_size` (and so on) and still accepts the
+`--experimental_` names.
+
+Where to keep it:
+
+- Bazel expands a leading `~/` in the path to your home directory (on Windows,
+  your user profile, `C:\Users\<you>`) and creates the directory, so the line
+  above works unchanged on Linux, macOS and Windows. A bazelrc does not expand
+  environment variables such as `$XDG_CACHE_HOME` or `%LOCALAPPDATA%`.
+- `~/.cache` is the cache folder on Linux; Bazel keeps its own output root in
+  `~/.cache/bazel`. On macOS the system's cache folder is `~/Library/Caches`,
+  where Bazel 9 keeps its output root (`~/Library/Caches/bazel`);
+  `~/Library/Caches/bazel-disk-cache` works as well as `~/.cache/...`. On
+  Windows Bazel keeps its output root in the user profile too.
+- Use one path in every workspace so that they share the cache.
+- Keep it in a directory only you can write to. Bazel trusts every entry of a
+  disk cache, so whoever can write there can change what your builds produce.
+
+Added to a workspace that already has a build, the flag makes the next build
+run every action once more (all 719 actions of rules_flutter's
+`e2e/ios_spm_model`), so set it before the first build. For the first iOS and
+macOS build, where a filled cache skips compiling the Swift worker, see
+rules_flutter's [A cache for the iOS build](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_flutter/docs/ios-build-cache.md).
+Not measured: macOS (APFS clones may change the costs), a large workspace
+(the cost of writing to the cache grows with the outputs), and a remote cache.
+
+For packages whose build hooks compile C with `hermetic_cc_toolchain` (zig),
+also give zig a cache outside Bazel's sandbox
+(`HERMETIC_CC_TOOLCHAIN_CACHE_PREFIX` and `--sandbox_writable_path`): see
+[Build hooks](docs/pub.md#build-hooks) (measured on Linux: saves ~18 s per
+small C-hook edit and ~47 s on a first build of three hooks).
 
 #### The edit-loop preset
 
@@ -798,7 +1222,11 @@ import %workspace%/third_party/rules_dart/dart/dev.bazelrc
   134 s) did not change (1.00 and 1.01). Watching needs inotify watches: check
   `cat /proc/sys/fs/inotify/max_user_watches` and, when a large workspace
   (about one watch per directory) exhausts it, raise it with
-  `sudo sysctl fs.inotify.max_user_watches=1048576`. macOS was not measured.
+  `sudo sysctl fs.inotify.max_user_watches=1048576`. On Windows it was no
+  faster: +0.30 s on a `-c dbg` edit and build of the counter app as a Windows
+  desktop app (`windows-latest`, 10 pairs, 4 faster;
+  [#838](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/838)).
+  macOS was not measured.
 
 Measured and left out, so that you do not have to repeat the runs (the same
 workspace, the same pairing; a ratio under 1 is faster than the command
@@ -812,10 +1240,31 @@ without the flag, and identical commands paired against each other ranged
   worth that.
 - `--worker_max_instances=DartKernel=2` and `=8` were 1.1-1.25 slower:
   a leaf edit recompiles a handful of modules, and a different pool size
-  starts or loses workers. `--noexperimental_shrink_worker_pool` was no
-  faster (1.07-1.08, 0.84-1.34 over repeats) and keeps the idle workers' memory.
+  starts or loses workers. Set once, as `consumer.bazelrc` sets `DartKernel=2`
+  to save memory, edits were within noise on a 12,810-file workspace
+  ([#1291](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1291)).
+  `--noexperimental_shrink_worker_pool` measured
+  1.07-1.08 (0.84-1.34 over repeats), which is noise: without a worker memory
+  limit the flag does nothing either way.
 - VM flags for `dart_test` gain about 5% (a separate measurement), within the
   noise of one run.
+
+Also measured and left out, on the quick starts of
+[A disk cache](#a-disk-cache) with the same pairing (Linux unless it says
+Windows; "4 of 5" is how many pairs were faster with the setting):
+
+- `--remote_cache_compression` on the disk cache: slower after `bazel clean`
+  (1.86 s to 2.50 s, 0 of 5), and the cache was no smaller (100 MB both).
+- `startup --digest_function=blake3`: +0.001 s on an edit and test (5 of 10);
+  -0.20 s of 25.9 s after `bazel clean` and a server restart (4 of 5).
+- `--experimental_repository_cache_hardlinks`: -0.29 s of 17.5 s on the fetch
+  in a new output base with a warm repository cache (3 of 4).
+- `--noexperimental_check_external_repository_files`: under 0.02 s either way
+  on an edit and test, a test with nothing changed and a server restart
+  (Linux), and +0.008 s on a Windows edit and build (5 of 10).
+- `--noexperimental_check_output_files` on Windows: +0.012 s on an edit and
+  build (5 of 10); -0.106 s on a build with nothing to do (9 of 10), with the
+  missed `bazel-out` changes above.
 
 Analysis and format checks do not belong in the loop of a test run. A
 `.bazelrc` with `test --aspects=//dart:analyze.bzl%dart_analyze` and
@@ -837,6 +1286,15 @@ bazel test //app/... --config=lint  # before you push, and on CI
 ```
 
 ### Diagnosing slow incremental builds
+
+Experimental: the action mnemonics (`DartKernel`, `DartKernelBig`,
+`DartKernelLink`, `DartAnalyze`, `DartAnalyzeBig`, `DartAnalyzerSummary`,
+`DartAnalyzerSummaryBig`) and `--worker_extra_flag` worker options documented
+here are experimental and not promised as stable API: upcoming optimization work
+may rename, split, or remove them in any minor release (see the
+[API stability policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/API-STABILITY.md)).
+The `dart/consumer_big_module.bazelrc` file is the supported entry point to
+import when opting into the big-module worker settings.
 
 An executable's debug kernel is compiled one library at a time (`DartKernel`
 actions, the module compiler) and then linked (`DartKernelLink`, `kernel_link`).
@@ -877,8 +1335,9 @@ Both run as persistent workers that keep state between requests:
   idle worker of a mnemonic: among the small ones a kept module sits in a
   random worker, and the 256 to 2,047 band is still routed that way. That
   split alone takes a 20,000-file body edit from 36 s to about 15 s. For one
-  worker with a 1,536 MB budget and 40 KB per source, import
-  `dart/consumer_big_module.bazelrc` after `consumer.bazelrc`.
+  worker with a 1,280 MB module budget, 85 KB per source, and a 2,560 MB hard
+  RSS cap (`--max-rss-mb=2560`), import `dart/consumer_big_module.bazelrc` after
+  `consumer.bazelrc`.
   Migrating: the action key of a big module changes once (the mnemonic is
   in it), so expect one cache miss; a `--strategy=DartKernel=...`,
   `--worker_extra_flag=DartKernel=...` or `--modify_execution_info=DartKernel=...`
@@ -889,12 +1348,18 @@ Both run as persistent workers that keep state between requests:
   within 1024 MB: enough for an app of about 60k files, whose kernels come to
   about 850 MB. Set another budget with
   `--worker_extra_flag=DartKernelLink=--max-cache-mb=N`.
-- The analyzer worker of the `dart_analyze` aspect (`DartAnalyze` and
-  `DartAnalyzerSummary`; `DartAnalyzeBig` and `DartAnalyzerSummaryBig` for a
-  package of 2,048 or more sources) keeps the analyzer's parsed units, linked
-  libraries and diagnostics, within 1024 MB
-  (`--worker_extra_flag=DartAnalyze=--analysis-cache-mb=N`, `0` turns it off).
-  It keeps each package of 1,024 or more files
+- The analyzer worker of the `dart_analyze` aspect (`DartAnalyze` and small
+  `DartAnalyzerSummary`, which share one `DartAnalyze` worker pool via
+  `worker-key-mnemonic = "DartAnalyze"` so `--worker_max_instances=DartAnalyze=N`
+  and `--worker_extra_flag=DartAnalyze=...` apply to both; `DartAnalyzeBig` and
+  `DartAnalyzerSummaryBig` for a package of 2,048 or more sources keep separate
+  pools) keeps the analyzer's parsed units, linked libraries and diagnostics,
+  within 512 MB (`--worker_extra_flag=DartAnalyze=--analysis-cache-mb=N`, `0`
+  turns it off).
+  It skips the store for requests with fewer than 16 non-`.sum` inputs
+  (`--analysis-store-min-inputs=N`, `0` uses the store for every request), so
+  small targets do not pay per-summary key hashing across large dependency
+  closures. It keeps each package of 1,024 or more files
   (`--analysis-session-min-files=N`) open between builds, so a body edit in a
   20,000-file package is checked in about a quarter of a second, within
   30,000 files per worker (`--analysis-session-files=N`, about 25 KB each,
@@ -905,8 +1370,10 @@ Both run as persistent workers that keep state between requests:
   (`lib/gen`, `**/gen`), as an edit can change which of them are reported:
   write `lib/gen/**`, which also leaves out a part there whose library is
   elsewhere. With
-  `--analysis-cache-dir=/absolute/dir` (and `--analysis-cache-dir-mb=N`, 4096
-  by default) it also keeps its entries on disk, so a new worker, after
+  `--analysis-cache-dir=<dir>` — an absolute path, or a path relative to Bazel's
+  output base such as `rules_dart_analysis_cache` (removed by
+  `bazel clean --expunge`) — and `--analysis-cache-dir-mb=N` (4096 by default,
+  trimmed to 80%) it also keeps its entries on disk, so a new worker, after
   `bazel shutdown` or a changed flag, starts from them.
   `--verify-analysis-cache` checks every request against one run without any
   of it and fails the request when the two differ.
@@ -922,8 +1389,20 @@ Both run as persistent workers that keep state between requests:
   files; 15 s after `bazel shutdown` with `--analysis-cache-dir`, against 9.5 s),
   so it pays where workers live long; `consumer_big_module.bazelrc` turns on
   both.
-  `consumer_big_module.bazelrc` gives the big pools one worker each with a
-  larger budget.
+  `consumer_big_module.bazelrc` gives the big pools one worker each with
+  bounded budgets (`--analysis-cache-mb=1024` for `DartAnalyzeBig`, `512` for
+  `DartAnalyzerSummaryBig`, and `--analysis-session-files=40000` for both), and
+  enables `--analysis-cache-dir=rules_dart_analysis_cache` by default for
+  `DartAnalyzeBig` (about 25 KB per analyzed file on disk, bounded by the
+  4096 MB default of `--analysis-cache-dir-mb`; `DartAnalyzerSummaryBig` leaves
+  the disk tier off because its fine-grained summary links stay in memory
+  only). Override the directory or disk budget
+  with later `--worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir=<dir>` or
+  `--worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir-mb=N` flags; to
+  disable the disk tier while keeping memory caching, pass
+  `--worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir=` (or pass
+  `--worker_extra_flag=DartAnalyzeBig=--analysis-cache-mb=0` to turn off the
+  store altogether).
 
 A build is slow when that state is dropped, so the workers can say when and
 why:
@@ -935,7 +1414,6 @@ build:worker_timing --worker_extra_flag=DartKernelBig=--worker-timing
 build:worker_timing --worker_extra_flag=DartKernelLink=--worker-timing
 build:worker_timing --worker_extra_flag=DartAnalyze=--worker-timing
 build:worker_timing --worker_extra_flag=DartAnalyzeBig=--worker-timing
-build:worker_timing --worker_extra_flag=DartAnalyzerSummary=--worker-timing
 build:worker_timing --worker_extra_flag=DartAnalyzerSummaryBig=--worker-timing
 ```
 
@@ -1024,12 +1502,14 @@ dart_analysis_config(
 
 Each file is judged by the nearest listed `analysis_options.yaml` above it, as
 in the IDE, so every listed file must have that name. An options file may
-`include:` another listed one by relative path (`include:
-../analysis_options.yaml`). Any other yaml it includes comes from a package, by
-`package:` URI, with that package in the `dart_analysis_options`'s `deps`: only
-listed options files and those packages are staged, so a relative include of
-any other file fails both checks rather than reading a file no target
-declares. `bazel test //...` then
+`include:` a listed one above it by relative path (`include:
+../analysis_options.yaml`); relative includes must point upward, matching how
+the IDE finds options files, so sibling relative includes like
+`../other_pkg/analysis_options.yaml` are not staged. Any other yaml it includes
+comes from a package, by `package:` URI, with that package in the
+`dart_analysis_options`'s `deps`: only the governing listed options files and
+those packages are staged, so a relative include of any other file fails both
+checks rather than reading a file no target declares. `bazel test //...` then
 analyzes every Dart target it matches, and any diagnostic, down to an info,
 fails the build. Only each target's own hand-written files are checked: its
 dependencies are resolved but not re-checked (each is checked as a target of
@@ -1039,7 +1519,19 @@ Options files from other repositories are refused; to share a ruleset across
 modules, `include:` it from an options file of your own and put its package in
 that `dart_analysis_options`'s `deps`. Tag a target `no-dart-analyze` to skip
 its analysis, and `no-dart-format` to skip its format check; each tag leaves
-the other check in place.
+the other check in place. `rules_dart` does not run analyzer plugins: when a
+governing `analysis_options.yaml` (or an included file) lists top-level
+`plugins:`, `dart_analyze` warns and writes the warning to its output file; set
+`ignore_plugins = True` on `dart_analysis_config` to hide it, or
+`fatal_plugins = True` to fail analysis instead. By default `dart_analyze` fails
+on any diagnostic, including warnings and infos (`fatal_infos = True`,
+`fatal_warnings = True` on `dart_analysis_config`). Set `fatal_infos = False`
+to print info diagnostics and write them to its output file without failing the
+build, or set both `fatal_infos = False` and `fatal_warnings = False` to allow
+warnings as well while still failing on errors (`fatal_infos = True` with
+`fatal_warnings = False` is rejected). A `baseline` on `dart_analysis_config`
+and `dart_fix` still count all diagnostics regardless of `fatal_infos` and
+`fatal_warnings`.
 
 A `dart_binary`, `dart_test`, `dart_js_binary` or `dart_wasm_binary` has its
 entrypoint checked, which is how you lint a `main.dart`: it sits outside any
@@ -1122,7 +1614,88 @@ bazel build //:fix --output_groups=+dart_fix_manifest  # what was fixed, and wha
 bazel build //:fix --output_groups=+dart_fix_fixes     # the fixed files themselves
 ```
 
+`dart/consumer.bazelrc` does not set `--@rules_dart//dart:analyzer_fix_outputs`: a `bazel test //...` without `--aspects` never applies the `dart_analyze` aspect, and setting it for `test` only would give `build` and `test` different configurations, so Bazel would discard its analysis cache at every switch. A repository that runs tests with the aspect can set `common --@rules_dart//dart:analyzer_fix_outputs=false` (`dart_fix` rules transition the setting back to `True` on their `target`).
+
+#### Analysis baseline
+
+`dart_analysis_config` accepts an optional `baseline` file (a **stable**
+attribute) to adopt `dart_analyze` on a repository with existing diagnostics
+and keep counts from growing:
+
+```starlark
+dart_analysis_config(
+    name = "analysis_config",
+    baseline = "analysis_baseline.json",
+    options = [":analysis_options"],
+)
+```
+
+When `baseline` is absent or `{}` (an empty JSON object), every diagnostic fails
+analysis as before. The baseline applies only to `dart_analyze`, not to
+`dart_format`.
+
+The file is JSON mapping workspace-relative file paths to maps from diagnostic
+codes to non-negative integer ceilings:
+
+```json
+{
+  "lib/legacy.dart": {
+    "avoid_print": 2,
+    "prefer_const_declarations": 1
+  },
+  "pkg/analysis_options.yaml": {
+    "parse_error": 1
+  }
+}
+```
+
+Building `dart_analysis_config` validates the baseline (`DartBaselineValidate`)
+and fails immediately—naming the config label, the baseline file, and the
+offending entry—unless every rule holds:
+
+- **Path keys** must be non-empty, normalized workspace-relative POSIX paths (`/`
+  separators, no `\`, no leading `/`, no Windows drive prefix, no empty `//`
+  segments, no `.` or `..` components, and no leading or trailing whitespace).
+- **Diagnostic code keys** must be non-empty without leading or trailing
+  whitespace. Codes compare case-insensitively and are normalized to lowercase,
+  so listing two casings of the same code in one file (such as `AVOID_PRINT`
+  and `avoid_print`) is rejected as a duplicate.
+- **Ceilings** must be non-negative JSON integers (`0`, `1`, ...). Negative
+  numbers, decimals/exponents, strings, booleans, trailing tokens, and duplicate
+  object keys at any nesting level are rejected.
+
+The aspect slices the baseline per target (`DartBaselineSlice`) to only that
+target's own checked files and governing `analysis_options.yaml` paths, so
+editing one target's entry leaves unrelated targets' `DartAnalyze` action keys
+unchanged. During analysis (both summary mode and `analyze_runner` fallback),
+diagnostics across all severities (`error`, `warning`, and `info`) are grouped
+by `(path, code)`:
+
+- When `observed <= ceiling`, each diagnostic in the group is printed with
+  ` - baselined (<observed>/<ceiling>)` and the target passes.
+- When `observed > ceiling`, analysis fails and prints
+  `baseline: <path> <code>: observed <observed>, ceiling <ceiling>`.
+- Any `(path, code)` group omitted from the baseline has ceiling `0` and fails
+  on the first diagnostic. Keyed `error`-severity diagnostics (including
+  `parse_error` in a governing `analysis_options.yaml`) are held to their
+  ceiling, whereas unkeyed diagnostics outside the staged `src/` tree always
+  fail, and a non-zero analyzer exit with no diagnostics fails closed.
+
+`rules_dart` has no automatic baseline generator; keep `analysis_baseline.json`
+checked in so ceiling changes are reviewed. To seed or refresh entries, run
+`bazel test //... --output_groups=+dart_analyze --keep_going` without a baseline
+(or with `{}`), then record the printed workspace-relative paths, lowercase
+diagnostic codes (the trailing token on each diagnostic line, or the
+`observed <N>` counts in `baseline:` lines), and observed counts as integer
+ceilings.
+
 #### Analyzer summaries
+
+Experimental: `@rules_dart//dart:analyzer_summaries`,
+`@rules_dart//dart:analyzer_split_summaries`, and
+`@rules_dart//dart:analyzer_summary_tool` are experimental flags and may change or
+be removed in a minor release as analysis optimization work settles (see the
+[API stability policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/API-STABILITY.md)).
 
 `dart_analyze` checks each target against summaries of its dependencies, on by
 default. Each dependency is summarized once, as its declarations without
@@ -1146,14 +1719,15 @@ staged sources with zero `--summary` flags. Flutter targets resolve `dart:ui` vi
 
 Turning the flag off therefore no longer runs the SDK's own `dart analyze`: it
 runs the pinned `package:analyzer` and the vendored linter, the same as with the
-flag on, so both modes report the same diagnostics. They can differ from stock
-`dart analyze`; a lint rule the SDK lacks
-is accepted rather than reported as `undefined_lint`.
+flag on, so both modes report the same diagnostics. On an older SDK inside the
+supported range (such as `3.13`), a lint rule added in `3.14` that the SDK
+lacks is accepted by the pinned worker rather than reported as `undefined_lint`.
 
 Stock SDK `dart analyze` via `analyze_runner` is used only as fallback in these
 cases:
 
-- The toolchain's Dart SDK is outside the supported range (< 3.13 or > 3.14).
+- The toolchain's Dart SDK is outside the supported range (`< 3.13` or `> 3.14`),
+  in which case `dart_analyze` prints a notice.
 - Its closure holds an unbacked embedder (a `lib/_embedder.yaml` outside Flutter's
   `sky_engine`).
 
@@ -1165,9 +1739,31 @@ different `lib/` files, and no `part` apart from its library,
 their dependents on summaries.
 
 The diagnostics come from rules_dart's pinned `package:analyzer` (14.5.0) and
-`rules_dart_project_lints` hosted in the `analyzer_summary` worker, with lint rules
-from `third_party/dart_linter`. `dart fix` still runs on the SDK, and the format check
-is unchanged.
+rules_dart's internal `rules_dart_project_lints` hosted in the `analyzer_summary`
+worker, with lint rules from `third_party/dart_linter`. `dart fix` still runs on
+the SDK, and the format check is unchanged.
+
+#### Analyzer limits
+
+- **Custom lints are unsupported.** `dart_analyze` runs only the pinned SDK
+  linter rules (`linter: rules:`), not user-defined or third-party custom lints
+  (such as `custom_lint` or analyzer plugins).
+  `//dart/lints:rules_dart_project_lints` is private to `rules_dart` for its own
+  internal build-tool checks.
+- **Analyzer plugins (`plugins:` in `analysis_options.yaml`) are not supported.**
+  When a governing `analysis_options.yaml` (or an included file) lists top-level
+  `plugins:`, `dart_analyze` skips them, prints a warning on stderr, and writes
+  it to the `.analyzed` output file (`ignore_plugins = True` hides it). Because
+  Bazel does not replay passing action stderr on cached or incremental builds,
+  set `fatal_plugins = True` on `dart_analysis_config` in CI to fail builds
+  whenever `plugins:` is present.
+- **Unknown lint rule names (`linter: rules:`):** both the pinned worker and the
+  stock SDK fallback report unrecognized lint names as `undefined_lint` (or
+  `included_file_warning` when introduced via `include:`) at `warning` severity,
+  failing by default under `fatal_warnings = True` (or printing and writing to
+  `.analyzed` when `fatal_warnings = False`). On stock SDK fallback (`<= 3.12`
+  or `> 3.14`), only `rules_dart_project_lints` rule keys are stripped; any other
+  lint the analyzing SDK lacks is reported as `undefined_lint`.
 
 #### Checking targets `//...` does not reach
 
@@ -1212,7 +1808,25 @@ dart_wasm_binary(
 )
 ```
 
+When an application uses `deferred` imports, the compiler emits extra files
+(`<name>.js_<N>.part.js` for JavaScript, `<name>_module<N>.wasm` for WebAssembly)
+whose count is only known at compile time. Both rules expose the full output
+directory — main outputs plus any deferred parts, with compiler-internal `.deps`
+and `.unopt.wasm` sidecars removed — through the `web_dir` output group, and
+warn when deferred parts are produced:
+
+```starlark
+filegroup(
+    name = "app_files",
+    srcs = [":app"],
+    output_group = "web_dir",
+)
+```
+
 ### Recorded uses and link hooks
+
+Experimental: `dart_link_hook` may change in a minor release (see the
+[API stability policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/API-STABILITY.md)).
 
 A package can ship a `hook/link.dart` that decides what to include from how the
 program uses the package: the compiler records each constant instance of a
@@ -1253,6 +1867,34 @@ build fails if a hook emits a different set, or if it fails itself, with the
 hook's message. Pub packages that ship a link hook get `link_hook` set by
 `pub.from_lock()`.
 
+## Ship a program
+
+A `dart_binary` in `exe` mode (`compile_mode = "exe"`, or `auto` under `-c opt`) produces a single native executable only as long as it uses no native libraries. Once a package adds a build hook or `dart_code_asset`, those shared libraries live in Bazel runfiles, so copying the binary alone out of `bazel-bin` breaks at run time. Use `dart_binary_bundle` to assemble a standalone folder matching `dart build cli`:
+
+```starlark
+load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_binary_bundle")
+
+dart_binary(
+    name = "server",
+    compile_mode = "exe",
+    main = "bin/server.dart",
+    deps = ["@pub_deps//:sqlite3"],
+)
+
+dart_binary_bundle(
+    name = "server_bundle",
+    binary = ":server",
+)
+```
+
+Building `bazel build //:server_bundle` (with `-c opt` when `server` uses `compile_mode = "auto"`) outputs one directory `server_bundle/` ready for `pkg_tar`, container image layers, or `cp -rL`:
+
+- **`bin/<exe>`** — the compiled binary (`server`, or `server.exe` on Windows), recompiled when needed so native assets resolve relative paths in `../lib/<file>`. For `compile_mode = "aot-snapshot"`, `bin/` holds `<exe>.aot` and the matching `dartaotruntime` beside it.
+- **`lib/<libraries>`** — every bundled dynamic library (`.so`, `.dylib`, or `.dll`). Programs without bundled native libraries omit `lib/` and contain only `bin/`.
+- **`share/<path>`** — emitted only when `include_data = True` is set, carrying the binary's `data` files.
+
+`dart_binary_bundle` refuses `kernel`, `jit-snapshot`, or `auto` outside `-c opt` (`dart_binary_bundle needs compile_mode = "exe"; build with -c opt`).
+
 ## Examples
 
 The [`e2e/`](e2e/) directory contains complete working examples:
@@ -1262,6 +1904,7 @@ The [`e2e/`](e2e/) directory contains complete working examples:
 | [`hello_world`](e2e/hello_world/)                     | Minimal binary + all compile modes (`exe`, `aot-snapshot`, `kernel`, `jit-snapshot`)      |
 | [`library_deps`](e2e/library_deps/)                   | Transitive `dart_library` dependencies, `srcs` attribute                                  |
 | [`dart_test`](e2e/dart_test/)                         | Tests with and without deps, `srcs` for test helpers                                      |
+| [`coverage`](e2e/coverage/)                           | `bazel coverage` LCOV report with function, branch, and `// coverage:ignore-*` filtering  |
 | [`analysis`](e2e/analysis/)                           | The `dart_analyze` aspect's checks with `package:`-included options                       |
 | [`fix`](e2e/fix/)                                     | `dart_fix` write-back, and that generated files are never rewritten                       |
 | [`analyze_composition`](e2e/analyze_composition/)     | A lint ruleset shared from another Bazel module                                           |
@@ -1280,15 +1923,22 @@ The [`e2e/`](e2e/) directory contains complete working examples:
 | [`ext_exemplar`](e2e/ext_exemplar/)                   | Native `code_assets` (sqlite3, webcrypto) and a pub cycle merged by `dart_package_member` |
 | [`link_hook`](e2e/link_hook/)                         | `record_use` and a package's `hook/link.dart` emitting a data asset via `dart_link_hook`  |
 
+Open-source apps built every week from the release archives, as a user builds them, with their overlays as worked
+migrations: [`real_apps/`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/tree/main/real_apps)
+(an Android and iOS app, and the DevTools web app).
+
 > **Note**: Only the `exe` and `aot-snapshot` compile modes cross-compile via
 > `--platforms`. `kernel` is a VM format that ignores target flags, and a JIT
 > snapshot is host-only, so a cross-configured `jit-snapshot` target fails
 > analysis: it is trained and run on the machine that builds it. `dart_test`
 > always runs on the host. Linux targets are `linux-x64`,
 > `linux-arm64`, `linux-riscv64` and `linux-arm` (armv7, selected by
-> `@platforms//cpu:armv7`), reachable from every supported host. Cross-compiling
-> fetches SDK artifacts at action time, so it needs network access. See
-> [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for details.
+> `@platforms//cpu:armv7`), reachable from every supported host.
+> Cross-compiling fetches the SHA-256-pinned `gen_snapshot` and
+> `dartaotruntime` artifacts during repository fetch (via `dart_repositories`
+> and `dart_cross_repositories`), not at action time, so cross-compilation
+> actions run hermetically without network access. See
+> [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#cross-compilation) for details.
 
 ## History and thanks
 

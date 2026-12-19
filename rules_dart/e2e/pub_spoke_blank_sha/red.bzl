@@ -5,7 +5,8 @@ check, so padding a checksum with spaces cannot smuggle an unpinned fetch
 past the spoke.
 """
 
-load("@rules_dart//dart/pub:pub_lock_package.bzl", "pub_lock_package")
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:pub_lock_package.bzl", "pub_lock_package")
 
 visibility("private")
 

@@ -1,8 +1,100 @@
 schema: mivr-e2e-spec/1
 commands:
+  # First: Bazel prints the notice when it analyses a bundle, and not
+  # again while that analysis is cached.
+  - name: each Linux app prints the beta notice
+    run: bazel build --nobuild //:app //:app_bazel_runner
+    expect:
+      exit_code: 0
+      output_contains:
+        - "//:app: Linux apps are beta in rules_flutter. Known limits: https://github.com/SimpleSoftwareOrg/ai_rules_dart/"
+        - "#windows-and-linux-known-limits"
+        - "//:app_bazel_runner: Linux apps are beta in rules_flutter."
+        - "Turn this off: --@rules_flutter//flutter:desktop_beta_notice=false"
+  - name: the beta notice turns off
+    run: bazel build --nobuild --@rules_flutter//flutter:desktop_beta_notice=false //:app //:app_bazel_runner
+    expect:
+      exit_code: 0
+      output_not_contains: apps are beta
   - name: test all targets
     run: bazel test //... --test_output=errors
-    min_tests_executed: 5
+    min_tests_executed: 11
+  - name: bazel run executes Linux bundle with args and forwarded CLI flags
+    os: [linux]
+    run: bazel run //:run_smoke_app -- --cli-flag "two words"
+    expect:
+      exit_code: 0
+      output_contains:
+        - "ARG[1]=--from-args-attr"
+        - "ARG[2]=--cli-flag"
+        - "ARG[3]=two words"
   - name: modular debug kernel is consistent and loads in the dart VM
     run: bazel test //:kernel_consistency_test --test_output=errors
     min_tests_executed: 1
+  - name: release bundle runner is PIE with build-id and clean RUNPATH
+    run: bazel test -c opt //:verify_linux_bundle_test --test_output=errors
+    min_tests_executed: 1
+  # Quick-start configuration: strip @llvm so Bazel uses the host GCC toolchain
+  # (`local_config_cc`) with GNU ld.bfd against the Chromium GTK3 sysroot.
+  - name: stock host gcc without llvm links and verifies linux bundles
+    os: [linux]
+    run: bazel test //:linux_app_build_test //:linux_bazel_runner_build_test //:verify_linux_bundle_test //:verify_window_title_test --linkopt=-fuse-ld=bfd --test_output=errors
+    min_tests_executed: 4
+    replace_in_files:
+      - path: MODULE.bazel
+        from: 'bazel_dep(name = "llvm", version = "0.8.19", dev_dependency = True)'
+        to: ''
+      - path: MODULE.bazel
+        from: |
+          register_toolchains(
+              "@llvm//toolchain:linux_aarch64_to_linux_aarch64",
+              "@llvm//toolchain:linux_aarch64_to_linux_x86_64",
+              "@llvm//toolchain:linux_x86_64_to_linux_aarch64",
+              "@llvm//toolchain:linux_x86_64_to_linux_x86_64",
+              "@llvm//toolchain:macos_aarch64_to_linux_aarch64",
+              "@llvm//toolchain:macos_aarch64_to_linux_x86_64",
+              "@llvm//toolchain:macos_x86_64_to_linux_aarch64",
+              "@llvm//toolchain:macos_x86_64_to_linux_x86_64",
+              dev_dependency = True,
+          )
+        to: ''
+  - name: stock host gcc links pkg_config_probe plugin deps
+    os: [linux]
+    run: bazel test //pkg_config_probe:pkg_config_probe_build_test //pkg_config_probe:verify_pkg_config_probe_test --test_output=errors
+    min_tests_executed: 2
+  - name: a generated registrant registers the plugin that the committed one lacks
+    run: bazel test //stale_registrant:registers_native_greeter_test --test_output=errors
+    min_tests_executed: 1
+  - name: a committed registrant that lacks a plugin fails and says how to write it again
+    run: bazel build //stale_registrant:app
+    expect:
+      non_zero: true
+      output_contains:
+        - "stale_registrant/linux/flutter/generated_plugin_registrant.cc does not register the plugin native_greeter (native_greeter_plugin_register_with_registrar)"
+        - "run `flutter pub get` in stale_registrant"
+        - "--features=-flutter_registrant_check"
+  - name: the registrant check turns off
+    run: bazel build --features=-flutter_registrant_check //stale_registrant:app
+    expect:
+      exit_code: 0
+  - name: a registrant written again passes
+    write_files:
+      stale_registrant/linux/flutter/generated_plugin_registrant.cc: |
+        //
+        //  Generated file. Do not edit.
+        //
+
+        // clang-format off
+
+        #include "generated_plugin_registrant.h"
+
+        #include <native_greeter/native_greeter_plugin.h>
+
+        void fl_register_plugins(FlPluginRegistry* registry) {
+          g_autoptr(FlPluginRegistrar) native_greeter_registrar =
+              fl_plugin_registry_get_registrar_for_plugin(registry, "NativeGreeterPlugin");
+          native_greeter_plugin_register_with_registrar(native_greeter_registrar);
+        }
+    run: bazel build //stale_registrant:app
+    expect:
+      exit_code: 0

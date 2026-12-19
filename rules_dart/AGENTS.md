@@ -50,7 +50,10 @@ Changelog: Because users hit X, we now Y                                    # wh
 **Where.** The trailer goes in the final paragraph of the message with the
 other trailers, with no blank line inside that paragraph. Mark breaking changes
 with `!` in the subject (`feat(ios)!: ...`), not a `BREAKING CHANGE:` footer,
-which git does not treat as a trailer.
+which git does not treat as a trailer. A breaking commit also adds its entry to
+`docs/upgrading.md` in the repository root (who is affected, before and after,
+a `buildozer` command when one exists; see "Writing an entry" there): the
+`PR commit messages` check fails a breaking commit that does not change it.
 
 **Which module.** This repository holds two modules, each released on its own
 tag line (`rules_dart-v…`, `rules_flutter-v…`) with its own notes. A commit's
@@ -80,3 +83,50 @@ Shell is acceptable only where an outside interface requires it, such as the
 `.github/workflows/release_prep.sh` (at the repository root) the bazel-contrib
 release workflow calls; keep it to the lines that interface needs, and what can
 be decided in Dart (`//release:release` in `rules_dart/tools`) is decided there.
+
+## Starlark, Public API & Merge-Queue Traps
+
+1. **`e2e/run_home` closure.** Register every added, renamed, or removed visible
+   runnable or test target under `@rules_dart//...` or `rules_dart/e2e/run_home`
+   in `rules_dart/e2e/run_home/registry.sh` (enforced by
+   `rules_dart/e2e/run_home/run_home_test.sh`).
+2. **Analyzer parity.** When changing `dart_analyze` flags, diagnostics, or
+   summary/output formatting (`dart/private/dart_analyze_aspect.bzl`), keep all
+   analyzer paths and docs aligned:
+   `dart/private/tools/analyzer_summary.dart` (`_AnalyzeKey`, session
+   relink/reuse, output formatting),
+   `dart/private/dart_analyze_summary_fallback.bzl`,
+   `dart/private/tools/analyze_runner.dart`,
+   `dart/private/tools/analyze_runner_machine.dart`, and root
+   `docs/API-STABILITY.md`. Normalize `\` to `/` in diagnostic and fallback
+   paths for Windows.
+3. **Public API AST checks (`docs/public_api_test.py` & `docs/api.txt`).**
+   `docs/public_api_test.py` parses `macro(inherit_attrs = ..., attrs = {x: None})`
+   and declarative `_ATTRS` dicts (`DICT = BASE | {...}` / `dicts.add(...)`), but
+   ignores post-assignment `DICT["k"] = ...` / `DICT.update(...)` mutations and
+   stops at the first `**kwargs` forward in multi-branch dispatch macros. Keep
+   `_ATTRS` dicts declarative, keep `output_group` rows in `rules_dart/docs/api.txt`
+   manually synchronized with root `docs/API-STABILITY.md`, and run
+   `python3 -I docs/public_api_test.py --update` and
+   `python3 -I docs/api_release_check.py` from the repository root after public
+   Starlark, flag, provider, or macro edits.
+4. **Private macro helpers & `select(..., None)`.** Set
+   `visibility = ["//visibility:private"]` on macro-created internal helper
+   targets (`write_file`, intermediate `filegroup`s, etc.), and set
+   `default = None` on any rule or macro attribute whose `select()` can resolve
+   to `None` (otherwise Bazel silently falls back to the non-`None` default).
+5. **Breaking commits & trailers.** `.github/upgrade_entry.sh` checks every
+   commit individually (including inside merge queues and consolidated
+   branches): every commit whose subject contains `!` must edit root
+   `docs/upgrading.md` in that same commit, and `check_commit_messages.dart`
+   (`cd rules_dart/tools && bazel run //changelog:check`) requires `Changelog:`
+   and `Co-Authored-By:` in one single final trailer paragraph with zero blank
+   lines inside.
+6. **Persistent workers, symlinks & disk caches.** Use
+   `FileSystemEntity.typeSync(path, followLinks: false)` (never `File.existsSync`
+   or `Directory.existsSync`) when reading outputs or cleaning directories in
+   staged builder workspaces, never leave `.old` fallback files inside a staged
+   root, handle `FileSystemException` in `DiskTier` startup and unawaited
+   background `_write`/`_trim` work (skipping `.tmp` files and vanished entries),
+   and relativize `bazel-workers/worker-*/<ws>` / `sandbox/.../execroot/<ws>`
+   prefixes inside shared disk-cache keys (`requestSalt`).

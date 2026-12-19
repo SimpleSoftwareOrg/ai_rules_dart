@@ -40,7 +40,14 @@ public final class PinCheckTest {
     Path run = Files.createDirectories(dir.resolve("run" + runs++));
     Path out = run.resolve("stamp");
     List<String> args = new ArrayList<>(List.of("--out", out.toString(), "--pin", PIN, "--model", "//:android_model.json"));
-    for (String input : inputs) args.addAll(List.of("--input", input));
+    // `?<spec>`: an optional input (a file Gradle reads only when it exists); `dir:<dir>=<sha256>` a
+    // directory's list of files as the pin has it, `ls:<path>` a file there now.
+    for (String input : inputs) {
+      if (input.startsWith("?")) args.addAll(List.of("--optional-input", input.substring(1)));
+      else if (input.startsWith("dir:")) args.addAll(List.of("--input-dir", input.substring(4)));
+      else if (input.startsWith("ls:")) args.addAll(List.of("--input-dir-file", input.substring(3)));
+      else args.addAll(List.of("--input", input));
+    }
     if (list != null) {
       Path file = run.resolve("app.android_plugins");
       Files.write(file, list);
@@ -106,8 +113,62 @@ public final class PinCheckTest {
         "is stale: it was written by Gradle for other contents of",
         "  android/app/build.gradle.kts",
         "Pin again and commit the result:",
-        "  " + PIN);
+        "  " + PIN,
+        "See https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_flutter/docs/android-model.md#keep-the-pin-fresh");
     fails("a removed input", check(pin, lock, List.of("android/settings.gradle.kts=" + sum + "=")), "  android/settings.gradle.kts (removed)");
+
+    // The google-services.json files Gradle looks for: each with its hash, or `absent` where the pin
+    // found none. A glob gives the check a file that appeared since.
+    Path services = dir.resolve("google-services.json");
+    Files.writeString(services, "{\"project_info\": {\"project_id\": \"dev\"}}\n");
+    String servicesSum = sha256(Files.readAllBytes(services));
+    passes(
+        "optional inputs as the pin found them",
+        check(pin, lock, List.of(
+            "android/app/build.gradle.kts=" + sum + "=" + gradle,
+            "?android/app/src/dev/google-services.json=" + servicesSum + "=" + services,
+            "?android/app/src/prod/google-services.json=absent=")));
+    fails(
+        "a file Gradle would read that the pin found absent",
+        check(pin, lock, List.of(
+            "android/app/build.gradle.kts=" + sum + "=" + gradle,
+            "?android/app/src/prod/google-services.json=absent=" + services)),
+        "is stale: it was written by Gradle for other contents of",
+        "  android/app/src/prod/google-services.json (added)",
+        "  " + PIN);
+    fails(
+        "a changed optional input",
+        check(pin, lock, List.of("?android/app/src/dev/google-services.json=" + "0".repeat(64) + "=" + services)),
+        "  android/app/src/dev/google-services.json\n");
+    fails(
+        "a removed optional input",
+        check(pin, lock, List.of("?android/app/src/dev/google-services.json=" + servicesSum + "=")),
+        "  android/app/src/dev/google-services.json (removed)");
+    // A directory of build logic (buildSrc): its list of files, sorted, a path a line.
+    String listing = sha256("src/main/java/A.java\nsrc/main/kotlin/B.kt\n".getBytes(StandardCharsets.UTF_8));
+    passes(
+        "a directory with the files the pin listed",
+        check(pin, lock, List.of(
+            "dir:android/buildSrc=" + listing,
+            "ls:android/buildSrc/src/main/kotlin/B.kt",
+            "ls:android/buildSrc/src/main/java/A.java",
+            "ls:android/buildSrcOther/C.kt")));
+    fails(
+        "a file added to a directory",
+        check(pin, lock, List.of(
+            "dir:android/buildSrc=" + listing,
+            "ls:android/buildSrc/src/main/java/A.java",
+            "ls:android/buildSrc/src/main/java/Added.java",
+            "ls:android/buildSrc/src/main/kotlin/B.kt")),
+        "  android/buildSrc/ (files added or removed)",
+        "  " + PIN);
+    fails(
+        "a file removed from a directory",
+        check(pin, lock, List.of("dir:android/buildSrc=" + listing, "ls:android/buildSrc/src/main/java/A.java")),
+        "  android/buildSrc/ (files added or removed)");
+
+    // A pin written before the rules recorded optional inputs has none: nothing to compare.
+    passes("no optional inputs", check(pin, lock, List.of("android/app/build.gradle.kts=" + sum + "=" + gradle)));
 
     // The plugins of the lock against the pin's.
     fails(
@@ -181,6 +242,79 @@ public final class PinCheckTest {
         "  sqlite3 2.4.0 (not in the pin)",
         "Pin again and commit the result:");
     passes("the build's plugins are the pin's, with the lock's packages recorded", check(pin, pinPackages, lock, List.of()));
+
+    // Git plugins record `<name> <version> <resolved-ref>`: same version with another commit fails
+    // as stale, same commit passes, and pins or lock targets without `git_refs` remain compatible.
+    String refA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    String refB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    List<String> gitPin = List.of("camera_android 0.10.9", "git_plugin 1.0.0 " + refA);
+    passes(
+        "a git plugin at the pinned version and resolved-ref",
+        check(
+            gitPin,
+            List.of(
+                "complete",
+                "camera_android 0.10.9",
+                "git_plugin 1.0.0 " + refA,
+                "=camera_android 0.10.9",
+                "=git_plugin 1.0.0 " + refA)));
+    fails(
+        "a git plugin at the same version but another resolved-ref",
+        check(
+            gitPin,
+            List.of(
+                "complete",
+                "camera_android 0.10.9",
+                "git_plugin 1.0.0 " + refB,
+                "=camera_android 0.10.9",
+                "=git_plugin 1.0.0 " + refB)),
+        "pubspec.lock has other plugins with an Android side than it was written for",
+        "  git_plugin 1.0.0 " + refB + " (the pin has 1.0.0 " + refA + ")",
+        "  " + PIN);
+    passes(
+        "backwards compatible when lock target has no git_refs",
+        check(
+            gitPin,
+            List.of(
+                "complete",
+                "camera_android 0.10.9",
+                "git_plugin 1.0.0",
+                "=camera_android 0.10.9",
+                "=git_plugin 1.0.0")));
+    passes(
+        "backwards compatible when pin predates git_refs on a plugin",
+        check(
+            List.of("camera_android 0.10.9", "git_plugin 1.0.0"),
+            List.of(
+                "complete",
+                "camera_android 0.10.9",
+                "git_plugin 1.0.0 " + refA,
+                "=camera_android 0.10.9",
+                "=git_plugin 1.0.0 " + refA)));
+    fails(
+        "a git plugin whose target drops Android AND whose resolved-ref changed is stale",
+        check(
+            gitPin,
+            List.of(
+                "complete",
+                "camera_android 0.10.9",
+                "=camera_android 0.10.9",
+                "=git_plugin 1.0.0 " + refB)),
+        "  git_plugin 1.0.0 " + refB + " (the pin has 1.0.0 " + refA + ")");
+    fails(
+        "a git package whose overlay adds Android AND whose resolved-ref changed is stale",
+        check(
+            List.of("camera_android 0.10.9"),
+            List.of("camera_android 0.10.9", "git_plugin 1.0.0 " + refA),
+            List.of(
+                "complete",
+                "camera_android 0.10.9",
+                "git_plugin 1.0.0 " + refB,
+                "=camera_android 0.10.9",
+                "=git_plugin 1.0.0 " + refB),
+            List.of()),
+        "  git_plugin 1.0.0 " + refB + " (not in the pin)",
+        "Pin again and commit the result:");
 
     passes("an app that names no lock", check(pin, null));
     if (failures > 0) System.exit(1);

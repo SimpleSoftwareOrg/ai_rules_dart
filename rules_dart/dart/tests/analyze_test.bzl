@@ -19,6 +19,7 @@ load("//dart/private:analyze_targets.bzl", "governing_options_paths")
 load("//dart/private:common.bzl", "WINDOWS_CONSTRAINT_ATTR", "noop_test_executable")
 load("//dart/private:dart_analyze_aspect.bzl", "DartAnalysisModeInfo", "DartFixOutputsInfo", "dart_analyze")
 load("//dart/private:format_mode.bzl", "resolve_format_mode")
+load("//dart/private:project_layout.bzl", "governing_options_files")
 
 visibility(["//dart/..."])
 
@@ -30,9 +31,10 @@ _DEP_PACKAGE = "analyzable_dep"
 
 def _checked_test_impl(group):
     def impl(ctx):
-        groups = ctx.attr.target[OutputGroupInfo] if OutputGroupInfo in ctx.attr.target else None
+        target = ctx.attr.target[0] if type(ctx.attr.target) == "list" else ctx.attr.target
+        groups = target[OutputGroupInfo] if OutputGroupInfo in target else None
         if groups == None or not hasattr(groups, group):
-            fail("%s: the dart_analyze aspect has no %s check for %s" % (ctx.label, group, ctx.attr.target.label))
+            fail("%s: the dart_analyze aspect has no %s check for %s" % (ctx.label, group, target.label))
         noop = noop_test_executable(ctx, ctx.attr._tool)
         return [DefaultInfo(
             executable = noop.executable,
@@ -40,6 +42,17 @@ def _checked_test_impl(group):
         )]
 
     return impl
+
+_FIX_OUTPUTS_FLAG = str(Label("//dart:analyzer_fix_outputs"))
+
+def _fix_outputs_transition_impl(_settings, _attr):
+    return {_FIX_OUTPUTS_FLAG: True}
+
+_fix_outputs_transition = transition(
+    implementation = _fix_outputs_transition_impl,
+    inputs = [],
+    outputs = [_FIX_OUTPUTS_FLAG],
+)
 
 _CHECKED_TEST_ATTRS = dict({
     "target": attr.label(mandatory = True, aspects = [dart_analyze]),
@@ -64,6 +77,27 @@ analyzed_test = rule(
 formatted_test = rule(
     implementation = _checked_test_impl("dart_format"),
     attrs = _CHECKED_TEST_ATTRS,
+    test = True,
+)
+
+# Passes when `dart fix` ran cleanly and produced its manifest for `target`.
+fix_checked_test = rule(
+    implementation = _checked_test_impl("dart_fix_manifest"),
+    attrs = dict({
+        "target": attr.label(
+            mandatory = True,
+            cfg = _fix_outputs_transition,
+            aspects = [dart_analyze],
+        ),
+        "_allowlist_function_transition": attr.label(
+            default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
+        ),
+        "_tool": attr.label(
+            default = "//dart/private/tools:noop",
+            executable = True,
+            cfg = "exec",
+        ),
+    }, **WINDOWS_CONSTRAINT_ATTR),
     test = True,
 )
 
@@ -106,6 +140,32 @@ aspect_applies_test = analysistest.make(
         "expect_formatted": attr.bool(mandatory = True),
         "expect_fixable": attr.bool(mandatory = True),
     },
+    config_settings = {_FIX_OUTPUTS_FLAG: True},
+    extra_target_under_test_aspects = [dart_analyze],
+)
+
+def _aspect_skips_fix_outputs_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    groups = target[OutputGroupInfo]
+    asserts.true(env, hasattr(groups, "dart_analyze"), "dart_analyze still runs when fix outputs are off")
+    asserts.true(env, hasattr(groups, "dart_format"), "dart_format still runs when fix outputs are off")
+    asserts.false(env, hasattr(groups, "dart_fix_fixes"), "dart_fix_fixes omitted when fix outputs are off")
+    asserts.false(env, hasattr(groups, "dart_fix_manifest"), "dart_fix_manifest omitted when fix outputs are off")
+    asserts.false(env, DartFixOutputsInfo in target, "DartFixOutputsInfo omitted when fix outputs are off")
+    actions = analysistest.target_actions(env)
+    asserts.equals(env, [], [a for a in actions if a.mnemonic == "DartFix"], "zero DartFix actions")
+    outputs = [f.basename for a in actions for f in a.outputs.to_list()]
+    asserts.false(
+        env,
+        any([o.endswith(".dart_analyze.layout") or o.endswith(".eligible") for o in outputs]),
+        "summary mode with fix outputs off declares no .dart_analyze.layout or .eligible: %s" % outputs,
+    )
+    return analysistest.end(env)
+
+aspect_skips_fix_outputs_test = analysistest.make(
+    _aspect_skips_fix_outputs_test_impl,
+    config_settings = {_FIX_OUTPUTS_FLAG: False},
     extra_target_under_test_aspects = [dart_analyze],
 )
 
@@ -276,6 +336,43 @@ def _governing_options_paths_test_impl(ctx):
         "no own paths means no governing options files",
     )
 
+    # `governing_options_files` returns the `File` structs directly: test
+    # workspace-root `own` ("" dirname), nested `own`, sibling exclusion,
+    # and prefix collisions.
+    root_opt = struct(short_path = "analysis_options.yaml")
+    narrow_opt = struct(short_path = "lib/narrow/analysis_options.yaml")
+    wide_opt = struct(short_path = "lib/wide/analysis_options.yaml")
+    deep_opt = struct(short_path = "lib/wide/sub/analysis_options.yaml")
+    file_config = struct(options_files = [root_opt, narrow_opt, wide_opt, deep_opt])
+
+    asserts.equals(
+        env,
+        [root_opt],
+        governing_options_files(file_config, [struct(short_path = "main.dart")]),
+        "a workspace-root own file stages only the root options file",
+    )
+    asserts.equals(
+        env,
+        [root_opt, wide_opt],
+        governing_options_files(file_config, [
+            struct(short_path = "lib/wide/a.dart"),
+            struct(short_path = "lib/wide/b.dart"),
+        ]),
+        "a nested package stages root and its own options, excluding siblings and deeper options",
+    )
+    asserts.equals(
+        env,
+        [root_opt],
+        governing_options_files(file_config, [struct(short_path = "lib/wider/x.dart")]),
+        "prefix collision does not stage lib/wide options",
+    )
+    asserts.equals(
+        env,
+        [],
+        governing_options_files(file_config, []),
+        "empty own list stages no options files",
+    )
+
     return unittest.end(env)
 
 governing_options_paths_test = unittest.make(_governing_options_paths_test_impl)
@@ -332,6 +429,7 @@ format_action_test = analysistest.make(
         "expected_language_version": attr.string(mandatory = True),
         "expect_compile_files": attr.bool(mandatory = True),
     },
+    config_settings = {_FIX_OUTPUTS_FLAG: True},
     extra_target_under_test_aspects = [dart_analyze],
 )
 
@@ -372,5 +470,6 @@ worker_action_env_shared_test = analysistest.make(
             aspects = [dart_analyze],
         ),
     },
+    config_settings = {_FIX_OUTPUTS_FLAG: True},
     extra_target_under_test_aspects = [dart_analyze],
 )

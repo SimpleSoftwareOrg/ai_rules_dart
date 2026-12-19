@@ -1,0 +1,21 @@
+"""First lock: a `pub.from_lock` hub whose lock does not exist yet.
+
+`//:pubspec.lock` is not checked in. It reads as a lock without packages, so
+the extension evaluates, and the hub's BUILD file stops with the lock and the
+command that writes it, on every build.
+"""
+
+module(name = "pub_first_lock_e2e")
+
+bazel_dep(name = "ai_rules_dart", version = "0.0.0", repo_name = "rules_dart")
+local_path_override(
+    module_name = "ai_rules_dart",
+    path = "../..",
+)
+
+pub = use_extension("@rules_dart//dart/pub:extensions.bzl", "pub")
+pub.from_lock(
+    name = "deps",
+    lock = "//:pubspec.lock",
+)
+use_repo(pub, "deps")

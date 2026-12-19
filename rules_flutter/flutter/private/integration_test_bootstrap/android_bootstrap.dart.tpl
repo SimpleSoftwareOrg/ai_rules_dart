@@ -12,7 +12,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:test_api/backend.dart';
-{binding_import}import '{test_import}' as test_entrypoint;
+{binding_import}{test_imports}
 {binding_decl}
 bool _bindingInitialized = false;
 
@@ -35,7 +35,7 @@ void _catchIsolateErrors(void Function(Object error, StackTrace? stack) onError)
   });
 }
 
-Future<void> _runTestMain() async {
+{test_helpers}Future<void> _runTestMain() async {
   debugPrint = debugPrintSynchronously;
   {binding_init}
   final PointerDataPacketCallback? prevOnPointerDataPacket =
@@ -69,7 +69,7 @@ Future<void> _runTestMain() async {
     );
   };
   _bindingInitialized = true;
-  await Future(test_entrypoint.main);
+{test_run}
 }
 
 Future<void> main([List<String> args = const <String>[]]) async {

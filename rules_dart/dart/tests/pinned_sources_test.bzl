@@ -9,7 +9,7 @@ git.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("//dart/pub:pinned_sources.bzl", "pinned_source_error")
+load("//dart/pub/internal:pinned_sources.bzl", "pinned_source_error")
 load(":small_suite.bzl", "small_unittest_suite")
 
 visibility(["//dart/..."])

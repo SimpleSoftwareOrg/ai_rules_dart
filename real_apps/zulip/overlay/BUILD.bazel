@@ -1,0 +1,342 @@
+"""Zulip: the release APK and app bundle, and the iOS simulator app and unsigned release iOS app."""
+
+load("@android_model//:defs.bzl", "flutter_android_apk_test", "flutter_android_app", "flutter_android_bundle_test")
+load("@apple_model//:defs.bzl", "flutter_ios_app")
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("@bazel_skylib//rules:expand_template.bzl", "expand_template")
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("@rules_apple//apple:ios.bzl", "ios_extension")
+load("@rules_apple//apple:versioning.bzl", "apple_bundle_version")
+load("@rules_flutter//flutter:android.bzl", "flutter_android_pin")
+load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_library")
+load("@rules_flutter//flutter:ios.bzl", "flutter_apple_pin", "flutter_ios_engine")
+load("@rules_swift//swift:swift.bzl", "swift_library")
+
+exports_files([
+    "apple_model.json",
+    "pubspec.lock",
+])
+
+# The regular dependencies of pubspec.yaml. The code that build_runner, drift and pigeon generate
+# is in git; the localizations of l10n.yaml are generated in the build.
+flutter_library(
+    name = "lib",
+    package_name = "zulip",
+    srcs = glob(["lib/**/*.dart"]),
+    deps = [
+        "@deps//:app_settings",
+        "@deps//:collection",
+        "@deps//:connectivity_plus",
+        "@deps//:convert",
+        "@deps//:crypto",
+        "@deps//:csslib",
+        "@deps//:device_info_plus",
+        "@deps//:drift",
+        "@deps//:file_picker",
+        "@deps//:firebase_core",
+        "@deps//:firebase_messaging",
+        "@deps//:flutter",
+        "@deps//:flutter_color_models",
+        "@deps//:flutter_localizations",
+        "@deps//:html",
+        "@deps//:http",
+        "@deps//:http_parser",
+        "@deps//:image_picker",
+        "@deps//:image_picker_android",
+        "@deps//:image_picker_platform_interface",
+        "@deps//:intl",
+        "@deps//:json_annotation",
+        "@deps//:meta",
+        "@deps//:mime",
+        "@deps//:package_info_plus",
+        "@deps//:path",
+        "@deps//:path_provider",
+        "@deps//:path_provider_foundation",
+        "@deps//:share_plus",
+        "@deps//:share_plus_platform_interface",
+        "@deps//:sodium",
+        "@deps//:sqlite3",
+        "@deps//:unorm_dart",
+        "@deps//:url_launcher",
+        "@deps//:url_launcher_android",
+        "@deps//:video_player",
+        "@deps//:wakelock_plus",
+        "@deps//:zulip_plugin",
+    ],
+)
+
+flutter_application(
+    name = "zulip",
+    package_name = "zulip",
+    main = "lib/main.dart",
+    # What the pubspec's `assets` and `fonts` name.
+    pubspec_srcs = glob(["assets/**"]),
+    deps = [":lib"],
+)
+
+# =============================================================================
+# Android: `flutter build apk --release` and `flutter build appbundle`
+# =============================================================================
+
+# `bazel run //:android_pin -- -- -PskipDependencyChecks=true -Pflutter.internal.agpVersion=8.12.0`
+# writes android_model.json from the app's Gradle project. The app is on Android Gradle plugin
+# 8.12.0, Gradle 9.0.0 and Kotlin 2.2.20, which Flutter 3.50's Gradle plugin refuses without the
+# first property and cannot apply to without the second (see rules_flutter/e2e/android_agp812).
+# The dev dependency patrol applies ktlint-gradle, which the pin ignores: it leaves the app as it is.
+flutter_android_pin(name = "android_pin")
+
+# `//:android_release_apk` and `//:android_release_bundle`. The version comes from the pubspec
+# through local.properties, as in a stock build.
+flutter_android_app(
+    name = "android_release",
+    application = ":zulip",
+    # path_provider_android brings package:jni, whose libdartjni.so Gradle would build with CMake;
+    # here Bazel builds it on the Dart side, with the NDK's C toolchain (`--config=android`).
+    native_built_elsewhere = [":jni"],
+    variant = "release",
+)
+
+# The version of pubspec.yaml (30.0.274+274), the Firebase classes, the libraries of the build
+# hooks of sqlite3 and sodium, and the ABIs of a stock release APK.
+flutter_android_apk_test(
+    name = "android_release_test",
+    absent_entries = ["assets/flutter_assets/kernel_blob.bin"],
+    app = "android_release",
+    # Classes R8 keeps: the manifest names them, or Firebase finds them by name.
+    classes = [
+        "Lcom/google/firebase/messaging/FirebaseMessaging;",
+        "Lio/flutter/plugins/firebase/core/FlutterFirebaseCoreRegistrar;",
+        "Lio/flutter/plugins/firebase/messaging/FlutterFirebaseMessagingService;",
+    ],
+    entries = [
+        "lib/arm64-v8a/libapp.so",
+        "lib/arm64-v8a/libdartjni.so",
+        "lib/arm64-v8a/libflutter.so",
+        "lib/arm64-v8a/libsodium.so",
+        "lib/arm64-v8a/libsqlite3.so",
+        "lib/armeabi-v7a/libapp.so",
+        "lib/x86_64/libapp.so",
+        "lib/x86_64/libsodium.so",
+        "lib/x86_64/libsqlite3.so",
+    ],
+    version_code = 274,
+    version_name = "30.0.274",
+)
+
+flutter_android_bundle_test(
+    name = "android_release_bundle_test",
+    app = "android_release",
+    entries = [
+        "base/lib/arm64-v8a/libapp.so",
+        "base/lib/arm64-v8a/libsodium.so",
+        "base/lib/arm64-v8a/libsqlite3.so",
+    ],
+)
+
+# The application id of the release APK, as `aapt2 dump badging` reads it from the manifest.
+genrule(
+    name = "android_application_id",
+    srcs = [":android_release_apk"],
+    outs = ["android_application_id.txt"],
+    cmd = """
+$(execpath @android_model//:aapt2) dump badging $(execpath :android_release_apk) > $@
+grep -q "^package: name='com.zulipmobile' versionCode='274' versionName='30.0.274'" $@ || {
+  echo "the release APK is not com.zulipmobile 30.0.274 (274):" >&2
+  head -n 1 $@ >&2
+  exit 1
+}
+""",
+    tools = ["@android_model//:aapt2"],
+)
+
+build_test(
+    name = "android_application_id_test",
+    size = "small",
+    targets = [":android_application_id"],
+)
+
+# =============================================================================
+# iOS: `flutter build ios --simulator` and `flutter build ipa --release --no-codesign`, with the
+# notification service extension
+# =============================================================================
+
+# `bazel run //:apple_pin` writes apple_model.json from the app's Podfile (CocoaPods; the pubspec
+# turns Swift Package Manager off).
+flutter_apple_pin(name = "apple_pin")
+
+# Xcode takes these from the pubspec (FLUTTER_BUILD_NAME, FLUTTER_BUILD_NUMBER); here they are
+# written down, for the app and its extension alike.
+apple_bundle_version(
+    name = "version",
+    build_version = "274",
+    short_version_string = "30.0.274",
+)
+
+# An unsigned device build still names a profile; it is never read.
+write_file(
+    name = "placeholder_profile",
+    out = "placeholder.mobileprovision",
+    content = [],
+)
+
+# The entitlements with the app group of ios/Flutter/Zulip.xcconfig, which Xcode writes in.
+[
+    expand_template(
+        name = "%s_entitlements" % target,
+        out = "bazel/%s.entitlements" % target,
+        substitutions = {"$(ZULIP_APP_GROUP_IDENTIFIER)": "group.com.zulip.app"},
+        tags = ["manual"],
+        template = path,
+    )
+    for target, path in [
+        ("runner", "ios/Runner/Runner.entitlements"),
+        ("notification_service", "ios/NotificationService/NotificationService.entitlements"),
+    ]
+]
+
+# The engine the app and the extension share: the extension runs the app's Dart code in a headless
+# engine with every plugin registered.
+flutter_ios_engine(name = "engine")
+
+# The extension's sources, as the Xcode target lists them: its folder, two files of Runner/, and
+# the plugin registrant (the one `flutter_ios_app` generates for the app, from the pin's plugins).
+swift_library(
+    name = "notification_service_lib",
+    srcs = glob(["ios/NotificationService/*.swift"]) + [
+        "ios/Runner/IosNative.g.swift",
+        "ios/Runner/IosNativeHostApi.swift",
+        ":__ios_registrant",
+    ],
+    module_name = "NotificationService",
+    tags = ["manual"],
+    deps = [
+        ":engine",
+        "@apple_model//:Pods-Runner",
+    ],
+)
+
+# ios/NotificationService/Info.plist with the module Xcode writes in, and the keys Xcode generates
+# (GENERATE_INFOPLIST_FILE), which rules_apple merges.
+expand_template(
+    name = "notification_service_info_plist",
+    out = "bazel/NotificationService-Info.plist",
+    substitutions = {"$(PRODUCT_MODULE_NAME)": "NotificationService"},
+    tags = ["manual"],
+    template = "ios/NotificationService/Info.plist",
+)
+
+write_file(
+    name = "notification_service_generated_plist",
+    out = "bazel/NotificationService-Generated.plist",
+    content = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+        '<plist version="1.0">',
+        "<dict>",
+        "  <key>CFBundleDisplayName</key>",
+        "  <string>NotificationService</string>",
+        "  <key>CFBundleExecutable</key>",
+        "  <string>$(EXECUTABLE_NAME)</string>",
+        "  <key>CFBundleIdentifier</key>",
+        "  <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>",
+        "  <key>CFBundleInfoDictionaryVersion</key>",
+        "  <string>6.0</string>",
+        "  <key>CFBundleName</key>",
+        "  <string>$(PRODUCT_NAME)</string>",
+        "  <key>CFBundlePackageType</key>",
+        "  <string>XPC!</string>",
+        "</dict>",
+        "</plist>",
+        "",
+    ],
+)
+
+ios_extension(
+    name = "notification_service",
+    bundle_id = "org.zulip.Zulip.NotificationService",
+    bundle_name = "NotificationService",
+    entitlements = ":notification_service_entitlements",
+    families = [
+        "iphone",
+        "ipad",
+    ],
+    features = ["disable_legacy_signing"],
+    infoplists = [
+        ":notification_service_info_plist",
+        ":notification_service_generated_plist",
+    ],
+    minimum_os_version = "15.0",
+    # A simulator build reads no profile; a device build needs one.
+    provisioning_profile = select({
+        "@apple_support//constraints:device": ":placeholder.mobileprovision",
+        "//conditions:default": None,
+    }),
+    tags = ["manual"],
+    version = ":version",
+    deps = [":notification_service_lib"],
+)
+
+# The app, for the simulator (`-c dbg --ios_multi_cpus=sim_arm64`: the simulator runs debug builds
+# only) and unsigned for a device (`-c opt --ios_multi_cpus=arm64`): ios/Runner/*.swift with the
+# registrant the macro generates in Swift (the bridging
+# header only imports the Objective-C one `flutter pub get` writes, which the build does not use).
+flutter_ios_app(
+    name = "ios",
+    app_name = "Zulip",
+    application = ":zulip",
+    bundle_id = "org.zulip.Zulip",
+    engine = ":engine",
+    entitlements = ":runner_entitlements",
+    extensions = [":notification_service"],
+    features = ["disable_legacy_signing"],
+    provisioning_profile = select({
+        "@apple_support//constraints:device": ":placeholder.mobileprovision",
+        "//conditions:default": None,
+    }),
+    resources = glob(["ios/Runner/Assets.xcassets/LaunchBackground.colorset/**"]),
+    tags = ["manual"],
+    version = ":version",
+)
+
+# The .ipa of either build: the bundle id and the version of the pubspec, the notification service
+# extension in PlugIns/ with its version, Firebase Messaging in the app, and the libraries of the
+# build hooks of sqlite3 and sodium in Frameworks/. macOS only.
+genrule(
+    name = "ios_check",
+    srcs = [":ios"],
+    outs = ["ios_check.txt"],
+    cmd = """
+set -eu
+ipa=
+for f in $(execpaths :ios); do case "$$f" in *.ipa) ipa="$$f" ;; esac; done
+[ -n "$$ipa" ] || { echo "//:ios has no .ipa: $(execpaths :ios)" >&2; exit 1; }
+d="$$(mktemp -d)"
+unzip -q "$$ipa" -d "$$d"
+app="$$(ls -d "$$d"/Payload/*.app)"
+check() {
+  v="$$(/usr/libexec/PlistBuddy -c "Print :$$2" "$$1/Info.plist" 2>&1)" || true
+  [ "$$v" = "$$3" ] || { echo "$${1#$$d/}/Info.plist: $$2 is '$$v', not '$$3'" >&2; exit 1; }
+}
+check "$$app" CFBundleIdentifier org.zulip.Zulip
+check "$$app" CFBundleShortVersionString 30.0.274
+check "$$app" CFBundleVersion 274
+ext="$$(ls -d "$$app"/PlugIns/*.appex 2>/dev/null || true)"
+[ -n "$$ext" ] || { echo "the app has no extension in PlugIns/" >&2; exit 1; }
+check "$$ext" NSExtension:NSExtensionPointIdentifier com.apple.usernotifications.service
+check "$$ext" NSExtension:NSExtensionPrincipalClass NotificationService.NotificationService
+check "$$ext" CFBundleIdentifier org.zulip.Zulip.NotificationService
+check "$$ext" CFBundleVersion 274
+# Firebase Messaging: a framework in a debug build, in the app binary in release.
+grep -rlq FIRMessaging "$$app" || { echo "no Firebase Messaging (FIRMessaging) in the app" >&2; exit 1; }
+for lib in sqlite3 sodium; do
+  [ -n "$$(find "$$app/Frameworks" -iname "*$$lib*" -maxdepth 1)" ] || {
+    echo "no library of the $$lib build hook in Frameworks/:" >&2
+    ls "$$app/Frameworks" >&2
+    exit 1
+  }
+done
+(cd "$$app" && find . -maxdepth 2 | sort) > $@
+rm -rf "$$d"
+""",
+    tags = ["manual"],
+)

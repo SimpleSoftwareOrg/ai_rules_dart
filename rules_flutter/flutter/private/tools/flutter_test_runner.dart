@@ -20,8 +20,10 @@
 ///
 /// Coverage: when `bazel coverage` sets `COVERAGE_OUTPUT_FILE`, the spawn
 /// switches to `--vm-service-port=0`. The runner pulls the VM service URI from
-/// flutter_tester's stdout and, once the suite has run and before it is told to
-/// close, collects source reports over the VM service JSON-RPC and writes LCOV.
+/// flutter_tester's stdout, opens the VM service WebSocket and sends a single
+/// warm-up `getVM` while the suite loads, and then — once the suite has run
+/// and before it is told to close — re-lists isolates, collects source reports
+/// over the VM service JSON-RPC, and writes LCOV.
 ///
 /// Goldens: `--update-goldens` (upstream's spelling) sets
 /// `FLUTTER_TEST_UPDATE_GOLDENS` in the tester's environment, which the
@@ -195,10 +197,63 @@ void main(List<String> args) async {
     Directory.current.path,
     (directory) => Directory(directory).existsSync(),
   );
-  final String? coverageOutput = Platform.environment['COVERAGE_OUTPUT_FILE'];
-  final List<String> coverageLibraries = _coverageLibraries(
-    Platform.environment,
-  );
+  final String? rawCoverageOutput =
+      Platform.environment['COVERAGE_OUTPUT_FILE'];
+  final String? coverageOutput =
+      (rawCoverageOutput == null || rawCoverageOutput.isEmpty)
+      ? null
+      : rawCoverageOutput;
+  final Map<String, String>? coverageUriMap;
+  final Set<String>? coverageManifest;
+  final List<String> coverageLibraries;
+  final coverage.SourceFileResolver? resolveCoverageSource;
+  if (coverageOutput != null) {
+    final String? mapKey = Platform.environment['RULES_DART_COVERAGE_MAP'];
+    final String? coverageWorkspace = _coverageWorkspace(Platform.environment);
+    if (mapKey != null && mapKey.isNotEmpty) {
+      try {
+        coverageUriMap = coverage.readUriMap(r.rlocation(mapKey));
+        coverageManifest = _readCoverageManifest(
+          Platform.environment,
+          r.rlocation,
+        );
+      } on FormatException catch (e) {
+        stderr.writeln('flutter_test runner: ${e.message}');
+        exit(64);
+      }
+      coverageLibraries = coverage.collectionScopeFromMap(
+        coverageUriMap,
+        coverageManifest,
+      );
+      resolveCoverageSource = (String exec) =>
+          _locateExecSource(exec, coverageWorkspace, r.tryRlocation);
+    } else {
+      coverageUriMap = null;
+      coverageManifest = null;
+      coverageLibraries = _coverageLibraries(Platform.environment);
+      final Map<String, String> coveragePackageRoots;
+      try {
+        coveragePackageRoots = _readCoveragePackageRoots(
+          Platform.environment,
+          r.rlocation,
+        );
+      } on FormatException catch (e) {
+        stderr.writeln('flutter_test runner: ${e.message}');
+        exit(64);
+      }
+      resolveCoverageSource = (String scriptUri) => coverage.resolveSourcePath(
+        scriptUri,
+        workspace: coverageWorkspace,
+        packageRoots: coveragePackageRoots,
+        tryLocate: r.tryRlocation,
+      );
+    }
+  } else {
+    coverageUriMap = null;
+    coverageManifest = null;
+    coverageLibraries = _coverageLibraries(Platform.environment);
+    resolveCoverageSource = null;
+  }
 
   final TestSelection selection;
   try {
@@ -234,6 +289,9 @@ void main(List<String> args) async {
       workingDirectory: workingDirectory,
       coverageOutput: coverageOutput,
       coverageLibraries: coverageLibraries,
+      coverageUriMap: coverageUriMap,
+      coverageManifest: coverageManifest,
+      resolveCoverageSource: resolveCoverageSource,
       updateGoldens: updateGoldens,
       seed: seed,
       selection: selection,
@@ -253,6 +311,88 @@ List<String> _coverageLibraries(Map<String, String> env) =>
         .map((line) => line.trim())
         .where((line) => line.isNotEmpty)
         .toList();
+
+Map<String, String> _readCoveragePackageRoots(
+  Map<String, String> env,
+  String Function(String) locate,
+) {
+  final String? key = env['FLUTTER_TEST_COVERAGE_ROOTS'];
+  if (key == null || key.isEmpty) return const <String, String>{};
+  final String path = locate(key);
+  final Object? decoded;
+  try {
+    decoded = json.decode(File(path).readAsStringSync());
+  } on FileSystemException catch (e) {
+    throw FormatException(
+      'cannot read FLUTTER_TEST_COVERAGE_ROOTS $path: ${e.message}',
+    );
+  } on FormatException catch (e) {
+    throw FormatException(
+      'FLUTTER_TEST_COVERAGE_ROOTS $path is not JSON: ${e.message}',
+    );
+  }
+  if (decoded is! Map<String, dynamic>) {
+    throw FormatException(
+      'FLUTTER_TEST_COVERAGE_ROOTS $path is not a JSON object',
+    );
+  }
+  return <String, String>{
+    for (final MapEntry<String, dynamic> entry in decoded.entries)
+      if (entry.value is String) entry.key: entry.value as String,
+  };
+}
+
+String? _coverageWorkspace(Map<String, String> env) {
+  final String? fromEnv = env['TEST_WORKSPACE'];
+  if (fromEnv != null && fromEnv.isNotEmpty) return fromEnv;
+  final String? mapKey = env['RULES_DART_COVERAGE_MAP'];
+  if (mapKey != null && mapKey.isNotEmpty) {
+    final int slash = mapKey.indexOf('/');
+    if (slash > 0) return mapKey.substring(0, slash);
+  }
+  final String? dillKey = env['FLUTTER_TEST_DILL'];
+  if (dillKey == null || dillKey.isEmpty) return null;
+  final int slash = dillKey.indexOf('/');
+  return slash > 0 ? dillKey.substring(0, slash) : null;
+}
+
+Set<String>? _readCoverageManifest(
+  Map<String, String> env,
+  String Function(String) locate,
+) {
+  final String? manifestPath = env['COVERAGE_MANIFEST'];
+  if (manifestPath == null || manifestPath.isEmpty) return null;
+  final lines = <String>[..._readLines(manifestPath, 'COVERAGE_MANIFEST')];
+  final String? generatedKey = env['RULES_DART_COVERAGE_GENERATED'];
+  if (generatedKey != null && generatedKey.isNotEmpty) {
+    lines.addAll(
+      _readLines(locate(generatedKey), 'RULES_DART_COVERAGE_GENERATED'),
+    );
+  }
+  return coverage.parseManifest(lines);
+}
+
+List<String> _readLines(String path, String label) {
+  try {
+    return File(path).readAsLinesSync();
+  } on FileSystemException catch (e) {
+    throw FormatException('cannot read $label $path: ${e.message}');
+  }
+}
+
+String? _locateExecSource(
+  String exec,
+  String? workspace,
+  String? Function(String) tryLocate,
+) {
+  final String? key = coverage.execPathToRunfilesKey(exec, workspace);
+  if (key == null) return null;
+  final String? located = tryLocate(key);
+  if (located != null && File(located).existsSync()) {
+    return File(located).absolute.path;
+  }
+  return null;
+}
 
 /// Everything `main` gathers for one `flutter_test` run.
 ///
@@ -277,6 +417,9 @@ class FlutterTestRun {
     required this.libraryTags,
     required this.xmlOutput,
     required this.impeller,
+    this.coverageUriMap,
+    this.coverageManifest,
+    this.resolveCoverageSource,
   });
 
   /// `flutter_tester` binary this run executes.
@@ -313,6 +456,18 @@ class FlutterTestRun {
   /// Library URI prefixes coverage is scoped to; empty collects everything.
   final List<String> coverageLibraries;
 
+  /// Resolves VM script URIs or exec paths to source paths for
+  /// `// coverage:ignore-*` lookup.
+  final coverage.SourceFileResolver? resolveCoverageSource;
+
+  /// URI-to-exec-path map from `RULES_DART_COVERAGE_MAP`, or null in legacy
+  /// mode (prebuilt tests and non-`bazel coverage` probes).
+  final Map<String, String>? coverageUriMap;
+
+  /// Normalized instrumented exec paths from `COVERAGE_MANIFEST` plus
+  /// `RULES_DART_COVERAGE_GENERATED`, or null.
+  final Set<String>? coverageManifest;
+
   /// Whether to update golden files instead of comparing against them.
   final bool updateGoldens;
 
@@ -341,6 +496,48 @@ class FlutterTestRun {
 bool _runfileExists(String path) =>
     File(path).existsSync() || Directory(path).existsSync();
 
+/// Read buffer size for streaming kernel files into a combined `.dill`.
+const int _dillCopyChunkBytes = 64 * 1024;
+
+/// Concatenates [deltaDillPath] followed by [baseDillPath] into [outFile].
+///
+/// Streams both kernels through a fixed-size buffer without `fsync` (no
+/// `flush: true`), since [outFile] is a per-run temporary file removed once
+/// `flutter_tester` exits. Cleans up any partial [outFile] if reading or
+/// writing fails. Public because `flutter_test_runner_test` tests it directly.
+void combineDillFiles(
+  String deltaDillPath,
+  String baseDillPath,
+  File outFile,
+) {
+  final buffer = Uint8List(_dillCopyChunkBytes);
+  final RandomAccessFile out = outFile.openSync(mode: FileMode.write);
+  var outClosed = false;
+  var complete = false;
+  try {
+    for (final path in [deltaDillPath, baseDillPath]) {
+      final RandomAccessFile input = File(path).openSync();
+      try {
+        while (true) {
+          final int read = input.readIntoSync(buffer);
+          if (read <= 0) break;
+          out.writeFromSync(buffer, 0, read);
+        }
+      } finally {
+        input.closeSync();
+      }
+    }
+    outClosed = true;
+    out.closeSync();
+    complete = true;
+  } finally {
+    if (!outClosed) cleanupQuietly(out.closeSync);
+    if (!complete && outFile.existsSync()) {
+      cleanupQuietly(outFile.deleteSync);
+    }
+  }
+}
+
 Future<int> _runOnce(FlutterTestRun run) async {
   final String? baseDill = run.baseDill;
   File? combinedDill;
@@ -355,10 +552,7 @@ Future<int> _runOnce(FlutterTestRun run) async {
     combinedDill = File(
       '${tmpDir.absolute.path}/flutter_test_${pid}_${DateTime.now().microsecondsSinceEpoch}.dill',
     );
-    final builder = BytesBuilder(copy: false)
-      ..add(File(run.dill).readAsBytesSync())
-      ..add(File(baseDill).readAsBytesSync());
-    combinedDill.writeAsBytesSync(builder.takeBytes(), flush: true);
+    combineDillFiles(run.dill, baseDill, combinedDill);
     effectiveDill = combinedDill.path;
   }
   final _Harness harness = await _Harness.bind();
@@ -383,6 +577,7 @@ class _Harness {
   /// policy), removed in [dispose] once the tester has exited.
   Directory? _testerHome;
   WebSocket? _ws;
+  coverage.CoverageConnection? _coverageConnection;
   bool _socketClosed = false;
 
   /// Started when [run] begins; the coverage bound is measured against it.
@@ -466,6 +661,11 @@ class _Harness {
   /// the process is already dead." The `try` around it was guarding a failure
   /// that cannot happen, while the value that does report it went unread.
   Future<void> dispose() async {
+    final coverage.CoverageConnection? coverageConnection = _coverageConnection;
+    _coverageConnection = null;
+    if (coverageConnection != null) {
+      await teardownQuietly(coverageConnection.close);
+    }
     final WebSocket? ws = _ws;
     if (ws != null) await teardownQuietly(ws.close);
     _process?.kill(ProcessSignal.sigkill);
@@ -481,7 +681,13 @@ class _Harness {
   /// prepared (the base `.dill` pre-appended when the rule shares one).
   Future<int> run(FlutterTestRun run, String effectiveDill) async {
     _clock.start();
-    final enableVmService = run.coverageOutput != null;
+    final bool hasEmptyScope =
+        run.coverageUriMap != null &&
+        coverage.hasEmptyCoverageScope(
+          run.coverageUriMap!,
+          run.coverageManifest,
+        );
+    final bool enableVmService = run.coverageOutput != null && !hasEmptyScope;
     _process = await _spawnTester(
       _testerCommand(
         tester: run.tester,
@@ -506,6 +712,11 @@ class _Harness {
         await _readCoverageServiceUri(enableVmService, vmServiceUriCompleter);
     if (coverageService.failed) return 1;
     final Uri? coverageVmServiceUri = coverageService.uri;
+    if (coverageVmServiceUri != null) {
+      _coverageConnection = coverage.CoverageConnection.open(
+        coverageVmServiceUri,
+      );
+    }
 
     // Wait for the bootstrap to dial back.
     final int? dialBackExit = await _settleDialBack();
@@ -541,6 +752,10 @@ class _Harness {
       coverageVmServiceUri: coverageVmServiceUri,
       coverageOutput: run.coverageOutput,
       coverageLibraries: run.coverageLibraries,
+      coverageUriMap: run.coverageUriMap,
+      coverageManifest: run.coverageManifest,
+      resolveCoverageSource: run.resolveCoverageSource,
+      coverageConnection: _coverageConnection,
     );
     if (coverageError != null) {
       stderr.writeln('flutter_test (coverage): $coverageError');
@@ -797,26 +1012,17 @@ class _Harness {
       results.recordError('suite did not load');
       return;
     }
-    Map<String, dynamic>? selected;
-    try {
-      selected = selection.select(root);
-    } on FormatException catch (e) {
-      // An `include_tags` attribute selection that matches no test: a tag
-      // name nobody carries is a typo, and passing an empty suite would
-      // hide it. Recorded as a suite error so the target fails with the
-      // message; a `--test_env` selection that matches nothing still
-      // passes with the note below.
-      results.recordError(e.message);
-    }
+    final Map<String, dynamic>? selected = selectSuiteTests(
+      selection: selection,
+      root: root,
+      runnerName: 'flutter_test',
+      onError: results.recordError,
+      onEmptySelection: results.markEmptySelection,
+    );
     if (selected != null) {
       await _runGroup(
         seed == null ? selected : shuffleSuite(selected, seed),
         results,
-      );
-    } else if (!results.hasFailure && selection.narrows) {
-      stdout.writeln(
-        'flutter_test: no test case in this suite matches this run\'s '
-        '--test_filter, tags or shard.',
       );
     }
   }
@@ -847,26 +1053,49 @@ class _Harness {
     required Uri? coverageVmServiceUri,
     required String? coverageOutput,
     required List<String> coverageLibraries,
+    Map<String, String>? coverageUriMap,
+    Set<String>? coverageManifest,
+    coverage.SourceFileResolver? resolveCoverageSource,
+    coverage.CoverageConnection? coverageConnection,
   }) async {
     final coverageFile = coverageOutput;
+    if (coverageFile != null &&
+        coverageUriMap != null &&
+        coverage.hasEmptyCoverageScope(coverageUriMap, coverageManifest)) {
+      try {
+        await File(coverageFile).writeAsString('');
+      } on IOException catch (e) {
+        return _coverageFailure(e);
+      }
+      return null;
+    }
     if (!enableVmService ||
         coverageVmServiceUri == null ||
         coverageFile == null) {
       return null;
     }
     try {
-      final String lcov = await coverage
-          .collectCoverage(coverageVmServiceUri, coverageLibraries)
+      final coverage.CoverageResult result = await coverage
+          .collectCoverageResult(
+            coverageVmServiceUri,
+            coverageLibraries,
+            connection: coverageConnection,
+            resolveSource: resolveCoverageSource,
+            uriMap: coverageUriMap,
+            manifest: coverageManifest,
+          )
           .timeout(
             coverageBound(Platform.environment['TEST_TIMEOUT'], elapsed),
           );
-      // Every healthy run yields at least the bootstrap's own record, so an
-      // empty report means collection reached no source at all. Writing it
-      // would produce exactly the green-test-with-empty-LCOV outcome the
-      // exit below exists to prevent.
-      if (lcov.isEmpty) return 'collected no coverage records';
-      await File(coverageFile).writeAsString(lcov);
+      // Every healthy run yields at least one coverable script unless every
+      // matched file/line was excluded by `// coverage:ignore-*`. Only an empty
+      // VM report means collection reached no source at all.
+      if (!result.hadRecords) return 'collected no coverage records';
+      await File(coverageFile).writeAsString(result.lcov);
       return null;
+    } on FormatException catch (e) {
+      // Unbalanced `// coverage:ignore-start` / `// coverage:ignore-end`.
+      return _coverageFailure(e.message);
     } on IOException catch (e) {
       // A source read or the LCOV write failed; reported as a coverage
       // failure, never mistaken for a healthy run.
@@ -881,6 +1110,8 @@ class _Harness {
     } on TypeError catch (e) {
       // A malformed report is a broken run, not empty coverage; reported.
       return _coverageFailure(e);
+    } finally {
+      await coverageConnection?.close();
     }
   }
 
@@ -1143,14 +1374,36 @@ final class _DialBackTimedOut extends _DialBack {
   const _DialBackTimedOut();
 }
 
+/// Whether a `flutter_test` run must be reported as a failure, given its counts.
+///
+/// A suite that neither ran nor skipped any test case (zero discovered tests)
+/// is a failure, not a pass, unless [emptySelection] records that a narrowing
+/// selection (`--test_filter`, `--test_env` tags, or an empty shard) matched
+/// no test cases from a non-empty suite.
+bool testRunFailed({
+  required int passed,
+  required int failed,
+  required int skipped,
+  required bool suiteError,
+  bool emptySelection = false,
+}) =>
+    failed > 0 ||
+    suiteError ||
+    (!emptySelection && passed + failed + skipped == 0);
+
 class _Results implements TestResultSink {
   int passed = 0;
   int failed = 0;
   int skipped = 0;
   bool _suiteError = false;
+  bool _emptySelection = false;
 
   /// Every case in the order it ran, for the JUnit report.
   final List<TestCaseResult> cases = [];
+
+  void markEmptySelection() {
+    _emptySelection = true;
+  }
 
   void recordSuccess(String name, Duration elapsed, String output) {
     passed++;
@@ -1192,7 +1445,13 @@ class _Results implements TestResultSink {
     stderr.writeln('flutter_test: $message');
   }
 
-  bool get hasFailure => failed > 0 || _suiteError;
+  bool get hasFailure => testRunFailed(
+    passed: passed,
+    failed: failed,
+    skipped: skipped,
+    suiteError: _suiteError,
+    emptySelection: _emptySelection,
+  );
 
   String summary() => summarizeTestResults(
     passed: passed,

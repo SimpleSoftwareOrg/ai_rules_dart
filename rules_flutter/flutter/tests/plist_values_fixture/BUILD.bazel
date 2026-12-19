@@ -1,0 +1,241 @@
+load("@rules_dart//dart:defs.bzl", "dart_test")
+load("//flutter:defs.bzl", "flutter_apple_plist_values")
+load("//flutter:ios.bzl", "flutter_ios_app")
+load("//flutter:macos.bzl", "flutter_macos_app")
+load("//flutter/tests:apple_bundling.bzl", "fake_application")
+load("//flutter/tests:plist_values_test.bzl", "plist_values_action_test", "plist_values_dbg_action_test", "plist_values_opt_action_test")
+
+package(default_visibility = ["//flutter/tests:__pkg__"])
+
+fake_application(
+    name = "fake_app",
+    debug = False,
+    macho_aot = True,
+    tags = ["manual"],
+)
+
+# --- iOS: discovered Info.plist & Runner.entitlements + additional_entitlements ---
+
+flutter_ios_app(
+    name = "ios_discovered",
+    srcs = ["@rules_flutter//flutter/private/runners/ios:AppDelegate.swift"],
+    additional_entitlements = ["Addition.entitlements"],
+    application = ":fake_app",
+    bundle_id = "com.example.plist.ios.discovered",
+    development_language = "fr",
+    info_plist_value_files = {"MAPS_API_KEY": "maps_key.txt"},
+    info_plist_values = select({
+        "//conditions:default": {
+            "APP_DISPLAY_NAME": "Maps & Go",
+            "APP_GROUP_ID": "group.example.shared",
+            "APP_DOMAIN": "app.example.com",
+        },
+    }),
+    tags = ["manual"],
+)
+
+# --- iOS: custom info_plist ---
+
+flutter_ios_app(
+    name = "ios_custom",
+    srcs = ["@rules_flutter//flutter/private/runners/ios:AppDelegate.swift"],
+    application = ":fake_app",
+    bundle_id = "com.example.plist.ios.custom",
+    entitlements = False,
+    info_plist = "Custom.plist",
+    info_plist_value_files = {"MAPS_API_KEY": "maps_key.txt"},
+    info_plist_values = {"CUSTOM_VAR": "custom-ios"},
+    tags = ["manual"],
+)
+
+# --- macOS: discovered Info.plist & DebugProfile/Release.entitlements + additions ---
+
+flutter_macos_app(
+    name = "macos_discovered",
+    srcs = ["@rules_flutter//flutter/private/runners/macos:AppDelegate.swift"],
+    additional_entitlements = ["Addition.entitlements"],
+    application = ":fake_app",
+    bundle_id = "com.example.plist.macos.discovered",
+    development_language = "de",
+    info_plist_value_files = {"MAPS_API_KEY": "maps_key.txt"},
+    info_plist_values = {
+        "APP_DISPLAY_NAME": "Mac & Cheese",
+        "APP_GROUP_ID": "group.example.shared",
+        "APP_DOMAIN": "mac.example.com",
+    },
+    tags = ["manual"],
+)
+
+# --- macOS: custom info_plist ---
+
+flutter_macos_app(
+    name = "macos_custom",
+    srcs = ["@rules_flutter//flutter/private/runners/macos:AppDelegate.swift"],
+    application = ":fake_app",
+    bundle_id = "com.example.plist.macos.custom",
+    entitlements = "macos/Runner/Release.entitlements",
+    info_plist = "Custom.plist",
+    info_plist_value_files = {"MAPS_API_KEY": "maps_key.txt"},
+    info_plist_values = {
+        "APP_GROUP_ID": "group.example.custom",
+        "CUSTOM_VAR": "custom-macos",
+    },
+    tags = ["manual"],
+)
+
+# --- Standalone flutter_apple_plist_values ---
+
+flutter_apple_plist_values(
+    name = "standalone_plist",
+    src = "Custom.plist",
+    tags = ["manual"],
+    value_files = {"MAPS_API_KEY": "maps_key.txt"},
+    values = {"CUSTOM_VAR": "widget <1>"},
+)
+
+# --- Analysis tests ---
+
+plist_values_action_test(
+    name = "ios_discovered_info_plist_test",
+    expected_args = [
+        "--default-var",
+        "DEVELOPMENT_LANGUAGE=fr",
+        "PRODUCT_MODULE_NAME=ios_discoveredRunner",
+        "--var",
+        "APP_DISPLAY_NAME=Maps & Go",
+        "--preserve",
+        "FLUTTER_BUILD_NAME",
+        "--preserve",
+        "FLUTTER_BUILD_NUMBER",
+    ],
+    expected_input_suffix = "maps_key.txt",
+    forbidden_substrings = ["AIzaSy-test-&-key"],
+    target_under_test = ":__ios_discovered_info_plist",
+)
+
+plist_values_action_test(
+    name = "ios_discovered_entitlements_base_test",
+    expected_args = [
+        "--var",
+        "APP_GROUP_ID=group.example.shared",
+    ],
+    expected_input_suffix = "ios/Runner/Runner.entitlements",
+    forbidden_substrings = ["AIzaSy-test-&-key"],
+    target_under_test = ":__ios_discovered_entitlements_base",
+)
+
+plist_values_action_test(
+    name = "ios_discovered_entitlements_addition_test",
+    expected_args = [
+        "--var",
+        "APP_DOMAIN=app.example.com",
+    ],
+    expected_input_suffix = "Addition.entitlements",
+    forbidden_substrings = ["AIzaSy-test-&-key"],
+    target_under_test = ":__ios_discovered_entitlements_addition_0",
+)
+
+plist_values_action_test(
+    name = "ios_custom_info_plist_test",
+    expected_args = [
+        "--var",
+        "CUSTOM_VAR=custom-ios",
+    ],
+    expected_input_suffix = "Custom.plist",
+    forbidden_substrings = ["AIzaSy-test-&-key"],
+    target_under_test = ":__ios_custom_info_plist",
+)
+
+plist_values_action_test(
+    name = "macos_discovered_info_plist_test",
+    expected_args = [
+        "--default-var",
+        "DEVELOPMENT_LANGUAGE=de",
+        "MACOSX_DEPLOYMENT_TARGET=12.0",
+        "PRODUCT_COPYRIGHT=",
+        "--var",
+        "APP_DISPLAY_NAME=Mac & Cheese",
+    ],
+    expected_input_suffix = "maps_key.txt",
+    forbidden_substrings = ["AIzaSy-test-&-key"],
+    target_under_test = ":__macos_discovered_info_plist",
+)
+
+plist_values_dbg_action_test(
+    name = "macos_discovered_entitlements_dbg_test",
+    expected_args = [
+        "--var",
+        "APP_GROUP_ID=group.example.shared",
+    ],
+    expected_input_suffix = "macos/Runner/DebugProfile.entitlements",
+    forbidden_substrings = ["AIzaSy-test-&-key"],
+    target_under_test = ":__macos_discovered_entitlements_base",
+)
+
+plist_values_opt_action_test(
+    name = "macos_discovered_entitlements_opt_test",
+    expected_args = [
+        "--var",
+        "APP_GROUP_ID=group.example.shared",
+    ],
+    expected_input_suffix = "macos/Runner/Release.entitlements",
+    forbidden_substrings = ["AIzaSy-test-&-key"],
+    target_under_test = ":__macos_discovered_entitlements_base",
+)
+
+plist_values_action_test(
+    name = "macos_discovered_entitlements_addition_test",
+    expected_args = [
+        "--var",
+        "APP_DOMAIN=mac.example.com",
+    ],
+    expected_input_suffix = "Addition.entitlements",
+    forbidden_substrings = ["AIzaSy-test-&-key"],
+    target_under_test = ":__macos_discovered_entitlements_addition_0",
+)
+
+plist_values_action_test(
+    name = "macos_custom_info_plist_test",
+    expected_args = [
+        "--var",
+        "CUSTOM_VAR=custom-macos",
+    ],
+    expected_input_suffix = "Custom.plist",
+    forbidden_substrings = ["AIzaSy-test-&-key"],
+    target_under_test = ":__macos_custom_info_plist",
+)
+
+# --- Build + content verification test (runs plist_values & merge_plists) ---
+
+dart_test(
+    name = "verify_rendered_plists_test",
+    size = "small",
+    data = [
+        ":__ios_custom_info_plist",
+        ":__ios_discovered_entitlements",
+        ":__ios_discovered_info_plist",
+        ":__macos_custom_info_plist",
+        ":__macos_discovered_entitlements",
+        ":__macos_discovered_info_plist",
+        ":standalone_plist",
+    ],
+    env = {
+        "IOS_CUSTOM_PLIST": "$(rlocationpath :__ios_custom_info_plist)",
+        "IOS_DISCOVERED_ENTITLEMENTS": "$(rlocationpath :__ios_discovered_entitlements)",
+        "IOS_DISCOVERED_PLIST": "$(rlocationpath :__ios_discovered_info_plist)",
+        "MACOS_CUSTOM_PLIST": "$(rlocationpath :__macos_custom_info_plist)",
+        "MACOS_DISCOVERED_ENTITLEMENTS": "$(rlocationpath :__macos_discovered_entitlements)",
+        "MACOS_DISCOVERED_PLIST": "$(rlocationpath :__macos_discovered_info_plist)",
+        "STANDALONE_PLIST": "$(rlocationpath :standalone_plist)",
+    },
+    main = "verify_rendered_plists_test.dart",
+    deps = [
+        "@rules_dart//dart/runfiles",
+        "@tool_deps//:test",
+    ],
+)
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

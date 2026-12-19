@@ -1,0 +1,40 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_library", "flutter_test")
+
+flutter_library(
+    name = "app",
+    package_name = "app",
+    srcs = [
+        "lib/l10n/helper.dart",
+        "lib/main.dart",
+        "lib/main_part.dart",
+    ],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//pure_dart",
+        "//ui_kit",
+        "@deps//:flutter",
+        "@deps//:flutter_localizations",
+    ],
+)
+
+flutter_test(
+    name = "a/widget_test",
+    package_name = "app",
+    srcs = ["test/helpers/common.dart"],
+    main = "test/a/widget_test.dart",
+    deps = [
+        ":app",
+        "@deps//:flutter_test",
+    ],
+)
+
+flutter_test(
+    name = "b/widget_test",
+    package_name = "app",
+    srcs = ["test/helpers/common.dart"],
+    main = "test/b/widget_test.dart",
+    deps = [
+        ":app",
+        "@deps//:test",
+    ],
+)

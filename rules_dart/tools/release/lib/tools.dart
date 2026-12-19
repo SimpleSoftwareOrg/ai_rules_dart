@@ -147,6 +147,107 @@ const String pubScannerDir = 'pub_scanner/';
   return (tools: tools, scanner: scanner);
 }
 
+/// The files of [set] that a macOS host cannot run: ELF images, which the
+/// macOS `dartaotruntime` of Dart 3.14 is killed for (SIGKILL, exit 137) when
+/// it loads one as an AOT snapshot. Every snapshot built on macOS must be a
+/// Mach-O image (`snapshot_link.bzl`); 0.44.0 shipped an ELF pub scanner for
+/// macOS and every pub fetch there failed (#909). Empty for any other platform.
+List<String> elfOnMacos(String platform, SetFiles set) {
+  if (!platform.startsWith('macos-')) return const [];
+  final names = set.keys.toList()..sort();
+  return [
+    for (final name in names)
+      if (_isElf(set[name]!)) '$name: an ELF image; macOS needs Mach-O',
+  ];
+}
+
+bool _isElf(List<int> b) =>
+    b.length >= 4 &&
+    b[0] == 0x7f &&
+    b[1] == 0x45 &&
+    b[2] == 0x4c &&
+    b[3] == 0x46;
+
+/// The entries of an archive [tarGz] wrote, in archive order: path, mode
+/// and bytes. Reads only that shape (regular ustar entries, an end marker);
+/// throws a [FormatException] for anything else.
+List<({String name, int mode, List<int> data})> untarGzEntries(
+  List<int> archive,
+) {
+  final List<int> tar = GZipCodec().decode(archive);
+  final out = <({String name, int mode, List<int> data})>[];
+  var at = 0;
+  int octal(int from, int width) {
+    final String text = ascii
+        .decode(tar.sublist(from, from + width))
+        .replaceAll('\x00', '')
+        .trim();
+    final int? v = int.tryParse(text, radix: 8);
+    if (v == null) throw FormatException('tar: bad number "$text" at $from');
+    return v;
+  }
+
+  while (true) {
+    if (at + 512 > tar.length) {
+      throw const FormatException('tar: no end-of-archive marker');
+    }
+    final List<int> header = tar.sublist(at, at + 512);
+    if (header.every((b) => b == 0)) return out;
+    final int nul = header.indexOf(0);
+    final String name = utf8.decode(
+      header.sublist(0, nul < 0 || nul > 100 ? 100 : nul),
+    );
+    if (header[156] != 48) {
+      throw FormatException('tar: $name is not a regular file');
+    }
+    final int mode = octal(at + 100, 8);
+    final int size = octal(at + 124, 12);
+    final int start = at + 512;
+    if (start + size > tar.length) {
+      throw FormatException('tar: $name is cut short');
+    }
+    out.add((name: name, mode: mode, data: tar.sublist(start, start + size)));
+    at = start + size + (512 - size % 512) % 512;
+  }
+}
+
+/// The files of an archive [tarGz] wrote, by path (see [untarGzEntries]).
+SetFiles untarGz(List<int> archive) => {
+  for (final e in untarGzEntries(archive)) e.name: e.data,
+};
+
+/// A small clean pub package, as a `.tar.gz`: what the scanner smoke test
+/// scans, and what a working scanner calls `{"ok":true}`.
+List<int> scannerSmokePackage() => tarGz({
+  'pubspec.yaml': utf8.encode('name: smoke\nversion: 1.0.0\n'),
+  'lib/smoke.dart': utf8.encode('int smoke = 0;\n'),
+});
+
+/// The runtime and the snapshot a scanner archive of [platform] holds, as the
+/// scanner repository names them (`pub_scanner_repo.bzl`).
+({String runtime, String snapshot}) scannerFiles(String platform) {
+  final String exe = platform.startsWith('windows-') ? '.exe' : '';
+  return (runtime: 'dartaotruntime$exe', snapshot: 'scanner$exe');
+}
+
+/// Why a scanner run over [scannerSmokePackage], which exited [exitCode] and
+/// printed [stdout] and [stderr], shows a scanner that does not work; null
+/// when it printed the one verdict `{"ok":true}` and exited 0, as every pub
+/// fetch needs (`run_pub_archive_scans` in `pub_scan.bzl`).
+String? scannerSmokeProblem(int exitCode, String stdout, String stderr) {
+  final String out = stdout.trim();
+  if (exitCode == 0 && out == '{"ok":true}') return null;
+  final String how = exitCode < 0
+      ? 'was killed by signal ${-exitCode}'
+      : 'exited $exitCode';
+  final String said = [
+    if (out.isNotEmpty) 'stdout: $out',
+    if (stderr.trim().isNotEmpty) 'stderr: ${stderr.trim()}',
+  ].join('; ');
+  return 'the scanner $how over a clean package'
+      '${said.isEmpty ? '' : ' ($said)'}; a pub fetch needs {"ok":true}';
+}
+
 /// The paths whose bytes differ between two builds of a set, or that only
 /// one of them has. Empty when the builds are reproducible.
 List<String> differences(SetFiles a, SetFiles b) {

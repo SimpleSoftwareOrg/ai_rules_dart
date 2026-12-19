@@ -13,8 +13,9 @@
 #   and base repository are this repository: a fork's pull request never runs here;
 # - the actor (login and id) and the triggering actor (login) are on the list, and so is the
 #   event's sender (id): a re-run by a listed person of a stranger's push is refused.
-# Never, whoever asks: refs under `refs/heads/optlab/`, pull requests from or into such a branch,
-# and the workflow `optlab.yaml`, by the owner's standing instruction for that study (hosted only).
+# Never, whoever asks: the branches in `refused_refs` below (optlab's, real-apps-gate), pull
+# requests from or into them, and the workflows in `refused_workflows` (optlab.yaml,
+# real-apps.yaml), on any branch (hosted only).
 # GITHUB_WORKFLOW_REF names the workflow file and the ref it was read from (the caller's, for a
 # reusable workflow), split at its FIRST `@`: a workflow file path holds no `@`, a branch name
 # may (`x@refs/heads/main`), so the ref must equal refs/heads/main as a whole, never match a
@@ -137,13 +138,28 @@ PY
     esac
   fi
 fi
-# Never here, also when main or a list allowed it: the optlab study runs on hosted runners only.
-case "$ref" in refs/heads/optlab/*) trusted=false; echo "job_started: refusing a ref under refs/heads/optlab/" ;; esac
-case "$file" in */.github/workflows/optlab.yaml | */.github/workflows/optlab.yml) trusted=false; echo "job_started: refusing optlab.yaml" ;; esac
-if [ "$trusted" = true ] && [ "${GITHUB_EVENT_NAME:-}" = pull_request ]; then
-  case "${GITHUB_HEAD_REF:-}" in optlab/*) trusted=false; echo "job_started: refusing a pull request from optlab/" ;; esac
-  case "${GITHUB_BASE_REF:-}" in optlab/*) trusted=false; echo "job_started: refusing a pull request into optlab/" ;; esac
-fi
+# Never here, also when main or a list allowed it: branches whose runs stay on hosted runners,
+# as `case` patterns of refs. A run on such a branch, and a pull request from or into one, is
+# refused. optlab/*: the optlab study, by the owner's standing instruction. real-apps-gate:
+# real-apps.yaml builds other people's apps there (Wonderous, DevTools). Add a branch here, and to
+# runner-route.yaml's `ours`, which keeps the same runs hosted.
+refused_refs=('refs/heads/optlab/*' 'refs/heads/real-apps-gate')
+for pattern in "${refused_refs[@]}"; do
+  # shellcheck disable=SC2254 # the pattern is matched as a pattern
+  case "$ref" in $pattern) trusted=false; echo "job_started: refusing $ref (never on this runner: $pattern)" ;; esac
+  if [ "${GITHUB_EVENT_NAME:-}" = pull_request ]; then
+    # shellcheck disable=SC2254
+    case "refs/heads/${GITHUB_HEAD_REF:-}" in $pattern) trusted=false; echo "job_started: refusing a pull request from ${GITHUB_HEAD_REF} (never on this runner: $pattern)" ;; esac
+    # shellcheck disable=SC2254
+    case "refs/heads/${GITHUB_BASE_REF:-}" in $pattern) trusted=false; echo "job_started: refusing a pull request into ${GITHUB_BASE_REF} (never on this runner: $pattern)" ;; esac
+  fi
+done
+# And workflows that never run here, on any branch, main included: optlab's, and real-apps.yaml (a
+# copy of it on another branch must not build other people's apps here either).
+refused_workflows=(optlab.yaml optlab.yml real-apps.yaml real-apps.yml)
+for name in "${refused_workflows[@]}"; do
+  [ "$file" = "${file%/.github/workflows/"$name"}" ] || { trusted=false; echo "job_started: refusing $name (never on this runner)"; }
+done
 [ "$trusted" = true ] || { echo "job_started: refusing ${wf:-a job with no GITHUB_WORKFLOW_REF} (event ${GITHUB_EVENT_NAME:-?}, sha ${GITHUB_SHA:-?}): only main's workflows and the jobs of allow-actors run on this runner"; exit 1; }
 # Everything a job writes lives on the SSD; without it mounted, run no job.
 [ -d "$HOME" ] || { echo "job_started: $HOME is missing (is the SSD mounted?)"; exit 1; }

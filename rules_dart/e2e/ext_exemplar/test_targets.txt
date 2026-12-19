@@ -1,5 +1,0 @@
-//...
--//:gazelle
--//:gazelle-runner
--//:gazelle_bin
--//:gazelle_bin_main

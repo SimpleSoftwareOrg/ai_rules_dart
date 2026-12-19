@@ -1,0 +1,11 @@
+load("//dart:defs.bzl", "dart_library")
+
+package(default_visibility = ["//dart/tests:__subpackages__"])
+
+dart_library(
+    name = "unlisted_dep",
+    package_name = "unlisted_dep",
+    srcs = ["lib/unlisted_dep.dart"],
+    resources = ["lib/analysis_options.yaml"],
+    tags = ["manual"],
+)

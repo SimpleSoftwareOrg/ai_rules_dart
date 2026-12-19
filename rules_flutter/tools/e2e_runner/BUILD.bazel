@@ -10,6 +10,8 @@ dart_library(
     name = "lib",
     package_name = "e2e_runner",
     srcs = glob(["lib/**/*.dart"]),
+    # `//tools/real_apps` runs a real app's e2e.yaml with it.
+    visibility = ["//tools/real_apps:__pkg__"],
     deps = _LIB_DEPS,
 )
 

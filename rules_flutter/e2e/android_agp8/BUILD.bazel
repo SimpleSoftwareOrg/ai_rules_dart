@@ -1,9 +1,132 @@
-"""E2e: the tools of the Android model, compiled and run against Android Gradle plugin 8's libraries."""
+"""E2e: an app on Android Gradle plugin 8.11.1 (Flutter 3.47.7), built debug and release and run.
 
+The debug and release APKs from the Android project that `flutter create` wrote, at the plugin 8
+versions of MODULE.bazel; the debug app installed and run on the emulator (`//:app_test`, Linux
+only); and the tools' own test on plugin 8's libraries.
+"""
+
+load("@android_model//:defs.bzl", "flutter_android_apk_test", "flutter_android_app")
+load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options")
+load("@rules_flutter//flutter:android.bzl", "flutter_android_pin")
+load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_integration_test", "flutter_library", "flutter_test")
 load("@rules_java//java:defs.bzl", "java_test")
 
-# `@android_model//:tool_lib` is every tool compiled against the libraries of the pin (see MODULE.bazel):
-# plugin 8's R8 has no `setEnableVerboseSyntheticNames` and its resource parser takes no logger.
+exports_files(["pubspec.lock"])
+
+dart_analysis_options(
+    name = "options",
+    src = "analysis_options.yaml",
+    deps = ["@deps//:flutter_lints"],
+)
+
+dart_analysis_config(
+    name = "analysis_config",
+    options = [":options"],
+)
+
+flutter_library(
+    name = "lib",
+    package_name = "android_agp8",
+    srcs = glob(["lib/**/*.dart"]),
+    deps = [
+        "@deps//:cupertino_icons",
+        "@deps//:flutter",
+    ],
+)
+
+flutter_application(
+    name = "app",
+    package_name = "android_agp8",
+    main = "lib/main.dart",
+    deps = [":lib"],
+)
+
+flutter_test(
+    name = "widget_test",
+    package_name = "android_agp8",
+    main = "test/widget_test.dart",
+    pubspec = "pubspec.yaml",
+    deps = [
+        ":lib",
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+)
+
+# `bazel run //:android_pin` writes android_model.json (Gradle 8.14 evaluates the build once).
+flutter_android_pin(name = "android_pin")
+
+# `flutter build apk --debug`: `//:android_apk` (`//:android` is the same app as split APKs).
+flutter_android_app(
+    name = "android",
+    application = ":app",
+)
+
+# `flutter build apk --release`: AOT code, shrunk by plugin 8's R8.
+flutter_android_app(
+    name = "android_release",
+    application = ":app",
+    variant = "release",
+)
+
+flutter_android_apk_test(
+    name = "android_test",
+    app = "android",
+    # The plugin of a dev dependency is in the debug app, as in a stock one.
+    classes = [
+        "Ldev/flutter/plugins/integration_test/IntegrationTestPlugin;",
+        "Ldev/rdf/android_agp8/MainActivity;",
+        "Lio/flutter/plugins/GeneratedPluginRegistrant;",
+    ],
+    entries = [
+        "assets/flutter_assets/kernel_blob.bin",
+        "lib/arm64-v8a/libflutter.so",
+    ],
+    version_code = 1,
+    version_name = "1.0.0",
+)
+
+# R8 ran: the entry point keeps its name and the rest of the embedding is renamed or removed. The
+# plugin of a dev dependency is left out, and the registrant names it no more: it compiles.
+flutter_android_apk_test(
+    name = "android_release_test",
+    absent_classes = [
+        "Ldev/flutter/plugins/integration_test/IntegrationTestPlugin;",
+        "Lio/flutter/embedding/android/FlutterActivity;",
+    ],
+    absent_entries = ["assets/flutter_assets/kernel_blob.bin"],
+    app = "android_release",
+    classes = ["Ldev/rdf/android_agp8/MainActivity;"],
+    entries = [
+        "lib/armeabi-v7a/libapp.so",
+        "lib/arm64-v8a/libapp.so",
+        "lib/x86_64/libapp.so",
+    ],
+    version_code = 1,
+    version_name = "1.0.0",
+)
+
+# The debug app installed on the emulator and run (KVM: Linux only).
+flutter_integration_test(
+    name = "app_test",
+    package_name = "android_agp8",
+    size = "large",
+    srcs = ["integration_test/app_test.dart"],
+    android_app = flutter_android_app,
+    app_srcs = ["lib/main.dart"],
+    platform = "android",
+    pubspec = "pubspec.yaml",
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        ":lib",
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+        "@deps//:integration_test",
+    ],
+)
+
+# `@android_model//:tool_lib` is every tool compiled against the libraries of the pin: plugin 8's R8
+# has no `setEnableVerboseSyntheticNames` and its resource parser takes no logger.
 java_test(
     name = "tools_test",
     size = "small",

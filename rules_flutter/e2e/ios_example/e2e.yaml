@@ -3,3 +3,6 @@ commands:
   - name: test all targets
     run: bazel test //... --test_output=errors
     min_tests_executed: 12
+  - name: the build number flag changes the app and its extensions together
+    run: bazel test //:verify_ios_extensions_test --test_output=errors --@rules_flutter//flutter:build_number=128 --test_env=EXPECTED_BUILD_NUMBER=128
+    min_tests_executed: 1

@@ -3,3 +3,16 @@ commands:
   - name: test all targets
     run: bazel test -c dbg //... --test_output=errors
     min_tests_executed: 1
+  - name: a new pubspec version reaches the APK without a new pin (the Gradle file reads local.properties)
+    replace_in_files:
+      - path: pubspec.yaml
+        from: 'version: 2.3.4+56'
+        to: 'version: 2.4.0+57'
+      - path: BUILD.bazel
+        from: 'version_code = 56,'
+        to: 'version_code = 57,'
+      - path: BUILD.bazel
+        from: 'version_name = "2.3.4",'
+        to: 'version_name = "2.4.0",'
+    run: bazel test -c dbg //:app_test --test_output=errors
+    min_tests_executed: 1

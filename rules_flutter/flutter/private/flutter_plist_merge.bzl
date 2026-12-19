@@ -105,8 +105,13 @@ flutter_plist_merge = rule(
             doc = "The `merge_plists` host tool performing the merge.",
         ),
     },
+    # Optional: the merge runs no Flutter tool. With
+    # `--macos_cpus=x86_64,arm64` on an Apple silicon Mac, rules_apple
+    # configures the bundle (and so the app's entitlements) for x86_64, and the
+    # build must reach the check in `macos_one_cpu.bzl` rather than fail on
+    # this target's toolchain first.
     toolchains = [
-        "@rules_flutter//flutter:toolchain_type",
+        config_common.toolchain_type("@rules_flutter//flutter:toolchain_type", mandatory = False),
     ],
     doc = "Merges plist additions into a base plist under an explicit mode, " +
           "and drops the scaffold placeholders named by `drop_empty_keys`.",

@@ -1,5 +1,6 @@
 """Builds that must fail, each with the reason and what to do: a missing pin, a stale pin, a pin of
-another schema, a Gradle feature the rules do not build, a variant the pin does not hold."""
+another schema, a Gradle feature the rules do not build, a variant the pin does not hold. One that
+must pass: a current pin with files above the app (//above)."""
 
 module(name = "android_model_red")
 
@@ -25,16 +26,22 @@ android_model = use_extension("@rules_flutter//flutter:android.bzl", "android_mo
         model = "//%s:android_model.json" % case,
     )
     for case in [
+        "above",
+        "firebase_perf",
+        "firebase_perf_disabled",
+        "firebase_perf_ignored",
         "localrepo",
+        "nomanifest",
         "nopin",
         "schema",
         "stale",
         "unsupported",
         "variant",
+        "warnings",
     ]
 ]
 
-use_repo(android_model, "am_fixture_ok_1.0_ok-1.0", "red_localrepo", "red_nopin", "red_schema", "red_stale", "red_unsupported", "red_variant")
+use_repo(android_model, "am_fixture_ok_1.0_ok-1.0", "red_above", "red_firebase_perf", "red_firebase_perf_disabled", "red_firebase_perf_ignored", "red_localrepo", "red_nomanifest", "red_nopin", "red_schema", "red_stale", "red_unsupported", "red_variant", "red_warnings")
 
 # Maven artifacts whose first address refuses: mirror_cases.bzl.
 mirror = use_extension("//:mirror_cases.bzl", "mirror")

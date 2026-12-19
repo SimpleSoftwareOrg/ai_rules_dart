@@ -32,9 +32,10 @@ _SPEC = json.encode({
 def _path(files, path):
     return struct(exists = path in files, is_dir = False, basename = path.rsplit("/", 1)[-1], readdir = lambda: [])
 
-def _ctx(spec):
+def _ctx(spec, written = None):
     files = {_MANIFEST: True}
-    return struct(attr = struct(swiftpm_own = spec), path = lambda p: _path(files, str(p)))
+    written = {} if written == None else written
+    return struct(attr = struct(swiftpm_own = spec), path = lambda p: _path(files, str(p)), file = lambda p, content: written.update({p: content}))
 
 _CONTENT = """load("@rules_flutter//flutter:defs.bzl", "flutter_plugin")
 
@@ -61,6 +62,20 @@ def _plan_test_impl(ctx):
     asserts.equals(env, [_MANIFEST], plan.owned)
     asserts.equals(env, [":_fake__own_fake__apple_resources"], plan.carriers)
     asserts.true(env, "flutter_apple_plugin_resources(" in plan.text and 'lib = ":fake_bundle"' in plan.text, plan.text)
+
+    # The Clang target's accessor is written into the spoke, and its library is in the BUILD text (#892).
+    written = {}
+    plan = swiftpm_own_plan(_ctx(_SPEC, written), "fake")
+    asserts.equals(env, ["_swiftpm_own/fake/fake_resource_bundle_accessor.h", "_swiftpm_own/fake/fake_resource_bundle_accessor.m"], sorted(written.keys()))
+    asserts.equals(env, [struct(label = ":fake_resource_accessor", header = "fake_resource_bundle_accessor.h")], plan.accessors)
+    asserts.true(env, 'name = "fake_resource_accessor"' in plan.text, plan.text)
+
+    # An `own` package with unknown optional keys and a binary target without `path` (#565) still plans its resources.
+    with_binary = json.decode(_SPEC)
+    with_binary["own"]["binary_targets"] = {"OwnBin": {"url": "https://example.com/b.zip", "checksum": "0"}}
+    with_binary["own"]["targets"]["OwnBin"] = {"kind": "binary", "url": "https://example.com/b.zip", "checksum": "0"}
+    bin_plan = swiftpm_own_plan(_ctx(json.encode(with_binary)), "fake")
+    asserts.equals(env, [_MANIFEST], bin_plan.owned)
     return unittest.end(env)
 
 _plan_test = unittest.make(_plan_test_impl)
@@ -79,6 +94,74 @@ def _content_test_impl(ctx):
     joined = swiftpm_own_content(linked, "fake", plan)
     asserts.equals(env, 1, joined.count("ios_libs"))
     asserts.true(env, '[":_fake_apple_ios__apple_resources", ":_fake__own_fake__apple_resources"]' in joined, joined)
+
+    # The plugin's iOS library depends on the accessor and compiles with `-include` of its header, as stock compiles
+    # the target (#892).
+    library = 'flutter_apple_plugin_library(\n    name = "fake_apple_ios",\n    srcs = glob(\n        ["ios/**/*.m"],\n    ),\n    visibility = ["//visibility:public"],\n)\n'
+    built = swiftpm_own_content(_CONTENT + library, "fake", plan)
+    ios = built[built.index('    name = "fake_apple_ios",\n'):]
+    ios = ios[:ios.index("\n)")]
+    asserts.true(env, '    objc_copts = ["-include", "fake_resource_bundle_accessor.h"],\n' in ios, ios)
+    asserts.true(env, '    deps = [\n        ":fake_resource_accessor",\n    ],\n' in ios, ios)
+    asserts.true(env, 'srcs = glob(\n        ["ios/**/*.m"],\n    ),' in ios, ios)
+    asserts.equals(env, 1, built.count("objc_copts"))
+
+    # A library that already has `deps` (the model packages it links) gets the accessor in that list.
+    linked_library = library.replace("    visibility = ", '    deps = [\n        "@swift_x//:X",\n    ],\n    visibility = ')
+    built = swiftpm_own_content(_CONTENT + linked_library, "fake", plan)
+    asserts.true(env, '    deps = [\n        ":fake_resource_accessor",\n        "@swift_x//:X",\n    ],\n' in built, built)
+    asserts.equals(env, 1, built.count("deps = ["))
+
+    # A spoke without the plugin's iOS library is not changed beyond the resources.
+    asserts.equals(env, plain, swiftpm_own_content(_CONTENT, "fake", plan))
+
+    # When the plugin's iOS library already has `objc_copts` (from target cSettings/cxxSettings),
+    # the accessor `-include` flags merge into that single `objc_copts` attribute in front of the
+    # existing flags instead of emitting a duplicate keyword argument.
+    multiline_objc = library.replace(
+        "    visibility = ",
+        '    objc_copts = [\n        "-DLIBRARY_VERSION=\\"17.0.1\\"",\n        "-DLIBRARY_NAME=\\"flutter-fire-fcm\\"",\n    ],\n    visibility = ',
+    )
+    built = swiftpm_own_content(_CONTENT + multiline_objc, "fake", plan)
+    ios = built[built.index('    name = "fake_apple_ios",\n'):]
+    asserts.equals(env, 1, ios.count("objc_copts"), ios)
+    asserts.true(
+        env,
+        '    objc_copts = [\n        "-include",\n        "fake_resource_bundle_accessor.h",\n        "-DLIBRARY_VERSION=\\"17.0.1\\"",\n        "-DLIBRARY_NAME=\\"flutter-fire-fcm\\"",\n    ],\n' in ios,
+        ios,
+    )
+
+    # A library with both unconditional flags and a trailing `select(...)` merges cleanly too.
+    mixed_objc = library.replace(
+        "    visibility = ",
+        '    objc_copts = [\n        "-DCXX_DEF",\n    ] +\n    select({\n        "@platforms//os:ios": [\n            "-DIOS_ONLY",\n        ],\n        "//conditions:default": [],\n    }),\n    visibility = ',
+    )
+    built = swiftpm_own_content(_CONTENT + mixed_objc, "fake", plan)
+    asserts.equals(env, 1, built.count("objc_copts"), built)
+    asserts.true(
+        env,
+        '    objc_copts = [\n        "-include",\n        "fake_resource_bundle_accessor.h",\n        "-DCXX_DEF",\n    ] +\n    select({\n        "@platforms//os:ios": [\n            "-DIOS_ONLY",\n        ],\n        "//conditions:default": [],\n    }),\n' in built,
+        built,
+    )
+
+    # A library whose `objc_copts` is a bare `select(...)` prepends `-include` before it.
+    select_only_objc = library.replace(
+        "    visibility = ",
+        '    objc_copts = select({\n        "@platforms//os:ios": [\n            "-DIOS_ONLY",\n        ],\n        "//conditions:default": [],\n    }),\n    visibility = ',
+    )
+    built = swiftpm_own_content(_CONTENT + select_only_objc, "fake", plan)
+    asserts.equals(env, 1, built.count("objc_copts"), built)
+    asserts.true(
+        env,
+        '    objc_copts = [\n        "-include",\n        "fake_resource_bundle_accessor.h",\n    ] +\n    select({\n        "@platforms//os:ios": [\n            "-DIOS_ONLY",\n        ],\n        "//conditions:default": [],\n    }),\n' in built,
+        built,
+    )
+
+    # A single-line `objc_copts` list prepends `-include` inside the list.
+    inline_objc = library.replace("    visibility = ", '    objc_copts = ["-DEXISTING"],\n    visibility = ')
+    built = swiftpm_own_content(_CONTENT + inline_objc, "fake", plan)
+    asserts.equals(env, 1, built.count("objc_copts"), built)
+    asserts.true(env, '    objc_copts = ["-include", "fake_resource_bundle_accessor.h", "-DEXISTING"],\n' in built, built)
     return unittest.end(env)
 
 _content_test = unittest.make(_content_test_impl)

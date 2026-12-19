@@ -17,6 +17,7 @@ const _usage = '''
 usage: doc_check [--emit-rule-kinds | --emit-api]
                  [--allowlist=FILE] [--shared-phrasings=FILE]
                  --sources-root=DIR EXTRACT.binaryproto...
+       doc_check --emit-api-text --repo=NAME [--out=FILE] EXTRACT.binaryproto...
 ''';
 
 /// The options parsed from the command line.
@@ -56,12 +57,20 @@ class Options {
 
   /// The first problem with the arguments, or null when they are usable.
   String? get problem {
-    final known = {'emit-rule-kinds', 'emit-api'};
+    final known = {'emit-rule-kinds', 'emit-api', 'emit-api-text'};
     final Set<String> unknown = _flags.difference(known);
     if (unknown.isNotEmpty) return 'unknown flag --${unknown.first}';
     if (extracts.isEmpty) return 'no extract files given';
-    if (flag('emit-rule-kinds') && flag('emit-api')) {
-      return 'pick one of --emit-rule-kinds and --emit-api';
+    if ([
+          'emit-rule-kinds',
+          'emit-api',
+          'emit-api-text',
+        ].where(flag).length >
+        1) {
+      return 'pick one of --emit-rule-kinds, --emit-api and --emit-api-text';
+    }
+    if (flag('emit-api-text') && value('repo') == null) {
+      return '--emit-api-text needs --repo';
     }
     return null;
   }
@@ -107,6 +116,19 @@ int run(List<String> args, StringSink out, StringSink err) {
     }
     if (options.flag('emit-api')) {
       out.write(emitApi(modules));
+      return 0;
+    }
+    if (options.flag('emit-api-text')) {
+      final String text = emitApiText(
+        modules,
+        repo: options.value('repo')!,
+      );
+      final String? path = options.value('out');
+      if (path == null) {
+        out.write(text);
+      } else {
+        File(path).writeAsStringSync(text);
+      }
       return 0;
     }
     return _check(options, modules, err);

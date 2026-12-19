@@ -13,7 +13,9 @@ re-export is exercised rather than assumed.
 """
 
 load("@rules_dart//dart:providers.bzl", "DartInfo")
-load("@rules_dart//dart:utils.bzl", "dart_analyzable_info_with_package", "dart_package_identity")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/internal:utils.bzl", "dart_analyzable_info_with_package", "dart_package_identity")
 
 visibility("private")
 

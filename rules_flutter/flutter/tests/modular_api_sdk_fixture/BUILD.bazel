@@ -19,3 +19,8 @@ flutter_library(
     srcs = ["lib/fake_flutter_test.dart"],
     tags = ["manual"],
 )
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

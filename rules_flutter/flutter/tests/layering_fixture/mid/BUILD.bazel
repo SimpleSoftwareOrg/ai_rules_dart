@@ -7,3 +7,8 @@ dart_library(
     visibility = ["//flutter/tests:__subpackages__"],
     deps = ["//flutter/tests/layering_fixture/leaf"],
 )
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

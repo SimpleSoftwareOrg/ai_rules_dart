@@ -1,7 +1,7 @@
 """Analysis tests for the link shape of an app with a pinned model: which pod frameworks it embeds, by mode."""
 
-load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
-load("//flutter/private:ios_app.bzl", "flutter_ios_app")
+load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
+load("//flutter/private:ios_app.bzl", "flutter_ios_app_for_model", "flutter_ios_app_hidden_attr_error")
 load("//flutter/private/apple_model:hub.bzl", "app_frameworks")
 
 visibility(["//flutter/private/apple_model/..."])
@@ -52,6 +52,17 @@ def _refused_test(message):
 
     return _impl
 
+def _rejects_hidden_attrs_test_impl(ctx):
+    env = unittest.begin(ctx)
+    err_model = flutter_ios_app_hidden_attr_error("my_app", {"apple_model": "@apple_model//:model.json"})
+    asserts.true(env, err_model != None and "apple_model" in err_model, err_model)
+    err_pod = flutter_ios_app_hidden_attr_error("my_app", {"pod_linkage": "static"})
+    asserts.true(env, err_pod != None and "pod_linkage" in err_pod, err_pod)
+    asserts.equals(env, None, flutter_ios_app_hidden_attr_error("my_app", {"app_name": "MyApp"}))
+    return unittest.end(env)
+
+_rejects_hidden_attrs_test = unittest.make(_rejects_hidden_attrs_test_impl)
+
 # `pod_linkage` is for an app with pods: without a pinned model, or with a value it does not know,
 # the app is an analysis error that says so.
 _without_model_test = analysistest.make(_refused_test("'pod_linkage' needs 'apple_model'"), expect_failure = True)
@@ -75,8 +86,9 @@ def link_shape_test_suite(name):
         frameworks = app_frameworks(_PACKAGE, {"Debug": [], "Profile": [], "Release": []}),
         tags = ["manual"],
     )
-    flutter_ios_app(name = name + "_without_model_app", application = ":unused", bundle_id = "dev.rdf.unused", pod_linkage = "static")
-    flutter_ios_app(name = name + "_unknown_linkage_app", application = ":unused", bundle_id = "dev.rdf.unused", pod_linkage = "dynamic")
+    flutter_ios_app_for_model(name = name + "_without_model_app", application = ":unused", bundle_id = "dev.rdf.unused", pod_linkage = "static")
+    flutter_ios_app_for_model(name = name + "_unknown_linkage_app", application = ":unused", bundle_id = "dev.rdf.unused", pod_linkage = "dynamic")
+    _rejects_hidden_attrs_test(name = name + "_rejects_hidden_attrs", size = "small")
     tests = {
         "without_model": (_without_model_test, name + "_without_model_app"),
         "unknown_linkage": (_unknown_linkage_test, name + "_unknown_linkage_app"),
@@ -88,4 +100,7 @@ def link_shape_test_suite(name):
     }
     for test_name, (test, target) in tests.items():
         test(name = "%s_%s" % (name, test_name), size = "small", target_under_test = ":" + target)
-    native.test_suite(name = name, tests = [":%s_%s" % (name, t) for t in tests])
+    native.test_suite(
+        name = name,
+        tests = [":" + name + "_rejects_hidden_attrs"] + [":%s_%s" % (name, t) for t in tests],
+    )

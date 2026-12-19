@@ -11,7 +11,7 @@ def pub_plan_test(name, locks, **kwargs):
     regenerates the plan.
 
     Args:
-      name: The test name.
+      name: The name of the test target that checks the plans.
       locks: Dict of `pubspec.lock` label to the label of its plan file.
       **kwargs: Passed to `dart_test` (`size`, `tags`, ...).
     """

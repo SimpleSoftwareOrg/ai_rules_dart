@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 import 'package:swiftpm_pin/src/app.dart';
 import 'package:swiftpm_pin/src/check.dart';
 import 'package:swiftpm_pin/src/merge.dart';
+import 'package:swiftpm_pin/src/overlap.dart';
 import 'package:swiftpm_pin/src/swift.dart';
 import 'package:swiftpm_pin/src/util.dart';
 
@@ -40,6 +41,8 @@ class Pin {
     required this.hostInputs,
     required this.hostEnv,
     required this.log,
+    this.extraProducts = const {},
+    this.appleModelPath,
   });
 
   /// The app.
@@ -63,15 +66,21 @@ class Pin {
   /// The environment variable names the pin records as host inputs.
   final List<String> hostEnv;
 
+  /// Extra products to resolve from packages that a plugin already brings in.
+  final Map<String, List<String>> extraProducts;
+
   /// Where progress goes.
   final void Function(String) log;
+
+  /// Adjacent `apple_model.json`, if present, for hybrid overlap detection.
+  final String? appleModelPath;
 
   /// A digest of the declared host inputs, sorted: file hashes, variable names and values.
   Future<String> _hostKey() async {
     final parts = <String>[];
     for (final String entry in hostInputs.toSet().toList()..sort()) {
       final String? hash = fileSha(
-        app.hostFile(entry, app.iosPlugins()),
+        app.hostFile(entry, app.platformPlugins()),
       );
       parts.add('file:$entry=${hash ?? 'missing'}');
     }
@@ -86,16 +95,40 @@ class Pin {
 
   /// Pins and returns the model; writes nothing but the cache.
   Future<PinResult> run() async {
-    final Map<String, String> pluginDirs = app.iosPlugins();
+    final Map<String, String> pluginDirs = app.platformPlugins();
     final plugins = <String, String>{
       for (final MapEntry<String, String> e in pluginDirs.entries)
-        if (App.packageDirOf(e.value, e.key) case final String dir) e.key: dir,
+        if (App.packageDirOf(e.value, e.key, platform: app.platform)
+            case final String dir)
+          e.key: dir,
     };
     if (plugins.isEmpty) {
+      if (app.platform == 'macos') {
+        throw PinException(
+          'no plugin of ${app.pluginsFile} has a Package.swift for macOS; there is nothing to pin',
+        );
+      }
       throw PinException(
         'no plugin of ${app.pluginsFile} has a Package.swift for iOS; there is nothing to pin '
         '(its plugins are pods: `bazel run //:apple_pin`)',
       );
+    }
+    final List<String> skipped = [
+      for (final String name in pluginDirs.keys)
+        if (!plugins.containsKey(name)) name,
+    ]..sort();
+    if (skipped.isNotEmpty) {
+      if (app.platform == 'macos') {
+        log(
+          'skipped macOS plugins without Package.swift: ${skipped.join(', ')}.',
+        );
+      } else {
+        log(
+          'skipped iOS plugins without Package.swift (CocoaPods-only): '
+          '${skipped.join(', ')}. If they have pod dependencies, pin them with '
+          'apple_model.pin(swiftpm_model = ...) and `bazel run //:apple_pin`',
+        );
+      }
     }
     final String generated = app.generatedPackage;
     if (!File(p.join(generated, 'Package.swift')).existsSync()) {
@@ -106,11 +139,8 @@ class Pin {
       );
     }
     final String? resolvedHash = fileSha(app.resolved);
-    if (resolvedHash == null) {
-      throw PinException(
-        '${app.resolved} does not exist. Xcode writes it when it resolves the packages; open the '
-        "app's workspace once, or run `xcodebuild -resolvePackageDependencies`, and commit it",
-      );
+    if (resolvedHash == null && app.resolvedOverride != null) {
+      throw PinException('${app.resolved} does not exist (--resolved)');
     }
     final String toolVersion = await swift.version();
     // Declared host inputs can change what a manifest evaluates to, so they are part of every
@@ -122,10 +152,14 @@ class Pin {
     final String scratch = p.join(cacheDir, 'scratch');
     Directory(scratch).createSync(recursive: true);
 
-    // The root: the generated package, resolved with the app's Package.resolved.
+    // The root: the generated package, resolved with the app's Package.resolved when present.
     final String rootResolved = p.join(generated, 'Package.resolved');
-    if (fileSha(rootResolved) != resolvedHash) {
-      File(app.resolved).copySync(rootResolved);
+    if (resolvedHash != null) {
+      if (fileSha(rootResolved) != resolvedHash) {
+        File(app.resolved).copySync(rootResolved);
+      }
+    } else if (File(rootResolved).existsSync()) {
+      File(rootResolved).deleteSync();
     }
     log('resolving the packages of the plugins (swift package resolve)');
     await swift.package(generated, scratch, ['resolve']);
@@ -138,7 +172,15 @@ class Pin {
     );
     final remote = <String, Map<String, Object?>>{};
     _flatten(tree! as Map<String, Object?>, scratch, remote, isRoot: true);
-    final Map<String, Map<String, Object?>> pins = _readResolved(app.resolved);
+    if (remote.isNotEmpty && resolvedHash == null) {
+      throw PinException(
+        '${app.resolved} does not exist. Xcode writes it when it resolves the packages; open the '
+        "app's workspace once, or run `xcodebuild -resolvePackageDependencies`, and commit it",
+      );
+    }
+    final Map<String, Map<String, Object?>> pins = resolvedHash == null
+        ? const {}
+        : _readResolved(app.resolved);
 
     var evaluatedCount = 0;
     var cachedCount = 0;
@@ -237,16 +279,14 @@ class Pin {
       for (final Evaluated e in results.values)
         if (e.manifest != null) e.identity: e.manifest,
     };
-    for (final String name in plugins.keys.toList()..sort()) {
+    // Each plugin's manifest is evaluated in the pool, as the packages are; the model is filled in
+    // the plugins' order below, so the order the evaluations end in does not reach it.
+    final List<String> pluginNames = plugins.keys.toList()..sort();
+    final evaluated =
+        <String, ({Map<String, Object?> dump, Map<String, Object?>? own})>{};
+    Future<void> evalPlugin(String name) async {
       final String dir = plugins[name]!;
-      final root = '$pubRootPrefix$name';
-      roots[root] = p.relative(dir, from: pluginDirs[name]);
       final List<String> files = manifestFilesIn(dir);
-      for (final file in files) {
-        manifests['$root/${p.join(roots[root]! as String, file)}'] = fileSha(
-          p.join(dir, file),
-        );
-      }
       final key = sha256
           .convert(
             utf8.encode(
@@ -275,9 +315,26 @@ class Pin {
         cache.writeAsStringSync(jsonEncode({'dump': dump, 'own': own}));
         evaluatedCount++;
       }
-      wanted[name] = _pluginProducts(dump);
-      pluginPackageNames.add('${dump['name']}'.toLowerCase());
-      if (own != null) ownPackages[name] = own;
+      evaluated[name] = (dump: dump, own: own);
+    }
+
+    await _pool(pluginNames, jobs, evalPlugin);
+    for (final name in pluginNames) {
+      final String dir = plugins[name]!;
+      final root = '$pubRootPrefix$name';
+      roots[root] = p.relative(dir, from: pluginDirs[name]);
+      for (final String file in manifestFilesIn(dir)) {
+        manifests['$root/${p.join(roots[root]! as String, file)}'] = fileSha(
+          p.join(dir, file),
+        );
+      }
+      final ({Map<String, Object?> dump, Map<String, Object?>? own}) plugin =
+          evaluated[name]!;
+      wanted[name] = _pluginProducts(plugin.dump);
+      pluginPackageNames.add('${plugin.dump['name']}'.toLowerCase());
+      if (plugin.own case final Map<String, Object?> own) {
+        ownPackages[name] = own;
+      }
     }
     // A plugin may depend on another plugin's package by path (`firebase_messaging` on
     // `firebase_core`). That plugin is an app dependency of its own and its sources are built by its
@@ -289,6 +346,9 @@ class Pin {
       ];
     }
 
+    final Map<String, List<String>> extra = normalizeExtraProducts(
+      extraProducts,
+    );
     final Assembled assembled = assemble(
       results.values.toList(),
       wanted,
@@ -297,6 +357,7 @@ class Pin {
         for (final MapEntry<String, String> e in app.lockedVersions().entries)
           if (plugins.containsKey(e.key)) e.key: e.value,
       },
+      extra,
     );
     final hostFiles = <String, Object?>{};
     for (final String entry in hostInputs.toSet().toList()..sort()) {
@@ -307,11 +368,45 @@ class Pin {
       }
       hostFiles[entry] = hash;
     }
+    final Map<String, List<String>> sdkAliases = sdkAliasesFor(
+      assembled.packages.keys,
+    );
+    var overlapUnchecked = <String>[];
+    if (appleModelPath != null && File(appleModelPath!).existsSync()) {
+      final Object? decoded;
+      try {
+        decoded = jsonDecode(File(appleModelPath!).readAsStringSync());
+      } on FormatException catch (e) {
+        throw PinException('$appleModelPath is not JSON (${e.message})');
+      }
+      if (decoded is! Map<String, Object?>) {
+        throw PinException('$appleModelPath is not a JSON object');
+      }
+      final ({List<String> errors, List<String> unchecked}) overlaps =
+          findOverlaps(
+            packages: assembled.packages,
+            sdkAliases: sdkAliases,
+            appleModel: decoded,
+            appleFile: p.basename(appleModelPath!),
+          );
+      if (overlaps.errors.isNotEmpty) {
+        throw PinException(overlaps.errors.join('\n'));
+      }
+      overlapUnchecked = overlaps.unchecked;
+      if (uncheckedOverlapWarning(
+            overlapUnchecked,
+            appleFile: p.basename(appleModelPath!),
+          )
+          case final String warning) {
+        log(warning);
+      }
+    }
+
     final model = <String, Object?>{
       'schema': modelSchema,
       'toolchain': {'swift': toolVersion, 'manifest_choice': choices},
       'inputs': {
-        'Package.resolved': resolvedHash,
+        'Package.resolved': resolvedHash ?? '',
         'manifests': manifests,
         'host_inputs': {
           'env': hostEnv.toSet().toList()..sort(),
@@ -321,8 +416,9 @@ class Pin {
       'roots': roots,
       'packages': assembled.packages,
       'plugins': assembled.plugins,
-      'sdk_aliases': <String, Object?>{},
-      'overlap_unchecked': <Object?>[],
+      if (extra.isNotEmpty) 'extra_products': extra,
+      'sdk_aliases': sdkAliases,
+      'overlap_unchecked': overlapUnchecked,
     };
     final String text = canonicalJson(model);
     _requireNoHostPaths(text, [

@@ -9,7 +9,7 @@ decides what is accepted.
 # The rule that fetches one Maven artifact of a pin is private: this is the one place that builds it
 # with addresses of its own.
 # buildifier: disable=bzl-visibility
-load("@rules_flutter//flutter/private/android_model:extension.bzl", "maven_artifact")
+load("@rules_flutter//flutter/private/android_model:maven_artifact.bzl", "maven_artifact")
 
 _FIXTURE_SHA256 = "182590ef9d476abe8557b7decd67a9c2d888102f1b38cf32c324a31187ac5586"
 

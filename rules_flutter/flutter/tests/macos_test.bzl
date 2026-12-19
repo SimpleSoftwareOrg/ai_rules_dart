@@ -16,18 +16,15 @@ load(
     "flutter_macos_registrant_gen",
     "flutter_macos_runner_lib_gen",
 )
-load("//flutter:providers.bzl", "FlutterApplicationInfo", "FlutterDarwinFrameworkInfo")
+load("//flutter:providers.bzl", "FlutterApplicationInfo")
 load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
 load("//flutter/private:flutter_macos_application.bzl", "MACOS_KERNEL_BLOB_BUNDLE_DIR", "flutter_macos_framework", "flutter_macos_native_libs")
-load("//flutter/private:flutter_xtool_bundle.bzl", "flutter_darwin_xcframework_import", "flutter_xtool_macos_bundle")
 load("//flutter/private:validation.bzl", "is_valid_bundle_id", "minimum_os_version_is_below")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 load(
     ":apple_bundling.bzl",
     "apple_plugin_fixtures",
     "fake_application",
-    "fake_macho_binary",
-    "fake_xcframework",
     "macho_verify_probe",
     "macos_apple_plugin_analysis_tests",
     "outputs_under_target_dir_test",
@@ -38,7 +35,6 @@ visibility(["//flutter/tests/..."])
 def _macos_arm64_transition_impl(_settings, _attr):
     return {
         "//command_line_option:platforms": str(Label("//flutter/platforms:macos_arm64")),
-        "//flutter/settings:apple_backend": "xtool",
     }
 
 _macos_arm64_transition = transition(
@@ -46,7 +42,6 @@ _macos_arm64_transition = transition(
     inputs = [],
     outputs = [
         "//command_line_option:platforms",
-        "//flutter/settings:apple_backend",
     ],
 )
 
@@ -208,6 +203,68 @@ _native_libs_staged_test = analysistest.make(
     },
 )
 
+def _native_libs_code_assets_test_impl(ctx):
+    """The code-asset directory goes to the action whole, and only native_libs are retagged.
+
+    Its file names are known only when the action runs, so the rule hands
+    `macho_edit` the directory (`Args.add` refuses a directory File) and the
+    tool lists it. The `--min-os` of the action applies to the `native_libs`
+    positionals alone: a code asset keeps the lowest OS it was built with.
+    """
+    env = analysistest.begin(ctx)
+    actions = [a for a in analysistest.target_actions(env) if a.mnemonic == "FlutterMacOSNativeLibs"]
+    asserts.equals(env, 1, len(actions), "expected one staging action")
+    if len(actions) != 1:
+        return analysistest.end(env)
+    argv = actions[0].argv
+    dirs = [f for f in actions[0].inputs.to_list() if f.is_directory]
+    asserts.equals(env, 1, len(dirs), "the code-asset directory is an input: %s" % dirs)
+    if len(dirs) != 1:
+        return analysistest.end(env)
+    asserts.true(env, "--code-assets-dir" in argv, "--code-assets-dir in %s" % argv)
+    asserts.equals(env, dirs[0].path, argv[argv.index("--code-assets-dir") + 1])
+    staged = analysistest.target_under_test(env)[DefaultInfo].files.to_list()
+    pairs = argv[argv.index(staged[0].path) + 1:]
+    asserts.equals(env, ctx.attr.expected_basenames, pairs[1::2], "the native_libs positionals")
+    return analysistest.end(env)
+
+_native_libs_code_assets_test = analysistest.make(
+    _native_libs_code_assets_test_impl,
+    attrs = {
+        "expected_basenames": attr.string_list(),
+    },
+)
+
+def _code_asset_tests(name):
+    """A macOS app's code assets: the manifest's bundle directory, with or without `native_deps` libraries beside it.
+
+    Args:
+      name: Prefix for every target declared here.
+
+    Returns:
+      The test target names.
+    """
+    tests = []
+    for suffix, native_libs in [("_code_assets", ["libadd.dylib"]), ("_code_assets_only", [])]:
+        fake_application(
+            name = name + "_fake_app" + suffix,
+            code_asset_dir = True,
+            native_libs = native_libs,
+            tags = ["manual"],
+        )
+        flutter_macos_native_libs(
+            name = name + "_native_libs" + suffix,
+            application = name + "_fake_app" + suffix,
+            tags = ["manual"],
+        )
+        _native_libs_code_assets_test(
+            name = name + "_native_libs" + suffix + "_test",
+            target_under_test = name + "_native_libs" + suffix,
+            expected_basenames = native_libs,
+        )
+        tests.append(name + "_native_libs" + suffix + "_test")
+    return tests
+
 def _native_libs_empty_test_impl(ctx):
     """An app with no native libraries gets nothing to bundle, and no action."""
     env = analysistest.begin(ctx)
@@ -254,7 +311,6 @@ def _aotless_application_impl(ctx):
         is_debug = False,
         package_config = dummy,
         native_assets_manifest = None,
-        bundled_code_assets = [],
         bundled_data_assets = depset(),
         apple_privacy_manifests = depset(),
         plugins = [],
@@ -266,56 +322,6 @@ def _aotless_application_impl(ctx):
 _aotless_application = rule(
     implementation = _aotless_application_impl,
 )
-
-def _xtool_macos_app_actions_test_impl(ctx):
-    env = analysistest.begin(ctx)
-    tut = analysistest.target_under_test(env)
-    actions = analysistest.target_actions(env)
-    mnemonics = [a.mnemonic for a in actions]
-    asserts.true(
-        env,
-        "FlutterXtoolRunner" in mnemonics,
-        "Expected FlutterXtoolRunner action in flutter_macos_app, got: %s" % mnemonics,
-    )
-    asserts.true(
-        env,
-        "FlutterXtoolMacosBundle" in mnemonics,
-        "Expected FlutterXtoolMacosBundle action in flutter_macos_app, got: %s" % mnemonics,
-    )
-    runner_actions = [a for a in actions if a.mnemonic == "FlutterXtoolRunner"]
-    runner_inputs = [f.short_path for f in runner_actions[0].inputs.to_list()]
-    runner_argv = runner_actions[0].argv
-    asserts.true(
-        env,
-        any([p.endswith("AppDelegate.swift") for p in runner_inputs]),
-        "Expected AppDelegate.swift in FlutterXtoolRunner inputs, got: %s" % runner_inputs,
-    )
-    asserts.true(
-        env,
-        any([p.endswith("_native_plugin_registrant.swift") for p in runner_inputs]),
-        "Expected GeneratedPluginRegistrant.swift in FlutterXtoolRunner inputs, got: %s" % runner_inputs,
-    )
-    asserts.true(
-        env,
-        any([p.endswith(".modulemap") for p in runner_inputs]),
-        "Expected plugin .modulemap in FlutterXtoolRunner inputs, got: %s" % runner_inputs,
-    )
-    asserts.true(
-        env,
-        "--sdk-framework" in runner_argv and "AVFoundation" in runner_argv,
-        "Expected --sdk-framework AVFoundation in FlutterXtoolRunner argv, got: %s" % runner_argv,
-    )
-    asserts.true(
-        env,
-        "--sdk-dylib" in runner_argv and "sqlite3" in runner_argv,
-        "Expected --sdk-dylib sqlite3 in FlutterXtoolRunner argv, got: %s" % runner_argv,
-    )
-    files = tut[DefaultInfo].files.to_list()
-    asserts.equals(env, 1, len(files))
-    asserts.true(env, files[0].short_path.endswith(".app.zip"))
-    return analysistest.end(env)
-
-_xtool_macos_app_actions_test = analysistest.make(_xtool_macos_app_actions_test_impl)
 
 def _bundling_tests(name):
     """Declare the bundling fixtures and the tests over them.
@@ -429,7 +435,7 @@ def _bundling_tests(name):
     )
 
     # Debug and release (real synthetic Mach-O AOT dylib) framework fixtures,
-    # plus xtool macOS bundle assembly on any host (Linux or macOS).
+    # built for macOS on any host (Linux or macOS).
     fake_application(
         name = name + "_fake_debug_app",
         debug = True,
@@ -516,66 +522,6 @@ def _bundling_tests(name):
         ],
         tags = ["manual"],
     )
-    fake_macho_binary(
-        name = name + "_fake_macos_runner_bin",
-        platform = "macos",
-        tags = ["manual"],
-    )
-    write_file(
-        name = name + "_fake_xtool_cert",
-        out = name + "_fake_xtool_cert.p12",
-        content = ["fake-p12"],
-        tags = ["manual"],
-    )
-    write_file(
-        name = name + "_fake_xtool_zsign",
-        out = name + "_fake_xtool_zsign.sh",
-        content = [
-            "#!/bin/sh",
-            'pw=""',
-            'prev=""',
-            'last=""',
-            'for arg in "$@"; do',
-            '  if [ "$prev" = "-p" ]; then pw="$arg"; fi',
-            '  prev="$arg"',
-            '  last="$arg"',
-            "done",
-            'mkdir -p "$last/Contents/_CodeSignature"',
-            'printf "pw=%s\\ntmpdir=%s\\ntest_tmpdir=%s\\n" "$pw" "${TMPDIR:-}" "${TEST_TMPDIR:-}" > "$last/Contents/_CodeSignature/CodeResources"',
-        ],
-        is_executable = True,
-        tags = ["manual"],
-    )
-    flutter_xtool_macos_bundle(
-        name = name + "_fake_xtool_macos_bundle",
-        app_name = "Runner",
-        bundle_id = "com.example.runner",
-        executable = name + "_fake_macos_runner_bin",
-        frameworks = [name + "_fake_release_macho_app_framework"],
-        native_libs = [name + "_native_libs"],
-        certificate = ":" + name + "_fake_xtool_cert",
-        certificate_password_env = "TMPDIR",
-        zsign = ":" + name + "_fake_xtool_zsign",
-        tags = ["manual"],
-    )
-    flutter_xtool_macos_bundle(
-        name = name + "_fake_xtool_macos_bundle_alt",
-        app_name = "Runner",
-        bundle_id = "com.example.runner",
-        executable = name + "_fake_macos_runner_bin",
-        frameworks = [name + "_fake_release_macho_app_framework"],
-        native_libs = [name + "_native_libs"],
-        certificate = ":" + name + "_fake_xtool_cert",
-        certificate_password_env = "TMPDIR",
-        zsign = ":" + name + "_fake_xtool_zsign",
-        tags = ["manual"],
-    )
-    fake_xcframework(
-        name = name + "_fake_macos_xcframework",
-        framework_name = "FlutterMacOS",
-        platform = "macos",
-        tags = ["manual"],
-    )
     write_file(
         name = name + "_sample_macos_plugin_swift",
         out = name + "_SampleMacosPlugin.swift",
@@ -588,39 +534,11 @@ def _bundling_tests(name):
         content = ["#pragma once"],
         tags = ["manual"],
     )
-    fake_xcframework(
-        name = name + "_fake_macos_plugin_kit_xcframework",
-        framework_name = "PluginKit",
-        platform = "macos",
-        tags = ["manual"],
-    )
-    flutter_darwin_xcframework_import(
-        name = name + "_fake_macos_plugin_kit_import",
-        framework_name = "PluginKit",
-        xcframework_imports = [":" + name + "_fake_macos_plugin_kit_xcframework"],
-        tags = ["manual"],
-    )
-    flutter_apple_plugin_library(
-        name = name + "_sample_macos_plugin_lib",
-        srcs = [
-            ":" + name + "_sample_macos_plugin_swift",
-            ":" + name + "_sample_macos_plugin_hdr",
-        ],
-        module_name = "sample_macos_plugin",
-        platform = "macos",
-        engine = ":" + name + "_fake_macos_xcframework",
-        deps = [":" + name + "_fake_macos_plugin_kit_import"],
-        sdk_frameworks = ["AVFoundation"],
-        sdk_dylibs = ["sqlite3"],
-        backend = "xtool",
-        tags = ["manual"],
-    )
     fake_application(
         name = name + "_fake_e2e_macos_app",
         debug = False,
         macho_aot = True,
         native_libs = ["libplugin.dylib"],
-        apple_plugin_libraries = [":" + name + "_sample_macos_plugin_lib"],
         tags = ["manual"],
     )
     write_file(
@@ -632,6 +550,9 @@ def _bundling_tests(name):
         ],
         tags = ["manual"],
     )
+
+    # Only its App.framework and native libraries are built: the app itself
+    # needs rules_apple on a Mac.
     flutter_macos_app(
         name = name + "_e2e_macos_app",
         application = ":" + name + "_fake_e2e_macos_app",
@@ -642,41 +563,8 @@ def _bundling_tests(name):
             "@rules_flutter//flutter/private/runners/macos:MainFlutterWindow.swift",
         ],
         info_plist = "@rules_flutter//flutter/private/runners/macos:Info.plist",
+        menu_xib = "@rules_flutter//flutter/private/runners/macos:MainMenu.xib",
         entitlements = ":" + name + "_sample_macos_entitlements",
-        engine = ":" + name + "_fake_macos_xcframework",
-        runner_deps = [":" + name + "_sample_macos_plugin_lib"],
-        backend = "xtool",
-        tags = ["manual"],
-    )
-    flutter_macos_app(
-        name = name + "_minimal_xtool_macos_app",
-        application = ":" + name + "_fake_release_macho_app",
-        bundle_id = "com.example.minimal.macos",
-        srcs = [
-            "@rules_flutter//flutter/private/runners/macos:AppDelegate.swift",
-            "@rules_flutter//flutter/private/runners/macos:MainFlutterWindow.swift",
-        ],
-        info_plist = "@rules_flutter//flutter/private/runners/macos:Info.plist",
-        entitlements = ":" + name + "_sample_macos_entitlements",
-        engine = ":" + name + "_fake_macos_xcframework",
-        backend = "xtool",
-        tags = ["manual"],
-    )
-    macho_verify_probe(
-        name = name + "_verify_minimal_xtool_macos_app_bundle",
-        target = ":" + name + "_minimal_xtool_macos_app",
-        binary_relpath = name + "_minimal_xtool_macos_app.app/Contents/MacOS/" + name + "_minimal_xtool_macos_app",
-        expected_entries = [
-            name + "_minimal_xtool_macos_app.app/Contents/MacOS/" + name + "_minimal_xtool_macos_app",
-            name + "_minimal_xtool_macos_app.app/Contents/Frameworks/App.framework/Versions/A/App",
-            name + "_minimal_xtool_macos_app.app/Contents/Frameworks/FlutterMacOS.framework/FlutterMacOS",
-        ],
-        expected_substrings = [
-            "cmd LC_RPATH",
-            "@executable_path/../Frameworks",
-            "cmd LC_BUILD_VERSION",
-            "platform macos",
-        ],
         tags = ["manual"],
     )
     macho_verify_probe(
@@ -699,32 +587,6 @@ def _bundling_tests(name):
             "platform macos",
             "minos 13.4",
             "sdk 13.4",
-        ],
-        tags = ["manual"],
-    )
-    macho_verify_probe(
-        name = name + "_verify_e2e_macos_app_bundle",
-        target = ":" + name + "_e2e_macos_app",
-        binary_relpath = name + "_e2e_macos_app.app/Contents/MacOS/" + name + "_e2e_macos_app",
-        expected_entries = [
-            name + "_e2e_macos_app.app/Contents/MacOS/" + name + "_e2e_macos_app",
-            name + "_e2e_macos_app.app/Contents/Frameworks/App.framework/Versions/A/App",
-            name + "_e2e_macos_app.app/Contents/Frameworks/FlutterMacOS.framework/FlutterMacOS",
-            name + "_e2e_macos_app.app/Contents/Frameworks/PluginKit.framework/PluginKit",
-            name + "_e2e_macos_app.app/Contents/Frameworks/libplugin.dylib",
-        ],
-        forbidden_entries = [
-            name + "_e2e_macos_app.app/Contents/Resources/libplugin.dylib",
-        ],
-        expected_substrings = [
-            "cmd LC_RPATH",
-            "@executable_path/Frameworks",
-            "@executable_path/../Frameworks",
-            "/System/Library/Frameworks/AVFoundation.framework/Versions/A/AVFoundation",
-            "/usr/lib/libsqlite3.dylib",
-            "cmd LC_BUILD_VERSION",
-            "platform macos",
-            "minos 13.4",
         ],
         tags = ["manual"],
     )
@@ -790,16 +652,9 @@ def _bundling_tests(name):
             name + "_verify_fat_macos_framework",
             name + "_verify_fat_macos_native_libs",
             name + "_fake_non_macho_native_libs",
-            name + "_fake_xtool_macos_bundle",
-            name + "_fake_xtool_macos_bundle_alt",
-            name + "_sample_macos_plugin_lib",
-            name + "_e2e_macos_app",
             "__" + name + "_e2e_macos_app_app_framework",
-            name + "_minimal_xtool_macos_app",
-            name + "_verify_minimal_xtool_macos_app_bundle",
             name + "_verify_e2e_macos_app_framework",
             name + "_verify_e2e_macos_native_libs",
-            name + "_verify_e2e_macos_app_bundle",
             "__" + name + "_default_macos_app_app_framework",
             name + "_verify_default_macos_app_framework",
             name + "_default_fg",
@@ -830,8 +685,8 @@ def _bundling_tests(name):
     # Regression guards: the App.framework version links travel between
     # actions as App.framework.zip, never as a tree artifact (Bazel's input
     # staging materializes directory symlinks as real directories). Each
-    # framework fixture gets a provider-shape test; the xtool bundle and the
-    # Mach-O probes get consumer-input tests.
+    # framework fixture gets a provider-shape test; the Mach-O probes get
+    # consumer-input tests.
     archive_tests = []
     for framework_target in [
         name + "_fake_debug_app_framework",
@@ -847,11 +702,6 @@ def _bundling_tests(name):
             target_under_test = ":" + framework_target,
         )
         archive_tests.append(test_name)
-    _xtool_bundle_framework_archive_test(
-        name = name + "_xtool_bundle_framework_archive",
-        target_under_test = ":" + name + "_fake_xtool_macos_bundle",
-    )
-    archive_tests.append(name + "_xtool_bundle_framework_archive")
     for probe_target in [
         name + "_verify_fat_macos_framework",
         name + "_verify_release_macho_app_framework",
@@ -866,21 +716,15 @@ def _bundling_tests(name):
         )
         archive_tests.append(test_name)
 
-    _xtool_macos_app_actions_test(
-        name = name + "_xtool_macos_app_actions",
-        target_under_test = name + "_e2e_macos_app",
-    )
-
     return [
         name + "_framework_outputs_under_target_dir",
         name + "_native_libs_staged",
         name + "_native_libs_nothing_to_bundle",
         name + "_native_libs_duplicate_basename_fails",
         name + "_aotless_framework_fails",
-        name + "_xtool_macos_app_actions",
         name + "_two_apps_one_package",
         name + "_macos_framework_layout_test",
-    ] + archive_tests + surface_tests + _xtool_macos_validation_tests(name)
+    ] + archive_tests + surface_tests + _xtool_removed_tests(name)
 
 def _macos_framework_bundle_info_test_impl(ctx):
     """flutter_macos_framework must provide AppleBundleInfo so rules_apple merges it as a zip."""
@@ -903,11 +747,6 @@ def _macos_framework_bundle_info_test_impl(ctx):
         bundle_info.archive != None and bundle_info.archive.short_path.endswith("/App.framework.zip"),
         "Expected AppleBundleInfo.archive ending with /App.framework.zip, got: %s" % bundle_info.archive,
     )
-    asserts.true(
-        env,
-        FlutterDarwinFrameworkInfo in tut,
-        "Expected FlutterDarwinFrameworkInfo on flutter_macos_framework for xtool bundling",
-    )
     actions = analysistest.target_actions(env)
     fw_actions = [a for a in actions if a.mnemonic == "FlutterMacOSFramework"]
     asserts.equals(env, 1, len(fw_actions))
@@ -926,8 +765,7 @@ def _framework_archive_test_impl(ctx):
     real directory), so the versioned App.framework layout travels between
     actions only as its deterministic App.framework.zip. This test fails if a
     framework tree artifact with internal directory symlinks is ever handed
-    straight to a consumer again through DefaultInfo or
-    FlutterDarwinFrameworkInfo.
+    straight to a consumer again through DefaultInfo.
     """
     env = analysistest.begin(ctx)
     tut = analysistest.target_under_test(env)
@@ -947,65 +785,9 @@ def _framework_archive_test_impl(ctx):
         "Expected App.framework.zip in DefaultInfo.files, got: %s" % [f.short_path for f in files],
     )
 
-    asserts.true(
-        env,
-        FlutterDarwinFrameworkInfo in tut,
-        "Expected FlutterDarwinFrameworkInfo on flutter_macos_framework",
-    )
-    fw_info = tut[FlutterDarwinFrameworkInfo]
-    for f in fw_info.framework_files.to_list():
-        asserts.false(
-            env,
-            f.is_directory,
-            "FlutterDarwinFrameworkInfo.framework_files must not contain the framework tree %s; " % f.path +
-            "the xtool backend would stage it with materialized symlinks",
-        )
-    asserts.true(
-        env,
-        fw_info.framework_dir != None and fw_info.framework_dir.endswith("App.framework.zip"),
-        "Expected FlutterDarwinFrameworkInfo.framework_dir at App.framework.zip, got: %s" % fw_info.framework_dir,
-    )
     return analysistest.end(env)
 
 _framework_archive_test = analysistest.make(_framework_archive_test_impl)
-
-def _xtool_bundle_framework_archive_test_impl(ctx):
-    """The xtool bundle/runner actions must take the framework archive, not the tree.
-
-    Both the FlutterXtoolMacosBundle embed step and the FlutterXtoolRunner
-    link step receive `--framework` paths for every entry of `frameworks`.
-    This test fails if App.framework ever reaches either action as a staged
-    tree artifact directory again: only the `.framework.zip` archive (which
-    the tool extracts locally with real symlinks) or a non-tree input may.
-    """
-    env = analysistest.begin(ctx)
-    saw_archive = False
-    for action in analysistest.target_actions(env):
-        if action.mnemonic not in ("FlutterXtoolMacosBundle", "FlutterXtoolRunner"):
-            continue
-        argv = action.argv
-        for idx, arg in enumerate(argv):
-            if arg == "--framework" and argv[idx + 1].endswith(".framework.zip"):
-                saw_archive = True
-        for f in action.inputs.to_list():
-            asserts.false(
-                env,
-                f.is_directory and "App.framework" in f.path,
-                "%s takes the framework tree %s as an input: " % (action.mnemonic, f.path) +
-                "staging would materialize its symlinks; take App.framework.zip instead",
-            )
-    asserts.true(
-        env,
-        saw_archive,
-        "Expected a --framework App.framework.zip argument on the xtool bundle/runner actions",
-    )
-    tut = analysistest.target_under_test(env)
-    asserts.true(env, DefaultInfo in tut)
-    default_files = [f.basename for f in tut[DefaultInfo].files.to_list()]
-    asserts.true(env, any([f.endswith(".app.zip") for f in default_files]))
-    return analysistest.end(env)
-
-_xtool_bundle_framework_archive_test = analysistest.make(_xtool_bundle_framework_archive_test_impl)
 
 def _framework_probe_inputs_test_impl(ctx):
     """A Mach-O verify probe over a framework must not take a tree input.
@@ -1032,303 +814,88 @@ def _framework_probe_inputs_test_impl(ctx):
 
 _framework_probe_inputs_test = analysistest.make(_framework_probe_inputs_test_impl)
 
-def _xtool_macos_attrs_and_secrets_test_impl(ctx):
-    env = analysistest.begin(ctx)
-    actions = analysistest.target_actions(env)
-    bundle_actions = [a for a in actions if a.mnemonic == "FlutterXtoolMacosBundle"]
-    asserts.equals(env, 1, len(bundle_actions))
-    argv = bundle_actions[0].argv
-    asserts.true(
-        env,
-        "--version-file" in argv,
-        "Expected --version-file in argv when apple_bundle_version is passed to version: %s" % argv,
-    )
-    asserts.true(
-        env,
-        "--additional-content" in argv and any([arg.startswith("Helpers=") for arg in argv]),
-        "Expected --additional-content Helpers=... in argv: %s" % argv,
-    )
-    asserts.true(
-        env,
-        "--certificate-password-file" in argv,
-        "Expected --certificate-password-file in argv: %s" % argv,
-    )
-    asserts.true(
-        env,
-        "--certificate-password-env" in argv and "MACOS_CERT_PW_ENV" in argv,
-        "Expected --certificate-password-env MACOS_CERT_PW_ENV in argv: %s" % argv,
-    )
-    asserts.true(
-        env,
-        "MACOS_CERT_PW_ENV" in bundle_actions[0].env,
-        "Expected MACOS_CERT_PW_ENV to be explicitly bound in FlutterXtoolMacosBundle action env, got: %s" % bundle_actions[0].env,
-    )
-    for a in actions:
-        for arg in a.argv:
-            asserts.false(
-                env,
-                "macos-secret-p12-pass" in arg,
-                "Signing secret leaked onto command line of %s: %s" % (a.mnemonic, a.argv),
-            )
-    return analysistest.end(env)
+# -- The removed xtool backend --------------------------------------------------
+#
+# `xtool` fails analysis with the upgrade note however a build asks for it: as
+# the macro's `backend`, through a signing attribute only it read, or with the
+# `apple_backend` flag.
 
-_xtool_macos_attrs_and_secrets_test = analysistest.make(_xtool_macos_attrs_and_secrets_test_impl)
+_xtool_flag_failure_test = analysistest.make(
+    _expect_failure_test_impl,
+    expect_failure = True,
+    config_settings = {str(Label("//flutter/settings:apple_backend")): "xtool"},
+    attrs = {
+        "expected_substrings": attr.string_list(mandatory = True),
+    },
+)
 
-def _xtool_macos_validation_tests(name):
-    write_file(
-        name = name + "_xtool_macos_helper",
-        out = name + "_macos_helper.txt",
-        content = ["helper"],
-        tags = ["manual"],
-    )
-    write_file(
-        name = name + "_xtool_macos_cert_pw_file",
-        out = name + "_macos_cert_pw.txt",
-        content = ["macos-secret-p12-pass"],
-        tags = ["manual"],
-    )
-    write_file(
-        name = name + "_custom_menu_xib",
-        out = name + "_CustomMenu.xib",
-        content = ["<document/>"],
-        tags = ["manual"],
-    )
-    apple_bundle_version(
-        name = name + "_xtool_custom_macos_version",
-        build_version = "99",
-        short_version_string = "3.1.0",
-        tags = ["manual"],
-    )
+def _xtool_removed_tests(name):
+    """Declares the tests that the removed `xtool` backend fails analysis.
 
-    before_xtool = native.existing_rules().keys()
-    xtool_attrs_app = name + "_xtool_attrs_macos_app"
-    flutter_macos_app(
-        name = xtool_attrs_app,
+    Args:
+      name: Prefix for every target declared here.
+
+    Returns:
+      The test target names.
+    """
+    app_attrs = dict(
         application = ":" + name + "_fake_release_macho_app",
-        bundle_id = "com.example.xtool.macos.attrs",
-        version = ":" + name + "_xtool_custom_macos_version",
-        srcs = [
-            "@rules_flutter//flutter/private/runners/macos:AppDelegate.swift",
-            "@rules_flutter//flutter/private/runners/macos:MainFlutterWindow.swift",
-        ],
-        info_plist = "@rules_flutter//flutter/private/runners/macos:Info.plist",
-        entitlements = ":" + name + "_sample_macos_entitlements",
-        engine = ":" + name + "_fake_macos_xcframework",
-        additional_contents = {
-            ":" + name + "_xtool_macos_helper": "Helpers",
-        },
-        certificate_password_file = ":" + name + "_xtool_macos_cert_pw_file",
-        certificate_password_env = "MACOS_CERT_PW_ENV",
-        backend = "xtool",
-        tags = ["manual"],
-    )
-    flutter_macos_app(
-        name = name + "_xtool_default_engine_macos_app",
-        application = ":" + name + "_fake_release_macho_app",
-        bundle_id = "com.example.xtool.macos.defaultengine",
-        srcs = [
-            "@rules_flutter//flutter/private/runners/macos:AppDelegate.swift",
-            "@rules_flutter//flutter/private/runners/macos:MainFlutterWindow.swift",
-        ],
-        info_plist = "@rules_flutter//flutter/private/runners/macos:Info.plist",
-        entitlements = ":" + name + "_sample_macos_entitlements",
-        backend = "xtool",
-        tags = ["manual"],
-    )
-    after_xtool = native.existing_rules()
-    created_xtool = {
-        k: after_xtool[k]["kind"]
-        for k in after_xtool
-        if k not in before_xtool
-    }
-    unexpected_rules_apple = [
-        k
-        for k, kind in created_xtool.items()
-        if kind in (
-            "macos_application",
-            "apple_dynamic_framework_import",
-            "apple_dynamic_xcframework_import",
-            "apple_bundle_version",
-        )
-    ]
-    _macos_macro_surface_test(
-        name = name + "_xtool_macos_no_rules_apple_surface",
-        expected_rules = created_xtool,
-        observed_rules = created_xtool,
-        unexpected_xtool_targets = unexpected_rules_apple,
-        expected_app_deps = [],
-        observed_app_deps = [],
-    )
-    _xtool_macos_attrs_and_secrets_test(
-        name = name + "_xtool_macos_attrs_and_secrets",
-        target_under_test = ":" + xtool_attrs_app,
-    )
-
-    # Invalid version target on xtool
-    flutter_macos_app(
-        name = name + "_xtool_bad_version_macos_app",
-        application = ":" + name + "_fake_release_macho_app",
-        bundle_id = "com.example.macos.badversion",
-        version = ":" + name + "_xtool_macos_helper",
         srcs = ["@rules_flutter//flutter/private/runners/macos:AppDelegate.swift"],
         info_plist = "@rules_flutter//flutter/private/runners/macos:Info.plist",
         entitlements = ":" + name + "_sample_macos_entitlements",
-        engine = ":" + name + "_fake_macos_xcframework",
-        backend = "xtool",
         tags = ["manual"],
     )
-    _expect_failure_test(
-        name = name + "_xtool_macos_bad_version_fails",
-        target_under_test = ":" + name + "_xtool_bad_version_macos_app",
-        expected_substrings = ["'version'", "apple_bundle_version"],
-    )
-
-    # User-supplied menu_xib on xtool
     flutter_macos_app(
-        name = name + "_xtool_menu_xib_macos_app",
-        application = ":" + name + "_fake_release_macho_app",
-        bundle_id = "com.example.menuxib",
-        menu_xib = ":" + name + "_custom_menu_xib",
-        srcs = ["@rules_flutter//flutter/private/runners/macos:AppDelegate.swift"],
-        info_plist = "@rules_flutter//flutter/private/runners/macos:Info.plist",
-        entitlements = ":" + name + "_sample_macos_entitlements",
-        engine = ":" + name + "_fake_macos_xcframework",
+        name = name + "_xtool_backend_macos_app",
+        bundle_id = "com.example.macos.xtool",
         backend = "xtool",
-        tags = ["manual"],
+        **app_attrs
     )
     _expect_failure_test(
-        name = name + "_xtool_menu_xib_fails",
-        target_under_test = ":" + name + "_xtool_menu_xib_macos_app",
-        expected_substrings = ["'menu_xib'", "ibtool", "Remove", "rules_apple"],
-    )
-
-    # Explicit default template menu_xib on xtool
-    flutter_macos_app(
-        name = name + "_xtool_default_menu_xib_macos_app",
-        application = ":" + name + "_fake_release_macho_app",
-        bundle_id = "com.example.defaultmenuxib",
-        menu_xib = "@rules_flutter//flutter/private/runners/macos:MainMenu.xib",
-        srcs = ["@rules_flutter//flutter/private/runners/macos:AppDelegate.swift"],
-        info_plist = "@rules_flutter//flutter/private/runners/macos:Info.plist",
-        entitlements = ":" + name + "_sample_macos_entitlements",
-        engine = ":" + name + "_fake_macos_xcframework",
-        backend = "xtool",
-        tags = ["manual"],
-    )
-    _expect_failure_test(
-        name = name + "_xtool_default_menu_xib_fails",
-        target_under_test = ":" + name + "_xtool_default_menu_xib_macos_app",
-        expected_substrings = ["'menu_xib'", "MainMenu.xib", "ibtool", "Remove", "rules_apple"],
-    )
-
-    # Discovered conventional macos/Runner/Base.lproj/MainMenu.xib on xtool
-    _expect_failure_test(
-        name = name + "_xtool_discovered_menu_xib_fails",
-        target_under_test = "//flutter/tests/macos_xib_fixture:discovered_menu_xib_app",
+        name = name + "_xtool_backend_removed_fails",
+        target_under_test = ":" + name + "_xtool_backend_macos_app",
         expected_substrings = [
-            "'menu_xib'",
-            "macos/Runner/Base.lproj/MainMenu.xib",
-            "ibtool",
-            "Remove",
-            "rules_apple",
+            "flutter_macos_app: %s_xtool_backend_macos_app: " % name +
+            "backend = \"xtool\": the xtool backend was removed in rules_flutter 1.0.0",
+            "ai_rules_dart/blob/main/docs/upgrading.md",
         ],
     )
 
-    # app_icons on xtool
+    # The macro refuses the attribute before anything reads the file.
     flutter_macos_app(
-        name = name + "_xtool_app_icons_macos_app",
-        application = ":" + name + "_fake_release_macho_app",
-        bundle_id = "com.example.macos.appicons",
-        app_icons = [":" + name + "_xtool_macos_helper"],
-        srcs = ["@rules_flutter//flutter/private/runners/macos:AppDelegate.swift"],
-        info_plist = "@rules_flutter//flutter/private/runners/macos:Info.plist",
-        entitlements = ":" + name + "_sample_macos_entitlements",
-        engine = ":" + name + "_fake_macos_xcframework",
-        backend = "xtool",
-        tags = ["manual"],
+        name = name + "_xtool_signing_attribute_macos_app",
+        bundle_id = "com.example.macos.signing",
+        certificate_password_file = ":" + name + "_cert_pw.txt",
+        **app_attrs
     )
     _expect_failure_test(
-        name = name + "_xtool_macos_app_icons_fails",
-        target_under_test = ":" + name + "_xtool_app_icons_macos_app",
-        expected_substrings = ["'app_icons'", "actool"],
+        name = name + "_xtool_signing_attribute_removed_fails",
+        target_under_test = ":" + name + "_xtool_signing_attribute_macos_app",
+        expected_substrings = [
+            "'certificate_password_file': the xtool backend was removed in rules_flutter 1.0.0",
+        ],
     )
 
-    # Plain-text certificate_password on xtool
-    flutter_macos_app(
-        name = name + "_xtool_plaintext_pw_macos_app",
-        application = ":" + name + "_fake_release_macho_app",
-        bundle_id = "com.example.macos.plaintextpw",
-        certificate_password = "leaked-macos-password",
-        srcs = ["@rules_flutter//flutter/private/runners/macos:AppDelegate.swift"],
-        info_plist = "@rules_flutter//flutter/private/runners/macos:Info.plist",
-        entitlements = ":" + name + "_sample_macos_entitlements",
-        engine = ":" + name + "_fake_macos_xcframework",
-        backend = "xtool",
-        tags = ["manual"],
-    )
-    _expect_failure_test(
-        name = name + "_xtool_macos_plaintext_pw_fails",
-        target_under_test = ":" + name + "_xtool_plaintext_pw_macos_app",
-        expected_substrings = ["plain-text 'certificate_password' is not supported"],
-    )
-
-    # require_sdk = True when SDK is unconfigured
-    flutter_macos_app(
-        name = name + "_xtool_require_sdk_macos_app",
-        application = ":" + name + "_fake_release_macho_app",
-        bundle_id = "com.example.macos.requiresdk",
-        require_sdk = True,
-        srcs = ["@rules_flutter//flutter/private/runners/macos:AppDelegate.swift"],
-        info_plist = "@rules_flutter//flutter/private/runners/macos:Info.plist",
-        entitlements = ":" + name + "_sample_macos_entitlements",
-        engine = ":" + name + "_fake_macos_xcframework",
-        backend = "xtool",
-        tags = ["manual"],
-    )
-    _expect_failure_test(
-        name = name + "_xtool_macos_require_sdk_fails",
-        target_under_test = ":" + name + "_xtool_require_sdk_macos_app",
-        expected_substrings = ["The xtool Darwin SDK (@flutter_xtool_darwin_sdk) is not configured"],
-    )
-
-    # Unsupported kwargs on xtool
-    flutter_macos_app(
-        name = name + "_xtool_unsupported_kwarg_macos_app",
-        application = ":" + name + "_fake_release_macho_app",
-        bundle_id = "com.example.macos.badkwarg",
-        ipa_post_processor = "foo",
-        srcs = ["@rules_flutter//flutter/private/runners/macos:AppDelegate.swift"],
-        info_plist = "@rules_flutter//flutter/private/runners/macos:Info.plist",
-        entitlements = ":" + name + "_sample_macos_entitlements",
-        engine = ":" + name + "_fake_macos_xcframework",
-        backend = "xtool",
-        tags = ["manual"],
-    )
-    _expect_failure_test(
-        name = name + "_xtool_macos_unsupported_kwarg_fails",
-        target_under_test = ":" + name + "_xtool_unsupported_kwarg_macos_app",
-        expected_substrings = ["unsupported attribute(s) 'ipa_post_processor' are not supported on the xtool backend"],
+    _xtool_flag_failure_test(
+        name = name + "_xtool_flag_removed_fails",
+        target_under_test = ":__" + name + "_default_macos_app_app_framework",
+        expected_substrings = [
+            "apple_backend=xtool: the xtool backend was removed in rules_flutter 1.0.0",
+        ],
     )
 
     return [
-        name + "_xtool_macos_no_rules_apple_surface",
-        name + "_xtool_macos_attrs_and_secrets",
-        name + "_xtool_macos_bad_version_fails",
-        name + "_xtool_menu_xib_fails",
-        name + "_xtool_default_menu_xib_fails",
-        name + "_xtool_discovered_menu_xib_fails",
-        name + "_xtool_macos_app_icons_fails",
-        name + "_xtool_macos_plaintext_pw_fails",
-        name + "_xtool_macos_require_sdk_fails",
-        name + "_xtool_macos_unsupported_kwarg_fails",
+        name + "_xtool_backend_removed_fails",
+        name + "_xtool_signing_attribute_removed_fails",
+        name + "_xtool_flag_removed_fails",
     ]
 
 def _macos_macro_surface_test_impl(ctx):
     env = unittest.begin(ctx)
     asserts.equals(env, ctx.attr.expected_rules, ctx.attr.observed_rules)
-    asserts.equals(env, [], ctx.attr.unexpected_xtool_targets)
     asserts.equals(env, ctx.attr.expected_app_deps, ctx.attr.observed_app_deps)
     asserts.equals(env, ctx.attr.expected_app_contents, ctx.attr.observed_app_contents)
+    asserts.equals(env, [], ctx.attr.visibility_problems, "internal targets must be private and manual")
     return unittest.end(env)
 
 _macos_macro_surface_test = unittest.make(
@@ -1340,7 +907,7 @@ _macos_macro_surface_test = unittest.make(
         "observed_app_contents": attr.string_dict(),
         "observed_app_deps": attr.string_list(mandatory = True),
         "observed_rules": attr.string_dict(mandatory = True),
-        "unexpected_xtool_targets": attr.string_list(mandatory = True),
+        "visibility_problems": attr.string_list(mandatory = True),
     },
 )
 
@@ -1415,6 +982,7 @@ def _apple_surface_tests(name):
         "_" + runner_name + "__apple_plugins_aggregator": "flutter_apple_plugins_aggregator",
         runner_name: "swift_library",
         plugin_name: "swift_library",
+        "__" + app_name + "_entitlements_base": "flutter_apple_plist_values_internal",
         "__" + app_name + "_registrant": "flutter_macos_registrant",
         "__" + app_name + "_app_framework": "flutter_macos_framework",
         "__" + app_name + "_kernel_blob": "flutter_macos_kernel_blob",
@@ -1424,15 +992,12 @@ def _apple_surface_tests(name):
         "__" + app_name + "_apple_plugins": "flutter_apple_plugins_aggregator",
         "__" + app_name + "_menu_xib": "expand_template",
         "__" + app_name + "_runner": "swift_library",
-        "__" + app_name + "_version": "apple_bundle_version",
+        app_name + "_version": "flutter_apple_bundle_version",
+        "__" + app_name + "_info_plist": "flutter_apple_plist_values_internal",
+        "__" + app_name + "_info_plist_version": "flutter_apple_info_plist_version",
         app_name: "macos_application",
+        app_name + "_symbols": "flutter_apple_symbols",
     }
-
-    unexpected_xtool = [
-        k
-        for k in new_names
-        if "xtool" in k or "xtool" in all_rules[k]["kind"] or "darwin_xcframework" in all_rules[k]["kind"]
-    ]
 
     app_rule = all_rules[app_name]
     observed_app_deps = sorted([str(d) for d in app_rule.get("deps", [])])
@@ -1450,16 +1015,30 @@ def _apple_surface_tests(name):
         "__" + app_name + "_privacy_manifests": "Resources",
     }
 
+    public_names = [fg_name, eng_name, reg_name, runner_name, plugin_name, app_name, app_name + "_version", app_name + "_symbols"]
+    visibility_problems = []
+    for k in new_names:
+        rule = all_rules[k]
+        visibility = [str(v) for v in rule.get("visibility") or []]
+        if k in public_names:
+            if k == app_name + "_version" and not [v for v in visibility if v.endswith("//visibility:public")]:
+                visibility_problems.append("%s is not public (visibility %s)" % (k, visibility))
+        else:
+            if not [v for v in visibility if v.endswith("//visibility:private")]:
+                visibility_problems.append("%s is not private (visibility %s)" % (k, visibility))
+            if "manual" not in (rule.get("tags") or []):
+                visibility_problems.append("%s is not tagged manual" % k)
+
     surface_test_name = name + "_macos_macro_surface_test"
     _macos_macro_surface_test(
         name = surface_test_name,
         expected_rules = expected_rules,
         observed_rules = observed_rules,
-        unexpected_xtool_targets = unexpected_xtool,
         expected_app_deps = expected_app_deps,
         observed_app_deps = observed_app_deps,
         expected_app_contents = expected_app_contents,
         observed_app_contents = observed_app_contents,
+        visibility_problems = visibility_problems,
     )
 
     fg_bundle_info_test_name = name + "_default_fg_bundle_info_test"
@@ -1616,6 +1195,179 @@ def _split_kernel_tests(name):
         name + "_release_kernel_blob_test",
     ]
 
+def _version_wiring_test_impl(ctx):
+    env = unittest.begin(ctx)
+    asserts.equals(env, ctx.attr.expected, ctx.attr.actual)
+    return unittest.end(env)
+
+_version_wiring_test = unittest.make(
+    _version_wiring_test_impl,
+    attrs = {
+        "actual": attr.string_dict(mandatory = True),
+        "expected": attr.string_dict(mandatory = True),
+    },
+)
+
+def _version_wiring(app_name, targets):
+    """Which version the app, its Info.plist and the extra targets got."""
+    rules = native.existing_rules()
+    wiring = {
+        "app": str(rules[app_name]["version"]),
+        "info_plist": str(rules["__%s_info_plist_version" % app_name]["version"]),
+    }
+    for t in targets:
+        wiring[t] = rules[t]["kind"] if t in rules else "none"
+        if t.startswith("__") and t in rules:
+            wiring[t + "_private"] = "true" if any([str(v).endswith("//visibility:private") for v in rules[t].get("visibility") or []]) else "false"
+    return wiring
+
+def _version_tests(name):
+    """An explicit `version` wins; a taken `<app>_version` falls back."""
+    apple_bundle_version(
+        name = name + "_explicit_macos_version",
+        build_version = "42",
+        short_version_string = "2.5.0",
+        tags = ["manual"],
+    )
+    explicit_app = name + "_explicit_version_macos_app"
+    flutter_macos_app(
+        name = explicit_app,
+        application = ":" + name + "_fake_release_macho_app",
+        bundle_id = "com.example.explicit.version",
+        version = ":" + name + "_explicit_macos_version",
+        srcs = [
+            "@rules_flutter//flutter/private/runners/macos:AppDelegate.swift",
+            "@rules_flutter//flutter/private/runners/macos:MainFlutterWindow.swift",
+        ],
+        info_plist = "@rules_flutter//flutter/private/runners/macos:Info.plist",
+        menu_xib = "@rules_flutter//flutter/private/runners/macos:MainMenu.xib",
+        entitlements = ":" + name + "_sample_macos_entitlements",
+        tags = ["manual"],
+    )
+    _version_wiring_test(
+        name = name + "_explicit_version_wins",
+        actual = _version_wiring(explicit_app, [explicit_app + "_version"]),
+        expected = {
+            "app": ":" + name + "_explicit_macos_version",
+            "info_plist": ":" + name + "_explicit_macos_version",
+            explicit_app + "_version": "none",
+        },
+    )
+
+    # The package already has `<app>_version`: the app's own is
+    # `__<app>_version`, and a warning names both.
+    taken_app = name + "_taken_version_macos_app"
+    native.filegroup(name = taken_app + "_version", srcs = [], tags = ["manual"])
+    flutter_macos_app(
+        name = taken_app,
+        application = ":" + name + "_fake_release_macho_app",
+        bundle_id = "com.example.taken.version",
+        srcs = [
+            "@rules_flutter//flutter/private/runners/macos:AppDelegate.swift",
+            "@rules_flutter//flutter/private/runners/macos:MainFlutterWindow.swift",
+        ],
+        info_plist = "@rules_flutter//flutter/private/runners/macos:Info.plist",
+        menu_xib = "@rules_flutter//flutter/private/runners/macos:MainMenu.xib",
+        entitlements = ":" + name + "_sample_macos_entitlements",
+        tags = ["manual"],
+    )
+    _version_wiring_test(
+        name = name + "_taken_version_falls_back",
+        actual = _version_wiring(taken_app, [taken_app + "_version", "__%s_version" % taken_app]),
+        expected = {
+            "app": ":__%s_version" % taken_app,
+            "info_plist": ":__%s_version" % taken_app,
+            taken_app + "_version": "filegroup",
+            "__%s_version" % taken_app: "flutter_apple_bundle_version",
+            "__%s_version_private" % taken_app: "true",
+        },
+    )
+    return [name + "_explicit_version_wins", name + "_taken_version_falls_back"]
+
+# -- Discovered menu XIB --------------------------------------------------------
+
+def _discovered_menu_xib_test_impl(ctx):
+    """Without `menu_xib`, the runner's menu expands the conventional MainMenu.xib."""
+    env = analysistest.begin(ctx)
+    actions = [a for a in analysistest.target_actions(env) if a.mnemonic == "TemplateExpand"]
+    asserts.equals(env, 1, len(actions))
+    if len(actions) != 1:
+        return analysistest.end(env)
+    templates = [f.short_path for f in actions[0].inputs.to_list()]
+    asserts.true(
+        env,
+        any([p.endswith("macos_xib_fixture/macos/Runner/Base.lproj/MainMenu.xib") for p in templates]),
+        "expected the package's macos/Runner/Base.lproj/MainMenu.xib as the template, got %s" % templates,
+    )
+    return analysistest.end(env)
+
+discovered_menu_xib_test = analysistest.make(_discovered_menu_xib_test_impl)
+
+def _macos_framework_analyzes_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    tut = analysistest.target_under_test(env)
+    asserts.true(env, DefaultInfo in tut)
+    return analysistest.end(env)
+
+_macos_framework_analyzes_test = analysistest.make(
+    _macos_framework_analyzes_test_impl,
+    config_settings = {
+        "//command_line_option:compilation_mode": "opt",
+        "//command_line_option:platforms": str(Label("//flutter/platforms:macos_arm64")),
+    },
+)
+
+def _macos_min_os_comparison_tests(name):
+    """Fixtures and analysis tests for `flutter_macos_app` minimum OS comparison."""
+    fake_application(
+        name = name + "_min_os_app_set",
+        debug = False,
+        macho_aot = True,
+        minimum_os_version = "14.0",
+        tags = ["manual"],
+    )
+    fake_application(
+        name = name + "_min_os_app_unset",
+        debug = False,
+        macho_aot = True,
+        tags = ["manual"],
+    )
+    common_kwargs = {
+        "srcs": [
+            "@rules_flutter//flutter/private/runners/macos:AppDelegate.swift",
+            "@rules_flutter//flutter/private/runners/macos:MainFlutterWindow.swift",
+        ],
+        "info_plist": "@rules_flutter//flutter/private/runners/macos:Info.plist",
+        "entitlements": ":" + name + "_sample_macos_entitlements",
+        "engine": ":" + name + "_fake_macos_xcframework",
+        "tags": ["manual"],
+    }
+    cases = {
+        "_min_os_differs": (name + "_min_os_app_set", "13.0"),
+        "_min_os_equal": (name + "_min_os_app_set", "14.0"),
+        "_min_os_bundle_unset": (name + "_min_os_app_set", None),
+        "_min_os_app_unset": (name + "_min_os_app_unset", "13.0"),
+    }
+    tests = []
+    for suffix, (app_target, bundle_min_os) in cases.items():
+        app_name = name + suffix + "_macos_app"
+        kwargs = dict(common_kwargs)
+        if bundle_min_os != None:
+            kwargs["minimum_os_version"] = bundle_min_os
+        flutter_macos_app(
+            name = app_name,
+            application = ":" + app_target,
+            bundle_id = "com.example.macos.minos" + suffix.replace("_", "."),
+            **kwargs
+        )
+        test_name = name + suffix + "_test"
+        _macos_framework_analyzes_test(
+            name = test_name,
+            target_under_test = ":__%s_app_framework" % app_name,
+        )
+        tests.append(test_name)
+    return tests
+
 def macos_test_suite(name):
     small_unittest_suite(name + "_bundle_id", _t0_test, _t1_test, _t2_test)
     small_unittest_suite(name + "_minimum_os_version", _t3_test)
@@ -1625,8 +1377,11 @@ def macos_test_suite(name):
             ":" + t
             for t in [name + "_bundle_id", name + "_minimum_os_version"] +
                      _bundling_tests(name) +
-                     _split_kernel_tests(name)
-        ],
+                     _code_asset_tests(name) +
+                     _version_tests(name) +
+                     _split_kernel_tests(name) +
+                     _macos_min_os_comparison_tests(name)
+        ] + ["//flutter/tests/macos_xib_fixture:discovered_menu_xib_test"],
     )
 
 def macos_apple_plugin_test_suite(name):

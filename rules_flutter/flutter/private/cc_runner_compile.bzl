@@ -41,7 +41,13 @@ def make_runner_flags(compile_flags = [], link_flags = [], defines = []):
         defines = defines,
     )
 
-def make_runner_extras(additional_srcs = [], system_libraries = [], system_include_dirs = [], additional_inputs = []):
+def make_runner_extras(
+        additional_srcs = [],
+        system_libraries = [],
+        system_include_dirs = [],
+        compile_inputs = [],
+        link_inputs = [],
+        cc_infos = []):
     """The per-platform extras beyond the runner's own sources and the engine.
 
     Args:
@@ -51,20 +57,26 @@ def make_runner_extras(additional_srcs = [], system_libraries = [], system_inclu
             than `-L<dir> -l<name>` so that no directory outside the cc
             toolchain's own sysroot ever joins the `-l` search path.
         system_include_dirs: System include directories passed to cc_common.compile(system_includes=...).
-        additional_inputs: Additional input files (e.g., sysroot files).
+        compile_inputs: Additional input files for compilation only (e.g., sysroot headers).
+        link_inputs: Additional input files for linking only (e.g., sysroot shared libraries
+            resolved via `-rpath-link`).
+        cc_infos: `CcInfo` providers from plugin library `deps` folded into both
+            compile and link.
 
     Returns:
         A struct with `additional_srcs`, `system_libraries`,
-        `system_include_dirs` and `additional_inputs`.
+        `system_include_dirs`, `compile_inputs`, `link_inputs`, and `cc_infos`.
     """
     return struct(
         additional_srcs = additional_srcs,
         system_libraries = system_libraries,
         system_include_dirs = system_include_dirs,
-        additional_inputs = additional_inputs,
+        compile_inputs = compile_inputs,
+        link_inputs = link_inputs,
+        cc_infos = cc_infos,
     )
 
-def compile_and_link_runner(ctx, name, srcs, engine, flags, extras):
+def compile_and_link_runner(ctx, name, srcs, engine, flags, extras, link_libraries_by_path = False, unsupported_features = []):
     """Compile C++ sources and link into an executable using cc_common.
 
     Uses Bazel's hermetic CC toolchain for both compilation and linking.
@@ -76,6 +88,13 @@ def compile_and_link_runner(ctx, name, srcs, engine, flags, extras):
         engine: The engine files, from `make_runner_engine`.
         flags: The extra compiler/linker/preprocessor flags, from `make_runner_flags`.
         extras: The per-platform extras, from `make_runner_extras`.
+        link_libraries_by_path: If True, pass the engine and system libraries as
+            plain file paths in `user_link_flags` and `additional_inputs`
+            instead of through `cc_common.create_library_to_link`. This avoids
+            staging `_solib_*` copies and keeps Bazel's internal `_solib_*` and
+            `.runfiles` paths out of the executable's RUNPATH. Defaults to False.
+        unsupported_features: Optional list of CC toolchain feature names to
+            disable for this target (forwarded to `cc_common.configure_features`).
 
     Returns:
         The executable File produced by cc_common.link().
@@ -84,6 +103,7 @@ def compile_and_link_runner(ctx, name, srcs, engine, flags, extras):
     feature_configuration = cc_common.configure_features(
         ctx = ctx,
         cc_toolchain = cc_toolchain,
+        unsupported_features = unsupported_features,
     )
 
     all_srcs = srcs + extras.additional_srcs
@@ -101,7 +121,8 @@ def compile_and_link_runner(ctx, name, srcs, engine, flags, extras):
         else:
             other_flags.append(flag)
 
-    all_additional_inputs = list(engine.header_files) + list(extras.additional_inputs)
+    all_additional_inputs = list(engine.header_files) + list(extras.compile_inputs)
+    cc_infos = list(getattr(extras, "cc_infos", []))
 
     (_compilation_context, compilation_outputs) = cc_common.compile(
         actions = ctx.actions,
@@ -111,38 +132,51 @@ def compile_and_link_runner(ctx, name, srcs, engine, flags, extras):
         srcs = all_srcs,
         includes = includes + include_dirs,
         system_includes = extras.system_include_dirs,
+        compilation_contexts = [cc.compilation_context for cc in cc_infos],
         local_defines = flags.defines,
         user_compile_flags = other_flags,
         additional_inputs = all_additional_inputs,
     )
 
-    # Build a linking context for the engine shared library (and any system
-    # libraries) so the toolchain's linker knows how to find and link against
-    # them. Bazel stages each one into a private `_solib_*` directory holding
-    # only these libraries, so the search path it adds cannot shadow anything
-    # the cc toolchain resolves for itself.
-    libs_to_link = [cc_common.create_library_to_link(
-        actions = ctx.actions,
-        feature_configuration = feature_configuration,
-        cc_toolchain = cc_toolchain,
-        dynamic_library = engine.library_file,
-        interface_library = engine.import_library,
-    )] + [
-        cc_common.create_library_to_link(
+    plugin_linking_contexts = [cc.linking_context for cc in cc_infos]
+    if link_libraries_by_path:
+        if engine.import_library:
+            fail("link_libraries_by_path does not support engine.import_library")
+        direct_libs = [engine.library_file] + list(extras.system_libraries)
+        linking_contexts = plugin_linking_contexts
+        user_link_flags = [lib.path for lib in direct_libs] + list(flags.link_flags)
+        link_inputs = depset(direct_libs + list(extras.link_inputs))
+    else:
+        # Build a linking context for the engine shared library (and any system
+        # libraries) so the toolchain's linker knows how to find and link against
+        # them. Bazel stages each one into a private `_solib_*` directory holding
+        # only these libraries, so the search path it adds cannot shadow anything
+        # the cc toolchain resolves for itself.
+        libs_to_link = [cc_common.create_library_to_link(
             actions = ctx.actions,
             feature_configuration = feature_configuration,
             cc_toolchain = cc_toolchain,
-            dynamic_library = lib,
+            dynamic_library = engine.library_file,
+            interface_library = engine.import_library,
+        )] + [
+            cc_common.create_library_to_link(
+                actions = ctx.actions,
+                feature_configuration = feature_configuration,
+                cc_toolchain = cc_toolchain,
+                dynamic_library = lib,
+            )
+            for lib in extras.system_libraries
+        ]
+        engine_linker_input = cc_common.create_linker_input(
+            owner = ctx.label,
+            libraries = depset(libs_to_link),
         )
-        for lib in extras.system_libraries
-    ]
-    engine_linker_input = cc_common.create_linker_input(
-        owner = ctx.label,
-        libraries = depset(libs_to_link),
-    )
-    engine_linking_context = cc_common.create_linking_context(
-        linker_inputs = depset([engine_linker_input]),
-    )
+        engine_linking_context = cc_common.create_linking_context(
+            linker_inputs = depset([engine_linker_input]),
+        )
+        linking_contexts = [engine_linking_context] + plugin_linking_contexts
+        user_link_flags = flags.link_flags
+        link_inputs = depset(extras.link_inputs)
 
     # Link step: produces the executable using the hermetic CC toolchain.
     linking_outputs = cc_common.link(
@@ -151,10 +185,10 @@ def compile_and_link_runner(ctx, name, srcs, engine, flags, extras):
         cc_toolchain = cc_toolchain,
         name = name,
         compilation_outputs = compilation_outputs,
-        linking_contexts = [engine_linking_context],
-        user_link_flags = flags.link_flags,
+        linking_contexts = linking_contexts,
+        user_link_flags = user_link_flags,
         output_type = "executable",
-        additional_inputs = depset(extras.additional_inputs),
+        additional_inputs = link_inputs,
     )
 
     return linking_outputs.executable

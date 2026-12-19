@@ -19,10 +19,9 @@ runs the fetch host SDK's `dartaotruntime` over the snapshot with the archive
 file, parses its one-JSON-verdict protocol, and fails the fetch with the
 refusal diagnostic; `run_pub_archive_scans` scans a batch of archives in one
 snapshot invocation (one JSON verdict per line, in argument order) and fails
-on the first refusal in batch order. The per-entry classification
-(`classify_archive_entry`) and the diagnostics (`archive_entry_error`,
+on the first refusal in batch order. The diagnostics (`archive_entry_error`,
 `archive_path_error`) stay pure Starlark in `pub_archive_scan.bzl` so unit
-tests cover every refusal shape without downloading anything, and so the
+tests cover every refusal message without downloading anything, and so the
 scanner and the walk share one message vocabulary.
 
 The spoke-facing names live on this public module so rule sets outside

@@ -15,10 +15,11 @@ checked by `analyzer_summary` over staged transitive sources with zero
 """
 
 load("//dart/private:aot_tool.bzl", "aot_tool_launch")
-load("//dart/private:common.bzl", "writable_home_env")
 load(
     "//dart/private:dart_analyzer_summary.bzl",
     "analysis_mnemonic",
+    "analysis_worker_arguments",
+    "analysis_worker_env",
     "analyzer_summaries_supported",
     "sdk_root_path",
     "unbacked_embedder_in_closure",
@@ -32,7 +33,7 @@ visibility(["//dart/..."])
 # loads this file: one string, two spellings, no import cycle.
 _TOOLCHAIN = "//dart:exec_tools_toolchain_type"
 
-def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, sdk_inputs, own_paths, baseline):
+def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, own_paths, baseline, ignore_plugins = False, fatal_plugins = False, fatal_infos = True, fatal_warnings = True):
     """Declares the summary-mode `dart analyze`; returns the stamp it writes on success.
 
     `layout` holds the target's own files and the options alone, and
@@ -48,9 +49,12 @@ def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, sdk_in
         enough for an open session reads them: they say which libraries of a
         changed summary changed.
       sdk_summary: The SDK summary every summary-mode action reads.
-      sdk_inputs: The analyzing SDK's input files.
       own_paths: The target's own `src/`-relative file paths being checked.
       baseline: The sliced per-target baseline, or None.
+      ignore_plugins: Whether to suppress warnings about top-level `plugins:`.
+      fatal_plugins: Whether to fail analysis on top-level `plugins:`.
+      fatal_infos: Whether to fail analysis on info-level diagnostics.
+      fatal_warnings: Whether to fail analysis on warning-level diagnostics.
 
     Returns:
       The stamp the analyze action writes on success.
@@ -66,7 +70,13 @@ def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, sdk_in
     args.add("--sdk", sdk_root_path(dart_sdk_info))
     add_layout_args(args, staged)
     args.add("--stamp", stamp)
-    args.add("--fatal-infos")
+    args.add("--fatal-infos" if fatal_infos else "--no-fatal-infos")
+    if not fatal_warnings:
+        args.add("--no-fatal-warnings")
+    if ignore_plugins:
+        args.add("--ignore-plugins")
+    if fatal_plugins:
+        args.add("--fatal-plugins")
     if baseline != None:
         args.add("--baseline", baseline)
     args.add("--sdk-summary", sdk_summary)
@@ -79,20 +89,24 @@ def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, sdk_in
         session_inputs.append(digests)
     ctx.actions.run(
         executable = launch.executable,
-        arguments = launch.prefix + [args],
+        arguments = analysis_worker_arguments(launch, dart_sdk_info, mnemonic) + [args],
         inputs = depset(
             direct = launch.inputs + [sdk_summary] +
                      ([baseline] if baseline != None else []),
-            transitive = [staged.inputs, summaries, sdk_inputs] + session_inputs,
+            # `analyzer_summary` reads `sdk_summary` rather than the SDK's `lib/`
+            # sources, so AOT launches omit `analyze_files` and `runtime_files`; a
+            # custom non-AOT tool launched via `dart` still receives them through
+            # `launch.sdk_inputs` and `launch.runtime_files`.
+            transitive = [staged.inputs, summaries, launch.sdk_inputs] + session_inputs,
         ),
         tools = depset(
             direct = launch.inputs,
-            transitive = [dart_sdk_info.runtime_files],
+            transitive = [launch.runtime_files],
         ),
         outputs = [stamp, staged.dir],
         mnemonic = mnemonic,
         progress_message = "Analyzing Dart sources of %{label} against summaries",
-        env = writable_home_env(dart_sdk_info.dart, stamp),
+        env = analysis_worker_env(dart_sdk_info, stamp, mnemonic),
         execution_requirements = {
             "supports-workers": "1",
             "requires-worker-protocol": "proto",

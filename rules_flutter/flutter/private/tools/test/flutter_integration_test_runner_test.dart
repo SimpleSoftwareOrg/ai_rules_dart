@@ -366,7 +366,9 @@ void main() {
                   );
                 }
               });
-              return Process.start(Platform.resolvedExecutable, ['--version']);
+              return await Process.start(Platform.resolvedExecutable, [
+                '--version',
+              ]);
             },
           );
 
@@ -455,7 +457,9 @@ void main() {
                   );
                 }
               });
-              return Process.start(Platform.resolvedExecutable, ['--version']);
+              return await Process.start(Platform.resolvedExecutable, [
+                '--version',
+              ]);
             },
           );
 
@@ -514,7 +518,9 @@ void main() {
                   );
                 }
               });
-              return Process.start(Platform.resolvedExecutable, ['--version']);
+              return await Process.start(Platform.resolvedExecutable, [
+                '--version',
+              ]);
             },
           );
 
@@ -598,7 +604,9 @@ void main() {
                   );
                 }
               });
-              return Process.start(Platform.resolvedExecutable, ['--version']);
+              return await Process.start(Platform.resolvedExecutable, [
+                '--version',
+              ]);
             },
           );
 
@@ -646,6 +654,137 @@ void main() {
         isNull,
       );
     });
+
+    test(
+      'fails with non-zero exit when sharded or filtered suite discovers zero tests',
+      () async {
+        for (final selection in [
+          TestSelection.fromEnvironment({'TESTBRIDGE_TEST_ONLY': 'anything'}),
+          TestSelection.fromEnvironment({
+            'TEST_TOTAL_SHARDS': '2',
+            'TEST_SHARD_INDEX': '0',
+          }),
+        ]) {
+          final Directory tmpDir = Directory.systemTemp.createTempSync(
+            'integration_zero_narrowed_',
+          );
+          final xmlFile = File('${tmpDir.path}/test.xml');
+          WebSocket? clientWs;
+          try {
+            final launcher = _FakePlatformLauncher(
+              onStart: (binding) async {
+                clientWs = await WebSocket.connect(binding.url);
+                clientWs!.listen((raw) {
+                  final list = json.decode(raw as String) as List<dynamic>;
+                  final int id = (list[0] as num).toInt();
+                  final payload = list[1] as Map<String, dynamic>;
+                  if (id == 0 && payload['type'] == 'initial') {
+                    clientWs!.add(
+                      json.encode([
+                        0,
+                        {
+                          'type': 'success',
+                          'root': {
+                            'type': 'group',
+                            'name': '',
+                            'entries': <Object?>[],
+                          },
+                        },
+                      ]),
+                    );
+                  }
+                });
+                return await Process.start(Platform.resolvedExecutable, [
+                  '--version',
+                ]);
+              },
+            );
+
+            final int code = await runner.runIntegrationSuite(
+              runner.IntegrationSuiteRun(
+                launcher: launcher,
+                testPath: 'integration_test/app_test.dart',
+                selection: selection,
+                xmlOutput: xmlFile.path,
+                bazelTestTimeout: '60',
+              ),
+            );
+            expect(code, 1);
+          } finally {
+            await clientWs?.close();
+            if (tmpDir.existsSync()) {
+              tmpDir.deleteSync(recursive: true);
+            }
+          }
+        }
+      },
+    );
+
+    test(
+      'passes when a non-empty suite is narrowed to zero cases by --test_filter',
+      () async {
+        final Directory tmpDir = Directory.systemTemp.createTempSync(
+          'integration_filtered_nonempty_',
+        );
+        final xmlFile = File('${tmpDir.path}/test.xml');
+        WebSocket? clientWs;
+        try {
+          final launcher = _FakePlatformLauncher(
+            onStart: (binding) async {
+              clientWs = await WebSocket.connect(binding.url);
+              clientWs!.listen((raw) {
+                final list = json.decode(raw as String) as List<dynamic>;
+                final int id = (list[0] as num).toInt();
+                final payload = list[1] as Map<String, dynamic>;
+                if (id == 0 && payload['type'] == 'initial') {
+                  clientWs!.add(
+                    json.encode([
+                      0,
+                      {
+                        'type': 'success',
+                        'root': {
+                          'type': 'group',
+                          'name': '',
+                          'entries': [
+                            {
+                              'type': 'test',
+                              'name': 'counter increments',
+                              'channel': 2,
+                              'metadata': {'skip': false},
+                            },
+                          ],
+                        },
+                      },
+                    ]),
+                  );
+                }
+              });
+              return await Process.start(Platform.resolvedExecutable, [
+                '--version',
+              ]);
+            },
+          );
+
+          final int code = await runner.runIntegrationSuite(
+            runner.IntegrationSuiteRun(
+              launcher: launcher,
+              testPath: 'integration_test/app_test.dart',
+              selection: TestSelection.fromEnvironment({
+                'TESTBRIDGE_TEST_ONLY': 'no_such_test',
+              }),
+              xmlOutput: xmlFile.path,
+              bazelTestTimeout: '60',
+            ),
+          );
+          expect(code, 0);
+        } finally {
+          await clientWs?.close();
+          if (tmpDir.existsSync()) {
+            tmpDir.deleteSync(recursive: true);
+          }
+        }
+      },
+    );
   });
 
   group('integrationRunFailed', () {
@@ -686,6 +825,203 @@ void main() {
           ),
           isTrue,
         );
+        // An empty selection from --test_filter, --test_env tags, or an empty
+        // shard passes cleanly.
+        expect(
+          runner.integrationRunFailed(
+            passed: 0,
+            failed: 0,
+            suiteError: false,
+            emptySelection: true,
+          ),
+          isFalse,
+        );
+      },
+    );
+  });
+
+  group('multi-file sharding and group tags', () {
+    test(
+      'runIntegrationSuite shards multi-group suites and passes empty shards',
+      () async {
+        final multiGroupRoot = <String, Object?>{
+          'type': 'group',
+          'name': '',
+          'entries': <Object?>[
+            <String, Object?>{
+              'type': 'group',
+              'name': 'integration_test/alpha_test.dart',
+              'entries': <Object?>[
+                <String, Object?>{
+                  'type': 'test',
+                  'name': 'integration_test/alpha_test.dart first',
+                  'channel': 2,
+                  'metadata': <String, Object?>{'skip': false},
+                },
+              ],
+            },
+            <String, Object?>{
+              'type': 'group',
+              'name': 'integration_test/beta_test.dart',
+              'entries': <Object?>[
+                <String, Object?>{
+                  'type': 'test',
+                  'name': 'integration_test/beta_test.dart second',
+                  'channel': 4,
+                  'metadata': <String, Object?>{'skip': false},
+                },
+              ],
+            },
+          ],
+        };
+
+        final ranChannelsPerShard = <List<int>>[];
+        for (var shardIndex = 0; shardIndex < 3; shardIndex++) {
+          final Directory tmpDir = Directory.systemTemp.createTempSync(
+            'integration_shard_',
+          );
+          final xmlFile = File('${tmpDir.path}/test.xml');
+          final ranChannels = <int>[];
+          WebSocket? clientWs;
+          try {
+            final launcher = _FakePlatformLauncher(
+              onStart: (binding) async {
+                clientWs = await WebSocket.connect(binding.url);
+                clientWs!.listen((raw) {
+                  final list = json.decode(raw as String) as List<Object?>;
+                  final int id = (list[0]! as num).toInt();
+                  final Map<String, Object?> payload =
+                      (list[1]! as Map<Object?, Object?>)
+                          .cast<String, Object?>();
+                  if (id == 0 && payload['type'] == 'initial') {
+                    clientWs!.add(
+                      json.encode(<Object?>[
+                        0,
+                        <String, Object?>{
+                          'type': 'success',
+                          'root': multiGroupRoot,
+                        },
+                      ]),
+                    );
+                  } else if (payload['command'] == 'run') {
+                    ranChannels.add(id);
+                    final int replyChannel =
+                        (payload['channel']! as num).toInt() + 1;
+                    clientWs!.add(
+                      json.encode(<Object?>[
+                        replyChannel,
+                        <String, Object?>{'type': 'complete'},
+                      ]),
+                    );
+                  }
+                });
+                return await Process.start(
+                  Platform.resolvedExecutable,
+                  const <String>['--version'],
+                );
+              },
+            );
+
+            final int code = await runner.runIntegrationSuite(
+              runner.IntegrationSuiteRun(
+                launcher: launcher,
+                testPath: 'multi_app_test',
+                selection: TestSelection.fromEnvironment(<String, String>{
+                  'TEST_TOTAL_SHARDS': '3',
+                  'TEST_SHARD_INDEX': '$shardIndex',
+                }),
+                xmlOutput: xmlFile.path,
+                bazelTestTimeout: '60',
+              ),
+            );
+            expect(code, 0);
+            ranChannelsPerShard.add(ranChannels);
+          } finally {
+            await clientWs?.close();
+            if (tmpDir.existsSync()) {
+              tmpDir.deleteSync(recursive: true);
+            }
+          }
+        }
+        // Contiguous rounded sharding over 2 tests and 3 shards assigns
+        // [0, 1) -> alpha (channel 2+1=3), [1, 1) -> empty (passes), and
+        // [1, 2) -> beta (channel 4+1=5).
+        expect(ranChannelsPerShard, const <List<int>>[
+          <int>[3],
+          <int>[],
+          <int>[5],
+        ]);
+      },
+    );
+
+    test(
+      'readGroupTags and applyGroupTags scope @Tags to each file group',
+      () {
+        final Directory tmpDir = Directory.systemTemp.createTempSync(
+          'integration_group_tags_',
+        );
+        try {
+          File(
+            '${tmpDir.path}/alpha.json',
+          ).writeAsStringSync('{"tags": ["slow"]}');
+          File(
+            '${tmpDir.path}/beta.json',
+          ).writeAsStringSync('{"tags": ["fast"]}');
+          final Map<String, Set<String>> groupTags = runner.readGroupTags(
+            <String, String>{
+              'FLUTTER_INTEGRATION_TEST_GROUP_TAGS': json.encode(
+                <String, String>{
+                  'integration_test/alpha_test.dart': 'alpha.json',
+                  'integration_test/beta_test.dart': 'beta.json',
+                },
+              ),
+            },
+            (key) => '${tmpDir.path}/$key',
+          );
+          final Map<String, dynamic> tagged = runner.applyGroupTags(
+            <String, dynamic>{
+              'type': 'group',
+              'name': '',
+              'entries': <Object?>[
+                <String, Object?>{
+                  'type': 'group',
+                  'name': 'integration_test/alpha_test.dart',
+                  'entries': <Object?>[
+                    <String, Object?>{
+                      'type': 'test',
+                      'name': 'integration_test/alpha_test.dart one',
+                    },
+                  ],
+                },
+                <String, Object?>{
+                  'type': 'group',
+                  'name': 'integration_test/beta_test.dart',
+                  'entries': <Object?>[
+                    <String, Object?>{
+                      'type': 'test',
+                      'name': 'integration_test/beta_test.dart two',
+                    },
+                  ],
+                },
+              ],
+            },
+            groupTags,
+          );
+          final Map<String, dynamic>? selected = TestSelection.fromEnvironment(
+            const <String, String>{'FLUTTER_TEST_TAGS_ATTR': 'slow'},
+          ).select(tagged);
+          expect(selected, isNotNull);
+          final keptGroups = selected!['entries']! as List<Object?>;
+          expect(keptGroups, hasLength(1));
+          expect(
+            (keptGroups.single! as Map<Object?, Object?>)['name'],
+            'integration_test/alpha_test.dart',
+          );
+        } finally {
+          if (tmpDir.existsSync()) {
+            tmpDir.deleteSync(recursive: true);
+          }
+        }
       },
     );
   });

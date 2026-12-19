@@ -70,6 +70,8 @@ RUN_HOME_ENTRIES=(
   '@rules_dart//dart/private/tools:update_cross_sdk_versions|--versions-bzl=/nonexistent|caller-home|exit:1'
   # --- consumer tools: run with no arguments they print their usage, before any network ---
   '@rules_dart//dart/pub/plan:plan||caller-home|exit:2'
+  # without PUB_LOCK_TEST_CONFIG or a config argument it exits 2 before reading anything
+  '@rules_dart//dart/pub/private:pub_lock_check||caller-home|exit:2'
   # --- tool binaries run directly: configless or kernel-shaped ---
   '@rules_dart//dart/private/tools:kernel_launcher||caller-home|exit:1'
   '@rules_dart//dart/private/tools:kernel_link||caller-home|nonzero'
@@ -80,6 +82,7 @@ RUN_HOME_ENTRIES=(
   '@rules_dart//dart:import_check||caller-home|nonzero'
   '@rules_dart//dart:kernel_link||caller-home|nonzero'
   # the AOT snapshot tools' sources, for rules_flutter's prebuilt set
+  '@rules_dart//dart/private/tools:analyzer_summary_source||caller-home|nonzero'
   '@rules_dart//dart/private/tools:compile_wrapper_source||caller-home|nonzero'
   '@rules_dart//dart/private/tools:import_check_source||caller-home|nonzero'
   '@rules_dart//dart/private/tools:kernel_link_source||caller-home|nonzero'
@@ -87,6 +90,5 @@ RUN_HOME_ENTRIES=(
   '@rules_dart//dart/private:analyzer_sdk_summary_input||n/a|refuse'
   '@rules_dart//dart/guard:directive_guard||n/a|refuse'
   '@rules_dart//dart/pub/plan:plan_lib||n/a|refuse'
-  '@rules_dart//dart/lints:rules_dart_project_lints||n/a|refuse'
   '@rules_dart//dart/runfiles:runfiles||n/a|refuse'
 )

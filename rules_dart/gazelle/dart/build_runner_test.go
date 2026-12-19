@@ -180,3 +180,32 @@ func TestReach(t *testing.T) {
 		t.Errorf("imports = %q", got)
 	}
 }
+
+func TestEntryPoints(t *testing.T) {
+	for _, tc := range []struct {
+		f                 scannedFile
+		entry             bool
+		kind, name, scope string
+	}{
+		{scannedFile{Path: "bin/tool.dart"}, true, "dart_binary", "tool", "bin/"},
+		{scannedFile{Path: "bin/src/args.dart"}, false, "", "", ""},
+		{scannedFile{Path: "test/sub/c_test.dart"}, true, "dart_test", "sub/c_test", "test/"},
+		{scannedFile{Path: "test/helpers.dart", HasMain: true}, false, "", "", ""},
+		{scannedFile{Path: "tool/gen.dart", HasMain: true}, true, "dart_binary", "tool_gen", "tool/"},
+		{scannedFile{Path: "tool/src/helper.dart"}, false, "", "", ""},
+		{scannedFile{Path: "tool/part.dart", HasMain: true, PartOf: "gen.dart"}, false, "", "", ""},
+		{scannedFile{Path: "example/a/example.dart", HasMain: true}, true, "dart_binary", "example_a_example", "example/"},
+		{scannedFile{Path: "web/main.dart", HasMain: true}, false, "", "", ""},
+		{scannedFile{Path: "lib/main.dart", HasMain: true}, false, "", "", ""},
+	} {
+		if got := isEntry(tc.f); got != tc.entry {
+			t.Errorf("isEntry(%s) = %v, want %v", tc.f.Path, got, tc.entry)
+		}
+		if !tc.entry {
+			continue
+		}
+		if kind, name, scope := entryRule(tc.f.Path); kind != tc.kind || name != tc.name || scope != tc.scope {
+			t.Errorf("entryRule(%s) = %s %s %s, want %s %s %s", tc.f.Path, kind, name, scope, tc.kind, tc.name, tc.scope)
+		}
+	}
+}

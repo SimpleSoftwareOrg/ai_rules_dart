@@ -10,3 +10,8 @@ dart_library(
     version = "4.0.0",
     visibility = ["//flutter/tests/lock_plugins_fixture:__pkg__"],
 )
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

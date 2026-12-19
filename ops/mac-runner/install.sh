@@ -77,7 +77,8 @@ launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$plist"
 
 hb="$HOME/Library/LaunchAgents/local.ai-rules.heartbeat.plist"
-sed "s|HEARTBEAT_SCRIPT|$bin/heartbeat.sh|" "$here/local.ai-rules.heartbeat.plist" > "$hb"
+# Through the launcher too: the heartbeat reads allow-actors and the separate-user markers on the SSD.
+sed -e "s|RUNNER_LAUNCHER|$bin/runner-launcher|" -e "s|HEARTBEAT_SCRIPT|$bin/heartbeat.sh|" "$here/local.ai-rules.heartbeat.plist" > "$hb"
 launchctl bootout "gui/$(id -u)/local.ai-rules.heartbeat" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$hb"
-echo "installed $label; check: gh variable get MAC_RUNNER_HEARTBEAT --repo Mivr/ai_rules_dart"
+echo "installed $label; check: gh variable get MAC_RUNNER_HEARTBEAT --repo SimpleSoftwareOrg/ai_rules_dart"
