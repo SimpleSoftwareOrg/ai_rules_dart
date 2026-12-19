@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_dev/src/bazel.dart';
 import 'package:flutter_dev/src/ide.dart';
 import 'package:flutter_dev/src/jsonc.dart';
@@ -153,6 +155,31 @@ void main() {
       },
     );
 
+    test('merges compact single-line launch.json cleanly', () {
+      const existing = '{"configurations":[{"name":"User"}]}';
+      final List<Map<String, Object?>> configs = vscodeLaunchConfigsForTarget(
+        const IdeLaunchTarget(
+          target: '//:app',
+          program: 'lib/main.dart',
+          flags: <String>['--bazel-target=//:app'],
+        ),
+      );
+      final LaunchMergeResult res = mergeVscodeLaunchJson(existing, configs);
+      expect(res.valid, isTrue);
+      expect(res.changed, isTrue);
+      final decoded = jsonDecode(res.content) as Map<String, Object?>;
+      final list = decoded['configurations']! as List<Object?>;
+      expect(list.length, 4);
+      expect((list.first! as Map<String, Object?>)['name'], 'User');
+      final LaunchMergeResult second = mergeVscodeLaunchJson(
+        res.content,
+        configs,
+      );
+      expect(second.valid, isTrue);
+      expect(second.changed, isFalse);
+      expect(second.content, res.content);
+    });
+
     test('rejects malformed launch.json without modifying bytes', () {
       for (final bad in <String>[
         '{ "version": "0.2.0", "configurations": [ ',
@@ -239,6 +266,26 @@ void main() {
       },
     );
 
+    test('merges compact single-line settings.json cleanly', () {
+      const existing = '{"editor.tabSize":2}';
+      final SettingsMergeResult res = mergeVscodeSettingsJson(
+        existing,
+        vscodeRecommendedSettings('/bazel/pinned/sdk'),
+      );
+      expect(res.valid, isTrue);
+      expect(res.changed, isTrue);
+      final decoded = jsonDecode(res.content) as Map<String, Object?>;
+      expect(decoded['editor.tabSize'], 2);
+      expect(decoded['dart.flutterSdkPath'], '/bazel/pinned/sdk');
+      final SettingsMergeResult second = mergeVscodeSettingsJson(
+        res.content,
+        vscodeRecommendedSettings('/bazel/pinned/sdk'),
+      );
+      expect(second.valid, isTrue);
+      expect(second.changed, isFalse);
+      expect(second.content, res.content);
+    });
+
     test('rejects malformed settings.json without modifying bytes', () {
       const bad = '{ "dart.flutterSdkPath": ';
       final SettingsMergeResult res = mergeVscodeSettingsJson(
@@ -259,6 +306,8 @@ void main() {
           (kind: 'rdf_apk', label: '//:android_apk_seed'),
           (kind: 'rdf_apk', label: '//:android_base'),
           (kind: 'rdf_apk', label: '//:android_apk_split_ldpi'),
+          (kind: 'rdf_apk', label: '//:android_apk_arm64_v8a'),
+          (kind: 'rdf_apk', label: '//:android_apk_armeabi_v7a'),
           (kind: 'rdf_apk', label: '//:android_apk_arm64-v8a'),
           (kind: 'rdf_apk', label: '//:android_apk'),
           (kind: 'flutter_linux_bundle_rule', label: '//:app_linux'),

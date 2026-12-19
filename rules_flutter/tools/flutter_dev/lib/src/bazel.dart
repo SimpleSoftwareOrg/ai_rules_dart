@@ -239,10 +239,12 @@ List<String> filterQueriedAppTargets(
 }) {
   final rawLabels = <String>{for (final r in rows) r.label};
   const abiSuffixes = <String>[
-    '_arm64-v8a',
-    '_armeabi-v7a',
+    '_arm64_v8a',
+    '_armeabi_v7a',
     '_x86_64',
     '_x86',
+    '_arm64-v8a',
+    '_armeabi-v7a',
   ];
   final selected = <String>[];
   for (final r in rows) {

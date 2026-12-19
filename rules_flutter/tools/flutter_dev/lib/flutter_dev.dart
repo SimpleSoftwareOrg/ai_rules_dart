@@ -957,7 +957,11 @@ int _ide(
     );
   }
   for (final String prev in state.ideRunConfigs) {
-    if (!desiredRunConfigs.containsKey(prev)) {
+    if (!desiredRunConfigs.containsKey(prev) &&
+        prev.startsWith('.run/flutter_dev') &&
+        prev.endsWith('.run.xml') &&
+        !prev.substring('.run/'.length).contains('/') &&
+        !prev.contains('..')) {
       final stale = File('$projectDir/$prev');
       if (stale.existsSync()) stale.deleteSync();
     }

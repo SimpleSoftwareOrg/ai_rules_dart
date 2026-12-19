@@ -191,12 +191,10 @@ LaunchMergeResult mergeVscodeLaunchJson(
       arraySpan.closeIndex,
     );
 
-    if (keptElements.isNotEmpty) {
-      final _ArrayElementSpan lastKept = keptElements.last;
-      if (lastKept.commaEnd == null) {
-        edits.add(_TextEdit(lastKept.end, lastKept.end, ','));
-      }
-    }
+    final _ArrayElementSpan? lastKeptNeedingComma =
+        keptElements.isNotEmpty && keptElements.last.commaEnd == null
+        ? keptElements.last
+        : null;
 
     final String formattedEntries = desiredConfigs
         .map((Map<String, Object?> c) => _formatIndentedJson(c, elemIndent))
@@ -220,10 +218,23 @@ LaunchMergeResult mergeVscodeLaunchJson(
       insertion = '$formattedEntries\n$closeIndent';
     } else {
       insertOffset = arraySpan.closeIndex;
-      insertion =
-          '${keptElements.isEmpty ? '\n' : '\n'}$formattedEntries\n$closeIndent';
+      insertion = '\n$formattedEntries\n$closeIndent';
     }
-    edits.add(_TextEdit(insertOffset, insertOffset, insertion));
+    if (lastKeptNeedingComma != null &&
+        lastKeptNeedingComma.end == insertOffset) {
+      edits.add(_TextEdit(insertOffset, insertOffset, ',$insertion'));
+    } else {
+      if (lastKeptNeedingComma != null) {
+        edits.add(
+          _TextEdit(
+            lastKeptNeedingComma.end,
+            lastKeptNeedingComma.end,
+            ',',
+          ),
+        );
+      }
+      edits.add(_TextEdit(insertOffset, insertOffset, insertion));
+    }
   }
 
   final String updated = _applyEdits(existingContent, edits);
@@ -579,10 +590,18 @@ class _TextEdit {
 }
 
 String _applyEdits(String source, List<_TextEdit> edits) {
-  final sorted = <_TextEdit>[...edits]
-    ..sort((_TextEdit a, _TextEdit b) => b.start.compareTo(a.start));
+  final indexed = <({int index, _TextEdit edit})>[
+    for (var i = 0; i < edits.length; i++) (index: i, edit: edits[i]),
+  ]..sort((a, b) {
+      final int cmp = b.edit.start.compareTo(a.edit.start);
+      if (cmp != 0) return cmp;
+      final int endCmp = b.edit.end.compareTo(a.edit.end);
+      if (endCmp != 0) return endCmp;
+      return b.index.compareTo(a.index);
+    });
   var out = source;
-  for (final e in sorted) {
+  for (final item in indexed) {
+    final _TextEdit e = item.edit;
     out = out.substring(0, e.start) + e.replacement + out.substring(e.end);
   }
   return out;
@@ -677,10 +696,9 @@ String _insertObjectEntries(
       : '';
 
   final edits = <_TextEdit>[];
-  if (root.properties.isNotEmpty && !root.hasTrailingComma) {
-    final int commaAt = root.properties.last.valueEnd;
-    edits.add(_TextEdit(commaAt, commaAt, ','));
-  }
+  final int? commaAt = root.properties.isNotEmpty && !root.hasTrailingComma
+      ? root.properties.last.valueEnd
+      : null;
 
   final String formattedProps = <String>[
     for (final MapEntry<String, Object?> e in entries)
@@ -694,9 +712,13 @@ String _insertObjectEntries(
       ? ''
       : '\n';
   final trailing = root.hasTrailingComma ? ',\n$closeIndent' : '\n$closeIndent';
-  edits.add(
-    _TextEdit(insertAt, insertAt, '$leadingNewline$formattedProps$trailing'),
-  );
+  final insertion = '$leadingNewline$formattedProps$trailing';
+  if (commaAt != null && commaAt == insertAt) {
+    edits.add(_TextEdit(insertAt, insertAt, ',$insertion'));
+  } else {
+    if (commaAt != null) edits.add(_TextEdit(commaAt, commaAt, ','));
+    edits.add(_TextEdit(insertAt, insertAt, insertion));
+  }
   return _applyEdits(source, edits);
 }
 
