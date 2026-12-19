@@ -165,16 +165,37 @@ bool _isThinMachOMagic(Uint8List bytes) {
       be == mhMagic64;
 }
 
-int _readElfUint(ByteData bd, int offset, Endian endian, bool is64) {
+bool _rangeInBounds(int offset, int size, int length) =>
+    offset >= 0 && size >= 0 && offset <= length && size <= length - offset;
+
+bool _tableInBounds(int offset, int entSize, int count, int length) =>
+    offset >= 0 &&
+    entSize > 0 &&
+    count >= 0 &&
+    offset <= length &&
+    count <= (length - offset) ~/ entSize;
+
+int _readElfUint(
+  ByteData bd,
+  int offset,
+  Endian endian,
+  bool is64,
+  String sourceName,
+) {
   if (!is64) return bd.getUint32(offset, endian);
   // Uses two 32-bit reads instead of getUint64 so dart2js-style checks and
-  // big-endian/little-endian reads stay uniform without exceeding 53-bit ints.
+  // big-endian/little-endian reads stay uniform; reject high-bit values so
+  // signed 64-bit multiplication never wraps negative.
   final int w0 = bd.getUint32(offset, endian);
   final int w1 = bd.getUint32(offset + 4, endian);
-  if (endian == Endian.little) {
-    return w1 * 0x100000000 + w0;
+  final hi = endian == Endian.little ? w1 : w0;
+  final lo = endian == Endian.little ? w0 : w1;
+  if (hi >= 0x80000000) {
+    throw FormatException(
+      '64-bit ELF field at offset $offset overflows signed int in $sourceName',
+    );
   }
-  return w0 * 0x100000000 + w1;
+  return hi * 0x100000000 + lo;
 }
 
 String _readCString(Uint8List bytes, int offset) {
@@ -192,18 +213,24 @@ String? _parseNoteForGnuBuildId(
   int offset,
   int size,
 ) {
-  if (offset < 0 || size <= 0 || offset + size > bytes.length) return null;
+  if (size <= 0 || !_rangeInBounds(offset, size, bytes.length)) return null;
   var cursor = offset;
   final int end = offset + size;
-  while (cursor + 12 <= end) {
+  while (end - cursor >= 12) {
     final int namesz = bd.getUint32(cursor, endian);
     final int descsz = bd.getUint32(cursor + 4, endian);
     final int type = bd.getUint32(cursor + 8, endian);
     final int nameStart = cursor + 12;
     final int alignedNamesz = (namesz + 3) & ~3;
     final int alignedDescsz = (descsz + 3) & ~3;
+    final int rem = end - nameStart;
+    if (alignedNamesz < namesz ||
+        alignedDescsz < descsz ||
+        alignedNamesz > rem ||
+        alignedDescsz > rem - alignedNamesz) {
+      break;
+    }
     final int next = nameStart + alignedNamesz + alignedDescsz;
-    if (next > end || next <= cursor) break;
     final name = String.fromCharCodes(
       bytes.sublist(nameStart, nameStart + namesz),
     );
@@ -246,18 +273,31 @@ String _readElfBuildId(Uint8List bytes, String sourceName) {
   }
 
   final bd = ByteData.sublistView(bytes);
-  final int shOff = _readElfUint(bd, is64 ? 0x28 : 0x20, endian, is64);
+  final int shOff = _readElfUint(
+    bd,
+    is64 ? 0x28 : 0x20,
+    endian,
+    is64,
+    sourceName,
+  );
   final int shEntSize = bd.getUint16(is64 ? 0x3a : 0x2e, endian);
   int shNum = bd.getUint16(is64 ? 0x3c : 0x30, endian);
   int shStrNdx = bd.getUint16(is64 ? 0x3e : 0x32, endian);
 
   final minShEntSize = is64 ? 64 : 40;
   if (shOff > 0 && shEntSize >= minShEntSize) {
-    if (shNum == 0 && shOff + shEntSize <= bytes.length) {
-      shNum = _readElfUint(bd, shOff + (is64 ? 0x20 : 0x14), endian, is64);
+    if (shNum == 0 && _rangeInBounds(shOff, shEntSize, bytes.length)) {
+      shNum = _readElfUint(
+        bd,
+        shOff + (is64 ? 0x20 : 0x14),
+        endian,
+        is64,
+        sourceName,
+      );
     }
-    if (shNum > 0 && shOff + shEntSize * shNum <= bytes.length) {
-      if (shStrNdx == 0xffff && shOff + shEntSize <= bytes.length) {
+    if (shNum > 0 && _tableInBounds(shOff, shEntSize, shNum, bytes.length)) {
+      if (shStrNdx == 0xffff &&
+          _rangeInBounds(shOff, shEntSize, bytes.length)) {
         shStrNdx = bd.getUint32(shOff + (is64 ? 0x2c : 0x1c), endian);
       }
       int? shStrOffset;
@@ -270,6 +310,7 @@ String _readElfBuildId(Uint8List bytes, String sourceName) {
             strTabHdr + (is64 ? 0x18 : 0x10),
             endian,
             is64,
+            sourceName,
           );
         }
       }
@@ -284,12 +325,14 @@ String _readElfBuildId(Uint8List bytes, String sourceName) {
           hdr + (is64 ? 0x18 : 0x10),
           endian,
           is64,
+          sourceName,
         );
         final int secSize = _readElfUint(
           bd,
           hdr + (is64 ? 0x20 : 0x14),
           endian,
           is64,
+          sourceName,
         );
         final String? buildId = _parseNoteForGnuBuildId(
           bytes,
@@ -301,8 +344,10 @@ String _readElfBuildId(Uint8List bytes, String sourceName) {
         if (buildId == null) continue;
         if (shStrOffset != null) {
           final int shName = bd.getUint32(hdr, endian);
-          if (_readCString(bytes, shStrOffset + shName) ==
-              '.note.gnu.build-id') {
+          if (shStrOffset <= bytes.length &&
+              shName <= bytes.length - shStrOffset &&
+              _readCString(bytes, shStrOffset + shName) ==
+                  '.note.gnu.build-id') {
             return buildId;
           }
         }
@@ -315,23 +360,36 @@ String _readElfBuildId(Uint8List bytes, String sourceName) {
   }
 
   // Fallback for section-headerless ELFs: check PT_NOTE program headers.
-  final int phOff = _readElfUint(bd, is64 ? 0x20 : 0x1c, endian, is64);
+  final int phOff = _readElfUint(
+    bd,
+    is64 ? 0x20 : 0x1c,
+    endian,
+    is64,
+    sourceName,
+  );
   final int phEntSize = bd.getUint16(is64 ? 0x36 : 0x2a, endian);
   final int phNum = bd.getUint16(is64 ? 0x38 : 0x2c, endian);
   final minPhEntSize = is64 ? 56 : 32;
   if (phOff > 0 &&
       phNum > 0 &&
       phEntSize >= minPhEntSize &&
-      phOff + phEntSize * phNum <= bytes.length) {
+      _tableInBounds(phOff, phEntSize, phNum, bytes.length)) {
     for (var i = 0; i < phNum; i++) {
       final int hdr = phOff + phEntSize * i;
       if (bd.getUint32(hdr, endian) != _ptNote) continue;
-      final int pOffset = _readElfUint(bd, hdr + (is64 ? 8 : 4), endian, is64);
+      final int pOffset = _readElfUint(
+        bd,
+        hdr + (is64 ? 8 : 4),
+        endian,
+        is64,
+        sourceName,
+      );
       final int pFilesz = _readElfUint(
         bd,
         hdr + (is64 ? 32 : 16),
         endian,
         is64,
+        sourceName,
       );
       final String? buildId = _parseNoteForGnuBuildId(
         bytes,
@@ -583,6 +641,12 @@ Uint8List buildSymbolsArchive({
 
   for (final osArch in sortedMapArchs) {
     final _RecordedMap map = mapsByArch[osArch]!;
+    if (!symbolsByArch.containsKey(osArch)) {
+      throw SymbolsArchiveException(
+        '$targetLabel: obfuscation_map.json for $osArch from '
+        '${map.label} (${map.basename}) has no matching .symbols file.',
+      );
+    }
     entries.add(
       ZipEntry(path: '$osArch/obfuscation_map.json', data: map.bytes),
     );
@@ -608,7 +672,14 @@ Uint8List buildSymbolsArchive({
 }
 
 ({String version, String buildNumber}) _readVersionJson(String path) {
-  final Object? decoded = jsonDecode(File(path).readAsStringSync());
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(File(path).readAsStringSync());
+  } on FormatException catch (e) {
+    throw SymbolsArchiveException(
+      'Invalid version JSON in $path: ${e.message}',
+    );
+  }
   if (decoded is! Map<String, Object?>) {
     throw SymbolsArchiveException(
       'Invalid version JSON in $path: expected JSON object.',
