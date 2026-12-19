@@ -107,7 +107,11 @@ void main() {
   late Directory tempDir;
 
   setUp(() {
-    tempDir = Directory.systemTemp.createTempSync('analyzer_summary_test_');
+    tempDir = Directory(
+      Directory.systemTemp
+          .createTempSync('analyzer_summary_test_')
+          .resolveSymbolicLinksSync(),
+    );
   });
 
   tearDown(() {
