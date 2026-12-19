@@ -87,15 +87,15 @@ bazel run //:gazelle
 
 ## Unknown Dart SDK version
 
-<!-- external: bazel-attr-values | Bazel enforces the allowed TOOL_VERSIONS list via attr.string(values = ...) -->
+<!-- source: dart/repositories.bzl | the value for attribute 'dart_version' has to be one of  -->
 
 ```text
-ERROR: invalid value in 'dart_version' attribute of dart_repositories rule: has to be one of [...] instead of '<version>'
+Error in fail: in call to 'dart_repositories' repo rule with name '<name>', the value for attribute 'dart_version' has to be one of '<v1>', ... or '<vN>' instead of '<version>'
 ```
 
 **Cause:** `dart.toolchain(dart_version = "...")` requested a Dart version outside `rules_dart`'s pinned `TOOL_VERSIONS` table.
 
-**Fix:** Pick a version from `dart/private/versions.bzl` (or omit `dart_version` to use the module default) in `MODULE.bazel`:
+**Fix:** Pick a version from `dart/private/versions.bzl` (or drop your `dart.toolchain` tag to use the version `rules_dart` requests) in `MODULE.bazel`:
 
 ```starlark
 dart = use_extension("@rules_dart//dart:extensions.bzl", "dart")

@@ -171,6 +171,7 @@ dart_test(
 filegroup(
     name = "troubleshooting_sources",
     srcs = [
+        "//dart:repositories.bzl",
         "//dart/private:build_hooks.bzl",
         "//dart/private:common.bzl",
         "//dart/private:dart_kernel.bzl",
