@@ -168,6 +168,19 @@ public final class GradlePluginsTest {
     expect("the pin records the ignored tasks", script.contains("pj.ignored_gradle_tasks = ignoredT as List"));
     expect("the pin prints an unused entry", script.contains("rdf: ignored_gradle_tasks: ${it} matches no task"));
 
+    // Multi-output splits are refused during pinning; unsupported app DSL settings are recorded so targets.bzl warns.
+    expect("splits producing several outputs fail during pinning", script.contains("several outputs (APK splits by ABI or density)"));
+    for (String recorded : List.of(
+        "pj.dynamic_feature_plugin = true",
+        "pj.dynamic_features = df",
+        "pj.asset_packs = ap",
+        "pj.generate_locale_config = true",
+        "pj.no_compress = nc",
+        "vj.locale_filters = lf",
+        "pk.jni_keep_debug_symbols = kds")) {
+      expect("the pin records " + recorded, script.contains(recorded));
+    }
+
     if (failures > 0) {
       System.err.println(failures + " failure(s)");
       System.exit(1);

@@ -171,9 +171,12 @@ def _linux_runner_lib_gen_opt_test(name):
 
 def _linux_registrant_gen_test_impl(env, target):
     env.expect.that_target(target).has_provider(DefaultInfo)
-    expect_default_outputs(env, target, [
-        target.label.name + "_native_plugin_registrant.cc",
-        target.label.name + "_native_plugin_registrant.h",
+
+    # Where a stock runner's `#include "flutter/generated_plugin_registrant.h"`
+    # finds it (#454).
+    env.expect.that_collection([f.short_path for f in target[DefaultInfo].files.to_list()]).contains_exactly([
+        "%s/%s/flutter/generated_plugin_registrant.cc" % (target.label.package, target.label.name),
+        "%s/%s/flutter/generated_plugin_registrant.h" % (target.label.package, target.label.name),
     ])
     expect_action(env, target, "FileWrite")
 
@@ -447,6 +450,50 @@ def _linux_runner_x11_include_test(name):
         config_settings = _LINUX_CONFIG,
     )
 
+def _linux_app_executable_test_impl(env, target):
+    env.expect.that_target(target).has_provider(DefaultInfo)
+    expected_bundle = "%s/%s/My App" % (target.label.package, target.label.name)
+    files = target[DefaultInfo].files.to_list()
+    env.expect.that_collection([f.short_path for f in files]).contains_exactly([
+        expected_bundle,
+    ])
+    executable = target[DefaultInfo].files_to_run.executable
+    env.expect.that_bool(executable != None).equals(True)
+    if executable != None:
+        env.expect.that_bool(
+            executable.basename == target.label.name + ".sh" or
+            executable.basename == target.label.name + ".bat",
+        ).equals(True)
+    runfiles = target[DefaultInfo].default_runfiles.files.to_list()
+    env.expect.that_collection([f.short_path for f in runfiles]).contains_at_least([
+        expected_bundle,
+    ])
+    expect_action(
+        env,
+        target,
+        "TemplateExpand",
+    )
+
+def _linux_app_executable_test(name):
+    fake_application(
+        name = name + "_app",
+        debug = False,
+        tags = ["manual"],
+    )
+    flutter_linux_app(
+        name = name + "_subject",
+        application = name + "_app",
+        app_name = "My App",
+        args = ["--flag", "two words"],
+        tags = ["manual"],
+    )
+    analysis_test(
+        name = name,
+        impl = _linux_app_executable_test_impl,
+        target = name + "_subject",
+        config_settings = _LINUX_CONFIG,
+    )
+
 def linux_rules_test_suite(name):
     """Direct analysis tests for Linux rules.
 
@@ -463,6 +510,7 @@ def linux_rules_test_suite(name):
             _linux_registrant_gen_test,
             _linux_bundle_test,
             _linux_app_test,
+            _linux_app_executable_test,
             _linux_apps_share_app_name_test,
             _linux_runner_x11_include_test,
         ],

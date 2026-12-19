@@ -18,8 +18,9 @@ that test until the list says the same. The rule it applies:
   constants), with their attributes, parameters and fields. Names that start with `_` are never public.
 - **Targets**: every target with `//visibility:public` in a public package: flags and settings, toolchain types,
   runnable targets (`bazel run @rules_dart//dart`, `bazel run @rules_dart//dart:ide`,
-  `bazel run @rules_flutter//flutter:pub`, `bazel run @rules_flutter//tools/flutter_dev`,
-  `bazel run @rules_dart//dart/pub/plan`), `bzl_library` targets and exported files.
+  `bazel run @rules_flutter//flutter:flutter`, `bazel run @rules_flutter//flutter:pub`,
+  `bazel run @rules_flutter//tools/flutter_dev`, `bazel run @rules_dart//dart/pub/plan`), `bzl_library` targets and
+  exported files.
 - **Build features**: the features a rule reads, which you turn on or off with `--features` or
   `package(features = ...)`, such as `dart_layering_check`, `dart_hook_minimum_os_check`, `analyze_size` and
   `flutter_registrant_check`.

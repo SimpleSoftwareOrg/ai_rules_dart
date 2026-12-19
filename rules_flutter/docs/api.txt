@@ -259,6 +259,7 @@
 @rules_flutter//flutter:defs.bzl flutter_test kwarg pubspec_srcs LABEL_LIST default=(none)
 @rules_flutter//flutter:defs.bzl flutter_test kwarg srcs LABEL_LIST default=(none)
 @rules_flutter//flutter:defs.bzl flutter_test kwarg test_assets LABEL default=(none)
+@rules_flutter//flutter:defs.bzl flutter_test kwarg track_widget_creation BOOLEAN default=False
 @rules_flutter//flutter:defs.bzl flutter_test param **kwargs
 @rules_flutter//flutter:defs.bzl flutter_test param name mandatory
 @rules_flutter//flutter:defs.bzl flutter_test_assets attr asset_transformers LABEL_STRING_DICT default={}
@@ -481,6 +482,9 @@
 @rules_flutter//flutter:ios.bzl flutter_ios_simulator_build_test param targets mandatory
 @rules_flutter//flutter:ios.bzl flutter_ios_simulator_debug_app attr app LABEL mandatory
 @rules_flutter//flutter:ios.bzl flutter_ios_simulator_debug_app rule
+@rules_flutter//flutter:ios.bzl flutter_ios_store_check_test attr allow STRING_LIST default=[]
+@rules_flutter//flutter:ios.bzl flutter_ios_store_check_test attr app LABEL mandatory
+@rules_flutter//flutter:ios.bzl flutter_ios_store_check_test test_rule
 @rules_flutter//flutter:ios.bzl flutter_ios_xcframeworks function [experimental]
 @rules_flutter//flutter:ios.bzl flutter_ios_xcframeworks kwarg device_app_framework LABEL mandatory [experimental]
 @rules_flutter//flutter:ios.bzl flutter_ios_xcframeworks kwarg device_registrant LABEL mandatory [experimental]
@@ -560,6 +564,7 @@
 @rules_flutter//flutter:linux.bzl flutter_linux_app param **kwargs
 @rules_flutter//flutter:linux.bzl flutter_linux_app param app_name default=None
 @rules_flutter//flutter:linux.bzl flutter_linux_app param application mandatory
+@rules_flutter//flutter:linux.bzl flutter_linux_app param generated_registrant default=True
 @rules_flutter//flutter:linux.bzl flutter_linux_app param gtk_app_id default="com.example.flutter"
 @rules_flutter//flutter:linux.bzl flutter_linux_app param name mandatory
 @rules_flutter//flutter:linux.bzl flutter_linux_app param window_title default=None
@@ -1092,6 +1097,7 @@
 @rules_flutter//flutter:windows.bzl flutter_windows_app param **kwargs
 @rules_flutter//flutter:windows.bzl flutter_windows_app param app_name default=None
 @rules_flutter//flutter:windows.bzl flutter_windows_app param application mandatory
+@rules_flutter//flutter:windows.bzl flutter_windows_app param generated_registrant default=True
 @rules_flutter//flutter:windows.bzl flutter_windows_app param name mandatory
 @rules_flutter//flutter:windows.bzl flutter_windows_bundle function
 @rules_flutter//flutter:windows.bzl flutter_windows_bundle kwarg app_name STRING default=(none)
@@ -1119,6 +1125,7 @@
 
 flag @rules_flutter//flutter/debug_agent:flutter label_flag default=":flutter_unset"
 flag @rules_flutter//flutter/settings:apple_backend string_flag default="rules_apple"
+flag @rules_flutter//flutter:android_abis string_list_flag default=[]
 flag @rules_flutter//flutter:android_debug_key label_flag default="//flutter/private/android_model:debug_key"
 flag @rules_flutter//flutter:android_emulator_snapshot bool_flag default=False
 flag @rules_flutter//flutter:build_name string_flag default=""

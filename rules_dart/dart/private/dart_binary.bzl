@@ -2,6 +2,7 @@
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("//dart:providers.bzl", "DartCodeAssetInfo", "DartCompileInfo", "DartInfo", "DartRecordedUsesInfo")
+load("//dart/private:binary_bundle_info.bzl", "DartBinaryBundleInfo")
 load("//dart/private:binary_compile.bzl", "binary_compile", "kernel_flag_defines")
 load("//dart/private:build_hooks.bzl", "NATIVE_ASSETS_CONSUMER_ATTRS")
 load(
@@ -24,6 +25,7 @@ load(
     "DART_ABI_CONSTRAINT_ATTRS",
     "collect_transitive_resources",
     "runfiles_path",
+    "target_dart_abi",
 )
 load("//dart/private:dart_compile.bzl", "recorded_uses_kind")
 load(
@@ -37,6 +39,7 @@ load(
     "EXEC_TOOLS_TOOLCHAIN",
     "MODULAR_KERNEL_TOOLCHAINS",
     "dart_kernel_module_aspect",
+    "dart_test_module_aspect",
 )
 load("//dart/private:dart_link_check.bzl", "LINK_MODULES_ATTRS", "link_modules_check")
 load("//dart/private:dart_test_runner.bzl", "DartTestRunnerMainInfo")
@@ -511,11 +514,34 @@ def _dart_binary_impl(ctx):
         is_windows = is_windows,
     )
 
+    aot_runtime, aot_runtime_dlls = snapshot_runner_files(result) if compile_mode == "aot-snapshot" else (None, [])
+    bundle_info = DartBinaryBundleInfo(
+        compile_mode = compile_mode,
+        compiled = output,
+        output_basename = output.basename,
+        dartaotruntime = aot_runtime,
+        dartaotruntime_dlls = aot_runtime_dlls,
+        target_abi = target_dart_abi(ctx),
+        is_windows = is_windows,
+        is_macos = ctx.target_platform_has_constraint(
+            ctx.attr._os_macos[platform_common.ConstraintValueInfo],
+        ),
+        native_assets = native_assets,
+        data_files = depset(
+            ctx.files.data,
+            transitive = [dep[DefaultInfo].default_runfiles.files for dep in ctx.attr.data],
+        ),
+        extra_flags = ctx.attr.dart_compile_flags,
+        recipe = compiled.recipe,
+        dart_sdk_info = dart_sdk_info,
+        toolchain_type = _binary_sdk_toolchain_type(ctx),
+    )
+
     if compile_mode == "kernel" and (ctx.attr.launcher or ctx.attr.compile_mode == "auto"):
-        return _binary_launcher_outputs(ctx, result)
+        return _binary_launcher_outputs(ctx, result) + [bundle_info]
     if compile_mode in ("aot-snapshot", "jit-snapshot") and ctx.attr.snapshot_launcher:
-        return _binary_snapshot_outputs(ctx, result)
-    return _binary_default_outputs(ctx, result)
+        return _binary_snapshot_outputs(ctx, result) + [bundle_info]
+    return _binary_default_outputs(ctx, result) + [bundle_info]
 
 def _binary_defines_transition_impl(settings, attr):
     # Only a binary that may link modules carries its `defines` to its
@@ -726,4 +752,31 @@ dart_binary_from_pubspec = rule(
     executable = True,
     toolchains = ["//dart:toolchain_type"] + MODULAR_KERNEL_TOOLCHAINS,
     doc = _DART_BINARY_DOC,
+)
+
+# The `package:test` runner of `dart_test`: a `dart_binary` whose `deps` also carry `dart_test_module_aspect`, so
+# with `//dart:test_module_aspect` on it links the test modules (`dart.vm.product` false) its tests link. Off, it
+# is a `dart_binary`.
+dart_test_runner_binary = rule(
+    implementation = _dart_binary_impl,
+    cfg = exec_tool_reset,
+    attrs = _DART_BINARY_ATTRS | {
+        "main": attr.label(
+            doc = "The runner's entrypoint: a `dart_test_runner_main`, or a file with a top-level `main()` that runs `package:test`.",
+            mandatory = True,
+            allow_single_file = [".dart"],
+        ),
+        "defines": attr.string_list(
+            doc = "Dart environment declarations (`key=value`) of the runner, as on `dart_binary`: each becomes a `-Dkey=value` flag.",
+        ),
+        "deps": attr.label_list(
+            doc = "`dart_library` targets the runner depends on (`package:test`), as for `dart_binary`. With `//dart:test_module_aspect` on, it links their test modules, the ones its tests link.",
+            providers = [DartInfo],
+            aspects = [dart_kernel_module_aspect, dart_test_module_aspect, dart_import_check_aspect],
+            cfg = _binary_defines_transition,
+        ),
+    },
+    executable = True,
+    toolchains = ["//dart:toolchain_type"] + MODULAR_KERNEL_TOOLCHAINS,
+    doc = "A `package:test` runner: `dart_binary` (same attributes) that links the modules `dart_test` links. Build a custom `package:test` runner with it when `//dart:test_module_aspect` is on.",
 )

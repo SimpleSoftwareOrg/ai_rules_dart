@@ -50,6 +50,10 @@ load(
     _write_generated_list = "write_generated_list",
 )
 load(
+    "//dart/private:dart_binary.bzl",
+    _dart_test_runner_binary = "dart_test_runner_binary",
+)
+load(
     "//dart/private:dart_info.bzl",
     _dart_analyzable_info_extending = "dart_analyzable_info_extending",
     _dart_analyzable_info_with_package = "dart_analyzable_info_with_package",
@@ -237,6 +241,7 @@ parse_data_asset_ids = _parse_data_asset_ids
 
 dart_test_kernel = _dart_test_kernel
 dart_test_package = _dart_test_package
+dart_test_runner_binary = _dart_test_runner_binary
 dart_test_runner_main = _dart_test_runner_main
 dart_test_runner_snapshot = _dart_test_runner_snapshot
 pinned_download = _pinned_download
