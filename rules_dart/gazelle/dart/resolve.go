@@ -1,6 +1,7 @@
 package dart
 
 import (
+	"path/filepath"
 	"sort"
 
 	"github.com/bazelbuild/bazel-gazelle/config"
@@ -49,6 +50,7 @@ func (d *dartLang) Resolve(c *config.Config, ix *resolve.RuleIndex, rc *repo.Rem
 	}
 
 	var deps []string
+	pkgRoot, hasPkgRoot := dartPackageRoot(c.RepoRoot, from.Pkg)
 	for _, pkg := range is.SortedPackages() {
 		// Skip self-references (importing own package)
 		if pkg == r.Name() || pkg == is.self {
@@ -60,6 +62,39 @@ func (d *dartLang) Resolve(c *config.Config, ix *resolve.RuleIndex, rc *repo.Rem
 		if override, ok := resolve.FindRuleWithOverride(c, spec, dartName); ok {
 			deps = append(deps, override.Rel(from.Repo, from.Pkg).String())
 			continue
+		}
+
+		// Prefer an explicit `path:` dependency declared in the importing
+		// package's own pubspec.yaml: it names the exact directory in the
+		// repository even on partial Gazelle runs (`bazel run //:gazelle -- sub`),
+		// for packages outside root `workspace:`, or when directories share a
+		// basename.
+		if hasPkgRoot {
+			if targetRel, hasPath := d.pathDepTarget(c, pkgRoot, pkg); hasPath {
+				modules, missing := resolveModulesInPkg(c, ix, pkg, is.paths[pkg], from, targetRel)
+				deps = append(deps, modules...)
+				if len(modules) > 0 && !missing {
+					continue
+				}
+				matchedPath := false
+				for _, m := range ix.FindRulesByImportWithConfig(c, spec, dartName) {
+					if m.IsSelfImport(from) || m.Label.Pkg != targetRel {
+						continue
+					}
+					deps = append(deps, m.Label.Rel(from.Repo, from.Pkg).String())
+					matchedPath = true
+					break
+				}
+				if matchedPath {
+					continue
+				}
+				targetName := ParsePubspecName(filepath.Join(c.RepoRoot, filepath.FromSlash(targetRel)))
+				if targetName == "" {
+					targetName = pkg
+				}
+				deps = append(deps, label.New("", targetRel, targetName).Rel(from.Repo, from.Pkg).String())
+				continue
+			}
 		}
 
 		// A split package (split.go): each import to the module that owns
@@ -74,18 +109,31 @@ func (d *dartLang) Resolve(c *config.Config, ix *resolve.RuleIndex, rc *repo.Rem
 		// Try to find in the rule index (first-party deps). Skip exact
 		// self-matches (a rule whose package_name is indexed can match its
 		// own import set) but keep legitimate intra-package cross-target
-		// deps — those are filtered above only when pkg == r.Name().
+		// deps — those are filtered above only when pkg == r.Name(). Prefer
+		// a member of root `workspace:` when multiple targets provide pkg.
 		matches := ix.FindRulesByImportWithConfig(c, spec, dartName)
-		matched := false
-		for _, m := range matches {
+		var picked *resolve.FindResult
+		for i := range matches {
+			m := &matches[i]
 			if m.IsSelfImport(from) {
 				continue
 			}
-			deps = append(deps, m.Label.Rel(from.Repo, from.Pkg).String())
-			matched = true
-			break
+			if picked == nil || d.isWorkspaceMemberDir(c, m.Label.Pkg) {
+				picked = m
+				if d.isWorkspaceMemberDir(c, m.Label.Pkg) {
+					break
+				}
+			}
 		}
-		if matched {
+		if picked != nil {
+			deps = append(deps, picked.Label.Rel(from.Repo, from.Pkg).String())
+			continue
+		}
+
+		// Fall back to workspace members and transitive path dependencies
+		// read from pubspec.yaml so a partial run never falls back to `@hub`.
+		if memberRel, ok := d.workspaceMemberDir(c, pkg); ok {
+			deps = append(deps, label.New("", memberRel, pkg).Rel(from.Repo, from.Pkg).String())
 			continue
 		}
 
