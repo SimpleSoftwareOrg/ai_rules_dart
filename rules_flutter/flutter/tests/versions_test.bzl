@@ -10,7 +10,7 @@ load(
     "host_artifacts_path",
     "ios_engine_artifact_path",
 )
-load("//flutter/private:versions.bzl", "ARTIFACT_CHECKSUMS", "FLUTTER_VERSIONS", "custom_engine_base_url", "custom_source_url", "flutter_artifact_sha256", "flutter_source_sha256", "merge_custom_versions")
+load("//flutter/private:versions.bzl", "ARTIFACT_CHECKSUMS", "FLUTTER_SDK_ARCHIVES", "FLUTTER_VERSIONS", "custom_engine_base_url", "custom_source_url", "flutter_artifact_sha256", "flutter_source_sha256", "merge_custom_versions")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
 visibility(["//flutter/tests/..."])
@@ -234,6 +234,36 @@ _expect_failure_test = analysistest.make(
     },
 )
 
+def _sdk_archives_recorded_for_all_versions_test_impl(ctx):
+    env = unittest.begin(ctx)
+    expected_hosts = ["linux-x64", "darwin-x64", "darwin-arm64", "windows-x64"]
+    for version in FLUTTER_VERSIONS.keys():
+        asserts.true(
+            env,
+            version in FLUTTER_SDK_ARCHIVES,
+            "FLUTTER_SDK_ARCHIVES missing entry for version {}".format(version),
+        )
+        hosts = FLUTTER_SDK_ARCHIVES[version]
+        for host in expected_hosts:
+            asserts.true(
+                env,
+                host in hosts,
+                "FLUTTER_SDK_ARCHIVES[{}] missing host {}".format(version, host),
+            )
+            entry = hosts[host]
+            asserts.true(
+                env,
+                bool(entry.archive),
+                "FLUTTER_SDK_ARCHIVES[{}][{}].archive is empty".format(version, host),
+            )
+            asserts.equals(
+                env,
+                64,
+                len(entry.sha256),
+                "FLUTTER_SDK_ARCHIVES[{}][{}].sha256 should be 64-char hex".format(version, host),
+            )
+    return unittest.end(env)
+
 _t0_test = unittest.make(_latest_version_first_test_impl)
 _t1_test = unittest.make(_engine_revision_format_test_impl)
 _t2_test = unittest.make(_checksums_exist_for_all_versions_test_impl)
@@ -315,6 +345,7 @@ def _merge_custom_urls_test_impl(ctx):
 _t8_test = unittest.make(_merge_empty_tags_test_impl)
 _t9_test = unittest.make(_merge_custom_version_test_impl)
 _t10_test = unittest.make(_merge_custom_urls_test_impl)
+_t12_test = unittest.make(_sdk_archives_recorded_for_all_versions_test_impl)
 
 def _merge_probe_impl(ctx):
     merge_custom_versions([struct(
@@ -511,6 +542,7 @@ def versions_test_suite(name):
         _t9_test,
         _t10_test,
         _t11_test,
+        _t12_test,
     )
 
     native.test_suite(

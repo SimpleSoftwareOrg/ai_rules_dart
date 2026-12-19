@@ -726,10 +726,13 @@ affected`). The warning is omitted when `instrumentationEnabled` is `false` for 
 
 ## What is not built, and how it fails
 
-Nothing is left out silently, except three settings of the app's Gradle file that a later release
-will warn about: dynamic feature modules (`dynamicFeatures`), asset packs (`assetPacks`) and the
-generated locale config (`androidResources { generateLocaleConfig = true }`). The app is built without
-them, and no message says so. What a new pin repairs (a variant the pin does not hold, a feature the
+Nothing is left out silently. Settings of the app's Gradle file that the build leaves out or does
+not apply yet print a warning once naming the setting and module, and the app is built without them:
+dynamic feature modules (`dynamicFeatures`, or a subproject applying `com.android.dynamic-feature` /
+`DynamicFeaturePlugin` that the app does not name), asset packs (`assetPacks`), the generated
+locale config (`androidResources { generateLocaleConfig = true }`), `androidResources.noCompress`
+(used for app bundle `uncompressed_globs` only, not yet applied to APKs), `localeFilters` /
+`resConfigs`, and `packaging.jniLibs.keepDebugSymbols`. What a new pin repairs (a variant the pin does not hold, a feature the
 rules do not build) fails when the app is built, not when its package is loaded, so that the pin
 target beside it still runs. The pin fails on a Gradle plugin class the rules cannot stand in for
 (see [Gradle plugins](#gradle-plugins) below), on a Gradle task that a variant's build waits for and

@@ -99,11 +99,14 @@ bazel test //...
 | Web / JS / WASM                  | [Web compilation](#web-compilation)                                                                                                                                                |
 | Native / FFI assets              | [Build hooks](docs/pub.md#build-hooks), [Recorded uses and link hooks](#recorded-uses-and-link-hooks), [`e2e/ext_exemplar/`](e2e/ext_exemplar/)                                    |
 | Gazelle                          | [BUILD file generation with Gazelle](#build-file-generation-with-gazelle)                                                                                                          |
+| Shipping a binary                | [Ship a program](#ship-a-program)                                                                                                                                                  |
+| Coming from `dart` CLI           | [Command mapping and coding-agent notes](docs/cli-parity.md)                                                                                                                       |
 
 ## Contents
 
 - [Quick start](#quick-start)
 - [Next step](#next-step)
+- [Coming from `dart` commands](docs/cli-parity.md): stock command mapping, `pub publish`, and notes for coding agents
 - [Installation](#installation)
   - [Upgrading](#upgrading)
 - [Usage](#usage)
@@ -119,6 +122,7 @@ bazel test //...
   - [Static analysis and formatting](#static-analysis-and-formatting)
   - [Web compilation](#web-compilation)
   - [Recorded uses and link hooks](#recorded-uses-and-link-hooks)
+  - [Ship a program](#ship-a-program)
 - [Examples](#examples)
 - [History and thanks](#history-and-thanks)
 
@@ -176,13 +180,23 @@ repository, not in the release archive). Each release note links to it.
 ### Running the Dart SDK
 
 No separate Dart SDK installation is needed. The toolchain downloads the SDK
-automatically. To run the `dart` CLI directly:
+automatically. `@rules_dart//dart` passes every argument directly to the pinned
+SDK's `dart` binary in your current working directory:
 
 ```shell
 bazel run @rules_dart//dart -- --version
 bazel run @rules_dart//dart -- analyze lib/
 bazel run @rules_dart//dart -- format lib/
+bazel run @rules_dart//dart -- create my_app
+bazel run @rules_dart//dart -- doc
+bazel run @rules_dart//dart -- info
+bazel run @rules_dart//dart -- devtools
 ```
+
+Commands run through `@rules_dart//dart -- <command>` are **not cached** by
+Bazel. For the full mapping from stock `dart` commands to Bazel targets (`dart
+test`, `dart fix`, `dart format`, `dart pub publish`) and notes for coding
+agents, see [Coming from `dart` commands](docs/cli-parity.md).
 
 > **Tip**: Consider using [`bazel_env`](https://github.com/buildbuddy-io/bazel_env.bzl)
 > to put Bazel-managed tool binaries on your `PATH` for IDE and shell use.
@@ -420,6 +434,18 @@ in `.bazelrc` to skip registering VM module actions and `DartKernelInfo` on
 the modules they need, on demand: each library's module once, however many
 executables reach it, and with the same unused-inputs pruning of rebuilds as
 by default.
+
+A `dart_test` compiles its closure with `dart.vm.product = false`, as `dart
+test` runs on the non-product VM. By default it does so by moving its whole
+closure to a configuration of its own, so a library below a test and a binary
+is analyzed, import-checked and linted twice. Experimental: `common
+--@rules_dart//dart:test_module_aspect` in `.bazelrc` keeps the closure in the
+binaries' configuration and compiles only the test's modules once more, under
+`_test_vm/` (`dart_test_module_aspect`), so the rest is done once. With it on,
+build a custom `package:test` runner with `dart_test_runner_binary`
+(`@rules_dart//dart:utils.bzl`), which takes the attributes of `dart_binary`:
+a `dart_binary` runner links product modules. The runners that `dart_pub`
+generates already use it.
 
 ### Running snapshots and split debug info
 
@@ -1027,8 +1053,23 @@ Each setting, and what it saves:
   default of four, which a per-mnemonic setting keeps even when your own
   `.bazelrc` sets a global `--worker_max_instances`. `DartKernelLink` runs in
   one multiplex process, which `--worker_max_instances` does not bound: its
-  `=1` applies only where Bazel falls back to singleplex workers. Commented `startup --host_jvm_args=-Xmx2g`
-  and `-XX:+UseG1GC` lines show how to bound Bazel's own JVM on large builds.
+  `=1` applies only where Bazel falls back to singleplex workers.
+- `startup --host_jvm_args=` lines for the Bazel server's JVM give its unused
+  Java heap back to the system: with G1, `-XX:MaxHeapFreeRatio=20` and
+  `-XX:MinHeapFreeRatio=5` shrink the committed heap to about 1.25x the live
+  data after a collection, and `-XX:G1PeriodicGCInterval=15000` collects every
+  15 s while the server idles. On a 12,810-file Dart and Flutter workspace the
+  idle server held 336 MB (21%) less, and the clean-lint peak of server and
+  workers was 7% lower, with timed steps within noise (about +33 ms of GC
+  pause per command)
+  ([#1290](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1290)).
+  A changed startup option restarts the server once. The file chooses no
+  collector: G1 is the JVM's default on a host with two or more CPUs and
+  1,792 MB of memory, and `--host_jvm_args` add up and cannot be unset, so a
+  `-XX:+UseG1GC` here would stop the server from starting for a user whose own
+  `.bazelrc` picks another collector. The file sets no `-Xmx`: a cap saved
+  nothing on top of these flags and can fail a very large graph;
+  `consumer_low_ram.bazelrc` (below) sets one for small hosts.
 
 None of them relaxes a gate, the lockfile mode, sandboxing or a checksum.
 Earlier versions of the file also set `--reuse_sandbox_directories` and
@@ -1045,7 +1086,8 @@ workers left); only a 500 MB limit evicted idle workers (742 MB left)
 
 On a machine short of memory (4-8 GB hosts or constrained CI VMs), import
 `dart/consumer_low_ram.bazelrc` after `consumer.bazelrc`: it caps Bazel's JVM
-heap (`startup --host_jvm_args=-Xmx1536m` and `-XX:+UseG1GC`), enables
+heap (`startup --host_jvm_args=-Xmx1536m`; it chooses no garbage collector, so
+your own `.bazelrc` may pick one), enables
 `--experimental_total_worker_memory_limit_mb=3072` with
 `--experimental_shrink_worker_pool` and
 `--experimental_worker_metrics_poll_interval=2s`, caps every Dart worker pool to
@@ -1825,6 +1867,34 @@ build fails if a hook emits a different set, or if it fails itself, with the
 hook's message. Pub packages that ship a link hook get `link_hook` set by
 `pub.from_lock()`.
 
+## Ship a program
+
+A `dart_binary` in `exe` mode (`compile_mode = "exe"`, or `auto` under `-c opt`) produces a single native executable only as long as it uses no native libraries. Once a package adds a build hook or `dart_code_asset`, those shared libraries live in Bazel runfiles, so copying the binary alone out of `bazel-bin` breaks at run time. Use `dart_binary_bundle` to assemble a standalone folder matching `dart build cli`:
+
+```starlark
+load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_binary_bundle")
+
+dart_binary(
+    name = "server",
+    compile_mode = "exe",
+    main = "bin/server.dart",
+    deps = ["@pub_deps//:sqlite3"],
+)
+
+dart_binary_bundle(
+    name = "server_bundle",
+    binary = ":server",
+)
+```
+
+Building `bazel build //:server_bundle` (with `-c opt` when `server` uses `compile_mode = "auto"`) outputs one directory `server_bundle/` ready for `pkg_tar`, container image layers, or `cp -rL`:
+
+- **`bin/<exe>`** — the compiled binary (`server`, or `server.exe` on Windows), recompiled when needed so native assets resolve relative paths in `../lib/<file>`. For `compile_mode = "aot-snapshot"`, `bin/` holds `<exe>.aot` and the matching `dartaotruntime` beside it.
+- **`lib/<libraries>`** — every bundled dynamic library (`.so`, `.dylib`, or `.dll`). Programs without bundled native libraries omit `lib/` and contain only `bin/`.
+- **`share/<path>`** — emitted only when `include_data = True` is set, carrying the binary's `data` files.
+
+`dart_binary_bundle` refuses `kernel`, `jit-snapshot`, or `auto` outside `-c opt` (`dart_binary_bundle needs compile_mode = "exe"; build with -c opt`).
+
 ## Examples
 
 The [`e2e/`](e2e/) directory contains complete working examples:
@@ -1863,9 +1933,12 @@ migrations: [`real_apps/`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/tr
 > analysis: it is trained and run on the machine that builds it. `dart_test`
 > always runs on the host. Linux targets are `linux-x64`,
 > `linux-arm64`, `linux-riscv64` and `linux-arm` (armv7, selected by
-> `@platforms//cpu:armv7`), reachable from every supported host. Cross-compiling
-> fetches SDK artifacts at action time, so it needs network access. See
-> [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for details.
+> `@platforms//cpu:armv7`), reachable from every supported host.
+> Cross-compiling fetches the SHA-256-pinned `gen_snapshot` and
+> `dartaotruntime` artifacts during repository fetch (via `dart_repositories`
+> and `dart_cross_repositories`), not at action time, so cross-compilation
+> actions run hermetically without network access. See
+> [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#cross-compilation) for details.
 
 ## History and thanks
 

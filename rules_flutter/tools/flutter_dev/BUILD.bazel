@@ -19,6 +19,7 @@ _SRCS = glob(["lib/**/*.dart"]) + [":repo_name"]
 
 _DEPS = [
     "//flutter/private/tools:kernel_seed",
+    "//flutter/private/tools:stock_flutter",
     "@tool_deps//:path",
     "@tool_deps//:yaml",
 ]

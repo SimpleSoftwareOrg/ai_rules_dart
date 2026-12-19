@@ -6,6 +6,7 @@ Load this file from your BUILD files to access the following rules:
 - `dart_package_metadata`: Declares a Dart package's name and language version once, for every rule that builds part of it.
 - `dart_source_set`: Assembles Dart sources (hand-written + generated) into one directory.
 - `dart_binary`: Compiles a Dart application (`exe`, `aot-snapshot`, `kernel`, `jit-snapshot`, or `auto`, which picks `exe` or `kernel` from the `//dart:auto_binary_mode` setting).
+- `dart_binary_bundle`: Packages a `dart_binary` into a standalone folder with `bin/<exe>` and `lib/<libraries>` (and optional `share/<data>`).
 - `dart_test`: Runs a Dart test file using the Dart VM.
 - `dart_analysis_options`: An `analysis_options.yaml` plus the packages its `include:` directives resolve against.
 - `dart_analysis_config`: Lists every `dart_analysis_options` for the `dart_analyze` aspect (`//dart:analyze.bzl`), which runs `dart analyze` and the `dart format` check under `bazel test`.
@@ -27,6 +28,7 @@ load("//dart/private:dart_analysis_options.bzl", _dart_analysis_options = "dart_
 load("//dart/private:dart_analysis_test.bzl", _dart_analysis_test = "dart_analysis_test")
 load("//dart/private:dart_analyze_aspect.bzl", _dart_analysis_config = "dart_analysis_config")
 load("//dart/private:dart_binary.bzl", _dart_binary = "dart_binary", _dart_binary_from_pubspec = "dart_binary_from_pubspec")
+load("//dart/private:dart_binary_bundle.bzl", _dart_binary_bundle = "dart_binary_bundle")
 load("//dart/private:dart_code_asset.bzl", _dart_code_asset = "dart_code_asset")
 load("//dart/private:dart_fix.bzl", _dart_fix = "dart_fix")
 load("//dart/private:dart_format.bzl", _dart_format = "dart_format")
@@ -110,6 +112,7 @@ dart_source_set = _dart_source_set
 dart_analysis_options = _dart_analysis_options
 dart_analysis_config = _dart_analysis_config
 dart_analysis_test = _dart_analysis_test
+dart_binary_bundle = _dart_binary_bundle
 dart_fix = _dart_fix
 dart_format = _dart_format
 dart_js_binary = _dart_js_binary

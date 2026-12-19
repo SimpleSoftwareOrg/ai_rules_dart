@@ -65,9 +65,15 @@ Future<void> main(List<String> args) async {
       pinnedSource: pinnedSourceSha256(versionsBzl, version),
     ),
   );
+  final ({Map<String, SdkArchive> archives, List<String> failures}) sdkOutcome =
+      await fetchSdkArchives(
+        client,
+        version,
+        pinned: pinnedSdkArchives(versionsBzl, version),
+      );
   client.close();
   final Map<String, String> checksums = outcome.checksums;
-  final List<String> failures = outcome.failures;
+  final List<String> failures = [...outcome.failures, ...sdkOutcome.failures];
 
   await reportSysrootChecksums(
     version,
@@ -90,6 +96,7 @@ Future<void> main(List<String> args) async {
       checksums: checksums,
     ),
   );
+  stdout.write(renderSdkArchivesSnippet(version, sdkOutcome.archives));
 
   final String? flutterSdk = Platform.environment['FLUTTER_SDK_DIR'];
   final String? assetsToolApi = Platform.environment['ASSETS_TOOL_API'];

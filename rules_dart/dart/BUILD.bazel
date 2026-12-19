@@ -153,6 +153,22 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
+# Experimental. Whether `dart_test` and `dart_test_kernel` keep their libraries
+# in the configuration binaries use, so a library below a test and a binary is
+# analyzed, import-checked and linted once. The test's own `dart.vm.product =
+# false` modules then come from `dart_test_module_aspect` on `deps`, under
+# `_test_vm/`. Off by default: a test moves its closure to a configuration of
+# its own, as before. With it on, a custom `package:test` runner must be a
+# `dart_test_runner_binary` (`@rules_dart//dart:utils.bzl`), not a
+# `dart_binary`, or it links product modules. To turn it on, put
+#   common --@rules_dart//dart:test_module_aspect
+# in `.bazelrc`.
+bool_flag(
+    name = "test_module_aspect",
+    build_setting_default = False,
+    visibility = ["//visibility:public"],
+)
+
 # Seconds an app-JIT snapshot training waits for its keyed training lock
 # (`/tmp/rules_dart_jit-<key>.lock`, where `<key>` is 16 lowercase hex
 # characters of a deterministic digest of the declared output's root-relative
@@ -329,9 +345,9 @@ bzl_library(
     visibility = ["//visibility:public"],
     deps = [
         ":toolchain",
-        "//dart/private:download",
         "//dart/private:module_compiler_repo",
         "//dart/private:prebuilt_tools",
+        "//dart/private:sdk_repo",
         "//dart/private:toolchains_repo",
         "//dart/private:versions",
     ],
@@ -348,6 +364,7 @@ bzl_library(
         "//dart/private:dart_analysis_test",
         "//dart/private:dart_analyze_aspect",
         "//dart/private:dart_binary",
+        "//dart/private:dart_binary_bundle",
         "//dart/private:dart_code_asset",
         "//dart/private:dart_fix",
         "//dart/private:dart_format",

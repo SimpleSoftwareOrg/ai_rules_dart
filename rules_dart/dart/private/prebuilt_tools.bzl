@@ -48,7 +48,7 @@ modules: the table is then read as empty.
 load("//dart:providers.bzl", "DartCompileInfo")
 load("//dart/private:build_settings.bzl", "tool_reset")
 load("//dart/private:download.bzl", "pinned_download_and_extract")
-load("//dart/private:toolchains_repo.bzl", "PLATFORMS")
+load("//dart/private:platforms.bzl", "PLATFORMS")
 
 visibility("public")
 

@@ -270,7 +270,8 @@ def library_kernel_options(
         opaque,
         rule_deps = None,
         unused_inputs = False,
-        non_standalone = False):
+        non_standalone = False,
+        test_vm = False):
     """How `library_kernel_info()` reaches the module's dependencies.
 
     Args:
@@ -286,6 +287,9 @@ def library_kernel_options(
         fallback compile, where several evaluations register it.
       non_standalone: True when the target carries the `no-dart-analyze` tag.
         The aspect computes this from its host; the rule passes nothing.
+      test_vm: True for a test's module (`dart_test_module_aspect`): it
+        compiles against the dependencies' test modules and its outputs sit
+        under `_test_vm/`, beside the library's own module.
 
     Returns:
       A struct with those fields.
@@ -295,4 +299,5 @@ def library_kernel_options(
         rule_deps = rule_deps,
         unused_inputs = unused_inputs,
         non_standalone = non_standalone,
+        test_vm = test_vm,
     )

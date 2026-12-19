@@ -30,5 +30,8 @@ void main() {
   assert(isPrime(97), '97 is prime');
   assert(!isPrime(100), '100 is not prime');
 
+  // The library's module, not only the test's entry, is the non-product one.
+  assert(!compiledForProduct, 'mathlib compiled for the non-product VM');
+
   stdout.writeln('All tests passed!');
 }

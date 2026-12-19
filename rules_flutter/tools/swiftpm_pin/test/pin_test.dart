@@ -736,6 +736,31 @@ void main() {
   );
 
   test(
+    'without .flutter-plugins-dependencies and without stock Flutter, stops naming fetch command',
+    () async {
+      File(p.join(f.app, '.flutter-plugins-dependencies')).deleteSync();
+      final out = StringBuffer();
+      final err = StringBuffer();
+      final int code = await runWith(
+        f,
+        {
+          'BUILD_WORKSPACE_DIRECTORY': f.root.path,
+          'HOME': f.root.path,
+          'XDG_CACHE_HOME': p.join(f.root.path, 'empty_cache'),
+          'PATH': '',
+        },
+        out,
+        err,
+      );
+      expect(code, 1);
+      expect(
+        err.toString(),
+        contains('bazel run @rules_flutter//flutter:flutter -- --version'),
+      );
+    },
+  );
+
+  test(
     'ignores native_build: false iOS plugins without CocoaPods-only skipped messages',
     () async {
       final pluginsFile = File(p.join(f.app, '.flutter-plugins-dependencies'));
