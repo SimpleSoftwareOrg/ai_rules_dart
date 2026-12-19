@@ -202,10 +202,11 @@ A plugin is refused, where an iOS build reaches it, when:
 
 - its podspec declares vendored frameworks or libraries, or resources other than a privacy manifest, or has syntax
   the rules' reader cannot follow. The podspec is read also when the plugin has a `Package.swift`.
-  `flutter_inappwebview_ios`, which has only a podspec, is the one plugin of the fourteen in
-  `e2e/ios_plugin_matrix` that is refused beside a SwiftPM model: `declares resources
-  ('Storyboards/**/*.storyboard'), which rules_flutter does not build for plugins`. The message names the way
-  out, an overlay for the plugin's BUILD file (`flutter.plugin_overlays`);
+  When no built-in `ext/` overlay matches (for example, `flutter_inappwebview_ios` 1.x ships a built-in
+  `ext/flutter_inappwebview_ios/1/` overlay that compiles its storyboard and wires `OrderedSet` so all
+  fourteen plugins in `e2e/ios_plugin_matrix` resolve), the message names the way out, an overlay for
+  the plugin's BUILD file (`flutter.plugin_overlays`); a user `flutter.plugin_overlays` entry overrides
+  any built-in overlay;
 - it has no `Package.swift` (CocoaPods-only) and its podspec declares external `s.dependency` pods while built
   under `swiftpm_model` without `apple_model`: an iOS build fails analysis (`flutter_apple_plugin_unbuildable`)
   and directs you to pin its pods with `apple_model.pin(swiftpm_model = ...)` (and load `flutter_ios_app` from

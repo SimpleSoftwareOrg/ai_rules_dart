@@ -311,6 +311,7 @@ bzl_library(
         "//flutter/private:flutter_assets_tool_repo",
         "//flutter/private:flutter_cli_sdk_repo",
         "//flutter/private:flutter_l10n_repo",
+        "//flutter/private:flutter_orderedset_repo",
         "//flutter/private:flutter_pub_apple_swiftpm",
         "//flutter/private:flutter_pub_apple_swiftpm_repo",
         "//flutter/private:flutter_pub_cycle_breaks",

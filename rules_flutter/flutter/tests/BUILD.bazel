@@ -55,6 +55,7 @@ load(":flavor_test.bzl", "flavor_test_suite")
 load(":flutter_apple_xcframework_import_test.bzl", "flutter_apple_xcframework_import_test_suite")
 load(":flutter_application_test.bzl", "flutter_application_test_suite")
 load(":flutter_drive_test_test.bzl", "flutter_drive_test_test_suite")
+load(":flutter_inappwebview_overlay_test.bzl", "flutter_inappwebview_overlay_test_suite")
 load(":flutter_info_test.bzl", "flutter_info_test_suite")
 load(":flutter_integration_test_test.bzl", "flutter_integration_test_test_suite")
 load(":flutter_library_test.bzl", "flutter_library_test_suite")
@@ -354,6 +355,8 @@ flutter_pub_cycle_breaks_test_suite(name = "flutter_pub_cycle_breaks_test")
 flutter_pub_git_test_suite(name = "flutter_pub_git_test")
 
 flutter_pub_overlays_test_suite(name = "flutter_pub_overlays_test")
+
+flutter_inappwebview_overlay_test_suite(name = "flutter_inappwebview_overlay_test")
 
 flutter_pubspec_test_suite(name = "flutter_pubspec_test")
 

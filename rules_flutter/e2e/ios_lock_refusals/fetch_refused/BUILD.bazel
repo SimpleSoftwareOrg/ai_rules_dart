@@ -1,5 +1,5 @@
 # An app without plugins and without a model, and its widget test. The lock holds
-# flutter_inappwebview_ios, whose podspec declares resources the rules do not build for plugins. The
+# refused_plugin, whose podspec declares resources the rules do not build for plugins. The
 # app and the test do not use it, so its refusal may not stop them: it belongs to a build that
 # reaches the plugin's iOS side.
 load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_test")
@@ -32,7 +32,7 @@ flutter_test(
     ],
 )
 
-# The same app with flutter_inappwebview_ios in its Dart graph: an iOS build reaches the plugin's iOS
+# The same app with refused_plugin in its Dart graph: an iOS build reaches the plugin's iOS
 # side, and the podspec's refusal must stop it there.
 flutter_application(
     name = "app_with_plugin_flutter",
@@ -41,7 +41,7 @@ flutter_application(
     tags = ["manual"],
     deps = [
         "@fetch_refused//:flutter",
-        "@fetch_refused//:flutter_inappwebview_ios",
+        "@fetch_refused//:refused_plugin",
     ],
 )
 
