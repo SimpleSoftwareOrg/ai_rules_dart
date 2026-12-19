@@ -6,7 +6,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'sha256.dart' as sha256lib;
+import 'sha256.dart' show sha256;
 
 import 'macho_cli.dart' show FlagCursor, usageError;
 import 'macho_constants.dart';
@@ -21,6 +21,8 @@ import 'macho_parse.dart'
         buildLcSegment64,
         buildLcSymtab,
         buildLcUuid;
+
+export 'sha256.dart' show sha256;
 
 /// Parsed `stub` subcommand flags.
 class _StubArgs {
@@ -316,6 +318,3 @@ void _stampStubUuid(Uint8List out, int uuidDataOffset) {
   uuid[8] = (uuid[8] & 0x3f) | 0x80;
   out.setRange(uuidDataOffset, uuidDataOffset + 16, uuid);
 }
-
-/// Computes the 32-byte SHA-256 digest of [data].
-Uint8List sha256(Uint8List data) => Uint8List.fromList(sha256lib.sha256(data));
