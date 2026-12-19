@@ -154,11 +154,21 @@ The package config holds the `dev_dependencies` as well, so the analyzer resolve
 ## Which `flutter`
 
 The stock tool recompiles the app with its own frontend server and `dart:ui`, so it must be the
-Flutter version the rules build with; `flutter_dev` checks the version and refuses another. The
-rules download the framework's source and the engine artifacts, but not a runnable `flutter`: that
-needs `flutter_tools` compiled (from its own locked pub packages) and a `bin/cache` the tool can
-write (its lock file, stamps, the artifacts it checks). Until the rules provide one, install the
-same Flutter release next to them.
+Flutter version the rules build with; `flutter_dev` checks the version and refuses another. Neither
+`flutter_dev` nor the platform pin commands (`android_pin`, `apple_pin`, `swiftpm_pin`) download
+Flutter themselves; they look in order at `--bazel-flutter`, an IDE shim, `$FLUTTER_ROOT`, `flutter`
+on `PATH` whose version matches, and the unpacked cache under
+`$XDG_CACHE_HOME/rules_flutter/sdk/<version>`. If you do not already have a matching Flutter install,
+fetch the pinned release once:
+
+```sh
+bazel run @rules_flutter//flutter:flutter -- --version
+```
+
+`@rules_flutter//flutter:flutter` prints the archive size, downloads and verifies its SHA-256 digest,
+unpacks it into your user cache directory, and forwards commands in your working directory (`--print-root`
+prints the unpacked directory; `upgrade`, `downgrade`, and `channel` are disabled because the version is
+pinned by `flutter_version` in `MODULE.bazel`).
 
 ## Platforms
 

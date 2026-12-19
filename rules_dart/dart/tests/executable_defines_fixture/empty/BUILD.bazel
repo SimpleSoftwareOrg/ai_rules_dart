@@ -1,0 +1,9 @@
+load("//dart:defs.bzl", "dart_library")
+
+dart_library(
+    name = "empty_env_lib",
+    package_name = "executable_defines_empty",
+    srcs = ["lib/empty_env_lib.dart"],
+    env_keys = [],
+    visibility = ["//dart/tests:__subpackages__"],
+)

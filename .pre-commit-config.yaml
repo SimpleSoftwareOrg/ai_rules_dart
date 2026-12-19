@@ -369,6 +369,12 @@ repos:
         language: system
         files: ^rules_flutter/(docs/android-model\.md|flutter/private/android_model/(tools/model\.init\.gradle|testing/gradle_plugins_doc_test\.sh))$
         pass_filenames: false
+      - id: android-pin-workflow-doc-test
+        name: android model Keep the pin fresh workflow (docs against e2e workflow)
+        entry: bash rules_flutter/flutter/private/android_model/testing/android_pin_workflow_doc_test.sh
+        language: system
+        files: ^rules_flutter/(docs/android-model\.md|e2e/android_example/\.github/workflows/refresh-android-pin\.yml|flutter/private/android_model/testing/android_pin_workflow_doc_test\.sh)$
+        pass_filenames: false
       - id: upgrade-entry-test
         name: an upgrade entry for each breaking commit tests
         entry: bash .github/upgrade_entry_test.sh
@@ -447,4 +453,10 @@ repos:
         entry: bash -c 'set -eu; t=rules_flutter/flutter/private/android_model/testing/DebugKeyTest.java; d=rules_flutter/docs/android-model.md; rc=0; for a in SHA-1 SHA-256; do f="$(sed -n "s/.*{\"$a\", \"\([0-9A-F:]*\)\"}.*/\1/p" "$t")"; [ -n "$f" ] || { echo "$t pins no $a"; exit 1; }; grep -qF "| $a | \`$f\` |" "$d" || { echo "$d lacks the row | $a | \`$f\` | (the $a of the checked-in debug key, which $t pins)"; rc=1; }; done; exit $rc'
         language: system
         files: ^rules_flutter/(docs/android-model\.md|flutter/private/android_model/testing/DebugKeyTest\.java)$
+        pass_filenames: false
+      - id: android-outputs-doc-test
+        name: android model hosts and output files table against rules and CI
+        entry: python3 -I docs/android_outputs_doc_test.py
+        language: system
+        files: ^(docs/android_outputs_doc_test\.py|rules_flutter/(README\.md|docs/android-model\.md|flutter/private/android_model/(extension|rules|targets)\.bzl|flutter/private/android_model/tools/Sign\.java|e2e/hello_world/BUILD\.bazel))$
         pass_filenames: false

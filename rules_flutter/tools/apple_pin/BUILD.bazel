@@ -18,6 +18,8 @@ filegroup(
 _SRCS = glob(["lib/**/*.dart"])
 
 _DEPS = [
+    "//flutter/private/tools:stock_flutter",
+    "@rules_dart//dart/runfiles",
     "@tool_deps//:args",
     "@tool_deps//:crypto",
     "@tool_deps//:path",

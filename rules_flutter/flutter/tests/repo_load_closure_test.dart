@@ -355,4 +355,25 @@ void main() {
           'found $forbidden (full closure: ${result.files})',
     );
   });
+
+  test('maven_artifact.bzl closure is maven.bzl and download.bzl only', () {
+    const _BzlFile entry = (
+      repo: 'rules_flutter',
+      pkg: 'flutter/private/android_model',
+      file: 'maven_artifact.bzl',
+    );
+    final _ClosureResult result = _transitiveClosure(roots, entry);
+    expect(
+      result.missing,
+      isEmpty,
+      reason: 'Missing files in maven_artifact.bzl closure: ${result.missing}',
+    );
+    // An edit of any other file (extension.bzl, names.bzl, sdk_lines.bzl,
+    // yaml.bzl) would fetch every Maven artifact of an Android app again.
+    expect(
+      result.files.map((path) => path.split('/').last).toSet(),
+      equals(const {'maven_artifact.bzl', 'maven.bzl', 'download.bzl'}),
+      reason: 'full closure: ${result.files}',
+    );
+  });
 }

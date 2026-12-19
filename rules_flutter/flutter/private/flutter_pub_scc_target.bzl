@@ -12,6 +12,9 @@ and a member target, reached through its `library`, is that module.
 
 load("@rules_dart//dart:providers.bzl", "DartInfo", "DartKernelInfo")
 load("@rules_dart//dart:utils.bzl", "dart_analyzable_info")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/internal:utils.bzl", "DartEnvKeysInfo")
 load("//flutter:providers.bzl", "FlutterInfo")
 load("//flutter/private:flutter_info.bzl", "flutter_info", "flutter_info_forward_aspect")
 load("//flutter/private:flutter_library.bzl", "SKY_ENGINE_ATTR")
@@ -36,6 +39,8 @@ def _flutter_pub_scc_member_target_impl(ctx):
     ]
     if DartKernelInfo in ctx.attr.library:
         providers.append(ctx.attr.library[DartKernelInfo])
+    if DartEnvKeysInfo in ctx.attr.library:
+        providers.append(ctx.attr.library[DartEnvKeysInfo])
     return providers
 
 flutter_pub_scc_member_target = rule(

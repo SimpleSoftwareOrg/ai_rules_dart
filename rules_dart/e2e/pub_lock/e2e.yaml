@@ -3,3 +3,18 @@ commands:
   - name: test
     run: bazel test --test_output=errors //...
     min_tests_executed: 1
+  - name: stale_lock_refused
+    run: bazel build --nobuild --lockfile_mode=error //...
+    replace_in_files:
+      pubspec.lock:
+        - find: "      name: collection\n      sha256: \"2f5709ae4d3d59dd8f7cd309b4e023046b57d8a6c82130785d2b0e5868084e76\"\n      url: \"https://pub.dev\"\n    source: hosted\n    version: \"1.19.1\""
+          replace: "      name: collection\n      sha256: \"a1ace0a119f20aabc852d165077c036cd864315bd99b7eaa10a60100341941bf\"\n      url: \"https://pub.dev\"\n    source: hosted\n    version: \"1.19.0\""
+    expect:
+      non_zero: true
+      output_contains:
+        - "MODULE.bazel.lock is no longer up-to-date"
+        - "bazel mod deps --lockfile_mode=update"
+  - name: repair_lock
+    run: bazel mod deps --lockfile_mode=update
+  - name: build_with_error_mode
+    run: bazel build --nobuild --lockfile_mode=error //...

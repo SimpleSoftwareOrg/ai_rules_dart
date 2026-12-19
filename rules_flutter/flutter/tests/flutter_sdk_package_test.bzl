@@ -198,6 +198,31 @@ def _clean_sdk_constraints_read_as_before_test_impl(ctx):
 
     return unittest.end(env)
 
+def _sdk_spoke_emits_env_keys_when_enabled_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    flutter_content = make_flutter_sdk_build_content(
+        name = "flutter",
+        deps = ["meta"],
+        language_version = "3.11",
+        hub_name = "hub",
+        env_keys = True,
+    )
+    asserts.true(env, 'load(":env_keys.bzl", "ENV_KEYS")' in flutter_content, flutter_content)
+    asserts.true(env, "env_keys = ENV_KEYS," in flutter_content, flutter_content)
+
+    other_content = make_flutter_sdk_build_content(
+        name = "flutter_test",
+        deps = [],
+        language_version = "3.11",
+        hub_name = "hub",
+        env_keys = True,
+    )
+    asserts.true(env, 'load(":env_keys.bzl", "ENV_KEYS")' in other_content, other_content)
+    asserts.true(env, "env_keys = ENV_KEYS," in other_content, other_content)
+
+    return unittest.end(env)
+
 _derives_the_language_version_from_the_sdk_constraint_test = unittest.make(
     _derives_the_language_version_from_the_sdk_constraint_test_impl,
 )
@@ -222,6 +247,9 @@ _bare_number_sdk_constraint_is_refused_test = unittest.make(
 _clean_sdk_constraints_read_as_before_test = unittest.make(
     _clean_sdk_constraints_read_as_before_test_impl,
 )
+_sdk_spoke_emits_env_keys_when_enabled_test = unittest.make(
+    _sdk_spoke_emits_env_keys_when_enabled_test_impl,
+)
 
 def flutter_sdk_package_test_suite(name):
     small_unittest_suite(
@@ -234,4 +262,5 @@ def flutter_sdk_package_test_suite(name):
         _bad_string_sdk_constraint_is_refused_test,
         _bare_number_sdk_constraint_is_refused_test,
         _clean_sdk_constraints_read_as_before_test,
+        _sdk_spoke_emits_env_keys_when_enabled_test,
     )

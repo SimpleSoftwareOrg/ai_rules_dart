@@ -97,13 +97,18 @@ Future<int> _session(
       'name the app to build with --bazel-target=<label>, for example --bazel-target=//:app',
     );
   }
-  // Found before the build, so a missing tool fails at once; its version is checked after the
-  // build, which says what the rules use.
-  final tool = StockTool.find(
+  // Fail immediately before invoking Bazel if no stock Flutter candidate exists anywhere.
+  if (!hasAnyStockFlutterCandidate(
     flag: options.flutter,
     self: self,
     environment: environment,
-  );
+  )) {
+    throw UsageException(
+      'cannot find the stock `flutter` tool. Fetch the pinned SDK with:\n'
+      '  $fetchFlutterCommand\n'
+      'Or install Flutter, put it on PATH, set FLUTTER_ROOT, or pass --bazel-flutter=<path>.',
+    );
+  }
   final String? androidAbi =
       options.command == 'run' &&
           options.mode == Mode.debug &&
@@ -226,9 +231,20 @@ Future<int> _session(
     );
   }
   state.generators[target] = generators;
+  final tool = StockTool.find(
+    flag: options.flutter,
+    self: self,
+    environment: environment,
+    wantedVersion: app.flutterVersion,
+    allowMismatch: options.allowVersionMismatch,
+  );
   tool.checkVersion(
     app.flutterVersion,
     allowMismatch: options.allowVersionMismatch,
+  );
+  err.writeln(
+    'flutter_dev: using Flutter ${tool.version ?? 'unknown'} '
+    '(${tool.source.label}: ${tool.root})',
   );
 
   // 2. The files the stock tool and the IDE read: the app's packages, its `pub_packages`

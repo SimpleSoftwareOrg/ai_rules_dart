@@ -44,6 +44,7 @@ load("@rules_dart//dart/pub/internal:yaml.bzl", "lock_packages", "yaml_to_json",
 load("//flutter/internal:repositories.bzl", "flutter_register_toolchains")
 load("//flutter/private:artifact_urls.bzl", "source_strip_prefix")
 load("//flutter/private:flutter_assets_tool_repo.bzl", "flutter_assets_tool_repo")
+load("//flutter/private:flutter_cli_sdk_repo.bzl", "flutter_cli_sdk_repo")
 load("//flutter/private:flutter_l10n_repo.bzl", "register_l10n_repos")
 load("//flutter/private:flutter_pub_apple_swiftpm.bzl", "swiftpm_model_dep_packages", "swiftpm_model_hub_products", "swiftpm_model_product_deps", "swiftpm_model_reached_packages", "swiftpm_model_repo_name")
 load("//flutter/private:flutter_pub_apple_swiftpm_repo.bzl", "swiftpm_model_package")
@@ -74,7 +75,7 @@ load("//flutter/private:swiftpm_resolved.bzl", "check_swiftpm_config_present", "
 load("//flutter/private:swiftpm_swift_version.bzl", "flutter_swiftpm_checks", "flutter_swiftpm_host")
 load("//flutter/private:toolchain_selection.bzl", "select_toolchain_source")
 load("//flutter/private:tools_pin.bzl", "asset_tool_pin_json", "parse_tools_pin", "tools_pin_label_problem", "tools_pin_version_problem")
-load("//flutter/private:versions.bzl", "custom_engine_base_url", "custom_source_url", "flutter_source_sha256", "merge_custom_versions", "unknown_version_message")
+load("//flutter/private:versions.bzl", "FLUTTER_SDK_ARCHIVES", "custom_engine_base_url", "custom_source_url", "flutter_source_sha256", "merge_custom_versions", "unknown_version_message")
 load("//flutter/private/android_model:extension.bzl", _android_model = "android_model")
 load("//flutter/private/apple_model:extension.bzl", _apple_model = "apple_model")
 load("//flutter/private/swiftpm_model:validate.bzl", "check_model", "locked_plugin_versions", "plugin_version_problems")
@@ -1003,7 +1004,11 @@ def _emit_pub_hub(module_ctx, hub, plans, hook_settings, checks_by_model = {}, l
     # A downloaded version's SDK spokes all link into the toolchain's one
     # shared source extraction; a local SDK's symlink the package out of the
     # local tree.
-    declare_sdk_spokes(struct(hub_name = hub_name), sorted(hub.sdk_flutter.keys()), hub.toolchain_info)
+    declare_sdk_spokes(
+        struct(hub_name = hub_name, hub_packages = "@%s//:pub_packages.json" % hub_name),
+        sorted(hub.sdk_flutter.keys()),
+        hub.toolchain_info,
+    )
     _create_swiftpm_spokes(hub_name, pub_tag, module_ctx)
 
     pub_lock_hub(
@@ -1325,6 +1330,25 @@ def _toolchain_extension(module_ctx):
 
     registrations = _collect_registrations(module_ctx.modules)
     selected_info = _register_all_toolchains(module_ctx, registrations, merged, lock_flutter_constraints, version_pins)
+
+    default_cli = selected_info.get(_DEFAULT_NAME)
+    cli_version = default_cli.version if default_cli != None else ""
+    cli_local_path = default_cli.local_path if default_cli != None else ""
+    raw_archives = FLUTTER_SDK_ARCHIVES.get(cli_version, None) if cli_version and not cli_local_path else None
+    cli_archives = {
+        host: {"archive": entry.archive, "sha256": entry.sha256}
+        for host, entry in raw_archives.items()
+    } if raw_archives != None else {}
+    flutter_cli_sdk_repo(
+        name = "flutter_cli_sdk",
+        cli_info_json = json.encode({
+            "version": cli_version,
+            "local_path": cli_local_path,
+            "is_custom": bool(cli_version and not cli_local_path and raw_archives == None),
+            "archives": cli_archives,
+        }),
+        local_path = cli_local_path,
+    )
 
     # Collect user-supplied overlay roots from `flutter.plugin_overlays(...)`
     # tags. Each hub consults the root module's roots first, then its own

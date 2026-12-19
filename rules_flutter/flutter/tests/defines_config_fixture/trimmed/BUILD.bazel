@@ -1,0 +1,16 @@
+load("//flutter:defs.bzl", "flutter_library")
+
+package(default_visibility = ["//flutter/tests:__pkg__"])
+
+flutter_library(
+    name = "trimmed_lib",
+    package_name = "defines_config_trimmed",
+    srcs = ["lib/trimmed_lib.dart"],
+    env_keys = ["A"],
+    tags = ["manual"],
+)
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

@@ -42,3 +42,30 @@ String? pinnedSourceSha256(String versionsBzl, String version) {
     r'source_sha256\s*=\s*"([0-9a-f]{64})"',
   ).firstMatch(block.group(1)!)?.group(1);
 }
+
+/// The `host -> (archive, sha256)` entries pinned for [version] in `FLUTTER_SDK_ARCHIVES`.
+Map<String, ({String archive, String sha256})> pinnedSdkArchives(
+  String versionsBzl,
+  String version,
+) {
+  final RegExpMatch? start = RegExp(
+    r'^FLUTTER_SDK_ARCHIVES\s*=\s*\{',
+    multiLine: true,
+  ).firstMatch(versionsBzl);
+  if (start == null) return {};
+  final RegExpMatch? block = RegExp(
+    '^    "${RegExp.escape(version)}": \\{\n(.*?)^    \\},',
+    multiLine: true,
+    dotAll: true,
+  ).firstMatch(versionsBzl.substring(start.end));
+  if (block == null) return {};
+  final pattern = RegExp(
+    r'^\s*"([^"]+)":\s*struct\(\s*archive\s*=\s*"([^"]+)",\s*sha256\s*=\s*"([0-9a-f]{64})",?\s*\),',
+    multiLine: true,
+    dotAll: true,
+  );
+  return {
+    for (final m in pattern.allMatches(block.group(1)!))
+      m.group(1)!: (archive: m.group(2)!, sha256: m.group(3)!),
+  };
+}

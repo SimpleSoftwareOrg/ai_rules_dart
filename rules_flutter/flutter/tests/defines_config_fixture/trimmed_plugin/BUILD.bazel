@@ -1,0 +1,17 @@
+load("//flutter:defs.bzl", "flutter_plugin")
+
+package(default_visibility = ["//flutter/tests:__pkg__"])
+
+flutter_plugin(
+    name = "trimmed_plugin",
+    package_name = "defines_config_trimmed_plugin",
+    srcs = ["lib/trimmed_plugin.dart"],
+    env_keys = [],
+    native_deps = ["//flutter/tests/defines_config_fixture:native"],
+    tags = ["manual"],
+)
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

@@ -36,8 +36,19 @@ class CoverageSession {
 
   /// Starts collecting from [vm], which must have been started with
   /// [CoverageConfig.vmFlags].
-  factory CoverageSession.attach(CoverageConfig config, Process vm) {
-    return CoverageSession._(config, _collect(config, vm));
+  ///
+  /// When [runnerIsRoot] is true (`package:test`'s runner is the VM's root
+  /// isolate named `'main'`), the runner's isolate group is excluded from
+  /// coverage collection so only the spawned suite group(s) are collected.
+  factory CoverageSession.attach(
+    CoverageConfig config,
+    Process vm, {
+    bool runnerIsRoot = false,
+  }) {
+    return CoverageSession._(
+      config,
+      _collect(config, vm, runnerIsRoot: runnerIsRoot),
+    );
   }
 
   final CoverageConfig _config;
@@ -100,16 +111,25 @@ class CoverageSession {
 
 /// Collects from [vm]; if that fails, kills it, since a VM paused at exit
 /// would otherwise wait for a collector that is gone until Bazel's timeout.
-Future<_Collected> _collect(CoverageConfig config, Process vm) async {
-  final _Collected collected = await _collectFrom(config, vm.exitCode);
+Future<_Collected> _collect(
+  CoverageConfig config,
+  Process vm, {
+  required bool runnerIsRoot,
+}) async {
+  final _Collected collected = await _collectFrom(
+    config,
+    vm.exitCode,
+    runnerIsRoot: runnerIsRoot,
+  );
   if (collected.hitMaps == null) vm.kill();
   return collected;
 }
 
 Future<_Collected> _collectFrom(
   CoverageConfig config,
-  Future<int> exited,
-) async {
+  Future<int> exited, {
+  required bool runnerIsRoot,
+}) async {
   try {
     final CoverageInputs inputs = readCoverageInputs(config);
     final Set<String> scope = collectionScope(inputs);
@@ -126,6 +146,7 @@ Future<_Collected> _collectFrom(
           final Set<String>? manifest = inputs.manifest;
           return manifest == null || manifest.contains(resolved);
         },
+        runnerIsRoot: runnerIsRoot,
       );
       return (
         hitMaps: collected.hitMaps,
@@ -161,6 +182,7 @@ Future<ServiceCoverage> collectCoverageFromService(
   VmService service, {
   Set<String> scopedPackages = const <String>{},
   bool Function(String scriptUri)? includeScript,
+  bool runnerIsRoot = false,
 }) async {
   final hitMaps = <String, HitMap>{};
   final problems = <String>[];
@@ -178,7 +200,7 @@ Future<ServiceCoverage> collectCoverageFromService(
       isolatesCollected++;
       hitMaps.merge(groupHits);
     }
-  });
+  }, runnerIsRoot: runnerIsRoot);
 
   return (
     hitMaps: hitMaps,
@@ -519,18 +541,29 @@ Future<Map<String, HitMap>?> _collectIsolateGroup(
 Future<void> _waitForIsolatesAndCollect(
   VmService service,
   List<String> problems,
-  Future<void> Function(String isolateId) onCollect,
-) async {
+  Future<void> Function(String isolateId) onCollect, {
+  bool runnerIsRoot = false,
+}) async {
   final groups = <String, _IsolateGroupState>{};
   final pendingCollections = <Future<void>>{};
   var numIsolates = 0;
   var finishedListening = false;
   IsolateRef? mainIsolate;
   var hasMainIsolate = false;
+  String? runnerGroupId;
   final done = Completer<void>();
 
+  String groupIdOf(IsolateRef ref) {
+    final String? groupId = ref.isolateGroupId;
+    if (groupId != null && groupId.isNotEmpty) return groupId;
+    return ref.id ?? '';
+  }
+
+  bool isRunnerGroup(String groupId) =>
+      runnerIsRoot && runnerGroupId != null && groupId == runnerGroupId;
+
   _IsolateGroupState groupOf(IsolateRef ref) =>
-      groups[ref.isolateGroupId ?? ref.id ?? ''] ??= _IsolateGroupState();
+      groups[groupIdOf(ref)] ??= _IsolateGroupState();
 
   void onStart(IsolateRef ref) {
     if (finishedListening) return;
@@ -539,11 +572,13 @@ Future<void> _waitForIsolatesAndCollect(
     if (!hasMainIsolate && ref.name == 'main') {
       mainIsolate = ref;
       hasMainIsolate = true;
+      runnerGroupId = groupIdOf(ref);
     }
   }
 
   Future<void> onPause(IsolateRef ref) async {
     if (finishedListening) return;
+    final String groupId = groupIdOf(ref);
     final _IsolateGroupState group = groupOf(ref)..pause(ref);
     if (ref.id == mainIsolate?.id) {
       if (!done.isCompleted) done.complete();
@@ -553,7 +588,7 @@ Future<void> _waitForIsolatesAndCollect(
     if (isLastInGroup) group.collected = true;
     Future<void>? task;
     try {
-      if (isLastInGroup && ref.id != null) {
+      if (isLastInGroup && !isRunnerGroup(groupId) && ref.id != null) {
         task = onCollect(ref.id!);
         pendingCollections.add(task);
         await task;
@@ -575,9 +610,13 @@ Future<void> _waitForIsolatesAndCollect(
 
   void onExit(IsolateRef ref) {
     if (finishedListening) return;
+    final String groupId = groupIdOf(ref);
     final _IsolateGroupState group = groupOf(ref)..exit(ref);
     numIsolates--;
-    if (group.running.isEmpty && group.paused.isEmpty && !group.collected) {
+    if (group.running.isEmpty &&
+        group.paused.isEmpty &&
+        !group.collected &&
+        !isRunnerGroup(groupId)) {
       problems.add(
         'ERROR: An isolate exited without pausing, causing coverage data to be '
         'lost for group ${ref.isolateGroupId ?? ref.id}.',
@@ -658,8 +697,10 @@ Future<void> _waitForIsolatesAndCollect(
 
     final VM vm = await service.getVM();
     final List<IsolateRef> isolates = vm.isolates ?? const <IsolateRef>[];
+    // Register all live isolates first so `mainIsolate` and `runnerGroupId`
+    // are known before any isolate's `PauseExit` is handled.
+    isolates.forEach(handleStart);
     for (final ref in isolates) {
-      handleStart(ref);
       final String? id = ref.id;
       if (id == null) continue;
       try {
@@ -680,7 +721,9 @@ Future<void> _waitForIsolatesAndCollect(
     finishedListening = true;
 
     final List<Future<void>> tasks = pendingCollections.toList();
-    for (final _IsolateGroupState group in groups.values) {
+    for (final MapEntry<String, _IsolateGroupState> entry in groups.entries) {
+      if (isRunnerGroup(entry.key)) continue;
+      final _IsolateGroupState group = entry.value;
       if (!group.collected) {
         group.collected = true;
         final IsolateRef? iso =

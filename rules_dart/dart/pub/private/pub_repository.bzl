@@ -1,6 +1,7 @@
 """Repository rule for downloading a single pub.dev package."""
 
 load("//dart/pub/private:build_content.bzl", "PACKAGE_FILES_ATTR_DOC", "make_dart_library_build_content")
+load("//dart/pub/private:env_scan.bzl", "dep_env_bzl_labels", "make_spoke_env_keys_bzl", "scan_lib_env_keys")
 load("//dart/pub/private:language_version.bzl", "derive_language_version")
 load("//dart/pub/private:pinned_sources.bzl", "pinned_source_error")
 load("//dart/pub/private:pub_hooks.bzl", "hook_attrs_block")
@@ -72,11 +73,18 @@ def _pub_package_impl(ctx):
     sdk_constraint = pubspec_sdk_constraint(pubspec)
     language_version = derive_language_version(sdk_constraint)
 
+    dep_labels = ["@{dep}".format(dep = dep) for dep in ctx.attr.deps]
+    own_env_keys = scan_lib_env_keys(ctx)
+    ctx.file("env_keys.bzl", make_spoke_env_keys_bzl(
+        own_env_keys,
+        dep_env_bzl_labels(dep_labels),
+    ))
+
     # Generate BUILD.bazel with a dart_library target. `deps` here names sibling
     # repositories, whose default target carries the repo's own name.
     build_content = make_dart_library_build_content(
         name = ctx.attr.package_name,
-        deps = ["@{dep}".format(dep = dep) for dep in ctx.attr.deps],
+        deps = dep_labels,
         language_version = language_version,
         version = ctx.attr.version,
         package_files = ctx.attr.package_files,
@@ -87,6 +95,7 @@ def _pub_package_impl(ctx):
             link_hook = ctx.path("hook/link.dart").exists,
             settings = None,
         ),
+        env_keys = True,
     )
 
     ctx.file("BUILD.bazel", build_content)

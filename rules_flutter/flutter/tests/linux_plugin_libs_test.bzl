@@ -99,6 +99,50 @@ def _build_gen_linux_plugin_content_test_impl(ctx):
     asserts.false(env, "LINUX_PKG_CONFIG" in plain, plain)
     asserts.true(env, "unsupported = [" in plain, plain)
     asserts.true(env, '"missing libmissing-1",' in plain, plain)
+    asserts.true(env, '    includes = ["linux/include"],\n' in plain, plain)
+
+    drop_content = make_flutter_plugin_build_content(
+        name = "desktop_drop",
+        deps = [],
+        language_version = "3.4",
+        plugin_platforms_json = '{"linux": {"pluginClass": "DesktopDropPlugin"}}',
+        apple_macos_srcs_dirs = [],
+        apple_ios_srcs_dirs = [],
+        apple_macos_include_dirs = [],
+        apple_ios_include_dirs = [],
+        apple_macos_privacy_manifests = [],
+        apple_ios_privacy_manifests = [],
+        linux_src_dir = "linux",
+        windows_src_dir = "",
+        linux_outside_srcs = ["src/desktop_drop_ffi.cc"],
+        linux_outside_hdr_dirs = ["src"],
+        linux_extra_includes = ["src"],
+    )
+    asserts.true(env, '"src/desktop_drop_ffi.cc",' in drop_content, drop_content)
+    asserts.true(env, '"src/**/*.h",' in drop_content, drop_content)
+    asserts.true(env, 'includes = ["linux/include", "src"],' in drop_content, drop_content)
+
+    cmake_only = make_flutter_plugin_build_content(
+        name = "cmake_only",
+        deps = [],
+        language_version = "3.4",
+        plugin_platforms_json = '{"linux": {"pluginClass": "CmakeOnlyPlugin"}}',
+        apple_macos_srcs_dirs = [],
+        apple_ios_srcs_dirs = [],
+        apple_macos_include_dirs = [],
+        apple_ios_include_dirs = [],
+        apple_macos_privacy_manifests = [],
+        apple_ios_privacy_manifests = [],
+        linux_src_dir = "",
+        windows_src_dir = "",
+        linux_outside_srcs = ["src/only.cc"],
+        linux_outside_hdr_dirs = ["src"],
+        linux_extra_includes = ["src"],
+    )
+    asserts.true(env, 'load("@rules_flutter//flutter:linux.bzl", "flutter_linux_plugin_library")' in cmake_only, cmake_only)
+    asserts.true(env, '":cmake_only_linux",' in cmake_only, cmake_only)
+    asserts.true(env, 'srcs = [\n        "src/only.cc",\n    ],' in cmake_only, cmake_only)
+    asserts.true(env, 'includes = ["linux/include", "src"],' in cmake_only, cmake_only)
     return unittest.end(env)
 
 def _scc_gen_linux_plugin_content_test_impl(ctx):
@@ -188,6 +232,33 @@ def _passes_analysis_test_impl(ctx):
     env = analysistest.begin(ctx)
     return analysistest.end(env)
 
+def _drop_linux_runner_wires_outside_srcs_and_includes_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    actions = analysistest.target_actions(env)
+    compile_argv = []
+    compile_inputs = []
+    for action in actions:
+        if action.mnemonic == "CppCompile":
+            compile_argv.extend(action.argv or [])
+            compile_inputs.extend([f.short_path for f in action.inputs.to_list()])
+    joined_compile = " ".join(compile_argv)
+    asserts.true(
+        env,
+        "-Iflutter/tests/linux_plugin_fixture/drop_plugin/src" in joined_compile,
+        "Expected outside -I.../drop_plugin/src in compile argv: %s" % joined_compile,
+    )
+    asserts.true(
+        env,
+        any(["drop_plugin/src/desktop_drop_ffi.cc" in p for p in compile_inputs]),
+        "Expected outside src/desktop_drop_ffi.cc in compile inputs: %r" % compile_inputs,
+    )
+    asserts.true(
+        env,
+        any(["drop_plugin/src/cmake_only_ffi.cc" in p for p in compile_inputs]),
+        "Expected CMake-only src/cmake_only_ffi.cc in compile inputs: %r" % compile_inputs,
+    )
+    return analysistest.end(env)
+
 def _linux_runner_unsupported_fails_test_impl(ctx):
     env = analysistest.begin(ctx)
     asserts.expect_failure(env, "unmapped_linux_pkg")
@@ -195,6 +266,10 @@ def _linux_runner_unsupported_fails_test_impl(ctx):
     asserts.expect_failure(env, "flutter.linux_pkg_config")
     return analysistest.end(env)
 
+_drop_linux_runner_wires_outside_srcs_and_includes_test = analysistest.make(
+    _drop_linux_runner_wires_outside_srcs_and_includes_test_impl,
+    config_settings = _LINUX_X64,
+)
 _build_gen_linux_plugin_content_test = unittest.make(_build_gen_linux_plugin_content_test_impl)
 _scc_gen_linux_plugin_content_test = unittest.make(_scc_gen_linux_plugin_content_test_impl)
 _validate_linux_deb_downloads_test = unittest.make(_validate_linux_deb_downloads_test_impl)
@@ -320,12 +395,19 @@ def linux_plugin_libs_test_suite(name):
         target_under_test = "//flutter/tests/linux_plugin_fixture/plugin:sysroot_probe_bin",
     )
 
+    _drop_linux_runner_wires_outside_srcs_and_includes_test(
+        name = name + "_drop_runner_wires_outside",
+        target_compatible_with = ["@platforms//os:linux"],
+        target_under_test = "//flutter/tests/linux_plugin_fixture:drop_linux_runner",
+    )
+
     native.test_suite(
         name = name,
         tests = [
             ":" + unittest_suite_name,
             ":" + name + "_cc_info_carrier",
             ":" + name + "_runner_wires_deps",
+            ":" + name + "_drop_runner_wires_outside",
             ":" + name + "_android_drops_linux_libs",
             ":" + name + "_flutter_test_linux_passes",
             ":" + name + "_app_android_passes",
