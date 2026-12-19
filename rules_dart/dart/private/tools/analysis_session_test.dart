@@ -179,7 +179,12 @@ void main() {
 
   /// Writes [text] as package `dep`'s library in [dep], and [extra], if
   /// any, as a second, and summarizes them to `dep.sum` there.
-  Future<void> summarizeDep(Directory dep, String text, {String? extra}) async {
+  Future<void> summarizeDep(
+    Directory dep,
+    String text, {
+    String? extra,
+    String packageName = 'dep',
+  }) async {
     File(p.join(dep.path, 'lib', 'd.dart'))
       ..parent.createSync(recursive: true)
       ..writeAsStringSync(text);
@@ -191,7 +196,7 @@ void main() {
         'configVersion': 2,
         'packages': [
           {
-            'name': 'dep',
+            'name': packageName,
             'rootUri': p.toUri(dep.path).toString(),
             'packageUri': 'lib/',
             'languageVersion': '3.0',
@@ -212,12 +217,12 @@ void main() {
         '--source',
         p.join(dep.path, 'lib', 'd.dart'),
         '--uri',
-        'package:dep/d.dart',
+        'package:$packageName/d.dart',
         if (extra != null) ...[
           '--source',
           p.join(dep.path, 'lib', 'e.dart'),
           '--uri',
-          'package:dep/e.dart',
+          'package:$packageName/e.dart',
         ],
         '--out',
         p.join(dep.path, 'dep.sum'),
@@ -1107,6 +1112,98 @@ void main() {
     // (+1 -> 2 total).
     expect(spy1.readCount(depSumPath), 4);
     expect(spy1.readCount(sdkSummary.path), 2);
+  });
+
+  test('analyze and summarize with unusedOut read each dependency summary and SDK once per request', () async {
+    final depUsed = Directory(p.join(tmp.path, 'once_unused_used_dep'))
+      ..createSync(recursive: true);
+    final depUnused = Directory(p.join(tmp.path, 'once_unused_idle_dep'))
+      ..createSync(recursive: true);
+    final String usedSum = p.join(depUsed.path, 'dep.sum');
+    final String unusedSum = p.join(depUnused.path, 'dep.sum');
+    await summarizeDep(depUsed, 'int answer() => 42;\n');
+    await summarizeDep(
+      depUnused,
+      'int unusedFn() => 7;\n',
+      packageName: 'unused_dep',
+    );
+
+    // 1. Sessionless `analyze` with `--unused-inputs-out`: each summary and
+    // the SDK summary must be read exactly once.
+    final String analyzeUnusedOut = p.join(tmp.path, 'once_analyze.unused');
+    final _Target analyzeTarget = target('once_analyze_target')
+      ..files['u.dart'] =
+          "import 'package:dep/d.dart';\nint use() => answer();\n"
+      ..summaries.addAll([usedSum, unusedSum])
+      ..unusedOut = analyzeUnusedOut;
+    final spyAnalyze = _SessionCountingProvider(
+      PhysicalResourceProvider.INSTANCE,
+    );
+    final _Run analyzeRun = await run(
+      analyzeTarget,
+      resourceProvider: spyAnalyze,
+    );
+    expect(analyzeRun.code, 0, reason: analyzeRun.printed);
+    expect(spyAnalyze.readCount(usedSum), 1);
+    expect(spyAnalyze.readCount(unusedSum), 1);
+    expect(spyAnalyze.readCount(sdkSummary.path), 1);
+    expect(File(analyzeUnusedOut).readAsStringSync().trim(), unusedSum);
+
+    // 2. `summarize` with `--unused-inputs-out`: each summary and the SDK
+    // summary must be read exactly once across open, link, and unused-inputs.
+    final sumDir = Directory(p.join(tmp.path, 'once_summarize_user'))
+      ..createSync(recursive: true);
+    final String libDir = p.join(sumDir.path, 'lib');
+    Directory(libDir).createSync(recursive: true);
+    final String src = p.join(libDir, 'u.dart');
+    File(src).writeAsStringSync(
+      "import 'package:dep/d.dart';\nint use() => answer();\n",
+    );
+    final String packagesJson = p.join(sumDir.path, 'package_config.json');
+    File(packagesJson).writeAsStringSync('''
+{
+  "configVersion": 2,
+  "packages": [
+    {"name": "user_pkg", "rootUri": ".", "packageUri": "lib/"},
+    {"name": "dep", "rootUri": "../once_unused_used_dep", "packageUri": "lib/"}
+  ]
+}
+''');
+    final String outSum = p.join(sumDir.path, 'out.sum');
+    final String sumUnusedOut = p.join(sumDir.path, 'out.unused');
+    final spySum = _SessionCountingProvider(PhysicalResourceProvider.INSTANCE);
+    final sumOutBuf = StringBuffer();
+    final int sumCode = await runSingleRequest(
+      [
+        'summarize',
+        '--sdk',
+        _sdkDir.path,
+        '--sdk-summary',
+        sdkSummary.path,
+        '--packages',
+        packagesJson,
+        '--source',
+        src,
+        '--uri',
+        'package:user_pkg/u.dart',
+        '--summary',
+        usedSum,
+        '--summary',
+        unusedSum,
+        '--unused-inputs-out',
+        sumUnusedOut,
+        '--out',
+        outSum,
+      ],
+      outSink: sumOutBuf,
+      errSink: sumOutBuf,
+      resourceProvider: spySum,
+    );
+    expect(sumCode, 0, reason: '$sumOutBuf');
+    expect(spySum.readCount(usedSum), 1);
+    expect(spySum.readCount(unusedSum), 1);
+    expect(spySum.readCount(sdkSummary.path), 1);
+    expect(File(sumUnusedOut).readAsStringSync().trim(), unusedSum);
   });
 
   test(
