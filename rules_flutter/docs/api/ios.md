@@ -378,7 +378,9 @@ Discovers runner files from the conventional `ios/Runner/` directory
 internal targets automatically.
 
 Prerequisites — the package must contain:
-    - `ios/Runner/*.swift` (AppDelegate, SceneDelegate, etc.)
+    - `ios/Runner/**/*.swift` (AppDelegate, SceneDelegate, etc.; `.m`, `.mm`,
+      `.c`, `.h`, and `Runner-Bridging-Header.h` under `ios/Runner/` are
+      also compiled automatically)
 Generate these with: `flutter create --platforms=ios .`
 
 The app's Flutter flavor is the one its `application` was declared with:
@@ -431,7 +433,7 @@ service list is preserved.
 | `runner_resources` | No | `None` | The Runner files Xcode copies into the app besides code, plists and the asset catalog. `None` (the default) takes what `ios/Runner` has of `*.lproj/*.strings`, `*.lproj/*.stringsdict`, `*.xcstrings`, `PrivacyInfo.xcprivacy` and `GoogleService-Info.plist`, and warns at load time about other files in a `*.lproj` folder or another sub folder (not the asset catalog, `AppIcon.icon` or `.xcconfig` files). A list takes exactly those files (`[]`: none), such as one `GoogleService-Info.plist` per flavor. `.lproj` folders stay folders; the other files go to the app root. A discovered file is left out when a string in `resources` names a file for the same place in the bundle (the same name, in the same `.lproj` folder), with a warning, so an older BUILD file that lists `ios/config/prod/GoogleService-Info.plist` keeps working. The macro cannot see the files behind a label or a `select()` in `resources`: the same file twice is bundled once, two different files for one place fail the build in rules_apple ("Multiple files would be placed at ..."); set `runner_resources = []` then. |
 | `resources` | No | `[]` | Extra resources. Main.storyboard is wired separately, through the runner library, so that ibtool resolves its classes against the runner's module. Resources passed here are compiled against the app target's name instead, which is not a module any target produces — so a storyboard listed here cannot reference the runner's Swift classes (an `@objc` class name works regardless). |
 | `runner_deps` | No | `[]` | Extra `swift_library` labels to link into the runner, so the runner's sources can `import` them and the binary carries their code. Added to the generated `__<name>_runner` library's `deps`; `deps` itself is the macro's and cannot be passed through **kwargs. For App Intents, pass the library here *and* to rules_apple's `app_intents` (which passes through **kwargs): `app_intents` only extracts the metadata, it does not link. |
-| `srcs` | No | `None` | Override conventional `ios/Runner/*.swift` runner sources. |
+| `srcs` | No | `None` | Override conventional `ios/Runner/**/*.swift` runner sources (also disables automatic Objective-C/bridging discovery under `ios/Runner/`). |
 | `engine` | No | `None` | Override default `@flutter_ios_engine//:engine` target. |
 | `exclude_plugins` | No | `[]` | Plugin module names to leave out of the app: their native libraries are not compiled, not linked and not registered. A name that is not a native iOS plugin of the application is an error, listing the valid names. iOS-only: the Android, Linux, macOS and Windows registrants always register every collected native plugin. It only edits a registrant the macro generates, so combining it with `generated_registrant = False` is an analysis error naming both. |
 | `runner_provided_plugins` | No | `[]` | Pub package names of plugins whose native code the runner provides itself, from its own CocoaPods for example, in `runner_deps` or `additional_deps`. Their Apple plugin libraries from the pub hub are neither built nor linked; the registrant still registers them. A name that is no iOS plugin library of the application is an error, listing the valid names. |

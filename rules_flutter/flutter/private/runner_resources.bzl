@@ -124,11 +124,10 @@ def _sub_folder_warnings(runner_dir, files, given_paths, given_places, used):
         )
     if sources:
         warnings.append(
-            ("%s %s not compiled: only %s/*.swift is. Pass the runner's sources in `srcs` to compile " +
-             "them.%s") % (
+            ("%s %s not compiled: pass Swift files in `srcs` or Objective-C/C++ targets in " +
+             "`runner_deps` to compile them.%s") % (
                 ", ".join(sorted(sources)),
                 "is" if len(sources) == 1 else "are",
-                runner_dir,
                 note,
             ),
         )

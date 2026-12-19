@@ -1,0 +1,105 @@
+load("@rules_dart//dart:defs.bzl", "dart_test")
+load("//flutter:ios.bzl", "flutter_ios_app")
+load("//flutter:macos.bzl", "flutter_macos_app")
+load("//flutter/tests:apple_bundling.bzl", "fake_application")
+load(
+    "//flutter/tests:apple_runner_sources_test.bzl",
+    "declare_fixture_wiring_test",
+    "runner_objc_support_action_test",
+)
+
+package(default_visibility = ["//flutter/tests:__pkg__"])
+
+fake_application(
+    name = "fake_app",
+    debug = False,
+    macho_aot = True,
+    tags = ["manual"],
+)
+
+flutter_ios_app(
+    name = "ios_discovered",
+    application = ":fake_app",
+    bundle_id = "com.example.runner.ios.discovered",
+    entitlements = False,
+    tags = ["manual"],
+)
+
+flutter_ios_app(
+    name = "ios_explicit_srcs",
+    srcs = ["ios/Runner/AppDelegate.swift"],
+    application = ":fake_app",
+    bundle_id = "com.example.runner.ios.explicit",
+    entitlements = False,
+    tags = ["manual"],
+)
+
+flutter_macos_app(
+    name = "macos_discovered",
+    application = ":fake_app",
+    bundle_id = "com.example.runner.macos.discovered",
+    tags = ["manual"],
+)
+
+declare_fixture_wiring_test(name = "wiring_test")
+
+runner_objc_support_action_test(
+    name = "ios_objc_support_action_test",
+    expected_input_basenames = [
+        "Extra.mm",
+        "Helper.m",
+        "Math.c",
+        "Math.h",
+        "Runner-Bridging-Header.h",
+    ],
+    expected_output_basename = "GeneratedPluginRegistrant.h",
+    target_under_test = ":__ios_discovered_runner_objc_support",
+)
+
+runner_objc_support_action_test(
+    name = "macos_objc_support_action_test",
+    expected_input_basenames = [
+        "NativeHelper.h",
+        "NativeHelper.m",
+        "Runner-Bridging-Header.h",
+    ],
+    expected_output_basename = "GeneratedPluginRegistrant.h",
+    target_under_test = ":__macos_discovered_runner_objc_support",
+)
+
+dart_test(
+    name = "verify_runner_objc_test",
+    size = "small",
+    data = [
+        ":__ios_discovered_runner_objc_support",
+        "//flutter/tests/apple_runner_sources_fixture/bad_swift_import:ios/Runner/Bad.m",
+        "//flutter/tests/apple_runner_sources_fixture/bad_swift_import:ios/Runner/BadOther.mm",
+        "//flutter/tests/apple_runner_sources_fixture/template_only:registrant_header_for_test",
+    ],
+    env = {
+        "BAD_M": "$(rlocationpath //flutter/tests/apple_runner_sources_fixture/bad_swift_import:ios/Runner/Bad.m)",
+        "BAD_OTHER_MM": "$(rlocationpath //flutter/tests/apple_runner_sources_fixture/bad_swift_import:ios/Runner/BadOther.mm)",
+        "IOS_DISCOVERED_REGISTRANT_H": "$(rlocationpath :__ios_discovered_runner_objc_support)",
+        "TEMPLATE_ONLY_REGISTRANT_H": "$(rlocationpath //flutter/tests/apple_runner_sources_fixture/template_only:registrant_header_for_test)",
+    },
+    main = "verify_runner_objc_test.dart",
+    deps = [
+        "@rules_dart//dart/runfiles",
+        "@tool_deps//:test",
+    ],
+)
+
+test_suite(
+    name = "all_tests",
+    tests = [
+        ":ios_objc_support_action_test",
+        ":macos_objc_support_action_test",
+        ":verify_runner_objc_test",
+        ":wiring_test",
+    ],
+)
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)
