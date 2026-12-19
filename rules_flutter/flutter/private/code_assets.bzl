@@ -12,18 +12,30 @@ types. This replaces the asset bundle step flutter_tools runs
 
 How the manifest names a bundled library is flutter_tools': the bare file
 name on Android, Linux, Windows and macOS (the loader finds it beside the app's
-other libraries), `<name>.framework/<name>` on iOS, and the path in runfiles
-relative to the project directory for a `flutter_test`, which runs there out
-of Bazel's runfiles.
+other libraries; on macOS in `Contents/Frameworks`, which the runner's
+`@executable_path/../Frameworks` rpath names, where flutter_tools wraps each
+in a framework instead), `<name>.framework/<name>` on iOS, and the path in
+runfiles relative to the project directory for a `flutter_test`, which runs
+there out of Bazel's runfiles.
 """
 
-load("@rules_dart//dart:utils.bzl", "APPLE_HOOK_OSES", "HOOK_TARGET_ATTRS", "NATIVE_ASSETS_APP_ATTRS", "collect_native_assets", "hook_target", "native_assets_manifest")
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/internal:utils.bzl", "HOOK_TARGET_ATTRS", "NATIVE_ASSETS_APP_ATTRS", "collect_native_assets", "hook_target", "native_assets_manifest")
 load("//flutter/private:flutter_info.bzl", "flutter_infos_of")
 
 visibility(["//flutter/..."])
 
 # What a rule that writes the manifest adds to its `attrs`.
 FLUTTER_CODE_ASSETS_ATTRS = NATIVE_ASSETS_APP_ATTRS | HOOK_TARGET_ATTRS
+
+# The OSes whose app embeds each `dart_code_asset` library of the closure as
+# a File (an iOS framework of its own, through rules_apple's framework
+# import) beside the bundle directory of the libraries build hooks built. A
+# hook's libraries are named only when it runs, so `flutter_ios_native_frameworks`
+# wraps each file of that directory in a framework in its action. A macOS app
+# takes the bundle directory alone, as Linux does, and
+# `flutter_macos_native_libs` copies its files into `Contents/Frameworks`.
+_LIBRARIES_AS_FILES_OSES = ("ios",)
 
 # As the Flutter tool writes a manifest with no assets.
 _EMPTY_MANIFEST = json.encode({"format-version": [1, 0, 0], "native-assets": {}})
@@ -76,18 +88,27 @@ def flutter_code_assets(ctx, runfiles = False, runfiles_cwd = ""):
         the manifest names each library relative to it.
 
     Returns:
-      `struct(manifest, bundled, any, data_assets)`: the manifest File; a
-      list holding the bundle directory (empty when nothing is bundled), or
-      on macOS and iOS the code-asset libraries themselves;
-      whether the closure has any code assets (a debug entry module embeds
-      the manifest only then); and the closure's `flutter_data_asset`s.
+      `struct(manifest, bundled, bundled_code_assets, any, data_assets)`: the
+      manifest File; a list holding the bundle directory (empty when nothing
+      is bundled), or on iOS the `dart_code_asset` libraries themselves and
+      the bundle directory of the libraries build hooks built; the same as
+      `FlutterApplicationInfo.bundled_code_assets`,
+      `struct(directory, libraries)`; whether the closure has any code assets
+      (a debug entry module embeds the manifest only then); and the
+      closure's `flutter_data_asset`s.
     """
     assets = collect_native_assets(ctx.attr.deps)
     data_assets = depset(transitive = [info.data_assets for info in flutter_infos_of(ctx.attr.deps)])
     if not assets:
         manifest = ctx.actions.declare_file(ctx.label.name + ".native_assets.json")
         ctx.actions.write(manifest, _EMPTY_MANIFEST)
-        return struct(manifest = manifest, bundled = [], any = False, data_assets = data_assets)
+        return struct(
+            manifest = manifest,
+            bundled = [],
+            bundled_code_assets = struct(directory = None, libraries = []),
+            any = False,
+            data_assets = data_assets,
+        )
     target = hook_target(ctx)
     if not target.os or not target.arch:
         fail("%s: the closure has code assets, and the target platform has no OS or CPU the hook protocol knows." % ctx.label)
@@ -106,25 +127,29 @@ def flutter_code_assets(ctx, runfiles = False, runfiles_cwd = ""):
             runfiles_prefix = prefix,
             format = "flutter",
         )
-    elif target.os in APPLE_HOOK_OSES:
-        # Build hooks do not run on Apple OSes yet (their actions fail, naming
-        # the package), so every library here is a `dart_code_asset`'s, a File
-        # known now: the iOS and macOS rules embed each as they embed
-        # `native_libs` (an iOS framework, `Contents/Frameworks`). Goes with
-        # `APPLE_HOOK_OSES`.
+    elif target.os in _LIBRARIES_AS_FILES_OSES:
+        # A `dart_code_asset`'s library is a File known now: the iOS rules
+        # embed each as they embed `native_libs`. The libraries build hooks
+        # built go to the bundle directory, which the iOS rules wrap file by
+        # file (a build hook runs for the simulator; for a device its action
+        # fails, naming the package). The manifest action checks the
+        # framework names of both kinds together.
         result = native_assets_manifest(
             ctx,
             assets,
             "%s_%s" % (target.os, target.arch),
             ctx.label.name,
             style = _style(target.os),
-            bundle = False,
             format = "flutter",
+            bundle_hook_libraries_only = True,
         )
+
+        # lint-allow: depset-flatten terminal: an Apple app embeds each code-asset library by name
+        libraries = [f for f in assets.to_list() if not f.is_directory and not f.basename.endswith(".json")]
         return struct(
             manifest = result.manifest,
-            # lint-allow: depset-flatten terminal: an Apple app embeds each code-asset library by name
-            bundled = [f for f in assets.to_list() if not f.is_directory and not f.basename.endswith(".json")],
+            bundled = libraries + [result.bundle],
+            bundled_code_assets = struct(directory = result.bundle, libraries = libraries),
             any = True,
             data_assets = data_assets,
         )
@@ -140,6 +165,7 @@ def flutter_code_assets(ctx, runfiles = False, runfiles_cwd = ""):
     return struct(
         manifest = result.manifest,
         bundled = [result.bundle],
+        bundled_code_assets = struct(directory = result.bundle, libraries = []),
         any = True,
         data_assets = data_assets,
     )

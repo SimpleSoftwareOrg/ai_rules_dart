@@ -17,8 +17,12 @@ exports_files(
 dart_binary(
     name = "hook_runner",
     srcs = [
+        "hook_apple_app.dart",
+        "hook_apple_min_os.dart",
+        "hook_bundle.dart",
         "hook_c_compiler.dart",
         "hook_file_system.dart",
+        "hook_unused_inputs.dart",
     ],
     code_assets_from_deps = False,
     compile_mode = "aot-snapshot",
@@ -64,6 +68,59 @@ dart_test(
     deps = [
         "@ext_pub_deps//:code_assets",
         "@ext_pub_deps//:hooks",
+        "@ext_pub_deps//:test",
+    ],
+)
+
+# The manifest of a macOS or iOS app refuses a library a hook built, which the
+# app would not embed; a test's or executable's bundles it.
+dart_test(
+    name = "hook_apple_app_test",
+    size = "small",
+    srcs = [
+        "hook_apple_app.dart",
+        "hook_bundle.dart",
+    ],
+    main = "hook_apple_app_test.dart",
+    deps = [
+        "@ext_pub_deps//:code_assets",
+        "@ext_pub_deps//:test",
+    ],
+)
+
+# The lowest OS version a hook's Apple library names, read from its Mach-O
+# headers, and the warning when it is above the app's.
+dart_test(
+    name = "hook_apple_min_os_test",
+    size = "small",
+    srcs = ["hook_apple_min_os.dart"],
+    main = "hook_apple_min_os_test.dart",
+    deps = ["@ext_pub_deps//:test"],
+)
+
+# Two different libraries under one name in an app's bundle directory (one
+# framework name in an iOS app) fail, naming both packages; a static library
+# is refused, naming its package.
+dart_test(
+    name = "hook_bundle_test",
+    size = "small",
+    srcs = ["hook_bundle.dart"],
+    main = "hook_bundle_test.dart",
+    deps = [
+        "@ext_pub_deps//:code_assets",
+        "@ext_pub_deps//:test",
+    ],
+)
+
+# Depfile parsing and `unused_inputs_list` filtering under POSIX and Windows
+# path rules.
+dart_test(
+    name = "hook_unused_inputs_test",
+    size = "small",
+    srcs = ["hook_unused_inputs.dart"],
+    main = "hook_unused_inputs_test.dart",
+    deps = [
+        "@ext_pub_deps//:path",
         "@ext_pub_deps//:test",
     ],
 )

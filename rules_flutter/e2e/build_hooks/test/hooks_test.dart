@@ -1,4 +1,8 @@
-// The three packages' code assets, loaded by a `flutter_test`.
+// The packages' code assets, loaded by a `flutter_test`.
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:cupertino_http/cupertino_http.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:native_add/native_add.dart';
 import 'package:native_link/native_link.dart';
@@ -16,4 +20,20 @@ void main() {
   test('native_link multiplies in C', () {
     expect(const Factor(6).times(7), 42);
   });
+
+  test(
+    'cupertino_http calls its own library and objective_c on macOS',
+    () {
+      expect(
+        URLSessionConfiguration.defaultSessionConfiguration()
+            .timeoutIntervalForRequest,
+        const Duration(seconds: 60),
+      );
+      expect(
+        () => SecCertificate.fromDer(Uint8List.fromList(const [1, 2, 3])),
+        throwsArgumentError,
+      );
+    },
+    skip: Platform.isMacOS ? false : 'cupertino_http runs on Apple OSes only',
+  );
 }

@@ -43,6 +43,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show min;
 import 'dart:typed_data';
 
 import 'package:analyzer/src/dart/analysis/byte_store.dart' show ByteStore;
@@ -50,10 +51,20 @@ import 'package:crypto/crypto.dart' show sha256;
 import 'package:path/path.dart' as p;
 
 /// The default budget of the store, per worker process.
-const int defaultAnalysisCacheMb = 1024;
+const int defaultAnalysisCacheMb = 512;
 
 /// The startup flag setting the budget in MB; `0` turns the store off.
 const String analysisCacheMbFlag = '--analysis-cache-mb';
+
+/// The startup flag capping a worker process's RSS in MB; `0` disables
+/// RSS-driven eviction.
+const String analysisMaxRssMbFlag = '--analysis-max-rss-mb';
+
+/// The default of [analysisMaxRssMbFlag].
+const int defaultAnalysisMaxRssMb = 1536;
+
+/// Independent RAM cap on [SummaryRecords] (`min(maxBytes ~/ 4, 128 MB)`).
+const int defaultMaxSummaryRecordsBytes = 128 * 1024 * 1024;
 
 /// The startup flag that checks every cached request against one run without
 /// the store, and fails the request when the two differ.
@@ -66,9 +77,10 @@ const String verifyAnalysisCacheFlag = '--verify-analysis-cache';
 /// did not.
 const String analysisFineDependenciesFlag = '--analysis-fine-dependencies';
 
-/// The startup flag naming an absolute directory the store also keeps its
-/// entries in, so a new worker (after `bazel shutdown`, or a changed worker
-/// flag) starts from them; unset, the store lives in memory only.
+/// The startup flag naming a directory (absolute, or relative to Bazel's
+/// output base) the store also keeps its entries in, so a new worker (after
+/// `bazel shutdown`, or a changed worker flag) starts from them; unset or
+/// empty (`--analysis-cache-dir=`), the store lives in memory only.
 const String analysisCacheDirFlag = '--analysis-cache-dir';
 
 /// The startup flag bounding [analysisCacheDirFlag]'s directory, in MB.
@@ -84,8 +96,8 @@ const String analysisSessionFilesFlag = '--analysis-session-files';
 /// The default of [analysisSessionFilesFlag].
 const int defaultAnalysisSessionFiles = 30000;
 
-/// The startup flag naming the fewest inputs (analyze) or staged sources
-/// (summarize) a request keeps a session for.
+/// The startup flag naming the fewest own staged `.dart` files (analyze) or
+/// staged sources (summarize) a request keeps a session for.
 const String analysisSessionMinFilesFlag = '--analysis-session-min-files';
 
 /// The default of [analysisSessionMinFilesFlag]: a session holds the SDK's
@@ -93,6 +105,15 @@ const String analysisSessionMinFilesFlag = '--analysis-session-min-files';
 /// for a 300-file package of the 61k bench, and opening one that small
 /// anew costs about 0.1 s more than answering from it.
 const int defaultAnalysisSessionMinFiles = 1024;
+
+/// The startup flag naming the fewest non-summary inputs (entries of the
+/// request's inputs that do not end with `.sum`) for which a request uses the
+/// store; `0` uses it for every request.
+const String analysisStoreMinInputsFlag = '--analysis-store-min-inputs';
+
+/// The default of [analysisStoreMinInputsFlag]: small targets pay more to
+/// hash dependency summaries for store keys than to run without the store.
+const int defaultAnalysisStoreMinInputs = 16;
 
 /// What one session costs in [AnalysisSessions.maxFiles] beyond its files:
 /// its fixed share of memory, as the files of 25 KB that take as much.
@@ -102,12 +123,35 @@ const int defaultSessionOverheadFiles = 1600;
 const String _unlinkedSuffix = '.unlinked2';
 
 /// Bumped whenever what goes into a salt changes meaning.
-const String _saltFormat = 'rules_dart-analysis-cache-2';
+const String _saltFormat = 'rules_dart-analysis-cache-3';
 
 /// An LRU byte store bounded by the total length of its values, backed by a
 /// [DiskTier] when one is given.
+///
+/// When [disk] is set, RAM keeps a split working set: hot fine-dependency
+/// digests and bundle manifests up to [defaultDiskHotRamBytes], and a small cold
+/// working set for `.unlinked2`/`.resolved`/`.linked` up to
+/// [defaultDiskColdRamBytes], while all puts spill to [disk].
 final class AnalysisByteCache {
-  AnalysisByteCache({required this.maxBytes, this.disk});
+  AnalysisByteCache({
+    required this.maxBytes,
+    this.disk,
+    int? hotRamBytes,
+    int? coldRamBytes,
+  }) : _hotMaxBytes = disk == null
+           ? maxBytes
+           : min(maxBytes, hotRamBytes ?? defaultDiskHotRamBytes),
+       _coldMaxBytes = disk == null
+           ? maxBytes
+           : min(maxBytes, coldRamBytes ?? defaultDiskColdRamBytes);
+
+  /// Default in-memory cap for hot `.digest` and manifest keys when backed by
+  /// [DiskTier].
+  static const int defaultDiskHotRamBytes = 64 * 1024 * 1024;
+
+  /// Default in-memory working-set cap for cold entries (`.unlinked2`,
+  /// `.resolved`, `.linked`, `.resolved2`) when backed by [DiskTier].
+  static const int defaultDiskColdRamBytes = 16 * 1024 * 1024;
 
   /// Where entries are also kept, across worker processes.
   final DiskTier? disk;
@@ -115,20 +159,42 @@ final class AnalysisByteCache {
   /// The budget: least recently used entries go first once it is exceeded.
   final int maxBytes;
 
-  // A LinkedHashMap: insertion order is use order.
+  final int _hotMaxBytes;
+  final int _coldMaxBytes;
+
+  // LinkedHashMaps: insertion order is use order. When `disk == null`, all
+  // keys live in `_entries` under `maxBytes`; when `disk != null`, hot keys
+  // live in `_entries` and cold blobs live in `_coldEntries`.
   final Map<String, Uint8List> _entries = <String, Uint8List>{};
+  final Map<String, Uint8List> _coldEntries = <String, Uint8List>{};
   int _bytes = 0;
+  int _coldBytes = 0;
 
-  /// The summed length of the stored values.
-  int get bytes => _bytes;
+  /// The summed length of the stored values in RAM.
+  int get bytes => _bytes + _coldBytes;
 
-  /// The number of stored entries.
-  int get length => _entries.length;
+  /// The summed length of cold entries currently retained in RAM.
+  int get coldBytes => _coldBytes;
+
+  /// The number of stored entries in RAM.
+  int get length => _entries.length + _coldEntries.length;
+
+  static bool _isHotKey(String key) =>
+      key.endsWith('.digest') ||
+      key.contains('.digest~') ||
+      key == bundleManifestsKey ||
+      key == bundleManifestChangesKey ||
+      key.endsWith('/$bundleManifestsKey') ||
+      key.endsWith('/$bundleManifestChangesKey');
+
+  bool _usesColdTier(String key) => disk != null && !_isHotKey(key);
 
   Uint8List? get(String key) {
-    final Uint8List? value = _entries.remove(key);
+    final bool cold = _usesColdTier(key);
+    final Map<String, Uint8List> map = cold ? _coldEntries : _entries;
+    final Uint8List? value = map.remove(key);
     if (value != null) {
-      _entries[key] = value;
+      map[key] = value;
       return value;
     }
     final Uint8List? stored = disk?.get(key);
@@ -143,8 +209,10 @@ final class AnalysisByteCache {
 
   /// The entry of [key] if it is in memory, without looking on disk.
   Uint8List? getKept(String key) {
-    final Uint8List? value = _entries.remove(key);
-    if (value != null) _entries[key] = value;
+    final bool cold = _usesColdTier(key);
+    final Map<String, Uint8List> map = cold ? _coldEntries : _entries;
+    final Uint8List? value = map.remove(key);
+    if (value != null) map[key] = value;
     return value;
   }
 
@@ -152,21 +220,48 @@ final class AnalysisByteCache {
   void keep(String key, Uint8List value) => _keep(key, value);
 
   void _keep(String key, Uint8List value) {
-    final Uint8List? old = _entries.remove(key);
-    if (old != null) _bytes -= old.length;
-    if (value.length > maxBytes) return;
-    _entries[key] = value;
-    _bytes += value.length;
-    while (_bytes > maxBytes && _entries.isNotEmpty) {
-      final String oldest = _entries.keys.first;
-      _bytes -= _entries.remove(oldest)!.length;
+    if (_usesColdTier(key)) {
+      _coldBytes = _putLru(_coldEntries, _coldBytes, _coldMaxBytes, key, value);
+    } else {
+      _bytes = _putLru(_entries, _bytes, _hotMaxBytes, key, value);
     }
+  }
+
+  static int _putLru(
+    Map<String, Uint8List> map,
+    int total,
+    int limit,
+    String key,
+    Uint8List value,
+  ) {
+    var current = total;
+    final Uint8List? old = map.remove(key);
+    if (old != null) current -= old.length;
+    if (value.length > limit) return current;
+    map[key] = value;
+    current += value.length;
+    while (current > limit && map.isNotEmpty) {
+      current -= map.remove(map.keys.first)!.length;
+    }
+    return current;
+  }
+
+  /// Drops cold in-memory entries (`.unlinked2`/`.resolved`/`.linked`) down to
+  /// [keepColdBytes] while preserving hot `.digest` and manifest keys.
+  int evictCold({int keepColdBytes = 0}) {
+    final int before = _coldBytes;
+    while (_coldBytes > keepColdBytes && _coldEntries.isNotEmpty) {
+      _coldBytes -= _coldEntries.remove(_coldEntries.keys.first)!.length;
+    }
+    return before - _coldBytes;
   }
 
   /// Drops every entry.
   void clear() {
     _entries.clear();
+    _coldEntries.clear();
     _bytes = 0;
+    _coldBytes = 0;
   }
 }
 
@@ -183,15 +278,25 @@ final class AnalysisByteCache {
 /// simply not there next time.
 final class DiskTier {
   /// Opens [dir], first deleting its least recently written entries until
-  /// it holds at most 80 % of [maxBytes].
+  /// it holds at most 80 % of [maxBytes]. If [dir] cannot be created or opened,
+  /// the disk tier disables itself instead of failing worker startup.
   DiskTier(this.dir, {required this.maxBytes}) {
-    Directory(dir).createSync(recursive: true);
+    try {
+      Directory(dir).createSync(recursive: true);
+    } on FileSystemException {
+      _disabled = true;
+      return;
+    }
     _trim();
   }
 
   final String dir;
   final int maxBytes;
+  bool _disabled = false;
   int _written = 0;
+
+  /// Whether startup failed to create [dir] so disk operations are no-ops.
+  bool get disabled => _disabled;
 
   static const int _maxInFlight = 16;
   final List<(String, Uint8List)> _queue = [];
@@ -205,6 +310,7 @@ final class DiskTier {
   }
 
   Uint8List? get(String key) {
+    if (_disabled) return null;
     final file = File(_path(key));
     final Uint8List bytes;
     try {
@@ -232,6 +338,7 @@ final class DiskTier {
 
   /// Queues [value] to be written under [key].
   void put(String key, Uint8List value) {
+    if (_disabled) return;
     final String path = _path(key);
     if (!_queued.add(path)) return;
     _queue.add((path, value));
@@ -240,7 +347,9 @@ final class DiskTier {
 
   /// Completes once every queued entry is written.
   Future<void> flush() {
-    if (_queue.isEmpty && _inFlight == 0) return Future<void>.value();
+    if (_disabled || (_queue.isEmpty && _inFlight == 0)) {
+      return Future<void>.value();
+    }
     return (_idle ??= Completer<void>()).future;
   }
 
@@ -263,6 +372,7 @@ final class DiskTier {
   }
 
   Future<void> _write(String path, Uint8List value) async {
+    if (_disabled) return;
     final tmp = File('$path.$pid.tmp');
     try {
       if (File(path).existsSync()) return;
@@ -281,11 +391,24 @@ final class DiskTier {
   }
 
   void _trim() {
+    if (_disabled) return;
+    final List<FileSystemEntity> entries;
+    try {
+      entries = Directory(dir).listSync(recursive: true, followLinks: false);
+    } on FileSystemException {
+      return;
+    }
     final files = <(File, int, DateTime)>[];
     var total = 0;
-    for (final FileSystemEntity e in Directory(dir).listSync(recursive: true)) {
-      if (e is! File) continue;
-      final FileStat stat = e.statSync();
+    for (final e in entries) {
+      if (e is! File || e.path.endsWith('.tmp')) continue;
+      final FileStat stat;
+      try {
+        stat = e.statSync();
+      } on FileSystemException {
+        continue;
+      }
+      if (stat.type != FileSystemEntityType.file) continue;
       files.add((e, stat.size, stat.modified));
       total += stat.size;
     }
@@ -424,13 +547,15 @@ final class SaltedByteStore implements ByteStore {
     return value;
   }
 
+  int get _maxReplacedKept => _cache.disk != null ? 1 : _replacedKept;
+
   @override
   Uint8List putGet(String key, Uint8List bytes) {
     puts++;
     if (takesReplaced != null && _replaceable(key)) {
       final StoredEntry? was = _kept(_key(key), _key('$key.digest'));
       if (was != null) {
-        for (int back = _replacedKept; back > 1; back--) {
+        for (int back = _maxReplacedKept; back > 1; back--) {
           final StoredEntry? older = _keptReplaced(key, back - 1);
           if (older != null) _keepReplaced(key, back, older);
         }
@@ -477,7 +602,7 @@ final class SaltedByteStore implements ByteStore {
     final String entryKey = _key(key);
     final String digestKey = _key('$key.digest');
     StoredEntry? now;
-    for (var back = 1; back <= _replacedKept; back++) {
+    for (var back = 1; back <= _maxReplacedKept; back++) {
       final StoredEntry? was = _keptReplaced(key, back);
       if (was == null) return;
       now ??= _kept(entryKey, digestKey);
@@ -590,6 +715,10 @@ abstract interface class AnalysisSession {
   Future<void> dispose();
 }
 
+/// The default age after which an unlocked leftover session folder is deleted on
+/// worker startup.
+const Duration defaultSessionStaleAge = Duration(minutes: 5);
+
 /// The open sessions of a worker, one per project path, least recently used
 /// closed first once their files exceed [maxFiles].
 final class AnalysisSessions {
@@ -597,6 +726,9 @@ final class AnalysisSessions {
     required this.maxFiles,
     this.minFiles = defaultAnalysisSessionMinFiles,
     this.overheadFiles = defaultSessionOverheadFiles,
+    this.tempDir,
+    this.staleAge = defaultSessionStaleAge,
+    this.now,
   });
 
   /// The bound on the summed [AnalysisSession.files], each with
@@ -611,6 +743,19 @@ final class AnalysisSessions {
   /// [defaultSessionOverheadFiles]).
   final int overheadFiles;
 
+  /// Overrides the parent directory of `rules_dart_analyze` (defaults to
+  /// `Directory.systemTemp`).
+  final String? tempDir;
+
+  /// How old an unlocked slot folder's lock must be before startup deletes it.
+  final Duration staleAge;
+
+  /// Clock used to check [staleAge] (defaults to `DateTime.now`).
+  final DateTime Function()? now;
+
+  /// The active slot project directories, keyed by request project path.
+  Map<String, String> get dirsForTesting => {..._dirs};
+
   // A LinkedHashMap: insertion order is use order.
   final Map<String, AnalysisSession> _byProject = <String, AnalysisSession>{};
 
@@ -622,47 +767,42 @@ final class AnalysisSessions {
   /// first slot of its own whose lock file this worker can lock; the lock
   /// goes with the process, so two live workers never share one, and a
   /// dead worker's slot is taken again, not left behind.
-  String projectDir(String project) => _dirs[project] ??= () {
-    final String base = p.join(
-      // Worker state, not action output: no output names this directory,
-      // and printed paths are mapped back to the request's project.
-      // ignore: no_wall_clock_in_actions
-      Directory.systemTemp.path,
-      'rules_dart_analyze',
-      sha256
-          .convert(utf8.encode('${Directory.current.path}\u0000$project'))
-          .toString()
-          .substring(0, 16),
-    );
-    for (var slot = 0; ; slot++) {
-      // Registries of one process (tests make several) share its locks.
-      final dir = Directory('$base.$slot${_instance == 0 ? '' : '.$_instance'}')
-        ..createSync(recursive: true);
-      final RandomAccessFile lock = File(p.join(dir.path, '.lock'))
-          .openSync(mode: FileMode.append);
-      try {
-        lock.lockSync();
-      } on FileSystemException {
-        lock.closeSync();
-        continue;
-      }
-      _locks.add(lock);
-      for (final FileSystemEntity e in dir.listSync()) {
-        if (p.basename(e.path) != '.lock') e.deleteSync(recursive: true);
-      }
-      return p.join(dir.resolveSymbolicLinksSync(), p.basename(project));
+  String projectDir(String project) {
+    if (!_cleaned) {
+      _cleaned = true;
+      _cleanStaleSlots(_rootDir, staleAge: staleAge, now: now);
     }
-  }();
+    final String? existing = _dirs[project];
+    if (existing != null) return existing;
+    final String prefix = sha256
+        .convert(utf8.encode('${Directory.current.path}\u0000$project'))
+        .toString()
+        .substring(0, 16);
+    final _LockedSlot slot = _acquireLockedSlot(_rootDir, prefix, _instance);
+    _slots[project] = slot;
+    return _dirs[project] = p.join(slot.resolvedPath, p.basename(project));
+  }
+
+  String get _rootDir => _analyzeRootDir(tempDir);
+
+  void _releaseSlot(String project) {
+    _dirs.remove(project);
+    final _LockedSlot? slot = _slots.remove(project);
+    if (slot != null) _releaseLockedSlot(slot);
+  }
 
   final Map<String, String> _dirs = {};
-  final List<RandomAccessFile> _locks = [];
+  final Map<String, _LockedSlot> _slots = {};
+  bool _cleaned = false;
 
   // Tells apart the registries of one process (tests make several).
-  static int _instances = 0;
-  final int _instance = _instances++;
+  final int _instance = _slotInstances++;
 
   /// The number of open sessions.
   int get length => _byProject.length;
+
+  /// Whether an open session is currently held for [project].
+  bool contains(String project) => _byProject.containsKey(project);
 
   /// Removes and returns the session of [project]: the caller owns it until
   /// it [put]s it back or disposes it.
@@ -683,26 +823,259 @@ final class AnalysisSessions {
       final String oldest = _byProject.keys.first;
       final AnalysisSession s = _byProject.remove(oldest)!;
       files -= s.files + overheadFiles;
-      await s.dispose();
+      await _disposeEntry(oldest, s);
+    }
+  }
+
+  Future<void> _disposeEntry(String project, AnalysisSession session) async {
+    try {
+      await session.dispose();
+    } finally {
+      _releaseSlot(project);
+    }
+  }
+
+  /// Closes and disposes the least recently used open session, if any.
+  Future<bool> evictOldest() async {
+    if (_byProject.isEmpty) return false;
+    final String oldest = _byProject.keys.first;
+    final AnalysisSession s = _byProject.remove(oldest)!;
+    await _disposeEntry(oldest, s);
+    return true;
+  }
+
+  /// Disposes any open session for [project] and releases its slot directory
+  /// and lock handle.
+  Future<void> release(String project) async {
+    final AnalysisSession? session = _byProject.remove(project);
+    try {
+      if (session != null) await session.dispose();
+    } finally {
+      _releaseSlot(project);
     }
   }
 
   /// Closes every session, removes the projects they laid out, and gives
   /// up their slots.
   Future<void> close() async {
-    for (final AnalysisSession s in _byProject.values) {
-      await s.dispose();
+    try {
+      for (final AnalysisSession s in _byProject.values) {
+        try {
+          await s.dispose();
+        } on Object {
+          // Best-effort so every slot lock and directory is still released.
+        }
+      }
+    } finally {
+      _byProject.clear();
+      _slots.keys.toList().forEach(_releaseSlot);
+      _dirs.clear();
     }
-    _byProject.clear();
-    for (final String dir in _dirs.values) {
-      final laid = Directory(dir);
-      if (laid.existsSync()) laid.deleteSync(recursive: true);
+  }
+}
+
+/// A worker-owned short directory under `rules_dart_analyze` for sessionless
+/// `analyze` requests, locked against concurrent workers and removed on
+/// worker shutdown.
+final class AnalyzeShortDir {
+  AnalyzeShortDir({
+    this.tempDir,
+    this.staleAge = defaultSessionStaleAge,
+    this.now,
+  });
+
+  /// Overrides the parent directory of `rules_dart_analyze` (defaults to
+  /// `Directory.systemTemp`).
+  final String? tempDir;
+
+  /// How old an unlocked leftover folder's lock must be before startup deletes
+  /// it.
+  final Duration staleAge;
+
+  /// Clock used to check [staleAge] (defaults to `DateTime.now`).
+  final DateTime Function()? now;
+
+  _LockedSlot? _slot;
+  bool _cleaned = false;
+  final int _instance = _slotInstances++;
+
+  /// The resolved path of this worker's scratch directory, acquiring and
+  /// locking it on first call.
+  String dir() {
+    final String rootDir = _analyzeRootDir(tempDir);
+    if (!_cleaned) {
+      _cleaned = true;
+      _cleanStaleSlots(rootDir, staleAge: staleAge, now: now);
     }
-    _dirs.clear();
-    for (final RandomAccessFile lock in _locks) {
-      lock.closeSync();
+    return (_slot ??= _acquireLockedSlot(rootDir, 's', _instance)).resolvedPath;
+  }
+
+  /// Releases the lock and deletes the scratch directory, if acquired.
+  Future<void> close() async {
+    final _LockedSlot? held = _slot;
+    _slot = null;
+    if (held != null) _releaseLockedSlot(held);
+  }
+}
+
+typedef _LockedSlot = ({
+  Directory slotDir,
+  String canonicalSlot,
+  RandomAccessFile lock,
+  String resolvedPath,
+});
+
+final Set<String> _activeSlotDirs = {};
+final RegExp _slotDirPattern = RegExp(r'^(?:[0-9a-f]{16}|s)\.\d+(?:\.\d+)?$');
+int _slotInstances = 0;
+
+String _analyzeRootDir(String? tempDir) => p.join(
+  // Worker state, not action output: no output names this directory,
+  // and printed paths are mapped back to the request's project.
+  // ignore: no_wall_clock_in_actions
+  tempDir ?? Directory.systemTemp.path,
+  'rules_dart_analyze',
+);
+
+_LockedSlot _acquireLockedSlot(String rootDir, String prefix, int instance) {
+  final String base = p.join(rootDir, prefix);
+  for (var slot = 0; ; slot++) {
+    // Registries of one process (tests make several) share its locks.
+    final dir = Directory('$base.$slot${instance == 0 ? '' : '.$instance'}')
+      ..createSync(recursive: true);
+    final RandomAccessFile lock = File(p.join(dir.path, '.lock'))
+        .openSync(mode: FileMode.append);
+    try {
+      lock.lockSync();
+    } on FileSystemException {
+      _closeSlotLock(lock, unlock: false);
+      continue;
     }
-    _locks.clear();
+    final String canonicalSlot = _canonicalSlotPath(dir.path);
+    final String resolvedPath;
+    try {
+      for (final FileSystemEntity e in dir.listSync()) {
+        if (p.basename(e.path) != '.lock') e.deleteSync(recursive: true);
+      }
+      resolvedPath = dir.resolveSymbolicLinksSync();
+    } catch (_) {
+      _closeSlotLock(lock);
+      rethrow;
+    }
+    _activeSlotDirs.add(canonicalSlot);
+    return (
+      slotDir: dir,
+      canonicalSlot: canonicalSlot,
+      lock: lock,
+      resolvedPath: resolvedPath,
+    );
+  }
+}
+
+void _cleanStaleSlots(
+  String rootDir, {
+  required Duration staleAge,
+  DateTime Function()? now,
+}) {
+  final root = Directory(rootDir);
+  if (!root.existsSync()) return;
+  final List<FileSystemEntity> entries;
+  try {
+    entries = root.listSync(followLinks: false);
+  } on FileSystemException {
+    return;
+  }
+  final DateTime current = now != null
+      ? now()
+      // Safety age threshold for cleaning abandoned worker temp directories.
+      // ignore: no_wall_clock_in_actions
+      : DateTime.now();
+  for (final entity in entries) {
+    if (entity is! Directory) continue;
+    if (!_slotDirPattern.hasMatch(p.basename(entity.path))) continue;
+    if (_activeSlotDirs.contains(_canonicalSlotPath(entity.path))) continue;
+    final lockFile = File(p.join(entity.path, '.lock'));
+    final FileStat lockStat;
+    try {
+      lockStat = lockFile.statSync();
+    } on FileSystemException {
+      continue;
+    }
+    if (lockStat.type != FileSystemEntityType.file) continue;
+    if (staleAge > Duration.zero &&
+        current.difference(lockStat.modified) < staleAge) {
+      continue;
+    }
+    final RandomAccessFile probe;
+    try {
+      probe = lockFile.openSync(mode: FileMode.append);
+    } on FileSystemException {
+      continue;
+    }
+    var locked = false;
+    try {
+      try {
+        probe.lockSync();
+        locked = true;
+      } on FileSystemException {
+        continue;
+      }
+      if (Platform.isWindows) {
+        _closeSlotLock(probe);
+        _deleteSlotDirBestEffort(entity);
+      } else {
+        _deleteSlotDirBestEffort(entity);
+      }
+    } finally {
+      if (!Platform.isWindows || !locked) {
+        _closeSlotLock(probe, unlock: locked);
+      }
+    }
+  }
+}
+
+void _releaseLockedSlot(_LockedSlot slot) {
+  try {
+    if (Platform.isWindows) {
+      _closeSlotLock(slot.lock);
+      _deleteSlotDirBestEffort(slot.slotDir);
+    } else {
+      _deleteSlotDirBestEffort(slot.slotDir);
+    }
+  } finally {
+    if (!Platform.isWindows) _closeSlotLock(slot.lock);
+    _activeSlotDirs.remove(slot.canonicalSlot);
+  }
+}
+
+String _canonicalSlotPath(String path) {
+  try {
+    return Directory(path).resolveSymbolicLinksSync();
+  } on FileSystemException {
+    return p.normalize(p.absolute(path));
+  }
+}
+
+void _closeSlotLock(RandomAccessFile lock, {bool unlock = true}) {
+  if (unlock) {
+    try {
+      lock.unlockSync();
+    } on FileSystemException {
+      // Best-effort unlock during teardown or stale probe.
+    }
+  }
+  try {
+    lock.closeSync();
+  } on FileSystemException {
+    // Best-effort close during teardown or stale probe.
+  }
+}
+
+void _deleteSlotDirBestEffort(Directory dir) {
+  try {
+    if (dir.existsSync()) dir.deleteSync(recursive: true);
+  } on FileSystemException {
+    // Transient file lock (especially on Windows); leave for next startup.
   }
 }
 
@@ -740,6 +1113,7 @@ final class SummaryRecords {
   int _bytes = 0;
 
   int get length => _records.length;
+  int get bytes => _bytes;
 
   SummaryRecord? get(String key) {
     final SummaryRecord? r = _records.remove(key);
@@ -753,7 +1127,13 @@ final class SummaryRecords {
     if (record.bytes > maxBytes) return;
     _records[key] = record;
     _bytes += record.bytes;
-    while (_bytes > maxBytes && _records.isNotEmpty) {
+    trimTo(maxBytes);
+  }
+
+  /// Evicts least recently used records until total bytes are at most
+  /// [targetBytes].
+  void trimTo(int targetBytes) {
+    while (_bytes > targetBytes && _records.isNotEmpty) {
       _bytes -= _records.remove(_records.keys.first)!.bytes;
     }
   }
@@ -772,11 +1152,25 @@ final class AnalysisCache {
     this.fineDependencies = false,
     int sessionFiles = defaultAnalysisSessionFiles,
     int sessionMinFiles = defaultAnalysisSessionMinFiles,
+    this.storeMinInputs = defaultAnalysisStoreMinInputs,
+    String? sessionTempDir,
+    Duration sessionStaleAge = defaultSessionStaleAge,
     DiskTier? disk,
   }) : store = AnalysisByteCache(maxBytes: maxBytes, disk: disk),
-       summaryRecords = SummaryRecords(maxBytes: maxBytes ~/ 4),
+       summaryRecords = SummaryRecords(
+         maxBytes: min(maxBytes ~/ 4, defaultMaxSummaryRecordsBytes),
+       ),
+       shortDir = AnalyzeShortDir(
+         tempDir: sessionTempDir,
+         staleAge: sessionStaleAge,
+       ),
        sessions = sessionFiles > 0
-           ? AnalysisSessions(maxFiles: sessionFiles, minFiles: sessionMinFiles)
+           ? AnalysisSessions(
+               maxFiles: sessionFiles,
+               minFiles: sessionMinFiles,
+               tempDir: sessionTempDir,
+               staleAge: sessionStaleAge,
+             )
            : null;
 
   /// What summarize requests wrote, for one whose API did not change.
@@ -784,6 +1178,9 @@ final class AnalysisCache {
 
   /// The open analyze sessions, or null when they are off.
   final AnalysisSessions? sessions;
+
+  /// This worker's short scratch directory for sessionless `analyze` requests.
+  final AnalyzeShortDir shortDir;
 
   /// The analyzer's entries.
   final AnalysisByteCache store;
@@ -798,21 +1195,169 @@ final class AnalysisCache {
   /// [analysisFineDependenciesFlag]).
   final bool fineDependencies;
 
+  /// The fewest non-summary inputs for which a request uses the store; `0`
+  /// disables gating.
+  final int storeMinInputs;
+
   /// Drops everything kept.
   Future<void> clear() async {
     store.clear();
     summarizeMemo.clear();
     summaryRecords.clear();
     await sessions?.close();
+    await shortDir.close();
   }
+}
+
+/// Resolves [rawDir] for [analysisCacheDirFlag] to a normalized directory path.
+///
+/// Absolute paths are normalized and returned as-is. Relative paths are resolved
+/// against the Bazel output base inferred from [currentDirectory] (or
+/// `Directory.current.path`), matching a trailing
+/// `bazel-workers/worker-*/<ws>`, `sandbox/<kind>/<id>/execroot/<ws>`, or
+/// `execroot/<ws>`, and must stay strictly inside that output base.
+String resolveAnalysisCacheDir(
+  String rawDir, {
+  String? currentDirectory,
+  p.Context? pathContext,
+}) {
+  final p.Context path = pathContext ?? p.context;
+  if (rawDir.isEmpty) {
+    throw const FormatException(
+      'bad $analysisCacheDirFlag=: expected a directory',
+    );
+  }
+  if (path.isRootRelative(rawDir)) {
+    throw FormatException(
+      'bad $analysisCacheDirFlag=$rawDir: expected an absolute or relative '
+      'directory',
+    );
+  }
+  if (path.isAbsolute(rawDir)) {
+    return path.normalize(rawDir);
+  }
+  if (path.style == p.Style.windows && rawDir.contains(':')) {
+    throw FormatException(
+      'bad $analysisCacheDirFlag=$rawDir: expected an absolute or relative '
+      'directory',
+    );
+  }
+  final String cwd =
+      currentDirectory ?? pathContext?.current ?? Directory.current.path;
+  final String? outputBase = _bazelOutputBase(cwd, path);
+  if (outputBase == null) {
+    throw FormatException(
+      'bad $analysisCacheDirFlag=$rawDir: relative directory requires a Bazel '
+      'output base in working directory "$cwd"',
+    );
+  }
+  final String resolved = path.normalize(path.join(outputBase, rawDir));
+  if (!path.isWithin(outputBase, resolved)) {
+    throw FormatException(
+      'bad $analysisCacheDirFlag=$rawDir: relative directory must stay inside '
+      'output base "$outputBase"',
+    );
+  }
+  return resolved;
+}
+
+({String outputBase, String relPath})? _splitExecroot(
+  String absPath,
+  p.Context path,
+) {
+  if (!path.isAbsolute(absPath)) return null;
+  final List<String> parts = path.split(path.normalize(absPath));
+  for (int i = parts.length - 1; i >= 0; i--) {
+    if (parts[i] == 'bazel-workers' &&
+        i + 2 < parts.length &&
+        parts[i + 1].startsWith('worker-')) {
+      return (
+        outputBase: path.joinAll(parts.sublist(0, i)),
+        relPath: p.posix.joinAll(parts.sublist(i + 2)),
+      );
+    }
+    if (parts[i] == 'execroot' && i + 1 < parts.length) {
+      final String outputBase =
+          i >= 3 &&
+              parts[i - 3] == 'sandbox' &&
+              (parts[i - 2].endsWith('-sandbox') ||
+                  int.tryParse(parts[i - 1]) != null)
+          ? path.joinAll(parts.sublist(0, i - 3))
+          : path.joinAll(parts.sublist(0, i));
+      return (
+        outputBase: outputBase,
+        relPath: p.posix.joinAll(parts.sublist(i + 1)),
+      );
+    }
+  }
+  return null;
+}
+
+String? _bazelOutputBase(String cwd, p.Context path) {
+  final ({String outputBase, String relPath})? split = _splitExecroot(
+    cwd,
+    path,
+  );
+  if (split == null || split.relPath.contains('/')) return null;
+  return split.outputBase;
+}
+
+String _saltPath(String rawPath, p.Context path) {
+  final String norm = path.normalize(path.absolute(rawPath));
+  return _splitExecroot(norm, path)?.relPath ?? norm;
+}
+
+/// Env var supplying the per-pool RSS eviction threshold in MB when
+/// `--analysis-max-rss-mb` is not passed on the CLI.
+const analysisMaxRssMbEnv = 'RULES_DART_ANALYSIS_MAX_RSS_MB';
+
+/// Removes every [analysisMaxRssMbFlag]=N from [args], returning the last N in
+/// MB (falling back to [analysisMaxRssMbEnv] in [environment], or
+/// [defaultAnalysisMaxRssMb] when unset or invalid; `0` disables RSS eviction).
+int takeAnalysisMaxRssMb(
+  List<String> args, {
+  Map<String, String>? environment,
+}) {
+  final String rawEnv =
+      (environment ?? Platform.environment)[analysisMaxRssMbEnv] ?? '';
+  final int? envMb = int.tryParse(rawEnv);
+  int mb = envMb != null && envMb >= 0 ? envMb : defaultAnalysisMaxRssMb;
+  final rest = <String>[];
+  for (final arg in args) {
+    if (arg.startsWith('$analysisMaxRssMbFlag=')) {
+      final int? value = int.tryParse(
+        arg.substring(analysisMaxRssMbFlag.length + 1),
+      );
+      if (value == null || value < 0) {
+        throw FormatException('bad $arg: expected a non-negative integer');
+      }
+      mb = value;
+    } else {
+      rest.add(arg);
+    }
+  }
+  args
+    ..clear()
+    ..addAll(rest);
+  return mb;
 }
 
 /// The settings a worker's startup flags give the cache, with those flags
 /// removed from [args]: `null` when the store is off.
-AnalysisCache? takeAnalysisCacheFlags(List<String> args) {
+///
+/// Relative paths passed to [analysisCacheDirFlag] are resolved against the
+/// Bazel output base inferred from [currentDirectory] (or
+/// `Directory.current.path`).
+AnalysisCache? takeAnalysisCacheFlags(
+  List<String> args, {
+  String? sessionTempDir,
+  String? currentDirectory,
+  p.Context? pathContext,
+}) {
   int mb = defaultAnalysisCacheMb;
   int sessionFiles = defaultAnalysisSessionFiles;
   int sessionMinFiles = defaultAnalysisSessionMinFiles;
+  int storeMinInputs = defaultAnalysisStoreMinInputs;
   int dirMb = defaultAnalysisCacheDirMb;
   String? dir;
   var verify = false;
@@ -847,11 +1392,23 @@ AnalysisCache? takeAnalysisCacheFlags(List<String> args) {
         throw FormatException('bad $arg: expected a non-negative integer');
       }
       sessionMinFiles = value;
-    } else if (arg.startsWith('$analysisCacheDirFlag=')) {
-      dir = arg.substring(analysisCacheDirFlag.length + 1);
-      if (!p.isAbsolute(dir)) {
-        throw FormatException('bad $arg: expected an absolute directory');
+    } else if (arg.startsWith('$analysisStoreMinInputsFlag=')) {
+      final int? value = int.tryParse(
+        arg.substring(analysisStoreMinInputsFlag.length + 1),
+      );
+      if (value == null || value < 0) {
+        throw FormatException('bad $arg: expected a non-negative integer');
       }
+      storeMinInputs = value;
+    } else if (arg.startsWith('$analysisCacheDirFlag=')) {
+      final String rawDir = arg.substring(analysisCacheDirFlag.length + 1);
+      dir = rawDir.isEmpty
+          ? null
+          : resolveAnalysisCacheDir(
+              rawDir,
+              currentDirectory: currentDirectory,
+              pathContext: pathContext,
+            );
     } else if (arg.startsWith('$analysisCacheDirMbFlag=')) {
       final int? value = int.tryParse(
         arg.substring(analysisCacheDirMbFlag.length + 1),
@@ -874,6 +1431,8 @@ AnalysisCache? takeAnalysisCacheFlags(List<String> args) {
     fineDependencies: fineDependencies,
     sessionFiles: sessionFiles,
     sessionMinFiles: sessionMinFiles,
+    storeMinInputs: storeMinInputs,
+    sessionTempDir: sessionTempDir,
     disk: dir == null ? null : DiskTier(dir, maxBytes: dirMb * 1024 * 1024),
   );
 }
@@ -897,6 +1456,10 @@ String inputDigest(String path, Map<String, Uint8List> inputDigests) {
 /// summary, [packageConfigPath] the package config the request reads,
 /// [sdkPath] the SDK directory. [inputDigests] maps normalized absolute
 /// paths to the digests of the request's inputs.
+///
+/// Paths inside Bazel worker/sandbox execroots (`bazel-workers/worker-*/<ws>`,
+/// `sandbox/<kind>/<id>/execroot/<ws>`, `execroot/<ws>`) are relativized so
+/// `--worker_sandboxing` worker respawns hit shared [DiskTier] entries.
 String requestSalt({
   required String sdkPath,
   required String sdkSummaryPath,
@@ -904,18 +1467,22 @@ String requestSalt({
   required String packageConfigPath,
   required Map<String, Uint8List> inputDigests,
   bool summaryDigests = true,
+  p.Context? pathContext,
 }) {
+  final p.Context path = pathContext ?? p.context;
+  final summaries = <({String key, String abs})>[
+    for (final String raw in summaryPaths)
+      (key: _saltPath(raw, path), abs: path.normalize(path.absolute(raw))),
+  ]..sort((a, b) => a.key.compareTo(b.key));
   final lines = <String>[
     _saltFormat,
-    'sdk\t${p.normalize(p.absolute(sdkPath))}',
+    'sdk\t${_saltPath(sdkPath, path)}',
     'sdk-summary\t${inputDigest(sdkSummaryPath, inputDigests)}',
-    for (final String s in ([
-      for (final String path in summaryPaths) p.normalize(p.absolute(path)),
-    ]..sort()))
+    for (final s in summaries)
       if (summaryDigests)
-        'summary\t$s\t${inputDigest(s, inputDigests)}'
+        'summary\t${s.key}\t${inputDigest(s.abs, inputDigests)}'
       else
-        'summary\t$s',
+        'summary\t${s.key}',
   ];
   final config = File(packageConfigPath);
   lines.add(

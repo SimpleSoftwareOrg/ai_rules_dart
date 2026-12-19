@@ -7,6 +7,7 @@ load(
     "check_single_root_package",
     "generate_package_config",
     "generate_package_config_content",
+    "generate_stable_package_config",
     "hook_errors",
     "jit_train_key",
     "kernel_sdk_mismatch_error",
@@ -428,6 +429,95 @@ def _jit_train_key_sensitive_test_impl(ctx):
     asserts.true(env, jit_train_key("") != jit_train_key("pkg/app.jit"))
     return unittest.end(env)
 
+def _stable_pc_same_dir_and_nested_package_test_impl(ctx):
+    # Multiple files in one directory resolve to the same package; a nested
+    # package below it has its own directory prefix and is still discovered.
+    env = unittest.begin(ctx)
+    pkgs = [
+        _fake_pkg("outer", "pkg/outer"),
+        _fake_pkg("inner", "pkg/outer/lib/sub"),
+        _fake_pkg("only_test", "pkg/only_test"),
+        _fake_pkg("unused", "pkg/unused"),
+    ]
+    srcs = [
+        _fake_src("pkg/outer/lib/a.dart"),
+        _fake_src("pkg/outer/lib/b.dart"),
+        _fake_src("pkg/outer/lib/sub/lib/c.dart"),
+        _fake_src("pkg/only_test/test/a_test.dart"),
+        _fake_src("pkg/only_test/test/b_test.dart"),
+    ]
+    result = generate_stable_package_config(pkgs, srcs)
+    asserts.true(env, '"name": "outer"' in result)
+    asserts.true(env, '"name": "inner"' in result)
+    asserts.false(env, '"name": "only_test"' in result)
+    asserts.false(env, '"name": "unused"' in result)
+    return unittest.end(env)
+
+def _stable_pc_file_named_lib_after_sibling_test_impl(ctx):
+    # A file literally named `lib` in an already-seen directory still resolves
+    # its owning package rather than being skipped by the directory cache.
+    env = unittest.begin(ctx)
+    pkgs = [_fake_pkg("lib_file", "pkg/lib_file")]
+    srcs = [
+        _fake_src("pkg/lib_file/pubspec.yaml"),
+        _fake_src("pkg/lib_file/lib"),
+    ]
+    result = generate_stable_package_config(pkgs, srcs)
+    asserts.true(env, '"name": "lib_file"' in result)
+    return unittest.end(env)
+
+def _stable_pc_directory_and_exact_index_test_impl(ctx):
+    # Directory Files and exact `lib_root` matches are always looked up and
+    # must not poison the directory cache for sibling files in that directory.
+    env = unittest.begin(ctx)
+    pkgs = [
+        _fake_pkg("dir_pkg", "pkg/holder/dir.pkgsrcs"),
+        _fake_pkg("plain_root_pkg", "pkg/holder/plain_root"),
+        _fake_pkg("sub_root_pkg", "pkg/outer/lib/sub_root"),
+        _fake_pkg("outer", "pkg/outer"),
+    ]
+    srcs = [
+        _fake_src("pkg/holder/notes.txt"),
+        _fake_src("pkg/holder/dir.pkgsrcs", is_directory = True),
+        _fake_src("pkg/holder/plain_root", is_directory = False),
+        _fake_src("pkg/outer/lib/sub_root", is_directory = False),
+        _fake_src("pkg/outer/lib/member.dart"),
+    ]
+    result = generate_stable_package_config(pkgs, srcs)
+    asserts.true(env, '"name": "dir_pkg"' in result)
+    asserts.true(env, '"name": "plain_root_pkg"' in result)
+    asserts.true(env, '"name": "sub_root_pkg"' in result)
+    asserts.true(env, '"name": "outer"' in result)
+    return unittest.end(env)
+
+def _stable_pc_root_level_files_test_impl(ctx):
+    # Root-level files (`cut == 0`) share prefix "" safely alongside root-level
+    # `lib` and exact `lib_root` matches without false-matching non-root packages.
+    env = unittest.begin(ctx)
+    pkgs = [
+        _fake_pkg("root", ""),
+        _fake_pkg("root_exact", "root_exact"),
+        _fake_pkg("unused", "unused"),
+    ]
+    srcs = [
+        _fake_src("a.dart"),
+        _fake_src("b.dart"),
+        _fake_src("root_exact"),
+        _fake_src("lib"),
+    ]
+    result = generate_stable_package_config(pkgs, srcs)
+    asserts.true(env, '"name": "root"' in result)
+    asserts.true(env, '"name": "root_exact"' in result)
+    asserts.false(env, '"name": "unused"' in result)
+
+    # Without a root package, root-level non-matching files keep no packages.
+    empty_res = generate_stable_package_config(
+        [_fake_pkg("unused", "unused")],
+        [_fake_src("a.dart"), _fake_src("b.dart")],
+    )
+    asserts.false(env, '"name": "unused"' in empty_res)
+    return unittest.end(env)
+
 _t0_test = unittest.make(_empty_packages_test_impl)
 _t1_test = unittest.make(_single_package_test_impl)
 _t2_test = unittest.make(_multiple_packages_test_impl)
@@ -459,6 +549,10 @@ _t42_test = unittest.make(_cross_target_error_test_impl)
 _t44_test = unittest.make(_jit_train_key_shape_test_impl)
 _t45_test = unittest.make(_jit_train_key_deterministic_test_impl)
 _t46_test = unittest.make(_jit_train_key_sensitive_test_impl)
+_t47_test = unittest.make(_stable_pc_same_dir_and_nested_package_test_impl)
+_t48_test = unittest.make(_stable_pc_file_named_lib_after_sibling_test_impl)
+_t49_test = unittest.make(_stable_pc_directory_and_exact_index_test_impl)
+_t50_test = unittest.make(_stable_pc_root_level_files_test_impl)
 
 def common_test_suite(name):
     small_unittest_suite(
@@ -494,4 +588,8 @@ def common_test_suite(name):
         _t44_test,
         _t45_test,
         _t46_test,
+        _t47_test,
+        _t48_test,
+        _t49_test,
+        _t50_test,
     )

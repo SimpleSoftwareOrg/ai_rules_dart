@@ -2,7 +2,7 @@ load("//dart:defs.bzl", "dart_library", "dart_test")
 
 # The wave-1 project lint rules: custom `AnalysisRule`s enforcing
 # repository-wide invariants of the build-action workers and tools.
-# Public so downstream rulesets can reuse them; hosted in `analyzer_summary`
+# Internal to rules_dart; hosted in `analyzer_summary`
 # (see `//dart/private/tools:analyzer_summary`), which registers them
 # alongside the vendored SDK lints.
 dart_library(
@@ -17,7 +17,7 @@ dart_library(
         "lib/rules_dart_project_lints.dart",
     ],
     language_version = "3.13",
-    visibility = ["//visibility:public"],
+    visibility = ["//dart/private/tools:__pkg__"],
     deps = ["@ext_pub_deps//:analyzer"],
 )
 
@@ -28,6 +28,7 @@ dart_test(
     name = "project_lints_test",
     size = "small",
     srcs = ["test/project_lints_test.dart"],
+    data = ["//dart/private:dart_sdk_analyze_files"],
     main = "test/project_lints_test.dart",
     deps = [
         ":rules_dart_project_lints",

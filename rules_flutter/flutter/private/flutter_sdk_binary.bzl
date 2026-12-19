@@ -128,9 +128,7 @@ def _is_windows(ctx):
 
 def _flutter_sdk_binary_impl(ctx):
     """Writes a launcher script that invokes the resolved Flutter SDK's `dart` binary."""
-    toolchain = ctx.toolchains["//flutter:toolchain_type"]
-    flutter_sdk_info = toolchain.flutter_sdk_info
-    dart = resolve_exec_dart(ctx, flutter_sdk_info)
+    dart = resolve_exec_dart(ctx)
 
     dart_path = _runfiles_path(dart, ctx.workspace_name)
 
@@ -170,7 +168,7 @@ run_home_exec "$DART" "$@"
     exec_tc_type = "@rules_dart//dart:exec_tools_toolchain_type"
     dart_tc = ctx.toolchains[exec_tc_type] if exec_tc_type in ctx.toolchains else None
     has_dart_sdk = dart_tc and getattr(dart_tc, "dart_sdk_info", None)
-    sdk_files = dart_tc.dart_sdk_info.tool_files if has_dart_sdk else flutter_sdk_info.tool_files
+    sdk_files = dart_tc.dart_sdk_info.tool_files if has_dart_sdk else ctx.toolchains["//flutter:toolchain_type"].flutter_sdk_info.tool_files
     runfiles = ctx.runfiles(transitive_files = sdk_files)
     runfiles = runfiles.merge(ctx.attr._runfiles_lib[DefaultInfo].default_runfiles)
 

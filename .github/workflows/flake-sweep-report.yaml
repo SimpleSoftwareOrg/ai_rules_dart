@@ -1,0 +1,46 @@
+# What a red flake sweep found, as issues: one open issue per test label (flake_sweep_issue.sh). The sweeps,
+# dart-ci.yaml `flake-sweep` on a push to main, dart-full.yaml `flake-sweep-nightly`, and flutter-ci.yaml `flake-sweep`
+# on a push to main and the nightly (an issue per red job: it keeps no report of its tests), only report: they are
+# `continue-on-error`, so a red one fails neither its run nor a release (RELEASING.md, "Where CI runs").
+#
+# A workflow of its own, started when a run of either ends: the token that writes issues is never in a job that runs
+# tests, and this runs the files of main only. It reads the run's artifacts `flake-sweep-*-report*`, which the sweep
+# leaves only when it found something, and its red sweep jobs: one that left no report (a timeout, a build failure, no
+# build events) gets an issue too, so a red sweep is never silent. A run whose commit is not on main's history (a tag
+# can be named `main` too) or that was cancelled reports nothing.
+name: Flake sweep report
+on:
+  workflow_run:
+    workflows: ["Dart CI", "Dart Full matrix", "Flutter CI"]
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  report:
+    # Runs of main in this repository only, not of a pull request: a branch files no issue.
+    if: >-
+      github.event.workflow_run.head_branch == 'main'
+      && github.event.workflow_run.head_repository.full_name == github.repository
+      && contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event.workflow_run.event)
+    runs-on: ubuntu-slim
+    concurrency:
+      # One slot for all background jobs (nightlies, perf, agents, caches, reports): runner-slots.json gives CI the rest.
+      group: rb-full
+      queue: max
+    timeout-minutes: 10
+    permissions:
+      actions: read # the run's artifacts
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          SWEEP: ${{ github.event.workflow_run.name }}
+        run: bash .github/workflows/flake_sweep_issue.sh --run "${{ github.event.workflow_run.id }}" "$RUNNER_TEMP/flake-report"

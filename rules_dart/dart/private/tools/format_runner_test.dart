@@ -4,11 +4,13 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:pub_semver/pub_semver.dart';
+import 'package:rules_dart_worker/worker_protocol.dart';
 import 'package:runfiles/runfiles.dart';
 import 'package:test/test.dart';
 
+import 'format_options.dart' show extractFormatOptionsBytes;
 import 'format_runner.dart'
-    show FormatMode, resolveFormatMode, runFormatRequest;
+    show FormatCleanCache, FormatMode, resolveFormatMode, runFormatRequest;
 
 /// The `dart` of every SDK the rules list, one each.
 late List<String> _sdkDartPaths;
@@ -28,6 +30,10 @@ String _sdkVersionOf(String dartBin) =>
     File('${File(dartBin).parent.parent.path}/version')
         .readAsStringSync()
         .trim();
+
+String _defaultAotRuntime() =>
+    '${File(_defaultDartPath).parent.path}/dartaotruntime'
+    '${Platform.isWindows ? '.exe' : ''}';
 
 void main(List<String> args) {
   final r = Runfiles.create();
@@ -474,12 +480,33 @@ void main(List<String> args) {
     },
   );
 
+  test('FormatCleanCache stores bounded LRU entries by digest', () {
+    final cache = FormatCleanCache(maxEntries: 2);
+    final Uint8List d1 = sha256Of(Uint8List.fromList([1]));
+    final Uint8List d2 = sha256Of(Uint8List.fromList([2]));
+    final Uint8List d3 = sha256Of(Uint8List.fromList([3]));
+    final Uint8List d1Edited = sha256Of(Uint8List.fromList([9]));
+
+    cache.put('a.dart', d1);
+    cache.put('b.dart', d2);
+    // Hitting a.dart refreshes it to MRU so b.dart is evicted next.
+    expect(cache.hit('a.dart', d1), isTrue);
+    expect(cache.hit('a.dart', d1Edited), isFalse);
+
+    cache.put('c.dart', d3);
+    expect(cache.hit('b.dart', d2), isFalse);
+    expect(cache.hit('a.dart', d1), isTrue);
+    expect(cache.hit('c.dart', d3), isTrue);
+
+    cache.remove('a.dart');
+    expect(cache.hit('a.dart', d1), isFalse);
+  });
+
   test(
     'persistent worker answers a failing request and logs to stderr',
     skip: _toolDillPath.isEmpty ? 'format_runner worker not in runfiles' : null,
     () async {
-      final String dartBin = _defaultDartPath;
-      final Process proc = await Process.start(dartBin, [
+      final Process proc = await Process.start(_defaultAotRuntime(), [
         _toolDillPath,
         '--persistent_worker',
       ]);
@@ -506,6 +533,422 @@ void main(List<String> args) {
       expect(await stderrFuture, contains('unhandled exception'));
     },
   );
+
+  test(
+    'multiplex AOT worker handles concurrent requests and caches clean digests',
+    skip: _toolDillPath.isEmpty ? 'format_runner worker not in runfiles' : null,
+    () async {
+      final String sdkVersion = _sdkVersionOf(_defaultDartPath);
+      final List<String> reqs = [];
+      for (final name in ['p1', 'p2']) {
+        final proj = '${_tmp.path}/$name';
+        Directory('$proj/src/lib').createSync(recursive: true);
+        File('$proj/src/lib/a.dart').writeAsStringSync('void $name() {}\n');
+        File('$proj/manifest.txt').writeAsStringSync('src/lib/a.dart\n');
+        reqs.add(proj);
+      }
+      List<String> argsFor(String proj, String stampName) => [
+        '--dart',
+        _defaultDartPath,
+        '--sdk-version',
+        sdkVersion,
+        '--project',
+        proj,
+        '--manifest',
+        '$proj/manifest.txt',
+        '--stamp',
+        '$proj/$stampName',
+        '--language-version',
+        'latest',
+      ];
+
+      final Process proc = await Process.start(_defaultAotRuntime(), [
+        '--old_gen_heap_size=512',
+        _toolDillPath,
+        '--persistent_worker',
+      ]);
+      // Queue two concurrent requests back-to-back, then a repeat of p1.
+      proc.stdin.add(_requestFrameForTest(argsFor(reqs[0], 's1'), 10));
+      proc.stdin.add(_requestFrameForTest(argsFor(reqs[1], 's1'), 11));
+      proc.stdin.add(_requestFrameForTest(argsFor(reqs[0], 's2'), 12));
+      await proc.stdin.flush();
+      await proc.stdin.close();
+
+      final List<Uint8List> rawFrames = await WorkerFrames(proc.stdout)
+          .toList()
+          .timeout(const Duration(minutes: 2));
+      expect(await proc.exitCode, 0);
+      final got = <(int, int)>[];
+      for (final frame in rawFrames) {
+        final reader = WorkerReader(frame);
+        var exitCode = 0;
+        var requestId = 0;
+        while (!reader.isDone) {
+          final int tag = reader.varint();
+          switch (tag >> 3) {
+            case 1:
+              exitCode = reader.varint();
+            case 3:
+              requestId = reader.varint();
+            default:
+              reader.skip(tag & 7);
+          }
+        }
+        got.add((requestId, exitCode));
+      }
+      expect(got, unorderedEquals([(10, 0), (11, 0), (12, 0)]));
+      expect(File('${reqs[0]}/s2').existsSync(), isTrue);
+    },
+  );
+
+  group('--format-options', () {
+    test('extracts include, formatter, and analyzer.enable-experiment and strips lint keys', () {
+      final List<int> a = extractFormatOptionsBytes(
+        utf8.encode('''
+# Comment one
+include: package:lints/recommended.yaml
+formatter:
+  page_width: 100
+  trailing_commas: preserve
+analyzer:
+  enable-experiment:
+    - inline-class
+  errors:
+    unused_import: error
+  exclude:
+    - "lib/gen/**"
+linter:
+  rules:
+    - prefer_single_quotes
+'''),
+      );
+      final List<int> b = extractFormatOptionsBytes(
+        utf8.encode('''
+# Different comment!
+include: package:lints/recommended.yaml
+formatter:
+  trailing_commas: preserve
+  page_width: 100
+analyzer:
+  errors:
+    unused_import: ignore
+  exclude:
+    - "other/**"
+  enable-experiment:
+    - inline-class
+linter:
+  rules:
+    - avoid_print
+    - always_declare_return_types
+custom_section:
+  foo: bar
+'''),
+      );
+      expect(a, equals(b));
+      final decoded = jsonDecode(utf8.decode(a)) as Map<String, Object?>;
+      expect(decoded, {
+        'include': 'package:lints/recommended.yaml',
+        'formatter': {'page_width': 100, 'trailing_commas': 'preserve'},
+        'analyzer': {
+          'enable-experiment': ['inline-class'],
+        },
+      });
+    });
+
+    test('empty, comment-only, and lint-only options normalize to identical empty JSON', () {
+      final List<int> empty = extractFormatOptionsBytes(utf8.encode(''));
+      final List<int> commentOnly = extractFormatOptionsBytes(
+        utf8.encode('# comment\n'),
+      );
+      final List<int> lintOnly = extractFormatOptionsBytes(
+        utf8.encode('''
+analyzer:
+  errors:
+    avoid_print: error
+linter:
+  rules:
+    - avoid_print
+'''),
+      );
+      expect(utf8.decode(empty), '{}\n');
+      expect(commentOnly, equals(empty));
+      expect(lintOnly, equals(empty));
+    });
+
+    test('preserves list include and scalar enable-experiment', () {
+      final List<int> out = extractFormatOptionsBytes(
+        utf8.encode('''
+include:
+  - ../base.yaml
+  - package:lints/core.yaml
+analyzer:
+  enable-experiment: dot-shorthands
+'''),
+      );
+      final decoded = jsonDecode(utf8.decode(out)) as Map<String, Object?>;
+      expect(decoded, {
+        'include': ['../base.yaml', 'package:lints/core.yaml'],
+        'analyzer': {'enable-experiment': 'dot-shorthands'},
+      });
+    });
+
+    test('copies non-map YAML, malformed YAML, .inf, non-string keys, and bad UTF-8 verbatim', () {
+      final cases = <List<int>>[
+        utf8.encode('- item_one\n- item_two\n'),
+        utf8.encode('just a scalar string\n'),
+        utf8.encode('formatter:\n  page_width: [\n'),
+        utf8.encode('formatter:\n  page_width: .inf\n'),
+        utf8.encode('formatter:\n  page_width: .nan\n'),
+        utf8.encode('formatter:\n  1: 2\n'),
+        <int>[0xff, 0xfe, 0x00],
+      ];
+      for (final raw in cases) {
+        expect(extractFormatOptionsBytes(Uint8List.fromList(raw)), raw);
+      }
+    });
+
+    test(
+      'one-shot mode writes multiple stand-ins and validates args',
+      () async {
+        final in1 = File('${_tmp.path}/in/a/analysis_options.yaml')
+          ..createSync(recursive: true)
+          ..writeAsStringSync(
+            'formatter:\n  page_width: 40\nlinter:\n  rules: []\n',
+          );
+        final in2 = File('${_tmp.path}/in/b/analysis_options.yaml')
+          ..createSync(recursive: true)
+          ..writeAsStringSync('- not_a_map\n');
+        final out1 = '${_tmp.path}/out/a/analysis_options.yaml';
+        final out2 = '${_tmp.path}/out/b/analysis_options.yaml';
+
+        final outBuf = StringBuffer();
+        final errBuf = StringBuffer();
+        final int rc = await runFormatRequest(
+          ['--format-options', in1.path, out1, in2.path, out2],
+          outSink: outBuf,
+          errSink: errBuf,
+        );
+        expect(rc, 0, reason: '$errBuf');
+        expect(jsonDecode(File(out1).readAsStringSync()), {
+          'formatter': {'page_width': 40},
+        });
+        expect(File(out2).readAsStringSync(), '- not_a_map\n');
+
+        final errOdd = StringBuffer();
+        expect(
+          await runFormatRequest(
+            ['--format-options', in1.path],
+            outSink: StringBuffer(),
+            errSink: errOdd,
+          ),
+          64,
+        );
+        expect(errOdd.toString(), contains('IN OUT'));
+
+        final errEmpty = StringBuffer();
+        expect(
+          await runFormatRequest(
+            ['--format-options'],
+            outSink: StringBuffer(),
+            errSink: errEmpty,
+          ),
+          64,
+        );
+
+        final errMissing = StringBuffer();
+        expect(
+          await runFormatRequest(
+            ['--format-options', '${_tmp.path}/missing.yaml', out1],
+            outSink: StringBuffer(),
+            errSink: errMissing,
+          ),
+          1,
+        );
+      },
+    );
+
+    test(
+      'format_runner subprocess handles --format-options via @params file',
+      skip: _toolDillPath.isEmpty ? 'format_runner not in runfiles' : null,
+      () {
+        final inFile = File('${_tmp.path}/sub_in.yaml')
+          ..writeAsStringSync(
+            'formatter:\n  page_width: 50\nlinter:\n  rules:\n    - avoid_print\n',
+          );
+        final outFile = File('${_tmp.path}/sub_out/analysis_options.yaml');
+        final params = File('${_tmp.path}/params.txt')
+          ..writeAsStringSync(
+            '--format-options\n${inFile.path}\n${outFile.path}\n',
+          );
+        final ProcessResult res = Process.runSync(_defaultAotRuntime(), [
+          _toolDillPath,
+          '@${params.path}',
+        ]);
+        expect(res.exitCode, 0, reason: '${res.stdout}\n${res.stderr}');
+        expect(jsonDecode(outFile.readAsStringSync()), {
+          'formatter': {'page_width': 50},
+        });
+      },
+    );
+
+    test(
+      'format_runner honors formatter, include, and enable-experiment from stand-ins',
+      skip: anyInProcess ? null : 'no listed SDK is formatted in process',
+      () async {
+        final String dartBin = _sdkDartPaths.firstWhere(
+          (String d) => resolveFormatMode(_sdkVersionOf(d), 'latest').inProcess,
+        );
+        final String sdkVersion = _sdkVersionOf(dartBin);
+
+        Future<(int, String, String)> runWithOptions(
+          String name, {
+          required String rawRootYaml,
+          required String dartCode,
+          String? rawSubYaml,
+          String? rulesetYaml,
+        }) async {
+          final caseDir = Directory('${_tmp.path}/e2e_$name')
+            ..createSync(recursive: true);
+          final rawRoot = File('${caseDir.path}/raw_root.yaml')
+            ..writeAsStringSync(rawRootYaml);
+          final projDir = Directory('${caseDir.path}/proj')
+            ..createSync(recursive: true);
+          Directory('${projDir.path}/src/sub/lib').createSync(recursive: true);
+          Directory('${projDir.path}/.dart_tool').createSync(recursive: true);
+
+          final packages = <Object?>[];
+          if (rulesetYaml != null) {
+            final rulesetDir = Directory('${caseDir.path}/ruleset/lib')
+              ..createSync(recursive: true);
+            File('${rulesetDir.path}/options.yaml')
+                .writeAsStringSync(rulesetYaml);
+            packages.add({
+              'name': 'my_ruleset',
+              'rootUri': Uri.directory('${caseDir.path}/ruleset').toString(),
+              'packageUri': 'lib/',
+            });
+          }
+          File('${projDir.path}/.dart_tool/package_config.json')
+              .writeAsStringSync(
+                jsonEncode({'configVersion': 2, 'packages': packages}),
+              );
+
+          final pairs = <String>[
+            rawRoot.path,
+            '${projDir.path}/src/analysis_options.yaml',
+          ];
+          final relFiles = <String>['analysis_options.yaml', 'sub/lib/a.dart'];
+          if (rawSubYaml != null) {
+            final rawSub = File('${caseDir.path}/raw_sub.yaml')
+              ..writeAsStringSync(rawSubYaml);
+            pairs.addAll([
+              rawSub.path,
+              '${projDir.path}/src/sub/analysis_options.yaml',
+            ]);
+            relFiles.add('sub/analysis_options.yaml');
+          }
+          expect(
+            await runFormatRequest(
+              ['--format-options', ...pairs],
+              outSink: StringBuffer(),
+              errSink: StringBuffer(),
+            ),
+            0,
+          );
+
+          File('${projDir.path}/src/sub/lib/a.dart')
+              .writeAsStringSync(dartCode);
+          File('${projDir.path}/.dart_tool/src_manifest.txt')
+              .writeAsStringSync('${relFiles.join('\n')}\n');
+          final manifest = File('${caseDir.path}/manifest.txt')
+            ..writeAsStringSync('src/sub/lib/a.dart\n');
+          final stamp = File('${caseDir.path}/stamp');
+          final out = StringBuffer();
+          final err = StringBuffer();
+          final int rc = await runFormatRequest(
+            [
+              '--dart',
+              dartBin,
+              '--sdk-version',
+              sdkVersion,
+              '--project',
+              projDir.path,
+              '--manifest',
+              manifest.path,
+              '--stamp',
+              stamp.path,
+              '--language-version',
+              'latest',
+            ],
+            outSink: out,
+            errSink: err,
+          );
+          return (rc, out.toString(), err.toString());
+        }
+
+        // 1. Direct `formatter:` settings (`page_width` + `trailing_commas`).
+        const wideLine =
+            "void main() {\n  print('a moderately long string literal');\n}\n";
+        final (int widePass, _, _) = await runWithOptions(
+          'formatter_wide',
+          rawRootYaml: 'formatter:\n  page_width: 80\nlinter:\n  rules: []\n',
+          dartCode: wideLine,
+        );
+        expect(widePass, 0);
+
+        final (int narrowFail, String narrowOut, _) = await runWithOptions(
+          'formatter_narrow',
+          rawRootYaml: 'formatter:\n  page_width: 20\nlinter:\n  rules: []\n',
+          dartCode: wideLine,
+        );
+        expect(narrowFail, 1);
+        expect(narrowOut, contains('Changed sub/lib/a.dart'));
+
+        // 2. `include:` chain (relative + `package:` URI).
+        final (int incFail, String incOut, _) = await runWithOptions(
+          'include_chain',
+          rawRootYaml: 'include: package:my_ruleset/options.yaml\n',
+          rawSubYaml: 'include: ../analysis_options.yaml\n',
+          rulesetYaml: 'formatter:\n  trailing_commas: preserve\n',
+          dartCode: 'void f(int a) {}\n',
+        );
+        expect(incFail, 0, reason: incOut);
+
+        final (
+          int incPreserveFail,
+          String incPreserveOut,
+          _,
+        ) = await runWithOptions(
+          'include_chain_changed',
+          rawRootYaml: 'include: package:my_ruleset/options.yaml\n',
+          rawSubYaml: 'include: ../analysis_options.yaml\n',
+          rulesetYaml: 'formatter:\n  trailing_commas: automate\n',
+          dartCode: 'void f(\n  int a,\n) {}\n',
+        );
+        expect(incPreserveFail, 1);
+        expect(incPreserveOut, contains('Changed sub/lib/a.dart'));
+
+        // 3. `analyzer: enable-experiment` reaches `format_runner`.
+        final (int expWarnRc, _, String expWarnErr) = await runWithOptions(
+          'enable_experiment_bad_entry',
+          rawRootYaml: 'analyzer:\n  enable-experiment:\n    - 123\n',
+          dartCode: 'void main() {}\n',
+        );
+        expect(expWarnRc, 1);
+        expect(expWarnErr, contains('enable-experiment'));
+
+        // 4. Fallback verbatim copy (`.inf`) surfaces the same warning.
+        final (int infRc, _, String infErr) = await runWithOptions(
+          'verbatim_inf',
+          rawRootYaml:
+              'formatter:\n  page_width: .inf\n  trailing_commas: bad\n',
+          dartCode: 'void main() {}\n',
+        );
+        expect(infRc, 1);
+        expect(infErr, contains('trailing_commas'));
+      },
+    );
+  });
 }
 
 void _writeVarintForTest(BytesBuilder out, int value) {

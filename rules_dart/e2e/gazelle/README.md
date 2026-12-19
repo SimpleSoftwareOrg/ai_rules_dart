@@ -16,6 +16,13 @@
   libraries and depends on `//split_pkg:split_pkg_core` alone. After changing its sources,
   `bazel run //:gazelle -- split_pkg`.
 
+- `whole_pkg/` is a package without code generation whose BUILD file is what
+  Gazelle writes by default: one `dart_library` for all of `lib/` (a library
+  in `lib/src/models/` too), the binaries of `bin/`, `tool/` and `example/`,
+  and the test of `test/sub/`. `web/` gets no rule. `e2e.yaml` checks that
+  Gazelle would change nothing, builds the binaries and runs the test.
+  After changing its sources, `bazel run //:gazelle -- whole_pkg`.
+
 ## Regenerating the references
 
 After changing `app/`'s sources or `pubspec.yaml`, with stock tools only, in a

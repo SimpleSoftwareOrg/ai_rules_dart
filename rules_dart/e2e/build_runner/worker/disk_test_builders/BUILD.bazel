@@ -1,0 +1,9 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
+
+dart_library(
+    name = "disk_test_builders",
+    package_name = "disk_test_builders",
+    srcs = ["lib/builders.dart"],
+    language_version = "3.13",
+    visibility = ["//worker:__subpackages__"],
+)

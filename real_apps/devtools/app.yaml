@@ -1,0 +1,13 @@
+# DevTools, built by the real-app gate (real_apps/README.md).
+schema: real-app/1
+repository: https://github.com/flutter/devtools
+commit: c9309e5a12e5d40e3e913078a4ef731712013422
+licence: BSD-3-Clause
+# packages/devtools_app/pubspec.yaml.
+version: 2.64.0-dev.0
+# The lock accepts it (flutter: ">=3.47.0"); no pin step here, so no stock `flutter pub get` either.
+flutter: 3.47.7
+hosts: [linux]
+# Each entry: the e2e.yaml command that fails, texts its output holds, and the open issue of
+# this repository that tracks it. A failure no entry matches makes the job red.
+known_failures: []

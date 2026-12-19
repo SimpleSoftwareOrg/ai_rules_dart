@@ -4,10 +4,13 @@
 # change: a MODULE.bazel or a lock file anywhere under rules_dart, or rules_dart's Bazel version. Computed from the
 # git index (blob ids), so a file that a CI step writes later (the shards write .bazelversion files) changes nothing.
 #
-# Usage: windows_repo_cache_key.sh            run inside the checkout
+# The Linux repository cache of mod-tidy (dart-linux-repo-cache.yaml) has the same inputs, under its own prefix.
+#
+# Usage: windows_repo_cache_key.sh [prefix]   run inside the checkout; prefix: dart-win-repo-v1- (the default) or
+#                                             dart-linux-repo-v1-
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
-prefix=dart-win-repo-v1-
+prefix="${1:-dart-win-repo-v1-}"
 files="$(git ls-files -s -- ':(glob)rules_dart/**/MODULE.bazel' ':(glob)rules_dart/**/MODULE.bazel.lock' rules_dart/.bazelversion)"
 [ -n "$files" ] || { echo "windows_repo_cache_key: no MODULE.bazel under rules_dart" >&2; exit 1; }
 if command -v sha256sum > /dev/null; then sum=(sha256sum); else sum=(shasum -a 256); fi

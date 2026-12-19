@@ -12,6 +12,13 @@ schema: mivr-e2e-spec/1
 # refusals come last, each on the committed model with its own edit only (see above them); the pin
 # tool's build after them is Linux's too, as it checks the hub still loads with a file the pin lacks.
 commands:
+  # integration_test, a dev dependency of the app and a plugin of the Flutter SDK, has its pod built
+  # from the SDK's packages/ tree (#1021); the builds below compile and link it.
+  - name: the pod of the Flutter SDK's integration_test is built from the SDK's packages
+    run: bazel query --output=label 'deps(@apple_model//:integration_test, 1)'
+    expect:
+      exit_code: 0
+      stdout_contains: 'apple_model__flutter_sdk_integration_test//:integration_test'
   - name: the app and every pod analyse on Linux
     os: [linux]
     run: bazel build --nobuild --config=linux_analysis -c dbg //:app //:app_signed //:app_static //:pods
@@ -179,9 +186,9 @@ commands:
       non_zero: true
       output_contains:
         - "the model lists files of it that are not on disk: path_greeter/Sources/path_greeter/RdfObjcGreetingGone.m."
-  # The pin as it would be of a plugin from git, and of one outside the workspace: refused where the
-  # pin is read, and the hub still loads, so that the pin can be written again.
-  - name: a plugin from git is refused
+  # The pin as it would be of an incomplete git entry, and of one outside the workspace: refused where
+  # the pin is read, and the hub still loads, so that the pin can be written again.
+  - name: a git plugin without url and resolved-ref is refused
     os: [linux]
     replace_in_files:
       - path: apple_model.json
@@ -194,8 +201,8 @@ commands:
     expect:
       non_zero: true
       output_contains:
-        - "apple_model: //:apple_model.json: the plugin path_greeter is a git dependency of the app."
-        - "a plugin from git is not built from the model yet."
+        - "apple_model: //:apple_model.json: the plugin path_greeter is a git dependency of the app,"
+        - "does not record its git url and resolved-ref."
   - name: a plugin outside the workspace is refused
     os: [linux]
     replace_in_files:
@@ -211,14 +218,31 @@ commands:
       output_contains:
         - "apple_model: //:apple_model.json: the plugin path_greeter comes from /elsewhere/path_greeter, outside the workspace"
         - "Bazel builds only what is inside the workspace"
+  # umbrella_picker has file_picker's module map: its own `framework module`, naming an umbrella header
+  # of its own among its public headers (#1022). One that names a header the pod does not make public
+  # is refused by name: Xcode would not find it in the framework's Headers either.
+  - name: a pod whose own module map names a header it does not have is refused
+    os: [linux]
+    replace_in_files:
+      - path: apple_model.json
+        from: '"abs:/elsewhere/path_greeter'
+        to: '"app:plugins/path_greeter'
+      - path: apple_model.json
+        from: 'umbrella header \"umbrella_picker-umbrella.h\"'
+        to: 'umbrella header \"umbrella_picker-gone.h\"'
+    run: bazel build --nobuild --config=linux_analysis -c dbg //:app
+    expect:
+      non_zero: true
+      output_contains:
+        - "apple_model: pod umbrella_picker (//:apple_model.json): its module map umbrella_picker/Sources/umbrella_picker/include/umbrella_picker.modulemap names umbrella_picker-gone.h, which is none of the pod's public headers."
   # A source file added to the plugin after the pin: stock builds it only after `pod install`, these
   # rules only after a new pin, and say so. Last of the refusals, as the runner cannot delete the file.
   - name: a file added to the path plugin without a new pin is refused
     os: [linux]
     replace_in_files:
       - path: apple_model.json
-        from: '"abs:/elsewhere/path_greeter'
-        to: '"app:plugins/path_greeter'
+        from: 'umbrella header \"umbrella_picker-gone.h\"'
+        to: 'umbrella header \"umbrella_picker-umbrella.h\"'
     write_files:
       plugins/path_greeter/ios/path_greeter/Sources/path_greeter/Added.swift: |
         let added = "added after the pin"

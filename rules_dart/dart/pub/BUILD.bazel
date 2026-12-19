@@ -6,6 +6,7 @@ bzl_library(
     srcs = ["defs.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        "//dart/pub/private:pub_lock_test",
         "//dart/pub/private:pub_repository",
         "//dart/pub/private:version",
     ],
@@ -16,11 +17,12 @@ bzl_library(
     srcs = ["extensions.bzl"],
     visibility = ["//visibility:public"],
     deps = [
-        ":pub_lock_package",
         "//dart/pub/private:build_content",
         "//dart/pub/private:pin_checks",
         "//dart/pub/private:project",
         "//dart/pub/private:pub_emit",
+        "//dart/pub/private:pub_hooks",
+        "//dart/pub/private:pub_lock_package",
         "//dart/pub/private:pub_plan",
         "//dart/pub/private:pub_root_pin",
         "//dart/pub/private:pub_scanner_sdk",
@@ -36,106 +38,71 @@ bzl_library(
 bzl_library(
     name = "project",
     srcs = ["project.bzl"],
-    visibility = ["//visibility:public"],
-    deps = ["//dart/pub/private:project"],
+    visibility = ["//dart:__subpackages__"],
+    deps = ["//dart/pub/internal:project"],
 )
 
 bzl_library(
     name = "pinned_sources",
     srcs = ["pinned_sources.bzl"],
-    visibility = ["//visibility:public"],
-    deps = [
-        "//dart/pub/private:pinned_sources",
-    ],
+    visibility = ["//dart:__subpackages__"],
+    deps = ["//dart/pub/internal:pinned_sources"],
 )
 
 bzl_library(
     name = "pub_lock_hub",
     srcs = ["pub_lock_hub.bzl"],
-    visibility = ["//visibility:public"],
-    deps = [
-        "//dart/pub/private:pub_lock_hub",
-    ],
+    visibility = ["//dart:__subpackages__"],
+    deps = ["//dart/pub/internal:pub_lock_hub"],
 )
 
 bzl_library(
     name = "pub_lock_package",
     srcs = ["pub_lock_package.bzl"],
-    visibility = ["//visibility:public"],
-    deps = [
-        "//dart/pub/private:pub_hooks",
-        "//dart/pub/private:pub_lock_package",
-    ],
+    visibility = ["//dart:__subpackages__"],
+    deps = ["//dart/pub/internal:pub_lock_package"],
 )
 
 bzl_library(
     name = "pub_lock_scc",
     srcs = ["pub_lock_scc.bzl"],
-    visibility = ["//visibility:public"],
-    deps = [
-        ":pinned_sources",
-        ":pub_lock_package",
-        ":pub_scan",
-        "//dart/private:download",
-        "//dart/pub/private:build_content",
-        "//dart/pub/private:language_version",
-        "//dart/pub/private:pub_scc_verify",
-        "//dart/pub/private:pub_symlink",
-        "//dart/pub/private:pubspec_data",
-        "//dart/pub/private:yaml2json",
-    ],
+    visibility = ["//dart:__subpackages__"],
+    deps = ["//dart/pub/internal:pub_lock_scc"],
 )
 
 bzl_library(
     name = "pub_plan",
     srcs = ["pub_plan.bzl"],
-    visibility = ["//visibility:public"],
-    deps = [
-        "//dart/pub/private:package_graph",
-        "//dart/pub/private:pub_emit",
-        "//dart/pub/private:pub_plan",
-        "//dart/pub/private:scc",
-    ],
+    visibility = ["//dart:__subpackages__"],
+    deps = ["//dart/pub/internal:pub_plan"],
 )
 
 bzl_library(
     name = "pub_scan",
     srcs = ["pub_scan.bzl"],
-    visibility = ["//visibility:public"],
-    deps = [
-        "//dart/pub/private:pub_scan",
-    ],
+    visibility = ["//dart:__subpackages__"],
+    deps = ["//dart/pub/internal:pub_scan"],
 )
 
 bzl_library(
     name = "pub_scanner",
     srcs = ["pub_scanner.bzl"],
-    visibility = ["//visibility:public"],
-    deps = [
-        "//dart/pub/private:pub_scanner_repo",
-    ],
+    visibility = ["//dart:__subpackages__"],
+    deps = ["//dart/pub/internal:pub_scanner"],
 )
 
 bzl_library(
     name = "pub_scc",
     srcs = ["pub_scc.bzl"],
-    visibility = ["//visibility:public"],
-    deps = [
-        "//dart/pub/private:parser_sources",
-        "//dart/pub/private:pub_scc_facts",
-        "//dart/pub/private:pub_scc_verify",
-        "//dart/pub/private:scc",
-    ],
+    visibility = ["//dart:__subpackages__"],
+    deps = ["//dart/pub/internal:pub_scc"],
 )
 
 bzl_library(
     name = "yaml",
     srcs = ["yaml.bzl"],
-    visibility = ["//visibility:public"],
-    deps = [
-        "//dart/pub/private:pubspec_data",
-        "//dart/pub/private:yaml2json",
-    ],
+    visibility = ["//dart:__subpackages__"],
+    deps = ["//dart/pub/internal:yaml"],
 )
 
 # Bare sources, so that other packages can name them (the doc extracts, the
@@ -144,25 +111,49 @@ exports_files(
     [
         "defs.bzl",
         "extensions.bzl",
-        "pinned_sources.bzl",
-        "pub_lock_hub.bzl",
-        "pub_lock_package.bzl",
-        "pub_lock_scc.bzl",
-        "pub_plan.bzl",
-        "pub_scan.bzl",
-        "pub_scanner.bzl",
-        "pub_scc.bzl",
-        "yaml.bzl",
     ],
     visibility = ["//visibility:public"],
 )
 
+# Read by the doc extracts of //docs (the API snapshot); the files are public by load visibility.
+exports_files(
+    ["project.bzl"],
+    visibility = ["//docs:__pkg__"],
+)
+
 dart_test(
     name = "pub_scan_test",
-    size = "small",
+    # Medium (300 s): the determinism passes and the 3000-case differential
+    # fuzz (#1052) run about a minute under --config=strict, past a small
+    # test's 60 s, and timed out there.
+    size = "medium",
     srcs = ["//dart/pub/private:pub_scan.dart"],
     main = "//dart/pub/private:pub_scan_test.dart",
     deps = [
+        "@ext_pub_deps//:test",
+    ],
+)
+
+dart_test(
+    name = "pub_lock_check_test",
+    size = "small",
+    srcs = [
+        "//dart/pub/private:pub_lock_check.dart",
+        "//dart/pub/private:pub_lock_runner.dart",
+        "//dart/pub/private:pub_lock_spec.dart",
+        "//dart/pub/private:pub_semver_constraint.dart",
+    ],
+    args = [
+        "$(rlocationpath @dart_yaml2json//:bin)",
+        "$(rlocationpath //dart/pub/private:pub_lock_check)",
+    ],
+    data = [
+        "//dart/pub/private:pub_lock_check",
+        "@dart_yaml2json//:bin",
+    ],
+    main = "//dart/pub/private:pub_lock_check_test.dart",
+    deps = [
+        "//dart/runfiles",
         "@ext_pub_deps//:test",
     ],
 )

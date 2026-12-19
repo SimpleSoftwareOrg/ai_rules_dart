@@ -25,7 +25,7 @@ invalid `deps` entry.
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("//dart:providers.bzl", "DartAnalyzableInfo", "DartCodeAssetInfo", "DartInfo")
-load("//dart:utils.bzl", "dart_package_identity")
+load("//dart/internal:utils.bzl", "dart_package_identity")
 load("//dart/private:common.bzl", "package_native_assets")
 load(
     "//dart/private:dart_info.bzl",

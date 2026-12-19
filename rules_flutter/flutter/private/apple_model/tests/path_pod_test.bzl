@@ -89,9 +89,9 @@ def _refusals_test_impl(ctx):
     env = unittest.begin(ctx)
     app = struct(repo = "", package = "", workspace = "/ws/app")
 
-    # A plugin from git: still not built; the pin is unusable, with the reason, and no fail().
+    # A git plugin without url / resolved-ref (an old or incomplete pin): unusable, with no fail().
     plan = plan_pin("pin", "//:apple_model.json", _model(plugin_source = "git"), app)
-    asserts.equals(env, "//:apple_model.json: the plugin local_plugin is a git dependency of the app. These rules build the pods of plugins from a pub server and of plugins taken by `path:` from the workspace; a plugin from git is not built from the model yet. Depend on it from a pub server, or by `path:` from a checkout inside the app's directory, and pin again.", plan.unusable)
+    asserts.equals(env, "//:apple_model.json: the plugin local_plugin is a git dependency of the app, and this pin does not record its git url and resolved-ref. Pin again with a current pin tool.", plan.unusable)
 
     # A path the pin could write only as this machine's: outside the workspace, or inside it and
     # outside the app's directory.
@@ -100,9 +100,9 @@ def _refusals_test_impl(ctx):
     plan = plan_pin("pin", "//:apple_model.json", _model(plugin_dir = "abs:/ws/app/../app_plugins/local_plugin"), struct(repo = "", package = "", workspace = "/ws"))
     asserts.true(env, "outside the app's directory, and the pin wrote it as a path of this machine (abs:)" in plan.unusable, plan.unusable)
 
-    # Another kind of pub source than hosted, path and git.
-    plan = plan_pin("pin", "//:apple_model.json", _model(plugin_source = "sdk"), app)
-    asserts.true(env, "the plugin local_plugin is a sdk dependency of the app." in plan.unusable, plan.unusable)
+    # Another kind of pub source than hosted, path, git and sdk.
+    plan = plan_pin("pin", "//:apple_model.json", _model(plugin_source = "other"), app)
+    asserts.true(env, "the plugin local_plugin is a other dependency of the app." in plan.unusable, plan.unusable)
     return unittest.end(env)
 
 _refusals_test = unittest.make(_refusals_test_impl)

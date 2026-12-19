@@ -1,0 +1,44 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_library", "flutter_test")
+
+# The regular dependencies of pubspec.yaml, and the fonts it names.
+flutter_library(
+    name = "devtools_app_shared",
+    package_name = "devtools_app_shared",
+    srcs = glob(["lib/**/*.dart"]),
+    data = glob(["fonts/**"]),
+    visibility = ["//visibility:public"],
+    deps = [
+        "//packages/devtools_shared",
+        "@deps//:collection",
+        "@deps//:dds_service_extensions",
+        "@deps//:dtd",
+        "@deps//:flutter",
+        "@deps//:logging",
+        "@deps//:material_ui",
+        "@deps//:meta",
+        "@deps//:pointer_interceptor",
+        "@deps//:url_launcher",
+        "@deps//:vm_service",
+        "@deps//:web",
+    ],
+)
+
+# All 13 widget and unit tests of devtools_app_shared.
+[
+    flutter_test(
+        name = main.removeprefix("test/").removesuffix(".dart").replace("/", "_"),
+        size = "small",
+        main = main,
+        srcs = glob(["test/**/*.dart"]),
+        deps = [
+            ":devtools_app_shared",
+            "//packages/devtools_shared",
+            "@deps//:collection",
+            "@deps//:flutter",
+            "@deps//:flutter_test",
+            "@deps//:material_ui",
+            "@deps//:vm_service",
+        ],
+    )
+    for main in glob(["test/**/*_test.dart"])
+]

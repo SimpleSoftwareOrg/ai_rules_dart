@@ -6,7 +6,7 @@ local_path_override(
     path = "../..",
 )
 
-# The other listed line, the one that is not the default: the default is 3.14.2,
+# The other listed line, the one that is not the default: the default is 3.14.4,
 # and this workspace selects the older 3.13.5 (the Dart of Flutter 3.47.7),
 # which the rules list beside it. Stock Dart 3.13.5 wrote the lock. When the
 # default moves to this line, pin the listed line that is then not the default

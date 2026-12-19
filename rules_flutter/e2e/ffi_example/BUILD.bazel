@@ -1,6 +1,7 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_apple//apple:ios.bzl", "ios_application")
 load("@rules_apple//apple:macos.bzl", "macos_application")
+load("@rules_apple//apple:resources.bzl", "apple_resource_group")
 load("@rules_apple//apple:versioning.bzl", "apple_bundle_version")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_shared_library.bzl", "cc_shared_library")
@@ -17,7 +18,7 @@ load(
     "flutter_ios_registrant_gen",
     "flutter_ios_runner_lib_gen",
     "flutter_ios_simulator_build_test",
-    "ios_sim_debug_app",
+    "flutter_ios_simulator_debug_app",
 )
 load("@rules_flutter//flutter:linux.bzl", "flutter_linux_app")
 load(
@@ -60,7 +61,6 @@ cc_shared_library(
 
 flutter_native_library(
     name = "mul_native",
-    binding_contract = ["native/mul.h"],
     library = ":mul",
     visibility = ["//mul_plugin:__pkg__"],
 )
@@ -79,6 +79,8 @@ flutter_application(
         # `flutter.pub(hook_data = ...)`).
         "@deps//:drift",
         "@deps//:flutter",
+        # A path package whose own build hook compiles C, on every OS.
+        "@deps//:native_sub",
     ],
 )
 
@@ -158,9 +160,28 @@ flutter_ios_engine(
     name = "ffi_ios_engine",
 )
 
+# The libraries build hooks built (native_sub's, and sqlite3's when its hook
+# runs instead of the Bazel replacement) are the `hook_frameworks` output
+# group, one tree of frameworks this hand-written app copies to its root, as
+# flutter_ios_app does.
 flutter_ios_native_frameworks_gen(
     name = "ffi_ios_native_frameworks",
     application = ":ffi_app",
+    hook_frameworks_embedded = True,
+)
+
+filegroup(
+    name = "ffi_ios_hook_frameworks",
+    srcs = [":ffi_ios_native_frameworks"],
+    output_group = "hook_frameworks",
+    tags = ["manual"],
+)
+
+apple_resource_group(
+    name = "ffi_ios_hook_frameworks_group",
+    strip_structured_resources_prefixes = ["ffi_ios_native_frameworks/hook_frameworks"],
+    structured_resources = [":ffi_ios_hook_frameworks"],
+    tags = ["manual"],
 )
 
 flutter_ios_info_plist_gen(
@@ -181,6 +202,7 @@ ios_application(
     infoplists = [":ffi_ios_info_plist"],
     launch_storyboard = IOS_DEFAULT_LAUNCH_STORYBOARD,
     minimum_os_version = IOS_MINIMUM_OS_VERSION,
+    resources = [":ffi_ios_hook_frameworks_group"],
     tags = ["manual"],
     version = ":ffi_macos_version",
     deps = [
@@ -306,7 +328,7 @@ dart_analysis_test(
 
 # The simulator runs the JIT engine, so the app is transitioned to a debug,
 # sim_arm64 build (no need to pass -c dbg / --ios_multi_cpus on the test).
-ios_sim_debug_app(
+flutter_ios_simulator_debug_app(
     name = "ffi_ios_sim_debug",
     app = ":ffi_ios",
     tags = ["manual"],
@@ -415,5 +437,6 @@ flutter_library(
         "//mul_plugin",
         "@deps//:drift",
         "@deps//:flutter",
+        "@deps//:native_sub",
     ],
 )

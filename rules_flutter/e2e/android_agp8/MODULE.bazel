@@ -1,20 +1,26 @@
-"""E2e test: the build tools of the Android model against the libraries of Android Gradle plugin 8.
+"""E2e test: a whole app on Android Gradle plugin 8.11.1, Gradle 8.14 and Kotlin 2.2.20, Flutter 3.47.7.
 
-The tools are compiled, in the pin's repository, against the libraries of the plugin the pin names. An
-app on plugin 8 (8.11.1 here, with Gradle 8.14) has R8 8 and the resource parser of plugin 8, which
-lack what plugin 9's have; this workspace builds `tool_lib` against them and runs the tools' own test
-(`//:tools_test`). The pin is written by hand, not by Gradle: its tool libraries are the ones Gradle
-resolves for `com.android.tools.build:gradle:8.11.1` (r8 8.11.18, manifest-merger 31.11.1, bundletool
-1.18.1, aapt2 8.11.1-12782657), at their published hashes, and it holds no project: nothing here
-builds an app. The Android SDK is not needed.
+The lowest versions stock Flutter 3.47 accepts (`DependencyVersionChecker.kt` of its Gradle plugin):
+the app many existing projects still are, since `flutter upgrade` changes none of these versions. The
+project is what stock 3.47.7 made (`flutter create --org dev.rdf --platforms=android` and the
+`integration_test` dev dependency), locked by its `pub get`, with three version strings changed: the
+plugin and Kotlin in `android/settings.gradle.kts`, Gradle in the wrapper. No other file changes for
+plugin 8: the Flutter Gradle plugin applies Kotlin itself below plugin 9. `android_model.json` is the
+pin `bazel run //:android_pin` wrote with stock 3.47.7.
+
+The build tools are compiled, in the pin's repository, against plugin 8.11.1's libraries (R8 8.11.18,
+manifest merger 31.11.1, bundletool 1.18.1), which lack what plugin 9's have; `//:tools_test` runs the
+tools' own test on them. The Android build takes `android.jar` and the NDK's `llvm-strip` from the
+Android SDK: `ANDROID_HOME`, passed with `--repo_env`.
 """
 
 module(name = "rules_flutter_android_agp8")
 
 bazel_dep(name = "ai_rules_flutter", version = "0.0.0", repo_name = "rules_flutter")
-bazel_dep(name = "ai_rules_dart", version = "0.45.1", repo_name = "rules_dart")
+bazel_dep(name = "ai_rules_dart", version = "1.1.0", repo_name = "rules_dart")
 bazel_dep(name = "rules_kotlin", version = "2.4.20")
 bazel_dep(name = "rules_java", version = "9.9.0")
+bazel_dep(name = "platforms", version = "1.1.0")
 
 local_path_override(
     module_name = "ai_rules_flutter",
@@ -26,6 +32,23 @@ local_path_override(
     path = "../../../rules_dart",
 )
 
+flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")
+flutter.toolchain(flutter_version = "3.47.7")
+flutter.pub(
+    name = "deps",
+    lock = "//:pubspec.lock",
+)
+use_repo(
+    flutter,
+    "deps",
+    "flutter_android_headless_runtime",
+    "flutter_toolchains",
+)
+
+register_toolchains("@flutter_toolchains//:all")
+
 android_model = use_extension("@rules_flutter//flutter:android.bzl", "android_model")
 android_model.pin(model = "//:android_model.json")
 use_repo(android_model, "android_model")
+
+register_toolchains("@android_model//:kotlin_toolchain")

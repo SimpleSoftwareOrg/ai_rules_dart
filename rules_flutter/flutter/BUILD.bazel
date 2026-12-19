@@ -1,7 +1,8 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
-load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_flag", "string_list_flag")
 load("//flutter/private:build_settings.bzl", "dart_defines_flag")
 load("//flutter/private:flutter_pub.bzl", "flutter_pub")
+load("//flutter/private:flutter_sdk_cli.bzl", "flutter_sdk_cli")
 
 # This is the target rule authors should put in their "toolchains"
 # attribute in order to get a runtime for the correct platform.
@@ -53,6 +54,57 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
+# Saves a booted AVD snapshot once per host build and boots Android
+# `flutter_integration_test` and `flutter_drive_test` emulators from a private
+# writable copy of it instead of cold-booting every test. The snapshot action
+# runs unsandboxed and uncached (`no-cache`, `no-remote`, `no-sandbox`,
+# `local`) because a saved VM snapshot is tied to the host CPU and `/dev/kvm`.
+# If a restored snapshot fails to boot, the launcher falls back to cold boot:
+#
+#   bazel test //... --@rules_flutter//flutter:android_emulator_snapshot
+bool_flag(
+    name = "android_emulator_snapshot",
+    build_setting_default = False,
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "android_emulator_snapshot_on",
+    flag_values = {":android_emulator_snapshot": "true"},
+    visibility = ["//visibility:public"],
+)
+
+# The version of the app: `flutter build --build-name` and `--build-number`.
+# Set, each wins over the application's `build_name` and `build_number` and
+# over the pubspec's `version`. Today they reach `FlutterApplicationInfo.version_file`,
+# the `version.json` of Linux and web bundles and the Android app's versionCode and
+# versionName; the iOS, macOS and Windows apps do not read them yet (#404). Only the
+# application rules read them, so a new number builds no test again:
+#
+#   bazel build //app --@rules_flutter//flutter:build_number=128
+string_flag(
+    name = "build_name",
+    build_setting_default = "",
+    visibility = ["//visibility:public"],
+)
+
+string_flag(
+    name = "build_number",
+    build_setting_default = "",
+    visibility = ["//visibility:public"],
+)
+
+# Windows and Linux apps are beta: `flutter_windows_bundle` and
+# `flutter_linux_bundle` (and the `_app` macros) print a notice with their
+# known limits when Bazel analyses them. False prints nothing:
+#
+#   common --@rules_flutter//flutter:desktop_beta_notice=false
+bool_flag(
+    name = "desktop_beta_notice",
+    build_setting_default = True,
+    visibility = ["//visibility:public"],
+)
+
 # Release mode: `-c opt` without the profile flag. Used by select() in macros.
 config_setting(
     name = "release",
@@ -67,16 +119,35 @@ config_setting(
 # copied). False compiles every module per flavour:
 #
 #   bazel build //app --@rules_flutter//flutter:share_flavour_modules=false
+#
+# Not in the exec configuration (`scope`): a tool is the same tool for both values.
 bool_flag(
     name = "share_flavour_modules",
     build_setting_default = True,
+    scope = "target",
+    visibility = ["//visibility:public"],
+)
+
+# Whether a debug application embeds source text for its dependency libraries in
+# its kernel modules, so DevTools and IDE debuggers show `package:flutter` and
+# package sources. False omits non-entry source text for smaller, faster debug
+# builds. A `flutter_test` with `track_widget_creation = True` embeds it too;
+# other tests, profile, and release builds are unaffected:
+#
+#   bazel build -c dbg //app --@rules_flutter//flutter:embed_sources=false
+bool_flag(
+    name = "embed_sources",
+    build_setting_default = True,
+    scope = "target",
     visibility = ["//visibility:public"],
 )
 
 # The `flutter_assets/` tree every `flutter_test` with nothing of its own to bundle (no
 # `pubspec`, `pubspec_srcs`, `asset_transformers`, `build_name`, `build_number` or code
-# assets) runs with, from one `flutter_test_assets` target instead of one bundle per test.
-# Unset, each test bundles its own:
+# assets, and no `test_assets` attribute or `test_assets = False`) runs with, from one
+# `flutter_test_assets` target instead of one bundle per test. Unset, each such test
+# bundles its own; tests in a project's package with its `pubspec.yaml` share one
+# per-package target automatically unless `test_assets = False` or `test_assets` is set:
 #
 #   bazel test //... --@rules_flutter//flutter:test_assets=//app:test_assets
 label_flag(
@@ -85,11 +156,58 @@ label_flag(
     visibility = ["//visibility:public"],
 )
 
+# The debug key (a `flutter_android_debug_key`) that signs Android debug builds when neither
+# `flutter_android_app(debug_key = ...)` nor the pin names one: by default the key of these rules,
+# whose private key is public. One developer can set their own in `.bazelrc.user`:
+#
+#   build --@rules_flutter//flutter:android_debug_key=//:my_debug_key
+label_flag(
+    name = "android_debug_key",
+    build_setting_default = "//flutter/private/android_model:debug_key",
+    visibility = ["//visibility:public"],
+)
+
 # Extra Dart environment defines folded into every Dart compile after any
 # target-level `defines`. Repeatable:
 #   bazel build //app --@rules_flutter//flutter:extra_dart_defines=FOO=bar
 dart_defines_flag(
     name = "extra_dart_defines",
+    build_setting_default = [],
+    visibility = ["//visibility:public"],
+)
+
+# How `swiftpm_model` builds compare the Swift version recorded in
+# `toolchain.swift` with the macOS host's `xcrun swift --version`:
+#
+#   - "warn" (default): prints a WARNING when they differ.
+#   - "error": fails analysis when they differ.
+#   - "off": skips the comparison.
+#
+#   bazel build //app --@rules_flutter//flutter:swiftpm_swift_version_check=error
+string_flag(
+    name = "swiftpm_swift_version_check",
+    build_setting_default = "warn",
+    values = [
+        "warn",
+        "error",
+        "off",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "swiftpm_swift_version_check_off",
+    flag_values = {":swiftpm_swift_version_check": "off"},
+    visibility = ["//visibility:public"],
+)
+
+# Android ABIs built and packaged by a debug `flutter_android_app`, instead of
+# every ABI of the target or Gradle model. Empty (the default) keeps all of the
+# target's ABIs. Profile and release builds ignore this setting.
+#
+#   bazel build //app --@rules_flutter//flutter:android_abis=x86_64
+string_list_flag(
+    name = "android_abis",
     build_setting_default = [],
     visibility = ["//visibility:public"],
 )
@@ -105,18 +223,40 @@ flutter_pub(
     visibility = ["//visibility:public"],
 )
 
+# Stock `flutter` CLI matching the pinned Flutter release, downloaded and verified
+# on first `bazel run` into the per-user cache (`$XDG_CACHE_HOME/rules_flutter/sdk/<version>`):
+#
+#   bazel run @rules_flutter//flutter:flutter -- --version
+#
+# Never downloads during `bazel build //...`.
+flutter_sdk_cli(
+    name = "flutter",
+    visibility = ["//visibility:public"],
+)
+
+# The local dev-loop Bazel settings a consumer imports or copies; see README.md.
+exports_files(
+    [
+        "dev.bazelrc",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)
+
 exports_files(
     [
         "android.bzl",
         "defs.bzl",
-        "dev_files.bzl",
         "extensions.bzl",
         "ios.bzl",
         "linux.bzl",
         "macos.bzl",
         "native_assets.bzl",
         "providers.bzl",
-        "repositories.bzl",
         "toolchain.bzl",
         "utils.bzl",
         "web.bzl",
@@ -134,6 +274,7 @@ bzl_library(
         "//flutter/private:flutter_drive_test",
         "//flutter/private/android_model:extension",
         "//flutter/private/android_model:pin",
+        "//flutter/private/android_model:rules",
     ],
 )
 
@@ -151,6 +292,7 @@ bzl_library(
         "//flutter/private:flutter_kernel_target",
         "//flutter/private:flutter_library",
         "//flutter/private:flutter_native_library",
+        "//flutter/private:flutter_plist_values",
         "//flutter/private:flutter_plugin",
         "//flutter/private:flutter_prebuilt_test",
         "//flutter/private:flutter_test",
@@ -160,40 +302,30 @@ bzl_library(
 )
 
 bzl_library(
-    name = "dev_files",
-    srcs = ["dev_files.bzl"],
-    visibility = ["//visibility:public"],
-    deps = [
-        ":providers",
-        "//flutter/private:flutter_defines_files",
-        "@rules_dart//dart:providers",
-        "@rules_dart//dart:utils",
-    ],
-)
-
-bzl_library(
     name = "extensions",
     srcs = ["extensions.bzl"],
     visibility = ["//visibility:public"],
     deps = [
-        ":repositories",
+        "//flutter/internal:repositories",
         "//flutter/private:artifact_urls",
         "//flutter/private:flutter_assets_tool_repo",
+        "//flutter/private:flutter_cli_sdk_repo",
         "//flutter/private:flutter_l10n_repo",
-        "//flutter/private:flutter_pub_apple_pods",
-        "//flutter/private:flutter_pub_apple_pods_hub",
         "//flutter/private:flutter_pub_apple_swiftpm",
         "//flutter/private:flutter_pub_apple_swiftpm_repo",
         "//flutter/private:flutter_pub_cycle_breaks",
+        "//flutter/private:flutter_pub_git",
         "//flutter/private:flutter_pub_hubs",
+        "//flutter/private:flutter_pub_linux_libs",
         "//flutter/private:flutter_pub_lock_hub",
         "//flutter/private:flutter_pub_overlays",
-        "//flutter/private:flutter_pub_package",
         "//flutter/private:flutter_pub_path",
         "//flutter/private:flutter_pub_plugin_defines",
         "//flutter/private:flutter_pub_plugin_deps",
         "//flutter/private:flutter_pub_scc_spoke",
+        "//flutter/private:flutter_pub_spokes",
         "//flutter/private:flutter_pub_tag",
+        "//flutter/private:flutter_pub_windows_libs",
         "//flutter/private:flutter_pubspec",
         "//flutter/private:flutter_sdk_package",
         "//flutter/private:prebuilt_tools",
@@ -202,15 +334,19 @@ bzl_library(
         "//flutter/private:swiftpm_binary_repo",
         "//flutter/private:swiftpm_package",
         "//flutter/private:swiftpm_resolved",
+        "//flutter/private:swiftpm_swift_version",
         "//flutter/private:toolchain_selection",
+        "//flutter/private:tools_pin",
         "//flutter/private:versions",
-        "//flutter/private:xtool_darwin_sdk_repo",
+        "//flutter/private/android_model:extension",
+        "//flutter/private/apple_model:extension",
         "//flutter/private/swiftpm_model:validate",
+        "@rules_dart//dart:repositories",
         "@rules_dart//dart/pub:extensions",
-        "@rules_dart//dart/pub:pub_lock_hub",
-        "@rules_dart//dart/pub:pub_lock_package",
-        "@rules_dart//dart/pub:pub_plan",
-        "@rules_dart//dart/pub:yaml",
+        "@rules_dart//dart/pub/internal:pub_lock_hub",
+        "@rules_dart//dart/pub/internal:pub_lock_package",
+        "@rules_dart//dart/pub/internal:pub_plan",
+        "@rules_dart//dart/pub/internal:yaml",
     ],
 )
 
@@ -219,6 +355,7 @@ bzl_library(
     srcs = ["ios.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        "//flutter/private:apple_backend",
         "//flutter/private:apple_pin",
         "//flutter/private:constants",
         "//flutter/private:debug_build",
@@ -229,9 +366,9 @@ bzl_library(
         "//flutter/private:flutter_ios_registrant",
         "//flutter/private:flutter_ios_xcframework",
         "//flutter/private:flutter_plist_merge",
-        "//flutter/private:flutter_xtool_bundle",
         "//flutter/private:ios_app",
         "//flutter/private:ios_sim_debug",
+        "//flutter/private:ios_store_check",
         "//flutter/private:swiftpm_pin",
         "//flutter/private/apple_model:extension",
         "@bazel_skylib//rules:build_test",
@@ -258,6 +395,7 @@ bzl_library(
     srcs = ["macos.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        "//flutter/private:apple_backend",
         "//flutter/private:constants",
         "//flutter/private:flutter_apple_plugin_library",
         "//flutter/private:flutter_apple_plugins_aggregator",
@@ -265,8 +403,8 @@ bzl_library(
         "//flutter/private:flutter_macos_application",
         "//flutter/private:flutter_macos_registrant",
         "//flutter/private:flutter_plist_merge",
-        "//flutter/private:flutter_xtool_bundle",
         "//flutter/private:macos_app",
+        "//flutter/private:swiftpm_pin",
         "@bazel_skylib//rules:expand_template",
         "@rules_swift//swift",
     ],
@@ -288,41 +426,6 @@ bzl_library(
 )
 
 bzl_library(
-    name = "repositories",
-    srcs = ["repositories.bzl"],
-    visibility = ["//visibility:public"],
-    deps = [
-        "//flutter/private:android_headless_runtime_repo",
-        "//flutter/private:artifact_urls",
-        "//flutter/private:chrome_headless_shell_repo",
-        "//flutter/private:constants",
-        "//flutter/private:download",
-        "//flutter/private:engine_helpers",
-        "//flutter/private:engine_repo_files",
-        "//flutter/private:engine_support_repos",
-        "//flutter/private:flutter_android_engine_repo",
-        "//flutter/private:flutter_cross_repo",
-        "//flutter/private:flutter_desktop_cross_repo",
-        "//flutter/private:flutter_desktop_engine_repo",
-        "//flutter/private:flutter_dev_root_repo",
-        "//flutter/private:flutter_ios_engine_repo",
-        "//flutter/private:flutter_linux_sysroot_repo",
-        "//flutter/private:flutter_macos_engine_repo",
-        "//flutter/private:flutter_profile_repo",
-        "//flutter/private:flutter_sky_engine_repo",
-        "//flutter/private:flutter_web_sdk_repo",
-        "//flutter/private:linux_headless_runtime_repo",
-        "//flutter/private:local_sdk",
-        "//flutter/private:pub_lock_sdks",
-        "//flutter/private:repo_metadata",
-        "//flutter/private:sdk_lines",
-        "//flutter/private:toolchains_repo",
-        "//flutter/private:versions",
-        "//flutter/private:xtool_darwin_sdk_repo",
-    ],
-)
-
-bzl_library(
     name = "toolchain",
     srcs = ["toolchain.bzl"],
     visibility = ["//visibility:public"],
@@ -331,7 +434,8 @@ bzl_library(
         "//flutter/private:flutter_assets_tool",
         "//flutter/private:flutter_sdk_binary",
         "//flutter/private:sdk_lines",
-        "//flutter/private:xtool_darwin_sdk_repo",
+        "//flutter/private:validation",
+        "//flutter/private:versions",
     ],
 )
 
@@ -341,12 +445,8 @@ bzl_library(
     visibility = ["//visibility:public"],
     deps = [
         "//flutter/private:app_entrypoint",
-        "//flutter/private:common",
-        "//flutter/private:download",
-        "//flutter/private:flutter_aot_compile",
         "//flutter/private:flutter_compile",
         "//flutter/private:flutter_kernel_module",
-        "//flutter/private:flutter_pub_scc_target",
         "//flutter/private:flutter_test_common",
     ],
 )

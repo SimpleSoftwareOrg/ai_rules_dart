@@ -21,3 +21,19 @@ commands:
     run: bazel build --features=-dart_layering_check //:user
   - name: a direct dependency or a facade satisfies the check
     run: bazel build //:user_ok //:facade_user //:conditional_ok
+  - name: a linked binary catches a library violation during module compile
+    run: bazel build //:lib_user
+    expect:
+      non_zero: true
+      output_contains:
+        - "//bad_lib:bad_lib: bad_lib/lib/bad_lib.dart imports 'package:leaf/leaf.dart', but package 'leaf' is not a direct dependency of //bad_lib:bad_lib"
+  - name: a linked test catches a library violation during module compile
+    run: bazel test //:lib_test
+    expect:
+      non_zero: true
+      output_contains:
+        - "//bad_lib:bad_lib: bad_lib/lib/bad_lib.dart imports 'package:leaf/leaf.dart', but package 'leaf' is not a direct dependency of //bad_lib:bad_lib"
+  - name: the feature turns the library check off on a linked test
+    run: bazel test --features=-dart_layering_check //:lib_test
+  - name: the feature turns the library check off on a linked binary
+    run: bazel build --features=-dart_layering_check //:lib_user

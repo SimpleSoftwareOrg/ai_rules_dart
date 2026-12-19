@@ -11,6 +11,8 @@
 #           Python and Starlark file of the repository for its long-file report), so a diff that
 #           is inert for dart can still be relevant for it. dart-ci.yaml's `ban-list-lint` job
 #           runs when dart is inert and lint is not; test shard 1 runs it otherwise.
+#   custom-release  can the diff change e2e/custom_release, the 300 MB step of the smoke leg of
+#           flutter-ci.yaml? A pull request runs that step unless the answer is 0 (inert).
 # Output: `inert` or `relevant <first relevant path>` on stdout.
 # Exit:   0  inert (every path is on the module's inert list)
 #         1  relevant
@@ -41,7 +43,7 @@ die() {
 # Registry metadata, repository-level notes, and the agent pipeline.
 inert_both() {
   case "$1" in
-    .bcr/* | LICENSE | renovate.json | README.md | RELEASING.md) return 0 ;;
+    .bcr/* | LICENSE | renovate.json | README.md | RELEASING.md | SECURITY.md) return 0 ;;
     ops/*) return 0 ;;
     .github/workflows/*-release.yaml | .github/workflows/*-tag.yaml | .github/workflows/*-publish.yaml) return 0 ;;
     .github/workflows/*-commit-messages.yaml) return 0 ;;
@@ -55,6 +57,7 @@ inert_both() {
     .github/workflows/xeon_route_test.py) return 0 ;;
     # Run by pr-commit-messages.yaml and, its test, by prek in dart-ci's unconditional `pre-commit` job.
     .github/large_blobs.sh | .github/large_blobs_test.sh) return 0 ;;
+    .github/upgrade_entry.sh | .github/upgrade_entry_test.sh) return 0 ;;
     # The agent pipeline (.github/agents/README.md): the dispatcher, the agent run, the reviewer,
     # the Mac mini route they and the Full workflows call, and the instructions they hand to a
     # model at run time. No job of dart-ci.yaml or flutter-ci.yaml reads or calls one of them
@@ -103,9 +106,11 @@ inert_dart() {
 # workflows cannot change a Flutter job. Markdown is no label of any rules_flutter graph
 # (the evidence of macos_inert_paths.txt); rules_flutter/docs is NOT inert as a directory: it has a
 # BUILD.bazel whose doc-extract tests `bazel test //...` runs. rules_dart/tools/{e2e_runner,vm,
-# repo_contents_cache} and preset.bazelrc are NOT listed: Flutter jobs read them.
+# repo_contents_cache} and preset.bazelrc are NOT listed: Flutter jobs read them. Nor is
+# rules_flutter/README.md: //docs:readme_providers_test reads its provider tables.
 inert_flutter() {
   case "$1" in
+    rules_flutter/README.md) return 1 ;;
     *.md | rules_dart/LICENSE | rules_flutter/LICENSE | rules_dart/cliff.toml | rules_flutter/cliff.toml) return 0 ;;
     .github/release.json) return 0 ;;
     rules_dart/docs/* | rules_dart/ai-docs/*) return 0 ;;
@@ -141,6 +146,25 @@ inert_flutter_others() {
     rules_flutter/flutter/private/apple_pin.bzl | rules_flutter/flutter/private/swiftpm_pin*.bzl) return 0 ;;
     rules_flutter/flutter/private/swiftpm_model/* | rules_flutter/tests/swiftpm_*/*) return 0 ;;
     rules_flutter/docs/swiftpm-model-data/*) return 0 ;;
+    # Read only by //docs:readme_providers_test, which the unit-test leg runs.
+    rules_flutter/README.md) return 0 ;;
+  esac
+  return 1
+}
+
+# e2e/custom_release (an unlisted release from its root module and tools pin): DEFAULT-DENY like the
+# rest, so a new or renamed file of the SDK, toolchain, asset tool or module compiler runs it. Listed
+# only what it cannot read: what is inert for the Android, example, web and Windows legs (above: no
+# Apple code is loaded on its Linux run), the other e2e workspaces (it names none: its MODULE.bazel
+# overrides rules_flutter and rules_dart alone, and its local SDK is its own listed_sdk/; the shared
+# `_` folders stay relevant) and the tests of the CI scripts, which no leg runs.
+inert_custom_release() {
+  ! inert_flutter_others "$1" || return 0
+  case "$1" in
+    rules_flutter/e2e/custom_release/* | rules_flutter/e2e/_*) return 1 ;;
+    rules_flutter/e2e/*/*) return 0 ;;
+    .github/*_test.sh | .github/*_test.py | .github/workflows/*_test.sh | .github/workflows/*_test.py) return 0 ;;
+    .github/ci_scope_fixtures/*) return 0 ;;
   esac
   return 1
 }
@@ -159,11 +183,11 @@ inert_lint() {
   return 1
 }
 
-[ "$#" -eq 1 ] || die "usage: ci_scope.sh dart|flutter|flutter-others|lint < changed-paths"
+[ "$#" -eq 1 ] || die "usage: ci_scope.sh dart|flutter|flutter-others|custom-release|lint < changed-paths"
 module="$1"
 case "$module" in
-  dart | flutter | flutter-others | lint) ;;
-  *) die "module '$module' is not dart, flutter, flutter-others or lint" ;;
+  dart | flutter | flutter-others | custom-release | lint) ;;
+  *) die "module '$module' is not dart, flutter, flutter-others, custom-release or lint" ;;
 esac
 
 seen=0

@@ -76,6 +76,10 @@ void main() {
         failed = true;
       }
       failed |= !_hasGroup('$bundle/${info['CFBundleExecutable']}', tmpDir);
+      for (final problem in _versionProblems(appex, info)) {
+        stderr.writeln('FAIL: $problem');
+        failed = true;
+      }
     }
     final actions = File(
       '$app/PlugIns/widgets.appex/Metadata.appintents/extract.actionsdata',
@@ -91,12 +95,55 @@ void main() {
     }
     final appInfo = _plist('$app/Info.plist', tmpDir);
     failed |= !_hasGroup('$app/${appInfo['CFBundleExecutable']}', tmpDir);
+    for (final problem in _versionProblems('app_extensions.app', appInfo)) {
+      stderr.writeln('FAIL: $problem');
+      failed = true;
+    }
+    // An own key of ios/Runner/Info.plist that uses the Flutter variables.
+    final label = 'v$_buildName ($_buildNumber)';
+    if (appInfo['ExampleBuildLabel'] == label) {
+      print('OK: ExampleBuildLabel is "$label"');
+    } else {
+      stderr.writeln(
+        'FAIL: ExampleBuildLabel is "${appInfo['ExampleBuildLabel']}", '
+        'expected "$label"',
+      );
+      failed = true;
+    }
 
     if (failed) exit(1);
     print('\nAll iOS extension checks passed.');
   } finally {
     tmpDir.deleteSync(recursive: true);
   }
+}
+
+/// The app version both pubspecs say (`version: 3.4.5+678`); the build-number
+/// flag run of e2e.yaml passes the number it sets as `EXPECTED_BUILD_NUMBER`.
+final String _buildName =
+    Platform.environment['EXPECTED_BUILD_NAME'] ?? '3.4.5';
+final String _buildNumber =
+    Platform.environment['EXPECTED_BUILD_NUMBER'] ?? '678';
+
+/// Problems with the version keys of the Info.plist [info] of [name] (#404).
+List<String> _versionProblems(String name, Map<String, Object?> info) {
+  final problems = <String>[];
+  if (info['CFBundleShortVersionString'] != _buildName) {
+    problems.add(
+      '$name: CFBundleShortVersionString is '
+      '${info['CFBundleShortVersionString']}, expected $_buildName',
+    );
+  }
+  if (info['CFBundleVersion'] != _buildNumber) {
+    problems.add(
+      '$name: CFBundleVersion is ${info['CFBundleVersion']}, '
+      'expected $_buildNumber',
+    );
+  }
+  if (problems.isEmpty) {
+    print('OK: $name is version $_buildName ($_buildNumber)');
+  }
+  return problems;
 }
 
 /// Whether [binary]'s embedded entitlements name the App Group.

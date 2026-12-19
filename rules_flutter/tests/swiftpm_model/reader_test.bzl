@@ -2,7 +2,7 @@
 
 load("@bazel_skylib//lib:partial.bzl", "partial")
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("//flutter/private:flutter_pub_apple_swiftpm.bzl", "swiftpm_model_dep_packages", "swiftpm_model_package_build", "swiftpm_model_product_deps", "swiftpm_model_reached_packages", "swiftpm_model_repo_name")
+load("//flutter/private:flutter_pub_apple_swiftpm.bzl", "swiftpm_model_dep_packages", "swiftpm_model_hub_products", "swiftpm_model_package_build", "swiftpm_model_product_deps", "swiftpm_model_reached_packages", "swiftpm_model_repo_name")
 load("//flutter/private/swiftpm_model:validate.bzl", "validate_model")
 
 _SHA_A = "a" * 64
@@ -234,6 +234,40 @@ def _swift_header_impl(ctx):
 
 _swift_header_test = unittest.make(_swift_header_impl)
 
+def _swift_c_settings_impl(ctx):
+    """`AppCheckCore` 12 (#891): a Swift target with `cSettings: [.headerSearchPath("../..")]`."""
+    env = unittest.begin(ctx)
+    model = _model()
+    model["packages"]["pkg"]["targets"]["AppCheckCore"] = {
+        "c99name": "AppCheckCore",
+        "deps": [],
+        "kind": "swift",
+        "path": "AppCheckCore/Sources",
+        "resources": [],
+        "settings": [
+            {"tool": "c", "kind": "header_search_path", "path": "../.."},
+            {"tool": "c", "kind": "define", "name": "CHECK", "value": "1"},
+        ],
+        "sources": ["Core/AppCheckCore.swift"],
+    }
+    model["packages"]["pkg"]["products"]["AppCheckCore"] = ["AppCheckCore"]
+    built = _build(model)
+    asserts.true(env, built.ok, built.error)
+    text = built.text
+    start = text.index("name = \"AppCheckCore_swift\"")
+    swift = text[start:text.index(")\n", start)]
+    asserts.true(env, "\"-Xcc\", \"-DCHECK=1\"" in swift, swift)
+    asserts.true(env, "private_deps = [\":AppCheckCore_search_paths\"]," in swift, swift)
+    asserts.true(env, "swiftc_inputs = glob([\"**/*.h\", \"**/*.modulemap\"], allow_empty = True)," in swift, swift)
+
+    # `../..` from `AppCheckCore/Sources` is the package root, as for a C-family target.
+    start = text.index("name = \"AppCheckCore_search_paths\"")
+    helper = text[start:text.index(")\n", start)]
+    asserts.true(env, "includes = [\n        \".\",\n    ]," in helper, helper)
+    return unittest.end(env)
+
+_swift_c_settings_test = unittest.make(_swift_c_settings_impl)
+
 def _product_deps_impl(ctx):
     env = unittest.begin(ctx)
     deps = swiftpm_model_product_deps(_model())
@@ -246,6 +280,53 @@ def _product_deps_impl(ctx):
 
 _product_deps_test = unittest.make(_product_deps_impl)
 
+def _macos_conditions_impl(ctx):
+    env = unittest.begin(ctx)
+    model = _model()
+    model["packages"]["pkg"]["targets"]["Native"]["settings"] = [
+        {"tool": "c", "kind": "define", "name": "MAC_ONLY", "when": {"platforms": ["macos"]}},
+        {"tool": "c", "kind": "define", "name": "IOS_ONLY", "when": {"platforms": ["ios"]}},
+    ]
+    model["packages"]["pkg"]["targets"]["Swifty"]["deps"] = [
+        {"package": "lib", "product": "Lib", "when": {"platforms": ["macos"]}},
+    ]
+    built = _build(model)
+    asserts.true(env, built.ok, built.error)
+    asserts.true(env, "\"@platforms//os:macos\": [\n            \"-DMAC_ONLY\"" in built.text, built.text)
+    asserts.true(env, "\"@platforms//os:ios\": [\n            \"-DIOS_ONLY\"" in built.text, built.text)
+    asserts.true(env, "\"@platforms//os:macos\": [\n            \"@swift_lib_" + _SHA_B + "//:Lib\"" in built.text, built.text)
+    return unittest.end(env)
+
+_macos_conditions_test = unittest.make(_macos_conditions_impl)
+
+def _hub_products_and_extra_products_impl(ctx):
+    env = unittest.begin(ctx)
+    model = _model()
+    hub_products = swiftpm_model_hub_products(model)
+    asserts.equals(
+        env,
+        {
+            "lib": {"Lib": "@swift_lib_" + _SHA_B + "//:Lib"},
+            "pkg": {
+                "Native": "@swift_pkg_" + _SHA_A + "//:Native",
+                "NeedsBinary": "@swift_pkg_" + _SHA_A + "//:NeedsBinary",
+                "NeedsResources": "@swift_pkg_" + _SHA_A + "//:NeedsResources",
+            },
+        },
+        hub_products,
+    )
+
+    # `extra_products` adds `unused` to reached packages and exposes its products in the hub.
+    with_extra = _model()
+    with_extra["extra_products"] = {"unused": ["Unused"]}
+    reached = swiftpm_model_reached_packages(with_extra)
+    asserts.equals(env, ["lib", "pkg", "unused"], sorted(reached.keys()))
+    hub_with_extra = swiftpm_model_hub_products(with_extra)
+    asserts.equals(env, {"Unused": "@swift_unused_" + _SHA_C + "//:Unused"}, hub_with_extra.get("unused"))
+    return unittest.end(env)
+
+_hub_products_and_extra_products_test = unittest.make(_hub_products_and_extra_products_impl)
+
 def swiftpm_reader_test_suite(name):
     unittest.suite(
         name,
@@ -253,9 +334,12 @@ def swiftpm_reader_test_suite(name):
         partial.make(_repo_names_test, size = "small"),
         partial.make(_reached_test, size = "small"),
         partial.make(_product_deps_test, size = "small"),
+        partial.make(_hub_products_and_extra_products_test, size = "small"),
         partial.make(_build_text_test, size = "small"),
         partial.make(_unsupported_test, size = "small"),
         partial.make(_unsafe_flags_test, size = "small"),
         partial.make(_in_package_search_path_test, size = "small"),
         partial.make(_swift_header_test, size = "small"),
+        partial.make(_swift_c_settings_test, size = "small"),
+        partial.make(_macos_conditions_test, size = "small"),
     )

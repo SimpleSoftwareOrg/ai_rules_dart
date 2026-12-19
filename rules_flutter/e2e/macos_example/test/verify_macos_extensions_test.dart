@@ -94,8 +94,21 @@ void main() {
         _fail('$appex is not sandboxed, so macOS will not load it');
       }
       _checkGroup(appex, entitlements);
+      _versionProblems(appex, info).forEach(_fail);
     }
     _checkGroup('Extensions App.app', _entitlements(app));
+    final appInfo = _plist('$app/Contents/Info.plist');
+    _versionProblems('Extensions App.app', appInfo).forEach(_fail);
+    // An own key of macos/Runner/Info.plist that uses the Flutter variables.
+    final label = 'v$_buildName ($_buildNumber)';
+    if (appInfo['ExampleBuildLabel'] == label) {
+      print('OK: ExampleBuildLabel is "$label"');
+    } else {
+      _fail(
+        'ExampleBuildLabel is "${appInfo['ExampleBuildLabel']}", '
+        'expected "$label"',
+      );
+    }
 
     final actions = File(
       '$app/Contents/PlugIns/widgets.appex/Contents/Resources/'
@@ -113,6 +126,34 @@ void main() {
   } finally {
     tmpDir.deleteSync(recursive: true);
   }
+}
+
+/// The app version both pubspecs say (`version: 3.4.5+678`); the build-number
+/// flag run of e2e.yaml passes the number it sets as `EXPECTED_BUILD_NUMBER`.
+final String _buildName =
+    Platform.environment['EXPECTED_BUILD_NAME'] ?? '3.4.5';
+final String _buildNumber =
+    Platform.environment['EXPECTED_BUILD_NUMBER'] ?? '678';
+
+/// Problems with the version keys of the Info.plist [info] of [name] (#404).
+List<String> _versionProblems(String name, Map<String, Object?> info) {
+  final problems = <String>[];
+  if (info['CFBundleShortVersionString'] != _buildName) {
+    problems.add(
+      '$name: CFBundleShortVersionString is '
+      '${info['CFBundleShortVersionString']}, expected $_buildName',
+    );
+  }
+  if (info['CFBundleVersion'] != _buildNumber) {
+    problems.add(
+      '$name: CFBundleVersion is ${info['CFBundleVersion']}, '
+      'expected $_buildNumber',
+    );
+  }
+  if (problems.isEmpty) {
+    print('OK: $name is version $_buildName ($_buildNumber)');
+  }
+  return problems;
 }
 
 void _checkGroup(String name, Map<String, Object?> entitlements) {

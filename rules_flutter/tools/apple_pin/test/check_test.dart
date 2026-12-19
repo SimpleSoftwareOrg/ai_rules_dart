@@ -169,4 +169,58 @@ void main() {
       'the lines are the same; their line ends or the last newline differ',
     ]);
   });
+
+  test('git plugin resolved-ref changes make the model stale even at the same version', () {
+    const shaOld = '56f97d516e642f41dd628107d95f87a3c05e0678';
+    const shaNew = '0123456789abcdef0123456789abcdef01234567';
+    final Map<String, Object?> model = _model()
+      ..['pub_packages'] = {
+        'url_launcher_ios': {
+          'source': 'git',
+          'url': 'https://github.com/example/plugins.git',
+          'resolved-ref': shaOld,
+          'path': 'packages/url_launcher_ios',
+          'version': '6.4.2',
+        },
+      };
+
+    final current = AppState(
+      podfile: utf8.encode(_podfile),
+      plugins: {'url_launcher_ios': '6.4.2'},
+      pluginRefs: {'url_launcher_ios': shaOld},
+      pods: lockedPods(loadYaml(_lock())),
+    );
+    expect(staleness(model, current), isEmpty);
+
+    final bumpedRef = AppState(
+      podfile: utf8.encode(_podfile),
+      plugins: {'url_launcher_ios': '6.4.2'},
+      pluginRefs: {'url_launcher_ios': shaNew},
+      pods: lockedPods(loadYaml(_lock())),
+    );
+    expect(staleness(model, bumpedRef), [
+      'plugin url_launcher_ios is at commit $shaNew in pubspec.lock (the model has $shaOld)',
+    ]);
+
+    // Switching between git and hosted at the same version is also stale.
+    final switchedToHosted = AppState(
+      podfile: utf8.encode(_podfile),
+      plugins: {'url_launcher_ios': '6.4.2'},
+      pods: lockedPods(loadYaml(_lock())),
+    );
+    expect(staleness(model, switchedToHosted), [
+      'plugin url_launcher_ios is no longer a git dependency in pubspec.lock (the model has $shaOld)',
+    ]);
+
+    final Map<String, Object?> hostedModel = _model();
+    final switchedToGit = AppState(
+      podfile: utf8.encode(_podfile),
+      plugins: {'url_launcher_ios': '6.4.2'},
+      pluginRefs: {'url_launcher_ios': shaNew},
+      pods: lockedPods(loadYaml(_lock())),
+    );
+    expect(staleness(hostedModel, switchedToGit), [
+      'plugin url_launcher_ios is a git dependency ($shaNew) in pubspec.lock (the model was not pinned from git)',
+    ]);
+  });
 }

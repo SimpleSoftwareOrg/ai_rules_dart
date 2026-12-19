@@ -1,4 +1,6 @@
+load("@bazel_skylib//rules:diff_test.bzl", "diff_test")
 load("@rules_java//java:defs.bzl", "java_library", "java_test")
+load(":model_test.bzl", "android_model_compat_test_suite")
 
 # The test the Android e2e workspaces build against their pin's `tool_lib` (e2e/android_agp8 against
 # Android Gradle plugin 8's libraries, e2e/android_template against 9's).
@@ -11,6 +13,8 @@ java_library(
     srcs = [
         "ApkCheck.java",
         "SignCheck.java",
+        "//flutter/private/android_model/tools:PageSize.java",
+        "//flutter/private/android_model/tools:ToolArgs.java",
     ],
     javacopts = ["-XepDisableAllChecks"],
     visibility = ["//visibility:public"],
@@ -42,6 +46,35 @@ java_test(
     use_testrunner = False,
 )
 
+# The 16 KB page check of native libraries against made-up ELF files: LOAD alignment, the RELRO
+# rule, 32-bit and non-ELF files, origins and levels of the message; checked on every host.
+java_test(
+    name = "page_size_test",
+    size = "small",
+    srcs = [
+        "PageSizeTest.java",
+        "//flutter/private/android_model/tools:PageSize.java",
+        "//flutter/private/android_model/tools:ToolArgs.java",
+    ],
+    javacopts = ["-XepDisableAllChecks"],
+    main_class = "rules_flutter.android.PageSizeTest",
+    use_testrunner = False,
+)
+
+# The API level of a native library from its Android note, ELF32 and ELF64, and what is said when it
+# is above the app's minSdk; checked on every host.
+java_test(
+    name = "native_api_test",
+    size = "small",
+    srcs = [
+        "NativeApiTest.java",
+        "//flutter/private/android_model/tools:NativeApi.java",
+    ],
+    javacopts = ["-XepDisableAllChecks"],
+    main_class = "rules_flutter.android.NativeApiTest",
+    use_testrunner = False,
+)
+
 # The stale-pin check: which differences between the pin and the build fail, and what the message
 # says to do; checked on every host.
 java_test(
@@ -57,16 +90,97 @@ java_test(
     use_testrunner = False,
 )
 
-# What `android_pin --check` compares: the pin file without the lock's packages; checked on every host.
+# The app's versionCode and versionName from its version file and the pinned templates; checked on
+# every host.
+java_test(
+    name = "app_version_test",
+    size = "small",
+    srcs = [
+        "AppVersionTest.java",
+        "//flutter/private/android_model/tools:AppVersion.java",
+        "//flutter/private/android_model/tools:ToolArgs.java",
+    ],
+    javacopts = ["-XepDisableAllChecks"],
+    main_class = "rules_flutter.android.AppVersionTest",
+    use_testrunner = False,
+)
+
+# The Crashlytics mapping file id of a release: the same files give the same id, a changed source
+# another one; checked on every host.
+java_test(
+    name = "crashlytics_test",
+    size = "small",
+    srcs = [
+        "CrashlyticsTest.java",
+        "//flutter/private/android_model/tools:Crashlytics.java",
+        "//flutter/private/android_model/tools:ToolArgs.java",
+    ],
+    javacopts = ["-XepDisableAllChecks"],
+    main_class = "rules_flutter.android.CrashlyticsTest",
+    use_testrunner = False,
+)
+
+# `bazel run //:<app>_crashlytics_upload` against fake `firebase` scripts: command formatting,
+# `--dry-run`, `--app` override, paths with spaces, multi-ABI symbol staging, R8 off, Windows `.cmd`.
+java_test(
+    name = "crashlytics_upload_test",
+    size = "small",
+    srcs = [
+        "CrashlyticsUploadTest.java",
+        "//flutter/private/android_model/tools:CrashlyticsUpload.java",
+    ],
+    javacopts = ["-XepDisableAllChecks"],
+    main_class = "rules_flutter.android.CrashlyticsUploadTest",
+    use_testrunner = False,
+)
+
+# What `android_pin --check` compares: the pin file without the lock's packages; the version markers
+# in local.properties during the Gradle run, and the file's own bytes after it, also after a killed run
+# and with two runs at once; checked on every host.
 java_test(
     name = "pin_test",
     size = "small",
     srcs = [
         "PinTest.java",
         "//flutter/private/android_model/tools:Pin.java",
+        "//flutter/private/android_model/tools:PinVersion.java",
     ],
     javacopts = ["-XepDisableAllChecks"],
     main_class = "rules_flutter.android.PinTest",
+    use_testrunner = False,
+)
+
+# The Gradle plugins and task classes the pin accepts without a setting, and its errors for others;
+# checked on every host. (gradle_plugins_doc_test.sh, a pre-commit hook, compares the list with the
+# docs' table: CI's file scope keeps Markdown out of Bazel targets.)
+java_test(
+    name = "gradle_plugins_test",
+    size = "small",
+    srcs = ["GradlePluginsTest.java"],
+    args = ["$(rlocationpath //flutter/private/android_model/tools:model.init.gradle)"],
+    data = ["//flutter/private/android_model/tools:model.init.gradle"],
+    javacopts = ["-XepDisableAllChecks"],
+    main_class = "rules_flutter.android.GradlePluginsTest",
+    use_testrunner = False,
+)
+
+# The pubspec.lock git line reader and checkout mapping (`RdfGitLock` in model.init.gradle).
+genrule(
+    name = "rdf_git_lock_java",
+    srcs = ["//flutter/private/android_model/tools:model.init.gradle"],
+    outs = ["RdfGitLock.java"],
+    cmd = "(echo 'package rules_flutter.android;'; awk '/\\/\\/ --- RdfGitLock ---/{f=1;next}/\\/\\/ --- end RdfGitLock ---/{f=0}f{if(!s && /^class /){sub(/^class /, \"public class \"); s=1} print}' $<) > $@",
+)
+
+java_test(
+    name = "git_lock_test",
+    size = "small",
+    srcs = [
+        "GitLockTest.java",
+        ":rdf_git_lock_java",
+    ],
+    javacopts = ["-XepDisableAllChecks"],
+    main_class = "rules_flutter.android.GitLockTest",
     use_testrunner = False,
 )
 
@@ -96,5 +210,72 @@ java_test(
     ],
     javacopts = ["-XepDisableAllChecks"],
     main_class = "rules_flutter.android.InstallTest",
+    use_testrunner = False,
+)
+
+# The checked-in debug key has the alias, passwords and fingerprints the docs give (a pre-commit hook,
+# android-debug-key-doc, compares the docs with this test); checked on every host.
+java_test(
+    name = "debug_key_test",
+    size = "small",
+    srcs = ["DebugKeyTest.java"],
+    javacopts = ["-XepDisableAllChecks"],
+    main_class = "rules_flutter.android.testing.DebugKeyTest",
+    # On the class path, read the same way on every host.
+    resources = ["//flutter/private/android_model:debug.keystore"],
+    use_testrunner = False,
+)
+
+android_model_compat_test_suite(name = "model_test")
+
+genrule(
+    name = "v1_0_android_model_bzl_gen",
+    srcs = ["v1_0/android_model.json"],
+    outs = ["v1_0_android_model_generated.bzl"],
+    cmd = "(echo \"\\\"\\\"\\\"1.0 android_model.json fixture, wrapped for Starlark tests.\\\"\\\"\\\"\"; echo \"V1_0_ANDROID_MODEL_JSON = r\\\"\\\"\\\"\"; cat $<; echo \"\\\"\\\"\\\"\") > $@",
+)
+
+diff_test(
+    name = "v1_0_android_model_bzl_test",
+    file1 = "v1_0_android_model.bzl",
+    file2 = ":v1_0_android_model_generated.bzl",
+)
+
+exports_files(
+    [
+        "BUILD.bazel",
+        "apk_test.bzl",
+        "model_test.bzl",
+        "v1_0_android_model.bzl",
+    ],
+    visibility = ["//flutter/tests:__pkg__"],
+)
+
+# Parallel deflate of the release app bundle's entries: byte-for-byte parity with ZipOutputStream,
+# order and DOS timestamps preserved, and zip64/error guards; checked on every host.
+java_test(
+    name = "bundle_deflate_test",
+    size = "small",
+    srcs = [
+        "BundleDeflateTest.java",
+        "//flutter/private/android_model/tools:BundleDeflate.java",
+        "//flutter/private/android_model/tools:ZipArchive.java",
+    ],
+    javacopts = ["-XepDisableAllChecks"],
+    main_class = "rules_flutter.android.BundleDeflateTest",
+    use_testrunner = False,
+)
+
+# Multiplex worker loop: requestId round-trip, concurrent execution, per-request System.out/err
+# isolation, error isolation, singleplex fallback, cancellation, and thread interrupt cleanup.
+java_test(
+    name = "worker_loop_test",
+    size = "small",
+    srcs = [
+        "WorkerLoopTest.java",
+        "//flutter/private/android_model/tools:WorkerLoop.java",
+    ],
+    javacopts = ["-XepDisableAllChecks"],
+    main_class = "rules_flutter.android.WorkerLoopTest",
     use_testrunner = False,
 )

@@ -1,4 +1,4 @@
-# Ephemeral CI runner image for Mivr/ai_rules_dart on the Xeon hosts: Ubuntu 24.04 + the actions runner + the
+# Ephemeral CI runner image for SimpleSoftwareOrg/ai_rules_dart on the Xeon hosts: Ubuntu 24.04 + the actions runner + the
 # tools the hosted ubuntu image gives the workflows (git, jq, yq, unzip, zip, rsync, python3, a C toolchain, gh,
 # bazelisk, actionlint) plus the Android toolchain the hosted image has: JDK 21, the SDK (cmdline-tools,
 # platform-tools, platforms 34-36, build-tools 35 and 36, NDK 28.2) in /opt/android-sdk.

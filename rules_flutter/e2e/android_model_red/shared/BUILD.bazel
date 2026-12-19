@@ -1,0 +1,2 @@
+# A package of its own above the apps: the pin of //above records files here, and the hub links
+# them, because the app's package cannot glob them.

@@ -9,9 +9,9 @@ An iOS app with `firebase_core` 5.1.0 and `firebase_messaging` 17.0.1, built thr
   gitignored `.flutter-plugins-dependencies`) but no Swift toolchain.
 - `MODULE.bazel` gives the hub the model (`flutter.pub(swiftpm_model = "//:swiftpm_model.json")`): it declares
   the packages' repositories and derives what was `swift_package_product_deps`, one label per product the
-  plugins name. The app builds the same 2,384 actions as with the map written by hand. It also gives
-  `firebase_messaging` the two `cSettings` defines of its own target (`ios_plugin_defines`): the reader of a
-  plugin's manifest reads them for the plugin's other targets, not for the primary one.
+  plugins name. The app builds the same 2,384 actions as with the map written by hand.
+  `firebase_messaging`'s library gets the `cSettings` of its own target (`LIBRARY_VERSION`, `LIBRARY_NAME`)
+  from its `Package.swift`, as SwiftPM does (#929).
 
 ## What `e2e.yaml` shows
 
@@ -26,6 +26,8 @@ An iOS app with `firebase_core` 5.1.0 and `firebase_messaging` 17.0.1, built thr
 | `bazel run //:check_app -- actions` | the action count of each mnemonic is within `actions_budget.txt` |
 | the `same build again` command | the same build again: 1 action (the first build of the spec ran in an empty output base) |
 | the `fresh` command | a build from an empty output base, then the same build again: 0 actions |
+| `bazel build -c opt --ios_multi_cpus=arm64 //:app_device` (`e2e_nightly.yaml`) | the app builds for a device in release, unsigned (an empty stand-in profile, as `e2e/ios_pods`) |
+| the `Flutter 3.50.1` command (`e2e_nightly.yaml`) | the app builds on Flutter 3.50.1 with the same model and the lock 3.50.1 writes (`line_3_50/pubspec.lock`: the same plugins, plus `listen`); it edits `MODULE.bazel`, so it comes last |
 
 The spec builds the app from nothing once (its second command, `check_app -- build`). Every build that
 starts from a new output base after it takes its actions from a disk cache that build filled

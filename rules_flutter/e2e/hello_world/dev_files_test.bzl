@@ -6,7 +6,8 @@ the wrapper that passes it on), and from rules_flutter 0.40.0 the aspect failed 
 iOS app ("No attribute 'defines'").
 """
 
-load("@rules_flutter//flutter:dev_files.bzl", "STOCK_DEV_GROUP", "flutter_dev_files")
+# buildifier: disable=bzl-visibility - e2e test inspects the internal dev-loop aspect directly.
+load("@rules_flutter//flutter/internal:dev_files.bzl", "STOCK_DEV_GROUP", "flutter_dev_files")
 
 def _dev_files_test_impl(ctx):
     files = getattr(ctx.attr.app[OutputGroupInfo], STOCK_DEV_GROUP).to_list()

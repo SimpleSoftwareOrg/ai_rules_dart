@@ -1,4 +1,4 @@
-"""Validation and selectors for `flutter.pub(ios_plugin_deps = ...)`.
+"""Validation and selectors for `flutter.pub(apple_plugin_deps = ...)`.
 
 The extension refuses a key that names no locked package before it creates
 any spoke repository. A spoke then refuses an entry when the package has
@@ -9,7 +9,39 @@ helper is pure so unit tests drive them with plain strings and lists.
 
 visibility(["//flutter/..."])
 
-def ios_plugin_deps_lock_error(plugin_deps, lock_packages, sdk_packages = ()):
+def resolve_apple_plugin_deps(hub_name, apple_deps, ios_deps):
+    """Resolves `apple_plugin_deps` and deprecated `ios_plugin_deps` on `flutter.pub`.
+
+    Args:
+        hub_name: The `flutter.pub` hub name, for messages.
+        apple_deps: Value of `apple_plugin_deps`.
+        ios_deps: Value of deprecated `ios_plugin_deps`.
+
+    Returns:
+        `struct(deps, warning, error)`: fails when both are non-empty; emits a
+        deprecation warning when `ios_plugin_deps` is used.
+    """
+    if apple_deps and ios_deps:
+        return struct(
+            deps = {},
+            warning = "",
+            error = (
+                'flutter.pub(name = "{hub}"): set `apple_plugin_deps` or the ' +
+                "deprecated `ios_plugin_deps`, not both."
+            ).format(hub = hub_name),
+        )
+    if ios_deps:
+        return struct(
+            deps = ios_deps,
+            warning = (
+                'flutter.pub(name = "{hub}"): `ios_plugin_deps` is deprecated ' +
+                "and will be removed in 2.0.0; rename it to `apple_plugin_deps`."
+            ).format(hub = hub_name),
+            error = "",
+        )
+    return struct(deps = apple_deps, warning = "", error = "")
+
+def apple_plugin_deps_lock_error(plugin_deps, lock_packages, sdk_packages = ()):
     """Refuses a plugin deps key that names no package in the lock.
 
     Args:
@@ -20,7 +52,7 @@ def ios_plugin_deps_lock_error(plugin_deps, lock_packages, sdk_packages = ()):
 
     Returns:
         The first error in sorted-key order naming
-        `flutter.pub(ios_plugin_deps = ...)` and the offending plugin key,
+        `flutter.pub(apple_plugin_deps = ...)` and the offending plugin key,
         or the empty string when every key is locked and none is an SDK package.
     """
     available = {name: True for name in lock_packages}
@@ -28,15 +60,15 @@ def ios_plugin_deps_lock_error(plugin_deps, lock_packages, sdk_packages = ()):
     for plugin in sorted(plugin_deps.keys()):
         if plugin not in available:
             return (
-                'flutter.pub(ios_plugin_deps = ...): key "{plugin}" ' +
+                'flutter.pub(apple_plugin_deps = ...): key "{plugin}" ' +
                 "is not a package in the lock. Name a locked package, or " +
                 "remove the entry."
             ).format(plugin = plugin)
         if plugin in sdk:
             return (
-                'flutter.pub(ios_plugin_deps = ...): key "{plugin}" ' +
+                'flutter.pub(apple_plugin_deps = ...): key "{plugin}" ' +
                 "is a Flutter SDK package; Flutter SDK packages are not " +
-                "configurable through ios_plugin_deps. Remove the entry."
+                "configurable through apple_plugin_deps. Remove the entry."
             ).format(plugin = plugin)
     return ""
 
@@ -56,7 +88,7 @@ def plugin_native_deps_apple_error(plugin, label, macos_srcs, ios_srcs):
     if not label or macos_srcs or ios_srcs:
         return ""
     return (
-        'flutter.pub(ios_plugin_deps = ...): "{plugin}" has no iOS ' +
+        'flutter.pub(apple_plugin_deps = ...): "{plugin}" has no iOS ' +
         "or macOS Apple sources, so its dependency reaches nothing. Remove " +
         "the entry."
     ).format(plugin = plugin)
@@ -76,7 +108,7 @@ def plugin_native_deps_overlay_error(plugin, label, uses_overlay):
     if not label or not uses_overlay:
         return ""
     return (
-        'flutter.pub(ios_plugin_deps = ...): "{plugin}" uses an ' +
+        'flutter.pub(apple_plugin_deps = ...): "{plugin}" uses an ' +
         "overlay BUILD, so the generated Apple targets do not receive its " +
         "dependency. Remove the entry or list it in the overlay."
     ).format(plugin = plugin)

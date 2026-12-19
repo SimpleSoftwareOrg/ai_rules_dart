@@ -78,6 +78,25 @@ repos:
         language: system
         files: ^\.github/workflows/release_prep(_test)?\.sh$
         pass_filenames: false
+  # docs/public-api.md (the public API, made from the code) against the .bzl, BUILD and Gazelle files of both
+  # modules, and the files table of docs/API-STABILITY.md: no network, about a second.
+  - repo: local
+    hooks:
+      - id: public-api-list
+        name: public API list equals the code
+        entry: python3 -I docs/public_api_test.py
+        language: system
+        files: ^(docs/(API-STABILITY\.md|public-api\.md|public_api_notes\.json|public_api_test\.py)|rules_(dart|flutter)/docs/api\.txt|rules_(dart|flutter)/(.*/)?([^/]*\.bzl|BUILD(\.bazel)?)|rules_dart/gazelle/dart/[^/]*\.go)$
+        pass_filenames: false
+  # The release comparison of <module>/docs/api.txt (CI runs it with --check): its unit tests, no git.
+  - repo: local
+    hooks:
+      - id: api-release-check-test
+        name: API release check unit tests
+        entry: python3 -I docs/api_release_check.py
+        language: system
+        files: ^docs/api_release_check\.py$
+        pass_filenames: false
   # The memory report script: a fake cgroup directory, no network, a second.
   - repo: local
     hooks:
@@ -102,6 +121,17 @@ repos:
         language: system
         files: ^ops/mac-runner/(heartbeat(_test)?\.sh|hooks/job_started\.sh)$
         pass_filenames: false
+  # No link, guard or default naming the archived Flutter repository or this repository's old name, in any
+  # tracked text file, and the three SECURITY.md files agree (issue #443): one git grep, no network, under a
+  # second. Any file can add one, so it runs on every commit.
+  - repo: local
+    hooks:
+      - id: old-links-test
+        name: no links to the old repositories
+        entry: python3 -I .github/old_links_test.py
+        language: system
+        always_run: true
+        pass_filenames: false
   # Bazel's Xcode configuration on the Mac mini: fake xcode-select, xcodebuild and bazel, a second.
   - repo: local
     hooks:
@@ -125,13 +155,21 @@ repos:
         name: auto release tests
         entry: bash .github/workflows/auto_release_test.sh
         language: system
-        files: ^\.github/workflows/(auto_release(_test)?|release_issue|release_check(_fake_gh)?)\.sh$
+        files: ^\.github/workflows/((auto_release(_test)?|release_issue|release_check(_fake_gh)?)\.sh|dart-(ci|full)\.yaml)$
         pass_filenames: false
       - id: release-check-test
         name: release check tests
         entry: bash .github/workflows/release_check_test.sh
         language: system
         files: ^\.github/workflows/release_check(_test|_fake_gh)?\.sh$
+        pass_filenames: false
+      # The release candidate's steps 2 and 3 (RELEASING.md): fake bazel, curl and gh, a real git
+      # repository with a fake release_prep.sh, no network, seconds.
+      - id: release-candidate-test
+        name: release candidate tests
+        entry: bash .github/scripts/release_candidate_test.sh
+        language: system
+        files: ^\.github/scripts/release_candidate(_test)?\.sh$
         pass_filenames: false
       # The jobs that hold PUBLISH_TOKEN run nothing from outside; their scripts against a fake gh. And
       # a release is built from the tagged commit, not from what has the tag's name.
@@ -198,6 +236,21 @@ repos:
         additional_dependencies: ["pyyaml==6.0.3"]
         files: ^\.github/(runner[_-]slots\.(py|json)|workflows/.*\.ya?ml)$
         pass_filenames: false
+      - id: ci-select
+        name: CI selection by inputs (manifest, planted changes, proofs)
+        entry: python .github/ci_select.py
+        language: python
+        additional_dependencies: ["pyyaml==6.0.3"]
+        # BUILD and .bzl files too, and the scripts and .bazelrc files of a workspace: what a part reads through Bazel
+        # must lie in the areas ci-inputs.json declares for it.
+        files: ^(\.github/(ci[_-](select|inputs).*|runner[_-]slots\.(py|json)|workflows/(dart|flutter)-ci\.yaml)|rules_(dart|flutter)/(.*/)?(MODULE\.bazel|e2e\.yaml|BUILD(\.bazel)?|[^/]*\.(bzl|sh|bash|py|ps1)|\.bazelignore|\.bazelrc[^/]*))$
+        pass_filenames: false
+      - id: mac-warm-test
+        name: warm tree of the Mac mini's jobs tests
+        entry: bash .github/workflows/mac_warm_test.sh
+        language: system
+        files: ^\.github/(scripts/(mac_warm\.sh|mac_warm_bin/.*|mac_bin/xcrun|simulator_uninstall\.sh)|workflows/mac_warm_test\.sh)$
+        pass_filenames: false
       - id: runner-route-test
         name: runner route (Mac mini or hosted) tests
         entry: bash .github/workflows/runner_route_test.sh
@@ -209,6 +262,18 @@ repos:
         entry: bash .github/workflows/push_skip_test.sh
         language: system
         files: ^\.github/(workflows/(push_skip(_test)?\.sh|dart-ci\.yaml|flutter-ci\.yaml)|ci_scope\.sh)$
+        pass_filenames: false
+      - id: mac-watch-test
+        name: legs on the Mac mini (watcher) tests
+        entry: bash .github/workflows/mac_watch_test.sh
+        language: system
+        files: ^\.github/workflows/mac_watch(_test)?\.sh$
+        pass_filenames: false
+      - id: mac-simulator-test
+        name: a job's own simulator on the Mac mini tests
+        entry: bash .github/workflows/mac_simulator_test.sh
+        language: system
+        files: ^\.github/(workflows/(mac_simulator_test\.sh|flutter-full\.yaml)|scripts/(mac_simulator\.sh|simulator_uninstall\.sh|mac_bin/xcrun))$
         pass_filenames: false
       - id: macos-skip-test
         name: macos skip (dedupe) tests
@@ -245,16 +310,52 @@ repos:
   # flutter-ci.yaml run: no git, no network, under a second.
   - repo: local
     hooks:
+      - id: flake-sweep-check-test
+        name: dart flake sweep check tests
+        entry: python3 -I .github/workflows/flake_sweep_check_test.py
+        language: system
+        files: ^\.github/workflows/flake_sweep_check(_test)?\.py$
+        pass_filenames: false
+      - id: flake-sweep-issue-test
+        name: dart flake sweep issue tests
+        entry: bash .github/workflows/flake_sweep_issue_test.sh
+        language: system
+        files: ^\.github/workflows/flake_sweep_issue(_test)?\.sh$
+        pass_filenames: false
+      - id: last-rc-check-test
+        name: bazel last_rc version check tests
+        entry: python3 -I .github/workflows/last_rc_check_test.py
+        language: system
+        files: ^\.github/workflows/last_rc_check(_test)?\.py$
+        pass_filenames: false
+      - id: last-rc-issue-test
+        name: bazel last_rc issue reporter tests
+        entry: bash .github/workflows/last_rc_issue_test.sh
+        language: system
+        files: ^\.github/workflows/last_rc_issue(_test)?\.sh$
+        pass_filenames: false
+      - id: agent-review-gate-test
+        name: agent review gate (merge queue) tests
+        entry: bash .github/workflows/agent_review_gate_test.sh
+        language: system
+        files: ^\.github/workflows/(agent-review-gate\.yaml|agent_review_gate_test\.sh)$
+        pass_filenames: false
       - id: flake-sweep-scope-test
         name: dart flake sweep scope (not on pull requests) tests
         entry: bash .github/workflows/flake_sweep_scope_test.sh
         language: system
-        files: ^(\.github/workflows/(flake_sweep_scope_test\.sh|dart-ci\.yaml|dart-full\.yaml)|RELEASING\.md)$
+        files: ^(\.github/workflows/(flake_sweep_(scope_test|issue)\.sh|flake-sweep-report\.yaml|dart-ci\.yaml|dart-full\.yaml)|RELEASING\.md)$
       - id: disk-cache-save-test
         name: flutter-ci disk cache saves tests
         entry: bash .github/workflows/disk_cache_save_test.sh
         language: system
         files: ^(\.github/workflows/(disk_cache_save_test\.sh|(flutter-ci|flutter-full|dart-ci)\.yaml)|rules_flutter/\.github/actions/disk-cache-(restore|save)/action\.yml)$
+        pass_filenames: false
+      - id: linux-repo-cache-test
+        name: dart-ci mod-tidy Linux repository cache tests
+        entry: bash .github/workflows/linux_repo_cache_test.sh
+        language: system
+        files: ^\.github/(workflows/(linux_repo_cache_test\.sh|dart-ci\.yaml|dart-linux-repo-cache\.yaml)|scripts/(repo_cache_prune|windows_repo_cache_key)\.sh)$
         pass_filenames: false
       - id: windows-repo-cache-test
         name: dart-ci Windows repository cache tests
@@ -267,6 +368,24 @@ repos:
         entry: bash .github/large_blobs_test.sh
         language: system
         files: ^\.github/large_blobs(_test)?\.sh$
+        pass_filenames: false
+      - id: android-gradle-plugins-doc-test
+        name: android model Gradle plugins (docs table against the pin's list)
+        entry: bash rules_flutter/flutter/private/android_model/testing/gradle_plugins_doc_test.sh
+        language: system
+        files: ^rules_flutter/(docs/android-model\.md|flutter/private/android_model/(tools/model\.init\.gradle|testing/gradle_plugins_doc_test\.sh))$
+        pass_filenames: false
+      - id: android-pin-workflow-doc-test
+        name: android model Keep the pin fresh workflow (docs against e2e workflow)
+        entry: bash rules_flutter/flutter/private/android_model/testing/android_pin_workflow_doc_test.sh
+        language: system
+        files: ^rules_flutter/(docs/android-model\.md|e2e/android_example/\.github/workflows/refresh-android-pin\.yml|flutter/private/android_model/testing/android_pin_workflow_doc_test\.sh)$
+        pass_filenames: false
+      - id: upgrade-entry-test
+        name: an upgrade entry for each breaking commit tests
+        entry: bash .github/upgrade_entry_test.sh
+        language: system
+        files: ^\.github/upgrade_entry(_test)?\.sh$
         pass_filenames: false
       - id: ci-scope-test
         name: ci scope (pull request job gating) tests
@@ -282,6 +401,12 @@ repos:
         language: system
         files: ^\.github/(perf_gate_issue_test\.sh|scripts/perf_gate_issue\.sh)$
         pass_filenames: false
+      - id: version-skew-test
+        name: version skew (the rules_flutter release it picks) tests
+        entry: bash .github/version_skew_test.sh
+        language: system
+        files: ^\.github/(version_skew_test\.sh|version_skew_floor\.txt|scripts/version_skew\.sh)$
+        pass_filenames: false
       - id: perf-gate-history-test
         name: perf gate 61k history step tests
         entry: bash .github/perf_gate_history_test.sh
@@ -294,9 +419,50 @@ repos:
         language: system
         files: ^\.github/(ci_retry_on_fetch_failure_test\.sh|scripts/ci_(retry_on_fetch_failure|fetch_resilience)\.sh)$
         pass_filenames: false
+      - id: prek-run-test
+        name: the pre-commit job's hooks cannot hold it (prek_run.sh) tests
+        entry: bash .github/workflows/prek_run_test.sh
+        language: system
+        files: ^\.github/(scripts/prek_run\.sh|workflows/(prek_run_test\.sh|dart-ci\.yaml))$
+        pass_filenames: false
       - id: android-stall-watchdog-test
         name: android stall watchdog and e2e fetch retry tests
         entry: bash -c 'bash rules_flutter/.github/scripts/android_stall_watchdog_test.sh && bash rules_flutter/.github/scripts/e2e_with_fetch_retry_test.sh'
         language: system
         files: ^(rules_flutter/\.github/scripts/(android_stall_watchdog|e2e_with_fetch_retry)(_test)?\.sh|\.github/scripts/ci_retry_on_fetch_failure\.sh)$
+        pass_filenames: false
+  # docs/SUPPORT.md (the tested versions) against the code that decides them: no network, under a second.
+  - repo: local
+    hooks:
+      - id: support-page-test
+        name: support page equals the versions in the code
+        entry: python3 -I docs/support_test.py
+        language: system
+        files: ^(docs/(SUPPORT\.md|support_test\.py)|README\.md|rules_dart/(README\.md|MODULE\.bazel|dart/private/versions\.bzl)|rules_flutter/(README\.md|MODULE\.bazel|flutter/private/(versions|sdk_lines|constants)\.bzl|e2e/.*(MODULE\.bazel|e2e\.yaml|android_model\.json)))$
+        pass_filenames: false
+  # Extracted <!-- block: ... --> snippets in READMEs and the Flutter migration guide against the rules'
+  # Starlark symbols, versions, targets, shell/YAML/Dart syntax and Markdown anchors: no network, ~1 s.
+  - repo: local
+    hooks:
+      - id: snippet-check
+        name: README and migration snippet blocks
+        entry: python3 -I docs/snippet_check_test.py
+        language: system
+        files: ^(docs/snippet_check(_test)?\.py|README\.md|rules_dart/(README\.md|MODULE\.bazel|\.bazelversion|docs/.*\.md|dart/(defs\.bzl|extensions\.bzl|BUILD\.bazel|private/versions\.bzl|pub/extensions\.bzl))|rules_flutter/(README\.md|MODULE\.bazel|\.bazelversion|docs/.*\.md|tools/flutter_dev/README\.md|flutter/(defs\.bzl|extensions\.bzl|BUILD\.bazel|private/versions\.bzl)))$
+        pass_filenames: false
+  # The fingerprints of the checked-in Android debug key that rules_flutter/docs/android-model.md gives
+  # are those DebugKeyTest.java pins (that test compares them with the key store): no tools, a moment.
+  - repo: local
+    hooks:
+      - id: android-debug-key-doc
+        name: android debug key fingerprints (docs against the key store test)
+        entry: bash -c 'set -eu; t=rules_flutter/flutter/private/android_model/testing/DebugKeyTest.java; d=rules_flutter/docs/android-model.md; rc=0; for a in SHA-1 SHA-256; do f="$(sed -n "s/.*{\"$a\", \"\([0-9A-F:]*\)\"}.*/\1/p" "$t")"; [ -n "$f" ] || { echo "$t pins no $a"; exit 1; }; grep -qF "| $a | \`$f\` |" "$d" || { echo "$d lacks the row | $a | \`$f\` | (the $a of the checked-in debug key, which $t pins)"; rc=1; }; done; exit $rc'
+        language: system
+        files: ^rules_flutter/(docs/android-model\.md|flutter/private/android_model/testing/DebugKeyTest\.java)$
+        pass_filenames: false
+      - id: android-outputs-doc-test
+        name: android model hosts and output files table against rules and CI
+        entry: python3 -I docs/android_outputs_doc_test.py
+        language: system
+        files: ^(docs/android_outputs_doc_test\.py|rules_flutter/(README\.md|docs/android-model\.md|flutter/private/android_model/(extension|rules|targets)\.bzl|flutter/private/android_model/tools/Sign\.java|e2e/hello_world/BUILD\.bazel))$
         pass_filenames: false

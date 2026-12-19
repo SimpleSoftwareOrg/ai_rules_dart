@@ -209,7 +209,9 @@ def _ios_bootstrap_with_integration_test_pkg_test_impl(ctx):
         ),
     )
     prologue = substitutions["{harness_url_prologue}"]
-    asserts.equals(env, _TEST_IMPORT, substitutions["{test_import}"])
+    asserts.equals(env, "import '%s' as test_entrypoint;" % _TEST_IMPORT, substitutions["{test_imports}"])
+    asserts.equals(env, "", substitutions["{test_helpers}"])
+    asserts.equals(env, "  await Future(test_entrypoint.main);", substitutions["{test_run}"])
     asserts.true(env, "import 'package:integration_test/integration_test.dart';" in substitutions["{binding_import}"])
     asserts.equals(env, "IntegrationTestWidgetsFlutterBinding.ensureInitialized();", substitutions["{binding_init}"])
     asserts.equals(env, "", substitutions["{binding_decl}"])
@@ -251,7 +253,9 @@ def _ios_bootstrap_without_integration_test_pkg_test_impl(ctx):
         ),
     )
     prologue = substitutions["{harness_url_prologue}"]
-    asserts.equals(env, _TEST_IMPORT, substitutions["{test_import}"])
+    asserts.equals(env, "import '%s' as test_entrypoint;" % _TEST_IMPORT, substitutions["{test_imports}"])
+    asserts.equals(env, "", substitutions["{test_helpers}"])
+    asserts.equals(env, "  await Future(test_entrypoint.main);", substitutions["{test_run}"])
     asserts.false(env, "package:integration_test/integration_test.dart" in substitutions["{binding_import}"])
     asserts.true(env, "class _IntegrationTestBinding extends LiveTestWidgetsFlutterBinding" in substitutions["{binding_decl}"])
     asserts.equals(env, "_IntegrationTestBinding.ensureInitialized();", substitutions["{binding_init}"])
@@ -387,6 +391,21 @@ def _bootstrap_resolves_main_test_impl(ctx):
     asserts.expect_failure(env, "specify `main`")
     return analysistest.end(env)
 
+def _bootstrap_multi_file_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    files = analysistest.target_under_test(env)[DefaultInfo].files.to_list()
+    asserts.equals(env, 1, len(files))
+    subs = {}
+    for action in analysistest.target_actions(env):
+        if action.mnemonic == "TemplateExpand" and action.substitutions:
+            subs = action.substitutions
+            break
+    asserts.true(env, "as _t0;" in subs.get("{test_imports}", ""), "expected _t0 import, got %r" % subs)
+    asserts.true(env, "as _t1;" in subs.get("{test_imports}", ""), "expected _t1 import, got %r" % subs)
+    asserts.true(env, "Future<void> _runTestGroup(" in subs.get("{test_helpers}", ""))
+    asserts.true(env, "_runTestGroup(" in subs.get("{test_run}", ""))
+    return analysistest.end(env)
+
 def _ios_env_test_impl(ctx):
     env = unittest.begin(ctx)
     test_env = ios_integration_test_env(
@@ -437,6 +456,12 @@ def _macro_wiring_test_impl(ctx):
         ctx.attr.expected_tags,
         "the generated test runs `exclusive`ly (the simulator is shared), " +
         "merged with the caller's tags",
+    )
+    asserts.equals(
+        env,
+        2,
+        ctx.attr.expected_shard_count,
+        "the macro must forward shard_count to flutter_ios_integration_test",
     )
     asserts.equals(
         env,
@@ -508,6 +533,10 @@ _bootstrap_resolves_main_test = analysistest.make(
     expect_failure = True,
     config_settings = _DBG,
 )
+_bootstrap_multi_file_test = analysistest.make(
+    _bootstrap_multi_file_test_impl,
+    config_settings = _DBG,
+)
 _direct_test_rule_test = analysistest.make(
     _direct_test_rule_test_impl,
     attrs = {"ios_bundle_id": attr.string()},
@@ -524,6 +553,7 @@ _macro_wiring_test = analysistest.make(
         "bootstrap_kind": attr.string(),
         "runner_srcs": attr.string_list(),
         "expected_tags": attr.string_list(),
+        "expected_shard_count": attr.int(),
     },
     config_settings = _DBG,
 )
@@ -546,6 +576,7 @@ def ios_integration_test_test_suite(name):
         platform = "ios",
         srcs = ["ios_fixture_app_test.dart"],
         deps = ["//flutter/tests/ios_integration_dep:flutter_test_dep"],
+        shard_count = 2,
         # The tests package has no ios/Runner of its own: point the app at
         # the shared default Runner instead.
         ios_runner_srcs = [
@@ -562,11 +593,33 @@ def ios_integration_test_test_suite(name):
         tags = ["manual"],
     )
     flutter_ios_integration_bootstrap(
-        name = "_ios_direct_bootstrap_ambiguous",
+        name = "_ios_direct_bootstrap_multi",
         package_name = "ios_fixture",
         srcs = [
             "ios_fixture_app_test.dart",
             "ios_fixture_other_test.dart",
+        ],
+        deps = ["//flutter/tests/ios_integration_dep:flutter_test_dep"],
+        tags = ["manual"],
+    )
+    write_file(
+        name = "_ios_helper_a_src",
+        out = "ios_fixture_helper_a.dart",
+        content = ["int helperA() => 1;"],
+        tags = ["manual"],
+    )
+    write_file(
+        name = "_ios_helper_b_src",
+        out = "ios_fixture_helper_b.dart",
+        content = ["int helperB() => 2;"],
+        tags = ["manual"],
+    )
+    flutter_ios_integration_bootstrap(
+        name = "_ios_direct_bootstrap_ambiguous",
+        package_name = "ios_fixture",
+        srcs = [
+            ":_ios_helper_a_src",
+            ":_ios_helper_b_src",
         ],
         deps = ["//flutter/tests/ios_integration_dep:flutter_test_dep"],
         tags = ["manual"],
@@ -612,6 +665,10 @@ def ios_integration_test_test_suite(name):
         name = name + "_bootstrap_resolves_main",
         target_under_test = ":_ios_direct_bootstrap_ambiguous",
     )
+    _bootstrap_multi_file_test(
+        name = name + "_bootstrap_multi_file",
+        target_under_test = ":_ios_direct_bootstrap_multi",
+    )
 
     # The macro-created test target is Apple-toolchain-bound (see the
     # macOS-gated test below); its wiring is pinned here instead, by reading
@@ -645,6 +702,7 @@ def ios_integration_test_test_suite(name):
             for s in created[runner_name]["srcs"]
         ],
         expected_tags = macro_test_rule["tags"],
+        expected_shard_count = macro_test_rule["shard_count"],
     )
     _env_collision_test(
         name = name + "_env_collision",
@@ -675,6 +733,7 @@ def ios_integration_test_test_suite(name):
             ":" + name + "_application_info",
             ":" + name + "_bootstrap_requires_flutter_test",
             ":" + name + "_bootstrap_resolves_main",
+            ":" + name + "_bootstrap_multi_file",
             ":" + name + "_direct_test_rule",
             ":" + name + "_env_collision",
             ":" + name + "_macro_wiring",

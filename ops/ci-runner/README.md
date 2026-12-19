@@ -1,4 +1,4 @@
-# Xeon CI runners for Mivr/ai_rules_dart (CI-12, CI-13, CI-16)
+# Xeon CI runners for SimpleSoftwareOrg/ai_rules_dart (CI-12, CI-13, CI-16)
 
 Ephemeral GitHub Actions runners on the two Xeon hosts (`10.42.0.244`, `10.42.0.72`), a firewall that keeps them off
 the home network, and the nightly warm-up of the NativeLink remote cache (the endpoint is `install.sh --cache`; today the
@@ -44,7 +44,7 @@ self-hosted runner: read-only except on pushes to main; never on fork PRs; none 
     cache container `aird-ci-cache`; the hosts are then installed with `install.sh --cache 10.42.0.1:47093` (required, no default).
 2. Check: `docker images 'aird-ci-runner'`, `systemctl cat aird-runner@.service`, `sudo ./firewall.sh check` after
    `systemctl start aird-ci-firewall`.
-3. `install.sh --start`, then `gh api repos/Mivr/ai_rules_dart/actions/runners --jq '.runners[].name'` lists the
+3. `install.sh --start`, then `gh api repos/SimpleSoftwareOrg/ai_rules_dart/actions/runners --jq '.runners[].name'` lists the
    idle `aird-<host>-<n>-...` runners.
 4. Owner settings from SECURITY.md (read-only token for PRs, approval for outside contributors), then the
    kill switches below.
@@ -147,7 +147,7 @@ request workflows only; the other for the Full workflows.
 
 | Variable | Routes (to `self-hosted, linux, x64, aird-xeon`) | When |
 |---|---|---|
-| `CI_LINUX_RUNNER` | `dart-full.yaml`: `coverage`, `flake-sweep-nightly` | push to main, nightly, dispatch, release gate (never a fork pull request) |
+| `CI_LINUX_RUNNER` | `dart-full.yaml`: `coverage`, and `flake-sweep-nightly` (nightly and dispatch only, never on a tag: the gate does not read it) | push to main, nightly, dispatch, release gate (never a fork pull request) |
 | `CI_LINUX_RUNNER` | `flutter-full.yaml`: `e2e-linux-nightly` (android_example) | same as above |
 | `CI_PR_RUNNER` | `dart-ci.yaml`: `test (ubuntu-latest, shard 1)` and `shard 2`, `e2e-floor (shard 3)`, `flake-sweep` (same expression, runs on pushes to main only, hosted); `flutter-ci.yaml`: none (the `E2E Linux Android` legs run hosted) | same-repository pull requests only |
 

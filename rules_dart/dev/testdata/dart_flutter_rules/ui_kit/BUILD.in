@@ -1,0 +1,18 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_library", "flutter_test")
+
+flutter_library(
+    name = "ui_kit",
+    package_name = "ui_kit",
+    srcs = ["lib/ui_kit.dart"],
+    data = ["assets/logo.png"],
+    visibility = ["//visibility:public"],
+)
+
+flutter_test(
+    name = "widget_test",
+    package_name = "ui_kit",
+    size = "medium",
+    main = "test/widget_test.dart",
+    tags = ["smoke"],
+    deps = [":ui_kit"],
+)

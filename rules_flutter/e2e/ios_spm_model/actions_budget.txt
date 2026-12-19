@@ -8,4 +8,6 @@ CppArchive 25
 SwiftCompile 6
 ObjcLink 1
 BundleApp 1
-Symlink 25
+# The module outlines are published by symlink actions (#906): 25 more `Symlink` actions than the build of
+# 2026-12, the 25 `DartOutlineStable` copies (8 shared and 17 version-define fix-ups) tests/swiftpm_actions/lib/shape_budget.dart measured; not measured again.
+Symlink 50

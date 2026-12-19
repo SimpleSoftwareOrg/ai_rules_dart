@@ -7,7 +7,10 @@ aggregate target of the Podfile (`Pods-Runner`), and `defs.bzl` with the pin's `
 load("@rules_apple//apple:apple.bzl", "apple_dynamic_xcframework_import")
 load("@rules_cc//cc:objc_library.bzl", "objc_library")
 load("@rules_swift//swift:swift.bzl", "swift_interop_hint")
+load("//flutter/private:ios_app.bzl", _flutter_ios_app_for_model = "flutter_ios_app_for_model")
 load(":flags.bzl", "by_configuration", "cc_words")
+
+apple_model_ios_app = _flutter_ios_app_for_model
 
 def _apple_model_error_impl(ctx):
     fail(ctx.attr.message)

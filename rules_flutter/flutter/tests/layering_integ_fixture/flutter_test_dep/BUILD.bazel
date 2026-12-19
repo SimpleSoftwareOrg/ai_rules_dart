@@ -9,3 +9,8 @@ dart_library(
     srcs = ["lib/flutter_test.dart"],
     visibility = ["//flutter/tests:__subpackages__"],
 )
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

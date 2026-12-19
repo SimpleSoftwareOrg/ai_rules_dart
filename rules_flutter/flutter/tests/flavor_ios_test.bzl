@@ -4,9 +4,8 @@
 `application`, with one `flutter_application` and one `flutter_ios_app` per
 flavor. These tests build `dev` and `prod` applications (with flavor-specific
 plugins) and wire every iOS
-packaging path over each: `flutter_ios_app` on both `xtool` and `rules_apple`
-backends across device (`dbg`, `fastbuild`, `opt`, `profile`) and simulator
-(`dbg`, plus simulator AOT slices), `_ios_device_transition`, and Tier 2
+packaging path over each: `flutter_ios_app` on `rules_apple` across device
+(`dbg`, `fastbuild`, `opt`, `profile`) and simulator AOT slices, and Tier 2
 composable macros (`flutter_ios_framework_gen`, `flutter_ios_registrant_gen` in
 Swift and Objective-C, and `flutter_ios_xcframeworks`).
 """
@@ -16,13 +15,11 @@ load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("//flutter:defs.bzl", "flutter_application", "flutter_library", "flutter_plugin")
 load(
     "//flutter:ios.bzl",
-    "flutter_apple_plugin_library",
     "flutter_ios_app",
     "flutter_ios_framework_gen",
     "flutter_ios_registrant_gen",
     "flutter_ios_xcframeworks",
 )
-load(":apple_bundling.bzl", "fake_xcframework")
 
 visibility(["//flutter/tests/..."])
 
@@ -184,31 +181,6 @@ def _assert_own_flavor_files(env, tut, prefix, flavor):
         "expected %s_app_%s outputs on %s, got %s" % (prefix, flavor, tut.label, paths),
     )
 
-def _xtool_ios_app_test_impl(ctx):
-    """Verifies a full `flutter_ios_app` (`xtool` backend) keeps its application's flavor."""
-    env = analysistest.begin(ctx)
-    tut = analysistest.target_under_test(env)
-    actions = _package_actions(tut)
-    flavor = ctx.attr.flavor
-    prefix = ctx.attr.prefix
-    mode = ctx.attr.mode
-
-    _assert_no_own_dart_or_assets(env)
-    _assert_own_flavor_files(env, tut, prefix, flavor)
-    _assert_compile_defines(env, actions, flavor, mode)
-    _assert_dart_registrant(env, actions, flavor)
-    _assert_swift_registrant(env, actions, flavor)
-
-    runners = _by_mnemonic(analysistest.target_actions(env), "FlutterXtoolRunner")
-    bundles = _by_mnemonic(analysistest.target_actions(env), "FlutterXtoolIosBundle")
-    asserts.equals(env, 1, len(runners), "expected FlutterXtoolRunner")
-    asserts.equals(env, 1, len(bundles), "expected FlutterXtoolIosBundle")
-    runner_inputs = _input_paths(runners[0]) if runners else []
-    bundle_inputs = _input_paths(bundles[0]) if bundles else []
-    asserts.true(env, any([("%s_plugin_%s_ios_xtool" % (prefix, flavor)) in p and p.endswith(".modulemap") for p in runner_inputs]), "missing %s modulemap" % flavor)
-    asserts.true(env, any([("%s_privacy_%s" % (prefix, flavor)) in p for p in bundle_inputs]), "missing %s privacy manifest" % flavor)
-    return analysistest.end(env)
-
 def _ios_slice_test_impl(ctx):
     """Verifies a `rules_apple` or Tier 2 framework/bundle slice keeps its application's flavor."""
     env = analysistest.begin(ctx)
@@ -257,74 +229,13 @@ def _ios_aux_test_impl(ctx):
         asserts.true(env, any([("%s_privacy_%s" % (ctx.attr.prefix, flavor)) in p for p in files]), "missing %s privacy output: %s" % (flavor, files))
     return analysistest.end(env)
 
-def _ios_device_transition_impl(_settings, _attr):
-    """Transitions a target to the iOS arm64 device platform on the `xtool` backend."""
-    return {
-        "//command_line_option:compilation_mode": "dbg",
-        "//command_line_option:platforms": str(Label("//flutter/platforms:ios_arm64")),
-        "//flutter:profile": False,
-        "//flutter/settings:apple_backend": "xtool",
-    }
-
-_ios_device_transition = transition(
-    implementation = _ios_device_transition_impl,
-    inputs = [],
-    outputs = [
-        "//command_line_option:compilation_mode",
-        "//command_line_option:platforms",
-        "//flutter:profile",
-        "//flutter/settings:apple_backend",
-    ],
-)
-
-_IosPairInfo = provider(
-    doc = "Holds the transitioned `dev` and `prod` iOS app targets for side-by-side inspection.",
-    fields = {"dev": "Configured `dev` target.", "prod": "Configured `prod` target."},
-)
-
-def _ios_pair_probe_impl(ctx):
-    """Exposes both transitioned `flutter_ios_app` targets without running actions."""
-    dev = ctx.attr.dev[0] if type(ctx.attr.dev) == "list" else ctx.attr.dev
-    prod = ctx.attr.prod[0] if type(ctx.attr.prod) == "list" else ctx.attr.prod
-    return [
-        DefaultInfo(files = depset(transitive = [dev[DefaultInfo].files, prod[DefaultInfo].files])),
-        _IosPairInfo(dev = dev, prod = prod),
-    ]
-
-_ios_pair_probe = rule(
-    implementation = _ios_pair_probe_impl,
-    doc = "Transitions both flavored `flutter_ios_app` targets under `_ios_device_transition`.",
-    attrs = {
-        "dev": attr.label(cfg = _ios_device_transition, aspects = [_graph_aspect], mandatory = True, doc = "The `dev` `flutter_ios_app` target."),
-        "prod": attr.label(cfg = _ios_device_transition, aspects = [_graph_aspect], mandatory = True, doc = "The `prod` `flutter_ios_app` target."),
-        "_allowlist_function_transition": attr.label(
-            default = Label("@bazel_tools//tools/allowlists/function_transition_allowlist"),
-            doc = "Allowlist for `_ios_device_transition`.",
-        ),
-    },
-)
-
-def _ios_pair_test_impl(ctx):
-    """Checks both `flutter_ios_app`s built side-by-side under `_ios_device_transition`."""
-    env = analysistest.begin(ctx)
-    pair = analysistest.target_under_test(env)[_IosPairInfo]
-    dev_files = {f.short_path: True for f in pair.dev[DefaultInfo].files.to_list()}
-    prod_files = [f.short_path for f in pair.prod[DefaultInfo].files.to_list()]
-    asserts.equals(env, [], [p for p in prod_files if p in dev_files], "dev and prod bundle outputs must not collide")
-    for flavor, target in [("dev", pair.dev), ("prod", pair.prod)]:
-        actions = _package_actions(target)
-        _assert_compile_defines(env, actions, flavor, "dbg")
-        _assert_dart_registrant(env, actions, flavor)
-        _assert_swift_registrant(env, actions, flavor)
-    return analysistest.end(env)
-
 _MACOS_EXEC = [str(Label("//flutter/platforms:macos_arm64"))]
 _FAKE_XCODE = str(Label("//flutter/tests:ios_test_fake_xcode_config"))
 _IOS_ARM64 = str(Label("//flutter/platforms:ios_arm64"))
 _IOS_X64 = str(Label("//flutter/platforms:ios_x64"))
 _IOS_SIM_ARM64 = str(Label("//flutter/private:ios_sim_arm64"))
 
-def _cfg(platform, compilation_mode, profile, backend):
+def _cfg(platform, compilation_mode, profile):
     """Builds `config_settings` for an iOS analysis test."""
     return {
         "//command_line_option:compilation_mode": compilation_mode,
@@ -332,7 +243,6 @@ def _cfg(platform, compilation_mode, profile, backend):
         "//command_line_option:platforms": platform,
         "//command_line_option:xcode_version_config": _FAKE_XCODE,
         str(Label("//flutter:profile")): profile,
-        str(Label("//flutter/settings:apple_backend")): backend,
     }
 
 _SLICE_ATTRS = {
@@ -343,19 +253,9 @@ _SLICE_ATTRS = {
 _REG_ATTRS = dict(_SLICE_ATTRS, language = attr.string(default = "swift", doc = "Registrant language (`swift` or `objc`)."))
 _AUX_ATTRS = dict(_SLICE_ATTRS, expect_privacy = attr.bool(default = False, doc = "Whether privacy manifests are expected."))
 
-def _make_xtool_test(platform, compilation_mode, profile):
-    """Creates an `xtool`-backend `analysistest` rule with `_graph_aspect`."""
-    return analysistest.make(_xtool_ios_app_test_impl, attrs = _SLICE_ATTRS, config_settings = _cfg(platform, compilation_mode, profile, "xtool"), extra_target_under_test_aspects = [_graph_aspect])
-
 def _make_slice_test(platform, compilation_mode, profile):
     """Creates a `rules_apple` or Tier 2 slice `analysistest` rule with `_graph_aspect`."""
-    return analysistest.make(_ios_slice_test_impl, attrs = _SLICE_ATTRS, config_settings = _cfg(platform, compilation_mode, profile, "rules_apple"), extra_target_under_test_aspects = [_graph_aspect])
-
-_xtool_device_dbg_test = _make_xtool_test(_IOS_ARM64, "dbg", False)
-_xtool_device_fastbuild_test = _make_xtool_test(_IOS_ARM64, "fastbuild", False)
-_xtool_device_opt_test = _make_xtool_test(_IOS_ARM64, "opt", False)
-_xtool_device_profile_test = _make_xtool_test(_IOS_ARM64, "opt", True)
-_xtool_sim_dbg_test = _make_xtool_test(_IOS_X64, "dbg", False)
+    return analysistest.make(_ios_slice_test_impl, attrs = _SLICE_ATTRS, config_settings = _cfg(platform, compilation_mode, profile), extra_target_under_test_aspects = [_graph_aspect])
 
 _apple_device_dbg_test = _make_slice_test(_IOS_ARM64, "dbg", False)
 _apple_device_fastbuild_test = _make_slice_test(_IOS_ARM64, "fastbuild", False)
@@ -365,19 +265,10 @@ _apple_sim_arm64_dbg_test = _make_slice_test(_IOS_SIM_ARM64, "dbg", False)
 _apple_sim_arm64_opt_test = _make_slice_test(_IOS_SIM_ARM64, "opt", False)
 _apple_sim_x64_opt_test = _make_slice_test(_IOS_X64, "opt", False)
 
-_registrant_dbg_test = analysistest.make(_ios_registrant_test_impl, attrs = _REG_ATTRS, config_settings = _cfg(_IOS_ARM64, "dbg", False, "rules_apple"), extra_target_under_test_aspects = [_graph_aspect])
-_registrant_opt_test = analysistest.make(_ios_registrant_test_impl, attrs = _REG_ATTRS, config_settings = _cfg(_IOS_ARM64, "opt", False, "rules_apple"), extra_target_under_test_aspects = [_graph_aspect])
-_aux_dbg_test = analysistest.make(_ios_aux_test_impl, attrs = _AUX_ATTRS, config_settings = _cfg(_IOS_ARM64, "dbg", False, "rules_apple"), extra_target_under_test_aspects = [_graph_aspect])
-_aux_opt_test = analysistest.make(_ios_aux_test_impl, attrs = _AUX_ATTRS, config_settings = _cfg(_IOS_ARM64, "opt", False, "rules_apple"), extra_target_under_test_aspects = [_graph_aspect])
-_pair_transition_test = analysistest.make(_ios_pair_test_impl, attrs = {"prefix": attr.string(mandatory = True, doc = "Target name prefix of the suite.")})
-
-_XTOOL_MODES = [
-    ("device_dbg", "dbg", _xtool_device_dbg_test),
-    ("device_fastbuild", "fastbuild", _xtool_device_fastbuild_test),
-    ("device_opt", "opt", _xtool_device_opt_test),
-    ("device_profile", "profile", _xtool_device_profile_test),
-    ("sim_dbg", "dbg", _xtool_sim_dbg_test),
-]
+_registrant_dbg_test = analysistest.make(_ios_registrant_test_impl, attrs = _REG_ATTRS, config_settings = _cfg(_IOS_ARM64, "dbg", False), extra_target_under_test_aspects = [_graph_aspect])
+_registrant_opt_test = analysistest.make(_ios_registrant_test_impl, attrs = _REG_ATTRS, config_settings = _cfg(_IOS_ARM64, "opt", False), extra_target_under_test_aspects = [_graph_aspect])
+_aux_dbg_test = analysistest.make(_ios_aux_test_impl, attrs = _AUX_ATTRS, config_settings = _cfg(_IOS_ARM64, "dbg", False), extra_target_under_test_aspects = [_graph_aspect])
+_aux_opt_test = analysistest.make(_ios_aux_test_impl, attrs = _AUX_ATTRS, config_settings = _cfg(_IOS_ARM64, "opt", False), extra_target_under_test_aspects = [_graph_aspect])
 
 _APPLE_MODES = [
     ("apple_dbg", "dbg", _apple_device_dbg_test),
@@ -392,20 +283,10 @@ def _declare_plugin(name, flavor):
     dart_cls = "FlavorDart%sPlugin" % _title(flavor)
     ios_cls = "FlavorIos%sPlugin" % _title(flavor)
     write_file(name = pkg + "_dart_src", out = "lib/%s.dart" % pkg, content = ["class %s { static void registerWith() {} }\n" % dart_cls], tags = ["manual"])
-    write_file(name = pkg + "_swift_src", out = "%s.swift" % pkg, content = ["import Foundation\npublic class %s: NSObject {}\n" % ios_cls], tags = ["manual"])
     write_file(
         name = pkg + "_privacy_src",
         out = "%s_privacy_%s/PrivacyInfo.xcprivacy" % (name, flavor),
         content = ["<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict/></plist>\n"],
-        tags = ["manual"],
-    )
-    flutter_apple_plugin_library(
-        name = pkg + "_ios_xtool",
-        srcs = [":%s.swift" % pkg],
-        module_name = _PACKAGE,
-        platform = "ios",
-        engine = ":" + name + "_engine",
-        backend = "xtool",
         tags = ["manual"],
     )
     flutter_plugin(
@@ -415,13 +296,12 @@ def _declare_plugin(name, flavor):
         platforms = ["ios"],
         plugin_class = ios_cls,
         dart_plugin_class = dart_cls,
-        apple_libs = select({"//flutter/settings:ios_xtool_backend": [":" + pkg + "_ios_xtool"], "//conditions:default": []}),
         apple_privacy_files = [":%s_privacy_%s/PrivacyInfo.xcprivacy" % (name, flavor)],
         tags = ["manual"],
     )
 
 def _declare_fixtures(name):
-    """Declares the library, engine, and plugins."""
+    """Declares the library and plugins."""
     flutter_library(
         name = name + "_fixture_lib",
         package_name = _PACKAGE,
@@ -429,7 +309,6 @@ def _declare_fixtures(name):
         srcs = ["lib/web_fixture_main.dart"],
         tags = ["manual"],
     )
-    fake_xcframework(name = name + "_engine", framework_name = "Flutter", platform = "ios", tags = ["manual"])
     for flavor in _FLAVORS:
         _declare_plugin(name, flavor)
 
@@ -447,16 +326,6 @@ def _declare_flavor_targets(name, flavor):
         package_name = _PACKAGE,
         # The plugin registrant replaces the SDK `flutter` module's lookup, so the closure holds `flutter`.
         deps = [":%s_fixture_lib" % name, ":%s_plugin_%s" % (name, flavor), "//flutter/tests/registrant_twin_fixture/app"],
-        tags = ["manual"],
-    )
-    flutter_ios_app(
-        name = "%s_ios_%s" % (name, flavor),
-        application = app,
-        bundle_id = "com.example.flavor." + flavor,
-        srcs = runners,
-        info_plist = "@rules_flutter//flutter/private/runners/ios:Info.plist",
-        engine = ":" + name + "_engine",
-        backend = "xtool",
         tags = ["manual"],
     )
     flutter_ios_app(
@@ -496,12 +365,9 @@ def _add_aux(suite, rule_fn, suffix, tut, mode, expect_privacy):
 def _declare_flavor_tests(name, flavor):
     """Declares all analysis tests for one `flavor` and returns their labels."""
     suite = struct(prefix = name, flavor = flavor, tests = [])
-    ios = "%s_ios_%s" % (name, flavor)
     apple_ios = "%s_apple_ios_%s" % (name, flavor)
     xcf = "%s_xcf_%s" % (name, flavor)
 
-    for cfg_name, mode, rule_fn in _XTOOL_MODES:
-        _add_slice(suite, rule_fn, cfg_name + "_xtool_app", ":" + ios, mode)
     for cfg_name, mode, rule_fn in _APPLE_MODES:
         _add_slice(suite, rule_fn, cfg_name + "_app_bundle", ":__%s_app_bundle" % apple_ios, mode)
     _add_slice(suite, _apple_device_dbg_test, "apple_dbg_split_assets", ":__%s_split_debug_assets" % apple_ios, "dbg")
@@ -535,7 +401,4 @@ def flavor_ios_test_suite(name):
     for flavor in _FLAVORS:
         _declare_flavor_targets(name, flavor)
         tests.extend(_declare_flavor_tests(name, flavor))
-    _ios_pair_probe(name = name + "_device_pair_probe", dev = ":%s_ios_dev" % name, prod = ":%s_ios_prod" % name, tags = ["manual"])
-    _pair_transition_test(name = name + "_device_transition_pair", size = "small", target_under_test = ":%s_device_pair_probe" % name, prefix = name)
-    tests.append(":%s_device_transition_pair" % name)
     native.test_suite(name = name, tests = tests)

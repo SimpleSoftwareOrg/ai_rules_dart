@@ -1,0 +1,6 @@
+name: disk_e2e
+publish_to: none
+environment:
+  sdk: ^3.13.0
+dev_dependencies:
+  disk_test_builders: any

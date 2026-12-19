@@ -1,0 +1,10 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
+
+dart_library(
+    name = "plain_lib",
+    package_name = "incremental_plain",
+    srcs = [
+        "lib/plain_a.dart",
+    ],
+    visibility = ["//incremental:__pkg__"],
+)

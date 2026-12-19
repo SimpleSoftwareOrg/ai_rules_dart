@@ -1,0 +1,80 @@
+load("//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options", "dart_library")
+
+package(default_visibility = ["//dart/tests:__subpackages__"])
+
+dart_analysis_options(
+    name = "options",
+    src = "analysis_options.yaml",
+    tags = ["manual"],
+)
+
+dart_analysis_config(
+    name = "default_config",
+    options = [":options"],
+    tags = ["manual"],
+)
+
+dart_analysis_config(
+    name = "no_fatal_infos_config",
+    fatal_infos = False,
+    options = [
+        ":options",
+        "//dart/tests/fatal_severity_fixture/override:options",
+    ],
+    tags = ["manual"],
+)
+
+dart_analysis_config(
+    name = "no_fatal_warnings_config",
+    fatal_infos = False,
+    fatal_warnings = False,
+    options = [
+        ":options",
+        "//dart/tests/fatal_severity_fixture/override:options",
+    ],
+    tags = ["manual"],
+)
+
+dart_analysis_config(
+    name = "no_fatal_warnings_baseline_config",
+    baseline = "baseline.json",
+    fatal_infos = False,
+    fatal_warnings = False,
+    options = [":options"],
+    tags = ["manual"],
+)
+
+dart_library(
+    name = "clean_lib",
+    package_name = "fatal_severity_clean",
+    srcs = ["lib/clean.dart"],
+    tags = ["manual"],
+)
+
+dart_library(
+    name = "info_lib",
+    package_name = "fatal_severity_info",
+    srcs = ["lib/info_only.dart"],
+    tags = ["manual"],
+)
+
+dart_library(
+    name = "warning_lib",
+    package_name = "fatal_severity_warning",
+    srcs = ["lib/warn_and_info.dart"],
+    tags = ["manual"],
+)
+
+dart_library(
+    name = "baselined_lib",
+    package_name = "fatal_severity_baselined",
+    srcs = ["lib/baselined.dart"],
+    tags = ["manual"],
+)
+
+dart_library(
+    name = "fixable_lib",
+    package_name = "fatal_severity_fixable",
+    srcs = ["lib/fixable.dart"],
+    tags = ["manual"],
+)

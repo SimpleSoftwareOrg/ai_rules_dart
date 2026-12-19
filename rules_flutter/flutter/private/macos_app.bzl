@@ -10,8 +10,11 @@ Usage: see flutter/macos.bzl for public API.
 load("@bazel_skylib//rules:expand_template.bzl", "expand_template")
 load("@rules_apple//apple:apple.bzl", "apple_dynamic_framework_import")
 load("@rules_apple//apple:macos.bzl", "macos_application")
-load("@rules_apple//apple:versioning.bzl", "apple_bundle_version")
 load("@rules_swift//swift:swift.bzl", "swift_library")
+load("//flutter/private:apple_backend.bzl", "apple_backend_error", "apple_backend_message")
+load("//flutter/private:apple_bundle_version.bzl", "apple_app_version", "apple_info_plist_version")
+load("//flutter/private:apple_symbols.bzl", "declare_apple_app_symbols")
+load("//flutter/private:asset_catalog.bzl", "accent_color_plist", "discover_asset_catalog")
 load("//flutter/private:constants.bzl", _MACOS_MINIMUM_OS_VERSION = "MACOS_MINIMUM_OS_VERSION")
 load("//flutter/private:flutter_apple_plugins_aggregator.bzl", _flutter_apple_plugins_aggregator = "flutter_apple_plugins_aggregator")
 load(
@@ -24,10 +27,10 @@ load(
 )
 load("//flutter/private:flutter_macos_registrant.bzl", _flutter_macos_registrant_rule = "flutter_macos_registrant")
 load("//flutter/private:flutter_plist_merge.bzl", _flutter_entitlements_merge = "flutter_entitlements_merge", _flutter_plist_merge = "flutter_plist_merge")
-load("//flutter/private:flutter_xtool_bundle.bzl", _flutter_darwin_xcframework_import = "flutter_darwin_xcframework_import", _flutter_xtool_macos_bundle = "flutter_xtool_macos_bundle")
+load("//flutter/private:flutter_plist_values.bzl", _flutter_apple_plist_values_internal = "flutter_apple_plist_values_internal")
 load("//flutter/private:runner_module.bzl", "runner_module_name")
+load("//flutter/private:runner_resources.bzl", "discover_runner_resources")
 load("//flutter/private:validation.bzl", "validate_minimum_os_version")
-load("//flutter/private:xtool_version.bzl", _resolve_xtool_version = "resolve_xtool_version")
 
 visibility(["//flutter/..."])
 
@@ -52,32 +55,31 @@ def flutter_macos_engine(name, backend = "rules_apple", **kwargs):
 
     Args:
         name: Target name. Add to swift_library deps for runner.
-        backend: Apple bundling backend: `"rules_apple"` (default) or
-            `"xtool"` (explicit opt-in).
+        backend: Apple bundling backend: `"rules_apple"`, the default and the
+            only one. `"xtool"` was removed in 1.0.0 and fails at analysis.
         **kwargs: Additional arguments (e.g. visibility, tags).
     """
-    if backend not in ("rules_apple", "xtool"):
-        fail("flutter_macos_engine: backend must be 'rules_apple' or 'xtool', got %r" % backend)
     tags = kwargs.pop("tags", ["manual"])
+    error = apple_backend_message("flutter_macos_engine", name, backend)
+    if error:
+        apple_backend_error(name = name, message = error, tags = tags, visibility = kwargs.get("visibility"))
+        return
+    apple_dynamic_framework_import(
+        name = name,
+        framework_imports = _engine_framework_select(),
+        tags = tags,
+        **kwargs
+    )
 
-    if backend == "rules_apple":
-        apple_dynamic_framework_import(
-            name = name,
-            framework_imports = _engine_framework_select(),
-            tags = tags,
-            **kwargs
-        )
-    else:
-        _flutter_darwin_xcframework_import(
-            name = name,
-            framework_name = "FlutterMacOS",
-            xcframework_imports = _engine_framework_select(),
-            tags = tags,
-            **kwargs
-        )
-
-def _macos_resolve_entitlements(name, entitlements, additional_entitlements, internal_tags):
-    """Discovers the conventional entitlements pair and folds additions in.
+def _macos_resolve_entitlements(
+        name,
+        entitlements,
+        additional_entitlements,
+        info_plist_values,
+        info_plist_value_files,
+        development_language,
+        internal_tags):
+    """Discovers the conventional entitlements pair, substitutes variables, and merges additions.
 
     flutter create always emits both files; their absence is an error rather
     than a "ship without entitlements" fallback. Without entitlements the
@@ -121,28 +123,56 @@ def _macos_resolve_entitlements(name, entitlements, additional_entitlements, int
                 "or pass `entitlements = ` explicitly.",
             )
 
+    if resolved:
+        _flutter_apple_plist_values_internal(
+            name = "__%s_entitlements_base" % name,
+            src = resolved,
+            values = info_plist_values,
+            value_files = info_plist_value_files,
+            development_language = development_language,
+            tags = internal_tags,
+            visibility = ["//visibility:private"],
+        )
+        resolved = "__%s_entitlements_base" % name
+
     # Fold the app's own entitlement additions into whichever base the
     # compilation mode selected. One declaration, both configurations —
     # the point being that a capability the app needs is not something the
     # release build should silently lose.
     if additional_entitlements:
+        if type(additional_entitlements) == "list":
+            resolved_additions = []
+            for idx, addition in enumerate(additional_entitlements):
+                add_target = "__%s_entitlements_addition_%d" % (name, idx)
+                _flutter_apple_plist_values_internal(
+                    name = add_target,
+                    src = addition,
+                    values = info_plist_values,
+                    value_files = info_plist_value_files,
+                    development_language = development_language,
+                    tags = internal_tags,
+                    visibility = ["//visibility:private"],
+                )
+                resolved_additions.append(":" + add_target)
+        else:
+            resolved_additions = additional_entitlements
         _flutter_entitlements_merge(
             name = "__%s_entitlements" % name,
             base = resolved,
-            additions = additional_entitlements,
+            additions = resolved_additions,
             tags = internal_tags,
+            visibility = ["//visibility:private"],
         )
         resolved = "__%s_entitlements" % name
     return resolved
 
-def _macos_build_frameworks(name, application, patching, backend, engine, internal_tags):
+def _macos_build_frameworks(name, application, patching, engine, internal_tags):
     """Emits the registrant, App.framework, native libs and engine targets.
 
     Args:
       name: The app name; internal targets derive from it.
       application: The flutter_application target.
       patching: Struct of `minimum_os_version` and `allow_non_macho`.
-      backend: Apple bundling backend.
       engine: The caller's engine target, or None to generate one.
       internal_tags: Tags for the generated targets.
 
@@ -155,31 +185,30 @@ def _macos_build_frameworks(name, application, patching, backend, engine, intern
         name = "__%s_registrant" % name,
         application = application,
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
 
     # 2. Assemble App.framework (versioned layout with AOT dylib + flutter_assets).
-    #    On rules_apple a debug build leaves the kernel out of the framework
-    #    zip and bundles it on its own (2b), so a Dart edit does not rebuild
-    #    the zip. The xtool bundle reads the kernel from the framework it
-    #    receives, so it keeps the base layout.
-    split_kernel = backend == "rules_apple"
+    #    A debug build leaves the kernel out of the framework zip and bundles
+    #    it on its own (2b), so a Dart edit does not rebuild the zip.
     _flutter_macos_framework_rule(
         name = "__%s_app_framework" % name,
         application = application,
-        minimum_os_version = patching.minimum_os_version,
+        minimum_os_version = patching.minimum_os_version if patching.explicit_minimum_os_version else "",
         allow_non_macho = patching.allow_non_macho,
-        split_debug_kernel = split_kernel,
+        split_debug_kernel = True,
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
 
     # 2b. The debug kernel the framework above leaves out; empty in a release
     #     or profile build.
-    if split_kernel:
-        _flutter_macos_kernel_blob_rule(
-            name = "__%s_kernel_blob" % name,
-            application = application,
-            tags = internal_tags,
-        )
+    _flutter_macos_kernel_blob_rule(
+        name = "__%s_kernel_blob" % name,
+        application = application,
+        tags = internal_tags,
+        visibility = ["//visibility:private"],
+    )
 
     # 3. Expose native plugin .dylib files for bundling.
     _flutter_macos_native_libs_rule(
@@ -188,6 +217,7 @@ def _macos_build_frameworks(name, application, patching, backend, engine, intern
         minimum_os_version = patching.minimum_os_version,
         allow_non_macho = patching.allow_non_macho,
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
 
     # 3b. Expose plugin PrivacyInfo.xcprivacy files for bundling.
@@ -195,15 +225,16 @@ def _macos_build_frameworks(name, application, patching, backend, engine, intern
         name = "__%s_privacy_manifests" % name,
         application = application,
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
 
-    # 4. Import FlutterMacOS.framework engine — auto-select debug/release and backend.
+    # 4. Import FlutterMacOS.framework engine — auto-select debug/release.
     if engine:
         return engine
     flutter_macos_engine(
         name = "__%s_engine" % name,
-        backend = backend,
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
     return "__%s_engine" % name
 
@@ -215,12 +246,11 @@ def _macos_discover_runner_srcs(srcs):
              "Run 'flutter create --platforms=macos .' to generate runner files.")
     return runner_srcs
 
-def _macos_build_runner(name, backend, menu_xib, display_name, module_name, runner, engine_target, internal_tags):
+def _macos_build_runner(name, menu_xib, display_name, module_name, runner, engine_target, internal_tags):
     """Builds the rules_apple runner library with the preprocessed menu XIB.
 
     Args:
         name: The app name; internal targets derive from it.
-        backend: "rules_apple" builds the runner here; xtool compiles it itself.
         menu_xib: Optional MainMenu.xib override label.
         display_name: User-facing display name for the menu template.
         module_name: Swift module name of the runner.
@@ -228,8 +258,6 @@ def _macos_build_runner(name, backend, menu_xib, display_name, module_name, runn
         engine_target: Engine framework target label.
         internal_tags: Tags for internal targets.
     """
-    if backend != "rules_apple":
-        return
     menu_xib_template = menu_xib if menu_xib != None else "macos/Runner/Base.lproj/MainMenu.xib"
     expand_template(
         name = "__%s_menu_xib" % name,
@@ -240,6 +268,7 @@ def _macos_build_runner(name, backend, menu_xib, display_name, module_name, runn
             "customModule=\"Runner\"": "customModule=\"%s\"" % module_name,
         },
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
     swift_library(
         name = "__%s_runner" % name,
@@ -247,28 +276,34 @@ def _macos_build_runner(name, backend, menu_xib, display_name, module_name, runn
         data = ["__%s_menu_xib" % name],
         module_name = module_name,
         tags = internal_tags,
+        visibility = ["//visibility:private"],
         deps = [
             engine_target,
             "__%s_apple_plugins" % name,
         ] + runner.deps,
     )
 
-def _macos_discover_app_icons(app_icons, backend):
-    """Discovers the conventional catalog, silently absent on iOS-only trees.
+def _macos_discover_app_icons(app_icons, resources):
+    """Discovers the catalog, split for rules_apple; silently absent on iOS-only trees.
 
     Discovery is per-platform and its absence is silent: a tree that only
     ever ran `flutter create --platforms=ios .` has no catalog here, and an
     app with neither a catalog nor an `app_icons` has said nothing either
-    way, so it ships no icon and there is nothing to report.
+    way, so it ships no icon and there is nothing to report. The other sets
+    of the catalog are compiled with the icon either way; see
+    `asset_catalog.bzl`.
     """
-    if app_icons == None and backend == "rules_apple":
-        return native.glob(
-            ["macos/Runner/Assets.xcassets/AppIcon.appiconset/**"],
-            allow_empty = True,
-        )
-    return app_icons
+    return discover_asset_catalog("macos/Runner", app_icons, resources, alternate_icons = False)
 
-def _macos_resolve_info_plist(name, info_plist, app_icons, internal_tags):
+def _macos_resolve_info_plist(
+        name,
+        info_plist,
+        app_icons,
+        minimum_os_version,
+        info_plist_values,
+        info_plist_value_files,
+        development_language,
+        internal_tags):
     """Preprocesses the Info.plist and drops the scaffold's empty icon key.
 
     `flutter create` writes `CFBundleIconFile` as `<string></string>` for
@@ -278,19 +313,22 @@ def _macos_resolve_info_plist(name, info_plist, app_icons, internal_tags):
     Only when there is an icon, and only when the value is empty: a plist
     that names a real icon file still conflicts, and still says so.
     """
-    actual_info_plist = info_plist
-    if not actual_info_plist:
-        expand_template(
-            name = "__%s_info_plist" % name,
-            template = "macos/Runner/Info.plist",
-            out = "__%s_Info.plist" % name,
-            substitutions = {
-                "$(DEVELOPMENT_LANGUAGE)": "en",
-                "$(PRODUCT_COPYRIGHT)": "",
-            },
-            tags = internal_tags,
-        )
-        actual_info_plist = "__%s_info_plist" % name
+    template = info_plist if info_plist else "macos/Runner/Info.plist"
+    _flutter_apple_plist_values_internal(
+        name = "__%s_info_plist" % name,
+        src = template,
+        values = info_plist_values,
+        value_files = info_plist_value_files,
+        development_language = development_language,
+        default_values = {
+            "PRODUCT_COPYRIGHT": "",
+            "MACOSX_DEPLOYMENT_TARGET": minimum_os_version,
+        },
+        preserve_vars = ["FLUTTER_BUILD_NAME", "FLUTTER_BUILD_NUMBER"],
+        tags = internal_tags,
+        visibility = ["//visibility:private"],
+    )
+    actual_info_plist = "__%s_info_plist" % name
     if app_icons:
         _flutter_plist_merge(
             name = "__%s_info_plist_icon" % name,
@@ -300,37 +338,22 @@ def _macos_resolve_info_plist(name, info_plist, app_icons, internal_tags):
             mode = "supplement",
             output_basename = "Info.plist",
             tags = internal_tags,
+            visibility = ["//visibility:private"],
         )
         actual_info_plist = "__%s_info_plist_icon" % name
     return actual_info_plist
 
-def _macos_resolve_version(name, backend, version, internal_tags, kwargs):
-    """Creates the default apple_bundle_version (rules_apple) or resolves it (xtool).
-
-    Returns:
-      A `(version, invalid_version_error)` tuple.
-    """
-    if backend == "rules_apple":
-        if not version:
-            apple_bundle_version(
-                name = "__%s_version" % name,
-                build_version = "1.0",
-                short_version_string = "1.0",
-                tags = internal_tags,
-            )
-            return ":%s" % ("__%s_version" % name), ""
-        return version, ""
-    version, version_bv, version_sv, invalid_version_error = _resolve_xtool_version(
+def _macos_resolve_version(name, application, version, internal_tags, minimum_os_version = "", visibility = None):
+    """Returns the app's version, making the default one from the application."""
+    return apple_app_version(
         name,
-        "flutter_macos_app",
+        application,
         version,
         internal_tags,
+        platform_type = "macos",
+        minimum_os_version = minimum_os_version,
+        visibility = visibility,
     )
-    if version_bv and "build_version" not in kwargs:
-        kwargs["build_version"] = version_bv
-    if version_sv and "short_version" not in kwargs:
-        kwargs["short_version"] = version_sv
-    return version, invalid_version_error
 
 def _macos_emit_rules_apple_bundle(name, bundle):
     """Emits the final rules_apple macos_application bundle target."""
@@ -339,7 +362,7 @@ def _macos_emit_rules_apple_bundle(name, bundle):
         bundle_id = bundle.bundle_id,
         bundle_name = bundle.display_name,
         minimum_os_version = bundle.minimum_os_version,
-        infoplists = [bundle.actual_info_plist],
+        infoplists = [bundle.actual_info_plist] + bundle.accent_plists,
         version = bundle.version,
         app_icons = bundle.app_icons,
         resources = bundle.resources,
@@ -351,84 +374,23 @@ def _macos_emit_rules_apple_bundle(name, bundle):
         **bundle.kwargs
     )
 
-def _macos_emit_xtool_bundle(name, bundle, invalid_version_error, additional_contents, menu_xib, runner, engine_target):
-    """Emits the final xtool macOS bundle target, forwarding only its kwargs.
-
-    Args:
-        name: The app name; internal targets derive from it.
-        bundle: The final bundle's settings struct.
-        invalid_version_error: The version error the rule reports, or None.
-        additional_contents: The caller's extra bundle contents.
-        menu_xib: The caller's main menu `.xib`, or None to discover one.
-        runner: Struct of the runner's `srcs` and `deps`.
-        engine_target: The engine target the bundle links.
-    """
-    valid_xtool_kwargs = (
-        "build_version",
-        "certificate",
-        "certificate_password",
-        "certificate_password_env",
-        "certificate_password_file",
-        "compatible_with",
-        "defines",
-        "env",
-        "exec_compatible_with",
-        "executable",
-        "features",
-        "provisioning_profile",
-        "require_sdk",
-        "restricted_to",
-        "short_version",
-        "target_compatible_with",
-        "testonly",
-        "zsign",
-    )
-    forwarded_kwargs = {k: v for k, v in bundle.kwargs.items() if k in valid_xtool_kwargs}
-    unsupported_kwargs = [k for k in bundle.kwargs if k not in valid_xtool_kwargs]
-    discovered_menu_xib = native.glob(["macos/Runner/Base.lproj/MainMenu.xib"], allow_empty = True)
-    xtool_menu_xib = menu_xib if menu_xib != None else (discovered_menu_xib[0] if discovered_menu_xib else None)
-    _flutter_xtool_macos_bundle(
-        name = name,
-        app_name = bundle.display_name,
-        bundle_id = bundle.bundle_id,
-        minimum_os_version = bundle.minimum_os_version,
-        version = bundle.version,
-        invalid_version_error = invalid_version_error,
-        additional_contents = additional_contents,
-        menu_xib = xtool_menu_xib,
-        app_icons = bundle.app_icons if bundle.app_icons != None else [],
-        infoplists = [bundle.actual_info_plist],
-        srcs = runner.srcs,
-        registrant = ":__%s_registrant" % name,
-        plugins = [":__%s_apple_plugins" % name],
-        deps = runner.deps,
-        frameworks = [
-            ":__%s_app_framework" % name,
-            engine_target,
-        ],
-        native_libs = [":__%s_native_libs" % name],
-        resources = bundle.resources + [
-            ":__%s_privacy_manifests" % name,
-        ],
-        entitlements = bundle.entitlements,
-        tags = bundle.tags,
-        visibility = bundle.visibility,
-        unsupported_kwargs = unsupported_kwargs,
-        **forwarded_kwargs
-    )
-
 def flutter_macos_app(
         name,
         application,
         bundle_id,
         app_name = None,
-        minimum_os_version = MACOS_MINIMUM_OS_VERSION,
+        minimum_os_version = None,
         info_plist = None,
+        info_plist_values = {},
+        info_plist_value_files = {},
+        development_language = "en",
         version = None,
         additional_contents = {},
         entitlements = None,
         additional_entitlements = [],
         app_icons = None,
+        accent_color = None,
+        runner_resources = None,
         resources = [],
         runner_deps = [],
         runner_provided_plugins = [],
@@ -475,9 +437,28 @@ def flutter_macos_app(
         application: A flutter_application target (required).
         bundle_id: CFBundleIdentifier (required — rules_apple constraint).
         app_name: User-facing display name (menu bar, window title). Defaults to name.
-        minimum_os_version: Minimum macOS version.
+        minimum_os_version: Minimum macOS version. Defaults to `MACOS_MINIMUM_OS_VERSION`.
         info_plist: Override conventional macos/Runner/Info.plist.
-        version: An apple_bundle_version target. Defaults to "1.0".
+        info_plist_values: Mapping from `$(VAR)` / `${VAR}` placeholder names
+            to replacement strings applied to `Info.plist` and entitlements
+            files. Values are XML-escaped and cannot contain nested `$(...)` or
+            `${...}` references. Accepts `select()`.
+        info_plist_value_files: Mapping from placeholder variable names to
+            single-file labels whose contents provide the replacement strings
+            (read inside the build action so contents never appear on the
+            command line). Values are embedded in the built app and remote
+            cache, so they are not secrets.
+        development_language: Replacement for `$(DEVELOPMENT_LANGUAGE)` in
+            `Info.plist`. Defaults to `"en"`.
+        version: The bundle's version target (`AppleBundleVersionInfo`, such
+            as an `apple_bundle_version`). Defaults to `<name>_version`, a
+            `flutter_apple_bundle_version` of `application`: the pubspec's
+            `version: 1.2.3+4` gives `CFBundleShortVersionString` 1.2.3 and
+            `CFBundleVersion` 4, as `flutter build` does, and the
+            `--@rules_flutter//flutter:build_name` and `build_number` flags
+            and the application's `build_name` and `build_number` win. Pass
+            the same target to the app's extensions. `$(FLUTTER_BUILD_NAME)`
+            and `$(FLUTTER_BUILD_NUMBER)` in the Info.plist get its values.
         additional_contents: Extra content for the bundle (merged with Flutter defaults).
         entitlements: Override entitlements wiring. By default the macro
             auto-discovers `macos/Runner/{DebugProfile,Release}.entitlements`
@@ -491,21 +472,51 @@ def flutter_macos_app(
             without taking over the `flutter create` files. A key the base
             already declares with the same value is deduped; a different
             value is a hard error naming the key and both files. Compose
-            `flutter_entitlements_merge` directly for anything more.
+            `flutter_entitlements_merge` directly for anything more. When
+            given as a list, placeholders in each file are substituted using
+            `info_plist_values` / `info_plist_value_files`; a `select()` value
+            is forwarded unmodified to the merge step (wrap selected targets
+            with `flutter_apple_plist_values` if they contain placeholders).
         app_icons: The app icon, as the files of an `.appiconset` or of an
-            Icon Composer `.icon` bundle. Defaults to the conventional
-            `macos/Runner/Assets.xcassets/AppIcon.appiconset` that
-            `flutter create` writes — so an app that has never thought about
-            this ships the icon it already has on disk, which is what
-            `flutter build macos` does with the same tree. Pass a list to
-            name a different one; pass `[]` to ship no icon. rules_apple
-            refuses an `.appiconset` and a `.icon` bundle together, so name
-            exactly one.
-            Discovery is per-platform and its absence is silent: a tree
-            that only ever ran `flutter create --platforms=ios .` has no
-            catalog here, and an app with neither a catalog nor an
-            `app_icons` has said nothing either way, so it ships no icon and
-            there is nothing to report.
+            Icon Composer `.icon` bundle. Defaults to what Xcode takes from
+            the tree `flutter create` writes: `macos/Runner/AppIcon.icon`
+            when that folder exists (Xcode 26 or newer), else
+            `macos/Runner/Assets.xcassets/AppIcon.appiconset`. Other icon
+            sets of the catalog are left out (`macos_application` has no
+            alternate icons); a catalog with icon sets but no `AppIcon` gives
+            no icon. Each set left out gets a load-time warning. Pass a list to name a
+            different one; pass `[]` to ship no icon. rules_apple refuses an
+            `.appiconset` and a `.icon` bundle together, so name exactly one
+            kind. Every other set of `macos/Runner/Assets.xcassets` (images,
+            colours, data) is compiled into `Assets.car` whatever this says;
+            a file of it whose path is also a string in `resources` is taken
+            once. Discovery is per-platform and its absence is silent: a
+            tree that only ever ran `flutter create --platforms=ios .` has
+            no catalog here.
+        accent_color: The name of a colour set in the app's asset catalog
+            to use as the app's accent colour (Xcode's
+            `ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME`, which
+            `flutter create`'s project does not set). Adds
+            `NSAccentColorName` to the Info.plist, as actool's
+            `--accent-color` does.
+        runner_resources: The Runner files Xcode copies into the app besides
+            code, plists and the asset catalog. `None` (the default) takes
+            what `macos/Runner` has of `*.lproj/*.strings`,
+            `*.lproj/*.stringsdict`, `*.xcstrings`, `PrivacyInfo.xcprivacy`
+            and `GoogleService-Info.plist`, and warns at load time about
+            other files in a `*.lproj` folder or another sub folder (not
+            the asset catalog, `AppIcon.icon` or `.xcconfig` files). A list takes exactly those
+            files (`[]`: none), such as one `GoogleService-Info.plist` per
+            flavor. `.lproj` folders stay folders; the other files go to
+            the app's `Contents/Resources`. A discovered file is left out when a string in
+            `resources` names a file for the same place in the bundle (the
+            same name, in the same `.lproj` folder), with a warning, so an older BUILD file
+            that lists `ios/config/prod/GoogleService-Info.plist` keeps
+            working. The macro cannot see the files behind a label or a
+            `select()` in `resources`: the same file twice is bundled once,
+            two different files for one place fail the build in rules_apple
+            ("Multiple files would be placed at ..."); set
+            `runner_resources = []` then.
         resources: Extra resources. MainMenu.xib is wired separately, through
             the runner library, so that ibtool resolves its Swift classes
             against the runner's module. Resources passed here are compiled
@@ -528,41 +539,55 @@ def flutter_macos_app(
         srcs: Override conventional `macos/Runner/*.swift` runner sources.
         engine: Override default macOS engine target.
         menu_xib: Override conventional `macos/Runner/Base.lproj/MainMenu.xib`.
-            On the `xtool` backend, when `menu_xib` is omitted and no
-            `macos/Runner/Base.lproj/MainMenu.xib` exists on disk, the default
-            runner creates its menu programmatically without Interface Builder
-            compilation. Any explicit `menu_xib` (including the default
-            template label) or a discovered conventional
-            `macos/Runner/Base.lproj/MainMenu.xib` fails at analysis with a
-            named error because compiling `.xib` files requires Xcode `ibtool`
-            (remove `macos/Runner/Base.lproj/MainMenu.xib` and omit `menu_xib`
-            to use the programmatic menu, or use `backend = "rules_apple"`).
         allow_non_macho: Explicit allow-list of binary or framework names
             allowed to pass through unpatched when they are not 64-bit or
             universal Mach-O binaries. A 64-bit or universal Mach-O binary
             is always patched (and stripped when requested); patch failures
             are errors even for allowed names.
-        backend: Apple bundling backend: `"rules_apple"` (default) or
-            `"xtool"` (explicit opt-in). Note: `"xtool"` requires a
-            user-supplied `darwin.artifactbundle` configured via
-            `flutter.darwin_sdk` in compliance with Apple's SDK licensing
-            terms; no Apple SDK is downloaded by default.
-        **kwargs: Passed through to `macos_application` (or `_flutter_xtool_macos_bundle`
-            when `backend = "xtool"`). For `backend = "xtool"` signing with
-            `certificate` (`.p12`), pass the password via
-            `certificate_password_file` (a file label read at execution time)
-            or `certificate_password_env` (an environment variable name read at
-            execution time); plain-text `certificate_password` is rejected so
-            signing secrets never appear on action command lines. The macro sets
+        backend: Apple bundling backend: `"rules_apple"`, the default and the
+            only one. `"xtool"` was removed in 1.0.0 and fails at analysis, as
+            do the signing attributes only it read (`zsign`, `certificate`,
+            `certificate_password`, `certificate_password_env`,
+            `certificate_password_file`).
+        **kwargs: Passed through to `macos_application`. The macro sets
             `app_icons` itself, so pass the named parameter instead.
     """
-    if backend not in ("rules_apple", "xtool"):
-        fail("flutter_macos_app: backend must be 'rules_apple' or 'xtool', got %r" % backend)
 
+    # The file attributes as given, before the macro resolves them: Runner
+    # files they name need no "not bundled" warning.
+    used_files = [
+        info_plist,
+        info_plist_value_files,
+        version,
+        additional_contents,
+        entitlements,
+        additional_entitlements,
+        app_icons,
+        resources,
+        runner_deps,
+        srcs,
+        engine,
+        menu_xib,
+        dict(kwargs),
+    ]
+
+    explicit_minimum_os_version = minimum_os_version != None
+    if minimum_os_version == None:
+        minimum_os_version = MACOS_MINIMUM_OS_VERSION
     display_name = app_name or name
     tags = kwargs.pop("tags", ["manual"])
     internal_tags = tags if "manual" in tags else tags + ["manual"]
     visibility = kwargs.pop("visibility", None)
+    error = apple_backend_message("flutter_macos_app", name, backend, kwargs)
+    if error:
+        apple_backend_error(
+            name = name,
+            message = error,
+            tags = tags,
+            visibility = visibility,
+            testonly = kwargs.get("testonly", False),
+        )
+        return
     validate_minimum_os_version("flutter_macos_app", name, minimum_os_version, _MACOS_MINIMUM_OS_VERSION, "macOS")
 
     module_name = runner_module_name("flutter_macos_app", name)
@@ -574,12 +599,24 @@ def flutter_macos_app(
     # `getApplicationDocumentsDirectory()` resolves to ~/Documents
     # instead of ~/Library/Containers/<bundle-id>/Data/Documents,
     # diverging from `flutter build macos`.
-    entitlements = _macos_resolve_entitlements(name, entitlements, additional_entitlements, internal_tags)
+    entitlements = _macos_resolve_entitlements(
+        name,
+        entitlements,
+        additional_entitlements,
+        info_plist_values,
+        info_plist_value_files,
+        development_language,
+        internal_tags,
+    )
 
     # -- Internal targets (all __{name}_ prefixed) --
 
-    patching = struct(minimum_os_version = minimum_os_version, allow_non_macho = allow_non_macho)
-    engine_target = _macos_build_frameworks(name, application, patching, backend, engine, internal_tags)
+    patching = struct(
+        minimum_os_version = minimum_os_version,
+        explicit_minimum_os_version = explicit_minimum_os_version,
+        allow_non_macho = allow_non_macho,
+    )
+    engine_target = _macos_build_frameworks(name, application, patching, engine, internal_tags)
 
     # 5. Discover runner Swift sources and build swift_library.
     runner_srcs = _macos_discover_runner_srcs(srcs)
@@ -593,10 +630,11 @@ def flutter_macos_app(
         platform = "macos",
         runner_provided_plugins = runner_provided_plugins,
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
 
     runner = struct(srcs = runner_srcs, deps = runner_deps)
-    _macos_build_runner(name, backend, menu_xib, display_name, module_name, runner, engine_target, internal_tags)
+    _macos_build_runner(name, menu_xib, display_name, module_name, runner, engine_target, internal_tags)
 
     # 6b. App icon — the conventional catalog `flutter create` writes, unless
     #     the caller named something else. Discovered for the same reason the
@@ -608,28 +646,45 @@ def flutter_macos_app(
     #     `None` means discover, `[]` means ship none: both states are sayable,
     #     and an app with no catalog at all is the second without having to
     #     write it.
-    app_icons = _macos_discover_app_icons(app_icons, backend)
+    catalog = _macos_discover_app_icons(app_icons, resources)
+    app_icons = catalog.app_icons
+    accent_plists = accent_color_plist(name, accent_color, catalog.resources, resources, internal_tags)
+    runner_files = discover_runner_resources(
+        "macos/Runner",
+        handled = ["macos/Runner/Base.lproj/MainMenu.xib"],
+        runner_resources = runner_resources,
+        resources = resources,
+        used = used_files,
+    )
 
     # 7. Info.plist — preprocess to resolve Xcode variables that rules_apple
     #    doesn't handle (PRODUCT_COPYRIGHT, DEVELOPMENT_LANGUAGE).
-    actual_info_plist = _macos_resolve_info_plist(name, info_plist, app_icons, internal_tags)
+    actual_info_plist = _macos_resolve_info_plist(
+        name,
+        info_plist,
+        app_icons,
+        minimum_os_version,
+        info_plist_values,
+        info_plist_value_files,
+        development_language,
+        internal_tags,
+    )
 
-    # 8. Version — create default apple_bundle_version if not provided (rules_apple),
-    #    or resolve/convert apple_bundle_version on xtool without Apple toolchains.
-    version, invalid_version_error = _macos_resolve_version(name, backend, version, internal_tags, kwargs)
+    # 8. Version — make the default version from the application if not provided.
+    version = _macos_resolve_version(name, application, version, internal_tags, minimum_os_version = minimum_os_version, visibility = visibility)
+    actual_info_plist = apple_info_plist_version(name, actual_info_plist, version, internal_tags)
 
-    # 9. Assemble Flutter additional_contents. The rules_apple backend
-    #    carries the debug kernel outside App.framework.zip (step 2b).
+    # 9. Assemble Flutter additional_contents. The debug kernel travels
+    #    outside App.framework.zip (step 2b).
     flutter_contents = {
         "__%s_app_framework" % name: "Frameworks",
         "__%s_native_libs" % name: "Frameworks",
         "__%s_privacy_manifests" % name: "Resources",
+        "__%s_kernel_blob" % name: MACOS_KERNEL_BLOB_BUNDLE_DIR,
     }
-    if backend == "rules_apple":
-        flutter_contents["__%s_kernel_blob" % name] = MACOS_KERNEL_BLOB_BUNDLE_DIR
     flutter_contents.update(additional_contents)
 
-    # 10. Final bundle target — rules_apple (default) or explicit opt-in xtool.
+    # 10. Final bundle target.
     bundle = struct(
         display_name = display_name,
         bundle_id = bundle_id,
@@ -637,22 +692,18 @@ def flutter_macos_app(
         actual_info_plist = actual_info_plist,
         version = version,
         app_icons = app_icons,
-        resources = resources,
+        accent_plists = accent_plists,
+        resources = catalog.caller_resources + catalog.resources + runner_files,
         flutter_contents = flutter_contents,
         entitlements = entitlements,
         tags = tags,
         visibility = visibility,
         kwargs = kwargs,
     )
-    if backend == "rules_apple":
-        _macos_emit_rules_apple_bundle(name, bundle)
-    else:
-        _macos_emit_xtool_bundle(
-            name,
-            bundle,
-            invalid_version_error,
-            additional_contents,
-            menu_xib,
-            runner,
-            engine_target,
-        )
+    _macos_emit_rules_apple_bundle(name, bundle)
+    declare_apple_app_symbols(
+        name,
+        tags,
+        visibility,
+        testonly = kwargs.get("testonly", False),
+    )

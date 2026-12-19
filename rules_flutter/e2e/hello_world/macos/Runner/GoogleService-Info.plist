@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- A placeholder in Firebase's shape, not a real project (#425). -->
+	<key>BUNDLE_ID</key>
+	<string>com.example.helloworld</string>
+	<key>GCM_SENDER_ID</key>
+	<string>000000000000</string>
+	<key>GOOGLE_APP_ID</key>
+	<string>1:000000000000:ios:0000000000000000</string>
+	<key>PROJECT_ID</key>
+	<string>hello-world-placeholder</string>
+</dict>
+</plist>

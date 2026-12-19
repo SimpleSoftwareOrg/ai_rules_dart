@@ -31,6 +31,19 @@ and is set wherever that provider is produced for a modular library.
     },
 )
 
+DartTestModuleInfo = provider(
+    doc = """The `dart.vm.product = false` module of a library that a test links.
+
+`dart_test_module_aspect` registers it below a test and the `package:test`
+runner while `//dart:test_module_aspect` is on, and only there, so a library
+that no test reaches registers nothing more.
+""",
+    fields = {
+        "kernel": "`DartKernelInfo`: the library compiled with `dart.vm.product` false, against its dependencies' test modules.",
+        "has_cross": "bool: `DartKernelCycleInfo.has_cross` of that module, for a target whose own `DartKernelCycleInfo` this aspect does not see.",
+    },
+)
+
 def library_module_inputs(rule_attr, rule_files, dart_info):
     """The module inputs a `dart_library` target states, for the rule and the aspect.
 
@@ -86,8 +99,9 @@ def library_module_inputs(rule_attr, rule_files, dart_info):
     elif own_srcs and not own_records:
         opaque_reason = "it names no Dart package (`package_name`), so its sources have no `package:` URI"
     elif not srcs_dir:
+        prefixes = tuple([package_lib_prefix(record.lib_root) for record in own_records])
         for f in own_srcs:
-            if not any([f.short_path.startswith(package_lib_prefix(record.lib_root)) for record in own_records]):
+            if not f.short_path.startswith(prefixes):
                 opaque_reason = "its source %s is outside its package's `lib/`; move it there, or into the executable's own `srcs`" % f.short_path
                 break
 
@@ -232,6 +246,8 @@ def _target_has_cross(dep):
     """
     if DartKernelCycleInfo in dep:
         return dep[DartKernelCycleInfo].has_cross
+    if DartTestModuleInfo in dep:
+        return dep[DartTestModuleInfo].has_cross
     return False
 
 def lib_has_cross(own_package_name, deps, non_standalone):
@@ -296,6 +312,7 @@ def lib_kernel_closures(ctx, deps, dep_kernels, own_srcs):
       A struct with `dep_closure`, `dep_outline_closure`,
       `upstream_excluded`, `owned`, and `edges`.
     """
+    label = str(ctx.label)
     return struct(
         dep_closure = depset(
             order = "postorder",
@@ -315,11 +332,11 @@ def lib_kernel_closures(ctx, deps, dep_kernels, own_srcs):
         ),
         upstream_excluded = depset(transitive = [k.closure_excluded for k in dep_kernels]),
         owned = depset(
-            [(str(ctx.label), f.short_path) for f in own_srcs],
+            [(label, f.short_path) for f in own_srcs],
             transitive = [k.owned for k in dep_kernels],
         ),
         edges = depset(
-            [(str(ctx.label), str(dep.label)) for dep in deps],
+            [(label, str(dep.label)) for dep in deps],
             transitive = [k.edges for k in dep_kernels],
         ),
     )
@@ -569,6 +586,38 @@ def lib_kernel_facade(graph, bases, cross_pkg_srcs):
 # The Bazel feature that turns strict layering off.
 LAYERING_FEATURE = "dart_layering_check"
 
+def _direct_record_sources(deps):
+    """Splits direct dependencies into owned record lists and facade transitive depsets."""
+    direct = []
+    transitive = []
+    for dep in deps:
+        if DartInfo not in dep:
+            continue
+        owned = owned_package_records(dep[DartInfo])
+        has_sources = bool(dep[DefaultInfo].files)
+        if owned and has_sources:
+            direct.extend(owned)
+        else:
+            transitive.append(dep[DartInfo].transitive_packages)
+    return direct, transitive
+
+def direct_package_records(deps):
+    """The package records a target may import through its direct dependencies.
+
+    Reads each direct dependency's `owned_packages` when it owns sources,
+    falling back to its `transitive_packages` depset for a source-less
+    facade or a target without `owned_packages`, without flattening any
+    depset at analysis.
+
+    Args:
+      deps: The direct dependency targets.
+
+    Returns:
+      A `depset` of `DartPackageInfo` records.
+    """
+    direct, transitive = _direct_record_sources(deps)
+    return depset(direct = direct, transitive = transitive)
+
 def direct_packages(deps):
     """The package names a target may import through its direct dependencies.
 
@@ -578,14 +627,11 @@ def direct_packages(deps):
     Returns:
       A sorted list of package names.
     """
-    names = {}
-    for dep in deps:
-        if DartInfo not in dep:
-            continue
-        owned = owned_package_records(dep[DartInfo])
-        has_sources = bool(dep[DefaultInfo].files)
-        records = owned if owned and has_sources else dep[DartInfo].transitive_packages.to_list()
-        for record in records:
+    direct, transitive = _direct_record_sources(deps)
+    names = {record.package_name: True for record in direct}
+    for pkg_depset in transitive:
+        # lint-allow: depset-flatten facade dependency re-exports its transitive packages, read only when a facade is in deps
+        for record in pkg_depset.to_list():
             names[record.package_name] = True
     return sorted(names)
 

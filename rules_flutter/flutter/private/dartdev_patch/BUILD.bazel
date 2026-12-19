@@ -20,3 +20,8 @@ dart_test(
     target_compatible_with = HOST_COMPATIBLE,
     deps = ["@tool_deps//:test"],
 )
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

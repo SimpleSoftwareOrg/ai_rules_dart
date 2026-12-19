@@ -1786,46 +1786,46 @@
                 "https://repo.maven.apache.org/maven2/commons-logging/commons-logging/1.2/commons-logging-1.2.jar"
             ]
         },
-        "io/flutter/arm64_v8a_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/arm64_v8a_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar": {
-            "coordinate": "io.flutter:arm64_v8a_debug:1.0.0-deb287481e3ce9468f3434937ced4240a70539ca",
+        "io/flutter/arm64_v8a_debug/1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7/arm64_v8a_debug-1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7.jar": {
+            "coordinate": "io.flutter:arm64_v8a_debug:1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7",
             "native_libs": [
                 "lib/arm64-v8a/libVkLayer_khronos_validation.so",
                 "lib/arm64-v8a/libflutter.so"
             ],
-            "sha256": "e58ef2523b336de488f6d19df27a63c032cfe6c09e1d55c26b6a4f22dc735695",
-            "size": 180591679,
+            "sha256": "da6ef39e5a45fa839f0eb45d8a30ea43c6034bc18913bc709cb0d40992f3f335",
+            "size": 180753519,
             "urls": [
-                "https://storage.googleapis.com/download.flutter.io/io/flutter/arm64_v8a_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/arm64_v8a_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar"
+                "https://storage.googleapis.com/download.flutter.io/io/flutter/arm64_v8a_debug/1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7/arm64_v8a_debug-1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7.jar"
             ]
         },
-        "io/flutter/armeabi_v7a_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/armeabi_v7a_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar": {
-            "coordinate": "io.flutter:armeabi_v7a_debug:1.0.0-deb287481e3ce9468f3434937ced4240a70539ca",
+        "io/flutter/armeabi_v7a_debug/1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7/armeabi_v7a_debug-1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7.jar": {
+            "coordinate": "io.flutter:armeabi_v7a_debug:1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7",
             "native_libs": [
                 "lib/armeabi-v7a/libflutter.so"
             ],
-            "sha256": "19a46f3af532f4d67214ba8591d941a16e12238061230cd28c7d8985321767c2",
-            "size": 114678094,
+            "sha256": "b0f6dcc70f3c63e9b93968785bfb6f949ccccbd19cad8910d80e536547ef6cae",
+            "size": 114866848,
             "urls": [
-                "https://storage.googleapis.com/download.flutter.io/io/flutter/armeabi_v7a_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/armeabi_v7a_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar"
+                "https://storage.googleapis.com/download.flutter.io/io/flutter/armeabi_v7a_debug/1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7/armeabi_v7a_debug-1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7.jar"
             ]
         },
-        "io/flutter/flutter_embedding_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/flutter_embedding_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar": {
-            "coordinate": "io.flutter:flutter_embedding_debug:1.0.0-deb287481e3ce9468f3434937ced4240a70539ca",
-            "sha256": "dc61d3cce023b28d0da84817bff4edcc6a72f9e8cfba93063e117292af855708",
+        "io/flutter/flutter_embedding_debug/1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7/flutter_embedding_debug-1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7.jar": {
+            "coordinate": "io.flutter:flutter_embedding_debug:1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7",
+            "sha256": "fc692b9475ec4120e5eb7d01b33eb0732bb5877e9a65021bb8c150564706e2fe",
             "size": 1589924,
             "urls": [
-                "https://storage.googleapis.com/download.flutter.io/io/flutter/flutter_embedding_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/flutter_embedding_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar"
+                "https://storage.googleapis.com/download.flutter.io/io/flutter/flutter_embedding_debug/1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7/flutter_embedding_debug-1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7.jar"
             ]
         },
-        "io/flutter/x86_64_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/x86_64_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar": {
-            "coordinate": "io.flutter:x86_64_debug:1.0.0-deb287481e3ce9468f3434937ced4240a70539ca",
+        "io/flutter/x86_64_debug/1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7/x86_64_debug-1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7.jar": {
+            "coordinate": "io.flutter:x86_64_debug:1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7",
             "native_libs": [
                 "lib/x86_64/libflutter.so"
             ],
-            "sha256": "4b7b223efcf023dc3b91d736c429b6be9821fe92798dc40e28c807075b32c7bf",
-            "size": 119914282,
+            "sha256": "a08a047e8913b63599db264166959b6820fbf837d89f55bda90091605ace94f3",
+            "size": 120110457,
             "urls": [
-                "https://storage.googleapis.com/download.flutter.io/io/flutter/x86_64_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/x86_64_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar"
+                "https://storage.googleapis.com/download.flutter.io/io/flutter/x86_64_debug/1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7/x86_64_debug-1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7.jar"
             ]
         },
         "jakarta/activation/jakarta.activation-api/1.2.1/jakarta.activation-api-1.2.1.jar": {
@@ -2142,8 +2142,8 @@
         }
     },
     "classpaths": {
-        "cp_10d612049b0b": [
-            "io/flutter/flutter_embedding_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/flutter_embedding_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
+        "cp_0041d28a4dc1": [
+            "io/flutter/flutter_embedding_debug/1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7/flutter_embedding_debug-1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7.jar",
             "androidx/fragment/fragment/1.7.1/fragment-1.7.1.aar",
             "androidx/window/window/1.2.0/window-1.2.0.aar",
             "androidx/window/window-java/1.2.0/window-java-1.2.0.aar",
@@ -2186,10 +2186,8 @@
             "org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar",
             "com/google/guava/listenablefuture/1.0/listenablefuture-1.0.jar"
         ],
-        "cp_13dc8b245e57": [
-            "project::jni@debug",
-            "project::shared_preferences_android@debug",
-            "io/flutter/flutter_embedding_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/flutter_embedding_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
+        "cp_806d394c9e84": [
+            "io/flutter/flutter_embedding_debug/1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7/flutter_embedding_debug-1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7.jar",
             "androidx/fragment/fragment/1.7.1/fragment-1.7.1.aar",
             "androidx/activity/activity/1.8.1/activity-1.8.1.aar",
             "androidx/loader/loader/1.0.0/loader-1.0.0.aar",
@@ -2220,9 +2218,6 @@
             "org/jetbrains/kotlin/kotlin-stdlib-jdk8/1.8.20/kotlin-stdlib-jdk8-1.8.20.jar",
             "org/jetbrains/kotlin/kotlin-stdlib-jdk7/1.8.20/kotlin-stdlib-jdk7-1.8.20.jar",
             "org/jetbrains/kotlin/kotlin-stdlib/2.4.10/kotlin-stdlib-2.4.10.jar",
-            "io/flutter/armeabi_v7a_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/armeabi_v7a_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
-            "io/flutter/arm64_v8a_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/arm64_v8a_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
-            "io/flutter/x86_64_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/x86_64_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
             "org/jetbrains/annotations/23.0.0/annotations-23.0.0.jar",
             "androidx/tracing/tracing/1.2.0/tracing-1.2.0.aar",
             "com/getkeepsafe/relinker/relinker/1.4.5/relinker-1.4.5.aar",
@@ -2230,9 +2225,9 @@
             "androidx/startup/startup-runtime/1.1.1/startup-runtime-1.1.1.aar",
             "org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar"
         ],
-        "cp_2d8c506fce58": [
+        "cp_9d3ef2bdf25c": [
             "project::jni@debug",
-            "io/flutter/flutter_embedding_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/flutter_embedding_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
+            "io/flutter/flutter_embedding_debug/1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7/flutter_embedding_debug-1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7.jar",
             "androidx/preference/preference/1.2.1/preference-1.2.1.aar",
             "androidx/appcompat/appcompat/1.1.0/appcompat-1.1.0.aar",
             "androidx/fragment/fragment-ktx/1.7.1/fragment-ktx-1.7.1.aar",
@@ -2298,29 +2293,9 @@
             "androidx/startup/startup-runtime/1.1.1/startup-runtime-1.1.1.aar",
             "org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar"
         ],
-        "cp_a81d51a7e65f": {
-            "base": "cp_13dc8b245e57",
-            "edits": [
-                [
-                    0,
-                    2,
-                    [
-
-                    ]
-                ],
-                [
-                    33,
-                    3,
-                    [
-
-                    ]
-                ]
-            ]
-        },
-        "cp_d664ae4a7a72": [
-            "project::shared_preferences_android@debug",
+        "cp_b851fc969d08": [
             "project::jni@debug",
-            "io/flutter/flutter_embedding_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/flutter_embedding_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
+            "io/flutter/flutter_embedding_debug/1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7/flutter_embedding_debug-1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7.jar",
             "androidx/preference/preference/1.2.1/preference-1.2.1.aar",
             "androidx/appcompat/appcompat/1.1.0/appcompat-1.1.0.aar",
             "androidx/fragment/fragment-ktx/1.7.1/fragment-ktx-1.7.1.aar",
@@ -2390,29 +2365,50 @@
             "org/jetbrains/kotlinx/kotlinx-serialization-core-jvm/1.7.3/kotlinx-serialization-core-jvm-1.7.3.jar",
             "org/jetbrains/kotlinx/kotlinx-serialization-json-jvm/1.7.3/kotlinx-serialization-json-jvm-1.7.3.jar",
             "org/jetbrains/kotlin/kotlin-stdlib/2.4.10/kotlin-stdlib-2.4.10.jar",
-            "io/flutter/armeabi_v7a_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/armeabi_v7a_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
-            "io/flutter/arm64_v8a_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/arm64_v8a_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
-            "io/flutter/x86_64_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/x86_64_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
             "org/jetbrains/annotations/23.0.0/annotations-23.0.0.jar",
             "com/getkeepsafe/relinker/relinker/1.4.5/relinker-1.4.5.aar",
             "org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar",
             "com/google/guava/listenablefuture/1.0/listenablefuture-1.0.jar"
         ],
-        "cp_fe5e1dc62ab2": {
-            "base": "cp_d664ae4a7a72",
+        "cp_ef6346050f78": {
+            "base": "cp_806d394c9e84",
             "edits": [
                 [
                     0,
-                    1,
+                    0,
                     [
-
+                        "project::jni@debug",
+                        "project::shared_preferences_android@debug"
                     ]
                 ],
                 [
-                    72,
-                    3,
+                    31,
+                    0,
                     [
-
+                        "io/flutter/armeabi_v7a_debug/1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7/armeabi_v7a_debug-1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7.jar",
+                        "io/flutter/arm64_v8a_debug/1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7/arm64_v8a_debug-1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7.jar",
+                        "io/flutter/x86_64_debug/1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7/x86_64_debug-1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7.jar"
+                    ]
+                ]
+            ]
+        },
+        "cp_fcdfe4b63e28": {
+            "base": "cp_b851fc969d08",
+            "edits": [
+                [
+                    0,
+                    0,
+                    [
+                        "project::shared_preferences_android@debug"
+                    ]
+                ],
+                [
+                    71,
+                    0,
+                    [
+                        "io/flutter/armeabi_v7a_debug/1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7/armeabi_v7a_debug-1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7.jar",
+                        "io/flutter/arm64_v8a_debug/1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7/arm64_v8a_debug-1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7.jar",
+                        "io/flutter/x86_64_debug/1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7/x86_64_debug-1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7.jar"
                     ]
                 ]
             ]
@@ -2421,13 +2417,62 @@
     "generated_sources": {
         "io/flutter/plugins/GeneratedPluginRegistrant.java": "package io.flutter.plugins;\n\nimport androidx.annotation.Keep;\nimport androidx.annotation.NonNull;\nimport io.flutter.Log;\n\nimport io.flutter.embedding.engine.FlutterEngine;\n\n/**\n * Generated file. Do not edit.\n * This file is generated by the Flutter tool based on the\n * plugins that support the Android platform.\n */\n@Keep\npublic final class GeneratedPluginRegistrant {\n  private static final String TAG = \"GeneratedPluginRegistrant\";\n  public static void registerWith(@NonNull FlutterEngine flutterEngine) {\n    try {\n      flutterEngine.getPlugins().add(new com.github.dart_lang.jni.JniPlugin());\n    } catch (Exception e) {\n      Log.e(TAG, \"Error registering plugin jni, com.github.dart_lang.jni.JniPlugin\", e);\n    }\n    try {\n      flutterEngine.getPlugins().add(new io.flutter.plugins.sharedpreferences.SharedPreferencesPlugin());\n    } catch (Exception e) {\n      Log.e(TAG, \"Error registering plugin shared_preferences_android, io.flutter.plugins.sharedpreferences.SharedPreferencesPlugin\", e);\n    }\n  }\n}\n"
     },
+    "input_dirs": {
+        "android/buildSrc": "88ec7b54eb1aa6766d08fefd86881f83fbd25e046062f59f23606001fb61aef5"
+    },
     "inputs": {
-        "android/app/build.gradle.kts": "d21c3c7f7264f8ffb91e62e6a000ff6c9348e6715678d078567e880bf4835354",
+        "android/app/build.gradle.kts": "7eeb196c639c4ea6632b74eea507a568f832166d5e1626eed657cbe0b10e470b",
+        "android/app/scripts/rdf_extra.gradle": "13c61adc8d0c97ae8f5ccf78c90917c87e14ab5d75c676cc6fe9e721ad916cc7",
         "android/build.gradle.kts": "6a26dba2cb8dfba1e74f540b0d17a89d96c1301d3c3bfda14348bed257fddcba",
+        "android/buildSrc/src/main/java/RdfBuildLogic.java": "0c2ee370d5a8c24627e427ad8182db3701502d781aa3b9d8b47dc88c58e0dc58",
         "android/gradle.properties": "0f82b18017fba6bb5ce3aa4b2d1a00c9382fc8aae7b1d9326e44b18abd66d80b",
         "android/gradle/wrapper/gradle-wrapper.properties": "b690d26223576fe4e63889fad9a00df81945cb870b9476cc5a563152a1a88a74",
         "android/settings.gradle.kts": "153d4c0e67181f58c34d0f7694c46f6d9da7774e365c4dcb4f070c42643d54a3"
     },
+    "lock_packages": [
+        "android_sharedprefs 0.0.0",
+        "args 2.7.0",
+        "characters 1.4.1",
+        "code_assets 2.2.0",
+        "collection 1.19.1",
+        "crypto 3.0.8",
+        "ffi 2.2.0",
+        "file 7.0.1",
+        "flutter 0.0.0",
+        "flutter_web_plugins 0.0.0",
+        "hooks 2.2.0",
+        "jni 1.1.2",
+        "jni_util 1.0.0",
+        "logging 1.3.0",
+        "material_color_utilities 0.13.0",
+        "meta 1.19.0",
+        "objective_c 9.6.3",
+        "package_config 3.0.0",
+        "path 1.9.1",
+        "path_provider_linux 2.2.2",
+        "path_provider_platform_interface 2.1.3",
+        "path_provider_windows 2.3.0",
+        "platform 3.2.0",
+        "plugin_platform_interface 2.1.8",
+        "pub_semver 2.2.1",
+        "record_use 1.1.1",
+        "shared_preferences 2.5.6",
+        "shared_preferences_android 2.5.4",
+        "shared_preferences_foundation 2.6.1",
+        "shared_preferences_linux 2.4.1",
+        "shared_preferences_platform_interface 2.4.2",
+        "shared_preferences_web 2.4.3",
+        "shared_preferences_windows 2.4.1",
+        "sky_engine 0.0.0",
+        "source_span 1.10.2",
+        "string_scanner 1.4.1",
+        "term_glyph 1.2.2",
+        "vector_math 2.4.4",
+        "very_good_analysis 10.3.0",
+        "web 1.1.2",
+        "xdg_directories 1.1.0",
+        "yaml 3.1.4"
+    ],
     "proguard_texts": {
         "proguard-android-optimize.txt": "# This is a configuration file for ProGuard.\n# http://proguard.sourceforge.net/index.html#manual/usage.html\n#\n# Starting with version 2.2 of the Android plugin for Gradle, this file is distributed together with\n# the plugin and unpacked at build-time. The files in $ANDROID_HOME are no longer maintained and\n# will be ignored by new version of the Android plugin for Gradle.\n\n# Optimizations: If you don't want to optimize, use the proguard-android.txt configuration file\n# instead of this one, which turns off the optimization flags.\n-allowaccessmodification\n\n# Preserve some attributes that may be required for reflection.\n-keepattributes AnnotationDefault,\n                EnclosingMethod,\n                InnerClasses,\n                RuntimeVisibleAnnotations,\n                RuntimeVisibleParameterAnnotations,\n                RuntimeVisibleTypeAnnotations,\n                Signature\n\n-keep public class com.google.vending.licensing.ILicensingService\n-keep public class com.android.vending.licensing.ILicensingService\n-keep public class com.google.android.vending.licensing.ILicensingService\n-dontnote com.android.vending.licensing.ILicensingService\n-dontnote com.google.vending.licensing.ILicensingService\n-dontnote com.google.android.vending.licensing.ILicensingService\n\n# For native methods, see https://www.guardsquare.com/manual/configuration/examples#native\n-keepclasseswithmembernames,includedescriptorclasses class * {\n    native <methods>;\n}\n\n# Keep setters in Views so that animations can still work.\n-keepclassmembers public class * extends android.view.View {\n    void set*(***);\n    *** get*();\n}\n\n# We want to keep methods in Activity that could be used in the XML attribute onClick.\n-keepclassmembers class * extends android.app.Activity {\n    public void *(android.view.View);\n}\n\n# For enumeration classes, see https://www.guardsquare.com/manual/configuration/examples#enumerations\n-keepclassmembers enum * {\n    public static **[] values();\n    public static ** valueOf(java.lang.String);\n}\n\n-keepclassmembers class * implements android.os.Parcelable {\n    public static final ** CREATOR;\n}\n\n# Preserve annotated Javascript interface methods.\n-keepclassmembers class * {\n    @android.webkit.JavascriptInterface <methods>;\n}\n\n# The support libraries contains references to newer platform versions.\n# Don't warn about those in case this app is linking against an older\n# platform version. We know about them, and they are safe.\n-dontnote android.support.**\n-dontnote androidx.**\n-dontwarn android.support.**\n-dontwarn androidx.**\n\n# Understand the @Keep support annotation.\n-keep class android.support.annotation.Keep\n\n-keep @android.support.annotation.Keep class * {*;}\n\n-keepclasseswithmembers class * {\n    @android.support.annotation.Keep <methods>;\n}\n\n-keepclasseswithmembers class * {\n    @android.support.annotation.Keep <fields>;\n}\n\n-keepclasseswithmembers class * {\n    @android.support.annotation.Keep <init>(...);\n}\n\n# These classes are duplicated between android.jar and org.apache.http.legacy.jar.\n-dontnote org.apache.http.**\n-dontnote android.net.http.**\n\n# These classes are duplicated between android.jar and core-lambda-stubs.jar.\n-dontnote java.lang.invoke.**\n"
     },
@@ -2540,7 +2585,7 @@
                             "**.[xX][mM][fF]"
                         ]
                     },
-                    "compile": "cp_13dc8b245e57",
+                    "compile": "cp_ef6346050f78",
                     "consumer_proguard_files": [
 
                     ],
@@ -2662,7 +2707,7 @@
                     "res_values": {
 
                     },
-                    "runtime": "cp_d664ae4a7a72",
+                    "runtime": "cp_fcdfe4b63e28",
                     "shrink_resources": false,
                     "signing": {
                         "name": "debug"
@@ -2768,7 +2813,7 @@
 
                     },
                     "build_type": "debug",
-                    "compile": "cp_a81d51a7e65f",
+                    "compile": "cp_806d394c9e84",
                     "consumer_proguard_files": [
                         "pub:hosted/pub.dev/jni-1.1.2/android/consumer-rules.pro"
                     ],
@@ -2884,7 +2929,7 @@
                     "res_values": {
 
                     },
-                    "runtime": "cp_10d612049b0b",
+                    "runtime": "cp_0041d28a4dc1",
                     "sources": {
                         "aidl": [
 
@@ -2981,7 +3026,7 @@
 
                     },
                     "build_type": "debug",
-                    "compile": "cp_2d8c506fce58",
+                    "compile": "cp_9d3ef2bdf25c",
                     "consumer_proguard_files": [
                         "pub:hosted/pub.dev/shared_preferences_android-2.5.4/android/consumer-rules.pro"
                     ],
@@ -3082,7 +3127,7 @@
                     "res_values": {
 
                     },
-                    "runtime": "cp_fe5e1dc62ab2",
+                    "runtime": "cp_b851fc969d08",
                     "sources": {
                         "aidl": [
 

@@ -7,7 +7,8 @@ declares, and the lock's `path:` packages) it declares
 `@flutter_projects`, whose `index.bzl` holds each project's entry by Bazel
 package for the macros (`flutter_gen_l10n.bzl`), written by
 `@flutter_projects_scan`: rules_dart's facts
-(`projects_facts`: the pubspec's name and language version, the licence file)
+(`projects_facts`: the pubspec's name and language version, the licence file),
+the pubspec's `flutter: default-flavor:` (`default_flavor`, `""` for none)
 and, for a project with an `l10n.yaml`, the files gen-l10n will write, by path
 under the project, and the files it reads. Every pubspec, every `l10n.yaml`
 and every `.arb` file is read through the pinned `yaml2json`, a process for
@@ -17,6 +18,9 @@ The names follow the Flutter tool: `output-dir` (by default `arb-dir`, by
 default `lib/l10n`) holds `output-localization-file` (by default
 `app_localizations.dart`) and one `<stem>_<language>.<extension>` per language
 of the `.arb` files; `untranslated-messages-file` is written under the project.
+Each of these paths, and `arb-dir`, is relative to the project and stays inside
+it: an absolute path, or `..` parts that lead above the project, is refused,
+naming the key (`l10n_path_error`).
 An `.arb` file's language is that of its `@@locale`, or, without one, of its
 name: the first `_`-separated part of two letters that the rest of the name can
 follow as script, region and variants (`app_en`, `app_pt_BR`, `app_zh_Hant`).
@@ -33,8 +37,11 @@ read it and loads no BUILD file again. The test tree is not read here: the test
 macro globs it in its own package (rules_dart's `project_test_tree`).
 """
 
-load("@rules_dart//dart/pub:project.bzl", "DART_PROJECTS_JSON", "SCAN_BUILD", "SCAN_FILE", "index_bzl", "project_dirs", "project_index", "project_struct", "projects_facts", "yaml_to_json_batches")
-load("@rules_dart//dart/pub:yaml.bzl", "lock_packages_or_error", "yaml_to_json_or_error")
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:project.bzl", "DART_PROJECTS_JSON", "SCAN_BUILD", "SCAN_FILE", "index_bzl", "project_dirs", "project_index", "project_struct", "projects_facts", "yaml_to_json_batches")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:yaml.bzl", "lock_packages_or_error", "yaml_to_json_or_error")
 load("//flutter/private:flutter_pub_path.bzl", "is_absolute_lock_path")
 
 visibility(["//flutter/..."])
@@ -94,6 +101,31 @@ def _option(data, key, default = None):
         return None
     return _norm(value)
 
+def l10n_path_error(key, value, under = ""):
+    """Why a path option of `l10n.yaml` leaves the project, or None when it stays inside it.
+
+    gen-l10n reads and writes files at these paths, relative to the project (the directory of
+    `l10n.yaml` and `pubspec.yaml`), and the build declares them in the project's package. An absolute
+    path, or one whose `..` parts lead above the project, is refused, naming the key.
+
+    Args:
+        key: The option's name in `l10n.yaml`, for the message.
+        value: The option's value as written; a value that is not a string is the tool's to report.
+        under: The directory the value is relative to inside the project, normalised (`output-dir`
+            for `output-localization-file`); empty for the project itself.
+
+    Returns:
+        The message, or None.
+    """
+    if type(value) != "string":
+        return None
+    if is_absolute_lock_path(value):
+        return "l10n.yaml: `%s: %s` is an absolute path. Bazel builds a project's localizations inside the project: give a path relative to the directory of l10n.yaml." % (key, value)
+    rel = _norm((under + "/" if under else "") + value)
+    if rel == ".." or rel.startswith("../"):
+        return "l10n.yaml: `%s: %s` leads outside the project. Bazel builds a project's localizations inside the project: give a path relative to the directory of l10n.yaml that stays below it." % (key, value)
+    return None
+
 def _package_boundary(project_dir, rel_dir):
     """The first directory between the project and `rel_dir` that holds a BUILD file, or None."""
     path = project_dir
@@ -112,13 +144,20 @@ _IMPORTED = ("flutter", "flutter_localizations", "intl")
 def _hub_deps(hub, hub_packages):
     return "[%s]" % ", ".join(["Label(%r)" % ("@%s//:%s" % (hub, p)) for p in _IMPORTED if p in hub_packages])
 
-def _entry(info, facts, outputs = [], srcs = [], error = "", package = "", analysis_options = False):
-    # rules_dart's project facts, and what gen-l10n writes and reads.
+def _default_flavor(spec):
+    """The pubspec's `flutter: default-flavor:`, the flavor `flutter build` builds without `--flavor`; `""` for none."""
+    flutter = spec.get("flutter") if type(spec) == "dict" else None
+    value = flutter.get("default-flavor") if type(flutter) == "dict" else None
+    return value if type(value) == "string" else ""
+
+def _entry(info, facts, spec, outputs = [], srcs = [], error = "", package = "", analysis_options = False):
+    # rules_dart's project facts, the Flutter ones (`default_flavor`), and what gen-l10n writes and reads.
     # `hubs`: each hub of the project's lock, in declaration order, as its
     # canonical repository name and the packages the generated files import
     # from it; a target takes the one its own `deps` come from (`l10n_attach`).
     hubs = ["(Label(%r).repo_name, %s)" % ("@%s//:flutter" % hub, _hub_deps(hub, info["hub_packages"])) for hub in info["hubs"]]
-    return project_struct(facts, "    outputs = %r,\n    srcs = %r,\n    error = %r,\n    package = %r,\n    analysis_options = %r,\n    hubs = [%s],\n" % (
+    return project_struct(facts, "    default_flavor = %r,\n    outputs = %r,\n    srcs = %r,\n    error = %r,\n    package = %r,\n    analysis_options = %r,\n    hubs = [%s],\n" % (
+        _default_flavor(spec),
         outputs,
         srcs,
         error,
@@ -141,7 +180,7 @@ def _l10n_plan(project_dir, info, found, config):
     if not generate and not info["is_root"]:
         # A dependency's localizations are its own: the tool generates only
         # the project it builds and the members of its workspace.
-        return struct(entry = _entry(info, facts))
+        return struct(entry = _entry(info, facts, spec))
 
     arb_dir = _option(config, "arb-dir", "lib/l10n")
     output_dir = _option(config, "output-dir", arb_dir)
@@ -149,13 +188,20 @@ def _l10n_plan(project_dir, info, found, config):
     if arb_dir == None or output_dir == None or output_file == None:
         # A value of the wrong type. The action still runs, so the tool
         # reports it in its own words.
-        return struct(entry = _entry(info, facts, outputs = ["lib/l10n/app_localizations.dart"], package = str(spec.get("name", ""))))
+        return struct(entry = _entry(info, facts, spec, outputs = ["lib/l10n/app_localizations.dart"], package = str(spec.get("name", ""))))
+    for key, value, under in (
+        ("arb-dir", config.get("arb-dir"), ""),
+        ("output-dir", config.get("output-dir"), ""),
+        ("output-localization-file", config.get("output-localization-file"), output_dir),
+        ("untranslated-messages-file", config.get("untranslated-messages-file"), ""),
+    ):
+        error = l10n_path_error(key, value, under)
+        if error:
+            return struct(entry = _entry(info, facts, spec, error = error))
     for what, rel in (("arb-dir", arb_dir), ("output-dir", output_dir)):
-        if rel.startswith("..") or is_absolute_lock_path(rel):
-            return struct(entry = _entry(info, facts, error = "l10n.yaml: `%s: %s` is outside the project; Bazel builds a project's localizations inside it." % (what, rel)))
         boundary = _package_boundary(project_dir, rel)
         if boundary:
-            return struct(entry = _entry(info, facts, error = (
+            return struct(entry = _entry(info, facts, spec, error = (
                 "l10n.yaml: `%s: %s` is inside %s, which holds a BUILD file and so is a Bazel package of its own; " +
                 "gen-l10n reads and writes the project's own package. Remove that BUILD file."
             ) % (what, rel, boundary)))
@@ -202,6 +248,7 @@ def _l10n_entry(rctx, project_dir, info, found, plan, arbs, decoded):
     return _entry(
         info,
         found.facts,
+        found.spec,
         outputs = sorted(outputs),
         srcs = srcs,
         package = str(found.spec.get("name", "")),
@@ -240,7 +287,7 @@ def _flutter_project_index_scan_impl(rctx):
         l10n = found[p].dir.get_child("l10n.yaml")
         rctx.watch(l10n)
         if found[p].spec == None or not l10n.exists:
-            entries[p] = _entry(infos[p], found[p].facts)
+            entries[p] = _entry(infos[p], found[p].facts, found[p].spec)
         else:
             with_l10n.append(p)
     configs = yaml_to_json_batches(rctx, [found[p].dir.get_child("l10n.yaml") for p in with_l10n], [(p + "/" if p else "") + "l10n.yaml" for p in with_l10n])

@@ -1,0 +1,62 @@
+"""E2e test, experimental: an app on Android Gradle plugin 8.12.0, Gradle 9.0.0 and Kotlin 2.2.20, Flutter 3.50.1.
+
+Plugin 8 on Flutter 3.50 is not supported: it rests on a property internal to Flutter, which a later
+release can drop. This workspace builds it in CI as an early warning (the Zulip app of #420 is on
+these versions). The Gradle plugin of Flutter 3.50 stops such a build twice, and the pin passes a
+property for each:
+
+    bazel run //:android_pin -- -- -PskipDependencyChecks=true -Pflutter.internal.agpVersion=8.12.0
+
+- `skipDependencyChecks`: it wants plugin 9.1.1, Gradle 9.3.1 and Kotlin 2.4.10 or newer; the
+  property is what a stock `--android-skip-build-dependency-validation` sets.
+- `flutter.internal.agpVersion` (internal to Flutter): Flutter's Gradle plugin is compiled against
+  plugin 9.1.1's API by default and fails to apply to a plugin 8 build (`NoSuchMethodError` for
+  `ApplicationExtension.getDefaultConfig()`, in a stock build too); the property compiles it against
+  the app's plugin instead.
+
+`android_model.json` is what that command wrote with stock 3.50.1 (it records Kotlin 2.4.10: the Kotlin
+Gradle plugin Flutter's plugin brings wins). The project is what stock 3.50.1 made (`flutter create
+--org dev.rdf --platforms=android` and the `integration_test` dev dependency), locked by its `pub get`,
+with three version strings changed: the plugin and Kotlin in `android/settings.gradle.kts`, Gradle in
+the wrapper. The Android build takes `android.jar` and the NDK's `llvm-strip` from the Android SDK:
+`ANDROID_HOME`, passed with `--repo_env`.
+"""
+
+module(name = "rules_flutter_android_agp812")
+
+bazel_dep(name = "ai_rules_flutter", version = "0.0.0", repo_name = "rules_flutter")
+bazel_dep(name = "ai_rules_dart", version = "1.1.0", repo_name = "rules_dart")
+bazel_dep(name = "rules_kotlin", version = "2.4.20")
+bazel_dep(name = "rules_java", version = "9.9.0")
+bazel_dep(name = "platforms", version = "1.1.0")
+
+local_path_override(
+    module_name = "ai_rules_flutter",
+    path = "../..",
+)
+
+local_path_override(
+    module_name = "ai_rules_dart",
+    path = "../../../rules_dart",
+)
+
+flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")
+flutter.toolchain(flutter_version = "3.50.1")
+flutter.pub(
+    name = "deps",
+    lock = "//:pubspec.lock",
+)
+use_repo(
+    flutter,
+    "deps",
+    "flutter_android_headless_runtime",
+    "flutter_toolchains",
+)
+
+register_toolchains("@flutter_toolchains//:all")
+
+android_model = use_extension("@rules_flutter//flutter:android.bzl", "android_model")
+android_model.pin(model = "//:android_model.json")
+use_repo(android_model, "android_model")
+
+register_toolchains("@android_model//:kotlin_toolchain")

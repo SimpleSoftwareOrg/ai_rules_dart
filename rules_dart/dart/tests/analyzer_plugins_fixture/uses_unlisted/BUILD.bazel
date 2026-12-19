@@ -1,0 +1,17 @@
+load("//dart:defs.bzl", "dart_analysis_options", "dart_library")
+
+package(default_visibility = ["//dart/tests:__subpackages__"])
+
+dart_library(
+    name = "uses_unlisted_lib",
+    package_name = "uses_unlisted_pkg",
+    srcs = ["lib/uses_unlisted.dart"],
+    tags = ["manual"],
+    deps = ["//dart/tests/analyzer_plugins_fixture/unlisted_dep"],
+)
+
+dart_analysis_options(
+    name = "options",
+    src = "analysis_options.yaml",
+    tags = ["manual"],
+)

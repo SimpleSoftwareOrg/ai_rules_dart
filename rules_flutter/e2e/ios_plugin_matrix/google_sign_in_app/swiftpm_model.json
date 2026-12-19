@@ -1,12 +1,12 @@
 {
   "inputs": {
-    "Package.resolved": "sha256:a989ebd2d87f929cc0992b506e1f72b65a929564746b2b7adfdd3e6ee4689a88",
+    "Package.resolved": "sha256:f5f3c97f98c6876e317b876851c79431e59fb3973df4c1af3e3f7f7e93d34a28",
     "host_inputs": {
       "env": [],
       "files": {}
     },
     "manifests": {
-      "flutter_pub:google_sign_in_ios/darwin/google_sign_in_ios/Package.swift": "sha256:725962b0ca0c94b153e67ea68fbdfc6e899c956b83decae61d62949fbe06f325"
+      "flutter_pub:google_sign_in_ios/darwin/google_sign_in_ios/Package.swift": "sha256:19639e84dfd57c4a7f088bf7bc6fb09a8eaf74ae699d0776000a16a482b6e4e5"
     }
   },
   "overlap_unchecked": [],
@@ -17,20 +17,16 @@
         "AppCheckCore": ["AppCheckCore"]
       },
       "source": {
-        "archive": "https://github.com/google/app-check/archive/97f7d74dd0e8f3d0fe5fc75cc8957aa73bdc948a.tar.gz",
-        "revision": "97f7d74dd0e8f3d0fe5fc75cc8957aa73bdc948a",
-        "sha256": "54cc7a15b793331230b3f8f884d3e24795e82e5dd1b1496515a39597f6716ee8",
+        "archive": "https://github.com/google/app-check/archive/b7c71458b70284cc0f5a87103f66f0b1d98b1873.tar.gz",
+        "revision": "b7c71458b70284cc0f5a87103f66f0b1d98b1873",
+        "sha256": "d125fd76487dfe0b76e45ca84752986501c9100778059cbbdb2edcf0ca7c02f6",
         "url": "https://github.com/google/app-check.git",
-        "version": "11.3.2"
+        "version": "12.1.0"
       },
       "targets": {
         "AppCheckCore": {
           "c99name": "AppCheckCore",
           "deps": [
-            {
-              "package": "promises",
-              "product": "FBLPromises"
-            },
             {
               "package": "googleutilities",
               "product": "GULEnvironment"
@@ -40,31 +36,8 @@
               "product": "GULUserDefaults"
             }
           ],
-          "kind": "clang",
-          "module_map": {
-            "umbrella": "Public/AppCheckCore/AppCheckCore.h"
-          },
+          "kind": "swift",
           "path": "AppCheckCore/Sources",
-          "public_header_files": [
-            "AppCheckCore/AppCheckCore.h",
-            "AppCheckCore/GACAppAttestProvider.h",
-            "AppCheckCore/GACAppCheck.h",
-            "AppCheckCore/GACAppCheckAvailability.h",
-            "AppCheckCore/GACAppCheckDebugProvider.h",
-            "AppCheckCore/GACAppCheckErrors.h",
-            "AppCheckCore/GACAppCheckLogger.h",
-            "AppCheckCore/GACAppCheckProvider.h",
-            "AppCheckCore/GACAppCheckSettings.h",
-            "AppCheckCore/GACAppCheckToken.h",
-            "AppCheckCore/GACAppCheckTokenDelegate.h",
-            "AppCheckCore/GACAppCheckTokenResult.h",
-            "AppCheckCore/GACDeviceCheckProvider.h",
-            "AppCheckCore/_GACAppCheckAPIService.h",
-            "AppCheckCore/_GACAppCheckBackoffWrapper.h",
-            "AppCheckCore/_GACAppCheckErrorUtil.h",
-            "AppCheckCore/_GACURLSessionDataResponse.h"
-          ],
-          "public_headers": "Public",
           "resources": [],
           "settings": [
             {
@@ -82,41 +55,42 @@
             }
           ],
           "sources": [
-            "AppAttestProvider/API/GACAppAttestAPIService.m",
-            "AppAttestProvider/API/GACAppAttestAttestationResponse.m",
-            "AppAttestProvider/DCAppAttestService+GACAppAttestService.m",
-            "AppAttestProvider/Errors/GACAppAttestRejectionError.m",
-            "AppAttestProvider/GACAppAttestProvider.m",
-            "AppAttestProvider/GACAppAttestProviderState.m",
-            "AppAttestProvider/Storage/GACAppAttestArtifactStorage.m",
-            "AppAttestProvider/Storage/GACAppAttestKeyIDStorage.m",
-            "AppAttestProvider/Storage/GACAppAttestStoredArtifact.m",
-            "Core/APIService/GACAppCheckAPIService.m",
-            "Core/APIService/GACAppCheckToken+APIResponse.m",
-            "Core/APIService/GACURLSessionDataResponse.m",
-            "Core/APIService/NSURLSession+GACPromises.m",
-            "Core/Backoff/GACAppCheckBackoffWrapper.m",
-            "Core/Errors/GACAppCheckErrorUtil.m",
-            "Core/Errors/GACAppCheckErrors.m",
-            "Core/Errors/GACAppCheckHTTPError.m",
-            "Core/GACAppCheck.m",
-            "Core/GACAppCheckLogger.m",
-            "Core/GACAppCheckSettings.m",
-            "Core/GACAppCheckToken.m",
-            "Core/GACAppCheckTokenResult.m",
-            "Core/Storage/GACAppCheckStorage.m",
-            "Core/Storage/GACAppCheckStoredToken+GACAppCheckToken.m",
-            "Core/Storage/GACAppCheckStoredToken.m",
-            "Core/Storage/GULKeychainStorage+GACKeychainStorageProtocol.m",
-            "Core/TokenRefresh/GACAppCheckTimer.m",
-            "Core/TokenRefresh/GACAppCheckTokenRefreshResult.m",
-            "Core/TokenRefresh/GACAppCheckTokenRefresher.m",
-            "Core/Utils/GACAppCheckCryptoUtils.m",
-            "DebugProvider/API/GACAppCheckDebugProviderAPIService.m",
-            "DebugProvider/GACAppCheckDebugProvider.m",
-            "DeviceCheckProvider/API/GACDeviceCheckAPIService.m",
-            "DeviceCheckProvider/DCDevice+GACDeviceCheckTokenGenerator.m",
-            "DeviceCheckProvider/GACDeviceCheckProvider.m"
+            "AppAttestProvider/API/AppCheckCoreAppAttestAPIService.swift",
+            "AppAttestProvider/API/AppCheckCoreAppAttestAttestationResponse.swift",
+            "AppAttestProvider/AppCheckCoreAppAttestProvider.swift",
+            "AppAttestProvider/AppCheckCoreAppAttestProviderState.swift",
+            "AppAttestProvider/AppCheckCoreAppAttestService.swift",
+            "AppAttestProvider/Errors/AppCheckCoreAppAttestRejectionError.swift",
+            "AppAttestProvider/Storage/AppCheckCoreAppAttestArtifactStorage.swift",
+            "AppAttestProvider/Storage/AppCheckCoreAppAttestKeyIDStorage.swift",
+            "AppAttestProvider/Storage/AppCheckCoreAppAttestStoredArtifact.swift",
+            "Core/APIService/AppCheckCoreAPIService.swift",
+            "Core/APIService/AppCheckCoreToken+APIResponse.swift",
+            "Core/APIService/AppCheckCoreURLSessionDataResponse.swift",
+            "Core/AppCheckCore.swift",
+            "Core/AppCheckCoreLogger.swift",
+            "Core/AppCheckCoreProvider.swift",
+            "Core/AppCheckCoreSettings.swift",
+            "Core/AppCheckCoreToken.swift",
+            "Core/AppCheckCoreTokenDelegate.swift",
+            "Core/AppCheckCoreTokenResult.swift",
+            "Core/Backoff/AppCheckCoreBackoffWrapper.swift",
+            "Core/Errors/AppCheckCoreErrorUtil.swift",
+            "Core/Errors/AppCheckCoreErrors.swift",
+            "Core/Errors/AppCheckCoreHTTPError.swift",
+            "Core/Storage/AppCheckCoreStorage.swift",
+            "Core/Storage/AppCheckCoreStoredToken.swift",
+            "Core/TokenRefresh/AppCheckCoreTimer.swift",
+            "Core/TokenRefresh/AppCheckCoreTokenRefreshResult.swift",
+            "Core/TokenRefresh/AppCheckCoreTokenRefresher.swift",
+            "Core/Utils/AppCheckCoreCryptoUtils.swift",
+            "Core/Utils/SafeContinuation.swift",
+            "DebugProvider/AppCheckCoreDebugProvider.swift",
+            "DebugProvider/AppCheckCoreDebugProviderAPIService.swift",
+            "DeviceCheckProvider/API/AppCheckCoreDeviceCheckAPIService.swift",
+            "DeviceCheckProvider/AppCheckCoreDeviceCheckProvider.swift",
+            "DeviceCheckProvider/AppCheckCoreDeviceCheckTokenGenerator.swift",
+            "DeviceCheckProvider/DCDevice+GACDeviceCheckTokenGenerator.swift"
           ]
         }
       },
@@ -129,11 +103,11 @@
         "AppAuthCore": ["AppAuthCore"]
       },
       "source": {
-        "archive": "https://github.com/openid/AppAuth-iOS/archive/a7caeda164dc5108bf4649472b28a5af65dc6f33.tar.gz",
-        "revision": "a7caeda164dc5108bf4649472b28a5af65dc6f33",
-        "sha256": "e65bd16f593b5dfe921871ff0649458e203af39be9ddf31d1e7d3acc972180b2",
+        "archive": "https://github.com/openid/AppAuth-iOS/archive/4f9e72bbebe597420d014e4a24ea154bc45adb77.tar.gz",
+        "revision": "4f9e72bbebe597420d014e4a24ea154bc45adb77",
+        "sha256": "f7a602921be06815e44e3db03f40a2e1ad433fb479233381fdd408115df50c2c",
         "url": "https://github.com/openid/AppAuth-iOS.git",
-        "version": "2.1.0"
+        "version": "3.1.0"
       },
       "targets": {
         "AppAuth": {
@@ -276,11 +250,11 @@
         "GoogleSignIn": ["GoogleSignIn"]
       },
       "source": {
-        "archive": "https://github.com/google/GoogleSignIn-iOS/archive/08d8dcecafb575f98879ffdbb8302c1b9ad65d19.tar.gz",
-        "revision": "08d8dcecafb575f98879ffdbb8302c1b9ad65d19",
-        "sha256": "9e602547a6db64d10812665313092f471efc5ee168f8896cb43358bf66ea70fa",
+        "archive": "https://github.com/google/GoogleSignIn-iOS/archive/bfaebbc04a4d13ed7a89b0fc1fb8ad66b362cc1c.tar.gz",
+        "revision": "bfaebbc04a4d13ed7a89b0fc1fb8ad66b362cc1c",
+        "sha256": "1f44871b6517b4835a43c618735a52bf2a42f8ae28b3cc307d8b4ce68bcc0953",
         "url": "https://github.com/google/GoogleSignIn-iOS.git",
-        "version": "9.2.0"
+        "version": "10.1.0"
       },
       "targets": {
         "GoogleSignIn": {
@@ -547,7 +521,7 @@
               "kind": "define",
               "name": "GID_SDK_VERSION",
               "tool": "c",
-              "value": "9.2.0"
+              "value": "10.1.0"
             },
             {
               "kind": "linked_framework",
@@ -598,6 +572,8 @@
             "GIDAuthStateMigration/Fake/GIDFakeAuthStateMigration.m",
             "GIDAuthStateMigration/Implementation/GIDAuthStateMigration.m",
             "GIDAuthentication.m",
+            "GIDBundle/Fake/GIDFakeBundle.m",
+            "GIDBundle/Implementation/NSBundle+GIDBundle.m",
             "GIDCallbackQueue.m",
             "GIDClaim.m",
             "GIDClaimsInternalOptions.m",
@@ -757,11 +733,11 @@
         "GTMSessionFetcherCore": ["GTMSessionFetcherCore"]
       },
       "source": {
-        "archive": "https://github.com/google/gtm-session-fetcher/archive/a2ab612cb980066ee56d90d60d8462992c07f24b.tar.gz",
-        "revision": "a2ab612cb980066ee56d90d60d8462992c07f24b",
-        "sha256": "3ca878ac118a90babec71903d1faff07e9390957b8720051090ce7d5015a82a4",
+        "archive": "https://github.com/google/gtm-session-fetcher/archive/724a52eea6329b7e12d3ad8300d76ca9f3895fcc.tar.gz",
+        "revision": "724a52eea6329b7e12d3ad8300d76ca9f3895fcc",
+        "sha256": "b924624fe8ba9510423fb5897020ea2f3430cae83af0ab4a53cf92483d2da185",
         "url": "https://github.com/google/gtm-session-fetcher.git",
-        "version": "3.5.0"
+        "version": "5.3.1"
       },
       "targets": {
         "GTMSessionFetcherCore": {
@@ -799,11 +775,11 @@
         "GTMAppAuth": ["GTMAppAuth"]
       },
       "source": {
-        "archive": "https://github.com/google/GTMAppAuth/archive/56e0ccf09a6dd29dc7e68bdf729598240ca8aa16.tar.gz",
-        "revision": "56e0ccf09a6dd29dc7e68bdf729598240ca8aa16",
-        "sha256": "c93d21fc8561f65534cbe36339bfb7166034c6e1a7d5e6f29e7f7c60be884e47",
+        "archive": "https://github.com/google/GTMAppAuth/archive/8e73d208591247772b86415553d59b16486775a6.tar.gz",
+        "revision": "8e73d208591247772b86415553d59b16486775a6",
+        "sha256": "f9f21033a86bb13e1cf3cdbcbbd041bf05a7af9aec18549463c71f2bdb04118e",
         "url": "https://github.com/google/GTMAppAuth.git",
-        "version": "5.0.0"
+        "version": "6.1.0"
       },
       "targets": {
         "GTMAppAuth": {
@@ -845,83 +821,6 @@
         }
       },
       "traits": []
-    },
-    "promises": {
-      "name": "Promises",
-      "products": {
-        "FBLPromises": ["FBLPromises"]
-      },
-      "source": {
-        "archive": "https://github.com/google/promises/archive/f4a19a3c313dc2616c70bb49d29a799fb16be837.tar.gz",
-        "revision": "f4a19a3c313dc2616c70bb49d29a799fb16be837",
-        "sha256": "fa6a2e610cb29b6c75529b183635d2f7d27e9f51a7554b2d3a368efa6ac3cdb4",
-        "url": "https://github.com/google/promises.git",
-        "version": "2.4.1"
-      },
-      "targets": {
-        "FBLPromises": {
-          "c99name": "FBLPromises",
-          "deps": [],
-          "kind": "clang",
-          "module_map": {
-            "path": "include/module.modulemap"
-          },
-          "path": "Sources/FBLPromises",
-          "public_header_files": [
-            "FBLPromise+All.h",
-            "FBLPromise+Always.h",
-            "FBLPromise+Any.h",
-            "FBLPromise+Async.h",
-            "FBLPromise+Await.h",
-            "FBLPromise+Catch.h",
-            "FBLPromise+Delay.h",
-            "FBLPromise+Do.h",
-            "FBLPromise+Race.h",
-            "FBLPromise+Recover.h",
-            "FBLPromise+Reduce.h",
-            "FBLPromise+Retry.h",
-            "FBLPromise+Testing.h",
-            "FBLPromise+Then.h",
-            "FBLPromise+Timeout.h",
-            "FBLPromise+Validate.h",
-            "FBLPromise+Wrap.h",
-            "FBLPromise.h",
-            "FBLPromiseError.h",
-            "FBLPromisePrivate.h",
-            "FBLPromises.h"
-          ],
-          "public_headers": "include",
-          "resources": [
-            {
-              "path": "Resources/PrivacyInfo.xcprivacy",
-              "rule": "process"
-            }
-          ],
-          "settings": [],
-          "sources": [
-            "FBLPromise+All.m",
-            "FBLPromise+Always.m",
-            "FBLPromise+Any.m",
-            "FBLPromise+Async.m",
-            "FBLPromise+Await.m",
-            "FBLPromise+Catch.m",
-            "FBLPromise+Delay.m",
-            "FBLPromise+Do.m",
-            "FBLPromise+Race.m",
-            "FBLPromise+Recover.m",
-            "FBLPromise+Reduce.m",
-            "FBLPromise+Retry.m",
-            "FBLPromise+Testing.m",
-            "FBLPromise+Then.m",
-            "FBLPromise+Timeout.m",
-            "FBLPromise+Validate.m",
-            "FBLPromise+Wrap.m",
-            "FBLPromise.m",
-            "FBLPromiseError.m"
-          ]
-        }
-      },
-      "traits": []
     }
   },
   "plugins": {
@@ -959,7 +858,7 @@
           "package": "googlesignin-ios"
         }
       ],
-      "version": "6.3.8"
+      "version": "6.4.1"
     }
   },
   "roots": {
@@ -969,6 +868,6 @@
   "sdk_aliases": {},
   "toolchain": {
     "manifest_choice": {},
-    "swift": "6.4.2"
+    "swift": "6.4.4"
   }
 }

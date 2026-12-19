@@ -1,0 +1,38 @@
+load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_library", "dart_test")
+
+dart_library(
+    name = "my_app",
+    package_name = "my_app",
+    srcs = [
+        "lib/a.dart",
+        "lib/src/models/b.dart",
+    ],
+    visibility = ["//visibility:public"],
+    deps = ["@collection"],
+)
+
+dart_binary(
+    name = "tool",
+    main = "bin/tool.dart",
+    deps = [":my_app"],
+)
+
+dart_binary(
+    name = "example_example",
+    main = "example/example.dart",
+    deps = [":my_app"],
+)
+
+dart_test(
+    name = "sub/c_test",
+    srcs = ["test/helpers.dart"],
+    main = "test/sub/c_test.dart",
+    deps = [":my_app"],
+)
+
+dart_binary(
+    name = "tool_gen",
+    srcs = ["tool/src/helper.dart"],
+    main = "tool/gen.dart",
+    deps = ["@args"],
+)

@@ -1,5 +1,5 @@
 load("//dart:defs.bzl", "dart_binary", "dart_library", "dart_test")
-load("//dart/tests:project_defaults_test.bzl", "project_defaults_refused_test", "project_defaults_test")
+load("//dart/tests:project_defaults_test.bzl", "project_defaults_refused_test", "project_defaults_test", "rejects_identity_from_pubspec_test")
 
 exports_files(["pubspec.lock"])
 
@@ -163,4 +163,9 @@ project_defaults_refused_test(
     size = "small",
     message = "the version its directory's pubspec.yaml gives, but @@//dart/tests/project_fixture:versioned, the same package, states 3.10. One package has one language version: drop `language_version` from @@//dart/tests/project_fixture:versioned",
     target_under_test = ":versioned_lib_test",
+)
+
+rejects_identity_from_pubspec_test(
+    name = "rejects_identity_from_pubspec_test",
+    size = "small",
 )

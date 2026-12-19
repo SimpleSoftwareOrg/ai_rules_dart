@@ -1,0 +1,18 @@
+load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options", "dart_library")
+
+dart_analysis_options(
+    name = "options",
+    src = "analysis_options.yaml",
+    deps = ["//unknown_lint/ruleset"],
+)
+
+dart_analysis_config(
+    name = "fatal_config",
+    options = [":options"],
+)
+
+dart_library(
+    name = "lib",
+    srcs = ["lib/clean.dart"],
+    tags = ["manual"],
+)

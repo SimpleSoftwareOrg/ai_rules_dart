@@ -18,7 +18,7 @@ greps the exact message.
 module(name = "rules_flutter_digest_mismatch")
 
 bazel_dep(name = "ai_rules_flutter", version = "0.0.0", repo_name = "rules_flutter")
-bazel_dep(name = "ai_rules_dart", version = "0.45.1", repo_name = "rules_dart")
+bazel_dep(name = "ai_rules_dart", version = "1.1.0", repo_name = "rules_dart")
 
 local_path_override(
     module_name = "ai_rules_flutter",
@@ -31,16 +31,16 @@ local_path_override(
 )
 
 sky = use_repo_rule(
-    "@rules_flutter//flutter:repositories.bzl",
+    "@rules_flutter//flutter/internal:repositories.bzl",
     "flutter_sky_engine_repo",
 )
 
 sky(
     name = "red_sky_engine",
-    # Engine revision of Flutter 3.47.7, the default (see flutter/private/versions.bzl).
+    # Engine revision of Flutter 3.47.9, the default (see flutter/private/versions.bzl).
     # Must name a revision whose artifacts still exist, so the fetch reaches
     # the checksum comparison instead of failing on a 404.
-    engine_revision = "deb287481e3ce9468f3434937ced4240a70539ca",
+    engine_revision = "89c39edfdfae2949f6806e4a315c0c08522238b7",
     # Deliberately wrong: the fetch must fail with
     # "Checksum was <actual> but wanted <this>".
     sha256 = "0000000000000000000000000000000000000000000000000000000000000000",

@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:runfiles/runfiles.dart';
 import 'package:test/test.dart';
 
-import 'test_runner.dart' show suiteCommand;
+import 'test_runner.dart'
+    show concatenateFiles, precompiledWithPackageConfig, suiteCommand;
 import 'test_runner_packages.dart';
 
 /// Drives the `dart_test` launcher against `test_runner_fixture.dart`.
@@ -23,8 +25,11 @@ void main(List<String> args) {
   final String launcher = Runfiles.create().rlocation(args[0]);
   _seedTests(launcher, args);
   _plainSelectionTests(launcher, args);
+  _coverageIsolationTests(launcher, args);
   _tagArgvTests();
   _packageConfigTests();
+  _concurrentPackageConfigTests(launcher, args);
+  _concatenateFilesTests();
 
   Future<Process> start(
     List<String> fixtureArgs, {
@@ -507,6 +512,283 @@ void _plainSelectionTests(String launcher, List<String> args) {
   });
 }
 
+/// Temporary runfiles and coverage paths for [_coverageIsolationTests].
+typedef _CoverageEnv = ({
+  Directory tmp,
+  Directory home,
+  File lcov,
+  File mapFile,
+  File manifestFile,
+  String runfilesDir,
+});
+
+/// Copies only the runtime VM executables (`dart`, `dartvm`, and Windows DLLs)
+/// from [sourceDartPath]'s SDK `bin/` directory into [into] with no
+/// `bin/snapshots/` directory, matching a remote-execution/hermetic sandbox
+/// that stages only `runtime_files` without the VM service or DDS snapshots.
+String _copyMinimalDartBin(String sourceDartPath, Directory into) {
+  final Directory realBin = File(
+    File(sourceDartPath).resolveSymbolicLinksSync(),
+  ).parent;
+  final targetBin = Directory('${into.path}/bin')..createSync(recursive: true);
+  final names = <String>[
+    if (Platform.isWindows) 'dart.exe' else 'dart',
+    if (Platform.isWindows) 'dartvm.exe' else 'dartvm',
+  ];
+  for (final name in names) {
+    final src = File('${realBin.path}/$name');
+    if (!src.existsSync()) continue;
+    final dst = File('${targetBin.path}/$name');
+    src.copySync(dst.path);
+    if (!Platform.isWindows) {
+      final ProcessResult chmod = Process.runSync('chmod', ['+x', dst.path]);
+      if (chmod.exitCode != 0) {
+        throw StateError('chmod failed for ${dst.path}: ${chmod.stderr}');
+      }
+    }
+  }
+  if (Platform.isWindows) {
+    for (final FileSystemEntity entity in realBin.listSync()) {
+      if (entity is File && entity.path.toLowerCase().endsWith('.dll')) {
+        entity.copySync('${targetBin.path}/${entity.uri.pathSegments.last}');
+      }
+    }
+  }
+  final dartName = Platform.isWindows ? 'dart.exe' : 'dart';
+  return '${targetBin.path}/$dartName';
+}
+
+/// Deletes [dir] and everything in it.
+///
+/// On Windows, a VM that has just exited can still hold the `dart.exe` or
+/// `dartvm.exe` that [_copyMinimalDartBin] copied into [dir] for a moment
+/// (errno 32, "being used by another process"). So the delete is retried for up
+/// to 10 s there; a process that holds a file longer still fails the test.
+Future<void> _deleteTree(Directory dir) async {
+  for (var attempt = 1; ; attempt++) {
+    try {
+      dir.deleteSync(recursive: true);
+      return;
+    } on FileSystemException {
+      if (!Platform.isWindows || attempt >= 50) rethrow;
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+  }
+}
+
+/// Real-VM coverage tests driving the launcher with `COVERAGE_OUTPUT_FILE`
+/// set on both the `package:test` runner path and the direct `main()` path.
+void _coverageIsolationTests(String launcher, List<String> args) {
+  const fixtureExec = 'dart/private/tools/test_runner_fixture.dart';
+  const runnerExec =
+      'external/+pub+ext_pub_deps__test_core/lib/src/executable.dart';
+  const argsExec = 'external/+pub+ext_pub_deps__args/lib/args.dart';
+
+  Future<_CoverageEnv> prepareCoverageEnv({
+    required bool includeRunnerLibs,
+    bool isolateDartSdk = false,
+  }) async {
+    final Directory tmp = await Directory.systemTemp.createTemp(
+      'test_runner_cov_',
+    );
+    addTearDown(() => _deleteTree(tmp));
+
+    final r = Runfiles.create();
+    final runfilesDir = Directory('${tmp.path}/runfiles')..createSync();
+    final homeDir = Directory('${tmp.path}/home')..createSync();
+    final String dartRealPath = isolateDartSdk
+        ? _copyMinimalDartBin(
+            r.rlocation(args[2]),
+            Directory('${tmp.path}/isolated_sdk'),
+          )
+        : r.rlocation(args[2]);
+    final uriMap = <String, String>{
+      'org-dartlang-root:///$fixtureExec': fixtureExec,
+      if (includeRunnerLibs) ...{
+        'package:test_core/src/executable.dart': runnerExec,
+        'package:args/args.dart': argsExec,
+      },
+    };
+    final mapFile = File('${tmp.path}/coverage_map.json')
+      ..writeAsStringSync(jsonEncode(uriMap));
+    final manifestFile = File('${tmp.path}/manifest')
+      ..writeAsStringSync(
+        '${<String>[
+          fixtureExec,
+          if (includeRunnerLibs) ...[runnerExec, argsExec],
+        ].join('\n')}\n',
+      );
+    File('${runfilesDir.path}/MANIFEST').writeAsStringSync(
+      <String>[
+        for (final key in <String>[args[1], args[3], args[4], args[5]])
+          '$key ${r.rlocation(key)}',
+        '${args[2]} $dartRealPath',
+        '_main/coverage_map.json ${mapFile.path}',
+      ].join('\n'),
+    );
+    return (
+      tmp: tmp,
+      home: homeDir,
+      lcov: File('${tmp.path}/out.lcov'),
+      mapFile: mapFile,
+      manifestFile: manifestFile,
+      runfilesDir: runfilesDir.path,
+    );
+  }
+
+  test(
+    'package:test suite collects suite and Isolate.run without runner hits',
+    () async {
+      final _CoverageEnv envFiles = await prepareCoverageEnv(
+        includeRunnerLibs: true,
+      );
+      final report = File('${envFiles.tmp.path}/test.xml');
+      final _Run run = await _launch(
+        launcher,
+        ['suite'],
+        {
+          'RUNFILES_DIR': envFiles.runfilesDir,
+          'RUNFILES_MANIFEST_FILE': '',
+          'TEST_TMPDIR': envFiles.tmp.path,
+          'TEST_WORKSPACE': '_main',
+          'RULES_DART_DART': args[2],
+          'RULES_DART_DILL': args[3],
+          'RULES_DART_TEST_RUNNER': args[4],
+          'RULES_DART_TEST_MAIN': args[5],
+          'RULES_DART_TEST_PATH': 'dart/private/tools/test_runner_fixture.dart',
+          'RULES_DART_COVERAGE_MAP': '_main/coverage_map.json',
+          'RULES_DART_COVERAGE_GENERATED': '',
+          'COVERAGE_OUTPUT_FILE': envFiles.lcov.path,
+          'COVERAGE_MANIFEST': envFiles.manifestFile.path,
+          'XML_OUTPUT_FILE': report.path,
+        },
+      );
+      expect(run.exitCode, 0, reason: '${run.stdout}\n${run.stderr}');
+      final String lcov = envFiles.lcov.readAsStringSync();
+      expect(lcov, contains('SF:$fixtureExec\n'));
+      expect(
+        lcov,
+        matches(RegExp(r'^FNDA:[1-9]\d*,_isolatedValue$', multiLine: true)),
+      );
+      expect(lcov, isNot(contains(runnerExec)));
+      expect(lcov, isNot(contains(argsExec)));
+    },
+  );
+
+  test(
+    'standalone dart_test without package:test still collects main isolate',
+    () async {
+      final _CoverageEnv envFiles = await prepareCoverageEnv(
+        includeRunnerLibs: false,
+      );
+      final _Run run = await _launch(
+        launcher,
+        ['isolate-run'],
+        {
+          'RUNFILES_DIR': envFiles.runfilesDir,
+          'RUNFILES_MANIFEST_FILE': '',
+          'TEST_TMPDIR': envFiles.tmp.path,
+          'TEST_WORKSPACE': '_main',
+          'RULES_DART_DART': args[2],
+          'RULES_DART_DILL': args[1],
+          'RULES_DART_TEST_RUNNER': '',
+          'RULES_DART_COVERAGE_MAP': '_main/coverage_map.json',
+          'RULES_DART_COVERAGE_GENERATED': '',
+          'COVERAGE_OUTPUT_FILE': envFiles.lcov.path,
+          'COVERAGE_MANIFEST': envFiles.manifestFile.path,
+        },
+      );
+      expect(run.exitCode, 0, reason: '${run.stdout}\n${run.stderr}');
+      final String lcov = envFiles.lcov.readAsStringSync();
+      expect(lcov, contains('SF:$fixtureExec\n'));
+      expect(
+        lcov,
+        matches(RegExp(r'^FNDA:[1-9]\d*,_isolatedValue$', multiLine: true)),
+      );
+    },
+  );
+
+  test('collects package:test suite coverage without bin/snapshots and writes nothing to HOME', () async {
+    final _CoverageEnv envFiles = await prepareCoverageEnv(
+      includeRunnerLibs: true,
+      isolateDartSdk: true,
+    );
+    final report = File('${envFiles.tmp.path}/test.xml');
+    final _Run run = await _launch(
+      launcher,
+      ['suite'],
+      {
+        'HOME': envFiles.home.path,
+        if (Platform.isWindows) ...{
+          'USERPROFILE': envFiles.home.path,
+          'LOCALAPPDATA': envFiles.home.path,
+        },
+        'RUNFILES_DIR': envFiles.runfilesDir,
+        'RUNFILES_MANIFEST_FILE': '',
+        'TEST_TMPDIR': envFiles.tmp.path,
+        'TEST_WORKSPACE': '_main',
+        'RULES_DART_DART': args[2],
+        'RULES_DART_DILL': args[3],
+        'RULES_DART_TEST_RUNNER': args[4],
+        'RULES_DART_TEST_MAIN': args[5],
+        'RULES_DART_TEST_PATH': 'dart/private/tools/test_runner_fixture.dart',
+        'RULES_DART_COVERAGE_MAP': '_main/coverage_map.json',
+        'RULES_DART_COVERAGE_GENERATED': '',
+        'COVERAGE_OUTPUT_FILE': envFiles.lcov.path,
+        'COVERAGE_MANIFEST': envFiles.manifestFile.path,
+        'XML_OUTPUT_FILE': report.path,
+      },
+    );
+    expect(run.exitCode, 0, reason: '${run.stdout}\n${run.stderr}');
+    final String lcov = envFiles.lcov.readAsStringSync();
+    expect(lcov, contains('SF:$fixtureExec\n'));
+    expect(
+      lcov,
+      matches(RegExp(r'^FNDA:[1-9]\d*,_isolatedValue$', multiLine: true)),
+    );
+    expect(lcov, isNot(contains(runnerExec)));
+    expect(lcov, isNot(contains(argsExec)));
+    expect(envFiles.home.listSync(), isEmpty);
+  });
+
+  test('collects standalone dart_test coverage without bin/snapshots and writes nothing to HOME', () async {
+    final _CoverageEnv envFiles = await prepareCoverageEnv(
+      includeRunnerLibs: false,
+      isolateDartSdk: true,
+    );
+    final _Run run = await _launch(
+      launcher,
+      ['isolate-run'],
+      {
+        'HOME': envFiles.home.path,
+        if (Platform.isWindows) ...{
+          'USERPROFILE': envFiles.home.path,
+          'LOCALAPPDATA': envFiles.home.path,
+        },
+        'RUNFILES_DIR': envFiles.runfilesDir,
+        'RUNFILES_MANIFEST_FILE': '',
+        'TEST_TMPDIR': envFiles.tmp.path,
+        'TEST_WORKSPACE': '_main',
+        'RULES_DART_DART': args[2],
+        'RULES_DART_DILL': args[1],
+        'RULES_DART_TEST_RUNNER': '',
+        'RULES_DART_COVERAGE_MAP': '_main/coverage_map.json',
+        'RULES_DART_COVERAGE_GENERATED': '',
+        'COVERAGE_OUTPUT_FILE': envFiles.lcov.path,
+        'COVERAGE_MANIFEST': envFiles.manifestFile.path,
+      },
+    );
+    expect(run.exitCode, 0, reason: '${run.stdout}\n${run.stderr}');
+    final String lcov = envFiles.lcov.readAsStringSync();
+    expect(lcov, contains('SF:$fixtureExec\n'));
+    expect(
+      lcov,
+      matches(RegExp(r'^FNDA:[1-9]\d*,_isolatedValue$', multiLine: true)),
+    );
+    expect(envFiles.home.listSync(), isEmpty);
+  });
+}
+
 /// Runs `suiteCommand` with the given [env] and standard test parameters.
 List<String> _runSuiteCommand({Map<String, String> env = const {}}) =>
     suiteCommand(
@@ -725,6 +1007,107 @@ void _packageConfigTests() {
       expect(found, {'a': '${tree.path}/real/lib'});
     });
 
+    test('resolves many packages from manifest preserving first-entry-wins and escapes', () {
+      final roots = <PackageRoot>[
+        for (var i = 0; i < 200; i++) (name: 'pkg_$i', root: 'pkgs/p$i'),
+        (name: 'library_pkg', root: 'library'),
+        (name: 'nested', root: 'outer/lib/inner'),
+        (name: 'spaced', root: 'two words'),
+        (name: 'win_style', root: 'win/pkg'),
+        (name: 'dup', root: 'dup/missing'),
+        (name: 'dup', root: 'dup/present'),
+        (name: 'dup', root: 'dup/later'),
+      ];
+      final dirTarget = Directory('${tree.path}/dir_pkg/lib')
+        ..createSync(recursive: true);
+      final manifest = <String>[
+        'unrelated/non_lib_file.txt ${tree.path}/ignored.txt',
+        '_main/pkgs/p0/lib/ ${tree.path}/trailing_slash_ignored',
+        '_main/pkgs/p0/lib/first.dart ${tree.path}/first/p0/lib/first.dart',
+        '_main/pkgs/p0/lib/second.dart ${tree.path}/second/p0/lib/second.dart',
+        '_main/pkgs/p1/lib ${tree.path}/nonexistent_dir_p1/lib',
+        '_main/pkgs/p1/lib/file.dart ${tree.path}/fallback/p1/lib/file.dart',
+        '_main/pkgs/p2/lib ${dirTarget.path}',
+        '_main/pkgs/p2/lib/other.dart ${tree.path}/other/p2/lib/other.dart',
+        for (var i = 3; i < 200; i++)
+          '_main/pkgs/p$i/lib/m.dart ${tree.path}/real/p$i/lib/m.dart',
+        '_main/library/lib/a.dart ${tree.path}/real/library/lib/a.dart',
+        '_main/outer/lib/inner/lib/b.dart ${tree.path}/real/outer/lib/inner/lib/b.dart',
+        '${r' _main/two\swords/lib/c\sd.dart '}${tree.path}/real/two words/lib/c d.dart',
+        r'_main/win/pkg/lib/w.dart C:\real\win\pkg\lib\w.dart',
+        '_main/dup/present/lib/d.dart ${tree.path}/dup_present/lib/d.dart',
+        '_main/dup/later/lib/d.dart ${tree.path}/dup_later/lib/d.dart',
+      ];
+
+      final Map<String, String> found = stagedLibDirs(
+        roots,
+        workspace: '_main',
+        runfiles: (directory: null, manifest: manifest),
+      );
+
+      expect(found, hasLength(205));
+      expect(found['pkg_0'], '${tree.path}/first/p0/lib');
+      expect(found['pkg_1'], '${tree.path}/fallback/p1/lib');
+      expect(found['pkg_2'], dirTarget.path);
+      expect(found['pkg_199'], '${tree.path}/real/p199/lib');
+      expect(found['library_pkg'], '${tree.path}/real/library/lib');
+      expect(found['nested'], '${tree.path}/real/outer/lib/inner/lib');
+      expect(found['spaced'], '${tree.path}/real/two words/lib');
+      expect(found['win_style'], r'C:\real\win\pkg\lib');
+      expect(found['dup'], '${tree.path}/dup_present/lib');
+    });
+
+    test('falls back to manifest for packages missing from runfiles tree', () {
+      stage('_main/in_tree/lib/a.dart');
+      stage('_main/both/lib/c.dart');
+      stage('_main/later_in_tree/lib/x.dart');
+      final Map<String, String> found = dirs(
+        [
+          (name: 'in_tree', root: 'in_tree'),
+          (name: 'only_manifest', root: 'only_manifest'),
+          (name: 'both', root: 'both'),
+          (name: 'order_test', root: 'earlier_in_manifest'),
+          (name: 'order_test', root: 'later_in_tree'),
+          (name: 'absent', root: 'absent'),
+        ],
+        manifest: [
+          '_main/only_manifest/lib/b.dart ${tree.path}/m/only_manifest/lib/b.dart',
+          '_main/both/lib/c.dart ${tree.path}/m/both/lib/c.dart',
+          '_main/earlier_in_manifest/lib/e.dart ${tree.path}/m/earlier/lib/e.dart',
+        ],
+      );
+
+      expect(found, {
+        'in_tree': '${tree.path}/_main/in_tree/lib',
+        'only_manifest': '${tree.path}/m/only_manifest/lib',
+        'both': '${tree.path}/_main/both/lib',
+        'order_test': '${tree.path}/m/earlier/lib',
+      });
+    });
+
+    test('ignores manifest entries whose real path lacks or mismatches the lib/ suffix', () {
+      final valid = File('${tree.path}/valid/pkg/lib/sub/a.dart')
+        ..createSync(recursive: true);
+      final Map<String, String> found = stagedLibDirs(
+        [
+          (name: 'short', root: 'short'),
+          (name: 'exact', root: 'exact'),
+          (name: 'mismatch', root: 'mismatch'),
+        ],
+        workspace: '_main',
+        runfiles: (
+          directory: null,
+          manifest: [
+            '_main/short/lib/sub/a.dart /x',
+            '_main/exact/lib/a.dart /a.dart',
+            '_main/mismatch/lib/sub/a.dart ${tree.path}/other/renamed.dart',
+            '_main/mismatch/lib/sub/a.dart ${valid.path}',
+          ],
+        ),
+      );
+      expect(found, {'mismatch': '${tree.path}/valid/pkg/lib'});
+    });
+
     test('writes file URIs in name order and nothing for no package', () {
       final config = jsonDecode(
         packageConfigJson({
@@ -749,6 +1132,243 @@ void _packageConfigTests() {
       expect(target.readAsStringSync(), '{"a":2}');
       // Compare as URIs: the listing spells separators the platform's way.
       expect(target.parent.listSync().map((e) => e.uri), [target.uri]);
+    });
+
+    test('falls back to copying precompiled kernel when package_config dir cannot be written', () {
+      const testPath = 'pkg/my_test.dart';
+      final precompiledDir = Directory('${tree.path}/readonly_pre');
+      final dillFile = File(
+        '${precompiledDir.path}/$testPath.vm_test.vm.app.dill',
+      )..parent.createSync(recursive: true);
+      dillFile.writeAsBytesSync(const [1, 2, 3, 4]);
+      // Placing a regular file at `.dart_tool` guarantees a cross-platform
+      // FileSystemException (even on Windows or when running as root).
+      File('${precompiledDir.path}/.dart_tool').writeAsStringSync('not-a-dir');
+      final scratch = Directory('${tree.path}/scratch')..createSync();
+
+      final ({String precompiled, File? combined}) result =
+          precompiledWithPackageConfig(
+            dill: dillFile.path,
+            testPath: testPath,
+            tmp: scratch,
+            json: '{"configVersion":2,"packages":[]}',
+          );
+
+      expect(result.combined, isNotNull);
+      expect(result.combined!.existsSync(), isTrue);
+      expect(result.combined!.readAsBytesSync(), [1, 2, 3, 4]);
+      // Compare as URIs: `precompiledWithPackageConfig` joins with platform separators.
+      expect(
+        Directory(result.precompiled).uri,
+        Directory('${scratch.path}/precompiled').uri,
+      );
+      expect(
+        File('${result.precompiled}/.dart_tool/package_config.json')
+            .readAsStringSync(),
+        '{"configVersion":2,"packages":[]}',
+      );
+    });
+  });
+}
+
+/// Concurrent launcher runs sharing a writable precompiled directory atomically
+/// write `package_config.json` without partial files or torn JSON.
+void _concurrentPackageConfigTests(String launcher, List<String> args) {
+  test('concurrent shards write valid package_config.json via atomic rename', () async {
+    final Directory tmp = Directory.systemTemp.createTempSync(
+      'pkg_cfg_concurrent_',
+    );
+    addTearDown(() => tmp.deleteSync(recursive: true));
+
+    final runfiles = Runfiles.create();
+    final String suiteDill = args[3];
+    const precompiledMarker = '.precompiled/';
+    const suffix = '.vm_test.vm.app.dill';
+    final String testPath = suiteDill.substring(
+      suiteDill.indexOf(precompiledMarker) + precompiledMarker.length,
+      suiteDill.length - suffix.length,
+    );
+
+    final runfilesDir = Directory('${tmp.path}/runfiles')..createSync();
+    final precompiledDir = Directory('${runfilesDir.path}/_main/precompiled');
+    final copiedDill = File(
+      '${precompiledDir.path}/$testPath.vm_test.vm.app.dill',
+    )..parent.createSync(recursive: true);
+    File(runfiles.rlocation(suiteDill)).copySync(copiedDill.path);
+
+    final rootsFile = File('${runfilesDir.path}/_main/roots.package_roots')
+      ..writeAsStringSync('smoke_pkg\tsmoke_pkg\n');
+    final stagedLib = Directory('${runfilesDir.path}/_main/smoke_pkg/lib')
+      ..createSync(recursive: true);
+    File('${stagedLib.path}/marker.txt').writeAsStringSync('ok');
+
+    final manifestFile = File('${runfilesDir.path}/MANIFEST')
+      ..writeAsStringSync(
+        'dart_sdk/bin/dart ${File(runfiles.rlocation(args[2])).absolute.path}\n'
+        '_main/precompiled/$testPath.vm_test.vm.app.dill ${copiedDill.path}\n'
+        '_main/runner.dill ${File(runfiles.rlocation(args[4])).absolute.path}\n'
+        '_main/$testPath ${File(runfiles.rlocation(args[5])).absolute.path}\n'
+        '_main/roots.package_roots ${rootsFile.path}\n'
+        '_main/smoke_pkg/lib/marker.txt ${stagedLib.path}/marker.txt\n',
+      );
+
+    const workers = 6;
+    final List<Future<_Run>> runs = [
+      for (var i = 0; i < workers; i++)
+        _launch(
+          launcher,
+          ['suite'],
+          {
+            'RUNFILES_DIR': runfilesDir.path,
+            'RUNFILES_MANIFEST_FILE': manifestFile.path,
+            'TEST_WORKSPACE': '_main',
+            'TEST_TMPDIR': tmp.path,
+            'TESTBRIDGE_TEST_ONLY': 'sees the launcher arguments',
+            'RULES_DART_DART': 'dart_sdk/bin/dart',
+            'RULES_DART_DILL':
+                '_main/precompiled/$testPath.vm_test.vm.app.dill',
+            'RULES_DART_TEST_RUNNER': '_main/runner.dill',
+            'RULES_DART_TEST_MAIN': '_main/$testPath',
+            'RULES_DART_TEST_PATH': testPath,
+            'RULES_DART_PACKAGE_ROOTS': '_main/roots.package_roots',
+          },
+        ),
+    ];
+    final List<_Run> results = await Future.wait(runs);
+    for (final run in results) {
+      expect(run.exitCode, 0, reason: '${run.stdout}\n${run.stderr}');
+    }
+
+    final dotDartTool = Directory('${precompiledDir.path}/.dart_tool');
+    final pkgConfig = File('${dotDartTool.path}/package_config.json');
+    expect(pkgConfig.existsSync(), isTrue);
+    final decoded =
+        jsonDecode(pkgConfig.readAsStringSync()) as Map<String, dynamic>;
+    expect(decoded['configVersion'], 2);
+    expect(
+      (decoded['packages'] as List<dynamic>).cast<Map<String, dynamic>>().map(
+        (p) => p['name'],
+      ),
+      ['smoke_pkg'],
+    );
+    expect(dotDartTool.listSync().map((e) => e.uri), [pkgConfig.uri]);
+  });
+
+  test('launcher falls back to copying kernel when precompiled dir is unwritable', () async {
+    final Directory tmp = Directory.systemTemp.createTempSync(
+      'pkg_cfg_fallback_',
+    );
+    addTearDown(() => tmp.deleteSync(recursive: true));
+
+    final runfiles = Runfiles.create();
+    final String suiteDill = args[3];
+    const precompiledMarker = '.precompiled/';
+    const suffix = '.vm_test.vm.app.dill';
+    final String testPath = suiteDill.substring(
+      suiteDill.indexOf(precompiledMarker) + precompiledMarker.length,
+      suiteDill.length - suffix.length,
+    );
+
+    final runfilesDir = Directory('${tmp.path}/runfiles')..createSync();
+    final precompiledDir = Directory('${runfilesDir.path}/_main/precompiled');
+    final copiedDill = File(
+      '${precompiledDir.path}/$testPath.vm_test.vm.app.dill',
+    )..parent.createSync(recursive: true);
+    File(runfiles.rlocation(suiteDill)).copySync(copiedDill.path);
+    // Block `.dart_tool` directory creation so `writePackageConfig` throws
+    // `FileSystemException` and triggers the `copy: true` fallback.
+    File('${precompiledDir.path}/.dart_tool').writeAsStringSync('blocked');
+
+    final rootsFile = File('${runfilesDir.path}/_main/roots.package_roots')
+      ..writeAsStringSync('smoke_pkg\tsmoke_pkg\n');
+    final stagedLib = Directory('${runfilesDir.path}/_main/smoke_pkg/lib')
+      ..createSync(recursive: true);
+    File('${stagedLib.path}/marker.txt').writeAsStringSync('ok');
+
+    final manifestFile = File('${runfilesDir.path}/MANIFEST')
+      ..writeAsStringSync(
+        'dart_sdk/bin/dart ${File(runfiles.rlocation(args[2])).absolute.path}\n'
+        '_main/precompiled/$testPath.vm_test.vm.app.dill ${copiedDill.path}\n'
+        '_main/runner.dill ${File(runfiles.rlocation(args[4])).absolute.path}\n'
+        '_main/$testPath ${File(runfiles.rlocation(args[5])).absolute.path}\n'
+        '_main/roots.package_roots ${rootsFile.path}\n'
+        '_main/smoke_pkg/lib/marker.txt ${stagedLib.path}/marker.txt\n',
+      );
+
+    final _Run run = await _launch(
+      launcher,
+      ['suite'],
+      {
+        'RUNFILES_DIR': runfilesDir.path,
+        'RUNFILES_MANIFEST_FILE': manifestFile.path,
+        'TEST_WORKSPACE': '_main',
+        'TEST_TMPDIR': tmp.path,
+        'TESTBRIDGE_TEST_ONLY': 'sees the launcher arguments',
+        'RULES_DART_DART': 'dart_sdk/bin/dart',
+        'RULES_DART_DILL': '_main/precompiled/$testPath.vm_test.vm.app.dill',
+        'RULES_DART_TEST_RUNNER': '_main/runner.dill',
+        'RULES_DART_TEST_MAIN': '_main/$testPath',
+        'RULES_DART_TEST_PATH': testPath,
+        'RULES_DART_PACKAGE_ROOTS': '_main/roots.package_roots',
+      },
+    );
+    expect(run.exitCode, 0, reason: '${run.stdout}\n${run.stderr}');
+    expect(
+      run.stderr,
+      contains('dart_test: cannot write the package config in'),
+    );
+    expect(run.stderr, contains('running the suite from a copy of its kernel'));
+  });
+}
+
+/// Streaming kernel concatenation preserves exact bytes across chunk boundaries
+/// and cleans up partial files on failure.
+void _concatenateFilesTests() {
+  group('concatenateFiles', () {
+    late Directory tmp;
+    setUp(() => tmp = Directory.systemTemp.createTempSync('concat_test_'));
+    tearDown(() => tmp.deleteSync(recursive: true));
+
+    Uint8List pattern(int length, int seed) => Uint8List.fromList([
+      for (var i = 0; i < length; i++) (i * 31 + seed) & 0xff,
+    ]);
+
+    test('concatenates multi-chunk sources byte-for-byte', () {
+      final Uint8List aBytes = pattern(150000, 7);
+      final Uint8List bBytes = pattern(90000, 19);
+      final a = File('${tmp.path}/a.dill')..writeAsBytesSync(aBytes);
+      final b = File('${tmp.path}/b.dill')..writeAsBytesSync(bBytes);
+      final target = File('${tmp.path}/nested/combined.dill');
+
+      concatenateFiles(target, [a, b]);
+
+      expect(target.existsSync(), isTrue);
+      expect(target.readAsBytesSync(), [...aBytes, ...bBytes]);
+      expect(target.parent.listSync().map((e) => e.uri), [target.uri]);
+    });
+
+    test('handles single-file copy and empty source', () {
+      final empty = File('${tmp.path}/empty.dill')..writeAsBytesSync(const []);
+      final Uint8List payload = pattern(70000, 3);
+      final nonEmpty = File('${tmp.path}/payload.dill')
+        ..writeAsBytesSync(payload);
+      final target = File('${tmp.path}/single.dill');
+
+      concatenateFiles(target, [empty, nonEmpty]);
+      expect(target.readAsBytesSync(), payload);
+    });
+
+    test('cleans up partial file when reading a source fails', () {
+      final a = File('${tmp.path}/a.dill')..writeAsBytesSync(const [1, 2, 3]);
+      final missing = File('${tmp.path}/missing.dill');
+      final target = File('${tmp.path}/out/combined.dill');
+
+      expect(
+        () => concatenateFiles(target, [a, missing]),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(target.existsSync(), isFalse);
+      expect(target.parent.listSync(), isEmpty);
     });
   });
 }

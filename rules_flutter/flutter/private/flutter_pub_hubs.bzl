@@ -53,6 +53,9 @@ bzl_library(
     visibility = ["//visibility:public"],
 )
 """)
+    return rctx.repo_metadata(reproducible = True)
+
+flutter_pub_hubs_impl = _flutter_pub_hubs_impl
 
 flutter_pub_hubs = repository_rule(
     implementation = _flutter_pub_hubs_impl,

@@ -18,6 +18,8 @@
 	<string>ios_example</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
+	<key>ExampleBuildLabel</key>
+	<string>v$(FLUTTER_BUILD_NAME) ($(FLUTTER_BUILD_NUMBER))</string>
 	<key>CFBundleShortVersionString</key>
 	<string>$(FLUTTER_BUILD_NAME)</string>
 	<key>CFBundleSignature</key>

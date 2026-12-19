@@ -1,0 +1,25 @@
+load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_test")
+
+# Incremental coverage fixture for `e2e.yaml`: exercises `DartCoverageMap`
+# `unused_inputs_list` cache hits on plain `.dart` body edits and cache misses
+# on plain file additions/renames and any `srcs_dir` edits/additions/renames.
+# Tagged `manual` so `bazel coverage //...` and `bazel test //...` in CI keep
+# measuring only the primary `//:coverage_fixture` targets.
+
+dart_test(
+    name = "incremental_test",
+    size = "small",
+    main = "test/incremental_test.dart",
+    tags = ["manual"],
+    deps = [
+        "//incremental/plain:plain_lib",
+        "//incremental/set:set_lib",
+    ],
+)
+
+dart_binary(
+    name = "check_report",
+    main = "bin/check_report.dart",
+    tags = ["manual"],
+    deps = ["//:lcov_check_lib"],
+)

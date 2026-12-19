@@ -68,16 +68,19 @@ List<String> runCheck(CheckRequest request, String tempRoot) {
   final bases = <String>['$tempRoot/base_a', '$tempRoot/base_b'];
   final problems = <String>[];
   try {
-    for (final base in bases) {
-      final String? failure = fetchInto(request.config, base, request.repos);
-      if (failure != null) return <String>[failure];
-    }
     final ResolvedRepos resolved = resolveRepos(
       request.config,
       bases.first,
       request.repos,
     );
     if (resolved.error != null) return <String>[resolved.error!];
+    final List<String> canonicalArgs = resolved.canonical.values
+        .map((String name) => '@@$name')
+        .toList();
+    for (final base in bases) {
+      final String? failure = fetchInto(request.config, base, canonicalArgs);
+      if (failure != null) return <String>[failure];
+    }
     for (final String canonical in resolved.canonical.values) {
       problems.addAll(
         request.expectReal

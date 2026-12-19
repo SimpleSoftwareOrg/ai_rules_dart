@@ -1,6 +1,13 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:coverage/coverage.dart' as pkg_coverage;
 import 'package:test/test.dart';
+import 'package:vm_service/vm_service.dart';
 
 import 'test_runner_coverage.dart';
+import 'test_runner_coverage_vm.dart';
 
 /// One source's entry in `package:coverage`'s collected JSON.
 Map<String, dynamic> _entry(
@@ -438,5 +445,1406 @@ void main() {
       }, locate: (key) => '/runfiles/$key');
       expect(config!.generatedPath, isNull);
     });
+
+    test(
+      'resolves source, generated, and external exec paths via tryLocate',
+      () {
+        final Directory tmp = Directory.systemTemp.createTempSync('cov_cfg_');
+        addTearDown(() => tmp.deleteSync(recursive: true));
+
+        File('${tmp.path}/_main/pkg/lib/a.dart')
+          ..parent.createSync(recursive: true)
+          ..writeAsStringSync('void a() {}\n');
+        File('${tmp.path}/_main/pkg/lib/a.g.dart')
+          ..parent.createSync(recursive: true)
+          ..writeAsStringSync('// coverage:ignore-file\n');
+        File('${tmp.path}/repo+/lib/x.dart')
+          ..parent.createSync(recursive: true)
+          ..writeAsStringSync('void x() {}\n');
+        File('${tmp.path}/repo+/lib/x.g.dart')
+          ..parent.createSync(recursive: true)
+          ..writeAsStringSync('// coverage:ignore-file\n');
+
+        final CoverageConfig? config = CoverageConfig.fromEnvironment(
+          {
+            'COVERAGE_OUTPUT_FILE': '/out.dat',
+            'TEST_WORKSPACE': '_main',
+            'RULES_DART_COVERAGE_MAP': '_main/t.coverage_map.json',
+          },
+          locate: (key) => '${tmp.path}/$key',
+          tryLocate: (key) => '${tmp.path}/$key',
+        );
+        expect(
+          config!.resolveSource!('pkg/lib/a.dart'),
+          '${tmp.path}/_main/pkg/lib/a.dart',
+        );
+        expect(
+          config.resolveSource!('bazel-out/k8-fastbuild/bin/pkg/lib/a.g.dart'),
+          '${tmp.path}/_main/pkg/lib/a.g.dart',
+        );
+        expect(
+          config.resolveSource!('external/repo+/lib/x.dart'),
+          '${tmp.path}/repo+/lib/x.dart',
+        );
+        expect(
+          config.resolveSource!(
+            'bazel-out/k8-fastbuild/bin/external/repo+/lib/x.g.dart',
+          ),
+          '${tmp.path}/repo+/lib/x.g.dart',
+        );
+        expect(config.resolveSource!('pkg/lib/missing.dart'), isNull);
+      },
+    );
   });
+
+  group('CoverageConfig.vmFlags', () {
+    test('includes headless VM service flags that need no SDK snapshots', () {
+      final config = CoverageConfig(
+        output: '/out.dat',
+        uriMapPath: '/map.json',
+        manifestPath: null,
+        generatedPath: null,
+        serviceInfoPath: '/tmp/service_info.json',
+      );
+      expect(
+        config.vmFlags,
+        containsAllInOrder([
+          '--ignore-unrecognized-flags',
+          '--pause-isolates-on-exit',
+          '--enable-vm-service=0',
+          '--branch-coverage',
+          '--disable-experimental-vm-service',
+          '--no-dds',
+          '--write-service-info=/tmp/service_info.json',
+        ]),
+      );
+    });
+  });
+
+  group('ignore comments', () {
+    test('excludes ignore-line, ignore-start/end, and ignore-file via resolveSource', () {
+      final Directory tmp = Directory.systemTemp.createTempSync('cov_unit_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+
+      final mainFile = File('${tmp.path}/a.dart')
+        ..writeAsStringSync('''
+int f(int n) {
+  if (n < 0) {
+    return -1; // coverage:ignore-line
+  }
+  // coverage:ignore-start
+  if (n > 10) {
+    return 10;
+  }
+  // coverage:ignore-end
+  return n;
+}
+int ignoredFn() => 1; // coverage:ignore-line
+''');
+      final genFile = File('${tmp.path}/a.g.dart')
+        ..writeAsStringSync('// coverage:ignore-file\nint g() => 2;\n');
+
+      const mainExec = 'pkg/lib/a.dart';
+      const genExec = 'bazel-out/k8-fastbuild/bin/pkg/lib/a.g.dart';
+      const uriMap = {
+        'package:pkg/a.dart': mainExec,
+        'package:pkg/a.g.dart': genExec,
+      };
+      final LcovResult result = lcovFromCoverage(
+        coverageJson: _entries([
+          {
+            'source': 'package:pkg/a.dart',
+            'script': {
+              'type': '@Script',
+              'fixedId': true,
+              'id': 'x',
+              'uri': 'package:pkg/a.dart',
+            },
+            'hits': [1, 1, 2, 1, 3, 0, 6, 0, 7, 0, 10, 1, 12, 0],
+            'funcNames': [1, 'f', 12, 'ignoredFn'],
+            'funcHits': [1, 1, 12, 0],
+            'branchHits': [2, 1, 3, 0, 6, 0, 12, 0],
+          },
+          {
+            'source': 'package:pkg/a.g.dart',
+            'script': {
+              'type': '@Script',
+              'fixedId': true,
+              'id': 'y',
+              'uri': 'package:pkg/a.g.dart',
+            },
+            'hits': [2, 0],
+            'funcNames': [2, 'g'],
+            'funcHits': [2, 0],
+            'branchHits': [2, 0],
+          },
+        ]),
+        uriMap: uriMap,
+        resolveSource: (String exec) => switch (exec) {
+          mainExec => mainFile.path,
+          genExec => genFile.path,
+          _ => null,
+        },
+      );
+      expect(result.exitCode, 0);
+      expect(result.error, isNull);
+      expect(result.lcov, contains('SF:$mainExec\n'));
+      expect(result.lcov, isNot(contains(genExec)));
+      expect(result.lcov, contains('FN:1,f\nFNDA:1,f\nFNF:1\nFNH:1\n'));
+      expect(result.lcov, isNot(contains('ignoredFn')));
+      expect(result.lcov, contains('DA:1,1\nDA:2,1\nDA:10,1\nLF:3\nLH:3\n'));
+      expect(result.lcov, isNot(contains('DA:3,')));
+      expect(result.lcov, isNot(contains('DA:6,')));
+      expect(result.lcov, isNot(contains('DA:7,')));
+      expect(result.lcov, isNot(contains('DA:12,')));
+      expect(result.lcov, contains('BRDA:2,0,0,1\n'));
+      expect(result.lcov, isNot(contains('BRDA:3,')));
+      expect(result.lcov, isNot(contains('BRDA:6,')));
+      expect(result.lcov, isNot(contains('BRDA:12,')));
+    });
+
+    test('returns an empty passing report when every file has coverage:ignore-file', () {
+      final Directory tmp = Directory.systemTemp.createTempSync('cov_all_ign_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+
+      final genFile = File('${tmp.path}/only.g.dart')
+        ..writeAsStringSync('// coverage:ignore-file\nint g() => 1;\n');
+      const genExec = 'bazel-out/k8-fastbuild/bin/pkg/lib/only.g.dart';
+      final LcovResult result = lcovFromCoverage(
+        coverageJson: _report(['package:pkg/only.g.dart']),
+        uriMap: {'package:pkg/only.g.dart': genExec},
+        manifest: parseManifest([genExec]),
+        resolveSource: (String exec) => exec == genExec ? genFile.path : null,
+      );
+      expect(result.exitCode, 0);
+      expect(result.error, isNull);
+      expect(result.lcov, isEmpty);
+    });
+
+    test('falls back safely when the source file cannot be read', () {
+      final LcovResult result = lcovFromCoverage(
+        coverageJson: _report(['package:pkg/missing.dart']),
+        uriMap: {'package:pkg/missing.dart': 'pkg/lib/missing_on_disk.dart'},
+        resolveSource: (_) => '/nonexistent/path/missing.dart',
+      );
+      expect(result.exitCode, 0);
+      expect(result.error, isNull);
+      expect(result.lcov, contains('SF:pkg/lib/missing_on_disk.dart\n'));
+      expect(result.lcov, contains('DA:4,0\n'));
+    });
+
+    test('fails with a clear error on unbalanced coverage:ignore-start', () {
+      final Directory tmp = Directory.systemTemp.createTempSync('cov_bad_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+
+      final badFile = File('${tmp.path}/bad.dart')
+        ..writeAsStringSync('// coverage:ignore-start\nint f() => 1;\n');
+      final LcovResult result = lcovFromCoverage(
+        coverageJson: _report(['package:pkg/bad.dart']),
+        uriMap: {'package:pkg/bad.dart': 'pkg/lib/bad.dart'},
+        resolveSource: (_) => badFile.path,
+      );
+      expect(result.exitCode, 1);
+      expect(result.lcov, isEmpty);
+      expect(result.error, contains('coverage:ignore-start'));
+    });
+
+    test('honours checkIgnoredLines: false when explicitly disabled', () {
+      final Directory tmp = Directory.systemTemp.createTempSync('cov_off_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+
+      final file = File('${tmp.path}/a.dart')
+        ..writeAsStringSync(
+          'int a() {\n  return 1;\n  // coverage:ignore-line\n}\n',
+        );
+      final LcovResult result = lcovFromCoverage(
+        coverageJson: _report(['package:pkg/a.dart']),
+        uriMap: {'package:pkg/a.dart': 'pkg/lib/a.dart'},
+        checkIgnoredLines: false,
+        resolveSource: (_) => file.path,
+      );
+      expect(result.exitCode, 0);
+      expect(result.lcov, contains('DA:3,1\n'));
+      expect(result.lcov, contains('DA:4,0\n'));
+    });
+  });
+
+  group('CoverageSession RPC count', () {
+    test('collects a library with many functions without per-function RPCs', () async {
+      final Directory tmp = await Directory.systemTemp.createTemp('cov_rpc_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+
+      final _FakeVmWebSocket fakeVm = await _FakeVmWebSocket.start(
+        scriptUri: 'package:pkg/a.dart',
+        classCount: 2,
+        funcsPerClass: 20,
+      );
+      addTearDown(fakeVm.close);
+
+      // Tiny VM-like child process that exits once we close its stdin.
+      final waiterScript = File('${tmp.path}/wait.dart')
+        ..writeAsStringSync(
+          "import 'dart:io';\nFuture<void> main() async { await stdin.drain<void>(); }\n",
+        );
+      final Process proc = await Process.start(Platform.resolvedExecutable, [
+        waiterScript.path,
+      ]);
+      addTearDown(() {
+        unawaited(proc.stdin.close().catchError((_) {}));
+        proc.kill();
+      });
+
+      final uriMapFile = File('${tmp.path}/map.json')
+        ..writeAsStringSync(
+          jsonEncode({'package:pkg/a.dart': 'pkg/lib/a.dart'}),
+        );
+      final manifestFile = File('${tmp.path}/manifest')
+        ..writeAsStringSync('pkg/lib/a.dart\n');
+      final serviceInfo = File('${tmp.path}/service.json')
+        ..writeAsStringSync(jsonEncode({'uri': fakeVm.httpUri.toString()}));
+      final lcovFile = File('${tmp.path}/out.dat');
+
+      final config = CoverageConfig(
+        output: lcovFile.path,
+        uriMapPath: uriMapFile.path,
+        manifestPath: manifestFile.path,
+        generatedPath: null,
+        serviceInfoPath: serviceInfo.path,
+      );
+
+      final session = CoverageSession.attach(config, proc);
+      await fakeVm.resumed.future.timeout(const Duration(seconds: 10));
+      await proc.stdin.close();
+      final int exitCode = await proc.exitCode;
+      expect(await session.finish(exitCode), 0);
+      expect(lcovFile.readAsStringSync(), contains('FNF:40\nFNH:2\n'));
+
+      // 1 script + 1 library + 2 classes = 4 getObject calls (no per-function
+      // Func or duplicate Class RPCs).
+      expect(
+        fakeVm.getObjectCalls,
+        lessThanOrEqualTo(4),
+        reason:
+            'saw ${fakeVm.getObjectCalls} getObject RPCs: ${fakeVm.objectIds}',
+      );
+    });
+
+    test('skips uninstrumented scripts before fetching objects', () async {
+      final _FakeVmWebSocket fakeVm = await _FakeVmWebSocket.start(
+        scriptUri: 'package:pkg/a.dart',
+        classCount: 1,
+        funcsPerClass: 5,
+        extraIgnoredScriptUri: 'package:test_core/ignored.dart',
+      );
+      addTearDown(fakeVm.close);
+
+      final WebSocket ws = await WebSocket.connect(
+        fakeVm.httpUri
+            .replace(scheme: 'ws', pathSegments: const ['ws'])
+            .toString(),
+      );
+      final service = VmService(ws, ws.add, disposeHandler: ws.close);
+      addTearDown(service.dispose);
+
+      final ServiceCoverage result = await collectCoverageFromService(
+        service,
+        includeScript: (String uri) => uri == 'package:pkg/a.dart',
+      );
+      expect(result.problems, isEmpty);
+      expect(result.hitMaps.keys, ['package:pkg/a.dart']);
+      expect(fakeVm.objectIds, isNot(contains('scripts/ignored')));
+      expect(fakeVm.objectIds, isNot(contains('libraries/ignored')));
+      expect(fakeVm.objectIds, isNot(contains('classes/ignored')));
+    });
+
+    test(
+      'falls back safely for missing location, line, and owner name',
+      () async {
+        final _FakeVmWebSocket fakeVm = await _FakeVmWebSocket.start(
+          scriptUri: 'package:pkg/a.dart',
+          classCount: 1,
+          funcsPerClass: 2,
+          omitLocationOnFirstFuncRef: true,
+          omitLineOnSecondFuncRef: true,
+          omitOwnerNameOnFuncRef: true,
+        );
+        addTearDown(fakeVm.close);
+
+        final WebSocket ws = await WebSocket.connect(
+          fakeVm.httpUri
+              .replace(scheme: 'ws', pathSegments: const ['ws'])
+              .toString(),
+        );
+        final service = VmService(ws, ws.add, disposeHandler: ws.close);
+        addTearDown(service.dispose);
+
+        final ServiceCoverage result = await collectCoverageFromService(
+          service,
+        );
+        expect(result.problems, isEmpty);
+        final pkg_coverage.HitMap? map = result.hitMaps['package:pkg/a.dart'];
+        expect(map, isNotNull);
+        expect(map!.funcNames, {10: 'C0.m0', 11: 'C0.m1'});
+        // Only the 1 FuncRef missing location triggered a Func getObject fallback.
+        expect(fakeVm.objectIds.where((id) => id.startsWith('funcs/')), [
+          'funcs/0_0',
+        ]);
+      },
+    );
+
+    test(
+      'records partial failure if an isolate exits without pausing',
+      () async {
+        final _FakeVmWebSocket fakeVm = await _FakeVmWebSocket.start(
+          scriptUri: 'package:pkg/a.dart',
+          classCount: 1,
+          funcsPerClass: 1,
+          exitWithoutPausing: true,
+        );
+        addTearDown(fakeVm.close);
+
+        final WebSocket ws = await WebSocket.connect(
+          fakeVm.httpUri
+              .replace(scheme: 'ws', pathSegments: const ['ws'])
+              .toString(),
+        );
+        final service = VmService(ws, ws.add, disposeHandler: ws.close);
+        addTearDown(service.dispose);
+
+        final ServiceCoverage result = await collectCoverageFromService(
+          service,
+        );
+        expect(result.problems, contains(contains('exited without pausing')));
+      },
+    );
+
+    test('collects once per isolate group and merges across groups', () async {
+      final _FakeVmWebSocket fakeVm = await _FakeVmWebSocket.start(
+        scriptUri: 'package:pkg/a.dart',
+        classCount: 1,
+        funcsPerClass: 1,
+        multiIsolateGroups: true,
+      );
+      addTearDown(fakeVm.close);
+
+      final WebSocket ws = await WebSocket.connect(
+        fakeVm.httpUri
+            .replace(scheme: 'ws', pathSegments: const ['ws'])
+            .toString(),
+      );
+      final service = VmService(ws, ws.add, disposeHandler: ws.close);
+      addTearDown(service.dispose);
+
+      final ServiceCoverage result = await collectCoverageFromService(service);
+      expect(result.problems, isEmpty);
+      // 2 groups (group 1 has 2 isolates -> collected once; group 2 has 1 ->
+      // collected once), so line 10 hit count is 2, not 3.
+      expect(result.isolatesCollected, 2);
+      expect(result.hitMaps['package:pkg/a.dart']!.lineHits[10], 2);
+      expect(result.hitMaps['package:pkg/a.dart']!.funcHits![10], 2);
+    });
+
+    test(
+      'resolves function script URI when location.script omits uri',
+      () async {
+        final _FakeVmWebSocket fakeVm = await _FakeVmWebSocket.start(
+          scriptUri: 'package:pkg/a.dart',
+          classCount: 1,
+          funcsPerClass: 1,
+          omitScriptUriOnFuncRef: true,
+        );
+        addTearDown(fakeVm.close);
+
+        final WebSocket ws = await WebSocket.connect(
+          fakeVm.httpUri
+              .replace(scheme: 'ws', pathSegments: const ['ws'])
+              .toString(),
+        );
+        final service = VmService(ws, ws.add, disposeHandler: ws.close);
+        addTearDown(service.dispose);
+
+        final ServiceCoverage result = await collectCoverageFromService(
+          service,
+        );
+        expect(result.problems, isEmpty);
+        final pkg_coverage.HitMap? map = result.hitMaps['package:pkg/a.dart'];
+        expect(map, isNotNull);
+        expect(map!.funcNames, {10: 'C0.m0'});
+      },
+    );
+
+    test('records partial failure when getObject returns a Sentinel for an exiting isolate', () async {
+      final _FakeVmWebSocket fakeVm = await _FakeVmWebSocket.start(
+        scriptUri: 'package:pkg/a.dart',
+        classCount: 1,
+        funcsPerClass: 1,
+        multiIsolateGroups: true,
+        sentinelIsolateId: 'isolates/3',
+      );
+      addTearDown(fakeVm.close);
+
+      final WebSocket ws = await WebSocket.connect(
+        fakeVm.httpUri
+            .replace(scheme: 'ws', pathSegments: const ['ws'])
+            .toString(),
+      );
+      final service = VmService(ws, ws.add, disposeHandler: ws.close);
+      addTearDown(service.dispose);
+
+      final ServiceCoverage result = await collectCoverageFromService(service)
+          .timeout(const Duration(seconds: 5));
+      expect(result.isolatesCollected, 1);
+      expect(
+        result.problems,
+        contains(
+          contains('Isolate isolates/3 exited before coverage was collected.'),
+        ),
+      );
+      expect(result.hitMaps['package:pkg/a.dart']!.lineHits[10], 1);
+    });
+
+    test('skips runner isolate group when runnerIsRoot is true and collects both when false', () async {
+      final _FakeVmWebSocket fakeVmTrue = await _FakeVmWebSocket.start(
+        scriptUri: 'package:pkg/a.dart',
+        classCount: 1,
+        funcsPerClass: 1,
+        multiIsolateGroups: true,
+      );
+      addTearDown(fakeVmTrue.close);
+
+      final WebSocket wsTrue = await WebSocket.connect(
+        fakeVmTrue.httpUri
+            .replace(scheme: 'ws', pathSegments: const ['ws'])
+            .toString(),
+      );
+      final serviceTrue = VmService(
+        wsTrue,
+        wsTrue.add,
+        disposeHandler: wsTrue.close,
+      );
+      addTearDown(serviceTrue.dispose);
+
+      final ServiceCoverage skipped = await collectCoverageFromService(
+        serviceTrue,
+        runnerIsRoot: true,
+      );
+      expect(skipped.problems, isEmpty);
+      expect(skipped.isolatesCollected, 1);
+      expect(skipped.hitMaps['package:pkg/a.dart']!.lineHits[10], 1);
+      expect(fakeVmTrue.sourceReportIsolateIds, ['isolates/3']);
+      expect(fakeVmTrue.objectIsolateIds.toSet(), {'isolates/3'});
+      expect(fakeVmTrue.resumed.isCompleted, isTrue);
+
+      final _FakeVmWebSocket fakeVmFalse = await _FakeVmWebSocket.start(
+        scriptUri: 'package:pkg/a.dart',
+        classCount: 1,
+        funcsPerClass: 1,
+        multiIsolateGroups: true,
+      );
+      addTearDown(fakeVmFalse.close);
+
+      final WebSocket wsFalse = await WebSocket.connect(
+        fakeVmFalse.httpUri
+            .replace(scheme: 'ws', pathSegments: const ['ws'])
+            .toString(),
+      );
+      final serviceFalse = VmService(
+        wsFalse,
+        wsFalse.add,
+        disposeHandler: wsFalse.close,
+      );
+      addTearDown(serviceFalse.dispose);
+
+      final ServiceCoverage collectedAll = await collectCoverageFromService(
+        serviceFalse,
+      );
+      expect(collectedAll.problems, isEmpty);
+      expect(collectedAll.isolatesCollected, 2);
+      expect(collectedAll.hitMaps['package:pkg/a.dart']!.lineHits[10], 2);
+      expect(fakeVmFalse.sourceReportIsolateIds, containsAll(['isolates/3']));
+      expect(
+        fakeVmFalse.sourceReportIsolateIds.any(
+          (String id) => id == 'isolates/1' || id == 'isolates/2',
+        ),
+        isTrue,
+      );
+    });
+
+    test('resumes main without hanging when runnerIsRoot is true and no suite group ran', () async {
+      final _FakeVmWebSocket fakeVm = await _FakeVmWebSocket.start(
+        scriptUri: 'package:pkg/a.dart',
+        classCount: 1,
+        funcsPerClass: 1,
+      );
+      addTearDown(fakeVm.close);
+
+      final WebSocket ws = await WebSocket.connect(
+        fakeVm.httpUri
+            .replace(scheme: 'ws', pathSegments: const ['ws'])
+            .toString(),
+      );
+      final service = VmService(ws, ws.add, disposeHandler: ws.close);
+      addTearDown(service.dispose);
+
+      final ServiceCoverage result = await collectCoverageFromService(
+        service,
+        runnerIsRoot: true,
+      ).timeout(const Duration(seconds: 5));
+      expect(result.problems, isEmpty);
+      expect(result.isolatesCollected, 0);
+      expect(result.hitMaps, isEmpty);
+      expect(fakeVm.sourceReportIsolateIds, isEmpty);
+      expect(fakeVm.objectIsolateIds, isEmpty);
+      expect(fakeVm.resumed.isCompleted, isTrue);
+    });
+
+    test(
+      'skips runner group when suite starts dynamically via onIsolateEvent',
+      () async {
+        final _FakeVmWebSocket fakeVm = await _FakeVmWebSocket.start(
+          scriptUri: 'package:pkg/a.dart',
+          classCount: 1,
+          funcsPerClass: 1,
+          emitStreamedSuiteAfterGetVm: true,
+        );
+        addTearDown(fakeVm.close);
+
+        final WebSocket ws = await WebSocket.connect(
+          fakeVm.httpUri
+              .replace(scheme: 'ws', pathSegments: const ['ws'])
+              .toString(),
+        );
+        final service = VmService(ws, ws.add, disposeHandler: ws.close);
+        addTearDown(service.dispose);
+
+        final ServiceCoverage result = await collectCoverageFromService(
+          service,
+          runnerIsRoot: true,
+        ).timeout(const Duration(seconds: 5));
+        expect(result.problems, isEmpty);
+        expect(result.isolatesCollected, 1);
+        expect(fakeVm.sourceReportIsolateIds, ['isolates/suite']);
+        expect(fakeVm.objectIsolateIds.toSet(), {'isolates/suite'});
+        expect(fakeVm.resumed.isCompleted, isTrue);
+      },
+    );
+  });
+
+  group('Real VM LCOV parity with package:coverage', () {
+    test(
+      'matches package:coverage across classes, mixins, extensions, '
+      'getters/setters, constructors, parts, closures, and top-level functions',
+      () async {
+        final Directory tmp = await Directory.systemTemp.createTemp(
+          'cov_parity_',
+        );
+        addTearDown(() => tmp.deleteSync(recursive: true));
+
+        final mixinFile = File('${tmp.path}/cross_mixin.dart')
+          ..writeAsStringSync('''
+mixin CrossMixin {
+  int crossHit(int x) => x + 1;
+  int crossMiss() => 99;
+}
+''');
+        final partFile = File('${tmp.path}/fixture_part.dart')
+          ..writeAsStringSync('''
+part of 'fixture.dart';
+
+int partHit(int n) {
+  int partClosure(int k) => k * 2;
+  return n > 0 ? partClosure(n) : 0;
+}
+
+int partMiss() => 42;
+''');
+        final mainFile = File('${tmp.path}/fixture.dart')
+          ..writeAsStringSync('''
+import 'dart:isolate';
+
+import 'cross_mixin.dart';
+
+part 'fixture_part.dart';
+
+int topHit(int a) {
+  int nestedHit(int b) => a + b;
+  int nestedMiss() => 7;
+  if (a < 0) {
+    return nestedMiss();
+  }
+  return nestedHit(1);
+}
+
+int topMiss() => 123;
+
+mixin LocalMixin {
+  int localHit() => 10;
+  int localMiss() => 20;
+}
+
+class Base {
+  Base();
+  Base.named(this.field);
+  factory Base.make() => Base();
+
+  int field = 3;
+  int get value => field;
+  set value(int next) => field = next;
+  int operator +(int other) => field + other;
+
+  static int staticHit() => 5;
+  static int staticMiss() => 6;
+}
+
+class Derived extends Base with LocalMixin, CrossMixin {
+  Derived() : super();
+
+  @override
+  int get value => super.value + 1;
+}
+
+abstract class AbstractShape {
+  int area();
+  int concrete() => 8;
+}
+
+extension IntExt on int {
+  int doubled() => this * 2;
+  int tripled() => this * 3;
+}
+
+extension type Meter(int raw) {
+  int asCm() => raw * 100;
+  int unused() => 0;
+}
+
+Future<void> main() async {
+  final d = Derived();
+  d.value = 10;
+  final named = Base.named(2);
+  final made = Base.make();
+  final int sum =
+      topHit(3) +
+      partHit(4) +
+      d.value +
+      (d + 1) +
+      d.localHit() +
+      d.crossHit(2) +
+      Base.staticHit() +
+      named.field +
+      made.field +
+      5.doubled() +
+      Meter(2).asCm();
+  if (sum < 0) {
+    print(AbstractShape);
+  }
+  final int isolated = await Isolate.run(() => topHit(1));
+  if (isolated < 0) {
+    throw StateError('unreachable');
+  }
+}
+''');
+
+        final uriMap = <String, String>{
+          mainFile.uri.toString(): 'pkg/lib/fixture.dart',
+          partFile.uri.toString(): 'pkg/lib/fixture_part.dart',
+          mixinFile.uri.toString(): 'pkg/lib/cross_mixin.dart',
+        };
+        final Set<String> manifest = parseManifest(uriMap.values);
+
+        // 1. Reference run via package:coverage.
+        final refInfo = File('${tmp.path}/ref_service.json');
+        final Process refProc = await Process.start(
+          Platform.resolvedExecutable,
+          [
+            '--pause-isolates-on-exit',
+            '--enable-vm-service=0',
+            '--branch-coverage',
+            '--write-service-info=${refInfo.path}',
+            mainFile.path,
+          ],
+        );
+        addTearDown(refProc.kill);
+        final Uri refUri = await awaitServiceUri(refInfo, refProc.exitCode);
+        final Map<String, dynamic> refJson = await pkg_coverage.collect(
+          refUri,
+          true,
+          true,
+          false,
+          const <String>{},
+          functionCoverage: true,
+          branchCoverage: true,
+          timeout: const Duration(seconds: 15),
+        );
+        expect(await refProc.exitCode, 0);
+        final LcovResult refLcov = lcovFromCoverage(
+          coverageJson: refJson,
+          uriMap: uriMap,
+          manifest: manifest,
+        );
+        expect(refLcov.error, isNull);
+
+        // 2. Production CoverageSession run with our collector.
+        final uriMapFile = File('${tmp.path}/map.json')
+          ..writeAsStringSync(jsonEncode(uriMap));
+        final manifestFile = File('${tmp.path}/manifest')
+          ..writeAsStringSync('${manifest.join('\n')}\n');
+        final ourInfo = File('${tmp.path}/our_service.json');
+        final ourOut = File('${tmp.path}/our.lcov');
+        final ourConfig = CoverageConfig(
+          output: ourOut.path,
+          uriMapPath: uriMapFile.path,
+          manifestPath: manifestFile.path,
+          generatedPath: null,
+          serviceInfoPath: ourInfo.path,
+        );
+        final Process ourProc = await Process.start(
+          Platform.resolvedExecutable,
+          [...ourConfig.vmFlags, mainFile.path],
+        );
+        addTearDown(ourProc.kill);
+        final session = CoverageSession.attach(ourConfig, ourProc);
+        final int ourVmCode = await ourProc.exitCode;
+        expect(await session.finish(ourVmCode), 0);
+
+        final String ourLcov = ourOut.readAsStringSync();
+        expect(ourLcov, equals(refLcov.lcov));
+        expect(ourLcov, contains('SF:pkg/lib/fixture.dart\n'));
+        expect(ourLcov, contains('SF:pkg/lib/fixture_part.dart\n'));
+        expect(ourLcov, contains('SF:pkg/lib/cross_mixin.dart\n'));
+        expect(ourLcov, contains('FNDA:0,topMiss\n'));
+        expect(ourLcov, contains('FNDA:0,partMiss\n'));
+        expect(ourLcov, contains('FNDA:0,Base.staticMiss\n'));
+        expect(ourLcov, contains('FNDA:0,IntExt.tripled\n'));
+        expect(ourLcov, contains('BRDA:'));
+      },
+    );
+
+    test('honours coverage:ignore-line, ignore-start/end, and ignore-file in real VM run', () async {
+      final Directory tmp = await Directory.systemTemp.createTemp(
+        'cov_ignore_vm_',
+      );
+      addTearDown(() => tmp.deleteSync(recursive: true));
+
+      final ignoredFile = File('${tmp.path}/ignored_file.dart')
+        ..writeAsStringSync('''
+// coverage:ignore-file
+int alwaysIgnoredFileFn(int x) {
+  if (x < 0) {
+    return -1;
+  }
+  return x + 1;
+}
+''');
+      final mainFile = File('${tmp.path}/main.dart')
+        ..writeAsStringSync('''
+import 'ignored_file.dart';
+
+int exercise(int n) {
+  if (n < 0) {
+    return -1; // coverage:ignore-line
+  }
+  // coverage:ignore-start
+  if (n > 1000) {
+    return 1000;
+  }
+  // coverage:ignore-end
+  return n == 0 ? 0 : 1;
+}
+
+int ignoredFunction() => 7; // coverage:ignore-line
+
+// coverage:ignore-start
+int ignoredBlockFunction(int v) {
+  return v > 0 ? v : 0;
+}
+// coverage:ignore-end
+
+void main() {
+  exercise(0);
+  exercise(5);
+  alwaysIgnoredFileFn(1);
+}
+''');
+
+      final uriMap = <String, String>{
+        mainFile.uri.toString(): 'pkg/lib/main.dart',
+        ignoredFile.uri.toString(): 'pkg/lib/ignored_file.dart',
+      };
+      final Set<String> manifest = parseManifest(uriMap.values);
+
+      // 1. Reference run via package:coverage with checkIgnoredLines: true.
+      final refInfo = File('${tmp.path}/ref_service.json');
+      final Process refProc = await Process.start(Platform.resolvedExecutable, [
+        '--pause-isolates-on-exit',
+        '--enable-vm-service=0',
+        '--branch-coverage',
+        '--write-service-info=${refInfo.path}',
+        mainFile.path,
+      ]);
+      addTearDown(refProc.kill);
+      final Uri refUri = await awaitServiceUri(refInfo, refProc.exitCode);
+      final Map<String, dynamic> refJson = await pkg_coverage.collect(
+        refUri,
+        true,
+        true,
+        false,
+        const <String>{},
+        functionCoverage: true,
+        branchCoverage: true,
+        timeout: const Duration(seconds: 15),
+      );
+      expect(await refProc.exitCode, 0);
+      final LcovResult refLcov = lcovFromCoverage(
+        coverageJson: refJson,
+        uriMap: uriMap,
+        manifest: manifest,
+      );
+      expect(refLcov.error, isNull);
+      final List<Map<String, dynamic>> rawList = (refJson['coverage'] as List)
+          .cast<Map<String, dynamic>>();
+      final Map<String, pkg_coverage.HitMap> stockHitMaps =
+          pkg_coverage.HitMap.parseJsonSync(
+            rawList,
+            checkIgnoredLines: true,
+            ignoredLinesInFilesCache: <String, List<List<int>>?>{},
+            resolver: _TestFileUriResolver(),
+          );
+      final String stockLcov = stockHitMaps.formatLcov(
+        _TestMapResolver(uriMap),
+      );
+
+      // 2. Production CoverageSession run with our collector.
+      final uriMapFile = File('${tmp.path}/map.json')
+        ..writeAsStringSync(jsonEncode(uriMap));
+      final manifestFile = File('${tmp.path}/manifest')
+        ..writeAsStringSync('${manifest.join('\n')}\n');
+      final ourInfo = File('${tmp.path}/service.json');
+      final ourOut = File('${tmp.path}/out.lcov');
+      final config = CoverageConfig(
+        output: ourOut.path,
+        uriMapPath: uriMapFile.path,
+        manifestPath: manifestFile.path,
+        generatedPath: null,
+        serviceInfoPath: ourInfo.path,
+      );
+      final Process proc = await Process.start(Platform.resolvedExecutable, [
+        ...config.vmFlags,
+        mainFile.path,
+      ]);
+      addTearDown(proc.kill);
+      final session = CoverageSession.attach(config, proc);
+      final int vmCode = await proc.exitCode;
+      expect(await session.finish(vmCode), 0);
+
+      final String lcov = ourOut.readAsStringSync();
+      expect(lcov, equals(refLcov.lcov));
+      expect(lcov, contains('SF:pkg/lib/main.dart\n'));
+      expect(lcov, isNot(contains('SF:pkg/lib/ignored_file.dart')));
+      expect(stockLcov, isNot(contains('SF:pkg/lib/ignored_file.dart')));
+      // Line 5 (`return -1; // coverage:ignore-line`) and lines 8-10 (`ignore-start`/`end`) are excluded.
+      expect(lcov, isNot(contains('DA:5,')));
+      expect(lcov, isNot(contains('DA:8,')));
+      expect(lcov, isNot(contains('DA:9,')));
+      expect(lcov, isNot(contains('BRDA:8,')));
+      // Exercised line 12 (`return n == 0 ? 0 : 1;`) and branch on line 4 remain.
+      expect(lcov, contains('DA:12,1\n'));
+      expect(lcov, contains('BRDA:4,'));
+      // DA/LF/LH/BRDA match stock package:coverage.
+      for (final tag in ['DA:', 'LF:', 'LH:', 'BRDA:']) {
+        final List<String> ours = _linesStarting(lcov, tag);
+        final List<String> stock = _linesStarting(stockLcov, tag);
+        expect(ours, equals(stock), reason: 'mismatch for $tag');
+      }
+      // Ignored functions must not emit FN/FNDA records.
+      expect(lcov, isNot(contains('ignoredFunction')));
+      expect(lcov, isNot(contains('ignoredBlockFunction')));
+    });
+  });
+}
+
+List<String> _linesStarting(String text, String prefix) => <String>[
+  for (final String line in const LineSplitter().convert(text))
+    if (line.startsWith(prefix)) line,
+];
+
+class _TestFileUriResolver implements pkg_coverage.Resolver {
+  @override
+  String? get packagesPath => null;
+
+  @override
+  String? get packagePath => null;
+
+  @override
+  String? get sdkRoot => null;
+
+  @override
+  List<String> get failed => const [];
+
+  @override
+  String? resolve(String scriptUri) {
+    final Uri? uri = Uri.tryParse(scriptUri);
+    if (uri == null || uri.scheme != 'file') return null;
+    return File.fromUri(uri).path;
+  }
+
+  @override
+  String? resolveSymbolicLinks(String path) => path;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _TestMapResolver implements pkg_coverage.Resolver {
+  _TestMapResolver(this._map);
+
+  final Map<String, String> _map;
+
+  @override
+  String? get packagesPath => null;
+
+  @override
+  String? get packagePath => null;
+
+  @override
+  String? get sdkRoot => null;
+
+  @override
+  List<String> get failed => const [];
+
+  @override
+  String? resolve(String scriptUri) => _map[scriptUri];
+
+  @override
+  String? resolveSymbolicLinks(String path) => path;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeVmWebSocket {
+  _FakeVmWebSocket._(
+    this._server, {
+    required this.scriptUri,
+    required this.classCount,
+    required this.funcsPerClass,
+    this.extraIgnoredScriptUri,
+    this.omitLocationOnFirstFuncRef = false,
+    this.omitLineOnSecondFuncRef = false,
+    this.omitOwnerNameOnFuncRef = false,
+    this.exitWithoutPausing = false,
+    this.multiIsolateGroups = false,
+    this.omitScriptUriOnFuncRef = false,
+    this.sentinelIsolateId,
+    this.emitStreamedSuiteAfterGetVm = false,
+  }) {
+    _server.listen((request) async {
+      final WebSocket ws = await WebSocketTransformer.upgrade(request);
+      _sockets.add(ws);
+      ws.listen((raw) {
+        final msg = jsonDecode(raw as String) as Map<String, dynamic>;
+        final Object? id = msg['id'];
+        final method = msg['method'] as String;
+        final Map<String, dynamic> params =
+            (msg['params'] as Map?)?.cast<String, dynamic>() ?? const {};
+        ws.add(
+          jsonEncode({
+            'jsonrpc': '2.0',
+            'id': id,
+            'result': _handle(method, params, ws),
+          }),
+        );
+      });
+    });
+  }
+
+  final HttpServer _server;
+  final String scriptUri;
+  final int classCount;
+  final int funcsPerClass;
+  final String? extraIgnoredScriptUri;
+  final bool omitLocationOnFirstFuncRef;
+  final bool omitLineOnSecondFuncRef;
+  final bool omitOwnerNameOnFuncRef;
+  final bool exitWithoutPausing;
+  final bool multiIsolateGroups;
+  final bool omitScriptUriOnFuncRef;
+  final String? sentinelIsolateId;
+  final bool emitStreamedSuiteAfterGetVm;
+  final List<WebSocket> _sockets = <WebSocket>[];
+  final Completer<void> resumed = Completer<void>();
+  int getObjectCalls = 0;
+  final List<String> objectIds = <String>[];
+  final List<String> sourceReportIsolateIds = <String>[];
+  final List<String> objectIsolateIds = <String>[];
+
+  Uri get httpUri => Uri.parse('http://127.0.0.1:${_server.port}/');
+
+  static Future<_FakeVmWebSocket> start({
+    required String scriptUri,
+    required int classCount,
+    required int funcsPerClass,
+    String? extraIgnoredScriptUri,
+    bool omitLocationOnFirstFuncRef = false,
+    bool omitLineOnSecondFuncRef = false,
+    bool omitOwnerNameOnFuncRef = false,
+    bool exitWithoutPausing = false,
+    bool multiIsolateGroups = false,
+    bool omitScriptUriOnFuncRef = false,
+    String? sentinelIsolateId,
+    bool emitStreamedSuiteAfterGetVm = false,
+  }) async => _FakeVmWebSocket._(
+    await HttpServer.bind(InternetAddress.loopbackIPv4, 0),
+    scriptUri: scriptUri,
+    classCount: classCount,
+    funcsPerClass: funcsPerClass,
+    extraIgnoredScriptUri: extraIgnoredScriptUri,
+    omitLocationOnFirstFuncRef: omitLocationOnFirstFuncRef,
+    omitLineOnSecondFuncRef: omitLineOnSecondFuncRef,
+    omitOwnerNameOnFuncRef: omitOwnerNameOnFuncRef,
+    exitWithoutPausing: exitWithoutPausing,
+    multiIsolateGroups: multiIsolateGroups,
+    omitScriptUriOnFuncRef: omitScriptUriOnFuncRef,
+    sentinelIsolateId: sentinelIsolateId,
+    emitStreamedSuiteAfterGetVm: emitStreamedSuiteAfterGetVm,
+  );
+
+  Future<void> close() async {
+    for (final WebSocket ws in _sockets) {
+      await ws.close();
+    }
+    await _server.close(force: true);
+  }
+
+  Map<String, dynamic> _handle(
+    String method,
+    Map<String, dynamic> params,
+    WebSocket ws,
+  ) {
+    final Map<String, Object> scriptRef = {
+      'type': '@Script',
+      'fixedId': true,
+      'id': 'scripts/0',
+      'uri': scriptUri,
+    };
+    final Map<String, Object> libRef = {
+      'type': '@Library',
+      'fixedId': true,
+      'id': 'libraries/0',
+      'name': 'pkg',
+      'uri': scriptUri,
+    };
+    final Map<String, Object> isoMain = {
+      'type': '@Isolate',
+      'fixedId': true,
+      'id': 'isolates/1',
+      'name': 'main',
+      'number': '1',
+      'isolateGroupId': 'isolateGroups/1',
+    };
+    final Map<String, Object> isoSiblingSameGroup = {
+      'type': '@Isolate',
+      'fixedId': true,
+      'id': 'isolates/2',
+      'name': 'worker1',
+      'number': '2',
+      'isolateGroupId': 'isolateGroups/1',
+    };
+    final Map<String, Object> isoGroup2 = {
+      'type': '@Isolate',
+      'fixedId': true,
+      'id': 'isolates/3',
+      'name': 'worker2',
+      'number': '3',
+      'isolateGroupId': 'isolateGroups/2',
+    };
+    switch (method) {
+      case 'getVM':
+        final List<Map<String, Object>> isolates = [
+          if (multiIsolateGroups) ...[isoSiblingSameGroup, isoGroup2],
+          if (exitWithoutPausing)
+            {
+              'type': '@Isolate',
+              'fixedId': true,
+              'id': 'isolates/lost',
+              'name': 'lost',
+              'number': '9',
+              'isolateGroupId': 'isolateGroups/lost',
+            },
+          isoMain,
+        ];
+        if (exitWithoutPausing) {
+          ws.add(
+            jsonEncode({
+              'jsonrpc': '2.0',
+              'method': 'streamNotify',
+              'params': {
+                'streamId': 'Isolate',
+                'event': {
+                  'type': 'Event',
+                  'kind': 'IsolateExit',
+                  'isolate': {
+                    'type': '@Isolate',
+                    'fixedId': true,
+                    'id': 'isolates/lost',
+                    'name': 'lost',
+                    'number': '9',
+                    'isolateGroupId': 'isolateGroups/lost',
+                  },
+                },
+              },
+            }),
+          );
+        }
+        if (emitStreamedSuiteAfterGetVm) {
+          scheduleMicrotask(() {
+            final Map<String, Object> helper = {
+              'type': '@Isolate',
+              'fixedId': true,
+              'id': 'isolates/helper',
+              'name': 'helper',
+              'number': '10',
+              'isolateGroupId': 'isolateGroups/1',
+            };
+            final Map<String, Object> suite = {
+              'type': '@Isolate',
+              'fixedId': true,
+              'id': 'isolates/suite',
+              'name': 'test_suite:suite.dart',
+              'number': '11',
+              'isolateGroupId': 'isolateGroups/suite',
+            };
+            void sendEvent(
+              String stream,
+              String kind,
+              Map<String, Object> iso,
+            ) {
+              ws.add(
+                jsonEncode({
+                  'jsonrpc': '2.0',
+                  'method': 'streamNotify',
+                  'params': {
+                    'streamId': stream,
+                    'event': {'type': 'Event', 'kind': kind, 'isolate': iso},
+                  },
+                }),
+              );
+            }
+
+            sendEvent('Isolate', 'IsolateStart', helper);
+            sendEvent('Isolate', 'IsolateStart', suite);
+            sendEvent('Debug', 'PauseExit', helper);
+            sendEvent('Debug', 'PauseExit', suite);
+            sendEvent('Debug', 'PauseExit', isoMain);
+          });
+        }
+        return {'type': 'VM', 'name': 'vm', 'isolates': isolates};
+      case 'streamListen':
+        return {'type': 'Success'};
+      case 'getIsolate':
+        final isoId = params['isolateId'] as String;
+        final Map<String, Object> ref = switch (isoId) {
+          'isolates/2' => isoSiblingSameGroup,
+          'isolates/3' => isoGroup2,
+          _ => isoMain,
+        };
+        final bool paused =
+            !emitStreamedSuiteAfterGetVm || isoId != 'isolates/1';
+        return {
+          'type': 'Isolate',
+          'id': isoId,
+          'name': ref['name'],
+          'number': ref['number'],
+          'isolateGroupId': ref['isolateGroupId'],
+          'pauseEvent': {
+            'type': 'Event',
+            'kind': isoId == 'isolates/lost' || !paused
+                ? 'Resume'
+                : 'PauseExit',
+            'isolate': ref,
+          },
+          'libraries': [libRef],
+        };
+      case 'resume':
+        if ((params['isolateId'] as String?) == 'isolates/1' &&
+            !resumed.isCompleted) {
+          resumed.complete();
+        }
+        return {'type': 'Success'};
+      case 'getSourceReport':
+        sourceReportIsolateIds.add(params['isolateId'] as String);
+        final scripts = <Map<String, Object>>[
+          scriptRef,
+          if (extraIgnoredScriptUri != null)
+            {
+              'type': '@Script',
+              'fixedId': true,
+              'id': 'scripts/ignored',
+              'uri': extraIgnoredScriptUri!,
+            },
+        ];
+        final ranges = <Map<String, Object>>[
+          {
+            'scriptIndex': 0,
+            'startPos': 0,
+            'endPos': 1000,
+            'compiled': true,
+            'coverage': {
+              'hits': [10, 30],
+              'misses': [11, 12],
+            },
+            'branchCoverage': {
+              'hits': [10],
+              'misses': [11],
+            },
+          },
+          if (extraIgnoredScriptUri != null)
+            {
+              'scriptIndex': 1,
+              'startPos': 0,
+              'endPos': 100,
+              'compiled': true,
+              'coverage': {
+                'hits': [1],
+                'misses': const <int>[],
+              },
+            },
+        ];
+        return {'type': 'SourceReport', 'scripts': scripts, 'ranges': ranges};
+      case 'getObject':
+        if (sentinelIsolateId != null &&
+            params['isolateId'] == sentinelIsolateId) {
+          return {
+            'type': 'Sentinel',
+            'kind': 'Collected',
+            'valueAsString': '<collected>',
+          };
+        }
+        final objectId = params['objectId'] as String;
+        getObjectCalls++;
+        objectIds.add(objectId);
+        objectIsolateIds.add(params['isolateId'] as String);
+        if (objectId == 'scripts/0') {
+          final table = <List<int>>[];
+          for (var c = 0; c < classCount; c++) {
+            for (var f = 0; f < funcsPerClass; f++) {
+              final int line = 10 + c * funcsPerClass + f;
+              final int token = 10 + c * funcsPerClass + f;
+              table.add([line, token, 1]);
+            }
+          }
+          return {
+            'type': 'Script',
+            'fixedId': true,
+            'id': 'scripts/0',
+            'uri': scriptUri,
+            'library': libRef,
+            'tokenPosTable': table,
+          };
+        }
+        if (objectId == 'libraries/0') {
+          return {
+            'type': 'Library',
+            'fixedId': true,
+            'id': 'libraries/0',
+            'name': 'pkg',
+            'uri': scriptUri,
+            'dependencies': const <Object>[],
+            'scripts': [scriptRef],
+            'variables': const <Object>[],
+            'functions': const <Object>[],
+            'classes': [
+              for (var c = 0; c < classCount; c++)
+                {
+                  'type': '@Class',
+                  'fixedId': true,
+                  'id': 'classes/$c',
+                  'name': 'C$c',
+                  'library': libRef,
+                },
+            ],
+          };
+        }
+        if (objectId.startsWith('classes/')) {
+          final int c = int.parse(objectId.substring('classes/'.length));
+          final Map<String, Object> classRef = {
+            'type': '@Class',
+            'fixedId': true,
+            'id': objectId,
+            if (!omitOwnerNameOnFuncRef) 'name': 'C$c',
+            'library': libRef,
+          };
+          return {
+            'type': 'Class',
+            'fixedId': true,
+            'id': objectId,
+            'name': 'C$c',
+            'library': libRef,
+            'functions': [
+              for (var f = 0; f < funcsPerClass; f++)
+                _funcJson(c, f, classRef, scriptRef),
+            ],
+          };
+        }
+        if (objectId.startsWith('funcs/')) {
+          final List<String> parts = objectId
+              .substring('funcs/'.length)
+              .split('_');
+          final int c = int.parse(parts[0]);
+          final int f = int.parse(parts[1]);
+          final Map<String, Object> classRef = {
+            'type': '@Class',
+            'fixedId': true,
+            'id': 'classes/$c',
+            'name': 'C$c',
+            'library': libRef,
+          };
+          return _funcJson(c, f, classRef, scriptRef, isFull: true);
+        }
+        throw StateError('unexpected objectId: $objectId');
+      default:
+        throw StateError('unexpected method: $method');
+    }
+  }
+
+  Map<String, dynamic> _funcJson(
+    int c,
+    int f,
+    Map<String, dynamic> classRef,
+    Map<String, dynamic> scriptRef, {
+    bool isFull = false,
+  }) {
+    final int line = 10 + c * funcsPerClass + f;
+    final bool skipLoc =
+        !isFull && omitLocationOnFirstFuncRef && c == 0 && f == 0;
+    final bool skipLine =
+        !isFull && omitLineOnSecondFuncRef && c == 0 && f == 1;
+    final funcScriptRef = omitScriptUriOnFuncRef
+        ? <String, dynamic>{
+            'type': '@Script',
+            'fixedId': true,
+            'id': 'scripts/0',
+          }
+        : scriptRef;
+    return {
+      'type': isFull ? 'Function' : '@Function',
+      'fixedId': true,
+      'id': 'funcs/${c}_$f',
+      'name': 'm$f',
+      'owner': classRef,
+      'static': false,
+      'const': false,
+      'implicit': false,
+      'abstract': false,
+      'isGetter': false,
+      'isSetter': false,
+      if (!skipLoc)
+        'location': {
+          'type': 'SourceLocation',
+          'script': funcScriptRef,
+          'tokenPos': line,
+          if (!skipLine) 'line': line,
+        },
+    };
+  }
 }

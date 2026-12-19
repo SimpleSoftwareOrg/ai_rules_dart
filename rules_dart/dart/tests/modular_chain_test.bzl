@@ -1,9 +1,11 @@
 """A three-library chain stays modular and links every module.
 
 Each level of a `dart_library` chain compiles its own sources into a module
-against a package config naming the whole closure. The test pins that shape:
-every level provides a modular kernel and the entry's link consumes all three
-module directories, in dependency order.
+against a package config naming its own and direct packages when
+`dart_layering_check` runs, and the whole closure otherwise (and for
+external-repository libraries or modules compiled with dependency sources).
+The test pins that shape: every level provides a modular kernel and the
+entry's link consumes all three module directories, in dependency order.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
@@ -31,7 +33,9 @@ def _chain_no_config_action_test_impl(ctx):
     records = [argv[i + 1] for i in range(len(argv) - 1) if argv[i] == "--record"]
     names = [r.split("|")[0] for r in records]
     for want in ctx.attr.want_packages:
-        asserts.true(env, want in names, "the module worker request names package %s" % want)
+        asserts.true(env, want in names, "the module worker request names package %s (got %s)" % (want, names))
+    for forbid in ctx.attr.forbid_packages:
+        asserts.false(env, forbid in names, "the module worker request omits transitive package %s (got %s)" % (forbid, names))
     asserts.true(env, "--packages-file" in argv, "the module worker request names the config it writes")
     outputs = [f.basename for f in kernel_actions[0].outputs.to_list()]
     asserts.true(
@@ -41,9 +45,20 @@ def _chain_no_config_action_test_impl(ctx):
     )
     return analysistest.end(env)
 
+_RECORD_ATTRS = {
+    "want_packages": attr.string_list(),
+    "forbid_packages": attr.string_list(),
+}
+
 _chain_no_config_action_test = analysistest.make(
     _chain_no_config_action_test_impl,
-    attrs = {"want_packages": attr.string_list()},
+    attrs = _RECORD_ATTRS,
+)
+
+_chain_no_layering_records_test = analysistest.make(
+    _chain_no_config_action_test_impl,
+    attrs = _RECORD_ATTRS,
+    config_settings = {"//command_line_option:features": ["-dart_layering_check"]},
 )
 
 def _chain_link_test_impl(ctx):
@@ -84,23 +99,53 @@ def modular_chain_test_suite(name):
         target_under_test = "//dart/tests/modular_chain_fixture/chain_app:chain_app",
         size = "small",
     )
-    for level, want in {
-        "leaf": ["chain_leaf"],
-        "mid": ["chain_mid", "chain_leaf"],
-        "top": ["chain_top", "chain_mid", "chain_leaf"],
+    for level, spec in {
+        "leaf": (["chain_leaf"], ["chain_mid", "chain_top"]),
+        "mid": (["chain_mid", "chain_leaf"], ["chain_top"]),
+        "top": (["chain_top", "chain_mid"], ["chain_leaf"]),
     }.items():
+        want, forbid = spec
         _chain_no_config_action_test(
             name = name + "_" + level + "_no_config_action_test",
             target_under_test = "//dart/tests/modular_chain_fixture/chain_%s:chain_%s" % (level, level),
             want_packages = want,
+            forbid_packages = forbid,
             size = "small",
         )
+    _chain_no_layering_records_test(
+        name = name + "_top_no_layering_full_closure_test",
+        target_under_test = "//dart/tests/modular_chain_fixture/chain_top:chain_top",
+        want_packages = ["chain_top", "chain_mid", "chain_leaf"],
+        size = "small",
+    )
+    _chain_no_config_action_test(
+        name = name + "_facade_direct_records_test",
+        target_under_test = "//dart/tests/modular_chain_fixture/chain_top:chain_top_via_facade",
+        want_packages = ["chain_top", "chain_mid", "chain_leaf"],
+        size = "small",
+    )
+    _chain_no_config_action_test(
+        name = name + "_cycle_dep_srcs_full_closure_test",
+        target_under_test = "//dart/tests/modular_chain_fixture/chain_cycle_consumer:chain_cycle_consumer",
+        want_packages = ["chain_cycle_consumer", "pkg_a", "pkg_b", "pkg_leaf"],
+        size = "small",
+    )
+    _chain_no_config_action_test(
+        name = name + "_external_repo_full_closure_test",
+        target_under_test = "@ext_pub_deps//:dart_style",
+        want_packages = ["dart_style", "analyzer", "meta", "crypto"],
+        size = "small",
+    )
     native.test_suite(
         name = name,
         tests = [
             ":" + name + "_leaf_no_config_action_test",
             ":" + name + "_mid_no_config_action_test",
             ":" + name + "_top_no_config_action_test",
+            ":" + name + "_top_no_layering_full_closure_test",
+            ":" + name + "_facade_direct_records_test",
+            ":" + name + "_cycle_dep_srcs_full_closure_test",
+            ":" + name + "_external_repo_full_closure_test",
             ":" + name + "_leaf_test",
             ":" + name + "_mid_test",
             ":" + name + "_top_test",

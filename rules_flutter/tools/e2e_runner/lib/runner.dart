@@ -55,7 +55,9 @@ class E2eRunnerOptions {
     this.commandFilter,
     this.anyOs = false,
     this.hostOs,
+    this.beforeCommands,
     this.runtime = _defaultRuntimeConfig,
+    this.onStepFailure,
   });
 
   /// Source e2e workspace directory to stage and run.
@@ -82,6 +84,17 @@ class E2eRunnerOptions {
 
   /// Environment, scratch parent, platform, and output stream overrides.
   final RunnerRuntimeConfig runtime;
+
+  /// Optional setup callback invoked with the staged workspace path after
+  /// staging completes and before any `e2e.yaml` commands execute (so generated
+  /// path references such as `flutter pub get` stay inside the workspace).
+  final Future<void> Function(String stagedWorkspace)? beforeCommands;
+
+  /// Called for each command whose outcome is not the expected one, with the
+  /// error and that command's own output (stdout, then stderr); the run then
+  /// goes on with the next command. When null, the first such command ends
+  /// the run with the error.
+  final void Function(E2eRunnerException error, String output)? onStepFailure;
 
   /// Base process environment (defaults to [Platform.environment]).
   Map<String, String>? get environment => runtime.environment;
@@ -124,7 +137,11 @@ class _RunState {
     required this.paths,
     required this.childEnv,
     required this.windowsMode,
+    this.kept = false,
   });
+
+  /// Whether the output base is kept between runs (`E2E_KEEP_ROOT`).
+  final bool kept;
 
   final E2eRunnerOptions options;
   final E2eSpec spec;
@@ -268,9 +285,39 @@ List<String> _windowsCandidateExtensions(Map<String, String> env) {
   return result;
 }
 
+/// A kept folder of a workspace and the lock that makes it this run's.
+typedef _Kept = ({String dir, RandomAccessFile lock});
+
+/// The kept folder of [workspace] under `E2E_KEEP_ROOT` in [env], locked for
+/// this run, or null: when the variable is unset (CI), or when another run
+/// holds the folder (then this run stages from nothing, as without it).
+_Kept? _keptFolder(Map<String, String> env, String workspace) {
+  final String? root = env['E2E_KEEP_ROOT'];
+  if (root == null || root.isEmpty) return null;
+  final String dir = keptDirFor(root, workspace);
+  Directory(dir).createSync(recursive: true);
+  final RandomAccessFile lock = File(
+    p.join(dir, '.lock'),
+  ).openSync(mode: FileMode.append);
+  try {
+    lock.lockSync();
+  } on FileSystemException {
+    lock.closeSync();
+    stderr.writeln('e2e_runner: $dir is in use; staging from nothing');
+    return null;
+  }
+  return (dir: dir, lock: lock);
+}
+
 /// Stages the workspace in [options] into an isolated scratch directory, runs
 /// all commands in its `e2e.yaml` against a dedicated `--output_base`, and runs
 /// `bazel shutdown` on that `--output_base` on every exit path.
+///
+/// With `E2E_KEEP_ROOT` set (a warm lane on a machine of its own), the staged
+/// copy and the output base stay in a folder per workspace under it: the copy
+/// is staged from nothing as always, then only the files that differ are
+/// written into the kept one, so Bazel's caches in the kept output base serve
+/// what did not change.
 Future<void> runE2e(E2eRunnerOptions options) async {
   final Map<String, String> baseEnv =
       options.environment ?? Platform.environment;
@@ -279,8 +326,10 @@ Future<void> runE2e(E2eRunnerOptions options) async {
     options.tempParent,
     baseEnv,
   ).createTempSync('e2e_');
-  final String stagedWorkspace = p.join(scratchRoot.path, 'ws');
-  final String outputBase = p.join(scratchRoot.path, 'ob');
+  final _Kept? kept = _keptFolder(baseEnv, options.workspacePath);
+  final String home = kept?.dir ?? scratchRoot.path;
+  final String stagedWorkspace = p.join(home, 'ws');
+  final String outputBase = p.join(home, 'ob');
   final String bepDir = p.join(scratchRoot.path, 'bep');
   Directory(outputBase).createSync(recursive: true);
   Directory(bepDir).createSync(recursive: true);
@@ -289,11 +338,16 @@ Future<void> runE2e(E2eRunnerOptions options) async {
   try {
     final String specFile =
         options.specPath ?? p.join(options.workspacePath, 'e2e.yaml');
+    final String fresh = kept == null
+        ? stagedWorkspace
+        : p.join(scratchRoot.path, 'ws');
     stageWorkspace(
       sourceWorkspace: options.workspacePath,
-      stagedWorkspace: stagedWorkspace,
+      stagedWorkspace: fresh,
       context: (specPath: specFile, commandName: '<spec>'),
     );
+    if (kept != null) syncTree(fresh, stagedWorkspace);
+    await options.beforeCommands?.call(stagedWorkspace);
     final E2eSpec spec = loadE2eSpec(specFile);
     final state = _RunState(
       options: options,
@@ -305,6 +359,7 @@ Future<void> runE2e(E2eRunnerOptions options) async {
       ),
       childEnv: childEnv,
       windowsMode: win,
+      kept: kept != null,
     );
     final String host = options.hostOs ?? Platform.operatingSystem;
     for (final int i in _selectCommandIndices(spec, options.commandFilter)) {
@@ -328,6 +383,7 @@ Future<void> runE2e(E2eRunnerOptions options) async {
       isWindows: win,
     );
     deleteScratchTree(scratchRoot);
+    kept?.lock.closeSync();
   }
 }
 
@@ -401,6 +457,9 @@ Future<void> _executeStep(_RunState state, {required int index}) async {
       context: ctx,
     );
   }
+  // A kept output base still holds earlier runs' test logs: a command whose
+  // event log names none must not be judged by them.
+  if (state.kept) clearTestLogs(state.outputBase);
   final _PreparedCommand prepared = _prepareBazelArgs(
     cmd.tokens,
     outputBase: state.outputBase,
@@ -415,13 +474,20 @@ Future<void> _executeStep(_RunState state, {required int index}) async {
     prepared.args,
     ctx,
   );
-  _verifyCommandOutcome(
-    state: state,
-    command: cmd,
-    prepared: prepared,
-    output: output,
-    context: ctx,
-  );
+  try {
+    _verifyCommandOutcome(
+      state: state,
+      command: cmd,
+      prepared: prepared,
+      output: output,
+      context: ctx,
+    );
+  } on E2eRunnerException catch (error) {
+    final void Function(E2eRunnerException, String)? onFailure =
+        state.options.onStepFailure;
+    if (onFailure == null) rethrow;
+    onFailure(error, '${output.stdout}\n${output.stderr}');
+  }
 }
 
 _PreparedCommand _prepareBazelArgs(
@@ -747,7 +813,7 @@ void deleteScratchTree(Directory scratchRoot) {
     return;
   }
   try {
-    _makeTreeWritable(scratchRoot);
+    makeTreeWritable(scratchRoot);
     scratchRoot.deleteSync(recursive: true);
   } on FileSystemException catch (e) {
     stderr.writeln(
@@ -758,28 +824,6 @@ void deleteScratchTree(Directory scratchRoot) {
     stderr.writeln(
       'warning: e2e_runner could not delete scratch tree '
       '${scratchRoot.path}: $e',
-    );
-  }
-}
-
-/// Adds owner read, write and search permission to every entry under [root]
-/// (and [root] itself) so it can be deleted. `chmod -R` and `attrib /S /D` do
-/// not follow symlinks.
-void _makeTreeWritable(Directory root) {
-  final ProcessResult result = Platform.isWindows
-      ? Process.runSync('cmd', <String>[
-          '/c',
-          'attrib',
-          '-r',
-          p.join(root.path, '*'),
-          '/s',
-          '/d',
-        ])
-      : Process.runSync('chmod', <String>['-R', 'u+rwx', root.path]);
-  if (result.exitCode != 0) {
-    stderr.writeln(
-      'warning: e2e_runner could not make ${root.path} writable '
-      '(exit ${result.exitCode}): ${result.stderr}',
     );
   }
 }

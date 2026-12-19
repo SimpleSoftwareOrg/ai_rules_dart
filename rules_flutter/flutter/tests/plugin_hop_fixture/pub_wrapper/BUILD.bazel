@@ -12,3 +12,8 @@ dart_library(
     visibility = ["//flutter/tests:__subpackages__"],
     deps = ["//flutter/tests/plugin_hop_fixture/plugin"],
 )
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

@@ -1,5 +1,5 @@
 {
-  "caps": {"linux": 60, "macos": 20},
+  "caps": {"linux": 120, "macos": 20},
   "runs_on": {
     "agent-run.yaml#run": ["linux", "macos", "self"],
     "dart-full.yaml#test-macos": ["macos", "self"],

@@ -32,6 +32,7 @@ def _expect_outputs(env, target, stem):
     )
     for group, ext in _OUTPUT_GROUPS.items():
         env.expect.that_target(target).output_group(group).contains_exactly([_OUTPUT_DIR + stem + ext])
+    env.expect.that_target(target).output_group("web_dir").contains_exactly([_OUTPUT_DIR + stem + ".web"])
 
 def _expect_compile_flags(action):
     """Asserts the arguments that make the compile a WebAssembly one under the staged root."""
@@ -53,6 +54,8 @@ def _dart_wasm_binary_test(env, target):
     action = action_of(env, target, "DartCompileWeb")
     _expect_compile_flags(action)
     expect_inputs(action, ["*dart/tests/bin/direct_main.dart", "*bin/dart", "*web_compile_runner*"])
+    copy_action = action_of(env, target, "DartCopyWebOutputs")
+    expect_inputs(copy_action, ["*dart_wasm_binary_direct_subject.web", "*web_compile_runner*"])
 
 def dart_wasm_binary_direct_test_suite(name):
     """Declares the direct test of `dart_wasm_binary`.

@@ -15,6 +15,7 @@ import 'dart:io';
 
 import 'package:runfiles/runfiles.dart';
 
+import 'android_emulator_boot.dart';
 import 'flutter_drive_common.dart';
 import 'flutter_drive_ios.dart';
 import 'flutter_integration_test_android.dart';
@@ -36,6 +37,7 @@ class DriveConfig {
     required this.runtime,
     required this.driver,
     required this.tmp,
+    this.snapshotDir,
     this.kvmPath = '/dev/kvm',
     this.budgetScale = 1.0,
   });
@@ -45,6 +47,10 @@ class DriveConfig {
     String requiredValue(String key) => requiredEnv(env, key);
 
     final DriverCommand command = driverCommandFromEnv(env, r);
+    final String? snapshotKey = env['FLUTTER_DRIVE_ANDROID_SNAPSHOT'];
+    final String? snapshotDir = (snapshotKey == null || snapshotKey.isEmpty)
+        ? null
+        : r.rlocation(snapshotKey);
     return DriveConfig(
       apk: r.rlocation(requiredValue('FLUTTER_DRIVE_ANDROID_APK')),
       package: requiredValue('FLUTTER_DRIVE_ANDROID_PACKAGE'),
@@ -54,6 +60,7 @@ class DriveConfig {
       ),
       driver: command,
       tmp: env['TEST_TMPDIR'] ?? Directory.systemTemp.path,
+      snapshotDir: snapshotDir,
     );
   }
 
@@ -71,6 +78,9 @@ class DriveConfig {
 
   /// Scratch parent directory.
   final String tmp;
+
+  /// Optional pre-saved AVD snapshot directory for fast boot.
+  final String? snapshotDir;
 
   /// Device node whose read/write access gates the emulator boot.
   final String kvmPath;
@@ -92,42 +102,20 @@ class DriveSession {
   /// The run's inputs.
   final DriveConfig config;
 
-  late Map<String, String> _env;
-  late String _serial;
-  Directory? _scratch;
-  Process? _emulator;
+  AndroidEmulatorSession? _bootSession;
   Process? _logcat;
   int? _hostPort;
-  bool _disposed = false;
-
-  Future<ProcessResult> _adb(
-    List<String> args, {
-    Duration timeout = const Duration(seconds: 30),
-  }) async {
-    final Process p = await Process.start(
-      config.runtime.adb,
-      args,
-      environment: _env,
-      includeParentEnvironment: false,
-    );
-    final Future<String> out = p.stdout.transform(utf8.decoder).join();
-    final Future<String> err = p.stderr.transform(utf8.decoder).join();
-    final int code = await p.exitCode.timeout(
-      timeout,
-      onTimeout: () {
-        p.kill(ProcessSignal.sigkill);
-        return -1;
-      },
-    );
-    return ProcessResult(p.pid, code, await out, await err);
-  }
 
   Future<ProcessResult> _adbOrThrow(
     List<String> args, {
     Duration? timeout,
   }) async {
-    final ProcessResult r = await _adb(
-      <String>['-s', _serial, ...args],
+    final AndroidEmulatorSession? session = _bootSession;
+    if (session == null) {
+      throw StateError('DriveSession.boot() must run before adb commands.');
+    }
+    final ProcessResult r = await session.runAdb(
+      args,
       timeout: timeout ?? const Duration(seconds: 30),
     );
     if (r.exitCode != 0) {
@@ -141,79 +129,51 @@ class DriveSession {
 
   /// Boots the emulator and waits for it to finish booting.
   Future<void> boot() async {
-    verifyKvmAvailable(config.kvmPath);
-    final String sdkRoot = File(config.runtime.emulator).parent.parent.path;
-    final scratch = Directory(
-      '${config.tmp}/drive_${pid}_${DateTime.now().microsecondsSinceEpoch}',
-    )..createSync(recursive: true);
-    _scratch = scratch;
-    final avdHome = Directory('${scratch.path}/.android/avd')
-      ..createSync(recursive: true);
-    final avdDir = Directory('${avdHome.path}/test.avd')
-      ..createSync(recursive: true);
-    for (final d in <String>['.config', '.cache', 'xdg-runtime']) {
-      Directory('${scratch.path}/$d').createSync(recursive: true);
-    }
-    File('${avdHome.path}/test.ini')
-        .writeAsStringSync(buildAndroidAvdIniContent(avdDir: avdDir.path));
-    File('${avdDir.path}/config.ini')
-        .writeAsStringSync(buildAndroidAvdConfigContent());
-    final ({int adbPort, int adbServerPort, int consolePort}) ports =
-        await allocateAndroidEmulatorPorts();
-    _env = buildAndroidRuntimeEnvironment(
-      sdkRoot: sdkRoot,
-      sysrootDir: '${Directory(sdkRoot).parent.path}/sysroot',
-      scratchDir: scratch.path,
-      avdHomeDir: avdHome.path,
-      adbServerPort: ports.adbServerPort,
+    final bootSession = AndroidEmulatorSession(
+      emulatorBinary: config.runtime.emulator,
+      adbBinary: config.runtime.adb,
+      baseTempDir: config.tmp,
+      scratchPrefix: 'drive',
+      kvmPath: config.kvmPath,
+      snapshotDir: config.snapshotDir,
       forwarding: EnvForwarding(tz: Platform.environment['TZ']),
+      avdIniBuilder: buildAndroidAvdIniContent,
+      avdConfigBuilder: buildAndroidAvdConfigContent,
+      runtimeEnvBuilder: buildAndroidRuntimeEnvironment,
+      portAllocator: allocateAndroidEmulatorPorts,
     );
-    _serial = 'emulator-${ports.consolePort}';
+    _bootSession = bootSession;
+    await bootSession.prepare(verifyKvm: verifyKvmAvailable);
     await runStep(
       'start adb server',
       config.budget(const Duration(seconds: 30)),
-      () async {
-        await _adb(const <String>['start-server']);
-      },
+      bootSession.startAdbServer,
     );
-    _emulator = await Process.start(
-      config.runtime.emulator,
-      buildAndroidEmulatorArguments(
-        avdName: 'test',
-        consolePort: ports.consolePort,
-        adbPort: ports.adbPort,
-      ),
-      workingDirectory: scratch.path,
-      environment: _env,
-      includeParentEnvironment: false,
-    );
-    unawaited(_emulator!.stdout.drain<void>());
-    unawaited(_emulator!.stderr.drain<void>());
-    await runStep(
-      'emulator boot',
-      config.budget(const Duration(seconds: 180)),
-      _waitBooted,
-    );
-  }
-
-  Future<void> _waitBooted() async {
-    while (!_disposed) {
-      final ProcessResult r = await _adb(<String>[
-        '-s',
-        _serial,
-        'shell',
-        'getprop',
-        'sys.boot_completed',
-      ]);
-      if (r.exitCode == 0 && '${r.stdout}'.trim() == '1') return;
-      await Future<void>.delayed(const Duration(milliseconds: 500));
+    final Duration bootBudget = config.budget(const Duration(seconds: 180));
+    try {
+      final Duration took = await runStep(
+        'emulator boot',
+        bootBudget,
+        () => bootSession.boot(
+          bootTimeout: bootBudget + const Duration(seconds: 30),
+          snapshotBootTimeout: config.budget(defaultSnapshotBootTimeout),
+        ),
+      );
+      stderr.writeln(
+        'flutter_drive_test: Android emulator booted in ${took.inSeconds} s'
+        '${bootSession.bootedFromSnapshot ? ' (snapshot)' : ''}',
+      );
+    } on StepTimeout {
+      final String logs = bootSession.bootLogBlock();
+      if (logs.isNotEmpty) {
+        stderr.writeln('flutter_drive_test: emulator output:\n$logs');
+      }
+      rethrow;
     }
   }
 
   Future<String> _resolveComponent() async {
-    final ProcessResult r = await _adb(<String>[
-      '-s',
-      _serial,
+    final ProcessResult r = await _bootSession!.runAdb(<String>[
       'shell',
       'cmd',
       'package',
@@ -241,7 +201,7 @@ class DriveSession {
       config.runtime.adb,
       <String>[
         '-s',
-        _serial,
+        serial,
         'logcat',
         '-v',
         'raw',
@@ -249,7 +209,7 @@ class DriveSession {
         'DartVM:V',
         '*:S',
       ],
-      environment: _env,
+      environment: _bootSession!.runtimeEnv,
       includeParentEnvironment: false,
     );
     _logcat = logcat;
@@ -317,24 +277,20 @@ class DriveSession {
 
   /// Removes the forward, stops the app and the emulator, drops the scratch.
   Future<void> dispose() async {
-    _disposed = true;
+    final AndroidEmulatorSession? bootSession = _bootSession;
     final int? hostPort = _hostPort;
-    if (hostPort != null) {
+    if (bootSession != null && hostPort != null) {
       await teardownQuietly(() async {
-        await _adb(<String>[
-          '-s',
-          _serial,
+        await bootSession.runAdb(<String>[
           'forward',
           '--remove',
           'tcp:$hostPort',
         ]);
       });
     }
-    if (_emulator != null) {
+    if (bootSession != null && bootSession.emulatorProcess != null) {
       await teardownQuietly(() async {
-        await _adb(<String>[
-          '-s',
-          _serial,
+        await bootSession.runAdb(<String>[
           'shell',
           'am',
           'force-stop',
@@ -343,36 +299,17 @@ class DriveSession {
       });
     }
     _logcat?.kill(ProcessSignal.sigkill);
-    _emulator?.kill(ProcessSignal.sigkill);
-    await teardownQuietly(() async {
-      await _emulator?.exitCode.timeout(
-        const Duration(seconds: 5),
-        onTimeout: () {
-          stderr.writeln(
-            'flutter_drive_test: teardown step "emulator exit" did not finish '
-            'in 5s; continuing',
-          );
-          return 0;
-        },
-      );
-    });
-    await teardownQuietly(() async {
-      await _adb(
-        const <String>['kill-server'],
-        timeout: const Duration(seconds: 3),
-      );
-    });
-    final Directory? dir = _scratch;
-    if (dir != null && dir.existsSync()) {
-      cleanupQuietly(() => dir.deleteSync(recursive: true));
+    _bootSession = null;
+    if (bootSession != null) {
+      await bootSession.dispose();
     }
   }
 
   /// The serial of the emulator the app runs on.
-  String get serial => _serial;
+  String get serial => _bootSession?.serial ?? '';
 
   /// The session scratch directory, or [DriveConfig.tmp] before boot.
-  String get scratchPath => _scratch?.path ?? config.tmp;
+  String get scratchPath => _bootSession?.scratchDir?.path ?? config.tmp;
 }
 
 /// Runs the driver on the host against [uri]; returns its exit code.

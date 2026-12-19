@@ -1,0 +1,11 @@
+schema: mivr-e2e-spec/1
+commands:
+  # Build first, so that the emulator (about 3 GB) boots after the build's workers have exited.
+  - name: build
+    run: bazel build //... --worker_quit_after_build
+  # The debug and release APKs' checks, the widget test and the tools' test on plugin 8.12.0's
+  # libraries; on Linux also the debug app installed and run on the emulator (`//:app_test`, which
+  # needs /dev/kvm).
+  - name: test
+    run: bazel test //... --test_output=errors
+    min_tests_executed: 5

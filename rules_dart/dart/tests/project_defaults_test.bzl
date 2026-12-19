@@ -1,10 +1,11 @@
 """Analysis tests of what the macros of `//dart:defs.bzl` default for a project's targets."""
 
-load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
+load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
+load("//dart/private:project_defaults.bzl", "project_identity_error")
 
 _AttrsInfo = provider(
     doc = "The attributes the macro passed to the rule.",
-    fields = ["language_version", "package_name", "identity_from_pubspec", "pubspec", "data"],
+    fields = ["language_version", "package_name", "identity_from_pubspec", "has_public_identity_from_pubspec", "pubspec", "data"],
 )
 
 def _attrs_aspect_impl(_target, ctx):
@@ -13,7 +14,8 @@ def _attrs_aspect_impl(_target, ctx):
     return [_AttrsInfo(
         language_version = attr.language_version,
         package_name = attr.package_name,
-        identity_from_pubspec = getattr(attr, "identity_from_pubspec", None),
+        identity_from_pubspec = getattr(attr, "_identity_from_pubspec", False),
+        has_public_identity_from_pubspec = hasattr(attr, "identity_from_pubspec"),
         pubspec = str(pubspec.label) if pubspec else None,
         data = [str(d.label) for d in getattr(attr, "data", [])],
     )]
@@ -23,6 +25,7 @@ _attrs_aspect = aspect(implementation = _attrs_aspect_impl)
 def _project_defaults_test_impl(ctx):
     env = analysistest.begin(ctx)
     got = analysistest.target_under_test(env)[_AttrsInfo]
+    asserts.false(env, got.has_public_identity_from_pubspec, "public rule must not expose identity_from_pubspec")
     asserts.equals(env, ctx.attr.language_version, got.language_version, "language_version")
     asserts.equals(env, ctx.attr.package_name, got.package_name, "package_name")
     if ctx.attr.identity_from_pubspec != "":
@@ -56,3 +59,13 @@ project_defaults_refused_test = analysistest.make(
     attrs = {"message": attr.string(mandatory = True)},
     expect_failure = True,
 )
+
+def _rejects_identity_from_pubspec_test_impl(ctx):
+    env = unittest.begin(ctx)
+    asserts.equals(env, None, project_identity_error({}))
+    for val in (True, False, None):
+        err = project_identity_error({"identity_from_pubspec": val})
+        asserts.true(env, err != None and "identity_from_pubspec" in err, "expected error for %r, got %r" % (val, err))
+    return unittest.end(env)
+
+rejects_identity_from_pubspec_test = unittest.make(_rejects_identity_from_pubspec_test_impl)

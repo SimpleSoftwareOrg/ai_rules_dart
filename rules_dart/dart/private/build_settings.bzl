@@ -300,6 +300,99 @@ native_defines_reset = transition(
     outputs = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING],
 )
 
+def _read_env_impl(settings, attr):
+    defines = settings[EXECUTABLE_DEFINES_SETTING]
+    if defines and "*" not in attr.env_keys and str(settings[EXECUTABLE_DEFINES_FILE_SETTING]) == _NO_DEFINES_FILE:
+        allowed = {k: True for k in attr.env_keys}
+        defines = canonical_dart_defines([d for d in defines if d.partition("=")[0] in allowed])
+    return {
+        EXECUTABLE_DEFINES_SETTING: defines,
+        EXECUTABLE_DEFINES_FILE_SETTING: settings[EXECUTABLE_DEFINES_FILE_SETTING],
+    }
+
+# The incoming transition of a library: out of the executable's environment it
+# keeps the keys the library's closure reads, so a library that reads none of an
+# executable's defines is the same configured target for every executable.
+# `env_keys` must hold the keys of every library below it so a program reaches
+# each library in one configuration whichever path leads there. A defines file's
+# keys are unknown at analysis, so with one the configuration stays untrimmed.
+read_env = transition(
+    implementation = _read_env_impl,
+    inputs = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING],
+    outputs = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING],
+)
+
+READ_ENV_ATTRS = {
+    "env_keys": attr.string_list(
+        doc = "Experimental. Dart environment keys (`String.fromEnvironment`, `int.fromEnvironment`, `bool.fromEnvironment`, `bool.hasEnvironment`) that this library and its transitive dependencies read; `\"*\"` (the default) means unknown and keeps every executable define. Generated pub spokes populate this automatically from a static scan of `lib/**/*.dart` closed over their dependencies. When `\"*\"` is omitted, `read_env` trims executable `defines` to only keys listed here, compilation fails if the module reads any other key, and analysis fails if a dependency's `env_keys` (or its `\"*\"`) are not all listed here.",
+        default = ["*"],
+    ),
+    "_allowlist_function_transition": attr.label(
+        doc = "Function-transition allowlist.",
+        default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
+    ),
+}
+
+DartEnvKeysInfo = provider(
+    doc = "The `env_keys` of a library: the Dart environment keys it and its dependencies read.",
+    fields = {"keys": "Sorted list of the keys, or `[\"*\"]` when they are not known."},
+)
+
+def env_keys_info(ctx, deps):
+    """Checks that `ctx.attr.env_keys` covers every key of `deps`, and returns this library's `DartEnvKeysInfo`.
+
+    `read_env` hands a library's dependencies the defines it kept, so a key a
+    dependency reads but the library does not list would arrive unset. A
+    dependency without a `DartEnvKeysInfo` counts as `"*"`.
+
+    Args:
+      ctx: The rule context of a library with `READ_ENV_ATTRS`.
+      deps: The library's Dart dependencies.
+
+    Returns:
+      The library's `DartEnvKeysInfo`.
+    """
+    own = ctx.attr.env_keys
+    if "*" in own:
+        return DartEnvKeysInfo(keys = ["*"])
+    for dep in deps:
+        keys = dep[DartEnvKeysInfo].keys if DartEnvKeysInfo in dep else ["*"]
+        missing = [key for key in keys if key not in own]
+        if "*" in missing:
+            fail(("%s: env_keys = %s, but the keys of its dependency %s are unknown (env_keys = [\"*\"]): " +
+                  "it could read a define that %s drops. Set env_keys = [\"*\"] on %s, " +
+                  "or declare the env_keys of %s.") %
+                 (ctx.label, json.encode(own), dep.label, ctx.label, ctx.label, dep.label))
+        if missing:
+            fail(("%s: env_keys = %s leaves out %s, which the env_keys of its dependency %s hold: " +
+                  "that dependency would read them unset. Add them to the env_keys of %s, " +
+                  "or narrow the env_keys of %s.") %
+                 (ctx.label, json.encode(own), json.encode(missing), dep.label, ctx.label, dep.label))
+    return DartEnvKeysInfo(keys = sorted(own))
+
+def merge_env_keys(own_keys, dep_key_lists = []):
+    """Returns the sorted union of `own_keys` and each list in `dep_key_lists`, or `["*"]` if any holds `"*"`.
+
+    Args:
+      own_keys: List of environment key strings (or `["*"]`) read by this package.
+      dep_key_lists: List of `env_keys` lists from direct dependencies.
+
+    Returns:
+      `["*"]` if `"*"` appears in `own_keys` or any dependency list, otherwise
+      the sorted deduplicated list of key strings.
+    """
+    merged = {}
+    for key in own_keys:
+        if key == "*":
+            return ["*"]
+        merged[key] = True
+    for dep_keys in dep_key_lists:
+        for key in dep_keys:
+            if key == "*":
+                return ["*"]
+            merged[key] = True
+    return sorted(merged.keys())
+
 _VM_PRODUCT_SETTING = str(Label("//dart/private:vm_product"))
 _IS_EXEC = "//command_line_option:is exec configuration"
 _TOOL_RESET_SETTINGS = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING, _VM_PRODUCT_SETTING]
@@ -380,3 +473,22 @@ def executable_dart_defines(ctx):
         defines = ctx.attr._executable_dart_defines[BuildSettingInfo].value,
         flagfile = ctx.attr._executable_dart_defines_file[DartDefinesInfo].flagfile,
     )
+
+LIBRARY_VM_MODULES_ATTR = {
+    "_library_vm_modules": attr.label(
+        doc = "The //dart:library_vm_modules build setting controlling eager VM module providers on dart_library.",
+        default = Label("//dart:library_vm_modules"),
+        providers = [BuildSettingInfo],
+    ),
+}
+
+def library_vm_modules_enabled(ctx):
+    """Whether `dart_library` should eagerly attach its own VM module providers.
+
+    Args:
+      ctx: The `dart_library` rule context carrying `LIBRARY_VM_MODULES_ATTR`.
+
+    Returns:
+      True when `//dart:library_vm_modules` is enabled (the default), False otherwise.
+    """
+    return ctx.attr._library_vm_modules[BuildSettingInfo].value

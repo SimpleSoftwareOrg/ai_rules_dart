@@ -4,9 +4,14 @@ load("@rules_dart//dart:providers.bzl", "DartInfo")
 load(
     "@rules_dart//dart:utils.bzl",
     "dart_info",
-    "dart_package_identity",
     "derive_lib_root",
     "derive_package_name",
+)
+
+# buildifier: disable=bzl-visibility
+load(
+    "@rules_dart//dart/internal:utils.bzl",
+    "dart_package_identity",
 )
 
 visibility("private")

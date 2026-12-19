@@ -1,0 +1,1 @@
+gazelle: dart: MODULE.bazel brings in several pub hubs (@app_deps, @tool_deps) and none is "pub_deps", so pub packages get one repository each (@path). Choose in the root BUILD file: `# gazelle:dart_pub_deps_repo <hub>` for the hub's labels (@<hub>//:path), or `# gazelle:dart_pub_deps_repo` set empty to keep @path.

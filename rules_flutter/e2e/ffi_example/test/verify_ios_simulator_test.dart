@@ -24,7 +24,7 @@
 /// rather than consuming the Bazel timeout as a bare `TIMEOUT`.
 ///
 /// Pass criteria: after launch the app writes
-/// `ffi_example_result add(3,4)=7 mul(3,4)=12 sqlite=HELLO` to
+/// `ffi_example_result add(3,4)=7 mul(3,4)=12 sqlite=HELLO sub(9,4)=5` to
 /// `tmp/ffi_result.txt` in its sandbox — written in main() only if all three
 /// calls succeeded via the bundled native libraries. The test reads the file
 /// back through `simctl get_app_container` (a deterministic signal that
@@ -41,7 +41,8 @@ import 'dart:convert';
 import 'dart:io';
 
 const _bundleId = 'com.example.ffi';
-const _marker = 'ffi_example_result add(3,4)=7 mul(3,4)=12 sqlite=HELLO';
+const _marker =
+    'ffi_example_result add(3,4)=7 mul(3,4)=12 sqlite=HELLO sub(9,4)=5';
 const _resultFile = 'tmp/ffi_result.txt';
 
 /// One step's own deadline, sized from a healthy cold CI runner (boot ~13 s,

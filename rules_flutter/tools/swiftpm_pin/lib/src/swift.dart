@@ -24,14 +24,59 @@ class Swift {
   /// The toolchain's version (`6.4.2`), from `swift --version`.
   Future<String> version() async {
     final String out = await _run(['--version'], null);
-    final RegExpMatch? m = RegExp(r'[Ss]wift version (\d+(?:\.\d+)*)')
-        .firstMatch(out);
-    if (m == null) {
+    final String? parsed = parseVersion(out);
+    if (parsed == null) {
       throw PinException(
         '`$executable --version` did not say "Swift version <x.y.z>":\n${_cut(out)}',
       );
     }
-    return m.group(1)!;
+    return parsed;
+  }
+
+  /// Runs `swift --version` when [executable] exists on the host.
+  ///
+  /// Returns `(version: '6.4.2', unavailable: null)` on success, `(version: null, unavailable: null)`
+  /// when [executable] cannot be started (for example Linux without Swift), or
+  /// `(version: null, unavailable: '<reason>')` when [executable] ran and failed.
+  Future<({String? version, String? unavailable})> probeVersion() async {
+    final ProcessResult r;
+    try {
+      r = await Process.run(
+        executable,
+        ['--version'],
+        environment: environment,
+        includeParentEnvironment: false,
+        stdoutEncoding: utf8,
+        stderrEncoding: utf8,
+      );
+    } on ProcessException {
+      return (version: null, unavailable: null);
+    }
+    final combined = '${r.stdout}\n${r.stderr}';
+    if (r.exitCode != 0) {
+      return (
+        version: null,
+        unavailable:
+            '`$executable --version` exited ${r.exitCode}: ${_cut(combined)}',
+      );
+    }
+    final String? parsed = parseVersion(combined);
+    if (parsed == null) {
+      return (
+        version: null,
+        unavailable:
+            '`$executable --version` did not say "Swift version <x.y.z>"',
+      );
+    }
+    return (version: parsed, unavailable: null);
+  }
+
+  /// Extracts `<x.y.z>` from `swift --version` output, or `null` when absent.
+  static String? parseVersion(String output) {
+    final RegExpMatch? m = RegExp(
+      r'[Ss]wift version (\d+(?:\.\d+)*)',
+    ).firstMatch(output);
+    return m?.group(1);
   }
 
   /// `swift package --package-path <dir> --scratch-path <scratch> <args>`; its standard output.

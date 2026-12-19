@@ -23,7 +23,11 @@ declare `toolchains = ["@rules_flutter//flutter:toolchain_type"] + FLUTTER_OPTIO
         "version": "str: The Flutter SDK version string (e.g. `3.47.7`).",
         "line": "struct: What this SDK's release line does differently, the entry of `FLUTTER_SDK_LINES` in `//flutter/private:sdk_lines.bzl` its version selects (`icon_tree_shaker`, `ddc_dart_sdk_js`, `assets_tool_api`, `test_bundle_native_assets_manifest`, `android_gradle_plugin`).",
         "engine_revision": "str: The engine commit hash.",
-        "dart": "File: The `dart` executable from the Flutter-bundled Dart SDK. " +
+        "version_defines": "list[str]: The `KEY=VALUE` defines `flutter build` adds to every compile from its SDK, which " +
+                           "`FlutterVersion` reads: `FLUTTER_VERSION`, `FLUTTER_CHANNEL`, `FLUTTER_GIT_URL`, " +
+                           "`FLUTTER_FRAMEWORK_REVISION`, `FLUTTER_ENGINE_REVISION` and `FLUTTER_DART_VERSION`; one the " +
+                           "toolchain does not know is left out. Every Flutter compile of the rules carries them.",
+        "dart": "File: Deprecated, removed in 2.0.0. The `dart` executable from the Flutter-bundled Dart SDK. " +
                 "Use for actions paired with `dart_vm_files`, `dart_pub_files`, " +
                 "`dart2wasm_files`, or `dart2js_files`; use `resolve_exec_dart(ctx)` " +
                 "for actions paired with `@rules_dart//dart:exec_tools_toolchain_type`.",
@@ -40,7 +44,7 @@ declare `toolchains = ["@rules_flutter//flutter:toolchain_type"] + FLUTTER_OPTIO
         "platform_kernel_dill_product": "File or None: `platform_strong_product.dill` — the release platform kernel (resolved via `@rules_flutter//flutter:product_tools_toolchain_type` and `resolve_flutter_sdk_info`).",
         "patched_sdk": "Target: The Flutter patched Dart SDK root directory.",
         "icu_data": "File: `icudtl.dat` — ICU data file required by the engine.",
-        "tool_files": "depset[File]: Deprecated. All files in the bundled Dart SDK and patched SDK. " +
+        "tool_files": "depset[File]: Deprecated, removed in 2.0.0. All files in the bundled Dart SDK and patched SDK. " +
                       "Prefer action-specific sets (`dart_vm_files`, `dart_pub_files`, `dart2wasm_files`, `dart2js_files`).",
         "dart_vm_files": "depset[File]: Host Dart SDK files required for `dart` to run a precompiled kernel snapshot (e.g. `frontend_server_aot.dart.snapshot`).",
         "dart_pub_files": "depset[File]: Host Dart SDK files required for `dart pub`.",
@@ -214,7 +218,7 @@ def resolve_flutter_sdk_info(ctx):
 
     return FlutterSdkInfo(**fields)
 
-def resolve_exec_dart(ctx, _flutter_sdk_info = None):
+def resolve_exec_dart(ctx):
     """Resolves the host `dart` executable from `@rules_dart//dart:exec_tools_toolchain_type`.
 
     Fails analysis with a named error when `@rules_dart//dart:exec_tools_toolchain_type`
@@ -223,7 +227,6 @@ def resolve_exec_dart(ctx, _flutter_sdk_info = None):
 
     Args:
       ctx: The rule context of the rule implementation that calls this helper.
-      _flutter_sdk_info: Unused; retained for call-site compatibility.
 
     Returns:
       The `dart` executable `File`.
@@ -241,7 +244,7 @@ def resolve_exec_dart(ctx, _flutter_sdk_info = None):
         )
     return dart_tc.dart_sdk_info.dart
 
-def resolve_exec_dart_vm(ctx, _flutter_sdk_info = None):
+def resolve_exec_dart_vm(ctx):
     """Resolves `(dart_exe, runtime_files_depset)` for running a `.dill` tool on the exec platform.
 
     Reads `dart_sdk_info.dart` and `dart_sdk_info.runtime_files` from
@@ -251,7 +254,6 @@ def resolve_exec_dart_vm(ctx, _flutter_sdk_info = None):
 
     Args:
       ctx: The rule context of the rule implementation that calls this helper.
-      _flutter_sdk_info: Unused; retained for call-site compatibility.
 
     Returns:
       A tuple `(dart_exe, runtime_files_depset)`.
@@ -284,11 +286,9 @@ silently discards every dependency's contribution.""",
         "own_plugins": "tuple[str]: The names of the plugins this target itself declares.",
         "near_plugins": "tuple[str]: The names of the plugins this target's direct dependencies declare. With `own_plugins`, what an application needs to tell which plugins its own pubspec depends on, without reading the closure.",
         "transitive_native_libs": "depset[File]: Shared libs from plugin native_deps, merged transitively.",
-        "native_lib_sources": "depset[struct]: Per library, the first-party sources it is built from — `native_deps` entries and Native Asset libraries alike. Each struct has: library (File), sources (tuple[File]). A hot reload stats these to notice that a library went stale in an app whose reload runs no build of its own; see `native_sources.bzl`.",
-        "binding_contracts": "depset[struct]: Per-library binding contracts contributed by transitive `flutter_native_library` wrappers in a plugin's `native_deps`. Each struct has: library (File), contract (tuple[File]). Paired rather than flattened because the dev tool's question is per library — a rebuilt library whose contract is unchanged may still take an increment, and one with no contract may not.",
         "apple_plugin_libraries": "depset[struct]: Apple plugin swift_libraries. Each struct has: platform (str: 'macos' | 'ios'), label (Label), cc_info (CcInfo or None), swift_info (SwiftInfo or None), package (str: pub package name). Used by the runner aggregator to merge per-platform link/compile inputs.",
-        "linux_plugin_libraries": "depset[struct]: Linux plugin source bundles. Each struct has: label (Label), srcs (depset[File]), hdrs (depset[File]), include_dirs (depset[str]), package (str). The Linux runner folds these into its compile.",
-        "windows_plugin_libraries": "depset[struct]: Windows plugin source bundles. Each struct has: label (Label), srcs (depset[File]), hdrs (depset[File]), include_dirs (depset[str]), package (str). The Windows runner folds these into its compile.",
+        "linux_plugin_libraries": "depset[struct]: Linux plugin source bundles. Each struct has: label (Label), srcs (depset[File]), hdrs (depset[File]), include_dirs (depset[str]), package (str), cc_info (CcInfo or None), unsupported (tuple[str]). The Linux runner folds these into its compile and link.",
+        "windows_plugin_libraries": "depset[struct]: Windows plugin source bundles. Each struct has: label (Label), srcs (depset[File]), hdrs (depset[File]), include_dirs (depset[str]), package (str), linkopts (tuple[str]), unsupported (tuple[str]). The Windows runner folds these into its compile and link.",
         "apple_privacy_manifests": "depset[File]: Apple `PrivacyInfo.xcprivacy` files contributed by transitive plugins. Apple requires every framework to ship one since iOS 17.4 / macOS 14.4; the macOS / iOS application rules bundle them into `Contents/Resources/<pkg>/PrivacyInfo.xcprivacy` (or the iOS analog) so App Store submission's privacy aggregator picks them up.",
         "data_assets": "depset[FlutterDataAssetInfo]: Per-package Native Assets `DataAsset` declarations of the closure.",
     },
@@ -304,7 +304,7 @@ makes a rebuilt copy of it stop a hot reload rather than merely be reported.
 """,
     fields = {
         "libraries": "depset[File]: The shared libraries (.so/.dylib/.dll) this entry contributes.",
-        "binding_contract": "depset[File]: Files whose bytes decide what the generated bindings may call and how they encode a call. The dev tool compares these bytes and never parses them.",
+        "binding_contract": "depset[File]: Deprecated, removed in 2.0.0. The files of `flutter_native_library`'s deprecated `binding_contract`, empty when it is unset. Nothing reads them.",
     },
 )
 
@@ -318,18 +318,61 @@ FlutterDataAssetInfo = provider(
     },
 )
 
+_APPLICATION_MODES = ("debug", "profile", "release")
+
+# What a field added since the first makers of the provider defaults to, so
+# that a rule or test written before it still builds one.
+_APPLICATION_INFO_DEFAULTS = {
+    "flavor": "",
+    "package_name": "",
+    "version_file": None,
+    "build_name_override": "",
+    "build_number_override": "",
+    "target_os": "",
+    "target_cpu": "",
+    "minimum_os_version": None,
+    "aot_object": None,
+}
+
+def _application_mode(fields):
+    """`mode` and `is_debug` of a `FlutterApplicationInfo`, each defaulting from the other."""
+    mode = fields.get("mode", None)
+    is_debug = fields.get("is_debug", None)
+    if mode == None:
+        mode = "debug" if is_debug else "release"
+    elif mode not in _APPLICATION_MODES:
+        fail("FlutterApplicationInfo: mode is %r; it must be one of %s" % (mode, ", ".join(_APPLICATION_MODES)))
+    if is_debug == None:
+        is_debug = mode == "debug"
+    elif is_debug != (mode == "debug"):
+        fail("FlutterApplicationInfo: is_debug = %s disagrees with mode = %r; pass only mode" % (is_debug, mode))
+    return mode, is_debug
+
+def _bundled_code_assets(fields):
+    """`bundled_code_assets` of a `FlutterApplicationInfo`: `struct(directory, libraries)`."""
+    value = fields.get("bundled_code_assets", None)
+    if value == None:
+        return struct(directory = None, libraries = [])
+    if type(value) != "struct" or not hasattr(value, "directory") or not hasattr(value, "libraries"):
+        fail(
+            "FlutterApplicationInfo: bundled_code_assets must be struct(directory, libraries) " +
+            "(directory: File or None; libraries: list[File]), not %s" % type(value),
+        )
+    return value
+
 def _flutter_application_info_init(**fields):
-    """Validates a `FlutterApplicationInfo` under construction.
+    """Validates a `FlutterApplicationInfo` under construction, and fills the defaults.
 
     `aot_strip` is required: without it the Apple framework rules cannot tell
     whether the snapshot was compiled stripped, and fail deep inside their
-    patch action instead of here at the provider.
+    patch action instead of here at the provider. Every field added since
+    has a default, so that a rule written before it still builds one.
 
     Args:
       **fields: The provider field values under construction.
 
     Returns:
-      The validated field values.
+      The validated field values, with the defaults of those not given.
     """
     if type(fields.get("aot_strip", None)) != "bool":
         fail(
@@ -337,7 +380,12 @@ def _flutter_application_info_init(**fields):
             "when gen_snapshot ran with --strip, else False (False when " +
             "there is no AOT output)",
         )
-    return fields
+    mode, is_debug = _application_mode(fields)
+    return _APPLICATION_INFO_DEFAULTS | {"debug_info": depset()} | fields | {
+        "mode": mode,
+        "is_debug": is_debug,
+        "bundled_code_assets": _bundled_code_assets(fields),
+    }
 
 # `provider()` with `init` returns the validating constructor plus a raw
 # constructor that bypasses `init`. Only the validating constructor is
@@ -345,38 +393,49 @@ def _flutter_application_info_init(**fields):
 FlutterApplicationInfo, _new_flutter_application_info = provider(
     doc = """Outputs of the Flutter application compilation pipeline.
 
-`aot_strip` is required on every instance: pass True only when gen_snapshot
-ran with `--strip`, else False (False when there is no AOT output).""",
+`flutter_application` provides it, and the platform rules (`flutter_*_app`, \
+`flutter_*_bundle`) read it. `aot_strip` is required on every instance: pass \
+True only when gen_snapshot ran with `--strip`, else False (False when there \
+is no AOT output). Every other field added since has a default, named in its \
+description.""",
     fields = {
         "aot_output": "File or None: The AOT compiled native code (.so, .dylib, or .S). None in debug mode.",
         "aot_strip": "Required bool: whether gen_snapshot stripped this AOT output (`--strip`: `-c opt`, forced by `obfuscate`). `--no-strip` in `extra_gen_snapshot_options` disables stripping and reports False, and fails analysis with `obfuscate`. Pass False when there is no AOT output. The Apple framework rules drop the snapshot's local and stab symbols from the shipped App binary exactly then, the way `flutter build` runs `strip -x` on the dylib.",
+        "aot_object": "File or None: The unlinked Mach-O object (`--macho-object`) emitted beside an iOS `aot_output` when `--apple_generate_dsym` is set, carrying DWARF for `dsymutil` while `aot_output` keeps `N_OSO` stabs pointing at it. None in debug mode, on non-iOS platforms, or when `--apple_generate_dsym` is off. Default None.",
         "obfuscation_map": "File or None: The gen_snapshot obfuscation map (`--save-obfuscation-map`), written only when `obfuscate` is True in a non-debug build; fetch it with `--output_groups=obfuscation_map`. None otherwise.",
         "kernel_dill": "File or None: The kernel .dill file for JIT mode. None in release mode.",
         "flutter_assets": "File: The flutter_assets/ tree artifact.",
         "icu_data": "File: The icudtl.dat file.",
         "native_libs": "list[File]: Shared libraries from native_deps (for dart:ffi).",
-        "is_debug": "bool: True if built in debug/JIT mode.",
+        "mode": "str: Flutter's build mode: `\"debug\"` (`-c dbg`), `\"profile\"` (`-c opt` with `--@rules_flutter//flutter:profile`) or `\"release\"` (any other build). Defaults to `\"debug\"` when `is_debug` is True, else `\"release\"`.",
+        "is_debug": "bool: Deprecated: read `mode`. True exactly when `mode` is `\"debug\"`; defaults from it.",
+        "flavor": "str: The flavor the app is built for (`flavor`, else `default_flavor`), or `\"\"` for none, the default.",
+        "package_name": "str: The app's Dart package name, the pubspec's `name:`. Default `\"\"`.",
+        "version_file": "File or None: The app's version, as the JSON object `{\"build_name\": \"1.2.3\", \"build_number\": \"4\"}`, written by an action; fetch it with `--output_groups=version`. Each value is the first that is set of the flag (`--@rules_flutter//flutter:build_name`, `build_number`), the application's attribute, and the pubspec's `version:`; an empty text means that none says. This is the app's resolved version, the one to read. The text is raw, with no platform default. Today this file, the `version.json` of Linux and web bundles and the Android app (`flutter_android_app`) follow it; the iOS, macOS and Windows packaging do not yet (#404). Default None.",
+        "build_name_override": "str: The version name the build was told explicitly: `--@rules_flutter//flutter:build_name` when set, else the application's `build_name`; `\"\"` when neither is set. Not the app's version: when this is empty the pubspec's `version:` decides, and that is read only in an action. Read `version_file` for the version; this field only says whether, and how, it was overridden. Default `\"\"`.",
+        "build_number_override": "str: The build number the build was told explicitly: `--@rules_flutter//flutter:build_number` when set, else the application's `build_number`; `\"\"` when neither is set. Not the app's build number: when this is empty the pubspec's `version:` decides, and that is read only in an action. Read `version_file` for the version; this field only says whether, and how, it was overridden. Default `\"\"`.",
+        "target_os": "str: The OS the app is built for, as Dart's build hooks name it: `android`, `ios`, `linux`, `macos` or `windows`; `\"\"` when the target platform names none of them, and the default.",
+        "target_cpu": "str: The CPU the app is built for, as Dart's build hooks name it: `arm`, `arm64`, `ia32`, `riscv64` or `x64`; `\"\"` when the target platform names none of them, and the default.",
+        "debug_info": "depset[File]: The split debug info of the AOT output: the `.symbols` file gen_snapshot writes with `--save-debugging-info` when `split_debug_info` is True, as `flutter build --split-debug-info` does; also the `debug_info` output group. Empty in debug mode, without `split_debug_info`, and by default.",
         "package_config": "File: The package_config.json for the frontend server.",
         "native_assets_manifest": "File or None: The native-assets manifest (`native_assets.json`, as the Flutter tool writes it, and bundled as `NativeAssetsManifest.json`) passed to the frontend_server via `--native-assets`, written from the closure's build hook outputs and `dart_code_asset`s. Always emitted (an empty mapping when there are none).",
-        "bundled_code_assets": "list[File]: The directory of code-asset libraries (.so/.dll) to embed in the platform bundle, as a list of one, or empty when the closure has none. On macOS and iOS, where build hooks do not run yet, the `dart_code_asset` libraries themselves, which the Apple rules embed as they embed `native_libs`. The build hooks name its files only when they run, so each platform rule copies the directory's contents into the slot the manifest names them in (`lib/` on Linux, `lib/<abi>/` in an APK, beside the runner on Windows, `Contents/Frameworks` on macOS).",
+        "bundled_code_assets": "struct: The code-asset libraries to embed in the platform bundle, as `struct(directory, libraries)`; the same shape on every platform. `directory` (File or None) is a directory of libraries whose names the build hooks give only when they run: on Android, Linux, Windows, macOS and iOS, each platform rule copies its contents into the slot the manifest names them in (`lib/<abi>/` in an APK, `lib/` on Linux, beside the runner on Windows, `Contents/Frameworks` on macOS, `Frameworks/<name>.framework/<name>` on iOS, where `flutter_ios_native_frameworks` wraps it file by file). `libraries` (list[File]) are libraries known by name: on iOS, the `dart_code_asset` libraries, which the iOS rules embed as they embed `native_libs`. `struct(directory = None, libraries = [])` when the closure has none, and by default.",
         "bundled_data_assets": "depset[FlutterDataAssetInfo]: Native-Assets `DataAsset` declarations to bundle under `flutter_assets/packages/<pkg>/<name>`.",
         "apple_privacy_manifests": "depset[File]: Aggregated Apple `PrivacyInfo.xcprivacy` files from transitive plugins. The macOS / iOS application rules thread these into `additional_contents` of the bundle so Apple's App Store submission validator sees the merged privacy declaration.",
         "plugins": "list[struct]: Deduplicated plugin metadata aggregated from the application's whole dependency graph. Each struct has: name (str), platforms (dict of platform -> {pluginClass, dartPluginClass, package}). The per-platform registrant generators read this to emit `GeneratedPluginRegistrant`.",
-        "apple_plugin_libraries": "depset[struct]: Aggregated Apple plugin swift_libraries, same shape as `FlutterInfo.apple_plugin_libraries`. Read by the runner aggregator to merge per-platform link/compile inputs.",
-        "linux_plugin_libraries": "depset[struct]: Aggregated Linux plugin source bundles, same shape as `FlutterInfo.linux_plugin_libraries`. The Linux runner folds these into its compile.",
-        "windows_plugin_libraries": "depset[struct]: Aggregated Windows plugin source bundles, same shape as `FlutterInfo.windows_plugin_libraries`. The Windows runner folds these into its compile.",
+        "apple_plugin_libraries": "Unstable. Only the rules' own macros read it, and its shape may change in any release. depset[struct]: Aggregated Apple plugin swift_libraries, same shape as `FlutterInfo.apple_plugin_libraries`. Read by the runner aggregator to merge per-platform link/compile inputs.",
+        "linux_plugin_libraries": "Unstable. Only the rules' own macros read it, and its shape may change in any release. depset[struct]: Aggregated Linux plugin source bundles, same shape as `FlutterInfo.linux_plugin_libraries`. The Linux runner folds these into its compile.",
+        "windows_plugin_libraries": "Unstable. Only the rules' own macros read it, and its shape may change in any release. depset[struct]: Aggregated Windows plugin source bundles, same shape as `FlutterInfo.windows_plugin_libraries`. The Windows runner folds these into its compile.",
+        "minimum_os_version": "str or None: Explicit minimum Apple OS deployment target passed to `flutter_application`, or None when unset. Default None.",
     },
     init = _flutter_application_info_init,
 )
 
-FlutterDarwinFrameworkInfo = provider(
-    doc = "Metadata and files for an Apple .framework or .xcframework slice consumed by the xtool backend.",
+FlutterWebInfo = provider(
+    doc = "Outputs of a Flutter web bundle (`flutter_web_bundle`) read by `flutter_dev`.",
     fields = {
-        "framework_name": "str: Framework module/binary name (e.g. 'Flutter', 'FlutterMacOS', 'App').",
-        "framework_dir": "str or None: Path to the .framework directory (or parent -F search dir), or the App.framework.zip archive path for `flutter_macos_framework` (which travels as its deterministic zip because Bazel does not preserve tree-artifact symlinks on input staging; the xtool backend extracts it).",
-        "framework_files": "depset[File]: All files belonging to the .framework bundle.",
-        "headers": "depset[File]: Public header files exposed by the framework.",
-        "is_dynamic": "bool: True if this is a dynamic framework that must be embedded in Frameworks/.",
+        "is_debug": "bool: True if built in debug mode.",
+        "package_config": "File: The package_config.json for the web bundle's own and dependency packages.",
     },
 )
 
@@ -392,7 +451,6 @@ FlutterApplePluginInfo = provider(
         "sdk_frameworks": "list[str]: Linked Apple SDK frameworks.",
         "weak_sdk_frameworks": "list[str]: Linked Apple SDK weak frameworks.",
         "sdk_dylibs": "list[str]: Linked Apple SDK dylibs.",
-        "framework_infos": "depset[FlutterDarwinFrameworkInfo] or None: Framework imports the plugin depends on, kept structured so the xtool bundle can tell static from dynamic. `None` (not supplied) means empty.",
     },
 )
 
@@ -402,6 +460,8 @@ FlutterLinuxPluginInfo = provider(
         "srcs": "depset[File]: source files to compile.",
         "hdrs": "depset[File]: header files (made available on the include path).",
         "include_dirs": "depset[str]: relative include directories under the plugin package root.",
+        "cc_info": "CcInfo or None: merged C/C++ compilation and linking context from `deps`.",
+        "unsupported": "tuple[str]: diagnostic messages for CMake constructs that could not be statically resolved.",
     },
 )
 
@@ -411,5 +471,7 @@ FlutterWindowsPluginInfo = provider(
         "srcs": "depset[File]: source files to compile.",
         "hdrs": "depset[File]: header files (made available on the include path).",
         "include_dirs": "depset[str]: relative include directories under the plugin package root.",
+        "linkopts": "tuple[str]: Windows linker flags (for example system `.lib` names) collected for the runner link.",
+        "unsupported": "tuple[str]: diagnostic messages for CMake constructs that could not be statically resolved.",
     },
 )

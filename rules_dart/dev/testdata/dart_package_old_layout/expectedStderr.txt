@@ -1,0 +1,2 @@
+gazelle: dart: app: Gazelle writes the rules of a Dart package in the BUILD file beside its pubspec.yaml, but these BUILD files below it have Dart rules, mostly left from the per-directory layout of rules_dart before 1.0: app/bin/BUILD.bazel, app/lib/BUILD.bazel, app/lib/src/BUILD.bazel. Either delete them (from the repository root: rm app/bin/BUILD.bazel app/lib/BUILD.bazel app/lib/src/BUILD.bazel) and run Gazelle again, or keep the per-directory layout with `# gazelle:dart_per_directory` in the BUILD file of app.
+gazelle: dart: Gazelle wrote no file.

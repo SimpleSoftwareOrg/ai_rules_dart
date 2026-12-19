@@ -134,7 +134,6 @@ def _spoke():
     fake = struct(
         attr = struct(
             plugin_native_deps = None,
-            podfile_lock = None,
             package_resolved = "//:Package.resolved",
             package_sha256 = "//:package_sha256.json",
             ios_native_deps = None,

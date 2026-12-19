@@ -11,6 +11,8 @@ forward.
 
 ## Declared floors
 
+For which pub plugin native code builds on each platform (Gradle, SwiftPM, CocoaPods, CMake, build hooks), see [Plugin support by platform](plugin-support.md).
+
 | Module | Minimum | The symbol, package or attribute that sets it |
 |---|---|---|
 | `bazel_skylib` | 1.8.0 | `@bazel_skylib//:bzl_library.bzl`, `//rules:build_test.bzl`, `//rules:common_settings.bzl`, `//rules:expand_template.bzl`, `//rules:write_file.bzl` and `//lib:unittest.bzl`, loaded by our rules, tests and `ai_rules_dart`'s BUILD files. |
@@ -22,11 +24,12 @@ forward.
 | `rules_swift` | 3.5.0 | `@rules_swift//swift:swift.bzl` (`swift_library`) and the `SwiftInfo`/`swift_interop_info` surface, at `compatibility_level = 3`. |
 | `rules_kotlin` | 2.3.0 | `@rules_kotlin//kotlin:jvm.bzl` (`kt_jvm_library`) and `//kotlin:core.bzl` (`define_kt_toolchain`, `kt_kotlinc_options`, `kt_ksp_plugin`), which compile an app's and its plugins' Kotlin from the pinned Gradle model. A Flutter 3.47 app resolves the Kotlin 2.4.0 standard library; the compiler of `rules_kotlin` 2.2 and older refuses its metadata. |
 | `rules_java` | 9.0.0 | `@rules_java//java:defs.bzl` (`java_binary`, `java_import`, `java_library`, `java_plugin`, `java_test`), `@rules_java//java/common:java_info.bzl` (`JavaInfo`) and the Java toolchain rules. |
-| `ai_rules_dart` (repo `rules_dart`) | 0.45.1 | `@rules_dart//dart:defs.bzl`, `@rules_dart//dart:utils.bzl`, `@rules_dart//dart/pub:pub_scc.bzl` and `@rules_dart//dart/pub:yaml.bzl` (`yaml_to_json`), and `dart_analysis_config(baseline = ...)`. The floor is the first `rules_dart` release cut from this repository that has every one of them; this repository's own builds take the sibling `rules_dart/` directory, whatever the number says. The number is written by `bazel run //release:release -- floor set X.Y.Z` (in `rules_dart/tools`) when `rules_dart` is released, and `floor check` fails when this table, `MODULE.bazel`, the floor table and the README differ. Until the first `rules_dart` release cut from this repository it is a placeholder: 0.28.3 has no `yaml.bzl`. |
-| `llvm` | 0.8.17 | `@llvm//extensions:llvm_toolchain_minimal.bzl` and the `llvm-toolchain-minimal-<os>-<cpu>` repos, on the opt-in xtool Darwin SDK path and for this repository's own hermetic tests. |
+| `ai_rules_dart` (repo `rules_dart`) | 1.1.0 | `@rules_dart//dart:defs.bzl`, `@rules_dart//dart:utils.bzl`, `@rules_dart//dart/pub:pub_scc.bzl` and `@rules_dart//dart/pub:yaml.bzl` (`yaml_to_json`), and `dart_analysis_config(baseline = ...)`. The floor is the first `rules_dart` release cut from this repository that has every one of them; this repository's own builds take the sibling `rules_dart/` directory, whatever the number says. The number is written by `bazel run //release:release -- floor set X.Y.Z` (in `rules_dart/tools`) when `rules_dart` is released, and `floor check` fails when this table, `MODULE.bazel`, the floor table and the README differ. Until the first `rules_dart` release cut from this repository it is a placeholder: 0.28.3 has no `yaml.bzl`. |
 
 `dev_dependency` declarations (`rules_multitool`, `buildifier_prebuilt`,
-`bazelrc-preset.bzl`) never reach a consumer and carry no floor.
+`bazelrc-preset.bzl`, `rules_testing` and `llvm`, whose hermetic C/C++
+toolchains and tools serve only this repository's own builds and tests) never
+reach a consumer and carry no floor.
 
 ## Transitive MVS lifts
 
@@ -38,15 +41,15 @@ requirements:
 
 | Lifted module | Our floor | Resolved | Lifted by | Because |
 |---|---|---|---|---|
-| `bazel_skylib` | 1.8.0 | 1.9.2 | `ai_rules_dart` | Its own `bazel_dep` asks for 1.9.2. `llvm` 0.8.17 asks for 1.9.0, which is lower. |
+| `bazel_skylib` | 1.8.0 | 1.9.2 | `ai_rules_dart` | Its own `bazel_dep` asks for 1.9.2. |
 | `package_metadata` | 0.0.5 | 0.0.13 | `ai_rules_dart` | Its own `bazel_dep` asks for 0.0.13. |
-| `rules_cc` | 0.2.20 | 0.2.26 | `ai_rules_dart` | Its own `bazel_dep` asks for 0.2.26. `llvm` 0.8.17 asks for 0.2.22, which is lower. |
+| `rules_cc` | 0.2.20 | 0.2.26 | `ai_rules_dart` | Its own `bazel_dep` asks for 0.2.26. |
 | `apple_support` | 2.2.0 | 2.9.1 | `rules_cc` 0.2.26 | `rules_cc` 0.2.25 and newer add a regular `bazel_dep` on `apple_support`; 0.2.26 asks for 2.9.1. `rules_cc` reaches that version through `ai_rules_dart`. |
 | `rules_java` | 9.0.0 | 9.3.0 | `rules_kotlin` 2.3.0 | Its dependency `rules_android` 0.7.1 asks for 9.3.0 (`rules_kotlin` itself asks for 8.9.0). |
 
 Every other floor resolves at its declared version in that graph: `platforms`
-1.1.0, `rules_apple` 4.5.3, `rules_swift` 3.5.0, `rules_kotlin` 2.3.0 and
-`llvm` 0.8.17. (`rules_flutter` no longer declares `rules_android`,
+1.1.0, `rules_apple` 4.5.3, `rules_swift` 3.5.0 and `rules_kotlin` 2.3.0.
+(`rules_flutter` no longer declares `rules_android`,
 `rules_jvm_external` or `rules_go`: an app's Android side is built by AGP's own
 tools from the pinned Gradle model. `rules_kotlin` still brings `rules_android`
 and `rules_jvm_external` into the module graph, and `ai_rules_dart` brings
@@ -92,6 +95,58 @@ leak into a consumer graph:
 through a `local_path_override`, which supplies the version the source
 `MODULE.bazel` intentionally leaves out.
 
+## A released rules_flutter with a newer rules_dart
+
+MVS takes the highest `ai_rules_dart` that anybody in the graph asks for, so a
+project can get a `rules_flutter` release together with a `rules_dart` that
+is newer than its floor. The supported pairs: **each `rules_flutter` release
+works with every `rules_dart` of the same major whose version is at least the
+floor in its release notes** ("Requires `ai_rules_dart` X or newer"). For
+example, `rules_flutter` 1.x works with each `rules_dart` 1.y where y is at
+least that floor. Before 1.0 only the newest verified `rules_flutter` release
+at or above the floor below is tested; there is no promise for older 0.x pairs.
+
+CI tests the pair in both directions:
+
+- the new `rules_flutter` with the released `rules_dart`: the floor pull
+  request after each `rules_dart` release (`dart-floor-pr.yaml`);
+- the newest verified `rules_flutter` release with the new `rules_dart`: the
+  step "version skew" of Dart CI's job `quick-d`, on every change to
+  `rules_dart` (`.github/scripts/version_skew.sh`). It walks the releases
+  newest first and tests the first one that `release_check.sh` accepts (this
+  repository's own release, cut from `main`, its archive attested by the
+  release workflow); one that it refuses, such as one without its archive, is
+  passed over with a notice. When it refuses every release, or every one at or
+  above the floor, the step is red and lists the refusals. It checks that the downloaded archive has the
+  attested sha256, unpacks it, copies `e2e/smoke` and `e2e/hello_world` from
+  the release's tag, takes this checkout's `rules_dart` with
+  `--override_module`, and runs `bazel build --nobuild //...` in the first and
+  the `flutter_test` targets of the second. A release that was broken from the
+  start can be listed in the script's `SKIPPED`, with its reason. A call of
+  GitHub without an answer is made three times, then the step fails.
+
+### The floor
+
+`.github/version_skew_floor.txt` holds one version: the oldest `rules_flutter`
+release that must work with this `rules_dart`. The step never tests a release
+below it. When no release is at or above it, the step says that it is
+skipped because of the floor, and passes. The floor may be at most one minor
+above the newest verified release (after `rules_flutter` X.Y.Z, at most
+X.(Y+1).0, the next release); a higher floor is red. A new major of
+`rules_flutter` therefore needs its first release before the floor moves to
+it.
+
+When the step is red, the change to `rules_dart` removes or changes something
+that the released `rules_flutter` uses (a user would see
+`file '...' does not contain symbol '...'` in a module they did not write).
+Either keep the old name as a deprecated alias until the next major, or make
+it a deliberate breaking change: mark it as breaking, and raise the floor in
+the same pull request to the next `rules_flutter` version, which will work
+with it (one that is not released yet, at most one minor above the newest). The step is then skipped until that version is
+out. The releases go in this order: `rules_dart` first, then its floor pull
+request (`rules_flutter` requires the new `rules_dart`), then `rules_flutter`.
+Once that `rules_flutter` is released, the step tests it again.
+
 ## The version-floor trade-off
 
 Bazel's MVS picks the *maximum* of the versions in the graph, so a floor is a
@@ -125,11 +180,7 @@ the path's floor at the version it needs instead of narrowing it:
   with `rules_kotlin` on the Kotlin standard library the model resolved. An
   older `rules_kotlin` fails in the Kotlin compile action ("module was compiled
   with an incompatible version of Kotlin"), so the floor stays at 2.3.0.
-- **xtool Darwin SDK:** `flutter.darwin_sdk` resolves llvm's
-  `llvm-toolchain-minimal-<os>-<cpu>` repos through the extension and the
-  `@flutter_xtool_darwin_sdk` repo rule. An older `llvm` fails at analysis
-  when those repos or `@llvm//extensions:llvm_toolchain_minimal.bzl` cannot be
-  resolved. The floor stays at 0.8.17.
+
 - **Native-asset C++:** the opt-in native-asset path loads
   `@rules_cc//cc:cc_shared_library.bzl` and `@rules_cc//cc:objc_library.bzl`
   and compiles through the caller's C++ toolchain. An older `rules_cc` fails
@@ -161,7 +212,7 @@ For a plain consumer (e.g. `e2e/smoke`) today:
 
 - `rules_python` arrives via `rules_dart → protobuf → rules_pkg`,
   via `rules_android` (which `rules_kotlin` brings; plus through `abseil-py` and
-  `rules_robolectric`), via `rules_apple`, via `llvm`, and via
+  `rules_robolectric`), via `rules_apple`, and via
   `re2 → pybind11_bazel`. None of these is `rules_flutter`'s own dep —
   removing ours (done) is all we can do; the rest belongs to those
   rulesets. Its `pypi__*` bootstrap hub repos materialize only when
@@ -171,48 +222,3 @@ For a plain consumer (e.g. `e2e/smoke`) today:
   `go_toolchains`/`nogo` hub repos belong to its `go_sdk` extension.
   `rules_flutter` declares no Go SDK and no Go setting: nothing in a Flutter
   build resolves a Go toolchain.
-- `llvm`'s `bazel_lib`, `rules_shell`, `tar.bzl`, `with_cfg.bzl`,
-  `zlib-ng`, `zstd` module deps resolve in the graph but fetch only if
-  something references them — for a plain consumer, nothing does.
-
-## What a plain consumer pays for LLVM
-
-`llvm` stays a regular (non-dev) `bazel_dep` because the xtool repo rule
-resolves llvm's per-host prebuilt-toolchain repos in `rules_flutter`'s own
-repo mapping, and that mapping needs the non-dev edge: `MODULE.bazel` runs
-`use_extension("@llvm//extensions:llvm_toolchain_minimal.bzl", ...)` (joining
-llvm's own instance, no tags) and `use_repo`s the four
-`llvm-toolchain-minimal-<os>-<cpu>` repos. A `Label(...)` built in an
-extension implementation cannot see them, and canonical repo names are
-unstable across Bazel versions, so the extension passes the four apparent
-names as plain strings and the repo rule builds the label itself — only for
-the exec host, and only when the root module configured `flutter.darwin_sdk`
-(or for this repo's own hermetic-LLVM script tests, which assert the linkage
-with no SDK).
-
-Concretely, a consumer that never opts into xtool pays:
-
-- the module-graph edge (`llvm` and its deps appear in `bazel mod deps`)
-  and the small `llvm` ruleset-repo fetch (Bazel reads the extension `.bzl`
-  during evaluation);
-- the version floors `llvm@0.8.17`'s own `MODULE.bazel` requires: without
-  the edge, MVS would select `bazel_lib@3.2.2` (highest other requesters:
-  `rules_kotlin`, `bazel_linux_packages`), `rules_python@1.8.0`
-  (`rules_apple`), and `rules_shell@0.8.0` (`rules_android`,
-  `rules_apple`, `rules_jvm_external`, `buildifier_prebuilt`,
-  `bazel_linux_packages`); with it they resolve to those versions. Verify
-  with `bazel mod explain bazel_lib rules_python rules_shell` —
-  `llvm@0.8.17` is the requester naming the top version of each;
-- four graph-only modules nothing else requests: `tar.bzl`, `with_cfg.bzl`,
-  `zlib-ng` and `zstd` (no other resolved `MODULE.bazel` names them; only
-  `tar.bzl` even materializes a repo, since the rest fetch solely on
-  reference);
-- **no** toolchain-archive download (verified: `@flutter_xtool_darwin_sdk`
-  contains no `llvm/` tree for plain consumers, and no
-  `llvm-toolchain-minimal-*` repo is fetched);
-- **no** C/C++ toolchain registration (the eight `@llvm//toolchain:*`
-  registrations are dev-only).
-
-An opting-in consumer configures only the SDK — a nonexistent bundle path
-fails the fetch on the path error before any LLVM download starts
-(`e2e/xtool_sdk_invalid` pins this red path in CI).

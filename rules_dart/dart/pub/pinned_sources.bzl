@@ -1,9 +1,9 @@
-"""Single validation entry point for pinned pub sources and the shared two-phase host-git helpers.
+# public-api: shim
 
-Thin public facade: the implementation lives in `//dart/pub/private:pinned_sources.bzl`."""
+"""Compatibility shim for `//dart/pub/internal:pinned_sources.bzl` (removed after one release)."""
 
 load(
-    "//dart/pub/private:pinned_sources.bzl",
+    "//dart/pub/internal:pinned_sources.bzl",
     _git_materialize = "git_materialize",
     _git_transport_fetch = "git_transport_fetch",
     _git_version_error = "git_version_error",
@@ -13,6 +13,9 @@ load(
 )
 
 visibility("public")
+
+# buildifier: disable=print
+print("DEPRECATED: @rules_dart//dart/pub:pinned_sources.bzl moved to @rules_dart//dart/pub/internal:pinned_sources.bzl; the old path will be removed after one release.")
 
 pinned_source_error = _pinned_source_error
 parse_git_version = _parse_git_version

@@ -1,0 +1,71 @@
+"""Zulip (zulip/zulip-flutter), built from the release archives of the rules.
+
+Everything here is new: the app's own files are not changed. The real-app gate
+(`bazel run //tools/real_apps -- zulip` in rules_flutter) appends the `archive_override` blocks of
+the two rule archives to this file; a user writes the ones the release notes give. The pins
+(`android_model.json`, `apple_model.json`) are written by the first commands of e2e.yaml, from the
+app's own Gradle and CocoaPods; a user runs the same commands once and checks the files in.
+"""
+
+module(name = "zulip_real_app")
+
+bazel_dep(name = "ai_rules_flutter", version = "0.0.0", repo_name = "rules_flutter")
+bazel_dep(name = "ai_rules_dart", version = "0.0.0", repo_name = "rules_dart")
+bazel_dep(name = "apple_support", version = "2.9.1")
+bazel_dep(name = "bazel_skylib", version = "1.9.2")
+bazel_dep(name = "rules_android_ndk", version = "0.1.5")
+bazel_dep(name = "rules_apple", version = "5.2.0")
+bazel_dep(name = "rules_kotlin", version = "2.4.20")
+bazel_dep(name = "rules_swift", version = "4.1.2")
+
+flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")
+
+# The app asks for Flutter 3.49 or later and Dart 3.14, which 3.50.1 gives.
+flutter.toolchain(flutter_version = "3.50.1")
+flutter.pub(
+    name = "deps",
+    # sqlite3's build hook downloads its prebuilt library for Android, checked against the hashes
+    # in the package (the app's pubspec sets no `hooks: user_defines:` that would make it compile
+    # SQLite); on Apple OSes rules_dart's replacement builds it. sodium's hook builds libsodium
+    # from the archive in the package with ./configure and make, which a hook's action does not
+    # have yet (#667, a known failure in app.yaml).
+    hook_network = ["sqlite3"],
+    lock = "//:pubspec.lock",
+)
+use_repo(flutter, "deps", "flutter_toolchains")
+
+register_toolchains("@flutter_toolchains//:all")
+
+# The NDK's C toolchains build the native code on the Dart side for Android: libdartjni.so of
+# package:jni and the libraries of the build hooks of sqlite3 and sodium. They are registered by
+# `--config=android` (.bazelrc) only, so that the iOS build needs no NDK. The commit adds 16 KB page
+# alignment to arm64 libraries, which no release has yet (rules_flutter docs/android-model.md).
+archive_override(
+    module_name = "rules_android_ndk",
+    sha256 = "0f566314be1257379d42630e068618169e410e4ecf964b28e0c72559e2196658",
+    strip_prefix = "rules_android_ndk-987213e7f982de48696f3b9cd031ff4e3e065c7c",
+    urls = ["https://github.com/bazelbuild/rules_android_ndk/archive/987213e7f982de48696f3b9cd031ff4e3e065c7c.tar.gz"],
+)
+
+android_ndk_repository_extension = use_extension(
+    "@rules_android_ndk//:extension.bzl",
+    "android_ndk_repository_extension",
+)
+android_ndk_repository_extension.configure(api_level = 26)
+use_repo(android_ndk_repository_extension, "androidndk")
+
+# Android: the app's Gradle project, as Gradle evaluated it (`bazel run //:android_pin`).
+android_model = use_extension("@rules_flutter//flutter:android.bzl", "android_model")
+android_model.pin(model = "//:android_model.json")
+use_repo(android_model, "android_model")
+
+register_toolchains("@android_model//:kotlin_toolchain")
+
+# iOS: the app's Podfile, as CocoaPods installed it (`bazel run //:apple_pin`).
+apple_model = use_extension("@rules_flutter//flutter:ios.bzl", "apple_model")
+apple_model.pin(
+    lock = "//:pubspec.lock",
+    model = "//:apple_model.json",
+)
+use_repo(apple_model, "apple_model")
+

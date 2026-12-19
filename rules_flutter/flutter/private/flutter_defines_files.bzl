@@ -19,8 +19,10 @@ environment, so every flavour shares that graph.
 """
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
+
+# buildifier: disable=bzl-visibility
 load(
-    "@rules_dart//dart:utils.bzl",
+    "@rules_dart//dart/internal:utils.bzl",
     "DartDefinesInfo",
     "EXECUTABLE_DEFINES_FILE_SETTING",
     "EXECUTABLE_DEFINES_SETTING",
@@ -65,17 +67,20 @@ DEFINE_FLAGFILES_ATTR = attr.label_list(
 
 DEFINES_FILES_TOOL_ATTR = attr.label(
     doc = "Tool that parses defines_files and generates a kernel flagfile.",
-    default = Label("//flutter/private/tools:defines_files"),
+    default = Label("@rules_flutter_tools//:defines_files"),
     executable = True,
     cfg = "exec",
 )
 
 DEFAULT_FLAVOR_ATTR = attr.string(
     default = "",
-    doc = "Repeats the `default-flavor` of the application's `pubspec.yaml`. " +
-          "It is not checked against the pubspec. It applies only when " +
-          "`flavor` is unset, and then the application behaves exactly as " +
-          "if `flavor` were this value; an explicit `flavor` always wins.",
+    doc = "The `default-flavor` of the application's `pubspec.yaml`. It applies " +
+          "only when `flavor` is unset, and then the application behaves exactly " +
+          "as if `flavor` were this value; an explicit `flavor` always wins. The " +
+          "`flutter_application` macro sets it from the " +
+          "pubspec in a project of a `flutter.pub` lock whose `pubspec` is the " +
+          "package's own, and fail on another value; `\"\"` written out there " +
+          "builds without a flavor.",
 )
 
 # The defines-file attributes of a rule that compiles whole-program only (the
@@ -108,15 +113,19 @@ EXTRA_DART_DEFINES_ATTR = {
 def effective_flavor(ctx):
     """The flavor an application builds with: `flavor`, else `default_flavor`.
 
+    A web bundle has `default_flavor` only (`flutter build web` takes no
+    `--flavor`, but builds the pubspec's `default-flavor`).
+
     Args:
         ctx: Rule context; either attribute may be undeclared.
 
     Returns:
         The flavor string (`""` when neither is set), or None when the rule
-        declares no `flavor` attribute.
+        declares no `flavor` attribute and its `default_flavor` (if any) is
+        empty: such a rule's defines are not checked against a flavor.
     """
     if not hasattr(ctx.attr, "flavor"):
-        return None
+        return getattr(ctx.attr, "default_flavor", "") or None
     default_flavor = ctx.attr.default_flavor if hasattr(ctx.attr, "default_flavor") else ""
     return ctx.attr.flavor or default_flavor
 
@@ -264,6 +273,7 @@ debug_defines_transition = transition(
 # compiles to the same kernel bytes (the kernel names no OS or CPU, the `flutter` target has the same `dart:`
 # libraries on each, and every platform's plugin implementations are in the graph on each).
 _PLATFORMS = "//command_line_option:platforms"
+_DYNAMIC_MODE = "//command_line_option:dynamic_mode"
 _APPLE_PLATFORM_OPTIONS = {
     "//command_line_option:cpu": None,
     "//command_line_option:apple_platform_type": "macos",
@@ -292,38 +302,59 @@ def _is_android_platform(settings):
     return platforms[0] in _ANDROID_PLATFORMS
 
 def _platform_unchanged(settings):
-    return {_PLATFORMS: settings[_PLATFORMS]} | {k: settings[k] for k in _APPLE_PLATFORM_OPTIONS}
+    return {_PLATFORMS: settings[_PLATFORMS], _DYNAMIC_MODE: settings[_DYNAMIC_MODE]} | {k: settings[k] for k in _APPLE_PLATFORM_OPTIONS}
 
 def _module_platform(settings):
     """The platform options of the module graph: the host platform for every Apple and Android platform, else unchanged."""
     if _is_android_platform(settings):
-        return _platform_unchanged(settings) | {_PLATFORMS: [settings[_HOST_PLATFORM]]}
+        # `flutter_android_bundle` pins `dynamic_mode = "off"` for native libs; reset it so modules share with host desktop builds.
+        return _platform_unchanged(settings) | {_PLATFORMS: [settings[_HOST_PLATFORM]], _DYNAMIC_MODE: "default"}
     if not _is_apple_platform(settings):
         return _platform_unchanged(settings)
-    neutral = {_PLATFORMS: [settings[_HOST_PLATFORM]]} | _APPLE_PLATFORM_OPTIONS
+    neutral = {_PLATFORMS: [settings[_HOST_PLATFORM]], _DYNAMIC_MODE: settings[_DYNAMIC_MODE]} | _APPLE_PLATFORM_OPTIONS
     neutral["//command_line_option:cpu"] = settings[_HOST_CPU]
     return neutral
 
 _SHARE = str(Label("//flutter:share_flavour_modules"))
+_PLUGINS_FROM_MODEL = str(Label("//flutter/private/settings:plugins_from_model"))
+_DEBUG_MODULES = str(Label("//flutter/private/settings:debug_modules"))
+
+# The one compilation mode debug modules compile in, for applications and tests: a module's bytes do not depend on
+# the mode, its output path does. `fastbuild` is what `bazel test` uses, so a test's closure is configured once.
+# `debug_modules` tells this configuration from a `fastbuild` (release) application's, which compiles no module.
+_MODULE_MODE = {_MODE: "fastbuild", _DEBUG_MODULES: True}
 
 def _app_modules_impl(settings, attr):
     if str(settings[_MODE]) != "dbg":
-        return executable_defines_settings() | _platform_unchanged(settings)
-    if settings[_SHARE]:
-        return executable_defines_settings() | _module_platform(settings)
-    return _target_settings(attr) | _module_platform(settings)
+        return executable_defines_settings() | _platform_unchanged(settings) | {_MODE: settings[_MODE], _PLUGINS_FROM_MODEL: settings[_PLUGINS_FROM_MODEL], _DEBUG_MODULES: False}
+    base = executable_defines_settings() if settings[_SHARE] else _target_settings(attr)
+    return base | _module_platform(settings) | _MODULE_MODE | {_PLUGINS_FROM_MODEL: True}
 
-# `flutter_application.module_deps`: the edge its debug modules compile on. In a debug build the modules compile
-# without the app's defines, flavor and `dart_defines`, so every flavour shares them, and the app fixes each up
-# for its own (`flavour_module_kernels`); with `//flutter:share_flavour_modules` false they are the configuration
-# of the closure, and every module compiles with them. An Apple app's platform is replaced by the host platform,
-# so the iOS, iOS simulator and macOS apps share every module; an Android app's platform likewise, so the
-# split APKs' three ABIs share them. In profile and release no module compiles, and the
-# edge keeps the configuration of `deps`.
+# `flutter_application.module_deps`: the edge its debug modules compile on. In a debug build the modules compile in
+# `fastbuild` (shared with `flutter_test`) without the app's defines, flavor and `dart_defines`, so every flavour
+# shares them, and the app fixes each up for its own (`flavour_module_kernels`); with
+# `//flutter:share_flavour_modules` false they are the configuration of the closure, and every module compiles with
+# them. An Apple app's platform is replaced by the host platform, so the iOS, iOS simulator and macOS apps share
+# every module; an Android app's platform likewise, and its `dynamic_mode = "off"` is reset to `"default"`, so the
+# split APKs' three ABIs share modules with each other and with host desktop builds. Debug module compiles also force
+# `plugins_from_model = True` so pure Dart module graphs never analyze native host plugin libraries (e.g. macOS
+# unbuildable stand-ins on an iOS app). In profile and release no module compiles, and the edge keeps the
+# configuration of `deps`.
 app_modules_transition = transition(
     implementation = _app_modules_impl,
-    inputs = [_MODE, _PLATFORMS, _HOST_PLATFORM, _HOST_CPU, _SHARE] + _APPLE_PLATFORM_OPTIONS.keys(),
-    outputs = _SETTINGS + [_PLATFORMS] + _APPLE_PLATFORM_OPTIONS.keys(),
+    inputs = [_MODE, _PLATFORMS, _DYNAMIC_MODE, _HOST_PLATFORM, _HOST_CPU, _SHARE, _PLUGINS_FROM_MODEL] + _APPLE_PLATFORM_OPTIONS.keys(),
+    outputs = _SETTINGS + [_MODE, _PLATFORMS, _DYNAMIC_MODE, _PLUGINS_FROM_MODEL, _DEBUG_MODULES] + _APPLE_PLATFORM_OPTIONS.keys(),
+)
+
+def _test_modules_impl(settings, attr):
+    return _target_settings(attr) | _module_platform(settings) | _MODULE_MODE | {_PLUGINS_FROM_MODEL: True}
+
+# `flutter_test.module_deps`, set only on a tracked test: the configuration of a debug application's modules, with
+# the test's own `defines`, so the test's modules are the application's.
+test_modules_transition = transition(
+    implementation = _test_modules_impl,
+    inputs = [_PLATFORMS, _DYNAMIC_MODE, _HOST_PLATFORM, _HOST_CPU] + _APPLE_PLATFORM_OPTIONS.keys(),
+    outputs = _SETTINGS + [_MODE, _PLATFORMS, _DYNAMIC_MODE, _PLUGINS_FROM_MODEL, _DEBUG_MODULES] + _APPLE_PLATFORM_OPTIONS.keys(),
 )
 
 SHARE_FLAVOUR_MODULES_ATTRS = {
@@ -409,6 +440,23 @@ def module_dart_env(ctx):
     """
     own = executable_dart_defines(ctx)
     return struct(defines = own.defines + _global_extra_defines(ctx), flagfile = own.flagfile)
+
+def sdk_dart_defines(flutter_sdk_info):
+    """The defines every Flutter compile carries from its SDK, as `flutter build` adds them.
+
+    `FlutterSdkInfo.version_defines`: the SDK's version, channel, repository,
+    framework and engine revisions and Dart version, which `FlutterVersion`
+    reads. They are the same for every target of a toolchain, so they split no
+    module sharing, and `defines` may not set them (`validate_dart_defines`).
+    They come after the target's own environment.
+
+    Args:
+        flutter_sdk_info: The `FlutterSdkInfo`, or None.
+
+    Returns:
+        A list of `KEY=VALUE` strings.
+    """
+    return list(getattr(flutter_sdk_info, "version_defines", None) or []) if flutter_sdk_info != None else []
 
 def _global_extra_defines(ctx):
     if getattr(ctx.attr, "_extra_dart_defines", None) == None:

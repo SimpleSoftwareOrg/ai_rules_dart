@@ -3,6 +3,14 @@ commands:
   - name: test all targets
     run: bazel test //... --test_output=errors
     min_tests_executed: 2
+  - name: what Gradle and IDEs write into buildSrc needs no new pin
+    write_files:
+      android/buildSrc/build/classes/java/main/RdfBuildLogic.class: "not a source\n"
+      android/buildSrc/.gradle/9.3.1/checksums.lock: "not a source\n"
+      android/buildSrc/.idea/workspace.xml: "not a source\n"
+      android/buildSrc/bin/main/RdfBuildLogic.class: "not a source\n"
+      android/buildSrc/out/production/RdfBuildLogic.class: "not a source\n"
+    run: bazel build //:app_android_pin_check
   - name: a change of pubspec.lock that touches no plugin with an Android side needs no new pin
     replace_in_files:
       - path: pubspec.lock
@@ -32,3 +40,48 @@ commands:
       output_contains:
         - 'shared_preferences_android 2.5.4 (not in the pin)'
         - 'some_other_plugin 1.0.0 (in the pin, no longer in pubspec.lock)'
+  - name: a library of the Dart side built for a higher Android API than the app's minSdk fails the build and names it
+    # The pin as it was; libdartjni.so (package:jni, which shared_preferences uses) built for API 31,
+    # rules_android_ndk's default, where the app's minSdk is 24.
+    replace_in_files:
+      - path: android_model.json
+        from: '"some_other_plugin 1.0.0"'
+        to: '"shared_preferences_android 2.5.4"'
+      - path: MODULE.bazel
+        from: 'configure(api_level = 24)'
+        to: 'configure(api_level = 31)'
+    run: bazel build //:app_android_apk
+    expect:
+      non_zero: true
+      output_contains:
+        - "libdartjni.so is built for Android API 31, above the app's minSdk 24"
+        - '`android_ndk_repository_extension.configure(api_level = 24)`'
+  - name: a library listed in native_above_min_sdk is packaged although it targets a higher API
+    # Still API 31 from the step before; the app now lists libdartjni.so as known to load.
+    replace_in_files:
+      - path: BUILD.bazel
+        from: 'native_built_elsewhere = [":jni"],'
+        to: 'native_built_elsewhere = [":jni"], native_above_min_sdk = ["libdartjni.so"],'
+    run: bazel build //:app_android_apk
+    expect:
+      exit_code: 0
+  - name: a file added to buildSrc after the pin fails the build and names the folder
+    write_files:
+      android/buildSrc/src/main/java/Added.java: "public final class Added {}\n"
+    run: bazel build //:app_android_pin_check
+    expect:
+      non_zero: true
+      output_contains:
+        - '//:android_model.json is stale: it was written by Gradle for other contents of'
+        - 'android/buildSrc/ (files added or removed)'
+  - name: a script applied with apply from that changed after the pin fails the build and names it
+    replace_in_files:
+      - path: android/app/scripts/rdf_extra.gradle
+        from: 'ext.rdfBuildLogic = RdfBuildLogic.NAME'
+        to: 'ext.rdfBuildLogic = RdfBuildLogic.NAME + "-changed"'
+    run: bazel build //:app_android_pin_check
+    expect:
+      non_zero: true
+      output_contains:
+        - '  android/app/scripts/rdf_extra.gradle'
+        - 'bazel run //:android_pin'

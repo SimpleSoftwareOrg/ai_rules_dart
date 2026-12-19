@@ -8,8 +8,10 @@ Status: design, with the measurements it rests on. Decision record:
 
 An app in stock Flutter's default SwiftPM mode cannot build most real iOS plugins with the Starlark
 `Package.swift` reader (`flutter/private/swiftpm_*.bzl`, 5,209 lines). The reader is fail-closed. It
-needs a sha256 per pin written by hand (`flutter.pub(swift_package_sha256 = ...)`). CocoaPods trunk is
-closing, so the pods path (`apple_model.json`, [apple-model.md](apple-model.md)) can only age.
+needs a sha256 per pin written by hand (`flutter.pub(swift_package_sha256 = ...)`). The CocoaPods Specs Registry takes no new versions since 2026-12-02 (existing versions still resolve; new pod
+versions come only from git), while `apple_model.json` ([apple-model.md](apple-model.md)) stays stable
+and fully supported on iOS for all of 1.x alongside `swiftpm_model` (see
+[ADR 0008](adr/0008-swiftpm-model-from-pin.md#addendum-the-apple-dependency-modes-for-100-756)).
 Before the model, `e2e/ios_plugin_matrix/expected.json` recorded 8 of 14 real plugins as `refused` in SwiftPM
 mode; with the model only `flutter_inappwebview_ios` (no `Package.swift`, podspec resources) is.
 
@@ -54,7 +56,11 @@ for `sentry-cocoa` (`describe` reports `tools_version` 6.2) and `Package.swift` 
 `GoogleSignIn-iOS` (tools 6.0, although `Package@swift-5.5.swift` exists). The Starlark parser
 refuses a `Package@swift-*.swift` beside the manifest (`swiftpm_package.bzl:122`). **Which manifest is
 used is SwiftPM's choice for the evaluating toolchain** (observed here, with 6.4.2; the rule is not
-derived), so the pin records the toolchain version and the file chosen.
+derived), so the pin records the toolchain version (`toolchain.swift`) and the file chosen
+(`toolchain.manifest_choice`). A pin is therefore valid for the Xcode / Swift version recorded in
+`toolchain.swift` (for example Xcode 27.2 for 6.4.2, Xcode 27.3 for 6.4.4, Xcode 26.6 for 6.3.x);
+across Swift versions, manifests with `#if compiler(...)` or `Package@swift-*.swift` may evaluate to a
+different target graph.
 
 ### Target kinds, settings, resources, binary targets
 
@@ -232,8 +238,11 @@ The example above is not exhaustive. Slice 1 settled the rest (validated by
   inside it, as in stock) with `swiftpm_model_own_build`, in the plugin's spoke (`flutter_pub_swiftpm_own.bzl`): the spoke takes `own` and
   the plugin's SwiftPM directory (`roots`) from the extension, adds the bundle targets and a `flutter_apple_plugin_resources` target per
   bundle to the plugin's `ios_libs`, and leaves the privacy manifests the bundles hold out of its loose `apple_privacy_files`, so no
-  manifest is in the app twice. No accessor is written (the code stays on the Apple model, and none of the six plugins reads its bundle at run
-  time: `Bundle.module` and `SWIFTPM_MODULE_BUNDLE` occur in none of their sources). A plugin in a dependency cycle with an `own` entry is
+  manifest is in the app twice. A Clang target also gets the `SWIFTPM_MODULE_BUNDLE` accessor stock writes for it (a header and a source in
+  the spoke's `_swiftpm_own/<target>/`, built as `<target>_resource_accessor`), and the plugin's iOS library depends on it and compiles
+  with `-include` of its header, as Xcode compiles every source of such a target. The header imports Foundation, and a plugin may rely
+  on that: `sqflite_darwin`'s private `SqfliteCursor.h` names `NSObject` without importing it (#892). A Swift target gets no
+  `Bundle.module`: that is a source of the code, which stays on the Apple model. A plugin in a dependency cycle with an `own` entry is
   refused by the extension. A plugin whose own targets have no resources has no `own`.
   Schema 1 models are refused with the re-pin message. See ADR 0008, "Addendum: schema 2".
   `version` is the plugin's version in `pubspec.lock` when the model was pinned: the locked `version` of a
@@ -261,9 +270,28 @@ The example above is not exhaustive. Slice 1 settled the rest (validated by
   identity: `firebase-ios-sdk` is `Firebase` in stock) and, optional, `default_localization` (the
   manifest's `defaultLocalization`).
 - **Package keys** are SwiftPM identities (lower case): `googleutilities`, not `GoogleUtilities`.
+- **`sdk_aliases`:** `{"<package identity>": ["<pod>", ...]}` — maps a SwiftPM package identity present
+  in `packages` to CocoaPods pod names for the same upstream SDK when CocoaPods uses an `http` archive
+  or a repository URL that differs from SwiftPM's `source.url` (for example `abseil-cpp-binary`,
+  `boringssl-swiftpm`, `google-maps-ios-utils`, `googleappmeasurement`, `grpc-binary`, `ios-maps-sdk`,
+  `leveldb`, `nanopb`, `stripe-ios-spm`). `swiftpm_pin` fills this from its curated table for packages
+  in the model; empty (`{}`) when none of those packages is present. Every key must exist in `packages`.
+- **`overlap_unchecked`:** sorted list of pod names from an adjacent `apple_model.json` that have no
+  `git` or `path` source and no matching `sdk_aliases` entry, so overlap detection could not compare
+  them. Empty (`[]`) when no `apple_model.json` sits beside `swiftpm_model.json` during pin or when every
+  pod was checked.
 
 Checks beyond shape: a `deps` target, a product's target, a plugin's product and an `sdk_aliases` key
 must exist in the model. A problem names the file, the key and the fix.
+
+### Schema compatibility in 1.x
+
+`schema` stays at `2` across every `1.x` release so a `swiftpm_model.json` written by 1.0 loads
+cleanly in every `1.x` release; `schema` only rises in a major release. New `1.x` fields are added
+as optional keys under schema `2`, and `validate.bzl` ignores unknown optional keys across the model
+and its nested entries (`toolchain`, `inputs`, `packages`, `targets`, `plugins`, `own`, `when`,
+`module_map`) with one concise `WARNING:` per pin instead of failing. `tests/swiftpm_model/frozen_1_0_swiftpm_model.json`
+pins the 1.0 shape as a regression fixture.
 
 ### What the reader (slice 3) takes from the model, and what it adds
 
@@ -287,7 +315,7 @@ did not fit and are decided there:
 `swift_binary_<identity>_<target>_<checksum>`, fetched by `url` with the manifest `checksum` as the sha256
 (SwiftPM's checksum is the sha256 of the zip), so the repository cache serves it. The repository rule finds the
 `.xcframework` in the zip, reads whether a slice's binary is a static archive or a dynamic library from its first
-bytes (`ar` magic or the Mach-O file type, through a universal header; no Xcode tool, so it works under xtool too)
+bytes (`ar` magic or the Mach-O file type, through a universal header; no Xcode tool, so it works on any host)
 and writes one `flutter_apple_xcframework_import` named like the target. The package repository aliases
 `<target>_lib` to it, the name the translator's product blocks and edges use for a source target. A binary target no
 plugin reaches keeps a `swiftpm_unsupported` rule. A package whose reached targets are all binary gets
@@ -330,8 +358,8 @@ What it does, in order: reads the plugins of `.flutter-plugins-dependencies`; th
 It resolves Flutter's generated aggregate package
 (`ios/Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage`) with the app's `Package.resolved`
 (`ios/Runner.xcworkspace/xcshareddata/swiftpm/`, or `resolved =`), reads the graph with
-`show-dependencies`, then runs `dump-package` and `describe --type json` once per remote package, in
-parallel (`--jobs`, default 4), and `dump-package` for each plugin. The two outputs are merged as the
+`show-dependencies`, then runs `dump-package` and `describe --type json` once per remote package and
+per plugin, in parallel (`--jobs`, default 4; the packages first, then the plugins). The two outputs are merged as the
 table above says; targets, products and packages the plugins do not reach are left out; the sha256 of
 `<url>/archive/<revision>.tar.gz` is computed by the pin (`curl`).
 
@@ -351,24 +379,34 @@ table above says; targets, products and packages the plugins do not reach are le
   The pin writes every resource `describe` lists; which of them build is the reader's to say ("Resources" above). The cache key does not hold the Swift
   toolchain's other state (SDK, Xcode build); a pin on another Xcode with the same Swift version reuses the record.
 
-### Staleness check on Linux
+### Staleness and Swift version checks
 
-`swiftpm_pin -- --check` evaluates nothing and needs no Swift toolchain, as `apple_pin -- --check` needs
-no CocoaPods: it hashes each `Package.swift` (and `Package@swift-*.swift`) named in `inputs.manifests`
-and the app's `Package.resolved`, and fails naming the first file whose hash differs, or the model if
-the `schema` is unknown. It runs wherever `bazel test` runs. **Not covered**: a change to the Swift
-toolchain that would pick a different `Package@swift-*.swift`: the check reports the toolchain it
-cannot evaluate; the writer does.
+`swiftpm_pin -- --check` evaluates nothing and needs no Swift toolchain to check inputs, as
+`apple_pin -- --check` needs no CocoaPods: it hashes each `Package.swift` (and
+`Package@swift-*.swift`) named in `inputs.manifests` and the app's `Package.resolved`, and fails
+naming the first file whose hash differs, or the model if the `schema` is unknown. When `swift` is
+present on the host (on macOS, or via `--swift` / `SWIFTPM_PIN_SWIFT`), `--check` also runs
+`swift --version` (evaluating no manifests) and compares it with `toolchain.swift`: warning on mismatch
+by default, failing with `--swift-version-check=error`, or skipping with `--swift-version-check=off`.
+On Linux without `swift`, it skips the comparison and exits 0.
 
-The build makes one of these checks itself, without Swift or a process: while the `flutter` extension
-loads, a plugin whose `plugins.<name>.version` is not its version in the `pubspec.lock` fails the build,
-naming the plugin, both versions and the fix (`<model> was pinned with firebase_core 5.1.0, pubspec.lock
-has 5.2.0. Run: bazel run //:swiftpm_pin`). Every stale plugin is in one message. The lock is the `lock` of
-the `flutter.swiftpm_model` tag, else the lock of each `flutter.pub` tag of the same module; `--check`
-reports the same difference. A plugin with no `version` in the model (a `path:` plugin, or a model
-pinned before the field) or not in the lock is not compared. **A `path:` plugin is left to `--check`**: it
-has no version in the lock, and the digest of its manifest is in `inputs.manifests`, which the build does
-not hash (that would be an action or a load-time read per plugin).
+The build makes two checks of its own:
+
+1. **Plugin versions (all hosts):** while the `flutter` extension loads, a plugin whose
+   `plugins.<name>.version` is not its version in the `pubspec.lock` fails the build, naming the plugin,
+   both versions and the fix (`<model> was pinned with firebase_core 5.1.0, pubspec.lock has 5.2.0.
+   Run: bazel run //:swiftpm_pin`). Every stale plugin is in one message. The lock is the `lock` of
+   the `flutter.swiftpm_model` tag, else the lock of each `flutter.pub` tag of the same module;
+   `--check` reports the same difference. A plugin with no `version` in the model (a `path:` plugin,
+   or a model pinned before the field) or not in the lock is not compared. **A `path:` plugin is left
+   to `--check`**: it has no version in the lock, and the digest of its manifest is in `inputs.manifests`,
+   which the build does not hash (that would be an action or a load-time read per plugin).
+2. **Host Swift version (macOS builds reaching the model):** `swiftpm_swift_version_check` compares
+   `toolchain.swift` against `xcrun swift --version` (from the lazy `configure = True` repository
+   `@flutter_swiftpm_host`) during analysis, adding zero actions and running no `swift` for non-Apple
+   targets or on non-macOS hosts. Controlled by `--@rules_flutter//flutter:swiftpm_swift_version_check`:
+   `warn` (default, prints one `WARNING:` per mismatched model), `error` (fails analysis), or `off`
+   (skips the check and avoids evaluating `@flutter_swiftpm_host`).
 
 ### Linux against macOS for writing the model
 
@@ -416,8 +454,14 @@ and so it is here:
   `apple_model.pin(swiftpm_model = ...)` (opt-in) gives the pods extension the same file. That extension
   reads both models and fetches no package and no pod, and it fails the hub before anything is built.
   A plugin the SwiftPM model holds keeps its own library and needs no pod.
-- **One native library through both** (a pod and a package for the same SDK): see the ADR (detection by
-  source identity; `sdk_aliases`; `overlap_unchecked`; an error naming both). The extension raises it.
+- **One native library through both** (a pod and a package for the same SDK; see the ADR): **an SDK
+  comes from exactly one model.** No link-time duplicate-symbol check exists; overlap detection is
+  best-effort over model metadata. Both `apple_model.pin(swiftpm_model = ...)` and `swiftpm_pin` (when
+  an adjacent `apple_model.json` exists) compare normalized git URLs plus `sdk_aliases`, raising an error
+  naming both entries, their model files, and the fix on a match. Pods without a `git` or `path` source
+  (such as `http` tarballs like `GoogleMaps`) and without an `sdk_aliases` entry cannot be compared:
+  `swiftpm_pin` records them in `overlap_unchecked` and logs a warning naming them, and `apple_model.pin`
+  prints a `WARNING:` at load time naming any pods `find_overlaps` left unchecked.
 - **A plugin in the wrong model** (its `Package.swift` exists but `apple_model.json` holds it, or the
   reverse): an error from the extension naming the plugin, the model file that holds it, the model that
   should and the fix (`bazel run //:swiftpm_pin` or `//:apple_pin`). Limit: a plugin counts as "in pods"
@@ -491,7 +535,10 @@ plugins) build an app that starts on the simulator. Found by building it, and fi
   inputs (`implementation_deps` carries them, `copts` names the file with `$(execpath)`). Paths are
   relative to the execution root. Swift model targets generate `<Module>-Swift.h` and their map, as SwiftPM
   does, and C-family targets turn autolink back on (`-fautolink`: Apple's toolchain passes `-fno-autolink`,
-  SwiftPM's modules link what a source imports, `sqlite3` for `FirebaseMessaging`).
+  SwiftPM's modules link what a source imports, `sqlite3` for `FirebaseMessaging`). A plugin's own
+  Objective-C libraries do too: `permission_handler_apple` imports `<CoreTelephony/...>` and declares no
+  `linkerSettings`, so without it an app's link missed `-framework CoreTelephony` (#942;
+  `e2e/ios_plugin_matrix/link_app` links it).
 - **Header walk.** A search path of `../..` made every header of the package an input of every compile (7,552
   lines of BUILD file for five targets). The repository rule now lists what a target reaches: it reads the
   `#include`/`#import`/`__has_include` of the target's sources and headers (`swiftpm_header_reach.bzl`) and
@@ -502,10 +549,10 @@ plugins) build an app that starts on the simulator. Found by building it, and fi
   and fails the compile with a missing header.
 - **Plugin libraries.** The siblings of a plugin's primary target (`firebase_core_objc`) get the SwiftPM
   products the primary links (the reader resolves products for the primary target only), and the plugin's
-  Objective-C libraries get the module maps of those packages (`dep_modules`). The `cSettings` defines of the
-  primary target are not read: `e2e/ios_spm_model` gives them as `ios_plugin_defines` until the hub reads
-  the model (slice 7: `flutter.pub(swiftpm_model = ...)` reads it and derives the product labels; the
-  defines are still given by hand).
+  Objective-C libraries get the module maps of those packages (`dep_modules`). The `cSettings` of the
+  primary target were not read, so `e2e/ios_spm_model` gave `firebase_messaging`'s defines as
+  `apple_plugin_defines`; the spoke now reads them from the plugin's `Package.swift` (#929), as it does for
+  the siblings, and the plugin's library gets them (`objc_copts`, `private_includes`).
 - **Resource bundles did not reach the app.** The plugin aggregator hands the runner `CcInfo` and `SwiftInfo`,
   and the plugin libraries are not its `deps`, so rules_apple's resource aspect never saw the
   `<package>_<target>.bundle` of a library's `data`. A library that links model packages now gets a

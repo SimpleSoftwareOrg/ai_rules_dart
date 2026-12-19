@@ -277,7 +277,7 @@ void main() {
   };
 
   test('a repeated analysis reads everything from the store', () async {
-    final cache = AnalysisCache(maxBytes: 256 << 20);
+    final cache = AnalysisCache(maxBytes: 256 << 20, storeMinInputs: 0);
     final List<String> args = analyzeArgs('repeat', chain('r', 20));
     final _Run fresh = await run(args);
     expect(fresh.printed, contains('avoid_print'));
@@ -290,7 +290,7 @@ void main() {
   });
 
   test('a body edit re-resolves only the edited library', () async {
-    final cache = AnalysisCache(maxBytes: 256 << 20);
+    final cache = AnalysisCache(maxBytes: 256 << 20, storeMinInputs: 0);
     final Map<String, String> files = chain('b', 20);
     await run(analyzeArgs('body', files), cache: cache);
     files['f3.dart'] = files['f3.dart']!.replaceFirst('+ 1;', '+ 2;');
@@ -308,7 +308,7 @@ void main() {
   });
 
   test('an analysis sees a changed dependency summary, which the analyzer keys do not', () async {
-    final cache = AnalysisCache(maxBytes: 256 << 20);
+    final cache = AnalysisCache(maxBytes: 256 << 20, storeMinInputs: 0);
     final List<String> depArgs = summarizeArgs('dep', {
       'd.dart': 'int answer() => 42;\n',
     });
@@ -336,7 +336,7 @@ void main() {
   test(
     'a summary after a body edit reuses the linked bundles and the unused list',
     () async {
-      final cache = AnalysisCache(maxBytes: 256 << 20);
+      final cache = AnalysisCache(maxBytes: 256 << 20, storeMinInputs: 0);
       expect(
         (await run(summarizeArgs('lib0', {'a.dart': 'int a() => 1;\n'}))).code,
         0,
@@ -378,7 +378,11 @@ void main() {
   test(
     '--verify-analysis-cache passes a request the cache serves right',
     () async {
-      final cache = AnalysisCache(maxBytes: 256 << 20, verify: true);
+      final cache = AnalysisCache(
+        maxBytes: 256 << 20,
+        verify: true,
+        storeMinInputs: 0,
+      );
       final List<String> args = analyzeArgs('verified', chain('v', 5));
       final timing = WorkerTiming('t');
       final _Run r = await run(args, cache: cache, timing: timing);
@@ -390,18 +394,36 @@ void main() {
   test(
     'the worker flags set the budget, verification, or turn the store off',
     () {
-      final args = ['--analysis-cache-mb=12', '--verify-analysis-cache', '--x'];
+      final args = [
+        '--analysis-cache-mb=12',
+        '--verify-analysis-cache',
+        '--analysis-store-min-inputs=7',
+        '--x',
+      ];
       final AnalysisCache? cache = takeAnalysisCacheFlags(args);
       expect(args, ['--x']);
       expect(cache!.store.maxBytes, 12 << 20);
       expect(cache.verify, isTrue);
+      expect(cache.storeMinInputs, 7);
       expect(takeAnalysisCacheFlags(['--analysis-cache-mb=0']), isNull);
+      final AnalysisCache defaults = takeAnalysisCacheFlags([])!;
+      expect(defaults.store.maxBytes, defaultAnalysisCacheMb << 20);
+      expect(defaults.storeMinInputs, defaultAnalysisStoreMinInputs);
       expect(
-        takeAnalysisCacheFlags([])!.store.maxBytes,
-        defaultAnalysisCacheMb << 20,
+        takeAnalysisCacheFlags(['--analysis-store-min-inputs=0'])!
+            .storeMinInputs,
+        0,
       );
       expect(
         () => takeAnalysisCacheFlags(['--analysis-cache-mb=x']),
+        throwsFormatException,
+      );
+      expect(
+        () => takeAnalysisCacheFlags(['--analysis-store-min-inputs=x']),
+        throwsFormatException,
+      );
+      expect(
+        () => takeAnalysisCacheFlags(['--analysis-store-min-inputs=-1']),
         throwsFormatException,
       );
     },
@@ -464,7 +486,7 @@ void main() {
     }
 
     test('a body edit writes the recorded outputs', () async {
-      final cache = AnalysisCache(maxBytes: 256 << 20);
+      final cache = AnalysisCache(maxBytes: 256 << 20, storeMinInputs: 0);
       final Map<String, String> files = chain('s', 10);
       expect(await both('replay', files, cache), contains('replay=miss'));
       files['f4.dart'] = files['f4.dart']!.replaceFirst('+ 1;', '+ 2;');
@@ -476,7 +498,7 @@ void main() {
     });
 
     test('an API edit summarizes again', () async {
-      final cache = AnalysisCache(maxBytes: 256 << 20);
+      final cache = AnalysisCache(maxBytes: 256 << 20, storeMinInputs: 0);
       final Map<String, String> files = chain('a', 10);
       await both('api', files, cache);
       files['f4.dart'] = '${files['f4.dart']!}\nint added() => 1;\n';
@@ -487,7 +509,7 @@ void main() {
     });
 
     test('a language version comment summarizes again', () async {
-      final cache = AnalysisCache(maxBytes: 256 << 20);
+      final cache = AnalysisCache(maxBytes: 256 << 20, storeMinInputs: 0);
       final Map<String, String> files = chain('v', 3);
       await both('version', files, cache);
       files['f1.dart'] = '// @dart=2.19\n${files['f1.dart']!}';
@@ -495,7 +517,7 @@ void main() {
     });
 
     test('a request without input digests is not recorded', () async {
-      final cache = AnalysisCache(maxBytes: 256 << 20);
+      final cache = AnalysisCache(maxBytes: 256 << 20, storeMinInputs: 0);
       final ({List<String> args, Map<String, Uint8List> digests, String stage})
       r = stagedSummarize('nodigest', chain('n', 3));
       final timing = WorkerTiming('t');
@@ -506,7 +528,11 @@ void main() {
   });
 
   test('a part edit is seen in its library across requests', () async {
-    final cache = AnalysisCache(maxBytes: 256 << 20, sessionFiles: 0);
+    final cache = AnalysisCache(
+      maxBytes: 256 << 20,
+      sessionFiles: 0,
+      storeMinInputs: 0,
+    );
     final files = <String, String>{
       'lib.dart':
           "part 'part.dart';\n\nint _helper() => 1;\n\nint pub() => 2;\n",
@@ -534,6 +560,7 @@ void main() {
       AnalysisCache sessionCache() => AnalysisCache(
         maxBytes: 256 << 20,
         sessionMinFiles: 1,
+        storeMinInputs: 0,
         fineDependencies: fine,
       );
 
@@ -639,6 +666,7 @@ void main() {
         final verifying = AnalysisCache(
           maxBytes: 256 << 20,
           sessionMinFiles: 1,
+          storeMinInputs: 0,
           verify: true,
           fineDependencies: fine,
         );
@@ -740,6 +768,7 @@ void main() {
         files['f1.dart'] = "import 'file:///etc/hosts';\n${files['f1.dart']!}";
         await both('guard', files, cache, code: 1);
         expect(cache.sessions!.length, 0);
+        expect(cache.sessions!.dirsForTesting, isEmpty);
         files['f1.dart'] = files['f1.dart']!.replaceFirst(
           "import 'file:///etc/hosts';\n",
           'int more() => 2;\n',
@@ -760,11 +789,34 @@ void main() {
       });
 
       test('a package under the threshold keeps none', () async {
-        final cache = AnalysisCache(maxBytes: 256 << 20);
+        final cache = AnalysisCache(maxBytes: 256 << 20, storeMinInputs: 0);
         final String line = await both('small', chain('m', 4), cache);
         expect(line, isNot(contains('session=')));
         expect(cache.sessions!.length, 0);
       });
+
+      test(
+        'a small package summarize leaves zero temp dirs and lock FDs',
+        () async {
+          final Directory sessionTmp = tmp.createTempSync('small_session_tmp');
+          final cache = AnalysisCache(
+            maxBytes: 256 << 20,
+            storeMinInputs: 0,
+            sessionTempDir: sessionTmp.path,
+          );
+          addTearDown(cache.clear);
+          final Set<String> fdsBefore = _openLockFds(sessionTmp.path);
+          final String line = await both('small_clean', chain('m', 4), cache);
+          expect(line, isNot(contains('session=')));
+          expect(cache.sessions!.length, 0);
+          expect(cache.sessions!.dirsForTesting, isEmpty);
+          final analyzeRoot = Directory(
+            p.join(sessionTmp.path, 'rules_dart_analyze'),
+          );
+          expect(analyzeRoot.existsSync(), isFalse);
+          expect(_openLockFds(sessionTmp.path), equals(fdsBefore));
+        },
+      );
     }, testOn: '!windows');
 
     group('disk tier', () {
@@ -823,8 +875,78 @@ void main() {
         final args = ['--analysis-cache-dir=$dir', '--analysis-cache-dir-mb=8'];
         expect(takeAnalysisCacheFlags(args)!.store.disk!.maxBytes, 8 << 20);
         expect(args, isEmpty);
+
+        final String execCwd = p.join(tmp.path, 'ob-exec', 'execroot', '_main');
         expect(
-          () => takeAnalysisCacheFlags(['--analysis-cache-dir=relative']),
+          takeAnalysisCacheFlags([
+            '--analysis-cache-dir=rules_dart_analysis_cache',
+          ], currentDirectory: execCwd)!.store.disk!.dir,
+          p.join(tmp.path, 'ob-exec', 'rules_dart_analysis_cache'),
+        );
+
+        final String sandboxWorkerCwd = p.join(
+          tmp.path,
+          'ob-worker',
+          'bazel-workers',
+          'worker-1-DartAnalyze',
+          '_main',
+        );
+        expect(
+          takeAnalysisCacheFlags([
+            '--analysis-cache-dir=rules_dart_analysis_cache',
+          ], currentDirectory: sandboxWorkerCwd)!.store.disk!.dir,
+          p.join(tmp.path, 'ob-worker', 'rules_dart_analysis_cache'),
+        );
+
+        final String linuxSandboxCwd = p.join(
+          tmp.path,
+          'ob-sandbox',
+          'sandbox',
+          'linux-sandbox',
+          '1',
+          'execroot',
+          '_main',
+        );
+        expect(
+          takeAnalysisCacheFlags([
+            '--analysis-cache-dir=rules_dart_analysis_cache',
+          ], currentDirectory: linuxSandboxCwd)!.store.disk!.dir,
+          p.join(tmp.path, 'ob-sandbox', 'rules_dart_analysis_cache'),
+        );
+
+        expect(
+          takeAnalysisCacheFlags([
+            '--analysis-cache-dir=rules_dart_analysis_cache',
+            '--analysis-cache-dir=',
+          ], currentDirectory: execCwd)!.store.disk,
+          isNull,
+        );
+        expect(
+          takeAnalysisCacheFlags([
+            '--analysis-cache-dir=',
+          ], currentDirectory: p.join(tmp.path, 'not-bazel'))!.store.disk,
+          isNull,
+        );
+        expect(
+          takeAnalysisCacheFlags([
+            '--analysis-cache-mb=0',
+            '--analysis-cache-dir=rules_dart_analysis_cache',
+          ], currentDirectory: execCwd),
+          isNull,
+        );
+
+        for (final bad in ['.', '..', '../escape', 'a/../../escape']) {
+          expect(
+            () => takeAnalysisCacheFlags([
+              '--analysis-cache-dir=$bad',
+            ], currentDirectory: execCwd),
+            throwsFormatException,
+          );
+        }
+        expect(
+          () => takeAnalysisCacheFlags([
+            '--analysis-cache-dir=relative',
+          ], currentDirectory: p.join(tmp.path, 'not-bazel')),
           throwsFormatException,
         );
         expect(
@@ -836,11 +958,214 @@ void main() {
         );
       });
 
+      test('resolves POSIX and Windows cache paths against output base', () {
+        final posix = p.Context(style: p.Style.posix);
+        const posixExec = '/var/bazel/ob1/execroot/_main';
+        const posixWorker =
+            '/var/bazel/ob1/bazel-workers/worker-7-DartAnalyze/_main';
+        const posixSandbox =
+            '/var/bazel/ob1/sandbox/linux-sandbox/3/execroot/_main';
+
+        expect(
+          resolveAnalysisCacheDir(
+            '/abs/cache/',
+            currentDirectory: '/tmp/elsewhere',
+            pathContext: posix,
+          ),
+          '/abs/cache',
+        );
+        for (final cwd in [posixExec, posixWorker, posixSandbox]) {
+          expect(
+            resolveAnalysisCacheDir(
+              'rules_dart_analysis_cache',
+              currentDirectory: cwd,
+              pathContext: posix,
+            ),
+            '/var/bazel/ob1/rules_dart_analysis_cache',
+          );
+          expect(
+            resolveAnalysisCacheDir(
+              './sub/../rules_dart_analysis_cache/',
+              currentDirectory: cwd,
+              pathContext: posix,
+            ),
+            '/var/bazel/ob1/rules_dart_analysis_cache',
+          );
+        }
+        for (final bad in [
+          '',
+          '.',
+          './',
+          'a/..',
+          '..',
+          '../out',
+          'a/../../out',
+        ]) {
+          expect(
+            () => resolveAnalysisCacheDir(
+              bad,
+              currentDirectory: posixExec,
+              pathContext: posix,
+            ),
+            throwsFormatException,
+          );
+        }
+        for (final badCwd in [
+          '/tmp/not-bazel',
+          '/var/bazel/ob1/execroot',
+          '/home/user/sandbox/proj',
+          '/tmp/execroot/some_dir/subdir',
+          '/tmp/bazel-workers/worker-1-DartAnalyze/_main/subdir',
+          '/tmp/bazel-workers/ob/other',
+          '/tmp/sandbox/linux-sandbox/1/execroot/_main/subdir',
+          'relative/execroot/_main',
+        ]) {
+          expect(
+            () => resolveAnalysisCacheDir(
+              'rules_dart_analysis_cache',
+              currentDirectory: badCwd,
+              pathContext: posix,
+            ),
+            throwsFormatException,
+          );
+        }
+        for (final (String cwd, String expected) in [
+          (
+            '/home/dev/sandbox/ob/execroot/_main',
+            '/home/dev/sandbox/ob/rules_dart_analysis_cache',
+          ),
+          (
+            '/home/dev/sandbox/sub/ob/execroot/_main',
+            '/home/dev/sandbox/sub/ob/rules_dart_analysis_cache',
+          ),
+          (
+            '/tmp/execroot/ob/execroot/_main',
+            '/tmp/execroot/ob/rules_dart_analysis_cache',
+          ),
+          (
+            '/tmp/bazel-workers/ob/bazel-workers/worker-1-DartAnalyze/_main',
+            '/tmp/bazel-workers/ob/rules_dart_analysis_cache',
+          ),
+          (
+            '/tmp/bazel-workers/execroot/_main',
+            '/tmp/bazel-workers/rules_dart_analysis_cache',
+          ),
+          (
+            '/tmp/sandbox/ob/sandbox/linux-sandbox/4/execroot/_main',
+            '/tmp/sandbox/ob/rules_dart_analysis_cache',
+          ),
+        ]) {
+          expect(
+            resolveAnalysisCacheDir(
+              'rules_dart_analysis_cache',
+              currentDirectory: cwd,
+              pathContext: posix,
+            ),
+            expected,
+          );
+        }
+
+        final windows = p.Context(style: p.Style.windows);
+        const winExec = r'D:\a\_temp\ob\execroot\_main';
+        const winWorker =
+            r'D:\a\_temp\ob\bazel-workers\worker-1-DartAnalyze\_main';
+        const winSandbox =
+            r'D:\a\_temp\ob\sandbox\windows-sandbox\2\execroot\_main';
+
+        expect(
+          resolveAnalysisCacheDir(
+            r'C:\abs\cache\',
+            currentDirectory: r'C:\elsewhere',
+            pathContext: windows,
+          ),
+          r'C:\abs\cache',
+        );
+        for (final cwd in [winExec, winWorker, winSandbox]) {
+          expect(
+            resolveAnalysisCacheDir(
+              'rules_dart_analysis_cache',
+              currentDirectory: cwd,
+              pathContext: windows,
+            ),
+            r'D:\a\_temp\ob\rules_dart_analysis_cache',
+          );
+          expect(
+            resolveAnalysisCacheDir(
+              'cache/a/../dart/',
+              currentDirectory: cwd,
+              pathContext: windows,
+            ),
+            r'D:\a\_temp\ob\cache\dart',
+          );
+        }
+        for (final bad in ['', '.', '..', '../out', 'C:rel', r'\root_rel']) {
+          expect(
+            () => resolveAnalysisCacheDir(
+              bad,
+              currentDirectory: winExec,
+              pathContext: windows,
+            ),
+            throwsFormatException,
+          );
+        }
+        for (final badCwd in [
+          r'D:\not-bazel',
+          r'D:\execroot\some_dir\subdir',
+          r'D:\bazel-workers\ob\other',
+          r'D:\sandbox\windows-sandbox\1\execroot\_main\subdir',
+        ]) {
+          expect(
+            () => resolveAnalysisCacheDir(
+              'rules_dart_analysis_cache',
+              currentDirectory: badCwd,
+              pathContext: windows,
+            ),
+            throwsFormatException,
+          );
+        }
+        for (final (String cwd, String expected) in [
+          (
+            r'D:\sandbox\ob\execroot\_main',
+            r'D:\sandbox\ob\rules_dart_analysis_cache',
+          ),
+          (
+            r'D:\sandbox\sub\ob\execroot\_main',
+            r'D:\sandbox\sub\ob\rules_dart_analysis_cache',
+          ),
+          (
+            r'D:\execroot\ob\execroot\_main',
+            r'D:\execroot\ob\rules_dart_analysis_cache',
+          ),
+          (
+            r'D:\bazel-workers\ob\bazel-workers\worker-1-DartAnalyze\_main',
+            r'D:\bazel-workers\ob\rules_dart_analysis_cache',
+          ),
+          (
+            r'D:\bazel-workers\execroot\_main',
+            r'D:\bazel-workers\rules_dart_analysis_cache',
+          ),
+          (
+            r'D:\sandbox\ob\sandbox\windows-sandbox\2\execroot\_main',
+            r'D:\sandbox\ob\rules_dart_analysis_cache',
+          ),
+        ]) {
+          expect(
+            resolveAnalysisCacheDir(
+              'rules_dart_analysis_cache',
+              currentDirectory: cwd,
+              pathContext: windows,
+            ),
+            expected,
+          );
+        }
+      });
+
       test('a new worker reads an earlier analysis from disk', () async {
         final String dir = p.join(tmp.path, 'disk-analysis');
         final List<String> args = analyzeArgs('ondisk', chain('d', 10));
         AnalysisCache worker() => AnalysisCache(
           maxBytes: 256 << 20,
+          storeMinInputs: 0,
           disk: DiskTier(dir, maxBytes: 64 << 20),
         );
         final _Run fresh = await run(args);
@@ -851,6 +1176,495 @@ void main() {
         expectSame(await run(args, cache: worker(), timing: timing), fresh);
         expect(timing.line(), contains('puts=0'));
       });
+
+      test('relative --analysis-cache-dir persists across unsandboxed and sandboxed worker CWDs with --verify-analysis-cache', () async {
+        final String ob = p.join(tmp.path, 'ob-relative');
+        final String execCwd = p.join(ob, 'execroot', '_main');
+        final String workerCwd = p.join(
+          ob,
+          'bazel-workers',
+          'worker-2-DartAnalyze',
+          '_main',
+        );
+        final List<String> args = analyzeArgs('rel-disk', chain('r', 10));
+        final _Run fresh = await run(args);
+
+        final AnalysisCache first = takeAnalysisCacheFlags([
+          '--analysis-cache-dir=rules_dart_analysis_cache',
+          '--analysis-store-min-inputs=0',
+          '--verify-analysis-cache',
+        ], currentDirectory: execCwd)!;
+        final firstTiming = WorkerTiming('t');
+        expectSame(await run(args, cache: first, timing: firstTiming), fresh);
+        expect(firstTiming.line(), contains('verify=same'));
+        await first.store.disk!.flush();
+        expect(
+          Directory(p.join(ob, 'rules_dart_analysis_cache')).existsSync(),
+          isTrue,
+        );
+
+        final AnalysisCache second = takeAnalysisCacheFlags([
+          '--analysis-cache-dir=rules_dart_analysis_cache',
+          '--analysis-store-min-inputs=0',
+          '--verify-analysis-cache',
+        ], currentDirectory: workerCwd)!;
+        final secondTiming = WorkerTiming('t');
+        expectSame(await run(args, cache: second, timing: secondTiming), fresh);
+        expect(secondTiming.line(), contains('puts=0'));
+        expect(secondTiming.line(), contains('verify=same'));
+      });
+
+      test('requestSalt matches across worker respawns and sandbox execroots', () {
+        const ob = '/var/bazel/ob1';
+        const execRoot = '$ob/execroot/_main';
+        const worker1Root = '$ob/bazel-workers/worker-1-DartAnalyze/_main';
+        const worker2Root = '$ob/bazel-workers/worker-2-DartAnalyze/_main';
+        const sandboxRoot = '$ob/sandbox/linux-sandbox/4/execroot/_main';
+
+        final pkgConfig = File(p.join(tmp.path, 'salt_pkg_config.json'))
+          ..writeAsStringSync('{"configVersion":2,"packages":[]}');
+        final sdkSumDigest = Uint8List.fromList([1, 2, 3, 4]);
+        final depSumDigest = Uint8List.fromList([5, 6, 7, 8]);
+
+        String saltFor(
+          String root, {
+          String? differentSuffix,
+          Uint8List? depDigest,
+        }) {
+          final sdkSumPath = '$root/external/rules_dart+/sdk.sum';
+          final depSumPath =
+              '$root/bazel-out/k8-fastbuild/bin/${differentSuffix ?? 'a.sum'}';
+          final posix = p.Context(style: p.Style.posix);
+          return requestSalt(
+            sdkPath: '$root/external/rules_dart+/dart-sdk',
+            sdkSummaryPath: sdkSumPath,
+            summaryPaths: [depSumPath],
+            packageConfigPath: pkgConfig.path,
+            inputDigests: {
+              posix.normalize(sdkSumPath): sdkSumDigest,
+              posix.normalize(depSumPath): depDigest ?? depSumDigest,
+            },
+            summaryDigests: !Platform.isWindows,
+            pathContext: posix,
+          );
+        }
+
+        final String execSalt = saltFor(execRoot);
+        expect(saltFor(worker1Root), execSalt);
+        expect(saltFor(worker2Root), execSalt);
+        expect(saltFor(sandboxRoot), execSalt);
+        expect(saltFor(worker2Root, differentSuffix: 'b.sum'), isNot(execSalt));
+        if (!Platform.isWindows) {
+          expect(
+            saltFor(worker2Root, depDigest: Uint8List.fromList([9, 9, 9, 9])),
+            isNot(execSalt),
+          );
+        }
+      });
+
+      test('DiskTier skips .tmp files and tolerates vanished or unwritable dirs', () async {
+        // An existing regular file at the cache dir path cannot be created as a
+        // directory: DiskTier disables itself cleanly instead of throwing.
+        final blocker = File(p.join(tmp.path, 'cache-blocker'))
+          ..writeAsStringSync('not a dir');
+        final disabledTier = DiskTier(blocker.path, maxBytes: 4096);
+        expect(disabledTier.disabled, isTrue);
+        disabledTier.put('k1', Uint8List.fromList([1, 2, 3]));
+        expect(disabledTier.get('k1'), isNull);
+        await disabledTier.flush();
+
+        // In a real cache dir, concurrent `.tmp` files are preserved by _trim()
+        // and write failures on read-only subdirectories never surface async errors.
+        final String trimDir = p.join(tmp.path, 'disk-trim-tmp');
+        final tier = DiskTier(trimDir, maxBytes: 200);
+        final activeTmp = File(p.join(trimDir, 'ab', 'abcdef.999.tmp'))
+          ..parent.createSync(recursive: true)
+          ..writeAsBytesSync(Uint8List(400));
+        // Writing enough bytes triggers _trim() inside _write().
+        tier.put('key-a', Uint8List.fromList(List<int>.filled(60, 1)));
+        tier.put('key-b', Uint8List.fromList(List<int>.filled(60, 2)));
+        await tier.flush();
+        expect(activeTmp.existsSync(), isTrue);
+
+        if (!Platform.isWindows) {
+          final roSubdir = Directory(p.join(trimDir, 'ro'))
+            ..createSync(recursive: true);
+          Process.runSync('chmod', ['0555', roSubdir.path]);
+          addTearDown(() => Process.runSync('chmod', ['0755', roSubdir.path]));
+          final roTier = DiskTier(
+            p.join(roSubdir.path, 'nested'),
+            maxBytes: 1024,
+          );
+          expect(roTier.disabled, isTrue);
+          roTier.put('ro-key', Uint8List.fromList([7, 8, 9]));
+          await roTier.flush();
+        }
+      });
     });
   }
+
+  group('store min inputs gate', () {
+    test('default threshold skips store below 16 non-summary inputs even with many summaries, and enables at 16', () async {
+      expect(
+        (await run(
+          summarizeArgs('gate_dep', {'d.dart': 'int gateDep() => 1;\n'}),
+        )).code,
+        0,
+      );
+      final String depSum = p.join(tmp.path, 'gate_dep', 'gate_dep.sum');
+
+      ({List<String> args, Map<String, Uint8List> digests}) buildAnalyze(
+        String name,
+        int fileCount, {
+        int extraSums = 0,
+      }) {
+        final List<String> args = analyzeArgs(
+          name,
+          chain('g', fileCount),
+          summaries: [depSum],
+          deps: ['gate_dep'],
+        );
+        final String dir = p.join(tmp.path, name);
+        final inputPaths = <String>[
+          sdkSummary.path,
+          depSum,
+          p.join(dir, 'analysis_options.yaml'),
+          p.join(dir, '.dart_tool', 'package_config.json'),
+          for (var i = 0; i < fileCount; i++) p.join(dir, 'lib', 'f$i.dart'),
+        ];
+        final digests = <String, Uint8List>{
+          for (final String path in inputPaths)
+            p.normalize(path): Uint8List.fromList(
+              sha256.convert(File(path).readAsBytesSync()).bytes,
+            ),
+          for (var i = 0; i < extraSums; i++)
+            p.normalize(p.join(tmp.path, 'gate_extra_$i.sum')): Uint8List(32),
+        };
+        return (args: args, digests: digests);
+      }
+
+      // 13 .dart + analysis_options.yaml + package_config.json = 15 non-.sum
+      // inputs, plus 26 .sum entries (> 40 total inputs): bypassed by default.
+      final ({List<String> args, Map<String, Uint8List> digests}) below =
+          buildAnalyze('gate_below', 13, extraSums: 24);
+      final _Run belowFresh = await run(below.args);
+      final cache = AnalysisCache(maxBytes: 256 << 20);
+      final belowTiming = WorkerTiming('t');
+      expectSame(
+        await run(
+          below.args,
+          cache: cache,
+          timing: belowTiming,
+          digests: below.digests,
+        ),
+        belowFresh,
+      );
+      expect(cache.store.length, 0);
+      expect(belowTiming.line(), isNot(contains('puts=')));
+      expect(belowTiming.line(), isNot(contains('hits=')));
+
+      // --verify-analysis-cache also passes on a gated-out request.
+      final verifyBelow = AnalysisCache(maxBytes: 256 << 20, verify: true);
+      final verifyBelowTiming = WorkerTiming('t');
+      final _Run verifiedBelow = await run(
+        below.args,
+        cache: verifyBelow,
+        timing: verifyBelowTiming,
+        digests: below.digests,
+      );
+      expect(verifiedBelow.code, 0, reason: verifiedBelow.printed);
+      expect(verifyBelowTiming.line(), contains('verify=same'));
+      expect(verifyBelow.store.length, 0);
+
+      // 14 .dart + analysis_options.yaml + package_config.json = 16 non-.sum
+      // inputs: reaches threshold and uses the store normally.
+      final ({List<String> args, Map<String, Uint8List> digests}) atBar =
+          buildAnalyze('gate_at_16', 14);
+      final _Run atBarFresh = await run(atBar.args);
+      final firstTiming = WorkerTiming('t');
+      expectSame(
+        await run(
+          atBar.args,
+          cache: cache,
+          timing: firstTiming,
+          digests: atBar.digests,
+        ),
+        atBarFresh,
+      );
+      expect(cache.store.length, greaterThan(0));
+      expect(firstTiming.line(), contains('puts='));
+
+      final secondTiming = WorkerTiming('t');
+      expectSame(
+        await run(
+          atBar.args,
+          cache: cache,
+          timing: secondTiming,
+          digests: atBar.digests,
+        ),
+        atBarFresh,
+      );
+      expect(secondTiming.line(), contains('puts=0'));
+      expect(secondTiming.line(), isNot(contains('hits=0')));
+
+      final verifyAt = AnalysisCache(maxBytes: 256 << 20, verify: true);
+      final verifyAtTiming = WorkerTiming('t');
+      final _Run verifiedAt = await run(
+        atBar.args,
+        cache: verifyAt,
+        timing: verifyAtTiming,
+        digests: atBar.digests,
+      );
+      expect(verifiedAt.code, 0, reason: verifiedAt.printed);
+      expect(verifyAtTiming.line(), contains('verify=same'));
+      expect(verifyAt.store.length, greaterThan(0));
+    });
+
+    test('--analysis-store-min-inputs=0 uses store for 1-2 file requests while default skips small summarize', () async {
+      final ({List<String> args, Map<String, Uint8List> digests, String stage})
+      sumReq = stagedSummarize('gate_sum_small', chain('gs', 2));
+      final Map<String, Uint8List> manySumDigests = {
+        ...sumReq.digests,
+        for (var i = 0; i < 25; i++)
+          p.normalize(p.join(tmp.path, 'gate_sum_extra_$i.sum')): Uint8List(32),
+      };
+      final _Run sumFresh = await run(sumReq.args);
+
+      final defaultCache = AnalysisCache(maxBytes: 256 << 20);
+      final defaultTiming = WorkerTiming('t');
+      expectSame(
+        await run(
+          sumReq.args,
+          cache: defaultCache,
+          timing: defaultTiming,
+          digests: manySumDigests,
+        ),
+        sumFresh,
+      );
+      expect(defaultCache.store.length, 0);
+      expect(defaultCache.summaryRecords.length, 0);
+      expect(defaultTiming.line(), isNot(contains('replay=')));
+      expect(defaultTiming.line(), isNot(contains('memo=')));
+
+      final AnalysisCache zeroMinCache = takeAnalysisCacheFlags([
+        '--analysis-store-min-inputs=0',
+        '--verify-analysis-cache',
+      ])!;
+      final sumTiming1 = WorkerTiming('t');
+      expectSame(
+        await run(
+          sumReq.args,
+          cache: zeroMinCache,
+          timing: sumTiming1,
+          digests: manySumDigests,
+        ),
+        sumFresh,
+      );
+      expect(zeroMinCache.store.length, greaterThan(0));
+      expect(zeroMinCache.summaryRecords.length, 1);
+      expect(sumTiming1.line(), contains('verify=same'));
+
+      final sumTiming2 = WorkerTiming('t');
+      expectSame(
+        await run(
+          sumReq.args,
+          cache: zeroMinCache,
+          timing: sumTiming2,
+          digests: manySumDigests,
+        ),
+        sumFresh,
+      );
+      expect(sumTiming2.line(), contains('verify=same'));
+      expect(sumTiming2.line(), contains('replay=hit'));
+
+      // Also verify 1-file analyze with --analysis-store-min-inputs=0.
+      final List<String> smallAnalyze = analyzeArgs(
+        'gate_analyze_one',
+        chain('go', 1),
+      );
+      final String oneDir = p.join(tmp.path, 'gate_analyze_one');
+      final Map<String, Uint8List> oneDigests = {
+        for (final String path in [
+          sdkSummary.path,
+          p.join(oneDir, 'analysis_options.yaml'),
+          p.join(oneDir, '.dart_tool', 'package_config.json'),
+          p.join(oneDir, 'lib', 'f0.dart'),
+        ])
+          p.normalize(path): Uint8List.fromList(
+            sha256.convert(File(path).readAsBytesSync()).bytes,
+          ),
+      };
+      final _Run oneFresh = await run(smallAnalyze);
+      final oneTiming1 = WorkerTiming('t');
+      expectSame(
+        await run(
+          smallAnalyze,
+          cache: zeroMinCache,
+          timing: oneTiming1,
+          digests: oneDigests,
+        ),
+        oneFresh,
+      );
+      expect(oneTiming1.line(), contains('verify=same'));
+      final oneTiming2 = WorkerTiming('t');
+      expectSame(
+        await run(
+          smallAnalyze,
+          cache: zeroMinCache,
+          timing: oneTiming2,
+          digests: oneDigests,
+        ),
+        oneFresh,
+      );
+      expect(oneTiming2.line(), contains('puts=0'));
+      expect(oneTiming2.line(), contains('verify=same'));
+    });
+
+    test('defaultAnalysisCacheMb is 512 and SummaryRecords caps at 128 MB', () {
+      expect(defaultAnalysisCacheMb, 512);
+      final bigCache = AnalysisCache(maxBytes: 3072 << 20);
+      expect(bigCache.summaryRecords.maxBytes, 128 << 20);
+      final smallCache = AnalysisCache(maxBytes: 64 << 20);
+      expect(smallCache.summaryRecords.maxBytes, 16 << 20);
+    });
+
+    test(
+      'takeAnalysisMaxRssMb parses CLI flag, env fallback, and validates',
+      () {
+        final args = ['--analysis-max-rss-mb=2560', '--other'];
+        expect(
+          takeAnalysisMaxRssMb(
+            args,
+            environment: const {'RULES_DART_ANALYSIS_MAX_RSS_MB': '1024'},
+          ),
+          2560,
+        );
+        expect(args, ['--other']);
+        expect(
+          takeAnalysisMaxRssMb([], environment: const {}),
+          defaultAnalysisMaxRssMb,
+        );
+        expect(
+          takeAnalysisMaxRssMb(
+            [],
+            environment: const {'RULES_DART_ANALYSIS_MAX_RSS_MB': '2560'},
+          ),
+          2560,
+        );
+        expect(
+          takeAnalysisMaxRssMb(
+            [],
+            environment: const {'RULES_DART_ANALYSIS_MAX_RSS_MB': 'bad'},
+          ),
+          defaultAnalysisMaxRssMb,
+        );
+        expect(
+          takeAnalysisMaxRssMb(
+            [],
+            environment: const {'RULES_DART_ANALYSIS_MAX_RSS_MB': '-5'},
+          ),
+          defaultAnalysisMaxRssMb,
+        );
+        expect(
+          takeAnalysisMaxRssMb(
+            ['--analysis-max-rss-mb=0'],
+            environment: const {'RULES_DART_ANALYSIS_MAX_RSS_MB': '2560'},
+          ),
+          0,
+        );
+        expect(
+          () => takeAnalysisMaxRssMb(['--analysis-max-rss-mb=-1']),
+          throwsFormatException,
+        );
+        expect(
+          () => takeAnalysisMaxRssMb(['--analysis-max-rss-mb=abc']),
+          throwsFormatException,
+        );
+      },
+    );
+
+    test('DiskTier hot/cold split bounds RAM cold working set and evictCold retains digests', () async {
+      final String dir = p.join(tmp.path, 'disk-hot-cold');
+      final cache = AnalysisByteCache(
+        maxBytes: 256 << 20,
+        disk: DiskTier(dir, maxBytes: 64 << 20),
+        hotRamBytes: 1024,
+        coldRamBytes: 100,
+      );
+      addTearDown(cache.disk!.flush);
+      cache.put('salt/lib.digest', Uint8List(32));
+      cache.put('salt/a.unlinked2', Uint8List(60));
+      cache.put('salt/b.linked', Uint8List(60));
+      await cache.disk!.flush();
+
+      // Cold working set caps at 100 B (so a.unlinked2 evicted from RAM),
+      // while b.linked and .digest stay hot in RAM and a.unlinked2 still reads from disk.
+      expect(cache.coldBytes, 60);
+      expect(cache.getKept('salt/lib.digest'), isNotNull);
+      expect(cache.getKept('salt/a.unlinked2'), isNull);
+      expect(cache.get('salt/a.unlinked2'), hasLength(60));
+
+      final int dropped = cache.evictCold();
+      expect(dropped, 60);
+      expect(cache.coldBytes, 0);
+      expect(cache.getKept('salt/lib.digest'), isNotNull);
+      expect(cache.get('salt/b.linked'), hasLength(60));
+    });
+
+    test('SaltedByteStore retains only 1 replaced version when DiskTier is attached', () async {
+      final String dir = p.join(tmp.path, 'disk-replaced');
+      final diskByteCache = AnalysisByteCache(
+        maxBytes: 1 << 20,
+        disk: DiskTier(dir, maxBytes: 1 << 20),
+      );
+      addTearDown(diskByteCache.disk!.flush);
+      final diskStore = SaltedByteStore(diskByteCache, 's')
+        ..takesReplaced = (_, {required was, required now}) => false;
+
+      diskStore.putGet('a.linked', Uint8List.fromList([1]));
+      diskStore.putGet('a.linked.digest', Uint8List.fromList([1]));
+      diskStore.putGet('a.linked', Uint8List.fromList([2]));
+      diskStore.putGet('a.linked.digest', Uint8List.fromList([2]));
+      diskStore.putGet('a.linked', Uint8List.fromList([3]));
+      diskStore.putGet('a.linked.digest', Uint8List.fromList([3]));
+
+      expect(diskByteCache.getKept('s/a.linked~1'), [2]);
+      expect(diskByteCache.getKept('s/a.linked~2'), isNull);
+
+      final memByteCache = AnalysisByteCache(maxBytes: 1 << 20);
+      final memStore = SaltedByteStore(memByteCache, 's')
+        ..takesReplaced = (_, {required was, required now}) => false;
+      memStore.putGet('a.linked', Uint8List.fromList([1]));
+      memStore.putGet('a.linked.digest', Uint8List.fromList([1]));
+      memStore.putGet('a.linked', Uint8List.fromList([2]));
+      memStore.putGet('a.linked.digest', Uint8List.fromList([2]));
+      memStore.putGet('a.linked', Uint8List.fromList([3]));
+      memStore.putGet('a.linked.digest', Uint8List.fromList([3]));
+
+      expect(memByteCache.getKept('s/a.linked~1'), [2]);
+      expect(memByteCache.getKept('s/a.linked~2'), [1]);
+      await diskByteCache.disk!.flush();
+    });
+  });
+}
+
+/// On Linux, returns open `/proc/self/fd` targets under [baseDir] ending with `.lock`.
+Set<String> _openLockFds(String baseDir) {
+  if (!Platform.isLinux) return const {};
+  final fdDir = Directory('/proc/self/fd');
+  if (!fdDir.existsSync()) return const {};
+  final String prefix = p.normalize(p.absolute(baseDir));
+  final found = <String>{};
+  for (final FileSystemEntity e in fdDir.listSync(followLinks: false)) {
+    if (e is! Link) continue;
+    try {
+      final String target = e.targetSync();
+      if (target.startsWith(prefix) && target.endsWith('.lock')) {
+        found.add(target);
+      }
+    } on FileSystemException {
+      // Closed concurrently.
+    }
+  }
+  return found;
 }

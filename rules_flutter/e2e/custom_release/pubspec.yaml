@@ -1,0 +1,22 @@
+name: custom_release
+description: An app built on a Flutter release rules_flutter does not list.
+publish_to: none
+
+environment:
+  sdk: ^3.13.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  assets:
+    - assets/dot.png
+  fonts:
+    - family: CustomSans
+      fonts:
+        - asset: fonts/CustomSans-Regular.ttf

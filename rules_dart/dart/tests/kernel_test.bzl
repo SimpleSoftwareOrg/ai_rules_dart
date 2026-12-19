@@ -11,11 +11,14 @@ load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("//dart:defs.bzl", "dart_binary", "dart_test")
 load("//dart:providers.bzl", "DartKernelInfo")
 load(
-    "//dart:utils.bzl",
+    "//dart/internal:utils.bzl",
     "BIG_MODULE_MIN_SOURCES",
     "KEEP_MODULE_MIN_SOURCES",
     "STABLE_SCHEME",
     "dart_kernel_module_aspect",
+    "dart_test_kernel",
+    "dart_test_runner_binary",
+    "declare_library_digests",
     "duplicated_source",
     "duplicated_source_message",
     "duplicated_source_owners",
@@ -34,6 +37,8 @@ load(
     "kernel_module_outputs",
     "kernel_package_config",
     "kernel_packages_consistent",
+    "kernel_worker_flags",
+    "kernel_worker_vm_flags",
     "library_source_uri",
     "modular_executable_kernel",
     "modular_executable_tools",
@@ -42,15 +47,39 @@ load(
     "stable_entry_path",
     "stable_path",
 )
-load("//dart/private:dart_analyzer_summary.bzl", "BIG_ANALYSIS_MIN_SOURCES", "analysis_mnemonic")
+load(
+    "//dart/private:closure_facts.bzl",
+    "name_key",
+    "root_key",
+)
+load(
+    "//dart/private:dart_analyzer_summary.bzl",
+    "BIG_ANALYSIS_MIN_SOURCES",
+    "analysis_execution_requirements",
+    "analysis_mnemonic",
+)
+load("//dart/private:dart_import_check.bzl", "dart_import_check_aspect")
 load(
     "//dart/private:dart_kernel.bzl",
     "EXEC_TOOLS_TOOLCHAIN",
+    "add_library_digest_args",
+    "add_module_source_args",
+    "clean_entry_needs_scan",
+    "dart_test_module_aspect",
     "find_kernel_module_tools",
+    "lib_kernel_sources",
+    "library_module_source",
     "package_of_indexed_source",
     "package_prefix_index",
+    "publish_outline",
 )
 load("//dart/private:dart_test_runner.bzl", "dart_test_runner_main")
+load(
+    "//dart/private:kernel_library_state.bzl",
+    "DartTestModuleInfo",
+    "lib_kernel_closures",
+    "library_module_inputs",
+)
 load("//dart/private:kernel_params.bzl", "kernel_link_options")
 load(":pruned_inputs.bzl", "pruned_inputs_settings")
 load(":small_suite.bzl", "small_unittest_suite")
@@ -75,7 +104,19 @@ def _kernel_mnemonic_test_impl(ctx):
     asserts.equals(env, "DartKernel", kernel_mnemonic([]))
     asserts.equals(env, "DartKernel", kernel_mnemonic([struct(uri = "package:p/", file = None, dir = "d")]), "a source directory is one source: a pub package stays in the small pool")
     asserts.equals(env, ["--keep-module-min-sources=%d" % KEEP_MODULE_MIN_SOURCES], kernel_keep_args("DartKernelBig"), "the worker flag comes from the same constant")
-    asserts.equals(env, [], kernel_keep_args("DartKernel"), "a small module's action is unchanged, so its key is")
+    asserts.equals(env, ["--keep-module-min-sources=0"], kernel_keep_args("DartKernel"), "small modules keep no state in the small pool")
+    asserts.equals(env, ["--old_gen_heap_size=1536"], kernel_worker_vm_flags("DartKernel"))
+    asserts.equals(env, ["--old_gen_heap_size=3072"], kernel_worker_vm_flags("DartKernelBig"))
+    asserts.equals(
+        env,
+        ["--evict-others-above-mb=1024", "--max-rss-mb=1536", "--keep-module-min-sources=0"],
+        kernel_worker_flags("DartKernel"),
+    )
+    asserts.equals(
+        env,
+        ["--evict-others-above-mb=2048", "--max-rss-mb=3072", "--keep-module-min-sources=%d" % KEEP_MODULE_MIN_SOURCES],
+        kernel_worker_flags("DartKernelBig"),
+    )
     return unittest.end(env)
 
 _kernel_mnemonic_test = unittest.make(_kernel_mnemonic_test_impl)
@@ -88,6 +129,18 @@ def _analysis_mnemonic_test_impl(ctx):
         asserts.equals(env, base, analysis_mnemonic(base, n - 1))
         asserts.equals(env, base + "Big", analysis_mnemonic(base, n))
         asserts.equals(env, base, analysis_mnemonic(base, 0))
+    asserts.equals(
+        env,
+        "DartAnalyze",
+        analysis_execution_requirements("DartAnalyzerSummary").get("worker-key-mnemonic"),
+        "small summary actions share the DartAnalyze worker pool",
+    )
+    for separate in ["DartAnalyzerSummaryBig", "DartAnalyze", "DartAnalyzeBig"]:
+        asserts.false(
+            env,
+            "worker-key-mnemonic" in analysis_execution_requirements(separate),
+            separate + " keeps its own separate worker pool",
+        )
     return unittest.end(env)
 
 _analysis_mnemonic_test = unittest.make(_analysis_mnemonic_test_impl)
@@ -836,6 +889,16 @@ _part_sources_inputs_test = analysistest.make(
     extra_target_under_test_aspects = [dart_kernel_module_aspect],
 )
 
+def _assert_remote_executable_reqs(env, action_kwargs, mnemonic):
+    """Asserts a captured action's `execution_requirements` allow remote execution."""
+    reqs = action_kwargs.get("execution_requirements") or {}
+    for key in ["no-remote-exec", "local", "no-sandbox"]:
+        asserts.false(
+            env,
+            key in reqs,
+            "%s must not carry %s: %s" % (mnemonic, key, reqs),
+        )
+
 def _worker_execution_requirements_test_impl(ctx):
     env = unittest.begin(ctx)
     runs = []
@@ -890,30 +953,162 @@ def _worker_execution_requirements_test_impl(ctx):
         ),
         compile = kernel_compile_settings(),
     )
+    kernel_module_action(
+        ctx = fake_ctx,
+        tools = fake_tools,
+        inputs = kernel_module_inputs(
+            sources = [
+                struct(uri = "package:a/f_%d.dart" % i, file = _declare_file("f_%d.dart" % i))
+                for i in range(BIG_MODULE_MIN_SOURCES)
+            ],
+            packages = [_pkg("a", "pkg/a", "3.9")],
+            dep_kmods = depset(),
+        ),
+        outputs = kernel_module_outputs(output = _declare_file("big_target.kmod")),
+        options = kernel_module_options(
+            defines = [],
+            droppable = False,
+        ),
+        compile = kernel_compile_settings(),
+    )
     kernel_link_action(
         ctx = fake_ctx,
         dep_kmods = depset(),
         entry = kmod,
         output = _declare_file("manual_target.dill"),
     )
-    asserts.equals(env, 2, len(runs), "registers DartKernel and DartKernelLink actions")
+    asserts.equals(env, 3, len(runs), "registers DartKernel, DartKernelBig, and DartKernelLink actions")
     expected_reqs = {
         "supports-workers": "1",
         "requires-worker-protocol": "proto",
+        "supports-path-mapping": "1",
     }
     asserts.equals(
         env,
         # Not multiplexed: the front end compiles one module at a time.
         expected_reqs,
         runs[0]["execution_requirements"],
-        "DartKernel sets worker execution_requirements even for manual target in flutter/tests",
+        "DartKernel sets worker and path-mapping execution_requirements even for manual target in flutter/tests",
     )
+    asserts.equals(env, "DartKernelBig", runs[1]["mnemonic"], "big module uses DartKernelBig mnemonic")
     asserts.equals(
         env,
         expected_reqs,
         runs[1]["execution_requirements"],
-        "DartKernelLink sets worker execution_requirements even for manual target in flutter/tests",
+        "DartKernelBig sets worker and path-mapping execution_requirements",
     )
+    expected_link_reqs = dict(expected_reqs, **{"supports-multiplex-workers": "1"})
+    asserts.equals(
+        env,
+        expected_link_reqs,
+        runs[2]["execution_requirements"],
+        "DartKernelLink sets multiplex worker and path-mapping execution_requirements even for manual target in flutter/tests",
+    )
+    _assert_remote_executable_reqs(env, runs[0], "DartKernel")
+    _assert_remote_executable_reqs(env, runs[1], "DartKernelLink")
+    return unittest.end(env)
+
+def _outline_publish_execution_requirements_test_impl(ctx):
+    env = unittest.begin(ctx)
+    symlinks, spawns = [], []
+    fake_ctx = struct(
+        actions = struct(
+            symlink = lambda **kw: symlinks.append(kw),
+            run = lambda **kw: spawns.append(kw),
+            run_shell = lambda **kw: spawns.append(kw),
+        ),
+    )
+    raw = struct(path = "out/lib.koutline.raw", short_path = "pkg/lib.koutline.raw")
+    published = struct(path = "out/lib.koutline", short_path = "pkg/lib.koutline")
+    publish_outline(fake_ctx, raw, published)
+
+    # A symlink Bazel makes itself: no spawn, so no shell and nothing for a sandbox to run.
+    asserts.equals(env, [], spawns, "publish_outline registers no spawn action")
+    asserts.equals(env, 1, len(symlinks), "publish_outline registers one symlink action")
+    if symlinks:
+        asserts.equals(env, published, symlinks[0]["output"], "the published outline is the symlink")
+        asserts.equals(env, raw, symlinks[0]["target_file"], "it points at the raw outline")
+        _assert_remote_executable_reqs(env, symlinks[0], "Symlink")
+        asserts.equals(env, ["output", "progress_message", "target_file"], sorted(symlinks[0].keys()), "and carries no execution requirements")
+    return unittest.end(env)
+
+def _module_execution_requirements_test_impl(ctx):
+    """Neither `kernel_module_action`, `publish_outline`, nor `kernel_link_action` sets `no-remote-exec`, `local`, or `no-sandbox`."""
+    env = unittest.begin(ctx)
+    for tags in [[], ["manual"]]:
+        runs = []
+        symlinks = []
+        shells = []
+
+        def _declare_file(name, sibling = None):  # buildifier: disable=unused-variable (the real one places the file beside `sibling`)
+            return struct(basename = name, path = "out/" + name, short_path = name)
+
+        def _args():
+            return struct(
+                use_param_file = lambda *_a, **_kw: None,
+                set_param_file_format = lambda *_a, **_kw: None,
+                add = lambda *_a, **_kw: None,
+                add_all = lambda *_a, **_kw: None,
+            )
+
+        fake_actions = struct(
+            declare_file = _declare_file,
+            write = lambda **_kw: None,
+            args = _args,
+            symlink = lambda **kw: symlinks.append(kw),
+            run = lambda **kw: runs.append(kw),
+            run_shell = lambda **kw: shells.append(kw),
+        )
+        fake_ctx = struct(
+            label = struct(name = "mod_target", package = "dart/tests/foo"),
+            attr = struct(tags = tags, _kernel_link = None),
+            rule = struct(attr = struct(tags = tags)),
+            bin_dir = struct(path = "bazel-out/k8-fastbuild/bin"),
+            executable = struct(
+                _kernel_link = _declare_file("kernel_link.dill"),
+            ),
+            toolchains = {},
+            actions = fake_actions,
+        )
+        fake_tools = struct(
+            dartaotruntime = _declare_file("dartaotruntime"),
+            module_compiler = _declare_file("module_compiler.aot"),
+            platform_dill = _declare_file("vm_platform_strong.dill"),
+            version = "3.11.0",
+        )
+        kmod = _declare_file("mod_target.kmod")
+        koutline_raw = _declare_file("mod_target.koutline.raw")
+        koutline = _declare_file("mod_target.koutline")
+        kernel_module_action(
+            ctx = fake_ctx,
+            tools = fake_tools,
+            inputs = kernel_module_inputs(
+                sources = [struct(uri = "package:a/a.dart", file = _declare_file("a.dart"))],
+                packages = [_pkg("a", "pkg/a", "3.9")],
+                dep_kmods = depset(),
+            ),
+            outputs = kernel_module_outputs(output = kmod, koutline = koutline_raw),
+            options = kernel_module_options(
+                defines = [],
+                droppable = False,
+            ),
+            compile = kernel_compile_settings(),
+        )
+        publish_outline(fake_ctx, koutline_raw, koutline)
+        kernel_link_action(
+            ctx = fake_ctx,
+            dep_kmods = depset(),
+            entry = kmod,
+            output = _declare_file("mod_target.dill"),
+        )
+        asserts.equals(env, 2, len(runs), "registers DartKernel and DartKernelLink actions")
+        asserts.equals(env, [], shells, "publish_outline registers no shell action")
+        asserts.equals(env, 1, len(symlinks), "registers one publish_outline symlink action")
+        for r in runs:
+            _assert_remote_executable_reqs(env, r, r.get("mnemonic"))
+        for s in symlinks:
+            _assert_remote_executable_reqs(env, s, "Symlink")
+            asserts.equals(env, ["output", "progress_message", "target_file"], sorted(s.keys()), "publish_outline symlink carries no execution_requirements")
     return unittest.end(env)
 
 def _unused_inputs_wiring_test_impl(ctx):
@@ -924,12 +1119,18 @@ def _unused_inputs_wiring_test_impl(ctx):
     def _declare_file(name, sibling = None):  # buildifier: disable=unused-variable (the real one places the file beside `sibling`)
         return struct(basename = name, path = "out/" + name, short_path = name)
 
+    def _add_all(*a, **kw):
+        if "before_each" in kw:
+            values = a[0].to_list() if type(a[0]) == "depset" else list(a[0])
+            if values:
+                added.append((kw["before_each"], values))
+
     def _args():
         return struct(
             use_param_file = lambda *_a, **_kw: None,
             set_param_file_format = lambda *_a, **_kw: None,
             add = lambda *_a: added.append(_a),
-            add_all = lambda *_a, **_kw: None,
+            add_all = _add_all,
         )
 
     fake_actions = struct(
@@ -1016,6 +1217,66 @@ def _unused_inputs_wiring_test_impl(ctx):
         "--unused-inputs-list" not in flags,
         "the default passes no --unused-inputs-list to kernel_module",
     )
+    asserts.true(
+        env,
+        "--embed-sources" not in flags,
+        "the default passes no --embed-sources to kernel_module",
+    )
+    return unittest.end(env)
+
+def _embed_sources_wiring_test_impl(ctx):
+    env = unittest.begin(ctx)
+    added = []
+
+    def _declare_file(name, sibling = None):  # buildifier: disable=unused-variable (the real one places the file beside `sibling`)
+        return struct(basename = name, path = "out/" + name, short_path = name)
+
+    def _args():
+        return struct(
+            use_param_file = lambda *_a, **_kw: None,
+            set_param_file_format = lambda *_a, **_kw: None,
+            add = lambda *_a: added.append(_a),
+            add_all = lambda *_a, **_kw: None,
+        )
+
+    fake_ctx = struct(
+        label = struct(name = "manual_target", package = "flutter/tests/foo"),
+        attr = struct(tags = ["manual"], _kernel_link = None),
+        rule = struct(attr = struct(tags = ["manual"])),
+        bin_dir = struct(path = "bazel-out/k8-fastbuild/bin"),
+        executable = struct(_kernel_link = _declare_file("kernel_link.dill")),
+        toolchains = {},
+        actions = struct(
+            declare_file = _declare_file,
+            write = lambda **_kw: None,
+            args = _args,
+            run = lambda **_kw: None,
+        ),
+    )
+    fake_tools = struct(
+        dartaotruntime = _declare_file("dartaotruntime"),
+        module_compiler = _declare_file("module_compiler.aot"),
+        platform_dill = _declare_file("vm_platform_strong.dill"),
+        version = "3.11.0",
+    )
+    kernel_module_action(
+        ctx = fake_ctx,
+        tools = fake_tools,
+        inputs = kernel_module_inputs(
+            sources = [struct(uri = "package:a/a.dart", file = _declare_file("a.dart"))],
+            packages = [_pkg("a", "pkg/a", "3.9")],
+            dep_kmods = depset(),
+        ),
+        outputs = kernel_module_outputs(output = _declare_file("manual_target.kmod")),
+        options = kernel_module_options(defines = [], droppable = False),
+        compile = kernel_compile_settings(embed_sources = True),
+    )
+    flags = [a[0] for a in added]
+    asserts.true(
+        env,
+        "--embed-sources" in flags,
+        "embed_sources = True forwards --embed-sources to kernel_module",
+    )
     return unittest.end(env)
 
 def _entry_unused_inputs_test_impl(ctx):
@@ -1065,13 +1326,13 @@ def _library_digests_test_impl(ctx):
 
     # The module writes one digest per source, keyed by the source's path,
     # the list of them, its exported extensions, and its exported names in
-    # the fewest shards (16) for a module of two sources.
-    for out in [".libraries", ".extensions", ".names/0", ".names/15", pkg + "/lib/named_part.dart", pkg + "/lib/uri_part.dart"]:
+    # 1 shard for a module of fewer than 16 sources (2 here).
+    for out in [".libraries", ".extensions", ".names/0", pkg + "/lib/named_part.dart", pkg + "/lib/uri_part.dart"]:
         asserts.true(env, pkg + "/part_lib.klib/" + out in outputs, "the module action declares part_lib.klib/" + out)
-    asserts.false(env, pkg + "/part_lib.klib/.names/16" in outputs, "16 name shards, no more")
+    asserts.false(env, pkg + "/part_lib.klib/.names/1" in outputs, "1 name shard for <16 sources, no more")
     asserts.true(env, "--output-library-digests" in argv, "the module action writes its library digests")
     at = argv.index("--name-shards") if "--name-shards" in argv else -1
-    asserts.true(env, at >= 0 and argv[at + 1] == "16", "the module action names how many name shards it writes")
+    asserts.true(env, at >= 0 and argv[at + 1] == "1", "the module action names how many name shards it writes")
     keys = [argv[i + 1] for i in range(len(argv) - 1) if argv[i] == "--library-digest"]
     asserts.equals(env, [pkg + "/lib/named_part.dart", pkg + "/lib/uri_part.dart"], keys, "one key per source")
 
@@ -1085,6 +1346,7 @@ def _library_digests_test_impl(ctx):
     inputs = [f.short_path for f in action.inputs.to_list()]
     for dep in [".libraries", ".extensions", ".names/0", pkg + "/lib/parent.dart"]:
         asserts.true(env, pkg + "/parent_lib.klib/" + dep in inputs, "the module action reads parent_lib.klib/" + dep)
+    asserts.false(env, pkg + "/parent_lib.klib/.names/1" in inputs, "parent_lib has 1 source, so only 1 name shard")
     return analysistest.end(env)
 
 # Isolated: the module action's unused-inputs list names the parent's digests
@@ -1107,14 +1369,17 @@ def _outline_publish_test_impl(ctx):
     at = argv.index("--output-outline") if "--output-outline" in argv else -1
     asserts.true(env, at >= 0 and argv[at + 1].endswith(pkg + "/part_lib.koutline.raw"), "the compile writes the outline to <name>.koutline.raw")
 
-    # ...and one copy action publishes it, from the raw directory alone.
-    copies = [a for a in actions if a.mnemonic == "DartOutlineStable"]
-    asserts.equals(env, 1, len(copies), "dart_library registers one DartOutlineStable copy action")
-    if copies:
-        ins = [f.short_path for f in copies[0].inputs.to_list()]
-        outs = [f.short_path for f in copies[0].outputs.to_list()]
-        asserts.equals(env, [pkg + "/part_lib.koutline.raw"], ins, "the copy reads only the raw outline")
-        asserts.equals(env, [pkg + "/part_lib.koutline"], outs, "the copy writes the published outline")
+    # ...and one symlink action publishes it, from the raw directory alone.
+    published = [a for a in actions if [f for f in a.outputs.to_list() if f.short_path == pkg + "/part_lib.koutline"]]
+    asserts.equals(env, 1, len(published), "dart_library registers one action that writes the published outline")
+    if published:
+        ins = [f.short_path for f in published[0].inputs.to_list()]
+        outs = [f.short_path for f in published[0].outputs.to_list()]
+        asserts.equals(env, "Symlink", published[0].mnemonic, "the published outline is a symlink action")
+        asserts.equals(env, [pkg + "/part_lib.koutline.raw"], ins, "the symlink points at the raw outline alone")
+        asserts.equals(env, [pkg + "/part_lib.koutline"], outs, "the symlink writes the published outline")
+        asserts.equals(env, None, published[0].argv, "Bazel makes the symlink itself: no spawn, no shell")
+    asserts.equals(env, [], [a for a in actions if a.mnemonic == "DartOutlineStable"], "no outline copy spawn is left")
 
     # The published directory is what the module's own digests pair with and
     # what dependants declare: nothing names a raw outline of a dependency.
@@ -1130,6 +1395,27 @@ def _outline_publish_test_impl(ctx):
     return analysistest.end(env)
 
 _outline_publish_test = analysistest.make(_outline_publish_test_impl)
+
+def _external_outline_direct_test_impl(ctx):
+    """An external-repository library writes its published outline directly without `publish_outline`."""
+    env = analysistest.begin(ctx)
+    actions = analysistest.target_actions(env)
+    kernel_actions = [a for a in actions if a.mnemonic == "DartKernel"]
+    asserts.equals(env, 1, len(kernel_actions), "external dart_library registers one DartKernel module action")
+    if kernel_actions:
+        argv = kernel_actions[0].argv
+        at = argv.index("--output-outline") if "--output-outline" in argv else -1
+        asserts.true(env, at >= 0 and argv[at + 1].endswith("/args.koutline"), "external compile writes outline directly to <name>.koutline: %s" % argv)
+        asserts.false(env, any([f.basename.endswith(".koutline.raw") for f in kernel_actions[0].outputs.to_list()]), "external compile declares no .koutline.raw")
+    symlinks = [a for a in actions if a.mnemonic == "Symlink"]
+    asserts.equals(env, [], symlinks, "external dart_library registers no Symlink outline action")
+    copies = [a for a in actions if a.mnemonic == "DartOutlineStable"]
+    asserts.equals(env, [], copies, "external dart_library registers no DartOutlineStable copy action")
+    info = analysistest.target_under_test(env)[DartKernelInfo]
+    asserts.true(env, info.koutline != None and info.koutline.basename == "args.koutline", "DartKernelInfo.koutline names the published outline")
+    return analysistest.end(env)
+
+_external_outline_direct_test = analysistest.make(_external_outline_direct_test_impl)
 
 def _closed_outline_test_impl(ctx):
     env = analysistest.begin(ctx)
@@ -1177,10 +1463,149 @@ def _test_modular_product_test_impl(ctx):
     kernel_actions = [a for a in actions if a.mnemonic == "DartKernel"]
     asserts.equals(env, 1, len(kernel_actions), "modular dart_test registers one DartKernel entry action")
     _assert_vm_product(env, kernel_actions[0], False, "dart_test modular entry action")
+    asserts.false(env, "--embed-sources" in kernel_actions[0].argv, "dart_test entry omits --embed-sources")
     return analysistest.end(env)
 
 _test_modular_product_test = analysistest.make(
     _test_modular_product_test_impl,
+    config_settings = pruned_inputs_settings(),
+)
+
+# `//dart:test_module_aspect` on: the test's closure stays in the binaries' configuration.
+_TEST_MODULE_ASPECT_ON = {str(Label("//dart:test_module_aspect")): True}
+
+def _dep_module_paths(actions):
+    """The dependency `.koutline` inputs of the entry module and the `.kmod` inputs of the link."""
+    kernel_actions = [a for a in actions if a.mnemonic == "DartKernel"]
+    link_actions = [a for a in actions if a.mnemonic == "DartKernelLink"]
+    outlines = [f.path for a in kernel_actions for f in a.inputs.to_list() if f.path.endswith(".koutline")]
+    kmods = [f.path for a in link_actions for f in a.inputs.to_list() if f.path.endswith(".kmod") and not f.path.endswith(".entry.kmod")]
+    return struct(kernels = kernel_actions, links = link_actions, outlines = outlines, kmods = kmods)
+
+def _links_test_modules_impl(ctx):
+    env = analysistest.begin(ctx)
+    found = _dep_module_paths(analysistest.target_actions(env))
+    asserts.equals(env, 1, len(found.kernels), "registers one DartKernel entry action")
+    asserts.equals(env, 1, len(found.links), "registers one DartKernelLink action")
+    asserts.true(env, found.outlines != [] and found.kmods != [], "entry reads outlines and link reads kmods: %s %s" % (found.outlines, found.kmods))
+    for path in found.outlines + found.kmods:
+        asserts.equals(env, ctx.attr.expect_test_vm, "/_test_vm/" in path, "test modules (_test_vm/) expected %s: %s" % (ctx.attr.expect_test_vm, path))
+    if ctx.attr.expect_product_false and found.kernels:
+        _assert_vm_product(env, found.kernels[0], False, "entry action")
+    return analysistest.end(env)
+
+_LINKS_TEST_MODULES_ATTRS = {"expect_test_vm": attr.bool(mandatory = True), "expect_product_false": attr.bool()}
+
+_links_test_modules_test = analysistest.make(
+    _links_test_modules_impl,
+    attrs = _LINKS_TEST_MODULES_ATTRS,
+    config_settings = pruned_inputs_settings(_TEST_MODULE_ASPECT_ON),
+)
+
+_links_test_modules_off_test = analysistest.make(
+    _links_test_modules_impl,
+    attrs = _LINKS_TEST_MODULES_ATTRS,
+    config_settings = pruned_inputs_settings(),
+)
+
+_ClosureActionsInfo = provider(
+    doc = "Kernel and import-check actions collected across a target's dependency closure.",
+    fields = {
+        "import_checks": "depset of DartImportCheck stamp paths.",
+        "kernels": "depset of structs describing library DartKernel actions.",
+    },
+)
+
+def _collect_closure_actions(target, ctx):
+    deps = list(getattr(ctx.rule.attr, "deps", []))
+    lib = getattr(ctx.rule.attr, "library", None)
+    if lib != None:
+        deps.append(lib)
+    import_checks = []
+    kernels = []
+    if DartKernelInfo in target and target[DartKernelInfo].kmod != None:
+        for a in target.actions:
+            if a.mnemonic == "DartImportCheck":
+                import_checks.extend([f.path for f in a.outputs.to_list()])
+            elif a.mnemonic == "DartKernel":
+                kmods = [f.path for f in a.outputs.to_list() if f.path.endswith(".kmod")]
+                kernels.append(struct(
+                    label = str(target.label),
+                    is_test_vm = any(["/_test_vm/" in p for p in kmods]),
+                    has_test_module_info = DartTestModuleInfo in target,
+                    product_true = "-Ddart.vm.product=true" in a.argv,
+                    product_false = "-Ddart.vm.product=false" in a.argv,
+                ))
+    return [_ClosureActionsInfo(
+        import_checks = depset(import_checks, transitive = [d[_ClosureActionsInfo].import_checks for d in deps if _ClosureActionsInfo in d]),
+        kernels = depset(kernels, transitive = [d[_ClosureActionsInfo].kernels for d in deps if _ClosureActionsInfo in d]),
+    )]
+
+_binary_closure_aspect = aspect(
+    implementation = _collect_closure_actions,
+    attr_aspects = ["deps", "library"],
+    requires = [dart_import_check_aspect],
+)
+
+_test_closure_aspect = aspect(
+    implementation = _collect_closure_actions,
+    attr_aspects = ["deps", "library"],
+    requires = [dart_test_module_aspect, dart_import_check_aspect],
+)
+
+_PairActionsInfo = provider(
+    doc = "Collected closure actions for a test and a binary sharing a library.",
+    fields = {"test": "struct", "binary": "struct"},
+)
+
+def _pair_actions_impl(ctx):
+    return [_PairActionsInfo(
+        test = struct(
+            import_checks = sorted(ctx.attr.test[_ClosureActionsInfo].import_checks.to_list()),
+            kernels = ctx.attr.test[_ClosureActionsInfo].kernels.to_list(),
+        ),
+        binary = struct(
+            import_checks = sorted(ctx.attr.binary[_ClosureActionsInfo].import_checks.to_list()),
+            kernels = ctx.attr.binary[_ClosureActionsInfo].kernels.to_list(),
+        ),
+    )]
+
+_pair_actions = rule(
+    implementation = _pair_actions_impl,
+    attrs = {
+        "test": attr.label(aspects = [_test_closure_aspect], mandatory = True),
+        "binary": attr.label(aspects = [_binary_closure_aspect], mandatory = True),
+    },
+)
+
+def _shared_config_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    pair = analysistest.target_under_test(env)[_PairActionsInfo]
+    asserts.true(env, pair.test.import_checks != [], "closure has DartImportCheck outputs")
+    if not ctx.attr.shared:
+        asserts.false(env, pair.binary.import_checks == pair.test.import_checks, "off: the test checks its closure in a configuration of its own")
+        asserts.false(env, any([k.is_test_vm or k.has_test_module_info for k in pair.test.kernels]), "off: no _test_vm/ module, no DartTestModuleInfo")
+        return analysistest.end(env)
+    asserts.equals(env, pair.binary.import_checks, pair.test.import_checks, "dart_test and dart_binary check the same library configuration")
+    asserts.false(env, any([k.is_test_vm or k.has_test_module_info for k in pair.binary.kernels]), "the binary's closure registers no test module")
+    own = [k for k in pair.binary.kernels if not k.is_test_vm]
+    asserts.true(env, len(own) == 3 and all([k.product_true for k in own]), "the binary's libraries compile with dart.vm.product=true: %s" % own)
+    test_vm = [k for k in pair.test.kernels if k.is_test_vm]
+    asserts.equals(env, 3, len(test_vm), "one _test_vm/ module per library of the test: %s" % test_vm)
+    for k in test_vm:
+        asserts.true(env, k.has_test_module_info, "%s provides DartTestModuleInfo" % k.label)
+        asserts.true(env, k.product_false and not k.product_true, "%s test module compiles with dart.vm.product=false" % k.label)
+    return analysistest.end(env)
+
+_shared_config_test = analysistest.make(
+    _shared_config_test_impl,
+    attrs = {"shared": attr.bool(default = True)},
+    config_settings = pruned_inputs_settings(_TEST_MODULE_ASPECT_ON),
+)
+
+_unshared_config_test = analysistest.make(
+    _shared_config_test_impl,
+    attrs = {"shared": attr.bool(default = False)},
     config_settings = pruned_inputs_settings(),
 )
 
@@ -1202,6 +1627,7 @@ def _library_product_test_impl(ctx):
     kernel_actions = [a for a in actions if a.mnemonic == "DartKernel"]
     asserts.equals(env, 1, len(kernel_actions), "dart_library registers one DartKernel module action")
     _assert_vm_product(env, kernel_actions[0], ctx.attr.expect_product, "dart_library module action")
+    asserts.false(env, "--embed-sources" in kernel_actions[0].argv, "dart_library module omits --embed-sources")
     return analysistest.end(env)
 
 _library_product_attrs = {"expect_product": attr.bool()}
@@ -1379,6 +1805,82 @@ def _toolchain_kernel_files_test_impl(ctx):
     asserts.true(env, analysistest.target_under_test(env) != None, "the toolchain's named files match the search")
     return analysistest.end(env)
 
+def _clean_entry_skips_scan_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    kernel_actions = [a for a in analysistest.target_actions(env) if a.mnemonic == "DartKernel"]
+    asserts.equals(env, 1, len(kernel_actions), "registers one DartKernel entry action")
+    input_short_paths = [f.short_path for f in kernel_actions[0].inputs.to_list()]
+    for path in ctx.attr.forbidden_inputs:
+        asserts.false(
+            env,
+            path in input_short_paths,
+            "clean entry with own files outside lib/ must not pull %s into entry inputs" % path,
+        )
+    for path in ctx.attr.expected_inputs:
+        asserts.true(
+            env,
+            path in input_short_paths,
+            "entry with own file inside a closure package's lib/ must include %s in entry inputs" % path,
+        )
+    return analysistest.end(env)
+
+_clean_entry_skips_scan_test = analysistest.make(
+    _clean_entry_skips_scan_test_impl,
+    attrs = {
+        "expected_inputs": attr.string_list(),
+        "forbidden_inputs": attr.string_list(),
+    },
+    config_settings = pruned_inputs_settings(),
+)
+
+def _clean_entry_needs_scan_unit_test_impl(ctx):
+    env = unittest.begin(ctx)
+    keys = [
+        name_key("base"),
+        root_key("pkg/base"),
+        name_key("top"),
+        root_key("pkg/top"),
+    ]
+    entry = lambda p: struct(uri = "org-dartlang-root:///" + p, file = struct(short_path = p))
+    asserts.false(env, clean_entry_needs_scan([], keys), "empty entry needs no scan")
+    asserts.false(env, clean_entry_needs_scan([entry("pkg/top/test/a_test.dart")], keys), "one file outside lib/")
+    asserts.false(
+        env,
+        clean_entry_needs_scan([
+            entry("pkg/top/a.vm_test.dart"),
+            entry("pkg/top/test/a_test.dart"),
+            entry("pkg/top/test/helper.dart"),
+        ], keys),
+        "bootstrap, main, and test helpers outside lib/ need no scan",
+    )
+    asserts.false(
+        env,
+        clean_entry_needs_scan([
+            entry("pkg/other/lib/x.dart"),
+            entry("pkg/top/libx/y.dart"),
+            entry("pkg/toplib/z.dart"),
+        ], keys),
+        "files in an unindexed package's lib/ or lookalike directory need no scan",
+    )
+    asserts.true(
+        env,
+        clean_entry_needs_scan([
+            entry("pkg/top/a.vm_test.dart"),
+            entry("pkg/base/lib/extra.dart"),
+        ], keys),
+        "an own file inside a dependency package's lib/ triggers the scan",
+    )
+    asserts.true(
+        env,
+        clean_entry_needs_scan([
+            entry("pkg/top/lib/helper.dart"),
+            entry("pkg/top/test/a_test.dart"),
+        ], keys),
+        "an own file inside the direct package's lib/ triggers the scan",
+    )
+    return unittest.end(env)
+
+_clean_entry_needs_scan_unit_test = unittest.make(_clean_entry_needs_scan_unit_test_impl)
 _toolchain_kernel_files_test = analysistest.make(_toolchain_kernel_files_test_impl)
 
 _package_prefix_index_test = unittest.make(_package_prefix_index_test_impl)
@@ -1388,8 +1890,374 @@ _duplicated_source_test = unittest.make(_duplicated_source_test_impl)
 _duplicated_source_message_test = unittest.make(_duplicated_source_message_test_impl)
 _modular_tools_off_test = unittest.make(_modular_tools_off_test_impl)
 _has_cross_pkg_cycle_test = unittest.make(_has_cross_pkg_cycle_test_impl)
+
+def _name_shards_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    def _declare_file(name, sibling = None):  # buildifier: disable=unused-variable
+        return struct(basename = name.split("/")[-1], path = "out/" + name, short_path = name, dirname = "out/" + name.rsplit("/", 1)[0])
+
+    fake_ctx = struct(actions = struct(declare_file = _declare_file))
+    koutline = _declare_file("mod.koutline")
+
+    def _srcs(n):
+        return [
+            struct(is_directory = False, path = "pkg/lib/f%d.dart" % i, root = struct(path = ""))
+            for i in range(n)
+        ]
+
+    asserts.equals(env, None, declare_library_digests(fake_ctx, "mod", koutline, []), "0 sources declare no digests")
+
+    for n, expected in [
+        (1, 1),
+        (15, 1),
+        (16, 16),
+        (17, 32),
+        (4096, 4096),
+        (5000, 4096),
+    ]:
+        digests = declare_library_digests(fake_ctx, "mod", koutline, _srcs(n))
+        asserts.true(env, digests != None, "%d sources declare digests" % n)
+        asserts.equals(env, expected, digests.shards, "%d sources -> %d name shards" % (n, expected))
+
+        # .libraries + .extensions + expected shards + n source digests
+        asserts.equals(env, 2 + expected + n, len(digests.files), "%d sources -> expected file count" % n)
+        short_paths = [f.short_path for f in digests.files]
+        asserts.true(env, "mod.klib/.names/0" in short_paths, "shard 0 declared for %d sources" % n)
+        asserts.true(env, ("mod.klib/.names/%d" % (expected - 1)) in short_paths, "last shard declared for %d sources" % n)
+        asserts.false(env, ("mod.klib/.names/%d" % expected) in short_paths, "no extra shard declared for %d sources" % n)
+
+    return unittest.end(env)
+
+_name_shards_test = unittest.make(_name_shards_test_impl)
+
+def _add_library_digest_args_dir_test_impl(ctx):
+    env = unittest.begin(ctx)
+    recorded = []
+
+    def _add(*values):
+        for v in values:
+            recorded.append(str(v))
+
+    def _add_all(items, before_each = None, map_each = None, expand_directories = True):
+        _ = expand_directories
+        for item in items:
+            if before_each != None:
+                recorded.append(before_each)
+            recorded.append(map_each(item) if map_each != None else (item if type(item) == "string" else item.path))
+
+    fake_args = struct(add = _add, add_all = _add_all)
+    klib_dir = struct(path = "out/mod.klib", is_directory = True)
+    dep_outline = struct(path = "out/dep.koutline")
+    dep_klib = struct(path = "out/dep.klib", is_directory = True)
+    add_library_digest_args(
+        fake_args,
+        [struct(koutline = dep_outline, dir = dep_klib, files = [dep_klib])],
+        struct(dir = klib_dir, files = [klib_dir], shards = 1, keys = ["pkg/lib/a.dart"]),
+    )
+    asserts.equals(
+        env,
+        [
+            "--input-library-digests",
+            "out/dep.koutline",
+            "out/dep.klib",
+            "--output-library-digests",
+            "out/mod.klib",
+            "--name-shards",
+            "1",
+            "--library-digest",
+            "pkg/lib/a.dart",
+        ],
+        recorded,
+    )
+    return unittest.end(env)
+
+_add_library_digest_args_dir_test = unittest.make(_add_library_digest_args_dir_test_impl)
 _unused_inputs_wiring_test = unittest.make(_unused_inputs_wiring_test_impl)
+_embed_sources_wiring_test = unittest.make(_embed_sources_wiring_test_impl)
 _worker_execution_requirements_test = unittest.make(_worker_execution_requirements_test_impl)
+_outline_publish_execution_requirements_test = unittest.make(_outline_publish_execution_requirements_test_impl)
+_module_execution_requirements_test = unittest.make(_module_execution_requirements_test_impl)
+
+def _library_module_inputs_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    # Empty prefix tuple in Bazel Starlark: startswith(()) is always False.
+    asserts.false(env, "".startswith(()), "empty string startswith(()) is False")
+    asserts.false(env, "lib/a.dart".startswith(()), "non-empty string startswith(()) is False")
+
+    file_struct = lambda short_path, is_directory = False: struct(
+        short_path = short_path,
+        path = short_path,
+        is_directory = is_directory,
+        extension = "dart" if short_path.endswith(".dart") else "",
+    )
+
+    # 0 own_records: empty srcs is modular, non-empty srcs is opaque.
+    no_pkg = struct(package_name = "", lib_root = "", owned_packages = [])
+    res_empty = library_module_inputs(struct(srcs = []), struct(srcs = []), no_pkg)
+    asserts.false(env, res_empty.opaque, "0 own_records with empty srcs is not opaque")
+    asserts.equals(env, None, res_empty.own_record)
+    res_unowned = library_module_inputs(
+        struct(srcs = [True]),
+        struct(srcs = [file_struct("lib/a.dart")]),
+        no_pkg,
+    )
+    asserts.true(env, res_unowned.opaque, "0 own_records with srcs is opaque")
+    asserts.true(env, "no Dart package" in res_unowned.opaque_reason, "reports missing package")
+
+    # 1 own_record: inside lib/ vs outside lib/.
+    one_rec = _pkg("a", "pkg/a")
+    one_pkg = struct(package_name = "a", lib_root = "pkg/a", owned_packages = [one_rec])
+    res_one_ok = library_module_inputs(
+        struct(srcs = [True]),
+        struct(srcs = [file_struct("pkg/a/lib/a.dart"), file_struct("pkg/a/lib/src/b.dart")]),
+        one_pkg,
+    )
+    asserts.false(env, res_one_ok.opaque, "1 own_record with srcs under lib/ is not opaque")
+    asserts.equals(env, one_rec, res_one_ok.own_record)
+
+    for bad_path in ["pkg/a/test/a_test.dart", "pkg/a/lib_extra/a.dart", "pkg/a", "other/lib/a.dart"]:
+        res_one_bad = library_module_inputs(
+            struct(srcs = [True]),
+            struct(srcs = [file_struct("pkg/a/lib/a.dart"), file_struct(bad_path)]),
+            one_pkg,
+        )
+        asserts.true(env, res_one_bad.opaque, "1 own_record rejects %s outside lib/" % bad_path)
+        asserts.true(env, bad_path in res_one_bad.opaque_reason, "names offending path %s" % bad_path)
+
+    # Root package (empty lib_root).
+    root_rec = _pkg("root", "")
+    root_pkg = struct(package_name = "root", lib_root = "", owned_packages = [root_rec])
+    asserts.false(
+        env,
+        library_module_inputs(struct(srcs = [True]), struct(srcs = [file_struct("lib/main.dart")]), root_pkg).opaque,
+        "root package accepts lib/main.dart",
+    )
+    asserts.true(
+        env,
+        library_module_inputs(struct(srcs = [True]), struct(srcs = [file_struct("bin/main.dart")]), root_pkg).opaque,
+        "root package rejects bin/main.dart",
+    )
+
+    # Multiple own_records (merged library).
+    multi_recs = [_pkg("a", "pkg/a"), _pkg("b", "pkg/b")]
+    multi_pkg = struct(package_name = "", lib_root = "", owned_packages = multi_recs)
+    res_multi_ok = library_module_inputs(
+        struct(srcs = [True]),
+        struct(srcs = [file_struct("pkg/a/lib/a.dart"), file_struct("pkg/b/lib/b.dart")]),
+        multi_pkg,
+    )
+    asserts.false(env, res_multi_ok.opaque, "multi own_records accepts files under any member's lib/")
+    asserts.equals(env, None, res_multi_ok.own_record)
+
+    res_multi_bad = library_module_inputs(
+        struct(srcs = [True]),
+        struct(srcs = [file_struct("pkg/a/lib/a.dart"), file_struct("pkg/c/lib/c.dart")]),
+        multi_pkg,
+    )
+    asserts.true(env, res_multi_bad.opaque, "multi own_records rejects file outside all members' lib/")
+    asserts.true(env, "pkg/c/lib/c.dart" in res_multi_bad.opaque_reason)
+
+    # srcs_dir with one directory File.
+    res_dir = library_module_inputs(
+        struct(srcs_dir = True),
+        struct(srcs_dir = [file_struct("pkg/a", is_directory = True)]),
+        one_pkg,
+    )
+    asserts.false(env, res_dir.opaque, "srcs_dir with one directory is not opaque")
+    return unittest.end(env)
+
+def _lib_kernel_sources_parity_test_impl(ctx):
+    env = unittest.begin(ctx)
+    file_struct = lambda short_path, is_directory = False: struct(
+        short_path = short_path,
+        path = "bazel-out/bin/" + short_path if is_directory else short_path,
+        is_directory = is_directory,
+    )
+    cases = [
+        ("a", "pkg/a", [
+            file_struct("pkg/a/lib/a.dart"),
+            file_struct("pkg/a/lib/src/deep.dart"),
+            file_struct("pkg/a/test/a_test.dart"),
+            file_struct("other/lib/x.dart"),
+            file_struct("x.dart"),
+            file_struct("pkg/a", is_directory = True),
+        ]),
+        ("root", "", [
+            file_struct("lib/root.dart"),
+            file_struct("bin/tool.dart"),
+            file_struct("a"),
+            file_struct("root", is_directory = True),
+        ]),
+        ("ext", "../repo", [
+            file_struct("../repo/lib/ext.dart"),
+            file_struct("../repo/test/t.dart"),
+            file_struct("../repo", is_directory = True),
+        ]),
+    ]
+    for package_name, lib_root, files in cases:
+        rec = _pkg(package_name, lib_root)
+        got = lib_kernel_sources(package_name, lib_root, files, [rec], [rec])
+        expected = [library_module_source(package_name, lib_root, f) for f in files]
+        asserts.equals(env, expected, got, "parity with library_module_source for %s (%s)" % (package_name, lib_root))
+
+    # Multi-package fallback keeps _owned_source_uri.
+    recs = [_pkg("a", "pkg/a"), _pkg("b", "pkg/b")]
+    fa = file_struct("pkg/a/lib/a.dart")
+    fb = file_struct("pkg/b/lib/b.dart")
+    asserts.equals(
+        env,
+        [struct(uri = "package:a/a.dart", file = fa), struct(uri = "package:b/b.dart", file = fb)],
+        lib_kernel_sources("", "", [fa, fb], recs, recs),
+        "multi-package library resolves each file by owning member",
+    )
+    return unittest.end(env)
+
+def _add_module_source_args_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    def _run(sources, own_files):
+        argv = []
+
+        def _add(*a, **_kw):
+            argv.extend(a)
+
+        def _add_all(items, **kw):
+            seq = items.to_list() if type(items) == "depset" else list(items)
+            before = kw.get("before_each")
+            map_each = kw.get("map_each")
+            for item in seq:
+                val = map_each(item) if map_each != None else item
+                if before != None:
+                    argv.append(before)
+                argv.append(val)
+
+        args = struct(add = _add, add_all = _add_all)
+        add_module_source_args(args, sources, own_files)
+        return argv
+
+    fa = struct(path = "pkg/a/lib/a.dart")
+    fb = struct(path = "pkg/a/lib/b.dart")
+    plain_with_none = [
+        struct(uri = "package:a/a.dart", file = fa),
+        struct(uri = "package:a/main.dart", file = None),
+        struct(uri = "package:a/b.dart", file = fb),
+    ]
+    asserts.equals(
+        env,
+        [
+            "--source",
+            "package:a/a.dart",
+            "--source",
+            "package:a/main.dart",
+            "--source",
+            "package:a/b.dart",
+            "--input-source",
+            fa,
+            "--input-source",
+            fb,
+            "--own-source-file",
+            fa,
+            "--own-source-file",
+            fb,
+        ],
+        _run(plain_with_none, own_files = True),
+        "own_files = True batches --source, --input-source, --own-source-file and skips file = None",
+    )
+    asserts.equals(
+        env,
+        [
+            "--source",
+            "package:a/a.dart",
+            "--source",
+            "package:a/main.dart",
+            "--source",
+            "package:a/b.dart",
+            "--input-source",
+            fa,
+            "--input-source",
+            fb,
+        ],
+        _run(plain_with_none, own_files = False),
+        "own_files = False omits --own-source-file",
+    )
+    asserts.equals(
+        env,
+        ["--source", "package:a/main.dart"],
+        _run([struct(uri = "package:a/main.dart", file = None)], own_files = True),
+        "only file = None emits --source alone",
+    )
+    asserts.equals(
+        env,
+        [
+            "--source-dir",
+            "package:ext/",
+            "external/ext/lib",
+            "--source-dir",
+            "package:gen/",
+            "bazel-out/k8-fastbuild/bin/gen/lib",
+            "--source",
+            "package:a/a.dart",
+            "--input-source",
+            fa,
+            "--own-source-file",
+            fa,
+        ],
+        _run(
+            [
+                struct(uri = "package:a/a.dart", file = fa),
+                struct(uri = "package:ext/", file = None, dir = "external/ext/lib"),
+                struct(uri = "package:gen/", file = struct(path = "bazel-out/k8-fastbuild/bin/gen"), dir = "bazel-out/k8-fastbuild/bin/gen/lib"),
+            ],
+            own_files = True,
+        ),
+        "source directories emit --source-dir pairs alongside batched plain sources",
+    )
+    return unittest.end(env)
+
+def _lib_kernel_closures_test_impl(ctx):
+    env = unittest.begin(ctx)
+    label_a = Label("//pkg/a:a")
+    label_b = Label("//pkg/b:b")
+    fake_ctx = struct(label = label_a)
+    dep = struct(label = label_b)
+    dep_kernel = struct(
+        transitive_kmods = depset(["b.kmod"]),
+        transitive_koutlines = depset(["b.koutline"]),
+        outline_inputs = depset(["b.koutline"]),
+        static_outlines = depset(["ext.koutline"]),
+        closure_excluded = depset(["b.excluded"]),
+        owned = depset([(str(label_b), "pkg/b/lib/b.dart")]),
+        edges = depset([(str(label_b), "//pkg/c:c")]),
+    )
+    own_srcs = [struct(short_path = "pkg/a/lib/a.dart"), struct(short_path = "pkg/a/lib/a2.dart")]
+    closures = lib_kernel_closures(fake_ctx, [dep], [dep_kernel], own_srcs)
+    asserts.equals(
+        env,
+        sorted([
+            (str(label_a), "pkg/a/lib/a.dart"),
+            (str(label_a), "pkg/a/lib/a2.dart"),
+            (str(label_b), "pkg/b/lib/b.dart"),
+        ]),
+        sorted(closures.owned.to_list()),
+        "owned records ctx.label per source plus transitive",
+    )
+    asserts.equals(
+        env,
+        sorted([
+            (str(label_a), str(label_b)),
+            (str(label_b), "//pkg/c:c"),
+        ]),
+        sorted(closures.edges.to_list()),
+        "edges records (ctx.label, dep.label) plus transitive",
+    )
+    return unittest.end(env)
+
+_library_module_inputs_test = unittest.make(_library_module_inputs_test_impl)
+_lib_kernel_sources_parity_test = unittest.make(_lib_kernel_sources_parity_test_impl)
+_add_module_source_args_test = unittest.make(_add_module_source_args_test_impl)
+_lib_kernel_closures_test = unittest.make(_lib_kernel_closures_test_impl)
 
 def kernel_test_suite(name):
     """Declares the modular kernel unit tests as one suite.
@@ -1400,6 +2268,65 @@ def kernel_test_suite(name):
     _dummy_dart_source(
         name = name + "_binary_main",
         tags = ["manual"],
+    )
+    _dummy_dart_source(
+        name = name + "_binary_helper",
+        tags = ["manual"],
+    )
+    dart_binary(
+        name = name + "_two_src_clean_binary",
+        compile_mode = "kernel",
+        main = ":" + name + "_binary_main",
+        srcs = [":" + name + "_binary_helper"],
+        deps = ["//dart/tests/modular_chain_fixture/chain_top:chain_top"],
+        tags = ["manual"],
+    )
+    _clean_entry_skips_scan_test(
+        name = name + "_two_src_clean_binary_skips_scan_test",
+        target_under_test = ":" + name + "_two_src_clean_binary",
+        forbidden_inputs = [
+            "dart/tests/modular_chain_fixture/chain_leaf/lib/leaf.dart",
+            "dart/tests/modular_chain_fixture/chain_mid/lib/mid.dart",
+            "dart/tests/modular_chain_fixture/chain_top/lib/top.dart",
+        ],
+        size = "small",
+    )
+    dart_test(
+        name = name + "_runner_clean_test_fixture",
+        main = ":" + name + "_binary_main",
+        deps = [
+            "//dart/tests/modular_chain_fixture/chain_top:chain_top",
+            "@ext_pub_deps//:test",
+        ],
+        tags = ["manual"],
+    )
+    _clean_entry_skips_scan_test(
+        name = name + "_runner_clean_test_skips_scan_test",
+        target_under_test = ":" + name + "_runner_clean_test_fixture",
+        forbidden_inputs = [
+            "dart/tests/modular_chain_fixture/chain_leaf/lib/leaf.dart",
+            "dart/tests/modular_chain_fixture/chain_mid/lib/mid.dart",
+            "dart/tests/modular_chain_fixture/chain_top/lib/top.dart",
+        ],
+        size = "small",
+    )
+    _clean_entry_skips_scan_test(
+        name = name + "_stated_own_in_lib_runs_scan_test",
+        target_under_test = "//dart/tests/exec_package_fixture:member_with_lib_src_test",
+        expected_inputs = [
+            "dart/tests/exec_package_fixture/lib/exec_pkg.dart",
+            "dart/tests/exec_package_fixture/mid/lib/mid.dart",
+        ],
+        size = "small",
+    )
+    _clean_entry_skips_scan_test(
+        name = name + "_stated_runner_clean_skips_scan_test",
+        target_under_test = "//dart/tests/exec_package_fixture:member_runner_mid_test",
+        forbidden_inputs = [
+            "dart/tests/exec_package_fixture/lib/exec_pkg.dart",
+            "dart/tests/exec_package_fixture/mid/lib/mid.dart",
+        ],
+        size = "small",
     )
     dart_binary(
         name = name + "_modular_binary_fixture",
@@ -1484,6 +2411,81 @@ def kernel_test_suite(name):
         expect_product = True,
         size = "small",
     )
+    _links_test_modules_test(
+        name = name + "_test_links_test_modules_test",
+        target_under_test = ":" + name + "_dart_test_fixture",
+        expect_test_vm = True,
+        expect_product_false = True,
+        size = "small",
+    )
+    _links_test_modules_off_test(
+        name = name + "_test_links_own_modules_test",
+        target_under_test = ":" + name + "_dart_test_fixture",
+        expect_test_vm = False,
+        expect_product_false = True,
+        size = "small",
+    )
+    dart_test_runner_binary(
+        name = name + "_runner_binary_fixture",
+        compile_mode = "kernel",
+        main = ":" + name + "_binary_main",
+        deps = ["//dart/tests/shape_fixture:shape_fixture_lib"],
+        tags = ["manual"],
+    )
+    _links_test_modules_test(
+        name = name + "_runner_binary_links_test_modules_test",
+        target_under_test = ":" + name + "_runner_binary_fixture",
+        expect_test_vm = True,
+        size = "small",
+    )
+    _links_test_modules_off_test(
+        name = name + "_runner_binary_off_links_own_modules_test",
+        target_under_test = ":" + name + "_runner_binary_fixture",
+        expect_test_vm = False,
+        size = "small",
+    )
+    _links_test_modules_test(
+        name = name + "_binary_links_product_modules_test",
+        target_under_test = ":" + name + "_modular_binary_fixture",
+        expect_test_vm = False,
+        size = "small",
+    )
+    dart_test_kernel(
+        name = name + "_test_kernel_fixture",
+        main = ":" + name + "_binary_main",
+        deps = ["//dart/tests/shape_fixture:shape_fixture_lib"],
+        tags = ["manual"],
+    )
+    _links_test_modules_test(
+        name = name + "_test_kernel_links_test_modules_test",
+        target_under_test = ":" + name + "_test_kernel_fixture",
+        expect_test_vm = True,
+        expect_product_false = True,
+        size = "small",
+    )
+    dart_test(
+        name = name + "_chain_test_fixture",
+        main = ":" + name + "_binary_main",
+        deps = ["//dart/tests/modular_chain_fixture/chain_top:chain_top"],
+        tags = ["manual"],
+    )
+    _pair_actions(
+        name = name + "_pair_actions_fixture",
+        test = ":" + name + "_chain_test_fixture",
+        binary = ":" + name + "_two_src_clean_binary",
+        testonly = True,
+        tags = ["manual"],
+    )
+    _shared_config_test(
+        name = name + "_shared_config_test",
+        target_under_test = ":" + name + "_pair_actions_fixture",
+        size = "small",
+    )
+    _unshared_config_test(
+        name = name + "_unshared_config_test",
+        target_under_test = ":" + name + "_pair_actions_fixture",
+        size = "small",
+    )
     dart_binary(
         name = "kernel_module",
         compile_mode = "kernel",
@@ -1551,6 +2553,11 @@ def kernel_test_suite(name):
         target_under_test = "//dart/tests/part_sources_fixture/same_pkg:part_lib",
         size = "small",
     )
+    _external_outline_direct_test(
+        name = name + "_external_outline_direct_test",
+        target_under_test = "@ext_pub_deps//:args",
+        size = "small",
+    )
     _closed_outline_test(
         name = name + "_closed_outline_test",
         target_under_test = "//dart/tests/closed_outline_fixture:top",
@@ -1589,8 +2596,18 @@ def kernel_test_suite(name):
         _split_without_direct_edge_test,
         _modular_tools_off_test,
         _has_cross_pkg_cycle_test,
+        _name_shards_test,
+        _add_library_digest_args_dir_test,
         _unused_inputs_wiring_test,
+        _embed_sources_wiring_test,
         _worker_execution_requirements_test,
+        _clean_entry_needs_scan_unit_test,
+        _outline_publish_execution_requirements_test,
+        _module_execution_requirements_test,
+        _library_module_inputs_test,
+        _lib_kernel_sources_parity_test,
+        _add_module_source_args_test,
+        _lib_kernel_closures_test,
     )
     native.test_suite(
         name = name,
@@ -1602,6 +2619,14 @@ def kernel_test_suite(name):
             ":" + name + "_library_in_test_product_test",
             ":" + name + "_binary_whole_program_product_test",
             ":" + name + "_test_modular_product_test",
+            ":" + name + "_test_links_test_modules_test",
+            ":" + name + "_test_links_own_modules_test",
+            ":" + name + "_runner_binary_links_test_modules_test",
+            ":" + name + "_runner_binary_off_links_own_modules_test",
+            ":" + name + "_binary_links_product_modules_test",
+            ":" + name + "_test_kernel_links_test_modules_test",
+            ":" + name + "_shared_config_test",
+            ":" + name + "_unshared_config_test",
             ":" + name + "_user_test_runner_embeds_sources_test",
             ":" + name + "_generated_test_runner_omits_sources_test",
             ":" + name + "_user_kernel_module_modular_test",
@@ -1612,9 +2637,15 @@ def kernel_test_suite(name):
             ":" + name + "_entry_unused_inputs_test",
             ":" + name + "_library_unused_inputs_test",
             ":" + name + "_library_digests_test",
+            ":" + name + "_outline_publish_test",
+            ":" + name + "_external_outline_direct_test",
             ":" + name + "_closed_outline_test",
             ":" + name + "_open_outline_test",
             ":" + name + "_part_sources_inputs_test",
+            ":" + name + "_two_src_clean_binary_skips_scan_test",
+            ":" + name + "_runner_clean_test_skips_scan_test",
+            ":" + name + "_stated_own_in_lib_runs_scan_test",
+            ":" + name + "_stated_runner_clean_skips_scan_test",
             "//dart/tests/cross_pkg_cycle_fixture:cross_pkg_cycle_test",
             "//dart/tests/legacy_mixin_fixture:legacy_mixin_test",
             "//dart/tests/defines_fixture:test_defines_test",

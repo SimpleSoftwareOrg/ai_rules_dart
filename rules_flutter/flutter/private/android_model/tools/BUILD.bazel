@@ -6,25 +6,37 @@ exports_files([
     "Aar.java",
     "AndroidTool.java",
     "Apk.java",
+    "AppVersion.java",
     "Bundle.java",
+    "BundleDeflate.java",
+    "Crashlytics.java",
+    "CrashlyticsUpload.java",
     "Dexing.java",
     "GradleAar.java",
     "HostPaths.java",
     "Install.java",
+    "NativeApi.java",
     "NoCompress.java",
+    "PageSize.java",
     "Pin.java",
     "PinCheck.java",
+    "PinVersion.java",
     "Release.java",
     "Resources.java",
     "Sign.java",
     "ToolArgs.java",
+    "WorkerLoop.java",
+    "ZipArchive.java",
     "model.init.gradle",
 ])
 
 # `bazel run //:android_pin` (see ../pin.bzl): runs Gradle once to write the pin file.
 java_library(
     name = "pin_lib",
-    srcs = ["Pin.java"],
+    srcs = [
+        "Pin.java",
+        "PinVersion.java",
+    ],
     javacopts = ["-XepDisableAllChecks"],
     visibility = ["//visibility:public"],
 )
@@ -35,4 +47,17 @@ java_library(
     srcs = ["Install.java"],
     javacopts = ["-XepDisableAllChecks"],
     visibility = ["//visibility:public"],
+)
+
+# `bazel run //:app_release_crashlytics_upload`: uploads R8 mapping and Dart symbols to Crashlytics.
+java_library(
+    name = "crashlytics_upload_lib",
+    srcs = ["CrashlyticsUpload.java"],
+    javacopts = ["-XepDisableAllChecks"],
+    visibility = ["//visibility:public"],
+)
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
 )

@@ -12,6 +12,10 @@ on:
   pull_request:
     # `ready_for_review`: an agent's draft gets no jobs (`changes` below), so this event starts them.
     types: [opened, synchronize, reopened, ready_for_review]
+  # The merge queue (owner decision 2026-12-15): a pull request's run has only the quick checks; the heavy jobs run on
+  # the merge group, the exact commit that main gets (merge method MERGE), as on a push.
+  merge_group:
+    types: [checks_requested]
   # Nightly run to catch upstream breakage (new Dart SDK, Bazel, deps).
   # A `schedule` run never restores or saves any Bazel cache (see the
   # `schedule` branches on every cache input below), so this is the cold,
@@ -60,12 +64,14 @@ on:
         type: boolean
 concurrency:
   # Cancel previous actions from the same PR or branch except 'main' branch.
-  # Tag runs (release dispatches) are never cancelled. On main every run (push,
-  # nightly, dispatch) has a group of its own: none waits for another, none is
-  # replaced. Pushes shared one group until December 2026: they waited 10 min and
-  # more for the run before, and every third one was replaced and never tested.
+  # Tag runs (release dispatches) are never cancelled. Pushes to main share one
+  # group (owner decision 2026-12-15: on main only the newest push matters, "if
+  # main breaks we just fix it"): one run runs, at most one waits, and a newer
+  # push replaces the waiting one; none is cancelled in progress. Every other run
+  # on main (the nightly, a dispatch: the release gate's proofs) has a group of
+  # its own and never waits for a push.
   # See https://docs.github.com/en/actions/using-jobs/using-concurrency and https://docs.github.com/en/actions/learn-github-actions/contexts for more info.
-  group: concurrency-group::${{ github.workflow }}::${{ github.event.pull_request.number > 0 && format('pr-{0}', github.event.pull_request.number) || github.ref_name }}${{ github.ref_name == 'main' && format('::{0}', github.run_id) || ''}}
+  group: concurrency-group::${{ github.workflow }}::${{ github.event.pull_request.number > 0 && format('pr-{0}', github.event.pull_request.number) || github.ref_name }}${{ github.ref_name == 'main' && github.event_name != 'push' && format('::{0}', github.run_id) || ''}}
   cancel-in-progress: ${{ github.ref_type != 'tag' && github.ref_name != 'main' }}
 jobs:
   # A rehearsal, not a gate: the release's `tools` jobs (prebuilt-tools.yaml, the
@@ -85,21 +91,22 @@ jobs:
       module: rules_dart
       sha: ${{ github.sha }}
       rehearse: true
-  # An experiment, not a gate: do build hooks run on a Mac? The Apple refusal of
-  # a hook and the Bazel replacements of sqlite3 and webcrypto are switched off
-  # (`.github/patches/apple-hooks-on.patch`: APPLE_HOOK_OSES empty, no
-  # apple_hook_replacement, no objective_c overlay), and the workspaces that
-  # use them run: `link_hook` (its Linux command, whatever its `os` says) and
-  # `ext_exemplar`. A dispatch with `apple_hooks` set runs it. It never fails
-  # the run (`continue-on-error`) and is not in `conclusion.needs`; the answer
-  # is in the step summary.
+  # An experiment, not a gate: do sqlite3's and webcrypto's own hooks run on a
+  # Mac? Build hooks run for macOS targets by default (`e2e/build_hooks` and
+  # `e2e/link_hook` in Dart Full's `test-macos`); the iOS refusal and the Bazel
+  # replacements of sqlite3 and webcrypto are switched off here
+  # (`.github/patches/apple-hooks-on.patch`: no hook refused for iOS, no
+  # apple_hook_replacement, no objective_c overlay), and the workspace that
+  # uses them runs: `ext_exemplar`. A dispatch with `apple_hooks` set runs it.
+  # It never fails the run (`continue-on-error`) and is not in
+  # `conclusion.needs`; the answer is in the step summary.
   apple-hooks:
     name: apple hooks on (experiment)
     if: github.event_name == 'workflow_dispatch' && inputs.apple_hooks
     runs-on: macos-latest
-    concurrency:
-      group: rb-mac-misc-1
-      queue: max
+#u|    concurrency:
+#u|      group: rb-mac-misc-1${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     timeout-minutes: 120
     continue-on-error: true
     steps:
@@ -121,12 +128,12 @@ jobs:
             startup --host_jvm_args=-Xmx2g
             build --local_resources=cpu=2
             build --local_resources=memory=HOST_RAM*.3
-      - name: Run link_hook and ext_exemplar with hooks on
+      - name: Run ext_exemplar with hooks on
         working-directory: rules_dart/tools
         shell: bash
         run: |
           echo "9.3.0" > .bazelversion
-          for ws in link_hook ext_exemplar; do echo "9.3.0" > "../e2e/$ws/.bazelversion"; done
+          for ws in ext_exemplar; do echo "9.3.0" > "../e2e/$ws/.bazelversion"; done
           status=0
           {
             echo "### Apple hooks on (Dart)"
@@ -134,12 +141,9 @@ jobs:
             echo "| workspace | result |"
             echo "|---|---|"
           } >> "$GITHUB_STEP_SUMMARY"
-          for ws in link_hook ext_exemplar; do
-            extra=""
-            if [ "$ws" = link_hook ]; then extra="--any-os --command=test"; fi
+          for ws in ext_exemplar; do
             echo "::group::e2e/$ws"
-            # shellcheck disable=SC2086 # $extra is flags, split on purpose
-            if bazel run //e2e_runner:e2e_runner -- --workspace="../e2e/$ws" --bazel=bazel $extra; then
+            if bazel run //e2e_runner:e2e_runner -- --workspace="../e2e/$ws" --bazel=bazel; then
               echo "| $ws | passes with hooks on |" >> "$GITHUB_STEP_SUMMARY"
             else
               echo "| $ws | FAILS with hooks on |" >> "$GITHUB_STEP_SUMMARY"
@@ -191,7 +195,7 @@ jobs:
   # `bazel test //...` in the `test` shards above (and the darwin-relevant
   # ones in `full.yaml` on macOS, each under its own Bazel server): every e2e/
   # folder a shard lists. Red-by-design workspaces run in
-  # `expected-failure` below: e2e/pub_lock_conflict, e2e/pub_lock_unpinned,
+  # `expected-failure` below: e2e/pub_lock_conflict, e2e/pub_lock_unpinned, e2e/pub_first_lock,
   # e2e/pub_package_unpinned, e2e/pub_spoke_blank_sha,
   # e2e/pub_spoke_malformed_sha, e2e/pub_git_unpinned_ref,
   # e2e/pub_scc_unpinned_member, e2e/layering_check,
@@ -230,15 +234,15 @@ jobs:
   # `quick-c`, its hermetic canary one of `quick-d`, as is `run-home`;
   # `hermetic-strict` is `quick-b`, `dbg-mode` and `reproducibility` are
   # `quick-e`, `coverage` is `quick-f` (each step is named `<old job> / <old step>`); the Windows `test`
-  # shards are the job `test-windows`, which a pull request
-  # that touches only the files `changes` lists as inert skips. Where the
+  # shards are the jobs `test-windows` (two shards, every run) and `test-windows-main` (main and dispatches only),
+  # which a pull request that touches only the files `changes` lists as inert skips. Where the
   # comments above and below say "job `X`" for one of the merged names, read
   # "the steps of X".
   # A tag run (release dispatch) runs every job, matrix entry and step below:
   # no job skips work on a tag run that the nightly run does.
   test:
     needs: changes
-    if: needs.changes.outputs.dart == 'true'
+    if: (github.event_name != 'pull_request' && needs.changes.outputs.dart == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'test')
     defaults:
       run:
         working-directory: rules_dart
@@ -247,9 +251,9 @@ jobs:
     # CI_PR_RUNNER is `xeon`, for same-repository pull requests only; every other
     # entry, event and fork pull request runs on `matrix.os`.
     runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_PR_RUNNER == 'xeon' && matrix.xeon && fromJSON('["self-hosted","linux","x64","aird-xeon"]')) || matrix.os }}
-    concurrency:
-      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42"]')[fromJSON(needs.changes.outputs.slots || '{}')['test'][format('{0}', matrix.shard)]] || 'ci-01' }}
-      queue: max
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['test'][format('{0}', matrix.shard)]] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     permissions:
       contents: read
     # A hung folder fails fast instead of burning the runner for hours.
@@ -423,11 +427,32 @@ jobs:
             heap: 4g
             folders: |
               .
-            targets: &root-analysis-tests >-
-              //dart/private/tools:analysis_session_test
-              //dart/private/tools:analysis_cache_test
+            targets: &root-tests-all >-
               //dart/tests:all
               -//dart/tests/import_check_export/...
+            target_filter: "^//dart/tests:[a-i]"
+          - os: ubuntu-latest
+            shard: 20
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.7
+            heap: 4g
+            folders: |
+              .
+            targets: *root-tests-all
+            target_filter: "^//dart/tests:[a-i]"
+            target_filter_rest: true
+          - os: ubuntu-latest
+            shard: 21
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.7
+            heap: 4g
+            folders: |
+              .
+            targets: >-
+              //dart/private/tools:analysis_session_test
+              //dart/private/tools:analysis_cache_test
           - os: ubuntu-latest
             shard: 12
             parallelism: 1
@@ -498,10 +523,10 @@ jobs:
           disk-cache: false
           external-cache: false
           repository-cache: false
-          # Only main saves: a branch restores main's keys, and the gate's ci/
-          # candidate saves duplicated them (7 GB on 2026-11-04), evicting main's
-          # under the 10 GB repository cache limit.
-          cache-save: ${{ github.ref == 'refs/heads/main' && github.event_name != 'schedule' && !inputs.uncached }}
+          # Only main shard 1 saves the Bazelisk binary cache (once for Linux and once for Windows, instead of
+          # 45 parallel shards racing to upload the same key); a branch restores main's keys, and the gate's
+          # ci/candidate saves used to duplicate them (7 GB on 2026-11-04), evicting main's under the 10 GB cap.
+          cache-save: ${{ matrix.shard == 1 && github.ref == 'refs/heads/main' && github.event_name != 'schedule' && !inputs.uncached }}
           # Part of the key of the cached Bazel: bump it after a poisoned entry.
           cache-version: "3"
           bazelrc: |
@@ -609,6 +634,13 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force "D:/_bazel-repo" | Out-Null
           Add-Content ~/.bazelrc "`ncommon --repository_cache=D:/_bazel-repo`ncommon --repo_contents_cache="
+      # On schedule and `uncached` runs the step above is skipped, so without this Bazel 9 defaults
+      # --repo_contents_cache to a directory shared by all PARALLELISM=3 servers on Windows and races on
+      # `<uuid>.recorded_inputs` sharing violations. Disable the shared contents cache on cold Windows runs too.
+      - name: Disable shared repository contents cache on cold runs (Windows)
+        if: (github.event_name == 'schedule' || inputs.uncached) && matrix.os == 'windows-latest'
+        shell: pwsh
+        run: Add-Content ~/.bazelrc "`ncommon --repo_contents_cache="
       # CI-WIN1: repository fetches survive a network blip: Bazel's own
       # downloads are retried, and gazelle's Go modules (`fetch_repo`, which
       # does not go through Bazel's downloader) fall back from
@@ -644,7 +676,10 @@ jobs:
           PARALLELISM: ${{ matrix.parallelism }}
           # The part of the root workspace a shard tests; every other folder is tested whole.
           TARGETS: ${{ matrix.targets || '//...' }}
-          COMMANDS: ${{ matrix.commands }}
+          # Through fromJSON(toJSON(matrix)): not every shard has `commands` or a `target_filter`.
+          COMMANDS: ${{ fromJSON(toJSON(matrix)).commands }}
+          TARGET_FILTER: ${{ fromJSON(toJSON(matrix)).target_filter }}
+          TARGET_FILTER_REST: ${{ fromJSON(toJSON(matrix)).target_filter_rest }}
         # Explicit bash: the default shell is PowerShell on Windows, where the
         # wave below is not valid; Windows still runs it under bash.
         shell: bash
@@ -657,7 +692,7 @@ jobs:
           # moment that folder finishes (not after all waves), so a killed job
           # still leaves the completed folders' evidence and the
           # executed-test counts stay auditable.
-          logdir="${RUNNER_TEMP}/shard-logs"
+          logdir="${RUNNER_TEMP//\\//}/shard-logs"
           rm -rf "$logdir"
           mkdir -p "$logdir"
           # One Bazel server per folder (see run_one below). Native path: the
@@ -703,6 +738,26 @@ jobs:
               cd "$(bazel_home "$1")" &&
               if [ -f "$ws/$1/e2e.yaml" ]; then
                 MSYS2_ARG_CONV_EXCL="*" bazel --output_base="$runner_base" run //e2e_runner:e2e_runner -- --workspace="../$1" --bazel=bazel ${only[@]+"${only[@]}"}
+              elif [ -n "$TARGET_FILTER" ]; then
+                list="$logdir/$slug.targets"
+                q_in=""
+                q_ex=""
+                for pat in $TARGETS; do
+                  case "$pat" in
+                    -*) q_ex="$q_ex except ${pat#-}" ;;
+                    *) q_in="${q_in:+$q_in + }$pat" ;;
+                  esac
+                done
+                q_set="tests($q_in)$q_ex except attr('tags', '[^a-z0-9_-]manual[^a-z0-9_-]', tests($q_in))"
+                if [ "$TARGET_FILTER_REST" = true ]; then
+                  q_expr="$q_set except filter('$TARGET_FILTER', $q_set)"
+                else
+                  q_expr="filter('$TARGET_FILTER', $q_set)"
+                fi
+                MSYS2_ARG_CONV_EXCL="*" bazel "${idle[@]}" --output_base="$outbasedir/$slug" query --output_file="$list" -- "$q_expr" &&
+                  [ -s "$list" ] &&
+                  echo "$(wc -l <"$list") targets: $TARGET_FILTER (rest=${TARGET_FILTER_REST:-false})" &&
+                  MSYS2_ARG_CONV_EXCL="*" bazel "${idle[@]}" --output_base="$outbasedir/$slug" test --skip_incompatible_explicit_targets --test_output=errors "--target_pattern_file=$list"
               else
                 # shellcheck disable=SC2086 # TARGETS is a list of patterns
                 MSYS2_ARG_CONV_EXCL="*" bazel "${idle[@]}" --output_base="$outbasedir/$slug" test --test_output=errors -- $TARGETS
@@ -984,21 +1039,35 @@ jobs:
   changes:
     name: changes (does Windows need to run?)
     runs-on: ubuntu-slim
-    concurrency:
-      group: rb-tiny-changes
-      queue: max
-    timeout-minutes: 5
+#u|    concurrency:
+#u|      # One of four slots, by the pull request's number (else the run's): the changes jobs of 80 pull requests took
+#u|      # one slot in turn. The first keeps the old name.
+#u|      group: ${{ format('rb-tiny-changes{0}', (endsWith(format('{0}', github.event.pull_request.number || github.run_number), '1') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '5') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '9')) && '-2' || (endsWith(format('{0}', github.event.pull_request.number || github.run_number), '2') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '6')) && '-3' || (endsWith(format('{0}', github.event.pull_request.number || github.run_number), '3') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '7')) && '-4' || '') }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
+    timeout-minutes: 10
     permissions:
       # actions: read lists the earlier runs of this workflow (push_skip.sh).
       actions: read
       contents: read
     outputs:
       dart: ${{ steps.classify.outputs.dart }}
+      # A merge group whose pull request leaves this module alone: the base of the group ahead that proves it.
+      group_ahead: ${{ steps.classify.outputs.group_ahead }}
       windows: ${{ steps.classify.outputs.dart }}
       lint: ${{ steps.classify.outputs.lint }}
       ops: ${{ steps.classify.outputs.ops }}
+      snippets: ${{ steps.classify.outputs.snippets }}
       # The flake sweep has no pull request run to prove it: only an inert diff since green skips it.
       sweep: ${{ steps.classify.outputs.sweep }}
+      # `false` only on a draft and on a push that is inert since a green push: the jobs that pull requests never run
+      # (test-windows-main, e2e-floor) run on every other push, also one whose tree a pull request run tested.
+      main_only: ${{ steps.classify.outputs.main_only }}
+      # `true` on schedule/dispatch when Bazel `last_rc` is newer than the newest final Bazel release.
+      last_rc: ${{ steps.last_rc.outputs.run || 'false' }}
+      # The jobs that the selection leaves out (a JSON list of job ids), and the proof of each of their parts.
+      skip: ${{ steps.select.outputs.skip || '[]' }}
+      proofs: ${{ steps.select.outputs.proofs || '{}' }}
+      planned: ${{ steps.select.outputs.planned }}
       slots: ${{ steps.slots.outputs.slots }}
     env:
       # An agent's draft gets no jobs (see flutter-ci.yaml).
@@ -1009,7 +1078,7 @@ jobs:
           # A pull request: the checkout is the merge commit, parent 1 is the base, so the
           # diff of HEAD^1 and HEAD is the pull request's own. A push walks main's history
           # (push_skip.sh). Trees only.
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }} # not `push && 0 || 2`: 0 is false there
+          fetch-depth: 0 # all of main: the selection looks for earlier runs of its commits, and a push walks main (push_skip.sh)
           filter: blob:none
           sparse-checkout: .github
       # The tree this pull request run tests, for the push run of the merge commit to find
@@ -1027,20 +1096,29 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
+          # What main was before the push: rule 0 of push_skip.sh runs a push that changes a cache key.
+          PUSH_SKIP_BEFORE: ${{ github.event.before }}
+          # A merge group's base (main or the group ahead): rule G of push_skip.sh skips a module that the pull
+          # request's own diff leaves alone. Empty on every other event.
+          PUSH_SKIP_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
         shell: bash
         run: |
           dart=true
           lint=true
           ops=true
+          snippets=true
           sweep=true
+          # The jobs that pull requests never run (test-windows-main, e2e-floor): a push skips them only when it is inert
+          # since a green push. A pull request run, the proof of push_skip.sh's other rules, did not run them.
+          main_only=true
           if [ "$DRAFT" = true ]; then
             echo "::notice::an agent's draft: nothing runs until it is ready for review"
-            for o in dart lint ops sweep; do echo "$o=false" >> "$GITHUB_OUTPUT"; done
+            for o in dart lint ops snippets sweep main_only; do echo "$o=false" >> "$GITHUB_OUTPUT"; done
             exit 0
           fi
           # The ops pattern, shared by a pull request and a push that skips on an inert diff.
           OPS_RE='^(ops/ci-runner/|\.github/(scripts/|workflows/)|rules_flutter/\.github/actions/)'
-          if [ "$EVENT" = push ]; then
+          if [ "$EVENT" = push ] || [ "$EVENT" = merge_group ]; then
             # Skips only on a proof (see the header of push_skip.sh); every doubt runs everything.
             # push_skip.sh is this commit's own: it decides nothing about the classifier, which it
             # reads at the proof commit.
@@ -1048,11 +1126,15 @@ jobs:
             : > "$out"
             MODULE=dart WORKFLOW=dart-ci.yaml PROOF_JOB='test (' PUSH_SKIP_LINT=1 OPS_RE="$OPS_RE" \
               GITHUB_OUTPUT="$out" bash .github/workflows/push_skip.sh
+            # The base whose group proves the module (rule G), for the conclusion to record.
+            sed -n 's/^group-ahead=/group_ahead=/p' "$out" | tail -n 1 >> "$GITHUB_OUTPUT"
             if grep -qx 'skip=true' "$out"; then
               dart=false
               lint="$(sed -n 's/^lint=//p' "$out" | tail -n 1)"
               ops="$(sed -n 's/^ops=//p' "$out" | tail -n 1)"
               sweep="$(if grep -qx 'inert-since-green=true' "$out"; then echo false; else echo true; fi)"
+              # A push that a passed merge group run of the same commit proves: that run ran the main-only jobs.
+              main_only="$(if grep -qx 'inert-since-green=true' "$out" || grep -qx 'merge-group=true' "$out"; then echo false; else echo true; fi)"
             fi
           fi
           if [ "$EVENT" = pull_request ]; then
@@ -1092,11 +1174,44 @@ jobs:
             # copy of the classifier does not have to know it. ci_scope.sh itself is not read by the tests.
             if printf '%s\n' "$files" | grep -Eq "$OPS_RE"; then ops=true; else ops=false; fi
             echo "ops: $ops"
+            SNIPPETS_RE='^(docs/snippet_check(_test)?\.py|rules_dart/(README\.md|MODULE\.bazel|\.bazelversion|dart/))'
+            if printf '%s\n' "$files" | grep -Eq "$SNIPPETS_RE"; then snippets=true; else snippets=false; fi
+            echo "snippets: $snippets"
           fi
           echo "dart=$dart" | tee -a "$GITHUB_OUTPUT"
           echo "lint=$lint" | tee -a "$GITHUB_OUTPUT"
           echo "ops=$ops" | tee -a "$GITHUB_OUTPUT"
+          echo "snippets=$snippets" | tee -a "$GITHUB_OUTPUT"
           echo "sweep=$sweep" | tee -a "$GITHUB_OUTPUT"
+          echo "main_only=$main_only" | tee -a "$GITHUB_OUTPUT"
+      - name: Check whether Bazel last_rc is newer than the newest release
+        id: last_rc
+        if: env.DRAFT != 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/workflows/last_rc_check.py >> "$GITHUB_OUTPUT"
+      # The jobs that passed before with the same inputs are left out (ci_select.py). The copy of the first parent decides,
+      # the base of a pull request or the commit before a push: a change cannot choose its own checks. A nightly, a
+      # dispatch, a tag and a cold run select nothing, and when the selection has no answer every job runs.
+      - name: Jobs that passed before with the same inputs
+        id: select
+        if: env.DRAFT != 'true' && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push' && github.ref == 'refs/heads/main')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          # The copies that decide: main's, at the base of the merge group (its first parent holds the pull requests queued
+          # ahead), else the first parent (the base of a pull request, the commit before a push).
+          TRUSTED: ${{ github.event.merge_group.base_sha || 'HEAD^1' }}
+        shell: bash
+        run: |
+          sel="$RUNNER_TEMP/selection"
+          mkdir -p "$sel"
+          if git show "$TRUSTED:.github/ci_select.py" > "$sel/ci_select.py" && git show "$TRUSTED:.github/ci-inputs.json" > "$sel/ci-inputs.json" \
+            && timeout 300 python3 -I "$sel/ci_select.py" --plan dart-ci.yaml --root "$GITHUB_WORKSPACE" --manifest "$sel/ci-inputs.json" > "$sel/out"; then
+            cat "$sel/out" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=Selection::no selection, every job runs"
+          fi
       # Which slot every job of this run takes (a concurrency group: runner_slots.py says how the runner cap holds).
       - name: Slots for the jobs
         id: slots
@@ -1104,6 +1219,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          # The jobs that the selection leaves out: the plan logs only the minutes of the others, for the plans after it.
+          SKIP: ${{ steps.select.outputs.skip }}
         run: python3 .github/runner_slots.py --plan dart-ci.yaml >> "$GITHUB_OUTPUT"
   test-windows:
     defaults:
@@ -1111,11 +1228,13 @@ jobs:
         working-directory: rules_dart
     name: test (${{ matrix.os }}, shard ${{ matrix.shard }})
     needs: changes
-    if: needs.changes.outputs.windows == 'true'
+    # The merge queue runs these two Windows shards on every merge group that changes Dart (a pull request runs none):
+    # the root workspace and the smoke folders (with the PowerShell fetch). Every other one is `test-windows-main`.
+    if: (github.event_name != 'pull_request' && needs.changes.outputs.windows == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'test-windows')
     runs-on: ${{ matrix.os }}
-    concurrency:
-      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42"]')[fromJSON(needs.changes.outputs.slots || '{}')['test-windows'][format('{0}', matrix.shard)]] || 'ci-01' }}
-      queue: max
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['test-windows'][format('{0}', matrix.shard)]] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     permissions:
       # actions: read looks for repository cache entries that main did not save.
       actions: read
@@ -1139,6 +1258,39 @@ jobs:
             folders: |
               .
             targets: *root-rest
+          - os: windows-latest
+            shard: 3
+            parallelism: 3
+            folders: |
+              e2e/smoke
+              e2e/dart_test
+    steps: *test-steps
+  test-windows-main:
+    defaults:
+      run:
+        working-directory: rules_dart
+    name: test (${{ matrix.os }}, shard ${{ matrix.shard }})
+    needs: changes
+    # The other Windows shards run on main (pushes and nightlies) and on dispatches, the release's cold run among them;
+    # a pull request runs only the two of `test-windows` (owner decision 2026-12-15). A red one on main opens an issue
+    # (ci-main-red.yaml).
+    if: (github.event_name != 'pull_request' && needs.changes.outputs.main_only == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'test-windows-main')
+    runs-on: ${{ matrix.os }}
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['test-windows-main'][format('{0}', matrix.shard)]] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
+    permissions:
+      # actions: read looks for repository cache entries that main did not save.
+      actions: read
+      contents: read
+    # A hung folder fails fast instead of burning the runner for hours.
+    # Healthy shards finish well inside this; cold nightly and `uncached` runs
+    # need the headroom. GitHub caps jobs at 6 h.
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
           # The commands of its spec on two runners, as on Linux.
           - os: windows-latest
             shard: 2
@@ -1149,12 +1301,6 @@ jobs:
             folders: |
               e2e/gazelle
             commands: gazelle_up_to_date gazelle_split_up_to_date test_gazelle
-          - os: windows-latest
-            shard: 3
-            parallelism: 3
-            folders: |
-              e2e/smoke
-              e2e/dart_test
           - os: windows-latest
             shard: 21
             parallelism: 3
@@ -1170,7 +1316,6 @@ jobs:
               e2e/codegen
               e2e/fix
               e2e/cross_compile
-              e2e/pub_deps
           - os: windows-latest
             shard: 5
             parallelism: 2
@@ -1222,12 +1367,11 @@ jobs:
             commands: test
           - os: windows-latest
             shard: 10
-            parallelism: 2
-            cpu: 2
-            memory: HOST_RAM*.3
+            parallelism: 3
             folders: |
               e2e/web_app
               e2e/link_hook
+              e2e/pub_deps
           # The other parts of the root workspace.
           - os: windows-latest
             shard: 11
@@ -1261,6 +1405,8 @@ jobs:
             folders: |
               .
             targets: *root-snapshot-tests
+          # Split //dart/private/tools/... across shards 13, 25 and 26 on Windows so 60s `small`
+          # subprocess tests do not time out under CPU contention on a 4-vCPU Windows runner.
           - os: windows-latest
             shard: 13
             parallelism: 1
@@ -1269,7 +1415,64 @@ jobs:
             heap: 4g
             folders: |
               .
-            targets: *root-tools
+            targets: >-
+              //dart/private/tools/...
+              -//dart/private/tools:analysis_session_test
+              -//dart/private/tools:analysis_cache_test
+              -//dart/private/tools:app_jit_snapshot_test
+              -//dart/private/tools:analyzer_summary_excludes_test
+              -//dart/private/tools:analyzer_summary_test
+              -//dart/private/tools:module_compiler_test
+              -//dart/private/tools/hook_runner/...
+              -//dart/private/tools:analysis_engine_parity_test
+              -//dart/private/tools:analysis_plugins_test
+              -//dart/private/tools:analyze_runner_test
+              -//dart/private/tools:comma_patch_test
+              -//dart/private/tools:fix_runner_test
+              -//dart/private/tools:format_runner_test
+              -//dart/private/tools:summary_offsets_test
+              -//dart/private/tools:test_runner_test
+              -//dart/private/tools:test_runner_coverage_test
+              -//dart/private/tools:test_runner_cleanup_test
+              -//dart/private/tools:kernel_link_test
+              -//dart/private/tools:kernel_launcher_test
+              -//dart/private/tools:app_jit_snapshot_guard_test
+              -//dart/private/tools:web_compile_runner_test
+              -//dart/private/tools:sdk_launcher_data_test
+          - os: windows-latest
+            shard: 25
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.7
+            heap: 4g
+            folders: |
+              .
+            targets: >-
+              //dart/private/tools:analysis_engine_parity_test
+              //dart/private/tools:analysis_plugins_test
+              //dart/private/tools:analyze_runner_test
+              //dart/private/tools:comma_patch_test
+              //dart/private/tools:fix_runner_test
+              //dart/private/tools:format_runner_test
+              //dart/private/tools:summary_offsets_test
+          - os: windows-latest
+            shard: 26
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.7
+            heap: 4g
+            folders: |
+              .
+            targets: >-
+              //dart/private/tools/hook_runner/...
+              //dart/private/tools:test_runner_test
+              //dart/private/tools:test_runner_coverage_test
+              //dart/private/tools:test_runner_cleanup_test
+              //dart/private/tools:kernel_link_test
+              //dart/private/tools:kernel_launcher_test
+              //dart/private/tools:app_jit_snapshot_guard_test
+              //dart/private/tools:web_compile_runner_test
+              //dart/private/tools:sdk_launcher_data_test
           - os: windows-latest
             shard: 14
             parallelism: 1
@@ -1347,7 +1550,19 @@ jobs:
             heap: 4g
             folders: |
               .
-            targets: //dart/tests:all -//dart/tests/import_check_export/...
+            targets: *root-tests-all
+            target_filter: "^//dart/tests:[a-i]"
+          - os: windows-latest
+            shard: 24
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.7
+            heap: 4g
+            folders: |
+              .
+            targets: *root-tests-all
+            target_filter: "^//dart/tests:[a-i]"
+            target_filter_rest: true
     steps: *test-steps
   # The e2e workspaces again, under the oldest Bazel the module supports
   # (`bazel_compatibility` in MODULE.bazel). The shards below split the
@@ -1364,7 +1579,9 @@ jobs:
   # the step.
   e2e-floor:
     needs: changes
-    if: needs.changes.outputs.dart == 'true'
+    # Main (pushes and nightlies) and dispatches only, the release's cold run among them (owner decision 2026-12-15);
+    # a red one on main opens an issue (ci-main-red.yaml).
+    if: (github.event_name != 'pull_request' && needs.changes.outputs.main_only == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'e2e-floor')
     defaults:
       run:
         working-directory: rules_dart
@@ -1374,9 +1591,9 @@ jobs:
     # request, stay hosted. A pull request routes 3 Dart jobs (test shards 1 and 2, floor
     # shard 3), at most as many as the PR slots of the Xeon host (ops/ci-runner/README.md).
     runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_PR_RUNNER == 'xeon' && matrix.xeon && fromJSON('["self-hosted","linux","x64","aird-xeon"]')) || 'ubuntu-latest' }}
-    concurrency:
-      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42"]')[fromJSON(needs.changes.outputs.slots || '{}')['e2e-floor'][format('{0}', matrix.shard)]] || 'ci-01' }}
-      queue: max
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['e2e-floor'][format('{0}', matrix.shard)]] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     timeout-minutes: 120
     env:
       FLOOR_VERSION: "9.0.0"
@@ -1481,7 +1698,8 @@ jobs:
           disk-cache: false
           external-cache: false
           repository-cache: false
-          cache-save: ${{ github.ref == 'refs/heads/main' && github.event_name != 'schedule' && !inputs.uncached }}
+          # test shard 1 saves the Linux Bazelisk binary cache.
+          cache-save: false
           cache-version: "3"
           bazelrc: |
             common --announce_rc
@@ -1661,9 +1879,9 @@ jobs:
     # (control ctl/config.py DEFERRED_JOBS); a red nightly becomes a queue item.
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
-    concurrency:
-      group: rb-mac-misc-2
-      queue: max
+#u|    concurrency:
+#u|      group: rb-mac-misc-2${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -1765,15 +1983,15 @@ jobs:
   # the analyzer as a one-shot sandboxed action.
   format-hermeticity:
     needs: changes
-    if: needs.changes.outputs.dart == 'true'
+    if: (needs.changes.outputs.dart == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'format-hermeticity')
     name: format-hermeticity (${{ matrix.name }})
     defaults:
       run:
         working-directory: rules_dart
     runs-on: ubuntu-latest
-    concurrency:
-      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42"]')[fromJSON(needs.changes.outputs.slots || '{}')['format-hermeticity'][format('{0}', matrix.name)]] || 'ci-01' }}
-      queue: max
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['format-hermeticity'][format('{0}', matrix.name)]] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     timeout-minutes: 30
     # Eight combinations of runfiles layout and execution strategy, as two
     # jobs of four (each combination takes about 2 min, and one job apiece
@@ -1840,15 +2058,15 @@ jobs:
   #   its own `bazel run` step. A failing run, check or missing report fails the job.
   quick-a:
     needs: changes
-    if: needs.changes.outputs.dart == 'true'
+    if: (github.event_name != 'pull_request' && needs.changes.outputs.dart == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'quick-a')
     name: quick-a (expected-failure, resolution and fetch)
     defaults:
       run:
         working-directory: rules_dart
     runs-on: ubuntu-latest
-    concurrency:
-      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42"]')[fromJSON(needs.changes.outputs.slots || '{}')['quick-a']['']] || 'ci-01' }}
-      queue: max
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['quick-a']['']] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     permissions:
       contents: read
     timeout-minutes: 60
@@ -1868,6 +2086,11 @@ jobs:
       - name: expected-failure / pub_lock_unpinned — expect a missing sha256 to fail resolution
         if: ${{ !cancelled() }}
         run: cd tools && bazel run //e2e_runner:e2e_runner -- --workspace=../e2e/pub_lock_unpinned
+      # A hub whose lock does not exist yet fails each build that uses it,
+      # naming the lock and `pub get`.
+      - name: expected-failure / pub_first_lock — expect a missing lock to name pub get
+        if: ${{ !cancelled() }}
+        run: cd tools && bazel run //e2e_runner:e2e_runner -- --workspace=../e2e/pub_first_lock
       # One runner run per remaining pub fetch path. Each red workspace below
       # instantiates a single fetch rule with unpinned coordinates through a
       # test extension, so the failure carries that fetch site's own message:
@@ -2265,15 +2488,15 @@ jobs:
   # Quick checks, C: the `expected-failure` steps of the analyzer, the formatter and `dart_test`.
   quick-c:
     needs: changes
-    if: needs.changes.outputs.dart == 'true'
+    if: (github.event_name != 'pull_request' && needs.changes.outputs.dart == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'quick-c')
     name: quick-c (expected-failure, analysis and tests)
     defaults:
       run:
         working-directory: rules_dart
     runs-on: ubuntu-latest
-    concurrency:
-      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42"]')[fromJSON(needs.changes.outputs.slots || '{}')['quick-c']['']] || 'ci-01' }}
-      queue: max
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['quick-c']['']] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     permissions:
       contents: read
     timeout-minutes: 60
@@ -2618,18 +2841,20 @@ jobs:
           grep -q "printed before hanging" "$log"
           grep -q "written to stderr before hanging" "$log"
           echo "OK: timed-out test's output reached its log"
-  # Quick checks, D: the hermetic canary of `expected-failure`, and `run-home`.
+  # Quick checks, D: the hermetic canary of `expected-failure`, `run-home`, and the version skew: the
+  # newest rules_flutter release with this rules_dart (its last step). The name stays as it was, so
+  # the keys in ci-inputs.json and runner-slots.json and the check names do not change.
   quick-d:
     needs: changes
-    if: needs.changes.outputs.dart == 'true'
+    if: (github.event_name != 'pull_request' && needs.changes.outputs.dart == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'quick-d')
     name: quick-d (hermetic canary, run-home)
     defaults:
       run:
         working-directory: rules_dart
     runs-on: ubuntu-latest
-    concurrency:
-      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42"]')[fromJSON(needs.changes.outputs.slots || '{}')['quick-d']['']] || 'ci-01' }}
-      queue: max
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['quick-d']['']] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     permissions:
       contents: read
     timeout-minutes: 60
@@ -2665,18 +2890,33 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: rules_dart/e2e/run_home
         run: ./run_home_test.sh
+      # Bazel takes the highest version of a module that anybody asks for, so a project can get the last
+      # rules_flutter release with a newer rules_dart. This builds that pair: the newest release that
+      # release_check.sh accepts, at or above .github/version_skew_floor.txt, its archive, its
+      # e2e/smoke (`build --nobuild //...`) and e2e/hello_world (its flutter_test targets) from its tag,
+      # with this checkout's rules_dart. Red: give the old name an alias, or the change breaks
+      # rules_flutter and raises the floor (rules_flutter/docs/dependencies.md). The script's header
+      # has the details.
+      - name: version skew / the last rules_flutter release with this rules_dart
+        if: ${{ !cancelled() }}
+        working-directory: .
+        timeout-minutes: 20
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: .github/scripts/version_skew.sh --work "$RUNNER_TEMP/version_skew"
   # Quick checks, F: the former `coverage` job (see `quick-a`).
   quick-f:
     needs: changes
-    if: needs.changes.outputs.dart == 'true'
+    if: (github.event_name != 'pull_request' && needs.changes.outputs.dart == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'quick-f')
     name: quick-f (coverage)
     defaults:
       run:
         working-directory: rules_dart
     runs-on: ubuntu-latest
-    concurrency:
-      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42"]')[fromJSON(needs.changes.outputs.slots || '{}')['quick-f']['']] || 'ci-01' }}
-      queue: max
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['quick-f']['']] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     permissions:
       contents: read
     timeout-minutes: 60
@@ -2708,15 +2948,15 @@ jobs:
   # Quick checks, B: the former `hermetic-strict` job (see `quick-a`).
   quick-b:
     needs: changes
-    if: needs.changes.outputs.dart == 'true'
+    if: (github.event_name != 'pull_request' && needs.changes.outputs.dart == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'quick-b')
     name: quick-b (hermetic-strict)
     defaults:
       run:
         working-directory: rules_dart
     runs-on: ubuntu-latest
-    concurrency:
-      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42"]')[fromJSON(needs.changes.outputs.slots || '{}')['quick-b']['']] || 'ci-01' }}
-      queue: max
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['quick-b']['']] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     permissions:
       contents: read
     timeout-minutes: 60
@@ -2983,15 +3223,15 @@ jobs:
   #   dart_test exercises the kernel test path end-to-end.
   quick-e:
     needs: changes
-    if: needs.changes.outputs.dart == 'true'
+    if: (github.event_name != 'pull_request' && needs.changes.outputs.dart == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'quick-e')
     name: quick-e (dbg-mode, reproducibility)
     defaults:
       run:
         working-directory: rules_dart
     runs-on: ubuntu-latest
-    concurrency:
-      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42"]')[fromJSON(needs.changes.outputs.slots || '{}')['quick-e']['']] || 'ci-01' }}
-      queue: max
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['quick-e']['']] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     permissions:
       contents: read
     timeout-minutes: 60
@@ -3057,7 +3297,12 @@ jobs:
   # main, and a dispatch with `flake_sweep` on a branch: in 2 weeks of pull request runs
   # (267, 8 with a red sweep) it never failed while the test shards were green, and it was
   # the longest job of a pull request (14.5 min), so a pull request no longer runs it; a
-  # new flake shows within hours of the merge. The nightly ten-run sweep, with the cases in random order
+  # new flake shows within hours of the merge. It reports and never blocks (owner decision
+  # 2026-12-15): `continue-on-error`, and the conclusion's last check passes over its result
+  # (it stays in `conclusion.needs` so that the conclusion verifies it when the plan leaves it
+  # out), so a red sweep fails neither the push run, which auto_release.sh reads, nor anything
+  # else; flake-sweep-report.yaml opens
+  # an issue per test. A flake in the `test` shards still fails them. The nightly ten-run sweep, with the cases in random order
   # and each test's p95 checked against its `size` and `shard_count`, is
   # `flake-sweep-nightly` in full.yaml. The cache inputs follow the `test`
   # shards': the build is restored from this job's own disk cache, and
@@ -3067,14 +3312,14 @@ jobs:
       run:
         working-directory: rules_dart
     needs: changes
-    if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.flake_sweep)) && needs.changes.outputs.sweep == 'true'
+    if: ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.flake_sweep)) && needs.changes.outputs.sweep == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'flake-sweep')
     # Pushes to main and dispatches run it on the hosted runner (the `CI_PR_RUNNER` branch of `runs-on` below applies to pull requests, which no longer run it).
     # Dead since #165: this job no longer runs on pull requests, so the Xeon branch is never
     # taken; xeon_route_test.py allows the missing `matrix.xeon` for this job only.
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_PR_RUNNER == 'xeon' && fromJSON('["self-hosted","linux","x64","aird-xeon"]') || 'ubuntu-latest' }}
-    concurrency:
-      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42"]')[fromJSON(needs.changes.outputs.slots || '{}')['flake-sweep'][format('{0}', matrix.part)]] || 'ci-01' }}
-      queue: max
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['flake-sweep'][format('{0}', matrix.part)]] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     name: flake-sweep (part ${{ matrix.part }})
     strategy:
       fail-fast: false
@@ -3085,7 +3330,11 @@ jobs:
           - part: 1
             targets: *root-rest
           - part: 2
-            targets: *root-analysis-tests
+            targets: >-
+              //dart/private/tools:analysis_session_test
+              //dart/private/tools:analysis_cache_test
+              //dart/tests:all
+              -//dart/tests/import_check_export/...
           - part: 3
             targets: *root-snapshot-tests
           - part: 4
@@ -3095,10 +3344,11 @@ jobs:
           - part: 6
             targets: *root-fixtures
     # Two runs of every test (CI-04: five runs took 19 of this job's 20-25 min). A pull request
-    # runs no sweep any more (see above); the nightly and tag runs of dart-full.yaml sweep ten
+    # runs no sweep any more (see above); the nightly runs of dart-full.yaml sweep ten
     # times. A hung test still fails the job instead of holding the runner for
     # GitHub's 6 h cap.
     timeout-minutes: 120
+    continue-on-error: true
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
       - name: Enable and verify Linux user namespaces
@@ -3161,43 +3411,24 @@ jobs:
         if: always() && runner.environment != 'github-hosted'
         shell: bash
         run: ../.github/scripts/ci_cache_report.sh "flake-sweep" "${{ runner.temp }}/flake-logs"
-      - name: Fail on any FLAKY test
+      - name: Fail on any FLAKY or failed test
+        if: ${{ !cancelled() }}
         shell: bash
-        run: |
-          python3 - "$RUNNER_TEMP/flake_sweep.json" <<'PY'
-          import json
-          import sys
-
-          flaky = set()
-          summaries = 0
-          with open(sys.argv[1], encoding="utf-8") as handle:
-              for line in handle:
-                  if not line.strip():
-                      continue
-                  event = json.loads(line)
-                  ident = event.get("id", {})
-                  if "testSummary" in ident:
-                      summaries += 1
-                      if event.get("testSummary", {}).get("overallStatus") == "FLAKY":
-                          flaky.add(ident["testSummary"]["label"])
-                  elif "testResult" in ident:
-                      if event.get("testResult", {}).get("status") == "FLAKY":
-                          flaky.add(ident["testResult"]["label"])
-          if not summaries:
-              print("ERROR: no test summaries in the build events")
-              sys.exit(1)
-          for label in sorted(flaky):
-              print("ERROR: FLAKY: " + label)
-          if flaky:
-              sys.exit(1)
-          print("OK: %d tests, none FLAKY over two runs" % summaries)
-          PY
+        run: python3 -I ../.github/workflows/flake_sweep_check.py --report "$RUNNER_TEMP/flake-report" "$RUNNER_TEMP/flake_sweep.json"
+      - name: Keep what the sweep found for the report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: flake-sweep-push-report-part-${{ matrix.part }}
+          path: ${{ runner.temp }}/flake-report
+          if-no-files-found: ignore
+          retention-days: 7
   pre-commit:
     needs: changes
     runs-on: ubuntu-latest
-    concurrency:
-      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42"]')[fromJSON(needs.changes.outputs.slots || '{}')['pre-commit']['']] || 'ci-01' }}
-      queue: max
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['pre-commit']['']] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
@@ -3217,8 +3448,13 @@ jobs:
           cache: ${{ github.event_name == 'push' }}
           # Keep in step with prek in multitool.lock.json
           prek-version: 0.5.5
-      # Owner decision 2026-12-14: at most 60 Linux-side and 20 macOS GitHub-hosted jobs at once in this
-      # repository. Every hosted job takes a job-level concurrency group (queue: max); this computes the bound
+          # It installs prek and restores (on main saves) its cache; prek_run.sh runs the hooks, so that no hook can
+          # hold the job: no pager or input for a hook, nothing left behind, a stuck hook named after 10 min.
+          install-only: true
+      - name: Run the hooks (.github/scripts/prek_run.sh)
+        run: .github/scripts/prek_run.sh --all-files
+      # Owner decisions 2026-12-14 and 2026-12-15: at most 120 Linux-side and 20 macOS GitHub-hosted jobs at once in
+      # this repository. Every hosted job takes a job-level concurrency group (queue: max); this computes the bound
       # from the workflow files and fails over a cap or for a hosted job without a bounded group.
       - name: Runner budget (.github/runner-budget.sh)
         run: .github/runner-budget.sh
@@ -3242,9 +3478,9 @@ jobs:
       matrix:
         include: *root-parts
     runs-on: ubuntu-latest
-    concurrency:
-      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42"]')[fromJSON(needs.changes.outputs.slots || '{}')['strict'][format('{0}', matrix.part)]] || 'ci-01' }}
-      queue: max
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['strict'][format('{0}', matrix.part)]] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     timeout-minutes: 120
     continue-on-error: true
     steps:
@@ -3257,7 +3493,7 @@ jobs:
           bazelisk-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
           disk-cache: false
           repository-cache: false
-          cache-save: ${{ github.ref == 'refs/heads/main' && github.event_name != 'schedule' && !inputs.uncached }}
+          cache-save: false
           bazelrc: |
             common --announce_rc
             common --color=yes
@@ -3281,7 +3517,7 @@ jobs:
     defaults:
       run:
         working-directory: rules_dart
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.last_rc == 'true'
     name: last_rc (part ${{ matrix.part }})
     # The parts of the sweep (one job took 15 min, 2026-12-14).
     strategy:
@@ -3289,9 +3525,9 @@ jobs:
       matrix:
         include: *root-parts
     runs-on: ubuntu-latest
-    concurrency:
-      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42"]')[fromJSON(needs.changes.outputs.slots || '{}')['last_rc'][format('{0}', matrix.part)]] || 'ci-01' }}
-      queue: max
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['last_rc'][format('{0}', matrix.part)]] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     timeout-minutes: 120
     continue-on-error: true
     env:
@@ -3307,7 +3543,7 @@ jobs:
           # Cold on purpose: no disk cache built by another Bazel version.
           disk-cache: false
           repository-cache: false
-          cache-save: ${{ github.ref == 'refs/heads/main' && github.event_name != 'schedule' && !inputs.uncached }}
+          cache-save: false
           bazelrc: |
             common --announce_rc
             common --color=yes
@@ -3320,19 +3556,69 @@ jobs:
         run: |
           # shellcheck disable=SC2086 # TARGETS is a list of patterns
           bazel test --lockfile_mode=off -- $TARGETS
+  # Root module unit tests on Windows under Bazel `last_rc` (nightly/dispatch only,
+  # skipped when no RC > newest release; never blocks).
+  last_rc-windows:
+    needs: changes
+    defaults:
+      run:
+        working-directory: rules_dart
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.last_rc == 'true'
+    name: last_rc (windows-latest, part ${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include: *root-parts
+    runs-on: windows-latest
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['last_rc-windows'][format('{0}', matrix.part)]] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
+    permissions:
+      contents: read
+    timeout-minutes: 120
+    continue-on-error: true
+    env:
+      USE_BAZEL_VERSION: last_rc
+      MSYS2_ARG_CONV_EXCL: "*"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
+        with:
+          module-root: rules_dart
+          bazelisk-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
+          disk-cache: false
+          repository-cache: false
+          cache-save: false
+          bazelrc: |
+            common --announce_rc
+            common --color=yes
+            test --test_output=errors
+            startup --host_jvm_args=-Xmx4g
+            build --local_resources=cpu=4
+            build --local_resources=memory=HOST_RAM*.7
+      - name: Bazel version
+        shell: bash
+        run: bazel --output_user_root=C:/b version
+      - name: Test on the last release candidate (Windows)
+        shell: bash
+        env:
+          TARGETS: ${{ matrix.targets }}
+        run: |
+          # shellcheck disable=SC2086 # TARGETS is a list of patterns
+          bazel --output_user_root=C:/b test --lockfile_mode=off -- $TARGETS
   # MODULE.bazel and MODULE.bazel.lock must be what `bazel mod tidy` and a
   # lockfile refresh write: tidy the module, refresh the lockfile, check that
   # it is complete, then fail on any difference from the committed files.
   mod-tidy:
     needs: changes
-    if: needs.changes.outputs.dart == 'true'
+    if: (needs.changes.outputs.dart == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'mod-tidy')
     defaults:
       run:
         working-directory: rules_dart
     runs-on: ubuntu-latest
-    concurrency:
-      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42"]')[fromJSON(needs.changes.outputs.slots || '{}')['mod-tidy']['']] || 'ci-01' }}
-      queue: max
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['mod-tidy']['']] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -3344,10 +3630,52 @@ jobs:
           bazelisk-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
           disk-cache: false
           repository-cache: false
-          cache-save: ${{ github.ref == 'refs/heads/main' && github.event_name != 'schedule' && !inputs.uncached }}
+          cache-save: false
           bazelrc: |
             common --announce_rc
             common --color=yes
+      # mod-tidy is cold on purpose: it proves that every module and download still resolves from its URL. On a
+      # pull request only, it restores the downloads that dart-linux-repo-cache.yaml saves on main (2 to 4 min of
+      # fetching, 2026-12-15); the merge queue, which gates main, a push and the nightly stay cold and fetch every
+      # URL. Only main saves these entries: a run restores nothing when its own scope or its base branch's (other
+      # than main) holds one, or when GitHub does not answer (as the Windows shards). Downloads only
+      # (`--repo_contents_cache=`): Bazel checks each against its checksum.
+      - name: Look for repository cache entries that main did not save (pull requests)
+        id: repo-cache-scope
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          warm=true
+          for ref in "$REF" ${BASE_REF:+"refs/heads/$BASE_REF"}; do
+            [ "$ref" != refs/heads/main ] || continue
+            if ! found=$(gh api --method GET "repos/$REPO/actions/caches" -f ref="$ref" -f key=dart-linux-repo- --jq .total_count) || [ "$found" != 0 ]; then
+              echo "::warning::${found:-no answer about} repository cache entries of $ref: mod-tidy restores none"
+              warm=false
+            fi
+          done
+          echo "warm=$warm" >> "$GITHUB_OUTPUT"
+      # The key is the one dart-linux-repo-cache.yaml saves.
+      - name: Key of the repository cache (pull requests)
+        id: repo-cache-key
+        if: github.event_name == 'pull_request'
+        run: echo "key=$(bash ../.github/scripts/windows_repo_cache_key.sh dart-linux-repo-v1-)" | tee -a "$GITHUB_OUTPUT"
+      - name: Restore the repository cache (pull requests)
+        if: github.event_name == 'pull_request' && steps.repo-cache-scope.outputs.warm == 'true'
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: /home/runner/.cache/dart-linux-repo
+          key: ${{ steps.repo-cache-key.outputs.key }}
+          restore-keys: dart-linux-repo-v1-
+      - name: Point Bazel at the repository cache (pull requests)
+        if: github.event_name == 'pull_request'
+        run: |
+          mkdir -p /home/runner/.cache/dart-linux-repo
+          printf '\ncommon --repository_cache=/home/runner/.cache/dart-linux-repo\ncommon --repo_contents_cache=\n' >> ~/.bazelrc
       - name: Tidy MODULE.bazel
         run: bazel mod tidy --lockfile_mode=refresh
       - name: Refresh the lockfile
@@ -3361,7 +3689,11 @@ jobs:
       # which only a Windows fetch declares) passes every build and test here
       # and fails this query; `test-macos` of Dart Full starts with the same
       # query and was the only job that saw it, on `main`, after the merge.
+      # Not on a pull request (it fetched the Dart SDKs of every platform, 1 to
+      # 2 min): the merge queue runs it before anything reaches main, and push,
+      # nightly and dispatch runs too.
       - name: Every branch of every select loads
+        if: github.event_name != 'pull_request'
         run: bazel query 'deps(//...)' --output=label > /dev/null
   # The ban-list lint of test shard 1, alone: it reads the checked-in sources of
   # both modules, so a pull request that is inert for rules_dart (and skips every
@@ -3371,11 +3703,11 @@ jobs:
   # `test` shard 1. See .github/ci_scope.sh for what `lint` covers.
   ban-list-lint:
     needs: changes
-    if: needs.changes.outputs.dart != 'true' && needs.changes.outputs.lint == 'true'
+    if: (needs.changes.outputs.dart != 'true' && needs.changes.outputs.lint == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'ban-list-lint')
     runs-on: ubuntu-latest
-    concurrency:
-      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42"]')[fromJSON(needs.changes.outputs.slots || '{}')['ban-list-lint']['']] || 'ci-01' }}
-      queue: max
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['ban-list-lint']['']] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -3402,11 +3734,11 @@ jobs:
   ops-tests:
     name: ops tests (ops/ci-runner)
     needs: changes
-    if: needs.changes.outputs.ops == 'true'
+    if: (needs.changes.outputs.ops == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'ops-tests')
     runs-on: ubuntu-latest
-    concurrency:
-      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42"]')[fromJSON(needs.changes.outputs.slots || '{}')['ops-tests']['']] || 'ci-01' }}
-      queue: max
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['ops-tests']['']] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     timeout-minutes: 15
     permissions:
       contents: read
@@ -3417,6 +3749,46 @@ jobs:
       - name: Run the runner tests
         working-directory: ops/ci-runner
         run: python3 -m unittest discover -s tests
+  snippet-tests:
+    name: snippet tests (README quickstart)
+    needs: changes
+    defaults:
+      run:
+        working-directory: .
+    if: (needs.changes.outputs.dart == 'true' || needs.changes.outputs.snippets == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'snippet-tests')
+    runs-on: ubuntu-latest
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['snippet-tests']['']] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Enable and verify Linux user namespaces
+        run: rules_dart/.github/scripts/enable_linux_sandbox.sh
+      - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
+        with:
+          module-root: rules_dart
+          bazelisk-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
+          disk-cache: false
+          repository-cache: false
+          cache-save: false
+          bazelrc: |
+            common --announce_rc
+            common --color=yes
+      - name: Verify extracted Dart README quickstart workspace
+        run: |
+          # shellcheck source=/dev/null
+          source .github/scripts/ci_retry_on_fetch_failure.sh
+          log="$RUNNER_TEMP/snippet.log"
+          : > "$log"
+          rc=0
+          retry_on_fetch_failure "$log" python3 -I docs/snippet_check.py --verify-ci dart || rc=$?
+          cat "$log"
+          exit "$rc"
   # For branch protection settings, this job provides a "stable" name that can be used to gate PR merges
   # on "all matrix jobs were successful".
   conclusion:
@@ -3428,6 +3800,7 @@ jobs:
       - changes
       - test
       - test-windows
+      - test-windows-main
       - e2e-floor
       - mac-smoke
       - format-hermeticity
@@ -3442,13 +3815,113 @@ jobs:
       - flake-sweep
       - ban-list-lint
       - ops-tests
+      - snippet-tests
     runs-on: ubuntu-slim
-    concurrency:
-      group: rb-tiny-conclusion
-      queue: max
-    timeout-minutes: 5
+#u|    concurrency:
+#u|      # One of four slots, by the pull request's number (else the run's), as for `changes`. The first is the group of the
+#u|      # other small conclusion jobs.
+#u|      group: ${{ format('rb-tiny-conclusion{0}', (endsWith(format('{0}', github.event.pull_request.number || github.run_number), '1') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '5') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '9')) && '-2' || (endsWith(format('{0}', github.event.pull_request.number || github.run_number), '2') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '6')) && '-3' || (endsWith(format('{0}', github.event.pull_request.number || github.run_number), '3') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '7')) && '-4' || '') }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
+    timeout-minutes: 10
     if: always()
+    permissions:
+      # actions: write prunes stale setup-bazel and prek caches on main pushes after all jobs finish;
+      # actions: read checks proofs of left-out jobs and reports Actions cache usage.
+      actions: write
+      contents: read
     steps:
+      # Each job that the plan left out did not run, or passed, and has a proof that holds, checked again with the same copy of
+      # ci_select.py: a job left out without one fails this check (left out by mistake).
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        if: needs.changes.result == 'success' && needs.changes.outputs.skip != '[]'
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: .github
+      - name: Every job left out has its proof
+        if: needs.changes.result == 'success' && needs.changes.outputs.skip != '[]'
+        env:
+          SKIP: ${{ needs.changes.outputs.skip }}
+          PROOFS: ${{ needs.changes.outputs.proofs }}
+          PLANNED: ${{ needs.changes.outputs.planned }}
+          NEEDS: ${{ toJSON(needs) }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          # The copies that decide: main's, at the base of the merge group (its first parent holds the pull requests queued
+          # ahead), else the first parent (the base of a pull request, the commit before a push).
+          TRUSTED: ${{ github.event.merge_group.base_sha || 'HEAD^1' }}
+        shell: bash
+        run: |
+          sel="$RUNNER_TEMP/selection"
+          mkdir -p "$sel"
+          git show "$TRUSTED:.github/ci_select.py" > "$sel/ci_select.py"
+          git show "$TRUSTED:.github/ci-inputs.json" > "$sel/ci-inputs.json"
+          python3 -I "$sel/ci_select.py" --verify dart-ci.yaml --root "$GITHUB_WORKSPACE" --manifest "$sel/ci-inputs.json"
+      # A merge group whose pull request leaves dart alone (rule G of push_skip.sh): its jobs did not run, proved by the
+      # group ahead, which the queue merges first.
+      - name: Proved by the group ahead
+        if: needs.changes.outputs.group_ahead != ''
+        env:
+          BASE: ${{ needs.changes.outputs.group_ahead }}
+        run: |
+          echo "::notice title=Proof::dart jobs proved by group ahead $BASE: this pull request's own diff leaves dart alone"
+          echo "dart jobs proved by group ahead $BASE" >> "$GITHUB_STEP_SUMMARY"
+      # flake-sweep only reports (continue-on-error; flake-sweep-report.yaml opens its issues), so its failure,
+      # timeout or cancel never fails this check; it stays in `needs` for the step above, which verifies it when the
+      # plan leaves it out. Every other job fails this check when it failed or was cancelled
+      # (flake_sweep_scope_test.sh runs this step's script).
       - name: Fail if any job did not succeed
         if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
-        run: exit 1
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          REPORT_ONLY: flake-sweep
+        shell: bash
+        run: |
+          python3 -I -c '
+          import json, os, sys
+          needs = json.loads(os.environ["NEEDS"])
+          report_only = os.environ["REPORT_ONLY"].split()
+          for job in report_only:
+              print(job, "only reports; it ended", needs.get(job, {}).get("result"))
+          bad = sorted(j for j, n in needs.items() if j not in report_only and n.get("result") in ("failure", "cancelled"))
+          for job in bad:
+              print("::error::" + job + " did not succeed")
+          sys.exit(1 if bad else 0)
+          '
+      # Mirror rules_flutter/.github/actions/disk-cache-save/action.yml cache hygiene: on a push to main,
+      # after test, test-windows and pre-commit have finished their post-job saves, keep only the newest
+      # setup-bazel bazelisk entry per OS/arch and the newest prek entry on refs/heads/main, and always
+      # report total repository Actions cache usage under the 10 GB cap.
+      - name: Prune older CI tool caches (main push)
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          raw="$(gh api --paginate "repos/$REPO/actions/caches?per_page=100&ref=refs/heads/main" --jq '.actions_caches[] | @json' | jq -s '.')"
+          for kind in setup-bazel prek; do
+            if [ "$kind" = setup-bazel ]; then
+              jq_prog='[.[] | select((.key | startswith("setup-bazel-")) and (.key | contains("-bazelisk-")))] | group_by(.key | sub("^setup-bazel-[^-]+-(?<os>[^-]+-[^-]+)-bazelisk-.*$"; "\(.os)")) | .[] | sort_by(.created_at)'
+            else
+              jq_prog='[.[] | select(.key | startswith("prek-v1|"))] | group_by(.key | split("|")[0:3] | join("|")) | .[] | sort_by(.created_at)'
+            fi
+            while IFS= read -r grp; do
+              [ -n "$grp" ] || continue
+              kept="$(jq -r '.[-1] | "\(.key) (\(.size_in_bytes / 1048576 | floor) MiB)"' <<< "$grp")"
+              echo "kept $kind cache: $kept"
+              for id in $(jq -r '.[:-1][].id' <<< "$grp"); do
+                gh api -X DELETE "repos/$REPO/actions/caches/$id" > /dev/null || echo "::warning::could not delete cache $id"
+              done
+            done < <(jq -c "$jq_prog" <<< "$raw")
+          done
+      - name: Actions cache usage
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          gh api "repos/$REPO/actions/cache/usage" --jq '"active caches: \(.active_caches_count), \(.active_caches_size_in_bytes / 1048576 | floor) MiB"'

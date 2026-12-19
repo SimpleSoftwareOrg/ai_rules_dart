@@ -3,6 +3,7 @@ load(
     "//dart/tests:analyze_test.bzl",
     "analyzed_test",
     "aspect_applies_test",
+    "aspect_skips_fix_outputs_test",
     "config_refused_test",
     "formatted_test",
 )
@@ -70,6 +71,12 @@ analyzed_test(
     name = "flutter_shaped_test",
     size = "small",
     target = "//dart/tests/analyze_aspect_fixture/flutter_shaped",
+)
+
+aspect_skips_fix_outputs_test(
+    name = "fix_outputs_skipped_test",
+    size = "small",
+    target_under_test = "//dart/tests/analyze_aspect_fixture/flutter_shaped",
 )
 
 aspect_applies_test(

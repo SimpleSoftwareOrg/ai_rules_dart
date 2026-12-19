@@ -10,6 +10,11 @@ dependencies:
   # user define below has it compile SQLite from source. The app depends
   # only on drift.
   drift: ^2.32.0
+  # Fourth mechanism: a path package whose own `hook/build.dart` compiles C.
+  # Nothing replaces it on Apple OSes, so the macOS and iOS apps carry the
+  # library its hook builds.
+  native_sub:
+    path: native_sub
 dev_dependencies:
   very_good_analysis: ^10.3.0
 flutter:

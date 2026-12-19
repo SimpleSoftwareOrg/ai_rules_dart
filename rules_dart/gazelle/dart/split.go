@@ -588,8 +588,9 @@ type splitMain struct {
 	reached []string // the main and the files it reaches, for their lib/ imports
 }
 
-// mainRules returns the `dart_binary` of each file of bin/ and the `dart_test`
-// of each `_test.dart` of test/, as in a package with code generation. The rules
+// mainRules returns the `dart_binary` of each file of bin/ (and of each file of
+// tool/ or example/ with a main()) and the `dart_test` of each `_test.dart` of
+// test/, as in a package with code generation. The rules
 // of the file that have the same main keep their names, and stay a person's when
 // they have no tag. stale are the split's rules whose main is gone, or has moved
 // behind a BUILD file of its own.
@@ -613,16 +614,13 @@ func (p *splitPackage) mainRules(args language.GenerateArgs) (out []splitMain, s
 	}
 	var paths []string
 	for f, sf := range p.byPath {
-		if !sf.Split && sf.Dart && isMain(f) {
+		if !sf.Split && sf.Dart && isEntry(sf) {
 			paths = append(paths, f)
 		}
 	}
 	sort.Strings(paths)
 	for _, f := range paths {
-		kind, name, scope := "dart_binary", strings.TrimSuffix(path.Base(f), ".dart"), "bin/"
-		if strings.HasPrefix(f, "test/") {
-			kind, name, scope = "dart_test", strings.TrimSuffix(strings.TrimPrefix(f, "test/"), ".dart"), "test/"
-		}
+		kind, name, scope := entryRule(f)
 		suffix := "_" + strings.TrimSuffix(scope, "/")
 		if name == p.pkg {
 			name += suffix

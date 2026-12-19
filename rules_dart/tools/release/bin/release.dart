@@ -55,6 +55,12 @@ Commands (each takes --module=rules_dart|rules_flutter)
                          When the two builds differ, write only the sidecar,
                          which says what differed: that platform ships no tools.
                          A failed build exits non-zero.
+  tools smoke --platform=P --archive=FILE
+                         Run a pub scanner archive (pub_scanner-P.tar.gz, or
+                         a release's asset) on this host, which must be P, the
+                         way a pub fetch does, over a small clean package.
+                         Exit 1 unless it prints {"ok":true}. `tools build`
+                         does the same for the archive it writes.
   tools table --tag=TAG --artifacts=DIR --out=DIR --table=FILE [--download=URL]
                          Gather the tools-*.json sidecars under --artifacts,
                          check each archive against its sidecar, copy it to
@@ -326,8 +332,21 @@ Future<void> _tools(
       await _toolsBuild(root, set, options);
     case 'table':
       _toolsTable(set, options);
+    case 'smoke':
+      final String platform = _option(options, 'platform');
+      final String archive = p.join(
+        Platform.environment['BUILD_WORKING_DIRECTORY'] ?? '',
+        _option(options, 'archive'),
+      );
+      final Directory work = Directory.systemTemp.createTempSync('smoke_');
+      await _scannerSmoke(File(archive).readAsBytesSync(), work.path, platform);
+      try {
+        work.deleteSync(recursive: true);
+      } on FileSystemException {
+        // Left in the system temp directory.
+      }
     default:
-      stderr.write('usage: tools build|table --module=M ...\n');
+      stderr.write('usage: tools build|table|smoke --module=M ...\n');
       exit(2);
   }
 }
@@ -444,6 +463,12 @@ Future<void> _toolsBuild(
   final String base = Sidecar.baseName(platform);
   String? digest;
   String? scannerDigest;
+  final List<String> elf = elfOnMacos(platform, builds.first);
+  if (elf.isNotEmpty) {
+    stderr.writeln('release: ${set.target} on $platform:');
+    elf.forEach((l) => stderr.writeln('  $l'));
+    exit(1);
+  }
   if (problems.isEmpty) {
     final split = splitSet(builds.first);
     final List<int> archive = tarGz(split.tools);
@@ -462,6 +487,7 @@ Future<void> _toolsBuild(
         'tools: ${set.module} pub scanner $platform: '
         '${split.scanner.length} files, reproducible, $scannerDigest',
       );
+      await _scannerSmoke(scanner, work.path, platform);
     }
   } else {
     stderr.writeln(
@@ -482,13 +508,88 @@ Future<void> _toolsBuild(
   );
 }
 
+/// Runs the scanner archive [archive] the way a pub fetch on [platform] does
+/// (`run_pub_archive_scans`: its `dartaotruntime` over its snapshot) on a
+/// small clean package, on this job's host, which is [platform]. Exits 1 when
+/// a macOS archive holds an ELF image (which a host can still run under
+/// Rosetta: the 0.44.0 macos-x64 scanner did), or the verdict is not
+/// `{"ok":true}` within 2 minutes: 0.44.0 shipped a macOS scanner that the
+/// runtime was killed for at every fetch (#909), and nothing ran it before
+/// the release.
+Future<void> _scannerSmoke(
+  List<int> archive,
+  String work,
+  String platform,
+) async {
+  final dir = Directory(p.join(work, 'scanner-smoke'));
+  if (dir.existsSync()) dir.deleteSync(recursive: true);
+  dir.createSync(recursive: true);
+  final entries = untarGzEntries(archive);
+  final List<String> elf = elfOnMacos(platform, {
+    for (final e in entries) e.name: e.data,
+  });
+  if (elf.isNotEmpty) {
+    stderr.writeln('release: pub scanner $platform: ${elf.join('; ')}');
+    exit(1);
+  }
+  for (final e in entries) {
+    final String path = p.join(dir.path, e.name);
+    File(path)
+      ..createSync(recursive: true)
+      ..writeAsBytesSync(e.data);
+    // The archive's own modes, as a fetch extracts them: a runtime that lost
+    // its exec bit fails here as it would for a user.
+    if (!Platform.isWindows) {
+      final ProcessResult chmod = await Process.run('chmod', [
+        e.mode.toRadixString(8),
+        path,
+      ]);
+      if (chmod.exitCode != 0) {
+        stderr.writeln('release: chmod of $path failed: ${chmod.stderr}');
+        exit(1);
+      }
+    }
+  }
+  final names = scannerFiles(platform);
+  final String runtime = p.join(dir.path, names.runtime);
+  final String snapshot = p.join(dir.path, names.snapshot);
+  final package = File(p.join(dir.path, 'smoke.tar.gz'))
+    ..writeAsBytesSync(scannerSmokePackage());
+  final Process run = await Process.start(runtime, [snapshot, package.path]);
+  final Future<String> out = run.stdout.transform(utf8.decoder).join();
+  final Future<String> err = run.stderr.transform(utf8.decoder).join();
+  // A scanner that hangs fails here, not at the job's time limit.
+  final int code = await run.exitCode.timeout(
+    const Duration(minutes: 2),
+    onTimeout: () {
+      run.kill(ProcessSignal.sigkill);
+      stderr.writeln(
+        'release: pub scanner $platform: no verdict within 2 minutes',
+      );
+      exit(1);
+    },
+  );
+  final String? problem = scannerSmokeProblem(code, await out, await err);
+  if (problem != null) {
+    stderr.writeln('release: pub scanner $platform: $problem');
+    exit(1);
+  }
+  stdout.writeln('tools: pub scanner $platform runs: {"ok":true}');
+  // Best effort: on Windows the image can still be locked (a virus scan).
+  try {
+    dir.deleteSync(recursive: true);
+  } on FileSystemException {
+    // Left under the work directory.
+  }
+}
+
 void _toolsTable(ToolSet set, Map<String, String> options) {
   final String tag = _option(options, 'tag');
   final artifacts = Directory(_option(options, 'artifacts'));
   final out = Directory(_option(options, 'out'))..createSync(recursive: true);
   final String download =
       options['download'] ??
-      'https://github.com/${Platform.environment['GITHUB_REPOSITORY'] ?? 'Mivr/ai_rules_dart'}/releases/download';
+      'https://github.com/${Platform.environment['GITHUB_REPOSITORY'] ?? 'SimpleSoftwareOrg/ai_rules_dart'}/releases/download';
   final archives = <Sidecar, List<int>?>{};
   final scanners = <Sidecar, List<int>?>{};
   final Map<Sidecar, File> files = {};

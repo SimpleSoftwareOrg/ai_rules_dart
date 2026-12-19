@@ -84,7 +84,15 @@ def _host_key(os):
 def _executable_name(os):
     return "yaml2json.exe" if os.name.lower().startswith("windows") else "yaml2json"
 
-def _yaml2json_repository_impl(rctx):
+def yaml2json_repository_impl(rctx):
+    """Downloads the pinned `yaml2json` binary and writes its `BUILD.bazel`.
+
+    Args:
+      rctx: The repository rule context.
+
+    Returns:
+      Reproducible repository metadata for the repo contents cache.
+    """
     asset, sha256 = _YAML2JSON_BINARIES[_host_key(rctx.os)]
     exe = _executable_name(rctx.os)
     pinned_download(
@@ -94,10 +102,14 @@ def _yaml2json_repository_impl(rctx):
         sha256 = sha256,
         executable = True,
     )
-    rctx.file("BUILD.bazel", 'exports_files(["%s"])\n' % exe)
+    rctx.file(
+        "BUILD.bazel",
+        'exports_files(["%s"])\nalias(name = "bin", actual = ":%s", visibility = ["//visibility:public"])\n' % (exe, exe),
+    )
+    return rctx.repo_metadata(reproducible = True)
 
 yaml2json_repository = repository_rule(
-    implementation = _yaml2json_repository_impl,
+    implementation = yaml2json_repository_impl,
     doc = "Downloads the pinned `yaml2json` binary for the fetch host, checked against its published sha256.",
 )
 

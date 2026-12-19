@@ -1,0 +1,20 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
+
+exports_files(["lib/ext_gen_root.dart"])
+
+genrule(
+    name = "root_gen",
+    outs = ["lib/gen.dart"],
+    cmd = "printf '%s\\n' \"part of 'ext_gen_root.dart';\" '' '/// Generated greeting.' \"String rootGreeting() => 'hello from ext_gen_root';\" > $@",
+    visibility = ["//visibility:public"],
+)
+
+dart_library(
+    name = "ext_gen_root",
+    package_name = "ext_gen_root",
+    srcs = [
+        "lib/ext_gen_root.dart",
+        ":root_gen",
+    ],
+    visibility = ["//visibility:public"],
+)

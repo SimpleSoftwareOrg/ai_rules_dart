@@ -9,11 +9,8 @@ the package, the directory or template, and the bound.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load(
-    "//flutter/private:flutter_pub_package.bzl",
-    "link_scoped_tree_bounded",
-    "rewrite_cat_genrules_bounded",
-)
+load("//flutter/private:flutter_pub_mirror.bzl", "make_link_scope", "mirror_tree_bounded")
+load("//flutter/private:flutter_pub_package.bzl", "rewrite_cat_genrules_bounded")
 load(
     "//flutter/private:flutter_pub_walk.bzl",
     "PUB_WALK_BOUND",
@@ -129,6 +126,14 @@ def _link_chain_root():
     skipped = _link_dir_node("/pkg", "assets/build", [_link_file_node("/pkg", "assets/build/out.txt")])
     return _link_dir_node("/pkg", "assets", [outer, skipped])
 
+def _link_tree(ctx, node, linked, bound):
+    """Mirrors `node` the way the fetch does; whether directories are left at the bound."""
+    scope = make_link_scope("mypkg", "/pkg", "/", False, linked)
+    result = mirror_tree_bounded(ctx, [(node, "assets", (str(node.realpath),), "assets")], scope, bound)
+    if result.error:
+        fail(result.error)
+    return result.leftover
+
 def _link_walk_passes_at_the_bound_test_impl(ctx):
     """A tree needing exactly the bound pops links every file, none skipped wrongly.
 
@@ -138,16 +143,7 @@ def _link_walk_passes_at_the_bound_test_impl(ctx):
     env = unittest.begin(ctx)
     mock = _make_link_ctx()
     linked = {}
-    leftover = link_scoped_tree_bounded(
-        mock.ctx,
-        _link_chain_root(),
-        "assets",
-        "mypkg",
-        "/pkg",
-        "/",
-        linked,
-        3,
-    )
+    leftover = _link_tree(mock.ctx, _link_chain_root(), linked, 3)
     asserts.false(env, leftover)
     asserts.equals(env, ["/pkg/assets/d1/d2/f.txt"], sorted([link.target for link in mock.symlinked]))
     asserts.equals(env, ["assets/d1/d2/f.txt"], sorted([link.name for link in mock.symlinked]))
@@ -159,16 +155,7 @@ def _link_walk_reports_leftover_past_the_bound_test_impl(ctx):
     """One pop more than the bound leaves directories behind for the caller to refuse."""
     env = unittest.begin(ctx)
     mock = _make_link_ctx()
-    leftover = link_scoped_tree_bounded(
-        mock.ctx,
-        _link_chain_root(),
-        "assets",
-        "mypkg",
-        "/pkg",
-        "/",
-        {},
-        2,
-    )
+    leftover = _link_tree(mock.ctx, _link_chain_root(), {}, 2)
     asserts.true(env, leftover)
     message = scoped_tree_bound_error("mypkg", 2)
     for want in ["mypkg", "holds more than 2 directories", "Refusing it rather than fetching part of the tree"]:

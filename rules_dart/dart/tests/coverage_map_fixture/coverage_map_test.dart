@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:coverage_map_fixture/generated.dart';
+import 'package:coverage_map_fixture/generated_ignored.dart';
 import 'package:coverage_map_fixture/plain.dart';
 import 'package:coverage_map_set/gen_in_set.dart';
 import 'package:coverage_map_set/in_set.dart';
@@ -29,7 +30,10 @@ final RegExp _binExecPath = RegExp('^bazel-out/[^/]+/bin/');
 void main() {
   // The imports are what puts the three libraries in this test's closure.
   test('the closure is compiled', () {
-    expect([plain(), generated(), inSet(), genInSet()], [0, 1, 2, 3]);
+    expect(
+      [plain(), generated(), inSet(), genInSet(), generatedIgnored()],
+      [0, 1, 2, 3, 4],
+    );
     expect(p.basename('a/b'), 'b');
   });
 
@@ -140,4 +144,46 @@ void main() {
     expect(result.lcov, contains('SF:$pkgDir/lib/plain.dart\n'));
     expect(result.lcov, isNot(contains('sandbox')));
   });
+
+  test(
+    'a generated source with coverage:ignore-file is excluded via runfiles',
+    () {
+      if (!Platform.environment.containsKey('COVERAGE_OUTPUT_FILE')) return;
+      final String workspace =
+          Platform.environment['TEST_WORKSPACE'] ?? '_main';
+      final r = Runfiles.create();
+      final String ignoredExec =
+          map['package:coverage_map_fixture/generated_ignored.dart']!;
+      final String plainExec = map['package:coverage_map_fixture/plain.dart']!;
+      final LcovResult result = lcovFromCoverage(
+        coverageJson: {
+          'coverage': [
+            for (final u in [
+              'package:coverage_map_fixture/generated_ignored.dart',
+              'package:coverage_map_fixture/plain.dart',
+            ])
+              {
+                'source': u,
+                'script': {
+                  'type': '@Script',
+                  'fixedId': true,
+                  'id': 'x',
+                  'uri': u,
+                },
+                'hits': [2, 1],
+              },
+          ],
+        },
+        uriMap: map,
+        manifest: parseManifest([ignoredExec, plainExec]),
+        resolveSource: (String exec) {
+          final String? key = execPathToRunfilesKey(exec, workspace);
+          return key == null ? null : r.tryRlocation(key);
+        },
+      );
+      expect(result.error, isNull);
+      expect(result.lcov, contains('SF:$plainExec\n'));
+      expect(result.lcov, isNot(contains(ignoredExec)));
+    },
+  );
 }

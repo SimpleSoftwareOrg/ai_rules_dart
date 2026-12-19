@@ -1,0 +1,17 @@
+load("//dart:defs.bzl", "dart_library")
+
+dart_library(
+    name = "split_a",
+    package_name = "ep_split",
+    srcs = ["lib/a.dart"],
+    language_version = "3.8",
+    visibility = ["//dart/tests:__subpackages__"],
+)
+
+dart_library(
+    name = "split_b",
+    package_name = "ep_split",
+    srcs = ["lib/b.dart"],
+    language_version = "3.8",
+    visibility = ["//dart/tests:__subpackages__"],
+)

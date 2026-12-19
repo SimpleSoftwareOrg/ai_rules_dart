@@ -24,8 +24,11 @@ The probe fetches the same pinned bundle (`//:fmtpkg.bundle`) three ways:
   absence.
 """
 
-load("@rules_dart//dart/pub:pinned_sources.bzl", "git_materialize", "git_transport_fetch", "pinned_source_error")
-load("@rules_dart//dart/pub:pub_lock_package.bzl", "make_dart_library_build_content")
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:pinned_sources.bzl", "git_materialize", "git_transport_fetch", "pinned_source_error")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:pub_lock_package.bzl", "make_dart_library_build_content")
 
 visibility("private")
 

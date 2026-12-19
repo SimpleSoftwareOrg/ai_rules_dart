@@ -1,0 +1,6 @@
+# Needs a package of the hub, whose lock is not checked in on purpose: building
+# it fails with the hub's message.
+filegroup(
+    name = "uses_deps",
+    srcs = ["@deps//:meta"],
+)

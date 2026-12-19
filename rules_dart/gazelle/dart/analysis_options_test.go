@@ -19,6 +19,7 @@ func TestIncludedPackages(t *testing.T) {
 	}{
 		{"scalar", "include: package:very_good_analysis/analysis_options.yaml\n", []string{"very_good_analysis"}},
 		{"quoted with comment", "include: \"package:lints/core.yaml\" # base\n", []string{"lints"}},
+		{"tab comment", "include: package:lints/core.yaml\t# base\n", []string{"lints"}},
 		{"relative", "include: ../analysis_options.yaml\n", nil},
 		{"flow list", "include: [package:a/x.yaml, ../y.yaml, 'package:b/z.yaml']\n", []string{"a", "b"}},
 		{"block list", "include:\n  - package:a/x.yaml\n  # note\n  - package:a/y.yaml\n  - ../y.yaml\nlinter:\n  rules: []\n", []string{"a"}},

@@ -12,15 +12,16 @@
 //
 //  * the module (`--output`, a directory): one kernel per strongly connected
 //    component of the module's libraries, with offsets and line starts and
-//    without the source text, and an `index.json` that lists each kernel, the
+//    without the source text (or with it when `--embed-sources` is passed),
+//    and an `index.json` that lists each kernel, the
 //    keys of the libraries it defines and the keys it imports. `kernel_link`
-//    links the kernels an executable reaches. A module of many components
-//    (`_defaultBundleMinKernels` or more) writes them in bundles of
+//    links the kernels an executable reaches. A module of
+//    `_defaultBundleMinKernels` or more components writes them in bundles of
 //    `_defaultBundleKernels` consecutive components, one file each (`k<n>.bin`), and
 //    each entry of the index says which bundle holds its kernel, at what
 //    offset and how long: Bazel deletes, and a worker rewrites, every file of
-//    the directory on each request, so 18,000 files cost an edit more than
-//    the kernel it changed. An entry's module is one kernel, `entry.dill`,
+//    the directory on each request, so per-component files cost an edit more
+//    than the kernel it changed. An entry's module is one kernel, `entry.dill`,
 //    which keeps its source text.
 //  * the outline (`--output-outline`, a directory): `outline.dill`, the same
 //    libraries without executable code (see `module_outline.dart`), which is
@@ -65,10 +66,10 @@
 // after a request:
 //
 //  * over `--evict-others-above-mb=N` megabytes, the worker drops the states
-//    of the other targets and environments, never the one in use. The rules
-//    pass 2048, so a large app keeps the state it compiles with.
-//  * over `--max-rss-mb=N`, which only a user sets, it drops them too, and
-//    the state in use when it is the only one left.
+//    of the other targets and environments and idle kept modules, never the
+//    state or kept module in use.
+//  * over `--max-rss-mb=N`, it drops them too, and the state or kept module
+//    in use when it is the only one left.
 //
 // For each flag the last one given wins, and 0 sets no budget.
 //
@@ -122,22 +123,22 @@ import 'package:yaml/yaml.dart' show loadYaml;
 
 import 'lib/layering_message.dart';
 import 'lib/worker_protocol.dart';
-import 'lib/worker_serve.dart';
 import 'lib/worker_timing.dart';
 import 'library_names.dart';
 import 'module_closure.dart';
 import 'module_env.dart';
 import 'module_lru.dart';
 import 'module_outline.dart';
+import 'module_uri_cache.dart';
 import 'package_config.dart' show materializePackageConfig;
 
 const _tool = 'module_compiler';
 const _entryDill = 'entry.dill';
 
 /// A module of at least this many kernels is written in bundles (see the
-/// header; `--bundle-min-kernels=N`, 0 writes none): a small one keeps one
-/// file per kernel, which `kernel_link` caches one by one.
-const _defaultBundleMinKernels = 512;
+/// header; `--bundle-min-kernels=N`, 0 writes none): a single-kernel module
+/// keeps one `.dill` file, while modules of two or more kernels bundle them.
+const _defaultBundleMinKernels = 2;
 
 /// How many consecutive kernels a bundle holds (`--bundle-kernels=N`): an
 /// edit that leaves the order of the kernels as it was changes one bundle
@@ -206,6 +207,8 @@ class Request {
           nativeAssets = value(++i);
         case '--track-widget-creation':
           trackWidgetCreation = true;
+        case '--embed-sources':
+          embedSources = true;
         case '--check-imports':
           checkImports = true;
         case '--target-label':
@@ -222,6 +225,10 @@ class Request {
           rssMbForTest = int.parse(value(++i));
         case '--output-env-record':
           envRecord = value(++i);
+        case '--check-env-keys':
+          checkEnvKeys = true;
+        case '--env-key':
+          envKeys.add(value(++i));
         case '--fixup-of':
           final String digests;
           fixupOf = (
@@ -344,6 +351,10 @@ class Request {
   final List<String> experiments = [];
   bool trackWidgetCreation = false;
 
+  /// Whether library modules keep their own files' source text
+  /// (`--embed-sources`), instead of writing textless kernels.
+  bool embedSources = false;
+
   /// The outline directory of each dependency module.
   final List<String> inputModules = [];
 
@@ -414,6 +425,11 @@ class Request {
   /// Where the compile writes what it read of the environment
   /// (`--output-env-record`, see `module_env.dart`).
   String? envRecord;
+
+  /// Whether to check that every environment key read by Dart code is in
+  /// [envKeys] (`--check-env-keys` and `--env-key`).
+  bool checkEnvKeys = false;
+  final Set<String> envKeys = {};
 
   /// A flavour's fix-up of a module compiled without the flavour's
   /// environment (`--fixup-of <kmod> <outline> <excluded> <unused-inputs list>
@@ -526,7 +542,18 @@ class _AwaitForFinder extends RecursiveVisitor {
   }
 }
 
-Uri _fileUri(String path) => Uri.base.resolveUri(Uri.file(path));
+final _multiSlash = RegExp('/{2,}');
+
+String _collapsePathSlashes(String path) =>
+    path.contains('//') ? path.replaceAll(_multiSlash, '/') : path;
+
+/// Collapses consecutive slashes in [uri]'s path (`a//b` -> `a/b`), as POSIX
+/// and Dart's standard file system do when resolving `package:foo/a//b.dart`.
+Uri _collapseSlashes(Uri uri) {
+  final String path = uri.path;
+  if (!path.contains('//')) return uri;
+  return uri.replace(path: path.replaceAll(_multiSlash, '/'));
+}
 
 /// Serves only the files a request declares, and records which it read.
 class _DeclaredFileSystem implements FileSystem {
@@ -540,12 +567,13 @@ class _DeclaredFileSystem implements FileSystem {
 
   @override
   FileSystemEntity entityForUri(Uri uri) {
-    if (memory[uri] case final Uint8List bytes) {
+    final Uri canonical = _collapseSlashes(uri);
+    if (memory[canonical] case final Uint8List bytes) {
       return _MemoryEntity(uri, bytes);
     }
-    if (!declared.contains(uri)) return MissingFileSystemEntity(uri);
-    read.add(uri);
-    return fe.StandardFileSystem.instance.entityForUri(uri);
+    if (!declared.contains(canonical)) return MissingFileSystemEntity(uri);
+    read.add(canonical);
+    return fe.StandardFileSystem.instance.entityForUri(canonical);
   }
 }
 
@@ -630,7 +658,7 @@ class Compiler {
   final int? maxRssMb;
 
   /// Over this many megabytes after a request, the states of other targets
-  /// and environments are dropped, never the one in use.
+  /// and environments and idle kept modules are dropped, never the one in use.
   final int? evictOthersAboveMb;
 
   /// Whether each request writes its timing line to stderr.
@@ -733,6 +761,56 @@ class Compiler {
   /// `part` directive may spell its file that way.
   Uri Function(Uri) _fileOf = (Uri uri) => uri;
 
+  /// Resolves input paths to canonical file URIs across requests while
+  /// `Uri.base` stays unchanged.
+  final FileUriCache _fileUris = FileUriCache();
+
+  Uri _fileUri(String path, Uri base) =>
+      _fileUris.resolve(path, baseOverride: base);
+
+  /// The dependency indexes the worker has parsed, by the digest Bazel gives
+  /// for their file, least recently used first, within [_indexBudgetBytes].
+  /// A request reads the index of every module it depends on, and the next
+  /// request reads most of the same ones again. The kept maps are shared
+  /// between requests: nothing may change one after it is parsed.
+  ModuleLru<Map<String, dynamic>> _indexes = ModuleLru(_indexBudgetBytes);
+
+  /// What the kept indexes of a worker may cost together, by [_indexCost]:
+  /// about 16,000 indexes of a hundred bytes, a module's usual size.
+  static const _indexBudgetBytes = 16 << 20;
+
+  /// What a parsed index of [bytes] bytes costs, an estimate: its text four
+  /// times over (the strings and lists it holds) and the map itself.
+  static int _indexCost(int bytes) => 512 + 4 * bytes;
+
+  /// The index of the module directory [dir], or null when it has none, and
+  /// what the module's key records of it: the digest Bazel gives for the
+  /// file, or without one its text. An index with a digest is parsed once
+  /// while the worker keeps it.
+  ({Map<String, dynamic>? index, String key}) _readIndex(
+    String dir,
+    Map<String, Uint8List> digests,
+  ) {
+    final path = '$dir/index.json';
+    final Uint8List? digest = digests[path];
+    if (digest == null) {
+      final file = File(path);
+      if (!file.existsSync()) return (index: null, key: '');
+      final String text = file.readAsStringSync();
+      return (index: jsonDecode(text) as Map<String, dynamic>, key: text);
+    }
+    final String key = _hex(digest);
+    final LruEntry<Map<String, dynamic>>? kept = _indexes.take(key);
+    if (kept != null) {
+      _indexes.put(key, kept.value, kept.bytes);
+      return (index: kept.value, key: key);
+    }
+    final Uint8List bytes = File(path).readAsBytesSync();
+    final index = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+    _indexes.put(key, index, _indexCost(bytes.length));
+    return (index: index, key: key);
+  }
+
   /// Compiles the module [rawArgs] describe. Returns the exit code, with the
   /// diagnostics in [log] when it is not 0.
   ///
@@ -743,11 +821,11 @@ class Compiler {
   /// traces.
   ///
   /// After each request in which the process holds more than
-  /// [evictOthersAboveMb], the states of other targets and environments are
-  /// dropped, and the one in use stays. Over [maxRssMb] they are dropped
-  /// too, and the request's own when it is the only one kept: a worker over
-  /// that budget with one state starts over. With [timing] the request's
-  /// timing line goes to stderr.
+  /// [evictOthersAboveMb], the states of other targets and environments and
+  /// idle kept modules are dropped, and the one in use stays. Over [maxRssMb]
+  /// they are dropped too, and the request's own when it is the only one kept:
+  /// a worker over that budget with one state starts over. With [timing] the
+  /// request's timing line goes to stderr.
   Future<int> compile(
     List<String> rawArgs,
     Map<String, Uint8List> digests,
@@ -780,10 +858,10 @@ class Compiler {
         final reason =
             'max-rss: the worker held ${rss >> 20} MB after a request, over '
             '${over.flag}=${over.megabytes}';
-        // A request on a kept module uses no shared state. The soft budget
-        // leaves kept modules: it is about targets and environments, and a
-        // kept module is worth its memory only while it outlives the
-        // requests for other modules between two of its own.
+        // A request on a kept module uses no shared state. Both `--max-rss-mb`
+        // and `--evict-others-above-mb` drop idle shared states and idle kept
+        // modules; only `--max-rss-mb` drops the state or kept module in use
+        // when nothing else remains.
         final String? module = _moduleInUse;
         final String? inUse = module == null ? _stateKey : null;
         final List<String> others = [
@@ -791,9 +869,8 @@ class Compiler {
             if (key != inUse) key,
         ];
         final List<String> otherModules = [
-          if (over.inUse)
-            for (final String key in _modules.keys)
-              if (key != module) key,
+          for (final String key in _modules.keys)
+            if (key != module) key,
         ];
         final bool alone = others.isEmpty && otherModules.isEmpty;
         for (final String key in others) {
@@ -802,6 +879,7 @@ class Compiler {
         for (final String key in otherModules) {
           _dropModule(key, reason);
         }
+        _indexes = ModuleLru(_indexBudgetBytes);
         if (alone && over.inUse) {
           if (module != null) _dropModule(module, reason);
           if (inUse != null) _drop(inUse, reason);
@@ -961,6 +1039,13 @@ class Compiler {
         print: (_, _, _, String line) => log.writeln(line),
       ),
     );
+    if (code == 0 && request.checkEnvKeys) {
+      final String? err = _checkEnvKeysError(request);
+      if (err != null) {
+        log.writeln(err);
+        return 1;
+      }
+    }
     if (code == 0 && verifyDepEdit && _seedReport != null) {
       final String? difference = await _verifySeeded(request, digests);
       if (difference != null) {
@@ -1072,11 +1157,14 @@ class Compiler {
     StringBuffer log, {
     _Mode mode = _Mode.auto,
   }) async {
-    final Uri platform = _fileUri(r.platform!);
+    final Uri base = Uri.base;
+    final Uri platform = _fileUri(r.platform!, base);
+    final Uri packages = _fileUri(r.packages!, base);
     final declared = <Uri>{
       platform,
-      _fileUri(r.packages!),
-      for (final String path in r.inputSources) _fileUri(path),
+      packages,
+      for (final String path in r.inputSources)
+        _collapseSlashes(_fileUri(path, base)),
     };
     final inputDigests = <Uri, List<int>>{
       platform: _digest(r.platform!, digests),
@@ -1084,49 +1172,71 @@ class Compiler {
     // Each dependency module: its outline, and the sources it left out, which
     // an entry compiles from source when it reaches them.
     final outlineOf = <String, Uri>{};
+    final outlinePaths = <String>[];
     final stagedOf = <String, List<Uri>>{};
     final stagedRoots = <Uri>[];
     // Each source a dependency module left out, by its key: the module's
     // directory and the reason it gave.
     final depLeftOut = <String, ({String dir, String reason})>{};
-    // Each dependency module's index, as read: a kept module is kept by it.
+    // Each dependency module's index, by its digest (or as read): a kept
+    // module is kept by it.
     final indexes = <String>[];
+    final indexKeys = <String, String>{};
+    Map<String, dynamic>? readIndex(String dir) {
+      final ({Map<String, dynamic>? index, String key}) read = _readIndex(
+        dir,
+        digests,
+      );
+      indexKeys[dir] = read.key;
+      return read.index;
+    }
+
     // The declared directories, and the modules their outlines carry.
-    final InputModules depModules = expandInputModules(r.inputModules);
+    final InputModules depModules = expandInputModules(
+      r.inputModules,
+      readIndex: readIndex,
+    );
     final parsedIndexes = <String, Map<String, dynamic>>{};
     for (final String dir in depModules.dirs) {
-      final String text = File('$dir/index.json').readAsStringSync();
-      indexes.add(text);
-      final index = parsedIndexes[dir] =
-          jsonDecode(text) as Map<String, dynamic>;
+      final Map<String, dynamic> index = parsedIndexes[dir] =
+          (depModules.indexes.containsKey(dir)
+              ? depModules.indexes[dir]
+              : readIndex(dir)) ??
+          // No index: the same error as reading it gives.
+          (jsonDecode(File('$dir/index.json').readAsStringSync())
+              as Map<String, dynamic>);
+      indexes.add(indexKeys[dir]!);
       if (index['outline'] case final String name) {
-        final Uri uri = outlineOf[dir] = _fileUri('$dir/$name');
+        final String path = '$dir/$name';
+        if (!outlineOf.containsKey(dir)) outlinePaths.add(path);
+        final Uri uri = outlineOf[dir] = _fileUri(path, base);
         declared.add(uri);
         // A carried module is named by its digest: no file to hash.
         final String? id = depModules.ids[dir];
-        inputDigests[uri] = id != null
-            ? _unhex(id)
-            : _digest('$dir/$name', digests);
+        inputDigests[uri] = id != null ? _unhex(id) : _digest(path, digests);
       }
       final List<String> staged = (index['excluded'] as List).cast<String>();
       final reasons = (index['reasons'] as Map<String, dynamic>?) ?? const {};
       for (final String key in staged) {
-        depLeftOut[key] = (
+        depLeftOut[_collapsePathSlashes(key)] = (
           dir: dir,
           reason: reasons[key] as String? ?? 'left out for the target',
         );
       }
       if (r.entry && staged.isNotEmpty) {
-        stagedRoots.add(Uri.base.resolveUri(Uri.directory('$dir/sources')));
+        stagedRoots.add(base.resolveUri(Uri.directory('$dir/sources')));
         stagedOf[dir] = [
-          for (final String key in staged) _fileUri('$dir/sources/$key'),
+          for (final String key in staged)
+            _collapseSlashes(_fileUri('$dir/sources/$key', base)),
         ];
         declared.addAll(stagedOf[dir]!);
       }
     }
     // The output must not depend on the order the build names the inputs in.
-    final List<Uri> outlines = outlineOf.values.toList()
-      ..sort((a, b) => '$a'.compareTo('$b'));
+    outlinePaths.sort();
+    final List<Uri> outlines = [
+      for (final String path in outlinePaths) _fileUri(path, base),
+    ];
     final files = _DeclaredFileSystem(declared);
     // A staged source comes first, as the copy its own module compiled from.
     final fileSystem = MultiRootFileSystem(r.scheme, [
@@ -1168,6 +1278,33 @@ class Compiler {
       if (_unkeepable[moduleId] == moduleKey) moduleId = null;
     }
     _moduleInUse = moduleId;
+    void addChangedPath(String path, Set<Uri> target) {
+      final Uri file = _collapseSlashes(_fileUri(path, base));
+      target.add(file);
+      for (final Uri root in r.roots) {
+        final String prefix = '$root';
+        if ('$file'.startsWith(prefix)) {
+          target.add(
+            Uri.parse('${r.scheme}:///${'$file'.substring(prefix.length)}'),
+          );
+        }
+      }
+    }
+
+    void addChangedLibraryUris(_ModuleState from, Set<Uri> target) {
+      if (target.isEmpty) return;
+      final extra = <Uri>[];
+      for (final Library library in from.libraries) {
+        final List<Uri> files = _filesOf(library);
+        if (files.any((Uri u) => target.contains(_collapseSlashes(u)))) {
+          extra
+            ..add(library.importUri)
+            ..addAll(files);
+        }
+      }
+      target.addAll(extra);
+    }
+
     if (moduleId != null) {
       sourceDigests = {
         for (final String path in r.inputSources)
@@ -1191,18 +1328,9 @@ class Compiler {
           for (final MapEntry(key: String path, value: String digest)
               in sourceDigests.entries) {
             if (previous.sources[path] == digest) continue;
-            final Uri file = _fileUri(path);
-            seedChanged.add(file);
-            for (final Uri root in r.roots) {
-              if ('$file'.startsWith('$root')) {
-                seedChanged.add(
-                  Uri.parse(
-                    '${r.scheme}:///${'$file'.substring('$root'.length)}',
-                  ),
-                );
-              }
-            }
+            addChangedPath(path, seedChanged);
           }
+          addChangedLibraryUris(previous, seedChanged);
         }
       } else if (previous != null) {
         module = previous;
@@ -1210,17 +1338,9 @@ class Compiler {
             in sourceDigests.entries) {
           if (previous.sources[path] == digest) continue;
           changedSources++;
-          final Uri file = _fileUri(path);
-          changed.add(file);
-          for (final Uri root in r.roots) {
-            final String prefix = '$root';
-            if ('$file'.startsWith(prefix)) {
-              changed.add(
-                Uri.parse('${r.scheme}:///${'$file'.substring(prefix.length)}'),
-              );
-            }
-          }
+          addChangedPath(path, changed);
         }
+        addChangedLibraryUris(previous, changed);
       }
       if (timing != null) {
         timing.fact('state', module != null ? 'module-kept' : 'module-fresh');
@@ -1268,6 +1388,7 @@ class Compiler {
         r,
         seedFrom,
         platform,
+        packages,
         outlines,
         inputDigests,
         files,
@@ -1280,7 +1401,7 @@ class Compiler {
       );
       timing?.lap('seed');
     }
-    final sourceSet = r.sources.toSet();
+    final sourceSet = r.sources.map(_collapseSlashes).toSet();
     final leftOut = <Uri, _LeftOut>{};
     // The libraries a seed holds come from kernels, which know nothing of
     // their parts: a part is no entry point of them, the library is.
@@ -1305,7 +1426,7 @@ class Compiler {
       if (module != null) {
         state = _reuseModule(
           module.state,
-          _fileUri(r.packages!),
+          packages,
           fileSystem,
           newTarget(),
           outlines,
@@ -1318,7 +1439,7 @@ class Compiler {
           moduleId != null ? null : kept,
           {'target=${r.target}', 'track=${r.trackWidgetCreation}'},
           platform,
-          _fileUri(r.packages!),
+          packages,
           null,
           outlines,
           inputDigests,
@@ -1376,6 +1497,7 @@ class Compiler {
       if (recorder == null) _envReads.all = true;
       recorder
         ?..read.clear()
+        ..codeRead.clear()
         ..all = false
         ..armed = true;
       try {
@@ -1408,7 +1530,7 @@ class Compiler {
             library,
       ];
       bool isOwn(Library library) =>
-          r.entry || sourceSet.contains(library.importUri);
+          r.entry || sourceSet.contains(_collapseSlashes(library.importUri));
       final List<Library> own = compiled.where(isOwn).toList();
       final ownSet = own.toSet();
       final Set<Library> reused = Set.identity();
@@ -1419,7 +1541,8 @@ class Compiler {
         for (final Library library in own) {
           if (!module.libraries.contains(library)) continue;
           reused.add(library);
-          if (_filesOf(library).any(changed.contains)) {
+          if (_filesOf(library)
+              .any((Uri u) => changed.contains(_collapseSlashes(u)))) {
             _dropModule(
               moduleId!,
               'reused-wrong: the front end reused a library whose source '
@@ -1745,35 +1868,47 @@ class Compiler {
       // A declared directory also stands for the modules it carries and the
       // compile read: it is used when one of them is, and then what its own
       // library digests say of its own libraries is not the whole of it.
-      bool carriesNeeded(String dir) => depModules
-          .carriedBy(dir)
-          .any((d) => d != dir && needed.contains(outlineOf[d]));
+      final Set<String> carriedNeeded = depModules.carriersOf(
+        (String dir) => needed.contains(outlineOf[dir]),
+      );
       _writeUnused(r, [
         for (final String dir in r.inputModules)
           ..._unusedOfModule(
             dir,
             r.inputLibraryDigests[dir],
             listed[dir],
-            needed: needed.contains(outlineOf[dir]) || carriesNeeded(dir),
+            needed:
+                needed.contains(outlineOf[dir]) || carriedNeeded.contains(dir),
             readStaged: (stagedOf[dir] ?? const []).any(files.read.contains),
-            used: carriesNeeded(dir) ? null : used[dir],
+            used: carriedNeeded.contains(dir) ? null : used[dir],
           ),
         if (r.entry)
           for (final String path in r.inputSources.toSet())
             if (!r.ownSourceFiles.contains(path) &&
-                !files.read.contains(_fileUri(path)))
+                !files.read.contains(_collapseSlashes(_fileUri(path, base))))
               path,
       ]);
+      if (r.checkEnvKeys) {
+        final String? err = _checkEnvKeysError(r);
+        if (err != null) {
+          log.writeln(err);
+          if (moduleId != null) {
+            _dropModule(
+              moduleId,
+              'env-keys: compiled module read undeclared environment key',
+            );
+          }
+          return 1;
+        }
+      }
       if (moduleId != null) {
         // What a module costs: what its compile added to the process when
-        // it started over, at least what its sources are worth (see
-        // [defaultModuleKbPerSource]); a kept module costs what it did.
-        final int cost = moduleBytes > 0
-            ? moduleBytes
-            : max(
-                ProcessInfo.currentRss - rssBefore,
-                sourceDigests!.length * _moduleBytesPerSource,
-              );
+        // it started over, or what it held on reuse, always at least what its
+        // sources are worth (see [defaultModuleKbPerSource]).
+        final int cost = max(
+          moduleBytes > 0 ? moduleBytes : ProcessInfo.currentRss - rssBefore,
+          sourceDigests!.length * _moduleBytesPerSource,
+        );
         final dropped = _modules.put(
           moduleId,
           _ModuleState(
@@ -1827,6 +1962,7 @@ class Compiler {
     Request r,
     _ModuleState from,
     Uri platform,
+    Uri packages,
     List<Uri> outlines,
     Map<Uri, List<int>> inputDigests,
     _DeclaredFileSystem files,
@@ -1880,7 +2016,7 @@ class Compiler {
             null,
             {'target=${r.target}', 'track=${r.trackWidgetCreation}'},
             platform,
-            _fileUri(r.packages!),
+            packages,
             null,
             outlines,
             inputDigests,
@@ -1971,7 +2107,7 @@ class Compiler {
             null,
             {'target=${r.target}', 'track=${r.trackWidgetCreation}'},
             platform,
-            _fileUri(r.packages!),
+            packages,
             null,
             [...outlines, ...seeds],
             digests,
@@ -2131,7 +2267,9 @@ class Compiler {
   ) async {
     final affected = <Uri>{
       for (final Library library in from.libraries)
-        if (_filesOf(library).any(changedFiles.contains)) library.importUri,
+        if (_filesOf(library)
+            .any((Uri u) => changedFiles.contains(_collapseSlashes(u))))
+          library.importUri,
     };
     if (depEditRule == 'direct') {
       for (final Library library in from.libraries) {
@@ -2452,6 +2590,12 @@ class Compiler {
 
   /// Drops the kept module [id], if the worker keeps it, and records why
   /// for the timing line of its next request.
+  String? _checkEnvKeysError(Request r) => envKeysError(
+    _envReads,
+    r.envKeys,
+    targetLabel: r.label.isNotEmpty ? r.label : (r.output ?? ''),
+  );
+
   void _dropModule(String id, String reason) {
     _modules.remove(id);
     _droppedModules.remove(id);
@@ -2482,13 +2626,13 @@ class Compiler {
     final defined = <Uri, Uri>{
       for (final Component dependency in dependencies)
         for (final Library library in dependency.libraries)
-          library.fileUri: library.importUri,
+          _collapseSlashes(library.fileUri): library.importUri,
     };
     final lines = <String>[];
     for (final Library library in compiled) {
       for (final LibraryDependency dependency in library.dependencies) {
         final Library target = dependency.targetLibrary;
-        final Uri? name = defined[target.fileUri];
+        final Uri? name = defined[_collapseSlashes(target.fileUri)];
         if (name == null || fromDill.containsKey(target.importUri)) continue;
         final String written =
             await _written(fileSystem, library, dependency) ??
@@ -2688,7 +2832,7 @@ class Compiler {
       if (dir == null) continue;
       // The key the module that compiled the library gave it, under its
       // own multi-root scheme.
-      final Uri file = library.fileUri;
+      final Uri file = _collapseSlashes(library.fileUri);
       out[dir]?.keys?.add(
         file.isScheme('file') ? '$file' : file.path.replaceFirst('/', ''),
       );
@@ -2805,7 +2949,7 @@ class Compiler {
         final Library target = dependency.targetLibrary;
         if (fromSource.contains(target) && !own.contains(target)) {
           final ({String dir, String reason})? upstream =
-              depLeftOut[_key(target.fileUri, r)];
+              depLeftOut[_canonicalKey(target.fileUri, r)];
           bad[library] ??= upstream != null
               ? 'imports ${target.importUri}, which its module left out '
                     '(${upstream.reason})'
@@ -2939,7 +3083,7 @@ class Compiler {
         final Uri uri = target.importUri;
         if (uri.isScheme('dart') || fromDill.containsKey(uri)) continue;
         if (uri.isScheme('package') && translate(uri) == null) continue;
-        if (depLeftOut.containsKey(_key(target.fileUri, r))) continue;
+        if (depLeftOut.containsKey(_canonicalKey(target.fileUri, r))) continue;
         if (await present(target.fileUri)) continue;
         if (found.containsKey(library)) continue;
         final String written =
@@ -2990,7 +3134,7 @@ class Compiler {
         ..sort((a, b) => '${a.importUri}'.compareTo('${b.importUri}'));
       final Library first = libraries.first;
       final ({String dir, String reason})? upstream =
-          depLeftOut[_key(first.fileUri, r)];
+          depLeftOut[_canonicalKey(first.fileUri, r)];
       final int others = libraries.length - 1;
       lines.add(
         '$_tool: cannot compile ${first.importUri}: '
@@ -3021,7 +3165,7 @@ class Compiler {
     for (final fe.CfeDiagnosticMessage error in errors) {
       final Uri? uri = getMessageUri(error);
       if (uri == null) continue;
-      final String key = _key(uri, r);
+      final String key = _canonicalKey(uri, r);
       final ({String dir, String reason})? upstream = depLeftOut[key];
       if (upstream == null) continue;
       lines.add(
@@ -3095,7 +3239,21 @@ class Compiler {
     own.sort((a, b) => '${a.fileUri}'.compareTo('${b.fileUri}'));
     final List<Uri> ownFiles = own.expand(_filesOf).toList();
     final String output = r.output!;
-    Directory(output).createSync(recursive: true);
+    final outDir = Directory(output);
+    if (outDir.existsSync()) {
+      // Remove stale .dill and k*.bin files so reusing an output directory
+      // across component-count or bundling-threshold changes leaves none
+      // behind.
+      for (final File file in outDir.listSync().whereType<File>()) {
+        final String name = file.uri.pathSegments.last;
+        if (name.endsWith('.dill') ||
+            (name.startsWith('k') && name.endsWith('.bin'))) {
+          file.deleteSync();
+        }
+      }
+    } else {
+      outDir.createSync(recursive: true);
+    }
     final _Written? written = keep ? _Written(component) : null;
     // Every kernel holds the metadata the component holds for itself, and
     // a module's kernels and outline its problems too.
@@ -3171,19 +3329,30 @@ class Compiler {
       final files = <String, Object>{};
       final bytesOf = <Uint8List>[];
       var serialized = 0;
-      _withTextless(component, ownFiles, () {
+      _withTextless(component, r.embedSources ? const [] : ownFiles, () {
+        final fingerprinter = _SourceFingerprinter();
         try {
           for (final (int i, List<Library> group) in groups.indexed) {
             final List<Library> sorted = group.toList()
               ..sort((a, b) => position[a]!.compareTo(position[b]!));
             _Kept? kept = keptGroups[sorted.first];
             if (kept == null ||
-                !kept.fits(sorted, reused, component.uriToSource)) {
+                !kept.fits(
+                  sorted,
+                  reused,
+                  component.uriToSource,
+                  fingerprinter,
+                )) {
               final List<_SourceEntry>? seen = written == null ? null : [];
               kept = _Kept(
                 sorted,
                 seen,
-                bytes: _serializeGroup(component, sorted, seen: seen),
+                bytes: _serializeGroup(
+                  component,
+                  sorted,
+                  seen: seen,
+                  fingerprinter: fingerprinter,
+                ),
               );
               serialized++;
             }
@@ -3248,7 +3417,8 @@ class Compiler {
       for (final Uri file in library.files) {
         final FileSystemEntity entity = fileSystem.entityForUri(file);
         if (!await entity.exists()) continue;
-        final String key = _key(file, r);
+        final String key = _canonicalKey(file, r);
+        if (reasons.containsKey(key)) continue;
         File('$outline/sources/$key')
           ..parent.createSync(recursive: true)
           ..writeAsBytesSync(await entity.readAsBytes());
@@ -3297,6 +3467,7 @@ class Compiler {
               own,
               whole,
               ownFiles,
+              embedSources: r.embedSources,
               before: before,
               reused: reused,
               written: written,
@@ -3321,7 +3492,11 @@ class Compiler {
         }
         if (whole.isNotEmpty) {
           builder.add(
-            _serialize(component, whole.contains, textless: ownFiles),
+            _serialize(
+              component,
+              whole.contains,
+              textless: r.embedSources ? const [] : ownFiles,
+            ),
           );
         }
         bytes = builder.takeBytes();
@@ -3376,6 +3551,7 @@ Map<Library, String> _digestsOf(
   List<Library> own,
   Set<Library> whole,
   List<Uri> ownFiles, {
+  bool embedSources = false,
   required _Written? before,
   required Set<Library> reused,
   required _Written? written,
@@ -3383,13 +3559,14 @@ Map<Library, String> _digestsOf(
 }) {
   final digests = Map<Library, String>.identity();
   var serialized = 0;
-  _withTextless(component, ownFiles, () {
+  _withTextless(component, embedSources ? const [] : ownFiles, () {
+    final fingerprinter = _SourceFingerprinter();
     for (final Library library in own) {
       final bool isWhole = whole.contains(library);
       _Kept? kept = before?.digests[library];
       if (kept == null ||
           kept.whole != isWhole ||
-          !kept.fits([library], reused, component.uriToSource)) {
+          !kept.fits([library], reused, component.uriToSource, fingerprinter)) {
         final List<Reference> exports = List.of(library.additionalExports);
         library.additionalExports.clear();
         final List<_SourceEntry>? seen = written == null ? null : [];
@@ -3400,6 +3577,7 @@ Map<Library, String> _digestsOf(
             [library],
             whole: isWhole,
             seen: seen,
+            fingerprinter: fingerprinter,
           );
         } finally {
           library.additionalExports.addAll(exports);
@@ -3444,20 +3622,23 @@ Future<void> _writeLibraryDigests(
   final content = <String, String>{};
   final kind = <String, String>{};
   for (final Library library in own) {
-    final String key = _key(library.fileUri, r);
+    final String key = _canonicalKey(library.fileUri, r);
     content[key] = '${digests[library]}\n';
     kind[key] = 'library';
     for (final LibraryPart part in library.parts) {
-      final String partKey = _key(library.fileUri.resolve(part.partUri), r);
+      final String partKey = _canonicalKey(
+        library.fileUri.resolve(part.partUri),
+        r,
+      );
       content[partKey] = 'part of $key\n';
       kind[partKey] = 'part';
     }
   }
   for (final _LeftOut library in leftOut.values) {
     for (final Uri file in library.files) {
-      final String key = _key(file, r);
-      content[key] = 'left out: ${library.reason}\n';
-      kind[key] = 'left out';
+      final String key = _canonicalKey(file, r);
+      content.putIfAbsent(key, () => 'left out: ${library.reason}\n');
+      kind.putIfAbsent(key, () => 'left out');
     }
   }
   final keys = r.libraryDigestKeys.toSet().toList()..sort();
@@ -3470,7 +3651,7 @@ Future<void> _writeLibraryDigests(
   final shards = List.generate(r.nameShards, (_) => <String>{});
   final extensions = <String>{};
   for (final Library library in own) {
-    final String exporter = _key(library.fileUri, r);
+    final String exporter = _canonicalKey(library.fileUri, r);
     for (final ExportedName entry in exportedNames(library)) {
       shards[nameShard(entry.name, r.nameShards)].add(
         '${entry.name}\t${entry.kind}\t${entry.declaring}\t$exporter',
@@ -3775,6 +3956,8 @@ String posixPath(String path) => path.replaceAll(r'\', '/');
 String _key(Uri file, Request r) =>
     file.isScheme(r.scheme) ? file.path.substring(1) : '$file';
 
+String _canonicalKey(Uri file, Request r) => _key(_collapseSlashes(file), r);
+
 /// The strongly connected components of [own]'s import graph, each sorted,
 /// every component after the components it reaches (Tarjan's algorithm).
 /// [own] is sorted, and so are the successors, so the same libraries always
@@ -4067,6 +4250,7 @@ Uint8List _serializeGroup(
   List<Library> libraries, {
   bool? whole,
   List<_SourceEntry>? seen,
+  _SourceFingerprinter? fingerprinter,
 }) {
   final sub = Component(
     nameRoot: component.root,
@@ -4095,6 +4279,7 @@ Uint8List _serializeGroup(
             : _SeenPrinter(
                 sink,
                 seen,
+                fingerprinter!,
                 includeSources: whole ?? true,
                 includeOffsets: whole ?? true,
               ))
@@ -4112,40 +4297,132 @@ Uint8List _serializeGroup(
   return sink.builder.takeBytes();
 }
 
-/// An entry of a kernel's source table, as the kernel was written with it:
-/// the source, and the constructors of its constant coverage then (a set
-/// the front end may add to in place).
-typedef _SourceEntry = ({Uri uri, Source? source, List<Reference>? coverage});
+/// A compact fingerprint of an entry of a kernel's source table, as the
+/// kernel was written with it: digests of the [Source] fields and constant
+/// coverage constructors, without pinning [Source] text or AST nodes.
+typedef _SourceEntry = ({Uri uri, Uint8List? source, Uint8List? coverage});
+
+/// Computes and caches compact digests for [Source] entries during one write
+/// pass so [_Kept] retains hashes instead of raw [Source] buffers and AST
+/// references.
+class _SourceFingerprinter {
+  final Map<Source, Uint8List> _sources = Map.identity();
+  final Map<Source, Uint8List?> _coverages = Map.identity();
+
+  /// Returns a SHA-256 digest of [s]'s URIs, line starts, and source bytes, or
+  /// null when [s] is null.
+  Uint8List? source(Source? s) {
+    if (s == null) return null;
+    final Uint8List? cached = _sources[s];
+    if (cached != null) return cached;
+    final b = BytesBuilder(copy: false);
+    _addUri(b, s.importUri);
+    _addUri(b, s.fileUri);
+    final List<int>? starts = s.lineStarts;
+    if (starts == null || starts.isEmpty) {
+      b.addByte(0);
+    } else {
+      b.addByte(1);
+      final data = ByteData((starts.length + 1) * 8);
+      data.setUint64(0, starts.length);
+      for (var i = 0; i < starts.length; i++) {
+        data.setInt64((i + 1) * 8, starts[i]);
+      }
+      b.add(data.buffer.asUint8List());
+    }
+    b.add(s.source);
+    return _sources[s] = sha256Of(b.takeBytes());
+  }
+
+  /// Returns a SHA-256 digest of [s]'s constant coverage constructors in
+  /// order, or null when absent or empty.
+  Uint8List? coverage(Source? s) {
+    if (s == null) return null;
+    if (_coverages.containsKey(s)) return _coverages[s];
+    final Set<Reference>? refs = s.constantCoverageConstructors;
+    if (refs == null || refs.isEmpty) return _coverages[s] = null;
+    final b = BytesBuilder(copy: false);
+    final header = ByteData(8)..setUint64(0, refs.length);
+    b.add(header.buffer.asUint8List());
+    for (final Reference ref in refs) {
+      final CanonicalName? name = ref.canonicalName;
+      if (name == null) {
+        b.addByte(0);
+        final id = ByteData(8)..setInt64(0, identityHashCode(ref));
+        b.add(id.buffer.asUint8List());
+      } else {
+        b.addByte(1);
+        final parts = <String>[];
+        for (CanonicalName? cur = name; cur != null; cur = cur.parent) {
+          parts.add(cur.name);
+        }
+        final count = ByteData(4)..setUint32(0, parts.length);
+        b.add(count.buffer.asUint8List());
+        for (var i = parts.length - 1; i >= 0; i--) {
+          final List<int> bytes = utf8.encode(parts[i]);
+          final len = ByteData(4)..setUint32(0, bytes.length);
+          b.add(len.buffer.asUint8List());
+          b.add(bytes);
+        }
+      }
+    }
+    return _coverages[s] = sha256Of(b.takeBytes());
+  }
+}
+
+void _addUri(BytesBuilder b, Uri? uri) {
+  if (uri == null) {
+    b.addByte(0);
+    return;
+  }
+  final List<int> bytes = utf8.encode(uri.toString());
+  final len = ByteData(4)..setUint32(0, bytes.length);
+  b.addByte(1);
+  b.add(len.buffer.asUint8List());
+  b.add(bytes);
+}
+
+bool _sameBytes(Uint8List? a, Uint8List? b) {
+  if (identical(a, b)) return true;
+  if (a == null || b == null || a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
 
 /// A [BinaryPrinter] that records each entry of the source table it writes.
 class _SeenPrinter extends BinaryPrinter {
   _SeenPrinter(
     super.sink,
-    this.seen, {
+    this.seen,
+    this.fingerprinter, {
     super.includeSources,
     super.includeOffsets,
   });
 
   final List<_SourceEntry> seen;
+  final _SourceFingerprinter fingerprinter;
 
   @override
   void writeUriToSource(Map<Uri, Source> uriToSource) =>
-      super.writeUriToSource(_SeenSources(uriToSource, seen));
+      super.writeUriToSource(_SeenSources(uriToSource, seen, fingerprinter));
 }
 
 /// The source table, recording each entry looked up in it.
 class _SeenSources extends MapView<Uri, Source> {
-  _SeenSources(super.map, this.seen);
+  _SeenSources(super.map, this.seen, this.fingerprinter);
 
   final List<_SourceEntry> seen;
+  final _SourceFingerprinter fingerprinter;
 
   @override
   Source? operator [](Object? key) {
     final Source? source = super[key];
     seen.add((
       uri: key! as Uri,
-      source: source,
-      coverage: source?.constantCoverageConstructors?.toList(),
+      source: fingerprinter.source(source),
+      coverage: fingerprinter.coverage(source),
     ));
     return source;
   }
@@ -4224,7 +4501,12 @@ class _Kept {
 
   /// Whether [now], the libraries of a kernel to write, write this one,
   /// with the source table [table].
-  bool fits(List<Library> now, Set<Library> reused, Map<Uri, Source> table) {
+  bool fits(
+    List<Library> now,
+    Set<Library> reused,
+    Map<Uri, Source> table,
+    _SourceFingerprinter fingerprinter,
+  ) {
     final List<_SourceEntry>? sources = this.sources;
     final List<List<String>?>? problems = this.problems;
     if (sources == null || now.length != libraries.length) return false;
@@ -4238,20 +4520,8 @@ class _Kept {
     }
     for (final _SourceEntry entry in sources) {
       final Source? source = table[entry.uri];
-      final Source? then = entry.source;
-      if (!identical(source, then) &&
-          (source == null ||
-              then == null ||
-              source.importUri != then.importUri ||
-              source.fileUri != then.fileUri ||
-              !_sameObjects(source.lineStarts, then.lineStarts) ||
-              !_sameObjects(source.source, then.source))) {
-        return false;
-      }
-      if (!_sameObjects(
-        source?.constantCoverageConstructors?.toList(),
-        entry.coverage,
-      )) {
+      if (!_sameBytes(fingerprinter.source(source), entry.source) ||
+          !_sameBytes(fingerprinter.coverage(source), entry.coverage)) {
         return false;
       }
     }
@@ -4380,6 +4650,12 @@ Future<void> main(List<String> argv) async {
       moduleBudgetMb = int.parse(arg.substring(arg.indexOf('=') + 1));
     } else if (arg.startsWith('--bundle-min-kernels=')) {
       bundleMinKernels = int.parse(arg.substring(arg.indexOf('=') + 1));
+      if (bundleMinKernels < 0) {
+        throw FormatException(
+          '--bundle-min-kernels must be 0 or more '
+          '(0 turns bundling off): $arg',
+        );
+      }
     } else if (arg.startsWith('--bundle-kernels=')) {
       bundleKernels = int.parse(arg.substring(arg.indexOf('=') + 1));
       if (bundleKernels <= 0) {
@@ -4486,10 +4762,9 @@ enum _Mode { auto, shared }
 /// The worker keeps several modules, beside its shared states, the least
 /// recently used going first once their estimated cost passes
 /// `--module-budget-mb` (see [ModuleLru]); each is a front-end state of its
-/// own, so a request never sees another module's. The budget of
-/// `--max-rss-mb` drops them as it drops a shared state; the budget of
-/// `--evict-others-above-mb` does not, so a module outlives the requests
-/// for its dependants and the executable between two of its own.
+/// own, so a request never sees another module's. Both `--evict-others-above-mb`
+/// and `--max-rss-mb` drop idle kept modules when over budget; only
+/// `--max-rss-mb` drops the module in use when nothing else remains.
 class _ModuleState {
   _ModuleState(
     this.key,

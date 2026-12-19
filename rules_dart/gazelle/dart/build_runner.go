@@ -40,7 +40,6 @@ const (
 	// below.
 	buildRunnerDirective = "dart_build_runner"
 	buildRunnerOff       = "off"
-	defaultHub           = "pub_deps"
 	buildRunnerKind      = "dart_build_runner"
 	sdkSummaryKind       = "build_runner_sdk_summary"
 
@@ -57,8 +56,10 @@ const (
 // The directories of a Dart package whose files one `dart_build_runner`
 // builds for, and whose rules Gazelle then writes in the package's own BUILD
 // file: a generated file must be declared in the Bazel package that builds
-// it, so these directories cannot be Bazel packages of their own.
-var codegenDirs = []string{"lib", "bin", "test"}
+// it, so these directories cannot be Bazel packages of their own. A package
+// without code generation has its rules there too (generateWholePackage).
+// Gazelle writes no rules for the files of web/.
+var codegenDirs = []string{"lib", "bin", "test", "web", "tool", "example"}
 
 // builderFacts is the hub's `builders.json` (written by `gen_entry --facts`).
 type builderFacts struct {
@@ -91,8 +92,10 @@ type factsResult struct {
 }
 
 // buildRunnerSetting returns the hub of the directory's code generation, "" when
-// it is switched off, and whether a directive names it.
-func buildRunnerSetting(c *config.Config) (hub string, explicit bool) {
+// it is switched off, and whether a directive names it. Without
+// `dart_build_runner` it is the hub of the pub labels (pub_hub.go), else
+// `pub_deps`; none when `# gazelle:dart_pub_deps_repo` is set empty.
+func (d *dartLang) buildRunnerSetting(c *config.Config) (hub string, explicit bool) {
 	if c.Exts != nil {
 		if v, ok := c.Exts[buildRunnerDirective].(string); ok && v != "" {
 			if v == buildRunnerOff {
@@ -100,9 +103,12 @@ func buildRunnerSetting(c *config.Config) (hub string, explicit bool) {
 			}
 			return v, true
 		}
-		if v, ok := c.Exts["dart_pub_deps_repo"].(string); ok && v != "" {
-			return v, false
-		}
+	}
+	switch hc := d.pubHub(c); {
+	case hc.perPackage:
+		return "", false
+	case hc.hub != "":
+		return hc.hub, false
 	}
 	return defaultHub, false
 }
@@ -111,7 +117,7 @@ func buildRunnerSetting(c *config.Config) (hub string, explicit bool) {
 // nil when there are none: switched off, no facts file, or no builder that
 // writes to the source tree.
 func (d *dartLang) codegenFor(c *config.Config) *codegen {
-	hub, explicit := buildRunnerSetting(c)
+	hub, explicit := d.buildRunnerSetting(c)
 	if hub == "" {
 		return nil
 	}
@@ -232,10 +238,9 @@ func splitBetween(root, rel string) bool {
 }
 
 // generateCodegenPackage writes the rules of a Dart package whose lock has
-// builders: in the package's own directory, every rule for its lib/, bin/ and
-// test/ files plus the `dart_build_runner`; in those directories, nothing. It
-// returns false for a directory it does not handle, which then gets the
-// per-directory rules.
+// builders: in the package's own directory, every rule for the files of its
+// lib/, bin/, test/, tool/ and example/ plus the `dart_build_runner`; in those
+// directories, nothing. It returns false for a directory it does not handle.
 func (d *dartLang) generateCodegenPackage(args language.GenerateArgs) (language.GenerateResult, bool) {
 	root, ok := dartPackageRoot(args.Config.RepoRoot, args.Rel)
 	if !ok {
@@ -252,12 +257,11 @@ func (d *dartLang) generateCodegenPackage(args language.GenerateArgs) (language.
 		// The package's own BUILD file holds this directory's rules.
 		return language.GenerateResult{}, true
 	}
-	pkgName := libraryName(args.Rel, args.Dir, args.Config)
-	files, splitDirs := scanPackage(args)
-	return codegenRules(args, cg, pkgName, files, splitDirs), true
+	return d.packageRules(args, root, cg), true
 }
 
-// scannedFile is one file of a Dart package's lib/, bin/ or test/.
+// scannedFile is one file of a Dart package's lib/, bin/, test/, web/, tool/
+// or example/.
 type scannedFile struct {
 	Path    string // relative to the package root
 	Split   bool   // in a directory with its own BUILD file
@@ -265,9 +269,10 @@ type scannedFile struct {
 	Imports []DartImport
 	Parts   []string
 	PartOf  string // the URI of its `part of '<uri>'`, "" for a library
+	HasMain bool   // it declares a top-level main()
 }
 
-// scanPackage lists the files of the package's lib/, bin/ and test/ trees,
+// scanPackage lists the files of the package's codegenDirs trees,
 // with what Gazelle's walk excludes left out, and parses the Dart files. A
 // nested Dart package (a directory with its own pubspec.yaml) is not scanned.
 func scanPackage(args language.GenerateArgs) ([]scannedFile, map[string]bool) {
@@ -283,14 +288,14 @@ func scanPackage(args language.GenerateArgs) ([]scannedFile, map[string]bool) {
 		if err != nil {
 			return
 		}
-		if info.File != nil {
-			split = true
-			splitDirs[pkgRel] = true
-		}
 		for _, f := range info.RegularFiles {
 			if f == "pubspec.yaml" {
 				return
 			}
+		}
+		if info.File != nil {
+			split = true
+			splitDirs[pkgRel] = true
 		}
 		for _, f := range info.RegularFiles {
 			sf := scannedFile{Path: path.Join(pkgRel, f), Split: split}
@@ -301,6 +306,7 @@ func scanPackage(args language.GenerateArgs) ([]scannedFile, map[string]bool) {
 					sf.Imports = d.Imports
 					sf.Parts = d.Parts
 					sf.PartOf = d.PartOf
+					sf.HasMain = d.HasMain
 				}
 			}
 			files = append(files, sf)
@@ -457,18 +463,37 @@ func claimedOutputs(f *rule.File) map[string]bool {
 
 // codegenRules writes the rules of a Dart package in its own directory.
 func codegenRules(args language.GenerateArgs, cg *codegen, pkgName string, files []scannedFile, splitDirs map[string]bool) language.GenerateResult {
-	pred := predictOutputs(pkgName, files, splitDirs, cg.extensions, claimedOutputs(args.File))
+	isFlutterPkg := flutterRulesEnabled(args.Config) && isFlutterPubspec(args.Dir)
+	var l10nOuts map[string]bool
+	if isFlutterPkg {
+		l10nOuts = l10nGeneratedFiles(args.Dir)
+	}
+	var extensions []buildExtension
+	if cg != nil {
+		extensions = cg.extensions
+	}
+	pred := predictOutputs(pkgName, files, splitDirs, extensions, claimedOutputs(args.File))
 	for _, u := range pred.unreachable {
 		log.Printf("dart: %s: %s is generated, but %s has a BUILD file, so the Dart package's dart_build_runner "+
 			"in %s cannot declare it. Delete that BUILD file to let Gazelle write the package's rules in %s.",
 			rootLabel(args.Rel), u, splitDirOf(u, splitDirs), rootLabel(args.Rel), rootLabel(args.Rel))
 	}
-	outs := pred.outs
+	var outs []string
+	for _, o := range pred.outs {
+		if !l10nOuts[o] {
+			outs = append(outs, o)
+		}
+	}
 	// Generated files the sources name, whoever writes them: in sources as
 	// labels, never as the checked-in copy.
 	outSet := map[string]bool{}
-	for _, o := range append(append([]string{}, outs...), pred.claimed...) {
+	for _, o := range outs {
 		outSet[o] = true
+	}
+	for _, o := range pred.claimed {
+		if !l10nOuts[o] {
+			outSet[o] = true
+		}
 	}
 	byPath := map[string]scannedFile{}
 	for _, f := range files {
@@ -479,8 +504,9 @@ func codegenRules(args language.GenerateArgs, cg *codegen, pkgName string, files
 	// The dart_build_runner reads the whole package: its deps are what any
 	// of the package's files imports.
 	all := newImportSet(pkgName)
+	all.preferFlutterHub = isFlutterPkg
 	for _, f := range files {
-		if !f.Split && f.Dart {
+		if !f.Split && f.Dart && !l10nOuts[f.Path] {
 			all.add(f)
 		}
 	}
@@ -490,8 +516,9 @@ func codegenRules(args language.GenerateArgs, cg *codegen, pkgName string, files
 	// but what it imports counts).
 	var libSrcs []string
 	libImports := newImportSet(pkgName)
+	libImports.preferFlutterHub = isFlutterPkg
 	for _, f := range files {
-		if f.Split || !f.Dart || !strings.HasPrefix(f.Path, "lib/") {
+		if f.Split || !f.Dart || !strings.HasPrefix(f.Path, "lib/") || l10nOuts[f.Path] {
 			continue
 		}
 		libImports.add(f)
@@ -504,32 +531,63 @@ func codegenRules(args language.GenerateArgs, cg *codegen, pkgName string, files
 			libSrcs = append(libSrcs, ":"+o)
 		}
 	}
+	libKind := "dart_library"
+	otherKind := "flutter_library"
+	if isFlutterPkg {
+		libKind = "flutter_library"
+		otherKind = "dart_library"
+	}
 	if len(libSrcs) > 0 {
-		sort.Strings(libSrcs)
-		r := rule.NewRule("dart_library", pkgName)
-		r.SetAttr("srcs", libSrcs)
-		r.SetAttr("package_name", pkgName)
-		r.SetAttr("visibility", []string{"//visibility:public"})
-		res.Gen = append(res.Gen, r)
-		res.Imports = append(res.Imports, libImports)
+		skipLib, emptyLib := transitionRules(args.Config, args.File, otherKind, func(old *rule.Rule) bool {
+			return old.Name() == pkgName || old.AttrString("package_name") == pkgName
+		})
+		res.Empty = append(res.Empty, emptyLib...)
+		if !skipLib {
+			sort.Strings(libSrcs)
+			r := rule.NewRule(libKind, pkgName)
+			r.SetAttr("srcs", libSrcs)
+			r.SetAttr("package_name", pkgName)
+			r.SetAttr("visibility", []string{"//visibility:public"})
+			res.Gen = append(res.Gen, r)
+			res.Imports = append(res.Imports, libImports)
+		}
 	}
 
-	// Binaries: each file directly in bin/, with the bin/ files it reaches.
+	// Binaries: each file directly in bin/, and each file of tool/ or
+	// example/ with a main(), with the files of its directory it reaches.
 	// Tests: each test/**_test.dart, with the test/ helpers it reaches.
+	testKind := testKindOf(args.Config, isFlutterPkg)
 	for _, f := range files {
-		if f.Split || !f.Dart || outSet[f.Path] || !isMain(f.Path) {
+		if f.Split || !f.Dart || outSet[f.Path] || l10nOuts[f.Path] || !isEntry(f) {
 			continue
 		}
-		kind, name, scope := "dart_binary", strings.TrimSuffix(path.Base(f.Path), ".dart"), "bin/"
-		if strings.HasPrefix(f.Path, "test/") {
-			kind, name, scope = "dart_test", strings.TrimSuffix(strings.TrimPrefix(f.Path, "test/"), ".dart"), "test/"
+		kind, name, scope := entryRule(f.Path)
+		if scope == "test/" {
+			kind = testKind
 		}
 		if name == pkgName {
 			// `bin/<package>.dart` is common; the library has the name.
 			name += "_" + strings.TrimSuffix(scope, "/")
 		}
+		skipEntry, emptyEntry := transitionRules(args.Config, args.File, oppositeTestKind(kind), func(old *rule.Rule) bool {
+			return old.Name() == name || mainPath(old) == f.Path
+		})
+		res.Empty = append(res.Empty, emptyEntry...)
+		if skipEntry {
+			continue
+		}
 		srcs, imports := reach(f, scope, pkgName, byPath, outSet)
+		imports.preferFlutterHub = isFlutterPkg || kind == "flutter_test"
+		if len(libSrcs) > 0 && imports.packages[pkgName] {
+			// The library of this file, not one of the same package_name
+			// that a BUILD file left from the per-directory layout declares.
+			imports.self = pkgName
+			imports.local = append(imports.local, ":"+pkgName)
+		}
 		r := rule.NewRule(kind, name)
+		if kind == "flutter_test" {
+			r.SetAttr("package_name", pkgName)
+		}
 		r.SetAttr("main", f.Path)
 		if len(srcs) > 0 {
 			r.SetAttr("srcs", srcs)
@@ -537,6 +595,7 @@ func codegenRules(args language.GenerateArgs, cg *codegen, pkgName string, files
 		res.Gen = append(res.Gen, r)
 		res.Imports = append(res.Imports, imports)
 	}
+	maybeWarnIntegrationTests(args, isFlutterPkg)
 
 	existing := ""
 	taken := map[string]bool{}
@@ -561,7 +620,9 @@ func codegenRules(args language.GenerateArgs, cg *codegen, pkgName string, files
 	}
 	// A package that imports Flutter needs an SDK summary with Flutter's
 	// `dart:ui`: the builders' analyzer resolves its sources against it.
-	flutter := all.packages["flutter"] || all.packages["flutter_test"]
+	flutter := isFlutterPkg || all.packages["flutter"] || all.packages["flutter_test"]
+	// Without code generation (cg nil), a dart_build_runner or SDK summary in
+	// the file is a person's: it stays.
 	if len(outs) > 0 {
 		r := rule.NewRule(buildRunnerKind, name)
 		r.SetAttr("outs", outs)
@@ -571,7 +632,7 @@ func codegenRules(args language.GenerateArgs, cg *codegen, pkgName string, files
 		}
 		res.Gen = append(res.Gen, r)
 		res.Imports = append(res.Imports, all)
-	} else if existing != "" {
+	} else if existing != "" && cg != nil {
 		res.Empty = append(res.Empty, rule.NewRule(buildRunnerKind, existing))
 	}
 	if flutter && len(outs) > 0 {
@@ -580,7 +641,7 @@ func codegenRules(args language.GenerateArgs, cg *codegen, pkgName string, files
 		r.SetAttr("runner", "@"+cg.hub+"//build_runner:runner")
 		res.Gen = append(res.Gen, r)
 		res.Imports = append(res.Imports, nil)
-	} else if args.File != nil {
+	} else if args.File != nil && cg != nil {
 		for _, r := range args.File.Rules {
 			if r.Kind() == sdkSummaryKind && r.Name() == flutterSummaryName {
 				res.Empty = append(res.Empty, rule.NewRule(sdkSummaryKind, flutterSummaryName))
@@ -615,7 +676,7 @@ func reach(main scannedFile, scope, pkgName string, byPath map[string]scannedFil
 				if onDisk && g.Dart {
 					queue = append(queue, g)
 				}
-			case onDisk && g.Dart && !g.Split && !isMain(ref):
+			case onDisk && g.Dart && !g.Split && !isEntry(g):
 				srcs = append(srcs, ref)
 				queue = append(queue, g)
 			}
@@ -632,6 +693,41 @@ func rootLabel(rel string) string {
 	return rel
 }
 
+// isMain reports whether a file of bin/ or test/ is a binary or a test, by its
+// path.
 func isMain(p string) bool {
 	return path.Dir(p) == "bin" || (strings.HasPrefix(p, "test/") && strings.HasSuffix(p, "_test.dart"))
+}
+
+// isEntry reports whether a file of the package gets a binary or a test of its
+// own: one of isMain, or a library of tool/ or example/ with a top-level main().
+// Nothing else outside lib/ gets a rule; web/ gets none.
+func isEntry(f scannedFile) bool {
+	if isMain(f.Path) {
+		return true
+	}
+	return inProgramDirs(f.Path) && f.HasMain && f.PartOf == ""
+}
+
+// inProgramDirs reports whether a path is in tool/ or example/, whose files
+// with a main() are binaries.
+func inProgramDirs(p string) bool {
+	return strings.HasPrefix(p, "tool/") || strings.HasPrefix(p, "example/")
+}
+
+// entryRule returns the kind and name of the rule of an entry point (isEntry),
+// and the directory whose files it may list in `srcs`: `bin/x.dart` is the
+// binary `x`, `test/a/b_test.dart` the test `a/b_test`, `tool/a/x.dart` the
+// binary `tool_a_x`. A binary outside bin/ has no `/` in its name: the
+// binary of bin/tool.dart is `tool`, and Bazel refuses a target `tool/...`
+// beside it.
+func entryRule(p string) (kind, name, scope string) {
+	base := strings.TrimSuffix(p, ".dart")
+	switch {
+	case strings.HasPrefix(p, "test/"):
+		return "dart_test", strings.TrimPrefix(base, "test/"), "test/"
+	case inProgramDirs(p):
+		return "dart_binary", strings.ReplaceAll(base, "/", "_"), strings.SplitN(p, "/", 2)[0] + "/"
+	}
+	return "dart_binary", path.Base(base), "bin/"
 }

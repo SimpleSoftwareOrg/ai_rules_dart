@@ -7,7 +7,7 @@ the rules' own copy of `flutter run`, `flutter_bazel`; see "Moving from `flutter
 ```sh
 bazel run @rules_flutter//tools/flutter_dev -- run --bazel-target=//:app -d emulator-5554
 bazel run @rules_flutter//tools/flutter_dev -- attach --bazel-target=//:app -d emulator-5554
-bazel run @rules_flutter//tools/flutter_dev -- run --bazel-target=//:app_flutter -d chrome
+bazel run @rules_flutter//tools/flutter_dev -- run --bazel-target=//:web -d chrome
 bazel run @rules_flutter//tools/flutter_dev -- ide --bazel-target=//:app
 ```
 
@@ -18,7 +18,7 @@ there. Its own options:
 
 | Option | What it does |
 |---|---|
-| `--bazel-target=<label>` | The app to build: an `.apk`, a desktop bundle, an `.app`/`.ipa`/`.zip`. For the web, any target with the `flutter_application` below it. Required. |
+| `--bazel-target=<label>` | The app to build: an `.apk`, a desktop bundle, an `.app`/`.ipa`/`.zip`. For the web, a `flutter_web_app` / `flutter_web_bundle`, or a target with a `flutter_application` below it. Required. |
 | `--bazel=<path>` | The Bazel executable. Default: `$BAZEL`, then `bazel`. |
 | `--bazel-arg=<arg>` | An extra `bazel build` argument (`--bazel-arg=--config=android`). Repeatable. |
 | `--bazel-flutter=<path>` | The stock `flutter` executable or its SDK root. Default: `$FLUTTER_ROOT`, then `flutter` on `PATH`. |
@@ -29,43 +29,90 @@ there. Its own options:
 
 1. `bazel build -c dbg <target>` (`-c opt` with `--profile` or `--release`) with the
    `flutter_dev_files` aspect, which brings the application's package config and every generated
-   Dart source onto disk. The outputs come from the build event file.
+   Dart source onto disk. The outputs come from the build event file. On `run` in debug mode,
+   when the target device is not desktop or web and `--bazel-arg` does not already set
+   `--@rules_flutter//flutter:android_abis`, `flutter_dev` queries `adb` (`ro.product.cpu.abi`) for
+   the connected Android device's ABI (`arm64-v8a`, `armeabi-v7a`, or `x86_64`) and passes
+   `--@rules_flutter//flutter:android_abis=<abi>` so Bazel builds and packs only that ABI.
 2. Write `.dart_tool/package_config.json` and `.dart_tool/package_graph.json`. Every package root
-   is a `file:` URI: workspace packages are the source tree itself, external ones are Bazel's
-   repositories, and `sky_engine` comes from the stock SDK. The stock tool, the analyzer and the
+   is a `file:` URI: workspace packages and unpatched in-workspace hub `path:` packages are the
+   source tree itself, external ones without generated sources are Bazel's repositories, external
+   ones with generated Dart sources point to synthesized package directories under
+   `.dart_tool/flutter_dev/packages/<package>/`, and `sky_engine` comes from the stock SDK. The
+   stock tool, the analyzer and the
    debugger read these. Like `pub get`'s, the config also holds the `dev_dependencies` of
    `pubspec.yaml` and what they depend on (`flutter_test`, `flutter_lints`), which no application
    depends on: the first run builds them from the pub hub the app's `flutter` comes from (their
    package roots only, nothing compiled) and remembers them until the list changes.
-3. Link each generated Dart source (gen-l10n output, builder output) at its source path, where the
-   stock generator would write it, pointing at the output Bazel writes in the top-level
-   configuration. Exclude those paths from your BUILD globs and `.gitignore` them.
+3. Link each generated Dart source (gen-l10n output, builder output) pointing at the output Bazel
+   writes in the top-level configuration: workspace sources are linked at their source path (where
+   the stock generator would write them; exclude those paths from your BUILD globs and `.gitignore`
+   them), and external-package sources are linked beside the repository's checked-in files inside
+   `.dart_tool/flutter_dev/packages/<package>/` so Bazel's `external/` tree is never written to.
 4. Hand over: `flutter run --no-pub --use-application-binary <the build> ...` or
    `flutter attach ...`. On the web, `flutter run -d chrome` compiles and serves the sources
-   itself; Bazel's web output is not used.
+   itself; Bazel's web output is not used. With a `flutter_web_app` or `flutter_web_bundle`
+   target, `flutter_dev` passes its `main` (`--target`), `defines` (`--dart-define`),
+   `web_defines` (`--web-define`), and `base_href` (`--base-href`, when away from `/`). When
+   running a non-web `flutter_application` on a web device in a workspace that also declares a
+   `flutter_web_bundle`, `flutter_dev` warns that the web app's settings are not used.
+
+   The stock tool gets the app's `main` as `--target`, relative to the project directory, on
+   every platform and for `attach`. Without it the stock tool compiles `lib/main.dart`: at every
+   hot restart (the one `flutter_dev` asks for after the launch included), and on the web from the
+   start. A `-t`/`--target` of your own must name the same file; another file stops the run
+   before the stock tool starts, and so does a `main` outside the project directory. A generated
+   `main` is linked at its source path like the other generated sources (step 3).
 
    The stock tool gets the app's own defines as `--dart-define`s: its `defines`, its
    `dart_defines` and `//flutter:extra_dart_defines`, as Bazel compiled the app with them. So a
    hot restart, a reload and a web session see the same environment as the app Bazel built. A
    `--dart-define` on the command line overrides the app's define of the same key and adds new
-   ones. The flavor is not passed: `FLUTTER_APP_FLAVOR` is the stock tool's own (`--flavor`).
-   With `--dart-define-from-file` the app's defines are not passed, since they would override
+   ones. With `--dart-define-from-file` the app's defines are not passed, since they would override
    the file's; put them in the file.
+
+   When the application has a flavor (`flavor` or `default_flavor`), `flutter_dev run` passes
+   `--flavor <value>` to the stock tool (on web devices too, where stock `flutter` prints a
+   warning that `--flavor` is only supported on Android/desktop/iOS while still setting
+   `FLUTTER_APP_FLAVOR` for `appFlavor`; stock `flutter` refuses `--dart-define=FLUTTER_APP_FLAVOR=...`).
+   Passing a `--flavor` that differs from the target's flavor—or passing `--flavor` to an
+   unflavored target—fails before launching the stock tool; passing the same `--flavor` is
+   accepted without duplication. Stock `flutter attach` does not accept `--flavor` (or
+   `--dart-define=FLUTTER_APP_FLAVOR=...`), so `flutter_dev attach` validates any given
+   `--flavor` against the target, omits `--flavor` when invoking `flutter attach`, and prints a
+   note that `appFlavor` after hot reload or restart follows `default-flavor` in `pubspec.yaml`
+   if set.
 
    In debug mode the stock compiler starts from the kernel Bazel built
    (`--initialize-from-dill=.dart_tool/flutter_dev/seed.dill`), so its first compile is
    incremental instead of the whole program again. The seed is that kernel with the stock tool's
    file URIs and the text of every file older than the build; the stock compiler recompiles the
    files that changed since. It is only used when the stock tool would compile the same: no
-   `--dart-define` that changes a define of the app's or adds one, no `--flavor` other than the
-   app's, widget tracking as the rule has it, and no `--dart-define-from-file`,
-   `--extra-front-end-options` or `--enable-experiment`. Otherwise the stock tool compiles
-   everything, as it would without `flutter_dev`, and the tool prints why.
-5. Once the app has started, ask the stock tool for one hot restart. The app starts with the
-   kernel Bazel compiled, whose library URIs no file on disk matches, so breakpoints cannot bind
-   to it; after the restart it runs the stock tool's own compile, and breakpoints bind from the
-   start (code in `main()` runs again). In `--machine` mode `app.started` is held back until the
-   restart is done. The restart costs about one second on an Android emulator.
+   `--dart-define` that changes a define of the app's or adds one, widget tracking as the rule
+   has it, and no `--dart-define-from-file`, `--extra-front-end-options` or
+   `--enable-experiment`. Otherwise the stock tool compiles everything, as it would without
+   `flutter_dev`, and the tool prints why.
+5. On Android, Linux, and Windows in debug mode, when the seed is used, `flutter_dev run`
+   launches directly from the seed kernel so breakpoints bind from the start without a
+   post-launch hot restart and `main()` runs only once:
+   - On Android, `flutter_dev` requests the `flutter_stock_dev_seed_apk` output group in place of
+     the plain APK. Bazel's `FlutterSeedKernel` action rewrites the debug kernel's source URIs
+     and embeds source text for the local checkout, and `RdfApk` packs `<app>_seed.apk` with that
+     seed kernel as `assets/flutter_assets/kernel_blob.bin`. `flutter_dev` passes `<app>_seed.apk`
+     to `--use-application-binary` and the same seed `.dill` to `--initialize-from-dill`.
+   - On Linux and Windows desktop, `flutter_dev run` stages a launch directory under
+     `.dart_tool/flutter_dev/launch/<process id>/` that copies the executable (so `/proc/self/exe`
+     and `$ORIGIN/lib` resolve inside the launch directory instead of `bazel-bin/`), links the
+     bundle's `lib/` and `data/` entries, and points `data/flutter_assets/kernel_blob.bin` at
+     `.dart_tool/flutter_dev/seed.dill`. Passing that executable to `--use-application-binary` lets
+     the app start directly with `file:` URIs from `seed.dill`.
+
+   Elsewhere (iOS, macOS, `attach`, or when the seed cannot be used), once the app has started `flutter_dev` asks the stock tool for one hot restart (unless `--bazel-no-restart` or
+   `--no-hot` is passed). The app starts with the kernel Bazel compiled, whose library URIs no
+   file on disk matches, so breakpoints cannot bind to it; after the restart it runs the stock
+   tool's own compile, and breakpoints bind from the start (code in `main()` runs again). In
+   `--machine` mode `app.started` is held back until the restart is done. The restart costs about
+   one second on an Android emulator.
 
 ## After an edit
 
@@ -92,10 +139,10 @@ and the links of step 3.
 `.dart_tool/flutter_dev/flutter_dev`, and writes:
 
 - `.vscode/launch.json` (when there is none; otherwise it prints the configurations): a `launch`
-  and an `attach` configuration of the Dart extension with `customTool` set to that copy and the
-  `--bazel*` options as `toolArgs`.
-- `.run/flutter_dev_<target>.run.xml`, a Flutter run configuration for IntelliJ and Android Studio,
-  and an SDK shim in `.dart_tool/flutter_dev/sdk`. The Flutter plugin there always runs
+  and an `attach` configuration of the Dart extension with `customTool` set to that copy, the
+  `--bazel*` options as `toolArgs`, and the app's `main` as `program`.
+- `.run/flutter_dev_<target>.run.xml`, a Flutter run configuration for IntelliJ and Android Studio
+  that starts from the app's `main`, and an SDK shim in `.dart_tool/flutter_dev/sdk`. The Flutter plugin there always runs
   `<Flutter SDK>/bin/flutter`, so set the project's Flutter SDK path to the shim: its
   `bin/flutter` is `flutter_dev`, which adds the `--bazel*` options it was set up with, and every
   other entry links to the real SDK. Commands other than `run` and `attach` go to the real SDK
@@ -107,17 +154,37 @@ The package config holds the `dev_dependencies` as well, so the analyzer resolve
 ## Which `flutter`
 
 The stock tool recompiles the app with its own frontend server and `dart:ui`, so it must be the
-Flutter version the rules build with; `flutter_dev` checks the version and refuses another. The
-rules download the framework's source and the engine artifacts, but not a runnable `flutter`: that
-needs `flutter_tools` compiled (from its own locked pub packages) and a `bin/cache` the tool can
-write (its lock file, stamps, the artifacts it checks). Until the rules provide one, install the
-same Flutter release next to them.
+Flutter version the rules build with; `flutter_dev` checks the version and refuses another. Neither
+`flutter_dev` nor the platform pin commands (`android_pin`, `apple_pin`, `swiftpm_pin`) download
+Flutter themselves; they look in order at `--bazel-flutter`, an IDE shim, `$FLUTTER_ROOT`, `flutter`
+on `PATH` whose version matches, and the unpacked cache under
+`$XDG_CACHE_HOME/rules_flutter/sdk/<version>`. If you do not already have a matching Flutter install,
+fetch the pinned release once:
+
+```sh
+bazel run @rules_flutter//flutter:flutter -- --version
+```
+
+`@rules_flutter//flutter:flutter` prints the archive size, downloads and verifies its SHA-256 digest,
+unpacks it into your user cache directory, and forwards commands in your working directory (`--print-root`
+prints the unpacked directory; `upgrade`, `downgrade`, and `channel` are disabled because the version is
+pinned by `flutter_version` in `MODULE.bazel`).
 
 ## Platforms
 
-Tested on Linux with an Android emulator (x86_64) and Linux desktop. iOS (`.ipa` or `.app` of an
-`ios_application`) and macOS (`.app`, or the `.zip` `rules_apple` writes) are wired the same way
-and untested.
+Tested on Linux with an Android emulator (x86_64) and Linux desktop, and on an iOS simulator
+(`flutter_ios_app`, debug). macOS (`.app`, or the `.zip` `rules_apple` writes) is wired the same way
+and untested; so are iOS devices, and iOS profile and release builds.
+
+**The iOS app it hands over.** For an iOS app (`.ipa`, or the `.app` of tree outputs) the tool gives the
+stock tool a copy in `.dart_tool/flutter_dev/ios_app/<process id>/` whose file dates follow the content, not the
+build output. `simctl install` over the app installed before keeps every file whose size and date did
+not change, and every file of Bazel's `.ipa` has the date 1980-01-01: given the `.ipa`, the stock tool
+unpacks it with those dates, and after an edit that keeps a file's size (one letter of a string) the
+simulator runs the old app, its native code included. A run makes the copy afresh; a file whose content
+did not change keeps its date, and the app's data on the device stays. Each session has its own copy,
+and a run removes the copies of sessions that have ended. A change of a file's mode alone (its size and
+content the same) is not installed.
 
 ## Driving the app from a script
 

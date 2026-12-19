@@ -11,19 +11,35 @@
 # `module_path`: the registry resolves it inside the extracted archive. A new
 # workspace is left out without a line here (the whole tree is 12MB against a
 # 1.2MB archive, so the exclusions are what keep the download small).
+/.buildifier.json export-ignore
 /.claude/ export-ignore
 /.devcontainer/ export-ignore
 /.github/ export-ignore
 /.gitattributes export-ignore
 /.gitignore export-ignore
 /.pre-commit-config.yaml export-ignore
+/.prettierignore export-ignore
 /.typos.toml export-ignore
+/.yamlfmt export-ignore
 /ai-docs/ export-ignore
+/cliff.toml export-ignore
 /dev/ export-ignore
-/tests/rules_testing/ export-ignore
+/docs/BUILD.bazel export-ignore
+/docs/swiftpm-model-data/ export-ignore
+/flutter/private/apple_model/tests/ export-ignore
+/flutter/tests/ export-ignore
+/MODULE.bazel.lock export-ignore
 /references/ export-ignore
+/tests/ export-ignore
 /tools/BUILD.bazel export-ignore
 /tools/changelog/ export-ignore
+/tools/doc_check/ export-ignore
+/tools/e2e_runner/ export-ignore
+/tools/ios_bundle/ export-ignore
+/tools/real_apps/ export-ignore
+/tools/repo_contents_cache/ export-ignore
+/tools/update_flutter_version/ export-ignore
+/tools/vm/ export-ignore
 /e2e/* export-ignore
 /e2e/smoke -export-ignore
 /e2e/smoke/.bazelrc.checkout export-ignore

@@ -1,0 +1,23 @@
+load("//dart:defs.bzl", "dart_analysis_options", "dart_library")
+
+package(default_visibility = ["//dart/tests:__subpackages__"])
+
+dart_analysis_options(
+    name = "options",
+    src = "analysis_options.yaml",
+    tags = ["manual"],
+)
+
+dart_library(
+    name = "override_warn_lib",
+    package_name = "fatal_severity_override_warn",
+    srcs = ["lib/override_warn.dart"],
+    tags = ["manual"],
+)
+
+dart_library(
+    name = "override_info_lib",
+    package_name = "fatal_severity_override_info",
+    srcs = ["lib/override_info.dart"],
+    tags = ["manual"],
+)

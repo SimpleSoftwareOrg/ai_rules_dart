@@ -14,8 +14,11 @@ Omitting it is not neutral: `package_config.json` reads a missing
 `languageVersion` as the current SDK's.
 """
 
-load("@rules_dart//dart/pub:pub_lock_package.bzl", "derive_language_version")
-load("@rules_dart//dart/pub:yaml.bzl", "pubspec_deps", "pubspec_environment_error", "pubspec_sdk_constraint", "yaml_to_json")
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:pub_lock_package.bzl", "derive_language_version", "make_spoke_env_keys_bzl", "scan_lib_env_keys")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:yaml.bzl", "pubspec_deps", "pubspec_environment_error", "pubspec_sdk_constraint", "yaml_to_json")
 load("//flutter/private:artifact_urls.bzl", "flutter_source_tarball_url", "require_sha256", "source_strip_prefix")
 load("//flutter/private:download.bzl", "pinned_download_and_extract")
 load("//flutter/private:flutter_sky_engine_repo.bzl", "list_local_files")
@@ -24,7 +27,7 @@ load("//flutter/private:repo_metadata.bzl", "download_mode_metadata")
 
 visibility(["//flutter/..."])
 
-def make_flutter_sdk_build_content(name, deps, language_version, hub_name):
+def make_flutter_sdk_build_content(name, deps, language_version, hub_name, env_keys = False):
     """Generate BUILD content for a Flutter SDK spoke.
 
     The "flutter" package uses flutter_library (not dart_library) so that
@@ -55,6 +58,8 @@ def make_flutter_sdk_build_content(name, deps, language_version, hub_name):
             the `languageVersion` key absent from `package_config.json`
             entries downstream.
         hub_name: The hub whose `packages.bzl` filters the dependencies.
+        env_keys: When True, load `ENV_KEYS` from `:env_keys.bzl` and pass
+            `env_keys = ENV_KEYS` to the generated library target.
 
     Returns:
         BUILD.bazel content as a string.
@@ -65,9 +70,11 @@ def make_flutter_sdk_build_content(name, deps, language_version, hub_name):
         dep_lines = ['        "{}",'.format(dep) for dep in deps]
         deps_block = "    deps = hub_deps([\n{}\n    ]),\n".format("\n".join(dep_lines))
         hub_load = 'load("@{hub}//:packages.bzl", "hub_deps")\n'.format(hub = hub_name)
+    env_keys_load = 'load(":env_keys.bzl", "ENV_KEYS")\n' if env_keys else ""
+    env_keys_block = "    env_keys = ENV_KEYS,\n" if env_keys else ""
 
     if name == "flutter":
-        return hub_load + """\
+        return hub_load + env_keys_load + """\
 load("@rules_flutter//flutter:defs.bzl", "flutter_library")
 
 flutter_library(
@@ -81,15 +88,16 @@ flutter_library(
     data = glob(["pubspec.yaml", "LICENSE"], allow_empty = True),
 {deps}    package_name = "{name}",
     language_version = "{language_version}",
-    visibility = ["//visibility:public"],
+{env_keys}    visibility = ["//visibility:public"],
 )
 """.format(
             name = name,
             deps = deps_block,
             language_version = language_version,
+            env_keys = env_keys_block,
         )
 
-    return hub_load + """\
+    return hub_load + env_keys_load + """\
 load("@rules_dart//dart:defs.bzl", "dart_library")
 
 dart_library(
@@ -103,12 +111,13 @@ dart_library(
     data = glob(["pubspec.yaml", "LICENSE"], allow_empty = True),
 {deps}    package_name = "{name}",
     language_version = "{language_version}",
-    visibility = ["//visibility:public"],
+{env_keys}    visibility = ["//visibility:public"],
 )
 """.format(
         name = name,
         deps = deps_block,
         language_version = language_version,
+        env_keys = env_keys_block,
     )
 
 def copy_sdk_package_from_source(repository_ctx, package_name):
@@ -206,11 +215,28 @@ def _flutter_sdk_package_impl(repository_ctx):
             pubspec_sdk_constraint(pubspec),
         )
 
+    own_env_keys = scan_lib_env_keys(repository_ctx)
+    dep_env_labels = None
+    if repository_ctx.attr.hub_packages != None:
+        hub_pkgs = {
+            p: True
+            for p in json.decode(repository_ctx.read(repository_ctx.attr.hub_packages)).get("packages", [])
+        }
+        dep_env_labels = [
+            "@%s//:env_%s.bzl" % (repository_ctx.attr.hub_name, dep)
+            for dep in bazel_deps
+            if dep in hub_pkgs and dep != "sky_engine"
+        ]
+    elif not bazel_deps:
+        dep_env_labels = []
+    repository_ctx.file("env_keys.bzl", make_spoke_env_keys_bzl(own_env_keys, dep_env_labels))
+
     repository_ctx.file("BUILD.bazel", make_flutter_sdk_build_content(
         name = package_name,
         deps = bazel_deps,
         language_version = language_version,
         hub_name = repository_ctx.attr.hub_name,
+        env_keys = True,
     ))
 
     return download_mode_metadata(repository_ctx)
@@ -243,6 +269,11 @@ flutter_sdk_package = repository_rule(
         "hub_name": attr.string(
             doc = "Name of the hub repo, whose `packages.bzl` keeps the dependencies the lock pins.",
             mandatory = True,
+        ),
+        "hub_packages": attr.label(
+            doc = "Optional hub `pub_packages.json` label for filtering transitive `env_*.bzl` loads.",
+            allow_single_file = True,
+            default = None,
         ),
     },
 )
@@ -340,8 +371,9 @@ def declare_sdk_spokes(plan, packages, sdk, rule = flutter_sdk_package):
             (empty for a local SDK).
         rule: The repository rule to declare; replaceable for tests.
     """
+    hub_packages = getattr(plan, "hub_packages", None)
     for name in packages:
-        rule(
+        kwargs = dict(
             name = plan.hub_name + "__" + name,
             package_name = name,
             flutter_version = sdk.version,
@@ -349,3 +381,6 @@ def declare_sdk_spokes(plan, packages, sdk, rule = flutter_sdk_package):
             sdk_source = sdk.source_label or None,
             hub_name = plan.hub_name,
         )
+        if hub_packages != None:
+            kwargs["hub_packages"] = hub_packages
+        rule(**kwargs)

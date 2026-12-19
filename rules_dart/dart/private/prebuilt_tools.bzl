@@ -2,9 +2,9 @@
 
 A first build used to compile rules_dart's tools from source before it
 compiled any of the user's code: the module compiler of the SDK (its kernel,
-then its AOT snapshot, about 15 s on the critical path), the compile wrapper,
-the layering check, the kernel linker, the test runner, the build_runner
-launcher, and, while fetching, the pub archive scanner. A release builds them
+then its AOT snapshot, about 15 s on the critical path), the compile wrapper, the layering check, the kernel linker, the analyzer summary
+tool, the test runner, the build_runner launcher, and, while fetching, the pub
+archive scanner. A release builds them
 once per Dart SDK version and host platform, on that platform, and ships each
 set as one archive beside the module's source archive, and the scanner as one
 more (see `RELEASING.md`). The released module carries the table
@@ -48,7 +48,7 @@ modules: the table is then read as empty.
 load("//dart:providers.bzl", "DartCompileInfo")
 load("//dart/private:build_settings.bzl", "tool_reset")
 load("//dart/private:download.bzl", "pinned_download_and_extract")
-load("//dart/private:toolchains_repo.bzl", "PLATFORMS")
+load("//dart/private:platforms.bzl", "PLATFORMS")
 
 visibility("public")
 
@@ -58,6 +58,7 @@ visibility("public")
 # its prebuilt form is used only with that SDK version; an `exe` carries its
 # own runtime.
 PREBUILT_TOOLS = {
+    "analyzer_summary": "aot-snapshot",
     "compile_wrapper": "aot-snapshot",
     "import_check": "aot-snapshot",
     "kernel_launcher": "exe",
@@ -65,8 +66,28 @@ PREBUILT_TOOLS = {
     "test_runner": "exe",
 }
 
-# The AOT snapshot tools: a Dart toolchain carries its SDK's prebuilt ones.
-SNAPSHOT_TOOLS = sorted([name for name, mode in PREBUILT_TOOLS.items() if mode == "aot-snapshot"])
+# AOT snapshot tools that joined the prebuilt set after a rule set had
+# released archives without them, so an archive of another rule set may lack
+# them. A released rules_flutter (0.51.0 and earlier) requires every tool of
+# `SNAPSHOT_TOOLS` in its archives and passes each to its engine's Dart
+# toolchain; its archives have no `analyzer_summary`. A tool listed here stays
+# out of `SNAPSHOT_TOOLS`: a toolchain carries it only when the caller of
+# `declare_dart_sdk_toolchains` says the archive has it
+# (`prebuilt_snapshot_tools`), and the hub builds it from source otherwise.
+# rules_dart's own archives come from the same release as its table, so they
+# always carry every tool of `PREBUILT_TOOLS`.
+OPTIONAL_SNAPSHOT_TOOLS = ["analyzer_summary"]
+
+# The AOT snapshot tools every archive carries: a Dart toolchain carries its
+# SDK's prebuilt ones.
+SNAPSHOT_TOOLS = sorted([
+    name
+    for name, mode in PREBUILT_TOOLS.items()
+    if mode == "aot-snapshot" and name not in OPTIONAL_SNAPSHOT_TOOLS
+])
+
+# Every AOT snapshot tool of the set: `SNAPSHOT_TOOLS` and `OPTIONAL_SNAPSHOT_TOOLS`.
+ALL_SNAPSHOT_TOOLS = sorted(SNAPSHOT_TOOLS + OPTIONAL_SNAPSHOT_TOOLS)
 
 # The environment variable that turns the prebuilt tools off.
 PREBUILT_TOOLS_ENV = "RULES_DART_TOOLS"
@@ -139,7 +160,7 @@ dart_prebuilt_or_source = rule(
     cfg = tool_reset,
     doc = "An AOT snapshot tool: the prebuilt snapshot the exec Dart toolchain carries for its own SDK (`DartSdkInfo.prebuilt_tools`), the source target when it carries none. Both are analyzed; only the chosen one is built.",
     attrs = {
-        "tool": attr.string(doc = "The tool's name in `PREBUILT_TOOLS`.", mandatory = True, values = SNAPSHOT_TOOLS),
+        "tool": attr.string(doc = "The tool's name in `PREBUILT_TOOLS`.", mandatory = True, values = ALL_SNAPSHOT_TOOLS),
         "source": attr.label(
             doc = "The tool's source target.",
             mandatory = True,
@@ -393,20 +414,29 @@ def prebuilt_tools_repo(table, version, platform):
         return ""
     return _archive_repo_name(version, platform)
 
-def prebuilt_tool_labels(repo):
+def prebuilt_tool_labels(repo, snapshot_tools = None):
     """What `declare_dart_sdk_toolchains(prebuilt_tools = repo)` takes from an archive.
 
     Args:
       repo: The archive repository's label (`@<name>`): rules_dart's, or
         rules_flutter's, whose archives carry the same targets.
+      snapshot_tools: The AOT snapshot tools the archive carries: None for
+        `SNAPSHOT_TOOLS`, which every archive carries. Names outside
+        `ALL_SNAPSHOT_TOOLS` fail, and `SNAPSHOT_TOOLS` are always taken.
 
     Returns:
       `struct(module_compiler, tools)`: the module compiler's label and
-      `{name: label}` of `SNAPSHOT_TOOLS`.
+      `{name: label}` of those tools.
     """
+    names = list(SNAPSHOT_TOOLS)
+    for name in snapshot_tools or []:
+        if name not in ALL_SNAPSHOT_TOOLS:
+            fail("prebuilt_snapshot_tools: %r is not one of rules_dart's AOT snapshot tools %s" % (name, ALL_SNAPSHOT_TOOLS))
+        if name not in names:
+            names.append(name)
     return struct(
         module_compiler = repo + "//:module_compiler",
-        tools = {name: "%s//:%s" % (repo, name) for name in SNAPSHOT_TOOLS},
+        tools = {name: "%s//:%s" % (repo, name) for name in sorted(names)},
     )
 
 def prebuilt_tools_repositories(table, generic_version):

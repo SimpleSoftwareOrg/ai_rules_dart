@@ -2,6 +2,7 @@ import 'package:test/test.dart';
 
 // Import the library directly.
 import '../merge_plists.dart';
+import '../plist_parse.dart';
 
 /// `macos/Runner/DebugProfile.entitlements` exactly as `flutter create`
 /// emits it.
@@ -639,6 +640,89 @@ void main() {
         '\t<string>Allow Flutter tools to find and connect to the Dart VM service.</string>\n'
         '</dict>\n'
         '</plist>\n',
+      );
+    });
+  });
+
+  group('PlistScanner and parsePlistEntries', () {
+    test('skips XML declaration, DOCTYPE, and nested comments', () {
+      const xml = '''
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- leading comment -->
+	<key>Items</key>
+	<array>
+		<!-- nested comment -->
+		<string>one</string>
+	</array>
+	<key>Flag</key>
+	<true/>
+</dict>
+</plist>
+''';
+      final List<PlistEntry> entries = parsePlistEntries(
+        xml,
+        source: 'a.plist',
+      );
+      expect(entries.map((PlistEntry e) => e.key), ['Items', 'Flag']);
+      expect(entries[0].rawValue, contains('<string>one</string>'));
+      expect(entries[1].rawValue, '<true/>');
+    });
+
+    test('handles empty self-closing <dict/>', () {
+      expect(
+        parsePlistEntries('<plist version="1.0"><dict/></plist>'),
+        isEmpty,
+      );
+    });
+
+    test('routes scanner errors through reject callback', () {
+      final errors = <String>[];
+      final scanner = PlistScanner(
+        '<>',
+        source: 'bad.plist',
+        reject: (String detail) {
+          errors.add(detail);
+          throw StateError(detail);
+        },
+      );
+      expect(scanner.readTag, throwsStateError);
+      expect(errors, ['malformed tag at offset 1.']);
+    });
+
+    test('rejects unterminated processing instruction and DOCTYPE', () {
+      expect(
+        () => parsePlist('<?xml version="1.0"', 'bad.plist'),
+        throwsA(
+          isA<PlistFormatException>().having(
+            (PlistFormatException e) => e.message,
+            'message',
+            contains('unterminated processing instruction'),
+          ),
+        ),
+      );
+      expect(
+        () => parsePlist('<!DOCTYPE plist', 'bad.plist'),
+        throwsA(
+          isA<PlistFormatException>().having(
+            (PlistFormatException e) => e.message,
+            'message',
+            contains('unterminated DOCTYPE'),
+          ),
+        ),
+      );
+    });
+
+    test('rejects malformed XML in parsePlistEntries with FormatException', () {
+      expect(
+        () => parsePlistEntries('<dict><key>a</key><!-- unclosed', source: 'x'),
+        throwsFormatException,
+      );
+      expect(
+        () => parsePlistEntries('<dict><key>a</key></dict>', source: 'x'),
+        throwsFormatException,
       );
     });
   });

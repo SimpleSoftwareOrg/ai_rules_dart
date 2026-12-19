@@ -27,16 +27,17 @@ load(
     "runfiles_path",
     "target_dart_abi",
 )
-load("//dart/private:coverage_map.bzl", "COVERAGE_MAP_TOOLCHAINS", "write_coverage_map", "write_generated_list")
+load("//dart/private:coverage_map.bzl", "COVERAGE_MAP_TOOLCHAINS", "forward_origins", "write_coverage_map", "write_generated_list")
 load("//dart/private:dart_import_check.bzl", "dart_import_check_aspect", "executable_import_check")
 load(
     "//dart/private:dart_kernel.bzl",
-    "DartKernelInfo",
     "MODULAR_KERNEL_ATTRS",
     "MODULAR_KERNEL_TOOLCHAINS",
     "dart_kernel_module_aspect",
+    "dart_test_module_aspect",
     "entry_source_uri",
     "entry_sources",
+    "linked_kernels",
     "modular_executable_kernel",
     "modular_executable_tools",
 )
@@ -44,6 +45,7 @@ load("//dart/private:dart_test_runner.bzl", "DartTestKernelInfo")
 load(
     "//dart/private:executable_package.bzl",
     "EXECUTABLE_PACKAGE_ATTRS",
+    "PUBSPEC_IDENTITY_ATTRS",
     "executable_has_package",
     "executable_hook_error",
     "executable_native_assets",
@@ -97,10 +99,18 @@ def _dart_test_impl(ctx):
     package_roots = write_package_roots(ctx, executable_package_set(own))
     env["RULES_DART_PACKAGE_ROOTS"] = runfiles_path(package_roots, workspace_name)
     coverage_files = []
+    coverage_runfiles = []
     if ctx.configuration.coverage_enabled:
         coverage_map = _coverage_map(ctx, executable_packages(own))
         coverage_files.append(coverage_map)
         env["RULES_DART_COVERAGE_MAP"] = runfiles_path(coverage_map, workspace_name)
+        coverage_runfiles.append(
+            forward_origins(
+                ctx.attr.deps,
+                [],
+                ([ctx.file.main] + ctx.files.srcs) if ctx.coverage_instrumented() else [],
+            ).sources,
+        )
     generated_list = write_generated_list(ctx, ctx.files.srcs + [ctx.file.main], ctx.attr.deps)
     env["RULES_DART_COVERAGE_GENERATED"] = runfiles_path(generated_list, workspace_name)
     runner_files = []
@@ -155,7 +165,7 @@ def _dart_test_impl(ctx):
                 dart_sdk_info.runtime_files,
                 collect_transitive_resources(ctx.attr.deps),
                 collect_transitive_package_files(ctx.attr.deps),
-            ],
+            ] + coverage_runfiles,
         ),
     )
     runfiles = runfiles.merge(tool_runfiles)
@@ -177,7 +187,7 @@ def _dart_test_impl(ctx):
             dependency_attributes = ["deps", "data"],
             extensions = ["dart"],
         ),
-        OutputGroupInfo(_validation = executable_import_check(ctx, own.record)),
+        OutputGroupInfo(_validation = executable_import_check(ctx, own.record, linked = True)),
     ]
 
 def _coverage_map(ctx, packages):
@@ -335,7 +345,7 @@ def _compile_modular_test_kernel(ctx, own, bootstrap, tools, native_assets, use_
         tools,
         entry_sources(entry_files + ctx.files.srcs),
         own.packages,
-        [dep[DartKernelInfo] for dep in ctx.attr.deps],
+        linked_kernels(ctx.attr.deps),
         dill,
         kernel_compile_settings(product = False),
         kernel_link_options(use_base_dill = use_base_dill),
@@ -473,13 +483,20 @@ void main(List<String> _, SendPort sendPort) {{
 }}
 """
 
-def _test_vm_transition_impl(_settings, _attr):
-    return {"//dart/private:vm_product": False}
+_VM_PRODUCT = "//dart/private:vm_product"
+_TEST_MODULE_ASPECT = "//dart:test_module_aspect"
+
+def _test_vm_transition_impl(settings, _attr):
+    # With `//dart:test_module_aspect` on, the closure stays in the configuration binaries use, and
+    # `dart_test_module_aspect` compiles the test's `dart.vm.product = false` modules beside the library's own.
+    if settings[_TEST_MODULE_ASPECT]:
+        return {_VM_PRODUCT: settings[_VM_PRODUCT]}
+    return {_VM_PRODUCT: False}
 
 _test_vm_transition = transition(
     implementation = _test_vm_transition_impl,
-    inputs = [],
-    outputs = ["//dart/private:vm_product"],
+    inputs = [_TEST_MODULE_ASPECT, _VM_PRODUCT],
+    outputs = [_VM_PRODUCT],
 )
 
 _TEST_COMMON_ATTRS = (
@@ -531,75 +548,88 @@ custom executor) without loading their native libraries at runtime: no build hoo
     ),
 } | _TEST_COMMON_ATTRS
 
+_DART_TEST_ATTRS = _SHARED_TEST_ATTRS | {
+    "data": attr.label_list(
+        doc = "Additional files needed at runtime. These are added to runfiles so they can be resolved via `Runfiles.rlocation()`.",
+        allow_files = True,
+    ),
+    "deps": attr.label_list(
+        doc = "`dart_library` targets this test depends on. The test's `defines` are the environment every module of this closure compiles with, so two tests with equal `defines` share every module.",
+        providers = [DartInfo],
+        aspects = [dart_kernel_module_aspect, dart_test_module_aspect, dart_import_check_aspect],
+        cfg = executable_defines_transition,
+    ),
+    "env": attr.string_dict(
+        doc = """Environment variables set when the test runs. Values expand \
+`$(rlocationpath ...)` and the other location functions for labels in `data`, so a test can be \
+told where a runfile is (resolve it with `Runfiles.rlocation()`).""",
+    ),
+    "env_inherit": attr.string_list(
+        doc = "Names of environment variables passed through from the environment `bazel test` runs in.",
+    ),
+    "exclude_tags": attr.string_list(
+        doc = (
+            "Skip the cases matching any selector listed, where each entry is a " +
+            "complete selector evaluated on its own, passed as the runner's `--exclude-tags`. Defaults to empty."
+        ),
+    ),
+    "pubspec": attr.label(
+        doc = (
+            "The project's `pubspec.yaml`. The test runs in its directory, as `dart test` runs a " +
+            "test in its package's, so a file is read by a path relative to the project " +
+            "(`File('test/fixtures/x.json')`). Set by the `dart_test` macro for a test in a " +
+            "project's own package. Without it the test runs in the runfiles root of the main repository."
+        ),
+        allow_single_file = ["pubspec.yaml"],
+    ),
+    "include_tags": attr.string_list(
+        doc = (
+            "Run only the cases whose tags match every selector listed, where each " +
+            "entry is a complete selector evaluated on its own, passed as the runner's `--tags`. Defaults to empty."
+        ),
+    ),
+    "_import_check": attr.label(
+        doc = "The tool that checks this test's imports against its direct `deps` (see the `dart_layering_check` feature).",
+        default = Label("@rules_dart_tools//:import_check"),
+        executable = True,
+        cfg = "exec",
+    ),
+    "_tool": attr.label(
+        doc = "Executable that launches the test's kernel with the SDK's VM. Defaults to `@rules_dart_tools//:test_runner`: the release's prebuilt runner where there is one, else `//dart/private/tools:test_runner`.",
+        default = Label("@rules_dart_tools//:test_runner"),
+        executable = True,
+        cfg = "exec",
+    ),
+}
+
+_DART_TEST_DOC = (
+    "Compiles a Dart test to a kernel at build time and runs it with " +
+    "asserts enabled. A test with `package:test` in `deps` runs under " +
+    "that package's runner, so `--test_filter`, `shard_count` and " +
+    "per-case results work and Bazel's `timeout` is the only time limit. " +
+    "Every test runs with a runtime package config (`Platform.packageConfig` is set), " +
+    "so `Isolate.resolvePackageUri` resolves `package:<name>/<path>` to the file " +
+    "staged in runfiles for each package whose `lib/` has staged files (a " +
+    "dependency's `resources` and `data`); a package with none still resolves to " +
+    "`null`. `Runfiles.rlocation()` stays supported for reaching runfiles directly."
+)
+
 dart_test = rule(
     implementation = _dart_test_impl,
     cfg = _test_vm_transition,
-    attrs = _SHARED_TEST_ATTRS | {
-        "data": attr.label_list(
-            doc = "Additional files needed at runtime. These are added to runfiles so they can be resolved via `Runfiles.rlocation()`.",
-            allow_files = True,
-        ),
-        "deps": attr.label_list(
-            doc = "`dart_library` targets this test depends on. The test's `defines` are the environment every module of this closure compiles with, so two tests with equal `defines` share every module.",
-            providers = [DartInfo],
-            aspects = [dart_kernel_module_aspect, dart_import_check_aspect],
-            cfg = executable_defines_transition,
-        ),
-        "env": attr.string_dict(
-            doc = """Environment variables set when the test runs. Values expand \
-`$(rlocationpath ...)` and the other location functions for labels in `data`, so a test can be \
-told where a runfile is (resolve it with `Runfiles.rlocation()`).""",
-        ),
-        "env_inherit": attr.string_list(
-            doc = "Names of environment variables passed through from the environment `bazel test` runs in.",
-        ),
-        "exclude_tags": attr.string_list(
-            doc = (
-                "Skip the cases matching any selector listed, where each entry is a " +
-                "complete selector evaluated on its own, passed as the runner's `--exclude-tags`. Defaults to empty."
-            ),
-        ),
-        "pubspec": attr.label(
-            doc = (
-                "The project's `pubspec.yaml`. The test runs in its directory, as `dart test` runs a " +
-                "test in its package's, so a file is read by a path relative to the project " +
-                "(`File('test/fixtures/x.json')`). Set by the `dart_test` macro for a test in a " +
-                "project's own package. Without it the test runs in the runfiles root of the main repository."
-            ),
-            allow_single_file = ["pubspec.yaml"],
-        ),
-        "include_tags": attr.string_list(
-            doc = (
-                "Run only the cases whose tags match every selector listed, where each " +
-                "entry is a complete selector evaluated on its own, passed as the runner's `--tags`. Defaults to empty."
-            ),
-        ),
-        "_import_check": attr.label(
-            doc = "The tool that checks this test's imports against its direct `deps` (see the `dart_layering_check` feature).",
-            default = Label("@rules_dart_tools//:import_check"),
-            executable = True,
-            cfg = "exec",
-        ),
-        "_tool": attr.label(
-            doc = "Executable that launches the test's kernel with the SDK's VM. Defaults to `@rules_dart_tools//:test_runner`: the release's prebuilt runner where there is one, else `//dart/private/tools:test_runner`.",
-            default = Label("@rules_dart_tools//:test_runner"),
-            executable = True,
-            cfg = "exec",
-        ),
-    },
+    attrs = _DART_TEST_ATTRS,
     test = True,
     toolchains = ["//dart:toolchain_type"] + MODULAR_KERNEL_TOOLCHAINS + COVERAGE_MAP_TOOLCHAINS,
-    doc = (
-        "Compiles a Dart test to a kernel at build time and runs it with " +
-        "asserts enabled. A test with `package:test` in `deps` runs under " +
-        "that package's runner, so `--test_filter`, `shard_count` and " +
-        "per-case results work and Bazel's `timeout` is the only time limit. " +
-        "Every test runs with a runtime package config (`Platform.packageConfig` is set), " +
-        "so `Isolate.resolvePackageUri` resolves `package:<name>/<path>` to the file " +
-        "staged in runfiles for each package whose `lib/` has staged files (a " +
-        "dependency's `resources` and `data`); a package with none still resolves to " +
-        "`null`. `Runfiles.rlocation()` stays supported for reaching runfiles directly."
-    ),
+    doc = _DART_TEST_DOC,
+)
+
+from_pubspec_dart_test = rule(
+    implementation = _dart_test_impl,
+    cfg = _test_vm_transition,
+    attrs = _DART_TEST_ATTRS | PUBSPEC_IDENTITY_ATTRS,
+    test = True,
+    toolchains = ["//dart:toolchain_type"] + MODULAR_KERNEL_TOOLCHAINS + COVERAGE_MAP_TOOLCHAINS,
+    doc = _DART_TEST_DOC,
 )
 
 dart_test_kernel = rule(
@@ -609,7 +639,7 @@ dart_test_kernel = rule(
         "deps": attr.label_list(
             doc = "`dart_library` targets this test depends on, compiled with the test's `defines` as for `dart_test`.",
             providers = [DartInfo],
-            aspects = [dart_kernel_module_aspect],
+            aspects = [dart_kernel_module_aspect, dart_test_module_aspect],
             cfg = executable_defines_transition,
         ),
     },

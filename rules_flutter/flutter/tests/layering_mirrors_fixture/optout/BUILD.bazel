@@ -17,3 +17,8 @@ layering_below_test(
     expect_refused = [],
     target_under_test = ":off",
 )
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)
