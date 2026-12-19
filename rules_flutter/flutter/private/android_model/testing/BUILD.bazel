@@ -1,6 +1,19 @@
+load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@bazel_skylib//rules:diff_test.bzl", "diff_test")
 load("@rules_java//java:defs.bzl", "java_library", "java_test")
 load(":model_test.bzl", "android_model_compat_test_suite")
+
+bzl_library(
+    name = "apk_test",
+    srcs = ["apk_test.bzl"],
+    visibility = ["//docs:__pkg__"],
+    deps = [
+        "//flutter/private/android_model:rules",
+        "@rules_java//java:core_rules",
+        "@rules_java//java:rules",
+        "@rules_java//java/private:proto_support",
+    ],
+)
 
 # The test the Android e2e workspaces build against their pin's `tool_lib` (e2e/android_agp8 against
 # Android Gradle plugin 8's libraries, e2e/android_template against 9's).
@@ -264,7 +277,10 @@ exports_files(
         "model_test.bzl",
         "v1_0_android_model.bzl",
     ],
-    visibility = ["//flutter/tests:__pkg__"],
+    visibility = [
+        "//docs:__pkg__",
+        "//flutter/tests:__pkg__",
+    ],
 )
 
 # Parallel deflate of the release app bundle's entries: byte-for-byte parity with ZipOutputStream,

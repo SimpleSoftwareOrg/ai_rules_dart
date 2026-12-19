@@ -481,6 +481,12 @@ bzl_library(
     ],
 )
 
+filegroup(
+    name = "public_bzl_files",
+    srcs = glob(["*.bzl"]),
+    visibility = ["//docs:__pkg__"],
+)
+
 # Writes IDE `.dart_tool/package_config.json`, `package_graph.json`, and
 # generated `.dart` source links for all Dart packages without building kernels:
 #   bazel run @rules_dart//dart:ide -- [--target=//...]

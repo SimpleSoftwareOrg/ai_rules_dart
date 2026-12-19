@@ -127,3 +127,19 @@ bzl_library(
         "@rules_java//java:core_rules",
     ],
 )
+
+bzl_library(
+    name = "targets",
+    srcs = ["targets.bzl"],
+    visibility = ["//docs:__pkg__"],
+    deps = [
+        ":names",
+        ":page_size",
+        ":rules",
+        "//flutter/private:flutter_android_application",
+        "@bazel_skylib//rules:write_file",
+        "@rules_java//java:core_rules",
+        "@rules_java//java:rules",
+        "@rules_java//java/private:proto_support",
+    ],
+)

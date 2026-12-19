@@ -1,5 +1,10 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 
+exports_files(
+    ["build_runner.bzl"],
+    visibility = ["//docs:__pkg__"],
+)
+
 bzl_library(
     name = "build_runner",
     srcs = ["build_runner.bzl"],

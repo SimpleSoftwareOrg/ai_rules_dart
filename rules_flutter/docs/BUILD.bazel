@@ -1,4 +1,4 @@
-load("@rules_dart//dart:defs.bzl", "dart_test")
+load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_test")
 
 starlark_doc_extract(
     name = "android.doc_extract",
@@ -115,6 +115,202 @@ filegroup(
     visibility = ["//visibility:public"],
 )
 
+# Private rules wrapped by public **kwargs macros or generated hub defs.bzl,
+# extracted so the Markdown API reference documents every forwarded attribute.
+starlark_doc_extract(
+    name = "android_model_targets.doc_extract",
+    src = "//flutter/private/android_model:targets.bzl",
+    symbol_names = ["android_model_app"],
+    deps = [
+        "//flutter/private/android_model:targets",
+        "@rules_kotlin//kotlin",
+        "@rules_kotlin//kotlin/internal",
+        "@rules_kotlin//kotlin/internal/jvm",
+        "@rules_kotlin//kotlin/internal/lint",
+        "@rules_kotlin//kotlin/internal/utils",
+    ],
+)
+
+starlark_doc_extract(
+    name = "android_model_apk_test.doc_extract",
+    src = "//flutter/private/android_model/testing:apk_test.bzl",
+    symbol_names = [
+        "android_apk_test",
+        "android_bundle_test",
+        "android_sign_test",
+    ],
+    deps = ["//flutter/private/android_model/testing:apk_test"],
+)
+
+starlark_doc_extract(
+    name = "flutter_application_rule.doc_extract",
+    src = "//flutter/private:flutter_application.bzl",
+    symbol_names = ["flutter_application"],
+    deps = ["//flutter/private:flutter_application"],
+)
+
+starlark_doc_extract(
+    name = "flutter_library_rule.doc_extract",
+    src = "//flutter/private:flutter_library.bzl",
+    symbol_names = ["flutter_library"],
+    deps = ["//flutter/private:flutter_library"],
+)
+
+starlark_doc_extract(
+    name = "flutter_test_rule.doc_extract",
+    src = "//flutter/private:flutter_test.bzl",
+    symbol_names = ["flutter_test"],
+    deps = ["//flutter/private:flutter_test"],
+)
+
+starlark_doc_extract(
+    name = "flutter_integration_test_rule.doc_extract",
+    src = "//flutter/private:flutter_integration_test.bzl",
+    symbol_names = ["flutter_integration_test"],
+    deps = ["//flutter/private:flutter_integration_test"],
+)
+
+starlark_doc_extract(
+    name = "flutter_integration_test_linux_rule.doc_extract",
+    src = "//flutter/private:flutter_integration_test_linux.bzl",
+    symbol_names = ["linux_integration_test_rule"],
+    deps = ["//flutter/private:flutter_integration_test_linux"],
+)
+
+starlark_doc_extract(
+    name = "flutter_integration_test_web_rule.doc_extract",
+    src = "//flutter/private:flutter_integration_test_web.bzl",
+    symbol_names = ["web_integration_test_rule"],
+    deps = ["//flutter/private:flutter_integration_test_web"],
+)
+
+starlark_doc_extract(
+    name = "flutter_drive_test_rule.doc_extract",
+    src = "//flutter/private:flutter_drive_test.bzl",
+    symbol_names = [
+        "flutter_drive_test",
+        "flutter_drive_test_rule",
+    ],
+    deps = ["//flutter/private:flutter_drive_test"],
+)
+
+starlark_doc_extract(
+    name = "flutter_linux_rules.doc_extract",
+    src = "//flutter/private:flutter_linux_application.bzl",
+    symbol_names = [
+        "flutter_linux_bundle_rule",
+        "flutter_linux_runner_lib",
+    ],
+    deps = ["//flutter/private:flutter_linux_application"],
+)
+
+starlark_doc_extract(
+    name = "flutter_windows_rules.doc_extract",
+    src = "//flutter/private:flutter_windows_application.bzl",
+    symbol_names = [
+        "flutter_windows_bundle_rule",
+        "flutter_windows_runner_lib",
+    ],
+    deps = ["//flutter/private:flutter_windows_application"],
+)
+
+starlark_doc_extract(
+    name = "flutter_web_rules.doc_extract",
+    src = "//flutter/private:flutter_web_application.bzl",
+    symbol_names = ["flutter_web_bundle"],
+    deps = ["//flutter/private:flutter_web_application"],
+)
+
+starlark_doc_extract(
+    name = "flutter_ios_rules.doc_extract",
+    src = "//flutter/private:flutter_ios_application.bzl",
+    symbol_names = [
+        "flutter_ios_framework",
+        "flutter_ios_native_frameworks",
+        "flutter_ios_privacy_manifests",
+    ],
+    deps = [
+        "//flutter/private:flutter_ios_application",
+        "@rules_apple//apple",
+    ],
+)
+
+starlark_doc_extract(
+    name = "flutter_ios_registrant_rule.doc_extract",
+    src = "//flutter/private:flutter_ios_registrant.bzl",
+    symbol_names = ["flutter_ios_registrant"],
+    deps = ["//flutter/private:flutter_ios_registrant"],
+)
+
+starlark_doc_extract(
+    name = "flutter_ios_xcframeworks_rule.doc_extract",
+    src = "//flutter/private:flutter_ios_xcframework.bzl",
+    symbol_names = ["flutter_ios_xcframework"],
+    deps = ["//flutter/private:flutter_ios_xcframework"],
+)
+
+starlark_doc_extract(
+    name = "flutter_macos_rules.doc_extract",
+    src = "//flutter/private:flutter_macos_application.bzl",
+    symbol_names = [
+        "flutter_macos_framework",
+        "flutter_macos_kernel_blob",
+        "flutter_macos_native_libs",
+        "flutter_macos_privacy_manifests",
+    ],
+    deps = [
+        "//flutter/private:flutter_macos_application",
+        "@rules_apple//apple",
+    ],
+)
+
+starlark_doc_extract(
+    name = "flutter_macos_registrant_rule.doc_extract",
+    src = "//flutter/private:flutter_macos_registrant.bzl",
+    symbol_names = ["flutter_macos_registrant"],
+    deps = ["//flutter/private:flutter_macos_registrant"],
+)
+
+starlark_doc_extract(
+    name = "debug_build_rule.doc_extract",
+    src = "//flutter/private:debug_build.bzl",
+    symbol_names = ["debug_build"],
+    deps = ["//flutter/private:debug_build"],
+)
+
+starlark_doc_extract(
+    name = "flutter_plist_merge_rules.doc_extract",
+    src = "//flutter/private:flutter_plist_merge.bzl",
+    symbol_names = ["flutter_plist_merge"],
+    deps = ["//flutter/private:flutter_plist_merge"],
+)
+
+filegroup(
+    name = "wrapped_doc_extracts",
+    srcs = [
+        ":android_model_apk_test.doc_extract",
+        ":android_model_targets.doc_extract",
+        ":debug_build_rule.doc_extract",
+        ":flutter_application_rule.doc_extract",
+        ":flutter_drive_test_rule.doc_extract",
+        ":flutter_integration_test_linux_rule.doc_extract",
+        ":flutter_integration_test_rule.doc_extract",
+        ":flutter_integration_test_web_rule.doc_extract",
+        ":flutter_ios_registrant_rule.doc_extract",
+        ":flutter_ios_rules.doc_extract",
+        ":flutter_ios_xcframeworks_rule.doc_extract",
+        ":flutter_library_rule.doc_extract",
+        ":flutter_linux_rules.doc_extract",
+        ":flutter_macos_registrant_rule.doc_extract",
+        ":flutter_macos_rules.doc_extract",
+        ":flutter_plist_merge_rules.doc_extract",
+        ":flutter_test_rule.doc_extract",
+        ":flutter_web_rules.doc_extract",
+        ":flutter_windows_rules.doc_extract",
+    ],
+    visibility = ["//visibility:public"],
+)
+
 # Fails on any documentation gap in the extracts above: `//tools/doc_check`
 # reads the `ModuleInfo` binaryprotos and, for each function it finds, the
 # `.bzl` source that says whether the function returns a value.
@@ -192,6 +388,72 @@ dart_test(
         "DOC_CHECK_EXTRACTS_RLOCATIONS": "$(rlocationpaths :all_doc_extracts)",
     },
     main = "//tools/doc_check:api_text_test.dart",
+    deps = [
+        "@rules_dart//dart/runfiles",
+        "@tool_deps//:test",
+    ],
+)
+
+filegroup(
+    name = "api_docs_files",
+    srcs = [
+        "api/README.md",
+        "api/android.md",
+        "api/android_model.md",
+        "api/defs.md",
+        "api/extensions.md",
+        "api/ios.md",
+        "api/linux.md",
+        "api/macos.md",
+        "api/native_assets.md",
+        "api/providers.md",
+        "api/toolchain.md",
+        "api/utils.md",
+        "api/web.md",
+        "api/windows.md",
+    ],
+)
+
+dart_binary(
+    name = "render_api_docs",
+    srcs = ["//tools/doc_check:lib"],
+    args = [
+        "--api-txt=$(rlocationpath api.txt)",
+        "$(rlocationpaths :all_doc_extracts)",
+        "$(rlocationpaths :wrapped_doc_extracts)",
+    ],
+    data = [
+        "api.txt",
+        ":all_doc_extracts",
+        ":wrapped_doc_extracts",
+    ],
+    main = "//tools/doc_check:render_api_docs.dart",
+    deps = [
+        "@rules_dart//dart/runfiles",
+    ],
+)
+
+dart_test(
+    name = "api_docs_test",
+    size = "small",
+    srcs = ["//tools/doc_check:lib"],
+    args = [
+        "--api-txt=$(rlocationpath api.txt)",
+        "$(rlocationpaths :all_doc_extracts)",
+        "$(rlocationpaths :wrapped_doc_extracts)",
+        "--bzl",
+        "$(rlocationpaths //flutter:public_bzl_files)",
+        "--docs",
+        "$(rlocationpaths :api_docs_files)",
+    ],
+    data = [
+        "api.txt",
+        ":all_doc_extracts",
+        ":api_docs_files",
+        ":wrapped_doc_extracts",
+        "//flutter:public_bzl_files",
+    ],
+    main = "//tools/doc_check:api_docs_test.dart",
     deps = [
         "@rules_dart//dart/runfiles",
         "@tool_deps//:test",

@@ -1,10 +1,11 @@
-load("//dart:defs.bzl", "dart_test")
+load("//dart:defs.bzl", "dart_binary", "dart_test")
 
 # Starlark documentation extraction targets for the rules_dart public API.
 
 _DOC_EXTRACTS = [
     ":dart_analyze.doc_extract",
     ":dart_binary_rule.doc_extract",
+    ":dart_build_runner_rule.doc_extract",
     ":dart_defs.doc_extract",
     ":dart_extensions.doc_extract",
     ":dart_ide.doc_extract",
@@ -51,6 +52,13 @@ starlark_doc_extract(
     src = "//dart/private:dart_binary.bzl",
     symbol_names = ["dart_binary"],
     deps = ["//dart/private:dart_binary"],
+)
+
+starlark_doc_extract(
+    name = "dart_build_runner_rule.doc_extract",
+    src = "//dart/build_runner/private:build_runner.bzl",
+    symbol_names = ["dart_build_runner_rule"],
+    deps = ["//dart/build_runner/private:build_runner"],
 )
 
 starlark_doc_extract(
@@ -122,8 +130,8 @@ _DECLARED_EXTRACTS = [
 ]
 
 _ = (
-    None if len(_DECLARED_EXTRACTS) == 14 and sorted(_DECLARED_EXTRACTS) == sorted(_DOC_EXTRACTS) else fail(
-        "expected 14 starlark_doc_extract targets matching _DOC_EXTRACTS, found {}".format(
+    None if len(_DECLARED_EXTRACTS) == 15 and sorted(_DECLARED_EXTRACTS) == sorted(_DOC_EXTRACTS) else fail(
+        "expected 15 starlark_doc_extract targets matching _DOC_EXTRACTS, found {}".format(
             len(_DECLARED_EXTRACTS),
         ),
     )
@@ -168,6 +176,70 @@ dart_test(
         ":all_doc_extracts",
     ],
     main = "//tool/doc_check:test/api_text_runner.dart",
+    deps = [
+        "//dart/runfiles",
+        "//tool/doc_check:doc_check_lib",
+        "@ext_pub_deps//:test",
+    ],
+)
+
+filegroup(
+    name = "api_docs_files",
+    srcs = [
+        "api/README.md",
+        "api/analyze.md",
+        "api/defs.md",
+        "api/extensions.md",
+        "api/ide.md",
+        "api/providers.md",
+        "api/pub_defs.md",
+        "api/pub_extensions.md",
+        "api/pub_plan_defs.md",
+        "api/repositories.md",
+        "api/toolchain.md",
+        "api/utils.md",
+    ],
+)
+
+dart_binary(
+    name = "render_api_docs",
+    args = [
+        "--api-txt=$(rlocationpath api.txt)",
+        "$(rlocationpaths :all_doc_extracts)",
+    ],
+    data = [
+        "api.txt",
+        ":all_doc_extracts",
+    ],
+    main = "//tool/doc_check:bin/render_api_docs.dart",
+    deps = [
+        "//dart/runfiles",
+        "//tool/doc_check:doc_check_lib",
+    ],
+)
+
+dart_test(
+    name = "api_docs_test",
+    size = "small",
+    args = [
+        "--api-txt=$(rlocationpath api.txt)",
+        "$(rlocationpaths :all_doc_extracts)",
+        "--bzl",
+        "$(rlocationpaths //dart:public_bzl_files)",
+        "$(rlocationpaths //dart/pub:public_bzl_files)",
+        "$(rlocationpaths //dart/pub/plan:public_bzl_files)",
+        "--docs",
+        "$(rlocationpaths :api_docs_files)",
+    ],
+    data = [
+        "api.txt",
+        ":all_doc_extracts",
+        ":api_docs_files",
+        "//dart:public_bzl_files",
+        "//dart/pub:public_bzl_files",
+        "//dart/pub/plan:public_bzl_files",
+    ],
+    main = "//tool/doc_check:test/api_docs_runner.dart",
     deps = [
         "//dart/runfiles",
         "//tool/doc_check:doc_check_lib",

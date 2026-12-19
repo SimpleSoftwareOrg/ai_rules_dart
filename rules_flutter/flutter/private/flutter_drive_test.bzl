@@ -375,6 +375,8 @@ _flutter_drive_test = rule(
     doc = _DRIVE_TEST_DOC,
 )
 
+flutter_drive_test_rule = _flutter_drive_test
+
 _flutter_ios_drive_test = rule(
     implementation = _flutter_drive_test_impl,
     attrs = _DRIVE_TEST_COMMON_ATTRS | {
