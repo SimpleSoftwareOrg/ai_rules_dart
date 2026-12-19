@@ -1,0 +1,12 @@
+name: version_all
+publish_to: none
+version: 2.3.4+57
+environment:
+  sdk: ^3.13.0
+dependencies:
+  flutter:
+    sdk: flutter
+dev_dependencies:
+  very_good_analysis: ^10.3.0
+flutter:
+  uses-material-design: true

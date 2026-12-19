@@ -1,0 +1,282 @@
+load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options", "dart_binary", "dart_test")
+load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_library")
+load("@rules_flutter//flutter:ios.bzl", "flutter_ios_app", "flutter_ios_simulator_build")
+load("@rules_flutter//flutter:linux.bzl", "flutter_linux_app")
+load("@rules_flutter//flutter:macos.bzl", "flutter_macos_app")
+load("@rules_flutter//flutter:web.bzl", "flutter_web_app")
+load("@rules_flutter//flutter:windows.bzl", "flutter_windows_app")
+
+exports_files(["pubspec.lock"])
+
+dart_analysis_options(
+    name = "options",
+    src = "analysis_options.yaml",
+    deps = ["@deps//:very_good_analysis"],
+)
+
+dart_analysis_config(
+    name = "analysis_config",
+    options = [":options"],
+)
+
+flutter_library(
+    name = "app_lib",
+    package_name = "version_all",
+    srcs = glob(["lib/**/*.dart"]),
+    deps = ["@deps//:flutter"],
+)
+
+# Pubspec default (`version: 2.3.4+57`), overridable via
+# `--@rules_flutter//flutter:build_name` and `--@rules_flutter//flutter:build_number`.
+flutter_application(
+    name = "app_flutter",
+    package_name = "version_all",
+    main = "lib/main.dart",
+    pub_packages = "@deps//packages",
+    deps = ["@deps//:flutter"],
+)
+
+# Explicit rule attributes (`3.0.0+99`); flags still take precedence over attributes.
+flutter_application(
+    name = "app_flutter_override",
+    package_name = "version_all",
+    build_name = "3.0.0",
+    build_number = "99",
+    main = "lib/main.dart",
+    pub_packages = "@deps//packages",
+    deps = ["@deps//:flutter"],
+)
+
+filegroup(
+    name = "app_version",
+    srcs = [":app_flutter"],
+    output_group = "version",
+)
+
+filegroup(
+    name = "app_override_version",
+    srcs = [":app_flutter_override"],
+    output_group = "version",
+)
+
+_CHECK_SRCS = ["test/version_check.dart"]
+
+_CHECK_DEPS = ["@rules_dart//dart/runfiles"]
+
+# Note on Android: an honest `android_model.json` pin requires Android SDK/Gradle
+# (not present on bare Linux runners without NDK/SDK), so `flutter_android_app`
+# is omitted here. `:verify_app_version_test` still verifies the upstream
+# `FlutterApplicationInfo.version_file` (`version` output group) for pubspec,
+# attribute, and flag sources.
+dart_test(
+    name = "verify_app_version_test",
+    size = "small",
+    srcs = _CHECK_SRCS,
+    data = [
+        ":app_override_version",
+        ":app_version",
+    ],
+    env = {
+        "APP_VERSION": "$(rlocationpath :app_version)",
+        "ATTR_VERSION": "$(rlocationpath :app_override_version)",
+    },
+    main = "test/verify_app_version_test.dart",
+    deps = _CHECK_DEPS,
+)
+
+# -- Linux --------------------------------------------------------------------
+
+flutter_linux_app(
+    name = "app_linux",
+    application = ":app_flutter",
+    gtk_app_id = "com.example.versionall",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+flutter_linux_app(
+    name = "app_linux_override",
+    application = ":app_flutter_override",
+    gtk_app_id = "com.example.versionall.override",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+dart_test(
+    name = "verify_linux_version_test",
+    size = "small",
+    srcs = _CHECK_SRCS,
+    data = [
+        ":app_linux",
+        ":app_linux_override",
+    ],
+    main = "test/verify_linux_version_test.dart",
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = _CHECK_DEPS,
+)
+
+# -- Web ----------------------------------------------------------------------
+
+flutter_web_app(
+    name = "app_web",
+    package_name = "version_all",
+    pub_packages = "@deps//packages",
+    deps = ["@deps//:flutter"],
+)
+
+flutter_web_app(
+    name = "app_web_override",
+    package_name = "version_all",
+    build_name = "3.0.0",
+    build_number = "99",
+    pub_packages = "@deps//packages",
+    deps = ["@deps//:flutter"],
+)
+
+dart_test(
+    name = "verify_web_version_test",
+    size = "small",
+    srcs = _CHECK_SRCS,
+    data = [
+        ":app_web",
+        ":app_web_override",
+    ],
+    main = "test/verify_web_version_test.dart",
+    deps = _CHECK_DEPS,
+)
+
+# -- iOS (macOS host only) ----------------------------------------------------
+
+flutter_ios_app(
+    name = "app_ios",
+    srcs = [
+        "@rules_flutter//flutter/private/runners/ios:AppDelegate.swift",
+        "@rules_flutter//flutter/private/runners/ios:SceneDelegate.swift",
+    ],
+    application = ":app_flutter",
+    bundle_id = "com.example.versionall.ios",
+    info_plist = "ios/Runner/Info.plist",
+    launch_storyboard = "@rules_flutter//flutter/private/runners/ios:Base.lproj/LaunchScreen.storyboard",
+)
+
+flutter_ios_app(
+    name = "app_ios_override",
+    srcs = [
+        "@rules_flutter//flutter/private/runners/ios:AppDelegate.swift",
+        "@rules_flutter//flutter/private/runners/ios:SceneDelegate.swift",
+    ],
+    application = ":app_flutter_override",
+    bundle_id = "com.example.versionall.ios.override",
+    info_plist = "ios/Runner/Info.plist",
+    launch_storyboard = "@rules_flutter//flutter/private/runners/ios:Base.lproj/LaunchScreen.storyboard",
+)
+
+flutter_ios_simulator_build(
+    name = "app_ios_sim",
+    testonly = True,
+    target_compatible_with = ["@platforms//os:macos"],
+    targets = [
+        ":app_ios",
+        ":app_ios_override",
+    ],
+)
+
+dart_test(
+    name = "verify_ios_version_test",
+    size = "small",
+    srcs = _CHECK_SRCS,
+    data = [":app_ios_sim"],
+    main = "test/verify_ios_version_test.dart",
+    target_compatible_with = ["@platforms//os:macos"],
+    deps = _CHECK_DEPS,
+)
+
+dart_binary(
+    name = "verify_ios_version_lint",
+    testonly = True,
+    srcs = _CHECK_SRCS,
+    main = "test/verify_ios_version_test.dart",
+    deps = _CHECK_DEPS,
+)
+
+# -- macOS (macOS host only) --------------------------------------------------
+
+flutter_macos_app(
+    name = "app_macos",
+    srcs = [
+        "@rules_flutter//flutter/private/runners/macos:AppDelegate.swift",
+        "@rules_flutter//flutter/private/runners/macos:MainFlutterWindow.swift",
+    ],
+    application = ":app_flutter",
+    bundle_id = "com.example.versionall.macos",
+    info_plist = "macos/Runner/Info.plist",
+    menu_xib = "@rules_flutter//flutter/private/runners/macos:MainMenu.xib",
+    target_compatible_with = ["@platforms//os:macos"],
+)
+
+flutter_macos_app(
+    name = "app_macos_override",
+    srcs = [
+        "@rules_flutter//flutter/private/runners/macos:AppDelegate.swift",
+        "@rules_flutter//flutter/private/runners/macos:MainFlutterWindow.swift",
+    ],
+    application = ":app_flutter_override",
+    bundle_id = "com.example.versionall.macos.override",
+    info_plist = "macos/Runner/Info.plist",
+    menu_xib = "@rules_flutter//flutter/private/runners/macos:MainMenu.xib",
+    target_compatible_with = ["@platforms//os:macos"],
+)
+
+dart_test(
+    name = "verify_macos_version_test",
+    size = "small",
+    srcs = _CHECK_SRCS,
+    data = [
+        ":app_macos",
+        ":app_macos_override",
+    ],
+    main = "test/verify_macos_version_test.dart",
+    target_compatible_with = ["@platforms//os:macos"],
+    deps = _CHECK_DEPS,
+)
+
+dart_binary(
+    name = "verify_macos_version_lint",
+    testonly = True,
+    srcs = _CHECK_SRCS,
+    main = "test/verify_macos_version_test.dart",
+    deps = _CHECK_DEPS,
+)
+
+# -- Windows (Windows host only; .exe FILEVERSION awaits #452) -----------------
+
+flutter_windows_app(
+    name = "app_windows",
+    application = ":app_flutter",
+    target_compatible_with = ["@platforms//os:windows"],
+)
+
+flutter_windows_app(
+    name = "app_windows_override",
+    application = ":app_flutter_override",
+    target_compatible_with = ["@platforms//os:windows"],
+)
+
+dart_test(
+    name = "verify_windows_version_test",
+    size = "small",
+    srcs = _CHECK_SRCS,
+    data = [
+        ":app_windows",
+        ":app_windows_override",
+    ],
+    main = "test/verify_windows_version_test.dart",
+    target_compatible_with = ["@platforms//os:windows"],
+    deps = _CHECK_DEPS,
+)
+
+dart_binary(
+    name = "verify_windows_version_lint",
+    testonly = True,
+    srcs = _CHECK_SRCS,
+    main = "test/verify_windows_version_test.dart",
+    deps = _CHECK_DEPS,
+)

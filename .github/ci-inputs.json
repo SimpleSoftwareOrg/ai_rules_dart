@@ -191,7 +191,7 @@
       "E2E Linux small (ffi)": {"job": "e2e-linux-small", "only": "main", "reads": ["flutter:apple", "flutter:e2e/ffi_example", "flutter:e2e/ffi_plugin_example", "flutter:tools"]},
       "E2E Linux small (web js)": {"job": "e2e-linux-small", "only": "main", "reads": ["flutter:apple", "flutter:e2e/web_example"]},
       "E2E Linux small (web wasm)": {"job": "e2e-linux-small", "only": "main", "reads": ["flutter:apple", "flutter:e2e/web_example"]},
-      "E2E Linux small (smoke)": {"job": "e2e-linux-small", "only": "main", "reads": ["flutter:apple", "flutter:e2e/custom_release", "flutter:e2e/dual_hub", "flutter:e2e/pub_first_lock", "flutter:e2e/pubspec_assets", "flutter:e2e/smoke", "flutter:tools"]},
+      "E2E Linux small (smoke)": {"job": "e2e-linux-small", "only": "main", "reads": ["flutter:apple", "flutter:e2e/custom_release", "flutter:e2e/dual_hub", "flutter:e2e/pub_first_lock", "flutter:e2e/pubspec_assets", "flutter:e2e/smoke", "flutter:e2e/version_all", "flutter:tools"]},
       "E2E Linux small (apple)": {"job": "e2e-linux-small", "only": "main", "reads": ["flutter:apple", "flutter:e2e/ios_path_plugin", "flutter:e2e/ios_plugin_matrix", "flutter:e2e/ios_pods", "flutter:e2e/swiftpm_model_reader", "flutter:tools"]},
       "E2E Linux small (apple_pin)": {"job": "e2e-linux-small", "only": "main", "reads": ["flutter:apple", "flutter:e2e/apple_pin", "flutter:tools"]},
       "E2E Linux small (refusals)": {"job": "e2e-linux-small", "only": "main", "reads": ["flutter:apple", "flutter:e2e/build_runner", "flutter:e2e/ios_lock_refusals", "flutter:tools"]},
