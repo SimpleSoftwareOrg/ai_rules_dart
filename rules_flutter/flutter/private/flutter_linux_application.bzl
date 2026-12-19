@@ -24,7 +24,7 @@ output directory:
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
 load("//flutter/private:cc_runner_compile.bzl", "compile_and_link_runner", "make_runner_engine", "make_runner_extras", "make_runner_flags")
-load("//flutter/private:common.bzl", "compute_desktop_bundle_copies", "make_desktop_bundle_artifacts", "make_desktop_bundle_libs", "resolve_flutter_sdk_info")
+load("//flutter/private:common.bzl", "assemble_desktop_bundle_config", "make_desktop_bundle_artifacts", "make_desktop_bundle_libs", "resolve_flutter_sdk_info")
 load("//flutter/private:desktop_beta.bzl", "REGISTRANT_CHECK_ATTRS", "desktop_beta_notice", "registrant_check", "shown_label")
 load("//flutter/private:desktop_launcher.bzl", "DESKTOP_LAUNCHER_ATTRS", "create_desktop_launcher")
 load("//flutter/private:engine_helpers.bzl", "find_engine_header_dir", "linux_multiarch_triple")
@@ -677,29 +677,6 @@ def _flutter_linux_bundle_impl(ctx):
     engine_files = flutter_sdk_info.engine_library[DefaultInfo].files.to_list()
     engine_runtime_files = linux_engine_runtime_files(engine_files)
 
-    # Build the bundle config JSON for the Dart bundler tool. Both
-    # `native_libs` (the legacy FFI cc_library outputs) and the libraries of
-    # the code-asset bundle directory land at `lib/<basename>` next to
-    # `libapp.so`, where the manifest names them.
-    copies = compute_desktop_bundle_copies(
-        artifacts = make_desktop_bundle_artifacts(
-            is_debug = is_debug,
-            kernel_dill_path = app_info.kernel_dill.path if app_info.kernel_dill else None,
-            aot_output_path = app_info.aot_output.path if app_info.aot_output else None,
-            aot_dst = "lib/libapp.so",
-            icu_data_path = icu_data.path,
-        ),
-        libs = make_desktop_bundle_libs(
-            engine_basenames = [(f.path, f.basename) for f in engine_runtime_files],
-            native_basenames = [(lib.path, lib.basename) for lib in native_libs],
-        ),
-    )
-    extra_inputs = []
-    if is_debug and app_info.kernel_dill:
-        extra_inputs.append(app_info.kernel_dill)
-    elif app_info.aot_output:
-        extra_inputs.append(app_info.aot_output)
-
     # Get the runner executable from the runner target.
     # lint-allow: depset-flatten the runner target's own outputs
     runner_files = ctx.attr.runner[DefaultInfo].files.to_list()
@@ -713,18 +690,40 @@ def _flutter_linux_bundle_impl(ctx):
     if not runner_binary:
         fail("No runner binary found in runner target.")
 
-    copies.append({"src": runner_binary.path, "dst": app_name})
-
-    config = {
-        "output_dir": bundle_dir.path,
-        "copies": copies,
-        "copy_dirs": [
-            {"src": flutter_assets.path, "dst": "data/flutter_assets"},
-        ] + [{"src": d.path, "dst": "lib"} for d in code_asset_dirs],
-    }
+    # Build the bundle config JSON for the Dart bundler tool. Both
+    # `native_libs` (the legacy FFI cc_library outputs) and the libraries of
+    # the code-asset bundle directory land at `lib/<basename>` next to
+    # `libapp.so`, where the manifest names them.
+    assembled = assemble_desktop_bundle_config(
+        ctx = ctx,
+        bundle_dir = bundle_dir,
+        artifacts = make_desktop_bundle_artifacts(
+            is_debug = is_debug,
+            kernel_dill_path = app_info.kernel_dill.path if app_info.kernel_dill else None,
+            aot_output_path = app_info.aot_output.path if app_info.aot_output else None,
+            aot_dst = "lib/libapp.so",
+            icu_data_path = icu_data.path,
+        ),
+        libs = make_desktop_bundle_libs(
+            engine_basenames = [(f.path, f.basename) for f in engine_runtime_files],
+            native_basenames = [(lib.path, lib.basename) for lib in native_libs],
+        ),
+        flutter_assets = flutter_assets,
+        engine_runtime_files = engine_runtime_files,
+        native_libs = native_libs,
+        code_asset_dirs = code_asset_dirs,
+        runner_binary = runner_binary,
+        runner_dst = app_name,
+        additional_contents = ctx.attr.additional_contents,
+    )
+    extra_inputs = list(assembled.extra_inputs)
+    if is_debug and app_info.kernel_dill:
+        extra_inputs.append(app_info.kernel_dill)
+    elif app_info.aot_output:
+        extra_inputs.append(app_info.aot_output)
 
     config_file = ctx.actions.declare_file(ctx.label.name + "_bundle_config.json")
-    ctx.actions.write(config_file, json.encode(config))
+    ctx.actions.write(config_file, json.encode(assembled.config))
 
     inputs = [config_file, flutter_assets, icu_data, runner_binary] + extra_inputs + native_libs + code_asset_dirs + engine_runtime_files
 
@@ -782,6 +781,11 @@ flutter_linux_bundle_rule = rule(
             ),
             "application_id": attr.string(
                 doc = "GTK application identifier for `FlutterBundleInfo.application_id` (set by `flutter_linux_app`).",
+            ),
+            "additional_contents": attr.label_keyed_string_dict(
+                allow_files = True,
+                default = {},
+                doc = "Extra files, executables, or directory outputs to copy into the bundle, mapping each target label to a bundle-relative destination directory (`\"\"` for the bundle root). Executable bits are preserved and executable targets are marked executable; runfiles of an executable are not copied.",
             ),
             "_bundle_tool": attr.label(
                 default = Label("//flutter/private/tools:bundle_app"),

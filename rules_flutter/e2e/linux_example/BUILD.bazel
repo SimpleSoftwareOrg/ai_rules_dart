@@ -12,6 +12,7 @@ load(
 )
 load(":bundle_info_test.bzl", "linux_bundle_info_test", "linux_bundle_probe")
 load(":debug_kernel.bzl", "debug_kernel")
+load(":extra_dir.bzl", "extra_dir")
 
 exports_files(["pubspec.lock"])
 
@@ -102,8 +103,24 @@ flutter_linux_registrant_gen(
 # registrant, and assembles the bundle automatically.
 # =============================================================================
 
+cc_binary(
+    name = "additional_helper",
+    srcs = ["test/additional_helper.cc"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+extra_dir(
+    name = "extra_notices",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
 flutter_linux_app(
     name = "app",
+    additional_contents = {
+        ":additional_helper": "bin",
+        "test/LICENSE": "data",
+        ":extra_notices": "extras",
+    },
     application = ":app_flutter",
     gtk_app_id = "com.example.linuxexample",
     target_compatible_with = ["@platforms//os:linux"],

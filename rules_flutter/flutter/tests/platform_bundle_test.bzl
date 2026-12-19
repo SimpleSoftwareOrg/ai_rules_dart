@@ -141,6 +141,34 @@ def _no_artifacts_copies_test_impl(ctx):
 
     return unittest.end(env)
 
+def _additional_copies_test_impl(ctx):
+    """additional_copies are appended to compute_desktop_bundle_copies output."""
+    env = unittest.begin(ctx)
+
+    copies = compute_desktop_bundle_copies(
+        artifacts = make_desktop_bundle_artifacts(
+            is_debug = False,
+            kernel_dill_path = None,
+            aot_output_path = "/out/libapp.so",
+            aot_dst = "lib/libapp.so",
+            icu_data_path = "/sdk/icudtl.dat",
+        ),
+        libs = make_desktop_bundle_libs(
+            engine_basenames = [],
+            native_basenames = [],
+        ),
+        additional_copies = [
+            {"src": "/src/LICENSE", "dst": "data/LICENSE"},
+            {"src": "/out/updater", "dst": "bin/updater", "executable": True},
+        ],
+    )
+
+    asserts.equals(env, 4, len(copies))
+    asserts.equals(env, {"src": "/src/LICENSE", "dst": "data/LICENSE"}, copies[2])
+    asserts.equals(env, {"src": "/out/updater", "dst": "bin/updater", "executable": True}, copies[3])
+
+    return unittest.end(env)
+
 # -- Android ABI tables --
 
 def _android_abi_platform_test_impl(ctx):
@@ -514,6 +542,7 @@ _t1_test = unittest.make(_linux_release_copies_test_impl)
 _t2_test = unittest.make(_windows_release_copies_test_impl)
 _t3_test = unittest.make(_windows_debug_copies_test_impl)
 _t4_test = unittest.make(_no_artifacts_copies_test_impl)
+_t5_test = unittest.make(_additional_copies_test_impl)
 _t8_test = unittest.make(_android_abi_platform_test_impl)
 _t9_test = unittest.make(_android_abi_elf_machine_test_impl)
 _t10_test = unittest.make(_android_abi_table_complete_test_impl)
@@ -702,6 +731,7 @@ def platform_bundle_test_suite(name):
         _t2_test,
         _t3_test,
         _t4_test,
+        _t5_test,
         _t8_test,
         _t9_test,
         _t10_test,

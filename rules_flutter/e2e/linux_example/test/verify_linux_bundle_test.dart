@@ -134,6 +134,48 @@ void main() {
   // ICU data.
   check('icudtl.dat', '$bundlePath/data/icudtl.dat', nonEmpty: true);
 
+  // Additional contents: single file, directory with subfolders, and helper.
+  final licensePath = '$bundlePath/data/LICENSE';
+  check('additional license', licensePath, nonEmpty: true);
+  if (File(licensePath).existsSync() &&
+      !File(licensePath).readAsStringSync().contains('Example MIT License')) {
+    stderr.writeln('FAIL: unexpected LICENSE contents at $licensePath');
+    failed = true;
+  }
+
+  final topExtraPath = '$bundlePath/extras/top_extra.txt';
+  final nestedNoticePath = '$bundlePath/extras/notices/third_party.txt';
+  check('additional dir top file', topExtraPath, nonEmpty: true);
+  check('additional dir subfolder file', nestedNoticePath, nonEmpty: true);
+  if (File(nestedNoticePath).existsSync() &&
+      !File(nestedNoticePath)
+          .readAsStringSync()
+          .contains('Third-party notice')) {
+    stderr.writeln('FAIL: unexpected notice contents at $nestedNoticePath');
+    failed = true;
+  }
+
+  final helperPath = '$bundlePath/bin/additional_helper';
+  check('additional cc_binary helper', helperPath, nonEmpty: true);
+  if (File(helperPath).existsSync()) {
+    if ((File(helperPath).statSync().mode & 0x49) == 0) {
+      stderr.writeln('FAIL: helper is not executable: $helperPath');
+      failed = true;
+    } else {
+      final result = Process.runSync(helperPath, const <String>[]);
+      if (result.exitCode != 0 ||
+          !result.stdout.toString().contains('HELPER_OK')) {
+        stderr.writeln(
+          'FAIL: helper failed (exit=${result.exitCode}): '
+          'stdout=${result.stdout}, stderr=${result.stderr}',
+        );
+        failed = true;
+      } else {
+        print('OK: additional_helper runs and prints HELPER_OK');
+      }
+    }
+  }
+
   if (failed) {
     stderr
       ..writeln()

@@ -634,7 +634,114 @@ def make_desktop_bundle_libs(engine_basenames, native_basenames, engine_dst_pref
         native_dst_prefix = native_dst_prefix,
     )
 
-def compute_desktop_bundle_copies(artifacts, libs):
+def _normalize_bundle_dir(raw_dir, label):
+    """Normalizes and validates an `additional_contents` destination directory."""
+    if raw_dir.startswith("/") or raw_dir.startswith("\\"):
+        fail("additional_contents destination %r for %s must be a relative path inside the bundle, not absolute." % (raw_dir, label))
+    if len(raw_dir) >= 2 and raw_dir[1] == ":" and raw_dir[0].isalpha():
+        fail("additional_contents destination %r for %s must be a relative path inside the bundle, not a drive-qualified path." % (raw_dir, label))
+    parts = []
+    for seg in raw_dir.replace("\\", "/").split("/"):
+        if seg == "..":
+            fail("additional_contents destination %r for %s must not contain '..'." % (raw_dir, label))
+        if seg and seg != ".":
+            parts.append(seg)
+    return "/".join(parts)
+
+def expand_desktop_additional_contents(additional_contents):
+    """Expands `additional_contents` targets into file copies, directory copies, and inputs.
+
+    Args:
+        additional_contents: Dict mapping `Target` -> destination directory string (`""` = root).
+
+    Returns:
+        A struct with `copies`, `copy_dirs`, `inputs`, `copy_labels`, and `dir_labels`.
+    """
+    copies = []
+    copy_dirs = []
+    inputs = []
+    copy_labels = []
+    dir_labels = []
+    for target, raw_dir in additional_contents.items():
+        clean_dir = _normalize_bundle_dir(raw_dir, target.label)
+        info = target[DefaultInfo]
+        files_to_run = getattr(info, "files_to_run", None)
+        exe = files_to_run.executable if files_to_run else None
+        if exe != None:
+            files = [exe]
+            is_exe = True
+        else:
+            # lint-allow: depset-flatten terminal: additional_contents target outputs
+            files = info.files.to_list()
+            is_exe = False
+        label_str = str(target.label)
+        for f in files:
+            inputs.append(f)
+            if f.is_directory:
+                dst_dir = clean_dir if clean_dir else "."
+                copy_dirs.append({"src": f.path, "dst": dst_dir, "label": label_str})
+                dir_labels.append((dst_dir, label_str))
+            else:
+                dst = (clean_dir + "/" + f.basename) if clean_dir else f.basename
+                entry = {"src": f.path, "dst": dst}
+                if is_exe:
+                    entry["executable"] = True
+                copies.append(entry)
+                copy_labels.append((dst, label_str, f.path))
+    return struct(
+        copies = copies,
+        copy_dirs = copy_dirs,
+        inputs = inputs,
+        copy_labels = copy_labels,
+        dir_labels = dir_labels,
+    )
+
+def check_desktop_bundle_conflicts(rule_copy_entries, rule_copy_dirs, extra, case_insensitive = False):
+    """Fails analysis if two files (or a file and directory dst) collide in the bundle.
+
+    Args:
+        rule_copy_entries: List of `(dst, label_str, src_path)` tuples for rule files.
+        rule_copy_dirs: List of `(dst, label_str)` tuples for rule `copy_dirs`.
+        extra: Struct from `expand_desktop_additional_contents`.
+        case_insensitive: True on Windows, where bundle paths are case-insensitive.
+
+    Returns:
+        Dict mapping `dst` -> `label_str` for runtime conflict reporting in `bundle_app`.
+    """
+    seen_files = {}
+    labels_by_dst = {}
+    for dst, label_str, src_path in rule_copy_entries:
+        key = dst.lower() if case_insensitive else dst
+        prev = seen_files.get(key)
+        if prev != None:
+            prev_dst, prev_label, prev_src = prev
+            if prev_src == src_path and prev_dst == dst:
+                continue
+            fail("Bundle path conflict at %r: %s and %s both map to it." % (dst, prev_label, label_str))
+        seen_files[key] = (dst, label_str, src_path)
+        labels_by_dst[dst] = label_str
+
+    for dst, label_str, _src_path in extra.copy_labels:
+        key = dst.lower() if case_insensitive else dst
+        prev = seen_files.get(key)
+        if prev != None:
+            _, prev_label, _ = prev
+            fail("Bundle path conflict at %r: %s and %s both map to it." % (dst, prev_label, label_str))
+        seen_files[key] = (dst, label_str, _src_path)
+        labels_by_dst[dst] = label_str
+
+    for dst, label_str in list(rule_copy_dirs) + list(extra.dir_labels):
+        if dst == ".":
+            continue
+        key = dst.lower() if case_insensitive else dst
+        prev = seen_files.get(key)
+        if prev != None:
+            _, prev_label, _ = prev
+            fail("Bundle path conflict at %r: %s and %s both map to it." % (dst, prev_label, label_str))
+
+    return labels_by_dst
+
+def compute_desktop_bundle_copies(artifacts, libs, additional_copies = ()):
     """Compute the file-copy list for a desktop Flutter bundle.
 
     Builds the list of {"src": ..., "dst": ...} dicts that the Dart bundler
@@ -643,6 +750,7 @@ def compute_desktop_bundle_copies(artifacts, libs):
     Args:
         artifacts: The app build outputs, from `make_desktop_bundle_artifacts`.
         libs: The engine and native libraries, from `make_desktop_bundle_libs`.
+        additional_copies: Optional extra copy dicts from `additional_contents`.
 
     Returns:
         List of {"src": ..., "dst": ...} dicts.
@@ -658,8 +766,95 @@ def compute_desktop_bundle_copies(artifacts, libs):
 
     copies.extend([{"src": p, "dst": libs.engine_dst_prefix + b} for p, b in libs.engine_basenames])
     copies.extend([{"src": p, "dst": libs.native_dst_prefix + b} for p, b in libs.native_basenames])
+    copies.extend(additional_copies)
 
     return copies
+
+def assemble_desktop_bundle_config(
+        ctx,
+        bundle_dir,
+        artifacts,
+        libs,
+        flutter_assets,
+        engine_runtime_files,
+        native_libs,
+        code_asset_dirs,
+        runner_binary,
+        runner_dst,
+        additional_contents,
+        case_insensitive = False):
+    """Builds the `bundle_app` config dict and extra inputs for Linux/Windows bundles.
+
+    Expands `additional_contents`, checks analysis-time bundle path conflicts
+    across all rule files and `additional_contents`, and returns the JSON-ready
+    config dict together with the extra input files for the bundler action.
+
+    Args:
+        ctx: Rule context of the bundle rule.
+        bundle_dir: Declared output directory File for the bundle.
+        artifacts: Struct from `make_desktop_bundle_artifacts`.
+        libs: Struct from `make_desktop_bundle_libs`.
+        flutter_assets: Directory File of compiled Flutter assets.
+        engine_runtime_files: List of runtime engine shared libraries.
+        native_libs: List of native plugin/FFI library Files.
+        code_asset_dirs: List of bundled native-assets directory Files.
+        runner_binary: The desktop runner executable File.
+        runner_dst: Destination path inside the bundle for the runner binary.
+        additional_contents: `ctx.attr.additional_contents` label-to-dir dict.
+        case_insensitive: True on Windows, where bundle paths are case-insensitive.
+
+    Returns:
+        A struct with `config` (dict) and `extra_inputs` (list of Files).
+    """
+    extra = expand_desktop_additional_contents(additional_contents)
+    copies = compute_desktop_bundle_copies(
+        artifacts = artifacts,
+        libs = libs,
+        additional_copies = extra.copies,
+    )
+    copies.append({"src": runner_binary.path, "dst": runner_dst})
+
+    app_label = str(ctx.attr.application.label)
+    rule_copy_entries = [("data/icudtl.dat", app_label, artifacts.icu_data_path)]
+    if artifacts.is_debug and artifacts.kernel_dill_path:
+        rule_copy_entries.append(("data/flutter_assets/kernel_blob.bin", app_label, artifacts.kernel_dill_path))
+    elif artifacts.aot_output_path:
+        rule_copy_entries.append((artifacts.aot_dst, app_label, artifacts.aot_output_path))
+    for f in engine_runtime_files:
+        rule_copy_entries.append((libs.engine_dst_prefix + f.basename, str(f.owner) if f.owner else app_label, f.path))
+    for lib in native_libs:
+        rule_copy_entries.append((libs.native_dst_prefix + lib.basename, str(lib.owner) if lib.owner else app_label, lib.path))
+    rule_copy_entries.append((runner_dst, str(ctx.attr.runner.label), runner_binary.path))
+
+    code_asset_dst = libs.native_dst_prefix.rstrip("/") or "."
+    rule_copy_dirs = [("data/flutter_assets", app_label)] + [(code_asset_dst, app_label) for _ in code_asset_dirs]
+    labels_by_dst = check_desktop_bundle_conflicts(
+        rule_copy_entries,
+        rule_copy_dirs,
+        extra,
+        case_insensitive = case_insensitive,
+    )
+
+    copy_dirs = [
+        {"src": flutter_assets.path, "dst": "data/flutter_assets", "label": app_label},
+    ] + [
+        {"src": d.path, "dst": code_asset_dst, "label": app_label}
+        for d in code_asset_dirs
+    ] + extra.copy_dirs
+
+    config = {
+        "output_dir": bundle_dir.path,
+        "copies": copies,
+        "copy_dirs": copy_dirs,
+        "labels": labels_by_dst,
+    }
+    if case_insensitive:
+        config["case_insensitive"] = True
+
+    return struct(
+        config = config,
+        extra_inputs = extra.inputs,
+    )
 
 # Android ABIs with AOT cross-compilation support. Single source of truth
 # mapping each ABI to the Bazel platform Android rules transition to and the
