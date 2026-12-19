@@ -176,7 +176,7 @@ The settings struct `flutter_apple_plugin_objc_library` takes.
 ```starlark
 load("@rules_flutter//flutter:macos.bzl", "flutter_macos_app")
 
-flutter_macos_app(name, application, bundle_id, app_name = None, minimum_os_version = None, info_plist = None, info_plist_values = {}, info_plist_value_files = {}, development_language = "en", version = None, additional_contents = {}, entitlements = None, additional_entitlements = [], app_icons = None, accent_color = None, runner_resources = None, resources = [], runner_deps = [], runner_provided_plugins = [], srcs = None, engine = None, menu_xib = None, allow_non_macho = [], backend = "rules_apple", **kwargs)
+flutter_macos_app(name, application, bundle_id, app_name = None, minimum_os_version = None, info_plist = None, info_plist_values = {}, info_plist_value_files = {}, development_language = "en", version = None, additional_contents = {}, entitlements = None, additional_entitlements = [], app_icons = None, accent_color = None, runner_resources = None, resources = [], runner_deps = [], exclude_plugins = [], runner_provided_plugins = [], srcs = None, engine = None, menu_xib = None, allow_non_macho = [], backend = "rules_apple", **kwargs)
 ```
 
 Builds a Flutter macOS .app bundle from a flutter_application target.
@@ -232,6 +232,7 @@ the selection wholesale.
 | `runner_resources` | No | `None` | The Runner files Xcode copies into the app besides code, plists and the asset catalog. `None` (the default) takes what `macos/Runner` has of `*.lproj/*.strings`, `*.lproj/*.stringsdict`, `*.xcstrings`, `PrivacyInfo.xcprivacy` and `GoogleService-Info.plist`, and warns at load time about other files in a `*.lproj` folder or another sub folder (not the asset catalog, `AppIcon.icon` or `.xcconfig` files). A list takes exactly those files (`[]`: none), such as one `GoogleService-Info.plist` per flavor. `.lproj` folders stay folders; the other files go to the app's `Contents/Resources`. A discovered file is left out when a string in `resources` names a file for the same place in the bundle (the same name, in the same `.lproj` folder), with a warning, so an older BUILD file that lists `ios/config/prod/GoogleService-Info.plist` keeps working. The macro cannot see the files behind a label or a `select()` in `resources`: the same file twice is bundled once, two different files for one place fail the build in rules_apple ("Multiple files would be placed at ..."); set `runner_resources = []` then. |
 | `resources` | No | `[]` | Extra resources. MainMenu.xib is wired separately, through the runner library, so that ibtool resolves its Swift classes against the runner's module. Resources passed here are compiled against the app target's name instead, which is not a module any target produces — so a XIB listed here cannot reference the runner's Swift classes (an `@objc` class name works regardless). |
 | `runner_deps` | No | `[]` | Extra `swift_library` labels to link into the runner, so the runner's sources can `import` them and the binary carries their code. Added to the generated `__<name>_runner` library's `deps`; `deps` itself is the macro's and cannot be passed through **kwargs. For App Intents, pass the library here *and* to rules_apple's `app_intents` (which passes through **kwargs): `app_intents` only extracts the metadata, it does not link. |
+| `exclude_plugins` | No | `[]` | Implementing package names to leave out of the app: their native libraries are not compiled, not linked, and not registered. A name that is not a native macOS plugin of the application is an error, listing the valid names. |
 | `runner_provided_plugins` | No | `[]` | Pub package names of plugins whose native code the runner provides itself, in `runner_deps`. Their Apple plugin libraries from the pub hub are neither built nor linked; the registrant still registers them. A name that is no macOS plugin library of the application is an error, listing the valid names. |
 | `srcs` | No | `None` | Override conventional `macos/Runner/*.swift` runner sources. |
 | `engine` | No | `None` | Override default macOS engine target. |
@@ -447,7 +448,7 @@ Forwards keyword arguments to `flutter_macos_privacy_manifests`.
 ```starlark
 load("@rules_flutter//flutter:macos.bzl", "flutter_macos_registrant_gen")
 
-flutter_macos_registrant_gen(name, **kwargs)
+flutter_macos_registrant_gen(name, exclude_plugins = [], **kwargs)
 ```
 
 Generates the macOS GeneratedPluginRegistrant. See `flutter_macos_registrant`.
@@ -457,6 +458,7 @@ Generates the macOS GeneratedPluginRegistrant. See `flutter_macos_registrant`.
 | Parameter | Required | Default | Description |
 | --- | --- | --- | --- |
 | `name` | Yes | — | Name of the target that holds the generated macOS `GeneratedPluginRegistrant` sources. |
+| `exclude_plugins` | No | `[]` | Implementing package names to leave out of the registrant. A name that is not a native macOS plugin of the application is an error, listing the valid names. |
 | `**kwargs` | No | — | Forwarded to the underlying rule. `tags` defaults to `["manual"]` — build via the consuming `macos_application`. |
 
 ### Attributes forwarded via `**kwargs`
@@ -474,7 +476,7 @@ Forwards keyword arguments to `flutter_macos_registrant`.
 ```starlark
 load("@rules_flutter//flutter:macos.bzl", "flutter_macos_runner_lib_gen")
 
-flutter_macos_runner_lib_gen(name, registrant, engine, application = None, module_name = "Runner", backend = "rules_apple", runner_provided_plugins = [], **kwargs)
+flutter_macos_runner_lib_gen(name, registrant, engine, application = None, module_name = "Runner", backend = "rules_apple", exclude_plugins = [], runner_provided_plugins = [], **kwargs)
 ```
 
 Generates a swift_library for the default macOS runner.
@@ -498,6 +500,7 @@ linker pulls in each transitive plugin's static archive.
 | `application` | No | `None` | A flutter_application target. Required to wire pub plugins' macOS Swift modules + link inputs into the runner; optional only for legacy Tier-2 setups with no native plugins. |
 | `module_name` | No | `"Runner"` | Swift module name (default "Runner"). |
 | `backend` | No | `"rules_apple"` | Apple bundling backend: `"rules_apple"`, the default and the only one. `"xtool"` was removed in 1.0.0 and fails at analysis. |
+| `exclude_plugins` | No | `[]` | Implementing package names of plugins excluded from the app: the aggregator leaves their Apple plugin libraries out, so nothing builds or links them. |
 | `runner_provided_plugins` | No | `[]` | Pub package names of plugins whose native code the runner provides itself: the aggregator leaves their Apple plugin libraries out, so nothing builds or links them. |
 | `**kwargs` | No | — | Additional arguments passed to swift_library. |
 

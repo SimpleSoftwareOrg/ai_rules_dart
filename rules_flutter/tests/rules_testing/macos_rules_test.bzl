@@ -183,6 +183,58 @@ def _macos_runner_lib_gen_test(name):
         expect_failure = True,
     )
 
+def _macos_registrant_exclude_plugins_test_impl(env, target):
+    env.expect.that_target(target).has_provider(DefaultInfo)
+    expect_default_outputs(env, target, [target.label.name + "_native_plugin_registrant.swift"])
+    expect_action(env, target, "FileWrite")
+
+def _macos_registrant_exclude_plugins_test(name):
+    fake_application(
+        name = name + "_app",
+        debug = False,
+        plugin_name = "test_plugin",
+        plugin_class = "TestPlugin",
+        tags = ["manual"],
+    )
+    flutter_macos_registrant_gen(
+        name = name + "_subject",
+        application = name + "_app",
+        exclude_plugins = ["test_plugin"],
+        tags = ["manual"],
+    )
+    analysis_test(
+        name = name,
+        impl = _macos_registrant_exclude_plugins_test_impl,
+        target = name + "_subject",
+        config_settings = _MACOS_CONFIG,
+    )
+
+def _macos_registrant_exclude_unknown_fails_test_impl(env, target):
+    for expected in ["exclude_plugins", "implementing packages", "typo_plugin", "test_plugin"]:
+        env.expect.that_target(target).failures().contains_predicate(matching.str_matches("*%s*" % expected))
+
+def _macos_registrant_exclude_unknown_fails_test(name):
+    fake_application(
+        name = name + "_app",
+        debug = False,
+        plugin_name = "test_plugin",
+        plugin_class = "TestPlugin",
+        tags = ["manual"],
+    )
+    flutter_macos_registrant_gen(
+        name = name + "_subject",
+        application = name + "_app",
+        exclude_plugins = ["typo_plugin"],
+        tags = ["manual"],
+    )
+    analysis_test(
+        name = name,
+        impl = _macos_registrant_exclude_unknown_fails_test_impl,
+        target = name + "_subject",
+        config_settings = _MACOS_CONFIG,
+        expect_failure = True,
+    )
+
 def macos_rules_test_suite(name):
     """Direct analysis tests for macOS rules.
 
@@ -198,6 +250,8 @@ def macos_rules_test_suite(name):
             _macos_menu_xib_gen_test,
             _macos_native_libs_gen_test,
             _macos_registrant_gen_test,
+            _macos_registrant_exclude_plugins_test,
+            _macos_registrant_exclude_unknown_fails_test,
             _macos_runner_lib_gen_test,
         ],
     )

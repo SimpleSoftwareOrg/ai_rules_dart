@@ -10,7 +10,12 @@ visibility(["//flutter/..."])
 
 def _flutter_linux_registrant_impl(ctx):
     plugins = ctx.attr.application[FlutterApplicationInfo].plugins
-    registrant = generate_native_plugin_registrant(ctx, plugins, "linux")
+    registrant = generate_native_plugin_registrant(
+        ctx,
+        plugins,
+        "linux",
+        exclude_plugins = ctx.attr.exclude_plugins,
+    )
     header = generate_native_plugin_registrant_header(ctx, "linux")
     files = [registrant]
     if header:
@@ -24,6 +29,9 @@ flutter_linux_registrant = rule(
             doc = "A flutter_application target providing FlutterApplicationInfo with plugin metadata.",
             mandatory = True,
             providers = [FlutterApplicationInfo],
+        ),
+        "exclude_plugins": attr.string_list(
+            doc = "Implementing package names to leave out of the registrant. A name that is not a native Linux plugin of the application is an error, listing the valid names.",
         ),
     },
     doc = "Generates the C++ native plugin registrant (.cc and .h) for Linux.",

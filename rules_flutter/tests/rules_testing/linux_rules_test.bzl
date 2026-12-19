@@ -5,6 +5,7 @@ load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("@rules_testing//lib:analysis_test.bzl", "analysis_test", "test_suite")
 load("@rules_testing//lib:truth.bzl", "matching")
 load("@rules_testing//lib:util.bzl", "TestingAspectInfo")
+load("//flutter:defs.bzl", "flutter_application")
 load(
     "//flutter:linux.bzl",
     "flutter_linux_app",
@@ -24,6 +25,11 @@ visibility(["//tests/..."])
 # takes libflutter_linux_gtk.so from the toolchain the target platform
 # resolves, and on a macOS host that is the macOS engine.
 _LINUX_CONFIG = {
+    "//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64")),
+}
+
+_LINUX_DBG_CONFIG = {
+    "//command_line_option:compilation_mode": "dbg",
     "//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64")),
 }
 
@@ -494,6 +500,94 @@ def _linux_app_executable_test(name):
         config_settings = _LINUX_CONFIG,
     )
 
+def _linux_app_exclude_plugins_test_impl(env, target):
+    env.expect.that_target(target).has_provider(DefaultInfo)
+    expect_action(env, target, "FlutterLinuxBundle")
+
+def _linux_app_exclude_plugins_test(name):
+    write_file(
+        name = name + "_main_dart",
+        out = name + "_main.dart",
+        content = ["void main() {}"],
+        tags = ["manual"],
+    )
+    flutter_application(
+        name = name + "_app",
+        main = ":" + name + "_main_dart",
+        package_name = "linux_excl_app",
+        deps = ["//flutter/tests/linux_plugin_fixture/plugin:excl_linux_plugin"],
+        tags = ["manual"],
+    )
+    flutter_linux_app(
+        name = name + "_subject",
+        application = ":" + name + "_app",
+        exclude_plugins = ["excl_linux_pkg"],
+        tags = ["manual"],
+    )
+    analysis_test(
+        name = name,
+        impl = _linux_app_exclude_plugins_test_impl,
+        target = name + "_subject",
+        config_settings = _LINUX_DBG_CONFIG,
+    )
+
+def _linux_app_exclude_plugins_conflict_test_impl(env, target):
+    env.expect.that_target(target).failures().contains_predicate(matching.str_matches("*generated_registrant*"))
+    env.expect.that_target(target).failures().contains_predicate(matching.str_matches("*exclude_plugins*"))
+
+def _linux_app_exclude_plugins_conflict_test(name):
+    fake_application(
+        name = name + "_app",
+        debug = False,
+        tags = ["manual"],
+    )
+    flutter_linux_app(
+        name = name + "_subject",
+        application = ":" + name + "_app",
+        generated_registrant = False,
+        exclude_plugins = ["sample_plugin"],
+        tags = ["manual"],
+    )
+    analysis_test(
+        name = name,
+        impl = _linux_app_exclude_plugins_conflict_test_impl,
+        target = name + "_subject",
+        config_settings = _LINUX_CONFIG,
+        expect_failure = True,
+    )
+
+def _linux_registrant_exclude_unknown_fails_test_impl(env, target):
+    for expected in ["exclude_plugins", "implementing packages", "unknown_plugin", "full_linux_plugin"]:
+        env.expect.that_target(target).failures().contains_predicate(matching.str_matches("*%s*" % expected))
+
+def _linux_registrant_exclude_unknown_fails_test(name):
+    write_file(
+        name = name + "_main_dart",
+        out = name + "_main.dart",
+        content = ["void main() {}"],
+        tags = ["manual"],
+    )
+    flutter_application(
+        name = name + "_app",
+        main = ":" + name + "_main_dart",
+        package_name = "linux_typo_app",
+        deps = ["//flutter/tests/linux_plugin_fixture/plugin:full_linux_plugin"],
+        tags = ["manual"],
+    )
+    flutter_linux_registrant_gen(
+        name = name + "_subject",
+        application = ":" + name + "_app",
+        exclude_plugins = ["unknown_plugin"],
+        tags = ["manual"],
+    )
+    analysis_test(
+        name = name,
+        impl = _linux_registrant_exclude_unknown_fails_test_impl,
+        target = name + "_subject",
+        config_settings = _LINUX_DBG_CONFIG,
+        expect_failure = True,
+    )
+
 def linux_rules_test_suite(name):
     """Direct analysis tests for Linux rules.
 
@@ -513,5 +607,8 @@ def linux_rules_test_suite(name):
             _linux_app_executable_test,
             _linux_apps_share_app_name_test,
             _linux_runner_x11_include_test,
+            _linux_app_exclude_plugins_test,
+            _linux_app_exclude_plugins_conflict_test,
+            _linux_registrant_exclude_unknown_fails_test,
         ],
     )
