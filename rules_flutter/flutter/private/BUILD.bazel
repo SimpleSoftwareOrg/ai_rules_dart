@@ -702,7 +702,6 @@ bzl_library(
         ":flutter_defines_files",
         ":flutter_info",
         ":flutter_integration_test_ios",
-        ":flutter_kernel_module",
         ":layering_check",
         ":plugin_registrant",
         "@rules_dart//dart:providers",
@@ -723,7 +722,6 @@ bzl_library(
         ":flutter_integration_test_common",
         ":flutter_integration_test_ios",
         ":flutter_integration_web_bundle",
-        ":flutter_kernel_module",
         ":flutter_web_compile",
         ":layering_check",
         ":plugin_registrant",
@@ -731,7 +729,6 @@ bzl_library(
         ":web_stubs",
         "@rules_dart//dart:providers",
         "@rules_dart//dart:utils",
-        "@rules_dart//dart/internal:utils",
     ],
 )
 
@@ -1655,7 +1652,6 @@ bzl_library(
         ":common",
         ":flutter_bundle",
         ":flutter_info",
-        ":flutter_kernel_module",
         ":flutter_library",
         ":flutter_web_compile",
         ":layering_check",

@@ -24,7 +24,7 @@ load("@rules_dart//dart:providers.bzl", "DartInfo")
 load("@rules_dart//dart:utils.bzl", "collect_packages", "collect_transitive_srcs", "derive_lib_root", "generate_package_config")
 
 # buildifier: disable=bzl-visibility
-load("@rules_dart//dart/internal:utils.bzl", "MODULAR_KERNEL_TOOLCHAINS", "colocate_packages", "dart_analyzable_info_with_package", "dart_package_identity")
+load("@rules_dart//dart/internal:utils.bzl", "colocate_packages", "dart_analyzable_info_with_package", "dart_package_identity")
 load("//flutter:providers.bzl", "FlutterNativeLibraryInfo", "FlutterWebInfo")
 load(
     "//flutter/private:app_entrypoint.bzl",
@@ -46,7 +46,6 @@ load(
 )
 load("//flutter/private:flutter_bundle.bzl", "APP_VERSION_FLAG_ATTRS", "BUNDLE_ATTRS", "app_version", "app_version_outputs", write_web_bundle = "flutter_web_bundle")
 load("//flutter/private:flutter_info.bzl", "collect_flutter_plugin_deps", "flutter_info_forward_aspect")
-load("//flutter/private:flutter_kernel_module.bzl", "MODULAR_KERNEL_ATTRS", "flutter_kernel_module_aspect")
 load(
     "//flutter/private:flutter_web_compile.bzl",
     "flutter_dart2js_action",
@@ -61,7 +60,7 @@ load(
     "web_compile_tool_inputs",
     "web_sdk_files_for_dart2js",
 )
-load("//flutter/private:layering_check.bzl", "LAYERING_CHECK_ASPECT", "LAYERING_CHECK_ATTRS", "layering_output_groups", "layering_toolchains")
+load("//flutter/private:layering_check.bzl", "LAYERING_CHECK_ASPECT", "LAYERING_CHECK_ATTRS", "LAYERING_CHECK_TOOLCHAINS", "layering_output_groups")
 load("//flutter/private:plugin_registrant.bzl", "WEB_NOOP_REGISTRANT", "generate_dart_plugin_registrant")
 load(
     "//flutter/private:validation.bzl",
@@ -74,7 +73,6 @@ load(
 load(
     "//flutter/private:web_stubs.bzl",
     "make_web_plugins_stub_content",
-    "make_web_ui_web_stub_content",
     "make_web_wrapper_main_content",
 )
 
@@ -206,10 +204,6 @@ def _web_write_wrapper(ctx, packages, all_srcs, lib_root, registrant):
       A struct with `config_file`, `all_srcs` and `entrypoint`.
     """
     config_file = records_package_config(ctx, packages)
-    all_srcs = all_srcs + [ctx.file.main]
-
-    ui_web_stub = ctx.actions.declare_file(ctx.label.name + "_ui_web_stub.dart")
-    ctx.actions.write(ui_web_stub, make_web_ui_web_stub_content())
 
     # An app without a web plugin imports the tool's no-op registrant, as
     # `flutter build web` always imports one.
@@ -232,11 +226,10 @@ def _web_write_wrapper(ctx, packages, all_srcs, lib_root, registrant):
             wrapper_depth,
         ),
         registrant.basename,
-        ui_web_stub_import = ui_web_stub.basename,
     )
     ctx.actions.write(wrapper, wrapper_content)
     entrypoint = wrapper
-    all_srcs = all_srcs + [ctx.file.main, wrapper, ui_web_stub, registrant]
+    all_srcs = all_srcs + [ctx.file.main, wrapper, registrant]
     return struct(
         config_file = config_file,
         all_srcs = all_srcs,
@@ -705,9 +698,9 @@ _WEB_APPLICATION_ATTRS = KERNEL_COMPILE_ATTRS | {
 _WEB_APPLICATION_ATTRS["deps"] = attr.label_list(
     doc = FLUTTER_DEPS_DOC,
     providers = [DartInfo],
-    aspects = [flutter_kernel_module_aspect, LAYERING_CHECK_ASPECT, flutter_info_forward_aspect],
+    aspects = [LAYERING_CHECK_ASPECT, flutter_info_forward_aspect],
 )
-_WEB_APPLICATION_ATTRS.update(MODULAR_KERNEL_ATTRS | LAYERING_CHECK_ATTRS | BUNDLE_ATTRS | APP_VERSION_FLAG_ATTRS)
+_WEB_APPLICATION_ATTRS.update(LAYERING_CHECK_ATTRS | BUNDLE_ATTRS | APP_VERSION_FLAG_ATTRS)
 _WEB_APPLICATION_ATTRS["default_flavor"] = attr.string(
     default = "",
     doc = "The `default-flavor` of the project's `pubspec.yaml`: defines " +
@@ -1005,6 +998,6 @@ build knows which served file is a native module.
         config_common.toolchain_type("@rules_flutter//flutter/private:font_subset_toolchain_type", mandatory = False),
         # The Material icons, and the fallback font a local CanvasKit bundles.
         config_common.toolchain_type("@rules_flutter//flutter/private:material_icons_toolchain_type", mandatory = False),
-    ] + COPY_TO_DIRECTORY_TOOLCHAINS + layering_toolchains(MODULAR_KERNEL_TOOLCHAINS) + MODULAR_KERNEL_TOOLCHAINS,
+    ] + COPY_TO_DIRECTORY_TOOLCHAINS + LAYERING_CHECK_TOOLCHAINS,
     doc = "Builds a Flutter web application (WASM or JS) with all deployment artifacts.",
 )

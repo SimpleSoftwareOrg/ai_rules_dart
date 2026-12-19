@@ -17,12 +17,6 @@ load(
     "derive_lib_root",
     "runfiles_path",
 )
-
-# buildifier: disable=bzl-visibility
-load(
-    "@rules_dart//dart/internal:utils.bzl",
-    "MODULAR_KERNEL_TOOLCHAINS",
-)
 load(
     "//flutter/private:app_entrypoint.bzl",
     "app_scheme_rel_path",
@@ -66,7 +60,6 @@ load(
     "MANIFEST_JSON_TEMPLATE",
     "wasm_build",
 )
-load("//flutter/private:flutter_kernel_module.bzl", "flutter_kernel_module_aspect")
 load(
     "//flutter/private:flutter_web_compile.bzl",
     "flutter_dart2js_action",
@@ -77,7 +70,7 @@ load(
     "web_compile_tool_inputs",
     "web_sdk_files_for_dart2js",
 )
-load("//flutter/private:layering_check.bzl", "LAYERING_CHECK_ASPECT")
+load("//flutter/private:layering_check.bzl", "LAYERING_CHECK_ASPECT", "LAYERING_CHECK_TOOLCHAINS")
 load(
     "//flutter/private:plugin_registrant.bzl",
     "generate_dart_plugin_registrant",
@@ -409,7 +402,7 @@ _INTEGRATION_TEST_ATTRS = dict(COMMON_INTEGRATION_TEST_ATTRS)
 _INTEGRATION_TEST_ATTRS["deps"] = attr.label_list(
     doc = FLUTTER_DEPS_DOC,
     providers = [DartInfo],
-    aspects = [flutter_kernel_module_aspect, LAYERING_CHECK_ASPECT, flutter_info_forward_aspect],
+    aspects = [LAYERING_CHECK_ASPECT, flutter_info_forward_aspect],
 )
 _INTEGRATION_TEST_ATTRS["compiler"] = attr.string(
     doc = "Web compiler: 'dart2js' (default) or 'dart2wasm'.",
@@ -527,7 +520,7 @@ _flutter_integration_test = rule(
             "@rules_flutter//flutter/private:material_icons_toolchain_type",
             mandatory = False,
         ),
-    ] + COPY_TO_DIRECTORY_TOOLCHAINS + MODULAR_KERNEL_TOOLCHAINS,
+    ] + COPY_TO_DIRECTORY_TOOLCHAINS + LAYERING_CHECK_TOOLCHAINS,
     doc = "Compiles a Flutter app with an in-app integration test and runs it on the web platform.",
 )
 
