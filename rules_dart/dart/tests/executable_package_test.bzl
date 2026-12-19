@@ -182,6 +182,17 @@ executable_package_clean_closure_test = analysistest.make(
     },
 )
 
+def _request_argv(actions, action):
+    """The request of a module compile: its `argv`, followed by the lines of its `--closure-file`."""
+    argv = action.argv
+    if "--closure-file" not in argv:
+        return argv
+    path = argv[argv.index("--closure-file") + 1]
+    for a in actions:
+        if a.content != None and [f for f in a.outputs.to_list() if f.path == path]:
+            return argv + a.content.split("\n")
+    fail("no action writes %s" % path)
+
 def _stated_package_actions_test_impl(ctx):
     env = analysistest.begin(ctx)
     target = analysistest.target_under_test(env)
@@ -211,8 +222,10 @@ def _stated_package_actions_test_impl(ctx):
                     records[0],
                     "own stated package record must appear first in DartKernel --record args",
                 )
+            full_argv = _request_argv(actions, kernel_actions[0])
+            full_records = [full_argv[i + 1] for i in range(len(full_argv) - 1) if full_argv[i] == "--record"]
             for want in ctx.attr.expected_dep_records:
-                asserts.true(env, want in records, "expected %s in DartKernel --record args: %s" % (want, records))
+                asserts.true(env, want in full_records, "expected %s in DartKernel --record args: %s" % (want, full_records))
     if ctx.attr.expect_package_roots_line:
         root_actions = [
             a

@@ -22,6 +22,17 @@ def _chain_modular_test_impl(ctx):
 
 _chain_modular_test = analysistest.make(_chain_modular_test_impl)
 
+def _request_argv(actions, action):
+    """The request of a module compile: its `argv`, followed by the lines of its `--closure-file`, which the worker reads in place."""
+    argv = action.argv
+    if "--closure-file" not in argv:
+        return argv
+    path = argv[argv.index("--closure-file") + 1]
+    for a in actions:
+        if a.content != None and [f for f in a.outputs.to_list() if f.path == path]:
+            return argv + a.content.split("\n")
+    fail("no action writes %s" % path)
+
 def _chain_no_config_action_test_impl(ctx):
     env = analysistest.begin(ctx)
     actions = analysistest.target_actions(env)
@@ -29,13 +40,16 @@ def _chain_no_config_action_test_impl(ctx):
     asserts.equals(env, 0, len(config_actions), "no process per library writes the package config")
     kernel_actions = [a for a in actions if a.mnemonic == "DartKernel"]
     asserts.equals(env, 1, len(kernel_actions), "the library registers one module action")
-    argv = kernel_actions[0].argv
+    argv = _request_argv(actions, kernel_actions[0])
     records = [argv[i + 1] for i in range(len(argv) - 1) if argv[i] == "--record"]
     names = [r.split("|")[0] for r in records]
     for want in ctx.attr.want_packages:
         asserts.true(env, want in names, "the module worker request names package %s (got %s)" % (want, names))
     for forbid in ctx.attr.forbid_packages:
         asserts.false(env, forbid in names, "the module worker request omits transitive package %s (got %s)" % (forbid, names))
+    if "--closure-file" in kernel_actions[0].argv:
+        argv_names = [kernel_actions[0].argv[i + 1].split("|")[0] for i in range(len(kernel_actions[0].argv) - 1) if kernel_actions[0].argv[i] == "--record"]
+        asserts.equals(env, [ctx.attr.want_packages[0]], argv_names, "only own package record stays in action argv")
     asserts.true(env, "--packages-file" in argv, "the module worker request names the config it writes")
     outputs = [f.basename for f in kernel_actions[0].outputs.to_list()]
     asserts.true(

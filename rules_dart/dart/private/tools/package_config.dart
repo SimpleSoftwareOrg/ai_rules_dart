@@ -29,6 +29,14 @@ import 'dart:io';
 /// its `--packages-file` names from them.
 const _recordFlag = '--record';
 
+/// A file of the arguments that grow with the closure: its records and
+/// dependency outlines (`--input-kmod`). Kept in the caller's argument list so
+/// `module_compiler` can read its outlines and mark it unused.
+const _closureFlag = '--closure-file';
+
+/// An outline directory in `--closure-file` (skipped when collecting records).
+const _inputKmodFlag = '--input-kmod';
+
 /// The worker request's package config path.
 const _packagesFlag = '--packages-file';
 
@@ -90,9 +98,28 @@ String buildPackageConfig(List<PackageRecord> records, String scheme) {
       '${entries.join(',\n')}\n  ]\n}\n';
 }
 
-/// Removes the `--record` arguments from [args] and, when there were
-/// any, writes the `--packages-file` they describe, under the
-/// `--multi-root-scheme` the same request names.
+/// Collects `--record` entries from a `--closure-file` at [path] into [records],
+/// skipping `--input-kmod` entries and blank lines.
+void _readClosureRecords(String path, List<PackageRecord> records) {
+  final List<String> lines = File(path).readAsLinesSync();
+  for (var i = 0; i < lines.length; i++) {
+    final String line = lines[i];
+    if (line.isEmpty) continue;
+    if (line == _recordFlag) {
+      if (i + 1 >= lines.length) {
+        throw FormatException('$path: $_recordFlag needs a value.');
+      }
+      records.add(parsePackageRecord(lines[++i]));
+    } else if (line == _inputKmodFlag && i + 1 < lines.length) {
+      i++;
+    }
+  }
+}
+
+/// Removes the `--record` arguments from [args] (also reading `--record` entries
+/// from any `--closure-file`, while keeping `--closure-file` in the returned
+/// list) and, when there were any, writes the `--packages-file` they describe,
+/// under the `--multi-root-scheme` the same request names.
 ///
 /// Returns the remaining arguments, or null with a message in [log] when
 /// records came without either flag. A request without records is returned
@@ -101,10 +128,16 @@ List<String>? materializePackageConfig(List<String> args, StringBuffer log) {
   final rest = <String>[];
   final records = <PackageRecord>[];
   for (var i = 0; i < args.length; i++) {
-    if (args[i] == _recordFlag && i + 1 < args.length) {
+    final String arg = args[i];
+    if (arg == _recordFlag && i + 1 < args.length) {
       records.add(parsePackageRecord(args[++i]));
     } else {
-      rest.add(args[i]);
+      rest.add(arg);
+      if (arg == _closureFlag && i + 1 < args.length) {
+        final String path = args[++i];
+        rest.add(path);
+        _readClosureRecords(path, records);
+      }
     }
   }
   if (records.isEmpty) return args;
