@@ -46,6 +46,7 @@ source tree; the same flag under `bazel test` is refused, because a test action
 cannot write there.
 """
 
+load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_dart//dart:providers.bzl", "DartInfo")
 load(
     "@rules_dart//dart:utils.bzl",
@@ -94,6 +95,7 @@ load(
 load("//flutter/private:flutter_defines_files.bzl", "defines_transition", "test_modules_transition")
 load(
     "//flutter/private:flutter_kernel_module.bzl",
+    "FlutterKernelModuleInfo",
     "compile_flutter_modular_test_kernel",
     "flutter_app_kernel_module_aspect",
     "flutter_closure_packages",
@@ -325,6 +327,19 @@ def test_coverage_libraries(package_name, lib_root, main, srcs):
             libraries.append(uri)
     return libraries
 
+def _test_snapshot_dir(ctx):
+    """The app-jit framework snapshot directory from `module_deps_of(ctx)`, or None when disabled/Windows/absent."""
+    if not ctx.attr._test_snapshot[BuildSettingInfo].value:
+        return None
+    if ctx.target_platform_has_constraint(ctx.attr._windows_constraint[platform_common.ConstraintValueInfo]):
+        return None
+    for d in module_deps_of(ctx):
+        if FlutterKernelModuleInfo in d:
+            snap = getattr(d[FlutterKernelModuleInfo], "test_snapshot", None)
+            if snap != None:
+                return snap
+    return None
+
 def _flutter_test_run(ctx, artifacts, native_assets, sources):
     # The entrypoint's own `@Tags`, extracted at build time (see
     # `extract_library_tags_action`): the runner injects them as the root
@@ -364,7 +379,8 @@ def _flutter_test_run(ctx, artifacts, native_assets, sources):
         ctx = ctx,
         artifacts = _make_test_artifacts(
             dill = artifacts.kernel_dill,
-            base_dill = artifacts.base_dill,
+            base_dill = None if artifacts.snapshot_dir != None else artifacts.base_dill,
+            snapshot_dir = artifacts.snapshot_dir,
             assets_dir = artifacts.flutter_assets,
             library_tags = library_tags,
             coverage_map = coverage_map,
@@ -499,6 +515,7 @@ def _flutter_test_impl(ctx):
     artifacts = struct(
         kernel_dill = kernel.kernel_dill,
         base_dill = kernel.base_dill,
+        snapshot_dir = _test_snapshot_dir(ctx),
         flutter_assets = _flutter_test_assets(ctx, flutter_sdk_info, native_assets),
     )
     runner = _flutter_test_run(ctx, artifacts, native_assets, sources)
@@ -601,6 +618,13 @@ _TEST_ATTRS["_tester_shaders"] = attr.label(
           "shaders, compiled once for every test that bundles its own tree.",
     default = Label("//flutter/private:tester_shaders"),
     allow_single_file = True,
+)
+
+_TEST_ATTRS["_test_snapshot"] = attr.label(
+    doc = "The //flutter:test_snapshot build setting: run from an app-jit framework " +
+          "snapshot on Linux and macOS instead of concatenating base_dill.",
+    default = Label("//flutter:test_snapshot"),
+    providers = [BuildSettingInfo],
 )
 
 _TEST_ATTRS["enable_impeller"] = attr.bool(

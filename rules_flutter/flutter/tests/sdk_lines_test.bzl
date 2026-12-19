@@ -43,10 +43,31 @@ def _every_listed_version_has_its_line_test_impl(ctx):
 
 _every_listed_version_has_its_line_test = unittest.make(_every_listed_version_has_its_line_test_impl)
 
+def _test_snapshot_flag_form_test_impl(ctx):
+    env = unittest.begin(ctx)
+    asserts.equals(env, "four_files", FLUTTER_SDK_LINES["3.44"].test_snapshot_flag_form, "3.44 requires four-file snapshot flags")
+    asserts.equals(env, "two_files", FLUTTER_SDK_LINES["3.47"].test_snapshot_flag_form, "3.47 requires two-file snapshot flags")
+    asserts.equals(env, "two_files", FLUTTER_SDK_LINES["3.50"].test_snapshot_flag_form, "3.50 requires two-file snapshot flags")
+    for name, line in FLUTTER_SDK_LINES.items():
+        asserts.true(
+            env,
+            line.test_snapshot_flag_form in ("two_files", "four_files"),
+            "line %s has unexpected test_snapshot_flag_form %r" % (name, line.test_snapshot_flag_form),
+        )
+    return unittest.end(env)
+
+_test_snapshot_flag_form_test = unittest.make(_test_snapshot_flag_form_test_impl)
+
 def sdk_lines_test_suite(name):
     """Defines the unit tests of `sdk_lines.bzl`.
 
     Args:
       name: The test_suite target name.
     """
-    small_unittest_suite(name, _line_name_test, _every_listed_version_has_its_line_test, _app_build_defines_test)
+    small_unittest_suite(
+        name,
+        _line_name_test,
+        _every_listed_version_has_its_line_test,
+        _app_build_defines_test,
+        _test_snapshot_flag_form_test,
+    )

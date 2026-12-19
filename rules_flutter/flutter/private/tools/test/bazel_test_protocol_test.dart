@@ -599,13 +599,15 @@ void main() {
   group('resolveTestRunfiles', () {
     Map<String, String> env({
       String? baseDill = 'base-key',
+      String? snapshot = 'snap-key',
       String? assets = 'assets-key',
     }) => {
       'FLUTTER_TEST_TESTER': 'tester-key',
       'FLUTTER_TEST_ICU': 'icu-key',
       'FLUTTER_TEST_DILL': 'dill-key',
-      if (baseDill != null) 'FLUTTER_TEST_BASE_DILL': baseDill,
-      if (assets != null) 'FLUTTER_TEST_ASSETS': assets,
+      'FLUTTER_TEST_BASE_DILL': ?baseDill,
+      'FLUTTER_TEST_SNAPSHOT': ?snapshot,
+      'FLUTTER_TEST_ASSETS': ?assets,
     };
 
     String rlocation(String key) => '/runfiles/$key';
@@ -617,6 +619,8 @@ void main() {
       '/runfiles/icu-key',
       '/runfiles/dill-key',
       '/runfiles/base-key',
+      '/runfiles/snap-key',
+      for (final f in snapshotFileNames) '/runfiles/snap-key/$f',
       '/runfiles/assets-key',
     };
 
@@ -631,6 +635,7 @@ void main() {
       expect(files.icu, '/runfiles/icu-key');
       expect(files.dill, '/runfiles/dill-key');
       expect(files.baseDill, '/runfiles/base-key');
+      expect(files.snapshotDir, '/runfiles/snap-key');
       expect(files.assetsDir, '/runfiles/assets-key');
     });
 
@@ -656,12 +661,13 @@ void main() {
       );
     });
 
-    test('each of the five variables missing names that variable', () {
+    test('each of the six variables missing names that variable', () {
       for (final variable in [
         'FLUTTER_TEST_TESTER',
         'FLUTTER_TEST_ICU',
         'FLUTTER_TEST_DILL',
         'FLUTTER_TEST_BASE_DILL',
+        'FLUTTER_TEST_SNAPSHOT',
         'FLUTTER_TEST_ASSETS',
       ]) {
         // Set but absent on disk: the rule handed the runner a key whose
@@ -688,35 +694,68 @@ void main() {
       }
     });
 
-    test('an unset FLUTTER_TEST_BASE_DILL or FLUTTER_TEST_ASSETS passes', () {
-      final present = {
-        '/runfiles/tester-key',
-        '/runfiles/icu-key',
-        '/runfiles/dill-key',
-      };
-      final TestRunfiles files = resolveTestRunfiles(
-        env(baseDill: null, assets: null),
-        rlocation,
-        (path) => exists(present, path),
-      );
-      expect(files.baseDill, isNull);
-      expect(files.assetsDir, isNull);
+    test('a missing snapshot file inside FLUTTER_TEST_SNAPSHOT names it', () {
+      for (final String fileName in snapshotFileNames) {
+        final Set<String> present = allPresent()
+          ..remove('/runfiles/snap-key/$fileName');
+        expect(
+          () => resolveTestRunfiles(
+            env(baseDill: null),
+            rlocation,
+            (path) => exists(present, path),
+          ),
+          throwsA(
+            isA<FormatException>().having(
+              (e) => e.message,
+              'message',
+              allOf(
+                contains('FLUTTER_TEST_SNAPSHOT'),
+                contains(fileName),
+              ),
+            ),
+          ),
+          reason: 'missing $fileName should fail naming FLUTTER_TEST_SNAPSHOT',
+        );
+      }
     });
 
-    test('an empty FLUTTER_TEST_BASE_DILL counts as unset', () {
-      final present = {
-        '/runfiles/tester-key',
-        '/runfiles/icu-key',
-        '/runfiles/dill-key',
-        '/runfiles/assets-key',
-      };
-      final TestRunfiles files = resolveTestRunfiles(
-        env(baseDill: ''),
-        rlocation,
-        (path) => exists(present, path),
-      );
-      expect(files.baseDill, isNull);
-    });
+    test(
+      'an unset FLUTTER_TEST_BASE_DILL, FLUTTER_TEST_SNAPSHOT or FLUTTER_TEST_ASSETS passes',
+      () {
+        final present = {
+          '/runfiles/tester-key',
+          '/runfiles/icu-key',
+          '/runfiles/dill-key',
+        };
+        final TestRunfiles files = resolveTestRunfiles(
+          env(baseDill: null, snapshot: null, assets: null),
+          rlocation,
+          (path) => exists(present, path),
+        );
+        expect(files.baseDill, isNull);
+        expect(files.snapshotDir, isNull);
+        expect(files.assetsDir, isNull);
+      },
+    );
+
+    test(
+      'an empty FLUTTER_TEST_BASE_DILL or FLUTTER_TEST_SNAPSHOT counts as unset',
+      () {
+        final present = {
+          '/runfiles/tester-key',
+          '/runfiles/icu-key',
+          '/runfiles/dill-key',
+          '/runfiles/assets-key',
+        };
+        final TestRunfiles files = resolveTestRunfiles(
+          env(baseDill: '', snapshot: ''),
+          rlocation,
+          (path) => exists(present, path),
+        );
+        expect(files.baseDill, isNull);
+        expect(files.snapshotDir, isNull);
+      },
+    );
 
     test('an unset required variable fails naming it', () {
       final Map<String, String> missing = env()..remove('FLUTTER_TEST_TESTER');
