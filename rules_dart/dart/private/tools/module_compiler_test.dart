@@ -1684,23 +1684,29 @@ String web() => '';
         expect(off.stderr, isEmpty);
       });
 
-      test(
-        'clears dummyTreeNodes parent pointers after each request',
-        () async {
-          final _Worker worker = await _Worker.start(
-            flags: ['--max-rss-mb=1', '--worker-timing'],
-          );
-          final ({int exitCode, String output}) first = await worker.request(
-            platform('w0', ['--check-dummy-parents-for-test']),
-          );
-          expect(first.exitCode, 0, reason: first.output);
-          final ({int exitCode, String output}) second = await worker.request(
-            platform('w1', ['-Da=1', '--check-dummy-parents-for-test']),
-          );
-          expect(second.exitCode, 0, reason: second.output);
-          expect(await worker.close(), 0);
-        },
-      );
+      test('clears dummyTreeNodes parent pointers, dummy roots, and dropped '
+          'components after each request', () async {
+        final _Worker worker = await _Worker.start(
+          flags: ['--max-rss-mb=1', '--worker-timing'],
+        );
+        final ({int exitCode, String output}) first = await worker.request(
+          platform('w0', ['--check-dummy-parents-for-test']),
+        );
+        expect(first.exitCode, 0, reason: first.output);
+        final ({int exitCode, String output}) second = await worker.request(
+          platform('w1', [
+            '-Da=1',
+            '--track-widget-creation',
+            '--check-dummy-parents-for-test',
+          ]),
+        );
+        expect(second.exitCode, 0, reason: second.output);
+        final ({int exitCode, String output}) third = await worker.request(
+          platform('w2', ['-Da=2', '--check-dummy-parents-for-test']),
+        );
+        expect(third.exitCode, 0, reason: third.output);
+        expect(await worker.close(), 0);
+      });
     });
   });
 
@@ -1960,6 +1966,142 @@ class UsesM with M {}
       await step('again', kept(1, 10, outline: false), between: true);
       expect(await worker.close(), 0);
       expect(bigLines(worker), expected);
+    });
+
+    test('releases kept modules, outline Expandos, and dummy roots on '
+        'eviction while keeping warm reuse byte-identical', () async {
+      final _Worker worker = await _Worker.start(
+        flags: ['--worker-timing', '--max-rss-mb=100', keep],
+      );
+      final ({int exitCode, String output}) first = await worker.request(
+        big('kept', ['--check-dummy-parents-for-test']),
+      );
+      expect(first.exitCode, 0, reason: first.output);
+
+      // Edit a body in `kbig` and recompile on the kept module: cleanup must
+      // leave the kept module and outline caches intact and byte-identical.
+      _write('kbig/lib/src/f0.dart', '''
+import 'package:kdep/kdep.dart';
+
+class C0 extends Square {
+  const C0();
+
+  int m(int x) {
+    final list = <int>[for (var i = 0; i < x; i++) i * 2];
+    return list.fold(depConst, (a, b) => a + b);
+  }
+}
+
+const k0 = C0();
+
+int fn0(int x) => depFn(x) + k0.tag.length;
+
+int api0() => 42;
+''');
+      _compile(big('cold'));
+      final ({int exitCode, String output}) warm = await worker.request(
+        big('kept', ['--check-dummy-parents-for-test']),
+      );
+      expect(warm.exitCode, 0, reason: warm.output);
+      expect(outputDifferences(), isEmpty);
+
+      // Compile with a simulated RSS spike over --max-rss-mb=100 so both the
+      // shared state and kept module are dropped; the next request verifies no
+      // dummy root or dropped outline/compiled Component stayed live.
+      final ({int exitCode, String output}) evicted = await worker.request(
+        big('kept', [
+          '--check-dummy-parents-for-test',
+          '--rss-mb-for-test',
+          '200',
+        ]),
+      );
+      expect(evicted.exitCode, 0, reason: evicted.output);
+
+      final ({int exitCode, String output}) after = await worker.request(
+        _moduleArgs(
+          'kdep',
+          out: 'after',
+          extra: ['--check-dummy-parents-for-test'],
+        ),
+      );
+      expect(after.exitCode, 0, reason: after.output);
+      expect(await worker.close(), 0);
+    });
+
+    test('resolves package:-URI part directives on warm and seeded compiles '
+        'without pinning _fileOf across requests', () async {
+      _write('kbig/lib/src/f2.dart', '''
+import 'package:kdep/kdep.dart';
+import 'f1.dart';
+part 'package:kbig/src/p2.dart';
+
+class C2 extends Square {
+  const C2();
+
+  int m(int x) {
+    final list = <int>[for (var i = 0; i < x; i++) i * 2];
+    return list.fold(depConst, (a, b) => a + b);
+  }
+}
+
+const k2 = C2();
+
+int fn2(int x) {
+  return fn1(x) + api1() + depFn(x) + k2.tag.length + inPart();
+}
+
+int api2() => 2;
+''');
+      _write('kbig/lib/src/p2.dart', '''
+part of 'package:kbig/src/f2.dart';
+
+int inPart() {
+  return 7;
+}
+''');
+      _compile(_digestArgs('kdep'));
+
+      final _Worker worker = await _Worker.start(
+        flags: [
+          '--worker-timing',
+          keep,
+          '--dep-edit-seed',
+          '--verify-dep-edit',
+          '--dep-edit-closure-percent=100',
+        ],
+      );
+      _compile(big('cold'));
+      final ({int exitCode, String output}) first = await worker.request(
+        big('kept', ['--check-dummy-parents-for-test']),
+      );
+      expect(first.exitCode, 0, reason: first.output);
+      expect(outputDifferences(), isEmpty);
+
+      // Edit only the package:-URI part file while the module is kept:
+      // `addChangedLibraryUris` must resolve `part 'package:kbig/src/p2.dart'`
+      // to invalidate `f2.dart` rather than reusing stale bytes.
+      _edit('kbig/lib/src/p2.dart', 'return 7;', 'return 19;');
+      _compile(big('cold'));
+      final ({int exitCode, String output}) warm = await worker.request(
+        big('kept', ['--check-dummy-parents-for-test']),
+      );
+      expect(warm.exitCode, 0, reason: warm.output);
+      expect(outputDifferences(), isEmpty);
+
+      // Edit only the dependency (unused name) while keeping `f2.dart` +
+      // `part 'package:kbig/src/p2.dart';` unchanged so `_seedModule` ->
+      // `_probeAffected` scans `p2.dart` via `fileOf` and succeeds (`seed=used`).
+      _append('kdep/lib/kdep.dart', 'int depUnrelated() => 99;');
+      _compile(_digestArgs('kdep'));
+      _compile(big('cold'));
+      final ({int exitCode, String output}) seeded = await worker.request(
+        big('kept', ['--check-dummy-parents-for-test']),
+      );
+      expect(seeded.exitCode, 0, reason: seeded.output);
+      expect(outputDifferences(), isEmpty);
+      expect(await worker.close(), 0);
+      expect(bigLines(worker)[1], contains(' state=module-kept '));
+      expect(bigLines(worker).last, contains(' seed=used '));
     });
 
     test('a dependency edit compiled from a seed of the last kernels writes '

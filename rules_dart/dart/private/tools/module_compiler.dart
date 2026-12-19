@@ -659,7 +659,9 @@ class Compiler {
     this.bundleMinKernels = _defaultBundleMinKernels,
     this.bundleKernels = _defaultBundleKernels,
   }) : _moduleBytesPerSource = moduleKbPerSource << 10,
-       _modules = ModuleLru<_ModuleState>(moduleBudgetMb << 20);
+       _modules = ModuleLru<_ModuleState>(moduleBudgetMb << 20) {
+    _initKernelDummies();
+  }
 
   /// What the kept modules of a worker may cost together, in megabytes
   /// (`--module-budget-mb=N`, or `RULES_DART_MODULE_BUDGET_MB`; 0 keeps one
@@ -756,6 +758,7 @@ class Compiler {
   /// The state key of the request being compiled, and its memory for tests.
   String? _stateKey;
   int? _rssMbForTest;
+  final List<WeakReference<Component>> _weakComponentsForTest = [];
 
   /// The `--output` of each request a kept state served, oldest first, so a
   /// retry can say what the state had compiled before it went wrong.
@@ -796,10 +799,6 @@ class Compiler {
     _dropped[key] = reason;
     if (_dropped.length > _maxDropped) _dropped.remove(_dropped.keys.first);
   }
-
-  /// The file a `package:` URI names under the request's package config. A
-  /// `part` directive may spell its file that way.
-  Uri Function(Uri) _fileOf = (Uri uri) => uri;
 
   /// Resolves input paths to canonical file URIs across requests while
   /// `Uri.base` stays unchanged.
@@ -931,7 +930,7 @@ class Compiler {
           );
         }
       }
-      clearDummyTreeNodesParentPointer();
+      _clearKernelDummies();
       if (timing != null) {
         timing
           ..fact('exit', code)
@@ -963,13 +962,27 @@ class Compiler {
       final List<String>? args = materializePackageConfig(rawArgs, log);
       if (args == null) return 64;
       final request = Request(args);
-      if (_requests > 0 &&
-          request.checkDummyParentsForTest &&
-          dummyTreeNodes.any((TreeNode node) => node.parent != null)) {
-        log.writeln(
-          '$_tool: dummyTreeNodes parent pointer leaked across requests',
-        );
-        return 1;
+      if (_requests > 0 && request.checkDummyParentsForTest) {
+        final String? leaked = _leakedDummyState();
+        if (leaked != null) {
+          log.writeln('$_tool: dummy state leaked across requests: $leaked');
+          return 1;
+        }
+        if (_weakComponentsForTest.isNotEmpty &&
+            _states.isEmpty &&
+            _modules.isEmpty) {
+          compactHeap();
+          final int live = _weakComponentsForTest
+              .where((WeakReference<Component> w) => w.target != null)
+              .length;
+          if (live > 0) {
+            log.writeln(
+              '$_tool: $live dropped Component(s) retained across requests',
+            );
+            return 1;
+          }
+          _weakComponentsForTest.clear();
+        }
       }
       _timing?.subject = request.label.isNotEmpty
           ? request.label
@@ -985,7 +998,7 @@ class Compiler {
         log.write(first);
         if (request.poisonStateForTest) _poisoned.add(key);
         if (request.checkDummyParentsForTest) {
-          dummyStatement.parent = EmptyStatement();
+          _mutateDummiesForTest();
         }
         return code;
       } on FormatException {
@@ -999,7 +1012,7 @@ class Compiler {
         'retry: an internal front-end error, compiled again from a fresh '
         'state ($firstLine)',
       );
-      clearDummyTreeNodesParentPointer();
+      _clearKernelDummies();
       _timing?.lap('failed');
       final second = StringBuffer();
       try {
@@ -1344,11 +1357,15 @@ class Compiler {
       }
     }
 
-    void addChangedLibraryUris(_ModuleState from, Set<Uri> target) {
+    Future<void> addChangedLibraryUris(
+      _ModuleState from,
+      Set<Uri> target,
+    ) async {
       if (target.isEmpty) return;
+      final Uri Function(Uri) fileOf = await _fileOf(from.state);
       final extra = <Uri>[];
       for (final Library library in from.libraries) {
-        final List<Uri> files = _filesOf(library);
+        final List<Uri> files = _filesOf(library, fileOf);
         if (files.any((Uri u) => target.contains(_collapseSlashes(u)))) {
           extra
             ..add(library.importUri)
@@ -1383,7 +1400,7 @@ class Compiler {
             if (previous.sources[path] == digest) continue;
             addChangedPath(path, seedChanged);
           }
-          addChangedLibraryUris(previous, seedChanged);
+          await addChangedLibraryUris(previous, seedChanged);
         }
       } else if (previous != null) {
         module = previous;
@@ -1393,7 +1410,7 @@ class Compiler {
           changedSources++;
           addChangedPath(path, changed);
         }
-        addChangedLibraryUris(previous, changed);
+        await addChangedLibraryUris(previous, changed);
       }
       if (timing != null) {
         timing.fact('state', module != null ? 'module-kept' : 'module-fresh');
@@ -1568,9 +1585,17 @@ class Compiler {
       }
       timing?.lap('compile');
       final Component component = result.component;
+      if (r.checkDummyParentsForTest) {
+        _weakComponentsForTest.add(WeakReference(component));
+        for (final WorkerInputComponent input
+            in state.workerInputCache?.values ?? const []) {
+          _weakComponentsForTest.add(WeakReference(input.component));
+        }
+        _mutateDummyParameterListsForTest(component);
+      }
       final Map<Uri, Uri> fromDill = state.libraryToInputDill!;
       final translator = await state.processedOpts.getUriTranslator();
-      _fileOf = (Uri uri) => uri.isScheme('package')
+      Uri fileOf(Uri uri) => uri.isScheme('package')
           ? translator.translate(uri, false) ?? uri
           : uri;
 
@@ -1594,8 +1619,10 @@ class Compiler {
         for (final Library library in own) {
           if (!module.libraries.contains(library)) continue;
           reused.add(library);
-          if (_filesOf(library)
-              .any((Uri u) => changed.contains(_collapseSlashes(u)))) {
+          if (_filesOf(
+            library,
+            fileOf,
+          ).any((Uri u) => changed.contains(_collapseSlashes(u)))) {
             _dropModule(
               moduleId!,
               'reused-wrong: the front end reused a library whose source '
@@ -1660,6 +1687,7 @@ class Compiler {
           depLeftOut,
           {for (final e in undeclared.entries) e.key: e.value.reason},
           kept,
+          fileOf,
         );
         if (bad == null) {
           log.write(out);
@@ -1686,7 +1714,7 @@ class Compiler {
             final Library library = entry.key;
             leftOut[library.importUri] = (
               reason: entry.value,
-              files: _filesOf(library),
+              files: _filesOf(library, fileOf),
               sources: [
                 library.importUri,
                 for (final LibraryPart part in library.parts)
@@ -1701,7 +1729,7 @@ class Compiler {
           ]..sort((a, b) => '$a'.compareTo('$b'));
           if (entryPoints.isNotEmpty) continue;
           // Nothing is kept: the module is empty.
-          await _write(r, component, [], leftOut, fileSystem);
+          await _write(r, component, [], leftOut, fileSystem, fileOf);
           _writeUnused(r, const []);
           timing?.lap('write');
           return 0;
@@ -1825,7 +1853,7 @@ class Compiler {
               ? uses.names
               : lookedUpNames(
                   library,
-                  _filesOf(library),
+                  _filesOf(library, fileOf),
                   (file) => switch (component.uriToSource[file]?.source) {
                     final Uint8List text when text.isNotEmpty => text,
                     _ => null,
@@ -1890,6 +1918,7 @@ class Compiler {
           own,
           leftOut,
           fileSystem,
+          fileOf,
           linkedImports: [if (linkedMain != null) _key(linkedMain.fileUri, r)],
           previous: module?.written,
           reused: reused,
@@ -2102,6 +2131,7 @@ class Compiler {
       }
       changed.addAll(oldDeps.keys.where((Uri uri) => !newUris.contains(uri)));
       copied.addAll(changed);
+      final Uri Function(Uri) fileOf = await _fileOf(decision);
       final Set<Uri> affected = await _probeAffected(
         from,
         oldDeps,
@@ -2111,6 +2141,7 @@ class Compiler {
         copied,
         changedFiles,
         fileSystem,
+        fileOf,
       );
       // A library that keeps its offsets (it declares a class that can be
       // mixed in) is written from the compile that made it.
@@ -2203,6 +2234,14 @@ class Compiler {
         state.options.onDiagnostic = null;
       }
       final Component component = result.component;
+      if (r.checkDummyParentsForTest) {
+        _weakComponentsForTest.add(WeakReference(component));
+        for (final WorkerInputComponent input
+            in state.workerInputCache?.values ?? const []) {
+          _weakComponentsForTest.add(WeakReference(input.component));
+        }
+        _mutateDummyParameterListsForTest(component);
+      }
       final Set<Uri> ownUris = {
         for (final Library library in from.libraries) library.importUri,
       };
@@ -2318,11 +2357,14 @@ class Compiler {
     Set<Uri> copied,
     Set<Uri> changedFiles,
     FileSystem fileSystem,
+    Uri Function(Uri) fileOf,
   ) async {
     final affected = <Uri>{
       for (final Library library in from.libraries)
-        if (_filesOf(library)
-            .any((Uri u) => changedFiles.contains(_collapseSlashes(u))))
+        if (_filesOf(
+          library,
+          fileOf,
+        ).any((Uri u) => changedFiles.contains(_collapseSlashes(u))))
           library.importUri,
     };
     if (depEditRule == 'direct') {
@@ -2481,11 +2523,11 @@ class Compiler {
       }
       scanWatch.start();
       final sources = <Uri, Uint8List>{
-        for (final Uri file in _filesOf(library))
+        for (final Uri file in _filesOf(library, fileOf))
           file: await fileSystem.entityForUri(file).readAsBytes(),
       };
       final Set<String>? identifiers = identifiersOf(
-        _filesOf(library),
+        _filesOf(library, fileOf),
         (file) => sources[file],
       );
       scanWatch.stop();
@@ -2991,10 +3033,11 @@ class Compiler {
     Map<String, ({String dir, String reason})> depLeftOut,
     Map<Library, String> undeclared,
     List<fe.CfeDiagnosticMessage> kept,
+    Uri Function(Uri) fileOf,
   ) {
     final owner = <Uri, Library>{
       for (final Library library in compiled)
-        for (final Uri file in _filesOf(library)) file: library,
+        for (final Uri file in _filesOf(library, fileOf)) file: library,
     };
     final fromSource = compiled.toSet();
     final bad = <Library, String>{...undeclared};
@@ -3153,7 +3196,10 @@ class Compiler {
         );
       }
       for (final LibraryPart part in library.parts) {
-        final Uri file = _fileOf(library.fileUri.resolve(part.partUri));
+        final Uri partUri = library.fileUri.resolve(part.partUri);
+        final Uri file = partUri.isScheme('package')
+            ? translate(partUri) ?? partUri
+            : partUri;
         if (await present(file) || found.containsKey(library)) continue;
         final String key = _key(file, r);
         found[library] = (
@@ -3231,11 +3277,17 @@ class Compiler {
     return lines.toList()..sort();
   }
 
+  Future<Uri Function(Uri)> _fileOf(fe.InitializedCompilerState state) async {
+    final translator = await state.processedOpts.getUriTranslator();
+    return (Uri uri) =>
+        uri.isScheme('package') ? translator.translate(uri, false) ?? uri : uri;
+  }
+
   /// The file of [library] and of each of its parts.
-  List<Uri> _filesOf(Library library) => [
+  static List<Uri> _filesOf(Library library, Uri Function(Uri) fileOf) => [
     library.fileUri,
     for (final LibraryPart part in library.parts)
-      _fileOf(library.fileUri.resolve(part.partUri)),
+      fileOf(library.fileUri.resolve(part.partUri)),
   ];
 
   /// The library [uri] names in the compile's result or in a dependency
@@ -3283,7 +3335,8 @@ class Compiler {
     Component component,
     List<Library> own,
     Map<Uri, _LeftOut> leftOut,
-    FileSystem fileSystem, {
+    FileSystem fileSystem,
+    Uri Function(Uri) fileOf, {
     List<String> linkedImports = const [],
     _Written? previous,
     Set<Library> reused = const {},
@@ -3291,7 +3344,9 @@ class Compiler {
     _ClosureRequest? closure,
   }) async {
     own.sort((a, b) => '${a.fileUri}'.compareTo('${b.fileUri}'));
-    final List<Uri> ownFiles = own.expand(_filesOf).toList();
+    final List<Uri> ownFiles = own
+        .expand((Library library) => _filesOf(library, fileOf))
+        .toList();
     final String output = r.output!;
     final outDir = Directory(output);
     if (outDir.existsSync()) {
@@ -3367,7 +3422,7 @@ class Compiler {
             'dill': '$i.dill',
             'defines': [
               for (final Library library in group)
-                for (final Uri file in _filesOf(library)) _key(file, r),
+                for (final Uri file in _filesOf(library, fileOf)) _key(file, r),
             ]..sort(),
             'imports': importsOf(group.toSet()),
           },
@@ -5177,4 +5232,273 @@ void Function() _withoutImports(
   return () => library.dependencies
     ..clear()
     ..addAll(dependencies);
+}
+
+final _emptyFunctionTypeParameters = dummyFunctionNode.typeParameters;
+final _emptyPositionalParameters = dummyFunctionNode.positionalParameters;
+final _emptyNamedParameters = dummyFunctionNode.namedParameters;
+
+void _initKernelDummies() {
+  initKernelDummyTypeParameters();
+  if (_emptyFunctionTypeParameters.isNotEmpty ||
+      _emptyPositionalParameters.isNotEmpty ||
+      _emptyNamedParameters.isNotEmpty) {
+    throw StateError('Expected empty kernel dummy parameter lists at startup');
+  }
+}
+
+/// Clears every mutable reference held by `package:kernel`'s static dummy
+/// nodes (`dummies.dart`) so a dropped front-end state cannot stay alive through
+/// a shared placeholder across requests or at idle.
+void _clearKernelDummies() {
+  clearDummyTreeNodesParentPointer();
+
+  if (dummyComponent.root.children.isNotEmpty ||
+      dummyComponent.root.referenceOrNull != null) {
+    dummyComponent.root.unbindAll();
+    for (final CanonicalName child in dummyComponent.root.children.toList()) {
+      dummyComponent.root.removeChild(child.name);
+    }
+  }
+  if (dummyComponent.libraries.isNotEmpty) dummyComponent.libraries.clear();
+  if (dummyComponent.uriToSource.isNotEmpty) dummyComponent.uriToSource.clear();
+  if (dummyComponent.metadata.isNotEmpty) dummyComponent.metadata.clear();
+  dummyComponent.problemsAsJson = null;
+  if (dummyComponent.mainMethodName != null) {
+    dummyComponent.setMainMethodAndMode(null, true);
+  }
+
+  _resetNamedDummy(dummyLibrary);
+  if (dummyLibrary.annotations.isNotEmpty) dummyLibrary.annotations.clear();
+  if (dummyLibrary.dependencies.isNotEmpty) dummyLibrary.dependencies.clear();
+  if (dummyLibrary.additionalExports.isNotEmpty) {
+    dummyLibrary.additionalExports.clear();
+  }
+  if (dummyLibrary.parts.isNotEmpty) dummyLibrary.parts.clear();
+  if (dummyLibrary.typedefs.isNotEmpty) dummyLibrary.typedefs.clear();
+  if (dummyLibrary.classes.isNotEmpty) dummyLibrary.classes.clear();
+  if (dummyLibrary.extensions.isNotEmpty) dummyLibrary.extensions.clear();
+  if (dummyLibrary.extensionTypeDeclarations.isNotEmpty) {
+    dummyLibrary.extensionTypeDeclarations.clear();
+  }
+  if (dummyLibrary.procedures.isNotEmpty) dummyLibrary.procedures.clear();
+  if (dummyLibrary.fields.isNotEmpty) dummyLibrary.fields.clear();
+  dummyLibrary.problemsAsJson = null;
+
+  if (!identical(
+    dummyLibraryDependency.importedLibraryReference,
+    dummyLibrary.reference,
+  )) {
+    dummyLibraryDependency.importedLibraryReference = dummyLibrary.reference;
+  }
+  if (dummyLibraryDependency.annotations.isNotEmpty) {
+    dummyLibraryDependency.annotations.clear();
+  }
+  if (dummyLibraryDependency.combinators.isNotEmpty) {
+    dummyLibraryDependency.combinators.clear();
+  }
+
+  _resetNamedDummy(dummyClass);
+  dummyClass.lazyBuilder = null;
+  dummyClass.supertype = null;
+  dummyClass.mixedInType = null;
+  if (dummyClass.implementedTypes.isNotEmpty) {
+    dummyClass.implementedTypes.clear();
+  }
+  resetClassTypeParameters(dummyClass);
+  if (dummyClass.annotations.isNotEmpty) {
+    dummyClass.annotations = const <Expression>[];
+  }
+  if (dummyClass.dirty) {
+    if (dummyClass.constructors.isNotEmpty) dummyClass.constructors.clear();
+    if (dummyClass.procedures.isNotEmpty) dummyClass.procedures.clear();
+    if (dummyClass.fields.isNotEmpty) dummyClass.fields.clear();
+  }
+
+  _resetNamedDummy(dummyProcedure);
+  if (!identical(dummyProcedure.function, dummyFunctionNode)) {
+    dummyProcedure.function = dummyFunctionNode;
+  }
+  dummyProcedure.stubTargetReference = null;
+  dummyProcedure.signatureType = null;
+  if (dummyProcedure.annotations.isNotEmpty) {
+    dummyProcedure.annotations = const <Expression>[];
+  }
+
+  _resetNamedDummy(dummyField);
+  dummyField.getterReference.canonicalName?.unbind();
+  dummyField.setterReference?.canonicalName?.unbind();
+  dummyField.initializer = null;
+  if (dummyField.annotations.isNotEmpty) {
+    dummyField.annotations = const <Expression>[];
+  }
+
+  dummyMember.parent = null;
+  _resetNamedDummy(dummyMember);
+  if (dummyMember.annotations.isNotEmpty) {
+    dummyMember.annotations = const <Expression>[];
+  }
+  final Member member = dummyMember;
+  if (member is Field) {
+    member.getterReference.canonicalName?.unbind();
+    member.setterReference?.canonicalName?.unbind();
+    member.initializer = null;
+  }
+  _resetNamedDummy(dummyConstructor);
+  _resetNamedDummy(dummyExtension);
+  dummyExtensionTypeDeclaration.parent = null;
+  _resetNamedDummy(dummyExtensionTypeDeclaration);
+  if (dummyExtensionTypeDeclaration.annotations.isNotEmpty) {
+    dummyExtensionTypeDeclaration.annotations = const <Expression>[];
+  }
+  resetExtensionTypeParameters(dummyExtensionTypeDeclaration);
+  _resetNamedDummy(dummyTypedef);
+
+  dummyFunctionNode.lazyBuilder = null;
+  dummyFunctionNode.body = null;
+  dummyFunctionNode.emittedValueType = null;
+  dummyFunctionNode.redirectingFactoryTarget = null;
+  dummyFunctionNode.scope = null;
+  dummyFunctionNode.capturedContexts = null;
+  dummyFunctionNode.thisVariable = null;
+  dummyFunctionNode.returnType = const DynamicType();
+  if (!identical(
+    dummyFunctionNode.typeParameters,
+    _emptyFunctionTypeParameters,
+  )) {
+    dummyFunctionNode.typeParameters = _emptyFunctionTypeParameters;
+  }
+  if (!identical(
+    dummyFunctionNode.positionalParameters,
+    _emptyPositionalParameters,
+  )) {
+    dummyFunctionNode.positionalParameters = _emptyPositionalParameters;
+  }
+  if (!identical(dummyFunctionNode.namedParameters, _emptyNamedParameters)) {
+    dummyFunctionNode.namedParameters = _emptyNamedParameters;
+  }
+
+  dummyReference.canonicalName?.unbind();
+  dummyReference.node = null;
+}
+
+void _resetNamedDummy(NamedNode node) {
+  node.reference.canonicalName?.unbind();
+  if (!identical(node.reference.node, node)) {
+    node.reference.node = node;
+  }
+}
+
+void _mutateDummyParameterListsForTest(Component component) {
+  for (final Library library in component.libraries) {
+    for (final Class cls in library.classes) {
+      if (cls.typeParameters.isNotEmpty && dummyClass.typeParameters.isEmpty) {
+        setDummyClassTypeParametersForTest(
+          dummyClass,
+          dummyExtensionTypeDeclaration,
+          cls,
+        );
+      }
+    }
+    for (final Procedure proc in library.procedures) {
+      final FunctionNode fn = proc.function;
+      if (fn.typeParameters.isNotEmpty &&
+          dummyFunctionNode.typeParameters.isEmpty) {
+        dummyFunctionNode.typeParameters = fn.typeParameters;
+      }
+      if (fn.positionalParameters.isNotEmpty &&
+          dummyFunctionNode.positionalParameters.isEmpty) {
+        dummyFunctionNode.positionalParameters = fn.positionalParameters;
+      }
+      if (fn.namedParameters.isNotEmpty &&
+          dummyFunctionNode.namedParameters.isEmpty) {
+        dummyFunctionNode.namedParameters = fn.namedParameters;
+      }
+    }
+    if (dummyClass.typeParameters.isNotEmpty &&
+        dummyFunctionNode.typeParameters.isNotEmpty &&
+        dummyFunctionNode.positionalParameters.isNotEmpty &&
+        dummyFunctionNode.namedParameters.isNotEmpty) {
+      return;
+    }
+  }
+}
+
+void _mutateDummiesForTest() {
+  dummyStatement.parent = EmptyStatement();
+  final lib = Library(
+    Uri.parse('package:dummy_test/a.dart'),
+    fileUri: dummyUri,
+  );
+  lib.bindCanonicalNames(dummyComponent.root);
+  dummyProcedure.stubTargetReference = Reference()..node = lib;
+  dummyClass.supertype = Supertype(
+    Class(name: 'S', fileUri: dummyUri),
+    dummySupertype.typeArguments,
+  );
+  dummyExtensionTypeDeclaration.parent = lib;
+  dummyMember.parent = lib;
+  dummyMember.annotations = <Expression>[NullLiteral()];
+  dummyLibraryDependency.annotations.add(NullLiteral());
+  dummyReference.node = lib;
+}
+
+String? _leakedDummyState() {
+  if (dummyTreeNodes.any((TreeNode node) => node.parent != null)) {
+    return 'dummyTreeNodes parent';
+  }
+  if (dummyComponent.root.children.isNotEmpty ||
+      dummyComponent.root.referenceOrNull != null ||
+      dummyComponent.libraries.isNotEmpty ||
+      dummyComponent.uriToSource.isNotEmpty ||
+      dummyComponent.metadata.isNotEmpty) {
+    return 'dummyComponent';
+  }
+  if (dummyLibrary.reference.canonicalName != null ||
+      dummyLibrary.classes.isNotEmpty ||
+      dummyLibrary.procedures.isNotEmpty ||
+      dummyLibrary.dependencies.isNotEmpty) {
+    return 'dummyLibrary';
+  }
+  if (!identical(
+        dummyLibraryDependency.importedLibraryReference,
+        dummyLibrary.reference,
+      ) ||
+      dummyLibraryDependency.annotations.isNotEmpty ||
+      dummyLibraryDependency.combinators.isNotEmpty) {
+    return 'dummyLibraryDependency';
+  }
+  if (dummyClass.reference.canonicalName != null ||
+      dummyClass.supertype != null ||
+      dummyClass.mixedInType != null ||
+      dummyClass.lazyBuilder != null ||
+      dummyClass.implementedTypes.isNotEmpty ||
+      dummyClass.typeParameters.isNotEmpty) {
+    return 'dummyClass';
+  }
+  if (dummyFunctionNode.typeParameters.isNotEmpty ||
+      dummyFunctionNode.positionalParameters.isNotEmpty ||
+      dummyFunctionNode.namedParameters.isNotEmpty) {
+    return 'dummyFunctionNode';
+  }
+  if (dummyExtensionTypeDeclaration.parent != null ||
+      dummyExtensionTypeDeclaration.reference.canonicalName != null ||
+      dummyExtensionTypeDeclaration.typeParameters.isNotEmpty) {
+    return 'dummyExtensionTypeDeclaration';
+  }
+  if (dummyMember.parent != null ||
+      dummyMember.reference.canonicalName != null ||
+      dummyMember.annotations.isNotEmpty) {
+    return 'dummyMember';
+  }
+  if (dummyProcedure.reference.canonicalName != null ||
+      !identical(dummyProcedure.function, dummyFunctionNode) ||
+      dummyProcedure.stubTargetReference != null ||
+      dummyProcedure.signatureType != null) {
+    return 'dummyProcedure';
+  }
+  if (dummyReference.canonicalName != null || dummyReference.node != null) {
+    return 'dummyReference';
+  }
+  return null;
 }
