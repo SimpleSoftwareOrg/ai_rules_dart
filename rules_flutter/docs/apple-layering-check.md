@@ -56,5 +56,6 @@ CI run, `#898`.)
   the toolchain's tools. At `0`, they skip that work and the SDK's module map, which is why CI uses it.
 - **Jobs that keep the default:** the release jobs (none of them runs on macOS), `prebuilt-tools.yaml` and
   `flutter-perf-macos.yaml`.
-- **No CI job builds our plugin targets with `layering_check` on.** As the section above explains, they do not build
-  that way today.
+- **No CI job verifies `package(features = ["layering_check"])` yet.** As noted above, our Objective-C plugin targets opt
+  out with `features = ["-layering_check"]`, and live macOS Xcode timing verification of
+  `package(features = ["layering_check"])` on CI is pending (`#898`).
