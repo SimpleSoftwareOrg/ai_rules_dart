@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../artifact_list.dart';
+import '../pinned_checksums.dart';
 import '../version_update.dart';
 
 /// Writes [body] as `flutter/private/versions.bzl` under a temp dir, which is
@@ -155,6 +156,88 @@ void main() {
           ),
         ),
       );
+    });
+  });
+
+  group('SDK archive helpers', () {
+    test('findReleaseSdkArchive matches stable version and arch', () {
+      final json = <String, dynamic>{
+        'releases': [
+          {
+            'version': '3.50.3',
+            'channel': 'beta',
+            'dart_sdk_arch': 'arm64',
+            'archive': 'beta/macos/wrong.zip',
+            'sha256': '0' * 64,
+          },
+          {
+            'version': '3.50.3',
+            'channel': 'stable',
+            'dart_sdk_arch': 'x64',
+            'archive': 'stable/macos/flutter_macos_3.50.3-stable.zip',
+            'sha256': 'a' * 64,
+          },
+          {
+            'version': '3.50.3',
+            'channel': 'stable',
+            'dart_sdk_arch': 'arm64',
+            'archive': 'stable/macos/flutter_macos_arm64_3.50.3-stable.zip',
+            'sha256': 'b' * 64,
+          },
+        ],
+      };
+      expect(findReleaseSdkArchive(json, '3.50.3', 'x64'), (
+        archive: 'stable/macos/flutter_macos_3.50.3-stable.zip',
+        sha256: 'a' * 64,
+      ));
+      expect(findReleaseSdkArchive(json, '3.50.3', 'arm64'), (
+        archive: 'stable/macos/flutter_macos_arm64_3.50.3-stable.zip',
+        sha256: 'b' * 64,
+      ));
+      expect(findReleaseSdkArchive(json, '3.99.0', 'x64'), isNull);
+    });
+
+    test('pinnedSdkArchives reads FLUTTER_SDK_ARCHIVES entries', () {
+      final String sha = 'c' * 64;
+      final content =
+          '''
+FLUTTER_SDK_ARCHIVES = {
+    "3.50.3": {
+        "linux-x64": struct(
+            archive = "stable/linux/flutter_linux_3.50.3-stable.tar.xz",
+            sha256 = "$sha",
+        ),
+    },
+}
+''';
+      expect(pinnedSdkArchives(content, '3.50.3'), {
+        'linux-x64': (
+          archive: 'stable/linux/flutter_linux_3.50.3-stable.tar.xz',
+          sha256: sha,
+        ),
+      });
+    });
+
+    test('renderSdkArchivesSnippet renders all four hosts and MISSING', () {
+      final String sha = 'd' * 64;
+      final String rendered = renderSdkArchivesSnippet('3.50.3', {
+        'linux-x64': (
+          archive: 'stable/linux/flutter_linux_3.50.3-stable.tar.xz',
+          sha256: sha,
+        ),
+      });
+      expect(
+        rendered,
+        contains(
+          '=== Add to FLUTTER_SDK_ARCHIVES in flutter/private/versions.bzl ===',
+        ),
+      );
+      expect(
+        rendered,
+        contains('archive = "stable/linux/flutter_linux_3.50.3-stable.tar.xz"'),
+      );
+      expect(rendered, contains('sha256 = "$sha"'));
+      expect(rendered, contains('archive = "MISSING"'));
     });
   });
 }

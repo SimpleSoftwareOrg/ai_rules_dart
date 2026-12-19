@@ -57,6 +57,7 @@ exports_files(
         "ios_simulator_boot.dart",
         "bazel_test_protocol.dart",
         "extract_library_tags.dart",
+        "ios_store_check.dart",
         "test_support.dart",
         "lib/macho_reader.dart",
         "lib/kernel_seed.dart",
@@ -99,11 +100,33 @@ dart_library(
     visibility = ["//visibility:public"],
 )
 
+# Shared stock Flutter SDK lookup and `flutter pub get` runner for
+# `flutter_dev`, `apple_pin`, `swiftpm_pin`, `android_pin`, and `//flutter:flutter`.
+# Its own package: `flutter_dev` also imports `:kernel_seed`, and two Dart
+# packages of one program cannot share this directory as their root.
+alias(
+    name = "stock_flutter",
+    actual = "//flutter/private/tools/stock_flutter",
+    visibility = [
+        "//flutter:__subpackages__",
+        "//tools:__subpackages__",
+    ],
+)
+
 # Staged by label into external local-SDK repositories, which run it on the
 # SDK's own Dart VM; it imports only the standard library.
 exports_files(
     ["copy_local_file.dart"],
     visibility = ["//visibility:public"],
+)
+
+# Launcher templates expanded by Linux and Windows bundle rules for `bazel run`.
+exports_files(
+    [
+        "desktop_launcher.bat.tpl",
+        "desktop_launcher.sh.tpl",
+    ],
+    visibility = ["//flutter:__subpackages__"],
 )
 
 # Native executable (`exe`): runs on every edit, so no VM start or JIT warm-up. Builds
@@ -132,6 +155,30 @@ dart_binary(
     target_compatible_with = HOST_COMPATIBLE,
     visibility = ["//flutter:__subpackages__"],
     deps = ["@rules_dart//dart/runfiles"],
+)
+
+dart_binary(
+    name = "flutter_cli_runner",
+    compile_mode = "exe",
+    main = "flutter_cli.dart",
+    target_compatible_with = HOST_COMPATIBLE,
+    visibility = ["//flutter:__subpackages__"],
+    deps = [
+        ":stock_flutter",
+        "@rules_dart//dart/runfiles",
+        "@tool_deps//:crypto",
+        "@tool_deps//:path",
+    ],
+)
+
+dart_binary(
+    name = "flutter_pub_get",
+    compile_mode = "exe",
+    main = "flutter_pub_get.dart",
+    target_compatible_with = HOST_COMPATIBLE,
+    # Public because `flutter_android_pin` is a macro expanding `java_binary` in user packages.
+    visibility = ["//visibility:public"],
+    deps = [":stock_flutter"],
 )
 
 dart_binary(
@@ -325,6 +372,22 @@ dart_binary(
 )
 
 dart_binary(
+    name = "ios_store_check",
+    srcs = [
+        "crc32.dart",
+        "plist_parse.dart",
+        "sha256.dart",
+        "zip_reader.dart",
+        "zip_writer.dart",
+    ],
+    compile_mode = "exe",
+    main = "ios_store_check.dart",
+    target_compatible_with = HOST_COMPATIBLE,
+    visibility = ["//flutter:__subpackages__"],
+    deps = ["@rules_dart//dart/runfiles"],
+)
+
+dart_binary(
     name = "apple_bundle_version",
     compile_mode = "exe",
     main = "apple_bundle_version.dart",
@@ -467,6 +530,10 @@ _UNIT_TESTS = {
         ],
     ),
     "ios_simulator_boot_test": ("ios_simulator_boot.dart", []),
+    "ios_store_check_test": (
+        "ios_store_check.dart",
+        ["@rules_dart//dart/runfiles"],
+    ),
     "bazel_test_protocol_test": (
         "bazel_test_protocol.dart",
         ["@tool_deps//:boolean_selector"],
@@ -481,6 +548,15 @@ _UNIT_TESTS = {
     "run_home_test": (
         "run_home.dart",
         ["@rules_dart//dart/runfiles"],
+    ),
+    "flutter_cli_test": (
+        "flutter_cli.dart",
+        [
+            ":stock_flutter",
+            "@rules_dart//dart/runfiles",
+            "@tool_deps//:crypto",
+            "@tool_deps//:path",
+        ],
     ),
 }
 
@@ -582,6 +658,13 @@ _TOOL_SRCS = {
     "web_guard.dart": ["directive_guard.dart"],
     "bundle_app.dart": ["chmod.dart"],
     "plist_values.dart": ["plist_parse.dart"],
+    "ios_store_check.dart": [
+        "crc32.dart",
+        "plist_parse.dart",
+        "sha256.dart",
+        "zip_reader.dart",
+        "zip_writer.dart",
+    ],
 }
 
 _TEST_DATA = {
@@ -629,6 +712,7 @@ _MEDIUM_TESTS = [
     "android_bundle_test",
     "android_emulator_boot_test",
     "android_emulator_snapshot_test",
+    "flutter_cli_test",
     "flutter_integration_test_ios_test",
     "flutter_integration_test_runner_test",
     "flutter_test_runner_test",

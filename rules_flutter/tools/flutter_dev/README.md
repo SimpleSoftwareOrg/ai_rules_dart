@@ -29,7 +29,11 @@ there. Its own options:
 
 1. `bazel build -c dbg <target>` (`-c opt` with `--profile` or `--release`) with the
    `flutter_dev_files` aspect, which brings the application's package config and every generated
-   Dart source onto disk. The outputs come from the build event file.
+   Dart source onto disk. The outputs come from the build event file. On `run` in debug mode,
+   when the target device is not desktop or web and `--bazel-arg` does not already set
+   `--@rules_flutter//flutter:android_abis`, `flutter_dev` queries `adb` (`ro.product.cpu.abi`) for
+   the connected Android device's ABI (`arm64-v8a`, `armeabi-v7a`, or `x86_64`) and passes
+   `--@rules_flutter//flutter:android_abis=<abi>` so Bazel builds and packs only that ABI.
 2. Write `.dart_tool/package_config.json` and `.dart_tool/package_graph.json`. Every package root
    is a `file:` URI: workspace packages and unpatched in-workspace hub `path:` packages are the
    source tree itself, external ones without generated sources are Bazel's repositories, external
@@ -150,11 +154,21 @@ The package config holds the `dev_dependencies` as well, so the analyzer resolve
 ## Which `flutter`
 
 The stock tool recompiles the app with its own frontend server and `dart:ui`, so it must be the
-Flutter version the rules build with; `flutter_dev` checks the version and refuses another. The
-rules download the framework's source and the engine artifacts, but not a runnable `flutter`: that
-needs `flutter_tools` compiled (from its own locked pub packages) and a `bin/cache` the tool can
-write (its lock file, stamps, the artifacts it checks). Until the rules provide one, install the
-same Flutter release next to them.
+Flutter version the rules build with; `flutter_dev` checks the version and refuses another. Neither
+`flutter_dev` nor the platform pin commands (`android_pin`, `apple_pin`, `swiftpm_pin`) download
+Flutter themselves; they look in order at `--bazel-flutter`, an IDE shim, `$FLUTTER_ROOT`, `flutter`
+on `PATH` whose version matches, and the unpacked cache under
+`$XDG_CACHE_HOME/rules_flutter/sdk/<version>`. If you do not already have a matching Flutter install,
+fetch the pinned release once:
+
+```sh
+bazel run @rules_flutter//flutter:flutter -- --version
+```
+
+`@rules_flutter//flutter:flutter` prints the archive size, downloads and verifies its SHA-256 digest,
+unpacks it into your user cache directory, and forwards commands in your working directory (`--print-root`
+prints the unpacked directory; `upgrade`, `downgrade`, and `channel` are disabled because the version is
+pinned by `flutter_version` in `MODULE.bazel`).
 
 ## Platforms
 

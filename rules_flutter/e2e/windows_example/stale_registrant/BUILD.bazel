@@ -2,7 +2,8 @@ load("@rules_flutter//flutter:defs.bzl", "flutter_application")
 load("@rules_flutter//flutter:windows.bzl", "flutter_windows_app")
 
 # An app whose committed `windows/flutter/generated_plugin_registrant.cc` was
-# written before the native plugin `native_greeter` was added: the registrant
+# written before the native plugin `native_greeter` was added. With
+# `generated_registrant = False` the app compiles that file, and the registrant
 # check fails the build and names the plugin, the file and `flutter pub get`.
 # The plugin has no C++ of its own; the check reads only its metadata. Manual:
 # `bazel test //...` must not build a red target.
@@ -21,6 +22,7 @@ flutter_application(
 flutter_windows_app(
     name = "app",
     application = ":app_flutter",
+    generated_registrant = False,
     tags = ["manual"],
     target_compatible_with = ["@platforms//os:windows"],
 )

@@ -91,13 +91,15 @@ load(
     "app_version_outputs",
     "flutter_bundle",
 )
-load("//flutter/private:flutter_defines_files.bzl", "defines_transition")
+load("//flutter/private:flutter_defines_files.bzl", "defines_transition", "test_modules_transition")
 load(
     "//flutter/private:flutter_kernel_module.bzl",
     "compile_flutter_modular_test_kernel",
+    "flutter_app_kernel_module_aspect",
     "flutter_closure_packages",
     "flutter_kernel_module_aspect",
     "flutter_module_tools",
+    "module_deps_of",
 )
 load(
     "//flutter/private:flutter_test_common.bzl",
@@ -179,7 +181,7 @@ def _flutter_test_sources(ctx, closure):
     # `package:flutter_test`.
     lib_root = derive_lib_root(ctx.label.workspace_root, ctx.label.package)
     bootstrap = ctx.actions.declare_file(ctx.label.name + "_bootstrap.dart")
-    entry_point = entry_point_library(ctx.file.main, ctx.attr.deps)
+    entry_point = entry_point_library(ctx.file.main, module_deps_of(ctx))
     test_import = entry_point.uri if entry_point != None else app_main_location(ctx.attr.package_name, lib_root, ctx.file.main).uri
 
     # The project's `flutter_test_config.dart` nearest the test, which
@@ -341,15 +343,15 @@ def _flutter_test_run(ctx, artifacts, native_assets, sources):
         own_files = [ctx.file.main] + [f for f in ctx.files.srcs if f != ctx.file.main]
         coverage_map = write_coverage_map(
             ctx,
-            collect_transitive_srcs(ctx.attr.deps),
+            collect_transitive_srcs(module_deps_of(ctx)),
             own_files,
             [p for p in sources.packages if p.package_name],
             scheme = APP_SCHEME,
         )
-        coverage_generated = write_generated_list(ctx, own_files, ctx.attr.deps)
+        coverage_generated = write_generated_list(ctx, own_files, module_deps_of(ctx))
         coverage_transitive_files = [
             forward_origins(
-                ctx.attr.deps,
+                module_deps_of(ctx),
                 [],
                 own_files if ctx.coverage_instrumented() else [],
             ).sources,
@@ -488,7 +490,7 @@ def _flutter_test_providers(ctx, sources, artifacts, runner):
 def _flutter_test_impl(ctx):
     validate_dart_defines(ctx.attr.defines, "the `defines` attribute of %s" % ctx.label)
     flutter_sdk_info = _flutter_test_sdk_info(ctx)
-    closure = flutter_closure_packages(ctx.attr.deps)
+    closure = flutter_closure_packages(module_deps_of(ctx))
     _check_flutter_test_deps(ctx, closure)
 
     native_assets = _flutter_test_native_assets(ctx)
@@ -519,6 +521,7 @@ _TEST_ATTRS = {
         "language_version",
         "_extra_dart_defines",
         "package_name",
+        "track_widget_creation",
     )
 } | BUNDLE_ATTRS
 _TEST_ATTRS["deps"] = attr.label_list(
@@ -528,6 +531,20 @@ _TEST_ATTRS["deps"] = attr.label_list(
     # The test's own `defines` are the configuration of its `deps`, so every module compiles with them and the
     # test stays modular.
     cfg = defines_transition,
+)
+_TEST_ATTRS["track_widget_creation"] = attr.bool(
+    doc = "Compile the test and its modules with `--track-widget-creation`, as stock `flutter test` does. " +
+          "With True, the test shares its compiled modules with debug `flutter_application` targets (unless it " +
+          "sets `defines`), and widget error messages name where each widget was created. Default False. " +
+          "Not configurable: a `select()` here fails when the test is declared.",
+    default = False,
+)
+_TEST_ATTRS["module_deps"] = attr.label_list(
+    doc = "Set to `deps` by the rule when `track_widget_creation` is True; leave it unset. The edge a tracked " +
+          "test's modules compile on: a debug application's, so it shares every module with it.",
+    providers = [DartInfo],
+    aspects = [flutter_app_kernel_module_aspect],
+    cfg = test_modules_transition,
 )
 
 # Standard `data` attr — files made available at test runtime via runfiles.
@@ -661,8 +678,37 @@ _TEST_ATTRS["_sky_engine"] = attr.label(
     providers = [DartInfo],
 )
 
+def track_widget_creation_problem(value):
+    """The error for a `track_widget_creation` value the initializer cannot read, or None.
+
+    The initializer runs before configuration, so it sees a `select()` as such and not the value it resolves
+    to. It must decide there whether the test's modules compile on `module_deps`, so only a plain bool is
+    accepted; anything else would build the entry module tracked and its modules untracked, with no error.
+
+    Args:
+      value: The `track_widget_creation` value the target was declared with; None when unset.
+
+    Returns:
+      The error text, or None when the value is a plain bool or unset.
+    """
+    if value == None or type(value) == "bool":
+        return None
+    return ("`track_widget_creation` takes True or False, not a %s: the test decides when it is declared whether its " +
+            "modules compile tracked, so a configured value would build a test that is tracked only in part. Use " +
+            "two flutter_test targets instead.") % type(value)
+
+def _flutter_test_initializer(name = None, deps = None, track_widget_creation = None, **_kwargs):
+    problem = track_widget_creation_problem(track_widget_creation)
+    if problem:
+        fail("flutter_test %s: %s" % (name, problem))
+
+    # A tracked test compiles its modules on `module_deps`, `deps` on the edge of `test_modules_transition`; an
+    # untracked one leaves it empty and compiles them on `deps`, so its closure is configured once.
+    return {"module_deps": deps if track_widget_creation else None}
+
 flutter_test = rule(
     implementation = _flutter_test_impl,
+    initializer = _flutter_test_initializer,
     attrs = _TEST_ATTRS,
     test = True,
     toolchains = [

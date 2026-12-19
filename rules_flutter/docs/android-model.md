@@ -466,6 +466,15 @@ or `ANDROID_SERIAL` when there are several; `--no-launch` leaves the app stopped
 - **Another key.** When the device has the app signed with another key (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`),
   the run says so and prints the `adb uninstall` to run once (see "Debug key").
 
+## Narrowing ABIs in a debug build
+
+`--@rules_flutter//flutter:android_abis=<abi[,...]>` narrows a debug `flutter_android_app` to the
+intersection of its ABIs (from `abis`, else the model's `ndk.abiFilters`) and the flag, pruning
+unselected ABIs from the action graph (native libraries, `flutter_assets`, build hooks, and
+`<app>_seed.apk`) without changing profile or release builds. An empty intersection fails analysis
+naming both ABI sets. `flutter_dev run` in debug mode reads `ro.product.cpu.abi` via `adb` and
+passes this flag automatically unless `--bazel-arg` already sets it.
+
 ## Release and profile builds
 
 ```starlark
@@ -717,10 +726,13 @@ affected`). The warning is omitted when `instrumentationEnabled` is `false` for 
 
 ## What is not built, and how it fails
 
-Nothing is left out silently, except three settings of the app's Gradle file that a later release
-will warn about: dynamic feature modules (`dynamicFeatures`), asset packs (`assetPacks`) and the
-generated locale config (`androidResources { generateLocaleConfig = true }`). The app is built without
-them, and no message says so. What a new pin repairs (a variant the pin does not hold, a feature the
+Nothing is left out silently. Settings of the app's Gradle file that the build leaves out or does
+not apply yet print a warning once naming the setting and module, and the app is built without them:
+dynamic feature modules (`dynamicFeatures`, or a subproject applying `com.android.dynamic-feature` /
+`DynamicFeaturePlugin` that the app does not name), asset packs (`assetPacks`), the generated
+locale config (`androidResources { generateLocaleConfig = true }`), `androidResources.noCompress`
+(used for app bundle `uncompressed_globs` only, not yet applied to APKs), `localeFilters` /
+`resConfigs`, and `packaging.jniLibs.keepDebugSymbols`. What a new pin repairs (a variant the pin does not hold, a feature the
 rules do not build) fails when the app is built, not when its package is loaded, so that the pin
 target beside it still runs. The pin fails on a Gradle plugin class the rules cannot stand in for
 (see [Gradle plugins](#gradle-plugins) below), on a Gradle task that a variant's build waits for and

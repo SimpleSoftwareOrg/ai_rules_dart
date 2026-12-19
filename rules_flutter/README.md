@@ -93,6 +93,7 @@ bazel test //...
 | Web | [Web](#web) |
 | Desktop | [macOS](#macos), [Linux](#linux), [Windows](#windows) |
 | Migration guide | [Migration guide](docs/migrating.md), [Side-by-side file ownership](docs/side-by-side.md) |
+| Coming from `flutter` CLI | [Command mapping and coding-agent notes](docs/cli-parity.md) |
 | Troubleshooting | [Common error messages and fixes](docs/troubleshooting.md) |
 
 > **API stability.** What is public, how a name is deprecated, and what is experimental: [API stability](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/API-STABILITY.md).
@@ -116,6 +117,7 @@ If `flutter build` works for you, here is what Bazel adds:
 - [Getting started](#getting-started)
 - [BUILD files](#build-files): generating `flutter_library` and `flutter_test` targets with Gazelle
 - [Migrating an existing app](docs/migrating.md) and [running side by side](docs/side-by-side.md)
+- [Coming from `flutter` commands](docs/cli-parity.md): stock command mapping and notes for coding agents
 - [Upgrading](#upgrading): the steps of an upgrade and one entry per breaking change
 - [Flutter SDK versions](docs/flutter-sdk-versions.md): pins, custom releases, offline SDKs, mirrors
 - [Dependencies](#dependencies): pub packages, [plugin support by platform](docs/plugin-support.md), build hooks, native code
@@ -132,13 +134,15 @@ Moving an existing Flutter project? Follow the [step-by-step migration guide](do
 
 | Platform | What you need |
 |---|---|
-| All | Bazel 9 or newer. The rules download Flutter 3.47.9 themselves, the default (the line the rules' users are on; 3.47.7 stays selectable), or 3.50.3 (or 3.50.1), the current stable line, with `flutter.toolchain(flutter_version = "3.50.3")`, or 3.44.8, the 3.44 line (Dart 3.12.2; iOS builds use the CocoaPods model only) for apps not yet on 3.47, with `flutter.toolchain(flutter_version = "3.44.8")` (see [Flutter SDK versions](docs/flutter-sdk-versions.md#release-lines)). |
+| All | Bazel 9 or newer. The rules download Flutter 3.47.9 themselves, the default (the line the rules' users are on; 3.47.7 stays selectable), or 3.50.3 (or 3.50.1), the current stable line, with `flutter.toolchain(flutter_version = "3.50.3")`, or 3.44.8, the 3.44 line (Dart 3.12.2; iOS builds use the CocoaPods model only) for apps not yet on 3.47, with `flutter.toolchain(flutter_version = "3.44.8")` (see [Flutter SDK versions](docs/flutter-sdk-versions.md#release-lines)). Need the stock `flutter` CLI (`flutter pub get`, pinning, `flutter_dev`, `flutter create`) without installing Flutter separately? Run `bazel run @rules_flutter//flutter:flutter -- --version` once to fetch and verify the pinned official archive (`git` on `PATH` is required). |
 | macOS | Xcode, for `rules_apple` and `rules_swift`. |
 | iOS | Xcode. The simulator needs no signing identity. A physical device does; see [Running on an iOS device](#running-on-an-ios-device). |
 | Android | The Android SDK with the packages the pin names, the NDK among them, at `ANDROID_HOME`. `ANDROID_NDK_HOME` only for native code on the Dart side (FFI, `package:jni`), through `rules_android_ndk` 0.1.5 or newer. Without the SDK, the other platforms still build. See [Android](#android). |
 | Linux | A C++ toolchain. From macOS, an LLVM cross-toolchain. |
 | Windows | MSVC for native builds. From macOS or Linux, a C++ cross-toolchain, debug builds only. |
 | Web | Nothing extra. Compiling Dart to WASM or JavaScript is fully hermetic. |
+
+> **Hot reload (`flutter_dev`).** `bazel build` and `bazel test` need no local Flutter installation, but the hot-reload dev loop (`@rules_flutter//tools/flutter_dev`) hands off to stock `flutter run` and `flutter attach`, so it requires a stock Flutter installation matching your pinned Flutter release (default `3.47.9`; see [The dev loop](#the-dev-loop)).
 
 Which Flutter, Dart, Bazel, Xcode, Android Gradle plugin and JDK versions and which hosts are tested, how long each
 stays supported, and which platforms are stable, beta or experimental:
@@ -237,7 +241,7 @@ On Windows, one `.bazelrc` setting is recommended so Bazel creates real symlinks
 startup --windows_enable_symlinks
 ```
 
-Import `@rules_dart//dart:consumer.bazelrc` (recommended Bazel flags and conservative worker pool caps) from `.bazelrc`; on large workspaces also consider `startup --host_jvm_args=-Xmx2g` and `-XX:+UseG1GC` (and `dart/consumer_big_module.bazelrc`), or import `@rules_dart//dart:consumer_low_ram.bazelrc` on 4-8 GB hosts. See [Recommended Bazel settings](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_dart/README.md#recommended-bazel-settings) in rules_dart's README.
+Import `@rules_dart//dart:consumer.bazelrc` (recommended Bazel flags and conservative worker pool caps) from `.bazelrc`; on large workspaces also consider `dart/consumer_big_module.bazelrc`, or import `@rules_dart//dart:consumer_low_ram.bazelrc` on 4-8 GB hosts. See [Recommended Bazel settings](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_dart/README.md#recommended-bazel-settings) in rules_dart's README.
 
 For iOS and macOS, a cache flag makes the first build several times faster (`e2e/hello_world`'s first iOS build: about 480 s to 133 s on 3 CPUs) at the cost of C-family `layering_check` on macOS: `common --repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0`. See [A faster first build without a cache](docs/ios-build-cache.md#a-faster-first-build-without-a-cache) before you add it.
 
@@ -308,7 +312,7 @@ bazel build //:my_app_macos
 bazel run @rules_flutter//tools/flutter_dev -- run --bazel-target=//:my_app_macos -d macos
 ```
 
-The second command runs from the Flutter project directory; see [The dev loop](#the-dev-loop).
+The second command runs from the Flutter project directory and needs a stock Flutter installation matching the pinned Flutter release; see [The dev loop](#the-dev-loop).
 
 ### BUILD files
 
@@ -358,9 +362,9 @@ Bazel's compilation mode flag selects how the Dart is compiled:
 
 Note that a plain `bazel build` is a release build, not a debug one. That matters for [permissions](#release-builds-and-permissions).
 
-In debug mode (`-c dbg`), a `flutter_application` embeds source text for `package:flutter` and its dependency packages by default so DevTools and IDE debuggers show source when stepping into framework or package code. Pass `--@rules_flutter//flutter:embed_sources=false` to omit non-entry source text for smaller, faster debug builds. `flutter_test`, profile, and release builds are unaffected.
+In debug mode (`-c dbg`), a `flutter_application` embeds source text for `package:flutter` and its dependency packages by default so DevTools and IDE debuggers show source when stepping into framework or package code. Pass `--@rules_flutter//flutter:embed_sources=false` to omit non-entry source text for smaller, faster debug builds. A `flutter_test` with `track_widget_creation = True` embeds it too, so that it shares the application's modules; other tests, profile, and release builds are unaffected.
 
-Running tests with `-c dbg` does not make them reuse the debug application's kernel modules. `flutter_application` and `flutter_test` compile separate modules for the same library, because their compiler flags and outputs differ; that is the cost of keeping the two apart (see ADR 0003).
+A debug `flutter_application` (`-c dbg`) compiles its kernel modules in the `fastbuild` configuration, the one `bazel test` uses. A `flutter_test` with `track_widget_creation = True` compiles the same modules (tracked, as stock `flutter test` does), so `bazel test` and `bazel build -c dbg` share one set of compiled modules, unless the test sets `defines` of its own (see ADR 0003). By default a `flutter_test` is untracked and compiles its own modules, as in 1.1, which the application does not share; a tracked test configures its dependencies once more for the shared modules.
 
 Profile mode is `flutter run --profile`: release-speed code that still serves the Dart VM service, so DevTools can record timelines and CPU profiles. It has no hot reload. Profile uses its own engine and gen_snapshot on every platform, downloaded the first time a profile build needs them, because the engine refuses a snapshot compiled for a different mode. The flag needs `-c opt`, and the build fails if it is set with any other `-c`. Like upstream Flutter, there is no profile mode for the iOS simulator: build profile for a physical device. A `.bazelrc` config saves typing:
 
@@ -506,7 +510,7 @@ Dropping an edge is safe only when the dependency is reached through a condition
 
 ### Assets
 
-The app's `pubspec.yaml` says what its asset bundle holds, as it does for `flutter build`: assets and their resolution variants, platform- and flavor-conditioned entries, fonts, shaders, transformers and `uses-material-design`. One action per app writes the bundle with the Flutter tool's own code; list the files the pubspec names in `pubspec_srcs`. A pub package's assets reach the bundle when the app's pubspec depends on the package, as under `flutter build`. See [Assets](docs/assets.md), which also says what moves out of BUILD files.
+The app's `pubspec.yaml` says what its asset bundle holds, as it does for `flutter build`: assets and their resolution variants, platform- and flavor-conditioned entries, fonts, shaders, transformers and `uses-material-design`. One action per app writes the bundle with the Flutter tool's own code; list the files the pubspec names in `pubspec_srcs`. A pub package's assets reach the bundle when the app's pubspec depends on the package, as under `flutter build`. See [Assets](docs/assets.md) (including [pubspec.yaml and BUILD: who reads what](docs/assets.md#pubspecyaml-and-build-who-reads-what), and what moves out of BUILD files).
 
 ### Android from the Gradle model
 
@@ -632,13 +636,15 @@ Arguments pass through to `dart pub` unchanged, and the command runs at your wor
 
 The version of Flutter that resolves the lock matters, and a mismatch is easy to miss. Pub treats the running Dart and Flutter versions as constraints, so an older installation quietly picks older packages, and the lock it writes is still valid. For example, resolving `e2e/plugin_example` with Flutter 3.41.6 pins `meta 1.17.0`, while the pinned 3.44.1 toolchain pins `meta 1.18.0`. Nothing downstream can tell the difference.
 
-The fetched toolchain contains engine artifacts and a Dart SDK but no `bin/flutter`, so this target runs `dart pub` with `FLUTTER_ROOT` pointed at a tree assembled from the same Flutter release. That tree is fetched the first time you run the target. Because it is `dart pub` rather than `flutter pub`, it writes `pubspec.lock` and `.dart_tool/package_config.json` and does not write `.flutter-plugins-dependencies`. rules_flutter generates plugin registrants from the build graph, so nothing needs that file.
+The fetched toolchain contains engine artifacts and a Dart SDK but no `bin/flutter`, so this target runs `dart pub` with `FLUTTER_ROOT` pointed at a tree assembled from the same Flutter release. That tree is fetched the first time you run the target. Because it is `dart pub` rather than `flutter pub`, it writes `pubspec.lock` and `.dart_tool/package_config.json` and does not write `.flutter-plugins-dependencies`. rules_flutter generates the plugin registrants from the build graph and needs no such file for them, but the Android, CocoaPods and SwiftPM pins read it: run `flutter pub get` before you pin again.
 
 A package below the workspace root, such as a `tools/*` package, is resolved by the same target with pub's `--directory` flag. The path is relative to the workspace root:
 
 ```sh
 bazel run @rules_flutter//flutter:pub -- get --directory tools/my_tool
 ```
+
+Commit `pubspec.yaml`, `pubspec.lock`, and `MODULE.bazel.lock` together. When an update bot such as Dependabot or Renovate edits `pubspec.lock` without running Bazel, see [`rules_dart`'s Update bots guide](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_dart/docs/pub.md#update-bots) to refresh `MODULE.bazel.lock`.
 
 ### Packages with build hooks
 
@@ -792,11 +798,28 @@ flutter_macos_app(
 | `runner_deps` | `swift_library` targets linked into the runner. See [App Intents](#app-intents). |
 | `runner_provided_plugins` | Pub package names of plugins whose native code the runner provides itself, in `runner_deps`. Their Apple plugin libraries from the pub hub are neither built nor linked; the registrant still registers them. See [Plugins the runner provides](#plugins-the-runner-provides). |
 
-The output is a `.zip` holding the `.app` bundle, which contains `FlutterMacOS.framework`, `App.framework`, and `flutter_assets/` (see [Outputs](#outputs)).
+The output is a `.zip` holding the `.app` bundle, which contains `FlutterMacOS.framework`, `App.framework`, and `flutter_assets/` (see [Outputs](#outputs)). To run the app directly on a Mac, pass CLI flags with `bazel run //:my_app -- --some-app-argument` (the rule's `args` attribute works automatically; for hot reload, use `flutter_dev` in [The dev loop](#the-dev-loop)).
 
 One build makes the app for one CPU type, the one of the Mac that builds it. `flutter build macos --release` makes a universal app; these rules do not. `--macos_cpus` with two CPU types (`arm64,x86_64`) fails at analysis, because `App.framework` would hold the Dart code for one of them only and the app would not start on the other Mac. For an Intel app, build on an Intel Mac; for Apple silicon, on an Apple silicon Mac.
 
 `--macos_cpus` with one CPU type that is not the building Mac's (`x86_64` on an Apple silicon Mac) fails at analysis with Bazel's own error on the `flutter_application`: `While resolving toolchains for target //:app_flutter: No matching toolchains found for types: @@ai_rules_flutter+//flutter:toolchain_type`. It means that no Flutter SDK of this build compiles Dart code for that CPU type on the Mac that runs the tools. Build the app on a Mac of that CPU type, or register an execution platform of one (`--extra_execution_platforms=@rules_flutter//flutter/platforms:macos_x64` with remote execution on an Intel Mac).
+
+#### Faster rebuilds after a Dart edit (opt-in)
+
+After a Dart edit of a debug app, most of the rebuild is packaging, not compiling: rules_apple zips the bundle (`BundleApp`), then unzips, signs and zips it again (`ProcessAndSign`). Its tree-artifact outputs bundle and sign in one action and leave a `.app` directory in place of the `.zip`. Turn them on for the debug loop only, with a config of its own:
+
+```
+# .bazelrc
+build:apple_dev --@rules_apple//apple/build_settings:use_tree_artifacts_outputs=true
+```
+
+```sh
+bazel build --config=apple_dev -c dbg //:my_app_macos
+```
+
+On `e2e/hello_world` (a 107 MB debug app, a hosted `macos-26` runner with 3 CPUs), the build after one Dart edit took 2.91 s instead of 5.10 s (median of 10 alternating pairs, faster in all 10); the two apps hold the same files and links, and `codesign --verify --deep --strict` accepts both. A release build (`-c opt`) saves about the same 1.5 to 2 s of packaging, a smaller share of its time.
+
+The flag is one for the whole build: with it, no Apple app of that build writes its `.zip`, and Bazel leaves the `.app` read-only. A test or script that reads the `.zip` needs the default, so keep the config out of CI. `bazel cquery --config=apple_dev --output=files //:my_app_macos` names the `.app`; `flutter_dev run` takes it as it takes the `.zip`. For the iOS simulator, [the iOS example](e2e/ios_example/README.md#faster-rebuilds-after-a-dart-edit-opt-in) shows the same flag with `simctl install`.
 
 <details>
 <summary>Composable rules</summary>
@@ -1187,6 +1210,22 @@ flutter_ios_simulator_build_test(
 )
 ```
 
+#### Checking an iOS app for the App Store
+
+Add `flutter_ios_store_check_test` beside your iOS app target to catch common App Store submission mistakes before uploading — template `AppIcon.appiconset` icons, template `LaunchImage.imageset` splash images, wrong icon pixel dimensions, a `com.example` bundle identifier, or missing `CFBundleDisplayName` / `CFBundleShortVersionString` / `CFBundleVersion` / `MinimumOSVersion` keys:
+
+```starlark
+load("@rules_flutter//flutter:ios.bzl", "flutter_ios_store_check_test")
+
+flutter_ios_store_check_test(
+    name = "store_check",
+    app = ":app_ios",
+    allow = ["launch_image"],  # waive individual checks if needed
+)
+```
+
+The rule builds `app` in the caller's configuration without forcing a device build, so it runs on simulator builds with no signing identity. Valid `allow` entries: `app_icon`, `bundle_id`, `display_name`, `icon_size`, `launch_image`, `minimum_os_version`, `version`.
+
 #### Symbols and crash reports
 
 Build with `--apple_generate_dsym` to emit `.dSYM` bundles alongside a release (or profile) iOS app for crash symbolication with `atos` or Crashlytics:
@@ -1561,6 +1600,9 @@ key that signs debug builds; by default the Gradle file's `signingConfigs.debug`
 key" in [docs/android-model.md](docs/android-model.md)), and `page_size_check` (`"warn"`, `"error"` or `"off"`: 64-bit native libraries not ready for
 16 KB memory pages; unset, an error for a release build with targetSdk 35 or higher, see
 [docs/android-model.md](docs/android-model.md#16-kb-memory-pages)).
+For debug builds, `--@rules_flutter//flutter:android_abis=x86_64` narrows the target's ABIs (and
+prunes unselected ABI actions); profile and release builds ignore it. `flutter_dev run` passes the
+connected Android device's ABI automatically.
 The application id, manifests, resources, SDK levels, signing configuration, flavors and plugins are
 the Gradle project's. The version is the application's, as with `flutter build apk --build-name
 --build-number`: a CI sets it with `--@rules_flutter//flutter:build_name` and `build_number`, no new
@@ -1630,6 +1672,7 @@ flutter_linux_app(
 | `app_name` | Binary name. Defaults to the target name. |
 | `gtk_app_id` | GTK application id. Defaults to `"com.example.flutter"`. A `linux/runner/` from `flutter create` gets it as `APPLICATION_ID`. |
 | `window_title` | Window title. Defaults to `app_name`, then the target name. A `linux/runner/` from `flutter create` sets its own title and ignores this. |
+| `generated_registrant` | Generate the plugin registrant from the plugins of `application`, as `flutter pub get` writes it. Defaults to `True`: a checked-in `linux/flutter/generated_plugin_registrant.{cc,h}` is not used. `False` compiles the checked-in pair, which must register every native plugin, or the build fails. See [Windows and Linux known limits](#windows-and-linux-known-limits). |
 
 The output directory is `bazel-bin/<package>/<name>/<app_name>/`, here `my_app_linux/my_app_linux/`. The directory named after the target lets several flavours in one package share an `app_name`.
 
@@ -1648,6 +1691,14 @@ my_app_linux/
 **GTK3 and your C++ toolchain.** rules_flutter ships its own hermetic sysroot for the GTK3 headers and libraries, and links those libraries as explicit files. It adds no `-L` and no `-lgtk-3` flags. Your toolchain's `--sysroot` stays the only owner of libc, libm, and the rest of the C runtime. This matters because a Debian sysroot's `libm.so` is a linker script with absolute paths that `lld` rewrites only for scripts under `--sysroot`; a second sysroot on the search path would break `-lm` with a "no such file" error naming a file that exists.
 
 **Plugins.** Pub plugins with C/C++ sources directly under `linux/` and a `pluginClass` compile into the runner against GTK3 and the engine headers, and Dart build hooks (`hook/build.dart`) bundle into `lib/`. `linux/CMakeLists.txt` is read for `pkg_check_modules(...)` dependencies: baseline GTK3 (`gtk+-3.0`, `glib-2.0`, `gio-2.0`) and built-in Bullseye targets (`gtk+-unix-print-3.0`, `epoxy`, `libpulse`, `libsecret-1`, `ayatana-appindicator3-0.1`) are wired automatically, and custom C/C++ dependencies map via `flutter.linux_pkg_config(modules = ...)` (see [below](#linux-plugins-and-pkg-config-libraries)). Custom compiler flags, CMake downloads, bundled `.so` lists, and FFI `src/` builds still need an overlay or a custom runner; see [Plugin support on Linux](docs/plugin-support.md#linux).
+
+**Run.** On Linux, start the compiled app directly and pass CLI flags after `--`:
+
+```sh
+bazel run //:my_app_linux -- --some-app-argument
+```
+
+The rule's `args` attribute works automatically. For hot reload, use `flutter_dev` (see [The dev loop](#the-dev-loop)). `bazel run` on another OS prints a clear error instead of starting the binary.
 
 **Cross-compiling from macOS** works in debug mode only, because Flutter publishes no cross-compiling `gen_snapshot` for desktop targets. See [Cross-compiling](#cross-compiling).
 
@@ -1737,6 +1788,7 @@ flutter_windows_app(
 |---|---|
 | `application` | A `flutter_application` target. Required. |
 | `app_name` | Binary name. Defaults to the target name. |
+| `generated_registrant` | Generate the plugin registrant from the plugins of `application`, as `flutter pub get` writes it. Defaults to `True`: a checked-in `windows/flutter/generated_plugin_registrant.{cc,h}` is not used. `False` compiles the checked-in pair, which must register every native plugin, or the build fails. See [Windows and Linux known limits](#windows-and-linux-known-limits). |
 
 The output directory is `bazel-bin/<package>/<name>/<app_name>/`, here `my_app_windows/my_app_windows/`. The directory named after the target lets several flavours in one package share an `app_name`.
 
@@ -1751,6 +1803,14 @@ my_app_windows/
 ```
 
 **Plugins.** Pub plugins with C/C++ sources directly under `windows/` and a `pluginClass` are wired into the runner with the engine headers. `windows/CMakeLists.txt` is read for literal `target_link_libraries(...)` system libraries, linked alongside CMake's 10 standard Windows libraries and `dwmapi.lib` (and overridable without an overlay via `windows_plugin_link_libs`, see [below](#windows-plugins-and-system-libraries)). NuGet packages, custom compiler flags, CMake downloads, bundled `.dll` lists, and FFI `src/` builds still need an overlay or a custom `cc_binary` runner (`e2e/plugin_example//:windows_bundle_build_test` runs in `e2e-windows` CI); see [Plugin support on Windows](docs/plugin-support.md#windows).
+
+**Run.** On Windows, start the compiled app directly (no bash required) and pass CLI flags after `--`:
+
+```sh
+bazel run //:my_app_windows -- --some-app-argument
+```
+
+The rule's `args` attribute works automatically. For hot reload, use `flutter_dev` (see [The dev loop](#the-dev-loop)). `bazel run` on another OS prints a clear error instead of starting the binary.
 
 <details>
 <summary>Composable rules</summary>
@@ -1808,7 +1868,7 @@ DEBUG: ...: //:my_app_windows: Windows apps are beta in rules_flutter. Known lim
 ```
 
 - **Windows version resource** ([#452](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/452)). `windows/runner/Runner.rc` is not compiled, so the `.exe` has no `CompanyName` and no `ProductName`. `path_provider_windows` builds the data folder from these two, so the app uses `%APPDATA%\<app_name>`, not `%APPDATA%\<CompanyName>\<ProductName>` as with `flutter build windows`. The notice names the folder when the app has `path_provider_windows`.
-- **Plugin registrant** ([#454](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/454)). A checked-in `linux/flutter/generated_plugin_registrant.cc` or `windows/flutter/generated_plugin_registrant.cc` is compiled as it is; the rules do not write it again when the plugins change. A native plugin the file does not register would be compiled and never registered (`MissingPluginException` at run time), so the build fails and names the plugin. The fix is `flutter pub get` in the app folder, which writes the file again; check it in. Without the file, the rules generate the registrant.
+- **Plugin registrant** ([#454](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/454)). `flutter_linux_app` and `flutter_windows_app` generate `flutter/generated_plugin_registrant.cc` and `.h` from the plugins of the app, in the order `flutter pub get` writes them, and do not use a checked-in `linux/flutter/` or `windows/flutter/` copy, so a stale one cannot leave a plugin unregistered. With `generated_registrant = False` they compile the checked-in copy, for one edited by hand: a native plugin that it does not register would be compiled and never registered (`MissingPluginException` at run time), so the build fails and names the plugin. The fix is `flutter pub get` in the app folder, which writes the file again; check it in. The Tier 2 runner rules check a checked-in registrant they are given in the same way.
 - **Plugin libraries** ([#461](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/461)). The prebuilt DLLs and `.so` files a plugin names in its CMake file, and the libraries of FFI plugins, are not copied into the bundle. The app fails when it loads them. The notice names the app's FFI plugins.
 
 The switches, for `.bazelrc`:
@@ -2073,7 +2133,7 @@ flutter_application(
 | `package_name` | The Dart package name. Defaults to the pubspec's name: in a project of a `flutter.pub` lock whose `pubspec` is the package's own, the `name:` of `pubspec.yaml`, and another value fails, naming both; elsewhere the target's name. It keys the compiled libraries under stable `package:` URIs, which hot reload matches against, and resolves `package:<self>/...` imports. |
 | `srcs` | Other Dart sources in the app package, including generated ones. List here any file a `main` outside `lib/` imports by relative path. |
 | `deps` | `dart_library` or `flutter_library` targets. |
-| `pubspec` | The app's `pubspec.yaml`, which says what the asset bundle holds. Its directory is the project directory. Defaults to the package's `pubspec.yaml`. See [Assets](docs/assets.md). |
+| `pubspec` | The app's `pubspec.yaml`, which says what the asset bundle holds. Its directory is the project directory. Defaults to the package's `pubspec.yaml`. See [Assets](docs/assets.md) and [pubspec.yaml and BUILD: who reads what](docs/assets.md#pubspecyaml-and-build-who-reads-what). |
 | `pubspec_srcs` | The files the pubspec names: assets, fonts, shaders, and `l10n.yaml` with the files it names. A named file that is not listed fails the build, naming it. |
 | `pub_packages` | Packages of the lock (a `flutter_pub_packages` target) for the package config the bundle reads: `@<hub>//packages:main`, those the project's regular dependencies reach, or `@<hub>//packages`, every one, dev dependencies too, as `pub get` writes it. By default the `packages:main` of the `flutter.pub` hub whose lock is in the target's package, or else in the nearest enclosing package (a pub workspace member), or else of the hub the first of `deps` from one belongs to. Hubs declared with the same `lock` (an iOS plugin mode's twin) give the first one's; a package holding two different locks leaves it to the first dependency. |
 | `asset_transformers` | The executables run for the pubspec's asset `transformers`, each mapped to the package name the pubspec gives: `{":binary": "package"}`. |
@@ -2182,7 +2242,7 @@ flutter_test(
 )
 ```
 
-It takes the compile attributes of `flutter_application` (`main`, `srcs`, `deps`, `defines`, `package_name`, `language_version`; `package_name` defaults to the pubspec's name in a project of a `flutter.pub` lock, as there, and is required elsewhere), its bundle attributes (`pubspec`, `pubspec_srcs`, `pub_packages`, `asset_transformers`, `build_name`, `build_number`), and `test_assets`, plus the usual `data` and `env`. Unlike `flutter_application`, it takes `pubspec` only when you set it; without one, the test's bundle holds only what the packages of its `deps` contribute. Values in `env` are literal; there is no `$(location)` expansion.
+It takes the compile attributes of `flutter_application` (`main`, `srcs`, `deps`, `defines`, `package_name`, `language_version`, `track_widget_creation`; `package_name` defaults to the pubspec's name in a project of a `flutter.pub` lock, as there, and is required elsewhere; `track_widget_creation` defaults to `False` here, and `True` compiles the test with `--track-widget-creation`, as stock `flutter test` does, and shares its compiled modules with debug `flutter_application` targets), its bundle attributes (`pubspec`, `pubspec_srcs`, `pub_packages`, `asset_transformers`, `build_name`, `build_number`), and `test_assets`, plus the usual `data` and `env`. Unlike `flutter_application`, it takes `pubspec` only when you set it; without one, the test's bundle holds only what the packages of its `deps` contribute. Values in `env` are literal; there is no `$(location)` expansion.
 
 **The app's version (a known difference from `flutter test`).** On Flutter 3.47 and later, a `flutter_test` defines `FLUTTER_BUILD_NAME` and `FLUTTER_BUILD_NUMBER` from its `build_name` and `build_number`, else its pubspec's `version`, as `flutter test` does (the flags `--@rules_flutter//flutter:build_name` and `build_number` do not reach a test, and `flutter test` takes no `--build-name` either). Only the test's own code sees them: `String.fromEnvironment('FLUTTER_BUILD_NAME')` in the test works, but `appBuildName` and `appBuildNumber` from `package:flutter/services.dart` are `null` in a `flutter_test`, unlike under `flutter test`. They are constants of the `package:flutter` module every test shares, which is compiled once, without them, so a version change does not recompile it for every test.
 

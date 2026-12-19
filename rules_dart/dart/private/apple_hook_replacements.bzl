@@ -14,7 +14,7 @@ version of a package. `min_version` is inclusive, `max_version` exclusive;
 either may be empty for an open bound.
 """
 
-load("//dart/private:versions.bzl", "parse_semver")
+load("//dart/private:semver.bzl", "parse_semver")
 
 visibility(["//dart/..."])
 

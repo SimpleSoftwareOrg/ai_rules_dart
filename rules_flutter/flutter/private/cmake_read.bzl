@@ -3,16 +3,17 @@
 Parses CMake statements without I/O so both repository rules and Starlark unit
 tests drive it with plain strings.
 
-Currently extracts linked system libraries for Windows plugins (#455) and
-pkg_check_modules dependencies for Linux plugins (#484); the statement parser
-and state dispatch are structured so future issues (#459 sources/defines/includes)
-can extend the same pass.
+Extracts linked system libraries for Windows plugins (#455), `pkg_check_modules`
+dependencies for Linux plugins (#484), and out-of-directory sources/headers/
+include paths (`add_library`, `target_include_directories`) within the package
+root (#567).
 
 Outside test blocks (`if(${include_..._tests})` / `BUILD_TESTING`), constructs
 the reader cannot statically resolve (unresolved `${...}` expressions,
-`FetchContent`, NuGet, `find_package`, `ExternalProject_Add`, imported targets,
-generator expressions, file paths) are recorded as `unsupported` diagnostic
-strings rather than calling `fail()` during package loading or analysis.
+generator expressions, paths outside the package root, `FetchContent`, NuGet,
+`find_package`, `ExternalProject_Add`, imported targets, `add_subdirectory`)
+are recorded as `unsupported` diagnostic strings rather than calling `fail()`
+during package loading or analysis.
 """
 
 visibility(["//flutter/..."])
@@ -69,6 +70,45 @@ _PKG_CONFIG_VAR_SUFFIXES = (
     "_STATIC_LDFLAGS",
     "_LINK_LIBRARIES",
 )
+
+_PKG_CONFIG_INCLUDE_SUFFIXES = (
+    "_INCLUDE_DIRS",
+    "_INCLUDEDIR",
+    "_STATIC_INCLUDE_DIRS",
+    "_STATIC_INCLUDEDIR",
+)
+
+_ADD_LIBRARY_MODE_KEYWORDS = {
+    "STATIC": True,
+    "SHARED": True,
+    "MODULE": True,
+    "OBJECT": True,
+    "EXCLUDE_FROM_ALL": True,
+}
+
+_INCLUDE_SCOPE_KEYWORDS = {
+    "PRIVATE": True,
+    "PUBLIC": True,
+    "INTERFACE": True,
+}
+
+_INCLUDE_MODIFIER_KEYWORDS = {
+    "SYSTEM": True,
+    "BEFORE": True,
+    "AFTER": True,
+}
+
+_DESKTOP_SRC_EXTS = {
+    "c": True,
+    "cc": True,
+    "cpp": True,
+}
+
+_DESKTOP_HDR_EXTS = {
+    "h": True,
+    "hh": True,
+    "hpp": True,
+}
 
 def _is_ident_char(ch):
     return (
@@ -425,21 +465,209 @@ def _handle_set(state, stmt):
     else:
         state.vars[var_name] = ";".join(vals)
 
+def _handle_list(state, stmt):
+    """Tracks `list(APPEND|PREPEND <var> ...)`, as the `flutter create` plugin template's `PLUGIN_SOURCES`."""
+    if len(stmt.args) < 2 or stmt.args[0].value not in ("APPEND", "PREPEND"):
+        return
+    var_name = _expand_vars(stmt.args[1].value, state.vars)
+    if not var_name or _has_unresolved_expr(var_name):
+        return
+    vals = [_expand_vars(a.value, state.vars) for a in stmt.args[2:]]
+    old = [state.vars[var_name]] if state.vars.get(var_name, "") else []
+    items = old + vals if stmt.args[0].value == "APPEND" else vals + old
+    state.vars[var_name] = ";".join(items)
+
+def _cmake_base_dir(cmake_path):
+    """Returns the parent directory of `cmake_path` relative to the package root."""
+    norm = cmake_path.replace("\\", "/")
+    slash = norm.rfind("/")
+    if slash <= 0:
+        return ""
+    return norm[:slash]
+
+def _normalize_cmake_path(base_dir, raw_path):
+    """Normalizes a CMake source/include path relative to the plugin package root.
+
+    Args:
+        base_dir: Directory containing `CMakeLists.txt` (e.g. `"linux"` or `"windows"`).
+        raw_path: Expanded CMake path token.
+
+    Returns:
+        `struct(path, outside_package)`: `path` is package-relative (`"."` for the
+        package root itself) when `outside_package` is `False`.
+    """
+    p = raw_path.replace("\\", "/")
+    if not p:
+        return struct(path = "", outside_package = False)
+    if p.startswith("/") or (len(p) >= 2 and p[1] == ":" and p[0].isalpha()):
+        return struct(path = "", outside_package = True)
+    stack = [seg for seg in base_dir.split("/") if seg and seg != "."]
+    for seg in p.split("/"):
+        if not seg or seg == ".":
+            continue
+        if seg == "..":
+            if not stack:
+                return struct(path = "", outside_package = True)
+            stack.pop()
+        else:
+            stack.append(seg)
+    return struct(path = "/".join(stack) if stack else ".", outside_package = False)
+
+def _is_in_platform_dir(norm_path, base_dir):
+    """Whether `norm_path` stays inside `base_dir` (e.g. `linux/...`)."""
+    if not base_dir:
+        return False
+    return norm_path == base_dir or norm_path.startswith(base_dir + "/")
+
+def _path_ext_lower(path):
+    """Lowercase file extension without leading dot, or `""`."""
+    slash = path.rfind("/")
+    leaf = path[slash + 1:] if slash >= 0 else path
+    dot = leaf.rfind(".")
+    if dot < 0 or dot == len(leaf) - 1:
+        return ""
+    return leaf[dot + 1:].lower()
+
+def _parent_dir(norm_path):
+    slash = norm_path.rfind("/")
+    if slash <= 0:
+        return "."
+    return norm_path[:slash]
+
+def _append_unique(items, seen, value):
+    if value not in seen:
+        seen[value] = True
+        items.append(value)
+
+def _expand_stmt_args(args, vars_map):
+    """Expands variables in statement args, splitting unquoted `;` list items."""
+    out = []
+    for arg in args:
+        expanded = _expand_vars(arg.value, vars_map)
+        parts = _split_unquoted_semicolons(expanded) if not arg.quoted else [expanded]
+        for part in parts:
+            stripped = part.strip()
+            if stripped:
+                out.append(struct(value = stripped, line = arg.line))
+    return out
+
 def _handle_add_library(state, stmt):
     if not stmt.args:
         return
-    arg_vals = [_expand_vars(a.value, state.vars) for a in stmt.args]
+    tokens = _expand_stmt_args(stmt.args, state.vars)
+    if not tokens:
+        return
+    arg_vals = [t.value for t in tokens]
     if "IMPORTED" in arg_vals:
         _state_unsupported(state, stmt.line, "an imported CMake target", stmt.snippet)
         return
     if "ALIAS" in arg_vals:
         return
-    target = arg_vals[0]
+    target = tokens[0].value
     if _has_unresolved_expr(target):
         _state_unsupported(state, stmt.line, "an unresolved CMake variable in add_library", stmt.snippet)
         return
     state.plugin_targets[target] = True
     state.plugin_targets_lower[target.lower()] = True
+    if "INTERFACE" in arg_vals:
+        return
+
+    for tok in tokens[1:]:
+        val = tok.value
+        if val in _ADD_LIBRARY_MODE_KEYWORDS:
+            continue
+        if _has_unresolved_expr(val):
+            _state_unsupported(
+                state,
+                tok.line,
+                "an unresolved CMake expression '%s' in add_library" % val,
+                stmt.snippet,
+            )
+            continue
+        resolved = _normalize_cmake_path(state.base_dir, val)
+        if resolved.outside_package:
+            _state_unsupported(
+                state,
+                tok.line,
+                "a path outside the package (%s) in add_library" % val,
+                stmt.snippet,
+            )
+            continue
+        norm_path = resolved.path
+        if not norm_path or _is_in_platform_dir(norm_path, state.base_dir):
+            continue
+        ext = _path_ext_lower(norm_path)
+        if ext in _DESKTOP_SRC_EXTS:
+            _append_unique(state.outside_srcs, state.seen_outside_srcs, norm_path)
+            parent = _parent_dir(norm_path)
+            if parent != "." and not _is_in_platform_dir(parent, state.base_dir):
+                _append_unique(state.outside_hdr_dirs, state.seen_outside_hdr_dirs, parent)
+        elif ext in _DESKTOP_HDR_EXTS:
+            parent = _parent_dir(norm_path)
+            if parent != "." and not _is_in_platform_dir(parent, state.base_dir):
+                _append_unique(state.outside_hdr_dirs, state.seen_outside_hdr_dirs, parent)
+            else:
+                _append_unique(state.outside_hdrs, state.seen_outside_hdrs, norm_path)
+
+def _is_pkg_config_include_var(token):
+    """Whether `token` is a `${<PREFIX>_INCLUDE_DIRS}`-style pkg-config output variable."""
+    if not (token.startswith("${") and token.endswith("}")):
+        return False
+    inner = token[2:-1]
+    for suffix in _PKG_CONFIG_INCLUDE_SUFFIXES:
+        if inner.endswith(suffix):
+            return True
+    return False
+
+def _handle_target_include_directories(state, stmt):
+    """Collects `PRIVATE`/`PUBLIC` include dirs inside the package and diagnoses invalid paths."""
+    if not stmt.args:
+        return
+    target = _expand_vars(stmt.args[0].value, state.vars)
+    if _has_unresolved_expr(target):
+        _state_unsupported(
+            state,
+            stmt.line,
+            "an unresolved target '%s' in target_include_directories" % stmt.args[0].value,
+            stmt.snippet,
+        )
+        return
+    if not _is_known_plugin_target(state, target):
+        return
+
+    default_inc = (state.base_dir + "/include") if state.base_dir else "include"
+    scope = ""
+    for tok in _expand_stmt_args(stmt.args[1:], state.vars):
+        val = tok.value
+        if val in _INCLUDE_SCOPE_KEYWORDS:
+            scope = val
+            continue
+        if val in _INCLUDE_MODIFIER_KEYWORDS:
+            continue
+        if state.platform == "linux" and _is_pkg_config_include_var(val):
+            continue
+        if _has_unresolved_expr(val):
+            _state_unsupported(
+                state,
+                tok.line,
+                "an unresolved CMake expression '%s' in target_include_directories" % val,
+                stmt.snippet,
+            )
+            continue
+        resolved = _normalize_cmake_path(state.base_dir, val)
+        if resolved.outside_package:
+            _state_unsupported(
+                state,
+                tok.line,
+                "a path outside the package (%s) in target_include_directories" % val,
+                stmt.snippet,
+            )
+            continue
+        if scope in ("PRIVATE", "PUBLIC") and resolved.path:
+            if resolved.path != default_inc:
+                _append_unique(state.extra_includes, state.seen_extra_includes, resolved.path)
+            if resolved.path != "." and not _is_in_platform_dir(resolved.path, state.base_dir):
+                _append_unique(state.outside_hdr_dirs, state.seen_outside_hdr_dirs, resolved.path)
 
 def _handle_set_target_properties(state, stmt):
     for arg in stmt.args:
@@ -693,8 +921,9 @@ def _run_cmake_pass(plugin, content, cmake_path, platform):
     state = struct(
         plugin = plugin,
         cmake_path = cmake_path,
+        base_dir = _cmake_base_dir(cmake_path),
         platform = platform,
-        vars = {},
+        vars = {"CMAKE_CURRENT_SOURCE_DIR": "."},
         plugin_targets = {},
         plugin_targets_lower = {},
         libs = [],
@@ -706,6 +935,14 @@ def _run_cmake_pass(plugin, content, cmake_path, platform):
         seen_optional = {},
         notes = [],
         unsupported = [],
+        outside_srcs = [],
+        seen_outside_srcs = {},
+        outside_hdrs = [],
+        seen_outside_hdrs = {},
+        outside_hdr_dirs = [],
+        seen_outside_hdr_dirs = {},
+        extra_includes = [],
+        seen_extra_includes = {},
     )
     if_stack = []
 
@@ -760,8 +997,12 @@ def _run_cmake_pass(plugin, content, cmake_path, platform):
             _handle_project(state, stmt)
         elif cmd == "set":
             _handle_set(state, stmt)
+        elif cmd == "list":
+            _handle_list(state, stmt)
         elif cmd == "add_library":
             _handle_add_library(state, stmt)
+        elif cmd == "target_include_directories":
+            _handle_target_include_directories(state, stmt)
         elif cmd == "set_target_properties":
             _handle_set_target_properties(state, stmt)
         elif cmd == "include":
@@ -778,8 +1019,34 @@ def _run_cmake_pass(plugin, content, cmake_path, platform):
 
     return struct(error = False, unsupported = state.unsupported, state = state)
 
+def _compact_dir_list(dirs):
+    """Drops subdirectories already covered by an ancestor directory in `dirs`."""
+    out = []
+    for d in dirs:
+        covered = False
+        for other in dirs:
+            if other != d and d.startswith(other + "/"):
+                covered = True
+                break
+        if not covered:
+            out.append(d)
+    return out
+
+def _outside_hdrs_without_globbed_dirs(hdrs, hdr_dirs):
+    """Excludes explicit headers already matched by `outside_hdr_dirs` globs."""
+    out = []
+    for h in hdrs:
+        covered = False
+        for d in hdr_dirs:
+            if h.startswith(d + "/"):
+                covered = True
+                break
+        if not covered:
+            out.append(h)
+    return out
+
 def read_windows_cmake(plugin, content, cmake_path = "windows/CMakeLists.txt"):
-    """Parses a Windows plugin's `CMakeLists.txt` for linked system libraries.
+    """Parses a Windows plugin's `CMakeLists.txt` for link libs and outside sources.
 
     Args:
         plugin: Pub package name of the plugin, used in diagnostics.
@@ -787,27 +1054,58 @@ def read_windows_cmake(plugin, content, cmake_path = "windows/CMakeLists.txt"):
         cmake_path: Package-relative path shown in unsupported diagnostics.
 
     Returns:
-        `struct(libs, unsupported, targets)`:
+        `struct(libs, unsupported, targets, outside_srcs, outside_hdrs,
+        outside_hdr_dirs, extra_includes)`:
         - `libs`: `list[str]` of deduplicated literal system library stems
           (optional `.lib` stripped), excluding `flutter`, `flutter_wrapper_*`,
           `gtest*`, `gmock*`, and any test blocks.
         - `unsupported`: `list[str]` of diagnostic messages for constructs that
           could not be statically resolved outside test blocks. Empty when clean.
         - `targets`: `list[str]` of discovered non-imported plugin CMake target names.
+        - `outside_srcs`: `list[str]` of package-relative C/C++ source paths outside
+          `windows/` listed in `add_library`.
+        - `outside_hdrs`: `list[str]` of package-relative headers outside `windows/`
+          not covered by `outside_hdr_dirs` (e.g. headers at package root).
+        - `outside_hdr_dirs`: `list[str]` of package-relative folders outside
+          `windows/` containing outside sources/headers or `PRIVATE`/`PUBLIC` includes.
+        - `extra_includes`: `list[str]` of package-relative `PRIVATE`/`PUBLIC`
+          `target_include_directories` entries distinct from `windows/include`.
     """
     if not content:
-        return struct(libs = [], unsupported = [], targets = [])
+        return struct(
+            libs = [],
+            unsupported = [],
+            targets = [],
+            outside_srcs = [],
+            outside_hdrs = [],
+            outside_hdr_dirs = [],
+            extra_includes = [],
+        )
     res = _run_cmake_pass(plugin, content, cmake_path, "windows")
     if res.error:
-        return struct(libs = [], unsupported = res.unsupported, targets = [])
+        return struct(
+            libs = [],
+            unsupported = res.unsupported,
+            targets = [],
+            outside_srcs = [],
+            outside_hdrs = [],
+            outside_hdr_dirs = [],
+            extra_includes = [],
+        )
+    state = res.state
+    hdr_dirs = _compact_dir_list(state.outside_hdr_dirs)
     return struct(
-        libs = res.state.libs,
-        unsupported = res.state.unsupported,
-        targets = res.state.plugin_targets.keys(),
+        libs = state.libs,
+        unsupported = state.unsupported,
+        targets = state.plugin_targets.keys(),
+        outside_srcs = state.outside_srcs,
+        outside_hdrs = _outside_hdrs_without_globbed_dirs(state.outside_hdrs, hdr_dirs),
+        outside_hdr_dirs = hdr_dirs,
+        extra_includes = state.extra_includes,
     )
 
 def read_linux_cmake(plugin, content, cmake_path = "linux/CMakeLists.txt"):
-    """Parses a Linux plugin's `CMakeLists.txt` for `pkg_check_modules` dependencies.
+    """Parses a Linux plugin's `CMakeLists.txt` for `pkg_check_modules` and outside sources.
 
     Skips baseline GTK3 libraries (`gtk+-3.0`, `glib-2.0`, `gio-2.0`) and
     allows `find_package(PkgConfig ...)` and `PkgConfig::*` link targets.
@@ -820,26 +1118,44 @@ def read_linux_cmake(plugin, content, cmake_path = "linux/CMakeLists.txt"):
         cmake_path: Package-relative path shown in unsupported diagnostics.
 
     Returns:
-        `struct(modules, optional_modules, notes, unsupported, targets)`:
-        - `modules`: `list[str]` of deduplicated required non-baseline pkg-config
-          module names (version constraints stripped).
-        - `optional_modules`: `list[str]` of optional or `if()`-conditional
-          non-baseline pkg-config module names not already in `modules`.
-        - `notes`: `list[str]` of diagnostic notes for optional/conditional calls.
-        - `unsupported`: `list[str]` of diagnostic error messages for unsupported
-          CMake constructs outside test blocks. Empty when clean.
-        - `targets`: `list[str]` of discovered non-imported plugin CMake target names.
+        `struct(modules, optional_modules, notes, unsupported, targets,
+        outside_srcs, outside_hdrs, outside_hdr_dirs, extra_includes)`.
     """
     if not content:
-        return struct(modules = [], optional_modules = [], notes = [], unsupported = [], targets = [])
+        return struct(
+            modules = [],
+            optional_modules = [],
+            notes = [],
+            unsupported = [],
+            targets = [],
+            outside_srcs = [],
+            outside_hdrs = [],
+            outside_hdr_dirs = [],
+            extra_includes = [],
+        )
     res = _run_cmake_pass(plugin, content, cmake_path, "linux")
     if res.error:
-        return struct(modules = [], optional_modules = [], notes = [], unsupported = res.unsupported, targets = [])
+        return struct(
+            modules = [],
+            optional_modules = [],
+            notes = [],
+            unsupported = res.unsupported,
+            targets = [],
+            outside_srcs = [],
+            outside_hdrs = [],
+            outside_hdr_dirs = [],
+            extra_includes = [],
+        )
     state = res.state
+    hdr_dirs = _compact_dir_list(state.outside_hdr_dirs)
     return struct(
         modules = state.modules,
         optional_modules = [m for m in state.optional_modules if m not in state.seen_modules],
         notes = state.notes,
         unsupported = state.unsupported,
         targets = state.plugin_targets.keys(),
+        outside_srcs = state.outside_srcs,
+        outside_hdrs = _outside_hdrs_without_globbed_dirs(state.outside_hdrs, hdr_dirs),
+        outside_hdr_dirs = hdr_dirs,
+        extra_includes = state.extra_includes,
     )

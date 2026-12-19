@@ -52,7 +52,20 @@ def flutter_android_pin(name = "android_pin", out = "android_model.json", varian
       **kwargs: common attributes (`tags`, `visibility`).
     """
     init = Label("//flutter/private/android_model/tools:model.init.gradle")
-    args = ["--app", native.package_name() or ".", "--out", out, "--init", "$(rootpath %s)" % init]
+    pub_get_helper = Label("//flutter/private/tools:flutter_pub_get")
+    cli_info = Label("@flutter_cli_sdk//:cli_info.json")
+    args = [
+        "--app",
+        native.package_name() or ".",
+        "--out",
+        out,
+        "--init",
+        "$(rootpath %s)" % init,
+        "--pub-get-helper",
+        "$(rootpath %s)" % pub_get_helper,
+        "--cli-info",
+        "$(rootpath %s)" % cli_info,
+    ]
     if variants:
         args += ["--variants", ",".join(variants)]
     if gradle_fallback:
@@ -80,7 +93,7 @@ def flutter_android_pin(name = "android_pin", out = "android_model.json", varian
     rdf_android_tool(
         name = name,
         binary = ":" + name + "_raw",
-        data = [init] + init_scripts,
+        data = [init, pub_get_helper, cli_info] + init_scripts,
         args = args,
         **tool_kwargs
     )

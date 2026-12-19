@@ -15,6 +15,7 @@ load(
     "//dart/private:dart_kernel.bzl",
     "DartKernelInfo",
     "entry_sources",
+    "linked_kernels",
     "modular_executable_kernel",
     "modular_executable_tools",
 )
@@ -164,6 +165,7 @@ def _source_compile(ctx, run):
         content = generate_stable_package_config(inputs.packages, inputs.srcs, inputs.roots),
     )
 
+    defines = merge_dart_defines(ctx)
     native_assets_yaml, code_asset_libs = _binary_native_assets(ctx, run)
 
     dart_compile_action(
@@ -174,13 +176,23 @@ def _source_compile(ctx, run):
             srcs = inputs.srcs,
             package_config = package_config,
             main_path = inputs.main_arg,
-            defines = merge_dart_defines(ctx),
+            defines = defines,
             native_assets_yaml = native_assets_yaml,
             linked_kernel = None,
         )),
         toolchain_type = run.toolchain_type,
     )
-    return code_asset_libs
+    recipe = None
+    if run.native_assets and run.compile_mode in ("exe", "aot-snapshot"):
+        recipe = struct(
+            main_input = inputs.main_input,
+            srcs = inputs.srcs,
+            package_config = package_config,
+            main_path = inputs.main_arg,
+            defines = defines,
+            embed_sources = DartTestRunnerMainInfo not in ctx.attr.main,
+        )
+    return code_asset_libs, recipe
 
 def _linked_compile(ctx, run, kernel_tools):
     """Links the modules with the platform, then runs the AOT steps over that kernel.
@@ -227,7 +239,7 @@ def _linked_compile(ctx, run, kernel_tools):
     )
 
 def binary_compile(ctx, run):
-    """Compiles a binary. Returns `struct(code_asset_libs, linked)`.
+    """Compiles a binary. Returns `struct(code_asset_libs, linked, recipe)`.
 
     A `kernel` binary compiles as modules and links them: that is its one path,
     and a shape it cannot take fails here. `modular_kernel = False` compiles
@@ -262,21 +274,23 @@ def binary_compile(ctx, run):
         aot_link = not kernel,
     )
     if kernel_tools == None:
-        return struct(code_asset_libs = _source_compile(ctx, run), linked = False)
+        code_asset_libs, recipe = _source_compile(ctx, run)
+        return struct(code_asset_libs = code_asset_libs, linked = False, recipe = recipe)
     if not kernel:
         _linked_compile(ctx, run, kernel_tools)
-        return struct(code_asset_libs = [], linked = True)
+        return struct(code_asset_libs = [], linked = True, recipe = None)
     native_assets_yaml, code_asset_libs = _binary_native_assets(ctx, run)
     modular_executable_kernel(
         ctx,
         kernel_tools,
         entry_sources(run.own_files),
         run.own.packages,
-        [dep[DartKernelInfo] for dep in ctx.attr.deps],
+        # A `dart_test_runner_binary` links the test modules of the tests it runs.
+        linked_kernels(ctx.attr.deps),
         run.output,
         kernel_compile_settings(),
         kernel_link_options(),
         own_defines = ctx.attr.defines + flag_defines,
         native_assets = native_assets_yaml,
     )
-    return struct(code_asset_libs = code_asset_libs, linked = True)
+    return struct(code_asset_libs = code_asset_libs, linked = True, recipe = None)

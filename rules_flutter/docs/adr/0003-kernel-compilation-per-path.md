@@ -105,27 +105,71 @@ analysis, naming the target and the reason. A program whose closure holds no
 `flutter` package stages no debug agent, which imports `flutter`. AOT,
 profile and release keep the whole-program compile.
 
-## Amendment: app and test modules stay apart
+## Amendment: app and test modules stay apart (superseded by #780 below)
 
-A debug `flutter_application` and a `flutter_test` compile separate kernel
-modules for the same library. That is by design (decided in #198). The
-application names its outputs with the `.app_debug` stem
-(`name + ".app_debug"`, plus `.tracked` when widget-creation tracking is on);
-the test aspect uses `name + ".flutter"`. The modules cannot be shared, for
-three reasons:
+A debug `flutter_application` and a `flutter_test` previously compiled separate
+kernel modules for the same library (decided in #198). That decision looked only
+at sharing when `track_widget_creation = False` and left the two apart because of
+three differences:
 
-- With `track_widget_creation = True`, the default, the application passes
-  `--track-widget-creation` and the test aspect does not, so the compiler flags
-  differ.
-- Under default flags the tests build in `fastbuild` and the application in
-  `dbg`. The configurations differ, so every output path differs. Running the
-  tests with `-c dbg` removes this difference only; the other two remain.
-- The application compiles with `record_env = True`, which adds
-  `--output-env-record` and the `.env` and `.unused_inputs` outputs. The test
-  aspect records nothing.
+- With `track_widget_creation = True`, the default, the application passed
+  `--track-widget-creation` and the test aspect did not, so the compiler flags
+  differed.
+- Under default flags the tests built in `fastbuild` and the application in
+  `dbg`, so every output path differed.
+- The application compiled with `record_env = True` (adding `--output-env-record`
+  and the `.env` and `.unused_inputs` outputs), while the test aspect recorded
+  nothing.
 
-Rejected: share the stem when `track_widget_creation = False`. Every
-`flutter_test` compile would gain the env outputs and the flag, all test action
-keys would change, and the action-conflict guard that the distinct stems
-provide would be weaker. The cost of the isolation is that a library compiles
-once for the application and once for the tests.
+## Amendment (#780): one set of compiled modules for `flutter_test` and debug applications
+
+A `flutter_test` with `track_widget_creation = True` and a debug
+`flutter_application` share one set of compiled kernel modules
+(`<name>.app_debug.tracked.flutter.kmod`). Stock `flutter test` enables
+`--track-widget-creation` by default (`usesTrackWidgetCreation` in
+`flutter_tools/lib/src/commands/test.dart`), so tracked test modules match stock
+Flutter behaviour and remove the compiler-flag split. In 1.x the attribute
+defaults to False on `flutter_test`, because tracking changes what a test sees
+(widget error texts name creation locations, and `const` widgets created at
+different places are no longer identical): turning it on is opt-in. An untracked
+test compiles its modules as before, `<name>.flutter.kmod` on `deps`, and
+configures its closure once.
+
+- **One module configuration (`fastbuild`).** `app_modules_transition` (when
+  `compilation_mode` is `dbg`) and `test_modules_transition` both set
+  `compilation_mode = "fastbuild"`, `plugins_from_model = True`, and normalize
+  the module platform (`_module_platform`: host platform for Apple/Android,
+  `dynamic_mode = "default"` for Android), and set the private
+  `debug_modules` setting. `flutter_app_kernel_module_aspect` compiles modules
+  only under `debug_modules` or in `-c dbg`, so a `fastbuild` (release)
+  application registers none, as before.
+- **A second edge on a tracked `flutter_test`.** `_flutter_test_initializer`
+  sets `module_deps` to `deps` only when `track_widget_creation = True`;
+  `module_deps` has `test_modules_transition` and
+  `flutter_app_kernel_module_aspect`, and the entry module compiles with
+  `--track-widget-creation`. `deps` keeps `defines_transition` with
+  `flutter_kernel_module_aspect` and `LAYERING_CHECK_ASPECT`, so an untracked
+  test's build graph is unchanged, and a tracked test configures its closure
+  twice (once per edge) and compiles its modules on `module_deps` only.
+- **Sharing and isolation.** A tracked `flutter_test` without `defines` shares every
+  dependency `.kmod` and `.koutline` action with a debug `flutter_application`
+  (including flavored or define-bearing applications when
+  `//flutter:share_flavour_modules` is enabled). A `flutter_test` with
+  `defines` of its own still isolates its `module_deps` configuration via
+  `test_modules_transition` and compiles its closure with those defines.
+- **Custom and non-app modular rules.** `flutter_kernel_target`,
+  `flutter_aot_target`, `flutter_web_bundle`, and the public
+  `FLUTTER_MODULAR_KERNEL_ATTRS` (`flutter_kernel_module_aspect`) keep their
+  `<name>.flutter.kmod` stem so their modules never collide with `.app_debug`
+  modules in the same configuration. The Linux `flutter_integration_test` uses
+  `flutter_app_kernel_module_aspect` on its `deps` in the command line's
+  configuration (`-c dbg`), so its modules are not shared with the
+  application's `fastbuild` modules.
+
+Rejected: Bazel's experimental output-path mapping, because it is experimental
+and would leave `flutter_test` untracked.
+
+Tradeoffs: a tracked test sees widget creation locations in widget error texts
+(matching stock `flutter test`), which is why it is opt-in in 1.x; and a
+tracked test configures its closure twice, once on `deps` and once on
+`module_deps`.
