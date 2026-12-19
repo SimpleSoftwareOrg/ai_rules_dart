@@ -787,6 +787,55 @@ void _coverageIsolationTests(String launcher, List<String> args) {
     );
     expect(envFiles.home.listSync(), isEmpty);
   });
+
+  test(
+    'non-coverage run passes neither --no-dds nor VM service flags',
+    () async {
+      final _Run run = await _launch(
+        launcher,
+        const ['vm-flags-probe'],
+        {
+          'RULES_DART_DART': args[2],
+          'RULES_DART_DILL': args[1],
+          'RULES_DART_TEST_RUNNER': '',
+        },
+      );
+      expect(run.exitCode, 0, reason: '${run.stdout}\n${run.stderr}');
+      final List<String> lines = _tagged(run.stdout, 'vm-flags:');
+      expect(lines, hasLength(1), reason: run.stdout);
+      final Object? vmArgs = jsonDecode(lines.single);
+      expect(vmArgs, isNot(contains('--no-dds')));
+      expect(vmArgs, everyElement(isNot(startsWith('--enable-vm-service'))));
+    },
+  );
+
+  test('coverage run passes --no-dds to the test VM', () async {
+    final _CoverageEnv envFiles = await prepareCoverageEnv(
+      includeRunnerLibs: false,
+    );
+    final _Run run = await _launch(
+      launcher,
+      const ['vm-flags-probe'],
+      {
+        'RUNFILES_DIR': envFiles.runfilesDir,
+        'RUNFILES_MANIFEST_FILE': '',
+        'TEST_TMPDIR': envFiles.tmp.path,
+        'TEST_WORKSPACE': '_main',
+        'RULES_DART_DART': args[2],
+        'RULES_DART_DILL': args[1],
+        'RULES_DART_TEST_RUNNER': '',
+        'RULES_DART_COVERAGE_MAP': '_main/coverage_map.json',
+        'RULES_DART_COVERAGE_GENERATED': '',
+        'COVERAGE_OUTPUT_FILE': envFiles.lcov.path,
+        'COVERAGE_MANIFEST': envFiles.manifestFile.path,
+      },
+    );
+    expect(run.exitCode, 0, reason: '${run.stdout}\n${run.stderr}');
+    final List<String> lines = _tagged(run.stdout, 'vm-flags:');
+    expect(lines, hasLength(1), reason: run.stdout);
+    expect(jsonDecode(lines.single), contains('--no-dds'));
+    expect(run.stdout, isNot(contains('Dart Development Service')));
+  });
 }
 
 /// Runs `suiteCommand` with the given [env] and standard test parameters.
