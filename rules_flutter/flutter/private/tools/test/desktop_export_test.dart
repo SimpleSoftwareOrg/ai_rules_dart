@@ -1,3 +1,10 @@
+/// Unit tests for `desktop_export.dart`.
+///
+/// Tagged `runfiles`: `desktop_export.dart` imports `package:runfiles`,
+/// which Bazel supplies via `@rules_dart//dart/runfiles` on its `dart_test`.
+@Tags(['runfiles'])
+library;
+
 import 'dart:convert';
 import 'dart:io';
 
