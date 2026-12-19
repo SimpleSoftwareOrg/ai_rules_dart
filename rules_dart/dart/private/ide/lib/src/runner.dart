@@ -471,9 +471,8 @@ int applyIdeOutputs({
   if (!targetsByRoot.containsKey('') &&
       (unownedGenerated.isNotEmpty ||
           (cleanAllRoots &&
-              File('$workspace/.dart_tool/rules_dart/state.json')
-                  .existsSync()))) {
-    final fallbackState = IdeState.load(workspace);
+              File('$workspace/$toolDir/state.json').existsSync()))) {
+    final fallbackState = IdeState.load(workspace, toolDir: toolDir);
     staleProblems.addAll(
       linkGeneratedSources(
         workspace: workspace,

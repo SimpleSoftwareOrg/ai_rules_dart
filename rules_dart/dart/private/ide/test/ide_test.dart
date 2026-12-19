@@ -1061,6 +1061,41 @@ environment:
       },
     );
 
+    test('applyIdeOutputs fallback cleanup respects custom toolDir', () {
+      const customToolDir = '.dart_tool/rules_flutter';
+      final ws = '${tmp.path}/tooldir_fallback_ws';
+      final execRoot = '${tmp.path}/tooldir_fallback_ob/execroot/_main';
+      Directory(execRoot).createSync(recursive: true);
+      final target = File('${tmp.path}/old_unowned.g.dart')
+        ..writeAsStringSync('// old\n');
+      final linkPath = '$ws/gen/unowned.g.dart';
+      Link(linkPath).createSync(target.path, recursive: true);
+      IdeState(
+        File('$ws/$customToolDir/state.json'),
+        links: <String>['gen/unowned.g.dart'],
+      ).save();
+      final outputs = BuildOutputs(
+        execRoot,
+        <String, Map<String, List<String>>>{},
+      );
+
+      expect(
+        applyIdeOutputs(
+          workspace: ws,
+          outputs: outputs,
+          toolDir: customToolDir,
+          cleanAllRoots: true,
+          err: StringBuffer(),
+        ),
+        0,
+      );
+      expect(
+        FileSystemEntity.typeSync(linkPath, followLinks: false),
+        FileSystemEntityType.notFound,
+      );
+      expect(IdeState.load(ws, toolDir: customToolDir).links, isEmpty);
+    });
+
     test('BuildOutputs counts an aborted top-level target as failed', () {
       final events = File('${tmp.path}/aborted_events.json')
         ..writeAsStringSync(
