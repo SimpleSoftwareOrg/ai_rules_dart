@@ -91,7 +91,7 @@ bazel test //...
 | Topic | Where to go |
 |---|---|
 | Android | [Android](#android), [`docs/android-model.md`](docs/android-model.md) |
-| iOS | [iOS](#ios), [`docs/apple-model.md`](docs/apple-model.md), [`docs/ios-pods-from-model.md`](docs/ios-pods-from-model.md), [`docs/swiftpm-user-guide.md`](docs/swiftpm-user-guide.md), [`docs/ios-release.md`](docs/ios-release.md) |
+| iOS | [iOS](#ios), [`docs/migrate-ios.md`](docs/migrate-ios.md), [`docs/apple-model.md`](docs/apple-model.md), [`docs/ios-pods-from-model.md`](docs/ios-pods-from-model.md), [`docs/swiftpm-user-guide.md`](docs/swiftpm-user-guide.md), [`docs/ios-release.md`](docs/ios-release.md) |
 | Web | [Web](#web) |
 | Desktop | [macOS](#macos), [Linux](#linux), [Windows](#windows) |
 | Migration guide | [Migration guide](docs/migrating.md), [Side-by-side file ownership](docs/side-by-side.md) |
@@ -964,7 +964,7 @@ out of scope until `#693`. See [docs/swiftpm-user-guide.md](docs/swiftpm-user-gu
 
 ### iOS
 
-Requires Xcode. Run `flutter create --platforms=ios .` first so `ios/Runner/` exists, and add `flutter_ios_engine` to `use_repo`.
+Requires Xcode. Run `flutter create --platforms=ios .` first so `ios/Runner/` exists, and add `flutter_ios_engine` to `use_repo`. Moving an existing Xcode project? See [Migrating an iOS or macOS Xcode project](docs/migrate-ios.md) for where each Xcode setting, flavor, capability, and resource goes in `flutter_ios_app` and `flutter_macos_app`.
 
 Plugins whose iOS code needs other native packages get them from a pinned model, the way stock Flutter gets them from CocoaPods or SwiftPM. Pick by what your app's pubspec turns on:
 
