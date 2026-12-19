@@ -111,12 +111,12 @@ def symbols_archive_test_suite(name):
 
     _fake_symbols(
         name = name + "_fake_android",
-        stem = "app.android-arm64",
+        stem = name + "_fake.android-arm64",
         tags = ["manual"],
     )
     _fake_symbols(
         name = name + "_fake_ios",
-        stem = "app.ios-arm64",
+        stem = name + "_fake.ios-arm64",
         tags = ["manual"],
     )
     native.genrule(
