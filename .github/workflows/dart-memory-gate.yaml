@@ -9,9 +9,9 @@ name: Dart Memory Gate
 # server, each worker mnemonic), of the server's process tree and the server's used heap after GC. The check fails on a
 # budgeted figure above its reference in rules_dart/tools/perf/data/memgate.budgets.json (of the tooling checkout) by
 # more than the file's margin and floor, or on a pool with no budget; until the repository variable MEMGATE_ENFORCE is
-# 'true' (or a dispatch sets `enforce`) it only warns, since the budgets are not yet taken on this runner. The report
+# 'true' (or a dispatch sets `enforce`) it only warns. The report
 # goes to the step summary; the rows, the report and the bench logs are uploaded. New budgets: `bench budgets
-# --rows=<rows of several nights>`.
+# --rows=<rows of 3 runs of one commit of main>`, each run on a runner of its own.
 on:
   schedule:
     - cron: "41 2 * * *"
@@ -94,7 +94,7 @@ jobs:
           done
           exit "$status"
       - name: Check the memory budgets
-        # Report-only until the budgets are taken on this runner (#1285): a figure over its budget fails the job only
+        # Report-only (#1285, #1326): a figure over its budget fails the job only
         # with the repository variable MEMGATE_ENFORCE set to 'true' or a dispatch with `enforce`.
         if: ${{ !cancelled() }}
         env:
