@@ -119,6 +119,7 @@ bazel test //...
   - [Using pub.dev packages](#using-pubdev-packages)
   - [BUILD file generation with Gazelle](#build-file-generation-with-gazelle)
   - [Code generation](#code-generation)
+  - [IDE setup](#ide-setup)
   - [Recommended Bazel settings](#recommended-bazel-settings)
   - [Diagnosing slow incremental builds](#diagnosing-slow-incremental-builds)
   - [Static analysis and formatting](#static-analysis-and-formatting)
@@ -1003,6 +1004,45 @@ naming both sides: a library of the same package (same directory) must state
 the same name and the same `language_version`; a package in `deps` with the
 same name must be rooted in the same directory; and each of the executable's
 own files must sit in its directory and not inside another package's.
+
+### IDE setup
+
+Editors, `dart analyze`, and language servers expect `.dart_tool/package_config.json`,
+`.dart_tool/package_graph.json`, and any generated `.dart` files inside the
+source tree. Generate all of them across the repository in one step without
+building kernels or executables:
+
+```sh
+bazel run @rules_dart//dart:ide
+```
+
+- **Scoped targets (`--target`)**: pass `--target=//pkgs/my_pkg/...` (repeatable)
+  to update only a subset of targets. Defaults to `//...`.
+- **Pub workspaces**: packages belonging to a `resolution: workspace` pub
+  workspace receive one shared `.dart_tool/package_config.json` and
+  `.dart_tool/package_graph.json` at the workspace root instead of per-member
+  configs.
+- **Generated sources**: `.dart` files produced by `dart_build_runner` or other
+  Bazel rules are symlinked into their package source paths (or copied on
+  Windows when symlink permission is unavailable). `dart:ide` tracks the links
+  it creates, removes stale links when a generated file is dropped from a target,
+  and refuses to overwrite an existing regular file written by hand. A copy
+  edited since `dart:ide` wrote it (its SHA-256 recorded in
+  `.dart_tool/rules_dart/state.json` no longer matches) is yours: it is never
+  overwritten or deleted. When the build fails, links and copies it no longer
+  lists are kept until a build succeeds.
+- **Checked-in generated files**: for packages that commit generated sources and
+  set `checked_in = True` on `dart_build_runner`, those files stay checked in
+  and need no link.
+- **CI staleness check (`--check`)**: run `bazel run @rules_dart//dart:ide -- --check`
+  to verify configs and generated links are up to date (exits `1` when missing
+  or stale).
+- **Direct aspect use**: `@rules_dart//dart:ide.bzl%dart_ide_files` exposes the
+  underlying `dart_ide_packages` and `dart_ide_generated` output groups for
+  custom tooling.
+
+Add `.dart_tool/` and generated non-checked-in file patterns to `.gitignore` so
+editor files stay untracked.
 
 ### Recommended Bazel settings
 
@@ -1953,6 +1993,7 @@ The [`e2e/`](e2e/) directory contains complete working examples:
 | [`codegen`](e2e/codegen/)                             | Custom generators as `dart_binary` + `run_binary` over parts, re-exports and source sets  |
 | [`ext_exemplar`](e2e/ext_exemplar/)                   | Native `code_assets` (sqlite3, webcrypto) and a pub cycle merged by `dart_package_member` |
 | [`link_hook`](e2e/link_hook/)                         | `record_use` and a package's `hook/link.dart` emitting a data asset via `dart_link_hook`  |
+| [`ide`](e2e/ide/)                                     | `@rules_dart//dart:ide` package configs, pub workspace root, and generated-source links   |
 
 Open-source apps built every week from the release archives, as a user builds them, with their overlays as worked
 migrations: [`real_apps/`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/tree/main/real_apps)

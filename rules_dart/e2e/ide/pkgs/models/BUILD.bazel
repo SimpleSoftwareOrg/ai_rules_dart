@@ -1,0 +1,28 @@
+load("@rules_dart//dart:defs.bzl", "dart_build_runner", "dart_library")
+
+OUTS = [
+    "lib/user.g.dart",
+    "lib/extra.g.dart",
+]
+
+dart_build_runner(
+    name = "gen",
+    outs = OUTS,
+    runner = "@pub_deps//build_runner",
+    deps = ["@pub_deps//:json_annotation"],
+)
+
+dart_library(
+    name = "models",
+    package_name = "models",
+    srcs = glob(
+        ["lib/**/*.dart"],
+        exclude = OUTS,
+    ) + [":" + o for o in OUTS],
+    language_version = "3.13",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//pkgs/core",
+        "@pub_deps//:json_annotation",
+    ],
+)

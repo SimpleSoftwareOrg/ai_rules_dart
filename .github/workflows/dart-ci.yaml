@@ -328,6 +328,7 @@ jobs:
               e2e/codegen
               e2e/link_hook
               e2e/fix
+              e2e/ide
           - os: ubuntu-latest
             shard: 5
             parallelism: 3
@@ -1318,6 +1319,7 @@ jobs:
               e2e/codegen
               e2e/fix
               e2e/cross_compile
+              e2e/ide
           - os: windows-latest
             shard: 5
             parallelism: 2
@@ -1664,6 +1666,7 @@ jobs:
               e2e/fix
               e2e/dart_test_pkg
               e2e/analysis
+              e2e/ide
           - shard: 8
             cpu: 2
             folders: |

@@ -1,0 +1,7 @@
+/bazel-*
+.bazelrc.user
+.bep_events.json
+.dart_tool/
+/pkgs/**/.dart_tool/
+/pkgs/models/lib/*.g.dart
+/ws/.dart_tool/
