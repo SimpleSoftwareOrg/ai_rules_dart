@@ -811,7 +811,7 @@ esac
         (launch['configurations']! as List<Object?>).map(
           (Object? c) => (c! as Map<String, Object?>)['program'],
         ),
-        <String>['lib/main_dev.dart', 'lib/main_dev.dart'],
+        <String>['lib/main_dev.dart', 'lib/main_dev.dart', 'lib/main_dev.dart'],
       );
       expect(
         File('$ws/.run/flutter_dev_app.run.xml').readAsStringSync(),
@@ -888,8 +888,16 @@ esac
             .cast<Map<String, Object?>>();
     expect(configs.map((Map<String, Object?> c) => c['request']), <String>[
       'launch',
+      'launch',
       'attach',
     ]);
+    expect(configs[0]['name'], 'flutter_dev run //:app');
+    expect(configs[1]['name'], 'flutter_dev run //:app (profile)');
+    expect(configs[1]['flutterMode'], 'profile');
+    expect(configs[2]['name'], 'flutter_dev attach //:app');
+    expect(configs[0]['args'], <String>['--flavor', 'dev']);
+    expect(configs[1]['args'], <String>['--flavor', 'dev']);
+    expect(configs[2].containsKey('args'), isFalse);
     expect(
       configs.first['customTool'],
       r'${workspaceFolder}/.dart_tool/flutter_dev/flutter_dev',
@@ -898,13 +906,28 @@ esac
       '--bazel=${tmp.path}/bazel',
       '--bazel-target=//:app',
     ]);
-    expect(
-      File('$ws/.run/flutter_dev_app.run.xml').readAsStringSync(),
-      contains('FlutterRunConfigurationType'),
-    );
+    final String runXml = File('$ws/.run/flutter_dev_app.run.xml')
+        .readAsStringSync();
+    expect(runXml, contains('FlutterRunConfigurationType'));
+    expect(runXml, contains('--bazel-target=//:app --flavor dev'));
+    final settings = jsonDecode(
+      File('$ws/.vscode/settings.json').readAsStringSync(),
+    ) as Map<String, Object?>;
+    expect(settings['dart.runPubGetOnPubspecChanges'], 'never');
+    expect(settings['dart.flutterSdkPath'], sdk);
+    expect(settings['files.watcherExclude'], <String, Object?>{
+      '**/bazel-*/**': true,
+    });
+    expect(settings['search.exclude'], <String, Object?>{
+      '**/bazel-*/**': true,
+    });
 
     final shim = '$ws/.dart_tool/flutter_dev/sdk';
     expect(Link('$shim/bin/cache').targetSync(), '$sdk/bin/cache');
+    final shimCfg = jsonDecode(
+      File('$shim/bin/flutter_dev_shim.json').readAsStringSync(),
+    ) as Map<String, Object?>;
+    expect(shimCfg['flags'], <String>['--bazel=${tmp.path}/bazel']);
     // The shim's flutter is this tool; run as the shim, a stock command goes to the real SDK.
     final int passed = await flutterDev(
       <String>['--version', '--machine'],
@@ -913,6 +936,191 @@ esac
     );
     expect(passed, 0);
     expect(log().last, 'flutter --version --machine');
+  });
+
+  test('ide: multi-target flavors, --all discovery, JSONC merge, target removal, and malformed JSON fail-loud', () async {
+    const st = 'bazel-out/k8-dbg-ST-1/bin';
+    _write('$ws/lib/main_a.dart', 'void main() {}\n');
+    _write('$ws/lib/main_b.dart', 'void main() {}\n');
+    _write(
+      '$execRoot/$st/app_a.flutter_stock_dev.json',
+      jsonEncode(<String, Object?>{
+        'flutterVersion': '3.47.7',
+        'label': '@@//apps/a:app',
+        'main': 'lib/main_a.dart',
+        'package': 'counter',
+        'packageConfig': '$st/app_flutter.package_config.json',
+        'defines': <String>['FLUTTER_APP_FLAVOR=dev'],
+      }),
+    );
+    _write(
+      '$execRoot/$st/app_b.flutter_stock_dev.json',
+      jsonEncode(<String, Object?>{
+        'flutterVersion': '3.47.7',
+        'label': '@@//apps/b:app',
+        'main': 'lib/main_b.dart',
+        'package': 'counter',
+        'packageConfig': '$st/app_flutter.package_config.json',
+        'defines': <String>['FLUTTER_APP_FLAVOR=prod'],
+      }),
+    );
+    final String multiBep = _events(<(String, String), List<String>>{
+      ('//apps/a:app', 'flutter_stock_dev'): <String>[
+        '$st/app_a.flutter_stock_dev.json',
+        '$st/app_flutter.package_config.json',
+      ],
+      ('//apps/b:app', 'flutter_stock_dev'): <String>[
+        '$st/app_b.flutter_stock_dev.json',
+        '$st/app_flutter.package_config.json',
+      ],
+    });
+    _write('${tmp.path}/bep_multi.json', multiBep);
+    _write('${tmp.path}/bazel', '''
+#!/bin/sh
+echo "bazel \$*" >> $_log
+if [ "\$1" = "query" ]; then
+  echo "flutter_linux_bundle_rule rule //apps/a:app"
+  echo "rdf_apk rule //apps/b:app"
+  echo "rdf_apk rule //apps/b:app_seed"
+  exit 0
+fi
+for a in "\$@"; do case "\$a" in --build_event_json_file=*) out="\${a#--build_event_json_file=}";; esac; done
+cp ${tmp.path}/bep_multi.json "\$out"
+''', executable: true);
+
+    const existingLaunch = '''
+{
+  // Keep user launch comment intact
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Custom",
+      "type": "dart",
+      "request": "launch"
+    }
+  ]
+}
+''';
+    _write('$ws/.vscode/launch.json', existingLaunch);
+    const existingSettings = '''
+{
+  // Keep user SDK override
+  "dart.flutterSdkPath": "/custom/sdk"
+}
+''';
+    _write('$ws/.vscode/settings.json', existingSettings);
+
+    final self = '${tmp.path}/flutter_dev';
+    _write(self, '#!/bin/sh\n', executable: true);
+    final errs = StringBuffer();
+    final int code = await flutterDev(
+      <String>['ide', '--all'],
+      self: self,
+      environment: env(),
+      error: errs,
+    );
+    expect(code, 0, reason: errs.toString());
+    expect(File('$ws/WORKSPACE').existsSync(), isFalse);
+    expect(File('$ws/WORKSPACE.bazel').existsSync(), isFalse);
+
+    final String launchText = File('$ws/.vscode/launch.json')
+        .readAsStringSync();
+    expect(launchText, contains('// Keep user launch comment intact'));
+    expect(launchText, contains('"name": "Custom"'));
+    expect(launchText, contains('"flutter_dev run //apps/a:app"'));
+    expect(launchText, contains('"flutter_dev run //apps/a:app (profile)"'));
+    expect(launchText, contains('"flutter_dev run //apps/b:app"'));
+    expect(launchText, contains('"flutter_dev run //apps/b:app (profile)"'));
+    expect(launchText, contains('"program": "lib/main_a.dart"'));
+    expect(launchText, contains('"program": "lib/main_b.dart"'));
+    expect(launchText, contains('"--flavor",\n        "dev"'));
+    expect(launchText, contains('"--flavor",\n        "prod"'));
+    expect(
+      File('$ws/.run/flutter_dev_apps_a_app.run.xml').readAsStringSync(),
+      contains('--bazel-target=//apps/a:app --flavor dev'),
+    );
+    expect(
+      File('$ws/.run/flutter_dev_apps_b_app.run.xml').readAsStringSync(),
+      contains('--bazel-target=//apps/b:app --flavor prod'),
+    );
+
+    final String settingsText = File('$ws/.vscode/settings.json')
+        .readAsStringSync();
+    expect(settingsText, contains('// Keep user SDK override'));
+    expect(settingsText, contains('"dart.flutterSdkPath": "/custom/sdk"'));
+    expect(settingsText, contains('"dart.runPubGetOnPubspecChanges": "never"'));
+    expect(settingsText, isNot(contains(sdk)));
+
+    // Second identical run changes nothing.
+    expect(
+      await flutterDev(
+        <String>['ide', '--all'],
+        self: self,
+        environment: env(),
+      ),
+      0,
+    );
+    expect(File('$ws/.vscode/launch.json').readAsStringSync(), launchText);
+    expect(File('$ws/.vscode/settings.json').readAsStringSync(), settingsText);
+
+    // Removing //apps/b:app removes its launch.json entries and .run/*.run.xml, preserving user config.
+    expect(
+      await flutterDev(
+        <String>['ide', '--bazel-target=//apps/a:app'],
+        self: self,
+        environment: env(),
+      ),
+      0,
+    );
+    final String narrowedLaunch = File('$ws/.vscode/launch.json')
+        .readAsStringSync();
+    expect(narrowedLaunch, contains('"name": "Custom"'));
+    expect(narrowedLaunch, contains('"flutter_dev run //apps/a:app"'));
+    expect(narrowedLaunch, isNot(contains('//apps/b:app')));
+    expect(
+      File('$ws/.run/flutter_dev_apps_b_app.run.xml').existsSync(),
+      isFalse,
+    );
+    expect(
+      File('$ws/.run/flutter_dev_apps_a_app.run.xml').existsSync(),
+      isTrue,
+    );
+
+    // Malformed launch.json fails loudly without modifying the file.
+    const brokenLaunch = '{ "configurations": [ ';
+    _write('$ws/.vscode/launch.json', brokenLaunch);
+    final badLaunchErr = StringBuffer();
+    expect(
+      await flutterDev(
+        <String>['ide', '--bazel-target=//apps/a:app'],
+        self: self,
+        environment: env(),
+        error: badLaunchErr,
+      ),
+      64,
+    );
+    expect(badLaunchErr.toString(), contains('launch.json'));
+    expect(File('$ws/.vscode/launch.json').readAsStringSync(), brokenLaunch);
+
+    // Malformed settings.json fails loudly without modifying the file.
+    _write('$ws/.vscode/launch.json', narrowedLaunch);
+    const brokenSettings = '{ "dart.flutterSdkPath": ';
+    _write('$ws/.vscode/settings.json', brokenSettings);
+    final badSettingsErr = StringBuffer();
+    expect(
+      await flutterDev(
+        <String>['ide', '--bazel-target=//apps/a:app'],
+        self: self,
+        environment: env(),
+        error: badSettingsErr,
+      ),
+      64,
+    );
+    expect(badSettingsErr.toString(), contains('settings.json'));
+    expect(
+      File('$ws/.vscode/settings.json').readAsStringSync(),
+      brokenSettings,
+    );
   });
 
   test(
