@@ -323,6 +323,29 @@ def _apple_aot_matrix_by_host_target_mode_test_impl(ctx):
         "@flutter_darwin-arm64//:host-tools/gen_snapshot" in darwin_ios_x64_build,
         "darwin-arm64 -> ios-x64 must not wire darwin-arm64 host debug gen_snapshot",
     )
+    asserts.equals(
+        env,
+        2,
+        darwin_ios_x64_build.count('"@rules_flutter//flutter/private:dbg": None'),
+        "neither toolchain may name a gen_snapshot in debug: its repository is an engine archive to fetch",
+    )
+
+    # Android keeps its cross gen_snapshot inside its own cross repo, so flutter_toolchain does not need dbg=None.
+    darwin_android_build = generate_cross_repo_build(
+        flutter_version = "3.47.7",
+        engine_revision = "deadbeef",
+        host_platform = "darwin-arm64",
+        target_platform = "android-arm64",
+        host_repo_name = "flutter_darwin-arm64",
+        profile_gen_snapshot_label = "@flutter_cross_darwin-arm64_android-arm64_profile//:gen_snapshot",
+        downloaded_gen_snapshot = True,
+    )
+    asserts.equals(
+        env,
+        1,
+        darwin_android_build.count('"@rules_flutter//flutter/private:dbg": None'),
+        "Android cross repo keeps dbg=None on aot_toolchain only: gen_snapshot lives in the cross repo itself",
+    )
     return unittest.end(env)
 
 def _apple_backend_values_test_impl(ctx):
