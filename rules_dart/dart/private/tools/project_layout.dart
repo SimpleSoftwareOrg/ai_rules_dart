@@ -50,6 +50,69 @@ import 'dart:io';
 /// The layout flag every runner accepts before its own arguments.
 const String layoutFlag = '--layout';
 
+/// The path of one generated file the manifest names by its path below its
+/// configuration's output root (`=<path>`), in the manifest's order: the
+/// manifest is written the same in every configuration, and these paths are
+/// the action's own, which path mapping maps.
+const String layoutGenFlag = '--layout-gen';
+
+/// [args] without their `--layout-gen <path>` pairs, and those paths in order.
+({List<String> args, List<String> gen}) takeLayoutGen(List<String> args) {
+  if (!args.contains(layoutGenFlag)) return (args: args, gen: const []);
+  final rest = <String>[];
+  final gen = <String>[];
+  for (var i = 0; i < args.length; i++) {
+    if (args[i] == layoutGenFlag) {
+      if (i + 1 >= args.length) {
+        throw const FormatException('`--layout-gen` needs a value');
+      }
+      gen.add(args[++i]);
+    } else {
+      rest.add(args[i]);
+    }
+  }
+  return (args: rest, gen: gen);
+}
+
+/// The manifest [text] with each `=<path>` path field of a `file`, `own` or
+/// `options` record replaced by the next of [gen], which must end in it.
+String resolveLayoutGen(String text, List<String> gen) {
+  if (!text.contains('\t=')) {
+    if (gen.isNotEmpty) {
+      throw const FormatException('`--layout-gen` without generated records');
+    }
+    return text;
+  }
+  var next = 0;
+  final lines = <String>[];
+  for (final String line in text.split('\n')) {
+    final int tab = line.indexOf('\t');
+    final String kind = tab > 0 ? line.substring(0, tab) : '';
+    if (line.startsWith('=', tab + 1) &&
+        (kind == 'file' || kind == 'own' || kind == 'options')) {
+      final int end = line.indexOf('\t', tab + 1);
+      final String rel = line.substring(tab + 2, end < 0 ? line.length : end);
+      if (next >= gen.length || !gen[next].endsWith('/$rel')) {
+        throw FormatException(
+          'layout manifest: no `--layout-gen` path for generated `$rel`',
+        );
+      }
+      lines.add(
+        '${line.substring(0, tab + 1)}${gen[next++]}'
+        '${end < 0 ? '' : line.substring(end)}',
+      );
+    } else {
+      lines.add(line);
+    }
+  }
+  if (next != gen.length) {
+    throw const FormatException(
+      'layout manifest: more `--layout-gen` paths than generated records',
+    );
+  }
+  return lines.join('\n');
+}
+
 /// A manifest the runner must refuse, or a tree it cannot lay out. The
 /// message is for the build log.
 final class LayoutException implements Exception {
@@ -274,10 +337,13 @@ int countManifestOwnDartFiles(String text) {
   return count;
 }
 
-/// Removes `--layout <manifest>` from [args] and lays out the project the
-/// `--project` argument names. Returns the remaining arguments and the project
-/// laid out (null when [args] carry no `--layout`).
-({List<String> args, String? project}) applyLayoutArgs(List<String> args) {
+/// Removes `--layout <manifest>` (and its `--layout-gen` paths) from
+/// [rawArgs] and lays out the project the `--project` argument names. Returns
+/// the remaining arguments and the project laid out (null when [rawArgs]
+/// carry no `--layout`).
+({List<String> args, String? project}) applyLayoutArgs(List<String> rawArgs) {
+  final ({List<String> args, List<String> gen}) taken = takeLayoutGen(rawArgs);
+  final List<String> args = taken.args;
   final int at = args.indexOf(layoutFlag);
   if (at < 0) return (args: args, project: null);
   if (at + 1 >= args.length) {
@@ -291,7 +357,9 @@ int countManifestOwnDartFiles(String text) {
   }
   final String project = rest[projectAt + 1];
   layOutProject(
-    LayoutManifest.parse(File(manifest).readAsStringSync()),
+    LayoutManifest.parse(
+      resolveLayoutGen(File(manifest).readAsStringSync(), taken.gen),
+    ),
     project,
   );
   return (args: rest, project: project);

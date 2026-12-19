@@ -490,4 +490,42 @@ void main() {
       2,
     );
   });
+
+  group('--layout-gen', () {
+    const gen = 'bazel-out/cfg/bin/g/lib/gen.dart';
+
+    test('names each generated record by the path the action passed', () {
+      const args = ['--layout', 'm', '--layout-gen', gen, '--project', 'p'];
+      expect(takeLayoutGen(args).args, ['--layout', 'm', '--project', 'p']);
+      expect(takeLayoutGen(args).gen, [gen]);
+      const textLines = [
+        'name\tt',
+        'file\tg/lib/a.dart\tg/lib/a.dart\t\t0',
+        'file\t=g/lib/gen.dart\tg/lib/gen.dart\t\t0',
+        'options\t=g/analysis_options.yaml\tg/analysis_options.yaml',
+        '',
+      ];
+      const wantLines = [
+        'name\tt',
+        'file\tg/lib/a.dart\tg/lib/a.dart\t\t0',
+        'file\t$gen\tg/lib/gen.dart\t\t0',
+        'options\tbazel-out/cfg/bin/g/analysis_options.yaml\tg/analysis_options.yaml',
+        '',
+      ];
+      final String got = resolveLayoutGen(textLines.join('\n'), [
+        gen,
+        'bazel-out/cfg/bin/g/analysis_options.yaml',
+      ]);
+      expect(got, wantLines.join('\n'));
+    });
+
+    test('refuses a generated record without its path', () {
+      const own = 'own\t=g/lib/gen.dart\tg/lib/gen.dart\n';
+      const source = 'own\tg/lib/a.dart\tg/lib/a.dart\n';
+      const other = ['bazel-out/cfg/bin/g/lib/other.dart'];
+      expect(() => resolveLayoutGen(own, []), throwsFormatException);
+      expect(() => resolveLayoutGen(own, other), throwsFormatException);
+      expect(() => resolveLayoutGen(source, [gen]), throwsFormatException);
+    });
+  });
 }

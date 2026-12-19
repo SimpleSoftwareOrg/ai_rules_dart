@@ -385,7 +385,7 @@ def _kernel_module_base_args(ctx, package_config, roots, records, platform, opti
             args.add("--target-label", target_label)
     return args
 
-def _kernel_module_source_args(args, module, excluded, unused_inputs_list, options, closure_file = None):
+def _kernel_module_source_args(args, module, excluded, unused_inputs_list, options, closure_file = None, closure_root = None):
     """Append the per-source and output flags to the module compiler args.
 
     Args:
@@ -398,9 +398,13 @@ def _kernel_module_source_args(args, module, excluded, unused_inputs_list, optio
         options: struct with the compile options (`droppable`).
         closure_file: The `write_closure_file` File naming the outlines and
             transitive records, or None.
+        closure_root: The File whose root resolves `=<rel>` entries in
+            `closure_file` (`--closure-root`), or None.
     """
     if closure_file != None:
         args.add("--closure-file", closure_file)
+        if closure_root != None:
+            args.add_all([closure_root], before_each = "--closure-root", map_each = _root_path, expand_directories = False)
     else:
         args.add_all(module.dep_kmods, before_each = "--input-kmod", expand_directories = False)
     add_module_source_args(args, module.sources, unused_inputs_list != None)
@@ -639,8 +643,9 @@ def flutter_kernel_module_action(ctx, tools, module, options):
     # a module that joins the closure reruns nothing that does not read it.
     # Not for a per-flavour fix-up, whose arguments name its closure anyway.
     closure_file = None
+    closure_relative = getattr(tools, "closure_relative", False)
     if getattr(tools, "closure_file", True) and records != None and unused_inputs_list != None and not module.extra_inputs and getattr(module, "fixup", None) == None:
-        closure_file = write_closure_file(ctx, module.output, module.dep_kmods, records[1])
+        closure_file = write_closure_file(ctx, module.output, module.dep_kmods, records[1], relative = closure_relative)
         records = (records[0], depset())
 
     args = _kernel_module_base_args(
@@ -658,6 +663,7 @@ def flutter_kernel_module_action(ctx, tools, module, options):
         unused_inputs_list = unused_inputs_list,
         options = options,
         closure_file = closure_file,
+        closure_root = closure_file if (closure_file != None and closure_relative) else None,
     )
     env_record = getattr(module, "env_record", None)
     if env_record != None:
@@ -2248,3 +2254,6 @@ def flutter_modular_app_kernel(ctx, *, main, package_name, srcs, deps, output, u
         base_keys = base_keys,
     )
     return base_dill
+
+def _root_path(f):
+    return getattr(getattr(f, "root", None), "path", "")

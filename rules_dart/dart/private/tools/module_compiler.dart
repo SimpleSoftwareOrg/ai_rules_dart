@@ -176,6 +176,8 @@ class Request {
         case '--closure-file':
           final String path = inputModulesFile = value(++i);
           _readClosureFile(path, inputModules);
+        case '--closure-root':
+          closureRoot = value(++i);
         case '--write-closure':
           writeClosure = true;
         case '--static-outline':
@@ -265,6 +267,18 @@ class Request {
           }
       }
     }
+    if (closureRoot != null || inputModules.any((m) => m.startsWith('='))) {
+      for (var j = 0; j < inputModules.length; j++) {
+        final String mod = inputModules[j];
+        if (!mod.startsWith('=')) continue;
+        inputModules[j] = _resolveClosureMod(
+          mod,
+          closureRoot,
+          output,
+          inputModulesFile,
+        );
+      }
+    }
     if (platform == null || packages == null || output == null) {
       throw const FormatException(
         '--dart-sdk-summary, --packages-file and --output are required.',
@@ -343,6 +357,58 @@ class Request {
     defines = {...fromFiles, ...defines};
   }
 
+  static String _resolveClosureMod(
+    String mod,
+    String? closureRoot,
+    String? output,
+    String? closureFile,
+  ) {
+    final String spec = mod.substring(1);
+    final String? root =
+        closureRoot ?? _binRootOf(output) ?? _binRootOf(closureFile);
+    if (root == null) {
+      throw FormatException(
+        'Relative --input-kmod "$mod" in --closure-file requires --closure-root.',
+      );
+    }
+    final int firstBar = spec.indexOf('|');
+    if (firstBar >= 0) {
+      final int secondBar = spec.indexOf('|', firstBar + 1);
+      if (secondBar > firstBar) {
+        final String st = spec.substring(0, firstBar);
+        final String kind = spec.substring(firstBar + 1, secondBar);
+        final String rel = spec.substring(secondBar + 1);
+        final String normRoot = posixPath(root);
+        final List<String> parts = normRoot.split('/');
+        if (parts.length == 3 && parts[0] == 'bazel-out') {
+          final String outCfg = parts[1];
+          if (outCfg == 'cfg') {
+            return 'bazel-out/cfg/$kind/$rel';
+          }
+          final int stIdx = outCfg.indexOf('-ST-');
+          final String baseCfg = stIdx >= 0
+              ? outCfg.substring(0, stIdx)
+              : outCfg;
+          return 'bazel-out/$baseCfg$st/$kind/$rel';
+        }
+        return root.isEmpty ? rel : '$root/$rel';
+      }
+    }
+    return root.isEmpty ? spec : '$root/$spec';
+  }
+
+  static String? _binRootOf(String? path) {
+    if (path == null) return null;
+    final String norm = posixPath(path);
+    final int out = norm.indexOf('bazel-out/');
+    if (out < 0) return null;
+    final int slashAfterCfg = norm.indexOf('/', out + 'bazel-out/'.length);
+    if (slashAfterCfg < 0) return null;
+    final int slashAfterRoot = norm.indexOf('/', slashAfterCfg + 1);
+    if (slashAfterRoot < 0) return null;
+    return norm.substring(0, slashAfterRoot);
+  }
+
   /// Reads `--input-kmod` entries from a `--closure-file` at [path] into
   /// [inputModules], skipping `--record` entries (already read by
   /// `materializePackageConfig`) and blank lines.
@@ -393,6 +459,9 @@ class Request {
   /// unused: a package joining the closure below that it did not need changes
   /// nothing.
   String? inputModulesFile;
+
+  /// Root prepended to `=<rel>` `--input-kmod` entries in `--closure-file`.
+  String? closureRoot;
 
   /// Whether the outline carries the modules it reaches, so a dependant
   /// declares only the outlines of its direct dependencies (see

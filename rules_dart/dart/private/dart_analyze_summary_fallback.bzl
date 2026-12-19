@@ -70,6 +70,10 @@ def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, own_pa
     # `PrebuiltToolAbiInfo`.
     supports_unused = (
         PrebuiltToolAbiInfo not in ctx.attr._summary_tool or
+        ctx.attr._summary_tool[PrebuiltToolAbiInfo].abi >= 1
+    )
+    supports_layout_gen = (
+        PrebuiltToolAbiInfo not in ctx.attr._summary_tool or
         ctx.attr._summary_tool[PrebuiltToolAbiInfo].abi >= PREBUILT_TOOL_ABI["analyzer_summary"]
     )
 
@@ -129,7 +133,7 @@ def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, own_pa
         execution_requirements = {
             "supports-workers": "1",
             "requires-worker-protocol": "proto",
-        },
+        } | ({"supports-path-mapping": "1"} if supports_layout_gen else {}),
         toolchain = _TOOLCHAIN,
     )
     return stamp

@@ -1074,10 +1074,13 @@ Each setting, and what it saves:
 - `--experimental_output_paths=strip` (commented out as opt-in in
   `consumer.bazelrc`) strips the configuration directory (`k8-fastbuild`,
   `k8-opt`, etc.) from output paths of `DartKernel`, `DartKernelBig`,
-  `DartKernelLink` and `DartImportCheck` so switching between `-c fastbuild`,
-  `-c dbg` and `-c opt` with a disk or remote cache reuses cached modules and
-  links; left opt-in because mapped workers run sandboxed and add ~5% on a
-  clean single-mode build, and the flag is experimental in Bazel 9.
+  `DartKernelLink`, `DartImportCheck`, `DartAnalyzerSdkSummary`,
+  `DartAnalyzerSummary`, `DartAnalyzerSummaryBig`, `DartAnalyze`,
+  `DartAnalyzeBig`, `DartFormat`, and `DartFix` so switching between
+  `-c fastbuild`, `-c dbg` and `-c opt` with a disk or remote cache reuses
+  cached modules, links, import checks, summaries, and analyses; left opt-in
+  because mapped workers run sandboxed and add ~5% on a clean single-mode
+  build, and the flag is experimental in Bazel 9.
 - `--worker_max_instances=DartKernel=2` runs two module-compiler workers per
   worker key instead of Bazel's default four; each holds one front-end state
   of about 250 MB. On a 12,810-file Dart and Flutter workspace built with

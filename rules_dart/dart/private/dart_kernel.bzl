@@ -806,6 +806,7 @@ def kernel_tools_for(ctx):
         platform_dill = tools.platform_dill,
         version = tools.version,
         closure_file = getattr(toolchain, "module_compiler_closure_file", True),
+        closure_relative = getattr(toolchain, "module_compiler_closure_relative", True),
     )
 
 def no_module_compiler_error(label, dart_sdk_info):
@@ -1086,6 +1087,8 @@ def _kmod_args(args, request):
     # A module directory is one argument, not its files: `expand_directories` is off.
     if getattr(request, "closure_list", None) != None:
         args.add("--closure-file", request.closure_list)
+        if getattr(request, "closure_root", None) != None:
+            args.add_all([request.closure_root], before_each = "--closure-root", map_each = _root_path, expand_directories = False)
     else:
         args.add_all(request.dep_kmods, before_each = "--input-kmod", expand_directories = False)
     add_module_source_args(args, request.sources, request.unused_inputs_list != None)
@@ -1224,7 +1227,7 @@ def kernel_worker_startup_args(ctx, tool, mnemonic):
     args.add_all(kernel_worker_flags(mnemonic))
     return args
 
-def write_closure_file(ctx, output, dep_kmods, records = None):
+def write_closure_file(ctx, output, dep_kmods, records = None, relative = False):
     """Writes the arguments of a module compile that grow with its closure to a file. Returns the File.
 
     As arguments of the action they would be part of its key, so a package that
@@ -1243,6 +1246,9 @@ def write_closure_file(ctx, output, dep_kmods, records = None):
         language version of an own source must be an argument too: an outline
         holds the version of the libraries it describes, and nothing but the
         argument holds the module's own.
+      relative: Whether to write each `--input-kmod` as `=<root-relative path>`
+        so `--experimental_output_paths=strip` shares the closure file across
+        configurations (paired with `--closure-root` in the compile request).
 
     Returns:
       The declared `<output>.closure` File.
@@ -1252,7 +1258,10 @@ def write_closure_file(ctx, output, dep_kmods, records = None):
     lines.set_param_file_format("multiline")
     if records != None:
         add_package_records(lines, ([], records))
-    lines.add_all(dep_kmods, before_each = "--input-kmod", expand_directories = False)
+    if relative:
+        lines.add_all(dep_kmods, before_each = "--input-kmod", map_each = _closure_kmod_arg, expand_directories = False)
+    else:
+        lines.add_all(dep_kmods, before_each = "--input-kmod", expand_directories = False)
     ctx.actions.write(closure_file, lines)
     return closure_file
 
@@ -1330,6 +1339,9 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
     supports_closure_file = getattr(tools, "closure_file", True) and (
         exec_tc == None or getattr(exec_tc, "module_compiler_closure_file", True)
     )
+    supports_closure_relative = getattr(tools, "closure_relative", True) and (
+        exec_tc == None or getattr(exec_tc, "module_compiler_closure_relative", True)
+    )
     package_records = inputs.packages if type(inputs.packages) == "tuple" else None
     closure_list = None
     if supports_closure_file and getattr(inputs, "list_closure", False) and unused_inputs_list != None:
@@ -1338,6 +1350,7 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
             outputs.output,
             inputs.dep_kmods,
             package_records[1] if package_records != None else None,
+            relative = supports_closure_relative,
         )
         if package_records != None:
             package_records = (package_records[0], depset())
@@ -1359,6 +1372,7 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
         sources = inputs.sources,
         dep_kmods = inputs.dep_kmods,
         closure_list = closure_list,
+        closure_root = closure_list if (closure_list != None and supports_closure_relative) else None,
         dep_library_digests = getattr(inputs, "dep_library_digests", ()),
         output = outputs.output,
         koutline = outputs.koutline,
@@ -2502,5 +2516,18 @@ def _dir_lib(f):
 def _dirname(f):
     return f.dirname
 
+def _closure_kmod_arg(f):
+    root = getattr(getattr(f, "root", None), "path", "")
+    if not root or not f.path.startswith(root + "/"):
+        return f.path
+    rel = f.path[len(root) + 1:]
+    parts = root.split("/")
+    if len(parts) == 3 and parts[0] == "bazel-out":
+        cfg = parts[1]
+        st_idx = cfg.find("-ST-")
+        st = cfg[st_idx:] if st_idx >= 0 else ""
+        return "=%s|%s|%s" % (st, parts[2], rel)
+    return "=" + rel
+
 def _root_path(f):
-    return f.root.path
+    return getattr(getattr(f, "root", None), "path", "")

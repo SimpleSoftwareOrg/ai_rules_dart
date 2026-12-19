@@ -52,14 +52,14 @@ load("//dart/private:platforms.bzl", "PLATFORMS")
 
 visibility("public")
 
-MODULE_COMPILER_ABI = 1
+MODULE_COMPILER_ABI = 2
 
 # Minimum prebuilt tool ABI version required when new action flags or
 # outputs are introduced by rules_dart: a prebuilt archive built by an older
 # release reports `abi < PREBUILT_TOOL_ABI[name]` (default 0) so rules omit
 # flags that the older snapshot does not implement yet.
 PREBUILT_TOOL_ABI = {
-    "analyzer_summary": 1,
+    "analyzer_summary": 2,
 }
 
 PrebuiltToolAbiInfo = provider(
