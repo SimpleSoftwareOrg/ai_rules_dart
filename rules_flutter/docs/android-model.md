@@ -977,15 +977,24 @@ flutter_android_app(
 - **Packaging.** `<name>_cmake` and `<name>_<project_target>_cmake_<abi>` build the `.so` output
   directories; packaging them into the APK and app bundle is not wired yet.
 
+### Packaging settings
+
+Packaging options read from the app's Gradle file and applied automatically after a new pin:
+
+| Gradle setting | Where it applies | Notes |
+|---|---|---|
+| `androidResources.noCompress` | `aapt2 link` (`-0`), APK assets/parts, debug splits, app bundle `uncompressed_globs` | Matches extensions with or without a leading `.` (`".model"`, `"model"`); `""` leaves all entries uncompressed. |
+| `androidResources.localeFilters` / `resConfigs` | `aapt2 link` (`-c`), binary and proto formats | Merged per variant from `defaultConfig` and flavors; supports qualifiers such as `pt-rBR` and BCP-47 tags. |
+| `packaging.jniLibs.keepDebugSymbols` | `rdf_native_libs`, `rdf_native_dir` | Uses AGP glob matching against `/lib/<abi>/<name>`; matched libraries stay unstripped with exact input bytes and emit no bundle symbol entry. |
+| `packaging.resources.*` / `packaging.jniLibs.{excludes,pickFirsts,useLegacyPackaging}` | APK and app bundle packagers | Matched using AGP packaging globs. |
+
 ## What is not built, and how it fails
 
 Nothing is left out silently. Settings of the app's Gradle file that the build leaves out or does
 not apply yet print a warning once naming the setting and module, and the app is built without them:
 dynamic feature modules (`dynamicFeatures`, or a subproject applying `com.android.dynamic-feature` /
-`DynamicFeaturePlugin` that the app does not name), asset packs (`assetPacks`), the generated
-locale config (`androidResources { generateLocaleConfig = true }`), `androidResources.noCompress`
-(used for app bundle `uncompressed_globs` only, not yet applied to APKs), `localeFilters` /
-`resConfigs`, and `packaging.jniLibs.keepDebugSymbols`. What a new pin repairs (a variant the pin does not hold, a feature the
+`DynamicFeaturePlugin` that the app does not name), asset packs (`assetPacks`), and the generated
+locale config (`androidResources { generateLocaleConfig = true }`). What a new pin repairs (a variant the pin does not hold, a feature the
 rules do not build) fails when the app is built, not when its package is loaded, so that the pin
 target beside it still runs. The pin fails on a Gradle plugin class the rules cannot stand in for
 (see [Gradle plugins](#gradle-plugins) below), on a Gradle task that a variant's build waits for and
