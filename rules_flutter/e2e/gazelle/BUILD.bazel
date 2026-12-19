@@ -1,0 +1,25 @@
+load("@gazelle//:def.bzl", "gazelle", "gazelle_binary")
+
+# gazelle:dart_flutter_rules on
+
+exports_files(["pubspec.lock"])
+
+gazelle_binary(
+    name = "gazelle_bin",
+    languages = ["@rules_dart//gazelle/dart"],
+    tags = ["manual"],
+)
+
+gazelle(
+    name = "gazelle",
+    data = ["@deps//flutter:plugins.json"],
+    gazelle = "gazelle_bin",
+    tags = ["manual"],
+)
+
+# The same Gazelle without the plugin metadata: e2e.yaml checks that it fails on the plugin package.
+gazelle(
+    name = "gazelle_without_plugin_facts",
+    gazelle = "gazelle_bin",
+    tags = ["manual"],
+)

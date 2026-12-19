@@ -246,14 +246,50 @@ def _script_action_packages_test_impl(ctx):
         )
         pkg_path = action.argv[pkg_indices[0]][len("--packages="):]
         input_paths = [f.path for f in action.inputs.to_list()]
+        input_names = [f.basename for f in action.inputs.to_list()]
         asserts.true(
             env,
             pkg_path in input_paths,
             "--packages file %s must be a declared input of %s" % (pkg_path, action.mnemonic),
         )
+        for unwanted in ("dartdevc.dart.snapshot", "dartdevc_aot.dart.snapshot"):
+            asserts.false(
+                env,
+                unwanted in input_names,
+                "unexpected DDC snapshot %s in %s inputs: %s" % (unwanted, action.mnemonic, sorted(input_names)),
+            )
     return analysistest.end(env)
 
 _script_action_packages_test = analysistest.make(_script_action_packages_test_impl)
+
+def _test_runner_snapshot_training_flags_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    actions = analysistest.target_actions(env)
+    if target[DartTestRunnerSnapshotInfo].snapshot == None:
+        asserts.equals(env, 0, len(actions), "unbuilt dart_test_runner_snapshot must register no actions")
+        return analysistest.end(env)
+    snap_actions = [a for a in actions if a.mnemonic == "DartTestRunnerSnapshot"]
+    asserts.equals(env, 1, len(snap_actions), "expected one DartTestRunnerSnapshot action")
+    argv = snap_actions[0].argv
+    asserts.true(
+        env,
+        "--reporter=expanded" in argv,
+        "DartTestRunnerSnapshot must train with --reporter=expanded: %s" % argv,
+    )
+    asserts.true(
+        env,
+        "--timeout=300s" in argv,
+        "DartTestRunnerSnapshot must train with --timeout=300s: %s" % argv,
+    )
+    asserts.false(
+        env,
+        any([a.startswith("--file-reporter=") for a in argv]),
+        "DartTestRunnerSnapshot must omit --file-reporter= (JsonReporter breaks determinism): %s" % argv,
+    )
+    return analysistest.end(env)
+
+_test_runner_snapshot_training_flags_test = analysistest.make(_test_runner_snapshot_training_flags_test_impl)
 
 _exe_windows_test = unittest.make(_exe_gets_dot_exe_on_windows_test_impl)
 _exe_other_test = unittest.make(_exe_bare_off_windows_test_impl)
@@ -639,7 +675,10 @@ def dart_binary_test_suite(name):
     _snapshot_runfiles_test(
         name = "dart_binary_jit_runfiles_test",
         size = "small",
-        expected_absent = [],
+        expected_absent = [
+            "dartdevc.dart.snapshot",
+            "dartdevc_aot.dart.snapshot",
+        ],
         expected_present = [
             "dart",
             "kernel-service.dart.snapshot",
@@ -649,6 +688,20 @@ def dart_binary_test_suite(name):
             "strict.yaml",
         ],
         target_under_test = ":jit_runfiles_fixture",
+    )
+    _snapshot_runfiles_test(
+        name = "dart_test_runfiles_test",
+        size = "small",
+        expected_absent = [
+            "dartdevc.dart.snapshot",
+            "dartdevc_aot.dart.snapshot",
+        ],
+        expected_present = [
+            "dart",
+            "kernel-service.dart.snapshot",
+            "vm_platform_strong.dill",
+        ],
+        target_under_test = "//dart/tests/legacy_mixin_fixture:legacy_mixin_test",
     )
     _split_debug_info_test(
         name = "dart_binary_split_debug_info_test",
@@ -708,6 +761,11 @@ def dart_binary_test_suite(name):
         size = "small",
         target_under_test = ":test_runner_snapshot_fixture",
     )
+    _test_runner_snapshot_training_flags_test(
+        name = "dart_test_runner_snapshot_training_flags_test",
+        size = "small",
+        target_under_test = ":test_runner_snapshot_fixture",
+    )
     native.test_suite(
         name = name,
         tests = [
@@ -736,11 +794,13 @@ def dart_binary_test_suite(name):
             ":dart_binary_aot_runfiles_test",
             ":dart_binary_jit_launcher_test",
             ":dart_binary_jit_runfiles_test",
+            ":dart_test_runfiles_test",
             ":dart_binary_split_debug_info_test",
             ":dart_binary_split_debug_kernel_failure_test",
             ":dart_binary_split_debug_jit_failure_test",
             ":dart_jit_snapshot_packages_test",
             ":dart_kernel_wrapper_packages_test",
             ":dart_test_runner_snapshot_packages_test",
+            ":dart_test_runner_snapshot_training_flags_test",
         ],
     )

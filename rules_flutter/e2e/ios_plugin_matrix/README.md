@@ -29,8 +29,8 @@ and the runner's self-test), then one command per pinned plugin and hub:
 - A spoke the rules refuse is refused where an Apple build reaches it, not at fetch. In SwiftPM mode the hub
   reads `swiftpm_model.json` (see "Two apps"), so none is refused: `bazel build --nobuild
   --platforms=...ios_arm64 @deps__stripe_ios//:stripe_ios_apple_ios` succeeds, its `Resources/StripeiOS.xcassets`
-  compiled by rules_apple's `apple_resource_bundle`. `flutter_inappwebview_ios` is refused where an Apple
-  build reaches it (not at fetch), because its podspec declares resources.
+  compiled by rules_apple's `apple_resource_bundle`. `flutter_inappwebview_ios` builds through the
+  built-in `ext/flutter_inappwebview_ios/1/` overlay (no plugin in the matrix is refused).
 - A spoke has no Android targets (a plugin's Android side is built from the
   app's pinned Gradle model, see `docs/android-model.md`), so none of this
   evaluates an Android side.
@@ -70,11 +70,11 @@ which requires a non-zero exit and rejects a Bazel `ERROR:` analysis refusal.
 An expected failure is `{"error": "<substring>", "issue": <number>}`: the build must fail with that
 diagnostic until the issue is fixed, and its line in the report names the issue; once it builds, the
 step fails until the entry is `ok` again.
-All twelve entries map to `ok` and require exit 0: `image_picker_ios` (POD-1 builds its
+All thirteen SwiftPM/overlay entries map to `ok` and require exit 0: `image_picker_ios` (POD-1 builds its
 `image_picker_ios_objc` target alongside its Swift target), `firebase_core`,
 `firebase_auth`, `firebase_messaging`, `webview_flutter_wkwebview`, `url_launcher_ios`,
-`permission_handler_apple`, `google_sign_in_ios` (second app), `cloud_firestore`, `sentry_flutter`
-and `stripe_ios`. The Objective-C of `firebase_messaging` and `cloud_firestore` uses `LIBRARY_NAME`
+`permission_handler_apple`, `google_sign_in_ios` (second app), `cloud_firestore`, `sentry_flutter`,
+`stripe_ios`, `sqflite_darwin`, and `flutter_inappwebview_ios` (built-in `ext/` overlay). The Objective-C of `firebase_messaging` and `cloud_firestore` uses `LIBRARY_NAME`
 and `LIBRARY_VERSION`, which their `Package.swift` defines in `cSettings`; the spoke gives a plugin's
 own target its `cSettings` (#929).
 `sqflite_darwin` maps to `ok` too (#892): its private `SqfliteCursor.h` names `NSObject` without importing
@@ -89,7 +89,8 @@ The other expected-ok plugins, `google_maps_flutter_ios` and `google_mlkit_commo
 A spoke's library builds without its link: a framework that a plugin's source imports and no setting
 names is missing only when an app links it (`permission_handler_apple` and CoreTelephony, #942).
 `//link_app:link_test` builds `//link_app:app`, an iOS application over the SwiftPM-mode libraries of
-`image_picker_ios`, `permission_handler_apple`, `url_launcher_ios` and `webview_flutter_wkwebview`.
+`flutter_inappwebview_ios`, `image_picker_ios`, `permission_handler_apple`, `url_launcher_ios` and
+`webview_flutter_wkwebview`.
 It is a `build_test` for macOS: the Flutter Full macOS leg's `bazel test //...` runs it, a Linux host
 skips it. Add a plugin to its list once its app links.
 

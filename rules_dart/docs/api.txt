@@ -245,6 +245,7 @@
 @rules_dart//dart:extensions.bzl dart tag toolchain
 @rules_dart//dart:extensions.bzl dart tag toolchain attr dart_version STRING mandatory
 @rules_dart//dart:extensions.bzl dart tag toolchain attr name NAME default="dart"
+@rules_dart//dart:ide.bzl dart_ide_files aspect
 @rules_dart//dart:providers.bzl DartAnalysisOptionsInfo field file
 @rules_dart//dart:providers.bzl DartAnalysisOptionsInfo field packages
 @rules_dart//dart:providers.bzl DartAnalysisOptionsInfo field transitive_resources
@@ -637,6 +638,7 @@
 @rules_dart//dart:utils.bzl kernel_module_inputs param dep_kmods mandatory
 @rules_dart//dart:utils.bzl kernel_module_inputs param dep_library_digests default=()
 @rules_dart//dart:utils.bzl kernel_module_inputs param extra_inputs default=None
+@rules_dart//dart:utils.bzl kernel_module_inputs param list_closure default=False
 @rules_dart//dart:utils.bzl kernel_module_inputs param packages mandatory
 @rules_dart//dart:utils.bzl kernel_module_inputs param sources mandatory
 @rules_dart//dart:utils.bzl kernel_module_options function
@@ -791,3 +793,5 @@ output_group dart_binary debug_info
 output_group dart_binary snapshot
 output_group dart_fix dart_fix_fixes
 output_group dart_fix dart_fix_manifest
+output_group dart_ide_files dart_ide_generated
+output_group dart_ide_files dart_ide_packages

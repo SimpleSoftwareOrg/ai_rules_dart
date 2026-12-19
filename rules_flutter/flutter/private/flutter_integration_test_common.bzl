@@ -71,10 +71,6 @@ load(
     "resolve_main_and_srcs",
     "test_tag_env",
 )
-load(
-    "//flutter/private:flutter_kernel_module.bzl",
-    "MODULAR_KERNEL_ATTRS",
-)
 load("//flutter/private:layering_check.bzl", "LAYERING_CHECK_ATTRS", "layering_check_integration")
 load(
     "//flutter/private:plugin_registrant.bzl",
@@ -596,7 +592,6 @@ COMMON_INTEGRATION_TEST_ATTRS["exclude_tags"] = attr.string_list(
           "--exclude-tags` unions them. Wins over `include_tags`.",
 )
 COMMON_INTEGRATION_TEST_ATTRS.update(PLATFORM_CONSTRAINT_ATTRS)
-COMMON_INTEGRATION_TEST_ATTRS.update(MODULAR_KERNEL_ATTRS)
 COMMON_INTEGRATION_TEST_ATTRS.update(LAYERING_CHECK_ATTRS)
 COMMON_INTEGRATION_TEST_ATTRS["_tool"] = attr.label(
     doc = "The `flutter_integration_test_runner` executable the test target runs.",

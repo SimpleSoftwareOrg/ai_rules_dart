@@ -176,6 +176,25 @@ List<Row> readRows(String path) => [
       Row.fromJson(jsonDecode(line) as Map<String, Object?>),
 ];
 
+/// The rows of each file of [paths], one list per file; a file that cannot be
+/// read or parsed is left out, with a line to [warn].
+List<List<Row>> readRowFiles(
+  Iterable<String> paths,
+  void Function(String) warn,
+) => [
+  for (final p in paths)
+    if (_tryReadRows(p, warn) case final rows?) rows,
+];
+
+List<Row>? _tryReadRows(String path, void Function(String) warn) {
+  try {
+    return readRows(path);
+  } on Object catch (e) {
+    warn('$path: left out, not a rows file: $e');
+    return null;
+  }
+}
+
 /// Appends [rows] to [path] (creating it).
 void appendRows(String path, List<Row> rows) {
   File(path).writeAsStringSync(

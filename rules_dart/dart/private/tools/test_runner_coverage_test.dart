@@ -429,6 +429,22 @@ void main() {
   });
 
   group('CoverageConfig.fromEnvironment', () {
+    test('returns null when COVERAGE_OUTPUT_FILE is unset or empty', () {
+      expect(
+        CoverageConfig.fromEnvironment(
+          const {},
+          locate: (key) => '/runfiles/$key',
+        ),
+        isNull,
+      );
+      expect(
+        CoverageConfig.fromEnvironment(const {
+          'COVERAGE_OUTPUT_FILE': '',
+        }, locate: (key) => '/runfiles/$key'),
+        isNull,
+      );
+    });
+
     test('locates the list of generated sources the test names', () {
       final CoverageConfig? config = CoverageConfig.fromEnvironment({
         'COVERAGE_OUTPUT_FILE': '/out.dat',
@@ -1028,6 +1044,367 @@ int ignoredFn() => 1; // coverage:ignore-line
         expect(fakeVm.resumed.isCompleted, isTrue);
       },
     );
+    test('pipelines script -> library -> class getObject calls without turn-by-turn barriers', () async {
+      final gate0 = Completer<void>();
+      final _FakeVmWebSocket fakeVm = await _FakeVmWebSocket.start(
+        scriptUri: 'package:pkg/a.dart',
+        scriptCount: 20,
+        classCount: 1,
+        funcsPerClass: 1,
+        objectGates: {'scripts/0': gate0},
+      );
+      addTearDown(fakeVm.close);
+
+      final WebSocket ws = await WebSocket.connect(
+        fakeVm.httpUri
+            .replace(scheme: 'ws', pathSegments: const ['ws'])
+            .toString(),
+      );
+      final service = VmService(ws, ws.add, disposeHandler: ws.close);
+      addTearDown(service.dispose);
+
+      final Future<ServiceCoverage> collectFuture = collectCoverageFromService(
+        service,
+      );
+
+      // Even while scripts/0 has not responded (and across >16 scripts), all
+      // remaining scripts and their downstream libraries and classes must be
+      // requested without waiting turn-by-turn.
+      await Future.wait([
+        for (var i = 0; i < 20; i++) fakeVm.waitForObjectRequest('scripts/$i'),
+        for (var i = 1; i < 20; i++)
+          fakeVm.waitForObjectRequest('libraries/$i'),
+        for (var i = 1; i < 20; i++)
+          fakeVm.waitForObjectRequest('classes/${i}_0'),
+      ]).timeout(const Duration(seconds: 5));
+
+      gate0.complete();
+      final ServiceCoverage result = await collectFuture.timeout(
+        const Duration(seconds: 5),
+      );
+      expect(result.problems, isEmpty);
+      expect(result.hitMaps, hasLength(20));
+      expect(result.hitMaps['package:pkg/s0.dart']!.funcNames, {10: 'C0.m0'});
+      expect(result.hitMaps['package:pkg/s19.dart']!.funcNames, {10: 'C0.m0'});
+    });
+
+    test(
+      'deduplicates shared libraries, scripts, and class refs during prefetch',
+      () async {
+        final _FakeVmWebSocket fakeVm = await _FakeVmWebSocket.start(
+          scriptUri: 'package:pkg/a.dart',
+          scriptCount: 3,
+          sharedLibrary: true,
+          duplicateRangePerScript: true,
+          duplicateClassRefInLibrary: true,
+          classCount: 2,
+          funcsPerClass: 1,
+        );
+        addTearDown(fakeVm.close);
+
+        final WebSocket ws = await WebSocket.connect(
+          fakeVm.httpUri
+              .replace(scheme: 'ws', pathSegments: const ['ws'])
+              .toString(),
+        );
+        final service = VmService(ws, ws.add, disposeHandler: ws.close);
+        addTearDown(service.dispose);
+
+        final ServiceCoverage result = await collectCoverageFromService(
+          service,
+        );
+        expect(result.problems, isEmpty);
+        expect(result.hitMaps, hasLength(3));
+        for (final id in [
+          'scripts/0',
+          'scripts/1',
+          'scripts/2',
+          'libraries/0',
+          'classes/0_0',
+          'classes/0_1',
+        ]) {
+          expect(
+            fakeVm.objectIds.where((seen) => seen == id),
+            hasLength(1),
+            reason:
+                'expected single getObject for $id, saw ${fakeVm.objectIds}',
+          );
+        }
+      },
+    );
+
+    test('handles speculative Sentinel and late RPCError without unhandled zone errors', () async {
+      final zoneErrors = <Object>[];
+      await runZonedGuarded(() async {
+        // 1. Downstream Sentinel on libraries/0 arrives while scripts/1 is
+        // still gated; later libraries/1 returns RPCError after collection
+        // has already aborted on SentinelException.
+        final gate1 = Completer<void>();
+        final _FakeVmWebSocket fakeVm = await _FakeVmWebSocket.start(
+          scriptUri: 'package:pkg/a.dart',
+          scriptCount: 2,
+          classCount: 1,
+          funcsPerClass: 1,
+          objectGates: {'scripts/1': gate1},
+          sentinelObjectIds: {'libraries/0'},
+          errorObjectIds: {'libraries/1': 'late rpc error'},
+        );
+        addTearDown(fakeVm.close);
+
+        final WebSocket ws = await WebSocket.connect(
+          fakeVm.httpUri
+              .replace(scheme: 'ws', pathSegments: const ['ws'])
+              .toString(),
+        );
+        final service = VmService(ws, ws.add, disposeHandler: ws.close);
+        addTearDown(service.dispose);
+
+        final Future<ServiceCoverage> collectFuture =
+            collectCoverageFromService(service);
+        await fakeVm
+            .waitForObjectRequest('libraries/0')
+            .timeout(const Duration(seconds: 5));
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        gate1.complete();
+
+        final ServiceCoverage result = await collectFuture.timeout(
+          const Duration(seconds: 5),
+        );
+        expect(
+          result.problems,
+          contains(
+            contains(
+              'Isolate isolates/1 exited before coverage was collected.',
+            ),
+          ),
+        );
+        await fakeVm
+            .waitForObjectRequest('libraries/1')
+            .timeout(const Duration(seconds: 5));
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }, (Object error, StackTrace _) => zoneErrors.add(error));
+      expect(zoneErrors, isEmpty);
+    });
+
+    test('propagates speculative RPCError when awaited without unhandled zone errors', () async {
+      final zoneErrors = <Object>[];
+      await runZonedGuarded(() async {
+        final gate0 = Completer<void>();
+        final _FakeVmWebSocket fakeVm = await _FakeVmWebSocket.start(
+          scriptUri: 'package:pkg/a.dart',
+          scriptCount: 2,
+          classCount: 1,
+          funcsPerClass: 1,
+          objectGates: {'scripts/0': gate0},
+          errorObjectIds: {'classes/1_0': 'class lookup failed'},
+        );
+        addTearDown(fakeVm.close);
+
+        final WebSocket ws = await WebSocket.connect(
+          fakeVm.httpUri
+              .replace(scheme: 'ws', pathSegments: const ['ws'])
+              .toString(),
+        );
+        final service = VmService(ws, ws.add, disposeHandler: ws.close);
+        addTearDown(service.dispose);
+
+        final Future<ServiceCoverage> collectFuture =
+            collectCoverageFromService(service);
+        // Attach an expectation before awaiting so Dart does not flag the
+        // future as unhandled if it rejects while we pause.
+        final Future<void> expectedError = expectLater(
+          collectFuture,
+          throwsA(isA<RPCError>()),
+        );
+        await fakeVm
+            .waitForObjectRequest('classes/1_0')
+            .timeout(const Duration(seconds: 5));
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        gate0.complete();
+        await expectedError.timeout(const Duration(seconds: 5));
+      }, (Object error, StackTrace _) => zoneErrors.add(error));
+      expect(zoneErrors, isEmpty);
+    });
+
+    test(
+      'handles scripts missing library and libraries missing classes cleanly',
+      () async {
+        for (final (omitLib, omitClasses) in const [
+          (true, false),
+          (false, true),
+        ]) {
+          final _FakeVmWebSocket fakeVm = await _FakeVmWebSocket.start(
+            scriptUri: 'package:pkg/a.dart',
+            classCount: 1,
+            funcsPerClass: 1,
+            omitLibraryOnScript: omitLib,
+            omitClassesOnLibrary: omitClasses,
+          );
+          addTearDown(fakeVm.close);
+
+          final WebSocket ws = await WebSocket.connect(
+            fakeVm.httpUri
+                .replace(scheme: 'ws', pathSegments: const ['ws'])
+                .toString(),
+          );
+          final service = VmService(ws, ws.add, disposeHandler: ws.close);
+          addTearDown(service.dispose);
+
+          final ServiceCoverage result = await collectCoverageFromService(
+            service,
+          );
+          expect(result.problems, isEmpty);
+          expect(result.hitMaps['package:pkg/a.dart']!.lineHits[10], 1);
+        }
+      },
+    );
+
+    test('ignores synchronous RPCError when service is disposed before prefetch continuation runs', () async {
+      final zoneErrors = <Object>[];
+      await runZonedGuarded(() async {
+        final inController = StreamController<String>(sync: true);
+        addTearDown(inController.close);
+
+        late final VmService service;
+        Object? script0ReqId;
+        Object? script1ReqId;
+
+        const isoMain = <String, Object>{
+          'type': '@Isolate',
+          'fixedId': true,
+          'id': 'isolates/1',
+          'name': 'main',
+          'number': '1',
+          'isolateGroupId': 'isolateGroups/1',
+        };
+
+        service = VmService(inController.stream, (String raw) {
+          final msg = jsonDecode(raw) as Map<String, dynamic>;
+          final Object? id = msg['id'];
+          final method = msg['method'] as String;
+          final Map<String, dynamic> params =
+              (msg['params'] as Map?)?.cast<String, dynamic>() ?? const {};
+          if (method == 'getObject') {
+            final objectId = params['objectId'] as String;
+            if (objectId == 'scripts/0') script0ReqId = id;
+            if (objectId == 'scripts/1') script1ReqId = id;
+            if (script0ReqId != null && script1ReqId != null) {
+              // Complete scripts/1 with Sentinel and scripts/0 with Script,
+              // then synchronously dispose service before scripts/0's .then
+              // microtask runs so prefetch('libraries/0') hits _disposed.
+              scheduleMicrotask(() {
+                inController.add(
+                  jsonEncode({
+                    'jsonrpc': '2.0',
+                    'id': script1ReqId,
+                    'result': {
+                      'type': 'Sentinel',
+                      'kind': 'Collected',
+                      'valueAsString': '<collected>',
+                    },
+                  }),
+                );
+                inController.add(
+                  jsonEncode({
+                    'jsonrpc': '2.0',
+                    'id': script0ReqId,
+                    'result': {
+                      'type': 'Script',
+                      'fixedId': true,
+                      'id': 'scripts/0',
+                      'uri': 'package:pkg/s0.dart',
+                      'library': {
+                        'type': '@Library',
+                        'fixedId': true,
+                        'id': 'libraries/0',
+                        'name': 'pkg',
+                        'uri': 'package:pkg/s0.dart',
+                      },
+                      'tokenPosTable': const <Object>[],
+                    },
+                  }),
+                );
+                unawaited(service.dispose());
+              });
+            }
+            return;
+          }
+          final Map<String, Object> result = switch (method) {
+            'streamListen' || 'resume' => {'type': 'Success'},
+            'getVM' => {
+              'type': 'VM',
+              'name': 'vm',
+              'isolates': [isoMain],
+            },
+            'getIsolate' => {
+              'type': 'Isolate',
+              'id': 'isolates/1',
+              'name': 'main',
+              'number': '1',
+              'isolateGroupId': 'isolateGroups/1',
+              'pauseEvent': {
+                'type': 'Event',
+                'kind': 'PauseExit',
+                'isolate': isoMain,
+              },
+              'libraries': const <Object>[],
+            },
+            'getSourceReport' => {
+              'type': 'SourceReport',
+              'scripts': [
+                {
+                  'type': '@Script',
+                  'fixedId': true,
+                  'id': 'scripts/0',
+                  'uri': 'package:pkg/s0.dart',
+                },
+                {
+                  'type': '@Script',
+                  'fixedId': true,
+                  'id': 'scripts/1',
+                  'uri': 'package:pkg/s1.dart',
+                },
+              ],
+              'ranges': [
+                {
+                  'scriptIndex': 0,
+                  'startPos': 0,
+                  'endPos': 10,
+                  'compiled': true,
+                },
+                {
+                  'scriptIndex': 1,
+                  'startPos': 0,
+                  'endPos': 10,
+                  'compiled': true,
+                },
+              ],
+            },
+            _ => throw StateError('unexpected method: $method'),
+          };
+          scheduleMicrotask(() {
+            if (!inController.isClosed) {
+              inController.add(
+                jsonEncode({'jsonrpc': '2.0', 'id': id, 'result': result}),
+              );
+            }
+          });
+        }, disposeHandler: inController.close);
+
+        final ServiceCoverage result = await collectCoverageFromService(service)
+            .timeout(const Duration(seconds: 5));
+        expect(
+          result.problems,
+          contains(
+            contains(
+              'Isolate isolates/1 exited before coverage was collected.',
+            ),
+          ),
+        );
+        await Future<void>.delayed(Duration.zero);
+      }, (Object error, StackTrace _) => zoneErrors.add(error));
+      expect(zoneErrors, isEmpty);
+    });
   });
 
   group('Real VM LCOV parity with package:coverage', () {
@@ -1428,6 +1805,15 @@ class _FakeVmWebSocket {
     required this.scriptUri,
     required this.classCount,
     required this.funcsPerClass,
+    this.scriptCount = 1,
+    this.sharedLibrary = false,
+    this.duplicateRangePerScript = false,
+    this.duplicateClassRefInLibrary = false,
+    this.omitLibraryOnScript = false,
+    this.omitClassesOnLibrary = false,
+    this.objectGates = const {},
+    this.sentinelObjectIds = const {},
+    this.errorObjectIds = const {},
     this.extraIgnoredScriptUri,
     this.omitLocationOnFirstFuncRef = false,
     this.omitLineOnSecondFuncRef = false,
@@ -1442,18 +1828,7 @@ class _FakeVmWebSocket {
       final WebSocket ws = await WebSocketTransformer.upgrade(request);
       _sockets.add(ws);
       ws.listen((raw) {
-        final msg = jsonDecode(raw as String) as Map<String, dynamic>;
-        final Object? id = msg['id'];
-        final method = msg['method'] as String;
-        final Map<String, dynamic> params =
-            (msg['params'] as Map?)?.cast<String, dynamic>() ?? const {};
-        ws.add(
-          jsonEncode({
-            'jsonrpc': '2.0',
-            'id': id,
-            'result': _handle(method, params, ws),
-          }),
-        );
+        unawaited(_onMessage(ws, raw as String));
       });
     });
   }
@@ -1462,6 +1837,15 @@ class _FakeVmWebSocket {
   final String scriptUri;
   final int classCount;
   final int funcsPerClass;
+  final int scriptCount;
+  final bool sharedLibrary;
+  final bool duplicateRangePerScript;
+  final bool duplicateClassRefInLibrary;
+  final bool omitLibraryOnScript;
+  final bool omitClassesOnLibrary;
+  final Map<String, Completer<void>> objectGates;
+  final Set<String> sentinelObjectIds;
+  final Map<String, String> errorObjectIds;
   final String? extraIgnoredScriptUri;
   final bool omitLocationOnFirstFuncRef;
   final bool omitLineOnSecondFuncRef;
@@ -1477,13 +1861,28 @@ class _FakeVmWebSocket {
   final List<String> objectIds = <String>[];
   final List<String> sourceReportIsolateIds = <String>[];
   final List<String> objectIsolateIds = <String>[];
+  final Map<String, Completer<void>> _requestedCompleters =
+      <String, Completer<void>>{};
+  bool _closed = false;
 
   Uri get httpUri => Uri.parse('http://127.0.0.1:${_server.port}/');
+
+  Future<void> waitForObjectRequest(String objectId) =>
+      _requestedCompleters.putIfAbsent(objectId, Completer<void>.new).future;
 
   static Future<_FakeVmWebSocket> start({
     required String scriptUri,
     required int classCount,
     required int funcsPerClass,
+    int scriptCount = 1,
+    bool sharedLibrary = false,
+    bool duplicateRangePerScript = false,
+    bool duplicateClassRefInLibrary = false,
+    bool omitLibraryOnScript = false,
+    bool omitClassesOnLibrary = false,
+    Map<String, Completer<void>> objectGates = const {},
+    Set<String> sentinelObjectIds = const {},
+    Map<String, String> errorObjectIds = const {},
     String? extraIgnoredScriptUri,
     bool omitLocationOnFirstFuncRef = false,
     bool omitLineOnSecondFuncRef = false,
@@ -1498,6 +1897,15 @@ class _FakeVmWebSocket {
     scriptUri: scriptUri,
     classCount: classCount,
     funcsPerClass: funcsPerClass,
+    scriptCount: scriptCount,
+    sharedLibrary: sharedLibrary,
+    duplicateRangePerScript: duplicateRangePerScript,
+    duplicateClassRefInLibrary: duplicateClassRefInLibrary,
+    omitLibraryOnScript: omitLibraryOnScript,
+    omitClassesOnLibrary: omitClassesOnLibrary,
+    objectGates: objectGates,
+    sentinelObjectIds: sentinelObjectIds,
+    errorObjectIds: errorObjectIds,
     extraIgnoredScriptUri: extraIgnoredScriptUri,
     omitLocationOnFirstFuncRef: omitLocationOnFirstFuncRef,
     omitLineOnSecondFuncRef: omitLineOnSecondFuncRef,
@@ -1509,31 +1917,85 @@ class _FakeVmWebSocket {
     emitStreamedSuiteAfterGetVm: emitStreamedSuiteAfterGetVm,
   );
 
+  Future<void> _onMessage(WebSocket ws, String raw) async {
+    final msg = jsonDecode(raw) as Map<String, dynamic>;
+    final Object? id = msg['id'];
+    final method = msg['method'] as String;
+    final Map<String, dynamic> params =
+        (msg['params'] as Map?)?.cast<String, dynamic>() ?? const {};
+    if (method == 'getObject') {
+      final objectId = params['objectId'] as String;
+      getObjectCalls++;
+      objectIds.add(objectId);
+      objectIsolateIds.add(params['isolateId'] as String);
+      final Completer<void> req = _requestedCompleters.putIfAbsent(
+        objectId,
+        Completer<void>.new,
+      );
+      if (!req.isCompleted) req.complete();
+      final Completer<void>? gate = objectGates[objectId];
+      if (gate != null) await gate.future;
+      if (_closed || ws.readyState != WebSocket.open) return;
+      final String? errorMessage = errorObjectIds[objectId];
+      if (errorMessage != null) {
+        ws.add(
+          jsonEncode({
+            'jsonrpc': '2.0',
+            'id': id,
+            'error': {'code': -32000, 'message': errorMessage},
+          }),
+        );
+        return;
+      }
+    }
+    if (_closed || ws.readyState != WebSocket.open) return;
+    ws.add(
+      jsonEncode({
+        'jsonrpc': '2.0',
+        'id': id,
+        'result': _handle(method, params, ws),
+      }),
+    );
+  }
+
   Future<void> close() async {
+    _closed = true;
+    for (final Completer<void> gate in objectGates.values) {
+      if (!gate.isCompleted) gate.complete();
+    }
     for (final WebSocket ws in _sockets) {
       await ws.close();
     }
     await _server.close(force: true);
   }
 
+  String _scriptUriForIndex(int index) =>
+      scriptCount == 1 ? scriptUri : 'package:pkg/s$index.dart';
+
+  int _libIndexForScript(int scriptIndex) => sharedLibrary ? 0 : scriptIndex;
+
+  Map<String, Object> _scriptRefForIndex(int index) => {
+    'type': '@Script',
+    'fixedId': true,
+    'id': 'scripts/$index',
+    'uri': _scriptUriForIndex(index),
+  };
+
+  Map<String, Object> _libRefForIndex(int libIndex) => {
+    'type': '@Library',
+    'fixedId': true,
+    'id': 'libraries/$libIndex',
+    'name': 'pkg$libIndex',
+    'uri': _scriptUriForIndex(libIndex),
+  };
+
   Map<String, dynamic> _handle(
     String method,
     Map<String, dynamic> params,
     WebSocket ws,
   ) {
-    final Map<String, Object> scriptRef = {
-      'type': '@Script',
-      'fixedId': true,
-      'id': 'scripts/0',
-      'uri': scriptUri,
-    };
-    final Map<String, Object> libRef = {
-      'type': '@Library',
-      'fixedId': true,
-      'id': 'libraries/0',
-      'name': 'pkg',
-      'uri': scriptUri,
-    };
+    final Map<String, Object> scriptRef = _scriptRefForIndex(0);
+    final Map<String, Object> libRef = _libRefForIndex(0);
     final Map<String, Object> isoMain = {
       'type': '@Isolate',
       'fixedId': true,
@@ -1674,7 +2136,7 @@ class _FakeVmWebSocket {
       case 'getSourceReport':
         sourceReportIsolateIds.add(params['isolateId'] as String);
         final scripts = <Map<String, Object>>[
-          scriptRef,
+          for (var s = 0; s < scriptCount; s++) _scriptRefForIndex(s),
           if (extraIgnoredScriptUri != null)
             {
               'type': '@Script',
@@ -1684,23 +2146,36 @@ class _FakeVmWebSocket {
             },
         ];
         final ranges = <Map<String, Object>>[
-          {
-            'scriptIndex': 0,
-            'startPos': 0,
-            'endPos': 1000,
-            'compiled': true,
-            'coverage': {
-              'hits': [10, 30],
-              'misses': [11, 12],
+          for (var s = 0; s < scriptCount; s++) ...[
+            {
+              'scriptIndex': s,
+              'startPos': 0,
+              'endPos': 1000,
+              'compiled': true,
+              'coverage': {
+                'hits': [10, 30],
+                'misses': [11, 12],
+              },
+              'branchCoverage': {
+                'hits': [10],
+                'misses': [11],
+              },
             },
-            'branchCoverage': {
-              'hits': [10],
-              'misses': [11],
-            },
-          },
+            if (duplicateRangePerScript && s == 0)
+              {
+                'scriptIndex': 0,
+                'startPos': 1001,
+                'endPos': 1100,
+                'compiled': true,
+                'coverage': {
+                  'hits': [10],
+                  'misses': const <int>[],
+                },
+              },
+          ],
           if (extraIgnoredScriptUri != null)
             {
-              'scriptIndex': 1,
+              'scriptIndex': scriptCount,
               'startPos': 0,
               'endPos': 100,
               'compiled': true,
@@ -1712,19 +2187,18 @@ class _FakeVmWebSocket {
         ];
         return {'type': 'SourceReport', 'scripts': scripts, 'ranges': ranges};
       case 'getObject':
-        if (sentinelIsolateId != null &&
-            params['isolateId'] == sentinelIsolateId) {
+        final objectId = params['objectId'] as String;
+        if ((sentinelIsolateId != null &&
+                params['isolateId'] == sentinelIsolateId) ||
+            sentinelObjectIds.contains(objectId)) {
           return {
             'type': 'Sentinel',
             'kind': 'Collected',
             'valueAsString': '<collected>',
           };
         }
-        final objectId = params['objectId'] as String;
-        getObjectCalls++;
-        objectIds.add(objectId);
-        objectIsolateIds.add(params['isolateId'] as String);
-        if (objectId == 'scripts/0') {
+        if (objectId.startsWith('scripts/')) {
+          final int s = int.parse(objectId.substring('scripts/'.length));
           final table = <List<int>>[];
           for (var c = 0; c < classCount; c++) {
             for (var f = 0; f < funcsPerClass; f++) {
@@ -1736,53 +2210,77 @@ class _FakeVmWebSocket {
           return {
             'type': 'Script',
             'fixedId': true,
-            'id': 'scripts/0',
-            'uri': scriptUri,
-            'library': libRef,
+            'id': objectId,
+            'uri': _scriptUriForIndex(s),
+            if (!omitLibraryOnScript)
+              'library': _libRefForIndex(_libIndexForScript(s)),
             'tokenPosTable': table,
           };
         }
-        if (objectId == 'libraries/0') {
+        if (objectId.startsWith('libraries/')) {
+          final int l = int.parse(objectId.substring('libraries/'.length));
+          final Map<String, Object> targetLibRef = _libRefForIndex(l);
+          final List<Map<String, Object>> classRefs = [
+            for (var c = 0; c < classCount; c++)
+              {
+                'type': '@Class',
+                'fixedId': true,
+                'id': scriptCount == 1 ? 'classes/$c' : 'classes/${l}_$c',
+                'name': 'C$c',
+                'library': targetLibRef,
+              },
+          ];
+          if (duplicateClassRefInLibrary && classRefs.isNotEmpty) {
+            classRefs.add(classRefs.first);
+          }
           return {
             'type': 'Library',
             'fixedId': true,
-            'id': 'libraries/0',
-            'name': 'pkg',
-            'uri': scriptUri,
+            'id': objectId,
+            'name': 'pkg$l',
+            'uri': _scriptUriForIndex(l),
             'dependencies': const <Object>[],
-            'scripts': [scriptRef],
+            'scripts': [
+              if (sharedLibrary)
+                for (var s = 0; s < scriptCount; s++) _scriptRefForIndex(s)
+              else
+                _scriptRefForIndex(l),
+            ],
             'variables': const <Object>[],
             'functions': const <Object>[],
-            'classes': [
-              for (var c = 0; c < classCount; c++)
-                {
-                  'type': '@Class',
-                  'fixedId': true,
-                  'id': 'classes/$c',
-                  'name': 'C$c',
-                  'library': libRef,
-                },
-            ],
+            if (!omitClassesOnLibrary) 'classes': classRefs,
           };
         }
         if (objectId.startsWith('classes/')) {
-          final int c = int.parse(objectId.substring('classes/'.length));
+          final String suffix = objectId.substring('classes/'.length);
+          final int l;
+          final int c;
+          if (suffix.contains('_')) {
+            final List<String> parts = suffix.split('_');
+            l = int.parse(parts[0]);
+            c = int.parse(parts[1]);
+          } else {
+            l = 0;
+            c = int.parse(suffix);
+          }
+          final Map<String, Object> targetLibRef = _libRefForIndex(l);
+          final Map<String, Object> targetScriptRef = _scriptRefForIndex(l);
           final Map<String, Object> classRef = {
             'type': '@Class',
             'fixedId': true,
             'id': objectId,
             if (!omitOwnerNameOnFuncRef) 'name': 'C$c',
-            'library': libRef,
+            'library': targetLibRef,
           };
           return {
             'type': 'Class',
             'fixedId': true,
             'id': objectId,
             'name': 'C$c',
-            'library': libRef,
+            'library': targetLibRef,
             'functions': [
               for (var f = 0; f < funcsPerClass; f++)
-                _funcJson(c, f, classRef, scriptRef),
+                _funcJson(c, f, classRef, targetScriptRef),
             ],
           };
         }

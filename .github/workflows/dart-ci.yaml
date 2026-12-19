@@ -122,6 +122,8 @@ jobs:
           repository-cache: false
           cache-save: false
           bazelrc: |
+            # apple_support's C/ObjC layering_check off: no package of ours turns it on (rules_flutter/docs/apple-layering-check.md).
+            common --repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0
             # The patch edits .bzl files an extension loads, so every lockfile
             # is stale for this checkout: the experiment runs without one.
             common --lockfile_mode=off
@@ -326,6 +328,7 @@ jobs:
               e2e/codegen
               e2e/link_hook
               e2e/fix
+              e2e/ide
           - os: ubuntu-latest
             shard: 5
             parallelism: 3
@@ -1316,6 +1319,7 @@ jobs:
               e2e/codegen
               e2e/fix
               e2e/cross_compile
+              e2e/ide
           - os: windows-latest
             shard: 5
             parallelism: 2
@@ -1662,6 +1666,7 @@ jobs:
               e2e/fix
               e2e/dart_test_pkg
               e2e/analysis
+              e2e/ide
           - shard: 8
             cpu: 2
             folders: |
@@ -1896,6 +1901,8 @@ jobs:
           repository-cache: false
           cache-save: false
           bazelrc: |
+            # apple_support's C/ObjC layering_check off: no package of ours turns it on (rules_flutter/docs/apple-layering-check.md).
+            common --repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0
             common --announce_rc
             common --color=yes
             common --enable_bzlmod=true

@@ -267,6 +267,14 @@ def dart_test_runner_snapshot_impl(ctx):
     args.add("--")
     args.add("runner.dill")
     args.add("--precompiled=precompiled")
+
+    # Deterministic flags every test run passes (`suiteCommand` in
+    # `test_runner.dart`), so the snapshot holds the expanded reporter and
+    # timeout parsing. `--file-reporter=json:...` is omitted because
+    # `package:test_core`'s `JsonReporter` writes runtime `pid` and elapsed
+    # milliseconds, breaking snapshot byte-determinism across runs.
+    args.add("--reporter=expanded")
+    args.add("--timeout=300s")
     args.add(training.test_path)
     ctx.actions.run(
         executable = exec_sdk.dart,

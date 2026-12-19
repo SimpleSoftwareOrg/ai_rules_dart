@@ -40,8 +40,6 @@ ALLOWED = (
     (".github/workflows/release_check.sh", "OLD_REPO=" + OLD + "dart", "accepts releases made under the old name"),
     (".github/workflows/release_check_fake_gh.sh", "other-repo) repo=" + OLD + "dart id=78", "tests that handling"),
     (".github/workflows/release_check_fake_gh.sh", "old-name) repo=" + OLD + "dart ;;", "tests that handling"),
-    ("ops/mac-runner/heartbeat.sh", 'repo="${AI_RULES_REPO:-' + OLD + 'dart}"',
-     "the CI session that owns the Mac runner changes this default"),
     ("rules_dart/.github/workflows/release_gate_test.sh", '"blob_href":"https://github.com/' + OLD + "dart/blob/",
      "check-run annotations recorded from GitHub's API before the move"),
     ("rules_flutter/.github/workflows/release_gate_test.sh", '"blob_href":"https://github.com/' + OLD + "dart/blob/",

@@ -240,6 +240,163 @@ void main(List<String> args) {
     );
   });
 
+  group('gather buffer across kernel sizes and worker requests', () {
+    final String? skip = _toolDillPath.isEmpty
+        ? 'kernel_link worker not in runfiles'
+        : null;
+
+    Uint8List filled(int length, int seed) => Uint8List.fromList([
+      for (var i = 0; i < length; i++) (seed + i) & 0xff,
+    ]);
+
+    test(
+      'preserves exact bytes across boundary, empty, and oversized kernels',
+      skip: skip,
+      () async {
+        const int bufferBytes = 1 << 18;
+        final Uint8List platformBytes = filled(33, 1);
+        final Uint8List entryBytes = filled(50, 17);
+        // Dependency order is reversed relative to import chain: entry -> d0 ->
+        // ... -> d6, so `_emitLinked` emits d6 .. d0 after entry.
+        final payloads = <Uint8List>[
+          filled(25, 99), // trailing small kernel flushed on close
+          filled(300 * 1024, 71), // oversized (> 256 KB) direct write
+          filled(17, 55), // small kernel flushed before oversized kernel
+          filled(bufferBytes, 43), // exact buffer size (256 KB)
+          Uint8List(0), // empty kernel at full buffer boundary
+          filled(bufferBytes - 100, 31), // fills buffer to exact capacity
+          filled(50, 23), // initial small dep kernel (50 + 50 entry = 100)
+        ];
+        final dir = Directory('${_tmp.path}/gather')..createSync();
+        File('${dir.path}/platform.dill').writeAsBytesSync(platformBytes);
+
+        final entryDir = Directory('${dir.path}/entry')..createSync();
+        File('${entryDir.path}/entry.dill').writeAsBytesSync(entryBytes);
+        File('${entryDir.path}/index.json').writeAsStringSync(
+          jsonEncode({
+            'version': 1,
+            'sccs': [
+              {
+                'dill': 'entry.dill',
+                'defines': <String>[],
+                'imports': ['dep/lib/k0.dart'],
+              },
+            ],
+          }),
+        );
+
+        final depDir = Directory('${dir.path}/dep')..createSync();
+        final sccs = <Map<String, Object>>[];
+        for (var i = 0; i < payloads.length; i++) {
+          final dill = '$i.dill';
+          File('${depDir.path}/$dill').writeAsBytesSync(payloads[i]);
+          sccs.add({
+            'dill': dill,
+            'defines': ['dep/lib/k$i.dart'],
+            'imports': i + 1 < payloads.length
+                ? ['dep/lib/k${i + 1}.dart']
+                : <String>[],
+          });
+        }
+        File('${depDir.path}/index.json')
+            .writeAsStringSync(jsonEncode({'version': 1, 'sccs': sccs}));
+
+        final outPath = '${dir.path}/out.dill';
+        final ProcessResult result = await Process.run(_dartBin, [
+          _toolDillPath,
+          '--platform',
+          '${dir.path}/platform.dill',
+          outPath,
+          entryDir.path,
+          depDir.path,
+        ]);
+        expect(result.exitCode, 0, reason: '${result.stderr}');
+
+        final expected = BytesBuilder(copy: false)
+          ..add(platformBytes)
+          ..add(entryBytes);
+        payloads.reversed.forEach(expected.add);
+        expect(File(outPath).readAsBytesSync(), expected.toBytes());
+      },
+    );
+
+    test(
+      'reuses gather buffer across worker requests including emit failures',
+      skip: skip,
+      () async {
+        final dir = Directory('${_tmp.path}/worker_gather')..createSync();
+        // Request 1: large entry + dep kernel to populate the buffer with 0xAA.
+        final r1Entry = Directory('${dir.path}/r1_entry')..createSync();
+        final r1Bytes = Uint8List(200 * 1024)..fillRange(0, 200 * 1024, 0xAA);
+        File('${r1Entry.path}/entry.dill').writeAsBytesSync(r1Bytes);
+        File('${r1Entry.path}/index.json').writeAsStringSync(
+          '{"version": 1, "sccs": [{"dill": "entry.dill", "defines": [], '
+          '"imports": []}]}',
+        );
+
+        // Request 2: valid entry buffered in `_gathered`, followed by a bundled
+        // dep whose out-of-range offset throws inside `_emitLinked`.
+        final r2Entry = Directory('${dir.path}/r2_entry')..createSync();
+        final r2EntryBytes = Uint8List(32)..fillRange(0, 32, 0xCC);
+        File('${r2Entry.path}/entry.dill').writeAsBytesSync(r2EntryBytes);
+        File('${r2Entry.path}/index.json').writeAsStringSync(
+          '{"version": 1, "sccs": [{"dill": "entry.dill", "defines": [], '
+          '"imports": ["dep/lib/bad.dart"]}]}',
+        );
+        final r2Dep = Directory('${dir.path}/r2_dep')..createSync();
+        File('${r2Dep.path}/bundle.bin').writeAsBytesSync(Uint8List(4));
+        File('${r2Dep.path}/index.json').writeAsStringSync(
+          '{"version": 2, "sccs": [{"dill": "bad.dill", '
+          '"defines": ["dep/lib/bad.dart"], "imports": [], '
+          '"bundle": "bundle.bin", "offset": 99, "length": 4}]}',
+        );
+
+        // Request 3: small entry kernel with 0x55 bytes; must not see 0xAA/0xCC.
+        final r3Entry = Directory('${dir.path}/r3_entry')..createSync();
+        final r3Bytes = Uint8List(19)..fillRange(0, 19, 0x55);
+        File('${r3Entry.path}/entry.dill').writeAsBytesSync(r3Bytes);
+        File('${r3Entry.path}/index.json').writeAsStringSync(
+          '{"version": 1, "sccs": [{"dill": "entry.dill", "defines": [], '
+          '"imports": []}]}',
+        );
+
+        final out1 = '${dir.path}/out1.dill';
+        final out2 = '${dir.path}/out2.dill';
+        final out3 = '${dir.path}/out3.dill';
+        final Process proc = await Process.start(_dartBin, [
+          _toolDillPath,
+          '--persistent_worker',
+        ]);
+        final StreamIterator<List<int>> it = StreamIterator(proc.stdout);
+        for (final (id, args) in [
+          (1, [out1, r1Entry.path]),
+          (2, [out2, r2Entry.path, r2Dep.path]),
+          (3, [out3, r3Entry.path]),
+        ]) {
+          proc.stdin.add(_requestFrameForTest(args, id));
+          await proc.stdin.flush();
+          final (
+            int code,
+            String output,
+            int gotId,
+          ) = await _readResponseForTest(it)
+              .timeout(const Duration(minutes: 2));
+          expect(gotId, id);
+          if (id == 2) {
+            expect(code, isNot(0));
+            expect(output, contains('the index lists'));
+          } else {
+            expect(code, 0, reason: output);
+          }
+        }
+        await proc.stdin.close();
+        expect(await proc.exitCode, 0);
+        expect(File(out1).readAsBytesSync(), r1Bytes);
+        expect(File(out3).readAsBytesSync(), r3Bytes);
+      },
+    );
+  });
+
   group('with --worker-timing', () {
     final String? skip = _toolDillPath.isEmpty
         ? 'kernel_link worker not in runfiles'

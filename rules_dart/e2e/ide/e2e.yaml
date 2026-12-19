@@ -1,0 +1,60 @@
+schema: mivr-e2e-spec/1
+commands:
+  - name: analyze_fails_before_ide
+    run: bazel run @rules_dart//dart -- analyze pkgs/core pkgs/models pkgs/app ws
+    expect:
+      non_zero: true
+  - name: check_fails_before_ide
+    run: bazel run @rules_dart//dart:ide -- --check
+    expect:
+      non_zero: true
+      output_contains:
+        - "missing or out of date"
+  - name: aspect_no_kernel_or_app
+    run: bazel build --aspects=@rules_dart//dart:ide.bzl%dart_ide_files --output_groups=dart_ide_packages,dart_ide_generated --build_event_json_file=.bep_events.json //...
+  - name: verify_bep_no_kernel_or_app
+    run: bazel run @rules_dart//dart -- tools/check_bep.dart --events=.bep_events.json
+  - name: ide_write
+    run: bazel run @rules_dart//dart:ide
+    expect:
+      output_contains:
+        - "configured 4 package(s)"
+  - name: verify_ide_files_initial
+    run: bazel run @rules_dart//dart -- tools/check_ide_files.dart --mode=initial
+  - name: check_passes_after_ide
+    run: bazel run @rules_dart//dart:ide -- --check
+    expect:
+      output_contains:
+        - "4 package(s) up to date"
+  - name: analyze_passes_after_ide
+    run: bazel run @rules_dart//dart -- analyze pkgs/core pkgs/models pkgs/app ws
+    expect:
+      output_contains:
+        - "No issues found!"
+  - name: test
+    run: bazel test --test_output=errors //...
+    min_tests_executed: 2
+  - name: check_fails_after_gen_removed
+    run: bazel run @rules_dart//dart:ide -- --check
+    replace_in_files:
+      pkgs/models/BUILD.bazel:
+        - find: "    \"lib/extra.g.dart\",\n"
+          replace: ""
+      pkgs/models/lib/extra.dart:
+        - find: "import 'package:json_annotation/json_annotation.dart';\n\npart 'extra.g.dart';\n\n@JsonSerializable()\nclass Extra {\n  Extra({required this.note});\n\n  factory Extra.fromJson(Map<String, dynamic> json) => _$ExtraFromJson(json);\n\n  final String note;\n\n  Map<String, dynamic> toJson() => _$ExtraToJson(this);\n}\n"
+          replace: "class Extra {}\n"
+    expect:
+      non_zero: true
+      output_contains:
+        - "stale generated"
+  - name: ide_removes_stale_link
+    run: bazel run @rules_dart//dart:ide
+  - name: verify_ide_files_after_removal
+    run: bazel run @rules_dart//dart -- tools/check_ide_files.dart --mode=after-removal
+  - name: analyze_passes_after_removal
+    run: bazel run @rules_dart//dart -- analyze pkgs/models pkgs/app
+    expect:
+      output_contains:
+        - "No issues found!"
+  - name: check_passes_after_removal
+    run: bazel run @rules_dart//dart:ide -- --check

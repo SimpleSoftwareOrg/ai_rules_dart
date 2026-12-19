@@ -272,7 +272,10 @@ List<SimulatorDevice> _availableIPhones(List<dynamic> entries) {
 SimulatorChoice selectSimulator(Map<String, dynamic> listing) {
   final List<SimulatorRuntime> runtimes = _availableRuntimes(listing);
   if (runtimes.isEmpty) {
-    throw const BootFailure('no available iOS runtime in the simctl listing');
+    throw const BootFailure(
+      'no available iOS runtime in the simctl listing; '
+      'install one with: xcodebuild -downloadPlatform iOS',
+    );
   }
   runtimes.sort((a, b) => compareVersions(a.version, b.version));
   final SimulatorRuntime newest = runtimes.last;
@@ -294,7 +297,9 @@ SimulatorChoice selectSimulator(Map<String, dynamic> listing) {
   final SimulatorDevice? chosen = booted ?? shutdown;
   if (chosen == null) {
     throw BootFailure(
-      'no available iPhone on ${newest.label} (not creating devices)',
+      'no available iPhone on ${newest.label} (not creating devices); '
+      'create one with: xcrun simctl create "iPhone" "iPhone 16" '
+      '${newest.key}',
     );
   }
   return SimulatorChoice(device: chosen, runtime: newest);

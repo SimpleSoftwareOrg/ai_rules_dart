@@ -2,6 +2,7 @@
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("//flutter/private:flutter_kernel_module.bzl", "FlutterKernelModuleInfo")
 load("//flutter/private:flutter_web_application.bzl", "flutter_web_bundle")
 load(
     "//flutter/private:flutter_web_compile.bzl",
@@ -27,7 +28,6 @@ load("//flutter/private:validation.bzl", "escape_html", "is_valid_web_compiler_r
 load(
     "//flutter/private:web_stubs.bzl",
     "make_web_plugins_stub_content",
-    "make_web_ui_web_stub_content",
 )
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 load(":action_content.bzl", "written_json")
@@ -80,6 +80,79 @@ def _web_renderer_default_test_impl(ctx):
 _t0_test = unittest.make(_html_title_escaping_test_impl)
 _t1_test = unittest.make(_web_compiler_renderer_validation_test_impl)
 _t5_test = unittest.make(_web_renderer_default_test_impl)
+
+_WebClosureInfo = provider(
+    doc = "Module-aspect providers and action mnemonics collected from `deps`.",
+    fields = ["has_module_info", "dep_mnemonics"],
+)
+
+def _inspect_web_closure_impl(target, ctx):
+    has_module_info = FlutterKernelModuleInfo in target
+    dep_mnemonics = [a.mnemonic for a in target.actions if a.mnemonic in ("DartKernel", "DartOutlineStable", "FlutterKernelCompile")]
+    for dep in getattr(ctx.rule.attr, "deps", []):
+        if _WebClosureInfo in dep:
+            has_module_info = has_module_info or dep[_WebClosureInfo].has_module_info
+            dep_mnemonics = dep_mnemonics + dep[_WebClosureInfo].dep_mnemonics
+    return [_WebClosureInfo(has_module_info = has_module_info, dep_mnemonics = dep_mnemonics)]
+
+_inspect_web_closure_aspect = aspect(
+    implementation = _inspect_web_closure_impl,
+    attr_aspects = ["deps"],
+    doc = "Checks whether `flutter_kernel_module_aspect` ran on any dep.",
+)
+
+def _web_no_module_aspect_or_ui_web_stub_impl(ctx):
+    """Web bundles drop `flutter_kernel_module_aspect`, `_ui_web_stub.dart`, and duplicate `main` inputs."""
+    env = analysistest.begin(ctx)
+    tut = analysistest.target_under_test(env)
+    closure = tut[_WebClosureInfo]
+    asserts.false(env, closure.has_module_info, "web bundle deps must not carry FlutterKernelModuleInfo")
+    asserts.equals(env, [], closure.dep_mnemonics, "web bundle deps must register no kernel-module actions")
+
+    actions = analysistest.target_actions(env)
+    ui_web_writes = [
+        a
+        for a in actions
+        if a.mnemonic == "FileWrite" and a.outputs.to_list()[0].basename.endswith("_ui_web_stub.dart")
+    ]
+    asserts.equals(env, [], ui_web_writes, "web bundle must not write _ui_web_stub.dart")
+
+    wrapper_writes = [
+        a
+        for a in actions
+        if a.mnemonic == "FileWrite" and a.outputs.to_list()[0].basename.endswith("_wrapper_main.dart")
+    ]
+    asserts.equals(env, 1, len(wrapper_writes), "expected one _wrapper_main.dart FileWrite")
+    if wrapper_writes:
+        content = wrapper_writes[0].content
+        asserts.true(env, "import 'dart:ui_web' as ui_web;" in content, "wrapper must import dart:ui_web directly: %s" % content)
+        asserts.false(env, "if (dart.library.ui_web)" in content, "wrapper must not use conditional ui_web stub import: %s" % content)
+
+    wasm_actions = [a for a in actions if a.mnemonic == "FlutterDart2Wasm"]
+    asserts.equals(env, 1, len(wasm_actions), "expected one FlutterDart2Wasm action")
+    if wasm_actions:
+        in_paths = [f.path for f in wasm_actions[0].inputs.to_list()]
+        asserts.false(env, any([p.endswith("_ui_web_stub.dart") for p in in_paths]), "no _ui_web_stub.dart in FlutterDart2Wasm inputs")
+        main_matches = [p for p in in_paths if p.endswith("/web_cond_fixture_main.dart")]
+        asserts.equals(env, 1, len(main_matches), "main must appear once in FlutterDart2Wasm inputs, got %s" % main_matches)
+    return analysistest.end(env)
+
+_web_no_module_aspect_opt_test = analysistest.make(
+    _web_no_module_aspect_or_ui_web_stub_impl,
+    config_settings = {
+        "//command_line_option:compilation_mode": "opt",
+        str(Label("//flutter:profile")): False,
+    },
+    extra_target_under_test_aspects = [_inspect_web_closure_aspect],
+)
+_web_no_module_aspect_dbg_test = analysistest.make(
+    _web_no_module_aspect_or_ui_web_stub_impl,
+    config_settings = {
+        "//command_line_option:compilation_mode": "dbg",
+        str(Label("//flutter:profile")): False,
+    },
+    extra_target_under_test_aspects = [_inspect_web_closure_aspect],
+)
 
 # -- Analysis tests over the flutter_web_bundle rule -------------------------
 #
@@ -1468,26 +1541,8 @@ def _web_sdk_repo_rewrite_and_build_test_impl(ctx):
     return unittest.end(env)
 
 def _web_stubs_api_surface_test_impl(ctx):
-    """`make_web_ui_web_stub_content` and `make_web_plugins_stub_content` cover the real `flutter_web_plugins` and `dart:ui_web` API surface."""
+    """`make_web_plugins_stub_content` covers the real `flutter_web_plugins` API surface."""
     env = unittest.begin(ctx)
-
-    ui_web = make_web_ui_web_stub_content()
-    for required in [
-        "Future<void> bootstrapEngine(",
-        "void setPluginHandler(ui.PlatformMessageCallback handler)",
-        "typedef EventListener =",
-        "typedef PopStateListener =",
-        "abstract interface class PlatformLocation",
-        "class BrowserPlatformLocation implements PlatformLocation",
-        "abstract class UrlStrategy",
-        "UrlStrategy? urlStrategy;",
-        "class HashUrlStrategy extends UrlStrategy",
-    ]:
-        asserts.true(
-            env,
-            required in ui_web,
-            "ui_web stub missing %r" % required,
-        )
 
     for has_services in (True, False):
         plugins_stub = make_web_plugins_stub_content(has_flutter_services = has_services)
@@ -1881,6 +1936,14 @@ def web_test_suite(name):
     )
     _web_conditional_icon_test(
         name = name + "_conditional_icon",
+        target_under_test = ":_web_cond_fixture",
+    )
+    _web_no_module_aspect_opt_test(
+        name = name + "_no_module_aspect_opt",
+        target_under_test = ":_web_cond_fixture",
+    )
+    _web_no_module_aspect_dbg_test(
+        name = name + "_no_module_aspect_dbg",
         target_under_test = ":_web_cond_fixture",
     )
     build_test(

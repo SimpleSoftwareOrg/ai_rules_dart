@@ -1,0 +1,9 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
+
+dart_library(
+    name = "b",
+    package_name = "ws_b",
+    srcs = ["lib/b.dart"],
+    language_version = "3.13",
+    visibility = ["//visibility:public"],
+)

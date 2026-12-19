@@ -459,3 +459,42 @@ dart_test(
         "@tool_deps//:test",
     ],
 )
+
+filegroup(
+    name = "troubleshooting_sources",
+    srcs = [
+        "//flutter:extensions.bzl",
+        "//flutter/private:flutter_assets_tool.bzl",
+        "//flutter/private:swiftpm_swift_version.bzl",
+        "//flutter/private:versions.bzl",
+        "//flutter/private/android_model:extension.bzl",
+        "//flutter/private/android_model:targets.bzl",
+        "//flutter/private/android_model/tools:PinCheck.java",
+        "//flutter/private/apple_model:extension.bzl",
+        "//flutter/private/swiftpm_model:validate.bzl",
+        "//flutter/private/tools:ios_simulator_boot.dart",
+        "//flutter/private/tools:registrant_check.dart",
+        "//tools/flutter_dev:lib/src/stock_tool.dart",
+    ],
+)
+
+# Checks every error quoted in `troubleshooting.md` against the rule sources.
+dart_test(
+    name = "troubleshooting_test",
+    size = "small",
+    data = [
+        "troubleshooting.md",
+        ":troubleshooting_sources",
+        "//:README.md",
+    ],
+    env = {
+        "README_RLOCATION": "$(rlocationpath //:README.md)",
+        "SOURCE_RLOCATIONS": "$(rlocationpaths :troubleshooting_sources)",
+        "TROUBLESHOOTING_RLOCATION": "$(rlocationpath troubleshooting.md)",
+    },
+    main = "troubleshooting_test.dart",
+    deps = [
+        "@rules_dart//dart/runfiles",
+        "@tool_deps//:test",
+    ],
+)

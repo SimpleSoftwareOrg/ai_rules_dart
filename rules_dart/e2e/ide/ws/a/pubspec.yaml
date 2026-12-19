@@ -1,0 +1,9 @@
+name: ws_a
+publish_to: none
+resolution: workspace
+environment:
+  sdk: ^3.13.0
+dependencies:
+  ws_b: any
+dev_dependencies:
+  test: ^1.33.0

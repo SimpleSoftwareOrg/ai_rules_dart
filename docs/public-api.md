@@ -180,6 +180,10 @@ until it updates this file, so the diff of this file is the API change of the pu
     - `dart_version` (attribute)
     - `name` (attribute)
 
+### `@rules_dart//dart:ide.bzl`
+
+- `dart_ide_files` (aspect)
+
 ### `@rules_dart//dart:providers.bzl`
 
 - `CODE_ASSET_LINK_MODES` (value)
@@ -481,6 +485,7 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_dart//dart:analyze.bzl` (file)
 - `@rules_dart//dart:defs.bzl` (file)
 - `@rules_dart//dart:extensions.bzl` (file)
+- `@rules_dart//dart:ide.bzl` (file)
 - `@rules_dart//dart:providers.bzl` (file)
 - `@rules_dart//dart:repositories.bzl` (file)
 - `@rules_dart//dart:toolchain.bzl` (file)
@@ -517,6 +522,8 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_dart//dart:kernel_link` (alias)
 - `@rules_dart//dart:analysis_config` (label_flag)
 - `@rules_dart//dart:analyze` (bzl_library)
+- `@rules_dart//dart:ide` (alias)
+- `@rules_dart//dart:ide_bzl` (bzl_library)
 - `@rules_dart//dart/build_runner:runner/bin/gen_entry.dart` (file)
 - `@rules_dart//dart/build_runner:runner/compat.dart` (file)
 - `@rules_dart//dart/build_runner:runner/compat_2_15_1.dart` (file)
@@ -557,6 +564,7 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `# gazelle:dart_pub_deps_repo`
 - `# gazelle:dart_split_limit`
 - `# gazelle:dart_test_kind`
+- `# gazelle:flutter_pubspec_srcs`
 
 ## rules_flutter
 
@@ -663,6 +671,8 @@ until it updates this file, so the diff of this file is the API change of the pu
     - `srcs` (attribute)
     - `track_widget_creation` (attribute)
     - `tree_shake_icons` (attribute)
+- `flutter_bundle_info` (rule) **experimental**
+  - `app` (attribute)
 - `flutter_integration_test` (macro or function)
   - `name` (parameter)
   - `package_name` (parameter)
@@ -927,6 +937,8 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `sdk_frameworks` (parameter)
   - `weak_sdk_frameworks` (parameter)
   - `sdk_dylibs` (parameter)
+- `flutter_bundle_info` (rule) **experimental**
+  - `app` (attribute)
 - `flutter_drive_test` (macro or function)
   - `name` (parameter)
   - `app` (parameter)
@@ -1136,6 +1148,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `runner` (parameter)
   - `**kwargs`: the other attributes of rule `flutter_linux_bundle_rule`
     - `app_name` (attribute)
+    - `application_id` (attribute)
 - `flutter_linux_engine` (rule)
 - `flutter_linux_plugin_library` (rule)
   - `deps` (attribute)
@@ -1212,6 +1225,8 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `sdk_frameworks` (parameter)
   - `weak_sdk_frameworks` (parameter)
   - `sdk_dylibs` (parameter)
+- `flutter_bundle_info` (rule) **experimental**
+  - `app` (attribute)
 - `flutter_entitlements_merge` (macro or function)
   - `name` (parameter)
   - `additions` (parameter)
@@ -1351,6 +1366,17 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `target_os` (field)
   - `version_file` (field)
   - `windows_plugin_libraries` (field)
+- `FlutterBundleInfo` (provider) **experimental**
+  - `app_name` (field)
+  - `application` (field)
+  - `application_id` (field)
+  - `build_name` (field)
+  - `build_number` (field)
+  - `bundle` (field)
+  - `executable_path` (field)
+  - `mode` (field)
+  - `platform` (field)
+  - `symbols` (field)
 - `FlutterDataAssetInfo` (provider)
   - `asset_id` (field)
   - `file` (field)
@@ -1392,6 +1418,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `font_subset` (field)
   - `frontend_server` (field)
   - `gen_snapshot` (field)
+  - `host_gen_snapshot` (field)
   - `icu_data` (field)
   - `impellerc` (field)
   - `isolate_snapshot` (field)
@@ -1429,6 +1456,7 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `FLUTTER_OPTIONAL_TOOLCHAINS` (value)
 - `flutter_aot_toolchain` (rule)
   - `gen_snapshot` (attribute)
+  - `host_gen_snapshot` (attribute)
 - `flutter_desktop_engine_toolchain` (rule)
   - `engine_library` (attribute)
   - `linux_sysroot` (attribute)
@@ -1463,6 +1491,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `frontend_server` (attribute)
   - `gen_snapshot` (attribute)
   - `git_url` (attribute)
+  - `host_gen_snapshot` (attribute)
   - `icu_data` (attribute)
   - `impellerc` (attribute)
   - `isolate_snapshot` (attribute)
@@ -1494,6 +1523,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `recipe_id` (field)
   - `recipes` (field)
   - `registrant_twins` (field) **deprecated**
+  - `test_snapshot` (field)
 - `compile_package_config` (macro or function)
   - `ctx` (parameter)
   - `packages` (parameter)
@@ -1733,6 +1763,7 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_flutter//flutter:release` (config_setting)
 - `@rules_flutter//flutter:share_flavour_modules` (bool_flag)
 - `@rules_flutter//flutter:embed_sources` (bool_flag)
+- `@rules_flutter//flutter:test_snapshot` (bool_flag)
 - `@rules_flutter//flutter:test_assets` (label_flag)
 - `@rules_flutter//flutter:android_debug_key` (label_flag)
 - `@rules_flutter//flutter:extra_dart_defines` (dart_defines_flag)

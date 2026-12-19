@@ -173,6 +173,9 @@ class Request {
           defineFiles.add(value(++i));
         case '--input-kmod':
           inputModules.add(value(++i));
+        case '--closure-file':
+          final String path = inputModulesFile = value(++i);
+          _readClosureFile(path, inputModules);
         case '--write-closure':
           writeClosure = true;
         case '--static-outline':
@@ -338,6 +341,31 @@ class Request {
     defines = {...fromFiles, ...defines};
   }
 
+  /// Reads `--input-kmod` entries from a `--closure-file` at [path] into
+  /// [inputModules], skipping `--record` entries (already read by
+  /// `materializePackageConfig`) and blank lines.
+  static void _readClosureFile(String path, List<String> inputModules) {
+    final List<String> lines = File(path).readAsLinesSync();
+    for (var i = 0; i < lines.length; i++) {
+      final String line = lines[i];
+      if (line.isEmpty) continue;
+      switch (line) {
+        case '--input-kmod':
+          if (i + 1 >= lines.length) {
+            throw FormatException('$path: --input-kmod needs a value.');
+          }
+          inputModules.add(lines[++i]);
+        case '--record':
+          if (i + 1 >= lines.length) {
+            throw FormatException('$path: --record needs a value.');
+          }
+          ++i;
+        default:
+          throw FormatException('$path: unknown argument: $line');
+      }
+    }
+  }
+
   /// The request's arguments, its package records written out.
   final List<String> arguments;
 
@@ -357,6 +385,12 @@ class Request {
 
   /// The outline directory of each dependency module.
   final List<String> inputModules = [];
+
+  /// The file that names the closure's outlines and package records
+  /// (`--closure-file`), or null. A module that left nothing out names it as
+  /// unused: a package joining the closure below that it did not need changes
+  /// nothing.
+  String? inputModulesFile;
 
   /// Whether the outline carries the modules it reaches, so a dependant
   /// declares only the outlines of its direct dependencies (see
@@ -1872,6 +1906,7 @@ class Compiler {
         (String dir) => needed.contains(outlineOf[dir]),
       );
       _writeUnused(r, [
+        if (r.inputModulesFile != null) r.inputModulesFile!,
         for (final String dir in r.inputModules)
           ..._unusedOfModule(
             dir,

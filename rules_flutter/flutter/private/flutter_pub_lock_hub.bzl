@@ -314,6 +314,10 @@ def flutter_pub_hub_files(hub_name, packages, merged_members, swift_package_sha2
         "desktop_libraries.bzl": hub_desktop_libraries_bzl_content(linux_pkg_config),
         "packages/BUILD.bazel": hub_lock_packages_build_content(packages, main_packages, path_packages = path_packages, git_refs = git_refs),
         "packages/package_graph.json": package_graph or hub_package_graph({}, {}),
+        "flutter/BUILD.bazel": 'load("{rule}", "flutter_hub_plugins")\n\nflutter_hub_plugins(\n    name = "plugins.json",\n    src = "{src}",\n    visibility = ["//visibility:public"],\n)\n'.format(
+            rule = str(Label("//flutter/private:flutter_project_plugins_rule.bzl")),
+            src = str(Label("@flutter_plugins//:plugins.json")),
+        ),
         "ios_native_deps.json": ios_native_deps,
         "packages.bzl": hub_packages_bzl_content(hub_name, packages),
         "pub_packages.json": hub_pub_packages_json(packages, merged_members),

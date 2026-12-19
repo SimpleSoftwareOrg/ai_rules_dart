@@ -67,7 +67,9 @@ bzl_library(
     srcs = ["rules.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        "//flutter:providers",
         "//flutter/private:constants",
+        "//flutter/private:flutter_bundle_info",
         "@bazel_skylib//rules:common_settings",
         "@rules_java//java/common",
     ],

@@ -213,6 +213,8 @@ jobs:
           repository-cache: false
           cache-save: false
           bazelrc: |
+            # apple_support's C/ObjC layering_check off: no package of ours turns it on (rules_flutter/docs/apple-layering-check.md).
+            common --repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0
             common --http_timeout_scaling=2
             # The patch edits .bzl files an extension loads, so every lockfile
             # is stale for this checkout: the experiment runs without one.
@@ -287,6 +289,8 @@ jobs:
           repository-cache: false
           cache-save: false
           bazelrc: |
+            # apple_support's C/ObjC layering_check off: no package of ours turns it on (rules_flutter/docs/apple-layering-check.md).
+            common --repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0
             common --http_timeout_scaling=2
       - name: Point Bazel at the disk cache
         run: |
@@ -353,6 +357,8 @@ jobs:
           repository-cache: false
           cache-save: false
           bazelrc: |
+            # apple_support's C/ObjC layering_check off: no package of ours turns it on (rules_flutter/docs/apple-layering-check.md).
+            common --repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0
             common --http_timeout_scaling=2
       - name: Point Bazel at the disk cache
         run: |
@@ -904,6 +910,10 @@ jobs:
         timeout-minutes: 27
         if: matrix.leg == 'tools'
         run: .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/pub_sources --bazel=bazel
+      - name: Run e2e/gazelle
+        timeout-minutes: 27
+        if: matrix.leg == 'tools'
+        run: .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/gazelle --bazel=bazel
       - name: Run e2e/pubspec_assets
         timeout-minutes: 27
         if: matrix.leg == 'smoke'
@@ -1057,13 +1067,13 @@ jobs:
           "--command=a wildcard build of the workspace with the README example succeeds on this host"
           "--command=a macOS build of firebase_core is refused where it reaches the plugin's macOS side"
           "--command=an iOS app with firebase_core is refused where it reaches the plugin's iOS side"
-          "--command=an iOS app with flutter_inappwebview_ios is refused where it reaches the plugin's iOS side"
+          "--command=an iOS app with refused_plugin is refused where it reaches the plugin's iOS side"
           "--command=Flutter 3.50.1, the tests pass on this host"
           "--command=Flutter 3.50.1, the apps without plugins analyse with a macOS execution platform"
           "--command=Flutter 3.50.1, the tests analyse with a macOS execution platform"
           "--command=Flutter 3.50.1, a macOS build of firebase_core is refused where it reaches the plugin's macOS side"
           "--command=Flutter 3.50.1, an iOS app with firebase_core is refused where it reaches the plugin's iOS side"
-          "--command=Flutter 3.50.1, an iOS app with flutter_inappwebview_ios is refused where it reaches the plugin's iOS side"
+          "--command=Flutter 3.50.1, an iOS app with refused_plugin is refused where it reaches the plugin's iOS side"
       - name: Run e2e/build_runner
         timeout-minutes: 27
         if: matrix.leg == 'refusals'
@@ -1315,6 +1325,7 @@ jobs:
       - uses: ./rules_flutter/.github/actions/android-ndk
         with:
           when: start
+          packages: ${{ matrix.leg == 'gradle models 6' && 'platforms;android-34 platforms;android-35 platforms;android-36 build-tools;36.0.0 cmake;3.22.1' || 'platforms;android-34 platforms;android-35 platforms;android-36 build-tools;36.0.0' }}
       - name: Enable Linux sandbox user namespaces
         run: .github/scripts/enable_linux_sandbox.sh
       - name: Set disk cache key

@@ -7,6 +7,7 @@ load(":flutter_test_assets.bzl", "flutter_test_assets")
 exports_files(
     [
         "BUILD.bazel",
+        "flutter_bundle_info.bzl",
         "swiftpm_swift_header.bzl",
     ],
     visibility = ["//flutter/tests:__pkg__"],
@@ -16,6 +17,7 @@ exports_files(
     [
         "debug_build.bzl",
         "flutter_application.bzl",
+        "flutter_assets_tool.bzl",
         "flutter_drive_test.bzl",
         "flutter_integration_test.bzl",
         "flutter_integration_test_linux.bzl",
@@ -31,6 +33,8 @@ exports_files(
         "flutter_test.bzl",
         "flutter_web_application.bzl",
         "flutter_windows_application.bzl",
+        "swiftpm_swift_version.bzl",
+        "versions.bzl",
     ],
     visibility = ["//docs:__pkg__"],
 )
@@ -340,8 +344,20 @@ bzl_library(
     visibility = ["//visibility:public"],
     deps = [
         ":common",
+        ":flutter_bundle_info",
         ":validation",
         "//flutter:providers",
+    ],
+)
+
+bzl_library(
+    name = "flutter_bundle_info",
+    srcs = ["flutter_bundle_info.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":common",
+        "//flutter:providers",
+        "@rules_apple//apple",
     ],
 )
 
@@ -660,10 +676,29 @@ bzl_library(
 )
 
 bzl_library(
+    name = "flutter_project_plugins",
+    srcs = ["flutter_project_plugins.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":flutter_pub_apple",
+        ":flutter_pub_desktop",
+        ":flutter_pubspec",
+        "@rules_dart//dart/pub/internal:project",
+    ],
+)
+
+bzl_library(
+    name = "flutter_project_plugins_rule",
+    srcs = ["flutter_project_plugins_rule.bzl"],
+    visibility = ["//visibility:public"],
+)
+
+bzl_library(
     name = "flutter_l10n_repo",
     srcs = ["flutter_l10n_repo.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":flutter_project_plugins",
         ":flutter_pub_path",
         "@rules_dart//dart/pub/internal:project",
         "@rules_dart//dart/pub/internal:yaml",
@@ -725,7 +760,6 @@ bzl_library(
         ":flutter_defines_files",
         ":flutter_info",
         ":flutter_integration_test_ios",
-        ":flutter_kernel_module",
         ":layering_check",
         ":plugin_registrant",
         "@rules_dart//dart:providers",
@@ -741,12 +775,12 @@ bzl_library(
         ":app_entrypoint",
         ":common",
         ":flutter_bundle",
+        ":flutter_bundle_info",
         ":flutter_info",
         ":flutter_integration_test_bootstrap",
         ":flutter_integration_test_common",
         ":flutter_integration_test_ios",
         ":flutter_integration_web_bundle",
-        ":flutter_kernel_module",
         ":flutter_web_compile",
         ":layering_check",
         ":plugin_registrant",
@@ -754,7 +788,6 @@ bzl_library(
         ":web_stubs",
         "@rules_dart//dart:providers",
         "@rules_dart//dart:utils",
-        "@rules_dart//dart/internal:utils",
     ],
 )
 
@@ -971,6 +1004,7 @@ bzl_library(
         ":desktop_beta",
         ":desktop_launcher",
         ":engine_helpers",
+        ":flutter_bundle_info",
         "//flutter:providers",
         "@bazel_skylib//rules:common_settings",
     ],
@@ -1402,12 +1436,22 @@ bzl_library(
 )
 
 bzl_library(
+    name = "flutter_pub_desktop",
+    srcs = ["flutter_pub_desktop.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":flutter_pub_apple",
+    ],
+)
+
+bzl_library(
     name = "flutter_pub_package",
     srcs = ["flutter_pub_package.bzl"],
     visibility = ["//visibility:public"],
     deps = [
         ":flutter_pub_apple",
         ":flutter_pub_apple_local",
+        ":flutter_pub_desktop",
         ":flutter_pub_git",
         ":flutter_pub_linux_libs",
         ":flutter_pub_mirror",
@@ -1678,8 +1722,8 @@ bzl_library(
         ":app_entrypoint",
         ":common",
         ":flutter_bundle",
+        ":flutter_bundle_info",
         ":flutter_info",
-        ":flutter_kernel_module",
         ":flutter_library",
         ":flutter_web_compile",
         ":layering_check",
@@ -1727,6 +1771,7 @@ bzl_library(
         ":desktop_beta",
         ":desktop_launcher",
         ":engine_helpers",
+        ":flutter_bundle_info",
         "//flutter:providers",
         "@bazel_skylib//rules:common_settings",
     ],
@@ -2229,6 +2274,13 @@ bzl_library(
         "//tests/swiftpm_model:__pkg__",
     ],
     deps = [":swiftpm_paths"],
+)
+
+bzl_library(
+    name = "flutter_orderedset_repo",
+    srcs = ["flutter_orderedset_repo.bzl"],
+    visibility = ["//flutter:__subpackages__"],
+    deps = [":download"],
 )
 
 bzl_library(

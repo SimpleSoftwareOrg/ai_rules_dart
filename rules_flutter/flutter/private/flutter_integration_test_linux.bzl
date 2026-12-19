@@ -74,6 +74,7 @@ load(
 )
 load(
     "//flutter/private:flutter_kernel_module.bzl",
+    "MODULAR_KERNEL_ATTRS",
     "compile_flutter_modular_app_kernel",
     "flutter_app_kernel_module_aspect",
     "flutter_closure_packages",
@@ -408,6 +409,7 @@ def _flutter_linux_integration_test_impl(ctx):
     return _linux_integration_test_run(ctx, setup, bundle)
 
 _LINUX_INTEGRATION_TEST_ATTRS = dict(COMMON_INTEGRATION_TEST_ATTRS)
+_LINUX_INTEGRATION_TEST_ATTRS.update(MODULAR_KERNEL_ATTRS)
 _LINUX_INTEGRATION_TEST_ATTRS["deps"] = attr.label_list(
     doc = FLUTTER_DEPS_DOC,
     providers = [DartInfo],

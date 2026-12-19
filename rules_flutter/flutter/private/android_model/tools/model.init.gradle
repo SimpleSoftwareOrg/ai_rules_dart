@@ -467,6 +467,23 @@ def rdfVersionNum(Object v) {
   return v.toString()
 }
 
+// Last -D<key>[ :<type> ]=<value> in a CMake argument list, or null.
+def rdfCmakeOption(List args, String key) {
+  String found = null
+  for (int i = 0; i < args.size(); i++) {
+    String a = args[i]?.toString() ?: ''
+    String body = a.startsWith('-D') ? a.substring(2) : (a == '-D' && i + 1 < args.size() ? (args[++i]?.toString() ?: '') : null)
+    if (body == null) continue
+    int eq = body.indexOf('=')
+    if (eq <= 0) continue
+    String name = body.substring(0, eq)
+    int colon = name.indexOf(':')
+    if (colon >= 0) name = name.substring(0, colon)
+    if (name == key) found = body.substring(eq + 1)
+  }
+  return found
+}
+
 def rdfServices(java.util.zip.ZipFile zf, String service) {
   def e = zf.getEntry('META-INF/services/' + service)
   if (e == null) return []
@@ -870,9 +887,10 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
     pj.ndk_version = rdfTry({ a.ndkVersion })
     def bf = new TreeMap()
     ['aidl', 'buildConfig', 'compose', 'dataBinding', 'prefab', 'prefabPublishing', 'renderScript', 'resValues', 'shaders', 'viewBinding', 'mlModelBinding'].each { n ->
-      if (rdfTry({ a.buildFeatures."$n" }) == true) bf[n] = true
+      if (rdfTry({ a.buildFeatures."$n" }) == true || rdfTry({ p.findProperty("android.defaults.buildfeatures.$n")?.toString() == 'true' })) bf[n] = true
     }
     if (rdfTry({ a.dataBinding.enabled }) == true || rdfTry({ a.dataBinding.isEnabled() }) == true) bf.dataBinding = true
+    if (rdfTry({ !a.prefab.isEmpty() })) bf.prefab = true
     pj.build_features = bf
     // Whether R class fields are final (android.nonFinalResIds; AGP's default is that they are not).
     pj.non_final_res_ids = (p.findProperty('android.nonFinalResIds') ?: 'true').toString() != 'false'
@@ -904,7 +922,9 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
     def cmake = rdfTry({ a.externalNativeBuild.cmake.path })
     def ndkBuild = rdfTry({ a.externalNativeBuild.ndkBuild.path })
     if (cmake != null || ndkBuild != null) {
-      pj.external_native_build = new TreeMap([cmake: rdfRel(cmake, roots), cmake_version: rdfTry({ a.externalNativeBuild.cmake.version }), ndk_build: rdfRel(ndkBuild, roots)].findAll { it.value != null })
+      def defaultCmake = rdfTry({ agpCl.loadClass('com.android.build.gradle.internal.cxx.configure.CMakeVersion').getField('DEFAULT').get(null).version }) ?: '3.22.1'
+      def cmakeVer = rdfTry({ a.externalNativeBuild.cmake.version }) ?: (cmake != null ? defaultCmake : null)
+      pj.external_native_build = new TreeMap([cmake: rdfRel(cmake, roots), cmake_version: cmakeVer, ndk_build: rdfRel(ndkBuild, roots)].findAll { it.value != null })
     }
 
     // The key store of the `debug` signing configuration, when a debuggable variant signs with it, it
@@ -1143,15 +1163,24 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
       }
       src.baseline_profiles = profiles.findAll { !it.endsWith('/startup-prof.txt') && !it.endsWith('-startup-prof.txt') }
       src.startup_profiles = profiles.findAll { it.endsWith('/startup-prof.txt') || it.endsWith('-startup-prof.txt') }
+      if (rdfTry({ v.buildFeatures.prefab }) == true) bf.prefab = true
       def enb = rdfTry({ v.externalNativeBuild })
       if (enb != null) {
-        vj.external_native_build = new TreeMap([
+        def enbArgs = rdfTry({ enb.arguments.get().toList() }, [])
+        def enbStl = rdfCmakeOption(enbArgs, 'ANDROID_STL') ?: 'c++_static'
+        def enbPlatform = rdfCmakeOption(enbArgs, 'ANDROID_PLATFORM') ?: (vj.min_sdk != null ? ('android-' + vj.min_sdk) : null)
+        def enbMap = [
           abi_filters: rdfTry({ enb.abiFilters.get().toList().sort() }, []),
-          arguments: rdfTry({ enb.arguments.get().toList() }, []),
+          arguments: enbArgs,
           c_flags: rdfTry({ enb.cFlags.get().toList() }, []),
           cpp_flags: rdfTry({ enb.cppFlags.get().toList() }, []),
+          platform: enbPlatform,
+          stl: enbStl,
           targets: rdfTry({ enb.targets.get().toList().sort() }, []),
-        ])
+        ]
+        if (pj.external_native_build?.cmake_version != null) enbMap.cmake_version = pj.external_native_build.cmake_version
+        if (bf.prefab == true) enbMap.prefab = true
+        vj.external_native_build = new TreeMap(enbMap.findAll { it.value != null })
       }
       vj.ndk_abi_filters = rdfTry({ a.defaultConfig.ndk.abiFilters.toList().sort() }, [])
       // Packaging as the variant sees it: the DSL's values and AGP's own defaults.

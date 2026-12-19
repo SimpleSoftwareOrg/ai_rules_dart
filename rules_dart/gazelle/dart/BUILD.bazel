@@ -7,12 +7,15 @@ go_library(
         "build_extensions.go",
         "build_runner.go",
         "flutter.go",
+        "flutter_assets.go",
+        "flutter_plugin.go",
         "generate.go",
         "kinds.go",
         "language.go",
         "package.go",
         "parser.go",
         "pub_hub.go",
+        "pub_workspace.go",
         "resolve.go",
         "split.go",
         "split_graph.go",
@@ -38,12 +41,20 @@ go_test(
     srcs = [
         "analysis_options_test.go",
         "build_runner_test.go",
+        "flutter_assets_test.go",
+        "flutter_plugin_test.go",
         "flutter_test.go",
         "parser_test.go",
         "pub_hub_test.go",
+        "pub_workspace_test.go",
         "split_graph_test.go",
         "split_prop_test.go",
         "split_test.go",
     ],
     embed = [":dart"],
+)
+
+exports_files(
+    ["pub_hub.go"],
+    visibility = ["//docs:__pkg__"],
 )

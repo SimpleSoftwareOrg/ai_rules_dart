@@ -8,7 +8,7 @@ load(
     _module_compiler_sources = "module_compiler_sources",
 )
 load("//dart/private:module_compiler_versions.bzl", "module_compiler_sources_label")
-load("//dart/private:prebuilt_tools.bzl", "prebuilt_tool_labels")
+load("//dart/private:prebuilt_tools.bzl", "MODULE_COMPILER_ABI", "PrebuiltToolAbiInfo", "prebuilt_tool_labels")
 
 visibility("public")
 
@@ -268,8 +268,15 @@ def _dart_toolchain_impl(ctx):
         runfiles = ctx.runfiles(transitive_files = tool_files),
     )
 
+    supports_closure_file = not (
+        ctx.attr.module_compiler != None and
+        ctx.attr.module_compiler.label.repo_name != ctx.label.repo_name and
+        (PrebuiltToolAbiInfo not in ctx.attr.module_compiler or
+         ctx.attr.module_compiler[PrebuiltToolAbiInfo].abi < MODULE_COMPILER_ABI)
+    )
     toolchain_info = platform_common.ToolchainInfo(
         dart_sdk_info = dart_sdk_info,
+        module_compiler_closure_file = supports_closure_file,
         template_variables = template_variables,
         default = default,
     )
@@ -360,7 +367,10 @@ _COMPILE_FILE_PATTERNS = [
     "bin/dartaotruntime*",
     "bin/*.dll",
     "bin/utils/**",
-    "bin/snapshots/dartdev*",
+    # dartdev, which `dart <command>` runs. Not `dartdev*`: that also takes the
+    # DDC snapshots (`dartdevc*.dart.snapshot`, 80 MB), which nothing here runs.
+    "bin/snapshots/dartdev.dart.snapshot",
+    "bin/snapshots/dartdev_aot.dart.snapshot",
     "bin/snapshots/gen_kernel*",
     "bin/snapshots/frontend_server*",
     "bin/snapshots/kernel-service*",
@@ -381,7 +391,10 @@ _RUNTIME_FILE_PATTERNS = [
     "bin/dart.sym",
     "bin/dartvm*",
     "bin/*.dll",
-    "bin/snapshots/dartdev*",
+    # dartdev, which `dart <command>` runs. Not `dartdev*`: that also takes the
+    # DDC snapshots (`dartdevc*.dart.snapshot`, 80 MB), which nothing here runs.
+    "bin/snapshots/dartdev.dart.snapshot",
+    "bin/snapshots/dartdev_aot.dart.snapshot",
     "bin/snapshots/kernel-service*",
     "lib/_internal/vm_platform*.dill",
     "lib/_internal/allowed_experiments.json",

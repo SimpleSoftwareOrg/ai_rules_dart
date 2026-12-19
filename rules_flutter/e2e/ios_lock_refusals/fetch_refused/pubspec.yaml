@@ -9,7 +9,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  flutter_inappwebview_ios: 1.1.2
+  refused_plugin:
+    path: refused_plugin
 
 dev_dependencies:
   flutter_test:

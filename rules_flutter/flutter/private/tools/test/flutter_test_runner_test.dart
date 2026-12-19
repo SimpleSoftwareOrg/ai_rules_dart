@@ -1396,4 +1396,56 @@ int f(int n) {
       },
     );
   });
+
+  group('buildTesterCommand', () {
+    test('omits snapshot flags when snapshotDir is null', () {
+      final List<String> cmd = runner.buildTesterCommand(
+        tester: '/path/to/flutter_tester',
+        icu: '/path/to/icudtl.dat',
+        assetsDir: '/path/to/flutter_assets',
+        dill: '/path/to/test.dill',
+        enableVmService: false,
+        impeller: false,
+      );
+      expect(cmd.first, '/path/to/flutter_tester');
+      expect(cmd.last, '/path/to/test.dill');
+      expect(cmd, contains('--disable-vm-service'));
+      expect(cmd, contains('--enable-software-rendering'));
+      expect(cmd, contains('--skia-deterministic-rendering'));
+      expect(cmd, contains('--flutter-assets-dir=/path/to/flutter_assets'));
+      expect(
+        cmd.where((a) => a.startsWith('--snapshot-asset-path=')),
+        isEmpty,
+      );
+      expect(cmd.where((a) => a.startsWith('--vm-snapshot-')), isEmpty);
+      expect(cmd.where((a) => a.startsWith('--isolate-snapshot-')), isEmpty);
+    });
+
+    test('passes snapshot flags and VM service / impeller flags together', () {
+      final List<String> cmd = runner.buildTesterCommand(
+        tester: '/path/to/flutter_tester',
+        icu: '/path/to/icudtl.dat',
+        assetsDir: null,
+        dill: '/path/to/test.dill',
+        snapshotDir: '/path/to/snapshot_dir',
+        enableVmService: true,
+        impeller: true,
+      );
+      expect(cmd.first, '/path/to/flutter_tester');
+      expect(cmd.last, '/path/to/test.dill');
+      expect(
+        cmd,
+        containsAllInOrder([
+          '--snapshot-asset-path=/path/to/snapshot_dir',
+          '--vm-snapshot-data=vm_snapshot_data.bin',
+          '--vm-snapshot-instr=vm_snapshot_instructions.bin',
+          '--isolate-snapshot-data=isolate_snapshot_data.bin',
+          '--isolate-snapshot-instr=isolate_snapshot_instructions.bin',
+          '--vm-service-port=0',
+        ]),
+      );
+      expect(cmd, contains('--enable-impeller'));
+      expect(cmd.where((a) => a.startsWith('--flutter-assets-dir=')), isEmpty);
+    });
+  });
 }

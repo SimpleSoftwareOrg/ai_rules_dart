@@ -1,0 +1,41 @@
+name: counter_app
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ^3.13.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  core:
+    path: ../../packages/core
+  device_badge: any
+  outside_pkg:
+    path: ../../extra/outside_pkg
+  shared_models: any
+  shared_widgets: any
+  ui_kit:
+    path: ../../packages/ui_kit
+  shared_preferences: ^2.5.6
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/logo.png
+    - assets/images/
+    - path: assets/pro/
+      flavors:
+        - pro
+      platforms:
+        - linux
+  fonts:
+    - family: HelloSans
+      fonts:
+        - asset: fonts/HelloSans-Regular.ttf
+  shaders:
+    - shaders/ripple.frag

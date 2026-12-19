@@ -7,7 +7,9 @@ here loads `rules_android`.
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_java//java/common:java_info.bzl", "JavaInfo")
+load("//flutter:providers.bzl", "FlutterApplicationInfo")
 load("//flutter/private:constants.bzl", "ANDROID_TOOL_MIN_JDK")
+load("//flutter/private:flutter_bundle_info.bzl", "make_flutter_bundle_info")
 
 RdfDexInfo = provider(
     doc = "One jar (or one project's jars) dexed in D8's intermediate mode, AGP's first dex step.",
@@ -1145,6 +1147,76 @@ rdf_native_part_group = rule(
 )
 
 # ---------------------------------------------------------------------------------------------------
+# CMake: one Android Gradle project and one ABI, built offline with Ninja and the NDK.
+
+CMAKE_EXECUTION_REQUIREMENTS = {"block-network": "1"}
+
+def _rdf_cmake_impl(ctx):
+    if ctx.attr.prefab:
+        fail("android_model: CMake project %s requires `prefab` packages, which are not supported. Build it with `gradle_fallback` on the pin target instead." % (ctx.attr.project or str(ctx.label)))
+    if not ctx.executable.cmake or not ctx.executable.ninja:
+        ver = (ctx.attr.cmake_version or "3.22.1").removesuffix("+")
+        fail("android_model: Android SDK lacks cmake;%s. Install with: sdkmanager \"cmake;%s\"" % (ver, ver))
+    out = ctx.actions.declare_directory(ctx.label.name)
+    args = _tool_args(ctx, "cmake")
+    args.add("--cmake", ctx.executable.cmake)
+    args.add("--ninja", ctx.executable.ninja)
+    args.add("--toolchain", ctx.file.toolchain)
+    args.add("--cmakelists", ctx.file.cmake_lists)
+    args.add("--abi", ctx.attr.abi)
+    args.add("--platform", ctx.attr.platform)
+    args.add("--stl", ctx.attr.stl)
+    args.add("--build-type", ctx.attr.build_type)
+    args.add("--out", out.path)
+    if ctx.attr.project:
+        args.add("--project", ctx.attr.project)
+    args.add_all(ctx.attr.arguments, before_each = "--arg")
+    args.add_all(ctx.attr.c_flags, before_each = "--cflag")
+    args.add_all(ctx.attr.cpp_flags, before_each = "--cppflag")
+    args.add_all(ctx.attr.targets, before_each = "--target")
+    args.use_param_file("@%s", use_always = True)
+    args.set_param_file_format("multiline")
+    inputs = depset([ctx.file.cmake_lists, ctx.file.toolchain] + ctx.files.srcs + ctx.files.ndk_files + ctx.files.cmake_files)
+    ctx.actions.run(
+        toolchain = None,
+        executable = ctx.executable.tool,
+        arguments = [args],
+        inputs = inputs,
+        tools = [ctx.executable.cmake, ctx.executable.ninja],
+        outputs = [out],
+        mnemonic = "RdfCmake",
+        progress_message = "CMake %s (%s) %%{label}" % (ctx.attr.project or "", ctx.attr.abi),
+        execution_requirements = CMAKE_EXECUTION_REQUIREMENTS,
+    )
+    return [DefaultInfo(files = depset([out]), runfiles = ctx.runfiles(files = [out]))]
+
+rdf_cmake = rule(
+    doc = "Runs CMake and Ninja offline for one Android Gradle project and one ABI; outputs a directory of `.so` files.",
+    implementation = _rdf_cmake_impl,
+    attrs = {
+        "abi": attr.string(mandatory = True, doc = "Target Android ABI, for example `arm64-v8a` or `x86_64`."),
+        "arguments": attr.string_list(doc = "CMake arguments from the Gradle model."),
+        "build_type": attr.string(default = "Debug", doc = "CMake build type (`Debug`, `Release`, `RelWithDebInfo`, `MinSizeRel`)."),
+        "c_flags": attr.string_list(doc = "C compiler flags from the Gradle model."),
+        "cmake": attr.label(allow_single_file = True, executable = True, cfg = "exec", doc = "The `cmake` executable of the Android SDK."),
+        "cmake_files": attr.label_list(allow_files = True, doc = "Supporting files of the SDK's CMake installation (`share/`, etc.)."),
+        "cmake_lists": attr.label(allow_single_file = True, mandatory = True, doc = "The project's `CMakeLists.txt`."),
+        "cmake_version": attr.string(doc = "The CMake version the project asks for (used in the missing-SDK error message)."),
+        "cpp_flags": attr.string_list(doc = "C++ compiler flags from the Gradle model."),
+        "ndk_files": attr.label_list(allow_files = True, doc = "Files of the Android NDK (`build/cmake/`, `toolchains/`, `meta/`, `source.properties`)."),
+        "ninja": attr.label(allow_single_file = True, executable = True, cfg = "exec", doc = "The `ninja` executable."),
+        "platform": attr.string(mandatory = True, doc = "Android platform level (`ANDROID_PLATFORM`, for example `android-24`)."),
+        "prefab": attr.bool(doc = "Whether the project requires `prefab` packages (refused)."),
+        "project": attr.string(doc = "Gradle project path (for error messages and progress)."),
+        "srcs": attr.label_list(allow_files = True, doc = "Project sources, including files referenced outside `android/` such as `../src`."),
+        "stl": attr.string(default = "c++_static", doc = "C++ STL (`ANDROID_STL`, for example `c++_static` or `c++_shared`)."),
+        "targets": attr.string_list(doc = "CMake targets to build; all default targets when empty."),
+        "tool": attr.label(executable = True, cfg = "exec", mandatory = True),
+        "toolchain": attr.label(allow_single_file = True, mandatory = True, doc = "The NDK's `android.toolchain.cmake`."),
+    },
+)
+
+# ---------------------------------------------------------------------------------------------------
 # A zip part: files that go into an APK as they are (assets), compressed once here.
 
 def _package_relative(f):
@@ -1318,9 +1390,27 @@ def _rdf_apk_impl(ctx):
     seed_files = [f for f in (ctx.file.seed_apk, ctx.file.seed_kernel) if f != None]
     if seed_files:
         groups["flutter_stock_dev_seed_apk"] = depset(seed_files)
+    app_info = ctx.attr.flutter_bundles[0][FlutterApplicationInfo] if ctx.attr.flutter_bundles else None
+    mode = ctx.attr.flutter_mode or (
+        app_info.mode if app_info else (
+            "debug" if not ctx.attr.release else (
+                "profile" if ctx.attr._profile_flag[BuildSettingInfo].value else "release"
+            )
+        )
+    )
+    symbols = depset(transitive = [b[FlutterApplicationInfo].debug_info for b in ctx.attr.flutter_bundles])
     providers = [
         DefaultInfo(files = depset([out])),
         OutputGroupInfo(**groups),
+        make_flutter_bundle_info(
+            platform = "android",
+            mode = mode,
+            bundle = out,
+            app_name = app_info.package_name if app_info else None,
+            application_id = ctx.attr.application_id,
+            symbols = symbols,
+            application = app_info,
+        ),
     ]
     if ctx.attr.application_id and not unsigned:
         providers.append(RdfApkInfo(apk = out, application_id = ctx.attr.application_id))
@@ -1335,6 +1425,9 @@ rdf_apk = rule(
         "dex_store": attr.bool(doc = "Package dex files uncompressed."),
         "entries": attr.label_keyed_string_dict(allow_files = True, doc = "File to its name in the APK."),
         "excludes": attr.string_list(),
+        "flutter_bundles": attr.label_list(providers = [FlutterApplicationInfo], doc = "Dart ABI bundles packaged in this APK."),
+        "flutter_mode": attr.string(doc = "Flutter build mode (`\"debug\"`, `\"profile\"`, or `\"release\"`)."),
+        "_profile_flag": attr.label(default = Label("//flutter:profile"), providers = [BuildSettingInfo]),
         "filter_apk_abis": attr.bool(default = True, doc = "Whether narrowed debug ABIs are passed as `--abi` to the packer."),
         "java_resource_deps": attr.label_list(providers = [JavaInfo]),
         "java_resource_jars": attr.label_list(allow_files = [".jar"]),
@@ -1409,9 +1502,28 @@ def _rdf_bundle_impl(ctx):
     else:
         inputs.append(_add_debug_key(ctx, args))
     _tool(ctx, args, depset(inputs, transitive = entries), [out], "RdfBundle", "Bundling %{label}")
+    app_info = ctx.attr.flutter_bundles[0][FlutterApplicationInfo] if ctx.attr.flutter_bundles else None
+    mode = ctx.attr.flutter_mode or (
+        app_info.mode if app_info else (
+            "profile" if ctx.attr._profile_flag[BuildSettingInfo].value else ("debug" if ctx.attr.signing == "debug" else "release")
+        )
+    )
+    symbols = depset(
+        direct = ctx.files.symbols,
+        transitive = [b[FlutterApplicationInfo].debug_info for b in ctx.attr.flutter_bundles],
+    )
     return [
         DefaultInfo(files = depset([out])),
         OutputGroupInfo(_validation = depset(ctx.files.validations)),
+        make_flutter_bundle_info(
+            platform = "android",
+            mode = mode,
+            bundle = out,
+            app_name = app_info.package_name if app_info else None,
+            application_id = ctx.attr.application_id,
+            symbols = symbols,
+            application = app_info,
+        ),
     ]
 
 rdf_bundle_impl_for_test = _rdf_bundle_impl
@@ -1447,8 +1559,12 @@ rdf_bundle = rule(
     dex files, the native libraries, the assets, and the Java resources under `root/`.""",
     implementation = _rdf_bundle_impl,
     attrs = {
+        "application_id": attr.string(doc = "The application id packaged in this app bundle."),
         "dex": attr.label_list(allow_files = True),
         "excludes": attr.string_list(),
+        "flutter_bundles": attr.label_list(providers = [FlutterApplicationInfo], doc = "Dart ABI bundles packaged in this app bundle."),
+        "flutter_mode": attr.string(doc = "Flutter build mode (`\"debug\"`, `\"profile\"`, or `\"release\"`)."),
+        "_profile_flag": attr.label(default = Label("//flutter:profile"), providers = [BuildSettingInfo]),
         "filter_apk_abis": attr.bool(default = True, doc = "Whether narrowed debug ABIs are passed as `--abi` to the packer."),
         "java_resource_deps": attr.label_list(providers = [JavaInfo]),
         "java_resource_jars": attr.label_list(allow_files = [".jar"]),

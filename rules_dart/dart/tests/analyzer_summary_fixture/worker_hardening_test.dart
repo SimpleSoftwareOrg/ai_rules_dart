@@ -132,7 +132,7 @@ void main(List<String> args) {
   final String sdkSummaryPath = r.rlocation(args[2]);
   final String analyzeRunnerDill = r.rlocation(args[3]);
   final String fixRunnerDill = r.rlocation(args[4]);
-  final String webCompileRunnerDill = r.rlocation(args[5]);
+  final String webCompileRunnerAot = r.rlocation(args[5]);
   final String sdkRoot = File(Platform.resolvedExecutable).parent.parent.path;
   // `analyzer_summary` is an AOT snapshot: `dart` refuses to run it.
   final aotRuntime =
@@ -1164,8 +1164,8 @@ void main(List<String> args) {
   });
 
   test('web_compile_runner prunes orphaned symlinks in <name>.proj/src and <name>.extpkgs across incremental local builds', () {
-    expect(webCompileRunnerDill, endsWith('.dill'));
-    expect(File(webCompileRunnerDill).existsSync(), isTrue);
+    expect(webCompileRunnerAot, endsWith('.aot'));
+    expect(File(webCompileRunnerAot).existsSync(), isTrue);
 
     final realDir = Directory('${tmp.path}/web_real')
       ..createSync(recursive: true);
@@ -1221,10 +1221,11 @@ void main(List<String> args) {
         .writeAsStringSync('ext_dep/lib/ext.dart\n');
 
     final outJs = File('${tmp.path}/web_app.js');
+    // `web_compile_runner` is an AOT snapshot: `dart` refuses to run it.
     final ProcessResult res = Process.runSync(
-      Platform.resolvedExecutable,
+      aotRuntime,
       [
-        webCompileRunnerDill,
+        webCompileRunnerAot,
         '--dart=${Platform.resolvedExecutable}',
         '--project=web_app.proj',
         'compile',

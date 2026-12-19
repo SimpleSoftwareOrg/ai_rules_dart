@@ -26,6 +26,61 @@ var dartKinds = map[string]rule.KindInfo{
 		},
 		ResolveAttrs: map[string]bool{"deps": true},
 	},
+	"flutter_application": {
+		MatchAttrs:    []string{"main"},
+		NonEmptyAttrs: map[string]bool{"main": true},
+		MergeableAttrs: map[string]bool{
+			"main":         true,
+			"srcs":         true,
+			"deps":         true,
+			"package_name": true,
+			"pubspec_srcs": true,
+		},
+		ResolveAttrs: map[string]bool{"deps": true},
+	},
+	"flutter_plugin": {
+		MatchAttrs: []string{"srcs"},
+		MergeableAttrs: map[string]bool{
+			"srcs":                  true,
+			"deps":                  true,
+			"data":                  true,
+			"package_name":          true,
+			"plugin_platforms_json": true,
+			"apple_libs":            true,
+			"apple_privacy_files":   true,
+			"linux_libs":            true,
+			"windows_libs":          true,
+		},
+		ResolveAttrs: map[string]bool{"deps": true},
+	},
+	"flutter_linux_plugin_library": {
+		NonEmptyAttrs: map[string]bool{"srcs": true},
+		MergeableAttrs: map[string]bool{
+			"srcs":       true,
+			"hdrs":       true,
+			"includes":   true,
+			"visibility": true,
+		},
+	},
+	"flutter_windows_plugin_library": {
+		NonEmptyAttrs: map[string]bool{"srcs": true},
+		MergeableAttrs: map[string]bool{
+			"srcs":       true,
+			"hdrs":       true,
+			"includes":   true,
+			"visibility": true,
+		},
+	},
+	"flutter_apple_plugin_library": {
+		NonEmptyAttrs: map[string]bool{"srcs": true},
+		MergeableAttrs: map[string]bool{
+			"srcs":        true,
+			"includes":    true,
+			"module_name": true,
+			"platform":    true,
+			"visibility":  true,
+		},
+	},
 	// The package's one declaration of its name, in split mode (split.go).
 	"dart_package_metadata": {
 		NonEmptyAttrs:  map[string]bool{"package_name": true},

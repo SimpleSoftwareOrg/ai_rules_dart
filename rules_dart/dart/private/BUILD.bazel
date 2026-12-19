@@ -77,9 +77,13 @@ no_dart_defines(
 # attribute docs.
 exports_files(
     [
+        "build_hooks.bzl",
+        "common.bzl",
         "dart_binary.bzl",
+        "dart_kernel.bzl",
         "dart_library.bzl",
         "dart_test.bzl",
+        "toolchain_selection.bzl",
     ],
     visibility = ["//docs:__pkg__"],
 )
@@ -89,6 +93,7 @@ bzl_library(
     srcs = ["analyze_targets.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":aot_tool",
         ":common",
         ":dart_analyzer_summary",
         ":project_layout",
@@ -127,7 +132,7 @@ bzl_library(
     srcs = ["copy_toolchain.bzl"],
     visibility = ["//visibility:public"],
     deps = [
-        ":common",
+        ":aot_tool",
     ],
 )
 
@@ -531,6 +536,7 @@ bzl_library(
     srcs = ["dart_web_application.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":aot_tool",
         ":build_settings",
         ":common",
         ":executable_package",

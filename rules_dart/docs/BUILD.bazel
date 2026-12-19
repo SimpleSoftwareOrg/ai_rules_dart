@@ -8,6 +8,7 @@ _DOC_EXTRACTS = [
     ":dart_build_runner_rule.doc_extract",
     ":dart_defs.doc_extract",
     ":dart_extensions.doc_extract",
+    ":dart_ide.doc_extract",
     ":dart_library_rule.doc_extract",
     ":dart_providers.doc_extract",
     ":dart_repositories.doc_extract",
@@ -29,6 +30,12 @@ starlark_doc_extract(
     name = "dart_analyze.doc_extract",
     src = "//dart:analyze.bzl",
     deps = ["//dart:analyze"],
+)
+
+starlark_doc_extract(
+    name = "dart_ide.doc_extract",
+    src = "//dart:ide.bzl",
+    deps = ["//dart:ide_bzl"],
 )
 
 starlark_doc_extract(
@@ -123,8 +130,8 @@ _DECLARED_EXTRACTS = [
 ]
 
 _ = (
-    None if len(_DECLARED_EXTRACTS) == 14 and sorted(_DECLARED_EXTRACTS) == sorted(_DOC_EXTRACTS) else fail(
-        "expected 14 starlark_doc_extract targets matching _DOC_EXTRACTS, found {}".format(
+    None if len(_DECLARED_EXTRACTS) == 15 and sorted(_DECLARED_EXTRACTS) == sorted(_DOC_EXTRACTS) else fail(
+        "expected 15 starlark_doc_extract targets matching _DOC_EXTRACTS, found {}".format(
             len(_DECLARED_EXTRACTS),
         ),
     )
@@ -183,6 +190,7 @@ filegroup(
         "api/analyze.md",
         "api/defs.md",
         "api/extensions.md",
+        "api/ide.md",
         "api/providers.md",
         "api/pub_defs.md",
         "api/pub_extensions.md",
@@ -235,6 +243,41 @@ dart_test(
     deps = [
         "//dart/runfiles",
         "//tool/doc_check:doc_check_lib",
+        "@ext_pub_deps//:test",
+    ],
+)
+
+filegroup(
+    name = "troubleshooting_sources",
+    srcs = [
+        "//dart:repositories.bzl",
+        "//dart/private:build_hooks.bzl",
+        "//dart/private:common.bzl",
+        "//dart/private:dart_kernel.bzl",
+        "//dart/private:dart_library.bzl",
+        "//dart/private:toolchain_selection.bzl",
+        "//dart/private/tools:lib/layering_message.dart",
+        "//dart/pub:extensions.bzl",
+        "//dart/pub/private:yaml2json.bzl",
+        "//gazelle/dart:pub_hub.go",
+    ],
+)
+
+# Checks every error quoted in `troubleshooting.md` against the rule sources.
+dart_test(
+    name = "troubleshooting_test",
+    size = "small",
+    data = [
+        "troubleshooting.md",
+        ":troubleshooting_sources",
+    ],
+    env = {
+        "SOURCE_RLOCATIONS": "$(rlocationpaths :troubleshooting_sources)",
+        "TROUBLESHOOTING_RLOCATION": "$(rlocationpath troubleshooting.md)",
+    },
+    main = "troubleshooting_test.dart",
+    deps = [
+        "//dart/runfiles",
         "@ext_pub_deps//:test",
     ],
 )

@@ -135,6 +135,7 @@ WORKFLOWS = {
             "e2e/federated_plugins": "e2e-linux-integration",
             "e2e/ffi_example": "e2e-linux-small",
             "e2e/ffi_plugin_example": "e2e-linux-small",
+            "e2e/gazelle": "e2e-linux-small",
             "e2e/hello_world": "e2e-linux-app",
             "e2e/integration_ios": "unit-tests",
             "e2e/integration_linux": "e2e-linux-integration",

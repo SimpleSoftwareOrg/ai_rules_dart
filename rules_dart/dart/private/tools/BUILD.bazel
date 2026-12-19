@@ -251,10 +251,29 @@ dart_binary(
         "lib/worker_protocol.dart",
     ],
     code_assets_from_deps = False,
+    compile_mode = "aot-snapshot",
+    main = "baseline_slice.dart",
+    modular_kernel = False,
+    # Run by `dartaotruntime` on the raw snapshot (see `aot_tool.bzl`).
+    snapshot_launcher = False,
+    visibility = ["//dart:__subpackages__"],
+)
+
+# The kernel form `baseline_slice` had before it became an AOT snapshot. Only
+# `aot_tools_parity_test` uses it, to compare the two forms' output bytes.
+dart_binary(
+    name = "baseline_slice_reference",
+    srcs = [
+        "analysis_baseline.dart",
+        "baseline_json.dart",
+        "cli_flags.dart",
+        "lib/worker_protocol.dart",
+    ],
+    code_assets_from_deps = False,
     compile_mode = "kernel",
     main = "baseline_slice.dart",
     modular_kernel = False,
-    visibility = ["//dart:__subpackages__"],
+    visibility = ["//dart/tests:__pkg__"],
 )
 
 # The slicer's command line, given inline and through a `@<params>` file.
@@ -574,9 +593,11 @@ dart_binary(
         "coverage_map_expand.dart",
     ],
     code_assets_from_deps = False,
-    compile_mode = "kernel",
+    compile_mode = "aot-snapshot",
     main = "copy_tree.dart",
     modular_kernel = False,
+    # `dartaotruntime` runs the raw snapshot, so it must stay the executable.
+    snapshot_launcher = False,
     visibility = ["//dart:__subpackages__"],
 )
 
@@ -1502,9 +1523,12 @@ dart_test(
 dart_binary(
     name = "web_compile_runner",
     srcs = ["private_home.dart"],
-    compile_mode = "kernel",
+    code_assets_from_deps = False,
+    compile_mode = "aot-snapshot",
     main = "web_compile_runner.dart",
     modular_kernel = False,
+    # Run by `dartaotruntime` on the raw snapshot (see `aot_tool.bzl`).
+    snapshot_launcher = False,
     visibility = ["//visibility:public"],
     deps = [
         ":worker_protocol",
@@ -1600,4 +1624,9 @@ dart_prebuilt_tool_set(
 exports_files(
     ["BUILD.bazel"],
     visibility = ["//dart/tests:__subpackages__"],
+)
+
+exports_files(
+    ["lib/layering_message.dart"],
+    visibility = ["//docs:__pkg__"],
 )

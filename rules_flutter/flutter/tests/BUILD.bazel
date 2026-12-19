@@ -8,6 +8,7 @@ load(":action_inputs_test.bzl", "action_inputs_test_suite")
 load(":agent_uris_test.bzl", "agent_uris_test_suite")
 load(":analysis_closure_shape_test.bzl", "analysis_closure_shape_test_suite")
 load(":android_aar_test.bzl", "android_aar_test_suite")
+load(":android_cmake_test.bzl", "android_cmake_test_suite")
 load(":android_compiler_plugins_test.bzl", "android_compiler_plugins_test_suite")
 load(":android_crashlytics_upload_test.bzl", "android_crashlytics_upload_test_suite")
 load(":android_emulator_snapshot_test.bzl", "android_emulator_snapshot_test_suite")
@@ -36,6 +37,7 @@ load(":artifact_urls_test.bzl", "artifact_urls_test_suite")
 load(":asset_catalog_test.bzl", "asset_catalog_test_suite")
 load(":assets_tool_link_test.bzl", "assets_tool_link_test_suite")
 load(":build_version_defines_test.bzl", "build_version_defines_test_suite")
+load(":bundle_info_test.bzl", "bundle_info_test_suite")
 load(":cc_runner_compile_test.bzl", "cc_runner_compile_test_suite")
 load(":cmake_read_test.bzl", "cmake_read_test_suite")
 load(":common_test.bzl", "common_test_suite")
@@ -55,6 +57,7 @@ load(":flavor_test.bzl", "flavor_test_suite")
 load(":flutter_apple_xcframework_import_test.bzl", "flutter_apple_xcframework_import_test_suite")
 load(":flutter_application_test.bzl", "flutter_application_test_suite")
 load(":flutter_drive_test_test.bzl", "flutter_drive_test_test_suite")
+load(":flutter_inappwebview_overlay_test.bzl", "flutter_inappwebview_overlay_test_suite")
 load(":flutter_info_test.bzl", "flutter_info_test_suite")
 load(":flutter_integration_test_test.bzl", "flutter_integration_test_test_suite")
 load(":flutter_library_test.bzl", "flutter_library_test_suite")
@@ -75,6 +78,7 @@ load(":flutter_pubspec_test.bzl", "flutter_pubspec_test_suite")
 load(":flutter_sdk_package_test.bzl", "flutter_sdk_package_test_suite")
 load(":flutter_test_bootstrap_test.bzl", "flutter_test_bootstrap_test_suite")
 load(":flutter_test_coverage_test.bzl", "flutter_test_coverage_test_suite")
+load(":flutter_test_snapshot_test.bzl", "flutter_test_snapshot_test_suite")
 load(":ios_integration_test_test.bzl", "ios_integration_test_test_suite")
 load(":ios_model_diagnostics_test.bzl", "ios_model_diagnostics_test_suite")
 load(":ios_plugin_deps_test.bzl", "ios_plugin_deps_test_suite")
@@ -206,6 +210,8 @@ application_info_test_suite(name = "application_info_test")
 build_version_defines_test_suite(name = "build_version_defines_test")
 
 android_aar_test_suite(name = "android_aar_test")
+
+android_cmake_test_suite(name = "android_cmake_test")
 
 android_compiler_plugins_test_suite(name = "android_compiler_plugins_test")
 
@@ -354,6 +360,8 @@ flutter_pub_cycle_breaks_test_suite(name = "flutter_pub_cycle_breaks_test")
 flutter_pub_git_test_suite(name = "flutter_pub_git_test")
 
 flutter_pub_overlays_test_suite(name = "flutter_pub_overlays_test")
+
+flutter_inappwebview_overlay_test_suite(name = "flutter_inappwebview_overlay_test")
 
 flutter_pubspec_test_suite(name = "flutter_pubspec_test")
 
@@ -642,6 +650,8 @@ flavor_test_suite(name = "flavor_test")
 
 flavor_ios_test_suite(name = "flavor_ios_test")
 
+bundle_info_test_suite(name = "bundle_info_test")
+
 _FLUTTER_STARLARK_DATA = [
     "//flutter:BUILD.bazel",
     "//flutter:android",
@@ -667,6 +677,7 @@ _FLUTTER_STARLARK_DATA = [
     "//flutter/private:BUILD.bazel",
     "//flutter/private:android_emulator_snapshot_bzl",
     "//flutter/private:build_settings",
+    "//flutter/private:flutter_bundle_info.bzl",
     "//flutter/private:flutter_cli_sdk_repo",
     "//flutter/private:flutter_pub",
     "//flutter/private:flutter_sdk_cli",
@@ -837,6 +848,8 @@ dart_test(
 )
 
 architecture_fixtures(name = "arch_inv")
+
+flutter_test_snapshot_test_suite(name = "flutter_test_snapshot_test")
 
 # FF6 architecture invariants (Gate 13 section D): the provider analysis cases.
 test_suite(

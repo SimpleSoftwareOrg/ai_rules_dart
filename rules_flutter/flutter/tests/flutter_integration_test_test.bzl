@@ -37,6 +37,7 @@ load(
     "make_linux_integration_bootstrap_content",
     "make_web_integration_bootstrap_content",
 )
+load("//flutter/private:flutter_kernel_module.bzl", "FlutterKernelModuleInfo")
 load(
     "//flutter/private:linux_headless_runtime_repo.bzl",
     "LINUX_HEADLESS_RUNTIME_DEB_PACKAGES",
@@ -312,6 +313,51 @@ def _single_file_bootstrap_analysis_test_impl(ctx):
     asserts.equals(env, "  await Future(test_entrypoint.main);", test_run)
     return analysistest.end(env)
 
+_WebItClosureInfo = provider(
+    doc = "Module-aspect providers and actions collected from web integration test `deps`.",
+    fields = ["has_module_info", "dep_mnemonics"],
+)
+
+def _is_flutter_module_action(action):
+    if action.mnemonic in ("DartOutlineStable", "FlutterKernelCompile"):
+        return True
+    if action.mnemonic == "DartKernel":
+        return any([f.basename.endswith(".flutter.kmod") for f in action.outputs.to_list()])
+    return False
+
+def _inspect_web_it_closure_impl(target, ctx):
+    has_module_info = FlutterKernelModuleInfo in target
+    dep_mnemonics = [a.mnemonic for a in target.actions if _is_flutter_module_action(a)]
+    for dep in getattr(ctx.rule.attr, "deps", []):
+        if _WebItClosureInfo in dep:
+            has_module_info = has_module_info or dep[_WebItClosureInfo].has_module_info
+            dep_mnemonics = dep_mnemonics + dep[_WebItClosureInfo].dep_mnemonics
+    return [_WebItClosureInfo(has_module_info = has_module_info, dep_mnemonics = dep_mnemonics)]
+
+_inspect_web_it_closure_aspect = aspect(
+    implementation = _inspect_web_it_closure_impl,
+    attr_aspects = ["deps"],
+    doc = "Checks whether `flutter_kernel_module_aspect` ran on web integration test deps.",
+)
+
+def _web_it_no_module_aspect_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    tut = analysistest.target_under_test(env)
+    closure = tut[_WebItClosureInfo]
+    asserts.false(env, closure.has_module_info, "web integration test deps must not carry FlutterKernelModuleInfo")
+    asserts.equals(env, [], closure.dep_mnemonics, "web integration test deps must register no kernel-module actions")
+    wrapper_writes = [
+        a
+        for a in analysistest.target_actions(env)
+        if a.mnemonic == "FileWrite" and a.outputs.to_list()[0].basename.endswith("_wrapper_main.dart")
+    ]
+    asserts.equals(env, 1, len(wrapper_writes), "expected one _wrapper_main.dart FileWrite")
+    if wrapper_writes:
+        content = wrapper_writes[0].content
+        asserts.true(env, "import 'dart:ui_web' as ui_web;" in content, "wrapper must import dart:ui_web directly")
+        asserts.false(env, "if (dart.library.ui_web)" in content, "wrapper must not use conditional ui_web stub import")
+    return analysistest.end(env)
+
 def _recording_android_app(name, application = None, variant = "debug", abis = None, tags = None, visibility = None, **kwargs):
     """Forward `tags` explicitly (empty list when omitted) so tests detect missing `helper_tags`."""
     return stub_android_app(
@@ -367,6 +413,11 @@ _multi_file_env_and_shard_analysis_test = analysistest.make(
 _single_file_bootstrap_analysis_test = analysistest.make(
     _single_file_bootstrap_analysis_test_impl,
     config_settings = _DBG,
+)
+_web_it_no_module_aspect_test = analysistest.make(
+    _web_it_no_module_aspect_test_impl,
+    config_settings = _DBG,
+    extra_target_under_test_aspects = [_inspect_web_it_closure_aspect],
 )
 _missing_main_fails_test = analysistest.make(
     _missing_main_fails_test_impl,
@@ -658,6 +709,10 @@ def flutter_integration_test_test_suite(name):
         name = name + "_web_explicit_main",
         target_under_test = ":_it_web_explicit_main",
     )
+    _web_it_no_module_aspect_test(
+        name = name + "_web_no_module_aspect",
+        target_under_test = ":_it_web_explicit_main",
+    )
     _single_file_bootstrap_analysis_test(
         name = name + "_web_single_candidate",
         target_under_test = ":_it_web_single_candidate",
@@ -697,6 +752,7 @@ def flutter_integration_test_test_suite(name):
             ":" + name + "_android_multi_env_shard",
             ":" + name + "_android_internal_manual_tag",
             ":" + name + "_web_explicit_main",
+            ":" + name + "_web_no_module_aspect",
             ":" + name + "_web_single_candidate",
             ":" + name + "_web_empty_srcs_fails",
             ":" + name + "_web_no_test_candidates_fails",

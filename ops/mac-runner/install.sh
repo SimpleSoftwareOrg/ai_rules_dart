@@ -35,6 +35,9 @@ done
 
 [ -f "$runner_dir/.runner" ] || { echo "no registered runner in $runner_dir (run config.sh first)"; exit 1; }
 mkdir -p "$bin" "$state/hooks" "$state/home" "$state/tmp"
+# The launcher holds Full Disk Access and launchd runs the scripts beside it: only the owner may
+# read, change or replace them (a job running as another user must not swap heartbeat.sh).
+chmod 700 "$bin"
 
 # The launcher: the one binary that holds Full Disk Access. Rebuilding it changes its code
 # signature, so only rebuild when the source changed, or the grant would be lost.
@@ -77,7 +80,8 @@ launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$plist"
 
 hb="$HOME/Library/LaunchAgents/local.ai-rules.heartbeat.plist"
-sed "s|HEARTBEAT_SCRIPT|$bin/heartbeat.sh|" "$here/local.ai-rules.heartbeat.plist" > "$hb"
+# Through the launcher too: the heartbeat reads allow-actors and the separate-user markers on the SSD.
+sed -e "s|RUNNER_LAUNCHER|$bin/runner-launcher|" -e "s|HEARTBEAT_SCRIPT|$bin/heartbeat.sh|" "$here/local.ai-rules.heartbeat.plist" > "$hb"
 launchctl bootout "gui/$(id -u)/local.ai-rules.heartbeat" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$hb"
 echo "installed $label; check: gh variable get MAC_RUNNER_HEARTBEAT --repo SimpleSoftwareOrg/ai_rules_dart"

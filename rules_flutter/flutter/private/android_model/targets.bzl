@@ -28,6 +28,7 @@ load(
     "rdf_app_version",
     "rdf_art_profile",
     "rdf_bundle",
+    "rdf_cmake",
     "rdf_crashlytics_id",
     "rdf_crashlytics_upload_config",
     "rdf_dependency_report",
@@ -56,7 +57,7 @@ load(
     "rdf_zip_part",
 )
 
-_TOOL_SOURCES = ["Aar.java", "AndroidTool.java", "Apk.java", "AppVersion.java", "Bundle.java", "BundleDeflate.java", "Crashlytics.java", "Dexing.java", "GradleAar.java", "HostPaths.java", "NativeApi.java", "NoCompress.java", "PageSize.java", "PinCheck.java", "Release.java", "Resources.java", "Sign.java", "ToolArgs.java", "WorkerLoop.java", "ZipArchive.java"]
+_TOOL_SOURCES = ["Aar.java", "AndroidTool.java", "Apk.java", "AppVersion.java", "Bundle.java", "BundleDeflate.java", "Cmake.java", "Crashlytics.java", "Dexing.java", "GradleAar.java", "HostPaths.java", "NativeApi.java", "NoCompress.java", "PageSize.java", "PinCheck.java", "Release.java", "Resources.java", "Sign.java", "ToolArgs.java", "WorkerLoop.java", "ZipArchive.java"]
 
 # Bounds the persistent `AndroidTool` worker JVM heap to 1.5 GB with G1GC so
 # unused heap returns to the host OS; consumers needing a larger R8 heap can
@@ -459,24 +460,31 @@ def _crunch(p, build_type):
             return bool(b.get("crunch_pngs"))
     return False
 
-def android_model_native_problems(path, p, built_elsewhere = []):
+def android_model_native_problems(path, p, built_elsewhere = [], cmake_build = []):
     """A CMake or ndk-build library the model records; the rules do not run those builds.
 
     Args:
       path: Gradle project path (for example `":app"`).
       p: project dictionary from the pinned model.
       built_elsewhere: project paths built by Bazel on the Dart side (`native_built_elsewhere`).
+      cmake_build: project paths whose CMake build runs as Bazel actions (`cmake_build`).
 
     Returns:
       List of problem messages for unbuilt native builds in this project.
     """
     enb = p.get("external_native_build") or {}
-    native_path = enb.get("cmake") or enb.get("ndk_build")
+    cmake = enb.get("cmake")
+    ndk_build = enb.get("ndk_build")
+    native_path = cmake or ndk_build
 
     # Flutter's own Gradle plugin points every app at an empty CMake project of the SDK.
     if not native_path or native_path.startswith("flutter:") or path in built_elsewhere:
         return []
-    return ["project %s: native code built by %s (%s). If Bazel builds that library on the Dart side, list the project in `native_built_elsewhere` of `flutter_android_app`" % (path, "CMake" if enb.get("cmake") else "ndk-build", native_path)]
+    if cmake and not ndk_build and path in cmake_build:
+        return []
+    if cmake and not ndk_build:
+        return ["project %s: native code built by CMake (%s). List the project in `cmake_build` of `flutter_android_app`, or in `native_built_elsewhere` if Bazel builds that library on the Dart side" % (path, cmake)]
+    return ["project %s: native code built by %s (%s). If Bazel builds that library on the Dart side, list the project in `native_built_elsewhere` of `flutter_android_app`" % (path, "CMake" if cmake else "ndk-build", native_path)]
 
 # All Android Gradle plugin application DSL blocks and settings (`ApplicationExtension`) and how
 # these rules handle them:
@@ -556,7 +564,14 @@ def _problems(model, path, p, v):
     """What the model records for one project variant and these rules do not build."""
     out = []
     where = "project %s" % path
-    for feature in ("dataBinding", "viewBinding", "compose", "renderScript", "mlModelBinding", "prefab", "prefabPublishing"):
+    cmake_path = (p.get("external_native_build") or {}).get("cmake") or ""
+    has_cmake = bool(cmake_path) and not cmake_path.startswith("flutter:")
+    if p["build_features"].get("prefab") or (v.get("external_native_build") or {}).get("prefab"):
+        if has_cmake:
+            out.append("%s: CMake build requires `prefab` packages (not supported)" % where)
+        else:
+            out.append("%s: build feature `prefab`" % where)
+    for feature in ("dataBinding", "viewBinding", "compose", "renderScript", "mlModelBinding", "prefabPublishing"):
         if p["build_features"].get(feature):
             out.append("%s: build feature `%s`" % (where, feature))
     for kind, feature in (("aidl", "AIDL sources"), ("shaders", "shader sources"), ("java_resources", "Java resource directories")):
@@ -669,12 +684,12 @@ def _pin_problems(model, info):
             out.append("the pin names no artifacts for the tool set `%s`; pin again" % tools)
     return out
 
-def _unbuildable_app(name, message, visibility, tag_kw = {}):
+def _unbuildable_app(name, message, visibility, tag_kw = {}, extra_targets = ()):
     """The app's targets as targets that fail when they are built, with the reason.
 
     What a new pin repairs must not stop the package from loading: the pin target is in it.
     """
-    for target in (name, name + "_apk", name + "_bundle", name + "_install", name + "_sign", name + "_bundle_sign", name + "_symbols"):
+    for target in (name, name + "_apk", name + "_bundle", name + "_install", name + "_sign", name + "_bundle_sign", name + "_symbols") + tuple(extra_targets):
         rdf_unsupported(name = target, message = message, visibility = visibility, **tag_kw)
     return struct(apk = ":" + name + "_apk", application_id = "")
 
@@ -1007,6 +1022,58 @@ def _project(name, path, p, v, model, info, hub, label_of, dex_variants, extra_s
     native.filegroup(name = name + "_consumer_rules", srcs = _paths(v.get("consumer_proguard_files") or [], local, info), **t)
     native.filegroup(name = name + "_profiles", srcs = _paths(src.get("baseline_profiles") or [], local, info), **t)
 
+def _san_ver(ver):
+    return "".join([c if c.isalnum() else "_" for c in ver.elems()])
+
+def _cmake_platform(v, enb):
+    raw = enb.get("platform")
+    if raw == None:
+        return "android-" + str(v["min_sdk"])
+    s = str(raw).strip()
+    return ("android-" + s) if s.isdigit() else s
+
+def _cmake_build_type(v, enb):
+    for a in enb.get("arguments") or []:
+        if a.startswith("-DCMAKE_BUILD_TYPE="):
+            raw = a.split("=", 1)[1]
+            lower = raw.lower()
+            if lower in ("debug", "release", "relwithdebinfo", "minsizerel"):
+                return {"debug": "Debug", "release": "Release", "relwithdebinfo": "RelWithDebInfo", "minsizerel": "MinSizeRel"}[lower]
+            return raw
+    if v["debuggable"]:
+        return "Debug"
+    if "minsizerel" in v["build_type"].lower():
+        return "MinSizeRel"
+    return "RelWithDebInfo"
+
+def _cmake_project_files(target_stem, p, cmake_path, info, local = False, tag_kw = {}):
+    cmake_rel = _path(cmake_path, local, info)
+    proj_rel = _path(p["dir"], local, info)
+    if cmake_rel == None or proj_rel == None:
+        fail("android_model: CMakeLists.txt %s of project %s is outside the %s" % (cmake_path, p["dir"], "app package" if local else "workspace"))
+    cmake_dir = cmake_rel.rpartition("/")[0]
+    if not local and p["dir"].startswith("pub:hosted/"):
+        parts = proj_rel.split("/", 4)
+        roots = ["/".join(parts[:4])]
+    elif proj_rel.endswith("/android"):
+        roots = [proj_rel.removesuffix("/android")]
+    elif local and proj_rel.endswith("/app"):
+        roots = [proj_rel.removesuffix("/app")]
+    else:
+        roots = [proj_rel]
+    if cmake_dir and not any([cmake_dir == r or cmake_dir.startswith(r + "/") for r in roots]):
+        roots.append(cmake_dir)
+    native.filegroup(
+        name = target_stem + "_cmake_srcs",
+        srcs = native.glob(
+            [r + "/**" for r in roots],
+            exclude = ["**/.*", "**/.*/**", "**/build/**", "**/.cxx/**", "**/.gradle/**"],
+            allow_empty = True,
+        ),
+        **tag_kw
+    )
+    native.filegroup(name = target_stem + "_cmake_lists", srcs = [cmake_rel], **tag_kw)
+
 def _res_dirs(p, v):
     # A project Gradle builds always has a symbol list (its AAR's R.txt, which may be empty).
     return bool(v["sources"]["res"]) or bool(v["res_values"]) or bool(p.get("gradle_fallback"))
@@ -1167,6 +1234,36 @@ def android_model_hub_targets(name, model, info):
         native.exports_files(stores.keys())
     native.alias(name = "llvm_strip", actual = strip)
     native.alias(name = "llvm_objcopy", actual = objcopy)
+    cmake_info = info.get("cmake") or {}
+    if cmake_info:
+        ndk_prefix = "sdk/ndk/%s/" % app["ndk_version"]
+        toolchain = ndk_prefix + "build/cmake/android.toolchain.cmake"
+        native.exports_files([toolchain])
+        native.alias(name = "ndk_toolchain", actual = toolchain)
+        native.filegroup(
+            name = "ndk_cmake_files",
+            srcs = native.glob(
+                [
+                    ndk_prefix + "source.properties",
+                    ndk_prefix + "build/**",
+                    ndk_prefix + "meta/**",
+                    ndk_prefix + "toolchains/llvm/prebuilt/%s/**" % info["ndk_host"],
+                    ndk_prefix + "sources/android/**",
+                ],
+                allow_empty = True,
+            ),
+        )
+        for req, entry in cmake_info.items():
+            if not entry:
+                continue
+            san = _san_ver(req)
+            native.exports_files([entry["cmake"], entry["ninja"]])
+            native.alias(name = "cmake_bin_" + san, actual = entry["cmake"])
+            native.alias(name = "ninja_bin_" + san, actual = entry["ninja"])
+            native.filegroup(
+                name = "cmake_files_" + san,
+                srcs = native.glob(["sdk/cmake/%s/**" % entry["version"]], allow_empty = True),
+            )
 
     # AGP's own tools, from the pin, behind one program.
     tool_jars = []
@@ -1348,6 +1445,9 @@ def android_model_hub_targets(name, model, info):
             lambda q, qv: ":" + project_target(q, qv),
             variants,
         )
+        cmake_path = (p.get("external_native_build") or {}).get("cmake")
+        if cmake_path and not cmake_path.startswith("flutter:"):
+            _cmake_project_files(project_target(path, variant), p, cmake_path, info)
 
 def _desugar_config(artifact):
     if not native.existing_rule("desugar_config"):
@@ -1622,6 +1722,7 @@ def android_model_app(
         split_per_abi = False,
         native_built_elsewhere = [],
         native_above_min_sdk = [],
+        cmake_build = [],
         aars = [],
         manifest_values = {},
         debug_key = None,
@@ -1662,6 +1763,8 @@ def android_model_app(
         `.note.android.ident` names a higher API fails the build: it may not load on the older devices
         the app installs on. Only for a prebuilt library known to load there; a library Bazel or a
         build hook builds is built for the minSdk instead (see docs/android-model.md).
+      cmake_build: Gradle paths of projects (library modules, plugins, or the app) whose CMake
+        build these rules run as cached `rdf_cmake` actions (one per project and ABI).
       aars: AARs made in this build that the app carries: a Flutter module packaged by
         `flutter_android_aar` in a native host app (add-to-app). Each gives its manifest to the merge,
         its classes to the dex and its native libraries and assets to the APK. Maven AARs are not
@@ -1726,13 +1829,14 @@ def android_model_app(
         if "/" in lib or not lib.endswith(".so"):
             fail("flutter_android_app %s: native_above_min_sdk takes file names of libraries (`libvendor.so`), not `%s`" % (name, lib))
     app_path, p = _app_project(model)
+    cmake_extra = [name + "_cmake"] if cmake_build else ()
     if variant not in p["variants"]:
         return _unbuildable_app(name, "android_model: %s has no variant `%s` of the app (it has %s). Variants are chosen when pinning: set `variants` of the pin target and run `%s`." % (
             info["model_label"],
             variant,
             ", ".join(p["variants"].keys()),
             info["pin_command"],
-        ), visibility, t)
+        ), visibility, t, cmake_extra)
     v = p["variants"][variant]
     arts = model["artifacts"]
     sdk_jar = hub + _sdk_jar(p)
@@ -1750,6 +1854,18 @@ def android_model_app(
         if model["projects"][q].get("gradle_fallback"):
             return ":%s_%s" % (name, project_target(q, qv))
         return hub + project_target(q, qv)
+
+    for q in cmake_build:
+        if q not in model["projects"]:
+            fail("android_model: `cmake_build` on `%s` names unknown project %s" % (name, q))
+        if q in native_built_elsewhere:
+            fail("android_model: project %s is listed in both `cmake_build` and `native_built_elsewhere` on `%s`" % (q, name))
+        qp = model["projects"][q]
+        if qp.get("gradle_fallback"):
+            fail("android_model: project %s is built by Gradle (`gradle_fallback`), so do not list it in `cmake_build`" % q)
+        qc = (qp.get("external_native_build") or {}).get("cmake")
+        if not qc or qc.startswith("flutter:"):
+            fail("android_model: project %s in `cmake_build` has no CMake build in the model" % q)
 
     # The Gradle plugins and tasks the pin was told to accept without running them: never silent.
     for q in {q: True for q in [app_path] + [q for q, _ in reached]}.keys():
@@ -1769,15 +1885,28 @@ def android_model_app(
         # buildifier: disable=print
         print(perf_warning)
 
-    problems = _pin_problems(model, info) + _problems(model, app_path, p, v) + android_model_native_problems(app_path, p, native_built_elsewhere)
+    problems = _pin_problems(model, info) + _problems(model, app_path, p, v) + android_model_native_problems(app_path, p, native_built_elsewhere, cmake_build)
     if min_sdk < 21:
         problems.append("project %s: minSdk %d (below 21 an app needs a main dex list)" % (app_path, min_sdk))
+    missing_cmake = []
+    if app_path in cmake_build:
+        av_enb = v.get("external_native_build") or {}
+        areq = av_enb.get("cmake_version") or (p.get("external_native_build") or {}).get("cmake_version") or "3.22.1"
+        if not (info.get("cmake") or {}).get(areq):
+            apkg = (info.get("cmake_missing") or {}).get(areq) or ("cmake;" + areq.removesuffix("+"))
+            missing_cmake.append("android_model: %s lacks %s. Install with: sdkmanager \"%s\"" % (info.get("sdk", "Android SDK"), apkg, apkg))
     for q, qv in reached:
         project = model["projects"][q]
         if not project.get("gradle_fallback"):
             # Everything at once, the libraries' too (the hub would say the same when it loads).
             problems += _problems(model, q, project, project["variants"][qv])
-            problems += android_model_native_problems(q, project, native_built_elsewhere)
+            problems += android_model_native_problems(q, project, native_built_elsewhere, cmake_build)
+            if q in cmake_build:
+                qv_enb = project["variants"][qv].get("external_native_build") or {}
+                req = qv_enb.get("cmake_version") or (project.get("external_native_build") or {}).get("cmake_version") or "3.22.1"
+                if not (info.get("cmake") or {}).get(req):
+                    pkg = (info.get("cmake_missing") or {}).get(req) or ("cmake;" + req.removesuffix("+"))
+                    missing_cmake.append("android_model: %s lacks %s. Install with: sdkmanager \"%s\"" % (info.get("sdk", "Android SDK"), pkg, pkg))
     for f in v.get("proguard_files") or []:
         if not f.startswith("text:") and _path(f, True, info) == None:
             problems.append("project %s: the shrinker rules file %s is outside the app" % (app_path, f))
@@ -1790,7 +1919,9 @@ def android_model_app(
         problems.append("project %s: android.r8.optimizedResourceShrinking=false (resources are shrunk by R8 itself, AGP's default)" % app_path)
     message = _problems_message(problems, info["pin_command"])
     if message:
-        return _unbuildable_app(name, message, visibility, t)
+        return _unbuildable_app(name, message, visibility, t, cmake_extra)
+    if missing_cmake:
+        return _unbuildable_app(name, "\n".join({m: True for m in missing_cmake}.keys()), visibility, t, cmake_extra)
 
     # The ABIs. A profile or release build carries the Dart program as one AOT library per ABI.
     # Debug builds may narrow ABIs at analysis time via `--@rules_flutter//flutter:android_abis`.
@@ -1870,6 +2001,62 @@ def android_model_app(
         aar_manifests.append(":%s_manifest" % parts)
         aar_classes.append(":%s_classes" % parts)
         aar_parts.append(":%s_part" % parts)
+
+    # CMake builds of listed projects, one action per project and ABI.
+    if cmake_build:
+        cmake_targets = []
+        cmake_abis = abis or _ANDROID_ABIS
+        for q, qv in [(app_path, variant)] + reached:
+            if q not in cmake_build:
+                continue
+            project = model["projects"][q]
+            pv = project["variants"][qv]
+            enb = pv.get("external_native_build") or {}
+            req = enb.get("cmake_version") or (project.get("external_native_build") or {}).get("cmake_version") or "3.22.1"
+            san = _san_ver(req)
+            proj_abis = [a for a in cmake_abis if not enb.get("abi_filters") or a in enb["abi_filters"]]
+            stem = project_target(q, qv)
+            if _is_local(project):
+                _cmake_project_files(name + "_" + stem, project, project["external_native_build"]["cmake"], info, local = True, tag_kw = t)
+                srcs_label = ":%s_%s_cmake_srcs" % (name, stem)
+                lists_label = ":%s_%s_cmake_lists" % (name, stem)
+            else:
+                srcs_label = hub + stem + "_cmake_srcs"
+                lists_label = hub + stem + "_cmake_lists"
+            for abi in proj_abis:
+                tname = "%s_%s_cmake_%s" % (name, stem, abi.replace("-", "_"))
+                rdf_cmake(
+                    name = tname,
+                    abi = abi,
+                    arguments = enb.get("arguments") or [],
+                    build_type = _cmake_build_type(pv, enb),
+                    c_flags = enb.get("c_flags") or [],
+                    cmake = hub + "cmake_bin_" + san,
+                    cmake_files = [hub + "cmake_files_" + san],
+                    cmake_lists = lists_label,
+                    cmake_version = req,
+                    cpp_flags = enb.get("cpp_flags") or [],
+                    ndk_files = [hub + "ndk_cmake_files"],
+                    ninja = hub + "ninja_bin_" + san,
+                    platform = _cmake_platform(pv, enb),
+                    prefab = bool(project["build_features"].get("prefab") or enb.get("prefab")),
+                    project = q,
+                    srcs = [srcs_label],
+                    stl = enb.get("stl") or "c++_static",
+                    targets = enb.get("targets") or [],
+                    tool = hub + "tool",
+                    toolchain = hub + "ndk_toolchain",
+                    visibility = visibility,
+                    **t
+                )
+
+                # A debug build narrowed by `--@rules_flutter//flutter:android_abis` builds only those ABIs.
+                if narrow_debug:
+                    cmake_targets.append(_select_abi_target(tname + "_sel", abi, ":" + tname, empty_target, native.alias, tags = tags))
+                else:
+                    cmake_targets.append(":" + tname)
+        if cmake_targets:
+            native.filegroup(name = name + "_cmake", srcs = cmake_targets, visibility = visibility, **t)
 
     # The projects Gradle itself builds (the escape hatch).
     asset_trees = {}
@@ -2527,6 +2714,7 @@ def android_model_app(
         stored = {":" + name + "_art_prof": "assets/dexopt/baseline.prof", ":" + name + "_art_profm": "assets/dexopt/baseline.profm"}
 
     # 1. The whole app as one APK, as `flutter build apk` gives; with `split_per_abi`, one per ABI.
+    all_dart_bundles = [":" + name + "_bundle_" + a.replace("-", "_") for a in dart_abis] if application else []
     for o in outputs:
         if narrow_debug and not o.suffix:
             native_libs = selected_native_all
@@ -2543,6 +2731,13 @@ def android_model_app(
                 native_libs += native_of.get(abi, [])
             out_dir_parts = native_dir_parts
             out_debug_attrs = {}
+        apk_bundles = []
+        if application and narrow_debug:
+            apk_bundles = [first_bundle]
+        elif application:
+            apk_bundles = [":" + name + "_bundle_" + a.replace("-", "_") for a in (o.abis or dart_abis) if a in dart_abis]
+            if not apk_bundles:
+                apk_bundles = [all_dart_bundles[0]]
         apk_extra = {}
         if dart_payload and sign_here:
             seed_apk = name + "_apk" + o.suffix + "_seed"
@@ -2576,6 +2771,8 @@ def android_model_app(
             native_libs = native_libs,
             zips = dart_zip + [":" + name + "_assets"] + aar_parts + out_dir_parts,
             abis = o.abis,
+            flutter_bundles = apk_bundles,
+            flutter_mode = mode,
             visibility = visibility,
             **(common | java_resources | apk_extra | out_debug_attrs | t)
         )
@@ -2663,6 +2860,7 @@ def android_model_app(
                 bundle_symbols.append(":" + part + "_symbols")
     rdf_bundle(
         name = name + "_bundle",
+        application_id = v["application_id"],
         symbols = bundle_symbols,
         resources = bundle_res,
         root_entries = metadata,
@@ -2671,6 +2869,8 @@ def android_model_app(
         native_libs = all_native,
         native_compress = bool(legacy_jni),
         zips = dart_zip + [":" + name + "_assets"] + aar_parts + bundle_dir_parts,
+        flutter_bundles = [first_bundle] if (application and narrow_debug) else all_dart_bundles,
+        flutter_mode = mode,
         no_splits = [d for d, key in (("ABI", "abi_split"), ("SCREEN_DENSITY", "density_split"), ("LANGUAGE", "language_split")) if bundle_options.get(key) == False],
         store_archive = bundle_options.get("store_archive") != False,
         uncompressed_globs = bundle_options.get("uncompressed_globs") or [],
@@ -2863,6 +3063,10 @@ def android_model_app(
         )
     return struct(apk = ":" + name + "_apk", application_id = v["application_id"])
 
+# Exposed for unit tests in //flutter/tests.
+cmake_build_type = _cmake_build_type
+native_problems = android_model_native_problems
+variant_problems = _problems
 internal_for_test = _internal
 rules_for_test = _rules
 select_abi_target_for_test = _select_abi_target

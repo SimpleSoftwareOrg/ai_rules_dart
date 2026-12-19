@@ -75,3 +75,77 @@ noisy above 14.0, 56 processors)`. `--settle=SECONDS` (default 0: off)
    disagreed (the 5,000-library deep analysis with the aspects and stock, the
    2,000- and 5,000-library wide analysis, the Flutter plain stock and plugins
    edits) must be taken again on the gate's runner before they can gate.
+
+## The memory gate (nightly)
+
+`dart-memory-gate.yaml` runs every night on `ubuntu-latest` (#1285). It
+measures the app61k profile scaled to 0.21 (12,810 files, both big packages
+above the 2,048-file Big threshold) with `consumer.bazelrc` (flows `memgate.`)
+and with `consumer_low_ram.bazelrc` after it (`memgate_low_ram.`): the
+whole-repo lint (its set-up is the clean build from a new server), a
+`core_big` body edit with its lint, and an API edit of `api_models` with the
+app build. The flows pin the runner's 4 CPUs and 16 GB in `.bazelrc.user`
+(`--jobs`, `--local_resources=cpu`, the server JVM's `MaxRAM` and processor
+count), so a larger machine measures what the runner does.
+
+The heavy step of the lint flows is the set-up build (the `setup_` figures).
+The timed runs of `lint_all` rebuild nothing, and those of `lint_body` analyze
+one edited file in well under a second: their figures are the idle state of
+the server and its workers after a lint, not another peak. `models_api` is
+the heavy timed step (the kernel compile and link of the app after an API
+edit).
+
+    bench check --flows=memgate.,memgate_low_ram. --scratch=NEW_DIR \
+        --memory-budgets=perf/data/memgate.budgets.json [--memory-report=FILE]
+    bench check --rows=ROWS --memory-budgets=...    # rows measured earlier
+    bench check --rows=ROWS --memory-budgets=... --memory-history=N1,N2
+    bench budgets --rows=A,B,C --out=perf/data/memgate.budgets.json --how=TEXT
+
+Use a new `--scratch` (and output user root) for every measurement taken for
+budgets: a scratch measured before keeps its generated workspaces, and their
+output bases stay warm, so the set-up build is no longer a clean build.
+
+Each flow's figures are the largest over its runs: the peak PSS of every role
+(the Bazel server, each worker by its pool's mnemonic), the peak and steady
+(right after the command) PSS of the server's process tree, and the server's
+used heap after GC, for the timed runs and with `setup_` for the set-up build.
+In the set-up build the pools' figures include the rules' own tools, built
+from source by the `local_path_override` workspace and classified as
+`DartKernel` or `DartAnalyzerSummary` by their pool. A role's steady PSS is
+reported, not budgeted, and so is the peak PSS of the server (its heap after
+GC is budgeted; its PSS follows the collector) and of the short-lived
+`dart_child` and `other` processes. A figure fails above
+`max(reference x (1 + margin), reference + floor)` (the file's `margin`, 15%,
+and `floor_mb`, 32 MB); a pool with no budget fails above the floor, a pool
+that no longer runs passes, and a flow with none of its budgeted pools fails
+(a classifier that lost the workers). `bench budgets` takes each reference as
+the largest value over repeated rows of one commit and prints each figure's
+spread; the file's `how` says which commit and runs. After an accepted change
+in memory, take the budgets again from three or more runs of the new commit.
+
+The budgets in the file are taken on the hosted runner (#1326): from dispatched
+runs of one commit of main, each on a runner of its own, so three of them stand
+in for three nights. Across those runs a whole-flow figure varies by up to 14%
+(`models_api`'s set-up peak) and a pool by up to 30% (`DartAnalyze`), a small
+one more (`DartKernelLink`'s set-up peak, 102 to 172 MB, in the low-RAM
+`models_api`); the totals are within 6% of the budgets first taken on a
+32-core host with the runner's settings pinned. Each config gets its own output
+base on the command line: setup-bazel's `~/.bazelrc` names one
+(`startup --output_base=~/.bazel`) that `--output_user_root` does not override,
+and with it the second config's set-up build was warm.
+
+The gate stays report-only until the repository variable `MEMGATE_ENFORCE` is
+`true` (or a dispatch sets `enforce`); until then the nightly writes the report
+and uploads the rows, and an over-budget figure only warns. A nightly figure
+above its limit fails only in 2 of the last 3 nights: a job of its own, the only
+one with `actions: read`, downloads the rows of the last two scheduled runs and
+hands them to the measuring job, which passes them as `--memory-history`. A
+figure over its limit tonight but in neither of them is named in the summary
+("over in this run only") without failing. An earlier night counts for a flow
+only with an `ok` row of it, and a rows file that does not parse is left out
+with a warning. A missing figure, a pool with no budget or a flow that did not
+run still fails at once. Without earlier rows of the flow (the first nights,
+expired artifacts, failed nights, a dispatch) the run alone decides. To take the budgets
+again: dispatch the workflow three times on one commit of main, download their
+`rows.jsonl`, run `bench budgets --rows=N1,N2,N3 --out=perf/data/memgate.budgets.json`,
+and commit the file.

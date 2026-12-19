@@ -283,6 +283,7 @@ void main(List<String> args) async {
       icu: files.icu,
       dill: files.dill,
       baseDill: files.baseDill,
+      snapshotDir: files.snapshotDir,
       assetsDir: files.assetsDir,
       testPath: path,
       testFile: testFile,
@@ -417,6 +418,7 @@ class FlutterTestRun {
     required this.libraryTags,
     required this.xmlOutput,
     required this.impeller,
+    this.snapshotDir,
     this.coverageUriMap,
     this.coverageManifest,
     this.resolveCoverageSource,
@@ -431,8 +433,12 @@ class FlutterTestRun {
   /// Kernel dill of the test bundle.
   final String dill;
 
-  /// Optional base dill appended after [dill] into one combined bundle.
+  /// Optional base dill appended after [dill] into one combined bundle when
+  /// [snapshotDir] is null.
   final String? baseDill;
+
+  /// Optional directory containing the precompiled app-jit framework snapshot.
+  final String? snapshotDir;
 
   /// Flutter assets directory handed to the tester, null when the bundle
   /// ships none.
@@ -538,8 +544,55 @@ void combineDillFiles(
   }
 }
 
+/// Returns the `flutter_tester` command-line argv for one test run.
+///
+/// When [snapshotDir] is non-null, passes `--snapshot-asset-path` and the four
+/// snapshot flags so `flutter_tester` starts from the precompiled framework
+/// snapshot and loads the test's own kernel alone. Public because
+/// `flutter_test_runner_test` tests it directly.
+List<String> buildTesterCommand({
+  required String tester,
+  required String icu,
+  required String? assetsDir,
+  required String dill,
+  required bool enableVmService,
+  required bool impeller,
+  String? snapshotDir,
+}) {
+  return <String>[
+    tester,
+    if (snapshotDir != null) ...[
+      '--snapshot-asset-path=$snapshotDir',
+      '--vm-snapshot-data=$vmSnapshotDataFile',
+      '--vm-snapshot-instr=$vmSnapshotInstrFile',
+      '--isolate-snapshot-data=$isolateSnapshotDataFile',
+      '--isolate-snapshot-instr=$isolateSnapshotInstrFile',
+    ],
+    if (enableVmService) '--vm-service-port=0' else '--disable-vm-service',
+    '--icu-data-file-path=$icu',
+    '--enable-checked-mode',
+    '--verify-entry-points',
+    // `flutter test --enable-impeller`'s choice: Impeller, or software
+    // Skia rendered deterministically.
+    if (impeller)
+      '--enable-impeller'
+    else ...[
+      '--enable-software-rendering',
+      '--skia-deterministic-rendering',
+    ],
+    '--enable-dart-profiling',
+    '--non-interactive',
+    '--use-test-fonts',
+    '--disable-asset-fonts',
+    if (assetsDir != null) '--flutter-assets-dir=$assetsDir',
+    dill,
+  ];
+}
+
 Future<int> _runOnce(FlutterTestRun run) async {
-  final String? baseDill = run.baseDill;
+  // With a framework snapshot, `flutter_tester` runs the test's own kernel
+  // alone without concatenating `baseDill`.
+  final String? baseDill = run.snapshotDir == null ? run.baseDill : null;
   File? combinedDill;
   String effectiveDill = run.dill;
   // `baseDill` already passed the existence check in `main`: when the rule
@@ -689,11 +742,12 @@ class _Harness {
         );
     final bool enableVmService = run.coverageOutput != null && !hasEmptyScope;
     _process = await _spawnTester(
-      _testerCommand(
+      buildTesterCommand(
         tester: run.tester,
         icu: run.icu,
         assetsDir: run.assetsDir,
         dill: effectiveDill,
+        snapshotDir: run.snapshotDir,
         enableVmService: enableVmService,
         impeller: run.impeller,
       ),
@@ -785,8 +839,6 @@ class _Harness {
     return 0;
   }
 
-  /// The `flutter_tester` argv for this run.
-  ///
   /// Coverage does not start the tester paused, and `flutter test --coverage`
   /// does not either. Nothing needs holding: the VM records coverage from
   /// the first line `main()` runs, and collection happens before the suite
@@ -796,37 +848,7 @@ class _Harness {
   /// bootstrap, never dialling the harness, until an unrelated VM service
   /// request woke it. Unpaused, 80 runs in a row passed with identical
   /// covered lines.
-  static List<String> _testerCommand({
-    required String tester,
-    required String icu,
-    required String? assetsDir,
-    required String dill,
-    required bool enableVmService,
-    required bool impeller,
-  }) {
-    return <String>[
-      tester,
-      if (enableVmService) '--vm-service-port=0' else '--disable-vm-service',
-      '--icu-data-file-path=$icu',
-      '--enable-checked-mode',
-      '--verify-entry-points',
-      // `flutter test --enable-impeller`'s choice: Impeller, or software
-      // Skia rendered deterministically.
-      if (impeller)
-        '--enable-impeller'
-      else ...[
-        '--enable-software-rendering',
-        '--skia-deterministic-rendering',
-      ],
-      '--enable-dart-profiling',
-      '--non-interactive',
-      '--use-test-fonts',
-      '--disable-asset-fonts',
-      if (assetsDir != null) '--flutter-assets-dir=$assetsDir',
-      dill,
-    ];
-  }
-
+  ///
   /// Starts `flutter_tester` against this harness's port.
   ///
   /// `flutter test` bakes `autoUpdateGoldenFiles = true` into a bootstrap

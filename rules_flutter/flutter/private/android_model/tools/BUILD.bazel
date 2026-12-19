@@ -9,6 +9,7 @@ exports_files([
     "AppVersion.java",
     "Bundle.java",
     "BundleDeflate.java",
+    "Cmake.java",
     "Crashlytics.java",
     "CrashlyticsUpload.java",
     "Dexing.java",

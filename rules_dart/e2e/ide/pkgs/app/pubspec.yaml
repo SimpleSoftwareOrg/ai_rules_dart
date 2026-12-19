@@ -1,0 +1,11 @@
+name: app
+publish_to: none
+environment:
+  sdk: ^3.13.0
+dependencies:
+  core:
+    path: ../core
+  models:
+    path: ../models
+dev_dependencies:
+  test: ^1.33.0

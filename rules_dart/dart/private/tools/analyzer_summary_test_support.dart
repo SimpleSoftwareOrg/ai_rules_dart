@@ -11,6 +11,7 @@ import 'package:test/test.dart';
 
 import 'analyzer_summary.dart'
     show
+        BoundedResourceProvider,
         SummaryByteCache,
         SummaryCachingResourceProvider,
         decodeAnalyzerWorkRequestInputs,
@@ -57,6 +58,7 @@ void defineSummaryByteCacheTests(Directory Function() currentTmp) {
   group('SummaryByteCache', () {
     _defineMutationWithoutDigestTest(currentTmp);
     _defineBudgetAndEvictionTest(currentTmp);
+    _defineCanonicalSummaryPathHitTest(currentTmp);
   });
 }
 
@@ -201,6 +203,47 @@ void defineDisposeTearDownTests() {
       expect(disposeContextCollection(_ErroringCollection()), throwsStateError);
     });
   });
+}
+
+void _defineCanonicalSummaryPathHitTest(Directory Function() currentTmp) {
+  test(
+    'normalizes relative and dotted summary paths to the same cache entry',
+    () {
+      final dir = Directory(p.join(currentTmp().path, 'norm_sum'))
+        ..createSync(recursive: true);
+      final sumFile = File(p.join(dir.path, 'dep.sum'))
+        ..writeAsBytesSync([1, 2, 3, 4]);
+      final cache = SummaryByteCache();
+      final bounded = BoundedResourceProvider(
+        PhysicalResourceProvider.INSTANCE,
+        primaryRoot: dir.path,
+        directFiles: {sumFile.path},
+      );
+      final provider = SummaryCachingResourceProvider(bounded, cache);
+      final digest = Uint8List.fromList([9, 8, 7]);
+      final Directory prevCwd = Directory.current;
+      Directory.current = dir;
+      try {
+        cache.beginRequest({p.join('sub', '..', 'dep.sum'): digest});
+        expect(provider.getFile(sumFile.path).readAsBytesSync(), [1, 2, 3, 4]);
+        expect(cache.entryCount, 1);
+
+        // Mutate disk bytes while keeping the same digest: reading via dotted
+        // relative path hits the single canonical cache entry instead of disk.
+        sumFile.writeAsBytesSync([5, 6, 7, 8]);
+        cache.beginRequest({'./dep.sum': digest});
+        expect(
+          provider
+              .getFile(p.join('.', 'sub', '..', 'dep.sum'))
+              .readAsBytesSync(),
+          [1, 2, 3, 4],
+        );
+        expect(cache.entryCount, 1);
+      } finally {
+        Directory.current = prevCwd;
+      }
+    },
+  );
 }
 
 /// Registers the staged triple-quoted directive guard test on `analyze`.

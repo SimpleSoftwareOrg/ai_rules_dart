@@ -21,6 +21,7 @@ exports_files(
         "analyze.bzl",
         "defs.bzl",
         "extensions.bzl",
+        "ide.bzl",
         "providers.bzl",
         "repositories.bzl",
         "toolchain.bzl",
@@ -484,4 +485,22 @@ filegroup(
     name = "public_bzl_files",
     srcs = glob(["*.bzl"]),
     visibility = ["//docs:__pkg__"],
+)
+
+# Writes IDE `.dart_tool/package_config.json`, `package_graph.json`, and
+# generated `.dart` source links for all Dart packages without building kernels:
+#   bazel run @rules_dart//dart:ide -- [--target=//...]
+alias(
+    name = "ide",
+    actual = "//dart/private/ide:ide_bin",
+    visibility = ["//visibility:public"],
+)
+
+bzl_library(
+    name = "ide_bzl",
+    srcs = ["ide.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//dart/private/ide:ide_files",
+    ],
 )

@@ -15,7 +15,7 @@
 
 [API reference](docs/api/README.md) · [Support policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/SUPPORT.md)
 
-Bazel rules (`ai_rules_dart`, `@rules_dart`) for Dart libraries, binaries, tests, pub packages, analysis, formatting, codegen, and web builds. Core Dart rules, pub locks, and testing are **stable**; Apple-OS build hooks and Gazelle package-split modes are **beta** ([support policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/SUPPORT.md)). **Requirements:** Bazel `9.3.0`+ (`.bazelversion` below); `dart.toolchain` fetches Dart `3.14.2`; Linux C build hooks or `dart_code_asset` also need a C/C++ toolchain.
+Bazel rules (`ai_rules_dart`, `@rules_dart`) for Dart libraries, binaries, tests, pub packages, analysis, formatting, codegen, and web builds. Core Dart rules, pub locks, and testing are **stable**; Apple-OS build hooks and Gazelle package-split modes are **beta** ([support policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/SUPPORT.md)). **Requirements:** Bazel `9.3.0`+ (`.bazelversion` below); `dart.toolchain` fetches Dart `3.14.2`; Linux C build hooks or `dart_code_asset` also need a C/C++ toolchain. Common errors and fixes: [Troubleshooting](docs/troubleshooting.md).
 
 ## Quick start
 
@@ -103,12 +103,14 @@ bazel test //...
 | Gazelle                          | [BUILD file generation with Gazelle](#build-file-generation-with-gazelle)                                                                                                          |
 | Shipping a binary                | [Ship a program](#ship-a-program)                                                                                                                                                  |
 | Coming from `dart` CLI           | [Command mapping and coding-agent notes](docs/cli-parity.md)                                                                                                                       |
+| Troubleshooting                  | [Common error messages and fixes](docs/troubleshooting.md)                                                                                                                         |
 
 ## Contents
 
 - [Quick start](#quick-start)
 - [Next step](#next-step)
 - [Coming from `dart` commands](docs/cli-parity.md): stock command mapping, `pub publish`, and notes for coding agents
+- [Troubleshooting](docs/troubleshooting.md)
 - [Installation](#installation)
   - [Upgrading](#upgrading)
 - [Usage](#usage)
@@ -119,6 +121,7 @@ bazel test //...
   - [Using pub.dev packages](#using-pubdev-packages)
   - [BUILD file generation with Gazelle](#build-file-generation-with-gazelle)
   - [Code generation](#code-generation)
+  - [IDE setup](#ide-setup)
   - [Recommended Bazel settings](#recommended-bazel-settings)
   - [Diagnosing slow incremental builds](#diagnosing-slow-incremental-builds)
   - [Static analysis and formatting](#static-analysis-and-formatting)
@@ -1004,6 +1007,45 @@ the same name and the same `language_version`; a package in `deps` with the
 same name must be rooted in the same directory; and each of the executable's
 own files must sit in its directory and not inside another package's.
 
+### IDE setup
+
+Editors, `dart analyze`, and language servers expect `.dart_tool/package_config.json`,
+`.dart_tool/package_graph.json`, and any generated `.dart` files inside the
+source tree. Generate all of them across the repository in one step without
+building kernels or executables:
+
+```sh
+bazel run @rules_dart//dart:ide
+```
+
+- **Scoped targets (`--target`)**: pass `--target=//pkgs/my_pkg/...` (repeatable)
+  to update only a subset of targets. Defaults to `//...`.
+- **Pub workspaces**: packages belonging to a `resolution: workspace` pub
+  workspace receive one shared `.dart_tool/package_config.json` and
+  `.dart_tool/package_graph.json` at the workspace root instead of per-member
+  configs.
+- **Generated sources**: `.dart` files produced by `dart_build_runner` or other
+  Bazel rules are symlinked into their package source paths (or copied on
+  Windows when symlink permission is unavailable). `dart:ide` tracks the links
+  it creates, removes stale links when a generated file is dropped from a target,
+  and refuses to overwrite an existing regular file written by hand. A copy
+  edited since `dart:ide` wrote it (its SHA-256 recorded in
+  `.dart_tool/rules_dart/state.json` no longer matches) is yours: it is never
+  overwritten or deleted. When the build fails, links and copies it no longer
+  lists are kept until a build succeeds.
+- **Checked-in generated files**: for packages that commit generated sources and
+  set `checked_in = True` on `dart_build_runner`, those files stay checked in
+  and need no link.
+- **CI staleness check (`--check`)**: run `bazel run @rules_dart//dart:ide -- --check`
+  to verify configs and generated links are up to date (exits `1` when missing
+  or stale).
+- **Direct aspect use**: `@rules_dart//dart:ide.bzl%dart_ide_files` exposes the
+  underlying `dart_ide_packages` and `dart_ide_generated` output groups for
+  custom tooling.
+
+Add `.dart_tool/` and generated non-checked-in file patterns to `.gitignore` so
+editor files stay untracked.
+
 ### Recommended Bazel settings
 
 rules_dart ships `dart/consumer.bazelrc`, the settings only a bazelrc can set.
@@ -1072,6 +1114,17 @@ Each setting, and what it saves:
   `.bazelrc` picks another collector. The file sets no `-Xmx`: a cap saved
   nothing on top of these flags and can fail a very large graph;
   `consumer_low_ram.bazelrc` (below) sets one for small hosts.
+- `startup --host_jvm_args=-XX:TrimNativeHeapInterval=30000` gives back the
+  server's native memory as well: glibc keeps memory the JVM freed outside its
+  Java heap until it is trimmed, and the JVM now trims it every 30 s. On the
+  12,810-file workspace, after 120 s idle, the server held 40% less and server
+  and workers together 11% less, with the peak unchanged and no timed step
+  slower; a 60 s interval saved less
+  ([#1348](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1348)).
+  The flag is a product option of the JDK that Bazel 9 and later embed
+  (JDK 25). It works on Linux with glibc only; on macOS, Windows and musl the
+  JVM turns it off and writes one warning line to the server's `jvm.out`, and
+  the server starts as usual.
 
 None of them relaxes a gate, the lockfile mode, sandboxing or a checksum.
 Earlier versions of the file also set `--reuse_sandbox_directories` and
@@ -1093,7 +1146,12 @@ your own `.bazelrc` may pick one), enables
 `--experimental_total_worker_memory_limit_mb=3072` with
 `--experimental_shrink_worker_pool` and
 `--experimental_worker_metrics_poll_interval=2s`, caps every Dart worker pool to
-one instance, and tightens worker-internal cache, module, and session budgets.
+one instance, except `DartAnalyze` (two instances, with no analysis store or
+session pool: `--analysis-cache-mb=0`), and tightens worker-internal cache,
+module, and session budgets. On a 12,810-file workspace a public-API edit took
+15.3 s with one `DartAnalyze` worker and 8.5 s with two and no store, at the
+same memory
+([#1297](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1297)).
 You can also set a smaller worker memory limit in `.bazelrc.user` (e.g.
 800 MB on a 2 GB machine):
 
@@ -1111,6 +1169,19 @@ needed. On a clean build of a generated 600-library workspace (4 CPUs of
 swap 367-511 MB and take 57.3-60.6 s, against 54.6-55.7 s without the cap; with
 the two lines above it did not swap and took 55.7-60.5 s. Three rounds show that
 the pair stops the swapping, not that it is faster.
+
+The rules also set Dart VM flags for their long-lived workers, which no bazelrc
+can reach (they come before the worker's snapshot), and which no setting turns
+off. `dartaotruntime` starts each module compiler (`DartKernel`,
+`DartKernelBig`, Dart and Flutter modules alike) and each analyzer
+(`DartAnalyze`, `DartAnalyzeBig`, `DartAnalyzerSummary`,
+`DartAnalyzerSummaryBig`) with an old-generation cap
+(`--old_gen_heap_size`, 1,536 MB, or 3,072 MB in the `Big` pools) and
+`--new_gen_semi_max_size=8`, a young generation of at most 8 MB per semispace
+instead of the VM's 32 MB. On a 12,810-file Dart and Flutter workspace the young
+generation cap lowered the body-edit peak by 9 % and the workers' peak by 9-12 %,
+with idle memory and every timed step unchanged
+([#1350](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1350)).
 
 #### A disk cache
 
@@ -1924,6 +1995,7 @@ The [`e2e/`](e2e/) directory contains complete working examples:
 | [`codegen`](e2e/codegen/)                             | Custom generators as `dart_binary` + `run_binary` over parts, re-exports and source sets  |
 | [`ext_exemplar`](e2e/ext_exemplar/)                   | Native `code_assets` (sqlite3, webcrypto) and a pub cycle merged by `dart_package_member` |
 | [`link_hook`](e2e/link_hook/)                         | `record_use` and a package's `hook/link.dart` emitting a data asset via `dart_link_hook`  |
+| [`ide`](e2e/ide/)                                     | `@rules_dart//dart:ide` package configs, pub workspace root, and generated-source links   |
 
 Open-source apps built every week from the release archives, as a user builds them, with their overlays as worked
 migrations: [`real_apps/`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/tree/main/real_apps)

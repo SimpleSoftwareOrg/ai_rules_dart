@@ -7,6 +7,7 @@ does its work, so a dropped provider field, flag or input fails here.
 
 load("@rules_dart//dart:providers.bzl", "DartAnalyzableInfo")
 load("@rules_testing//lib:analysis_test.bzl", "analysis_test", "test_suite")
+load("@rules_testing//lib:truth.bzl", "matching")
 load("@rules_testing//lib:util.bzl", "TestingAspectInfo")
 load("//flutter:web.bzl", "flutter_web_app", "flutter_web_bundle")
 load(":rule_coverage.bzl", "expect_action", "expect_argv_suffixes", "expect_default_outputs")
@@ -37,6 +38,14 @@ def _flutter_web_bundle_wasm_analysis_test_impl(env, target):
         inputs = ["web_fixture_main.dart"],
     )
     expect_argv_suffixes(wasm, ["_wasm/main.dart.wasm", "_wrapper_main.dart"])
+    wasm.inputs().not_contains_predicate(matching.file_basename_equals(target.label.name + "_ui_web_stub.dart"))
+    actions = target[TestingAspectInfo].actions if TestingAspectInfo in target else []
+    env.expect.that_collection(
+        [action.mnemonic for action in actions],
+    ).not_contains("DartKernel")
+    env.expect.that_collection(
+        [action.mnemonic for action in actions],
+    ).not_contains("DartOutlineStable")
 
 def _flutter_web_bundle_wasm_analysis_test(name):
     flutter_web_bundle(
@@ -68,6 +77,10 @@ def _flutter_web_bundle_dart2js_analysis_test_impl(env, target):
     env.expect.that_collection(
         [action.mnemonic for action in actions],
     ).not_contains("FlutterDart2Wasm")
+    env.expect.that_collection(
+        [action.mnemonic for action in actions],
+    ).not_contains("DartKernel")
+    js.inputs().not_contains_predicate(matching.file_basename_equals(target.label.name + "_ui_web_stub.dart"))
 
 def _flutter_web_bundle_dart2js_analysis_test(name):
     flutter_web_bundle(

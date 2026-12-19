@@ -115,6 +115,12 @@ repos:
         language: system
         files: ^ops/mac-runner/hooks/job_started(_test)?\.sh$
         pass_filenames: false
+      - id: mac-runner-heartbeat-test
+        name: mac runner heartbeat (MAC_RUNNER_ACTORS) tests
+        entry: bash ops/mac-runner/heartbeat_test.sh
+        language: system
+        files: ^ops/mac-runner/(heartbeat(_test)?\.sh|hooks/job_started\.sh)$
+        pass_filenames: false
   # No link, guard or default naming the archived Flutter repository or this repository's old name, in any
   # tracked text file, and the three SECURITY.md files agree (issue #443): one git grep, no network, under a
   # second. Any file can add one, so it runs on every commit.

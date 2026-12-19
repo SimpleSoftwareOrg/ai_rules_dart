@@ -81,14 +81,15 @@ void main(List<String> args) {
     );
   });
 
-  test('consumer.bazelrc frees server heap, sets no heap cap or GC', () {
+  test('consumer.bazelrc frees server memory, sets no heap cap or GC', () {
     final List<String> lines = presets['consumer.bazelrc']!;
     expect(
-      lines,
-      containsAll([
+      lines.where((String l) => l.startsWith('startup ')),
+      unorderedEquals([
         'startup --host_jvm_args=-XX:G1PeriodicGCInterval=15000',
         'startup --host_jvm_args=-XX:MaxHeapFreeRatio=20',
         'startup --host_jvm_args=-XX:MinHeapFreeRatio=5',
+        'startup --host_jvm_args=-XX:TrimNativeHeapInterval=30000',
       ]),
     );
     expect(lines.where((String l) => l.contains('-Xmx')), isEmpty);
@@ -129,7 +130,7 @@ void main(List<String> args) {
         'common --experimental_total_worker_memory_limit_mb=3072',
         'common --experimental_shrink_worker_pool',
         'common --experimental_worker_metrics_poll_interval=2s',
-        'common --worker_max_instances=DartAnalyze=1',
+        'common --worker_max_instances=DartAnalyze=2',
         'common --worker_max_instances=DartAnalyzeBig=1',
         'common --worker_max_instances=DartAnalyzerSummaryBig=1',
         'common --worker_max_instances=DartKernel=1',
@@ -141,7 +142,7 @@ void main(List<String> args) {
         'common --worker_extra_flag=DartKernelBig=--max-rss-mb=1536',
         'common --worker_extra_flag=DartKernelBig=--module-budget-mb=768',
         'common --worker_extra_flag=DartKernelLink=--max-cache-mb=384',
-        'common --worker_extra_flag=DartAnalyze=--analysis-cache-mb=512',
+        'common --worker_extra_flag=DartAnalyze=--analysis-cache-mb=0',
         'common --worker_extra_flag=DartAnalyzeBig=--analysis-cache-mb=512',
         'common --worker_extra_flag=DartAnalyzerSummaryBig=--analysis-cache-mb=384',
       ]),
@@ -153,6 +154,20 @@ void main(List<String> args) {
     expect(
       lines.where((String l) => l.contains(RegExp(r'-XX:\+Use\w+GC'))),
       isEmpty,
+    );
+    expect(
+      lines.where(
+        (String l) => l.contains('--worker_max_instances=DartAnalyze='),
+      ),
+      ['common --worker_max_instances=DartAnalyze=2'],
+    );
+    expect(lines.where((String l) => l.contains('extra_flag=DartAnalyze=')), [
+      'common --worker_extra_flag=DartAnalyze=--analysis-cache-mb=0',
+    ]);
+    expect(
+      lines.where((String l) => l.contains('TrimNativeHeapInterval')),
+      isEmpty,
+      reason: 'imported after consumer.bazelrc, it keeps its native trim',
     );
   });
 }

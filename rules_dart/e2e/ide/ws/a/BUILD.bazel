@@ -1,0 +1,22 @@
+load("@rules_dart//dart:defs.bzl", "dart_library", "dart_test")
+
+dart_library(
+    name = "a",
+    package_name = "ws_a",
+    srcs = ["lib/a.dart"],
+    language_version = "3.13",
+    visibility = ["//visibility:public"],
+    deps = ["//ws/b"],
+)
+
+dart_test(
+    name = "a_test",
+    package_name = "ws_a",
+    size = "small",
+    language_version = "3.13",
+    main = "test/a_test.dart",
+    deps = [
+        ":a",
+        "@pub_deps//:test",
+    ],
+)

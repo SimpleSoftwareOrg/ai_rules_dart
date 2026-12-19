@@ -9,6 +9,15 @@ other compile mode still runs under `dart`, as before.
 load("//dart:providers.bzl", "DartCompileInfo")
 load("//dart/private:common.bzl", "kernel_sdk_mismatch_error")
 
+# VM flags of the long-lived workers that `dartaotruntime` runs (the module
+# compiler and the analyzer), after their `--old_gen_heap_size`. A young
+# generation of at most 8 MB per semispace, instead of the VM's 32 MB: with
+# every worker busy at once, an edit's peak is where they add up. Measured at
+# 12,810 files: body-edit peak -9 %, the workers' peak -9 to -12 %, idle and
+# timed steps unchanged (#1350). Every supported SDK (Dart 3.12.2 to 3.14.4)
+# accepts it on every host OS.
+AOT_WORKER_VM_FLAGS = ["--new_gen_semi_max_size=8"]
+
 def _find_runtime(files):
     for f in files.to_list():
         if f.basename in ("dartaotruntime", "dartaotruntime.exe"):

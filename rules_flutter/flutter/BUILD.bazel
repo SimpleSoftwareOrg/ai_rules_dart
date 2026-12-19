@@ -142,6 +142,22 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
+# Start each `flutter_test` from an app-jit snapshot of the shared framework
+# base (`package:flutter`, `flutter_test` and their dependencies) on Linux and
+# macOS instead of concatenating and JIT-compiling the framework kernel on
+# every test run. False keeps the base-dill concatenation path (for machines
+# short of memory; Windows always uses base-dill concatenation).
+#
+#   bazel test //... --@rules_flutter//flutter:test_snapshot=false
+#
+# Not in the exec configuration (`scope`): a tool is the same tool for both values.
+bool_flag(
+    name = "test_snapshot",
+    build_setting_default = True,
+    scope = "target",
+    visibility = ["//visibility:public"],
+)
+
 # The `flutter_assets/` tree every `flutter_test` with nothing of its own to bundle (no
 # `pubspec`, `pubspec_srcs`, `asset_transformers`, `build_name`, `build_number` or code
 # assets, and no `test_assets` attribute or `test_assets = False`) runs with, from one
@@ -286,6 +302,7 @@ bzl_library(
         "//flutter/private:flutter_aot_target",
         "//flutter/private:flutter_application",
         "//flutter/private:flutter_bundle",
+        "//flutter/private:flutter_bundle_info",
         "//flutter/private:flutter_defines_files",
         "//flutter/private:flutter_gen_l10n",
         "//flutter/private:flutter_integration_test",
@@ -311,6 +328,7 @@ bzl_library(
         "//flutter/private:flutter_assets_tool_repo",
         "//flutter/private:flutter_cli_sdk_repo",
         "//flutter/private:flutter_l10n_repo",
+        "//flutter/private:flutter_orderedset_repo",
         "//flutter/private:flutter_pub_apple_swiftpm",
         "//flutter/private:flutter_pub_apple_swiftpm_repo",
         "//flutter/private:flutter_pub_cycle_breaks",
@@ -362,6 +380,7 @@ bzl_library(
         "//flutter/private:flutter_apple_plugin_library",
         "//flutter/private:flutter_apple_plugins_aggregator",
         "//flutter/private:flutter_apple_xcframework_import",
+        "//flutter/private:flutter_bundle_info",
         "//flutter/private:flutter_ios_application",
         "//flutter/private:flutter_ios_registrant",
         "//flutter/private:flutter_ios_xcframework",
@@ -400,6 +419,7 @@ bzl_library(
         "//flutter/private:flutter_apple_plugin_library",
         "//flutter/private:flutter_apple_plugins_aggregator",
         "//flutter/private:flutter_apple_xcframework_import",
+        "//flutter/private:flutter_bundle_info",
         "//flutter/private:flutter_macos_application",
         "//flutter/private:flutter_macos_registrant",
         "//flutter/private:flutter_plist_merge",

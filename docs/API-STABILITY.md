@@ -17,7 +17,8 @@ that test until the list says the same. The rule it applies:
 - **Names**: what such a file exports (rules, macros, providers, module extensions and their tags, functions,
   constants), with their attributes, parameters and fields. Names that start with `_` are never public.
 - **Targets**: every target with `//visibility:public` in a public package: flags and settings, toolchain types,
-  runnable targets (`bazel run @rules_dart//dart`, `bazel run @rules_flutter//flutter:flutter`, `bazel run @rules_flutter//flutter:pub`,
+  runnable targets (`bazel run @rules_dart//dart`, `bazel run @rules_dart//dart:ide`,
+  `bazel run @rules_flutter//flutter:flutter`, `bazel run @rules_flutter//flutter:pub`,
   `bazel run @rules_flutter//tools/flutter_dev`, `bazel run @rules_dart//dart/pub/plan`), `bzl_library` targets and
   exported files.
 - **Build features**: the features a rule reads, which you turn on or off with `--features` or
@@ -38,6 +39,7 @@ that test until the list says the same. The rule it applies:
   | `rules_dart` | `snapshot`, `debug_info` | `dart_binary` |
   | `rules_dart` | `dart_analyze`, `dart_format` | every target the `dart_analyze` aspect visits |
   | `rules_dart` | `dart_fix_manifest`, `dart_fix_fixes` | `dart_fix` targets only, not the aspect on other targets (#822) |
+  | `rules_dart` | `dart_ide_packages`, `dart_ide_generated` | every target the `dart_ide_files` aspect visits |
   | `rules_flutter` | `obfuscation_map`, `debug_info`, `version` | `flutter_application` |
   | `rules_flutter` | `flutter_assets` | `flutter_ios_framework` with `split_debug_assets` |
   | `rules_flutter` | `hdrs`, `srcs` | `flutter_ios_registrant_gen` |
@@ -51,7 +53,7 @@ The files per module, today (public-api.md has every name in them):
 
 | Module | Files to load | Module extensions |
 |---|---|---|
-| `rules_dart` | `@rules_dart//dart:analyze.bzl`, `@rules_dart//dart:defs.bzl`, `@rules_dart//dart:extensions.bzl`, `@rules_dart//dart:providers.bzl`, `@rules_dart//dart:repositories.bzl`, `@rules_dart//dart:toolchain.bzl`, `@rules_dart//dart:utils.bzl`, `@rules_dart//dart/pub:defs.bzl`, `@rules_dart//dart/pub:extensions.bzl`, `@rules_dart//dart/pub/plan:defs.bzl` | `dart`, `pub` |
+| `rules_dart` | `@rules_dart//dart:analyze.bzl`, `@rules_dart//dart:defs.bzl`, `@rules_dart//dart:extensions.bzl`, `@rules_dart//dart:ide.bzl`, `@rules_dart//dart:providers.bzl`, `@rules_dart//dart:repositories.bzl`, `@rules_dart//dart:toolchain.bzl`, `@rules_dart//dart:utils.bzl`, `@rules_dart//dart/pub:defs.bzl`, `@rules_dart//dart/pub:extensions.bzl`, `@rules_dart//dart/pub/plan:defs.bzl` | `dart`, `pub` |
 | `rules_flutter` | `@rules_flutter//flutter:android.bzl`, `@rules_flutter//flutter:defs.bzl`, `@rules_flutter//flutter:extensions.bzl`, `@rules_flutter//flutter:ios.bzl`, `@rules_flutter//flutter:linux.bzl`, `@rules_flutter//flutter:macos.bzl`, `@rules_flutter//flutter:native_assets.bzl`, `@rules_flutter//flutter:providers.bzl`, `@rules_flutter//flutter:toolchain.bzl`, `@rules_flutter//flutter:utils.bzl`, `@rules_flutter//flutter:web.bzl`, `@rules_flutter//flutter:windows.bzl` | `flutter`, `android_model`, `apple_model` |
 
 The test checks that this table names exactly the public files and module extensions.
@@ -164,6 +166,7 @@ Experimental in 1.0.0 (public-api.md marks those that are Starlark names):
 | `flutter_dev` on iOS and macOS | `@rules_flutter//tools/flutter_dev` | its tests run in CI (planned for 1.2.0) |
 | `flutter_dev` with Windows and Linux targets | `@rules_flutter//tools/flutter_dev` | the desktop platforms are stable |
 | Add-to-app: `flutter_ios_xcframeworks`, `flutter_android_aar` | `ios.bzl`, `android.bzl` | planned for 1.6.0 |
+| `FlutterBundleInfo` and the `flutter_bundle_info` rule (new in 1.2.0) | `@rules_flutter//flutter:providers.bzl`; `defs.bzl`, `ios.bzl`, `macos.bzl` | #551's distribution target reads it |
 | `analyzer_summaries`, `analyzer_split_summaries` | `@rules_dart//dart:analyzer_summaries`, `@rules_dart//dart:analyzer_split_summaries` | analysis summary optimizations settle (upcoming issues may change or remove them) |
 | `analyzer_summary_tool` | `@rules_dart//dart:analyzer_summary_tool` | worker CLI and protocol settle (custom lints remain unsupported) |
 | Worker mnemonics and `--worker_extra_flag` tuning options | `rules_dart/README.md`, `dart/consumer_big_module.bazelrc`, `dart/consumer_low_ram.bazelrc` | not planned: worker pools and flags change as optimization work lands |
