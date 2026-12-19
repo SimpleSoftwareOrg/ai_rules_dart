@@ -523,6 +523,7 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_dart//dart:analysis_config` (label_flag)
 - `@rules_dart//dart:analyze` (bzl_library)
 - `@rules_dart//dart:ide` (alias)
+- `@rules_dart//dart:ide_lib` (alias)
 - `@rules_dart//dart:ide_bzl` (bzl_library)
 - `@rules_dart//dart/build_runner:runner/bin/gen_entry.dart` (file)
 - `@rules_dart//dart/build_runner:runner/compat.dart` (file)
@@ -887,6 +888,10 @@ until it updates this file, so the diff of this file is the API change of the pu
     - `source_url` (attribute)
     - `tools_pin` (attribute)
     - `version` (attribute)
+
+### `@rules_flutter//flutter:ide.bzl`
+
+- `flutter_ide_files` (aspect)
 
 ### `@rules_flutter//flutter:ios.bzl`
 
@@ -1776,6 +1781,7 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_flutter//flutter:android.bzl` (file)
 - `@rules_flutter//flutter:defs.bzl` (file)
 - `@rules_flutter//flutter:extensions.bzl` (file)
+- `@rules_flutter//flutter:ide.bzl` (file)
 - `@rules_flutter//flutter:ios.bzl` (file)
 - `@rules_flutter//flutter:linux.bzl` (file)
 - `@rules_flutter//flutter:macos.bzl` (file)
@@ -1797,6 +1803,8 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_flutter//flutter:utils` (bzl_library)
 - `@rules_flutter//flutter:web` (bzl_library)
 - `@rules_flutter//flutter:windows` (bzl_library)
+- `@rules_flutter//flutter:ide` (alias)
+- `@rules_flutter//flutter:ide_bzl` (bzl_library)
 - `@rules_flutter//flutter/debug_agent:debug_agent` (flutter_plugin)
 - `@rules_flutter//flutter/debug_agent:flutter` (label_flag)
 - `@rules_flutter//flutter/platforms:android_arm` (platform)

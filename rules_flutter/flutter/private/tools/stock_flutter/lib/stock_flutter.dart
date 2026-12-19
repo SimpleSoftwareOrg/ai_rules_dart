@@ -9,7 +9,31 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:path/path.dart' as p;
+String _joinPath(String a, String b, [String? c]) {
+  final String sep = Platform.pathSeparator;
+  final parts = <String>[a, b, ?c];
+  final buffer = StringBuffer();
+  for (final String raw in parts) {
+    if (raw.isEmpty) continue;
+    if (buffer.isEmpty) {
+      buffer.write(raw);
+    } else {
+      final current = buffer.toString();
+      if (!current.endsWith('/') && !current.endsWith(r'\')) {
+        buffer.write(sep);
+      }
+      buffer.write(raw);
+    }
+  }
+  return buffer.toString();
+}
+
+String _dirname(String path) => File(path).parent.path;
+
+bool _isAbsolutePath(String path) =>
+    path.startsWith('/') ||
+    path.startsWith(r'\') ||
+    RegExp(r'^[a-zA-Z]:[/\\]').hasMatch(path);
 
 /// The name of the file in an IDE SDK shim's `bin/` that names the real SDK.
 const String shimConfigName = 'flutter_dev_shim.json';
@@ -85,7 +109,7 @@ class ResolvedStockFlutter {
 /// Returns the `flutter` executable path under [root].
 String sdkExecutablePath(String root, {bool? isWindows}) {
   final bool win = isWindows ?? Platform.isWindows;
-  return p.join(root, 'bin', win ? 'flutter.bat' : 'flutter');
+  return _joinPath(root, 'bin', win ? 'flutter.bat' : 'flutter');
 }
 
 /// Whether [root] contains `bin/flutter` (or `bin\flutter.bat` on Windows).
@@ -122,13 +146,13 @@ String defaultSdkCacheParent(
     final String home =
         // ignore: no_home_env_reads — `bazel run` tool, not an action: the per-user SDK cache (#489)
         environment['USERPROFILE'] ?? environment['HOME'] ?? '.';
-    base = local.isNotEmpty ? local : p.join(home, 'AppData', 'Local');
+    base = local.isNotEmpty ? local : _joinPath(home, 'AppData', 'Local');
   } else {
     // ignore: no_home_env_reads — `bazel run` tool, not an action: the per-user SDK cache (#489)
     final String home = environment['HOME'] ?? '.';
-    base = mac ? p.join(home, 'Library', 'Caches') : p.join(home, '.cache');
+    base = mac ? _joinPath(home, 'Library', 'Caches') : _joinPath(home, '.cache');
   }
-  return p.join(base, 'rules_flutter', 'sdk');
+  return _joinPath(base, 'rules_flutter', 'sdk');
 }
 
 /// Reads the SDK's version from `bin/cache/flutter.version.json` or `version`.
@@ -174,14 +198,14 @@ String? findOnPath(
   final sep = win ? ';' : ':';
   for (final String dir in rawPath.split(sep)) {
     if (dir.isEmpty) continue;
-    final String candidatePath = p.join(dir, name);
+    final String candidatePath = _joinPath(dir, name);
     final candidate = File(candidatePath);
     if (!candidate.existsSync()) continue;
     final String real = candidate.resolveSymbolicLinksSync();
     if (skipSelf != null && real == File(skipSelf).absolute.path) {
       continue;
     }
-    if (skipFlutterShims && _isShimDir(p.dirname(p.dirname(real)))) {
+    if (skipFlutterShims && _isShimDir(_dirname(_dirname(real)))) {
       continue;
     }
     return real;
@@ -229,7 +253,7 @@ ResolvedStockFlutter findStockFlutter({
   if (flag != null && flag.isNotEmpty) {
     final String root = FileSystemEntity.isDirectorySync(flag)
         ? flag
-        : p.dirname(p.dirname(File(flag).absolute.path));
+        : _dirname(_dirname(File(flag).absolute.path));
     ensureComplete(root, '--bazel-flutter');
     return resultOf(root, StockFlutterSource.flag);
   }
@@ -253,11 +277,11 @@ ResolvedStockFlutter findStockFlutter({
   final sep = win ? ';' : ':';
   for (final String dir in rawPath.split(sep)) {
     if (dir.isEmpty) continue;
-    final candidate = File(p.join(dir, exeName));
+    final candidate = File(_joinPath(dir, exeName));
     if (!candidate.existsSync()) continue;
     final String real = candidate.resolveSymbolicLinksSync();
     if (real == File(self).absolute.path) continue;
-    final String candidateRoot = p.dirname(p.dirname(real));
+    final String candidateRoot = _dirname(_dirname(real));
     if (_isShimDir(candidateRoot)) continue;
     final String? candidateVersion = readSdkVersion(candidateRoot);
     firstPathRoot ??= candidateRoot;
@@ -274,7 +298,7 @@ ResolvedStockFlutter findStockFlutter({
     isMacOS: isMacOS,
   );
   if (wantedVersion != null && wantedVersion.isNotEmpty) {
-    final String cachedRoot = p.join(cacheParent, wantedVersion);
+    final String cachedRoot = _joinPath(cacheParent, wantedVersion);
     if (hasSdkExecutable(cachedRoot, isWindows: win)) {
       return resultOf(cachedRoot, StockFlutterSource.cache);
     }
@@ -282,9 +306,10 @@ ResolvedStockFlutter findStockFlutter({
 
   // Optional `local_path` from workspace `flutter.toolchain(local_path = ...)`.
   if (localPath != null && localPath.isNotEmpty) {
-    final String resolvedLocal = p.isAbsolute(localPath) || workspaceDir == null
-        ? localPath
-        : p.join(workspaceDir, localPath);
+    final String resolvedLocal =
+        _isAbsolutePath(localPath) || workspaceDir == null
+            ? localPath
+            : _joinPath(workspaceDir, localPath);
     if (hasSdkExecutable(resolvedLocal, isWindows: win)) {
       return resultOf(resolvedLocal, StockFlutterSource.localPath);
     }

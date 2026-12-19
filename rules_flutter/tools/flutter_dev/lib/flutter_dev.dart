@@ -6,7 +6,6 @@ import 'dart:io';
 
 import 'package:flutter_dev/src/android_abi.dart';
 import 'package:flutter_dev/src/bazel.dart';
-import 'package:flutter_dev/src/build_events.dart';
 import 'package:flutter_dev/src/defines.dart';
 import 'package:flutter_dev/src/desktop_launch.dart';
 import 'package:flutter_dev/src/entry.dart';
@@ -19,6 +18,15 @@ import 'package:flutter_dev/src/seed.dart';
 import 'package:flutter_dev/src/session.dart';
 import 'package:flutter_dev/src/stock_tool.dart';
 import 'package:path/path.dart' as p;
+import 'package:rules_dart_ide/rules_dart_ide.dart'
+    hide
+        IdeUsageException,
+        idePackageConfig,
+        linkExternalPackages,
+        linkGeneratedSources,
+        packageGraph,
+        pubHubOf,
+        resolvePathPackageRoots;
 
 export 'src/options.dart' show Options, UsageException, usage;
 
