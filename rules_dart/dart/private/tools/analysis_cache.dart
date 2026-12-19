@@ -760,6 +760,9 @@ final class AnalysisSessions {
   /// The active slot project directories, keyed by request project path.
   Map<String, String> get dirsForTesting => {..._dirs};
 
+  /// The open sessions currently retained by this registry.
+  Iterable<AnalysisSession> get sessionsForTesting => _byProject.values;
+
   // A LinkedHashMap: insertion order is use order.
   final Map<String, AnalysisSession> _byProject = <String, AnalysisSession>{};
 

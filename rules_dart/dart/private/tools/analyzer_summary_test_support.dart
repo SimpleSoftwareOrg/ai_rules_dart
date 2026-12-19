@@ -238,6 +238,13 @@ void _defineCanonicalSummaryPathHitTest(Directory Function() currentTmp) {
               .readAsBytesSync(),
           [1, 2, 3, 4],
         );
+        expect(
+          cache.readPath(
+            p.normalize(sumFile.path),
+            () => throw StateError('readPath must hit cached entry'),
+          ),
+          [1, 2, 3, 4],
+        );
         expect(cache.entryCount, 1);
       } finally {
         Directory.current = prevCwd;
