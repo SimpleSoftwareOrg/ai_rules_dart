@@ -9,7 +9,7 @@ header of each pod, its prefix header, and the `Info.plist` of its framework and
 load("@bazel_tools//tools/build_defs/repo:git_worker.bzl", "git_repo")
 load("//flutter/private:download.bzl", "pinned_download_and_extract")
 load("//flutter/private:flutter_pub_git.bzl", "fetch_git_package")
-load(":store.bzl", "pod_store")
+load(":store.bzl", "APPLE_MODEL_SCRIPTS_DOC_URL", "pod_store")
 
 visibility(["//flutter/private/apple_model/..."])
 
@@ -203,7 +203,7 @@ def _pod_source_impl(ctx):
             # The podspec's own script, as CocoaPods runs it after the download and before it reads files.
             done = ctx.execute(["bash", "-c", command], working_directory = root, timeout = 600)
             if done.return_code:
-                fail("apple_model: the prepare_command of pod %s (%s) failed with exit code %d:\n%s\n%s" % (name, ctx.attr.model, done.return_code, done.stdout, done.stderr))
+                fail("apple_model: the prepare_command of pod %s (%s) failed with exit code %d (see %s):\n%s\n%s" % (name, ctx.attr.model, done.return_code, APPLE_MODEL_SCRIPTS_DOC_URL, done.stdout, done.stderr))
         store = pod_store(name, pod, ctx.attr.model)
         for path, target in store.links.items():
             ctx.symlink(root + "/" + target, path)

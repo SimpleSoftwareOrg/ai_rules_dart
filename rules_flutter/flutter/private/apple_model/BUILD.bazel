@@ -58,6 +58,7 @@ bzl_library(
     deps = [
         ":flags",
         ":hub",
+        ":store",
         "@rules_apple//apple",
         "@rules_apple//apple:ios",
         "@rules_apple//apple:resources",
@@ -85,6 +86,7 @@ bzl_library(
     visibility = ["//flutter:__subpackages__"],
     deps = [
         ":pod_source",
+        ":store",
         "//flutter/private/swiftpm_model:mixed",
         "//flutter/private/swiftpm_model:validate",
         "@rules_dart//dart/pub/internal:pinned_sources",

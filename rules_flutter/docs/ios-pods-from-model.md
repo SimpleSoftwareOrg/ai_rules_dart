@@ -199,6 +199,39 @@ apple_model: pod Foo of //:apple_model.json cannot be built by these rules:
 — e.g. `attr(tags, "rdf-unsupported", @apple_model//... + //...)` — when querying workspace `path:` pods);
 a tag `rdf-differs=...` marks a flag known to differ from Xcode's without stopping the build.
 
+## Pods with scripts
+
+Pods whose podspecs declare `script_phases` (for example `cargokit` / `cargo` build scripts in
+plugins such as `super_native_extensions` or `rive_native`), or workspace `path:` and Flutter SDK
+pods whose podspecs declare `prepare_command`, are refused by `apple_model` because Bazel builds do
+not run CocoaPods shell scripts during analysis or compilation. Refused pods carry the
+`rdf-unsupported` tag and name the pod in the build error.
+
+Three ways to build such a plugin instead:
+
+- **Use a plugin overlay (`flutter.plugin_overlays`).** Replace the package's generated BUILD file
+  with a template in your own overlay root (or use a bundled one in `ext/`, such as
+  `ext/objective_c/9/` or `ext/flutter_inappwebview_ios/1/`) and declare its native library or
+  XCFramework via `flutter_apple_plugin_library`, `flutter_apple_xcframework_import`, or
+  `flutter_plugin(native_deps = [...])` / `dart_code_asset` (paired with `exclude_plugins` or
+  `runner_provided_plugins` on `flutter_ios_app` when needed). See
+  [Plugin overlays](plugin-support.md#plugin-overlays) and
+  [Plugin overlays in the README](../README.md#plugin-overlays).
+- **Build a Rust library with Bazel (`rules_rust`).** When a pod's script runs `cargokit` / `cargo`
+  to compile a Rust crate, build the crate with `rust_shared_library` (or `cc_shared_library`) and
+  wire the library through `flutter_plugin(native_deps = [...])` in a `flutter.plugin_overlays`
+  overlay or directly in `flutter_application(native_deps = [...])`. See
+  [Bundled shared libraries (`native_deps`)](plugin-support.md#bundled-shared-libraries-native_deps),
+  [Native code from Bazel](../README.md#native-code-from-bazel), and
+  [issue #627](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/627).
+- **Use the package's Dart build hook (`hook/build.dart`).** When a package ships a Dart Native
+  Assets `hook/build.dart` instead of (or migrating away from) a CocoaPods script phase,
+  `rules_flutter` runs the hook through the Dart SDK's `hooks_runner` on macOS and the iOS
+  simulator and wraps its libraries into frameworks for `flutter_ios_app`. See
+  [Packages with build hooks](../README.md#packages-with-build-hooks),
+  [Build hook data and network access](plugin-support.md#build-hook-data-and-network-access-hook_data-hook_network),
+  and [issue #429](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/429).
+
 ## Limits
 
 `apple_model` is **iOS only** — **macOS hybrid is unsupported** (`macos/Podfile` is not supported). See
@@ -229,7 +262,8 @@ reason; pod-target refusals carry the tag `rdf-unsupported` and
 - **Podspec features:** `script_phases`, `on_demand_resources`, `prefix_header_file`, podspec `info_plist`
   entries (framework `Info.plist` is generated from `version` with CocoaPods' fixed keys, so pods with
   `features.info_plist` are refused), `prepare_command` on workspace `path:` or Flutter SDK pods, and
-  non-Swift/non-C-family source files.
+  non-Swift/non-C-family source files. (For `script_phases` and `prepare_command`, see
+  [Pods with scripts](#pods-with-scripts).)
 - **Vendored binaries:** vendored dynamic libraries (`vendored_libraries` / `.dylib`) and XCFrameworks that
   mix static and dynamic slices. (Vendored static libraries, static/dynamic frameworks, and single-linkage
   XCFrameworks are built.)

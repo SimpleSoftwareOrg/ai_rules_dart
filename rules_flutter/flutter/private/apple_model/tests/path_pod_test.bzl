@@ -3,8 +3,10 @@
 load("@bazel_skylib//lib:partial.bzl", "partial")
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("//flutter/private/apple_model:extension.bzl", "plan_pin")
+load("//flutter/private/apple_model:hub.bzl", "apple_model_error")
 load("//flutter/private/apple_model:path_pod.bzl", "disk_check", "path_pod_refusals")
-load("//flutter/private/apple_model:targets.bzl", "pod_refusals")
+load("//flutter/private/apple_model:store.bzl", "APPLE_MODEL_SCRIPTS_DOC_URL")
+load("//flutter/private/apple_model:targets.bzl", "pod_error_message", "pod_refusals")
 
 visibility(["//flutter/private/apple_model/..."])
 
@@ -113,14 +115,14 @@ def _info_plist_test_impl(ctx):
 
     # A podspec that adds Info.plist entries is refused by name, beside script phases (T72 section 4).
     asserts.equals(env, [
-        "its podspec has script phases",
+        "its podspec has script phases, which these rules do not run (see %s for overlays, Bazel-built libraries, or build hooks)" % APPLE_MODEL_SCRIPTS_DOC_URL,
         "its podspec adds entries to the Info.plist of its framework (info_plist), which these rules do not write",
     ], pod_refusals(_pod({"path": "app:x"}, features = {"info_plist": True, "script_phases": [{"name": "x"}]})))
 
     # A path pod's prepare_command: CocoaPods runs it in the plugin's directory; refused by name.
     asserts.equals(env, [], path_pod_refusals(_pod({"path": "app:x"})))
     asserts.equals(env, [
-        "its podspec has a prepare_command, which CocoaPods runs in the plugin's directory at every `pod install`; these rules do not run it in the workspace. Do what it does in the plugin's files and take it out of the podspec, then pin again",
+        "its podspec has a prepare_command, which CocoaPods runs in the plugin's directory at every `pod install`; these rules do not run it in the workspace. Do what it does in the plugin's files and take it out of the podspec, then pin again, or see %s" % APPLE_MODEL_SCRIPTS_DOC_URL,
     ], path_pod_refusals(_pod({"path": "app:x"}, features = {"prepare_command": "touch x"})))
     return unittest.end(env)
 
@@ -152,6 +154,24 @@ def _disk_check_matches_test_impl(ctx):
 
 _disk_check_matches_test = analysistest.make(_disk_check_matches_test_impl)
 
+def _script_phases_target_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    asserts.expect_failure(env, "apple_model: pod ScriptedPod of //:apple_model.json cannot be built by these rules:")
+    asserts.expect_failure(env, "its podspec has script phases")
+    asserts.expect_failure(env, APPLE_MODEL_SCRIPTS_DOC_URL)
+    return analysistest.end(env)
+
+_script_phases_target_test = analysistest.make(_script_phases_target_test_impl, expect_failure = True)
+
+def _prepare_command_target_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    asserts.expect_failure(env, "apple_model: pod PathPreparedPod of //:apple_model.json cannot be built by these rules:")
+    asserts.expect_failure(env, "its podspec has a prepare_command")
+    asserts.expect_failure(env, APPLE_MODEL_SCRIPTS_DOC_URL)
+    return analysistest.end(env)
+
+_prepare_command_target_test = analysistest.make(_prepare_command_target_test_impl, expect_failure = True)
+
 def path_pod_test_suite(name):
     """Declares the suite: one `small` test target per test.
 
@@ -174,3 +194,19 @@ def path_pod_test_suite(name):
     _disk_check_test(name = name + "_disk_check", size = "small", target_under_test = ":" + name + "_disk_fixture")
     _lines(name = name + "_disk_fixture_matches", lines = disk_check(listed | {"sources": ["Classes/Listed.m", "Classes/Added.m"]}, "fixture_plugin/ios", _PIN_COMMAND), tags = ["manual"])
     _disk_check_matches_test(name = name + "_disk_check_matches", size = "small", target_under_test = ":" + name + "_disk_fixture_matches")
+
+    scripted_pod = _pod({"path": "app:x"}, sources = ["Classes/Listed.m"], features = {"script_phases": [{"name": "Run script"}]})
+    apple_model_error(
+        name = name + "_scripted_fixture",
+        message = pod_error_message("ScriptedPod", "//:apple_model.json", pod_refusals(scripted_pod)),
+        tags = ["manual"],
+    )
+    _script_phases_target_test(name = name + "_script_phases_refusal", size = "small", target_under_test = ":" + name + "_scripted_fixture")
+
+    prepared_pod = _pod({"path": "app:x"}, sources = ["Classes/Listed.m"], features = {"prepare_command": "touch x"})
+    apple_model_error(
+        name = name + "_prepared_fixture",
+        message = pod_error_message("PathPreparedPod", "//:apple_model.json", path_pod_refusals(prepared_pod)),
+        tags = ["manual"],
+    )
+    _prepare_command_target_test(name = name + "_prepare_command_refusal", size = "small", target_under_test = ":" + name + "_prepared_fixture")
