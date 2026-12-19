@@ -553,6 +553,10 @@ Future<int> runSingleRequest(
   final SymlinkResolutionCache? previousSymlinkCache = _activeSymlinkCache;
   final requestSymlinkCache = SymlinkResolutionCache();
   _activeSymlinkCache = requestSymlinkCache;
+  final List<AnalysisContextCollectionImpl>? previousOpenedCollections =
+      _openedCollectionsInRequest;
+  final openedCollections = <AnalysisContextCollectionImpl>[];
+  _openedCollectionsInRequest = openedCollections;
   try {
     final args = [...rawArgs];
     try {
@@ -664,6 +668,10 @@ Future<int> runSingleRequest(
       timing: timing,
     );
   } finally {
+    for (final collection in openedCollections) {
+      _openedBundles[collection] = null;
+    }
+    _openedCollectionsInRequest = previousOpenedCollections;
     _inRequest = previousInRequest;
     _requestCwd = previousRequestCwd;
     requestSymlinkCache.clear();
@@ -1832,7 +1840,7 @@ typedef _SummaryOpened = ({
     paths: [...summaryPaths, sdkSummaryPath],
   );
   preReadSummariesOf[driver] = _withSdkBundle(driver, bundles, sdkSummaryPath);
-  _openedBundles[collection] = (request: _request, bundles: bundles);
+  _recordOpenedBundles(collection, bundles);
   if (fine) {
     // Building them loads every library, and the unused-inputs list tells
     // what a link used by what it loaded: so it is done apart.
@@ -2449,14 +2457,40 @@ Map<String, PackageBundleReader> _readSummaryBundles(
 final Expando<({int request, Map<String, PackageBundleReader> bundles})>
 _openedBundles = Expando('opened summary bundles');
 
+List<AnalysisContextCollectionImpl>? _openedCollectionsInRequest;
+
+void _recordOpenedBundles(
+  AnalysisContextCollectionImpl collection,
+  Map<String, PackageBundleReader> bundles,
+) {
+  _openedBundles[collection] = (request: _request, bundles: bundles);
+  _openedCollectionsInRequest?.add(collection);
+}
+
 Map<String, PackageBundleReader>? _bundlesForRequest(
   AnalysisContextCollectionImpl collection,
-) => switch (_openedBundles[collection]) {
-  (:final int request, :final Map<String, PackageBundleReader> bundles)
-      when request == _request =>
-    bundles,
-  _ => null,
-};
+) {
+  final ({int request, Map<String, PackageBundleReader> bundles})? opened =
+      _openedBundles[collection];
+  _openedBundles[collection] = null;
+  return switch (opened) {
+    (:final int request, :final Map<String, PackageBundleReader> bundles)
+        when request == _request =>
+      bundles,
+    _ => null,
+  };
+}
+
+/// Whether [session] still retains pre-read summary bundles in [_openedBundles].
+// Invoked by `analysis_session_test.dart` to verify kept sessions drop
+// `_openedBundles` entries before the opening request finishes.
+// ignore: unreachable_from_main
+bool sessionHasOpenedBundlesForTesting(AnalysisSession session) =>
+    switch (session) {
+      final _AnalyzeSession s => _openedBundles[s.opened.collection] != null,
+      final _SummarySession s => _openedBundles[s.opened.collection] != null,
+      _ => false,
+    };
 
 /// [bundles] and the SDK summary [driver]'s SDK read, at [sdkSummaryPath].
 Map<String, PackageBundleReader> _withSdkBundle(
@@ -3771,7 +3805,7 @@ AnalysisContextCollectionImpl _openAnalyzeCollection({
     boundedProvider.pathContext,
     bundles: bundles,
   );
-  _openedBundles[collection] = (request: _request, bundles: bundles);
+  _recordOpenedBundles(collection, bundles);
   for (final DriverBasedAnalysisContext context in collection.contexts) {
     summariesOf[context.driver] = (
       provider: boundedProvider,
