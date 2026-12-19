@@ -170,13 +170,15 @@ def swiftpm_resource_plan(package_name, target_name, root, resources, listing, d
                 dest = _lproj_suffix(parts) or (localization + ".lproj/" + parts[-1] if localization else parts[-1])
                 if localization and not _lproj_suffix(parts) and not plain_only:
                     plain_only = "resource {path} is localized to {lang}, which rules_apple's bundle cannot place for a file outside an `<lang>.lproj` directory".format(path = repr(resource["path"]), lang = repr(localization))
-            else:
+            elif rule == "copy":
                 if not plain_only:
                     plain_only = "resource {path} is `copy`, which keeps its directory layout, and rules_apple's bundle flattens it".format(path = repr(resource["path"]))
 
                 # `copy`: a directory keeps its name, a file is put at the root.
                 below = file[len(top) + 1:] if file != top else ""
                 dest = _basename(top) + "/" + below if below else _basename(top)
+            else:
+                return _refuse("resource {path} has unsupported rule {rule}".format(path = repr(resource["path"]), rule = repr(rule)))
             if dest == "Info.plist":
                 return _refuse("resource {path} would replace the bundle's Info.plist".format(path = repr(resource["path"])))
 
@@ -243,8 +245,14 @@ def _swift_accessor(bundle):
         "    static let module: Bundle = {",
         "        let name = {bundle}".replace("{bundle}", "\"" + bundle + "\""),
         "        let candidates = [",
+        "            // App bundle resources (Contents/Resources on macOS, bundle root on iOS).",
         "            Bundle.main.resourceURL,",
+        "            // Framework or test bundle containing this static library when Bundle.main is the test runner.",
         "            Bundle(for: SwiftPMBundleFinder.self).resourceURL,",
+        "            // Next to the executable or test bundle (CLI tools and macOS test binaries).",
+        "            Bundle.main.executableURL?.deletingLastPathComponent(),",
+        "            Bundle(for: SwiftPMBundleFinder.self).bundleURL.deletingLastPathComponent(),",
+        "            Bundle(for: SwiftPMBundleFinder.self).bundleURL,",
         "            Bundle.main.bundleURL,",
         "        ]",
         "        for candidate in candidates {",
@@ -278,17 +286,32 @@ def _clang_accessor_header(function):
     ])
 
 def _clang_accessor_source(function, header, bundle):
+    finder = function + "_SwiftPMBundleFinder"
     return "\n".join([
         "#import \"{header}\"".replace("{header}", header),
+        "",
+        "@interface {finder} : NSObject".replace("{finder}", finder),
+        "@end",
+        "@implementation {finder}".replace("{finder}", finder),
+        "@end",
         "",
         "NSBundle* {function}(void) {".replace("{function}", function),
         "    static NSBundle *found = nil;",
         "    static dispatch_once_t once;",
         "    dispatch_once(&once, ^{",
-        "        NSURL *candidates[] = {[NSBundle mainBundle].resourceURL, [NSBundle mainBundle].bundleURL};",
-        "        for (NSUInteger i = 0; i < 2; i++) {",
+        "        NSBundle *selfBundle = [NSBundle bundleForClass:[{finder} class]];".replace("{finder}", finder),
+        "        NSURL *candidates[] = {",
+        "            [NSBundle mainBundle].resourceURL,",
+        "            selfBundle.resourceURL,",
+        "            [NSBundle mainBundle].executableURL.URLByDeletingLastPathComponent,",
+        "            selfBundle.bundleURL.URLByDeletingLastPathComponent,",
+        "            selfBundle.bundleURL,",
+        "            [NSBundle mainBundle].bundleURL,",
+        "        ];",
+        "        for (NSUInteger i = 0; i < sizeof(candidates) / sizeof(candidates[0]); i++) {",
         "            if (candidates[i] == nil) continue;",
-        "            NSBundle *bundle = [NSBundle bundleWithURL:[candidates[i] URLByAppendingPathComponent:@\"{bundle}\"]];".replace("{bundle}", bundle),
+        "            NSURL *bundleURL = [candidates[i] URLByAppendingPathComponent:@\"{bundle}\"];".replace("{bundle}", bundle),
+        "            NSBundle *bundle = bundleURL ? [NSBundle bundleWithURL:bundleURL] : nil;",
         "            if (bundle) { found = bundle; break; }",
         "        }",
         "    });",
@@ -345,7 +368,7 @@ def _embed_cmd(kind, embeds):
         lines.append("echo '}'")
     return "( " + "; ".join(lines) + " ) > $@"
 
-def swiftpm_resource_contribution(target_name, kind, root, plan):
+def swiftpm_resource_contribution(target_name, kind, root, plan, target_suffix = "", platform = "auto"):
     """The files, labels and BUILD text one target's resources add to its library.
 
     Args:
@@ -353,6 +376,9 @@ def swiftpm_resource_contribution(target_name, kind, root, plan):
         kind: `swift` or `clang`.
         root: The target's directory, relative to the package root.
         plan: What `swiftpm_resource_plan` returned (ok).
+        target_suffix: Optional suffix appended to generated Bazel target names
+            (e.g., `"_macos"` when a spoke emits separate iOS and macOS own bundles).
+        platform: Layout platform (`"auto"`, `"ios"`, or `"macos"`) for `swiftpm_resource_bundle`.
 
     Returns:
         `struct(srcs, private_hdrs, includes, copts, data, files, blocks, loads)`: sources to add to the
@@ -367,55 +393,58 @@ def swiftpm_resource_contribution(target_name, kind, root, plan):
     files = {}
     blocks = []
     loads = []
+    stem = target_name + target_suffix
     if plan.bundle:
         bundle = plan.bundle
         if kind == "swift":
-            path = swiftpm_join_path(root, target_name + "_resource_bundle_accessor.swift")
+            path = swiftpm_join_path(root, stem + "_resource_bundle_accessor.swift")
             files[path] = _swift_accessor(bundle)
             srcs.append(path)
         else:
             # The accessor lives in a directory of its own, the only include directory this adds, so a
             # dependent does not see the target's private headers.
-            private = swiftpm_join_path(root, "_swiftpm_resources")
-            accessor = swiftpm_clang_accessor(target_name, bundle, private)
+            private = swiftpm_join_path(root, "_swiftpm_resources" + target_suffix)
+            accessor = swiftpm_clang_accessor(stem, bundle, private)
             files.update(accessor.files)
             srcs.append(accessor.src)
             hdrs.append(accessor.hdr)
             includes.append(private)
             copts += ["-include", accessor.header]
         if plan.compiled:
-            plist = swiftpm_join_path(root, target_name + "_resource_bundle_Info.plist")
+            plist = swiftpm_join_path(root, stem + "_resource_bundle_Info.plist")
             files[plist] = plan.info
             blocks.append("apple_resource_bundle(\n    name = {name},\n    bundle_id = {identifier},\n    bundle_name = {bundle},\n    infoplists = [{plist}],\n    resources = [{files}],\n    tags = [\"manual\"],\n)".format(
-                name = repr(target_name + "_bundle"),
+                name = repr(stem + "_bundle"),
                 identifier = repr("swiftpm." + _c99(bundle[:-len(".bundle")]).replace("_", "-")),
                 bundle = repr(bundle[:-len(".bundle")]),
                 plist = repr(plist),
                 files = ", ".join([repr(e.src) for e in plan.entries]),
             ))
-            data.append(":" + target_name + "_bundle")
+            data.append(":" + stem + "_bundle")
             loads.append("load(\"@rules_apple//apple:resources.bzl\", \"apple_resource_bundle\")")
         else:
-            blocks.append("swiftpm_resource_bundle(\n    name = {name},\n    bundle = {bundle},\n    files = [{files}],\n    dests = [{dests}],\n    info = {info},\n    tags = [\"manual\"],\n)".format(
-                name = repr(target_name + "_resources"),
+            platform_line = "\n    platform = {platform},".format(platform = repr(platform)) if platform != "auto" else ""
+            blocks.append("swiftpm_resource_bundle(\n    name = {name},\n    bundle = {bundle},\n    files = [{files}],\n    dests = [{dests}],\n    info = {info},{platform_line}\n    tags = [\"manual\"],\n)".format(
+                name = repr(stem + "_resources"),
                 bundle = repr(bundle),
                 files = ", ".join([repr(e.src) for e in plan.entries]),
                 dests = ", ".join([repr(e.dest) for e in plan.entries]),
                 info = repr(plan.info),
+                platform_line = platform_line,
             ))
             blocks.append("apple_bundle_import(\n    name = {name},\n    bundle_imports = [{resources}],\n    tags = [\"manual\"],\n)".format(
-                name = repr(target_name + "_bundle"),
-                resources = repr(":" + target_name + "_resources"),
+                name = repr(stem + "_bundle"),
+                resources = repr(":" + stem + "_resources"),
             ))
-            data.append(":" + target_name + "_bundle")
+            data.append(":" + stem + "_bundle")
             loads += [
                 "load(\"@rules_apple//apple:resources.bzl\", \"apple_bundle_import\")",
                 "load(\"@rules_flutter//flutter/private:swiftpm_resource_bundle.bzl\", \"swiftpm_resource_bundle\")",
             ]
     if plan.embeds:
-        out = target_name + "_embedded_resources." + ("swift" if kind == "swift" else "c")
+        out = stem + "_embedded_resources." + ("swift" if kind == "swift" else "c")
         blocks.append("genrule(\n    name = {name},\n    srcs = [{srcs}],\n    outs = [{out}],\n    cmd = {cmd},\n    tags = [\"manual\"],\n)".format(
-            name = repr(target_name + "_embedded_resources"),
+            name = repr(stem + "_embedded_resources"),
             srcs = ", ".join([repr(e.src) for e in plan.embeds]),
             out = repr(out),
             cmd = repr(_embed_cmd(kind, plan.embeds)),
