@@ -4,6 +4,8 @@ commands:
   # lists every action the aspect runs.
   - name: aspect_no_kernel_or_app
     run: bazel build --aspects=@rules_dart//dart:ide.bzl%dart_ide_files --output_groups=dart_ide_packages,dart_ide_generated --build_event_json_file=.bep_events.json --execution_log_json_file=.exec_log.json //...
+  - name: check_bep_test
+    run: bazel run @rules_dart//dart -- tools/check_bep_test.dart
   - name: verify_bep_no_kernel_or_app
     run: bazel run @rules_dart//dart -- tools/check_bep.dart --events=.bep_events.json --exec-log=.exec_log.json
   - name: analyze_fails_before_ide

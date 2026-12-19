@@ -81,12 +81,26 @@ void main(List<String> args) {
       exit(1);
     }
   }
-  final ran = <String, int>{};
-  final denied = <String>[];
-  for (final Map<String, Object?> spawn in _jsonStream(
+  final List<String> problems = execLogProblems(
     File(execLogPath).readAsStringSync(),
-  )) {
-    final mnemonic = spawn['mnemonic'] as String? ?? '';
+  );
+  if (problems.isNotEmpty) {
+    stderr.writeln(problems.join('\n'));
+    exit(1);
+  }
+}
+
+/// The problems of the execution log [text] of a cold IDE aspect build: no
+/// spawn at all (a cached build proves nothing), no kernel action in the exec
+/// configuration (the build_runner's builders compile there, so a rename of
+/// the kernel mnemonics would otherwise pass unseen), or a kernel, analysis or
+/// app action outside it.
+List<String> execLogProblems(String text) {
+  final ran = <String, int>{};
+  var execKernels = 0;
+  final denied = <String>[];
+  for (final Map<String, Object?> spawn in _jsonStream(text)) {
+    final String mnemonic = spawn['mnemonic'] as String? ?? '';
     ran[mnemonic] = (ran[mnemonic] ?? 0) + 1;
     if (!_kernelOrApp(mnemonic)) continue;
     final outputs = <String>[
@@ -94,21 +108,25 @@ void main(List<String> args) {
           in (spawn['listedOutputs'] as List<Object?>?) ?? const <Object?>[])
         o! as String,
     ];
-    if (outputs.every(_inExecConfiguration)) continue;
+    if (outputs.every(_inExecConfiguration)) {
+      if (mnemonic.startsWith('DartKernel')) execKernels++;
+      continue;
+    }
     denied.add('$mnemonic of ${spawn['targetLabel']}: ${outputs.first}');
   }
   stdout.writeln('check_bep: spawns=$ran');
-  if (ran.isEmpty) {
-    stderr.writeln('Expected a cold build: the execution log lists no spawn.');
-    exit(1);
-  }
-  if (denied.isNotEmpty) {
-    stderr.writeln(
+  const renamed =
+      'Expected the DartKernel actions of the build_runner builders (exec '
+      'configuration); none ran, so the mnemonics this check knows may be '
+      'out of date.';
+  final outside =
       'Unexpected kernel/app action outside the exec configuration:\n'
-      '${denied.join('\n')}',
-    );
-    exit(1);
-  }
+      '${denied.join('\n')}';
+  return <String>[
+    if (ran.isEmpty) 'Expected a cold build: the execution log lists no spawn.',
+    if (ran.isNotEmpty && execKernels == 0) renamed,
+    if (denied.isNotEmpty) outside,
+  ];
 }
 
 /// The mnemonics of rules_dart's kernel, analysis and app actions:
