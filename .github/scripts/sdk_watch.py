@@ -23,6 +23,7 @@ import re
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -30,9 +31,9 @@ FLUTTER_RELEASES_URL = "https://storage.googleapis.com/flutter_infra_release/rel
 DART_STABLE_URL = "https://storage.googleapis.com/dart-archive/channels/stable/release/latest/VERSION"
 DART_BETA_URL = "https://storage.googleapis.com/dart-archive/channels/beta/release/latest/VERSION"
 
-STRICT_VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
-BETA_VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.]+)?$")
-DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:T[0-9:.]+Z?)?$")
+STRICT_VERSION_RE = re.compile(r"^([0-9]+)\.([0-9]+)\.([0-9]+)$")
+BETA_VERSION_RE = re.compile(r"^([0-9]+)\.([0-9]+)\.([0-9]+)(?:-[0-9A-Za-z.]+)?$")
+DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}(?:T[0-9:.]+Z?)?$")
 
 # Minor lines held on purpose (see rules_flutter/docs/CHORES.md).
 # 3.44 is held at 3.44.8 on the owner's word (2026-12-09).
@@ -384,7 +385,10 @@ def format_summary(
 
 
 def fetch_json(url: str) -> object:
-    """Fetches JSON over HTTPS cleanly; fails closed on network or JSON errors."""
+    """Fetches JSON over HTTPS cleanly; fails closed on invalid schemes, network, or JSON errors."""
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme != "https" or not parsed.netloc:
+        raise ValueError(f"Refusing non-HTTPS URL: {url!r}")
     req = urllib.request.Request(url, headers={"User-Agent": "ai_rules_dart-sdk-watch/1.0"})
     try:
         with urllib.request.urlopen(req, timeout=_DEFAULT_TIMEOUT_SECS) as resp:
@@ -395,10 +399,10 @@ def fetch_json(url: str) -> object:
         raise RuntimeError(f"Failed fetching {url}: {exc}") from exc
 
 
-def list_existing_issue_titles(repo: str, prefixes: tuple[str, ...]) -> set[str]:
-    """Queries open and closed issues matching any prefix so titles are never duplicated."""
+def list_existing_issue_titles(repo: str, candidate_titles: list[str] | tuple[str, ...]) -> set[str]:
+    """Queries open and closed issues per exact candidate title so historical issues never truncate dedup."""
     titles: set[str] = set()
-    for prefix in prefixes:
+    for candidate in dict.fromkeys(candidate_titles):
         proc = subprocess.run(
             [
                 "gh",
@@ -409,9 +413,9 @@ def list_existing_issue_titles(repo: str, prefixes: tuple[str, ...]) -> set[str]
                 "--state",
                 "all",
                 "--search",
-                f"{prefix} in:title",
+                f'"{candidate}" in:title',
                 "--limit",
-                "200",
+                "50",
                 "--json",
                 "title",
             ],
@@ -468,9 +472,9 @@ def run_watch(
     if create_issues_flag and missing:
         if not gh_repo:
             raise RuntimeError("REPO must be set when --create-issues is enabled")
-        existing = list_existing_issue_titles(gh_repo, ("Add Flutter ", "Add Dart "))
-        for cand in missing:
-            title = issue_title(cand)
+        candidate_titles = [issue_title(cand) for cand in missing]
+        existing = list_existing_issue_titles(gh_repo, candidate_titles)
+        for cand, title in zip(missing, candidate_titles):
             if title in existing:
                 skipped.append(title)
                 continue

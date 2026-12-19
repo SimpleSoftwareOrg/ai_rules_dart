@@ -211,8 +211,31 @@ class SdkWatchTests(unittest.TestCase):
                 )
             self.assertEqual(["Add Flutter 3.51.0"], created)
             self.assertEqual(["Add Flutter 3.50.4", "Add Dart 3.15.0"], skipped)
+            list_searches = [c[c.index("--search") + 1] for c in calls if c[:3] == ["gh", "issue", "list"]]
+            self.assertEqual(
+                [
+                    '"Add Flutter 3.50.4" in:title',
+                    '"Add Flutter 3.51.0" in:title',
+                    '"Add Dart 3.15.0" in:title',
+                ],
+                list_searches,
+            )
             create_cmds = [c for c in calls if c[:3] == ["gh", "issue", "create"]]
             self.assertEqual(1, len(create_cmds))
+
+    def test_rejects_unicode_digits_and_non_https_urls(self) -> None:
+        self.assertIsNone(sdk_watch.parse_strict_version("٣.٥٠.٤"))
+        self.assertIsNone(sdk_watch.parse_beta_version("٣.٥٠.٤-0.1.pre"))
+        self.assertEqual("unknown", sdk_watch.sanitize_date("٢٠٢٦-١٢-١٩"))
+        with mock.patch("urllib.request.urlopen") as urlopen_mock:
+            for bad_url in (
+                "http://storage.googleapis.com/dart-archive/VERSION",
+                "file:///etc/passwd",
+                "https:///missing-host",
+            ):
+                with self.assertRaises(ValueError):
+                    sdk_watch.fetch_json(bad_url)
+            urlopen_mock.assert_not_called()
 
     def test_fetch_error_exits_nonzero_and_creates_no_issue(self) -> None:
         with mock.patch("urllib.request.urlopen", side_effect=urllib.error.URLError("offline")), mock.patch(
