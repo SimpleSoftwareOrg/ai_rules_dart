@@ -63,6 +63,7 @@ Two tiers of API:
 
 - [`apple_model`](#apple_model)
 - [`flutter_apple_plugins_aggregator`](#flutter_apple_plugins_aggregator)
+- [`flutter_bundle_info`](#flutter_bundle_info)
 - [`flutter_ios_framework`](#flutter_ios_framework)
 - [`flutter_ios_simulator_debug_app`](#flutter_ios_simulator_debug_app)
 - [`flutter_ios_store_check_test`](#flutter_ios_store_check_test)
@@ -108,6 +109,10 @@ Merges transitive Apple plugin libraries from a flutter_application into a singl
 | `platform` | `STRING` | Yes | — | Target platform: 'macos' or 'ios'. |
 | `exclude_plugins` | `STRING_LIST` | No | `[]` | Pub package names of plugins excluded from the app: their Apple plugin libraries are left out, so nothing builds or links them. A name with no Apple plugin library in the application is no error. |
 | `runner_provided_plugins` | `STRING_LIST` | No | `[]` | Pub package names of plugins whose native code the runner provides itself (from its own CocoaPods, for example): their Apple plugin libraries are left out, so nothing builds or links them. The registrant still registers them. A name that is no Apple plugin library of the application is an error. |
+
+## `flutter_bundle_info`
+
+*Rule* — Re-exported from [`@rules_flutter//flutter:defs.bzl`](defs.md#flutter_bundle_info).
 
 ## `flutter_ios_framework`
 

@@ -63,6 +63,7 @@ Two tiers of API:
 ## Contents
 
 - [`flutter_apple_plugins_aggregator`](#flutter_apple_plugins_aggregator)
+- [`flutter_bundle_info`](#flutter_bundle_info)
 - [`flutter_apple_plugin_library`](#flutter_apple_plugin_library)
 - [`flutter_apple_plugin_objc_library`](#flutter_apple_plugin_objc_library)
 - [`flutter_apple_plugin_objc_settings`](#flutter_apple_plugin_objc_settings)
@@ -83,6 +84,10 @@ Two tiers of API:
 ## `flutter_apple_plugins_aggregator`
 
 *Rule* — Re-exported from [`@rules_flutter//flutter:ios.bzl`](ios.md#flutter_apple_plugins_aggregator).
+
+## `flutter_bundle_info`
+
+*Rule* — Re-exported from [`@rules_flutter//flutter:defs.bzl`](defs.md#flutter_bundle_info).
 
 ## `flutter_apple_plugin_library`
 

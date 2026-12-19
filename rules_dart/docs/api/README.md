@@ -14,6 +14,7 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_dart/`.
 | [`@rules_dart//dart:analyze.bzl`](analyze.md) | The `dart_analyze` aspect: `dart analyze` and `dart format` for every Dart target a test run names. |
 | [`@rules_dart//dart:defs.bzl`](defs.md) | Rules for building, testing, and analyzing Dart code. |
 | [`@rules_dart//dart:extensions.bzl`](extensions.md) | Extensions for bzlmod. |
+| [`@rules_dart//dart:ide.bzl`](ide.md) | Public aspect for IDE package config and generated Dart file discovery. |
 | [`@rules_dart//dart:providers.bzl`](providers.md) | Providers for Dart rules. |
 | [`@rules_dart//dart:repositories.bzl`](repositories.md) | Declare runtime dependencies |
 | [`@rules_dart//dart:toolchain.bzl`](toolchain.md) | This module implements the Dart SDK toolchain rule. |
@@ -93,6 +94,7 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_dart/`.
 | [`dart_cross_repositories`](repositories.md#dart_cross_repositories) | repository rule | `@rules_dart//dart:repositories.bzl` | Fetch the cross-compilation SDK artifacts (gen_snapshot and dartaotruntime) for a given version, host platform, and target platform |
 | [`dart_fix`](defs.md#dart_fix) | executable rule | `@rules_dart//dart:defs.bzl` | Applies `dart fix` to a Dart target's own sources, under the options `@rules_dart//dart:analysis_config` names. |
 | [`dart_format`](defs.md#dart_format) | executable rule | `@rules_dart//dart:defs.bzl` | Formats Dart files in the workspace under `bazel run`, each with the settings of the nearest `analysis_options.yaml` that `@rules_dart//dart:analysis_config` lists — the ones the `dart_analyze` aspect's format check applies. |
+| [`dart_ide_files`](ide.md#dart_ide_files) | aspect | `@rules_dart//dart:ide.bzl` | Collects Dart package roots and generated Dart files for IDE configuration. |
 | [`dart_info`](utils.md#dart_info) | function | `@rules_dart//dart:utils.bzl` | Builds a `DartInfo` for a library, merging its dependencies' closures. |
 | [`dart_info_multi`](utils.md#dart_info_multi) | function | `@rules_dart//dart:utils.bzl` | Builds a `DartInfo` for a library that owns several packages at once. |
 | [`dart_info_no_package`](utils.md#dart_info_no_package) | function | `@rules_dart//dart:utils.bzl` | Builds a `DartInfo` for a target that contributes no Dart package. |

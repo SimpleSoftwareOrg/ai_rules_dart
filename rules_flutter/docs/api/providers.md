@@ -8,6 +8,7 @@ Providers for Flutter rules.
 
 - [`FlutterApplePluginInfo`](#flutterappleplugininfo)
 - [`FlutterApplicationInfo`](#flutterapplicationinfo)
+- [`FlutterBundleInfo`](#flutterbundleinfo)
 - [`FlutterDataAssetInfo`](#flutterdataassetinfo)
 - [`FlutterInfo`](#flutterinfo)
 - [`FlutterLinuxPluginInfo`](#flutterlinuxplugininfo)
@@ -87,6 +88,33 @@ Outputs of the Flutter application compilation pipeline.
 | `linux_plugin_libraries` | Unstable. Only the rules' own macros read it, and its shape may change in any release. depset[struct]: Aggregated Linux plugin source bundles, same shape as `FlutterInfo.linux_plugin_libraries`. The Linux runner folds these into its compile. |
 | `windows_plugin_libraries` | Unstable. Only the rules' own macros read it, and its shape may change in any release. depset[struct]: Aggregated Windows plugin source bundles, same shape as `FlutterInfo.windows_plugin_libraries`. The Windows runner folds these into its compile. |
 | `minimum_os_version` | str or None: Explicit minimum Apple OS deployment target passed to `flutter_application`, or None when unset. Default None. |
+
+## `FlutterBundleInfo`
+
+*Provider* · **Experimental**
+
+```starlark
+load("@rules_flutter//flutter:providers.bzl", "FlutterBundleInfo")
+```
+
+Experimental. Uniform metadata for a packaged Flutter application or library archive. Its fields may still change until the first rule that reads it (the distribution target, #551) settles them.
+
+Returned by the platform bundle and packaging rules for Linux (`flutter_linux_bundle`, `flutter_linux_app`), Windows (`flutter_windows_bundle`, `flutter_windows_app`), Web (`flutter_web_bundle`, `flutter_web_app`), and Android (`flutter_android_app` APK / per-ABI APK / AAB targets and `flutter_android_aar`). For iOS and macOS (`flutter_ios_app`, `flutter_macos_app`, `ios_application`, `macos_application`), pass the app target to `flutter_bundle_info(name, app)` to adapt `AppleBundleInfo` into `FlutterBundleInfo`.
+
+### Fields
+
+| Field | Description |
+| --- | --- |
+| `platform` | str: Target platform (`"android"`, `"ios"`, `"macos"`, `"linux"`, `"windows"`, or `"web"`). |
+| `mode` | str: Flutter's build mode (`"debug"`, `"profile"`, or `"release"`), matching `FlutterApplicationInfo.mode`. |
+| `bundle` | File: Packaged artifact (directory tree artifact for Linux/Windows/Web, `.apk`/`.aab`/`.aar` for Android, or Apple archive `.ipa`/`.zip`). |
+| `executable_path` | str or None: Path of the main executable relative to `bundle`, or `None` when not applicable (Android, Web). |
+| `app_name` | str or None: Application display/binary name, or `None` when unset. |
+| `application_id` | str or None: Platform application or bundle identifier (`application_id` / `android_package` on Android, `bundle_id` on iOS/macOS, `gtk_app_id` on Linux), or `None` when unset. |
+| `build_name` | str or File or None: Resolved version name string when known at analysis time (flag or attribute), `FlutterApplicationInfo.version_file` (`File`, JSON `{"build_name": ..., "build_number": ...}`) when version resolution defers to an action, or `None` when unknown. |
+| `build_number` | str or File or None: Resolved build number string when known at analysis time (flag or attribute), `FlutterApplicationInfo.version_file` (`File`) when version resolution defers to an action, or `None` when unknown. |
+| `symbols` | depset[File]: Debug symbol files or `.dSYM` bundles for this packaged artifact, empty when none. |
+| `application` | FlutterApplicationInfo or None: Underlying `FlutterApplicationInfo` provider from the compiled application, or `None` when none exists (e.g. `flutter_web_bundle` or a bare Apple target). |
 
 ## `FlutterDataAssetInfo`
 
@@ -194,7 +222,7 @@ Lazy-fetched fields (`gen_snapshot`, `platform_kernel_dill_product`, `const_find
 | Field | Description |
 | --- | --- |
 | `version` | str: The Flutter SDK version string (e.g. `3.47.7`). |
-| `line` | struct: What this SDK's release line does differently, the entry of `FLUTTER_SDK_LINES` in `//flutter/private:sdk_lines.bzl` its version selects (`icon_tree_shaker`, `ddc_dart_sdk_js`, `assets_tool_api`, `test_bundle_native_assets_manifest`, `android_gradle_plugin`). |
+| `line` | struct: What this SDK's release line does differently, the entry of `FLUTTER_SDK_LINES` in `//flutter/private:sdk_lines.bzl` its version selects (`icon_tree_shaker`, `ddc_dart_sdk_js`, `assets_tool_api`, `test_bundle_native_assets_manifest`, `test_snapshot_flag_form`, `android_gradle_plugin`). |
 | `engine_revision` | str: The engine commit hash. |
 | `version_defines` | list[str]: The `KEY=VALUE` defines `flutter build` adds to every compile from its SDK, which `FlutterVersion` reads: `FLUTTER_VERSION`, `FLUTTER_CHANNEL`, `FLUTTER_GIT_URL`, `FLUTTER_FRAMEWORK_REVISION`, `FLUTTER_ENGINE_REVISION` and `FLUTTER_DART_VERSION`; one the toolchain does not know is left out. Every Flutter compile of the rules carries them. |
 | `dart` | File: Deprecated, removed in 2.0.0. The `dart` executable from the Flutter-bundled Dart SDK. Use for actions paired with `dart_vm_files`, `dart_pub_files`, `dart2wasm_files`, or `dart2js_files`; use `resolve_exec_dart(ctx)` for actions paired with `@rules_dart//dart:exec_tools_toolchain_type`. |
@@ -203,6 +231,7 @@ Lazy-fetched fields (`gen_snapshot`, `platform_kernel_dill_product`, `const_find
 | `dart_sdk_version` | str or None: the version of the Flutter-bundled Dart SDK, from its `dart_toolchain`; None when the toolchain names none. |
 | `assets_tool` | FlutterAssetsToolInfo or None: the asset tool of this release, which runs the Flutter tool's own asset, licence, web bootstrap and gen-l10n code (`snapshot`, run by `dartaotruntime`), and the source files it reads. None when the toolchain names none. |
 | `gen_snapshot` | File or None: The `gen_snapshot` AOT compiler binary (resolved via `@rules_flutter//flutter:aot_toolchain_type` and `resolve_flutter_sdk_info`). |
+| `host_gen_snapshot` | File or None: The host `gen_snapshot` binary (`host-tools/gen_snapshot`) matching `flutter_tester`, used to compile the `flutter_test` framework snapshot regardless of `--compilation_mode`. |
 | `flutter_tester` | File or None: The `flutter_tester` binary — a headless Flutter engine used to run widget tests (`flutter_test` rule). None if the host SDK doesn't include it (e.g. cross-compilation targets). |
 | `frontend_server` | File: The `frontend_server_aot.dart.snapshot` for kernel compilation. |
 | `platform_kernel_dill` | File: `platform_strong.dill` — the debug platform kernel. |

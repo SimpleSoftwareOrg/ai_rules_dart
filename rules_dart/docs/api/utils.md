@@ -1590,7 +1590,7 @@ leaves out for the target, and why.
 ```starlark
 load("@rules_dart//dart:utils.bzl", "kernel_module_inputs")
 
-kernel_module_inputs(sources, packages, dep_kmods, extra_inputs = None, dep_library_digests = ())
+kernel_module_inputs(sources, packages, dep_kmods, extra_inputs = None, dep_library_digests = (), list_closure = False)
 ```
 
 What a module compile reads: its own sources and its closure.
@@ -1604,6 +1604,7 @@ What a module compile reads: its own sources and its closure.
 | `dep_kmods` | Yes | — | Postorder depset of the outline directories of the modules it compiles against. |
 | `extra_inputs` | No | `None` | A depset of files the compile may read beyond `sources`, such as the closure's cross-package sources, which an entry module compiles from source when it reaches one. None for a library. |
 | `dep_library_digests` | No | `()` | The `DartKernelInfo.library_digests` of each direct dependency that has them. They become inputs, and the unused-inputs list names the outline of such a dependency, with the digest of each library of it the compile did not use: an edit to the outline of one of its libraries reruns only the dependants that use that library. Only for a compile that writes an unused-inputs list. |
+| `list_closure` | No | `False` | Whether `dep_kmods` and the closure's package records reach the compile in a file that its unused-inputs list names, in place of arguments, so a package joining the closure below does not rerun it. Only where the action's arguments state everything else that decides the module's own sources. |
 
 ### Returns
 

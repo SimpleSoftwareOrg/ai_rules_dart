@@ -50,6 +50,7 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_flutter/`.
 | `@rules_flutter//flutter:share_flavour_modules` | `bool_flag` | `True` | stable |
 | `@rules_flutter//flutter:swiftpm_swift_version_check` | `string_flag` | `"warn"` | stable |
 | `@rules_flutter//flutter:test_assets` | `label_flag` | `"//flutter/private:no_test_assets"` | stable |
+| `@rules_flutter//flutter:test_snapshot` | `bool_flag` | `True` | stable |
 
 ## Symbols
 
@@ -58,6 +59,7 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_flutter/`.
 | [`FlutterAndroidDebugKeyInfo`](android.md#flutterandroiddebugkeyinfo) | provider | `@rules_flutter//flutter:android.bzl` | The key that signs an Android debug build: a key store with the alias and passwords of its key. |
 | [`FlutterApplePluginInfo`](providers.md#flutterappleplugininfo) | provider | `@rules_flutter//flutter:providers.bzl` | Carries Apple plugin Swift/ObjC sources, headers, modulemap, and target platform ('ios' or 'macos'). |
 | [`FlutterApplicationInfo`](providers.md#flutterapplicationinfo) | provider | `@rules_flutter//flutter:providers.bzl` | Outputs of the Flutter application compilation pipeline. |
+| [`FlutterBundleInfo`](providers.md#flutterbundleinfo) | provider (experimental) | `@rules_flutter//flutter:providers.bzl` | Uniform metadata for a packaged Flutter application or library archive. |
 | [`FlutterDataAssetInfo`](providers.md#flutterdataassetinfo) | provider | `@rules_flutter//flutter:providers.bzl` | A single Native Assets `DataAsset`: one a link hook emitted. |
 | [`FlutterInfo`](providers.md#flutterinfo) | provider | `@rules_flutter//flutter:providers.bzl` | The channels a Flutter library contributes to its consumers. |
 | [`FlutterKernelModuleInfo`](utils.md#flutterkernelmoduleinfo) | provider | `@rules_flutter//flutter:utils.bzl` | Modular Flutter kernel info for a DartInfo target. |
@@ -89,6 +91,7 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_flutter/`.
 | [`flutter_apple_plugins_aggregator`](ios.md#flutter_apple_plugins_aggregator) | rule | `@rules_flutter//flutter:ios.bzl` | Merges transitive Apple plugin libraries from a flutter_application into a single CcInfo + SwiftInfo target the runner can depend on. |
 | [`flutter_apple_xcframework_import`](ios.md#flutter_apple_xcframework_import) | function | `@rules_flutter//flutter:ios.bzl` | Import one prebuilt `.xcframework` or plain `.framework`. |
 | [`flutter_application`](defs.md#flutter_application) | macro | `@rules_flutter//flutter:defs.bzl` | Compiles a Flutter application with stable package: URIs for hot reload. |
+| [`flutter_bundle_info`](defs.md#flutter_bundle_info) | rule (experimental) | `@rules_flutter//flutter:defs.bzl` | Adapts an iOS or macOS `rules_apple` bundle (`flutter_ios_app`, `flutter_macos_app`, `ios_application`, `macos_application`) to provide `FlutterBundleInfo`. |
 | [`flutter_data_asset`](native_assets.md#flutter_data_asset) | rule | `@rules_flutter//flutter:native_assets.bzl` | Captures a Native Assets `DataAsset` declaration. |
 | [`flutter_desktop_engine_toolchain`](toolchain.md#flutter_desktop_engine_toolchain) | rule | `@rules_flutter//flutter:toolchain.bzl` | Lazy sub-toolchain providing the desktop Flutter engine and Linux sysroot. |
 | [`flutter_drive_test`](android.md#flutter_drive_test) | macro | `@rules_flutter//flutter:android.bzl` | Runs a host-side Dart driver against an app on the Android emulator or iOS simulator. |

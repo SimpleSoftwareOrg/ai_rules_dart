@@ -170,6 +170,7 @@ Forwards keyword arguments to `flutter_linux_bundle_rule`.
 | Attribute | Type | Mandatory | Default | Description |
 | --- | --- | --- | --- | --- |
 | `runner` | `LABEL` | Yes | — | A pre-compiled runner executable (from flutter_linux_runner_lib_gen or cc_binary). |
+| `application_id` | `STRING` | No | `""` | GTK application identifier for `FlutterBundleInfo.application_id` (set by `flutter_linux_app`). |
 
 ## `flutter_linux_bundle`
 
@@ -203,6 +204,7 @@ Forwards keyword arguments to `flutter_linux_bundle_rule`.
 | Attribute | Type | Mandatory | Default | Description |
 | --- | --- | --- | --- | --- |
 | `app_name` | `STRING` | No | `""` | Name of the application binary and bundle directory (defaults to target name). The bundle directory sits under a directory named after the target, `<target name>/<app_name>`, so bundles in one package may share an `app_name`. |
+| `application_id` | `STRING` | No | `""` | GTK application identifier for `FlutterBundleInfo.application_id` (set by `flutter_linux_app`). |
 
 ## `flutter_linux_runner_lib_gen`
 

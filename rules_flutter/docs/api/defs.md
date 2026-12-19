@@ -61,6 +61,7 @@ artifacts:
 - [`dart_defines`](#dart_defines)
 - [`flutter_aot_target`](#flutter_aot_target)
 - [`flutter_apple_plist_values`](#flutter_apple_plist_values)
+- [`flutter_bundle_info`](#flutter_bundle_info)
 - [`flutter_kernel_target`](#flutter_kernel_target)
 - [`flutter_native_library`](#flutter_native_library)
 - [`flutter_plugin`](#flutter_plugin)
@@ -137,6 +138,25 @@ Substitutes `$(VAR)`, `${VAR}`, and `$(VAR:default=x)` placeholders in an Apple 
 | `src` | `LABEL` | Yes | — | The XML `Info.plist` or `.entitlements` file to substitute. |
 | `value_files` | `LABEL_DICT_UNARY` | No | `{}` | Mapping from placeholder variable name to a single-file target whose contents provide the replacement string. Trailing newlines are stripped, and contents are read inside the build action without appearing on the command line. |
 | `values` | `STRING_DICT` | No | `{}` | Mapping from placeholder variable name (`$(VAR)` or `${VAR}`) to its XML-escaped replacement string. Values cannot contain other `$(...)` or `${...}` references. |
+
+## `flutter_bundle_info`
+
+*Rule* · **Experimental**
+
+```starlark
+load("@rules_flutter//flutter:defs.bzl", "flutter_bundle_info")
+```
+
+Experimental. Adapts an iOS or macOS `rules_apple` bundle (`flutter_ios_app`, `flutter_macos_app`, `ios_application`, `macos_application`) to provide `FlutterBundleInfo`.
+
+Wraps no build rules of its own so `bazel run` on `ios_application` and `macos_application` stays untouched; also forwards an existing `FlutterBundleInfo` when given a Linux, Windows, Web, or Android bundle target.
+
+### Attributes
+
+| Attribute | Type | Mandatory | Default | Description |
+| --- | --- | --- | --- | --- |
+| `name` | `NAME` | Yes | — | A unique name for this target. |
+| `app` | `LABEL` | Yes | — | Application target providing `AppleBundleInfo` or `FlutterBundleInfo`. |
 
 ## `flutter_kernel_target`
 
