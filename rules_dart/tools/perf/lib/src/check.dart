@@ -97,12 +97,21 @@ const memoryTotals = [
   'server_heap_used_after_gc_mb',
 ];
 
+/// Roles whose peak PSS is reported and counted in the totals, but not
+/// budgeted on its own: the server (its heap after GC is budgeted; its PSS
+/// follows the collector, 650-1,200 MB over three runs of one commit), and
+/// the short-lived processes that are not a worker pool.
+const reportedRoles = {'bazel_server', 'dart_child', 'other'};
+
 /// Whether the memory gate budgets figure [name] of [memoryFigures]: a total
-/// or a role's peak PSS (a role's steady PSS is reported only).
+/// or a worker pool's peak PSS (a role's steady PSS and the peak PSS of
+/// [reportedRoles] are reported only).
 bool budgeted(String name) {
   final n = name.startsWith('setup_') ? name.substring(6) : name;
-  return memoryTotals.contains(n) ||
-      (n.startsWith('role.') && n.endsWith('.peak_pss_mb'));
+  if (memoryTotals.contains(n)) return true;
+  if (!n.startsWith('role.') || !n.endsWith('.peak_pss_mb')) return false;
+  final role = n.substring(5, n.length - '.peak_pss_mb'.length);
+  return !reportedRoles.contains(role);
 }
 
 /// The memory figures of [row] in MB by name, each the largest over the runs

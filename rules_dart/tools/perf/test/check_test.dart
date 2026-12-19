@@ -147,12 +147,15 @@ void main() {
       expect(f.containsKey('setup_steady_pss_mb'), isFalse);
     });
 
-    test('a role\'s steady PSS is reported, not budgeted', () {
+    test('a role\'s steady PSS and the server\'s PSS are reported only', () {
       expect(budgeted('peak_pss_mb'), isTrue);
       expect(budgeted('setup_server_heap_used_after_gc_mb'), isTrue);
       expect(budgeted('role.DartKernel.peak_pss_mb'), isTrue);
       expect(budgeted('setup_role.DartKernel.peak_pss_mb'), isTrue);
       expect(budgeted('role.DartKernel.steady_pss_mb'), isFalse);
+      expect(budgeted('role.bazel_server.peak_pss_mb'), isFalse);
+      expect(budgeted('setup_role.dart_child.peak_pss_mb'), isFalse);
+      expect(budgeted('role.other.peak_pss_mb'), isFalse);
     });
 
     test('budgets are the largest value over repeated rows', () {
@@ -258,6 +261,29 @@ void main() {
         ),
       ], budgets);
       expect(gone.single.pass, isTrue);
+    });
+
+    test('the server\'s PSS and a short-lived process do not gate', () {
+      final v = checkMemory([
+        _row(
+          'a',
+          [1],
+          extra: _mem(
+            roles: [
+              {
+                'bazel_server': {'peak_pss_mb': 1000},
+                'DartKernel': {'peak_pss_mb': 400},
+                'dart_child': {'peak_pss_mb': 700},
+              },
+            ],
+          ),
+        ),
+      ], budgets);
+      expect(v.single.pass, isTrue, reason: v.single.failures.join());
+      expect(
+        budgets.flows['a']!.keys,
+        isNot(contains('role.bazel_server.peak_pss_mb')),
+      );
     });
 
     test('a new role above the floor fails, a tiny one passes', () {

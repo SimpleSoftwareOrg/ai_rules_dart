@@ -97,7 +97,9 @@ Each flow's figures are the largest over its runs: the peak PSS of every role
 (the Bazel server, each worker by its pool's mnemonic), the peak and steady
 (right after the command) PSS of the server's process tree, and the server's
 used heap after GC, for the timed runs and with `setup_` for the set-up build.
-A role's steady PSS is reported, not budgeted. A figure fails above
+A role's steady PSS is reported, not budgeted, and so is the peak PSS of the
+server (its heap after GC is budgeted; its PSS follows the collector) and of
+the short-lived `dart_child` and `other` processes. A figure fails above
 `max(reference x (1 + margin), reference + floor)` (the file's `margin`, 15%,
 and `floor_mb`, 32 MB); a role with no budget fails above the floor, a role
 that no longer runs passes. `bench budgets` takes each reference as the
