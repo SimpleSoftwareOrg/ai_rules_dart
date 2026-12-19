@@ -3,12 +3,18 @@ transitive dep graph into a single CcInfo + SwiftInfo target so the
 runner's swift_library can depend on it.
 """
 
-load("@rules_apple//apple:providers.bzl", "apple_provider")
+load("@rules_apple//apple:providers.bzl", "AppleFrameworkImportInfo", "apple_provider")
 
 # `resources.merge_providers` is how rules_apple itself merges the `AppleResourceInfo` of its deps; there is no
 # public equivalent.
 # buildifier: disable=bzl-visibility
 load("@rules_apple//apple/internal:resources.bzl", "resources")
+
+# buildifier: disable=bzl-visibility
+load("@rules_apple//apple/internal/aspects:framework_provider_aspect.bzl", "framework_provider_aspect")
+
+# buildifier: disable=bzl-visibility
+load("@rules_apple//apple/internal/aspects:resource_aspect.bzl", "apple_resource_aspect")
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("@rules_cc//cc/common:objc_info.bzl", "ObjcInfo", "new_objc_provider")
@@ -232,6 +238,7 @@ def _flutter_apple_plugin_bundle_impl(ctx):
     objc_infos = []
     swift_infos = []
     dep_files = []
+    fw_infos = []
     for dep in ctx.attr.deps + ctx.attr.clang_module_deps:
         if CcInfo in dep:
             cc_infos.append(dep[CcInfo])
@@ -240,9 +247,13 @@ def _flutter_apple_plugin_bundle_impl(ctx):
         if SwiftInfo in dep:
             swift_infos.append(dep[SwiftInfo])
         dep_files.append(dep[DefaultInfo].files)
+    for dep in ctx.attr.clang_module_deps:
+        if AppleFrameworkImportInfo in dep:
+            fw_infos.append(dep[AppleFrameworkImportInfo])
 
     cc_info = cc_common.merge_cc_infos(cc_infos = cc_infos)
-    return [
+    fw_providers = [apple_provider.merge_apple_framework_import_info(fw_infos)] if fw_infos else []
+    return fw_providers + [
         DefaultInfo(files = depset(_own_link_archives(ctx.label, cc_info), transitive = dep_files)),
         cc_info,
         new_objc_provider(providers = objc_infos),
@@ -263,7 +274,7 @@ flutter_apple_plugin_bundle = rule(
     implementation = _flutter_apple_plugin_bundle_impl,
     attrs = {
         "clang_module_deps": attr.label_list(
-            aspects = [swift_clang_module_aspect],
+            aspects = [swift_clang_module_aspect, apple_resource_aspect, framework_provider_aspect],
             default = [],
             doc = "C-family dependencies whose Clang module SwiftInfo must be synthesized.",
         ),

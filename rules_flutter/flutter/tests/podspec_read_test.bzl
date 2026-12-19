@@ -20,6 +20,7 @@ load(
     "read_plugin_podspec",
     "resolve_podspec_privacy_path",
     "splice_apple_podspec_link_settings",
+    "with_apple_podspecs",
 )
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
@@ -918,6 +919,85 @@ def _declare_plugin_library_tests(name):
         ":" + name + "_pure_swift_ccinfo_test",
     ]
 
+def _vendored_skipped_when_swiftpm_model_and_manifest_test_impl(ctx):
+    env = unittest.begin(ctx)
+    podspec = "\n".join([
+        "Pod::Spec.new do |s|",
+        "  s.name = 'webrtc_plug'",
+        "  s.vendored_frameworks = 'Frameworks/WebRTC.xcframework'",
+        "  s.ios.vendored_libraries = 'Libs/libhelper.a'",
+        "  s.frameworks = 'AVFoundation'",
+        "  s.pod_target_xcconfig = { 'GCC_PREPROCESSOR_DEFINITIONS' => 'USE_WEBRTC=1' }",
+        "end",
+    ])
+    files_with_manifest = {
+        "ios/webrtc_plug.podspec": podspec,
+        "ios/webrtc_plug/Package.swift": "// swift-tools-version: 5.9\n",
+    }
+    mock_with_model = _mock_ctx(files_with_manifest, has_swiftpm_model = True)
+    with_model = detect_apple_podspecs(
+        mock_with_model,
+        "webrtc_plug",
+        [],
+        ["ios/Classes"],
+        False,
+        False,
+        skip_ios_vendored = True,
+    )
+    asserts.equals(env, None, with_model.ios_error)
+    asserts.equals(env, ["AVFoundation"], with_model.ios_podspec.frameworks)
+    asserts.equals(env, ["USE_WEBRTC=1"], with_model.ios_podspec.defines)
+
+    # Without skip_ios_vendored (e.g. without swiftpm_model or without Package.swift), vendored lines stay refused.
+    without_skip = detect_apple_podspecs(
+        mock_with_model,
+        "webrtc_plug",
+        [],
+        ["ios/Classes"],
+        False,
+        False,
+        skip_ios_vendored = False,
+    )
+    asserts.true(env, "vendored_frameworks" in without_skip.ios_error, without_skip.ios_error)
+
+    # `with_apple_podspecs` skips iOS vendored lines automatically when `has_swiftpm_model = True` and `Package.swift` exists,
+    # and keeps refusing when `has_swiftpm_model = False` or `Package.swift` is absent.
+    auto_skip = with_apple_podspecs(
+        _mock_ctx(files_with_manifest, has_swiftpm_model = True),
+        "webrtc_plug",
+        struct(macos_srcs = [], ios_srcs = ["ios/Classes"]),
+    )
+    asserts.equals(env, None, auto_skip.ios_podspec_error)
+    asserts.equals(env, ["AVFoundation"], auto_skip.ios_podspec.frameworks)
+
+    no_model = with_apple_podspecs(
+        _mock_ctx(files_with_manifest, has_swiftpm_model = False),
+        "webrtc_plug",
+        struct(macos_srcs = [], ios_srcs = ["ios/Classes"]),
+    )
+    asserts.true(env, "vendored_frameworks" in no_model.ios_podspec_error, no_model.ios_podspec_error)
+
+    no_manifest = with_apple_podspecs(
+        _mock_ctx({"ios/webrtc_plug.podspec": podspec}, has_swiftpm_model = True),
+        "webrtc_plug",
+        struct(macos_srcs = [], ios_srcs = ["ios/Classes"]),
+    )
+    asserts.true(env, "vendored_frameworks" in no_manifest.ios_podspec_error, no_manifest.ios_podspec_error)
+    return unittest.end(env)
+
+def _mock_ctx(files, has_swiftpm_model = False):
+    return struct(
+        attr = struct(has_swiftpm_model = has_swiftpm_model),
+        path = lambda p: struct(
+            exists = p in files,
+            is_dir = False,
+            readdir = lambda: [],
+        ),
+        read = lambda p: files[p],
+    )
+
+_vendored_skipped_when_swiftpm_model_and_manifest_test = unittest.make(_vendored_skipped_when_swiftpm_model_and_manifest_test_impl)
+
 def podspec_read_test_suite(name):
     """Defines CocoaPods podspec reader unit and analysis tests.
 
@@ -935,6 +1015,7 @@ def podspec_read_test_suite(name):
         _pod_dependencies_test,
         _unscoped_subspec_platform_test,
         _statement_order_and_toplevel_platform_test,
+        _vendored_skipped_when_swiftpm_model_and_manifest_test,
     )
     native.test_suite(
         name = name,

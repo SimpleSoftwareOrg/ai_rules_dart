@@ -48,7 +48,8 @@ _TOOLCHAIN_KEYS = {"swift": True, "manifest_choice": True}
 _INPUTS_KEYS = {"Package.resolved": True, "manifests": True, "host_inputs": True}
 _HOST_INPUTS_KEYS = {"env": True, "files": True}
 _PACKAGE_KEYS = {"name": True, "default_localization": True, "source": True, "traits": True, "products": True, "targets": True}
-_OWN_PACKAGE_KEYS = {"name": True, "default_localization": True, "traits": True, "products": True, "targets": True}
+_OWN_PACKAGE_KEYS = {"name": True, "default_localization": True, "traits": True, "products": True, "targets": True, "binary_targets": True}
+_OWN_BINARY_TARGET_KEYS = {"url": True, "checksum": True, "path": True}
 _SOURCE_KEYS = {"url": True, "version": True, "revision": True, "archive": True, "sha256": True}
 _BINARY_TARGET_KEYS = {"kind": True, "url": True, "checksum": True}
 _SWIFT_TARGET_KEYS = {"kind": True, "c99name": True, "path": True, "sources": True, "settings": True, "deps": True, "resources": True}
@@ -206,6 +207,31 @@ def _check_target(problems, warnings, file, path, shape_path, target, packages, 
         if type(resource) == "dict":
             _record_unknown(warnings, resource, _RESOURCE_KEYS, res_path, shape_path + ".resources[]")
 
+def _check_own_binary_targets(problems, warnings, file, path, shape_path, binary_targets):
+    """Checks an optional `plugins.<name>.own.binary_targets` dict."""
+    if type(binary_targets) != "dict":
+        problems.append(_problem(file, path, "must be a dict, it is a %s." % type(binary_targets)))
+        return
+    for name in sorted(binary_targets.keys()):
+        bt = binary_targets[name]
+        bt_path = "%s.%s" % (path, name)
+        bt_shape = shape_path + ".*"
+        if type(bt) != "dict":
+            problems.append(_problem(file, bt_path, "must be a dict."))
+            continue
+        _record_unknown(warnings, bt, _OWN_BINARY_TARGET_KEYS, bt_path, bt_shape)
+        has_url = "url" in bt
+        has_path = "path" in bt
+        if has_url and has_path:
+            problems.append(_problem(file, bt_path, "cannot set both `url` and `path`."))
+        elif has_url:
+            _need(problems, file, bt_path, bt, "url", "string")
+            _need(problems, file, bt_path, bt, "checksum", "string")
+        elif has_path:
+            _need(problems, file, bt_path, bt, "path", "string")
+        else:
+            problems.append(_problem(file, bt_path, "must set `url` and `checksum`, or `path`."))
+
 def _check_package(problems, warnings, file, path, shape_path, package, index, has_source):
     """One package: a model package, or (`has_source` False) a plugin's `own` package, which has no archive."""
     if type(package) != "dict":
@@ -218,6 +244,8 @@ def _check_package(problems, warnings, file, path, shape_path, package, index, h
             _record_unknown(warnings, source, _SOURCE_KEYS, path + ".source", shape_path + ".source")
             for key in ["url", "version", "revision", "archive", "sha256"]:
                 _need(problems, file, path + ".source", source, key, "string")
+    elif "binary_targets" in package:
+        _check_own_binary_targets(problems, warnings, file, path + ".binary_targets", shape_path + ".binary_targets", package["binary_targets"])
     _need(problems, file, path, package, "name", "string")
     if "default_localization" in package and type(package["default_localization"]) != "string":
         problems.append(_problem(file, path + ".default_localization", "must be a string."))
