@@ -3312,10 +3312,43 @@ jobs:
           path: ${{ runner.temp }}/android-hot-reload-*.png
           if-no-files-found: ignore
           retention-days: 7
+  # Nightly standalone build of examples/flutter_app from its released archives (no overrides).
+  examples-nightly:
+    name: Example flutter_app (released archive, nightly)
+    if: (inputs.legs == '' || inputs.legs == 'all') && github.ref_type != 'tag' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./rules_flutter/.github/actions/android-ndk
+      - name: Enable Linux sandbox user namespaces
+        run: rules_flutter/.github/scripts/enable_linux_sandbox.sh
+      - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
+        with:
+          module-root: examples/flutter_app
+          repository-cache: false
+          cache-save: false
+          bazelrc: |
+            common --http_timeout_scaling=2
+      - name: Test and build examples/flutter_app from released archives
+        shell: bash
+        run: |
+          test -n "$ANDROID_HOME" || { echo "ANDROID_HOME is not set"; exit 1; }
+          work="$RUNNER_TEMP/example_flutter_app_nightly"
+          rm -rf "$work"
+          cp -R examples/flutter_app "$work"
+          trap '(cd "$work" && bazel shutdown) >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
+          cd "$work"
+          "$GITHUB_WORKSPACE/rules_flutter/.github/scripts/e2e_with_fetch_retry.sh" bazel test --repo_env="ANDROID_HOME=$ANDROID_HOME" --test_output=errors //...
+          "$GITHUB_WORKSPACE/rules_flutter/.github/scripts/e2e_with_fetch_retry.sh" bazel build --repo_env="ANDROID_HOME=$ANDROID_HOME" //:app_web //:app_android
   conclusion:
     name: Conclusion
     # Not `mac`: when the watcher fails, every leg runs in e2e-macos-fallback.
-    needs: [dedupe, route, e2e-macos, e2e-macos-self, e2e-macos-mac, e2e-macos-fallback, e2e-macos-parallel, e2e-linux-nightly, e2e-hot-reload-linux, e2e-hot-reload-android]
+    needs: [dedupe, route, e2e-macos, e2e-macos-self, e2e-macos-mac, e2e-macos-fallback, e2e-macos-parallel, e2e-linux-nightly, e2e-hot-reload-linux, e2e-hot-reload-android, examples-nightly]
     if: always()
     outputs:
       # "true" for a partial run (a dispatch with `legs`): never a proof.

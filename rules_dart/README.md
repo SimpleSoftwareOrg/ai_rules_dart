@@ -1979,7 +1979,9 @@ For container images (`glibc` vs Alpine, CA certificates, non-root users, `PORT`
 
 ## Examples
 
-The [`e2e/`](e2e/) directory contains complete working examples:
+Copy [`examples/dart_server`](../examples/dart_server/) as a standalone starting workspace pinned to released `rules_dart` archives (HTTP `shelf` server as `compile_mode = "exe"`, loopback test, and multi-arch OCI container image via `rules_img`).
+
+The [`e2e/`](e2e/) directory contains focused feature and test workspaces:
 
 | Example                                               | What it demonstrates                                                                      |
 | ----------------------------------------------------- | ----------------------------------------------------------------------------------------- |
