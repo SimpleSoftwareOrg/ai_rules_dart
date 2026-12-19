@@ -13,6 +13,7 @@ load(
 load("//flutter/private/android_model:rules.bzl", "RdfApkInfo")
 load("//flutter/private/android_model:targets.bzl", "android_model_app")
 load(":android_app_stub.bzl", "stub_android_app")
+load(":aot_kernel_inspect.bzl", "AotKernelInspectInfo", "aot_kernel_inspect_aspect")
 load(":test_suite.bzl", "small_unittest_suite")
 
 visibility(["//flutter/tests/..."])
@@ -189,8 +190,16 @@ def _profile_app_test_impl(ctx):
     asserts.false(env, app_info.is_debug, "expected non-debug FlutterApplicationInfo")
     asserts.true(env, app_info.aot_output != None, "expected AOT output in profile mode")
     asserts.equals(env, None, app_info.kernel_dill, "expected no kernel_dill in profile mode")
-    kernel = _action(env, "FlutterKernelCompile")
-    if kernel:
+    asserts.equals(
+        env,
+        [],
+        [a for a in analysistest.target_actions(env) if a.mnemonic == "FlutterKernelCompile"],
+        "Android profile app must consume the shared _android_aot_kernel instead of compiling per ABI",
+    )
+    kernels = [a for a in target[AotKernelInspectInfo].kernel_actions if a.mnemonic == "FlutterKernelCompile"]
+    asserts.equals(env, 1, len(kernels), "expected one shared FlutterKernelCompile action, got %s" % kernels)
+    if kernels:
+        kernel = kernels[0]
         argv = " ".join(kernel.argv)
         asserts.true(env, "/flutter_patched_sdk/" in argv, "expected non-product platform kernel")
         asserts.false(env, "/flutter_patched_sdk_product/" in argv, "unexpected product platform kernel")
@@ -201,6 +210,12 @@ def _profile_app_test_impl(ctx):
     aot = _action(env, "FlutterAotElf")
     if aot:
         asserts.true(env, "_profile/" in aot.argv[0], "expected profile gen_snapshot, got %s" % aot.argv[0])
+        aot_inputs = [f.basename for f in aot.inputs.to_list()]
+        asserts.true(
+            env,
+            any([b.endswith("_android_aot_kernel.dill") for b in aot_inputs]),
+            "expected shared _android_aot_kernel.dill input to FlutterAotElf, got %s" % aot_inputs,
+        )
     return analysistest.end(env)
 
 def _bootstrap_file_test_impl(ctx):
@@ -237,6 +252,7 @@ _profile_app_test = analysistest.make(
     _profile_app_test_impl,
     attrs = {"expected_flavor": attr.string()},
     config_settings = _ANDROID_PROFILE,
+    extra_target_under_test_aspects = [aot_kernel_inspect_aspect],
 )
 _bootstrap_file_test = analysistest.make(_bootstrap_file_test_impl, config_settings = _DBG)
 _missing_variant_failure_test = analysistest.make(

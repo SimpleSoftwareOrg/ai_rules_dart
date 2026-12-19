@@ -226,7 +226,7 @@ def _resolve_kernel_platform_dill(platform_dill, aot, mode, flutter_sdk_info):
         )
     return platform_dill
 
-def _kernel_registrant(ctx, target_platform, constant):
+def _kernel_registrant(ctx, target_platform, constant, registrant_path = None):
     """Collect plugins and generate the registrant."""
 
     # Collect plugins from deps and generate the registrant. The registrant is
@@ -237,7 +237,7 @@ def _kernel_registrant(ctx, target_platform, constant):
         ctx,
         plugins,
         target_platform = target_platform,
-        declared_path = agent_layout_path(ctx, "plugin_registrant.dart") if constant else None,
+        declared_path = registrant_path or (agent_layout_path(ctx, "plugin_registrant.dart") if constant else None),
     )
     registrant_location = app_scheme_location(registrant) if registrant else None
     return struct(registrant = registrant, location = registrant_location)
@@ -298,7 +298,7 @@ def _kernel_compile_flags(ctx, flutter_sdk_info, track_widget_creation, mode, ao
         define_flagfiles = define_flagfiles,
     )
 
-def make_kernel_target(aot = None, platform_dill = None, target_platform = None, frontend_server_target = "flutter"):
+def make_kernel_target(aot = None, platform_dill = None, target_platform = None, frontend_server_target = "flutter", registrant_path = None):
     """Which kernel to compile: AOT or JIT, which platform dill, for which platform, through which frontend.
 
     Args:
@@ -307,16 +307,18 @@ def make_kernel_target(aot = None, platform_dill = None, target_platform = None,
         target_platform: Optional platform string (e.g. "web", "linux", "android").
             When set, only plugins with dartPluginClass on that platform are registered.
         frontend_server_target: Frontend server --target flag ("flutter" or "dartdevc" for web).
+        registrant_path: Optional package-relative path for the generated Dart plugin registrant.
 
     Returns:
-        A struct with `aot`, `platform_dill`, `target_platform` and
-        `frontend_server_target`.
+        A struct with `aot`, `platform_dill`, `target_platform`,
+        `frontend_server_target`, and `registrant_path`.
     """
     return struct(
         aot = aot,
         platform_dill = platform_dill,
         target_platform = target_platform,
         frontend_server_target = frontend_server_target,
+        registrant_path = registrant_path,
     )
 
 def make_kernel_inputs(
@@ -540,7 +542,7 @@ def flutter_compile_kernel(ctx, flutter_sdk_info, target, inputs):
 
     # A JIT debug kernel stages its registrant at the constant debug layout.
     constant = (not aot) and mode == "debug"
-    reg = _kernel_registrant(ctx, target.target_platform, constant)
+    reg = _kernel_registrant(ctx, target.target_platform, constant, registrant_path = getattr(target, "registrant_path", None))
     flags = _kernel_compile_flags(ctx, flutter_sdk_info, inputs.track_widget_creation, mode, aot, target.target_platform, inputs.version_defines)
 
     kernel_dill = ctx.actions.declare_file(ctx.label.name + ".dill")

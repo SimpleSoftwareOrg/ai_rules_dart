@@ -99,6 +99,28 @@ def _native_assets_manifest_test_impl(ctx):
         )
     return analysistest.end(env)
 
+def _native_assets_direct_manifests_test_impl(ctx):
+    """Non-narrow_debug multi-ABI builds merge direct native_assets_manifest files instead of FlutterAssets dirs."""
+    env = analysistest.begin(ctx)
+    action = _native_assets_action(env)
+    if action:
+        paths = _input_paths(action)
+        dirs = [p for p in paths if p.endswith("flutter_app_flutter_assets")]
+        asserts.equals(
+            env,
+            [],
+            dirs,
+            "release/profile RdfNativeAssets should not depend on per-ABI FlutterAssets dirs, got %s" % dirs,
+        )
+        manifests = [p for p in paths if p.endswith(".native_assets.json")]
+        asserts.equals(
+            env,
+            ctx.attr.expected_count,
+            len(manifests),
+            "expected %d .native_assets.json input(s) in RdfNativeAssets, got %s" % (ctx.attr.expected_count, manifests),
+        )
+    return analysistest.end(env)
+
 def _files_empty_test_impl(ctx):
     env = analysistest.begin(ctx)
     target = analysistest.target_under_test(env)
@@ -175,6 +197,10 @@ _native_assets_subset_test = analysistest.make(
     _native_assets_manifest_test_impl,
     attrs = {"expected_count": attr.int(mandatory = True)},
     config_settings = {_FLAG: ["arm64-v8a", "x86_64"]},
+)
+_native_assets_direct_test = analysistest.make(
+    _native_assets_direct_manifests_test_impl,
+    attrs = {"expected_count": attr.int(mandatory = True)},
 )
 
 _sel_default_test = analysistest.make(_files_empty_test_impl, attrs = {"expect_empty": attr.bool(mandatory = True)})
@@ -310,10 +336,12 @@ def android_debug_abis_test_suite(name):
     add("empty_intersection_unknown", _failure_bogus_test, "dbg_app_apk", messages = ["android_abis=bogus", "armeabi-v7a, arm64-v8a, x86_64"])
     add("empty_intersection_unknown_base", _failure_bogus_test, "dbg_app_base", messages = ["android_abis=bogus", "armeabi-v7a, arm64-v8a, x86_64"])
 
-    # 6. Release and profile ignore `--@rules_flutter//flutter:android_abis`.
+    # 6. Release and profile ignore `--@rules_flutter//flutter:android_abis` and merge direct ABI manifests.
     add("release_ignores_flag_apk", _apk_x64_test, "rel_app_apk", present_abis = ["armeabi-v7a", "arm64-v8a", "x86_64"], absent_abis = [])
     add("release_ignores_flag_bundle", _bundle_x64_test, "rel_app_bundle", present_abis = ["armeabi-v7a", "arm64-v8a", "x86_64"], absent_abis = [])
+    add("release_native_assets_manifest", _native_assets_direct_test, "rel_app_native_assets_manifest", expected_count = 3)
     add("profile_ignores_flag_apk", _apk_x64_test, "prof_app_apk", present_abis = ["armeabi-v7a", "arm64-v8a", "x86_64"], absent_abis = [])
+    add("profile_native_assets_manifest", _native_assets_direct_test, "prof_app_native_assets_manifest", expected_count = 3)
 
     # 7. All internal ABI-narrowing aliases/groups stay private and manual (even when caller omits tags).
     internal_helpers = [
