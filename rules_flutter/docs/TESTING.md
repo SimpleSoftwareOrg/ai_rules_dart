@@ -124,10 +124,10 @@ directory, starts it with `flutter_dev run --machine`, and verifies: first frame
 `.arb` edit visible after hot reload, VM service breakpoint binding to a line, hot restart resetting
 state, Dart syntax error injection + recovery reload, and clean exit with zero orphan child
 processes. Nightly CI wires this automatically in `.github/workflows/flutter-full.yaml`
-(`e2e-hot-reload-linux`, `e2e-hot-reload-android`, and `e2e-hot-reload-ios`, which boots an iOS
-simulator via `ios_simulator_boot.dart` when `--device=ios-simulator` is passed; live macOS CI
-runs await un-drafting). It prints a JSON report, tails the app log on failure, and exits 1 when a
-check failed.
+(`e2e-hot-reload-linux`, `e2e-hot-reload-android`, `e2e-hot-reload-ios`—which boots an iOS
+simulator via `ios_simulator_boot.dart` when `--device=ios-simulator` is passed—and
+`e2e-hot-reload-macos`; live macOS CI runs await un-drafting). It prints a JSON report, tails the
+app log on failure, and exits 1 when a check failed.
 
 ```sh
 cd e2e/stock_dev_loop   # Android also needs .bazelrc.user with the SDK and NDK

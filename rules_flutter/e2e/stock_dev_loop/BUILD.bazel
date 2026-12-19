@@ -3,6 +3,7 @@ load("@rules_flutter//flutter:android.bzl", "flutter_android_pin")
 load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_test")
 load("@rules_flutter//flutter:ios.bzl", "flutter_ios_app")
 load("@rules_flutter//flutter:linux.bzl", "flutter_linux_app")
+load("@rules_flutter//flutter:macos.bzl", "flutter_macos_app")
 load(":dev_files_probe.bzl", "dev_files_probe")
 
 exports_files(["pubspec.lock"])
@@ -152,6 +153,14 @@ flutter_ios_app(
     name = "app_ios",
     application = ":app_flutter",
     bundle_id = "dev.rdf.counter",
+)
+
+flutter_macos_app(
+    name = "app_macos",
+    app_name = "My App",
+    application = ":app_flutter",
+    bundle_id = "dev.rdf.counter",
+    target_compatible_with = ["@platforms//os:macos"],
 )
 
 flutter_application(

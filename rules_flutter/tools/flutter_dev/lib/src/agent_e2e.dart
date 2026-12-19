@@ -799,6 +799,78 @@ int? _parseLinuxStatPpid(File statFile) {
   }
 }
 
+/// Returns true if [command] targets a macOS desktop device (`-d macos` / `--device=macos`).
+bool commandTargetsMacos(List<String> command) {
+  for (var i = 0; i < command.length; i++) {
+    final String arg = command[i];
+    if ((arg == '-d' || arg == '--device') &&
+        i + 1 < command.length &&
+        command[i + 1] == 'macos') {
+      return true;
+    }
+    if (arg == '-d=macos' || arg == '--device=macos') {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// Parses `ps -axo pid=,args=` output for macOS `.app` processes launched by
+/// Flutter tooling, within [workspacePath], or matching [appName].
+Set<int> parseMacosLaunchedAppPids(
+  String psOutput, {
+  String? appName,
+  String? workspacePath,
+}) {
+  final pids = <int>{};
+  final String? appBinaryMarker = (appName != null && appName.isNotEmpty)
+      ? '$appName.app/Contents/MacOS/'
+      : null;
+  for (final String rawLine in const LineSplitter().convert(psOutput)) {
+    final String line = rawLine.trimLeft();
+    if (line.isEmpty) continue;
+    final Match? m = RegExp(r'^(\d+)\s+(.*)$').firstMatch(line);
+    if (m == null) continue;
+    final int? pid = int.tryParse(m.group(1)!);
+    final String args = m.group(2)!;
+    if (pid == null || pid <= 0 || !args.contains('.app/Contents/MacOS/')) {
+      continue;
+    }
+    final bool matchesFlutterTmp =
+        args.contains('flutter_tools') ||
+        args.contains('.dart_tool/flutter_dev');
+    final bool matchesWorkspace =
+        workspacePath != null &&
+        workspacePath.isNotEmpty &&
+        args.contains(workspacePath);
+    final bool matchesAppName =
+        appBinaryMarker != null && args.contains(appBinaryMarker);
+    if (matchesFlutterTmp || matchesWorkspace || matchesAppName) {
+      pids.add(pid);
+    }
+  }
+  return pids;
+}
+
+Set<int> _collectMacosLaunchedAppPids({
+  String? appName,
+  String? workspacePath,
+}) {
+  if (!Platform.isMacOS) return const <int>{};
+  final ProcessResult res = Process.runSync(
+    'ps',
+    const <String>['-axo', 'pid=,args='],
+    environment: const <String, String>{},
+    includeParentEnvironment: false,
+  );
+  if (res.exitCode != 0) return const <int>{};
+  return parseMacosLaunchedAppPids(
+    '${res.stdout}',
+    appName: appName,
+    workspacePath: workspacePath,
+  );
+}
+
 Set<int> _collectDescendantPidsPosixPs(int rootPid) {
   final ProcessResult res = Process.runSync(
     'ps',
@@ -1127,7 +1199,12 @@ class _AppSession {
   }
 
   /// Stops the app and tool cleanly, recording exit status and orphan-process checks.
-  Future<void> stopAndVerify(AgentE2eReport report) async {
+  Future<void> stopAndVerify(
+    AgentE2eReport report, {
+    bool checkMacosApps = false,
+    Set<int> baselineMacosAppPids = const <int>{},
+    String? workspacePath,
+  }) async {
     final Set<int> trackedDescendants = collectDescendantPids(_process.pid);
     var timedOut = false;
 
@@ -1178,8 +1255,16 @@ class _AppSession {
     var alive = <int>{};
     while (true) {
       final Set<int> current = collectDescendantPids(_process.pid);
+      final Set<int> macosApps = checkMacosApps
+          ? _collectMacosLaunchedAppPids(workspacePath: workspacePath)
+                .difference(baselineMacosAppPids)
+          : const <int>{};
       alive = <int>{
-        for (final childPid in <int>{...trackedDescendants, ...current})
+        for (final childPid in <int>{
+          ...trackedDescendants,
+          ...current,
+          ...macosApps,
+        })
           if (isPidAlive(childPid)) childPid,
       };
       if (alive.isEmpty || orphanWatch.elapsed >= const Duration(seconds: 3)) {
@@ -1225,6 +1310,8 @@ Future<AgentE2eReport> runAgentE2e(
   }
 
   _AppSession? app;
+  var checkMacosApps = false;
+  var baselineMacosAppPids = const <int>{};
   try {
     List<String> launchCommand = options.command;
     if (options.bootIosSimulator) {
@@ -1243,6 +1330,12 @@ Future<AgentE2eReport> runAgentE2e(
     }
 
     if (launchCommand.isNotEmpty) {
+      checkMacosApps = Platform.isMacOS && commandTargetsMacos(launchCommand);
+      if (checkMacosApps) {
+        baselineMacosAppPids = _collectMacosLaunchedAppPids(
+          workspacePath: workDir,
+        );
+      }
       app = await _AppSession.start(
         launchCommand,
         workDir,
@@ -1351,7 +1444,12 @@ Future<AgentE2eReport> runAgentE2e(
     report.check('session', 'run', false, '$e', err: errSink);
   } finally {
     if (app != null) {
-      await app.stopAndVerify(report);
+      await app.stopAndVerify(
+        report,
+        checkMacosApps: checkMacosApps,
+        baselineMacosAppPids: baselineMacosAppPids,
+        workspacePath: workDir,
+      );
     }
     if (report.failed && app != null) {
       final String tail = app.logTail.formatTail();

@@ -20,3 +20,5 @@ flutter:
         dartPluginClass: CounterPlugin
       linux:
         dartPluginClass: CounterPlugin
+      macos:
+        dartPluginClass: CounterPlugin
