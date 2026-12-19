@@ -233,13 +233,28 @@ void main() {
       AnalysisCache(maxBytes: 256 << 20, sessionMinFiles: 1, storeMinInputs: 0);
 
   test('absoluteInputPath is p.normalize(p.absolute(path))', () {
-    for (final path in [
+    final paths = <String>[
+      '',
       'a',
       'a/b.dart',
       'bazel-out/k8-fastbuild/bin/x.sum',
       '/abs/x.dart',
       '/',
+      '//',
       '//x',
+      '/a',
+      '/a/',
+      '/a//b',
+      '/./a',
+      '/../a',
+      '/a/./b',
+      '/a/../b',
+      '/a/.',
+      '/a/..',
+      '/.foo',
+      '/a/..foo',
+      '/a/b.dart',
+      '/a/b...',
       'a//b',
       'a/./b',
       './a',
@@ -250,13 +265,27 @@ void main() {
       'a/..',
       '.',
       '..',
-      '/a/../b',
-      '/a/',
+      '...',
       '.hidden/x',
       'a/.b/c',
       'a/..b',
       'a...',
-    ]) {
+    ];
+    // Exhaustively add every string up to length 5 over '/', '.', 'a'.
+    const alphabet = ['/', '.', 'a'];
+    var frontier = <String>[''];
+    for (var len = 1; len <= 5; len++) {
+      final next = <String>[];
+      for (final prefix in frontier) {
+        for (final ch in alphabet) {
+          final s = '$prefix$ch';
+          next.add(s);
+          paths.add(s);
+        }
+      }
+      frontier = next;
+    }
+    for (final path in paths) {
       for (final cwd in ['/', '/work/root']) {
         // The platform's style: off posix it takes the slow path.
         final ctx = p.Context(current: cwd);
