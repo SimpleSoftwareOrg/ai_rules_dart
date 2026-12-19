@@ -17,14 +17,39 @@ const String idePackagesGroup = 'dart_ide_packages';
 /// `dart_ide_files`.
 const String ideGeneratedGroup = 'dart_ide_generated';
 
-/// Runs the `dart:ide` CLI with [argv] and returns the process exit code.
+/// Callback to fetch extra metadata-only package records (such as Flutter SDK
+/// packages or `dev_dependencies` from a pub hub) per config root without
+/// building kernels or executables.
+typedef IdePackageEnricher = Future<Map<String, List<PackageRecord>>> Function({
+  required WorkspaceLayout layout,
+  required BuildOutputs outputs,
+  required Map<String, List<PackageRecord>> recordsByRoot,
+  required String aspectLabel,
+  required String bazel,
+  required List<String> bazelStartupArgs,
+  required List<String> bazelArgs,
+  required Map<String, String> environment,
+  required StringSink err,
+  String? inferredOutputBase,
+});
+
+/// Runs the `dart:ide` (or `flutter:ide`) CLI with [argv] and returns the process
+/// exit code.
 ///
 /// Writes `.dart_tool/package_config.json`, `.dart_tool/package_graph.json`,
-/// and generated `.dart` links for every Dart package (or pub workspace)
-/// covered by the requested Bazel targets, without building kernels or apps.
+/// and generated `.dart` links for every package (or pub workspace) covered by
+/// the requested Bazel targets, without building kernels or apps.
 Future<int> dartIde(
   List<String> argv, {
   required String aspectLabel,
+  String toolName = 'dart:ide',
+  String toolTarget = '@rules_dart//dart:ide',
+  String generator = 'rules_dart',
+  String scheme = dartKernelScheme,
+  String toolDir = '.dart_tool/rules_dart',
+  bool inferPathPackageRoots = false,
+  Map<String, Object?> extraFields = const <String, Object?>{},
+  IdePackageEnricher? enrichPackages,
   Map<String, String>? environment,
   StringSink? out,
   StringSink? err,
@@ -39,14 +64,16 @@ Future<int> dartIde(
   try {
     final options = IdeOptions.parse(argv);
     if (options.help) {
-      stdoutSink.write(ideUsage);
+      stdoutSink.write(
+        ideUsage.replaceFirst('@rules_dart//dart:ide', toolTarget),
+      );
       return 0;
     }
     final String? workspace = _resolveWorkspace(env);
     if (workspace == null) {
       throw IdeUsageException(
         'cannot find the Bazel workspace root (run from inside a workspace '
-        'or via `bazel run @rules_dart//dart:ide`).',
+        'or via `bazel run $toolTarget`).',
       );
     }
     final String bazel = options.bazel ?? env['BAZEL'] ?? 'bazel';
@@ -77,7 +104,7 @@ Future<int> dartIde(
         '--',
         ...options.targets,
       ];
-      stderrSink.writeln('dart:ide: $bazel ${args.join(' ')}');
+      stderrSink.writeln('$toolName: $bazel ${args.join(' ')}');
       final int bazelCode;
       try {
         final Process process = await Process.start(
@@ -105,7 +132,7 @@ Future<int> dartIde(
 
       if (!eventsFile.existsSync()) {
         stderrSink.writeln(
-          'dart:ide: Bazel exited with code $bazelCode and wrote no build '
+          '$toolName: Bazel exited with code $bazelCode and wrote no build '
           'event file.',
         );
         return bazelCode == 0 ? 1 : bazelCode;
@@ -115,8 +142,27 @@ Future<int> dartIde(
       try {
         outputs = BuildOutputs.read(eventsFile);
       } on FormatException catch (e) {
-        stderrSink.writeln('dart:ide: failed to read build events: $e');
+        stderrSink.writeln('$toolName: failed to read build events: $e');
         return bazelCode == 0 ? 1 : bazelCode;
+      }
+
+      var extraRecordsByRoot = const <String, List<PackageRecord>>{};
+      if (enrichPackages != null) {
+        final layout = WorkspaceLayout(workspace);
+        final Map<String, List<PackageRecord>> collected =
+            readPackageRecordsByRoot(outputs, layout);
+        extraRecordsByRoot = await enrichPackages(
+          layout: layout,
+          outputs: outputs,
+          recordsByRoot: collected,
+          aspectLabel: aspectLabel,
+          bazel: bazel,
+          bazelStartupArgs: options.bazelStartupArgs,
+          bazelArgs: options.bazelArgs,
+          environment: cleanEnv,
+          inferredOutputBase: inferredOutputBase,
+          err: stderrSink,
+        );
       }
 
       final int applyCode = applyIdeOutputs(
@@ -125,6 +171,13 @@ Future<int> dartIde(
         checkOnly: options.check,
         cleanAllRoots: options.targets.contains('//...'),
         prune: bazelCode == 0,
+        toolName: toolName,
+        generator: generator,
+        scheme: scheme,
+        toolDir: toolDir,
+        inferPathPackageRoots: inferPathPackageRoots,
+        extraFields: extraFields,
+        extraRecordsByRoot: extraRecordsByRoot,
         out: stdoutSink,
         err: stderrSink,
         createLink: createLink,
@@ -135,7 +188,7 @@ Future<int> dartIde(
             ? ''
             : ' Failed: ${outputs.failedTargets.join(', ')}.';
         stderrSink.writeln(
-          'dart:ide: Bazel exited with code $bazelCode (--keep_going kept '
+          '$toolName: Bazel exited with code $bazelCode (--keep_going kept '
           'healthy packages up to date).$failedSummary',
         );
         return bazelCode;
@@ -147,9 +200,49 @@ Future<int> dartIde(
       }
     }
   } on IdeUsageException catch (e) {
-    stderrSink.writeln('dart:ide: $e');
+    stderrSink.writeln('$toolName: $e');
     return 64;
   }
+}
+
+/// Reads and groups all [PackageRecord]s emitted in [outputs] by config root
+/// (without reading workspace `pubspec.yaml` member stubs).
+Map<String, List<PackageRecord>> readPackageRecordsByRoot(
+  BuildOutputs outputs,
+  WorkspaceLayout layout,
+) {
+  final List<_TargetMetadata> targets = _readTargets(outputs);
+  final grouped = <String, List<PackageRecord>>{};
+  for (final target in targets) {
+    final String? configRoot = _configRootForTarget(layout, target);
+    if (configRoot == null) continue;
+    grouped.putIfAbsent(configRoot, () => <PackageRecord>[])
+      ..addAll(target.owned)
+      ..addAll(_readPackagesJsonl(outputs.absolute(target.packagesFile)));
+  }
+  return grouped;
+}
+
+/// Reads all [PackageRecord]s present in [outputs] across every target.
+List<PackageRecord> readAllPackageRecords(BuildOutputs outputs) {
+  final records = <PackageRecord>[];
+  for (final _TargetMetadata target in _readTargets(outputs)) {
+    records.addAll(target.owned);
+    records.addAll(_readPackagesJsonl(outputs.absolute(target.packagesFile)));
+  }
+  return records;
+}
+
+String? _configRootForTarget(WorkspaceLayout layout, _TargetMetadata target) {
+  final String? direct = layout.configRootForPackageDir(target.bazelPackage);
+  if (direct != null) return direct;
+  for (final PackageRecord owned in target.owned) {
+    if (!owned.root.startsWith('external/')) {
+      final String? fromOwned = layout.configRootForPackageDir(owned.root);
+      if (fromOwned != null) return fromOwned;
+    }
+  }
+  return null;
 }
 
 /// Applies collected [outputs] to [workspace] (or checks staleness when
@@ -164,6 +257,14 @@ int applyIdeOutputs({
   bool checkOnly = false,
   bool cleanAllRoots = false,
   bool prune = true,
+  String toolName = 'dart:ide',
+  String generator = 'rules_dart',
+  String scheme = dartKernelScheme,
+  String toolDir = '.dart_tool/rules_dart',
+  bool inferPathPackageRoots = false,
+  Map<String, Object?> extraFields = const <String, Object?>{},
+  Map<String, List<PackageRecord>> extraRecordsByRoot =
+      const <String, List<PackageRecord>>{},
   StringSink? out,
   StringSink? err,
   LinkCreator? createLink,
@@ -177,19 +278,14 @@ int applyIdeOutputs({
 
   final targetsByRoot = <String, List<_TargetMetadata>>{};
   for (final target in targets) {
-    String? configRoot = layout.configRootForPackageDir(target.bazelPackage);
-    if (configRoot == null) {
-      for (final PackageRecord owned in target.owned) {
-        if (!owned.root.startsWith('external/')) {
-          configRoot = layout.configRootForPackageDir(owned.root);
-          if (configRoot != null) break;
-        }
-      }
-    }
+    final String? configRoot = _configRootForTarget(layout, target);
     if (configRoot == null) continue;
     targetsByRoot
         .putIfAbsent(configRoot, () => <_TargetMetadata>[])
         .add(target);
+  }
+  for (final String extraRoot in extraRecordsByRoot.keys) {
+    targetsByRoot.putIfAbsent(extraRoot, () => <_TargetMetadata>[]);
   }
 
   // Group main-repository generated sources under the deepest matching
@@ -235,6 +331,10 @@ int applyIdeOutputs({
         _readPackagesJsonl(outputs.absolute(target.packagesFile)),
       );
     }
+    final List<PackageRecord>? extraRecords = extraRecordsByRoot[configRoot];
+    if (extraRecords != null) {
+      rawRecords.addAll(extraRecords);
+    }
     for (final member in members) {
       if (member.name.isEmpty || member.name == '_') continue;
       rawRecords.add(
@@ -249,14 +349,14 @@ int applyIdeOutputs({
     final ({List<PackageRecord> packages, List<PackageConflict> conflicts})
     merged = mergePackageRecords(rawRecords);
     for (final PackageConflict conflict in merged.conflicts) {
-      stderrSink.writeln('dart:ide: ${conflict.formatWarning()}');
+      stderrSink.writeln('$toolName: ${conflict.formatWarning()}');
     }
 
-    final state = IdeState.load(configRootAbs);
+    final state = IdeState.load(configRootAbs, toolDir: toolDir);
     final bazelConfig = <String, Object?>{
       'configVersion': 2,
       'packages': <Object?>[
-        for (final pkg in merged.packages) pkg.toBazelEntry(),
+        for (final pkg in merged.packages) pkg.toBazelEntry(scheme: scheme),
       ],
     };
 
@@ -267,15 +367,29 @@ int applyIdeOutputs({
       sources: externalSources,
       targetOf: (GeneratedSource s) => outputs.absolute(s.output),
       state: state,
+      scheme: scheme,
+      toolDir: toolDir,
       checkOnly: checkOnly,
       createLink: createLink ?? _defaultLink,
     );
+    final Map<String, String> pathRoots = inferPathPackageRoots
+        ? resolvePathPackageRoots(
+            workspace: workspace,
+            outputBase: outputs.outputBase,
+            bazelConfig: bazelConfig,
+            scheme: scheme,
+            excluded: packageRoots.keys.toSet(),
+          )
+        : const <String, String>{};
 
     final Map<String, Object?> ideConfig = idePackageConfig(
       bazelConfig,
       workspace: workspace,
       outputBase: outputs.outputBase,
-      packageRoots: packageRoots,
+      scheme: scheme,
+      generator: generator,
+      extraFields: extraFields,
+      packageRoots: <String, String>{...pathRoots, ...packageRoots},
       sortPackages: true,
     );
 
@@ -380,8 +494,8 @@ int applyIdeOutputs({
 
   if (!prune && !checkOnly) {
     stderrSink.writeln(
-      'dart:ide: the build failed, so generated links and copies it no longer '
-      'lists are kept until a build succeeds.',
+      '$toolName: the build failed, so generated links and copies it no '
+      'longer lists are kept until a build succeeds.',
     );
   }
 
@@ -390,7 +504,7 @@ int applyIdeOutputs({
     for (final String stateRoot in layout.existingStateRoots()) {
       if (stateRoot.isEmpty || visitedSet.contains(stateRoot)) continue;
       final stateAbs = '$workspace/$stateRoot';
-      final staleState = IdeState.load(stateAbs);
+      final staleState = IdeState.load(stateAbs, toolDir: toolDir);
       staleProblems.addAll(
         linkGeneratedSources(
           workspace: workspace,
@@ -410,20 +524,20 @@ int applyIdeOutputs({
 
   if (checkOnly && staleProblems.isNotEmpty) {
     for (final problem in staleProblems) {
-      stderrSink.writeln('dart:ide: stale: $problem');
+      stderrSink.writeln('$toolName: stale: $problem');
     }
     return 1;
   }
 
   if (sortedRoots.isEmpty && unownedGenerated.isEmpty) {
-    stdoutSink.writeln('dart:ide: no Dart packages found.');
+    stdoutSink.writeln('$toolName: no Dart packages found.');
   } else if (checkOnly) {
     stdoutSink.writeln(
-      'dart:ide: ${sortedRoots.length} package(s) up to date.',
+      '$toolName: ${sortedRoots.length} package(s) up to date.',
     );
   } else {
     stdoutSink.writeln(
-      'dart:ide: configured ${sortedRoots.length} package(s).',
+      '$toolName: configured ${sortedRoots.length} package(s).',
     );
   }
   return 0;

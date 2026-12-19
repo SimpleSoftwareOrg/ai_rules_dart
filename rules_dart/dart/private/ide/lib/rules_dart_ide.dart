@@ -22,6 +22,7 @@ export 'src/package_files.dart'
         packageGraph,
         pubHubOf,
         pubspecDevDependencies,
+        resolvePathPackageRoots,
         synthesizePackageDir,
         withPackages,
         workspacePath,
@@ -30,9 +31,12 @@ export 'src/pubspec.dart'
     show PubspecInfo, WorkspaceLayout, deriveLanguageVersion, parsePubspec;
 export 'src/runner.dart'
     show
+        IdePackageEnricher,
         applyIdeOutputs,
         dartIde,
         ideGeneratedGroup,
         idePackagesGroup,
         inferOutputBase,
-        inferOutputBaseFromPaths;
+        inferOutputBaseFromPaths,
+        readAllPackageRecords,
+        readPackageRecordsByRoot;

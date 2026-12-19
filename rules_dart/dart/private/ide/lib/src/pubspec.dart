@@ -17,6 +17,7 @@ class PubspecInfo {
     required this.workspaceGlobs,
     required this.languageVersion,
     required this.devDependencies,
+    this.hasFlutterDependency = false,
   });
 
   /// Workspace-relative POSIX directory holding this `pubspec.yaml` (`""` for
@@ -39,6 +40,9 @@ class PubspecInfo {
 
   /// Sorted package names listed under `dev_dependencies`.
   final List<String> devDependencies;
+
+  /// Whether `dependencies` or `dev_dependencies` declares `flutter: sdk: flutter`.
+  final bool hasFlutterDependency;
 }
 
 /// Derives a `<major>.<minor>` Dart language version from an `environment.sdk`
@@ -103,6 +107,9 @@ PubspecInfo parsePubspec(String dir, String text) {
     }
     devDeps.sort();
   }
+  final bool hasFlutter =
+      _hasSdkFlutter(doc['dependencies']) ||
+      _hasSdkFlutter(doc['dev_dependencies']);
   return PubspecInfo(
     dir: dir,
     name: name,
@@ -110,7 +117,14 @@ PubspecInfo parsePubspec(String dir, String text) {
     workspaceGlobs: List<String>.unmodifiable(workspaceGlobs),
     languageVersion: deriveLanguageVersion(sdkConstraint),
     devDependencies: List<String>.unmodifiable(devDeps),
+    hasFlutterDependency: hasFlutter,
   );
+}
+
+bool _hasSdkFlutter(Object? deps) {
+  if (deps is! YamlMap) return false;
+  final Object? flutter = deps['flutter'];
+  return flutter is YamlMap && flutter['sdk'] == 'flutter';
 }
 
 /// Resolves `pubspec.yaml` ownership and pub workspace roots inside
