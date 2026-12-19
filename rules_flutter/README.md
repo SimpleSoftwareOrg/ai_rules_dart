@@ -91,7 +91,7 @@ bazel test //...
 | Topic | Where to go |
 |---|---|
 | Android | [Android](#android), [`docs/android-model.md`](docs/android-model.md) |
-| iOS | [iOS](#ios), [`docs/apple-model.md`](docs/apple-model.md), [`docs/ios-pods-from-model.md`](docs/ios-pods-from-model.md), [`docs/swiftpm-user-guide.md`](docs/swiftpm-user-guide.md), [`docs/ios-release.md`](docs/ios-release.md) |
+| iOS | [iOS](#ios), [`docs/apple-model.md`](docs/apple-model.md), [`docs/ios-pods-from-model.md`](docs/ios-pods-from-model.md), [`docs/swiftpm-user-guide.md`](docs/swiftpm-user-guide.md), [`docs/ios-release.md`](docs/ios-release.md), [`docs/ios-signing-ci.md`](docs/ios-signing-ci.md) |
 | Web | [Web](#web) |
 | Desktop | [macOS](#macos), [Linux](#linux), [Windows](#windows) |
 | Migration guide | [Migration guide](docs/migrating.md), [Side-by-side file ownership](docs/side-by-side.md) |
@@ -1229,6 +1229,8 @@ xcodebuild -project <some>.xcodeproj -scheme <scheme> -configuration Debug \
 
 The project can be a scratch project. It does not need to be the app you build with Bazel, which has no `.xcodeproj` at all. Free "Personal Team" profiles expire after about seven days. When a build fails with "no provisioning profile was found named …", mint a fresh one.
 
+For headless macOS CI signing (temporary keychains, `.p12` certificates, `fastlane match`, and API key profile downloads), see [iOS signing on a CI machine](docs/ios-signing-ci.md).
+
 #### Checking an iOS release build
 
 There is no way to run a release iOS build without a signing credential. That matters because release-only problems, such as [missing permissions](#release-builds-and-permissions), show up when you run the app, not when you read the code.
@@ -1276,7 +1278,7 @@ This emits `.dSYM` bundles for the runner executable, `App.framework`, `Flutter.
 
 For Dart-level stack-trace symbolication (`flutter symbolize`), `split_debug_info = True` on `flutter_application` also emits the `.symbols` file exposed by `:my_app_ios_symbols` (and `:my_app_macos_symbols` for macOS; output groups `debug_info` and `obfuscation_map`). Linux and Windows symbol packaging is tracked in #535.
 
-For distribution signing, packaging an `.xcarchive`, and uploading to TestFlight or App Store Connect, see [Releasing an iOS app to TestFlight and the App Store](docs/ios-release.md).
+For distribution signing, packaging an `.xcarchive`, and uploading to TestFlight or App Store Connect, see [Releasing an iOS app to TestFlight and the App Store](docs/ios-release.md), and [iOS signing on a CI machine](docs/ios-signing-ci.md) for headless macOS keychains, `.p12` certificates, `fastlane match`, and CI signing errors.
 
 #### iOS plugin registrant
 
