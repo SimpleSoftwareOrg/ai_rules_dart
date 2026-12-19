@@ -71,7 +71,7 @@ func (d *dartLang) packageRules(args language.GenerateArgs, root string, cg *cod
 	pkgName := libraryName(args.Rel, args.Dir, args.Config)
 	files, splitDirs := scanPackage(args)
 	d.checkSplitDirs(args, root, files, splitDirs)
-	res := codegenRules(args, cg, pkgName, files, splitDirs)
+	res := d.codegenRules(args, cg, pkgName, files, splitDirs)
 	d.checkNames(args.Rel, res.Gen)
 	return res
 }
@@ -122,7 +122,7 @@ func hasDartRules(c *config.Config, f *rule.File) bool {
 		if r.ShouldKeep() {
 			continue
 		}
-		for _, kind := range []string{"dart_library", "flutter_library", "dart_binary", "dart_test", "flutter_test"} {
+		for _, kind := range []string{"dart_library", "flutter_library", "flutter_application", "flutter_plugin", "dart_binary", "dart_test", "flutter_test"} {
 			if hasKind(c, r, kind) {
 				return true
 			}

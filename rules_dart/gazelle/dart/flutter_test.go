@@ -56,8 +56,11 @@ func TestApparentLoadsFlutter(t *testing.T) {
 	lang := &dartLang{}
 	gotDefault := lang.ApparentLoads(func(string) string { return "" })
 	wantDefault := map[string][]string{
-		"@rules_dart//dart:defs.bzl":       {"dart_library", "dart_binary", "dart_test", "dart_build_runner", "build_runner_sdk_summary", "dart_analysis_options", "dart_analysis_config", "dart_package_metadata"},
-		"@rules_flutter//flutter:defs.bzl": {"flutter_library", "flutter_test"},
+		"@rules_dart//dart:defs.bzl":          {"dart_library", "dart_binary", "dart_test", "dart_build_runner", "build_runner_sdk_summary", "dart_analysis_options", "dart_analysis_config", "dart_package_metadata"},
+		"@rules_flutter//flutter:defs.bzl":    {"flutter_library", "flutter_test", "flutter_application", "flutter_plugin"},
+		"@rules_flutter//flutter:linux.bzl":   {"flutter_linux_plugin_library"},
+		"@rules_flutter//flutter:windows.bzl": {"flutter_windows_plugin_library"},
+		"@rules_flutter//flutter:macos.bzl":   {"flutter_apple_plugin_library"},
 	}
 	for _, l := range gotDefault {
 		want, ok := wantDefault[l.Name]
@@ -83,7 +86,7 @@ func TestApparentLoadsFlutter(t *testing.T) {
 	for _, l := range gotCustom {
 		names = append(names, l.Name)
 	}
-	if want := []string{"@my_dart//dart:defs.bzl", "@my_flutter//flutter:defs.bzl"}; !reflect.DeepEqual(names, want) {
+	if want := []string{"@my_dart//dart:defs.bzl", "@my_flutter//flutter:defs.bzl", "@my_flutter//flutter:linux.bzl", "@my_flutter//flutter:windows.bzl", "@my_flutter//flutter:macos.bzl"}; !reflect.DeepEqual(names, want) {
 		t.Errorf("apparent loads = %v, want %v", names, want)
 	}
 }

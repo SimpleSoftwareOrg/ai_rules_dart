@@ -19,7 +19,7 @@ func (d *dartLang) Imports(c *config.Config, r *rule.Rule, f *rule.File) []resol
 	// name (`package:<package_name>/...`), which need not match the Bazel
 	// target name.
 	isDart := hasKind(c, r, "dart_library")
-	isFlutter := hasKind(c, r, "flutter_library")
+	isFlutter := hasKind(c, r, "flutter_library") || hasKind(c, r, "flutter_plugin")
 	if !isDart && !isFlutter {
 		return nil
 	}

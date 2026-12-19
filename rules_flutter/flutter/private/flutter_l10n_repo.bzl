@@ -42,6 +42,7 @@ load("@rules_dart//dart/pub/internal:project.bzl", "DART_PROJECTS_JSON", "SCAN_B
 
 # buildifier: disable=bzl-visibility
 load("@rules_dart//dart/pub/internal:yaml.bzl", "lock_packages_or_error", "yaml_to_json_or_error")
+load("//flutter/private:flutter_project_plugins.bzl", "flutter_project_plugins")
 load("//flutter/private:flutter_pub_path.bzl", "is_absolute_lock_path")
 
 visibility(["//flutter/..."])
@@ -406,3 +407,4 @@ def register_l10n_repos(module_ctx, pub_yaml):
         })
     flutter_project_index_scan(name = "flutter_projects_scan", projects = projects)
     project_index(name = "flutter_projects", projects = sorted(projects), scan = "@flutter_projects_scan//:" + SCAN_FILE)
+    flutter_project_plugins(name = "flutter_plugins", projects = sorted(projects))

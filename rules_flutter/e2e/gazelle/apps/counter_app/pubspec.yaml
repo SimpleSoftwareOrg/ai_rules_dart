@@ -10,6 +10,7 @@ dependencies:
     sdk: flutter
   core:
     path: ../../packages/core
+  device_badge: any
   outside_pkg:
     path: ../../extra/outside_pkg
   shared_models: any
@@ -21,3 +22,20 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/logo.png
+    - assets/images/
+    - path: assets/pro/
+      flavors:
+        - pro
+      platforms:
+        - linux
+  fonts:
+    - family: HelloSans
+      fonts:
+        - asset: fonts/HelloSans-Regular.ttf
+  shaders:
+    - shaders/ripple.frag

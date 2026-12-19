@@ -11,3 +11,4 @@ workspace:
   - packages/shared
   - features/shared
   - packages/unused_pkg
+  - plugins/device_badge

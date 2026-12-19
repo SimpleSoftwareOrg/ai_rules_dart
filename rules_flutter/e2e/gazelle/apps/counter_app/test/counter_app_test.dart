@@ -12,5 +12,6 @@ void main() {
     expect(find.text('counter/9'), findsNWidgets(2));
     expect(find.text('shared:9'), findsOneWidget);
     expect(find.text('from-outside-pkg'), findsOneWidget);
+    expect(find.text('badge-plugin'), findsOneWidget);
   });
 }

@@ -1,4 +1,5 @@
 import 'package:core/core.dart';
+import 'package:device_badge/device_badge.dart';
 import 'package:flutter/material.dart';
 import 'package:outside_pkg/outside_pkg.dart';
 import 'package:shared_models/shared_models.dart';
@@ -27,6 +28,7 @@ class CounterScreen extends StatelessWidget {
             SharedTag(counter: counter),
             Text(formatCounterLabel(count)),
             Text(outsideGreeting()),
+            Text(deviceBadgeLabel()),
           ],
         ),
       ),

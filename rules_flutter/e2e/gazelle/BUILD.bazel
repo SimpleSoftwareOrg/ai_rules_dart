@@ -12,6 +12,7 @@ gazelle_binary(
 
 gazelle(
     name = "gazelle",
+    data = ["@deps//flutter:plugins.json"],
     gazelle = "gazelle_bin",
     tags = ["manual"],
 )
