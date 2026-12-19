@@ -101,7 +101,7 @@ bazel test //...
 | Web / JS / WASM                  | [Web compilation](#web-compilation)                                                                                                                                                |
 | Native / FFI assets              | [Build hooks](docs/pub.md#build-hooks), [Recorded uses and link hooks](#recorded-uses-and-link-hooks), [`e2e/ext_exemplar/`](e2e/ext_exemplar/)                                    |
 | Gazelle                          | [BUILD file generation with Gazelle](#build-file-generation-with-gazelle)                                                                                                          |
-| Shipping a binary                | [Ship a program](#ship-a-program)                                                                                                                                                  |
+| Shipping a binary                | [Ship a program](#ship-a-program), [`docs/shipping.md`](docs/shipping.md)                                                                                                          |
 | Coming from `dart` CLI           | [Command mapping and coding-agent notes](docs/cli-parity.md)                                                                                                                       |
 | Troubleshooting                  | [Common error messages and fixes](docs/troubleshooting.md)                                                                                                                         |
 
@@ -128,6 +128,7 @@ bazel test //...
   - [Web compilation](#web-compilation)
   - [Recorded uses and link hooks](#recorded-uses-and-link-hooks)
   - [Ship a program](#ship-a-program)
+    - [Shipping servers (container images) and CLIs (archives)](docs/shipping.md)
 - [Examples](#examples)
 - [History and thanks](#history-and-thanks)
 
@@ -1973,6 +1974,8 @@ Building `bazel build //:server_bundle` (with `-c opt` when `server` uses `compi
 - **`share/<path>`** — emitted only when `include_data = True` is set, carrying the binary's `data` files.
 
 `dart_binary_bundle` refuses `kernel`, `jit-snapshot`, or `auto` outside `-c opt` (`dart_binary_bundle needs compile_mode = "exe"; build with -c opt`).
+
+For container images (`glibc` vs Alpine, CA certificates, non-root users, `PORT`, `SIGTERM`, multi-arch `rules_img`), multi-platform CLI archives (`tar.gz`, `zip`, `SHA256SUMS`), and server framework status (`shelf`, Dart Frog, Serverpod, gRPC), see [Shipping Dart servers and CLIs](docs/shipping.md).
 
 ## Examples
 
