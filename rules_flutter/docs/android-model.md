@@ -767,7 +767,7 @@ fastlane supply --aab build/app/outputs/bundle/release/app-release.aab \
   --mapping bazel-bin/app_release_r8/mapping.txt --track internal
 ```
 
-If the Gradle model enables `core_library_desugaring`, `--mapping` takes `bazel-bin/app_release_desugared_lib_dex/mapping.txt` instead. If the release variant uses `signingConfigs.debug` (so `_bundle_sign` is omitted), build `//:app_release_bundle` and pass `--aab bazel-bin/app_release_bundle.aab`.
+If the Gradle model enables `core_library_desugaring`, `--mapping` takes `bazel-bin/app_release_desugared_lib_dex/mapping.txt` instead. If the release variant uses `signingConfigs.debug` (so `_bundle_sign` is omitted), build `//:app_release_bundle` and pass `--aab bazel-bin/app_release_bundle.aab`. For full GitHub Actions signing, attestation, and Play/App Distribution workflows, see [Release pipelines](release-pipelines.md).
 
 ### Debug key
 
