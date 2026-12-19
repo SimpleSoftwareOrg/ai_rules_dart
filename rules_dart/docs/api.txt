@@ -175,7 +175,7 @@
 @rules_dart//dart:defs.bzl dart_library kwarg code_assets LABEL_LIST default=(none)
 @rules_dart//dart:defs.bzl dart_library kwarg data LABEL_LIST default=(none)
 @rules_dart//dart:defs.bzl dart_library kwarg deps LABEL_LIST default=(none)
-@rules_dart//dart:defs.bzl dart_library kwarg env_keys STRING_LIST default=["*"]
+@rules_dart//dart:defs.bzl dart_library kwarg env_keys STRING_LIST default=["*"] [experimental]
 @rules_dart//dart:defs.bzl dart_library kwarg hook_data LABEL_LIST default=(none)
 @rules_dart//dart:defs.bzl dart_library kwarg hook_network BOOLEAN default=False
 @rules_dart//dart:defs.bzl dart_library kwarg hook_pubspec STRING default=(none)
