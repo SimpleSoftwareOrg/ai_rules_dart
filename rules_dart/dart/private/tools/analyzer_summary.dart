@@ -44,7 +44,13 @@ import 'package:analyzer/src/dart/analysis/driver.dart';
 import 'package:analyzer/src/dart/analysis/driver_based_analysis_context.dart';
 import 'package:analyzer/src/dart/analysis/file_content_cache.dart';
 import 'package:analyzer/src/dart/analysis/file_state.dart'
-    show FileKind, FileState, LibraryFileKind, PartIncludeWithFile;
+    show
+        FileKind,
+        FileState,
+        LibraryFileKind,
+        LibraryImportWithFile,
+        PartFileKind,
+        PartIncludeWithFile;
 import 'package:analyzer/src/dart/analysis/library_context.dart'
     show LibraryContext;
 import 'package:analyzer/src/dart/analysis/library_graph.dart'
@@ -558,6 +564,12 @@ Future<int> runSingleRequest(
         errSink,
         'a mode is required: `summarize` or `analyze`',
       );
+    }
+    if (args.first == 'analyze') {
+      // Every input counts as used until a request names those that do not.
+      if (_unusedInputsOut(args) case final String unused) {
+        File(unused).writeAsStringSync('');
+      }
     }
     // The store pays per request for every summary the request lists (its
     // salts and identity hash one line per summary) and gains in proportion to
@@ -2180,6 +2192,16 @@ Future<String> unusedSummaryInputs(
     if (result is! LibraryElementResult) continue;
     if (_hasUnresolvedDirective(result.element)) return '';
   }
+  return _unusedSummaryInputsFromLoaded(read, summaryArgs, provider);
+}
+
+/// One line for each of [summaryArgs] none of whose libraries is in [read], or
+/// empty when a summary file holds no library.
+String _unusedSummaryInputsFromLoaded(
+  Set<String> read,
+  List<String> summaryArgs,
+  fs.ResourceProvider provider,
+) {
   final lines = <String>[];
   for (final arg in summaryArgs) {
     final reader = PackageBundleReader(
@@ -2454,6 +2476,7 @@ Future<int> _analyze(
   if (prepared == null) return _failed;
   final String project = prepared.project;
   final String stamp = prepared.stamp;
+  final String? unusedOut = args.optional('unused-inputs-out');
   final bool fatalInfos = prepared.fatalInfos;
   final bool fatalWarnings = prepared.fatalWarnings;
   final List<String> explicitSources = prepared.explicitSources;
@@ -2509,6 +2532,14 @@ Future<int> _analyze(
       ? LibraryRequirements(store)
       : null;
   store?.sawRequirements = requirements?.sawEntry;
+  // The libraries earlier requests with this salt read, whose entries this one
+  // may be given: with those, what it would have read itself.
+  final Set<String>? readBefore = store == null
+      ? null
+      : cache.cache!.librariesRead.of(store.salt);
+  // A session's later requests or fine-grained deps read libraries nothing
+  // records.
+  if (keep != null || fine) readBefore?.add(_unrecorded);
   final AnalysisContextCollectionImpl collection = _openAnalyzeCollection(
     boundedProvider: boundedProvider,
     project: project,
@@ -2522,6 +2553,7 @@ Future<int> _analyze(
   );
   cache.timing?.lap('open');
   var kept = false;
+  var analysisComplete = false;
   try {
     final DriverBasedAnalysisContext context = collection.contexts.first;
     DriverBasedAnalysisContext contextFor(String path) =>
@@ -2569,6 +2601,7 @@ Future<int> _analyze(
       }
     } on LinkFailure {
       // Thrown again, and reported, when a library that needs it is analyzed.
+      readBefore?.add(_unrecorded);
       for (final DriverBasedAnalysisContext ctx in collection.contexts) {
         _replaceLibraryContext(ctx.driver);
       }
@@ -2598,6 +2631,24 @@ Future<int> _analyze(
         ..fact('puts', store.puts);
     }
     if (findings == null) return _failed;
+    analysisComplete = findings.complete;
+    if (unusedOut != null && keep == null && findings.complete) {
+      File(unusedOut).writeAsStringSync(
+        await _unusedAnalyzeInputs(
+          collection,
+          contextFor,
+          analyzed,
+          args.all('summary'),
+          boundedProvider,
+          readBefore: store != null && store.resultHits > 0
+              ? (cache.cache!.store.disk == null
+                    ? readBefore!
+                    : const {_unrecorded})
+              : const {},
+        ),
+      );
+      cache.timing?.lap('unused');
+    }
     // A session answers edits of Dart files for the files it opened with, and
     // a new analysis context reports what the analyzer threw.
     if (keep != null &&
@@ -2631,11 +2682,72 @@ Future<int> _analyze(
       pluginWarning: pluginWarning,
     );
   } finally {
+    if (readBefore != null) {
+      if (!analysisComplete) {
+        readBefore.add(_unrecorded);
+      } else {
+        for (final DriverBasedAnalysisContext ctx in collection.contexts) {
+          for (final LibraryElementImpl library in _loadedLibraries(
+            ctx.driver.libraryContext.elementFactory,
+          )) {
+            readBefore.add(library.uri.toString());
+          }
+        }
+      }
+    }
     if (!kept) {
       await disposeContextCollection(collection);
       cache.timing?.lap('dispose');
     }
   }
+}
+
+/// Stands among the libraries requests read for those nothing recorded.
+const _unrecorded = '*';
+
+/// The unused-inputs list of one `analyze` request (see
+/// [unusedSummaryInputs]): the summaries none of whose libraries it read while
+/// it checked [analyzed], nor earlier requests whose results it was given,
+/// which read [readBefore].
+Future<String> _unusedAnalyzeInputs(
+  AnalysisContextCollectionImpl collection,
+  DriverBasedAnalysisContext Function(String path) contextFor,
+  List<String> analyzed,
+  List<String> summaryArgs,
+  fs.ResourceProvider provider, {
+  required Set<String> readBefore,
+}) async {
+  if (summaryArgs.isEmpty || readBefore.contains(_unrecorded)) return '';
+  final read = {...readBefore};
+  for (final DriverBasedAnalysisContext ctx in collection.contexts) {
+    for (final LibraryElementImpl library in _loadedLibraries(
+      ctx.driver.libraryContext.elementFactory,
+    )) {
+      read.add(library.uri.toString());
+    }
+  }
+  for (final path in analyzed) {
+    if (!path.endsWith('.dart')) continue;
+    final AnalysisDriver driver = contextFor(path).driver;
+    final FileState file = driver.fsState.getFileForPath(path);
+    final FileKind kind = file.kind;
+    if (kind is PartFileKind && kind.library == null) return '';
+    // A library a later summary may supply.
+    final bool unresolvedDocImport = kind.docLibraryImports.any(
+      (import) =>
+          import.importedLibrarySource == null ||
+          (import is LibraryImportWithFile && !import.importedFile.exists),
+    );
+    if (unresolvedDocImport) return '';
+    final SomeLibraryElementResult result = await driver.getLibraryByUri(
+      file.uri.toString(),
+    );
+    if (result is LibraryElementResult &&
+        _hasUnresolvedDirective(result.element)) {
+      return '';
+    }
+  }
+  return _unusedSummaryInputsFromLoaded(read, summaryArgs, provider);
 }
 
 /// The salt of an analyze request's store entries (see [requestSalt]); with
@@ -2647,18 +2759,19 @@ String _analyzeSalt(
   Map<String, Uint8List> inputDigests, {
   required bool fine,
   bool summaryDigests = true,
-}) =>
-    requestSalt(
-      sdkPath: p.normalize(p.absolute(args.single('sdk'))),
-      sdkSummaryPath: _absNorm(args.single('sdk-summary')),
-      summaryPaths: [for (final s in args.all('summary')) _absNorm(s)],
-      packageConfigPath: p.normalize(p.join(project, _packageConfig)),
-      inputDigests: inputDigests,
-      summaryDigests: summaryDigests,
-    ) +
-    // Entries written with fine-grained dependencies carry the requirements
-    // they were checked against; kept apart.
-    (fine ? '/fine' : '');
+}) {
+  final String base = requestSalt(
+    sdkPath: p.normalize(p.absolute(args.single('sdk'))),
+    sdkSummaryPath: _absNorm(args.single('sdk-summary')),
+    summaryPaths: [for (final s in args.all('summary')) _absNorm(s)],
+    packageConfigPath: p.normalize(p.join(project, _packageConfig)),
+    inputDigests: inputDigests,
+    summaryDigests: summaryDigests,
+  );
+  // Entries written with fine-grained dependencies carry the requirements
+  // they were checked against; kept apart.
+  return '$base/analyze${fine ? '/fine' : ''}';
+}
 
 /// What an analyze request opened, for a session to keep.
 typedef _Opened = ({
@@ -2849,9 +2962,13 @@ Future<int?> _analyzeInSession(
     }
     final key = _AnalyzeKey(Directory.current.path, [
       for (var i = 0; i < sessionArgs.length; i++)
-        if (!(i > 0 && sessionArgs[i - 1] == '--stamp') &&
+        if (!(i > 0 &&
+                (sessionArgs[i - 1] == '--stamp' ||
+                    sessionArgs[i - 1] == '--unused-inputs-out')) &&
             sessionArgs[i] != '--stamp' &&
-            !sessionArgs[i].startsWith('--stamp='))
+            !sessionArgs[i].startsWith('--stamp=') &&
+            sessionArgs[i] != '--unused-inputs-out' &&
+            !sessionArgs[i].startsWith('--unused-inputs-out='))
           sessionArgs[i],
     ], manifestText);
     final String? baseline = switch (parsed.optional('baseline')) {
@@ -2875,6 +2992,7 @@ Future<int?> _analyzeInSession(
             baseline,
             parsed,
             cache.timing,
+            librariesRead: cache.cache?.librariesRead,
           );
         } on Object catch (e) {
           // Failed part way, it may have left the driver half changed.
@@ -3169,8 +3287,9 @@ bool _swapSummaries(
   Map<String, Uint8List> now,
   String? baseline,
   AnalyzerArgs parsed,
-  WorkerTiming? timing,
-) {
+  WorkerTiming? timing, {
+  LibrariesRead? librariesRead,
+}) {
   final bundles = <String>{};
   for (final MapEntry<String, Uint8List> e in now.entries) {
     final Uint8List? was = session.digests[e.key];
@@ -3208,6 +3327,7 @@ bool _swapSummaries(
       fine: driver.withFineDependencies,
     ),
   );
+  librariesRead?.of(session.opened.store.salt).add(_unrecorded);
   driver.clearLibraryContext();
   // Nothing is loaded yet: it reads the bundles as they are now.
   _prepareLibraryContext(driver);
