@@ -438,6 +438,8 @@ jobs:
           repository-cache: false
           cache-save: false
           bazelrc: |
+            # apple_support's C/ObjC layering_check off: no package of ours turns it on (rules_flutter/docs/apple-layering-check.md).
+            common --repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0
             common --http_timeout_scaling=2
       # The Mac mini is shared: its jobs use a simulator of their own (IOS_SIMULATOR_UDID), never one they find.
       # Before READY_STEP of the `mac` job: without a simulator the leg runs on hosted macOS.

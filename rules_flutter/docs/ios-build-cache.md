@@ -81,7 +81,7 @@ fewer seconds, but the work done is about 7 times less. The outputs do not chang
 What you give up: **`layering_check` stops working on macOS, silently.** A C, C++ or Objective-C target, package or
 `--features=layering_check` that asks for it builds as if it had not, so a missing dependency the check would
 report goes unnoticed. rules_flutter and rules_dart never turn the feature on, and a package holding rules_flutter's
-Objective-C plugin targets cannot use it today (#898). If your own C-family packages rely on `layering_check`, keep
+Objective-C plugin targets cannot use it today (#898, [apple-layering-check.md](apple-layering-check.md)). If your own C-family packages rely on `layering_check`, keep
 the default. A filled disk or remote cache (above) avoids the compile with either value, and the two combine.
 
 ## Keeping the Objective-C module cache
