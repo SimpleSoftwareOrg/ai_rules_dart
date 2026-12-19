@@ -820,6 +820,7 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
     def pj = new TreeMap()
     pj.dir = rdfRel(p.projectDir, roots)
     pj.type = p.pluginManager.hasPlugin('com.android.application') ? 'application' : 'library'
+    if (p.pluginManager.hasPlugin('com.android.dynamic-feature')) pj.dynamic_feature_plugin = true
     // Gradle instantiates some plugin classes through a generated subclass, `<class>_Decorated`.
     pj.gradle_plugins = p.plugins.collect { it.class.name.replaceAll(/_Decorated$/, '') }.findAll { !it.startsWith('org.gradle.') }.sort().unique()
     def perfIgnored = false
@@ -904,6 +905,13 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
         strict_full_mode_for_keep_rules: flag('android.r8.strictFullModeForKeepRules', agp9),
         optimized_resource_shrinking: flag('android.r8.optimizedResourceShrinking', agp9),
       ])
+      def df = rdfTry({ a.dynamicFeatures?.findAll { it != null }?.collect { it.toString() }?.sort()?.unique() }, [])
+      if (df) pj.dynamic_features = df
+      def ap = rdfTry({ a.assetPacks?.findAll { it != null }?.collect { it.toString() }?.sort()?.unique() }, [])
+      if (ap) pj.asset_packs = ap
+      if (rdfTry({ a.androidResources.generateLocaleConfig == true }, false)) pj.generate_locale_config = true
+      def nc = rdfTry({ a.androidResources.noCompress?.findAll { it != null }?.collect { it.toString() }?.sort()?.unique() }, [])
+      if (nc) pj.no_compress = nc
     }
     def co = new TreeMap()
     co.source = rdfTry({ a.compileOptions.sourceCompatibility.toString() })
@@ -1023,6 +1031,16 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
           if (crashlytics.native_symbol_upload)
             problems << "project ${p.path}, variant ${v.name}: Firebase Crashlytics' nativeSymbolUploadEnabled is on, and the rules do not write the build ids of native libraries it needs; turn it off for the variants a Bazel build makes"
         }
+        def lf = rdfTry({ v.androidResources.localeFilters.get().findAll { it != null }.collect { it.toString() }.sort().unique() }, [])
+        if (!lf) {
+          def rc = [] as LinkedHashSet
+          rdfTry({ a.defaultConfig.resourceConfigurations }, []).each { if (it != null) rc << it.toString() }
+          rdfTry({ v.productFlavors.collect { it.second } }, []).each { fn ->
+            rdfTry({ a.productFlavors.findByName(fn)?.resourceConfigurations }, []).each { if (it != null) rc << it.toString() }
+          }
+          lf = rc.toList().sort()
+        }
+        if (lf) vj.locale_filters = lf
         def firebasePerf = rdfFirebasePerf(p, v, a)
         if (firebasePerf != null) {
           if (perfIgnored) firebasePerf.ignored = true
@@ -1172,6 +1190,8 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
       pk.merges = rdfTry({ v.packaging.resources.merges.get().toList().sort() }, [])
       pk.jni_excludes = rdfTry({ v.packaging.jniLibs.excludes.get().toList().sort() }, [])
       pk.jni_pick_firsts = rdfTry({ v.packaging.jniLibs.pickFirsts.get().toList().sort() }, [])
+      def kds = rdfTry({ v.packaging.jniLibs.keepDebugSymbols.get().findAll { it != null }.collect { it.toString() }.sort().unique() }, [])
+      if (kds) pk.jni_keep_debug_symbols = kds
       pk.jni_use_legacy = rdfTry({ v.packaging.jniLibs.useLegacyPackaging.getOrNull() })
       pk.dex_use_legacy = rdfTry({ v.packaging.dex.useLegacyPackaging.getOrNull() })
       vj.packaging = pk

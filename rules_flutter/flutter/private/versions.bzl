@@ -281,6 +281,103 @@ def custom_engine_base_url(flutter_version, engine_base_urls = None):
     urls = {} if engine_base_urls == None else engine_base_urls
     return urls.get(flutter_version, "")
 
+# Official full Flutter SDK archives per release and host platform, from
+# https://storage.googleapis.com/flutter_infra_release/releases/releases_{linux,macos,windows}.json.
+# `linux-arm64` and `windows-arm64` have no official archive (404).
+# Run `bazel run //tools/update_flutter_version -- <version>` to populate new versions.
+FLUTTER_SDK_ARCHIVES = {
+    "3.50.3": {
+        "linux-x64": struct(
+            archive = "stable/linux/flutter_linux_3.50.3-stable.tar.xz",
+            sha256 = "2e33e549e2dc61593bad95296ca55da2bae072c2d84e9c010d80a982037364ce",
+        ),
+        "darwin-x64": struct(
+            archive = "stable/macos/flutter_macos_3.50.3-stable.zip",
+            sha256 = "f28ce50c8d1b6263bc9eba2f6e666e7d646a1d2d7e9260a8853e4c9618e38bde",
+        ),
+        "darwin-arm64": struct(
+            archive = "stable/macos/flutter_macos_arm64_3.50.3-stable.zip",
+            sha256 = "2a6c9fef5472d4edf8ca56ac32ba9b09220146c10e07ca219cd4b7d65cb981ae",
+        ),
+        "windows-x64": struct(
+            archive = "stable/windows/flutter_windows_3.50.3-stable.zip",
+            sha256 = "83e0f5179acbef95a2f01db609753820296834fb7b4e15907a425726fb9963b3",
+        ),
+    },
+    "3.50.1": {
+        "linux-x64": struct(
+            archive = "stable/linux/flutter_linux_3.50.1-stable.tar.xz",
+            sha256 = "4ad17fc8462fbcef2ba19ff4a78c0a16b7147fde1add8578e267ea62cdb92678",
+        ),
+        "darwin-x64": struct(
+            archive = "stable/macos/flutter_macos_3.50.1-stable.zip",
+            sha256 = "5c3d3bbabc8edd58eb98605047c59c31a82895cfe7d119318d0f62cdbd5d47ed",
+        ),
+        "darwin-arm64": struct(
+            archive = "stable/macos/flutter_macos_arm64_3.50.1-stable.zip",
+            sha256 = "872883d49965e0cc1d8e477d2d87f2f45930d13f94b34889e53783586f04c715",
+        ),
+        "windows-x64": struct(
+            archive = "stable/windows/flutter_windows_3.50.1-stable.zip",
+            sha256 = "33c1e3d4dd08f1136ddb9c7976cfd2b0ab20296f1565b78ba176a4cbb4e140eb",
+        ),
+    },
+    "3.47.9": {
+        "linux-x64": struct(
+            archive = "stable/linux/flutter_linux_3.47.9-stable.tar.xz",
+            sha256 = "25ed8c3c29d51a7353f2a944310b478af8214920639524b19c50a19e6c044c5a",
+        ),
+        "darwin-x64": struct(
+            archive = "stable/macos/flutter_macos_3.47.9-stable.zip",
+            sha256 = "0dc38b4038a0b002a6258696a5b327a58473c175c9e334b9f329ef7d79a4fdcd",
+        ),
+        "darwin-arm64": struct(
+            archive = "stable/macos/flutter_macos_arm64_3.47.9-stable.zip",
+            sha256 = "6545b85938745dc5070e9faf2adf70233c1811009d87fe6d27bfcda5a04b7698",
+        ),
+        "windows-x64": struct(
+            archive = "stable/windows/flutter_windows_3.47.9-stable.zip",
+            sha256 = "d8e2b5977e09082c6440f89dc1aa887b94c8fbcc3b39222797046295a3f68a9e",
+        ),
+    },
+    "3.47.7": {
+        "linux-x64": struct(
+            archive = "stable/linux/flutter_linux_3.47.7-stable.tar.xz",
+            sha256 = "af7455f540df951184c7953fbe3cf884766e7541dacf8571f9f582db03dd6230",
+        ),
+        "darwin-x64": struct(
+            archive = "stable/macos/flutter_macos_3.47.7-stable.zip",
+            sha256 = "17d39b000a5d0681e3f7b61a105a36f6f31dd41ab9073f625fd466f38035f901",
+        ),
+        "darwin-arm64": struct(
+            archive = "stable/macos/flutter_macos_arm64_3.47.7-stable.zip",
+            sha256 = "dd9da574c3168460550117eb0e8dd0313ae934fabf64a82a6d557fff5fd1422e",
+        ),
+        "windows-x64": struct(
+            archive = "stable/windows/flutter_windows_3.47.7-stable.zip",
+            sha256 = "c2c875da25a1a1448d18ee4e8f398b2f6fce888b4775d8f9130538e16d826cb4",
+        ),
+    },
+    "3.44.8": {
+        "linux-x64": struct(
+            archive = "stable/linux/flutter_linux_3.44.8-stable.tar.xz",
+            sha256 = "672089e001571a9fbb209a495c583580c0c6c73ef98999264ba07fa93ace332d",
+        ),
+        "darwin-x64": struct(
+            archive = "stable/macos/flutter_macos_3.44.8-stable.zip",
+            sha256 = "b2f765234217327a5859d046c9f3b167387b61da5408b5866ed448d905877c66",
+        ),
+        "darwin-arm64": struct(
+            archive = "stable/macos/flutter_macos_arm64_3.44.8-stable.zip",
+            sha256 = "c3d6fe95078f7001d947a31d42527de91d5bfe62e4cf444a1493a2e8f1fb199d",
+        ),
+        "windows-x64": struct(
+            archive = "stable/windows/flutter_windows_3.44.8-stable.zip",
+            sha256 = "095c108a08e0377d8a6501fed65aeb288908a070ed3f135e525dc6431c7686e4",
+        ),
+    },
+}
+
 # Checksums for engine artifacts, keyed by version then artifact path.
 # Artifact paths are relative to:
 #   https://storage.googleapis.com/flutter_infra_release/flutter/{engine_revision}/

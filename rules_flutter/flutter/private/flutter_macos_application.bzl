@@ -136,7 +136,6 @@ def _macos_framework_assemble_inputs(
         flutter_assets,
         prepared_binary,
         prepared_plist,
-        stage_dir,
         framework_zip,
         split_kernel):
     """Builds the assemble action's inputs and args, including debug kernel inputs.
@@ -160,8 +159,6 @@ def _macos_framework_assemble_inputs(
         prepared_plist.path,
         "--assets",
         flutter_assets.path,
-        "--output-dir",
-        stage_dir,
         "--output-zip",
         framework_zip.path,
     ]
@@ -209,14 +206,11 @@ def _flutter_macos_framework_impl(ctx):
     `macho_edit.dart`), which
     recreate the `Versions/Current`, `App`, and `Resources` symlinks exactly.
 
-    The assembly runs in `<App.framework.zip>.stage`, a staging directory that
-    the assemble step clears before every run. That directory is deliberately
-    not a declared output, so Bazel neither owns nor forwards it; the tool
-    removes `App.framework` (or `--output-dir` itself when it ends in
-    `.framework`) before it copies anything, including stale files, directories
-    and symlinks at any depth. `App.framework.zip` therefore holds exactly the
-    current action inputs even when the action runs unsandboxed or a cache
-    replays an earlier result.
+    The assemble step writes `App.framework.zip` straight from the action's
+    inputs (the binary, `Info.plist`, the asset tree with its links followed,
+    the snapshots and the version links), with no framework directory on disk,
+    so the zip holds exactly the current inputs even when the action runs
+    unsandboxed or a cache replays an earlier result.
 
     Returning `AppleBundleInfo(archive = framework_zip)` causes rules_apple's
     `macos_additional_contents_partial` to merge `App.framework.zip` via
@@ -258,14 +252,12 @@ def _flutter_macos_framework_impl(ctx):
     # for `AppleBundleInfo.archive` so `rules_apple`'s `bundletool` preserves
     # the `Versions/Current`, `App`, and `Resources` symlinks. The zip sits
     # directly under this target's directory so two apps in one package never
-    # share an output. The assembly staging directory is deliberately NOT a
-    # declared output: a tree artifact carrying the version links must never
-    # reach a consumer, because Bazel's input staging materializes directory
-    # symlinks as real directories (see the rule docstring). It is a staging
-    # directory the assemble step clears before every run, so `outputs` stays
-    # `[framework_zip]` and no stale stage content can enter the zip.
+    # share an output. The assemble step writes it straight from the inputs,
+    # with no framework directory on disk: a tree artifact carrying the version
+    # links must never reach a consumer, because Bazel's input staging
+    # materializes directory symlinks as real directories (see the rule
+    # docstring), and a staged copy cost a second write of every file.
     framework_zip = ctx.actions.declare_file("%s/App.framework.zip" % ctx.label.name)
-    stage_dir = framework_zip.path + ".stage"
     prepared_binary = _prepare_macos_framework_binary(
         ctx,
         app_info,
@@ -284,7 +276,6 @@ def _flutter_macos_framework_impl(ctx):
         flutter_assets,
         prepared_binary,
         prepared_plist,
-        stage_dir,
         framework_zip,
         ctx.attr.split_debug_kernel,
     )
@@ -366,10 +357,9 @@ flutter_macos_framework = rule(
     ],
     doc = (
         "Assembles the Flutter AOT dylib and assets into App.framework for macOS. " +
-        "The framework is assembled in a staging directory beside the zip " +
-        "(`<App.framework.zip>.stage`) that every run clears before use, so the " +
-        "shipped zip always holds exactly the current inputs; the staging tree " +
-        "is not an output and never reaches a consumer."
+        "The framework is written as `App.framework.zip` straight from the inputs, " +
+        "with no framework directory on disk, so the zip always holds exactly the " +
+        "current inputs."
     ),
 )
 

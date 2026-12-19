@@ -207,3 +207,15 @@ commands:
     expect:
       exit_code: 0
       output_contains: 'IDENTICAL'
+  - name: Gradle settings the model records but does not apply warn once naming the setting and module, and the app still builds
+    run: bazel build --nobuild //warnings:app
+    expect:
+      exit_code: 0
+      output_contains:
+        - 'android_model: project :app: `dynamicFeatures` module `:feature` is not built by Bazel'
+        - 'android_model: project :unlisted_feature uses `com.android.dynamic-feature` (`DynamicFeaturePlugin`) and is not named in `dynamicFeatures` of :app'
+        - 'android_model: project :app: `assetPacks` module `:pack` is not built by Bazel'
+        - 'android_model: project :app: `androidResources.generateLocaleConfig` is not built by Bazel'
+        - 'android_model: project :app: `androidResources.noCompress` (".model") is used for bundle packaging only and is not applied to APKs yet'
+        - 'android_model: project :app: `localeFilters` / `resConfigs` (en, de) is not applied yet'
+        - 'android_model: project :app: `packaging.jniLibs.keepDebugSymbols` (**/libfoo.so) is not applied yet'

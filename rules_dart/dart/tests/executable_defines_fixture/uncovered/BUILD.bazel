@@ -1,0 +1,61 @@
+load("//dart:defs.bzl", "dart_binary", "dart_library")
+
+# Libraries that list `A` over dependencies that read `B`: `read_env` would
+# hand those dependencies the defines without `B`, so `:a_over_any` and
+# `:a_over_b` fail analysis (`:uncovered_bin` printed `1/unset` before);
+# `:a_b_over_b` lists both keys and passes (`:covered_bin` prints `1/2`). The
+# three never share a program, so they share this directory.
+
+package(default_visibility = ["//dart/tests:__pkg__"])
+
+dart_library(
+    name = "a_over_any",
+    package_name = "executable_defines_a_over_any",
+    srcs = ["lib/a_over_any.dart"],
+    env_keys = ["A"],
+    tags = ["manual"],
+    deps = ["//dart/tests/executable_defines_fixture/uncovered/reads_b"],
+)
+
+dart_library(
+    name = "a_over_b",
+    package_name = "executable_defines_a_over_b",
+    srcs = ["lib/a_over_b.dart"],
+    env_keys = ["A"],
+    tags = ["manual"],
+    deps = ["//dart/tests/executable_defines_fixture/uncovered/lists_b"],
+)
+
+dart_library(
+    name = "a_b_over_b",
+    package_name = "executable_defines_a_b_over_b",
+    srcs = ["lib/a_b_over_b.dart"],
+    env_keys = [
+        "A",
+        "B",
+    ],
+    tags = ["manual"],
+    deps = ["//dart/tests/executable_defines_fixture/uncovered/lists_b"],
+)
+
+dart_binary(
+    name = "uncovered_bin",
+    defines = [
+        "A=1",
+        "B=2",
+    ],
+    main = "uncovered_main.dart",
+    tags = ["manual"],
+    deps = [":a_over_any"],
+)
+
+dart_binary(
+    name = "covered_bin",
+    defines = [
+        "A=1",
+        "B=2",
+    ],
+    main = "covered_main.dart",
+    tags = ["manual"],
+    deps = [":a_b_over_b"],
+)

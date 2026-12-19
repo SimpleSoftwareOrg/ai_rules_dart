@@ -19,9 +19,10 @@ void main() {
   tearDown(() => tmp.deleteSync(recursive: true));
 
   /// A directory shaped like a Flutter SDK, with [version] in its cache file.
-  String sdk(String name, {String? version}) {
+  String sdk(String name, {String? version, bool windows = false}) {
     final root = '${tmp.path}/$name';
-    File('$root/bin/flutter').createSync(recursive: true);
+    File('$root/bin/${windows ? 'flutter.bat' : 'flutter'}')
+        .createSync(recursive: true);
     if (version != null) {
       File('$root/bin/cache/flutter.version.json')
         ..createSync(recursive: true)
@@ -130,6 +131,67 @@ void main() {
         },
       ).root,
       real,
+    );
+  });
+
+  test('on Windows PATH splits on ; and finds flutter.bat', () {
+    final String first = sdk('win_first', version: '3.44.0', windows: true);
+    final String second = sdk('win_second', version: '3.50.3', windows: true);
+    final tool = StockTool.find(
+      self: '/x',
+      environment: <String, String>{
+        'PATH': '$first/bin;$second/bin',
+        'XDG_CACHE_HOME': '${tmp.path}/cache',
+        'HOME': tmp.path,
+      },
+      wantedVersion: '3.50.3',
+      isWindows: true,
+    );
+    expect(tool.root, second);
+    expect(tool.executable, endsWith('flutter.bat'));
+    expect(tool.source, StockFlutterSource.pathEnv);
+  });
+
+  test('skips mismatched PATH SDK to find matching unpacked cache SDK', () {
+    final String wrong = sdk('wrong', version: '3.44.0');
+    final cacheHome = '${tmp.path}/xdg_cache';
+    final String cached = sdk(
+      'xdg_cache/rules_flutter/sdk/3.50.3',
+      version: '3.50.3',
+    );
+    final tool = StockTool.find(
+      self: '/x',
+      environment: <String, String>{
+        'PATH': '$wrong/bin',
+        'XDG_CACHE_HOME': cacheHome,
+        'HOME': tmp.path,
+      },
+      wantedVersion: '3.50.3',
+      isWindows: false,
+    );
+    expect(tool.root, cached);
+    expect(tool.source, StockFlutterSource.cache);
+  });
+
+  test('missing stock flutter directs user to bazel run @rules_flutter//flutter:flutter -- --version', () {
+    expect(
+      () => StockTool.find(
+        self: '/x',
+        environment: <String, String>{
+          'PATH': '',
+          'XDG_CACHE_HOME': '${tmp.path}/empty',
+          'HOME': tmp.path,
+        },
+        wantedVersion: '3.50.3',
+        isWindows: false,
+      ),
+      throwsA(
+        isA<UsageException>().having(
+          (UsageException e) => e.message,
+          'message',
+          contains(fetchFlutterCommand),
+        ),
+      ),
     );
   });
 }
