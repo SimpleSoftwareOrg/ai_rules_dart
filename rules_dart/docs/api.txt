@@ -175,6 +175,7 @@
 @rules_dart//dart:defs.bzl dart_library kwarg code_assets LABEL_LIST default=(none)
 @rules_dart//dart:defs.bzl dart_library kwarg data LABEL_LIST default=(none)
 @rules_dart//dart:defs.bzl dart_library kwarg deps LABEL_LIST default=(none)
+@rules_dart//dart:defs.bzl dart_library kwarg env_keys STRING_LIST default=["*"] [experimental]
 @rules_dart//dart:defs.bzl dart_library kwarg hook_data LABEL_LIST default=(none)
 @rules_dart//dart:defs.bzl dart_library kwarg hook_network BOOLEAN default=False
 @rules_dart//dart:defs.bzl dart_library kwarg hook_pubspec STRING default=(none)
@@ -645,6 +646,7 @@
 @rules_dart//dart:utils.bzl kernel_module_options param defines mandatory
 @rules_dart//dart:utils.bzl kernel_module_options param direct_packages default=()
 @rules_dart//dart:utils.bzl kernel_module_options param droppable mandatory
+@rules_dart//dart:utils.bzl kernel_module_options param env_keys default=None [experimental]
 @rules_dart//dart:utils.bzl kernel_module_options param native_assets default=None
 @rules_dart//dart:utils.bzl kernel_module_options param own_packages default=()
 @rules_dart//dart:utils.bzl kernel_module_options param refused_libraries default=()
@@ -670,6 +672,7 @@
 @rules_dart//dart:utils.bzl library_kernel_info param library mandatory
 @rules_dart//dart:utils.bzl library_kernel_info param options mandatory
 @rules_dart//dart:utils.bzl library_kernel_options function
+@rules_dart//dart:utils.bzl library_kernel_options param env_keys default=["*"] [experimental]
 @rules_dart//dart:utils.bzl library_kernel_options param non_standalone default=False
 @rules_dart//dart:utils.bzl library_kernel_options param opaque mandatory
 @rules_dart//dart:utils.bzl library_kernel_options param rule_deps default=None

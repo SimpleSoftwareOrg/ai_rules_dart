@@ -100,9 +100,18 @@ def _coverage_map_unused_inputs_wiring_test_impl(ctx):
             add_all = lambda *a, **kw: add_all_calls.append((a, kw)),
         )
 
+    copy_tool = _declare_file("copy_tree.aot")
+    runtime = _declare_file("dartaotruntime")
     copy_tc = struct(
         dart = _declare_file("dart"),
-        copy_tree = _declare_file("copy_tree.dill"),
+        copy_tree = copy_tool,
+        launch = struct(
+            executable = runtime,
+            prefix = [copy_tool],
+            inputs = [copy_tool, runtime],
+            sdk_inputs = depset(),
+            runtime_files = depset(),
+        ),
         runtime_files = depset(),
     )
     fake_ctx = struct(
@@ -121,6 +130,7 @@ def _coverage_map_unused_inputs_wiring_test_impl(ctx):
     asserts.equals(env, "sample_test.coverage_map.json", out.basename)
     asserts.equals(env, 1, len(runs))
     run = runs[0]
+    asserts.equals(env, "dartaotruntime", run["executable"].basename)
     asserts.true(env, run["unused_inputs_list"] != None, "DartCoverageMap must set unused_inputs_list")
     asserts.equals(env, "sample_test.coverage_map.unused_inputs", run["unused_inputs_list"].basename)
     asserts.equals(
@@ -170,9 +180,18 @@ def _coverage_map_scheme_wiring_test_impl(ctx):
             add_all = lambda *_a, **_kw: None,
         )
 
+    copy_tool = _declare_file("copy_tree.aot")
+    runtime = _declare_file("dartaotruntime")
     copy_tc = struct(
         dart = _declare_file("dart"),
-        copy_tree = _declare_file("copy_tree.dill"),
+        copy_tree = copy_tool,
+        launch = struct(
+            executable = runtime,
+            prefix = [copy_tool],
+            inputs = [copy_tool, runtime],
+            sdk_inputs = depset(),
+            runtime_files = depset(),
+        ),
         runtime_files = depset(),
     )
     fake_ctx = struct(

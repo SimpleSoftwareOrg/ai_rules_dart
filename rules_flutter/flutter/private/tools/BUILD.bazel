@@ -63,6 +63,7 @@ exports_files(
         "lib/kernel_seed.dart",
     ],
     visibility = [
+        "//docs:__pkg__",
         "//flutter:__subpackages__",
         # launch_test compares the AVD of real_apps' launch with the launcher's.
         "//tools/real_apps:__pkg__",

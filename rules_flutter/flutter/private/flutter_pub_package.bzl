@@ -28,7 +28,7 @@ no other package's attributes.
 """
 
 # buildifier: disable=bzl-visibility
-load("@rules_dart//dart/pub/internal:pub_lock_package.bzl", "PUB_HOOK_REPO_ATTRS", "PUB_LOCK_PACKAGE_ATTRS", "derive_language_version", "fetch_pub_lock_archive", "hook_attrs_block", "hook_settings_of_repo", "make_dart_library_build_content")
+load("@rules_dart//dart/pub/internal:pub_lock_package.bzl", "PUB_HOOK_REPO_ATTRS", "PUB_LOCK_PACKAGE_ATTRS", "derive_language_version", "fetch_pub_lock_archive", "hook_attrs_block", "hook_settings_of_repo", "make_dart_library_build_content", "make_spoke_env_keys_bzl", "scan_lib_env_keys")
 
 # buildifier: disable=bzl-visibility
 load("@rules_dart//dart/pub/internal:pub_scc.bzl", "spoke_planned_deps_error")
@@ -63,6 +63,7 @@ load(
 load(
     ":flutter_pub_package_helpers.bzl",
     _check_pubspec_identity_mismatch = "check_pubspec_identity_mismatch",
+    _hub_dep_env_labels = "hub_dep_env_labels",
     _make_flutter_test_package_bzl_content = "make_flutter_test_package_bzl_content",
     _malformed_pub_version_refusal = "malformed_pub_version_refusal",
     _missing_pubspec_refusal = "missing_pubspec_refusal",
@@ -148,7 +149,8 @@ def make_flutter_library_build_content(
         language_version,
         data_patterns,
         version = "",
-        hooks = ""):
+        hooks = "",
+        env_keys = False):
     """Generate BUILD content for a non-plugin Flutter spoke shipping fonts/assets/shaders.
 
     Counterpart to `make_dart_library_build_content` — used when the spoke
@@ -170,6 +172,8 @@ def make_flutter_library_build_content(
             unstated version never conflicts with a stated one.
         hooks: The package's hook attributes (rules_dart's
             `hook_attrs_block`), or "".
+        env_keys: When True, load `ENV_KEYS` from `:env_keys.bzl` and pass
+            `env_keys = ENV_KEYS` to `flutter_library`.
 
     Returns:
         BUILD.bazel content as a string.
@@ -181,23 +185,27 @@ def make_flutter_library_build_content(
     deps_block = _spoke_deps_block(deps)
 
     pub_attrs = _pub_attrs(data_patterns)
+    env_keys_load = 'load(":env_keys.bzl", "ENV_KEYS")\n' if env_keys else ""
+    env_keys_block = "    env_keys = ENV_KEYS,\n" if env_keys else ""
 
     return """\
 load("@rules_flutter//flutter:defs.bzl", "flutter_library")
-
+{env_keys_load}
 flutter_library(
     name = "{name}",
     srcs = glob(["lib/**/*.dart"], allow_empty = True),
 {resources}{deps}    package_name = "{name}",
     language_version = "{language_version}",
-{version}{asset_attrs}{pub_attrs}    visibility = ["//visibility:public"],
+{version}{env_keys}{asset_attrs}{pub_attrs}    visibility = ["//visibility:public"],
 )
 """.format(
+        env_keys_load = env_keys_load,
         name = name,
         resources = _RESOURCES_GLOB_BLOCK,
         deps = deps_block,
         language_version = language_version,
         version = _format_version_attr(version),
+        env_keys = env_keys_block,
         asset_attrs = hooks,
         pub_attrs = pub_attrs,
     )
@@ -242,7 +250,8 @@ def make_flutter_plugin_build_content(
         windows_outside_srcs = [],
         windows_outside_hdr_dirs = [],
         windows_outside_hdrs = [],
-        windows_extra_includes = []):
+        windows_extra_includes = [],
+        env_keys = False):
     """Generate BUILD content for a Flutter plugin spoke.
 
     Emits a `flutter_plugin` plus optional per-platform
@@ -295,6 +304,8 @@ def make_flutter_plugin_build_content(
         windows_outside_hdr_dirs: Windows outside folders globbed for headers.
         windows_outside_hdrs: Windows explicit outside headers not in globbed folders.
         windows_extra_includes: Additional Windows `includes` paths from CMake.
+        env_keys: When True, load `ENV_KEYS` from `:env_keys.bzl` and pass
+            `env_keys = ENV_KEYS` to `flutter_plugin`.
 
     Returns:
         BUILD.bazel content as a string.
@@ -365,23 +376,27 @@ def make_flutter_plugin_build_content(
     )
 
     pub_attrs = _pub_attrs(data_patterns)
+    env_keys_load = 'load(":env_keys.bzl", "ENV_KEYS")\n' if env_keys else ""
+    env_keys_block = "    env_keys = ENV_KEYS,\n" if env_keys else ""
 
     return """\
 load("@rules_flutter//flutter:defs.bzl", "flutter_plugin")
-{extra_loads}
+{env_keys_load}{extra_loads}
 flutter_plugin(
     name = "{name}",
     srcs = glob(["lib/**/*.dart"], allow_empty = True),
 {resources}{deps}    package_name = "{name}",
     plugin_platforms_json = {plugin_platforms_json_literal},
     language_version = "{language_version}",
-{version}{apple_libs_arg}{linux_libs_arg}{windows_libs_arg}\
+{version}{env_keys}{apple_libs_arg}{linux_libs_arg}{windows_libs_arg}\
 {apple_privacy_files_arg}{asset_attrs}{pub_attrs}    visibility = ["//visibility:public"],
 )
 {extra_targets}
 """.format(
+        env_keys_load = env_keys_load,
         name = name,
         version = _format_version_attr(version),
+        env_keys = env_keys_block,
         asset_attrs = hooks,
         resources = _RESOURCES_GLOB_BLOCK,
         deps = deps_block,
@@ -993,6 +1008,7 @@ def _build_plugin_spoke_content(ctx, pubspec, dep_labels, assets):
         windows_outside_hdr_dirs = win_cmake.outside_hdr_dirs,
         windows_outside_hdrs = win_cmake.outside_hdrs,
         windows_extra_includes = win_cmake.extra_includes,
+        env_keys = True,
     )
     build_content = apply_apple_native_deps(ctx, package_name, apple, build_content)
     if own:
@@ -1014,6 +1030,7 @@ def _build_library_spoke_content(ctx, pubspec, dep_labels, assets):
         version = ctx.attr.version,
         hooks = _hooks_block(ctx),
         data_patterns = assets.data_patterns,
+        env_keys = True,
     )
     return struct(build_content = build_content)
 
@@ -1025,6 +1042,7 @@ def _build_dart_spoke_content(ctx, pubspec, dep_labels):
         language_version = pubspec.language_version,
         hooks = _hooks_block(ctx),
         version = ctx.attr.version,
+        env_keys = True,
     )
     if ctx.attr.package_name == "test":
         ctx.file("flutter_test_package.bzl", _make_flutter_test_package_bzl_content(ctx = ctx))
@@ -1248,8 +1266,15 @@ def _generate_spoke(ctx, pubspec_data = None):
 
     if overlay_content:
         # An overlay replaces auto-generation entirely.
+        ctx.file("env_keys.bzl", make_spoke_env_keys_bzl(["*"], force_wildcard = True))
         ctx.file("BUILD.bazel", overlay_content)
         return
+
+    own_env_keys = scan_lib_env_keys(ctx)
+    ctx.file("env_keys.bzl", make_spoke_env_keys_bzl(
+        own_env_keys,
+        _hub_dep_env_labels(ctx.attr.hub_name, dep_labels),
+    ))
 
     spoke = _build_spoke_content(ctx, pubspec, dep_labels, assets)
     ctx.file("BUILD.bazel", spoke.build_content)

@@ -225,6 +225,10 @@ class Request {
           rssMbForTest = int.parse(value(++i));
         case '--output-env-record':
           envRecord = value(++i);
+        case '--check-env-keys':
+          checkEnvKeys = true;
+        case '--env-key':
+          envKeys.add(value(++i));
         case '--fixup-of':
           final String digests;
           fixupOf = (
@@ -421,6 +425,11 @@ class Request {
   /// Where the compile writes what it read of the environment
   /// (`--output-env-record`, see `module_env.dart`).
   String? envRecord;
+
+  /// Whether to check that every environment key read by Dart code is in
+  /// [envKeys] (`--check-env-keys` and `--env-key`).
+  bool checkEnvKeys = false;
+  final Set<String> envKeys = {};
 
   /// A flavour's fix-up of a module compiled without the flavour's
   /// environment (`--fixup-of <kmod> <outline> <excluded> <unused-inputs list>
@@ -1030,6 +1039,13 @@ class Compiler {
         print: (_, _, _, String line) => log.writeln(line),
       ),
     );
+    if (code == 0 && request.checkEnvKeys) {
+      final String? err = _checkEnvKeysError(request);
+      if (err != null) {
+        log.writeln(err);
+        return 1;
+      }
+    }
     if (code == 0 && verifyDepEdit && _seedReport != null) {
       final String? difference = await _verifySeeded(request, digests);
       if (difference != null) {
@@ -1481,6 +1497,7 @@ class Compiler {
       if (recorder == null) _envReads.all = true;
       recorder
         ?..read.clear()
+        ..codeRead.clear()
         ..all = false
         ..armed = true;
       try {
@@ -1871,6 +1888,19 @@ class Compiler {
                 !files.read.contains(_collapseSlashes(_fileUri(path, base))))
               path,
       ]);
+      if (r.checkEnvKeys) {
+        final String? err = _checkEnvKeysError(r);
+        if (err != null) {
+          log.writeln(err);
+          if (moduleId != null) {
+            _dropModule(
+              moduleId,
+              'env-keys: compiled module read undeclared environment key',
+            );
+          }
+          return 1;
+        }
+      }
       if (moduleId != null) {
         // What a module costs: what its compile added to the process when
         // it started over, or what it held on reuse, always at least what its
@@ -2560,6 +2590,12 @@ class Compiler {
 
   /// Drops the kept module [id], if the worker keeps it, and records why
   /// for the timing line of its next request.
+  String? _checkEnvKeysError(Request r) => envKeysError(
+    _envReads,
+    r.envKeys,
+    targetLabel: r.label.isNotEmpty ? r.label : (r.output ?? ''),
+  );
+
   void _dropModule(String id, String reason) {
     _modules.remove(id);
     _droppedModules.remove(id);

@@ -19,10 +19,12 @@ real dependencies (the lockfile's cycle-planning facts are hints, and a
 wrong one must not plan a bogus merge).
 """
 
+load("//dart/internal:utils.bzl", "merge_env_keys")
 load("//dart/pub/internal:pinned_sources.bzl", "git_materialize", "git_transport_fetch", "pinned_source_error")
 load("//dart/pub/internal:pub_lock_package.bzl", "archive_fetch_error")
 load("//dart/pub/internal:pub_scan.bzl", _run_pub_archive_scan = "run_pub_archive_scan")
 load("//dart/pub/private:build_content.bzl", _make_dart_package_member_build_content = "make_dart_package_member_build_content", _make_scc_merged_build_content = "make_scc_merged_build_content", _scc_member_hook_error = "scc_member_hook_error")
+load("//dart/pub/private:env_scan.bzl", "dep_env_bzl_labels", "make_spoke_env_keys_bzl", "scan_lib_env_keys")
 load("//dart/pub/private:language_version.bzl", _derive_language_version = "derive_language_version")
 load("//dart/pub/private:pub_lock_package.bzl", "fetch_hosted_pub_archive")
 load("//dart/pub/private:pub_scc_verify.bzl", "scc_member_deps_error", "scc_members_connectivity_error", "scc_planned_deps_error")
@@ -191,15 +193,23 @@ def _write_scc_build_files(ctx, parsed_members, repo_name):
       repo_name: The merged repository's name.
     """
     merged_deps = {}
+    own_env_keys = []
     for parsed in parsed_members:
         for label in parsed.dep_labels:
             merged_deps[label] = True
+        own_env_keys = merge_env_keys(own_env_keys, [scan_lib_env_keys(ctx, root = parsed.name)])
     for parsed in parsed_members:
         _write_scc_member_build(ctx, parsed)
+    dep_labels = sorted(merged_deps.keys())
+    ctx.file("env_keys.bzl", make_spoke_env_keys_bzl(
+        own_env_keys,
+        dep_env_bzl_labels(dep_labels),
+    ))
     ctx.file("BUILD.bazel", _make_scc_merged_build_content(
         members = sorted([parsed.name for parsed in parsed_members]),
-        dep_labels = sorted(merged_deps.keys()),
+        dep_labels = dep_labels,
         repo_name = repo_name,
+        env_keys = True,
     ))
 
 def _pub_lock_scc_package_impl(ctx):

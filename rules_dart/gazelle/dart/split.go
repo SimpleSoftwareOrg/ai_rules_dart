@@ -703,6 +703,10 @@ func hasTag(r *rule.Rule, tag string) bool {
 // pkg that paths name, and whether some path has no module (the package is
 // not split, or the file is not in a module).
 func resolveModules(c *config.Config, ix *resolve.RuleIndex, pkg string, paths map[string]bool, from label.Label) ([]string, bool) {
+	return resolveModulesInPkg(c, ix, pkg, paths, from, "")
+}
+
+func resolveModulesInPkg(c *config.Config, ix *resolve.RuleIndex, pkg string, paths map[string]bool, from label.Label, targetPkg string) ([]string, bool) {
 	var out []string
 	missing := false
 	for _, p := range sortedKeys(paths) {
@@ -710,6 +714,9 @@ func resolveModules(c *config.Config, ix *resolve.RuleIndex, pkg string, paths m
 		spec := resolve.ImportSpec{Lang: dartName, Imp: pkg + "/" + p}
 		for _, m := range ix.FindRulesByImportWithConfig(c, spec, dartName) {
 			if m.IsSelfImport(from) {
+				continue
+			}
+			if targetPkg != "" && m.Label.Pkg != targetPkg {
 				continue
 			}
 			out = append(out, m.Label.Rel(from.Repo, from.Pkg).String())

@@ -174,3 +174,38 @@ dart_test(
         "@ext_pub_deps//:test",
     ],
 )
+
+filegroup(
+    name = "troubleshooting_sources",
+    srcs = [
+        "//dart:repositories.bzl",
+        "//dart/private:build_hooks.bzl",
+        "//dart/private:common.bzl",
+        "//dart/private:dart_kernel.bzl",
+        "//dart/private:dart_library.bzl",
+        "//dart/private:toolchain_selection.bzl",
+        "//dart/private/tools:lib/layering_message.dart",
+        "//dart/pub:extensions.bzl",
+        "//dart/pub/private:yaml2json.bzl",
+        "//gazelle/dart:pub_hub.go",
+    ],
+)
+
+# Checks every error quoted in `troubleshooting.md` against the rule sources.
+dart_test(
+    name = "troubleshooting_test",
+    size = "small",
+    data = [
+        "troubleshooting.md",
+        ":troubleshooting_sources",
+    ],
+    env = {
+        "SOURCE_RLOCATIONS": "$(rlocationpaths :troubleshooting_sources)",
+        "TROUBLESHOOTING_RLOCATION": "$(rlocationpath troubleshooting.md)",
+    },
+    main = "troubleshooting_test.dart",
+    deps = [
+        "//dart/runfiles",
+        "@ext_pub_deps//:test",
+    ],
+)

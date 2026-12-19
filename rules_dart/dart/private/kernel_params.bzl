@@ -152,7 +152,8 @@ def kernel_module_options(
         direct_packages = (),
         define_file = None,
         native_assets = None,
-        refused_libraries = ()):
+        refused_libraries = (),
+        env_keys = None):
     """How a module compile treats its sources.
 
     Args:
@@ -179,6 +180,8 @@ def kernel_module_options(
         False) takes one.
       refused_libraries: The `dart:` libraries (`//dart:refused_dart_libraries`) the
         import check refuses in the module's own sources.
+      env_keys: Experimental. Optional list/tuple of allowed Dart environment
+        keys when checked at compile time, or None when unchecked (`*`).
 
     Returns:
       A struct with those fields.
@@ -193,6 +196,7 @@ def kernel_module_options(
         own_packages = own_packages,
         direct_packages = direct_packages,
         refused_libraries = refused_libraries,
+        env_keys = env_keys,
     )
 
 def kernel_module_outputs(output, koutline = None, unused_inputs = False, library_digests = None, closed_outline = False):
@@ -271,7 +275,8 @@ def library_kernel_options(
         rule_deps = None,
         unused_inputs = False,
         non_standalone = False,
-        test_vm = False):
+        test_vm = False,
+        env_keys = ["*"]):
     """How `library_kernel_info()` reaches the module's dependencies.
 
     Args:
@@ -290,6 +295,8 @@ def library_kernel_options(
       test_vm: True for a test's module (`dart_test_module_aspect`): it
         compiles against the dependencies' test modules and its outputs sit
         under `_test_vm/`, beside the library's own module.
+      env_keys: Experimental. Declared `env_keys` of the library (`["*"]` when
+        unchecked).
 
     Returns:
       A struct with those fields.
@@ -300,4 +307,5 @@ def library_kernel_options(
         unused_inputs = unused_inputs,
         non_standalone = non_standalone,
         test_vm = test_vm,
+        env_keys = env_keys,
     )

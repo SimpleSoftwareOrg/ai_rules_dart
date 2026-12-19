@@ -1,0 +1,46 @@
+schema: mivr-e2e-spec/1
+commands:
+  - name: gazelle generates BUILD.bazel files
+    run: bazel run //:gazelle
+  - name: counter_app resolves workspace and path dependencies to repository labels
+    run: bazel query 'deps(//apps/counter_app:counter_app, 1)'
+    expect:
+      output_contains:
+        - //packages/ui_kit:ui_kit
+        - //packages/core:core
+        - //extra/outside_pkg:outside_pkg
+        - //features/shared:shared_widgets
+        - '@deps//:flutter'
+        - '@deps//:shared_preferences'
+      output_not_contains:
+        - '@deps//:ui_kit'
+        - '@deps//:core'
+        - '@deps//:outside_pkg'
+        - '@deps//:shared_widgets'
+  - name: duplicate folder names and unused workspace package resolve to repository labels
+    run: bazel query 'deps(//packages/ui_kit:ui_kit, 1) + //packages/unused_pkg:all'
+    expect:
+      output_contains:
+        - //packages/core:core
+        - //packages/shared:shared_models
+        - //packages/unused_pkg:unused_pkg
+        - //packages/unused_pkg:unused_pkg_test
+      output_not_contains:
+        - '@deps//:shared_models'
+        - '@deps//:core'
+  - name: all generated tests pass
+    run: bazel test //... --test_output=errors
+    min_tests_executed: 7
+  - name: gazelle -mode=diff passes when BUILD files are up to date
+    run: bazel run //:gazelle -- -mode=diff
+  - name: gazelle -mode=diff fails when a new import is added
+    replace_in_files:
+      - path: packages/unused_pkg/lib/unused_pkg.dart
+        from: "String unusedGreeting() => 'unused';"
+        to: |
+          import 'package:core/core.dart';
+
+          String unusedGreeting() => formatCounterLabel(0);
+    run: bazel run //:gazelle -- -mode=diff
+    expect:
+      non_zero: true

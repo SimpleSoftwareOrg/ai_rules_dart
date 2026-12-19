@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"sync"
 
 	"github.com/bazelbuild/bazel-gazelle/config"
 	"github.com/bazelbuild/bazel-gazelle/language"
@@ -30,6 +31,9 @@ type dartLang struct {
 	// and module the pub hubs of the root MODULE.bazel.
 	hubs   map[string]*hubChoice
 	module *moduleHubs
+	// localMu protects localPkgs (pub_workspace.go).
+	localMu   sync.Mutex
+	localPkgs *localPackageIndex
 	// oldBuilds holds, per package root, the BUILD files below the package
 	// with Dart rules; fatal the other problems that stop the run
 	// (package.go).

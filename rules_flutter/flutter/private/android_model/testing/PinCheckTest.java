@@ -113,7 +113,8 @@ public final class PinCheckTest {
         "is stale: it was written by Gradle for other contents of",
         "  android/app/build.gradle.kts",
         "Pin again and commit the result:",
-        "  " + PIN);
+        "  " + PIN,
+        "See https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_flutter/docs/android-model.md#keep-the-pin-fresh");
     fails("a removed input", check(pin, lock, List.of("android/settings.gradle.kts=" + sum + "=")), "  android/settings.gradle.kts (removed)");
 
     // The google-services.json files Gradle looks for: each with its hash, or `absent` where the pin

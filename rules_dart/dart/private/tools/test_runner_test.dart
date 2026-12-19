@@ -25,6 +25,7 @@ void main(List<String> args) {
   final String launcher = Runfiles.create().rlocation(args[0]);
   _seedTests(launcher, args);
   _plainSelectionTests(launcher, args);
+  _coverageIsolationTests(launcher, args);
   _tagArgvTests();
   _packageConfigTests();
   _concurrentPackageConfigTests(launcher, args);
@@ -508,6 +509,332 @@ void _plainSelectionTests(String launcher, List<String> args) {
         'dart_test: exclude_tags needs a test written with package:test',
       ),
     );
+  });
+}
+
+/// Temporary runfiles and coverage paths for [_coverageIsolationTests].
+typedef _CoverageEnv = ({
+  Directory tmp,
+  Directory home,
+  File lcov,
+  File mapFile,
+  File manifestFile,
+  String runfilesDir,
+});
+
+/// Copies only the runtime VM executables (`dart`, `dartvm`, and Windows DLLs)
+/// from [sourceDartPath]'s SDK `bin/` directory into [into] with no
+/// `bin/snapshots/` directory, matching a remote-execution/hermetic sandbox
+/// that stages only `runtime_files` without the VM service or DDS snapshots.
+String _copyMinimalDartBin(String sourceDartPath, Directory into) {
+  final Directory realBin = File(
+    File(sourceDartPath).resolveSymbolicLinksSync(),
+  ).parent;
+  final targetBin = Directory('${into.path}/bin')..createSync(recursive: true);
+  final names = <String>[
+    if (Platform.isWindows) 'dart.exe' else 'dart',
+    if (Platform.isWindows) 'dartvm.exe' else 'dartvm',
+  ];
+  for (final name in names) {
+    final src = File('${realBin.path}/$name');
+    if (!src.existsSync()) continue;
+    final dst = File('${targetBin.path}/$name');
+    src.copySync(dst.path);
+    if (!Platform.isWindows) {
+      final ProcessResult chmod = Process.runSync('chmod', ['+x', dst.path]);
+      if (chmod.exitCode != 0) {
+        throw StateError('chmod failed for ${dst.path}: ${chmod.stderr}');
+      }
+    }
+  }
+  if (Platform.isWindows) {
+    for (final FileSystemEntity entity in realBin.listSync()) {
+      if (entity is File && entity.path.toLowerCase().endsWith('.dll')) {
+        entity.copySync('${targetBin.path}/${entity.uri.pathSegments.last}');
+      }
+    }
+  }
+  final dartName = Platform.isWindows ? 'dart.exe' : 'dart';
+  return '${targetBin.path}/$dartName';
+}
+
+/// Deletes [dir] and everything in it.
+///
+/// On Windows, a VM that has just exited can still hold the `dart.exe` or
+/// `dartvm.exe` that [_copyMinimalDartBin] copied into [dir] for a moment
+/// (errno 32, "being used by another process"). So the delete is retried for up
+/// to 10 s there; a process that holds a file longer still fails the test.
+Future<void> _deleteTree(Directory dir) async {
+  for (var attempt = 1; ; attempt++) {
+    try {
+      dir.deleteSync(recursive: true);
+      return;
+    } on FileSystemException {
+      if (!Platform.isWindows || attempt >= 50) rethrow;
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+  }
+}
+
+/// Real-VM coverage tests driving the launcher with `COVERAGE_OUTPUT_FILE`
+/// set on both the `package:test` runner path and the direct `main()` path.
+void _coverageIsolationTests(String launcher, List<String> args) {
+  const fixtureExec = 'dart/private/tools/test_runner_fixture.dart';
+  const runnerExec =
+      'external/+pub+ext_pub_deps__test_core/lib/src/executable.dart';
+  const argsExec = 'external/+pub+ext_pub_deps__args/lib/args.dart';
+
+  Future<_CoverageEnv> prepareCoverageEnv({
+    required bool includeRunnerLibs,
+    bool isolateDartSdk = false,
+  }) async {
+    final Directory tmp = await Directory.systemTemp.createTemp(
+      'test_runner_cov_',
+    );
+    addTearDown(() => _deleteTree(tmp));
+
+    final r = Runfiles.create();
+    final runfilesDir = Directory('${tmp.path}/runfiles')..createSync();
+    final homeDir = Directory('${tmp.path}/home')..createSync();
+    final String dartRealPath = isolateDartSdk
+        ? _copyMinimalDartBin(
+            r.rlocation(args[2]),
+            Directory('${tmp.path}/isolated_sdk'),
+          )
+        : r.rlocation(args[2]);
+    final uriMap = <String, String>{
+      'org-dartlang-root:///$fixtureExec': fixtureExec,
+      if (includeRunnerLibs) ...{
+        'package:test_core/src/executable.dart': runnerExec,
+        'package:args/args.dart': argsExec,
+      },
+    };
+    final mapFile = File('${tmp.path}/coverage_map.json')
+      ..writeAsStringSync(jsonEncode(uriMap));
+    final manifestFile = File('${tmp.path}/manifest')
+      ..writeAsStringSync(
+        '${<String>[
+          fixtureExec,
+          if (includeRunnerLibs) ...[runnerExec, argsExec],
+        ].join('\n')}\n',
+      );
+    File('${runfilesDir.path}/MANIFEST').writeAsStringSync(
+      <String>[
+        for (final key in <String>[args[1], args[3], args[4], args[5]])
+          '$key ${r.rlocation(key)}',
+        '${args[2]} $dartRealPath',
+        '_main/coverage_map.json ${mapFile.path}',
+      ].join('\n'),
+    );
+    return (
+      tmp: tmp,
+      home: homeDir,
+      lcov: File('${tmp.path}/out.lcov'),
+      mapFile: mapFile,
+      manifestFile: manifestFile,
+      runfilesDir: runfilesDir.path,
+    );
+  }
+
+  test(
+    'package:test suite collects suite and Isolate.run without runner hits',
+    () async {
+      final _CoverageEnv envFiles = await prepareCoverageEnv(
+        includeRunnerLibs: true,
+      );
+      final report = File('${envFiles.tmp.path}/test.xml');
+      final _Run run = await _launch(
+        launcher,
+        ['suite'],
+        {
+          'RUNFILES_DIR': envFiles.runfilesDir,
+          'RUNFILES_MANIFEST_FILE': '',
+          'TEST_TMPDIR': envFiles.tmp.path,
+          'TEST_WORKSPACE': '_main',
+          'RULES_DART_DART': args[2],
+          'RULES_DART_DILL': args[3],
+          'RULES_DART_TEST_RUNNER': args[4],
+          'RULES_DART_TEST_MAIN': args[5],
+          'RULES_DART_TEST_PATH': 'dart/private/tools/test_runner_fixture.dart',
+          'RULES_DART_COVERAGE_MAP': '_main/coverage_map.json',
+          'RULES_DART_COVERAGE_GENERATED': '',
+          'COVERAGE_OUTPUT_FILE': envFiles.lcov.path,
+          'COVERAGE_MANIFEST': envFiles.manifestFile.path,
+          'XML_OUTPUT_FILE': report.path,
+        },
+      );
+      expect(run.exitCode, 0, reason: '${run.stdout}\n${run.stderr}');
+      final String lcov = envFiles.lcov.readAsStringSync();
+      expect(lcov, contains('SF:$fixtureExec\n'));
+      expect(
+        lcov,
+        matches(RegExp(r'^FNDA:[1-9]\d*,_isolatedValue$', multiLine: true)),
+      );
+      expect(lcov, isNot(contains(runnerExec)));
+      expect(lcov, isNot(contains(argsExec)));
+    },
+  );
+
+  test(
+    'standalone dart_test without package:test still collects main isolate',
+    () async {
+      final _CoverageEnv envFiles = await prepareCoverageEnv(
+        includeRunnerLibs: false,
+      );
+      final _Run run = await _launch(
+        launcher,
+        ['isolate-run'],
+        {
+          'RUNFILES_DIR': envFiles.runfilesDir,
+          'RUNFILES_MANIFEST_FILE': '',
+          'TEST_TMPDIR': envFiles.tmp.path,
+          'TEST_WORKSPACE': '_main',
+          'RULES_DART_DART': args[2],
+          'RULES_DART_DILL': args[1],
+          'RULES_DART_TEST_RUNNER': '',
+          'RULES_DART_COVERAGE_MAP': '_main/coverage_map.json',
+          'RULES_DART_COVERAGE_GENERATED': '',
+          'COVERAGE_OUTPUT_FILE': envFiles.lcov.path,
+          'COVERAGE_MANIFEST': envFiles.manifestFile.path,
+        },
+      );
+      expect(run.exitCode, 0, reason: '${run.stdout}\n${run.stderr}');
+      final String lcov = envFiles.lcov.readAsStringSync();
+      expect(lcov, contains('SF:$fixtureExec\n'));
+      expect(
+        lcov,
+        matches(RegExp(r'^FNDA:[1-9]\d*,_isolatedValue$', multiLine: true)),
+      );
+    },
+  );
+
+  test('collects package:test suite coverage without bin/snapshots and writes nothing to HOME', () async {
+    final _CoverageEnv envFiles = await prepareCoverageEnv(
+      includeRunnerLibs: true,
+      isolateDartSdk: true,
+    );
+    final report = File('${envFiles.tmp.path}/test.xml');
+    final _Run run = await _launch(
+      launcher,
+      ['suite'],
+      {
+        'HOME': envFiles.home.path,
+        if (Platform.isWindows) ...{
+          'USERPROFILE': envFiles.home.path,
+          'LOCALAPPDATA': envFiles.home.path,
+        },
+        'RUNFILES_DIR': envFiles.runfilesDir,
+        'RUNFILES_MANIFEST_FILE': '',
+        'TEST_TMPDIR': envFiles.tmp.path,
+        'TEST_WORKSPACE': '_main',
+        'RULES_DART_DART': args[2],
+        'RULES_DART_DILL': args[3],
+        'RULES_DART_TEST_RUNNER': args[4],
+        'RULES_DART_TEST_MAIN': args[5],
+        'RULES_DART_TEST_PATH': 'dart/private/tools/test_runner_fixture.dart',
+        'RULES_DART_COVERAGE_MAP': '_main/coverage_map.json',
+        'RULES_DART_COVERAGE_GENERATED': '',
+        'COVERAGE_OUTPUT_FILE': envFiles.lcov.path,
+        'COVERAGE_MANIFEST': envFiles.manifestFile.path,
+        'XML_OUTPUT_FILE': report.path,
+      },
+    );
+    expect(run.exitCode, 0, reason: '${run.stdout}\n${run.stderr}');
+    final String lcov = envFiles.lcov.readAsStringSync();
+    expect(lcov, contains('SF:$fixtureExec\n'));
+    expect(
+      lcov,
+      matches(RegExp(r'^FNDA:[1-9]\d*,_isolatedValue$', multiLine: true)),
+    );
+    expect(lcov, isNot(contains(runnerExec)));
+    expect(lcov, isNot(contains(argsExec)));
+    expect(envFiles.home.listSync(), isEmpty);
+  });
+
+  test('collects standalone dart_test coverage without bin/snapshots and writes nothing to HOME', () async {
+    final _CoverageEnv envFiles = await prepareCoverageEnv(
+      includeRunnerLibs: false,
+      isolateDartSdk: true,
+    );
+    final _Run run = await _launch(
+      launcher,
+      ['isolate-run'],
+      {
+        'HOME': envFiles.home.path,
+        if (Platform.isWindows) ...{
+          'USERPROFILE': envFiles.home.path,
+          'LOCALAPPDATA': envFiles.home.path,
+        },
+        'RUNFILES_DIR': envFiles.runfilesDir,
+        'RUNFILES_MANIFEST_FILE': '',
+        'TEST_TMPDIR': envFiles.tmp.path,
+        'TEST_WORKSPACE': '_main',
+        'RULES_DART_DART': args[2],
+        'RULES_DART_DILL': args[1],
+        'RULES_DART_TEST_RUNNER': '',
+        'RULES_DART_COVERAGE_MAP': '_main/coverage_map.json',
+        'RULES_DART_COVERAGE_GENERATED': '',
+        'COVERAGE_OUTPUT_FILE': envFiles.lcov.path,
+        'COVERAGE_MANIFEST': envFiles.manifestFile.path,
+      },
+    );
+    expect(run.exitCode, 0, reason: '${run.stdout}\n${run.stderr}');
+    final String lcov = envFiles.lcov.readAsStringSync();
+    expect(lcov, contains('SF:$fixtureExec\n'));
+    expect(
+      lcov,
+      matches(RegExp(r'^FNDA:[1-9]\d*,_isolatedValue$', multiLine: true)),
+    );
+    expect(envFiles.home.listSync(), isEmpty);
+  });
+
+  test(
+    'non-coverage run passes neither --no-dds nor VM service flags',
+    () async {
+      final _Run run = await _launch(
+        launcher,
+        const ['vm-flags-probe'],
+        {
+          'RULES_DART_DART': args[2],
+          'RULES_DART_DILL': args[1],
+          'RULES_DART_TEST_RUNNER': '',
+        },
+      );
+      expect(run.exitCode, 0, reason: '${run.stdout}\n${run.stderr}');
+      final List<String> lines = _tagged(run.stdout, 'vm-flags:');
+      expect(lines, hasLength(1), reason: run.stdout);
+      final Object? vmArgs = jsonDecode(lines.single);
+      expect(vmArgs, isNot(contains('--no-dds')));
+      expect(vmArgs, everyElement(isNot(startsWith('--enable-vm-service'))));
+    },
+  );
+
+  test('coverage run passes --no-dds to the test VM', () async {
+    final _CoverageEnv envFiles = await prepareCoverageEnv(
+      includeRunnerLibs: false,
+    );
+    final _Run run = await _launch(
+      launcher,
+      const ['vm-flags-probe'],
+      {
+        'RUNFILES_DIR': envFiles.runfilesDir,
+        'RUNFILES_MANIFEST_FILE': '',
+        'TEST_TMPDIR': envFiles.tmp.path,
+        'TEST_WORKSPACE': '_main',
+        'RULES_DART_DART': args[2],
+        'RULES_DART_DILL': args[1],
+        'RULES_DART_TEST_RUNNER': '',
+        'RULES_DART_COVERAGE_MAP': '_main/coverage_map.json',
+        'RULES_DART_COVERAGE_GENERATED': '',
+        'COVERAGE_OUTPUT_FILE': envFiles.lcov.path,
+        'COVERAGE_MANIFEST': envFiles.manifestFile.path,
+      },
+    );
+    expect(run.exitCode, 0, reason: '${run.stdout}\n${run.stderr}');
+    final List<String> lines = _tagged(run.stdout, 'vm-flags:');
+    expect(lines, hasLength(1), reason: run.stdout);
+    expect(jsonDecode(lines.single), contains('--no-dds'));
+    expect(run.stdout, isNot(contains('Dart Development Service')));
   });
 }
 

@@ -174,11 +174,15 @@ def write_coverage_map(ctx, dep_srcs, own_files, packages, scheme = _DEFAULT_SCH
         args.add_all(srcs, map_each = _file_record, expand_directories = True)
     copy_tc = ctx.toolchains[_COPY_TOOLCHAIN_TYPE]
     ctx.actions.run(
-        executable = copy_tc.dart,
-        arguments = [copy_tc.copy_tree.path, args],
+        executable = copy_tc.launch.executable,
+        arguments = copy_tc.launch.prefix + [args],
         inputs = depset(
-            direct = [copy_tc.copy_tree] + own_files,
-            transitive = [copy_tc.runtime_files, maps, dep_srcs],
+            direct = copy_tc.launch.inputs + own_files,
+            transitive = [copy_tc.launch.sdk_inputs, maps, dep_srcs],
+        ),
+        tools = depset(
+            direct = copy_tc.launch.inputs,
+            transitive = [copy_tc.launch.runtime_files],
         ),
         outputs = [out, unused_inputs],
         unused_inputs_list = unused_inputs,

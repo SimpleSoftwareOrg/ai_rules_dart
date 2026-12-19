@@ -46,6 +46,7 @@ load("//flutter/private:artifact_urls.bzl", "source_strip_prefix")
 load("//flutter/private:flutter_assets_tool_repo.bzl", "flutter_assets_tool_repo")
 load("//flutter/private:flutter_cli_sdk_repo.bzl", "flutter_cli_sdk_repo")
 load("//flutter/private:flutter_l10n_repo.bzl", "register_l10n_repos")
+load("//flutter/private:flutter_orderedset_repo.bzl", "flutter_orderedset_repo")
 load("//flutter/private:flutter_pub_apple_swiftpm.bzl", "swiftpm_model_dep_packages", "swiftpm_model_hub_products", "swiftpm_model_product_deps", "swiftpm_model_reached_packages", "swiftpm_model_repo_name")
 load("//flutter/private:flutter_pub_apple_swiftpm_repo.bzl", "swiftpm_model_package")
 load("//flutter/private:flutter_pub_cycle_breaks.bzl", "apply_cycle_breaks", "cycle_breaks_lock_error")
@@ -1004,7 +1005,11 @@ def _emit_pub_hub(module_ctx, hub, plans, hook_settings, checks_by_model = {}, l
     # A downloaded version's SDK spokes all link into the toolchain's one
     # shared source extraction; a local SDK's symlink the package out of the
     # local tree.
-    declare_sdk_spokes(struct(hub_name = hub_name), sorted(hub.sdk_flutter.keys()), hub.toolchain_info)
+    declare_sdk_spokes(
+        struct(hub_name = hub_name, hub_packages = "@%s//:pub_packages.json" % hub_name),
+        sorted(hub.sdk_flutter.keys()),
+        hub.toolchain_info,
+    )
     _create_swiftpm_spokes(hub_name, pub_tag, module_ctx)
 
     pub_lock_hub(
@@ -1240,6 +1245,7 @@ def _declare_swiftpm_model_repos(module_ctx, pub_yaml):
     binary_specs = {}
     package_specs = {}
     package_entries = {}
+    orderedset_repos = []
     for index, (label, locks, is_macos) in enumerate(_swiftpm_model_labels(module_ctx)):
         model = read_swiftpm_model_if_present(module_ctx, label)
         if model == None:
@@ -1279,6 +1285,8 @@ def _declare_swiftpm_model_repos(module_ctx, pub_yaml):
                     binary_specs[repo]["version_checks"].append(check_label)
         for identity in sorted(reached.keys()):
             repo = repos[identity]
+            if identity == "orderedset" and repo not in orderedset_repos:
+                orderedset_repos.append(repo)
             dep_repos = {dep: repos[dep] for dep in swiftpm_model_dep_packages(packages[identity])}
             source_unused = swiftpm_binary_source_unused(packages[identity], reached[identity])
             if repo in package_specs:
@@ -1306,11 +1314,29 @@ def _declare_swiftpm_model_repos(module_ctx, pub_yaml):
     for repo in sorted(package_specs.keys()):
         spec = dict(package_specs[repo], package_json = json.encode(package_entries[repo]))
         swiftpm_model_package(name = repo, **spec)
-    return checks_by_model
+    return struct(checks_by_model = checks_by_model, orderedset_repos = orderedset_repos)
 
 def _toolchain_extension(module_ctx):
     pub_yaml, first_locks = _read_pub_yaml(module_ctx)
-    checks_by_model = _declare_swiftpm_model_repos(module_ctx, pub_yaml)
+    swiftpm_info = _declare_swiftpm_model_repos(module_ctx, pub_yaml)
+    checks_by_model = swiftpm_info.checks_by_model
+
+    # Lazy OrderedSet 6.0.3 dependency for ext/flutter_inappwebview_ios/1/.
+    # Provenance: CocoaPods trunk OrderedSet 6.0.3 ->
+    # https://github.com/Weebly/OrderedSet/archive/refs/tags/v6.0.3.tar.gz
+    # (sha256 97c20e51126c924f5eff9c62ff237dfc0820b68460641586eabce3e45e370e7d).
+    # Reuses swiftpm_model's OrderedSet repo when already present to avoid
+    # duplicate linking, and is never fetched unless flutter_inappwebview_ios
+    # is reached on iOS.
+    orderedset_repos = swiftpm_info.orderedset_repos
+    flutter_orderedset_repo(
+        name = "flutter_orderedset",
+        swiftpm_repo = orderedset_repos[0] if len(orderedset_repos) == 1 else "",
+        conflict = "" if len(orderedset_repos) < 2 else (
+            "flutter_inappwebview_ios: the swiftpm_model files of this workspace pin OrderedSet in more than one version ({}), " +
+            "and the plugin links one. Pin one OrderedSet version in every swiftpm_model.json (bazel run //:swiftpm_pin)."
+        ).format(", ".join(orderedset_repos)),
+    )
 
     # Custom versions first: every later lookup resolves against the merged
     # tables, so a custom release behaves exactly like a stock one.

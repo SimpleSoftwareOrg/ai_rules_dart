@@ -93,7 +93,72 @@ check "a stranger re-runs a listed person's push" "$br" 1 kept GITHUB_ACTOR=Mivr
 grep -q 're-run all jobs' "$t/log" || { echo "FAIL the refusal of a re-run does not say what to do"; fails=$((fails + 1)); }
 check "the event's sender is a stranger" "$br" 1 kept "${me[@]}"
 check "a line that is no login-id pair allows nothing" "$br" 1 kept GITHUB_ACTOR=broken GITHUB_ACTOR_ID= GITHUB_TRIGGERING_ACTOR=broken
-check "a comment does not end the id" "$br" 0 gone GITHUB_ACTOR=mayaganeva GITHUB_ACTOR_ID=91487174 GITHUB_TRIGGERING_ACTOR=mayaganeva GITHUB_EVENT_PATH="$t/mine.json"
+# The id of Mivr under another login, or Mivr with another id: that line is ignored, also with separate-user.
+printf 'Mivr 19507580\nmayaganeva 19507580\n' > "$t/hooks/allow-actors"
+check "another login with the id of Mivr re-runs a job of Mivr" "$br" 1 kept GITHUB_ACTOR=Mivr GITHUB_ACTOR_ID=19507580 GITHUB_TRIGGERING_ACTOR=mayaganeva GITHUB_EVENT_PATH="$t/mine.json"
+grep -q 'ignoring the line "mayaganeva 19507580"' "$t/log" || { echo "FAIL the hook does not say why it ignores a line with the id of Mivr"; fails=$((fails + 1)); }
+check "  Mivr still runs" "$br" 0 gone "${me[@]}" GITHUB_EVENT_PATH="$t/mine.json"
+printf 'Mivr 1\n' > "$t/hooks/allow-actors"
+check "Mivr with another id allows nobody" "$br" 1 kept GITHUB_ACTOR=Mivr GITHUB_ACTOR_ID=1 GITHUB_TRIGGERING_ACTOR=Mivr GITHUB_EVENT_PATH="$t/mine.json"
+grep -q 'ignoring the line "Mivr 1"' "$t/log" || { echo "FAIL the hook does not say why it ignores Mivr with another id"; fails=$((fails + 1)); }
+check "  nor Mivr" "$br" 1 kept "${me[@]}" GITHUB_EVENT_PATH="$t/mine.json"
+printf 'Mivr 19507580\nMivr 1\n' > "$t/hooks/allow-actors"
+check "Mivr with another id after the right line" "$br" 0 gone "${me[@]}" GITHUB_EVENT_PATH="$t/mine.json"
+check "  that id is not taken" "$br" 1 kept GITHUB_ACTOR=Mivr GITHUB_ACTOR_ID=1 GITHUB_TRIGGERING_ACTOR=Mivr GITHUB_EVENT_PATH="$t/mine.json"
+printf '# login id\nMivr 19507580\nmayaganeva 91487174  # a comment\nbroken\nsomeone notanid\n' > "$t/hooks/allow-actors"
+# Anybody but Mivr only with a root-owned separate-user beside the hook, which a job cannot make.
+event maya.json $repo "" 91487174
+maya=(GITHUB_ACTOR=mayaganeva GITHUB_ACTOR_ID=91487174 GITHUB_TRIGGERING_ACTOR=mayaganeva GITHUB_EVENT_PATH="$t/maya.json")
+check "another listed person, the runners run as the owner" "$br" 1 kept "${maya[@]}"
+grep -q 'ignoring mayaganeva' "$t/log" || { echo "FAIL the hook does not say why it ignores a listed person"; fails=$((fails + 1)); }
+echo "$(id -un)" > "$t/hooks/separate-user"
+check "another listed person, separate-user owned by the job's user" "$br" 1 kept "${maya[@]}"
+rm "$t/hooks/separate-user"; ln -s /etc/hosts "$t/hooks/separate-user"
+check "another listed person, separate-user a link to a root file" "$br" 1 kept "${maya[@]}"
+rm "$t/hooks/separate-user"
+if [ "$(id -u)" != 0 ] && sudo -n true 2>/dev/null; then
+  # Only where the test may use sudo (never in CI): the marker as the owner sets it up.
+  echo "$(id -un)" | sudo -n tee "$t/hooks/separate-user" >/dev/null && sudo -n chown 0 "$t/hooks/separate-user" && sudo -n chmod 644 "$t/hooks/separate-user"
+  check "another listed person, a root-owned separate-user naming this user" "$br" 0 gone "${maya[@]}"
+  echo other | sudo -n tee "$t/hooks/separate-user" >/dev/null
+  check "another listed person, a root-owned separate-user naming another user" "$br" 1 kept "${maya[@]}"
+  echo "$(id -un)" | sudo -n tee "$t/hooks/separate-user" >/dev/null
+  printf 'Mivr 19507580\nmayaganeva 19507580\n' > "$t/hooks/allow-actors"
+  check "another login with the id of Mivr, with a valid separate-user" "$br" 1 kept GITHUB_ACTOR=Mivr GITHUB_ACTOR_ID=19507580 GITHUB_TRIGGERING_ACTOR=mayaganeva GITHUB_EVENT_PATH="$t/mine.json"
+  printf '# login id\nMivr 19507580\nmayaganeva 91487174  # a comment\nbroken\nsomeone notanid\n' > "$t/hooks/allow-actors"
+  sudo -n rm -f "$t/hooks/separate-user"
+fi
+# The marker checks without root: the hook's program alone, given stand-in ids for root (this user)
+# and for the user the hook runs as. The hook itself always passes three arguments.
+awk "/<<'PY'/ {on = 1; next} /^PY\$/ {on = 0} on" "$here/job_started.sh" > "$t/actors.py"
+my_uid="$(id -u)"
+other="$(/usr/bin/python3 -c 'import pwd; print(pwd.getpwuid(1).pw_name)')"
+marker() { # CONTENT MODE: a marker this user owns
+  rm -f "$t/hooks/separate-user"; echo "$1" > "$t/hooks/separate-user"; chmod "$2" "$t/hooks/separate-user"
+}
+decide() { # NAME WANT_EXIT IDS: a branch push by mayaganeva, decided by the program alone
+  local rc=0
+  env -i GITHUB_REPOSITORY=$repo GITHUB_EVENT_NAME=push GITHUB_EVENT_PATH="$t/maya.json" GITHUB_ACTOR=mayaganeva \
+    GITHUB_ACTOR_ID=91487174 GITHUB_TRIGGERING_ACTOR=mayaganeva \
+    /usr/bin/python3 -I "$t/actors.py" "$t/hooks/allow-actors" refs/heads/feature "$t/hooks" "$3" > "$t/log" 2>&1 || rc=$?
+  [ "$rc" = "$2" ] || { echo "FAIL $1: exit $rc (want $2)"; sed 's/^/    /' "$t/log"; fails=$((fails + 1)); }
+}
+marker "$other" 644
+decide "a root-owned marker naming the hook's user" 0 "{\"root\": $my_uid, \"uid\": 1}"
+decide "  not owned by root" 1 "{\"root\": 0, \"uid\": 1}"
+decide "  the hook runs as root" 1 "{\"root\": $my_uid, \"uid\": $my_uid}"
+marker "$other" 664
+decide "a group-writable marker" 1 "{\"root\": $my_uid, \"uid\": 1}"
+marker "$other" 646
+decide "a marker others may write" 1 "{\"root\": $my_uid, \"uid\": 1}"
+marker "somebody-else" 644
+decide "a marker naming another user" 1 "{\"root\": $my_uid, \"uid\": 1}"
+marker "$(id -un)" 644
+decide "a marker naming root, the hook running as root" 1 "{\"root\": $my_uid, \"uid\": $my_uid}"
+rm -f "$t/hooks/separate-user"; echo "$other" > "$t/elsewhere"; ln -s "$t/elsewhere" "$t/hooks/separate-user"
+decide "a marker that is a link" 1 "{\"root\": $my_uid, \"uid\": 1}"
+rm -f "$t/hooks/separate-user"
+decide "no marker" 1 "{\"root\": $my_uid, \"uid\": 1}"
 check "a dispatch on a branch by a listed person" "$br" 0 gone "${me[@]}" GITHUB_EVENT_NAME=workflow_dispatch GITHUB_EVENT_PATH="$t/mine.json"
 check "a dispatch on a branch by a stranger" "$br" 1 kept GITHUB_EVENT_NAME=workflow_dispatch
 check "a tag pushed by a listed person" "$wf/flutter-full.yaml@refs/tags/v1" 1 kept "${me[@]}" GITHUB_EVENT_PATH="$t/mine.json"
@@ -145,5 +210,14 @@ check "a stranger's PATH with a python3 that says yes" "$br" 1 kept PATH="$t/evi
 env -i PATH="$t/bin:/usr/bin:/bin" HOME="$t/home" TMPDIR="$t/tmp" GITHUB_REPOSITORY=$repo GITHUB_ENV="$t/env" \
   GITHUB_WORKFLOW_REF="$wf/agent-run.yaml@refs/heads/main" bash -e "$t/hooks/job_started.sh" >/dev/null 2>&1
 grep -qx GIT_CONFIG_NOSYSTEM=1 "$t/env" || { echo "FAIL the job's git reads the system config (the keychain helper)"; fails=$((fails + 1)); }
+# HOME outlives the job: the next one, whichever instance takes it, starts from an empty ~/.bazelrc, also when it skips
+# setup-bazel (no other branch's flags, caches or repo_env).
+for instance in xcode second; do
+  if [ "$instance" = xcode ]; then touch "$t/hooks/owns-xcode"; else rm -f "$t/hooks/owns-xcode"; fi
+  printf 'common --repo_env=LEFT=over\n' > "$t/home/.bazelrc"
+  env -i PATH="$t/bin:/usr/bin:/bin" HOME="$t/home" TMPDIR="$t/tmp" GITHUB_REPOSITORY=$repo \
+    GITHUB_WORKFLOW_REF="$wf/flutter-full.yaml@refs/heads/main" bash "$t/hooks/job_started.sh" >/dev/null 2>&1
+  [ -f "$t/home/.bazelrc" ] && [ ! -s "$t/home/.bazelrc" ] || { echo "FAIL $instance instance: the job starts with the last job's ~/.bazelrc"; fails=$((fails + 1)); }
+done
 [ "$fails" = 0 ] && echo "job_started_test: ok"
 exit "$((fails > 0))"

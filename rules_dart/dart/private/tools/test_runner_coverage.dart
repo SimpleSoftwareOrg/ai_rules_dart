@@ -104,13 +104,22 @@ class CoverageConfig {
   /// source file path on disk (for `// coverage:ignore-*` comments), or `null`.
   final String? Function(String execPath)? resolveSource;
 
-  /// The VM flags that make the VM collectable: it serves on a free port,
-  /// writes the URI it chose to [serviceInfoPath], holds every isolate at exit
-  /// until it has been collected, and records branch coverage.
+  /// The VM flags that make the VM collectable: it serves on a free port
+  /// directly from the VM without DDS or the external VM service isolate
+  /// snapshot (neither snapshot is in `runtime_files`), writes the URI it
+  /// chose to [serviceInfoPath], holds every isolate at exit until it has been
+  /// collected, and records branch coverage. The launcher is the sole VM
+  /// service client, so starting DDS is unnecessary.
+  /// `--ignore-unrecognized-flags` keeps SDKs before 3.14 (which lack
+  /// `--disable-experimental-vm-service`) working even when `test_runner` is
+  /// prebuilt on a newer SDK.
   List<String> get vmFlags => [
+    '--ignore-unrecognized-flags',
     '--pause-isolates-on-exit',
     '--enable-vm-service=0',
     '--branch-coverage',
+    '--disable-experimental-vm-service',
+    '--no-dds',
     '--write-service-info=$serviceInfoPath',
   ];
 }

@@ -48,3 +48,8 @@ exports_files(
     ["BUILD.bazel"],
     visibility = ["//flutter/tests:__pkg__"],
 )
+
+exports_files(
+    ["validate.bzl"],
+    visibility = ["//docs:__pkg__"],
+)
