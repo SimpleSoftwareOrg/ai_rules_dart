@@ -21,6 +21,7 @@ load("@rules_swift//mixed_language:mixed_language_library.bzl", "mixed_language_
 load("@rules_swift//swift:swift.bzl", "swift_interop_hint", "swift_library")
 load(":flags.bzl", "by_configuration", "cc_words", "extension_of", "is_c_family", "make_word", "pod_flags")
 load(":hub.bzl", "apple_model_error")
+load(":store.bzl", "APPLE_MODEL_SCRIPTS_DOC_URL")
 
 def _files(root, paths):
     """Labels of model paths; a path that ends in `/` is a directory (a bundle, an asset catalog)."""
@@ -110,6 +111,10 @@ def _vendored(name, pod, root, cannot):
         cannot.append("it ships dynamic libraries (vendored_libraries): " + ", ".join(vendored["dynamic_libraries"]))
     return deps
 
+def pod_error_message(name, model_path, cannot):
+    """Formats the analysis failure message for a refused pod."""
+    return "apple_model: pod %s of %s cannot be built by these rules:\n%s\nIf the pod is not needed, take it out of the Podfile and pin again." % (name, model_path, "\n".join(["  - " + c for c in cannot]))
+
 def pod_refusals(pod):
     """What of a pod's description these rules cannot build, beside its flags and its binaries.
 
@@ -125,7 +130,7 @@ def pod_refusals(pod):
         cannot.append("it has sources these rules do not compile: " + ", ".join(sorted(other)[:5]))
     features = pod["features"]
     if features.get("script_phases"):
-        cannot.append("its podspec has script phases")
+        cannot.append("its podspec has script phases, which these rules do not run (see %s for overlays, Bazel-built libraries, or build hooks)" % APPLE_MODEL_SCRIPTS_DOC_URL)
     if features.get("on_demand_resources"):
         cannot.append("its podspec has on-demand resources")
     if features.get("info_plist"):
@@ -228,7 +233,7 @@ def pod_library(name, pod, model, store, visibility = None):
         # or anything that depends on it, stops here.
         apple_model_error(
             name = name + ".unsupported",
-            message = "apple_model: pod %s of %s cannot be built by these rules:\n%s\nIf the pod is not needed, take it out of the Podfile and pin again." % (name, model["model"], "\n".join(["  - " + c for c in cannot])),
+            message = pod_error_message(name, model["model"], cannot),
             tags = ["manual"],
         )
         resources = resources + [":" + name + ".unsupported"]

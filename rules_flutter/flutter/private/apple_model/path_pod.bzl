@@ -17,7 +17,7 @@ not run a script in the workspace.
 """
 
 load(":hub.bzl", "apple_model_error")
-load(":store.bzl", "pod_store")
+load(":store.bzl", "APPLE_MODEL_SCRIPTS_DOC_URL", "pod_store")
 load(":targets.bzl", "pod_library")
 
 # Stand for the package's directory in the words of the pod's flags, until they are final: the
@@ -79,7 +79,7 @@ def path_pod_refusals(pod):
         One line per refusal.
     """
     if pod["features"].get("prepare_command"):
-        return ["its podspec has a prepare_command, which CocoaPods runs in the plugin's directory at every `pod install`; these rules do not run it in the workspace. Do what it does in the plugin's files and take it out of the podspec, then pin again"]
+        return ["its podspec has a prepare_command, which CocoaPods runs in the plugin's directory at every `pod install`; these rules do not run it in the workspace. Do what it does in the plugin's files and take it out of the podspec, then pin again, or see %s" % APPLE_MODEL_SCRIPTS_DOC_URL]
     return []
 
 def disk_check(pod, root, pin_command):

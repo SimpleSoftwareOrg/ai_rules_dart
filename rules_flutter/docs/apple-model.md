@@ -274,12 +274,12 @@ plugin it cannot build still loads, so `bazel run //:apple_pin` runs to write it
 | the plugin is a git dependency of the app, and this pin does not record its git url and resolved-ref | the pin was written without the git metadata | pin again with a current pin tool |
 | the plugin is a `<kind>` dependency of the app | only hosted, git, `path:` and Flutter SDK plugins are built from the model | take it from a pub server or git, or by `path:` from a checkout under the app's directory, and pin again |
 | the plugin, a plugin of the Flutter SDK, comes from `<dir>`, which is not the SDK's `packages/<name>` | the pin wrote the plugin's directory under no `flutter:` root, or with a `..` part that leads out of it | pin again with the Flutter SDK the app's `flutter pub get` ran with |
-| the pod of a plugin of the Flutter SDK has a prepare_command | its pod is built from the SDK's own files, where the rules run no script | build the app with stock tooling |
+| the pod of a plugin of the Flutter SDK has a prepare_command | its pod is built from the SDK's own files, where the rules run no script | build the app with stock tooling, or see [Pods with scripts](ios-pods-from-model.md#pods-with-scripts) |
 | the pod is of the plugin in `<dir>`, ... and is built in that package, which has no BUILD file | its targets are declared in its own package | write the `BUILD.bazel` above |
 | `//<dir>` calls `flutter_ios_plugin_pods()`, and the pin has no pod of this directory | the directory is not a plugin of the app the model holds, or has no podspec | pin again, or take the call out |
 | the model lists files of it that are not on disk | a source was removed or renamed after the pin | pin again |
 | files beside its sources are not in the model, so they would not be built | a Swift, Objective-C, C or C++ file or header was added after the pin | pin again |
-| its podspec has a `prepare_command` | CocoaPods runs it in the plugin's directory at every `pod install`; the rules do not run a script in the workspace | do what it does in the plugin's files, take it out of the podspec, pin again |
+| its podspec has a `prepare_command` or `script_phases` | CocoaPods runs it at `pod install` or during the build; the rules do not run it in the workspace or at compile time | see [Pods with scripts](ios-pods-from-model.md#pods-with-scripts) (do what it does or use an overlay, Bazel library, or build hook) |
 | its podspec adds entries to the `Info.plist` of its framework (`info_plist`) | the rules write the framework's `Info.plist` from the model and would leave those entries out; this holds for every pod, hosted or not | take the pod out of the Podfile, or build the app with stock tooling |
 
 ## A plugin of the Flutter SDK (`integration_test`)
