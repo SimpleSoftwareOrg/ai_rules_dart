@@ -512,8 +512,9 @@ jobs:
             if [[ "$scope" == apple ]]; then
               query='tests(attr(target_compatible_with, "os:macos", //...)) except attr(tags, "\bmanual\b", //...)'
             else
-              android='kind(".*android.*|aar_import", //...)'
-              query="rdeps(//..., $android) + (deps($android) intersect //...)"
+              non_manual='//... except attr(tags, "\bmanual\b", //...)'
+              android="kind('.*android.*|aar_import', $non_manual)"
+              query="rdeps($non_manual, $android) + (deps($android) intersect //...)"
             fi
             bazel query --keep_going --output=label "$query" >"$targets" || status=$?
             if [[ $status -ne 0 && $status -ne 3 ]]; then
@@ -2015,11 +2016,11 @@ jobs:
             line="line_$(echo "$FLUTTER_VERSION" | cut -d. -f1,2 | tr . _)"
             sed -i '' -e "s|flutter_version = \"3.47.7\"|flutter_version = \"$FLUTTER_VERSION\"|" \
               -e "s|lock = \"//:pubspec.lock\"|lock = \"//$line:pubspec.lock\"|" MODULE.bazel
-            sed -e 's|path: "../plugins/path_greeter"|path: "plugins/path_greeter"|' "$line/pubspec.lock" > pubspec.lock
+            sed -e 's|path: "\.\./plugins/|path: "plugins/|g' "$line/pubspec.lock" > pubspec.lock
             # A line whose Dart is older than the root pubspec's floor (3.44: Dart 3.12) has its own
             # pubspec, written for its directory as its lock is.
             if [ -f "$line/pubspec.yaml" ]; then
-              sed -e 's|path: ../plugins/path_greeter|path: plugins/path_greeter|' "$line/pubspec.yaml" > pubspec.yaml
+              sed -e 's|path: \.\./plugins/|path: plugins/|g' "$line/pubspec.yaml" > pubspec.yaml
             fi
           fi
           grep -n 'flutter_version\|lock = ' MODULE.bazel

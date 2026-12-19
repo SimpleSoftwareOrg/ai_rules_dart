@@ -351,15 +351,17 @@ ios_device_opt_dsym_bundle(
     target_compatible_with = ["@platforms//os:macos"],
 )
 
-# Release device `.xcarchive` built with `--apple_generate_dsym` and ad-hoc
-# signing (`-`) so macOS CI checks `Products/Applications/*.app`, `dSYMs/`, and
-# `Info.plist` version metadata without an Apple Distribution certificate.
+# Release device `.xcarchive` built with `--apple_generate_dsym` and
+# `disable_legacy_signing` so macOS CI checks `Products/Applications/*.app`,
+# `dSYMs/`, and `Info.plist` version metadata without an Apple Distribution
+# certificate or real provisioning profile.
 flutter_ios_app(
     name = "app_release_archive_app",
     additional_deps = [":dsym_probe_framework"],
     application = ":app_flutter_release_plain",
     bundle_id = "com.rulesflutter.ios.example.archive",
     entitlements = False,
+    features = ["disable_legacy_signing"],
     minimum_os_version = IOS_MINIMUM_OS_VERSION,
     provisioning_profile = ":dsym_placeholder_profile",
 )
