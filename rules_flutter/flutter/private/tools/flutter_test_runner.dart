@@ -437,7 +437,7 @@ class FlutterTestRun {
   /// [snapshotDir] is null.
   final String? baseDill;
 
-  /// Optional directory containing the precompiled app-jit framework snapshot.
+  /// Optional directory containing the app-jit framework snapshot.
   final String? snapshotDir;
 
   /// Flutter assets directory handed to the tester, null when the bundle
@@ -547,7 +547,7 @@ void combineDillFiles(
 /// Returns the `flutter_tester` command-line argv for one test run.
 ///
 /// When [snapshotDir] is non-null, passes `--snapshot-asset-path` and the four
-/// snapshot flags so `flutter_tester` starts from the precompiled framework
+/// snapshot flags so `flutter_tester` starts from the loaded framework
 /// snapshot and loads the test's own kernel alone. Public because
 /// `flutter_test_runner_test` tests it directly.
 List<String> buildTesterCommand({
