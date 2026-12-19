@@ -14,8 +14,11 @@ def _plain_exe_bundle_test_impl(ctx):
     asserts.equals(env, 0, len(_actions_with(env, "DartNativeAssets")))
     bundles = _actions_with(env, "DartBinaryBundle")
     asserts.equals(env, 1, len(bundles))
+    argv = bundles[0].argv
+    asserts.true(env, "dartaotruntime" in argv[0].split("/")[-1], "DartBinaryBundle must run under dartaotruntime, got %s" % argv[0])
+    asserts.true(env, argv[1].endswith("copy_tree.aot"), "DartBinaryBundle must run copy_tree.aot, got %s" % argv[1])
+    asserts.false(env, "--runtime" in argv, "exe bundle should not pass --runtime")
     inputs = [f.basename for f in bundles[0].inputs.to_list()]
-    asserts.false(env, "dartaotruntime" in inputs or "dartaotruntime.exe" in inputs, "exe bundle should not include dartaotruntime")
     asserts.false(env, "bundle_data.txt" in inputs, "include_data = False must omit data files")
     return analysistest.end(env)
 
@@ -27,6 +30,10 @@ def _aot_plain_bundle_test_impl(ctx):
     asserts.equals(env, 0, len(_actions_with(env, "DartNativeAssets")))
     bundles = _actions_with(env, "DartBinaryBundle")
     asserts.equals(env, 1, len(bundles))
+    argv = bundles[0].argv
+    asserts.true(env, "dartaotruntime" in argv[0].split("/")[-1], "DartBinaryBundle must run under dartaotruntime, got %s" % argv[0])
+    asserts.true(env, argv[1].endswith("copy_tree.aot"), "DartBinaryBundle must run copy_tree.aot, got %s" % argv[1])
+    asserts.true(env, "--runtime" in argv, "aot-snapshot bundle must pass --runtime")
     inputs = [f.basename for f in bundles[0].inputs.to_list()]
     asserts.true(env, "dartaotruntime" in inputs or "dartaotruntime.exe" in inputs, "aot-snapshot bundle must include dartaotruntime")
     return analysistest.end(env)
