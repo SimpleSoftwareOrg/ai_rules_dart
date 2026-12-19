@@ -485,7 +485,10 @@ func (d *dartLang) codegenRules(args language.GenerateArgs, cg *codegen, pkgName
 		pluginDef, isPlugin, factsLoaded, loadErr, hub = d.pluginEntryFor(args.Config, args.Rel)
 		if hasPluginBlock && !isPlugin {
 			if !factsLoaded {
-				log.Printf("dart: %s: %v; emitting flutter_library until plugins.json is available", rootLabel(args.Rel), loadErr)
+				// Without the facts the package would become a flutter_library,
+				// and `-mode=diff` would pass on a wrong BUILD file.
+				d.fatal = append(d.fatal, fmt.Sprintf("dart: %s: pubspec.yaml declares flutter.plugin, but Gazelle "+
+					"cannot write its flutter_plugin without the plugin metadata: %v", rootLabel(args.Rel), loadErr))
 			} else {
 				log.Printf("dart: %s: pubspec.yaml declares flutter.plugin, but package is missing from @%s//flutter:plugins.json", rootLabel(args.Rel), hub)
 			}

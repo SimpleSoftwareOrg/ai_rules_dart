@@ -56,6 +56,13 @@ commands:
     min_tests_executed: 8
   - name: gazelle -mode=diff passes when BUILD files are up to date
     run: bazel run //:gazelle -- -mode=diff
+  - name: without plugins.json in its runfiles, gazelle fails on the plugin package instead of writing a flutter_library
+    run: bazel run //:gazelle_without_plugin_facts -- -mode=diff
+    expect:
+      non_zero: true
+      output_contains:
+        - 'dart: plugins/device_badge: pubspec.yaml declares flutter.plugin, but Gazelle cannot write its flutter_plugin without the plugin metadata'
+        - 'dart: Gazelle wrote no file.'
   - name: adding a new asset folder in pubspec.yaml makes -mode=diff fail and re-running updates pubspec_srcs
     write_files:
       - path: apps/counter_app/assets/icons/star.txt

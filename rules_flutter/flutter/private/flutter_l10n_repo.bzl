@@ -384,7 +384,10 @@ def _check_dart_projects(module_ctx, found, tags):
         ]))
 
 def register_l10n_repos(module_ctx, pub_yaml):
-    """Declares `flutter_projects`, the index of the projects of the root module's locks.
+    """Declares `flutter_projects`, the index of the projects of the root module's locks, and `flutter_plugins`.
+
+    `@flutter_plugins//:plugins.json` holds the plugin metadata of those projects' packages; each `flutter.pub` hub
+    exposes it as `@<hub>//flutter:plugins.json` for Gazelle.
 
     Args:
       module_ctx: The `flutter` extension's context.
