@@ -284,6 +284,7 @@ void main(List<String> args) async {
       dill: files.dill,
       baseDill: files.baseDill,
       snapshotDir: files.snapshotDir,
+      snapshotFiles: files.snapshotFiles ?? sharedCoreSnapshot,
       assetsDir: files.assetsDir,
       testPath: path,
       testFile: testFile,
@@ -419,6 +420,7 @@ class FlutterTestRun {
     required this.xmlOutput,
     required this.impeller,
     this.snapshotDir,
+    this.snapshotFiles = sharedCoreSnapshot,
     this.coverageUriMap,
     this.coverageManifest,
     this.resolveCoverageSource,
@@ -437,8 +439,11 @@ class FlutterTestRun {
   /// [snapshotDir] is null.
   final String? baseDill;
 
-  /// Optional directory containing the app-jit framework snapshot.
+  /// Optional directory containing the framework's core snapshot.
   final String? snapshotDir;
+
+  /// The files in [snapshotDir] `flutter_tester` takes for its snapshot flags.
+  final SnapshotFiles snapshotFiles;
 
   /// Flutter assets directory handed to the tester, null when the bundle
   /// ships none.
@@ -547,8 +552,8 @@ void combineDillFiles(
 /// Returns the `flutter_tester` command-line argv for one test run.
 ///
 /// When [snapshotDir] is non-null, passes `--snapshot-asset-path` and the four
-/// snapshot flags so `flutter_tester` starts from the loaded framework
-/// snapshot and loads the test's own kernel alone. Public because
+/// snapshot flags, naming [snapshotFiles], so `flutter_tester` starts from the
+/// framework's core snapshot and loads the test's own kernel alone. Public because
 /// `flutter_test_runner_test` tests it directly.
 List<String> buildTesterCommand({
   required String tester,
@@ -558,15 +563,16 @@ List<String> buildTesterCommand({
   required bool enableVmService,
   required bool impeller,
   String? snapshotDir,
+  SnapshotFiles snapshotFiles = sharedCoreSnapshot,
 }) {
   return <String>[
     tester,
     if (snapshotDir != null) ...[
       '--snapshot-asset-path=$snapshotDir',
-      '--vm-snapshot-data=$vmSnapshotDataFile',
-      '--vm-snapshot-instr=$vmSnapshotInstrFile',
-      '--isolate-snapshot-data=$isolateSnapshotDataFile',
-      '--isolate-snapshot-instr=$isolateSnapshotInstrFile',
+      '--vm-snapshot-data=${snapshotFiles.vmData}',
+      '--vm-snapshot-instr=${snapshotFiles.vmInstr}',
+      '--isolate-snapshot-data=${snapshotFiles.isolateData}',
+      '--isolate-snapshot-instr=${snapshotFiles.isolateInstr}',
     ],
     if (enableVmService) '--vm-service-port=0' else '--disable-vm-service',
     '--icu-data-file-path=$icu',
@@ -748,6 +754,7 @@ class _Harness {
         assetsDir: run.assetsDir,
         dill: effectiveDill,
         snapshotDir: run.snapshotDir,
+        snapshotFiles: run.snapshotFiles,
         enableVmService: enableVmService,
         impeller: run.impeller,
       ),

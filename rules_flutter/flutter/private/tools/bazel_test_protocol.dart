@@ -389,25 +389,47 @@ Set<String> readLibraryTags(
   };
 }
 
-/// Snapshot filenames emitted by `FlutterTestSnapshot` inside
-/// `FLUTTER_TEST_SNAPSHOT` and passed to `flutter_tester` under
+/// Snapshot filenames `FlutterTestSnapshot` writes inside
+/// `FLUTTER_TEST_SNAPSHOT`, passed to `flutter_tester` under
 /// `--snapshot-asset-path`.
 const vmSnapshotDataFile = 'vm_snapshot_data.bin';
 const vmSnapshotInstrFile = 'vm_snapshot_instructions.bin';
 const isolateSnapshotDataFile = 'isolate_snapshot_data.bin';
 const isolateSnapshotInstrFile = 'isolate_snapshot_instructions.bin';
 
-const snapshotFileNames = <String>[
-  vmSnapshotDataFile,
-  vmSnapshotInstrFile,
-  isolateSnapshotDataFile,
-  isolateSnapshotInstrFile,
-];
+/// The files `flutter_tester` takes for its four snapshot flags, relative to
+/// the snapshot directory.
+typedef SnapshotFiles = ({
+  String vmData,
+  String vmInstr,
+  String isolateData,
+  String isolateInstr,
+});
+
+/// The framework's core snapshot as `gen_snapshot` writes it on Flutter 3.47
+/// and later: two files that hold the VM and the isolate snapshot together,
+/// so the isolate flags name the VM files too (#1358).
+const SnapshotFiles sharedCoreSnapshot = (
+  vmData: vmSnapshotDataFile,
+  vmInstr: vmSnapshotInstrFile,
+  isolateData: vmSnapshotDataFile,
+  isolateInstr: vmSnapshotInstrFile,
+);
+
+/// The framework's core snapshot as `gen_snapshot` writes it on Flutter 3.44:
+/// the isolate snapshot in two files of its own.
+const SnapshotFiles splitCoreSnapshot = (
+  vmData: vmSnapshotDataFile,
+  vmInstr: vmSnapshotInstrFile,
+  isolateData: isolateSnapshotDataFile,
+  isolateInstr: isolateSnapshotInstrFile,
+);
 
 /// The runfiles the `flutter_test` rule hands the runner, resolved to paths.
 ///
-/// `tester`, `icu` and `dill` are always set. `snapshotDir` is set when the
-/// rule runs from an app-jit framework snapshot (`FLUTTER_TEST_SNAPSHOT`).
+/// `tester`, `icu` and `dill` are always set. `snapshotDir` and
+/// `snapshotFiles` are set when the rule runs from the framework's core
+/// snapshot (`FLUTTER_TEST_SNAPSHOT`).
 /// `baseDill` is set when the rule shares a base dill the runner combines the
 /// test kernel with; null means a whole-program kernel or snapshot run.
 /// `assetsDir` is set when the bundle ships a Flutter assets tree.
@@ -417,6 +439,7 @@ typedef TestRunfiles = ({
   String dill,
   String? baseDill,
   String? snapshotDir,
+  SnapshotFiles? snapshotFiles,
   String? assetsDir,
 });
 
@@ -424,8 +447,9 @@ typedef TestRunfiles = ({
 ///
 /// The rule always sets `FLUTTER_TEST_DILL`, `FLUTTER_TEST_TESTER` and
 /// `FLUTTER_TEST_ICU` (files), and sets `FLUTTER_TEST_SNAPSHOT` (a directory
-/// holding the four framework snapshot files) when running from an app-jit
-/// snapshot, `FLUTTER_TEST_BASE_DILL` (a file) when it shares a base dill,
+/// holding the framework's core snapshot: [sharedCoreSnapshot]'s two files, or
+/// [splitCoreSnapshot]'s four when the isolate files are there) when running
+/// from it, `FLUTTER_TEST_BASE_DILL` (a file) when it shares a base dill,
 /// and `FLUTTER_TEST_ASSETS` (a directory) when the bundle ships one. Each
 /// value is a runfiles key, resolved through [rlocation]; [exists] probes the
 /// resolved path, so tests drive this without runfiles.
@@ -453,6 +477,14 @@ TestRunfiles resolveTestRunfiles(
   final String? baseDillKey = env['FLUTTER_TEST_BASE_DILL'];
   final String? snapshotKey = env['FLUTTER_TEST_SNAPSHOT'];
   final String? assetsKey = env['FLUTTER_TEST_ASSETS'];
+  final String? snapshotDir = (snapshotKey == null || snapshotKey.isEmpty)
+      ? null
+      : _existingRunfile(
+          'FLUTTER_TEST_SNAPSHOT',
+          snapshotKey,
+          rlocation,
+          exists,
+        );
   return (
     tester: requiredFile('FLUTTER_TEST_TESTER'),
     icu: requiredFile('FLUTTER_TEST_ICU'),
@@ -465,9 +497,10 @@ TestRunfiles resolveTestRunfiles(
             rlocation,
             exists,
           ),
-    snapshotDir: (snapshotKey == null || snapshotKey.isEmpty)
+    snapshotDir: snapshotDir,
+    snapshotFiles: snapshotDir == null
         ? null
-        : _existingSnapshotDir(snapshotKey, rlocation, exists),
+        : _existingSnapshotFiles(snapshotKey!, snapshotDir, exists),
     assetsDir: (assetsKey == null || assetsKey.isEmpty)
         ? null
         : _existingRunfile(
@@ -479,18 +512,26 @@ TestRunfiles resolveTestRunfiles(
   );
 }
 
-String _existingSnapshotDir(
+/// The snapshot files in [dir]: [splitCoreSnapshot] when either isolate file
+/// is there, else [sharedCoreSnapshot].
+///
+/// Throws [FormatException] naming `FLUTTER_TEST_SNAPSHOT`, [key] and the
+/// missing file when the layout is incomplete.
+SnapshotFiles _existingSnapshotFiles(
   String key,
-  String Function(String) rlocation,
+  String dir,
   bool Function(String) exists,
 ) {
-  final String dir = _existingRunfile(
-    'FLUTTER_TEST_SNAPSHOT',
-    key,
-    rlocation,
-    exists,
-  );
-  for (final String fileName in snapshotFileNames) {
+  final bool split =
+      exists('$dir/$isolateSnapshotDataFile') ||
+      exists('$dir/$isolateSnapshotInstrFile');
+  final SnapshotFiles files = split ? splitCoreSnapshot : sharedCoreSnapshot;
+  for (final String fileName in {
+    files.vmData,
+    files.vmInstr,
+    files.isolateData,
+    files.isolateInstr,
+  }) {
     final filePath = '$dir/$fileName';
     if (!exists(filePath)) {
       throw FormatException(
@@ -499,7 +540,7 @@ String _existingSnapshotDir(
       );
     }
   }
-  return dir;
+  return files;
 }
 
 /// Resolves [key] through [rlocation], throwing when nothing is there.

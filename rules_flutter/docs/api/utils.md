@@ -135,7 +135,7 @@ Modular Flutter kernel info for a DartInfo target.
 | --- | --- |
 | `kernel_info` | DartKernelInfo compiled for the Flutter target and patched SDK. |
 | `flutter_tracked` | Whether the closure's SDK `flutter` module compiled with `--track-widget-creation`, or None when the closure has no `flutter`. |
-| `test_snapshot` | File or None: directory holding the app-jit snapshot of `base_dill` (with `platform_kernel_dill`), or None. |
+| `test_snapshot` | File or None: directory holding the core snapshot of `base_dill` (with `platform_kernel_dill`), or None. |
 | `registrant_twins` | Deprecated: always None; package:flutter now compiles once with the registrant define. |
 | `recipes` | An application's debug modules only: a postorder depset of the closure's module recipes, from which the application fixes each module up for its flavour (`flavour_module_kernels`). |
 | `recipe_id` | The id of this target's recipe in `recipes`, or None. |

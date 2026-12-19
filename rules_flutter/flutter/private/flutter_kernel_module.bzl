@@ -84,7 +84,7 @@ FlutterKernelModuleInfo = provider(
     fields = {
         "kernel_info": "DartKernelInfo compiled for the Flutter target and patched SDK.",
         "flutter_tracked": "Whether the closure's SDK `flutter` module compiled with `--track-widget-creation`, or None when the closure has no `flutter`.",
-        "test_snapshot": "File or None: directory holding the app-jit snapshot of `base_dill` (with `platform_kernel_dill`), or None.",
+        "test_snapshot": "File or None: directory holding the core snapshot of `base_dill` (with `platform_kernel_dill`), or None.",
         "registrant_twins": "Deprecated: always None; package:flutter now compiles once with the registrant define.",
         "recipes": "An application's debug modules only: a postorder depset of the closure's module recipes, " +
                    "from which the application fixes each module up for its flavour (`flavour_module_kernels`).",
@@ -1090,12 +1090,18 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec):
         )
     return kmod, koutline, excluded, library_digests, part
 
-TEST_SNAPSHOT_FILES = (
-    "vm_snapshot_data.bin",
-    "vm_snapshot_instructions.bin",
-    "isolate_snapshot_data.bin",
-    "isolate_snapshot_instructions.bin",
-)
+TEST_SNAPSHOT_FILES = {
+    "four_files": (
+        "vm_snapshot_data.bin",
+        "vm_snapshot_instructions.bin",
+        "isolate_snapshot_data.bin",
+        "isolate_snapshot_instructions.bin",
+    ),
+    "two_files": (
+        "vm_snapshot_data.bin",
+        "vm_snapshot_instructions.bin",
+    ),
+}
 
 def flutter_test_snapshot_command(flag_form):
     """POSIX shell script for `FlutterTestSnapshot`, parametrized by SDK line `test_snapshot_flag_form`.
@@ -1103,14 +1109,23 @@ def flutter_test_snapshot_command(flag_form):
     Arguments passed to the shell (`$1..$4`): `gen_snapshot`, `platform_dill`,
     `base_dill`, and the output `snapshot_dir`.
 
-    The app-jit snapshot holds the framework loaded, not compiled: it has no
-    compiled code, so a test JIT-compiles every function on its first call, as
-    from the base `.dill`. Without `--compile_all` the action peaks at about
-    250 MB instead of about 900 MB, the snapshot is 144 MB instead of 252 MB
-    and a running widget test's `flutter_tester` peaks at about 140 MB instead
-    of about 290 MB; a widget test starts at base-dill speed again, about 1.3
-    times as long (1.06 s against 0.80 s), and pure-Dart tests are unchanged
-    (#1356).
+    One `gen_snapshot --snapshot_kind=core` run writes the framework's core
+    snapshot, which `flutter_tester` starts from (#1358). With the
+    `two_files` form (Flutter 3.47 and later) its two files hold the VM and
+    the isolate snapshot together, and the runner passes them for the
+    isolate flags too; with `four_files` (Flutter 3.44) the isolate snapshot
+    gets two files of its own (`TEST_SNAPSHOT_FILES`).
+
+    The snapshot holds the framework loaded, not compiled, so a test
+    JIT-compiles every function on its first call, as from the base `.dill`.
+    Compiling it ahead (an app-jit snapshot with `--compile_all`) made widget
+    tests start faster (0.80 s against 1.06 s for a small `testWidgets`
+    file), but its action peaked at about 900 MB and each running widget
+    test's `flutter_tester` at about 290 MB instead of about 140 MB (#1356).
+    No tool Flutter ships can compile only the code tests use: an app-jit
+    snapshot without `--compile_all` held the core snapshot again plus 40 KB
+    of code, so this action writes the core snapshot alone, at about 190 MB
+    peak in 0.3 s and 72 MB on disk (#1358).
 
     Args:
       flag_form: Snapshot CLI flag style (`"two_files"` or `"four_files"`).
@@ -1118,29 +1133,19 @@ def flutter_test_snapshot_command(flag_form):
     Returns:
       The POSIX shell command string for `ctx.actions.run_shell`.
     """
-    if flag_form not in ("two_files", "four_files"):
+    if flag_form not in TEST_SNAPSHOT_FILES:
         fail("flutter_test_snapshot_command: unknown test_snapshot_flag_form %r" % flag_form)
-    core_iso_data = '"$work/core_isolate_data.bin"' if flag_form == "four_files" else '"$out/vm_snapshot_data.bin"'
-    core_iso_instr = '"$work/core_isolate_instructions.bin"' if flag_form == "four_files" else '"$out/vm_snapshot_instructions.bin"'
     if flag_form == "four_files":
-        core_outputs = (
+        outputs = (
             '--vm_snapshot_data="$out/vm_snapshot_data.bin" ' +
             '--vm_snapshot_instructions="$out/vm_snapshot_instructions.bin" ' +
-            "--isolate_snapshot_data=" + core_iso_data + " " +
-            "--isolate_snapshot_instructions=" + core_iso_instr
-        )
-        jit_outputs = (
             '--isolate_snapshot_data="$out/isolate_snapshot_data.bin" ' +
             '--isolate_snapshot_instructions="$out/isolate_snapshot_instructions.bin"'
         )
     else:
-        core_outputs = (
+        outputs = (
             '--snapshot_data="$out/vm_snapshot_data.bin" ' +
             '--snapshot_text="$out/vm_snapshot_instructions.bin"'
-        )
-        jit_outputs = (
-            '--snapshot_data="$out/isolate_snapshot_data.bin" ' +
-            '--snapshot_text="$out/isolate_snapshot_instructions.bin"'
         )
     return "\n".join([
         "set -eu",
@@ -1148,13 +1153,7 @@ def flutter_test_snapshot_command(flag_form):
         'work="$out/_work"',
         'mkdir -p "$work"',
         'cat "$2" "$3" > "$work/all.dill"',
-        '"$1" --deterministic --snapshot_kind=core --enable_mirrors=false --enable_asserts ' + core_outputs + ' "$work/all.dill"',
-        '"$1" --deterministic --snapshot_kind=app-jit --enable_mirrors=false --enable_asserts ' +
-        '--load_vm_snapshot_data="$out/vm_snapshot_data.bin" ' +
-        '--load_vm_snapshot_instructions="$out/vm_snapshot_instructions.bin" ' +
-        "--load_isolate_snapshot_data=" + core_iso_data + " " +
-        "--load_isolate_snapshot_instructions=" + core_iso_instr + " " +
-        jit_outputs + ' "$work/all.dill"',
+        '"$1" --deterministic --snapshot_kind=core --enable_mirrors=false --enable_asserts ' + outputs + ' "$work/all.dill"',
         'rm -rf "$work"',
     ])
 
@@ -1168,7 +1167,7 @@ def _snapshot_enabled(ctx):
     return True
 
 def _build_flutter_test_snapshot(ctx, flutter_sdk_info, target_name, base_dill):
-    """Compile an app-jit snapshot directory of `platform_strong.dill` + `base_dill` for `flutter_test`."""
+    """Compile the core snapshot directory of `platform_strong.dill` + `base_dill` for `flutter_test`."""
     host_gen_snapshot = getattr(flutter_sdk_info, "host_gen_snapshot", None)
     if base_dill == None or host_gen_snapshot == None or flutter_sdk_info.platform_kernel_dill == None:
         return None
