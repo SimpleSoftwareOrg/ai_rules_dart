@@ -16,3 +16,10 @@ gazelle(
     gazelle = "gazelle_bin",
     tags = ["manual"],
 )
+
+# The same Gazelle without the plugin metadata: e2e.yaml checks that it fails on the plugin package.
+gazelle(
+    name = "gazelle_without_plugin_facts",
+    gazelle = "gazelle_bin",
+    tags = ["manual"],
+)

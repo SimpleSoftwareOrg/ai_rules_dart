@@ -308,7 +308,9 @@ func desktopPluginLibraryRule(kind, name, pkgDir, srcDir string, f *rule.File) *
 		})
 		replaceGlobAttr(old, r, "hdrs")
 	}
-	r.SetAttr("includes", []string{srcDir + "/include"})
+	if info, err := os.Stat(filepath.Join(pkgDir, srcDir, "include")); err == nil && info.IsDir() {
+		r.SetAttr("includes", []string{srcDir + "/include"})
+	}
 	r.SetAttr("visibility", []string{"//visibility:public"})
 	return r
 }

@@ -114,3 +114,73 @@ flutter:
 		t.Errorf("Imports(flutter_plugin) = %+v", specs)
 	}
 }
+
+func TestFlutterPluginWithoutFactsIsAnError(t *testing.T) {
+	root := t.TempDir()
+	pluginDir := filepath.Join(root, "plugins", "device_bridge")
+	writeFile(t, pluginDir, "pubspec.yaml", `name: device_bridge
+dependencies:
+  flutter:
+    sdk: flutter
+flutter:
+  plugin:
+    platforms:
+      linux:
+        pluginClass: DeviceBridgeLinuxPlugin
+`)
+	writeFile(t, pluginDir, "lib/device_bridge.dart", "library;\n")
+
+	c := config.New()
+	c.RepoRoot = root
+	c.Exts = map[string]interface{}{flutterRulesDirective: true}
+	d := &dartLang{pluginFactsFlag: filepath.Join(root, "missing", "plugins.json")}
+	d.codegenRules(language.GenerateArgs{
+		Config: c,
+		Dir:    pluginDir,
+		Rel:    "plugins/device_bridge",
+		File:   buildFile(t, ""),
+	}, nil, "device_bridge", []scannedFile{{Path: "lib/device_bridge.dart", Dart: true}}, map[string]bool{})
+
+	if len(d.fatal) != 1 ||
+		!strings.Contains(d.fatal[0], "dart: plugins/device_bridge: pubspec.yaml declares flutter.plugin") ||
+		!strings.Contains(d.fatal[0], "cannot read Flutter plugin metadata") {
+		t.Errorf("fatal = %q, want one error naming the plugin package and the unreadable metadata", d.fatal)
+	}
+
+	// A Flutter package that is no plugin needs no plugin metadata.
+	appDir := filepath.Join(root, "apps", "app")
+	writeFile(t, appDir, "pubspec.yaml", "name: app\ndependencies:\n  flutter:\n    sdk: flutter\n")
+	writeFile(t, appDir, "lib/app.dart", "library;\n")
+	d = &dartLang{pluginFactsFlag: filepath.Join(root, "missing", "plugins.json")}
+	d.codegenRules(language.GenerateArgs{
+		Config: c,
+		Dir:    appDir,
+		Rel:    "apps/app",
+		File:   buildFile(t, ""),
+	}, nil, "app", []scannedFile{{Path: "lib/app.dart", Dart: true}}, map[string]bool{})
+	if len(d.fatal) != 0 {
+		t.Errorf("fatal = %q, want none for a package that is no plugin", d.fatal)
+	}
+}
+
+func TestDesktopPluginLibraryIncludesOnlyAnExistingIncludeDir(t *testing.T) {
+	pkgDir := t.TempDir()
+	writeFile(t, pkgDir, "linux/plugin.cc", "// linux\n")
+	writeFile(t, pkgDir, "windows/plugin.cpp", "// windows\n")
+	writeFile(t, pkgDir, "windows/include/plugin/plugin.h", "// hdr\n")
+
+	linux := desktopPluginLibraryRule("flutter_linux_plugin_library", "p_linux", pkgDir, "linux", buildFile(t, ""))
+	if linux == nil {
+		t.Fatal("no flutter_linux_plugin_library")
+	}
+	if linux.Attr("includes") != nil {
+		t.Errorf("linux includes = %v, want none: linux/include does not exist", linux.AttrStrings("includes"))
+	}
+	windows := desktopPluginLibraryRule("flutter_windows_plugin_library", "p_windows", pkgDir, "windows", buildFile(t, ""))
+	if windows == nil {
+		t.Fatal("no flutter_windows_plugin_library")
+	}
+	if got := windows.AttrStrings("includes"); !reflect.DeepEqual(got, []string{"windows/include"}) {
+		t.Errorf("windows includes = %v, want [windows/include]", got)
+	}
+}
