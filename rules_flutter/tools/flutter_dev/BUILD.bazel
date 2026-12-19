@@ -28,7 +28,7 @@ dart_library(
     name = "lib",
     package_name = "flutter_dev",
     srcs = _SRCS,
-    visibility = ["//visibility:private"],
+    visibility = ["//docs:__pkg__"],
     deps = _DEPS,
 )
 
