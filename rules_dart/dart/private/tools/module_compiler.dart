@@ -4731,6 +4731,7 @@ Future<void> main(List<String> argv) async {
       input: stdin,
       output: stdout,
       maxConcurrent: 1,
+      onIdle: () => compactHeap(report: timing),
       handle: (Uint8List frame, _) async {
         final request = WorkerRequest.read(frame);
         final log = StringBuffer();

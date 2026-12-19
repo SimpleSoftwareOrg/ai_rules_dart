@@ -341,7 +341,7 @@ Future<void> runPersistentWorker(
       if (effectiveIdleDelay > Duration.zero) {
         idleTimer = Timer(
           effectiveIdleDelay,
-          () => _trimIdleCaches(summaryCache, analysisCache),
+          () => _trimIdleCaches(summaryCache, analysisCache, report: timing),
         );
       }
     }
@@ -355,18 +355,22 @@ Future<void> runPersistentWorker(
 }
 
 /// Drops transient byte caches during worker idle windows without closing active
-/// analysis sessions.
+/// analysis sessions, then compacts the heap so the pages they held go back to
+/// the system ([compactHeap]).
 void _trimIdleCaches(
   SummaryByteCache summaryCache,
-  AnalysisCache? analysisCache,
-) {
+  AnalysisCache? analysisCache, {
+  required bool report,
+}) {
   summaryCache.clear();
-  if (analysisCache == null) return;
-  analysisCache.summaryRecords.trimTo(0);
-  analysisCache.summarizeMemo.clear();
-  if (analysisCache.store.disk != null) {
-    analysisCache.store.evictCold();
+  if (analysisCache != null) {
+    analysisCache.summaryRecords.trimTo(0);
+    analysisCache.summarizeMemo.clear();
+    if (analysisCache.store.disk != null) {
+      analysisCache.store.evictCold();
+    }
   }
+  compactHeap(report: report);
 }
 
 /// Evicts caches and stale open sessions when RSS exceeds `--analysis-max-rss-mb`.
