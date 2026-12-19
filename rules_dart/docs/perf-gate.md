@@ -131,12 +131,16 @@ spread; the file's `how` says which commit and runs. After an accepted change
 in memory, take the budgets again from three or more runs of the new commit.
 
 The budgets in the file are taken on the hosted runner (#1326): from dispatched
-runs of one commit of main, each on a runner of its own, so three of them stand
-in for three nights. Across those runs a whole-flow figure varies by up to 14%
-(`models_api`'s set-up peak) and a pool by up to 30% (`DartAnalyze`), a small
-one more (`DartKernelLink`'s set-up peak, 102 to 172 MB, in the low-RAM
-`models_api`); the totals are within 6% of the budgets first taken on a
-32-core host with the runner's settings pinned. Each config gets its own output
+runs, each on a runner of its own, so each run stands in for a night. Every
+reference is the largest value over all valid runs: 6 for `memgate_low_ram.`
+(the runs with each config on its own output base) and 9 for `memgate.`, of
+main 0d8bcd9d7 and of #1349's head (`TrimNativeHeapInterval`); the idle flows
+come from the last 3, the only runs that had them. The file's `how` lists the
+runs. Across those runs a whole-flow figure varies by up to 23% (the low-RAM
+`lint_all` set-up peak, 2,407 to 2,968 MB) and a pool by up to 46%
+(`DartAnalyze`, 418 to 612 MB), a small one more (`DartKernelLink`'s set-up
+peak, 102 to 172 MB, in the low-RAM `models_api`; the low-RAM idle
+`DartAnalyze`, 128 to 217 MB over 3 runs). Each config gets its own output
 base on the command line: setup-bazel's `~/.bazelrc` names one
 (`startup --output_base=~/.bazel`) that `--output_user_root` does not override,
 and with it the second config's set-up build was warm.
