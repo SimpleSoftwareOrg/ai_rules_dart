@@ -3,10 +3,7 @@
 On macOS, the C, C++ and Objective-C toolchain comes from
 [apple_support](https://github.com/bazelbuild/apple_support). That toolchain can enforce Bazel's `layering_check`: a
 C-family file may include only headers of its own target and of its direct `deps`.
-- apple_support 1.17 to 2.4 offer the check only when the variable below is `1`.
-- From 2.5.0 on, the check is available by default, and `0` takes it away.
-
-The workspaces in this repository resolve 2.9.1 or later; `e2e/repro_canary` resolves 2.5.2.
+From apple_support 2.5.0 on, the check is available by default, and the variable below at `0` takes it away.
 
 ## When the check runs
 
@@ -19,23 +16,10 @@ package (`package(features = ["layering_check"])`) or the command line (`--featu
 
 ## The variable
 
-`--repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0` makes apple_support write a toolchain without the check:
-
-- The `layering_check` feature still exists but does nothing.
-- The module map of the SDK's headers, which the check needs, is not generated.
-
-The build gets faster: fewer actions on a first build, and C-family compiles that do not load that module map.
-
-**It silently turns `layering_check` off everywhere, including in packages that asked for it.** A missing dependency
-that the check would report then builds without a word. We tried this with a `cc_library` that includes a header of a
-dependency's dependency:
-
-- by default, without the feature: it builds;
-- by default, with `--features=layering_check`: it fails with "does not depend on a module exporting";
-- with the variable at `0`, with the feature: it builds.
-
-We do not recommend the variable. If your packages, or packages you depend on, turn `layering_check` on, setting it
-removes that check.
+`--repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0` makes apple_support write a toolchain without the check: the
+`layering_check` feature still exists but does nothing, and the SDK's module map is not generated. What it saves, how
+to set it, and what it costs (the check stops working on macOS, silently, also where a package asked for it) are in
+[A faster first build without a cache](ios-build-cache.md#a-faster-first-build-without-a-cache).
 
 ## Our Objective-C plugin targets and `layering_check`
 
