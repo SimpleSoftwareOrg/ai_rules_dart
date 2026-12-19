@@ -356,7 +356,7 @@ def swiftpm_model_package_build(identity, package, dep_repos, private_headers, r
     modes = []
     resource_blocks = []
     resource_loads = []
-    macos_resource_refusals = {}
+    bundles = {}
     for name in sorted(targets.keys()):
         target = targets[name]
         if target["kind"] == "binary":
@@ -374,14 +374,24 @@ def swiftpm_model_package_build(identity, package, dep_repos, private_headers, r
             if not plan.ok:
                 unsupported[name] = _who(identity, name) + " has " + plan.error
                 continue
+            if plan.bundle:
+                bundle_key = plan.bundle.lower()
+                if bundle_key in bundles:
+                    return struct(
+                        ok = False,
+                        error = "{who} and target {other} both produce resource bundle {bundle}".format(
+                            who = _who(identity, name),
+                            other = repr(bundles[bundle_key]),
+                            bundle = repr(plan.bundle),
+                        ),
+                        text = "",
+                        files = {},
+                    )
+                bundles[bundle_key] = name
             contribution = swiftpm_resource_contribution(name, target["kind"], root, plan)
             generated.update(contribution.files)
             resource_blocks += contribution.blocks
             resource_loads += [text for text in contribution.loads if text not in resource_loads]
-            if plan.bundle:
-                macos_resource_refusals[name] = (
-                    "{who} has resource bundle {bundle}, which is not supported on macOS yet (see #566)"
-                ).format(who = _who(identity, name), bundle = repr(plan.bundle))
         names.append(name)
         adapted[name] = _adapt_target(name, target, traits)
         modes += _language_modes(target)
@@ -393,10 +403,7 @@ def swiftpm_model_package_build(identity, package, dep_repos, private_headers, r
                 generated[made[0]] = made[1]
     edges = {}
     for name in names:
-        target_edges = _edges(identity, adapted[name], dep_repos)
-        if name in macos_resource_refusals:
-            target_edges.append(struct(text = ":" + name + "_macos_resources_unsupported", platforms = ["macos"]))
-        edges[name] = target_edges
+        edges[name] = _edges(identity, adapted[name], dep_repos)
     products = [struct(kind = "library", name = product, targets = package["products"][product], line = 0) for product in sorted(package["products"].keys())]
     model = struct(
         tools_major = 5,
@@ -413,16 +420,11 @@ def swiftpm_model_package_build(identity, package, dep_repos, private_headers, r
     # The products come last in the emitted text, and a product alias names `<target>_lib`, so
     # an unsupported target needs a rule of that name too.
     blocks = [b.text for b in binary_blocks]
-    needs_unsupported = bool(unsupported) or bool(macos_resource_refusals) or [b for b in binary_blocks if b.needs_unsupported]
+    needs_unsupported = bool(unsupported) or [b for b in binary_blocks if b.needs_unsupported]
     for name in sorted(unsupported.keys()):
         blocks.append("swiftpm_unsupported(\n    name = {name},\n    message = {message},\n    tags = [\"manual\"],\n    visibility = [\"//visibility:public\"],\n)".format(
             name = repr(name + "_lib"),
             message = repr(unsupported[name]),
-        ))
-    for name in sorted(macos_resource_refusals.keys()):
-        blocks.append("swiftpm_unsupported(\n    name = {name},\n    message = {message},\n    tags = [\"manual\"],\n)".format(
-            name = repr(name + "_macos_resources_unsupported"),
-            message = repr(macos_resource_refusals[name]),
         ))
     text = emitted.text
     if resource_blocks:
@@ -433,14 +435,14 @@ def swiftpm_model_package_build(identity, package, dep_repos, private_headers, r
         text = _UNSUPPORTED_LOAD + "\n" + text
     return struct(ok = True, error = "", text = text, files = generated)
 
-def swiftpm_model_own_build(plugin, own, resource_files = {}):
+def swiftpm_model_own_build(plugin, own, resource_files = {}, target_suffix = "", platform = "auto"):
     """The BUILD text of a plugin's own resource bundles (schema 2, `plugins.<name>.own`).
 
     The plugin's code stays on the Apple (pods) model, so only what a target's resources add is built:
-    for each target with resources, a `<target>_resources` rule that makes `<Package>_<Target>.bundle`
-    (the privacy manifest goes inside it) and the `<target>_bundle` import that carries it into an app.
+    for each target with resources, a `<target><suffix>_resources` rule that makes `<Package>_<Target>.bundle`
+    (the privacy manifest goes inside it) and the `<target><suffix>_bundle` import that carries it into an app.
     A Clang target also gets the `SWIFTPM_MODULE_BUNDLE` accessor stock writes for it, as the
-    `<target>_resource_accessor` library: stock compiles every source of the target with `-include` of
+    `<target><suffix>_resource_accessor` library: stock compiles every source of the target with `-include` of
     the accessor's header, which imports Foundation, and some plugins rely on that (`sqflite_darwin`,
     #892). The spoke gives the plugin's library that `-include` (`flutter_pub_swiftpm_own.bzl`). A Swift
     target gets no `Bundle.module`: that is a source of the code, which this does not build.
@@ -449,17 +451,21 @@ def swiftpm_model_own_build(plugin, own, resource_files = {}):
         plugin: The plugin's name (its key in the model), for messages.
         own: The plugin's `own` entry of the model.
         resource_files: A dict of target name to what `swiftpm_list_resource_files` listed for it.
+        target_suffix: Optional suffix appended to generated Bazel target names
+            (e.g., `"_macos"` so macOS and iOS own targets do not collide in one spoke).
+        platform: Layout platform (`"auto"`, `"ios"`, or `"macos"`).
 
     Returns:
         `struct(ok, error, text, bundles, accessors, files)`: `bundles` is a dict of target name to the
         bundle's name; `accessors` a dict of the name of a Clang target with a bundle to
         `struct(label, header)`, the accessor library's label and the header's file name for `-include`;
-        `files` the accessors' files (path relative to the spoke to content), for the spoke to write. On
+        `files` the generated files (path relative to the spoke to content), for the spoke to write. On
         a refusal `ok` is False and `error` names it.
     """
     blocks = []
     loads = []
     bundles = {}
+    seen_bundles = {}
     accessors = {}
     files = {}
     for name in sorted(own["targets"].keys()):
@@ -472,16 +478,30 @@ def swiftpm_model_own_build(plugin, own, resource_files = {}):
             return _own_refusal("plugin {plugin}: target {name} has {error}".format(plugin = repr(plugin), name = repr(name), error = plan.error))
         if plan.embeds:
             return _own_refusal("plugin {plugin}: target {name} has an `embed_in_code` resource, which is code and stays on the Apple model: no bundle can hold it".format(plugin = repr(plugin), name = repr(name)))
-        contribution = swiftpm_resource_contribution(name, target["kind"], root, plan)
+        if plan.bundle:
+            bundle_key = plan.bundle.lower()
+            if bundle_key in seen_bundles:
+                return _own_refusal("plugin {plugin}: targets {a} and {b} both produce resource bundle {bundle}".format(
+                    plugin = repr(plugin),
+                    a = repr(seen_bundles[bundle_key]),
+                    b = repr(name),
+                    bundle = repr(plan.bundle),
+                ))
+            seen_bundles[bundle_key] = name
+            bundles[name] = plan.bundle
+        contribution = swiftpm_resource_contribution(name, target["kind"], root, plan, target_suffix = target_suffix, platform = platform)
         blocks += contribution.blocks
         loads += [text for text in contribution.loads if text not in loads]
-        if plan.bundle:
-            bundles[name] = plan.bundle
+        if plan.compiled:
+            for path, content in contribution.files.items():
+                if path.endswith("_resource_bundle_Info.plist"):
+                    files[path] = content
         if plan.bundle and target["kind"] == "clang":
             # Outside the plugin's source directories, so the plugin library's `glob` does not take it too.
-            accessor = swiftpm_clang_accessor(name, plan.bundle, "_swiftpm_own/" + swiftpm_c99name(name))
+            stem = name + target_suffix
+            accessor = swiftpm_clang_accessor(stem, plan.bundle, ("_swiftpm_own" + target_suffix) + "/" + swiftpm_c99name(name))
             files.update(accessor.files)
-            library = name + "_resource_accessor"
+            library = stem + "_resource_accessor"
             accessors[name] = struct(label = ":" + library, header = accessor.header)
             blocks.append("objc_library(\n    name = {name},\n    srcs = [{src}],\n    hdrs = [{hdr}],\n    includes = [{include}],\n    tags = [\"manual\"],\n)".format(
                 name = repr(library),

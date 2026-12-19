@@ -1,5 +1,7 @@
 # Resources of every kind `process` compiles, for `swiftpm_resource_actions_test.bzl`. Copies of the
 # files of `e2e/swiftpm_model_reader/compiled_pkg`; `Second.xcdatamodeld` is a second model.
+load("//flutter/private:swiftpm_resource_bundle.bzl", "swiftpm_resource_bundle")
+
 package(default_visibility = ["//flutter/tests:__pkg__"])
 
 filegroup(
@@ -33,4 +35,14 @@ exports_files([
 exports_files(
     ["BUILD.bazel"],
     visibility = ["//flutter/tests:__pkg__"],
+)
+
+swiftpm_resource_bundle(
+    name = "colliding_bundle",
+    bundle = "Pkg_Colliding.bundle",
+    dests = ["file.txt"],
+    files = ["View.xib"],
+    info = "<plist version=\"1.0\"><dict/></plist>",
+    platform = "macos",
+    tags = ["manual"],
 )

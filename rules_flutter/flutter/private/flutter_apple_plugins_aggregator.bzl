@@ -24,6 +24,53 @@ def _append_unique(acc, values):
         if value not in acc:
             acc.append(value)
 
+_RESOURCE_BUCKETS = (
+    "alternate_icons",
+    "asset_catalogs",
+    "datamodels",
+    "infoplists",
+    "metals",
+    "mlmodels",
+    "plists",
+    "pngs",
+    "processed",
+    "storyboards",
+    "strings",
+    "texture_atlases",
+    "unprocessed",
+    "xcstrings",
+    "xibs",
+)
+
+def _check_duplicate_resource_bundles(resource_info, label):
+    """Fails analysis when two distinct targets produce the same `.bundle` directory."""
+    seen = {}
+    for bucket_name in _RESOURCE_BUCKETS:
+        for entry in getattr(resource_info, bucket_name, []):
+            parent_dir = entry[0]
+            if not parent_dir:
+                continue
+            top = parent_dir.split("/", 1)[0]
+            if not top.endswith(".bundle"):
+                continue
+            if parent_dir not in (top, top + "/Contents"):
+                continue
+
+            # lint-allow: depset-flatten terminal: bounded by the app's plugin resource bundles
+            for f in entry[2].to_list():
+                if f.basename != "Info.plist":
+                    continue
+                key = top.lower()
+                prev = seen.get(key)
+                if prev != None and (prev.owner != f.owner or prev.path != f.path):
+                    fail("{label}: duplicate resource bundle `{bundle}` produced by both {a} and {b}.".format(
+                        label = label,
+                        bundle = top,
+                        a = prev.owner,
+                        b = f.owner,
+                    ))
+                seen[key] = f
+
 def _collect_apple_plugin_inputs(entries, target_platform):
     """Collects CcInfo/SwiftInfo/files/SDK-link inputs for one platform."""
     cc_infos = []
@@ -146,7 +193,10 @@ def _flutter_apple_plugins_aggregator_impl(ctx):
     # The resource bundles of the plugin libraries (a SwiftPM model target's `<Package>_<Target>.bundle`):
     # the app bundles what `AppleResourceInfo` of its deps carries, and a library reached only through
     # this target's `application` attribute is not one of its deps.
-    resource_providers = [resources.merge_providers(providers = collected.resource_infos)] if collected.resource_infos else []
+    merged_resources = resources.merge_providers(providers = collected.resource_infos) if collected.resource_infos else None
+    if merged_resources != None:
+        _check_duplicate_resource_bundles(merged_resources, ctx.label)
+    resource_providers = [merged_resources] if merged_resources != None else []
     framework_providers = [apple_provider.merge_apple_framework_import_info(collected.framework_import_infos)] if collected.framework_import_infos else []
     return resource_providers + framework_providers + [
         DefaultInfo(files = depset(transitive = collected.files)),
