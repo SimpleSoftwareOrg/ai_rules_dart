@@ -8,6 +8,7 @@ The rules stage the project layout hermetically from declared artifacts (see
 """
 
 load("//dart:providers.bzl", "DartInfo")
+load("//dart/private:aot_tool.bzl", "aot_tool_launch")
 load("//dart/private:build_settings.bzl", "EXTRA_DART_DEFINES_ATTR", "merge_dart_defines")
 load("//dart/private:common.bzl", "STABLE_SCHEME", "collect_transitive_resources", "collect_transitive_srcs", "writable_home_env")
 load("//dart/private:executable_package.bzl", "EXECUTABLE_PACKAGE_ATTRS", "executable_package", "executable_packages")
@@ -15,6 +16,8 @@ load("//dart/private:project_staging.bzl", "stage_dart_project")
 load("//dart/private:source_set.bzl", "COPY_TO_DIRECTORY_TOOLCHAINS")
 
 visibility(["//dart/..."])
+
+_EXEC_TOOLS_TOOLCHAIN = "//dart:exec_tools_toolchain_type"
 
 def _get_web_compilation_mode_flags(ctx, compile_mode):
     """Returns compiler flags for the current Bazel compilation mode (web targets).
@@ -54,7 +57,8 @@ def _dart_web_compile(ctx, compile_mode):
     """
     toolchain = ctx.toolchains["//dart:toolchain_type"]
     dart_sdk_info = toolchain.dart_sdk_info
-    copy_tc = ctx.toolchains[COPY_TO_DIRECTORY_TOOLCHAINS[0]]
+    exec_sdk = ctx.toolchains[_EXEC_TOOLS_TOOLCHAIN].dart_sdk_info
+    launch = aot_tool_launch(ctx, "_web_compile_tool", exec_sdk, exec_sdk.tool_files)
 
     own = executable_package(ctx, [ctx.file.main] + ctx.files.srcs)
     packages = executable_packages(own)
@@ -105,7 +109,6 @@ def _dart_web_compile(ctx, compile_mode):
     outputs = [output] + output_groups.values()
 
     args = ctx.actions.args()
-    args.add(ctx.executable._web_compile_tool.path)
     args.add("--dart=" + dart_sdk_info.dart.path)
     args.add("--project=" + staged.proj_path)
     args.add("--output-dir=" + web_dir.path)
@@ -151,47 +154,44 @@ def _dart_web_compile(ctx, compile_mode):
     env = writable_home_env(dart_sdk_info.dart, output)
 
     ctx.actions.run(
-        executable = copy_tc.dart,
-        arguments = [args],
+        executable = launch.executable,
+        arguments = launch.prefix + [args],
         inputs = depset(
-            direct = [ctx.executable._web_compile_tool, dart_sdk_info.dart] + staged.inputs,
-            transitive = [dart_sdk_info.tool_files, copy_tc.runtime_files],
+            direct = launch.inputs + [dart_sdk_info.dart] + staged.inputs,
+            transitive = [dart_sdk_info.tool_files, launch.sdk_inputs],
         ),
         tools = depset(
-            direct = [ctx.executable._web_compile_tool, copy_tc.dart, dart_sdk_info.dart],
-            transitive = [copy_tc.runtime_files],
+            direct = launch.inputs + [dart_sdk_info.dart],
+            transitive = [launch.runtime_files],
         ),
         outputs = [web_dir],
         mnemonic = "DartCompileWeb",
         progress_message = "Compiling Dart %s %s" % (compile_mode, ctx.label),
         env = env,
-        # The executable is the copy toolchain's `dart`.
-        toolchain = COPY_TO_DIRECTORY_TOOLCHAINS[0],
+        toolchain = _EXEC_TOOLS_TOOLCHAIN,
     )
 
     copy_args = ctx.actions.args()
-    copy_args.add(ctx.executable._web_compile_tool.path)
     copy_args.add("copy")
     copy_args.add("--from-dir=" + web_dir.path)
     for out in outputs:
         copy_args.add(out.basename + "=" + out.path)
 
     ctx.actions.run(
-        executable = copy_tc.dart,
-        arguments = [copy_args],
+        executable = launch.executable,
+        arguments = launch.prefix + [copy_args],
         inputs = depset(
-            direct = [ctx.executable._web_compile_tool, web_dir],
-            transitive = [copy_tc.runtime_files],
+            direct = launch.inputs + [web_dir],
+            transitive = [launch.sdk_inputs],
         ),
         tools = depset(
-            direct = [ctx.executable._web_compile_tool, copy_tc.dart],
-            transitive = [copy_tc.runtime_files],
+            direct = launch.inputs,
+            transitive = [launch.runtime_files],
         ),
         outputs = outputs,
         mnemonic = "DartCopyWebOutputs",
         progress_message = "Copying Dart %s outputs %s" % (compile_mode, ctx.label),
-        # The executable is the copy toolchain's `dart`.
-        toolchain = COPY_TO_DIRECTORY_TOOLCHAINS[0],
+        toolchain = _EXEC_TOOLS_TOOLCHAIN,
     )
 
     output_group_depsets = {k: depset([v]) for k, v in output_groups.items()}
@@ -244,7 +244,7 @@ _WEB_BINARY_ATTRS = {
 dart_js_binary = rule(
     implementation = _dart_js_binary_impl,
     attrs = _WEB_BINARY_ATTRS,
-    toolchains = ["//dart:toolchain_type"] + COPY_TO_DIRECTORY_TOOLCHAINS,
+    toolchains = ["//dart:toolchain_type", _EXEC_TOOLS_TOOLCHAIN] + COPY_TO_DIRECTORY_TOOLCHAINS,
     doc = "Compiles a Dart web application to JavaScript via `dart compile js`.\n\n" +
           "Outputs `<name>.js` and `<name>.js.map` (unless `dart_compile_flags` has `--no-source-maps`), " +
           "and exposes the full output directory (including deferred-import `.part.js` files) in the `web_dir` output group.",
@@ -253,7 +253,7 @@ dart_js_binary = rule(
 dart_wasm_binary = rule(
     implementation = _dart_wasm_binary_impl,
     attrs = _WEB_BINARY_ATTRS,
-    toolchains = ["//dart:toolchain_type"] + COPY_TO_DIRECTORY_TOOLCHAINS,
+    toolchains = ["//dart:toolchain_type", _EXEC_TOOLS_TOOLCHAIN] + COPY_TO_DIRECTORY_TOOLCHAINS,
     doc = "Compiles a Dart web application to WebAssembly via `dart compile wasm`. Requires a browser with WasmGC support.\n\n" +
           "Outputs `<name>.wasm`, the `<name>.mjs` loader that instantiates it, `<name>.support.js`, and " +
           "`<name>.wasm.map` unless `dart_compile_flags` has `--no-source-maps`. Each file but the module is " +
