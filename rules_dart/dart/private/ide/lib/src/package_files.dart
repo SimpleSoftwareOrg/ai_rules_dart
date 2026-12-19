@@ -648,8 +648,7 @@ List<String> linkGeneratedSources({
   final wantedHashes = <String, String>{};
   bool untouched(String rel) {
     final String? recorded = state.copyHashes[rel];
-    return recorded != null &&
-        _sha256(File(_join(workspace, rel))) == recorded;
+    return recorded != null && _sha256(File(_join(workspace, rel))) == recorded;
   }
 
   void keepEdited(String rel) => errSink.writeln(
