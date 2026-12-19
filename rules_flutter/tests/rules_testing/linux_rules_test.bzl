@@ -588,6 +588,86 @@ def _linux_registrant_exclude_unknown_fails_test(name):
         expect_failure = True,
     )
 
+def _linux_app_manual_registrant_empty_exclude_test_impl(env, target):
+    env.expect.that_target(target).has_provider(DefaultInfo)
+    expect_action(env, target, "FlutterLinuxBundle")
+
+def _linux_app_manual_registrant_empty_exclude_test(name):
+    fake_application(
+        name = name + "_app",
+        debug = False,
+        tags = ["manual"],
+    )
+    flutter_linux_app(
+        name = name + "_subject",
+        application = ":" + name + "_app",
+        generated_registrant = False,
+        exclude_plugins = [],
+        tags = ["manual"],
+    )
+    analysis_test(
+        name = name,
+        impl = _linux_app_manual_registrant_empty_exclude_test_impl,
+        target = name + "_subject",
+        config_settings = _LINUX_CONFIG,
+    )
+
+def _linux_runner_registrant_check_exclude_plugins_test_impl(env, target):
+    check_action = expect_action(
+        env,
+        target,
+        "FlutterRegistrantCheck",
+        args = ["full_linux_plugin=full_linux_plugin_register_with_registrar"],
+    )
+    env.expect.that_collection(
+        [a for a in check_action.actual.argv if "excl_linux_pkg" in a],
+        expr = "excluded plugin must not appear in FlutterRegistrantCheck args",
+    ).contains_exactly([])
+
+def _linux_runner_registrant_check_exclude_plugins_test(name):
+    write_file(
+        name = name + "_main_dart",
+        out = name + "_main.dart",
+        content = ["void main() {}"],
+        tags = ["manual"],
+    )
+    flutter_application(
+        name = name + "_app",
+        main = ":" + name + "_main_dart",
+        package_name = "linux_registrant_check_app",
+        deps = [
+            "//flutter/tests/linux_plugin_fixture/plugin:excl_linux_plugin",
+            "//flutter/tests/linux_plugin_fixture/plugin:full_linux_plugin",
+        ],
+        tags = ["manual"],
+    )
+    flutter_linux_engine(
+        name = name + "_engine",
+        tags = ["manual"],
+    )
+    native.filegroup(
+        name = name + "_manual_reg",
+        srcs = [
+            "linux/flutter/generated_plugin_registrant.cc",
+            "linux/flutter/generated_plugin_registrant.h",
+        ],
+        tags = ["manual"],
+    )
+    flutter_linux_runner_lib_gen(
+        name = name + "_subject",
+        application = ":" + name + "_app",
+        engine = ":" + name + "_engine",
+        registrant = ":" + name + "_manual_reg",
+        exclude_plugins = ["excl_linux_pkg"],
+        tags = ["manual"],
+    )
+    analysis_test(
+        name = name,
+        impl = _linux_runner_registrant_check_exclude_plugins_test_impl,
+        target = name + "_subject",
+        config_settings = _LINUX_DBG_CONFIG,
+    )
+
 def linux_rules_test_suite(name):
     """Direct analysis tests for Linux rules.
 
@@ -609,6 +689,8 @@ def linux_rules_test_suite(name):
             _linux_runner_x11_include_test,
             _linux_app_exclude_plugins_test,
             _linux_app_exclude_plugins_conflict_test,
+            _linux_app_manual_registrant_empty_exclude_test,
+            _linux_runner_registrant_check_exclude_plugins_test,
             _linux_registrant_exclude_unknown_fails_test,
         ],
     )
