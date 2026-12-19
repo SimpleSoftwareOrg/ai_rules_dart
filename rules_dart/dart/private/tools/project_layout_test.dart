@@ -102,27 +102,53 @@ void main() {
     expect(Directory('${tmp.path}/out').listSync(), isEmpty);
   });
 
-  test('names unstaged external packages when asked', () {
-    final String lib = input('lib/a.dart');
+  test('names only staged packages when named, while pubspec keeps all', () {
+    final String lib = input('pkg/a/lib/a.dart');
+    final String extOpts = input('external/ext_used/lib/rules.yaml', '');
     final project = '${tmp.path}/out/t.proj';
     layOutProject(
       LayoutManifest.parse(
         [
           'name\tt',
           'named\t1',
-          'pkg\ta\t\t\t',
-          'pkg\text\t../ext/sub\t\t',
-          'file\t$lib\tlib/a.dart\t\t0',
-          'own\t$lib\tlib/a.dart',
+          'pkg\ta\tpkg/a\t\t',
+          'pkg\tdep_main\tpkg/dep_main\t\t',
+          'pkg\text_used\t../ext_used\t\t',
+          'pkg\text_unused\t../ext_unused/sub\t\t',
+          'file\t$lib\tpkg/a/lib/a.dart\t\t0',
+          'file\t$extOpts\t../ext_used/lib/rules.yaml\t\t0',
+          'own\t$lib\tpkg/a/lib/a.dart',
         ].join('\n'),
       ),
       project,
     );
+    final String config = read('$project/.dart_tool/package_config.json');
+    expect(config, contains('{"name": "a", "rootUri": "../src/pkg/a"'));
     expect(
-      read('$project/.dart_tool/package_config.json'),
-      contains('{"name": "ext", "rootUri": "../../t.extpkgs/ext/sub"'),
+      config,
+      contains('{"name": "ext_used", "rootUri": "../../t.extpkgs/ext_used"'),
     );
-    expect(read('$project/src/pubspec.yaml'), startsWith('name: a\n'));
+    expect(config, isNot(contains('"dep_main"')));
+    expect(config, isNot(contains('"ext_unused"')));
+    expect(
+      read('$project/src/pkg/a/pubspec.yaml'),
+      contains(
+        'dependencies:\n'
+        '  dep_main: any\n'
+        '  ext_unused: any\n'
+        '  ext_used: any\n',
+      ),
+    );
+    expect(
+      read('$project/pubspec.yaml'),
+      contains(
+        'dependencies:\n'
+        '  a: any\n'
+        '  dep_main: any\n'
+        '  ext_unused: any\n'
+        '  ext_used: any\n',
+      ),
+    );
   });
 
   test('links the files of a directory input and lists no manifest', () {

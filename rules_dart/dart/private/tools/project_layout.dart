@@ -551,11 +551,6 @@ void layOutProject(LayoutManifest manifest, String project) {
 
   // External packages, below the `.extpkgs` sibling.
   final Set<String> extStaged = extFilesByPkg.keys.toSet();
-  if (manifest.allPackagesNamed) {
-    for (final pkg in packages) {
-      if (pkg.isExternalRoot) extStaged.add(pkg.name);
-    }
-  }
   final extEntries = <String>[];
   extFilesByPkg.forEach((pkgName, files) {
     final String mangled = mangleLayoutPackageDir(pkgName);
@@ -586,9 +581,21 @@ void layOutProject(LayoutManifest manifest, String project) {
     [for (final e in extEntries..sort()) '$e\n'].join(),
   );
 
+  // In summary mode (`named`) every dependency is read from its summary, by
+  // URI: a package none of whose files is staged needs no config entry, and
+  // the analyzer would otherwise set up each one and look for its directories.
+  final List<LayoutPackage> configPackages = manifest.allPackagesNamed
+      ? [
+          for (final pkg in packages)
+            if (pkg.isExternalRoot
+                ? extStaged.contains(pkg.name)
+                : (pkg.name.isNotEmpty && activeRoots.containsKey(pkg.libRoot)))
+              pkg,
+        ]
+      : packages;
   _write(
     '$proj/.dart_tool/package_config.json',
-    _packageConfig(packages, extStaged, manifest.name),
+    _packageConfig(configPackages, extStaged, manifest.name),
   );
   _write(
     '$proj/pubspec.yaml',
