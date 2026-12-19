@@ -1024,7 +1024,11 @@ bazel run @rules_dart//dart:ide
   Bazel rules are symlinked into their package source paths (or copied on
   Windows when symlink permission is unavailable). `dart:ide` tracks the links
   it creates, removes stale links when a generated file is dropped from a target,
-  and refuses to overwrite an existing regular file written by hand.
+  and refuses to overwrite an existing regular file written by hand. A copy
+  edited since `dart:ide` wrote it (its SHA-256 recorded in
+  `.dart_tool/rules_dart/state.json` no longer matches) is yours: it is never
+  overwritten or deleted. When the build fails, links and copies it no longer
+  lists are kept until a build succeeds.
 - **Checked-in generated files**: for packages that commit generated sources and
   set `checked_in = True` on `dart_build_runner`, those files stay checked in
   and need no link.

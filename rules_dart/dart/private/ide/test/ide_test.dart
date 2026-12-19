@@ -437,6 +437,145 @@ environment:
         FileSystemEntityType.notFound,
       );
     });
+
+    test('keeps a hand-edited copy and refuses to overwrite it', () {
+      void failSymlink(Link link, String target) {
+        throw const FileSystemException('privilege not held');
+      }
+
+      final state = IdeState.load(ws);
+      final sources = <GeneratedSource>[
+        gen('pkg/lib/a.g.dart', 'a.g.dart'),
+        gen('pkg/lib/b.g.dart', 'b.g.dart'),
+      ];
+      linkGeneratedSources(
+        workspace: ws,
+        sources: sources,
+        targetOf: (GeneratedSource s) => s.output,
+        state: state,
+        createLink: failSymlink,
+      );
+      state.save();
+      expect(state.copyHashes.keys, <String>[
+        'pkg/lib/a.g.dart',
+        'pkg/lib/b.g.dart',
+      ]);
+
+      // A wanted copy edited by hand, while the output changed too: refused.
+      File('$ws/pkg/lib/a.g.dart').writeAsStringSync('// my edit\n');
+      File('$out/a.g.dart').writeAsStringSync('// gen a v2\n');
+      final reloaded = IdeState.load(ws);
+      expect(
+        () => linkGeneratedSources(
+          workspace: ws,
+          sources: sources,
+          targetOf: (GeneratedSource s) => s.output,
+          state: reloaded,
+          createLink: failSymlink,
+          err: StringBuffer(),
+        ),
+        throwsA(isA<IdeUsageException>()),
+      );
+      expect(File('$ws/pkg/lib/a.g.dart').readAsStringSync(), '// my edit\n');
+
+      // A stale copy edited by hand: kept, said on stderr, no longer tracked.
+      File('$ws/pkg/lib/a.g.dart').writeAsStringSync('// gen a v2\n');
+      File('$ws/pkg/lib/b.g.dart').writeAsStringSync('// hand-written b\n');
+      final err = StringBuffer();
+      final again = IdeState.load(ws);
+      linkGeneratedSources(
+        workspace: ws,
+        sources: <GeneratedSource>[sources.first],
+        targetOf: (GeneratedSource s) => s.output,
+        state: again,
+        createLink: failSymlink,
+        err: err,
+      );
+      again.save();
+      expect(
+        File('$ws/pkg/lib/b.g.dart').readAsStringSync(),
+        '// hand-written b\n',
+      );
+      expect(err.toString(), contains('kept pkg/lib/b.g.dart'));
+      expect(again.copies, <String>['pkg/lib/a.g.dart']);
+      expect(again.copyHashes.keys, <String>['pkg/lib/a.g.dart']);
+
+      // A copy with no recorded hash (older state) is never deleted.
+      final legacy = IdeState(
+        File('$ws/legacy_state.json'),
+        copies: <String>['pkg/lib/b.g.dart'],
+      );
+      linkGeneratedSources(
+        workspace: ws,
+        sources: const <GeneratedSource>[],
+        targetOf: (GeneratedSource s) => s.output,
+        state: legacy,
+        err: StringBuffer(),
+      );
+      expect(File('$ws/pkg/lib/b.g.dart').existsSync(), isTrue);
+    });
+
+    test('prune: false keeps stale links and copies for the next run', () {
+      void failSymlink(Link link, String target) {
+        throw const FileSystemException('privilege not held');
+      }
+
+      final state = IdeState.load(ws);
+      final sources = <GeneratedSource>[
+        gen('pkg/lib/a.g.dart', 'a.g.dart'),
+        gen('pkg/lib/b.g.dart', 'b.g.dart'),
+      ];
+      linkGeneratedSources(
+        workspace: ws,
+        sources: <GeneratedSource>[sources.first],
+        targetOf: (GeneratedSource s) => s.output,
+        state: state,
+      );
+      linkGeneratedSources(
+        workspace: ws,
+        sources: sources,
+        targetOf: (GeneratedSource s) => s.output,
+        state: state,
+        createLink: (Link link, String target) {
+          if (link.path.endsWith('b.g.dart')) failSymlink(link, target);
+          link.createSync(target, recursive: true);
+        },
+      );
+      expect(state.links, <String>['pkg/lib/a.g.dart']);
+      expect(state.copies, <String>['pkg/lib/b.g.dart']);
+
+      // A failed build lists neither: both stay, and stay recorded.
+      linkGeneratedSources(
+        workspace: ws,
+        sources: const <GeneratedSource>[],
+        targetOf: (GeneratedSource s) => s.output,
+        state: state,
+        prune: false,
+      );
+      expect(
+        FileSystemEntity.typeSync('$ws/pkg/lib/a.g.dart', followLinks: false),
+        FileSystemEntityType.link,
+      );
+      expect(File('$ws/pkg/lib/b.g.dart').existsSync(), isTrue);
+      expect(state.links, <String>['pkg/lib/a.g.dart']);
+      expect(state.copies, <String>['pkg/lib/b.g.dart']);
+      expect(state.copyHashes.keys, <String>['pkg/lib/b.g.dart']);
+
+      // The next successful build prunes them.
+      linkGeneratedSources(
+        workspace: ws,
+        sources: const <GeneratedSource>[],
+        targetOf: (GeneratedSource s) => s.output,
+        state: state,
+      );
+      expect(
+        FileSystemEntity.typeSync('$ws/pkg/lib/a.g.dart', followLinks: false),
+        FileSystemEntityType.notFound,
+      );
+      expect(File('$ws/pkg/lib/b.g.dart').existsSync(), isFalse);
+      expect(state.links, isEmpty);
+      expect(state.copies, isEmpty);
+    });
   });
 
   group('applyIdeOutputs & dartIde', () {
@@ -831,7 +970,8 @@ environment:
               'aspect': '//dart:ide.bzl%dart_ide_files',
             },
           },
-          'completed': <String, Object?>{'success': false},
+          // As Bazel writes a failed target: proto3 leaves `success` out.
+          'completed': <String, Object?>{},
         },
       ];
       final eventsSource = File('${tmp.path}/events_source.json')
@@ -881,6 +1021,7 @@ exit 1
         isTrue,
       );
       expect(err.toString(), contains('//broken:broken'));
+      expect(err.toString(), contains('kept until a build succeeds'));
 
       final argsLogOverride = File('${tmp.path}/bazel_args.txt');
       final int overrideCode = await dartIde(

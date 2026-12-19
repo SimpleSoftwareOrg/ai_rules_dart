@@ -33,6 +33,7 @@ _LIB_SRCS = [
 ]
 
 _LIB_DEPS = [
+    "@ext_pub_deps//:crypto",
     "@ext_pub_deps//:path",
     "@ext_pub_deps//:pub_semver",
     "@ext_pub_deps//:yaml",

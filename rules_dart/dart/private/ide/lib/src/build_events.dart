@@ -52,9 +52,14 @@ class BuildOutputs {
       }
       final completed = event['completed'] as Map<String, Object?>?;
       final target = id['targetCompleted'] as Map<String, Object?>?;
+      // The JSON leaves out proto3 defaults: a failed target's `completed` has
+      // no `success`, and a target that never ran has `aborted` instead.
+      if (target != null && completed == null && event['aborted'] != null) {
+        failed.add(normalizeLabel(target['label']! as String));
+      }
       if (completed != null && target != null) {
         final String label = normalizeLabel(target['label']! as String);
-        if (completed['success'] == false) {
+        if (completed['success'] != true) {
           failed.add(label);
         }
         for (final Object? g
@@ -103,7 +108,8 @@ class BuildOutputs {
   /// The execution root of the workspace: output paths are relative to it.
   final String execRoot;
 
-  /// Top-level targets whose completion event reported `success: false`.
+  /// Top-level targets whose completion event did not report success, or that
+  /// were aborted.
   final List<String> failedTargets;
 
   final Map<String, Map<String, List<String>>> _groups;

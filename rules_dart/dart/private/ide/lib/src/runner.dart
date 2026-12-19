@@ -124,6 +124,7 @@ Future<int> dartIde(
         outputs: outputs,
         checkOnly: options.check,
         cleanAllRoots: options.targets.contains('//...'),
+        prune: bazelCode == 0,
         out: stdoutSink,
         err: stderrSink,
         createLink: createLink,
@@ -153,12 +154,16 @@ Future<int> dartIde(
 
 /// Applies collected [outputs] to [workspace] (or checks staleness when
 /// [checkOnly] is true). Returns `0` on success, `1` when [checkOnly] finds
-/// stale or missing files.
+/// stale or missing files. With [prune] false (the build failed, so a failed
+/// generator's sources are missing from [outputs]), links and copies that are
+/// no longer listed are kept, and roots the build did not reach are left
+/// alone.
 int applyIdeOutputs({
   required String workspace,
   required BuildOutputs outputs,
   bool checkOnly = false,
   bool cleanAllRoots = false,
+  bool prune = true,
   StringSink? out,
   StringSink? err,
   LinkCreator? createLink,
@@ -337,7 +342,9 @@ int applyIdeOutputs({
         targetOf: (GeneratedSource s) => outputs.absolute(s.output),
         state: state,
         checkOnly: checkOnly,
+        prune: prune,
         createLink: createLink ?? _defaultLink,
+        err: stderrSink,
       ),
     );
     if (!checkOnly) {
@@ -360,7 +367,9 @@ int applyIdeOutputs({
         targetOf: (GeneratedSource s) => outputs.absolute(s.output),
         state: fallbackState,
         checkOnly: checkOnly,
+        prune: prune,
         createLink: createLink ?? _defaultLink,
+        err: stderrSink,
       ),
     );
     if (!checkOnly &&
@@ -369,7 +378,14 @@ int applyIdeOutputs({
     }
   }
 
-  if (cleanAllRoots) {
+  if (!prune && !checkOnly) {
+    stderrSink.writeln(
+      'dart:ide: the build failed, so generated links and copies it no longer '
+      'lists are kept until a build succeeds.',
+    );
+  }
+
+  if (cleanAllRoots && prune) {
     final Set<String> visitedSet = sortedRoots.toSet();
     for (final String stateRoot in layout.existingStateRoots()) {
       if (stateRoot.isEmpty || visitedSet.contains(stateRoot)) continue;
@@ -383,6 +399,7 @@ int applyIdeOutputs({
           state: staleState,
           checkOnly: checkOnly,
           createLink: createLink ?? _defaultLink,
+          err: stderrSink,
         ),
       );
       if (!checkOnly) {
