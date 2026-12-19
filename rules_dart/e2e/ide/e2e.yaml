@@ -1,5 +1,11 @@
 schema: mivr-e2e-spec/1
 commands:
+  # First, before `dart:ide --check` builds the aspect: on a cold output base the execution log
+  # lists every action the aspect runs.
+  - name: aspect_no_kernel_or_app
+    run: bazel build --aspects=@rules_dart//dart:ide.bzl%dart_ide_files --output_groups=dart_ide_packages,dart_ide_generated --build_event_json_file=.bep_events.json --execution_log_json_file=.exec_log.json //...
+  - name: verify_bep_no_kernel_or_app
+    run: bazel run @rules_dart//dart -- tools/check_bep.dart --events=.bep_events.json --exec-log=.exec_log.json
   - name: analyze_fails_before_ide
     run: bazel run @rules_dart//dart -- analyze pkgs/core pkgs/models pkgs/app ws
     expect:
@@ -10,10 +16,6 @@ commands:
       non_zero: true
       output_contains:
         - "missing or out of date"
-  - name: aspect_no_kernel_or_app
-    run: bazel build --aspects=@rules_dart//dart:ide.bzl%dart_ide_files --output_groups=dart_ide_packages,dart_ide_generated --build_event_json_file=.bep_events.json //...
-  - name: verify_bep_no_kernel_or_app
-    run: bazel run @rules_dart//dart -- tools/check_bep.dart --events=.bep_events.json
   - name: ide_write
     run: bazel run @rules_dart//dart:ide
     expect:

@@ -432,21 +432,21 @@ class IdeState {
     var packages = <String>[];
     if (file.existsSync()) {
       try {
-        final json =
-            jsonDecode(file.readAsStringSync()) as Map<String, Object?>;
-        links = ((json['links'] as List<Object?>?) ?? const <Object?>[])
-            .cast<String>()
-            .toList();
-        copies = ((json['copies'] as List<Object?>?) ?? const <Object?>[])
-            .cast<String>()
-            .toList();
-        packages = ((json['packages'] as List<Object?>?) ?? const <Object?>[])
-            .cast<String>()
-            .toList();
-        copyHashes =
-            ((json['copyHashes'] as Map<String, Object?>?) ??
-                    const <String, Object?>{})
-                .cast<String, String>();
+        final Object? json = jsonDecode(file.readAsStringSync());
+        if (json is Map<String, Object?>) {
+          links = _strings(json['links']);
+          copies = _strings(json['copies']);
+          packages = _strings(json['packages']);
+          // A hash that is not a string is no hash: that copy counts as
+          // edited, so it is kept.
+          final Object? hashes = json['copyHashes'];
+          if (hashes is Map<String, Object?>) {
+            copyHashes = <String, String>{
+              for (final MapEntry<String, Object?> e in hashes.entries)
+                if (e.value is String) e.key: e.value! as String,
+            };
+          }
+        }
       } on FormatException {
         // Damaged state recovers cleanly on the next run.
       }
@@ -622,11 +622,17 @@ bool _isTransitionedOutput(String execOutput) {
 /// copy of ours there is removed). Stale links/copies recorded in [state] that
 /// are no longer needed are removed, unless [prune] is false (a failed build
 /// may have left out sources that are still wanted). A regular non-copy file in
-/// the way with different bytes is never overwritten and throws
-/// [IdeUsageException]. A copy of ours that was edited since we wrote it (its
-/// bytes no longer match the hash in [state]) is the user's: an edited stale
-/// copy is kept, with a line on [err], and an edited wanted copy throws
-/// [IdeUsageException].
+/// the way with different bytes is never overwritten. A copy of ours that was
+/// edited since we wrote it (its bytes no longer match the hash in [state]) is
+/// the user's: an edited stale copy is kept, with a line on [err], and an
+/// edited wanted copy is kept and stays tracked. Each of those refusals (and a
+/// directory where a file is generated) throws one [IdeUsageException] naming
+/// them all, after every other source is linked and [state] is saved (unless
+/// [checkOnly]), so the next run sees the hashes of the copies this run wrote.
+///
+/// A stale entry that is the same file system entry as a wanted one (the
+/// generated file was renamed by case only, on a case-insensitive file system)
+/// is dropped from [state] and not deleted.
 ///
 /// When [checkOnly] is true, modifies nothing on disk or in [state] and returns
 /// a list of human-readable reasons for any missing, broken, or stale entries.
@@ -648,8 +654,7 @@ List<String> linkGeneratedSources({
   final wantedHashes = <String, String>{};
   bool untouched(String rel) {
     final String? recorded = state.copyHashes[rel];
-    return recorded != null &&
-        _sha256(File(_join(workspace, rel))) == recorded;
+    return recorded != null && _sha256(File(_join(workspace, rel))) == recorded;
   }
 
   void keepEdited(String rel) => errSink.writeln(
@@ -659,12 +664,15 @@ List<String> linkGeneratedSources({
   final Set<String> knownCopies = state.copies.toSet();
   final Set<String> knownLinks = state.links.toSet();
   final wantedSet = <String>{};
+  final skipped = <String>{};
+  final refusals = <String>[];
 
   for (final s in sources) {
     if (s.isExternal) continue;
     final String destPath = _join(workspace, s.path);
     final link = Link(destPath);
     if (skip.contains(s.generator)) {
+      skipped.add(s.path);
       final FileSystemEntityType type = FileSystemEntity.typeSync(
         destPath,
         followLinks: false,
@@ -696,10 +704,11 @@ List<String> linkGeneratedSources({
     );
 
     if (type == FileSystemEntityType.directory) {
-      throw IdeUsageException(
+      refusals.add(
         '${s.path} is a directory in the source tree, and Bazel generates a '
         'file there (${s.generator}).',
       );
+      continue;
     }
 
     if (type == FileSystemEntityType.link) {
@@ -731,11 +740,15 @@ List<String> linkGeneratedSources({
           continue;
         }
         if (!untouched(s.path)) {
-          throw IdeUsageException(
+          refusals.add(
             '${s.path} was copied there by dart:ide and edited since, and '
             'Bazel generates it (${s.generator}). Move your changes to the '
             'generator, then delete the file.',
           );
+          wantedCopies.add(s.path);
+          final String? recorded = state.copyHashes[s.path];
+          if (recorded != null) wantedHashes[s.path] = recorded;
+          continue;
         }
         if (checkOnly) {
           problems.add('${s.path}: generated copy is out of date');
@@ -744,11 +757,12 @@ List<String> linkGeneratedSources({
         existing.deleteSync();
       } else {
         if (!same) {
-          throw IdeUsageException(
+          refusals.add(
             '${s.path} is a file in the source tree, and Bazel generates it '
             '(${s.generator}). Remove it, or exclude it from the BUILD file '
             'and stop generating it.',
           );
+          continue;
         }
         if (checkOnly) {
           // Identical bytes already on disk (not a symlink or tracked copy);
@@ -780,10 +794,28 @@ List<String> linkGeneratedSources({
 
   final keptLinks = <String>[];
   final keptCopies = <String>[];
+  final wantedByCase = <String, List<String>>{};
+  for (final String w in wantedSet) {
+    (wantedByCase[w.toLowerCase()] ??= <String>[]).add(w);
+  }
+  bool exists(String rel) =>
+      FileSystemEntity.typeSync(_join(workspace, rel), followLinks: false) !=
+      FileSystemEntityType.notFound;
+  bool sameEntryAsWanted(String old) =>
+      exists(old) &&
+      (wantedByCase[old.toLowerCase()] ?? const <String>[]).any(
+        (String w) =>
+            exists(w) &&
+            FileSystemEntity.identicalSync(
+              _join(workspace, old),
+              _join(workspace, w),
+            ),
+      );
 
   for (final String old in state.links) {
-    if (wantedSet.contains(old)) continue;
+    if (wantedSet.contains(old) || skipped.contains(old)) continue;
     final String oldPath = _join(workspace, old);
+    if (sameEntryAsWanted(old)) continue;
     if (FileSystemEntity.typeSync(oldPath, followLinks: false) ==
         FileSystemEntityType.link) {
       if (checkOnly) {
@@ -797,8 +829,9 @@ List<String> linkGeneratedSources({
   }
 
   for (final String old in state.copies) {
-    if (wantedSet.contains(old)) continue;
+    if (wantedSet.contains(old) || skipped.contains(old)) continue;
     final String oldPath = _join(workspace, old);
+    if (sameEntryAsWanted(old)) continue;
     if (FileSystemEntity.typeSync(oldPath, followLinks: false) ==
         FileSystemEntityType.file) {
       if (!untouched(old)) {
@@ -822,6 +855,10 @@ List<String> linkGeneratedSources({
     state.links = <String>[...wantedLinks, ...keptLinks];
     state.copies = <String>[...wantedCopies, ...keptCopies];
     state.copyHashes = wantedHashes;
+  }
+  if (refusals.isNotEmpty) {
+    if (!checkOnly) state.save();
+    throw IdeUsageException(refusals.join('\n'));
   }
   return problems;
 }
@@ -1153,6 +1190,9 @@ void _deleteEntity(String path) {
       File(path).deleteSync();
   }
 }
+
+List<String> _strings(Object? raw) =>
+    raw is List<Object?> ? raw.whereType<String>().toList() : <String>[];
 
 String _sha256(File file) => sha256.convert(file.readAsBytesSync()).toString();
 

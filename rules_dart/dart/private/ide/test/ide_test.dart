@@ -576,6 +576,191 @@ environment:
       expect(state.links, isEmpty);
       expect(state.copies, isEmpty);
     });
+
+    test('an edited wanted copy fails the run after the other copies and their state are written', () {
+      void failSymlink(Link link, String target) {
+        throw const FileSystemException('privilege not held');
+      }
+
+      final sources = <GeneratedSource>[
+        gen('pkg/lib/a.g.dart', 'a.g.dart'),
+        gen('pkg/lib/b.g.dart', 'b.g.dart'),
+      ];
+      final state = IdeState.load(ws);
+      linkGeneratedSources(
+        workspace: ws,
+        sources: sources,
+        targetOf: (GeneratedSource s) => s.output,
+        state: state,
+        createLink: failSymlink,
+      );
+      state.save();
+
+      // a is edited by hand; b's output changes in the same run, and b comes
+      // after a, so a throw before the end would leave b's old hash behind.
+      File('$ws/pkg/lib/a.g.dart').writeAsStringSync('// my edit\n');
+      File('$out/b.g.dart').writeAsStringSync('// gen b v2\n');
+      expect(
+        () => linkGeneratedSources(
+          workspace: ws,
+          sources: sources,
+          targetOf: (GeneratedSource s) => s.output,
+          state: IdeState.load(ws),
+          createLink: failSymlink,
+          err: StringBuffer(),
+        ),
+        throwsA(
+          isA<IdeUsageException>().having(
+            (IdeUsageException e) => e.message,
+            'message',
+            contains('pkg/lib/a.g.dart was copied there by dart:ide'),
+          ),
+        ),
+      );
+      expect(File('$ws/pkg/lib/a.g.dart').readAsStringSync(), '// my edit\n');
+      expect(File('$ws/pkg/lib/b.g.dart').readAsStringSync(), '// gen b v2\n');
+      final saved = IdeState.load(ws);
+      expect(saved.copies, <String>['pkg/lib/a.g.dart', 'pkg/lib/b.g.dart']);
+
+      // Once the user deletes a, the next run passes and b is not "edited".
+      File('$ws/pkg/lib/a.g.dart').deleteSync();
+      final err = StringBuffer();
+      linkGeneratedSources(
+        workspace: ws,
+        sources: sources,
+        targetOf: (GeneratedSource s) => s.output,
+        state: saved,
+        createLink: failSymlink,
+        err: err,
+      );
+      expect(err.toString(), isEmpty);
+      expect(saved.copyHashes.keys, <String>[
+        'pkg/lib/a.g.dart',
+        'pkg/lib/b.g.dart',
+      ]);
+    });
+
+    test('a damaged state.json loads as far as it can, and never crashes', () {
+      final file = File('$ws/.dart_tool/rules_dart/state.json')
+        ..createSync(recursive: true);
+      file.writeAsStringSync(
+        jsonEncode(<String, Object?>{
+          'links': <Object?>['pkg/lib/a.g.dart', 3, null],
+          'copies': 'pkg/lib/b.g.dart',
+          'copyHashes': <String, Object?>{
+            'pkg/lib/b.g.dart': 42,
+            'pkg/lib/c.g.dart': 'abc',
+          },
+        }),
+      );
+      final state = IdeState.load(ws);
+      expect(state.links, <String>['pkg/lib/a.g.dart']);
+      expect(state.copies, isEmpty);
+      expect(state.copyHashes, <String, String>{'pkg/lib/c.g.dart': 'abc'});
+
+      file.writeAsStringSync('[1, 2]');
+      expect(IdeState.load(ws).links, isEmpty);
+
+      // A copy whose hash is not a string counts as edited: it is kept.
+      File('$ws/pkg/lib/b.g.dart')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('// b\n');
+      file.writeAsStringSync(
+        jsonEncode(<String, Object?>{
+          'links': <Object?>[],
+          'copies': <Object?>['pkg/lib/b.g.dart'],
+          'copyHashes': <String, Object?>{'pkg/lib/b.g.dart': 42},
+        }),
+      );
+      final err = StringBuffer();
+      linkGeneratedSources(
+        workspace: ws,
+        sources: const <GeneratedSource>[],
+        targetOf: (GeneratedSource s) => s.output,
+        state: IdeState.load(ws),
+        err: err,
+      );
+      expect(File('$ws/pkg/lib/b.g.dart').existsSync(), isTrue);
+      expect(err.toString(), contains('kept pkg/lib/b.g.dart'));
+    });
+
+    test('an edited copy of a stock generator is kept and reported once', () {
+      final state = IdeState.load(ws);
+      final sources = <GeneratedSource>[gen('pkg/lib/a.g.dart', 'a.g.dart')];
+      linkGeneratedSources(
+        workspace: ws,
+        sources: sources,
+        targetOf: (GeneratedSource s) => s.output,
+        state: state,
+        createLink: (Link link, String target) =>
+            throw const FileSystemException('privilege not held'),
+      );
+      expect(state.copies, <String>['pkg/lib/a.g.dart']);
+      File('$ws/pkg/lib/a.g.dart').writeAsStringSync('// my edit\n');
+
+      final List<String> problems = linkGeneratedSources(
+        workspace: ws,
+        sources: sources,
+        targetOf: (GeneratedSource s) => s.output,
+        state: state,
+        skip: <String>{'//pkg:gen'},
+        checkOnly: true,
+      );
+      expect(problems, <String>[
+        'pkg/lib/a.g.dart: stale copy for stock generator',
+      ]);
+
+      final err = StringBuffer();
+      linkGeneratedSources(
+        workspace: ws,
+        sources: sources,
+        targetOf: (GeneratedSource s) => s.output,
+        state: state,
+        skip: <String>{'//pkg:gen'},
+        err: err,
+      );
+      expect(File('$ws/pkg/lib/a.g.dart').readAsStringSync(), '// my edit\n');
+      expect('kept pkg/lib/a.g.dart'.allMatches(err.toString()), hasLength(1));
+      expect(state.copies, isEmpty);
+      expect(state.copyHashes, isEmpty);
+    });
+
+    test('a stale entry that is the same file as a wanted one (case-only rename) is not deleted', () {
+      // A case-insensitive file system finds `Foo.g.dart` at `foo.g.dart`. A
+      // hard link to the new symlink stands in for that on Linux.
+      File('$out/foo.g.dart').writeAsStringSync('// gen foo\n');
+      Directory('$ws/pkg/lib').createSync(recursive: true);
+      Link('$ws/pkg/lib/Foo.g.dart').createSync('$out/old.g.dart');
+      final state = IdeState(
+        File('$ws/.dart_tool/rules_dart/state.json'),
+        links: <String>['pkg/lib/Foo.g.dart'],
+      );
+      linkGeneratedSources(
+        workspace: ws,
+        sources: <GeneratedSource>[gen('pkg/lib/foo.g.dart', 'foo.g.dart')],
+        targetOf: (GeneratedSource s) => s.output,
+        state: state,
+        createLink: (Link link, String target) {
+          link.createSync(target, recursive: true);
+          Link('$ws/pkg/lib/Foo.g.dart').deleteSync();
+          final ProcessResult ln = Process.runSync('ln', <String>[
+            '-P',
+            link.path,
+            '$ws/pkg/lib/Foo.g.dart',
+          ]);
+          expect(ln.exitCode, 0, reason: '${ln.stderr}');
+        },
+      );
+      expect(
+        FileSystemEntity.typeSync('$ws/pkg/lib/foo.g.dart', followLinks: false),
+        FileSystemEntityType.link,
+      );
+      expect(
+        FileSystemEntity.typeSync('$ws/pkg/lib/Foo.g.dart', followLinks: false),
+        FileSystemEntityType.link,
+      );
+      expect(state.links, <String>['pkg/lib/foo.g.dart']);
+    }, skip: Platform.isWindows ? 'uses ln -P' : false);
   });
 
   group('applyIdeOutputs & dartIde', () {
@@ -810,6 +995,105 @@ environment:
         0,
       );
       expect(checkErr.toString(), isEmpty);
+    });
+
+    test(
+      'a failed build leaves the //... sweep of roots it did not reach alone',
+      () {
+        final ws = '${tmp.path}/sweep_ws';
+        final execRoot = '${tmp.path}/sweep_ob/execroot/_main';
+        Directory(execRoot).createSync(recursive: true);
+        File('${tmp.path}/old.g.dart').writeAsStringSync('// old\n');
+        Link('$ws/old_pkg/lib/old.g.dart')
+            .createSync('${tmp.path}/old.g.dart', recursive: true);
+        IdeState(
+          File('$ws/old_pkg/.dart_tool/rules_dart/state.json'),
+          links: <String>['old_pkg/lib/old.g.dart'],
+        ).save();
+        final outputs = BuildOutputs(
+          execRoot,
+          <String, Map<String, List<String>>>{},
+        );
+
+        final err = StringBuffer();
+        expect(
+          applyIdeOutputs(
+            workspace: ws,
+            outputs: outputs,
+            cleanAllRoots: true,
+            prune: false,
+            err: err,
+          ),
+          0,
+        );
+        expect(
+          FileSystemEntity.typeSync(
+            '$ws/old_pkg/lib/old.g.dart',
+            followLinks: false,
+          ),
+          FileSystemEntityType.link,
+        );
+        expect(IdeState.load('$ws/old_pkg').links, <String>[
+          'old_pkg/lib/old.g.dart',
+        ]);
+        expect(err.toString(), contains('kept until a build succeeds'));
+
+        // A successful build sweeps it.
+        expect(
+          applyIdeOutputs(
+            workspace: ws,
+            outputs: outputs,
+            cleanAllRoots: true,
+            err: StringBuffer(),
+          ),
+          0,
+        );
+        expect(
+          FileSystemEntity.typeSync(
+            '$ws/old_pkg/lib/old.g.dart',
+            followLinks: false,
+          ),
+          FileSystemEntityType.notFound,
+        );
+      },
+    );
+
+    test('BuildOutputs counts an aborted top-level target as failed', () {
+      final events = File('${tmp.path}/aborted_events.json')
+        ..writeAsStringSync(
+          <Map<String, Object?>>[
+            <String, Object?>{
+              'id': <String, Object?>{'workspace': <String, Object?>{}},
+              'workspaceInfo': <String, Object?>{
+                'localExecRoot': '${tmp.path}/execroot',
+              },
+            },
+            <String, Object?>{
+              'id': <String, Object?>{
+                'targetCompleted': <String, Object?>{
+                  'label': '//ok:ok',
+                  'aspect': '//dart:ide.bzl%dart_ide_files',
+                },
+              },
+              'completed': <String, Object?>{'success': true},
+            },
+            <String, Object?>{
+              'id': <String, Object?>{
+                'targetCompleted': <String, Object?>{
+                  'label': '//skipped:skipped',
+                  'aspect': '//dart:ide.bzl%dart_ide_files',
+                },
+              },
+              'aborted': <String, Object?>{
+                'reason': 'SKIPPED',
+                'description': 'a dependency failed',
+              },
+            },
+          ].map(jsonEncode).join('\n'),
+        );
+      expect(BuildOutputs.read(events).failedTargets, <String>[
+        '//skipped:skipped',
+      ]);
     });
 
     test('dartIde prints help without invoking Bazel', () async {
