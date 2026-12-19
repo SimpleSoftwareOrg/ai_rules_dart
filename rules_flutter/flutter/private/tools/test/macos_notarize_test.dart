@@ -366,4 +366,169 @@ Signed Time=Dec 19, 2026 at 10:00:00 AM
     expect(err.toString(), contains('status: Invalid'));
     expect(err.toString(), contains('unsigned nested lib'));
   });
+
+  test(
+    'rejects Timestamp=none and flags=(adhoc,runtime) in codesign output',
+    () {
+      expect(
+        validateCodesignOutput('''
+CodeDirectory v=20500 size=1024 flags=0x10000(runtime)
+Timestamp=none
+'''),
+        contains('timestamp'),
+      );
+      expect(
+        validateCodesignOutput('''
+CodeDirectory v=20500 size=1024 flags=0x10000(runtime)
+Timestamp=NONE
+'''),
+        contains('timestamp'),
+      );
+      expect(
+        validateCodesignOutput('''
+CodeDirectory v=20500 size=1024 flags=0x10002(adhoc,runtime)
+Timestamp=Dec 19, 2026 at 10:00:00 AM
+'''),
+        contains('ad-hoc'),
+      );
+    },
+  );
+
+  test(
+    'handles invalid JSON from notarytool submit without crashing',
+    () async {
+      final zip = File(join(tmp.path, 'MyApp.zip'))..writeAsStringSync('zip');
+      final recorded = <String>[];
+      final err = StringBuffer();
+
+      final int code = await runMacosNotarize(
+        <String>[
+          '--keychain-profile=my-profile',
+          '--output=${join(tmp.path, 'dist')}',
+          '--app=${zip.path}',
+        ],
+        environment: const <String, String>{},
+        operatingSystem: 'macos',
+        runner: (exe, args, {workingDirectory, environment}) async {
+          recorded.add('$exe ${args.join(' ')}');
+          if (exe == 'xcrun' &&
+              args.length >= 2 &&
+              args[0] == 'notarytool' &&
+              args[1] == 'submit') {
+            return ProcessResult(
+              3,
+              1,
+              'notarytool: network timeout {bad json',
+              '',
+            );
+          }
+          return await stubRunner(recordedCommands: <String>[])(
+            exe,
+            args,
+            workingDirectory: workingDirectory,
+            environment: environment,
+          );
+        },
+        out: StringBuffer(),
+        err: err,
+      );
+
+      expect(code, 1);
+      expect(recorded.where((c) => c.contains('stapler')), isEmpty);
+      expect(err.toString(), contains('status: exit 1'));
+      expect(err.toString(), contains('network timeout {bad json'));
+    },
+  );
+
+  void addExecutableResources(String appDir) {
+    for (final rel in <String>[
+      'Contents/Resources/asset.json',
+      'Contents/Resources/NOTICES',
+      'Contents/Resources/font.ttf',
+    ]) {
+      final f = File(join(appDir, rel))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('asset-content');
+      Process.runSync('chmod', <String>['+x', f.path]);
+    }
+  }
+
+  test(
+    'handles .app/ trailing slash, skips non-Mach-O +x assets, and cleans broken symlink',
+    () async {
+      final String appDir = join(tmp.path, 'MyApp.app');
+      populateFakeBundle(appDir);
+      addExecutableResources(appDir);
+      expect(
+        collectSignedTargets(appDir),
+        <String>[
+          join(appDir, 'Contents/Frameworks/libfoo.dylib'),
+          join(appDir, 'Contents/MacOS/MyApp'),
+          appDir,
+        ],
+      );
+
+      // Pre-create a broken symlink at dist/MyApp.app and pass `--app=.../`.
+      final String dist = join(tmp.path, 'dist');
+      Directory(dist).createSync(recursive: true);
+      Link(join(dist, 'MyApp.app'))
+          .createSync(join(tmp.path, 'missing_target'));
+
+      final recorded = <String>[];
+      final int code = await runMacosNotarize(
+        <String>[
+          '--keychain-profile=my-profile',
+          '--output=$dist',
+          '--app=$appDir/',
+        ],
+        environment: const <String, String>{},
+        operatingSystem: 'macos',
+        runner:
+            (
+              String exe,
+              List<String> args, {
+              String? workingDirectory,
+              Map<String, String>? environment,
+            }) async {
+              recorded.add('$exe ${args.join(' ')}');
+              if (exe == 'ditto' && args.length == 2) {
+                populateFakeBundle(args[1]);
+                addExecutableResources(args[1]);
+                return ProcessResult(1, 0, '', '');
+              }
+              return await stubRunner(recordedCommands: <String>[])(
+                exe,
+                args,
+                workingDirectory: workingDirectory,
+                environment: environment,
+              );
+            },
+        out: StringBuffer(),
+        err: StringBuffer(),
+      );
+
+      expect(code, 0);
+      // Trailing slash stripped from ditto source input.
+      expect(
+        recorded.any(
+          (String c) =>
+              c.startsWith('ditto $appDir ') && !c.contains('$appDir/ '),
+        ),
+        isTrue,
+      );
+      // Non-Mach-O +x resources were not passed to codesign -dvvv.
+      expect(
+        recorded.where(
+          (String c) =>
+              c.contains('codesign') && c.contains('Contents/Resources'),
+        ),
+        isEmpty,
+      );
+      // Broken symlink at dist/MyApp.app was replaced by unpacked directory.
+      expect(
+        FileSystemEntity.typeSync(join(dist, 'MyApp.app'), followLinks: false),
+        FileSystemEntityType.directory,
+      );
+    },
+  );
 }

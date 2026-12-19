@@ -10,8 +10,8 @@ def _resolve_bundle_file(ctx):
     app = ctx.attr.app
     if AppleBundleInfo in app and app[AppleBundleInfo].archive != None:
         return app[AppleBundleInfo].archive
-    if FlutterBundleInfo in app and app[FlutterBundleInfo].bundle_file != None:
-        return app[FlutterBundleInfo].bundle_file
+    if FlutterBundleInfo in app and app[FlutterBundleInfo].bundle != None:
+        return app[FlutterBundleInfo].bundle
     for f in ctx.files.app:
         if f.extension == "zip" or f.basename.endswith(".app"):
             return f

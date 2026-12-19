@@ -330,14 +330,8 @@ Future<int> runMacosNotarize(
     Directory(effectiveOutput).createSync(recursive: true);
     final String destApp = _joinPath(effectiveOutput, appDirName);
     final String destZip = _joinPath(effectiveOutput, '$appDirName.zip');
-    final existingApp = Directory(destApp);
-    if (existingApp.existsSync()) {
-      existingApp.deleteSync(recursive: true);
-    }
-    final existingZip = File(destZip);
-    if (existingZip.existsSync()) {
-      existingZip.deleteSync();
-    }
+    _deleteExistingPath(destApp);
+    _deleteExistingPath(destZip);
 
     await _runChecked(
       'ditto',
@@ -423,22 +417,30 @@ Future<void> verifyCodesignForNotarization({
 /// Validates `codesign -dvvv` output for notarization requirements; returns
 /// a concise failure reason or `null` when valid.
 String? validateCodesignOutput(String output) {
-  if (RegExp(
-    r'(?:^|\n)\s*Signature=adhoc\b',
-    caseSensitive: false,
-  ).hasMatch(output)) {
-    return 'ad-hoc signature (`Signature=adhoc`) cannot be notarized; sign with a Developer ID Application certificate';
-  }
   final RegExpMatch? flagsMatch = RegExp(
     r'(?:^|\n)CodeDirectory\b[^\n]*\bflags=[^\n]*',
   ).firstMatch(output);
   final String flagsLine = flagsMatch?.group(0) ?? '';
-  if (!RegExp(r'flags=0x[0-9a-fA-F]+\([^)]*\bruntime\b[^)]*\)')
-      .hasMatch(flagsLine)) {
+  if (RegExp(
+        r'(?:^|\n)\s*Signature=adhoc\b',
+        caseSensitive: false,
+      ).hasMatch(output) ||
+      RegExp(
+        r'flags=0x[0-9a-fA-F]+\([^)]*\badhoc\b[^)]*\)',
+        caseSensitive: false,
+      ).hasMatch(flagsLine)) {
+    return 'ad-hoc signature (`adhoc`) cannot be notarized; sign with a Developer ID Application certificate';
+  }
+  if (!RegExp(
+    r'flags=0x[0-9a-fA-F]+\([^)]*\bruntime\b[^)]*\)',
+  ).hasMatch(flagsLine)) {
     return 'missing hardened runtime flag (`--options=runtime`)';
   }
-  if (!RegExp(r'(?:^|\n)\s*Timestamp=\S').hasMatch(output)) {
-    return 'missing secure timestamp (`--timestamp`, expected `Timestamp=...` in codesign output)';
+  if (!RegExp(
+    r'(?:^|\n)\s*Timestamp=(?!none\b)\S',
+    caseSensitive: false,
+  ).hasMatch(output)) {
+    return 'missing secure timestamp (`--timestamp`, expected non-`none` `Timestamp=...` in codesign output)';
   }
   return null;
 }
@@ -487,23 +489,8 @@ bool _isBundleDirName(String name) =>
 bool _isSignableFile(File file, String name) {
   if (name.endsWith('.dylib') || name.endsWith('.so')) return true;
   if (_basename(_dirname(file.path)) == 'MacOS') return true;
-  if (_hasMachOMagic(file)) return true;
-  final int mode = file.statSync().mode;
-  if ((mode & 0x49) != 0 && !_isIgnoredResourceName(name)) {
-    return true;
-  }
-  return false;
+  return _hasMachOMagic(file);
 }
-
-bool _isIgnoredResourceName(String name) =>
-    name == 'CodeResources' ||
-    name == 'Info.plist' ||
-    name == 'PkgInfo' ||
-    name.endsWith('.plist') ||
-    name.endsWith('.nib') ||
-    name.endsWith('.car') ||
-    name.endsWith('.strings') ||
-    name.endsWith('.png');
 
 bool _hasMachOMagic(File file) {
   try {
@@ -533,14 +520,16 @@ Future<String> _prepareAppBundle({
   required Map<String, String> environment,
   required CommandRunner runner,
 }) async {
-  if (Directory(inputPath).existsSync() && inputPath.endsWith('.app')) {
-    final String dest = _joinPath(unpackDir, _basename(inputPath));
+  final String cleanInput = inputPath.replaceAll(RegExp(r'[/\\]+$'), '');
+  if (_basename(cleanInput).endsWith('.app') &&
+      Directory(cleanInput).existsSync()) {
+    final String dest = _joinPath(unpackDir, _basename(cleanInput));
     await _runChecked(
       'ditto',
-      <String>[inputPath, dest],
+      <String>[cleanInput, dest],
       environment: environment,
       runner: runner,
-      stepLabel: 'copy $inputPath into temporary directory',
+      stepLabel: 'copy $cleanInput into temporary directory',
     );
     return dest;
   }
@@ -589,6 +578,21 @@ Future<void> _runChecked(
       'failed to $stepLabel ($executable exited with ${res.exitCode})'
       '${details.isEmpty ? '' : ': $details'}',
     );
+  }
+}
+
+void _deleteExistingPath(String path) {
+  switch (FileSystemEntity.typeSync(path, followLinks: false)) {
+    case FileSystemEntityType.notFound:
+      return;
+    case FileSystemEntityType.directory:
+      Directory(path).deleteSync(recursive: true);
+    case FileSystemEntityType.link:
+      Link(path).deleteSync();
+    case FileSystemEntityType.file:
+    case FileSystemEntityType.pipe:
+    case FileSystemEntityType.unixDomainSock:
+      File(path).deleteSync();
   }
 }
 
