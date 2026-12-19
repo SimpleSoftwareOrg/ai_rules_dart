@@ -38,7 +38,9 @@ def _check_action(env, action):
     env.expect.that_str(exe.split("/")[-1]).contains("dartaotruntime")
     env.expect.that_bool(any([a.endswith(".dill") and "kernel_link" in a for a in action.argv])).equals(False)
     env.expect.that_bool(any([a.endswith("analyzer_summary.dill") for a in action.argv])).equals(False)
-    env.expect.that_bool(any([a.endswith(".aot") for a in action.argv[:3]])).equals(True)
+
+    # The first argument after the VM flags (`--old_gen_heap_size=...`, ...) is the snapshot.
+    env.expect.that_bool([a for a in action.argv[1:] if not a.startswith("--")][0].endswith(".aot")).equals(True)
 
 def _actions_run_aot_test_impl(env, target):
     """Asserts that every action of the tool mnemonics runs the AOT executable."""
@@ -93,6 +95,7 @@ def _assert_non_aot_keeps_sdk_inputs(env, action):
     """Asserts a `dart`-launched analyzer action still stages `analyze_files` and `runtime_files`."""
     exe = action.argv[0].split("/")[-1].removesuffix(".exe")
     env.expect.that_str(exe).equals("dart")
+    env.expect.that_bool(any([a.startswith("--new_gen_semi_max_size=") for a in action.argv])).equals(False)
     env.expect.that_bool(any([a.endswith("analyzer_summary_reference.dill") for a in action.argv[:2]])).equals(True)
     inputs = action.inputs.to_list()
     names = [f.basename.removesuffix(".exe") for f in inputs]
@@ -113,6 +116,7 @@ def _summary_and_analyze_omit_sdk_inputs_test_impl(env, target):
         expected_heap = "--old_gen_heap_size=%d" % (3072 if is_big else 1536)
         expected_rss = "2560" if is_big else "1536"
         env.expect.that_str(action.argv[1]).equals(expected_heap)
+        env.expect.that_str(action.argv[2]).equals("--new_gen_semi_max_size=8")
         env.expect.that_bool(any([a.startswith("--analysis-max-rss-mb=") for a in action.argv])).equals(False)
         env.expect.that_str(action.env.get("RULES_DART_ANALYSIS_MAX_RSS_MB", "")).equals(expected_rss)
 
@@ -123,6 +127,8 @@ def _analyze_fallback_omits_sdk_inputs_test_impl(env, target):
     for action in analyze_actions:
         _assert_aot_omits_sdk_sources_and_vm(env, action)
         is_big = action.mnemonic.endswith("Big")
+        env.expect.that_str(action.argv[1]).equals("--old_gen_heap_size=%d" % (3072 if is_big else 1536))
+        env.expect.that_str(action.argv[2]).equals("--new_gen_semi_max_size=8")
         env.expect.that_bool(any([a.startswith("--analysis-max-rss-mb=") for a in action.argv])).equals(False)
         env.expect.that_str(action.env.get("RULES_DART_ANALYSIS_MAX_RSS_MB", "")).equals("2560" if is_big else "1536")
 

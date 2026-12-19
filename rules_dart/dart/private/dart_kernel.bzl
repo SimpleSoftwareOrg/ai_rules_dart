@@ -46,7 +46,7 @@ compiles its module.
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("//dart:providers.bzl", "DartInfo", _DartKernelInfo = "DartKernelInfo")
-load("//dart/private:aot_tool.bzl", "aot_tool_launch")
+load("//dart/private:aot_tool.bzl", "AOT_WORKER_VM_FLAGS", "aot_tool_launch")
 load(
     "//dart/private:build_settings.bzl",
     "EXECUTABLE_DEFINES_ATTRS",
@@ -1172,10 +1172,10 @@ def kernel_worker_vm_flags(mnemonic):
       mnemonic: The action's mnemonic, from `kernel_mnemonic`.
 
     Returns:
-      A list of VM flags (`--old_gen_heap_size=...`).
+      A list of VM flags: `--old_gen_heap_size=...`, then `AOT_WORKER_VM_FLAGS`.
     """
     mb = _BIG_OLD_GEN_HEAP_MB if mnemonic == "DartKernelBig" else _SMALL_OLD_GEN_HEAP_MB
-    return ["--old_gen_heap_size=%d" % mb]
+    return ["--old_gen_heap_size=%d" % mb] + AOT_WORKER_VM_FLAGS
 
 def kernel_worker_flags(mnemonic):
     """Default worker flags passed after `module_compiler`.
