@@ -32,6 +32,17 @@ _LINUX_OPT_CONFIG = {
     "//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64")),
 }
 
+def _dir_fixture_impl(ctx):
+    out = ctx.actions.declare_directory(ctx.label.name)
+    ctx.actions.run_shell(
+        outputs = [out],
+        command = "mkdir -p %s/sub && printf 'a\\n' > %s/a.txt && printf 'b\\n' > %s/sub/b.txt" % (out.path, out.path, out.path),
+        toolchain = None,
+    )
+    return [DefaultInfo(files = depset([out]))]
+
+_dir_fixture = rule(implementation = _dir_fixture_impl)
+
 def _linux_engine_test_impl(env, target):
     env.expect.that_target(target).has_provider(DefaultInfo)
     env.expect.that_target(target).has_provider(CcInfo)
@@ -494,6 +505,171 @@ def _linux_app_executable_test(name):
         config_settings = _LINUX_CONFIG,
     )
 
+def _linux_additional_contents_test_impl(env, target):
+    actions = [a for a in target[TestingAspectInfo].actions if a.mnemonic == "FlutterLinuxBundle"]
+    env.expect.that_int(len(actions)).equals(1)
+    if actions:
+        input_basenames = [f.basename for f in actions[0].inputs.to_list()]
+        env.expect.that_collection(input_basenames).contains_at_least([
+            target.label.name + "_lic.txt",
+            target.label.name + "_top.txt",
+            target.label.name + "_helper",
+            target.label.name + "_dir",
+            target.label.name + "_rootdir",
+        ])
+
+    config_writes = [
+        a
+        for a in target[TestingAspectInfo].actions
+        if a.mnemonic == "FileWrite" and any([o.basename.endswith("_bundle_config.json") for o in a.outputs.to_list()])
+    ]
+    env.expect.that_int(len(config_writes)).equals(1)
+    if config_writes:
+        config = json.decode(config_writes[0].content)
+        copies = {c["dst"]: c for c in config.get("copies", [])}
+        env.expect.that_bool(("data/" + target.label.name + "_lic.txt") in copies).equals(True)
+        env.expect.that_bool((target.label.name + "_top.txt") in copies).equals(True)
+        helper_dst = "bin/" + target.label.name + "_helper"
+        env.expect.that_bool(helper_dst in copies).equals(True)
+        if helper_dst in copies:
+            env.expect.that_bool(copies[helper_dst].get("executable", False)).equals(True)
+        copy_dirs = {c["dst"]: c for c in config.get("copy_dirs", [])}
+        env.expect.that_bool("extras" in copy_dirs).equals(True)
+        env.expect.that_bool("." in copy_dirs).equals(True)
+
+def _linux_additional_contents_test(name):
+    fake_application(
+        name = name + "_app",
+        debug = False,
+        tags = ["manual"],
+    )
+    write_file(
+        name = name + "_lic",
+        out = name + "_subject_lic.txt",
+        content = ["MIT"],
+        tags = ["manual"],
+    )
+    write_file(
+        name = name + "_top",
+        out = name + "_subject_top.txt",
+        content = ["TOP"],
+        tags = ["manual"],
+    )
+    write_file(
+        name = name + "_helper",
+        out = name + "_subject_helper",
+        content = ["#!/bin/sh", "exit 0"],
+        is_executable = True,
+        tags = ["manual"],
+    )
+    _dir_fixture(
+        name = name + "_subject_dir",
+        tags = ["manual"],
+    )
+    _dir_fixture(
+        name = name + "_subject_rootdir",
+        tags = ["manual"],
+    )
+    flutter_linux_app(
+        name = name + "_subject",
+        application = name + "_app",
+        additional_contents = {
+            name + "_lic": "data",
+            name + "_top": "",
+            name + "_helper": "bin",
+            name + "_subject_dir": "extras",
+            name + "_subject_rootdir": "",
+        },
+        tags = ["manual"],
+    )
+    analysis_test(
+        name = name,
+        impl = _linux_additional_contents_test_impl,
+        target = name + "_subject",
+        config_settings = _LINUX_CONFIG,
+    )
+
+def _linux_additional_contents_failure_impl(env, target):
+    for expected in env.ctx.attr.expected_messages:
+        env.expect.that_target(target).failures().contains_predicate(matching.contains(expected))
+
+def _make_linux_failure_test(name, additional_contents_fn, expected_messages):
+    fake_application(
+        name = name + "_app",
+        debug = False,
+        tags = ["manual"],
+    )
+    additional_contents = additional_contents_fn(name)
+    flutter_linux_app(
+        name = name + "_subject",
+        application = name + "_app",
+        additional_contents = additional_contents,
+        tags = ["manual"],
+    )
+    analysis_test(
+        name = name,
+        impl = _linux_additional_contents_failure_impl,
+        target = name + "_subject",
+        expect_failure = True,
+        attr_values = {"expected_messages": expected_messages},
+        attrs = {"expected_messages": attr.string_list()},
+        config_settings = _LINUX_CONFIG,
+    )
+
+def _linux_additional_contents_abs_fails_test(name):
+    def _setup(n):
+        write_file(name = n + "_f", out = n + "_f.txt", content = ["x"], tags = ["manual"])
+        return {n + "_f": "/bin"}
+
+    _make_linux_failure_test(name, _setup, ["not absolute", "/bin"])
+
+def _linux_additional_contents_backslash_abs_fails_test(name):
+    def _setup(n):
+        write_file(name = n + "_f", out = n + "_f.txt", content = ["x"], tags = ["manual"])
+        return {n + "_f": "\\bin"}
+
+    _make_linux_failure_test(name, _setup, ["not absolute", "\\bin"])
+
+def _linux_additional_contents_drive_fails_test(name):
+    def _setup(n):
+        write_file(name = n + "_f", out = n + "_f.txt", content = ["x"], tags = ["manual"])
+        return {n + "_f": "C:\\bin"}
+
+    _make_linux_failure_test(name, _setup, ["drive-qualified"])
+
+def _linux_additional_contents_dotdot_fails_test(name):
+    def _setup(n):
+        write_file(name = n + "_f", out = n + "_f.txt", content = ["x"], tags = ["manual"])
+        return {n + "_f": "bin/../outside"}
+
+    _make_linux_failure_test(name, _setup, ["'..'"])
+
+def _linux_additional_contents_duplicate_fails_test(name):
+    def _setup(n):
+        write_file(name = n + "_a", out = n + "_a/same.txt", content = ["a"], tags = ["manual"])
+        write_file(name = n + "_b", out = n + "_b/same.txt", content = ["b"], tags = ["manual"])
+        return {
+            n + "_a": "data",
+            n + "_b": "data",
+        }
+
+    _make_linux_failure_test(
+        name,
+        _setup,
+        ["data/same.txt", name + "_a", name + "_b"],
+    )
+
+def _linux_additional_contents_rule_conflict_fails_test(name):
+    def _setup(n):
+        write_file(name = n + "_so", out = n + "_so/libapp.so", content = ["fake"], tags = ["manual"])
+        return {n + "_so": "lib"}
+
+    _make_linux_failure_test(
+        name,
+        _setup,
+        ["lib/libapp.so", name + "_app", name + "_so"],
+    )
+
 def linux_rules_test_suite(name):
     """Direct analysis tests for Linux rules.
 
@@ -513,5 +689,12 @@ def linux_rules_test_suite(name):
             _linux_app_executable_test,
             _linux_apps_share_app_name_test,
             _linux_runner_x11_include_test,
+            _linux_additional_contents_test,
+            _linux_additional_contents_abs_fails_test,
+            _linux_additional_contents_backslash_abs_fails_test,
+            _linux_additional_contents_drive_fails_test,
+            _linux_additional_contents_dotdot_fails_test,
+            _linux_additional_contents_duplicate_fails_test,
+            _linux_additional_contents_rule_conflict_fails_test,
         ],
     )

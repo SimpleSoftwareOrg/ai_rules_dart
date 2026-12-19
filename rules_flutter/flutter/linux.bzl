@@ -143,7 +143,7 @@ def flutter_linux_bundle(name, application, runner, **kwargs):
         name: Name of the target that produces the Linux application directory.
         application: A flutter_application target (FlutterApplicationInfo).
         runner: A pre-compiled runner executable (from flutter_linux_runner_lib_gen or cc_binary).
-        **kwargs: Additional arguments (e.g. app_name, tags, visibility).
+        **kwargs: Additional arguments (e.g. app_name, additional_contents, tags, visibility).
     """
     _flutter_linux_bundle_rule(
         name = name,
@@ -161,6 +161,7 @@ def flutter_linux_app(
         gtk_app_id = "com.example.flutter",
         window_title = None,
         generated_registrant = True,
+        additional_contents = {},
         **kwargs):
     """Builds a Flutter Linux application directory from a flutter_application target.
 
@@ -187,6 +188,11 @@ def flutter_linux_app(
             used, so a stale one cannot leave a plugin unregistered. `False`
             compiles the committed pair instead, for one edited by hand; the
             registrant check fails the build if it misses a plugin.
+        additional_contents: Extra files, executables, or directory outputs to
+            copy into the bundle, mapping each label to a bundle-relative
+            destination directory (`""` for the bundle root). Executable bits
+            are preserved and executable targets are marked executable; runfiles
+            of an executable are not copied.
         **kwargs: Passed through to flutter_linux_bundle.
     """
     tags = kwargs.pop("tags", [])
@@ -260,5 +266,6 @@ def flutter_linux_app(
         runner = "__%s_runner" % name,
         app_name = app_name or None,
         application_id = application_id,
+        additional_contents = additional_contents,
         **dict(common, **kwargs)
     )

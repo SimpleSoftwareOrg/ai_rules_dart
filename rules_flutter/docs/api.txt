@@ -568,6 +568,7 @@
 @rules_flutter//flutter:linux.bzl flutter_integration_test param platform default="web"
 @rules_flutter//flutter:linux.bzl flutter_linux_app function
 @rules_flutter//flutter:linux.bzl flutter_linux_app param **kwargs
+@rules_flutter//flutter:linux.bzl flutter_linux_app param additional_contents default={}
 @rules_flutter//flutter:linux.bzl flutter_linux_app param app_name default=None
 @rules_flutter//flutter:linux.bzl flutter_linux_app param application mandatory
 @rules_flutter//flutter:linux.bzl flutter_linux_app param generated_registrant default=True
@@ -575,6 +576,7 @@
 @rules_flutter//flutter:linux.bzl flutter_linux_app param name mandatory
 @rules_flutter//flutter:linux.bzl flutter_linux_app param window_title default=None
 @rules_flutter//flutter:linux.bzl flutter_linux_bundle function
+@rules_flutter//flutter:linux.bzl flutter_linux_bundle kwarg additional_contents LABEL_STRING_DICT default={}
 @rules_flutter//flutter:linux.bzl flutter_linux_bundle kwarg app_name STRING default=(none)
 @rules_flutter//flutter:linux.bzl flutter_linux_bundle kwarg application_id STRING default=(none)
 @rules_flutter//flutter:linux.bzl flutter_linux_bundle param **kwargs
@@ -1119,11 +1121,13 @@
 @rules_flutter//flutter:web.bzl flutter_web_bundle param web_sdk default=None
 @rules_flutter//flutter:windows.bzl flutter_windows_app function
 @rules_flutter//flutter:windows.bzl flutter_windows_app param **kwargs
+@rules_flutter//flutter:windows.bzl flutter_windows_app param additional_contents default={}
 @rules_flutter//flutter:windows.bzl flutter_windows_app param app_name default=None
 @rules_flutter//flutter:windows.bzl flutter_windows_app param application mandatory
 @rules_flutter//flutter:windows.bzl flutter_windows_app param generated_registrant default=True
 @rules_flutter//flutter:windows.bzl flutter_windows_app param name mandatory
 @rules_flutter//flutter:windows.bzl flutter_windows_bundle function
+@rules_flutter//flutter:windows.bzl flutter_windows_bundle kwarg additional_contents LABEL_STRING_DICT default={}
 @rules_flutter//flutter:windows.bzl flutter_windows_bundle kwarg app_name STRING default=(none)
 @rules_flutter//flutter:windows.bzl flutter_windows_bundle param **kwargs
 @rules_flutter//flutter:windows.bzl flutter_windows_bundle param application mandatory
