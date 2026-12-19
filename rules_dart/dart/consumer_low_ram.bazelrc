@@ -20,8 +20,9 @@ startup --host_jvm_args=-Xmx1536m
 # Give the server's unused Java heap back after every collection: G1 shrinks
 # the committed heap to about 1.25x the live data. It keeps about 370 MB less
 # in an idle server (low-RAM idle at 120 s -29 % against 1.1.0, -17 % without
-# it), and costs 0.1-0.3 s per incremental lint while each small command
-# regrows the heap (12.8k files, #1412).
+# it) and also lowers the clean-lint peak (standard config -33 % against 1.1.0
+# with it, -27 % without), and costs 0.1-0.3 s per incremental lint while
+# each small command regrows the heap (12.8k files, #1412).
 startup --host_jvm_args=-XX:MaxHeapFreeRatio=20
 startup --host_jvm_args=-XX:MinHeapFreeRatio=5
 

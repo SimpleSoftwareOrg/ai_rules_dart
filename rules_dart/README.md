@@ -1104,7 +1104,8 @@ Each setting, and what it saves:
   The heap free-ratio pair that also shrinks the committed heap after every
   collection (`-XX:MaxHeapFreeRatio=20`, `-XX:MinHeapFreeRatio=5`) is set only
   by `consumer_low_ram.bazelrc` (below): it keeps about 370 MB less in an idle
-  server, but each small command grows the heap back, which made incremental
+  server and lowers the clean-lint peak (−33 % against 1.1.0 with it, −27 %
+  without), but each small command grows the heap back, which made incremental
   lints 0.1-0.3 s slower on a 12,810-file workspace
   ([#1412](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1412)).
   A changed startup option restarts the server once. The file chooses no
@@ -1144,7 +1145,8 @@ On a machine short of memory (4-8 GB hosts or constrained CI VMs), import
 heap (`startup --host_jvm_args=-Xmx1536m`; it chooses no garbage collector, so
 your own `.bazelrc` may pick one) and has it give unused heap back after every
 collection (`-XX:MaxHeapFreeRatio=20`, `-XX:MinHeapFreeRatio=5`: low-RAM idle
-at 120 s −29 % against 1.1.0 instead of −17 %, for 0.1-0.3 s per incremental
+at 120 s −29 % against 1.1.0 instead of −17 %, and a lower clean-lint peak, in
+the standard config −33 % instead of −27 %, for 0.1-0.3 s per incremental
 lint), enables
 `--experimental_total_worker_memory_limit_mb=3072` with
 `--experimental_shrink_worker_pool` and

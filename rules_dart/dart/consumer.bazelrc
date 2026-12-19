@@ -63,7 +63,8 @@ common --worker_max_instances=DartAnalyze=4
 # free-ratio pair that also shrinks the committed heap after every collection
 # is only in `dart/consumer_low_ram.bazelrc`: here it made each small command
 # regrow the heap, and incremental lints 0.1-0.3 s slower, for about 370 MB of
-# idle server memory (12.8k files, #1412). A changed startup option restarts
+# idle server memory and a lower clean-lint peak (-33 % against 1.1.0 with it,
+# -27 % without; 12.8k files, #1412). A changed startup option restarts
 # the server once. No collector is chosen here: G1 is the JVM's default on a
 # host with two or more CPUs and 1,792 MB, and `host_jvm_args` add up, so a
 # second collector in your own `.bazelrc` would stop the server from starting.
