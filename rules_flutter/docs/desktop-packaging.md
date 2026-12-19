@@ -65,7 +65,7 @@ Run Authenticode signing (`signtool.exe`) **outside** Bazel build actions (for e
 
 Follow this signing order:
 
-1. **Build in release mode (`-c opt`)** and copy `bazel-bin/<pkg>/<name>/<app_name>/` into a writable staging directory (for example `dist/windows/`), adding `msvcp140.dll`, `vcruntime140.dll`, and `vcruntime140_1.dll` there if bundling dynamically. (Copying out of `bazel-bin/` avoids mutating Bazel's read-only outputs.)
+1. **Build in release mode (`-c opt`)**, copy `bazel-bin/<pkg>/<name>/<app_name>/` into a writable staging directory (for example `dist\windows\`), clear read-only attributes preserved from `bazel-bin/` with `attrib -R /S dist\windows\*` (so `signtool.exe` does not fail with `Access is denied`), and add `msvcp140.dll`, `vcruntime140.dll`, and `vcruntime140_1.dll` there if bundling dynamically.
 2. **Sign the `.exe` and all first-/third-party plugin `.dll` files first**:
    ```powershell
    # Run from a signing shell / `bazel run` helper with Windows SDK `signtool` on PATH
@@ -127,7 +127,7 @@ signtool.exe sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 `
 Two paths exist for building an `.msix` package (**both unrun on Windows — pending Windows verification**):
 
 1. **`package:msix` against a staged release directory**:
-   Add `msix` as a dev dependency in `pubspec.yaml`, configure `msix_config:` with `build_windows: false`, `architecture: x64`, `executable_path`, and `windows_build_args` / output directory pointing at your staged `dist\windows\` bundle (once [`#544`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/544) adds the stock `build/` export target, `msix:create` can point directly at that exported directory). Remember to match `publisher` in `msix_config:` (`CN=...`) with the signing certificate's subject if you sign with `signtool.exe`.
+   Add `msix` as a dev dependency in `pubspec.yaml`, configure `msix_config:` with `build_windows: false` (which reads the prebuilt bundle from stock `build/windows/x64/runner/Release`), `architecture: x64`, `executable_path`, and `output_path` for the output `.msix` folder (`windows_build_args` applies only when `build_windows: true`), and stage your `dist\windows\` bundle under `build/windows/x64/runner/Release` (once [`#544`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/544) adds the stock `build/` export target, `msix:create` can read directly from that exported directory). Remember to match `publisher` in `msix_config:` (`CN=...`) with the signing certificate's subject if you sign with `signtool.exe`.
 2. **Bazel `msix_packaging` (`makemsix`)**:
    The [`msix_packaging`](https://registry.bazel.build/modules/msix_packaging) BCR module wraps Microsoft's `makemsix` tool in Bazel rules to build an unsigned `.msix` archive from bundle inputs inside a build action, after which `signtool.exe` signs the `.msix` outside Bazel. Whether `makemsix` packages `flutter_windows_app`'s `TreeArtifact` output directory without wrapper adjustments is **unrun on Windows — pending Windows verification** (`Part of #545`).
 
