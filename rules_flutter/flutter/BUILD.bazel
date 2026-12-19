@@ -304,6 +304,7 @@ bzl_library(
         "//flutter/private:flutter_bundle",
         "//flutter/private:flutter_bundle_info",
         "//flutter/private:flutter_defines_files",
+        "//flutter/private:flutter_desktop_export",
         "//flutter/private:flutter_gen_l10n",
         "//flutter/private:flutter_integration_test",
         "//flutter/private:flutter_kernel_target",
