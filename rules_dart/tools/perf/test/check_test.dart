@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:perf/src/check.dart';
 import 'package:perf/src/ledger.dart';
@@ -208,6 +209,117 @@ void main() {
         _row('a', [1], extra: _mem(heap: [200, 241])),
       ], budgets);
       expect(within.single.pass, isTrue);
+    });
+
+    group('with the earlier runs (2 of 3 fail)', () {
+      List<Row> run(num heap) => [
+        _row('a', [1], extra: _mem(heap: [200, heap])),
+      ];
+
+      test('a figure over in this run only passes, said in the summary', () {
+        final v = checkMemory(run(250), budgets, history: [run(210), run(220)]);
+        expect(v.single.pass, isTrue, reason: v.single.failures.join());
+        expect(
+          v.single.summary,
+          endsWith(
+            'over in this run only (2 of 3 fail): server_heap_used_after_gc_mb',
+          ),
+        );
+      });
+
+      test('a figure over in this run and an earlier one fails', () {
+        final v = checkMemory(run(250), budgets, history: [run(210), run(260)]);
+        expect(
+          v.single.failures.single,
+          allOf(
+            startsWith('server_heap_used_after_gc_mb: 250.0 MB'),
+            endsWith('also in 1 of 2 earlier runs'),
+          ),
+        );
+      });
+
+      test('earlier runs over do not fail a run within its budgets', () {
+        final v = checkMemory(run(210), budgets, history: [run(260), run(260)]);
+        expect(v.single.pass, isTrue, reason: v.single.failures.join());
+      });
+
+      test('an earlier run that failed or lacks the flow does not count', () {
+        final failed = [
+          _row(
+            'a',
+            [1],
+            status: 'failed',
+            extra: _mem(heap: [200, 260]),
+          ),
+        ];
+        final other = [
+          _row('b', [1], extra: _mem(heap: [200, 260])),
+        ];
+        final alone = checkMemory(run(250), budgets, history: [failed, other]);
+        expect(
+          alone.single.failures.single,
+          endsWith('(reference 210.0 MB)'),
+          reason: 'with no earlier ok row of the flow, this run alone decides',
+        );
+        final one = checkMemory(run(250), budgets, history: [failed, run(210)]);
+        expect(one.single.pass, isTrue, reason: one.single.failures.join());
+        final both = checkMemory(
+          run(250),
+          budgets,
+          history: [failed, run(260)],
+        );
+        expect(
+          both.single.failures.single,
+          endsWith('also in 1 of 1 earlier runs'),
+        );
+      });
+
+      test('a history file that does not parse is left out, said so', () {
+        final dir = Directory.systemTemp.createTempSync('memory_history');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final good = File('${dir.path}/good.jsonl');
+        appendRows(good.path, run(260));
+        final bad = File('${dir.path}/bad.jsonl')
+          ..writeAsStringSync('{"id": "a", "runs": \n{not json\n');
+        final warnings = <String>[];
+        final runs = readRowFiles([
+          bad.path,
+          good.path,
+          '${dir.path}/missing.jsonl',
+        ], warnings.add);
+        expect(runs, hasLength(1));
+        expect(runs.single.single.id, 'a');
+        expect(warnings, hasLength(2));
+        expect(warnings.first, startsWith('${bad.path}: left out'));
+      });
+
+      test('without earlier runs this run alone decides', () {
+        final v = checkMemory(run(250), budgets);
+        expect(v.single.failures.single, endsWith('(reference 210.0 MB)'));
+      });
+
+      test('a missing figure or a pool with no budget still fails at once', () {
+        final v = checkMemory(
+          [
+            _row(
+              'a',
+              [1],
+              extra: _mem(
+                peak: [null],
+                roles: [
+                  {
+                    'DartKernel': {'peak_pss_mb': 400},
+                    'DartFormat': {'peak_pss_mb': 100},
+                  },
+                ],
+              ),
+            ),
+          ],
+          budgets,
+          history: [run(210), run(210)],
+        );
+        expect(v.single.failures, hasLength(2));
+      });
     });
 
     test('a small figure may grow by the floor', () {

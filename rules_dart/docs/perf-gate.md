@@ -98,6 +98,7 @@ edit).
     bench check --flows=memgate.,memgate_low_ram. --scratch=NEW_DIR \
         --memory-budgets=perf/data/memgate.budgets.json [--memory-report=FILE]
     bench check --rows=ROWS --memory-budgets=...    # rows measured earlier
+    bench check --rows=ROWS --memory-budgets=... --memory-history=N1,N2
     bench budgets --rows=A,B,C --out=perf/data/memgate.budgets.json --how=TEXT
 
 Use a new `--scratch` (and output user root) for every measurement taken for
@@ -135,7 +136,16 @@ and with it the second config's set-up build was warm.
 
 The gate stays report-only until the repository variable `MEMGATE_ENFORCE` is
 `true` (or a dispatch sets `enforce`); until then the nightly writes the report
-and uploads the rows, and an over-budget figure only warns. To take the budgets
+and uploads the rows, and an over-budget figure only warns. A nightly figure
+above its limit fails only in 2 of the last 3 nights: a job of its own, the only
+one with `actions: read`, downloads the rows of the last two scheduled runs and
+hands them to the measuring job, which passes them as `--memory-history`. A
+figure over its limit tonight but in neither of them is named in the summary
+("over in this run only") without failing. An earlier night counts for a flow
+only with an `ok` row of it, and a rows file that does not parse is left out
+with a warning. A missing figure, a pool with no budget or a flow that did not
+run still fails at once. Without earlier rows of the flow (the first nights,
+expired artifacts, failed nights, a dispatch) the run alone decides. To take the budgets
 again: dispatch the workflow three times on one commit of main, download their
 `rows.jsonl`, run `bench budgets --rows=N1,N2,N3 --out=perf/data/memgate.budgets.json`,
 and commit the file.
