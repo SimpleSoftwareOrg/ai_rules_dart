@@ -81,14 +81,15 @@ void main(List<String> args) {
     );
   });
 
-  test('consumer.bazelrc frees server heap, sets no heap cap or GC', () {
+  test('consumer.bazelrc frees server memory, sets no heap cap or GC', () {
     final List<String> lines = presets['consumer.bazelrc']!;
     expect(
-      lines,
-      containsAll([
+      lines.where((String l) => l.startsWith('startup ')),
+      unorderedEquals([
         'startup --host_jvm_args=-XX:G1PeriodicGCInterval=15000',
         'startup --host_jvm_args=-XX:MaxHeapFreeRatio=20',
         'startup --host_jvm_args=-XX:MinHeapFreeRatio=5',
+        'startup --host_jvm_args=-XX:TrimNativeHeapInterval=30000',
       ]),
     );
     expect(lines.where((String l) => l.contains('-Xmx')), isEmpty);
@@ -163,5 +164,10 @@ void main(List<String> args) {
     expect(lines.where((String l) => l.contains('extra_flag=DartAnalyze=')), [
       'common --worker_extra_flag=DartAnalyze=--analysis-cache-mb=0',
     ]);
+    expect(
+      lines.where((String l) => l.contains('TrimNativeHeapInterval')),
+      isEmpty,
+      reason: 'imported after consumer.bazelrc, it keeps its native trim',
+    );
   });
 }

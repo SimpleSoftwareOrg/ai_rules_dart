@@ -1072,6 +1072,17 @@ Each setting, and what it saves:
   `.bazelrc` picks another collector. The file sets no `-Xmx`: a cap saved
   nothing on top of these flags and can fail a very large graph;
   `consumer_low_ram.bazelrc` (below) sets one for small hosts.
+- `startup --host_jvm_args=-XX:TrimNativeHeapInterval=30000` gives back the
+  server's native memory as well: glibc keeps memory the JVM freed outside its
+  Java heap until it is trimmed, and the JVM now trims it every 30 s. On the
+  12,810-file workspace, after 120 s idle, the server held 40% less and server
+  and workers together 11% less, with the peak unchanged and no timed step
+  slower; a 60 s interval saved less
+  ([#1348](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1348)).
+  The flag is a product option of the JDK that Bazel 9 and later embed
+  (JDK 25). It works on Linux with glibc only; on macOS, Windows and musl the
+  JVM turns it off and writes one warning line to the server's `jvm.out`, and
+  the server starts as usual.
 
 None of them relaxes a gate, the lockfile mode, sandboxing or a checksum.
 Earlier versions of the file also set `--reuse_sandbox_directories` and
