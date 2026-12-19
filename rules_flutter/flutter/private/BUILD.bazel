@@ -8,6 +8,7 @@ exports_files(
     [
         "BUILD.bazel",
         "flutter_bundle_info.bzl",
+        "desktop_symbols.bzl",
         "swiftpm_swift_header.bzl",
     ],
     visibility = ["//flutter/tests:__pkg__"],
@@ -1003,6 +1004,7 @@ bzl_library(
         ":common",
         ":desktop_beta",
         ":desktop_launcher",
+        ":desktop_symbols",
         ":engine_helpers",
         ":flutter_bundle_info",
         "//flutter:providers",
@@ -1133,6 +1135,15 @@ bzl_library(
     deps = [
         "//flutter:providers",
         "@rules_apple//apple:providers",
+    ],
+)
+
+bzl_library(
+    name = "desktop_symbols",
+    srcs = ["desktop_symbols.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//flutter:providers",
     ],
 )
 
@@ -1770,6 +1781,7 @@ bzl_library(
         ":common",
         ":desktop_beta",
         ":desktop_launcher",
+        ":desktop_symbols",
         ":engine_helpers",
         ":flutter_bundle_info",
         "//flutter:providers",
