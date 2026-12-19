@@ -8,6 +8,7 @@ load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("//flutter:ios.bzl", "flutter_apple_plugin_library")
+load("//flutter:macos.bzl", "flutter_apple_plugin_objc_library")
 
 visibility(["//flutter/tests/..."])
 
@@ -80,6 +81,32 @@ _plugin_defines_surface_test = unittest.make(
         "required_objc": attr.string_list(default = []),
         "required_swift": attr.string_list(default = []),
         "swift_copts": attr.string_list(mandatory = True),
+    },
+)
+
+def _objc_layering_optout_test_impl(ctx):
+    """Every generated enable_modules=True ObjC library carries -layering_check."""
+    env = unittest.begin(ctx)
+    for label, feats in [
+        ("pure _objc", ctx.attr.pure_objc_features),
+        ("mixed _objc", ctx.attr.mixed_objc_features),
+        ("mixed _objc_module", ctx.attr.mixed_objc_module_features),
+        ("direct _objc", ctx.attr.direct_objc_features),
+    ]:
+        asserts.true(
+            env,
+            "-layering_check" in feats,
+            "%s missing -layering_check in features: %s" % (label, feats),
+        )
+    return unittest.end(env)
+
+_objc_layering_optout_test = unittest.make(
+    _objc_layering_optout_test_impl,
+    attrs = {
+        "direct_objc_features": attr.string_list(mandatory = True),
+        "mixed_objc_features": attr.string_list(mandatory = True),
+        "mixed_objc_module_features": attr.string_list(mandatory = True),
+        "pure_objc_features": attr.string_list(mandatory = True),
     },
 )
 
@@ -254,6 +281,23 @@ def apple_objc_deps_test_suite(name):
         required_swift = ["-DPLUGIN_FLAG"],
     )
 
+    # Every ObjC target emitted with enable_modules = True opts out of layering_check (#898).
+    direct_objc = name + "_direct_objc"
+    flutter_apple_plugin_objc_library(
+        name = direct_objc,
+        srcs = [name + "_Sample.m"],
+        hdrs = [name + "_Sample.h"],
+        platform = "ios",
+    )
+    after = native.existing_rules()
+    _objc_layering_optout_test(
+        name = name + "_layering_check_optout",
+        pure_objc_features = [str(f) for f in after["_" + objc_plugin + "__objc"].get("features") or []],
+        mixed_objc_features = [str(f) for f in after["_" + mixed_plugin + "__objc"].get("features") or []],
+        mixed_objc_module_features = [str(f) for f in after["_" + mixed_plugin + "__objc_module"].get("features") or []],
+        direct_objc_features = [str(f) for f in after["_" + direct_objc + "__objc"].get("features") or []],
+    )
+
     native.test_suite(
         name = name,
         tests = [
@@ -262,5 +306,6 @@ def apple_objc_deps_test_suite(name):
             ":" + name + "_plugin_defines_objc_surface",
             ":" + name + "_plugin_defines_mixed_surface",
             ":" + name + "_plugin_defines_flag_surface",
+            ":" + name + "_layering_check_optout",
         ],
     )

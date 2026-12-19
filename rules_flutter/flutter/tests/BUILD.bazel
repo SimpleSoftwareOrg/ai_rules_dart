@@ -726,6 +726,8 @@ _FLUTTER_STARLARK_DATA = [
     "//flutter/tests/analyze_plugin_fixture:BUILD.bazel",
     "//flutter/tests/android_debug_abis_fixture:BUILD.bazel",
     "//flutter/tests/android_debug_abis_fixture:fixture.bzl",
+    "//flutter/tests/apple_layering_fixture:BUILD.bazel",
+    "//flutter/tests/apple_layering_fixture:test.bzl",
     "//flutter/tests/corpus:BUILD.bazel",
     "//flutter/tests/corpus:aspects.bzl",
     "//flutter/tests/corpus/flutter_test_stub:BUILD.bazel",

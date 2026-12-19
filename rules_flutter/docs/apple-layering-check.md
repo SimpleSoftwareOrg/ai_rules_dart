@@ -24,22 +24,24 @@ to set it, and what it costs (the check stops working on macOS, silently, also w
 ## Our Objective-C plugin targets and `layering_check`
 
 `flutter_apple_plugin_library`, `flutter_apple_plugin_objc_library` and the pods of `flutter_ios_plugin_pods` create
-Objective-C targets in your own package. Those targets compile with Clang modules (`enable_modules = True`).
+Objective-C targets in your own package. Those targets compile with Clang modules (`enable_modules = True`) and opt
+out of `layering_check` with `features = ["-layering_check"]`.
 
-Do not turn `layering_check` on in a package that holds these targets. Today such a package does not build:
+That lets a package enable `package(features = ["layering_check"])` for your own C and C++ targets (`cc_library`)
+while skipping those generated Objective-C plugin targets. Opting out is necessary because Clang modules together with
+apple_support's layering module map fail inside the SDK's own headers:
 - The feature adds apple_support's module map of the whole SDK (about 10 MB) and `-fmodules-strict-decluse`.
 - With Clang modules on, each compile then builds the SDK's modules under that check, inside its own sandbox, so no
   compile reuses the work of another.
 - That build fails on the SDK's own headers, for example "module Foundation does not directly depend on a module
   exporting 'CoreFoundation/CoreFoundation.h'".
 
-On this repository's Mac mini (Xcode 27.3, apple_support 2.10.1), the one `.m` file of
+Measured before the opt-out on this repository's Mac mini (Xcode 27.3, apple_support 2.10.1): the one `.m` file of
 `e2e/plugin_example/mixed_plugin` ran for 1650 s and then failed that way. Without the feature it compiles in under a
 second. A plain `objc_library` with `enable_modules = True` that imports Foundation was still compiling after 600 s
 when we stopped it, so this is not specific to our rules. The same library without modules builds in 2 s with the
-check on.
-
-Packages without these targets can turn the check on as usual. #898 tracks letting our targets opt out of it.
+check on. (Live macOS timing verification of the opt-out under `package(features = ["layering_check"])` awaits a macOS
+CI run, `#898`.)
 
 ## What this repository does
 
@@ -54,5 +56,6 @@ Packages without these targets can turn the check on as usual. #898 tracks letti
   the toolchain's tools. At `0`, they skip that work and the SDK's module map, which is why CI uses it.
 - **Jobs that keep the default:** the release jobs (none of them runs on macOS), `prebuilt-tools.yaml` and
   `flutter-perf-macos.yaml`.
-- **No CI job builds our plugin targets with `layering_check` on.** As the section above explains, they do not build
-  that way today.
+- **No CI job verifies `package(features = ["layering_check"])` yet.** As noted above, our Objective-C plugin targets opt
+  out with `features = ["-layering_check"]`, and live macOS Xcode timing verification of
+  `package(features = ["layering_check"])` on CI is pending (`#898`).
