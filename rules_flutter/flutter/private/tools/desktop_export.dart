@@ -187,9 +187,24 @@ String _normalizePathLexical(String path) {
   return isWindows ? joined.replaceAll('/', r'\') : joined;
 }
 
-bool _isAbsolutePath(String p) {
+/// Normalizes path separators and case-folds on Windows for path comparisons.
+String canonicalPathKey(String path, {bool? isWindows}) {
+  final String normalized = _normalizeForwardSlashes(path);
+  return (isWindows ?? Platform.isWindows)
+      ? normalized.toLowerCase()
+      : normalized;
+}
+
+/// Returns whether [a] and [b] refer to the same path, case-folding on Windows.
+bool isSamePath(String a, String b, {bool? isWindows}) {
+  return canonicalPathKey(a, isWindows: isWindows) ==
+      canonicalPathKey(b, isWindows: isWindows);
+}
+
+/// Returns whether [p] is a rooted POSIX, UNC, or Windows drive-absolute path.
+bool isAbsolutePath(String p) {
   if (p.startsWith('/') || p.startsWith(r'\')) return true;
-  return RegExp(r'^[A-Za-z]:[/\\]?').hasMatch(p);
+  return RegExp(r'^[A-Za-z]:[/\\]').hasMatch(p);
 }
 
 String _joinPaths(String a, String b) {
@@ -208,12 +223,8 @@ bool _isFilesystemRoot(String normalized) {
 }
 
 bool _isWithinDirectory(String candidate, String parent) {
-  String c = _normalizeForwardSlashes(candidate);
-  String p = _normalizeForwardSlashes(parent);
-  if (Platform.isWindows) {
-    c = c.toLowerCase();
-    p = p.toLowerCase();
-  }
+  final String c = canonicalPathKey(candidate);
+  final String p = canonicalPathKey(parent);
   if (c == p) return true;
   final prefix = p.endsWith('/') ? p : '$p/';
   return c.startsWith(prefix);
@@ -248,7 +259,7 @@ String resolveExportDest({
             ? config.destAttr
             : defaultExportRelativePath(config));
 
-  final String unresolved = _isAbsolutePath(rawDest)
+  final String unresolved = isAbsolutePath(rawDest)
       ? rawDest
       : _joinPaths(
           hasCliDest ? (workingDir ?? canonicalWorkspace) : projectDir,
@@ -263,8 +274,7 @@ String resolveExportDest({
       'Refusing to export into filesystem root "$resolved".',
     );
   }
-  if (_normalizeForwardSlashes(resolved) ==
-      _normalizeForwardSlashes(canonicalWorkspace)) {
+  if (isSamePath(resolved, canonicalWorkspace)) {
     throw ArgumentError.value(
       rawDest,
       'dest',
@@ -292,7 +302,7 @@ String resolveExportDest({
 
 File _manifestFileFor(String manifestDir, String destDir) {
   final String key = sha256lib.sha256Hex(
-    utf8.encode(_normalizeForwardSlashes(destDir)),
+    utf8.encode(canonicalPathKey(destDir)),
   );
   return File(_joinPaths(manifestDir, '$key.json'));
 }
@@ -303,7 +313,9 @@ List<String> _readPreviousTrackedEntries(File manifestFile, String destDir) {
     final Object? decoded = json.decode(manifestFile.readAsStringSync());
     if (decoded is! Map<String, dynamic>) return const [];
     final recordedDest = decoded['dest'] as String?;
-    if (recordedDest != _normalizeForwardSlashes(destDir)) return const [];
+    if (recordedDest == null || !isSamePath(recordedDest, destDir)) {
+      return const [];
+    }
     final Object? rawEntries = decoded['entries'];
     if (rawEntries is! List) return const [];
     final List<String> safe = [];
@@ -400,11 +412,76 @@ void _deleteExistingEntityIfAny(String path) {
     case FileSystemEntityType.link:
       Link(path).deleteSync();
     case FileSystemEntityType.directory:
-      Directory(path).deleteSync(recursive: true);
+      throw FileSystemException(
+        'Refusing to overwrite existing directory with bundle entry',
+        path,
+      );
     case FileSystemEntityType.unixDomainSock:
     case FileSystemEntityType.pipe:
     case FileSystemEntityType.notFound:
       break;
+  }
+}
+
+void _ensureSafeDirectoryChain(
+  String rootDir,
+  String rel, {
+  required bool includeLast,
+}) {
+  final List<String> segments = rel.split('/');
+  final int limit = includeLast ? segments.length : segments.length - 1;
+  var cursor = rootDir;
+  for (var i = 0; i < limit; i++) {
+    cursor = _joinPaths(cursor, segments[i]);
+    final FileSystemEntityType type = FileSystemEntity.typeSync(
+      cursor,
+      followLinks: false,
+    );
+    switch (type) {
+      case FileSystemEntityType.link:
+        throw FormatException(
+          'Refusing to traverse symlink directory "$cursor" for "$rel"',
+        );
+      case FileSystemEntityType.notFound:
+        Directory(cursor).createSync();
+      case FileSystemEntityType.directory:
+        break;
+      case FileSystemEntityType.file:
+      case FileSystemEntityType.unixDomainSock:
+      case FileSystemEntityType.pipe:
+        throw FileSystemException(
+          'Parent path exists and is not a directory',
+          cursor,
+        );
+    }
+  }
+}
+
+void _validateZipSymlinkTarget(String entryRel, String target) {
+  if (target.isEmpty || target.contains('\x00')) {
+    throw FormatException('Invalid ZIP symlink target for "$entryRel"');
+  }
+  if (target.startsWith('/') ||
+      target.startsWith(r'\') ||
+      RegExp('^[A-Za-z]:').hasMatch(target)) {
+    throw FormatException(
+      'Absolute ZIP symlink target is not allowed: "$entryRel" -> "$target"',
+    );
+  }
+  final String parentRel = _parentRelativeDir(entryRel);
+  final List<String> stack = parentRel.isEmpty ? [] : parentRel.split('/');
+  for (final String seg in target.replaceAll(r'\', '/').split('/')) {
+    if (seg.isEmpty || seg == '.') continue;
+    if (seg == '..') {
+      if (stack.isEmpty) {
+        throw FormatException(
+          'ZIP symlink target escapes destination: "$entryRel" -> "$target"',
+        );
+      }
+      stack.removeLast();
+    } else {
+      stack.add(seg);
+    }
   }
 }
 
@@ -438,14 +515,14 @@ List<String> _copyDirectoryTree(Directory srcRoot, Directory dstRoot) {
       rel.replaceAll('/', Platform.pathSeparator),
     );
     if (entity is Directory) {
-      Directory(dstPath).createSync(recursive: true);
+      _ensureSafeDirectoryChain(dstRoot.path, rel, includeLast: true);
     } else if (entity is Link) {
-      File(dstPath).parent.createSync(recursive: true);
+      _ensureSafeDirectoryChain(dstRoot.path, rel, includeLast: false);
       _deleteExistingEntityIfAny(dstPath);
       Link(dstPath).createSync(entity.targetSync());
       written.add(rel);
     } else if (entity is File) {
-      File(dstPath).parent.createSync(recursive: true);
+      _ensureSafeDirectoryChain(dstRoot.path, rel, includeLast: false);
       _deleteExistingEntityIfAny(dstPath);
       final bool exec = _isSourceExecutable(entity);
       entity.copySync(dstPath);
@@ -663,6 +740,40 @@ List<String> _exportZipArchive({
     }
     mapped.add((entry: e, rel: rel));
   }
+  final Set<String> seenNonDirs = {};
+  final Set<String> seenDirs = {};
+  for (final m in mapped) {
+    final String relKey = canonicalPathKey(m.rel);
+    String parent = _parentRelativeDir(m.rel);
+    while (parent.isNotEmpty) {
+      seenDirs.add(canonicalPathKey(parent));
+      parent = _parentRelativeDir(parent);
+    }
+    if (m.entry.isDirectory) {
+      seenDirs.add(relKey);
+      continue;
+    }
+    if (!seenNonDirs.add(relKey)) {
+      throw FormatException('Duplicate or colliding ZIP entry: "${m.rel}"');
+    }
+    if (m.entry.isSymlink) {
+      _validateZipSymlinkTarget(m.rel, utf8.decode(m.entry.data));
+    }
+  }
+  for (final m in mapped) {
+    final String relKey = canonicalPathKey(m.rel);
+    if (!m.entry.isDirectory && seenDirs.contains(relKey)) {
+      throw FormatException(
+        'ZIP entry collides with directory path: "${m.rel}"',
+      );
+    }
+    if (m.entry.isDirectory && seenNonDirs.contains(relKey)) {
+      throw FormatException(
+        'ZIP directory collides with file or symlink entry: "${m.rel}"',
+      );
+    }
+  }
+
   final Set<String> planned = {
     for (final m in mapped)
       if (!m.entry.isDirectory) m.rel,
@@ -677,14 +788,14 @@ List<String> _exportZipArchive({
       m.rel.replaceAll('/', Platform.pathSeparator),
     );
     if (m.entry.isDirectory) {
-      Directory(dstPath).createSync(recursive: true);
+      _ensureSafeDirectoryChain(destDir, m.rel, includeLast: true);
     } else if (m.entry.isSymlink) {
-      File(dstPath).parent.createSync(recursive: true);
+      _ensureSafeDirectoryChain(destDir, m.rel, includeLast: false);
       _deleteExistingEntityIfAny(dstPath);
       Link(dstPath).createSync(utf8.decode(m.entry.data));
       written.add(m.rel);
     } else {
-      File(dstPath).parent.createSync(recursive: true);
+      _ensureSafeDirectoryChain(destDir, m.rel, includeLast: false);
       _deleteExistingEntityIfAny(dstPath);
       File(dstPath).writeAsBytesSync(m.entry.data);
       _makeWritableFile(dstPath, executable: m.entry.isExecutable);

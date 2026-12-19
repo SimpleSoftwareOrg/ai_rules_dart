@@ -157,6 +157,33 @@ void main() {
         throwsArgumentError,
       );
     });
+
+    test(
+      'case-folds Windows paths in same-path check and rejects drive-relative paths as non-absolute',
+      () {
+        expect(
+          canonicalPathKey(r'C:\Users\Dev\Repo', isWindows: true),
+          'c:/users/dev/repo',
+        );
+        expect(
+          isSamePath(
+            r'C:\Users\Dev\Repo',
+            'c:/users/dev/repo',
+            isWindows: true,
+          ),
+          isTrue,
+        );
+        expect(
+          isSamePath('/tmp/Repo', '/tmp/repo', isWindows: false),
+          isFalse,
+        );
+        expect(isAbsolutePath('C:foo'), isFalse);
+        expect(isAbsolutePath('C:'), isFalse);
+        expect(isAbsolutePath(r'C:\foo'), isTrue);
+        expect(isAbsolutePath('C:/foo'), isTrue);
+        expect(isAbsolutePath('/foo'), isTrue);
+      },
+    );
   });
 
   group('executeExport behavior', () {
@@ -316,6 +343,183 @@ void main() {
         expect(binMode & 0x80, isNonZero);
         expect(binMode & 0x49, isNonZero);
       }
+    });
+
+    test(
+      'rejects ZIP symlinks whose targets escape destDir or are absolute',
+      () {
+        final escapingZip = File('${tmpDir.path}/escape.zip');
+        escapingZip.writeAsBytesSync(
+          encodeDeterministicZip([
+            ZipEntry(
+              path: 'Runner.app/Contents/MacOS/Link',
+              data: utf8.encode('../../../outside'),
+              isSymlink: true,
+            ),
+          ]),
+        );
+        expect(
+          () => executeExport(
+            config: _config(platform: 'macos', appName: 'Runner'),
+            bundlePath: escapingZip.path,
+            workspaceDir: wsDir.path,
+            manifestDir: manifestDir,
+          ),
+          throwsFormatException,
+        );
+
+        final absZip = File('${tmpDir.path}/abs.zip');
+        absZip.writeAsBytesSync(
+          encodeDeterministicZip([
+            ZipEntry(
+              path: 'Runner.app/Contents/MacOS/Link',
+              data: utf8.encode('/etc/passwd'),
+              isSymlink: true,
+            ),
+          ]),
+        );
+        expect(
+          () => executeExport(
+            config: _config(platform: 'macos', appName: 'Runner'),
+            bundlePath: absZip.path,
+            workspaceDir: wsDir.path,
+            manifestDir: manifestDir,
+          ),
+          throwsFormatException,
+        );
+      },
+    );
+
+    test(
+      'rejects ZIP entries writing through a symlink parent or colliding paths',
+      () {
+        final symlinkParentZip = File('${tmpDir.path}/sym_parent.zip');
+        symlinkParentZip.writeAsBytesSync(
+          encodeDeterministicZip([
+            ZipEntry(
+              path: 'Runner.app/Contents/Frameworks/Link',
+              data: utf8.encode('Versions'),
+              isSymlink: true,
+            ),
+            ZipEntry(
+              path: 'Runner.app/Contents/Frameworks/Link/pwned.txt',
+              data: utf8.encode('evil'),
+            ),
+          ]),
+        );
+        expect(
+          () => executeExport(
+            config: _config(platform: 'macos', appName: 'Runner'),
+            bundlePath: symlinkParentZip.path,
+            workspaceDir: wsDir.path,
+            manifestDir: manifestDir,
+          ),
+          throwsFormatException,
+        );
+
+        final dupZip = File('${tmpDir.path}/dup.zip');
+        dupZip.writeAsBytesSync(
+          encodeDeterministicZip([
+            ZipEntry(
+              path: 'Runner.app/Contents/Info.plist',
+              data: utf8.encode('one'),
+            ),
+            ZipEntry(
+              path: 'Runner.app/Contents/Info.plist',
+              data: utf8.encode('two'),
+            ),
+          ]),
+        );
+        expect(
+          () => executeExport(
+            config: _config(platform: 'macos', appName: 'Runner'),
+            bundlePath: dupZip.path,
+            workspaceDir: wsDir.path,
+            manifestDir: manifestDir,
+          ),
+          throwsFormatException,
+        );
+
+        final String destPath = resolveExportDest(
+          config: _config(platform: 'macos', appName: 'Runner'),
+          workspaceDir: wsDir.path,
+        );
+        final outsideDir = Directory('${tmpDir.path}/outside_target')
+          ..createSync(recursive: true);
+        Link('$destPath/Contents/MacOS')
+          ..parent.createSync(recursive: true)
+          ..createSync(outsideDir.path);
+        final diskSymlinkZip = File('${tmpDir.path}/disk_sym_parent.zip');
+        diskSymlinkZip.writeAsBytesSync(
+          encodeDeterministicZip([
+            ZipEntry(
+              path: 'Runner.app/Contents/MacOS/Runner',
+              data: utf8.encode('bin'),
+            ),
+          ]),
+        );
+        expect(
+          () => executeExport(
+            config: _config(platform: 'macos', appName: 'Runner'),
+            bundlePath: diskSymlinkZip.path,
+            workspaceDir: wsDir.path,
+            manifestDir: manifestDir,
+          ),
+          throwsFormatException,
+        );
+        expect(File('${outsideDir.path}/Runner').existsSync(), isFalse);
+      },
+    );
+
+    test('refuses to overwrite an existing untracked directory', () {
+      File('${srcDir.path}/collision').writeAsStringSync('bundle file');
+      final ExportConfig cfg = _config(platform: 'linux');
+      final String dest = resolveExportDest(
+        config: cfg,
+        workspaceDir: wsDir.path,
+      );
+      final userDir = Directory('$dest/collision')..createSync(recursive: true);
+      final userKeep = File('${userDir.path}/user.txt')
+        ..writeAsStringSync('important');
+
+      expect(
+        () => executeExport(
+          config: cfg,
+          bundlePath: srcDir.path,
+          workspaceDir: wsDir.path,
+          manifestDir: manifestDir,
+        ),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(userKeep.readAsStringSync(), 'important');
+
+      final zipFile = File('${tmpDir.path}/collision.zip');
+      zipFile.writeAsBytesSync(
+        encodeDeterministicZip([
+          ZipEntry(
+            path: 'Runner.app/Contents/UserDir',
+            data: utf8.encode('file'),
+          ),
+        ]),
+      );
+      final ExportConfig macCfg = _config(platform: 'macos', appName: 'Runner');
+      final String macDest = resolveExportDest(
+        config: macCfg,
+        workspaceDir: wsDir.path,
+      );
+      final macUserKeep = File('$macDest/Contents/UserDir/keep.txt')
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync('keep');
+      expect(
+        () => executeExport(
+          config: macCfg,
+          bundlePath: zipFile.path,
+          workspaceDir: wsDir.path,
+          manifestDir: manifestDir,
+        ),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(macUserKeep.readAsStringSync(), 'keep');
     });
   });
 }

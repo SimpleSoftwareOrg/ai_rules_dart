@@ -75,7 +75,6 @@ def _flutter_desktop_export_impl(ctx):
         ),
     ]
 
-# rule_test_coverage: no-actions
 flutter_desktop_export = rule(
     implementation = _flutter_desktop_export_impl,
     executable = True,
