@@ -52,17 +52,13 @@ commands:
       output_contains:
         - 'build hooks built libcupertino_http.dylib, libnative_add.dylib'
         - hook_frameworks_embedded = True
-  # For a device the hooks do not run yet: the app's Dart side fails, naming
-  # each package (an `ios_application` for a device needs a provisioning
-  # profile first), and so does the link hook, which runs for no iOS app.
-  - name: an iOS device build refuses the hooks, naming the package
+  # For a device, build hooks and link hooks now compile/run on Apple targets
+  # (while sqlite3, webcrypto, and objective_c still keep their replacements).
+  - name: an iOS device release build compiles the hooks and runs the link hook
     os: [macos]
-    run: bazel build -c opt --keep_going --platforms=@rules_flutter//flutter/platforms:ios_arm64 //:app_flutter
+    run: bazel build -c opt --platforms=@rules_flutter//flutter/platforms:ios_arm64 //:app_flutter
     expect:
-      non_zero: true
-      output_contains:
-        - the build hook of package:native_add does not run for an iOS device (the iphoneos SDK) yet
-        - the link hook of package:native_link does not run for ios
+      exit_code: 0
   # Two packages whose hooks build libraries of one name: the app's manifest
   # action fails and names both packages, instead of shipping one of them.
   # Last, because it edits the staged workspace.

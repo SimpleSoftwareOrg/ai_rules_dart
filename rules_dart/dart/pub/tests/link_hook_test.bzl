@@ -14,6 +14,7 @@ The pure helpers are unit tests; the rule shapes are `analysistest`s over
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("//dart:providers.bzl", "DartDataAssetInfo", "DartInfo", "DartRecordedUsesInfo")
+load("//dart/private:build_hooks.bzl", "hook_execution_requirements")
 load("//dart/private:common.bzl", "merge_package_records", "package_link_hook")
 load("//dart/private:dart_compile.bzl", "recorded_uses_kind")
 load("//dart/private:dart_library.bzl", "link_hook_error")
@@ -287,9 +288,102 @@ def _link_hook_actions_test_impl(ctx):
 link_hook_actions_test = analysistest.make(
     _link_hook_actions_test_impl,
     attrs = {"recorded_uses_basename": attr.string()},
-    # The actions of a link hook, which Apple targets refuse: not the host's.
+    # The actions of a link hook on Linux.
     config_settings = {"//command_line_option:platforms": str(Label("//dart/pub/tests:linux_x64"))},
 )
+
+def _flag_value(argv, flag):
+    for i, arg in enumerate(argv):
+        if arg == flag and i + 1 < len(argv):
+            return argv[i + 1]
+    return None
+
+def _apple_build_hook_network_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    asserts.equals(env, 1, len(_actions(env, "DartHookCompile")), "one DartHookCompile")
+    runs = _actions(env, "DartBuildHook")
+    asserts.equals(env, 1, len(runs), "one DartBuildHook on Apple target")
+    if runs:
+        argv = runs[0].argv
+        asserts.equals(env, ctx.attr.target_os, _flag_value(argv, "--target-os"), str(argv))
+        asserts.equals(env, ctx.attr.target_arch, _flag_value(argv, "--target-arch"), str(argv))
+        asserts.equals(env, ctx.attr.allow_network, "--network" in argv, str(argv))
+    return analysistest.end(env)
+
+def _apple_link_hook_actions_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    asserts.equals(env, 1, len(_actions(env, "DartHookCompile")), "one DartHookCompile")
+    runs = _actions(env, "DartLinkHook")
+    asserts.equals(env, 1, len(runs), "one DartLinkHook on Apple target")
+    if runs:
+        argv = runs[0].argv
+        asserts.true(env, "link" in argv, str(argv))
+        asserts.equals(env, ctx.attr.target_os, _flag_value(argv, "--target-os"), str(argv))
+        asserts.equals(env, ctx.attr.target_arch, _flag_value(argv, "--target-arch"), str(argv))
+        asserts.equals(env, ctx.attr.allow_network, "--network" in argv, str(argv))
+    return analysistest.end(env)
+
+def _hook_execution_requirements_test_impl(ctx):
+    env = unittest.begin(ctx)
+    asserts.equals(env, {"block-network": "1"}, hook_execution_requirements(False))
+    asserts.equals(env, {"requires-network": "1"}, hook_execution_requirements(True))
+    return unittest.end(env)
+
+_hook_execution_requirements_test = unittest.make(_hook_execution_requirements_test_impl)
+
+_APPLE_HOOK_TEST_ATTRS = {
+    "allow_network": attr.bool(mandatory = True),
+    "target_arch": attr.string(mandatory = True),
+    "target_os": attr.string(mandatory = True),
+}
+
+_apple_build_ios_arm64_test = analysistest.make(
+    _apple_build_hook_network_test_impl,
+    attrs = _APPLE_HOOK_TEST_ATTRS,
+    config_settings = {"//command_line_option:platforms": str(Label("//dart/pub/tests:ios_arm64"))},
+)
+
+_apple_link_ios_arm64_test = analysistest.make(
+    _apple_link_hook_actions_test_impl,
+    attrs = _APPLE_HOOK_TEST_ATTRS,
+    config_settings = {"//command_line_option:platforms": str(Label("//dart/pub/tests:ios_arm64"))},
+)
+
+_apple_build_ios_x64_test = analysistest.make(
+    _apple_build_hook_network_test_impl,
+    attrs = _APPLE_HOOK_TEST_ATTRS,
+    config_settings = {"//command_line_option:platforms": str(Label("//dart/pub/tests:ios_x64"))},
+)
+
+_apple_link_ios_x64_test = analysistest.make(
+    _apple_link_hook_actions_test_impl,
+    attrs = _APPLE_HOOK_TEST_ATTRS,
+    config_settings = {"//command_line_option:platforms": str(Label("//dart/pub/tests:ios_x64"))},
+)
+
+_apple_build_macos_arm64_test = analysistest.make(
+    _apple_build_hook_network_test_impl,
+    attrs = _APPLE_HOOK_TEST_ATTRS,
+    config_settings = {"//command_line_option:platforms": str(Label("//dart/pub/tests:macos_arm64"))},
+)
+
+_apple_link_macos_arm64_test = analysistest.make(
+    _apple_link_hook_actions_test_impl,
+    attrs = _APPLE_HOOK_TEST_ATTRS,
+    config_settings = {"//command_line_option:platforms": str(Label("//dart/pub/tests:macos_arm64"))},
+)
+
+_APPLE_PLATFORM_TESTS = {
+    "//dart/pub/tests:ios_arm64": (_apple_build_ios_arm64_test, _apple_link_ios_arm64_test),
+    "//dart/pub/tests:ios_x64": (_apple_build_ios_x64_test, _apple_link_ios_x64_test),
+    "//dart/pub/tests:macos_arm64": (_apple_build_macos_arm64_test, _apple_link_macos_arm64_test),
+}
+
+def apple_build_hook_network_test(name, target_platform, **kwargs):
+    _APPLE_PLATFORM_TESTS[target_platform][0](name = name, **kwargs)
+
+def apple_link_hook_actions_test(name, target_platform, **kwargs):
+    _APPLE_PLATFORM_TESTS[target_platform][1](name = name, **kwargs)
 
 def _validation_runs_assetless_hook_test_impl(ctx):
     # A hook whose package declares no assets still runs, as a validation
@@ -343,4 +437,5 @@ def link_hook_test_suite(name):
         _spoke_states_link_hook_test,
         _spoke_keeps_apple_replacement_test,
         _merge_adopts_link_hook_test,
+        _hook_execution_requirements_test,
     )

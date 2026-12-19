@@ -20,7 +20,7 @@ and lists both sets.
 """
 
 load("//dart:providers.bzl", "DartDataAssetInfo", "DartInfo", "DartRecordedUsesInfo")
-load("//dart/private:build_hooks.bzl", "HOOK_TARGET_ATTRS", "run_link_hook", "runner_launch")
+load("//dart/private:build_hooks.bzl", "HOOK_TARGET_ATTRS", "LINK_HOOK_TOOLCHAIN_ATTRS", "hook_c_toolchain_tools", "hook_target", "run_link_hook", "runner_launch")
 load("//dart/private:common.bzl", "collect_packages", "package_link_hook", "package_native_assets")
 
 visibility(["//dart/..."])
@@ -79,7 +79,7 @@ def _recorded_uses(ctx):
     return files[0]
 
 def link_hook_runner_attr():
-    """The private attribute a rule calling `dart_link_hook_actions` declares.
+    """The private attributes a rule calling `dart_link_hook_actions` declares.
 
     Returns:
       A dict to merge into the rule's `attrs`; pass `ctx.executable.
@@ -92,7 +92,21 @@ def link_hook_runner_attr():
             executable = True,
             cfg = "exec",
         ),
-    }
+    } | LINK_HOOK_TOOLCHAIN_ATTRS
+
+def has_link_hooks(deps):
+    """Returns whether any package in `deps`'s closure declares a `link_hook`.
+
+    Args:
+      deps: Targets providing `DartInfo`.
+
+    Returns:
+      True when at least one package in the transitive closure has a link hook.
+    """
+    for pkg in collect_packages(deps):
+        if package_link_hook(pkg) != None and getattr(pkg, "hooks", None) != None:
+            return True
+    return False
 
 def dart_link_hook_actions(ctx, runner, sdk, recorded_uses, deps, data_asset_ids, name):
     """Registers the link-hook actions for a closure; what `dart_link_hook` runs.
@@ -136,6 +150,8 @@ def dart_link_hook_actions(ctx, runner, sdk, recorded_uses, deps, data_asset_ids
         return struct(assets = [], validation_outputs = [])
 
     launch = runner_launch(ctx, sdk, runner)
+    target = hook_target(ctx) if hasattr(ctx.attr, "_hook_os_macos") else None
+    c_tools = hook_c_toolchain_tools(ctx, target)
     records = depset(transitive = [dep[DartInfo].transitive_packages for dep in deps])
     dart_closure = depset(transitive = [dep[DartInfo].transitive_srcs for dep in deps])
     build_outputs = depset([
@@ -165,6 +181,8 @@ def dart_link_hook_actions(ctx, runner, sdk, recorded_uses, deps, data_asset_ids
             recorded_uses,
             files,
             name,
+            target = target,
+            c_tools = c_tools,
         ))
     return struct(assets = asset_infos, validation_outputs = outputs)
 
@@ -190,6 +208,7 @@ def _dart_link_hook_impl(ctx):
 
 dart_link_hook = rule(
     implementation = _dart_link_hook_impl,
+    fragments = ["cpp"],
     attrs = {
         "recorded_uses": attr.label(
             doc = """The uses the hooks see as `LinkInput.recordedUses`: a `dart_binary` with \

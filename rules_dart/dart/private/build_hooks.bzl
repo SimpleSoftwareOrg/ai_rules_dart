@@ -74,6 +74,7 @@ hook_cc_toolchain = rule(
 BUILD_HOOK_FRAGMENTS = ["cpp"]
 
 _APPLE_MINIMUM_OS_SETTING = str(Label("//dart/private:hook_apple_minimum_os"))
+HOOK_LINKING_SETTING = str(Label("//dart/private:hook_linking"))
 _MACOS_MINIMUM_OS_OPTION = "//command_line_option:macos_minimum_os"
 _IOS_MINIMUM_OS_OPTION = "//command_line_option:ios_minimum_os"
 
@@ -127,6 +128,9 @@ _BUILD_HOOK_OWN_ATTRS = {
     "_hook_android_api": attr.label(
         default = Label("//dart:hook_android_api"),
     ),
+    "_hook_linking": attr.label(
+        default = Label("//dart/private:hook_linking"),
+    ),
     "_hook_cc_toolchain": attr.label(
         default = _hook_cc_toolchain_default,
     ),
@@ -152,6 +156,21 @@ HOOK_TARGET_ATTRS = {
 }
 
 BUILD_HOOK_ATTRS = _BUILD_HOOK_OWN_ATTRS | HOOK_TARGET_ATTRS
+
+# Toolchain/SDK attributes needed by `dart_link_hook_actions` (via
+# `link_hook_runner_attr`) to pass target & Apple C-toolchain flags to link hooks.
+LINK_HOOK_TOOLCHAIN_ATTRS = {
+    "_hook_android_api": attr.label(
+        default = Label("//dart:hook_android_api"),
+    ),
+    "_hook_cc_toolchain": attr.label(
+        default = Label("//dart/private:hook_cc_toolchain"),
+    ),
+    "_hook_apple_minimum_os": attr.label(
+        default = Label("//dart/private:hook_apple_minimum_os"),
+        cfg = _apple_minimum_os_transition,
+    ),
+}
 
 def _consumer_hook_runner_default(code_assets_from_deps):
     """An executable reads its closure's hook outputs only when it takes them.
@@ -670,19 +689,58 @@ def add_target_args(ctx, args, target):
     """Adds the target flags of a hook run (`--target-os`, the API levels).
 
     Args:
-      ctx: A rule context with `BUILD_HOOK_ATTRS`.
+      ctx: A rule context with `HOOK_TARGET_ATTRS`.
       args: The `Args` of the run.
       target: The `hook_target` struct.
     """
     args.add("--target-os", target.os)
     args.add("--target-arch", target.arch)
     if target.os == "android":
-        args.add("--android-api", str(ctx.attr._hook_android_api[BuildSettingInfo].value))
+        api_setting = getattr(ctx.attr, "_hook_android_api", None)
+        args.add("--android-api", str(api_setting[BuildSettingInfo].value if api_setting != None else 24))
     elif target.os == "ios":
         args.add("--ios-sdk", ios_sdk(ctx, target))
         _add_minimum_os_args(ctx, args, "ios")
     elif target.os == "macos":
         _add_minimum_os_args(ctx, args, "macos")
+
+def hook_c_toolchain_tools(ctx, target):
+    """Resolves the C toolchain wrappers and inputs for a build or link hook.
+
+    Args:
+      ctx: A rule context with `cpp` fragment and `_hook_cc_toolchain`.
+      target: The `hook_target` struct.
+
+    Returns:
+      Struct with `cc_tools` (or None), `tool_files`, `toolchain_files`, `env`.
+    """
+    if target == None or not target.os or not target.arch or not hasattr(ctx.fragments, "cpp"):
+        return struct(cc_tools = None, tool_files = [], toolchain_files = [], env = {})
+    cc_target = getattr(ctx.attr, "_hook_cc_toolchain", None)
+    cc_toolchain = cc_target[cc_common.CcToolchainInfo] if cc_target != None and cc_common.CcToolchainInfo in cc_target else None
+    if cc_toolchain == None:
+        return struct(cc_tools = None, tool_files = [], toolchain_files = [], env = {})
+    tools = _toolchain_tools(ctx, cc_toolchain, target)
+    return struct(
+        cc_tools = tools,
+        tool_files = tools.files,
+        toolchain_files = [cc_toolchain.all_files],
+        env = tools.env,
+    )
+
+def _add_c_tools_args(args, target, resolved):
+    if resolved.cc_tools != None:
+        tools = resolved.cc_tools
+        args.add("--cc", tools.cc)
+        args.add("--ar", tools.ar)
+        args.add("--ld", tools.ld)
+        if tools.developer_prompt != None:
+            args.add("--developer-prompt", tools.developer_prompt)
+        if resolved.env:
+            args.add_all(_XCODE_PASSED_ENV, before_each = "--pass-env")
+    if target != None and target.os in APPLE_HOOK_OSES:
+        # `native_toolchain_c` finds the Apple SDK with `xcrun` itself.
+        args.add("--path", "/usr/bin")
 
 def add_hook_common_args(args, sdk, package, record_hooks, records):
     """Adds what every hook run of a package names: the SDK, the package, its user defines.
@@ -720,39 +778,6 @@ def hook_execution_requirements(network):
 # directory of them", which still holds for both.
 APPLE_HOOK_OSES = ("macos", "ios")
 
-# The iOS SDKs a build hook does not run for yet: its action fails, naming
-# the package. An iOS simulator app runs its packages' build hooks and embeds
-# each library as a framework (rules_flutter's `flutter_ios_native_frameworks`);
-# a device build needs the device SDK and real signing first. sqlite3,
-# webcrypto and (in rules_flutter) objective_c keep their Bazel replacements
-# on iOS (`apple_hook_replacements.bzl`), so a device app still builds with
-# them.
-_REFUSED_HOOK_SDKS = ("iphoneos",)
-
-# The `hook_target` OSes whose link hooks do not run yet: an app's link hook
-# action fails, naming the package.
-_REFUSED_LINK_HOOK_OSES = ("ios",)
-
-def apple_hook_refusal(label, package_name, hook, target_os):
-    """The message a hook action on a refused Apple target fails with.
-
-    Args:
-      label: The target that owns the hook.
-      package_name: The name of the package whose hook is refused.
-      hook: `build` (refused for an iOS device) or `link` (refused for iOS).
-      target_os: The hook protocol's OS name.
-
-    Returns:
-      The message string.
-    """
-    if hook == "build":
-        return ("%s: the build hook of package:%s does not run for an iOS device (the iphoneos SDK) yet: " +
-                "rules_dart and rules_flutter run build hooks for the iOS simulator only. Build the app " +
-                "for a simulator, or replace the hook with a `dart_code_asset` (an overlay), as sqlite3, " +
-                "webcrypto and objective_c have on Apple targets.") % (label, package_name)
-    return ("%s: the link hook of package:%s does not run for %s: link hooks are not yet supported on " +
-            "iOS targets in rules_dart and rules_flutter.") % (label, package_name, target_os)
-
 def _refuse_hook(ctx, outputs, message):
     """Declares `outputs` as the outputs of an action that fails with `message`."""
     ctx.actions.run_shell(
@@ -776,11 +801,6 @@ def register_hook_actions(ctx, hooks, package, dep_infos):
     if hooks == None or hooks.build_output == None:
         return
     target = hook_target(ctx)
-    if target.os == "ios" and ios_sdk(ctx, target) in _REFUSED_HOOK_SDKS:
-        # Not run until build hooks are proven for a device: a consumer that
-        # reaches the package fails with this message.
-        _refuse_hook(ctx, [hooks.build_output, hooks.build_kernel], apple_hook_refusal(ctx.label, package.package_name, "build", target.os))
-        return
     sdk = exec_sdk(ctx)
     launch = runner_launch(ctx, sdk)
     records = depset([package], transitive = [info.transitive_packages for info in dep_infos])
@@ -797,32 +817,17 @@ def register_hook_actions(ctx, hooks, package, dep_infos):
         _refuse_hook(ctx, [out], "%s: the build hook of package:%s cannot run for this target platform: the hook protocol knows no OS or CPU of it." % (ctx.label, package.package_name))
         return
 
-    cc_target = ctx.attr._hook_cc_toolchain
-    cc_toolchain = cc_target[cc_common.CcToolchainInfo] if cc_target != None and cc_common.CcToolchainInfo in cc_target else None
+    resolved = hook_c_toolchain_tools(ctx, target)
     args = ctx.actions.args()
     args.use_param_file("@%s", use_always = True)
     args.set_param_file_format("multiline")
     add_hook_common_args(args, sdk, package.package_name, hooks.record, records)
     args.add("--hook-kernel", hooks.build_kernel)
+    hook_linking = getattr(ctx.attr, "_hook_linking", None)
+    if hook_linking != None and hook_linking[BuildSettingInfo].value:
+        args.add("--linking")
     add_target_args(ctx, args, target)
-    tool_files = []
-    toolchain_files = []
-    action_env = {}
-    if cc_toolchain != None:
-        tools = _toolchain_tools(ctx, cc_toolchain, target)
-        args.add("--cc", tools.cc)
-        args.add("--ar", tools.ar)
-        args.add("--ld", tools.ld)
-        if tools.developer_prompt != None:
-            args.add("--developer-prompt", tools.developer_prompt)
-        tool_files = tools.files
-        toolchain_files = [cc_toolchain.all_files]
-        action_env = tools.env
-        if action_env:
-            args.add_all(_XCODE_PASSED_ENV, before_each = "--pass-env")
-    if target.os in APPLE_HOOK_OSES:
-        # `native_toolchain_c` finds the Apple SDK with `xcrun` itself.
-        args.add("--path", "/usr/bin")
+    _add_c_tools_args(args, target, resolved)
     unused_inputs = ctx.actions.declare_file(out.basename + ".unused_inputs", sibling = out)
     args.add("--out", out.path)
     args.add("--unused-inputs-list", unused_inputs)
@@ -832,14 +837,14 @@ def register_hook_actions(ctx, hooks, package, dep_infos):
         executable = launch.executable,
         arguments = [launch.tool.path, "build", args],
         inputs = depset(
-            [launch.tool, hooks.build_kernel] + list(hooks.record.inputs) + tool_files +
+            [launch.tool, hooks.build_kernel] + list(hooks.record.inputs) + resolved.tool_files +
             ([hooks.record.user_defines] if hooks.record.user_defines != None else []),
-            transitive = [sdk.runtime_files] + toolchain_files,
+            transitive = [sdk.runtime_files] + resolved.toolchain_files,
         ),
         tools = [launch.executable],
         outputs = [out, unused_inputs],
         unused_inputs_list = unused_inputs,
-        env = action_env,
+        env = resolved.env,
         mnemonic = "DartBuildHook",
         progress_message = "Running the build hook of %s" % package.package_name,
         execution_requirements = hook_execution_requirements(hooks.record.network),
@@ -932,7 +937,7 @@ def native_assets_manifest(ctx, assets, target, name, style = "relative", relati
     )
     return struct(manifest = manifest, bundle = bundle_dir)
 
-def run_link_hook(ctx, launch, sdk, package, records, dart_closure, build_outputs, recorded_uses, declared, name):
+def run_link_hook(ctx, launch, sdk, package, records, dart_closure, build_outputs, recorded_uses, declared, name, target = None, c_tools = None):
     """Runs one package's link hook through the hook runner (`DartLinkHook`).
 
     Args:
@@ -950,23 +955,14 @@ def run_link_hook(ctx, launch, sdk, package, records, dart_closure, build_output
       declared: List of `struct(name, file)`: the data assets the hook must
         emit, each copied to its declared File.
       name: Prefix of the declared outputs.
+      target: Optional `hook_target(ctx)` struct enabling code-asset linking.
+      c_tools: Optional pre-resolved `hook_c_toolchain_tools(ctx, target)`.
 
     Returns:
       The hook's output directory.
     """
     hooks = package.hooks
     out = ctx.actions.declare_directory("%s/%s.link" % (name, package.package_name))
-    target_os = hook_target(ctx).os if hasattr(ctx.attr, "_hook_os_macos") else ""
-    if target_os in _REFUSED_LINK_HOOK_OSES:
-        # Not run until link hooks are proven for this OS.
-        ctx.actions.run_shell(
-            outputs = [out] + [asset.file for asset in declared],
-            command = "echo \"$1\" >&2; exit 1",
-            arguments = [apple_hook_refusal(ctx.label, package.package_name, "link", target_os)],
-            mnemonic = "DartLinkHook",
-            toolchain = None,
-        )
-        return out
     kernel = ctx.actions.declare_file("%s/%s.link.dill" % (name, package.package_name))
     _compile_hook(ctx, launch, sdk, records, dart_closure, package.link_hook, kernel, package.package_name)
     args = ctx.actions.args()
@@ -974,6 +970,10 @@ def run_link_hook(ctx, launch, sdk, package, records, dart_closure, build_output
     args.set_param_file_format("multiline")
     add_hook_common_args(args, sdk, package.package_name, hooks, records)
     args.add("--hook-kernel", kernel)
+    if target != None and target.os and target.arch:
+        add_target_args(ctx, args, target)
+    resolved = c_tools if c_tools != None else hook_c_toolchain_tools(ctx, target)
+    _add_c_tools_args(args, target, resolved)
     args.add_all(build_outputs, before_each = "--build-assets", expand_directories = False)
     if recorded_uses != None:
         args.add("--recorded-uses", recorded_uses)
@@ -984,13 +984,14 @@ def run_link_hook(ctx, launch, sdk, package, records, dart_closure, build_output
         executable = launch.executable,
         arguments = [launch.tool.path, "link", args],
         inputs = depset(
-            [launch.tool, kernel] + list(hooks.inputs) +
+            [launch.tool, kernel] + list(hooks.inputs) + resolved.tool_files +
             ([hooks.user_defines] if hooks.user_defines != None else []) +
             ([recorded_uses] if recorded_uses != None else []),
-            transitive = [sdk.runtime_files, build_outputs],
+            transitive = [sdk.runtime_files, build_outputs] + resolved.toolchain_files,
         ),
         tools = [launch.executable],
         outputs = [out] + [asset.file for asset in declared],
+        env = resolved.env,
         mnemonic = "DartLinkHook",
         progress_message = "Running the link hook of %s for %%{label}" % package.package_name,
         execution_requirements = hook_execution_requirements(hooks.network),

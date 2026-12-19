@@ -160,7 +160,7 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_dart/`.
 | [`library_kernel_sources`](utils.md#library_kernel_sources) | function | `@rules_dart//dart:utils.bzl` | The library whose module `library_kernel_info()` compiles. |
 | [`library_module_source`](utils.md#library_module_source) | function | `@rules_dart//dart:utils.bzl` | One source of a single-package library's module, as `kernel_module_inputs` takes it. |
 | [`library_source_uri`](utils.md#library_source_uri) | function | `@rules_dart//dart:utils.bzl` | The `package:` URI of a library's own source. |
-| [`link_hook_runner_attr`](utils.md#link_hook_runner_attr) | function | `@rules_dart//dart:utils.bzl` | The private attribute a rule calling `dart_link_hook_actions` declares. |
+| [`link_hook_runner_attr`](utils.md#link_hook_runner_attr) | function | `@rules_dart//dart:utils.bzl` | The private attributes a rule calling `dart_link_hook_actions` declares. |
 | [`modular_executable_kernel`](utils.md#modular_executable_kernel) | function | `@rules_dart//dart:utils.bzl` | Compiles an executable's entry module, then links it to `output`. |
 | [`modular_executable_tools`](utils.md#modular_executable_tools) | function | `@rules_dart//dart:utils.bzl` | The tools an executable compiles its entry module with, or None when it compiles from sources. |
 | [`module_compiler_sources`](toolchain.md#module_compiler_sources) | rule | `@rules_dart//dart:toolchain.bzl` | The source closure the module compiler of one Dart SDK version is built from. |

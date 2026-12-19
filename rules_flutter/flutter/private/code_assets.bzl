@@ -75,7 +75,7 @@ def runfiles_relative(from_dir, to_dir):
     rest = end[common:]
     return "../" * (len(start) - common) + "".join([p + "/" for p in rest])
 
-def flutter_code_assets(ctx, runfiles = False, runfiles_cwd = ""):
+def flutter_code_assets(ctx, runfiles = False, runfiles_cwd = "", extra_assets = ()):
     """Writes the native-assets manifest of `ctx.attr.deps` and bundles their libraries.
 
     Args:
@@ -86,6 +86,8 @@ def flutter_code_assets(ctx, runfiles = False, runfiles_cwd = ""):
       runfiles_cwd: With `runfiles`, the directory the program runs in, as a
         `short_path` (`""`, the default, is the workspace's runfiles root):
         the manifest names each library relative to it.
+      extra_assets: Optional sequence of additional asset directories or files
+        (such as link-hook output directories) included alongside `deps`.
 
     Returns:
       `struct(manifest, bundled, bundled_code_assets, any, data_assets)`: the
@@ -97,7 +99,8 @@ def flutter_code_assets(ctx, runfiles = False, runfiles_cwd = ""):
       (a debug entry module embeds the manifest only then); and the
       closure's `flutter_data_asset`s.
     """
-    assets = collect_native_assets(ctx.attr.deps)
+    deps_assets = collect_native_assets(ctx.attr.deps)
+    assets = depset(extra_assets, transitive = [deps_assets]) if extra_assets else deps_assets
     data_assets = depset(transitive = [info.data_assets for info in flutter_infos_of(ctx.attr.deps)])
     if not assets:
         manifest = ctx.actions.declare_file(ctx.label.name + ".native_assets.json")
