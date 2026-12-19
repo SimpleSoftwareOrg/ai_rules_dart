@@ -15,7 +15,9 @@ paths are one set of module actions. The tests pin:
   naming different targets with equal values do not;
 - native code below the closure (a plugin's `native_deps`) is configured once:
   in the default configuration, whatever the environment above it, while the
-  plugin's own Dart is configured with the environment.
+  plugin's own Dart is configured with the environment;
+- a library or plugin whose `env_keys` leave out the `"*"` of a dependency
+  fails analysis, naming both targets.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
@@ -54,14 +56,17 @@ _bin_dir_aspect = aspect(
 _ProbeInfo = provider(doc = "What one probe's closure compiled, and where.", fields = ["kmods", "bin_dirs"])
 
 def _env_probe_impl(ctx):
-    kmods = depset(transitive = [
+    kmods_depset = depset(transitive = [
         dep[FlutterKernelModuleInfo].kernel_info.transitive_kmods
         for dep in ctx.attr.deps
-    ]).to_list()
-    return [_ProbeInfo(
-        kmods = sorted([f.path for f in kmods]),
-        bin_dirs = dict(depset(transitive = [dep[_BinDirInfo].dirs for dep in ctx.attr.deps]).to_list()),
-    )]
+    ])
+    return [
+        DefaultInfo(files = kmods_depset),
+        _ProbeInfo(
+            kmods = sorted([f.path for f in kmods_depset.to_list()]),
+            bin_dirs = dict(depset(transitive = [dep[_BinDirInfo].dirs for dep in ctx.attr.deps]).to_list()),
+        ),
+    ]
 
 # A debug target reduced to what the tests read: the `deps` edge every Flutter
 # target with an environment takes, and the module aspect over it.
@@ -78,6 +83,8 @@ _env_probe = rule(
     },
 )
 
+kernel_probe = _env_probe
+
 _CompareInfo = provider(doc = "The probes, by name, and the default output directory.", fields = ["probes", "bin_dir"])
 
 def _compare_impl(ctx):
@@ -93,6 +100,8 @@ _compare = rule(
 
 _PLUGIN = "//flutter/tests/defines_config_fixture:plugin"
 _NATIVE = "//flutter/tests/defines_config_fixture:native"
+_TRIMMED_LIB = "//flutter/tests/defines_config_fixture/trimmed:trimmed_lib"
+_TRIMMED_PLUGIN = "//flutter/tests/defines_config_fixture/trimmed_plugin:trimmed_plugin"
 
 def _defines_config_test_impl(ctx):
     env = analysistest.begin(ctx)
@@ -138,6 +147,45 @@ def _defines_config_test_impl(ctx):
 
 _defines_config_test = analysistest.make(_defines_config_test_impl)
 
+def _read_env_sharing_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    p = analysistest.target_under_test(env)[_CompareInfo].probes
+    t1 = p["_trimmed_dev_1"].kmods
+    t2 = p["_trimmed_prod_2"].kmods
+    t3 = p["_trimmed_a2"].kmods
+    tf = p["_trimmed_defines_file"].kmods
+
+    asserts.equals(env, 2, len(t1), "expected 2 modules for trimmed lib + plugin, got %s" % t1)
+    asserts.equals(
+        env,
+        t1,
+        t2,
+        "differing flavor and untrimmed EXTRA must share both flutter_library and flutter_plugin",
+    )
+    plugin_1 = [k for k in t1 if "trimmed_plugin" in k]
+    plugin_3 = [k for k in t3 if "trimmed_plugin" in k]
+    lib_1 = [k for k in t1 if "trimmed_lib" in k]
+    lib_3 = [k for k in t3 if "trimmed_lib" in k]
+    asserts.equals(env, 1, len(plugin_1))
+    asserts.equals(env, plugin_1, plugin_3, "empty env_keys plugin must be shared even when A changes")
+    asserts.equals(env, 1, len(lib_1))
+    asserts.true(env, lib_1 != lib_3, "trimmed_lib must differ when declared key A changes")
+    asserts.true(env, t1 != tf, "DartDefinesInfo file must keep defines untrimmed")
+    return analysistest.end(env)
+
+_read_env_sharing_test = analysistest.make(_read_env_sharing_test_impl)
+
+def _uncovered_env_keys_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    asserts.expect_failure(env, ctx.attr.message)
+    return analysistest.end(env)
+
+_uncovered_env_keys_test = analysistest.make(
+    _uncovered_env_keys_test_impl,
+    expect_failure = True,
+    attrs = {"message": attr.string(doc = "A substring the analysis error holds.")},
+)
+
 def defines_config_test_suite(name):
     """Fixtures and tests for defines as configuration.
 
@@ -157,4 +205,33 @@ def defines_config_test_suite(name):
         _env_probe(name = probe, deps = [_PLUGIN], tags = ["manual"], **kwargs)
     _compare(name = "_defines_config_compare", probes = [":" + n for n in probes], tags = ["manual"])
     _defines_config_test(name = name + "_shares_and_resets", target_under_test = ":_defines_config_compare")
-    native.test_suite(name = name, tests = [":" + name + "_shares_and_resets"])
+
+    trimmed_probes = {
+        "_trimmed_dev_1": {"defines": ["A=1", "EXTRA=foo"], "flavor": "dev"},
+        "_trimmed_prod_2": {"defines": ["A=1", "EXTRA=bar"], "flavor": "prod"},
+        "_trimmed_a2": {"defines": ["A=2", "EXTRA=foo"], "flavor": "dev"},
+        "_trimmed_defines_file": {
+            "defines": ["A=1", "EXTRA=foo"],
+            "flavor": "dev",
+            "dart_defines": "//flutter/tests/defines_config_fixture:defines_a",
+        },
+    }
+    for probe, kwargs in trimmed_probes.items():
+        _env_probe(name = probe, deps = [_TRIMMED_LIB, _TRIMMED_PLUGIN], tags = ["manual"], **kwargs)
+    _compare(name = "_trimmed_compare", probes = [":" + n for n in trimmed_probes], tags = ["manual"])
+    _read_env_sharing_test(name = name + "_read_env_sharing", target_under_test = ":_trimmed_compare")
+
+    for target in ["a_over_any", "plugin_a_over_any"]:
+        _uncovered_env_keys_test(
+            name = name + "_uncovered_" + target,
+            target_under_test = "//flutter/tests/defines_config_fixture/bad:" + target,
+            message = (
+                "bad:%s: env_keys = [\"A\"] leaves out [\"*\"], which the env_keys of its dependency " +
+                "@@//flutter/tests/defines_config_fixture:plugin hold"
+            ) % target,
+        )
+
+    native.test_suite(
+        name = name,
+        tests = [":" + name + s for s in ["_shares_and_resets", "_read_env_sharing", "_uncovered_a_over_any", "_uncovered_plugin_a_over_any"]],
+    )

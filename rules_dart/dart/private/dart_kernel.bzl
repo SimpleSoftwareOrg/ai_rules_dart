@@ -1097,6 +1097,7 @@ def _kmod_args(args, request):
         args.add("--native-assets", request.native_assets)
     if request.extra_inputs:
         args.add_all(request.extra_inputs, before_each = "--input-source")
+    env_keys = getattr(request, "env_keys", None)
     if request.check_imports:
         args.add("--check-imports")
         if request.target_label:
@@ -1104,6 +1105,11 @@ def _kmod_args(args, request):
         args.add_all(request.own_packages, before_each = "--own-package")
         args.add_all(request.direct_packages, before_each = "--direct-package")
         args.add_all(request.refused_libraries, before_each = "--refused-library")
+    elif env_keys != None and request.target_label:
+        args.add("--target-label", request.target_label)
+    if env_keys != None:
+        args.add("--check-env-keys")
+        args.add_all(env_keys, before_each = "--env-key")
 
 # Over these megabytes after a request, a module compiler worker drops
 # idle kept modules and the front-end states of other targets and environments,
@@ -1271,6 +1277,7 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
         own_packages = options.own_packages,
         direct_packages = options.direct_packages,
         refused_libraries = getattr(options, "refused_libraries", ()),
+        env_keys = getattr(options, "env_keys", None),
     ))
 
     direct_inputs = [platform] + [s.file for s in inputs.sources if s.file != None]
@@ -2160,6 +2167,9 @@ def library_kernel_info(ctx, library, compile, options):
     packages = (
         (own_records, direct_package_records(deps)) if check_imports and not dep_cross_pkg_srcs else state.module_packages
     )
+    env_keys = getattr(options, "env_keys", ["*"])
+    checked_env_keys = None if "*" in env_keys else env_keys
+    target_label = ("//%s:%s" % (ctx.label.package, ctx.label.name)) if not ctx.label.workspace_name else str(ctx.label)
     excluded = kernel_module_action(
         ctx,
         tools,
@@ -2182,10 +2192,11 @@ def library_kernel_info(ctx, library, compile, options):
             define_file = env.define_file,
             droppable = True,
             check_imports = check_imports,
-            target_label = "//%s:%s" % (ctx.label.package, ctx.label.name),
+            target_label = target_label,
             own_packages = own_packages(own_records, library.package_name),
             direct_packages = direct_packages(deps),
             refused_libraries = ctx.attr._refused_dart_libraries[BuildSettingInfo].value if hasattr(ctx.attr, "_refused_dart_libraries") else (),
+            env_keys = checked_env_keys,
         ),
         compile,
     )
@@ -2249,6 +2260,7 @@ def library_own_module(ctx, rule_attr, rule_files, info):
             opaque = module_inputs.opaque_reason,
             rule_deps = module_inputs.rule_deps,
             unused_inputs = True,
+            env_keys = getattr(rule_attr, "env_keys", ["*"]),
         ),
     )
     if not kernel_info.modular:
@@ -2294,6 +2306,7 @@ def _aspect_module(target, ctx, product, test_vm):
             unused_inputs = own_module,
             non_standalone = non_standalone,
             test_vm = test_vm,
+            env_keys = getattr(ctx.rule.attr, "env_keys", ["*"]),
         ),
     )
     return info, lib_has_cross(single, inputs.rule_deps, non_standalone)

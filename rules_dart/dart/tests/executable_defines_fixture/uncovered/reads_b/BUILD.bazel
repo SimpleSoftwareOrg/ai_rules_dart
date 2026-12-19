@@ -1,0 +1,9 @@
+load("//dart:defs.bzl", "dart_library")
+
+dart_library(
+    name = "reads_b",
+    package_name = "executable_defines_reads_b",
+    srcs = ["lib/reads_b.dart"],
+    tags = ["manual"],
+    visibility = ["//dart/tests:__subpackages__"],
+)

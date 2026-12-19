@@ -1412,6 +1412,7 @@ bzl_library(
         ":flutter_pub_semver",
         ":flutter_pubspec",
         ":starlark_literal",
+        "@rules_dart//dart/pub/internal:pub_lock_package",
     ],
 )
 
@@ -1481,6 +1482,7 @@ bzl_library(
         ":flutter_pub_scc_build",
         ":flutter_pub_windows_libs",
         ":flutter_pubspec",
+        "@rules_dart//dart/internal:utils",
         "@rules_dart//dart/pub/internal:pinned_sources",
         "@rules_dart//dart/pub/internal:pub_lock_package",
         "@rules_dart//dart/pub/internal:pub_lock_scc",
@@ -1500,6 +1502,7 @@ bzl_library(
         "//flutter:providers",
         "@rules_dart//dart:providers",
         "@rules_dart//dart:utils",
+        "@rules_dart//dart/internal:utils",
     ],
 )
 

@@ -1004,7 +1004,11 @@ def _emit_pub_hub(module_ctx, hub, plans, hook_settings, checks_by_model = {}, l
     # A downloaded version's SDK spokes all link into the toolchain's one
     # shared source extraction; a local SDK's symlink the package out of the
     # local tree.
-    declare_sdk_spokes(struct(hub_name = hub_name), sorted(hub.sdk_flutter.keys()), hub.toolchain_info)
+    declare_sdk_spokes(
+        struct(hub_name = hub_name, hub_packages = "@%s//:pub_packages.json" % hub_name),
+        sorted(hub.sdk_flutter.keys()),
+        hub.toolchain_info,
+    )
     _create_swiftpm_spokes(hub_name, pub_tag, module_ctx)
 
     pub_lock_hub(

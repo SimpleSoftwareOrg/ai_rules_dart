@@ -4,6 +4,8 @@ Extracted helpers for pubspec identity validation, the `data` a spoke lists
 for the files its pubspec names, and `package:test` runner wrappers.
 """
 
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:pub_lock_package.bzl", "dep_env_bzl_label")
 load(
     "//flutter/private:flutter_pub_semver.bzl",
     "parse_pub_version",
@@ -314,3 +316,27 @@ flutter_test_package = rule(
         extra_load = extra_load,
         return_block = return_block,
     )
+
+def hub_dep_env_labels(hub_name, dep_labels):
+    """Maps spoke dependency labels to their `env_*.bzl` / `env_keys.bzl` labels.
+
+    Args:
+      hub_name: Name of the `flutter.pub` hub repository.
+      dep_labels: Dependency label strings from the spoke's `deps`.
+
+    Returns:
+      Sorted list of `.bzl` labels exporting `ENV_KEYS`, or `None` if any label
+      cannot be mapped safely (forcing `["*"]`).
+    """
+    hub_prefix = "@%s//:" % hub_name
+    seen = {}
+    for label in dep_labels:
+        if label.startswith(hub_prefix):
+            pkg = label[len(hub_prefix):]
+            seen["@{hub}//:env_{pkg}.bzl".format(hub = hub_name, pkg = pkg)] = True
+        else:
+            env_label = dep_env_bzl_label(label)
+            if env_label == None:
+                return None
+            seen[env_label] = True
+    return sorted(seen.keys())

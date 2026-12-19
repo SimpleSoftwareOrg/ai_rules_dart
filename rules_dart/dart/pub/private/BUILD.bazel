@@ -63,11 +63,18 @@ bzl_library(
 )
 
 bzl_library(
+    name = "env_scan",
+    srcs = ["env_scan.bzl"],
+    visibility = ["//visibility:public"],
+)
+
+bzl_library(
     name = "pub_lock_package",
     srcs = ["pub_lock_package.bzl"],
     visibility = ["//visibility:public"],
     deps = [
         ":build_content",
+        ":env_scan",
         ":language_version",
         ":pinned_sources",
         ":pub_hooks",
@@ -135,6 +142,7 @@ bzl_library(
     visibility = ["//visibility:public"],
     deps = [
         ":build_content",
+        ":env_scan",
         ":language_version",
         ":pinned_sources",
         ":pub_hooks",
