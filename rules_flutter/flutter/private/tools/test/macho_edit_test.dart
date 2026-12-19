@@ -7,6 +7,7 @@ import 'package:test/test.dart';
 import '../crc32.dart' as crc32lib;
 import '../macho_edit.dart' as macho;
 import '../macho_constants.dart' as macho;
+import '../macho_copy.dart' as macho;
 import '../macho_fat.dart' as macho;
 import '../macho_framework.dart' as macho;
 import '../macho_parse.dart' as macho;
@@ -3974,7 +3975,8 @@ void main() {
       );
     });
 
-    test('assemble-macos-framework builds versioned macOS App.framework layout and zip', () {
+    test('assemble-macos-framework writes the versioned App.framework zip '
+        'straight from its inputs, as a staged copy would have', () {
       final Uint8List dylibBytes = macho.generateStubMachO(
         arch: 'arm64',
         platform: macho.platformMacos,
@@ -3996,7 +3998,17 @@ void main() {
       final assetsDir = Directory('${tempDir.path}/flutter_assets')
         ..createSync(recursive: true);
       File('${assetsDir.path}/AssetManifest.bin').writeAsBytesSync([9, 9]);
-      final wrapperDir = '${tempDir.path}/wrapper';
+      // Links in the asset tree, to a file and to a directory, are followed.
+      final linked = Directory('${tempDir.path}/linked_fonts')
+        ..createSync(recursive: true);
+      File('${linked.path}/font.ttf').writeAsBytesSync([7]);
+      final target = File('${tempDir.path}/shader.bin')
+        ..writeAsBytesSync([5, 5]);
+      Link('${assetsDir.path}/fonts').createSync(linked.path);
+      Link('${assetsDir.path}/shader.bin').createSync(target.path);
+      final kernel = File('${tempDir.path}/app.dill')..writeAsBytesSync([1]);
+      final vm = File('${tempDir.path}/vm')..writeAsBytesSync([2]);
+      final isolate = File('${tempDir.path}/iso')..writeAsBytesSync([3]);
       final outputZip = '${tempDir.path}/App.framework.zip';
 
       macho.main([
@@ -4007,13 +4019,62 @@ void main() {
         plistFile.path,
         '--assets',
         assetsDir.path,
-        '--output-dir',
-        wrapperDir,
+        '--kernel-blob',
+        kernel.path,
+        '--vm-snapshot-data',
+        vm.path,
+        '--isolate-snapshot-data',
+        isolate.path,
         '--output-zip',
         outputZip,
       ]);
 
-      final fwPath = '$wrapperDir/App.framework';
+      // No framework directory is written beside the zip.
+      expect(
+        Directory(tempDir.path)
+            .listSync()
+            .map((e) => e.path)
+            .where(
+              (p) => p.contains('.stage') || p.endsWith('/App.framework'),
+            ),
+        isEmpty,
+      );
+
+      // The same bytes as the archive of the staged copy the action made
+      // before: the inputs copied into App.framework, links followed.
+      final staged = Directory('${tempDir.path}/staged/App.framework');
+      final assetsCopy = Directory(
+        '${staged.path}/Versions/A/Resources/flutter_assets',
+      );
+      macho.copyDirDereferencingSync(assetsDir, assetsCopy);
+      binFile.copySync('${staged.path}/Versions/A/App');
+      plistFile.copySync('${staged.path}/Versions/A/Resources/Info.plist');
+      macho.copySnapshotBlobs(
+        kernel.path,
+        vm.path,
+        isolate.path,
+        assetsCopy.path,
+      );
+      Link('${staged.path}/Versions/Current').createSync('A');
+      Link('${staged.path}/App').createSync('Versions/Current/App');
+      Link('${staged.path}/Resources').createSync('Versions/Current/Resources');
+      final stagedZip = '${tempDir.path}/staged.zip';
+      macho.writeFrameworkZip(
+        staged,
+        stagedZip,
+        archiveRootName: 'App.framework',
+        executableRelPaths: {'App.framework/Versions/A/App'},
+      );
+      expect(
+        File(outputZip).readAsBytesSync(),
+        File(stagedZip).readAsBytesSync(),
+      );
+
+      final extracted = Directory('${tempDir.path}/extracted')
+        ..createSync(recursive: true);
+      macho.extractFrameworkZip(File(outputZip).readAsBytesSync(), extracted);
+      final fwPath = '${extracted.path}/App.framework';
+      final assets = '$fwPath/Versions/A/Resources/flutter_assets';
       expect(
         File('$fwPath/Versions/A/App').readAsBytesSync(),
         equals(dylibBytes),
@@ -4022,19 +4083,18 @@ void main() {
         File('$fwPath/Versions/A/Resources/Info.plist').readAsStringSync(),
         plistXml,
       );
-      expect(
-        File('$fwPath/Versions/A/Resources/flutter_assets/AssetManifest.bin')
-            .readAsBytesSync(),
-        [9, 9],
-      );
+      expect(File('$assets/AssetManifest.bin').readAsBytesSync(), [9, 9]);
+      expect(File('$assets/fonts/font.ttf').readAsBytesSync(), [7]);
+      expect(File('$assets/shader.bin').readAsBytesSync(), [5, 5]);
+      expect(File('$assets/kernel_blob.bin').readAsBytesSync(), [1]);
+      expect(File('$assets/vm_snapshot_data').readAsBytesSync(), [2]);
+      expect(File('$assets/isolate_snapshot_data').readAsBytesSync(), [3]);
       expect(Link('$fwPath/Versions/Current').targetSync(), 'A');
       expect(Link('$fwPath/App').targetSync(), 'Versions/Current/App');
       expect(
         Link('$fwPath/Resources').targetSync(),
         'Versions/Current/Resources',
       );
-
-      // Verify the framework directory and zip pass verifyMacosFramework.
       macho.verifyMacosFramework(
         fwPath,
         frameworkName: 'App',
@@ -4057,7 +4117,8 @@ void main() {
       );
     });
 
-    test('assemble-macos-framework clears stale staging entries before it assembles', () {
+    test('assemble-macos-framework does not read a stage an earlier '
+        'version left beside the zip', () {
       final Uint8List dylibBytes = macho.generateStubMachO(
         arch: 'arm64',
         platform: macho.platformMacos,
@@ -4072,24 +4133,11 @@ void main() {
       final assetsDir = Directory('${tempDir.path}/stale_assets')
         ..createSync(recursive: true);
       File('${assetsDir.path}/fresh.txt').writeAsStringSync('fresh');
-
-      final wrapperDir = '${tempDir.path}/stale_wrapper';
-      final outside = Directory('${tempDir.path}/stale_outside')
-        ..createSync(recursive: true);
-      File('${outside.path}/keep.txt').writeAsStringSync('keep');
-      final staleDir = Directory(
-        '$wrapperDir/App.framework/Versions/A/Resources/flutter_assets/'
-        'stale_dir',
-      )..createSync(recursive: true);
-      final staleAssets =
-          '$wrapperDir/App.framework/Versions/A/Resources/flutter_assets';
-      File('$staleAssets/stale.txt').writeAsStringSync('stale');
-      File('${staleDir.path}/nested.txt').writeAsStringSync('nested');
-      Link('$staleAssets/stale_link').createSync('stale.txt');
-      Link('$staleAssets/stale_dir_link').createSync(outside.path);
-      File('$wrapperDir/App.framework/Versions/A/Resources/stale_plist')
-          .writeAsStringSync('stale');
       final outputZip = '${tempDir.path}/stale_App.framework.zip';
+      final staleAssets =
+          '$outputZip.stage/App.framework/Versions/A/Resources/flutter_assets';
+      Directory(staleAssets).createSync(recursive: true);
+      File('$staleAssets/stale.txt').writeAsStringSync('stale');
 
       macho.main([
         'assemble-macos-framework',
@@ -4099,49 +4147,23 @@ void main() {
         plistFile.path,
         '--assets',
         assetsDir.path,
-        '--output-dir',
-        wrapperDir,
         '--output-zip',
         outputZip,
       ]);
 
-      bool exists(String path) =>
-          FileSystemEntity.typeSync(path, followLinks: false) !=
-          FileSystemEntityType.notFound;
-      final fwPath = '$wrapperDir/App.framework';
-      expect(exists('$staleAssets/stale.txt'), isFalse);
-      expect(exists(staleDir.path), isFalse);
-      expect(exists('$staleAssets/stale_link'), isFalse);
-      expect(exists('$staleAssets/stale_dir_link'), isFalse);
-      expect(
-        File('${outside.path}/keep.txt').readAsStringSync(),
-        'keep',
-        reason: 'clearing the stage followed a stale link outside it',
-      );
-      expect(exists('$fwPath/Versions/A/Resources/stale_plist'), isFalse);
-      expect(File('$staleAssets/fresh.txt').readAsStringSync(), 'fresh');
-
       final List<macho.FrameworkZipEntry> zipEntries = macho
           .readFrameworkZipEntries(File(outputZip).readAsBytesSync());
       expect(
+        zipEntries.map((e) => e.path),
+        contains(
+          'App.framework/Versions/A/Resources/flutter_assets/fresh.txt',
+        ),
+      );
+      expect(
         zipEntries.where((e) => e.path.contains('stale')),
         isEmpty,
-        reason: 'the zip kept an entry from the pre-populated staging tree',
+        reason: 'the zip took an entry from a leftover staging tree',
       );
-
-      final extractedRoot = Directory('${tempDir.path}/stale_extracted')
-        ..createSync(recursive: true);
-      macho.extractFrameworkZip(
-        File(outputZip).readAsBytesSync(),
-        extractedRoot,
-      );
-      final extractedAssets =
-          '${extractedRoot.path}/App.framework/Versions/A/Resources/'
-          'flutter_assets';
-      expect(exists('$extractedAssets/stale.txt'), isFalse);
-      expect(exists('$extractedAssets/stale_dir'), isFalse);
-      expect(exists('$extractedAssets/stale_link'), isFalse);
-      expect(File('$extractedAssets/fresh.txt').readAsStringSync(), 'fresh');
     });
 
     test(
@@ -4168,7 +4190,6 @@ void main() {
         final assetsDir = Directory('${tempDir.path}/flutter_assets2')
           ..createSync(recursive: true);
         File('${assetsDir.path}/a.txt').writeAsStringSync('asset');
-        final wrapperDir = '${tempDir.path}/wrapper2';
         final outputZip = '${tempDir.path}/App2.framework.zip';
 
         macho.main([
@@ -4179,8 +4200,6 @@ void main() {
           plistFile.path,
           '--assets',
           assetsDir.path,
-          '--output-dir',
-          wrapperDir,
           '--output-zip',
           outputZip,
         ]);

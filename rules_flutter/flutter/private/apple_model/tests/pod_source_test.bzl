@@ -2,7 +2,7 @@
 
 load("@bazel_skylib//lib:partial.bzl", "partial")
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("//flutter/private/apple_model:pod_source.bzl", "appledouble_names", "fetch_pod_source", "flattened_root", "system_tar")
+load("//flutter/private/apple_model:pod_source.bzl", "appledouble_names", "fetch_pod_source", "flattened_root", "pod_source_reproducible", "system_tar")
 
 visibility(["//flutter/private/apple_model/..."])
 
@@ -153,6 +153,24 @@ def _pub_git_fetch_test_impl(ctx):
 
 _pub_git_fetch_test = unittest.make(_pub_git_fetch_test_impl)
 
+def _reproducible_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    def spec(*commands):
+        return {"pods": {"Pod%d" % i: {"features": {"prepare_command": c}} for i, c in enumerate(commands)}}
+
+    # A downloaded source is shared through the repo contents cache (#383).
+    for kind in ["http", "git", "pub_git"]:
+        asserts.true(env, pod_source_reproducible(spec(None, None), {"kind": kind}), kind)
+    asserts.true(env, pod_source_reproducible(spec(), {"kind": "http"}))
+
+    # Not one whose pod runs a script, nor one that links the Flutter SDK of this build.
+    asserts.false(env, pod_source_reproducible(spec(None, "make"), {"kind": "http"}))
+    asserts.false(env, pod_source_reproducible(spec(None), {"kind": "flutter_sdk"}))
+    return unittest.end(env)
+
+_reproducible_test = unittest.make(_reproducible_test_impl)
+
 def pod_source_test_suite(name):
     """Declares the suite: one `small` test target per test.
 
@@ -166,5 +184,6 @@ def pod_source_test_suite(name):
             _flattened_root_test,
             _system_tar_test,
             _pub_git_fetch_test,
+            _reproducible_test,
         ]]
     )

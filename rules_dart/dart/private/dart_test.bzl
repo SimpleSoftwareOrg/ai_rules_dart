@@ -31,12 +31,13 @@ load("//dart/private:coverage_map.bzl", "COVERAGE_MAP_TOOLCHAINS", "forward_orig
 load("//dart/private:dart_import_check.bzl", "dart_import_check_aspect", "executable_import_check")
 load(
     "//dart/private:dart_kernel.bzl",
-    "DartKernelInfo",
     "MODULAR_KERNEL_ATTRS",
     "MODULAR_KERNEL_TOOLCHAINS",
     "dart_kernel_module_aspect",
+    "dart_test_module_aspect",
     "entry_source_uri",
     "entry_sources",
+    "linked_kernels",
     "modular_executable_kernel",
     "modular_executable_tools",
 )
@@ -344,7 +345,7 @@ def _compile_modular_test_kernel(ctx, own, bootstrap, tools, native_assets, use_
         tools,
         entry_sources(entry_files + ctx.files.srcs),
         own.packages,
-        [dep[DartKernelInfo] for dep in ctx.attr.deps],
+        linked_kernels(ctx.attr.deps),
         dill,
         kernel_compile_settings(product = False),
         kernel_link_options(use_base_dill = use_base_dill),
@@ -482,13 +483,20 @@ void main(List<String> _, SendPort sendPort) {{
 }}
 """
 
-def _test_vm_transition_impl(_settings, _attr):
-    return {"//dart/private:vm_product": False}
+_VM_PRODUCT = "//dart/private:vm_product"
+_TEST_MODULE_ASPECT = "//dart:test_module_aspect"
+
+def _test_vm_transition_impl(settings, _attr):
+    # With `//dart:test_module_aspect` on, the closure stays in the configuration binaries use, and
+    # `dart_test_module_aspect` compiles the test's `dart.vm.product = false` modules beside the library's own.
+    if settings[_TEST_MODULE_ASPECT]:
+        return {_VM_PRODUCT: settings[_VM_PRODUCT]}
+    return {_VM_PRODUCT: False}
 
 _test_vm_transition = transition(
     implementation = _test_vm_transition_impl,
-    inputs = [],
-    outputs = ["//dart/private:vm_product"],
+    inputs = [_TEST_MODULE_ASPECT, _VM_PRODUCT],
+    outputs = [_VM_PRODUCT],
 )
 
 _TEST_COMMON_ATTRS = (
@@ -548,7 +556,7 @@ _DART_TEST_ATTRS = _SHARED_TEST_ATTRS | {
     "deps": attr.label_list(
         doc = "`dart_library` targets this test depends on. The test's `defines` are the environment every module of this closure compiles with, so two tests with equal `defines` share every module.",
         providers = [DartInfo],
-        aspects = [dart_kernel_module_aspect, dart_import_check_aspect],
+        aspects = [dart_kernel_module_aspect, dart_test_module_aspect, dart_import_check_aspect],
         cfg = executable_defines_transition,
     ),
     "env": attr.string_dict(
@@ -631,7 +639,7 @@ dart_test_kernel = rule(
         "deps": attr.label_list(
             doc = "`dart_library` targets this test depends on, compiled with the test's `defines` as for `dart_test`.",
             providers = [DartInfo],
-            aspects = [dart_kernel_module_aspect],
+            aspects = [dart_kernel_module_aspect, dart_test_module_aspect],
             cfg = executable_defines_transition,
         ),
     },

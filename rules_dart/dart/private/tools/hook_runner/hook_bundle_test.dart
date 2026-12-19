@@ -47,6 +47,30 @@ void main() {
     expect(error, contains('/out/b.hook/libsame.so'));
   });
 
+  test('two libraries under lib/ with one file name fail, naming both', () {
+    final names = BundledNames();
+    final String first = bundledName(
+      'foo.dll',
+      style: 'relative',
+      libDir: 'lib',
+    );
+    final String second = bundledName(
+      'foo.dll',
+      style: 'relative',
+      libDir: 'lib',
+    );
+    expect(first, 'lib/foo.dll');
+    expect(names.add(first, '/out/a.hook/foo.dll', 'package:a/a.dart'), isNull);
+    final String? error = names.add(
+      second,
+      '/out/b.hook/foo.dll',
+      'package:b/b.dart',
+    );
+    expect(error, contains('bundled as lib/foo.dll'));
+    expect(error, contains('package:a'));
+    expect(error, contains('package:b'));
+  });
+
   test('the package of an asset id', () {
     expect(
       packageOfAssetId('package:native_add/native_add.dart'),

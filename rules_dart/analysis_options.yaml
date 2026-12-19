@@ -202,7 +202,7 @@ linter:
     unnecessary_brace_in_string_interps: true
     unnecessary_breaks: true
     unnecessary_const: true
-    unnecessary_const_in_enum_constructor: true
+    unnecessary_const_in_enum_constructor: false # reason: the rules compile their Dart with the selected SDK, and Dart 3.12 (Flutter 3.44) requires `const` on a generative enum constructor
     unnecessary_constructor_name: true
     unnecessary_final: false # reason: conflicts with prefer_final_locals and prefer_final_in_for_each (Gate 02)
     unnecessary_getters_setters: true

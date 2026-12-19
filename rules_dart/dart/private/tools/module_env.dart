@@ -41,6 +41,10 @@ class RecordingDefines extends MapBase<String, String> {
   /// Each key read, with the value the compile saw (null: not defined).
   final Map<String, String?> read = {};
 
+  /// Keys read directly by Dart code (through [operator []] or [containsKey],
+  /// excluding internal target-lowering calls to [record] such as `await for`).
+  final Set<String> codeRead = {};
+
   /// Whether the compile used the map otherwise than by key.
   bool all = false;
 
@@ -50,6 +54,7 @@ class RecordingDefines extends MapBase<String, String> {
     if (armed && !exempt.contains(key)) {
       if (key is String) {
         read[key] = value;
+        codeRead.add(key);
       } else {
         all = true;
       }
@@ -62,6 +67,7 @@ class RecordingDefines extends MapBase<String, String> {
     if (armed && !exempt.contains(key)) {
       if (key is String) {
         read[key] = _defines[key];
+        codeRead.add(key);
       } else {
         all = true;
       }
@@ -114,15 +120,18 @@ class RecordingDefines extends MapBase<String, String> {
 /// the compiles whose libraries it reuses.
 class EnvReads {
   final Map<String, String?> read = {};
+  final Set<String> codeRead = {};
   bool all = false;
 
   void add(EnvReads other) {
     read.addAll(other.read);
+    codeRead.addAll(other.codeRead);
     all |= other.all;
   }
 
   void addRecorded(RecordingDefines defines) {
     read.addAll(defines.read);
+    codeRead.addAll(defines.codeRead);
     all |= defines.all;
   }
 
@@ -137,6 +146,34 @@ class EnvReads {
       })}\n',
     );
   }
+}
+
+/// Returns an error message when [reads] accessed any Dart environment key via
+/// code outside [allowedKeys], or `null` when all reads are permitted.
+String? envKeysError(
+  EnvReads reads,
+  Set<String> allowedKeys, {
+  String targetLabel = '',
+}) {
+  final prefix = targetLabel.isNotEmpty
+      ? 'module_compiler: $targetLabel: '
+      : 'module_compiler: ';
+  if (reads.all) {
+    final List<String> allowed = allowedKeys.toList()..sort();
+    return '${prefix}compiled module read the whole Dart environment, '
+        'but env_keys restricts it to [${allowed.join(', ')}]; '
+        'set env_keys = ["*"].';
+  }
+  final List<String> missing = [
+    for (final String key in reads.codeRead)
+      if (!allowedKeys.contains(key)) key,
+  ]..sort();
+  if (missing.isEmpty) return null;
+  final List<String> allowed = allowedKeys.toList()..sort();
+  final String joined = missing.map((String k) => "'$k'").join(', ');
+  return '${prefix}module read undeclared Dart environment key(s) $joined '
+      '(declared env_keys: [${allowed.join(', ')}]); '
+      'add them to env_keys or set env_keys = ["*"].';
 }
 
 /// What a flavour's fix-up of a module is given of the module's shared

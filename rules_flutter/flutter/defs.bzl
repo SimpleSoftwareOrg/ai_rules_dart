@@ -224,4 +224,10 @@ def flutter_test(name, **kwargs):
     project_test_data(kwargs, PROJECTS)
     project_pub_packages(kwargs)
     project_test_assets(name, kwargs, PROJECTS)
-    _flutter_test(name = name, **kwargs)
+    if "module_deps" in kwargs:
+        fail("%s: `module_deps` is internal and cannot be set" % name)
+
+    # `module_deps` is internal: the rule's initializer sets it for a tracked test. Naming it next to a copy of
+    # `kwargs` keeps it out of the public API (`docs/public_api_test.py` excludes such keywords).
+    rule_kwargs = {k: v for k, v in kwargs.items()}
+    _flutter_test(name = name, module_deps = None, **rule_kwargs)

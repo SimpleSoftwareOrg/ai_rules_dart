@@ -12,10 +12,8 @@
 # (and a `--max-rss-mb=2560` hard RSS ceiling) keeps big packages resident
 # without letting front-end state grow unboundedly across edits.
 #
-# Recommended in your own `.bazelrc` on large workspaces to bound Bazel's JVM:
-#
-#   startup --host_jvm_args=-Xmx2g
-#   startup --host_jvm_args=-XX:+UseG1GC
+# `consumer.bazelrc` already has Bazel's JVM give unused heap back; a `-Xmx`
+# cap saves nothing on top of that and can fail a very large graph.
 common --worker_max_instances=DartKernelBig=1
 common --worker_extra_flag=DartKernelBig=--max-rss-mb=2560
 common --worker_extra_flag=DartKernelBig=--module-budget-mb=1280

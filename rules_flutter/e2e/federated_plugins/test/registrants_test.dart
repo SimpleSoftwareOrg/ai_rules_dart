@@ -131,7 +131,8 @@ void main() {
     ),
     _verifyRegistrant(
       application: 'app_sp_wrapper',
-      relativeFile: 'app_sp_wrapper_registrant_native_plugin_registrant.cc',
+      relativeFile:
+          'app_sp_wrapper_registrant/flutter/generated_plugin_registrant.cc',
       expectedPlugin: _defaultPlugin,
       expectedClass: _defaultPluginClass,
       forbiddenPlugin: _altPlugin,
@@ -139,7 +140,8 @@ void main() {
     ),
     _verifyRegistrant(
       application: 'app_sp_chain',
-      relativeFile: 'app_sp_chain_registrant_native_plugin_registrant.cc',
+      relativeFile:
+          'app_sp_chain_registrant/flutter/generated_plugin_registrant.cc',
       expectedPlugin: _defaultPlugin,
       expectedClass: _defaultPluginClass,
       forbiddenPlugin: _altPlugin,
@@ -147,7 +149,8 @@ void main() {
     ),
     _verifyRegistrant(
       application: 'app_sp_alt_linux',
-      relativeFile: 'app_sp_alt_linux_registrant_native_plugin_registrant.cc',
+      relativeFile:
+          'app_sp_alt_linux_registrant/flutter/generated_plugin_registrant.cc',
       expectedPlugin: _altPlugin,
       expectedClass: _altPluginClass,
       forbiddenPlugin: _defaultPlugin,
@@ -155,8 +158,7 @@ void main() {
     ),
     _verifyRegistrant(
       application: 'app_alt_via_dart_hop',
-      relativeFile:
-          'app_alt_via_dart_hop_registrant_native_plugin_registrant.cc',
+      relativeFile: 'app_alt_via_dart_hop_registrant/flutter/generated_plugin_registrant.cc',
       expectedPlugin: _altPlugin,
       expectedClass: _altPluginClass,
       forbiddenPlugin: _defaultPlugin,
@@ -164,7 +166,8 @@ void main() {
     ),
     _verifyRegistrant(
       application: 'app_wrapper_only',
-      relativeFile: 'app_wrapper_only_registrant_native_plugin_registrant.cc',
+      relativeFile:
+          'app_wrapper_only_registrant/flutter/generated_plugin_registrant.cc',
       expectedPlugin: _altPlugin,
       expectedClass: _altPluginClass,
       forbiddenPlugin: _defaultPlugin,
