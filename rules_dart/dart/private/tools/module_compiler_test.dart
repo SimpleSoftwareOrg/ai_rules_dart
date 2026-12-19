@@ -531,13 +531,17 @@ class _Worker {
 
   String get log => '$_log';
 
-  Future<({int exitCode, String output})> request(List<String> args) async {
+  /// Sends [args] as one request, with the digest of each path in [inputs].
+  Future<({int exitCode, String output})> request(
+    List<String> args, {
+    Map<String, Uint8List> inputs = const {},
+  }) async {
     final int out = args.indexOf('--output');
     Directory('${_ws.path}/${args[out + 1]}').parent
         .createSync(recursive: true);
     final Uint8List payload = encodeWorkRequestForTest(
       arguments: args,
-      inputs: const {},
+      inputs: inputs,
     );
     _process.stdin
       ..add(encodeVarintForTest(payload.length))
@@ -1313,6 +1317,33 @@ String web() => '';
       }
       expect(await worker.close(), 0);
       expect(worker.log, isNot(contains('module_compiler:')));
+    });
+
+    // Every request reads the index of each module it depends on. A worker
+    // parses one once per digest Bazel gives for it, and again when the
+    // digest changes.
+    test('reads a dependency index once per digest', () async {
+      final _Worker worker = await _Worker.start();
+      const index = 'x/plugin.koutline/index.json';
+      Future<({int exitCode, String output})> request(String out, int digest) =>
+          worker.request(
+            _moduleArgs(
+              'platform',
+              deps: ['plugin'],
+              out: out,
+              inputs: {'plugin': 'x/plugin.koutline'},
+            ),
+            inputs: {index: Uint8List(32)..fillRange(0, 32, digest)},
+          );
+      final ({int exitCode, String output}) first = await request('w0', 1);
+      expect(first.exitCode, 0, reason: first.output);
+      _write(index, '{');
+      final ({int exitCode, String output}) same = await request('w1', 1);
+      expect(same.exitCode, 0, reason: same.output);
+      expect(_sameTree('w1/platform.kmod', 'x/platform.kmod'), isTrue);
+      final ({int exitCode, String output}) changed = await request('w2', 2);
+      expect(changed.exitCode, isNot(0));
+      expect(await worker.close(), 0);
     });
 
     test('compiles a request again from a fresh state when the kept one '

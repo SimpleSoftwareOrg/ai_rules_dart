@@ -17,20 +17,7 @@ load(
     "//dart/private:dart_kernel.bzl",
     "KERNEL_MODULE_ATTRS",
     "MODULAR_KERNEL_TOOLCHAINS",
-    "library_kernel_info",
-)
-load(
-    "//dart/private:kernel_library_state.bzl",
-    "DartKernelCycleInfo",
-    "lib_has_cross",
-    "library_module_inputs",
-)
-load(
-    "//dart/private:kernel_params.bzl",
-    "kernel_compile_settings",
-    "library_kernel_options",
-    "library_kernel_sources",
-    "library_vm_product",
+    "library_own_module",
 )
 
 # `//docs` extracts the rule's attribute docs (the macro of `//dart:defs.bzl` has none).
@@ -211,35 +198,13 @@ def _own_kernel_providers(ctx, info):
 
     The rule compiles its module once, and every aspect evaluation shares it:
     the aspect returns no providers of its own for a target that already
-    carries this one, so the one registration serves them all. A library with
-    no module — opaque, or unresolvable against its dependencies — provides
-    nothing, and the aspect states why for it (`DartKernelInfo.not_modular`).
+    carries this one, so the one registration serves them all. With
+    `//dart:library_vm_modules` off, `dart_library_module_aspect` registers
+    the same module, only where a Dart executable or test reaches the library.
     """
     if not library_vm_modules_enabled(ctx):
         return []
-    module_inputs = library_module_inputs(ctx.attr, ctx.files, info)
-    kernel_info = library_kernel_info(
-        ctx,
-        library_kernel_sources(
-            package_name = module_inputs.package_name,
-            lib_root = module_inputs.lib_root,
-            own_srcs = module_inputs.own_srcs,
-            own_record = module_inputs.own_record,
-            own_records = module_inputs.own_records,
-        ),
-        kernel_compile_settings(product = library_vm_product(ctx)),
-        library_kernel_options(
-            opaque = module_inputs.opaque_reason,
-            rule_deps = module_inputs.rule_deps,
-            unused_inputs = True,
-            env_keys = ctx.attr.env_keys,
-        ),
-    )
-    if not kernel_info.modular:
-        return []
-    single = module_inputs.package_name if len(module_inputs.own_records) == 1 else ""
-    has_cross = lib_has_cross(single, module_inputs.rule_deps, False)
-    return [kernel_info, DartKernelCycleInfo(has_cross = has_cross)]
+    return library_own_module(ctx, ctx.attr, ctx.files, info)
 
 DartPackageMemberInfo = provider(
     doc = """Direct analysis facts of one `dart_package_member`, for the merged `dart_library`.

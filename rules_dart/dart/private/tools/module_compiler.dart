@@ -768,6 +768,49 @@ class Compiler {
   Uri _fileUri(String path, Uri base) =>
       _fileUris.resolve(path, baseOverride: base);
 
+  /// The dependency indexes the worker has parsed, by the digest Bazel gives
+  /// for their file, least recently used first, within [_indexBudgetBytes].
+  /// A request reads the index of every module it depends on, and the next
+  /// request reads most of the same ones again. The kept maps are shared
+  /// between requests: nothing may change one after it is parsed.
+  ModuleLru<Map<String, dynamic>> _indexes = ModuleLru(_indexBudgetBytes);
+
+  /// What the kept indexes of a worker may cost together, by [_indexCost]:
+  /// about 16,000 indexes of a hundred bytes, a module's usual size.
+  static const _indexBudgetBytes = 16 << 20;
+
+  /// What a parsed index of [bytes] bytes costs, an estimate: its text four
+  /// times over (the strings and lists it holds) and the map itself.
+  static int _indexCost(int bytes) => 512 + 4 * bytes;
+
+  /// The index of the module directory [dir], or null when it has none, and
+  /// what the module's key records of it: the digest Bazel gives for the
+  /// file, or without one its text. An index with a digest is parsed once
+  /// while the worker keeps it.
+  ({Map<String, dynamic>? index, String key}) _readIndex(
+    String dir,
+    Map<String, Uint8List> digests,
+  ) {
+    final path = '$dir/index.json';
+    final Uint8List? digest = digests[path];
+    if (digest == null) {
+      final file = File(path);
+      if (!file.existsSync()) return (index: null, key: '');
+      final String text = file.readAsStringSync();
+      return (index: jsonDecode(text) as Map<String, dynamic>, key: text);
+    }
+    final String key = _hex(digest);
+    final LruEntry<Map<String, dynamic>>? kept = _indexes.take(key);
+    if (kept != null) {
+      _indexes.put(key, kept.value, kept.bytes);
+      return (index: kept.value, key: key);
+    }
+    final Uint8List bytes = File(path).readAsBytesSync();
+    final index = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+    _indexes.put(key, index, _indexCost(bytes.length));
+    return (index: index, key: key);
+  }
+
   /// Compiles the module [rawArgs] describe. Returns the exit code, with the
   /// diagnostics in [log] when it is not 0.
   ///
@@ -836,6 +879,7 @@ class Compiler {
         for (final String key in otherModules) {
           _dropModule(key, reason);
         }
+        _indexes = ModuleLru(_indexBudgetBytes);
         if (alone && over.inUse) {
           if (module != null) _dropModule(module, reason);
           if (inUse != null) _drop(inUse, reason);
@@ -1134,16 +1178,34 @@ class Compiler {
     // Each source a dependency module left out, by its key: the module's
     // directory and the reason it gave.
     final depLeftOut = <String, ({String dir, String reason})>{};
-    // Each dependency module's index, as read: a kept module is kept by it.
+    // Each dependency module's index, by its digest (or as read): a kept
+    // module is kept by it.
     final indexes = <String>[];
+    final indexKeys = <String, String>{};
+    Map<String, dynamic>? readIndex(String dir) {
+      final ({Map<String, dynamic>? index, String key}) read = _readIndex(
+        dir,
+        digests,
+      );
+      indexKeys[dir] = read.key;
+      return read.index;
+    }
+
     // The declared directories, and the modules their outlines carry.
-    final InputModules depModules = expandInputModules(r.inputModules);
+    final InputModules depModules = expandInputModules(
+      r.inputModules,
+      readIndex: readIndex,
+    );
     final parsedIndexes = <String, Map<String, dynamic>>{};
     for (final String dir in depModules.dirs) {
-      final String text = File('$dir/index.json').readAsStringSync();
-      indexes.add(text);
-      final index = parsedIndexes[dir] =
-          jsonDecode(text) as Map<String, dynamic>;
+      final Map<String, dynamic> index = parsedIndexes[dir] =
+          (depModules.indexes.containsKey(dir)
+              ? depModules.indexes[dir]
+              : readIndex(dir)) ??
+          // No index: the same error as reading it gives.
+          (jsonDecode(File('$dir/index.json').readAsStringSync())
+              as Map<String, dynamic>);
+      indexes.add(indexKeys[dir]!);
       if (index['outline'] case final String name) {
         final String path = '$dir/$name';
         if (!outlineOf.containsKey(dir)) outlinePaths.add(path);

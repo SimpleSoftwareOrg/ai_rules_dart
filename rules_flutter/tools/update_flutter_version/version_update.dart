@@ -14,6 +14,23 @@ import 'artifact_list.dart';
 /// Base URL of the engine artifacts, keyed by engine revision.
 const gcsBase = 'https://storage.googleapis.com/flutter_infra_release/flutter';
 
+/// Base URL of the Flutter releases JSON metadata.
+const releasesBase =
+    'https://storage.googleapis.com/flutter_infra_release/releases';
+
+/// Official SDK archive coordinates per host (`linux-x64`, `darwin-x64`,
+/// `darwin-arm64`, `windows-x64`).
+typedef SdkArchive = ({String archive, String sha256});
+
+/// Host platforms that publish an official Flutter SDK archive, mapped to
+/// `(releases_<os>.json suffix, dart_sdk_arch)`.
+const sdkArchiveHosts = <(String, String, String)>[
+  ('linux-x64', 'linux', 'x64'),
+  ('darwin-x64', 'macos', 'x64'),
+  ('darwin-arm64', 'macos', 'arm64'),
+  ('windows-x64', 'windows', 'x64'),
+];
+
 /// Where to run and what version to add, resolved from flags and environment.
 class VersionRequest {
   /// Creates a resolved request.
@@ -416,6 +433,109 @@ String renderVersionSnippet({
     '        # Material design fonts (MaterialIcons-Regular.otf, Roboto family)',
   );
   out.writeln(line('material_fonts.zip'));
+  out.writeln('    },');
+  return out.toString();
+}
+
+/// Parses one host entry from a decoded `releases_<os>.json` payload.
+SdkArchive? findReleaseSdkArchive(
+  Map<String, dynamic> releasesJson,
+  String version,
+  String arch,
+) {
+  final Object? raw = releasesJson['releases'];
+  if (raw is! List) return null;
+  for (final Object? item in raw) {
+    if (item is! Map) continue;
+    if (item['version'] != version) continue;
+    if (item['channel'] != 'stable') continue;
+    final String itemArch = (item['dart_sdk_arch'] as String?) ?? 'x64';
+    if (itemArch != arch) continue;
+    final Object? archive = item['archive'];
+    final Object? sha = item['sha256'];
+    if (archive is String &&
+        archive.isNotEmpty &&
+        sha is String &&
+        sha.isNotEmpty) {
+      return (archive: archive, sha256: sha);
+    }
+  }
+  return null;
+}
+
+/// Fetches official SDK archive metadata for [version] across all supported hosts.
+///
+/// Hosts present in [pinned] are reused without hitting the network. Missing
+/// hosts are recorded in the returned failure list.
+Future<({Map<String, SdkArchive> archives, List<String> failures})>
+fetchSdkArchives(
+  HttpClient client,
+  String version, {
+  Map<String, SdkArchive> pinned = const {},
+}) async {
+  final result = <String, SdkArchive>{};
+  final failures = <String>[];
+  final cache = <String, Map<String, dynamic>>{};
+  for (final (host, osName, arch) in sdkArchiveHosts) {
+    final SdkArchive? existing = pinned[host];
+    if (existing != null) {
+      result[host] = existing;
+      stdout.writeln('  sdk archive $host ... ${existing.sha256} (pinned)');
+      continue;
+    }
+    try {
+      Map<String, dynamic>? decoded = cache[osName];
+      if (decoded == null) {
+        final url = '$releasesBase/releases_$osName.json';
+        final HttpClientRequest req = await client.getUrl(Uri.parse(url));
+        final HttpClientResponse resp = await req.close();
+        if (resp.statusCode != 200) {
+          await resp.drain<void>();
+          throw ArtifactChecksumException('HTTP ${resp.statusCode} for $url');
+        }
+        final String body = await utf8.decodeStream(resp);
+        decoded = jsonDecode(body) as Map<String, dynamic>;
+        cache[osName] = decoded;
+      }
+      final SdkArchive? found = findReleaseSdkArchive(decoded, version, arch);
+      if (found == null) {
+        stdout.writeln('  sdk archive $host ... MISSING');
+        failures.add('sdk-archive:$host');
+      } else {
+        result[host] = found;
+        stdout.writeln('  sdk archive $host ... ${found.sha256}');
+      }
+    } on Exception catch (e) {
+      stdout.writeln('  sdk archive $host ... FAILED ($e)');
+      failures.add('sdk-archive:$host');
+    }
+  }
+  return (archives: result, failures: failures);
+}
+
+/// Renders the `FLUTTER_SDK_ARCHIVES` entry for [version].
+String renderSdkArchivesSnippet(
+  String version,
+  Map<String, SdkArchive> archives,
+) {
+  final out = StringBuffer();
+  out.writeln();
+  out.writeln(
+    '=== Add to FLUTTER_SDK_ARCHIVES in flutter/private/versions.bzl ===',
+  );
+  out.writeln();
+  out.writeln('    "$version": {');
+  for (final (host, _, _) in sdkArchiveHosts) {
+    final SdkArchive? entry = archives[host];
+    out.writeln('        "$host": struct(');
+    out.writeln(
+      '            archive = "${entry?.archive ?? 'MISSING'}",',
+    );
+    out.writeln(
+      '            sha256 = "${entry?.sha256 ?? 'MISSING'}",',
+    );
+    out.writeln('        ),');
+  }
   out.writeln('    },');
   return out.toString();
 }

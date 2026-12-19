@@ -1,21 +1,27 @@
 """The pin step of the Apple model as a runnable target."""
 
+load("@rules_dart//dart:utils.bzl", "runfiles_path")
+
 def _flutter_apple_pin_impl(ctx):
     executable = ctx.actions.declare_file(ctx.label.name)
     ctx.actions.symlink(output = executable, target_file = ctx.executable._tool, is_executable = True)
     pin_rb = [f for f in ctx.files._pin_files if f.basename == "pin.rb"][0]
-    runfiles = ctx.runfiles(files = ctx.files._pin_files).merge(ctx.attr._tool[DefaultInfo].default_runfiles)
+    runfiles = ctx.runfiles(files = ctx.files._pin_files + [ctx.file._cli_info]).merge(ctx.attr._tool[DefaultInfo].default_runfiles)
     return [
         DefaultInfo(executable = executable, runfiles = runfiles),
         # `bazel run` starts the tool in the runfiles directory of the main repository; a short path
         # is relative to it (`../<repository>/...` for a file of another repository).
-        RunEnvironmentInfo(environment = {"APPLE_PIN_TOOL_DIR": pin_rb.short_path.rpartition("/")[0]}),
+        RunEnvironmentInfo(environment = {
+            "APPLE_PIN_CLI_INFO": runfiles_path(ctx.file._cli_info, ctx.workspace_name),
+            "APPLE_PIN_TOOL_DIR": pin_rb.short_path.rpartition("/")[0],
+        }),
     ]
 
 _flutter_apple_pin = rule(
     implementation = _flutter_apple_pin_impl,
     executable = True,
     attrs = {
+        "_cli_info": attr.label(default = Label("@flutter_cli_sdk//:cli_info.json"), allow_single_file = True),
         "_pin_files": attr.label(default = Label("//tools/apple_pin:pin_files")),
         "_tool": attr.label(default = Label("//tools/apple_pin"), executable = True, cfg = "target"),
     },
