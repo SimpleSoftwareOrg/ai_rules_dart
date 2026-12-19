@@ -10,13 +10,21 @@ load("//dart:providers.bzl", "DartCompileInfo")
 load("//dart/private:common.bzl", "kernel_sdk_mismatch_error")
 
 # VM flags of the long-lived workers that `dartaotruntime` runs (the module
-# compiler and the analyzer), after their `--old_gen_heap_size`. A young
-# generation of at most 8 MB per semispace, instead of the VM's 32 MB: with
-# every worker busy at once, an edit's peak is where they add up. Measured at
-# 12,810 files: body-edit peak -9 %, the workers' peak -9 to -12 %, idle and
-# timed steps unchanged (#1350). Every supported SDK (Dart 3.12.2 to 3.14.4)
-# accepts it on every host OS.
-AOT_WORKER_VM_FLAGS = ["--new_gen_semi_max_size=8"]
+# compiler and the analyzer), after their `--old_gen_heap_size`. Measured at
+# 12,810 files:
+# - `--new_gen_semi_max_size=8`: a young generation of at most 8 MB per
+#   semispace, instead of the VM's 32 MB; with every worker busy at once, an
+#   edit's peak is where they add up. Body-edit peak -9 %, the workers' peak
+#   -9 to -12 %, idle and timed steps unchanged (#1350).
+# - `--dontneed_on_sweep`: the sweeper hands the free space inside partly used
+#   old-generation pages back to the OS (`madvise`: MADV_DONTNEED on Linux,
+#   MADV_FREE on macOS, which the kernel reclaims lazily; a no-op on Windows).
+#   Workers' idle RSS -8 % on Linux, peaks and timed steps unchanged (#1351).
+# Every supported SDK (Dart 3.12.2 to 3.14.4) accepts both on every host OS.
+# A VM that does not know a flag refuses to start every worker, and CI runs
+# only some SDK lines: an SDK bump checks the new line accepts each flag
+# (docs/CHORES.md, Dart SDK Version Bump).
+AOT_WORKER_VM_FLAGS = ["--new_gen_semi_max_size=8", "--dontneed_on_sweep"]
 
 def _find_runtime(files):
     for f in files.to_list():

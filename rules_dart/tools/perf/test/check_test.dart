@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:perf/src/check.dart';
 import 'package:perf/src/ledger.dart';
@@ -210,6 +211,117 @@ void main() {
       expect(within.single.pass, isTrue);
     });
 
+    group('with the earlier runs (2 of 3 fail)', () {
+      List<Row> run(num heap) => [
+        _row('a', [1], extra: _mem(heap: [200, heap])),
+      ];
+
+      test('a figure over in this run only passes, said in the summary', () {
+        final v = checkMemory(run(250), budgets, history: [run(210), run(220)]);
+        expect(v.single.pass, isTrue, reason: v.single.failures.join());
+        expect(
+          v.single.summary,
+          endsWith(
+            'over in this run only (2 of 3 fail): server_heap_used_after_gc_mb',
+          ),
+        );
+      });
+
+      test('a figure over in this run and an earlier one fails', () {
+        final v = checkMemory(run(250), budgets, history: [run(210), run(260)]);
+        expect(
+          v.single.failures.single,
+          allOf(
+            startsWith('server_heap_used_after_gc_mb: 250.0 MB'),
+            endsWith('also in 1 of 2 earlier runs'),
+          ),
+        );
+      });
+
+      test('earlier runs over do not fail a run within its budgets', () {
+        final v = checkMemory(run(210), budgets, history: [run(260), run(260)]);
+        expect(v.single.pass, isTrue, reason: v.single.failures.join());
+      });
+
+      test('an earlier run that failed or lacks the flow does not count', () {
+        final failed = [
+          _row(
+            'a',
+            [1],
+            status: 'failed',
+            extra: _mem(heap: [200, 260]),
+          ),
+        ];
+        final other = [
+          _row('b', [1], extra: _mem(heap: [200, 260])),
+        ];
+        final alone = checkMemory(run(250), budgets, history: [failed, other]);
+        expect(
+          alone.single.failures.single,
+          endsWith('(reference 210.0 MB)'),
+          reason: 'with no earlier ok row of the flow, this run alone decides',
+        );
+        final one = checkMemory(run(250), budgets, history: [failed, run(210)]);
+        expect(one.single.pass, isTrue, reason: one.single.failures.join());
+        final both = checkMemory(
+          run(250),
+          budgets,
+          history: [failed, run(260)],
+        );
+        expect(
+          both.single.failures.single,
+          endsWith('also in 1 of 1 earlier runs'),
+        );
+      });
+
+      test('a history file that does not parse is left out, said so', () {
+        final dir = Directory.systemTemp.createTempSync('memory_history');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final good = File('${dir.path}/good.jsonl');
+        appendRows(good.path, run(260));
+        final bad = File('${dir.path}/bad.jsonl')
+          ..writeAsStringSync('{"id": "a", "runs": \n{not json\n');
+        final warnings = <String>[];
+        final runs = readRowFiles([
+          bad.path,
+          good.path,
+          '${dir.path}/missing.jsonl',
+        ], warnings.add);
+        expect(runs, hasLength(1));
+        expect(runs.single.single.id, 'a');
+        expect(warnings, hasLength(2));
+        expect(warnings.first, startsWith('${bad.path}: left out'));
+      });
+
+      test('without earlier runs this run alone decides', () {
+        final v = checkMemory(run(250), budgets);
+        expect(v.single.failures.single, endsWith('(reference 210.0 MB)'));
+      });
+
+      test('a missing figure or a pool with no budget still fails at once', () {
+        final v = checkMemory(
+          [
+            _row(
+              'a',
+              [1],
+              extra: _mem(
+                peak: [null],
+                roles: [
+                  {
+                    'DartKernel': {'peak_pss_mb': 400},
+                    'DartFormat': {'peak_pss_mb': 100},
+                  },
+                ],
+              ),
+            ),
+          ],
+          budgets,
+          history: [run(210), run(210)],
+        );
+        expect(v.single.failures, hasLength(2));
+      });
+    });
+
     test('a small figure may grow by the floor', () {
       final small = deriveBudgets([
         _row('a', [1], extra: _mem(heap: [20])),
@@ -362,6 +474,50 @@ void main() {
         expect(v.last.failures.single, 'budgeted but not measured');
       },
     );
+
+    test('the idle sample budgets the server\'s PSS and reports its RSS', () {
+      expect(budgeted('idle_server_pss_mb'), isTrue);
+      expect(budgeted('idle_server_rss_mb'), isFalse);
+      Map<String, Object?> idle({num? pss = 560}) => {
+        ..._mem(peak: [900], steady: [850], heap: [180]),
+        'idle_server_pss_mb': [pss],
+        'idle_server_rss_mb': [600],
+      };
+      final f = memoryFigures(_row('i', [120], extra: idle()));
+      expect(f['idle_server_pss_mb'], 560);
+      expect(f['idle_server_rss_mb'], 600);
+      final b = deriveBudgets([
+        _row('a', [1], extra: _mem()),
+        _row('i', [120], extra: idle()),
+      ]);
+      expect(b.flows['i']!['idle_server_pss_mb'], 560);
+      expect(b.flows['i']!.containsKey('idle_server_rss_mb'), isFalse);
+      expect(b.flows['a']!.containsKey('idle_server_pss_mb'), isFalse);
+      expect(
+        checkMemory([
+          _row('a', [1], extra: _mem()),
+          _row('i', [120], extra: idle()),
+        ], b).every((v) => v.pass),
+        isTrue,
+      );
+      expect(
+        checkMemory([
+          _row('i', [120], extra: idle(pss: 700)),
+        ], b).first.failures.single,
+        startsWith('idle_server_pss_mb: 700.0 MB, over the limit'),
+      );
+      expect(
+        checkMemory([
+          _row('i', [120], extra: idle(pss: null)),
+        ], b).first.failures,
+        ['idle_server_pss_mb: not measured'],
+      );
+      final noIdle = checkMemory([
+        _row('a', [1], extra: _mem()),
+      ], b);
+      expect(noIdle.last.id, 'i');
+      expect(noIdle.last.failures.single, 'budgeted but not measured');
+    });
 
     test('the report lists every figure with its limit and mark', () {
       final md = memoryReport([

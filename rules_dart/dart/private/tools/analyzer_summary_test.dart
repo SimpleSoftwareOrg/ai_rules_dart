@@ -1791,6 +1791,50 @@ void _defineSymlinkCacheTests(Directory Function() currentTemp) {
       }
       expect(visited, [p.normalize(srcDir.path), p.normalize(realProj.path)]);
     });
+
+    test(
+      'directFiles skips symlink re-anchoring and tracks cwd outside requests',
+      () {
+        final base = Directory(p.join(currentTemp().path, 'direct_files'))
+          ..createSync(recursive: true);
+        final realProj = Directory(p.join(base.path, 'real_proj'))
+          ..createSync();
+        final depSum = File(p.join(realProj.path, 'dep.sum'))
+          ..writeAsBytesSync([1, 2, 3]);
+        final aliasProj = Link(p.join(base.path, 'alias_proj'))
+          ..createSync(realProj.path);
+        final String viaAlias = p.join(aliasProj.path, 'dep.sum');
+
+        // Without directFiles, `viaAlias` re-anchors to `realProj/dep.sum`.
+        // With `viaAlias` in `directFiles`, `_resolveToPrimaryRoot` returns
+        // the normalized path directly without walking ancestor symlinks.
+        final symlinkCache = SymlinkResolutionCache();
+        final bounded = BoundedResourceProvider(
+          PhysicalResourceProvider.INSTANCE,
+          primaryRoot: realProj.path,
+          directFiles: {viaAlias},
+          symlinkCache: symlinkCache,
+        );
+        final fs.File res = bounded.getFile(viaAlias);
+        expect(res.path, p.normalize(viaAlias));
+        expect(res.exists, isTrue);
+
+        // Outside `runSingleRequest`, changing `Directory.current` updates
+        // `_norm` for relative `directFiles` and `primaryRoot` immediately.
+        final Directory prevCwd = Directory.current;
+        Directory.current = realProj;
+        try {
+          final relBounded = BoundedResourceProvider(
+            PhysicalResourceProvider.INSTANCE,
+            primaryRoot: '.',
+            directFiles: {'dep.sum'},
+          );
+          expect(relBounded.getFile('dep.sum').path, p.normalize(depSum.path));
+        } finally {
+          Directory.current = prevCwd;
+        }
+      },
+    );
   });
 }
 

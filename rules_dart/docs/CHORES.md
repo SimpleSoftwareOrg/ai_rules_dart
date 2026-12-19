@@ -79,7 +79,14 @@ Change them only when the version they name leaves the table.
    (this covers the module compiler tests, the `package:test` closure and the
    tool tests). If the front end's API moved, the module compiler does not
    build for the version: that is a change to `module_compiler.dart`, and the
-   version stays unlisted until it builds on every listed SDK
+   version stays unlisted until it builds on every listed SDK. CI runs only
+   the oldest and the default line, so check here that the new version's VM
+   accepts the workers' fixed VM flags (`AOT_WORKER_VM_FLAGS` in
+   `dart/private/aot_tool.bzl`): a VM that does not know one refuses to start
+   every `DartKernel*` and `DartAnalyze*` worker. From the new SDK's directory,
+   `bin/dartaotruntime <each flag> bin/snapshots/frontend_server_aot.dart.snapshot --help 2>&1 | grep 'Setting VM flags failed'`
+   must print nothing. A flag the new line rejects stays only for the lines
+   that accept it
 4. If the version becomes the default: set `dart_version` in `MODULE.bazel` and
    the `README.md` snippet; check that `e2e/root_sdk_pin` still pins a version
    other than the default

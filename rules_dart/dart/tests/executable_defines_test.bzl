@@ -73,7 +73,7 @@ def _modules_aspect_impl(target, ctx):
                 argv.append((str(target.label), " ".join([a for a in action.argv if a.startswith("-D") and not a.startswith("-Ddart.vm.")])))
                 full_argv.append((str(target.label), tuple(action.argv)))
 
-                # `dartaotruntime [--old_gen_heap_size=... --new_gen_semi_max_size=...] <module compiler> ...`.
+                # `dartaotruntime [--old_gen_heap_size=... --new_gen_semi_max_size=... --dontneed_on_sweep] <module compiler> ...`.
                 compilers.append([a for a in action.argv[1:] if "module_compiler" in a][0])
     clean = all([DartInfo in d and clean_closure(facts_of(d[DartInfo])) != None for d in deps])
     return [_ModulesInfo(
