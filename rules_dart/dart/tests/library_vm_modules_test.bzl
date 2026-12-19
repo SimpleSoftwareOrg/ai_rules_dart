@@ -3,8 +3,8 @@
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
 load("//dart:defs.bzl", "dart_binary", "dart_library", "dart_test")
 load("//dart:providers.bzl", "DartInfo", "DartKernelInfo")
-load("//dart/private:dart_kernel.bzl", "dart_kernel_module_aspect")
-load("//dart/private:kernel_library_state.bzl", "DartKernelCycleInfo")
+load("//dart/private:dart_kernel.bzl", "dart_kernel_module_aspect", "dart_test_module_aspect")
+load("//dart/private:kernel_library_state.bzl", "DartKernelCycleInfo", "DartTestModuleInfo")
 
 visibility(["//dart/tests/..."])
 
@@ -85,6 +85,37 @@ _aspect_module_keeps_unused_inputs_test = analysistest.make(
     config_settings = {_LIBRARY_VM_MODULES: False},
 )
 
+_TestModuleProbeInfo = provider(
+    doc = "What `dart_test_module_aspect` gave each of a probe's `deps`.",
+    fields = {"modules": "The `DartTestModuleInfo` of each dependency, or None."},
+)
+
+def _test_module_probe_impl(ctx):
+    return [_TestModuleProbeInfo(modules = [dep[DartTestModuleInfo] if DartTestModuleInfo in dep else None for dep in ctx.attr.deps])]
+
+_test_module_probe = rule(
+    implementation = _test_module_probe_impl,
+    attrs = {"deps": attr.label_list(aspects = [dart_test_module_aspect])},
+)
+
+def _test_module_keeps_unused_inputs_impl(ctx):
+    env = analysistest.begin(ctx)
+    modules = analysistest.target_under_test(env)[_TestModuleProbeInfo].modules
+    asserts.equals(env, 1, len(modules))
+    kernel = modules[0].kernel if modules[0] != None else None
+    asserts.true(env, kernel != None and kernel.modular, "test_module_aspect compiles the library's test module")
+    asserts.true(
+        env,
+        kernel != None and kernel.library_digests != None,
+        "with library_vm_modules=false the test module still sees the library's own module, so it keeps its unused-inputs list and digests",
+    )
+    return analysistest.end(env)
+
+_test_module_keeps_unused_inputs_test = analysistest.make(
+    _test_module_keeps_unused_inputs_impl,
+    config_settings = {_LIBRARY_VM_MODULES: False, str(Label("//dart:test_module_aspect")): True},
+)
+
 def _consumers_share_module_impl(ctx):
     env = analysistest.begin(ctx)
     asserts.true(env, DefaultInfo in analysistest.target_under_test(env), "a kernel test and a linked exe binary analyse together")
@@ -138,6 +169,16 @@ def library_vm_modules_test_suite(name):
         testonly = True,
         tags = ["manual"],
     )
+    _test_module_probe(
+        name = name + "_lib_test_probe",
+        deps = [":" + name + "_lib"],
+        tags = ["manual"],
+    )
+    _test_module_keeps_unused_inputs_test(
+        name = name + "_opt_out_test_module",
+        size = "small",
+        target_under_test = ":" + name + "_lib_test_probe",
+    )
     _aspect_module_keeps_unused_inputs_test(
         name = name + "_opt_out_aspect_module",
         size = "small",
@@ -177,5 +218,6 @@ def library_vm_modules_test_suite(name):
             ":" + name + "_opt_out_test",
             ":" + name + "_opt_out_aspect_module",
             ":" + name + "_opt_out_consumers",
+            ":" + name + "_opt_out_test_module",
         ],
     )

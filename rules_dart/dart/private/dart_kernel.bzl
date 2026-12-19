@@ -2367,6 +2367,8 @@ def _dart_test_module_aspect_impl(target, ctx):
 dart_test_module_aspect = aspect(
     implementation = _dart_test_module_aspect_impl,
     attr_aspects = ["deps", "library"],
+    # With `//dart:library_vm_modules` off, the library's own module comes from this aspect.
+    requires = [dart_library_module_aspect],
     attrs = KERNEL_MODULE_ATTRS | EXTRA_DART_DEFINES_ATTR | {
         "_test_module_aspect": attr.label(
             doc = "The `//dart:test_module_aspect` setting: off, this aspect registers nothing.",
