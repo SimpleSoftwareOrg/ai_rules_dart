@@ -3,6 +3,19 @@
 # a commit of its own, which no reviewer sees: this job passes there only when every pull request in the group has
 # that status at success on its own head commit. A missing, pending, failed or errored status fails it.
 #
+# Whose status counts: only the newest `Agent review` status of a head, and only when the local pipeline's identity
+# (PIPELINE_LOGIN) set it, or github-actions[bot] from a run of this repository that its link (target_url) names and
+# that reviewed this very head:
+#   - agent-review.yaml on main, named `agent review PR#<pr> <head>` for this pull request and head (its run-name),
+#     ended in success (it fails when changes are requested);
+#   - the floor pull request's proof (floor_pr.sh, in dart-floor-pr.yaml, which links the CALLING run): a run of
+#     auto-release.yaml, dart-tag.yaml or dart-floor-pr.yaml on main, or of dart-release.yaml on a rules_dart-v* tag,
+#     that calls dart-floor-pr.yaml (its referenced_workflows), with a job `prove` that passed and whose log says
+#     `floor_pr: proven: <head> is exactly`. Such a run's name is the workflow's ("Auto release"): nothing else in it
+#     names the pull request or the head.
+# Anyone else with write access can set a status, from their own pull request's workflow too, and can enqueue: their
+# status, or a bot's linking any other run, fails the check.
+#
 # The group: the merge queue builds it on `base_sha` (main) with one merge commit per pull request, each on the one
 # before, so the first parents of `head_sha` lead down to `base_sha` and the second parent of each is a pull
 # request's head. A commit on that path that is not such a merge (another merge method, a changed queue) fails the
@@ -22,10 +35,11 @@ jobs:
 #u|    concurrency:
 #u|      group: rb-misc-commits${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
 #u|      queue: max
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       statuses: read # `Agent review` on each head
       pull-requests: read # the pull request of each head
+      actions: read # the run that a github-actions[bot] status links to, its jobs and the proof's log
     steps:
       - name: Every pull request in the group has its agent review
         env:
@@ -35,10 +49,79 @@ jobs:
           HEAD_SHA: ${{ github.event.merge_group.head_sha }}
           HEAD_REF: ${{ github.event.merge_group.head_ref }}
           BASE_REF: ${{ github.event.merge_group.base_ref }}
+          PIPELINE_LOGIN: Mivr
+          # A review run sets the status and ends a few seconds later: so long the gate waits for it to end.
+          WAIT_SECONDS: 180
         shell: bash
         run: |
           set -euo pipefail
           fail() { echo "::error::$*"; exit 1; }
+          # review_run <link> <pr> <head>: nothing when the github-actions[bot] status with that link comes from a run
+          # that reviewed this head (above), else why not.
+          review_run() {
+            local id run path branch repo hrepo status conclusion refs title job jobs log waited=0
+            id="${1#"https://github.com/$REPO/actions/runs/"}"
+            if [ "$id" = "$1" ] || ! [[ "$id" =~ ^[0-9]+$ ]]; then
+              echo "its link is not a run of $REPO: ${1:-none}"
+              return
+            fi
+            while :; do
+              # The name last: it is the only field that can hold a `|`.
+              run="$(gh api "repos/$REPO/actions/runs/$id" --jq '[.path, .head_branch, .repository.full_name, .head_repository.full_name, .status, (.conclusion // ""), ([.referenced_workflows[]?.path] | join(",")), .display_title] | join("|")')" || {
+                echo "the run $id cannot be read"
+                return
+              }
+              IFS='|' read -r path branch repo hrepo status conclusion refs title <<< "$run"
+              if [ "$repo" != "$REPO" ] || [ "$hrepo" != "$REPO" ]; then
+                echo "the run $id is not of $REPO"
+                return
+              fi
+              case "$path|$branch" in
+                ".github/workflows/agent-review.yaml|main")
+                  if [ "$title" != "agent review PR#$2 $3" ]; then
+                    echo "the run $id did not review #$2 at $3: $title"
+                    return
+                  fi
+                  if [ "$status" = completed ]; then
+                    [ "$conclusion" = success ] || echo "the review run $id ended $conclusion"
+                    return
+                  fi
+                  ;;
+                ".github/workflows/auto-release.yaml|main" | ".github/workflows/dart-tag.yaml|main" | ".github/workflows/dart-floor-pr.yaml|main" | ".github/workflows/dart-release.yaml|rules_dart-v"*)
+                  if [ "$path" != .github/workflows/dart-floor-pr.yaml ] && [[ ",$refs," != *",$REPO/.github/workflows/dart-floor-pr.yaml@"* ]]; then
+                    echo "the run $id does not call dart-floor-pr.yaml"
+                    return
+                  fi
+                  jobs="$(gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" --jq '[.jobs[] | select((.name == "prove" or (.name | endswith(" / prove"))) and .conclusion == "success") | .id] | join(" ")')" || {
+                    echo "the jobs of the run $id cannot be read"
+                    return
+                  }
+                  for job in $jobs; do
+                    [[ "$job" =~ ^[0-9]+$ ]] || continue
+                    # curl: gh refuses a log with terminal escapes. Read whole, then searched (no pipe for grep -q to break).
+                    log="$(curl -fsSL --max-time 60 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$REPO/actions/jobs/$job/logs")" || continue
+                    if grep -Eq "^[0-9TZ:.-]+ floor_pr: proven: $3 is exactly " <<< "$log"; then
+                      return
+                    fi
+                  done
+                  if [ "$status" = completed ]; then
+                    echo "no passed job \`prove\` of the run $id proved $3"
+                    return
+                  fi
+                  ;;
+                *)
+                  echo "the run $id ($path on $branch) is no review of $REPO"
+                  return
+                  ;;
+              esac
+              if [ "$waited" -ge "$WAIT_SECONDS" ]; then
+                echo "the run $id has not ended after ${WAIT_SECONDS}s"
+                return
+              fi
+              sleep 10
+              waited=$((waited + 10))
+            done
+          }
           hex='^[0-9a-f]{40}$'
           [[ "$BASE_SHA" =~ $hex && "$HEAD_SHA" =~ $hex ]] || fail "the merge group has no base or head commit"
           [ "$BASE_REF" = refs/heads/main ] || fail "the merge group is not for main"
@@ -64,11 +147,21 @@ jobs:
               bad=1
               continue
             fi
-            state="$(gh api "repos/$REPO/commits/$head/status" --jq '[.statuses[] | select(.context == "Agent review")][0].state // "missing"')" || fail "cannot read the statuses of $head"
-            if [ "$state" = success ]; then
-              echo "#$pr at $head: Agent review success"
+            # Newest first: the first `Agent review` is the one GitHub shows. `|` is in no state or login.
+            newest="$(gh api "repos/$REPO/commits/$head/statuses?per_page=100" --jq '[.[] | select(.context == "Agent review")][0] // {} | [.state // "missing", .creator.login // "", .target_url // ""] | join("|")')" || fail "cannot read the statuses of $head"
+            IFS='|' read -r state creator url <<< "$newest"
+            why=""
+            if [ "$state" != success ]; then
+              why="Agent review is $state, not success"
+            elif [ "$creator" = "github-actions[bot]" ]; then
+              why="$(review_run "$url" "$pr" "$head")"
+            elif [ -z "$creator" ] || [ "$creator" != "$PIPELINE_LOGIN" ]; then
+              why="Agent review was set by ${creator:-nobody}, not by $PIPELINE_LOGIN or a review workflow"
+            fi
+            if [ -z "$why" ]; then
+              echo "#$pr at $head: Agent review success by $creator"
             else
-              echo "::error::#$pr at $head: Agent review is $state, not success"
+              echo "::error::#$pr at $head: $why"
               bad=1
             fi
             last_seen="$pr"

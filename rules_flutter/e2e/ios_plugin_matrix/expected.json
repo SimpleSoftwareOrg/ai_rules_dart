@@ -9,7 +9,7 @@
   "webview_flutter_wkwebview": "ok",
   "url_launcher_ios": "ok",
   "permission_handler_apple": "ok",
-  "flutter_inappwebview_ios": "refused",
+  "flutter_inappwebview_ios": "ok",
   "google_mlkit_commons": "ok",
   "stripe_ios": "ok",
   "sqflite_darwin": "ok"

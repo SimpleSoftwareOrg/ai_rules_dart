@@ -23,10 +23,12 @@ def _dart_source_set_test(env, target):
     action.argv().contains_at_least(["--root", "dart/tests", "--workspace", "--file"])
     action.contains_flag_values([("--replace", "lib")])
     action.argv().contains_at_least(["dart/tests/lib/direct_model.dart", "dart/tests/lib/direct_schema.drift"])
+    action.argv().contains_predicate(matching.str_endswith("copy_tree.aot"))
     expect_inputs(action, [
         "dart/tests/lib/direct_model.dart",
         "dart/tests/lib/direct_schema.drift",
-        "*dart/private/tools/copy_tree.dill",
+        "*dart/private/tools/copy_tree.aot",
+        "*dartaotruntime*",
     ])
 
 def dart_source_set_direct_test_suite(name):

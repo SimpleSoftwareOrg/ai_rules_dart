@@ -10,7 +10,7 @@ import 'package:test/test.dart';
 import 'stardoc.dart';
 
 /// The providers whose README table must list exactly their fields.
-const _providers = ['FlutterApplicationInfo'];
+const _providers = ['FlutterApplicationInfo', 'FlutterBundleInfo'];
 
 /// The environment variable [key], failing the test when it is unset.
 String _env(String key) {

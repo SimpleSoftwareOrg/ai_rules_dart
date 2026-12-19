@@ -7,7 +7,9 @@ here loads `rules_android`.
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_java//java/common:java_info.bzl", "JavaInfo")
+load("//flutter:providers.bzl", "FlutterApplicationInfo")
 load("//flutter/private:constants.bzl", "ANDROID_TOOL_MIN_JDK")
+load("//flutter/private:flutter_bundle_info.bzl", "make_flutter_bundle_info")
 
 RdfDexInfo = provider(
     doc = "One jar (or one project's jars) dexed in D8's intermediate mode, AGP's first dex step.",
@@ -1318,9 +1320,27 @@ def _rdf_apk_impl(ctx):
     seed_files = [f for f in (ctx.file.seed_apk, ctx.file.seed_kernel) if f != None]
     if seed_files:
         groups["flutter_stock_dev_seed_apk"] = depset(seed_files)
+    app_info = ctx.attr.flutter_bundles[0][FlutterApplicationInfo] if ctx.attr.flutter_bundles else None
+    mode = ctx.attr.flutter_mode or (
+        app_info.mode if app_info else (
+            "debug" if not ctx.attr.release else (
+                "profile" if ctx.attr._profile_flag[BuildSettingInfo].value else "release"
+            )
+        )
+    )
+    symbols = depset(transitive = [b[FlutterApplicationInfo].debug_info for b in ctx.attr.flutter_bundles])
     providers = [
         DefaultInfo(files = depset([out])),
         OutputGroupInfo(**groups),
+        make_flutter_bundle_info(
+            platform = "android",
+            mode = mode,
+            bundle = out,
+            app_name = app_info.package_name if app_info else None,
+            application_id = ctx.attr.application_id,
+            symbols = symbols,
+            application = app_info,
+        ),
     ]
     if ctx.attr.application_id and not unsigned:
         providers.append(RdfApkInfo(apk = out, application_id = ctx.attr.application_id))
@@ -1335,6 +1355,9 @@ rdf_apk = rule(
         "dex_store": attr.bool(doc = "Package dex files uncompressed."),
         "entries": attr.label_keyed_string_dict(allow_files = True, doc = "File to its name in the APK."),
         "excludes": attr.string_list(),
+        "flutter_bundles": attr.label_list(providers = [FlutterApplicationInfo], doc = "Dart ABI bundles packaged in this APK."),
+        "flutter_mode": attr.string(doc = "Flutter build mode (`\"debug\"`, `\"profile\"`, or `\"release\"`)."),
+        "_profile_flag": attr.label(default = Label("//flutter:profile"), providers = [BuildSettingInfo]),
         "filter_apk_abis": attr.bool(default = True, doc = "Whether narrowed debug ABIs are passed as `--abi` to the packer."),
         "java_resource_deps": attr.label_list(providers = [JavaInfo]),
         "java_resource_jars": attr.label_list(allow_files = [".jar"]),
@@ -1409,9 +1432,28 @@ def _rdf_bundle_impl(ctx):
     else:
         inputs.append(_add_debug_key(ctx, args))
     _tool(ctx, args, depset(inputs, transitive = entries), [out], "RdfBundle", "Bundling %{label}")
+    app_info = ctx.attr.flutter_bundles[0][FlutterApplicationInfo] if ctx.attr.flutter_bundles else None
+    mode = ctx.attr.flutter_mode or (
+        app_info.mode if app_info else (
+            "profile" if ctx.attr._profile_flag[BuildSettingInfo].value else ("debug" if ctx.attr.signing == "debug" else "release")
+        )
+    )
+    symbols = depset(
+        direct = ctx.files.symbols,
+        transitive = [b[FlutterApplicationInfo].debug_info for b in ctx.attr.flutter_bundles],
+    )
     return [
         DefaultInfo(files = depset([out])),
         OutputGroupInfo(_validation = depset(ctx.files.validations)),
+        make_flutter_bundle_info(
+            platform = "android",
+            mode = mode,
+            bundle = out,
+            app_name = app_info.package_name if app_info else None,
+            application_id = ctx.attr.application_id,
+            symbols = symbols,
+            application = app_info,
+        ),
     ]
 
 rdf_bundle_impl_for_test = _rdf_bundle_impl
@@ -1447,8 +1489,12 @@ rdf_bundle = rule(
     dex files, the native libraries, the assets, and the Java resources under `root/`.""",
     implementation = _rdf_bundle_impl,
     attrs = {
+        "application_id": attr.string(doc = "The application id packaged in this app bundle."),
         "dex": attr.label_list(allow_files = True),
         "excludes": attr.string_list(),
+        "flutter_bundles": attr.label_list(providers = [FlutterApplicationInfo], doc = "Dart ABI bundles packaged in this app bundle."),
+        "flutter_mode": attr.string(doc = "Flutter build mode (`\"debug\"`, `\"profile\"`, or `\"release\"`)."),
+        "_profile_flag": attr.label(default = Label("//flutter:profile"), providers = [BuildSettingInfo]),
         "filter_apk_abis": attr.bool(default = True, doc = "Whether narrowed debug ABIs are passed as `--abi` to the packer."),
         "java_resource_deps": attr.label_list(providers = [JavaInfo]),
         "java_resource_jars": attr.label_list(allow_files = [".jar"]),

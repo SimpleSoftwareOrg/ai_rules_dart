@@ -20,10 +20,15 @@ final app61kPlan = planApp(app61kProfile);
 const app61kAnchor = '  int body(int x) {';
 
 /// Makes (once per profile and rule archives) the workspace of the tier under
-/// the scratch directory; [profile] is for tests, which use a small one.
+/// the scratch directory; [profile] is for tests, which use a small one, and
+/// for the memory gate's scaled app. [variant] names another directory of the
+/// same profile (another output base, so a clean build stays clean), and [rc]
+/// adds lines to its `.bazelrc.user` after `--bazelrc-line`'s.
 Future<String> app61kWorkspace(
   Ctx c, {
   AppProfile profile = app61kProfile,
+  String variant = '',
+  List<String> rc = const [],
 }) async {
   // `--option=rules_archives=dart@0.43.0:sha256-...,flutter@0.48.0:sha256-...`
   // makes a workspace of the released rules, with their prebuilt tools.
@@ -32,7 +37,7 @@ Future<String> app61kWorkspace(
       ? <String, RuleArchive>{}
       : parseRuleArchives(spec);
   final dir =
-      '${c.scratch}/gen/${profile.name}${archives.isEmpty ? '' : '-release'}';
+      '${c.scratch}/gen/${profile.name}$variant${archives.isEmpty ? '' : '-release'}';
   final stamp = File('$dir/.bench-generated');
   // The stamp names the archives too: another spec makes another workspace.
   final want = '${profile.name}\n${spec ?? ''}';
@@ -48,7 +53,7 @@ Future<String> app61kWorkspace(
     stamp.writeAsStringSync(want);
   }
   File('$dir/.bazelrc.user')
-      .writeAsStringSync('${c.bazelrcLines.join('\n')}\n');
+      .writeAsStringSync('${[...c.bazelrcLines, ...rc].join('\n')}\n');
   return dir;
 }
 
@@ -56,9 +61,9 @@ Future<String> app61kWorkspace(
 String lastFile(PkgPlan pkg) =>
     '${pkgDir(pkg)}/lib/${mainPath(app61kProfile, pkg.split.main - 1)}';
 
-/// The path of hand-written file [m] of [pkg], in the workspace.
-String fileOf(PkgPlan pkg, int m) =>
-    '${pkgDir(pkg)}/lib/${mainPath(app61kProfile, m)}';
+/// The path of hand-written file [m] of [pkg] of [profile], in the workspace.
+String fileOf(PkgPlan pkg, int m, [AppProfile profile = app61kProfile]) =>
+    '${pkgDir(pkg)}/lib/${mainPath(profile, m)}';
 
 /// The first feature module that has a test.
 PkgPlan get testedFeature => app61kPlan.packages.firstWhere(
@@ -74,13 +79,16 @@ int lastExported(PkgPlan pkg) {
   throw StateError('${pkg.name} exports no file');
 }
 
-/// A body edit in the big package, of a file its barrel exports: an edit of
-/// a file nothing reaches would leave nothing to rebuild.
-final bigBody = EditSpec(
-  fileOf(app61kPlan.pkg(bigName), lastExported(app61kPlan.pkg(bigName))),
+/// A body edit in the big package of [plan], of a file its barrel exports:
+/// an edit of a file nothing reaches would leave nothing to rebuild.
+EditSpec bigBodyIn(AppPlan plan) => EditSpec(
+  fileOf(plan.pkg(bigName), lastExported(plan.pkg(bigName)), plan.profile),
   EditKind.body,
   anchor: app61kAnchor,
 );
+
+/// [bigBodyIn] the tier's app.
+final bigBody = bigBodyIn(app61kPlan);
 
 /// An API edit of the big package's last file: a public function appended,
 /// so the big package's summary changes.
@@ -90,14 +98,17 @@ final bigApi = EditSpec(lastFile(app61kPlan.pkg(bigName)), EditKind.api);
 PkgPlan get editedFeature =>
     app61kPlan.packages.firstWhere((p) => p.kind == PkgKind.feature);
 
-/// An API edit of a model the importers call: a member added to its class,
-/// under a name that changes with every run.
-final modelApi = EditSpec(
-  fileOf(app61kPlan.pkg(modelsName), 0),
+/// An API edit of a model the importers of [plan] call: a member added to
+/// its class, under a name that changes with every run.
+EditSpec modelApiIn(AppPlan plan) => EditSpec(
+  fileOf(plan.pkg(modelsName), 0, plan.profile),
   EditKind.replace,
   anchor: '  final int v;',
   to: '  final int v;\n\n  /// Bench API edit.\n  int benchApi{n}() => v + {n};',
 );
+
+/// [modelApiIn] the tier's app.
+final modelApi = modelApiIn(app61kPlan);
 
 /// An API edit of a model no importer calls: a member added to a class whose
 /// functions the importers do not use.
@@ -146,20 +157,23 @@ BazelFlow _flow(
   List<String> cleanArgs = const [],
   bool warmUp = true,
   List<List<String>> setUpSteps = const [],
+  AppProfile profile = app61kProfile,
+  Set<String> tags = const {'heavy', '61k', 'on_request'},
+  Future<String> Function(Ctx) workspace = app61kWorkspace,
 }) => BazelFlow(
   id: id,
   tool: 'rules_flutter',
-  corpus: 'gen-${app61kProfile.name}',
+  corpus: 'gen-${profile.name}',
   flow: flow,
   state: state,
-  tags: const {'heavy', '61k', 'on_request'},
+  tags: tags,
   warm: warm ?? (!cold && !clean),
   coldServer: cold,
   clean: clean,
   cleanArgs: cleanArgs,
   warmUp: warmUp,
   setUpSteps: setUpSteps,
-  workspace: app61kWorkspace,
+  workspace: workspace,
   command: command,
   targets: targets,
   edits: edits,
@@ -266,4 +280,94 @@ List<Flow> app61kFlows() => [
     targets: const ['//...'],
     warm: false,
   ),
+];
+
+/// The scale of the memory gate's app (#1285): 12,810 files, with
+/// `api_models` and `core_big` above the 2,048-file `Big` threshold, so every
+/// worker pool of the 61k app runs; it fits a 16 GB hosted runner.
+const memGateScale = 0.21;
+
+/// The profile of the memory gate's app.
+final memGateProfile = app61kProfile.scaled(memGateScale);
+
+/// The plan of the memory gate's app.
+final memGatePlan = planApp(memGateProfile);
+
+/// The `.bazelrc.user` lines of every memory gate workspace: the hosted
+/// runner's 4 CPUs and 16 GB, so a bigger machine sizes the server's heap,
+/// its collector and the number of concurrent actions the same way.
+const memGateRc = [
+  'startup --host_jvm_args=-XX:MaxRAM=16g',
+  'startup --host_jvm_args=-XX:ActiveProcessorCount=4',
+  'build --jobs=4',
+  'build --local_resources=cpu=4',
+];
+
+/// The `.bazelrc.user` lines the memory gate adds in [c]'s workspaces:
+/// [memGateRc], then with [lowRam] `consumer_low_ram.bazelrc` (after the
+/// `consumer.bazelrc` the workspace's `.bazelrc` imports, as its header asks).
+List<String> memGateRcLines(Ctx c, {required bool lowRam}) => [
+  ...memGateRc,
+  if (lowRam) 'import ${c.repo}/rules_dart/dart/consumer_low_ram.bazelrc',
+];
+
+/// The flows of the nightly memory gate, `memgate.<case>.rules` with
+/// `consumer.bazelrc` and `memgate_low_ram.<case>.rules` with
+/// `consumer_low_ram.bazelrc` imported after it, each in its own workspace
+/// and output base: `lint_all` (the whole-repo analyze aspect; its set-up is
+/// the clean build from a new server, its runs the same command again),
+/// `lint_body` (a body edit of `core_big`, then its analyze check) and
+/// `models_api` (an API edit of the barrel package every importer uses, then
+/// the app). The figures are checked against `data/memgate.budgets.json`.
+List<Flow> memGateFlows() => [
+  for (final lowRam in [false, true])
+    ...() {
+      final group = lowRam ? 'memgate_low_ram' : 'memgate';
+      Future<String> workspace(Ctx c) => app61kWorkspace(
+        c,
+        profile: memGateProfile,
+        variant: lowRam ? '-low_ram' : '',
+        rc: memGateRcLines(c, lowRam: lowRam),
+      );
+      BazelFlow gate(
+        String name,
+        String flow,
+        String state,
+        List<EditSpec> edits, {
+        List<String> command = const ['build', '-c', 'dbg'],
+        List<String> targets = const ['//app:app'],
+        bool? warm,
+      }) => _flow(
+        '$group.$name.rules',
+        flow,
+        state,
+        edits,
+        command: command,
+        targets: targets,
+        warm: warm,
+        profile: memGateProfile,
+        tags: const {'heavy', 'memgate', 'on_request'},
+        workspace: workspace,
+      );
+      return [
+        gate(
+          'lint_all',
+          'lint_all',
+          'warm',
+          const [],
+          command: const ['build', ...analyzeOnly],
+          targets: const ['//...'],
+          warm: false,
+        ),
+        gate(
+          'lint_body',
+          'lint_after_edit',
+          'edit_body',
+          [bigBodyIn(memGatePlan)],
+          command: const ['build', ...analyzeOnly],
+          targets: const ['//pkgs/core_big'],
+        ),
+        gate('models_api', 'app_edit', 'edit_api', [modelApiIn(memGatePlan)]),
+      ];
+    }(),
 ];

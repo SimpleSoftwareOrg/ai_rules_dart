@@ -160,4 +160,102 @@ void main() {
     expect(module, contains('rules_dart-v0.42.0'));
     expect(module, isNot(contains('0.43.0')));
   });
+
+  group('memory gate', () {
+    final gate = {for (final f in memGateFlows()) f.id: f as BazelFlow};
+
+    test('one workspace per config, three flows each, on request', () {
+      expect(gate.keys, [
+        for (final g in ['memgate', 'memgate_low_ram'])
+          for (final c in ['lint_all', 'lint_body', 'models_api'])
+            '$g.$c.rules',
+      ]);
+      final ids = [for (final f in catalogue()) f.id];
+      expect(ids, containsAll(gate.keys));
+      for (final f in gate.values) {
+        expect(f.tags, containsAll(['memgate', 'on_request']));
+        expect(f.corpus, 'gen-${memGateProfile.name}');
+      }
+      expect(gate['memgate.lint_all.rules']!.warm, isFalse);
+      expect(gate['memgate.lint_all.rules']!.warmUp, isTrue);
+      expect(gate['memgate.lint_all.rules']!.targets, ['//...']);
+      expect(gate['memgate.lint_body.rules']!.command, [
+        'build',
+        ...analyzeOnly,
+      ]);
+      expect(gate['memgate.models_api.rules']!.targets, ['//app:app']);
+    });
+
+    test('the scaled app keeps both big packages over the Big threshold', () {
+      expect(memGatePlan.totalFiles, 12810);
+      expect(memGatePlan.pkg(modelsName).files, greaterThan(2048));
+      expect(memGatePlan.pkg(bigName).files, greaterThan(2048));
+    });
+
+    test('the edits are of the scaled app: exported files with the anchor', () {
+      final big = memGatePlan.pkg(bigName);
+      final body = gate['memgate.lint_body.rules']!.edits.single;
+      final m = lastExported(big);
+      expect(m, lessThan(big.split.main));
+      expect(body.file, fileOf(big, m, memGateProfile));
+      expect(mainSource(memGatePlan, big, m), contains(app61kAnchor));
+      final api = gate['memgate_low_ram.models_api.rules']!.edits.single;
+      expect(api.file, 'pkgs/api_models/lib/src/d0/f0.dart');
+      expect(
+        mainSource(memGatePlan, memGatePlan.pkg(modelsName), 0),
+        contains(api.anchor),
+      );
+    });
+
+    test('the runner-sized settings, and low_ram after consumer.bazelrc', () {
+      final c = Ctx(
+        repo: '/r',
+        scratch: '/s',
+        bazel: const ['bazel'],
+        stockEnv: const {},
+        runs: 1,
+        noisyLoad: 1000,
+      );
+      expect(memGateRcLines(c, lowRam: false), memGateRc);
+      expect(memGateRcLines(c, lowRam: true), [
+        ...memGateRc,
+        'import /r/rules_dart/dart/consumer_low_ram.bazelrc',
+      ]);
+      expect(memGateRc, contains('build --jobs=4'));
+    });
+
+    test('a variant is another directory, with its rc lines last', () async {
+      final dir = Directory.systemTemp.createTempSync('memgatews');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      File('${dir.path}/rules_dart/tools/perf/data/app61k.pubspec.lock')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('packages:\n');
+      final c = Ctx(
+        repo: dir.path,
+        scratch: '${dir.path}/scratch',
+        bazel: const ['bazel'],
+        stockEnv: const {},
+        runs: 1,
+        noisyLoad: 1000,
+        bazelrcLines: const ['common --repository_cache=/c'],
+      );
+      const tiny = AppProfile.tiny();
+      final plain = await app61kWorkspace(c, profile: tiny);
+      final low = await app61kWorkspace(
+        c,
+        profile: tiny,
+        variant: '-low_ram',
+        rc: const ['build --jobs=4'],
+      );
+      expect(low, '$plain-low_ram');
+      expect(
+        File('$low/.bazelrc.user').readAsStringSync(),
+        'common --repository_cache=/c\nbuild --jobs=4\n',
+      );
+      expect(
+        File('$plain/.bazelrc.user').readAsStringSync(),
+        'common --repository_cache=/c\n',
+      );
+    });
+  });
 }

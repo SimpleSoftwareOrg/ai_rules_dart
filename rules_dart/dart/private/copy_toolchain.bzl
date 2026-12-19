@@ -5,17 +5,15 @@ running this tool. The toolchain is registered from `MODULE.bazel`, next to the
 Dart SDK toolchain.
 """
 
-load("//dart/private:common.bzl", "kernel_sdk_mismatch_error")
+load("//dart/private:aot_tool.bzl", "aot_tool_launch")
 
 visibility(["//dart/..."])
 
 def _copy_toolchain_impl(ctx):
     exec_sdk = ctx.toolchains["//dart:exec_tools_toolchain_type"].dart_sdk_info
-    mismatch = kernel_sdk_mismatch_error(ctx.label, "tool", ctx.attr.tool, exec_sdk.version)
-    if mismatch != None:
-        fail(mismatch)
     return [platform_common.ToolchainInfo(
         copy_tree = ctx.executable.tool,
+        launch = aot_tool_launch(ctx, "tool", exec_sdk, exec_sdk.tool_files),
         dart = exec_sdk.dart,
         runtime_files = exec_sdk.runtime_files,
     )]

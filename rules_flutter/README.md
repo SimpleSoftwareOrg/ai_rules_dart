@@ -492,7 +492,16 @@ The lock must belong to the root module. A `relative: true` path resolves in the
 
 ### Plugin overlays
 
-When a package's generated BUILD file is not what you need, an overlay replaces it. Name a tree of `<package>/<version>/BUILD.bazel.tpl` files with `flutter.plugin_overlays(roots = ["//overlays:BUILD.bazel"])`; `<version>` may be `1.2.3`, `1.2`, `1`, or left out, and the most specific one present wins. `{PKG}`, `{VERSION}`, `{LANGUAGE_VERSION}`, `{HUB_NAME}` and `{DEPS}` in the template are filled in for the locked package. `ext/` in this repository holds the overlays rules_flutter ships.
+When a package's generated BUILD file is not what you need, an overlay replaces it. Name a tree of `<package>/<version>/BUILD.bazel.tpl` files with `flutter.plugin_overlays(roots = ["//overlays:BUILD.bazel"])`; `<version>` may be `1.2.3`, `1.2`, `1`, or left out, and the most specific one present wins. `{PKG}`, `{VERSION}`, `{LANGUAGE_VERSION}`, `{HUB_NAME}` and `{DEPS}` in the template are filled in for the locked package. User roots registered via `flutter.plugin_overlays` are consulted ahead of the bundled `ext/` overlays below, so a user overlay always overrides the built-in one.
+
+`ext/` in this repository holds the overlays rules_flutter ships:
+
+| Overlay | Version | What it provides |
+|---|---|---|
+| `ext/audio_session/0/` | `0.x` | Explicit `AVFoundation` framework dependency on iOS and macOS |
+| `ext/flutter_inappwebview_ios/1/` | `1.x` | Compiles `WebView.storyboard`, links Apple SDK frameworks, and wires `OrderedSet` (reusing `swiftpm_model`'s `OrderedSet` when present) on iOS |
+| `ext/jni/1/` | `1.x` | Compiles `libdartjni.so` with `cc_library` / `cc_shared_library` for Android |
+| `ext/objective_c/9/` | `9.x` | Compiles `objective_c.dylib` code asset on iOS |
 
 An overlay for a plugin declares a `flutter_plugin` and states the plugin's per-platform metadata in `plugin_platforms_json`, a JSON string in one of two shapes, which give the same plugin:
 
@@ -2872,7 +2881,25 @@ A Flutter workspace's Dart toolchain is the Dart SDK bundled with its Flutter re
 | `minimum_os_version` | `str` or `None` | Explicit minimum Apple OS deployment target passed to `flutter_application`, or `None` when unset. Default `None`. |
 | `apple_plugin_libraries`, `linux_plugin_libraries`, `windows_plugin_libraries` | `depset[struct]` | Unstable: only the rules' own macros read them. |
 
-A test, `//docs:readme_providers_test`, checks that this table names exactly the provider's fields.
+**`FlutterBundleInfo`** (experimental: its fields may still change until the distribution target of #551 reads it) is carried by every platform packaging rule (`flutter_linux_bundle`, `flutter_linux_app`, `flutter_windows_bundle`, `flutter_windows_app`, `flutter_web_bundle`, `flutter_web_app`, `flutter_android_app` APK / per-ABI APK / AAB targets, and `flutter_android_aar`). For iOS and macOS (`flutter_ios_app`, `flutter_macos_app`, `ios_application`, `macos_application`), pass the app target to `flutter_bundle_info(name, app)` (from `@rules_flutter//flutter:defs.bzl`, `ios.bzl`, or `macos.bzl`) without wrapping the runnable Apple target:
+
+```starlark
+# Inside a custom packaging rule:
+info = ctx.attr.app[FlutterBundleInfo]
+```
+
+| Field | Type | Description |
+|---|---|---|
+| `platform` | `str` | Target platform: `"android"`, `"ios"`, `"macos"`, `"linux"`, `"windows"`, or `"web"`. |
+| `mode` | `str` | Build mode (`"debug"`, `"profile"`, or `"release"`), as in `FlutterApplicationInfo`. |
+| `bundle` | `File` | Packaged artifact (directory for Linux/Windows/Web, `.apk`/`.aab`/`.aar` for Android, or Apple `.ipa`/`.zip` archive). |
+| `executable_path` | `str` or `None` | Main executable path relative to `bundle`, or `None` when not directly runnable (Android, Web). |
+| `app_name`, `application_id` | `str` or `None` | Display/binary name and platform identifier (`application_id` on Android, `bundle_id` on Apple, `gtk_app_id` on Linux). |
+| `build_name`, `build_number` | `str` or `File` or `None` | Version string when set at analysis time (flag or attribute), `FlutterApplicationInfo.version_file` (`File`) when resolved in an action, or `None` when unknown. |
+| `symbols` | `depset[File]` | Debug symbol artifacts (`.symbols`, Android symbol zips, or Apple `.dSYM` bundles), empty when none. |
+| `application` | `FlutterApplicationInfo` or `None` | Underlying `FlutterApplicationInfo`, or `None` when absent (`flutter_web_bundle` or bare Apple targets). |
+
+A test, `//docs:readme_providers_test`, checks that these tables name exactly the providers' fields.
 
 #### App version
 

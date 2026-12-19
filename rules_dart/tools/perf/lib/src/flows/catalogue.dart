@@ -387,6 +387,7 @@ List<Flow> catalogue() {
   flows.addAll(iosFlows());
   flows.addAll(scaleFlows());
   flows.addAll(app61kFlows());
+  flows.addAll(memGateFlows());
 
   // Flutter debug app edits.
   BazelFlow flutterEdit(
