@@ -34,7 +34,8 @@
 // multiplexed worker), least recently used first out; `--max-cache-mb=0` keeps
 // nothing. The flag is a startup argument:
 // `--worker_extra_flag=DartKernelLink=--max-cache-mb=N`. The linked kernel is
-// written as it is read, so the output is never held in memory whole.
+// written as it is read (gathering small kernels in a 256 KB buffer between
+// writes), so the output is never held in memory whole.
 //
 // With `--worker-timing` (or `RULES_DART_WORKER_TIMING=1`; see
 // `lib/worker_timing.dart`) each request also writes one line to stderr: the
@@ -868,6 +869,13 @@ typedef _LinkedOutput = ({
   WorkerTiming? timing,
 });
 
+/// Size of [_gathered], the scratch buffer between writes in [_emitLinked].
+const int _gatherBufferBytes = 1 << 18;
+
+/// Scratch buffer reused across synchronous [_emitLinked] calls in one isolate
+/// so small library kernels batch into fewer `write` syscalls.
+final Uint8List _gathered = Uint8List(_gatherBufferBytes);
+
 /// Concatenates the platform and linked kernels into [output], and records
 /// the emitted keys when asked.
 void _emitLinked(_LinkedOutput linked) {
@@ -881,17 +889,33 @@ void _emitLinked(_LinkedOutput linked) {
   ];
 
   // Each kernel goes to the output as it is read: the whole program is
-  // never held in memory, beside what the cache keeps of it.
+  // never held in memory, beside what the cache keeps of it. Small kernels are
+  // gathered into `_gathered`, so a program of hundreds of them takes a few
+  // writes.
   final RandomAccessFile out = File(linked.output)
       .openSync(mode: FileMode.writeOnly);
   try {
     if (platform != null) {
       out.writeFromSync(linked.cache.dillBytesOf(platform, linked.inputs));
     }
+    var held = 0;
     for (final kernel in emitted) {
-      out.writeFromSync(
-        kernel.bytesIn(linked.cache.dillBytesOf(kernel.path, linked.inputs)),
+      final Uint8List bytes = kernel.bytesIn(
+        linked.cache.dillBytesOf(kernel.path, linked.inputs),
       );
+      if (held > 0 && held + bytes.length > _gathered.length) {
+        out.writeFromSync(_gathered, 0, held);
+        held = 0;
+      }
+      if (bytes.length >= _gathered.length) {
+        out.writeFromSync(bytes);
+      } else {
+        _gathered.setAll(held, bytes);
+        held += bytes.length;
+      }
+    }
+    if (held > 0) {
+      out.writeFromSync(_gathered, 0, held);
     }
   } finally {
     out.closeSync();
