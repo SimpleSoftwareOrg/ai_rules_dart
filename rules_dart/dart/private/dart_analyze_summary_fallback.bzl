@@ -24,6 +24,7 @@ load(
     "sdk_root_path",
     "unbacked_embedder_in_closure",
 )
+load("//dart/private:prebuilt_tools.bzl", "PREBUILT_TOOL_ABI", "PrebuiltToolAbiInfo")
 load("//dart/private:project_layout.bzl", "add_layout_args", "layout_directory")
 
 visibility(["//dart/..."])
@@ -63,9 +64,20 @@ def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, own_pa
     launch = aot_tool_launch(ctx, "_summary_tool", dart_sdk_info, dart_sdk_info.analyze_files)
     stamp = ctx.actions.declare_file(name + ".analyzed")
 
+    # Older prebuilt archives (for example released rules_flutter versions)
+    # carry `analyzer_summary` with `abi < PREBUILT_TOOL_ABI["analyzer_summary"]`,
+    # which lacks `--unused-inputs-out` on `analyze`. Source-built tools have no
+    # `PrebuiltToolAbiInfo`.
+    supports_unused = (
+        PrebuiltToolAbiInfo not in ctx.attr._summary_tool or
+        ctx.attr._summary_tool[PrebuiltToolAbiInfo].abi >= PREBUILT_TOOL_ABI["analyzer_summary"]
+    )
+
     # The summaries none of whose libraries the analyzer read: Bazel does not
     # check the target again when only such a one changes.
-    unused_inputs = ctx.actions.declare_file(name + ".analyzed.unused_inputs")
+    unused_inputs = (
+        ctx.actions.declare_file(name + ".analyzed.unused_inputs") if supports_unused else None
+    )
     staged = layout_directory(ctx, layout, "analyze")
     args = ctx.actions.args()
     args.use_param_file("@%s", use_always = True)
@@ -74,7 +86,8 @@ def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, own_pa
     args.add("--sdk", sdk_root_path(dart_sdk_info))
     add_layout_args(args, staged)
     args.add("--stamp", stamp)
-    args.add("--unused-inputs-out", unused_inputs)
+    if unused_inputs != None:
+        args.add("--unused-inputs-out", unused_inputs)
     args.add("--fatal-infos" if fatal_infos else "--no-fatal-infos")
     if not fatal_warnings:
         args.add("--no-fatal-warnings")
@@ -108,7 +121,7 @@ def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, own_pa
             direct = launch.inputs,
             transitive = [launch.runtime_files],
         ),
-        outputs = [stamp, staged.dir, unused_inputs],
+        outputs = [stamp, staged.dir] + ([unused_inputs] if unused_inputs != None else []),
         unused_inputs_list = unused_inputs,
         mnemonic = mnemonic,
         progress_message = "Analyzing Dart sources of %{label} against summaries",

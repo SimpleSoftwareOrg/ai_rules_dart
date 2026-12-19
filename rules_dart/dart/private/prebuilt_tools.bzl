@@ -54,6 +54,14 @@ visibility("public")
 
 MODULE_COMPILER_ABI = 1
 
+# Minimum prebuilt tool ABI version required when new action flags or
+# outputs are introduced by rules_dart: a prebuilt archive built by an older
+# release reports `abi < PREBUILT_TOOL_ABI[name]` (default 0) so rules omit
+# flags that the older snapshot does not implement yet.
+PREBUILT_TOOL_ABI = {
+    "analyzer_summary": 1,
+}
+
 PrebuiltToolAbiInfo = provider(
     doc = "ABI version supported by a prebuilt Dart tool.",
     fields = {"abi": "int: Supported CLI ABI version."},
@@ -147,6 +155,8 @@ def _forward(ctx, chosen):
     if DartCompileInfo in chosen:
         info = chosen[DartCompileInfo]
         providers.append(DartCompileInfo(executable = out, compile_mode = info.compile_mode, sdk_version = info.sdk_version))
+    if PrebuiltToolAbiInfo in chosen:
+        providers.append(chosen[PrebuiltToolAbiInfo])
     return providers
 
 def _dart_prebuilt_or_source_impl(ctx):
@@ -209,7 +219,11 @@ def _dart_prebuilt_tool_set_impl(ctx):
             fail("%s: %s compiles to %s, the table says %s" % (ctx.label, tool.label, info.compile_mode, PREBUILT_TOOLS[name]))
         if info.sdk_version != sdk.version:
             fail("%s: %s was built by Dart %s, the exec SDK is %s" % (ctx.label, tool.label, info.sdk_version, sdk.version))
-        manifest["tools"][name] = {"compile_mode": info.compile_mode, "file": _stage(ctx, tool[DefaultInfo].files_to_run.executable, outputs)}
+        manifest["tools"][name] = {
+            "compile_mode": info.compile_mode,
+            "file": _stage(ctx, tool[DefaultInfo].files_to_run.executable, outputs),
+            "abi": PREBUILT_TOOL_ABI.get(name, 0),
+        }
     missing = [n for n in PREBUILT_TOOLS if n not in manifest["tools"]]
     if missing:
         fail("%s: the set lacks %s" % (ctx.label, ", ".join(missing)))
@@ -303,8 +317,9 @@ prebuilt_dart_tool(
     src = {src},
     compile_mode = {mode},
     sdk_version = {version},
+    abi = {abi},
     visibility = ["//visibility:public"],
-)""".format(name = repr(name), src = repr(tool["file"]), mode = repr(mode), version = repr(version)))
+)""".format(name = repr(name), src = repr(tool["file"]), mode = repr(mode), version = repr(version), abi = repr(tool.get("abi", 0))))
     rctx.file("BUILD.bazel", "\n".join(lines) + "\n")
     return rctx.repo_metadata(reproducible = True)
 

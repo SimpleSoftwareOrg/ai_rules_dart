@@ -192,6 +192,7 @@ bzl_library(
         ":aot_tool",
         ":common",
         ":dart_analyzer_summary",
+        ":prebuilt_tools",
         ":project_layout",
     ],
 )

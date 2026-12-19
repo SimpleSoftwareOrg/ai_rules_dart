@@ -105,22 +105,28 @@ def _flutter_prebuilt_tool_set_impl(ctx):
         compiled = target[DartCompileInfo]
         if FLUTTER_PREBUILT_TOOLS.get(name) != compiled.compile_mode:
             fail("%s: %s compiles to %s, the table says %s" % (ctx.label, target.label, compiled.compile_mode, FLUTTER_PREBUILT_TOOLS.get(name)))
-        manifest["tools"][name] = {
+        entry = {
             "compile_mode": compiled.compile_mode,
             "sdk_version": compiled.sdk_version,
             "file": _stage(ctx, target[DefaultInfo].files_to_run.executable, outputs),
         }
+        if name == "analyzer_summary":
+            entry["abi"] = 1
+        manifest["tools"][name] = entry
     for name, target in ctx.attr.dart_tools.items():
         compiled = target[DartCompileInfo]
         if name not in DART_SNAPSHOT_TOOLS or compiled.compile_mode != "aot-snapshot":
             fail("%s: %s is not one of rules_dart's AOT snapshot tools %s" % (ctx.label, name, DART_SNAPSHOT_TOOLS))
         if compiled.sdk_version != info.dart_sdk_version:
             fail("%s: %s was built by Dart %s, Flutter %s bundles Dart %s" % (ctx.label, name, compiled.sdk_version, info.version, info.dart_sdk_version))
-        manifest["tools"][name] = {
+        entry = {
             "compile_mode": compiled.compile_mode,
             "sdk_version": compiled.sdk_version,
             "file": _stage(ctx, target[DefaultInfo].files_to_run.executable, outputs),
         }
+        if name == "analyzer_summary":
+            entry["abi"] = 1
+        manifest["tools"][name] = entry
     missing = [n for n in FLUTTER_PREBUILT_TOOLS.keys() + DART_SNAPSHOT_TOOLS if n not in manifest["tools"]]
     if missing:
         fail("%s: the set lacks %s" % (ctx.label, ", ".join(missing)))
@@ -188,14 +194,16 @@ def flutter_tools_archive_repo_impl(rctx):
         tool = manifest["tools"].get(name)
         if tool == None or tool["compile_mode"] != mode:
             fail("%s: the archive %s has no %s %s" % (rctx.attr.name, rctx.attr.url, mode, name))
+        abi = tool.get("abi", 0)
+        abi_line = "\n    abi = %r," % abi if abi > 0 else ""
         lines.append("""
 prebuilt_dart_tool(
     name = {name},
     src = {src},
     compile_mode = {mode},
-    sdk_version = {version},
+    sdk_version = {version},{abi_line}
     visibility = ["//visibility:public"],
-)""".format(name = repr(name), src = repr(tool["file"]), mode = repr(mode), version = repr(tool["sdk_version"])))
+)""".format(name = repr(name), src = repr(tool["file"]), mode = repr(mode), version = repr(tool["sdk_version"]), abi_line = abi_line))
     rctx.file("BUILD.bazel", "\n".join(lines) + "\n")
     return rctx.repo_metadata(reproducible = True)
 

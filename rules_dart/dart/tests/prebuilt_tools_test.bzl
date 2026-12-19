@@ -27,6 +27,7 @@ load(
     "ALL_SNAPSHOT_TOOLS",
     "OPTIONAL_SNAPSHOT_TOOLS",
     "PREBUILT_TOOLS",
+    "PREBUILT_TOOL_ABI",
     "PrebuiltToolAbiInfo",
     "SNAPSHOT_TOOLS",
     "prebuilt_dart_tool",
@@ -93,6 +94,12 @@ def _prebuilt_tools_table_test_impl(ctx):
         sorted(labels.tools.keys()),
         "prebuilt_tool_labels must take every snapshot tool of an archive that carries them all",
     )
+    asserts.equals(
+        env,
+        1,
+        PREBUILT_TOOL_ABI.get("analyzer_summary"),
+        "PREBUILT_TOOL_ABI must track analyzer_summary ABI version 1",
+    )
     return unittest.end(env)
 
 _prebuilt_tools_table_test = unittest.make(_prebuilt_tools_table_test_impl)
@@ -100,6 +107,7 @@ _prebuilt_tools_table_test = unittest.make(_prebuilt_tools_table_test_impl)
 def _hub_resolves_to_source_test_impl(env, target):
     """Checks `@rules_dart_tools//:analyzer_summary` falls back to source without an archive."""
     env.expect.that_str(target[DartCompileInfo].compile_mode).equals("aot-snapshot")
+    env.expect.that_bool(PrebuiltToolAbiInfo in target).equals(False)
     exe = target[DefaultInfo].files_to_run.executable
     env.expect.that_str(exe.basename).equals("analyzer_summary.aot")
     producing = [a for a in target.actions if exe in a.outputs.to_list()]
@@ -110,6 +118,8 @@ def _hub_resolves_to_source_test_impl(env, target):
 def _hub_resolves_to_prebuilt_test_impl(env, target):
     """Checks `@rules_dart_tools//:analyzer_summary` picks the toolchain's prebuilt snapshot."""
     env.expect.that_str(target[DartCompileInfo].compile_mode).equals("aot-snapshot")
+    env.expect.that_bool(PrebuiltToolAbiInfo in target).equals(True)
+    env.expect.that_int(target[PrebuiltToolAbiInfo].abi).equals(0)
     exe = target[DefaultInfo].files_to_run.executable
     env.expect.that_str(exe.basename).contains("fake_prebuilt_analyzer_summary.aot")
     producing = [a for a in target.actions if exe in a.outputs.to_list()]
@@ -118,6 +128,11 @@ def _hub_resolves_to_prebuilt_test_impl(env, target):
     env.expect.that_bool(any([p.endswith("fake_prebuilt_analyzer_summary.aot") for p in inputs])).equals(True)
     env.expect.that_bool(any([p.endswith("dart/private/tools/analyzer_summary.aot") for p in inputs])).equals(False)
 
+def _hub_resolves_to_prebuilt_abi1_test_impl(env, target):
+    """Checks `PrebuiltToolAbiInfo.abi == 1` is forwarded when set on `prebuilt_dart_tool`."""
+    env.expect.that_bool(PrebuiltToolAbiInfo in target).equals(True)
+    env.expect.that_int(target[PrebuiltToolAbiInfo].abi).equals(1)
+
 def _sdk_summary_uses_prebuilt_test_impl(env, target):
     """Checks `analyzer_sdk_summary` runs the prebuilt tool when the toolchain carries one."""
     action = env.expect.that_target(target).action_named("DartAnalyzerSdkSummary")
@@ -125,10 +140,22 @@ def _sdk_summary_uses_prebuilt_test_impl(env, target):
     env.expect.that_bool(any(["fake_prebuilt_analyzer_summary.aot" in b for b in inputs])).equals(True)
 
 def _analyze_uses_prebuilt_test_impl(env, target):
-    """Checks `DartAnalyze` runs the prebuilt tool in both summary and fallback modes."""
+    """Checks `DartAnalyze` runs the prebuilt tool and omits unused_inputs when abi == 0."""
     action = env.expect.that_target(target).action_named("DartAnalyze")
     inputs = [f.basename for f in action.actual.inputs.to_list()]
     env.expect.that_bool(any(["fake_prebuilt_analyzer_summary.aot" in b for b in inputs])).equals(True)
+    unused = [f for f in action.actual.outputs.to_list() if f.basename.endswith(".analyzed.unused_inputs")]
+    env.expect.that_int(len(unused)).equals(0)
+    env.expect.that_collection(action.actual.argv).not_contains("--unused-inputs-out")
+
+def _analyze_abi1_emits_unused_inputs_test_impl(env, target):
+    """Checks `DartAnalyze` emits unused_inputs_list when prebuilt analyzer_summary has abi == 1."""
+    action = env.expect.that_target(target).action_named("DartAnalyze")
+    inputs = [f.basename for f in action.actual.inputs.to_list()]
+    env.expect.that_bool(any(["fake_prebuilt_analyzer_summary.aot" in b for b in inputs])).equals(True)
+    unused = [f for f in action.actual.outputs.to_list() if f.basename.endswith(".analyzed.unused_inputs")]
+    env.expect.that_int(len(unused)).equals(1)
+    env.expect.that_collection(action.actual.argv).contains("--unused-inputs-out")
 
 def _summarize_uses_prebuilt_test_impl(env, target):
     """Checks `DartAnalyzerSummary` runs the prebuilt tool."""
@@ -148,6 +175,9 @@ def _analyze_override_beats_prebuilt_test_impl(env, target):
     inputs = [f.basename for f in action.actual.inputs.to_list()]
     env.expect.that_bool(any(["noop" in b for b in inputs])).equals(True)
     env.expect.that_bool(any(["fake_prebuilt_analyzer_summary.aot" in b for b in inputs])).equals(False)
+    unused = [f for f in action.actual.outputs.to_list() if f.basename.endswith(".analyzed.unused_inputs")]
+    env.expect.that_int(len(unused)).equals(1)
+    env.expect.that_collection(action.actual.argv).contains("--unused-inputs-out")
 
 def _module_compiler_abi_default_test_impl(env, target):
     """Checks `prebuilt_dart_tool` defaults `PrebuiltToolAbiInfo.abi` to 0."""
@@ -228,6 +258,38 @@ def prebuilt_tools_test_suite(name):
         "//command_line_option:extra_toolchains": [str(Label(":" + prebuilt_exec_tc))],
     }
 
+    fake_prebuilt_abi1 = name + "_fake_prebuilt_tool_abi1"
+    prebuilt_dart_tool(
+        name = fake_prebuilt_abi1,
+        src = ":" + fake_aot,
+        abi = 1,
+        compile_mode = "aot-snapshot",
+        sdk_version = TOOL_VERSIONS.keys()[0],
+        tags = ["manual"],
+    )
+    prebuilt_abi1_dart_tc = name + "_prebuilt_abi1_dart_toolchain"
+    dart_toolchain(
+        name = prebuilt_abi1_dart_tc,
+        analyze_files = "@dart_toolchains//sdk/default:analyze_files",
+        compile_files = "@dart_toolchains//sdk/default:compile_files",
+        dart = "@dart_toolchains//sdk/default:dart",
+        module_compiler = "@dart_toolchains//sdk/default:dart",
+        prebuilt_tools = {"analyzer_summary": ":" + fake_prebuilt_abi1},
+        runtime_files = "@dart_toolchains//sdk/default:runtime_files",
+        sdk_root = "@dart_toolchains//sdk/default:sdk_root",
+        tags = ["manual"],
+        version = TOOL_VERSIONS.keys()[0],
+    )
+    prebuilt_abi1_exec_tc = name + "_prebuilt_abi1_exec_toolchain"
+    native.toolchain(
+        name = prebuilt_abi1_exec_tc,
+        toolchain = ":" + prebuilt_abi1_dart_tc,
+        toolchain_type = "//dart:exec_tools_toolchain_type",
+    )
+    prebuilt_abi1_config = {
+        "//command_line_option:extra_toolchains": [str(Label(":" + prebuilt_abi1_exec_tc))],
+    }
+
     analysis_test(
         name = name + "_hub_source_fallback",
         attr_values = {"size": "small"},
@@ -239,6 +301,13 @@ def prebuilt_tools_test_suite(name):
         attr_values = {"size": "small"},
         config_settings = prebuilt_config,
         impl = _hub_resolves_to_prebuilt_test_impl,
+        target = "@rules_dart_tools//:analyzer_summary",
+    )
+    analysis_test(
+        name = name + "_hub_prebuilt_abi1",
+        attr_values = {"size": "small"},
+        config_settings = prebuilt_abi1_config,
+        impl = _hub_resolves_to_prebuilt_abi1_test_impl,
         target = "@rules_dart_tools//:analyzer_summary",
     )
     analysis_test(
@@ -275,6 +344,22 @@ def prebuilt_tools_test_suite(name):
         attr_values = {"size": "small"},
         config_settings = dict(prebuilt_config, **{SUMMARIES_FLAG: False}),
         impl = _analyze_uses_prebuilt_test_impl,
+        target = "//dart/tests/analyze_mode_parity_fixture/consumer:consumer",
+        testing_aspect = _TESTING_ASPECT,
+    )
+    analysis_test(
+        name = name + "_analyze_summary_mode_prebuilt_abi1",
+        attr_values = {"size": "small"},
+        config_settings = dict(prebuilt_abi1_config, **{SUMMARIES_FLAG: True}),
+        impl = _analyze_abi1_emits_unused_inputs_test_impl,
+        target = "//dart/tests/analyze_mode_parity_fixture/consumer:consumer",
+        testing_aspect = _TESTING_ASPECT,
+    )
+    analysis_test(
+        name = name + "_analyze_fallback_mode_prebuilt_abi1",
+        attr_values = {"size": "small"},
+        config_settings = dict(prebuilt_abi1_config, **{SUMMARIES_FLAG: False}),
+        impl = _analyze_abi1_emits_unused_inputs_test_impl,
         target = "//dart/tests/analyze_mode_parity_fixture/consumer:consumer",
         testing_aspect = _TESTING_ASPECT,
     )
@@ -390,11 +475,14 @@ def prebuilt_tools_test_suite(name):
             ":" + name + "_unit",
             ":" + name + "_hub_source_fallback",
             ":" + name + "_hub_prebuilt",
+            ":" + name + "_hub_prebuilt_abi1",
             ":" + name + "_sdk_summary_prebuilt",
             ":" + name + "_summarize_prebuilt",
             ":" + name + "_prebuilt_set_includes_analyzer_summary",
             ":" + name + "_analyze_summary_mode_prebuilt",
             ":" + name + "_analyze_fallback_mode_prebuilt",
+            ":" + name + "_analyze_summary_mode_prebuilt_abi1",
+            ":" + name + "_analyze_fallback_mode_prebuilt_abi1",
             ":" + name + "_analyze_override_beats_prebuilt",
             ":" + name + "_analyze_fallback_override_beats_prebuilt",
             ":" + name + "_prebuilt_abi_default",
