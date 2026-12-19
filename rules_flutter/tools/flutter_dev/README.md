@@ -172,9 +172,7 @@ pinned by `flutter_version` in `MODULE.bazel`).
 
 ## Platforms
 
-Tested on Linux with an Android emulator (x86_64) and Linux desktop, and on an iOS simulator
-(`flutter_ios_app`, debug). macOS (`.app`, or the `.zip` `rules_apple` writes) is wired the same way
-and untested; so are iOS devices, and iOS profile and release builds.
+Linux desktop (`-d linux`) and Android emulator (`-d emulator-5554`, x86_64) are **tested every night** by the `e2e-hot-reload-linux` and `e2e-hot-reload-android` jobs in [`.github/workflows/flutter-full.yaml`](../../../.github/workflows/flutter-full.yaml), which run `agent_e2e` against `e2e/stock_dev_loop` (across both the default and newest listed Flutter lines on Linux desktop, plus a red case verifying broken reload fails). Also tested manually on an iOS simulator (`flutter_ios_app`, debug). macOS (`.app`, or the `.zip` `rules_apple` writes) is wired the same way and untested; so are iOS devices, and iOS profile and release builds.
 
 **The iOS app it hands over.** For an iOS app (`.ipa`, or the `.app` of tree outputs) the tool gives the
 stock tool a copy in `.dart_tool/flutter_dev/ios_app/<process id>/` whose file dates follow the content, not the
@@ -192,16 +190,21 @@ Agents and end-to-end tests drive a running app through the stock tool's `--mach
 `flutter_dev run --machine`, then `app.callServiceExtension` against the debug agent,
 `app.restart` for reload and restart, `device.takeScreenshot`, and the `app.log` events. The agent
 is a Dart-only plugin the app depends on; its README (`flutter/debug_agent/README.md`) lists every
-command. `agent_e2e` (`tool/agent_e2e.dart`) runs all of them against `e2e/stock_dev_loop`, before
-and after a hot restart and a hot reload:
+command. `agent_e2e` (`tool/agent_e2e.dart`) runs the shared end-to-end dev-loop verification against
+`e2e/stock_dev_loop` inside a temporary workspace copy (so sources stay clean): first frame,
+all `ext.rules_flutter.*` commands, Dart edit + hot reload preserving widget state, `.arb` edit +
+hot reload visibility, VM service breakpoint binding, hot restart resetting state, and clean exit
+with zero orphan child processes:
 
 ```sh
 cd e2e/stock_dev_loop
-bazel build @rules_flutter//tools/flutter_dev
+bazel build @rules_flutter//tools/flutter_dev @rules_flutter//tools/flutter_dev:agent_e2e
 FLUTTER_DEV=$PWD/$(bazel cquery @rules_flutter//tools/flutter_dev --output=files 2>/dev/null)
-bazel run @rules_flutter//tools/flutter_dev:agent_e2e -- --screenshot=/tmp/shot.png -- \
-  "$FLUTTER_DEV" run --machine --bazel-target=//:app_x64 -d emulator-5554
+bazel run @rules_flutter//tools/flutter_dev:agent_e2e -- \
+  --device=emulator-5554 --target=//:app_x64 --flutter-dev="$FLUTTER_DEV" --screenshot=/tmp/shot.png
 ```
+
+Legacy `-- <command...>` invocation (for example `-- "$FLUTTER_DEV" run --machine --bazel-target=//:app_x64 -d emulator-5554`) continues to work as well.
 
 ## Moving from `flutter_bazel`
 

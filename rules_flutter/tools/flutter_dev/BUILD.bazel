@@ -48,8 +48,10 @@ dart_binary(
 #   bazel run //tools/flutter_dev:agent_e2e -- --cwd=e2e/stock_dev_loop -- <flutter_dev> run --machine ...
 dart_binary(
     name = "agent_e2e",
+    package_name = "flutter_dev",
     compile_mode = "exe",
     main = "tool/agent_e2e.dart",
+    deps = [":lib"],
 )
 
 _NOT_WINDOWS = select({
@@ -72,6 +74,7 @@ _KERNEL_TESTS = [
     # It runs fake `bazel` and `flutter` executables, which it writes as shell scripts.
     # ios_app_test makes read-only files with `chmod`.
     target_compatible_with = _NOT_WINDOWS if name in [
+        "agent_e2e_test",
         "android_abi_test",
         "desktop_launch_test",
         "flutter_dev_test",
@@ -81,10 +84,12 @@ _KERNEL_TESTS = [
         ":lib",
         "@tool_deps//:test",
     ] + (["@tool_deps//:path"] if name in [
+        "agent_e2e_test",
         "desktop_launch_test",
         "entry_test",
     ] else []),
 ) for name in [
+    "agent_e2e_test",
     "android_abi_test",
     "build_events_test",
     "defines_test",
