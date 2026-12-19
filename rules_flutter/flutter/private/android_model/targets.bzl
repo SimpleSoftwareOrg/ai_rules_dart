@@ -2049,7 +2049,12 @@ def android_model_app(
                     visibility = visibility,
                     **t
                 )
-                cmake_targets.append(":" + tname)
+
+                # A debug build narrowed by `--@rules_flutter//flutter:android_abis` builds only those ABIs.
+                if narrow_debug:
+                    cmake_targets.append(_select_abi_target(tname + "_sel", abi, ":" + tname, empty_target, native.alias, tags = tags))
+                else:
+                    cmake_targets.append(":" + tname)
         if cmake_targets:
             native.filegroup(name = name + "_cmake", srcs = cmake_targets, visibility = visibility, **t)
 

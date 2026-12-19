@@ -179,6 +179,12 @@ commands:
       exit_code: 0
       output_contains: 'action cache hit'
       output_not_contains: 'CMake :plugin_cpp'
+  - name: a debug build narrowed by android_abis configures the CMake action of that ABI only
+    run: bazel cquery --@rules_flutter//flutter:android_abis=x86_64 'kind(rdf_cmake, deps(//cmake_build:app_cmake))'
+    expect:
+      exit_code: 0
+      output_contains: 'cmake_x86_64'
+      output_not_contains: 'cmake_arm64_v8a'
   - name: CMake file(DOWNLOAD ...) fails with offline message
     run: bazel build //cmake_dl_file:app_cmake
     expect:
