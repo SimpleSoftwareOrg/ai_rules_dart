@@ -261,22 +261,28 @@ Future<void> runPersistentWorker(
           skipEmptyLines: true,
           keepMissingArg: true,
         );
-        final fs.ResourceProvider provider;
-        if (disableCache) {
-          provider = PhysicalResourceProvider.INSTANCE;
-        } else {
-          summaryCache.beginRequest(request.inputs);
-          provider = SummaryCachingResourceProvider(
-            PhysicalResourceProvider.INSTANCE,
-            summaryCache,
-          );
-        }
         final String cwd = p.current;
-        final inputDigests = <String, Uint8List>{
-          for (final MapEntry<String, Uint8List> e in request.inputs.entries)
-            absoluteInputPath(e.key, cwd): e.value,
-        };
+        final bool previousInRequest = _inRequest;
+        final String? previousRequestCwd = _requestCwd;
+        _inRequest = true;
+        _requestCwd = cwd;
+        var beganSummaryRequest = false;
         try {
+          final fs.ResourceProvider provider;
+          if (disableCache) {
+            provider = PhysicalResourceProvider.INSTANCE;
+          } else {
+            summaryCache.beginRequest(request.inputs);
+            beganSummaryRequest = true;
+            provider = SummaryCachingResourceProvider(
+              PhysicalResourceProvider.INSTANCE,
+              summaryCache,
+            );
+          }
+          final inputDigests = <String, Uint8List>{
+            for (final MapEntry<String, Uint8List> e in request.inputs.entries)
+              absoluteInputPath(e.key, cwd): e.value,
+          };
           exitCode = await runCachedRequest(
             expandedArgs,
             outSink: outputBuf,
@@ -289,7 +295,9 @@ Future<void> runPersistentWorker(
             shortDir: shortDir,
           );
         } finally {
-          if (!disableCache) summaryCache.endRequest();
+          _inRequest = previousInRequest;
+          _requestCwd = previousRequestCwd;
+          if (beganSummaryRequest) summaryCache.endRequest();
         }
       } on Object catch (e, st) {
         outputBuf
@@ -531,7 +539,10 @@ Future<int> runSingleRequest(
   AnalyzeShortDir? shortDir,
 }) async {
   _ensureLintRulesRegistered();
-  _requestCwd = null;
+  final bool previousInRequest = _inRequest;
+  final String? previousRequestCwd = _requestCwd;
+  _inRequest = true;
+  if (!previousInRequest) _requestCwd = null;
   final SymlinkResolutionCache? previousSymlinkCache = _activeSymlinkCache;
   final requestSymlinkCache = SymlinkResolutionCache();
   _activeSymlinkCache = requestSymlinkCache;
@@ -640,6 +651,8 @@ Future<int> runSingleRequest(
       timing: timing,
     );
   } finally {
+    _inRequest = previousInRequest;
+    _requestCwd = previousRequestCwd;
     requestSymlinkCache.clear();
     _activeSymlinkCache = previousSymlinkCache;
   }
@@ -1712,7 +1725,7 @@ typedef _SummaryOpened = ({
   final String sdkPath = p.normalize(p.absolute(args.single('sdk')));
   final String sdkSummaryPath = _absNorm(args.single('sdk-summary'));
   final summaryPaths = <String>[
-    for (final s in args.all('summary')) p.normalize(p.absolute(s)),
+    for (final s in args.all('summary')) _absNorm(s),
   ];
   final normDepSources = <String>{
     for (final s in args.all('dep-source'))
@@ -2058,11 +2071,10 @@ BoundedResourceProvider _summarizeResourceProvider(_SummarizeRoots roots) =>
       boundaryRoots: {roots.sourceRoot, roots.packagesDir, roots.sdkPath},
       allowedFiles: {
         roots.packagesPath,
-        roots.sdkSummaryPath,
-        ...roots.summaryPaths,
         ...roots.normSources,
         ...roots.normDepSources,
       },
+      directFiles: {roots.sdkSummaryPath, ...roots.summaryPaths},
       restrictedRoot: roots.libRoot,
       extraRestrictedRoots: roots.depLibRoots,
       allowedUnderRestrictedRoot: {
@@ -2171,7 +2183,7 @@ Future<String> unusedSummaryInputs(
   final lines = <String>[];
   for (final arg in summaryArgs) {
     final reader = PackageBundleReader(
-      provider.getFile(p.normalize(p.absolute(arg))).readAsBytesSync(),
+      provider.getFile(_absNorm(arg)).readAsBytesSync(),
     );
     if (reader.libraries.isEmpty) return '';
     final bool used = reader.libraries.any(
@@ -2451,7 +2463,7 @@ Future<int> _analyze(
   final String sdkSummaryPath = _absNorm(args.single('sdk-summary'));
   final String packagesPath = p.normalize(p.join(project, _packageConfig));
   final summaryPaths = <String>[
-    for (final s in args.all('summary')) p.normalize(p.absolute(s)),
+    for (final s in args.all('summary')) _absNorm(s),
   ];
   final String srcRoot = p.normalize(p.join(project, 'src'));
   final BoundedResourceProvider boundedProvider =
@@ -2462,10 +2474,9 @@ Future<int> _analyze(
         boundaryRoots: {project, sdkPath},
         allowedFiles: {
           packagesPath,
-          sdkSummaryPath,
-          ...summaryPaths,
           if (allowedSrcPaths != null) ...allowedSrcPaths,
         },
+        directFiles: {sdkSummaryPath, ...summaryPaths},
         restrictedRoot: allowedSrcPaths != null ? srcRoot : null,
         allowedUnderRestrictedRoot: summaryPaths.isEmpty
             ? null
@@ -2640,9 +2651,7 @@ String _analyzeSalt(
     requestSalt(
       sdkPath: p.normalize(p.absolute(args.single('sdk'))),
       sdkSummaryPath: _absNorm(args.single('sdk-summary')),
-      summaryPaths: [
-        for (final s in args.all('summary')) p.normalize(p.absolute(s)),
-      ],
+      summaryPaths: [for (final s in args.all('summary')) _absNorm(s)],
       packageConfigPath: p.normalize(p.join(project, _packageConfig)),
       inputDigests: inputDigests,
       summaryDigests: summaryDigests,
@@ -3758,7 +3767,8 @@ String _absNorm(String path) => absoluteInputPath(path, _cwd);
 
 /// `p.current`, read once per request: reading it costs a `getcwd` and a
 /// URI parse, and a 20,000-file request makes 20,000 paths absolute.
-String get _cwd => _requestCwd ??= p.current;
+String get _cwd => _inRequest ? (_requestCwd ??= p.current) : p.current;
+bool _inRequest = false;
 String? _requestCwd;
 
 /// The staged project an analyze request checks, after pruning and guarding.
@@ -4361,46 +4371,70 @@ String _unstage(String text, String project) {
 /// ambient ancestor workspace/configuration files (`analysis_options.yaml`,
 /// `pubspec.yaml`, `BUILD.gn`, `WORKSPACE`, `blaze-out`, `.dart_tool`, etc.).
 final class BoundedResourceProvider implements fs.ResourceProvider {
-  BoundedResourceProvider(
-    this._delegate, {
+  factory BoundedResourceProvider(
+    fs.ResourceProvider delegate, {
     required String primaryRoot,
     Set<String> boundaryRoots = const {},
     Set<String> allowedFiles = const {},
+    Set<String> directFiles = const {},
     String? restrictedRoot,
     Set<String> extraRestrictedRoots = const {},
     Set<String>? allowedUnderRestrictedRoot,
-    this.blockAnalysisOptions = false,
+    bool blockAnalysisOptions = false,
     SymlinkResolutionCache? symlinkCache,
-  }) : _explicitSymlinkCache = symlinkCache,
-       primaryRoot = _norm(_delegate.pathContext, primaryRoot),
-       boundaryRoots = {
-         _norm(_delegate.pathContext, primaryRoot),
-         for (final r in boundaryRoots) _norm(_delegate.pathContext, r),
-       },
-       allowedFiles = {
-         for (final f in allowedFiles) _norm(_delegate.pathContext, f),
-       },
-       restrictedRoot = restrictedRoot == null
-           ? null
-           : _norm(_delegate.pathContext, restrictedRoot),
-       restrictedRoots = {
-         if (restrictedRoot != null)
-           _norm(_delegate.pathContext, restrictedRoot),
-         for (final r in extraRestrictedRoots) _norm(_delegate.pathContext, r),
-       },
-       allowedUnderRestrictedRoot = _computeAllowedRestrictedPaths(
-         _delegate.pathContext,
-         {
-           if (restrictedRoot != null)
-             _norm(_delegate.pathContext, restrictedRoot),
-           for (final r in extraRestrictedRoots)
-             _norm(_delegate.pathContext, r),
-         },
-         allowedUnderRestrictedRoot,
-       );
+  }) {
+    final p.Context pathContext = delegate.pathContext;
+    final String normPrimary = _norm(pathContext, primaryRoot);
+    final normDirect = <String>{
+      for (final f in directFiles) _norm(pathContext, f),
+    };
+    final String? normRestricted = restrictedRoot == null
+        ? null
+        : _norm(pathContext, restrictedRoot);
+    final normRestrictedRoots = <String>{
+      ?normRestricted,
+      for (final r in extraRestrictedRoots) _norm(pathContext, r),
+    };
+    return BoundedResourceProvider._(
+      delegate,
+      primaryRoot: normPrimary,
+      boundaryRoots: {
+        normPrimary,
+        for (final r in boundaryRoots) _norm(pathContext, r),
+      },
+      allowedFiles: {
+        for (final f in allowedFiles) _norm(pathContext, f),
+        ...normDirect,
+      },
+      directFiles: normDirect,
+      restrictedRoot: normRestricted,
+      restrictedRoots: normRestrictedRoots,
+      allowedUnderRestrictedRoot: _computeAllowedRestrictedPaths(
+        pathContext,
+        normRestrictedRoots,
+        allowedUnderRestrictedRoot,
+      ),
+      blockAnalysisOptions: blockAnalysisOptions,
+      symlinkCache: symlinkCache,
+    );
+  }
 
-  static String _norm(p.Context ctx, String path) =>
-      ctx.normalize(ctx.absolute(path));
+  BoundedResourceProvider._(
+    this._delegate, {
+    required this.primaryRoot,
+    required this.boundaryRoots,
+    required this.allowedFiles,
+    required this.directFiles,
+    required this.restrictedRoot,
+    required this.restrictedRoots,
+    required this.allowedUnderRestrictedRoot,
+    required this.blockAnalysisOptions,
+    SymlinkResolutionCache? symlinkCache,
+  }) : _explicitSymlinkCache = symlinkCache;
+
+  static String _norm(p.Context ctx, String path) => identical(ctx, p.context)
+      ? _absNorm(path)
+      : ctx.normalize(ctx.absolute(path));
 
   static Set<String>? _computeAllowedRestrictedPaths(
     p.Context ctx,
@@ -4436,6 +4470,7 @@ final class BoundedResourceProvider implements fs.ResourceProvider {
   final String primaryRoot;
   final Set<String> boundaryRoots;
   final Set<String> allowedFiles;
+  final Set<String> directFiles;
   final String? restrictedRoot;
   final Set<String> restrictedRoots;
   final Set<String>? allowedUnderRestrictedRoot;
@@ -4491,7 +4526,8 @@ final class BoundedResourceProvider implements fs.ResourceProvider {
     final String resolved;
     if (ctx.style != p.context.style ||
         ctx.equals(primaryRoot, norm) ||
-        ctx.isWithin(primaryRoot, norm)) {
+        ctx.isWithin(primaryRoot, norm) ||
+        directFiles.contains(norm)) {
       resolved = norm;
     } else {
       resolved = cache.reanchor(primaryRoot, norm) ?? norm;
@@ -4799,9 +4835,7 @@ final class SummaryByteCache {
     _currentInputDigests.clear();
     for (final MapEntry<String, Uint8List> entry in requestInputs.entries) {
       if (entry.key.endsWith('.sum') && entry.value.isNotEmpty) {
-        _currentInputDigests[p.normalize(p.absolute(entry.key))] = _unpin(
-          entry.value,
-        );
+        _currentInputDigests[_absNorm(entry.key)] = _unpin(entry.value);
       }
     }
   }
@@ -4817,7 +4851,10 @@ final class SummaryByteCache {
   }
 
   Uint8List readBytes(fs.File delegate) {
-    final String path = p.normalize(p.absolute(delegate.path));
+    final String path = BoundedResourceProvider._norm(
+      delegate.provider.pathContext,
+      delegate.path,
+    );
     final Uint8List? reqDigest = _currentInputDigests[path];
     final bool hasReqDigest = reqDigest != null && reqDigest.isNotEmpty;
     final _CachedSumEntry? existing = _entries.remove(path);
