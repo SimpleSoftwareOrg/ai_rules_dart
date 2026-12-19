@@ -132,8 +132,10 @@ class State {
     Set<String>? seedApkTargets,
     List<String>? copies,
     Map<String, String>? copyHashes,
+    List<String>? ideRunConfigs,
   ]) : devPackages = devPackages ?? <String, Object?>{},
        seedApkTargets = seedApkTargets ?? <String>{},
+       ideRunConfigs = ideRunConfigs ?? <String>[],
        _ideState = ide.IdeState(
          file,
          links: links,
@@ -148,6 +150,7 @@ class State {
     var generators = <String, List<String>>{};
     var devPackages = <String, Object?>{};
     var seedApkTargets = <String>{};
+    var ideRunConfigs = <String>[];
     final ideState = ide.IdeState.load(
       projectDir,
       toolDir: flutterDevToolDir,
@@ -171,6 +174,10 @@ class State {
                       const <Object?>[])
                   .cast<String>()
                   .toSet();
+          ideRunConfigs =
+              ((decoded['ideRunConfigs'] as List<Object?>?) ??
+                      const <Object?>[])
+                  .cast<String>();
         }
       } on FormatException {
         // A damaged state only costs one more build.
@@ -185,6 +192,7 @@ class State {
       seedApkTargets,
       ideState.copies,
       ideState.copyHashes,
+      ideRunConfigs,
     );
   }
 
@@ -203,6 +211,9 @@ class State {
   /// `--bazel-target` labels known to provide `flutter_stock_dev_seed_apk`,
   /// so subsequent debug runs skip building the plain APK.
   final Set<String> seedApkTargets;
+
+  /// Relative `.run/*.run.xml` files written by the last `flutter_dev ide` run.
+  List<String> ideRunConfigs;
 
   final ide.IdeState _ideState;
 
@@ -228,6 +239,7 @@ class State {
       if (_ideState.packages.isNotEmpty) 'packages': _ideState.packages,
       if (seedApkTargets.isNotEmpty)
         'seedApkTargets': seedApkTargets.toList()..sort(),
+      if (ideRunConfigs.isNotEmpty) 'ideRunConfigs': ideRunConfigs,
       'devPackages': devPackages,
     }),
   );

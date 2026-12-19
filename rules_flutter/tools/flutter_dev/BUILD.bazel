@@ -102,6 +102,7 @@ _KERNEL_TESTS = [
     "desktop_launch_test",
     "entry_test",
     "flutter_dev_test",
+    "ide_test",
     "ios_app_test",
     "kernel_seed_test",
     "machine_proxy_test",
