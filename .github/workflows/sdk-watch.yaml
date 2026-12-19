@@ -1,0 +1,32 @@
+# Once a day (and on manual dispatch): checks official Flutter and Dart release feeds against
+# the versions pinned in versions.bzl, opening one deduplicated issue per new stable release
+# and writing the newest beta channel versions to the job summary.
+name: SDK release watch
+on:
+  schedule:
+    - cron: "15 5 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+jobs:
+  watch:
+    name: Check Flutter and Dart releases
+    runs-on: ubuntu-slim
+    concurrency:
+      group: sdk-watch
+      cancel-in-progress: false
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts
+            rules_dart/dart/private/versions.bzl
+            rules_flutter/flutter/private/versions.bzl
+      - name: Check official releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: python3 -I .github/scripts/sdk_watch.py --fetch --create-issues
