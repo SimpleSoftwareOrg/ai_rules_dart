@@ -44,6 +44,7 @@
 // error unless they share a short path and bytes.
 //
 // This file uses `dart:io` alone, so every runner can list it in `srcs`.
+import 'dart:convert' show latin1;
 import 'dart:io';
 
 /// The layout flag every runner accepts before its own arguments.
@@ -356,6 +357,26 @@ final class _PackageIndex {
 bool _isUnder(String shortPath, String root) =>
     root.isEmpty || shortPath == root || shortPath.startsWith('$root/');
 
+final RegExp _packageUriName = RegExp('package:([A-Za-z_][A-Za-z0-9_]*)/');
+
+/// Package names in a `package:` URI anywhere in [files] (a superset of
+/// those their directives import), or null when one cannot be read.
+Set<String>? _mentionedPackages(List<LayoutFile> files) {
+  final names = <String>{};
+  for (final f in files) {
+    final String text;
+    try {
+      text = latin1.decode(File(f.path).readAsBytesSync());
+    } on FileSystemException {
+      return null;
+    }
+    for (final RegExpMatch m in _packageUriName.allMatches(text)) {
+      names.add(m[1]!);
+    }
+  }
+  return names;
+}
+
 /// `pubspec_stub` of `project_staging.bzl`.
 String layoutPubspecStub(
   List<LayoutPackage> packages, {
@@ -461,6 +482,21 @@ void layOutProject(LayoutManifest manifest, String project) {
       if (!f.isExternal) f,
   ];
 
+  // A stub's dependencies are only needed for `depend_on_referenced_packages`,
+  // which checks `package:` URIs in the files being checked. In summary mode a
+  // stub lists only the packages those files mention (plus its own package for
+  // languageVersion), avoiding parsing the full transitive closure YAML.
+  final Set<String>? mentioned = manifest.allPackagesNamed
+      ? _mentionedPackages(manifest.own)
+      : null;
+  List<LayoutPackage> stubPackages(String name) {
+    if (mentioned == null) return packages;
+    return [
+      for (final p in packages)
+        if (p.name == name || mentioned.contains(p.name)) p,
+    ];
+  }
+
   // One stub pubspec per main-repository package root holding a staged file.
   final allRoots = <String, String>{};
   for (final pkg in packages) {
@@ -502,7 +538,7 @@ void layOutProject(LayoutManifest manifest, String project) {
       _write(
         '$proj/src/$rel',
         layoutPubspecStub(
-          packages,
+          stubPackages(name),
           name: name,
           sdkVersion: manifest.sdkVersion,
         ),
@@ -535,7 +571,7 @@ void layOutProject(LayoutManifest manifest, String project) {
       _write(
         dest,
         layoutPubspecStub(
-          packages,
+          stubPackages(name),
           name: name,
           sdkVersion: manifest.sdkVersion,
         ),
@@ -599,7 +635,10 @@ void layOutProject(LayoutManifest manifest, String project) {
   );
   _write(
     '$proj/pubspec.yaml',
-    layoutPubspecStub(packages, sdkVersion: manifest.sdkVersion),
+    layoutPubspecStub(
+      stubPackages('analyze_stub'),
+      sdkVersion: manifest.sdkVersion,
+    ),
   );
 
   // Everything under `src/` is there to resolve against and excluded, but
