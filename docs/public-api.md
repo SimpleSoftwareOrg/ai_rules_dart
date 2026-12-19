@@ -1079,6 +1079,11 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `platform` (parameter)
   - `extra_products` (parameter)
   - `**kwargs`: the other attributes of rule `_flutter_swiftpm_pin`
+- `flutter_symbols_upload` (rule)
+  - `app` (attribute)
+  - `config` (attribute)
+  - `service` (attribute)
+  - `tool` (attribute)
 - `ios_sim_debug_app` (rule) **deprecated**
   - `app` (attribute)
 
