@@ -9,11 +9,11 @@ and asserted non-None.
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
 load("@rules_dart//dart:providers.bzl", "DartTestRunnerInfo", "DartTestRunnerSnapshotInfo")
 load("//flutter:android.bzl", "FlutterAndroidDebugKeyInfo", "android_model", "flutter_android_aar", "flutter_android_bundle", "flutter_android_debug_key", "flutter_android_pin")
-load("//flutter:defs.bzl", "flutter_apple_plist_values")
+load("//flutter:defs.bzl", "flutter_apple_plist_values", _defs_flutter_bundle_info = "flutter_bundle_info")
 load("//flutter:extensions.bzl", _ext_android_model = "android_model", _ext_apple_model = "apple_model", _ext_flutter = "flutter")
-load("//flutter:ios.bzl", "apple_model", "flutter_ios_framework", "flutter_ios_store_check_test", _ios_swiftpm_pin = "flutter_swiftpm_pin")
-load("//flutter:macos.bzl", "flutter_apple_plugin_objc_library", "flutter_apple_plugin_objc_settings", _macos_swiftpm_pin = "flutter_swiftpm_pin")
-load("//flutter:providers.bzl", "FlutterLinuxPluginInfo", "FlutterWindowsPluginInfo")
+load("//flutter:ios.bzl", "apple_model", "flutter_ios_framework", "flutter_ios_store_check_test", _ios_flutter_bundle_info = "flutter_bundle_info", _ios_swiftpm_pin = "flutter_swiftpm_pin")
+load("//flutter:macos.bzl", "flutter_apple_plugin_objc_library", "flutter_apple_plugin_objc_settings", _macos_flutter_bundle_info = "flutter_bundle_info", _macos_swiftpm_pin = "flutter_swiftpm_pin")
+load("//flutter:providers.bzl", "FlutterBundleInfo", "FlutterLinuxPluginInfo", "FlutterWindowsPluginInfo")
 load("//flutter:toolchain.bzl", "flutter_sdk_binary")
 load(
     "//flutter/internal:repositories.bzl",
@@ -54,6 +54,9 @@ def _apple_facades_test_impl(ctx):
     env = unittest.begin(ctx)
     asserts.true(env, apple_model != None)
     asserts.true(env, flutter_apple_plist_values != None)
+    asserts.true(env, _defs_flutter_bundle_info != None)
+    asserts.equals(env, _defs_flutter_bundle_info, _ios_flutter_bundle_info)
+    asserts.equals(env, _defs_flutter_bundle_info, _macos_flutter_bundle_info)
     asserts.true(env, flutter_ios_framework != None)
     asserts.true(env, flutter_ios_store_check_test != None)
     asserts.true(env, flutter_apple_plugin_objc_library != None)
@@ -95,6 +98,7 @@ def _utils_and_repositories_facade_test_impl(ctx):
 def _providers_facade_test_impl(ctx):
     """Asserts desktop plugin and Dart test runner providers are exported on `providers.bzl`."""
     env = unittest.begin(ctx)
+    asserts.true(env, FlutterBundleInfo != None)
     asserts.true(env, FlutterLinuxPluginInfo != None)
     asserts.true(env, FlutterWindowsPluginInfo != None)
     asserts.true(env, DartTestRunnerInfo != None)

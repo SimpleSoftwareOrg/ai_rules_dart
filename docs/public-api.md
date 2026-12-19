@@ -663,6 +663,8 @@ until it updates this file, so the diff of this file is the API change of the pu
     - `srcs` (attribute)
     - `track_widget_creation` (attribute)
     - `tree_shake_icons` (attribute)
+- `flutter_bundle_info` (rule) **experimental**
+  - `app` (attribute)
 - `flutter_integration_test` (macro or function)
   - `name` (parameter)
   - `package_name` (parameter)
@@ -927,6 +929,8 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `sdk_frameworks` (parameter)
   - `weak_sdk_frameworks` (parameter)
   - `sdk_dylibs` (parameter)
+- `flutter_bundle_info` (rule) **experimental**
+  - `app` (attribute)
 - `flutter_drive_test` (macro or function)
   - `name` (parameter)
   - `app` (parameter)
@@ -1136,6 +1140,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `runner` (parameter)
   - `**kwargs`: the other attributes of rule `flutter_linux_bundle_rule`
     - `app_name` (attribute)
+    - `application_id` (attribute)
 - `flutter_linux_engine` (rule)
 - `flutter_linux_plugin_library` (rule)
   - `deps` (attribute)
@@ -1212,6 +1217,8 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `sdk_frameworks` (parameter)
   - `weak_sdk_frameworks` (parameter)
   - `sdk_dylibs` (parameter)
+- `flutter_bundle_info` (rule) **experimental**
+  - `app` (attribute)
 - `flutter_entitlements_merge` (macro or function)
   - `name` (parameter)
   - `additions` (parameter)
@@ -1351,6 +1358,17 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `target_os` (field)
   - `version_file` (field)
   - `windows_plugin_libraries` (field)
+- `FlutterBundleInfo` (provider) **experimental**
+  - `app_name` (field)
+  - `application` (field)
+  - `application_id` (field)
+  - `build_name` (field)
+  - `build_number` (field)
+  - `bundle` (field)
+  - `executable_path` (field)
+  - `mode` (field)
+  - `platform` (field)
+  - `symbols` (field)
 - `FlutterDataAssetInfo` (provider)
   - `asset_id` (field)
   - `file` (field)
