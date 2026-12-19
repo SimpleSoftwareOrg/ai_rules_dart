@@ -16,7 +16,7 @@ load("//flutter/private:apple_backend.bzl", "apple_backend_error", "apple_backen
 load("//flutter/private:apple_bundle_version.bzl", "apple_app_version", "apple_info_plist_version")
 load("//flutter/private:apple_symbols.bzl", "declare_apple_app_symbols")
 load("//flutter/private:asset_catalog.bzl", "accent_color_plist", "discover_asset_catalog")
-load("//flutter/private:constants.bzl", _IOS_MINIMUM_OS_VERSION = "IOS_MINIMUM_OS_VERSION")
+load("//flutter/private:constants.bzl", _IOS_MINIMUM_OS_VERSION = "IOS_MINIMUM_OS_VERSION", _ios_engine_xcframework = "ios_engine_xcframework")
 load("//flutter/private:flutter_apple_plugins_aggregator.bzl", _flutter_apple_plugins_aggregator = "flutter_apple_plugins_aggregator")
 load(
     "//flutter/private:flutter_ios_application.bzl",
@@ -63,20 +63,6 @@ _DEVICE_CAPABILITIES = [
     "</plist>",
 ]
 
-def _engine_xcframework_select():
-    """Selects the Flutter.xcframework engine for the active compilation mode.
-
-    Debug (-c dbg): JIT engine (simulator). Profile (-c opt with
-    `//flutter:profile`): the profile AOT engine (device). Release (-c opt /
-    default): AOT engine (device). The labels resolve through rules_flutter's
-    own repo mapping, so a consumer needs none of these repos in `use_repo`.
-    """
-    return select({
-        Label("@rules_flutter//flutter/private:dbg"): [Label("@flutter_ios_engine//:Flutter_xcframework_debug")],
-        Label("@rules_flutter//flutter/private:profile"): [Label("@flutter_ios_engine_profile//:Flutter_xcframework")],
-        "//conditions:default": [Label("@flutter_ios_engine//:Flutter_xcframework")],
-    })
-
 # rule_test_coverage: no-actions
 def flutter_ios_engine(name, backend = "rules_apple", **kwargs):
     """Imports the Flutter.xcframework engine, auto-selecting debug or release.
@@ -97,7 +83,7 @@ def flutter_ios_engine(name, backend = "rules_apple", **kwargs):
         return
     apple_dynamic_xcframework_import(
         name = name,
-        xcframework_imports = _engine_xcframework_select(),
+        xcframework_imports = _ios_engine_xcframework(),
         tags = tags,
         **kwargs
     )

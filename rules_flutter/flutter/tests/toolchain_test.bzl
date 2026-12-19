@@ -489,6 +489,30 @@ _primary_toolchain_android_test = analysistest.make(
     },
 )
 
+def _primary_toolchain_ios_dbg_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    tut = analysistest.target_under_test(env)
+    probe = tut[_PrimaryToolchainProbeInfo]
+    asserts.equals(env, None, probe.sdk_info.gen_snapshot, "debug iOS primary toolchain must not pull release gen_snapshot")
+    asserts.equals(env, "", probe.gen_snapshot_var, "Expected $(GEN_SNAPSHOT) to be empty in debug iOS build")
+    return analysistest.end(env)
+
+_primary_toolchain_ios_dbg_test = analysistest.make(
+    _primary_toolchain_ios_dbg_test_impl,
+    config_settings = {
+        "//command_line_option:compilation_mode": "dbg",
+        "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:macos_arm64"))],
+        "//command_line_option:platforms": str(Label("//flutter/platforms:ios_arm64")),
+    },
+)
+_primary_toolchain_android_dbg_test = analysistest.make(
+    _primary_toolchain_android_test_impl,
+    config_settings = {
+        "//command_line_option:compilation_mode": "dbg",
+        "//command_line_option:platforms": str(Label("//flutter/platforms:android_arm64")),
+    },
+)
+
 _t0_test = unittest.make(_provider_exists_test_impl)
 _t1_test = unittest.make(_dart_binary_name_test_impl)
 _t2_test = unittest.make(_platform_mapping_test_impl)
@@ -514,6 +538,14 @@ def toolchain_test_suite(name):
     )
     _primary_toolchain_android_test(
         name = name + "_primary_android_test",
+        target_under_test = ":" + name + "_primary_probe",
+    )
+    _primary_toolchain_android_dbg_test(
+        name = name + "_primary_android_dbg_test",
+        target_under_test = ":" + name + "_primary_probe",
+    )
+    _primary_toolchain_ios_dbg_test(
+        name = name + "_primary_ios_dbg_test",
         target_under_test = ":" + name + "_primary_probe",
     )
     _missing_exec_dart_rule(
@@ -559,6 +591,8 @@ def toolchain_test_suite(name):
             ":" + name + "_unit",
             ":" + name + "_primary_host_test",
             ":" + name + "_primary_android_test",
+            ":" + name + "_primary_android_dbg_test",
+            ":" + name + "_primary_ios_dbg_test",
             ":" + name + "_unresolved_exec_dart_test",
             ":" + name + "_unresolved_exec_dart_vm_test",
             ":" + name + "_unresolved_product_dill_test",

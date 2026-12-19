@@ -414,6 +414,7 @@ bzl_library(
     visibility = ["//visibility:public"],
     deps = [
         ":apple_backend",
+        ":constants",
         ":flutter_apple_framework_modulemap",
         ":flutter_apple_plugin_defines",
         ":flutter_apple_plugin_headers",
