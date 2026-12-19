@@ -110,6 +110,59 @@ tar --append --file="$TMP/module.tar" --directory="$STAGE" --format=ustar \
 gzip -n <"$TMP/module.tar" >"$OUT/$ARCHIVE"
 INTEGRITY="$(integrity_of "$OUT/$ARCHIVE")"
 
+update_example_module() {
+  local file="$1" mod_name="$2" version="$3" url="$4" integrity="$5" prefix="$6"
+  [[ -f "$file" ]] || return 0
+  python3 - "$file" "$mod_name" "$version" "$url" "$integrity" "$prefix" <<'PY' || die "cannot update ${mod_name} in ${file}"
+import pathlib, re, sys
+
+path = pathlib.Path(sys.argv[1])
+mod, ver, url, integrity, prefix = sys.argv[2:7]
+text = path.read_text()
+
+dep_re = re.compile(
+    rf'(bazel_dep\(\s*name\s*=\s*"{re.escape(mod)}"\s*,\s*version\s*=\s*")[^"]+(")'
+)
+text, dep_n = dep_re.subn(rf'\g<1>{ver}\g<2>', text, count=1)
+if dep_n != 1:
+    sys.exit(f"expected 1 bazel_dep for {mod} in {path}, found {dep_n}")
+
+override_re = re.compile(
+    rf'(archive_override\(\s*module_name\s*=\s*"{re.escape(mod)}",.*?\n\))',
+    re.DOTALL,
+)
+match = override_re.search(text)
+if not match:
+    sys.exit(f"expected archive_override for {mod} in {path}")
+block = match.group(1)
+for key, val in (
+    ("integrity", f'"{integrity}"'),
+    ("strip_prefix", f'"{prefix}"'),
+    ("urls", f'["{url}"]'),
+):
+    block, n = re.subn(
+        rf'({key}\s*=\s*)(?:\["[^"]*"\]|"[^"]*")',
+        lambda m, v=val: m.group(1) + v,
+        block,
+        count=1,
+    )
+    if n != 1:
+        sys.exit(f"expected {key} in {mod} archive_override in {path}")
+
+text = text[:match.start(1)] + block + text[match.end(1):]
+path.write_text(text)
+PY
+}
+
+update_examples() {
+  local mod_name="ai_${MODULE}"
+  local url="${DOWNLOAD}/${TAG}/${ARCHIVE}"
+  if [[ "$MODULE" == rules_dart ]]; then
+    update_example_module "$ROOT/examples/dart_server/MODULE.bazel" "$mod_name" "$VERSION" "$url" "$INTEGRITY" "$PREFIX"
+  fi
+  update_example_module "$ROOT/examples/flutter_app/MODULE.bazel" "$mod_name" "$VERSION" "$url" "$INTEGRITY" "$PREFIX"
+}
+
 # What a consumer pastes into MODULE.bazel. Neither module is on the Bazel
 # Central Registry unless a registry entry has been merged, so the archive
 # itself is named: every byte is verified against the integrity below.
@@ -305,6 +358,7 @@ if [[ "$MODULE" == rules_dart ]]; then
 else
   SNIPPET="$(snippet_flutter)"
 fi
+update_examples
 
 # The notes are the `Changelog:` trailers of the commits that touch the
 # module, from the newest published release of the module (or, for a module

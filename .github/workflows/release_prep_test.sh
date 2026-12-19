@@ -658,5 +658,72 @@ want_exit 0
 grep -qF -- "URL https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v0.28.9/rules_dart-v0.28.9.tar.gz" "$D/curl.stdin" || fail "no token for this repository's asset"
 finish_case
 
+# Case 15: release_prep.sh updates examples/*/MODULE.bazel with the new
+# release version, URL, SRI integrity, and strip_prefix.
+add_example_modules() {
+  local repo="$1"
+  mkdir -p "$repo/examples/dart_server" "$repo/examples/flutter_app"
+  cat >"$repo/examples/dart_server/MODULE.bazel" <<'MOD'
+module(name = "dart_server_example")
+bazel_dep(name = "ai_rules_dart", version = "0.28.9", repo_name = "rules_dart")
+archive_override(
+    module_name = "ai_rules_dart",
+    integrity = "sha256-olddart=",
+    strip_prefix = "rules_dart-0.28.9",
+    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v0.28.9/rules_dart-v0.28.9.tar.gz"],
+)
+MOD
+  cat >"$repo/examples/flutter_app/MODULE.bazel" <<'MOD'
+module(name = "flutter_app_example")
+bazel_dep(name = "ai_rules_flutter", version = "0.30.2", repo_name = "rules_flutter")
+bazel_dep(name = "ai_rules_dart", version = "0.28.9", repo_name = "rules_dart")
+archive_override(
+    module_name = "ai_rules_flutter",
+    integrity = "sha256-oldflutter=",
+    strip_prefix = "rules_flutter-0.30.2",
+    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_flutter-v0.30.2/rules_flutter-v0.30.2.tar.gz"],
+)
+archive_override(
+    module_name = "ai_rules_dart",
+    integrity = "sha256-olddart=",
+    strip_prefix = "rules_dart-0.28.9",
+    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v0.28.9/rules_dart-v0.28.9.tar.gz"],
+)
+MOD
+}
+
+start_case updates_example_modules_for_dart_release
+echo '[{"tag_name": "rules_dart-v0.28.9", "draft": false}]' >"$D/releases.json"
+add_example_modules "$D/repo"
+run_prep rules_dart-v0.29.0 GITHUB_REPOSITORY=SimpleSoftwareOrg/ai_rules_dart
+want_exit 0
+dart_sri="$(integrity_of "$D/out/rules_dart-v0.29.0.tar.gz")"
+for f in "$D/repo/examples/dart_server/MODULE.bazel" "$D/repo/examples/flutter_app/MODULE.bazel"; do
+  grep -qF 'bazel_dep(name = "ai_rules_dart", version = "0.29.0", repo_name = "rules_dart")' "$f" || fail "missing dart bazel_dep bump in $f"
+  grep -qF "integrity = \"$dart_sri\"" "$f" || fail "missing dart integrity in $f"
+  grep -qF 'strip_prefix = "rules_dart-0.29.0"' "$f" || fail "missing dart strip_prefix in $f"
+  grep -qF 'urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v0.29.0/rules_dart-v0.29.0.tar.gz"]' "$f" || fail "missing dart url in $f"
+done
+grep -qF 'bazel_dep(name = "ai_rules_flutter", version = "0.30.2", repo_name = "rules_flutter")' "$D/repo/examples/flutter_app/MODULE.bazel" ||
+  fail "ai_rules_flutter was unexpectedly modified"
+finish_case
+
+start_case updates_example_module_for_flutter_release
+echo '[]' >"$D/releases.json"
+echo "rules_flutter-v0.30.2" >"$D/base.ref"
+printf 'the rules_dart 0.28.9 archive\n' >"$D/dart_asset"
+printf '{"assets": [{"name": "rules_dart-v0.28.9.tar.gz", "digest": "sha256:%s"}]}\n' "$(sha256_of "$D/dart_asset")" >"$D/dart_release.json"
+add_example_modules "$D/repo"
+run_prep rules_flutter-v0.30.3 GITHUB_REPOSITORY=SimpleSoftwareOrg/ai_rules_dart
+want_exit 0
+flutter_sri="$(integrity_of "$D/out/rules_flutter-v0.30.3.tar.gz")"
+f="$D/repo/examples/flutter_app/MODULE.bazel"
+grep -qF 'bazel_dep(name = "ai_rules_flutter", version = "0.30.3", repo_name = "rules_flutter")' "$f" || fail "missing flutter bazel_dep bump"
+grep -qF "integrity = \"$flutter_sri\"" "$f" || fail "missing flutter integrity"
+grep -qF 'strip_prefix = "rules_flutter-0.30.3"' "$f" || fail "missing flutter strip_prefix"
+grep -qF 'urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_flutter-v0.30.3/rules_flutter-v0.30.3.tar.gz"]' "$f" || fail "missing flutter url"
+grep -qF 'bazel_dep(name = "ai_rules_dart", version = "0.28.9", repo_name = "rules_dart")' "$f" || fail "ai_rules_dart in flutter_app unexpectedly changed"
+finish_case
+
 echo "release_prep_test: $PASS passed, $FAILS failed"
 [ "$FAILS" -eq 0 ]

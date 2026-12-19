@@ -1,0 +1,36 @@
+"Example Dart HTTP server packaged as a multi-arch OCI container image."
+
+module(name = "dart_server_example")
+
+bazel_dep(name = "ai_rules_dart", version = "1.1.0", repo_name = "rules_dart")
+bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "rules_img", version = "0.3.28")
+
+archive_override(
+    module_name = "ai_rules_dart",
+    integrity = "sha256-ghgASPT3WY5YxMl3CobaNkSVKx8nat32CeAX2LlZfk0=",
+    strip_prefix = "rules_dart-1.1.0",
+    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v1.1.0/rules_dart-v1.1.0.tar.gz"],
+)
+
+dart = use_extension("@rules_dart//dart:extensions.bzl", "dart")
+use_repo(dart, "dart_toolchains")
+
+register_toolchains("@dart_toolchains//:all")
+
+pub = use_extension("@rules_dart//dart/pub:extensions.bzl", "pub")
+pub.from_lock(
+    name = "pub_deps",
+    lock = "//:pubspec.lock",
+)
+use_repo(pub, "pub_deps")
+
+pull = use_repo_rule("@rules_img//img:pull.bzl", "pull")
+
+pull(
+    name = "distroless_cc",
+    digest = "sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f",
+    registry = "gcr.io",
+    repository = "distroless/cc-debian12",
+    tag = "nonroot",
+)

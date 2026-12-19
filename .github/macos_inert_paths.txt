@@ -111,6 +111,7 @@ inert both .github/perf_gate_history_test.sh
 inert both .github/perf_gate_issue_test.sh
 inert both rules_dart/.github/scripts/ci_mem_report_test.sh
 inert both .github/workflow_permissions_test.py
+inert both examples/dart_server/*
 inert both .github/patches/apple-hooks-on.patch
 inert flutter .github/workflows/flutter-perf-*.yaml
 inert flutter rules_flutter/.github/scripts/with_resource_sampler.sh
@@ -230,6 +231,7 @@ inert flutter rules_flutter/e2e/run_home/*
 inert flutter rules_flutter/e2e/stock_dev_loop/*
 inert flutter rules_flutter/e2e/web_example/*
 inert flutter rules_flutter/e2e/windows_example/*
+inert flutter examples/flutter_app/*
 
 # The floor commit (RELEASING.md step 7): `floor set` rewrites the ai_rules_dart version in
 # rules_flutter/MODULE.bazel and the e2e workspaces' MODULE.bazel, and the floor table. The
