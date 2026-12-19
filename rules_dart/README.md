@@ -430,8 +430,10 @@ In Flutter-only workspaces whose apps compile with Flutter's own module
 compiler and never consume `dart_library`'s eager VM modules (`bazel build
 //lib:lib`), you can also set `common --@rules_dart//dart:library_vm_modules=false`
 in `.bazelrc` to skip registering VM module actions and `DartKernelInfo` on
-`dart_library` targets (pure-Dart `dart_binary` and `dart_test` targets still
-compile needed VM modules on demand through `dart_kernel_module_aspect`).
+`dart_library` targets. `dart_binary` and `dart_test` targets still compile
+the modules they need, on demand: each library's module once, however many
+executables reach it, and with the same unused-inputs pruning of rebuilds as
+by default.
 
 A `dart_test` compiles its closure with `dart.vm.product = false`, as `dart
 test` runs on the non-product VM. By default it does so by moving its whole
