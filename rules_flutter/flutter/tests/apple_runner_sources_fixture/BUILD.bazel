@@ -54,6 +54,10 @@ runner_objc_support_action_test(
     ],
     expected_output_basename = "GeneratedPluginRegistrant.h",
     target_under_test = ":__ios_discovered_runner_objc_support",
+    unexpected_input_basenames = [
+        "GeneratedPluginRegistrant.h",
+        "GeneratedPluginRegistrant.m",
+    ],
 )
 
 runner_objc_support_action_test(

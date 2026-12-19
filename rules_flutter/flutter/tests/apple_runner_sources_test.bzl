@@ -60,14 +60,28 @@ def _plan_respects_custom_bridging_and_registrant_impl(ctx):
         runner_dir = "ios/Runner",
         package_name = "app",
         swift_files = ["ios/Runner/AppDelegate.swift"],
-        objc_files = ["ios/Runner/Helper.m"],
-        header_files = ["ios/Runner/Runner-Bridging-Header.h"],
+        objc_files = ["ios/Runner/Helper.m", "ios/Runner/GeneratedPluginRegistrant.m"],
+        header_files = ["ios/Runner/Runner-Bridging-Header.h", "ios/Runner/GeneratedPluginRegistrant.h"],
         swift_copts = ["-import-objc-header", "app/Custom-Bridging.h"],
         generated_registrant = False,
     )
     asserts.equals(env, [], plan.bridging_copts)
     asserts.false(env, plan.emit_registrant_header)
     asserts.true(env, plan.has_objc_target)
+    asserts.equals(env, ["ios/Runner/Helper.m"], plan.objc_srcs)
+    asserts.equals(env, ["ios/Runner/Runner-Bridging-Header.h"], plan.hdrs)
+    asserts.true(env, "ios/Runner/GeneratedPluginRegistrant.m" in plan.all_files)
+    asserts.true(env, "ios/Runner/GeneratedPluginRegistrant.h" in plan.all_files)
+
+    eq_plan = plan_apple_runner_sources(
+        runner_dir = "ios/Runner",
+        package_name = "app",
+        swift_files = ["ios/Runner/AppDelegate.swift"],
+        objc_files = [],
+        header_files = ["ios/Runner/Runner-Bridging-Header.h"],
+        swift_copts = ["-import-objc-header=app/Custom-Bridging.h"],
+    )
+    asserts.equals(env, [], eq_plan.bridging_copts)
     return unittest.end(env)
 
 def _plan_swift_only_impl(ctx):
@@ -115,6 +129,12 @@ def _runner_objc_support_action_test_impl(ctx):
             expected in input_names,
             "Missing input %s in %s" % (expected, input_names),
         )
+    for unexpected in ctx.attr.unexpected_input_basenames:
+        asserts.false(
+            env,
+            unexpected in input_names,
+            "Unexpected input %s in %s" % (unexpected, input_names),
+        )
     out_names = [f.basename for f in action.outputs.to_list()]
     asserts.equals(env, [ctx.attr.expected_output_basename], out_names)
     cmd = " ".join(action.argv)
@@ -126,6 +146,7 @@ runner_objc_support_action_test = analysistest.make(
     attrs = {
         "expected_input_basenames": attr.string_list(mandatory = True),
         "expected_output_basename": attr.string(mandatory = True),
+        "unexpected_input_basenames": attr.string_list(default = []),
     },
 )
 
@@ -170,6 +191,11 @@ def declare_fixture_wiring_test(name):
             ":ios/Runner/Bridge/Math.c",
         ]:
             errs.append("unexpected ios objc_srcs: %s" % objc_srcs)
+        objc_hdrs = sorted([str(h) for h in ios_objc.get("hdrs", [])])
+        if ":ios/Runner/GeneratedPluginRegistrant.h" in objc_hdrs:
+            errs.append("stock GeneratedPluginRegistrant.h must be excluded from __ios_discovered_runner_objc hdrs: %s" % objc_hdrs)
+        if ":ios/Runner/GeneratedPluginRegistrant.m" in objc_srcs:
+            errs.append("stock GeneratedPluginRegistrant.m must be excluded from __ios_discovered_runner_objc srcs: %s" % objc_srcs)
         if ios_objc.get("enable_modules") != True:
             errs.append("expected enable_modules=True on __ios_discovered_runner_objc")
         if "-layering_check" not in (ios_objc.get("features") or []):

@@ -48,6 +48,7 @@ cat <<'EOF' > "$out"
 """ + stub_content + "EOF\n",
             mnemonic = "AppleRunnerObjcCheck",
             progress_message = "Checking Runner Objective-C imports for %{label}",
+            toolchain = None,
         )
     return [DefaultInfo(files = depset([out_file]))]
 
@@ -80,7 +81,8 @@ def plan_apple_runner_sources(
         objc_files,
         header_files,
         swift_copts = [],
-        generated_registrant = True):
+        generated_registrant = True,
+        extra_used_files = []):
     """Pure planner mapping discovered Runner files to Swift/ObjC compile inputs.
 
     Args:
@@ -91,6 +93,8 @@ def plan_apple_runner_sources(
         header_files: Discovered `.h` paths relative to the package.
         swift_copts: Caller-supplied `swift_copts` (list or `select()`).
         generated_registrant: Whether the macro generates the Swift registrant.
+        extra_used_files: Extra discovered runner files kept in `all_files` (for
+            `runner_resources`) without compiling them in `__<name>_runner_objc`.
 
     Returns:
         Struct describing `swift_srcs`, `objc_srcs`, `hdrs`, `bridging_header`,
@@ -103,9 +107,18 @@ def plan_apple_runner_sources(
             "Run 'flutter create --platforms=%s .' to generate runner files." % platform,
         )
 
+    registrant_paths = {
+        runner_dir + "/GeneratedPluginRegistrant.m": True,
+        runner_dir + "/GeneratedPluginRegistrant.h": True,
+    }
+    filtered_registrants = [
+        f
+        for f in objc_files + header_files
+        if f in registrant_paths
+    ]
     sorted_swift = sorted(swift_files)
-    sorted_objc = sorted(objc_files)
-    sorted_hdrs = sorted(header_files)
+    sorted_objc = sorted([f for f in objc_files if f not in registrant_paths])
+    sorted_hdrs = sorted([f for f in header_files if f not in registrant_paths])
 
     bridging_headers = [h for h in sorted_hdrs if h.rsplit("/", 1)[-1] == _RUNNER_BRIDGING_HEADER]
     if len(bridging_headers) > 1:
@@ -115,11 +128,20 @@ def plan_apple_runner_sources(
         )
     bridging_header = bridging_headers[0] if bridging_headers else None
 
-    has_custom_bridging_flag = type(swift_copts) == "list" and "-import-objc-header" in swift_copts
+    has_custom_bridging_flag = type(swift_copts) == "list" and bool([
+        c
+        for c in swift_copts
+        if c == "-import-objc-header" or c.startswith("-import-objc-header=")
+    ])
     bridging_copts = []
     if bridging_header != None and not has_custom_bridging_flag:
         pkg_prefix = (package_name + "/") if package_name else ""
         bridging_copts = ["-import-objc-header", pkg_prefix + bridging_header]
+
+    all_used = {
+        f: True
+        for f in sorted_swift + sorted_objc + sorted_hdrs + filtered_registrants + extra_used_files
+    }
 
     return struct(
         swift_srcs = sorted_swift,
@@ -129,7 +151,7 @@ def plan_apple_runner_sources(
         has_objc_target = bool(sorted_objc or sorted_hdrs),
         emit_registrant_header = generated_registrant,
         bridging_copts = bridging_copts,
-        all_files = sorted(sorted_swift + sorted_objc + sorted_hdrs),
+        all_files = sorted(all_used.keys()),
     )
 
 def discover_apple_runner_sources(runner_dir, srcs, swift_copts = [], generated_registrant = True):
@@ -163,9 +185,17 @@ def discover_apple_runner_sources(runner_dir, srcs, swift_copts = [], generated_
             all_files = [],
         )
 
+    dot_exclude = [
+        runner_dir + "/**/.*",
+        runner_dir + "/**/.*/**",
+    ]
+    registrant_files = [
+        runner_dir + "/GeneratedPluginRegistrant.m",
+        runner_dir + "/GeneratedPluginRegistrant.h",
+    ]
     swift_files = native.glob(
         [runner_dir + "/**/*.swift"],
-        exclude = [runner_dir + "/**/.*"],
+        exclude = dot_exclude,
         allow_empty = True,
     )
     objc_files = native.glob(
@@ -174,12 +204,16 @@ def discover_apple_runner_sources(runner_dir, srcs, swift_copts = [], generated_
             runner_dir + "/**/*.mm",
             runner_dir + "/**/*.c",
         ],
-        exclude = [runner_dir + "/**/.*"],
+        exclude = dot_exclude + registrant_files,
         allow_empty = True,
     )
     header_files = native.glob(
         [runner_dir + "/**/*.h"],
-        exclude = [runner_dir + "/**/.*"],
+        exclude = dot_exclude + registrant_files,
+        allow_empty = True,
+    )
+    present_registrants = native.glob(
+        registrant_files,
         allow_empty = True,
     )
     return plan_apple_runner_sources(
@@ -190,6 +224,7 @@ def discover_apple_runner_sources(runner_dir, srcs, swift_copts = [], generated_
         header_files = header_files,
         swift_copts = swift_copts,
         generated_registrant = generated_registrant,
+        extra_used_files = present_registrants,
     )
 
 def emit_apple_runner_objc(name, runner_dir, discovered, deps, internal_tags):
