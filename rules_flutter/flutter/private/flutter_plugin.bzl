@@ -388,6 +388,29 @@ def _plugin_dart_infos(ctx, package_name, lib_root):
         ),
     ]
 
+def _pkg_relative_path(manifest_file, label):
+    """Returns `manifest_file`'s path relative to `label`'s package when inside it."""
+    sp = manifest_file.short_path
+    if sp.startswith("../"):
+        parts = sp.split("/", 2)
+        sp = parts[2] if len(parts) == 3 else sp
+    if label.package and sp.startswith(label.package + "/"):
+        return sp[len(label.package) + 1:]
+    return sp
+
+def _privacy_bundle_name_for_file(manifest_file, bundle_map, label, package_name):
+    """Resolves the bundle base name for `manifest_file` from `apple_privacy_bundles` or defaults."""
+    rel = _pkg_relative_path(manifest_file, label)
+    if rel in bundle_map:
+        return bundle_map[rel]
+    owner = getattr(manifest_file, "owner", None)
+    if owner and owner.package == label.package and owner.workspace_name == label.workspace_name:
+        if owner.name in bundle_map:
+            return bundle_map[owner.name]
+    if manifest_file.short_path in bundle_map:
+        return bundle_map[manifest_file.short_path]
+    return package_name + "_privacy"
+
 def _plugin_flutter_info(ctx, plugin, extra):
     """The `FlutterInfo` provider aggregating every channel the plugin adds to."""
     return flutter_info(
@@ -395,6 +418,7 @@ def _plugin_flutter_info(ctx, plugin, extra):
         plugins = [plugin],
         asset_channels = flutter_asset_channels(
             apple_privacy_manifests = extra.privacy,
+            apple_privacy_bundles = extra.privacy_bundles,
         ),
         plugin_libraries = flutter_plugin_libraries(
             apple_plugin_libraries = extra.apple,
@@ -442,6 +466,19 @@ def _flutter_plugin_impl(ctx):
     extra_data_assets = _extra_data_assets(ctx)
 
     extra_apple_privacy_manifests = list(ctx.files.apple_privacy_files)
+    extra_apple_privacy_bundles = [
+        struct(
+            package = package_name,
+            bundle_name = _privacy_bundle_name_for_file(
+                manifest_file,
+                ctx.attr.apple_privacy_bundles,
+                ctx.label,
+                package_name,
+            ),
+            file = manifest_file,
+        )
+        for manifest_file in extra_apple_privacy_manifests
+    ]
 
     # `resources` names the non-Dart remainder of `lib/`; a Dart source there
     # is a mis-filed `srcs` entry, and identical paths with identical
@@ -457,6 +494,7 @@ def _flutter_plugin_impl(ctx):
         linux = extra_linux_plugin_libraries,
         windows = extra_windows_plugin_libraries,
         privacy = extra_apple_privacy_manifests,
+        privacy_bundles = extra_apple_privacy_bundles,
         data_assets = extra_data_assets,
     )
     return _plugin_dart_infos(ctx, package_name, lib_root) + [_plugin_flutter_info(ctx, plugin, extra), env_keys_info(ctx, ctx.attr.deps)]
@@ -581,8 +619,12 @@ flutter_plugin = rule(
             cfg = native_defines_reset,
         ),
         "apple_privacy_files": attr.label_list(
-            doc = "`PrivacyInfo.xcprivacy` files this plugin contributes to the iOS / macOS app bundle. Apple requires every framework to ship a privacy manifest since iOS 17.4 / macOS 14.4; the App Store submission validator walks the bundle and aggregates them. Propagated through `FlutterInfo.apple_privacy_manifests` and threaded into the platform application bundle's `Resources/<pkg>/PrivacyInfo.xcprivacy` slot. Auto-detected by `flutter_pub_package` from both layouts pub plugins use (`Sources/<pkg>/PrivacyInfo.xcprivacy` and `Sources/<pkg>/Resources/PrivacyInfo.xcprivacy`).",
+            doc = "`PrivacyInfo.xcprivacy` files this plugin contributes to the iOS / macOS app bundle. Apple requires every framework to ship a privacy manifest since iOS 17.4 / macOS 14.4; the App Store submission validator walks the bundle and aggregates them. Propagated through `FlutterInfo.apple_privacy_manifests` / `FlutterInfo.apple_privacy_bundles` and packaged in `<bundle>.bundle/{PrivacyInfo.xcprivacy,Info.plist}` inside the platform application bundle. Auto-detected by `flutter_pub_package` from both layouts pub plugins use (`Sources/<pkg>/PrivacyInfo.xcprivacy` and `Sources/<pkg>/Resources/PrivacyInfo.xcprivacy`) as well as podspec `resources` / `resource_bundles`.",
             allow_files = [".xcprivacy"],
+        ),
+        "apple_privacy_bundles": attr.string_dict(
+            doc = "Optional mapping from package-relative manifest path to the CocoaPods resource bundle name (without `.bundle`, e.g. from podspec `s.resource_bundles`). Entries omitted from this dict default to `<package_name>_privacy`.",
+            default = {},
         ),
     } | READ_ENV_ATTRS | BUILD_HOOK_ATTRS,
     # The Dart exec tools are the build hook's.

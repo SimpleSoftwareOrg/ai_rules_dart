@@ -289,8 +289,48 @@ def plugin_desktop_libs_arg(name, src_dir, platform, active = False):
         model_branch = _MODEL_BRANCH,
     )
 
-def plugin_privacy_files_arg(apple_macos_privacy_manifests, apple_ios_privacy_manifests):
-    """The `apple_privacy_files` select splitting manifests per platform.
+def _privacy_bundle_dict_lines(bundle_map, manifests):
+    """Formats sorted `manifest: bundle_name` lines for one platform branch."""
+    manifest_set = {m: True for m in manifests} if manifests != None else None
+    lines = []
+    for path in sorted(bundle_map.keys()):
+        if manifest_set != None and path not in manifest_set:
+            continue
+        lines.append(
+            "            " + starlark_string_literal(path) + ": " +
+            starlark_string_literal(bundle_map[path]) + ",",
+        )
+    return "\n".join(lines)
+
+def _privacy_bundles_select_arg(
+        apple_macos_privacy_bundles,
+        apple_ios_privacy_bundles,
+        macos_manifests,
+        ios_manifests):
+    """Renders `apple_privacy_bundles = select(...)`, or empty when all entries default."""
+    macos_lines = _privacy_bundle_dict_lines(apple_macos_privacy_bundles or {}, macos_manifests)
+    ios_lines = _privacy_bundle_dict_lines(apple_ios_privacy_bundles or {}, ios_manifests)
+    if not (macos_lines or ios_lines):
+        return ""
+    macos_block = "{\n%s\n        }" % macos_lines if macos_lines else "{}"
+    ios_block = "{\n%s\n        }" % ios_lines if ios_lines else "{}"
+    return """    apple_privacy_bundles = select({{
+        "@platforms//os:macos": {macos_block},
+        "@platforms//os:ios": {ios_block},
+{model_branch}        "//conditions:default": {{}},
+    }}),
+""".format(
+        macos_block = macos_block,
+        ios_block = ios_block,
+        model_branch = _MODEL_BRANCH.replace("[]", "{}"),
+    )
+
+def plugin_privacy_files_arg(
+        apple_macos_privacy_manifests,
+        apple_ios_privacy_manifests,
+        apple_macos_privacy_bundles = {},
+        apple_ios_privacy_bundles = {}):
+    """The `apple_privacy_files` (and optional `apple_privacy_bundles`) selects.
 
     Split per-platform via select() so the macOS bundle never picks up
     iOS-only manifests (and vice versa) — different platforms can declare
@@ -300,9 +340,12 @@ def plugin_privacy_files_arg(apple_macos_privacy_manifests, apple_ios_privacy_ma
     Args:
         apple_macos_privacy_manifests: macOS privacy manifest paths.
         apple_ios_privacy_manifests: iOS privacy manifest paths.
+        apple_macos_privacy_bundles: Optional `{path: bundle_name}` from macOS podspec `resource_bundles`.
+        apple_ios_privacy_bundles: Optional `{path: bundle_name}` from iOS podspec `resource_bundles`.
 
     Returns:
-        The rendered `apple_privacy_files` select, or empty when none.
+        The rendered `apple_privacy_files` (plus `apple_privacy_bundles` when
+        non-empty) select, or empty when none.
     """
     if not (apple_macos_privacy_manifests or apple_ios_privacy_manifests):
         return ""
@@ -311,7 +354,7 @@ def plugin_privacy_files_arg(apple_macos_privacy_manifests, apple_ios_privacy_ma
     # fixed file name; each renders through the escaping helper.
     macos_lines = "\n".join(["            " + starlark_string_literal(p) + "," for p in apple_macos_privacy_manifests])
     ios_lines = "\n".join(["            " + starlark_string_literal(p) + "," for p in apple_ios_privacy_manifests])
-    return """    apple_privacy_files = select({{
+    files_arg = """    apple_privacy_files = select({{
         "@platforms//os:macos": [
 {macos_lines}
         ],
@@ -325,6 +368,13 @@ def plugin_privacy_files_arg(apple_macos_privacy_manifests, apple_ios_privacy_ma
         ios_lines = ios_lines,
         model_branch = _MODEL_BRANCH,
     )
+    bundles_arg = _privacy_bundles_select_arg(
+        apple_macos_privacy_bundles,
+        apple_ios_privacy_bundles,
+        apple_macos_privacy_manifests,
+        apple_ios_privacy_manifests,
+    )
+    return files_arg + bundles_arg
 
 def detect_apple_plugin_sources(ctx, package_name, plugin_block):
     """Detects Apple sources per platform when pluginClass is set.
@@ -391,6 +441,8 @@ def detect_apple_plugin_sources(ctx, package_name, plugin_block):
         ios_includes = apple_ios_include_dirs,
         macos_manifests = podspecs.macos_manifests,
         ios_manifests = podspecs.ios_manifests,
+        macos_privacy_bundles = podspecs.macos_podspec.privacy_bundles if podspecs.macos_podspec and hasattr(podspecs.macos_podspec, "privacy_bundles") else {},
+        ios_privacy_bundles = podspecs.ios_podspec.privacy_bundles if podspecs.ios_podspec and hasattr(podspecs.ios_podspec, "privacy_bundles") else {},
         macos_podspec = podspecs.macos_podspec,
         ios_podspec = podspecs.ios_podspec,
         # A podspec the reader refuses refuses its platform where an Apple

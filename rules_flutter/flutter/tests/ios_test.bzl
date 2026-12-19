@@ -4,7 +4,7 @@ load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_apple//apple:ios.bzl", "ios_framework")
-load("@rules_apple//apple:providers.bzl", "AppleFrameworkImportInfo")
+load("@rules_apple//apple:providers.bzl", "AppleFrameworkImportInfo", "AppleResourceInfo")
 load("@rules_apple//apple:versioning.bzl", "apple_bundle_version")
 load("@rules_apple//apple:xcarchive.bzl", "xcarchive")
 
@@ -1596,7 +1596,8 @@ def ios_test_suite(name):
         _signing_tests(name) +
         _registrant_seam_tests(name) +
         _ios_min_os_comparison_tests(name) +
-        _dsym_tests(name)
+        _dsym_tests(name) +
+        _ios_privacy_manifest_bundling_tests(name)
     )
     native.test_suite(
         name = name,
@@ -2088,6 +2089,164 @@ def _registrant_tests(name):
         name + "_reg_excluded_groups",
         name + "_reg_typo_fails",
         name + "_excl_app_registrant_groups",
+    ]
+
+def _ios_privacy_bundles_target_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    tut = analysistest.target_under_test(env)
+
+    # Empty DefaultInfo.files prevents ios_application.resources from flattening
+    # plugin manifests to the bundle root.
+    asserts.equals(env, [], tut[DefaultInfo].files.to_list())
+    asserts.true(env, AppleResourceInfo in tut, "expected AppleResourceInfo on %s" % tut.label)
+
+    by_bundle = {}
+    for parent, _swift_module, files_depset in tut[AppleResourceInfo].unprocessed:
+        by_bundle.setdefault(parent, []).extend([f.basename for f in files_depset.to_list()])
+
+    asserts.equals(
+        env,
+        [
+            "CustomCameraPrivacy.bundle",
+            "plugin_a_privacy.bundle",
+            "plugin_a_privacy_2.bundle",
+        ],
+        sorted(by_bundle.keys()),
+    )
+    for bundle_dir, basenames in by_bundle.items():
+        asserts.equals(
+            env,
+            ["Info.plist", "PrivacyInfo.xcprivacy"],
+            sorted(basenames),
+            "unexpected files inside %s" % bundle_dir,
+        )
+
+    plist_writes = [a for a in analysistest.target_actions(env) if a.mnemonic == "FileWrite"]
+    asserts.equals(env, 3, len(plist_writes))
+    for action in plist_writes:
+        content = getattr(action, "content", "")
+        if content:
+            asserts.true(env, "<key>CFBundlePackageType</key>\n\t<string>BNDL</string>" in content, content)
+            asserts.false(env, "CFBundleExecutable" in content, content)
+    return analysistest.end(env)
+
+_ios_privacy_bundles_target_test = analysistest.make(
+    _ios_privacy_bundles_target_test_impl,
+    config_settings = {
+        "//command_line_option:compilation_mode": "opt",
+        "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:macos_arm64"))],
+        "//command_line_option:ios_multi_cpus": ["arm64"],
+        "//command_line_option:platforms": str(Label("//flutter/platforms:ios_arm64")),
+        "//command_line_option:xcode_version_config": str(Label("//flutter/tests:ios_test_fake_xcode_config")),
+        str(Label("//flutter:profile")): False,
+    },
+)
+
+def _ios_app_keeps_root_and_plugin_bundles_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    actions = analysistest.target_actions(env)
+    input_short_paths = {}
+    for action in actions:
+        for f in action.inputs.to_list():
+            input_short_paths[f.short_path] = True
+
+    paths = sorted(input_short_paths.keys())
+    asserts.true(
+        env,
+        any([p.endswith("/PrivacyInfo.xcprivacy") and ".bundle/" not in p for p in paths]),
+        "expected app root PrivacyInfo.xcprivacy among ios_application inputs: %s" % paths,
+    )
+    for bundle_dir in ("CustomCameraPrivacy.bundle", "plugin_a_privacy.bundle", "plugin_a_privacy_2.bundle"):
+        asserts.true(
+            env,
+            any([p.endswith("/%s/PrivacyInfo.xcprivacy" % bundle_dir) for p in paths]),
+            "missing %s/PrivacyInfo.xcprivacy among ios_application inputs: %s" % (bundle_dir, paths),
+        )
+        asserts.true(
+            env,
+            any([p.endswith("/%s/Info.plist" % bundle_dir) for p in paths]),
+            "missing %s/Info.plist among ios_application inputs: %s" % (bundle_dir, paths),
+        )
+    return analysistest.end(env)
+
+_ios_app_keeps_root_and_plugin_bundles_test = analysistest.make(
+    _ios_app_keeps_root_and_plugin_bundles_test_impl,
+    config_settings = {
+        "//command_line_option:compilation_mode": "opt",
+        "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:macos_arm64"))],
+        "//command_line_option:ios_multi_cpus": ["arm64"],
+        "//command_line_option:platforms": str(Label("//flutter/platforms:ios_arm64")),
+        "//command_line_option:xcode_version_config": str(Label("//flutter/tests:ios_test_fake_xcode_config")),
+        str(Label("//flutter:profile")): False,
+    },
+)
+
+def _ios_privacy_manifest_bundling_tests(name):
+    write_file(
+        name = name + "_privacy_profile",
+        out = name + "_privacy.mobileprovision",
+        content = ["placeholder"],
+        tags = ["manual"],
+    )
+    m_root = name + "_runner_privacy/PrivacyInfo.xcprivacy"
+    m_own = name + "_plugin_a_own/PrivacyInfo.xcprivacy"
+    m_vendored = name + "_plugin_a_vendored/PrivacyInfo.xcprivacy"
+    m_named = name + "_plugin_b_named/PrivacyInfo.xcprivacy"
+    for suffix, out_path in [
+        ("_root_privacy", m_root),
+        ("_own_privacy", m_own),
+        ("_vendored_privacy", m_vendored),
+        ("_named_privacy", m_named),
+    ]:
+        write_file(
+            name = name + suffix,
+            out = out_path,
+            content = ["<plist/>"],
+            tags = ["manual"],
+        )
+
+    fake_application(
+        name = name + "_privacy_app_info",
+        debug = False,
+        apple_privacy_manifests = [
+            ":" + name + "_own_privacy",
+            ":" + name + "_vendored_privacy",
+            ":" + name + "_named_privacy",
+        ],
+        apple_privacy_bundles = {
+            m_own: "plugin_a:plugin_a_privacy",
+            m_vendored: "plugin_a:plugin_a_privacy",
+            m_named: "plugin_b:CustomCameraPrivacy",
+        },
+        tags = ["manual"],
+    )
+    app_name = name + "_privacy_ios_app"
+    flutter_ios_app(
+        name = app_name,
+        application = ":" + name + "_privacy_app_info",
+        bundle_id = "com.example.privacy.ios",
+        srcs = [
+            "@rules_flutter//flutter/private/runners/ios:AppDelegate.swift",
+            "@rules_flutter//flutter/private/runners/ios:SceneDelegate.swift",
+        ],
+        info_plist = "@rules_flutter//flutter/private/runners/ios:Info.plist",
+        provisioning_profile = ":" + name + "_privacy_profile",
+        runner_resources = [":" + name + "_root_privacy"],
+        entitlements = False,
+        app_icons = [],
+        tags = ["manual"],
+    )
+    _ios_privacy_bundles_target_test(
+        name = name + "_privacy_bundles_target",
+        target_under_test = ":__%s_privacy_manifests" % app_name,
+    )
+    _ios_app_keeps_root_and_plugin_bundles_test(
+        name = name + "_privacy_ios_app_inputs",
+        target_under_test = ":" + app_name,
+    )
+    return [
+        name + "_privacy_bundles_target",
+        name + "_privacy_ios_app_inputs",
     ]
 
 def ios_apple_plugin_test_suite(name):

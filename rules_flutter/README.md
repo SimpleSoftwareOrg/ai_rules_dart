@@ -1014,7 +1014,7 @@ flutter_ios_app(
 | `swift_copts` | Extra flags for the runner's `swift_library`, appended after the flags the macro sets itself. See [iOS plugin registrant](#ios-plugin-registrant). |
 | `additional_deps` | Labels appended to the final bundle's `deps`, after the runner, `App.framework` and the native frameworks, so a library that implements the app's own registrant is linked into the app. Not added to the runner; `runner_deps` does that. See [iOS plugin registrant](#ios-plugin-registrant). |
 
-`rules_apple`'s `ios_application` handles the transition to iOS arm64.
+`rules_apple`'s `ios_application` handles the transition to iOS arm64. Without a SwiftPM resource bundle model, each plugin's `PrivacyInfo.xcprivacy` is packaged in its own `<plugin>_privacy.bundle` (or its podspec `resource_bundles` name) alongside a minimal `Info.plist` (`CFBundlePackageType = BNDL`) on both iOS and macOS, leaving the app's root `PrivacyInfo.xcprivacy` untouched.
 
 <details>
 <summary>Composable rules</summary>
@@ -1423,7 +1423,7 @@ One `flutter create` quirk is handled for you on macOS. Its `Info.plist` declare
 Xcode copies every file of the Runner target into the app. Besides code, plists and the asset catalog, these are usually the translated texts, the app's privacy manifest and the Firebase file. `flutter_ios_app` and `flutter_macos_app` take them from `ios/Runner` or `macos/Runner` without reading the Xcode project:
 
 - `<lang>.lproj/*.strings` and `<lang>.lproj/*.stringsdict` stay in their `<lang>.lproj` folder. `*.xcstrings` string catalogs are compiled into those folders.
-- `PrivacyInfo.xcprivacy` goes to the root of the app (macOS: `Contents/Resources`). Plugin privacy manifests are renamed on the way in, so the two don't collide.
+- `PrivacyInfo.xcprivacy` goes to the root of the app (macOS: `Contents/Resources`). Plugin privacy manifests are packaged inside `<plugin>_privacy.bundle` (or the podspec `resource_bundles` name) with a minimal `Info.plist`, so the two don't collide.
 - `GoogleService-Info.plist` goes to the same place.
 
 Other files in a `*.lproj` folder, such as a localized storyboard, are not bundled, and the build prints a warning that names them. So are files in other sub folders of the Runner (`Sounds/ding.caf`, `Config/prod.json`); the asset catalog, an `AppIcon.icon` folder and `.xcconfig` build settings are left alone. A Swift or Objective-C file in a sub folder gets a warning too: only the Runner's top-level `*.swift` files are compiled unless you pass `srcs`. Other files of the Runner (sounds, config) still go in `resources`, which ends their warning.
@@ -2884,6 +2884,7 @@ A Flutter workspace's Dart toolchain is the Dart SDK bundled with its Flutter re
 | `bundled_code_assets` | `struct` | `struct(directory, libraries)` on every platform: a directory of build-hook libraries (Android, Linux, Windows, macOS, iOS), and on iOS also libraries by name (`dart_code_asset`). Default `struct(directory = None, libraries = [])`. |
 | `bundled_data_assets` | `depset[FlutterDataAssetInfo]` | Native Assets `DataAsset`s, bundled under `flutter_assets/packages/<package>/<name>`. |
 | `apple_privacy_manifests` | `depset[File]` | The plugins' `PrivacyInfo.xcprivacy` files. |
+| `apple_privacy_bundles` | `depset[struct]` | Bundle metadata (`package`, `bundle_name`, `file`) for plugin privacy manifests. |
 | `plugins` | `list[struct]` | The plugins of the closure, with `name` and `platforms`. |
 | `minimum_os_version` | `str` or `None` | Explicit minimum Apple OS deployment target passed to `flutter_application`, or `None` when unset. Default `None`. |
 | `apple_plugin_libraries`, `linux_plugin_libraries`, `windows_plugin_libraries` | `depset[struct]` | Unstable: only the rules' own macros read them. |

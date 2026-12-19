@@ -191,6 +191,18 @@ def _apple_ios_privacy(apple):
         return apple.ios_privacy
     return []
 
+def _apple_macos_privacy_bundles(apple):
+    """Reads macOS `{manifest_path: bundle_name}` from `apple`."""
+    if apple and hasattr(apple, "macos_privacy_bundles") and apple.macos_privacy_bundles != None:
+        return apple.macos_privacy_bundles
+    return {}
+
+def _apple_ios_privacy_bundles(apple):
+    """Reads iOS `{manifest_path: bundle_name}` from `apple`."""
+    if apple and hasattr(apple, "ios_privacy_bundles") and apple.ios_privacy_bundles != None:
+        return apple.ios_privacy_bundles
+    return {}
+
 def _render_dart_member_content(package_name, language_version, version, plugin, assets = None):
     """Renders the `dart_package_member` block (and `test` runner when needed).
 
@@ -371,7 +383,12 @@ def make_scc_member_build_content(
     apple_libs_arg = plugin_apple_libs_arg(package_name, macos_srcs, ios_srcs)
     linux_libs_arg = plugin_desktop_libs_arg(package_name, linux_src, "linux", active = linux_has_target)
     windows_libs_arg = plugin_desktop_libs_arg(package_name, windows_src, "windows", active = windows_has_target)
-    privacy_arg = plugin_privacy_files_arg(_apple_macos_privacy(apple), _apple_ios_privacy(apple))
+    privacy_arg = plugin_privacy_files_arg(
+        _apple_macos_privacy(apple),
+        _apple_ios_privacy(apple),
+        apple_macos_privacy_bundles = _apple_macos_privacy_bundles(apple),
+        apple_ios_privacy_bundles = _apple_ios_privacy_bundles(apple),
+    )
     pub_attrs = _format_scc_pub_attrs(assets)
     is_plugin = bool(
         platforms_json or apple_libs_arg or linux_libs_arg or

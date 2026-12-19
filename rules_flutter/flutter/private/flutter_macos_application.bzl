@@ -29,6 +29,7 @@ load("@rules_apple//apple/internal:framework_import_support.bzl", "framework_imp
 load("@rules_apple//apple/internal:providers.bzl", "new_applebinaryinfo", "new_applebundleinfo")
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
 load("//flutter/private:apple_backend.bzl", "apple_backend_flag_attr", "apple_backend_flag_error")
+load("//flutter/private:apple_privacy_bundles.bzl", "plan_privacy_manifest_bundles")
 load("//flutter/private:constants.bzl", "MACOS_MINIMUM_OS_VERSION")
 load("//flutter/private:macos_one_cpu.bzl", "MACOS_ONE_CPU_ATTR")
 load("//flutter/private:validation.bzl", "warn_minimum_os_version_mismatch")
@@ -570,25 +571,56 @@ flutter_macos_native_libs = rule(
 # -- flutter_macos_privacy_manifests (xcprivacy bundling) ---------------------
 
 def _flutter_macos_privacy_manifests_impl(ctx):
-    """Exposes plugin `PrivacyInfo.xcprivacy` files for bundling.
+    """Bundles plugin `PrivacyInfo.xcprivacy` files in CocoaPods `.bundle` wrappers for macOS.
 
-    Apple requires every framework to ship a privacy manifest since
-    iOS 17.4 / macOS 14.4; the App Store submission validator walks the
-    bundle and aggregates them. The macos_application rule consumes this
-    as an `additional_contents` entry pointing at `Resources` so each
-    plugin's manifest lands at
-    `<App>.app/Contents/Resources/<pkg>/PrivacyInfo.xcprivacy`.
-
-    Files are namespaced by the originating plugin's pub package via the
-    on-disk path that `flutter_pub_package` lays them out at —
-    `<pkg>/PrivacyInfo.xcprivacy` — so distinct plugins' manifests don't
-    collide. rules_apple's `additional_contents` machinery places files
-    at their package-relative path under the destination directory, so
-    the plugin's auto-generated BUILD file stages the xcprivacy file in a
-    package-named subdirectory before exposing it via `apple_privacy_files`.
+    Stages each plugin manifest as
+    `<staged>/<name>.bundle/PrivacyInfo.xcprivacy` alongside an `Info.plist`
+    (`CFBundlePackageType` = `BNDL`). The macos_application rule consumes the
+    TreeArtifact under `additional_contents = {":...": "Resources"}`, placing
+    every `<name>.bundle/` directly under `<App>.app/Contents/Resources/`
+    without colliding with the app's own `Contents/Resources/PrivacyInfo.xcprivacy`.
     """
     app_info = ctx.attr.application[FlutterApplicationInfo]
-    return [DefaultInfo(files = app_info.apple_privacy_manifests)]
+    plan = plan_privacy_manifest_bundles(app_info, fallback_prefix = ctx.label.name)
+    if not plan:
+        return [DefaultInfo(files = depset())]
+
+    plist_outputs = []
+    args = ctx.actions.args()
+    staged = ctx.actions.declare_directory(ctx.label.name)
+    args.add(staged.path)
+
+    for entry in plan:
+        plist_out = ctx.actions.declare_file(
+            "%s_privacy_plists/%s/Info.plist" % (ctx.label.name, entry.dir_name),
+        )
+        ctx.actions.write(output = plist_out, content = entry.info_plist)
+        plist_outputs.append(plist_out)
+        args.add(entry.dir_name)
+        args.add(entry.file)
+        args.add(plist_out)
+
+    ctx.actions.run_shell(
+        inputs = depset(direct = [entry.file for entry in plan] + plist_outputs),
+        outputs = [staged],
+        arguments = [args],
+        command = "\n".join([
+            "set -euo pipefail",
+            'out="$1"',
+            "shift",
+            'mkdir -p "$out"',
+            'while [ "$#" -ge 3 ]; do',
+            '  dir="$1"; xcprivacy="$2"; plist="$3"; shift 3',
+            '  mkdir -p "$out/$dir"',
+            '  cp -L "$xcprivacy" "$out/$dir/PrivacyInfo.xcprivacy"',
+            '  cp -L "$plist" "$out/$dir/Info.plist"',
+            "done",
+        ]),
+        mnemonic = "FlutterMacOSPrivacyManifests",
+        progress_message = "Staging macOS plugin privacy bundles for %{label}",
+        toolchain = None,
+    )
+    return [DefaultInfo(files = depset([staged]))]
 
 flutter_macos_privacy_manifests = rule(
     implementation = _flutter_macos_privacy_manifests_impl,
