@@ -1691,6 +1691,25 @@ def firebase_perf_warning(app_path, project, variant):
         return None
     return "android_model: project %s: the Firebase Performance Gradle plugin is not run: network calls of Java and Kotlin code get no automatic traces; Dart traces are not affected" % app_path
 
+def debug_signing_note(app_label, variant, v, signing_mode):
+    """Returns a one-line build-time note when a non-debuggable variant uses the debug key in `auto` mode.
+
+    Args:
+      app_label: target label string of the `flutter_android_app` (for example `"//:app_release"`).
+      variant: variant name (for example `"release"`).
+      v: the variant entry of the pin.
+      signing_mode: `signing` attribute (`"auto"`, `"debug"`, or `"external"`).
+
+    Returns:
+      The one-line note, or None when no note applies.
+    """
+    if signing_mode != "auto" or v["debuggable"]:
+        return None
+    pin_signing = v.get("signing") or {}
+    if pin_signing.get("name") != "debug":
+        return None
+    return "android_model: %s: variant `%s` is signed with the debug key; a store will refuse it, set `signing = \"external\"`" % (app_label, variant)
+
 def _pinned_debug_key(name, signing, info, hub, r, visibility, tag_kw = {}):
     """The debug key of the pin's store, as a target of the app's package; None when it has none.
 
@@ -1726,6 +1745,7 @@ def android_model_app(
         aars = [],
         manifest_values = {},
         debug_key = None,
+        signing = "auto",
         page_size_check = None,
         visibility = None,
         tags = None):
@@ -1740,9 +1760,10 @@ def android_model_app(
     for a debug build `name` as split APKs (`base`, one per Gradle project, and the Dart payload, so
     that an edit rewrites only its own split); for other builds `name` is the APK. With
     `split_per_abi`, also one APK per ABI, `name_apk_<abi>`, as `flutter build apk --split-per-abi`
-    gives. A release whose signing configuration is not the debug one is built unsigned
-    (`name_apk` is then `<name>_apk-unsigned.apk`) and signed outside the build by
-    `bazel run :name_sign`, which reads the key from the environment: no secret enters an action.
+    gives. A release whose signing configuration is not the debug one (or any variant with
+    `signing = "external"`) is built unsigned (`name_apk` is then `<name>_apk-unsigned.apk`) and
+    signed outside the build by `bazel run :name_sign`, which reads the key from the environment: no
+    secret enters an action.
 
     Args:
       name: target name.
@@ -1778,6 +1799,13 @@ def android_model_app(
         `signingConfigs.debug`. When None: the key store the pin recorded for the `debug` signing
         configuration (as `name_debug_key`), else the key `--@rules_flutter//flutter:android_debug_key`
         names, by default the checked-in key of these rules (see "Debug key" in docs/android-model.md).
+      signing: how the APK and app bundle are signed: `"auto"` (default; debuggable variants and
+        variants whose Gradle signing configuration is `debug` are signed in the build with the
+        debug key, others are built unsigned with `name_sign` and `name_bundle_sign`; prints a
+        one-line note when a non-debuggable variant is signed with the debug key), `"debug"` (always
+        signed in the build with the debug key), or `"external"` (always built unsigned with
+        `name_sign` and `name_bundle_sign`, using schemes v1 to v3 from the pin or AGP defaults
+        when the pin has none).
       page_size_check: what a 64-bit native library that is not ready for devices with 16 KB memory
         pages is (a LOAD segment aligned to less than 16 KB, or a RELRO segment that ends inside a
         16 KB page with writable data after it): `warn` (one message that names each library and
@@ -1828,6 +1856,8 @@ def android_model_app(
     for lib in native_above_min_sdk:
         if "/" in lib or not lib.endswith(".so"):
             fail("flutter_android_app %s: native_above_min_sdk takes file names of libraries (`libvendor.so`), not `%s`" % (name, lib))
+    if signing not in ("auto", "debug", "external"):
+        fail("android_model: `signing` on `%s` is \"auto\", \"debug\" or \"external\", not %s" % (name, repr(signing)))
     app_path, p = _app_project(model)
     cmake_extra = [name + "_cmake"] if cmake_build else ()
     if variant not in p["variants"]:
@@ -2662,7 +2692,18 @@ def android_model_app(
             asset_srcs.append(hub + artifact_target(e[1]) + "_assets")
             if "aar/assets" not in asset_roots:
                 asset_roots.append("aar/assets")
-    rdf_zip_part(name = name + "_assets", srcs = asset_srcs, roots = asset_roots, trees = asset_trees, release = not debuggable, tool = hub + "tool", **t)
+    app_label = ("//" + native.package_name() if native.package_name() else "//") + ":" + name
+    signing_note = debug_signing_note(app_label, variant, v, signing)
+    rdf_zip_part(
+        name = name + "_assets",
+        srcs = asset_srcs,
+        roots = asset_roots,
+        trees = asset_trees,
+        release = not debuggable,
+        note = signing_note or "",
+        tool = hub + "tool",
+        **t
+    )
 
     # The marker file AGP puts in every APK.
     write_file(
@@ -2672,17 +2713,23 @@ def android_model_app(
         **t
     )
 
-    # Signing. A debug build, and a release whose signing configuration is the debug one (what the
-    # Flutter template writes), are signed here with the debug key. Any other release is left
-    # unsigned: its key is the user's and never enters an action.
-    signing = v.get("signing") or {}
-    sign_here = debuggable or signing.get("name") == "debug"
+    # Signing. In `auto` mode, a debuggable build and a variant whose signing configuration is the
+    # debug one (what the Flutter template writes) are signed here with the debug key; `debug`
+    # always uses the debug key; `external` always builds unsigned with `_sign` and `_bundle_sign`
+    # so the user's release key never enters an action.
+    pin_signing = v.get("signing") or {}
+    if signing == "debug":
+        sign_here = True
+    elif signing == "external":
+        sign_here = False
+    else:
+        sign_here = debuggable or pin_signing.get("name") == "debug"
 
     def flag(n):
-        return "" if signing.get(n) == None else str(bool(signing[n])).lower()
+        return "" if pin_signing.get(n) == None else str(bool(pin_signing[n])).lower()
 
     if sign_here and debug_key == None:
-        debug_key = _pinned_debug_key(name, signing, info, hub, r, visibility, t)
+        debug_key = _pinned_debug_key(name, pin_signing, info, hub, r, visibility, t)
     key_kwargs = {"debug_key": debug_key} if sign_here and debug_key != None else {}
 
     common = dict(
@@ -2991,10 +3038,13 @@ def android_model_app(
         # `bazel run :<name>_sign`: signs the APKs with the user's key, outside the build. The key
         # store and its passwords come from the environment of that run (or a key.properties file
         # that is not checked in), so they are in no action, no output of the build and no log.
-        sign_args = ["--app", native.package_name() or ".", "--min-sdk", str(min_sdk), "--config", signing.get("name") or "release"]
-        for n in ("v1", "v2", "v3"):
-            if signing.get(n) != None:
-                sign_args += ["--" + n, str(bool(signing[n])).lower()]
+        from_debug_fallback = signing == "external" and pin_signing.get("name") in (None, "debug")
+        sign_config = "release" if from_debug_fallback else (pin_signing.get("name") or "release")
+        sign_args = ["--app", native.package_name() or ".", "--min-sdk", str(min_sdk), "--config", sign_config]
+        if not from_debug_fallback:
+            for n in ("v1", "v2", "v3"):
+                if pin_signing.get(n) != None:
+                    sign_args += ["--" + n, str(bool(pin_signing[n])).lower()]
         apk_args = []
         for o in outputs:
             apk_args += ["--apk", "%s=$(rootpath :%s_apk%s)" % ("app%s-%s.apk" % (("-" + o.abis[0]) if o.suffix else "", _dashed(v)), name, o.suffix)]

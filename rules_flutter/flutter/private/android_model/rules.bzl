@@ -1250,6 +1250,9 @@ rdf_native_assets = rule(
 )
 
 def _rdf_zip_part_impl(ctx):
+    if ctx.attr.note:
+        # buildifier: disable=print
+        print(ctx.attr.note)
     out = ctx.actions.declare_file(ctx.label.name + ".zip")
     args = _tool_args(ctx, "zip")
     if ctx.attr.store:
@@ -1286,6 +1289,7 @@ rdf_zip_part = rule(
     implementation = _rdf_zip_part_impl,
     attrs = {
         "files": attr.label_keyed_string_dict(allow_files = True, doc = "File to its path in the APK; wins over the same path in a tree."),
+        "note": attr.string(doc = "Optional build-time note printed once when this target is analyzed."),
         "prefix": attr.string(default = "assets"),
         "release": attr.bool(doc = "Compress as a release build does."),
         "roots": attr.string_list(doc = "Package-relative directories of `srcs`; a file's name in the APK is `prefix` and its path under its root."),
