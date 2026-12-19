@@ -358,8 +358,8 @@ What it does, in order: reads the plugins of `.flutter-plugins-dependencies`; th
 It resolves Flutter's generated aggregate package
 (`ios/Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage`) with the app's `Package.resolved`
 (`ios/Runner.xcworkspace/xcshareddata/swiftpm/`, or `resolved =`), reads the graph with
-`show-dependencies`, then runs `dump-package` and `describe --type json` once per remote package, in
-parallel (`--jobs`, default 4), and `dump-package` for each plugin. The two outputs are merged as the
+`show-dependencies`, then runs `dump-package` and `describe --type json` once per remote package and
+per plugin, in parallel (`--jobs`, default 4; the packages first, then the plugins). The two outputs are merged as the
 table above says; targets, products and packages the plugins do not reach are left out; the sha256 of
 `<url>/archive/<revision>.tar.gz` is computed by the pin (`curl`).
 

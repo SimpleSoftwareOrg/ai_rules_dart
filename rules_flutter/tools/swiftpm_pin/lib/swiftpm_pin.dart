@@ -94,7 +94,11 @@ final ArgParser _parser = ArgParser()
         "The pin's cache (evaluated packages, SwiftPM's scratch); also SWIFTPM_PIN_CACHE_DIR. Default: a "
         'directory in the temporary directory.',
   )
-  ..addOption('jobs', help: 'Packages evaluated at once.', defaultsTo: '4')
+  ..addOption(
+    'jobs',
+    help: 'Packages and plugin manifests evaluated at once.',
+    defaultsTo: '4',
+  )
   ..addFlag('help', abbr: 'h', negatable: false);
 
 /// Runs the tool with [args]; returns the exit code. [environment] defaults to the process's.

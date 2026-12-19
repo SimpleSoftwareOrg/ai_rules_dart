@@ -350,75 +350,10 @@ void main() {
   test('a plugin that depends on another plugin by path is pinned', () async {
     // `firebase_messaging` depends on `firebase_core` by path: that package is the other plugin, an
     // app dependency of its own, and not one of the model's packages.
-    final data = Directory(p.join(f.root.path, 'data'))
-      ..createSync(recursive: true);
-    for (final File e in Directory(testdata()).listSync().whereType<File>()) {
-      e.copySync(p.join(data.path, p.basename(e.path)));
-    }
-    File(p.join(data.path, 'other_plugin.dump.json')).writeAsStringSync(
-      jsonEncode({
-        'name': 'other-plugin',
-        'toolsVersion': {'_version': '5.9.0'},
-        'targets': [
-          {
-            'name': 'other_plugin',
-            'type': 'regular',
-            'path': 'Sources/other_plugin',
-            'dependencies': [
-              {
-                'product': ['LibA', 'LibA', null, null],
-              },
-              {
-                'product': ['fake-plugin', 'fake-plugin', null, null],
-              },
-            ],
-            'settings': <Object?>[],
-            'resources': <Object?>[],
-          },
-        ],
-        'products': [
-          {
-            'name': 'other-plugin',
-            'targets': ['other_plugin'],
-            'type': {
-              'library': ['automatic'],
-            },
-          },
-        ],
-      }),
-    );
-    File(p.join(data.path, 'other_plugin.describe.json')).writeAsStringSync(
-      jsonEncode({
-        'name': 'other-plugin',
-        'tools_version': '5.9',
-        'path': '@CHECKOUT@',
-        'targets': [
-          {
-            'name': 'other_plugin',
-            'c99name': 'other_plugin',
-            'module_type': 'SwiftTarget',
-            'path': '@CHECKOUT@/Sources/other_plugin',
-            'sources': ['OtherPlugin.swift'],
-          },
-        ],
-      }),
-    );
-    final String other = p.join(f.root.path, 'app/other/ios/other_plugin');
-    Directory(other).createSync(recursive: true);
-    File(p.join(other, 'Package.swift')).writeAsStringSync(
-      '// swift-tools-version: 5.9\nimport PackageDescription\n',
-    );
-    final plugins = File(p.join(f.app, '.flutter-plugins-dependencies'));
-    final decoded =
-        jsonDecode(plugins.readAsStringSync()) as Map<String, Object?>;
-    ((decoded['plugins']! as Map)['ios']! as List).add({
-      'name': 'other_plugin',
-      'path': p.join(f.root.path, 'app/other/'),
-    });
-    plugins.writeAsStringSync(jsonEncode(decoded));
+    final Map<String, String> env = f.environment()
+      ..['STUB_DATA'] = _addOtherPlugin(f);
     final out = StringBuffer();
     final err = StringBuffer();
-    final Map<String, String> env = f.environment()..['STUB_DATA'] = data.path;
     expect(await runWith(f, env, out, err), 0, reason: '$err');
     final model =
         jsonDecode(File(f.model).readAsStringSync()) as Map<String, Object?>;
@@ -428,6 +363,23 @@ void main() {
     final all = model['plugins']! as Map<String, Object?>;
     expect((all['fake_plugin']! as Map)['version'], '2.3.4');
     expect((all['other_plugin']! as Map).containsKey('version'), isFalse);
+  });
+
+  test('plugin manifests are evaluated in parallel', () async {
+    final Map<String, String> env = f.environment()
+      ..['STUB_DATA'] = _addOtherPlugin(f);
+    final err = StringBuffer();
+    expect(await runWith(f, env, StringBuffer(), err), 0, reason: '$err');
+    final List<String> par = [
+      for (final String l in File('${f.log}.par').readAsLinesSync())
+        if (!l.contains('/checkouts/')) l.split(' ').first,
+    ];
+    expect(par, [
+      'start',
+      'start',
+      'end',
+      'end',
+    ], reason: 'the two plugin manifests overlap');
   });
 
   test(
@@ -994,4 +946,76 @@ packages:
       );
     },
   );
+}
+
+/// Adds `other_plugin`, a `path:` plugin whose manifest depends on `fake_plugin`'s package, to
+/// [f]'s app. Returns the stub's data directory, with the dumps of both plugins.
+String _addOtherPlugin(Fixture f) {
+  final data = Directory(p.join(f.root.path, 'data'))
+    ..createSync(recursive: true);
+  for (final File e in Directory(testdata()).listSync().whereType<File>()) {
+    e.copySync(p.join(data.path, p.basename(e.path)));
+  }
+  File(p.join(data.path, 'other_plugin.dump.json')).writeAsStringSync(
+    jsonEncode({
+      'name': 'other-plugin',
+      'toolsVersion': {'_version': '5.9.0'},
+      'targets': [
+        {
+          'name': 'other_plugin',
+          'type': 'regular',
+          'path': 'Sources/other_plugin',
+          'dependencies': [
+            {
+              'product': ['LibA', 'LibA', null, null],
+            },
+            {
+              'product': ['fake-plugin', 'fake-plugin', null, null],
+            },
+          ],
+          'settings': <Object?>[],
+          'resources': <Object?>[],
+        },
+      ],
+      'products': [
+        {
+          'name': 'other-plugin',
+          'targets': ['other_plugin'],
+          'type': {
+            'library': ['automatic'],
+          },
+        },
+      ],
+    }),
+  );
+  File(p.join(data.path, 'other_plugin.describe.json')).writeAsStringSync(
+    jsonEncode({
+      'name': 'other-plugin',
+      'tools_version': '5.9',
+      'path': '@CHECKOUT@',
+      'targets': [
+        {
+          'name': 'other_plugin',
+          'c99name': 'other_plugin',
+          'module_type': 'SwiftTarget',
+          'path': '@CHECKOUT@/Sources/other_plugin',
+          'sources': ['OtherPlugin.swift'],
+        },
+      ],
+    }),
+  );
+  final String other = p.join(f.root.path, 'app/other/ios/other_plugin');
+  Directory(other).createSync(recursive: true);
+  File(p.join(other, 'Package.swift')).writeAsStringSync(
+    '// swift-tools-version: 5.9\nimport PackageDescription\n',
+  );
+  final plugins = File(p.join(f.app, '.flutter-plugins-dependencies'));
+  final decoded =
+      jsonDecode(plugins.readAsStringSync()) as Map<String, Object?>;
+  ((decoded['plugins']! as Map)['ios']! as List).add({
+    'name': 'other_plugin',
+    'path': p.join(f.root.path, 'app/other/'),
+  });
+  plugins.writeAsStringSync(jsonEncode(decoded));
+  return data.path;
 }
