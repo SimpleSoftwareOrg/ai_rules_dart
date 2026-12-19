@@ -1141,6 +1141,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `gtk_app_id` (parameter)
   - `window_title` (parameter)
   - `generated_registrant` (parameter)
+  - `exclude_plugins` (parameter)
   - `**kwargs` (parameter)
 - `flutter_linux_bundle` (macro or function)
   - `name` (parameter)
@@ -1158,6 +1159,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `unsupported` (attribute)
 - `flutter_linux_registrant_gen` (rule)
   - `application` (attribute)
+  - `exclude_plugins` (attribute)
 - `flutter_linux_runner_lib_gen` (macro or function)
   - `name` (parameter)
   - `engine` (parameter)
@@ -1167,6 +1169,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `window_title` (parameter)
   - `srcs` (parameter)
   - `hdrs` (parameter)
+  - `exclude_plugins` (parameter)
   - `**kwargs`: the other attributes of rule `flutter_linux_runner_lib`
 
 ### `@rules_flutter//flutter:macos.bzl`
@@ -1254,6 +1257,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `runner_resources` (parameter)
   - `resources` (parameter)
   - `runner_deps` (parameter)
+  - `exclude_plugins` (parameter)
   - `runner_provided_plugins` (parameter)
   - `srcs` (parameter)
   - `engine` (parameter)
@@ -1297,6 +1301,7 @@ until it updates this file, so the diff of this file is the API change of the pu
     - `application` (attribute)
 - `flutter_macos_registrant_gen` (macro or function)
   - `name` (parameter)
+  - `exclude_plugins` (parameter)
   - `**kwargs`: the other attributes of rule `flutter_macos_registrant`
     - `application` (attribute)
 - `flutter_macos_runner_lib_gen` (macro or function)
@@ -1306,6 +1311,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `application` (parameter)
   - `module_name` (parameter)
   - `backend` (parameter)
+  - `exclude_plugins` (parameter)
   - `runner_provided_plugins` (parameter)
   - `**kwargs` (parameter)
 - `flutter_swiftpm_pin` (macro or function)
@@ -1719,6 +1725,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `application` (parameter)
   - `app_name` (parameter)
   - `generated_registrant` (parameter)
+  - `exclude_plugins` (parameter)
   - `**kwargs` (parameter)
 - `flutter_windows_bundle` (macro or function)
   - `name` (parameter)
@@ -1735,6 +1742,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `unsupported` (attribute)
 - `flutter_windows_registrant_gen` (rule)
   - `application` (attribute)
+  - `exclude_plugins` (attribute)
 - `flutter_windows_runner_lib_gen` (macro or function)
   - `name` (parameter)
   - `engine` (parameter)
@@ -1742,6 +1750,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `application` (parameter)
   - `srcs` (parameter)
   - `hdrs` (parameter)
+  - `exclude_plugins` (parameter)
   - `**kwargs`: the other attributes of rule `flutter_windows_runner_lib`
 
 ### Public targets (flags, settings, toolchain types, tools, files)

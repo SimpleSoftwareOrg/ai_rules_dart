@@ -147,8 +147,9 @@ def resolve_linux_cmake_for_spoke(ctx, package_name, linux_src_dir, allow_cmake_
                 (
                     'Flutter plugin "%s": %s requires pkg-config module "%s", which ' +
                     "is not built-in or mapped in `flutter.linux_pkg_config(" +
-                    'modules = {"%s": "//your:target"})`.'
-                ) % (package_name, cmake_rel, mod, mod),
+                    'modules = {"%s": "//your:target"})`; omit the plugin with ' +
+                    '`flutter_linux_app(exclude_plugins = ["%s"])`.'
+                ) % (package_name, cmake_rel, mod, mod, package_name),
             )
     for mod in res.optional_modules:
         if mod in pkg_map and mod not in seen:

@@ -61,6 +61,7 @@ Cross-compilation: build from macOS/Windows for Linux with:
     bazel build //target --platforms=@rules_flutter//flutter/platforms:linux_x64
 """
 
+load("//flutter/private:desktop_beta.bzl", "desktop_analysis_error")
 load("//flutter/private:flutter_integration_test.bzl", _flutter_integration_test = "flutter_integration_test")
 load("//flutter/private:flutter_linux_application.bzl", _flutter_linux_bundle_rule = "flutter_linux_bundle_rule", _flutter_linux_runner_lib = "flutter_linux_runner_lib")
 load("//flutter/private:flutter_linux_engine_rule.bzl", _flutter_linux_engine_rule = "flutter_linux_engine_rule")
@@ -94,6 +95,7 @@ def flutter_linux_runner_lib_gen(
         window_title = "Flutter",
         srcs = [],
         hdrs = [],
+        exclude_plugins = [],
         **kwargs):
     """Compiles a GTK Linux runner binary from template or custom sources.
 
@@ -118,6 +120,9 @@ def flutter_linux_runner_lib_gen(
             "Flutter"). Custom `srcs` set their own title.
         srcs: Custom C++ sources (empty = use built-in template).
         hdrs: Custom C++ headers.
+        exclude_plugins: Implementing package names of plugins excluded from
+            the runner: their Linux plugin libraries are neither compiled nor
+            linked.
         **kwargs: Additional arguments (e.g. tags, visibility).
     """
     _flutter_linux_runner_lib(
@@ -129,6 +134,7 @@ def flutter_linux_runner_lib_gen(
         window_title = window_title,
         srcs = srcs if srcs else [],
         hdrs = hdrs if hdrs else [],
+        exclude_plugins = exclude_plugins,
         **kwargs
     )
 
@@ -161,6 +167,7 @@ def flutter_linux_app(
         gtk_app_id = "com.example.flutter",
         window_title = None,
         generated_registrant = True,
+        exclude_plugins = [],
         **kwargs):
     """Builds a Flutter Linux application directory from a flutter_application target.
 
@@ -187,6 +194,12 @@ def flutter_linux_app(
             used, so a stale one cannot leave a plugin unregistered. `False`
             compiles the committed pair instead, for one edited by hand; the
             registrant check fails the build if it misses a plugin.
+        exclude_plugins: Implementing package names to leave out of the app:
+            their native Linux libraries are not compiled, not linked, and not
+            registered. A name that is not a native Linux plugin of the
+            application is an error, listing the valid names. It only edits a
+            registrant the macro generates, so combining it with
+            `generated_registrant = False` is an analysis error naming both.
         **kwargs: Passed through to flutter_linux_bundle.
     """
     tags = kwargs.pop("tags", [])
@@ -198,6 +211,19 @@ def flutter_linux_app(
     common = {"tags": tags}
     if target_compatible_with:
         common["target_compatible_with"] = target_compatible_with
+
+    if not generated_registrant and exclude_plugins:
+        desktop_analysis_error(
+            name = name,
+            message = (
+                "flutter_linux_app: %s: 'generated_registrant' = False conflicts with 'exclude_plugins'; " +
+                "exclude_plugins only edits a generated registrant"
+            ) % name,
+            visibility = kwargs.get("visibility"),
+            testonly = kwargs.get("testonly", False),
+            **common
+        )
+        return
 
     # The steps of the build are internal: another package cannot name them, and
     # `bazel build //pkg:all` builds them only as a dependency of the app.
@@ -218,6 +244,7 @@ def flutter_linux_app(
         _flutter_linux_registrant(
             name = "__%s_registrant" % name,
             application = application,
+            exclude_plugins = exclude_plugins,
             **internal
         )
     else:
@@ -249,6 +276,7 @@ def flutter_linux_app(
         window_title = window_title or app_name or name,
         srcs = runner_srcs if runner_srcs else [],
         hdrs = runner_hdrs if runner_hdrs else [],
+        exclude_plugins = exclude_plugins,
         **internal
     )
 
