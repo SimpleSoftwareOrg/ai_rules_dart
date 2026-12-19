@@ -12,7 +12,8 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 # The id of Mivr goes with the login Mivr only; anybody else counts only while every instance has
 # a valid separate-user marker naming the user the runners run as (hooks/job_started.sh, README).
 # So the route never sends a job to the Mac that the hook refuses. `none` when nobody counts or
-# there is no list; nothing (the last published value stays) when the list cannot be read.
+# there is no list; nothing (the last published value stays) when the list cannot be read or is
+# not UTF-8.
 # The AI_RULES_* variables are for the tests (heartbeat_test.sh); the hooks decide, not this.
 actors() {
   local runner
@@ -28,18 +29,19 @@ def valid(marker):
         st = os.lstat(marker)
         if not stat.S_ISREG(st.st_mode) or st.st_uid != ROOT or st.st_mode & 0o022:
             return False
-        with open(marker) as f:
+        with open(marker, encoding="utf-8") as f:
             words = f.read().split()
         return words[:1] == [runner] and pwd.getpwnam(runner).pw_uid != ROOT
-    except (OSError, KeyError):
+    except (OSError, KeyError, ValueError):
         return False
 listed = {}
 try:
-    lines = open(actors_file).read().splitlines()
+    lines = open(actors_file, encoding="utf-8").read().splitlines()
 except FileNotFoundError:
     lines = []
-except OSError as e:
-    print(f"heartbeat: cannot read {actors_file} ({e.strerror}); MAC_RUNNER_ACTORS keeps its last value", file=sys.stderr)
+except (OSError, ValueError) as e:
+    why = e.strerror if isinstance(e, OSError) else "not UTF-8"
+    print(f"heartbeat: cannot read {actors_file} ({why}); MAC_RUNNER_ACTORS keeps its last value", file=sys.stderr)
     sys.exit(0)
 for line in lines:
     f = line.split("#", 1)[0].split()
@@ -57,7 +59,8 @@ fi
 if pgrep -qf 'Runner.Listener'; then
   gh variable set MAC_RUNNER_HEARTBEAT --repo "$repo" --body "$(date +%s)"
   # Only when the list changed, so it costs no API call on most beats.
-  value="$(actors)"
+  # Never fatal: whatever goes wrong here, the last published value stays and the sweep runs.
+  value="$(actors)" || value=""
   published="$HOME/.cache/ai-rules-mac-runner-actors"
   if [ -n "$value" ] && [ "$value" != "$(cat "$published" 2>/dev/null)" ]; then
     mkdir -p "${published%/*}"
