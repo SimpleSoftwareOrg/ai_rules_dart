@@ -38,8 +38,9 @@ flutter_application(
 Fetch the exact `.symbols` and `.obfuscation_map.json` files shipped by your platform bundle:
 
 ```sh
-# Android (also produces //:app_release_mapping)
-bazel build -c opt //:app_release_symbols --output_groups=debug_info,obfuscation_map
+# Android (two separate targets; omitting `+` on --output_groups suppresses default outputs)
+bazel build -c opt --output_groups=debug_info,obfuscation_map //:app_release_symbols
+bazel build -c opt //:app_release_mapping
 
 # iOS (with Apple .dSYM bundles)
 bazel build -c opt --ios_multi_cpus=arm64 --apple_generate_dsym \
@@ -74,13 +75,13 @@ Until [`#536`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/536) ad
 /path/to/upload-symbols -gsp ios/Runner/GoogleService-Info.plist -p ios bazel-bin/my_app_ios_release.xcarchive/dSYMs
 ```
 
-## Sentry (`bazel run` script)
+## Sentry
 
-`sentry_dart_plugin` matches debug files by the build/debug ID embedded inside each symbol file or `.dSYM` rather than by path, and reads `SENTRY_AUTH_TOKEN` from the environment. Stage the Bazel symbol outputs into a temporary directory and pass `--sentry-define=symbols_path=<dir>` and `--sentry-define=release=<name>@<version>+<number>` outside the build (**not yet executed against a live or mock Sentry endpoint in this repository**):
+`sentry_dart_plugin` matches debug files by the build/debug ID embedded inside each symbol file or `.dSYM` rather than by path, and reads `SENTRY_AUTH_TOKEN` from the environment. Run `scripts/upload_sentry_symbols.sh` as a **post-build CI or shell script** (not as a `bazel run` target, because nested `bazel` calls deadlock on the Bazel server lock). Because `//:app_release_symbols` aggregates transition outputs under `bazel-out/<cfg>-ST-<hash>/bin/...` rather than top-level `bazel-bin/`, resolve the emitted file paths with `bazel cquery -c opt --output=files //:app_release_symbols` and stage them into a temporary directory outside the build (**not yet executed against a live or mock Sentry endpoint in this repository**):
 
 ```sh
 #!/usr/bin/env bash
-# scripts/upload_sentry_symbols.sh — run via `bazel run` or a post-build CI step
+# scripts/upload_sentry_symbols.sh — post-build CI/shell script (not a `bazel run` target)
 set -euo pipefail
 
 : "${SENTRY_AUTH_TOKEN:?Set SENTRY_AUTH_TOKEN in your environment}"
@@ -90,15 +91,19 @@ set -euo pipefail
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 
-bazel build -c opt //:app_release_symbols --output_groups=debug_info,obfuscation_map
-cp bazel-bin/*.symbols "$STAGE/"
+bazel build -c opt --output_groups=debug_info,obfuscation_map //:app_release_symbols
+while IFS= read -r path; do
+  case "$path" in
+    *.symbols) cp "$path" "$STAGE/" ;;
+  esac
+done < <(bazel cquery -c opt --output=files //:app_release_symbols)
 
 bazel run @rules_dart//dart -- run sentry_dart_plugin \
   --sentry-define="symbols_path=$STAGE" \
   --sentry-define="release=my_app@1.0.0+1"
 ```
 
-When `obfuscate = True`, also pass `--sentry-define="dart_symbol_map_path=<path/to/*.obfuscation_map.json>"` (one obfuscation map per architecture if multiple ABIs exist), and upload R8 `mapping.txt` (`sentry-cli upload-proguard`) or web source maps (`--sentry-define=upload_source_maps=true`) when targeting Android or Web.
+If you wrap the upload in a `bazel run` `sh_binary` instead, pass `data = [":app_release_symbols"]` with `$(rootpaths :app_release_symbols)` and invoke your Sentry CLI directly without calling `bazel` inside the script. When `obfuscate = True`, also pass `--sentry-define="dart_symbol_map_path=<path/to/*.obfuscation_map.json>"` (one obfuscation map per architecture if multiple ABIs exist; filter `*.obfuscation_map.json` from the same `bazel cquery -c opt --output=files //:app_release_symbols` output), and upload R8 `mapping.txt` (`sentry-cli upload-proguard`) or web source maps (`--sentry-define=upload_source_maps=true`) when targeting Android or Web.
 
 ## Without `obfuscate`
 
