@@ -9,7 +9,7 @@ copy of `flutter`, `flutter_localizations` and `intl`.
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
 load("//flutter/private:flutter_gen_l10n.bzl", "l10n_library_of", "l10n_wanted")
-load("//flutter/private:flutter_l10n_repo.bzl", "add_project_hub")
+load("//flutter/private:flutter_l10n_repo.bzl", "add_project_hub", "l10n_path_error")
 
 visibility(["//flutter/tests/..."])
 
@@ -59,14 +59,53 @@ def _gen_l10n_test_impl(ctx):
     asserts.equals(env, {"srcs": ["lib/a.dart", "lib/l10n/x.dart"]}, kwargs, "srcs unchanged, attribute popped")
     return unittest.end(env)
 
+def _path_error_test_impl(ctx):
+    """A path of l10n.yaml stays inside the project: an absolute one or a `..` escape is refused, naming the key."""
+    env = unittest.begin(ctx)
+    for key, value, under in [
+        ("untranslated-messages-file", "build/untranslated_messages.json", ""),
+        ("untranslated-messages-file", "untranslated.json", ""),
+        ("untranslated-messages-file", "build/../untranslated.json", ""),
+        ("untranslated-messages-file", "./build/x.json", ""),
+        ("arb-dir", "lib/l10n", ""),
+        ("output-dir", "lib/src/../gen", ""),
+        ("output-localization-file", "app_localizations.dart", "lib/l10n"),
+        ("output-localization-file", "../app_localizations.dart", "lib/l10n"),
+        ("arb-dir", "..arb", ""),
+        ("untranslated-messages-file", 3, ""),
+    ]:
+        asserts.equals(env, None, l10n_path_error(key, value, under), "%s: %r inside" % (key, value))
+    absolute = "is an absolute path. Bazel builds a project's localizations inside the project: give a path relative to the directory of l10n.yaml."
+    for key, value in [
+        ("untranslated-messages-file", "/tmp/untranslated.json"),
+        ("untranslated-messages-file", "C:/build/untranslated.json"),
+        ("untranslated-messages-file", "C:\\build\\untranslated.json"),
+        ("arb-dir", "/srv/l10n"),
+        ("output-dir", "//server/gen"),
+        ("output-localization-file", "/tmp/app_localizations.dart"),
+    ]:
+        asserts.equals(env, "l10n.yaml: `%s: %s` %s" % (key, value, absolute), l10n_path_error(key, value, "lib/l10n" if key == "output-localization-file" else ""))
+    outside = "leads outside the project. Bazel builds a project's localizations inside the project: give a path relative to the directory of l10n.yaml that stays below it."
+    for key, value, under in [
+        ("untranslated-messages-file", "../untranslated.json", ""),
+        ("untranslated-messages-file", "build/../../untranslated.json", ""),
+        ("untranslated-messages-file", "..", ""),
+        ("arb-dir", "../shared/l10n", ""),
+        ("output-dir", "lib/../../gen", ""),
+        ("output-localization-file", "../../../app_localizations.dart", "lib/l10n"),
+    ]:
+        asserts.equals(env, "l10n.yaml: `%s: %s` %s" % (key, value, outside), l10n_path_error(key, value, under))
+    return unittest.end(env)
+
 _gen_l10n_test = unittest.make(_gen_l10n_test_impl)
+_path_error_test = unittest.make(_path_error_test_impl)
 _first_declared_test = unittest.make(_first_declared_test_impl)
 _target_hub_test = unittest.make(_target_hub_test_impl)
 
 def l10n_hub_test_suite(name):
-    """Tests the hub choice of the generated localizations.
+    """Tests the hub choice of the generated localizations and the paths of l10n.yaml.
 
     Args:
         name: The test suite name.
     """
-    unittest.suite(name, _first_declared_test, _target_hub_test, _gen_l10n_test)
+    unittest.suite(name, _first_declared_test, _target_hub_test, _gen_l10n_test, _path_error_test)

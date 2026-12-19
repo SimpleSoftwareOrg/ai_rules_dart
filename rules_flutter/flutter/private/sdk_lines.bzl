@@ -36,10 +36,19 @@ flutter/flutter's):
   assets directory, which a test bundle and an integration test's bundle then
   carry (#192800, "Flutter-owned NativeAssetsManifest", Flutter 3.50); before,
   through the mapping library in the kernel alone.
+- `app_build_defines`: whether `flutter build`, `run` and `test` add
+  `FLUTTER_BUILD_NAME` and `FLUTTER_BUILD_NUMBER` (the app's version) to the
+  Dart defines, which `package:flutter`'s `appBuildName` and `appBuildNumber`
+  read (Flutter 3.47).
 - `android_gradle_plugin`: the Android Gradle plugin versions the build tools
-  are built and tested with on this line: the oldest the e2e apps use and the
-  one `flutter create` names (`templateAndroidGradlePluginVersion` in
-  `gradle_utils.dart`). The floors themselves are stock's: the pin runs the
+  are built and tested with on this line: the oldest and the newest that the
+  pins of its e2e apps name (refusal fixtures of `*_red` workspaces left out;
+  `docs/support_test.py` at the repository root checks it). Stock's template
+  (`templateAndroidGradlePluginVersion` in `gradle_utils.dart`) is in the
+  range only when an e2e app is made from it: 3.50's `android_template` is;
+  3.47's template, 9.1.0, is not. The pin warns outside them, by major version:
+  plugin 8 is tested at 8.11.1 alone (`e2e/android_agp8`, on 3.47), not up to
+  the first 9. The floors themselves are stock's: the pin runs the
   release's own Gradle plugin, whose `DependencyVersionChecker.kt` refuses AGP
   below 8.11.1 and Kotlin below 2.2.20 in 3.47, and AGP below 9.1.1 and Kotlin
   below 2.4.10 in 3.50; the pin records the engine, which the build checks
@@ -58,6 +67,7 @@ FLUTTER_SDK_LINES = {
         ddc_dart_sdk_js = "kernel/ddc/canary/dart_sdk.js",
         assets_tool_api = "api_3_50",
         test_bundle_native_assets_manifest = True,
+        app_build_defines = True,
         framework_shader_dirs = [
             "packages/flutter/lib/src/material/shaders",
             "packages/flutter/lib/src/widgets/shaders",
@@ -69,11 +79,12 @@ FLUTTER_SDK_LINES = {
         ddc_dart_sdk_js = "kernel/ddcLibraryBundle-canvaskit/dart_sdk.js",
         assets_tool_api = "api_3_47",
         test_bundle_native_assets_manifest = False,
+        app_build_defines = True,
         framework_shader_dirs = [
             "packages/flutter/lib/src/material/shaders",
             "packages/flutter/lib/src/widgets/shaders",
         ],
-        android_gradle_plugin = ("9.1.0", "9.1.0"),
+        android_gradle_plugin = ("8.11.1", "9.1.1"),
     ),
     # Builds like 3.47 but for the shaders: no `widgets/shaders` yet. Its
     # `flutter_tools` takes the asset tool's 3.47 calls, and its stock floors
@@ -83,6 +94,7 @@ FLUTTER_SDK_LINES = {
         ddc_dart_sdk_js = "kernel/ddcLibraryBundle-canvaskit/dart_sdk.js",
         assets_tool_api = "api_3_47",
         test_bundle_native_assets_manifest = False,
+        app_build_defines = False,
         framework_shader_dirs = [
             "packages/flutter/lib/src/material/shaders",
         ],

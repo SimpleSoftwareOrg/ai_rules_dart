@@ -1,7 +1,9 @@
 """Aggregates Apple plugin libraries from a Flutter application's
 transitive dep graph into a single CcInfo + SwiftInfo target so the
-runner's swift_library or xtool runner compilation can depend on it.
+runner's swift_library can depend on it.
 """
+
+load("@rules_apple//apple:providers.bzl", "apple_provider")
 
 # `resources.merge_providers` is how rules_apple itself merges the `AppleResourceInfo` of its deps; there is no
 # public equivalent.
@@ -12,6 +14,7 @@ load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("@rules_cc//cc/common:objc_info.bzl", "ObjcInfo", "new_objc_provider")
 load("@rules_swift//swift:swift.bzl", "SwiftInfo", "swift_clang_module_aspect")
 load("//flutter:providers.bzl", "FlutterApplePluginInfo", "FlutterApplicationInfo")
+load("//flutter/private:macos_one_cpu.bzl", "MACOS_ONE_CPU_ATTR")
 
 visibility(["//flutter/..."])
 
@@ -28,8 +31,8 @@ def _collect_apple_plugin_inputs(entries, target_platform):
     files = []
     sdk_frameworks = []
     sdk_dylibs = []
-    framework_infos = []
     resource_infos = []
+    framework_import_infos = []
     for entry in entries:
         if entry.platform != target_platform:
             continue
@@ -43,18 +46,18 @@ def _collect_apple_plugin_inputs(entries, target_platform):
             _append_unique(sdk_frameworks, entry.sdk_frameworks)
         if hasattr(entry, "sdk_dylibs") and entry.sdk_dylibs:
             _append_unique(sdk_dylibs, entry.sdk_dylibs)
-        if getattr(entry, "framework_infos", None) != None:
-            framework_infos.append(entry.framework_infos)
         if getattr(entry, "resource_info", None) != None:
             resource_infos.append(entry.resource_info)
+        if getattr(entry, "framework_import_info", None) != None:
+            framework_import_infos.append(entry.framework_import_info)
     return struct(
         resource_infos = resource_infos,
+        framework_import_infos = framework_import_infos,
         cc_infos = cc_infos,
         swift_infos = swift_infos,
         files = files,
         sdk_frameworks = sdk_frameworks,
         sdk_dylibs = sdk_dylibs,
-        framework_infos = framework_infos,
     )
 
 def _runner_provided_entries(entries, target_platform, provided, label):
@@ -83,6 +86,47 @@ def _runner_provided_entries(entries, target_platform, provided, label):
     left_out = {name: True for name in provided}
     return [entry for entry in entries if getattr(entry, "package", None) not in left_out]
 
+def ios_no_swiftpm_model_notice(notices):
+    """The one warning an iOS build prints when a `Package.swift` plugin's hub has no `swiftpm_model`.
+
+    Deduplicates across every plugin in the app so the build prints one message
+    instead of one per plugin or per target.
+
+    Args:
+        notices: List of `FlutterIosSwiftpmNoticeInfo` values from the app's iOS plugins.
+
+    Returns:
+        The formatted message string, or None when `notices` is empty.
+    """
+    if not notices:
+        return None
+    by_hub = {}
+    for n in notices:
+        by_hub.setdefault(n.hub_name, {})[n.plugin] = True
+    hubs = sorted(by_hub.keys())
+    plugins = sorted({p: True for hub in hubs for p in by_hub[hub]}.keys())
+    hub_text = (
+        "flutter.pub hub %r" % hubs[0] if len(hubs) == 1 else "flutter.pub hubs %s" % ", ".join([repr(h) for h in hubs])
+    )
+    return (
+        "WARNING: iOS plugins with Package.swift (%s) from %s are building without `swiftpm_model` " +
+        "(using the deprecated Starlark reader). Pin the app's Swift packages with `flutter_swiftpm_pin` " +
+        "(`bazel run //:swiftpm_pin`) and set `flutter.pub(swiftpm_model = \"//:swiftpm_model.json\")`."
+    ) % (", ".join(plugins), hub_text)
+
+def _excluded_entries(entries, excluded):
+    """The entries left once plugins in `exclude_plugins` are taken out.
+
+    Unlike `runner_provided_plugins`, an excluded plugin with registration
+    metadata but no Apple plugin library in `entries` is no error (the
+    registrant validates `exclude_plugins` against the app's native iOS
+    plugins, and pinned-model apps carry no libraries here).
+    """
+    if not excluded:
+        return entries
+    left_out = {name: True for name in excluded}
+    return [entry for entry in entries if getattr(entry, "package", None) not in left_out]
+
 def _flutter_apple_plugins_aggregator_impl(ctx):
     flutter_info = ctx.attr.application[FlutterApplicationInfo]
     target_platform = ctx.attr.platform
@@ -90,13 +134,21 @@ def _flutter_apple_plugins_aggregator_impl(ctx):
     # lint-allow: depset-flatten terminal: the application's Apple plugin libraries, bounded by its plugins
     entries = flutter_info.apple_plugin_libraries.to_list()
     entries = _runner_provided_entries(entries, target_platform, ctx.attr.runner_provided_plugins, ctx.label)
+    entries = _excluded_entries(entries, ctx.attr.exclude_plugins)
+    if target_platform == "ios":
+        notices = [entry.swiftpm_notice for entry in entries if getattr(entry, "swiftpm_notice", None) != None]
+        notice = ios_no_swiftpm_model_notice(notices)
+        if notice:
+            # buildifier: disable=print
+            print(notice)
     collected = _collect_apple_plugin_inputs(entries, target_platform)
 
     # The resource bundles of the plugin libraries (a SwiftPM model target's `<Package>_<Target>.bundle`):
     # the app bundles what `AppleResourceInfo` of its deps carries, and a library reached only through
     # this target's `application` attribute is not one of its deps.
     resource_providers = [resources.merge_providers(providers = collected.resource_infos)] if collected.resource_infos else []
-    return resource_providers + [
+    framework_providers = [apple_provider.merge_apple_framework_import_info(collected.framework_import_infos)] if collected.framework_import_infos else []
+    return resource_providers + framework_providers + [
         DefaultInfo(files = depset(transitive = collected.files)),
         cc_common.merge_cc_infos(cc_infos = collected.cc_infos),
         SwiftInfo(swift_infos = collected.swift_infos),
@@ -109,7 +161,6 @@ def _flutter_apple_plugins_aggregator_impl(ctx):
             modulemap = None,
             sdk_frameworks = tuple(collected.sdk_frameworks),
             sdk_dylibs = tuple(collected.sdk_dylibs),
-            framework_infos = depset(transitive = collected.framework_infos),
         ),
     ]
 
@@ -123,6 +174,11 @@ flutter_apple_plugins_aggregator = rule(
             mandatory = True,
             providers = [FlutterApplicationInfo],
         ),
+        "exclude_plugins": attr.string_list(
+            doc = "Pub package names of plugins excluded from the app: their Apple plugin " +
+                  "libraries are left out, so nothing builds or links them. A name with no " +
+                  "Apple plugin library in the application is no error.",
+        ),
         "platform": attr.string(
             doc = "Target platform: 'macos' or 'ios'.",
             mandatory = True,
@@ -134,6 +190,7 @@ flutter_apple_plugins_aggregator = rule(
                   "out, so nothing builds or links them. The registrant still registers them. " +
                   "A name that is no Apple plugin library of the application is an error.",
         ),
+        "_macos_one_cpu": MACOS_ONE_CPU_ATTR,
     },
     doc = "Merges transitive Apple plugin libraries from a flutter_application " +
           "into a single CcInfo + SwiftInfo target the runner can depend on.",
@@ -144,7 +201,30 @@ flutter_apple_plugins_aggregator = rule(
 # A mixed plugin has two halves that cannot be each other's dep: the ObjC half
 # compiles against the Swift half's generated header, so the Swift half cannot
 # also depend on the ObjC implementation. The public target is therefore a
-# merge of both, carrying the same providers a single-layer plugin does.
+# merge of both, carrying the same providers a single-layer plugin does. A
+# pure-ObjC plugin, and a Swift plugin with a local C-family target, are the
+# same merge, so that building the public target compiles their ObjC (#928).
+
+def _own_link_archives(label, cc_info):
+    """The static libraries of `cc_info`'s link that targets of `label`'s package own.
+
+    An app that links the plugin links these archives, so building the public target builds them
+    too: the plugin's Objective-C (its `_<name>__objc` library, its local C-family targets) then
+    compiles on `bazel build` of the plugin and not only on an app's link (#928). Archives of other
+    packages (the Flutter engine, other plugins, SwiftPM packages) are left to their own targets.
+    """
+    archives = []
+
+    # lint-allow: depset-flatten one Apple plugin library's native link inputs, for the archives of its own package; not a Dart closure
+    for linker_input in cc_info.linking_context.linker_inputs.to_list():
+        owner = linker_input.owner
+        if owner.repo_name != label.repo_name or owner.package != label.package:
+            continue
+        for library in linker_input.libraries:
+            archive = library.static_library or library.pic_static_library
+            if archive:
+                archives.append(archive)
+    return archives
 
 def _flutter_apple_plugin_bundle_impl(ctx):
     """Merge the Swift and ObjC halves into the public plugin target."""
@@ -152,10 +232,7 @@ def _flutter_apple_plugin_bundle_impl(ctx):
     objc_infos = []
     swift_infos = []
     dep_files = []
-    framework_infos = []
     for dep in ctx.attr.deps + ctx.attr.clang_module_deps:
-        if FlutterApplePluginInfo in dep and getattr(dep[FlutterApplePluginInfo], "framework_infos", None) != None:
-            framework_infos.append(dep[FlutterApplePluginInfo].framework_infos)
         if CcInfo in dep:
             cc_infos.append(dep[CcInfo])
         if ObjcInfo in dep:
@@ -164,9 +241,10 @@ def _flutter_apple_plugin_bundle_impl(ctx):
             swift_infos.append(dep[SwiftInfo])
         dep_files.append(dep[DefaultInfo].files)
 
+    cc_info = cc_common.merge_cc_infos(cc_infos = cc_infos)
     return [
-        DefaultInfo(files = depset(transitive = dep_files)),
-        cc_common.merge_cc_infos(cc_infos = cc_infos),
+        DefaultInfo(files = depset(_own_link_archives(ctx.label, cc_info), transitive = dep_files)),
+        cc_info,
         new_objc_provider(providers = objc_infos),
         SwiftInfo(direct_swift_infos = swift_infos),
         FlutterApplePluginInfo(
@@ -178,7 +256,6 @@ def _flutter_apple_plugin_bundle_impl(ctx):
             modulemap = None,
             sdk_frameworks = tuple(ctx.attr.sdk_frameworks),
             sdk_dylibs = tuple(ctx.attr.sdk_dylibs),
-            framework_infos = depset(transitive = framework_infos),
         ),
     ]
 
@@ -234,7 +311,9 @@ flutter_apple_plugin_bundle = rule(
         SwiftInfo,
         FlutterApplePluginInfo,
     ],
-    doc = "Merges the Swift and ObjC halves of a mixed Apple plugin " +
+    doc = "Merges the Swift and ObjC halves of an Apple plugin " +
           "into the public target's DefaultInfo, CcInfo, ObjcInfo, SwiftInfo and " +
-          "FlutterApplePluginInfo.",
+          "FlutterApplePluginInfo. Its default outputs also hold the static libraries of its link " +
+          "that targets of its own package own, so `bazel build` of the plugin compiles all of its " +
+          "native sources, as an app's link does.",
 )

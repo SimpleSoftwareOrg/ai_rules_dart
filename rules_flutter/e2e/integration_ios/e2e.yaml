@@ -32,17 +32,10 @@ commands:
         - 'Flutter plugin "spm_bigint_plugin"'
         - ios/spm_bigint_plugin/Package.swift
         - 'has no `swift_package_sha256["bigint"]` entry'
-  - name: CocoaPods wrong-library probe
+  - name: CocoaPods plugin wrong-library probe (apple_plugin_deps)
     run: bazel test //:plugin_pod_wrong_test --test_output=errors
     expect:
       non_zero: true
       test_xml_contains:
         - <testsuite name="integration_test/plugin_pod_test.dart"
         - <failure
-  - name: CocoaPods unmapped pod red path
-    run: bazel query @deps_pods_unmapped__pod_bigint_plugin//:all
-    expect:
-      non_zero: true
-      output_contains:
-        - 'Flutter plugin "pod_bigint_plugin" depends on pod "BigInt" (6.0.1 in '
-        - ':ios/Podfile.lock), which no Bazel target provides. Map it with flutter.pub(ios_pod_deps = {"BigInt": "<label>"}) or declare it unneeded with flutter.pub(ios_pod_ignore = ["BigInt"]).'

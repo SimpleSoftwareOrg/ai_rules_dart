@@ -22,8 +22,11 @@ load("//dart:providers.bzl", "DartInfo")
 load(
     "//dart:utils.bzl",
     "dart_analyzable_info",
-    "dart_analyzable_info_with_package",
     "dart_info",
+)
+load(
+    "//dart/internal:utils.bzl",
+    "dart_analyzable_info_with_package",
     "dart_package_identity",
 )
 load("//dart/private:dart_analyzer_summary.bzl", "DartAnalyzerSummaryInfo", "dart_analyzer_summary")

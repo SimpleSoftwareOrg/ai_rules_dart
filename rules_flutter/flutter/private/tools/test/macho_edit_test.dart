@@ -7,6 +7,7 @@ import 'package:test/test.dart';
 import '../crc32.dart' as crc32lib;
 import '../macho_edit.dart' as macho;
 import '../macho_constants.dart' as macho;
+import '../macho_copy.dart' as macho;
 import '../macho_fat.dart' as macho;
 import '../macho_framework.dart' as macho;
 import '../macho_parse.dart' as macho;
@@ -14,6 +15,7 @@ import '../macho_patch.dart' as macho;
 import '../macho_ranges.dart' as macho;
 import '../macho_strip.dart' as macho;
 import '../macho_stub.dart' as macho;
+import '../macho_wrap.dart' as macho;
 import 'macho_test_support.dart' as support;
 
 typedef _Lc = macho.LoadCommand;
@@ -2328,6 +2330,67 @@ void main() {
       );
     });
 
+    test('stripSymbols drops __DWARF segment and DWARF string bytes', () {
+      final _Input base = _buildUnstrippedDylib();
+      final List<_Lc> baseCmds = macho.parseLoadCommands(base.bytes);
+      final int linkeditIdx = baseCmds.indexWhere(
+        (c) =>
+            c.cmd == macho.lcSegment64 &&
+            ascii.decode(c.bytes.sublist(8, 24)).replaceAll('\x00', '') ==
+                '__LINKEDIT',
+      );
+      expect(linkeditIdx, greaterThanOrEqualTo(0));
+      final int linkeditOff = ByteData.sublistView(
+        baseCmds[linkeditIdx].bytes,
+      ).getUint64(40, Endian.little);
+
+      final Uint8List dwarfPayload = utf8.encode('MyApp_DwarfSymbol\x00');
+
+      Uint8List withDwarf({required int fileoff}) {
+        final int neededLen = fileoff + dwarfPayload.length > base.bytes.length
+            ? fileoff + dwarfPayload.length
+            : base.bytes.length;
+        final _Lc dwarfLc = macho.buildLcSegment64((
+          segname: '__DWARF',
+          vmaddr: 0x8000,
+          vmsize: dwarfPayload.length,
+          fileoff: fileoff,
+          filesize: dwarfPayload.length,
+          maxprot: 1,
+          initprot: 1,
+          nsects: 0,
+          flags: 0,
+        ));
+        final buf = Uint8List(neededLen);
+        buf.setRange(0, base.bytes.length, base.bytes);
+        buf.setRange(fileoff, fileoff + dwarfPayload.length, dwarfPayload);
+        return _withAppendedCommand(buf, dwarfLc.bytes);
+      }
+
+      for (final int dwarfOff in [0x380, base.bytes.length]) {
+        expect(dwarfOff == base.bytes.length || dwarfOff < linkeditOff, isTrue);
+        final Uint8List stripped = macho.patchMachO(
+          withDwarf(fileoff: dwarfOff),
+          const macho.PatchOptions(stripSymbols: true),
+        );
+        final List<String> segs = macho
+            .parseLoadCommands(stripped)
+            .where((c) => c.cmd == macho.lcSegment64)
+            .map(
+              (c) =>
+                  ascii.decode(c.bytes.sublist(8, 24)).replaceAll('\x00', ''),
+            )
+            .toList();
+        expect(segs, isNot(contains('__DWARF')));
+        expect(latin1.decode(stripped), isNot(contains('MyApp')));
+        expect(_readTestSymtab(stripped).names, [
+          '_kDartSnapshotText',
+          '_kDartSnapshotData',
+          '_printf',
+        ]);
+      }
+    });
+
     test('patch refuses a non-SHA-256 CodeDirectory', () {
       final _Input2 input = _buildStripIntegrityDylib(dyldInfoOnly: false);
       final _Cmds cmds = macho.parseLoadCommands(input.bytes);
@@ -3912,7 +3975,8 @@ void main() {
       );
     });
 
-    test('assemble-macos-framework builds versioned macOS App.framework layout and zip', () {
+    test('assemble-macos-framework writes the versioned App.framework zip '
+        'straight from its inputs, as a staged copy would have', () {
       final Uint8List dylibBytes = macho.generateStubMachO(
         arch: 'arm64',
         platform: macho.platformMacos,
@@ -3934,7 +3998,17 @@ void main() {
       final assetsDir = Directory('${tempDir.path}/flutter_assets')
         ..createSync(recursive: true);
       File('${assetsDir.path}/AssetManifest.bin').writeAsBytesSync([9, 9]);
-      final wrapperDir = '${tempDir.path}/wrapper';
+      // Links in the asset tree, to a file and to a directory, are followed.
+      final linked = Directory('${tempDir.path}/linked_fonts')
+        ..createSync(recursive: true);
+      File('${linked.path}/font.ttf').writeAsBytesSync([7]);
+      final target = File('${tempDir.path}/shader.bin')
+        ..writeAsBytesSync([5, 5]);
+      Link('${assetsDir.path}/fonts').createSync(linked.path);
+      Link('${assetsDir.path}/shader.bin').createSync(target.path);
+      final kernel = File('${tempDir.path}/app.dill')..writeAsBytesSync([1]);
+      final vm = File('${tempDir.path}/vm')..writeAsBytesSync([2]);
+      final isolate = File('${tempDir.path}/iso')..writeAsBytesSync([3]);
       final outputZip = '${tempDir.path}/App.framework.zip';
 
       macho.main([
@@ -3945,13 +4019,62 @@ void main() {
         plistFile.path,
         '--assets',
         assetsDir.path,
-        '--output-dir',
-        wrapperDir,
+        '--kernel-blob',
+        kernel.path,
+        '--vm-snapshot-data',
+        vm.path,
+        '--isolate-snapshot-data',
+        isolate.path,
         '--output-zip',
         outputZip,
       ]);
 
-      final fwPath = '$wrapperDir/App.framework';
+      // No framework directory is written beside the zip.
+      expect(
+        Directory(tempDir.path)
+            .listSync()
+            .map((e) => e.path)
+            .where(
+              (p) => p.contains('.stage') || p.endsWith('/App.framework'),
+            ),
+        isEmpty,
+      );
+
+      // The same bytes as the archive of the staged copy the action made
+      // before: the inputs copied into App.framework, links followed.
+      final staged = Directory('${tempDir.path}/staged/App.framework');
+      final assetsCopy = Directory(
+        '${staged.path}/Versions/A/Resources/flutter_assets',
+      );
+      macho.copyDirDereferencingSync(assetsDir, assetsCopy);
+      binFile.copySync('${staged.path}/Versions/A/App');
+      plistFile.copySync('${staged.path}/Versions/A/Resources/Info.plist');
+      macho.copySnapshotBlobs(
+        kernel.path,
+        vm.path,
+        isolate.path,
+        assetsCopy.path,
+      );
+      Link('${staged.path}/Versions/Current').createSync('A');
+      Link('${staged.path}/App').createSync('Versions/Current/App');
+      Link('${staged.path}/Resources').createSync('Versions/Current/Resources');
+      final stagedZip = '${tempDir.path}/staged.zip';
+      macho.writeFrameworkZip(
+        staged,
+        stagedZip,
+        archiveRootName: 'App.framework',
+        executableRelPaths: {'App.framework/Versions/A/App'},
+      );
+      expect(
+        File(outputZip).readAsBytesSync(),
+        File(stagedZip).readAsBytesSync(),
+      );
+
+      final extracted = Directory('${tempDir.path}/extracted')
+        ..createSync(recursive: true);
+      macho.extractFrameworkZip(File(outputZip).readAsBytesSync(), extracted);
+      final fwPath = '${extracted.path}/App.framework';
+      final assets = '$fwPath/Versions/A/Resources/flutter_assets';
       expect(
         File('$fwPath/Versions/A/App').readAsBytesSync(),
         equals(dylibBytes),
@@ -3960,19 +4083,18 @@ void main() {
         File('$fwPath/Versions/A/Resources/Info.plist').readAsStringSync(),
         plistXml,
       );
-      expect(
-        File('$fwPath/Versions/A/Resources/flutter_assets/AssetManifest.bin')
-            .readAsBytesSync(),
-        [9, 9],
-      );
+      expect(File('$assets/AssetManifest.bin').readAsBytesSync(), [9, 9]);
+      expect(File('$assets/fonts/font.ttf').readAsBytesSync(), [7]);
+      expect(File('$assets/shader.bin').readAsBytesSync(), [5, 5]);
+      expect(File('$assets/kernel_blob.bin').readAsBytesSync(), [1]);
+      expect(File('$assets/vm_snapshot_data').readAsBytesSync(), [2]);
+      expect(File('$assets/isolate_snapshot_data').readAsBytesSync(), [3]);
       expect(Link('$fwPath/Versions/Current').targetSync(), 'A');
       expect(Link('$fwPath/App').targetSync(), 'Versions/Current/App');
       expect(
         Link('$fwPath/Resources').targetSync(),
         'Versions/Current/Resources',
       );
-
-      // Verify the framework directory and zip pass verifyMacosFramework.
       macho.verifyMacosFramework(
         fwPath,
         frameworkName: 'App',
@@ -3995,7 +4117,8 @@ void main() {
       );
     });
 
-    test('assemble-macos-framework clears stale staging entries before it assembles', () {
+    test('assemble-macos-framework does not read a stage an earlier '
+        'version left beside the zip', () {
       final Uint8List dylibBytes = macho.generateStubMachO(
         arch: 'arm64',
         platform: macho.platformMacos,
@@ -4010,24 +4133,11 @@ void main() {
       final assetsDir = Directory('${tempDir.path}/stale_assets')
         ..createSync(recursive: true);
       File('${assetsDir.path}/fresh.txt').writeAsStringSync('fresh');
-
-      final wrapperDir = '${tempDir.path}/stale_wrapper';
-      final outside = Directory('${tempDir.path}/stale_outside')
-        ..createSync(recursive: true);
-      File('${outside.path}/keep.txt').writeAsStringSync('keep');
-      final staleDir = Directory(
-        '$wrapperDir/App.framework/Versions/A/Resources/flutter_assets/'
-        'stale_dir',
-      )..createSync(recursive: true);
-      final staleAssets =
-          '$wrapperDir/App.framework/Versions/A/Resources/flutter_assets';
-      File('$staleAssets/stale.txt').writeAsStringSync('stale');
-      File('${staleDir.path}/nested.txt').writeAsStringSync('nested');
-      Link('$staleAssets/stale_link').createSync('stale.txt');
-      Link('$staleAssets/stale_dir_link').createSync(outside.path);
-      File('$wrapperDir/App.framework/Versions/A/Resources/stale_plist')
-          .writeAsStringSync('stale');
       final outputZip = '${tempDir.path}/stale_App.framework.zip';
+      final staleAssets =
+          '$outputZip.stage/App.framework/Versions/A/Resources/flutter_assets';
+      Directory(staleAssets).createSync(recursive: true);
+      File('$staleAssets/stale.txt').writeAsStringSync('stale');
 
       macho.main([
         'assemble-macos-framework',
@@ -4037,49 +4147,23 @@ void main() {
         plistFile.path,
         '--assets',
         assetsDir.path,
-        '--output-dir',
-        wrapperDir,
         '--output-zip',
         outputZip,
       ]);
 
-      bool exists(String path) =>
-          FileSystemEntity.typeSync(path, followLinks: false) !=
-          FileSystemEntityType.notFound;
-      final fwPath = '$wrapperDir/App.framework';
-      expect(exists('$staleAssets/stale.txt'), isFalse);
-      expect(exists(staleDir.path), isFalse);
-      expect(exists('$staleAssets/stale_link'), isFalse);
-      expect(exists('$staleAssets/stale_dir_link'), isFalse);
-      expect(
-        File('${outside.path}/keep.txt').readAsStringSync(),
-        'keep',
-        reason: 'clearing the stage followed a stale link outside it',
-      );
-      expect(exists('$fwPath/Versions/A/Resources/stale_plist'), isFalse);
-      expect(File('$staleAssets/fresh.txt').readAsStringSync(), 'fresh');
-
       final List<macho.FrameworkZipEntry> zipEntries = macho
           .readFrameworkZipEntries(File(outputZip).readAsBytesSync());
       expect(
+        zipEntries.map((e) => e.path),
+        contains(
+          'App.framework/Versions/A/Resources/flutter_assets/fresh.txt',
+        ),
+      );
+      expect(
         zipEntries.where((e) => e.path.contains('stale')),
         isEmpty,
-        reason: 'the zip kept an entry from the pre-populated staging tree',
+        reason: 'the zip took an entry from a leftover staging tree',
       );
-
-      final extractedRoot = Directory('${tempDir.path}/stale_extracted')
-        ..createSync(recursive: true);
-      macho.extractFrameworkZip(
-        File(outputZip).readAsBytesSync(),
-        extractedRoot,
-      );
-      final extractedAssets =
-          '${extractedRoot.path}/App.framework/Versions/A/Resources/'
-          'flutter_assets';
-      expect(exists('$extractedAssets/stale.txt'), isFalse);
-      expect(exists('$extractedAssets/stale_dir'), isFalse);
-      expect(exists('$extractedAssets/stale_link'), isFalse);
-      expect(File('$extractedAssets/fresh.txt').readAsStringSync(), 'fresh');
     });
 
     test(
@@ -4106,7 +4190,6 @@ void main() {
         final assetsDir = Directory('${tempDir.path}/flutter_assets2')
           ..createSync(recursive: true);
         File('${assetsDir.path}/a.txt').writeAsStringSync('asset');
-        final wrapperDir = '${tempDir.path}/wrapper2';
         final outputZip = '${tempDir.path}/App2.framework.zip';
 
         macho.main([
@@ -4117,8 +4200,6 @@ void main() {
           plistFile.path,
           '--assets',
           assetsDir.path,
-          '--output-dir',
-          wrapperDir,
           '--output-zip',
           outputZip,
         ]);
@@ -4319,6 +4400,317 @@ void main() {
       );
       expect(bvBd.getUint32(12, Endian.little), 0x000d0200);
       expect(File('$patchedStaged/libadd.dylib').readAsStringSync(), 'add');
+    });
+
+    test('copy-files stages a --code-assets-dir as @rpath/<name>, its minos as built', () {
+      Uint8List stub(String installName, String minOs) =>
+          macho.generateStubMachO(
+            arch: 'arm64',
+            platform: macho.platformMacos,
+            minOs: macho.parsePackedVersion(minOs),
+            sdkVersion: macho.parsePackedVersion(minOs),
+            installName: installName,
+          );
+      int minOsOf(String path) => ByteData.sublistView(
+        macho
+            .parseLoadCommands(File(path).readAsBytesSync())
+            .singleWhere((c) => c.cmd == macho.lcBuildVersion)
+            .bytes,
+      ).getUint32(12, Endian.little);
+      String installNameOf(String path) => _readCString(
+        macho
+            .parseLoadCommands(File(path).readAsBytesSync())
+            .singleWhere((c) => c.cmd == macho.lcIdDylib)
+            .bytes,
+        24,
+      );
+
+      // A hook's library, linked with a sandbox path as its install name and
+      // for a newer OS than the app's, beside a `native_deps` library.
+      final assetsDir = Directory('${tempDir.path}/app.native_assets')
+        ..createSync(recursive: true);
+      File(
+        '${assetsDir.path}/libhook.dylib',
+      ).writeAsBytesSync(stub('/private/sandbox/out/libhook.dylib', '14.0'));
+      final nativeDep = File('${tempDir.path}/dep/libdep.dylib')
+        ..parent.createSync(recursive: true)
+        ..writeAsBytesSync(stub('@rpath/libdep.dylib', '10.15'));
+      final outDir = '${tempDir.path}/staged_assets';
+
+      macho.main([
+        'copy-files',
+        '--platform',
+        'macos',
+        '--min-os',
+        '12.0',
+        '--code-assets-dir',
+        assetsDir.path,
+        '--output-dir',
+        outDir,
+        nativeDep.path,
+        'libdep.dylib',
+      ]);
+
+      expect(installNameOf('$outDir/libhook.dylib'), '@rpath/libhook.dylib');
+      expect(minOsOf('$outDir/libhook.dylib'), 0x000e0000);
+      // The `native_deps` library is still retagged for the app.
+      expect(minOsOf('$outDir/libdep.dylib'), 0x000c0000);
+
+      // The same library by both routes is staged once.
+      File(
+        '${assetsDir.path}/libdep.dylib',
+      ).writeAsBytesSync(nativeDep.readAsBytesSync());
+      macho.main([
+        'copy-files',
+        '--code-assets-dir',
+        assetsDir.path,
+        '--output-dir',
+        '${tempDir.path}/staged_same',
+        nativeDep.path,
+        'libdep.dylib',
+      ]);
+
+      // A different library under a `native_deps` name fails, naming both.
+      File(
+        '${assetsDir.path}/libdep.dylib',
+      ).writeAsBytesSync(stub('@rpath/libdep.dylib', '13.0'));
+      expect(
+        () => macho.main([
+          'copy-files',
+          '--code-assets-dir',
+          assetsDir.path,
+          '--output-dir',
+          '${tempDir.path}/staged_clash',
+          nativeDep.path,
+          'libdep.dylib',
+        ]),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            allOf(
+              contains('Contents/Frameworks/libdep.dylib'),
+              contains(nativeDep.path),
+              contains('${assetsDir.path}/libdep.dylib'),
+            ),
+          ),
+        ),
+      );
+
+      // A file that is not Mach-O fails unless allow_non_macho names it.
+      final textDir = Directory('${tempDir.path}/text.native_assets')
+        ..createSync(recursive: true);
+      File('${textDir.path}/notes.txt').writeAsStringSync('text');
+      expect(
+        () => macho.main([
+          'copy-files',
+          '--code-assets-dir',
+          textDir.path,
+          '--output-dir',
+          '${tempDir.path}/staged_text',
+        ]),
+        throwsA(isA<FormatException>()),
+      );
+      macho.main([
+        'copy-files',
+        '--allow-non-macho',
+        'notes.txt',
+        '--code-assets-dir',
+        textDir.path,
+        '--output-dir',
+        '${tempDir.path}/staged_text_allowed',
+      ]);
+      expect(
+        File('${tempDir.path}/staged_text_allowed/notes.txt')
+            .readAsStringSync(),
+        'text',
+      );
+    });
+
+    test('wrap-frameworks wraps each code asset in a framework, its build version kept', () {
+      Uint8List stub(String installName) => macho.generateStubMachO(
+        arch: 'arm64',
+        platform: macho.platformIosSimulator,
+        minOs: macho.parsePackedVersion('15.0'),
+        sdkVersion: macho.parsePackedVersion('15.0'),
+        installName: installName,
+      );
+      String installNameOf(String path) => _readCString(
+        macho
+            .parseLoadCommands(File(path).readAsBytesSync())
+            .singleWhere((c) => c.cmd == macho.lcIdDylib)
+            .bytes,
+        24,
+      );
+      int platformOf(String path) => ByteData.sublistView(
+        macho
+            .parseLoadCommands(File(path).readAsBytesSync())
+            .singleWhere((c) => c.cmd == macho.lcBuildVersion)
+            .bytes,
+      ).getUint32(8, Endian.little);
+
+      final assetsDir = Directory('${tempDir.path}/app.native_assets')
+        ..createSync(recursive: true);
+      File(
+        '${assetsDir.path}/libnative_add.dylib',
+      ).writeAsBytesSync(stub('@rpath/libnative_add.dylib'));
+      File(
+        '${assetsDir.path}/objective_c.dylib',
+      ).writeAsBytesSync(stub('/private/sandbox/objective_c.dylib'));
+      final template = File('${tempDir.path}/Info.plist.template')
+        ..writeAsStringSync(
+          '<string>{name}</string><string>id.{bundle_id_name}</string>',
+        );
+      final outDir = '${tempDir.path}/Frameworks';
+
+      macho.main([
+        'wrap-frameworks',
+        '--info-plist-template',
+        template.path,
+        '--taken',
+        'sqlite3=libsqlite3.dylib',
+        '--code-assets-dir',
+        assetsDir.path,
+        '--output-dir',
+        outDir,
+      ]);
+
+      final add = '$outDir/native_add.framework/native_add';
+      expect(installNameOf(add), '@rpath/native_add.framework/native_add');
+      expect(platformOf(add), macho.platformIosSimulator);
+      expect(
+        installNameOf('$outDir/objective_c.framework/objective_c'),
+        '@rpath/objective_c.framework/objective_c',
+      );
+      expect(
+        File('$outDir/native_add.framework/Info.plist').readAsStringSync(),
+        '<string>native_add</string><string>id.native-add</string>',
+      );
+      expect(macho.frameworkNameOf('libweird+name.dylib'), 'weirdname');
+
+      // A framework name a `native_deps` or `dart_code_asset` library takes
+      // already fails, naming both.
+      File(
+        '${assetsDir.path}/libsqlite3.dylib',
+      ).writeAsBytesSync(stub('@rpath/libsqlite3.dylib'));
+      expect(
+        () => macho.main([
+          'wrap-frameworks',
+          '--info-plist-template',
+          template.path,
+          '--taken',
+          'sqlite3=libsqlite3.dylib',
+          '--code-assets-dir',
+          assetsDir.path,
+          '--output-dir',
+          '${tempDir.path}/Frameworks_clash',
+        ]),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            allOf(
+              contains('Frameworks/sqlite3.framework'),
+              contains('libsqlite3.dylib'),
+              contains('${assetsDir.path}/libsqlite3.dylib'),
+            ),
+          ),
+        ),
+      );
+
+      // An empty directory (hooks that built nothing) gives an empty tree.
+      final empty = Directory('${tempDir.path}/empty.native_assets')
+        ..createSync();
+      macho.main([
+        'wrap-frameworks',
+        '--info-plist-template',
+        template.path,
+        '--code-assets-dir',
+        empty.path,
+        '--output-dir',
+        '${tempDir.path}/Frameworks_empty',
+      ]);
+      expect(Directory('${tempDir.path}/Frameworks_empty').listSync(), isEmpty);
+    });
+
+    test(
+      'copy-dsym reconstructs a .dSYM bundle directory from individual files',
+      () {
+        final srcRoot =
+            '${tempDir.path}/ios-arm64/dSYMs/Flutter.framework.dSYM';
+        final plistPath = '$srcRoot/Contents/Info.plist';
+        final dwarfPath = '$srcRoot/Contents/Resources/DWARF/Flutter';
+        File(plistPath)
+          ..parent.createSync(recursive: true)
+          ..writeAsStringSync('<plist/>');
+        File(dwarfPath)
+          ..parent.createSync(recursive: true)
+          ..writeAsBytesSync(<int>[1, 2, 3, 4]);
+
+        final outDir = '${tempDir.path}/out/Flutter.framework.dSYM';
+        macho.main([
+          'copy-dsym',
+          '--output-dir',
+          outDir,
+          plistPath,
+          dwarfPath,
+        ]);
+
+        expect(
+          File('$outDir/Contents/Info.plist').readAsStringSync(),
+          '<plist/>',
+        );
+        expect(
+          File('$outDir/Contents/Resources/DWARF/Flutter').readAsBytesSync(),
+          <int>[1, 2, 3, 4],
+        );
+      },
+    );
+
+    test('check-hook-frameworks fails on a hook library nothing embeds', () {
+      final empty = Directory('${tempDir.path}/none.native_assets')
+        ..createSync();
+      final stamp = '${tempDir.path}/check.stamp';
+      macho.main([
+        'check-hook-frameworks',
+        '--label',
+        '//app:native_frameworks',
+        '--code-assets-dir',
+        empty.path,
+        '--output',
+        stamp,
+      ]);
+      expect(File(stamp).existsSync(), isTrue);
+
+      final built = Directory('${tempDir.path}/built.native_assets')
+        ..createSync();
+      File('${built.path}/libnative_add.dylib').writeAsStringSync('x');
+      File('${built.path}/objective_c.dylib').writeAsStringSync('x');
+      expect(
+        () => macho.main([
+          'check-hook-frameworks',
+          '--label',
+          '//app:native_frameworks',
+          '--code-assets-dir',
+          empty.path,
+          '--code-assets-dir',
+          built.path,
+          '--output',
+          '${tempDir.path}/check2.stamp',
+        ]),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            allOf(
+              startsWith('//app:native_frameworks: '),
+              contains('libnative_add.dylib, objective_c.dylib'),
+              contains('hook_frameworks_embedded = True'),
+            ),
+          ),
+        ),
+      );
+      expect(File('${tempDir.path}/check2.stamp').existsSync(), isFalse);
     });
 
     test('fat combines thin slices into a universal binary', () {

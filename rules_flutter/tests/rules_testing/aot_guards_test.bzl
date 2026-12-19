@@ -20,7 +20,7 @@ load("@rules_testing//lib:analysis_test.bzl", "analysis_test")
 load("@rules_testing//lib:truth.bzl", "matching")
 load("@rules_testing//lib:util.bzl", "TestingAspectInfo")
 load("//flutter:defs.bzl", "flutter_aot_target")
-load("//flutter:utils.bzl", "HOST_COMPATIBLE", "flutter_aot_gen_snapshot_flags")
+load("//flutter/internal:utils.bzl", "HOST_COMPATIBLE", "flutter_aot_gen_snapshot_flags")
 
 visibility(["//tests/..."])
 

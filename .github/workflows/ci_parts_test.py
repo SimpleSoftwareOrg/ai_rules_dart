@@ -42,11 +42,17 @@ NEXT_BAZEL = "a forecast for the next Bazel: nightly and dispatch, never gates"
 WORKFLOWS = {
     "dart-ci.yaml": {
         "module": "rules_dart",
-        "not_needed": {"prebuilt-tools": DISPATCH, "apple-hooks": DISPATCH, "strict": NEXT_BAZEL, "last_rc": NEXT_BAZEL},
+        "not_needed": {
+            "prebuilt-tools": DISPATCH,
+            "apple-hooks": DISPATCH,
+            "strict": NEXT_BAZEL,
+            "last_rc": NEXT_BAZEL,
+            "last_rc-windows": NEXT_BAZEL,
+        },
         # job -> the job that holds the rest of its parts (test-windows-main: the Windows shards that run on main only)
         "together": {"test-windows": "test-windows-main"},
         # job -> the matrix key that numbers its parts
-        "targets": {"test": "shard", "test-windows": "shard", "flake-sweep": "part", "strict": "part", "last_rc": "part"},
+        "targets": {"test": "shard", "test-windows": "shard", "flake-sweep": "part", "strict": "part", "last_rc": "part", "last_rc-windows": "part"},
         # job -> (the `os` of its entries, {absent workspace: reason})
         "folders": {
             "test": ("ubuntu-latest", {}),
@@ -67,6 +73,7 @@ WORKFLOWS = {
             "e2e/hermetic_canary": "quick-d",
             "e2e/layering_check": "quick-a",
             "e2e/pub_fetch_powershell": "test-windows",
+            "e2e/pub_first_lock": "quick-a",
             "e2e/pub_git_unpinned_ref": "quick-a",
             "e2e/pub_lock_conflict": "quick-a",
             "e2e/pub_lock_unpinned": "quick-a",
@@ -89,6 +96,12 @@ WORKFLOWS = {
             "e2e/pub_lock_scc/spoke_facts",
             "e2e/pub_scanner_intruder/intruder",
             "e2e/pub_symlink/cycle",
+            # Fixtures of dev's gazelle_generation_test: the pub hubs Gazelle reads.
+            "dev/testdata/dart_pub_hub_default",
+            "dev/testdata/dart_pub_hub_none",
+            "dev/testdata/dart_pub_hub_other",
+            "dev/testdata/dart_pub_hub_per_package",
+            "dev/testdata/dart_pub_hub_two",
             "tools/conformance/overlays/counter",
             "tools/conformance/overlays/dart_pkg",
             "tools/conformance/overlays/flavors_defines",
@@ -97,7 +110,14 @@ WORKFLOWS = {
     },
     "flutter-ci.yaml": {
         "module": "rules_flutter",
-        "not_needed": {"prebuilt-tools": DISPATCH, "apple-hooks": DISPATCH, "strict": NEXT_BAZEL, "last_rc": NEXT_BAZEL},
+        "not_needed": {
+            "prebuilt-tools": DISPATCH,
+            "apple-hooks": DISPATCH,
+            "strict": NEXT_BAZEL,
+            "last_rc": NEXT_BAZEL,
+            "last_rc-macos": NEXT_BAZEL,
+            "last_rc-windows": NEXT_BAZEL,
+        },
         "targets": {"unit-tests": "part", "flake-sweep": "part"},
         "folders": {"e2e-linux-android": (None, None), "e2e-linux-small": (None, None)},
         "elsewhere": {
@@ -108,6 +128,7 @@ WORKFLOWS = {
             "e2e/build_runner": "e2e-linux-small",
             "e2e/codegen": "e2e-linux-app",
             "e2e/cross_compile_example": "e2e-linux-examples",
+            "e2e/custom_release": "e2e-linux-small",
             "e2e/digest_mismatch": "unit-tests",
             "e2e/drive_ios": "flutter-full.yaml",
             "e2e/dual_hub": "e2e-linux-small",
@@ -132,8 +153,8 @@ WORKFLOWS = {
             "e2e/min_versions": "e2e-linux-integration",
             "e2e/multi_window_example": "flutter-full.yaml",
             "e2e/plugin_example": "flutter-full.yaml",
-            "e2e/podfile_lock_red": "unit-tests",
             "e2e/pub_cycle_breaks": "flutter-full.yaml",
+            "e2e/pub_first_lock": "e2e-linux-small",
             "e2e/pub_flutter_shape_red": "unit-tests",
             "e2e/pub_hosted_escape": "e2e-linux-small",
             "e2e/pub_scc": "e2e-linux-examples",
@@ -144,7 +165,6 @@ WORKFLOWS = {
             "e2e/smoke": "e2e-linux-small",
             "e2e/swiftpm_model_reader": "e2e-linux-small",
             "e2e/windows_example": "e2e-windows",
-            "e2e/xtool_sdk_invalid": "unit-tests",
         },
         "parts_of_others": [
             # Examples that no workflow ran before this table either.
@@ -264,7 +284,7 @@ def unrun_problems(jobs):
             for x in steps:
                 env = {k for k, v in (x.get("env") or {}).items() if re.search(r"\$\{?%s\b" % re.escape(k), x["run"])}
                 uses.append(x["run"] + "".join(str(x["env"][k]) for k in env))
-            for wanted in (["folders", "commands"], ["folders"], ["targets"]):
+            for wanted in (["folders", "commands"], ["folders"], ["targets"], ["target_filter"], ["target_filter_rest"]):
                 # `fromJSON(toJSON(matrix)).x`: a key that not every job sharing the steps has (actionlint).
                 if all(k in e for k in wanted) and not any(all(f"matrix.{k}" in u or f"toJSON(matrix)).{k}" in u for k in wanted) for u in uses):
                     out.append(f"{who}: no step runs its {' and '.join(wanted)}")
@@ -404,16 +424,57 @@ def spec_problems(commands, read):
     return out
 
 
-def read_spec(folder):
-    """{command name: its `run`, or its `args` as one line}"""
-    spec = yaml.safe_load((folder / "e2e.yaml").read_text(encoding="utf-8"))
+def read_spec(folder, name="e2e.yaml"):
+    """{command name: its `run`, or its `args` as one line}, of `e2e.yaml` or another spec of the folder (`--spec`)"""
+    spec = yaml.safe_load((folder / name).read_text(encoding="utf-8"))
     return {c["name"]: c["run"] if "run" in c else shlex.join(c["args"]) for c in spec["commands"]}
+
+
+def filter_problems(entries, key):
+    """Entries that split one `targets` set with `target_filter` / `target_filter_rest` cover both halves."""
+    out, pairs, plain = [], {}, {}
+    for e in entries:
+        tf = e.get("target_filter")
+        rest = e.get("target_filter_rest")
+        if "targets" not in e:
+            if tf is not None or rest is not None:
+                out.append(f"{key} {e[key]}: `target_filter` / `target_filter_rest` require `targets`")
+            continue
+        targets = tuple(e["targets"].split())
+        if rest is not None and not tf:
+            out.append(f"{key} {e[key]}: `target_filter_rest` requires `target_filter`")
+            continue
+        if tf:
+            pairs.setdefault((targets, tf), []).append((e[key], bool(rest)))
+        else:
+            plain.setdefault(targets, []).append(e[key])
+    for (targets, tf), parts in pairs.items():
+        if sorted(r for _, r in parts) != [False, True]:
+            out.append(f"targets {' '.join(targets)} with filter {tf!r}: expected both halves (rest=false and rest=true), got {parts}")
+    for targets, names in plain.items():
+        if len(names) > 1:
+            out.append(f"targets {' '.join(targets)} repeated without `target_filter` in {names}")
+    for targets in sorted(set(plain) & {t for t, _ in pairs}):
+        out.append(f"targets {' '.join(targets)} appears both with and without `target_filter`")
+    return out
+
+
+def pattern_file_problems(jobs):
+    """Every `bazel test --target_pattern_file` in a workflow must pass `--skip_incompatible_explicit_targets`."""
+    out = []
+    for name, job in jobs.items():
+        for step in job.get("steps", []):
+            joined = re.sub(r"\\\n", " ", str(step.get("run", "")))
+            for line in joined.splitlines():
+                if "--target_pattern_file" in line and re.search(r"\bbazel\b.*\btest\b", line) and "--skip_incompatible_explicit_targets" not in line:
+                    out.append(f"{name}: `{step.get('name', 'step')}` uses `--target_pattern_file` without `--skip_incompatible_explicit_targets`")
+    return out
 
 
 def check(name, conf):
     """All problems of one workflow file."""
     jobs = yaml.safe_load((ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8"))["jobs"]
-    fails = needs_problems(jobs, conf["not_needed"]) + leg_problems(jobs) + unrun_problems(jobs) + half_problems(jobs)
+    fails = needs_problems(jobs, conf["not_needed"]) + leg_problems(jobs) + unrun_problems(jobs) + half_problems(jobs) + pattern_file_problems(jobs)
     for job, more in conf.get("together", {}).items():
         # One set of parts in two jobs (one of them runs on main only): the checks below see them as one job.
         both = jobs[job]["strategy"]["matrix"]["include"] + jobs[more]["strategy"]["matrix"]["include"]
@@ -427,6 +488,7 @@ def check(name, conf):
             if "folders" in e and (e["folders"].split() == ["."]) != ("targets" in e):
                 fails.append(f"{job}: {key} {e[key]}: `targets` belongs to the folder `.` and to it alone")
         fails += [f"{job}: {p}" for p in target_problems({str(e[key]): e["targets"].split() for e in include if "targets" in e})]
+        fails += [f"{job}: {p}" for p in filter_problems(include, key)]
     if "folders" not in conf:
         return fails
     module = ROOT / conf["module"]
@@ -456,12 +518,12 @@ def check(name, conf):
         named = {w if w in (".", "dev", "tools") else f"e2e/{w}" for w in absent}
         fails += [f"{job}: {p}" for p in folder_problems(matrices[job], workspaces - set(elsewhere), named)]
     fails += [f"the workspace {w} is in no matrix and not in `elsewhere`" for w in sorted(nowhere)]
-    for spec in sorted(module.glob("e2e/*/e2e.yaml")):
+    for spec in sorted(module.glob("e2e/*/e2e*.yaml")):
 
         def read(path, base=spec.parent):
             return (base / path).read_text(encoding="utf-8") if (base / path).is_file() else None
 
-        fails += [f"{spec.parent.relative_to(module)}/e2e.yaml: {p}" for p in spec_problems(read_spec(spec.parent), read)]
+        fails += [f"{spec.relative_to(module)}: {p}" for p in spec_problems(read_spec(spec.parent, spec.name), read)]
     return fails
 
 
@@ -534,6 +596,16 @@ def selftest():
         ("a leg without folders or a step", runs("matrix.leg == 'y'", run="bazel test //...", leg="x"), False),
         ("a list of legs without a step", unrun_problems({"j": {"strategy": {"matrix": {"leg": ["x"]}}, "steps": [{"run": "bazel test //..."}]}}), False),
         ("a part nobody tests", runs("", run="bazel test //...", part="1", targets="//a"), False),
+        ("a target_filter pair", filter_problems([{"shard": 1, "targets": "//a:all", "target_filter": "^//a:[a-i]"}, {"shard": 2, "targets": "//a:all", "target_filter": "^//a:[a-i]", "target_filter_rest": True}], "shard"), True),
+        ("a target_filter missing its rest", filter_problems([{"shard": 1, "targets": "//a:all", "target_filter": "^//a:[a-i]"}], "shard"), False),
+        ("a target_filter_rest without target_filter", filter_problems([{"shard": 1, "targets": "//a:all", "target_filter_rest": True}], "shard"), False),
+        ("stray target_filter without targets", filter_problems([{"shard": 1, "folders": "e2e/x", "target_filter": "^//a"}], "shard"), False),
+        ("stray target_filter_rest without targets", filter_problems([{"shard": 1, "folders": "e2e/x", "target_filter_rest": True}], "shard"), False),
+        ("duplicate targets without target_filter", filter_problems([{"shard": 1, "targets": "//a:all"}, {"shard": 2, "targets": "//a:all"}], "shard"), False),
+        ("targets both filtered and unfiltered", filter_problems([{"shard": 1, "targets": "//a:all"}, {"shard": 2, "targets": "//a:all", "target_filter": "^//a:[a-i]"}, {"shard": 3, "targets": "//a:all", "target_filter": "^//a:[a-i]", "target_filter_rest": True}], "shard"), False),
+        ("target_pattern_file with skip incompatible", pattern_file_problems({"j": {"steps": [{"run": "bazel test --skip_incompatible_explicit_targets --target_pattern_file=t.txt"}]}}), True),
+        ("target_pattern_file without skip incompatible", pattern_file_problems({"j": {"steps": [{"run": "bazel test --target_pattern_file=t.txt"}]}}), False),
+        ("target_pattern_file build does not need skip incompatible", pattern_file_problems({"j": {"steps": [{"run": "bazel build --target_pattern_file=t.txt"}]}}), True),
         ("a leg that is gone", leg_problems(legs("a", "c")), False),
         ("commands", command_problems(shards(("a", "x"), ("a", "y"), ("b c", None)), names), True),
         ("a missing command", command_problems(shards(("a", "x")), names), False),

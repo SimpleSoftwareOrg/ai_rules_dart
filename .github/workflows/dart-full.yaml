@@ -84,11 +84,11 @@ jobs:
     # CI_LINUX_RUNNER is `xeon` (ops/ci-runner/README.md); unset, or a pull request from a
     # fork, it is the hosted runner.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_LINUX_RUNNER == 'xeon' && fromJSON('["self-hosted","linux","x64","aird-xeon"]') || 'ubuntu-latest' }}
-    concurrency:
-      # A nightly or a dispatch is a release's proof: its jobs take a slot of their own, never one that background work or
-      # anything that anyone can start takes (runner_slots.py, outside_problems). Pushes take the one slot of background work.
-      group: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'rb-release-full' || 'rb-full' }}
-      queue: max
+#u|    concurrency:
+#u|      # A nightly or a dispatch is a release's proof: its jobs take a slot of their own, never one that background work or
+#u|      # anything that anyone can start takes (runner_slots.py, outside_problems). Pushes take the one slot of background work.
+#u|      group: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'rb-release-full' || 'rb-full' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     # A cold e2e/coverage coverage run, then a cold root-workspace coverage run
     # of //dart/runfiles; healthy runs finish well inside this. The last_green
     # step below has its own limit and adds the e2e workspaces.
@@ -252,10 +252,10 @@ jobs:
   dedupe:
     name: macOS already proven on this commit
     runs-on: ubuntu-slim
-    concurrency:
-      # The short jobs that decide or report share one slot with the conclusions (runner-slots.json gives CI the rest).
-      group: rb-tiny-conclusion
-      queue: max
+#u|    concurrency:
+#u|      # The short jobs that decide or report share one slot with the conclusions (runner-slots.json gives CI the rest).
+#u|      group: rb-tiny-conclusion${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     timeout-minutes: 10
     permissions:
       actions: read
@@ -317,6 +317,8 @@ jobs:
             parallelism: 3
             # Longest first, so the long folders never start last.
             # - e2e/link_hook: native assets through link hooks, Apple linker.
+            # - e2e/build_hooks: build and link hooks of pub and path packages
+            #   compiled with Xcode's clang, loaded by a test and an AOT app.
             # - e2e/gazelle: Go gazelle binary linked by apple_support's cc.
             # - e2e/cross_compile: exe and AOT for four Linux targets from a
             #   darwin host.
@@ -332,6 +334,7 @@ jobs:
             #   (Dart 3.12.2), its module compiler, tests and AOT binary.
             folders: |
               e2e/link_hook
+              e2e/build_hooks
               e2e/gazelle
               e2e/cross_compile
               e2e/hello_world
@@ -579,11 +582,11 @@ jobs:
     # CI_LINUX_RUNNER is `xeon` (ops/ci-runner/README.md); unset, or a pull request from a
     # fork, it is the hosted runner.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_LINUX_RUNNER == 'xeon' && fromJSON('["self-hosted","linux","x64","aird-xeon"]') || 'ubuntu-latest' }}
-    concurrency:
-      # A nightly or a dispatch is a release's proof: its jobs take a slot of their own, never one that background work or
-      # anything that anyone can start takes (runner_slots.py, outside_problems). Pushes take the one slot of background work.
-      group: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'rb-release-full' || 'rb-full' }}
-      queue: max
+#u|    concurrency:
+#u|      # A nightly or a dispatch is a release's proof: its jobs take a slot of their own, never one that background work or
+#u|      # anything that anyone can start takes (runner_slots.py, outside_problems). Pushes take the one slot of background work.
+#u|      group: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'rb-release-full' || 'rb-full' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     # A cold build of the root workspace plus ten runs of every test, with
     # headroom for a slow night. GitHub caps jobs at 6 h.
     timeout-minutes: 240

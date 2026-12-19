@@ -16,6 +16,7 @@ late Directory tmp;
 late String ws;
 late String execRoot;
 late String sdk;
+late Map<(String, String), List<String>> appGroups;
 
 String get _log => '${tmp.path}/log';
 
@@ -99,6 +100,7 @@ void main() {
       jsonEncode(<String, Object?>{
         'flutterVersion': '3.47.7',
         'label': '@@//:app_flutter',
+        'main': 'lib/main.dart',
         'package': 'counter',
         'packageConfig': '$st/app_flutter.package_config.json',
         'kernel': '$st/app_flutter.dill',
@@ -161,7 +163,7 @@ void main() {
       }),
     );
     _write('$execRoot/$top/app.apk', 'apk');
-    final appGroups = <(String, String), List<String>>{
+    appGroups = <(String, String), List<String>>{
       ('//:app', 'default'): <String>['$top/app.apk'],
       ('//:app', 'flutter_stock_dev'): <String>[
         '$st/app_flutter.flutter_stock_dev.json',
@@ -205,6 +207,7 @@ case "\$*" in
     ;;
   *)
     while [ \$# -gt 0 ]; do [ "\$1" = --pid-file ] && pidfile="\$2"; shift; done
+    [ -z "\$pidfile" ] && exit 0
     trap 'echo "signal USR2" >> $_log; exit 0' USR2
     echo \$\$ > "\$pidfile"
     i=0; while [ \$i -lt 100 ]; do sleep 0.1; i=\$((i+1)); done
@@ -270,7 +273,7 @@ esac
     expect(
       lines[2],
       'flutter run --no-pub --use-application-binary $execRoot/bazel-out/k8-dbg/bin/app.apk '
-      '--initialize-from-dill=$ws/.dart_tool/flutter_dev/seed.dill '
+      '--target lib/main.dart --flavor dev --initialize-from-dill=$ws/.dart_tool/flutter_dev/seed.dill '
       '$_appDefines --machine -d emulator-5584',
     );
     // The stock compiler starts from Bazel's kernel, with the stock tool's URI and the text.
@@ -386,7 +389,7 @@ esac
     );
     expect(
       lines.firstWhere((String l) => l.startsWith('flutter ')),
-      'flutter run --no-pub $_appDefines --machine -d chrome',
+      'flutter run --no-pub --target lib/main.dart --flavor dev $_appDefines --machine -d chrome',
     );
     expect(
       lines.where((String l) => l.startsWith('request ')),
@@ -414,17 +417,16 @@ esac
 
     const seed = '--initialize-from-dill=';
 
-    test('no flags: the stock tool gets them, but not the flavor, and starts from the seed', () async {
+    test('no flags: the stock tool gets the defines and --flavor, and starts from the seed', () async {
       final String line = await flutterLine(<String>['run', '--machine']);
       expect(
         line,
         contains(
-          '$seed$ws/.dart_tool/flutter_dev/seed.dill $_appDefines --machine',
+          '--flavor dev $seed$ws/.dart_tool/flutter_dev/seed.dill $_appDefines --machine',
         ),
       );
-      // The flavor's define is the stock tool's own (from --flavor); the seed keeps Bazel's.
       expect(line, isNot(contains('FLUTTER_APP_FLAVOR')));
-      expect(line, isNot(contains('--flavor')));
+      expect('--flavor'.allMatches(line), hasLength(1));
     });
 
     test("a user's define overrides the app's and adds to them, and there is no seed", () async {
@@ -437,32 +439,95 @@ esac
         ]),
         allOf(
           endsWith(
-            '--dart-define=API_URL=https://dev.example.com --machine --dart-define=APP_ENV=prod -DEXTRA=1',
+            '--flavor dev --dart-define=API_URL=https://dev.example.com --machine --dart-define=APP_ENV=prod -DEXTRA=1',
           ),
           isNot(contains(seed)),
         ),
       );
     });
 
-    test("a user's --flavor goes to the stock tool; another flavor than Bazel's has no seed", () async {
+    test("a user's matching --flavor is accepted without duplication and keeps the seed", () async {
+      final String twoArg = await flutterLine(<String>[
+        'run',
+        '--machine',
+        '--flavor',
+        'dev',
+      ]);
       expect(
-        await flutterLine(<String>['run', '--machine', '--flavor', 'dev']),
+        twoArg,
         allOf(contains(seed), endsWith('$_appDefines --machine --flavor dev')),
       );
+      expect('--flavor'.allMatches(twoArg), hasLength(1));
+
+      final String eqArg = await flutterLine(<String>[
+        'run',
+        '--machine',
+        '--flavor=dev',
+      ]);
       expect(
-        await flutterLine(<String>['run', '--machine', '--flavor', 'prod']),
-        allOf(
-          isNot(contains(seed)),
-          endsWith('$_appDefines --machine --flavor prod'),
-        ),
+        eqArg,
+        allOf(contains(seed), endsWith('$_appDefines --machine --flavor=dev')),
       );
+      expect('--flavor'.allMatches(eqArg), hasLength(1));
     });
 
-    test('attach gets them too, and starts from the seed', () async {
-      expect(
-        await flutterLine(<String>['attach', '--machine']),
-        'flutter attach $seed$ws/.dart_tool/flutter_dev/seed.dill $_appDefines --machine',
+    test('attach omits --flavor, notes the limitation, and starts from the seed', () async {
+      if (File(_log).existsSync()) File(_log).deleteSync();
+      final err = StringBuffer();
+      final int code = await flutterDev(
+        <String>[
+          'attach',
+          '--machine',
+          '--bazel-target=//:app',
+          '--bazel-no-restart',
+        ],
+        self: '${tmp.path}/flutter_dev',
+        environment: env(),
+        input: Stream<List<int>>.value(utf8.encode('{}\n')),
+        output: File('${tmp.path}/stdout_attach').openWrite(),
+        error: err,
       );
+      expect(code, 0);
+      final String line = log().firstWhere(
+        (String l) => l.startsWith('flutter '),
+      );
+      expect(
+        line,
+        'flutter attach --target lib/main.dart $seed$ws/.dart_tool/flutter_dev/seed.dill $_appDefines --machine',
+      );
+      expect(
+        err.toString(),
+        allOf(contains('flutter attach'), contains('default-flavor')),
+      );
+
+      // Matching --flavor on attach is accepted, stripped from stock args, and keeps the seed.
+      for (final flavorFlag in <List<String>>[
+        <String>['--flavor', 'dev'],
+        <String>['--flavor=dev'],
+      ]) {
+        File(_log).deleteSync();
+        final err2 = StringBuffer();
+        final int code2 = await flutterDev(
+          <String>[
+            'attach',
+            '--machine',
+            ...flavorFlag,
+            '--bazel-target=//:app',
+            '--bazel-no-restart',
+          ],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+          input: Stream<List<int>>.value(utf8.encode('{}\n')),
+          output: File('${tmp.path}/stdout_attach2').openWrite(),
+          error: err2,
+        );
+        expect(code2, 0, reason: '$flavorFlag');
+        final String line2 = log().firstWhere(
+          (String l) => l.startsWith('flutter '),
+        );
+        expect(line2, isNot(contains('--flavor')), reason: '$flavorFlag');
+        expect(line2, contains(seed), reason: '$flavorFlag');
+      }
     });
 
     test("none with a defines file of the user's, and no seed", () async {
@@ -494,11 +559,265 @@ esac
           await flutterLine(<String>['run', '--machine', '--profile']),
           allOf(
             isNot(contains(seed)),
-            endsWith('$_appDefines --machine --profile'),
+            endsWith('--flavor dev $_appDefines --machine --profile'),
           ),
         );
       },
     );
+  });
+
+  group("the app's main is the stock tool's --target", () {
+    const st = 'bazel-out/k8-dbg-ST-1/bin';
+    const top = 'bazel-out/k8-dbg/bin';
+    const dev = '--target lib/main_dev.dart';
+
+    void record(String? main) {
+      final f = File('$execRoot/$st/app_flutter.flutter_stock_dev.json');
+      final json = jsonDecode(f.readAsStringSync()) as Map<String, Object?>;
+      if (main == null) {
+        json.remove('main');
+      } else {
+        json['main'] = main;
+      }
+      f.writeAsStringSync(jsonEncode(json));
+    }
+
+    void builds(List<String> files) {
+      appGroups[('//:app', 'default')] = files;
+      _write('${tmp.path}/bep_app.json', _events(appGroups));
+    }
+
+    /// The exit code, and the stock tool's command line if it ran.
+    Future<(int, String?)> stock(
+      List<String> args, {
+      Map<String, String>? environment,
+    }) async {
+      if (File(_log).existsSync()) File(_log).deleteSync();
+      final int code = await flutterDev(
+        <String>[...args, '--bazel-target=//:app', '--bazel-no-restart'],
+        self: '${tmp.path}/flutter_dev',
+        environment: environment ?? env(),
+        input: Stream<List<int>>.value(utf8.encode('{}\n')),
+        output: File('${tmp.path}/stdout').openWrite(),
+      );
+      final Iterable<String> lines = log().where(
+        (String l) => l.startsWith('flutter '),
+      );
+      return (code, lines.isEmpty ? null : lines.first);
+    }
+
+    // The issue's app: its main is lib/main_dev.dart, and there is no lib/main.dart.
+    setUp(() {
+      record('lib/main_dev.dart');
+      _write('$ws/lib/main_dev.dart', 'void main() {}\n');
+      File('$ws/lib/main.dart').deleteSync();
+    });
+
+    /// Each way the tool hands the app over: what the build gives, and the stock command line.
+    final cases = <String, (void Function(), List<String>)>{
+      'Android (.apk)': (
+        () {},
+        <String>['run', '--machine', '-d', 'emulator-5554'],
+      ),
+      'iOS (.ipa)': (
+        () {
+          _write('${tmp.path}/ipa/Payload/app.app/Info.plist', '<plist/>');
+          final ProcessResult z = Process.runSync('zip', <String>[
+            '-q',
+            '-r',
+            '$execRoot/$top/app.ipa',
+            'Payload',
+          ], workingDirectory: '${tmp.path}/ipa');
+          expect(z.exitCode, 0, reason: '${z.stderr}');
+          builds(<String>['$top/app.ipa']);
+        },
+        <String>['run', '--machine', '-d', 'iPhone'],
+      ),
+      'macOS (.zip)': (
+        () {
+          _write('$execRoot/$top/app.zip', 'zip');
+          builds(<String>['$top/app.zip']);
+        },
+        <String>['run', '--machine', '-d', 'macos'],
+      ),
+      'Linux (an executable)': (
+        () {
+          _write('$execRoot/$top/app', '', executable: true);
+          builds(<String>['$top/app']);
+        },
+        <String>['run', '--machine', '-d', 'linux'],
+      ),
+      'Windows (.exe)': (
+        () {
+          _write('$execRoot/$top/app.exe', '');
+          builds(<String>['$top/app.exe']);
+        },
+        <String>['run', '--machine', '-d', 'windows'],
+      ),
+      'the web': (() {}, <String>['run', '--machine', '-d', 'chrome']),
+      'attach': (() {}, <String>['attach', '--machine']),
+    };
+    cases.forEach((
+      String platform,
+      (void Function(), List<String>) c,
+    ) {
+      test(platform, () async {
+        c.$1();
+        final (int code, String? line) = await stock(c.$2);
+        expect(code, 0);
+        expect(line, contains('$dev '));
+        expect('--target'.allMatches(line!), hasLength(1));
+      });
+    });
+
+    test(
+      'the run in a terminal, which restarts the app, gets it too',
+      () async {
+        final int code = await flutterDev(
+          <String>['run', '--bazel-target=//:app'],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+        );
+        expect(code, 0);
+        expect(
+          log().firstWhere((String l) => l.startsWith('flutter ')),
+          contains('$dev '),
+        );
+      },
+    );
+
+    test("the user's --target naming that file, in any spelling, goes as given, once", () async {
+      for (final given in <List<String>>[
+        <String>['-t', 'lib/main_dev.dart'],
+        <String>['-tlib/main_dev.dart'],
+        <String>['--target', './lib/../lib/main_dev.dart'],
+        <String>['--target=$ws/lib/main_dev.dart'],
+      ]) {
+        final (int code, String? line) = await stock(<String>[
+          'run',
+          '--machine',
+          ...given,
+        ]);
+        expect(code, 0, reason: '$given');
+        expect(line, endsWith('--machine ${given.join(' ')}'));
+        expect('main_dev.dart'.allMatches(line!), hasLength(1));
+      }
+    });
+
+    test(
+      'a --target naming another file stops before the stock tool, naming both',
+      () async {
+        _write('$ws/lib/main.dart', 'void main() {}\n');
+        final (int code, String? line) = await stock(<String>[
+          'run',
+          '--machine',
+          '-t',
+          'lib/main.dart',
+        ]);
+        expect(code, 64);
+        expect(line, isNull);
+      },
+    );
+
+    test(
+      'a project in a subdirectory gets the path from its own directory',
+      () async {
+        _write('$ws/app/pubspec.yaml', 'name: counter\n');
+        _write('$ws/app/lib/main_dev.dart', 'void main() {}\n');
+        record('app/lib/main_dev.dart');
+        final (int code, String? line) = await stock(
+          <String>['run', '--machine'],
+          environment: env()..['BUILD_WORKING_DIRECTORY'] = '$ws/app',
+        );
+        expect(code, 0);
+        expect(line, contains('$dev '));
+      },
+    );
+
+    test('a main outside the project stops before the stock tool', () async {
+      _write('$ws/app/pubspec.yaml', 'name: counter\n');
+      final (int code, String? line) = await stock(
+        <String>['run', '--machine'],
+        environment: env()..['BUILD_WORKING_DIRECTORY'] = '$ws/app',
+      );
+      expect(code, 64);
+      expect(line, isNull);
+    });
+
+    test(
+      'a generated main is linked at its source path, and is the --target',
+      () async {
+        record('lib/main_gen.dart');
+        _write(
+          '$execRoot/$st/app_flutter.flutter_stock_dev_generated.json',
+          jsonEncode(<String, Object?>{
+            'sources': <String, Object?>{
+              'lib/l10n/x.dart': '@@//:l10n',
+              'lib/main_gen.dart': '@@//:main_gen',
+            },
+          }),
+        );
+        _write('$execRoot/$st/lib/main_gen.dart', 'void main() {}\n');
+        _write('$execRoot/$top/lib/main_gen.dart', 'void main() {}\n');
+        appGroups[('//:app', 'flutter_stock_dev_generated')]!.add(
+          '$st/lib/main_gen.dart',
+        );
+        builds(appGroups[('//:app', 'default')]!);
+        _write(
+          '${tmp.path}/bep_gen.json',
+          _events(<(String, String), List<String>>{
+            ('//:l10n', 'default'): <String>['$top/lib/l10n/x.dart'],
+            ('//:main_gen', 'default'): <String>['$top/lib/main_gen.dart'],
+          }),
+        );
+        final (int code, String? line) = await stock(<String>[
+          'run',
+          '--machine',
+        ]);
+        expect(code, 0);
+        expect(line, contains('--target lib/main_gen.dart '));
+        expect(
+          Link('$ws/lib/main_gen.dart').targetSync(),
+          '$execRoot/$top/lib/main_gen.dart',
+        );
+      },
+    );
+
+    test('a record that names no main gives no --target', () async {
+      record(null);
+      final (int code, String? line) = await stock(<String>[
+        'run',
+        '--machine',
+      ]);
+      expect(code, 0);
+      expect(line, isNot(contains('--target')));
+    });
+
+    test('ide: the launch configurations start from it', () async {
+      final self = '${tmp.path}/flutter_dev';
+      _write(self, '#!/bin/sh\n', executable: true);
+      expect(
+        await flutterDev(
+          <String>['ide', '--bazel-target=//:app'],
+          self: self,
+          environment: env(),
+        ),
+        0,
+      );
+      final launch = jsonDecode(
+        File('$ws/.vscode/launch.json').readAsStringSync(),
+      ) as Map<String, Object?>;
+      expect(
+        (launch['configurations']! as List<Object?>).map(
+          (Object? c) => (c! as Map<String, Object?>)['program'],
+        ),
+        <String>['lib/main_dev.dart', 'lib/main_dev.dart'],
+      );
+      expect(
+        File('$ws/.run/flutter_dev_app.run.xml').readAsStringSync(),
+        contains(r'value="$PROJECT_DIR$/lib/main_dev.dart"'),
+      );
+    });
   });
 
   test(
@@ -594,6 +913,2026 @@ esac
     );
     expect(passed, 0);
     expect(log().last, 'flutter --version --machine');
+  });
+
+  test(
+    'web-server: includes pub_packages entries without clobbering deps or duplicating dev_dependencies',
+    () async {
+      const st = 'bazel-out/k8-dbg-ST-1/bin';
+      _write(
+        '$ws/pubspec.yaml',
+        'name: counter\n'
+            'dependencies:\n'
+            '  flutter:\n'
+            '    sdk: flutter\n'
+            '  cupertino_icons: ^1.0.8\n'
+            'dev_dependencies:\n'
+            '  flutter_test:\n'
+            '    sdk: flutter\n',
+      );
+      _write(
+        '$execRoot/$st/app_flutter.flutter_stock_dev_pub_packages.jsonl',
+        <String>[
+          // Must not overwrite `counter` from app.package_config.json.
+          jsonEncode(<String, Object?>{
+            'name': 'counter',
+            'root': 'external/stale__counter',
+            'languageVersion': '3.0',
+          }),
+          // Package only named in pubspec (absent from BUILD deps).
+          jsonEncode(<String, Object?>{
+            'name': 'cupertino_icons',
+            'root': 'external/hub__cupertino_icons',
+            'languageVersion': '3.1',
+          }),
+          // Shared with dev_dependencies closure: pub_packages must win.
+          jsonEncode(<String, Object?>{
+            'name': 'meta',
+            'root': 'external/hub__meta_main',
+            'languageVersion': '3.5',
+          }),
+          // Duplicate line inside pub_packages: first entry wins.
+          jsonEncode(<String, Object?>{
+            'name': 'cupertino_icons',
+            'root': 'external/hub__cupertino_icons_dup',
+            'languageVersion': '3.2',
+          }),
+        ].join('\n'),
+      );
+      final recordFile = File(
+        '$execRoot/$st/app_flutter.flutter_stock_dev.json',
+      );
+      final record =
+          jsonDecode(recordFile.readAsStringSync()) as Map<String, Object?>;
+      record['pubPackagesFile'] =
+          '$st/app_flutter.flutter_stock_dev_pub_packages.jsonl';
+      recordFile.writeAsStringSync(jsonEncode(record));
+
+      appGroups[('//:app', 'flutter_stock_dev')]!.add(
+        '$st/app_flutter.flutter_stock_dev_pub_packages.jsonl',
+      );
+      _write('${tmp.path}/bep_app.json', _events(appGroups));
+
+      _write(
+        '$execRoot/$st/flutter_test.flutter_stock_dev_packages.json',
+        jsonEncode(<String, Object?>{
+          'packages': <Object?>[
+            <String, Object?>{
+              'name': 'flutter_test',
+              'root': 'external/hub__flutter_test',
+              'languageVersion': '3.8',
+            },
+            <String, Object?>{
+              'name': 'meta',
+              'root': 'external/hub__meta_dev',
+              'languageVersion': '3.4',
+            },
+          ],
+        }),
+      );
+      Directory('${tmp.path}/ob/external/hub__flutter_test')
+          .createSync(recursive: true);
+      Directory('${tmp.path}/ob/external/hub__meta_dev')
+          .createSync(recursive: true);
+      _write(
+        '${tmp.path}/bep_dev.json',
+        _events(<(String, String), List<String>>{
+          ('@@hub//:flutter_test', 'flutter_stock_dev_packages'): <String>[
+            '$st/flutter_test.flutter_stock_dev_packages.json',
+          ],
+        }),
+      );
+      _write('${tmp.path}/bazel', '''
+#!/bin/sh
+echo "bazel \$*" >> $_log
+for a in "\$@"; do case "\$a" in --build_event_json_file=*) out="\${a#--build_event_json_file=}";; esac; done
+case "\$*" in
+  *flutter_stock_dev_packages*) cp ${tmp.path}/bep_dev.json "\$out";;
+  *--aspects*) cp ${tmp.path}/bep_app.json "\$out";;
+  *) cp ${tmp.path}/bep_gen.json "\$out";;
+esac
+''', executable: true);
+
+      final int code = await flutterDev(
+        <String>[
+          'run',
+          '--machine',
+          '--bazel-target=//:app',
+          '-d',
+          'web-server',
+        ],
+        self: '${tmp.path}/flutter_dev',
+        environment: env(),
+        input: Stream<List<int>>.value(utf8.encode('{}\n')),
+        output: File('${tmp.path}/stdout').openWrite(),
+      );
+      expect(code, 0);
+
+      final config = jsonDecode(
+        File('$ws/.dart_tool/package_config.json').readAsStringSync(),
+      ) as Map<String, Object?>;
+      final List<Map<String, Object?>> packages =
+          (config['packages']! as List<Object?>).cast<Map<String, Object?>>();
+      final List<String> names = packages
+          .map((Map<String, Object?> p) => p['name']! as String)
+          .toList();
+      expect(
+        names.toSet().length,
+        names.length,
+        reason: 'no duplicate packages',
+      );
+
+      final byName = <String, Map<String, Object?>>{
+        for (final p in packages) p['name']! as String: p,
+      };
+      expect(
+        byName['cupertino_icons']?['rootUri'],
+        Uri.directory('${tmp.path}/ob/external/hub__cupertino_icons')
+            .toString(),
+      );
+      expect(byName['cupertino_icons']?['languageVersion'], '3.1');
+      expect(
+        byName['counter']?['rootUri'],
+        Uri.directory(ws).toString(),
+        reason: 'deps closure package_config must not be clobbered',
+      );
+      expect(
+        byName['meta']?['rootUri'],
+        Uri.directory('${tmp.path}/ob/external/hub__meta_main').toString(),
+        reason: 'pub_packages must win over dev_dependencies',
+      );
+      expect(
+        byName['flutter_test']?['rootUri'],
+        Uri.directory('${tmp.path}/ob/external/hub__flutter_test').toString(),
+      );
+
+      final graph = jsonDecode(
+        File('$ws/.dart_tool/package_graph.json').readAsStringSync(),
+      ) as Map<String, Object?>;
+      final rootGraph =
+          (graph['packages']! as List<Object?>).first! as Map<String, Object?>;
+      expect(rootGraph['dependencies'], contains('cupertino_icons'));
+      expect(rootGraph['devDependencies'], <String>['flutter_test']);
+    },
+  );
+
+  test('desktop: includes pub_packages entries and keeps seed.dill', () async {
+    const st = 'bazel-out/k8-dbg-ST-1/bin';
+    const top = 'bazel-out/k8-dbg/bin';
+    _write('$execRoot/$top/app', '', executable: true);
+    appGroups[('//:app', 'default')] = <String>['$top/app'];
+    _write(
+      '$execRoot/$st/app_flutter.flutter_stock_dev_pub_packages.jsonl',
+      jsonEncode(<String, Object?>{
+        'name': 'cupertino_icons',
+        'root': 'external/hub__cupertino_icons',
+        'languageVersion': '3.1',
+      }),
+    );
+    final recordFile = File('$execRoot/$st/app_flutter.flutter_stock_dev.json');
+    final record =
+        jsonDecode(recordFile.readAsStringSync()) as Map<String, Object?>;
+    record['pubPackagesFile'] =
+        '$st/app_flutter.flutter_stock_dev_pub_packages.jsonl';
+    recordFile.writeAsStringSync(jsonEncode(record));
+    appGroups[('//:app', 'flutter_stock_dev')]!.add(
+      '$st/app_flutter.flutter_stock_dev_pub_packages.jsonl',
+    );
+    _write('${tmp.path}/bep_app.json', _events(appGroups));
+
+    final int code = await flutterDev(
+      <String>[
+        'run',
+        '--machine',
+        '--bazel-target=//:app',
+        '-d',
+        'linux',
+      ],
+      self: '${tmp.path}/flutter_dev',
+      environment: env(),
+      input: const Stream<List<int>>.empty(),
+      output: File('${tmp.path}/stdout').openWrite(),
+    );
+    expect(code, 0);
+    expect(
+      log().firstWhere((String l) => l.startsWith('flutter ')),
+      allOf(
+        contains('--use-application-binary $execRoot/$top/app'),
+        contains('--initialize-from-dill=$ws/.dart_tool/flutter_dev/seed.dill'),
+      ),
+    );
+    final config = jsonDecode(
+      File('$ws/.dart_tool/package_config.json').readAsStringSync(),
+    ) as Map<String, Object?>;
+    final List<String> names = (config['packages']! as List<Object?>)
+        .cast<Map<String, Object?>>()
+        .map((Map<String, Object?> p) => p['name']! as String)
+        .toList();
+    expect(names, contains('cupertino_icons'));
+    expect(names.toSet().length, names.length);
+  });
+
+  group('desktop seed launch', () {
+    const top = 'bazel-out/k8-dbg/bin';
+
+    String makeLinuxBundle({String exeName = 'app'}) {
+      final bundleDir = '$execRoot/$top/$exeName/$exeName';
+      _write('$bundleDir/$exeName', 'elf-binary', executable: true);
+      _write('$bundleDir/lib/libflutter_linux_gtk.so', 'engine');
+      _write('$bundleDir/data/icudtl.dat', 'icu');
+      _write('$bundleDir/data/flutter_assets/AssetManifest.bin', 'manifest');
+      _write(
+        '$bundleDir/data/flutter_assets/kernel_blob.bin',
+        'bazel-kernel',
+      );
+      appGroups[('//:app', 'default')] = <String>[
+        '$top/$exeName/$exeName/$exeName',
+        '$top/$exeName/$exeName/lib/libflutter_linux_gtk.so',
+        '$top/$exeName/$exeName/data/icudtl.dat',
+        '$top/$exeName/$exeName/data/flutter_assets/AssetManifest.bin',
+        '$top/$exeName/$exeName/data/flutter_assets/kernel_blob.bin',
+      ];
+      _write('${tmp.path}/bep_app.json', _events(appGroups));
+      return bundleDir;
+    }
+
+    test(
+      'run --machine on Linux desktop stages launch dir from seed.dill and skips hot restart',
+      () async {
+        final String bundleDir = makeLinuxBundle();
+        final outFile = File('${tmp.path}/stdout_linux');
+        final IOSink output = outFile.openWrite();
+        final int code = await flutterDev(
+          <String>['run', '--machine', '--bazel-target=//:app', '-d', 'linux'],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+          input: Stream<List<int>>.value(utf8.encode('{}\n')),
+          output: output,
+        );
+        await output.close();
+        expect(code, 0);
+
+        final launchRoot = '$ws/.dart_tool/flutter_dev/launch/$pid';
+        final stagedExe = '$launchRoot/app';
+        expect(
+          FileSystemEntity.typeSync(stagedExe, followLinks: false),
+          FileSystemEntityType.file,
+        );
+        expect(File(stagedExe).readAsStringSync(), 'elf-binary');
+        expect(
+          Link('$launchRoot/lib').targetSync(),
+          '$bundleDir/lib',
+        );
+        expect(
+          Link('$launchRoot/data/icudtl.dat').targetSync(),
+          '$bundleDir/data/icudtl.dat',
+        );
+        expect(
+          Link('$launchRoot/data/flutter_assets/AssetManifest.bin')
+              .targetSync(),
+          '$bundleDir/data/flutter_assets/AssetManifest.bin',
+        );
+        expect(
+          Link('$launchRoot/data/flutter_assets/kernel_blob.bin').targetSync(),
+          '$ws/.dart_tool/flutter_dev/seed.dill',
+        );
+
+        final List<String> lines = log();
+        expect(
+          lines.firstWhere((String l) => l.startsWith('flutter ')),
+          allOf(
+            contains('--use-application-binary $stagedExe'),
+            contains(
+              '--initialize-from-dill=$ws/.dart_tool/flutter_dev/seed.dill',
+            ),
+          ),
+        );
+        expect(
+          lines.where((String l) => l.contains('"app.restart"')),
+          isEmpty,
+          reason: 'seed launch skips post-launch hot restart',
+        );
+        expect(outFile.readAsLinesSync(), <String>[
+          'Launching',
+          '[{"event":"app.start","params":{"appId":"a1"}}]',
+          '[{"event":"app.started","params":{"appId":"a1"}}]',
+          '[{"id":"flutter_dev.restart","result":{"code":0,"message":""}}]',
+          '[{"event":"app.stop","params":{"appId":"a1"}}]',
+        ]);
+        expect(
+          lines.where((String l) => l.startsWith('request ')),
+          <String>['request {}'],
+        );
+      },
+    );
+
+    test(
+      'run in a terminal on Linux desktop skips --pid-file and SIGUSR2',
+      () async {
+        makeLinuxBundle();
+        final int code = await flutterDev(
+          <String>['run', '--bazel-target=//:app', '-d', 'linux'],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+        );
+        expect(code, 0);
+        final String flutterLine = log().firstWhere(
+          (String l) => l.startsWith('flutter '),
+        );
+        expect(
+          flutterLine,
+          contains(
+            '--use-application-binary $ws/.dart_tool/flutter_dev/launch/$pid/app',
+          ),
+        );
+        expect(flutterLine, isNot(contains('--pid-file')));
+        expect(log(), isNot(contains('signal USR2')));
+      },
+    );
+
+    test(
+      'falls back to original binary and hot restart when seed.dill is unavailable',
+      () async {
+        final String bundleDir = makeLinuxBundle();
+        final input = StreamController<List<int>>();
+        final IOSink output = File('${tmp.path}/stdout_fallback').openWrite();
+        final int code = await flutterDev(
+          <String>[
+            'run',
+            '--machine',
+            '--bazel-target=//:app',
+            '-d',
+            'linux',
+            '--dart-define=APP_ENV=prod',
+          ],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+          input: input.stream,
+          output: output,
+        );
+        await output.close();
+        await input.close();
+        expect(code, 0);
+        final List<String> lines = log();
+        expect(
+          lines.firstWhere((String l) => l.startsWith('flutter ')),
+          allOf(
+            contains('--use-application-binary $bundleDir/app'),
+            isNot(contains('--initialize-from-dill')),
+          ),
+        );
+        expect(
+          lines.where((String l) => l.contains('"app.restart"')),
+          hasLength(1),
+        );
+        expect(
+          Directory('$ws/.dart_tool/flutter_dev/launch').existsSync(),
+          isFalse,
+        );
+      },
+    );
+
+    test(
+      '--bazel-no-restart on Linux desktop still launches from seed without restarting',
+      () async {
+        makeLinuxBundle();
+        final int code = await flutterDev(
+          <String>[
+            'run',
+            '--machine',
+            '--bazel-target=//:app',
+            '-d',
+            'linux',
+            '--bazel-no-restart',
+          ],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+          input: Stream<List<int>>.value(utf8.encode('{}\n')),
+          output: File('${tmp.path}/stdout_norestart').openWrite(),
+        );
+        expect(code, 0);
+        final List<String> lines = log();
+        expect(
+          lines.firstWhere((String l) => l.startsWith('flutter ')),
+          contains(
+            '--use-application-binary $ws/.dart_tool/flutter_dev/launch/$pid/app',
+          ),
+        );
+        expect(
+          lines.where((String l) => l.contains('"app.restart"')),
+          isEmpty,
+        );
+      },
+    );
+
+    test(
+      'Windows .exe bundle stages launch dir from seed.dill and skips hot restart',
+      () async {
+        final bundleDir = '$execRoot/$top/app/app';
+        _write('$bundleDir/app.exe', 'pe-binary');
+        _write('$bundleDir/flutter_windows.dll', 'dll');
+        _write('$bundleDir/data/icudtl.dat', 'icu');
+        _write(
+          '$bundleDir/data/flutter_assets/kernel_blob.bin',
+          'bazel-kernel',
+        );
+        appGroups[('//:app', 'default')] = <String>[
+          '$top/app/app/app.exe',
+          '$top/app/app/flutter_windows.dll',
+          '$top/app/app/data/icudtl.dat',
+          '$top/app/app/data/flutter_assets/kernel_blob.bin',
+        ];
+        _write('${tmp.path}/bep_app.json', _events(appGroups));
+
+        final int code = await flutterDev(
+          <String>[
+            'run',
+            '--machine',
+            '--bazel-target=//:app',
+            '-d',
+            'windows',
+          ],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+          input: Stream<List<int>>.value(utf8.encode('{}\n')),
+          output: File('${tmp.path}/stdout_win').openWrite(),
+        );
+        expect(code, 0);
+
+        final launchRoot = '$ws/.dart_tool/flutter_dev/launch/$pid';
+        expect(
+          FileSystemEntity.typeSync(
+            '$launchRoot/app.exe',
+            followLinks: false,
+          ),
+          FileSystemEntityType.file,
+        );
+        expect(
+          Link('$launchRoot/flutter_windows.dll').targetSync(),
+          '$bundleDir/flutter_windows.dll',
+        );
+        expect(
+          Link('$launchRoot/data/flutter_assets/kernel_blob.bin').targetSync(),
+          '$ws/.dart_tool/flutter_dev/seed.dill',
+        );
+        final List<String> lines = log();
+        expect(
+          lines.firstWhere((String l) => l.startsWith('flutter ')),
+          contains('--use-application-binary $launchRoot/app.exe'),
+        );
+        expect(
+          lines.where((String l) => l.contains('"app.restart"')),
+          isEmpty,
+        );
+      },
+    );
+
+    test(
+      'macOS .zip keeps original binary and post-launch hot restart',
+      () async {
+        _write('$execRoot/$top/app.zip', 'zip');
+        appGroups[('//:app', 'default')] = <String>['$top/app.zip'];
+        _write('${tmp.path}/bep_app.json', _events(appGroups));
+
+        final input = StreamController<List<int>>();
+        final IOSink output = File('${tmp.path}/stdout_macos').openWrite();
+        final int code = await flutterDev(
+          <String>['run', '--machine', '--bazel-target=//:app', '-d', 'macos'],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+          input: input.stream,
+          output: output,
+        );
+        await output.close();
+        await input.close();
+        expect(code, 0);
+        final List<String> lines = log();
+        expect(
+          lines.firstWhere((String l) => l.startsWith('flutter ')),
+          contains('--use-application-binary $execRoot/$top/app.zip'),
+        );
+        expect(
+          lines.where((String l) => l.contains('"app.restart"')),
+          hasLength(1),
+        );
+      },
+    );
+  });
+
+  group('android seed apk launch', () {
+    const st = 'bazel-out/android_x86_64-dbg-ST-1/bin';
+    const top = 'bazel-out/k8-dbg/bin';
+
+    void enableSeedApk({bool withDefaultApk = true}) {
+      _write('$execRoot/$top/app_seed.apk', 'seed-apk');
+      (File(
+        '$execRoot/$st/app_flutter_seed.dill',
+      )..createSync(recursive: true)).writeAsBytesSync(
+        writeComponent(
+          Component(
+            sources: <Source>[Source('file://$ws/lib/main.dart')],
+          ),
+        ),
+      );
+      if (!withDefaultApk) {
+        appGroups[('//:app', 'default')] = <String>[];
+      }
+      appGroups[('//:app', 'flutter_stock_dev_seed_apk')] = <String>[
+        '$top/app_seed.apk',
+        '$st/app_flutter_seed.dill',
+      ];
+      _write('${tmp.path}/bep_app.json', _events(appGroups));
+    }
+
+    test(
+      'run --machine hands seed APK and Bazel seed dill, skips hot restart, and caches target for subsequent runs',
+      () async {
+        enableSeedApk();
+        final outFile = File('${tmp.path}/stdout_android_seed');
+        final IOSink output = outFile.openWrite();
+        final int code = await flutterDev(
+          <String>[
+            'run',
+            '--machine',
+            '--bazel-target=//:app',
+            '-d',
+            'emulator-5554',
+          ],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+          input: Stream<List<int>>.value(utf8.encode('{}\n')),
+          output: output,
+        );
+        await output.close();
+        expect(code, 0);
+
+        final List<String> lines = log();
+        expect(
+          lines.firstWhere((String l) => l.startsWith('bazel ')),
+          contains(
+            '--output_groups=+flutter_stock_dev,+flutter_stock_dev_generated,'
+            '+flutter_stock_dev_seed,+flutter_stock_dev_seed_apk',
+          ),
+        );
+        expect(
+          lines.firstWhere((String l) => l.startsWith('flutter ')),
+          allOf(
+            contains(
+              '--use-application-binary $execRoot/$top/app_seed.apk',
+            ),
+            contains(
+              '--initialize-from-dill=$execRoot/$st/app_flutter_seed.dill',
+            ),
+            contains('--flavor dev'),
+          ),
+        );
+        expect(
+          lines.where((String l) => l.contains('"app.restart"')),
+          isEmpty,
+          reason: 'Android seed APK launch skips post-launch hot restart',
+        );
+        expect(
+          File('$ws/.dart_tool/flutter_dev/seed.dill').existsSync(),
+          isFalse,
+          reason: 'reuses Bazel seed dill without duplicate seed write',
+        );
+
+        // Second run skips building default plain APK (`withDefault: false`).
+        File(_log).deleteSync();
+        enableSeedApk(withDefaultApk: false);
+        final int code2 = await flutterDev(
+          <String>[
+            'run',
+            '--machine',
+            '--bazel-target=//:app',
+            '-d',
+            'emulator-5554',
+          ],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+          input: Stream<List<int>>.value(utf8.encode('{}\n')),
+          output: File('${tmp.path}/stdout_android_seed2').openWrite(),
+        );
+        expect(code2, 0);
+        final List<String> lines2 = log();
+        expect(
+          lines2.firstWhere((String l) => l.startsWith('bazel ')),
+          allOf(
+            contains(
+              '--output_groups=flutter_stock_dev,flutter_stock_dev_generated,'
+              'flutter_stock_dev_seed,flutter_stock_dev_seed_apk',
+            ),
+            endsWith('-- //:app //:l10n'),
+          ),
+        );
+        expect(
+          lines2.firstWhere((String l) => l.startsWith('flutter ')),
+          contains('--use-application-binary $execRoot/$top/app_seed.apk'),
+        );
+      },
+    );
+
+    test(
+      'run in a terminal on Android with seed APK skips --pid-file and SIGUSR2',
+      () async {
+        enableSeedApk();
+        final int code = await flutterDev(
+          <String>['run', '--bazel-target=//:app', '-d', 'emulator-5554'],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+        );
+        expect(code, 0);
+        final String flutterLine = log().firstWhere(
+          (String l) => l.startsWith('flutter '),
+        );
+        expect(
+          flutterLine,
+          contains('--use-application-binary $execRoot/$top/app_seed.apk'),
+        );
+        expect(flutterLine, isNot(contains('--pid-file')));
+        expect(log(), isNot(contains('signal USR2')));
+      },
+    );
+
+    test(
+      'falls back to plain APK and hot restart on --initialize-from-dill, attach, profile, and seed mismatch',
+      () async {
+        enableSeedApk();
+        final customInput = StreamController<List<int>>();
+        final IOSink customOutput = File(
+          '${tmp.path}/stdout_custom_dill',
+        ).openWrite();
+        final int codeCustomDill = await flutterDev(
+          <String>[
+            'run',
+            '--machine',
+            '--bazel-target=//:app',
+            '-d',
+            'emulator-5554',
+            '--initialize-from-dill=custom.dill',
+          ],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+          input: customInput.stream,
+          output: customOutput,
+        );
+        await customOutput.close();
+        await customInput.close();
+        expect(codeCustomDill, 0);
+        expect(
+          log().firstWhere((String l) => l.startsWith('bazel ')),
+          isNot(contains('flutter_stock_dev_seed_apk')),
+        );
+        expect(
+          log().firstWhere((String l) => l.startsWith('flutter ')),
+          contains('--use-application-binary $execRoot/$top/app.apk'),
+        );
+        expect(
+          log().where((String l) => l.contains('"app.restart"')),
+          hasLength(1),
+        );
+
+        File(_log).deleteSync();
+        final mismatchInput = StreamController<List<int>>();
+        final IOSink mismatchOutput = File(
+          '${tmp.path}/stdout_mismatch',
+        ).openWrite();
+        final int codeMismatch = await flutterDev(
+          <String>[
+            'run',
+            '--machine',
+            '--bazel-target=//:app',
+            '-d',
+            'emulator-5554',
+            '--dart-define=APP_ENV=prod',
+          ],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+          input: mismatchInput.stream,
+          output: mismatchOutput,
+        );
+        await mismatchOutput.close();
+        await mismatchInput.close();
+        expect(codeMismatch, 0);
+        expect(
+          log().firstWhere((String l) => l.startsWith('flutter ')),
+          allOf(
+            contains('--use-application-binary $execRoot/$top/app.apk'),
+            isNot(contains('app_flutter_seed.dill')),
+          ),
+        );
+        expect(
+          log().where((String l) => l.contains('"app.restart"')),
+          hasLength(1),
+        );
+
+        File(_log).deleteSync();
+        final int codeProfile = await flutterDev(
+          <String>[
+            'run',
+            '--machine',
+            '--bazel-target=//:app',
+            '-d',
+            'emulator-5554',
+            '--profile',
+          ],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+          input: Stream<List<int>>.value(utf8.encode('{}\n')),
+          output: File('${tmp.path}/stdout_profile').openWrite(),
+        );
+        expect(codeProfile, 0);
+        expect(
+          log().firstWhere((String l) => l.startsWith('bazel ')),
+          isNot(contains('flutter_stock_dev_seed_apk')),
+        );
+
+        File(_log).deleteSync();
+        final int codeAttach = await flutterDev(
+          <String>[
+            'attach',
+            '--machine',
+            '--bazel-target=//:app',
+            '-d',
+            'emulator-5554',
+          ],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+          input: Stream<List<int>>.value(utf8.encode('{}\n')),
+          output: File('${tmp.path}/stdout_attach').openWrite(),
+        );
+        expect(codeAttach, 0);
+        expect(
+          log().firstWhere((String l) => l.startsWith('bazel ')),
+          isNot(contains('flutter_stock_dev_seed_apk')),
+        );
+      },
+    );
+  });
+
+  group('flutter_web_bundle targets', () {
+    const top = 'bazel-out/k8-dbg/bin';
+
+    void writeWebTarget({
+      String? baseHref = '/myapp/',
+      Map<String, String> webDefines = const <String, String>{
+        'API_URL': 'https://web.api',
+        'TITLE': 'Web App',
+      },
+    }) {
+      _write('$ws/lib/web_main.dart', 'void main() {}\n');
+      _write(
+        '$execRoot/$top/web.flutter_stock_dev.json',
+        jsonEncode(<String, Object?>{
+          'debug': true,
+          'flutterVersion': '3.47.7',
+          'label': '@@//:web',
+          'main': 'lib/web_main.dart',
+          'package': 'counter',
+          'packageConfig': '$top/web.package_config.json',
+          'pubPackagesFile': '$top/web.flutter_stock_dev_pub_packages.jsonl',
+          'kernel': null,
+          'trackWidgetCreation': null,
+          'defines': <String>['WEB_ENV=dev'],
+          'definesFile': null,
+          'web': true,
+          'webDefines': webDefines,
+          'baseHref': baseHref,
+        }),
+      );
+      _write(
+        '$execRoot/$top/web.package_config.json',
+        jsonEncode(<String, Object?>{
+          'configVersion': 2,
+          'packages': <Object?>[
+            <String, Object?>{
+              'name': 'flutter',
+              'rootUri': 'org-dartlang-app:///external/hub__flutter',
+              'packageUri': 'lib/',
+            },
+            <String, Object?>{
+              'name': 'counter',
+              'rootUri': 'org-dartlang-app:///',
+              'packageUri': 'lib/',
+            },
+          ],
+        }),
+      );
+      _write(
+        '$execRoot/$top/web.flutter_stock_dev_pub_packages.jsonl',
+        jsonEncode(<String, Object?>{
+          'name': 'cupertino_icons',
+          'root': 'external/hub__cupertino_icons',
+          'languageVersion': '3.1',
+        }),
+      );
+      _write(
+        '${tmp.path}/bep_web.json',
+        _events(<(String, String), List<String>>{
+          ('//:web', 'flutter_stock_dev'): <String>[
+            '$top/web.flutter_stock_dev.json',
+            '$top/web.package_config.json',
+            '$top/web.flutter_stock_dev_pub_packages.jsonl',
+          ],
+          ('//:web', 'flutter_stock_dev_generated'): <String>[],
+        }),
+      );
+      _write('${tmp.path}/bazel', '''
+#!/bin/sh
+echo "bazel \$*" >> $_log
+for a in "\$@"; do case "\$a" in --build_event_json_file=*) out="\${a#--build_event_json_file=}";; esac; done
+case "\$*" in
+  *--aspects*) cp ${tmp.path}/bep_web.json "\$out";;
+  *) cp ${tmp.path}/bep_gen.json "\$out";;
+esac
+''', executable: true);
+    }
+
+    test('runs on chrome and web-server with target, dart-define, web-define, and base-href', () async {
+      writeWebTarget();
+      for (final device in <String>['chrome', 'web-server']) {
+        if (File(_log).existsSync()) File(_log).deleteSync();
+        final err = StringBuffer();
+        final int code = await flutterDev(
+          <String>['run', '--machine', '--bazel-target=//:web', '-d', device],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+          input: Stream<List<int>>.value(utf8.encode('{}\n')),
+          output: File('${tmp.path}/stdout_$device').openWrite(),
+          error: err,
+        );
+        expect(code, 0, reason: device);
+        expect(err.toString(), isNot(contains('warning:')), reason: device);
+        final List<String> lines = log();
+        expect(
+          lines.where((String l) => l.startsWith('bazel query')),
+          isEmpty,
+          reason: 'no sibling query for a web target',
+        );
+        expect(
+          lines.firstWhere((String l) => l.startsWith('flutter ')),
+          'flutter run --no-pub --target lib/web_main.dart '
+          '--base-href=/myapp/ '
+          '--dart-define=WEB_ENV=dev '
+          '--web-define=API_URL=https://web.api '
+          '--web-define=TITLE=Web App '
+          '--machine -d $device',
+          reason: device,
+        );
+        final config = jsonDecode(
+          File('$ws/.dart_tool/package_config.json').readAsStringSync(),
+        ) as Map<String, Object?>;
+        final List<String> names = (config['packages']! as List<Object?>)
+            .cast<Map<String, Object?>>()
+            .map((Map<String, Object?> p) => p['name']! as String)
+            .toList();
+        expect(names, contains('cupertino_icons'));
+      }
+    });
+
+    test('omits --base-href when unset and lets user --web-define and --base-href win', () async {
+      writeWebTarget(baseHref: null);
+      final int code = await flutterDev(
+        <String>[
+          'run',
+          '--machine',
+          '--bazel-target=//:web',
+          '-d',
+          'chrome',
+          '--web-define=TITLE=Custom',
+          '--base-href=/override/',
+        ],
+        self: '${tmp.path}/flutter_dev',
+        environment: env(),
+        input: Stream<List<int>>.value(utf8.encode('{}\n')),
+        output: File('${tmp.path}/stdout').openWrite(),
+      );
+      expect(code, 0);
+      expect(
+        log().firstWhere((String l) => l.startsWith('flutter ')),
+        'flutter run --no-pub --target lib/web_main.dart '
+        '--dart-define=WEB_ENV=dev '
+        '--web-define=API_URL=https://web.api '
+        '--machine -d chrome --web-define=TITLE=Custom --base-href=/override/',
+      );
+    });
+
+    test('rejects a web bundle target on a non-web device', () async {
+      writeWebTarget();
+      final err = StringBuffer();
+      final int code = await flutterDev(
+        <String>['run', '--machine', '--bazel-target=//:web', '-d', 'linux'],
+        self: '${tmp.path}/flutter_dev',
+        environment: env(),
+        input: const Stream<List<int>>.empty(),
+        output: File('${tmp.path}/stdout').openWrite(),
+        error: err,
+      );
+      expect(code, 64);
+      expect(err.toString(), contains('web app'));
+      expect(log().where((String l) => l.startsWith('flutter ')), isEmpty);
+    });
+
+    test('warns when running a non-web application on a web device and workspace has a web bundle', () async {
+      _write('${tmp.path}/bazel', '''
+#!/bin/sh
+echo "bazel \$*" >> $_log
+if [ "\$1" = query ]; then
+  echo '@@//:web'
+  exit 0
+fi
+for a in "\$@"; do case "\$a" in --build_event_json_file=*) out="\${a#--build_event_json_file=}";; esac; done
+case "\$*" in
+  *--aspects*) cp ${tmp.path}/bep_app.json "\$out";;
+  *) cp ${tmp.path}/bep_gen.json "\$out";;
+esac
+''', executable: true);
+      final err = StringBuffer();
+      final int code = await flutterDev(
+        <String>['run', '--machine', '--bazel-target=//:app', '-d', 'chrome'],
+        self: '${tmp.path}/flutter_dev',
+        environment: env(),
+        input: Stream<List<int>>.value(utf8.encode('{}\n')),
+        output: File('${tmp.path}/stdout').openWrite(),
+        error: err,
+      );
+      expect(code, 0);
+      expect(
+        log().any(
+          (String l) =>
+              l.startsWith('bazel query ') && l.contains('flutter_web_bundle'),
+        ),
+        isTrue,
+      );
+      expect(
+        err.toString(),
+        allOf(
+          contains('warning:'),
+          contains('//:web'),
+          contains('not used'),
+        ),
+      );
+    });
+  });
+
+  group('external packages with generated Dart sources', () {
+    const st = 'bazel-out/k8-dbg-ST-1/bin';
+    const top = 'bazel-out/k8-dbg/bin';
+
+    test('synthesizes external package dir, remaps seed.dill, and cleans up when reverted', () async {
+      final ob = '${tmp.path}/ob';
+      _write(
+        '$ob/external/ext_mod+/sub/pkg/lib/ext_pkg.dart',
+        "part 'gen.dart';\n",
+      );
+      File(
+        '$ob/external/ext_mod+/sub/pkg/lib/ext_pkg.dart',
+      ).setLastModifiedSync(DateTime.now().subtract(const Duration(hours: 1)));
+      _write('$ob/external/plain_mod+/lib/plain.dart', 'const p = 1;\n');
+      _write(
+        '$execRoot/$st/external/ext_mod+/sub/pkg/lib/gen.dart',
+        "part of 'ext_pkg.dart'; // st\n",
+      );
+      _write(
+        '$execRoot/$top/external/ext_mod+/sub/pkg/lib/gen.dart',
+        "part of 'ext_pkg.dart'; // top\n",
+      );
+
+      _write(
+        '$execRoot/$st/app_flutter.package_config.json',
+        jsonEncode(<String, Object?>{
+          'configVersion': 2,
+          'packages': <Object?>[
+            <String, Object?>{
+              'name': 'flutter',
+              'rootUri': 'org-dartlang-app:///external/hub__flutter',
+              'packageUri': 'lib/',
+            },
+            <String, Object?>{
+              'name': 'counter',
+              'rootUri': 'org-dartlang-app:///',
+              'packageUri': 'lib/',
+            },
+            <String, Object?>{
+              'name': 'ext_pkg',
+              'rootUri': 'org-dartlang-app:///external/ext_mod+/sub/pkg',
+              'packageUri': 'lib/',
+            },
+            <String, Object?>{
+              'name': 'plain_pkg',
+              'rootUri': 'org-dartlang-app:///external/plain_mod+',
+              'packageUri': 'lib/',
+            },
+          ],
+        }),
+      );
+      File('$execRoot/$st/app_flutter.dill').writeAsBytesSync(
+        writeComponent(
+          Component(
+            sources: <Source>[
+              Source('org-dartlang-app:///lib/main.dart'),
+              Source(
+                'org-dartlang-app:///external/ext_mod+/sub/pkg/lib/ext_pkg.dart',
+              ),
+              Source(
+                'org-dartlang-app:///external/ext_mod+/sub/pkg/lib/gen.dart',
+              ),
+            ],
+          ),
+        ),
+      );
+      _write(
+        '$execRoot/$st/ext_pkg.flutter_stock_dev_generated.json',
+        jsonEncode(<String, Object?>{
+          'sources': <String, Object?>{
+            'external/ext_mod+/sub/pkg/lib/gen.dart': '@@ext_mod+//sub/pkg:gen',
+          },
+          'packages': <String, Object?>{
+            'external/ext_mod+/sub/pkg/lib/gen.dart': <String, Object?>{
+              'name': 'ext_pkg',
+              'root': 'external/ext_mod+/sub/pkg',
+            },
+          },
+        }),
+      );
+
+      appGroups[('//:app', 'flutter_stock_dev_generated')] = <String>[
+        '$st/ext_pkg.flutter_stock_dev_generated.json',
+        '$st/external/ext_mod+/sub/pkg/lib/gen.dart',
+      ];
+      _write('${tmp.path}/bep_app.json', _events(appGroups));
+      _write(
+        '${tmp.path}/bep_gen.json',
+        _events(<(String, String), List<String>>{
+          ('@@ext_mod+//sub/pkg:gen', 'default'): <String>[
+            '$top/external/ext_mod+/sub/pkg/lib/gen.dart',
+          ],
+        }),
+      );
+
+      final int code = await flutterDev(
+        <String>[
+          'run',
+          '--machine',
+          '--bazel-target=//:app',
+          '-d',
+          'emulator-5584',
+          '--bazel-no-restart',
+        ],
+        self: '${tmp.path}/flutter_dev',
+        environment: env(),
+        input: Stream<List<int>>.value(utf8.encode('{}\n')),
+        output: File('${tmp.path}/stdout').openWrite(),
+      );
+      expect(code, 0);
+
+      final List<String> lines = log();
+      expect(
+        lines[1],
+        allOf(
+          startsWith('bazel build -c dbg'),
+          isNot(contains('--aspects')),
+          endsWith('-- @@ext_mod+//sub/pkg:gen'),
+        ),
+      );
+
+      final pkgDir = '$ws/.dart_tool/flutter_dev/packages/ext_pkg';
+      expect(
+        Link('$pkgDir/lib/ext_pkg.dart').targetSync(),
+        '$ob/external/ext_mod+/sub/pkg/lib/ext_pkg.dart',
+      );
+      expect(
+        Link('$pkgDir/lib/gen.dart').targetSync(),
+        '$execRoot/$top/external/ext_mod+/sub/pkg/lib/gen.dart',
+      );
+      expect(
+        FileSystemEntity.typeSync(
+          '$ob/external/ext_mod+/sub/pkg/lib/gen.dart',
+          followLinks: false,
+        ),
+        FileSystemEntityType.notFound,
+        reason: 'must never write inside outputBase/external/',
+      );
+      expect(
+        Directory('$ws/.dart_tool/flutter_dev/packages/plain_pkg').existsSync(),
+        isFalse,
+        reason:
+            'external packages without generated sources are not synthesized',
+      );
+
+      final config = jsonDecode(
+        File('$ws/.dart_tool/package_config.json').readAsStringSync(),
+      ) as Map<String, Object?>;
+      final roots = <String, Object?>{
+        for (final p
+            in (config['packages']! as List<Object?>)
+                .cast<Map<String, Object?>>())
+          p['name']! as String: p['rootUri'],
+      };
+      expect(roots['ext_pkg'], Uri.directory(pkgDir).toString());
+      expect(
+        roots['plain_pkg'],
+        Uri.directory('$ob/external/plain_mod+').toString(),
+      );
+
+      final Component seed = readComponent(
+        File('$ws/.dart_tool/flutter_dev/seed.dill').readAsBytesSync(),
+      );
+      expect(
+        seed.sources.map((Source s) => s.uri),
+        containsAll(<String>[
+          Uri.file('$pkgDir/lib/ext_pkg.dart').toString(),
+          Uri.file('$pkgDir/lib/gen.dart').toString(),
+        ]),
+      );
+
+      // Next run remembers the external generator and builds it alongside //:app.
+      File(_log).deleteSync();
+      await flutterDev(
+        <String>[
+          'run',
+          '--machine',
+          '--bazel-target=//:app',
+          '--bazel-no-restart',
+        ],
+        self: '${tmp.path}/flutter_dev',
+        environment: env(),
+        input: Stream<List<int>>.value(utf8.encode('{}\n')),
+        output: File('${tmp.path}/stdout2').openWrite(),
+      );
+      expect(log().where((String l) => l.startsWith('bazel ')), <Matcher>[
+        endsWith('-- //:app @@ext_mod+//sub/pkg:gen'),
+      ]);
+
+      // When ext_pkg reverts to non-generated, its synthesized dir is deleted and rootUri reverts.
+      appGroups[('//:app', 'flutter_stock_dev_generated')] = <String>[];
+      _write('${tmp.path}/bep_app.json', _events(appGroups));
+      await flutterDev(
+        <String>[
+          'run',
+          '--machine',
+          '--bazel-target=//:app',
+          '--bazel-no-restart',
+        ],
+        self: '${tmp.path}/flutter_dev',
+        environment: env(),
+        input: Stream<List<int>>.value(utf8.encode('{}\n')),
+        output: File('${tmp.path}/stdout3').openWrite(),
+      );
+      expect(
+        FileSystemEntity.typeSync(pkgDir, followLinks: false),
+        FileSystemEntityType.notFound,
+      );
+      final revertedConfig = jsonDecode(
+        File('$ws/.dart_tool/package_config.json').readAsStringSync(),
+      ) as Map<String, Object?>;
+      final revertedRoots = <String, Object?>{
+        for (final p
+            in (revertedConfig['packages']! as List<Object?>)
+                .cast<Map<String, Object?>>())
+          p['name']! as String: p['rootUri'],
+      };
+      expect(
+        revertedRoots['ext_pkg'],
+        Uri.directory('$ob/external/ext_mod+/sub/pkg').toString(),
+      );
+    });
+
+    test(
+      'web dev loop synthesizes external package dir in package_config.json',
+      () async {
+        final ob = '${tmp.path}/ob';
+        _write('$ws/lib/web_main.dart', 'void main() {}\n');
+        _write('$ob/external/ext_mod+/lib/ext_root.dart', "part 'gen.dart';\n");
+        _write(
+          '$execRoot/$top/external/ext_mod+/lib/gen.dart',
+          "part of 'ext_root.dart';\n",
+        );
+        _write(
+          '$execRoot/$top/web.flutter_stock_dev.json',
+          jsonEncode(<String, Object?>{
+            'debug': true,
+            'flutterVersion': '3.47.7',
+            'label': '@@//:web',
+            'main': 'lib/web_main.dart',
+            'package': 'counter',
+            'packageConfig': '$top/web.package_config.json',
+            'pubPackagesFile': null,
+            'kernel': null,
+            'trackWidgetCreation': null,
+            'defines': <String>[],
+            'definesFile': null,
+            'web': true,
+            'webDefines': <String, String>{},
+            'baseHref': null,
+          }),
+        );
+        _write(
+          '$execRoot/$top/web.package_config.json',
+          jsonEncode(<String, Object?>{
+            'configVersion': 2,
+            'packages': <Object?>[
+              <String, Object?>{
+                'name': 'flutter',
+                'rootUri': 'org-dartlang-app:///external/hub__flutter',
+                'packageUri': 'lib/',
+              },
+              <String, Object?>{
+                'name': 'counter',
+                'rootUri': 'org-dartlang-app:///',
+                'packageUri': 'lib/',
+              },
+              <String, Object?>{
+                'name': 'ext_root',
+                'rootUri': 'org-dartlang-app:///external/ext_mod+',
+                'packageUri': 'lib/',
+              },
+            ],
+          }),
+        );
+        _write(
+          '$execRoot/$top/ext_root.flutter_stock_dev_generated.json',
+          jsonEncode(<String, Object?>{
+            'sources': <String, Object?>{
+              'external/ext_mod+/lib/gen.dart': '@@ext_mod+//:gen',
+            },
+            'packages': <String, Object?>{
+              'external/ext_mod+/lib/gen.dart': <String, Object?>{
+                'name': 'ext_root',
+                'root': 'external/ext_mod+',
+              },
+            },
+          }),
+        );
+        _write(
+          '${tmp.path}/bep_web.json',
+          _events(<(String, String), List<String>>{
+            ('//:web', 'flutter_stock_dev'): <String>[
+              '$top/web.flutter_stock_dev.json',
+              '$top/web.package_config.json',
+            ],
+            ('//:web', 'flutter_stock_dev_generated'): <String>[
+              '$top/ext_root.flutter_stock_dev_generated.json',
+              '$top/external/ext_mod+/lib/gen.dart',
+            ],
+          }),
+        );
+        _write(
+          '${tmp.path}/bep_gen.json',
+          _events(<(String, String), List<String>>{
+            ('@@ext_mod+//:gen', 'default'): <String>[
+              '$top/external/ext_mod+/lib/gen.dart',
+            ],
+          }),
+        );
+        _write('${tmp.path}/bazel', '''
+#!/bin/sh
+echo "bazel \$*" >> $_log
+for a in "\$@"; do case "\$a" in --build_event_json_file=*) out="\${a#--build_event_json_file=}";; esac; done
+case "\$*" in
+  *--aspects*) cp ${tmp.path}/bep_web.json "\$out";;
+  *) cp ${tmp.path}/bep_gen.json "\$out";;
+esac
+''', executable: true);
+
+        final int code = await flutterDev(
+          <String>['run', '--machine', '--bazel-target=//:web', '-d', 'chrome'],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+          input: Stream<List<int>>.value(utf8.encode('{}\n')),
+          output: File('${tmp.path}/stdout_web').openWrite(),
+        );
+        expect(code, 0);
+
+        final pkgDir = '$ws/.dart_tool/flutter_dev/packages/ext_root';
+        expect(
+          Link('$pkgDir/lib/ext_root.dart').targetSync(),
+          '$ob/external/ext_mod+/lib/ext_root.dart',
+        );
+        expect(
+          Link('$pkgDir/lib/gen.dart').targetSync(),
+          '$execRoot/$top/external/ext_mod+/lib/gen.dart',
+        );
+        final config = jsonDecode(
+          File('$ws/.dart_tool/package_config.json').readAsStringSync(),
+        ) as Map<String, Object?>;
+        final roots = <String, Object?>{
+          for (final p
+              in (config['packages']! as List<Object?>)
+                  .cast<Map<String, Object?>>())
+            p['name']! as String: p['rootUri'],
+        };
+        expect(roots['ext_root'], Uri.directory(pkgDir).toString());
+      },
+    );
+  });
+
+  group('hub path: packages', () {
+    const st = 'bazel-out/k8-dbg-ST-1/bin';
+    const top = 'bazel-out/k8-dbg/bin';
+
+    test(
+      'run and ide map unpatched in-workspace path packages to source tree and remap seed.dill',
+      () async {
+        final ob = '${tmp.path}/ob';
+        final pathSrc = '$ws/packages/local_pkg';
+        final patchedSrc = '$ws/packages/patched_pkg';
+        final genPathSrc = '$ws/packages/gen_path_pkg';
+        final spokeLocal = '$ob/external/deps__local_pkg';
+        final spokePatched = '$ob/external/deps__patched_pkg';
+        final spokeGenPath = '$ob/external/deps__gen_path_pkg';
+
+        _write('$pathSrc/pubspec.yaml', 'name: local_pkg\n');
+        _write('$pathSrc/lib/local_pkg.dart', 'int value() => 1;\n');
+        File(
+          '$pathSrc/lib/local_pkg.dart',
+        ).setLastModifiedSync(
+          DateTime.now().subtract(const Duration(hours: 1)),
+        );
+        _write('$spokeLocal/BUILD.bazel', '# bazel\n');
+        Link('$spokeLocal/pubspec.yaml').createSync(
+          '$pathSrc/pubspec.yaml',
+          recursive: true,
+        );
+        Link('$spokeLocal/lib/local_pkg.dart').createSync(
+          '$pathSrc/lib/local_pkg.dart',
+          recursive: true,
+        );
+
+        _write('$patchedSrc/pubspec.yaml', 'name: patched_pkg\n');
+        _write('$patchedSrc/lib/patched_pkg.dart', 'int p() => 2;\n');
+        _write('$spokePatched/BUILD.bazel', '# bazel\n');
+        Link('$spokePatched/pubspec.yaml').createSync(
+          '$patchedSrc/pubspec.yaml',
+          recursive: true,
+        );
+        // Spoke holds a non-Bazel regular file not mirrored from source tree.
+        _write('$spokePatched/lib/patched_pkg.dart', 'int p() => 99;\n');
+
+        _write('$genPathSrc/pubspec.yaml', 'name: gen_path_pkg\n');
+        _write('$genPathSrc/lib/gen_path_pkg.dart', "part 'gen.dart';\n");
+        _write('$spokeGenPath/BUILD.bazel', '# bazel\n');
+        Link('$spokeGenPath/pubspec.yaml').createSync(
+          '$genPathSrc/pubspec.yaml',
+          recursive: true,
+        );
+        Link('$spokeGenPath/lib/gen_path_pkg.dart').createSync(
+          '$genPathSrc/lib/gen_path_pkg.dart',
+          recursive: true,
+        );
+        _write(
+          '$execRoot/$st/external/deps__gen_path_pkg/lib/gen.dart',
+          "part of 'gen_path_pkg.dart'; // st\n",
+        );
+        _write(
+          '$execRoot/$top/external/deps__gen_path_pkg/lib/gen.dart',
+          "part of 'gen_path_pkg.dart'; // top\n",
+        );
+
+        _write(
+          '$execRoot/$st/app_flutter.flutter_stock_dev.json',
+          jsonEncode(<String, Object?>{
+            'flutterVersion': '3.47.7',
+            'label': '@@//:app_flutter',
+            'main': 'lib/main.dart',
+            'package': 'counter',
+            'packageConfig': '$st/app_flutter.package_config.json',
+            'kernel': '$st/app_flutter.dill',
+            'trackWidgetCreation': true,
+            'defines': <String>['APP_ENV=dev', 'FLUTTER_APP_FLAVOR=dev'],
+            'definesFile': '$st/app_flutter.dart_defines',
+            'pathPackages': <String, String>{
+              'local_pkg': 'packages/local_pkg',
+              'patched_pkg': 'packages/patched_pkg',
+              'gen_path_pkg': 'packages/gen_path_pkg',
+            },
+          }),
+        );
+        _write(
+          '$execRoot/$st/app_flutter.package_config.json',
+          jsonEncode(<String, Object?>{
+            'configVersion': 2,
+            'packages': <Object?>[
+              <String, Object?>{
+                'name': 'flutter',
+                'rootUri': 'org-dartlang-app:///external/hub__flutter',
+                'packageUri': 'lib/',
+              },
+              <String, Object?>{
+                'name': 'counter',
+                'rootUri': 'org-dartlang-app:///',
+                'packageUri': 'lib/',
+              },
+              <String, Object?>{
+                'name': 'local_pkg',
+                'rootUri': 'org-dartlang-app:///external/deps__local_pkg',
+                'packageUri': 'lib/',
+              },
+              <String, Object?>{
+                'name': 'patched_pkg',
+                'rootUri': 'org-dartlang-app:///external/deps__patched_pkg',
+                'packageUri': 'lib/',
+              },
+              <String, Object?>{
+                'name': 'gen_path_pkg',
+                'rootUri': 'org-dartlang-app:///external/deps__gen_path_pkg',
+                'packageUri': 'lib/',
+              },
+            ],
+          }),
+        );
+        File('$execRoot/$st/app_flutter.dill').writeAsBytesSync(
+          writeComponent(
+            Component(
+              sources: <Source>[
+                Source('org-dartlang-app:///lib/main.dart'),
+                Source(
+                  'org-dartlang-app:///external/deps__local_pkg/lib/local_pkg.dart',
+                ),
+              ],
+            ),
+          ),
+        );
+        _write(
+          '$execRoot/$st/gen_path_pkg.flutter_stock_dev_generated.json',
+          jsonEncode(<String, Object?>{
+            'sources': <String, Object?>{
+              'external/deps__gen_path_pkg/lib/gen.dart':
+                  '@@deps__gen_path_pkg//:gen',
+            },
+            'packages': <String, Object?>{
+              'external/deps__gen_path_pkg/lib/gen.dart': <String, Object?>{
+                'name': 'gen_path_pkg',
+                'root': 'external/deps__gen_path_pkg',
+              },
+            },
+          }),
+        );
+        appGroups[('//:app', 'flutter_stock_dev_generated')] = <String>[
+          '$st/gen_path_pkg.flutter_stock_dev_generated.json',
+          '$st/external/deps__gen_path_pkg/lib/gen.dart',
+        ];
+        _write('${tmp.path}/bep_app.json', _events(appGroups));
+        _write(
+          '${tmp.path}/bep_gen.json',
+          _events(<(String, String), List<String>>{
+            ('@@deps__gen_path_pkg//:gen', 'default'): <String>[
+              '$top/external/deps__gen_path_pkg/lib/gen.dart',
+            ],
+          }),
+        );
+
+        final int code = await flutterDev(
+          <String>[
+            'run',
+            '--machine',
+            '--bazel-target=//:app',
+            '-d',
+            'emulator-5584',
+            '--bazel-no-restart',
+          ],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+          input: Stream<List<int>>.value(utf8.encode('{}\n')),
+          output: File('${tmp.path}/stdout_path').openWrite(),
+        );
+        expect(code, 0);
+
+        final config = jsonDecode(
+          File('$ws/.dart_tool/package_config.json').readAsStringSync(),
+        ) as Map<String, Object?>;
+        final roots = <String, Object?>{
+          for (final p
+              in (config['packages']! as List<Object?>)
+                  .cast<Map<String, Object?>>())
+            p['name']! as String: p['rootUri'],
+        };
+        expect(roots['local_pkg'], Uri.directory(pathSrc).toString());
+        expect(roots['patched_pkg'], Uri.directory(spokePatched).toString());
+        expect(
+          roots['gen_path_pkg'],
+          Uri.directory('$ws/.dart_tool/flutter_dev/packages/gen_path_pkg')
+              .toString(),
+        );
+
+        // A file added to local_pkg during the session resolves under local_pkg's rootUri.
+        _write('$pathSrc/lib/added.dart', 'int added() => 42;\n');
+        final Uri addedUri = Uri.parse(
+          roots['local_pkg']! as String,
+        ).resolve('lib/added.dart');
+        expect(File.fromUri(addedUri).readAsStringSync(), contains('42'));
+
+        // Seed dill carries workspace file URIs for local_pkg.
+        final Component seed = readComponent(
+          File('$ws/.dart_tool/flutter_dev/seed.dill').readAsBytesSync(),
+        );
+        expect(
+          seed.sources.map((Source s) => s.uri),
+          contains(Uri.file('$pathSrc/lib/local_pkg.dart').toString()),
+        );
+
+        // `flutter_dev ide` also writes the source root into package_config.json.
+        final self = '${tmp.path}/flutter_dev';
+        _write(self, '#!/bin/sh\n', executable: true);
+        final int ideCode = await flutterDev(
+          <String>['ide', '--bazel-target=//:app'],
+          self: self,
+          environment: env(),
+        );
+        expect(ideCode, 0);
+        final ideConfig = jsonDecode(
+          File('$ws/.dart_tool/package_config.json').readAsStringSync(),
+        ) as Map<String, Object?>;
+        final ideRoots = <String, Object?>{
+          for (final p
+              in (ideConfig['packages']! as List<Object?>)
+                  .cast<Map<String, Object?>>())
+            p['name']! as String: p['rootUri'],
+        };
+        expect(ideRoots['local_pkg'], Uri.directory(pathSrc).toString());
+      },
+    );
+
+    test(
+      'web dev loop maps hub path package to workspace source root',
+      () async {
+        final ob = '${tmp.path}/ob';
+        final pathSrc = '$ws/packages/web_local_pkg';
+        final spoke = '$ob/external/deps__web_local_pkg';
+        _write('$ws/lib/web_main.dart', 'void main() {}\n');
+        _write('$pathSrc/pubspec.yaml', 'name: web_local_pkg\n');
+        _write('$pathSrc/lib/web_local_pkg.dart', 'const int w = 1;\n');
+        _write('$spoke/BUILD.bazel', '# bazel\n');
+        Link('$spoke/pubspec.yaml').createSync(
+          '$pathSrc/pubspec.yaml',
+          recursive: true,
+        );
+        Link('$spoke/lib/web_local_pkg.dart').createSync(
+          '$pathSrc/lib/web_local_pkg.dart',
+          recursive: true,
+        );
+
+        _write(
+          '$execRoot/$top/web.flutter_stock_dev.json',
+          jsonEncode(<String, Object?>{
+            'debug': true,
+            'flutterVersion': '3.47.7',
+            'label': '@@//:web',
+            'main': 'lib/web_main.dart',
+            'package': 'counter',
+            'packageConfig': '$top/web.package_config.json',
+            'pubPackagesFile': null,
+            'kernel': null,
+            'trackWidgetCreation': null,
+            'defines': <String>[],
+            'definesFile': null,
+            'web': true,
+            'webDefines': <String, String>{},
+            'baseHref': null,
+            'pathPackages': <String, String>{
+              'web_local_pkg': 'packages/web_local_pkg',
+            },
+          }),
+        );
+        _write(
+          '$execRoot/$top/web.package_config.json',
+          jsonEncode(<String, Object?>{
+            'configVersion': 2,
+            'packages': <Object?>[
+              <String, Object?>{
+                'name': 'flutter',
+                'rootUri': 'org-dartlang-app:///external/hub__flutter',
+                'packageUri': 'lib/',
+              },
+              <String, Object?>{
+                'name': 'counter',
+                'rootUri': 'org-dartlang-app:///',
+                'packageUri': 'lib/',
+              },
+              <String, Object?>{
+                'name': 'web_local_pkg',
+                'rootUri': 'org-dartlang-app:///external/deps__web_local_pkg',
+                'packageUri': 'lib/',
+              },
+            ],
+          }),
+        );
+        _write(
+          '${tmp.path}/bep_web.json',
+          _events(<(String, String), List<String>>{
+            ('//:web', 'flutter_stock_dev'): <String>[
+              '$top/web.flutter_stock_dev.json',
+              '$top/web.package_config.json',
+            ],
+          }),
+        );
+        _write('${tmp.path}/bazel', '''
+#!/bin/sh
+for a in "\$@"; do case "\$a" in --build_event_json_file=*) out="\${a#--build_event_json_file=}";; esac; done
+cp ${tmp.path}/bep_web.json "\$out"
+''', executable: true);
+
+        final int code = await flutterDev(
+          <String>['run', '--machine', '--bazel-target=//:web', '-d', 'chrome'],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+          input: Stream<List<int>>.value(utf8.encode('{}\n')),
+          output: File('${tmp.path}/stdout_web_path').openWrite(),
+        );
+        expect(code, 0);
+
+        final config = jsonDecode(
+          File('$ws/.dart_tool/package_config.json').readAsStringSync(),
+        ) as Map<String, Object?>;
+        final roots = <String, Object?>{
+          for (final p
+              in (config['packages']! as List<Object?>)
+                  .cast<Map<String, Object?>>())
+            p['name']! as String: p['rootUri'],
+        };
+        expect(roots['web_local_pkg'], Uri.directory(pathSrc).toString());
+      },
+    );
+  });
+
+  group('flavor validation and forwarding', () {
+    const st = 'bazel-out/k8-dbg-ST-1/bin';
+
+    void setDefines(List<String> defines) {
+      final f = File('$execRoot/$st/app_flutter.flutter_stock_dev.json');
+      final json = jsonDecode(f.readAsStringSync()) as Map<String, Object?>;
+      json['defines'] = defines;
+      f.writeAsStringSync(jsonEncode(json));
+    }
+
+    Future<(int, String)> runWithErr(List<String> args) async {
+      if (File(_log).existsSync()) File(_log).deleteSync();
+      final err = StringBuffer();
+      final int code = await flutterDev(
+        <String>[...args, '--bazel-target=//:app', '--bazel-no-restart'],
+        self: '${tmp.path}/flutter_dev',
+        environment: env(),
+        input: Stream<List<int>>.value(utf8.encode('{}\n')),
+        output: File('${tmp.path}/stdout_flavor').openWrite(),
+        error: err,
+      );
+      return (code, err.toString());
+    }
+
+    test('conflicting --flavor fails before generator build and stock tool on run, web, and attach', () async {
+      for (final args in <List<String>>[
+        <String>['run', '--machine', '--flavor', 'prod'],
+        <String>['run', '--machine', '--flavor=prod'],
+        <String>['run', '--machine', '-d', 'web-server', '--flavor', 'prod'],
+        <String>['attach', '--machine', '--flavor', 'prod'],
+        <String>['attach', '--machine', '--flavor=prod'],
+      ]) {
+        final (int code, String err) = await runWithErr(args);
+        expect(code, 64, reason: '$args');
+        expect(
+          err,
+          allOf(
+            contains('--flavor prod'),
+            contains('//:app_flutter'),
+            contains('"dev"'),
+          ),
+          reason: '$args',
+        );
+        expect(
+          log().where((String l) => l.startsWith('flutter ')),
+          isEmpty,
+          reason: '$args',
+        );
+        expect(
+          log().where(
+            (String l) => l.startsWith('bazel ') && !l.contains('--aspects'),
+          ),
+          isEmpty,
+          reason: 'must fail before generator build: $args',
+        );
+      }
+    });
+
+    test('unflavored app omits --flavor and rejects user --flavor on run and attach', () async {
+      setDefines(<String>['APP_ENV=dev']);
+      for (final cmd in <List<String>>[
+        <String>['run', '--machine', '-d', 'linux'],
+        <String>['run', '--machine', '-d', 'web-server'],
+        <String>['attach', '--machine'],
+      ]) {
+        final (int code, String err) = await runWithErr(cmd);
+        expect(code, 0, reason: '$cmd');
+        final String line = log().firstWhere(
+          (String l) => l.startsWith('flutter '),
+        );
+        expect(line, isNot(contains('--flavor')), reason: '$cmd');
+        expect(err, isNot(contains('default-flavor')), reason: '$cmd');
+      }
+
+      for (final args in <List<String>>[
+        <String>['run', '--machine', '--flavor', 'dev'],
+        <String>['run', '--machine', '--flavor=dev'],
+        <String>['attach', '--machine', '--flavor', 'dev'],
+      ]) {
+        final (int code, String err) = await runWithErr(args);
+        expect(code, 64, reason: '$args');
+        expect(
+          err,
+          allOf(
+            contains('--flavor dev'),
+            contains('//:app_flutter'),
+            contains('no flavor'),
+          ),
+          reason: '$args',
+        );
+        expect(
+          log().where((String l) => l.startsWith('flutter ')),
+          isEmpty,
+          reason: '$args',
+        );
+      }
+    });
+
+    test(
+      'web devices pass --flavor without FLUTTER_APP_FLAVOR dart-define',
+      () async {
+        for (final device in <String>['chrome', 'web-server']) {
+          final (int code, _) = await runWithErr(<String>[
+            'run',
+            '--machine',
+            '-d',
+            device,
+          ]);
+          expect(code, 0, reason: device);
+          final String line = log().firstWhere(
+            (String l) => l.startsWith('flutter '),
+          );
+          expect(line, contains('--flavor dev'), reason: device);
+          expect(line, isNot(contains('FLUTTER_APP_FLAVOR')), reason: device);
+        }
+      },
+    );
+
+    test('seed is used identically with implicit flavor and explicit matching --flavor', () async {
+      final (int code1, _) = await runWithErr(<String>['run', '--machine']);
+      expect(code1, 0);
+      final String line1 = log().firstWhere(
+        (String l) => l.startsWith('flutter '),
+      );
+      expect(line1, contains('--flavor dev'));
+      expect(
+        line1,
+        contains('--initialize-from-dill=$ws/.dart_tool/flutter_dev/seed.dill'),
+      );
+
+      final (int code2, _) = await runWithErr(<String>[
+        'run',
+        '--machine',
+        '--flavor=dev',
+      ]);
+      expect(code2, 0);
+      final String line2 = log().firstWhere(
+        (String l) => l.startsWith('flutter '),
+      );
+      expect(line2, contains('--flavor=dev'));
+      expect(
+        line2,
+        contains('--initialize-from-dill=$ws/.dart_tool/flutter_dev/seed.dill'),
+      );
+    });
+
+    test('unflavored flutter_web_bundle rejects --flavor', () async {
+      const top = 'bazel-out/k8-dbg/bin';
+      _write('$ws/lib/web_main.dart', 'void main() {}\n');
+      _write(
+        '$execRoot/$top/web.flutter_stock_dev.json',
+        jsonEncode(<String, Object?>{
+          'debug': true,
+          'flutterVersion': '3.47.7',
+          'label': '@@//:web',
+          'main': 'lib/web_main.dart',
+          'package': 'counter',
+          'packageConfig': '$top/web.package_config.json',
+          'pubPackagesFile': null,
+          'kernel': null,
+          'trackWidgetCreation': null,
+          'defines': <String>['WEB_ENV=dev'],
+          'definesFile': null,
+          'web': true,
+          'webDefines': <String, String>{},
+          'baseHref': null,
+        }),
+      );
+      _write(
+        '$execRoot/$top/web.package_config.json',
+        File('$execRoot/$st/app_flutter.package_config.json')
+            .readAsStringSync(),
+      );
+      _write(
+        '${tmp.path}/bep_web.json',
+        _events(<(String, String), List<String>>{
+          ('//:web', 'flutter_stock_dev'): <String>[
+            '$top/web.flutter_stock_dev.json',
+            '$top/web.package_config.json',
+          ],
+          ('//:web', 'flutter_stock_dev_generated'): <String>[],
+        }),
+      );
+      _write('${tmp.path}/bazel', '''
+#!/bin/sh
+echo "bazel \$*" >> $_log
+for a in "\$@"; do case "\$a" in --build_event_json_file=*) out="\${a#--build_event_json_file=}";; esac; done
+cp ${tmp.path}/bep_web.json "\$out"
+''', executable: true);
+
+      final err = StringBuffer();
+      final int code = await flutterDev(
+        <String>[
+          'run',
+          '--machine',
+          '--bazel-target=//:web',
+          '-d',
+          'chrome',
+          '--flavor',
+          'dev',
+        ],
+        self: '${tmp.path}/flutter_dev',
+        environment: env(),
+        input: Stream<List<int>>.value(utf8.encode('{}\n')),
+        output: File('${tmp.path}/stdout_web_flavor').openWrite(),
+        error: err,
+      );
+      expect(code, 64);
+      expect(
+        err.toString(),
+        allOf(
+          contains('--flavor dev'),
+          contains('//:web'),
+          contains('no flavor'),
+        ),
+      );
+      expect(log().where((String l) => l.startsWith('flutter ')), isEmpty);
+    });
+  });
+
+  group('android device abi detection', () {
+    const st = 'bazel-out/android_x86_64-dbg-ST-1/bin';
+    const top = 'bazel-out/k8-dbg/bin';
+
+    Map<String, String> envWithAdb(String abi) {
+      final androidHome = '${tmp.path}/android_sdk';
+      _write('$androidHome/platform-tools/adb', '''
+#!/bin/sh
+echo "adb \$*" >> $_log
+echo "$abi"
+''', executable: true);
+      return <String, String>{...env(), 'ANDROID_HOME': androidHome};
+    }
+
+    test('run debug passes --@rules_flutter//flutter:android_abis=<abi> and builds seed APK', () async {
+      _write('$execRoot/$top/app_seed.apk', 'seed-apk');
+      (File(
+        '$execRoot/$st/app_flutter_seed.dill',
+      )..createSync(recursive: true)).writeAsBytesSync(
+        writeComponent(
+          Component(
+            sources: <Source>[Source('file://$ws/lib/main.dart')],
+          ),
+        ),
+      );
+      appGroups[('//:app', 'flutter_stock_dev_seed_apk')] = <String>[
+        '$top/app_seed.apk',
+        '$st/app_flutter_seed.dill',
+      ];
+      _write('${tmp.path}/bep_app.json', _events(appGroups));
+
+      final int code = await flutterDev(
+        <String>[
+          'run',
+          '--machine',
+          '--bazel-target=//:app',
+          '-d',
+          'emulator-5554',
+        ],
+        self: '${tmp.path}/flutter_dev',
+        environment: envWithAdb('x86_64'),
+        input: Stream<List<int>>.value(utf8.encode('{}\n')),
+        output: File('${tmp.path}/stdout_abi').openWrite(),
+      );
+      expect(code, 0);
+      final List<String> lines = log();
+      expect(
+        lines.firstWhere((String l) => l.startsWith('adb ')),
+        'adb -s emulator-5554 shell getprop ro.product.cpu.abi',
+      );
+      expect(
+        lines.firstWhere((String l) => l.startsWith('bazel ')),
+        allOf(
+          contains('--@rules_flutter//flutter:android_abis=x86_64'),
+          contains('+flutter_stock_dev_seed_apk'),
+        ),
+      );
+      expect(
+        lines.firstWhere((String l) => l.startsWith('flutter ')),
+        contains('--use-application-binary $execRoot/$top/app_seed.apk'),
+      );
+    });
+
+    test(
+      'run debug without -d queries default adb device and passes ABI',
+      () async {
+        final int code = await flutterDev(
+          <String>[
+            'run',
+            '--machine',
+            '--bazel-target=//:app',
+            '--bazel-no-restart',
+          ],
+          self: '${tmp.path}/flutter_dev',
+          environment: envWithAdb('arm64-v8a'),
+          input: Stream<List<int>>.value(utf8.encode('{}\n')),
+          output: File('${tmp.path}/stdout_abi_no_d').openWrite(),
+        );
+        expect(code, 0);
+        final List<String> lines = log();
+        expect(
+          lines.firstWhere((String l) => l.startsWith('adb ')),
+          'adb shell getprop ro.product.cpu.abi',
+        );
+        expect(
+          lines.firstWhere((String l) => l.startsWith('bazel ')),
+          contains('--@rules_flutter//flutter:android_abis=arm64-v8a'),
+        );
+      },
+    );
+
+    test('skips adb and flag for attach, profile, release, non-android devices, and explicit --bazel-arg', () async {
+      final Map<String, String> e = envWithAdb('x86_64');
+      for (final args in <List<String>>[
+        <String>[
+          'attach',
+          '--machine',
+          '--bazel-target=//:app',
+          '-d',
+          'emulator-5554',
+        ],
+        <String>[
+          'run',
+          '--machine',
+          '--bazel-target=//:app',
+          '-d',
+          'emulator-5554',
+          '--profile',
+        ],
+        <String>[
+          'run',
+          '--machine',
+          '--bazel-target=//:app',
+          '-d',
+          'emulator-5554',
+          '--release',
+        ],
+        <String>['run', '--machine', '--bazel-target=//:app', '-d', 'linux'],
+        <String>[
+          'run',
+          '--machine',
+          '--bazel-target=//:app',
+          '-d',
+          'emulator-5554',
+          '--bazel-arg=--@rules_flutter//flutter:android_abis=armeabi-v7a',
+        ],
+      ]) {
+        if (File(_log).existsSync()) File(_log).deleteSync();
+        final int code = await flutterDev(
+          args,
+          self: '${tmp.path}/flutter_dev',
+          environment: e,
+          input: Stream<List<int>>.value(utf8.encode('{}\n')),
+          output: File('${tmp.path}/stdout_skip').openWrite(),
+        );
+        expect(code, 0, reason: '$args');
+        final List<String> lines = log();
+        expect(
+          lines.where((String l) => l.startsWith('adb ')),
+          isEmpty,
+          reason: 'must not invoke adb for $args',
+        );
+        final String bazelLine = lines.firstWhere(
+          (String l) => l.startsWith('bazel '),
+        );
+        expect(
+          bazelLine,
+          isNot(contains('--@rules_flutter//flutter:android_abis=x86_64')),
+          reason: '$args',
+        );
+        if (args.any((String a) => a.contains('armeabi-v7a'))) {
+          expect(
+            bazelLine,
+            contains('--@rules_flutter//flutter:android_abis=armeabi-v7a'),
+          );
+        }
+      }
+    });
   });
 }
 

@@ -27,17 +27,27 @@ Its dependencies are the `deps` the extension planned, each the hub's alias
 no other package's attributes.
 """
 
-load("@rules_dart//dart/pub:pub_lock_package.bzl", "PUB_HOOK_REPO_ATTRS", "PUB_LOCK_PACKAGE_ATTRS", "derive_language_version", "fetch_pub_lock_archive", "hook_attrs_block", "hook_settings_of_repo", "make_dart_library_build_content")
-load("@rules_dart//dart/pub:pub_scc.bzl", "spoke_planned_deps_error")
-load("@rules_dart//dart/pub:yaml.bzl", "pubspec_deps", "pubspec_environment_error", "pubspec_sdk_constraint", "yaml_to_json")
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:pub_lock_package.bzl", "PUB_HOOK_REPO_ATTRS", "PUB_LOCK_PACKAGE_ATTRS", "derive_language_version", "fetch_pub_lock_archive", "hook_attrs_block", "hook_settings_of_repo", "make_dart_library_build_content", "make_spoke_env_keys_bzl", "scan_lib_env_keys")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:pub_scc.bzl", "spoke_planned_deps_error")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:yaml.bzl", "pubspec_deps", "pubspec_environment_error", "pubspec_sdk_constraint", "yaml_to_json")
+load("//flutter/private:flutter_pub_linux_libs.bzl", "resolve_linux_cmake_for_spoke")
 load("//flutter/private:flutter_pub_plugin_defines.bzl", "check_plugin_defines", "plugin_defines_attr")
 load("//flutter/private:flutter_pub_plugin_deps.bzl", "check_plugin_native_deps")
+load("//flutter/private:flutter_pub_windows_libs.bzl", "check_windows_link_libs", "resolve_windows_cmake_for_spoke")
 load("//flutter/private:flutter_pubspec.bzl", "parse_flutter_plugin_block", "plugin_platforms_json", "pubspec_file_roots")
+load(":cmake_read.bzl", "read_windows_cmake")
 load(
     ":flutter_pub_apple.bzl",
     _detect_apple_plugin_sources = "detect_apple_plugin_sources",
+    _has_desktop_plugin_target = "has_desktop_plugin_target",
     _has_files_under = "has_files_under",
     _plugin_apple_libs_arg = "plugin_apple_libs_arg",
+    _plugin_desktop_libs_arg = "plugin_desktop_libs_arg",
     _plugin_extra_loads = "plugin_extra_loads",
     _plugin_extra_targets = "plugin_extra_targets",
     _plugin_privacy_files_arg = "plugin_privacy_files_arg",
@@ -49,11 +59,11 @@ load(
     "link_scoped_file_entry",
     "link_spoke_contents",
     "make_link_scope",
-    "mirror_tree_bounded",
 )
 load(
     ":flutter_pub_package_helpers.bzl",
     _check_pubspec_identity_mismatch = "check_pubspec_identity_mismatch",
+    _hub_dep_env_labels = "hub_dep_env_labels",
     _make_flutter_test_package_bzl_content = "make_flutter_test_package_bzl_content",
     _malformed_pub_version_refusal = "malformed_pub_version_refusal",
     _missing_pubspec_refusal = "missing_pubspec_refusal",
@@ -139,7 +149,8 @@ def make_flutter_library_build_content(
         language_version,
         data_patterns,
         version = "",
-        hooks = ""):
+        hooks = "",
+        env_keys = False):
     """Generate BUILD content for a non-plugin Flutter spoke shipping fonts/assets/shaders.
 
     Counterpart to `make_dart_library_build_content` — used when the spoke
@@ -161,6 +172,8 @@ def make_flutter_library_build_content(
             unstated version never conflicts with a stated one.
         hooks: The package's hook attributes (rules_dart's
             `hook_attrs_block`), or "".
+        env_keys: When True, load `ENV_KEYS` from `:env_keys.bzl` and pass
+            `env_keys = ENV_KEYS` to `flutter_library`.
 
     Returns:
         BUILD.bazel content as a string.
@@ -172,23 +185,27 @@ def make_flutter_library_build_content(
     deps_block = _spoke_deps_block(deps)
 
     pub_attrs = _pub_attrs(data_patterns)
+    env_keys_load = 'load(":env_keys.bzl", "ENV_KEYS")\n' if env_keys else ""
+    env_keys_block = "    env_keys = ENV_KEYS,\n" if env_keys else ""
 
     return """\
 load("@rules_flutter//flutter:defs.bzl", "flutter_library")
-
+{env_keys_load}
 flutter_library(
     name = "{name}",
     srcs = glob(["lib/**/*.dart"], allow_empty = True),
 {resources}{deps}    package_name = "{name}",
     language_version = "{language_version}",
-{version}{asset_attrs}{pub_attrs}    visibility = ["//visibility:public"],
+{version}{env_keys}{asset_attrs}{pub_attrs}    visibility = ["//visibility:public"],
 )
 """.format(
+        env_keys_load = env_keys_load,
         name = name,
         resources = _RESOURCES_GLOB_BLOCK,
         deps = deps_block,
         language_version = language_version,
         version = _format_version_attr(version),
+        env_keys = env_keys_block,
         asset_attrs = hooks,
         pub_attrs = pub_attrs,
     )
@@ -220,7 +237,21 @@ def make_flutter_plugin_build_content(
         data_patterns = [],
         version = "",
         plugin_defines = [],
-        hooks = ""):
+        hooks = "",
+        windows_linkopts = [],
+        windows_unsupported = [],
+        hub_name = "",
+        linux_pkg_config_modules = [],
+        linux_unsupported = [],
+        linux_outside_srcs = [],
+        linux_outside_hdr_dirs = [],
+        linux_outside_hdrs = [],
+        linux_extra_includes = [],
+        windows_outside_srcs = [],
+        windows_outside_hdr_dirs = [],
+        windows_outside_hdrs = [],
+        windows_extra_includes = [],
+        env_keys = False):
     """Generate BUILD content for a Flutter plugin spoke.
 
     Emits a `flutter_plugin` plus optional per-platform
@@ -256,6 +287,25 @@ def make_flutter_plugin_build_content(
             libraries, in the order given. Empty emits no attribute.
         hooks: The package's build and link hook attributes
             (`hook_attrs_block`), or "".
+        windows_linkopts: Windows linker flags (`.lib` names) to attach to
+            `flutter_windows_plugin_library`.
+        windows_unsupported: Diagnostic strings for unsupported CMake
+            constructs in `windows/CMakeLists.txt`.
+        hub_name: Hub repository name used to load `@<hub>//:desktop_libraries.bzl`.
+        linux_pkg_config_modules: Linux pkg-config module keys in
+            `LINUX_PKG_CONFIG`.
+        linux_unsupported: Diagnostic strings for unsupported CMake or
+            unmapped pkg-config modules in `linux/CMakeLists.txt`.
+        linux_outside_srcs: Linux C/C++ source paths outside `linux/` listed in CMake.
+        linux_outside_hdr_dirs: Linux outside folders globbed for headers.
+        linux_outside_hdrs: Linux explicit outside headers not in globbed folders.
+        linux_extra_includes: Additional Linux `includes` paths from CMake.
+        windows_outside_srcs: Windows C/C++ source paths outside `windows/` listed in CMake.
+        windows_outside_hdr_dirs: Windows outside folders globbed for headers.
+        windows_outside_hdrs: Windows explicit outside headers not in globbed folders.
+        windows_extra_includes: Additional Windows `includes` paths from CMake.
+        env_keys: When True, load `ENV_KEYS` from `:env_keys.bzl` and pass
+            `env_keys = ENV_KEYS` to `flutter_plugin`.
 
     Returns:
         BUILD.bazel content as a string.
@@ -266,7 +316,30 @@ def make_flutter_plugin_build_content(
     """
     deps_block = _spoke_deps_block(deps)
 
-    extra_loads = _plugin_extra_loads(apple_macos_srcs_dirs, apple_ios_srcs_dirs, linux_src_dir, windows_src_dir)
+    linux_has_target = _has_desktop_plugin_target(
+        linux_src_dir,
+        linux_outside_srcs,
+        linux_outside_hdrs,
+        linux_extra_includes,
+        linux_unsupported,
+    )
+    windows_has_target = _has_desktop_plugin_target(
+        windows_src_dir,
+        windows_outside_srcs,
+        windows_outside_hdrs,
+        windows_extra_includes,
+        windows_unsupported,
+    )
+    extra_loads = _plugin_extra_loads(
+        apple_macos_srcs_dirs,
+        apple_ios_srcs_dirs,
+        linux_src_dir,
+        windows_src_dir,
+        hub_name = hub_name,
+        linux_pkg_config_modules = linux_pkg_config_modules,
+        linux_has_target = linux_has_target,
+        windows_has_target = windows_has_target,
+    )
     extra_targets = _plugin_extra_targets(
         name,
         apple_macos_srcs_dirs,
@@ -276,14 +349,23 @@ def make_flutter_plugin_build_content(
         linux_src_dir,
         windows_src_dir,
         plugin_defines,
+        windows_linkopts = windows_linkopts,
+        windows_unsupported = windows_unsupported,
+        linux_pkg_config_modules = linux_pkg_config_modules,
+        linux_unsupported = linux_unsupported,
+        linux_outside_srcs = linux_outside_srcs,
+        linux_outside_hdr_dirs = linux_outside_hdr_dirs,
+        linux_outside_hdrs = linux_outside_hdrs,
+        linux_extra_includes = linux_extra_includes,
+        windows_outside_srcs = windows_outside_srcs,
+        windows_outside_hdr_dirs = windows_outside_hdr_dirs,
+        windows_outside_hdrs = windows_outside_hdrs,
+        windows_extra_includes = windows_extra_includes,
     )
 
     apple_libs_arg = _plugin_apple_libs_arg(name, apple_macos_srcs_dirs, apple_ios_srcs_dirs)
-
-    # Branch labels compose the classified package name with fixed
-    # suffixes; nothing walked or declared reaches them unquoted.
-    linux_libs_arg = '    linux_libs = [":%s_linux"],\n' % name if linux_src_dir else ""
-    windows_libs_arg = '    windows_libs = [":%s_windows"],\n' % name if windows_src_dir else ""
+    linux_libs_arg = _plugin_desktop_libs_arg(name, linux_src_dir, "linux", active = linux_has_target)
+    windows_libs_arg = _plugin_desktop_libs_arg(name, windows_src_dir, "windows", active = windows_has_target)
 
     # Apple PrivacyInfo.xcprivacy files: thread through `apple_privacy_files`
     # on the flutter_plugin so they propagate via FlutterInfo to the platform
@@ -294,23 +376,27 @@ def make_flutter_plugin_build_content(
     )
 
     pub_attrs = _pub_attrs(data_patterns)
+    env_keys_load = 'load(":env_keys.bzl", "ENV_KEYS")\n' if env_keys else ""
+    env_keys_block = "    env_keys = ENV_KEYS,\n" if env_keys else ""
 
     return """\
 load("@rules_flutter//flutter:defs.bzl", "flutter_plugin")
-{extra_loads}
+{env_keys_load}{extra_loads}
 flutter_plugin(
     name = "{name}",
     srcs = glob(["lib/**/*.dart"], allow_empty = True),
 {resources}{deps}    package_name = "{name}",
     plugin_platforms_json = {plugin_platforms_json_literal},
     language_version = "{language_version}",
-{version}{apple_libs_arg}{linux_libs_arg}{windows_libs_arg}\
+{version}{env_keys}{apple_libs_arg}{linux_libs_arg}{windows_libs_arg}\
 {apple_privacy_files_arg}{asset_attrs}{pub_attrs}    visibility = ["//visibility:public"],
 )
 {extra_targets}
 """.format(
+        env_keys_load = env_keys_load,
         name = name,
         version = _format_version_attr(version),
+        env_keys = env_keys_block,
         asset_attrs = hooks,
         resources = _RESOURCES_GLOB_BLOCK,
         deps = deps_block,
@@ -739,8 +825,6 @@ def _overlay_template(ctx, root_label, package_name, version, lang_version, labe
             )
     return ""
 
-resolve_overlay_template = _overlay_template
-
 def _resolve_overlay(ctx, overlay_root_label, package_name, version, language_version, dep_labels):
     """Resolve the top-level BUILD.bazel.tpl overlay.
 
@@ -876,6 +960,20 @@ def _build_plugin_spoke_content(ctx, pubspec, dep_labels, assets):
     package_name = ctx.attr.package_name
     apple = _detect_apple_plugin_sources(ctx, package_name, pubspec.plugin_block)
     desktop = _detect_desktop_plugin_sources(ctx, package_name, pubspec.plugin_block)
+    linux_has_class = bool(pubspec.plugin_block.platforms.get("linux", {}).get("pluginClass", ""))
+    windows_has_class = bool(pubspec.plugin_block.platforms.get("windows", {}).get("pluginClass", ""))
+    win_cmake = resolve_windows_cmake_for_spoke(
+        ctx,
+        package_name,
+        desktop.windows,
+        allow_cmake_only = windows_has_class,
+    )
+    linux_cmake = resolve_linux_cmake_for_spoke(
+        ctx,
+        package_name,
+        desktop.linux,
+        allow_cmake_only = linux_has_class,
+    )
 
     # A plugin with `own` in its model gets its resource bundles from it, so the manifests those hold are not also loose.
     own = swiftpm_own_plan(ctx, package_name)
@@ -897,6 +995,20 @@ def _build_plugin_spoke_content(ctx, pubspec, dep_labels, assets):
         windows_src_dir = desktop.windows,
         data_patterns = assets.data_patterns,
         plugin_defines = ctx.attr.plugin_defines,
+        windows_linkopts = win_cmake.linkopts,
+        windows_unsupported = win_cmake.unsupported,
+        hub_name = ctx.attr.hub_name,
+        linux_pkg_config_modules = linux_cmake.modules,
+        linux_unsupported = linux_cmake.unsupported,
+        linux_outside_srcs = linux_cmake.outside_srcs,
+        linux_outside_hdr_dirs = linux_cmake.outside_hdr_dirs,
+        linux_outside_hdrs = linux_cmake.outside_hdrs,
+        linux_extra_includes = linux_cmake.extra_includes,
+        windows_outside_srcs = win_cmake.outside_srcs,
+        windows_outside_hdr_dirs = win_cmake.outside_hdr_dirs,
+        windows_outside_hdrs = win_cmake.outside_hdrs,
+        windows_extra_includes = win_cmake.extra_includes,
+        env_keys = True,
     )
     build_content = apply_apple_native_deps(ctx, package_name, apple, build_content)
     if own:
@@ -918,6 +1030,7 @@ def _build_library_spoke_content(ctx, pubspec, dep_labels, assets):
         version = ctx.attr.version,
         hooks = _hooks_block(ctx),
         data_patterns = assets.data_patterns,
+        env_keys = True,
     )
     return struct(build_content = build_content)
 
@@ -929,6 +1042,7 @@ def _build_dart_spoke_content(ctx, pubspec, dep_labels):
         language_version = pubspec.language_version,
         hooks = _hooks_block(ctx),
         version = ctx.attr.version,
+        env_keys = True,
     )
     if ctx.attr.package_name == "test":
         ctx.file("flutter_test_package.bzl", _make_flutter_test_package_bzl_content(ctx = ctx))
@@ -974,38 +1088,6 @@ def _flutter_pub_git_package_impl(ctx):
     )
     _generate_spoke(ctx)
     return ctx.repo_metadata(reproducible = True)
-
-def link_scoped_tree_bounded(ctx, node, repo_rel, package_name, package_realpath, workspace_realpath, linked, bound):
-    """Mirror one real source directory into the spoke, reporting leftovers.
-
-    Traversal core of the path-package link walk (the `ctx.symlink` /
-    `ctx.watch` calls are the only effects): unit tests drive it with a
-    small bound and a fake directory listing. Returns True when
-    directories are left unvisited, and the caller fails the fetch.
-
-    This is the case-sensitive entry point the walk tests pin; the fetch
-    itself builds a link scope (see `make_link_scope`) and runs
-    `mirror_tree_bounded` directly.
-
-    Args:
-        ctx: The path-package spoke's repository context.
-        node: The workspace-side source directory node.
-        repo_rel: The spoke-relative path the directory mirrors to.
-        package_name: The pub package linked, for refusals.
-        package_realpath: The resolved package directory, for cycle checks.
-        workspace_realpath: The resolved workspace root, for confinement.
-        linked: Dict of already-linked spoke paths, updated in place.
-        bound: Maximum directory pops; tests drive this small.
-
-    Returns:
-        True when directories are left unvisited at the bound.
-    """
-    scope = make_link_scope(package_name, package_realpath, workspace_realpath, False, linked)
-    seed = (str(node.realpath),)
-    result = mirror_tree_bounded(ctx, [(node, repo_rel, seed, repo_rel)], scope, bound)
-    if result.error:
-        fail(result.error)
-    return result.leftover
 
 def path_spoke_platform_dirs(plugin_block):
     """The platform directories the spoke generator reads for a plugin.
@@ -1129,21 +1211,6 @@ def _verify_spoke_deps(ctx, pubspec):
         fail(planned_err)
     return list(ctx.attr.deps)
 
-def spoke_dep_labels(deps):
-    """The spoke's dependency labels: its planned ones.
-
-    The Material icons a pubspec asks for with `uses-material-design` are
-    bundled by the app's asset tool from the Flutter root, not reached
-    through a dependency.
-
-    Args:
-        deps: The planned dependency labels.
-
-    Returns:
-        The labels.
-    """
-    return deps
-
 def _generate_spoke(ctx, pubspec_data = None):
     """Runs the shared spoke pipeline: pubspec in, BUILD content out.
 
@@ -1151,7 +1218,7 @@ def _generate_spoke(ctx, pubspec_data = None):
     side is built from its pinned Gradle model.
     """
     pubspec = _read_spoke_pubspec(ctx, pubspec_data)
-    dep_labels = spoke_dep_labels(_verify_spoke_deps(ctx, pubspec))
+    dep_labels = _verify_spoke_deps(ctx, pubspec)
 
     # Pre-compute the pub-asset attr inputs once. Used by either branch
     # below (plugin vs library).
@@ -1174,11 +1241,40 @@ def _generate_spoke(ctx, pubspec_data = None):
     apple = _detect_apple_plugin_sources(ctx, ctx.attr.package_name, pubspec.plugin_block) if has_deps else None
     check_plugin_defines(ctx, ctx.attr.package_name, pubspec.plugin_block, bool(overlay_content))
     check_plugin_native_deps(ctx, ctx.attr.package_name, apple, bool(overlay_content))
+    has_win_libs = bool(ctx.attr.has_windows_link_libs)
+    if has_win_libs:
+        desktop_for_check = (
+            _detect_desktop_plugin_sources(ctx, ctx.attr.package_name, pubspec.plugin_block) if not overlay_content else None
+        )
+        win_src_for_check = desktop_for_check.windows if desktop_for_check else ""
+        if not win_src_for_check and not overlay_content:
+            win_has_class = bool(pubspec.plugin_block.platforms.get("windows", {}).get("pluginClass", ""))
+            if win_has_class and ctx.path("windows/CMakeLists.txt").exists:
+                win_probe = read_windows_cmake(
+                    ctx.attr.package_name,
+                    ctx.read("windows/CMakeLists.txt"),
+                    "windows/CMakeLists.txt",
+                )
+                if win_probe.outside_srcs or win_probe.outside_hdrs or win_probe.extra_includes:
+                    win_src_for_check = "windows"
+        check_windows_link_libs(
+            ctx.attr.package_name,
+            has_win_libs,
+            win_src_for_check,
+            bool(overlay_content),
+        )
 
     if overlay_content:
         # An overlay replaces auto-generation entirely.
+        ctx.file("env_keys.bzl", make_spoke_env_keys_bzl(["*"], force_wildcard = True))
         ctx.file("BUILD.bazel", overlay_content)
         return
+
+    own_env_keys = scan_lib_env_keys(ctx)
+    ctx.file("env_keys.bzl", make_spoke_env_keys_bzl(
+        own_env_keys,
+        _hub_dep_env_labels(ctx.attr.hub_name, dep_labels),
+    ))
 
     spoke = _build_spoke_content(ctx, pubspec, dep_labels, assets)
     ctx.file("BUILD.bazel", spoke.build_content)
@@ -1207,7 +1303,20 @@ _FLUTTER_SPOKE_ATTRS = {
         allow_single_file = True,
         default = None,
     ),
+    "desktop_libraries": attr.label(
+        doc = "The hub's `desktop_libraries.bzl` containing `LINUX_PKG_CONFIG`.",
+        allow_single_file = True,
+        default = None,
+    ),
     "plugin_defines": plugin_defines_attr,
+    "windows_link_libs": attr.string_list(
+        doc = "Windows linker library override from `flutter.pub(windows_plugin_link_libs = ...)`.",
+        default = [],
+    ),
+    "has_windows_link_libs": attr.bool(
+        doc = "Whether `flutter.pub(windows_plugin_link_libs = ...)` set an explicit entry (including `[]`) for this package.",
+        default = False,
+    ),
     "overlay_roots": attr.label_list(
         doc = "BUILD.bazel anchors for overlay trees. Each label points at " +
               "an `ext/BUILD.bazel` (or equivalent) that anchors a directory " +

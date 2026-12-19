@@ -16,8 +16,9 @@ downstream pipeline would. The tests pin:
 - a kernel's own `defines` reach its entry compile before the global ones, so
   the global flag wins on a key both set, as in the whole-program compile;
 - a comma in a global value changes nothing: the kernel stays modular;
-- with the flag empty and no `defines` the entry compile carries no `-D` and
-  the default complete link stages no base dill.
+- with the flag empty and no `defines` the entry compile carries no `-D` but
+  the SDK's version defines (`FlutterSdkInfo.version_defines`), which come
+  last, and the default complete link stages no base dill.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
@@ -29,6 +30,7 @@ load(
     "flutter_modular_app_kernel",
     "flutter_modular_test_kernel",
 )
+load("//flutter/private:validation.bzl", "FLUTTER_VERSION_DEFINE_KEYS")
 
 visibility(["//flutter/tests/..."])
 
@@ -79,7 +81,14 @@ _refusal_app_kernel = rule(
     toolchains = FLUTTER_MODULAR_KERNEL_TOOLCHAINS,
 )
 
+def _is_sdk_define(arg):
+    return arg[len("-D"):].split("=", 1)[0] in FLUTTER_VERSION_DEFINE_KEYS
+
 def _entry_defines(env):
+    """The `-D` arguments of the one modular entry compile but the SDK's, after checking the kernel stayed modular."""
+    return [x for x in _entry_all_defines(env) if not _is_sdk_define(x)]
+
+def _entry_all_defines(env):
     """The `-D` arguments of the one modular entry compile, after checking the kernel stayed modular."""
     actions = analysistest.target_actions(env)
     mnemonics = [a.mnemonic for a in actions]
@@ -123,9 +132,16 @@ def _comma_stays_modular_test_impl(ctx):
     return analysistest.end(env)
 
 def _empty_unchanged_test_impl(ctx):
-    """With the flag empty and no `defines` the entry carries no `-D` and the link stages no base."""
+    """With the flag empty and no `defines` the entry carries only the SDK's `-D`s and the link stages no base."""
     env = analysistest.begin(ctx)
-    asserts.equals(env, [], _entry_defines(env), "the entry compile must carry no defines")
+    defines = _entry_all_defines(env)
+    asserts.equals(env, [], [x for x in defines if not _is_sdk_define(x)], "the entry compile must carry no defines of its own")
+    asserts.equals(
+        env,
+        list(FLUTTER_VERSION_DEFINE_KEYS),
+        [x[len("-D"):].split("=", 1)[0] for x in defines],
+        "the entry compile must carry the SDK's version defines, in order",
+    )
     links = [a for a in analysistest.target_actions(env) if a.mnemonic == "DartKernelLink"]
     if links:
         link_inputs = [f.path for f in links[0].inputs.to_list()]

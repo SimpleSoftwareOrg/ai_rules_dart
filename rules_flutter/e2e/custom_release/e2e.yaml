@@ -1,0 +1,38 @@
+schema: mivr-e2e-spec/1
+# Flutter 3.47.5 with Dart 3.13.4, which no table of ours lists, from the root module alone.
+commands:
+  - name: the app with an image and a font builds and its test passes
+    run: bazel test //... --test_output=errors
+    min_tests_executed: 1
+  - name: without a tools pin, the asset bundle's error names the attribute
+    run: bazel build //:bare_assets --extra_toolchains=@nopin_assets_toolchains//:all
+    expect:
+      non_zero: true
+      output_contains:
+        - Flutter 3.47.70 has no pinned asset tool sources
+        - "`tools_pin` on its `flutter.version`"
+        - '("Tools pin") shows how to write the file by hand'
+  - name: without a tools pin, the kernel modules' error names the attribute
+    run: bazel build //:app --extra_toolchains=@nopin_toolchains//:all
+    expect:
+      non_zero: true
+      output_contains:
+        - the module compiler cannot be built for Dart SDK 3.13.4
+        - the `module_compiler` part of the root module's `tools_pin`
+  - name: a local SDK of a listed release refuses a tools pin
+    run: bazel build @local_listed_assets_tool//:sources
+    expect:
+      non_zero: true
+      output_contains: "is listed: its tools are pinned by rules_flutter, and a tools pin cannot replace them"
+  - name: a pin's module compiler for another Dart than the local SDK's is refused
+    os: [linux]
+    run: bazel query @local_listed_linux-x64//:all
+    expect:
+      non_zero: true
+      output_contains: "the tools pin's module_compiler is for Dart 3.13.4, but this Flutter SDK has Dart"
+  - name: a pin's module compiler for another Dart than the local SDK's is refused
+    os: [macos]
+    run: bazel query @local_listed_darwin-arm64//:all
+    expect:
+      non_zero: true
+      output_contains: "the tools pin's module_compiler is for Dart 3.13.4, but this Flutter SDK has Dart"

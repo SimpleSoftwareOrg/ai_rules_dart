@@ -1,5 +1,6 @@
 load("//dart:defs.bzl", "build_runner_sdk_summary", "dart_binary", "dart_build_runner", "dart_library", "dart_test")
 load("//dart/build_runner/private:build_runner.bzl", "build_runner_tool")
+load("//dart/private:source_files.bzl", "source_files_check_test", "source_files_update")
 
 # A lock's runner as its hub writes it (`build_runner_targets`), over a stand-in
 # runner, and a package whose generated file a test with `defines` reaches: the
@@ -12,6 +13,14 @@ dart_binary(
     name = "runner",
     compile_mode = "kernel",
     launcher = True,
+    main = "runner/main.dart",
+    tags = ["manual"],
+)
+
+dart_binary(
+    name = "runner_aot",
+    compile_mode = "aot-snapshot",
+    link_modules = False,
     main = "runner/main.dart",
     tags = ["manual"],
 )
@@ -36,6 +45,129 @@ dart_build_runner(
     outs = ["lib/gen.g.dart"],
     runner = ":build_runner",
     tags = ["manual"],
+)
+
+dart_build_runner(
+    name = "gen_default_srcs",
+    outs = ["lib/gen_default.g.dart"],
+    runner = ":build_runner",
+    tags = ["manual"],
+)
+
+dart_build_runner(
+    name = "gen_with_dep",
+    srcs = ["lib/gen.dart"],
+    outs = ["lib/gen_with_dep.g.dart"],
+    runner = ":build_runner",
+    tags = ["manual"],
+    deps = ["//dart/tests/build_runner_config_fixture/dep_pkg"],
+)
+
+dart_build_runner(
+    name = "gen_with_dep_outlines",
+    srcs = ["lib/gen.dart"],
+    outs = ["lib/gen_with_dep_outlines.g.dart"],
+    dep_outlines = True,
+    runner = ":build_runner",
+    tags = ["manual"],
+    deps = ["//dart/tests/build_runner_config_fixture/dep_pkg"],
+)
+
+dart_build_runner(
+    name = "gen_with_dep_opt_out",
+    srcs = ["lib/gen.dart"],
+    outs = ["lib/gen_with_dep_opt_out.g.dart"],
+    dep_outlines = False,
+    runner = ":build_runner",
+    tags = ["manual"],
+    deps = ["//dart/tests/build_runner_config_fixture/dep_pkg"],
+)
+
+dart_build_runner(
+    name = "gen_checked_in",
+    outs = [
+        "lib/checked.g.dart",
+        "lib/checked_non_dart.json",
+        "lib/missing.g.dart",
+    ],
+    checked_in = True,
+    runner = ":build_runner",
+    tags = ["manual"],
+)
+
+dart_build_runner(
+    name = "gen_checked_in_subpkg",
+    outs = ["lib/sub.g.dart"],
+    checked_in = True,
+    pubspec = "subpkg/pubspec.yaml",
+    runner = ":build_runner",
+    tags = ["manual"],
+)
+
+dart_build_runner(
+    name = "gen_checked_in_explicit_srcs",
+    srcs = [
+        "lib/explicit.g.dart",
+        "lib/gen.dart",
+    ],
+    outs = ["lib/explicit.g.dart"],
+    checked_in = True,
+    runner = ":build_runner",
+    tags = ["manual"],
+)
+
+dart_build_runner(
+    name = "gen_checked_in_dot_normalized",
+    outs = ["./lib/sub.g.dart"],
+    checked_in = True,
+    pubspec = "./subpkg/pubspec.yaml",
+    runner = ":build_runner",
+    tags = ["manual"],
+)
+
+source_files_update(
+    name = "bad_update_dotdot",
+    files = {":gen_default_srcs": "../outside.g.dart"},
+    tags = ["manual"],
+)
+
+source_files_update(
+    name = "bad_update_leading_slash",
+    files = {":gen_default_srcs": "/outside.g.dart"},
+    tags = ["manual"],
+)
+
+source_files_update(
+    name = "bad_update_backslash",
+    files = {":gen_default_srcs": "lib\\outside.g.dart"},
+    tags = ["manual"],
+)
+
+source_files_update(
+    name = "bad_update_colon",
+    files = {":gen_default_srcs": "C:outside.g.dart"},
+    tags = ["manual"],
+)
+
+source_files_update(
+    name = "bad_update_empty",
+    files = {":gen_default_srcs": ""},
+    tags = ["manual"],
+)
+
+source_files_update(
+    name = "bad_update_scan_dir_dotdot",
+    files = {":gen_default_srcs": "lib/gen_default.g.dart"},
+    scan_dir = "../outside",
+    tags = ["manual"],
+)
+
+source_files_check_test(
+    name = "bad_check_dotdot",
+    files = {":gen_default_srcs": "lib/gen_default.g.dart"},
+    missing = ["../outside.g.dart"],
+    tags = ["manual"],
+    update_command = "bazel run //pkg:gen.update",
 )
 
 dart_library(

@@ -1,0 +1,7 @@
+//:android_release_app_version
+//:android_release_manifest
+//:android_release_project
+//:android_release_r
+//:android_release_r8
+//:android_release_res_linked
+//:android_release_rtxt

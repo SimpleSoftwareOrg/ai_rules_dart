@@ -1,0 +1,3 @@
+name: whole_pkg
+environment:
+  sdk: ^3.11.0

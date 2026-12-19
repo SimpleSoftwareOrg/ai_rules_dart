@@ -16,3 +16,24 @@ int sign(int n) {
 
 /// Never called by any target, so the report holds `FNDA:0,neverCalledFixtureFunction`.
 int neverCalledFixtureFunction() => 42;
+
+/// Exercises only the default path; the `ignore-line` and `ignore-start`/`end`
+/// lines below must not appear in the LCOV report.
+int ignoredBranchOrLine(int n) {
+  if (n < 0) {
+    return -1; // coverage:ignore-line
+  }
+  // coverage:ignore-start
+  if (n > 100) {
+    return 100;
+  }
+  // coverage:ignore-end
+  return n + 1;
+}
+
+/// Never called, and excluded by `// coverage:ignore-line`.
+int ignoredLineFunction() => 7; // coverage:ignore-line
+
+// coverage:ignore-start
+int ignoredRangeFunction() => 8;
+// coverage:ignore-end

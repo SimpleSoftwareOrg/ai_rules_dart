@@ -11,7 +11,8 @@ fetch time, so no absolute path ever reaches the module extension or the
 lockfile (`file:///C:/...` on Windows, `file:///...` elsewhere).
 """
 
-load("@rules_dart//dart:utils.bzl", "pinned_download")
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/internal:utils.bzl", "pinned_download")
 
 visibility("private")
 

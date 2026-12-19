@@ -44,7 +44,7 @@ cd "$ROOT"
 COMMIT="$(git rev-parse --verify --quiet "refs/tags/${TAG}^{commit}")" || die "there is no tag ${TAG}"
 [[ "$(git rev-parse HEAD)" == "$COMMIT" ]] || die "the checkout is $(git rev-parse HEAD), not ${COMMIT}, the commit of ${TAG}"
 OUT="${RELEASE_OUT:-$PWD}"
-REPO="${GITHUB_REPOSITORY:-Mivr/ai_rules_dart}"
+REPO="${GITHUB_REPOSITORY:-SimpleSoftwareOrg/ai_rules_dart}"
 PREFIX="${MODULE}-${VERSION}"
 ARCHIVE="${MODULE}-v${VERSION}.tar.gz"
 DOCS_ARCHIVE="${MODULE}-v${VERSION}.docs.tar.gz"
@@ -339,6 +339,8 @@ bazel_docs shutdown >/dev/null 2>&1 || true
 
 printf '%s\n\n' "$SNIPPET"
 printf '%s\n\n' "$TOOLS_NOTE"
+# The upgrade page is in the repository root, which no release archive holds: its full address.
+printf 'Upgrading from an older release: the steps, and what to change after each breaking change, are in [docs/upgrading.md](https://github.com/%s/blob/main/docs/upgrading.md).\n\n' "$REPO"
 # `--tag` names the version even when the tagged commit touches only the other
 # module, which the `include_paths` of the configuration leave out of the range.
 # git-cliff comes from rules_multitool in the tools/ module of rules_dart; the

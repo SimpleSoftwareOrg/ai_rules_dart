@@ -1,11 +1,17 @@
 """E2e test: packages' own build and link hooks in a Flutter app.
 
 sqlite3 (a pub package whose hook compiles the SQLite amalgamation its user
-define names), native_add (a path package whose hook compiles C) and
-native_link (a build hook and a link hook) reach a `flutter_test`, a Linux
-bundle and an Android APK. The hooks run through the Dart SDK's hook runner,
-one sandboxed action per package, with the C toolchain Bazel resolved for
-each target: the host's LLVM toolchain, and the NDK's clang for Android.
+define names), cupertino_http (a pub package whose hook compiles
+Objective-C, on objective_c, whose own hook does too), native_add (a path
+package whose hook compiles C), native_link (a build hook and a link hook)
+and native_none (a hook that builds nothing) reach a `flutter_test`, a Linux
+bundle, an Android APK, a macOS app and an iOS simulator app. The hooks run
+through the Dart SDK's hook runner, one sandboxed action per package, with
+the C toolchain Bazel resolved for each target: the host's LLVM toolchain,
+the NDK's clang for Android, and Xcode's for macOS and the iOS simulator. On
+macOS and iOS, sqlite3 keeps rules_dart's replacement (a `dart_code_asset`),
+and on iOS objective_c keeps rules_flutter's, so the apps carry both kinds of
+library.
 
 Android builds need both Android variables, as `e2e/android_example` says
 (`--repo_env=ANDROID_HOME=...`, `--repo_env=ANDROID_NDK_HOME=<versioned NDK>`).
@@ -14,8 +20,10 @@ Android builds need both Android variables, as `e2e/android_example` says
 module(name = "rules_flutter_build_hooks")
 
 bazel_dep(name = "ai_rules_flutter", version = "0.0.0", repo_name = "rules_flutter")
-bazel_dep(name = "ai_rules_dart", version = "0.45.1", repo_name = "rules_dart")
+bazel_dep(name = "ai_rules_dart", version = "1.1.0", repo_name = "rules_dart")
+bazel_dep(name = "apple_support", version = "2.9.1")
 bazel_dep(name = "rules_android_ndk", version = "0.1.5")
+bazel_dep(name = "rules_apple", version = "4.5.3")
 bazel_dep(name = "rules_cc", version = "0.2.26")
 bazel_dep(name = "rules_kotlin", version = "2.4.20")
 bazel_dep(name = "bazel_skylib", version = "1.9.2")
@@ -84,6 +92,10 @@ android_ndk_repository_extension = use_extension(
     "@rules_android_ndk//:extension.bzl",
     "android_ndk_repository_extension",
 )
+
+# Native code for the app's minSdk (24): rules_android_ndk targets API 31 by default, and a library
+# built for 31 fails to load on Android 9 and older (`unsupported ELF TLS symbol`).
+android_ndk_repository_extension.configure(api_level = 24)
 use_repo(android_ndk_repository_extension, "androidndk")
 
 register_toolchains("@androidndk//:all")

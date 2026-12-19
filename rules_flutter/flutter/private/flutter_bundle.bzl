@@ -21,9 +21,13 @@ reads the app's kernel; a debug build never does, so a Dart edit does not
 rerun it.
 """
 
+load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@flutter_pub_hubs//:hubs.bzl", "PUB_HUBS", "PUB_HUBS_BY_PACKAGE")
 load("@rules_dart//dart:providers.bzl", "DartInfo")
-load("@rules_dart//dart:utils.bzl", "dart_info_no_package", "owned_package_records")
+load("@rules_dart//dart:utils.bzl", "dart_info_no_package")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/internal:utils.bzl", "owned_package_records")
 load("//flutter:providers.bzl", "FlutterInfo")
 load("//flutter/private:flutter_assets_tool.bzl", "flutter_assets_tool_of")
 load("//flutter/private:flutter_info.bzl", "plugin_metadata")
@@ -33,10 +37,11 @@ visibility(["//flutter/..."])
 FlutterPubPackagesInfo = provider(
     doc = "What a `flutter_pub_packages` target knows about its lock besides the packages.",
     fields = {
-        "android_plugins": "list[str]: `<name> <version>` of every package of the lock that is a Flutter plugin with an Android implementation (as `.flutter-plugins-dependencies` lists them), sorted. What an app's Android pin depends on of the lock.",
+        "android_plugins": "list[str]: `<name> <version>` (or `<name> <version> <commit>` for git packages) of every package of the lock that is a Flutter plugin with an Android implementation (as `.flutter-plugins-dependencies` lists them), sorted. What an app's Android pin depends on of the lock.",
         "package_graph": "File or None: the lock's package graph, in the shape of pub's `.dart_tool/package_graph.json`, without the project's own package.",
         "left_out": "list[str]: the packages of the lock the target leaves out (`:main` leaves out those only dev dependencies reach), whose plugins `android_plugins` cannot say.",
-        "packages": "list[str]: `<name> <version>` of every package the target holds, sorted, whatever its target says of plugins. An Android pin check tells by it a plugin whose target declares no Android side (an overlay that leaves it out) from one the lock no longer holds.",
+        "packages": "list[str]: `<name> <version>` (or `<name> <version> <commit>` for git packages) of every package the target holds, sorted, whatever its target says of plugins. An Android pin check tells by it a plugin whose target declares no Android side (an overlay that leaves it out) from one the lock no longer holds.",
+        "path_packages": "dict[str, str]: workspace-relative source directory of each `source: path` package in the hub's lock.",
     },
 )
 
@@ -79,6 +84,17 @@ def hub_packages_of_package(by_package, package):
             return by_package[candidate]
     return None
 
+def project_hub_packages():  # buildifier: disable=unnamed-macro (a helper that looks up the project's hub; it declares nothing)
+    """The `packages:main` target of the project's lock, or None.
+
+    Returns:
+      A `Label`, or None outside the main repository or when no enclosing
+      package holds a single lock.
+    """
+    if native.repo_name():
+        return None
+    return hub_packages_of_package(PUB_HUBS_BY_PACKAGE, native.package_name())
+
 def project_pub_packages(kwargs):  # buildifier: disable=unnamed-macro (a helper that sets an argument of its caller's target; it declares nothing)
     """Sets `pub_packages` to the hub of the project's lock, unless it is set.
 
@@ -89,9 +105,9 @@ def project_pub_packages(kwargs):  # buildifier: disable=unnamed-macro (a helper
     Args:
       kwargs: The target's arguments; changed in place.
     """
-    if "pub_packages" in kwargs or native.repo_name():
+    if "pub_packages" in kwargs:
         return
-    packages = hub_packages_of_package(PUB_HUBS_BY_PACKAGE, native.package_name())
+    packages = project_hub_packages()
     if packages:
         kwargs["pub_packages"] = packages
 
@@ -131,11 +147,13 @@ BUNDLE_ATTRS = {
     ),
     "build_name": attr.string(
         doc = "The version name, as `flutter build --build-name` takes it; by default the " +
-              "pubspec's `version`. It reaches `version.json`.",
+              "pubspec's `version`. An application's `--@rules_flutter//flutter:build_name` " +
+              "wins over it. It reaches `version.json`.",
     ),
     "build_number": attr.string(
         doc = "The build number, as `flutter build --build-number` takes it; by default " +
-              "the pubspec's. It reaches `version.json`.",
+              "the pubspec's. An application's `--@rules_flutter//flutter:build_number` " +
+              "wins over it. It reaches `version.json`.",
     ),
     "asset_transformers": attr.label_keyed_string_dict(
         doc = "Executables run for the pubspec's asset `transformers`, each to the " +
@@ -160,6 +178,128 @@ _TOOL_PLATFORMS = {
     "web": "web-javascript",
     "windows": "windows-x64",
 }
+
+# The flags of the app's version. Only application rules take them: a test
+# shares this file's bundle with them, and a test that read them would run
+# again for each new CI build number.
+APP_VERSION_FLAG_ATTRS = {
+    "_build_name_flag": attr.label(
+        doc = "The `//flutter:build_name` flag, which wins over `build_name`.",
+        default = Label("//flutter:build_name"),
+        providers = [BuildSettingInfo],
+    ),
+    "_build_number_flag": attr.label(
+        doc = "The `//flutter:build_number` flag, which wins over `build_number`.",
+        default = Label("//flutter:build_number"),
+        providers = [BuildSettingInfo],
+    ),
+}
+
+def app_version(ctx):
+    """The version name and build number of an app, as far as the build knows them.
+
+    Each is the flag of `APP_VERSION_FLAG_ATTRS` when the rule takes it and it
+    is set, else the rule's attribute. The pubspec's `version`, the last
+    source, is read only in an action (`app_version_file`).
+
+    Args:
+      ctx: The rule context; its rule has `BUNDLE_ATTRS`.
+
+    Returns:
+      `struct(build_name, build_number)`, each `""` when neither says.
+    """
+
+    def pick(name):
+        flag = getattr(ctx.attr, "_%s_flag" % name, None)
+        if flag and flag[BuildSettingInfo].value:
+            return flag[BuildSettingInfo].value
+        return getattr(ctx.attr, name, "")
+
+    return struct(build_name = pick("build_name"), build_number = pick("build_number"))
+
+def app_version_file(ctx, flutter_sdk_info, version):
+    """Writes the app's version as JSON: `{"build_name": ..., "build_number": ...}`.
+
+    See `app_version_outputs`, whose `json` this is.
+
+    Args:
+      ctx: The rule context; its rule has `BUNDLE_ATTRS`.
+      flutter_sdk_info: The resolved `FlutterSdkInfo`.
+      version: `app_version(ctx)`.
+
+    Returns:
+      The JSON File, `<name>.version.json`.
+    """
+    return app_version_outputs(ctx, flutter_sdk_info, version).json
+
+def _version_defines_lines(version):
+    return "".join([
+        "-D%s=%s\n" % (key, value)
+        for key, value in [("FLUTTER_BUILD_NAME", version.build_name), ("FLUTTER_BUILD_NUMBER", version.build_number)]
+        if value
+    ])
+
+def app_version_outputs(ctx, flutter_sdk_info, version, defines = False):
+    """The app's version as JSON and, with `defines`, as Dart defines.
+
+    A value `version` leaves empty is the pubspec's `version`, read as
+    `flutter build` reads it (`FlutterManifest.buildName`, `buildNumber`) by
+    the asset tool; `""` when the pubspec says none either. When `version`
+    has both, or the rule names no pubspec, no action reads one.
+
+    The defines are what `flutter build`, `run` and `test` add on a line with
+    `app_build_defines` (`FlutterCommand.getBuildInfo`): `-DFLUTTER_BUILD_NAME=`
+    and `-DFLUTTER_BUILD_NUMBER=` lines, one for each value there is. The
+    compiles read them from the file, so the pubspec is read in an action and
+    never at analysis.
+
+    Args:
+      ctx: The rule context; its rule has `BUNDLE_ATTRS`.
+      flutter_sdk_info: The resolved `FlutterSdkInfo`.
+      version: `app_version(ctx)`.
+      defines: Whether to write the defines file too. It is None, whatever
+        this says, on a line without `app_build_defines`.
+
+    Returns:
+      `struct(json, defines)`: `<name>.version.json`, and the defines File
+      `<name>.version.defines`, or None when there is none to read (no
+      `defines`, a line without them, or no value known without a pubspec).
+    """
+    out = ctx.actions.declare_file(ctx.label.name + ".version.json")
+    defines = defines and flutter_sdk_info.line.app_build_defines
+    if (version.build_name and version.build_number) or not ctx.file.pubspec:
+        ctx.actions.write(out, json.encode({"build_name": version.build_name, "build_number": version.build_number}))
+
+        # Known here: no file when there is no value, so the compiles read no version.
+        lines = _version_defines_lines(version) if defines else ""
+        defines_out = ctx.actions.declare_file(ctx.label.name + ".version.defines") if lines else None
+        if defines_out:
+            ctx.actions.write(defines_out, lines)
+        return struct(json = out, defines = defines_out)
+    defines_out = ctx.actions.declare_file(ctx.label.name + ".version.defines") if defines else None
+    tool = flutter_assets_tool_of(flutter_sdk_info, ctx.label)
+    args = ctx.actions.args()
+    args.add("--pubspec", ctx.file.pubspec)
+    if version.build_name:
+        args.add("--build-name", version.build_name)
+    if version.build_number:
+        args.add("--build-number", version.build_number)
+    args.add("--out", out)
+    if defines_out:
+        args.add("--defines-out", defines_out)
+    _run_tool(
+        ctx,
+        tool,
+        "version",
+        args,
+        [ctx.file.pubspec],
+        [],
+        [],
+        [out] + ([defines_out] if defines_out else []),
+        "FlutterAppVersion",
+        "Reading the version of %{label}",
+    )
+    return struct(json = out, defines = defines_out)
 
 def _exec_root(short_path):
     """The exec-root-relative path of a source directory, from its short path."""
@@ -226,8 +366,12 @@ def _bundle_pubspec(ctx, package_name):
 def _sanitized(name):
     return "".join([c if c.isalnum() or c == "_" else "_" for c in name.elems()]).lower()
 
-def _common_args(ctx, tool, flutter_sdk_info, mode, flavor, args, inputs, extra_project_files = {}):
-    """The arguments and inputs every command shares."""
+def _common_args(ctx, tool, flutter_sdk_info, mode, flavor, version, args, inputs, extra_project_files = {}):
+    """The arguments and inputs every command shares.
+
+    `version` is the app's `app_version`, or None for the rule's own
+    `build_name` and `build_number`.
+    """
     package_name = getattr(ctx.attr, "package_name", "") or _sanitized(ctx.label.name)
     pubspec = _bundle_pubspec(ctx, package_name)
     project = _dir_short_path(pubspec)
@@ -238,10 +382,12 @@ def _common_args(ctx, tool, flutter_sdk_info, mode, flavor, args, inputs, extra_
     args.add("--mode", mode)
     if flavor:
         args.add("--flavor", flavor)
-    if getattr(ctx.attr, "build_name", ""):
-        args.add("--build-name", ctx.attr.build_name)
-    if getattr(ctx.attr, "build_number", ""):
-        args.add("--build-number", ctx.attr.build_number)
+    if version == None:
+        version = struct(build_name = getattr(ctx.attr, "build_name", ""), build_number = getattr(ctx.attr, "build_number", ""))
+    if version.build_name:
+        args.add("--build-name", version.build_name)
+    if version.build_number:
+        args.add("--build-number", version.build_number)
     args.add("--project-file", "pubspec.yaml=" + pubspec.path)
     inputs.append(pubspec)
     for rel in sorted(extra_project_files):
@@ -364,10 +510,12 @@ def flutter_bundle(
         target_platform,
         mode,
         flavor = None,
+        version = None,
         recorded_uses = None,
         data_assets = None,
         native_assets_manifest = None,
-        deferred_components = False):
+        deferred_components = False,
+        framework_shaders = None):
     """Writes `flutter_assets/` as `flutter build` does for `target_platform`.
 
     Args:
@@ -377,6 +525,8 @@ def flutter_bundle(
       target_platform: `android`, `ios`, `linux`, `macos`, `windows` or `tester`.
       mode: `debug`, `profile` or `release`.
       flavor: The flavor, or None.
+      version: The app's `app_version`, which reaches `version.json`; None
+        for the rule's own `build_name` and `build_number`.
       recorded_uses: What the icon tree shaker reads in release and profile,
         by the line's `icon_tree_shaker`: the File the AOT compile recorded
         the app's uses to, or the app's kernel; unused in debug.
@@ -384,6 +534,9 @@ def flutter_bundle(
         assets, bundled at `packages/<package>/<name>`.
       native_assets_manifest: The `NativeAssetsManifest.json` to bundle, or None.
       deferred_components: Whether deferred components' assets are split out.
+      framework_shaders: A `flutter_assets/` tree bundled from the same SDK for
+        the same `target_platform`, or None. The framework's own shaders are
+        copied from it instead of compiled again: the same bytes.
 
     Returns:
       `output_dir`.
@@ -395,7 +548,7 @@ def flutter_bundle(
     inputs = []
     args.add("--out", output_dir.path)
     args.add("--platform", _TOOL_PLATFORMS[target_platform])
-    package_files, tools = _common_args(ctx, tool, flutter_sdk_info, mode, flavor, args, inputs)
+    package_files, tools = _common_args(ctx, tool, flutter_sdk_info, mode, flavor, version, args, inputs)
     transitive = [package_files] + _icon_tree_shaking(ctx, flutter_sdk_info, mode, recorded_uses != None, recorded_uses, args, inputs)
     if data_assets:
         # lint-allow: depset-flatten each hook data asset's file is an input and its package and name an argument; a link hook yields a handful
@@ -407,6 +560,9 @@ def flutter_bundle(
         inputs.append(native_assets_manifest)
     if deferred_components:
         args.add("--deferred-components")
+    if framework_shaders:
+        args.add("--framework-shaders", framework_shaders.path)
+        inputs.append(framework_shaders)
     _run_tool(
         ctx,
         tool,
@@ -429,6 +585,7 @@ def flutter_web_bundle(
         web_build,
         web_sdk_files,
         flavor = None,
+        version = None,
         shake_icons = False,
         icon_kernel = None,
         base_href = None,
@@ -455,6 +612,8 @@ def flutter_web_bundle(
       web_sdk_files: The Flutter web SDK's files (`flutter_js/flutter.js`,
         `canvaskit/...`).
       flavor: The flavor, or None.
+      version: The app's `app_version`, which reaches `version.json`; None
+        for the rule's own `build_name` and `build_number`.
       shake_icons: Whether the icon fonts are shaken in release and profile,
         from the uses the web compilers recorded (they are among `web_build`)
         or, on a line whose shaker reads the kernel, from `icon_kernel`.
@@ -506,7 +665,7 @@ def flutter_web_bundle(
     if dev_bootstrap:
         args.add("--dev-bootstrap", dev_bootstrap.path)
         outputs.append(dev_bootstrap)
-    package_files, tools = _common_args(ctx, tool, flutter_sdk_info, mode, flavor, args, inputs, extra_project_files)
+    package_files, tools = _common_args(ctx, tool, flutter_sdk_info, mode, flavor, version, args, inputs, extra_project_files)
     transitive = [package_files] + _icon_tree_shaking(ctx, flutter_sdk_info, mode, shake_icons, icon_kernel, args, inputs)
     args.add("--sdk", "packages/flutter_tools/lib/src/web/file_generators/js/flutter_service_worker.js=" + tool.service_worker.path)
     inputs.append(tool.service_worker)
@@ -563,17 +722,23 @@ def implements_android(plugin):
     android = plugin.platforms.get("android")
     return type(android) == "dict" and "default_package" not in android
 
-def _lock_plugins(deps):
+def _format_package_entry(name, version, git_refs):
+    ref = git_refs.get(name, "")
+    return "%s %s %s" % (name, version, ref) if ref else "%s %s" % (name, version)
+
+def _lock_plugins(deps, git_refs = {}):
     """What `deps`, the packages of one lock, say of the lock: its Android plugins and its packages.
 
     `deps` are the packages of one lock, a target each. A dependency says which plugins it defines
     (`FlutterInfo.own_plugins`) and at which version (its own package records); what a plugin is on
     each platform is in the entries of `FlutterInfo.plugins`, which hold the dependency's closure,
-    so the entries are read once for all of them and kept by name.
+    so the entries are read once for all of them and kept by name. For git packages listed in
+    `git_refs`, the locked commit is appended so commit changes fail the stale-pin check.
 
     Returns:
-        `struct(android_plugins, packages)`: `<name> <version>` of the plugins `deps` themselves
-        define that have an Android implementation, and of every package they own.
+        `struct(android_plugins, packages)`: `<name> <version>` (plus ` <commit>` for git packages)
+        of the plugins `deps` themselves define that have an Android implementation, and of every
+        package they own.
     """
     held = {}
     versions = {}
@@ -594,32 +759,30 @@ def _lock_plugins(deps):
         if entry.name in versions and entry.name not in found:
             found[entry.name] = implements_android(plugin_metadata(entry))
     return struct(
-        android_plugins = sorted(["%s %s" % (name, versions[name]) for name, android in found.items() if android]),
-        packages = sorted(["%s %s" % (name, version) for name, version in held.items()]),
+        android_plugins = sorted([_format_package_entry(name, versions[name], git_refs) for name, android in found.items() if android]),
+        packages = sorted([_format_package_entry(name, version, git_refs) for name, version in held.items()]),
     )
 
-_PLUGINS_FROM_MODEL = str(Label("//flutter/settings:plugins_from_model"))
-_APPLE_BACKEND = str(Label("//flutter/settings:apple_backend"))
+_PLUGINS_FROM_MODEL = str(Label("//flutter/private/settings:plugins_from_model"))
 
 def _no_apple_libraries_impl(_settings, _attr):
-    return {_PLUGINS_FROM_MODEL: True, _APPLE_BACKEND: "rules_apple"}
+    return {_PLUGINS_FROM_MODEL: True}
 
-# An app's `pub_packages` are analysed in the exec configuration, which on a Mac is a macOS one, so
-# every plugin package of the lock would reach its macOS library: an app for Android or the web
-# built on a Mac would need the macOS side of each of its plugins to be buildable (a `Package.swift`
-# the reader refuses fails analysis there). The packages are read for their files and plugin
-# records only, never their native libraries; under `plugins_from_model` a plugin package of a hub
-# brings no Apple library and no privacy manifest of its own. That branch of a package's select
-# refines the plain `@platforms//os:macos` one but not the xtool one (`macos_xtool_backend`), which
-# would be an ambiguous match: the backend is the default one here, where no Apple library is built.
+# An app's `pub_packages` are analysed in the exec configuration, which on a
+# Mac is a macOS one (and on Linux/Windows matches that host OS), so every
+# plugin package of the lock would otherwise reach the host OS's native library
+# (`apple_libs`, `linux_libs`, or `windows_libs`). The packages are read for
+# their files and plugin records only, never their native libraries; under
+# `plugins_from_model` a plugin package of a hub drops its platform libraries
+# and Apple privacy manifests.
 _no_apple_libraries = transition(
     implementation = _no_apple_libraries_impl,
     inputs = [],
-    outputs = [_PLUGINS_FROM_MODEL, _APPLE_BACKEND],
+    outputs = [_PLUGINS_FROM_MODEL],
 )
 
 def _flutter_pub_packages_impl(ctx):
-    lock = _lock_plugins(ctx.attr.deps)
+    lock = _lock_plugins(ctx.attr.deps, ctx.attr.git_refs)
     return [
         dart_info_no_package(deps = ctx.attr.deps),
         FlutterPubPackagesInfo(
@@ -627,6 +790,7 @@ def _flutter_pub_packages_impl(ctx):
             package_graph = ctx.file.package_graph,
             left_out = ctx.attr.left_out,
             packages = lock.packages,
+            path_packages = ctx.attr.path_packages,
         ),
     ]
 
@@ -639,6 +803,9 @@ flutter_pub_packages = rule(
         "left_out": attr.string_list(
             doc = "The packages of the lock `deps` leave out (those only dev dependencies reach).",
         ),
+        "git_refs": attr.string_dict(
+            doc = "Locked `resolved-ref` commit SHA for each `git` package in `deps`, keyed by package name.",
+        ),
         "deps": attr.label_list(
             doc = "The lock's packages, or those of them the target holds.",
             providers = [DartInfo],
@@ -647,6 +814,10 @@ flutter_pub_packages = rule(
         "package_graph": attr.label(
             doc = "The lock's package graph (`@<hub>//:package_graph.json`), which the asset tool completes with the project's own package and the packages the lock does not plan.",
             allow_single_file = [".json"],
+        ),
+        "path_packages": attr.string_dict(
+            doc = "Workspace-relative source directory of each `source: path` package in the hub's lock.",
+            default = {},
         ),
     },
 )

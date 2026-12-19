@@ -165,4 +165,89 @@ void main() {
       isNull,
     );
   });
+
+  group('zigCacheHint', () {
+    test('emits hint for zig-wrapper when sandbox cache was created', () {
+      final String? hint = zigCacheHint(
+        cc: 'external/hermetic_cc_toolchain/tools/zig-wrapper',
+        environment: const {},
+        createdSandboxCache: true,
+      );
+      expect(hint, isNotNull);
+      expect(hint, contains('HERMETIC_CC_TOOLCHAIN_CACHE_PREFIX'));
+      expect(hint, contains('--sandbox_writable_path'));
+      expect(hint, contains('Build hooks'));
+      expect(hint, isNot(contains('\n')));
+    });
+
+    test('detects zig-wrapper behind a clang wrapper script', () {
+      final zigWrapper = File('${tmp.path}/zig/tools/zig-wrapper')
+        ..createSync(recursive: true);
+      final targetCxx = Link('${tmp.path}/zig/tools/x86_64-linux-gnu/c++')
+        ..parent.createSync(recursive: true)
+        ..createSync(zigWrapper.path);
+      final clangWrapper = File('${tmp.path}/hook_tools/clang')
+        ..createSync(recursive: true)
+        ..writeAsStringSync("#!/bin/sh\nexec '${targetCxx.path}' \"\$@\"\n");
+
+      expect(isZigWrapperCompiler(clangWrapper.path), isTrue);
+      expect(
+        zigCacheHint(
+          cc: clangWrapper.path,
+          environment: const {},
+          createdSandboxCache: true,
+        ),
+        isNotNull,
+      );
+    });
+
+    test('omits hint when HERMETIC_CC_TOOLCHAIN_CACHE_PREFIX is set', () {
+      expect(
+        zigCacheHint(
+          cc: 'external/hermetic_cc_toolchain/tools/zig-wrapper',
+          environment: const {
+            'HERMETIC_CC_TOOLCHAIN_CACHE_PREFIX': '/var/tmp/zig-cache',
+          },
+          createdSandboxCache: true,
+        ),
+        isNull,
+      );
+    });
+
+    test('omits hint when no sandbox cache was created', () {
+      expect(
+        zigCacheHint(
+          cc: 'external/hermetic_cc_toolchain/tools/zig-wrapper',
+          environment: const {},
+          createdSandboxCache: false,
+        ),
+        isNull,
+      );
+    });
+
+    test('omits hint when compiler is not zig-wrapper', () {
+      final clangWrapper = File('${tmp.path}/hook_tools/llvm_clang')
+        ..createSync(recursive: true)
+        ..writeAsStringSync("#!/bin/sh\nexec '/usr/bin/clang' \"\$@\"\n");
+
+      expect(isZigWrapperCompiler('/usr/bin/clang'), isFalse);
+      expect(isZigWrapperCompiler(clangWrapper.path), isFalse);
+      expect(
+        zigCacheHint(
+          cc: clangWrapper.path,
+          environment: const {},
+          createdSandboxCache: true,
+        ),
+        isNull,
+      );
+      expect(
+        zigCacheHint(
+          cc: null,
+          environment: const {},
+          createdSandboxCache: true,
+        ),
+        isNull,
+      );
+    });
+  });
 }

@@ -24,8 +24,19 @@ load("//dart/private:dart_analyze_aspect.bzl", "DartFixOutputsInfo", "dart_analy
 
 visibility(["//dart/..."])
 
+_FIX_OUTPUTS_SETTING = str(Label("//dart:analyzer_fix_outputs"))
+
+def _fix_outputs_transition_impl(_settings, _attr):
+    return {_FIX_OUTPUTS_SETTING: True}
+
+_fix_outputs_transition = transition(
+    implementation = _fix_outputs_transition_impl,
+    inputs = [],
+    outputs = [_FIX_OUTPUTS_SETTING],
+)
+
 def _dart_fix_impl(ctx):
-    target = ctx.attr.target
+    target = ctx.attr.target[0]
     if DartFixOutputsInfo not in target:
         fail(("%s: %s has nothing to fix — it is in another repository, or " +
               "has no hand-written Dart files of its own.") % (ctx.label, target.label))
@@ -78,7 +89,12 @@ dart_fix = rule(
                 "aspect checks for it."
             ),
             mandatory = True,
+            cfg = _fix_outputs_transition,
             aspects = [dart_analyze],
+        ),
+        "_allowlist_function_transition": attr.label(
+            doc = "Function-transition allowlist required by `target`'s fix-outputs transition.",
+            default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
         ),
         "_fix_applier": attr.label(
             doc = "Executable writing the computed fixes into the workspace sources under `bazel run`. Defaults to `//dart/private/tools:fix_applier`.",

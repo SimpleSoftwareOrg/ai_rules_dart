@@ -162,13 +162,16 @@ cd e2e/windows_example && bazel test //...  # Windows-only (target_compatible_wi
 # A slow or loaded machine may need longer than the default 300 s to boot the emulator; each boot
 # prints its time ("Android emulator booted in N s") and a timeout names the stage it stopped in:
 #   bazel test //... --test_env=FLUTTER_INTEGRATION_TEST_ANDROID_BOOT_TIMEOUT=300
+# Multi-test runs can opt into a host-local AVD snapshot (built once per host without caching,
+# automatically falling back to cold boot if the snapshot refuses to load):
+#   bazel test //... --@rules_flutter//flutter:android_emulator_snapshot
 ```
 
 **Platform notes:**
 - macOS-only targets (macos bundle tests, ios_example) are skipped on other platforms via `target_compatible_with`.
 - Linux-only targets (linux bundle tests, linux_example) are skipped on macOS/Windows.
 - Windows-only targets (windows_example) are skipped on macOS/Linux.
-- The Android workspaces (`android_example`, `android_template`, `android_plugins`, `android_modules`, `android_sharedprefs`, `android_gradle_fallback`, `aar_host`, `integration_android`, `plugin_example`, `hello_world`, `min_versions`, `stock_dev_loop`, `android_model_red`, `android_agp8`) need `ANDROID_HOME` set to the Android SDK path for repository rules (`--repo_env=ANDROID_HOME=...`); those with native code (FFI libraries, `package:jni`) also need `ANDROID_NDK_HOME`, the versioned NDK directory. Each builds its Android side from its checked-in pin (`android_model.json`); `bazel run //:android_pin -- --check` says whether a pin is what Gradle gives now.
+- The Android workspaces (`android_example`, `android_template`, `android_plugins`, `android_modules`, `android_sharedprefs`, `android_git_plugins`, `android_gradle_fallback`, `aar_host`, `integration_android`, `plugin_example`, `hello_world`, `min_versions`, `stock_dev_loop`, `android_model_red`, `android_agp8`, `android_agp812`, `android_crashlytics`, `android_kotlin_plugins`) need `ANDROID_HOME` set to the Android SDK path for repository rules (`--repo_env=ANDROID_HOME=...`); those with native code (FFI libraries, `package:jni`) also need `ANDROID_NDK_HOME`, the versioned NDK directory. Each builds its Android side from its checked-in pin (`android_model.json`); `bazel run //:android_pin -- --check` says whether a pin is what Gradle gives now.
 - Android builds need no platform flags: `flutter_android_app` builds the Dart payload for each ABI of the app through `flutter_android_bundle`, which transitions the application to the matching Android platform.
 - If Xcode beta causes `local_config_xcode` errors, add `--repo_env=DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.
 - **After an Xcode upgrade**, a workspace that has not built since can fail with
@@ -221,6 +224,7 @@ cd e2e/windows_example && bazel test //...  # Windows-only (target_compatible_wi
 | Workspace | Key tests |
 |-----------|-----------|
 | smoke | Toolchain resolution for all platforms; custom-release (`3.47.70`) toolchain with checksum-verified fetch; offline (`local_path`) toolchain from the checked-in `fake_sdk` tree |
+| custom_release | An app with an image and a font built and tested on Flutter 3.47.5 with Dart 3.13.4, which no table lists, from its root module and tools pin alone; without a pin the asset bundle and the kernel modules fail naming `tools_pin`; a local SDK's repositories refuse a pin for a listed release or another Dart |
 | hello_world | Kernel, AOT, application, and per-platform bundle builds; flutter_test |
 | codegen | Per-file and aggregate custom generators (`dart_binary` + `run_binary`), generated code in dependency packages, hot-reload-with-codegen |
 | build_runner | `dart_build_runner` over Flutter packages (go_router_builder) with a `sky_engine` SDK summary, one of them with a type from a package only its dependency depends on; each generated file diffed against stock `build_runner` output |
@@ -237,6 +241,9 @@ cd e2e/windows_example && bazel test //...  # Windows-only (target_compatible_wi
 | multi_window_example | Multi-window macOS + multi-scene iOS builds with FlutterEngineGroup; macOS bundle verification |
 | android_example | The stock Android project from its pinned Gradle model: debug (split APKs and one APK), profile, release with obfuscation and split debug info, the app bundle, an FFI library; APK and bundle content verification + web build |
 | android_template | The app `flutter create` makes, untouched, at the Android Gradle plugin, Kotlin and Gradle versions its template names (the other Android workspaces are on the oldest the Flutter tool accepts): debug, profile and release APKs, the APKs of `--split-per-abi`, the app bundle, the AAR; APK and bundle content verification |
+| android_crashlytics | An app with Firebase Crashlytics (its Gradle plugin, a fake `google-services.json`): the mapping file id in the debug and release APKs (resource shrinking keeps it; the release's is that of its mapping file), that no resource reads Kotlin and R8 no Dart, and the debug app run on the emulator (Linux) |
+| android_kotlin_plugins | An app using the Kotlin serialization (`@Serializable`), parcelize (`@Parcelize`), and `background_downloader` (`@Serializable`, built without `gradle_fallback`) compiler plugins: debug and `-c opt` R8 release APK builds, R8 keep-rule verification, and emulator round-trip verification via `MethodChannel` (Linux) |
+| android_git_plugins | An app pinning and building two Android plugins from `path:` subdirectories of one local git repository (`git_plugins.git`, `ws:git_plugins.git` in `android_model.json`) under one shared checkout without `gradle_fallback`, plus stale `resolved-ref` failure checking |
 | linux_example | Linux desktop app (2 approaches: flutter_linux_app, Bazel-generated runner) + bundle structure verification |
 | windows_example | Windows desktop app (3 approaches: flutter_windows_app, Bazel-generated runner, custom cc_binary) + bundle structure verification |
 
@@ -287,11 +294,11 @@ for arbitrary Gradle native builds; instead:
 
 ### Build hooks (no authoring needed)
 
-A pub package's `hook/build.dart` runs through the Dart SDK's own hook runner, in one offline action per package and target platform (rules_dart's `docs/pub.md`, "Build hooks"). A hook that downloads fails with a message naming the package; `flutter.pub(hook_network = [...])` or a user define is the way out. `e2e/build_hooks` covers sqlite3 from source, a C hook and a link hook on Linux and Android; `e2e/ffi_example` keeps its `verify_*_runtime_test` targets on the sqlite3 hook.
+A pub package's `hook/build.dart` runs through the Dart SDK's own hook runner, in one offline action per package and target platform (rules_dart's `docs/pub.md`, "Build hooks"). A hook that downloads fails with a message naming the package; `flutter.pub(hook_network = [...])` or a user define is the way out. `e2e/build_hooks` covers sqlite3 from source, a C hook, a link hook and a hook that builds nothing on Linux and Android, and cupertino_http (on objective_c) in a macOS app and an iOS simulator app (`//:ios_hooks_test`, an integration test on the simulator); `e2e/ffi_example` keeps its `verify_*_runtime_test` targets on the sqlite3 hook.
 
 ### Overlay authoring
 
-A package whose generated BUILD file needs replacing — a plugin's Android native code (`ext/jni`, `ext/audio_session`), or `objective_c`'s hook on Apple OSes, where hooks do not run yet (`ext/objective_c`, until hooks are proven on macOS CI) — gets a template under `ext/<pkg>/<major>/BUILD.bazel.tpl`. The template is loaded by `flutter_pub_package` for any spoke whose package name + major version matches. Elsewhere a build hook needs none: it runs.
+A package whose generated BUILD file needs replacing — a plugin's Android native code (`ext/jni`, `ext/audio_session`), or `objective_c`'s hook on iOS, since a hook does not run for an iOS device yet (`ext/objective_c`) — gets a template under `ext/<pkg>/<major>/BUILD.bazel.tpl`. The template is loaded by `flutter_pub_package` for any spoke whose package name + major version matches. Elsewhere a build hook needs none: it runs.
 
 Template substitutions: `{HUB_NAME}` (the user's `flutter.pub(name = ...)`), `{PKG}` (the package name), `{VERSION}` (the resolved version), `{LANGUAGE_VERSION}` (derived from the package's own `environment.sdk`), and `{DEPS}` (the package's dependencies, as spoke labels, intersected with the lock).
 
@@ -321,6 +328,12 @@ It also reads the app's stdout for `macos_example_native sum=7 difference=3`, wh
 ```sh
 cd e2e/macos_example
 bazel test :verify_macos_app_test --test_tag_filters= --strategy=TestRunner=standalone
+```
+
+`:verify_macos_hooks_app_test` does the same for `:app_hooks`, an app on two packages whose libraries come through build hooks: `objective_c.dylib`, which objective_c's own hook builds on the Mac, and `libsqlite3.dylib`, rules_dart's replacement of sqlite3's hook. It checks that both are in `Contents/Frameworks`, that objective_c's has the install name `@rpath/objective_c.dylib`, and that `codesign --verify --deep --strict` passes. It then reads `macos_example_hooks sqlite=HELLO objc=hello` off the app's stdout. In `e2e/ffi_example`, `:verify_macos_runtime_test` expects `sub(9,4)=5` from `libnative_sub.dylib`, which the path package `native_sub`'s own hook builds, and `:verify_macos_bundle_test` checks that library's install name and the signature. The macOS leg of flutter-full (nightly tier: `ffi_example`, `macos_example`) runs these tests by name.
+
+```sh
+bazel test :verify_macos_hooks_app_test --test_tag_filters= --strategy=TestRunner=standalone
 ```
 
 **When to run:** After any change to macOS runner code (`flutter/private/runners/macos/`) or to what the macOS bundle carries (`flutter_macos_application.bzl`).
@@ -600,7 +613,7 @@ These are not Bazel tests — they're standalone Dart scripts for manual investi
 | Web support | web_example, integration_web, and a `flutter_dev run -d chrome` by eye |
 | FFI / native deps / native assets | ffi_example (incl. manual iOS-sim + macOS runtime tests), ffi_plugin_example |
 | Plugins | plugin_example, ffi_plugin_example |
-| Toolchain / SDK | smoke, hello_world |
+| Toolchain / SDK | smoke, hello_world, custom_release |
 | The dev loop (`tools/flutter_dev`, `flutter/dev_files.bzl`, `flutter/debug_agent`) | `bazel test //tools/flutter_dev/...` **and** `agent_e2e` on Android and Linux — see § 2 |
 | New or changed analysis coverage (a target's `srcs` glob or `main`, a new `manual` tag, a new `analysis_options.yaml`) | Root `//...` **and** the probe — see § 1 |
 | Golden comparator (`flutter/private/goldens/`, `flutter_test.bzl` bootstrap) | Root `//...` + codegen `//...` **and** the manual regeneration round trip below |

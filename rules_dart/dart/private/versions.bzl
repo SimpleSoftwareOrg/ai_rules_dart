@@ -75,6 +75,20 @@ def semver_gt(a, b):
     return parse_semver(a) > parse_semver(b)
 
 TOOL_VERSIONS = {
+    "3.14.4": {
+        "macos-arm64": "8f90ada4add20fd8adcccc5655b69f8034429de824f56610d9dc1293ff322f51",
+        "macos-x64": "98a3bd08841337bba469b362f9051f65355bbd82031cbcc7000fccaf4b9c4a56",
+        "linux-x64": "182f6749b1e8c5e3dd7befbed531e0ef99b63f6880b4caba99f6719b503d5070",
+        "linux-arm64": "be4cb7cfdcd6902e470ce964ade174194a6f5bbdff6eab4fc3fe163343088e40",
+        "windows-x64": "b57628aae2e7c0a98c158365fab4d1dd48be9c1000aae15913d3d577c7bee7f2",
+    },
+    "3.14.3": {
+        "macos-arm64": "882db27e5f76ab2f7a40dee36884543bd6a5a26bf85d355387ff25ab74ee7844",
+        "macos-x64": "13bc4393aa43429b98ba55aad0733bd4d71f2229d3e5db4b9c00988d312e62f5",
+        "linux-x64": "648ebde962aab334099dcb5f9bbbce7c58e7b89a343ae8b28290c9723bfabe02",
+        "linux-arm64": "d461797668f5445d28ef31f2d500ad851498ddef75a180cb3deca5e7a2df6e9a",
+        "windows-x64": "a8928d3f81fe5cb6eb5ef6769a9576b944f5ae0d5a25245d31c1e53dde58c12a",
+    },
     "3.14.2": {
         "macos-arm64": "2d8893eacca70a7bdfdad82be71de5b8a36db6fbd2f05fd04011f4c7b7162679",
         "macos-x64": "eb37b6d684a37c605f9483439fc05c16197f8a16d2c746ba11e1b5ac8d3b5dba",
@@ -96,6 +110,13 @@ TOOL_VERSIONS = {
         "linux-arm64": "2bb9a19418ced8d9f5cc9e7faa2dcbbc7dc93882b287b8cd8db859efa191c888",
         "windows-x64": "9364024364325137b0db4cbfd36b178dd76ade7ec2f496846fc1e7e5bea6a681",
     },
+    "3.13.7": {
+        "macos-arm64": "9f972ee1e1139cb4f845f35c7c77bef269dd2ec727b239fb17a2ebcb66d0fb2f",
+        "macos-x64": "44caf063178ac7680060fe14c2247532c652874d38f1016bf45cf475c86e44b5",
+        "linux-x64": "eb99aed266efbcb615c6ae21c12f52cfe935b9f208bccc5fea7f64c21e867229",
+        "linux-arm64": "887cbb763bc4a1d6f3d7c34a6ea08f0f05211807abf98c06d6e4263907ccac1a",
+        "windows-x64": "3b31d9f90b27861f29842d378f39f98ce9e60910042334f950ef5702f174fb81",
+    },
     "3.13.5": {
         "macos-arm64": "9dfe7d6f2558816c2a978aff6c80e8a4509c6cb726c0702a616c64d286f60e88",
         "macos-x64": "15aaffcc5c6aebcf5e907f721671a9f03cdc5e0b95affa59a9d8291fb2972421",
@@ -116,6 +137,46 @@ TOOL_VERSIONS = {
 # keyed by SDK version and `<exec_platform>_<target_platform>`.
 # Refresh with: bazel run //dart/private/tools:update_cross_sdk_versions
 CROSS_GEN_SNAPSHOT_VERSIONS = {
+    "3.14.4": {
+        "linux-arm64_linux-arm": "9cda7e999fa274a654717e78656a6a61ac63666fc48473543bdef4f30132b044",
+        "linux-arm64_linux-riscv64": "2f052960060a78e58c7f3a9ee45479e778e36b0832435bc4031325ec8911abd7",
+        "linux-arm64_linux-x64": "5a24e71165caa52083294fe872544934eea39679ef0c446b111309dfb033cdac",
+        "linux-x64_linux-arm": "0911e4ed1c9e489fbcd3aba665fda40f4b6b8f4f1c359afa4c5c3799f50344ba",
+        "linux-x64_linux-arm64": "5254fc24e96787f1e6269ab7ff0bc37184b6432313cf50b0dceae54909aa1fd4",
+        "linux-x64_linux-riscv64": "f61b5acc138043bf8a86fe1b015f2706a02552754ce898066ce6a3fdcdbdefa6",
+        "macos-arm64_linux-arm": "340690a300376d83267a66a6e20f1e70c04e786c8d6c4419e993878ad5bfbb3e",
+        "macos-arm64_linux-arm64": "36b83ade94754e7d6a2989abfbd48eedda5778e7a7fd980d318617f354f84f7a",
+        "macos-arm64_linux-riscv64": "df6be8ba6613dbed5340d51d650957d5c9ddd12de69a0f6a84834c46ac628d4e",
+        "macos-arm64_linux-x64": "29f1befd5660a2403a2cf86061144eb71bd5829ca9f76e5b5cd874336028680e",
+        "macos-x64_linux-arm": "7c5d9b932b4e80dc6d21ee934bd06da07148b17340f0e04b61c864e2fa0fb304",
+        "macos-x64_linux-arm64": "e2008679a79e511054665b9bb8328a07abe46caf43303d54af48356f98e59ec8",
+        "macos-x64_linux-riscv64": "5535277259c4b9f1318bb22b26627be2ea0f9670f6f5189c31465d39cbaa64d1",
+        "macos-x64_linux-x64": "2a1dca02065477fb4a1e08133bdc9703e55582e8956b18f312edb0e79722cf4e",
+        "windows-x64_linux-arm": "a5559347ca2e762e95ad990fb66ae96c163a67df9c74ea7b1b1fcca0517e993b",
+        "windows-x64_linux-arm64": "3181ef61202354b85468e489b5e26be9b6f2f5b72cfcdc622d5130c08a63f00d",
+        "windows-x64_linux-riscv64": "172b0f855f37c21c5c3591cc603795dd2db1dbf3824eeea8aff617e2f92b9149",
+        "windows-x64_linux-x64": "ab1792f42076fe11cdbf6e396aa90c61c88269e66a19116fa1610c456188add6",
+    },
+    "3.14.3": {
+        "linux-arm64_linux-arm": "6a07302014f3955e002e9c33d2e4f00b22c80006f3b9a8e1dab64467c0b38710",
+        "linux-arm64_linux-riscv64": "cfea088314d96a6b569ffb9d66ace4b165a05cae424913fcc8a6e9201e03d42a",
+        "linux-arm64_linux-x64": "dd8d75dec099d1538facac7662dcdb1e07e47cb380415fc2eea9f2a25d2fe4ea",
+        "linux-x64_linux-arm": "39e0b6f6c2ba6f734c750bf597d49e49b63a9552f0ac345c2f8db82b2471dc80",
+        "linux-x64_linux-arm64": "3834a3b033e58a7d7c7a9e6c5d3d58e86b5ee3e482e8497d00f100d3112e0d41",
+        "linux-x64_linux-riscv64": "943d5799941da48f442db82846e4c6aa41a7a19fe3aeedfc066b554b9149d337",
+        "macos-arm64_linux-arm": "589028aa1852666eae4762a2309fd6f6303a7e80d76b070c6e5d8b0ecfe139f3",
+        "macos-arm64_linux-arm64": "5233ed044e982fa7a2cfac49557e5f6493bdc62f4a2127753616f2b2fd5102d9",
+        "macos-arm64_linux-riscv64": "e437980e28bd6e914820bbeb8042df8ea8f4cb6fe305abc51474aa8639653f4d",
+        "macos-arm64_linux-x64": "a8f01bd0ed65c71c85a94b1287c234601259d90d853ff8c69afad67d46d5031b",
+        "macos-x64_linux-arm": "2fdef58cc819ea94983ac522f0cebe1097b023054ce152c2a49e1ef572788255",
+        "macos-x64_linux-arm64": "e6b66f6b6c8c08c6665dd7e2259070b97d17c3aaf1b19b0d9545d2edb5889e72",
+        "macos-x64_linux-riscv64": "84e0eac000f8abf7ca93e531bd1e6605bc589daad4b93f50c6237627994d60db",
+        "macos-x64_linux-x64": "c8afb55fe191e8bf81e869055678b7e530d245ec740f82fd4a5c710584ed0321",
+        "windows-x64_linux-arm": "eaeb5beaa4823270bceed81d452d715863c1e39076ee44758c4ff9cf3ee975bf",
+        "windows-x64_linux-arm64": "a07ecd36699d450ba87fc6db966253cf1c5d4079c6ab58f71af559dfd18135f8",
+        "windows-x64_linux-riscv64": "92017714b4947cee067529f1e671c1bdcd2c1d91812884672a3189ce60a23d26",
+        "windows-x64_linux-x64": "7eb375246320bdcb1bac1fb8e7351c39174ca95e774c1cba9441bf5d1e3a5af7",
+    },
     "3.14.2": {
         "linux-arm64_linux-arm": "15533e2099ab20a5f00953370947d163bf4748a93f8d8932996e5e465eacd0fc",
         "linux-arm64_linux-riscv64": "6415a7571fa5030e2398cdf8b1a31d96e4b16d5ee90889ac4cf97b346bfe7e09",
@@ -176,6 +237,26 @@ CROSS_GEN_SNAPSHOT_VERSIONS = {
         "windows-x64_linux-riscv64": "886436bf1cf5cd92dce8ffe89ebf2c0f476c704c2be69771cb27d9efab8a322d",
         "windows-x64_linux-x64": "ea35080d6dea8a079ccdde30e86c3d6536747147e69fba778f52faf681e743f3",
     },
+    "3.13.7": {
+        "linux-arm64_linux-arm": "200bbb980cf261c6231e07ca8ac97a949e79102c62cb4f3a38c6967718824387",
+        "linux-arm64_linux-riscv64": "bb4bbdffb92cf6f6192b498ea4c7406b579ba845bbef5086def29d2d7129ccc9",
+        "linux-arm64_linux-x64": "bfe6cbb3847ea5726937f929fe70a6d06fc34f9d88fed4f8c6ff21ff551aae54",
+        "linux-x64_linux-arm": "fdb09ad9623849887266a825ccea097f8c83ee231afec5e28c9c3f29c95f0ac1",
+        "linux-x64_linux-arm64": "d19c9553d567728d291a93da65d7cb0689a009181ffc60c0e0705be037991dae",
+        "linux-x64_linux-riscv64": "bb634b1190ef3225bb586f7044cbf24ee930018be09d5fa641dc858dabb27094",
+        "macos-arm64_linux-arm": "f0114765fe36fd7ad102b5f512aa96f1985fcdcd95943c66d3e991c39f364f4b",
+        "macos-arm64_linux-arm64": "4798cd931ef2ac2b36c4c58435453d8e031ebca4597b1741792f47411b50798f",
+        "macos-arm64_linux-riscv64": "a267afcc583f682355ddee58935403e8c42b564637d09348fe053622bc551563",
+        "macos-arm64_linux-x64": "02b65934edf048b1be092dbc5dd936203328113e5885889de3d49e4a6ab06f11",
+        "macos-x64_linux-arm": "89574f48feb840b8f817269c8024c53b82d59d7d6cbeff10ed913a036542704c",
+        "macos-x64_linux-arm64": "ffd03d896e350d98544de6320320b17adb8f18036d6194271df889f38da6d297",
+        "macos-x64_linux-riscv64": "9d43ada694336db5236cc9b637dd2fa8d578b44248118c77bc2382b6be98a3ef",
+        "macos-x64_linux-x64": "6d29717205e2968f236bd2d41528e84d5c2edac52838e6ea76d5a941aa7c5de5",
+        "windows-x64_linux-arm": "31a089af2abd1298d7a447a31143b5393a1ac49bba7dc0c74afa76fd6e84637f",
+        "windows-x64_linux-arm64": "3ee911e06e22efc46d70a7607f8aaf892d023a5664e652e418535ab5d1db2a59",
+        "windows-x64_linux-riscv64": "1c77d9a526d5d4b8e6627b6b7b801531795f4d49578ad8a88e08dc091d3c0bc5",
+        "windows-x64_linux-x64": "deb76f6c52eea23ce73875784f293b97e4cc85389730cf8e12cf72279f95886d",
+    },
     "3.13.5": {
         "linux-arm64_linux-arm": "d514af001cd5fc5a05658a0e96648e637c9f65fd16c0aeaad070b161e6f89e58",
         "linux-arm64_linux-riscv64": "41da7a233b341c1c5087a2e62453f45a1558eae112bf5f31ec0b623a340c5cd4",
@@ -222,6 +303,18 @@ CROSS_GEN_SNAPSHOT_VERSIONS = {
 # keyed by SDK version and `<target_platform>`.
 # Refresh with: bazel run //dart/private/tools:update_cross_sdk_versions
 CROSS_DARTAOTRUNTIME_VERSIONS = {
+    "3.14.4": {
+        "linux-arm": "8b3921048d93c39ebb332701a92823a31d21329f66e35e40f52ae2897acb2a8e",
+        "linux-arm64": "a2010b532107bfce77d3ae2ad7fc83169d4bbe69800236a853620efc2587af34",
+        "linux-riscv64": "dbfdcf22dfc7d3b12c63839b48a8e2a1f2972f5f98fe43e4744ab4223b107855",
+        "linux-x64": "ebf9d3a1f79b5f88c5f89b34e8d9318d1b2919ac6a5caf985434f267a8286ebf",
+    },
+    "3.14.3": {
+        "linux-arm": "7c43d868b0f4ac4518ff7b10a7068006f001268a381f9d72a2946e9dafec40f5",
+        "linux-arm64": "d99e28879ea78b878b50a7f0ca067c313760ad1d87556b5e169b3e8614cbe5a7",
+        "linux-riscv64": "afca5a5159689d542bbc53eed5ecd74679220176a87d7c2d656621f7698f02bd",
+        "linux-x64": "993b93e17ab75755e9d750dd317382537bec3e990bc68221132ad9178ee2bd35",
+    },
     "3.14.2": {
         "linux-arm": "4278344fde95442c8206ac0cd0efc5d3339a03e9058cc9494155c0a9b246dbee",
         "linux-arm64": "a46995c1e60064d3355d4b2effd1f28d9ff1b6e313024ba4d7767ddb82c1b89e",
@@ -239,6 +332,12 @@ CROSS_DARTAOTRUNTIME_VERSIONS = {
         "linux-arm64": "4c0e6f09c2ea7601d5d410bf1192ddace65d95fd40613ba980a265d4e5bc6f92",
         "linux-riscv64": "50991a1d6fbe2db4eba0a1893b6a307156bbdebcaef2bbd727e6f324abdd6e68",
         "linux-x64": "c97004ecd074ebabc2eb09e69cb9f35f7345eb5a168ca2bec21815668da4f82a",
+    },
+    "3.13.7": {
+        "linux-arm": "45015883bc8e54e7d85efe29abdffed9885507cadb88b5d277dbb574c0725297",
+        "linux-arm64": "b589bcfa4005be37ed1e34bf8189f7fcf2ef486583e275ea777cfa823b0ea133",
+        "linux-riscv64": "813fd0d454974bafebd61019786ac67af902c2ed0b53b168fa096b1e76714ed5",
+        "linux-x64": "3599c987228070f342c80d29353f496c8efc72c620c75fc4d59e5671666b2f72",
     },
     "3.13.5": {
         "linux-arm": "952db10b55516ee28d5c28702b0bd0a0ec7bc19dd0a32358d35bd6a0467273b5",

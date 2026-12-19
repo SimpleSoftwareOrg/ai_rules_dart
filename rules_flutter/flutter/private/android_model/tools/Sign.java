@@ -19,6 +19,7 @@ package rules_flutter.android;
 import com.android.apksig.ApkSigner;
 import java.io.File;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -39,6 +40,19 @@ public final class Sign {
     System.exit(1);
   }
 
+  private static Path resolveRunfile(String rlocation) {
+    Path direct = Paths.get(rlocation);
+    if (Files.isRegularFile(direct)) return direct;
+    for (String envVar : List.of("RUNFILES_DIR", "TEST_SRCDIR")) {
+      String root = System.getenv(envVar);
+      if (root != null && !root.isEmpty()) {
+        Path candidate = Paths.get(root, "_main", rlocation);
+        if (Files.isRegularFile(candidate)) return candidate;
+      }
+    }
+    return null;
+  }
+
   public static void main(String[] args) throws Exception {
     String app = ".";
     String config = "release";
@@ -50,9 +64,17 @@ public final class Sign {
     Boolean v3 = null;
     Map<String, Path> apks = new LinkedHashMap<>();
     Map<String, Path> bundles = new LinkedHashMap<>();
-    // What to sign is the target's own (a system property its launcher sets); the command line adds
-    // where to write and where the key is.
+    // What to sign is the target's own (a system property or runfiles args file); the command
+    // line adds where to write and where the key is.
     List<String> all = new ArrayList<>();
+    String fixedFile = System.getProperty("rules_flutter.sign_file");
+    if (fixedFile != null && !fixedFile.isEmpty()) {
+      Path argsPath = resolveRunfile(fixedFile);
+      if (argsPath == null) die("missing sign args file `" + fixedFile + "` in runfiles");
+      for (String line : Files.readAllLines(argsPath, StandardCharsets.UTF_8)) {
+        if (!line.isEmpty()) all.add(line);
+      }
+    }
     String fixed = System.getProperty("rules_flutter.sign");
     if (fixed != null && !fixed.isEmpty()) all.addAll(List.of(fixed.split(",")));
     all.addAll(List.of(args));

@@ -11,28 +11,40 @@ names the project and the feature (`_problems`).
 
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_java//java:defs.bzl", "java_binary", "java_import", "java_library", "java_plugin")
-load("@rules_kotlin//kotlin:core.bzl", "define_kt_toolchain", "kt_kotlinc_options", "kt_ksp_plugin")
+load("@rules_kotlin//kotlin:core.bzl", "define_kt_toolchain", "kt_compiler_plugin", "kt_kotlinc_options", "kt_ksp_plugin", "kt_plugin_cfg")
 load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library")
-load("//flutter/private:flutter_android_application.bzl", "flutter_android_bundle")
-load(":names.bzl", "artifact_repo", "artifact_target", "project_target")
+load("//flutter/private:flutter_android_application.bzl", "flutter_android_variant_bundle")
+load(":names.bzl", "agp_at_least", "artifact_repo", "artifact_target", "project_target")
+load(":page_size.bzl", "page_size_level")
 load(
     ":rules.bzl",
+    "flutter_android_debug_key",
     "rdf_aapt2_link",
     "rdf_aar_parts",
+    "rdf_android_sign_args",
+    "rdf_android_tool",
     "rdf_apk",
+    "rdf_app_symbols",
+    "rdf_app_version",
     "rdf_art_profile",
     "rdf_bundle",
+    "rdf_crashlytics_id",
+    "rdf_crashlytics_upload_config",
     "rdf_dependency_report",
     "rdf_dex",
     "rdf_dex_archive",
     "rdf_dex_merge",
+    "rdf_global_synthetics",
     "rdf_gradle_aar",
+    "rdf_jar_import",
     "rdf_l8",
     "rdf_manifest_merge",
     "rdf_native_assets",
     "rdf_native_dir",
     "rdf_native_libs",
+    "rdf_native_part_group",
     "rdf_output_group",
+    "rdf_page_size_check",
     "rdf_pin_check",
     "rdf_r8",
     "rdf_r_jar",
@@ -40,36 +52,137 @@ load(
     "rdf_res_finish",
     "rdf_symbols",
     "rdf_unsupported",
+    "rdf_version_text",
     "rdf_zip_part",
 )
 
-_TOOL_SOURCES = ["Aar.java", "AndroidTool.java", "Apk.java", "Bundle.java", "Dexing.java", "GradleAar.java", "HostPaths.java", "NoCompress.java", "PinCheck.java", "Release.java", "Resources.java", "Sign.java", "ToolArgs.java"]
+_TOOL_SOURCES = ["Aar.java", "AndroidTool.java", "Apk.java", "AppVersion.java", "Bundle.java", "BundleDeflate.java", "Crashlytics.java", "Dexing.java", "GradleAar.java", "HostPaths.java", "NativeApi.java", "NoCompress.java", "PageSize.java", "PinCheck.java", "Release.java", "Resources.java", "Sign.java", "ToolArgs.java", "WorkerLoop.java", "ZipArchive.java"]
+
+# Bounds the persistent `AndroidTool` worker JVM heap to 1.5 GB with G1GC so
+# unused heap returns to the host OS; consumers needing a larger R8 heap can
+# pass `--jvmopt=-Xmx...` (which Bazel's Java launcher appends after `jvm_flags`).
+ANDROID_TOOL_JVM_FLAGS = ["-Xshare:auto", "-XX:+UseG1GC", "-Xmx1536m", "-Xss4m"]
 
 # ABIs the Dart side can build native code for (the AOT library of a profile or release build, FFI
 # libraries, code assets).
 _DART_ABIS = ["armeabi-v7a", "arm64-v8a", "x86_64"]
 
-def _sign_property(args):
-    """What a sign program signs, as a system property of the program itself.
+def _add_sign_target(tool_name, hub, data, sign_args, visibility, common_attrs):
+    """Defines a JDK-transitioned Sign target keeping APK/bundle `data` in the caller configuration."""
+    args_name = tool_name + "_args"
+    pkg = native.package_name()
+    sign_file = (pkg + "/" if pkg else "") + args_name + ".sign_args"
+    rdf_android_sign_args(
+        name = args_name,
+        args_list = sign_args,
+        data = data,
+        tags = ["manual"],
+        visibility = ["//visibility:private"],
+    )
+    java_binary(
+        name = tool_name + "_raw",
+        main_class = "rules_flutter.android.Sign",
+        runtime_deps = [hub + "tool_lib"],
+        jvm_flags = ["-Drules_flutter.sign_file=" + sign_file],
+        tags = ["manual"],
+        visibility = ["//visibility:private"],
+    )
+    rdf_android_tool(
+        name = tool_name,
+        binary = ":" + tool_name + "_raw",
+        data = data + [":" + args_name],
+        visibility = visibility,
+        **common_attrs
+    )
 
-    The program then signs the same files however it is started (`bazel run`, or a test that runs
-    it), which `args` of the target would not give: those reach only `bazel run`.
-    """
-    for a in args:
-        if "," in a or " " in a.replace("$(rootpath ", ""):
-            fail("android_model: the sign program cannot be told `%s` (a comma or a space in a path or a name)" % a)
-    return "-Drules_flutter.sign=" + ",".join(args)
+# Every ABI an APK can carry libraries for: those of a Gradle-built project's AAR when the app names none.
+_ANDROID_ABIS = ["armeabi-v7a", "arm64-v8a", "x86", "x86_64"]
+
+_ANDROID_ABI_CONFIG = {
+    abi: str(Label("//flutter/private/android_model:android_abi_" + abi.replace("-", "_")))
+    for abi in _ANDROID_ABIS
+}
+_ANDROID_ABI_OTHER = {
+    abi: str(Label("//flutter/private/android_model:android_abi_other_than_" + abi.replace("-", "_")))
+    for abi in _ANDROID_ABIS
+}
+_ANDROID_ABI_ANY = str(Label("//flutter/private/android_model:android_abi_any"))
+
+def _select_abi_target(alias_name, abi, target, empty_target, alias_rule, tags = None):
+    """Declares an alias resolving to `target` when `abi` is active under `--//flutter:android_abis`, else `empty_target`."""
+    tag_kw = {"tags": tags} if tags != None else {}
+    fallback = alias_name + "_fallback"
+    alias_rule(
+        name = fallback,
+        actual = select({
+            _ANDROID_ABI_OTHER[abi]: empty_target,
+            "//conditions:default": target,
+        }),
+        **tag_kw
+    )
+    alias_rule(
+        name = alias_name,
+        actual = select({
+            _ANDROID_ABI_CONFIG[abi]: target,
+            "//conditions:default": ":" + fallback,
+        }),
+        **tag_kw
+    )
+    return ":" + alias_name
+
+def _select_abi_when_explicit(alias_name, abi, target, empty_target, alias_rule, tags = None):
+    """Declares an alias resolving to `target` only when `abi` is explicitly selected in `--//flutter:android_abis`."""
+    tag_kw = {"tags": tags} if tags != None else {}
+    alias_rule(
+        name = alias_name,
+        actual = select({
+            _ANDROID_ABI_CONFIG[abi]: target,
+            "//conditions:default": empty_target,
+        }),
+        **tag_kw
+    )
+    return ":" + alias_name
+
+def _select_first_bundle(name, dart_abis, alias_rule, tags = None):
+    """Declares an alias resolving to the first active `bundle_<abi>` among `dart_abis`."""
+    tag_kw = {"tags": tags} if tags != None else {}
+    bundles = [":%s_bundle_%s" % (name, a.replace("-", "_")) for a in dart_abis]
+    if len(bundles) == 1:
+        return bundles[0]
+    tail = bundles[-1]
+    for i in range(len(bundles) - 2, -1, -1):
+        abi = dart_abis[i]
+        step = name + ("_first_bundle_nonempty" if i == 0 else "_first_bundle_step_%d" % i)
+        alias_rule(
+            name = step,
+            actual = select({
+                _ANDROID_ABI_CONFIG[abi]: bundles[i],
+                "//conditions:default": tail,
+            }),
+            **tag_kw
+        )
+        tail = ":" + step
+    alias_rule(
+        name = name + "_first_bundle",
+        actual = select({
+            _ANDROID_ABI_ANY: tail,
+            "//conditions:default": bundles[0],
+        }),
+        **tag_kw
+    )
+    return ":" + name + "_first_bundle"
+
+def _wrap_group(group_name, targets, group_rule, tags = None):
+    """Returns a single label covering `targets` (directly when one target, else via `group_rule`)."""
+    if len(targets) == 1:
+        return targets[0]
+    tag_kw = {"tags": tags} if tags != None else {}
+    group_rule(name = group_name, srcs = targets, **tag_kw)
+    return ":" + group_name
 
 def _dart_abis(abis):
     """The ABIs the Dart payload is built for: those of the app, or the first when it names none of them."""
     return [a for a in _DART_ABIS if not abis or a in abis] or _DART_ABIS[:1]
-
-def _first_dart_abi(abis):
-    return _dart_abis(abis)[0]
-
-# What Flutter's Gradle plugin adds to versionCode per ABI with `--split-per-abi`.
-# Every ABI an APK can carry libraries for: those of a Gradle-built project's AAR when the app names none.
-_ANDROID_ABIS = ["armeabi-v7a", "arm64-v8a", "x86", "x86_64"]
 
 _ABI_VERSION_CODE = {"armeabi-v7a": 1, "arm64-v8a": 2, "x86_64": 4}
 
@@ -77,16 +190,46 @@ _ABI_VERSION_CODE = {"armeabi-v7a": 1, "arm64-v8a": 2, "x86_64": 4}
 _KOTLIN_ARGS_WITHOUT_EFFECT = ["-Xuse-inline-scopes-numbers"]
 
 # Jars on a Kotlin compile task's plugin classpath that are no compiler plugin of the project's own:
-# kapt and KSP (rules_kotlin runs its own) and the libraries they bring.
+# kapt, KSP, and the Kotlin compiler/daemon/stdlib libraries that plugins bring.
 _KOTLIN_PLUGIN_JARS_HANDLED = [
     "kotlin-annotation-processing-",
     "kotlin-build-tools-",
+    "kotlin-compiler-embeddable-",
+    "kotlin-daemon-embeddable-",
+    "kotlin-script-runtime-",
     "symbol-processing-",
     "kotlin-stdlib-",
     "kotlin-reflect-",
-    "kotlinx-",
+    "kotlinx-coroutines-",
+    "kotlinx-serialization-core-",
     "annotations-",
 ]
+
+def _kotlin_compiler_plugin(jar):
+    """The hub compiler plugin target name for a recorded `plugin_jars` entry, or None."""
+    if jar.startswith("kotlin-serialization-compiler-plugin-") or jar.startswith("kotlin-serialization-compiler-plugin.") or jar.startswith("kotlinx-serialization-compiler-plugin"):
+        return "serialization_plugin"
+    if jar.startswith("kotlin-parcelize-compiler-") or jar.startswith("kotlin-parcelize-compiler."):
+        return "parcelize_plugin"
+    return None
+
+def _kotlin_plugin_option(opt):
+    """A compiler plugin option as (plugin target name, key, value), or None when it is unknown."""
+    if not opt.startswith("plugin:"):
+        return None
+    rest = opt[len("plugin:"):]
+    plugin_id, sep, kv = rest.partition(":")
+    if not sep or "=" not in kv:
+        return None
+    key, _, value = kv.partition("=")
+    if plugin_id == "org.jetbrains.kotlinx.serialization" and key == "disableIntrinsic" and value in ("true", "false"):
+        return ("serialization_plugin", key, value)
+    if plugin_id == "org.jetbrains.kotlin.parcelize" and (
+        (key == "additionalAnnotation" and value) or
+        (key == "experimentalCodeGeneration" and value in ("true", "false"))
+    ):
+        return ("parcelize_plugin", key, value)
+    return None
 
 # ---------------------------------------------------------------------------------------------------
 # Reading the model.
@@ -175,6 +318,8 @@ def _path(rooted, local, info):
 def _paths(rooted, local, info):
     return [p for p in [_path(r, local, info) for r in rooted] if p != None]
 
+model_path = _path
+
 def _dex_config(_model, v):
     """How an app variant dexes: the minimum API level, core library desugaring, debug or release."""
     return "m%s%s%s" % (v["min_sdk"], "d" if v.get("core_library_desugaring") else "", "" if v["debuggable"] else "r")
@@ -192,6 +337,21 @@ def _flutter_mode(v):
 def _dashed(v):
     """The variant as the stock tools name an output file: `release`, `dev-release`."""
     return "-".join([f["name"] for f in v["flavors"]] + [v["build_type"]])
+
+def variant_flavor(v):
+    """The flavor name of a variant: its flavors joined as Gradle joins them (`dev` and `free` make `devFree`).
+
+    It is `BuildConfig.FLAVOR`, and the name `flutter build apk --flavor` takes for a project with
+    several flavor dimensions. `""` for a variant without flavors.
+
+    Args:
+      v: the variant of the pin (its `flavors`, in dimension order).
+
+    Returns:
+      The flavor name.
+    """
+    names = [f["name"] for f in v["flavors"]]
+    return "".join([n if i == 0 else n[:1].upper() + n[1:] for i, n in enumerate(names)])
 
 def _camel(v):
     """The variant as Gradle names it: `release`, `devRelease`."""
@@ -230,6 +390,44 @@ def _reached(model, v):
         todo += _projects(model, q, "runtime") + _projects(model, q, "compile")
     return seen.keys()
 
+def _agp_major(model):
+    """The major version of the Android Gradle plugin the pin was written with; 9 when it is not known."""
+    major = ((model.get("tools") or {}).get("agp") or "9").split(".")[0]
+    return int(major) if major.isdigit() else 9
+
+def _registrant(text, model, v):
+    """The Android plugin registrant of one app variant, from the one the pin recorded.
+
+    The pin records the registrant `flutter pub get` wrote, which registers every plugin. The Flutter
+    Gradle plugin leaves a dev dependency's plugin (`integration_test`) out of the release build type,
+    and the Flutter tool writes that build's registrant without it; here, a plugin whose project the
+    variant does not build loses its block (`try { ... } catch ... { Log.e(TAG, "Error registering
+    plugin <name>, ...") }`), as its class would not compile. A plugin's Gradle project is `:<name>`.
+    """
+    reached = {q: True for q, _ in _reached(model, v)}
+    names = [k[1:] for k, p in model["projects"].items() if p["type"] != "application" and k not in reached]
+    if not names:
+        return text
+    marks = ["\"Error registering plugin %s, " % n for n in names]
+    lines = text.split("\n")
+    out = []
+    block = None
+    for line in lines:
+        if block == None and line == "    try {":
+            block = [line]
+        elif block != None:
+            block.append(line)
+            if line == "    }":
+                body = "\n".join(block)
+                if not [m for m in marks if m in body]:
+                    out.extend(block)
+                block = None
+        else:
+            out.append(line)
+    if block != None:
+        out.extend(block)
+    return "\n".join(out)
+
 def _hub_input(model, path):
     """Whether a pin input (a path relative to the app) lies in a library project of the app's tree."""
     for p in model["projects"].values():
@@ -237,21 +435,122 @@ def _hub_input(model, path):
             return True
     return False
 
+# What a directory of build logic (`input_dirs` of the pin: buildSrc, an included build) holds that
+# is no source, as tools/model.init.gradle leaves it out: hidden entries and output folders.
+_PIN_DIR_EXCLUDES = ["/**/.*", "/**/.*/**", "/**/build/**", "/**/bin/**", "/**/out/**"]
+
+def _pin_files(model, optional):
+    """The app's files of the pin (`inputs`, the files of `input_dirs`, with `optional` `optional_inputs`), in one glob."""
+    dirs = [d for d in model.get("input_dirs", {}) if not _hub_input(model, d + "/")]
+    include = [f for f in model["inputs"] if not _hub_input(model, f)] + [d + "/**" for d in dirs]
+    if optional:
+        include += [f for f in model.get("optional_inputs", {}) if not _hub_input(model, f)]
+    return native.glob(include, exclude = [d + e for d in dirs for e in _PIN_DIR_EXCLUDES], allow_empty = True)
+
+def _workspace_pin_files(model):
+    """The pin's files above the app (`workspace_inputs`, the files of `workspace_input_dirs`) as the hub links them."""
+    dirs = model.get("workspace_input_dirs", {})
+    include = ["ws/" + f for f in model.get("workspace_inputs", {})] + ["ws/" + d + "/**" for d in dirs]
+    return native.glob(include, exclude = ["ws/" + d + e for d in dirs for e in _PIN_DIR_EXCLUDES], allow_empty = True)
+
 def _crunch(p, build_type):
     for b in p["build_types"]:
         if b["name"] == build_type:
             return bool(b.get("crunch_pngs"))
     return False
 
-def _native_problems(path, p, built_elsewhere):
-    """A CMake or ndk-build library the model records; the rules do not run those builds."""
+def android_model_native_problems(path, p, built_elsewhere = []):
+    """A CMake or ndk-build library the model records; the rules do not run those builds.
+
+    Args:
+      path: Gradle project path (for example `":app"`).
+      p: project dictionary from the pinned model.
+      built_elsewhere: project paths built by Bazel on the Dart side (`native_built_elsewhere`).
+
+    Returns:
+      List of problem messages for unbuilt native builds in this project.
+    """
     enb = p.get("external_native_build") or {}
-    native = enb.get("cmake") or enb.get("ndk_build")
+    native_path = enb.get("cmake") or enb.get("ndk_build")
 
     # Flutter's own Gradle plugin points every app at an empty CMake project of the SDK.
-    if not native or native.startswith("flutter:") or path in built_elsewhere:
+    if not native_path or native_path.startswith("flutter:") or path in built_elsewhere:
         return []
-    return ["project %s: native code built by %s (%s). If Bazel builds that library on the Dart side, list the project in `native_built_elsewhere` of `flutter_android_app`" % (path, "CMake" if enb.get("cmake") else "ndk-build", native)]
+    return ["project %s: native code built by %s (%s). If Bazel builds that library on the Dart side, list the project in `native_built_elsewhere` of `flutter_android_app`" % (path, "CMake" if enb.get("cmake") else "ndk-build", native_path)]
+
+# All Android Gradle plugin application DSL blocks and settings (`ApplicationExtension`) and how
+# these rules handle them:
+# - "used": recorded in the pin and built or honored by Bazel targets.
+# - "no effect": lint, test, install, or daemon setting with no effect on built app artifacts
+#   (or omitted for build reproducibility).
+# - "warned": recorded in the pin; `flutter_android_app` prints a warning naming the setting once
+#   and builds the app without it.
+# - "refused": recorded in the pin and rejected in `_problems` / `android_model_native_problems`
+#   (or during pinning for multi-output `splits`).
+APP_DSL_BLOCKS = {
+    "aaptOptions": "used",
+    "adbOptions": "no effect",
+    "aidl": "refused",
+    "androidComponents": "used",
+    "androidResources": "used",
+    "androidResources.generateLocaleConfig": "warned",
+    "androidResources.localeFilters": "warned",
+    "androidResources.noCompress": "warned",
+    "assetPacks": "warned",
+    "buildFeatures.androidResources": "used",
+    "buildFeatures.buildConfig": "used",
+    "buildFeatures.compose": "refused",
+    "buildFeatures.dataBinding": "refused",
+    "buildFeatures.mlModelBinding": "refused",
+    "buildFeatures.prefab": "refused",
+    "buildFeatures.prefabPublishing": "refused",
+    "buildFeatures.renderScript": "refused",
+    "buildFeatures.resValues": "used",
+    "buildFeatures.viewBinding": "refused",
+    "buildToolsVersion": "used",
+    "buildTypes": "used",
+    "buildTypes.minifyEnabled (debuggable)": "refused",
+    "bundle": "used",
+    "compileOptions": "used",
+    "compileSdk": "used",
+    "compileSdkExtension": "used",
+    "compileSdkPreview": "used",
+    "compose": "refused",
+    "composeOptions": "refused",
+    "dataBinding": "refused",
+    "defaultConfig": "used",
+    "dependenciesInfo": "used",
+    "dexOptions": "no effect",
+    "dynamicFeatures": "warned",
+    "externalNativeBuild": "refused",
+    "flavorDimensions": "used",
+    "installation": "no effect",
+    "jacoco": "no effect",
+    "javaResources": "refused",
+    "kotlin": "used",
+    "kotlinOptions": "used",
+    "lint": "no effect",
+    "lintOptions": "no effect",
+    "mlModelBinding": "refused",
+    "namespace": "used",
+    "ndkPath": "used",
+    "ndkVersion": "used",
+    "packaging": "used",
+    "packaging.jniLibs.keepDebugSymbols": "warned",
+    "prefab": "refused",
+    "productFlavors": "used",
+    "renderScript": "refused",
+    "resConfigs": "warned",
+    "shaders": "refused",
+    "signingConfigs": "used",
+    "sourceSets": "used",
+    "splits": "refused",
+    "testBuildType": "no effect",
+    "testCoverage": "no effect",
+    "testOptions": "no effect",
+    "useLibrary": "used",
+    "viewBinding": "refused",
+}
 
 def _problems(model, path, p, v):
     """What the model records for one project variant and these rules do not build."""
@@ -271,9 +570,17 @@ def _problems(model, path, p, v):
     if p["type"] == "application" and v.get("debuggable") and v.get("minify"):
         out.append("%s: `minifyEnabled` on the debuggable build type `%s` (R8 runs for a build type that is not debuggable; take `minifyEnabled` off this one, or build another variant)" % (where, v["build_type"]))
     kotlin = v.get("kotlin") or {}
+    plugins_present = {}
     for jar in kotlin.get("plugin_jars", []):
-        if not [h for h in _KOTLIN_PLUGIN_JARS_HANDLED if jar.startswith(h)]:
+        plugin = _kotlin_compiler_plugin(jar)
+        if plugin:
+            plugins_present[plugin] = True
+        elif not [h for h in _KOTLIN_PLUGIN_JARS_HANDLED if jar.startswith(h)]:
             out.append("%s: Kotlin compiler plugin %s" % (where, jar))
+    for opt in kotlin.get("plugin_options", []):
+        parsed = _kotlin_plugin_option(opt)
+        if parsed == None or parsed[0] not in plugins_present:
+            out.append("%s: Kotlin compiler plugin option %s" % (where, opt))
     for arg in kotlin.get("free_compiler_args", []):
         if arg not in _KOTLIN_ARGS_WITHOUT_EFFECT and _kotlin_arg(arg) == None:
             out.append("%s: Kotlin compiler argument %s" % (where, arg))
@@ -284,6 +591,46 @@ def _problems(model, path, p, v):
             if e[0] == "f":
                 out.append("%s: file dependency %s" % (where, e[1]))
     return out
+
+def android_model_problems(model, path, p, v):
+    """Returns the unsupported-feature problems recorded for one project variant."""
+    return _problems(model, path, p, v)
+
+def android_model_warnings(model, app_path, p, v):
+    """Returns deduplicated warning messages for settings the model records but does not apply.
+
+    Args:
+      model: decoded pinned `android_model.json` dictionary.
+      app_path: Gradle project path of the application (for example `":app"`).
+      p: application project dictionary from `model["projects"]`.
+      v: selected variant dictionary from `p["variants"]`.
+
+    Returns:
+      List of distinct warning strings to print once for `app_path`.
+    """
+    out = []
+    dynamic_features = p.get("dynamic_features") or []
+    for mod in dynamic_features:
+        out.append("project %s: `dynamicFeatures` module `%s` is not built by Bazel; the app will be built without dynamic feature modules" % (app_path, mod))
+    listed_df = {m: True for m in dynamic_features}
+    for q in sorted(model.get("projects", {}).keys()):
+        proj = model["projects"][q]
+        if proj.get("type") == "application":
+            continue
+        has_df_plugin = bool(proj.get("dynamic_feature_plugin")) or "com.android.build.gradle.DynamicFeaturePlugin" in (proj.get("gradle_plugins") or [])
+        if has_df_plugin and q not in listed_df:
+            out.append("project %s uses `com.android.dynamic-feature` (`DynamicFeaturePlugin`) and is not named in `dynamicFeatures` of %s; Bazel builds the app without dynamic feature modules" % (q, app_path))
+    for pack in p.get("asset_packs") or []:
+        out.append("project %s: `assetPacks` module `%s` is not built by Bazel; the app will be built without asset packs" % (app_path, pack))
+    if p.get("generate_locale_config"):
+        out.append("project %s: `androidResources.generateLocaleConfig` is not built by Bazel; the app will be built without `_generated_res_locale_config.xml` and `android:localeConfig`" % app_path)
+    if p.get("no_compress"):
+        out.append("project %s: `androidResources.noCompress` (%s) is used for bundle packaging only and is not applied to APKs yet" % (app_path, ", ".join([repr(x) for x in p["no_compress"]])))
+    if v.get("locale_filters"):
+        out.append("project %s: `localeFilters` / `resConfigs` (%s) is not applied yet; all locale resources are kept" % (app_path, ", ".join(v["locale_filters"])))
+    if (v.get("packaging") or {}).get("jni_keep_debug_symbols"):
+        out.append("project %s: `packaging.jniLibs.keepDebugSymbols` (%s) is not applied yet; native libraries are stripped as usual" % (app_path, ", ".join(v["packaging"]["jni_keep_debug_symbols"])))
+    return {w: True for w in out}.keys()
 
 def _has_kotlin_plugin(p):
     return bool([c for c in p["gradle_plugins"] if c.startswith("org.jetbrains.kotlin.")])
@@ -322,20 +669,23 @@ def _pin_problems(model, info):
             out.append("the pin names no artifacts for the tool set `%s`; pin again" % tools)
     return out
 
-def _unbuildable_app(name, message, visibility):
+def _unbuildable_app(name, message, visibility, tag_kw = {}):
     """The app's targets as targets that fail when they are built, with the reason.
 
     What a new pin repairs must not stop the package from loading: the pin target is in it.
     """
-    for target in (name, name + "_apk", name + "_bundle", name + "_install", name + "_sign", name + "_bundle_sign"):
-        rdf_unsupported(name = target, message = message, visibility = visibility)
+    for target in (name, name + "_apk", name + "_bundle", name + "_install", name + "_sign", name + "_bundle_sign", name + "_symbols"):
+        rdf_unsupported(name = target, message = message, visibility = visibility, **tag_kw)
     return struct(apk = ":" + name + "_apk", application_id = "")
 
 # ---------------------------------------------------------------------------------------------------
 # One Android project (the app, a plugin, a library module) as one library.
 
-def _build_config(name, p, v):
-    """What AGP's generateBuildConfig writes: the standard fields, then the variant's own."""
+def _build_config(name, p, v, hub, version, r, tag_kw = {}):
+    """What AGP's generateBuildConfig writes: the standard fields, then the variant's own.
+
+    An app's version is `version` (`rdf_app_version`), which the build knows only when it runs.
+    """
     ns = v["namespace"]
     lines = [
         "package %s;" % ns,
@@ -349,20 +699,24 @@ def _build_config(name, p, v):
     lines.append('  public static final String BUILD_TYPE = "%s";' % v["build_type"])
     flavors = v["flavors"]
     if flavors:
-        lines.append('  public static final String FLAVOR = "%s";' % "".join([f["name"] if i == 0 else f["name"][:1].upper() + f["name"][1:] for i, f in enumerate(flavors)]))
+        lines.append('  public static final String FLAVOR = "%s";' % variant_flavor(v))
     if len(flavors) > 1:
         for f in flavors:
             lines.append('  public static final String FLAVOR_%s = "%s";' % (f["dimension"], f["name"]))
     if p["type"] == "application":
-        lines.append("  public static final int VERSION_CODE = %s;" % (v.get("version_code") or 1))
-        lines.append('  public static final String VERSION_NAME = "%s";' % (v.get("version_name") or ""))
+        lines.append("  public static final int VERSION_CODE = @VERSION_CODE@;")
+        lines.append('  public static final String VERSION_NAME = "@VERSION_NAME@";')
     for fname, f in v["build_config_fields"].items():
         lines.append("  public static final %s %s = %s;" % (f["type"], fname, f["value"]))
     lines += ["}", ""]
-    write_file(name = name + "_buildconfig", out = name + "_gen/" + ns.replace(".", "/") + "/BuildConfig.java", content = lines)
+    out = name + "_gen/" + ns.replace(".", "/") + "/BuildConfig.java"
+    if p["type"] == "application":
+        r.rdf_version_text(name = name + "_buildconfig", out = out, content = lines, version = version, tool = hub + "tool", **tag_kw)
+    else:
+        r.write_file(name = name + "_buildconfig", out = out, content = lines, **tag_kw)
     return ":" + name + "_buildconfig"
 
-def _kotlinc_options(name, kotlin):
+def _kotlinc_options(name, kotlin, r):
     kwargs = dict(
         jvm_target = kotlin.get("jvm_target") or "17",
         warn = "off",
@@ -385,9 +739,9 @@ def _kotlinc_options(name, kotlin):
             kwargs[mapped[0]] = mapped[1]
     if optin:
         kwargs["x_optin"] = optin
-    kt_kotlinc_options(name = name, **kwargs)
+    r.kt_kotlinc_options(name = name, **kwargs)
 
-def _processors(name, model, v, hub):
+def _processors(name, model, v, hub, r):
     """kapt, KSP and Java annotation processors of the model as rules_kotlin and rules_java plugins."""
     plugins = []
     arts = model["artifacts"]
@@ -401,18 +755,47 @@ def _processors(name, model, v, hub):
                     continue
                 seen[cls] = True
                 plugin = "%s_ap%d" % (name, len(plugins))
-                java_plugin(name = plugin, processor_class = cls, deps = deps, generates_api = True)
+                r.java_plugin(name = plugin, processor_class = cls, deps = deps, generates_api = True)
                 plugins.append(":" + plugin)
     paths = _artifacts(model, v, "ksp_processors")
     deps = [hub + artifact_target(a) for a in paths if _has_jar(arts[a])]
     for a in paths:
         for cls in arts[a].get("ksp_providers", []):
             plugin = "%s_ksp%d" % (name, len(plugins))
-            kt_ksp_plugin(name = plugin, processor_class = cls, deps = deps, options = {k: str(val) for k, val in (v.get("ksp_args") or {}).items()})
+            r.kt_ksp_plugin(name = plugin, processor_class = cls, deps = deps, options = {k: str(val) for k, val in (v.get("ksp_args") or {}).items()})
             plugins.append(":" + plugin)
     return plugins
 
-def _project(name, path, p, v, model, info, hub, label_of, dex_variants, extra_srcs = [], extra_deps = [], exclude = []):
+def _compiler_plugins(name, kotlin, hub, r, tag_kw = {}):
+    """Kotlin compiler plugins of the variant (serialization, parcelize) as hub or configured targets."""
+    plugins = []
+    seen = {}
+    for jar in kotlin.get("plugin_jars", []):
+        plugin = _kotlin_compiler_plugin(jar)
+        if plugin and plugin not in seen:
+            seen[plugin] = True
+            plugins.append(plugin)
+    if not plugins:
+        return []
+    opts_by_plugin = {}
+    for opt in kotlin.get("plugin_options", []):
+        parsed = _kotlin_plugin_option(opt)
+        if parsed == None:
+            continue
+        plugin, key, value = parsed
+        opts_by_plugin.setdefault(plugin, {}).setdefault(key, []).append(value)
+    out = []
+    for plugin in plugins:
+        opts = opts_by_plugin.get(plugin)
+        if opts:
+            cfg = "%s_%s_cfg" % (name, plugin)
+            r.kt_plugin_cfg(name = cfg, plugin = hub + plugin, options = opts, **tag_kw)
+            out.append(":" + cfg)
+        else:
+            out.append(hub + plugin)
+    return out
+
+def _project(name, path, p, v, model, info, hub, label_of, dex_variants, extra_srcs = [], extra_deps = [], exclude = [], version = None, extra_res = [], internal = False, tags = None):
     """One Android project variant: library, compile-time R class, manifest, compiled resources, dex.
 
     Args:
@@ -428,7 +811,22 @@ def _project(name, path, p, v, model, info, hub, label_of, dex_variants, extra_s
       extra_srcs: generated sources.
       extra_deps: more compile dependencies (the app's R classes).
       exclude: glob patterns of sources to leave out.
+      internal: whether the targets are an app's internal ones (see `_internal`).
+      tags: optional Bazel tags applied to the project's generated targets.
+      version: the app's `rdf_app_version` (the app project only).
+      extra_res: generated resource files, highest priority (the Crashlytics mapping file id).
     """
+    t = {"tags": tags} if tags else {}
+    r = _rules(internal)
+    native = r.native
+    java_library = r.java_library
+    kt_jvm_library = r.kt_jvm_library
+    rdf_dex = r.rdf_dex
+    rdf_manifest_merge = r.rdf_manifest_merge
+    rdf_r_jar = r.rdf_r_jar
+    rdf_res_compile = r.rdf_res_compile
+    rdf_symbols = r.rdf_symbols
+    write_file = r.write_file
     local = _is_local(p)
     src = v["sources"]
     arts = model["artifacts"]
@@ -439,7 +837,7 @@ def _project(name, path, p, v, model, info, hub, label_of, dex_variants, extra_s
     kt = native.glob([d + "/**/*.kt" for d in dirs], exclude = exclude, allow_empty = True)
     jv = native.glob([d + "/**/*.java" for d in dirs], exclude = exclude, allow_empty = True) + extra_srcs
     if p["build_features"].get("buildConfig"):
-        jv = jv + [_build_config(name, p, v)]
+        jv = jv + [_build_config(name, p, v, hub, version, r, t)]
 
     sdk_jar = hub + _sdk_jar(p)
     deps = [hub + "android_jar_" + p["compile_sdk"], hub + "ext_r"]
@@ -463,16 +861,17 @@ def _project(name, path, p, v, model, info, hub, label_of, dex_variants, extra_s
     if v["res_values"]:
         # resValue of the DSL, and what a generator plugin (google-services) wrote at pin time.
         lines = ['<?xml version="1.0" encoding="utf-8"?>', "<resources>"]
-        for rname, r in v["res_values"].items():
-            value = r["value"].replace("&", "&amp;").replace("<", "&lt;")
-            if r["type"] == "string":
+        for rname, res_value in v["res_values"].items():
+            value = res_value["value"].replace("&", "&amp;").replace("<", "&lt;")
+            if res_value["type"] == "string":
                 # As AGP's generator writes a string value: never translatable.
                 lines.append('    <string name="%s" translatable="false">%s</string>' % (rname, value))
             else:
-                lines.append('    <item name="%s" type="%s">%s</item>' % (rname, r["type"], value))
+                lines.append('    <item name="%s" type="%s">%s</item>' % (rname, res_value["type"], value))
         lines += ["</resources>", ""]
-        write_file(name = name + "_res_values", out = name + "_gen/res/values/gradleResValues.xml", content = lines)
+        write_file(name = name + "_res_values", out = name + "_gen/res/values/gradleResValues.xml", content = lines, **t)
         res_srcs = res_srcs + [":" + name + "_res_values"]
+    res_srcs = res_srcs + extra_res
     rdf_res_compile(
         name = name + "_res",
         srcs = res_srcs,
@@ -480,13 +879,15 @@ def _project(name, path, p, v, model, info, hub, label_of, dex_variants, extra_s
         crunch = _crunch(p, v["build_type"]),
         aapt2 = hub + "aapt2",
         tool = hub + "tool",
+        **t
     )
     rdf_symbols(
         name = name + "_symbols",
         srcs = res_srcs,
         package = v["namespace"],
         android_jar = sdk_jar,
-        tool = hub + "tool_once",
+        tool = hub + "tool",
+        **t
     )
     if p["type"] != "application" and res_srcs:
         rdf_r_jar(
@@ -495,25 +896,27 @@ def _project(name, path, p, v, model, info, hub, label_of, dex_variants, extra_s
             package = v["namespace"],
             local = ":" + name + "_symbols",
             android_jar = sdk_jar,
-            tool = hub + "tool_once",
+            tool = hub + "tool",
+            **t
         )
         deps.append(":" + name + "_r")
 
-    plugins = _processors(name, model, v, hub)
+    plugins = _processors(name, model, v, hub, r)
     kotlin = v.get("kotlin") or {}
     java = p.get("java") or {}
     if kt:
-        _kotlinc_options(name + "_kotlinc", kotlin)
+        _kotlinc_options(name + "_kotlinc", kotlin, r)
         kt_jvm_library(
             name = name,
             srcs = kt + jv,
             deps = deps,
-            plugins = plugins,
+            plugins = plugins + _compiler_plugins(name, kotlin, hub, r, t),
             kotlinc_opts = ":" + name + "_kotlinc",
             # Gradle's module name is `<group>:<project>_<variant>`. The compiler mangles `internal`
             # names with it, reading every character that cannot be in an identifier as `_`, so the
             # colon (a path separator to the compiler's classpath) can be written that way.
             module_name = (kotlin.get("module_name") or name).replace(":", "_"),
+            **t
         )
     else:
         javacopts = ["-XepDisableAllChecks", "-Xlint:none", "-nowarn"]
@@ -527,6 +930,7 @@ def _project(name, path, p, v, model, info, hub, label_of, dex_variants, extra_s
             deps = deps,
             plugins = plugins,
             javacopts = javacopts,
+            **t
         )
 
     # Dex: AGP's first step, once per way an app variant dexes.
@@ -550,14 +954,24 @@ def _project(name, path, p, v, model, info, hub, label_of, dex_variants, extra_s
             with_platform = p["type"] == "application" or _needs_platform(av),
             android_jar = sdk_jar,
             tool = hub + "tool",
+            **t
         )
 
     manifests = _paths(src["manifests"], local, info)
+    if not manifests and p["type"] != "application":
+        # A library may have no AndroidManifest.xml: AGP then takes an empty one, the namespace
+        # giving its package (a plugin with only code, such as zulip_plugin).
+        write_file(
+            name = name + "_empty_manifest",
+            out = name + "_empty_manifest/AndroidManifest.xml",
+            content = ['<manifest xmlns:android="http://schemas.android.com/apk/res/android" />', ""],
+        )
+        manifests = [":" + name + "_empty_manifest"]
     if not manifests:
         fail("android_model: project %s has no manifest in the model" % path)
     if p["type"] == "application":
-        native.filegroup(name = name + "_manifest", srcs = manifests[:1])
-        native.filegroup(name = name + "_manifest_overlays", srcs = manifests[1:])
+        native.filegroup(name = name + "_manifest", srcs = manifests[:1], **t)
+        native.filegroup(name = name + "_manifest_overlays", srcs = manifests[1:], **t)
     else:
         # As AGP's ProcessLibraryManifest: the library's manifest with its namespace and SDK levels
         # written in, so that the app's merge adds no implicit permission for a missing uses-sdk.
@@ -573,22 +987,25 @@ def _project(name, path, p, v, model, info, hub, label_of, dex_variants, extra_s
                 "TARGET_SDK_VERSION": str(v["target_sdk"] or v["min_sdk"]),
             },
             placeholders = v["manifest_placeholders"],
-            tool = hub + "tool_once",
+            tool = hub + "tool",
+            **t
         )
     native.filegroup(
         name = name + "_native",
         srcs = native.glob([d + "/**/*.so" for d in _paths(src["jni_libs"], local, info)], allow_empty = True),
+        **t
     )
     native.filegroup(
         name = name + "_assets",
         srcs = native.glob([d + "/**" for d in _paths(src["assets"], local, info)], allow_empty = True),
+        **t
     )
 
     # What a release build of the app reads: the resource files (for the keep rules XML carries),
     # the rules the library hands to its consumers, its baseline profile.
-    native.filegroup(name = name + "_res_files", srcs = res_srcs)
-    native.filegroup(name = name + "_consumer_rules", srcs = _paths(v.get("consumer_proguard_files") or [], local, info))
-    native.filegroup(name = name + "_profiles", srcs = _paths(src.get("baseline_profiles") or [], local, info))
+    native.filegroup(name = name + "_res_files", srcs = res_srcs, **t)
+    native.filegroup(name = name + "_consumer_rules", srcs = _paths(v.get("consumer_proguard_files") or [], local, info), **t)
+    native.filegroup(name = name + "_profiles", srcs = _paths(src.get("baseline_profiles") or [], local, info), **t)
 
 def _res_dirs(p, v):
     # A project Gradle builds always has a symbol list (its AAR's R.txt, which may be empty).
@@ -598,8 +1015,15 @@ def _gradle_project(name, path, variant, model, hub, android_dir, dex_variants, 
     """One project built by Gradle itself (the escape hatch), with the targets `_project` makes.
 
     `abis` are the ABIs of the app, whose `jni/<abi>` libraries of the project's AAR are kept (each
-    ABI in `<name>_jni_<abi>`, a directory).
+    ABI in `<name>_jni_<abi>`, a directory). They are internal to the app (see `_internal`).
     """
+    r = _rules(True)
+    native = r.native
+    rdf_dex = r.rdf_dex
+    rdf_gradle_aar = r.rdf_gradle_aar
+    rdf_output_group = r.rdf_output_group
+    rdf_r_jar = r.rdf_r_jar
+    rdf_res_compile = r.rdf_res_compile
     p = model["projects"][path]
     v = p["variants"][variant]
     sdk_jar = hub + _sdk_jar(p)
@@ -610,7 +1034,7 @@ def _gradle_project(name, path, variant, model, hub, android_dir, dex_variants, 
         android_dir = android_dir,
         init = Label("//flutter/private/android_model/tools:model.init.gradle"),
         srcs = inputs + [hub + project_target(path, variant) + "_files"],
-        tool = hub + "tool_once",
+        tool = hub + "tool",
         abis = abis,
     )
     for abi in abis:
@@ -619,10 +1043,13 @@ def _gradle_project(name, path, variant, model, hub, android_dir, dex_variants, 
         rdf_output_group(name = "%s_%s%s" % (name, group, "_files" if group != "manifest" else ""), src = ":" + name, group = group)
     rdf_output_group(name = name + "_symbols", src = ":" + name, group = "rtxt")
     rdf_res_compile(name = name + "_res", srcs = [":" + name + "_res_files"], aapt2 = hub + "aapt2", tool = hub + "tool")
-    rdf_r_jar(name = name + "_r", mode = "external", deps = {":" + name + "_symbols": v["namespace"]}, tool = hub + "tool_once")
+    rdf_r_jar(name = name + "_r", mode = "external", deps = {":" + name + "_symbols": v["namespace"]}, tool = hub + "tool")
     native.filegroup(name = name + "_native", srcs = [])
-    native.filegroup(name = name + "_consumer_rules", srcs = [])
-    native.filegroup(name = name + "_profiles", srcs = [])
+
+    # What a release build of the app reads: the AAR's consumer rules and baseline profile (each an
+    # empty file when the AAR has none). Its resource files are `<name>_res_files` above.
+    rdf_output_group(name = name + "_consumer_rules", src = ":" + name, group = "consumer_rules")
+    rdf_output_group(name = name + "_profiles", src = ":" + name, group = "baseline_profile")
     done = {}
     for av in dex_variants:
         config = _dex_config(model, av)
@@ -644,6 +1071,34 @@ def _gradle_project(name, path, variant, model, hub, android_dir, dex_variants, 
 
 # ---------------------------------------------------------------------------------------------------
 # The hub: everything that does not depend on the app's own sources.
+
+def android_model_compiler_plugins(prefix = "", visibility = ["//visibility:public"], tags = None):
+    """Declares the `kt_compiler_plugin` hub targets matched to `rules_kotlin`'s compiler version.
+
+    Args:
+      prefix: optional target name prefix (empty in the hub repository).
+      visibility: Bazel visibility for the declared targets.
+      tags: optional Bazel tags.
+    """
+    t = {"tags": tags} if tags else {}
+    kt_compiler_plugin(
+        name = prefix + "serialization_plugin",
+        compile_phase = True,
+        id = "org.jetbrains.kotlinx.serialization",
+        stubs_phase = True,
+        visibility = visibility,
+        deps = [Label("@rules_kotlin//kotlin/compiler:kotlinx-serialization-compiler-plugin")],
+        **t
+    )
+    kt_compiler_plugin(
+        name = prefix + "parcelize_plugin",
+        compile_phase = True,
+        id = "org.jetbrains.kotlin.parcelize",
+        stubs_phase = True,
+        visibility = visibility,
+        deps = [Label("@rules_kotlin//kotlin/compiler:parcelize-compiler-plugin")],
+        **t
+    )
 
 def android_model_hub_targets(name, model, info):
     """Generates the hub's targets.
@@ -675,6 +1130,8 @@ def android_model_hub_targets(name, model, info):
     if problems:
         return
 
+    android_model_compiler_plugins()
+
     # The Android SDK: platforms and the NDK's strip.
     sdks = {p["compile_sdk"]: True for p in model["projects"].values()}
     for s in sdks:
@@ -699,6 +1156,15 @@ def android_model_hub_targets(name, model, info):
     strip = "sdk/ndk/%s/toolchains/llvm/prebuilt/%s/bin/llvm-strip%s" % (app["ndk_version"], info["ndk_host"], info["exe"])
     objcopy = strip.replace("llvm-strip", "llvm-objcopy")
     native.exports_files([strip, objcopy])
+
+    # The debug key store of the pin, when the hub links it (extension.bzl).
+    stores = {}
+    for v in variants:
+        store = (v.get("signing") or {}).get("store") or ""
+        if store.startswith("ws:"):
+            stores[_path(store, False, info)] = True
+    if stores:
+        native.exports_files(stores.keys())
     native.alias(name = "llvm_strip", actual = strip)
     native.alias(name = "llvm_objcopy", actual = objcopy)
 
@@ -720,16 +1186,14 @@ def android_model_hub_targets(name, model, info):
         deps = [":tool_libs"],
     )
     java_binary(
-        name = "tool",
+        name = "tool_raw",
         main_class = "rules_flutter.android.AndroidTool",
-        jvm_flags = ["-Xshare:auto", "-XX:+UseParallelGC", "-Xss4m"],
+        jvm_flags = ANDROID_TOOL_JVM_FLAGS,
         runtime_deps = [":tool_lib"],
     )
-    java_binary(
-        name = "tool_once",
-        main_class = "rules_flutter.android.AndroidTool",
-        jvm_flags = ["-Xshare:auto", "-XX:TieredStopAtLevel=1", "-XX:+UseSerialGC"],
-        runtime_deps = [":tool_lib"],
+    rdf_android_tool(
+        name = "tool",
+        binary = ":tool_raw",
     )
     aapt2 = model["tool_classpaths"]["aapt2_" + info["host_os"]][0]
     native.alias(name = "aapt2", actual = "@%s//:x/aapt2%s" % (artifact_repo(aapt2), info["exe"]))
@@ -773,7 +1237,7 @@ def android_model_hub_targets(name, model, info):
                 store = av["packaging"].get("dex_use_legacy") == False,
                 desugared_lib_config = ":desugar_config",
                 android_jar = _sdk_jar(app),
-                tool = ":tool_once",
+                tool = ":tool",
             )
 
     for v in shrunk:
@@ -790,7 +1254,12 @@ def android_model_hub_targets(name, model, info):
         repo = "@" + artifact_repo(path)
         aar = a.get("aar")
         if _has_jar(a):
-            java_import(name = t, jars = [repo + "//:jar"])
+            # kotlinx-serialization-core carries Implementation-Version in META-INF/MANIFEST.MF,
+            # which ijar strips; keep the jar intact on the compile classpath for the compiler plugin.
+            if "kotlinx-serialization-core" in a.get("coordinate", "") or path.rpartition("/")[2].startswith("kotlinx-serialization-core"):
+                rdf_jar_import(name = t, jar = repo + "//:jar")
+            else:
+                java_import(name = t, jars = [repo + "//:jar"])
             for config, vs in configs.items():
                 av = vs[0]
                 rdf_dex(
@@ -826,10 +1295,22 @@ def android_model_hub_targets(name, model, info):
         if _has_native(a):
             native.alias(name = t + "_native", actual = repo + "//:native_libs")
 
-    # The pin's input files that lie in library projects of the workspace (see rdf_pin_check).
+    # The pin's input files that lie in library projects of the workspace (see rdf_pin_check), and
+    # those of its files Gradle reads only when they exist (`optional_inputs`, which a project Gradle
+    # builds itself does not get).
     native.filegroup(
         name = "pin_inputs",
         srcs = native.glob([_path("app:" + f, False, info) for f in model["inputs"] if _hub_input(model, f)], allow_empty = True),
+    )
+    native.filegroup(
+        name = "pin_optional_inputs",
+        srcs = native.glob([_path("app:" + f, False, info) for f in model.get("optional_inputs", {}) if _hub_input(model, f)], allow_empty = True),
+    )
+
+    # The pin's files above the app's folder, where the hub links them (`ws/<path in the workspace>`).
+    native.filegroup(
+        name = "pin_workspace_inputs",
+        srcs = _workspace_pin_files(model),
     )
 
     # The R classes of the AARs that project code compiles against (ids not final), in one jar.
@@ -838,7 +1319,7 @@ def android_model_hub_targets(name, model, info):
         mode = "external",
         deps = r_deps,
         empty_packages = r_empty,
-        tool = ":tool_once",
+        tool = ":tool",
     )
 
     for (path, variant) in reached:
@@ -882,29 +1363,253 @@ def _engine_revision(artifacts):
             return a.split("/")[3].removeprefix("1.0.0-")
     return ""
 
-def _version(v, model, info):
-    """versionCode and versionName as stock gives them.
+def _version(v, model):
+    """versionCode and versionName as stock gives them, as templates the build fills in.
 
     A Flutter app's Gradle files take both from Flutter (`flutter.versionCode`, `flutter.versionName`),
-    which the Flutter tool derives from `version:` of pubspec.yaml on every build. The pin records
-    markers there, and the pubspec's current values take their place here, so a version bump needs no
+    which the Flutter tool sets on every build from `--build-number` and `--build-name`, else from
+    `version:` of pubspec.yaml. The pin records markers there, and the app's version takes their place
+    when the build runs (`rdf_app_version`), so neither a version bump nor a CI build number needs a
     new pin. Where Gradle sets a value itself, the pinned value stands; a suffix (a flavor's
     `versionNameSuffix`) is kept.
+
+    Returns:
+      `struct(code, code_from_version, name, name_marker)`: `code` is the literal of the Gradle file
+      (None when it sets none or takes Flutter's), `name` the versionName with `name_marker` where
+      Flutter's goes (None when the variant has none).
     """
     code = v.get("version_code")
-    name = v.get("version_name")
     markers = model.get("pubspec_version_markers") or {}
-
-    # As the Flutter tool: `1.2.3+4` is name 1.2.3 and code 4; without a build number the code is 1,
-    # and without a version the name is 1.0.
-    build_name, _, build_number = (info.get("pubspec_version") or "").partition("+")
-    if code == markers.get("code"):
-        code = int(build_number) if build_number.isdigit() else 1
-    elif code != None and markers.get("code") and code > 1000000000:
+    from_version = code == markers.get("code")
+    if not from_version and code != None and markers.get("code") and code > 1000000000:
         fail("android_model: the app's Gradle file computes versionCode from flutter.versionCode (the model has %s); set it from the pubspec's build number or as a literal" % code)
-    if name != None and markers.get("name") and markers["name"] in name:
-        name = name.replace(markers["name"], build_name or "1.0")
-    return code, name
+    return struct(
+        code = None if from_version else code,
+        code_from_version = from_version,
+        name = v.get("version_name"),
+        name_marker = markers.get("name") or "",
+    )
+
+def _app_version(name, v, model, info, hub, first_bundle, abis, split_per_abi, r, tag_kw = {}):
+    """The app's versionCode and versionName as the build resolves them: `name_app_version`.
+
+    With `first_bundle`, the version is its `version_file` (the flags, the attributes of the
+    `flutter_application`, the pubspec), read from the payload of the first active Dart ABI, whose
+    configuration is the app's. A host app without one (add-to-app), or an application without a
+    version file, keeps what the pin and the pubspec the hub read say.
+    """
+    t = _version(v, model)
+
+    # As the Flutter tool: `1.2.3+4` is name 1.2.3 and code 4; a number that is not one is none.
+    build_name, _, build_number = (info.get("pubspec_version") or "").partition("+")
+    version_file = None
+    if first_bundle:
+        version_file = ":" + name + "_app_version_file"
+        r.rdf_output_group(name = version_file[1:], src = first_bundle, group = "version", optional = True, **tag_kw)
+    r.rdf_app_version(
+        name = name + "_app_version",
+        version_file = version_file,
+        fallback_version = json.encode({"build_name": build_name, "build_number": build_number if build_number.isdigit() else ""}),
+        code = "" if t.code == None else str(t.code),
+        code_from_version = t.code_from_version,
+        max_code_offset = max([_ABI_VERSION_CODE[a] * 1000 for a in abis]) if split_per_abi else 0,
+        has_name = t.name != None,
+        name_template = t.name or "",
+        name_marker = t.name_marker,
+        tool = hub + "tool",
+        **tag_kw
+    )
+    return ":" + name + "_app_version"
+
+def _internal(declare):
+    """`declare`, with each target it declares without a `visibility` internal: private and `manual`.
+
+    The targets an app names in its docs (`name`, `name_apk`, `name_symbols`, ...) are declared with
+    the app's `visibility`; every other target the app makes is a step of the build, which another
+    package cannot name and `bazel build //pkg:all` builds only as a dependency.
+    """
+
+    def declare_internal(**kwargs):
+        if "visibility" not in kwargs:
+            kwargs["visibility"] = ["//visibility:private"]
+            kwargs["tags"] = (kwargs.get("tags") or []) + ["manual"]
+        return declare(**kwargs)
+
+    return declare_internal
+
+def _rules(internal):
+    """The rules and macros that declare an app's targets; with `internal`, each through `_internal`."""
+    rules = dict(
+        flutter_android_debug_key = flutter_android_debug_key,
+        flutter_android_variant_bundle = flutter_android_variant_bundle,
+        java_binary = java_binary,
+        java_library = java_library,
+        java_plugin = java_plugin,
+        kt_jvm_library = kt_jvm_library,
+        kt_kotlinc_options = kt_kotlinc_options,
+        kt_ksp_plugin = kt_ksp_plugin,
+        kt_plugin_cfg = kt_plugin_cfg,
+        rdf_aapt2_link = rdf_aapt2_link,
+        rdf_aar_parts = rdf_aar_parts,
+        rdf_apk = rdf_apk,
+        rdf_app_symbols = rdf_app_symbols,
+        rdf_app_version = rdf_app_version,
+        rdf_art_profile = rdf_art_profile,
+        rdf_bundle = rdf_bundle,
+        rdf_crashlytics_id = rdf_crashlytics_id,
+        rdf_crashlytics_upload_config = rdf_crashlytics_upload_config,
+        rdf_dependency_report = rdf_dependency_report,
+        rdf_dex = rdf_dex,
+        rdf_dex_archive = rdf_dex_archive,
+        rdf_dex_merge = rdf_dex_merge,
+        rdf_global_synthetics = rdf_global_synthetics,
+        rdf_gradle_aar = rdf_gradle_aar,
+        rdf_l8 = rdf_l8,
+        rdf_manifest_merge = rdf_manifest_merge,
+        rdf_native_assets = rdf_native_assets,
+        rdf_native_dir = rdf_native_dir,
+        rdf_native_libs = rdf_native_libs,
+        rdf_native_part_group = rdf_native_part_group,
+        rdf_output_group = rdf_output_group,
+        rdf_page_size_check = rdf_page_size_check,
+        rdf_pin_check = rdf_pin_check,
+        rdf_r8 = rdf_r8,
+        rdf_r_jar = rdf_r_jar,
+        rdf_res_compile = rdf_res_compile,
+        rdf_res_finish = rdf_res_finish,
+        rdf_symbols = rdf_symbols,
+        rdf_version_text = rdf_version_text,
+        rdf_zip_part = rdf_zip_part,
+        write_file = write_file,
+    )
+    native_rules = dict(alias = native.alias, existing_rule = native.existing_rule, filegroup = native.filegroup, glob = native.glob, package_name = native.package_name, package_relative_label = native.package_relative_label)
+    if internal:
+        rules = {k: _internal(r) for k, r in rules.items()}
+        native_rules["alias"] = _internal(native.alias)
+        native_rules["filegroup"] = _internal(native.filegroup)
+    return struct(native = struct(**native_rules), **rules)
+
+# What the Crashlytics Gradle plugin writes when no mapping file is uploaded (a debug build).
+_CRASHLYTICS_BLANK_ID = "00000000000000000000000000000000"
+
+# What the resources of a release carry until R8 has run (`PLACEHOLDER` of Crashlytics.java): as long as
+# an id, and not hexadecimal.
+_CRASHLYTICS_PLACEHOLDER = "RDF-CRASHLYTICS-MAPPING-FILE-ID!"
+
+def _crashlytics_values(mapping_file_id):
+    """The values file of the Crashlytics mapping file id, as the Crashlytics Gradle plugin writes it."""
+    return [
+        '<?xml version="1.0" encoding="utf-8"?>',
+        '<resources xmlns:tools="http://schemas.android.com/tools">',
+        '<string name="com.google.firebase.crashlytics.mapping_file_id" tools:ignore="UnusedResources,TypographyDashes" translatable="false">%s</string>' % mapping_file_id,
+        "</resources>",
+        "",
+    ]
+
+def _crashlytics_patched(v):
+    """Whether the variant's Crashlytics mapping file id is the hash of its R8 mapping file."""
+    crashlytics = v.get("crashlytics")
+    return bool(crashlytics) and not v["debuggable"] and bool(crashlytics.get("mapping_file_upload")) and _minified(v)
+
+def _crashlytics_res(name, v, t, r):
+    """The values file of the Crashlytics mapping file id the app's resources compile.
+
+    The Crashlytics SDK reads the string resource `com.google.firebase.crashlytics.mapping_file_id`, and
+    Crashlytics finds a crash's mapping file by it. A variant that uploads no mapping file (by default
+    one that is not minified, a debug build), or has none, gets the plugin's blank id. A release gets a
+    placeholder here: R8 reads the resources, so the id of its mapping file cannot be among them; after
+    R8 the id, a hash of the mapping file, is written over the placeholder (`_crashlytics_patch`). Either
+    way the file is fixed, so a Kotlin edit compiles no resource.
+
+    Returns:
+      The resource files to add to the app project: none when the plugin is not applied.
+    """
+    if not v.get("crashlytics"):
+        return []
+    target = name + "_crashlytics_res"
+    r.write_file(
+        name = target,
+        out = "%s_gen/crashlytics/res/values/com_google_firebase_crashlytics_mappingfileid.xml" % name,
+        content = _crashlytics_values(_CRASHLYTICS_PLACEHOLDER if _crashlytics_patched(v) else _CRASHLYTICS_BLANK_ID),
+        **t
+    )
+    return [":" + target]
+
+def _crashlytics_id(name, v, mapping, hub, visibility, t, r):
+    """`name_crashlytics_id`: the values file with the id the app carries, for an upload of the mapping file."""
+    if not v.get("crashlytics"):
+        return
+    if _crashlytics_patched(v):
+        r.rdf_crashlytics_id(
+            name = name + "_crashlytics_id",
+            application_id = v["application_id"],
+            mapping = mapping,
+            out = "%s_gen/crashlytics_id/values/com_google_firebase_crashlytics_mappingfileid.xml" % name,
+            tool = hub + "tool",
+            visibility = visibility,
+            **t
+        )
+    else:
+        r.native.alias(name = name + "_crashlytics_id", actual = ":" + name + "_crashlytics_res", visibility = visibility, **t)
+
+def _crashlytics_patch(v, src, mapping, hub, t, r):
+    """A resource archive of a release with the id of `mapping` written over the placeholder."""
+    if not _crashlytics_patched(v):
+        return src
+    target = src.lstrip(":") + "_crashlytics"
+    r.rdf_crashlytics_id(
+        name = target,
+        application_id = v["application_id"],
+        mapping = mapping,
+        src = src,
+        tool = hub + "tool",
+        **t
+    )
+    return ":" + target
+
+def firebase_perf_warning(app_path, project, variant):
+    """The warning printed when an app variant uses the Firebase Performance Gradle plugin.
+
+    Returns None when the plugin is absent, instrumentation is disabled on the variant, or the
+    plugin class is suppressed via `ignored_gradle_plugins`.
+
+    Args:
+      app_path: Gradle path of the application project (for example `":app"`).
+      project: the application project entry of the pin.
+      variant: the variant entry of the pin.
+
+    Returns:
+      The warning line, or None when no warning applies.
+    """
+    fp = variant.get("firebase_perf")
+    has_perf = bool(fp) or ("com.google.firebase.perf.plugin.FirebasePerfPlugin" in (project.get("gradle_plugins") or []))
+    if not has_perf:
+        return None
+    if fp and not fp.get("instrumentation_enabled", True):
+        return None
+    if (fp and fp.get("ignored")) or ("com.google.firebase.perf.plugin.FirebasePerfPlugin" in (project.get("ignored_gradle_plugins") or [])):
+        return None
+    return "android_model: project %s: the Firebase Performance Gradle plugin is not run: network calls of Java and Kotlin code get no automatic traces; Dart traces are not affected" % app_path
+
+def _pinned_debug_key(name, signing, info, hub, r, visibility, tag_kw = {}):
+    """The debug key of the pin's store, as a target of the app's package; None when it has none.
+
+    The pin records the key store of the `debug` signing configuration (`store`, `app:` or `ws:`) when
+    it is in the workspace, tracked by git and no other signing configuration's, with its alias and
+    passwords. A store of the app is a file of its package; one elsewhere in the workspace is linked
+    by the hub (extension.bzl).
+    """
+    root, _, rel = (signing.get("store") or "").partition(":")
+    if root not in ("app", "ws"):
+        return None
+    key = {attr: signing[n] for attr, n in (("alias", "alias"), ("keystore_password", "store_password"), ("key_password", "key_password")) if signing.get(n) != None}
+    r.flutter_android_debug_key(
+        name = name + "_debug_key",
+        keystore = rel if root == "app" else hub + _path(signing["store"], False, info),
+        visibility = visibility,
+        **(key | tag_kw)
+    )
+    return ":" + name + "_debug_key"
 
 def android_model_app(
         name,
@@ -916,9 +1621,13 @@ def android_model_app(
         abis = None,
         split_per_abi = False,
         native_built_elsewhere = [],
+        native_above_min_sdk = [],
         aars = [],
         manifest_values = {},
-        visibility = None):
+        debug_key = None,
+        page_size_check = None,
+        visibility = None,
+        tags = None):
     """The Android app of a pinned Gradle model, one variant of it.
 
     The variant decides the mode, as `flutter build apk --debug|--profile|--release` does, whatever
@@ -947,6 +1656,12 @@ def android_model_app(
         (`1000 * <ABI number> + versionCode`).
       native_built_elsewhere: Gradle paths of projects whose CMake or ndk-build library Bazel builds on
         the Dart side (it then arrives with `application`), so the model's record of it is not an error.
+      native_above_min_sdk: file names (`libvendor.so`) of the Dart side's native libraries that may
+        target a higher Android API than the variant's minSdk. Every other library of the Dart side
+        (FFI libraries, package:jni, a plugin's `native_deps`, the libraries of build hooks) whose
+        `.note.android.ident` names a higher API fails the build: it may not load on the older devices
+        the app installs on. Only for a prebuilt library known to load there; a library Bazel or a
+        build hook builds is built for the minSdk instead (see docs/android-model.md).
       aars: AARs made in this build that the app carries: a Flutter module packaged by
         `flutter_android_aar` in a native host app (add-to-app). Each gives its manifest to the merge,
         its classes to the dex and its native libraries and assets to the APK. Maven AARs are not
@@ -955,12 +1670,61 @@ def android_model_app(
         must not be pinned: a secret, or one that changes from build to build. Each is merged over the
         variant's `manifestPlaceholders` of the pin, and Bazel's value wins; the same values go to
         every APK and the bundle of `name`. It may be a `select()`.
+      debug_key: a `flutter_android_debug_key` (`@rules_flutter//flutter:android.bzl`), whose key
+        signs a debug build, and a release whose signing configuration is the debug one, as Gradle's
+        `signingConfigs.debug`. When None: the key store the pin recorded for the `debug` signing
+        configuration (as `name_debug_key`), else the key `--@rules_flutter//flutter:android_debug_key`
+        names, by default the checked-in key of these rules (see "Debug key" in docs/android-model.md).
+      page_size_check: what a 64-bit native library that is not ready for devices with 16 KB memory
+        pages is (a LOAD segment aligned to less than 16 KB, or a RELRO segment that ends inside a
+        16 KB page with writable data after it): `warn` (one message that names each library and
+        where it comes from), `error` (the APKs and the bundle fail to build) or `off`. Unset, a
+        release build whose targetSdk is 35 or higher fails (Google Play refuses it) and any other
+        build warns.
       visibility: visibility of `name`, `name_apk` and the per-ABI APKs.
+      tags: optional Bazel tags applied to the app's generated targets.
 
     Returns:
       A struct with `apk` (the label of `name_apk`) and `application_id`, for a macro that runs the
       app (`flutter_integration_test`).
     """
+    t = {"tags": tags} if tags else {}
+
+    # Every target below that names no visibility is internal (#436).
+    r = _rules(True)
+    native = r.native
+    flutter_android_variant_bundle = r.flutter_android_variant_bundle
+    java_binary = r.java_binary
+    rdf_aapt2_link = r.rdf_aapt2_link
+    rdf_aar_parts = r.rdf_aar_parts
+    rdf_apk = r.rdf_apk
+    rdf_app_symbols = r.rdf_app_symbols
+    rdf_art_profile = r.rdf_art_profile
+    rdf_bundle = r.rdf_bundle
+    rdf_crashlytics_upload_config = r.rdf_crashlytics_upload_config
+    rdf_dependency_report = r.rdf_dependency_report
+    rdf_dex = r.rdf_dex
+    rdf_dex_archive = r.rdf_dex_archive
+    rdf_dex_merge = r.rdf_dex_merge
+    rdf_global_synthetics = r.rdf_global_synthetics
+    rdf_l8 = r.rdf_l8
+    rdf_manifest_merge = r.rdf_manifest_merge
+    rdf_native_assets = r.rdf_native_assets
+    rdf_native_dir = r.rdf_native_dir
+    rdf_native_libs = r.rdf_native_libs
+    rdf_native_part_group = r.rdf_native_part_group
+    rdf_output_group = r.rdf_output_group
+    rdf_page_size_check = r.rdf_page_size_check
+    rdf_pin_check = r.rdf_pin_check
+    rdf_r8 = r.rdf_r8
+    rdf_r_jar = r.rdf_r_jar
+    rdf_res_finish = r.rdf_res_finish
+    rdf_version_text = r.rdf_version_text
+    rdf_zip_part = r.rdf_zip_part
+    write_file = r.write_file
+    for lib in native_above_min_sdk:
+        if "/" in lib or not lib.endswith(".so"):
+            fail("flutter_android_app %s: native_above_min_sdk takes file names of libraries (`libvendor.so`), not `%s`" % (name, lib))
     app_path, p = _app_project(model)
     if variant not in p["variants"]:
         return _unbuildable_app(name, "android_model: %s has no variant `%s` of the app (it has %s). Variants are chosen when pinning: set `variants` of the pin target and run `%s`." % (
@@ -968,10 +1732,8 @@ def android_model_app(
             variant,
             ", ".join(p["variants"].keys()),
             info["pin_command"],
-        ), visibility)
+        ), visibility, t)
     v = p["variants"][variant]
-    version_code, version_name = _version(v, model, info)
-    v = v | {"version_code": version_code, "version_name": version_name}
     arts = model["artifacts"]
     sdk_jar = hub + _sdk_jar(p)
     min_sdk = int(v["min_sdk"])
@@ -989,7 +1751,25 @@ def android_model_app(
             return ":%s_%s" % (name, project_target(q, qv))
         return hub + project_target(q, qv)
 
-    problems = _pin_problems(model, info) + _problems(model, app_path, p, v) + _native_problems(app_path, p, native_built_elsewhere)
+    # The Gradle plugins and tasks the pin was told to accept without running them: never silent.
+    for q in {q: True for q in [app_path] + [q for q, _ in reached]}.keys():
+        ignored = [c for c in (model["projects"][q].get("ignored_gradle_plugins") or []) if c != "com.google.firebase.perf.plugin.FirebasePerfPlugin"]
+        if ignored:
+            # buildifier: disable=print
+            print("android_model: project %s: Gradle plugin %s not run (ignored_gradle_plugins of %s)" % (q, ", ".join(ignored), info["pin_command"]))
+        ignored = model["projects"][q].get("ignored_gradle_tasks")
+        if ignored:
+            # buildifier: disable=print
+            print("android_model: project %s: Gradle task %s not run (ignored_gradle_tasks of %s)" % (q, ", ".join(ignored), info["pin_command"]))
+    for warning in android_model_warnings(model, app_path, p, v):
+        # buildifier: disable=print
+        print("android_model: %s" % warning)
+    perf_warning = firebase_perf_warning(app_path, p, v)
+    if perf_warning:
+        # buildifier: disable=print
+        print(perf_warning)
+
+    problems = _pin_problems(model, info) + _problems(model, app_path, p, v) + android_model_native_problems(app_path, p, native_built_elsewhere)
     if min_sdk < 21:
         problems.append("project %s: minSdk %d (below 21 an app needs a main dex list)" % (app_path, min_sdk))
     for q, qv in reached:
@@ -997,18 +1777,24 @@ def android_model_app(
         if not project.get("gradle_fallback"):
             # Everything at once, the libraries' too (the hub would say the same when it loads).
             problems += _problems(model, q, project, project["variants"][qv])
-            problems += _native_problems(q, project, native_built_elsewhere)
+            problems += android_model_native_problems(q, project, native_built_elsewhere)
     for f in v.get("proguard_files") or []:
         if not f.startswith("text:") and _path(f, True, info) == None:
             problems.append("project %s: the shrinker rules file %s is outside the app" % (app_path, f))
     r8_flags = p.get("r8") or {}
-    if shrink_resources and r8_flags.get("optimized_resource_shrinking") == False:
+
+    # Resources are shrunk by R8 itself, plugin 9's default. Plugin 8 shrinks them in a pass of its
+    # own after R8 unless the property says otherwise; its app is shrunk the plugin 9 way here (see
+    # docs/android-model.md, "What a release build has that differs from the stock one").
+    if shrink_resources and r8_flags.get("optimized_resource_shrinking") == False and _agp_major(model) >= 9:
         problems.append("project %s: android.r8.optimizedResourceShrinking=false (resources are shrunk by R8 itself, AGP's default)" % app_path)
     message = _problems_message(problems, info["pin_command"])
     if message:
-        return _unbuildable_app(name, message, visibility)
+        return _unbuildable_app(name, message, visibility, t)
 
     # The ABIs. A profile or release build carries the Dart program as one AOT library per ABI.
+    # Debug builds may narrow ABIs at analysis time via `--@rules_flutter//flutter:android_abis`.
+    narrow_debug = not aot
     abis = list(abis or v["ndk_abi_filters"] or [])
     if aot and application:
         missing = [a for a in abis if a not in _DART_ABIS]
@@ -1022,15 +1808,26 @@ def android_model_app(
                 repr([a for a in abis if a in _DART_ABIS] or _DART_ABIS),
                 name,
             ))
+    page_size_check = page_size_level(page_size_check, mode, int(v.get("target_sdk") or v["min_sdk"]))
     if split_per_abi and not abis:
         fail("android_model: `split_per_abi` needs the ABIs: set `abis` on `%s` (the model has no ndk.abiFilters)" % name)
+
+    dart_abis = _dart_abis(abis) if application else []
+    empty_target = None
+    if narrow_debug:
+        rdf_native_part_group(name = name + "_abi_empty", srcs = [], **t)
+        empty_target = ":" + name + "_abi_empty"
+    first_bundle = (
+        _select_first_bundle(name, dart_abis, native.alias, tags = tags) if (narrow_debug and len(dart_abis) > 1) else (":%s_bundle_%s" % (name, dart_abis[0].replace("-", "_")) if dart_abis else None)
+    )
+    version = _app_version(name, v, model, info, hub, first_bundle, abis, split_per_abi, r, t)
 
     # The pin must describe these files and these plugins: a build with other Gradle files, or whose
     # lock has other plugins with an Android side or other versions of them, fails. The rest of the
     # lock (packages that are Dart only) is not the Android side's business.
     plugin_list = None
     if application and "android_plugins" in model:
-        rdf_output_group(name = name + "_pin_plugins_bundle", src = ":%s_bundle_%s" % (name, _first_dart_abi(abis).replace("-", "_")), group = "android_plugins", optional = True)
+        rdf_output_group(name = name + "_pin_plugins_bundle", src = first_bundle, group = "android_plugins", optional = True, **t)
         plugin_list = ":" + name + "_pin_plugins_bundle"
     rdf_pin_check(
         name = name + "_pin_check",
@@ -1040,12 +1837,21 @@ def android_model_app(
         records_packages = "lock_packages" in model,
         plugin_list = plugin_list,
         inputs = model["inputs"],
+        # The sha256 of each directory's list of files: a file added there makes the pin stale.
+        input_dirs = model.get("input_dirs", {}),
+        # Each with its hash or `absent`: a file that appears makes the pin stale too. A glob sees it.
+        optional_inputs = model.get("optional_inputs", {}),
+        # Files and folders above the app, by their path in the workspace, read where the hub links them.
+        workspace_inputs = model.get("workspace_inputs", {}),
+        workspace_input_dirs = model.get("workspace_input_dirs", {}),
+        workspace_srcs = [hub + "pin_workspace_inputs"],
         # The Gradle files of the workspace's library projects are read where the hub links them.
-        srcs = native.glob([f for f in model["inputs"] if not _hub_input(model, f)], allow_empty = True) + [hub + "pin_inputs"],
+        srcs = _pin_files(model, True) + [hub + "pin_inputs", hub + "pin_optional_inputs"],
         hub_prefix = _path("app:", False, info),
         model = info["model_label"],
         pin_command = info["pin_command"],
-        tool = hub + "tool_once",
+        tool = hub + "tool",
+        **t
     )
 
     runtime = _classpath(model, v, "runtime")
@@ -1058,9 +1864,9 @@ def android_model_app(
     aar_parts = []
     for i, aar in enumerate(aars):
         parts = "%s_aar%d" % (name, i)
-        rdf_aar_parts(name = parts, aar = aar, tool = hub + "tool_once")
+        rdf_aar_parts(name = parts, aar = aar, tool = hub + "tool", **t)
         for group in ("manifest", "classes", "part"):
-            rdf_output_group(name = "%s_%s" % (parts, group), src = ":" + parts, group = group)
+            rdf_output_group(name = "%s_%s" % (parts, group), src = ":" + parts, group = group, **t)
         aar_manifests.append(":%s_manifest" % parts)
         aar_classes.append(":%s_classes" % parts)
         aar_parts.append(":%s_part" % parts)
@@ -1082,20 +1888,21 @@ def android_model_app(
                 hub,
                 (native.package_name() + "/android").lstrip("/"),
                 [v],
-                native.glob([f for f in model["inputs"] if not _hub_input(model, f)], allow_empty = True) + [hub + "pin_inputs", info["model_label"]],
+                _pin_files(model, False) + [hub + "pin_inputs", hub + "pin_workspace_inputs", info["model_label"]],
                 gradle_abis,
             )
             asset_trees[":" + target + "_assets_files"] = "assets"
 
     # What is packaged: the whole app, and with `split_per_abi` one APK per ABI, whose version code
-    # is Flutter's. Each has its own manifest and so its own linked resources.
-    outputs = [struct(suffix = "", abis = abis, version_code = version_code)]
+    # is Flutter's (`1000 * n` above the app's). Each has its own manifest and so its own linked
+    # resources.
+    outputs = [struct(suffix = "", abis = abis, version_offset = 0)]
     if split_per_abi:
         for abi in abis:
             outputs.append(struct(
                 suffix = "_" + abi.replace("-", "_"),
                 abis = [abi],
-                version_code = _ABI_VERSION_CODE[abi] * 1000 + (version_code or 1),
+                version_offset = _ABI_VERSION_CODE[abi] * 1000,
             ))
 
     # Manifest and linked resources, per output.
@@ -1116,10 +1923,6 @@ def android_model_app(
             "PACKAGE": v["application_id"],
             "TARGET_SDK_VERSION": str(v["target_sdk"]),
         }
-        if o.version_code != None:
-            properties["VERSION_CODE"] = str(o.version_code)
-        if version_name != None:
-            properties["VERSION_NAME"] = str(version_name)
         if v.get("max_sdk") != None:
             properties["MAX_SDK_VERSION"] = str(v["max_sdk"])
 
@@ -1135,12 +1938,15 @@ def android_model_app(
                 if e[0] == "p" or (e[0] == "a" and arts[e[1]].get("aar"))
             ] + aar_manifests,
             properties = properties,
+            version = version,
+            version_code_offset = o.version_offset,
             placeholders = v["manifest_placeholders"],
             placeholder_overrides = manifest_values,
             namespace = v["namespace"],
             # The features AGP's ProcessApplicationManifest passes for an application.
             merger_features = ["REMOVE_TOOLS_DECLARATIONS"] + (["DEBUGGABLE"] if debuggable else []),
-            tool = hub + "tool_once",
+            tool = hub + "tool",
+            **t
         )
         rdf_aapt2_link(
             # With resource shrinking the link is to the proto format, which R8 shrinks.
@@ -1152,9 +1958,10 @@ def android_model_app(
             target_sdk_version = str(v["target_sdk"]),
             proto = shrink_resources,
             aapt2 = hub + "aapt2",
+            **t
         )
     linked = name + ("_res_linked" if not debuggable else "_res")
-    rdf_output_group(name = name + "_rtxt", src = ":" + linked, group = "rtxt")
+    rdf_output_group(name = name + "_rtxt", src = ":" + linked, group = "rtxt", **t)
 
     # R classes: one per library from that library's own symbols, and the app's own, with final ids.
     r_deps = {}
@@ -1183,15 +1990,19 @@ def android_model_app(
         deps = r_deps,
         empty_packages = [e for e in r_empty if e not in r_deps.values()],
         final_ids = p.get("non_final_res_ids") == False,
-        tool = hub + "tool_once",
+        tool = hub + "tool",
+        **t
     )
 
     # The app's own code. The plugin registrant is the one the Flutter tool wrote when the model was
-    # pinned; a copy in the source tree (not checked in by a stock project) is left out.
+    # pinned, without the plugins this variant does not build (`_registrant`); a copy in the source
+    # tree (not checked in by a stock project) is left out.
     generated = []
     for rel, text in (model.get("generated_sources") or {}).items():
+        if rel.endswith("/GeneratedPluginRegistrant.java"):
+            text = _registrant(text, model, v)
         gen = "%s_src_%d" % (name, len(generated))
-        write_file(name = gen, out = "%s_gen/%s" % (name, rel), content = text.split("\n"))
+        write_file(name = gen, out = "%s_gen/%s" % (name, rel), content = text.split("\n"), **t)
         generated.append(":" + gen)
     _project(
         name + "_project",
@@ -1206,6 +2017,10 @@ def android_model_app(
         extra_srcs = generated,
         extra_deps = [":" + name + "_r"],
         exclude = ["**/" + rel for rel in (model.get("generated_sources") or {}).keys()],
+        internal = True,
+        tags = tags,
+        version = version,
+        extra_res = _crashlytics_res(name, v, t, r),
     )
 
     packaging = v["packaging"]
@@ -1223,7 +2038,8 @@ def android_model_app(
         if v["sources"].get("baseline_profiles"):
             profiles.append(":" + name + "_project_profiles")
         for e in runtime:
-            if e[0] == "p" and model["projects"][e[1]]["variants"][e[2]]["sources"].get("baseline_profiles"):
+            # A project Gradle builds may have a profile in its AAR that the model does not list.
+            if e[0] == "p" and (model["projects"][e[1]]["variants"][e[2]]["sources"].get("baseline_profiles") or model["projects"][e[1]].get("gradle_fallback")):
                 profiles.append(label_of(e[1], e[2]) + "_profiles")
             elif e[0] == "a" and arts[e[1]].get("aar") and arts[e[1]]["aar"].get("baseline_prof"):
                 profiles.append(hub + artifact_target(e[1]) + "_profile")
@@ -1232,6 +2048,9 @@ def android_model_app(
     # Set by the dex branch below (a build that is not minified), which the split packaging of a
     # debuggable build reads. A debuggable build is never minified here: `minifyEnabled` on a
     # debuggable build type is refused above (`_problems`), so the two branches cannot both miss.
+    agp = (model.get("tools") or {}).get("agp") or ""
+    use_global_synthetics = (not minified) and mode in ("debug", "profile") and agp_at_least(agp, 9, 3)
+    global_synthetics = []
     ext, libs, app_dex, r_dex, merge = None, None, None, None, None
     if minified:
         # A release build: the whole program through R8, as AGP's R8 task runs it.
@@ -1243,7 +2062,7 @@ def android_model_app(
                 # AGP can list one of them twice: it is written once, and its target is reused.
                 key = f[len("text:"):]
                 if key not in written:
-                    write_file(name = "%s_rules_%d" % (name, i), out = "%s_gen/rules/%s" % (name, key), content = model["proguard_texts"][key].split("\n"))
+                    write_file(name = "%s_rules_%d" % (name, i), out = "%s_gen/rules/%s" % (name, key), content = model["proguard_texts"][key].split("\n"), **t)
                     written[key] = ":%s_rules_%d" % (name, i)
                 rules.append(written[key])
             else:
@@ -1264,8 +2083,10 @@ def android_model_app(
             name = name + "_r8",
             deps = [":" + name + "_project", ":" + name + "_r"] + project_libs,
             jars = ext_jars,
-            # A jar's own rules apply; an AAR's are its proguard.txt.
-            rules_jars = [hub + artifact_target(a) + "_jar" for a in rt_artifacts if _has_jar(arts[a]) and not arts[a].get("aar")],
+            # A jar's own rules apply; an AAR's are its proguard.txt. The classes of a project Gradle
+            # builds hold the rules of the jars its AAR bundles (`libs/`), as their own jars would.
+            rules_jars = [hub + artifact_target(a) + "_jar" for a in rt_artifacts if _has_jar(arts[a]) and not arts[a].get("aar")] +
+                         [label_of(q, qv) for q, qv in rt_projects if model["projects"][q].get("gradle_fallback")],
             classpath = [hub + artifact_target(a) + "_jar" for a in compile_only],
             libraries = [_boot(hub, p)],
             configs = rules,
@@ -1280,16 +2101,16 @@ def android_model_app(
             merges = packaging["merges"],
             profiles = profiles,
             tool = hub + "tool",
-            **java_resources
+            **(java_resources | t)
         )
         if profiles:
             # R8 rewrote the rules to the names it gave.
-            rdf_output_group(name = name + "_r8_profile", src = ":" + name + "_r8", group = "profile")
-            rdf_output_group(name = name + "_merged_profile", src = ":" + name + "_r8", group = "merged_profile")
+            rdf_output_group(name = name + "_r8_profile", src = ":" + name + "_r8", group = "profile", **t)
+            rdf_output_group(name = name + "_merged_profile", src = ":" + name + "_r8", group = "merged_profile", **t)
             final_profiles = [":" + name + "_r8_profile"]
-        rdf_output_group(name = name + "_r8_java_res", src = ":" + name + "_r8", group = "java_res")
-        rdf_output_group(name = name + "_r8_metadata", src = ":" + name + "_r8", group = "metadata")
-        rdf_output_group(name = name + "_r8_mapping", src = ":" + name + "_r8", group = "mapping")
+        rdf_output_group(name = name + "_r8_java_res", src = ":" + name + "_r8", group = "java_res", **t)
+        rdf_output_group(name = name + "_r8_metadata", src = ":" + name + "_r8", group = "metadata", **t)
+        rdf_output_group(name = name + "_r8_mapping", src = ":" + name + "_r8", group = "mapping", **t)
         mapping = ":" + name + "_r8_mapping"
         dex = [":" + name + "_r8"]
         if v.get("core_library_desugaring"):
@@ -1307,30 +2128,32 @@ def android_model_app(
                 mapping = ":" + name + "_r8_mapping",
                 profile = (":" + name + "_merged_profile") if profiles else None,
                 tool = hub + "tool",
+                **t
             )
             desugared = [":" + name + "_desugared_lib_dex"]
-            rdf_output_group(name = name + "_l8_mapping", src = ":" + name + "_desugared_lib_dex", group = "mapping")
+            rdf_output_group(name = name + "_l8_mapping", src = ":" + name + "_desugared_lib_dex", group = "mapping", **t)
             mapping = ":" + name + "_l8_mapping"
             if profiles:
-                rdf_output_group(name = name + "_l8_profile", src = ":" + name + "_desugared_lib_dex", group = "profile")
+                rdf_output_group(name = name + "_l8_profile", src = ":" + name + "_desugared_lib_dex", group = "profile", **t)
                 final_profiles.append(":" + name + "_l8_profile")
 
         # `name_mapping`: the file that retraces a stack trace of this build (upload it with the app).
-        native.filegroup(name = name + "_mapping", srcs = [mapping], visibility = visibility)
+        native.filegroup(name = name + "_mapping", srcs = [mapping], visibility = visibility, **t)
 
         # R8 rewrote the Java resources (service files follow renamed classes): they are packaged
         # as R8 left them.
         java_resources = dict(java_resource_jars = [":" + name + "_r8_java_res"])
         for i, o in enumerate(outputs):
             if shrink_resources:
-                rdf_output_group(name = name + o.suffix + "_res_shrunk", src = ":" + name + "_r8", group = "resources_%d" % i)
+                rdf_output_group(name = name + o.suffix + "_res_shrunk", src = ":" + name + "_r8", group = "resources_%d" % i, **t)
             rdf_res_finish(
                 name = name + o.suffix + "_res",
                 src = ":" + name + o.suffix + ("_res_shrunk" if shrink_resources else "_res_linked"),
                 convert = shrink_resources,
                 aapt2 = hub + "aapt2",
+                **t
             )
-            res_of[o.suffix] = ":" + name + o.suffix + "_res"
+            res_of[o.suffix] = _crashlytics_patch(v, ":" + name + o.suffix + "_res", ":" + name + "_mapping", hub, t, r)
     else:
         # Dex, AGP's second step: one merge per scope (Maven libraries, plugin projects, the app).
         rdf_dex(
@@ -1341,6 +2164,7 @@ def android_model_app(
             store = dex_store,
             android_jar = sdk_jar,
             tool = hub + "tool",
+            **t
         )
         ext = [hub + artifact_target(a) + "_dex_" + config for a in rt_artifacts if _has_jar(arts[a])]
         for i, classes in enumerate(aar_classes):
@@ -1355,6 +2179,7 @@ def android_model_app(
                 with_platform = _needs_platform(v),
                 android_jar = sdk_jar,
                 tool = hub + "tool",
+                **t
             )
             ext.append(":%s_aar%d_dex" % (name, i))
         libs = [label_of(q, qv) + "_dex_" + config for q, qv in rt_projects]
@@ -1366,10 +2191,25 @@ def android_model_app(
             store = dex_store,
             android_jar = sdk_jar,
             tool = hub + "tool",
+            **t
         )
+        if use_global_synthetics:
+            rdf_global_synthetics(
+                name = name + "_global_synthetics",
+                android_jar = sdk_jar,
+                min_sdk = min_sdk,
+                tool = hub + "tool",
+                **t
+            )
+            global_synthetics = [":" + name + "_global_synthetics"]
         rdf_dex_merge(name = name + "_dex_ext", archives = ext, **merge)
         rdf_dex_merge(name = name + "_dex_libs", archives = libs, **merge)
-        rdf_dex_merge(name = name + "_dex_project", archives = [app_dex, r_dex], globals = ext + libs + [app_dex, r_dex], **merge)
+        rdf_dex_merge(
+            name = name + "_dex_project",
+            archives = [app_dex, r_dex],
+            globals = [] if use_global_synthetics else ext + libs + [app_dex, r_dex],
+            **merge
+        )
         desugared = [hub + "desugared_lib_dex_" + config] if v.get("core_library_desugaring") else []
         dex = [":" + name + "_dex_project", ":" + name + "_dex_libs", ":" + name + "_dex_ext"]
         for o in outputs:
@@ -1377,14 +2217,20 @@ def android_model_app(
                 res_of[o.suffix] = ":" + name + o.suffix + "_res"
             else:
                 # A release build without shrinking: the resources optimized as AGP's optimizeResources does.
-                rdf_res_finish(name = name + o.suffix + "_res", src = ":" + name + o.suffix + "_res_linked", convert = False, aapt2 = hub + "aapt2")
+                rdf_res_finish(name = name + o.suffix + "_res", src = ":" + name + o.suffix + "_res_linked", convert = False, aapt2 = hub + "aapt2", **t)
                 res_of[o.suffix] = ":" + name + o.suffix + "_res"
+
+    _crashlytics_id(name, v, ":" + name + "_mapping", hub, visibility, t, r)
 
     # Native libraries, per ABI: of the AARs, the plugin projects and the app, and the Dart side's
     # (the AOT library of a profile or release build as libapp.so, FFI libraries, code assets).
+    # Each with where it comes from, for the 16 KB page check.
     native_srcs = [hub + artifact_target(a) + "_native" for a in rt_artifacts if _has_native(arts[a])]
+    native_origins = [arts[a]["coordinate"] for a in rt_artifacts if _has_native(arts[a])]
     native_srcs += [label_of(q, qv) + "_native" for q, qv in rt_projects] + [":" + name + "_project_native"]
+    native_origins += ["Gradle project " + q for q, _ in rt_projects] + ["Gradle project " + app_path]
     native_of = {}
+    native_parts = []
 
     # What the app bundle keeps of the native libraries before they are stripped, as AGP does
     # (`ndk.debugSymbolLevel`; by default the symbol tables of a build that is not debuggable).
@@ -1392,58 +2238,117 @@ def android_model_app(
     symbol_level = bundle_options.get("native_debug_symbols")
     symbols = {"symbols": symbol_level, "objcopy": hub + "llvm_objcopy"} if symbol_level in ("symbol_table", "full") else {}
     symbol_parts = []
-    for abi in abis or [""]:
-        target = name + "_native" + ("_" + abi.replace("-", "_") if abi else "")
-        rdf_native_libs(name = target, srcs = native_srcs, abis = [abi] if abi else [], strip = hub + "llvm_strip", tool = hub + "tool_once", **symbols)
-        native_of[abi] = [":" + target]
-        symbol_parts.append(target)
+    symbol_parts_by_abi = {}
+    if narrow_debug and not abis:
+        rdf_native_libs(name = name + "_native", srcs = native_srcs, origins = native_origins, abis = [], strip = hub + "llvm_strip", tool = hub + "tool", **(symbols | t))
+        native_of[""] = [":" + name + "_native"]
+        native_parts.append(":" + name + "_native")
+        symbol_parts.append(name + "_native")
+        for abi in _ANDROID_ABIS:
+            target = name + "_native_" + abi.replace("-", "_")
+            rdf_native_libs(name = target, srcs = native_srcs, origins = native_origins, abis = [abi], strip = hub + "llvm_strip", tool = hub + "tool", **(symbols | t))
+            native_of[abi] = [":" + target]
+            symbol_parts_by_abi[abi] = symbol_parts_by_abi.get(abi, []) + [target]
+    else:
+        for abi in abis or [""]:
+            target = name + "_native" + ("_" + abi.replace("-", "_") if abi else "")
+            rdf_native_libs(name = target, srcs = native_srcs, origins = native_origins, abis = [abi] if abi else [], strip = hub + "llvm_strip", tool = hub + "tool", **(symbols | t))
+            native_of[abi] = [":" + target]
+            native_parts.append(":" + target)
+            symbol_parts.append(target)
+            if abi:
+                symbol_parts_by_abi[abi] = symbol_parts_by_abi.get(abi, []) + [target]
     dart_zip = []
     dart_files = {}
     dart_payload = False
     native_dir_parts = []
+    dart_native_of = {}
+    dart_native_dir_of = {}
     if application:
-        dart_abis = _dart_abis(abis)
+        app_label = str(native.package_relative_label(application)).replace("@@//", "//", 1)
         for abi in dart_abis:
             bundle = "%s_bundle_%s" % (name, abi.replace("-", "_"))
-            flutter_android_bundle(
+            flutter_android_variant_bundle(
                 name = bundle,
                 application = application,
                 android_abi = abi,
+                # The variant's flavor and the application's must agree; the warning of a flavored
+                # application with a variant without flavors is printed by the first ABI's bundle alone.
+                variant = variant,
+                variant_flavor = variant_flavor(v),
+                flavor_warning = abi == dart_abis[0],
                 flutter_mode = mode,
                 engine_revision = _engine_revision(rt_artifacts),
                 # The AOT library keeps its symbols for the bundle, as in a stock build; it is stripped below.
                 native_debug_symbols = aot and bool(symbols),
+                **t
             )
-            rdf_output_group(name = bundle + "_native", src = ":" + bundle, group = "plugin_native_libs")
-            rdf_native_libs(name = bundle + "_native_stripped", srcs = [":" + bundle + "_native"], abi = abi, strip = hub + "llvm_strip", tool = hub + "tool_once", **symbols)
+            rdf_output_group(name = bundle + "_native", src = ":" + bundle, group = "plugin_native_libs", **t)
+            rdf_native_libs(
+                name = bundle + "_native_stripped",
+                srcs = [":" + bundle + "_native"],
+                origins = ["%s (native libraries of the Dart side)" % app_label],
+                abi = abi,
+                min_sdk = min_sdk,
+                above_min_sdk = native_above_min_sdk,
+                strip = hub + "llvm_strip",
+                tool = hub + "tool",
+                **(symbols | t)
+            )
             dart_libs = [":" + bundle + "_native_stripped"]
             symbol_parts.append(bundle + "_native_stripped")
+            symbol_parts_by_abi[abi] = symbol_parts_by_abi.get(abi, []) + [bundle + "_native_stripped"]
 
             # The libraries of build hooks: a directory per ABI, listed when it is built.
-            rdf_output_group(name = bundle + "_native_dirs", src = ":" + bundle, group = "native_lib_dirs")
-            rdf_native_dir(name = bundle + "_native_dir", srcs = [":" + bundle + "_native_dirs"], abi = abi, strip = hub + "llvm_strip", tool = hub + "tool_once", **symbols)
+            rdf_output_group(name = bundle + "_native_dirs", src = ":" + bundle, group = "native_lib_dirs", **t)
+            rdf_native_dir(
+                name = bundle + "_native_dir",
+                srcs = [":" + bundle + "_native_dirs"],
+                origins = ["%s (code assets of build hooks)" % app_label],
+                abi = abi,
+                min_sdk = min_sdk,
+                above_min_sdk = native_above_min_sdk,
+                strip = hub + "llvm_strip",
+                tool = hub + "tool",
+                **(symbols | t)
+            )
             native_dir_parts.append(":" + bundle + "_native_dir")
+            dart_native_dir_of[abi] = [":" + bundle + "_native_dir"]
             symbol_parts.append(bundle + "_native_dir")
+            symbol_parts_by_abi[abi] = symbol_parts_by_abi.get(abi, []) + [bundle + "_native_dir"]
             for group in ("debug_info", "obfuscation_map"):
-                rdf_output_group(name = "%s_%s" % (bundle, group), src = ":" + bundle, group = group, optional = True)
+                rdf_output_group(name = "%s_%s" % (bundle, group), src = ":" + bundle, group = group, optional = True, **t)
             if aot:
-                rdf_output_group(name = bundle + "_aot", src = ":" + bundle, group = "aot")
-                rdf_native_libs(name = bundle + "_libapp", srcs = [":" + bundle + "_aot"], abi = abi, rename = "libapp.so", strip = hub + "llvm_strip", tool = hub + "tool_once", **symbols)
+                rdf_output_group(name = bundle + "_aot", src = ":" + bundle, group = "aot", **t)
+                rdf_native_libs(
+                    name = bundle + "_libapp",
+                    srcs = [":" + bundle + "_aot"],
+                    origins = ["%s (the Dart AOT library)" % app_label],
+                    abi = abi,
+                    rename = "libapp.so",
+                    strip = hub + "llvm_strip",
+                    tool = hub + "tool",
+                    **(symbols | t)
+                )
                 dart_libs.append(":" + bundle + "_libapp")
                 symbol_parts.append(bundle + "_libapp")
-            native_of[abi if abis else ""] = native_of.get(abi if abis else "", []) + dart_libs
-        if aot:
-            # `name_debug_info` and `name_obfuscation_map`: what `--split-debug-info` and `--obfuscate`
-            # write beside a stock build, per ABI (`split_debug_info`, `obfuscate` of the
-            # application). Empty when the application sets neither. Keep them with the release.
-            for group in ("debug_info", "obfuscation_map"):
-                native.filegroup(
-                    name = "%s_%s" % (name, group),
-                    srcs = [":%s_bundle_%s_%s" % (name, a.replace("-", "_"), group) for a in dart_abis],
-                    visibility = visibility,
-                )
-        first = "%s_bundle_%s" % (name, dart_abis[0].replace("-", "_"))
-        rdf_output_group(name = name + "_flutter_assets", src = ":" + first, group = "flutter_assets")
+            dart_native_of[abi] = dart_libs
+            if not narrow_debug:
+                native_of[abi if abis else ""] = native_of.get(abi if abis else "", []) + dart_libs
+                native_parts += dart_libs
+
+        # `name_symbols`: what `--split-debug-info` and `--obfuscate` write beside a stock build, the
+        # `.symbols` file of each ABI (output group `debug_info`) and the obfuscation map (output group
+        # `obfuscation_map`), from `split_debug_info` and `obfuscate` of the application. Empty in a
+        # debug build and when the application sets neither. Keep it with the release.
+        rdf_app_symbols(
+            name = name + "_symbols",
+            debug_info = [":%s_bundle_%s_debug_info" % (name, a.replace("-", "_")) for a in dart_abis] if aot else [],
+            obfuscation_map = [":%s_bundle_%s_obfuscation_map" % (name, a.replace("-", "_")) for a in dart_abis] if aot else [],
+            visibility = visibility,
+            **t
+        )
+        rdf_output_group(name = name + "_flutter_assets", src = first_bundle, group = "flutter_assets", **t)
         trees = {":" + name + "_flutter_assets": "assets/flutter_assets"}
 
         # The payload is the first ABI's, but its native-assets manifest lists that build's target only
@@ -1451,37 +2356,110 @@ def android_model_app(
         files = {}
 
         # The application's assets, without what a debug build adds (the kernel and snapshots, below).
-        rdf_output_group(name = name + "_app_flutter_assets", src = ":" + first, group = "app_flutter_assets")
+        rdf_output_group(name = name + "_app_flutter_assets", src = first_bundle, group = "app_flutter_assets", **t)
         if len(dart_abis) > 1:
-            assets = [":" + name + "_app_flutter_assets"]
-            for abi in dart_abis[1:]:
-                rdf_output_group(name = "%s_app_flutter_assets_%s" % (name, abi.replace("-", "_")), src = ":%s_bundle_%s" % (name, abi.replace("-", "_")), group = "app_flutter_assets")
-                assets.append(":%s_app_flutter_assets_%s" % (name, abi.replace("-", "_")))
-            rdf_native_assets(name = name + "_native_assets_manifest", assets = assets, tool = hub + "tool_once")
+            if narrow_debug:
+                assets = []
+                for abi in dart_abis:
+                    ident = abi.replace("-", "_")
+                    group_target = "%s_app_flutter_assets_%s" % (name, ident)
+                    rdf_output_group(name = group_target, src = ":%s_bundle_%s" % (name, ident), group = "app_flutter_assets", **t)
+                    assets.append(_select_abi_target("%s_app_flutter_assets_sel_%s" % (name, ident), abi, ":" + group_target, empty_target, native.alias, tags = tags))
+            else:
+                assets = [":" + name + "_app_flutter_assets"]
+                for abi in dart_abis[1:]:
+                    rdf_output_group(name = "%s_app_flutter_assets_%s" % (name, abi.replace("-", "_")), src = ":%s_bundle_%s" % (name, abi.replace("-", "_")), group = "app_flutter_assets", **t)
+                    assets.append(":%s_app_flutter_assets_%s" % (name, abi.replace("-", "_")))
+            rdf_native_assets(name = name + "_native_assets_manifest", assets = assets, tool = hub + "tool", **t)
             files = {":" + name + "_native_assets_manifest": "assets/flutter_assets/NativeAssetsManifest.json"}
-        rdf_zip_part(name = name + "_dart", trees = trees, files = files, release = not debuggable, tool = hub + "tool")
+        rdf_zip_part(name = name + "_dart", trees = trees, files = files, release = not debuggable, tool = hub + "tool", **t)
         dart_zip = [":" + name + "_dart"]
-        if debuggable:
-            for g in ("kernel_blob", "vm_snapshot", "isolate_snapshot"):
-                rdf_output_group(name = "%s_debug_%s" % (name, g), src = ":" + first, group = "debug_" + g)
+        if not aot:
+            for g in ("kernel_blob", "seed_kernel", "vm_snapshot", "isolate_snapshot"):
+                rdf_output_group(name = "%s_debug_%s" % (name, g), src = first_bundle, group = "debug_" + g, optional = g == "seed_kernel", **t)
             dart_files = files
             dart_payload = True
 
     # The native libraries of the projects Gradle builds (gradle_fallback), from their AARs.
     fallback_jni = [q for q, _ in rt_projects if model["projects"][q].get("gradle_fallback")]
+    gradle_native_dir_of = {}
     if fallback_jni:
         for abi in gradle_abis:
             part = "%s_gradle_native_dir_%s" % (name, abi.replace("-", "_"))
             rdf_native_dir(
                 name = part,
                 srcs = [label_of(q, qv) + "_jni_" + abi.replace("-", "_") for q, qv in rt_projects if q in fallback_jni],
+                origins = ["Gradle project %s (gradle_fallback)" % q for q, _ in rt_projects if q in fallback_jni],
                 abi = abi,
                 strip = hub + "llvm_strip",
-                tool = hub + "tool_once",
-                **symbols
+                tool = hub + "tool",
+                **(symbols | t)
             )
             native_dir_parts.append(":" + part)
+            gradle_native_dir_of[abi] = [":" + part]
             symbol_parts.append(part)
+            symbol_parts_by_abi.setdefault(abi, []).append(part)
+
+    # Debug ABI narrowing: select only the active ABIs' native library and code-asset targets so
+    # unselected ABIs never enter the configured action graph.
+    debug_allowed_abis = abis or (_DART_ABIS if application else _ANDROID_ABIS)
+    selected_native_all = []
+    selected_dirs_all = []
+    if narrow_debug:
+        if abis:
+            for abi in abis:
+                ident = abi.replace("-", "_")
+                abi_libs = native_of.get(abi, []) + dart_native_of.get(abi, [])
+                if abi_libs:
+                    selected_native_all.append(_select_abi_target(name + "_sel_native_" + ident, abi, _wrap_group(name + "_all_native_" + ident, abi_libs, rdf_native_part_group, tags = tags), empty_target, native.alias, tags = tags))
+                abi_dirs = dart_native_dir_of.get(abi, []) + gradle_native_dir_of.get(abi, [])
+                if abi_dirs:
+                    selected_dirs_all.append(_select_abi_target(name + "_sel_dirs_" + ident, abi, _wrap_group(name + "_all_dirs_" + ident, abi_dirs, rdf_native_part_group, tags = tags), empty_target, native.alias, tags = tags))
+        else:
+            all_dart_libs = [lib for a in dart_abis for lib in dart_native_of.get(a, [])]
+            unfiltered_libs = native_of.get("", []) + all_dart_libs
+            if unfiltered_libs:
+                native.alias(
+                    name = name + "_sel_native_unfiltered",
+                    actual = select({
+                        _ANDROID_ABI_ANY: empty_target,
+                        "//conditions:default": _wrap_group(name + "_all_native_unfiltered", unfiltered_libs, rdf_native_part_group, tags = tags),
+                    }),
+                    **t
+                )
+                selected_native_all.append(":" + name + "_sel_native_unfiltered")
+            if native_dir_parts:
+                native.alias(
+                    name = name + "_sel_dirs_unfiltered",
+                    actual = select({
+                        _ANDROID_ABI_ANY: empty_target,
+                        "//conditions:default": _wrap_group(name + "_all_dirs_unfiltered", native_dir_parts, rdf_native_part_group, tags = tags),
+                    }),
+                    **t
+                )
+                selected_dirs_all.append(":" + name + "_sel_dirs_unfiltered")
+            for abi in _ANDROID_ABIS:
+                ident = abi.replace("-", "_")
+                abi_libs = native_of.get(abi, []) + dart_native_of.get(abi, [])
+                if abi_libs:
+                    selected_native_all.append(_select_abi_when_explicit(name + "_sel_native_" + ident, abi, _wrap_group(name + "_all_native_" + ident, abi_libs, rdf_native_part_group, tags = tags), empty_target, native.alias, tags = tags))
+                abi_dirs = dart_native_dir_of.get(abi, []) + gradle_native_dir_of.get(abi, [])
+                if abi_dirs:
+                    selected_dirs_all.append(_select_abi_when_explicit(name + "_sel_dirs_" + ident, abi, _wrap_group(name + "_all_dirs_" + ident, abi_dirs, rdf_native_part_group, tags = tags), empty_target, native.alias, tags = tags))
+
+    # The 16 KB page check of every native library the app packages: one message for all of them.
+    validations = [":" + name + "_pin_check"]
+    if page_size_check != "off":
+        rdf_page_size_check(
+            name = name + "_page_size_check",
+            natives = (selected_native_all + selected_dirs_all) if narrow_debug else (native_parts + native_dir_parts),
+            zips = {p: "%s (an AAR of this build)" % str(native.package_relative_label(aar)).replace("@@//", "//", 1) for p, aar in zip(aar_parts, aars)},
+            jni_excludes = packaging["jni_excludes"],
+            level = page_size_check,
+            tool = hub + "tool",
+            **t
+        )
+        validations.append(":" + name + "_page_size_check")
 
     # Assets of the app, its library projects and the AARs.
     asset_srcs = [":" + name + "_project_assets"]
@@ -1497,13 +2475,14 @@ def android_model_app(
             asset_srcs.append(hub + artifact_target(e[1]) + "_assets")
             if "aar/assets" not in asset_roots:
                 asset_roots.append("aar/assets")
-    rdf_zip_part(name = name + "_assets", srcs = asset_srcs, roots = asset_roots, trees = asset_trees, release = not debuggable, tool = hub + "tool")
+    rdf_zip_part(name = name + "_assets", srcs = asset_srcs, roots = asset_roots, trees = asset_trees, release = not debuggable, tool = hub + "tool", **t)
 
     # The marker file AGP puts in every APK.
     write_file(
         name = name + "_app_metadata",
         out = name + "_gen/app-metadata.properties",
         content = ["appMetadataVersion=1.1", "androidGradlePluginVersion=" + model["tools"]["agp"], ""],
+        **t
     )
 
     # Signing. A debug build, and a release whose signing configuration is the debug one (what the
@@ -1515,6 +2494,10 @@ def android_model_app(
     def flag(n):
         return "" if signing.get(n) == None else str(bool(signing[n])).lower()
 
+    if sign_here and debug_key == None:
+        debug_key = _pinned_debug_key(name, signing, info, hub, r, visibility, t)
+    key_kwargs = {"debug_key": debug_key} if sign_here and debug_key != None else {}
+
     common = dict(
         min_sdk = min_sdk,
         dex_store = dex_store,
@@ -1524,45 +2507,88 @@ def android_model_app(
         merges = packaging["merges"],
         jni_excludes = packaging["jni_excludes"],
         jni_pick_firsts = packaging["jni_pick_firsts"],
-        validations = [":" + name + "_pin_check"],
+        validations = validations,
         release = not debuggable,
         signing = "debug" if sign_here else "none",
         v1_signing = flag("v1"),
         v2_signing = flag("v2"),
         v3_signing = flag("v3"),
         tool = hub + "tool",
+        **(key_kwargs | t)
     )
     metadata = {":" + name + "_app_metadata": "META-INF/com/android/build/gradle/app-metadata.properties"}
     stored = {}
     if profiles:
-        rdf_art_profile(name = name + "_art_profile", profiles = final_profiles, dex = dex + desugared, tool = hub + "tool_once")
-        rdf_output_group(name = name + "_art_prof", src = ":" + name + "_art_profile", group = "prof")
-        rdf_output_group(name = name + "_art_profm", src = ":" + name + "_art_profile", group = "profm")
+        rdf_art_profile(name = name + "_art_profile", profiles = final_profiles, dex = dex + desugared + global_synthetics, tool = hub + "tool", **t)
+        rdf_output_group(name = name + "_art_prof", src = ":" + name + "_art_profile", group = "prof", **t)
+        rdf_output_group(name = name + "_art_profm", src = ":" + name + "_art_profile", group = "profm", **t)
 
         # Read by the installer through a file descriptor, so never compressed.
         stored = {":" + name + "_art_prof": "assets/dexopt/baseline.prof", ":" + name + "_art_profm": "assets/dexopt/baseline.profm"}
 
     # 1. The whole app as one APK, as `flutter build apk` gives; with `split_per_abi`, one per ABI.
     for o in outputs:
-        native_libs = []
-        for abi in o.abis or [""]:
-            native_libs += native_of.get(abi, [])
+        if narrow_debug and not o.suffix:
+            native_libs = selected_native_all
+            out_dir_parts = selected_dirs_all
+            out_debug_attrs = dict(check_debug_abis = True, debug_allowed_abis = debug_allowed_abis)
+        elif narrow_debug:
+            out_abi = o.abis[0]
+            native_libs = native_of.get(out_abi, []) + dart_native_of.get(out_abi, [])
+            out_dir_parts = dart_native_dir_of.get(out_abi, []) + gradle_native_dir_of.get(out_abi, [])
+            out_debug_attrs = dict(check_debug_abis = True, debug_allowed_abis = o.abis)
+        else:
+            native_libs = []
+            for abi in o.abis or [""]:
+                native_libs += native_of.get(abi, [])
+            out_dir_parts = native_dir_parts
+            out_debug_attrs = {}
+        apk_extra = {}
+        if dart_payload and sign_here:
+            seed_apk = name + "_apk" + o.suffix + "_seed"
+            rdf_apk(
+                name = seed_apk,
+                entries = metadata,
+                stored_entries = stored,
+                stored_files = dart_files,
+                stored_trees = {":" + name + "_app_flutter_assets": "assets/flutter_assets"},
+                stored_overlays = {
+                    ":" + name + "_debug_seed_kernel": "assets/flutter_assets/kernel_blob.bin",
+                    ":" + name + "_debug_vm_snapshot": "assets/flutter_assets/vm_snapshot_data",
+                    ":" + name + "_debug_isolate_snapshot": "assets/flutter_assets/isolate_snapshot_data",
+                },
+                resources = [res_of[o.suffix]],
+                dex = dex + desugared + global_synthetics,
+                native_libs = native_libs,
+                zips = [":" + name + "_assets"] + aar_parts + out_dir_parts,
+                abis = o.abis,
+                **(common | java_resources | out_debug_attrs | t)
+            )
+            apk_extra["seed_apk"] = ":" + seed_apk
+            apk_extra["seed_kernel"] = ":" + name + "_debug_seed_kernel"
         rdf_apk(
             name = name + "_apk" + o.suffix,
             application_id = v["application_id"],
             entries = metadata,
             stored_entries = stored,
             resources = [res_of[o.suffix]],
-            dex = dex + desugared,
+            dex = dex + desugared + global_synthetics,
             native_libs = native_libs,
-            zips = dart_zip + [":" + name + "_assets"] + aar_parts + native_dir_parts,
+            zips = dart_zip + [":" + name + "_assets"] + aar_parts + out_dir_parts,
             abis = o.abis,
             visibility = visibility,
-            **(common | java_resources)
+            **(common | java_resources | apk_extra | out_debug_attrs | t)
         )
-    all_native = []
-    for abi in abis or [""]:
-        all_native += native_of.get(abi, [])
+    if narrow_debug:
+        all_native = selected_native_all
+        bundle_dir_parts = selected_dirs_all
+        bundle_debug_attrs = dict(check_debug_abis = True, debug_allowed_abis = debug_allowed_abis)
+    else:
+        all_native = []
+        for abi in abis or [""]:
+            all_native += native_of.get(abi, [])
+        bundle_dir_parts = native_dir_parts
+        bundle_debug_attrs = {}
 
     # 1b. The app bundle, as `flutter build appbundle` gives: `name_bundle`. Its resources are in the
     #     proto format: the ones R8 shrank, or the linked ones.
@@ -1578,8 +2604,10 @@ def android_model_app(
             target_sdk_version = str(v["target_sdk"]),
             proto = True,
             aapt2 = hub + "aapt2",
+            **t
         )
         bundle_res = ":" + name + "_res_proto"
+    bundle_res = _crashlytics_patch(v, bundle_res, ":" + name + "_mapping", hub, t, r)
     bundle_metadata = {":" + name + "_app_metadata": "com.android.tools.build.gradle/app-metadata.properties"}
     if minified:
         bundle_metadata[":" + name + "_mapping"] = "com.android.tools.build.obfuscation/proguard.map"
@@ -1597,24 +2625,52 @@ def android_model_app(
             library_dependencies = ["%d=%s" % (d[0], ",".join([str(i) for i in d[1]])) for d in report["library_dependencies"]],
             module_dependencies = [str(i) for i in report["module_dependencies"]],
             repositories = ["%s=%s" % (r[0], r[1]) for r in report["repositories"]],
-            tool = hub + "tool_once",
+            tool = hub + "tool",
         )
         bundle_metadata[":" + name + "_dependencies"] = "com.android.tools.build.libraries/dependencies.pb"
     bundle_symbols = []
     if symbols:
-        for part in symbol_parts:
-            rdf_output_group(name = part + "_symbols", src = ":" + part, group = "symbols")
-            bundle_symbols.append(":" + part + "_symbols")
+        if narrow_debug:
+            if not abis:
+                unfiltered_syms = []
+                for part in symbol_parts:
+                    rdf_output_group(name = part + "_symbols", src = ":" + part, group = "symbols", **t)
+                    unfiltered_syms.append(":" + part + "_symbols")
+                if unfiltered_syms:
+                    native.alias(
+                        name = name + "_sel_symbols_unfiltered",
+                        actual = select({
+                            _ANDROID_ABI_ANY: empty_target,
+                            "//conditions:default": _wrap_group(name + "_all_symbols_unfiltered", unfiltered_syms, native.filegroup, tags = tags),
+                        }),
+                        **t
+                    )
+                    bundle_symbols.append(":" + name + "_sel_symbols_unfiltered")
+            for abi in symbol_parts_by_abi:
+                ident = abi.replace("-", "_")
+                abi_syms = []
+                for part in symbol_parts_by_abi[abi]:
+                    sym_target = part + "_symbols"
+                    if not native.existing_rule(sym_target):
+                        rdf_output_group(name = sym_target, src = ":" + part, group = "symbols", **t)
+                    abi_syms.append(":" + sym_target)
+                if abi_syms:
+                    selector = _select_abi_target if abis else _select_abi_when_explicit
+                    bundle_symbols.append(selector(name + "_sel_symbols_" + ident, abi, _wrap_group(name + "_all_symbols_" + ident, abi_syms, native.filegroup, tags = tags), empty_target, native.alias, tags = tags))
+        else:
+            for part in symbol_parts:
+                rdf_output_group(name = part + "_symbols", src = ":" + part, group = "symbols", **t)
+                bundle_symbols.append(":" + part + "_symbols")
     rdf_bundle(
         name = name + "_bundle",
         symbols = bundle_symbols,
         resources = bundle_res,
         root_entries = metadata,
         metadata = bundle_metadata,
-        dex = dex + desugared,
+        dex = dex + desugared + global_synthetics,
         native_libs = all_native,
         native_compress = bool(legacy_jni),
-        zips = dart_zip + [":" + name + "_assets"] + aar_parts + native_dir_parts,
+        zips = dart_zip + [":" + name + "_assets"] + aar_parts + bundle_dir_parts,
         no_splits = [d for d, key in (("ABI", "abi_split"), ("SCREEN_DENSITY", "density_split"), ("LANGUAGE", "language_split")) if bundle_options.get(key) == False],
         store_archive = bundle_options.get("store_archive") != False,
         uncompressed_globs = bundle_options.get("uncompressed_globs") or [],
@@ -1625,17 +2681,17 @@ def android_model_app(
         jni_excludes = packaging["jni_excludes"],
         jni_pick_firsts = packaging["jni_pick_firsts"],
         signing = "debug" if sign_here else "none",
-        validations = [":" + name + "_pin_check"],
-        tool = hub + "tool_once",
+        validations = validations,
+        tool = hub + "tool",
         visibility = visibility,
-        **java_resources
+        **(java_resources | key_kwargs | bundle_debug_attrs | t)
     )
 
     install = ["--split", "base=$(rootpath :%s_apk)" % name]
     install_data = [":" + name + "_apk"]
     if not debuggable:
         # R8 works on the whole program, so a release build has no per-project splits.
-        native.filegroup(name = name, srcs = [":" + name + "_apk"], visibility = visibility)
+        native.filegroup(name = name, srcs = [":" + name + "_apk"], visibility = visibility, **t)
     else:
         # 2. The same app as split APKs: what an edit changes is its own small file.
         #    base: manifest, resources, R classes, Maven code, native libraries, assets
@@ -1644,7 +2700,12 @@ def android_model_app(
         #    dart: flutter_assets
         # For the splits the R classes and the global synthetics go with the base; each project's
         # archive is packaged as the first step left it.
-        rdf_dex_merge(name = name + "_dex_base", archives = [r_dex], globals = ext + libs + [app_dex, r_dex], **merge)
+        rdf_dex_merge(
+            name = name + "_dex_base",
+            archives = [r_dex],
+            globals = [] if use_global_synthetics else ext + libs + [app_dex, r_dex],
+            **merge
+        )
 
         # A project Gradle builds can have no code at all (a plugin with only native libraries), and
         # its split would then claim code (`hasCode`) that it lacks, which Android refuses to install.
@@ -1655,13 +2716,13 @@ def android_model_app(
             name = name + "_base",
             entries = metadata,
             resources = [":" + name + "_res"],
-            dex = [":" + name + "_dex_base", ":" + name + "_dex_ext"] + desugared + [label_of(q, qv) + "_dex_" + config for q, qv in fallback],
+            dex = [":" + name + "_dex_base", ":" + name + "_dex_ext"] + desugared + [label_of(q, qv) + "_dex_" + config for q, qv in fallback] + global_synthetics,
             native_libs = all_native,
-            zips = [":" + name + "_assets"] + aar_parts + native_dir_parts,
+            zips = [":" + name + "_assets"] + aar_parts + bundle_dir_parts,
             abis = abis,
             java_resource_jars = ext_jars,
             java_resource_deps = [label_of(q, qv) for q, qv in fallback],
-            **common
+            **(common | bundle_debug_attrs | t)
         )
         splits = [":" + name + "_base"]
         parts = {"app": dict(dex = [app_dex], java_resource_deps = [":" + name + "_project"])}
@@ -1685,35 +2746,46 @@ def android_model_app(
             parts["dart"] = dart_kwargs
         for split, kwargs in parts.items():
             sn = "%s_split_%s" % (name, split)
-            write_file(
+            rdf_version_text(
                 name = sn + "_manifest",
                 out = sn + "_gen/AndroidManifest.xml",
+                version = version,
+                tool = hub + "tool",
                 content = [
-                    '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="%s" split="%s" android:versionCode="%s">' % (v["application_id"], split, version_code or 1),
+                    '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="%s" split="%s" android:versionCode="@VERSION_CODE@">' % (v["application_id"], split),
                     '  <application android:hasCode="%s"/>' % ("true" if "dex" in kwargs else "false"),
                     "</manifest>",
                     "",
                 ],
+                **t
             )
-            rdf_aapt2_link(name = sn + "_res", manifest = ":" + sn + "_manifest", android_jar = sdk_jar, aapt2 = hub + "aapt2")
+            rdf_aapt2_link(name = sn + "_res", manifest = ":" + sn + "_manifest", android_jar = sdk_jar, aapt2 = hub + "aapt2", **t)
             if "dex" in kwargs:
-                rdf_dex_archive(name = sn + "_dex", srcs = kwargs.pop("dex"))
+                rdf_dex_archive(name = sn + "_dex", srcs = kwargs.pop("dex"), **t)
                 kwargs["dex"] = [":" + sn + "_dex"]
-            rdf_apk(name = sn, resources = [":" + sn + "_res"], **(kwargs | common))
+            split_extra = (bundle_debug_attrs | {"filter_apk_abis": False}) if (narrow_debug and split == "dart") else {}
+            rdf_apk(name = sn, resources = [":" + sn + "_res"], **(kwargs | common | split_extra | t))
             splits.append(":" + sn)
-        native.filegroup(name = name, srcs = splits, visibility = visibility)
+        native.filegroup(name = name, srcs = splits, visibility = visibility, **t)
         install = ["--split", "base=$(rootpath :%s_base)" % name] + [arg for split in parts for arg in ["--split", "%s=$(rootpath :%s_split_%s)" % (split, name, split)]]
         install_data = splits
 
     if sign_here:
         # `bazel run :<name>_install`: sends the APKs that changed to the device and starts the app.
         java_binary(
-            name = name + "_install",
+            name = name + "_install_raw",
             main_class = "rules_flutter.android.Install",
             runtime_deps = [Label("//flutter/private/android_model/tools:install_lib")],
+            tags = ["manual"],
+            visibility = ["//visibility:private"],
+        )
+        rdf_android_tool(
+            name = name + "_install",
+            binary = ":" + name + "_install_raw",
             data = install_data,
             args = ["--package", v["application_id"]] + install,
             visibility = visibility,
+            **t
         )
     else:
         # `bazel run :<name>_sign`: signs the APKs with the user's key, outside the build. The key
@@ -1726,22 +2798,74 @@ def android_model_app(
         apk_args = []
         for o in outputs:
             apk_args += ["--apk", "%s=$(rootpath :%s_apk%s)" % ("app%s-%s.apk" % (("-" + o.abis[0]) if o.suffix else "", _dashed(v)), name, o.suffix)]
-        java_binary(
-            name = name + "_sign",
-            main_class = "rules_flutter.android.Sign",
-            runtime_deps = [hub + "tool_lib"],
+        _add_sign_target(
+            tool_name = name + "_sign",
+            hub = hub,
             data = [":" + name + "_apk" + o.suffix for o in outputs],
-            jvm_flags = [_sign_property(sign_args + apk_args)],
+            sign_args = sign_args + apk_args,
             visibility = visibility,
+            common_attrs = t,
         )
 
         # `bazel run :<name>_bundle_sign`: the same for the app bundle.
-        java_binary(
-            name = name + "_bundle_sign",
-            main_class = "rules_flutter.android.Sign",
-            runtime_deps = [hub + "tool_lib"],
+        _add_sign_target(
+            tool_name = name + "_bundle_sign",
+            hub = hub,
             data = [":" + name + "_bundle"],
-            jvm_flags = [_sign_property(sign_args + ["--bundle", "%s/app-%s.aab=$(rootpath :%s_bundle)" % (_camel(v), _dashed(v), name)])],
+            sign_args = sign_args + ["--bundle", "%s/app-%s.aab=$(rootpath :%s_bundle)" % (_camel(v), _dashed(v), name)],
             visibility = visibility,
+            common_attrs = t,
+        )
+
+    if bool(v.get("crashlytics")) and mode == "release":
+        symbols_srcs = []
+        if application:
+            rdf_output_group(
+                name = name + "_crashlytics_symbols",
+                src = ":" + name + "_symbols",
+                group = "debug_info",
+                **t
+            )
+            symbols_srcs = [":" + name + "_crashlytics_symbols"]
+        config_name = name + "_crashlytics_upload_config"
+        rdf_crashlytics_upload_config(
+            name = config_name,
+            app_id = ((v.get("res_values") or {}).get("google_app_id") or {}).get("value") or "",
+            mapping = (":" + name + "_mapping") if _crashlytics_patched(v) else None,
+            resource_file = (":" + name + "_crashlytics_id") if _crashlytics_patched(v) else None,
+            symbols = symbols_srcs,
+            **t
+        )
+
+        # `bazel run :<name>_crashlytics_upload`: uploads R8's mapping file and Dart `.symbols` to
+        # Firebase Crashlytics, outside the build. Keep `data` on `rdf_android_tool` (not `_raw`) so
+        # the manifest, R8 mapping, and `.symbols` stay in the caller's configuration without
+        # rebuilding under the JDK 17+ tool transition.
+        upload_raw_name = name + "_crashlytics_upload_raw"
+        pkg = native.package_name()
+        java_binary(
+            name = upload_raw_name,
+            main_class = "rules_flutter.android.CrashlyticsUpload",
+            runtime_deps = [Label("//flutter/private/android_model/tools:crashlytics_upload_lib")],
+            jvm_flags = [
+                "-Drules_flutter.crashlytics_upload=" + ((pkg + "/" if pkg else "") + config_name + ".json"),
+            ],
+            tags = ["manual"],
+            visibility = ["//visibility:private"],
+        )
+        rdf_android_tool(
+            name = name + "_crashlytics_upload",
+            binary = ":" + upload_raw_name,
+            data = [":" + config_name],
+            args = ["--config", "$(rlocationpath :%s)" % config_name],
+            visibility = visibility,
+            **t
         )
     return struct(apk = ":" + name + "_apk", application_id = v["application_id"])
+
+internal_for_test = _internal
+rules_for_test = _rules
+select_abi_target_for_test = _select_abi_target
+select_abi_when_explicit_for_test = _select_abi_when_explicit
+select_first_bundle_for_test = _select_first_bundle
+wrap_group_for_test = _wrap_group

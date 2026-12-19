@@ -99,6 +99,64 @@ def analysis_mnemonic(base, source_count):
     """
     return base + "Big" if source_count >= BIG_ANALYSIS_MIN_SOURCES else base
 
+def analysis_worker_arguments(launch, dart_sdk_info, mnemonic):
+    """Returns leading startup arguments for `DartAnalyze*` and `DartAnalyzerSummary*` workers.
+
+    Args:
+      launch: Struct returned by `aot_tool_launch`.
+      dart_sdk_info: The `DartSdkInfo` executing the worker.
+      mnemonic: Action mnemonic from `analysis_mnemonic`.
+
+    Returns:
+      A list of leading startup arguments before the per-request params file.
+    """
+    is_big = mnemonic.endswith("Big")
+    heap_mb = 3072 if is_big else 1536
+    vm_flags = ["--old_gen_heap_size=%d" % heap_mb] if launch.executable != dart_sdk_info.dart else []
+    return vm_flags + launch.prefix
+
+def analysis_worker_env(dart_sdk_info, beside, mnemonic):
+    """Returns action environment variables for `DartAnalyze*` and `DartAnalyzerSummary*` workers.
+
+    Passes the per-pool RSS budget via `RULES_DART_ANALYSIS_MAX_RSS_MB` rather
+    than CLI startup flags so older prebuilt `analyzer_summary` binaries ignore it.
+
+    Args:
+      dart_sdk_info: The `DartSdkInfo` executing the worker.
+      beside: An output `File` whose directory anchors `writable_home_env`.
+      mnemonic: Action mnemonic from `analysis_mnemonic`.
+
+    Returns:
+      A fresh dict merging `writable_home_env` with `RULES_DART_ANALYSIS_MAX_RSS_MB`.
+    """
+    is_big = mnemonic.endswith("Big")
+    base = writable_home_env(dart_sdk_info.dart, beside)
+    return dict(
+        base,
+        RULES_DART_ANALYSIS_MAX_RSS_MB = "2560" if is_big else "1536",
+    )
+
+def analysis_execution_requirements(mnemonic):
+    """Returns execution requirements for `DartAnalyze*` and `DartAnalyzerSummary*` actions.
+
+    Small `DartAnalyzerSummary` actions share the `DartAnalyze` persistent
+    worker pool via `worker-key-mnemonic`, keeping `DartAnalyzerSummaryBig` and
+    `DartAnalyzeBig` in separate pools.
+
+    Args:
+      mnemonic: Action mnemonic from `analysis_mnemonic`.
+
+    Returns:
+      An execution-requirements dict for `ctx.actions.run`.
+    """
+    requirements = {
+        "supports-workers": "1",
+        "requires-worker-protocol": "proto",
+    }
+    if mnemonic == "DartAnalyzerSummary":
+        requirements["worker-key-mnemonic"] = "DartAnalyze"
+    return requirements
+
 def _major_minor(version):
     """Returns `(major, minor)` of an SDK version such as `3.13.5`, or None.
 
@@ -496,8 +554,8 @@ analyzer_sdk_summary = rule(
     implementation = _analyzer_sdk_summary_impl,
     attrs = {
         "_tool": attr.label(
-            doc = "Executable summarizing the SDK's own libraries into the summary every summary-mode action reads. Defaults to `//dart/private/tools:analyzer_summary`.",
-            default = "//dart/private/tools:analyzer_summary",
+            doc = "Executable summarizing the SDK's own libraries into the summary every summary-mode action reads. Defaults to `@rules_dart_tools//:analyzer_summary`.",
+            default = Label("@rules_dart_tools//:analyzer_summary"),
             executable = True,
             cfg = "exec",
         ),
@@ -1153,30 +1211,32 @@ def _summary_run_action(ctx, info, own_records, action, closure):
         args.add("--own-root", "%s\t%s" % (own_name, own_root))
     args.add_all(info.transitive_packages, map_each = _package_record_arg, before_each = "--package-record")
     args.add_all(summary_inputs, before_each = "--summary")
+    mnemonic = analysis_mnemonic("DartAnalyzerSummary", len(action.srcs))
     ctx.actions.run(
         executable = launch.executable,
-        arguments = launch.prefix + [args],
+        arguments = analysis_worker_arguments(launch, dart_sdk_info, mnemonic) + [args],
         inputs = depset(
             direct = launch.inputs + [sdk_summary] +
                      action.srcs + action.uncovered_inputs,
-            transitive = [dart_sdk_info.analyze_files, dart_sdk_info.runtime_files, summary_inputs],
+            # `analyzer_summary` resolves SDK libraries from `sdk_summary` alone, so
+            # its AOT launch needs no SDK `lib/` sources or VM runtime files; a
+            # custom non-AOT tool launched via `dart` still receives them through
+            # `launch.sdk_inputs` and `launch.runtime_files`.
+            transitive = [launch.sdk_inputs, summary_inputs],
         ),
         tools = depset(
             direct = launch.inputs,
-            transitive = [dart_sdk_info.runtime_files],
+            transitive = [launch.runtime_files],
         ),
         outputs = [summary, digest, unused_inputs, action.stage],
         unused_inputs_list = unused_inputs,
-        mnemonic = analysis_mnemonic("DartAnalyzerSummary", len(action.srcs)),
+        mnemonic = mnemonic,
         progress_message = "Summarizing Dart library %{label}",
-        env = writable_home_env(dart_sdk_info.dart, summary),
+        env = analysis_worker_env(dart_sdk_info, summary, mnemonic),
         # Singleplex: the analyzer worker serves one request at a time, keeps process-wide
         # state (registered lint rules, context-collection counters) and splits its summary
         # cache budget across the singleplex pool, so it cannot answer concurrent requests.
-        execution_requirements = {
-            "supports-workers": "1",
-            "requires-worker-protocol": "proto",
-        },
+        execution_requirements = analysis_execution_requirements(mnemonic),
         toolchain = _TOOLCHAIN,
     )
     return DartAnalyzerSummaryInfo(

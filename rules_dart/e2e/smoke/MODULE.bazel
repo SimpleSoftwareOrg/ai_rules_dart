@@ -20,4 +20,13 @@ pub.package(
     sha256 = "0bd5eb8d6be76aa0d71e70cbdae6cac8f784f761170568e3c2214a6948c7f6d3",
     version = "11.0.0",
 )
-use_repo(pub, "pub_deps", "very_good_analysis")
+
+# pub.dev serves this archive with NUL bytes past its gzip stream, which
+# Bazel's extractor refuses unless the fetch trims them first. It depends on
+# Flutter, so the workspace only fetches it (`padded_archive_test`).
+pub.package(
+    name = "nested",
+    sha256 = "03bac4c528c64c95c722ec99280375a6f2fc708eec17c7b3f07253b626cd2a20",
+    version = "1.0.0",
+)
+use_repo(pub, "nested", "pub_deps", "very_good_analysis")

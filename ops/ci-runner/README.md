@@ -1,4 +1,4 @@
-# Xeon CI runners for Mivr/ai_rules_dart (CI-12, CI-13, CI-16)
+# Xeon CI runners for SimpleSoftwareOrg/ai_rules_dart (CI-12, CI-13, CI-16)
 
 Ephemeral GitHub Actions runners on the two Xeon hosts (`10.42.0.244`, `10.42.0.72`), a firewall that keeps them off
 the home network, and the nightly warm-up of the NativeLink remote cache (the endpoint is `install.sh --cache`; today the
@@ -44,7 +44,7 @@ self-hosted runner: read-only except on pushes to main; never on fork PRs; none 
     cache container `aird-ci-cache`; the hosts are then installed with `install.sh --cache 10.42.0.1:47093` (required, no default).
 2. Check: `docker images 'aird-ci-runner'`, `systemctl cat aird-runner@.service`, `sudo ./firewall.sh check` after
    `systemctl start aird-ci-firewall`.
-3. `install.sh --start`, then `gh api repos/Mivr/ai_rules_dart/actions/runners --jq '.runners[].name'` lists the
+3. `install.sh --start`, then `gh api repos/SimpleSoftwareOrg/ai_rules_dart/actions/runners --jq '.runners[].name'` lists the
    idle `aird-<host>-<n>-...` runners.
 4. Owner settings from SECURITY.md (read-only token for PRs, approval for outside contributors), then the
    kill switches below.

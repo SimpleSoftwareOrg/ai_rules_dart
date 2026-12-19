@@ -1,3 +1,11 @@
 load(":kernel_mount_test.bzl", "kernel_mount_test_suite")
 
 kernel_mount_test_suite(name = "kernel_mount")
+
+exports_files(
+    [
+        "BUILD.bazel",
+        "kernel_mount_test.bzl",
+    ],
+    visibility = ["//flutter/tests:__pkg__"],
+)

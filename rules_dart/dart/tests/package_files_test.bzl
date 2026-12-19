@@ -14,7 +14,7 @@ load("//dart/private:dart_library.bzl", "DartPackageMemberInfo")
 
 # This suite asserts the generated BUILD shape through the public re-export,
 # which is what rules_flutter consumes; it never reaches into pub/private.
-load("//dart/pub:pub_lock_package.bzl", "make_dart_library_build_content")
+load("//dart/pub/internal:pub_lock_package.bzl", "make_dart_library_build_content")
 load("//dart/tests:small_suite.bzl", "small_unittest_suite")
 
 visibility(["//dart/..."])

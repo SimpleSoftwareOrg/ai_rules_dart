@@ -172,7 +172,6 @@ class Fixture {
     Map<String, String> extra = const {},
   }) => {
     ...Platform.environment,
-    ...extra,
     'BUILD_WORKSPACE_DIRECTORY': root.path,
     'SWIFTPM_PIN_SWIFT': swift
         ? p.join(root.path, 'bin/swift')
@@ -183,6 +182,7 @@ class Fixture {
     'STUB_DATA': testdata(),
     'STUB_CHECKOUTS': checkouts,
     'STUB_APP': app,
+    ...extra,
   };
 
   /// Runs the tool with `--app app` and [args]; returns the exit code and what it printed.

@@ -1,0 +1,1 @@
+# Nested options below `pkg_a/lib`; governs only files under `pkg_a/lib/sub/`.

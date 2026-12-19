@@ -33,9 +33,10 @@ _KINDS = {
     "MetallibCompile": 1,
 }
 
-# The values every Apple action of rules_apple has, the same on every machine: its tool and `PATH`.
-_SYSTEM_VALUES = ["/usr/bin/xcrun", "/bin:/usr/bin:/usr/local/bin"]
-_ENV_KEYS = ["PATH", "SWIFT_DETERMINISTIC_HASHING", "XCODE_VERSION_OVERRIDE", "DEVELOPER_DIR", "SDKROOT"]
+# The values every Apple action of rules_apple has, the same on every machine: its tool and strict `PATH`
+# (Bazel 9 uses `/bin:/usr/bin:/usr/local/bin`; Bazel 10 adds `/sbin:/usr/sbin` and `LC_CTYPE`).
+_SYSTEM_VALUES = ["/usr/bin/xcrun", "/bin:/usr/bin:/usr/local/bin", "/bin:/usr/bin:/sbin:/usr/sbin"]
+_ENV_KEYS = ["PATH", "LC_CTYPE", "SWIFT_DETERMINISTIC_HASHING", "XCODE_VERSION_OVERRIDE", "DEVELOPER_DIR", "SDKROOT"]
 
 def _config_settings():
     """Config settings that analyse an iOS target off macOS."""

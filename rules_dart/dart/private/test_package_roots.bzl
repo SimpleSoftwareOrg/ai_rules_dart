@@ -34,7 +34,8 @@ def write_package_roots(ctx, packages):
     lines.set_param_file_format("multiline")
 
     # The records are no Files, so there is nothing to expand; saying so keeps
-    # analysis from scanning a record depset for directories.
-    lines.add_all(packages, map_each = _root_line, expand_directories = False)
+    # analysis from scanning a record depset for directories. `uniquify` drops
+    # a stated package's own record when `deps` carries the same one.
+    lines.add_all(packages, map_each = _root_line, expand_directories = False, uniquify = True)
     ctx.actions.write(output = roots, content = lines)
     return roots

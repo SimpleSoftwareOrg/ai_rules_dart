@@ -7,8 +7,11 @@ flutter_application, flutter_android_bundle, and flutter_ios_application.
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_dart//dart:providers.bzl", "DartInfo")
-load("@rules_dart//dart:utils.bzl", "collect_transitive_srcs", "derive_lib_root", "hook_errors", _COPY_TO_DIRECTORY_TOOLCHAINS = "COPY_TO_DIRECTORY_TOOLCHAINS")
-load("//flutter:providers.bzl", "FlutterNativeLibraryInfo", _resolve_exec_dart = "resolve_exec_dart", _resolve_exec_dart_vm = "resolve_exec_dart_vm", _resolve_flutter_sdk_info = "resolve_flutter_sdk_info")
+load("@rules_dart//dart:utils.bzl", "collect_transitive_srcs", "derive_lib_root")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/internal:utils.bzl", "hook_errors", _COPY_TO_DIRECTORY_TOOLCHAINS = "COPY_TO_DIRECTORY_TOOLCHAINS")
+load("//flutter:providers.bzl", _resolve_exec_dart = "resolve_exec_dart", _resolve_exec_dart_vm = "resolve_exec_dart_vm", _resolve_flutter_sdk_info = "resolve_flutter_sdk_info")
 load("//flutter/private:app_entrypoint.bzl", "AGENT_DIR", "APP_SCHEME", "agent_layout_path", "app_scheme_location", "compile_kernel_package_config", "resolve_kernel_entrypoint", "synthesize_app_package")
 load(
     "//flutter/private:flutter_compile.bzl",
@@ -27,17 +30,17 @@ load(
     _EXTRA_DART_DEFINES_ATTR = "EXTRA_DART_DEFINES_ATTR",
     _collect_define_flagfiles = "collect_define_flagfiles",
     _merge_dart_defines = "merge_dart_defines",
+    _sdk_dart_defines = "sdk_dart_defines",
 )
 load("//flutter/private:flutter_info.bzl", "collect_flutter_plugin_deps", "flutter_info_forward_aspect")
 load(
     "//flutter/private:flutter_kernel_module.bzl",
     "compile_flutter_modular_app_kernel",
     "flutter_closure_packages",
-    "flutter_closure_twins",
+    "flutter_closure_tracked",
     "flutter_module_tools",
     "module_deps_of",
 )
-load("//flutter/private:native_sources.bzl", "native_sources_aspect")
 load("//flutter/private:plugin_registrant.bzl", "generate_dart_plugin_registrant")
 load("//flutter/private:validation.bzl", _detect_target_platform = "detect_target_platform")
 
@@ -52,6 +55,14 @@ DEFINES_FILES_APPLICATION_ATTRS = _DEFINES_FILES_APPLICATION_ATTRS
 EXTRA_DART_DEFINES_ATTR = _EXTRA_DART_DEFINES_ATTR
 collect_define_flagfiles = _collect_define_flagfiles
 merge_dart_defines = _merge_dart_defines
+sdk_dart_defines = _sdk_dart_defines
+
+IntegrationBootstrapInfo = provider(
+    doc = "Sources already owned by an integration test's deps (such as `app_srcs` owned by a `flutter_library` or attached `_l10n` outputs) excluded from modular entry compilation.",
+    fields = {
+        "excluded_srcs": "Dict mapping workspace-relative `short_path` to `True` for files in `srcs` or `app_srcs` already owned by `deps`.",
+    },
+)
 
 def check_hook_errors(label, deps, records = None):
     """Returns the error for a closure reaching a package whose build hook cannot run.
@@ -84,12 +95,12 @@ def check_hook_errors(label, deps, records = None):
 # the JSON to the runner, which injects them as the root group's metadata.
 LIBRARY_TAGS_TOOL_ATTR = attr.label(
     doc = "Build-time tool that extracts the test entrypoint's `@Tags` into JSON for the runner.",
-    default = Label("//flutter/private/tools:extract_library_tags"),
+    default = Label("@rules_flutter_tools//:extract_library_tags"),
     executable = True,
     cfg = "exec",
 )
 
-def extract_library_tags_action(ctx, main_file):
+def extract_library_tags_action(ctx, main_file, output_name = None):
     """Extract the entrypoint's `@Tags` into a JSON file for the test runner.
 
     Only the entrypoint file is read. An imported file's own `@Tags` stays
@@ -101,12 +112,14 @@ def extract_library_tags_action(ctx, main_file):
         ctx: Rule context. Must declare `_library_tags_tool`
             (`LIBRARY_TAGS_TOOL_ATTR`).
         main_file: The test entrypoint source `File`.
+        output_name: Optional declared filename for the JSON output; defaults
+            to `<target>.library_tags.json`.
 
     Returns:
         The `{"tags": [...]}` JSON `File`, to ship in runfiles and name from
         `FLUTTER_TEST_LIBRARY_TAGS`.
     """
-    output = ctx.actions.declare_file(ctx.label.name + ".library_tags.json")
+    output = ctx.actions.declare_file(output_name or (ctx.label.name + ".library_tags.json"))
     ctx.actions.run(
         executable = ctx.executable._library_tags_tool,
         arguments = [main_file.path, output.path],
@@ -134,35 +147,6 @@ def collect_native_libs(native_deps):
         # lint-allow: depset-flatten a `native_deps` target's own output files, not a Dart closure
         libs.extend([f for f in dep[DefaultInfo].files.to_list() if f.extension in ("so", "dylib", "dll")])
     return libs
-
-def collect_binding_contracts(native_deps):
-    """Pair each `native_deps` entry's libraries with its declared binding contract.
-
-    Only a `flutter_native_library` wrapper declares one. A bare shared library
-    contributes a pair with an empty contract rather than being left out: "this
-    library has nothing describing its bindings" is the state the dev tool has to
-    be able to name, and a library missing from the map would read as a library
-    that is not bundled.
-
-    Args:
-        native_deps: The `native_deps` targets, wrapped or bare.
-
-    Returns:
-        List of `struct(library = File, contract = tuple[File])`, one per shared
-        library.
-    """
-    pairs = []
-    for dep in native_deps:
-        if FlutterNativeLibraryInfo in dep:
-            # lint-allow: depset-flatten one `flutter_native_library`'s own contract files, not a Dart closure
-            contract = tuple(dep[FlutterNativeLibraryInfo].binding_contract.to_list())
-
-            # lint-allow: depset-flatten one `flutter_native_library`'s own libraries, not a Dart closure
-            for lib in dep[FlutterNativeLibraryInfo].libraries.to_list():
-                pairs.append(struct(library = lib, contract = contract))
-        else:
-            pairs.extend([struct(library = f, contract = ()) for f in collect_native_libs([dep])])
-    return pairs
 
 def _kernel_source_inputs(ctx):
     """Collect the kernel compile's sources and synthesize the app package.
@@ -258,15 +242,41 @@ def _kernel_registrant(ctx, target_platform, constant):
     registrant_location = app_scheme_location(registrant) if registrant else None
     return struct(registrant = registrant, location = registrant_location)
 
-def _kernel_compile_flags(ctx, track_widget_creation, mode, aot):
+_AOT_TARGET_OS = ("android", "ios", "linux", "macos", "windows")
+_DELETE_TOSTRING_PACKAGE_URIS = ("dart:ui", "package:flutter")
+
+def aot_kernel_frontend_flags(mode, aot, target_platform = None):
+    """Frontend server flags specific to AOT kernel compiles.
+
+    Args:
+        mode: Build mode ("debug", "profile", or "release").
+        aot: Whether the compile runs in AOT mode.
+        target_platform: Optional target platform string (e.g. "android",
+            "ios", "linux", "macos", "windows"), or None.
+
+    Returns:
+        List of extra `frontend_server` flags for this AOT compile.
+    """
+    flags = []
+    if not aot:
+        return flags
+    if target_platform in _AOT_TARGET_OS:
+        flags.extend(["--target-os", target_platform])
+    if mode in ("profile", "release"):
+        for uri in _DELETE_TOSTRING_PACKAGE_URIS:
+            flags.append("--delete-tostring-package-uri=" + uri)
+    return flags
+
+def _kernel_compile_flags(ctx, flutter_sdk_info, track_widget_creation, mode, aot, target_platform = None, version_defines = None):
     """Merge frontend flags and defines for a kernel compile."""
 
     # Collect extra frontend_server flags from build flag attrs.
     extra_frontend_flags = ["--track-widget-creation"] if track_widget_creation else []
+    extra_frontend_flags.extend(aot_kernel_frontend_flags(mode, aot, target_platform))
 
     # Merge defines with mode-specific Dart VM flags.
     user_defines = merge_dart_defines(ctx)
-    all_defines = list(user_defines)
+    all_defines = list(user_defines) + _sdk_dart_defines(flutter_sdk_info)
 
     # Only `flutter_application` declares `dart_defines`; every other rule that
     # shares this helper compiles exactly as it did before. The file is carried
@@ -274,6 +284,10 @@ def _kernel_compile_flags(ctx, track_widget_creation, mode, aot):
     # the `-D`s, which win) and declare it as an input without reading it at
     # analysis. The modular compile reads it through `entry_dart_env`.
     define_flagfiles = [f for f in [entry_dart_env(ctx).flagfile] if f != None] if hasattr(ctx.attr, "dart_defines") else []
+
+    # The app's `FLUTTER_BUILD_NAME` and `FLUTTER_BUILD_NUMBER` (`make_kernel_inputs`), after its own file.
+    if version_defines != None:
+        define_flagfiles = define_flagfiles + [version_defines]
     mode_defines = ["dart.vm.profile=true"] if mode == "profile" else ["dart.vm.product=true"] if aot else []
     all_defines.extend(mode_defines)
 
@@ -310,7 +324,8 @@ def make_kernel_inputs(
         track_widget_creation = False,
         assets_dir = None,
         recorded_uses = None,
-        native_assets = []):
+        native_assets = [],
+        version_defines = None):
     """What else feeds the kernel compile besides sources and target.
 
     Args:
@@ -333,10 +348,13 @@ def make_kernel_inputs(
         native_assets: The resolved native asset list the manifest was
             written from; a debug entry module embeds the manifest when it
             is non-empty.
+        version_defines: Optional File of the app's `FLUTTER_BUILD_NAME`
+            and `FLUTTER_BUILD_NUMBER` defines (`app_version_outputs`), which
+            every compile of the app reads, after the target's own.
 
     Returns:
         A struct with `native_assets_manifest`, `track_widget_creation`,
-        `assets_dir`, `recorded_uses` and `native_assets`.
+        `assets_dir`, `recorded_uses`, `native_assets` and `version_defines`.
     """
     return struct(
         native_assets_manifest = native_assets_manifest,
@@ -344,31 +362,39 @@ def make_kernel_inputs(
         assets_dir = assets_dir,
         recorded_uses = recorded_uses,
         native_assets = native_assets,
+        version_defines = version_defines,
     )
 
 _CONSTANT_REGISTRANT_URI = "%s:///%s/plugin_registrant.dart" % (APP_SCHEME, AGENT_DIR)
 
-def _debug_module_shape(ctx, constant, reg, flags, twins):
+def debug_module_shape(ctx, constant, reg, flags, flutter_tracked):
     """Fails when a debug Flutter program's own shape cannot ride the entry module.
 
     The registrant compiles into the entry module under its constant URI, and the SDK `flutter`
-    module it replaces is the closure's registrant twin.
+    module reads that URI from `-Dflutter.dart_plugin_registrant=...`.
     Every frontend flag but `--track-widget-creation` has no module configuration, and that one
-    must match the twin's.
+    must match the closure's `flutter` module.
+
+    Args:
+        ctx: The rule context.
+        constant: Whether the registrant is staged at the constant debug layout.
+        reg: Struct with `registrant` and `location` fields.
+        flags: Struct with `extra_frontend` field.
+        flutter_tracked: `None` or `bool` from `flutter_closure_tracked`.
     """
     reasons = []
     if reg.registrant:
         if not constant:
             reasons.append("its plugin registrant is not staged at the constant debug layout")
-        elif not twins:
-            reasons.append("its closure has no registrant twin of the SDK `flutter` module, which the plugin registrant needs: put `flutter` (or a library depending on it) under `deps`")
+        elif flutter_tracked == None:
+            reasons.append("its closure has no SDK `flutter` module, which the plugin registrant needs: put `flutter` (or a library depending on it) under `deps`")
         elif not (reg.location and reg.location.uri == _CONSTANT_REGISTRANT_URI):
             reasons.append("its plugin registrant is not at %s" % _CONSTANT_REGISTRANT_URI)
-    tracked = ["--track-widget-creation"] if twins and twins[0].tracked else []
+    tracked = ["--track-widget-creation"] if flutter_tracked else []
     other = [f for f in flags.extra_frontend if f != "--track-widget-creation"]
     if other:
         reasons.append("frontend flag(s) %s cannot be given to a kernel module compile" % ", ".join(other))
-    elif twins and flags.extra_frontend != tracked:
+    elif flutter_tracked != None and flags.extra_frontend != tracked:
         reasons.append("`track_widget_creation` is %s, and its closure's modules were compiled with it %s" % (
             "on" if flags.extra_frontend else "off",
             "on" if tracked else "off",
@@ -428,7 +454,7 @@ def _compile_full_kernel(ctx, flutter_sdk_info, st, reg, flags, plan):
 # the whole-program compile names it with `--source`.
 _REGISTRANT_LOOKUP_LIBRARY = "package:flutter/src/dart_plugin_registrant.dart"
 
-def _registrant_lookup_anchor(ctx):
+def registrant_lookup_anchor(ctx):
     """A library that imports `_REGISTRANT_LOOKUP_LIBRARY`, for the modular entry module.
 
     The link keeps only the kernels the entry's imports reach, so without this
@@ -455,11 +481,13 @@ def _run_kernel_compile(ctx, flutter_sdk_info, st, constant, reg, flags, plan):
     # to build it. AOT (profile, release, `aot = True`) compiles the whole program.
     if plan.aot:
         return _compile_full_kernel(ctx, flutter_sdk_info, st, reg, flags, plan)
-    twins = flutter_closure_twins(ctx)
-    _debug_module_shape(ctx, constant, reg, flags, twins)
-    own_files = [ctx.file.main] + [f for f in ctx.files.srcs if f != ctx.file.main]
+    flutter_tracked = flutter_closure_tracked(ctx)
+    debug_module_shape(ctx, constant, reg, flags, flutter_tracked)
+    excluded = ctx.attr.main[IntegrationBootstrapInfo].excluded_srcs if ctx.attr.main != None and IntegrationBootstrapInfo in ctx.attr.main else {}
+    extra_own = [f for f in ctx.files.srcs if f != ctx.file.main and f.short_path not in excluded]
+    own_files = [ctx.file.main] + extra_own
     modular_tools = flutter_module_tools(ctx, flutter_sdk_info, own_files, st.packages, closure = st.closure)
-    files = [reg.registrant, _registrant_lookup_anchor(ctx)] if reg.registrant else []
+    files = [reg.registrant, registrant_lookup_anchor(ctx)] if reg.registrant else []
     compile_flutter_modular_app_kernel(
         ctx,
         modular_tools,
@@ -467,9 +495,13 @@ def _run_kernel_compile(ctx, flutter_sdk_info, st, constant, reg, flags, plan):
         st.packages,
         plan.kernel_dill,
         plan.platform_dill,
-        struct(files = files, twins = twins, flags = flags.extra_frontend) if files else None,
+        struct(files = files, flags = flags.extra_frontend) if files else None,
         native_assets = plan.native_assets_manifest if plan.native_assets else None,
-        fixes_up_flavour = fixes_up_flavour(ctx),
+        # The version defines are the app's environment too: `package:flutter`'s `appBuildName` reads them, so
+        # the app fixes its modules up for them (whether or not it shares them across flavours).
+        fixes_up_flavour = fixes_up_flavour(ctx) or plan.version_defines != None,
+        version_defines = plan.version_defines,
+        extra_srcs = extra_own,
     )
 
     # An application still publishes its package config; a kernel target has none to give.
@@ -509,7 +541,7 @@ def flutter_compile_kernel(ctx, flutter_sdk_info, target, inputs):
     # A JIT debug kernel stages its registrant at the constant debug layout.
     constant = (not aot) and mode == "debug"
     reg = _kernel_registrant(ctx, target.target_platform, constant)
-    flags = _kernel_compile_flags(ctx, inputs.track_widget_creation, mode, aot)
+    flags = _kernel_compile_flags(ctx, flutter_sdk_info, inputs.track_widget_creation, mode, aot, target.target_platform, inputs.version_defines)
 
     kernel_dill = ctx.actions.declare_file(ctx.label.name + ".dill")
     config_file = _run_kernel_compile(
@@ -530,6 +562,7 @@ def flutter_compile_kernel(ctx, flutter_sdk_info, target, inputs):
             native_assets = inputs.native_assets,
             recorded_uses = inputs.recorded_uses,
             assets_dir = inputs.assets_dir,
+            version_defines = inputs.version_defines,
             kernel_dill = kernel_dill,
             platform_dill = platform_dill,
         ),
@@ -750,6 +783,10 @@ PLATFORM_CONSTRAINT_ATTRS = {
         doc = "x86_64 CPU constraint value, matched against the target platform alongside the OS.",
         default = "@platforms//cpu:x86_64",
     ),
+    "_armv7_constraint": attr.label(
+        doc = "ARMv7 CPU constraint value, matched against the target platform alongside the OS.",
+        default = "@platforms//cpu:armv7",
+    ),
 }
 
 # Target compatibility constraint for targets that only run on a host OS
@@ -810,13 +847,13 @@ def flutter_build_mode(ctx):
 KERNEL_COMPILE_ATTRS = {
     "_kernel_filter_tool": attr.label(
         doc = "Guard tool that runs the kernel compile only after its sources pass the declared-inputs check.",
-        default = Label("//flutter/private/tools:kernel_filter"),
+        default = Label("@rules_flutter_tools//:kernel_filter"),
         executable = True,
         cfg = "exec",
     ),
     "_web_guard_tool": attr.label(
         doc = "Guard tool that runs the web compile confined to its staged sources.",
-        default = Label("//flutter/private/tools:web_guard"),
+        default = Label("@rules_flutter_tools//:web_guard"),
         executable = True,
         cfg = "exec",
     ),
@@ -893,14 +930,13 @@ FLUTTER_APPLICATION_ATTRS = KERNEL_COMPILE_ATTRS | {
     ),
     "native_deps": attr.label_list(
         doc = "cc_library targets providing shared libraries for dart:ffi.",
-        aspects = [native_sources_aspect],
     ),
     "obfuscate": attr.bool(
         doc = "If True, obfuscate Dart symbols in the AOT output. Pair with split_debug_info to produce a symbol map for deobfuscation.",
         default = False,
     ),
     "split_debug_info": attr.bool(
-        doc = "If True, extract debug info from the AOT output into a separate file. Produces a .symbols output alongside the AOT binary.",
+        doc = "If True, extract debug info from the AOT output into a separate file. Produces a <name>.<platform>-<arch>.symbols output alongside the AOT binary.",
         default = False,
     ),
     "extra_gen_snapshot_options": attr.string_list(
@@ -913,7 +949,7 @@ FLUTTER_APPLICATION_ATTRS = KERNEL_COMPILE_ATTRS | {
         default = True,
     ),
     "link_hook_assets": attr.string_list(
-        doc = "Data assets the packages' link hooks emit, each " +
+        doc = "Experimental. Data assets the packages' link hooks emit, each " +
               "`package:<package>/<name>`. In a release or profile build " +
               "the compiler records the uses of `@RecordUse` classes " +
               "(`--recorded-uses`), each listed package's `hook/link.dart` " +
@@ -930,9 +966,12 @@ FLUTTER_APPLICATION_ATTRS = KERNEL_COMPILE_ATTRS | {
               "Requires all IconData instances to be const. Only applies to release builds.",
         default = True,
     ),
-    "min_os_version": attr.string(
+    "minimum_os_version": attr.string(
         doc = "Minimum OS deployment target for Apple platforms (iOS/macOS). " +
               "Passed to gen_snapshot as --macho-min-os-version. " +
               "Platform-specific bundle rules set appropriate defaults.",
+    ),
+    "min_os_version": attr.string(
+        doc = "Deprecated. Use `minimum_os_version` instead; removed in 2.0.0.",
     ),
 }

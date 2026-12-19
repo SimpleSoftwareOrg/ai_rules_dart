@@ -2,19 +2,83 @@ schema: mivr-e2e-spec/1
 commands:
   - name: test
     run: bazel test --test_output=errors //...
-    min_tests_executed: 42
+    min_tests_executed: 46
+  - name: root_dbg_build
+    run: bazel build -c dbg //:gen
+  - name: root_opt_build
+    run: bazel build -c opt //:gen
+  - name: root_noop_no_rerun
+    run: bazel build -c opt --subcommands //:gen
+    expect:
+      output_not_contains:
+        - "Running build_runner builders for //:gen"
+  - name: root_git_and_clutter_no_rerun
+    run: bazel build -c opt --subcommands //:gen
+    write_files:
+      .git/HEAD: "ref: refs/heads/main\n"
+      .git/refs/heads/main: "1111111111111111111111111111111111111111\n"
+      node_modules/pkg/index.js: "module.exports = {};\n"
+      .fvm/fvm_config.json: "{}\n"
+      ios/Pods/Manifest.lock: "PODS: []\n"
+      macos/Pods/Manifest.lock: "PODS: []\n"
+      android/.gradle/build.bin: "stub\n"
+    expect:
+      output_not_contains:
+        - "Running build_runner builders for //:gen"
+  - name: root_git_commit_edit_no_rerun
+    run: bazel build -c opt --subcommands //:gen
+    write_files:
+      .git/refs/heads/main: "2222222222222222222222222222222222222222\n"
+      .git/objects/ab/cdef0123456789: "blob\n"
+    expect:
+      output_not_contains:
+        - "Running build_runner builders for //:gen"
+  - name: root_query_srcs
+    run: bazel query 'labels(srcs, //:gen)'
+    expect:
+      output_contains:
+        - "//:lib/root_model.dart"
+      output_not_contains:
+        - "bazel-"
+        - ".git/"
+        - "node_modules"
+        - ".fvm"
+        - "ios/Pods"
+        - "macos/Pods"
+        - "android/.gradle"
+  - name: root_query_build
+    run: bazel query --output=build //:gen
+    expect:
+      output_not_contains:
+        - "bazel-"
+        - ".git/"
+        - "node_modules"
+        - ".fvm"
+        - "ios/Pods"
+        - "macos/Pods"
+        - "android/.gradle"
+  - name: subpackage_query_srcs
+    run: bazel query 'labels(srcs, //pkgs/json_ser:gen)'
+    expect:
+      output_contains:
+        - "//pkgs/json_ser:lib/src/user.dart"
+        - "//pkgs/json_ser:lib/src/address.dart"
   - name: old_build_runner
     run: bazel build //errors/old:gen
     expect:
       non_zero: true
       output_contains:
-        - "has build_runner 2.16.0; `dart_build_runner` supports build_runner 2.16.1 and later."
+        - "has build_runner 2.4.13; `dart_build_runner` supports build_runner 2.15.1 and later."
+        - "build_resolvers 2.4.2, build_runner_core 7.3.2, dart_style 2.3.6, json_serializable 6.8.0, source_gen 1.5.0, source_helper 1.3.5"
+        - "dart pub outdated build_runner analyzer"
   - name: old_build_runner_sdk_summary
     run: bazel build //errors/old:summary
     expect:
       non_zero: true
       output_contains:
-        - "has build_runner 2.16.0; `dart_build_runner` supports build_runner 2.16.1 and later."
+        - "has build_runner 2.4.13; `dart_build_runner` supports build_runner 2.15.1 and later."
+        - "build_resolvers 2.4.2, build_runner_core 7.3.2, dart_style 2.3.6, json_serializable 6.8.0, source_gen 1.5.0, source_helper 1.3.5"
+        - "dart pub outdated build_runner analyzer"
   - name: no_build_runner
     run: bazel build //errors/none:gen
     expect:
@@ -26,7 +90,7 @@ commands:
     expect:
       non_zero: true
       output_contains:
-        - "No builder wrote `lib/plain.g.dart` of package errors_missing; `build_runner build` writes no file there either."
+        - "No builder wrote `lib/plain.g.dart` of package errors_missing."
         - "in `outs` because a `part`, `import` or `export` of the package names it"
   - name: undeclared_glob
     run: bazel build //errors/glob:gen
@@ -34,3 +98,136 @@ commands:
       non_zero: true
       output_contains:
         - "which matches `lib/src/service.injectable.json` (generated from `lib/src/service.dart`), and `lib/src/service.dart` is not an input of this target."
+  - name: checked_in_library_no_builder_deps
+    run: bazel query 'deps(//pkgs/checked_in:checked_in_pkg)'
+    expect:
+      output_not_contains:
+        - "//pkgs/checked_in:gen"
+  - name: checked_in_library_no_builder_actions
+    run: bazel aquery 'mnemonic("DartBuildRunner", //pkgs/checked_in:checked_in_pkg)'
+    expect:
+      output_not_contains:
+        - "DartBuildRunner"
+  - name: checked_in_build_gen_before_edit
+    run: bazel build //pkgs/checked_in:gen
+  - name: checked_in_committed_edit_no_builder_rerun
+    run: bazel build --subcommands //pkgs/checked_in:gen
+    write_files:
+      pkgs/checked_in/lib/model.g.dart: "// stale committed copy\n"
+    expect:
+      output_not_contains:
+        - "Running build_runner builders for //pkgs/checked_in:gen"
+  - name: checked_in_stale_check_fails
+    run: bazel test --test_output=errors //pkgs/checked_in:gen.check
+    expect:
+      non_zero: true
+      output_contains:
+        - "Out-of-date checked-in file: pkgs/checked_in/lib/model.g.dart"
+        - "bazel run //pkgs/checked_in:gen.update"
+  - name: checked_in_update_fixes_stale
+    run: bazel run //pkgs/checked_in:gen.update
+  - name: checked_in_check_passes_after_update
+    run: bazel test --test_output=errors //pkgs/checked_in:gen.check //pkgs/checked_in:model_test
+    min_tests_executed: 2
+  - name: checked_in_missing_file_fails_check
+    run: bazel test --test_output=errors //pkgs/checked_in:gen.check
+    write_files:
+      pkgs/checked_in/lib/src/extra.dart: |
+        import 'package:json_annotation/json_annotation.dart';
+
+        part 'extra.g.dart';
+
+        @JsonSerializable()
+        class ExtraModel {
+          ExtraModel({required this.count});
+
+          factory ExtraModel.fromJson(Map<String, dynamic> json) =>
+              _$ExtraModelFromJson(json);
+
+          final int count;
+
+          Map<String, dynamic> toJson() => _$ExtraModelToJson(this);
+        }
+    replace_in_files:
+      pkgs/checked_in/BUILD.bazel:
+        - find: 'OUTS = ["lib/model.g.dart"]'
+          replace: 'OUTS = ["lib/model.g.dart", "lib/src/extra.g.dart"]'
+    expect:
+      non_zero: true
+      output_contains:
+        - "Missing checked-in file: pkgs/checked_in/lib/src/extra.g.dart"
+        - "bazel run //pkgs/checked_in:gen.update"
+  - name: checked_in_update_creates_missing_nested_file
+    run: bazel run //pkgs/checked_in:gen.update
+  - name: checked_in_check_passes_after_creating_missing
+    run: bazel test --test_output=errors //pkgs/checked_in:gen.check //pkgs/checked_in:model_test
+    min_tests_executed: 2
+  - name: checked_in_update_reports_stale_file_without_deleting
+    run: bazel run //pkgs/checked_in:gen.update
+    write_files:
+      pkgs/checked_in/lib/stale_old.g.dart: "// orphaned generated file\n"
+    expect:
+      output_contains:
+        - "pkgs/checked_in/lib/stale_old.g.dart"
+        - "not deleted"
+  - name: default_mode_root_update
+    run: bazel run //:gen.update
+    expect:
+      output_contains:
+        - "Updated lib/root_model.g.dart"
+  - name: default_runner_is_jit_kernel
+    run: bazel aquery --output=text @pub_deps//build_runner:runner
+    expect:
+      output_contains:
+        - "runner.dill"
+  - name: aot_runner_opt_in_aquery
+    run: bazel aquery --output=text @own_analysis//build_runner:runner
+    replace_in_files:
+      MODULE.bazel:
+        - find: '    name = "own_analysis",'
+          replace: "    name = \"own_analysis\",\n    build_runner_aot = True,"
+    expect:
+      output_contains:
+        - "runner.aot"
+      output_not_contains:
+        - "DartLinkCheck"
+  - name: aot_runner_opt_in_worker_test
+    run: bazel test --test_output=errors //worker:kept_state_own_analysis_test
+    min_tests_executed: 1
+  - name: unused_dep_file_seed
+    run: bazel build //pkgs/transitive_model:gen
+    write_files:
+      pkgs/transitive_core/lib/unused_helper.dart: "int unusedHelperValue = 1;\n"
+  - name: unused_dep_file_edit_no_rerun
+    run: bazel build --subcommands //pkgs/transitive_model:gen
+    write_files:
+      pkgs/transitive_core/lib/unused_helper.dart: "int unusedHelperValue = 2;\n"
+    expect:
+      output_not_contains:
+        - "Running build_runner builders for //pkgs/transitive_model:gen"
+  - name: dep_outlines_seed_body_fn
+    run: bazel build --@rules_dart//dart:build_runner_dep_outlines=true //pkgs/transitive_model:gen
+    replace_in_files:
+      pkgs/transitive_core/lib/core.dart:
+        - find: "mixin Titled {"
+          replace: "String helperLabel(int n) => 'v1 $n';\n\nmixin Titled {"
+  - name: dep_outlines_body_edit_no_rerun
+    run: bazel build --@rules_dart//dart:build_runner_dep_outlines=true --subcommands //pkgs/transitive_model:gen
+    replace_in_files:
+      pkgs/transitive_core/lib/core.dart:
+        - find: "String helperLabel(int n) => 'v1 $n';"
+          replace: "String helperLabel(int n) {\n  return 'v2 much longer body $n';\n}"
+    expect:
+      output_contains:
+        - "Outlining Dart dependency //pkgs/transitive_core:transitive_core"
+      output_not_contains:
+        - "Running build_runner builders for //pkgs/transitive_model:gen"
+  - name: dep_outlines_signature_edit_reruns
+    run: bazel build --@rules_dart//dart:build_runner_dep_outlines=true --subcommands //pkgs/transitive_model:gen
+    replace_in_files:
+      pkgs/transitive_core/lib/core.dart:
+        - find: "  String title = '';"
+          replace: "  String title = '';\n  String subtitle = '';"
+    expect:
+      output_contains:
+        - "Running build_runner builders for //pkgs/transitive_model:gen"

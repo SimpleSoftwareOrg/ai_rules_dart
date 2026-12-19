@@ -12,11 +12,16 @@ load(
 )
 load(
     "@rules_dart//dart:utils.bzl",
-    "MODULAR_KERNEL_TOOLCHAINS",
     "collect_packages",
     "collect_transitive_srcs",
     "derive_lib_root",
     "runfiles_path",
+)
+
+# buildifier: disable=bzl-visibility
+load(
+    "@rules_dart//dart/internal:utils.bzl",
+    "MODULAR_KERNEL_TOOLCHAINS",
 )
 load(
     "//flutter/private:app_entrypoint.bzl",
@@ -31,6 +36,7 @@ load(
     "FLUTTER_DEPS_DOC",
     "merge_dart_defines",
     "resolve_flutter_sdk_info",
+    "sdk_dart_defines",
 )
 load("//flutter/private:flutter_bundle.bzl", write_web_bundle = "flutter_web_bundle")
 load("//flutter/private:flutter_info.bzl", "flutter_info_forward_aspect")
@@ -49,6 +55,7 @@ load(
 load(
     "//flutter/private:flutter_integration_test_ios.bzl",
     "exposes_package",
+    "integration_test_suite_path",
     "resolve_main_and_srcs",
 )
 load(
@@ -98,7 +105,7 @@ def _web_integration_test_setup(ctx):
         ctx: The rule context of the rule implementation that calls this helper.
 
     Returns:
-        A struct with `main_file`, `extra_srcs`, `renderer`, `sdk`,
+        A struct with `entry_files`, `extra_srcs`, `renderer`, `sdk`,
         `user_defines`, `mode`, `is_debug`, `package_name`, `lib_root`,
         `srcs` and `package_config`.
     """
@@ -116,13 +123,13 @@ def _web_integration_test_setup(ctx):
             "package:flutter_test. Add `@<hub>//:flutter_test` to deps."
         ).format(name = ctx.label.name))
 
-    main_file, extra_srcs = resolve_main_and_srcs(ctx)
+    entry_files, extra_srcs = resolve_main_and_srcs(ctx)
 
     renderer = web_renderer(ctx.attr.compiler, ctx.attr.renderer)
     validate_web_compiler_renderer(ctx.attr.compiler, renderer)
 
     flutter_sdk_info = resolve_flutter_sdk_info(ctx)
-    user_defines = merge_dart_defines(ctx)
+    user_defines = merge_dart_defines(ctx) + sdk_dart_defines(flutter_sdk_info)
     mode = web_build_mode(ctx)
 
     package_name = ctx.attr.package_name or ctx.label.name
@@ -141,16 +148,16 @@ def _web_integration_test_setup(ctx):
     )
 
     return struct(
+        entry_files = entry_files,
         extra_srcs = extra_srcs,
         is_debug = mode == "debug",
         lib_root = lib_root,
-        main_file = main_file,
         mode = mode,
         package_config = records_package_config(ctx, packages),
         package_name = package_name,
         renderer = renderer,
         sdk = flutter_sdk_info,
-        srcs = all_srcs + [main_file],
+        srcs = all_srcs + list(entry_files),
         user_defines = user_defines,
     )
 
@@ -167,20 +174,26 @@ def _web_integration_test_bootstrap(ctx, setup):
     bootstrap = ctx.actions.declare_file(ctx.label.name + "_bootstrap.dart")
     bootstrap_rel = app_scheme_rel_path(bootstrap)
     bootstrap_depth = len(bootstrap_rel.split("/")) - 1
-    test_import = resolve_wrapper_main_import(
-        setup.package_name,
-        setup.lib_root,
-        setup.main_file.short_path,
-        app_scheme_rel_path(setup.main_file),
-        bootstrap_depth,
-    )
+    test_entries = [
+        struct(
+            import_uri = resolve_wrapper_main_import(
+                setup.package_name,
+                setup.lib_root,
+                f.short_path,
+                app_scheme_rel_path(f),
+                bootstrap_depth,
+            ),
+            name = f.short_path,
+        )
+        for f in setup.entry_files
+    ]
     has_integration_test = exposes_package(ctx.attr.deps, ["integration_test"])
     ctx.actions.expand_template(
         template = ctx.file._bootstrap_template,
         output = bootstrap,
         substitutions = make_web_integration_bootstrap_content(
-            test_import = test_import,
             has_integration_test = has_integration_test,
+            test_entries = test_entries,
         ),
     )
 
@@ -195,7 +208,7 @@ def _web_integration_test_bootstrap(ctx, setup):
         registrant.basename if registrant else None,
     )
     ctx.actions.write(wrapper, wrapper_content)
-    extra_wrapper_srcs = [setup.main_file, bootstrap, wrapper]
+    extra_wrapper_srcs = list(setup.entry_files) + [bootstrap, wrapper]
     if registrant:
         extra_wrapper_srcs.append(registrant)
     return struct(
@@ -329,16 +342,16 @@ def _web_integration_test_run(ctx, setup, output_dir):
         "FLUTTER_INTEGRATION_TEST_BROWSER": runfiles_path(ctx.file._chrome_headless_shell, workspace_name),
         "FLUTTER_INTEGRATION_TEST_FONTCONFIG": runfiles_path(ctx.file._chrome_fontconfig, workspace_name),
         "FLUTTER_INTEGRATION_TEST_ROBOTO_FONT": runfiles_path(ctx.file._roboto_font, workspace_name),
-        "FLUTTER_INTEGRATION_TEST_PATH": setup.main_file.short_path,
+        "FLUTTER_INTEGRATION_TEST_PATH": integration_test_suite_path(ctx, setup.entry_files),
         "FLUTTER_INTEGRATION_TEST_DECLARED_ENV": json.encode(ctx.attr.env),
     }
-    library_tags = integration_test_env(ctx, env, setup.main_file)
+    tag_files = integration_test_env(ctx, env, setup.entry_files)
     return integration_test_providers(
         ctx,
         struct(
+            entry_files = setup.entry_files,
             extra_srcs = setup.extra_srcs,
             lib_root = setup.lib_root,
-            main_file = setup.main_file,
             package_name = setup.package_name,
         ),
         struct(
@@ -349,9 +362,8 @@ def _web_integration_test_run(ctx, setup, output_dir):
                 ctx.file._chrome_headless_shell,
                 ctx.file._chrome_fontconfig,
                 ctx.file._roboto_font,
-                library_tags,
                 # lint-allow: depset-flatten a runtime repository's own files, not a Dart closure
-            ] + ctx.attr._chrome_all_files.files.to_list(),
+            ] + tag_files + ctx.attr._chrome_all_files.files.to_list(),
         ),
     )
 

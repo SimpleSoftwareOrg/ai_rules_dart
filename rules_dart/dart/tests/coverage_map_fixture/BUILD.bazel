@@ -14,12 +14,19 @@ genrule(
     cmd = "echo 'int generated() => 1;' > $@",
 )
 
+genrule(
+    name = "generate_ignored",
+    outs = ["lib/generated_ignored.dart"],
+    cmd = "printf '// coverage:ignore-file\\nint generatedIgnored() => 4;\\n' > $@",
+)
+
 dart_library(
     name = "generated_lib",
     package_name = "coverage_map_fixture",
     srcs = [
         "lib/plain.dart",
         ":generate",
+        ":generate_ignored",
     ],
 )
 

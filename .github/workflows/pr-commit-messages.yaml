@@ -1,6 +1,8 @@
 # Checks the commits of a pull request against the commit policy in AGENTS.md (conventional
-# subject, `Changelog:` trailer rules) before it merges, and that none adds a large file
-# (.github/large_blobs.sh); a required check of main. The push
+# subject, `Changelog:` trailer rules) before it merges, that none adds a large file
+# (.github/large_blobs.sh), that each breaking one has an entry in docs/upgrading.md
+# (.github/upgrade_entry.sh), and that no public API line goes away since the last release
+# without a breaking mark (docs/api_release_check.py); a required check of main. The push
 # checks (dart-commit-messages.yaml, flutter-commit-messages.yaml) stay as the record on main.
 name: PR commit messages
 on:
@@ -23,12 +25,12 @@ jobs:
     # Not ubuntu-latest: GitHub serves the labels' queues side by side, and behind the heavy jobs there
     # this required check of 80 seconds waited 11 to 21 minutes (2026-12-12).
     runs-on: ubuntu-22.04
-    concurrency:
-      # The commit message checks, which every pull request starts, take one slot of their own: never one that a job of
-      # a release gate's runs takes (runner_slots.py, outside_problems).
-      # One of three slots, by the pull request's number (else the run's); the first is the push checks' own.
-      group: ${{ format('rb-misc-commits{0}', (endsWith(format('{0}', github.event.pull_request.number || github.run_number), '1') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '4') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '7')) && '-2' || (endsWith(format('{0}', github.event.pull_request.number || github.run_number), '2') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '5') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '8')) && '-3' || '') }}
-      queue: max
+#u|    concurrency:
+#u|      # The commit message checks, which every pull request starts, take one slot of their own: never one that a job of
+#u|      # a release gate's runs takes (runner_slots.py, outside_problems).
+#u|      # One of three slots, by the pull request's number (else the run's); the first is the push checks' own.
+#u|      group: ${{ format('rb-misc-commits{0}', (endsWith(format('{0}', github.event.pull_request.number || github.run_number), '1') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '4') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '7')) && '-2' || (endsWith(format('{0}', github.event.pull_request.number || github.run_number), '2') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '5') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '8')) && '-3' || '') }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
@@ -45,6 +47,29 @@ jobs:
           git show "$BASE:.github/large_blobs.sh" > "$RUNNER_TEMP/large_blobs.sh" 2>/dev/null \
             || cp .github/large_blobs.sh "$RUNNER_TEMP/large_blobs.sh"
           bash "$RUNNER_TEMP/large_blobs.sh" "$BASE" "$HEAD"
+      - name: An upgrade entry for each breaking commit
+        working-directory: .
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+        run: |
+          # The base commit's copy, when it has one: a pull request does not decide its own rule.
+          git show "$BASE:.github/upgrade_entry.sh" > "$RUNNER_TEMP/upgrade_entry.sh" 2>/dev/null \
+            || cp .github/upgrade_entry.sh "$RUNNER_TEMP/upgrade_entry.sh"
+          bash "$RUNNER_TEMP/upgrade_entry.sh" "$BASE" "$HEAD"
+      # docs/api_release_check.py: a line of <module>/docs/api.txt that is gone since the module's last release
+      # (its highest tag reachable from the base) needs a breaking commit (`!`) that removes it, unless it was
+      # experimental or beta. Needs the history and tags, which fetch-depth 0 brings.
+      - name: API lines gone since the last release are marked breaking
+        working-directory: .
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+        run: |
+          # The base commit's copy, when it has one: a pull request does not decide its own rule.
+          git show "$BASE:docs/api_release_check.py" > "$RUNNER_TEMP/api_release_check.py" 2>/dev/null \
+            || cp docs/api_release_check.py "$RUNNER_TEMP/api_release_check.py"
+          python3 -I "$RUNNER_TEMP/api_release_check.py" --check --base "$BASE" --head "$HEAD"
       - name: Enable and verify Linux user namespaces
         run: .github/scripts/enable_linux_sandbox.sh
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0

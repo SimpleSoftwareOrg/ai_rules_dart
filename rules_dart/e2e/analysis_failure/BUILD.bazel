@@ -19,6 +19,8 @@ dart_analysis_config(
         "//fmt_unresolved:options",
         "//nested:loud_options",
         "//nested:options",
+        "//sibling_include/pkg_a:options",
+        "//sibling_include/pkg_b:options",
         "//undeclared_include:options",
         "//unresolved_ruleset:options",
         "//vga:options",

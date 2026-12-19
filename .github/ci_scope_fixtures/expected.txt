@@ -7,7 +7,8 @@
 118 dart=relevant flutter=inert
 119 dart=inert flutter=relevant
 120 dart=inert flutter=relevant
-121 dart=inert flutter=inert
+# 121 edits rules_flutter/README.md, which //docs:readme_providers_test reads since #402.
+121 dart=inert flutter=relevant
 122 dart=inert flutter=inert
 123 dart=relevant flutter=relevant
 124 dart=relevant flutter=relevant

@@ -1,0 +1,5 @@
+# The oldest rules_flutter release that must work with this rules_dart: Dart CI's version skew step
+# (.github/scripts/version_skew.sh) tests the newest verified release at or above it. A deliberate
+# breaking change of rules_dart raises it in the same pull request; the release order is then rules_dart,
+# its floor pull request, rules_flutter (rules_flutter/docs/dependencies.md). One version line.
+0.51.0

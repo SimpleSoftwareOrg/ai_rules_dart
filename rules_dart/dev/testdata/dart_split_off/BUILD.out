@@ -1,1 +1,13 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
+
 # gazelle:dart_split_limit off
+
+dart_library(
+    name = "offpkg",
+    package_name = "offpkg",
+    srcs = [
+        "lib/a.dart",
+        "lib/sub/b.dart",
+    ],
+    visibility = ["//visibility:public"],
+)

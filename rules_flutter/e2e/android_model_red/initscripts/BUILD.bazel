@@ -1,8 +1,18 @@
 load("@rules_flutter//flutter:android.bzl", "flutter_android_pin")
 
 # A pin target with extra Gradle init scripts: the pin run adds `-I extra.init.gradle` after the rules' own.
+# It also accepts two Gradle plugins it does not run (`-Prdf.ignored_plugins`), and two Gradle tasks,
+# by name and by path (`-Prdf.ignored_tasks`).
 flutter_android_pin(
     name = "android_pin",
+    ignored_gradle_plugins = [
+        "com.example.FooPlugin",
+        "com.example.lint.",
+    ],
+    ignored_gradle_tasks = [
+        "setupLibs",
+        ":app:lint",
+    ],
     init_scripts = [
         "extra.init.gradle",
         "second.init.gradle",

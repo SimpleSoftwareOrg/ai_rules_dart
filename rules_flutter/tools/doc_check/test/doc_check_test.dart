@@ -487,6 +487,73 @@ file //pkg:lib.bzl
 ''');
     });
 
+    test('--emit-api-text prints sorted lines with status marks', () {
+      File(extract).writeAsBytesSync(
+        module(
+          rules: [
+            rule(
+              'r',
+              doc: 'Experimental. May change.',
+              attrs: [
+                attr('name', mandatory: true, type: 1),
+                attr('mode', defaultValue: '"release"'),
+              ],
+            ),
+          ],
+          funcs: [
+            func(
+              'f',
+              params: [
+                param('p'),
+                param(
+                  'opt',
+                  doc: 'Deprecated. Unused.',
+                  defaultValue: '[\n  1,\n]',
+                ),
+                param('kwargs', role: 5),
+              ],
+            ),
+          ],
+          providers: [
+            provider('P', fields: [('x', goodDoc)]),
+          ],
+          extensions: [
+            extension(
+              'e',
+              tags: [
+                tagClass('t', attrs: [attr('v', mandatory: true)]),
+              ],
+            ),
+          ],
+        ),
+      );
+      final out = StringBuffer();
+      expect(
+        exec(['--emit-api-text', '--repo=rules_x'], out, StringBuffer()),
+        0,
+      );
+      expect(out.toString(), '''
+@rules_x//pkg:lib.bzl P field x
+@rules_x//pkg:lib.bzl P provider
+@rules_x//pkg:lib.bzl e module_extension
+@rules_x//pkg:lib.bzl e tag t
+@rules_x//pkg:lib.bzl e tag t attr v STRING mandatory
+@rules_x//pkg:lib.bzl f function
+@rules_x//pkg:lib.bzl f param **kwargs
+@rules_x//pkg:lib.bzl f param opt default=[ 1, ] [deprecated]
+@rules_x//pkg:lib.bzl f param p mandatory
+@rules_x//pkg:lib.bzl r attr mode STRING default="release" [experimental]
+@rules_x//pkg:lib.bzl r rule [experimental]
+''');
+    });
+
+    test('--emit-api-text needs --repo', () {
+      File(extract).writeAsBytesSync(module());
+      final err = StringBuffer();
+      expect(exec(['--emit-api-text'], StringBuffer(), err), 2);
+      expect(err.toString(), contains('--emit-api-text needs --repo'));
+    });
+
     test('a gap is reported as file:symbol: rule with exit 1', () {
       File(extract).writeAsBytesSync(
         module(

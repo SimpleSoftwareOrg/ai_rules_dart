@@ -6,6 +6,7 @@ load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_option
 load("@rules_flutter//flutter:android.bzl", "flutter_android_bundle", "flutter_android_pin")
 load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_library")
 load("@rules_flutter//flutter:web.bzl", "flutter_web_bundle")
+load(":release_build.bzl", "release_build")
 
 exports_files(["pubspec.lock"])
 
@@ -70,10 +71,14 @@ flutter_android_app(
 
 # The app's Dart payload for Android with the size analysis of gen_snapshot.
 flutter_android_bundle(
-    name = "app_analyze_size",
+    name = "app_analyze_size_bundle",
     analyze_size = True,
     application = ":app_flutter",
-    flutter_mode = "release",
+)
+
+release_build(
+    name = "app_analyze_size",
+    targets = [":app_analyze_size_bundle"],
 )
 
 # =============================================================================
@@ -82,16 +87,15 @@ flutter_android_bundle(
 # `:app_release` carries the three release flags; `:app_release_plain` is the
 # same program with all three off, so the symbols test cannot pass vacuously.
 # `tree_shake_icons` defaults to True, so the twin turns it off explicitly to
-# carry the full MaterialIcons font. Each application has its own
-# `package_name` so two applications in one package do not share outputs.
+# carry the full MaterialIcons font. Both take the package name of
+# `pubspec.yaml`, as every application of the project does.
 # `//:app_release_apk` is the APK, `//:app_release_bundle` the app bundle,
-# `//:app_release_mapping` R8's mapping file, `//:app_release_debug_info` and
-# `//:app_release_obfuscation_map` the Dart symbols and the obfuscation map.
+# `//:app_release_mapping` R8's mapping file, `//:app_release_symbols` the Dart
+# symbols and the obfuscation map.
 # =============================================================================
 
 flutter_application(
     name = "app_flutter_release",
-    package_name = "android_example_release",
     srcs = ["lib/release_main.dart"],
     main = "lib/release_main.dart",
     obfuscate = True,
@@ -105,7 +109,6 @@ flutter_application(
 
 flutter_application(
     name = "app_flutter_release_plain",
-    package_name = "android_example_release_plain",
     srcs = ["lib/release_main.dart"],
     main = "lib/release_main.dart",
     obfuscate = False,
@@ -221,9 +224,8 @@ dart_test(
     srcs = ["test/android_artifact_reader.dart"],
     data = [
         ":app_release_apk",
-        ":app_release_debug_info",
-        ":app_release_obfuscation_map",
         ":app_release_plain_apk",
+        ":app_release_symbols",
     ],
     main = "test/verify_android_release_symbols_test.dart",
 )
@@ -233,6 +235,22 @@ dart_test(
     size = "medium",
     data = [":app_analyze_size"],
     main = "test/verify_android_analyze_size_test.dart",
+)
+
+build_test(
+    name = "android_outputs_table_build_test",
+    size = "small",
+    targets = [
+        ":app",
+        ":app_apk",
+        ":app_bundle",
+        ":app_install",
+        ":app_release",
+        ":app_release_apk",
+        ":app_release_bundle",
+        ":app_release_mapping",
+        ":app_release_symbols",
+    ],
 )
 
 dart_test(

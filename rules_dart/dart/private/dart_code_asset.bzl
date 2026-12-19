@@ -23,6 +23,7 @@ guessing at them.
 
 load("@rules_cc//cc/common:cc_shared_library_info.bzl", "CcSharedLibraryInfo")
 load("//dart:providers.bzl", "CODE_ASSET_LINK_MODES", "DartCodeAssetInfo")
+load("//dart/private:source_set.bzl", "COPY_TO_DIRECTORY_TOOLCHAINS")
 
 visibility(["//dart/..."])
 
@@ -81,6 +82,41 @@ def check_registered_cc_toolchain(target_label, shared_library_label, cc_toolcha
             "that does not load native code assets at runtime."
         ) % (target_label, shared_library_label, label_str)
     return None
+
+def _register_cc_toolchain_error_action(ctx, tc_err):
+    """Registers an action that fails at execution time with `tc_err`.
+
+    Deferring the error to execution time avoids failing analysis when a rule
+    graph (such as a debug mobile `module_deps` host transition) analyzes
+    `dart_code_asset` on a platform without a registered C/C++ toolchain but
+    never builds its native library.
+
+    Args:
+      ctx: The rule context (carrying `COPY_TO_DIRECTORY_TOOLCHAINS`).
+      tc_err: The non-empty C/C++ toolchain error message string.
+
+    Returns:
+      The placeholder `dynamic_library` File declared as the action's output.
+    """
+    copy_tc = ctx.toolchains[COPY_TO_DIRECTORY_TOOLCHAINS[0]]
+    err_script = ctx.actions.declare_file(ctx.label.name + ".cc_toolchain_error.dart")
+    ctx.actions.write(
+        err_script,
+        "import 'dart:io';\nvoid main() {\n  stderr.writeln(%s);\n  exit(1);\n}\n" %
+        json.encode(tc_err).replace("$", "\\$"),
+    )
+    dynamic_library = ctx.actions.declare_file(ctx.label.name + ".unregistered_cc_toolchain")
+    ctx.actions.run(
+        executable = copy_tc.dart,
+        arguments = [err_script.path],
+        inputs = depset([err_script], transitive = [copy_tc.runtime_files]),
+        tools = depset([copy_tc.dart], transitive = [copy_tc.runtime_files]),
+        outputs = [dynamic_library],
+        mnemonic = "DartCodeAssetToolchainError",
+        progress_message = "Checking C/C++ toolchain for %s" % ctx.label,
+        toolchain = COPY_TO_DIRECTORY_TOOLCHAINS[0],
+    )
+    return dynamic_library
 
 def _extract_dynamic_library(ctx, library_target):
     """Pull the dynamic-library File out of a `cc_shared_library` target.
@@ -160,8 +196,9 @@ def _dart_code_asset_impl(ctx):
                 is_windows = is_windows,
             )
             if tc_err != None:
-                fail(tc_err)
-            dynamic_library = _extract_dynamic_library(ctx, ctx.attr.shared_library)
+                dynamic_library = _register_cc_toolchain_error_action(ctx, tc_err)
+            else:
+                dynamic_library = _extract_dynamic_library(ctx, ctx.attr.shared_library)
     elif link_mode == "dynamic_loading_system":
         if not ctx.attr.system_uri:
             fail(("dart_code_asset %s: link_mode = \"dynamic_loading_system\" " +
@@ -251,5 +288,6 @@ extension — must pin the file's version and sha256.""",
         ),
     },
     provides = [DartCodeAssetInfo],
+    toolchains = COPY_TO_DIRECTORY_TOOLCHAINS,
     doc = "Binds a native dynamic library — a Bazel-built `cc_shared_library` or a pinned prebuilt file — to a Dart code-asset id, for a `dart_library`'s `code_assets` (or a `dart_test`/`dart_binary`'s).",
 )

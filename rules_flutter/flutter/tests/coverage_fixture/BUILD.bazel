@@ -1,0 +1,23 @@
+load("//flutter:defs.bzl", "flutter_library")
+
+genrule(
+    name = "non_dart_gen",
+    outs = ["non_dart.txt"],
+    cmd = "echo non_dart > $@",
+    tags = ["manual"],
+)
+
+flutter_library(
+    name = "cov_lib",
+    package_name = "cov_fixture_lib",
+    srcs = ["lib/a.dart"],
+    data = [":non_dart_gen"],
+    resources = [":non_dart_gen"],
+    tags = ["manual"],
+    visibility = ["//flutter/tests:__subpackages__"],
+)
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

@@ -1,0 +1,15 @@
+load("@rules_dart//dart:defs.bzl", "dart_library", "dart_source_set")
+
+dart_source_set(
+    name = "set",
+    srcs = [
+        "lib/set_a.dart",
+    ],
+)
+
+dart_library(
+    name = "set_lib",
+    package_name = "incremental_set",
+    srcs_dir = ":set",
+    visibility = ["//incremental:__pkg__"],
+)

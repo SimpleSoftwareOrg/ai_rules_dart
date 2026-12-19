@@ -10,7 +10,7 @@ mkdir -p "$t/bin" "$t/hooks" "$t/home"
 cp "$here/job_started.sh" "$t/hooks/"
 printf '#!/bin/sh\necho "%s/dd"\n' "$t" > "$t/bin/defaults"
 chmod +x "$t/bin/defaults"
-repo=Mivr/ai_rules_dart
+repo=SimpleSoftwareOrg/ai_rules_dart
 wf=$repo/.github/workflows
 S=8adc95ce2aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 O=1111111111111111111111111111111111111111

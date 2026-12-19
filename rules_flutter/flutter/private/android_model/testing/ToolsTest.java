@@ -10,26 +10,53 @@
 // plugin 9 does, plugin 8's does not); the test checks the tools agree.
 package rules_flutter.android;
 
+import com.android.apksig.ApkSigner;
+import com.android.apksig.ApkVerifier;
 import com.android.ide.common.symbols.SymbolTable;
 import com.android.tools.r8.D8Command;
 import com.android.utils.StdLogger;
+import com.google.gson.Gson;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.InputStream;
 import java.io.PrintStream;
+import java.io.StringReader;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.KeyStore;
+import java.security.MessageDigest;
+import java.security.cert.Certificate;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.Enumeration;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
+import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 
 public final class ToolsTest {
-  private static final List<String> failures = new ArrayList<>();
+  private static final List<String> failures = Collections.synchronizedList(new ArrayList<>());
 
   private static void check(boolean ok, String message) {
     if (!ok) failures.add(message);
@@ -201,17 +228,151 @@ public final class ToolsTest {
     return w.toByteArray();
   }
 
+  /** One class with a lambda, as bytecode: triggers per-library global synthetics in D8. */
+  private static byte[] lambdaClass() {
+    org.objectweb.asm.ClassWriter w = new org.objectweb.asm.ClassWriter(org.objectweb.asm.ClassWriter.COMPUTE_FRAMES);
+    w.visit(org.objectweb.asm.Opcodes.V11, org.objectweb.asm.Opcodes.ACC_PUBLIC, "p/LambdaUser", null, "java/lang/Object", null);
+    org.objectweb.asm.MethodVisitor m = w.visitMethod(org.objectweb.asm.Opcodes.ACC_PUBLIC | org.objectweb.asm.Opcodes.ACC_STATIC, "run", "()Ljava/lang/Runnable;", null, null);
+    m.visitCode();
+    org.objectweb.asm.Handle bsm = new org.objectweb.asm.Handle(
+        org.objectweb.asm.Opcodes.H_INVOKESTATIC,
+        "java/lang/invoke/LambdaMetafactory",
+        "metafactory",
+        "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/CallSite;",
+        false);
+    org.objectweb.asm.Handle impl = new org.objectweb.asm.Handle(
+        org.objectweb.asm.Opcodes.H_INVOKESTATIC,
+        "p/LambdaUser",
+        "lambda$run$0",
+        "()V",
+        false);
+    m.visitInvokeDynamicInsn("run", "()Ljava/lang/Runnable;", bsm,
+        org.objectweb.asm.Type.getMethodType("()V"), impl, org.objectweb.asm.Type.getMethodType("()V"));
+    m.visitInsn(org.objectweb.asm.Opcodes.ARETURN);
+    m.visitMaxs(0, 0);
+    m.visitEnd();
+    org.objectweb.asm.MethodVisitor l = w.visitMethod(org.objectweb.asm.Opcodes.ACC_PRIVATE | org.objectweb.asm.Opcodes.ACC_STATIC | org.objectweb.asm.Opcodes.ACC_SYNTHETIC, "lambda$run$0", "()V", null, null);
+    l.visitCode();
+    l.visitInsn(org.objectweb.asm.Opcodes.RETURN);
+    l.visitMaxs(0, 0);
+    l.visitEnd();
+    w.visitEnd();
+    return w.toByteArray();
+  }
+
+  private static List<String> dexClasses(byte[] dex) {
+    ByteBuffer b = ByteBuffer.wrap(dex).order(ByteOrder.LITTLE_ENDIAN);
+    int stringIdsOff = b.getInt(0x3c);
+    int typeIdsOff = b.getInt(0x44);
+    int classDefsSize = b.getInt(0x60);
+    int classDefsOff = b.getInt(0x64);
+    List<String> out = new ArrayList<>();
+    for (int i = 0; i < classDefsSize; i++) {
+      int type = b.getInt(classDefsOff + 32 * i);
+      int off = b.getInt(stringIdsOff + 4 * b.getInt(typeIdsOff + 4 * type));
+      while ((dex[off] & 0x80) != 0) off++;
+      off++;
+      int end = off;
+      while (dex[end] != 0) end++;
+      out.add(new String(dex, off, end - off, StandardCharsets.UTF_8));
+    }
+    return out;
+  }
+
+  private static void verifyPackedDexes(Path apk, byte[] expectedLastDex) throws Exception {
+    List<String> dexEntries = new ArrayList<>();
+    List<String> allClasses = new ArrayList<>();
+    byte[] lastDex = null;
+    try (ZipFile z = new ZipFile(apk.toFile())) {
+      for (ZipEntry e : java.util.Collections.list(z.entries())) {
+        if (e.getName().matches("classes\\d*\\.dex")) {
+          dexEntries.add(e.getName());
+          try (InputStream in = z.getInputStream(e)) {
+            byte[] bytes = in.readAllBytes();
+            lastDex = bytes;
+            allClasses.addAll(dexClasses(bytes));
+          }
+        }
+      }
+    }
+    check(dexEntries.equals(List.of("classes.dex", "classes2.dex")),
+        "expected classes.dex then classes2.dex, got " + dexEntries);
+    check(lastDex != null && Arrays.equals(lastDex, expectedLastDex),
+        "global synthetics dex must be packaged as the last classesN.dex");
+    TreeSet<String> unique = new TreeSet<>(allClasses);
+    check(unique.size() == allClasses.size(),
+        "packed APK defines " + (allClasses.size() - unique.size()) + " duplicate classes");
+  }
+
   /** D8 through the tool, with the builder options of this pin's R8. */
-  private static void dexing(Path tmp) throws Exception {
+  private static void dexing(Path tmp, String androidJar) throws Exception {
     Path jar = tmp.resolve("hello.jar");
     try (ZipOutputStream z = new ZipOutputStream(Files.newOutputStream(jar))) {
       z.putNextEntry(new ZipEntry("p/Hello.class"));
       z.write(helloClass());
       z.closeEntry();
+      z.putNextEntry(new ZipEntry("p/LambdaUser.class"));
+      z.write(lambdaClass());
+      z.closeEntry();
     }
     Path out = tmp.resolve("hello-dex.zip");
     Dexing.dex(List.of("--min-api", "24", "--output", out.toString(), "--globals", tmp.resolve("globals").toString(), jar.toString()), System.err);
     check(names(out).equals(List.of("classes.dex")), "D8 writes classes.dex: " + names(out));
+
+    // Merge without per-library globals, then package alongside globals-dex.
+    Path merged = tmp.resolve("merged-dex.zip");
+    Dexing.merge(List.of("--min-api", "24", "--output", merged.toString(), out.toString()), System.err);
+
+    Path gdDir = Files.createDirectories(tmp.resolve("globals-dex"));
+    Path minJar = gdDir.resolve("min.jar");
+    zip(minJar, "META-INF/MANIFEST.MF", "Manifest-Version: 1.0\n");
+    Path minOut1 = gdDir.resolve("out/g1.dex");
+    Path minOut2 = gdDir.resolve("out/g2.dex");
+    check(AndroidTool.run(List.of("globals-dex", "--min-api", "24", "--lib", minJar.toString(), "--output", minOut1.toString()), System.err) == 0,
+        "globals-dex fails on minimal jar");
+    check(AndroidTool.run(List.of("globals-dex", "--min-api", "24", "--lib", minJar.toString(), "--output", minOut2.toString()), System.err) == 0,
+        "globals-dex second run fails on minimal jar");
+    byte[] minBytes1 = Files.readAllBytes(minOut1);
+    byte[] minBytes2 = Files.readAllBytes(minOut2);
+    check(minBytes1.length > 8 && minBytes1[0] == 'd' && minBytes1[1] == 'e' && minBytes1[2] == 'x' && minBytes1[3] == '\n',
+        "globals-dex output is not a valid dex file");
+    check(Arrays.equals(minBytes1, minBytes2), "globals-dex output is not deterministic");
+    List<String> leftovers = Files.list(minOut1.getParent()).map(p -> p.getFileName().toString()).sorted().toList();
+    check(leftovers.equals(List.of("g1.dex", "g2.dex")), "globals-dex left temp files: " + leftovers);
+    List<String> minClasses = dexClasses(minBytes1);
+    check(minClasses.contains("Lcom/android/tools/r8/RecordTag;"), "RecordTag missing from globals-dex: " + minClasses);
+    check(minClasses.contains("Lcom/android/tools/r8/DesugarVarHandle;"), "DesugarVarHandle missing from globals-dex: " + minClasses);
+
+    Path minApk = gdDir.resolve("min.apk");
+    Apk.pack(List.of("--unsigned", "--out", minApk.toString(), "--dex", merged.toString(), "--dex", minOut1.toString()));
+    verifyPackedDexes(minApk, minBytes1);
+
+    if (androidJar != null) {
+      Path realOut1 = gdDir.resolve("real/r1.dex");
+      Path realOut2 = gdDir.resolve("real/r2.dex");
+      check(AndroidTool.run(List.of("globals-dex", "--min-api", "24", "--lib", androidJar, "--output", realOut1.toString()), System.err) == 0,
+          "globals-dex fails on android.jar");
+      check(AndroidTool.run(List.of("globals-dex", "--min-api", "24", "--lib", androidJar, "--output", realOut2.toString()), System.err) == 0,
+          "globals-dex second run fails on android.jar");
+      byte[] realBytes1 = Files.readAllBytes(realOut1);
+      byte[] realBytes2 = Files.readAllBytes(realOut2);
+      check(Arrays.equals(realBytes1, realBytes2), "globals-dex against android.jar is not deterministic");
+      List<String> realLeftovers = Files.list(realOut1.getParent()).map(p -> p.getFileName().toString()).sorted().toList();
+      check(realLeftovers.equals(List.of("r1.dex", "r2.dex")), "globals-dex against android.jar left temp files: " + realLeftovers);
+      List<String> realClasses = dexClasses(realBytes1);
+      check(new TreeSet<>(realClasses).size() == realClasses.size(), "globals-dex defines duplicate classes");
+      for (String expected : List.of(
+          "Landroid/window/OnBackInvokedCallback;",
+          "Landroid/window/OnBackAnimationCallback;",
+          "Lcom/android/tools/r8/RecordTag;",
+          "Lcom/android/tools/r8/annotations/LambdaMethod;",
+          "Lcom/android/tools/r8/DesugarVarHandle;")) {
+        check(realClasses.contains(expected), expected + " missing from android.jar globals-dex");
+      }
+      Path realApk = gdDir.resolve("real.apk");
+      Apk.pack(List.of("--unsigned", "--dex-store", "--out", realApk.toString(), "--dex", merged.toString(), "--dex", realOut1.toString()));
+      verifyPackedDexes(realApk, realBytes1);
+    }
   }
 
   private static void nativeAssets(Path tmp) throws Exception {
@@ -281,18 +442,941 @@ public final class ToolsTest {
     }
   }
 
+  /** Bundle.deflate writes the exact bytes java.util.zip.ZipOutputStream writes. */
+  private static void bundleDeflate(Path tmp) throws Exception {
+    Path stored = tmp.resolve("bd-stored.aab");
+    Path expected = tmp.resolve("bd-expected.aab");
+    Path actual = tmp.resolve("bd-actual.aab");
+    byte[] payload = "classes-dex-content".repeat(500).getBytes(StandardCharsets.UTF_8);
+    try (ZipOutputStream zs = new ZipOutputStream(Files.newOutputStream(stored));
+        ZipOutputStream ze = new ZipOutputStream(Files.newOutputStream(expected))) {
+      java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+      crc.update(payload);
+      ZipEntry se = new ZipEntry("base/dex/classes.dex");
+      se.setTime(1700000000000L);
+      se.setMethod(ZipEntry.STORED);
+      se.setSize(payload.length);
+      se.setCompressedSize(payload.length);
+      se.setCrc(crc.getValue());
+      zs.putNextEntry(se);
+      zs.write(payload);
+      zs.closeEntry();
+
+      ZipEntry ee = new ZipEntry("base/dex/classes.dex");
+      ee.setTime(1700000000000L);
+      ze.putNextEntry(ee);
+      ze.write(payload);
+      ze.closeEntry();
+    }
+    Bundle.deflate(stored, actual);
+    check(Arrays.equals(Files.readAllBytes(expected), Files.readAllBytes(actual)),
+        "Bundle.deflate matches ZipOutputStream byte-for-byte");
+  }
+
+  /** Creates a minimal `android.jar` carrying `android.R$attr` for concurrent `symbols` stress tests. */
+  private static Path stubAndroidJar(Path out) throws Exception {
+    org.objectweb.asm.ClassWriter w = new org.objectweb.asm.ClassWriter(0);
+    w.visit(org.objectweb.asm.Opcodes.V11, org.objectweb.asm.Opcodes.ACC_PUBLIC, "android/R$attr", null, "java/lang/Object", null);
+    w.visitField(org.objectweb.asm.Opcodes.ACC_PUBLIC | org.objectweb.asm.Opcodes.ACC_STATIC | org.objectweb.asm.Opcodes.ACC_FINAL,
+        "text", "I", null, 0x0101014f).visitEnd();
+    w.visitEnd();
+    try (ZipOutputStream z = new ZipOutputStream(Files.newOutputStream(out))) {
+      z.putNextEntry(new ZipEntry("android/R$attr.class"));
+      z.write(w.toByteArray());
+      z.closeEntry();
+    }
+    return out;
+  }
+
+  /** Creates a real PKCS12 debug keystore using `keytool`, or returns null if `keytool` is absent. */
+  private static Path createDebugKeystore(Path ks) throws Exception {
+    String keytool = Path.of(System.getProperty("java.home"), "bin",
+        System.getProperty("os.name").toLowerCase().contains("win") ? "keytool.exe" : "keytool").toString();
+    if (!Files.isExecutable(Path.of(keytool))) return null;
+    Process kp = new ProcessBuilder(keytool, "-genkeypair", "-v", "-keystore", ks.toString(),
+        "-storetype", "PKCS12", "-storepass", "android", "-alias", "androiddebugkey",
+        "-keypass", "android", "-keyalg", "RSA", "-keysize", "2048", "-validity", "365",
+        "-dname", "CN=Android Debug,O=Android,C=US").redirectErrorStream(true).start();
+    String kpOut = new String(kp.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+    check(kp.waitFor() == 0, "keytool failed: " + kpOut);
+    return ks;
+  }
+
+  private static String sha256(byte[] data) throws Exception {
+    return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(data));
+  }
+
+  private static final class AabSpec {
+    final String name;
+    final byte[] data;
+    final long timeMs;
+    final boolean alreadyDeflated;
+
+    AabSpec(String name, byte[] data, long timeMs, boolean alreadyDeflated) {
+      this.name = name;
+      this.data = data;
+      this.timeMs = timeMs;
+      this.alreadyDeflated = alreadyDeflated;
+    }
+  }
+
+  private static void writeStoredBundle(Path out, List<AabSpec> specs) throws Exception {
+    try (ZipOutputStream zs = new ZipOutputStream(Files.newOutputStream(out))) {
+      for (AabSpec s : specs) {
+        ZipEntry e = new ZipEntry(s.name);
+        e.setTime(s.timeMs);
+        if (s.alreadyDeflated) {
+          e.setMethod(ZipEntry.DEFLATED);
+        } else {
+          CRC32 crc = new CRC32();
+          crc.update(s.data);
+          e.setMethod(ZipEntry.STORED);
+          e.setSize(s.data.length);
+          e.setCompressedSize(s.data.length);
+          e.setCrc(crc.getValue());
+        }
+        zs.putNextEntry(e);
+        zs.write(s.data);
+        zs.closeEntry();
+      }
+    }
+  }
+
+  private static void assertStreamSignMatchesTwoPass(
+      String label, Path dir, Path stored, ApkSigner.SignerConfig signer, int minSdk, byte[] expectedCertDer, boolean expectApkVerifier)
+      throws Exception {
+    Path twoPassUnsigned = dir.resolve(label + "-twopass-unsigned.aab");
+    Path twoPassSigned = dir.resolve(label + "-twopass-signed.aab");
+    Path streamSigned = dir.resolve(label + "-stream-signed.aab");
+    Path nullSignerOut = dir.resolve(label + "-null-signer.aab");
+
+    BundleDeflate.deflate(stored, twoPassUnsigned);
+    new ApkSigner.Builder(List.of(signer))
+        .setInputApk(twoPassUnsigned.toFile())
+        .setOutputApk(twoPassSigned.toFile())
+        .setMinSdkVersion(minSdk)
+        .setV1SigningEnabled(true)
+        .setV2SigningEnabled(false)
+        .setV3SigningEnabled(false)
+        .setV4SigningEnabled(false)
+        .build()
+        .sign();
+
+    Bundle.deflate(stored, streamSigned, signer, minSdk);
+    Bundle.deflate(stored, nullSignerOut, null, minSdk);
+
+    byte[] twoPassBytes = Files.readAllBytes(twoPassSigned);
+    byte[] streamBytes = Files.readAllBytes(streamSigned);
+    check(Arrays.equals(twoPassBytes, streamBytes) && sha256(twoPassBytes).equals(sha256(streamBytes)),
+        label + ": stream-signed bytes differ from two-pass BundleDeflate + ApkSigner ("
+            + streamBytes.length + " vs " + twoPassBytes.length + ", sha256 "
+            + sha256(streamBytes) + " vs " + sha256(twoPassBytes) + ")");
+    check(Arrays.equals(Files.readAllBytes(twoPassUnsigned), Files.readAllBytes(nullSignerOut)),
+        label + ": Bundle.deflate with signer == null differs from BundleDeflate.deflate");
+
+    if (expectApkVerifier) {
+      // Verify with apksig ApkVerifier (v1-only).
+      ApkVerifier.Result vr = new ApkVerifier.Builder(streamSigned.toFile())
+          .setMinCheckedPlatformVersion(minSdk)
+          .setMaxCheckedPlatformVersion(Math.max(minSdk, 23))
+          .build()
+          .verify();
+      check(vr.isVerified() && vr.isVerifiedUsingV1Scheme() && !vr.isVerifiedUsingV2Scheme() && !vr.isVerifiedUsingV3Scheme()
+              && vr.getErrors().isEmpty(),
+          label + ": ApkVerifier failed: verified=" + vr.isVerified() + " v1=" + vr.isVerifiedUsingV1Scheme()
+              + " errors=" + vr.getErrors());
+    }
+
+    // Also verify JAR entries with java.util.jar.JarFile for SHA-256 signatures (minSdk >= 18; modern JDKs disable SHA-1 JAR verification).
+    if (expectedCertDer != null && minSdk >= 18) {
+      try (JarFile jar = new JarFile(streamSigned.toFile(), true)) {
+        byte[] buf = new byte[8192];
+        for (Enumeration<JarEntry> en = jar.entries(); en.hasMoreElements();) {
+          JarEntry je = en.nextElement();
+          if (je.isDirectory() || je.getName().startsWith("META-INF/")) continue;
+          try (InputStream in = jar.getInputStream(je)) {
+            while (in.read(buf) >= 0) {}
+          }
+          Certificate[] certs = je.getCertificates();
+          check(certs != null && certs.length > 0 && Arrays.equals(certs[0].getEncoded(), expectedCertDer),
+              label + ": JarFile verification failed for " + je.getName());
+        }
+      }
+    }
+  }
+
+  /** Stream-signing during Bundle.deflate matches two-pass BundleDeflate + ApkSigner byte-for-byte. */
+  private static void bundleStreamSign(Path tmp) throws Exception {
+    Path dir = Files.createDirectories(tmp.resolve("bss"));
+    Path ks = createDebugKeystore(dir.resolve("debug.keystore"));
+    check(ks != null, "keytool must be present in java.home/bin to run bundleStreamSign");
+    if (ks == null) return;
+    ApkSigner.SignerConfig signer = Apk.signer(ks.toString(), "android", "androiddebugkey", "android");
+    KeyStore keyStore = KeyStore.getInstance(ks.toFile(), "android".toCharArray());
+    byte[] certDer = keyStore.getCertificate("androiddebugkey").getEncoded();
+
+    byte[] randomSo = new byte[64 * 1024];
+    new Random(123).nextBytes(randomSo);
+    byte[] dexBytes = "dex-payload-".repeat(1500).getBytes(StandardCharsets.UTF_8);
+    byte[] preDeflated = "already-deflated-entry-".repeat(200).getBytes(StandardCharsets.UTF_8);
+
+    // 1. Rich synthetic .aab: directories, empty file, random native lib, nested paths, UTF-8 names, already-deflated entry, DOS time ordering.
+    Path richStored = dir.resolve("rich-stored.aab");
+    writeStoredBundle(richStored, List.of(
+        new AabSpec("BundleConfig.pb", new byte[] {1, 2, 3}, 1650000000000L, false),
+        new AabSpec("base/", new byte[0], 1750000000000L, true), // newest overall, but skipped by ApkSigner
+        new AabSpec("base/empty.txt", new byte[0], 1660000000000L, false),
+        new AabSpec("base/dex/classes.dex", dexBytes, 1710000000000L, false), // newest kept entry
+        new AabSpec("base/lib/arm64-v8a/libapp.so", randomSo, 1690000000000L, false),
+        new AabSpec("base/assets/nested/café-日本語-🚀.txt", "utf8".getBytes(StandardCharsets.UTF_8), 1680000000000L, false),
+        new AabSpec("base/res/predeflated.bin", preDeflated, 1700000000000L, true),
+        new AabSpec("BUNDLE-METADATA/com.android.tools.build.libraries/dependencies.pb", new byte[] {9, 8}, 1670000000000L, false)));
+    assertStreamSignMatchesTwoPass("rich-sdk24", dir, richStored, signer, 24, certDer, true);
+    assertStreamSignMatchesTwoPass("rich-sdk16", dir, richStored, signer, 16, certDer, true);
+
+    // 2. Archive containing pre-existing MANIFEST.MF (INSPECT_ONLY) and stale signature entries (SKIP / OUTPUT_BY_ENGINE).
+    Path metaInfStored = dir.resolve("metainf-stored.aab");
+    writeStoredBundle(metaInfStored, List.of(
+        new AabSpec("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\nBuilt-By: test\r\n\r\n".getBytes(StandardCharsets.UTF_8), 1740000000000L, false),
+        new AabSpec("META-INF/OTHER.SF", "old-sf".getBytes(StandardCharsets.UTF_8), 1740000000000L, false),
+        new AabSpec("META-INF/ANDROIDD.SF", "stale-androidd".getBytes(StandardCharsets.UTF_8), 1740000000000L, false),
+        new AabSpec("base/manifest/AndroidManifest.xml", "<manifest/>".getBytes(StandardCharsets.UTF_8), 1700000000000L, false)));
+    assertStreamSignMatchesTwoPass("metainf", dir, metaInfStored, signer, 24, certDer, true);
+    try (ZipFile zf = new ZipFile(dir.resolve("metainf-stream-signed.aab").toFile())) {
+      check(zf.getEntry("META-INF/OTHER.SF") == null, "META-INF/OTHER.SF should be stripped");
+      String manifestText = new String(zf.getInputStream(zf.getEntry("META-INF/MANIFEST.MF")).readAllBytes(), StandardCharsets.UTF_8);
+      check(manifestText.contains("Built-By: test"), "META-INF/MANIFEST.MF main attributes preserved via INSPECT_ONLY: " + manifestText);
+    }
+
+    // Special apksig entries (pinlist.meta, stamp-cert-sha256) are skipped cleanly and excluded from the signed bundle.
+    Path specialStored = dir.resolve("special-stored.aab");
+    writeStoredBundle(specialStored, List.of(
+        new AabSpec("pinlist.meta", new byte[] {1, 2, 3, 4}, 1740000000000L, false),
+        new AabSpec("stamp-cert-sha256", new byte[32], 1740000000000L, false),
+        new AabSpec("base/manifest/AndroidManifest.xml", "<manifest/>".getBytes(StandardCharsets.UTF_8), 1700000000000L, false)));
+    Path specialSigned = dir.resolve("special-stream-signed.aab");
+    Bundle.deflate(specialStored, specialSigned, signer, 24);
+    try (ZipFile zf = new ZipFile(specialSigned.toFile())) {
+      check(zf.getEntry("pinlist.meta") == null, "pinlist.meta should be skipped");
+      check(zf.getEntry("stamp-cert-sha256") == null, "stamp-cert-sha256 should be skipped");
+      check(zf.getEntry("base/manifest/AndroidManifest.xml") != null, "regular entry kept when special entries skipped");
+    }
+    ApkVerifier.Result specialVr = new ApkVerifier.Builder(specialSigned.toFile())
+        .setMinCheckedPlatformVersion(24)
+        .setMaxCheckedPlatformVersion(24)
+        .build()
+        .verify();
+    check(specialVr.isVerified() && specialVr.isVerifiedUsingV1Scheme() && specialVr.getErrors().isEmpty(),
+        "special-entries-skipped bundle verifies: " + specialVr.getErrors());
+
+    // 3. Empty / directory-only archive (exercises DOS timestamp 14881 / 0 fallback).
+    Path emptyStored = dir.resolve("empty-stored.aab");
+    writeStoredBundle(emptyStored, List.of(new AabSpec("base/", new byte[0], 1750000000000L, true)));
+    assertStreamSignMatchesTwoPass("empty-dir", dir, emptyStored, signer, 24, null, false);
+
+    // 4. Zip64 guards when signature entries push entry count to 0xffff (65532 + 3 = 65535 fails, 65531 + 3 = 65534 succeeds) or offset to maxOffset.
+    Path maxValidEntries = dir.resolve("max-valid-entries.aab");
+    List<AabSpec> maxValidSpecs = new ArrayList<>(65531);
+    for (int i = 0; i < 65531; i++) {
+      maxValidSpecs.add(new AabSpec("e" + i, new byte[0], 1700000000000L, false));
+    }
+    writeStoredBundle(maxValidEntries, maxValidSpecs);
+    Path maxValidOut = dir.resolve("max-valid-out.aab");
+    Bundle.deflate(maxValidEntries, maxValidOut, signer, 24);
+    try (ZipArchive.ZipIn maxValidIn = new ZipArchive.ZipIn(maxValidOut)) {
+      check(maxValidIn.entries.size() == 65534, "65531 entries + 3 signature entries = 65534 succeeds (got " + maxValidIn.entries.size() + ")");
+    }
+
+    Path exactLimitEntries = dir.resolve("exact-limit-entries.aab");
+    List<AabSpec> exactLimitSpecs = new ArrayList<>(65532);
+    for (int i = 0; i < 65532; i++) {
+      exactLimitSpecs.add(new AabSpec("e" + i, new byte[0], 1700000000000L, false));
+    }
+    writeStoredBundle(exactLimitEntries, exactLimitSpecs);
+    Path exactLimitOut = dir.resolve("exact-limit-out.aab");
+    try {
+      Bundle.deflate(exactLimitEntries, exactLimitOut, signer, 24);
+      check(false, "65532 entries + 3 signature entries = 65535 should trip 0xffff zip64 guard");
+    } catch (java.io.IOException expected) {
+      check(expected.getMessage() != null && expected.getMessage().toLowerCase().contains("zip64") && !Files.exists(exactLimitOut),
+          "zip64 entry count guard on 65532 + 3 entries: " + expected.getMessage());
+    }
+
+    // Duplicate entry name is rejected cleanly and removes output.
+    Path dupStored = dir.resolve("dup-stored.aab");
+    writeStoredBundle(dupStored, List.of(
+        new AabSpec("dup_a.txt", "one".getBytes(StandardCharsets.UTF_8), 1700000000000L, false),
+        new AabSpec("dup_b.txt", "two".getBytes(StandardCharsets.UTF_8), 1700000000000L, false)));
+    byte[] dupBytes = new String(Files.readAllBytes(dupStored), StandardCharsets.ISO_8859_1)
+        .replace("dup_b.txt", "dup_a.txt")
+        .getBytes(StandardCharsets.ISO_8859_1);
+    Files.write(dupStored, dupBytes);
+    Path dupOut = dir.resolve("dup-out.aab");
+    try {
+      Bundle.deflate(dupStored, dupOut, signer, 24);
+      check(false, "duplicate entry name should fail");
+    } catch (java.io.IOException expected) {
+      check(expected.getMessage() != null && expected.getMessage().contains("Multiple ZIP entries with the same name: dup_a.txt")
+              && !Files.exists(dupOut),
+          "duplicate entry rejected and output removed: " + expected.getMessage());
+    }
+
+    // Use exact offset just past the bundle entries so the 1st signature entry trips maxOffset.
+    try (ZipArchive.ZipIn in = new ZipArchive.ZipIn(dir.resolve("rich-sdk24-twopass-unsigned.aab"))) {
+      ZipArchive.Entry last = in.entries.get(in.entries.size() - 1);
+      long justAfterEntries = in.dataOffset(last) + last.csize + 16;
+      Path offsetFailOut = dir.resolve("offset-fail.aab");
+      try {
+        Bundle.deflate(richStored, offsetFailOut, signer, 24, justAfterEntries);
+        check(false, "signature entry exceeding maxOffset should trip zip64 guard");
+      } catch (java.io.IOException expected) {
+        check(expected.getMessage() != null && expected.getMessage().toLowerCase().contains("zip64") && !Files.exists(offsetFailOut),
+            "zip64 maxOffset guard on signature entries: " + expected.getMessage());
+      }
+    }
+
+    // 5. Concurrent stream-signing across multiple threads (models concurrent #782 RdfBundle worker requests).
+    byte[] expectedRich = Files.readAllBytes(dir.resolve("rich-sdk24-twopass-signed.aab"));
+    int threads = 6;
+    ExecutorService pool = Executors.newFixedThreadPool(threads);
+    try {
+      CountDownLatch start = new CountDownLatch(1);
+      List<Future<byte[]>> results = new ArrayList<>();
+      for (int i = 0; i < threads; i++) {
+        final int idx = i;
+        results.add(pool.submit(() -> {
+          start.await(5, TimeUnit.SECONDS);
+          Path out = dir.resolve("concurrent-" + idx + ".aab");
+          Bundle.deflate(richStored, out, signer, 24);
+          return Files.readAllBytes(out);
+        }));
+      }
+      start.countDown();
+      for (int i = 0; i < threads; i++) {
+        check(Arrays.equals(expectedRich, results.get(i).get(30, TimeUnit.SECONDS)),
+            "concurrent stream-sign #" + i + " differs from two-pass bytes");
+      }
+    } finally {
+      pool.shutdownNow();
+    }
+  }
+
+  /** Stress-tests concurrent access to static caches (`SIGNERS`, `PLATFORM`) and `serveWorker` JSON protocol. */
+  private static void multiplexWorkerAndCaches(Path tmp) throws Exception {
+    Path mw = Files.createDirectories(tmp.resolve("mw"));
+    // 1. Concurrent `AndroidTool.serveWorker` round-trip with real subcommands + error isolation.
+    Path f1 = Files.writeString(mw.resolve("a.txt"), "alpha");
+    Path f2 = Files.writeString(mw.resolve("b.txt"), "beta");
+    Path zip1 = mw.resolve("one.zip");
+    Path zip2 = mw.resolve("two.zip");
+    Path apk1 = mw.resolve("one.apk");
+    Path apk2 = mw.resolve("two.apk");
+    Path versionJson = Files.writeString(mw.resolve("version.json"), "{\"build_name\":\"2.3.4\",\"build_number\":\"42\"}");
+    Path versionOut1 = mw.resolve("version_eq.txt");
+    Path versionOut2 = mw.resolve("version_at.txt");
+    ByteBuffer fourKbElf = ByteBuffer.allocate(64 + 56).order(ByteOrder.LITTLE_ENDIAN);
+    fourKbElf.putInt(0, 0x464c457f).put(4, (byte) 2).put(5, (byte) 1).put(6, (byte) 1);
+    fourKbElf.putShort(16, (short) 3).putShort(18, (short) 183);
+    fourKbElf.putLong(0x20, 64).putShort(0x36, (short) 56).putShort(0x38, (short) 1);
+    fourKbElf.putInt(64, 1).putLong(64 + 0x20, 0x1000).putLong(64 + 0x28, 0x1000).putLong(64 + 0x30, 0x1000);
+    byte[] badElf = fourKbElf.array();
+    Path badSo = Files.write(mw.resolve("libbad.so"), badElf);
+    Path ignoredSo = Files.write(mw.resolve("libignored.so"), badElf);
+    Path badAar = mw.resolve("ext.zip");
+    try (ZipOutputStream z = new ZipOutputStream(Files.newOutputStream(badAar))) {
+      z.putNextEntry(new ZipEntry("lib/arm64-v8a/libaar.so"));
+      z.write(badElf);
+      z.closeEntry();
+      z.putNextEntry(new ZipEntry("lib/arm64-v8a/@ignored.so"));
+      z.write(badElf);
+      z.closeEntry();
+    }
+    Path pageSizeOut = mw.resolve("pagesize.txt");
+    Gson gson = new Gson();
+    List<List<String>> reqArgs = List.of(
+        List.of("zip", "--out", zip1.toString(), "assets/a.txt=" + f1),
+        List.of("zip", "--out", zip2.toString(), "assets/b.txt=" + f2),
+        List.of("no-such-subcommand"),
+        List.of("pack", "--unsigned", "--out", apk1.toString(), "--stored-entry", "assets/a.txt=" + f1),
+        List.of("appversion", "--version-file=" + versionJson, "--out=" + versionOut1, "--code-from-version", "--name=@pubspec.version@-dev", "--name-marker=@pubspec.version@"),
+        List.of("appversion", "--version-file", versionJson.toString(), "--out", versionOut2.toString(), "--code-from-version", "--name", "@pubspec.version@", "--name-marker", "@pubspec.version@"),
+        List.of(
+            "pagesize",
+            "--level=warn",
+            "--out=" + pageSizeOut,
+            "--jni-exclude=lib/arm64-v8a/@*.so",
+            "--lib=lib/arm64-v8a/libbad.so",
+            "--lib-file=" + badSo,
+            "--lib-origin=@@external_repo+//pkg:libbad",
+            "--lib=lib/arm64-v8a/@ignored.so",
+            "--lib-file=" + ignoredSo,
+            "--lib-origin=@@external_repo+//pkg:ignored",
+            "--zip=" + badAar,
+            "--zip-origin=@@external_repo+//pkg:aar"),
+        List.of("pack", "--unsigned", "--out", apk2.toString(), "--stored-entry", "assets/b.txt=" + f2));
+    StringBuilder lines = new StringBuilder();
+    for (int i = 0; i < reqArgs.size(); i++) {
+      JsonObject req = new JsonObject();
+      JsonArray arr = new JsonArray();
+      for (String arg : reqArgs.get(i)) arr.add(arg);
+      req.add("arguments", arr);
+      if (i < reqArgs.size() - 1) req.addProperty("requestId", i + 1); // last omits requestId (singleplex fallback)
+      lines.append(gson.toJson(req)).append('\n');
+    }
+    ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+    ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
+    AndroidTool.serveWorker(
+        new BufferedReader(new StringReader(lines.toString())),
+        new PrintStream(outBuf, true, StandardCharsets.UTF_8),
+        new PrintStream(errBuf, true, StandardCharsets.UTF_8));
+    Map<Integer, JsonObject> responses = new ConcurrentHashMap<>();
+    int singleplexCount = 0;
+    for (String line : outBuf.toString(StandardCharsets.UTF_8).split("\n")) {
+      if (line.isBlank()) continue;
+      JsonObject resp = JsonParser.parseString(line).getAsJsonObject();
+      if (resp.has("requestId")) {
+        responses.put(resp.get("requestId").getAsInt(), resp);
+      } else {
+        singleplexCount++;
+        responses.put(999, resp);
+      }
+    }
+    check(responses.size() == 8 && singleplexCount == 1, "expected 7 multiplexed + 1 singleplex responses: " + responses);
+    check(responses.get(1).get("exitCode").getAsInt() == 0 && names(zip1).equals(List.of("assets/a.txt")), "zip1 worker ok");
+    check(responses.get(2).get("exitCode").getAsInt() == 0 && names(zip2).equals(List.of("assets/b.txt")), "zip2 worker ok");
+    check(responses.get(3).get("exitCode").getAsInt() == 2
+        && responses.get(3).get("output").getAsString().contains("unknown command no-such-subcommand"),
+        "unknown command propagates exitCode=2 and output: " + responses.get(3));
+    check(responses.get(4).get("exitCode").getAsInt() == 0 && names(apk1).equals(List.of("assets/a.txt")), "pack1 worker ok");
+    check(responses.get(5).get("exitCode").getAsInt() == 0
+        && Files.readString(versionOut1, StandardCharsets.UTF_8).equals("code=42\nname=2.3.4-dev\n"),
+        "appversion --flag=value with @ marker in worker ok: " + responses.get(5));
+    check(responses.get(6).get("exitCode").getAsInt() == 0
+        && Files.readString(versionOut2, StandardCharsets.UTF_8).equals("code=42\nname=2.3.4\n"),
+        "appversion standalone @ marker in worker ok (not read as @file): " + responses.get(6));
+    String psReport = Files.readString(pageSizeOut, StandardCharsets.UTF_8);
+    check(responses.get(7).get("exitCode").getAsInt() == 0
+        && psReport.contains("@@external_repo+//pkg:libbad")
+        && psReport.contains("@@external_repo+//pkg:aar")
+        && !psReport.contains("@@external_repo+//pkg:ignored"),
+        "pagesize --flag=value with @@ origins and @ jni-exclude in worker ok: " + psReport);
+    check(responses.get(999).get("exitCode").getAsInt() == 0 && names(apk2).equals(List.of("assets/b.txt")), "singleplex pack2 ok");
+
+    // 2. Concurrent `Resources.symbols` / `PLATFORM` cache stress test.
+    Path androidJar = stubAndroidJar(mw.resolve("android.jar"));
+    Path resDir = Files.createDirectories(mw.resolve("res/values"));
+    Path resXml = Files.writeString(resDir.resolve("s.xml"), "<resources><string name=\"k\">v</string></resources>");
+    int threads = 8;
+    ExecutorService pool = Executors.newFixedThreadPool(threads);
+    try {
+      CountDownLatch start = new CountDownLatch(1);
+      List<Future<Void>> futures = new ArrayList<>();
+      for (int i = 0; i < threads; i++) {
+        final int idx = i;
+        futures.add(pool.submit(() -> {
+          start.await(5, TimeUnit.SECONDS);
+          Path rdef = mw.resolve("R-def-" + idx + ".txt");
+          ByteArrayOutputStream rErr = new ByteArrayOutputStream();
+          Resources.symbols(List.of("--package", "dev.rdf.t" + idx, "--android-jar", androidJar.toString(),
+              "--out", rdef.toString(), resXml.toString()), new PrintStream(rErr, true, StandardCharsets.UTF_8));
+          check(Files.readString(rdef).contains("string k"), "concurrent symbols failed for " + idx);
+          return null;
+        }));
+      }
+      start.countDown();
+      for (Future<Void> f : futures) f.get(30, TimeUnit.SECONDS);
+
+      // 3. Concurrent `Apk.signer` / `SIGNERS` cache stress test.
+      Path ks = createDebugKeystore(mw.resolve("test.keystore"));
+      if (ks != null) {
+        CountDownLatch startSign = new CountDownLatch(1);
+        List<Future<com.android.apksig.ApkSigner.SignerConfig>> signers = new ArrayList<>();
+        for (int i = 0; i < threads; i++) {
+          signers.add(pool.submit(() -> {
+            startSign.await(5, TimeUnit.SECONDS);
+            return Apk.signer(ks.toString(), "android", "androiddebugkey", "android");
+          }));
+        }
+        startSign.countDown();
+        com.android.apksig.ApkSigner.SignerConfig first = signers.get(0).get(30, TimeUnit.SECONDS);
+        for (Future<com.android.apksig.ApkSigner.SignerConfig> f : signers) {
+          check(f.get(30, TimeUnit.SECONDS) == first, "SIGNERS cache returned distinct instances under contention");
+        }
+      }
+    } finally {
+      pool.shutdownNow();
+    }
+
+    // 4. `Apk.nativeSymbols` captures failing `objcopy` stdout/stderr instead of inheriting stdio.
+    if (!System.getProperty("os.name").toLowerCase().contains("win")) {
+      Path raw = Files.writeString(mw.resolve("libfoo.so"), "unstripped-bytes");
+      Path stripped = Files.writeString(mw.resolve("stripped.so"), "small");
+      Path badObjcopy = script(mw, "objcopy_bad", "echo 'objcopy stdout leak'; echo 'objcopy stderr detail' >&2; exit 1");
+      ByteArrayOutputStream symErr = new ByteArrayOutputStream();
+      int rc = Apk.nativeSymbols(List.of("--objcopy", badObjcopy.toString(), "--level", "symbol_table",
+          "--out", mw.resolve("sym.zip").toString(), "arm64-v8a=" + raw + "=" + stripped),
+          new PrintStream(symErr, true, StandardCharsets.UTF_8));
+      String errText = symErr.toString(StandardCharsets.UTF_8);
+      check(rc == 1 && errText.contains("objcopy stdout leak") && errText.contains("objcopy stderr detail"),
+          "nativeSymbols must capture objcopy output into err: " + errText);
+    }
+  }
+
+  private static byte[] minimalClass(String internalName, String methodName, String methodDesc, String callOwner, String callName, String callDesc) {
+    String superName = "java/lang/Object".equals(internalName) ? null : "java/lang/Object";
+    org.objectweb.asm.ClassWriter w = new org.objectweb.asm.ClassWriter(0);
+    w.visit(org.objectweb.asm.Opcodes.V11, org.objectweb.asm.Opcodes.ACC_PUBLIC, internalName, null, superName, null);
+    org.objectweb.asm.MethodVisitor init = w.visitMethod(org.objectweb.asm.Opcodes.ACC_PUBLIC, "<init>", "()V", null, null);
+    init.visitCode();
+    if (superName != null) {
+      init.visitVarInsn(org.objectweb.asm.Opcodes.ALOAD, 0);
+      init.visitMethodInsn(org.objectweb.asm.Opcodes.INVOKESPECIAL, superName, "<init>", "()V", false);
+    }
+    init.visitInsn(org.objectweb.asm.Opcodes.RETURN);
+    init.visitMaxs(superName != null ? 1 : 0, 1);
+    init.visitEnd();
+    if (methodName != null) {
+      org.objectweb.asm.MethodVisitor m = w.visitMethod(org.objectweb.asm.Opcodes.ACC_PUBLIC | org.objectweb.asm.Opcodes.ACC_STATIC, methodName, methodDesc, null, null);
+      m.visitCode();
+      if (callOwner != null) {
+        m.visitMethodInsn(org.objectweb.asm.Opcodes.INVOKESTATIC, callOwner, callName, callDesc, false);
+        m.visitInsn(org.objectweb.asm.Opcodes.POP2);
+      }
+      if (methodDesc.endsWith("J")) {
+        m.visitLdcInsn(42L);
+        m.visitInsn(org.objectweb.asm.Opcodes.LRETURN);
+        m.visitMaxs(2, 0);
+      } else {
+        m.visitInsn(org.objectweb.asm.Opcodes.RETURN);
+        m.visitMaxs(callOwner != null ? 2 : 0, 0);
+      }
+      m.visitEnd();
+    }
+    w.visitEnd();
+    return w.toByteArray();
+  }
+
+  private static void writeZipBytes(Path out, Map<String, byte[]> entries) throws Exception {
+    try (ZipOutputStream z = new ZipOutputStream(Files.newOutputStream(out))) {
+      for (Map.Entry<String, byte[]> e : entries.entrySet()) {
+        ZipEntry ze = new ZipEntry(e.getKey());
+        ze.setTime(0);
+        z.putNextEntry(ze);
+        z.write(e.getValue());
+        z.closeEntry();
+      }
+    }
+  }
+
+  /** Split L8 (`l8desugar` -> `l8trace` -> `l8` -> concat mapping) matches unsplit `shrunkL8` byte-for-byte. */
+  private static void l8SplitAndParity(Path tmp) throws Exception {
+    Path dir = Files.createDirectories(tmp.resolve("l8split"));
+
+    // 1. Canonicalization unit check (unsorted blocks, unsorted members, unsorted -keeppackagenames).
+    String unsortedKeep = ""
+        + "-keeppackagenames j$.util,j$.time\n"
+        + "-keep class j$.time.Clock {\n"
+        + "  public long zone();\n"
+        + "  public long now();\n"
+        + "}\n"
+        + "-keep class j$.time.Alpha {\n"
+        + "  void zeta();\n"
+        + "  void alpha();\n"
+        + "}\n";
+    String expectedKeep = ""
+        + "-keep class j$.time.Alpha {\n"
+        + "  void alpha();\n"
+        + "  void zeta();\n"
+        + "}\n"
+        + "-keep class j$.time.Clock {\n"
+        + "  public long now();\n"
+        + "  public long zone();\n"
+        + "}\n"
+        + "-keeppackagenames j$.time,j$.util\n";
+    check(Release.canonicalizeKeepRules(unsortedKeep).equals(expectedKeep),
+        "canonicalizeKeepRules must sort blocks, members, and packages: " + Release.canonicalizeKeepRules(unsortedKeep));
+
+    // 2. Minimal bootclasspath, desugar_jdk_libs jar, config, app dex, R8 mapping, and baseline profile.
+    Path bootJar = dir.resolve("android.jar");
+    writeZipBytes(bootJar, Map.of(
+        "java/lang/Object.class", minimalClass("java/lang/Object", null, null, null, null, null)));
+
+    Path libJar = dir.resolve("desugar_jdk_libs.jar");
+    Map<String, byte[]> libClasses = new java.util.LinkedHashMap<>();
+    libClasses.put("j$/time/FakeClock.class", minimalClass("j$/time/FakeClock", "now", "()J", null, null, null));
+    libClasses.put("j$/time/ExtraClock.class", minimalClass("j$/time/ExtraClock", "tick", "()J", null, null, null));
+    libClasses.put("j$/time/UnusedHelper.class", minimalClass("j$/time/UnusedHelper", "unused", "()V", null, null, null));
+    writeZipBytes(libJar, libClasses);
+
+    Path config = Files.writeString(dir.resolve("desugar.json"), "{\n"
+        + "  \"configuration_format_version\": 100,\n"
+        + "  \"group_id\": \"com.android.tools\",\n"
+        + "  \"artifact_id\": \"desugar_jdk_libs\",\n"
+        + "  \"version\": \"2.1.4\",\n"
+        + "  \"required_compilation_api_level\": 34,\n"
+        + "  \"synthesized_library_classes_package_prefix\": \"j$.\",\n"
+        + "  \"identifier\": \"com.android.tools:desugar_jdk_libs:2.1.4\",\n"
+        + "  \"support_all_callbacks_from_library\": false,\n"
+        + "  \"common_flags\": [],\n"
+        + "  \"program_flags\": [],\n"
+        + "  \"library_flags\": [{\n"
+        + "    \"api_level_below_or_equal\": 34,\n"
+        + "    \"maintain_prefix\": [\"j$.time.\"]\n"
+        + "  }],\n"
+        + "  \"shrinker_config\": [\"-dontwarn java.lang.Object\"]\n"
+        + "}\n");
+
+    Path appJar1 = dir.resolve("app1.jar");
+    Path appJar2 = dir.resolve("app2.jar");
+    writeZipBytes(appJar1, Map.of("p/CallerOne.class", minimalClass("p/CallerOne", "go", "()V", "j$/time/FakeClock", "now", "()J")));
+    writeZipBytes(appJar2, Map.of("p/CallerTwo.class", minimalClass("p/CallerTwo", "go", "()V", "j$/time/ExtraClock", "tick", "()J")));
+
+    Path appDexZip1 = dir.resolve("app1-dex.zip");
+    Path appDexZip2 = dir.resolve("app2-dex.zip");
+    Dexing.dex(List.of("--release", "--min-api", "24", "--lib", bootJar.toString(),
+        "--output", appDexZip1.toString(), "--globals", dir.resolve("g1").toString(), appJar1.toString()), System.err);
+    Dexing.dex(List.of("--release", "--min-api", "24", "--lib", bootJar.toString(),
+        "--output", appDexZip2.toString(), "--globals", dir.resolve("g2").toString(), appJar2.toString()), System.err);
+
+    // Build two multi-dex zips with opposite entry order to test order independence.
+    byte[] dex1;
+    byte[] dex2;
+    try (ZipFile z1 = new ZipFile(appDexZip1.toFile()); ZipFile z2 = new ZipFile(appDexZip2.toFile())) {
+      dex1 = z1.getInputStream(z1.getEntry("classes.dex")).readAllBytes();
+      dex2 = z2.getInputStream(z2.getEntry("classes.dex")).readAllBytes();
+    }
+    Path combinedDexA = dir.resolve("combined-a.zip");
+    Path combinedDexB = dir.resolve("combined-b.zip");
+    Map<String, byte[]> mapA = new java.util.LinkedHashMap<>();
+    mapA.put("classes.dex", dex1);
+    mapA.put("classes2.dex", dex2);
+    Map<String, byte[]> mapB = new java.util.LinkedHashMap<>();
+    mapB.put("classes2.dex", dex2);
+    mapB.put("classes.dex", dex1);
+    writeZipBytes(combinedDexA, mapA);
+    writeZipBytes(combinedDexB, mapB);
+
+    Path r8Mapping = Files.writeString(dir.resolve("r8-mapping.txt"),
+        "# compiler: R8\n# pg_map_id: deadbeef1234\np.CallerOne -> a.a:\n    1:1:void <init>() -> <init>\n");
+    Path profileIn = Files.writeString(dir.resolve("merged-profile.txt"),
+        "HSPLj$/time/FakeClock;->now()J\nLj$/time/*;\n");
+
+    // 3. Unsplit `shrunkL8` reference run.
+    Path unsplitZip = dir.resolve("unsplit.zip");
+    Path unsplitMapping = dir.resolve("unsplit-mapping.txt");
+    Path unsplitProfile = dir.resolve("unsplit-profile.txt");
+    ByteArrayOutputStream unsplitErr = new ByteArrayOutputStream();
+    Dexing.l8(List.of(
+        "--release",
+        "--min-api", "24",
+        "--lib", bootJar.toString(),
+        "--desugared-lib-config", config.toString(),
+        "--app-dex", combinedDexA.toString(),
+        "--mapping", r8Mapping.toString(),
+        "--out-mapping", unsplitMapping.toString(),
+        "--profile", profileIn.toString(),
+        "--out-profile", unsplitProfile.toString(),
+        "--output", unsplitZip.toString(),
+        libJar.toString()), new PrintStream(unsplitErr, true, StandardCharsets.UTF_8));
+    check(unsplitErr.size() == 0, "unsplit l8 unexpected stderr: " + unsplitErr);
+
+    // 4. Split run: l8desugar -> l8trace (repeated & order-swapped) -> l8 -> concat mapping.
+    Path desugaredJar = dir.resolve("desugared.jar");
+    ByteArrayOutputStream desugarErr = new ByteArrayOutputStream();
+    Dexing.l8Desugar(List.of(
+        "--release",
+        "--min-api", "24",
+        "--lib", bootJar.toString(),
+        "--desugared-lib-config", config.toString(),
+        "--output", desugaredJar.toString(),
+        libJar.toString()), new PrintStream(desugarErr, true, StandardCharsets.UTF_8));
+    check(Files.exists(desugaredJar) && Files.size(desugaredJar) > 0, "l8desugar produced empty jar");
+    check(desugarErr.size() == 0, "l8desugar unexpected stderr: " + desugarErr);
+
+    Path keepA = dir.resolve("keepA.txt");
+    Path mapIdA = dir.resolve("mapIdA.txt");
+    Path keepB = dir.resolve("keepB.txt");
+    Path mapIdB = dir.resolve("mapIdB.txt");
+    ByteArrayOutputStream traceErr = new ByteArrayOutputStream();
+    Dexing.l8Trace(List.of(
+        "--desugared-jar", desugaredJar.toString(),
+        "--lib", bootJar.toString(),
+        "--app-dex", combinedDexA.toString(),
+        "--mapping", r8Mapping.toString(),
+        "--out-keep-rules", keepA.toString(),
+        "--out-map-id", mapIdA.toString()), new PrintStream(traceErr, true, StandardCharsets.UTF_8));
+    Dexing.l8Trace(List.of(
+        "--desugared-jar", desugaredJar.toString(),
+        "--lib", bootJar.toString(),
+        "--app-dex", combinedDexB.toString(),
+        "--mapping", r8Mapping.toString(),
+        "--out-keep-rules", keepB.toString(),
+        "--out-map-id", mapIdB.toString()), new PrintStream(traceErr, true, StandardCharsets.UTF_8));
+    check(traceErr.size() == 0, "l8trace unexpected stderr: " + traceErr);
+    check(Files.readString(mapIdA).equals("deadbeef1234\n"), "map_id.txt must hold only the map id: " + Files.readString(mapIdA));
+    check(Arrays.equals(Files.readAllBytes(keepA), Files.readAllBytes(keepB)),
+        "l8trace keep_rules.txt must be deterministic across repeated/reordered runs");
+    check(Arrays.equals(Files.readAllBytes(mapIdA), Files.readAllBytes(mapIdB)),
+        "l8trace map_id.txt must be deterministic");
+    String keepText = Files.readString(keepA);
+    check(keepText.contains("j$.time.FakeClock") && keepText.contains("j$.time.ExtraClock"),
+        "keep_rules.txt must keep referenced classes (desugared=" + names(desugaredJar) + "): [" + keepText + "]");
+    check(!keepText.contains("UnusedHelper"), "keep_rules.txt must not keep unreferenced classes: " + keepText);
+
+    // Empty / missing mapping writes empty map_id.txt.
+    Path noMapId = dir.resolve("noMapId.txt");
+    Dexing.l8Trace(List.of(
+        "--desugared-jar", desugaredJar.toString(),
+        "--lib", bootJar.toString(),
+        "--app-dex", combinedDexA.toString(),
+        "--out-keep-rules", dir.resolve("keepNoMap.txt").toString(),
+        "--out-map-id", noMapId.toString()), new PrintStream(traceErr, true, StandardCharsets.UTF_8));
+    check(Files.readString(noMapId).isEmpty(), "l8trace without --mapping must write empty map_id.txt");
+
+    Path splitZip = dir.resolve("split.zip");
+    Path l8OwnMapping = dir.resolve("l8-own-mapping.txt");
+    Path splitProfile = dir.resolve("split-profile.txt");
+    ByteArrayOutputStream l8Err = new ByteArrayOutputStream();
+    Dexing.l8(List.of(
+        "--release",
+        "--min-api", "24",
+        "--lib", bootJar.toString(),
+        "--desugared-lib-config", config.toString(),
+        "--desugared-jar", desugaredJar.toString(),
+        "--keep-rules", keepA.toString(),
+        "--map-id", mapIdA.toString(),
+        "--out-mapping", l8OwnMapping.toString(),
+        "--profile", profileIn.toString(),
+        "--out-profile", splitProfile.toString(),
+        "--output", splitZip.toString(),
+        libJar.toString()), new PrintStream(l8Err, true, StandardCharsets.UTF_8));
+    check(l8Err.size() == 0, "split l8 unexpected stderr: " + l8Err);
+
+    String ownMapText = Files.readString(l8OwnMapping);
+    check(ownMapText.startsWith("\n# L8 Desugaring Mapping\n"),
+        "l8 own mapping must start with L8 header: " + ownMapText);
+    check(!ownMapText.contains("CallerOne"), "l8 own mapping must not duplicate R8 mapping");
+
+    ByteArrayOutputStream joined = new ByteArrayOutputStream();
+    joined.write(Files.readAllBytes(r8Mapping));
+    joined.write(Files.readAllBytes(l8OwnMapping));
+    byte[] splitMappingBytes = joined.toByteArray();
+
+    check(Arrays.equals(Files.readAllBytes(unsplitZip), Files.readAllBytes(splitZip)),
+        "split L8 dex zip must match unsplit shrunkL8 byte-for-byte");
+    check(Arrays.equals(Files.readAllBytes(unsplitMapping), splitMappingBytes),
+        "concatenated R8 + L8 mapping must match unsplit shrunkL8 byte-for-byte");
+    check(Arrays.equals(Files.readAllBytes(unsplitProfile), Files.readAllBytes(splitProfile)),
+        "split L8 rewritten profile must match unsplit shrunkL8 byte-for-byte");
+
+    // 5. Worker-mode round-trip for l8desugar, l8trace, l8 + err isolation on failure.
+    Path workerDesugared = dir.resolve("w-desugared.jar");
+    Path workerKeep = dir.resolve("w-keep.txt");
+    Path workerMapId = dir.resolve("w-mapid.txt");
+    Path workerMapping = dir.resolve("w-mapping.txt");
+    Path workerProfile = dir.resolve("w-profile.txt");
+    Path workerZip = dir.resolve("w-split.zip");
+    Gson gson = new Gson();
+    List<List<String>> workerReqs = List.of(
+        List.of("l8desugar", "--release", "--min-api", "24", "--lib", bootJar.toString(),
+            "--desugared-lib-config", config.toString(), "--output", workerDesugared.toString(), libJar.toString()),
+        List.of("l8trace", "--desugared-jar", desugaredJar.toString(), "--lib", bootJar.toString(),
+            "--app-dex", combinedDexA.toString(), "--mapping", r8Mapping.toString(),
+            "--out-keep-rules", workerKeep.toString(), "--out-map-id", workerMapId.toString()),
+        List.of("l8", "--release", "--min-api", "24", "--lib", bootJar.toString(),
+            "--desugared-lib-config", config.toString(), "--desugared-jar", desugaredJar.toString(),
+            "--keep-rules", keepA.toString(), "--map-id", mapIdA.toString(),
+            "--out-mapping", workerMapping.toString(),
+            "--profile", profileIn.toString(), "--out-profile", workerProfile.toString(),
+            "--output", workerZip.toString(), libJar.toString()),
+        List.of("l8trace", "--desugared-jar", dir.resolve("missing.jar").toString(), "--lib", bootJar.toString(),
+            "--app-dex", combinedDexA.toString(), "--out-keep-rules", dir.resolve("bad-keep.txt").toString(),
+            "--out-map-id", dir.resolve("bad-id.txt").toString()));
+    StringBuilder workerLines = new StringBuilder();
+    for (int i = 0; i < workerReqs.size(); i++) {
+      JsonObject req = new JsonObject();
+      JsonArray arr = new JsonArray();
+      for (String arg : workerReqs.get(i)) arr.add(arg);
+      req.add("arguments", arr);
+      req.addProperty("requestId", i + 1);
+      workerLines.append(gson.toJson(req)).append('\n');
+    }
+    ByteArrayOutputStream wOut = new ByteArrayOutputStream();
+    ByteArrayOutputStream wErr = new ByteArrayOutputStream();
+    AndroidTool.serveWorker(
+        new BufferedReader(new StringReader(workerLines.toString())),
+        new PrintStream(wOut, true, StandardCharsets.UTF_8),
+        new PrintStream(wErr, true, StandardCharsets.UTF_8));
+    Map<Integer, JsonObject> wResp = new ConcurrentHashMap<>();
+    for (String line : wOut.toString(StandardCharsets.UTF_8).split("\n")) {
+      if (line.isBlank()) continue;
+      JsonObject r = JsonParser.parseString(line).getAsJsonObject();
+      wResp.put(r.get("requestId").getAsInt(), r);
+    }
+    check(wResp.size() == 4, "expected 4 worker responses for L8 subcommands: " + wResp);
+    check(wResp.get(1).get("exitCode").getAsInt() == 0 && Files.exists(workerDesugared), "worker l8desugar ok");
+    check(wResp.get(2).get("exitCode").getAsInt() == 0 && Arrays.equals(Files.readAllBytes(keepA), Files.readAllBytes(workerKeep)), "worker l8trace ok");
+    check(wResp.get(3).get("exitCode").getAsInt() == 0
+        && Arrays.equals(Files.readAllBytes(splitZip), Files.readAllBytes(workerZip))
+        && Arrays.equals(Files.readAllBytes(l8OwnMapping), Files.readAllBytes(workerMapping))
+        && Arrays.equals(Files.readAllBytes(splitProfile), Files.readAllBytes(workerProfile)),
+        "worker l8 ok: " + wResp.get(3));
+    check(wResp.get(4).get("exitCode").getAsInt() == 1 && wResp.get(4).get("output").getAsString().contains("l8trace failed"),
+        "worker l8trace failure must isolate error to request output: " + wResp.get(4));
+  }
+
+  /** Runs `bundle` repeatedly/concurrently through `AndroidTool.serveWorker`, checking parity and temp cleanup. */
+  private static void bundleWorkerAndTempCleanup(Path tmp) throws Exception {
+    Path bw = Files.createDirectories(tmp.resolve("bw"));
+    Path dexJar = bw.resolve("hello.jar");
+    try (ZipOutputStream z = new ZipOutputStream(Files.newOutputStream(dexJar))) {
+      z.putNextEntry(new ZipEntry("p/Hello.class"));
+      z.write(helloClass());
+      z.closeEntry();
+    }
+    Path dexZip = bw.resolve("dex.zip");
+    Dexing.dex(List.of("--min-api", "24", "--output", dexZip.toString(), "--globals", bw.resolve("globals").toString(), dexJar.toString()),
+        new PrintStream(new ByteArrayOutputStream()));
+
+    Path resZip = bw.resolve("res.zip");
+    byte[] manifestProto = com.android.aapt.Resources.XmlNode.newBuilder()
+        .setElement(com.android.aapt.Resources.XmlElement.newBuilder()
+            .setName("manifest")
+            .addNamespaceDeclaration(com.android.aapt.Resources.XmlNamespace.newBuilder()
+                .setPrefix("android")
+                .setUri("http://schemas.android.com/apk/res/android"))
+            .addAttribute(com.android.aapt.Resources.XmlAttribute.newBuilder()
+                .setName("package")
+                .setValue("dev.rdf.test"))
+            .addAttribute(com.android.aapt.Resources.XmlAttribute.newBuilder()
+                .setNamespaceUri("http://schemas.android.com/apk/res/android")
+                .setName("versionCode")
+                .setResourceId(0x0101021b)
+                .setValue("1")
+                .setCompiledItem(com.android.aapt.Resources.Item.newBuilder()
+                    .setPrim(com.android.aapt.Resources.Primitive.newBuilder().setIntDecimalValue(1))))
+            .addAttribute(com.android.aapt.Resources.XmlAttribute.newBuilder()
+                .setNamespaceUri("http://schemas.android.com/apk/res/android")
+                .setName("versionName")
+                .setResourceId(0x0101021c)
+                .setValue("1.0.0"))
+            .addChild(com.android.aapt.Resources.XmlNode.newBuilder()
+                .setElement(com.android.aapt.Resources.XmlElement.newBuilder().setName("application"))))
+        .build()
+        .toByteArray();
+    byte[] emptyTable = com.android.aapt.Resources.ResourceTable.getDefaultInstance().toByteArray();
+    try (ZipOutputStream z = new ZipOutputStream(Files.newOutputStream(resZip))) {
+      z.putNextEntry(new ZipEntry("AndroidManifest.xml"));
+      z.write(manifestProto);
+      z.closeEntry();
+      z.putNextEntry(new ZipEntry("resources.pb"));
+      z.write(emptyTable);
+      z.closeEntry();
+    }
+
+    Path ks = createDebugKeystore(bw.resolve("bundle.keystore"));
+    Path out1 = bw.resolve("out/one.aab");
+    Path out2 = bw.resolve("out/two.aab");
+    Path outUnsigned = bw.resolve("out/unsigned.aab");
+    Path outBad = bw.resolve("out/bad.aab");
+    List<List<String>> reqs = new ArrayList<>();
+    if (ks != null) {
+      reqs.add(List.of("bundle", "--out", out1.toString(), "--resources", resZip.toString(),
+          "--dex", dexZip.toString(), "--min-sdk", "24",
+          "--keystore", ks.toString(), "--ks-pass", "android", "--key-alias", "androiddebugkey", "--key-pass", "android"));
+      reqs.add(List.of("bundle", "--out", out2.toString(), "--resources", resZip.toString(),
+          "--dex", dexZip.toString(), "--min-sdk", "24",
+          "--keystore", ks.toString(), "--ks-pass", "android", "--key-alias", "androiddebugkey", "--key-pass", "android"));
+    }
+    reqs.add(List.of("bundle", "--out", outUnsigned.toString(), "--resources", resZip.toString(),
+        "--dex", dexZip.toString(), "--min-sdk", "24", "--unsigned"));
+    reqs.add(List.of("bundle", "--out", outBad.toString(), "--resources", bw.resolve("missing.zip").toString(),
+        "--min-sdk", "24", "--unsigned"));
+
+    Gson gson = new Gson();
+    StringBuilder lines = new StringBuilder();
+    for (int i = 0; i < reqs.size(); i++) {
+      JsonObject req = new JsonObject();
+      JsonArray arr = new JsonArray();
+      for (String arg : reqs.get(i)) arr.add(arg);
+      req.add("arguments", arr);
+      req.addProperty("requestId", i + 1);
+      lines.append(gson.toJson(req)).append('\n');
+    }
+    ByteArrayOutputStream wOut = new ByteArrayOutputStream();
+    ByteArrayOutputStream wErr = new ByteArrayOutputStream();
+    AndroidTool.serveWorker(
+        new BufferedReader(new StringReader(lines.toString())),
+        new PrintStream(wOut, true, StandardCharsets.UTF_8),
+        new PrintStream(wErr, true, StandardCharsets.UTF_8));
+
+    Map<Integer, JsonObject> resps = new ConcurrentHashMap<>();
+    for (String line : wOut.toString(StandardCharsets.UTF_8).split("\n")) {
+      if (line.isBlank()) continue;
+      JsonObject r = JsonParser.parseString(line).getAsJsonObject();
+      resps.put(r.get("requestId").getAsInt(), r);
+    }
+    check(resps.size() == reqs.size(), "expected " + reqs.size() + " bundle worker responses, got " + resps.size());
+    int idx = 1;
+    if (ks != null) {
+      int id1 = idx++;
+      int id2 = idx++;
+      check(resps.get(id1).get("exitCode").getAsInt() == 0 && Files.exists(out1), "worker bundle1 ok: " + resps.get(id1));
+      check(resps.get(id2).get("exitCode").getAsInt() == 0 && Files.exists(out2), "worker bundle2 ok: " + resps.get(id2));
+      if (Files.exists(out1) && Files.exists(out2)) {
+        check(Arrays.equals(Files.readAllBytes(out1), Files.readAllBytes(out2)),
+            "repeated RdfBundle worker runs must produce identical AAB bytes");
+      }
+      if (Files.exists(out1)) {
+        ApkVerifier.Result vr = new ApkVerifier.Builder(out1.toFile())
+            .setMinCheckedPlatformVersion(24)
+            .setMaxCheckedPlatformVersion(24)
+            .build()
+            .verify();
+        check(vr.isVerified() && vr.isVerifiedUsingV1Scheme() && vr.getErrors().isEmpty(),
+            "worker-built bundle must verify v1 signature: " + vr.getErrors());
+        List<String> entries = names(out1);
+        check(entries.contains("BundleConfig.pb")
+                && entries.contains("base/manifest/AndroidManifest.xml")
+                && entries.contains("base/dex/classes.dex"),
+            "worker-built bundle entries missing: " + entries);
+      }
+    }
+    int unsignedId = idx++;
+    int badId = idx;
+    check(resps.get(unsignedId).get("exitCode").getAsInt() == 0 && Files.exists(outUnsigned),
+        "unsigned worker bundle ok: " + resps.get(unsignedId));
+    check(resps.get(badId).get("exitCode").getAsInt() == 1
+            && resps.get(badId).get("output").getAsString().contains("bundle failed"),
+        "failing worker bundle must isolate error to request output: " + resps.get(badId));
+    try (var s = Files.list(bw.resolve("out"))) {
+      List<String> leftovers = s.map(p -> p.getFileName().toString()).filter(n -> n.startsWith("bundle")).toList();
+      check(leftovers.isEmpty(), "bundle worker must leave no temp dirs behind, found: " + leftovers);
+    }
+  }
+
   public static void main(String[] args) throws Exception {
-    String verbose = args.length == 2 && args[0].equals("--verbose-synthetic-names") ? args[1] : null;
+    String verbose = null;
+    String androidJar = null;
+    for (int i = 0; i + 1 < args.length; i += 2) {
+      if (args[i].equals("--verbose-synthetic-names")) verbose = args[i + 1];
+      else if (args[i].equals("--android-jar")) androidJar = args[i + 1];
+    }
     Path tmp = Files.createTempDirectory("tools-test");
     optionalSetters(verbose);
     resourceParser(tmp);
     packagingPatterns();
     javaResources(tmp);
     resourceDirectories(tmp);
-    dexing(tmp);
+    dexing(tmp, androidJar);
     strip(tmp);
     nativeAssets(tmp);
     storedPayload(tmp);
+    bundleDeflate(tmp);
+    bundleStreamSign(tmp);
+    multiplexWorkerAndCaches(tmp);
+    l8SplitAndParity(tmp);
+    bundleWorkerAndTempCleanup(tmp);
     if (!failures.isEmpty()) {
       for (String f : failures) System.err.println("FAIL: " + f);
       System.exit(1);

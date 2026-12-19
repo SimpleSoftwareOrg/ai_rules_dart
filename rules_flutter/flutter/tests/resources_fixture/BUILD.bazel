@@ -76,3 +76,8 @@ dart_in_resources_fails_test(
     size = "small",
     target_under_test = ":dart_in_resources_plugin",
 )
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

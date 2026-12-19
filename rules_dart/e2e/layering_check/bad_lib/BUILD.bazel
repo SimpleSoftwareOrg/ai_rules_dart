@@ -1,0 +1,9 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
+
+dart_library(
+    name = "bad_lib",
+    package_name = "bad_lib",
+    srcs = ["lib/bad_lib.dart"],
+    visibility = ["//visibility:public"],
+    deps = ["//mid"],
+)

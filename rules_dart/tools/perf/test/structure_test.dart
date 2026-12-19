@@ -57,26 +57,27 @@ void main() {
 
   group('v1 (flat)', () {
     // Checksums taken on the generator before Structure and the names existed (main at 3e861cc3), retaken once for
-    // the dropped unused meta import (#171) and the guarded g calls (#172): flat structure with the colliding names
+    // the dropped unused meta import (#171), the guarded g calls (#172) and the `dart format` layout (#1285): flat
+    // structure with the colliding names
     // (`--names=v1`) is otherwise unchanged. The default names are v2.
     test('writes the same bytes as before for the tiny profile', () {
       expect(
         _checksum(const AppProfile.tiny().withNames(NameStyle.colliding), dir),
-        '639:-9f0c3f976809309',
+        '639:-c3b46b7220ea499',
       );
     });
 
     test('writes the same bytes as before for a mid-size profile', () {
       expect(
         _checksum(_mid.withNames(NameStyle.colliding), dir),
-        '6166:-4f50e96169e68c97',
+        '6166:40107de06c957c25',
       );
     });
 
     test('writes other bytes with the default names', () {
       expect(
         _checksum(const AppProfile.tiny(), dir),
-        isNot('639:-9f0c3f976809309'),
+        isNot('639:-c3b46b7220ea499'),
       );
     });
   });

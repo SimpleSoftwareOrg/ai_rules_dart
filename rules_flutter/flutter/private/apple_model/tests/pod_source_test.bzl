@@ -2,7 +2,7 @@
 
 load("@bazel_skylib//lib:partial.bzl", "partial")
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("//flutter/private/apple_model:pod_source.bzl", "appledouble_names", "flattened_root", "system_tar")
+load("//flutter/private/apple_model:pod_source.bzl", "appledouble_names", "fetch_pod_source", "flattened_root", "pod_source_reproducible", "system_tar")
 
 visibility(["//flutter/private/apple_model/..."])
 
@@ -65,6 +65,112 @@ def _system_tar_test_impl(ctx):
 
 _system_tar_test = unittest.make(_system_tar_test_impl)
 
+def _fake_ctx(record, git_results = [], os_environ = {}):
+    pending = list(git_results)
+
+    def _execute(args, environment = None, **_kwargs):
+        record.append(struct(kind = "execute", args = args, environment = environment))
+        if args and args[0] != "git":
+            return struct(return_code = 0, stdout = '{"ok":true}\n', stderr = "")
+        if pending:
+            return pending.pop(0)
+        return struct(return_code = 0, stdout = "", stderr = "")
+
+    def _file(path, content, executable = True):
+        record.append(struct(kind = "file", path = str(path), content = content, executable = executable))
+
+    def _extract(archive, output = ""):
+        record.append(struct(kind = "extract", archive = str(archive), output = output))
+
+    def _delete(path):
+        record.append(struct(kind = "delete", path = str(path)))
+
+    def _path(path):
+        if type(path) == "Label":
+            return struct(
+                exists = True,
+                is_dir = False,
+                dirname = struct(
+                    get_child = lambda _name: struct(exists = True, is_dir = False),
+                ),
+            )
+        s = str(path)
+        if s == "src":
+            return struct(exists = False, is_dir = False)
+        return "/fake/" + s
+
+    return struct(
+        execute = _execute,
+        file = _file,
+        extract = _extract,
+        delete = _delete,
+        path = _path,
+        os = struct(name = "linux", arch = "x86_64", environ = os_environ),
+    )
+
+def _pub_git_fetch_test_impl(ctx):
+    env = unittest.begin(ctx)
+    sha = "56f97d516e642f41dd628107d95f87a3c05e0678"
+    url = "https://github.com/example/mono.git"
+    record = []
+    fake = _fake_ctx(
+        record,
+        git_results = [
+            struct(return_code = 0, stdout = "git version 2.39.5\n", stderr = ""),
+            struct(return_code = 0, stdout = url + "\n", stderr = ""),
+            struct(return_code = 0, stdout = "", stderr = ""),  # fetch
+            struct(return_code = 0, stdout = "100644 blob abc\tpkgs/a/ios/a.podspec\0", stderr = ""),  # ls-tree
+            struct(return_code = 0, stdout = "", stderr = ""),  # count-objects
+            struct(return_code = 0, stdout = sha + "\n", stderr = ""),  # rev-parse --verify
+            struct(return_code = 0, stdout = "commit\n", stderr = ""),  # cat-file -t
+            struct(return_code = 0, stdout = "1" * 40 + "\n", stderr = ""),  # ^{tree}
+            struct(return_code = 0, stdout = "", stderr = ""),  # archive
+        ],
+        os_environ = {"GIT_SSH_COMMAND": "ssh -i /tmp/id", "GIT_DIR": "/hostile"},
+    )
+    fetch_pod_source(fake, {
+        "kind": "pub_git",
+        "package": "mono_a",
+        "resolved_ref": sha,
+        "url": url,
+        "version": "0.2.0",
+    })
+    fetch_cmds = [r for r in record if r.kind == "execute" and "fetch" in r.args]
+    archive_cmds = [r for r in record if r.kind == "execute" and "archive" in r.args]
+    extracts = [r for r in record if r.kind == "extract"]
+    deletes = [r.path for r in record if r.kind == "delete"]
+    asserts.equals(env, 1, len(fetch_cmds))
+    asserts.equals(env, "ssh -i /tmp/id", fetch_cmds[0].environment.get("GIT_SSH_COMMAND"))
+    asserts.equals(env, None, fetch_cmds[0].environment.get("GIT_DIR"))
+    asserts.equals(env, 1, len(archive_cmds))
+
+    # Whole repository tree (`sha`, not `sha:<subdir>`) is archived into `src` so multi-plugin paths
+    # and in-repo symlinks resolve cleanly.
+    asserts.equals(env, sha, archive_cmds[0].args[-1])
+    asserts.equals(env, ["src"], [e.output for e in extracts])
+    asserts.equals(env, ["/fake/_git_mono_a.tar", "/fake/_git_bare_mono_a"], deletes)
+    return unittest.end(env)
+
+_pub_git_fetch_test = unittest.make(_pub_git_fetch_test_impl)
+
+def _reproducible_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    def spec(*commands):
+        return {"pods": {"Pod%d" % i: {"features": {"prepare_command": c}} for i, c in enumerate(commands)}}
+
+    # A downloaded source is shared through the repo contents cache (#383).
+    for kind in ["http", "git", "pub_git"]:
+        asserts.true(env, pod_source_reproducible(spec(None, None), {"kind": kind}), kind)
+    asserts.true(env, pod_source_reproducible(spec(), {"kind": "http"}))
+
+    # Not one whose pod runs a script, nor one that links the Flutter SDK of this build.
+    asserts.false(env, pod_source_reproducible(spec(None, "make"), {"kind": "http"}))
+    asserts.false(env, pod_source_reproducible(spec(None), {"kind": "flutter_sdk"}))
+    return unittest.end(env)
+
+_reproducible_test = unittest.make(_reproducible_test_impl)
+
 def pod_source_test_suite(name):
     """Declares the suite: one `small` test target per test.
 
@@ -77,5 +183,7 @@ def pod_source_test_suite(name):
             _appledouble_names_test,
             _flattened_root_test,
             _system_tar_test,
+            _pub_git_fetch_test,
+            _reproducible_test,
         ]]
     )

@@ -7,6 +7,12 @@ archive. Every fetch goes through `pinned_download_and_extract`, so nothing is
 downloaded without a checksum. `module_compiler_hub_repo` names each pinned
 version's closure by an alias, so one `use_repo` covers every version and a
 closure is fetched only when a toolchain of that version is used.
+
+`dart_module_compiler_sources` fetches the same closure from a row given by
+its caller rather than from `MODULE_COMPILER_SOURCES`: a module extension that
+brings an SDK whose version this table does not list (rules_flutter's
+`tools_pin`) declares one, and hands its `:sources` to
+`declare_dart_sdk_toolchains(module_compiler_sources = ...)`.
 """
 
 load("//dart/private:download.bzl", "pinned_download_and_extract")
@@ -26,14 +32,26 @@ def _keep_only(repository_ctx, directory, names):
         if entry.basename not in names:
             repository_ctx.delete(entry)
 
-def _sources_repo_impl(repository_ctx):
-    version = repository_ctx.attr.dart_version
-    pin = MODULE_COMPILER_SOURCES[version]
+def _fetch_sources(repository_ctx, version, pin, url = "", strip_prefix = ""):
+    """Writes the closure of one SDK version, described by `pin`, into the repository.
+
+    Args:
+      repository_ctx: The repository context.
+      version: The Dart SDK version.
+      pin: A `MODULE_COMPILER_SOURCES` row: `struct(sha256, revision,
+        language_versions)`.
+      url: The SDK's source archive; empty for the tag's archive on GitHub.
+      strip_prefix: The archive's top directory; empty for the tag
+        archive's, `sdk-<version>`.
+
+    Returns:
+      The repository's metadata.
+    """
     pinned_download_and_extract(
         repository_ctx,
-        url = "https://github.com/dart-lang/sdk/archive/refs/tags/%s.tar.gz" % version,
+        url = url or "https://github.com/dart-lang/sdk/archive/refs/tags/%s.tar.gz" % version,
         sha256 = pin.sha256,
-        stripPrefix = "sdk-" + version,
+        stripPrefix = strip_prefix or ("sdk-" + version),
         output = "sdk",
     )
 
@@ -42,6 +60,8 @@ def _sources_repo_impl(repository_ctx):
     _keep_only(repository_ctx, "sdk/pkg", MODULE_COMPILER_SDK_PACKAGES)
     packages = {}
     for name in MODULE_COMPILER_SDK_PACKAGES:
+        if name not in pin.language_versions:
+            fail("{}: the module compiler sources of Dart {} name no language version for package {}".format(repository_ctx.name, version, name))
         _keep_only(repository_ctx, "sdk/pkg/" + name, ["lib"])
         packages[name] = "sdk/pkg/%s|%s" % (name, pin.language_versions[name])
     for name, package in MODULE_COMPILER_HOSTED_PACKAGES.items():
@@ -66,6 +86,10 @@ module_compiler_sources(
 """.format(packages = repr(packages), revision = repr(pin.revision)))
     return repository_ctx.repo_metadata(reproducible = True)
 
+def _sources_repo_impl(repository_ctx):
+    version = repository_ctx.attr.dart_version
+    return _fetch_sources(repository_ctx, version, MODULE_COMPILER_SOURCES[version])
+
 module_compiler_sources_repo = repository_rule(
     _sources_repo_impl,
     doc = "Fetches the pinned source closure the module compiler of one Dart SDK version is built from.",
@@ -74,6 +98,56 @@ module_compiler_sources_repo = repository_rule(
             doc = "The Dart SDK version; a key of `MODULE_COMPILER_SOURCES`.",
             mandatory = True,
             values = MODULE_COMPILER_SOURCES.keys(),
+        ),
+    },
+)
+
+def _given_sources_repo_impl(repository_ctx):
+    attr = repository_ctx.attr
+    if len(attr.sha256) != 64:
+        fail("{}: sha256 must be the 64 hex digits of the source archive of Dart {}, not {}".format(repository_ctx.name, attr.dart_version, repr(attr.sha256)))
+    if len(attr.revision) != 40:
+        fail("{}: revision must be the 40 hex digits of the commit of Dart {}, not {}".format(repository_ctx.name, attr.dart_version, repr(attr.revision)))
+    pin = struct(
+        sha256 = attr.sha256,
+        revision = attr.revision,
+        language_versions = attr.language_versions,
+    )
+    return _fetch_sources(repository_ctx, attr.dart_version, pin, attr.url, attr.strip_prefix)
+
+dart_module_compiler_sources = repository_rule(
+    _given_sources_repo_impl,
+    doc = """Experimental. Fetches the source closure the module compiler of one Dart SDK version is built from, from a row its caller gives.
+
+The fields are those of a row of `MODULE_COMPILER_SOURCES`
+(`@rules_dart//dart/private:module_compiler_versions.bzl`), for an SDK version
+that table does not list. The repository's `:sources` target goes to
+`declare_dart_sdk_toolchains(module_compiler_sources = ...)`; a row of the
+table, when there is one, wins over it.""",
+    attrs = {
+        "dart_version": attr.string(
+            doc = "The Dart SDK version, as its `version` file states it.",
+            mandatory = True,
+        ),
+        "sha256": attr.string(
+            doc = "The checksum of the SDK's source archive (`url`).",
+            mandatory = True,
+        ),
+        "revision": attr.string(
+            doc = "The SDK's commit, as its `revision` file states it; its kernels carry the first 10 characters.",
+            mandatory = True,
+        ),
+        "language_versions": attr.string_dict(
+            doc = "The language version each of the SDK packages `_fe_analyzer_shared`, `build_integration`, `front_end`, `kernel` and `vm` states in its pubspec.",
+            mandatory = True,
+        ),
+        "url": attr.string(
+            doc = "The SDK's source archive. Empty: the tag's archive, `https://github.com/dart-lang/sdk/archive/refs/tags/<dart_version>.tar.gz`.",
+            default = "",
+        ),
+        "strip_prefix": attr.string(
+            doc = "The archive's top directory. Empty: the tag archive's, `sdk-<dart_version>`.",
+            default = "",
         ),
     },
 )

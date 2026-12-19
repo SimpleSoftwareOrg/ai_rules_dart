@@ -12,7 +12,10 @@
 # classifier error, no proof within the bound) says so on stderr and answers `skip=false`.
 # Only a usage error fails the step.
 #
-# Four proofs, each is enough; anything else runs everything:
+# Five proofs, each is enough; anything else runs everything:
+#   G. THE GROUP AHEAD (a merge group only). The pull request's own diff, from the group's base to this
+#      commit, is inert for the module: the group ahead (or main), which merges first, proves the rest.
+#      Writes `group-ahead=<base>` and `proof-of=<base>`, and `inert-since-green=true`.
 #   0. THE MERGE GROUP OF THIS COMMIT (a push only). A successful `merge_group` run of this workflow
 #      on a gh-readonly-queue/main/ branch whose head is this very commit: the merge queue (method
 #      MERGE) moves main to the commit it tested. Writes `merge-group=true` and `proof-run=<url>`:
@@ -43,7 +46,8 @@
 # Env: MODULE (dart|flutter), WORKFLOW (e.g. dart-ci.yaml), PROOF_JOB (name prefix of the module's
 #      job whose success means it ran), EVENT, SHA, REPO, GH_TOKEN. Optional: PUSH_SKIP_CACHE_KEYS,
 #      PUSH_SKIP_ANCESTORS, PUSH_SKIP_PR_RUNS (pull request runs to read, default 30),
-#      PUSH_SKIP_PR_ANCESTORS, PUSH_SKIP_LINT=1 with OPS_RE (the ops pattern).
+#      PUSH_SKIP_PR_ANCESTORS, PUSH_SKIP_LINT=1 with OPS_RE (the ops pattern), PUSH_SKIP_GROUP_BASE (a merge
+#      group's merge_group.base_sha, rule G).
 set -o errexit -o nounset -o pipefail
 
 : "${MODULE:?push_skip: MODULE is required}"
@@ -176,6 +180,7 @@ finish_skip() {
     emit ops "$ops"
   fi
   emit inert-since-green "$([ "$1" = inert ] && echo true || echo false)"
+  [ -z "$group_ahead_of" ] || emit group-ahead "$group_ahead_of"
   emit skip true
   exit 0
 }
@@ -184,6 +189,7 @@ head_tree="$(git rev-parse "$SHA^{tree}")" || doubt "cannot read the tree of $SH
 scope="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/push_skip_ci_scope.$$.sh"
 trap 'rm -f "$scope"' EXIT
 files=""
+group_ahead_of="" # rule G: the base of the group ahead that proves the module, written once the skip is final
 
 # ---- Rule 0: the merge group of this very commit passed ----
 # The merge queue (method MERGE) moves main to the commit its merge group tested. A push whose commit a
@@ -224,6 +230,50 @@ if [ "$EVENT" = push ]; then
     sleep 30
     waited=$((waited + 30))
   done
+fi
+
+# ---- Rule G: the group ahead (a merge group only) ----
+# The merge queue builds each group on the group ahead of it (or on main) and merges the groups in order: a group
+# merges only after the group ahead passed its own checks, and a group ahead that fails rebuilds every group behind
+# it. So when the pull request's own diff, from the group's base (merge_group.base_sha, PUSH_SKIP_GROUP_BASE) to
+# this commit, is inert for the module, the module's result here is its result on the base, which the group ahead
+# (or main) proves. Exact as rule 1 is: the commit must be a merge onto the base, the classifier is the base's
+# copy (an edit of it, or of a CI workflow, is never inert), the whole diff is classified, and a file hashed into a
+# cache key runs everything. Pushes, pull requests and the nightly never read the variable.
+# SAFE ONLY WHILE THE QUEUE'S GROUPING IS ALLGREEN (the `main` ruleset, merge_queue.grouping_strategy): every
+# group's own required checks must pass before it merges, so the group ahead is proven before this one lands.
+# Under HEADGREEN an inner group merges on the checks of the group behind it, and a module this rule skips
+# there would land on main proven by nothing: switch this rule off before changing the grouping.
+group_base="${PUSH_SKIP_GROUP_BASE:-}"
+if [ "$EVENT" = merge_group ] && [ -n "$group_base" ]; then
+  base_commit="$(git rev-parse -q --verify "$group_base^{commit}" 2>/dev/null)" || base_commit=""
+  if [ -z "$base_commit" ]; then
+    echo "push_skip: the group's base ${group_base:0:12} is not in the checkout: no proof by the group ahead"
+  elif [ "$(git rev-parse -q --verify "$SHA^1" 2>/dev/null)" != "$base_commit" ]; then
+    echo "push_skip: ${SHA:0:12} is not a merge onto the group's base ${group_base:0:12}: no proof by the group ahead"
+  elif ! git show "$base_commit:.github/ci_scope.sh" >"$scope" 2>/dev/null; then
+    echo "push_skip: the group's base ${group_base:0:12} has no .github/ci_scope.sh: no proof by the group ahead"
+  else
+    paths="$(git diff --no-renames --name-only "$base_commit" "$SHA")" || doubt "git diff ${group_base:0:12} $SHA failed"
+    if key="$(touches_cache_key "$paths")"; then
+      run_all "$key changed in this group's pull request and is hashed into a cache key (only main saves it)"
+    fi
+    rc=0
+    if [ -n "$paths" ]; then classify "$scope" "$MODULE" "$paths" >/dev/null || rc=$?; fi
+    case "$rc" in
+      0)
+        summary "$MODULE jobs skipped, proved by group ahead $base_commit: this pull request's own diff ($(grep -c . <<<"$paths" || true) files) is inert for $MODULE, and the queue merges this group only after the group ahead (or main) passed"
+        emit proof-of "$base_commit"
+        # group-ahead is written by finish_skip, only once the skip is final: a doubt in it runs everything, and
+        # the conclusion must not record a proof then.
+        group_ahead_of="$base_commit"
+        files="$paths"
+        finish_skip inert
+        ;;
+      1) echo "push_skip: the group's own diff from ${group_base:0:12} is relevant for $MODULE" ;;
+      *) doubt "ci_scope.sh failed (exit $rc) on the group's own diff" ;;
+    esac
+  fi
 fi
 
 # ---- Rule 1: inert since green ----

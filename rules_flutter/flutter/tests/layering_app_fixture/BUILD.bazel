@@ -83,3 +83,8 @@ flutter_web_bundle(
     )
     for kind in ("app", "web")
 ]
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

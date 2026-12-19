@@ -250,14 +250,25 @@ func includedPackages(yaml string) []string {
 	return pkgs
 }
 
-// stripYamlComment drops a trailing ` # comment`, leaving quoted values alone
-// (a `#` inside a package URI does not occur).
+// stripYamlComment drops a leading `#` or trailing whitespace+`# comment`,
+// leaving quoted `#` values alone.
 func stripYamlComment(s string) string {
 	if strings.HasPrefix(strings.TrimSpace(s), "#") {
 		return ""
 	}
-	if i := strings.Index(s, " #"); i >= 0 {
-		return s[:i]
+	inSingle, inDouble := false, false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c == '\'' && !inDouble:
+			inSingle = !inSingle
+		case c == '"' && !inSingle:
+			if i == 0 || s[i-1] != '\\' {
+				inDouble = !inDouble
+			}
+		case c == '#' && !inSingle && !inDouble && i > 0 && (s[i-1] == ' ' || s[i-1] == '\t'):
+			return s[:i]
+		}
 	}
 	return s
 }

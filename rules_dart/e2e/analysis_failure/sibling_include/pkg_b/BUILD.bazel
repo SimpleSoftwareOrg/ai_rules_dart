@@ -1,0 +1,7 @@
+load("@rules_dart//dart:defs.bzl", "dart_analysis_options")
+
+dart_analysis_options(
+    name = "options",
+    src = "analysis_options.yaml",
+    visibility = ["//:__pkg__"],
+)

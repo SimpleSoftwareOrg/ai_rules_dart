@@ -3,7 +3,7 @@ load("//dart:defs.bzl", "dart_binary", "dart_library", "dart_test")
 load("//dart/private:dart_test.bzl", "dart_test_kernel")
 load("//dart/private:dart_test_runner.bzl", "dart_test_runner_main")
 load("//dart/private:module_compiler_tools.bzl", "module_compiler_tools")
-load("//dart/private:prebuilt_tools.bzl", "SNAPSHOT_TOOLS", "dart_prebuilt_tool_set")
+load("//dart/private:prebuilt_tools.bzl", "ALL_SNAPSHOT_TOOLS", "dart_prebuilt_tool_set")
 load("//dart/private:versions.bzl", "TOOL_VERSIONS")
 
 dart_binary(
@@ -134,7 +134,10 @@ module_compiler_tools(
 dart_test(
     name = "module_compiler_test",
     size = "medium",
-    srcs = ["worker_test_encode.dart"],
+    srcs = [
+        "module_uri_cache.dart",
+        "worker_test_encode.dart",
+    ],
     args = ["$(rlocationpath :module_compiler_tools)"],
     data = [":module_compiler_tools"],
     main = "module_compiler_test.dart",
@@ -156,6 +159,16 @@ dart_test(
     deps = ["@ext_pub_deps//:test"],
 )
 
+# The file operations of a flavour's fix-up: an idempotent copy of the shared
+# outputs, and paths past Windows' MAX_PATH.
+dart_test(
+    name = "module_env_test",
+    size = "small",
+    srcs = ["module_env.dart"],
+    main = "module_env_test.dart",
+    deps = ["@ext_pub_deps//:test"],
+)
+
 # The cache of kept modules: least recently used out first, within a budget.
 dart_test(
     name = "module_lru_test",
@@ -172,7 +185,6 @@ dart_test(
     size = "small",
     srcs = [
         "lib/worker_protocol.dart",
-        "lib/worker_serve.dart",
     ],
     main = "worker_serve_test.dart",
     deps = ["@ext_pub_deps//:test"],
@@ -207,6 +219,7 @@ dart_binary(
     name = "analyze_runner",
     srcs = [
         "analysis_baseline.dart",
+        "analysis_plugins.dart",
         "analyze_runner_machine.dart",
         "analyze_runner_staged_prune.dart",
         "baseline_json.dart",
@@ -221,7 +234,11 @@ dart_binary(
     main = "analyze_runner.dart",
     modular_kernel = False,
     visibility = ["//dart:__subpackages__"],
-    deps = ["//dart/guard:directive_guard"],
+    deps = [
+        "//dart/guard:directive_guard",
+        "@ext_pub_deps//:path",
+        "@ext_pub_deps//:yaml",
+    ],
 )
 
 # Slices the whole analysis baseline to one target's files for the aspect.
@@ -261,9 +278,10 @@ dart_test(
 # returning) and refuses a triple-quoted import before `dart analyze` runs.
 dart_test(
     name = "analyze_runner_test",
-    size = "small",
+    size = "medium",
     srcs = [
         "analysis_baseline.dart",
+        "analysis_plugins.dart",
         "analyze_runner.dart",
         "analyze_runner_machine.dart",
         "analyze_runner_staged_prune.dart",
@@ -289,7 +307,9 @@ dart_test(
     deps = [
         "//dart/guard:directive_guard",
         "//dart/runfiles",
+        "@ext_pub_deps//:path",
         "@ext_pub_deps//:test",
+        "@ext_pub_deps//:yaml",
     ],
 )
 
@@ -301,6 +321,7 @@ dart_binary(
         "analysis_baseline.dart",
         "analysis_cache.dart",
         "analysis_model.dart",
+        "analysis_plugins.dart",
         "analyzed_files.dart",
         "analyzer_summary_lints.dart",
         "baseline_json.dart",
@@ -317,7 +338,10 @@ dart_binary(
     modular_kernel = False,
     # Run by `dartaotruntime` on the raw snapshot (see `aot_tool.bzl`).
     snapshot_launcher = False,
-    visibility = ["//dart:__subpackages__"],
+    visibility = [
+        "//dart:__subpackages__",
+        "@rules_dart_tools//:__pkg__",
+    ],
     deps = [
         ":worker_protocol",
         ":worker_tool_fs",
@@ -329,6 +353,7 @@ dart_binary(
         "@ext_pub_deps//:glob",
         "@ext_pub_deps//:path",
         "@ext_pub_deps//:pub_semver",
+        "@ext_pub_deps//:yaml",
     ],
 )
 
@@ -340,6 +365,7 @@ dart_binary(
         "analysis_baseline.dart",
         "analysis_cache.dart",
         "analysis_model.dart",
+        "analysis_plugins.dart",
         "analyzed_files.dart",
         "analyzer_summary_lints.dart",
         "baseline_json.dart",
@@ -366,6 +392,7 @@ dart_binary(
         "@ext_pub_deps//:glob",
         "@ext_pub_deps//:path",
         "@ext_pub_deps//:pub_semver",
+        "@ext_pub_deps//:yaml",
     ],
 )
 
@@ -400,6 +427,7 @@ dart_binary(
     srcs = [
         "private_home.dart",
         "test_runner_coverage.dart",
+        "test_runner_coverage_vm.dart",
         "test_runner_packages.dart",
         "test_runner_workspace.dart",
     ],
@@ -413,6 +441,7 @@ dart_binary(
     deps = [
         "//dart/runfiles",
         "@ext_pub_deps//:coverage",
+        "@ext_pub_deps//:vm_service",
     ],
 )
 
@@ -470,6 +499,7 @@ dart_test(
         "private_home.dart",
         "test_runner.dart",
         "test_runner_coverage.dart",
+        "test_runner_coverage_vm.dart",
         "test_runner_packages.dart",
         "test_runner_workspace.dart",
     ],
@@ -495,6 +525,7 @@ dart_test(
         "//dart/runfiles",
         "@ext_pub_deps//:coverage",
         "@ext_pub_deps//:test",
+        "@ext_pub_deps//:vm_service",
     ],
 )
 
@@ -505,6 +536,7 @@ dart_test(
         "private_home.dart",
         "test_runner.dart",
         "test_runner_coverage.dart",
+        "test_runner_coverage_vm.dart",
         "test_runner_packages.dart",
         "test_runner_workspace.dart",
     ],
@@ -513,17 +545,23 @@ dart_test(
         "//dart/runfiles",
         "@ext_pub_deps//:coverage",
         "@ext_pub_deps//:test",
+        "@ext_pub_deps//:vm_service",
     ],
 )
 
 dart_test(
     name = "test_runner_coverage_test",
     size = "small",
-    srcs = ["test_runner_coverage.dart"],
+    srcs = [
+        "test_runner_coverage.dart",
+        "test_runner_coverage_vm.dart",
+    ],
+    data = ["//dart"],
     main = "test_runner_coverage_test.dart",
     deps = [
         "@ext_pub_deps//:coverage",
         "@ext_pub_deps//:test",
+        "@ext_pub_deps//:vm_service",
     ],
 )
 
@@ -531,12 +569,23 @@ dart_test(
 # //dart:copy_toolchain_type. Only dart:io, so it names no pub dependencies.
 dart_binary(
     name = "copy_tree",
-    srcs = ["coverage_map_expand.dart"],
+    srcs = [
+        "bundle_binary.dart",
+        "coverage_map_expand.dart",
+    ],
     code_assets_from_deps = False,
     compile_mode = "kernel",
     main = "copy_tree.dart",
     modular_kernel = False,
     visibility = ["//dart:__subpackages__"],
+)
+
+dart_test(
+    name = "bundle_binary_test",
+    size = "small",
+    srcs = ["bundle_binary.dart"],
+    main = "bundle_binary_test.dart",
+    deps = ["@ext_pub_deps//:test"],
 )
 
 dart_test(
@@ -551,6 +600,7 @@ dart_test(
     name = "copy_tree_test",
     size = "small",
     srcs = [
+        "bundle_binary.dart",
         "copy_tree.dart",
         "coverage_map_expand.dart",
     ],
@@ -604,15 +654,32 @@ dart_test(
 )
 
 dart_binary(
+    name = "build_runner_outline",
+    code_assets_from_deps = False,
+    compile_mode = "kernel",
+    launcher = True,
+    main = "build_runner_outline.dart",
+    modular_kernel = False,
+    visibility = ["//dart:__subpackages__"],
+    deps = [
+        ":worker_protocol",
+        "@ext_pub_deps//:analyzer",
+    ],
+)
+
+dart_binary(
     name = "format_runner",
     srcs = [
+        "format_options.dart",
         "private_home.dart",
         "project_layout.dart",
     ],
     code_assets_from_deps = False,
-    compile_mode = "kernel",
+    compile_mode = "aot-snapshot",
     main = "format_runner.dart",
     modular_kernel = False,
+    # Run by `dartaotruntime` on the raw snapshot (see `aot_tool.bzl`).
+    snapshot_launcher = False,
     visibility = ["//dart:__subpackages__"],
     deps = [
         ":worker_protocol",
@@ -621,6 +688,7 @@ dart_binary(
         "@ext_pub_deps//:package_config",
         "@ext_pub_deps//:path",
         "@ext_pub_deps//:pub_semver",
+        "@ext_pub_deps//:yaml",
     ],
 )
 
@@ -632,6 +700,27 @@ dart_binary(
     main = "format_writer.dart",
     visibility = ["//dart:__subpackages__"],
     deps = ["//dart/runfiles"],
+)
+
+dart_binary(
+    name = "source_files_tool",
+    srcs = ["source_files.dart"],
+    code_assets_from_deps = False,
+    compile_mode = "exe",
+    main = "source_files_tool.dart",
+    visibility = ["//dart:__subpackages__"],
+    deps = ["//dart/runfiles"],
+)
+
+dart_test(
+    name = "source_files_test",
+    size = "small",
+    srcs = ["source_files.dart"],
+    main = "source_files_test.dart",
+    deps = [
+        "//dart/runfiles",
+        "@ext_pub_deps//:test",
+    ],
 )
 
 dart_binary(
@@ -718,7 +807,6 @@ filegroup(
         "front_end_compat/sdk_3_12/front_end_compat.dart",
         "lib/layering_message.dart",
         "lib/worker_protocol.dart",
-        "lib/worker_serve.dart",
         "lib/worker_timing.dart",
         "library_names.dart",
         "module_closure.dart",
@@ -726,17 +814,18 @@ filegroup(
         "module_env.dart",
         "module_lru.dart",
         "module_outline.dart",
+        "module_uri_cache.dart",
         "package_config.dart",
     ],
     visibility = ["//visibility:public"],
 )
 
 # The compile wrapper (`app_jit_snapshot.dart`) as an AOT snapshot, run by
-# `dartaotruntime` in the `exe`, `aot-snapshot` and `gen_kernel` actions of
-# every `dart_binary` (see `compile_wrapper.bzl`). Run like `kernel_link`:
-# compiled once, never per app. It cannot be built through its own snapshot,
-# so `use_compile_wrapper = False` compiles it with the tool run from source,
-# as the `jit-snapshot` mode does. Its sources stay out of every app's inputs.
+# `dartaotruntime` in the `exe`, `aot-snapshot`, `jit-snapshot` and
+# `gen_kernel` actions of every `dart_binary` (see `compile_wrapper.bzl`). Run
+# like `kernel_link`: compiled once, never per app. It cannot be built through
+# its own snapshot, so `use_compile_wrapper = False` compiles it with the tool
+# run from source. Its sources stay out of every app's inputs.
 dart_binary(
     name = "compile_wrapper",
     srcs = [
@@ -907,6 +996,7 @@ dart_test(
         "analysis_baseline.dart",
         "analysis_cache.dart",
         "analysis_model.dart",
+        "analysis_plugins.dart",
         "analyzed_files.dart",
         "analyzer_summary.dart",
         "analyzer_summary_lints.dart",
@@ -919,6 +1009,7 @@ dart_test(
         "project_layout.dart",
         "summary_offsets.dart",
     ],
+    data = ["//dart/private:dart_sdk_analyze_files"],
     main = "analysis_cache_test.dart",
     deps = [
         ":worker_protocol",
@@ -932,6 +1023,7 @@ dart_test(
         "@ext_pub_deps//:path",
         "@ext_pub_deps//:pub_semver",
         "@ext_pub_deps//:test",
+        "@ext_pub_deps//:yaml",
     ],
 )
 
@@ -942,6 +1034,7 @@ dart_test(
         "analysis_baseline.dart",
         "analysis_cache.dart",
         "analysis_model.dart",
+        "analysis_plugins.dart",
         "analyzed_files.dart",
         "analyzer_summary.dart",
         "analyzer_summary_lints.dart",
@@ -954,6 +1047,7 @@ dart_test(
         "project_layout.dart",
         "summary_offsets.dart",
     ],
+    data = ["//dart/private:dart_sdk_analyze_files"],
     main = "analysis_session_test.dart",
     # One process took 94 to 203 s of its 300 s limit in CI, and timed out once.
     shard_count = 4,
@@ -969,6 +1063,7 @@ dart_test(
         "@ext_pub_deps//:path",
         "@ext_pub_deps//:pub_semver",
         "@ext_pub_deps//:test",
+        "@ext_pub_deps//:yaml",
     ],
 )
 
@@ -979,6 +1074,7 @@ dart_test(
         "analysis_baseline.dart",
         "analysis_cache.dart",
         "analysis_model.dart",
+        "analysis_plugins.dart",
         "analyzed_files.dart",
         "analyzer_summary.dart",
         "analyzer_summary_lints.dart",
@@ -990,6 +1086,7 @@ dart_test(
         "project_layout.dart",
         "summary_offsets.dart",
     ],
+    data = ["//dart/private:dart_sdk_analyze_files"],
     main = "summary_offsets_test.dart",
     deps = [
         ":worker_protocol",
@@ -1003,6 +1100,7 @@ dart_test(
         "@ext_pub_deps//:path",
         "@ext_pub_deps//:pub_semver",
         "@ext_pub_deps//:test",
+        "@ext_pub_deps//:yaml",
     ],
 )
 
@@ -1013,6 +1111,7 @@ dart_test(
         "analysis_baseline.dart",
         "analysis_cache.dart",
         "analysis_model.dart",
+        "analysis_plugins.dart",
         "analyzed_files.dart",
         "analyzer_summary.dart",
         "analyzer_summary_lints.dart",
@@ -1026,6 +1125,7 @@ dart_test(
         "summary_offsets.dart",
         "worker_test_encode.dart",
     ],
+    data = ["//dart/private:dart_sdk_analyze_files"],
     main = "analyzer_summary_test.dart",
     deps = [
         ":worker_protocol",
@@ -1039,6 +1139,55 @@ dart_test(
         "@ext_pub_deps//:path",
         "@ext_pub_deps//:pub_semver",
         "@ext_pub_deps//:test",
+        "@ext_pub_deps//:yaml",
+    ],
+)
+
+dart_test(
+    name = "analysis_plugins_test",
+    size = "medium",
+    srcs = [
+        "analysis_baseline.dart",
+        "analysis_cache.dart",
+        "analysis_model.dart",
+        "analysis_plugins.dart",
+        "analyzed_files.dart",
+        "analyzer_summary.dart",
+        "analyzer_summary_lints.dart",
+        "baseline_json.dart",
+        "bundle_manifests.dart",
+        "lib/worker_timing.dart",
+        "library_loading.dart",
+        "library_requirements.dart",
+        "project_layout.dart",
+        "summary_offsets.dart",
+    ],
+    args = [
+        "$(rlocationpath :analyze_runner)",
+        "$(rlocationpath @dart_toolchains//sdk/default:dart)",
+    ],
+    data = [
+        ":analyze_runner",
+        "//dart/private:dart_sdk_analyze_files",
+        "@dart_toolchains//sdk/default:analyze_files",
+        "@dart_toolchains//sdk/default:dart",
+        "@dart_toolchains//sdk/default:runtime_files",
+    ],
+    main = "analysis_plugins_test.dart",
+    deps = [
+        ":worker_protocol",
+        ":worker_tool_fs",
+        "//dart/guard:directive_guard",
+        "//dart/lints:rules_dart_project_lints",
+        "//dart/runfiles",
+        "//third_party/dart_linter:linter",
+        "@ext_pub_deps//:analyzer",
+        "@ext_pub_deps//:crypto",
+        "@ext_pub_deps//:glob",
+        "@ext_pub_deps//:path",
+        "@ext_pub_deps//:pub_semver",
+        "@ext_pub_deps//:test",
+        "@ext_pub_deps//:yaml",
     ],
 )
 
@@ -1050,6 +1199,7 @@ dart_test(
         "analysis_baseline.dart",
         "analysis_cache.dart",
         "analysis_model.dart",
+        "analysis_plugins.dart",
         "analyzed_files.dart",
         "analyzer_summary.dart",
         "analyzer_summary_lints.dart",
@@ -1064,6 +1214,7 @@ dart_test(
     ],
     args = ["$(rlocationpath @dart_toolchains//sdk/default:dart)"],
     data = [
+        "//dart/private:dart_sdk_analyze_files",
         "@dart_toolchains//sdk/default:analyze_files",
         "@dart_toolchains//sdk/default:dart",
         "@dart_toolchains//sdk/default:runtime_files",
@@ -1084,6 +1235,60 @@ dart_test(
         "@ext_pub_deps//:path",
         "@ext_pub_deps//:pub_semver",
         "@ext_pub_deps//:test",
+        "@ext_pub_deps//:yaml",
+    ],
+)
+
+dart_test(
+    name = "analysis_engine_parity_test",
+    size = "medium",
+    srcs = [
+        "analysis_baseline.dart",
+        "analysis_cache.dart",
+        "analysis_model.dart",
+        "analysis_plugins.dart",
+        "analyzed_files.dart",
+        "analyzer_summary.dart",
+        "analyzer_summary_lints.dart",
+        "baseline_json.dart",
+        "bundle_manifests.dart",
+        "lib/worker_timing.dart",
+        "library_loading.dart",
+        "library_requirements.dart",
+        "private_home.dart",
+        "project_layout.dart",
+        "summary_offsets.dart",
+    ],
+    args = [
+        "$(rlocationpath :analyze_runner)",
+        "$(rlocationpath @dart_toolchains//sdk/default:dart)",
+        "$(rlocationpath @dart_toolchains//sdk/3.12.2:dart)",
+    ],
+    data = [
+        ":analyze_runner",
+        "//dart/private:dart_sdk_analyze_files",
+        "@dart_toolchains//sdk/3.12.2:analyze_files",
+        "@dart_toolchains//sdk/3.12.2:dart",
+        "@dart_toolchains//sdk/3.12.2:runtime_files",
+        "@dart_toolchains//sdk/default:analyze_files",
+        "@dart_toolchains//sdk/default:dart",
+        "@dart_toolchains//sdk/default:runtime_files",
+    ],
+    main = "analysis_engine_parity_test.dart",
+    deps = [
+        ":worker_protocol",
+        ":worker_tool_fs",
+        "//dart/guard:directive_guard",
+        "//dart/lints:rules_dart_project_lints",
+        "//dart/runfiles",
+        "//third_party/dart_linter:linter",
+        "@ext_pub_deps//:analyzer",
+        "@ext_pub_deps//:crypto",
+        "@ext_pub_deps//:glob",
+        "@ext_pub_deps//:path",
+        "@ext_pub_deps//:pub_semver",
+        "@ext_pub_deps//:test",
+        "@ext_pub_deps//:yaml",
     ],
 )
 
@@ -1203,7 +1408,7 @@ dart_test(
 
 dart_test(
     name = "fix_runner_test",
-    size = "small",
+    size = "medium",
     srcs = [
         "analyze_runner_staged_prune.dart",
         "fix_runner.dart",
@@ -1239,8 +1444,9 @@ dart_test(
 
 dart_test(
     name = "format_runner_test",
-    size = "small",
+    size = "medium",
     srcs = [
+        "format_options.dart",
         "format_runner.dart",
         "private_home.dart",
         "project_layout.dart",
@@ -1273,6 +1479,22 @@ dart_test(
         "@ext_pub_deps//:package_config",
         "@ext_pub_deps//:path",
         "@ext_pub_deps//:pub_semver",
+        "@ext_pub_deps//:test",
+        "@ext_pub_deps//:yaml",
+    ],
+)
+
+dart_test(
+    name = "build_runner_outline_test",
+    size = "small",
+    srcs = ["build_runner_outline.dart"],
+    data = [":build_runner_outline"],
+    env = {"OUTLINE_TOOL": "$(rlocationpath :build_runner_outline)"},
+    main = "build_runner_outline_test.dart",
+    deps = [
+        ":worker_protocol",
+        "//dart/runfiles",
+        "@ext_pub_deps//:analyzer",
         "@ext_pub_deps//:test",
     ],
 )
@@ -1354,6 +1576,7 @@ dart_prebuilt_tool_set(
     # in //dart/pub/private:pub_scanner_repo.bzl.
     pub_scanner = "@dart_pub_scanner//:snapshot",
     tools = [
+        ":analyzer_summary",
         ":compile_wrapper",
         ":import_check",
         ":kernel_launcher",
@@ -1363,7 +1586,7 @@ dart_prebuilt_tool_set(
     visibility = ["//visibility:public"],
 )
 
-# The sources of the AOT snapshot tools (`SNAPSHOT_TOOLS`), for rules_flutter's
+# The sources of the AOT snapshot tools (`ALL_SNAPSHOT_TOOLS`), for rules_flutter's
 # prebuilt set, which builds them with the Dart SDK a Flutter release bundles.
 [
     alias(
@@ -1371,7 +1594,7 @@ dart_prebuilt_tool_set(
         actual = ":" + name,
         visibility = ["//visibility:public"],
     )
-    for name in SNAPSHOT_TOOLS
+    for name in ALL_SNAPSHOT_TOOLS
 ]
 
 exports_files(

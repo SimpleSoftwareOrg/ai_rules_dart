@@ -1,10 +1,41 @@
 schema: mivr-e2e-spec/1
 commands:
-  # Build hooks run through the SDK's hook runner on Linux and Windows.
+  # Build hooks run through the SDK's hook runner on Linux, Windows and macOS.
   - name: test
-    os: [linux, windows]
     run: bazel test --test_output=errors //...
     min_tests_executed: 3
+  # A hook's Apple library: the same bytes from two runs, an `@rpath` install
+  # name, and the app's lowest macOS.
+  - name: apple_library
+    os: [macos]
+    run: bazel test --test_output=errors //:apple_library_test
+    min_tests_executed: 1
+  # An app for macOS 10.15 takes plain hook libraries: the linker writes 11.0
+  # into an arm64 slice, the oldest macOS an arm64 Mac runs, which the check
+  # allows (it compares a slice with its architecture's floor).
+  - name: arm64_floor_allowed
+    os: [macos]
+    run: bazel test --test_output=errors --macos_minimum_os=10.15 //:hooks_test
+    min_tests_executed: 1
+  # A hook library that needs a newer macOS than the app's explicit minimum
+  # fails the build, naming the package and both versions.
+  - name: too_new_library_refused
+    os: [macos]
+    run: bazel build //:too_new_macos_12
+    expect:
+      non_zero: true
+      output_contains:
+        - "package:native_new gave libnative_new.dylib, whose minimum macOS version is 14.0"
+        - "the app's minimum macOS version is 12.0"
+        - "--features=-dart_hook_minimum_os_check"
+  # With the check off, or against the default minimum, it only warns.
+  - name: too_new_library_check_off
+    os: [macos]
+    run: bazel build --features=-dart_hook_minimum_os_check //:too_new_macos_12
+  - name: too_new_library_default_minimum
+    os: [macos]
+    run: bazel build //:too_new_default
+  # On macOS sqlite3 keeps its Bazel replacement, which has no hook to refuse.
   - name: download_refused
     os: [linux, windows]
     run: bazel build //download:refused
@@ -14,17 +45,3 @@ commands:
         - "The build hook of package:sqlite3 tried to download at build time."
         - "`hooks: user_defines: sqlite3:`"
         - 'list "sqlite3" in `hook_network`'
-  # Apple targets refuse a hook that has no Bazel replacement (sqlite3,
-  # webcrypto, objective_c have one), by the package's name. That refusal is
-  # what a Mac must give until build hooks are proven on macOS CI; when they
-  # are, this command goes and the two above run everywhere. `--keep_going`
-  # so both refusals are reported, not only the first to fail.
-  - name: build and link hooks are refused on Apple targets, naming the package
-    os: [macos]
-    run: bazel test --keep_going --test_output=errors //...
-    expect:
-      non_zero: true
-      output_contains:
-        - the build hook of package:native_add does not run for macos
-        - the link hook of package:native_link does not run for macos
-        - Only sqlite3, webcrypto and objective_c have a Bazel replacement there

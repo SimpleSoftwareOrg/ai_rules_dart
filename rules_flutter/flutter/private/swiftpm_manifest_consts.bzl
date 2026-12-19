@@ -3,7 +3,13 @@
 `swiftpm_manifest.bzl` lexes a manifest and calls
 `fold_manifest_constants` before it refuses a top-level `let`/`var`. Three
 literal declaration forms fold: `let <id> = "<value>"`, `let <id>: Version =
-"<value>"` and `let <id>: String = "<value>"`. The fold walks the manifest's
+"<value>"` and `let <id>: String = "<value>"`. Two computed forms fold too, the
+way a plugin picks a product from the environment (firebase_analytics 13):
+`let <flag> = ProcessInfo.processInfo.environment["<NAME>"] != nil` (or `==
+nil`) is a Boolean read as if the variable is unset, since a Bazel build does
+not read the host's environment (the fold returns the variable names so a
+repository rule can refuse one that is set), and `let <id> = [!]<flag> ? "<a>" : "<b>"`
+is the string the Boolean picks. The fold walks the manifest's
 statements in file order, so a use sees only constants declared before it. It
 replaces a bare identifier used as an argument value and a whole `\\(<id>)`
 inside a string literal with the constant's source text, and drops the folded
@@ -114,6 +120,34 @@ def _swiftpm_unknown_use_error(identity, line, ident):
     detail = "`{ident}` is not a constant declared before use: expected one string literal, and a constant must be declared before use".format(ident = ident)
     return _swiftpm_const_fail(identity, line, detail)
 
+def _swiftpm_not_string_error(identity, line, ident):
+    """The refusal for a Boolean used where a string is expected.
+
+    Args:
+        identity: The SwiftPM package identity.
+        line: The 1-based line number of the use.
+        ident: The Boolean's name.
+
+    Returns:
+        The error string; the caller `fail()`s with it.
+    """
+    detail = "`{ident}` is a Boolean, not a string: a Boolean only picks a string in a `? \"<a>\" : \"<b>\"` constant".format(ident = ident)
+    return _swiftpm_const_fail(identity, line, detail)
+
+def _swiftpm_not_flag_error(identity, line, ident):
+    """The refusal for a ternary whose condition is not a Boolean constant.
+
+    Args:
+        identity: The SwiftPM package identity.
+        line: The 1-based line number of the ternary.
+        ident: The condition's name.
+
+    Returns:
+        The error string; the caller `fail()`s with it.
+    """
+    detail = "`{ident}` is not a Boolean declared before use: a ternary constant must test a `let` declared as `ProcessInfo.processInfo.environment[\"<NAME>\"] != nil` (or `== nil`)".format(ident = ident)
+    return _swiftpm_const_fail(identity, line, detail)
+
 def _swiftpm_is_ident_start(c):
     """True when `c` can open a Swift identifier.
 
@@ -153,24 +187,82 @@ def _swiftpm_is_identifier(text):
             return False
     return True
 
-def _swiftpm_declaration(seg):
-    """Read one top-level statement as a foldable string constant.
+_SWIFTPM_NOT_DECL = struct(form = "", name = "", value = "", line = 0, cond = "", negate = False, other = "", var = "")
 
-    Only the three literal forms fold; a `var`, a declaration of another
-    type, a computed value, an array or an interpolated string is not a
+_SWIFTPM_ENV_HEAD = [
+    ("word", "ProcessInfo"),
+    ("punct", "."),
+    ("word", "processInfo"),
+    ("punct", "."),
+    ("word", "environment"),
+    ("punct", "["),
+]
+
+def _swiftpm_is_plain_str(tok):
+    """True when `tok` is a string literal without interpolation.
+
+    Args:
+        tok: A token.
+
+    Returns:
+        True for a plain string literal.
+    """
+    return tok.kind == "str" and not tok.interp
+
+def _swiftpm_env_test(value):
+    """Read `ProcessInfo.processInfo.environment["<NAME>"] != nil` (or `== nil`).
+
+    Args:
+        value: The tokens after `let <id> =`.
+
+    Returns:
+        None, or `struct(value, var)`: the test's value with the variable
+        unset, and the variable's name.
+    """
+    head = len(_SWIFTPM_ENV_HEAD)
+    if len(value) != head + 5:
+        return None
+    if [(t.kind, t.text) for t in value[:head]] != _SWIFTPM_ENV_HEAD:
+        return None
+    if not _swiftpm_is_plain_str(value[head]) or value[head + 1].kind != "punct" or value[head + 1].text != "]":
+        return None
+    op = value[head + 2]
+    if op.kind != "punct" or (op.text != "!" and op.text != "="):
+        return None
+    if value[head + 3].kind != "punct" or value[head + 3].text != "=":
+        return None
+    if value[head + 4].kind != "word" or value[head + 4].text != "nil":
+        return None
+
+    # Unset, the lookup is nil: `== nil` holds and `!= nil` does not.
+    return struct(value = op.text == "=", var = value[head].text)
+
+def _swiftpm_declaration(seg):
+    """Read one top-level statement as a foldable constant.
+
+    Three literal forms are string constants (`form = "str"`). An
+    environment test against `nil` is a Boolean (`form = "env"`, `value`
+    True or False with the variable unset), and a ternary of a Boolean
+    name, optionally negated with `!`, between two string literals is a
+    string the fold picks (`form = "ternary"`: `cond`, `negate`, `value`
+    when true, `other` when false). A `var`, a declaration of another type,
+    any other computed value, an array or an interpolated string is not a
     constant and stays for the parser to refuse.
 
     Args:
         seg: The statement's token list.
 
     Returns:
-        `struct(is_decl, name, value, line)`: `is_decl` is False for every
-        statement outside the three forms.
+        `struct(form, name, value, line, cond, negate, other, var)`: `form`
+        is "" for every statement outside these forms; `var` is the
+        variable an `env` form reads.
     """
     if not seg or seg[0].kind != "word" or seg[0].text != "let" or len(seg) < 4:
-        return struct(is_decl = False, name = "", value = "", line = 0)
+        return _SWIFTPM_NOT_DECL
     if seg[1].kind != "word" or seg[1].text == "package":
-        return struct(is_decl = False, name = "", value = "", line = 0)
+        return _SWIFTPM_NOT_DECL
+    name = seg[1].text
+    line = seg[0].line
     value = None
     if len(seg) == 4 and seg[2].kind == "punct" and seg[2].text == "=":
         value = seg[3]
@@ -178,9 +270,23 @@ def _swiftpm_declaration(seg):
         typed = seg[3].kind == "word" and seg[3].text in _SWIFTPM_CONSTANT_TYPES
         if typed and seg[4].kind == "punct" and seg[4].text == "=":
             value = seg[5]
-    if value == None or value.kind != "str" or value.interp:
-        return struct(is_decl = False, name = "", value = "", line = 0)
-    return struct(is_decl = True, name = seg[1].text, value = value.text, line = seg[0].line)
+    if value != None and _swiftpm_is_plain_str(value):
+        return struct(form = "str", name = name, value = value.text, line = line, cond = "", negate = False, other = "", var = "")
+    if seg[2].kind != "punct" or seg[2].text != "=":
+        return _SWIFTPM_NOT_DECL
+    rhs = seg[3:]
+    env = _swiftpm_env_test(rhs)
+    if env != None:
+        return struct(form = "env", name = name, value = env.value, line = line, cond = "", negate = False, other = "", var = env.var)
+    negate = rhs[0].kind == "punct" and rhs[0].text == "!"
+    if negate:
+        rhs = rhs[1:]
+    shape = [(t.kind, t.text if t.kind == "punct" else "") for t in rhs]
+    if shape != [("word", ""), ("punct", "?"), ("str", ""), ("punct", ":"), ("str", "")]:
+        return _SWIFTPM_NOT_DECL
+    if rhs[0].text in _SWIFTPM_NON_VALUE_WORDS or not _swiftpm_is_plain_str(rhs[2]) or not _swiftpm_is_plain_str(rhs[4]):
+        return _SWIFTPM_NOT_DECL
+    return struct(form = "ternary", name = name, value = rhs[2].text, line = line, cond = rhs[0].text, negate = negate, other = rhs[4].text, var = "")
 
 def _swiftpm_is_value_use(tokens, index):
     """True when token `index` is a bare identifier in an argument value.
@@ -296,7 +402,7 @@ def _swiftpm_fold_interpolation(identity, tok, constants, declared):
     out += text[pos:]
     return struct(ok = True, error = "", tok = struct(kind = "str", text = out, line = tok.line, interp = False))
 
-def _swiftpm_fold_statement(identity, seg, constants, declared):
+def _swiftpm_fold_statement(identity, seg, constants, declared, flags):
     """Substitute the constants a statement may use.
 
     The declaration name of a top-level `let`/`var` is never a use. Every
@@ -308,8 +414,9 @@ def _swiftpm_fold_statement(identity, seg, constants, declared):
         identity: The SwiftPM package identity, for messages.
         seg: The statement's token list.
         constants: The constants declared before this statement.
-        declared: Every constant name the file declares, for later-use
-            messages.
+        declared: Every string constant name the file declares, for
+            later-use messages.
+        flags: Every Boolean name the file declares, for messages.
 
     Returns:
         `struct(ok, error, tokens)`.
@@ -333,6 +440,8 @@ def _swiftpm_fold_statement(identity, seg, constants, declared):
             if tok.text in constants:
                 out.append(struct(kind = "str", text = constants[tok.text].value, line = tok.line, interp = False))
                 continue
+            if tok.text in flags:
+                return struct(ok = False, error = _swiftpm_not_string_error(identity, tok.line, tok.text), tokens = [])
             if tok.text in declared:
                 return struct(ok = False, error = _swiftpm_before_use_error(identity, tok.line, tok.text), tokens = [])
             return struct(ok = False, error = _swiftpm_unknown_use_error(identity, tok.line, tok.text), tokens = [])
@@ -347,32 +456,51 @@ def fold_manifest_constants(identity, tokens):
         tokens: The lexed token list.
 
     Returns:
-        `struct(ok, error, tokens)`: on success `tokens` holds the manifest
-        without its folded declaration statements and with every folded use
-        replaced; on failure `error` names the identity, `Package.swift`,
-        the line and the offending identifier.
+        `struct(ok, error, tokens, env_reads)`: on success `tokens` holds
+        the manifest without its folded declaration statements and with
+        every folded use replaced, and `env_reads` lists
+        `struct(name, line)` for each environment variable a folded test
+        read as unset; on failure `error` names the identity,
+        `Package.swift`, the line and the offending identifier.
     """
     statements = swiftpm_split_statements(tokens)
 
     # Names only, so a use can name a constant declared later; values still
     # fold in file order and a use never sees a later value.
     declared = {}
+    declared_flags = {}
     for seg in statements:
         decl = _swiftpm_declaration(seg)
-        if decl.is_decl:
+        if decl.form == "env":
+            declared_flags[decl.name] = True
+        elif decl.form:
             declared[decl.name] = True
     constants = {}
+    flags = {}
+    env_reads = []
     out = []
     for seg in statements:
         decl = _swiftpm_declaration(seg)
-        if decl.is_decl:
+        if decl.form == "str":
             constants[decl.name] = struct(value = decl.value, line = decl.line)
             continue
-        folded = _swiftpm_fold_statement(identity, seg, constants, declared)
+        if decl.form == "env":
+            flags[decl.name] = decl.value
+            env_reads.append(struct(name = decl.var, line = decl.line))
+            continue
+        if decl.form == "ternary":
+            if decl.cond not in flags:
+                if decl.cond in declared_flags:
+                    return struct(ok = False, error = _swiftpm_before_use_error(identity, decl.line, decl.cond), tokens = [], env_reads = [])
+                return struct(ok = False, error = _swiftpm_not_flag_error(identity, decl.line, decl.cond), tokens = [], env_reads = [])
+            picked = decl.value if flags[decl.cond] != decl.negate else decl.other
+            constants[decl.name] = struct(value = picked, line = decl.line)
+            continue
+        folded = _swiftpm_fold_statement(identity, seg, constants, declared, declared_flags)
         if not folded.ok:
-            return struct(ok = False, error = folded.error, tokens = [])
+            return struct(ok = False, error = folded.error, tokens = [], env_reads = [])
         if folded.tokens:
             out.extend(folded.tokens)
             last = folded.tokens[len(folded.tokens) - 1]
             out.append(struct(kind = "nl", text = "\n", line = last.line, interp = False))
-    return struct(ok = True, error = "", tokens = out)
+    return struct(ok = True, error = "", tokens = out, env_reads = env_reads)

@@ -1,0 +1,20 @@
+load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options", "dart_library")
+
+dart_analysis_options(
+    name = "options",
+    src = "analysis_options.yaml",
+)
+
+dart_analysis_config(
+    name = "config",
+    options = [":options"],
+)
+
+dart_library(
+    name = "lib",
+    srcs = ["lib/var.dart"],
+    tags = [
+        "manual",
+        "no-dart-format",
+    ],
+)

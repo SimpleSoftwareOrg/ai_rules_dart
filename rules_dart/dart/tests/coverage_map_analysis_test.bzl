@@ -6,11 +6,14 @@ coverage on, one action maps the test's whole source closure, and reads it lazil
 execution test can compare the written JSON.
 """
 
-load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
+load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
+load("//dart/private:coverage_map.bzl", "COVERAGE_MAP_TOOLCHAINS", "write_coverage_map")
+load("//dart/tests:pruned_inputs.bzl", "pruned_inputs_settings")
 
 visibility(["//dart/..."])
 
 _MAP_SUFFIX = ".coverage_map.json"
+_UNUSED_SUFFIX = ".coverage_map.unused_inputs"
 
 def _map_outputs(target):
     """The coverage-map Files among the outputs of the actions of `target`."""
@@ -18,7 +21,7 @@ def _map_outputs(target):
         f
         for action in target.actions
         for f in action.outputs.to_list()
-        if f.basename.endswith(_MAP_SUFFIX)
+        if f.basename.endswith(_MAP_SUFFIX) or f.basename.endswith(_UNUSED_SUFFIX)
     ]
 
 def _coverage_off_test_impl(ctx):
@@ -28,7 +31,7 @@ def _coverage_off_test_impl(ctx):
     asserts.false(env, "DartCoverageMap" in mnemonics, "a coverage-map action is registered: %s" % mnemonics)
     asserts.equals(env, [], _map_outputs(struct(actions = analysistest.target_actions(env))))
     runfiles = [f.short_path for f in target[DefaultInfo].default_runfiles.files.to_list()]
-    asserts.equals(env, [], [p for p in runfiles if p.endswith(_MAP_SUFFIX)])
+    asserts.equals(env, [], [p for p in runfiles if p.endswith(_MAP_SUFFIX) or p.endswith(_UNUSED_SUFFIX)])
     asserts.false(
         env,
         "RULES_DART_COVERAGE_MAP" in target[RunEnvironmentInfo].environment,
@@ -51,17 +54,18 @@ def _coverage_on_test_impl(ctx):
     inputs = [f.short_path for f in actions[0].inputs.to_list()]
     for want in ctx.attr.expected_inputs:
         asserts.true(env, want in inputs, "%s is not an input of the map action: %s" % (want, inputs))
-    outputs = [f.basename for f in actions[0].outputs.to_list()]
-    asserts.equals(env, [ctx.attr.expected_output], outputs)
+    outputs = sorted([f.basename for f in actions[0].outputs.to_list()])
+    asserts.equals(env, sorted([ctx.attr.expected_output, ctx.attr.expected_unused_inputs]), outputs)
     runfiles = [f.basename for f in target[DefaultInfo].default_runfiles.files.to_list()]
     asserts.true(env, ctx.attr.expected_output in runfiles, "the map is not in the runfiles")
+    asserts.false(env, ctx.attr.expected_unused_inputs in runfiles, "the unused_inputs list must not be in runfiles")
     return analysistest.end(env)
 
 coverage_on_test = analysistest.make(
     _coverage_on_test_impl,
-    config_settings = {
+    config_settings = pruned_inputs_settings({
         "//command_line_option:collect_code_coverage": True,
-    },
+    }),
     attrs = {
         "expected_inputs": attr.string_list(
             doc = "Short paths of every source of the closure.",
@@ -71,9 +75,126 @@ coverage_on_test = analysistest.make(
             doc = "Basename of the map the action writes.",
             mandatory = True,
         ),
+        "expected_unused_inputs": attr.string(
+            doc = "Basename of the unused_inputs_list the action writes.",
+            mandatory = True,
+        ),
     },
     doc = "A `dart_test` built with coverage maps every source of its closure in one action.",
 )
+
+def _coverage_map_unused_inputs_wiring_test_impl(ctx):
+    env = unittest.begin(ctx)
+    runs = []
+    added = []
+    add_all_calls = []
+
+    def _declare_file(name):
+        return struct(basename = name, path = "out/" + name, short_path = name)
+
+    def _args():
+        return struct(
+            use_param_file = lambda *_a, **_kw: None,
+            set_param_file_format = lambda *_a, **_kw: None,
+            add = lambda *a: added.append(a),
+            add_all = lambda *a, **kw: add_all_calls.append((a, kw)),
+        )
+
+    copy_tc = struct(
+        dart = _declare_file("dart"),
+        copy_tree = _declare_file("copy_tree.dill"),
+        runtime_files = depset(),
+    )
+    fake_ctx = struct(
+        label = struct(name = "sample_test"),
+        attr = struct(deps = []),
+        actions = struct(
+            declare_file = _declare_file,
+            args = _args,
+            run = lambda **kw: runs.append(kw),
+        ),
+        toolchains = {COVERAGE_MAP_TOOLCHAINS[0]: copy_tc},
+    )
+    own = [_declare_file("sample_test.dart")]
+    out = write_coverage_map(fake_ctx, depset(), own, [])
+
+    asserts.equals(env, "sample_test.coverage_map.json", out.basename)
+    asserts.equals(env, 1, len(runs))
+    run = runs[0]
+    asserts.true(env, run["unused_inputs_list"] != None, "DartCoverageMap must set unused_inputs_list")
+    asserts.equals(env, "sample_test.coverage_map.unused_inputs", run["unused_inputs_list"].basename)
+    asserts.equals(
+        env,
+        ["sample_test.coverage_map.json", "sample_test.coverage_map.unused_inputs"],
+        [f.basename for f in run["outputs"]],
+    )
+    asserts.true(
+        env,
+        run["unused_inputs_list"] in run["outputs"],
+        "unused_inputs_list must be declared in outputs",
+    )
+    asserts.true(
+        env,
+        ("--unused-inputs-out", "out/sample_test.coverage_map.unused_inputs") in [
+            (added[i][0], added[i + 1][0])
+            for i in range(len(added) - 1)
+        ],
+        "write_coverage_map must pass --unused-inputs-out <unused_inputs.path>",
+    )
+    expand_flags = [kw.get("expand_directories") for (_a, kw) in add_all_calls if "expand_directories" in kw]
+    asserts.equals(
+        env,
+        [False, True, False, True],
+        expand_flags,
+        "dep_srcs and own_files each emit --dir (expand_directories=False) and --file (expand_directories=True)",
+    )
+    asserts.false(
+        env,
+        any([a[0] == "--scheme" for a in added]),
+        "default scheme must not emit --scheme",
+    )
+    return unittest.end(env)
+
+def _coverage_map_scheme_wiring_test_impl(ctx):
+    env = unittest.begin(ctx)
+    added = []
+
+    def _declare_file(name):
+        return struct(basename = name, path = "out/" + name, short_path = name)
+
+    def _args():
+        return struct(
+            use_param_file = lambda *_a, **_kw: None,
+            set_param_file_format = lambda *_a, **_kw: None,
+            add = lambda *a: added.append(a),
+            add_all = lambda *_a, **_kw: None,
+        )
+
+    copy_tc = struct(
+        dart = _declare_file("dart"),
+        copy_tree = _declare_file("copy_tree.dill"),
+        runtime_files = depset(),
+    )
+    fake_ctx = struct(
+        label = struct(name = "sample_test"),
+        attr = struct(deps = []),
+        actions = struct(
+            declare_file = _declare_file,
+            args = _args,
+            run = lambda **_kw: None,
+        ),
+        toolchains = {COVERAGE_MAP_TOOLCHAINS[0]: copy_tc},
+    )
+    write_coverage_map(fake_ctx, depset(), [_declare_file("sample_test.dart")], [], scheme = "org-dartlang-app")
+    asserts.true(
+        env,
+        ("--scheme", "org-dartlang-app") in added,
+        "write_coverage_map with custom scheme must pass --scheme <scheme>, got %s" % added,
+    )
+    return unittest.end(env)
+
+coverage_map_unused_inputs_wiring_test = unittest.make(_coverage_map_unused_inputs_wiring_test_impl)
+coverage_map_scheme_wiring_test = unittest.make(_coverage_map_scheme_wiring_test_impl)
 
 def _coverage_transition_impl(settings, attr):
     _ = settings, attr

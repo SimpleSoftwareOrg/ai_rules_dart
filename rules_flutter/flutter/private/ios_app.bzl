@@ -7,18 +7,22 @@ public names back and re-exports them, so user BUILD files are unaffected.
 Usage: see flutter/ios.bzl for public API.
 """
 
-load("@bazel_skylib//rules:expand_template.bzl", "expand_template")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_apple//apple:apple.bzl", "apple_dynamic_framework_import", "apple_dynamic_xcframework_import")
 load("@rules_apple//apple:ios.bzl", "ios_application")
 load("@rules_apple//apple:resources.bzl", "apple_resource_group")
-load("@rules_apple//apple:versioning.bzl", "apple_bundle_version")
 load("@rules_swift//swift:swift.bzl", "swift_library")
+load("//flutter/private:apple_backend.bzl", "apple_backend_error", "apple_backend_message")
+load("//flutter/private:apple_bundle_version.bzl", "apple_app_version", "apple_info_plist_version")
+load("//flutter/private:apple_symbols.bzl", "declare_apple_app_symbols")
+load("//flutter/private:asset_catalog.bzl", "accent_color_plist", "discover_asset_catalog")
 load("//flutter/private:constants.bzl", _IOS_MINIMUM_OS_VERSION = "IOS_MINIMUM_OS_VERSION")
 load("//flutter/private:flutter_apple_plugins_aggregator.bzl", _flutter_apple_plugins_aggregator = "flutter_apple_plugins_aggregator")
 load(
     "//flutter/private:flutter_ios_application.bzl",
+    _HOOK_FRAMEWORKS_DIR = "HOOK_FRAMEWORKS_DIR",
     _flutter_ios_application = "flutter_ios_application",
+    _flutter_ios_dsym_dep_rule = "flutter_ios_dsym_dep",
     _flutter_ios_framework_rule = "flutter_ios_framework",
     _flutter_ios_model_application_rule = "flutter_ios_model_application",
     _flutter_ios_native_frameworks_rule = "flutter_ios_native_frameworks",
@@ -26,11 +30,12 @@ load(
 )
 load("//flutter/private:flutter_ios_registrant.bzl", _flutter_ios_registrant_rule = "flutter_ios_registrant")
 load("//flutter/private:flutter_plist_merge.bzl", _flutter_entitlements_merge = "flutter_entitlements_merge", _flutter_plist_merge = "flutter_plist_merge")
-load("//flutter/private:flutter_xtool_bundle.bzl", _flutter_darwin_xcframework_import = "flutter_darwin_xcframework_import", _flutter_xtool_ios_bundle = "flutter_xtool_ios_bundle")
+load("//flutter/private:flutter_plist_values.bzl", _flutter_apple_plist_values_internal = "flutter_apple_plist_values_internal")
 load("//flutter/private:ios_entitlements.bzl", "resolve_ios_entitlements")
+load("//flutter/private:ipad_app_icon.bzl", "flutter_ipad_app_icons")
 load("//flutter/private:runner_module.bzl", "runner_module_name")
+load("//flutter/private:runner_resources.bzl", "discover_runner_resources")
 load("//flutter/private:validation.bzl", "validate_minimum_os_version")
-load("//flutter/private:xtool_version.bzl", _resolve_xtool_version = "resolve_xtool_version")
 
 visibility(["//flutter/..."])
 
@@ -81,32 +86,31 @@ def flutter_ios_engine(name, backend = "rules_apple", **kwargs):
 
     Args:
         name: Target name. Add to swift_library deps for runner.
-        backend: Apple bundling backend: `"rules_apple"` (default) or
-            `"xtool"` (explicit opt-in).
+        backend: Apple bundling backend: `"rules_apple"`, the default and the
+            only one. `"xtool"` was removed in 1.0.0 and fails at analysis.
         **kwargs: Additional arguments (e.g. visibility, tags).
     """
-    if backend not in ("rules_apple", "xtool"):
-        fail("flutter_ios_engine: backend must be 'rules_apple' or 'xtool', got %r" % backend)
     tags = kwargs.pop("tags", ["manual"])
+    error = apple_backend_message("flutter_ios_engine", name, backend)
+    if error:
+        apple_backend_error(name = name, message = error, tags = tags, visibility = kwargs.get("visibility"))
+        return
+    apple_dynamic_xcframework_import(
+        name = name,
+        xcframework_imports = _engine_xcframework_select(),
+        tags = tags,
+        **kwargs
+    )
 
-    if backend == "rules_apple":
-        apple_dynamic_xcframework_import(
-            name = name,
-            xcframework_imports = _engine_xcframework_select(),
-            tags = tags,
-            **kwargs
-        )
-    else:
-        _flutter_darwin_xcframework_import(
-            name = name,
-            framework_name = "Flutter",
-            xcframework_imports = _engine_xcframework_select(),
-            tags = tags,
-            **kwargs
-        )
-
-def _ios_resolve_entitlements(name, entitlements, additional_entitlements, internal_tags):
-    """Discovers the Runner entitlements and folds the app's additions in.
+def _ios_resolve_entitlements(
+        name,
+        entitlements,
+        additional_entitlements,
+        info_plist_values,
+        info_plist_value_files,
+        development_language,
+        internal_tags):
+    """Discovers the Runner entitlements, substitutes variables, and merges additions.
 
     `base` may legitimately be None here: an iOS app without Xcode
     capabilities ships no entitlements file, and then the additions are the
@@ -119,28 +123,53 @@ def _ios_resolve_entitlements(name, entitlements, additional_entitlements, inter
             allow_empty = True,
         ) else None,
     )
+    if resolved != None:
+        _flutter_apple_plist_values_internal(
+            name = "__%s_entitlements_base" % name,
+            src = resolved,
+            values = info_plist_values,
+            value_files = info_plist_value_files,
+            development_language = development_language,
+            tags = internal_tags,
+            visibility = ["//visibility:private"],
+        )
+        resolved = "__%s_entitlements_base" % name
     if additional_entitlements:
+        if type(additional_entitlements) == "list":
+            resolved_additions = []
+            for idx, addition in enumerate(additional_entitlements):
+                add_target = "__%s_entitlements_addition_%d" % (name, idx)
+                _flutter_apple_plist_values_internal(
+                    name = add_target,
+                    src = addition,
+                    values = info_plist_values,
+                    value_files = info_plist_value_files,
+                    development_language = development_language,
+                    tags = internal_tags,
+                    visibility = ["//visibility:private"],
+                )
+                resolved_additions.append(":" + add_target)
+        else:
+            resolved_additions = additional_entitlements
         _flutter_entitlements_merge(
             name = "__%s_entitlements" % name,
             base = resolved,
-            additions = additional_entitlements,
+            additions = resolved_additions,
             tags = internal_tags,
+            visibility = ["//visibility:private"],
         )
         resolved = "__%s_entitlements" % name
     return resolved
 
-def _ios_discover_app_icons(app_icons, backend):
-    """Discovers the conventional asset catalog `flutter create` writes.
+def _ios_discover_app_icons(app_icons, resources):
+    """Discovers the asset catalog `flutter create` writes, split for rules_apple.
 
     `None` means discover, `[]` means ship none: both states are sayable, and
     an app with no catalog at all is the second without having to write it.
+    The other sets of the catalog (the launch image, images, colours) are
+    compiled with the icon either way; see `asset_catalog.bzl`.
     """
-    if app_icons == None and backend == "rules_apple":
-        return native.glob(
-            ["ios/Runner/Assets.xcassets/AppIcon.appiconset/**"],
-            allow_empty = True,
-        )
-    return app_icons
+    return discover_asset_catalog("ios/Runner", app_icons, resources, alternate_icons = True)
 
 def _ios_registrant_settings(generated_registrant, exclude_plugins):
     """Groups the plugin-registrant options the app passes down.
@@ -157,7 +186,7 @@ def _ios_registrant_settings(generated_registrant, exclude_plugins):
         exclude_plugins = exclude_plugins,
     )
 
-def _ios_build_frameworks(name, application, patching, backend, engine, registrant, internal_tags):
+def _ios_build_frameworks(name, application, patching, engine, registrant, internal_tags):
     """Emits the registrant, intermediates, App.framework and engine targets.
 
     Args:
@@ -165,7 +194,6 @@ def _ios_build_frameworks(name, application, patching, backend, engine, registra
         application: The flutter_application target.
         patching: Struct of `minimum_os_version` (minimum iOS version) and `allow_non_macho` (binary
             names allowed through unpatched).
-        backend: Apple bundling backend.
         engine: The caller's engine target, or None to generate one.
         registrant: The registrant settings struct.
         internal_tags: Tags for the generated targets.
@@ -183,6 +211,7 @@ def _ios_build_frameworks(name, application, patching, backend, engine, registra
             application = application,
             exclude_plugins = registrant.exclude_plugins,
             tags = internal_tags,
+            visibility = ["//visibility:private"],
         )
 
     # 2. Extract intermediates (AOT dylib + flutter_assets + native_libs).
@@ -190,61 +219,78 @@ def _ios_build_frameworks(name, application, patching, backend, engine, registra
         name = "__%s_intermediates" % name,
         application = application,
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
 
     # 3. Assemble App.framework from the AOT dylib (or debug stub + kernel).
-    #    On rules_apple a debug build leaves flutter_assets out of the
-    #    framework so the import processor does not re-copy the kernel on
-    #    every Dart edit. The xtool bundle reads the assets from the framework
-    #    it receives, so it keeps the base layout.
+    #    A debug build leaves flutter_assets out of the framework so the
+    #    import processor does not re-copy the kernel on every Dart edit.
     _flutter_ios_framework_rule(
         name = "__%s_app_framework" % name,
         application = "__%s_intermediates" % name,
-        minimum_os_version = patching.minimum_os_version,
+        minimum_os_version = patching.minimum_os_version if patching.explicit_minimum_os_version else "",
         allow_non_macho = patching.allow_non_macho,
-        split_debug_assets = backend == "rules_apple",
+        split_debug_assets = True,
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
 
     # 4. Wrap App.framework for rules_apple.
     #    In debug mode, bundle_only=True embeds the framework without linking
     #    (the stub binary only exists for rules_apple compatibility and isn't
     #    loaded at runtime — Flutter uses the JIT kernel blob instead).
-    if backend == "rules_apple":
-        # 4a. Read the split debug assets out of the framework's output group
-        #     and let the bundle place them at the app root. The strip prefix
-        #     is this target's own framework directory, so the directory
-        #     arrives as `flutter_assets/...` beside the app binary. An AOT
-        #     build's output group is empty and no root copy is added.
-        native.filegroup(
-            name = "__%s_split_debug_assets" % name,
-            srcs = [":__%s_app_framework" % name],
-            output_group = "flutter_assets",
-            tags = internal_tags,
-        )
-        apple_resource_group(
-            name = "__%s_split_debug_assets_group" % name,
-            structured_resources = [":__%s_split_debug_assets" % name],
-            strip_structured_resources_prefixes = [
-                "__%s_app_framework/App.framework" % name,
-                "__%s_app_framework/kernel" % name,
-            ],
-            tags = internal_tags,
-        )
-        apple_dynamic_framework_import(
-            name = "__%s_app_bundle" % name,
-            framework_imports = ["__%s_app_framework" % name],
-            bundle_only = select({Label("@rules_flutter//flutter/private:dbg"): True, "//conditions:default": False}),
-            tags = internal_tags,
-        )
+    # 4a. Read the split debug assets out of the framework's output group
+    #     and let the bundle place them at the app root. The strip prefix
+    #     is this target's own framework directory, so the directory
+    #     arrives as `flutter_assets/...` beside the app binary. An AOT
+    #     build's output group is empty and no root copy is added.
+    native.filegroup(
+        name = "__%s_split_debug_assets" % name,
+        srcs = [":__%s_app_framework" % name],
+        output_group = "flutter_assets",
+        tags = internal_tags,
+        visibility = ["//visibility:private"],
+    )
+    apple_resource_group(
+        name = "__%s_split_debug_assets_group" % name,
+        structured_resources = [":__%s_split_debug_assets" % name],
+        strip_structured_resources_prefixes = [
+            "__%s_app_framework/App.framework" % name,
+            "__%s_app_framework/kernel" % name,
+        ],
+        tags = internal_tags,
+        visibility = ["//visibility:private"],
+    )
+    native.filegroup(
+        name = "__%s_app_dsyms" % name,
+        srcs = [":__%s_app_framework" % name],
+        output_group = "dsyms",
+        tags = internal_tags,
+        visibility = ["//visibility:private"],
+    )
+    _flutter_ios_dsym_dep_rule(
+        name = "__%s_app_dsym_dep" % name,
+        target = ":__%s_app_framework" % name,
+        tags = internal_tags,
+        visibility = ["//visibility:private"],
+    )
+    apple_dynamic_framework_import(
+        name = "__%s_app_bundle" % name,
+        framework_imports = ["__%s_app_framework" % name],
+        dsym_imports = [":__%s_app_dsyms" % name],
+        deps = [":__%s_app_dsym_dep" % name],
+        bundle_only = select({Label("@rules_flutter//flutter/private:dbg"): True, "//conditions:default": False}),
+        tags = internal_tags,
+        visibility = ["//visibility:private"],
+    )
 
-    # 5. Import Flutter.xcframework engine — auto-selects debug/release and backend.
+    # 5. Import Flutter.xcframework engine — auto-selects debug/release.
     if engine:
         return engine
     flutter_ios_engine(
         name = "__%s_engine" % name,
-        backend = backend,
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
     return "__%s_engine" % name
 
@@ -264,7 +310,32 @@ def _ios_build_native_frameworks(name, application, patching, internal_tags):
         application = application,
         minimum_os_version = patching.minimum_os_version,
         allow_non_macho = patching.allow_non_macho,
+        hook_frameworks_embedded = True,
         tags = internal_tags,
+        visibility = ["//visibility:private"],
+    )
+
+    # 6a. The frameworks of the libraries build hooks built: one tree, the
+    #     app's `Frameworks` directory, whose names only the hooks know. It
+    #     goes to the app root, stripped of the target's own directory, so it
+    #     merges with the `Frameworks` the imported frameworks fill, and
+    #     rules_apple signs all of them. An app without hook libraries gets an
+    #     empty tree.
+    native.filegroup(
+        name = "__%s_hook_frameworks" % name,
+        srcs = [":__%s_native_frameworks" % name],
+        output_group = "hook_frameworks",
+        tags = internal_tags,
+        visibility = ["//visibility:private"],
+    )
+    apple_resource_group(
+        name = "__%s_hook_frameworks_group" % name,
+        structured_resources = [":__%s_hook_frameworks" % name],
+        strip_structured_resources_prefixes = [
+            "__%s_native_frameworks/%s" % (name, _HOOK_FRAMEWORKS_DIR),
+        ],
+        tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
 
     # 6b. Expose plugin PrivacyInfo.xcprivacy files for bundling.
@@ -272,6 +343,7 @@ def _ios_build_native_frameworks(name, application, patching, internal_tags):
         name = "__%s_privacy_manifests" % name,
         application = application,
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
 
 def _ios_discover_runner_srcs(srcs):
@@ -282,56 +354,51 @@ def _ios_discover_runner_srcs(srcs):
              "Run 'flutter create --platforms=ios .' to generate runner files.")
     return runner_srcs
 
-def _ios_resolve_info_plist(name, info_plist, module_name, internal_tags):
-    """Preprocesses the Info.plist to resolve Xcode variables rules_apple misses."""
-    if info_plist:
-        return info_plist
-    expand_template(
+def _ios_resolve_info_plist(
+        name,
+        info_plist,
+        module_name,
+        info_plist_values,
+        info_plist_value_files,
+        development_language,
+        internal_tags):
+    """Preprocesses the Info.plist to resolve Xcode and user variables.
+
+    The Flutter build variables stay for `apple_info_plist_version`, which
+    sets them from the app's version.
+    """
+    template = info_plist if info_plist else "ios/Runner/Info.plist"
+    _flutter_apple_plist_values_internal(
         name = "__%s_info_plist" % name,
-        template = "ios/Runner/Info.plist",
-        out = "__%s_Info.plist" % name,
-        substitutions = {
-            "$(DEVELOPMENT_LANGUAGE)": "en",
+        src = template,
+        values = info_plist_values,
+        value_files = info_plist_value_files,
+        development_language = development_language,
+        default_values = {
             # UISceneDelegateClassName is <module>.SceneDelegate: the
             # flutter create SceneDelegate carries no @objc, so its
             # runtime name is module-qualified and must track module_name.
-            "$(PRODUCT_MODULE_NAME)": module_name,
-            "$(FLUTTER_BUILD_NAME)": "1.0",
-            "$(FLUTTER_BUILD_NUMBER)": "1",
+            "PRODUCT_MODULE_NAME": module_name,
         },
+        preserve_vars = ["FLUTTER_BUILD_NAME", "FLUTTER_BUILD_NUMBER"],
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
     return "__%s_info_plist" % name
 
-def _ios_resolve_version(name, backend, version, internal_tags, kwargs):
-    """Creates the default apple_bundle_version (rules_apple) or resolves it (xtool).
-
-    Returns:
-      A `(version, invalid_version_error)` tuple.
-    """
-    if backend == "rules_apple":
-        if not version:
-            apple_bundle_version(
-                name = "__%s_version" % name,
-                build_version = "1.0",
-                short_version_string = "1.0",
-                tags = internal_tags,
-            )
-            return ":%s" % ("__%s_version" % name), ""
-        return version, ""
-    version, version_bv, version_sv, invalid_version_error = _resolve_xtool_version(
+def _ios_resolve_version(name, application, version, internal_tags, minimum_os_version = "", visibility = None):
+    """Returns the app's version, making the default one from the application."""
+    return apple_app_version(
         name,
-        "flutter_ios_app",
+        application,
         version,
         internal_tags,
+        platform_type = "ios",
+        minimum_os_version = minimum_os_version,
+        visibility = visibility,
     )
-    if version_bv and "build_version" not in kwargs:
-        kwargs["build_version"] = version_bv
-    if version_sv and "short_version" not in kwargs:
-        kwargs["short_version"] = version_sv
-    return version, invalid_version_error
 
-def _ios_resolve_launch_storyboard(launch_storyboard, backend):
+def _ios_resolve_launch_storyboard(launch_storyboard):
     """Resolves the launch storyboard, discovering the conventional one."""
     if launch_storyboard == False:
         return None
@@ -339,8 +406,7 @@ def _ios_resolve_launch_storyboard(launch_storyboard, backend):
         launch_candidates = native.glob(["ios/Runner/Base.lproj/LaunchScreen.storyboard"], allow_empty = True)
         if launch_candidates:
             return launch_candidates[0]
-        if backend == "rules_apple":
-            return IOS_DEFAULT_LAUNCH_STORYBOARD
+        return IOS_DEFAULT_LAUNCH_STORYBOARD
     return launch_storyboard
 
 def _ios_dev_infoplists(name, actual_info_plist, internal_tags):
@@ -365,6 +431,7 @@ def _ios_dev_infoplists(name, actual_info_plist, internal_tags):
         out = "__%s_DeviceCapabilities.plist" % name,
         content = _DEVICE_CAPABILITIES,
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
     _flutter_plist_merge(
         name = "__%s_info_plist_device" % name,
@@ -373,6 +440,7 @@ def _ios_dev_infoplists(name, actual_info_plist, internal_tags):
         mode = "add-absent",
         output_basename = "Info.plist",
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
     native.alias(
         name = "__%s_info_plist_base" % name,
@@ -381,6 +449,7 @@ def _ios_dev_infoplists(name, actual_info_plist, internal_tags):
             "//conditions:default": actual_info_plist,
         }),
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
     _flutter_plist_merge(
         name = "__%s_info_plist_dev" % name,
@@ -389,6 +458,7 @@ def _ios_dev_infoplists(name, actual_info_plist, internal_tags):
         mode = "supplement",
         output_basename = "Info.plist",
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
     return select({
         "@rules_flutter//flutter:release": [":__%s_info_plist_base" % name],
@@ -396,42 +466,53 @@ def _ios_dev_infoplists(name, actual_info_plist, internal_tags):
     })
 
 def _ios_build_runner(name, runner):
-    """Aggregates Apple plugins and builds the runner swift_library (rules_apple backend only).
+    """Aggregates Apple plugins and builds the runner swift_library.
 
     Args:
         name: The app name; internal targets derive from it.
-        runner: Struct with `application`, `backend`, `engine_target`,
+        runner: Struct with `application`, `engine_target`,
             `srcs` (discovered runner Swift sources), `registrant_srcs` (the
             generated registrant, or none), `copts` (the caller's
             `swift_copts`, left unset when empty), `module_name`, `deps`
             (extra runner deps), `runner_provided_plugins` (pub packages
             whose Apple plugin libraries the aggregator leaves out),
-            `internal_tags`, and `discovered_main_storyboard`.
+            `exclude_plugins` (pub packages left out of both the
+            registrant and the aggregator), `internal_tags`, and
+            `discovered_main_storyboard`.
     """
     _flutter_apple_plugins_aggregator(
         name = "__%s_apple_plugins" % name,
         application = runner.application,
         platform = "ios",
+        exclude_plugins = runner.exclude_plugins,
         runner_provided_plugins = runner.runner_provided_plugins,
         tags = runner.internal_tags,
+        visibility = ["//visibility:private"],
+    )
+    _flutter_ios_dsym_dep_rule(
+        name = "__%s_engine_dsym_dep" % name,
+        target = runner.engine_target,
+        tags = runner.internal_tags,
+        visibility = ["//visibility:private"],
     )
 
-    if runner.backend == "rules_apple":
-        swift_library(
-            name = "__%s_runner" % name,
-            srcs = runner.srcs + runner.registrant_srcs,
-            data = runner.discovered_main_storyboard,
-            module_name = runner.module_name,
-            # An empty `swift_copts` leaves the attribute unset, so the
-            # runner `swift_library` an app declares today is unchanged.
-            # Only a caller's flags add the attribute.
-            copts = runner.copts if runner.copts else None,
-            tags = runner.internal_tags,
-            deps = [
-                runner.engine_target,
-                "__%s_apple_plugins" % name,
-            ] + runner.deps,
-        )
+    swift_library(
+        name = "__%s_runner" % name,
+        srcs = runner.srcs + runner.registrant_srcs,
+        data = runner.discovered_main_storyboard,
+        module_name = runner.module_name,
+        # An empty `swift_copts` leaves the attribute unset, so the
+        # runner `swift_library` an app declares today is unchanged.
+        # Only a caller's flags add the attribute.
+        copts = runner.copts if runner.copts else None,
+        tags = runner.internal_tags,
+        visibility = ["//visibility:private"],
+        deps = [
+            runner.engine_target,
+            "__%s_engine_dsym_dep" % name,
+            "__%s_apple_plugins" % name,
+        ] + runner.deps,
+    )
 
 _SKIP_SIM_CODESIGN = "apple.skip_codesign_simulator_bundles"
 
@@ -486,7 +567,7 @@ def _ios_emit_rules_apple_bundle(name, bundle):
         launch_storyboard = bundle.actual_launch_storyboard,
         provisioning_profile = bundle.provisioning_profile,
         app_icons = bundle.app_icons,
-        resources = bundle.resources + ["__%s_privacy_manifests" % name] + root_assets,
+        resources = bundle.resources + ["__%s_privacy_manifests" % name, "__%s_hook_frameworks_group" % name] + root_assets,
         deps = [
             "__%s_runner" % name,
             "__%s_app_bundle" % name,
@@ -495,67 +576,6 @@ def _ios_emit_rules_apple_bundle(name, bundle):
         tags = bundle.tags,
         visibility = bundle.visibility,
         **kwargs
-    )
-
-def _ios_emit_xtool_bundle(name, bundle, invalid_version_error, runner):
-    """Emits the final xtool iOS bundle target, forwarding only its kwargs.
-
-    Args:
-        name: The app name; internal targets derive from it.
-        bundle: The final bundle's settings struct.
-        invalid_version_error: The version error the rule reports, or None.
-        runner: The runner struct `_ios_build_runner` takes; the bundle reads its
-            `srcs`, `deps`, `engine_target` and `discovered_main_storyboard`.
-    """
-    valid_xtool_kwargs = (
-        "additional_contents",
-        "build_version",
-        "certificate",
-        "certificate_password",
-        "certificate_password_env",
-        "certificate_password_file",
-        "compatible_with",
-        "defines",
-        "env",
-        "exec_compatible_with",
-        "executable",
-        "features",
-        "require_sdk",
-        "restricted_to",
-        "short_version",
-        "target_compatible_with",
-        "testonly",
-        "zsign",
-    )
-    forwarded_kwargs = {k: v for k, v in bundle.kwargs.items() if k in valid_xtool_kwargs}
-    unsupported_kwargs = [k for k in bundle.kwargs if k not in valid_xtool_kwargs]
-    _flutter_xtool_ios_bundle(
-        name = name,
-        app_name = bundle.display_name,
-        bundle_id = bundle.bundle_id,
-        families = bundle.families,
-        minimum_os_version = bundle.minimum_os_version,
-        version = bundle.version,
-        invalid_version_error = invalid_version_error,
-        infoplists = bundle.selected_infoplists,
-        launch_storyboard = bundle.actual_launch_storyboard,
-        app_icons = bundle.app_icons if bundle.app_icons != None else [],
-        srcs = runner.srcs,
-        registrant = bundle.registrant,
-        plugins = [":__%s_apple_plugins" % name],
-        deps = runner.deps + bundle.additional_deps,
-        frameworks = [
-            ":__%s_app_framework" % name,
-            runner.engine_target,
-            ":__%s_native_frameworks" % name,
-        ],
-        resources = bundle.resources + runner.discovered_main_storyboard + ["__%s_privacy_manifests" % name],
-        provisioning_profile = bundle.provisioning_profile,
-        entitlements = bundle.entitlements if bundle.entitlements != False else None,
-        tags = bundle.tags,
-        visibility = bundle.visibility,
-        unsupported_kwargs = unsupported_kwargs,
-        **forwarded_kwargs
     )
 
 def _ios_analysis_error_impl(ctx):
@@ -573,47 +593,15 @@ _ios_analysis_error = rule(
     doc = "Stands in for a bundle target that cannot be built, failing analysis with a named error.",
 )
 
-# Attributes that ask for code signing. With `signing = False` they contradict
-# the request, so the macro refuses them instead of silently dropping them.
-_SIGNING_ATTRIBUTES = (
-    "certificate",
-    "certificate_password",
-    "certificate_password_env",
-    "certificate_password_file",
-    "zsign",
-)
-
-def _ios_unsigned_conflict(name, kwargs):
-    """Returns the analysis error for signing attributes passed to an unsigned build.
-
-    Args:
-        name: The app target name, for the error message.
-        kwargs: Pass-through attributes, read for signing-only attributes.
-
-    Returns:
-        The conflict message, or None when no signing attribute is present.
-    """
-    conflicts = [key for key in _SIGNING_ATTRIBUTES if key in kwargs]
-    if not conflicts:
-        return None
-    return (
-        "%s: signing = False conflicts with %s; an unsigned build cannot use attributes that ask for signing" %
-        (name, ", ".join(["'%s'" % key for key in conflicts]))
-    )
-
-def _ios_attribute_error(name, registrant, backend, swift_copts):
-    """Returns the analysis error for a registrant or Swift-flag conflict, if any.
+def _ios_attribute_error(name, registrant):
+    """Returns the analysis error for a registrant conflict, if any.
 
     `exclude_plugins` edits the registrant the macro generates, so it cannot
-    be combined with `generated_registrant = False`. The xtool bundle rule
-    compiles the runner itself and has no seam for caller Swift flags, so a
-    non-empty `swift_copts` is refused there instead of being dropped.
+    be combined with `generated_registrant = False`.
 
     Args:
         name: The app target name, for the error message.
         registrant: The registrant settings struct.
-        backend: Apple bundling backend.
-        swift_copts: The caller's extra runner Swift flags.
 
     Returns:
         The conflict message, or None when the attributes do not conflict.
@@ -623,49 +611,28 @@ def _ios_attribute_error(name, registrant, backend, swift_copts):
             "flutter_ios_app: %s: 'generated_registrant' = False conflicts with 'exclude_plugins'; " +
             "exclude_plugins only edits a registrant the macro does not generate"
         ) % name
-    if backend == "xtool" and swift_copts:
-        return (
-            "flutter_ios_app: %s: 'swift_copts' is not supported on the 'xtool' backend; " +
-            "the xtool bundle rule compiles the runner itself and cannot take caller Swift flags"
-        ) % name
     return None
 
-def _ios_apply_signing_options(name, backend, signing, provisioning_profile, kwargs):
-    """Resolves the analysis-time failure an unsigned build must raise, if any.
+def _ios_unsigned_error(name, signing):
+    """Returns the analysis-time failure an unsigned build must raise, if any.
 
-    Signing defaults to true, so nothing is checked and the caller's `features`
-    pass through untouched. On `xtool`, an unsigned build keeps that feature
-    list as well: its packer writes an unsigned bundle, and rules_apple's
-    signing features have no meaning there. A rules_apple device build always
-    requires a `provisioning_profile`, so an unsigned one is refused with a
-    named analysis error instead of reaching rules_apple's own failure. On
-    `xtool`, a `provisioning_profile` beside `signing = False` is the same
-    contradiction it always was, and attributes that ask for signing are a
-    conflict reported at analysis.
+    A rules_apple device build always requires a `provisioning_profile`, so an
+    unsigned one is refused with a named analysis error instead of reaching
+    rules_apple's own failure.
 
     Args:
         name: The app target name, for the error message.
-        backend: Apple bundling backend.
         signing: Whether the app is code signed.
-        provisioning_profile: The caller's provisioning profile label, or None.
-        kwargs: Pass-through attributes, read for signing-only attributes.
 
     Returns:
         The analysis-time failure message for an unsigned build, or None.
     """
     if signing:
         return None
-    if backend == "rules_apple":
-        return (
-            "%s: cannot build this app unsigned on the 'rules_apple' backend: " +
-            "rules_apple requires a 'provisioning_profile' for every device build, " +
-            "and an unsigned device bundle is not available on that backend; " +
-            "use backend = \"xtool\" for an unsigned device bundle"
-        ) % name
-    if provisioning_profile:
-        fail("%s: signing = False conflicts with provisioning_profile = %r; an unsigned build cannot name a profile" %
-             (name, provisioning_profile))
-    return _ios_unsigned_conflict(name, kwargs)
+    return (
+        "%s: cannot build this app unsigned: rules_apple requires a 'provisioning_profile' " +
+        "for every device build, and it has no unsigned device bundle"
+    ) % name
 
 def _ios_emit_error(name, meta, kwargs, message):
     """Emits the failing target that stands in for an unbuildable app.
@@ -684,13 +651,12 @@ def _ios_emit_error(name, meta, kwargs, message):
         testonly = kwargs.get("testonly", False),
     )
 
-def _ios_model_error(name, apple_model, backend, minimum_os_version, pod_linkage):
+def _ios_model_error(name, apple_model, minimum_os_version, pod_linkage):
     """Returns the analysis error for an app whose pinned CocoaPods model it cannot use, if any.
 
     Args:
         name: The app target name, for the error message.
         apple_model: The pin's settings struct, or None for an app without a model.
-        backend: Apple bundling backend.
         minimum_os_version: The app's minimum iOS version.
         pod_linkage: The caller's `pod_linkage`.
 
@@ -703,11 +669,6 @@ def _ios_model_error(name, apple_model, backend, minimum_os_version, pod_linkage
         if pod_linkage:
             return "flutter_ios_app: %s: 'pod_linkage' needs 'apple_model'; an app without a pinned model has no pods" % name
         return None
-    if backend != "rules_apple":
-        return (
-            "flutter_ios_app: %s: 'apple_model' is not supported on the '%s' backend; " +
-            "the pods of a pinned model are rules_apple targets"
-        ) % (name, backend)
     if apple_model.minimum_os_version != minimum_os_version:
         return (
             "flutter_ios_app: %s: minimum_os_version is %s, and the pods of %s are built for iOS %s, " +
@@ -741,29 +702,30 @@ def _ios_model_application(name, application, apple_model, exclude_plugins, inte
         plugins = apple_model.plugins,
         plugins_without_pod = apple_model.plugins_without_pod,
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
     return ":__%s_model_application" % name
 
-def _ios_bundle_context(name, app_name, backend, signing, provisioning_profile, kwargs):
-    """Resolves the display name, tags, visibility and signing attributes.
+def _ios_bundle_context(name, app_name, backend, signing, kwargs):
+    """Resolves the display name, tags, visibility and the backend and signing errors.
 
     Args:
         name: The app target name.
         app_name: The caller's display name, or None to use `name`.
         backend: Apple bundling backend.
         signing: Whether the app is code signed.
-        provisioning_profile: The caller's provisioning profile label, or None.
         kwargs: Pass-through attributes to `ios_application`.
 
     Returns:
         A struct with the resolved `display_name`, `tags`, `internal_tags`,
-        `visibility` and the `unsigned_error` analysis message, if any.
+        `visibility` and the `unsigned_error` analysis message, if any: the
+        removed `xtool` backend's, or that of an unsigned build.
     """
     display_name = app_name or name
     tags = kwargs.pop("tags", ["manual"])
     internal_tags = tags if "manual" in tags else tags + ["manual"]
     visibility = kwargs.pop("visibility", None)
-    unsigned_error = _ios_apply_signing_options(name, backend, signing, provisioning_profile, kwargs)
+    unsigned_error = apple_backend_message("flutter_ios_app", name, backend, kwargs) or _ios_unsigned_error(name, signing)
     return struct(
         display_name = display_name,
         tags = tags,
@@ -772,14 +734,35 @@ def _ios_bundle_context(name, app_name, backend, signing, provisioning_profile, 
         unsigned_error = unsigned_error,
     )
 
+def flutter_ios_app_hidden_attr_error(name, kwargs):
+    """Returns an error message if `kwargs` sets hidden `apple_model` or `pod_linkage`.
+
+    Args:
+        name: The `flutter_ios_app` target name.
+        kwargs: Keyword arguments passed to `flutter_ios_app`.
+
+    Returns:
+        An error string, or `None` when no hidden attribute was passed.
+    """
+    for hidden in ("apple_model", "pod_linkage"):
+        if hidden in kwargs:
+            return (
+                "flutter_ios_app: %s: `%s` is internal; load `flutter_ios_app` from `@apple_model//:defs.bzl` to use a pinned CocoaPods model" %
+                (name, hidden)
+            )
+    return None
+
 def flutter_ios_app(
         name,
         application,
         bundle_id,
-        families = ["iphone"],
+        families = ["iphone", "ipad"],
         app_name = None,
-        minimum_os_version = IOS_MINIMUM_OS_VERSION,
+        minimum_os_version = None,
         info_plist = None,
+        info_plist_values = {},
+        info_plist_value_files = {},
+        development_language = "en",
         version = None,
         launch_storyboard = None,
         entitlements = None,
@@ -787,6 +770,8 @@ def flutter_ios_app(
         provisioning_profile = None,
         signing = True,
         app_icons = None,
+        accent_color = None,
+        runner_resources = None,
         resources = [],
         runner_deps = [],
         srcs = None,
@@ -798,8 +783,6 @@ def flutter_ios_app(
         additional_deps = [],
         allow_non_macho = [],
         backend = "rules_apple",
-        apple_model = None,
-        pod_linkage = None,
         **kwargs):
     """Builds a Flutter iOS .app bundle from a flutter_application target.
 
@@ -821,9 +804,8 @@ def flutter_ios_app(
     `provisioning_profile`: rules_apple adds a provisioning-profile step to
     every device build, so without a profile `ios_application` fails at
     analysis with "The provisioning_profile attribute must be set for device
-    builds on this platform (ios)". `signing = False` is refused at analysis on
-    that backend for the same reason; an unsigned device bundle is the `xtool`
-    backend's output. See the README's "Running an iOS example on a physical
+    builds on this platform (ios)". `signing = False` is refused at analysis
+    for the same reason. See the README's "Running an iOS example on a physical
     device" for how to obtain a profile without an Xcode project.
 
     Non-release builds carry two extra `Info.plist` keys —
@@ -844,18 +826,44 @@ def flutter_ios_app(
             the iOS app's flavor; declare one `flutter_application` and one
             `flutter_ios_app` per flavor, as there is no second way to set it.
         bundle_id: CFBundleIdentifier (required — rules_apple constraint).
-        families: Device families (default ["iphone"]; `flutter create` targets iPhone and iPad. An iPhone-only app runs in a small window on iPadOS. Adding "ipad" makes actool reject the 76x76@1x icon in `flutter create`'s icon set, so drop that entry first).
+        families: Device families. Defaults to `["iphone", "ipad"]`, as
+            `flutter create`'s project (`TARGETED_DEVICE_FAMILY = "1,2"`).
+            `["iphone"]` builds an iPhone-only app, which runs in a small
+            window on iPadOS. The App Store does not let an app that
+            supported iPad drop it later. With `"ipad"` (or a `select()`),
+            the template's 76x76@1x iPad icon is left out of a copy of the
+            icon set, as actool rejects it through rules_apple; see
+            `ipad_app_icon.bzl`.
         app_name: User-facing display name. Defaults to name.
-        minimum_os_version: Minimum iOS version.
+        minimum_os_version: Minimum iOS version. Defaults to `IOS_MINIMUM_OS_VERSION`.
         info_plist: Override conventional ios/Runner/Info.plist. The macro
-            substitutes `$(PRODUCT_MODULE_NAME)` in the conventional plist
-            with the runner's module name; an overriding plist that spells
-            `UISceneDelegateClassName` out as `Runner.SceneDelegate` will not
-            find the scene delegate. Keep the `$(PRODUCT_MODULE_NAME)`
+            substitutes `$(PRODUCT_MODULE_NAME)` with the runner's module name
+            (unless overridden in `info_plist_values`); an overriding plist
+            that spells `UISceneDelegateClassName` out as `Runner.SceneDelegate`
+            will not find the scene delegate. Keep the `$(PRODUCT_MODULE_NAME)`
             variable, or write `<name>.SceneDelegate`. A device build adds
             `UIRequiredDeviceCapabilities = [arm64]`, as Xcode does, unless
             the plist declares that key; a declared value is kept as it is.
-        version: An apple_bundle_version target. Defaults to "1.0".
+        info_plist_values: Mapping from `$(VAR)` / `${VAR}` placeholder names
+            to replacement strings applied to `Info.plist` and entitlements
+            files. Values are XML-escaped and cannot contain nested `$(...)` or
+            `${...}` references. Accepts `select()`.
+        info_plist_value_files: Mapping from placeholder variable names to
+            single-file labels whose contents provide the replacement strings
+            (read inside the build action so contents never appear on the
+            command line). Values are embedded in the built app and remote
+            cache, so they are not secrets.
+        development_language: Replacement for `$(DEVELOPMENT_LANGUAGE)` in
+            `Info.plist`. Defaults to `"en"`.
+        version: The bundle's version target (`AppleBundleVersionInfo`, such
+            as an `apple_bundle_version`). Defaults to `<name>_version`, a
+            `flutter_apple_bundle_version` of `application`: the pubspec's
+            `version: 1.2.3+4` gives `CFBundleShortVersionString` 1.2.3 and
+            `CFBundleVersion` 4, as `flutter build` does, and the
+            `--@rules_flutter//flutter:build_name` and `build_number` flags
+            and the application's `build_name` and `build_number` win. Pass
+            the same target to the app's extensions. `$(FLUTTER_BUILD_NAME)`
+            and `$(FLUTTER_BUILD_NUMBER)` in the Info.plist get its values.
         launch_storyboard: Override launch storyboard. Defaults to
             ios/Runner/Base.lproj/LaunchScreen.storyboard.
         entitlements: Override entitlements wiring. By default the macro
@@ -880,33 +888,58 @@ def flutter_ios_app(
             base already declares with the same value is deduped; a
             different value is a hard error naming the key and both files.
             Works when the app ships no entitlements file at all, in which
-            case the additions become the entitlements.
+            case the additions become the entitlements. When given as a list,
+            placeholders in each file are substituted using
+            `info_plist_values` / `info_plist_value_files`; a `select()` value
+            is forwarded unmodified to the merge step (wrap selected targets
+            with `flutter_apple_plist_values` if they contain placeholders).
         provisioning_profile: A `.mobileprovision` file (usually a
             `local_provisioning_profile` target) to sign a device build
             with. Required for device builds (`--ios_multi_cpus=arm64`) and
             unused by simulator builds.
         signing: Whether to code sign the bundle. Defaults to `True`, which
             keeps the `provisioning_profile` requirement for a device build.
-            `False` is refused at analysis on the `rules_apple` backend,
-            whose device pipeline always requires a `provisioning_profile`;
-            an unsigned device bundle is the `xtool` backend's output. On
-            `xtool`, `False` keeps the caller's `features` unchanged and
-            rejects a `provisioning_profile` and any signing attribute
-            (`zsign`, `certificate`, `certificate_password_file`,
-            `certificate_password_env`, `certificate_password`).
+            `False` is refused at analysis: rules_apple's device pipeline
+            always requires a `provisioning_profile`.
         app_icons: The app icon, as the files of an `.appiconset` or of an
-            Icon Composer `.icon` bundle. Defaults to the conventional
-            `ios/Runner/Assets.xcassets/AppIcon.appiconset` that
-            `flutter create` writes — so an app that has never thought about
-            this ships the icon it already has on disk, which is what
-            `flutter build ios` does with the same tree. Pass a list to name a
-            different one; pass `[]` to ship no icon. rules_apple refuses an
-            `.appiconset` and a `.icon` bundle together, so name exactly one.
-            Discovery is per-platform and its absence is silent: a tree
-            that only ever ran `flutter create --platforms=macos .` has no
-            catalog here, and an app with neither a catalog nor an
-            `app_icons` has said nothing either way, so it ships no icon and
-            there is nothing to report.
+            Icon Composer `.icon` bundle. Defaults to what Xcode takes from
+            the tree `flutter create` writes: `ios/Runner/AppIcon.icon` when
+            that folder exists (Xcode 26 or newer), else
+            `ios/Runner/Assets.xcassets/AppIcon.appiconset`. Other icon sets
+            of the catalog are left out, so that a dev or staging icon does
+            not become an alternate icon of the store app; a catalog with
+            icon sets but no `AppIcon` gives no icon. Each set left out
+            gets a load-time warning that says how to use it. To ship alternate icons, pass every set here
+            with `primary_app_icon`. Pass `[]` to ship no icon. rules_apple
+            refuses an `.appiconset` and a `.icon` bundle together, so name
+            exactly one kind. Every other set of `ios/Runner/Assets.xcassets`
+            (the launch image, images, colours, data) is compiled into
+            `Assets.car` whatever this says; a file of it whose path is also
+            a string in `resources` is taken once.
+        accent_color: The name of a colour set in the app's asset catalog
+            to use as the app's accent colour (Xcode's
+            `ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME`, which
+            `flutter create`'s project does not set). Adds
+            `NSAccentColorName` to the Info.plist, as actool's
+            `--accent-color` does.
+        runner_resources: The Runner files Xcode copies into the app besides
+            code, plists and the asset catalog. `None` (the default) takes
+            what `ios/Runner` has of `*.lproj/*.strings`,
+            `*.lproj/*.stringsdict`, `*.xcstrings`, `PrivacyInfo.xcprivacy`
+            and `GoogleService-Info.plist`, and warns at load time about
+            other files in a `*.lproj` folder or another sub folder (not
+            the asset catalog, `AppIcon.icon` or `.xcconfig` files). A list takes exactly those
+            files (`[]`: none), such as one `GoogleService-Info.plist` per
+            flavor. `.lproj` folders stay folders; the other files go to
+            the app root. A discovered file is left out when a string in
+            `resources` names a file for the same place in the bundle (the
+            same name, in the same `.lproj` folder), with a warning, so an older BUILD file
+            that lists `ios/config/prod/GoogleService-Info.plist` keeps
+            working. The macro cannot see the files behind a label or a
+            `select()` in `resources`: the same file twice is bundled once,
+            two different files for one place fail the build in rules_apple
+            ("Multiple files would be placed at ..."); set
+            `runner_resources = []` then.
         resources: Extra resources. Main.storyboard is wired separately,
             through the runner library, so that ibtool resolves its classes
             against the runner's module. Resources passed here are compiled
@@ -922,8 +955,9 @@ def flutter_ios_app(
             `app_intents` only extracts the metadata, it does not link.
         srcs: Override conventional `ios/Runner/*.swift` runner sources.
         engine: Override default `@flutter_ios_engine//:engine` target.
-        exclude_plugins: Plugin module names to leave out of the
-            registrant. A name that is not a native iOS plugin of the
+        exclude_plugins: Plugin module names to leave out of the app:
+            their native libraries are not compiled, not linked and not
+            registered. A name that is not a native iOS plugin of the
             application is an error, listing the valid names. iOS-only:
             the Android, Linux, macOS and Windows registrants always
             register every collected native plugin. It only edits a
@@ -942,25 +976,20 @@ def flutter_ios_app(
             no `__<name>_registrant` target and adds no registrant source to
             the runner: the app supplies its own registrant library through
             `additional_deps`, as an Objective-C app with an
-            `AppDelegate.m` does. On the `xtool` backend the bundle gets no
-            `registrant` either.
+            `AppDelegate.m` does.
         swift_copts: Extra flags for the generated runner `swift_library`,
             appended after the flags the macro sets itself. Use it for an
             Objective-C bridging header (`-import-objc-header`) or any other
-            flag the app's own sources need. Supported on the `rules_apple`
-            backend only: the `xtool` bundle rule compiles the runner itself,
-            so a non-empty list there fails at analysis instead of being
-            dropped. A file a flag names is given by its path from the
-            workspace root (`"-import-objc-header",
+            flag the app's own sources need. A file a flag names is given
+            by its path from the workspace root (`"-import-objc-header",
             "app/Runner-Bridging-Header.h"` for a header in package `app`),
             and must also be an input of the runner, for example through a
             target listed in `runner_deps`, because an undeclared input fails
             the sandbox. `$(execpath ...)` does not expand here: the file is
             not a prerequisite of the runner's `copts`.
         additional_deps: Extra labels appended to the final bundle's `deps`,
-            after the runner, `App.framework` and the native frameworks (or,
-            on `xtool`, after the bundle's runner deps). An `objc_library`
-            that implements the app's own registrant belongs here: it is
+            after the runner, `App.framework` and the native frameworks. An
+            `objc_library` that implements the app's own registrant belongs here: it is
             linked into the app, not into the runner. This is separate from
             `runner_deps`, which adds libraries the runner's own sources
             import.
@@ -969,36 +998,12 @@ def flutter_ios_app(
             universal Mach-O binaries. A 64-bit or universal Mach-O binary
             is always patched (and stripped when requested); patch failures
             are errors even for allowed names.
-        backend: Apple bundling backend: `"rules_apple"` (default) or
-            `"xtool"` (explicit opt-in). Note: `"xtool"` requires a
-            user-supplied `darwin.artifactbundle` configured via
-            `flutter.darwin_sdk` in compliance with Apple's SDK licensing
-            terms; no Apple SDK is downloaded by default.
-        apple_model: The app's pinned CocoaPods model. Do not write the value by
-            hand: after `apple_model.pin(model = "//:apple_model.json")` in
-            MODULE.bazel, load `flutter_ios_app` from the pin's own repository
-            (`load("@apple_model//:defs.bzl", "flutter_ios_app")`), which passes
-            it. With a model the app's CocoaPods plugins are the pods of the
-            model, one library per pod, linked as CocoaPods links them: a pod
-            it links dynamically is a framework in the bundle, a pod that
-            declares `static_framework` is in the app binary. No podspec is
-            read and nothing of CocoaPods runs in the build. The model has to
-            know every iOS plugin of `application`; one it lacks is an analysis
-            error that names the plugin and the pin command. `rules_apple`
-            backend only. Unset (the default), the plugins' Apple code is built
-            from their `flutter.pub` packages. Debug builds link the pods as CocoaPods
-            links them; profile and release builds link every pod into the app binary.
-        pod_linkage: With `apple_model`: `"static"` links every pod into the app binary in debug
-            too, the shape profile and release builds have. For tests: Flutter has no release
-            mode on a simulator, so this is how that shape runs there. Unset (the default), the
-            linkage follows the mode.
-        **kwargs: Passed through to `ios_application` (or `_flutter_xtool_ios_bundle`
-            when `backend = "xtool"`). For `backend = "xtool"` signing with
-            `certificate` (`.p12`), pass the password via
-            `certificate_password_file` (a file label read at execution time)
-            or `certificate_password_env` (an environment variable name read at
-            execution time); plain-text `certificate_password` is rejected so
-            signing secrets never appear on action command lines. The macro sets
+        backend: Apple bundling backend: `"rules_apple"`, the default and the
+            only one. `"xtool"` was removed in 1.0.0 and fails at analysis, as
+            do the signing attributes only it read (`zsign`, `certificate`,
+            `certificate_password`, `certificate_password_env`,
+            `certificate_password_file`).
+        **kwargs: Passed through to `ios_application`. The macro sets
             `bundle_id`, `bundle_name`, `entitlements`, `families`,
             `minimum_os_version`, `infoplists`, `version`,
             `launch_storyboard`, `resources`, `provisioning_profile`,
@@ -1006,16 +1011,143 @@ def flutter_ios_app(
             here is a duplicate-keyword error — use the named parameter
             instead.
     """
-    if backend not in ("rules_apple", "xtool"):
-        fail("flutter_ios_app: backend must be 'rules_apple' or 'xtool', got %r" % backend)
+    err = flutter_ios_app_hidden_attr_error(name, kwargs)
+    if err:
+        fail(err)
+    flutter_ios_app_for_model(
+        name = name,
+        application = application,
+        bundle_id = bundle_id,
+        families = families,
+        app_name = app_name,
+        minimum_os_version = minimum_os_version,
+        info_plist = info_plist,
+        info_plist_values = info_plist_values,
+        info_plist_value_files = info_plist_value_files,
+        development_language = development_language,
+        version = version,
+        launch_storyboard = launch_storyboard,
+        entitlements = entitlements,
+        additional_entitlements = additional_entitlements,
+        provisioning_profile = provisioning_profile,
+        signing = signing,
+        app_icons = app_icons,
+        accent_color = accent_color,
+        runner_resources = runner_resources,
+        resources = resources,
+        runner_deps = runner_deps,
+        srcs = srcs,
+        engine = engine,
+        exclude_plugins = exclude_plugins,
+        runner_provided_plugins = runner_provided_plugins,
+        generated_registrant = generated_registrant,
+        swift_copts = swift_copts,
+        additional_deps = additional_deps,
+        allow_non_macho = allow_non_macho,
+        backend = backend,
+        **kwargs
+    )
 
-    meta = _ios_bundle_context(name, app_name, backend, signing, provisioning_profile, kwargs)
+def flutter_ios_app_for_model(
+        name,
+        application,
+        bundle_id,
+        families = ["iphone", "ipad"],
+        app_name = None,
+        minimum_os_version = None,
+        info_plist = None,
+        info_plist_values = {},
+        info_plist_value_files = {},
+        development_language = "en",
+        version = None,
+        launch_storyboard = None,
+        entitlements = None,
+        additional_entitlements = [],
+        provisioning_profile = None,
+        signing = True,
+        app_icons = None,
+        accent_color = None,
+        runner_resources = None,
+        resources = [],
+        runner_deps = [],
+        srcs = None,
+        engine = None,
+        exclude_plugins = [],
+        runner_provided_plugins = [],
+        generated_registrant = True,
+        swift_copts = [],
+        additional_deps = [],
+        allow_non_macho = [],
+        backend = "rules_apple",
+        apple_model = None,
+        pod_linkage = None,
+        **kwargs):
+    """Internal entry point for `flutter_ios_app` with pinned `apple_model` and `pod_linkage`.
+
+    Args:
+        name: Name of the iOS application target.
+        application: Label of a `flutter_application` target.
+        bundle_id: Reverse-DNS bundle identifier.
+        families: Supported device families.
+        app_name: Display name override.
+        minimum_os_version: Minimum iOS deployment target.
+        info_plist: Custom Info.plist label.
+        info_plist_values: Placeholder variable values for `Info.plist` and entitlements.
+        info_plist_value_files: File-backed placeholder variable values for `Info.plist` and entitlements.
+        development_language: Replacement for `$(DEVELOPMENT_LANGUAGE)`.
+        version: Version target or `.json` file label.
+        launch_storyboard: LaunchScreen.storyboard label override.
+        entitlements: Entitlements plist label.
+        additional_entitlements: Extra entitlement plist labels.
+        provisioning_profile: Provisioning profile label.
+        signing: Whether code signing is enabled.
+        app_icons: AppIcon `.xcassets` files.
+        accent_color: Accent colour set name in the asset catalog.
+        runner_resources: Runner resource files to copy into the app.
+        resources: Extra bundle resources.
+        runner_deps: Extra Swift libraries linked into the runner.
+        srcs: Swift runner sources override.
+        engine: Engine target override.
+        exclude_plugins: Plugin names omitted from the generated registrant.
+        runner_provided_plugins: Plugin names whose native side comes from the runner.
+        generated_registrant: Whether to generate the Swift plugin registrant.
+        swift_copts: Extra Swift compiler flags for the runner library.
+        additional_deps: Extra deps appended to the final bundle.
+        allow_non_macho: Binary/framework names allowed unpatched.
+        backend: Apple bundling backend (`"rules_apple"`, `"xtool"` is removed).
+        apple_model: Pinned CocoaPods model struct from `@apple_model`.
+        pod_linkage: Pod linkage override (`None` or `"static"`).
+        **kwargs: Passed through to the underlying bundle rule.
+    """
+
+    # The file attributes as given, before the macro resolves them: Runner
+    # files they name need no "not bundled" warning.
+    used_files = [
+        info_plist,
+        info_plist_value_files,
+        version,
+        launch_storyboard,
+        entitlements,
+        additional_entitlements,
+        provisioning_profile,
+        app_icons,
+        resources,
+        runner_deps,
+        srcs,
+        engine,
+        additional_deps,
+        dict(kwargs),
+    ]
+    explicit_minimum_os_version = minimum_os_version != None
+    if minimum_os_version == None:
+        minimum_os_version = IOS_MINIMUM_OS_VERSION
+    meta = _ios_bundle_context(name, app_name, backend, signing, kwargs)
     validate_minimum_os_version("flutter_ios_app", name, minimum_os_version, _IOS_MINIMUM_OS_VERSION, "iOS")
     registrant = _ios_registrant_settings(generated_registrant, exclude_plugins)
     error = (
-        _ios_attribute_error(name, registrant, backend, swift_copts) or
-        _ios_model_error(name, apple_model, backend, minimum_os_version, pod_linkage) or
-        meta.unsigned_error
+        meta.unsigned_error or
+        _ios_attribute_error(name, registrant) or
+        _ios_model_error(name, apple_model, minimum_os_version, pod_linkage)
     )
     if error:
         _ios_emit_error(name, meta, kwargs, error)
@@ -1042,7 +1174,15 @@ def flutter_ios_app(
     # pipeline still injects `get-task-allow=true` for debug builds.
     # `False` ships none although the file exists — see
     # `resolve_ios_entitlements` for the device build that needs it.
-    entitlements = _ios_resolve_entitlements(name, entitlements, additional_entitlements, meta.internal_tags)
+    entitlements = _ios_resolve_entitlements(
+        name,
+        entitlements,
+        additional_entitlements,
+        info_plist_values,
+        info_plist_value_files,
+        development_language,
+        meta.internal_tags,
+    )
 
     # The app icon: the conventional catalog `flutter create` writes, unless
     # the caller named something else. Discovered for the same reason the
@@ -1053,24 +1193,64 @@ def flutter_ios_app(
     #
     # `None` means discover, `[]` means ship none: both states are sayable, and
     # an app with no catalog at all is the second without having to write it.
-    app_icons = _ios_discover_app_icons(app_icons, backend)
+    catalog = _ios_discover_app_icons(app_icons, resources)
+    app_icons = catalog.app_icons
+    accent_plists = accent_color_plist(name, accent_color, catalog.resources, resources, meta.internal_tags)
+    runner_files = discover_runner_resources(
+        "ios/Runner",
+        handled = ["ios/Runner/Base.lproj/Main.storyboard", "ios/Runner/Base.lproj/LaunchScreen.storyboard"],
+        runner_resources = runner_resources,
+        resources = resources,
+        used = used_files,
+    )
+    if app_icons != None and (type(app_icons) != "list" or app_icons) and (
+        type(families) != "list" or "ipad" in families
+    ):
+        # A select() of families cannot be read here: copy the set either way.
+        # Every file of an asset catalog moves with it: actool reads whole
+        # catalog folders and would see the source set too.
+        catalog_resources = catalog.resources
+        caller_resources = catalog.caller_resources
+        if type(caller_resources) == "list":
+            catalog_resources = catalog_resources + [r for r in caller_resources if type(r) == "string" and ".xcassets/" in r]
+            caller_resources = [r for r in caller_resources if type(r) != "string" or ".xcassets/" not in r]
+        flutter_ipad_app_icons(
+            name = "__%s_ipad_app_icons" % name,
+            srcs = app_icons,
+            resources = catalog_resources,
+            tags = meta.internal_tags,
+            visibility = ["//visibility:private"],
+        )
+        native.filegroup(
+            name = "__%s_ipad_catalog" % name,
+            srcs = [":__%s_ipad_app_icons" % name],
+            output_group = "resources",
+            tags = meta.internal_tags,
+            visibility = ["//visibility:private"],
+        )
+        app_icons = [":__%s_ipad_app_icons" % name]
+        catalog = struct(caller_resources = caller_resources, resources = [":__%s_ipad_catalog" % name])
 
     # -- Internal targets (all __{name}_ prefixed) --
 
-    patching = struct(minimum_os_version = minimum_os_version, allow_non_macho = allow_non_macho)
-    engine_target = _ios_build_frameworks(name, application, patching, backend, engine, registrant, meta.internal_tags)
+    patching = struct(
+        minimum_os_version = minimum_os_version,
+        explicit_minimum_os_version = explicit_minimum_os_version,
+        allow_non_macho = allow_non_macho,
+    )
+    engine_target = _ios_build_frameworks(name, application, patching, engine, registrant, meta.internal_tags)
     _ios_build_native_frameworks(name, application, patching, meta.internal_tags)
 
     # 7. Discover runner Swift sources and build swift_library.
     runner = struct(
         application = application,
-        backend = backend,
         engine_target = engine_target,
         srcs = _ios_discover_runner_srcs(srcs),
         registrant_srcs = ["__%s_registrant" % name] if generated_registrant else [],
         copts = swift_copts,
         module_name = module_name,
         deps = runner_deps,
+        exclude_plugins = exclude_plugins,
         runner_provided_plugins = runner_provided_plugins,
         internal_tags = meta.internal_tags,
         discovered_main_storyboard = native.glob(["ios/Runner/Base.lproj/Main.storyboard"], allow_empty = True),
@@ -1079,17 +1259,21 @@ def flutter_ios_app(
 
     # 8. Info.plist — preprocess to resolve Xcode variables that rules_apple
     #    doesn't handle.
-    actual_info_plist = _ios_resolve_info_plist(name, info_plist, module_name, meta.internal_tags)
+    actual_info_plist = _ios_resolve_info_plist(
+        name,
+        info_plist,
+        module_name,
+        info_plist_values,
+        info_plist_value_files,
+        development_language,
+        meta.internal_tags,
+    )
 
-    # 9. Version — create default apple_bundle_version if not provided (rules_apple),
-    #    or resolve/convert apple_bundle_version on xtool without Apple toolchains.
-    version, invalid_version_error = _ios_resolve_version(name, backend, version, meta.internal_tags, kwargs)
+    # 9. Version — make the default version from the application if not provided.
+    version = _ios_resolve_version(name, application, version, meta.internal_tags, minimum_os_version = minimum_os_version, visibility = meta.visibility)
+    actual_info_plist = apple_info_plist_version(name, actual_info_plist, version, meta.internal_tags)
 
-    # 10. Resolve launch storyboard. On xtool, storyboards discovered in the
-    #     conventional `flutter create` layout are forwarded so the rule
-    #     reports a named ibtool error rather than silently dropping them.
-
-    # 10b. Dart VM service keys for debug/profile builds — required for the
+    # 10. Dart VM service keys for debug/profile builds — required for the
     #      Flutter engine to register the VM service via mDNS. Matches
     #      flutter_tools' xcode_backend.dart, which only adds them for
     #      non-release configurations.
@@ -1102,32 +1286,30 @@ def flutter_ios_app(
     #      needs in release — could not build in `-c dbg` at all. The
     #      supplement merge keeps the app's own values and unions its
     #      NSBonjourServices with `_dartVmService._tcp`.
-    # 10b. Dart VM service keys for debug/profile builds — required for the
-    #      Flutter engine to register the VM service via mDNS. Matches
-    #      flutter_tools' xcode_backend.dart, which only adds them for
-    #      non-release configurations.
     selected_infoplists = _ios_dev_infoplists(name, actual_info_plist, meta.internal_tags)
 
-    # 11. Final bundle target — rules_apple (default) or explicit opt-in xtool.
+    # 11. Final bundle target.
     bundle = struct(
         display_name = meta.display_name,
         bundle_id = bundle_id,
         families = families,
         minimum_os_version = minimum_os_version,
         version = version,
-        selected_infoplists = selected_infoplists,
-        actual_launch_storyboard = _ios_resolve_launch_storyboard(launch_storyboard, backend),
+        selected_infoplists = selected_infoplists + accent_plists,
+        actual_launch_storyboard = _ios_resolve_launch_storyboard(launch_storyboard),
         app_icons = app_icons,
-        resources = resources,
+        resources = catalog.caller_resources + catalog.resources + runner_files,
         entitlements = entitlements,
         provisioning_profile = provisioning_profile,
-        registrant = ":__%s_registrant" % name if generated_registrant else None,
         additional_deps = additional_deps,
         tags = meta.tags,
         visibility = meta.visibility,
         kwargs = kwargs,
     )
-    if backend == "rules_apple":
-        _ios_emit_rules_apple_bundle(name, bundle)
-    else:
-        _ios_emit_xtool_bundle(name, bundle, invalid_version_error, runner)
+    _ios_emit_rules_apple_bundle(name, bundle)
+    declare_apple_app_symbols(
+        name,
+        meta.tags,
+        meta.visibility,
+        testonly = kwargs.get("testonly", False),
+    )

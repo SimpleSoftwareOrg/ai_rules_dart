@@ -6,6 +6,7 @@ Load this file from your BUILD files to access the following rules:
 - `dart_package_metadata`: Declares a Dart package's name and language version once, for every rule that builds part of it.
 - `dart_source_set`: Assembles Dart sources (hand-written + generated) into one directory.
 - `dart_binary`: Compiles a Dart application (`exe`, `aot-snapshot`, `kernel`, `jit-snapshot`, or `auto`, which picks `exe` or `kernel` from the `//dart:auto_binary_mode` setting).
+- `dart_binary_bundle`: Packages a `dart_binary` into a standalone folder with `bin/<exe>` and `lib/<libraries>` (and optional `share/<data>`).
 - `dart_test`: Runs a Dart test file using the Dart VM.
 - `dart_analysis_options`: An `analysis_options.yaml` plus the packages its `include:` directives resolve against.
 - `dart_analysis_config`: Lists every `dart_analysis_options` for the `dart_analyze` aspect (`//dart:analyze.bzl`), which runs `dart analyze` and the `dart format` check under `bazel test`.
@@ -26,7 +27,8 @@ load("//dart/build_runner/private:build_runner.bzl", _build_runner_sdk_summary =
 load("//dart/private:dart_analysis_options.bzl", _dart_analysis_options = "dart_analysis_options")
 load("//dart/private:dart_analysis_test.bzl", _dart_analysis_test = "dart_analysis_test")
 load("//dart/private:dart_analyze_aspect.bzl", _dart_analysis_config = "dart_analysis_config")
-load("//dart/private:dart_binary.bzl", _dart_binary = "dart_binary")
+load("//dart/private:dart_binary.bzl", _dart_binary = "dart_binary", _dart_binary_from_pubspec = "dart_binary_from_pubspec")
+load("//dart/private:dart_binary_bundle.bzl", _dart_binary_bundle = "dart_binary_bundle")
 load("//dart/private:dart_code_asset.bzl", _dart_code_asset = "dart_code_asset")
 load("//dart/private:dart_fix.bzl", _dart_fix = "dart_fix")
 load("//dart/private:dart_format.bzl", _dart_format = "dart_format")
@@ -34,7 +36,7 @@ load("//dart/private:dart_library.bzl", _dart_library = "dart_library")
 load("//dart/private:dart_link_hook.bzl", _dart_link_hook = "dart_link_hook")
 load("//dart/private:dart_package_member.bzl", _dart_package_member = "dart_package_member")
 load("//dart/private:dart_package_metadata.bzl", _dart_package_metadata = "dart_package_metadata")
-load("//dart/private:dart_test.bzl", _dart_test = "dart_test")
+load("//dart/private:dart_test.bzl", _dart_test = "dart_test", _dart_test_from_pubspec = "from_pubspec_dart_test")
 load("//dart/private:dart_web_application.bzl", _dart_js_binary = "dart_js_binary", _dart_wasm_binary = "dart_wasm_binary")
 load("//dart/private:project_defaults.bzl", "project_identity", "project_language_version", "project_of", "project_test_dir", "project_test_files")
 load("//dart/private:source_set.bzl", _dart_source_set = "dart_source_set")
@@ -64,17 +66,19 @@ def dart_binary(name, **kwargs):
     """The `dart_binary` rule, a member of its project's package by default.
 
     In a project's directory, `package_name` and `language_version` default to
-    the pubspec's `name` and language version (with `identity_from_pubspec`),
-    unless the target states `package_name`, `language_version` or `package`,
-    or names a `main` or `srcs` of another package. Elsewhere, and for every
-    other attribute, it is the rule.
+    the pubspec's `name` and language version, unless the target states
+    `package_name`, `language_version` or `package`, or names a `main` or
+    `srcs` of another package. Elsewhere, and for every other attribute, it is
+    the rule.
 
     Args:
       name: The target's name.
       **kwargs: The `dart_binary` rule's attributes.
     """
-    project_identity(kwargs, project_of(PROJECTS))
-    _dart_binary(name = name, **kwargs)
+    if not project_identity(kwargs, project_of(PROJECTS)):
+        _dart_binary(name = name, **kwargs)
+    else:
+        _dart_binary_from_pubspec(name = name, **kwargs)
 
 def dart_test(name, **kwargs):
     """The `dart_test` rule, run as `dart test` runs it by default.
@@ -94,10 +98,13 @@ def dart_test(name, **kwargs):
       **kwargs: The `dart_test` rule's attributes.
     """
     project = project_of(PROJECTS)
-    project_identity(kwargs, project)
+    from_pubspec = project_identity(kwargs, project)
     project_test_dir(kwargs, project)
     project_test_files(kwargs, project, "dart_test")
-    _dart_test(name = name, **kwargs)
+    if not from_pubspec:
+        _dart_test(name = name, **kwargs)
+    else:
+        _dart_test_from_pubspec(name = name, **kwargs)
 
 dart_package_member = _dart_package_member
 dart_package_metadata = _dart_package_metadata
@@ -105,6 +112,7 @@ dart_source_set = _dart_source_set
 dart_analysis_options = _dart_analysis_options
 dart_analysis_config = _dart_analysis_config
 dart_analysis_test = _dart_analysis_test
+dart_binary_bundle = _dart_binary_bundle
 dart_fix = _dart_fix
 dart_format = _dart_format
 dart_js_binary = _dart_js_binary

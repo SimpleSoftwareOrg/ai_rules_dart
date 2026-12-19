@@ -5,6 +5,10 @@ each own target with resources (built by `swiftpm_model_own_build`, so one bundl
 manifest path with the packages). A `flutter_apple_plugin_resources` target per bundle hands it to the app
 through the plugin's `ios_libs`. The plugin's code stays on the Apple (pods) model, and the privacy manifests
 the bundles hold leave its loose `apple_privacy_files`, so no manifest is in the app twice.
+
+An own Clang target with resources also gets the `SWIFTPM_MODULE_BUNDLE` accessor stock SwiftPM writes, and the
+plugin's iOS library compiles with `-include` of its header, as stock compiles the target's sources: the header
+imports Foundation, which a plugin's private header may rely on (`sqflite_darwin`'s `SqfliteCursor.h`, #892).
 """
 
 load(":flutter_pub_apple_swiftpm.bzl", "swiftpm_model_own_build")
@@ -36,8 +40,10 @@ def swiftpm_own_plan(ctx, plugin):
         plugin: The pub plugin name.
 
     Returns:
-        None, or `struct(text, loads, carriers, owned)`: the BUILD text to append, the `load` lines it needs, the
-        label of each carrier target and the plugin-relative paths of the files the bundles hold.
+        None, or `struct(text, loads, carriers, owned, accessors)`: the BUILD text to append, the `load` lines it
+        needs, the label of each carrier target, the plugin-relative paths of the files the bundles hold, and a
+        `struct(label, header)` per own Clang target with resources: its accessor library and the header's file
+        name. The accessors' files are written into the spoke.
     """
     raw = getattr(ctx.attr, "swiftpm_own", "")
     if not raw:
@@ -52,7 +58,8 @@ def swiftpm_own_plan(ctx, plugin):
     owned = {}
     for name, target in own["targets"].items():
         target = dict(target)
-        target["path"] = swiftpm_join_path(root, target["path"])
+        if "path" in target or target.get("resources"):
+            target["path"] = swiftpm_join_path(root, target.get("path", ""))
         targets[name] = target
         if target.get("resources"):
             listed[name] = swiftpm_list_resource_files(ctx, target["path"], target)
@@ -63,16 +70,28 @@ def swiftpm_own_plan(ctx, plugin):
     built = swiftpm_model_own_build(plugin, own, listed)
     if not built.ok:
         fail("flutter.pub plugin {plugin}: {error}.".format(plugin = repr(plugin), error = built.error))
+    version_check = spec.get("version_check", "")
+    checks_line = (
+        ["    checks = [{check}],".format(check = starlark_string_literal(version_check))] if version_check else []
+    )
     carriers = []
     blocks = []
     for name in sorted(built.bundles.keys()):
         carriers.append(swiftpm_own_carrier(plugin, name))
-        blocks.append("flutter_apple_plugin_resources(\n    name = {name},\n    lib = {lib},\n    tags = [\"manual\"],\n    target_compatible_with = [\"@platforms//os:ios\"],\n    visibility = [\"//visibility:private\"],\n)".format(
-            name = starlark_string_literal(carriers[-1][1:]),
-            lib = starlark_string_literal(":" + name + "_bundle"),
-        ))
+        blocks.append("\n".join([
+            "flutter_apple_plugin_resources(",
+            "    name = {name},".format(name = starlark_string_literal(carriers[-1][1:])),
+            "    lib = {lib},".format(lib = starlark_string_literal(":" + name + "_bundle")),
+        ] + checks_line + [
+            "    tags = [\"manual\"],",
+            "    target_compatible_with = [\"@platforms//os:ios\"],",
+            "    visibility = [\"//visibility:private\"],",
+            ")",
+        ]))
     if not carriers:
         return None
+    for path in sorted(built.files.keys()):
+        ctx.file(path, built.files[path])
     lines = built.text.split("\n")
     loads = [line for line in lines if line.startswith("load(")]
     loads.append(_LOAD)
@@ -82,6 +101,7 @@ def swiftpm_own_plan(ctx, plugin):
         text = text + "\n\n" + "\n\n".join(blocks) + "\n",
         carriers = carriers,
         owned = sorted(owned.keys()),
+        accessors = [built.accessors[name] for name in sorted(built.accessors.keys())],
     )
 
 def swiftpm_own_content(content, plugin, plan):
@@ -108,4 +128,72 @@ def swiftpm_own_content(content, plugin, plan):
     else:
         tail = '    ios_libs = select({{\n        "@platforms//os:ios": [{labels}],\n        "//conditions:default": [],\n    }}),\n'.format(labels = labels) + tail
     loads = "\n".join(plan.loads) + "\n" if plan.loads else ""
-    return loads + head + sep + tail + "\n" + plan.text
+    content = loads + head + sep + tail + "\n" + plan.text
+    return _with_accessors(content, plugin, plan.accessors)
+
+def _prepend_objc_copts(block, flags):
+    """Prepend `flags` onto `objc_copts` in `block`, or add the attribute when absent.
+
+    Args:
+        block: The `<plugin>_apple_ios` attribute text (between `name = ...,\\n` and `\\n)`).
+        flags: The `-include` compiler flags to prepend.
+
+    Returns:
+        The attribute text with a single `objc_copts` attribute.
+    """
+    attr_prefix = "    objc_copts = "
+    if block.startswith(attr_prefix):
+        start = 0
+    else:
+        idx = block.find("\n" + attr_prefix)
+        start = idx + 1 if idx >= 0 else -1
+    if start < 0:
+        return "    objc_copts = {flags},\n".format(flags = starlark_string_literal(flags)) + block
+    rhs_start = start + len(attr_prefix)
+    rhs = block[rhs_start:]
+    if rhs.startswith("[\n"):
+        items = "".join(["        {flag},\n".format(flag = starlark_string_literal(f)) for f in flags])
+        return block[:rhs_start + 2] + items + rhs[2:]
+    if rhs.startswith("[]"):
+        return block[:rhs_start] + starlark_string_literal(flags) + rhs[2:]
+    if rhs.startswith("["):
+        prefix = ", ".join([starlark_string_literal(f) for f in flags]) + ", "
+        return block[:rhs_start + 1] + prefix + rhs[1:]
+    if rhs.startswith("select("):
+        items = "".join(["        {flag},\n".format(flag = starlark_string_literal(f)) for f in flags])
+        return block[:rhs_start] + "[\n" + items + "    ] +\n    " + rhs
+    return block[:rhs_start] + starlark_string_literal(flags) + " + " + rhs
+
+def _with_accessors(content, plugin, accessors):
+    """Gives the plugin's iOS library the accessors of its own Clang targets, as stock compiles them.
+
+    The library depends on each accessor library and compiles with `-include` of each header, found through
+    the accessor library's include directory. A spoke without an iOS library of the plugin is not changed:
+    nothing compiles the plugin's code there.
+
+    Args:
+        content: The spoke BUILD content.
+        plugin: The pub plugin name.
+        accessors: What `swiftpm_own_plan` returned in `accessors`.
+
+    Returns:
+        The content with the accessors in the plugin's `<plugin>_apple_ios` library.
+    """
+    if not accessors:
+        return content
+    marker = '    name = "{name}_apple_ios",\n'.format(name = plugin)
+    head, sep, tail = content.partition(marker)
+    if not sep:
+        return content
+    block, end, rest = tail.partition("\n)")
+    labels = "".join(["        {label},\n".format(label = starlark_string_literal(a.label)) for a in accessors])
+    if "    deps = [\n" in block:
+        # The plugin links model packages: the accessors join them.
+        block = block.replace("    deps = [\n", "    deps = [\n" + labels, 1)
+    else:
+        block = "    deps = [\n" + labels + "    ],\n" + block
+    flags = []
+    for a in accessors:
+        flags += ["-include", a.header]
+    block = _prepend_objc_copts(block, flags)
+    return head + sep + block + end + rest

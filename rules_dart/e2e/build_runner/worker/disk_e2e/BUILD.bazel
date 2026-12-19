@@ -1,0 +1,51 @@
+load("@rules_dart//dart:defs.bzl", "dart_build_runner", "dart_library", "dart_test")
+
+OUTS = [
+    "lib/gen/assets.gen.dart",
+    "lib/gen/sub/nested.gen.dart",
+    "lib/hello.post.txt",
+    "lib/sub/post_disk.txt",
+    "lib/planned_a.g.dart",
+]
+
+dart_build_runner(
+    name = "gen",
+    outs = OUTS,
+    runner = "//worker:disk_tool",
+    deps = ["//worker/disk_test_builders"],
+)
+
+dart_library(
+    name = "disk_e2e_lib",
+    package_name = "disk_e2e",
+    srcs = [
+        "lib/planned_a.dart",
+        "lib/planned_b.dart",
+        ":lib/gen/assets.gen.dart",
+        ":lib/gen/sub/nested.gen.dart",
+    ],
+    language_version = "3.13",
+)
+
+dart_test(
+    name = "disk_e2e_test",
+    package_name = "disk_e2e",
+    size = "small",
+    data = [
+        ":lib/hello.post.txt",
+        ":lib/planned_a.g.dart",
+        ":lib/sub/post_disk.txt",
+    ],
+    env = {
+        "PLANNED_A": "$(rlocationpath :lib/planned_a.g.dart)",
+        "POST_DISK": "$(rlocationpath :lib/sub/post_disk.txt)",
+        "POST_TXT": "$(rlocationpath :lib/hello.post.txt)",
+    },
+    language_version = "3.13",
+    main = "test/disk_e2e_test.dart",
+    deps = [
+        ":disk_e2e_lib",
+        "@pub_deps//:test",
+        "@rules_dart//dart/runfiles",
+    ],
+)

@@ -22,6 +22,10 @@ final _windowsExtendedPrefix = RegExp(
 );
 final _windowsDrive = RegExp('^[A-Za-z]:');
 final _diagnosticPath = RegExp(r'^(\s*\w+ - )src[\\/]', multiLine: true);
+final _diagnosticLinePath = RegExp(
+  r'^(\s*(?:error|warning|info) - )(.+?)(:\d+:\d+ - )',
+  multiLine: true,
+);
 final _defaultContextLine = RegExp(
   r'^\s*(error|warning|info) - (.+):(\d+):(\d+) - (.+) - ([a-z0-9_]+)$',
 );
@@ -30,12 +34,13 @@ final _defaultContextLine = RegExp(
 int maxDiagnosticRank(
   Iterable<BaselineDiagnostic> diagnostics, {
   required bool fatalInfos,
+  bool fatalWarnings = true,
 }) {
   var best = 0;
   for (final diagnostic in diagnostics) {
     final int rank = switch (diagnostic.level) {
       'error' => 3,
-      'warning' => 2,
+      'warning' => fatalWarnings ? 2 : 0,
       'info' => fatalInfos ? 1 : 0,
       _ => 0,
     };
@@ -298,7 +303,7 @@ _ResolvedFile _resolveAbsoluteFile(String raw, _Roots roots) {
       }
     }
   }
-  return (path: raw, keyed: false);
+  return (path: norm, keyed: false);
 }
 
 bool _startsWithRootPrefix(String path, String prefix) {
@@ -375,7 +380,7 @@ _ResolvedFile _resolveRelativeFile(String raw, String project) {
   }
 
   if (hasInvalidSegment) {
-    return (path: raw, keyed: false);
+    return (path: raw.replaceAll(r'\', '/'), keyed: false);
   }
 
   return (path: rel, keyed: false);
@@ -447,7 +452,12 @@ String _unstageWithPatterns(String out, List<RegExp> patterns) {
   for (final pattern in patterns) {
     result = result.replaceAll(pattern, '');
   }
-  return result.replaceAllMapped(_diagnosticPath, (Match m) => m[1]!);
+  return result
+      .replaceAllMapped(_diagnosticPath, (Match m) => m[1]!)
+      .replaceAllMapped(
+        _diagnosticLinePath,
+        (Match m) => '${m[1]}${m[2]!.replaceAll(r'\', '/')}${m[3]}',
+      );
 }
 
 /// Rewrites staged paths in the analyzer's output to the workspace paths they

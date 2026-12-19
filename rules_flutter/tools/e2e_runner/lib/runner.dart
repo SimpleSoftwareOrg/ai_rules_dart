@@ -55,7 +55,9 @@ class E2eRunnerOptions {
     this.commandFilter,
     this.anyOs = false,
     this.hostOs,
+    this.beforeCommands,
     this.runtime = _defaultRuntimeConfig,
+    this.onStepFailure,
   });
 
   /// Source e2e workspace directory to stage and run.
@@ -82,6 +84,17 @@ class E2eRunnerOptions {
 
   /// Environment, scratch parent, platform, and output stream overrides.
   final RunnerRuntimeConfig runtime;
+
+  /// Optional setup callback invoked with the staged workspace path after
+  /// staging completes and before any `e2e.yaml` commands execute (so generated
+  /// path references such as `flutter pub get` stay inside the workspace).
+  final Future<void> Function(String stagedWorkspace)? beforeCommands;
+
+  /// Called for each command whose outcome is not the expected one, with the
+  /// error and that command's own output (stdout, then stderr); the run then
+  /// goes on with the next command. When null, the first such command ends
+  /// the run with the error.
+  final void Function(E2eRunnerException error, String output)? onStepFailure;
 
   /// Base process environment (defaults to [Platform.environment]).
   Map<String, String>? get environment => runtime.environment;
@@ -334,6 +347,7 @@ Future<void> runE2e(E2eRunnerOptions options) async {
       context: (specPath: specFile, commandName: '<spec>'),
     );
     if (kept != null) syncTree(fresh, stagedWorkspace);
+    await options.beforeCommands?.call(stagedWorkspace);
     final E2eSpec spec = loadE2eSpec(specFile);
     final state = _RunState(
       options: options,
@@ -460,13 +474,20 @@ Future<void> _executeStep(_RunState state, {required int index}) async {
     prepared.args,
     ctx,
   );
-  _verifyCommandOutcome(
-    state: state,
-    command: cmd,
-    prepared: prepared,
-    output: output,
-    context: ctx,
-  );
+  try {
+    _verifyCommandOutcome(
+      state: state,
+      command: cmd,
+      prepared: prepared,
+      output: output,
+      context: ctx,
+    );
+  } on E2eRunnerException catch (error) {
+    final void Function(E2eRunnerException, String)? onFailure =
+        state.options.onStepFailure;
+    if (onFailure == null) rethrow;
+    onFailure(error, '${output.stdout}\n${output.stderr}');
+  }
 }
 
 _PreparedCommand _prepareBazelArgs(

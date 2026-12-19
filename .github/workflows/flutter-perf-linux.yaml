@@ -27,10 +27,10 @@ permissions:
 jobs:
   bench:
     runs-on: ubuntu-latest
-    concurrency:
-      # One slot for all background jobs (nightlies, perf, agents, caches, reports): runner-slots.json gives CI the rest.
-      group: rb-full
-      queue: max
+#u|    concurrency:
+#u|      # One slot for all background jobs (nightlies, perf, agents, caches, reports): runner-slots.json gives CI the rest.
+#u|      group: rb-full${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     timeout-minutes: 300
     steps:
       - name: Checkout bench tooling

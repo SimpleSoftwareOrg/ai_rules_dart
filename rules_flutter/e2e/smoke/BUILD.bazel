@@ -1,6 +1,6 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_library")
-load("@rules_flutter//flutter:defs.bzl", "flutter_library")
+load("@rules_flutter//flutter:defs.bzl", "flutter_kernel_target", "flutter_library")
 load(":consumer_compile.bzl", "consumer_caller")
 load(":consumer_extra_roots_test.bzl", "consumer_extra_roots_test_suite")
 load(":consumer_hermetic_test.bzl", "consumer_hermetic_test_suite")
@@ -16,6 +16,12 @@ build_test(
         "@flutter_toolchains//:linux-arm64_toolchain",
         "@flutter_toolchains//:windows-x64_toolchain",
     ],
+)
+
+# Verify `flutter/dev.bazelrc` is exported and included in release archives.
+build_test(
+    name = "dev_bazelrc_exported_test",
+    targets = ["@rules_flutter//flutter:dev.bazelrc"],
 )
 
 # Cross-module proof for `@rules_flutter//flutter:utils.bzl`: a rule defined
@@ -141,7 +147,7 @@ consumer_caller(
 )
 
 # A root-registered custom release resolves exactly like a stock one. Only
-# the Linux toolchain is checked: the engine revision is 3.47.7's, so every
+# the Linux toolchain is checked: the engine revision is 3.47.9's, so every
 # fetched byte is cache-shared with the stock toolchain above. The
 # dart_sdk_files target forces the host repo fetch, so its engine artifacts
 # are checksum-verified against the merged custom table.
@@ -319,4 +325,18 @@ flutter_library(
     package_name = "bad_flutter_lib",
     srcs = ["lib/bad_flutter.dart"],
     tags = ["manual"],
+)
+
+# Modular debug kernel smoke target: compiles `//modular_dep` via
+# `flutter_kernel_module_aspect` (publishing its outline with a symlink action) when built
+# with `-c dbg`. Manual so `//...` skips it; `e2e.yaml` builds it under
+# `--spawn_strategy=sandboxed`.
+flutter_kernel_target(
+    name = "consumer_modular_kernel",
+    package_name = "smoke",
+    main = "consumer_flutter_main.dart",
+    tags = ["manual"],
+    deps = [
+        "//modular_dep",
+    ],
 )

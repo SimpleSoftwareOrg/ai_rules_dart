@@ -4,7 +4,9 @@ Stock Flutter builds an iOS app's plugins with Swift Package Manager (SwiftPM) b
 build the same plugins without running SwiftPM at build time: `bazel run //:swiftpm_pin` lets SwiftPM
 evaluate the packages once and writes the result to `swiftpm_model.json`, which you check in, and a build
 reads that file. The design is [swiftpm-model.md](swiftpm-model.md) and
-[ADR 0008](adr/0008-swiftpm-model-from-pin.md). This page is the way through, for an app that has plugins.
+[ADR 0008](adr/0008-swiftpm-model-from-pin.md). This page is the way through, for an app that has plugins. See [the iOS table in the README](../README.md#ios)
+to choose between `swiftpm_model`, `apple_model.pin` (CocoaPods), or both in mixed mode; each model on its own is
+stable and supported on iOS for all of 1.x, while using both together (hybrid iOS / mixed mode) is **beta**.
 Every command below was run, on macOS with Xcode 27.2 and Flutter 3.47.7, on `e2e/ios_spm_model`
 (`firebase_core` and `firebase_messaging`); the outputs quoted are what it printed.
 
@@ -37,14 +39,34 @@ The checked-in model is canonical JSON: the pin writes it with one-space indenta
 re-indent it. The pin then writes equal data (read as JSON, the checked-in file and a fresh pin of
 the same app were equal), and the check reads data, not bytes.
 
+## Which Xcode a pin is valid for
+
+A `swiftpm_model.json` pin is valid for the Xcode (Swift compiler version) recorded in its
+`toolchain.swift` field (for example, Xcode 27.2 ships Swift 6.4.2; Xcode 27.3 ships Swift 6.4.4;
+Xcode 26.6 ships Swift 6.3.x). Package manifests can branch on `#if compiler(...)` or pick a
+different `Package@swift-*.swift` across Swift versions (and `firebase-ios-sdk` branches on
+`#if compiler(>=6.4) && canImport(FoundationModels)`), so a pin written on one Xcode is only
+guaranteed to match that Swift version.
+
+Both the build and `--check` compare `toolchain.swift` against the host's Swift version when a Swift
+toolchain is present:
+
+- **At the build (macOS):** when Bazel analyses an Apple target that reaches a `swiftpm_model.json`,
+  it compares `toolchain.swift` against `xcrun swift --version`. By default it prints a `WARNING:`
+  when they differ; pass `--@rules_flutter//flutter:swiftpm_swift_version_check=error` to fail the
+  build on mismatch, or `--@rules_flutter//flutter:swiftpm_swift_version_check=off` to skip the
+  check. Non-Apple targets and Linux hosts skip the comparison.
+- **In `--check`:** when `swift` is available on the host, `--check` runs `swift --version` (still
+  evaluating no manifests) and compares it with `toolchain.swift`. It warns by default; pass
+  `--swift-version-check=error` to fail on mismatch, or `--swift-version-check=off` to skip running
+  `swift`. On Linux without `swift` on `PATH`, `--check` skips the comparison and exits 0.
+
 ## Is the model current?
 
-`bazel run //:swiftpm_pin -- --check` evaluates nothing and needs no Swift toolchain, so CI on Linux can
-run it. For the current model it printed:
-
-```
-swiftpm_pin: swiftpm_model.json is current. It was pinned with Swift 6.4.2; --check does not run Swift, ...
-```
+`bazel run //:swiftpm_pin -- --check` evaluates no manifests and passes on Linux without Swift. For
+the current model (pinned on Xcode 27.2 with Swift 6.4.2) on Linux without `swift` it reports that
+the model is current and no host Swift toolchain was compared; when `swift` is present and matches
+`toolchain.swift`, it passes with no warning.
 
 After `firebase_core` went from 5.1.0 to 5.2.0 in `pubspec.yaml` and `flutter pub get`, it printed, and
 failed:
@@ -78,13 +100,67 @@ Moving both plugins (`firebase_messaging` 17.1.0) pinned
 (`evaluated 5, from cache 10`: a package whose manifests are unchanged is not evaluated again), checked as
 current, and built (32 actions re-run: the packages that changed, and what depends on them).
 
+## App extensions and `extra_products`
+
+An iOS app extension (`ios_extension`) can link SwiftPM products from packages resolved in
+`swiftpm_model.json` using the public hub labels `@<hub>//spm/<package identity>:<product>` (for
+example `@deps//spm/firebase-ios-sdk:FirebaseMessaging`):
+
+```starlark
+swift_library(
+    name = "notification_service_lib",
+    srcs = ["ios/NotificationService/NotificationService.swift"],
+    module_name = "NotificationService",
+    deps = ["@deps//spm/firebase-ios-sdk:FirebaseMessaging"],
+)
+```
+
+When an extension needs a product from a package that a plugin already brings in (for instance,
+`firebase_core` brings in `firebase-ios-sdk` while no plugin asks for `FirebaseMessaging`), declare
+it on `flutter_swiftpm_pin`:
+
+```starlark
+flutter_swiftpm_pin(
+    name = "swiftpm_pin",
+    extra_products = {"firebase-ios-sdk": ["FirebaseMessaging"]},
+)
+```
+
+Then re-run `bazel run //:swiftpm_pin`. `bazel run //:swiftpm_pin -- --check` reports staleness when
+`extra_products` changes, and requesting an unknown product name fails with the package's list of
+known products.
+
+- If the extension uses the same `minimum_os_version` as the app, SwiftPM package targets are built
+  once and shared (`-fapplication-extension` is passed only on the extension's link action). Raising
+  the extension's `minimum_os_version` compiles its dependencies separately for that OS version.
+- Resource bundles on SwiftPM targets flow into the extension's `.appex` bundle; dynamic products
+  are embedded in the app's `Frameworks/` rather than inside the extension.
+- `e2e/ios_spm_model` builds `//:app_with_extension` with a `NotificationService` extension linking
+  `@deps//spm/firebase-ios-sdk:FirebaseMessaging`.
+
 ## Mixed pods and packages
 
 A plugin with a `Package.swift` for iOS goes to `swiftpm_model.json`; one that has only a podspec goes to
-`apple_model.json` ([ios-pods-from-model.md](ios-pods-from-model.md)); an app can have both files, as a
+`apple_model.json` ([ios-pods-from-model.md](ios-pods-from-model.md)); an app can have both files (**beta**), as a
 stock app can have both. Give the same `swiftpm_model` to `flutter.pub(...)` and to `apple_model.pin(...)`:
 a plugin in the wrong file, or one native library reached through both, then fails the build, through the
 pods extension, with the plugin and the fix: [swiftpm-model.md, "Mixed mode"](swiftpm-model.md#mixed-mode-both-models-in-one-app).
+
+**Rule: an SDK comes from exactly one model.** No link-time duplicate-symbol check exists, so hybrid
+overlap detection is **best-effort** over the pinned models:
+
+- **How overlaps are detected:** `apple_model.pin(swiftpm_model = ...)` (and `swiftpm_pin`, when an
+  adjacent `apple_model.json` is present) compares each pod's normalized `source.git` URL in
+  `apple_model.json` against each package's `source.url` in `swiftpm_model.json`, plus `sdk_aliases`
+  (a map populated by `swiftpm_pin` for known SwiftPM/CocoaPods pairs whose repository URLs differ or
+  where CocoaPods uses an `http` tarball, such as `nanopb`, `leveldb`, `abseil-cpp-binary`, `grpc-binary`,
+  or `ios-maps-sdk`).
+- **Unchecked pods (`overlap_unchecked` and warnings):** pods without a `git` source (for example, an `http`
+  archive like `GoogleMaps`) and without an `sdk_aliases` entry cannot be compared automatically. When
+  `apple_model.json` sits beside the model during `swiftpm_pin`, those uncompared pods are recorded in
+  `overlap_unchecked`, and both `swiftpm_pin` and `apple_model.pin` print a `WARNING:` naming them so
+  you can verify they are not also linked from SwiftPM.
+
 `e2e/ios_mixed` builds such an app (`firebase_core` from packages, `google_maps_flutter_ios` from pods), starts it
 on the simulator and refuses a plugin put in the wrong file. A plugin whose pod has another name than the
 plugin is not caught by that comparison.
@@ -130,6 +206,10 @@ A plugin is refused, where an iOS build reaches it, when:
   `e2e/ios_plugin_matrix` that is refused beside a SwiftPM model: `declares resources
   ('Storyboards/**/*.storyboard'), which rules_flutter does not build for plugins`. The message names the way
   out, an overlay for the plugin's BUILD file (`flutter.plugin_overlays`);
+- it has no `Package.swift` (CocoaPods-only) and its podspec declares external `s.dependency` pods while built
+  under `swiftpm_model` without `apple_model`: an iOS build fails analysis (`flutter_apple_plugin_unbuildable`)
+  and directs you to pin its pods with `apple_model.pin(swiftpm_model = ...)` (and load `flutter_ios_app` from
+  `@apple_model//:defs.bzl`, or map it via `flutter.pub(apple_plugin_deps = ...)`);
 - its own `Package.swift` reaches a `binaryTarget`;
 - its own `Package.swift` declares a package dependency or several targets, and is in a form the rules' reader
   cannot translate: `unsafeFlags`, a build-configuration condition or a setting such as `interoperabilityMode`, for
@@ -137,11 +217,58 @@ A plugin is refused, where an iOS build reaches it, when:
 
 ## Limits
 
+- Tested on Flutter 3.47 and 3.50; for Flutter 3.44 (`3.44.8`), iOS builds are supported with the CocoaPods
+  model (`apple_model`) only for now ([support policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/SUPPORT.md)).
+
 - The app of `e2e/ios_spm_model` builds two of the six plugins of `e2e/ios_spm`
   ([the list](swiftpm-model.md#the-app-has-two-of-the-six-plugins)).
-- The pin needs a Mac with Xcode; `--check` needs no Swift toolchain.
+- The pin needs a Mac with Xcode; `--check` evaluates no manifests and passes on Linux without Swift (comparing `toolchain.swift` against `swift --version` when Swift is present).
 - A simulator build is one architecture (`--ios_multi_cpus=sim_arm64`); stock's is `x86_64,arm64`.
 - Times against stock, and where the rules are slower, are in
   [ai-docs/performance/ios-spm-vs-stock.md](../ai-docs/performance/ios-spm-vs-stock.md).
 - The first clean build compiles the Swift worker from source; a disk or remote cache avoids it:
   [ios-build-cache.md](ios-build-cache.md).
+
+## macOS plugins
+
+An app's macOS plugins with a `Package.swift` (in `macos/<name>` or `darwin/<name>`) work the same way
+through `platform = "macos"` and `swiftpm_model_macos`:
+
+1. Declare the macOS pin next to `pubspec.yaml` (re-exported from both `@rules_flutter//flutter:macos.bzl` and `ios.bzl`):
+
+   ```starlark
+   load("@rules_flutter//flutter:macos.bzl", "flutter_macos_app", "flutter_swiftpm_pin")
+
+   flutter_swiftpm_pin(
+       name = "swiftpm_pin_macos",
+       platform = "macos",
+   )
+   ```
+
+2. Wire `swiftpm_model_macos.json` into `MODULE.bazel` (side by side with `swiftpm_model` if the app also builds for iOS):
+
+   ```starlark
+   flutter.swiftpm_model(model = "//:swiftpm_model_macos.json")
+   flutter.pub(
+       name = "deps",
+       lock = "//:pubspec.lock",
+       swiftpm_model_macos = "//:swiftpm_model_macos.json",
+   )
+   ```
+
+3. Pin on macOS (`bazel run //:swiftpm_pin_macos`) and check in `swiftpm_model_macos.json` alongside
+   `macos/Runner.xcworkspace/xcshareddata/swiftpm/Package.resolved`.
+
+How macOS differs from iOS:
+
+- **Side-by-side models:** `swiftpm_model` (iOS) and `swiftpm_model_macos` (macOS) live together on one
+  `flutter.pub` hub and resolve each platform's product map independently. A package pinned at the same
+  version (sha256) in both models is fetched once.
+- **Staleness checks on Linux:** `bazel run //:swiftpm_pin_macos -- --check` reads `.flutter-plugins-dependencies`
+  (`plugins.macos`), `macos/Runner.xcworkspace/xcshareddata/swiftpm/Package.resolved`, `pubspec.lock`,
+  and macOS/darwin manifests without needing Swift or Xcode.
+- **Binary targets:** `.xcframework` imports select the `macos-arm64_x86_64` slice; dynamic frameworks
+  preserve `Versions/A` / `Versions/Current` symlinks, are placed under `Contents/Frameworks`, and are signed.
+- **Current refusals on macOS:** resource bundles are not supported on macOS until `#566` and are refused
+  at analysis naming the package/target/bundle (and plugin `own` resources naming the plugin); plugins
+  without a `Package.swift` that declare external CocoaPods dependencies remain out of scope (`#693`).

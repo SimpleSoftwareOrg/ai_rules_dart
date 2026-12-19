@@ -1,0 +1,18 @@
+load("@rules_dart//dart:defs.bzl", "dart_library", "dart_test")
+
+dart_library(
+    name = "pure_dart",
+    package_name = "pure_dart",
+    srcs = ["lib/pure.dart"],
+    visibility = ["//visibility:public"],
+    deps = ["@deps//:path"],
+)
+
+dart_test(
+    name = "pure_test",
+    main = "test/pure_test.dart",
+    deps = [
+        ":pure_dart",
+        "@deps//:test",
+    ],
+)

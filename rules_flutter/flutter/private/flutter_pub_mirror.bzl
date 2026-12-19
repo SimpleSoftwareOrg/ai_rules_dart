@@ -476,8 +476,8 @@ def _tree_skips_child(tree_root, parent_rel, name, case_insensitive):
     Only a skipping tree's own top level consults the skip list: `lib/`
     and declared asset directory trees (whose root carries
     `apply_skip = False`) mirror whole, and deeper names link normally
-    everywhere. A plain string root (from older callers such as
-    `link_scoped_tree_bounded`) applies skips, preserving the old rule.
+    everywhere. A plain string root (as some unit tests pass) applies
+    skips, preserving the old rule.
 
     Args:
         tree_root: The mirrored tree's `struct(root, apply_skip)`, or a
@@ -518,8 +518,8 @@ def mirror_tree_bounded(ctx, stack, scope, bound):
     entry starts its own tree at the link, so its immediate children
     consult the skip list exactly like a real directory's do when the
     tree applies skips; links met deeper inherit the root, so deeper
-    names link normally. A plain string root (from older callers such as
-    `link_scoped_tree_bounded`) applies skips, preserving the old rule.
+    names link normally. A plain string root (as some unit tests pass)
+    applies skips, preserving the old rule.
 
     Args:
         ctx: The path-package spoke's repository context.

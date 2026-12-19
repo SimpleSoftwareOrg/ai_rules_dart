@@ -1,21 +1,15 @@
 # Public pub cycle-planning API
 
-`//dart/pub:pub_scc.bzl` is the public entry point for the cycle planner, the
-lockfile facts cache and the verification decisions `pub.from_lock()` uses. A
+`//dart/pub:pub_scc.bzl` is the public entry point for the cycle planner
+and the verification decisions `pub.from_lock()` uses. A
 rule set with its own pub hub can load it instead of copying these modules:
 
 - planner: `compute_sccs`, `package_dep_graph`, `scc_repo_name`;
-- facts: `READER_SOURCE_LABELS`, `parser_schema`, `parser_texts_digest`,
-  `hosted_fact_key`, `git_fact_key`, `fact_deps_error`, `lookup_fact_deps`,
-  `split_scope_facts`, `record_scope_facts`, `scratch_pubspec_error`,
-  `scope_pubspec_path`;
+- pubspec check: `scratch_pubspec_error`, `scope_pubspec_path`;
 - verification: `scc_planned_deps_error`, `scc_member_deps_error`,
   `spoke_planned_deps_error`, `scc_members_connectivity_error`.
 
-`compute_sccs` is deterministic and returns singletons; facts are hints keyed
-by schema plus reader digest and verified against the real pubspec. To share
-facts with rules_dart, read the bytes of every `READER_SOURCE_LABELS` label in
-order and pass them to `parser_schema`.
+`compute_sccs` is deterministic and returns singletons.
 
 `//dart/pub:yaml.bzl` reads YAML the same way rules_dart does: `yaml_to_json`
 converts files with the pinned `yaml2json` in one process (from a module extension
@@ -98,12 +92,16 @@ Besides one target per package, every `pub.from_lock()` hub has:
 
 - `@<hub>//:package_graph.json`: the lock's package graph, in the shape of
   pub's `.dart_tool/package_graph.json`;
-- `@<hub>//build_runner`: the runner `dart_build_runner` uses, compiled from
-  the lock's `build_runner` and every package of the lock that defines
-  builders. `@<hub>//build_runner:runner` is the runner binary and
-  `@<hub>//build_runner:sdk_summary` its plain Dart SDK summary.
+- `@<hub>//build_runner`: the runner `dart_build_runner` uses, compiled as a
+  JIT `kernel` from the lock's `build_runner` and every package of the lock
+  that defines builders (pass `build_runner_aot = True` on `pub.from_lock()`
+  to compile it ahead of time as an `aot-snapshot` for lower worker memory use
+  when no builder requires `dart:mirrors`). `@<hub>//build_runner:runner` is
+  the runner target (`DefaultInfo.executable` is the launcher; `DefaultInfo.files`
+  is `runner.aot` when `build_runner_aot = True`) and
+  `@<hub>//build_runner:sdk_summary` is its plain Dart SDK summary.
 
-A lock without `build_runner`, or with one older than 2.16.1, still gets these
+A lock without `build_runner`, or with one older than 2.15.1, still gets these
 three targets: they fail with a message when a target uses them. See
 [build_runner.md](build_runner.md).
 
@@ -365,31 +363,120 @@ What does not work: a hook that needs a tool the C toolchain does not have
 other hooks' outputs (`assetsForBuild`); and a package inside a merged pub
 dependency cycle cannot run its hook, which fails any binary that reaches it.
 
-With `hermetic_cc_toolchain` (zig), every hook action rebuilds zig's libc
-cache in its own sandbox, about 6 to 10 seconds per hook. Give zig a cache that
-outlives the sandbox:
+With `hermetic_cc_toolchain` (zig), every hook action that compiles C rebuilds
+zig's libc stubs (`libc.so.6`, `libm.so.6`, `libpthread.so.0`, ...) from scratch
+in its own sandbox: measured on Linux (4 CPUs, `e2e/build_hooks`), that costs
+about 18 s per edit of a small C hook (18.5 s vs 0.6 s) and about 47 s more on
+a first build of three hooks (105.8 s vs 58.4 s, as a warm cache of about
+60 MB is reused across new checkouts, worktrees and output bases). Give zig a
+cache that outlives the sandbox (see `--config=zig_cache` in
+`e2e/build_hooks/.bazelrc`, which puts it behind an opt-in config because
+Bazel fails sandboxed actions if `--sandbox_writable_path` names a missing
+directory):
 
 ```
-# .bazelrc
-build --repo_env=HERMETIC_CC_TOOLCHAIN_CACHE_PREFIX=/path/to/zig-cache
+# .bazelrc (or .bazelrc.user once the directory exists)
+common --repo_env=HERMETIC_CC_TOOLCHAIN_CACHE_PREFIX=/path/to/zig-cache
 build --sandbox_writable_path=/path/to/zig-cache
 ```
 
-A small C hook then takes about 0.2 seconds, as it does with an LLVM toolchain.
-The cache is zig's own, keyed by content, and it does not reach the outputs.
+On Linux, create the directory first (`mkdir -p`) and place it outside `/tmp`
+(for example under your home cache directory or `/var/tmp/zig-cache`): Bazel's
+`.bazelrc` does not expand `~` or `$HOME`, and Bazel's Linux sandbox mounts its
+own empty `/tmp` over `/tmp`. Setting `--repo_env` once refetches the zig
+toolchain repository (`common` keeps `build`, `test` and `query` on one repo
+env). A small C hook edit then takes about 0.6 s. The cache is zig's own, keyed
+by content, and it does not reach the outputs. Measured on Linux only; macOS
+hooks do not run yet, and on Windows `hermetic_cc_toolchain`'s wrapper defaults
+to `%LOCALAPPDATA%\zig` (not measured).
 
 ### Apple targets (macOS, iOS)
 
-Build hooks do not run for macOS or iOS yet: nothing has run them on macOS CI.
-There a package's hook action fails, naming the package and saying that build
-hooks are not yet supported on Apple targets. Three packages keep the Bazel
-replacement that served them before, on Apple OSes only, so an app that uses
-them builds as it did: `sqlite3` (≥ 2.0.0, `//dart/ext/sqlite3`, the BCR
-`sqlite3` module), `webcrypto` (0.6.1, `//dart/ext/webcrypto`) and, in
-rules_flutter, `objective_c` 9.x (`ext/objective_c`). Their spokes select the
-package's hook off and the replacement's `dart_code_asset` in on Apple OSes
-(`//dart/private:apple_hook_replacements.bzl`). This goes when build hooks are
-proven on macOS CI.
+On a macOS host, build hooks and link hooks run for macOS targets as they do
+on Linux: a `dart_test` or `dart_binary` that reaches a package with a hook
+builds, and loads the library the hook built. The hook gets Xcode's `clang`
+through Bazel's Apple toolchain, with the developer directory and SDK of the
+Xcode Bazel is configured for (`--xcode_version`, the `xcode_config`), as
+Bazel's own compile actions get them, not the one `xcode-select` names. The
+Xcode version is part of each hook action's key, so another Xcode builds the
+library again rather than reusing a cached one. (A C toolchain that names no
+Xcode, rules_cc's own on a Mac with only the Command Line Tools, gets the
+selected developer directory.)
+
+A library a hook links is the same file in every build, and no path of the
+sandbox or the machine is in it: a missing or absolute install name becomes
+`@rpath/<file name>`. An install name the hook chose that is not absolute,
+such as `@loader_path/libother.dylib` for one of its libraries that another
+loads, stays as it is. The hook gets the lowest macOS (or
+iOS) version of the app above it: rules_apple sets `--macos_minimum_os` /
+`--ios_minimum_os` from the app's `minimum_os_version` for everything the
+app contains, and the hook input carries its major version (`12.0` -> 12),
+which `native_toolchain_c` compiles for. A build without such an app (a plain
+`dart_test` or `dart_binary`, and no `--macos_minimum_os` on the command line)
+gives flutter_tools' default, macOS 13 (iOS 15).
+
+The rules never write another lowest version into a hook's library: a hook
+that brings a finished library ships it as it is. When a library needs a
+newer OS than the app's own minimum (`minimum_os_version`, or
+`--macos_minimum_os` / `--ios_minimum_os`), the app would crash at load on
+the older OS, so the hook action fails and names the package, the library's
+minimum and the app's. Each architecture is held against the app's minimum
+or the lowest version Apple's linker writes for it, whichever is higher: the
+linker makes 11.0 of any lower macOS for arm64 (no arm64 Mac runs anything
+older) and 14.0 of any lower iOS for the arm64 simulator, so an app for
+macOS 10.15 still takes an arm64 library built for 11.0. Raise the app's `minimum_os_version`, or turn the
+check off, which makes it a warning:
+
+```
+build --features=-dart_hook_minimum_os_check
+```
+
+(or `features = ["-dart_hook_minimum_os_check"]` on a hand-written
+`dart_library` with a hook). Against the default minimum, when no app set
+one, the action only warns.
+
+A Flutter macOS app (`flutter_macos_app`, or a `macos_application` with
+`flutter_macos_native_libs_gen`) carries the hooks' libraries: each lands in
+`Contents/Frameworks` under its file name, signed with the app, and the
+native-assets manifest names it there. Two different libraries with one file
+name fail the build, naming both packages, since the app could ship only one.
+A `flutter_test` on a Mac runs the hooks and loads their libraries too.
+
+An iOS app built for the simulator (`flutter_ios_app`) runs the build hooks
+too, on arm64 as on x64: the hook gets the simulator SDK (`iphonesimulator`,
+chosen from the C toolchain, whose target ends in `-simulator`) and its
+`SDKROOT`, and each library it built becomes a framework in the app's
+`Frameworks`, `<name>.framework/<name>` with an Info.plist and the install
+name `@rpath/<name>.framework/<name>`, named so in the native-assets manifest,
+as `flutter build ios` does. A hook that builds nothing (one for another OS)
+does not stop the build. Two libraries that would take one framework name
+(`libfoo.dylib`, `foo.dylib`) fail the build, naming both packages, and a
+static library a hook returns fails it, naming the package: an app loads only
+dynamic libraries.
+
+A hand-written `ios_application` with `flutter_ios_native_frameworks_gen`
+gets the frameworks of the hook libraries as that target's `hook_frameworks`
+output group, one tree to copy to the app root through `structured_resources`
+(see `flutter_ios_native_frameworks_gen` in `@rules_flutter//flutter:ios.bzl`),
+and sets `hook_frameworks_embedded = True` on it. Until it does, a library a
+hook built fails the build, naming the library, so the app cannot build
+without it and fail only when it loads it.
+
+Two limits remain:
+
+- **An iOS device.** Build hooks do not run for the device SDK (`iphoneos`)
+  yet. There a package's hook action fails, naming the package and saying that
+  build hooks run for the iOS simulator only.
+- **Link hooks on iOS.** An app's link hook action fails for iOS, naming the
+  package.
+
+Three packages keep the Bazel replacement that served them before, so an app
+that uses them builds for a device as it did: `sqlite3` (≥ 2.0.0,
+`//dart/ext/sqlite3`, the BCR `sqlite3` module) and `webcrypto` (0.6.1,
+`//dart/ext/webcrypto`) on macOS and iOS, and, in rules_flutter,
+`objective_c` 9.x (`ext/objective_c`) on iOS only: on macOS objective_c's own
+hook builds its library. Their spokes select the package's hook off and the
+replacement's `dart_code_asset` in (`//dart/private:apple_hook_replacements.bzl`).
 
 ### Migrating from `ignore_hooks` and the curated code assets
 
@@ -539,3 +626,187 @@ the package, with those deps. One lock is one hub: adding a dependency to one
 member (and running `dart pub get`) fetches that package's repository and
 regenerates the hub, and nothing else. See `e2e/pub_workspace`, three members
 and a root package.
+
+# Checking `pubspec.lock` against `pubspec.yaml`
+
+Bazel reads `pubspec.lock`, not `pubspec.yaml`, so editing a dependency constraint
+without running `pub get` leaves the build green on old versions. With network
+access you can check it with:
+
+```sh
+bazel run @rules_dart//dart -- pub get --enforce-lockfile
+```
+
+`pub_lock_test` from `@rules_dart//dart/pub:defs.bzl` is the offline Bazel form
+of `dart pub get --enforce-lockfile`:
+
+```starlark
+load("@rules_dart//dart/pub:defs.bzl", "pub_lock_test")
+
+pub_lock_test(
+    name = "pubspec_lock_test",
+    lock = "pubspec.lock",
+    pubspec = "pubspec.yaml",
+    workspace_members = [],
+)
+```
+
+It decodes the YAML files with the pinned `yaml2json` tool and fails, listing
+every difference and ending with `bazel run @rules_dart//dart -- pub get`, when:
+
+- any package in `dependencies`, `dev_dependencies`, or `dependency_overrides`
+  is missing from `pubspec.lock` or has a different source (`hosted` URL, `git`
+  `url`/`ref`/`path`, `path`, or `sdk`), or when a `direct *` entry in the lock
+  is no longer declared;
+- a locked version fails the constraint (`any`, exact versions, `^`, or
+  comparisons `>=`, `>`, `<`, `<=`, following Dart `pub_semver` pre-release and
+  build-metadata rules);
+- a locked `dependency:` role disagrees with `direct main`, `direct dev`, or
+  `direct overridden` (or `transitive` for workspace-member-only packages);
+- the resolved Dart SDK toolchain version does not satisfy `sdks.dart` in
+  `pubspec.lock`; or
+- any `workspace_members` `pubspec.yaml` (or `pubspec_overrides.yaml` passed via
+  `overrides` or `data`) disagrees with the root `pubspec.lock` or lacks
+  `resolution: workspace`.
+
+Indirect/transitive package constraints and archive hashes are not re-solved
+here: `pub` resolves transitive packages and Bazel verifies archive hashes at
+fetch time.
+
+# Changing dependencies
+
+Bazel reads `pubspec.lock` and never writes it. Run `dart pub` through the Dart
+toolchain pinned by your module rather than whatever `dart` happens to be on
+`PATH`: the command runs in your workspace root and passes all arguments through
+to `dart pub`.
+
+| Task                        | Command                                                     |
+| --------------------------- | ----------------------------------------------------------- |
+| Make or refresh the lock    | `bazel run @rules_dart//dart -- pub get`                    |
+| Add a package               | `bazel run @rules_dart//dart -- pub add http`               |
+| Upgrade                     | `bazel run @rules_dart//dart -- pub upgrade`                |
+| See newer versions          | `bazel run @rules_dart//dart -- pub outdated`               |
+| Check in CI (needs network) | `bazel run @rules_dart//dart -- pub get --enforce-lockfile` |
+
+For a Dart package below the workspace root, pass pub's `--directory` flag with
+a workspace-relative path:
+
+```sh
+bazel run @rules_dart//dart -- pub get --directory tools/my_tool
+```
+
+Always resolve with the pinned toolchain rather than a host SDK. `pub` uses the
+running SDK version as a constraint, so an older or newer `dart` binary on your
+machine can pick different package versions into `pubspec.lock` even though the
+resulting lock looks valid.
+
+After adding or updating dependencies:
+
+1. If you added a new package that your Dart sources import, run
+   `bazel run //:gazelle` (when your workspace uses Gazelle) so `BUILD.bazel`
+   `deps` match the new imports.
+2. Refresh `MODULE.bazel.lock` so Bazel records the `pub` extension's updated
+   planning facts:
+
+   ```sh
+   bazel mod deps --lockfile_mode=update
+   ```
+
+3. Commit `pubspec.yaml`, `pubspec.lock`, and `MODULE.bazel.lock` together.
+
+Flutter projects resolve with `@rules_flutter//flutter:pub` instead (for
+example, `bazel run @rules_flutter//flutter:pub -- get`), which invokes
+`dart pub` with `FLUTTER_ROOT` pointed at the pinned Flutter SDK.
+
+# Update bots
+
+Dependabot and Renovate understand Dart's `pubspec.yaml` and `pubspec.lock`, so
+they can open dependency-update pull requests directly. Because update bots
+usually run without Bazel, they update `pubspec.lock` without refreshing
+`MODULE.bazel.lock`. When `MODULE.bazel.lock` still holds the previous planning
+facts (or lacks facts for newly added package versions), a Bazel build or check
+with `--lockfile_mode=error` fails:
+
+```text
+ERROR: MODULE.bazel.lock is no longer up-to-date because the extension '@@ai_rules_dart+//dart/pub:extensions.bzl%pub' has changed its facts: ... . Please run `bazel mod deps --lockfile_mode=update` to update your lockfile.
+```
+
+> **When no repair is needed.** If an update only introduces package versions
+> already covered by a checked-in plan file loaded in the module graph (such as
+> `rules_dart`'s shipped `//dart/ext:pub_plan.json` or `rules_flutter`'s
+> shipped plans) and leaves existing recorded facts unchanged, `plan_pub_graph()`
+> records no new facts in `MODULE.bazel.lock`. Running
+> `bazel mod deps --lockfile_mode=update` anyway is harmless because it exits
+> cleanly without modifying `MODULE.bazel.lock` when nothing changed.
+
+## Dependabot
+
+Enable the `pub` ecosystem in `.github/dependabot.yml`:
+
+```yaml
+version: 2
+updates:
+  - package-ecosystem: "pub"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+```
+
+## Renovate
+
+Renovate's built-in `pub` manager detects `pubspec.yaml` and updates
+`pubspec.lock` by default with `config:recommended` in `renovate.json5`:
+
+```json5
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  extends: ["config:recommended"],
+}
+```
+
+## Refreshing `MODULE.bazel.lock` (and checked-in plans) in CI
+
+When a bot changes `pubspec.lock`, run `bazel mod deps --lockfile_mode=update`
+and commit the updated `MODULE.bazel.lock` back to the pull-request branch (note
+that GitHub Actions `pull_request` runs from `dependabot[bot]` receive a
+read-only `GITHUB_TOKEN`, so pushing back to the PR branch requires a token or
+GitHub App with `contents: write` on the repository):
+
+```yaml
+name: Refresh Bazel lockfile on bot PRs
+
+on:
+  pull_request:
+    paths:
+      - "**/pubspec.lock"
+
+jobs:
+  refresh-lockfile:
+    if: github.actor == 'dependabot[bot]' || github.actor == 'renovate[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref }}
+          token: ${{ secrets.BOT_LOCKFILE_TOKEN }}
+      - name: Refresh MODULE.bazel.lock
+        run: bazel mod deps --lockfile_mode=update
+      - name: Commit updated lockfile
+        run: |
+          if [ -n "$(git status --porcelain MODULE.bazel.lock)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add MODULE.bazel.lock
+            git commit -m "chore: update MODULE.bazel.lock"
+            git push
+          fi
+```
+
+If your module also checks in a precomputed pub plan (`pub.from_lock(plan = ...)`),
+regenerate the plan file alongside `MODULE.bazel.lock` in the same job and check
+both with `pub_plan_test`:
+
+```sh
+bazel run @rules_dart//dart/pub/plan -- write --lock pubspec.lock --out pub_plan.json
+bazel mod deps --lockfile_mode=update
+```

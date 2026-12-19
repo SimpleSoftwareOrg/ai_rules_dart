@@ -23,6 +23,20 @@ MACOS_MINIMUM_OS_VERSION = "12.0"
 ANDROID_MIN_SDK_VERSION = "21"
 ANDROID_TARGET_SDK_VERSION = "35"
 
+# Minimum JDK major version required to compile and run the Android build tools
+# (`tool_lib`, `tool`, `tool_once`, `pin`, `install`, `sign`, `apk_check`).
+#
+# AGP 9.3.1's tool jars (`manifest-merger-32.3.1.jar`, `builder-9.3.1.jar`,
+# `aaptcompiler-9.3.1.jar`, `gradle-9.3.1.jar`, `aapt2-proto-9.3.1-15703166.jar`,
+# etc.) are compiled to class file major version 61 (Java 17), while
+# `r8-9.3.16.jar` and `bundletool-1.18.3.jar` are class file major version 55
+# (Java 11). `rules_flutter/flutter/private/android_model/tools/*.java` also use
+# Java 17 APIs (`java.util.HexFormat`, `Files.mismatch`, `Stream.toList()`).
+# Bazel defaults `--tool_java_runtime_version` to `remotejdk_11` and
+# `--tool_java_language_version` to 11, so Android tool targets transition up
+# to this version when the configured JDK is older or unset.
+ANDROID_TOOL_MIN_JDK = 17
+
 # Android ABI directory name for each engine architecture this ruleset builds.
 ANDROID_ABI_FOR_ARCH = {
     "arm": "armeabi-v7a",

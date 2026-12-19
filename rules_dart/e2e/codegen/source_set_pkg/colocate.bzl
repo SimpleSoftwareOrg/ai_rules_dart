@@ -3,9 +3,14 @@
 load("@rules_dart//dart:providers.bzl", "DartInfo")
 load(
     "@rules_dart//dart:utils.bzl",
-    "COPY_TO_DIRECTORY_TOOLCHAINS",
     "collect_packages",
     "collect_transitive_srcs",
+)
+
+# buildifier: disable=bzl-visibility
+load(
+    "@rules_dart//dart/internal:utils.bzl",
+    "COPY_TO_DIRECTORY_TOOLCHAINS",
     "colocate_entrypoint",
     "colocate_packages",
 )

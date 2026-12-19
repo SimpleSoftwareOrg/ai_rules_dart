@@ -1,26 +1,38 @@
 PODS:
   - Flutter (1.0.0)
+  - integration_test (0.0.1):
+    - Flutter
   - path_greeter (0.0.1):
+    - Flutter
+  - umbrella_picker (0.0.1):
     - Flutter
   - url_launcher_ios (0.0.1):
     - Flutter
 
 DEPENDENCIES:
   - Flutter (from `Flutter`)
+  - integration_test (from `.symlinks/plugins/integration_test/ios`)
   - path_greeter (from `.symlinks/plugins/path_greeter/ios`)
+  - umbrella_picker (from `.symlinks/plugins/umbrella_picker/ios`)
   - url_launcher_ios (from `.symlinks/plugins/url_launcher_ios/ios`)
 
 EXTERNAL SOURCES:
   Flutter:
     :path: Flutter
+  integration_test:
+    :path: ".symlinks/plugins/integration_test/ios"
   path_greeter:
     :path: ".symlinks/plugins/path_greeter/ios"
+  umbrella_picker:
+    :path: ".symlinks/plugins/umbrella_picker/ios"
   url_launcher_ios:
     :path: ".symlinks/plugins/url_launcher_ios/ios"
 
 SPEC CHECKSUMS:
   Flutter: 71a624a5bc0c04062bf19101d501e466baf2fb47
+  integration_test: 4a889634ef21a45d28d50d622cf412dc6d9f586e
   path_greeter: 3fae642084915e735939d24119a25a3a48f06702
+  umbrella_picker: 295047e3a76685d284939de8f0706e4b6cc71194
   url_launcher_ios: 7a95fa5b60cc718a708b8f2966718e93db0cef1b
 
 PODFILE CHECKSUM: 3ba3a73b1b12adcf321a227a745625fe0888cc82

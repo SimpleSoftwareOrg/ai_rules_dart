@@ -17,3 +17,8 @@ flutter_test(
         "//flutter/tests/unused_inputs_fixture/a",
     ],
 )
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

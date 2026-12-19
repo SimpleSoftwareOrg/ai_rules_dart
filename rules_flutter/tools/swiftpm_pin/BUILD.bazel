@@ -6,6 +6,8 @@ load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_library", "dart_test")
 _SRCS = glob(["lib/**/*.dart"])
 
 _DEPS = [
+    "//flutter/private/tools:stock_flutter",
+    "@rules_dart//dart/runfiles",
     "@tool_deps//:args",
     "@tool_deps//:crypto",
     "@tool_deps//:path",
@@ -35,10 +37,14 @@ dart_binary(
     size = "small",
     srcs = ["test/fixture.dart"],
     data = [
+        "//tests/swiftpm_model:frozen_1_0_swiftpm_model.json",
         "//tests/swiftpm_pin:testdata",
         "//tests/swiftpm_pin:testdata/swiftpm_model.golden",
     ],
-    env = {"SWIFTPM_PIN_GOLDEN": "$(rlocationpath //tests/swiftpm_pin:testdata/swiftpm_model.golden)"},
+    env = {
+        "FROZEN_1_0_MODEL": "$(rlocationpath //tests/swiftpm_model:frozen_1_0_swiftpm_model.json)",
+        "SWIFTPM_PIN_GOLDEN": "$(rlocationpath //tests/swiftpm_pin:testdata/swiftpm_model.golden)",
+    },
     main = "test/%s.dart" % name,
     deps = [
         ":lib",
@@ -48,5 +54,6 @@ dart_binary(
     ],
 ) for name in [
     "check_test",
+    "overlap_test",
     "pin_test",
 ]]

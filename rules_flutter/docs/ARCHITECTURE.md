@@ -57,7 +57,7 @@ load a private file.
 
 ### rules_dart boundary
 
-The Dart side comes from `ai_rules_dart` 0.45.1, which this module names
+The Dart side comes from `ai_rules_dart` 1.1.0, which this module names
 `rules_dart` (`MODULE.bazel:129`). `flutter/private/flutter_library.bzl:3-4`
 loads `DartInfo`, `DartCodeAssetInfo` and the constructors `dart_info`,
 `dart_package_identity`, `dart_analyzable_info_with_package` and friends from
@@ -100,9 +100,10 @@ linux, macos and windows macros) and `flutter_web_bundle` (under
 (its entry, `srcs` and `app_srcs` against the direct `deps`, with `package_name`
 counting as provided) and `flutter_drive_test`. Each returns the check beside its other `_validation`
 entries (an application keeps its link-hook verdicts). Every Flutter program
-rule is checked but one target, the `flutter_application` that the iOS `flutter_integration_test` builds for
-its generated bootstrap, which imports packages by design: it is built with the
-feature off. The Android helper app is not checked either. A rule that joins the list adopts the helper and is added here.
+rule is checked but one target, the `flutter_application` that an iOS or
+Android `flutter_integration_test` builds for its generated bootstrap, which
+imports packages by design: it is built with the feature off. A rule that joins
+the list adopts the helper and is added here.
 
 ## 2. Provider contracts
 
@@ -227,22 +228,29 @@ release's own icon tree shaker does.
 A test closure and an application compile differently. Both go through the same
 `frontend_server` but make different choices about what to compile separately.
 
-**Test closures.** `flutter_test` (`flutter/private/flutter_test.bzl:590`) calls
-`_flutter_test_kernel` (`flutter/private/flutter_test.bzl:209`). Each `DartInfo`
-dependency is compiled once into a `<name>.flutter.kmod` directory by
-`flutter_kernel_module_aspect`, and the entry module links them with
-`DartKernelLink` (`flutter/private/flutter_kernel_module.bzl:1-14`). The closure
-is the only way to build a test's kernel: `flutter_module_tools`
+**Test closures.** `flutter_test` (`flutter/private/flutter_test.bzl`) calls
+`_flutter_test_kernel`. Each `DartInfo` dependency is compiled once into a
+`<name>.flutter.kmod` directory by `flutter_kernel_module_aspect`, and the entry
+module links them with `DartKernelLink`
+(`flutter/private/flutter_kernel_module.bzl`). The closure is the only way to
+build a test's kernel: `flutter_module_tools`
 (`flutter/private/flutter_kernel_module.bzl`) fails at analysis, naming each
 reason, when a dependency has no module, the packages are inconsistent, a
 source is duplicated, or the Flutter toolchain's Dart SDK has no module
 compiler. The test's own `defines` are the configuration of its `deps`
 (`flutter/private/flutter_defines_files.bzl`), and its native assets ride the
-entry module's native-assets mapping.
+entry module's native-assets mapping. A test with `track_widget_creation = True`
+compiles its modules on a second edge instead, `module_deps` (`deps` under
+`test_modules_transition`, which sets `compilation_mode = "fastbuild"` and the
+host module platform), into `<name>.app_debug.tracked.flutter.kmod` directories
+by `flutter_app_kernel_module_aspect`, and compiles its entry module tracked
+too. Without `defines` of its own it then shares every dependency module with
+debug `flutter_application` targets, whose `app_modules_transition` uses the
+same `fastbuild` module configuration (ADR 0003, #780).
 
 `flutter_test` and `dart_test` do not share kernel modules. A `dart_library`
 reached by both is compiled twice: `<name>.kmod` for the VM (`rules_dart`) and
-`<name>.flutter.kmod` here. The compiles differ in the front end's target
+`<name>.flutter.kmod` (or `<name>.app_debug.tracked.flutter.kmod`) here. The compiles differ in the front end's target
 (`vm` against `flutter`), the platform dill (the SDK's `vm_platform_strong.dill`
 against Flutter's patched `platform_strong.dill`), the multi-root scheme
 (`org-dartlang-root` against `org-dartlang-app`), the `-Ddart.vm.product` and
@@ -263,10 +271,10 @@ kernel is always the entry module linked with the closure's modules
 and `dart_defines` are the configuration of the `deps`, the native-assets
 manifest rides the entry module, `--track-widget-creation` is a module
 configuration, and the staged agent, native agent and registrant compile into
-the entry under constant URIs with the closure's registrant twin of the SDK
-`flutter` module. A debug program whose shape cannot be modular fails at
-analysis, naming the target and the reason (another front-end flag, a
-registrant with no twin, a dependency without a module). AOT, profile and
+the entry under constant URIs; the SDK `flutter` module always carries the
+constant registrant URI define directly. A debug program whose shape cannot be
+modular fails at analysis, naming the target and the reason (another front-end
+flag, a registrant with no `flutter`, a dependency without a module). AOT, profile and
 release take the whole-program `flutter_kernel_compile_action`
 (`flutter/private/flutter_compile.bzl`), behind the `kernel_filter` read
 guard; so do the integration-test apps and a custom rule that calls it.
@@ -425,7 +433,6 @@ These are true of the tree and are not yet fixed. Do not describe them as done.
   checksum-locked by this repository. `docs/dependencies.md:243-245` explains
   why the lock belongs at the consumer's root module. The defect has its own
   work item.
-- **Private loads from facades.** The two exceptions in section 1 remain.
 
 ## Related documents
 
@@ -433,6 +440,8 @@ These are true of the tree and are not yet fixed. Do not describe them as done.
   own code from the pubspec, and the migration from the attribute-based rules.
 - [`swiftpm-model.md`](swiftpm-model.md): the SwiftPM model design and the measurements behind
   [ADR 0008](adr/0008-swiftpm-model-from-pin.md).
+- [`adr/0009-extension-tags-and-pins.md`](adr/0009-extension-tags-and-pins.md): extension tag
+  shapes, pin exports, `1.0` -> `1.x` pin file compatibility, and `exclude_plugins`.
 - [`swiftpm-user-guide.md`](swiftpm-user-guide.md): building an iOS app whose plugins use Swift Package
   Manager: pin, what to commit, updating, what is refused, the limits.
 - [`ios-build-cache.md`](ios-build-cache.md): a disk or remote cache for the iOS build, which avoids compiling

@@ -23,3 +23,8 @@ layering_off_test(
     size = "small",
     target_under_test = ":off_test",
 )
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

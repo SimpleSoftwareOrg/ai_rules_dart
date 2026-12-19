@@ -49,6 +49,9 @@ def _swiftpm_swift_header_impl(ctx):
 swiftpm_swift_header = rule(
     implementation = _swiftpm_swift_header_impl,
     attrs = {
+        "checks": attr.label_list(
+            doc = "Analysis-time checks attached to this Swift module.",
+        ),
         "dep": attr.label(
             mandatory = True,
             doc = "The `swift_library` that generates the header.",

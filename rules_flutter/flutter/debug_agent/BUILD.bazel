@@ -41,3 +41,11 @@ bzl_library(
     srcs = ["unset.bzl"],
     visibility = ["//visibility:private"],
 )
+
+exports_files(
+    [
+        "BUILD.bazel",
+        "unset.bzl",
+    ],
+    visibility = ["//flutter/tests:__pkg__"],
+)

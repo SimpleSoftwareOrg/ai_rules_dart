@@ -7,6 +7,8 @@ library;
 
 import 'dart:io';
 
+import 'package:flutter_dev/src/options.dart';
+
 /// The defines the stock tool sets itself, whatever its command line says (`--flavor`, the pubspec's
 /// version, `flutter --version`, `flutter config`), and refuses in `--dart-define`.
 const Set<String> stockToolDefines = <String>{
@@ -62,6 +64,7 @@ class StockArgs {
   /// Reads [args], the stock arguments after the command.
   factory StockArgs.parse(List<String> args) {
     final defines = <String, String>{};
+    final webDefines = <String, String>{};
     String? flavor;
     bool? track;
     var definesFromFile = false;
@@ -88,9 +91,13 @@ class StockArgs {
           : a.startsWith('-D')
           ? a.substring(2)
           : valueOf('--dart-define') ?? valueOf('--dart-defines');
+      final String? webDefine =
+          valueOf('--web-define') ?? valueOf('--web-defines');
       final String? flavorValue = valueOf('--flavor');
       if (define != null) {
         putDefine(defines, define);
+      } else if (webDefine != null) {
+        putDefine(webDefines, webDefine);
       } else if (flavorValue != null) {
         flavor = flavorValue;
       } else {
@@ -99,12 +106,15 @@ class StockArgs {
       if (a == '-D' ||
           a == '--dart-define' ||
           a == '--dart-defines' ||
+          a == '--web-define' ||
+          a == '--web-defines' ||
           a == '--flavor') {
         i++;
       }
     }
     return StockArgs._(
       defines: defines,
+      webDefines: webDefines,
       flavor: flavor,
       trackWidgetCreation: track,
       definesFromFile: definesFromFile,
@@ -114,6 +124,7 @@ class StockArgs {
 
   StockArgs._({
     required this.defines,
+    required this.webDefines,
     required this.flavor,
     required this.trackWidgetCreation,
     required this.definesFromFile,
@@ -122,6 +133,9 @@ class StockArgs {
 
   /// The `--dart-define`s (`-D`), the last one of a key winning.
   final Map<String, String> defines;
+
+  /// The `--web-define`s, the last one of a key winning.
+  final Map<String, String> webDefines;
 
   /// `--flavor`, or null.
   final String? flavor;
@@ -152,4 +166,63 @@ List<String> appDefineArgs(Map<String, String> environment, StockArgs given) {
           .toList()
         ..sort();
   return <String>[for (final k in keys) '--dart-define=$k=${environment[k]}'];
+}
+
+/// The `--web-define`s that give the stock tool, run with [given], the web bundle's [webDefines]:
+/// one per key, sorted, except the keys [given] already defines, which win.
+List<String> appWebDefineArgs(
+  Map<String, String> webDefines,
+  StockArgs given,
+) {
+  final List<String> keys =
+      webDefines.keys
+          .where((String k) => !given.webDefines.containsKey(k))
+          .toList()
+        ..sort();
+  return <String>[for (final k in keys) '--web-define=$k=${webDefines[k]}'];
+}
+
+/// The flavor the application compiled with (`FLUTTER_APP_FLAVOR` in [environment]), or null when
+/// unset or empty.
+String? appFlavorOf(Map<String, String>? environment) {
+  final String? flavor = environment?['FLUTTER_APP_FLAVOR'];
+  return flavor == null || flavor.isEmpty ? null : flavor;
+}
+
+/// Fails with [UsageException] when the user's `--flavor` ([givenFlavor]) disagrees with the
+/// built application's [appFlavor] for [label].
+void validateFlavor({
+  required String? appFlavor,
+  required String? givenFlavor,
+  required String label,
+}) {
+  if (givenFlavor == null) return;
+  if (givenFlavor.isEmpty) {
+    throw UsageException('--flavor needs a value: --flavor=<value>');
+  }
+  if (appFlavor == null) {
+    throw UsageException(
+      '--flavor $givenFlavor was given, but $label has no flavor.',
+    );
+  }
+  if (givenFlavor != appFlavor) {
+    throw UsageException(
+      '--flavor $givenFlavor was given, but $label is built with flavor "$appFlavor".',
+    );
+  }
+}
+
+/// Returns [args] without any `--flavor <value>` or `--flavor=<value>` options.
+List<String> stripFlavorArgs(List<String> args) {
+  final result = <String>[];
+  for (var i = 0; i < args.length; i++) {
+    final String a = args[i];
+    if (a == '--flavor') {
+      if (i + 1 < args.length) i++;
+      continue;
+    }
+    if (a.startsWith('--flavor=')) continue;
+    result.add(a);
+  }
+  return result;
 }

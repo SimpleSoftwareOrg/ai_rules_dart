@@ -2,7 +2,20 @@ schema: mivr-e2e-spec/1
 commands:
   - name: test
     run: bazel test --test_output=errors //...
-    min_tests_executed: 3
+    min_tests_executed: 4
+  - name: lock_mismatch
+    run: bazel test --test_output=errors //:pubspec_lock_test
+    replace_in_files:
+      b/pubspec.yaml:
+        - find: "  path: ^1.9.1\n"
+          replace: "  path: ^2.0.0\n  foo: ^1.0.0\n"
+    expect:
+      non_zero: true
+      output_contains:
+        - "foo"
+        - "^2.0.0"
+        - "1.9.1"
+        - "bazel run @rules_dart//dart -- pub get"
   # Runs last: it edits the staged copy of member `b` so that it forgets
   # `resolution: workspace`, and the `pub` extension must refuse the hub.
   - name: member_without_resolution

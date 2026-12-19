@@ -3,6 +3,7 @@ load("@rules_cc//cc:cc_shared_library.bzl", "cc_shared_library")
 load("@rules_dart//dart:defs.bzl", "dart_code_asset", "dart_library")
 load("//flutter:defs.bzl", "flutter_library")
 load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
+load("//flutter/tests:native_assets_test.bzl", "stub_shared_library")
 
 # A `dart_library` that owns a native code asset Bazel builds. Nothing here
 # mentions Flutter — the point is that rules_flutter picks the asset up off the
@@ -59,5 +60,33 @@ flutter_library(
     code_assets = [":code_asset"],
     tags = ["manual"],
     target_compatible_with = HOST_COMPATIBLE,
+    visibility = ["//flutter/tests:__pkg__"],
+)
+
+# Stub-backed code asset for testing Android debug builds when the host C/C++
+# toolchain resolves to `local_config_cc` during `module_deps` host transition.
+stub_shared_library(
+    name = "android_debug_stub_shared",
+    tags = ["manual"],
+)
+
+dart_code_asset(
+    name = "android_debug_code_asset",
+    asset_id = "package:android_debug_asset_fixture/src/ffi/fixture.g.dart",
+    shared_library = ":android_debug_stub_shared",
+    tags = ["manual"],
+)
+
+dart_library(
+    name = "android_debug_asset_fixture",
+    package_name = "android_debug_asset_fixture",
+    srcs = ["lib/fixture.dart"],
+    code_assets = [":android_debug_code_asset"],
+    tags = ["manual"],
+    visibility = ["//flutter/tests:__pkg__"],
+)
+
+exports_files(
+    ["BUILD.bazel"],
     visibility = ["//flutter/tests:__pkg__"],
 )

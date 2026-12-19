@@ -140,3 +140,42 @@ import 'package:native_helpers/helpers.dart'
 		})
 	}
 }
+
+func TestHasMain(t *testing.T) {
+	for _, tc := range []struct {
+		src  string
+		want bool
+	}{
+		{"void main() {}", true},
+		{"main() => print(1);", true},
+		{"Future<void> main(List<String> args) async {}", true},
+		{"void main(List<String> args) {}\n", true},
+		{"import 'a.dart';\n\nvoid run() {}\n", false},
+		{"class A {\n  void main() {}\n}\n", false},
+		{"void domain() {}", false},
+		{"// main() is in bin/\nint x = 1;", false},
+		{"/* void main() {} */\nint x = 1;", false},
+		{"/* outer /* nested */\nvoid main() {}\n*/\nint x = 1;", false},
+		{"/// Run `main()` to start.\nint x = 1;", false},
+		{"const s = 'void main() {}';", false},
+		{"const s = \"main(\";", false},
+		{"const s = '''\nvoid main() {\n}\n''';\n", false},
+		{"const s = \"\"\"\nmain()\n\"\"\";\n", false},
+		{"const s = r'\\';\nvoid main() {}", true},
+		{"const s = 'a${f('}')}b';\nvoid main() {}", true},
+		{"const s = 'it\\'s';\nvoid main() {}", true},
+		{"/* a */ void main() {}", true},
+		{"void\nmain\n(\n) {}", true},
+		{"void f() => x.main();", false},
+		{"int mainly() => 1;", false},
+		{"extension E on int {\n  void main() {}\n}\n", false},
+	} {
+		d, err := parseDartDirectives(writeTempDart(t, tc.src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.HasMain != tc.want {
+			t.Errorf("%q: HasMain = %v, want %v", tc.src, d.HasMain, tc.want)
+		}
+	}
+}

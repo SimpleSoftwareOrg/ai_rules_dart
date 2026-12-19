@@ -32,9 +32,9 @@ jobs:
     runs-on: ubuntu-slim
     # API calls only, seconds: it shares the group of the commit message checks, which a merge group starts too
     # (.github/runner-budget.sh).
-    concurrency:
-      group: rb-misc-commits
-      queue: max
+#u|    concurrency:
+#u|      group: rb-misc-commits${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     timeout-minutes: 10
     permissions:
       statuses: read # `Agent review` on each head

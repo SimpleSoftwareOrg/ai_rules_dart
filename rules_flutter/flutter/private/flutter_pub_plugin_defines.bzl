@@ -1,4 +1,4 @@
-"""Validation for `flutter.pub(ios_plugin_defines = ...)`.
+"""Validation for `flutter.pub(apple_plugin_defines = ...)`.
 
 The extension refuses a key that names no locked package and an entry that
 is not a C preprocessor name before it creates any spoke. A spoke then
@@ -14,7 +14,7 @@ visibility(["//flutter/..."])
 
 plugin_defines_attr = attr.string_list(
     doc = "Preprocessor defines for this package's Apple libraries, from " +
-          "`flutter.pub(ios_plugin_defines = ...)`. A non-empty list on a " +
+          "`flutter.pub(apple_plugin_defines = ...)`. A non-empty list on a " +
           "package with no Apple sources, or whose BUILD comes from an " +
           "overlay, fails the fetch because the defines would reach nothing.",
     default = [],
@@ -68,7 +68,39 @@ def _entry_name(entry):
         return entry
     return entry[:separator]
 
-def ios_plugin_defines_lock_error(defines, lock_packages, sdk_packages = ()):
+def resolve_apple_plugin_defines(hub_name, apple_defines, ios_defines):
+    """Resolves `apple_plugin_defines` and deprecated `ios_plugin_defines` on `flutter.pub`.
+
+    Args:
+        hub_name: The `flutter.pub` hub name, for messages.
+        apple_defines: Value of `apple_plugin_defines`.
+        ios_defines: Value of deprecated `ios_plugin_defines`.
+
+    Returns:
+        `struct(defines, warning, error)`: fails when both are non-empty; emits a
+        deprecation warning when `ios_plugin_defines` is used.
+    """
+    if apple_defines and ios_defines:
+        return struct(
+            defines = {},
+            warning = "",
+            error = (
+                'flutter.pub(name = "{hub}"): set `apple_plugin_defines` or the ' +
+                "deprecated `ios_plugin_defines`, not both."
+            ).format(hub = hub_name),
+        )
+    if ios_defines:
+        return struct(
+            defines = ios_defines,
+            warning = (
+                'flutter.pub(name = "{hub}"): `ios_plugin_defines` is deprecated ' +
+                "and will be removed in 2.0.0; rename it to `apple_plugin_defines`."
+            ).format(hub = hub_name),
+            error = "",
+        )
+    return struct(defines = apple_defines, warning = "", error = "")
+
+def apple_plugin_defines_lock_error(defines, lock_packages, sdk_packages = ()):
     """Refuses a define key or entry that cannot reach a locked plugin.
 
     Args:
@@ -80,7 +112,7 @@ def ios_plugin_defines_lock_error(defines, lock_packages, sdk_packages = ()):
 
     Returns:
         The first error in sorted-key order naming
-        `flutter.pub(ios_plugin_defines = ...)`, the plugin and the offending
+        `flutter.pub(apple_plugin_defines = ...)`, the plugin and the offending
         entry, or the empty string when every key is locked and every entry
         is a preprocessor name or `NAME=VALUE`.
     """
@@ -89,20 +121,20 @@ def ios_plugin_defines_lock_error(defines, lock_packages, sdk_packages = ()):
     for plugin in sorted(defines.keys()):
         if plugin not in available:
             return (
-                "flutter.pub(ios_plugin_defines = ...): key \"{plugin}\" " +
+                "flutter.pub(apple_plugin_defines = ...): key \"{plugin}\" " +
                 "is not a package in the lock. Name a locked package, or " +
                 "remove the entry."
             ).format(plugin = plugin)
         if plugin in sdk:
             return (
-                "flutter.pub(ios_plugin_defines = ...): key \"{plugin}\" " +
+                "flutter.pub(apple_plugin_defines = ...): key \"{plugin}\" " +
                 "is a Flutter SDK package; Flutter SDK packages are not " +
-                "configurable through ios_plugin_defines. Remove the entry."
+                "configurable through apple_plugin_defines. Remove the entry."
             ).format(plugin = plugin)
         for entry in defines[plugin]:
             if not _is_preprocessor_name(_entry_name(entry)):
                 return (
-                    "flutter.pub(ios_plugin_defines = ...): \"{plugin}\" " +
+                    "flutter.pub(apple_plugin_defines = ...): \"{plugin}\" " +
                     "lists \"{entry}\", which is not a preprocessor name or " +
                     "NAME=VALUE. Use a name such as PERMISSION_CAMERA, " +
                     "optionally followed by =VALUE."
@@ -125,7 +157,7 @@ def plugin_defines_apple_error(plugin, defines, macos_srcs, ios_srcs):
     if not defines or macos_srcs or ios_srcs:
         return ""
     return (
-        "flutter.pub(ios_plugin_defines = ...): \"{plugin}\" has no iOS " +
+        "flutter.pub(apple_plugin_defines = ...): \"{plugin}\" has no iOS " +
         "or macOS Apple sources, so its defines reach nothing. Remove the " +
         "entry."
     ).format(plugin = plugin)
@@ -145,7 +177,7 @@ def plugin_defines_overlay_error(plugin, defines, uses_overlay):
     if not defines or not uses_overlay:
         return ""
     return (
-        "flutter.pub(ios_plugin_defines = ...): \"{plugin}\" uses an " +
+        "flutter.pub(apple_plugin_defines = ...): \"{plugin}\" uses an " +
         "overlay BUILD, so the generated Apple targets do not receive its " +
         "defines. Remove the entry or pass the flags in the overlay."
     ).format(plugin = plugin)

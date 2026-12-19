@@ -2,11 +2,13 @@
 
 load("@bazel_skylib//lib:partial.bzl", "partial")
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("//flutter/private/swiftpm_model:mixed.bzl", "mixed_model_errors")
+load("//flutter/private:flutter_pub_apple_swiftpm.bzl", "swiftpm_model_own_build", "swiftpm_model_package_build", "swiftpm_model_product_deps", "swiftpm_model_reached_packages")
+load("//flutter/private/swiftpm_model:mixed.bzl", "mixed_model_check", "mixed_model_errors", "mixed_unchecked_warning")
 load("//flutter/private/swiftpm_model:overlap.bzl", "find_overlaps", "source_key")
 load("//flutter/private/swiftpm_model:split.bzl", "CHECKED_LINES", "check_split", "pinned_flutter_versions", "plugin_model", "stock_uses_cocoapods")
 load("//flutter/private/swiftpm_model:validate.bzl", "locked_plugin_versions", "plugin_version_problems", "validate_model")
 load(":firebase_core_model.bzl", "FIREBASE_CORE_MODEL_JSON")
+load(":v1_0_swiftpm_model.bzl", "V1_0_SWIFTPM_MODEL_JSON")
 
 _FILE = "//:swiftpm_model.json"
 
@@ -143,9 +145,65 @@ def _references_impl(ctx):
     model["plugins"]["firebase_core"]["products"].append({"package": "promises", "name": "Missing"})
     problems = validate_model(model, _FILE)
     asserts.equals(env, 3, len(problems), "problems: %s" % problems)
+    _has(env, problems[2], "known products: FBLPromises")
     return unittest.end(env)
 
 _references_test = unittest.make(_references_impl)
+
+def _non_string_refs_impl(ctx):
+    env = unittest.begin(ctx)
+    model = _firebase()
+    target = model["packages"]["firebase-ios-sdk"]["targets"]["FirebaseCore"]
+    target["deps"].extend([
+        {"target": ["bad_list"]},
+        {"target": {"bad": "dict"}},
+        {"product": "GULEnvironment", "package": ["bad_list"]},
+        {"product": {"bad": "dict"}, "package": "promises"},
+    ])
+    target["settings"].append({"tool": "swift", "kind": ["bad_list"]})
+    model["packages"]["promises"]["products"]["FBLPromises"].append(["bad_list"])
+    model["plugins"]["firebase_core"]["products"].extend([
+        {"package": ["bad_list"], "name": "FBLPromises"},
+        {"package": "promises", "name": {"bad": "dict"}},
+    ])
+    problems = validate_model(model, _FILE)
+    asserts.equals(env, 8, len(problems), "problems: %s" % problems)
+    text = "\n".join(problems)
+    _has(
+        env,
+        text,
+        "packages.firebase-ios-sdk.targets.FirebaseCore.deps[",
+        "packages.firebase-ios-sdk.targets.FirebaseCore.settings[",
+        "packages.promises.products.FBLPromises",
+        "plugins.firebase_core.products[",
+    )
+    return unittest.end(env)
+
+_non_string_refs_test = unittest.make(_non_string_refs_impl)
+
+def _extra_products_validation_impl(ctx):
+    env = unittest.begin(ctx)
+    model = _firebase()
+    model["extra_products"] = {"firebase-ios-sdk": ["FirebaseCore"]}
+    asserts.equals(env, [], validate_model(model, _FILE))
+
+    # Unknown package in extra_products.
+    bad_pkg = _firebase()
+    bad_pkg["extra_products"] = {"missing-pkg": ["Foo"]}
+    _has(env, _only(env, validate_model(bad_pkg, _FILE)), "extra_products.missing-pkg", "missing-pkg")
+
+    # Unknown product lists known products.
+    bad_prod = _firebase()
+    bad_prod["extra_products"] = {"firebase-ios-sdk": ["MissingProd"]}
+    _has(env, _only(env, validate_model(bad_prod, _FILE)), "extra_products.firebase-ios-sdk", "MissingProd", "known products: FirebaseCore, FirebaseInstallations")
+
+    # Non-dict extra_products fails.
+    bad_type = _firebase()
+    bad_type["extra_products"] = ["FirebaseCore"]
+    _has(env, _only(env, validate_model(bad_type, _FILE)), "extra_products", "must be a dict")
+    return unittest.end(env)
+
+_extra_products_validation_test = unittest.make(_extra_products_validation_impl)
 
 # ---------------------------------------------------------------------------------------------
 # One SDK through both models
@@ -297,6 +355,39 @@ def _mixed_impl(ctx):
 
 _mixed_test = unittest.make(_mixed_impl)
 
+def _mixed_check_impl(ctx):
+    env = unittest.begin(ctx)
+    swiftpm = _firebase()
+    swiftpm_file = "//:swiftpm_model.json"
+    apple_file = "//:apple_model.json"
+
+    # Mixed app matching `e2e/ios_mixed`: `GoogleMaps` is an `http` pod without an alias.
+    apple = {
+        "pods": {
+            "Flutter": {"source": {"path": "app:ios/Flutter"}},
+            "Google-Maps-iOS-Utils": _pod_git("https://github.com/googlemaps/google-maps-ios-utils.git"),
+            "GoogleMaps": {"source": {"http": "https://dl.google.com/dl/cpdc/006c69f02623edc7/GoogleMaps-9.4.0.tar.gz", "sha256": "9" * 64}},
+            "google_maps_flutter_ios": {"source": {"path": "pub:google_maps_flutter_ios"}},
+        },
+        "pub_packages": {"google_maps_flutter_ios": {}},
+        "schema": 1,
+    }
+    res = mixed_model_check(swiftpm, apple, swiftpm_file, apple_file)
+    asserts.equals(env, [], res.errors)
+    asserts.equals(env, ["GoogleMaps"], res.unchecked)
+    warning = mixed_unchecked_warning(res.unchecked, swiftpm_file, apple_file)
+    _has(env, warning, "WARNING:", apple_file, swiftpm_file, "GoogleMaps", "best-effort", "sdk_aliases", "An SDK must come from exactly one model")
+    asserts.equals(env, None, mixed_unchecked_warning([], swiftpm_file, apple_file))
+
+    # An `sdk_aliases` match surfaces an error in `.errors` and drops the pod from `.unchecked`.
+    swiftpm["sdk_aliases"] = {"promises": ["GoogleMaps"]}
+    aliased = mixed_model_check(swiftpm, apple, swiftpm_file, apple_file)
+    _has(env, _only(env, aliased.errors), "pod `GoogleMaps`", "package `promises`", "sdk_aliases", apple_file, swiftpm_file)
+    asserts.equals(env, [], aliased.unchecked)
+    return unittest.end(env)
+
+_mixed_check_test = unittest.make(_mixed_check_impl)
+
 # ---------------------------------------------------------------------------------------------
 # Performance
 
@@ -403,6 +494,70 @@ def _locked_versions_impl(ctx):
 
 _locked_versions_test = unittest.make(_locked_versions_impl)
 
+def _v1_0_fixture_and_extra_keys_impl(ctx):
+    env = unittest.begin(ctx)
+    model = json.decode(V1_0_SWIFTPM_MODEL_JSON)
+    asserts.equals(env, [], validate_model(model, _FILE))
+    reached = swiftpm_model_reached_packages(model)
+    asserts.true(env, len(reached) > 0)
+    asserts.true(env, len(swiftpm_model_product_deps(model)) > 0)
+    for name, plugin in model["plugins"].items():
+        if "own" in plugin:
+            resource_files = {
+                tname: {r["path"]: [r["path"]] for r in t.get("resources", [])}
+                for tname, t in plugin["own"]["targets"].items()
+                if t.get("resources")
+            }
+            own = swiftpm_model_own_build(name, plugin["own"], resource_files)
+            asserts.true(env, own.ok, own.error)
+
+    # Unknown extra keys at every level of a 1.x model must load cleanly.
+    extra = json.decode(V1_0_SWIFTPM_MODEL_JSON)
+    extra["future_root_flag"] = True
+    extra["toolchain"]["future_sdk"] = "26.0"
+    extra["inputs"]["future_lock"] = "abc"
+    extra["inputs"]["host_inputs"]["future_host"] = ["a"]
+    first_pkg = sorted(extra["packages"].keys())[0]
+    extra["packages"][first_pkg]["future_pkg_key"] = {"nested": [1, 2]}
+    extra["packages"][first_pkg]["source"]["future_src_key"] = "v"
+    targets = extra["packages"][first_pkg]["targets"]
+    target_with_deps = ([t for t in sorted(targets.keys()) if targets[t].get("deps")] or sorted(targets.keys()))[0]
+    target = targets[target_with_deps]
+    target["future_target_key"] = 42
+    target["module_map"] = {"umbrella": "Public/Umbrella.h", "future_map_key": "ignored"}
+    if target["deps"]:
+        dep = dict(target["deps"][0])
+        dep["future_dep_key"] = "ignored"
+        dep["when"] = dict(dep.get("when", {})) | {"future_when_key": ["val"]}
+        target["deps"] = [dep] + target["deps"][1:]
+    target_with_settings = ([t for t in sorted(targets.keys()) if targets[t].get("settings")] or sorted(targets.keys()))[0]
+    starget = targets[target_with_settings]
+    if starget["settings"]:
+        setting = dict(starget["settings"][0])
+        setting["future_setting_key"] = "ignored"
+        setting["when"] = dict(setting.get("when", {})) | {"future_when_key": ["val"]}
+        starget["settings"] = [setting] + starget["settings"][1:]
+    target_with_resources = ([t for t in sorted(targets.keys()) if targets[t].get("resources")] or sorted(targets.keys()))[0]
+    rtarget = targets[target_with_resources]
+    if rtarget["resources"]:
+        res = dict(rtarget["resources"][0])
+        res["future_resource_key"] = "ignored"
+        rtarget["resources"] = [res] + rtarget["resources"][1:]
+    first_plugin = sorted(extra["plugins"].keys())[0]
+    extra["plugins"][first_plugin]["future_plugin_key"] = "ignored"
+    if "own" in extra["plugins"][first_plugin]:
+        extra["plugins"][first_plugin]["own"]["future_own_key"] = "ignored"
+
+    asserts.equals(env, [], validate_model(extra, _FILE))
+    asserts.equals(env, reached, swiftpm_model_reached_packages(extra))
+    asserts.equals(env, swiftpm_model_product_deps(model), swiftpm_model_product_deps(extra))
+    first_pkg_obj = extra["packages"][first_pkg]
+    built = swiftpm_model_package_build(first_pkg, first_pkg_obj, {}, {})
+    asserts.true(env, built.ok, built.error)
+    return unittest.end(env)
+
+_v1_0_fixture_and_extra_keys_test = unittest.make(_v1_0_fixture_and_extra_keys_impl)
+
 def swiftpm_model_test_suite(name):
     """Declares the suite: one `small` test target per test.
 
@@ -419,6 +574,8 @@ def swiftpm_model_test_suite(name):
             _unknown_kind_test,
             _missing_field_test,
             _references_test,
+            _non_string_refs_test,
+            _extra_products_validation_test,
             _overlap_git_test,
             _overlap_alias_test,
             _overlap_unchecked_test,
@@ -426,8 +583,10 @@ def swiftpm_model_test_suite(name):
             _source_key_test,
             _split_test,
             _mixed_test,
+            _mixed_check_test,
             _performance_test,
             _plugin_versions_test,
             _locked_versions_test,
+            _v1_0_fixture_and_extra_keys_test,
         ]]
     )

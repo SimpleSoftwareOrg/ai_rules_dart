@@ -1,0 +1,6 @@
+module(
+    name = "ext_gen_pkg",
+    version = "0.0.0",
+)
+
+bazel_dep(name = "ai_rules_dart", version = "0.45.1", repo_name = "rules_dart")

@@ -315,6 +315,7 @@ def swiftpm_translate_test_suite(name):
         _dropped_dep_stays_out_test,
         _swift_settings_emit_test,
         _swift_define_is_target_local_test,
+        _swift_target_c_settings_test,
         _clang_target_emit_test,
         _c_family_define_attrs_test,
         _header_search_path_is_target_local_test,
@@ -445,6 +446,49 @@ def _swift_define_is_target_local_test_impl(ctx):
     return unittest.end(env)
 
 _swift_define_is_target_local_test = unittest.make(_swift_define_is_target_local_test_impl)
+
+_SWIFT_C_SETTINGS_MANIFEST = """// swift-tools-version:5.9
+import PackageDescription
+let package = Package(
+    name: "Core",
+    products: [.library(name: "Core", targets: ["Core"])],
+    targets: [.target(name: "Core", cSettings: [.headerSearchPath("shim"), .define("C_FLAG", to: "1"), .define("IOS_ONLY", .when(platforms: [.iOS]))], cxxSettings: [.define("CXX_FLAG")])],
+)
+"""
+
+def _swift_target_c_settings_test_impl(ctx):
+    """A Swift target's C-family settings reach the Clang importer, as in SwiftPM (#891)."""
+    env = unittest.begin(ctx)
+    parsed = parse_swiftpm_package("core", _SWIFT_C_SETTINGS_MANIFEST)
+    asserts.true(env, parsed.ok)
+    translated = translate_swiftpm_package("core", "deps", parsed.model, ["core"], {"Core": struct(dir = "pkg/Sources/Core", srcs = ["pkg/Sources/Core/a.swift"])})
+    asserts.true(env, translated.ok, translated.error)
+    main = _rule_block(translated.text, "Core_lib")
+    helper = _rule_block(translated.text, "Core_search_paths")
+
+    # `.define` as `-Xcc -D...` in the Swift compile's `copts`, gated ones in a `select()`.
+    for part in ["\"-Xcc\",\n        \"-DC_FLAG=1\"", "\"-Xcc\",\n        \"-DCXX_FLAG\"", "\"-Xcc\",\n            \"-DIOS_ONLY\""]:
+        asserts.true(env, part in main, "%r is not in\n%s" % (part, main))
+
+    # `.headerSearchPath` on a helper only this target reaches (`private_deps`), with no module of its
+    # own; the headers and module maps under it are inputs of the Swift compile.
+    asserts.true(env, "private_deps = [\":Core_search_paths\"]," in main, main)
+    asserts.true(env, "swiftc_inputs = glob([\"pkg/Sources/Core/shim/**/*.h\", \"pkg/Sources/Core/shim/**/*.modulemap\"], allow_empty = True)," in main, main)
+    asserts.true(env, "\"pkg/Sources/Core/shim\"" not in main, main)
+    for part in [
+        "cc_library(",
+        "includes = [\n        \"pkg/Sources/Core/shim\",\n    ],",
+        "aspect_hints = [\"@rules_swift//swift:no_module\"],",
+    ]:
+        asserts.true(env, part in helper, "%r is not in\n%s" % (part, helper))
+    asserts.true(env, "load(\"@rules_cc//cc:cc_library.bzl\", \"cc_library\")" in translated.text, translated.text)
+
+    # A Swift target without C-family settings has no helper.
+    plain = translate_swiftpm_package("set", "deps", parse_swiftpm_package("set", _SETTINGS_MANIFEST).model, ["set"], {"Set": struct(dir = "d", srcs = ["d/a.swift"])})
+    asserts.true(env, "private_deps" not in plain.text and "cc_library" not in plain.text, plain.text)
+    return unittest.end(env)
+
+_swift_target_c_settings_test = unittest.make(_swift_target_c_settings_test_impl)
 
 _CLANG_MANIFEST = """// swift-tools-version:5.9
 import PackageDescription

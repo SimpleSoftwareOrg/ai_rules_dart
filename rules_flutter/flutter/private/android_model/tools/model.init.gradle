@@ -3,6 +3,7 @@
 // Run by `bazel run //:android_pin` (see pin.dart) as
 //   ./gradlew -I model.init.gradle :app:rdfAndroidModel --no-configuration-cache \
 //       -Prdf.out=<file.json> [-Prdf.variants=debug,devDebug] [-Prdf.workspace=<dir>] [-Prdf.fallback=:a,:b]
+//       [-Prdf.ignored_plugins=com.example.FooPlugin,com.example.bar.] [-Prdf.ignored_tasks=setupLibs,:app:lint]
 // from <app>/android, after `flutter pub get`.
 //
 // It writes one JSON file (schema 4) that describes every Android project of the build (the app, each
@@ -29,11 +30,57 @@ gradle.allprojects { p ->
   }
 }
 
+// The scripts the build applies with `apply from:` (in a settings or build file), which the pin
+// records: Gradle keeps no list of them, but announces each as it applies it (the build operation
+// that build scans read). Init scripts are not recorded; a script from a URL is named in a warning.
+// This is Gradle's internal API, so every use of it is guarded: where it is missing or has changed,
+// the pin says so and goes on. The listener lives in the daemon, so it is removed once every project
+// has been evaluated.
+ext.rdfAppliedScripts = new java.util.concurrent.ConcurrentSkipListSet()
+ext.rdfAppliedUrls = new java.util.concurrent.ConcurrentSkipListSet()
+ext.rdfAppliedScriptsUnknown = new java.util.concurrent.atomic.AtomicBoolean(false)
+if (gradle.parent == null && gradle.startParameter.taskNames.any { it.endsWith('rdfAndroidModel') }) {
+  def scripts = rdfAppliedScripts
+  def urls = rdfAppliedUrls
+  def unknown = rdfAppliedScriptsUnknown
+  try {
+    def manager = gradle.services.get(Class.forName('org.gradle.internal.operations.BuildOperationListenerManager'))
+    def details = Class.forName('org.gradle.configuration.ApplyScriptPluginBuildOperationType$Details')
+    def iface = Class.forName('org.gradle.internal.operations.BuildOperationListener')
+    def listener = java.lang.reflect.Proxy.newProxyInstance(iface.classLoader, [iface] as Class[],
+        { proxy, method, args ->
+          if (method.declaringClass == Object) {
+            if (method.name == 'equals') return proxy.is(args[0])
+            if (method.name == 'hashCode') return System.identityHashCode(proxy)
+            return 'rdf applied scripts'
+          }
+          try {
+            def x = method.name == 'started' ? args[0].details : null
+            if (x != null && details.isInstance(x) && x.targetType != 'gradle') {
+              if (x.file != null) scripts << x.file.toString()
+              else if (x.uri != null) urls << x.uri.toString()
+            }
+          } catch (Throwable e) {
+            unknown.set(true)
+          }
+          return null
+        } as java.lang.reflect.InvocationHandler)
+    manager.addListener(listener)
+    gradle.projectsEvaluated {
+      try { manager.removeListener(listener) } catch (Throwable e) { unknown.set(true) }
+    }
+  } catch (Throwable e) {
+    unknown.set(true)
+  }
+}
+
 // versionCode and versionName: a Flutter app takes them from `flutter.versionCode` and
 // `flutter.versionName`, which the Flutter tool derives from `version:` of pubspec.yaml and writes to
 // local.properties when it builds. The model must not depend on what that file happens to hold, so
 // Gradle evaluates the build with two markers instead; the rules put the pubspec's values in their
-// place at build time. A build file that sets its own values is recorded as it is.
+// place at build time. A build file that sets its own values is recorded as it is. An app made with
+// an older template reads the two keys of local.properties itself: the pin tool writes the same
+// markers there for the time of the run (PinVersion.java).
 ext.rdfVersionCodeMarker = '1073741823'
 ext.rdfVersionNameMarker = '@pubspec.version@'
 gradle.allprojects { p ->
@@ -81,8 +128,11 @@ gradle.projectsEvaluated { g ->
 
 // ---------------------------------------------------------------------------------------------------
 
-// Gradle plugin classes the rules know how to build without running the plugin. Anything else may
-// generate code or resources that would be silently missing, so the pin fails and names it.
+// Gradle plugin classes the rules know how to build without running the plugin: an exact class name,
+// or a prefix that ends with ".". Anything else may generate code or resources that would be silently
+// missing, so the pin fails and names it, unless the pin target lists it in `ignored_gradle_plugins`
+// (`-Prdf.ignored_plugins`). Classes of Gradle itself (`org.gradle.`) are not checked. The table
+// "Gradle plugins" of docs/android-model.md lists the same entries; a test compares the two.
 ext.rdfKnownPlugins = [
   'com.android.build.gradle.', 'com.android.build.api.', 'com.android.internal.',
   'com.flutter.gradle.', 'io.flutter.', 'dev.flutter.',
@@ -90,6 +140,12 @@ ext.rdfKnownPlugins = [
   'org.jetbrains.kotlin.gradle.plugin.KotlinBaseApiPlugin',
   'org.jetbrains.kotlin.gradle.internal.Kapt3GradleSubplugin',
   'org.jetbrains.kotlin.gradle.scripting.internal.ScriptingGradleSubplugin',
+  // Kotlin serialization (`org.jetbrains.kotlin.plugin.serialization`): compiler plugin mapped to
+  // @rules_kotlin//kotlin/compiler:kotlinx-serialization-compiler-plugin.
+  'org.jetbrains.kotlinx.serialization.gradle.SerializationGradleSubplugin',
+  // Kotlin parcelize (`org.jetbrains.kotlin.plugin.parcelize`): compiler plugin mapped to
+  // @rules_kotlin//kotlin/compiler:parcelize-compiler-plugin (its runtime jar is on the classpath).
+  'org.jetbrains.kotlin.gradle.internal.ParcelizeSubplugin',
   // Kotlin 2.4.20 applies it to every project. Its `apply` registers one build service that reports
   // build metrics (`BuildMetricsService.registerIfAbsent`) and nothing else: no task, no source, no
   // dependency (read in the plugin's bytecode; the template app's release dex equals the stock one).
@@ -97,7 +153,222 @@ ext.rdfKnownPlugins = [
   'com.google.devtools.ksp.gradle.KspGradleSubplugin',
   'com.google.devtools.ksp.gradle.KspAATransformPlugin',
   'com.google.gms.googleservices.GoogleServicesPlugin',
+  // The plugins below only add tasks that test, check, document or upload, and configurations of their
+  // own; none of them changes what the app's variants compile or package. Read in each plugin's source.
+  //
+  // android-junit5 (`de.mannodermaus.android-junit5`, 1.x and 2.x): JUnit 5 for unit and instrumented
+  // tests. Dependencies go to the test and androidTest configurations, runner arguments to the
+  // androidTest APK. It also excludes `/META-INF/LICENSE.md` and `/META-INF/LICENSE-notice.md` from
+  // packaging, in the DSL of every variant: the model reads the variant's packaging after that.
+  'de.mannodermaus.gradle.plugins.junit5.AndroidJUnitPlatformPlugin',
+  // ktlint-gradle (`org.jlleitschuh.gradle.ktlint`): check and format tasks over the source sets, its
+  // own `ktlint*` configurations, git hook tasks. KtlintPlugin applies KtlintBasePlugin.
+  'org.jlleitschuh.gradle.ktlint.',
+  // Kover (`org.jetbrains.kotlinx.kover`, 0.6 to 0.9, and the settings plugin's project plugin): a JVM
+  // agent on unit test tasks and report tasks; the app's classes are not instrumented.
+  'kotlinx.kover.',
+  // detekt (`io.gitlab.arturbosch.detekt` 1.x, `dev.detekt` 2.x, which applies DetektBasePlugin):
+  // analysis tasks and the `detekt` and `detektPlugins` configurations. Its Kotlin compiler plugin
+  // (`io.github.detekt.gradle.compiler-plugin`) runs inside the compiler and is not on this list.
+  'io.gitlab.arturbosch.detekt.DetektPlugin',
+  'dev.detekt.gradle.plugin.',
+  // Spotless (`com.diffplug.spotless`): format tasks, wired into `check`.
+  'com.diffplug.gradle.spotless.SpotlessPlugin',
+  // Dokka (`org.jetbrains.dokka`, v1 and v2 with its format and adapter plugins): documentation tasks
+  // and dokka configurations; it reads the variants' classpaths and changes nothing.
+  'org.jetbrains.dokka.gradle.',
+  // gradle-versions (`com.github.ben-manes.versions`, `io.github.ben-manes.versions`): the
+  // `dependencyUpdates` task and configurations of its own.
+  'com.github.benmanes.gradle.versions.',
+  // Gradle Play Publisher (`com.github.triplet.play`): upload and promotion tasks. With the resolution
+  // strategy `AUTO` or `AUTO_OFFSET` it sets the variants' versionCode from what Google Play has, at
+  // build time: the pin refuses that (see rdfPlayVersionCode).
+  'com.github.triplet.gradle.play.PlayPublisherPlugin',
+  // Firebase Crashlytics (`com.google.firebase.crashlytics`, 3.x): its one resource, the mapping file id,
+  // is written by the build (see `crashlytics` of an app variant); its upload tasks are not run.
+  'com.google.firebase.crashlytics.buildtools.gradle.CrashlyticsPlugin',
+  // Firebase Performance (`com.google.firebase.firebase-perf`): bytecode instrumentation of Java and
+  // Kotlin network calls (URLConnection, OkHttp, HttpClient) and `@AddTrace`; adds no resources,
+  // manifest entries or dependencies. Accepted without running the transform; the build warns unless
+  // instrumentation is disabled or the plugin is listed in `ignored_gradle_plugins`.
+  'com.google.firebase.perf.plugin.FirebasePerfPlugin',
 ]
+
+def rdfPluginMatches(List list, String cls) {
+  return list.any { cls == it || (it.endsWith('.') && cls.startsWith(it)) }
+}
+
+// Gradle tasks: the pin runs none of the tasks that build a variant, and the rules stand in for what
+// AGP, Kotlin (kapt too), KSP, google-services and Flutter's Gradle plugin do (the rules build the
+// Dart side and bundle its assets). Their task classes have these prefixes. A task of any other class
+// that a variant's build waits for makes files that Bazel never sees: an `Exec`, `Copy` or `Download`
+// task, a task class of buildSrc or of another plugin. So does a `doFirst`/`doLast` action of a build
+// file, on any task the walk meets. A lifecycle task (a `DefaultTask` with no action, such as
+// `preBuild`) does nothing.
+ext.rdfReplayedTaskClasses = [
+  'com.android.build.',
+  'com.android.builder.',
+  'org.jetbrains.kotlin.',
+  'com.google.devtools.ksp.',
+  'com.google.gms.googleservices.',
+  'com.google.firebase.crashlytics.buildtools.gradle.tasks.InjectMappingFileIdTask',
+  'com.google.firebase.crashlytics.buildtools.gradle.tasks.InjectVersionControlInfoTask',
+  'com.flutter.gradle.',
+]
+
+// Flutter's own `copyFlutterAssets<Variant>` is a plain Gradle `Copy` before Flutter 3.50 (the
+// `flutter_assets` that the rules bundle themselves): accepted in a project that applies Flutter's
+// Gradle plugin, whose extension is of a `com.flutter.gradle.` class.
+def rdfFlutterOwnTask(Object t) {
+  if (!(t.name ==~ /copyFlutterAssets[A-Z].*/)) return false
+  def ext = t.project.extensions.findByName('flutter')
+  return ext != null && rdfPluginMatches(rdfReplayedTaskClasses, ext.class.name.replaceAll(/_Decorated$/, ''))
+}
+
+// The `doFirst`/`doLast` actions added to a task, which Gradle names "Execute doFirst {} action"
+// whether a build file passes a closure or an `Action`.
+def rdfAddedActions(Object t) {
+  return t.actions.findAll { a -> (rdfTry({ a.displayName }) ?: '') ==~ /Execute do(First|Last) \{\} action/ }
+}
+
+// The tasks a build of the variants waits for, from the tasks that run before AGP packages anything:
+// pre-build, sources, resources, assets, native libraries. What makes generated sources, resources,
+// assets or native libraries is a direct dependency of these roots. The walk goes on through a
+// root, a lifecycle task and a task the rules do not replay, not through a task they replay (what an
+// AGP, Kotlin or KSP task needs, such as the R classes kapt and KSP compile against, is theirs).
+// Tasks of other Android projects are checked with their project.
+// Returns task -> [variants: [names], why: text] of the tasks the rules do not replay, and of the
+// tasks whose dependencies Gradle cannot say (why: the error), which the pin cannot check.
+def rdfUnreplayedTasks(Object p, List variantNames, Set androidProjects) {
+  def found = new LinkedHashMap()
+  variantNames.each { vn ->
+    def V = vn.capitalize()
+    def roots = [] as Set
+    ['preBuild', "pre${V}Build", "merge${V}JniLibFolders", "merge${V}Assets", "generate${V}Sources", "generate${V}Resources"].each { n ->
+      def t = p.tasks.findByName(n)
+      if (t != null) roots << t
+    }
+    def queue = new ArrayDeque(roots)
+    def seen = [] as Set
+    while (!queue.isEmpty()) {
+      def t = queue.poll()
+      if (!seen.add(t)) continue
+      if (t.project != p && androidProjects.contains(t.project.path)) continue
+      def cls = t.class.name.replaceAll(/_Decorated$/, '')
+      def lifecycle = cls == 'org.gradle.api.DefaultTask' && t.actions.isEmpty()
+      def replayed = lifecycle || rdfPluginMatches(rdfReplayedTaskClasses, cls) || rdfFlutterOwnTask(t)
+      def why = null
+      if (!replayed) {
+        why = "runs when Gradle builds"
+      } else if (rdfAddedActions(t)) {
+        why = "has a doFirst/doLast action of a build file, which runs when Gradle builds"
+      }
+      if (why != null) {
+        def f = found.computeIfAbsent(t, { [variants: [], why: why] })
+        f.variants << vn
+      }
+      if (replayed && !lifecycle && !roots.contains(t)) continue
+      def deps
+      try {
+        deps = t.taskDependencies.getDependencies(t)
+      } catch (Throwable e) {
+        def msg = (e.message ?: e.class.name).readLines().find { it.trim() } ?: e.class.name
+        def cause = e
+        while (cause.cause != null && cause.cause != cause) cause = cause.cause
+        if (cause != e && cause.message) msg += " (${cause.message.readLines().find { it.trim() }})"
+        def f = found.computeIfAbsent(t, { [variants: [], why: null, unreadable: msg] })
+        f.unreadable = msg
+        f.variants << vn
+        continue
+      }
+      (deps ?: []).each { queue.add(it) }
+    }
+  }
+  return found
+}
+
+// Gradle Play Publisher's resolution strategies that take versionCode from Google Play (the `play`
+// extension and each entry of `playConfigs`, wherever the plugin's version keeps it), as text; empty
+// when there is none.
+def rdfPlayVersionCode(Object p) {
+  def exts = []
+  def play = rdfTry({ p.extensions.findByName('play') })
+  if (play != null) exts << play
+  [p, rdfTry({ p.extensions.findByName('android') }), play].each { owner ->
+    def configs = rdfTry({ owner?.extensions?.findByName('playConfigs') })
+    if (configs != null) rdfTry({ configs.each { exts << it } })
+  }
+  return exts.collect { e ->
+    def s = rdfTry({ e.resolutionStrategy })
+    if (s instanceof org.gradle.api.provider.Provider) s = rdfTry({ s.getOrNull() })
+    s == null ? '' : s.toString()
+  }.findAll { it.toUpperCase().startsWith('AUTO') }.unique()
+}
+
+// What the Crashlytics Gradle plugin does for an app variant, as the plugin reads its own variant
+// extension (3.x): the mapping file is uploaded when `mappingFileUploadEnabled` says so, by default
+// when the variant is minified; native symbols when `nativeSymbolUploadEnabled` says so (off by default).
+// Without upload the plugin writes a blank mapping file id. Null when the plugin is not applied.
+def rdfCrashlytics(Object p, Object v, boolean minify) {
+  def plugin = rdfTry({ p.plugins.findPlugin('com.google.firebase.crashlytics') })
+  if (plugin == null) return null
+  def ext = rdfTry({ v.getExtension(plugin.class.classLoader.loadClass('com.google.firebase.crashlytics.buildtools.gradle.CrashlyticsVariantExtension')) })
+  return new TreeMap([
+    mapping_file_upload: rdfTry({ ext?.mappingFileUploadEnabled?.getOrElse(minify) }, minify) == true,
+    native_symbol_upload: rdfTry({ ext?.nativeSymbolUploadEnabled?.getOrElse(false) }, false) == true,
+  ])
+}
+
+// What the Firebase Performance Gradle plugin (`com.google.firebase.firebase-perf`) does for an
+// app variant: bytecode instrumentation of Java and Kotlin network calls and `@AddTrace`. Enabled
+// by default; disabled by project property `firebasePerformanceInstrumentationEnabled=false` or in a
+// buildType/productFlavor's `FirebasePerformance { instrumentationEnabled = false }` block (buildType
+// wins over productFlavors, matching the plugin's `InstrumentationFlagState`). Null when not applied.
+def rdfFirebasePerf(Object p, Object v, Object a) {
+  def plugin = rdfTry({ p.plugins.find { it.class.name.replaceAll(/_Decorated$/, '') == 'com.google.firebase.perf.plugin.FirebasePerfPlugin' } })
+  if (plugin == null) return null
+  Boolean enabled = null
+  if (p.hasProperty('firebasePerformanceInstrumentationEnabled')) {
+    def raw = rdfTry({ p.property('firebasePerformanceInstrumentationEnabled')?.toString()?.trim()?.toLowerCase() })
+    if (raw == 'true') enabled = true
+    else if (raw == 'false') enabled = false
+  }
+  if (enabled == null) {
+    def varExtCls = rdfTry({ plugin.class.classLoader.loadClass('com.google.firebase.perf.plugin.FirebasePerfVariantExtension') })
+    def varExt = varExtCls != null ? rdfTry({ v.getExtension(varExtCls) }) : null
+    def val = rdfTry({ varExt?.instrumentationEnabled?.getOrNull() })
+    if (val instanceof Boolean) enabled = val
+  }
+  if (enabled == null && a != null) {
+    def extCls = rdfTry({ plugin.class.classLoader.loadClass('com.google.firebase.perf.plugin.FirebasePerfExtension') })
+    def readExt = { owner ->
+      if (owner == null) return null
+      def exts = rdfTry({ owner.extensions })
+      if (exts == null) return null
+      def ext = (extCls != null ? rdfTry({ exts.findByType(extCls) }) : null) ?:
+          rdfTry({ exts.findByName('FirebasePerformance') }) ?:
+          rdfTry({ exts.findByName('firebasePerformance') })
+      if (ext == null) return null
+      def v1 = rdfTry({ ext.isInstrumentationEnabled() })
+      if (v1 instanceof java.util.Optional) return v1.present ? v1.get() : null
+      if (v1 instanceof Boolean) return v1
+      def v2 = rdfTry({ ext.instrumentationEnabled })
+      if (v2 instanceof org.gradle.api.provider.Provider) v2 = rdfTry({ v2.getOrNull() })
+      if (v2 instanceof java.util.Optional) return v2.present ? v2.get() : null
+      return (v2 instanceof Boolean) ? v2 : null
+    }
+    enabled = readExt(rdfTry({ a.buildTypes.findByName(v.buildType) }))
+    if (enabled == null) {
+      for (fn in rdfTry({ v.productFlavors.collect { it.second } }, [])) {
+        enabled = readExt(rdfTry({ a.productFlavors.findByName(fn) }))
+        if (enabled != null) break
+      }
+    }
+  }
+  return new TreeMap([
+    instrumentation_enabled: enabled != false,
+  ])
+}
 
 def rdfRel(Object f, Map roots) {
   if (f == null) return null
@@ -131,8 +402,45 @@ def rdfSha256(File f) {
   return md.digest().encodeHex().toString()
 }
 
+// The signing configuration a variant uses: its build type's, else its first flavor's that has one,
+// else the default config's.
+def rdfSigningConfig(Object a, Object v) {
+  def sc = rdfTry({ a.buildTypes.findByName(v.buildType)?.signingConfig })
+  rdfTry({ v.productFlavors.collect { it.second } }, []).each { fn -> if (sc == null) sc = rdfTry({ a.productFlavors.findByName(fn)?.signingConfig }) }
+  if (sc == null) sc = rdfTry({ a.defaultConfig.signingConfig })
+  return sc
+}
+
+// AGP's own debug key store of this user (~/.android/debug.keystore, or under ANDROID_USER_HOME):
+// out of the build on purpose, so that builds are the same on every machine.
+def rdfDefaultDebugKeystore(File f) {
+  if (f.name != 'debug.keystore') return false
+  def dir = f.parentFile
+  return dir.name == '.android' || [System.getenv('ANDROID_USER_HOME'), System.getenv('ANDROID_PREFS_ROOT')].findAll { it }.any { new File(it).absolutePath == dir.absolutePath }
+}
+
+// Whether git ignores a file: true, false, or null when git cannot tell (no git, not in a repository).
+// A file that git tracks is not ignored, whatever the ignore rules say.
+def rdfGitIgnored(File f) {
+  try {
+    def proc = ['git', '-C', f.parentFile.absolutePath, 'check-ignore', '-q', f.absolutePath].execute()
+    proc.waitForProcessOutput(new StringBuilder(), new StringBuilder())
+    return proc.exitValue() == 0 ? true : (proc.exitValue() == 1 ? false : null)
+  } catch (Throwable e) {
+    return null
+  }
+}
+
 def rdfTry(Closure c, Object dflt = null) {
   try { def r = c(); return r == null ? dflt : r } catch (Throwable e) { return dflt }
+}
+
+// Whether a file exists under `base` with each name of its path as written, case included.
+def rdfExactFile(File f, File base) {
+  if (!f.isFile()) return false
+  def names = []
+  for (def x = f.absoluteFile; x != null && x != base.absoluteFile; x = x.parentFile) names.add(0, x)
+  return names.every { x -> rdfTry({ x.parentFile.list() as List }, []).contains(x.name) }
 }
 
 // Only directories (and files) that exist: a source set names many conventional directories.
@@ -448,6 +756,10 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   def prop = { String n -> (app.findProperty(n) ?: '').toString() }
   def want = prop('rdf.variants').split(',').findAll { it } as Set
   def fallback = prop('rdf.fallback').split(',').findAll { it } as Set
+  def ignoredPlugins = prop('rdf.ignored_plugins').split(',').findAll { it }
+  def ignoredUsed = [] as Set
+  def ignoredTasks = prop('rdf.ignored_tasks').split(',').findAll { it }
+  def ignoredTasksUsed = [] as Set
   def lp = new Properties()
   def lpf = new File(root.projectDir, 'local.properties')
   if (lpf.exists()) lpf.withInputStream { lp.load(it) }
@@ -482,23 +794,73 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
       logger.warn("rdf: repository ${n} (${u}) is not an http repository; artifacts taken from it cannot be fetched by Bazel")
   }
 
-  def ctx = [artifacts: new TreeMap(), classpaths: new TreeMap(), repoUrls: repoUrls, variants: rdfVariants, roots: roots, proguardTexts: new TreeMap()]
+  def ctx = [artifacts: new TreeMap(), classpaths: new TreeMap(), repoUrls: repoUrls, variants: rdfVariants, roots: roots, proguardTexts: new TreeMap(), googleServices: [:]]
   def projects = new TreeMap()
   def problems = []
+  def androidPaths = root.allprojects.findAll { it.extensions.findByName('android') != null }.collect { it.path } as Set
   root.allprojects.findAll { it.extensions.findByName('android') != null }.sort { it.path }.each { p ->
     def a = p.extensions.getByName('android')
     def pj = new TreeMap()
     pj.dir = rdfRel(p.projectDir, roots)
     pj.type = p.pluginManager.hasPlugin('com.android.application') ? 'application' : 'library'
+    if (p.pluginManager.hasPlugin('com.android.dynamic-feature')) pj.dynamic_feature_plugin = true
     // Gradle instantiates some plugin classes through a generated subclass, `<class>_Decorated`.
     pj.gradle_plugins = p.plugins.collect { it.class.name.replaceAll(/_Decorated$/, '') }.findAll { !it.startsWith('org.gradle.') }.sort().unique()
+    def perfIgnored = false
     if (fallback.contains(p.path)) {
       pj.gradle_fallback = true
     } else {
+      // Classes the pin target lists in `ignored_gradle_plugins`: recorded, and printed by the build.
+      def ignored = []
       pj.gradle_plugins.each { cls ->
-        if (!rdfKnownPlugins.any { cls == it || (it.endsWith('.') && cls.startsWith(it)) })
-          problems << "project ${p.path} applies the Gradle plugin ${cls}, which the rules cannot stand in for"
+        def listed = ignoredPlugins.findAll { cls == it || (it.endsWith('.') && cls.startsWith(it)) }
+        ignoredUsed.addAll(listed)
+        if (cls == 'com.google.firebase.perf.plugin.FirebasePerfPlugin' && listed) perfIgnored = true
+        def known = rdfPluginMatches(rdfKnownPlugins, cls)
+        def playAuto = known && cls == 'com.github.triplet.gradle.play.PlayPublisherPlugin' ? rdfPlayVersionCode(p) : []
+        if (known && !playAuto) return
+        if (listed) {
+          ignored << cls
+        } else if (playAuto) {
+          playAuto.each { s ->
+            problems << "project ${p.path}: Gradle Play Publisher's resolutionStrategy ${s} sets versionCode from what Google Play has when Gradle builds, which a Bazel build does not do; set FAIL or IGNORE, or list ${cls} in `ignored_gradle_plugins` of the pin target to build without it"
+          }
+        } else if (cls == 'org.jetbrains.kotlin.gradle.internal.AndroidExtensionsSubpluginIndicator' || cls == 'org.jetbrains.kotlin.gradle.internal.AndroidExtensionsSubplugin') {
+          problems << "project ${p.path} applies the deprecated kotlin-android-extensions Gradle plugin (${cls}), which the rules do not support; migrate `@Parcelize` uses to `org.jetbrains.kotlin.plugin.parcelize` (`kotlin-parcelize`) and view synthetics to View Binding"
+        } else {
+          problems << "project ${p.path} applies the Gradle plugin ${cls}, which the rules cannot stand in for; if it leaves the app as it is (it only tests, checks or uploads), list it in `ignored_gradle_plugins` of the pin target"
+        }
       }
+      if (ignored) pj.ignored_gradle_plugins = ignored
+
+      // Gradle tasks a variant's build waits for that the rules do not replay. A task the pin target
+      // lists in `ignored_gradle_tasks` (by name, or by path for one project) is recorded, and
+      // printed by the build.
+      def names = (rdfVariants[p.path] ?: []).collect { it.name }.findAll { !(pj.type == 'application' && want && !want.contains(it)) }.sort()
+      def ignoredT = [] as SortedSet
+      rdfUnreplayedTasks(p, names, androidPaths).each { t, f ->
+        def cls = t.class.name.replaceAll(/_Decorated$/, '')
+        def vns = f.variants.unique().join(', ')
+        if (f.unreadable != null) {
+          // Not silently passed: what this task waits for is not checked. A missing SDK package
+          // (build tools, platform) is the usual cause, and the build would need it too.
+          problems << "project ${p.path}: Gradle cannot say what the task ${t.path} (${cls}) waits for when it builds ${vns}, so the pin cannot check those tasks: ${f.unreadable}. Fix what Gradle reports (for example, install the missing SDK package) and pin again"
+          if (f.why == null) return
+        }
+        def listed = ignoredTasks.findAll { it == t.name || it == t.path }
+        ignoredTasksUsed.addAll(listed)
+        if (listed) {
+          ignoredT << t.path
+          return
+        }
+        def what = "project ${p.path}: the Gradle task ${t.path} (${cls}) ${f.why} ${vns}, and the pin does not run it: its output is not part of the model"
+        if (pj.type == 'application') {
+          problems << what + "; make what it writes part of the sources (run it once and check in, for example, src/main/jniLibs) or produce it in Bazel, then list `${t.name}` in `ignored_gradle_tasks` of the pin target; list it there too if it changes nothing the app is built from (a lint or report task)"
+        } else {
+          problems << what + "; list ${p.path} in `gradle_fallback` of the pin target, so Gradle builds it and runs the task, or, if the task changes nothing the app is built from (a lint or report task), list `${t.name}` in `ignored_gradle_tasks`"
+        }
+      }
+      if (ignoredT) pj.ignored_gradle_tasks = ignoredT as List
     }
     if (pj.dir.startsWith('abs:'))
       problems << "project ${p.path} is at ${p.projectDir}, outside the app, the pub cache and the Bazel workspace"
@@ -515,13 +877,23 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
     // Whether R class fields are final (android.nonFinalResIds; AGP's default is that they are not).
     pj.non_final_res_ids = (p.findProperty('android.nonFinalResIds') ?: 'true').toString() != 'false'
     if (pj.type == 'application') {
-      // How AGP runs R8, where a Gradle property decides (the values are AGP 9's defaults).
+      // How AGP runs R8, where a Gradle property decides, else by AGP's own default. Plugin 9 reads
+      // keep rules strictly and shrinks resources in R8; plugin 8 does neither (the defaults of its
+      // `BooleanOption`, read in 8.11.1 and 8.12.0; 8.11 has no optimizedResourceShrinking at all).
+      def agp9 = rdfTry({ (tools.agp.toString().tokenize('.')[0] as int) >= 9 }, true)
       def flag = { String n, boolean dflt -> def x = p.findProperty(n); x == null ? dflt : x.toString() == 'true' }
       pj.r8 = new TreeMap([
         full_mode: flag('android.enableR8.fullMode', true),
-        strict_full_mode_for_keep_rules: flag('android.r8.strictFullModeForKeepRules', true),
-        optimized_resource_shrinking: flag('android.r8.optimizedResourceShrinking', true),
+        strict_full_mode_for_keep_rules: flag('android.r8.strictFullModeForKeepRules', agp9),
+        optimized_resource_shrinking: flag('android.r8.optimizedResourceShrinking', agp9),
       ])
+      def df = rdfTry({ a.dynamicFeatures?.findAll { it != null }?.collect { it.toString() }?.sort()?.unique() }, [])
+      if (df) pj.dynamic_features = df
+      def ap = rdfTry({ a.assetPacks?.findAll { it != null }?.collect { it.toString() }?.sort()?.unique() }, [])
+      if (ap) pj.asset_packs = ap
+      if (rdfTry({ a.androidResources.generateLocaleConfig == true }, false)) pj.generate_locale_config = true
+      def nc = rdfTry({ a.androidResources.noCompress?.findAll { it != null }?.collect { it.toString() }?.sort()?.unique() }, [])
+      if (nc) pj.no_compress = nc
     }
     def co = new TreeMap()
     co.source = rdfTry({ a.compileOptions.sourceCompatibility.toString() })
@@ -533,6 +905,44 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
     def ndkBuild = rdfTry({ a.externalNativeBuild.ndkBuild.path })
     if (cmake != null || ndkBuild != null) {
       pj.external_native_build = new TreeMap([cmake: rdfRel(cmake, roots), cmake_version: rdfTry({ a.externalNativeBuild.cmake.version }), ndk_build: rdfRel(ndkBuild, roots)].findAll { it.value != null })
+    }
+
+    // The key store of the `debug` signing configuration, when a debuggable variant signs with it, it
+    // is in the workspace, git does not ignore it (other checkouts must have it) and no other signing
+    // configuration uses it (a release or upload key never enters the pin): the build signs debug builds
+    // with it, as Gradle does. Its alias and passwords too: Gradle's debug key has them in the clear.
+    def debugStore = null
+    if (pj.type == 'application' && (rdfVariants[p.path] ?: []).any { v ->
+          rdfTry({ a.buildTypes.findByName(v.buildType)?.debuggable }, false) && rdfTry({ rdfSigningConfig(a, v)?.name }) == 'debug' }) {
+      def sc = rdfTry({ a.signingConfigs.findByName('debug') })
+      def f = rdfTry({ sc.storeFile })
+      if (f != null) {
+        f = f.toPath().toAbsolutePath().normalize().toFile()
+        def rel = rdfRel(f, roots)
+        def skip = null
+        if (!rel.startsWith('app:') && !rel.startsWith('ws:')) {
+          if (!rdfDefaultDebugKeystore(f)) skip = 'it is outside the Bazel workspace'
+        } else {
+          def shared = rdfTry({ a.signingConfigs.findAll { o -> o.name != 'debug' && o.storeFile != null && o.storeFile.toPath().toAbsolutePath().normalize() == f.toPath() }.collect { it.name }.sort() }, [])
+          def ignored = shared ? false : rdfGitIgnored(f)
+          if (shared) skip = "the signing configuration ${shared.join(', ')} uses it too, and a release or upload key never enters the pin"
+          else if (ignored == null) skip = 'git cannot tell whether it ignores it'
+          else if (ignored) skip = "git ignores it (Flutter's android/.gitignore ignores *.keystore and *.jks), so other checkouts do not have it; commit it, or set `debug_key` of flutter_android_app"
+          else debugStore = new TreeMap([store: rel, alias: rdfTry({ sc.keyAlias }), store_password: rdfTry({ sc.storePassword }), key_password: rdfTry({ sc.keyPassword })].findAll { it.value != null })
+        }
+        // A cheap guard: a name that says it is a release or upload key. Recorded all the same: the rule
+        // that the debug key is never such a key is the user's (see "Debug key" in docs/android-model.md).
+        def named = [f.name, rdfTry({ sc.keyAlias }) ?: ''].find { it.toLowerCase(Locale.ROOT) =~ /upload|release/ }
+        if (debugStore != null && named != null) {
+          println("rdf: warning: the debug key store ${f} of project ${p.path} is recorded with its passwords, and `${named}` looks like " +
+              "a release or upload key. Never use one as the debug key (see \"Debug key\" in docs/android-model.md).")
+        }
+        // Printed: the pin runs Gradle with -q, which drops logger.warn.
+        if (skip != null) {
+          println("rdf: warning: the debug key store ${f} of project ${p.path} is not recorded: ${skip}. Bazel signs debug builds with " +
+              "@rules_flutter//flutter:android_debug_key instead (see \"Debug key\" in docs/android-model.md).")
+        }
+      }
     }
 
     def variants = new TreeMap()
@@ -553,14 +963,14 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
         vj.version_code = rdfTry({ out.versionCode.getOrNull() })
         vj.version_name = rdfTry({ out.versionName.getOrNull() })
         // Which signing configuration the variant uses and which schemes it signs with. Never the
-        // keystore, the alias or a password: those reach a build from outside (see docs/android-model.md).
+        // keystore, the alias or a password of a release key: those reach a build from outside (see
+        // docs/android-model.md). The debug configuration's key store is recorded (`debugStore`).
         def bt = rdfTry({ a.buildTypes.findByName(v.buildType) })
-        def sc = rdfTry({ bt?.signingConfig })
-        rdfTry({ v.productFlavors.collect { it.second } }, []).each { fn -> if (sc == null) sc = rdfTry({ a.productFlavors.findByName(fn)?.signingConfig }) }
-        if (sc == null) sc = rdfTry({ a.defaultConfig.signingConfig })
+        def sc = rdfTry({ rdfSigningConfig(a, v) })
         if (sc != null) {
           vj.signing = new TreeMap([name: sc.name] + ['v1', 'v2', 'v3', 'v4'].collectEntries { n ->
             [(n): rdfTry({ sc."enable${n.toUpperCase()}Signing" })] }.findAll { it.value != null })
+          if (sc.name == 'debug' && debugStore != null) vj.signing.putAll(debugStore)
         }
         vj.minify = rdfTry({ bt?.minifyEnabled }, false)
         vj.shrink_resources = rdfTry({ bt?.shrinkResources }, false)
@@ -593,6 +1003,29 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
         vj.bundle.native_debug_symbols = level.toString().toLowerCase()
         if (rdfTry({ v.outputs.size() }, 1) > 1)
           problems << "project ${p.path}, variant ${v.name}: several outputs (APK splits by ABI or density)"
+        def crashlytics = rdfCrashlytics(p, v, vj.minify == true)
+        if (crashlytics != null) {
+          vj.crashlytics = crashlytics
+          // The build ids of the native libraries (`build_ids_*` resources) are written only for the
+          // symbol upload, which the rules do not do.
+          if (crashlytics.native_symbol_upload)
+            problems << "project ${p.path}, variant ${v.name}: Firebase Crashlytics' nativeSymbolUploadEnabled is on, and the rules do not write the build ids of native libraries it needs; turn it off for the variants a Bazel build makes"
+        }
+        def lf = rdfTry({ v.androidResources.localeFilters.get().findAll { it != null }.collect { it.toString() }.sort().unique() }, [])
+        if (!lf) {
+          def rc = [] as LinkedHashSet
+          rdfTry({ a.defaultConfig.resourceConfigurations }, []).each { if (it != null) rc << it.toString() }
+          rdfTry({ v.productFlavors.collect { it.second } }, []).each { fn ->
+            rdfTry({ a.productFlavors.findByName(fn)?.resourceConfigurations }, []).each { if (it != null) rc << it.toString() }
+          }
+          lf = rc.toList().sort()
+        }
+        if (lf) vj.locale_filters = lf
+        def firebasePerf = rdfFirebasePerf(p, v, a)
+        if (firebasePerf != null) {
+          if (perfIgnored) firebasePerf.ignored = true
+          vj.firebase_perf = firebasePerf
+        }
       }
       vj.min_sdk = rdfVersionNum(rdfTry({ v.minSdk }) ?: rdfTry({ v.minSdkVersion }))
       vj.target_sdk = rdfVersionNum(rdfTry({ v.targetSdk }) ?: rdfTry({ v.targetSdkVersion }))
@@ -643,6 +1076,13 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
       rdfTry({ v.resValues?.get() }, [:]).each { k, f -> rv[k.name] = new TreeMap([type: k.type, value: f.value]) }
       def gsTask = p.tasks.findByName("process${v.name.capitalize()}GoogleServices")
       if (gsTask != null) {
+        // Every google-services.json the task looks for (`src/<flavor>/`, `src/<buildType>/`, ...,
+        // the project directory); it reads the first that exists. The pin records each, with its
+        // hash or as absent, so that one added or changed later makes it stale.
+        ctx.googleServices[p.path + '@' + v.name] = rdfTry({
+          def c = gsTask.googleServicesJsonFiles
+          (c instanceof org.gradle.api.provider.Provider ? c.get() : c.files).collect { it as File }
+        }) ?: [new File(p.projectDir, 'google-services.json')]
         rdfTry({
           gsTask.outputs.files.files.each { d ->
             if (!d.isDirectory()) return
@@ -721,6 +1161,8 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
       pk.merges = rdfTry({ v.packaging.resources.merges.get().toList().sort() }, [])
       pk.jni_excludes = rdfTry({ v.packaging.jniLibs.excludes.get().toList().sort() }, [])
       pk.jni_pick_firsts = rdfTry({ v.packaging.jniLibs.pickFirsts.get().toList().sort() }, [])
+      def kds = rdfTry({ v.packaging.jniLibs.keepDebugSymbols.get().findAll { it != null }.collect { it.toString() }.sort().unique() }, [])
+      if (kds) pk.jni_keep_debug_symbols = kds
       pk.jni_use_legacy = rdfTry({ v.packaging.jniLibs.useLegacyPackaging.getOrNull() })
       pk.dex_use_legacy = rdfTry({ v.packaging.dex.useLegacyPackaging.getOrNull() })
       vj.packaging = pk
@@ -811,6 +1253,86 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   ctx.classpaths.keySet().toList().each { if (!usedCp.contains(it)) ctx.classpaths.remove(it) }
   def usedArtifacts = ctx.classpaths.values().flatten() as Set
   ctx.pruneArtifacts = { extra -> ctx.artifacts.keySet().toList().each { if (!usedArtifacts.contains(it) && !extra.contains(it)) ctx.artifacts.remove(it) } }
+  def lockFile = new File(appRoot, 'pubspec.lock')
+  if (!lockFile.isFile() && roots.ws != null) {
+    def wsFile = new File(roots.ws)
+    for (def d = appRoot.parentFile; d != null && d.absolutePath.startsWith(wsFile.absolutePath); d = d.parentFile) {
+      def candidate = new File(d, 'pubspec.lock')
+      if (candidate.isFile()) { lockFile = candidate; break }
+      if (d == wsFile) break
+    }
+  }
+  def gitEntries = lockFile.isFile() ? RdfGitLock.parsePubspecLockGit(lockFile.getText('UTF-8'), lockFile.parentFile, roots.ws) : [:]
+  def localToKey = new LinkedHashMap()
+  def entriesByKey = new LinkedHashMap()
+  if (gitEntries && roots.pub != null) {
+    def pubGitCanon = rdfTry({ new File(roots.pub, 'git').canonicalPath })
+    def recordGitCheckout = { String name, File dir ->
+      def e = gitEntries[name]
+      if (e == null || dir == null) return
+      def r = rdfRel(dir, roots)
+      if (!r.startsWith('pub:git/') && pubGitCanon != null) {
+        def cp = rdfTry({ dir.canonicalPath })
+        if (cp != null && cp.startsWith(pubGitCanon + File.separator)) {
+          r = 'pub:git/' + cp.substring(pubGitCanon.length() + 1).replace(File.separator, '/')
+        }
+      }
+      if (r.startsWith('pub:git/')) {
+        def rest = r.substring(8)
+        def slash = rest.indexOf('/')
+        def localDir = slash < 0 ? rest : rest.substring(0, slash)
+        localToKey[localDir] = e.checkoutKey
+        def list = entriesByKey.computeIfAbsent(e.checkoutKey, { [] })
+        if (!list.any { it.name == e.name }) list << e
+      }
+    }
+    def pkgConfigFile = new File(lockFile.parentFile, '.dart_tool/package_config.json')
+    if (!pkgConfigFile.isFile()) pkgConfigFile = new File(appRoot, '.dart_tool/package_config.json')
+    if (pkgConfigFile.isFile()) {
+      rdfTry({
+        def baseUri = pkgConfigFile.parentFile.toURI()
+        new groovy.json.JsonSlurper().parse(pkgConfigFile).packages.each { pkg ->
+          if (pkg.name && pkg.rootUri && gitEntries.containsKey(pkg.name.toString())) {
+            def dir = new File(baseUri.resolve(pkg.rootUri.toString()))
+            recordGitCheckout(pkg.name.toString(), dir)
+          }
+        }
+      })
+    }
+    def pf = new File(appRoot, '.flutter-plugins-dependencies')
+    if (pf.isFile()) {
+      rdfTry({
+        new groovy.json.JsonSlurper().parse(pf).plugins.android.each { pkg ->
+          if (pkg.name && pkg.path && gitEntries.containsKey(pkg.name.toString())) {
+            recordGitCheckout(pkg.name.toString(), new File(pkg.path.toString()))
+          }
+        }
+      })
+    }
+  }
+  if (localToKey) {
+    projects.each { pp, pj ->
+      pj.dir = RdfGitLock.mapGitPath(pj.dir, localToKey)
+      if (pj.external_native_build) {
+        pj.external_native_build.each { k, val ->
+          if (val instanceof String) pj.external_native_build[k] = RdfGitLock.mapGitPath(val, localToKey)
+        }
+      }
+      pj.variants.each { vn, vj ->
+        vj.sources.each { kind, list ->
+          if (list instanceof List) vj.sources[kind] = list.collect { RdfGitLock.mapGitPath(it, localToKey) }
+        }
+        if (vj.proguard_files) vj.proguard_files = vj.proguard_files.collect { RdfGitLock.mapGitPath(it, localToKey) }
+        if (vj.consumer_proguard_files) vj.consumer_proguard_files = vj.consumer_proguard_files.collect { RdfGitLock.mapGitPath(it, localToKey) }
+      }
+    }
+    ctx.classpaths.each { id, entries ->
+      ctx.classpaths[id] = entries.collect { e ->
+        e.startsWith('file:pub:git/') ? ('file:' + RdfGitLock.mapGitPath(e.substring(5), localToKey)) : e
+      }
+    }
+  }
+
   model.projects = projects
   model.proguard_texts = ctx.proguardTexts
 
@@ -824,12 +1346,37 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   // How the pubspec's version shows in `version_code` and `version_name` of the app's variants.
   model.pubspec_version_markers = new TreeMap([code: rdfVersionCodeMarker as Long, name: rdfVersionNameMarker])
 
-  // The pub packages whose android/ projects are part of the build, with the archive hash pub recorded.
+  // The pub packages whose android/ projects are part of the build, with the archive hash (hosted)
+  // or git coordinates (url, resolved_ref, path, checkout) from pubspec.lock.
   def pubPkgs = new TreeMap()
-  def pubRef = { String rooted ->
+  def pubRef = { String rooted, String projectDir ->
+    if (rooted.startsWith('pub:git/')) {
+      def rest = rooted.substring(8)
+      def slash = rest.indexOf('/')
+      def key = slash < 0 ? rest : rest.substring(0, slash)
+      def e = RdfGitLock.matchEntry(entriesByKey[key], projectDir)
+      if (e == null) {
+        problems << "${rooted}: git package in the pub cache has no matching git entry in pubspec.lock; run `flutter pub get`"
+        return
+      }
+      if (!e.url) { problems << "git package ${e.name} in pubspec.lock has no url; run `flutter pub get`"; return }
+      if (!(e.resolvedRef ==~ /^[0-9a-f]{40}$/)) {
+        problems << "git package ${e.name} in pubspec.lock requires a full 40-hex resolved-ref, got '${e.resolvedRef}'; run `flutter pub get`"
+        return
+      }
+      def nv = e.version ? "${e.name}-${e.version}".toString() : e.name
+      if (pubPkgs.containsKey(nv)) return
+      def rec = new TreeMap()
+      rec.checkout = e.checkoutKey
+      rec.path = e.path
+      rec.resolved_ref = e.resolvedRef
+      rec.url = e.url
+      pubPkgs[nv] = rec
+      return
+    }
     def m = (rooted =~ /^pub:hosted\/([^\/]+)\/([^\/]+)(\/|$)/)
     if (!m.find()) {
-      if (rooted.startsWith('pub:')) problems << "${rooted}: only packages hosted on a pub server are supported (not git or path overrides in the pub cache)"
+      if (rooted.startsWith('pub:')) problems << "${rooted}: only hosted and git packages in the pub cache are supported"
       return
     }
     def host = m.group(1); def nv = m.group(2)
@@ -842,32 +1389,142 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
     pubPkgs[nv] = rec
   }
   projects.each { pp, pj ->
-    // A git package of the pub cache has no archive to pin. When Gradle builds the project itself
-    // (gradle_fallback) the hub reads nothing of it, so it needs no pin either.
+    // When Gradle builds the project itself (gradle_fallback) the hub reads nothing of it, so it needs no pin.
     if (pj.gradle_fallback && pj.dir.startsWith('pub:git/')) return
-    pubRef(pj.dir)
-    pj.variants.each { vn, vj -> vj.sources.each { kind, list -> list.each { pubRef(it) } } }
+    pubRef(pj.dir, pj.dir)
+    pj.variants.each { vn, vj ->
+      vj.sources.each { kind, list -> list.each { pubRef(it, pj.dir) } }
+      (vj.consumer_proguard_files ?: []).each { pubRef(it, pj.dir) }
+    }
   }
   model.pub_packages = pubPkgs
 
   // The files whose change makes this pin stale, with their hashes: the lock and the Gradle files of
   // the app (plugin projects are immutable per version, and the lock names the versions).
   def inputs = new TreeMap()
+  // Files Gradle reads only when they exist, each with its hash or `absent`: the google-services.json
+  // files the google-services plugin looks for. Apart from `inputs` because a build that Gradle runs
+  // itself (gradle_fallback) does not read them, and because a rules version that predates the key
+  // ignores it (it would take `absent` in `inputs` for a removed file).
+  def optional = new TreeMap()
+  // Files of the build in the Bazel workspace but above the app's folder (a shared buildSrc, a script
+  // or catalog of the repository), by their path in the workspace: the app's package cannot glob them,
+  // so the hub links them and the check reads them there (android_model's extension).
+  def wsInputs = new TreeMap()
+  // Files of the build outside the workspace: not recorded, said at the end.
+  def outside = new TreeSet()
+  def skipped = { String r -> ['pub:', 'flutter:', 'gradle_home:', 'android_sdk:'].any { r.startsWith(it) } }
+  // A workspace path the pin can record: not the workspace itself, and not in Bazel's convenience
+  // links (`bazel-out/`, `bazel-<name>/`), which point into the output base.
+  def inWorkspace = { String r -> r.startsWith('ws:') && r.length() > 3 && !r.substring(3).startsWith('bazel-') }
   def addInput = { File f ->
     if (f == null || !f.exists() || !f.isFile()) return
     def r = rdfRel(f, roots)
     if (r.startsWith('app:')) inputs[r.substring(4)] = rdfSha256(f)
+    else if (inWorkspace(r)) wsInputs[r.substring(3)] = rdfSha256(f)
+    else if (!skipped(r)) outside << f.absolutePath
+  }
+  // Every file of a directory of build logic (buildSrc, an included build), and the list of them
+  // (`input_dirs`: the sha256 of their sorted paths, so that a file added makes the pin stale too),
+  // without what is no source: hidden entries (`.gradle/`, `.idea/`, `.kotlin/`) and folders named
+  // `build`, `bin` or `out` (Gradle's and IDEs' output), at any depth. The build's globs leave out the
+  // same (targets.bzl).
+  def dirs = new TreeMap()
+  def wsDirs = new TreeMap()
+  def addTree
+  addTree = { File dir, String rel, List found ->
+    rdfTry({ dir.listFiles() }, []).sort { it.name }.each { f ->
+      if (f.name.startsWith('.') || (f.isDirectory() && f.name in ['build', 'bin', 'out'])) return
+      if (f.isDirectory()) addTree(f, rel + f.name + '/', found)
+      else if (f.isFile()) { addInput(f); found << rel + f.name }
+    }
+  }
+  def addBuild = { File dir ->
+    def r = rdfRel(dir, roots)
+    def inApp = r.startsWith('app:') && r.length() > 4
+    // A folder above the app that holds the app is no build logic of its own (and far too large).
+    def above = inWorkspace(r) && !(appRoot.absolutePath + '/').startsWith(dir.absolutePath + '/')
+    if (inApp || above) {
+      def found = []
+      addTree(dir, '', found)
+      // Gradle leaves a `buildSrc/.gradle/` behind where there is no buildSrc: no build logic.
+      if (!found) return
+      def md = MessageDigest.getInstance('SHA-256')
+      found.sort().each { md.update((it + '\n').getBytes('UTF-8')) }
+      (inApp ? dirs : wsDirs)[r.substring(inApp ? 4 : 3)] = md.digest().encodeHex().toString()
+    } else if (r.startsWith('ws:')) {
+      println "rdf: warning: the build ${dir.absolutePath}/ holds the app's folder; the pin does not record it, so pin again after its build logic changes"
+    } else if (!skipped(r)) outside << dir.absolutePath + '/'
   }
   addInput(rdfTry({ g.settings.settingsScript.resource.file }) ?: rdfTry({ new File(g.startParameter.settingsFile ?: '') }))
-  ['settings.gradle', 'settings.gradle.kts', 'gradle.properties', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/libs.versions.toml'].each { addInput(new File(root.projectDir, it)) }
+  ['settings.gradle', 'settings.gradle.kts', 'gradle.properties', 'gradle/wrapper/gradle-wrapper.properties'].each { addInput(new File(root.projectDir, it)) }
+  // Version catalogs: those of gradle/, and each file a catalog of the settings imports
+  // (`versionCatalogs { create("x") { from(files("...")) } }`), which Gradle keeps in its internal
+  // builder. A published catalog (`from("group:name:version")`) is fetched by version: not recorded.
+  rdfTry({ new File(root.projectDir, 'gradle').listFiles() }, []).findAll { it.name.endsWith('.toml') }.each { addInput(it) }
+  rdfTry({ g.settings.dependencyResolutionManagement.versionCatalogs.toList() }, []).each { b ->
+    try {
+      def imported = null
+      for (def c = b.class; c != null && imported == null; c = c.superclass) {
+        def field = c.declaredFields.find { it.name == 'importedCatalog' }
+        if (field != null) { field.accessible = true; imported = field.get(b); if (imported == null) return }
+      }
+      if (imported == null) throw new NoSuchFieldException('importedCatalog')
+      def nf = imported.class.declaredFields.find { it.name == 'notation' }
+      nf.accessible = true
+      def notation = nf.get(imported)
+      if (notation instanceof org.gradle.api.file.FileCollection) notation.files.each { addInput(it) }
+      else if (notation instanceof File) addInput(notation)
+    } catch (Throwable e) {
+      println "rdf: warning: this Gradle does not say which file the version catalog `${rdfTry({ b.name })}` comes from; a change of it does not make the pin stale"
+    }
+  }
   root.allprojects.each { p ->
     addInput(p.buildFile)
+    addInput(new File(p.projectDir, 'gradle.properties'))
     if (p.extensions.findByName('android') != null) {
-      addInput(new File(p.projectDir, 'google-services.json'))
       rdfTry({ p.projectDir.listFiles() }, []).each { f -> if (f.name.endsWith('.pro') || f.name.endsWith('.gradle') || f.name.endsWith('.gradle.kts')) addInput(f) }
     }
   }
+  // The Gradle home's gradle.properties is the machine's: named, not recorded.
+  def homeProperties = new File(g.gradleUserHomeDir, 'gradle.properties')
+  if (homeProperties.isFile()) println "rdf: warning: ${homeProperties} sets Gradle properties for every build of this machine; the pin does not record it, so pin again after it changes, and keep what the app needs in android/gradle.properties"
+  def buildSrc = new File(root.projectDir, 'buildSrc')
+  if (buildSrc.isDirectory()) addBuild(buildSrc)
+  // Builds the app's settings include (Flutter's own Gradle plugin is one, in the Flutter SDK: not recorded).
+  rdfTry({ g.includedBuilds*.projectDir }, []).each { addBuild(it) }
+  // Scripts that a Gradle file applies (`apply from:`), as Gradle applied them (rdfAppliedScripts).
+  rdfAppliedScripts.each { addInput(new File(it)) }
+  if (rdfAppliedUrls) {
+    println "rdf: warning: the build applies scripts from URLs; the pin does not record them, so a change of one does not make it stale:"
+    rdfAppliedUrls.each { println "  ${it}" }
+  }
+  ctx.googleServices.each { key, files ->
+    if (!reach.contains(key)) return
+    files.each { File f ->
+      def r = rdfRel(f.absoluteFile, roots)
+      // On a file system that ignores case `src/Debug/` is `src/debug/`: a glob of the build is told
+      // apart by case, so only the name as it is written on disk is present.
+      if (r.startsWith('app:')) optional[r.substring(4)] = rdfExactFile(f, appRoot) ? rdfSha256(f) : 'absent'
+      // Above the app (a project of the workspace outside it): recorded where it exists.
+      else if (f.isFile()) addInput(f)
+    }
+  }
+  if (rdfAppliedScriptsUnknown.get()) println "rdf: warning: this Gradle does not say which scripts the build applies (`apply from:`); a change of one does not make the pin stale"
+  // A directory stands for the files in it.
+  def outsideDirs = outside.findAll { it.endsWith('/') }
+  outside.removeAll { f -> outsideDirs.any { it != f && f.startsWith(it) } }
+  if (outside) {
+    println "rdf: warning: the build reads files outside the Bazel workspace; the pin does not record them, so a change of one does not make it stale (pin again after one changes):"
+    outside.each { println "  ${it}" }
+  }
   model.inputs = inputs
+  // Only when the build has such files: the pin of an app without them stays as it was.
+  if (dirs) model.input_dirs = dirs
+  if (optional) model.optional_inputs = optional
+  // Their files are recorded in workspace_inputs as well.
+  if (wsInputs) model.workspace_inputs = wsInputs
+  if (wsDirs) model.workspace_input_dirs = wsDirs
 
   // Of the pub lock, what the Android side depends on: the plugins that have an Android side (the
   // Flutter tool lists them in .flutter-plugins-dependencies, which Flutter's settings plugin reads)
@@ -877,17 +1534,27 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   def pluginsFile = new File(appRoot, '.flutter-plugins-dependencies')
   if (new File(appRoot, 'pubspec.yaml').isFile()) {
     def versions = [:]
-    rdfTry({ new groovy.json.JsonSlurper().parse(new File(appRoot, '.dart_tool/package_graph.json')).packages.each { versions[it.name] = it.version } })
+    def pgFile = new File(lockFile.parentFile, '.dart_tool/package_graph.json')
+    if (!pgFile.isFile()) pgFile = new File(appRoot, '.dart_tool/package_graph.json')
+    rdfTry({ new groovy.json.JsonSlurper().parse(pgFile).packages.each { versions[it.name] = it.version } })
     // Not a plugin of the Flutter SDK itself (integration_test): the Dart side has it as a package
     // like any other, and it changes with the Flutter version, which the build checks apart.
     def sdkRoot = roots.flutter != null ? roots.flutter + File.separator : null
     model.android_plugins = (rdfTry({ new groovy.json.JsonSlurper().parse(pluginsFile).plugins.android }) ?: [])
         .findAll { sdkRoot == null || !new File(it.path.toString()).absolutePath.startsWith(sdkRoot) }
-        .collect { "${it.name} ${versions[it.name] ?: ''}".toString() }.unique().sort()
-    // Every package of the lock, with its version: a build tells by it a package Gradle saw at this
-    // version with no Android side (one whose overlay gives it one, which pinning again cannot add)
-    // from one the pin predates. Not compared by `--check`: a Dart-only change needs no new pin.
-    model.lock_packages = versions.collect { k, v -> "${k} ${v ?: ''}".toString() }.sort()
+        .collect {
+          def ge = gitEntries[it.name]
+          def v = versions[it.name] ?: ''
+          ge != null && ge.resolvedRef ? "${it.name} ${v} ${ge.resolvedRef}".toString() : "${it.name} ${v}".toString()
+        }.unique().sort()
+    // Every package of the lock, with its version (and resolved-ref for git): a build tells by it a
+    // package Gradle saw at this version with no Android side (one whose overlay gives it one, which
+    // pinning again cannot add) from one the pin predates. Not compared by `--check`: a Dart-only
+    // change needs no new pin.
+    model.lock_packages = versions.collect { k, v ->
+      def ge = gitEntries[k]
+      ge != null && ge.resolvedRef ? "${k} ${v ?: ''} ${ge.resolvedRef}".toString() : "${k} ${v ?: ''}".toString()
+    }.sort()
   }
 
   // AGP's own tools, so that Bazel runs the same D8, manifest merger, aapt2 and signer as the stock
@@ -928,6 +1595,13 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   model.classpaths = rdfShareCommon(ctx.classpaths)
   model.artifacts = ctx.artifacts
 
+  ignoredPlugins.findAll { !ignoredUsed.contains(it) }.each {
+    // println: the pin runs Gradle with -q, which drops warnings.
+    println "rdf: ignored_gradle_plugins: ${it} matches no Gradle plugin of a project the rules build"
+  }
+  ignoredTasks.findAll { !ignoredTasksUsed.contains(it) }.each {
+    println "rdf: ignored_gradle_tasks: ${it} matches no task that a project the rules build waits for"
+  }
   if (problems) {
     throw new GradleException("rdf: the Android model cannot be pinned:\n  - " + problems.unique().join("\n  - ") +
         "\nA plugin project the model cannot express can be built by Gradle itself: list it in `gradle_fallback` of the pin target.")
@@ -941,3 +1615,279 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
 }
 
 ext.rdfWriteModel = this.&rdfWriteModel
+
+// --- RdfGitLock ---
+class RdfGitLock {
+  static final class GitEntry {
+    final String name;
+    final String version;
+    final String url;
+    final String resolvedRef;
+    final String path;
+    final String checkoutKey;
+
+    GitEntry(String name, String version, String url, String resolvedRef, String path, String checkoutKey) {
+      this.name = name;
+      this.version = version;
+      this.url = url;
+      this.resolvedRef = resolvedRef;
+      this.path = path;
+      this.checkoutKey = checkoutKey;
+    }
+  }
+
+  /** Strips YAML single/double quotes or unquoted inline comments from a scalar value. */
+  static String unquote(String raw) {
+    String s = raw.trim();
+    if (s.isEmpty() || s.startsWith("#")) return "";
+    if (s.length() >= 2 && s.charAt(0) == '"' && s.charAt(s.length() - 1) == '"') {
+      StringBuilder out = new StringBuilder();
+      for (int i = 1; i < s.length() - 1; i++) {
+        char c = s.charAt(i);
+        if (c == '\\' && i + 1 < s.length() - 1) {
+          char n = s.charAt(++i);
+          if (n == 'n') out.append('\n');
+          else if (n == 't') out.append('\t');
+          else if (n == 'r') out.append('\r');
+          else out.append(n);
+        } else {
+          out.append(c);
+        }
+      }
+      return out.toString();
+    }
+    if (s.length() >= 2 && s.charAt(0) == '\'' && s.charAt(s.length() - 1) == '\'') {
+      return s.substring(1, s.length() - 1).replace("''", "'");
+    }
+    for (int i = 0; i < s.length(); i++) {
+      if (s.charAt(i) == '#' && i > 0 && (s.charAt(i - 1) == ' ' || s.charAt(i - 1) == '\t')) {
+        return s.substring(0, i).trim();
+      }
+    }
+    return s;
+  }
+
+  /** Normalizes a git package's `path:` subdirectory (`"."` for root). */
+  static String normalizeGitPath(String raw) {
+    if (raw == null) return ".";
+    String s = raw.trim().replace('\\', '/');
+    while (s.startsWith("./")) s = s.substring(2);
+    while (s.endsWith("/")) s = s.substring(0, s.length() - 1);
+    return (s.isEmpty() || s.equals(".")) ? "." : s;
+  }
+
+  /**
+   * Normalizes a git `url` from `pubspec.lock`: relative paths resolve against `lockDir`, and
+   * local paths or `file:` URLs inside `wsRoot` become `ws:<path>` so the pin is deterministic
+   * across machines.
+   */
+  static String normalizeGitUrl(String rawUrl, java.io.File lockDir, String wsRoot) {
+    String url = rawUrl == null ? "" : rawUrl.trim();
+    if (url.isEmpty()) return "";
+    String wsNorm = null;
+    if (wsRoot != null && !wsRoot.isEmpty()) {
+      wsNorm = new java.io.File(wsRoot).toPath().toAbsolutePath().normalize().toString().replace('\\', '/');
+      if (wsNorm.endsWith("/") && wsNorm.length() > 1) wsNorm = wsNorm.substring(0, wsNorm.length() - 1);
+    }
+    if (url.startsWith("file:")) {
+      try {
+        String p = new java.io.File(new java.net.URI(url)).toPath().normalize().toString().replace('\\', '/');
+        if (wsNorm != null && (p.equals(wsNorm) || p.startsWith(wsNorm + "/"))) {
+          String rel = p.equals(wsNorm) ? "" : p.substring(wsNorm.length() + 1);
+          return "ws:" + rel + (url.endsWith("/") && !rel.isEmpty() ? "/" : "");
+        }
+      } catch (Exception ignored) {
+      }
+      return url;
+    }
+    if (url.contains("://")) return url;
+    int colon = url.indexOf(':');
+    int slash = url.indexOf('/');
+    int bslash = url.indexOf('\\');
+    int firstSep = (slash >= 0 && bslash >= 0) ? Math.min(slash, bslash) : Math.max(slash, bslash);
+    if (colon > 1 && (firstSep < 0 || colon < firstSep)) return url;
+    java.nio.file.Path resolved;
+    boolean isDrive = url.length() >= 2 && Character.isLetter(url.charAt(0)) && url.charAt(1) == ':';
+    if (url.startsWith("/") || url.startsWith("\\") || isDrive) {
+      resolved = java.nio.file.Paths.get(url).toAbsolutePath().normalize();
+    } else if (lockDir != null) {
+      resolved = lockDir.toPath().toAbsolutePath().resolve(url).normalize();
+    } else {
+      return url;
+    }
+    String p = resolved.toString().replace('\\', '/');
+    if (wsNorm != null && (p.equals(wsNorm) || p.startsWith(wsNorm + "/"))) {
+      String rel = p.equals(wsNorm) ? "" : p.substring(wsNorm.length() + 1);
+      return "ws:" + rel;
+    }
+    return resolved.toUri().toString();
+  }
+
+  /** Stable checkout directory name under `pub:git/` for `(normalizedUrl, resolvedRef)`. */
+  static String checkoutKey(String normalizedUrl, String resolvedRef) {
+    String u = normalizedUrl.replace('\\', '/');
+    while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
+    int slash = Math.max(u.lastIndexOf('/'), u.lastIndexOf(':'));
+    String stem = slash >= 0 ? u.substring(slash + 1) : u;
+    if (stem.endsWith(".git")) stem = stem.substring(0, stem.length() - 4);
+    StringBuilder clean = new StringBuilder();
+    for (int i = 0; i < stem.length(); i++) {
+      char c = stem.charAt(i);
+      if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-') {
+        clean.append(c);
+      } else {
+        clean.append('_');
+      }
+    }
+    String label = clean.length() == 0 ? "git" : clean.toString();
+    try {
+      java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+      byte[] digest = md.digest((normalizedUrl + "\n" + resolvedRef).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+      StringBuilder hex = new StringBuilder();
+      for (int i = 0; i < 8; i++) {
+        hex.append(String.format(java.util.Locale.ROOT, "%02x", digest[i] & 0xff));
+      }
+      return label + "-" + hex.toString();
+    } catch (Exception e) {
+      throw new RuntimeException(e);
+    }
+  }
+
+  /**
+   * Parses `source: git` entries from `pubspec.lock` without a YAML library.
+   *
+   * Reads `packages:`, handling arbitrary consistent indentation, comments, quoted scalars,
+   * `path:`, `dependency_overrides` (`dependency: "direct overridden"`), and `source:` in any order.
+   */
+  static java.util.Map<String, GitEntry> parsePubspecLockGit(String lockText, java.io.File lockDir, String wsRoot) {
+    java.util.Map<String, GitEntry> out = new java.util.TreeMap<>();
+    if (lockText == null || lockText.isEmpty()) return out;
+    String[] lines = lockText.split("\r?\n");
+    boolean inPackages = false;
+    int pkgIndent = -1;
+    int fieldIndent = -1;
+    int descIndent = -1;
+    String curPkg = null;
+    String curSource = "";
+    String curVersion = "";
+    String curUrl = "";
+    String curRef = "";
+    String curPath = ".";
+    boolean inDesc = false;
+
+    for (int i = 0; i <= lines.length; i++) {
+      String raw = i < lines.length ? lines[i] : null;
+      if (raw != null) {
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty() || trimmed.startsWith("#")) continue;
+      }
+      int indent = 0;
+      if (raw != null) {
+        while (indent < raw.length() && raw.charAt(indent) == ' ') indent++;
+      }
+      if (raw == null || indent == 0) {
+        if (curPkg != null && "git".equals(curSource)) {
+          String normUrl = normalizeGitUrl(curUrl, lockDir, wsRoot);
+          String normPath = normalizeGitPath(curPath);
+          out.put(curPkg, new GitEntry(curPkg, curVersion, normUrl, curRef, normPath, checkoutKey(normUrl, curRef)));
+        }
+        curPkg = null;
+        inDesc = false;
+        if (raw == null) break;
+        String key = raw.trim();
+        if (key.equals("packages:") || key.startsWith("packages: #") || key.startsWith("packages:\t#")) {
+          inPackages = true;
+          pkgIndent = -1;
+          fieldIndent = -1;
+          descIndent = -1;
+        } else {
+          inPackages = false;
+        }
+        continue;
+      }
+      if (!inPackages) continue;
+      String body = raw.substring(indent);
+      int colon = body.indexOf(':');
+      if (colon < 0) continue;
+      String k = unquote(body.substring(0, colon));
+      String v = unquote(body.substring(colon + 1));
+
+      if (pkgIndent < 0 || indent <= pkgIndent) {
+        if (curPkg != null && "git".equals(curSource)) {
+          String normUrl = normalizeGitUrl(curUrl, lockDir, wsRoot);
+          String normPath = normalizeGitPath(curPath);
+          out.put(curPkg, new GitEntry(curPkg, curVersion, normUrl, curRef, normPath, checkoutKey(normUrl, curRef)));
+        }
+        pkgIndent = indent;
+        fieldIndent = -1;
+        descIndent = -1;
+        curPkg = k;
+        curSource = "";
+        curVersion = "";
+        curUrl = "";
+        curRef = "";
+        curPath = ".";
+        inDesc = false;
+        continue;
+      }
+      if (fieldIndent < 0 || indent <= fieldIndent) {
+        fieldIndent = indent;
+        descIndent = -1;
+        inDesc = false;
+        if ("source".equals(k)) curSource = v;
+        else if ("version".equals(k)) curVersion = v;
+        else if ("description".equals(k) && v.isEmpty()) inDesc = true;
+        continue;
+      }
+      if (inDesc) {
+        if (descIndent < 0 || indent <= descIndent) {
+          descIndent = indent;
+          if ("url".equals(k)) curUrl = v;
+          else if ("resolved-ref".equals(k)) curRef = v;
+          else if ("path".equals(k)) curPath = v;
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Maps `pub:git/<localDir>/<rest>` to `pub:git/<checkoutKey>/<rest>` when `localDir` is known. */
+  static String mapGitPath(String rooted, java.util.Map<String, String> localToKey) {
+    if (rooted == null || !rooted.startsWith("pub:git/")) return rooted;
+    String rest = rooted.substring(8);
+    int slash = rest.indexOf('/');
+    String localDir = slash < 0 ? rest : rest.substring(0, slash);
+    String key = localToKey.get(localDir);
+    if (key == null) return rooted;
+    return slash < 0 ? ("pub:git/" + key) : ("pub:git/" + key + "/" + rest.substring(slash + 1));
+  }
+
+  /** Picks the git entry in `entries` whose `path` owns `projectDir` (longest prefix match). */
+  static GitEntry matchEntry(java.util.List<GitEntry> entries, String projectDir) {
+    if (entries == null || entries.isEmpty()) return null;
+    if (entries.size() == 1) return entries.get(0);
+    String rel = "";
+    if (projectDir != null && projectDir.startsWith("pub:git/")) {
+      String rest = projectDir.substring(8);
+      int slash = rest.indexOf('/');
+      rel = slash < 0 ? "" : rest.substring(slash + 1);
+    }
+    GitEntry best = null;
+    int bestLen = -1;
+    for (GitEntry e : entries) {
+      if (".".equals(e.path)) {
+        if (bestLen < 0) {
+          best = e;
+          bestLen = 0;
+        }
+      } else if (rel.equals(e.path) || rel.startsWith(e.path + "/")) {
+        if (e.path.length() > bestLen) {
+          best = e;
+          bestLen = e.path.length();
+        }
+      }
+    }
+    return best != null ? best : entries.get(0);
+  }
+}
+// --- end RdfGitLock ---

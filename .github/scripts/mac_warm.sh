@@ -2,8 +2,9 @@
 # The warm tree of the jobs on the Mac mini (ops/mac-runner/). mac_warm_test.sh tests this file.
 #
 #   setup  Before the first Bazel command of a job. A job of a push to a branch or of a pull request gives the next
-#          steps E2E_KEEP_ROOT (the e2e runners keep each workspace's staged copy and output base there) and puts
-#          mac_warm_bin first on PATH (its `bazel` records every server the job starts). Every other run (the
+#          steps E2E_KEEP_ROOT (the e2e runners keep each workspace's staged copy and output base there),
+#          MAC_WARM_FLUTTER_ROOT (cached Stock Flutter SDKs with their iOS artifacts, keyed per version and lane), and
+#          puts mac_warm_bin first on PATH (its `bazel` records every server the job starts). Every other run (the
 #          nightly, a tag, a dispatch by hand: the release proof) stays cold.
 #   stop   The job's last step, also after a failure or a cancel: stops every Bazel server the job started. The
 #          Mac has 16 GB beside the agents, so no server outlives its job.
@@ -13,10 +14,13 @@
 # parent run is a push or a pull request of this repository at this commit: the input alone, which anybody who may
 # dispatch can set, decides nothing. A lookup that fails is cold.
 #
+# A push to main's job also moves its own Bazel output base from ~/.bazel to main/bazel (see setup).
+#
 # Kept trees: one folder per runner instance, and in it one for main's pushes and one for everything else (branches,
 # pull requests), so a branch's job never leaves state that a push to main then uses. They go when they may no
 # longer hold: when macOS, the simulator runtimes or a .bazelversion change (the key below), when they grow past
-# MAC_WARM_MAX_GB (40) together, or when the disk has under MAC_WARM_MIN_FREE_GB (30) free. An Xcode change is
+# MAC_WARM_MAX_GB (40) together (main/bazel alone past MAC_WARM_BAZEL_MAX_GB, 30: then only it goes; a warning
+# from 80% of either cap), or when the disk has under MAC_WARM_MIN_FREE_GB (30) free. An Xcode change is
 # xcode_config_refresh.sh's: it is run on every kept output base. They live in ~/.cache/ai-rules-warm, which the
 # runner's job_completed.sh hook never deletes (it drops ~/.bazel, the nested output bases under
 # ~/Library/Caches/bazel and the disk and repository caches, and stops every server under $HOME, the kept ones too).
@@ -53,6 +57,27 @@ parent() { # what GitHub says of the run that dispatched this one: "<event> <hea
   limit 60 gh api "repos/$repo/actions/runs/$id" --jq \
     "select(.repository.full_name == \"$repo\" and .head_repository.full_name == \"$repo\" and .head_sha == \"${GITHUB_SHA:?}\")
      | [.event, .head_branch] + [.pull_requests[]?.base.ref] | join(\" \")"
+}
+
+gb() { # <variable> <default>: the variable's value in GB when it is a whole number, else (with a warning) the default
+  local value="${!1:-}"
+  if [ -z "$value" ]; then echo "$2"; return; fi
+  if [[ "$value" =~ ^[0-9]{1,6}$ ]]; then echo "$((10#$value))"; return; fi
+  echo "::warning title=Warm tree::$1=$value is no whole number of GB: using $2" >&2
+  echo "$2"
+}
+
+within() { # <size in KB> <cap in GB> <what>: says whether it is within the cap; warns from 80% of it on
+  local size="$1" cap="$2" what="$3" max
+  max=$((cap * ${MAC_WARM_GB_KB:-1048576})) # KB in a GB; tests set less
+  if [ "$size" -gt "$max" ]; then
+    echo "$what ($((size / 1024)) MB) over $cap GB: starting from nothing"
+    return 1
+  fi
+  if [ "$((size * 5))" -gt "$((max * 4))" ]; then
+    echo "::warning title=Warm tree::$what at $((size / 1024)) MB, over 80% of its $cap GB cap: at the cap it starts from nothing"
+  fi
+  return 0
 }
 
 free_gb() { # free space of the disk that holds the kept trees
@@ -95,7 +120,7 @@ setup() {
     return 0
   fi
 
-  local runner_root="${MAC_WARM_ROOT:-$HOME/.cache/ai-rules-warm}/${RUNNER_NAME:?}" now size max free
+  local runner_root="${MAC_WARM_ROOT:-$HOME/.cache/ai-rules-warm}/${RUNNER_NAME:?}" now size max free min_free
   local root="$runner_root/$lane"
   if ! now="$(key)"; then
     echo "::warning title=Warm tree::could not read macOS, the simulator runtimes or .bazelversion: this job stays cold"
@@ -103,35 +128,60 @@ setup() {
   fi
   mkdir -p "$runner_root"
   free="$(free_gb "$runner_root")"
-  if [ "$free" -lt "${MAC_WARM_MIN_FREE_GB:-30}" ]; then
-    echo "::warning title=Warm tree::$free GB free, under ${MAC_WARM_MIN_FREE_GB:-30}: the kept trees go and this job stays cold"
+  min_free="$(gb MAC_WARM_MIN_FREE_GB 30)"
+  if [ "$free" -lt "$min_free" ]; then
+    echo "::warning title=Warm tree::$free GB free, under $min_free: the kept trees go and this job stays cold"
     wipe "$runner_root"
     return 0
   fi
   if [ -f "$runner_root/key" ] && [ "$(cat "$runner_root/key")" = "$now" ]; then
-    max=$((${MAC_WARM_MAX_GB:-40} * 1024 * 1024))
-    size="$(du -sk "$runner_root" | cut -f1)"
-    if [ "$size" -gt "$max" ]; then
-      echo "the kept trees ($((size / 1024 / 1024)) GB) are over ${MAC_WARM_MAX_GB:-40} GB: starting from nothing"
-      wipe "$runner_root"
-    else
+    # main/bazel first, under a cap of its own: over it, only main/bazel starts again (the e2e trees stay). Every
+    # byte is measured once: main/bazel, then everything else (main/bazel is most of it, some 24 GB).
+    local bazel_kb=0 rest_kb=0 entry
+    if [ -d "$runner_root/main/bazel" ]; then
+      bazel_kb="$(du -sk "$runner_root/main/bazel" | cut -f1)"
+      if ! within "$bazel_kb" "$(gb MAC_WARM_BAZEL_MAX_GB 30)" "main's output base (main/bazel)"; then
+        wipe "$runner_root/main/bazel"
+        bazel_kb=0
+      fi
+    fi
+    for entry in "$runner_root"/* "$runner_root"/main/*; do
+      case "$entry" in "$runner_root/main" | "$runner_root/main/bazel") continue ;; esac
+      [ -e "$entry" ] && rest_kb=$((rest_kb + $(du -sk "$entry" | cut -f1)))
+    done
+    size=$((bazel_kb + rest_kb))
+    if within "$size" "$(gb MAC_WARM_MAX_GB 40)" "the kept trees"; then
       echo "kept trees: $((size / 1024)) MB in $runner_root, this job uses $lane"
+    else
+      wipe "$runner_root"
     fi
   else
     echo "the kept trees were made for something else (or there are none): starting from nothing"
     [ ! -f "$runner_root/key" ] || diff "$runner_root/key" <(echo "$now") || true
     wipe "$runner_root"
   fi
-  mkdir -p "$root/e2e"
+  mkdir -p "$root/e2e" "$root/flutter"
   echo "$now" >"$runner_root/key"
 
+  # Main's legs also build their own workspaces (the stage scripts, `bazel test` of the generic legs) in an output
+  # base of main's lane instead of setup-bazel's ~/.bazel, which every other job on this Mac shares: the last
+  # `startup --output_base` in ~/.bazelrc wins. Only a warm job of a push to main writes this line, so a cold run, a
+  # branch's or MAC_WARM=off never builds in main/bazel. `stop` ends its server at the job's end.
+  if [ "$lane" = main ]; then
+    mkdir -p "$root/bazel"
+    printf '\nstartup --output_base=%s\n' "$root/bazel" >>"${HOME:?}/.bazelrc"
+    printf '%s\t%s\n' "$GITHUB_WORKSPACE/rules_flutter" "$root/bazel" >>"${RUNNER_TEMP:?}/mac-warm-servers.tsv"
+    echo "main's own workspaces build in $root/bazel, not ~/.bazel"
+  fi
+
   local refresh="${GITHUB_WORKSPACE:?}/.github/scripts/xcode_config_refresh.sh" bases=()
-  for base in "$runner_root"/*/e2e/*/ob; do [ -d "$base" ] && bases+=("$base"); done
+  for base in "$runner_root"/*/e2e/*/ob "$runner_root"/main/bazel; do [ -d "$base" ] && bases+=("$base"); done
   if [ -f "$refresh" ] && [ "${#bases[@]}" -gt 0 ]; then
     bash "$refresh" "${bases[@]}"
   fi
 
   echo "E2E_KEEP_ROOT=$root/e2e" >>"${GITHUB_ENV:?}"
+  echo "MAC_WARM_FLUTTER_ROOT=$root/flutter" >>"$GITHUB_ENV"
   echo "MAC_WARM_SERVERS=${RUNNER_TEMP:?}/mac-warm-servers.tsv" >>"$GITHUB_ENV"
   echo "$bin" >>"${GITHUB_PATH:?}"
 }

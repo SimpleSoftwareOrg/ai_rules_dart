@@ -15,6 +15,17 @@ var dartKinds = map[string]rule.KindInfo{
 		},
 		ResolveAttrs: map[string]bool{"deps": true},
 	},
+	"flutter_library": {
+		MatchAttrs:    []string{"srcs"},
+		NonEmptyAttrs: map[string]bool{"srcs": true},
+		MergeableAttrs: map[string]bool{
+			"srcs":             true,
+			"deps":             true,
+			"package_name":     true,
+			"language_version": true,
+		},
+		ResolveAttrs: map[string]bool{"deps": true},
+	},
 	// The package's one declaration of its name, in split mode (split.go).
 	"dart_package_metadata": {
 		NonEmptyAttrs:  map[string]bool{"package_name": true},
@@ -24,6 +35,7 @@ var dartKinds = map[string]rule.KindInfo{
 		MatchAttrs:    []string{"main"},
 		NonEmptyAttrs: map[string]bool{"main": true},
 		MergeableAttrs: map[string]bool{
+			"main": true,
 			"srcs": true,
 			"deps": true,
 		},
@@ -33,8 +45,20 @@ var dartKinds = map[string]rule.KindInfo{
 		MatchAttrs:    []string{"main"},
 		NonEmptyAttrs: map[string]bool{"main": true},
 		MergeableAttrs: map[string]bool{
+			"main": true,
 			"srcs": true,
 			"deps": true,
+		},
+		ResolveAttrs: map[string]bool{"deps": true},
+	},
+	"flutter_test": {
+		MatchAttrs:    []string{"main"},
+		NonEmptyAttrs: map[string]bool{"main": true},
+		MergeableAttrs: map[string]bool{
+			"main":         true,
+			"srcs":         true,
+			"deps":         true,
+			"package_name": true,
 		},
 		ResolveAttrs: map[string]bool{"deps": true},
 	},

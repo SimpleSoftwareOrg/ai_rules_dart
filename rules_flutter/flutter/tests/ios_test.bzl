@@ -3,8 +3,13 @@
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("@rules_apple//apple:ios.bzl", "ios_framework")
 load("@rules_apple//apple:providers.bzl", "AppleFrameworkImportInfo")
 load("@rules_apple//apple:versioning.bzl", "apple_bundle_version")
+load("@rules_apple//apple:xcarchive.bzl", "xcarchive")
+
+# buildifier: disable=bzl-visibility
+load("@rules_apple//apple/internal:providers.bzl", "AppleDsymBundleInfo")
 load("@rules_cc//cc:objc_library.bzl", "objc_library")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load(
@@ -21,14 +26,11 @@ load("//flutter:providers.bzl", "FlutterApplePluginInfo")
 load("//flutter/private:flutter_apple_plugins_aggregator.bzl", "flutter_apple_plugins_aggregator")
 load("//flutter/private:flutter_ios_application.bzl", "flutter_ios_framework", "flutter_ios_native_frameworks")
 load("//flutter/private:flutter_ios_xcframework.bzl", "validate_xcframework_application")
-load("//flutter/private:flutter_xtool_bundle.bzl", "flutter_darwin_xcframework_import", "flutter_xtool_ios_bundle")
 load("//flutter/private:ios_entitlements.bzl", "resolve_ios_entitlements")
 load(
     ":apple_bundling.bzl",
     "apple_plugin_fixtures",
     "fake_application",
-    "fake_macho_binary",
-    "fake_xcframework",
     "ios_apple_plugin_analysis_tests",
     "macho_verify_probe",
     "outputs_under_target_dir_test",
@@ -39,7 +41,6 @@ visibility(["//flutter/tests/..."])
 def _ios_device_transition_impl(_settings, _attr):
     return {
         "//command_line_option:platforms": str(Label("//flutter/platforms:ios_arm64")),
-        "//flutter/settings:apple_backend": "xtool",
     }
 
 _ios_device_transition = transition(
@@ -47,7 +48,6 @@ _ios_device_transition = transition(
     inputs = [],
     outputs = [
         "//command_line_option:platforms",
-        "//flutter/settings:apple_backend",
     ],
 )
 
@@ -273,8 +273,8 @@ _ios_framework_import_debug_test = analysistest.make(
 def _ios_macro_surface_test_impl(ctx):
     env = unittest.begin(ctx)
     asserts.equals(env, ctx.attr.expected_kinds, ctx.attr.actual_kinds)
-    asserts.equals(env, [], ctx.attr.unexpected_xtool_targets)
     asserts.equals(env, ctx.attr.expected_app_deps, ctx.attr.actual_app_deps)
+    asserts.equals(env, [], ctx.attr.visibility_problems, "internal targets must be private and manual")
     return unittest.end(env)
 
 _ios_macro_surface_test = unittest.make(
@@ -284,64 +284,15 @@ _ios_macro_surface_test = unittest.make(
         "actual_kinds": attr.string_dict(mandatory = True),
         "expected_app_deps": attr.string_list(mandatory = True),
         "expected_kinds": attr.string_dict(mandatory = True),
-        "unexpected_xtool_targets": attr.string_list(mandatory = True),
+        "visibility_problems": attr.string_list(mandatory = True),
     },
 )
-
-def _xtool_ios_app_actions_test_impl(ctx):
-    env = analysistest.begin(ctx)
-    tut = analysistest.target_under_test(env)
-    actions = analysistest.target_actions(env)
-    mnemonics = [a.mnemonic for a in actions]
-    asserts.true(
-        env,
-        "FlutterXtoolRunner" in mnemonics,
-        "Expected FlutterXtoolRunner action in flutter_ios_app, got: %s" % mnemonics,
-    )
-    asserts.true(
-        env,
-        "FlutterXtoolIosBundle" in mnemonics,
-        "Expected FlutterXtoolIosBundle action in flutter_ios_app, got: %s" % mnemonics,
-    )
-    runner_actions = [a for a in actions if a.mnemonic == "FlutterXtoolRunner"]
-    runner_inputs = [f.short_path for f in runner_actions[0].inputs.to_list()]
-    runner_argv = runner_actions[0].argv
-    asserts.true(
-        env,
-        any([p.endswith("AppDelegate.swift") for p in runner_inputs]),
-        "Expected AppDelegate.swift in FlutterXtoolRunner inputs, got: %s" % runner_inputs,
-    )
-    asserts.true(
-        env,
-        any([p.endswith("_native_plugin_registrant.swift") for p in runner_inputs]),
-        "Expected GeneratedPluginRegistrant.swift in FlutterXtoolRunner inputs, got: %s" % runner_inputs,
-    )
-    asserts.true(
-        env,
-        any([p.endswith(".modulemap") for p in runner_inputs]),
-        "Expected plugin .modulemap in FlutterXtoolRunner inputs, got: %s" % runner_inputs,
-    )
-    asserts.true(
-        env,
-        "--sdk-framework" in runner_argv and "AVFoundation" in runner_argv,
-        "Expected --sdk-framework AVFoundation in FlutterXtoolRunner argv, got: %s" % runner_argv,
-    )
-    asserts.true(
-        env,
-        "--sdk-dylib" in runner_argv and "sqlite3" in runner_argv,
-        "Expected --sdk-dylib sqlite3 in FlutterXtoolRunner argv, got: %s" % runner_argv,
-    )
-    files = tut[DefaultInfo].files.to_list()
-    asserts.equals(env, 1, len(files))
-    asserts.true(env, files[0].short_path.endswith(".ipa"))
-    return analysistest.end(env)
-
-_xtool_ios_app_actions_test = analysistest.make(_xtool_ios_app_actions_test_impl)
 
 def _ios_xcframework_surface_test_impl(ctx):
     env = unittest.begin(ctx)
     asserts.equals(env, ctx.attr.expected_kinds, ctx.attr.actual_kinds)
     asserts.equals(env, ctx.attr.expected_application, ctx.attr.actual_application)
+    asserts.equals(env, [], ctx.attr.visibility_problems, "internal targets must be private and manual")
     return unittest.end(env)
 
 _ios_xcframework_surface_test = unittest.make(
@@ -351,6 +302,7 @@ _ios_xcframework_surface_test = unittest.make(
         "actual_kinds": attr.string_dict(mandatory = True),
         "expected_application": attr.string(mandatory = True),
         "expected_kinds": attr.string_dict(mandatory = True),
+        "visibility_problems": attr.string_list(mandatory = True),
     },
 )
 
@@ -397,29 +349,40 @@ def _default_macro_kinds(fg_name, eng_name, reg_name, rl_name, pl_name, app_name
     return {
         "__%s_intermediates" % fg_name: "flutter_ios_application",
         "__%s_framework" % fg_name: "flutter_ios_framework",
+        "__%s_dsyms" % fg_name: "filegroup",
+        "__%s_dsym_dep" % fg_name: "flutter_ios_dsym_dep",
         fg_name: "apple_dynamic_framework_import",
         eng_name: "apple_dynamic_xcframework_import",
         reg_name: "flutter_ios_registrant",
+        "_%s__engine_dsym_dep" % rl_name: "flutter_ios_dsym_dep",
         "_%s__apple_plugins_aggregator" % rl_name: "flutter_apple_plugins_aggregator",
         rl_name: "swift_library",
         pl_name: "swift_library",
         "__%s_registrant" % app_name: "flutter_ios_registrant",
         "__%s_intermediates" % app_name: "flutter_ios_application",
         "__%s_app_framework" % app_name: "flutter_ios_framework",
+        "__%s_app_dsyms" % app_name: "filegroup",
+        "__%s_app_dsym_dep" % app_name: "flutter_ios_dsym_dep",
         "__%s_split_debug_assets" % app_name: "filegroup",
         "__%s_split_debug_assets_group" % app_name: "apple_resource_group",
         "__%s_app_bundle" % app_name: "apple_dynamic_framework_import",
         "__%s_engine" % app_name: "apple_dynamic_xcframework_import",
         "__%s_native_frameworks" % app_name: "flutter_ios_native_frameworks",
+        "__%s_hook_frameworks" % app_name: "filegroup",
+        "__%s_hook_frameworks_group" % app_name: "apple_resource_group",
         "__%s_privacy_manifests" % app_name: "flutter_ios_privacy_manifests",
+        "__%s_engine_dsym_dep" % app_name: "flutter_ios_dsym_dep",
         "__%s_apple_plugins" % app_name: "flutter_apple_plugins_aggregator",
         "__%s_runner" % app_name: "swift_library",
-        "__%s_version" % app_name: "apple_bundle_version",
+        app_name + "_version": "flutter_apple_bundle_version",
+        "__%s_info_plist" % app_name: "flutter_apple_plist_values_internal",
+        "__%s_info_plist_version" % app_name: "flutter_apple_info_plist_version",
         "__%s_device_capabilities" % app_name: "_write_file",
         "__%s_info_plist_device" % app_name: "flutter_plist_merge",
         "__%s_info_plist_base" % app_name: "alias",
         "__%s_info_plist_dev" % app_name: "flutter_plist_merge",
         app_name: "ios_application",
+        app_name + "_symbols": "flutter_apple_symbols",
     }
 
 def _runner_provided_plugins_test_impl(ctx):
@@ -435,17 +398,19 @@ def _runner_provided_plugins_test_impl(ctx):
         asserts.equals(env, [], files, "a runner-provided plugin's library is neither built nor linked")
     return analysistest.end(env)
 
-# The fixture's plugin library is iOS-only: the tests analyse for an iOS
-# device on the portable xtool backend, as the other xtool fixtures do.
-_IOS_XTOOL_SETTINGS = {
+# The fixture's plugin library is iOS-only: the tests analyse it for an iOS
+# device off a Mac, as the Apple plugin fixtures of `apple_bundling.bzl` do.
+_IOS_PLUGIN_SETTINGS = {
+    "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:macos_arm64"))],
     "//command_line_option:platforms": str(Label("//flutter/platforms:ios_arm64")),
-    str(Label("//flutter/settings:apple_backend")): "xtool",
+    "//command_line_option:xcode_version_config": str(Label("//flutter/tests:ios_test_fake_xcode_config")),
+    str(Label("//flutter:profile")): False,
 }
 
 _runner_provided_plugins_test = analysistest.make(
     _runner_provided_plugins_test_impl,
     attrs = {"expect_library": attr.bool()},
-    config_settings = _IOS_XTOOL_SETTINGS,
+    config_settings = _IOS_PLUGIN_SETTINGS,
 )
 
 def _runner_provided_plugins_unknown_test_impl(ctx):
@@ -456,7 +421,7 @@ def _runner_provided_plugins_unknown_test_impl(ctx):
 _runner_provided_plugins_unknown_test = analysistest.make(
     _runner_provided_plugins_unknown_test_impl,
     expect_failure = True,
-    config_settings = _IOS_XTOOL_SETTINGS,
+    config_settings = _IOS_PLUGIN_SETTINGS,
 )
 
 def _bundling_tests(name):
@@ -502,34 +467,10 @@ def _bundling_tests(name):
         application = name + "_fake_release_app",
         tags = ["manual"],
     )
-    fake_macho_binary(
-        name = name + "_fake_ios_runner_bin",
-        platform = "ios",
-        tags = ["manual"],
-    )
-    flutter_darwin_xcframework_import(
-        name = name + "_fake_xcframework_import",
-        xcframework_imports = [name + "_fake_ios_runner_bin"],
-        framework_name = "Flutter",
-        tags = ["manual"],
-    )
-    flutter_xtool_ios_bundle(
-        name = name + "_fake_xtool_ios_bundle",
-        app_name = "Runner",
-        bundle_id = "com.example.runner",
-        executable = name + "_fake_ios_runner_bin",
-        frameworks = [
-            name + "_fake_release_app_framework",
-            name + "_fake_release_app_native_frameworks",
-        ],
-        tags = ["manual"],
-    )
-    fake_xcframework(
-        name = name + "_fake_ios_xcframework",
-        framework_name = "Flutter",
-        platform = "ios",
-        tags = ["manual"],
-    )
+
+    # A mixed Swift and Objective-C plugin: its public target is the merge
+    # rule that carries `FlutterApplePluginInfo`, which `fake_application`
+    # reads. A pure-Swift plugin is a plain `swift_library` and carries none.
     write_file(
         name = name + "_sample_ios_plugin_swift",
         out = name + "_SampleIosPlugin.swift",
@@ -537,36 +478,28 @@ def _bundling_tests(name):
         tags = ["manual"],
     )
     write_file(
-        name = name + "_sample_ios_plugin_hdr",
+        name = name + "_sample_ios_plugin_objc",
+        out = name + "_SampleIosPluginObjc.m",
+        content = ["int sample_ios_plugin_symbol(void) { return 0; }"],
+        tags = ["manual"],
+    )
+    write_file(
+        name = name + "_sample_ios_plugin_header",
         out = name + "_SampleIosPlugin.h",
         content = ["#pragma once"],
-        tags = ["manual"],
-    )
-    fake_xcframework(
-        name = name + "_fake_ios_plugin_kit_xcframework",
-        framework_name = "PluginKit",
-        platform = "ios",
-        tags = ["manual"],
-    )
-    flutter_darwin_xcframework_import(
-        name = name + "_fake_ios_plugin_kit_import",
-        framework_name = "PluginKit",
-        xcframework_imports = [":" + name + "_fake_ios_plugin_kit_xcframework"],
         tags = ["manual"],
     )
     flutter_apple_plugin_library(
         name = name + "_sample_ios_plugin_lib",
         srcs = [
-            ":" + name + "_sample_ios_plugin_swift",
-            ":" + name + "_sample_ios_plugin_hdr",
+            ":" + name + "_SampleIosPlugin.swift",
+            ":" + name + "_SampleIosPluginObjc.m",
+            ":" + name + "_SampleIosPlugin.h",
         ],
         module_name = "sample_ios_plugin",
         platform = "ios",
-        engine = ":" + name + "_fake_ios_xcframework",
-        deps = [":" + name + "_fake_ios_plugin_kit_import"],
         sdk_frameworks = ["AVFoundation"],
         sdk_dylibs = ["sqlite3"],
-        backend = "xtool",
         tags = ["manual"],
     )
     fake_application(
@@ -577,9 +510,12 @@ def _bundling_tests(name):
         apple_plugin_libraries = [":" + name + "_sample_ios_plugin_lib"],
         tags = ["manual"],
     )
+
+    # The app's own App.framework and native frameworks build off a Mac; its
+    # rules_apple bundle does not, so the probes below read only those two.
     flutter_ios_app(
         name = name + "_e2e_ios_app",
-        application = ":" + name + "_fake_e2e_ios_app",
+        application = ":" + name + "_fake_release_app",
         bundle_id = "com.example.e2e.ios",
         minimum_os_version = "15.4",
         srcs = [
@@ -587,9 +523,8 @@ def _bundling_tests(name):
             "@rules_flutter//flutter/private/runners/ios:SceneDelegate.swift",
         ],
         info_plist = "@rules_flutter//flutter/private/runners/ios:Info.plist",
-        engine = ":" + name + "_fake_ios_xcframework",
-        runner_deps = [":" + name + "_sample_ios_plugin_lib"],
-        backend = "xtool",
+        entitlements = False,
+        app_icons = [],
         tags = ["manual"],
     )
 
@@ -615,6 +550,16 @@ def _bundling_tests(name):
         for k in after_xcframework
         if k not in before_xcframework
     }
+    xcframework_visibility_problems = []
+    for k in created_xcframework:
+        if k == xcframework_name:
+            continue
+        rule = after_xcframework[k]
+        visibility = [str(v) for v in rule.get("visibility") or []]
+        if not [v for v in visibility if v.endswith("//visibility:private")]:
+            xcframework_visibility_problems.append("%s is not private (visibility %s)" % (k, visibility))
+        if "manual" not in (rule.get("tags") or []):
+            xcframework_visibility_problems.append("%s is not tagged manual" % k)
     _ios_xcframework_surface_test(
         name = name + "_ios_xcframeworks_surface",
         actual_application = str(after_xcframework[xcframework_name]["application"]),
@@ -631,6 +576,7 @@ def _bundling_tests(name):
             "__%s_registrant_lib" % xcframework_name: "swift_library",
             "__%s_registrant_binary" % xcframework_name: "cc_binary",
         },
+        visibility_problems = xcframework_visibility_problems,
     )
     _xcframework_application_probe(
         name = name + "_xcframework_application_probe",
@@ -642,8 +588,7 @@ def _bundling_tests(name):
     )
 
     # Default backend (`rules_apple`) macro surface fixtures: verify target
-    # names, rule kinds, absence of xtool targets, and release App.framework
-    # linking.
+    # names, rule kinds, and release App.framework linking.
     before_default = native.existing_rules().keys()
     fg_name = name + "_default_framework_gen"
     eng_name = name + "_default_engine"
@@ -700,23 +645,31 @@ def _bundling_tests(name):
         for k in after_default
         if k not in before_default
     }
-    unexpected_xtool = [
-        k
-        for k, kind in created_default.items()
-        if "xtool" in k or "xtool" in kind or kind == "flutter_darwin_xcframework_import"
-    ]
     expected_default_kinds = _default_macro_kinds(fg_name, eng_name, reg_name, rl_name, pl_name, app_name)
+    public_names = [fg_name, eng_name, reg_name, rl_name, pl_name, app_name, app_name + "_version", app_name + "_symbols"]
+    default_visibility_problems = []
+    for k in created_default:
+        rule = after_default[k]
+        visibility = [str(v) for v in rule.get("visibility") or []]
+        if k in public_names:
+            if k == app_name + "_version" and not [v for v in visibility if v.endswith("//visibility:public")]:
+                default_visibility_problems.append("%s is not public (visibility %s)" % (k, visibility))
+        else:
+            if not [v for v in visibility if v.endswith("//visibility:private")]:
+                default_visibility_problems.append("%s is not private (visibility %s)" % (k, visibility))
+            if "manual" not in (rule.get("tags") or []):
+                default_visibility_problems.append("%s is not tagged manual" % k)
     _ios_macro_surface_test(
         name = name + "_default_macro_surface",
         actual_kinds = created_default,
         expected_kinds = expected_default_kinds,
-        unexpected_xtool_targets = unexpected_xtool,
         actual_app_deps = [str(d) for d in after_default[app_name]["deps"]],
         expected_app_deps = [
             ":__%s_runner" % app_name,
             ":__%s_app_bundle" % app_name,
             ":__%s_native_frameworks" % app_name,
         ],
+        visibility_problems = default_visibility_problems,
     )
 
     _ios_framework_import_release_test(
@@ -775,29 +728,6 @@ def _bundling_tests(name):
         binary_relpath = "foo.framework/foo",
         expected_substrings = [
             "@rpath/foo.framework/foo",
-            "minos 15.4",
-        ],
-        tags = ["manual"],
-    )
-
-    macho_verify_probe(
-        name = name + "_e2e_ios_app_bundle_verify",
-        target = ":" + name + "_e2e_ios_app",
-        binary_relpath = "Payload/" + name + "_e2e_ios_app.app/" + name + "_e2e_ios_app",
-        expected_entries = [
-            "Payload/" + name + "_e2e_ios_app.app/" + name + "_e2e_ios_app",
-            "Payload/" + name + "_e2e_ios_app.app/Frameworks/App.framework/App",
-            "Payload/" + name + "_e2e_ios_app.app/Frameworks/Flutter.framework/Flutter",
-            "Payload/" + name + "_e2e_ios_app.app/Frameworks/PluginKit.framework/PluginKit",
-            "Payload/" + name + "_e2e_ios_app.app/Frameworks/foo.framework/foo",
-            "Payload/" + name + "_e2e_ios_app.app/Frameworks/bar.framework/bar",
-        ],
-        expected_substrings = [
-            "cmd LC_RPATH",
-            "@executable_path/Frameworks",
-            "/System/Library/Frameworks/AVFoundation.framework/AVFoundation",
-            "/usr/lib/libsqlite3.dylib",
-            "cmd LC_BUILD_VERSION",
             "minos 15.4",
         ],
         tags = ["manual"],
@@ -862,13 +792,8 @@ def _bundling_tests(name):
         targets = [
             name + "_fake_release_app_framework",
             name + "_fake_release_app_native_frameworks",
-            name + "_fake_xcframework_import",
-            name + "_fake_xtool_ios_bundle",
-            name + "_sample_ios_plugin_lib",
-            name + "_e2e_ios_app",
             name + "_e2e_ios_app_framework_verify",
             name + "_e2e_ios_app_native_framework_verify",
-            name + "_e2e_ios_app_bundle_verify",
             name + "_fake_fat_ios_app_framework_verify",
             name + "_fake_fat_ios_app_native_framework_verify",
             name + "_fake_non_macho_ios_native_frameworks",
@@ -897,11 +822,6 @@ def _bundling_tests(name):
             name + "_fake_app_other_framework",
             name + "_release_device_targets",
         ],
-    )
-
-    _xtool_ios_app_actions_test(
-        name = name + "_xtool_ios_app_actions",
-        target_under_test = name + "_e2e_ios_app",
     )
 
     # A plugin whose native code the runner provides itself (its own
@@ -943,6 +863,66 @@ def _bundling_tests(name):
         target_under_test = name + "_plugins_runner_provided_unknown",
     )
 
+    # An excluded plugin (`exclude_plugins`): neither compiled/linked by the
+    # aggregator nor registered, and an excluded plugin with registration
+    # metadata but no Apple library in the aggregator is no error.
+    flutter_apple_plugins_aggregator(
+        name = name + "_plugins_excluded",
+        application = ":" + name + "_fake_e2e_ios_app",
+        platform = "ios",
+        exclude_plugins = [name + "_sample_ios_plugin_lib"],
+        tags = ["manual"],
+    )
+    flutter_apple_plugins_aggregator(
+        name = name + "_plugins_excluded_no_lib",
+        application = ":" + name + "_fake_e2e_ios_app",
+        platform = "ios",
+        exclude_plugins = ["registration_only_plugin"],
+        tags = ["manual"],
+    )
+    _runner_provided_plugins_test(
+        name = name + "_exclude_plugins_left_out",
+        target_under_test = name + "_plugins_excluded",
+        expect_library = False,
+    )
+    _runner_provided_plugins_test(
+        name = name + "_exclude_plugins_no_lib_ok",
+        target_under_test = name + "_plugins_excluded_no_lib",
+        expect_library = True,
+    )
+
+    # End-to-end on flutter_ios_app: a plugin with both registration metadata
+    # and an Apple plugin library, excluded via exclude_plugins, leaves the
+    # aggregator empty (neither compiled nor linked) and omits registration.
+    fake_application(
+        name = name + "_fake_excl_with_lib_app",
+        debug = False,
+        macho_aot = True,
+        plugin_name = "sample_plugin",
+        plugin_class = "SamplePlugin",
+        apple_plugin_libraries = [":" + name + "_sample_ios_plugin_lib"],
+        tags = ["manual"],
+    )
+    excl_with_lib_app = name + "_excl_with_lib_ios_app"
+    flutter_ios_app(
+        name = excl_with_lib_app,
+        application = ":" + name + "_fake_excl_with_lib_app",
+        bundle_id = "com.example.excllib.ios",
+        srcs = [
+            "@rules_flutter//flutter/private/runners/ios:AppDelegate.swift",
+            "@rules_flutter//flutter/private/runners/ios:SceneDelegate.swift",
+        ],
+        info_plist = "@rules_flutter//flutter/private/runners/ios:Info.plist",
+        engine = ":" + name + "_fake_ios_xcframework",
+        exclude_plugins = ["sample_plugin"],
+        tags = ["manual"],
+    )
+    _runner_provided_plugins_test(
+        name = name + "_exclude_plugins_app_aggregator_left_out",
+        target_under_test = ":__%s_apple_plugins" % excl_with_lib_app,
+        expect_library = False,
+    )
+
     return [
         name + "_ios_xcframeworks_surface",
         name + "_xcframework_missing_application",
@@ -953,12 +933,14 @@ def _bundling_tests(name):
         name + "_app_bundle_bundle_only_debug",
         name + "_framework_outputs_under_target_dir",
         name + "_simulator_fastbuild_refused",
-        name + "_xtool_ios_app_actions",
         name + "_two_apps_one_package",
         name + "_runner_provided_plugins_kept",
         name + "_runner_provided_plugins_left_out",
         name + "_runner_provided_plugins_unknown",
-    ] + _xtool_ios_validation_tests(name)
+        name + "_exclude_plugins_left_out",
+        name + "_exclude_plugins_no_lib_ok",
+        name + "_exclude_plugins_app_aggregator_left_out",
+    ] + _xtool_removed_tests(name)
 
 def _ios_expect_failure_test_impl(ctx):
     env = analysistest.begin(ctx)
@@ -974,301 +956,97 @@ _ios_expect_failure_test = analysistest.make(
     },
 )
 
-def _xtool_ios_attrs_and_secrets_test_impl(ctx):
-    env = analysistest.begin(ctx)
-    actions = analysistest.target_actions(env)
-    bundle_actions = [a for a in actions if a.mnemonic == "FlutterXtoolIosBundle"]
-    asserts.equals(env, 1, len(bundle_actions))
-    argv = bundle_actions[0].argv
-    asserts.true(
-        env,
-        "--family" in argv and "ipad" in argv,
-        "Expected --family ipad in argv: %s" % argv,
-    )
-    asserts.true(
-        env,
-        "--version-file" in argv,
-        "Expected --version-file in argv when apple_bundle_version is passed to version: %s" % argv,
-    )
-    asserts.true(
-        env,
-        "--additional-content" in argv and any([arg.startswith("PlugIns=") for arg in argv]),
-        "Expected --additional-content PlugIns=... in argv: %s" % argv,
-    )
-    asserts.true(
-        env,
-        "--certificate-password-file" in argv,
-        "Expected --certificate-password-file in argv: %s" % argv,
-    )
-    asserts.true(
-        env,
-        "--certificate-password-env" in argv and "IOS_CERT_PW_ENV" in argv,
-        "Expected --certificate-password-env IOS_CERT_PW_ENV in argv: %s" % argv,
-    )
-    asserts.true(
-        env,
-        "IOS_CERT_PW_ENV" in bundle_actions[0].env,
-        "Expected IOS_CERT_PW_ENV to be explicitly bound in FlutterXtoolIosBundle action env, got: %s" % bundle_actions[0].env,
-    )
-    for a in actions:
-        for arg in a.argv:
-            asserts.false(
-                env,
-                "super-secret-p12-pass" in arg,
-                "Signing secret leaked onto command line of %s: %s" % (a.mnemonic, a.argv),
-            )
-    return analysistest.end(env)
+_XTOOL_REMOVED = "the xtool backend was removed in rules_flutter 1.0.0"
 
-_xtool_ios_attrs_and_secrets_test = analysistest.make(_xtool_ios_attrs_and_secrets_test_impl)
+_xtool_flag_refused_test = analysistest.make(
+    _ios_expect_failure_test_impl,
+    expect_failure = True,
+    attrs = {
+        "expected_substrings": attr.string_list(mandatory = True),
+    },
+    config_settings = {
+        "//command_line_option:compilation_mode": "dbg",
+        "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:macos_arm64"))],
+        "//command_line_option:platforms": str(Label("//flutter/platforms:ios_arm64")),
+        "//command_line_option:xcode_version_config": str(Label("//flutter/tests:ios_test_fake_xcode_config")),
+        str(Label("//flutter:profile")): False,
+        str(Label("//flutter/settings:apple_backend")): "xtool",
+    },
+)
 
-def _xtool_ios_validation_tests(name):
-    write_file(
-        name = name + "_xtool_extra_plugin",
-        out = name + "_extra_plugin.txt",
-        content = ["plugin"],
-        tags = ["manual"],
-    )
-    write_file(
-        name = name + "_xtool_cert_pw_file",
-        out = name + "_cert_pw.txt",
-        content = ["super-secret-p12-pass"],
-        tags = ["manual"],
-    )
-    apple_bundle_version(
-        name = name + "_xtool_custom_ios_version",
-        build_version = "42",
-        short_version_string = "2.5.0",
-        tags = ["manual"],
-    )
+def _xtool_removed_tests(name):
+    """Declare the apps that ask for the removed xtool backend and the tests over them.
 
-    before_xtool = native.existing_rules().keys()
-    xtool_surface_app = name + "_xtool_attrs_ios_app"
-    flutter_ios_app(
-        name = xtool_surface_app,
-        application = ":" + name + "_fake_release_app",
-        bundle_id = "com.example.xtool.attrs",
-        families = ["ipad"],
-        version = ":" + name + "_xtool_custom_ios_version",
-        srcs = [
-            "@rules_flutter//flutter/private/runners/ios:AppDelegate.swift",
-            "@rules_flutter//flutter/private/runners/ios:SceneDelegate.swift",
-        ],
-        info_plist = "@rules_flutter//flutter/private/runners/ios:Info.plist",
-        engine = ":" + name + "_fake_ios_xcframework",
-        entitlements = False,
-        additional_contents = {
-            ":" + name + "_xtool_extra_plugin": "PlugIns",
-        },
-        certificate_password_file = ":" + name + "_xtool_cert_pw_file",
-        certificate_password_env = "IOS_CERT_PW_ENV",
-        backend = "xtool",
-        tags = ["manual"],
-    )
-    flutter_ios_app(
-        name = name + "_xtool_default_engine_ios_app",
-        application = ":" + name + "_fake_release_app",
-        bundle_id = "com.example.xtool.defaultengine",
-        srcs = [
-            "@rules_flutter//flutter/private/runners/ios:AppDelegate.swift",
-            "@rules_flutter//flutter/private/runners/ios:SceneDelegate.swift",
-        ],
-        info_plist = "@rules_flutter//flutter/private/runners/ios:Info.plist",
-        entitlements = False,
-        backend = "xtool",
-        tags = ["manual"],
-    )
-    after_xtool = native.existing_rules()
-    created_xtool = {
-        k: after_xtool[k]["kind"]
-        for k in after_xtool
-        if k not in before_xtool
-    }
-    unexpected_rules_apple = [
-        k
-        for k, kind in created_xtool.items()
-        if kind in (
-            "ios_application",
-            "apple_dynamic_framework_import",
-            "apple_dynamic_xcframework_import",
-            "apple_bundle_version",
-        )
+    Args:
+      name: Prefix for every target declared here.
+
+    Returns:
+      The test target names.
+    """
+    runtime_srcs = [
+        "@rules_flutter//flutter/private/runners/ios:AppDelegate.swift",
+        "@rules_flutter//flutter/private/runners/ios:SceneDelegate.swift",
     ]
-    _ios_macro_surface_test(
-        name = name + "_xtool_no_rules_apple_surface",
-        actual_kinds = created_xtool,
-        expected_kinds = created_xtool,
-        unexpected_xtool_targets = unexpected_rules_apple,
-        actual_app_deps = [],
-        expected_app_deps = [],
-    )
-    _xtool_ios_attrs_and_secrets_test(
-        name = name + "_xtool_ios_attrs_and_secrets",
-        target_under_test = ":" + xtool_surface_app,
-    )
+    info_plist = "@rules_flutter//flutter/private/runners/ios:Info.plist"
 
-    # Invalid version target on xtool
+    backend_app = name + "_xtool_backend_ios_app"
     flutter_ios_app(
-        name = name + "_xtool_bad_version_ios_app",
+        name = backend_app,
         application = ":" + name + "_fake_release_app",
-        bundle_id = "com.example.badversion",
-        version = ":" + name + "_xtool_extra_plugin",
-        srcs = ["@rules_flutter//flutter/private/runners/ios:AppDelegate.swift"],
-        info_plist = "@rules_flutter//flutter/private/runners/ios:Info.plist",
-        engine = ":" + name + "_fake_ios_xcframework",
+        bundle_id = "com.example.xtool.backend",
+        srcs = runtime_srcs,
+        info_plist = info_plist,
         entitlements = False,
+        app_icons = [],
         backend = "xtool",
         tags = ["manual"],
     )
     _ios_expect_failure_test(
-        name = name + "_xtool_bad_version_fails",
-        target_under_test = ":" + name + "_xtool_bad_version_ios_app",
-        expected_substrings = ["'version'", "apple_bundle_version"],
+        name = name + "_xtool_backend_fails",
+        target_under_test = ":" + backend_app,
+        expected_substrings = [
+            "flutter_ios_app: %s: backend = \"xtool\": %s" % (backend_app, _XTOOL_REMOVED),
+            "ai_rules_dart/blob/main/docs/upgrading.md",
+        ],
     )
 
-    # Invalid family
+    # A signing attribute only the removed backend read, on a rules_apple
+    # app. The app fails before it reads the label, which names no target.
+    zsign_app = name + "_zsign_ios_app"
     flutter_ios_app(
-        name = name + "_xtool_bad_family_ios_app",
+        name = zsign_app,
         application = ":" + name + "_fake_release_app",
-        bundle_id = "com.example.badfamily",
-        families = ["tv"],
-        srcs = ["@rules_flutter//flutter/private/runners/ios:AppDelegate.swift"],
-        info_plist = "@rules_flutter//flutter/private/runners/ios:Info.plist",
-        engine = ":" + name + "_fake_ios_xcframework",
+        bundle_id = "com.example.zsign",
+        srcs = runtime_srcs,
+        info_plist = info_plist,
         entitlements = False,
-        backend = "xtool",
+        app_icons = [],
+        zsign = ":" + name + "_zsign",
         tags = ["manual"],
     )
     _ios_expect_failure_test(
-        name = name + "_xtool_bad_family_fails",
-        target_under_test = ":" + name + "_xtool_bad_family_ios_app",
-        expected_substrings = ["invalid device family \"tv\" in 'families'; expected 'iphone' or 'ipad'"],
+        name = name + "_zsign_fails",
+        target_under_test = ":" + zsign_app,
+        expected_substrings = [
+            "flutter_ios_app: %s: 'zsign': %s" % (zsign_app, _XTOOL_REMOVED),
+            "ai_rules_dart/blob/main/docs/upgrading.md",
+        ],
     )
 
-    # launch_storyboard on xtool
-    flutter_ios_app(
-        name = name + "_xtool_storyboard_ios_app",
-        application = ":" + name + "_fake_release_app",
-        bundle_id = "com.example.storyboard",
-        launch_storyboard = "@rules_flutter//flutter/private/runners/ios:Base.lproj/LaunchScreen.storyboard",
-        srcs = ["@rules_flutter//flutter/private/runners/ios:AppDelegate.swift"],
-        info_plist = "@rules_flutter//flutter/private/runners/ios:Info.plist",
-        engine = ":" + name + "_fake_ios_xcframework",
-        entitlements = False,
-        backend = "xtool",
-        tags = ["manual"],
-    )
-    _ios_expect_failure_test(
-        name = name + "_xtool_launch_storyboard_fails",
-        target_under_test = ":" + name + "_xtool_storyboard_ios_app",
-        expected_substrings = ["'launch_storyboard'", "ibtool"],
-    )
-
-    # Main.storyboard in resources on xtool
-    flutter_ios_app(
-        name = name + "_xtool_main_storyboard_ios_app",
-        application = ":" + name + "_fake_release_app",
-        bundle_id = "com.example.mainstoryboard",
-        resources = ["@rules_flutter//flutter/private/runners/ios:Base.lproj/Main.storyboard"],
-        srcs = ["@rules_flutter//flutter/private/runners/ios:AppDelegate.swift"],
-        info_plist = "@rules_flutter//flutter/private/runners/ios:Info.plist",
-        engine = ":" + name + "_fake_ios_xcframework",
-        entitlements = False,
-        backend = "xtool",
-        tags = ["manual"],
-    )
-    _ios_expect_failure_test(
-        name = name + "_xtool_main_storyboard_fails",
-        target_under_test = ":" + name + "_xtool_main_storyboard_ios_app",
-        expected_substrings = ["'resources'", "Main.storyboard", "ibtool"],
-    )
-
-    # app_icons on xtool
-    flutter_ios_app(
-        name = name + "_xtool_app_icons_ios_app",
-        application = ":" + name + "_fake_release_app",
-        bundle_id = "com.example.appicons",
-        app_icons = [":" + name + "_xtool_extra_plugin"],
-        srcs = ["@rules_flutter//flutter/private/runners/ios:AppDelegate.swift"],
-        info_plist = "@rules_flutter//flutter/private/runners/ios:Info.plist",
-        engine = ":" + name + "_fake_ios_xcframework",
-        entitlements = False,
-        backend = "xtool",
-        tags = ["manual"],
-    )
-    _ios_expect_failure_test(
-        name = name + "_xtool_app_icons_fails",
-        target_under_test = ":" + name + "_xtool_app_icons_ios_app",
-        expected_substrings = ["'app_icons'", "actool"],
-    )
-
-    # Plain-text certificate_password on xtool
-    flutter_ios_app(
-        name = name + "_xtool_plaintext_pw_ios_app",
-        application = ":" + name + "_fake_release_app",
-        bundle_id = "com.example.plaintextpw",
-        certificate_password = "leaked-password",
-        srcs = ["@rules_flutter//flutter/private/runners/ios:AppDelegate.swift"],
-        info_plist = "@rules_flutter//flutter/private/runners/ios:Info.plist",
-        engine = ":" + name + "_fake_ios_xcframework",
-        entitlements = False,
-        backend = "xtool",
-        tags = ["manual"],
-    )
-    _ios_expect_failure_test(
-        name = name + "_xtool_plaintext_pw_fails",
-        target_under_test = ":" + name + "_xtool_plaintext_pw_ios_app",
-        expected_substrings = ["plain-text 'certificate_password' is not supported"],
-    )
-
-    # require_sdk = True when SDK is unconfigured
-    flutter_ios_app(
-        name = name + "_xtool_require_sdk_ios_app",
-        application = ":" + name + "_fake_release_app",
-        bundle_id = "com.example.requiresdk",
-        require_sdk = True,
-        srcs = ["@rules_flutter//flutter/private/runners/ios:AppDelegate.swift"],
-        info_plist = "@rules_flutter//flutter/private/runners/ios:Info.plist",
-        engine = ":" + name + "_fake_ios_xcframework",
-        entitlements = False,
-        backend = "xtool",
-        tags = ["manual"],
-    )
-    _ios_expect_failure_test(
-        name = name + "_xtool_require_sdk_fails",
-        target_under_test = ":" + name + "_xtool_require_sdk_ios_app",
-        expected_substrings = ["The xtool Darwin SDK (@flutter_xtool_darwin_sdk) is not configured"],
-    )
-
-    # Unsupported kwargs on xtool
-    flutter_ios_app(
-        name = name + "_xtool_unsupported_kwarg_ios_app",
-        application = ":" + name + "_fake_release_app",
-        bundle_id = "com.example.badkwarg",
-        ipa_post_processor = "foo",
-        srcs = ["@rules_flutter//flutter/private/runners/ios:AppDelegate.swift"],
-        info_plist = "@rules_flutter//flutter/private/runners/ios:Info.plist",
-        engine = ":" + name + "_fake_ios_xcframework",
-        entitlements = False,
-        backend = "xtool",
-        tags = ["manual"],
-    )
-    _ios_expect_failure_test(
-        name = name + "_xtool_unsupported_kwarg_fails",
-        target_under_test = ":" + name + "_xtool_unsupported_kwarg_ios_app",
-        expected_substrings = ["unsupported attribute(s) 'ipa_post_processor' are not supported on the xtool backend"],
+    # A build that still sets the flag: the app's App.framework refuses it.
+    _xtool_flag_refused_test(
+        name = name + "_xtool_flag_fails",
+        target_under_test = ":__%s_e2e_ios_app_app_framework" % name,
+        expected_substrings = [
+            "apple_backend=xtool: " + _XTOOL_REMOVED,
+            "ai_rules_dart/blob/main/docs/upgrading.md",
+        ],
     )
 
     return [
-        name + "_xtool_no_rules_apple_surface",
-        name + "_xtool_ios_attrs_and_secrets",
-        name + "_xtool_bad_version_fails",
-        name + "_xtool_bad_family_fails",
-        name + "_xtool_launch_storyboard_fails",
-        name + "_xtool_main_storyboard_fails",
-        name + "_xtool_app_icons_fails",
-        name + "_xtool_plaintext_pw_fails",
-        name + "_xtool_require_sdk_fails",
-        name + "_xtool_unsupported_kwarg_fails",
+        name + "_xtool_backend_fails",
+        name + "_zsign_fails",
+        name + "_xtool_flag_fails",
     ]
 
 _SKIP = "apple.skip_codesign_simulator_bundles"
@@ -1441,38 +1219,6 @@ def _signing_tests(name):
         tags = ["manual"],
     )
 
-    xtool_unsigned = name + "_xtool_unsigned_ios_app"
-    flutter_ios_app(
-        name = xtool_unsigned,
-        application = ":" + name + "_fake_release_app",
-        bundle_id = "com.example.unsigned.xtool",
-        srcs = runtime_srcs,
-        info_plist = info_plist,
-        engine = ":" + name + "_fake_ios_xcframework",
-        entitlements = False,
-        app_icons = [],
-        features = ["caller_feature"],
-        signing = False,
-        backend = "xtool",
-        tags = ["manual"],
-    )
-
-    xtool_zsign = name + "_xtool_unsigned_zsign_ios_app"
-    flutter_ios_app(
-        name = xtool_zsign,
-        application = ":" + name + "_fake_release_app",
-        bundle_id = "com.example.unsigned.zsign",
-        srcs = runtime_srcs,
-        info_plist = info_plist,
-        engine = ":" + name + "_fake_ios_xcframework",
-        entitlements = False,
-        app_icons = [],
-        zsign = ":" + name + "_fake_ios_runner_bin",
-        signing = False,
-        backend = "xtool",
-        tags = ["manual"],
-    )
-
     after = native.existing_rules()
     _features_probe(name = name + "_signed_features", features = after[signed]["features"], tags = ["manual"])
     _dbg_features_test(
@@ -1488,70 +1234,21 @@ def _signing_tests(name):
         expected_features = ["caller_feature"],
         expected_tags = ["manual"],
     )
-    _ios_signing_surface_test(
-        name = name + "_xtool_unsigned_signing_surface",
-        target_under_test = ":" + name + "_signing_app",
-        actual_features = after[xtool_unsigned]["features"],
-        actual_tags = after[xtool_unsigned]["tags"],
-        expected_features = ["caller_feature"],
-        expected_tags = ["manual"],
-    )
     _ios_expect_failure_test(
         name = name + "_unsigned_fails",
         target_under_test = ":" + unsigned,
         expected_substrings = [
-            "cannot build this app unsigned",
-            "'rules_apple' backend",
-            "'provisioning_profile' for every device build",
-            "an unsigned device bundle is not available on that backend",
-        ],
-    )
-    _ios_expect_failure_test(
-        name = name + "_xtool_unsigned_zsign_fails",
-        target_under_test = ":" + xtool_zsign,
-        expected_substrings = [
-            "signing = False conflicts with 'zsign'",
-            "an unsigned build cannot use attributes that ask for signing",
+            "%s: cannot build this app unsigned" % unsigned,
+            "rules_apple requires a 'provisioning_profile' for every device build",
+            "it has no unsigned device bundle",
         ],
     )
 
     return [
         name + "_signed_signing_surface",
         name + "_signed_release_signing_surface",
-        name + "_xtool_unsigned_signing_surface",
         name + "_unsigned_fails",
-        name + "_xtool_unsigned_zsign_fails",
     ] + _sim_codesign_tests(name, runtime_srcs, info_plist)
-
-def _xtool_registrant_seam_test_impl(ctx):
-    env = analysistest.begin(ctx)
-    actions = analysistest.target_actions(env)
-    runner_actions = [a for a in actions if a.mnemonic == "FlutterXtoolRunner"]
-    asserts.equals(env, 1, len(runner_actions))
-    inputs = [f.short_path for f in runner_actions[0].inputs.to_list()]
-    registrant_inputs = [p for p in inputs if p.endswith("_native_plugin_registrant.swift")]
-    asserts.equals(
-        env,
-        ctx.attr.expect_registrant,
-        len(registrant_inputs) == 1,
-        "expected the generated registrant in the runner inputs: %s" % registrant_inputs,
-    )
-    own_registrant = [p for p in inputs if p.endswith("_AppRegistrant.h")]
-    asserts.equals(
-        env,
-        ctx.attr.expect_own_registrant,
-        len(own_registrant) == 1,
-        "expected the app's own registrant library in the runner inputs: %s" % own_registrant,
-    )
-    return analysistest.end(env)
-
-_xtool_registrant_seam_test = analysistest.make(
-    _xtool_registrant_seam_test_impl,
-    attrs = {
-        "expect_own_registrant": attr.bool(mandatory = True),
-        "expect_registrant": attr.bool(mandatory = True),
-    },
-)
 
 def _ios_seam_surface_test_impl(ctx):
     env = unittest.begin(ctx)
@@ -1611,62 +1308,6 @@ def _registrant_seam_tests(name):
         tags = ["manual"],
     )
 
-    # A filegroup reaches the xtool runner as sources and headers. A real
-    # `objc_library` would analyse here only with the Apple CC toolchain,
-    # which the Linux gate does not have; the rules_apple fixture below
-    # names one, because its bundle is analysed on macOS.
-    native.filegroup(
-        name = name + "_own_registrant_files",
-        srcs = [
-            ":" + own_source,
-            ":" + own_header,
-        ],
-        tags = ["manual"],
-    )
-
-    seam_xtool = name + "_seam_xtool_ios_app"
-    flutter_ios_app(
-        name = seam_xtool,
-        application = ":" + name + "_fake_release_app",
-        bundle_id = "com.example.seam.xtool",
-        srcs = runtime_srcs,
-        info_plist = info_plist,
-        entitlements = False,
-        app_icons = [],
-        engine = ":" + name + "_fake_ios_xcframework",
-        generated_registrant = False,
-        swift_copts = [],
-        additional_deps = [":" + name + "_own_registrant_files"],
-        backend = "xtool",
-        tags = ["manual"],
-    )
-    _xtool_registrant_seam_test(
-        name = name + "_seam_xtool_no_registrant",
-        target_under_test = ":" + seam_xtool,
-        expect_registrant = False,
-        expect_own_registrant = True,
-    )
-
-    default_xtool = name + "_seam_default_xtool_ios_app"
-    flutter_ios_app(
-        name = default_xtool,
-        application = ":" + name + "_fake_release_app",
-        bundle_id = "com.example.seam.defaultxtool",
-        srcs = runtime_srcs,
-        info_plist = info_plist,
-        entitlements = False,
-        app_icons = [],
-        engine = ":" + name + "_fake_ios_xcframework",
-        backend = "xtool",
-        tags = ["manual"],
-    )
-    _xtool_registrant_seam_test(
-        name = name + "_seam_xtool_generated_registrant",
-        target_under_test = ":" + default_xtool,
-        expect_registrant = True,
-        expect_own_registrant = False,
-    )
-
     conflict = name + "_seam_conflict_ios_app"
     flutter_ios_app(
         name = conflict,
@@ -1676,10 +1317,8 @@ def _registrant_seam_tests(name):
         info_plist = info_plist,
         entitlements = False,
         app_icons = [],
-        engine = ":" + name + "_fake_ios_xcframework",
         generated_registrant = False,
         exclude_plugins = ["sample_plugin"],
-        backend = "xtool",
         tags = ["manual"],
     )
     _ios_expect_failure_test(
@@ -1688,30 +1327,10 @@ def _registrant_seam_tests(name):
         expected_substrings = ["generated_registrant", "exclude_plugins"],
     )
 
-    swift_copts_app = name + "_seam_xtool_swift_copts_ios_app"
-    flutter_ios_app(
-        name = swift_copts_app,
-        application = ":" + name + "_fake_release_app",
-        bundle_id = "com.example.seam.swiftcopts",
-        srcs = runtime_srcs,
-        info_plist = info_plist,
-        entitlements = False,
-        app_icons = [],
-        engine = ":" + name + "_fake_ios_xcframework",
-        swift_copts = ["-import-objc-header", "ios/Runner/Bridging-Header.h"],
-        backend = "xtool",
-        tags = ["manual"],
-    )
-    _ios_expect_failure_test(
-        name = name + "_seam_xtool_swift_copts_fails",
-        target_under_test = ":" + swift_copts_app,
-        expected_substrings = ["flutter_ios_app", swift_copts_app, "swift_copts"],
-    )
-
-    # rules_apple is where the attributes take effect; its bundle only
-    # analyses on macOS, so this test reads the targets the macro declared.
-    # The ObjC registrant library is declared but never analysed here, which
-    # is why this fixture can name the rule the contract describes.
+    # The rules_apple bundle only analyses on macOS, so this test reads the
+    # targets the macro declared. The ObjC registrant library is declared but
+    # never analysed here, which is why this fixture can name the rule the
+    # contract describes.
     objc_library(
         name = name + "_own_registrant_lib",
         srcs = [":" + own_source],
@@ -1739,7 +1358,6 @@ def _registrant_seam_tests(name):
         name = name + "_seam_apple_surface",
         absent_targets = [
             "__%s_registrant" % apple,
-            "__%s_registrant" % seam_xtool,
         ],
         present_rules = after.keys(),
         actual_deps = [str(d) for d in after[apple]["deps"]],
@@ -1755,12 +1373,213 @@ def _registrant_seam_tests(name):
     )
 
     return [
-        name + "_seam_xtool_no_registrant",
-        name + "_seam_xtool_generated_registrant",
         name + "_seam_conflict_fails",
-        name + "_seam_xtool_swift_copts_fails",
         name + "_seam_apple_surface",
     ]
+
+def _version_wiring_test_impl(ctx):
+    env = unittest.begin(ctx)
+    asserts.equals(env, ctx.attr.expected, ctx.attr.actual)
+    return unittest.end(env)
+
+_version_wiring_test = unittest.make(
+    _version_wiring_test_impl,
+    attrs = {
+        "actual": attr.string_dict(mandatory = True),
+        "expected": attr.string_dict(mandatory = True),
+    },
+)
+
+def _version_wiring(app_name, targets):
+    """Which version the app, its Info.plist and the extra targets got."""
+    rules = native.existing_rules()
+    wiring = {
+        "app": str(rules[app_name]["version"]),
+        "info_plist": str(rules["__%s_info_plist_version" % app_name]["version"]),
+    }
+    for t in targets:
+        wiring[t] = rules[t]["kind"] if t in rules else "none"
+        if t.startswith("__") and t in rules:
+            wiring[t + "_private"] = "true" if any([str(v).endswith("//visibility:private") for v in rules[t].get("visibility") or []]) else "false"
+    return wiring
+
+def _version_tests(name):
+    """An explicit `version` wins; a taken `<app>_version` falls back."""
+    apple_bundle_version(
+        name = name + "_explicit_ios_version",
+        build_version = "42",
+        short_version_string = "2.5.0",
+        tags = ["manual"],
+    )
+    explicit_app = name + "_explicit_version_ios_app"
+    flutter_ios_app(
+        name = explicit_app,
+        application = ":" + name + "_fake_release_app",
+        bundle_id = "com.example.explicit.version",
+        version = ":" + name + "_explicit_ios_version",
+        srcs = ["@rules_flutter//flutter/private/runners/ios:AppDelegate.swift"],
+        info_plist = "@rules_flutter//flutter/private/runners/ios:Info.plist",
+        app_icons = [],
+        entitlements = False,
+        tags = ["manual"],
+    )
+    _version_wiring_test(
+        name = name + "_explicit_version_wins",
+        actual = _version_wiring(explicit_app, [explicit_app + "_version"]),
+        expected = {
+            "app": ":" + name + "_explicit_ios_version",
+            "info_plist": ":" + name + "_explicit_ios_version",
+            explicit_app + "_version": "none",
+        },
+    )
+
+    # The package already has `<app>_version`: the app's own is
+    # `__<app>_version`, and a warning names both.
+    taken_app = name + "_taken_version_ios_app"
+    native.filegroup(name = taken_app + "_version", srcs = [], tags = ["manual"])
+    flutter_ios_app(
+        name = taken_app,
+        application = ":" + name + "_fake_release_app",
+        bundle_id = "com.example.taken.version",
+        srcs = ["@rules_flutter//flutter/private/runners/ios:AppDelegate.swift"],
+        info_plist = "@rules_flutter//flutter/private/runners/ios:Info.plist",
+        app_icons = [],
+        entitlements = False,
+        tags = ["manual"],
+    )
+    _version_wiring_test(
+        name = name + "_taken_version_falls_back",
+        actual = _version_wiring(taken_app, [taken_app + "_version", "__%s_version" % taken_app]),
+        expected = {
+            "app": ":__%s_version" % taken_app,
+            "info_plist": ":__%s_version" % taken_app,
+            taken_app + "_version": "filegroup",
+            "__%s_version" % taken_app: "flutter_apple_bundle_version",
+            "__%s_version_private" % taken_app: "true",
+        },
+    )
+    return [name + "_explicit_version_wins", name + "_taken_version_falls_back"]
+
+def _ios_framework_analyzes_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    tut = analysistest.target_under_test(env)
+    asserts.true(env, DefaultInfo in tut)
+    return analysistest.end(env)
+
+_ios_framework_analyzes_test = analysistest.make(
+    _ios_framework_analyzes_test_impl,
+    config_settings = {
+        "//command_line_option:compilation_mode": "opt",
+        "//command_line_option:platforms": str(Label("//flutter/platforms:ios_arm64")),
+    },
+)
+
+def _xcframework_min_os_wiring_test_impl(ctx):
+    env = unittest.begin(ctx)
+    asserts.equals(env, ctx.attr.expected, ctx.attr.actual)
+    return unittest.end(env)
+
+_xcframework_min_os_wiring_test = unittest.make(
+    _xcframework_min_os_wiring_test_impl,
+    attrs = {
+        "actual": attr.string_dict(mandatory = True),
+        "expected": attr.string_dict(mandatory = True),
+    },
+)
+
+def _ios_min_os_comparison_tests(name):
+    """Fixtures and analysis tests for `flutter_ios_app` and `flutter_ios_xcframeworks` minimum OS comparison."""
+    fake_application(
+        name = name + "_min_os_app_set",
+        debug = False,
+        macho_aot = True,
+        minimum_os_version = "16.0",
+        tags = ["manual"],
+    )
+    fake_application(
+        name = name + "_min_os_app_unset",
+        debug = False,
+        macho_aot = True,
+        tags = ["manual"],
+    )
+    common_kwargs = {
+        "srcs": [
+            "@rules_flutter//flutter/private/runners/ios:AppDelegate.swift",
+            "@rules_flutter//flutter/private/runners/ios:SceneDelegate.swift",
+        ],
+        "info_plist": "@rules_flutter//flutter/private/runners/ios:Info.plist",
+        "entitlements": False,
+        "app_icons": [],
+        "engine": ":" + name + "_fake_ios_xcframework",
+        "tags": ["manual"],
+    }
+    cases = {
+        "_min_os_differs": (name + "_min_os_app_set", "15.4"),
+        "_min_os_equal": (name + "_min_os_app_set", "16.0"),
+        "_min_os_bundle_unset": (name + "_min_os_app_set", None),
+        "_min_os_app_unset": (name + "_min_os_app_unset", "15.4"),
+    }
+    tests = []
+    for suffix, (app_target, bundle_min_os) in cases.items():
+        app_name = name + suffix + "_ios_app"
+        kwargs = dict(common_kwargs)
+        if bundle_min_os != None:
+            kwargs["minimum_os_version"] = bundle_min_os
+        flutter_ios_app(
+            name = app_name,
+            application = ":" + app_target,
+            bundle_id = "com.example.minos" + suffix.replace("_", "."),
+            **kwargs
+        )
+        test_name = name + suffix + "_test"
+        _ios_framework_analyzes_test(
+            name = test_name,
+            target_under_test = ":__%s_app_framework" % app_name,
+        )
+        tests.append(test_name)
+
+    xcf_cases = {
+        "_xcf_min_os_unset": (name + "_min_os_app_set", None, "", "15.0"),
+        "_xcf_min_os_equal": (name + "_min_os_app_set", "16.0", "16.0", "16.0"),
+        "_xcf_min_os_differs": (name + "_min_os_app_set", "15.4", "15.4", "15.4"),
+    }
+    for suffix, (app_target, xcf_min_os, expected_fw_min_os, expected_xcf_min_os) in xcf_cases.items():
+        xcf_name = name + suffix
+        xcf_kwargs = {"tags": ["manual"]}
+        if xcf_min_os != None:
+            xcf_kwargs["minimum_os_version"] = xcf_min_os
+        flutter_ios_xcframeworks(
+            name = xcf_name,
+            application = ":" + app_target,
+            **xcf_kwargs
+        )
+        rules = native.existing_rules()
+        actual_wiring = {
+            "xcframework": str(rules[xcf_name]["minimum_os_version"]),
+            "device": str(rules["__%s_device_app_framework" % xcf_name]["minimum_os_version"]),
+            "sim_arm64": str(rules["__%s_sim_arm64_app_framework" % xcf_name]["minimum_os_version"]),
+            "sim_x64": str(rules["__%s_sim_x64_app_framework" % xcf_name]["minimum_os_version"]),
+        }
+        expected_wiring = {
+            "xcframework": expected_xcf_min_os,
+            "device": expected_fw_min_os,
+            "sim_arm64": expected_fw_min_os,
+            "sim_x64": expected_fw_min_os,
+        }
+        wiring_test = name + suffix + "_wiring_test"
+        _xcframework_min_os_wiring_test(
+            name = wiring_test,
+            actual = actual_wiring,
+            expected = expected_wiring,
+        )
+        tests.append(wiring_test)
+        fw_test = name + suffix + "_device_test"
+        _ios_framework_analyzes_test(
+            name = fw_test,
+            target_under_test = ":__%s_device_app_framework" % xcf_name,
+        )
+        tests.append(fw_test)
+    return tests
 
 def ios_test_suite(name):
     """Declares the iOS entitlement and bundling tests.
@@ -1769,11 +1588,364 @@ def ios_test_suite(name):
         name: The test_suite name.
     """
     _resolve_test(name = name + "_resolve")
-    tests = [name + "_resolve"] + _bundling_tests(name) + _registrant_tests(name) + _signing_tests(name) + _registrant_seam_tests(name)
+    tests = (
+        [name + "_resolve"] +
+        _bundling_tests(name) +
+        _version_tests(name) +
+        _registrant_tests(name) +
+        _signing_tests(name) +
+        _registrant_seam_tests(name) +
+        _ios_min_os_comparison_tests(name) +
+        _dsym_tests(name)
+    )
     native.test_suite(
         name = name,
         tests = [":" + t for t in tests],
     )
+
+def _dsym_config(generate_dsym, cpus = "arm64"):
+    return {
+        "//command_line_option:apple_generate_dsym": generate_dsym,
+        "//command_line_option:compilation_mode": "opt",
+        "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:macos_arm64"))],
+        "//command_line_option:ios_multi_cpus": [cpus],
+        "//command_line_option:platforms": str(Label("//flutter/platforms:ios_arm64")),
+        "//command_line_option:xcode_version_config": str(Label("//flutter/tests:ios_test_fake_xcode_config")),
+        str(Label("//flutter:profile")): False,
+    }
+
+def _framework_dsym_off_test_impl(ctx):
+    """Without `--apple_generate_dsym`, no dSYM or extra strip action runs."""
+    env = analysistest.begin(ctx)
+    tut = analysistest.target_under_test(env)
+    actions = analysistest.target_actions(env)
+    mnemonics = [a.mnemonic for a in actions]
+    asserts.false(env, "FlutterIOSAppDsym" in mnemonics, "unexpected dsymutil action when flag is off: %s" % (mnemonics,))
+    asserts.false(env, "FlutterIOSAppStrip" in mnemonics, "unexpected split strip action when flag is off: %s" % (mnemonics,))
+    retag = [a for a in actions if a.mnemonic == "FlutterIOSRetagDylib"]
+    asserts.equals(env, 1, len(retag), "expected one FlutterIOSRetagDylib action")
+    if retag:
+        asserts.true(env, "--strip-symbols" in retag[0].argv, "expected --strip-symbols in single retag pass")
+    asserts.equals(env, [], tut[OutputGroupInfo].dsyms.to_list())
+    asserts.equals(env, [], tut[AppleFrameworkImportInfo].dsym_imports.to_list())
+    asserts.equals(env, [], tut[AppleDsymBundleInfo].transitive_dsyms.to_list())
+    return analysistest.end(env)
+
+def _framework_dsym_on_test_impl(ctx):
+    """With `--apple_generate_dsym`, `dsymutil` runs before stripping and reads `aot_object`."""
+    env = analysistest.begin(ctx)
+    tut = analysistest.target_under_test(env)
+    actions = analysistest.target_actions(env)
+
+    retag = [a for a in actions if a.mnemonic == "FlutterIOSRetagDylib"]
+    dsym = [a for a in actions if a.mnemonic == "FlutterIOSAppDsym"]
+    strip = [a for a in actions if a.mnemonic == "FlutterIOSAppStrip"]
+    asserts.equals(env, 1, len(retag), "expected one FlutterIOSRetagDylib action")
+    asserts.equals(env, 1, len(dsym), "expected one FlutterIOSAppDsym action")
+
+    if ctx.attr.expect_strip:
+        asserts.equals(env, 1, len(strip), "expected one FlutterIOSAppStrip action after dsymutil")
+    else:
+        asserts.equals(env, 0, len(strip), "must not strip when aot_strip is False")
+
+    if retag and dsym:
+        asserts.false(env, "--strip-symbols" in retag[0].argv, "first retag pass must keep symbols for dsymutil")
+        retag_out = retag[0].outputs.to_list()[0]
+        dsym_inputs = dsym[0].inputs.to_list()
+        dsym_out = dsym[0].outputs.to_list()[0]
+        asserts.true(env, retag_out in dsym_inputs, "dsymutil must read unstripped retagged binary")
+        asserts.true(
+            env,
+            any([f.basename.endswith(".o") for f in dsym_inputs]),
+            "dsymutil must depend on aot_object .o file, got %s" % ([f.basename for f in dsym_inputs],),
+        )
+        asserts.equals(env, ["/usr/bin/xcrun", "dsymutil", "-o", dsym_out.path, retag_out.path], dsym[0].argv)
+        asserts.true(env, dsym_out.basename == "App.framework.dSYM", "got %s" % dsym_out.basename)
+        if strip:
+            strip_inputs = strip[0].inputs.to_list()
+            strip_out = strip[0].outputs.to_list()[0]
+            asserts.true(env, retag_out in strip_inputs, "post-strip must read the unstripped binary")
+            asserts.true(env, "--strip-symbols" in strip[0].argv, "post-strip must pass --strip-symbols")
+            asserts.equals(env, "App", strip_out.basename, "shipped App binary must be produced by strip pass")
+            asserts.true(env, retag_out.basename != "App", "unstripped intermediate must not overwrite App")
+
+    asserts.equals(env, ["App.framework.dSYM"], [f.basename for f in tut[OutputGroupInfo].dsyms.to_list()])
+    asserts.equals(env, ["App.framework.dSYM"], [f.basename for f in tut[AppleFrameworkImportInfo].dsym_imports.to_list()])
+    asserts.equals(env, ["App.framework.dSYM"], [f.basename for f in tut[AppleDsymBundleInfo].transitive_dsyms.to_list()])
+    return analysistest.end(env)
+
+def _native_frameworks_dsym_test_impl(ctx):
+    """Checks `flutter_ios_native_frameworks` dSYM generation with flag off vs on."""
+    env = analysistest.begin(ctx)
+    tut = analysistest.target_under_test(env)
+    dsym_actions = [a for a in analysistest.target_actions(env) if a.mnemonic == "FlutterIOSNativeAssetDsym"]
+    dsym_basenames = sorted([f.basename for f in tut[OutputGroupInfo].dsyms.to_list()])
+    bundle_basenames = sorted([f.basename for f in tut[AppleDsymBundleInfo].transitive_dsyms.to_list()])
+    import_basenames = sorted([f.basename for f in tut[AppleFrameworkImportInfo].dsym_imports.to_list()])
+    if ctx.attr.expect_dsym:
+        asserts.equals(env, len(ctx.attr.expected_dsyms), len(dsym_actions), "expected %d native asset dsymutil action(s)" % len(ctx.attr.expected_dsyms))
+        asserts.equals(env, ctx.attr.expected_dsyms, dsym_basenames)
+        asserts.equals(env, ctx.attr.expected_dsyms, bundle_basenames)
+        asserts.equals(env, ctx.attr.expected_dsyms, import_basenames)
+    else:
+        asserts.equals(env, 0, len(dsym_actions), "must not run dsymutil")
+        asserts.equals(env, [], dsym_basenames)
+        asserts.equals(env, [], bundle_basenames)
+        asserts.equals(env, [], import_basenames)
+    return analysistest.end(env)
+
+def _ios_app_dsyms_test_impl(ctx):
+    """Checks `ios_application` exposes Runner, App, Flutter, and dynamic framework dSYMs."""
+    env = analysistest.begin(ctx)
+    tut = analysistest.target_under_test(env)
+    dsym_group = [f.short_path for f in tut[OutputGroupInfo].dsyms.to_list()]
+    bundle_dsyms = [f.basename for f in tut[AppleDsymBundleInfo].transitive_dsyms.to_list()]
+    for needle in ["App.framework.dSYM", "Flutter.framework.dSYM", "DynPlugin.framework.dSYM", "foo.framework.dSYM"]:
+        asserts.true(
+            env,
+            any([needle in p for p in dsym_group]),
+            "missing %s in OutputGroupInfo.dsyms: %s" % (needle, dsym_group),
+        )
+        asserts.true(
+            env,
+            needle in bundle_dsyms,
+            "missing %s in AppleDsymBundleInfo.transitive_dsyms: %s" % (needle, bundle_dsyms),
+        )
+    asserts.true(
+        env,
+        any([p.endswith(".app.dSYM") or ".app.dSYM/" in p for p in dsym_group]),
+        "missing runner .app.dSYM in OutputGroupInfo.dsyms: %s" % (dsym_group,),
+    )
+    return analysistest.end(env)
+
+def _xcarchive_dsyms_test_impl(ctx):
+    """Checks `xcarchive` stages `.dSYM` bundles for Runner, App, Flutter, native & plugin frameworks."""
+    env = analysistest.begin(ctx)
+    archive_actions = [a for a in analysistest.target_actions(env) if a.mnemonic == "XCArchive"]
+    asserts.equals(env, 1, len(archive_actions), "expected one XCArchive action")
+    if archive_actions:
+        inputs = [f.basename for f in archive_actions[0].inputs.to_list()]
+        for needle in ["App.framework.dSYM", "Flutter.framework.dSYM", "DynPlugin.framework.dSYM", "foo.framework.dSYM"]:
+            asserts.true(
+                env,
+                needle in inputs,
+                "missing %s in XCArchive inputs: %s" % (needle, inputs),
+            )
+        asserts.true(
+            env,
+            any([b.endswith(".app.dSYM") for b in inputs]),
+            "missing runner .app.dSYM in XCArchive inputs: %s" % (inputs,),
+        )
+    return analysistest.end(env)
+
+_framework_dsym_off_test = analysistest.make(
+    _framework_dsym_off_test_impl,
+    config_settings = _dsym_config(False),
+)
+_framework_dsym_on_test = analysistest.make(
+    _framework_dsym_on_test_impl,
+    attrs = {"expect_strip": attr.bool(mandatory = True)},
+    config_settings = _dsym_config(True),
+)
+_native_frameworks_dsym_test = analysistest.make(
+    _native_frameworks_dsym_test_impl,
+    attrs = {
+        "expect_dsym": attr.bool(mandatory = True),
+        "expected_dsyms": attr.string_list(default = ["foo.framework.dSYM"]),
+    },
+    config_settings = _dsym_config(True),
+)
+_native_frameworks_dsym_off_test = analysistest.make(
+    _native_frameworks_dsym_test_impl,
+    attrs = {
+        "expect_dsym": attr.bool(mandatory = True),
+        "expected_dsyms": attr.string_list(default = []),
+    },
+    config_settings = _dsym_config(False),
+)
+_ios_app_dsyms_test = analysistest.make(
+    _ios_app_dsyms_test_impl,
+    config_settings = _dsym_config(True),
+)
+_xcarchive_dsyms_test = analysistest.make(
+    _xcarchive_dsyms_test_impl,
+    config_settings = _dsym_config(True),
+)
+_xcarchive_adhoc_signing_test = analysistest.make(
+    _xcarchive_dsyms_test_impl,
+    config_settings = _dsym_config(True) | {
+        str(Label("@rules_apple//apple/build_settings:signing_certificate_name")): "-",
+    },
+)
+
+def _dsym_tests(name):
+    """Declares iOS dSYM action-wiring, native framework, and `.xcarchive` tests."""
+    write_file(
+        name = name + "_dsym_dyn_plugin_m",
+        out = name + "_dsym_dyn_plugin.m",
+        content = [
+            "#import <Foundation/Foundation.h>",
+            "@interface DynPluginMarker : NSObject @end",
+            "@implementation DynPluginMarker @end",
+            "",
+        ],
+        tags = ["manual"],
+    )
+    objc_library(
+        name = name + "_dsym_dyn_plugin_objc",
+        srcs = [":" + name + "_dsym_dyn_plugin_m"],
+        tags = ["manual"],
+    )
+    ios_framework(
+        name = name + "_dsym_dyn_plugin",
+        bundle_id = "com.example.dynplugin",
+        bundle_name = "DynPlugin",
+        families = ["iphone"],
+        infoplists = ["@rules_flutter//flutter/private/runners/ios:Info.plist"],
+        minimum_os_version = "15.0",
+        tags = ["manual"],
+        deps = [":" + name + "_dsym_dyn_plugin_objc"],
+    )
+    fake_application(
+        name = name + "_dsym_fake_stripped_app",
+        aot_object = True,
+        aot_strip = True,
+        debug = False,
+        macho_aot = True,
+        native_libs = ["libfoo.dylib"],
+        tags = ["manual"],
+    )
+    fake_application(
+        name = name + "_dsym_fake_unstripped_app",
+        aot_object = True,
+        aot_strip = False,
+        debug = False,
+        macho_aot = True,
+        tags = ["manual"],
+    )
+    flutter_ios_framework(
+        name = name + "_dsym_stripped_framework",
+        application = ":" + name + "_dsym_fake_stripped_app",
+        minimum_os_version = "15.0",
+        tags = ["manual"],
+    )
+    flutter_ios_framework(
+        name = name + "_dsym_unstripped_framework",
+        application = ":" + name + "_dsym_fake_unstripped_app",
+        minimum_os_version = "15.0",
+        tags = ["manual"],
+    )
+    flutter_ios_native_frameworks(
+        name = name + "_dsym_native_frameworks",
+        application = ":" + name + "_dsym_fake_stripped_app",
+        minimum_os_version = "15.0",
+        tags = ["manual"],
+    )
+    fake_application(
+        name = name + "_dsym_fake_allow_non_macho_app",
+        aot_object = True,
+        aot_strip = True,
+        debug = False,
+        macho_aot = True,
+        native_libs = ["libfoo.dylib", "libbar.dylib"],
+        tags = ["manual"],
+    )
+    flutter_ios_framework(
+        name = name + "_dsym_allow_non_macho_framework",
+        allow_non_macho = ["App"],
+        application = ":" + name + "_dsym_fake_stripped_app",
+        minimum_os_version = "15.0",
+        tags = ["manual"],
+    )
+    flutter_ios_native_frameworks(
+        name = name + "_dsym_allow_non_macho_native_frameworks",
+        allow_non_macho = ["foo"],
+        application = ":" + name + "_dsym_fake_allow_non_macho_app",
+        minimum_os_version = "15.0",
+        tags = ["manual"],
+    )
+
+    dsym_app = name + "_dsym_app"
+    flutter_ios_app(
+        name = dsym_app,
+        application = ":" + name + "_dsym_fake_stripped_app",
+        bundle_id = "com.example.dsym.ios",
+        srcs = [
+            "@rules_flutter//flutter/private/runners/ios:AppDelegate.swift",
+            "@rules_flutter//flutter/private/runners/ios:SceneDelegate.swift",
+        ],
+        info_plist = "@rules_flutter//flutter/private/runners/ios:Info.plist",
+        minimum_os_version = "15.0",
+        provisioning_profile = ":" + name + "_fake_profile",
+        entitlements = False,
+        app_icons = [],
+        additional_deps = [":" + name + "_dsym_dyn_plugin"],
+        tags = ["manual"],
+    )
+    xcarchive(
+        name = name + "_dsym_xcarchive",
+        bundle = ":" + dsym_app,
+        tags = ["manual"],
+    )
+
+    _framework_dsym_off_test(
+        name = name + "_framework_dsym_off",
+        target_under_test = ":" + name + "_dsym_stripped_framework",
+    )
+    _framework_dsym_on_test(
+        name = name + "_framework_dsym_on_stripped",
+        target_under_test = ":" + name + "_dsym_stripped_framework",
+        expect_strip = True,
+    )
+    _framework_dsym_on_test(
+        name = name + "_framework_dsym_on_unstripped",
+        target_under_test = ":" + name + "_dsym_unstripped_framework",
+        expect_strip = False,
+    )
+    _native_frameworks_dsym_off_test(
+        name = name + "_native_frameworks_dsym_off",
+        target_under_test = ":" + name + "_dsym_native_frameworks",
+        expect_dsym = False,
+    )
+    _native_frameworks_dsym_test(
+        name = name + "_native_frameworks_dsym_on",
+        target_under_test = ":" + name + "_dsym_native_frameworks",
+        expect_dsym = True,
+    )
+    _ios_app_dsyms_test(
+        name = name + "_app_dsyms",
+        target_under_test = ":" + dsym_app,
+    )
+    _xcarchive_dsyms_test(
+        name = name + "_xcarchive_dsyms",
+        target_under_test = ":" + name + "_dsym_xcarchive",
+    )
+    _xcarchive_adhoc_signing_test(
+        name = name + "_xcarchive_adhoc_signing",
+        target_under_test = ":" + name + "_dsym_xcarchive",
+    )
+    _framework_dsym_off_test(
+        name = name + "_framework_dsym_allow_non_macho_skips_dsymutil",
+        target_under_test = ":" + name + "_dsym_allow_non_macho_framework",
+    )
+    _native_frameworks_dsym_test(
+        name = name + "_native_frameworks_dsym_allow_non_macho_skips_match",
+        target_under_test = ":" + name + "_dsym_allow_non_macho_native_frameworks",
+        expect_dsym = True,
+        expected_dsyms = ["bar.framework.dSYM"],
+    )
+    return [
+        name + "_framework_dsym_off",
+        name + "_framework_dsym_on_stripped",
+        name + "_framework_dsym_on_unstripped",
+        name + "_native_frameworks_dsym_off",
+        name + "_native_frameworks_dsym_on",
+        name + "_app_dsyms",
+        name + "_xcarchive_dsyms",
+        name + "_xcarchive_adhoc_signing",
+        name + "_framework_dsym_allow_non_macho_skips_dsymutil",
+        name + "_native_frameworks_dsym_allow_non_macho_skips_match",
+    ]
 
 def _ios_registrant_swift_groups_test_impl(ctx):
     env = analysistest.begin(ctx)

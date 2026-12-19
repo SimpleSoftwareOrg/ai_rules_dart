@@ -85,7 +85,7 @@ setup() { # <VAR=value...>: runs `setup` for a push to main with those changes; 
 # The job's real shape on the Mac: a dispatch by the watcher, its input `mac` naming the parent run (77, attempt 1).
 mac_job() { setup GITHUB_EVENT_NAME=workflow_dispatch MAC_PARENT=77-1 "$@"; }
 warm() { # [lane]: main's kept trees, or the other lane's
-  has "$tmp/env" "^E2E_KEEP_ROOT=$kept/${1:-main}/e2e$" && has "$tmp/env" "MAC_WARM_SERVERS=$RUNNER_TEMP/" && has "$tmp/path" mac_warm_bin
+  has "$tmp/env" "^E2E_KEEP_ROOT=$kept/${1:-main}/e2e$" && has "$tmp/env" "^MAC_WARM_FLUTTER_ROOT=$kept/${1:-main}/flutter$" && has "$tmp/env" "MAC_WARM_SERVERS=$RUNNER_TEMP/" && has "$tmp/path" mac_warm_bin
 }
 cold() { [ ! -s "$tmp/env" ] && [ ! -s "$tmp/path" ]; }
 
@@ -208,6 +208,112 @@ check "  with a warning" has "$tmp/out" "29 GB free, under 30"
 check "  and both lanes go" test ! -e "$kept/main/e2e/ws1" -a ! -e "$kept/branches/e2e/ws1"
 check "30 GB free is warm" setup "${v[@]}" MAC_WARM_FREE_GB=30
 check "  warm" warm
+
+# Main's own output base: a warm job of a push to main builds in main/bazel instead of ~/.bazel; nothing else does.
+rc="$HOME/.bazelrc"
+ob_line="^startup --output_base=$kept/main/bazel$"
+last_base() { [ "$(sed -n 's/^startup --output_base=//p' "$rc" | tail -1)" = "$1" ]; }
+rc_setup() { printf 'startup --output_base=%s\n' "$HOME/.bazel" >"$rc"; : >"$RUNNER_TEMP/mac-warm-servers.tsv"; setup "$@"; }
+check "main's push" rc_setup "${v[@]}"
+check "  builds in main/bazel" has "$rc" "$ob_line"
+check "  the last output base in ~/.bazelrc wins" last_base "$kept/main/bazel"
+check "  main/bazel is there" test -d "$kept/main/bazel"
+check "  its server is stopped at the end" has "$RUNNER_TEMP/mac-warm-servers.tsv" "^$tmp/ws/rules_flutter	$kept/main/bazel$"
+echo kept >"$kept/main/bazel/sentinel"
+: >"$REFRESHED"
+check "main's push again" rc_setup "${v[@]}"
+check "  keeps main/bazel" test -f "$kept/main/bazel/sentinel"
+check "  and refreshes its Xcode configuration" has "$REFRESHED" "$kept/main/bazel"
+for case_ in "a branch's push:GITHUB_REF=refs/heads/ci/x" "a schedule:GITHUB_EVENT_NAME=schedule" \
+  "a dispatch by hand:GITHUB_EVENT_NAME=workflow_dispatch" "the Mac's job of a branch push:MAC_PARENT=77-1" \
+  "MAC_WARM=off on main's push:MAC_WARM=off"; do
+  [ "${case_#*:}" != MAC_PARENT=77-1 ] || parent push ci/x
+  extra=(); [ "${case_#*:}" != MAC_PARENT=77-1 ] || extra=(GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/ci/x)
+  mkdir -p "$kept/main/bazel"; echo kept >"$kept/main/bazel/sentinel"
+  check "${case_%%:*}" rc_setup "${v[@]}" "${case_#*:}" ${extra[@]+"${extra[@]}"}
+  check "  keeps ~/.bazel" last_base "$HOME/.bazel"
+  check "  records no server of main/bazel" not has "$RUNNER_TEMP/mac-warm-servers.tsv" "main/bazel"
+  if [ "${case_#*:}" = MAC_WARM=off ]; then
+    check "  and the kept trees go (the switch)" test ! -e "$kept/main/bazel"
+  else
+    check "  and leaves main/bazel as it was" test -f "$kept/main/bazel/sentinel"
+  fi
+done
+mkdir -p "$kept/main/bazel"; echo kept >"$kept/main/bazel/sentinel"
+check "main's push after the switch is off again" rc_setup "${v[@]}"
+check "another simulator runtime build" rc_setup "${v[@]/#RUNTIME_BUILD=24A2/RUNTIME_BUILD=24A3}"
+check "  resets main/bazel too" test ! -e "$kept/main/bazel/sentinel"
+mkdir -p "$kept/main/bazel"; echo kept >"$kept/main/bazel/sentinel"
+check "main/bazel counts under the cap" rc_setup "${v[@]/#RUNTIME_BUILD=24A2/RUNTIME_BUILD=24A3}" MAC_WARM_MAX_GB=0
+check "  and goes with the rest" test ! -e "$kept/main/bazel/sentinel"
+mkdir -p "$kept/main/bazel"; echo kept >"$kept/main/bazel/sentinel"
+check "under 30 GB free" rc_setup "${v[@]/#RUNTIME_BUILD=24A2/RUNTIME_BUILD=24A3}" MAC_WARM_FREE_GB=29
+check "  keeps ~/.bazel" last_base "$HOME/.bazel"
+check "  and main/bazel goes" test ! -e "$kept/main/bazel"
+rm -f "$rc"
+v=(RUNTIME_BUILD=24A3 MACOS_BUILD=26A2)
+
+# The caps, in KB here (MAC_WARM_GB_KB=1): main/bazel has its own, and a warning comes from 80% of either.
+kb=(MAC_WARM_GB_KB=1)
+fill() { mkdir -p "$1"; dd if=/dev/zero of="$1/fill" bs=1024 count="$2" 2>/dev/null; } # <dir> <KB>
+check "main's push" rc_setup "${v[@]}"
+fill "$kept/main/bazel" 200
+fill "$kept/main/e2e/ws1/ob" 100
+fill "$kept/main/flutter/3.50.1" 50
+check "main/bazel within its cap" rc_setup "${v[@]}" "${kb[@]}" MAC_WARM_BAZEL_MAX_GB=1000 MAC_WARM_MAX_GB=100000
+check "  no warning" not has "$tmp/out" "::warning"
+check "  kept" test -f "$kept/main/bazel/fill"
+check "  kept flutter cache" test -f "$kept/main/flutter/3.50.1/fill"
+check "main/bazel over 80% of its cap" rc_setup "${v[@]}" "${kb[@]}" MAC_WARM_BAZEL_MAX_GB=240 MAC_WARM_MAX_GB=100000
+check "  warns" has "$tmp/out" "::warning title=Warm tree::main's output base (main/bazel) at .* over 80% of its 240 GB cap"
+check "  and keeps it" test -f "$kept/main/bazel/fill"
+check "main/bazel over its cap" rc_setup "${v[@]}" "${kb[@]}" MAC_WARM_BAZEL_MAX_GB=150 MAC_WARM_MAX_GB=100000
+check "  says so" has "$tmp/out" "main's output base (main/bazel) (.* MB) over 150 GB: starting from nothing"
+check "  only main/bazel goes" test ! -e "$kept/main/bazel/fill"
+check "  the e2e trees stay" test -f "$kept/main/e2e/ws1/ob/fill"
+check "  the flutter cache stays" test -f "$kept/main/flutter/3.50.1/fill"
+check "  and main's legs still build in main/bazel" last_base "$kept/main/bazel"
+fill "$kept/main/bazel" 200
+check "all kept trees over 80% of the cap" rc_setup "${v[@]}" "${kb[@]}" MAC_WARM_BAZEL_MAX_GB=100000 MAC_WARM_MAX_GB=420
+check "  warn" has "$tmp/out" "::warning title=Warm tree::the kept trees at .* over 80% of its 420 GB cap"
+check "  and stay" test -f "$kept/main/e2e/ws1/ob/fill"
+check "all kept trees over the cap" rc_setup "${v[@]}" "${kb[@]}" MAC_WARM_BAZEL_MAX_GB=100000 MAC_WARM_MAX_GB=300
+check "  all go" test ! -e "$kept/main/e2e/ws1/ob/fill" -a ! -e "$kept/main/bazel/fill" -a ! -e "$kept/main/flutter/3.50.1/fill"
+
+# The caps are whole numbers of GB; anything else is the default, with a warning, and is never evaluated.
+fill "$kept/main/bazel" 200
+fill "$kept/main/e2e/ws1/ob" 100
+check "MAC_WARM_BAZEL_MAX_GB that is no number" rc_setup "${v[@]}" "${kb[@]}" MAC_WARM_BAZEL_MAX_GB=1e3 MAC_WARM_MAX_GB=100000
+check "  warns" has "$tmp/out" "MAC_WARM_BAZEL_MAX_GB=1e3 is no whole number of GB: using 30"
+check "  takes 30 (here KB): main/bazel goes" test ! -e "$kept/main/bazel/fill"
+check "  the e2e trees stay" test -f "$kept/main/e2e/ws1/ob/fill"
+check "MAC_WARM_MAX_GB that is no number" rc_setup "${v[@]}" MAC_WARM_MAX_GB='40 GB'
+check "  warns" has "$tmp/out" "MAC_WARM_MAX_GB=40 GB is no whole number of GB: using 40"
+check "  and keeps the trees under 40 GB" test -f "$kept/main/e2e/ws1/ob/fill"
+check "a cap with a command in it" rc_setup "${v[@]}" MAC_WARM_MAX_GB="a[\$(touch $tmp/pwned)]" MAC_WARM_BAZEL_MAX_GB="x[\$(touch $tmp/pwned)]"
+check "  runs nothing" test ! -e "$tmp/pwned"
+check "a cap with a leading zero (not octal)" rc_setup "${v[@]}" MAC_WARM_MAX_GB=08
+check "  is that number" not has "$tmp/out" "no whole number"
+check "  and the job is warm" last_base "$kept/main/bazel"
+check "MAC_WARM_MIN_FREE_GB that is no number" rc_setup "${v[@]}" MAC_WARM_MIN_FREE_GB=lots MAC_WARM_FREE_GB=29
+check "  takes 30: the job is cold" not last_base "$kept/main/bazel"
+check "  says why" has "$tmp/out" "MAC_WARM_MIN_FREE_GB=lots is no whole number"
+check "main's push after the cold one" rc_setup "${v[@]}"
+fill "$kept/main/bazel" 200
+fill "$kept/main/e2e/ws1/ob" 100
+rest=$(($(du -sk "$kept" | cut -f1) - $(du -sk "$kept/main/bazel" | cut -f1)))
+check "main/bazel over its cap, the rest under the total" rc_setup "${v[@]}" "${kb[@]}" MAC_WARM_BAZEL_MAX_GB=150 MAC_WARM_MAX_GB=$((rest + 100))
+check "  counts the rest without the main/bazel that went" test -f "$kept/main/e2e/ws1/ob/fill"
+# Every byte measured once: du never sums the whole runner folder, and main/bazel once.
+check "main's push" rc_setup "${v[@]}"
+fill "$kept/main/bazel" 10
+mkdir -p "$tmp/dufake"
+printf '#!/bin/sh\necho "$*" >>"%s"\nexec /usr/bin/du "$@"\n' "$tmp/du-calls" >"$tmp/dufake/du"
+chmod +x "$tmp/dufake/du"
+: >"$tmp/du-calls"
+check "setup with main/bazel" rc_setup "${v[@]}" PATH="$tmp/dufake:$PATH"
+check "  measures main/bazel once" test "$(grep -c "main/bazel" "$tmp/du-calls")" = 1
+check "  and never the whole runner folder" not has "$tmp/du-calls" "-sk $kept$"
 
 # The switch: MAC_WARM=off is cold for every run, and the kept trees go.
 mkdir -p "$kept/main/e2e/ws1/ob" "$kept/branches/e2e/ws1/ob"
@@ -349,6 +455,60 @@ FAKE
 else
   echo "mac_warm_test: no PlistBuddy (not macOS), the install checks are skipped"
 fi
+
+# Stock Flutter step in flutter-full.yaml: reuses MAC_WARM_FLUTTER_ROOT when warm & ready, populates it once,
+# and falls back to $RUNNER_TEMP/flutter when cold/hosted (MAC_WARM_FLUTTER_ROOT unset).
+stock_step="$tmp/stock_step.sh"
+awk '
+  /^      - name: Stock Flutter / { on=1; next }
+  on && /^        run: \|$/ { r=1; next }
+  r && /^      - / { exit }
+  r { sub(/^          /, ""); print }
+' "$checkout/.github/workflows/flutter-full.yaml" >"$stock_step"
+check "Stock Flutter step extracted from flutter-full.yaml" test -s "$stock_step"
+cat >"$tmp/fake/git" <<'FAKE'
+#!/usr/bin/env bash
+echo "git $*" >>"$FLUTTER_CALLS"
+if [ "$1" = clone ]; then
+  dest="${@: -1}"
+  mkdir -p "$dest/bin"
+  cat >"$dest/bin/flutter" <<'FLUTTER'
+#!/usr/bin/env bash
+echo "flutter $*" >>"$FLUTTER_CALLS"
+FLUTTER
+  chmod +x "$dest/bin/flutter"
+fi
+FAKE
+chmod +x "$tmp/fake/git"
+export FLUTTER_CALLS="$tmp/flutter-calls"
+run_stock() {
+  local rt="$tmp/stock-rt"
+  rm -rf "$rt" && mkdir -p "$rt"
+  : >"$tmp/stock-env"
+  : >"$tmp/stock-path"
+  : >"$FLUTTER_CALLS"
+  env PATH="$tmp/fake:$PATH" RUNNER_TEMP="$rt" GITHUB_ENV="$tmp/stock-env" GITHUB_PATH="$tmp/stock-path" \
+    FLUTTER_VER="$1" "${@:2}" bash -e "$stock_step" >"$tmp/stock-out" 2>&1
+}
+warm_flutter="$tmp/warm-flutter"
+check "warm Stock Flutter cold miss populates cache" run_stock 3.50.1 MAC_WARM_FLUTTER_ROOT="$warm_flutter"
+check "  cloned once" test "$(grep -c '^git clone ' "$FLUTTER_CALLS")" = 1
+check "  precached once" test "$(grep -c '^flutter precache --ios$' "$FLUTTER_CALLS")" = 1
+check "  wrote ready marker" test "$(cat "$warm_flutter/3.50.1.ready")" = 3.50.1
+check "  exported cached bin on PATH" has "$tmp/stock-path" "^$warm_flutter/3.50.1/bin$"
+check "  exported FLUTTER_VERSION" has "$tmp/stock-env" "^FLUTTER_VERSION=3.50.1$"
+check "warm Stock Flutter hit reuses cache" run_stock 3.50.1 MAC_WARM_FLUTTER_ROOT="$warm_flutter"
+check "  did not re-clone" test "$(grep -c '^git clone ' "$FLUTTER_CALLS")" = 0
+check "  did not re-precache" test "$(grep -c '^flutter precache --ios$' "$FLUTTER_CALLS")" = 0
+check "  still exported cached bin on PATH" has "$tmp/stock-path" "^$warm_flutter/3.50.1/bin$"
+rm -f "$warm_flutter/3.50.1.ready"
+check "warm Stock Flutter missing marker re-populates cleanly" run_stock 3.50.1 MAC_WARM_FLUTTER_ROOT="$warm_flutter"
+check "  cloned after missing marker" test "$(grep -c '^git clone ' "$FLUTTER_CALLS")" = 1
+check "  wrote ready marker again" test "$(cat "$warm_flutter/3.50.1.ready")" = 3.50.1
+check "cold/hosted Stock Flutter ignores warm cache" run_stock 3.47.7 MAC_WARM_FLUTTER_ROOT=""
+check "  clones into RUNNER_TEMP/flutter" has "$FLUTTER_CALLS" "$tmp/stock-rt/flutter$"
+check "  precaches once" test "$(grep -c '^flutter precache --ios$' "$FLUTTER_CALLS")" = 1
+check "  exported RUNNER_TEMP/flutter/bin on PATH" has "$tmp/stock-path" "^$tmp/stock-rt/flutter/bin$"
 
 echo "mac_warm_test: $passed passed, $failed failed"
 [ "$failed" = 0 ]

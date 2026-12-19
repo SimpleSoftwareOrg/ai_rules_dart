@@ -18,6 +18,65 @@ void main() {
   _fails('no_brda', expect, <String>['branch data']);
   _fails('absolute_sf', expect, <String>['workspace-relative SF']);
   _wrongLines(expect);
+  _absentChecks();
+}
+
+void _absentChecks() {
+  final LcovExpectation presentLine = LcovExpectation.parse(<String>[
+    '--file=lib/coverage_fixture.dart',
+    '--absent-line=12',
+  ]);
+  _fails('complete', presentLine, <String>['absent line']);
+
+  final LcovExpectation presentBranch = LcovExpectation.parse(<String>[
+    '--file=lib/coverage_fixture.dart',
+    '--absent-line=11',
+  ]);
+  _fails('complete', presentBranch, <String>['absent branch']);
+
+  final LcovExpectation presentFunc = LcovExpectation.parse(<String>[
+    '--file=lib/coverage_fixture.dart',
+    '--absent-function=neverCalledFixtureFunction',
+  ]);
+  _fails('complete', presentFunc, <String>['absent function']);
+
+  final LcovExpectation presentFile = LcovExpectation.parse(<String>[
+    '--file=lib/coverage_fixture.dart',
+    '--absent-file=lib/coverage_fixture.dart',
+  ]);
+  _fails('complete', presentFile, <String>['absent file']);
+
+  final LcovExpectation nonEmptyIgnoredFile = LcovExpectation.parse(<String>[
+    '--file=lib/coverage_fixture.dart',
+    '--ignored-file=lib/coverage_fixture.dart',
+  ]);
+  _fails('complete', nonEmptyIgnoredFile, <String>['ignored file']);
+
+  final LcovExpectation baselineOnlyIgnoredFile = LcovExpectation.parse(
+    <String>[
+      '--file=lib/coverage_fixture.dart',
+      '--ignored-file=lib/baseline_only.dart',
+    ],
+  );
+  final List<String> baselineFailures = checkLcov(
+    '${_read('complete')}\n'
+    'SF:lib/baseline_only.dart\nFNF:0\nFNH:0\nLH:0\nLF:0\nend_of_record\n',
+    baselineOnlyIgnoredFile,
+  );
+  if (baselineFailures.isNotEmpty) {
+    throw StateError(
+      'baseline-only ignored file should pass, failed: $baselineFailures',
+    );
+  }
+
+  final LcovExpectation absentAll = LcovExpectation.parse(<String>[
+    '--file=lib/coverage_fixture.dart',
+    '--absent-line=99',
+    '--absent-function=noSuchFn',
+    '--absent-file=lib/ignored_generated.dart',
+    '--ignored-file=lib/ignored_file.dart',
+  ]);
+  _passes('complete', absentAll);
 }
 
 String _read(String name) => File('testdata/$name.info').readAsStringSync();

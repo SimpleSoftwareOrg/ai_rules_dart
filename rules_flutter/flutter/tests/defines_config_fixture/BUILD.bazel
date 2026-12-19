@@ -3,7 +3,7 @@ load("//flutter/tests:defines_config_test.bzl", "native_probe")
 
 # Its own Bazel package: a Dart package derives its `lib_root` from
 # `ctx.label.package`, so it cannot share the suite's.
-package(default_visibility = ["//flutter/tests:__pkg__"])
+package(default_visibility = ["//flutter/tests:__subpackages__"])
 
 # A plugin with Dart sources (compiled as a module under each environment) and
 # a native dependency (which must keep one configuration).
@@ -32,4 +32,9 @@ dart_defines(
     name = "defines_b",
     tags = ["manual"],
     values = ["DEFINES_CONFIG=file"],
+)
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
 )

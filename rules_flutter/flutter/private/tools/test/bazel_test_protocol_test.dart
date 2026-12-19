@@ -737,4 +737,80 @@ void main() {
       );
     });
   });
+
+  group('TestSelection.suiteHasTests & selectSuiteTests', () {
+    final emptySuite = <String, dynamic>{
+      'type': 'group',
+      'name': '',
+      'entries': <Object?>[
+        <String, Object?>{
+          'type': 'group',
+          'name': 'nested empty',
+          'entries': <Object?>[],
+        },
+      ],
+    };
+
+    final singleSuite = <String, dynamic>{
+      'type': 'group',
+      'name': '',
+      'entries': <Object?>[
+        <String, Object?>{
+          'type': 'test',
+          'name': 'alpha',
+          'channel': 2,
+          'metadata': <String, Object?>{'skip': false},
+        },
+      ],
+    };
+
+    test('suiteHasTests distinguishes empty and non-empty suites', () {
+      expect(TestSelection.suiteHasTests(emptySuite), isFalse);
+      expect(TestSelection.suiteHasTests(singleSuite), isTrue);
+    });
+
+    test('reports zero-test suite as error even when filtered or sharded', () {
+      for (final selection in [
+        TestSelection(),
+        TestSelection.fromEnvironment({'TESTBRIDGE_TEST_ONLY': 'alpha'}),
+        TestSelection.fromEnvironment({
+          'TEST_TOTAL_SHARDS': '2',
+          'TEST_SHARD_INDEX': '0',
+        }),
+      ]) {
+        final errors = <String>[];
+        var emptyMarked = false;
+        final Map<String, dynamic>? selected = selectSuiteTests(
+          selection: selection,
+          root: emptySuite,
+          runnerName: 'flutter_test',
+          onError: errors.add,
+          onEmptySelection: () => emptyMarked = true,
+        );
+        expect(selected, isNull);
+        expect(emptyMarked, isFalse);
+        expect(errors, [contains('zero tests')]);
+      }
+    });
+
+    test('marks empty selection when non-empty suite is narrowed to empty', () {
+      final errors = <String>[];
+      final logs = <String>[];
+      var emptyMarked = false;
+      final Map<String, dynamic>? selected = selectSuiteTests(
+        selection: TestSelection.fromEnvironment({
+          'TESTBRIDGE_TEST_ONLY': 'does_not_match',
+        }),
+        root: singleSuite,
+        runnerName: 'flutter_test',
+        onError: errors.add,
+        onEmptySelection: () => emptyMarked = true,
+        log: logs.add,
+      );
+      expect(selected, isNull);
+      expect(errors, isEmpty);
+      expect(emptyMarked, isTrue);
+      expect(logs, hasLength(1));
+    });
+  });
 }

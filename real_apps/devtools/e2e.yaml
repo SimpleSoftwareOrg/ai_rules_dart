@@ -1,0 +1,11 @@
+schema: mivr-e2e-spec/1
+# DevTools, from the release archives (real_apps/README.md): the release web app, the check of its
+# bundle, and widget and package tests. Linux only.
+commands:
+  - name: release web app, checked
+    os: [linux]
+    run: bazel build //packages/devtools_app:app //packages/devtools_app:app_check
+  - name: widget and package tests
+    os: [linux]
+    run: bazel test //packages/devtools_app/... //packages/devtools_app_shared/... --test_output=errors
+    min_tests_executed: 18

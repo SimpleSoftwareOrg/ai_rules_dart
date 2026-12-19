@@ -1,0 +1,2 @@
+# One repository per package (pub.package): the directive set empty.
+# gazelle:dart_pub_deps_repo

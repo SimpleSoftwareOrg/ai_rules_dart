@@ -19,6 +19,10 @@ be newer than its baseline in `.github/release.json` (`v0.28.3`, `v0.30.2`), whi
 before the modules moved here; after that the module's own tags count. A tag whose release the gate refused stays
 used: `rules_dart-v0.29.1` is the next number, never `v0.29.0` again.
 
+From 1.0.0 the number follows [docs/API-STABILITY.md](docs/API-STABILITY.md): a release with a breaking change is a
+major release, and a deprecated name is removed only in one. The notes of every release end with a link to that page
+(the `footer` of each module's `cliff.toml`), and `docs/public-api.md` between two tags shows what the API gained or lost.
+
 ## Off until the owner turns it on
 
 Every job that tags, releases or publishes runs only when the repository variable `RELEASES_ENABLED` is `true`
@@ -319,6 +323,65 @@ one of Full that are green:
     failures in a row it stops until its issue is closed.
 - The tag job and the gate do not look at macOS or Windows: reading those jobs is a person's step.
 
+## Release candidate
+
+Before a major release (1.0.0 first), one candidate is made and proven on real apps: a pushed release tag can never be
+moved or deleted, so the proof comes first. No store account, iPhone or registry is needed. An agent does every step not
+marked "person"; the steps and the results go into the release's issue (#757 for 1.0.0), each result with its date.
+
+1. **Choose the commit.** Every other issue of the milestone is closed, and CI, Full and their nightlies are green on
+   it. From here on only fixes for the candidate are merged (person: the owner names the day). Person: the owner turns
+   the automatic releases off, `gh variable set AUTO_RELEASE_ENABLED --body false`.
+2. **Make both archives** from that commit, as in "Rehearse" below, with tags `rules_dart-v1.0.0` and
+   `rules_flutter-v1.0.0` that exist only in a scratch clone and are never pushed. In the clone, the floor of
+   `rules_flutter` on `ai_rules_dart` is first raised to 1.0.0 (`floor set 1.0.0`, as step 7 below). Write down the
+   commit and the SHA-256 of both archives.
+3. **Real apps.** Run the real-app gate (`real-apps.yaml`) on the commit, which makes its archives with `--commit`, for
+   Wonderous, Zulip and DevTools, with no known failure in their `real_apps/<app>/app.yaml` but those of the limits
+   the release accepts (below). On iOS these apps use mixed mode (`swiftpm_model` + `apple_model.pin` for Wonderous)
+   and CocoaPods (`apple_model.pin` for Zulip). Compare the gate's archives with those of step 2.
+4. **Start the apps.** The gate's build jobs start Wonderous and Zulip after their build and check the first screen
+   ([real_apps/README.md](real_apps/README.md), "Starting the apps"): the release APK in an Android emulator, and a debug
+   build in the iOS simulator. Look at the pictures in the `real-apps-launch-*` artifacts. The apps are other people's
+   code: they run on GitHub-hosted runners only, never on our own machines. **What the iOS launch does not prove:** the
+   simulator runs debug builds only, so it runs the app's Dart in the JIT VM, not the AOT code of a release build, and an
+   app that is not signed. A release build's AOT snapshot and its signing are proven by no step here: the unsigned iOS
+   release build of step 3 only builds, and running a signed release app needs a device (#430, Backlog).
+5. **When something fails,** open an issue for it. After the fix, start again at step 1. Repeat step 4 only when the
+   fix changes what goes into the apps. When an issue is moved out of the milestone to make room for a fault, take it
+   out of the candidate issue's dependencies and name the limit in the docs and the release notes: its known failures
+   are then accepted (`--accept`, below), and no other.
+
+**Limits accepted for 1.0.0** (decided in #757): Zulip's builds stop at two issues that are not in 1.0.0, and its
+`app.yaml` keeps their known failures. #667 (milestone 1.6.0): the build hook of `sodium` runs `./configure` and `make`,
+which a hook's action does not have, so Zulip's Android and iOS simulator builds fail. #430 (Backlog): build hooks do
+not run for an iOS device, so its unsigned iOS release build fails. Both are named in the limits of the
+`rules_flutter` README ("Packages with build hooks") and in the release notes of 1.0.0.
+
+Steps 2 and 3 are one command, run from an up-to-date checkout (the notes start at the newest release tag it has) with
+an authenticated `gh`:
+
+```sh
+bash .github/scripts/release_candidate.sh --commit=<sha> --out=<empty dir> --accept=667,430   # 1.0.0
+# --step=archives or --step=apps runs one of them
+```
+
+It writes the archives, their docs archives and notes to `<dir>/archives/`, and to `<dir>/candidate.txt` the dates,
+the commit, the floor commit, the size and SHA-256 of each archive, the gate's run, each app and host with its result,
+and the SHA-256 of the gate's archives. It refuses a checkout with changes of its own and a commit that is not on
+`origin/main`, and it pushes nothing: the tags and the floor commit stay in its scratch clone. It fails when an app
+has a known failure of an issue that `--accept` does not name, when `main` is not at the commit, when an app on one of
+its hosts did not build with the status `ok` (or `known`, with accepted issues only), or when the gate's archives are
+not the candidate's. Their SHA-256 cannot be the same: the gate makes its archives as a rehearsal does, tagged
+`v0.0.0`, so their names and the prefix of every file differ, and from the commit itself, without the floor commit.
+So the script compares them file by file: they have to hold the same files with the same SHA-256, but for the files of
+the floor commit and the prebuilt tools table. The gate takes hours, as its jobs share one runner per host; the script asks GitHub every two minutes and gives
+up after `--wait-hours` (10).
+
+What the candidate cannot show: its archives have no prebuilt tools (the release's `tools` job builds them), so the
+apps build our tools from source, and its notes name archives that exist only on the machine that made them. The
+release notes of 1.0.0 name each app with its commit, and the date of its run in the emulator and the simulator.
+
 ## Rehearse (no tag is created anywhere that matters)
 
 A release can be rehearsed end to end in a scratch clone with no remote: clone, tag, and run the script the release
@@ -339,6 +402,19 @@ serves a fixture. What to look at: `tar tzf` of the archive (`MODULE.bazel` unde
 same bytes on a second run; `bazel build --nobuild //...` and the presubmit's `bazel test //...` in `e2e/smoke` of
 the unpacked archive; a consumer workspace on `archive_override` blocks pasted from the notes; its
 `MODULE.bazel.lock` regenerated byte for byte. The first rehearsal is recorded in the T23c report.
+
+## Real apps (before a minor or major release)
+
+Before a release that changes the minor or major version of either module, run the real-app gate by hand on `main`
+and read the result: `gh workflow run real-apps.yaml --ref main`. It builds the apps of
+[`real_apps/`](real_apps/README.md) (Wonderous for Android and iOS, DevTools for the web) from archives that this
+rehearsal makes at the commit, one job per app and host, in two to four hours. The run on `main` only points the
+branch `real-apps-gate` at its commit and starts the workflow there (the apps' code never runs in `main`'s cache
+scope): read the run of that branch, `gh run list --workflow real-apps.yaml --branch real-apps-gate`. A red job is a
+failure that no known failure of the app's `app.yaml` covers: fix it, or give it an issue and an entry in
+`known_failures`, before the tag. A green job with a notice failed as a known failure says; the release notes must not
+claim what its issue tracks. The weekly run (Mondays) builds `main` the same way, and opens or updates one issue per
+app (`real-app-gate`).
 
 ## Release `rules_dart`
 
@@ -380,8 +456,8 @@ for Flutter's):
 
 | Module | Set (`prebuilt_set`) | Keyed by |
 |---|---|---|
-| `rules_dart` | the module compiler of the default Dart SDK, `compile_wrapper`, `import_check`, `kernel_link` (AOT snapshots), `test_runner`, `kernel_launcher` (`exe`); the pub archive scanner (its snapshot and that SDK's `dartaotruntime`, an archive of its own) | Dart version (the scanner: platform) |
-| `rules_flutter` | the module compiler of the bundled Dart SDK, `compile_wrapper`, `import_check`, `kernel_link` built by it, the asset tool (AOT snapshots), `android_bundle` (`exe`) | Flutter version |
+| `rules_dart` | the module compiler of the default Dart SDK, `analyzer_summary`, `compile_wrapper`, `import_check`, `kernel_link` (AOT snapshots), `test_runner`, `kernel_launcher` (`exe`); the pub archive scanner (its snapshot and that SDK's `dartaotruntime`, an archive of its own) | Dart version (the scanner: platform) |
+| `rules_flutter` | the module compiler of the bundled Dart SDK, `analyzer_summary`, `compile_wrapper`, `import_check`, `kernel_link` built by it, the asset tool (AOT snapshots), `android_bundle`, `defines_files`, `extract_library_tags`, `flutter_test_runner`, `kernel_filter`, `web_guard` (`exe`) | Flutter version |
 
 - The `tools` job of `dart-release.yaml` (and `flutter-release.yaml`) runs on each host platform the SDK tables list
   (`linux-x64`, `linux-arm64`, `macos-arm64`, `macos-x64`, `windows-x64`), on that platform's runner:
@@ -412,9 +488,9 @@ for Flutter's):
 - The table in the repository is empty: the repository, and a consumer on a path override, builds every tool from
   source. `--repo_env=RULES_DART_TOOLS=source` does the same for a consumer of a release, in both modules.
 - An SDK bump needs nothing here: the release builds the tools of whatever SDK the tag pins.
-- The set is one per module, for its default line (rules_dart: Dart 3.14.2, the newest listed patch; rules_flutter:
-  Flutter 3.47.7, the customers' line, not the newest listed one). A workspace that selects another line (Dart 3.13.5,
-  Flutter 3.50.1) builds its module compiler,
+- The set is one per module, for its default line (rules_dart: Dart 3.14.4, the newest listed patch; rules_flutter:
+  Flutter 3.47.9, the customers' line, not the newest listed one). A workspace that selects another line (Dart 3.13.5,
+  Flutter 3.50.3) builds its module compiler,
   snapshot tools and asset tool from source, about 16 s more on a first build, and takes the pub scanner, which carries
   its own runtime, prebuilt. CI runs `e2e/other_sdk` and `e2e/other_line` on every change, so the release gate's proof
   runs include that line.
@@ -546,6 +622,19 @@ must then hold `<tag>/<file>`.
    `rules_dart-v<floor>`, and `release_prep.sh` downloads that archive, checks its sha256 against the digest GitHub
    recorded for the release asset, and puts both `archive_override` blocks in the notes. The registry entry of
    `rules_flutter` needs `ai_rules_dart` at the floor on the registry first.
+
+## A line is added or dropped
+
+[docs/SUPPORT.md](docs/SUPPORT.md) is the promise to users; these steps keep it.
+
+1. **Added** (a new Flutter or Dart patch or line): within 7 days of a stock patch, 14 days of a new stable line. Follow
+   the version bump of `rules_flutter/docs/CHORES.md` or `rules_dart/docs/CHORES.md`, and in the same pull request add
+   the rows of `docs/SUPPORT.md` (the release, its Dart, its state, the Android Gradle plugin range of a new line).
+   `python3 -I docs/support_test.py` (the `support-page-test` hook) fails until the page and the code agree.
+2. **Dropped** (a Flutter line, a Dart version, a Bazel major): only on the owner's word. Remove the rows and the code
+   in one pull request; its `Changelog:` trailer names what goes, so the release note says it.
+3. **At each release**: check the Xcode rows of `docs/SUPPORT.md` against the default Xcode of the hosted
+   `macos-latest` image and the newest stable Xcode, and the date above them.
 
 ## Stop or undo
 

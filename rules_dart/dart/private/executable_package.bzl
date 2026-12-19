@@ -20,7 +20,17 @@ pure, so each can be tested by calling it.
 """
 
 load("//dart:providers.bzl", "DartCodeAssetInfo", "DartInfo")
-load("//dart/private:closure_facts.bzl", "clean_closure", "facts_of", "name_key")
+load(
+    "//dart/private:closure_facts.bzl",
+    "clean_closure",
+    "closure_facts",
+    "facts_of",
+    "name_key",
+    "owner_fields",
+    "owner_index",
+    "root_key",
+    "roots_containing",
+)
 load(
     "//dart/private:common.bzl",
     "PACKAGE_IDENTITY_ATTRS",
@@ -41,11 +51,17 @@ EXECUTABLE_PACKAGE_ATTRS = PACKAGE_IDENTITY_ATTRS | {
     "package_name": attr.string(
         doc = "The Dart package this executable is part of. Optional: set it (or `language_version`, or `package`) only to make this target a member of a package rooted at its Bazel package directory, as a `dart_library` there would be; left unset, the target contributes no package and its entrypoint takes the version of the package whose root contains it. Defaults to the last component of the Bazel package path when only `language_version` is set. Must agree with every package in `deps` that shares its name or root. Set this or `package`, not both.",
     ),
-    "identity_from_pubspec": attr.bool(
-        doc = "Whether `package_name` and `language_version` are the `name` and language version of the `pubspec.yaml` in this target's directory, as the `dart_binary` and `dart_test` macros state them for a target of a project's directory. An error about the identity then names the pubspec and what to change. Defaults to `False`; not set by hand.",
-    ),
     "language_version": attr.string(
         doc = "Dart language version of the package this executable is part of, in `<major>.<minor>` form. Emitted as the package's `languageVersion` in the generated `package_config.json`, so the entrypoint compiles, analyzes and is format-checked at it. For an executable whose Bazel package has no `dart_library` to state it. Must equal the version a `dart_library` of the same package states. Set this or `package`, not both.",
+    ),
+}
+
+# Added only to the private `*_from_pubspec` rules that the `dart_binary` and
+# `dart_test` macros select when defaulting a target's identity from `pubspec.yaml`.
+PUBSPEC_IDENTITY_ATTRS = {
+    "_identity_from_pubspec": attr.bool(
+        default = True,
+        doc = "Whether `package_name` and `language_version` came from the project's `pubspec.yaml`.",
     ),
 }
 
@@ -236,6 +252,52 @@ def _reached_through(deps):
 
     return find
 
+def stated_clean_closure(deps, record, own_paths):
+    """The clean closure of an executable that states its package, when the two fit.
+
+    They fit when the closure holds neither the package's name nor its root,
+    or holds both as one record that states what the executable does, and no
+    own source lies outside the root or inside a deeper dependency root. Then
+    `executable_package_error` finds nothing and the merged record list is the
+    executable's own record followed by the closure's others. Anything else
+    returns None, and the caller takes the full path, which names what is wrong.
+
+    Args:
+      deps: The `deps` targets (or `DartInfo`-carrying test stubs).
+      record: The executable's own `DartPackageInfo`.
+      own_paths: The `short_path` of each of its own sources.
+
+    Returns:
+      The `closure` struct of `executable_package`, or None.
+    """
+    root = record.lib_root
+    facts = closure_facts(None, [], [], [dep[DartInfo] for dep in deps], [])
+    clean = clean_closure(facts)
+    if clean == None or "lib" in root.split("/"):
+        return None
+    has_name = name_key(record.package_name) in clean.keys
+    if has_name != (root_key(root) in clean.keys):
+        return None
+    if has_name:
+        theirs = owner_fields(owner_index(facts).index[name_key(record.package_name)])
+        if theirs.lib_root != root or theirs.language_version != record.language_version:
+            return None
+    elif not root and facts.root_names:
+        return None
+    for path in own_paths:
+        if not _in_root(path, root):
+            return None
+        for inner in roots_containing(path):
+            if inner == root:
+                break
+            if root_key(inner) in clean.keys:
+                return None
+    return struct(
+        records = depset(transitive = [dep[DartInfo].transitive_packages for dep in deps]),
+        keys = clean.keys,
+        facts = facts,
+    )
+
 def executable_package(ctx, own_srcs):
     """Resolves an executable's package, checks it, and builds what it provides.
 
@@ -251,9 +313,9 @@ def executable_package(ctx, own_srcs):
       list to compile against with that record first, the clean closure, and
       its `DartAnalyzableInfo`.
 
-      When the executable states no package and its closure is clean (see
-      `clean_closure`), the closure's records need no merging and are not
-      flattened here: `packages` is None and `closure` is
+      When the closure is clean and fits the stated package (see
+      `clean_closure` and `stated_clean_closure`), the closure's records need no
+      merging and are not flattened here: `packages` is None and `closure` is
       `struct(records, keys, facts)`, the record depset, the closure's owner
       keys (see `owner_keys`) and the closure facts. Read the list through `executable_packages()`.
       Otherwise `closure` is None.
@@ -281,14 +343,13 @@ def executable_package(ctx, own_srcs):
             analyzable = analyzable,
         )
 
-    dep_packages = depset(transitive = [dep[DartInfo].transitive_packages for dep in ctx.attr.deps]).to_list()
-
     identity = resolve_package_identity(ctx)
     name = derive_package_name(identity.package_name, ctx.label.package, ctx.label.name)
     root = derive_lib_root(ctx.label.workspace_root, ctx.label.package)
+    from_pubspec = getattr(ctx.attr, "_identity_from_pubspec", False)
     if ctx.attr.package:
         stated_by = "`package = %s`" % ctx.attr.package.label
-    elif ctx.attr.identity_from_pubspec:
+    elif from_pubspec:
         stated_by = "the macro's default from pubspec.yaml"
     elif identity.package_name:
         stated_by = "`package_name = \"%s\"`" % identity.package_name
@@ -321,6 +382,12 @@ def executable_package(ctx, own_srcs):
         ),
     ).transitive_packages.to_list()[0]
 
+    closure = stated_clean_closure(ctx.attr.deps, record, [f.short_path for f in own_srcs])
+    if closure != None:
+        return struct(record = record, packages = None, closure = closure, analyzable = analyzable)
+
+    # lint-allow: depset-flatten terminal executable whose closure is not clean, or whose package does not fit it: the check names the record
+    dep_packages = depset(transitive = [dep[DartInfo].transitive_packages for dep in ctx.attr.deps]).to_list()
     err = executable_package_error(
         ctx.label,
         record,
@@ -328,7 +395,7 @@ def executable_package(ctx, own_srcs):
         [f.short_path for f in own_srcs],
         dep_packages,
         _reached_through(ctx.attr.deps),
-        from_pubspec = ctx.attr.identity_from_pubspec,
+        from_pubspec = from_pubspec,
     )
     if err != None:
         fail(err)
@@ -357,7 +424,8 @@ def executable_packages(own):
         return own.packages
 
     # lint-allow: depset-flatten terminal: only the whole-program compile and the coverage map need the record list
-    return own.closure.records.to_list()
+    records = own.closure.records.to_list()
+    return records if own.record == None else merge_package_records([own.record] + records)
 
 def executable_package_set(own):
     """The executable's package records for an `Args.add_all`: a list or a depset.
@@ -366,12 +434,14 @@ def executable_package_set(own):
       own: The `executable_package` result.
 
     Returns:
-      The deduplicated list, or for a clean closure the record depset, which
-      expands to the same records in the same order.
+      The deduplicated list, or for a clean closure the record depset (with any
+      stated own record first), which expands to the same packages.
     """
     if own.packages != None:
         return own.packages
-    return own.closure.records
+    if own.record == None:
+        return own.closure.records
+    return depset([own.record], transitive = [own.closure.records], order = "preorder")
 
 def executable_has_package(own, package_name):
     """Whether the executable's closure holds a package of the given name.
@@ -384,7 +454,7 @@ def executable_has_package(own, package_name):
       A bool.
     """
     if own.closure != None:
-        return name_key(package_name) in own.closure.keys
+        return name_key(package_name) in own.closure.keys or (own.record != None and own.record.package_name == package_name)
     return any([pkg.package_name == package_name for pkg in own.packages])
 
 def executable_hook_error(label, own):

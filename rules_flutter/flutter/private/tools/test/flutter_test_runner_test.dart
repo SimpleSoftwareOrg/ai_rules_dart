@@ -9,6 +9,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:test/test.dart';
 
@@ -30,11 +31,12 @@ class _FakeVmService {
   _FakeVmService._(this._server) {
     _server.listen((request) async {
       final WebSocket socket = await WebSocketTransformer.upgrade(request);
+      _sockets.add(socket);
       // `collectCoverage` closes the socket from its `finally`, including
       // while unwinding a failure, so a mid-conversation close is expected
       // rather than an error.
       socket.listen(
-        (raw) {
+        (raw) async {
           final message = json.decode(raw as String) as Map<String, dynamic>;
           final method = message['method'] as String;
           final dynamic id = message['id'];
@@ -42,39 +44,92 @@ class _FakeVmService {
             method,
             (message['params'] as Map?)?.cast<String, dynamic>() ?? {},
           );
-          final Map<String, dynamic> Function()? handler = handlers[method];
-          if (handler == null) {
-            socket.add(
-              json.encode({
-                'jsonrpc': '2.0',
-                'id': id,
-                'error': {'code': -32601, 'message': 'unexpected RPC: $method'},
-              }),
-            );
+          if (closeOnRequest?.call(method) == true) {
+            await socket.close();
             return;
           }
-          socket.add(json.encode({'jsonrpc': '2.0', 'id': id, ...handler()}));
+          final Future<Map<String, dynamic>> Function()? asyncHandler =
+              asyncHandlers[method];
+          final Map<String, dynamic> Function()? handler = handlers[method];
+          if (asyncHandler == null && handler == null) {
+            if (socket.readyState == WebSocket.open) {
+              socket.add(
+                json.encode({
+                  'jsonrpc': '2.0',
+                  'id': id,
+                  'error': {
+                    'code': -32601,
+                    'message': 'unexpected RPC: $method',
+                  },
+                }),
+              );
+            }
+            return;
+          }
+          final Map<String, dynamic> reply = asyncHandler != null
+              ? await asyncHandler()
+              : handler!();
+          if (socket.readyState == WebSocket.open) {
+            socket.add(json.encode({'jsonrpc': '2.0', 'id': id, ...reply}));
+          }
         },
-        onDone: () {},
+        onDone: () {
+          _sockets.remove(socket);
+          if (_sockets.isEmpty) {
+            final Completer<void>? c = _allSocketsClosed;
+            if (c != null && !c.isCompleted) c.complete();
+          }
+        },
         cancelOnError: true,
       );
     });
   }
 
   final HttpServer _server;
+  final _sockets = <WebSocket>{};
+  Completer<void>? _allSocketsClosed;
+
+  /// Number of currently open client WebSockets on this fake VM service.
+  int get openSockets => _sockets.length;
+
+  /// Completes once all currently open client WebSockets have closed (or
+  /// immediately if none are open).
+  Future<void> waitForAllSocketsClosed() {
+    if (_sockets.isEmpty) return Future<void>.value();
+    if (_allSocketsClosed == null || _allSocketsClosed!.isCompleted) {
+      _allSocketsClosed = Completer<void>();
+    }
+    return _allSocketsClosed!.future;
+  }
+
+  /// Closes all currently open client WebSockets on the server side.
+  Future<void> closeAllSockets() async {
+    for (final WebSocket socket in _sockets.toList()) {
+      await socket.close();
+    }
+  }
 
   /// Called with each request's method and params before it is answered.
   void Function(String method, Map<String, dynamic> params)? onRequest;
 
+  /// Optional predicate to abruptly close the server socket on a request.
+  bool Function(String method)? closeOnRequest;
+
   /// Keyed by RPC method; each returns the `result`/`error` half of a reply.
   final handlers = <String, Map<String, dynamic> Function()>{};
+
+  /// Async alternative to [handlers] for tests that stall or sequence an RPC.
+  final asyncHandlers = <String, Future<Map<String, dynamic>> Function()>{};
 
   Uri get httpUri => Uri.parse('http://127.0.0.1:${_server.port}/');
 
   static Future<_FakeVmService> start() async =>
       _FakeVmService._(await HttpServer.bind(InternetAddress.loopbackIPv4, 0));
 
-  Future<void> stop() => _server.close(force: true);
+  Future<void> stop() async {
+    await closeAllSockets();
+    await _server.close(force: true);
+  }
 }
 
 /// One isolate, one script, one hit on line 5 and one miss on line 7.
@@ -87,20 +142,10 @@ Map<String, dynamic> _oneScriptReport() => {
       {
         'scriptIndex': 0,
         'coverage': {
-          'hits': [10],
-          'misses': [20],
+          'hits': [5],
+          'misses': [7],
         },
       },
-    ],
-  },
-};
-
-/// `[line, tokenPos, column, …]` — token 10 is line 5, token 20 is line 7.
-Map<String, dynamic> _tokenTable() => {
-  'result': {
-    'tokenPosTable': [
-      [5, 10, 1],
-      [7, 20, 1],
     ],
   },
 };
@@ -108,6 +153,7 @@ Map<String, dynamic> _tokenTable() => {
 void main() {
   late _FakeVmService vm;
   final sourceReportParams = <Map<String, dynamic>>[];
+  final calledMethods = <String>[];
 
   setUp(() async {
     vm = await _FakeVmService.start();
@@ -119,25 +165,122 @@ void main() {
       },
     };
     sourceReportParams.clear();
+    calledMethods.clear();
     vm.handlers['getSourceReport'] = _oneScriptReport;
     vm.onRequest = (method, params) {
+      calledMethods.add(method);
       if (method == 'getSourceReport') sourceReportParams.add(params);
     };
-    vm.handlers['getObject'] = _tokenTable;
   });
 
   tearDown(() => vm.stop());
 
   group('collectCoverage', () {
-    test('renders hits and misses as LCOV line records', () async {
-      expect(
-        await coverage.collectCoverage(vm.httpUri, const []),
-        'SF:/pkg/a.dart\n'
-        'DA:5,1\n'
-        'DA:7,0\n'
-        'end_of_record',
-      );
-    });
+    test(
+      'renders hits and misses as LCOV line records without getObject',
+      () async {
+        expect(
+          await coverage.collectCoverage(vm.httpUri, const []),
+          'SF:/pkg/a.dart\n'
+          'DA:5,1\n'
+          'DA:7,0\n'
+          'end_of_record',
+        );
+        expect(calledMethods, ['getVM', 'getSourceReport']);
+        expect(sourceReportParams.single['reportLines'], isTrue);
+      },
+    );
+
+    test(
+      'merges hits and misses across multiple ranges for the same script',
+      () async {
+        vm.handlers['getSourceReport'] = () => {
+          'result': {
+            'scripts': [
+              {'id': 'script-1', 'uri': 'file:///pkg/a.dart'},
+            ],
+            'ranges': [
+              {
+                'scriptIndex': 0,
+                'coverage': {
+                  'hits': [5, 5],
+                  'misses': [7, 9],
+                },
+              },
+              {
+                'scriptIndex': 0,
+                'coverage': {
+                  'hits': [5, 7],
+                  'misses': [5, 11],
+                },
+              },
+            ],
+          },
+        };
+
+        expect(
+          await coverage.collectCoverage(vm.httpUri, const []),
+          'SF:/pkg/a.dart\n'
+          'DA:5,3\n'
+          'DA:7,1\n'
+          'DA:9,0\n'
+          'DA:11,0\n'
+          'end_of_record',
+        );
+      },
+    );
+
+    test(
+      'handles missing hits/misses, dart: scripts, and non-positive lines',
+      () async {
+        vm.handlers['getSourceReport'] = () => {
+          'result': {
+            'scripts': [
+              {'id': 'script-0', 'uri': 'dart:core'},
+              {'id': 'script-1', 'uri': 'package:pkg/a.dart'},
+              {'id': 'script-2', 'uri': 'package:pkg/empty.dart'},
+            ],
+            'ranges': [
+              {
+                'scriptIndex': 0,
+                'coverage': {
+                  'hits': [1],
+                  'misses': [2],
+                },
+              },
+              {
+                'scriptIndex': 1,
+                'coverage': {
+                  'hits': [-1, 0, 12],
+                },
+              },
+              {
+                'scriptIndex': 1,
+                'coverage': {
+                  'misses': [14],
+                },
+              },
+              {'scriptIndex': 1},
+              {
+                'scriptIndex': 2,
+                'coverage': {
+                  'hits': [-3],
+                  'misses': [0],
+                },
+              },
+            ],
+          },
+        };
+
+        expect(
+          await coverage.collectCoverage(vm.httpUri, const []),
+          'SF:package:pkg/a.dart\n'
+          'DA:12,1\n'
+          'DA:14,0\n'
+          'end_of_record',
+        );
+      },
+    );
 
     // These must raise rather than report: an LCOV file missing an isolate,
     // or missing a file inside one, is indistinguishable downstream from a
@@ -164,22 +307,33 @@ void main() {
       },
     );
 
-    test('raises when a script token table is refused, rather than dropping '
-        'that file', () async {
-      vm.handlers['getObject'] = () => {
-        'error': {'code': -32602, 'message': 'object id expired'},
-      };
+    test('raises on malformed or non-int line entries', () async {
+      for (final Map<String, dynamic> badCoverage in [
+        {
+          'hits': ['5'],
+        },
+        {
+          'misses': [null],
+        },
+        {'hits': 'not-a-list'},
+      ]) {
+        vm.handlers['getSourceReport'] = () => {
+          'result': {
+            'scripts': [
+              {'id': 'script-1', 'uri': 'file:///pkg/a.dart'},
+            ],
+            'ranges': [
+              {'scriptIndex': 0, 'coverage': badCoverage},
+            ],
+          },
+        };
 
-      await expectLater(
-        coverage.collectCoverage(vm.httpUri, const []),
-        throwsA(
-          isA<StateError>().having(
-            (e) => e.message,
-            'message',
-            allOf(contains('getObject'), contains('object id expired')),
-          ),
-        ),
-      );
+        await expectLater(
+          coverage.collectCoverage(vm.httpUri, const []),
+          throwsA(isA<TypeError>()),
+          reason: '$badCoverage',
+        );
+      }
     });
 
     test(
@@ -189,9 +343,9 @@ void main() {
         vm.handlers['getSourceReport'] = () => {
           'result': {
             'scripts': [
-              {'id': 42, 'uri': 'file:///pkg/a.dart'},
+              {'id': 'script-1', 'uri': 42},
             ],
-            'ranges': const [],
+            'ranges': const <Object>[],
           },
         };
 
@@ -218,6 +372,519 @@ void main() {
       expect(sourceReportParams, hasLength(1));
       expect(sourceReportParams.single.containsKey('libraryFilters'), isFalse);
     });
+
+    test(
+      'short-circuits VM RPCs when Dart manifest matches zero uriMap entries',
+      () async {
+        final methods = <String>[];
+        vm.onRequest = (method, _) => methods.add(method);
+
+        final coverage.CoverageResult result = await coverage
+            .collectCoverageResult(
+              vm.httpUri,
+              const [],
+              uriMap: const {'package:app/a.dart': 'app/lib/a.dart'},
+              manifest: const {'other/lib/z.dart'},
+            );
+
+        expect(result.hadRecords, isTrue);
+        expect(result.lcov, isEmpty);
+        expect(methods, isEmpty);
+      },
+    );
+
+    test(
+      'keeps unfiltered VM query for schemelessUnpackaged legacy fallback',
+      () async {
+        const uriMap = {'staged/lib/s.dart': 'pkg/lib/s.dart'};
+        const manifest = {'pkg/lib/s.dart'};
+        vm.handlers['getSourceReport'] = () => {
+          'result': {
+            'scripts': [
+              {
+                'id': 'script-1',
+                'uri': 'file:///sandbox/execroot/_main/staged/lib/s.dart',
+              },
+            ],
+            'ranges': [
+              {
+                'scriptIndex': 0,
+                'coverage': {
+                  'hits': [1],
+                  'misses': const <int>[],
+                },
+              },
+            ],
+          },
+        };
+
+        final coverage.CoverageResult result = await coverage
+            .collectCoverageResult(
+              vm.httpUri,
+              coverage.collectionScopeFromMap(uriMap, manifest),
+              checkIgnoredLines: false,
+              uriMap: uriMap,
+              manifest: manifest,
+            );
+
+        expect(sourceReportParams, hasLength(1));
+        expect(
+          sourceReportParams.single.containsKey('libraryFilters'),
+          isFalse,
+        );
+        expect(result.hadRecords, isTrue);
+        expect(result.lcov, 'SF:pkg/lib/s.dart\nDA:1,1\nend_of_record');
+      },
+    );
+  });
+
+  group('collectCoverageResult ignore comments', () {
+    test('filters ignored lines and ignore-file via resolveSource across WebSocket', () async {
+      final Directory tmpDir = Directory.systemTemp.createTempSync(
+        'flutter_runner_cov_',
+      );
+      addTearDown(() {
+        if (tmpDir.existsSync()) tmpDir.deleteSync(recursive: true);
+      });
+
+      final logicFile = File('${tmpDir.path}/logic.dart')
+        ..writeAsStringSync('''
+int f(int n) {
+  if (n < 0) {
+    return -1; // coverage:ignore-line
+  }
+  return n;
+}
+''');
+      final ignoredFile = File('${tmpDir.path}/ignored.freezed.dart')
+        ..writeAsStringSync('// coverage:ignore-file\nint g() => 1;\n');
+
+      vm.handlers['getSourceReport'] = () => {
+        'result': {
+          'scripts': [
+            {'id': 'script-0', 'uri': 'package:app/logic.dart'},
+            {'id': 'script-1', 'uri': 'package:app/ignored.freezed.dart'},
+          ],
+          'ranges': [
+            {
+              'scriptIndex': 0,
+              'coverage': {
+                'hits': [1, 2, 5],
+                'misses': [3],
+              },
+            },
+            {
+              'scriptIndex': 1,
+              'coverage': {
+                'hits': [2],
+                'misses': const <int>[],
+              },
+            },
+          ],
+        },
+      };
+
+      final coverage.CoverageResult result = await coverage
+          .collectCoverageResult(
+            vm.httpUri,
+            const [],
+            resolveSource: (uri) => switch (uri) {
+              'package:app/logic.dart' => logicFile.path,
+              'package:app/ignored.freezed.dart' => ignoredFile.path,
+              _ => null,
+            },
+          );
+
+      expect(result.hadRecords, isTrue);
+      expect(
+        result.lcov,
+        'SF:package:app/logic.dart\n'
+        'DA:1,1\n'
+        'DA:2,1\n'
+        'DA:5,1\n'
+        'end_of_record',
+      );
+    });
+
+    test(
+      'returns hadRecords true with empty lcov when all files are ignore-file',
+      () async {
+        final Directory tmpDir = Directory.systemTemp.createTempSync(
+          'flutter_runner_all_ignored_',
+        );
+        addTearDown(() {
+          if (tmpDir.existsSync()) tmpDir.deleteSync(recursive: true);
+        });
+        final ignoredFile = File('${tmpDir.path}/only.dart')
+          ..writeAsStringSync('// coverage:ignore-file\nint g() => 1;\n');
+
+        vm.handlers['getSourceReport'] = () => {
+          'result': {
+            'scripts': [
+              {'id': 'script-0', 'uri': 'package:app/only.dart'},
+            ],
+            'ranges': [
+              {
+                'scriptIndex': 0,
+                'coverage': {
+                  'hits': [2],
+                  'misses': const <int>[],
+                },
+              },
+            ],
+          },
+        };
+
+        final coverage.CoverageResult result = await coverage
+            .collectCoverageResult(
+              vm.httpUri,
+              const [],
+              resolveSource: (_) => ignoredFile.path,
+            );
+
+        expect(result.hadRecords, isTrue);
+        expect(result.lcov, isEmpty);
+      },
+    );
+
+    test('throws FormatException on unbalanced ignore-start', () async {
+      final Directory tmpDir = Directory.systemTemp.createTempSync(
+        'flutter_runner_bad_ignore_',
+      );
+      addTearDown(() {
+        if (tmpDir.existsSync()) tmpDir.deleteSync(recursive: true);
+      });
+      final badFile = File('${tmpDir.path}/bad.dart')
+        ..writeAsStringSync('// coverage:ignore-start\nint g() => 1;\n');
+
+      vm.handlers['getSourceReport'] = () => {
+        'result': {
+          'scripts': [
+            {'id': 'script-0', 'uri': 'package:app/bad.dart'},
+          ],
+          'ranges': [
+            {
+              'scriptIndex': 0,
+              'coverage': {
+                'hits': [2],
+                'misses': const <int>[],
+              },
+            },
+          ],
+        },
+      };
+
+      await expectLater(
+        coverage.collectCoverageResult(
+          vm.httpUri,
+          const [],
+          resolveSource: (_) => badFile.path,
+        ),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            contains('coverage:ignore-start'),
+          ),
+        ),
+      );
+    });
+  });
+
+  group('CoverageConnection', () {
+    test(
+      'connects and warms up with one getVM early, then re-issues getVM on collectCoverage',
+      () async {
+        final warmUpSeen = Completer<void>();
+        vm.onRequest = (method, params) {
+          calledMethods.add(method);
+          if (method == 'getSourceReport') sourceReportParams.add(params);
+          if (method == 'getVM' && !warmUpSeen.isCompleted) {
+            warmUpSeen.complete();
+          }
+        };
+
+        final conn = coverage.CoverageConnection.open(vm.httpUri);
+        try {
+          await warmUpSeen.future;
+          // Early connect issues only one getVM and subscribes to no streams.
+          expect(calledMethods, ['getVM']);
+          expect(vm.openSockets, 1);
+
+          // Change the isolate list after warm-up so collectCoverage proves it
+          // never relies on the stale early getVM response.
+          vm.handlers['getVM'] = () => {
+            'result': {
+              'isolates': [
+                {'id': 'iso-fresh'},
+              ],
+            },
+          };
+
+          final String lcov = await coverage.collectCoverage(
+            vm.httpUri,
+            const [],
+            connection: conn,
+          );
+          expect(
+            lcov,
+            'SF:/pkg/a.dart\n'
+            'DA:5,1\n'
+            'DA:7,0\n'
+            'end_of_record',
+          );
+          expect(calledMethods, ['getVM', 'getVM', 'getSourceReport']);
+          expect(sourceReportParams.single['isolateId'], 'iso-fresh');
+          await vm.waitForAllSocketsClosed();
+          expect(vm.openSockets, 0);
+        } finally {
+          await conn.close();
+        }
+      },
+    );
+
+    test(
+      'collectCoverage awaits an in-flight warm-up getVM before issuing fresh getVM',
+      () async {
+        final warmUpStarted = Completer<void>();
+        final releaseWarmUp = Completer<void>();
+        var vmCalls = 0;
+        vm.asyncHandlers['getVM'] = () async {
+          vmCalls++;
+          if (vmCalls == 1) {
+            warmUpStarted.complete();
+            await releaseWarmUp.future;
+            return {
+              'result': {
+                'isolates': [
+                  {'id': 'iso-stale'},
+                ],
+              },
+            };
+          }
+          return {
+            'result': {
+              'isolates': [
+                {'id': 'iso-current'},
+              ],
+            },
+          };
+        };
+
+        final conn = coverage.CoverageConnection.open(vm.httpUri);
+        try {
+          await warmUpStarted.future;
+          final Future<String> collection = coverage.collectCoverage(
+            vm.httpUri,
+            const [],
+            connection: conn,
+          );
+          // Yield a few turns: the second getVM must not run until warm-up finishes.
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          expect(calledMethods, ['getVM']);
+
+          releaseWarmUp.complete();
+          final String lcov = await collection;
+          expect(lcov, contains('SF:/pkg/a.dart'));
+          expect(calledMethods, ['getVM', 'getVM', 'getSourceReport']);
+          expect(sourceReportParams.single['isolateId'], 'iso-current');
+        } finally {
+          await conn.close();
+        }
+      },
+    );
+
+    test(
+      'early connect failure propagates on collectCoverage and causes no unhandled error if unreached',
+      () async {
+        // Bind and close an ephemeral port so WebSocket.connect fails fast.
+        final HttpServer dead = await HttpServer.bind(
+          InternetAddress.loopbackIPv4,
+          0,
+        );
+        final Uri deadUri = Uri.parse('http://127.0.0.1:${dead.port}/');
+        await dead.close(force: true);
+
+        final uncaught = <Object>[];
+        await runZonedGuarded(
+          () async {
+            final conn1 = coverage.CoverageConnection.open(deadUri);
+            await Future<void>.delayed(const Duration(milliseconds: 50));
+            expect(uncaught, isEmpty);
+
+            await expectLater(
+              coverage.collectCoverage(deadUri, const [], connection: conn1),
+              throwsA(isA<IOException>()),
+            );
+
+            // Second connection whose collectCoverage is never reached.
+            final conn2 = coverage.CoverageConnection.open(deadUri);
+            await Future<void>.delayed(const Duration(milliseconds: 50));
+            await conn2.close();
+          },
+          (error, _) => uncaught.add(error),
+        );
+        expect(uncaught, isEmpty);
+      },
+    );
+
+    test(
+      'warm-up getVM error propagates on collectCoverage, closes socket, and never crashes if unreached',
+      () async {
+        final warmUpSeen = Completer<void>();
+        vm.handlers['getVM'] = () => {
+          'error': {'code': 100, 'message': 'warm-up failed'},
+        };
+        vm.onRequest = (method, params) {
+          calledMethods.add(method);
+          if (method == 'getVM' && !warmUpSeen.isCompleted) {
+            warmUpSeen.complete();
+          }
+        };
+
+        final uncaught = <Object>[];
+        await runZonedGuarded(
+          () async {
+            final conn1 = coverage.CoverageConnection.open(vm.httpUri);
+            await warmUpSeen.future;
+            await vm.waitForAllSocketsClosed();
+            expect(vm.openSockets, 0);
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+            expect(uncaught, isEmpty);
+
+            await expectLater(
+              coverage.collectCoverage(vm.httpUri, const [], connection: conn1),
+              throwsA(
+                isA<StateError>().having(
+                  (e) => e.message,
+                  'message',
+                  allOf(contains('getVM'), contains('warm-up failed')),
+                ),
+              ),
+            );
+            expect(calledMethods, ['getVM']);
+
+            // Second warm-up failure where collectCoverage is never reached.
+            final secondSeen = Completer<void>();
+            vm.onRequest = (method, params) {
+              if (method == 'getVM' && !secondSeen.isCompleted) {
+                secondSeen.complete();
+              }
+            };
+            final conn2 = coverage.CoverageConnection.open(vm.httpUri);
+            await secondSeen.future;
+            await vm.waitForAllSocketsClosed();
+            expect(vm.openSockets, 0);
+            await conn2.close();
+          },
+          (error, _) => uncaught.add(error),
+        );
+        expect(uncaught, isEmpty);
+      },
+    );
+
+    test(
+      'close cleans up socket cleanly on early exit after warm-up and mid-warm-up',
+      () async {
+        // Case 1: warm-up completed, then close() called without collectCoverage.
+        final warmUpDone = Completer<void>();
+        vm.onRequest = (method, params) {
+          calledMethods.add(method);
+          if (method == 'getVM' && !warmUpDone.isCompleted) {
+            warmUpDone.complete();
+          }
+        };
+        final conn1 = coverage.CoverageConnection.open(vm.httpUri);
+        await warmUpDone.future;
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        expect(vm.openSockets, 1);
+        await conn1.close();
+        // Idempotent second close.
+        await conn1.close();
+        await vm.waitForAllSocketsClosed();
+        expect(vm.openSockets, 0);
+
+        // Case 2: warm-up getVM is still in flight when close() is called.
+        final inFlightStarted = Completer<void>();
+        final neverAnswered = Completer<Map<String, dynamic>>();
+        vm.asyncHandlers['getVM'] = () {
+          if (!inFlightStarted.isCompleted) inFlightStarted.complete();
+          return neverAnswered.future;
+        };
+        final uncaught = <Object>[];
+        await runZonedGuarded(
+          () async {
+            final conn2 = coverage.CoverageConnection.open(vm.httpUri);
+            await inFlightStarted.future;
+            expect(vm.openSockets, 1);
+            await conn2.close();
+            await vm.waitForAllSocketsClosed();
+            expect(vm.openSockets, 0);
+          },
+          (error, _) => uncaught.add(error),
+        );
+        expect(uncaught, isEmpty);
+      },
+    );
+
+    test(
+      'collectCoverage fails promptly if VM service closes after warm-up',
+      () async {
+        final warmUpDone = Completer<void>();
+        vm.onRequest = (method, params) {
+          calledMethods.add(method);
+          if (method == 'getVM' && !warmUpDone.isCompleted) {
+            warmUpDone.complete();
+          }
+        };
+        final conn = coverage.CoverageConnection.open(vm.httpUri);
+        try {
+          await warmUpDone.future;
+          // Give the warm-up response a moment to arrive before the peer dies.
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          await vm.closeAllSockets();
+          await vm.waitForAllSocketsClosed();
+
+          await expectLater(
+            coverage
+                .collectCoverage(vm.httpUri, const [], connection: conn)
+                .timeout(const Duration(seconds: 2)),
+            throwsA(isA<IOException>()),
+          );
+        } finally {
+          await conn.close();
+        }
+      },
+    );
+
+    test(
+      'collectCoverage fails promptly if VM service closes mid-warm-up',
+      () async {
+        final warmUpSeen = Completer<void>();
+        vm.onRequest = (method, params) {
+          if (method == 'getVM' && !warmUpSeen.isCompleted) {
+            warmUpSeen.complete();
+          }
+        };
+        vm.closeOnRequest = (method) => method == 'getVM';
+        final uncaught = <Object>[];
+        await runZonedGuarded(
+          () async {
+            final conn = coverage.CoverageConnection.open(vm.httpUri);
+            await warmUpSeen.future;
+            await vm.waitForAllSocketsClosed();
+            await expectLater(
+              coverage
+                  .collectCoverage(vm.httpUri, const [], connection: conn)
+                  .timeout(const Duration(seconds: 2)),
+              throwsA(isA<IOException>()),
+            );
+          },
+          (error, _) => uncaught.add(error),
+        );
+        expect(uncaught, isEmpty);
+      },
+    );
   });
 
   group('--test-randomize-ordering-seed', () {
@@ -543,5 +1210,190 @@ void main() {
         throwsArgumentError,
       );
     });
+  });
+
+  group('combineDillFiles', () {
+    late Directory tmpDir;
+
+    setUp(() {
+      tmpDir = Directory.systemTemp.createTempSync('combine_dill_test_');
+    });
+
+    tearDown(() {
+      if (tmpDir.existsSync()) {
+        tmpDir.deleteSync(recursive: true);
+      }
+    });
+
+    File writeBytes(String name, List<int> bytes) {
+      return File('${tmpDir.path}/$name')..writeAsBytesSync(bytes);
+    }
+
+    test(
+      'concatenates delta then base byte-for-byte including non-UTF8 bytes',
+      () {
+        const deltaBytes = <int>[
+          0x00,
+          0xFF,
+          0x80,
+          0xFE,
+          0x90,
+          0xAB,
+          0x0D,
+          0x0A,
+        ];
+        const baseBytes = <int>[0xC3, 0x28, 0xFF, 0x00, 0x7F, 0x81, 0xEF];
+        final File deltaFile = writeBytes('delta.dill', deltaBytes);
+        final File baseFile = writeBytes('base.dill', baseBytes);
+        final outFile = File('${tmpDir.path}/combined.dill');
+
+        runner.combineDillFiles(deltaFile.path, baseFile.path, outFile);
+
+        expect(outFile.readAsBytesSync(), [...deltaBytes, ...baseBytes]);
+      },
+    );
+
+    test('streams multi-chunk files preserving every byte in order', () {
+      final deltaBytes = Uint8List(320 * 1024 + 17);
+      for (var i = 0; i < deltaBytes.length; i++) {
+        deltaBytes[i] = (i * 31 + (i >> 8)) & 0xFF;
+      }
+      final baseBytes = Uint8List(400 * 1024 + 29);
+      for (var i = 0; i < baseBytes.length; i++) {
+        baseBytes[i] = ((i * 17) ^ (i >> 7) ^ 0xA5) & 0xFF;
+      }
+      final File deltaFile = writeBytes('large_delta.dill', deltaBytes);
+      final File baseFile = writeBytes('large_base.dill', baseBytes);
+      final outFile = File('${tmpDir.path}/large_combined.dill');
+
+      runner.combineDillFiles(deltaFile.path, baseFile.path, outFile);
+
+      final Uint8List actual = outFile.readAsBytesSync();
+      expect(actual.length, deltaBytes.length + baseBytes.length);
+      expect(actual.sublist(0, deltaBytes.length), deltaBytes);
+      expect(actual.sublist(deltaBytes.length), baseBytes);
+    });
+
+    test('handles empty delta and empty base edge cases', () {
+      final File emptyFile = writeBytes('empty.dill', const []);
+      final File nonEmptyFile = writeBytes('non_empty.dill', const [
+        1,
+        2,
+        3,
+        4,
+      ]);
+
+      final outEmptyDelta = File('${tmpDir.path}/empty_delta.dill');
+      runner.combineDillFiles(emptyFile.path, nonEmptyFile.path, outEmptyDelta);
+      expect(outEmptyDelta.readAsBytesSync(), const [1, 2, 3, 4]);
+
+      final outEmptyBase = File('${tmpDir.path}/empty_base.dill');
+      runner.combineDillFiles(nonEmptyFile.path, emptyFile.path, outEmptyBase);
+      expect(outEmptyBase.readAsBytesSync(), const [1, 2, 3, 4]);
+
+      final outBothEmpty = File('${tmpDir.path}/both_empty.dill');
+      runner.combineDillFiles(emptyFile.path, emptyFile.path, outBothEmpty);
+      expect(outBothEmpty.existsSync(), isTrue);
+      expect(outBothEmpty.readAsBytesSync(), isEmpty);
+    });
+
+    test('throws on missing delta without leaving a partial output file', () {
+      final File baseFile = writeBytes('base.dill', const [1, 2, 3]);
+      final outFile = File('${tmpDir.path}/out_missing_delta.dill');
+
+      expect(
+        () => runner.combineDillFiles(
+          '${tmpDir.path}/missing_delta.dill',
+          baseFile.path,
+          outFile,
+        ),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(outFile.existsSync(), isFalse);
+    });
+
+    test(
+      'throws on missing base without leaving partial delta bytes behind',
+      () {
+        final deltaBytes = Uint8List(128 * 1024)
+          ..fillRange(0, 128 * 1024, 0x5A);
+        final File deltaFile = writeBytes('delta.dill', deltaBytes);
+        final outFile = File('${tmpDir.path}/out_missing_base.dill');
+
+        expect(
+          () => runner.combineDillFiles(
+            deltaFile.path,
+            '${tmpDir.path}/missing_base.dill',
+            outFile,
+          ),
+          throwsA(isA<FileSystemException>()),
+        );
+        expect(outFile.existsSync(), isFalse);
+      },
+    );
+  });
+
+  group('testRunFailed', () {
+    test(
+      'passes on executed or skipped tests and empty narrowing selection, '
+      'fails on failures, suite errors, or zero discovered tests',
+      () {
+        expect(
+          runner.testRunFailed(
+            passed: 2,
+            failed: 0,
+            skipped: 0,
+            suiteError: false,
+          ),
+          isFalse,
+        );
+        expect(
+          runner.testRunFailed(
+            passed: 0,
+            failed: 0,
+            skipped: 1,
+            suiteError: false,
+          ),
+          isFalse,
+        );
+        expect(
+          runner.testRunFailed(
+            passed: 0,
+            failed: 0,
+            skipped: 0,
+            suiteError: false,
+            emptySelection: true,
+          ),
+          isFalse,
+        );
+        expect(
+          runner.testRunFailed(
+            passed: 0,
+            failed: 0,
+            skipped: 0,
+            suiteError: false,
+          ),
+          isTrue,
+        );
+        expect(
+          runner.testRunFailed(
+            passed: 2,
+            failed: 1,
+            skipped: 0,
+            suiteError: false,
+          ),
+          isTrue,
+        );
+        expect(
+          runner.testRunFailed(
+            passed: 2,
+            failed: 0,
+            skipped: 0,
+            suiteError: true,
+          ),
+          isTrue,
+        );
+      },
+    );
   });
 }

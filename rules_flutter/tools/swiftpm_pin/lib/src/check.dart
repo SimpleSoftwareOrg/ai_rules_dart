@@ -13,13 +13,13 @@ import 'package:swiftpm_pin/src/app.dart';
 import 'package:swiftpm_pin/src/util.dart';
 
 /// The model's schema number problem as a sentence, or `null` when this tool reads [decoded].
-String? schemaProblem(Object? decoded) {
+String? schemaProblem(Object? decoded, {String target = '//:swiftpm_pin'}) {
   if (decoded is! Map) return 'is not a JSON object';
   final Object? schema = decoded['schema'];
   if (schema is! int) return 'has no schema number';
   if (schema != modelSchema) {
     return 'has schema $schema and this tool reads schema $modelSchema'
-        '${schema < modelSchema ? ': schema $schema has no plugin own targets, pin again with `bazel run //:swiftpm_pin`' : ''}';
+        '${schema < modelSchema ? ': schema $schema has no plugin own targets, pin again with `bazel run $target`' : ''}';
   }
   return null;
 }
@@ -40,9 +40,13 @@ List<String> manifestFilesIn(String dir) {
 
 /// The differences between [model] (a decoded `swiftpm_model.json`) and the files now, one line each,
 /// in the order of the model's keys; empty when the model is current.
-List<String> staleness(Map<String, Object?> model, App app) {
+List<String> staleness(
+  Map<String, Object?> model,
+  App app, {
+  Map<String, List<String>> extraProducts = const {},
+}) {
   final lines = <String>[];
-  final Map<String, String> plugins = app.iosPlugins();
+  final Map<String, String> plugins = app.platformPlugins();
   final Object? inputs = model['inputs'];
   final Map<String, Object?> input = inputs is Map<String, Object?>
       ? inputs
@@ -51,7 +55,13 @@ List<String> staleness(Map<String, Object?> model, App app) {
   final String resolved = app.resolved;
   final String? resolvedNow = fileSha(resolved);
   final Object? resolvedPinned = input['Package.resolved'];
-  if (resolvedNow == null) {
+  if (resolvedPinned == '') {
+    if (resolvedNow != null) {
+      lines.add(
+        '${p.relative(resolved, from: app.dir)} appeared; the model was pinned without one',
+      );
+    }
+  } else if (resolvedNow == null) {
     lines.add(
       '${p.relative(resolved, from: app.dir)} does not exist; the model was pinned with one',
     );
@@ -119,7 +129,8 @@ List<String> staleness(Map<String, Object?> model, App app) {
   };
   final nowRoots = <String>{
     for (final MapEntry<String, String> e in plugins.entries)
-      if (App.packageDirOf(e.value, e.key) != null) '$pubRootPrefix${e.key}',
+      if (App.packageDirOf(e.value, e.key, platform: app.platform) != null)
+        '$pubRootPrefix${e.key}',
   };
   for (final String root in nowRoots.difference(pinnedRoots).toList()..sort()) {
     lines.add(
@@ -171,7 +182,51 @@ List<String> staleness(Map<String, Object?> model, App app) {
       }
     }
   }
+
+  // Extra products requested on `flutter_swiftpm_pin`.
+  final Map<String, List<String>> pinnedExtra = _modelExtraProducts(
+    model['extra_products'],
+  );
+  final Map<String, List<String>> nowExtra = normalizeExtraProducts(
+    extraProducts,
+  );
+  final List<String> extraIds = {
+    ...pinnedExtra.keys,
+    ...nowExtra.keys,
+  }.toList()..sort();
+  for (final id in extraIds) {
+    final List<String> was = pinnedExtra[id] ?? const [];
+    final List<String> now = nowExtra[id] ?? const [];
+    if (!_listEquals(was, now)) {
+      lines.add(
+        'extra_products for $id has changed (now [${now.join(', ')}], the model was '
+        'pinned with [${was.join(', ')}])',
+      );
+    }
+  }
   return lines;
+}
+
+Map<String, List<String>> _modelExtraProducts(Object? raw) {
+  if (raw is! Map) return const {};
+  final converted = <String, List<String>>{};
+  for (final MapEntry<Object?, Object?> e in raw.entries) {
+    if (e.key is String && e.value is List) {
+      converted[e.key! as String] = [
+        for (final Object? item in e.value! as List)
+          if (item is String) item,
+      ];
+    }
+  }
+  return normalizeExtraProducts(converted);
+}
+
+bool _listEquals(List<String> a, List<String> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
 }
 
 String _digest(Object? value) => value is String && value.startsWith('sha256:')

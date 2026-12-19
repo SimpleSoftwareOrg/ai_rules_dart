@@ -9,7 +9,13 @@ rules, and nothing of CocoaPods runs in a build.
 
 This page is about writing the model (the pin step) and about the file itself. The targets built from it
 are the `apple_model` extension's: [ios-pods-from-model.md](ios-pods-from-model.md) says how an app declares
-the model and what the build makes of it.
+the model and what the build makes of it. To choose between `apple_model.pin` (CocoaPods), `swiftpm_model`
+(SwiftPM), or both in mixed mode (beta), see [the iOS table in the README](../README.md#ios). `apple_model` is
+iOS only (macOS hybrid is unsupported); for supported plugin sources and the full list of refused Podfile
+and pod features, see [Limits in `ios-pods-from-model.md`](ios-pods-from-model.md#limits).
+
+The CocoaPods Specs Registry takes no new versions since 2026-12-02: existing versions still resolve, and a
+new version of a pod may come only from git.
 
 ## What you run and what you check in
 
@@ -59,7 +65,8 @@ apple_pin: the pin gives apple_model.json byte for byte, and the same ios/Podfil
 means the same untouched, whatever its bytes; the pin writes the generated text over it.)
 
 Pin again when the Podfile changes, or a plugin with an iOS side is added, removed or moved to another
-version, or a pod's version in `Podfile.lock` changes (`pod update`). `--check` then says, for example:
+version or git commit (`resolved-ref`), or a pod's version in `Podfile.lock` changes (`pod update`).
+`--check` then says, for example:
 
 ```
 apple_pin: apple_model.json is stale:
@@ -119,7 +126,7 @@ Two checks see a stale model, and they see different things:
 |---|---|---|
 | A plugin with an iOS side added | yes | yes: every iOS plugin of the app's Dart graph must be one the model holds |
 | A plugin with an iOS side removed | yes | no |
-| A plugin's version | yes | no |
+| A plugin's version or git commit (`resolved-ref`) | yes | yes (if `version` or `resolved-ref` in `pubspec.lock` changed) |
 | `ios/Podfile` | yes | no |
 | A pod's version in `ios/Podfile.lock` (`pod update`) | yes | no |
 | The `json` gem of whoever ran `pod install` (pods' checksums) | no, by design | no |
@@ -134,7 +141,7 @@ gems ran CocoaPods:
 | Compared | Now | In the model |
 |---|---|---|
 | The Podfile | SHA-1 of `ios/Podfile` (what CocoaPods calls its checksum) | `podfile.checksum` |
-| The plugins with an iOS side | names from `.flutter-plugins-dependencies` (`plugins.ios`), versions from `pubspec.lock` | `pub_packages.<name>.version` |
+| The plugins with an iOS side | names from `.flutter-plugins-dependencies` (`plugins.ios`), versions and git `resolved-ref` from `pubspec.lock` | `pub_packages.<name>.version` and `resolved-ref` |
 | The pods | root names and versions under `PODS` in `ios/Podfile.lock` | `pods.<target>.specs` (first spec's root) and `version` |
 
 It never compares `podfile.lock_sha256` or a pod's `checksum`: a developer's own `pod install` with
@@ -180,7 +187,7 @@ Conventions every field follows:
 | `podfile.lock_sha256` | sha256 of that `Podfile.lock` | diagnostics only; it moves with the `json` gem (see "Staleness") |
 | `podfile.installation_options` | the Podfile's `install!` options, as CocoaPods evaluated them | diagnostics |
 | `podfile.spec_repos` | `SPEC REPOS` of the lock: which pods come from which spec repository | diagnostics |
-| `pub_packages.<plugin>` | `.flutter-plugins-dependencies` (`plugins.ios`) and `pubspec.lock`: `version`, `source`, `dir` (the plugin's directory, `pub:`), and for a hosted package `sha256` and `archive` (its pub.dev URL) | the targets (a plugin's pod is fetched as its pub archive); `--check` (`version`) |
+| `pub_packages.<plugin>` | `.flutter-plugins-dependencies` (`plugins.ios`) and `pubspec.lock`: `version`, `source`, `dir` (the plugin's directory, `pub:`), for a hosted package `sha256` and `archive` (its pub.dev URL), and for a git package `url`, `resolved-ref`, and `path` (when present) | the targets (a plugin's pod is fetched as its pub archive or git commit); `--check` (`version`, `resolved-ref`) |
 | `pods.<pod target>` | one entry per `Pod::PodTarget` CocoaPods installs (below) | the targets; `--check` (`specs`, `version`) |
 | `aggregate_targets.<name>` | one entry per `Pod::AggregateTarget` (`Pods-Runner`, below) | the targets |
 | `pods_project.build_settings` | what the Pods project sets for every target in it, per configuration (`POD_CONFIGURATION_DEBUG=1`, the default C and C++ standards); Xcode adds these to each pod's own settings | the targets |
@@ -264,14 +271,28 @@ plugin it cannot build still loads, so `bazel run //:apple_pin` runs to write it
 |---|---|---|
 | the plugin comes from `<dir>`, outside the workspace | Bazel builds only files inside the workspace | move the plugin under the app's directory, `flutter pub get`, pin again; or take it from a pub server |
 | the plugin comes from `<dir>`, outside the app's directory, and the pin wrote it as a path of this machine (`abs:`) | the pin sees only the app's directory | move it under the app's directory and pin again |
-| the plugin is a git dependency of the app | a plugin from git is not built from the model yet | take it from a pub server, or by `path:` from a checkout under the app's directory, and pin again |
-| the plugin is a `<kind>` dependency of the app | only hosted and `path:` plugins are built from the model | the same |
+| the plugin is a git dependency of the app, and this pin does not record its git url and resolved-ref | the pin was written without the git metadata | pin again with a current pin tool |
+| the plugin is a `<kind>` dependency of the app | only hosted, git, `path:` and Flutter SDK plugins are built from the model | take it from a pub server or git, or by `path:` from a checkout under the app's directory, and pin again |
+| the plugin, a plugin of the Flutter SDK, comes from `<dir>`, which is not the SDK's `packages/<name>` | the pin wrote the plugin's directory under no `flutter:` root, or with a `..` part that leads out of it | pin again with the Flutter SDK the app's `flutter pub get` ran with |
+| the pod of a plugin of the Flutter SDK has a prepare_command | its pod is built from the SDK's own files, where the rules run no script | build the app with stock tooling |
 | the pod is of the plugin in `<dir>`, ... and is built in that package, which has no BUILD file | its targets are declared in its own package | write the `BUILD.bazel` above |
 | `//<dir>` calls `flutter_ios_plugin_pods()`, and the pin has no pod of this directory | the directory is not a plugin of the app the model holds, or has no podspec | pin again, or take the call out |
 | the model lists files of it that are not on disk | a source was removed or renamed after the pin | pin again |
 | files beside its sources are not in the model, so they would not be built | a Swift, Objective-C, C or C++ file or header was added after the pin | pin again |
 | its podspec has a `prepare_command` | CocoaPods runs it in the plugin's directory at every `pod install`; the rules do not run a script in the workspace | do what it does in the plugin's files, take it out of the podspec, pin again |
 | its podspec adds entries to the `Info.plist` of its framework (`info_plist`) | the rules write the framework's `Info.plist` from the model and would leave those entries out; this holds for every pod, hosted or not | take the pod out of the Podfile, or build the app with stock tooling |
+
+## A plugin of the Flutter SDK (`integration_test`)
+
+The stock template lists `integration_test` (`sdk: flutter`) under `dev_dependencies`; CocoaPods installs
+its pod, and the pin writes its directory as `flutter:packages/integration_test`. Its pod is built from
+the `packages/` tree of the Flutter SDK the build uses, which the toolchain already has (the Android
+model builds the plugin's Android project from the same tree), and is linked as CocoaPods links it.
+
+Stock Flutter on iOS leaves no dev dependency out of a release build yet (`injectPlugins` of 3.44 to
+3.50, flutter/flutter#163874): the pod is linked and the plugin registered in every mode. These rules
+link the pod as the model's aggregate does, in every mode; the app's registrant comes from the app's
+Dart dependencies, so a plugin that only the integration tests import is not registered in the app.
 
 ## Hosts and limits
 
@@ -285,5 +306,7 @@ plugin it cannot build still loads, so `bazel run //:apple_pin` runs to write it
 - CocoaPods writes what `pod install` writes: `ios/Pods/`, `ios/.symlinks/`, `ios/Podfile.lock` (the
   generated text, above),
   `ios/Flutter/Flutter.podspec`, and on the first run its build phases into `Runner.xcodeproj`.
-- Not tried: CocoaPods plugins named in a Podfile (`plugin 'cocoapods-…'`), private spec repositories
-  (they need credentials in the container), `use_modular_headers!`, macOS desktop (`macos/Podfile`).
+- **iOS only and refused features:** `apple_model` is iOS only (macOS hybrid is unsupported). For which
+  plugin and pod sources build (hosted, git, `app:` `path:`, and Flutter SDK plugins yes; pods of the
+  app's own directory no) and the full list of refused Podfile and pod features, see
+  [Limits in `ios-pods-from-model.md`](ios-pods-from-model.md#limits).

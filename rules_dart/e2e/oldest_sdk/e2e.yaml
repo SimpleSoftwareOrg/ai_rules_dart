@@ -6,6 +6,36 @@ commands:
   - name: test
     run: bazel test --test_output=errors //...
     min_tests_executed: 1
+    expect:
+      output_contains:
+        - "NOTE: dart_analyze falls back to stock SDK `dart analyze` on Dart 3.12.2"
+  - name: unknown lint fails by default on Dart 3.12 fallback
+    run: bazel build --@rules_dart//dart:analysis_config=//unknown_lint:fatal_config --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format //unknown_lint:lib
+    expect:
+      non_zero: true
+      output_contains:
+        - undefined_lint
+        - unknown_lint_rule_for_e2e
+  - name: unknown lint warns and passes when fatal_warnings = False on Dart 3.12 fallback
+    run: bazel build --@rules_dart//dart:analysis_config=//unknown_lint:warn_only_config --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format //unknown_lint:lib
+    expect:
+      output_contains:
+        - undefined_lint
+        - unknown_lint_rule_for_e2e
+  - name: enable-experiment variance passes on Dart 3.12 fallback
+    run: bazel build --@rules_dart//dart:analysis_config=//parity/exp:config --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze //parity/exp:lib
+  - name: strict-casts fails on implicit downcast on Dart 3.12 fallback
+    run: bazel build --@rules_dart//dart:analysis_config=//parity/strict_casts:config --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format //parity/strict_casts:lib
+    expect:
+      non_zero: true
+      output_contains:
+        - return_of_invalid_type
+  - name: analyzer errors remap to error still fails under fatal_warnings = False on Dart 3.12 fallback
+    run: bazel build --@rules_dart//dart:analysis_config=//parity/severity:no_fatal_warnings_config --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format //parity/severity:lib
+    expect:
+      non_zero: true
+      output_contains:
+        - avoid_print
   - name: the binary runs on the selected SDK
     run: bazel run //:app
     expect:

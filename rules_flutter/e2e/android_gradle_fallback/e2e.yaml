@@ -1,8 +1,8 @@
 schema: mivr-e2e-spec/1
 commands:
-  - name: the app builds with the AARs Gradle gave (bundled jar, native libraries, a project without code) and the APK test passes
+  - name: the debug and release apps build with the AARs Gradle gave (bundled jars, native libraries, a project without code, consumer rules, a baseline profile) and their tests pass
     run: bazel test //... --test_output=errors
-    min_tests_executed: 1
+    min_tests_executed: 3
   - name: a project Gradle builds has no split of its own
     run: bazel build //:app_android_split_p_jni__debug
     expect:

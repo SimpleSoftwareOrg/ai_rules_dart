@@ -10,27 +10,16 @@ load(
 load(
     "//flutter/private:flutter_assets_tool.bzl",
     "FlutterAssetsToolInfo",
-    _flutter_assets_tool = "flutter_assets_tool",
-    _flutter_assets_tool_sources = "flutter_assets_tool_sources",
 )
 load("//flutter/private:flutter_sdk_binary.bzl", _flutter_sdk_binary = "flutter_sdk_binary")
 load("//flutter/private:sdk_lines.bzl", "flutter_sdk_line")
-load(
-    "//flutter/private:xtool_darwin_sdk_repo.bzl",
-    _xtool_darwin_cc_toolchain_config = "xtool_darwin_cc_toolchain_config",
-    _xtool_darwin_sdk_status = "xtool_darwin_sdk_status",
-    _xtool_darwin_sdk_target = "xtool_darwin_sdk_target",
-)
+load("//flutter/private:validation.bzl", "flutter_version_defines")
+load("//flutter/private:versions.bzl", "flutter_version_stamp")
 
 visibility("public")
 
-# Re-exported so generated repositories and `//dart` load them from a public file.
-flutter_assets_tool = _flutter_assets_tool
-flutter_assets_tool_sources = _flutter_assets_tool_sources
+# Re-exported so `//dart` loads `flutter_sdk_binary` from a public file.
 flutter_sdk_binary = _flutter_sdk_binary
-xtool_darwin_cc_toolchain_config = _xtool_darwin_cc_toolchain_config
-xtool_darwin_sdk_status = _xtool_darwin_sdk_status
-xtool_darwin_sdk_target = _xtool_darwin_sdk_target
 
 FLUTTER_OPTIONAL_TOOLCHAINS = _FLUTTER_OPTIONAL_TOOLCHAINS
 resolve_exec_dart = _resolve_exec_dart
@@ -43,6 +32,18 @@ def _dart_module_compiler(ctx):
     dart_sdk_info = ctx.attr.dart_toolchain[platform_common.ToolchainInfo].dart_sdk_info
     return getattr(dart_sdk_info, "module_compiler", None)
 
+def _version_defines(ctx, dart_sdk_version):
+    """The `-D` version defines of the toolchain: its attributes, else what `FLUTTER_VERSIONS` lists."""
+    stamp = flutter_version_stamp(ctx.attr.version)
+    return flutter_version_defines(
+        version = ctx.attr.version,
+        engine_revision = ctx.attr.engine_revision,
+        dart_version = dart_sdk_version,
+        framework_revision = ctx.attr.framework_revision or (stamp.framework_revision if stamp else ""),
+        channel = ctx.attr.channel or (stamp.channel if stamp else ""),
+        git_url = ctx.attr.git_url or (stamp.git_url if stamp else ""),
+    )
+
 def _flutter_toolchain_impl(ctx):
     tool_files = depset(transitive = [ctx.attr.dart_sdk[DefaultInfo].files, ctx.attr.patched_sdk[DefaultInfo].files])
     dart_vm_files = ctx.attr.dart_vm_files[DefaultInfo].files if ctx.attr.dart_vm_files else tool_files
@@ -50,14 +51,16 @@ def _flutter_toolchain_impl(ctx):
     dart2wasm_files = ctx.attr.dart2wasm_files[DefaultInfo].files if ctx.attr.dart2wasm_files else tool_files
     dart2js_files = ctx.attr.dart2js_files[DefaultInfo].files if ctx.attr.dart2js_files else tool_files
 
+    dart_sdk_version = ctx.attr.dart_toolchain[platform_common.ToolchainInfo].dart_sdk_info.version if ctx.attr.dart_toolchain else None
     flutter_sdk_info = FlutterSdkInfo(
         version = ctx.attr.version,
         line = flutter_sdk_line(ctx.attr.version),
         engine_revision = ctx.attr.engine_revision,
+        version_defines = _version_defines(ctx, dart_sdk_version),
         dart = ctx.file.dart,
         dartaotruntime = ctx.file.dartaotruntime,
         dart_module_compiler = _dart_module_compiler(ctx),
-        dart_sdk_version = ctx.attr.dart_toolchain[platform_common.ToolchainInfo].dart_sdk_info.version if ctx.attr.dart_toolchain else None,
+        dart_sdk_version = dart_sdk_version,
         assets_tool = ctx.attr.assets_tool[FlutterAssetsToolInfo] if ctx.attr.assets_tool else None,
         gen_snapshot = ctx.file.gen_snapshot,
         flutter_tester = ctx.file.flutter_tester,
@@ -119,6 +122,18 @@ flutter_toolchain = rule(
         "engine_revision": attr.string(
             doc = "The Flutter engine commit hash.",
             mandatory = True,
+        ),
+        "framework_revision": attr.string(
+            doc = "The Flutter framework commit hash, which `FlutterVersion.frameworkRevision` reports. " +
+                  "Empty means the one `flutter/private/versions.bzl` lists for `version`, if it lists it.",
+        ),
+        "channel": attr.string(
+            doc = "The channel `FlutterVersion.channel` reports. Empty means `stable` for a version " +
+                  "`flutter/private/versions.bzl` lists.",
+        ),
+        "git_url": attr.string(
+            doc = "The framework repository `FlutterVersion.gitUrl` reports. Empty means " +
+                  "`https://github.com/flutter/flutter.git` for a version `flutter/private/versions.bzl` lists.",
         ),
         "dart": attr.label(
             doc = "The `dart` executable from the Flutter-bundled Dart SDK.",

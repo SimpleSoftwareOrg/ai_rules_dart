@@ -1,0 +1,9 @@
+load("//dart:defs.bzl", "dart_library")
+
+dart_library(
+    name = "chain_cycle_consumer",
+    package_name = "chain_cycle_consumer",
+    srcs = ["lib/consumer.dart"],
+    visibility = ["//dart/tests:__subpackages__"],
+    deps = ["//dart/tests/cross_pkg_cycle_fixture/pkg_a:a_top"],
+)

@@ -1,0 +1,6 @@
+name: pub_first_lock
+publish_to: none
+environment:
+  sdk: ^3.5.0
+dependencies:
+  meta: ^1.15.0
