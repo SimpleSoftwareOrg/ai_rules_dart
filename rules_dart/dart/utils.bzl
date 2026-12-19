@@ -43,6 +43,7 @@ load(
     _dart_package_identity = "dart_package_identity",
     _dart_test_kernel = "dart_test_kernel",
     _dart_test_package = "dart_test_package",
+    _dart_test_runner_binary = "dart_test_runner_binary",
     _dart_test_runner_main = "dart_test_runner_main",
     _dart_test_runner_snapshot = "dart_test_runner_snapshot",
     _declare_hooks = "declare_hooks",
@@ -248,6 +249,7 @@ parse_data_asset_ids = _parse_data_asset_ids
 
 dart_test_kernel = _dart_test_kernel
 dart_test_package = _dart_test_package
+dart_test_runner_binary = _dart_test_runner_binary
 dart_test_runner_main = _dart_test_runner_main
 dart_test_runner_snapshot = _dart_test_runner_snapshot
 pinned_download = _pinned_download

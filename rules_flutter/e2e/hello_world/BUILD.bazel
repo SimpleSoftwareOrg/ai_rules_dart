@@ -19,6 +19,7 @@ load(
     "flutter_ios_simulator_build",
     "flutter_ios_simulator_build_test",
     "flutter_ios_simulator_debug_app",
+    "flutter_ios_store_check_test",
 )
 load("@rules_flutter//flutter:linux.bzl", "flutter_linux_app")
 load("@rules_flutter//flutter:macos.bzl", "flutter_macos_app")
@@ -133,6 +134,19 @@ flutter_ios_simulator_build(
     testonly = True,
     target_compatible_with = ["@platforms//os:macos"],
     targets = [":hello_world_ios"],
+)
+
+# Runs the App Store check on the real simulator bundle while waiving the
+# sample's intentional template icon, launch image, and com.example bundle id.
+flutter_ios_store_check_test(
+    name = "hello_world_ios_store_check_test",
+    allow = [
+        "app_icon",
+        "bundle_id",
+        "launch_image",
+    ],
+    app = ":hello_world_ios_simulator",
+    target_compatible_with = ["@platforms//os:macos"],
 )
 
 # The app as `flutter_dev run` builds it for the simulator (`-c dbg --ios_multi_cpus=sim_arm64`), and the

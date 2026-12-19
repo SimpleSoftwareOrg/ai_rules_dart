@@ -26,6 +26,7 @@ bzl_library(
     srcs = ["pub_lock_package.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        "//dart/pub/private:env_scan",
         "//dart/pub/private:pub_hooks",
         "//dart/pub/private:pub_lock_package",
     ],
@@ -39,7 +40,9 @@ bzl_library(
         ":pinned_sources",
         ":pub_lock_package",
         ":pub_scan",
+        "//dart/internal:utils",
         "//dart/pub/private:build_content",
+        "//dart/pub/private:env_scan",
         "//dart/pub/private:language_version",
         "//dart/pub/private:pub_lock_package",
         "//dart/pub/private:pub_scc_verify",

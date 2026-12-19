@@ -193,6 +193,8 @@ def _rdf_bundle_worker_requirements_test_impl(ctx):
             application_id = "",
             flutter_bundles = [],
             flutter_mode = "release",
+            check_debug_abis = False,
+            debug_allowed_abis = [],
         ),
         file = struct(resources = res_file),
         files = struct(

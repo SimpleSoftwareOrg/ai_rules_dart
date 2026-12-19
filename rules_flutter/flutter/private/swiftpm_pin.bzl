@@ -1,17 +1,25 @@
 """The pin step of the SwiftPM model as a runnable target."""
 
+load("@rules_dart//dart:utils.bzl", "runfiles_path")
+
 def _flutter_swiftpm_pin_impl(ctx):
     executable = ctx.actions.declare_file(ctx.label.name)
     ctx.actions.symlink(output = executable, target_file = ctx.executable._tool, is_executable = True)
-    return [DefaultInfo(
-        executable = executable,
-        runfiles = ctx.runfiles().merge(ctx.attr._tool[DefaultInfo].default_runfiles),
-    )]
+    return [
+        DefaultInfo(
+            executable = executable,
+            runfiles = ctx.runfiles(files = [ctx.file._cli_info]).merge(ctx.attr._tool[DefaultInfo].default_runfiles),
+        ),
+        RunEnvironmentInfo(environment = {
+            "SWIFTPM_PIN_CLI_INFO": runfiles_path(ctx.file._cli_info, ctx.workspace_name),
+        }),
+    ]
 
 _flutter_swiftpm_pin = rule(
     implementation = _flutter_swiftpm_pin_impl,
     executable = True,
     attrs = {
+        "_cli_info": attr.label(default = Label("@flutter_cli_sdk//:cli_info.json"), allow_single_file = True),
         "_tool": attr.label(default = Label("//tools/swiftpm_pin"), executable = True, cfg = "target"),
     },
     doc = "Runs the SwiftPM pin tool; see `flutter_swiftpm_pin`.",

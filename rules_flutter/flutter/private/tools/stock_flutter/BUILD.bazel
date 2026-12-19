@@ -1,0 +1,12 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
+
+dart_library(
+    name = "stock_flutter",
+    package_name = "rules_flutter_stock_flutter",
+    srcs = ["lib/stock_flutter.dart"],
+    visibility = [
+        "//flutter:__subpackages__",
+        "//tools:__subpackages__",
+    ],
+    deps = ["@tool_deps//:path"],
+)

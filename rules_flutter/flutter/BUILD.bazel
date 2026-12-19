@@ -1,7 +1,8 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
-load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_flag")
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_flag", "string_list_flag")
 load("//flutter/private:build_settings.bzl", "dart_defines_flag")
 load("//flutter/private:flutter_pub.bzl", "flutter_pub")
+load("//flutter/private:flutter_sdk_cli.bzl", "flutter_sdk_cli")
 
 # This is the target rule authors should put in their "toolchains"
 # attribute in order to get a runtime for the correct platform.
@@ -130,7 +131,8 @@ bool_flag(
 # Whether a debug application embeds source text for its dependency libraries in
 # its kernel modules, so DevTools and IDE debuggers show `package:flutter` and
 # package sources. False omits non-entry source text for smaller, faster debug
-# builds; `flutter_test`, profile, and release builds are unaffected:
+# builds. A `flutter_test` with `track_widget_creation = True` embeds it too;
+# other tests, profile, and release builds are unaffected:
 #
 #   bazel build -c dbg //app --@rules_flutter//flutter:embed_sources=false
 bool_flag(
@@ -199,6 +201,17 @@ config_setting(
     visibility = ["//visibility:public"],
 )
 
+# Android ABIs built and packaged by a debug `flutter_android_app`, instead of
+# every ABI of the target or Gradle model. Empty (the default) keeps all of the
+# target's ABIs. Profile and release builds ignore this setting.
+#
+#   bazel build //app --@rules_flutter//flutter:android_abis=x86_64
+string_list_flag(
+    name = "android_abis",
+    build_setting_default = [],
+    visibility = ["//visibility:public"],
+)
+
 # `dart pub`, run from the pinned toolchain against the current workspace, so
 # that the SDK which resolves pubspec.lock is the SDK which compiles it:
 #
@@ -207,6 +220,17 @@ config_setting(
 # Fetches @flutter_dev_root on first use; no normal build depends on it.
 flutter_pub(
     name = "pub",
+    visibility = ["//visibility:public"],
+)
+
+# Stock `flutter` CLI matching the pinned Flutter release, downloaded and verified
+# on first `bazel run` into the per-user cache (`$XDG_CACHE_HOME/rules_flutter/sdk/<version>`):
+#
+#   bazel run @rules_flutter//flutter:flutter -- --version
+#
+# Never downloads during `bazel build //...`.
+flutter_sdk_cli(
+    name = "flutter",
     visibility = ["//visibility:public"],
 )
 
@@ -286,6 +310,7 @@ bzl_library(
         "//flutter/internal:repositories",
         "//flutter/private:artifact_urls",
         "//flutter/private:flutter_assets_tool_repo",
+        "//flutter/private:flutter_cli_sdk_repo",
         "//flutter/private:flutter_l10n_repo",
         "//flutter/private:flutter_pub_apple_swiftpm",
         "//flutter/private:flutter_pub_apple_swiftpm_repo",
@@ -345,6 +370,7 @@ bzl_library(
         "//flutter/private:flutter_plist_merge",
         "//flutter/private:ios_app",
         "//flutter/private:ios_sim_debug",
+        "//flutter/private:ios_store_check",
         "//flutter/private:swiftpm_pin",
         "//flutter/private/apple_model:extension",
         "@bazel_skylib//rules:build_test",

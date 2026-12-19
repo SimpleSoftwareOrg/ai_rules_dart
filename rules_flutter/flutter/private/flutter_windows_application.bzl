@@ -25,6 +25,7 @@ load("//flutter:providers.bzl", "FlutterApplicationInfo")
 load("//flutter/private:cc_runner_compile.bzl", "compile_and_link_runner", "make_runner_engine", "make_runner_extras", "make_runner_flags")
 load("//flutter/private:common.bzl", "compute_desktop_bundle_copies", "make_desktop_bundle_artifacts", "make_desktop_bundle_libs", "resolve_flutter_sdk_info")
 load("//flutter/private:desktop_beta.bzl", "REGISTRANT_CHECK_ATTRS", "desktop_beta_notice", "registrant_check", "shown_label")
+load("//flutter/private:desktop_launcher.bzl", "DESKTOP_LAUNCHER_ATTRS", "create_desktop_launcher")
 load("//flutter/private:engine_helpers.bzl", "find_engine_header_dir")
 load("//flutter/private:flutter_bundle_info.bzl", "make_flutter_bundle_info")
 
@@ -69,6 +70,7 @@ def _flutter_windows_runner_lib_impl(ctx):
     plugin_srcs = []
     plugin_hdrs = []
     plugin_include_dirs = []
+    plugin_resolved_include_dirs = []
     plugin_linkopts = []
     plugin_unsupported = []
     if ctx.attr.application:
@@ -84,8 +86,11 @@ def _flutter_windows_runner_lib_impl(ctx):
             # lint-allow: depset-flatten terminal: one plugin's own sources, headers or include dirs
             plugin_hdrs.extend(entry.hdrs.to_list())
 
-            # lint-allow: depset-flatten terminal: one plugin's own sources, headers or include dirs
-            plugin_include_dirs.extend(entry.include_dirs.to_list())
+            if getattr(entry, "label", None) != None:
+                plugin_resolved_include_dirs.extend(_resolve_entry_include_dirs(entry))
+            else:
+                # lint-allow: depset-flatten terminal: one plugin's own sources, headers or include dirs
+                plugin_include_dirs.extend(entry.include_dirs.to_list())
 
             plugin_linkopts.extend(getattr(entry, "linkopts", ()))
 
@@ -98,7 +103,13 @@ def _flutter_windows_runner_lib_impl(ctx):
         is_debug = is_debug,
         runner = windows_runner_inputs(runner_srcs, runner_hdrs),
         registrant = windows_registrant_inputs(registrant_srcs, registrant_hdrs),
-        plugins = windows_plugin_inputs(plugin_srcs, plugin_hdrs, plugin_include_dirs, plugin_linkopts),
+        plugins = windows_plugin_inputs(
+            plugin_srcs,
+            plugin_hdrs,
+            plugin_include_dirs,
+            plugin_linkopts,
+            resolved_include_dirs = plugin_resolved_include_dirs,
+        ),
     )
 
     return [
@@ -156,6 +167,25 @@ def _split_windows_engine_files(engine_files):
         wrapper_root_dir = wrapper_root_dir,
     )
 
+def _resolve_entry_include_dirs(entry):
+    """Resolves `entry.include_dirs` against `entry.label`'s package root."""
+    pkg_parts = []
+    if entry.label.workspace_root:
+        pkg_parts.append(entry.label.workspace_root)
+    if entry.label.package:
+        pkg_parts.append(entry.label.package)
+    pkg_root = "/".join(pkg_parts)
+    resolved = []
+
+    # lint-allow: depset-flatten terminal: one plugin's own sources, headers or include dirs
+    for raw_inc in entry.include_dirs.to_list():
+        inc = raw_inc.strip("/")
+        if inc in ("", "."):
+            resolved.append(pkg_root if pkg_root else ".")
+        else:
+            resolved.append((pkg_root + "/" + inc) if pkg_root else inc)
+    return resolved
+
 def _windows_runner_include_flags(
         runner_hdrs,
         registrant_hdrs,
@@ -163,7 +193,8 @@ def _windows_runner_include_flags(
         plugin_srcs,
         plugin_include_dirs,
         wrapper_include_dir,
-        wrapper_root_dir):
+        wrapper_root_dir,
+        plugin_resolved_include_dirs = []):
     """Builds `-I` flags for the wrapper, registrant, runner and plugin headers.
 
     The wrapper needs two include paths:
@@ -194,6 +225,11 @@ def _windows_runner_include_flags(
             if grandparent and grandparent not in seen_dirs:
                 seen_dirs[grandparent] = True
                 extra_compile_flags.append("-I" + grandparent)
+
+    for full in plugin_resolved_include_dirs:
+        if full not in seen_dirs:
+            seen_dirs[full] = True
+            extra_compile_flags.append("-I" + full)
 
     # Plugin-relative include dirs (e.g. "windows/include") resolved
     # against each plugin's package root (deduced from plugin_srcs paths).
@@ -293,7 +329,7 @@ def windows_runner_link_flags(plugin_linkopts = ()):
             out.append(flag)
     return out
 
-def windows_plugin_inputs(srcs, hdrs = [], include_dirs = [], linkopts = []):
+def windows_plugin_inputs(srcs, hdrs = [], include_dirs = [], linkopts = [], resolved_include_dirs = []):
     """Builds the `plugins` struct `_compile_windows_runner` reads.
 
     Args:
@@ -303,11 +339,20 @@ def windows_plugin_inputs(srcs, hdrs = [], include_dirs = [], linkopts = []):
             Defaults to an empty list.
         linkopts: Additional linker flags (e.g. `.lib` files) contributed by plugins.
             Defaults to an empty list.
+        resolved_include_dirs: Include directories already resolved to execroot
+            paths from each plugin target's `label`. Defaults to an empty list.
 
     Returns:
-        A struct with `srcs`, `hdrs`, `include_dirs`, and `linkopts` fields.
+        A struct with `srcs`, `hdrs`, `include_dirs`, `linkopts`, and
+        `resolved_include_dirs` fields.
     """
-    return struct(srcs = srcs, hdrs = hdrs, include_dirs = include_dirs, linkopts = linkopts)
+    return struct(
+        srcs = srcs,
+        hdrs = hdrs,
+        include_dirs = include_dirs,
+        linkopts = linkopts,
+        resolved_include_dirs = resolved_include_dirs,
+    )
 
 def windows_runner_mode_options(compilation_mode):
     """Returns PDB-free runner toolchain/flag overrides for non-dbg builds.
@@ -398,6 +443,7 @@ def _compile_windows_runner(
         plugins.include_dirs,
         engine.wrapper_include_dir,
         engine.wrapper_root_dir,
+        getattr(plugins, "resolved_include_dirs", ()),
     ) + list(WINDOWS_WINNT_COMPILE_FLAGS)
 
     link_flags = windows_runner_link_flags(getattr(plugins, "linkopts", ()))
@@ -607,8 +653,14 @@ def _flutter_windows_bundle_impl(ctx):
         # buildifier: disable=print
         print(desktop_beta_notice(shown_label(ctx.label), "windows", app_name, app_info.plugins))
 
+    launcher_info = create_desktop_launcher(ctx, bundle_dir, app_name, "windows")
+
     return [
-        DefaultInfo(files = depset([bundle_dir])),
+        DefaultInfo(
+            files = depset([bundle_dir]),
+            executable = launcher_info.executable,
+            runfiles = launcher_info.runfiles,
+        ),
         make_flutter_bundle_info(
             platform = "windows",
             bundle = bundle_dir,
@@ -620,31 +672,35 @@ def _flutter_windows_bundle_impl(ctx):
 
 flutter_windows_bundle_rule = rule(
     implementation = _flutter_windows_bundle_impl,
-    attrs = {
-        "application": attr.label(
-            doc = "A flutter_application target providing the compiled artifacts.",
-            mandatory = True,
-            providers = [FlutterApplicationInfo],
-        ),
-        "runner": attr.label(
-            doc = "A pre-compiled runner executable (from flutter_windows_runner_lib_gen or cc_binary).",
-            mandatory = True,
-        ),
-        "app_name": attr.string(
-            doc = "Name of the application binary and bundle directory (defaults to target name). The bundle directory sits under a directory named after the target, `<target name>/<app_name>`, so bundles in one package may share an `app_name`.",
-        ),
-        "_bundle_tool": attr.label(
-            default = Label("//flutter/private/tools:bundle_app"),
-            executable = True,
-            cfg = "exec",
-            doc = "Bundler binary assembling the Windows application directory.",
-        ),
-        "_desktop_beta_notice": attr.label(
-            default = Label("//flutter:desktop_beta_notice"),
-            providers = [BuildSettingInfo],
-            doc = "Whether to print the notice that Windows apps are beta.",
-        ),
-    },
+    executable = True,
+    attrs = dict(
+        {
+            "application": attr.label(
+                doc = "A flutter_application target providing the compiled artifacts.",
+                mandatory = True,
+                providers = [FlutterApplicationInfo],
+            ),
+            "runner": attr.label(
+                doc = "A pre-compiled runner executable (from flutter_windows_runner_lib_gen or cc_binary).",
+                mandatory = True,
+            ),
+            "app_name": attr.string(
+                doc = "Name of the application binary and bundle directory (defaults to target name). The bundle directory sits under a directory named after the target, `<target name>/<app_name>`, so bundles in one package may share an `app_name`.",
+            ),
+            "_bundle_tool": attr.label(
+                default = Label("//flutter/private/tools:bundle_app"),
+                executable = True,
+                cfg = "exec",
+                doc = "Bundler binary assembling the Windows application directory.",
+            ),
+            "_desktop_beta_notice": attr.label(
+                default = Label("//flutter:desktop_beta_notice"),
+                providers = [BuildSettingInfo],
+                doc = "Whether to print the notice that Windows apps are beta.",
+            ),
+        },
+        **DESKTOP_LAUNCHER_ATTRS
+    ),
     toolchains = [
         "@rules_flutter//flutter:toolchain_type",
         config_common.toolchain_type("@rules_flutter//flutter/private:desktop_engine_toolchain_type", mandatory = False),

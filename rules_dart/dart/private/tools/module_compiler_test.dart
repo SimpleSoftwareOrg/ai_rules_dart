@@ -531,13 +531,17 @@ class _Worker {
 
   String get log => '$_log';
 
-  Future<({int exitCode, String output})> request(List<String> args) async {
+  /// Sends [args] as one request, with the digest of each path in [inputs].
+  Future<({int exitCode, String output})> request(
+    List<String> args, {
+    Map<String, Uint8List> inputs = const {},
+  }) async {
     final int out = args.indexOf('--output');
     Directory('${_ws.path}/${args[out + 1]}').parent
         .createSync(recursive: true);
     final Uint8List payload = encodeWorkRequestForTest(
       arguments: args,
-      inputs: const {},
+      inputs: inputs,
     );
     _process.stdin
       ..add(encodeVarintForTest(payload.length))
@@ -1313,6 +1317,33 @@ String web() => '';
       }
       expect(await worker.close(), 0);
       expect(worker.log, isNot(contains('module_compiler:')));
+    });
+
+    // Every request reads the index of each module it depends on. A worker
+    // parses one once per digest Bazel gives for it, and again when the
+    // digest changes.
+    test('reads a dependency index once per digest', () async {
+      final _Worker worker = await _Worker.start();
+      const index = 'x/plugin.koutline/index.json';
+      Future<({int exitCode, String output})> request(String out, int digest) =>
+          worker.request(
+            _moduleArgs(
+              'platform',
+              deps: ['plugin'],
+              out: out,
+              inputs: {'plugin': 'x/plugin.koutline'},
+            ),
+            inputs: {index: Uint8List(32)..fillRange(0, 32, digest)},
+          );
+      final ({int exitCode, String output}) first = await request('w0', 1);
+      expect(first.exitCode, 0, reason: first.output);
+      _write(index, '{');
+      final ({int exitCode, String output}) same = await request('w1', 1);
+      expect(same.exitCode, 0, reason: same.output);
+      expect(_sameTree('w1/platform.kmod', 'x/platform.kmod'), isTrue);
+      final ({int exitCode, String output}) changed = await request('w2', 2);
+      expect(changed.exitCode, isNot(0));
+      expect(await worker.close(), 0);
     });
 
     test('compiles a request again from a fresh state when the kept one '
@@ -5642,6 +5673,135 @@ void main() => print(greet('world'));
         isNotEmpty,
       );
     });
+  });
+
+  group('env_keys compile check', () {
+    test('allows declared keys and await for lowering, and rejects undeclared keys', () {
+      _write('checked_ok/lib/checked_ok.dart', '''
+const String val = String.fromEnvironment('A', defaultValue: 'none');
+
+Future<int> sum(Stream<int> s) async {
+  var total = 0;
+  await for (final v in s) {
+    total += v;
+  }
+  return total;
+}
+''');
+      _write('checked_bad/lib/checked_bad.dart', '''
+const String val = String.fromEnvironment('B', defaultValue: 'none');
+''');
+      _write('checked_prod/lib/checked_prod.dart', '''
+const bool prod = bool.fromEnvironment('dart.vm.product');
+''');
+
+      // Allowed key + `await for` (which lowers `dart.vm.product` via record)
+      // passes even when `dart.vm.product` is not in `--env-key`.
+      _compile([
+        ..._moduleArgs('checked_ok'),
+        '--check-env-keys',
+        '--env-key',
+        'A',
+        '--target-label',
+        '//pkg:checked_ok',
+      ]);
+
+      // Empty `--env-key` passes for `await for`, but direct read of
+      // `dart.vm.product` in Dart code is rejected.
+      final ProcessResult directProd = _run([
+        ..._moduleArgs('checked_prod'),
+        '--check-env-keys',
+        '--target-label',
+        '//pkg:checked_prod',
+      ]);
+      expect(directProd.exitCode, isNot(0));
+      expect(
+        '${directProd.stdout}\n${directProd.stderr}',
+        allOf(contains('//pkg:checked_prod'), contains("'dart.vm.product'")),
+      );
+
+      // Undeclared key fails with an informative message.
+      final ProcessResult undeclared = _run([
+        ..._moduleArgs('checked_bad'),
+        '--check-env-keys',
+        '--env-key',
+        'A',
+        '--target-label',
+        '//pkg:checked_bad',
+      ]);
+      expect(undeclared.exitCode, isNot(0));
+      expect(
+        '${undeclared.stdout}\n${undeclared.stderr}',
+        allOf(contains('//pkg:checked_bad'), contains("'B'"), contains('[A]')),
+      );
+
+      // Without `--check-env-keys`, compiling succeeds as before.
+      _compile(_moduleArgs('checked_bad'));
+    });
+
+    test(
+      'kept module worker does not cache stale env reads after envKeysError',
+      () async {
+        for (var i = 0; i < 256; i++) {
+          _write('kept_env/lib/f$i.dart', 'int fn$i() => $i;\n');
+        }
+        // Start with an undeclared read in one file of a >= 256-source module.
+        _write('kept_env/lib/f0.dart', '''
+const String bad = String.fromEnvironment('B', defaultValue: 'none');
+int fn0() => 0;
+''');
+
+        final List<String> args = [
+          ..._moduleArgs('kept_env'),
+          '--check-env-keys',
+          '--env-key',
+          'A',
+          '--target-label',
+          '//pkg:kept_env',
+        ];
+        final _Worker worker = await _Worker.start();
+
+        // 1. Initial compile fails envKeysError and must not poison _modules.
+        final ({int exitCode, String output}) first = await worker.request(
+          args,
+        );
+        expect(first.exitCode, isNot(0));
+        expect(first.output, contains("'B'"));
+
+        // 2. Removing the undeclared read without changing CLI args succeeds.
+        _write('kept_env/lib/f0.dart', '''
+const String ok = String.fromEnvironment('A', defaultValue: 'none');
+int fn0() => 0;
+''');
+        final ({int exitCode, String output}) second = await worker.request(
+          args,
+        );
+        expect(second.exitCode, 0, reason: second.output);
+
+        // 3. Adding an undeclared read on an already-kept module fails and evicts it.
+        _write('kept_env/lib/f0.dart', '''
+const String ok = String.fromEnvironment('A', defaultValue: 'none');
+const String bad = String.fromEnvironment('B', defaultValue: 'none');
+int fn0() => 0;
+''');
+        final ({int exitCode, String output}) third = await worker.request(
+          args,
+        );
+        expect(third.exitCode, isNot(0));
+        expect(third.output, contains("'B'"));
+
+        // 4. Removing it again succeeds cleanly.
+        _write('kept_env/lib/f0.dart', '''
+const String ok = String.fromEnvironment('A', defaultValue: 'none');
+int fn0() => 0;
+''');
+        final ({int exitCode, String output}) fourth = await worker.request(
+          args,
+        );
+        expect(fourth.exitCode, 0, reason: fourth.output);
+        expect(await worker.close(), 0);
+      },
+    );
   });
 }
 

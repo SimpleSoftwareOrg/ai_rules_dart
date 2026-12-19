@@ -11,6 +11,7 @@ the `flutter pub get` analog) reuse this helper to emit the same
 
 load("//dart/private:download.bzl", "pinned_download")
 load("//dart/pub/private:build_content.bzl", _PACKAGE_FILES_ATTR_DOC = "PACKAGE_FILES_ATTR_DOC", _make_dart_library_build_content = "make_dart_library_build_content")
+load("//dart/pub/private:env_scan.bzl", "dep_env_bzl_labels", "make_spoke_env_keys_bzl", "scan_lib_env_keys")
 load("//dart/pub/private:language_version.bzl", _derive_language_version = "derive_language_version")
 load("//dart/pub/private:pinned_sources.bzl", "git_materialize", "git_transport_fetch", "pinned_source_error")
 load("//dart/pub/private:pub_hooks.bzl", "PUB_HOOK_REPO_ATTRS", "hook_attrs_block", "hook_settings_of_repo")
@@ -193,6 +194,12 @@ def _pub_lock_write_build(ctx, rule_name):
     if err:
         fail(err)
 
+    own_env_keys = scan_lib_env_keys(ctx)
+    ctx.file("env_keys.bzl", make_spoke_env_keys_bzl(
+        own_env_keys,
+        dep_env_bzl_labels(ctx.attr.deps),
+    ))
+
     # A package that builds native code declares a build hook, and one that
     # trims or bundles assets a link hook: the generated `dart_library` runs
     # them through the SDK's own hook runner, with the user defines, extra
@@ -210,6 +217,7 @@ def _pub_lock_write_build(ctx, rule_name):
             package_name = ctx.attr.package_name,
             version = ctx.attr.version,
         ),
+        env_keys = True,
     )
 
     ctx.file("BUILD.bazel", build_content)

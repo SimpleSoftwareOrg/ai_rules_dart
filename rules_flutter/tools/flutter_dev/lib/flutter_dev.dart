@@ -4,6 +4,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter_dev/src/android_abi.dart';
 import 'package:flutter_dev/src/bazel.dart';
 import 'package:flutter_dev/src/build_events.dart';
 import 'package:flutter_dev/src/defines.dart';
@@ -96,13 +97,28 @@ Future<int> _session(
       'name the app to build with --bazel-target=<label>, for example --bazel-target=//:app',
     );
   }
-  // Found before the build, so a missing tool fails at once; its version is checked after the
-  // build, which says what the rules use.
-  final tool = StockTool.find(
+  // Fail immediately before invoking Bazel if no stock Flutter candidate exists anywhere.
+  if (!hasAnyStockFlutterCandidate(
     flag: options.flutter,
     self: self,
     environment: environment,
-  );
+  )) {
+    throw UsageException(
+      'cannot find the stock `flutter` tool. Fetch the pinned SDK with:\n'
+      '  $fetchFlutterCommand\n'
+      'Or install Flutter, put it on PATH, set FLUTTER_ROOT, or pass --bazel-flutter=<path>.',
+    );
+  }
+  final String? androidAbi =
+      options.command == 'run' &&
+          options.mode == Mode.debug &&
+          !options.web &&
+          !hasAndroidAbisBazelArg(options.bazelArgs)
+      ? await detectAndroidDeviceAbi(
+          deviceId: options.deviceId,
+          environment: environment,
+        )
+      : null;
   final bazel = Bazel(
     executable: options.bazel ?? environment['BAZEL'] ?? 'bazel',
     workspace: workspace,
@@ -111,6 +127,7 @@ Future<int> _session(
     terminal: !options.machine && stderr.hasTerminal,
     environment: environment,
     scratch: '$projectDir/$toolDir',
+    androidAbi: androidAbi,
   );
 
   // 1. Build: the app (not on the web, where the stock tool compiles), the aspect's files, and the
@@ -214,9 +231,20 @@ Future<int> _session(
     );
   }
   state.generators[target] = generators;
+  final tool = StockTool.find(
+    flag: options.flutter,
+    self: self,
+    environment: environment,
+    wantedVersion: app.flutterVersion,
+    allowMismatch: options.allowVersionMismatch,
+  );
   tool.checkVersion(
     app.flutterVersion,
     allowMismatch: options.allowVersionMismatch,
+  );
+  err.writeln(
+    'flutter_dev: using Flutter ${tool.version ?? 'unknown'} '
+    '(${tool.source.label}: ${tool.root})',
   );
 
   // 2. The files the stock tool and the IDE read: the app's packages, its `pub_packages`

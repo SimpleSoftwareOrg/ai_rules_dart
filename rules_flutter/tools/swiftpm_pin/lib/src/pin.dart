@@ -279,16 +279,14 @@ class Pin {
       for (final Evaluated e in results.values)
         if (e.manifest != null) e.identity: e.manifest,
     };
-    for (final String name in plugins.keys.toList()..sort()) {
+    // Each plugin's manifest is evaluated in the pool, as the packages are; the model is filled in
+    // the plugins' order below, so the order the evaluations end in does not reach it.
+    final List<String> pluginNames = plugins.keys.toList()..sort();
+    final evaluated =
+        <String, ({Map<String, Object?> dump, Map<String, Object?>? own})>{};
+    Future<void> evalPlugin(String name) async {
       final String dir = plugins[name]!;
-      final root = '$pubRootPrefix$name';
-      roots[root] = p.relative(dir, from: pluginDirs[name]);
       final List<String> files = manifestFilesIn(dir);
-      for (final file in files) {
-        manifests['$root/${p.join(roots[root]! as String, file)}'] = fileSha(
-          p.join(dir, file),
-        );
-      }
       final key = sha256
           .convert(
             utf8.encode(
@@ -317,9 +315,26 @@ class Pin {
         cache.writeAsStringSync(jsonEncode({'dump': dump, 'own': own}));
         evaluatedCount++;
       }
-      wanted[name] = _pluginProducts(dump);
-      pluginPackageNames.add('${dump['name']}'.toLowerCase());
-      if (own != null) ownPackages[name] = own;
+      evaluated[name] = (dump: dump, own: own);
+    }
+
+    await _pool(pluginNames, jobs, evalPlugin);
+    for (final name in pluginNames) {
+      final String dir = plugins[name]!;
+      final root = '$pubRootPrefix$name';
+      roots[root] = p.relative(dir, from: pluginDirs[name]);
+      for (final String file in manifestFilesIn(dir)) {
+        manifests['$root/${p.join(roots[root]! as String, file)}'] = fileSha(
+          p.join(dir, file),
+        );
+      }
+      final ({Map<String, Object?> dump, Map<String, Object?>? own}) plugin =
+          evaluated[name]!;
+      wanted[name] = _pluginProducts(plugin.dump);
+      pluginPackageNames.add('${plugin.dump['name']}'.toLowerCase());
+      if (plugin.own case final Map<String, Object?> own) {
+        ownPackages[name] = own;
+      }
     }
     // A plugin may depend on another plugin's package by path (`firebase_messaging` on
     // `firebase_core`). That plugin is an app dependency of its own and its sources are built by its

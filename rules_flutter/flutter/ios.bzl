@@ -91,6 +91,10 @@ load(
     _flutter_ios_simulator_debug_app = "flutter_ios_simulator_debug_app",
     _ios_sim_debug_app = "ios_sim_debug_app",
 )
+load(
+    "//flutter/private:ios_store_check.bzl",
+    _flutter_ios_store_check_test = "flutter_ios_store_check_test",
+)
 load("//flutter/private:swiftpm_pin.bzl", _flutter_swiftpm_pin = "flutter_swiftpm_pin")
 load("//flutter/private/apple_model:extension.bzl", _apple_model = "apple_model")
 
@@ -566,3 +570,7 @@ def flutter_ios_simulator_build_test(name, targets, **kwargs):
         targets = ["__%s_dbg" % name],
         **kwargs
     )
+
+# Store readiness check test for iOS `.ipa`, `.zip`, and `.app` bundles.
+# rule_test_coverage: no-actions
+flutter_ios_store_check_test = _flutter_ios_store_check_test

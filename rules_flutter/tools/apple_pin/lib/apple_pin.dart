@@ -17,6 +17,8 @@ import 'package:apple_pin/src/run.dart';
 import 'package:args/args.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
+import 'package:rules_flutter_stock_flutter/stock_flutter.dart';
+import 'package:runfiles/runfiles.dart';
 
 final ArgParser _parser = ArgParser()
   ..addOption(
@@ -153,6 +155,13 @@ Future<int> _pin(
   final String toolDir = p.dirname(
     File(p.join(toolDirEnv, 'pin.rb')).resolveSymbolicLinksSync(),
   );
+  if (!Directory(p.join(app.ios, 'Runner.xcodeproj')).existsSync()) {
+    app.requirePinnable();
+  }
+  if (!File(app.pluginsFile).existsSync() ||
+      !File(app.generatedXcconfig).existsSync()) {
+    await _runPubGetForPin(app.dir, env);
+  }
   app.requirePinnable();
   final String flutterRoot = app.flutterRoot();
   for (final String written in app.setUpPodfile(flutterRoot)) {
@@ -338,4 +347,27 @@ List<String> _differences(
     }
   }
   return lines;
+}
+
+Future<void> _runPubGetForPin(String appDir, Map<String, String> env) async {
+  CliSdkInfo? info;
+  final String? cliInfoKey = env['APPLE_PIN_CLI_INFO'];
+  if (cliInfoKey != null && cliInfoKey.isNotEmpty) {
+    final String infoPath = Runfiles.create().rlocation(cliInfoKey);
+    info = CliSdkInfo.fromJson(File(infoPath).readAsStringSync());
+  }
+  try {
+    await runFlutterPubGet(
+      toolName: 'apple_pin',
+      appDir: appDir,
+      self: Platform.resolvedExecutable,
+      environment: env,
+      wantedVersion: info?.version,
+      localPath: info?.localPath,
+      workspaceDir: env['BUILD_WORKSPACE_DIRECTORY'],
+      log: stderr,
+    );
+  } on StockFlutterException catch (e) {
+    throw PinException(e.message);
+  }
 }
