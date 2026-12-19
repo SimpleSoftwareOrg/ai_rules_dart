@@ -64,6 +64,7 @@ Two tiers of API:
 
 - [`flutter_apple_plugins_aggregator`](#flutter_apple_plugins_aggregator)
 - [`flutter_bundle_info`](#flutter_bundle_info)
+- [`flutter_macos_notarize`](#flutter_macos_notarize)
 - [`flutter_apple_plugin_library`](#flutter_apple_plugin_library)
 - [`flutter_apple_plugin_objc_library`](#flutter_apple_plugin_objc_library)
 - [`flutter_apple_plugin_objc_settings`](#flutter_apple_plugin_objc_settings)
@@ -88,6 +89,40 @@ Two tiers of API:
 ## `flutter_bundle_info`
 
 *Rule* — Re-exported from [`@rules_flutter//flutter:defs.bzl`](defs.md#flutter_bundle_info).
+
+## `flutter_macos_notarize`
+
+*Executable rule*
+
+```starlark
+load("@rules_flutter//flutter:macos.bzl", "flutter_macos_notarize")
+```
+
+Notarizes and staples a signed macOS app bundle using `xcrun notarytool` and `xcrun stapler`.
+
+Run via `bazel run` (never executed as a build action, because notarization
+requires network access and an Apple Developer keychain profile):
+
+```sh
+bazel run -c opt //:notarize -- --keychain-profile my-profile --output dist/
+```
+
+Before uploading, verifies that the `.app` and all nested binaries carry the
+Hardened Runtime flag, a non-adhoc signature, and a secure timestamp. Uses only
+`--keychain-profile` (from `xcrun notarytool store-credentials`); no passwords,
+Apple IDs, or API keys are accepted as attributes, flags, or action env vars.
+
+Pass `--dry-run` to run all pre-upload `codesign` checks and print the exact
+`ditto`, `notarytool`, and `stapler` commands without uploading.
+
+See [macOS notarization and DMG guide](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_flutter/docs/macos-notarization.md).
+
+### Attributes
+
+| Attribute | Type | Mandatory | Default | Description |
+| --- | --- | --- | --- | --- |
+| `name` | `NAME` | Yes | — | A unique name for this target. |
+| `app` | `LABEL` | Yes | — | The signed macOS app target to notarize (a `flutter_macos_app` or `macos_application`). |
 
 ## `flutter_apple_plugin_library`
 

@@ -719,6 +719,8 @@
 @rules_flutter//flutter:macos.bzl flutter_macos_native_libs_gen param **kwargs
 @rules_flutter//flutter:macos.bzl flutter_macos_native_libs_gen param minimum_os_version default="12.0"
 @rules_flutter//flutter:macos.bzl flutter_macos_native_libs_gen param name mandatory
+@rules_flutter//flutter:macos.bzl flutter_macos_notarize attr app LABEL mandatory
+@rules_flutter//flutter:macos.bzl flutter_macos_notarize executable_rule
 @rules_flutter//flutter:macos.bzl flutter_macos_privacy_manifests_gen function
 @rules_flutter//flutter:macos.bzl flutter_macos_privacy_manifests_gen kwarg application LABEL mandatory
 @rules_flutter//flutter:macos.bzl flutter_macos_privacy_manifests_gen param **kwargs
