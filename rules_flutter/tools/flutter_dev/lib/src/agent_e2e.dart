@@ -137,16 +137,18 @@ class AgentE2eOptions {
               ? p.normalize(screenshot)
               : p.normalize(p.join(currentDirectory, screenshot)));
 
+    final bool hasDevice = device != null && device.isNotEmpty;
+    final bool hasTarget = target != null && target.isNotEmpty;
     final List<String> command;
-    if (sep >= 0 && trailingArgs.isNotEmpty) {
+    if (!hasDevice && !hasTarget && sep >= 0 && trailingArgs.isNotEmpty) {
       command = trailingArgs;
     } else {
-      if (device == null || device.isEmpty) {
+      if (!hasDevice) {
         throw const FormatException(
           'pass either --device=<id> --target=<label> or -- <flutter_dev run --machine ...>',
         );
       }
-      if (target == null || target.isEmpty) {
+      if (!hasTarget) {
         throw const FormatException(
           'pass --target=<bazel-label> when -- <command...> is omitted',
         );
