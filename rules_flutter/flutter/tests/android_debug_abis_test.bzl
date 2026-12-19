@@ -1,6 +1,7 @@
 """Analysis tests for `--@rules_flutter//flutter:android_abis` debug ABI narrowing."""
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
+load("//flutter:providers.bzl", "FlutterBundleInfo")
 load(
     "//flutter/private/android_model:targets.bzl",
     "internal_for_test",
@@ -123,6 +124,18 @@ def _first_bundle_test_impl(ctx):
         )
     return analysistest.end(env)
 
+def _bundle_info_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    asserts.true(env, FlutterBundleInfo in target, "expected FlutterBundleInfo")
+    if FlutterBundleInfo in target:
+        info = target[FlutterBundleInfo]
+        asserts.equals(env, "android", info.platform)
+        asserts.equals(env, "debug", info.mode)
+        asserts.true(env, info.bundle.basename.endswith(ctx.attr.extension), "unexpected bundle %s" % info.bundle.basename)
+        asserts.equals(env, ctx.attr.expected_cpu, info.application.target_cpu, "FlutterBundleInfo describes the wrong ABI bundle")
+    return analysistest.end(env)
+
 def _failure_test_impl(ctx):
     env = analysistest.begin(ctx)
     for msg in ctx.attr.messages:
@@ -178,6 +191,14 @@ _first_bundle_subset_test = analysistest.make(
     attrs = {"expected_asset_cpu": attr.string(mandatory = True)},
     config_settings = {_FLAG: ["arm64-v8a", "x86_64"]},
 )
+
+_BUNDLE_INFO_ATTRS = {
+    "expected_cpu": attr.string(mandatory = True),
+    "extension": attr.string(mandatory = True),
+}
+_bundle_info_default_test = analysistest.make(_bundle_info_test_impl, attrs = _BUNDLE_INFO_ATTRS)
+_bundle_info_x64_test = analysistest.make(_bundle_info_test_impl, attrs = _BUNDLE_INFO_ATTRS, config_settings = {_FLAG: ["x86_64"]})
+_bundle_info_subset_test = analysistest.make(_bundle_info_test_impl, attrs = _BUNDLE_INFO_ATTRS, config_settings = {_FLAG: ["arm64-v8a", "x86_64"]})
 
 _failure_arm64_test = analysistest.make(
     _failure_test_impl,
@@ -256,6 +277,13 @@ def android_debug_abis_test_suite(name):
     add("x64_first_bundle", _first_bundle_x64_test, "dbg_app_first_bundle", expected_asset_cpu = "x86_64")
     add("x64_flutter_assets", _first_bundle_x64_test, "dbg_app_flutter_assets", expected_asset_cpu = "x86_64")
     add("x64_native_assets", _native_assets_x64_test, "dbg_app_native_assets_manifest", expected_count = 1)
+
+    # FlutterBundleInfo of a narrowed debug APK and AAB describes the active ABI's bundle (Dart's `x64`), not
+    # the first of the app's ABIs (`arm`, as without the flag).
+    add("default_apk_bundle_info", _bundle_info_default_test, "dbg_app_apk", expected_cpu = "arm", extension = ".apk")
+    add("x64_apk_bundle_info", _bundle_info_x64_test, "dbg_app_apk", expected_cpu = "x64", extension = ".apk")
+    add("x64_aab_bundle_info", _bundle_info_x64_test, "dbg_app_bundle", expected_cpu = "x64", extension = ".aab")
+    add("subset_apk_bundle_info", _bundle_info_subset_test, "dbg_app_apk", expected_cpu = "arm64", extension = ".apk")
     add("x64_prunes_arm32_native", _sel_x64_test, "dbg_app_sel_native_armeabi_v7a", expect_empty = True)
     add("x64_prunes_arm64_native", _sel_x64_test, "dbg_app_sel_native_arm64_v8a", expect_empty = True)
     add("x64_keeps_x64_native", _sel_x64_test, "dbg_app_sel_native_x86_64", expect_empty = False)
