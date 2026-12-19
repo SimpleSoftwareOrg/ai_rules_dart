@@ -104,11 +104,23 @@ _version_stamp_test = unittest.make(_version_stamp_test_impl)
 
 # -- Analysis tests -----------------------------------------------------------
 
-def _assert_sdk_defines(env, action, what):
+def _request_argv(actions, action):
+    """The request of a module compile: its `argv`, followed by the lines of its `--closure-file`."""
+    argv = action.argv
+    if "--closure-file" not in argv:
+        return argv
+    path = argv[argv.index("--closure-file") + 1]
+    for a in actions:
+        if a.content != None and [f for f in a.outputs.to_list() if f.path == path]:
+            return argv + a.content.split("\n")
+    fail("no action writes %s" % path)
+
+def _assert_sdk_defines(env, action, what, actions = None):
     """The action carries the SDK's version defines once each, in order, with the toolchain's values."""
     if action == None:
         return
-    found = [a[len("-D"):] for a in action.argv if a.startswith("-D") and a[len("-D"):].split("=", 1)[0] in FLUTTER_VERSION_DEFINE_KEYS]
+    argv = _request_argv(actions, action) if actions != None else action.argv
+    found = [a[len("-D"):] for a in argv if a.startswith("-D") and a[len("-D"):].split("=", 1)[0] in FLUTTER_VERSION_DEFINE_KEYS]
     asserts.equals(env, list(FLUTTER_VERSION_DEFINE_KEYS), [d.split("=", 1)[0] for d in found], "%s carries each SDK define once: %s" % (what, found))
     values = {d.split("=", 1)[0]: d.split("=", 1)[1] for d in found}
     version = values.get("FLUTTER_VERSION", "")
@@ -140,8 +152,9 @@ def _modular_test_impl(ctx):
     asserts.true(env, len(modules) > 0, "the program compiles modules")
     fixups = [a for a in modules if "--fixup-of" in a.argv]
     asserts.equals(env, ctx.attr.fixups, len(fixups) > 0, "fix-ups: %s" % ctx.attr.fixups)
+    actions = analysistest.target_actions(env)
     for action in modules:
-        _assert_sdk_defines(env, action, action.outputs.to_list()[0].short_path)
+        _assert_sdk_defines(env, action, action.outputs.to_list()[0].short_path, actions = actions)
     return analysistest.end(env)
 
 def _web_test_impl(ctx):
