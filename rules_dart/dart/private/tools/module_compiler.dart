@@ -4735,12 +4735,19 @@ Future<void> main(List<String> argv) async {
       handle: (Uint8List frame, _) async {
         final request = WorkerRequest.read(frame);
         final log = StringBuffer();
-        final int code = await compiler.compile(
-          request.arguments,
-          request.inputs,
-          log,
-        );
-        return (exitCode: code, output: log.toString());
+        try {
+          final int code = await compiler.compile(
+            request.arguments,
+            request.inputs,
+            log,
+          );
+          return (exitCode: code, output: log.toString());
+        } finally {
+          // The kernel's shared placeholder nodes keep the last tree they
+          // were put in as their parent, so a dropped state's tree stays
+          // alive through them until they are reset.
+          clearDummyTreeNodesParentPointer();
+        }
       },
     );
     await stdout.flush();
