@@ -71,7 +71,10 @@ Future<int> runInit(
 
   final ProjectLayout layout;
   try {
-    layout = inspectProject(options.cwd);
+    layout = inspectProject(
+      options.cwd,
+      selectedPlatforms: options.platforms,
+    );
   } on InitProjectException catch (e) {
     stderrSink.writeln('init: ${e.message}');
     return 1;
@@ -166,6 +169,8 @@ Future<int> runInit(
     stdoutSink.writeln('Everything is already initialized.');
   }
 
+  _printWarnings(stdoutSink, plan.warnings);
+
   _printNextCommands(
     stdoutSink,
     layout: layout,
@@ -227,6 +232,8 @@ void _printDryRun(
     out.writeln('Would run: ${options.bazel} ${gazelleArgs.join(' ')}');
   }
 
+  _printWarnings(out, plan.warnings);
+
   _printNextCommands(
     out,
     layout: layout,
@@ -237,6 +244,14 @@ void _printDryRun(
     pubArgs: pubArgs,
     gazelleArgs: gazelleArgs,
   );
+}
+
+void _printWarnings(StringSink out, List<String> warnings) {
+  if (warnings.isEmpty) return;
+  out.writeln();
+  for (final warning in warnings) {
+    out.writeln('Warning: $warning');
+  }
 }
 
 void _printNextCommands(
@@ -262,12 +277,37 @@ void _printNextCommands(
       '${plan.additions.map((ExistingFileAddition a) => a.displayPath).join(', ')}',
     );
   }
+  final bool needsNativePluginMetadata =
+      !layout.hasPluginsDependencies &&
+      (layout.localPlatforms.contains('android') ||
+          layout.localPlatforms.contains('ios') ||
+          layout.localPlatforms.contains('macos'));
   if (!hasLock && (!plan.canRunPubGet || !options.runPub || options.dryRun)) {
     out.writeln('  ${options.bazel} ${pubArgs.join(' ')}');
+  }
+  if (needsNativePluginMetadata) {
+    out.writeln(
+      '  flutter pub get  # writes .flutter-plugins-dependencies for pins',
+    );
+  }
+  for (final String pinTarget in plan.pinCommands) {
+    out.writeln('  ${options.bazel} run $pinTarget');
+    if (pinTarget.endsWith('swiftpm_pin')) {
+      out.writeln(
+        '  # Then add `flutter.swiftpm_model(model = "//${layout.isSubfolder ? '${layout.packagePrefix}:' : ':'}swiftpm_model.json")` and `swiftpm_model = ...` to flutter.pub in MODULE.bazel',
+      );
+    } else if (pinTarget.endsWith('swiftpm_pin_macos')) {
+      out.writeln(
+        '  # Then add `flutter.swiftpm_model(model = "//${layout.isSubfolder ? '${layout.packagePrefix}:' : ':'}swiftpm_model_macos.json")` and `swiftpm_model_macos = ...` to flutter.pub in MODULE.bazel',
+      );
+    }
   }
   if (!ranGazelle &&
       (plan.needsManualGazelleRun || !options.runGazelle || options.dryRun)) {
     out.writeln('  ${options.bazel} ${gazelleArgs.join(' ')}');
+  }
+  for (final String buildArgs in plan.buildCommands) {
+    out.writeln('  ${options.bazel} build $buildArgs');
   }
   final testTarget = layout.isSubfolder
       ? '//${layout.packagePrefix}/...'

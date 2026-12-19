@@ -138,7 +138,7 @@ bazel run @rules_flutter//tools/init
 bazel test //...
 ```
 
-`init` reads `pubspec.yaml`, `pubspec.lock`, and your platform folders (`android/`, `ios/`, `macos/`, `linux/`, `windows/`, `web/`), writes missing workspace files (`.bazelversion`, `.bazelrc`, `.gitignore`, `analysis_options.yaml`, and a root `BUILD.bazel` with `gazelle`), prints snippets to add to any existing files without overwriting them, runs `bazel run @rules_flutter//flutter:pub -- get` when `pubspec.lock` is missing, and runs Gazelle when configured. For manual setup details, follow the [step-by-step migration guide](docs/migrating.md) and check [side-by-side file ownership](docs/side-by-side.md) to keep stock `flutter` and Bazel working together.
+`init` reads `pubspec.yaml`, `pubspec.lock`, and your platform folders (`android/`, `ios/`, `macos/`, `linux/`, `windows/`, `web/` — filter with `--platforms=android,ios`), writes missing workspace files (`.bazelversion`, `.bazelrc`, `.gitignore`, `analysis_options.yaml`, and a root `BUILD.bazel` with `gazelle` plus one app/pin target per detected platform using IDs from Xcode, CMake, and Gradle), prints snippets to add to any existing files without overwriting them, runs `bazel run @rules_flutter//flutter:pub -- get` when `pubspec.lock` is missing, and runs Gazelle when configured. For manual setup details, follow the [step-by-step migration guide](docs/migrating.md) and check [side-by-side file ownership](docs/side-by-side.md) to keep stock `flutter` and Bazel working together.
 
 ### Requirements
 

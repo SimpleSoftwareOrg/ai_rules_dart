@@ -1,7 +1,11 @@
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
+import 'package:pbxproj/pbxproj.dart';
 import 'package:rules_flutter_init/init.dart';
+import 'package:rules_flutter_init/src/inspect.dart';
+import 'package:rules_flutter_init/src/platforms.dart';
+import 'package:rules_flutter_init/src/targets.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -565,6 +569,481 @@ register_toolchains("@flutter_toolchains//:all")
         1,
       );
       expect(noPubspecErr.toString(), contains('No pubspec.yaml found'));
+    },
+  );
+
+  test(
+    'generates targets for all 6 platforms with parsed native IDs and stays idempotent',
+    () async {
+      createFlutterProject(
+        tempRoot,
+        name: 'omni_app',
+        platforms: const <String>[
+          'android',
+          'ios',
+          'macos',
+          'linux',
+          'windows',
+          'web',
+        ],
+      );
+      writeFile(
+        tempRoot,
+        'android/app/build.gradle.kts',
+        'android {\n'
+            '    defaultConfig {\n'
+            '        applicationId = "com.example.omni"\n'
+            '    }\n'
+            '}\n',
+      );
+      writeFile(tempRoot, 'ios/Runner.xcodeproj/project.pbxproj', '''
+{
+  objects = {
+    APP = {
+      isa = PBXNativeTarget;
+      buildConfigurationList = APP_CFGS;
+      name = Runner;
+      productType = "com.apple.product-type.application";
+    };
+    PROJ = {
+      isa = PBXProject;
+      buildConfigurationList = PROJ_CFGS;
+      targets = (APP);
+    };
+    PROJ_CFGS = {isa = XCConfigurationList; buildConfigurations = (PROJ_REL);};
+    PROJ_REL = {
+      isa = XCBuildConfiguration;
+      buildSettings = {
+        IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+        TARGETED_DEVICE_FAMILY = "1";
+      };
+      name = Release;
+    };
+    APP_CFGS = {isa = XCConfigurationList; buildConfigurations = (APP_REL);};
+    APP_REL = {
+      isa = XCBuildConfiguration;
+      buildSettings = {
+        PRODUCT_BUNDLE_IDENTIFIER = "com.example.omniIos";
+      };
+      name = Release;
+    };
+  };
+}
+''');
+      writeFile(
+        tempRoot,
+        'macos/Runner/Configs/AppInfo.xcconfig',
+        'PRODUCT_NAME = OmniDesktop\n'
+            'PRODUCT_BUNDLE_IDENTIFIER = com.example.omniMac\n',
+      );
+      writeFile(tempRoot, 'macos/Runner.xcodeproj/project.pbxproj', '''
+{
+  objects = {
+    REF = {isa = PBXFileReference; path = Runner/Configs/AppInfo.xcconfig;};
+    APP = {
+      isa = PBXNativeTarget;
+      buildConfigurationList = APP_CFGS;
+      name = Runner;
+      productType = "com.apple.product-type.application";
+    };
+    PROJ = {
+      isa = PBXProject;
+      buildConfigurationList = PROJ_CFGS;
+      targets = (APP);
+    };
+    PROJ_CFGS = {isa = XCConfigurationList; buildConfigurations = (PROJ_REL);};
+    PROJ_REL = {
+      isa = XCBuildConfiguration;
+      buildSettings = { MACOSX_DEPLOYMENT_TARGET = 13.5; };
+      name = Release;
+    };
+    APP_CFGS = {isa = XCConfigurationList; buildConfigurations = (APP_REL);};
+    APP_REL = {
+      isa = XCBuildConfiguration;
+      baseConfigurationReference = REF;
+      buildSettings = {};
+      name = Release;
+    };
+  };
+}
+''');
+      writeFile(
+        tempRoot,
+        'linux/CMakeLists.txt',
+        'set(BINARY_NAME "omni_bin")\n'
+            'set(APPLICATION_ID "com.example.omniLinux")\n',
+      );
+      writeFile(
+        tempRoot,
+        'windows/CMakeLists.txt',
+        'set(BINARY_NAME "OmniWin")\n',
+      );
+
+      final out1 = StringBuffer();
+      final err1 = StringBuffer();
+      final int code1 = await runInit(
+        <String>['--cwd=${tempRoot.path}', '--no-gazelle'],
+        out: out1,
+        err: err1,
+      );
+      expect(code1, 0, reason: err1.toString());
+
+      final String buildBazel = readFile(tempRoot, 'BUILD.bazel');
+      expect(buildBazel, contains('flutter_android_pin(name = "android_pin")'));
+      expect(
+        buildBazel,
+        contains(
+          'flutter_android_app(\n'
+          '    name = "omni_app_android",\n'
+          '    application = ":omni_app_application",\n'
+          ')',
+        ),
+      );
+      expect(
+        buildBazel,
+        contains(
+          'flutter_ios_app(\n'
+          '    name = "omni_app_ios",\n'
+          '    application = ":omni_app_application",\n'
+          '    bundle_id = "com.example.omniIos",\n'
+          '    families = ["iphone"],\n'
+          '    minimum_os_version = "16.2",\n'
+          ')',
+        ),
+      );
+      expect(
+        buildBazel,
+        contains(
+          'flutter_macos_app(\n'
+          '    name = "omni_app_macos",\n'
+          '    app_name = "OmniDesktop",\n'
+          '    application = ":omni_app_application",\n'
+          '    bundle_id = "com.example.omniMac",\n'
+          '    minimum_os_version = "13.5",\n'
+          ')',
+        ),
+      );
+      expect(
+        buildBazel,
+        contains(
+          'flutter_linux_app(\n'
+          '    name = "omni_app_linux",\n'
+          '    app_name = "omni_bin",\n'
+          '    application = ":omni_app_application",\n'
+          '    gtk_app_id = "com.example.omniLinux",\n'
+          ')',
+        ),
+      );
+      expect(
+        buildBazel,
+        contains(
+          'flutter_windows_app(\n'
+          '    name = "omni_app_windows",\n'
+          '    app_name = "OmniWin",\n'
+          '    application = ":omni_app_application",\n'
+          ')',
+        ),
+      );
+      expect(
+        buildBazel,
+        contains(
+          'flutter_web_app(\n'
+          '    name = "omni_app_web",\n'
+          '    package_name = "omni_app",\n'
+          '    deps = [":omni_app"],\n'
+          ')',
+        ),
+      );
+
+      final String moduleBazel = readFile(tempRoot, 'MODULE.bazel');
+      expect(moduleBazel, contains('bazel_dep(name = "rules_kotlin"'));
+      expect(
+        moduleBazel,
+        contains('android_model.pin(model = "//:android_model.json")'),
+      );
+      expect(
+        moduleBazel,
+        contains('register_toolchains("@android_model//:kotlin_toolchain")'),
+      );
+
+      expect(
+        out1.toString(),
+        stringContainsInOrder(<String>[
+          'flutter pub get',
+          'bazel run //:android_pin',
+          'bazel run //:gazelle',
+          'bazel build //:omni_app_android',
+          'bazel build -c dbg --ios_multi_cpus=sim_arm64 //:omni_app_ios',
+          'bazel build //:omni_app_macos',
+          'bazel build //:omni_app_linux',
+          'bazel build //:omni_app_windows',
+          'bazel build //:omni_app_web',
+          'bazel test //...',
+        ]),
+      );
+
+      final out2 = StringBuffer();
+      final int code2 = await runInit(
+        <String>['--cwd=${tempRoot.path}', '--no-gazelle'],
+        out: out2,
+        err: StringBuffer(),
+      );
+      expect(code2, 0);
+      expect(out2.toString(), contains('Everything is already initialized.'));
+      expect(readFile(tempRoot, 'BUILD.bazel'), buildBazel);
+    },
+  );
+
+  test(
+    'selects CocoaPods vs SwiftPM pin targets and handles edge cases with TODOs',
+    () async {
+      // Case A: CocoaPods (ios/Podfile) + productFlavors + gdkx.h + unresolved Windows var
+      final podsDir = Directory(p.join(tempRoot.path, 'pods_app'));
+      createFlutterProject(
+        podsDir,
+        name: 'pods_app',
+        platforms: const <String>['android', 'ios', 'linux', 'windows'],
+      );
+      writeFile(podsDir, 'ios/Podfile', "platform :ios, '15.0'\n");
+      writeFile(podsDir, 'ios/Runner.xcodeproj/project.pbxproj', '''
+{
+  objects = {
+    APP = {
+      isa = PBXNativeTarget;
+      buildConfigurationList = APP_CFGS;
+      name = Runner;
+      productType = "com.apple.product-type.application";
+    };
+    EXT = {
+      isa = PBXNativeTarget;
+      buildConfigurationList = EXT_CFGS;
+      name = ShareExt;
+      productType = "com.apple.product-type.app-extension";
+    };
+    PROJ = {
+      isa = PBXProject;
+      buildConfigurationList = PROJ_CFGS;
+      targets = (APP, EXT);
+    };
+    PROJ_CFGS = {isa = XCConfigurationList; buildConfigurations = (PROJ_REL);};
+    PROJ_REL = {
+      isa = XCBuildConfiguration;
+      buildSettings = { IPHONEOS_DEPLOYMENT_TARGET = 13.0; };
+      name = Release;
+    };
+    APP_CFGS = {isa = XCConfigurationList; buildConfigurations = (APP_DBG, APP_REL);};
+    APP_DBG = {
+      isa = XCBuildConfiguration;
+      buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = com.example.dev; };
+      name = Debug;
+    };
+    APP_REL = {
+      isa = XCBuildConfiguration;
+      buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = com.example.prod; };
+      name = Release;
+    };
+    EXT_CFGS = {isa = XCConfigurationList; buildConfigurations = ();};
+  };
+}
+''');
+      writeFile(
+        podsDir,
+        'android/app/build.gradle.kts',
+        'android {\n'
+            '    productFlavors {\n'
+            '        create("dev") { }\n'
+            '        create("prod") { }\n'
+            '    }\n'
+            '}\n',
+      );
+      writeFile(
+        podsDir,
+        'linux/CMakeLists.txt',
+        'set(APPLICATION_ID "\${MY_APP_ID}")\n',
+      );
+      writeFile(
+        podsDir,
+        'linux/runner/my_application.cc',
+        '#include <gdk/gdkx.h>\n',
+      );
+      writeFile(
+        podsDir,
+        'windows/CMakeLists.txt',
+        'set(BINARY_NAME "\${WIN_NAME}")\n',
+      );
+
+      final podsOut = StringBuffer();
+      expect(
+        await runInit(
+          <String>['--cwd=${podsDir.path}', '--no-gazelle'],
+          out: podsOut,
+          err: StringBuffer(),
+        ),
+        0,
+      );
+      final String podsBuild = readFile(podsDir, 'BUILD.bazel');
+      expect(
+        podsBuild,
+        contains('load("@apple_model//:defs.bzl", "flutter_ios_app")'),
+      );
+      expect(podsBuild, contains('flutter_apple_pin(name = "apple_pin")'));
+      expect(podsBuild, contains('# Product flavors found (dev, prod)'));
+      expect(podsBuild, contains('ShareExt'));
+      expect(podsBuild, isNot(contains('ios_extension(')));
+      expect(podsBuild, contains('# TODO: set bundle_id'));
+      expect(podsBuild, isNot(contains('minimum_os_version = "13.0"')));
+      expect(podsBuild, contains('# TODO: set gtk_app_id'));
+      expect(podsBuild, contains('# TODO: set app_name'));
+      expect(readFile(podsDir, 'MODULE.bazel'), contains('apple_model.pin('));
+      expect(podsOut.toString(), contains('gdk/gdkx.h'));
+      expect(podsOut.toString(), contains('bazel run //:apple_pin'));
+
+      // Case B: SwiftPM plugins on iOS and macOS + --platforms filter
+      final spmDir = Directory(p.join(tempRoot.path, 'spm_app'));
+      createFlutterProject(
+        spmDir,
+        name: 'spm_app',
+        platforms: const <String>['android', 'ios', 'macos', 'web'],
+      );
+      writeFile(
+        spmDir,
+        '.flutter-plugins-dependencies',
+        '{"plugins":{"ios":[{"name":"path_provider_foundation"}],"macos":[{"name":"path_provider_foundation"}]}}',
+      );
+
+      final spmOut = StringBuffer();
+      expect(
+        await runInit(
+          <String>[
+            '--cwd=${spmDir.path}',
+            '--platforms=ios,macos',
+            '--no-gazelle',
+          ],
+          out: spmOut,
+          err: StringBuffer(),
+        ),
+        0,
+      );
+      final String spmBuild = readFile(spmDir, 'BUILD.bazel');
+      expect(spmBuild, contains('flutter_swiftpm_pin(name = "swiftpm_pin")'));
+      expect(
+        spmBuild,
+        contains(
+          'flutter_swiftpm_pin(\n'
+          '    name = "swiftpm_pin_macos",\n'
+          '    platform = "macos",\n'
+          ')',
+        ),
+      );
+      expect(spmBuild, isNot(contains('flutter_android_app')));
+      expect(spmBuild, isNot(contains('flutter_web_app')));
+      expect(
+        spmOut.toString(),
+        stringContainsInOrder(<String>[
+          'bazel run //:swiftpm_pin',
+          'bazel run //:swiftpm_pin_macos',
+        ]),
+      );
+
+      final badPlatformErr = StringBuffer();
+      expect(
+        await runInit(
+          <String>['--cwd=${spmDir.path}', '--platforms=bogus'],
+          out: StringBuffer(),
+          err: badPlatformErr,
+        ),
+        2,
+      );
+      expect(badPlatformErr.toString(), contains('Unknown platform `bogus`'));
+    },
+  );
+
+  test(
+    'escapes newlines and tabs in Starlark string attrs and collapses comment newlines',
+    () {
+      final layout = ProjectLayout(
+        projectDir: tempRoot.path,
+        workspaceRoot: tempRoot.path,
+        packagePrefix: '',
+        packageName: 'crafted_app',
+        isPubWorkspaceRoot: false,
+        workspaceMembers: const <String>[],
+        hasFlutterDependency: true,
+        hasFlutterLints: false,
+        hasPubspecLock: false,
+        hasPluginsDependencies: false,
+        platforms: const <String>['android', 'ios', 'macos'],
+        localPlatforms: const <String>['android', 'ios', 'macos'],
+        missingRequestedPlatforms: const <String>[],
+        platformConfigs: const PlatformConfigs(
+          android: AndroidPlatformInfo(
+            hasModelJson: true,
+            flavors: <String>['dev\ninjected_call()'],
+          ),
+          ios: ApplePlatformInfo(
+            platform: 'ios',
+            hasPbxproj: true,
+            hasPlugins: false,
+            hasPodfile: false,
+            hasModelJson: false,
+            summary: PbxProjectSummary(
+              hasAppTarget: true,
+              productName: 'My\nApp\tTitle',
+              bundleId: 'com.example.app\r\ninjected',
+              extensionTargets: <String>['ShareExt\nevil_rule()'],
+              familiesIssue: 'line1\r\nline2',
+            ),
+          ),
+          macos: ApplePlatformInfo(
+            platform: 'macos',
+            hasPbxproj: true,
+            hasPlugins: false,
+            hasPodfile: false,
+            hasModelJson: false,
+            summary: PbxProjectSummary(
+              hasAppTarget: true,
+              bundleIdIssue: 'missing\nbad_code()',
+              minimumOsVersionIssue: 'ver\r\nbad_os()',
+            ),
+          ),
+        ),
+        moduleBazelContent: null,
+        bazelVersionContent: null,
+        bazelRcContent: null,
+        gitignoreContent: null,
+        analysisOptionsContent: null,
+        rootBuildContent: null,
+        projectBuildContent: null,
+      );
+
+      final PlatformTargetsPlan plan = planPlatformTargets(
+        layout,
+        existingBuildStripped: '',
+      );
+      final String joined = plan.blocks.join('\n');
+
+      expect(joined, contains(r'app_name = "My\nApp\tTitle"'));
+      expect(joined, contains(r'bundle_id = "com.example.app\r\ninjected"'));
+      expect(
+        joined,
+        contains('# Product flavors found (dev injected_call()):'),
+      );
+      expect(joined, contains('(ShareExt evil_rule())'));
+      expect(joined, contains('# TODO: check families (line1 line2)'));
+      expect(
+        joined,
+        contains('# TODO: set bundle_id = "..." (missing bad_code())'),
+      );
+      expect(
+        joined,
+        contains('# TODO: check minimum_os_version (ver bad_os())'),
+      );
+      for (final String line in joined.split('\n')) {
+        expect(line, isNot(startsWith('injected_call')));
+        expect(line, isNot(startsWith('evil_rule')));
+        expect(line, isNot(startsWith('bad_code')));
+        expect(line, isNot(startsWith('bad_os')));
+      }
     },
   );
 }

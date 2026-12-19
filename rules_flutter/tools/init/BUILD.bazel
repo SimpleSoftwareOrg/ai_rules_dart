@@ -16,6 +16,7 @@ write_file(
 _SRCS = glob(["lib/**/*.dart"]) + [":repo_name"]
 
 _DEPS = [
+    "//tools/pbxproj:lib",
     "@tool_deps//:args",
     "@tool_deps//:path",
     "@tool_deps//:yaml",
@@ -45,6 +46,7 @@ dart_test(
     main = "test/init_test.dart",
     deps = [
         ":lib",
+        "//tools/pbxproj:lib",
         "@tool_deps//:path",
         "@tool_deps//:test",
         "@tool_deps//:yaml",
