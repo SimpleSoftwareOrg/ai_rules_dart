@@ -166,7 +166,7 @@ def _macos_resolve_entitlements(
         resolved = "__%s_entitlements" % name
     return resolved
 
-def _macos_build_frameworks(name, application, patching, engine, internal_tags):
+def _macos_build_frameworks(name, application, patching, engine, internal_tags, exclude_plugins = []):
     """Emits the registrant, App.framework, native libs and engine targets.
 
     Args:
@@ -175,6 +175,7 @@ def _macos_build_frameworks(name, application, patching, engine, internal_tags):
       patching: Struct of `minimum_os_version` and `allow_non_macho`.
       engine: The caller's engine target, or None to generate one.
       internal_tags: Tags for the generated targets.
+      exclude_plugins: Implementing package names omitted from the registrant.
 
     Returns:
       The engine target label to link the runner against.
@@ -184,6 +185,7 @@ def _macos_build_frameworks(name, application, patching, engine, internal_tags):
     _flutter_macos_registrant_rule(
         name = "__%s_registrant" % name,
         application = application,
+        exclude_plugins = exclude_plugins,
         tags = internal_tags,
         visibility = ["//visibility:private"],
     )
@@ -393,6 +395,7 @@ def flutter_macos_app(
         runner_resources = None,
         resources = [],
         runner_deps = [],
+        exclude_plugins = [],
         runner_provided_plugins = [],
         srcs = None,
         engine = None,
@@ -530,6 +533,10 @@ def flutter_macos_app(
             **kwargs. For App Intents, pass the library here *and* to
             rules_apple's `app_intents` (which passes through **kwargs):
             `app_intents` only extracts the metadata, it does not link.
+        exclude_plugins: Implementing package names to leave out of the app:
+            their native libraries are not compiled, not linked, and not
+            registered. A name that is not a native macOS plugin of the
+            application is an error, listing the valid names.
         runner_provided_plugins: Pub package names of plugins whose native
             code the runner provides itself, in `runner_deps`. Their Apple
             plugin libraries from the pub hub are neither built nor linked;
@@ -616,7 +623,7 @@ def flutter_macos_app(
         explicit_minimum_os_version = explicit_minimum_os_version,
         allow_non_macho = allow_non_macho,
     )
-    engine_target = _macos_build_frameworks(name, application, patching, engine, internal_tags)
+    engine_target = _macos_build_frameworks(name, application, patching, engine, internal_tags, exclude_plugins = exclude_plugins)
 
     # 5. Discover runner Swift sources and build swift_library.
     runner_srcs = _macos_discover_runner_srcs(srcs)
@@ -628,6 +635,7 @@ def flutter_macos_app(
         name = "__%s_apple_plugins" % name,
         application = application,
         platform = "macos",
+        exclude_plugins = exclude_plugins,
         runner_provided_plugins = runner_provided_plugins,
         tags = internal_tags,
         visibility = ["//visibility:private"],

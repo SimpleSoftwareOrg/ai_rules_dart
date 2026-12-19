@@ -16,7 +16,7 @@ load(
     "flutter_macos_registrant_gen",
     "flutter_macos_runner_lib_gen",
 )
-load("//flutter:providers.bzl", "FlutterApplicationInfo")
+load("//flutter:providers.bzl", "FlutterApplePluginInfo", "FlutterApplicationInfo")
 load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
 load("//flutter/private:flutter_macos_application.bzl", "MACOS_KERNEL_BLOB_BUNDLE_DIR", "flutter_macos_framework", "flutter_macos_native_libs")
 load("//flutter/private:validation.bzl", "is_valid_bundle_id", "minimum_os_version_is_below")
@@ -1368,6 +1368,126 @@ def _macos_min_os_comparison_tests(name):
         tests.append(test_name)
     return tests
 
+_MACOS_PLUGIN_SETTINGS = {
+    "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:macos_arm64"))],
+    "//command_line_option:platforms": str(Label("//flutter/platforms:macos_arm64")),
+    "//command_line_option:xcode_version_config": str(Label("//flutter/tests:ios_test_fake_xcode_config")),
+    str(Label("//flutter:profile")): False,
+}
+
+def _macos_app_plugins_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    tut = analysistest.target_under_test(env)
+    info = tut[FlutterApplePluginInfo]
+    files = tut[DefaultInfo].files.to_list()
+    if ctx.attr.expect_library:
+        asserts.equals(env, ("AVFoundation",), info.sdk_frameworks, "kept macOS plugin library should propagate SDK frameworks")
+        asserts.true(env, len(files) > 0, "kept macOS plugin library should emit outputs")
+    else:
+        asserts.equals(env, (), info.sdk_frameworks, "excluded macOS plugin should not propagate SDK frameworks")
+        asserts.equals(env, [], files, "excluded macOS plugin library should neither compile nor link")
+    return analysistest.end(env)
+
+_macos_app_plugins_test = analysistest.make(
+    _macos_app_plugins_test_impl,
+    attrs = {"expect_library": attr.bool()},
+    config_settings = _MACOS_PLUGIN_SETTINGS,
+)
+
+def _macos_exclude_plugins_tests(name):
+    write_file(
+        name = name + "_excl_macos_plugin_swift",
+        out = name + "_excl_MacosPlugin.swift",
+        content = ["public class SamplePlugin { public init() {} }"],
+        tags = ["manual"],
+    )
+    write_file(
+        name = name + "_excl_macos_plugin_objc",
+        out = name + "_excl_MacosPluginObjc.m",
+        content = ['#import "%s_excl_MacosPlugin.h"' % name],
+        tags = ["manual"],
+    )
+    write_file(
+        name = name + "_excl_macos_plugin_header",
+        out = name + "_excl_MacosPlugin.h",
+        content = ["#pragma once"],
+        tags = ["manual"],
+    )
+    plugin_lib = name + "_excl_macos_plugin_lib"
+    flutter_apple_plugin_library(
+        name = plugin_lib,
+        srcs = [
+            ":" + name + "_excl_MacosPlugin.swift",
+            ":" + name + "_excl_MacosPluginObjc.m",
+            ":" + name + "_excl_MacosPlugin.h",
+        ],
+        module_name = "excl_macos_plugin",
+        platform = "macos",
+        sdk_frameworks = ["AVFoundation"],
+        tags = ["manual"],
+    )
+    fake_application(
+        name = name + "_excl_fake_app",
+        debug = False,
+        macho_aot = True,
+        plugin_name = "sample_plugin",
+        plugin_class = "SamplePlugin",
+        apple_plugin_libraries = [":" + plugin_lib],
+        tags = ["manual"],
+    )
+    common_kwargs = {
+        "application": ":" + name + "_excl_fake_app",
+        "srcs": [
+            "@rules_flutter//flutter/private/runners/macos:AppDelegate.swift",
+            "@rules_flutter//flutter/private/runners/macos:MainFlutterWindow.swift",
+        ],
+        "info_plist": "@rules_flutter//flutter/private/runners/macos:Info.plist",
+        "menu_xib": "@rules_flutter//flutter/private/runners/macos:MainMenu.xib",
+        "entitlements": ":" + name + "_sample_macos_entitlements",
+        "engine": ":" + name + "_fake_macos_xcframework",
+        "tags": ["manual"],
+    }
+    kept_app = name + "_kept_plugins_macos_app"
+    flutter_macos_app(
+        name = kept_app,
+        bundle_id = "com.example.kept.macos",
+        **common_kwargs
+    )
+    excl_app = name + "_excl_plugins_macos_app"
+    flutter_macos_app(
+        name = excl_app,
+        bundle_id = "com.example.excl.macos",
+        exclude_plugins = ["sample_plugin"],
+        **common_kwargs
+    )
+    typo_reg = name + "_excl_typo_macos_reg"
+    flutter_macos_registrant_gen(
+        name = typo_reg,
+        application = ":" + name + "_excl_fake_app",
+        exclude_plugins = ["typo_plugin"],
+        tags = ["manual"],
+    )
+    _macos_app_plugins_test(
+        name = name + "_exclude_plugins_kept_test",
+        target_under_test = ":__%s_apple_plugins" % kept_app,
+        expect_library = True,
+    )
+    _macos_app_plugins_test(
+        name = name + "_exclude_plugins_left_out_test",
+        target_under_test = ":__%s_apple_plugins" % excl_app,
+        expect_library = False,
+    )
+    _expect_failure_test(
+        name = name + "_exclude_plugins_typo_fails_test",
+        target_under_test = ":" + typo_reg,
+        expected_substrings = ["exclude_plugins", "implementing packages", "typo_plugin", "sample_plugin"],
+    )
+    return [
+        name + "_exclude_plugins_kept_test",
+        name + "_exclude_plugins_left_out_test",
+        name + "_exclude_plugins_typo_fails_test",
+    ]
+
 def macos_test_suite(name):
     small_unittest_suite(name + "_bundle_id", _t0_test, _t1_test, _t2_test)
     small_unittest_suite(name + "_minimum_os_version", _t3_test)
@@ -1380,7 +1500,8 @@ def macos_test_suite(name):
                      _code_asset_tests(name) +
                      _version_tests(name) +
                      _split_kernel_tests(name) +
-                     _macos_min_os_comparison_tests(name)
+                     _macos_min_os_comparison_tests(name) +
+                     _macos_exclude_plugins_tests(name)
         ] + ["//flutter/tests/macos_xib_fixture:discovered_menu_xib_test"],
     )
 

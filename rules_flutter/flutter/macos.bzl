@@ -151,16 +151,24 @@ def flutter_macos_kernel_blob_gen(name, **kwargs):
     tags = kwargs.pop("tags", ["manual"])
     _flutter_macos_kernel_blob_rule(name = name, tags = tags, **kwargs)
 
-def flutter_macos_registrant_gen(name, **kwargs):
+def flutter_macos_registrant_gen(name, exclude_plugins = [], **kwargs):
     """Generates the macOS GeneratedPluginRegistrant. See `flutter_macos_registrant`.
 
     Args:
         name: Name of the target that holds the generated macOS `GeneratedPluginRegistrant` sources.
+        exclude_plugins: Implementing package names to leave out of the
+            registrant. A name that is not a native macOS plugin of the
+            application is an error, listing the valid names.
         **kwargs: Forwarded to the underlying rule. `tags` defaults to
             `["manual"]` — build via the consuming `macos_application`.
     """
     tags = kwargs.pop("tags", ["manual"])
-    _flutter_macos_registrant_rule(name = name, tags = tags, **kwargs)
+    _flutter_macos_registrant_rule(
+        name = name,
+        exclude_plugins = exclude_plugins,
+        tags = tags,
+        **kwargs
+    )
 
 def flutter_macos_native_libs_gen(name, minimum_os_version = MACOS_MINIMUM_OS_VERSION, **kwargs):
     """Exposes native dylibs for bundling. See `flutter_macos_native_libs`.
@@ -248,6 +256,7 @@ def flutter_macos_runner_lib_gen(
         application = None,
         module_name = "Runner",
         backend = "rules_apple",
+        exclude_plugins = [],
         runner_provided_plugins = [],
         **kwargs):
     """Generates a swift_library for the default macOS runner.
@@ -271,6 +280,9 @@ def flutter_macos_runner_lib_gen(
         module_name: Swift module name (default "Runner").
         backend: Apple bundling backend: `"rules_apple"`, the default and the
             only one. `"xtool"` was removed in 1.0.0 and fails at analysis.
+        exclude_plugins: Implementing package names of plugins excluded from
+            the app: the aggregator leaves their Apple plugin libraries out,
+            so nothing builds or links them.
         runner_provided_plugins: Pub package names of plugins whose native
             code the runner provides itself: the aggregator leaves their
             Apple plugin libraries out, so nothing builds or links them.
@@ -290,6 +302,7 @@ def flutter_macos_runner_lib_gen(
             name = aggregator_name,
             application = application,
             platform = "macos",
+            exclude_plugins = exclude_plugins,
             runner_provided_plugins = runner_provided_plugins,
             tags = internal_tags,
             visibility = ["//visibility:private"],

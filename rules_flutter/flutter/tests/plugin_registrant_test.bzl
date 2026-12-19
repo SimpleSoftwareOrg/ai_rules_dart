@@ -10,6 +10,7 @@ load(
     "make_ios_objc_impl_content",
     "make_ios_registrant_content",
     "make_linux_registrant_content",
+    "make_macos_registrant_content",
     "make_registrant_content",
     "make_windows_registrant_content",
 )
@@ -445,7 +446,50 @@ def _windows_registrant_includes_plugin_headers_test_impl(ctx):
     asserts.false(env, "PluginRegistrarWindows" in content, content)
     return unittest.end(env)
 
+def _desktop_and_macos_registrant_exclusion_test_impl(ctx):
+    """Desktop and macOS registrants omit plugins named in exclude_plugins."""
+    env = unittest.begin(ctx)
+
+    linux_plugins = filter_excluded_native_plugins(
+        [p for p in _DESKTOP_PLUGINS if "linux" in p.platforms],
+        ["url_launcher_linux"],
+        "linux",
+    )
+    asserts.equals(env, ["file_selector_linux"], [p.name for p in linux_plugins])
+    linux_content = make_linux_registrant_content(linux_plugins)
+    asserts.false(env, "url_launcher_plugin_register_with_registrar" in linux_content, linux_content)
+    asserts.true(env, "file_selector_plugin_register_with_registrar" in linux_content, linux_content)
+
+    windows_plugins = filter_excluded_native_plugins(
+        [p for p in _DESKTOP_PLUGINS if "windows" in p.platforms],
+        ["file_selector_windows"],
+        "windows",
+    )
+    asserts.equals(env, ["url_launcher_windows"], [p.name for p in windows_plugins])
+    windows_content = make_windows_registrant_content(windows_plugins)
+    asserts.false(env, "file_selector_windows" in windows_content, windows_content)
+    asserts.false(env, "FileSelectorWindowsRegisterWithRegistrar" in windows_content, windows_content)
+    asserts.true(env, "UrlLauncherWindowsRegisterWithRegistrar" in windows_content, windows_content)
+
+    macos_plugins = filter_excluded_native_plugins(
+        [
+            struct(name = "url_launcher_macos", platforms = {"macos": {"pluginClass": "UrlLauncherPlugin"}}),
+            struct(name = "path_provider_foundation", platforms = {"macos": {"pluginClass": "PathProviderPlugin"}}),
+        ],
+        ["url_launcher_macos"],
+        "macos",
+    )
+    asserts.equals(env, ["path_provider_foundation"], [p.name for p in macos_plugins])
+    macos_content = make_macos_registrant_content(macos_plugins)
+    asserts.false(env, "url_launcher_macos" in macos_content, macos_content)
+    asserts.false(env, "UrlLauncherPlugin" in macos_content, macos_content)
+    asserts.true(env, "import path_provider_foundation" in macos_content, macos_content)
+    asserts.true(env, "PathProviderPlugin.register(with:" in macos_content, macos_content)
+
+    return unittest.end(env)
+
 _t25_test = unittest.make(_windows_registrant_includes_plugin_headers_test_impl)
+_t26_test = unittest.make(_desktop_and_macos_registrant_exclusion_test_impl)
 
 def plugin_registrant_test_suite(name):
     small_unittest_suite(
@@ -473,4 +517,5 @@ def plugin_registrant_test_suite(name):
         _t23_test,
         _t24_test,
         _t25_test,
+        _t26_test,
     )

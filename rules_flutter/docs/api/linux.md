@@ -127,6 +127,7 @@ Generates the C++ native plugin registrant (.cc and .h) for Linux.
 | --- | --- | --- | --- | --- |
 | `name` | `NAME` | Yes | — | A unique name for this target. |
 | `application` | `LABEL` | Yes | — | A flutter_application target providing FlutterApplicationInfo with plugin metadata. |
+| `exclude_plugins` | `STRING_LIST` | No | `[]` | Implementing package names to leave out of the registrant. A name that is not a native Linux plugin of the application is an error, listing the valid names. |
 
 ## `flutter_integration_test`
 
@@ -139,7 +140,7 @@ Generates the C++ native plugin registrant (.cc and .h) for Linux.
 ```starlark
 load("@rules_flutter//flutter:linux.bzl", "flutter_linux_app")
 
-flutter_linux_app(name, application, app_name = None, gtk_app_id = "com.example.flutter", window_title = None, generated_registrant = True, **kwargs)
+flutter_linux_app(name, application, app_name = None, gtk_app_id = "com.example.flutter", window_title = None, generated_registrant = True, exclude_plugins = [], **kwargs)
 ```
 
 Builds a Flutter Linux application directory from a flutter_application target.
@@ -161,6 +162,7 @@ runner template from rules_flutter.
 | `gtk_app_id` | No | `"com.example.flutter"` | GTK application identifier (default "com.example.flutter"). |
 | `window_title` | No | `None` | Title of the window (defaults to `app_name`, then the target name). Used by the built-in runner; a `linux/runner/` from `flutter create` sets its own title in `my_application.cc`. |
 | `generated_registrant` | No | `True` | Generate the plugin registrant (`flutter/generated_plugin_registrant.cc` and `.h`) from the plugins of `application`, as `flutter pub get` would write it (default). A committed `linux/flutter/generated_plugin_registrant.*` is then not used, so a stale one cannot leave a plugin unregistered. `False` compiles the committed pair instead, for one edited by hand; the registrant check fails the build if it misses a plugin. |
+| `exclude_plugins` | No | `[]` | Implementing package names to leave out of the app: their native Linux libraries are not compiled, not linked, and not registered. A name that is not a native Linux plugin of the application is an error, listing the valid names. It only edits a registrant the macro generates, so combining it with `generated_registrant = False` is an analysis error naming both. |
 | `**kwargs` | No | — | Passed through to flutter_linux_bundle. |
 
 ### Attributes forwarded via `**kwargs`
@@ -213,7 +215,7 @@ Forwards keyword arguments to `flutter_linux_bundle_rule`.
 ```starlark
 load("@rules_flutter//flutter:linux.bzl", "flutter_linux_runner_lib_gen")
 
-flutter_linux_runner_lib_gen(name, engine, registrant, application = None, gtk_app_id = "com.example.flutter", window_title = "Flutter", srcs = [], hdrs = [], **kwargs)
+flutter_linux_runner_lib_gen(name, engine, registrant, application = None, gtk_app_id = "com.example.flutter", window_title = "Flutter", srcs = [], hdrs = [], exclude_plugins = [], **kwargs)
 ```
 
 Compiles a GTK Linux runner binary from template or custom sources.
@@ -239,6 +241,7 @@ alongside the runner so the registrant's
 | `window_title` | No | `"Flutter"` | Title of the built-in runner's window (default "Flutter"). Custom `srcs` set their own title. |
 | `srcs` | No | `[]` | Custom C++ sources (empty = use built-in template). |
 | `hdrs` | No | `[]` | Custom C++ headers. |
+| `exclude_plugins` | No | `[]` | Implementing package names of plugins excluded from the runner: their Linux plugin libraries are neither compiled nor linked. |
 | `**kwargs` | No | — | Additional arguments (e.g. tags, visibility). |
 
 ### Attributes forwarded via `**kwargs`

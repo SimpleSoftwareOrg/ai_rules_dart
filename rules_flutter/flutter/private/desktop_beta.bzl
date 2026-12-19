@@ -78,7 +78,7 @@ def desktop_beta_notice(target, platform, app_name, plugins):
     lines.append("  Turn this off: --@rules_flutter//flutter:desktop_beta_notice=false")
     return "\n".join(lines)
 
-def registrant_check(ctx, registrant_srcs, platform):
+def registrant_check(ctx, registrant_srcs, platform, exclude_plugins = []):
     """Declares the check of a committed plugin registrant.
 
     Nothing is checked when the registrant is generated (not a source file),
@@ -92,6 +92,8 @@ def registrant_check(ctx, registrant_srcs, platform):
             together: a plugin counts as registered when any of them calls
             its function.
         platform: "linux" or "windows".
+        exclude_plugins: Implementing package names excluded from the runner,
+            which the committed registrant need not register.
 
     Returns:
         A list of the stamp files the check writes, for the `_validation`
@@ -103,6 +105,9 @@ def registrant_check(ctx, registrant_srcs, platform):
     if not sources:
         return []
     expected = desktop_registrar_functions(ctx.attr.application[FlutterApplicationInfo].plugins, platform)
+    if exclude_plugins:
+        excluded = {name: True for name in exclude_plugins}
+        expected = [p for p in expected if p.name not in excluded]
     if not expected:
         return []
 
@@ -140,3 +145,17 @@ REGISTRANT_CHECK_ATTRS = {
         doc = "Checks that a committed plugin registrant registers every native plugin of the app.",
     ),
 }
+
+def _desktop_analysis_error_impl(ctx):
+    fail(ctx.attr.message)
+
+desktop_analysis_error = rule(
+    implementation = _desktop_analysis_error_impl,
+    attrs = {
+        "message": attr.string(
+            mandatory = True,
+            doc = "The analysis-time failure text, including the app target's name.",
+        ),
+    },
+    doc = "Stands in for a desktop bundle target that cannot be built, failing analysis with a named error.",
+)

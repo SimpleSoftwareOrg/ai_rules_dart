@@ -552,6 +552,179 @@ def _windows_app_executable_test(name):
         attr_values = {"target_compatible_with": ["@platforms//os:windows"]},
     )
 
+def _windows_runner_excluded_unsupported_passes_test_impl(env, target):
+    env.expect.that_target(target).has_provider(DefaultInfo)
+    for action in [a for a in target[TestingAspectInfo].actions if a.mnemonic == "CppLink"]:
+        shlwapi = [arg for arg in action.argv if "shlwapi" in arg.lower()]
+        env.expect.that_collection(shlwapi).contains_exactly([])
+
+def _windows_runner_excluded_unsupported_passes_test(name):
+    write_file(
+        name = name + "_main_dart",
+        out = name + "_main.dart",
+        content = ["void main() {}"],
+        tags = ["manual"],
+    )
+    flutter_application(
+        name = name + "_app",
+        main = ":" + name + "_main_dart",
+        package_name = "win_excl_app",
+        deps = ["//flutter/tests/windows_plugin_fixture:excl_win_plugin"],
+        tags = ["manual"],
+        target_compatible_with = ["@platforms//os:windows"],
+    )
+    flutter_windows_engine(
+        name = name + "_engine",
+        tags = ["manual"],
+        target_compatible_with = ["@platforms//os:windows"],
+    )
+    flutter_windows_registrant_gen(
+        name = name + "_registrant",
+        application = ":" + name + "_app",
+        exclude_plugins = ["excl_win_pkg"],
+        tags = ["manual"],
+        target_compatible_with = ["@platforms//os:windows"],
+    )
+    flutter_windows_runner_lib_gen(
+        name = name + "_subject",
+        engine = ":" + name + "_engine",
+        registrant = ":" + name + "_registrant",
+        application = ":" + name + "_app",
+        exclude_plugins = ["excl_win_pkg"],
+        tags = ["manual"],
+        target_compatible_with = ["@platforms//os:windows"],
+    )
+    analysis_test(
+        name = name,
+        impl = _windows_runner_excluded_unsupported_passes_test_impl,
+        target = name + "_subject",
+        config_settings = _WINDOWS_CONFIG,
+        attr_values = {"target_compatible_with": ["@platforms//os:windows"]},
+    )
+
+def _windows_app_exclude_plugins_test_impl(env, target):
+    env.expect.that_target(target).has_provider(DefaultInfo)
+    _assert_windows_bundle_action(env, target)
+
+def _windows_app_exclude_plugins_test(name):
+    write_file(
+        name = name + "_main_dart",
+        out = name + "_main.dart",
+        content = ["void main() {}"],
+        tags = ["manual"],
+    )
+    flutter_application(
+        name = name + "_app",
+        main = ":" + name + "_main_dart",
+        package_name = "win_app_excl",
+        deps = ["//flutter/tests/windows_plugin_fixture:excl_win_plugin"],
+        tags = ["manual"],
+        target_compatible_with = ["@platforms//os:windows"],
+    )
+    flutter_windows_app(
+        name = name + "_subject",
+        application = ":" + name + "_app",
+        exclude_plugins = ["excl_win_pkg"],
+        tags = ["manual"],
+        target_compatible_with = ["@platforms//os:windows"],
+    )
+    analysis_test(
+        name = name,
+        impl = _windows_app_exclude_plugins_test_impl,
+        target = name + "_subject",
+        config_settings = _WINDOWS_CONFIG,
+        attr_values = {"target_compatible_with": ["@platforms//os:windows"]},
+    )
+
+def _windows_app_exclude_plugins_conflict_test_impl(env, target):
+    env.expect.that_target(target).failures().contains_predicate(matching.str_matches("*generated_registrant*"))
+    env.expect.that_target(target).failures().contains_predicate(matching.str_matches("*exclude_plugins*"))
+
+def _windows_app_exclude_plugins_conflict_test(name):
+    fake_application(
+        name = name + "_app",
+        debug = False,
+        tags = ["manual"],
+    )
+    flutter_windows_app(
+        name = name + "_subject",
+        application = ":" + name + "_app",
+        generated_registrant = False,
+        exclude_plugins = ["excl_win_pkg"],
+        tags = ["manual"],
+    )
+    analysis_test(
+        name = name,
+        impl = _windows_app_exclude_plugins_conflict_test_impl,
+        target = name + "_subject",
+        expect_failure = True,
+    )
+
+def _windows_registrant_exclude_plugins_test_impl(env, target):
+    env.expect.that_target(target).has_provider(DefaultInfo)
+    env.expect.that_collection([f.short_path for f in target[DefaultInfo].files.to_list()]).contains_exactly([
+        "%s/%s/flutter/generated_plugin_registrant.cc" % (target.label.package, target.label.name),
+        "%s/%s/flutter/generated_plugin_registrant.h" % (target.label.package, target.label.name),
+    ])
+    expect_action(env, target, "FileWrite")
+
+def _windows_registrant_exclude_plugins_test(name):
+    write_file(
+        name = name + "_main_dart",
+        out = name + "_main.dart",
+        content = ["void main() {}"],
+        tags = ["manual"],
+    )
+    flutter_application(
+        name = name + "_app",
+        main = ":" + name + "_main_dart",
+        package_name = "win_reg_excl_app",
+        deps = ["//flutter/tests/windows_plugin_fixture:excl_win_plugin"],
+        tags = ["manual"],
+    )
+    flutter_windows_registrant_gen(
+        name = name + "_subject",
+        application = ":" + name + "_app",
+        exclude_plugins = ["excl_win_pkg"],
+        tags = ["manual"],
+    )
+    analysis_test(
+        name = name,
+        impl = _windows_registrant_exclude_plugins_test_impl,
+        target = name + "_subject",
+    )
+
+def _windows_registrant_exclude_unknown_fails_test_impl(env, target):
+    for expected in ["exclude_plugins", "implementing packages", "unknown_plugin", "excl_win_pkg"]:
+        env.expect.that_target(target).failures().contains_predicate(matching.str_matches("*%s*" % expected))
+
+def _windows_registrant_exclude_unknown_fails_test(name):
+    write_file(
+        name = name + "_main_dart",
+        out = name + "_main.dart",
+        content = ["void main() {}"],
+        tags = ["manual"],
+    )
+    flutter_application(
+        name = name + "_app",
+        main = ":" + name + "_main_dart",
+        package_name = "win_typo_app",
+        deps = ["//flutter/tests/windows_plugin_fixture:excl_win_plugin"],
+        tags = ["manual"],
+    )
+    flutter_windows_registrant_gen(
+        name = name + "_subject",
+        application = ":" + name + "_app",
+        exclude_plugins = ["unknown_plugin"],
+        tags = ["manual"],
+    )
+    analysis_test(
+        name = name,
+        impl = _windows_registrant_exclude_unknown_fails_test_impl,
+        target = name + "_subject",
+        expect_failure = True,
+    )
+
 def windows_rules_test_suite(name):
     """Direct analysis tests for Windows rules.
 
@@ -568,6 +741,11 @@ def windows_rules_test_suite(name):
             _windows_runner_lib_gen_opt_test,
             _windows_runner_with_plugin_libs_test,
             _windows_runner_unsupported_cmake_fails_test,
+            _windows_runner_excluded_unsupported_passes_test,
+            _windows_app_exclude_plugins_test,
+            _windows_app_exclude_plugins_conflict_test,
+            _windows_registrant_exclude_plugins_test,
+            _windows_registrant_exclude_unknown_fails_test,
             _windows_registrant_gen_test,
             _windows_bundle_test,
             _windows_bundle_executable_test,

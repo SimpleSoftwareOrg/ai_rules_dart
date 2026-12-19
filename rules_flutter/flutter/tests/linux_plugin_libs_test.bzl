@@ -266,6 +266,14 @@ def _linux_runner_unsupported_fails_test_impl(ctx):
     asserts.expect_failure(env, "flutter.linux_pkg_config")
     return analysistest.end(env)
 
+def _linux_registrant_exclude_unknown_fails_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    asserts.expect_failure(env, "exclude_plugins")
+    asserts.expect_failure(env, "implementing packages")
+    asserts.expect_failure(env, "typo_plugin")
+    asserts.expect_failure(env, "excl_linux_pkg")
+    return analysistest.end(env)
+
 _drop_linux_runner_wires_outside_srcs_and_includes_test = analysistest.make(
     _drop_linux_runner_wires_outside_srcs_and_includes_test_impl,
     config_settings = _LINUX_X64,
@@ -286,6 +294,10 @@ _android_drops_linux_libs_test = analysistest.make(
     config_settings = _ANDROID_ARM64,
 )
 _linux_passes_analysis_test = analysistest.make(_passes_analysis_test_impl)
+_linux_x64_passes_analysis_test = analysistest.make(
+    _passes_analysis_test_impl,
+    config_settings = _LINUX_X64,
+)
 _linux_arm64_passes_analysis_test = analysistest.make(
     _passes_analysis_test_impl,
     config_settings = _LINUX_ARM64,
@@ -296,6 +308,11 @@ _android_passes_analysis_test = analysistest.make(
 )
 _linux_runner_unsupported_fails_test = analysistest.make(
     _linux_runner_unsupported_fails_test_impl,
+    expect_failure = True,
+    config_settings = _LINUX_X64,
+)
+_linux_registrant_exclude_unknown_fails_test = analysistest.make(
+    _linux_registrant_exclude_unknown_fails_test_impl,
     expect_failure = True,
     config_settings = _LINUX_X64,
 )
@@ -361,6 +378,35 @@ def linux_plugin_libs_test_suite(name):
         registrant = ":" + bad_linux_registrant,
         tags = ["manual"],
     )
+    excl_plugin = "//flutter/tests/linux_plugin_fixture/plugin:excl_linux_plugin"
+    excl_app = name + "_excl_app"
+    flutter_application(
+        name = excl_app,
+        main = "//flutter/tests/linux_plugin_fixture:lib/main.dart",
+        package_name = "excl_linux_consumer",
+        tags = ["manual"],
+        deps = [excl_plugin],
+    )
+    flutter_linux_registrant_gen(
+        name = name + "_bad_linux_registrant_excluded",
+        application = ":" + excl_app,
+        exclude_plugins = ["excl_linux_pkg"],
+        tags = ["manual"],
+    )
+    flutter_linux_runner_lib_gen(
+        name = name + "_bad_linux_runner_excluded",
+        application = ":" + excl_app,
+        engine = ":" + bad_linux_engine,
+        exclude_plugins = ["excl_linux_pkg"],
+        registrant = ":" + name + "_bad_linux_registrant_excluded",
+        tags = ["manual"],
+    )
+    flutter_linux_registrant_gen(
+        name = name + "_bad_linux_registrant_typo",
+        application = ":" + excl_app,
+        exclude_plugins = ["typo_plugin"],
+        tags = ["manual"],
+    )
 
     _plugin_lib_carries_cc_info_test(
         name = name + "_cc_info_carrier",
@@ -389,6 +435,16 @@ def linux_plugin_libs_test_suite(name):
         target_compatible_with = ["@platforms//os:linux"],
         target_under_test = ":" + bad_linux_runner,
     )
+    _linux_x64_passes_analysis_test(
+        name = name + "_linux_runner_excluded_passes",
+        target_compatible_with = ["@platforms//os:linux"],
+        target_under_test = ":" + name + "_bad_linux_runner_excluded",
+    )
+    _linux_registrant_exclude_unknown_fails_test(
+        name = name + "_linux_registrant_typo_fails",
+        target_compatible_with = ["@platforms//os:linux"],
+        target_under_test = ":" + name + "_bad_linux_registrant_typo",
+    )
     _linux_arm64_passes_analysis_test(
         name = name + "_deb_probe_arm64_analysis",
         target_compatible_with = ["@platforms//os:linux"],
@@ -412,6 +468,8 @@ def linux_plugin_libs_test_suite(name):
             ":" + name + "_flutter_test_linux_passes",
             ":" + name + "_app_android_passes",
             ":" + name + "_linux_runner_fails",
+            ":" + name + "_linux_runner_excluded_passes",
+            ":" + name + "_linux_registrant_typo_fails",
             ":" + name + "_deb_probe_arm64_analysis",
         ],
     )

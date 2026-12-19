@@ -535,7 +535,7 @@ def filter_excluded_native_plugins(native_plugins, exclude_plugins, target_platf
     Args:
         native_plugins: List of plugin structs (from _collect_native_plugins)
             with `name` fields.
-        exclude_plugins: Plugin module names to omit from the registrant.
+        exclude_plugins: Implementing package names to omit from the registrant.
         target_platform: Platform string, named in the error when an
             excluded name matches nothing.
 
@@ -545,7 +545,7 @@ def filter_excluded_native_plugins(native_plugins, exclude_plugins, target_platf
     valid_names = [p.name for p in native_plugins]
     unknown = [name for name in exclude_plugins if name not in valid_names]
     if unknown:
-        fail("exclude_plugins names %d unknown %s plugin(s): %s; valid names: %s" % (
+        fail("exclude_plugins names %d unknown %s plugin(s) (implementing packages): %s; valid names: %s" % (
             len(unknown),
             target_platform,
             ", ".join(sorted(unknown)),
@@ -669,7 +669,7 @@ def generate_native_plugin_registrant(ctx, plugins, target_platform, exclude_plu
         plugins: List of plugin structs.
         target_platform: Platform string ("linux", "windows", "macos",
             "ios", "android").
-        exclude_plugins: Plugin module names to omit from the registrant.
+        exclude_plugins: Implementing package names to omit from the registrant.
             A name that is not a native plugin for the platform is an
             error, listing the valid names.
         prefix: For Linux and Windows, the directory of
@@ -726,7 +726,7 @@ def generate_ios_objc_registrant(ctx, plugins, exclude_plugins = []):
     Args:
         ctx: The rule context of the rule implementation that calls this helper.
         plugins: List of plugin structs.
-        exclude_plugins: Plugin module names to omit from the registrant.
+        exclude_plugins: Implementing package names to omit from the registrant.
             A name that is not a native iOS plugin is an error, listing
             the valid names.
 

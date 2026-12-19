@@ -183,7 +183,10 @@ def _flutter_linux_runner_lib_impl(ctx):
     # pass as its own sources so the registrant's
     # `<plugin>_register_with_registrar` symbols resolve at link time.
     plugins = (
-        collect_linux_plugin_inputs(ctx.attr.application[FlutterApplicationInfo].linux_plugin_libraries) if ctx.attr.application else linux_plugin_inputs([])
+        collect_linux_plugin_inputs(
+            ctx.attr.application[FlutterApplicationInfo].linux_plugin_libraries,
+            exclude_plugins = ctx.attr.exclude_plugins,
+        ) if ctx.attr.application else linux_plugin_inputs([])
     )
 
     runner_binary = compile_linux_runner(
@@ -202,7 +205,12 @@ def _flutter_linux_runner_lib_impl(ctx):
             files = depset([runner_binary]),
             executable = runner_binary,
         ),
-        OutputGroupInfo(_validation = depset(registrant_check(ctx, registrant_srcs, "linux"))),
+        OutputGroupInfo(_validation = depset(registrant_check(
+            ctx,
+            registrant_srcs,
+            "linux",
+            exclude_plugins = ctx.attr.exclude_plugins,
+        ))),
     ]
 
 def linux_engine_runtime_files(engine_files):
@@ -440,15 +448,17 @@ def _resolve_entry_include_dirs(entry):
             resolved.append((pkg_root + "/" + inc) if pkg_root else inc)
     return resolved
 
-def collect_linux_plugin_inputs(linux_plugin_libraries):
+def collect_linux_plugin_inputs(linux_plugin_libraries, exclude_plugins = []):
     """Collects plugin sources, headers, include dirs, and `CcInfo`s; fails on `unsupported`.
 
     Args:
         linux_plugin_libraries: `depset` of `FlutterInfo.linux_plugin_libraries` structs.
+        exclude_plugins: Implementing package names whose plugin libraries are omitted.
 
     Returns:
         A `linux_plugin_inputs(...)` struct for `compile_linux_runner`.
     """
+    excluded = {name: True for name in exclude_plugins}
     plugin_srcs = []
     plugin_hdrs = []
     plugin_include_dirs = []
@@ -458,6 +468,8 @@ def collect_linux_plugin_inputs(linux_plugin_libraries):
 
     # lint-allow: depset-flatten terminal: the application's plugin source bundles, bounded by its plugins
     for entry in linux_plugin_libraries.to_list():
+        if getattr(entry, "package", None) in excluded:
+            continue
         for msg in getattr(entry, "unsupported", ()):
             if msg not in plugin_unsupported:
                 plugin_unsupported.append(msg)
@@ -620,6 +632,10 @@ flutter_linux_runner_lib = rule(
                   "alongside its own (collected from " +
                   "FlutterApplicationInfo.linux_plugin_libraries).",
             providers = [FlutterApplicationInfo],
+        ),
+        "exclude_plugins": attr.string_list(
+            doc = "Implementing package names of plugins excluded from the runner: " +
+                  "their Linux plugin libraries are neither compiled nor linked.",
         ),
         "_runner_source": attr.label(
             default = Label("//flutter/private/runners:linux_runner.cc"),

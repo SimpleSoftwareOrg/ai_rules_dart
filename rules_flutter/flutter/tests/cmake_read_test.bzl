@@ -218,6 +218,7 @@ target_link_libraries(${PROJECT_NAME}_plugin PRIVATE flutter flutter_wrapper_plu
     asserts.true(env, "sqlite3_flutter_libs" in joined, joined)
     asserts.true(env, "windows/CMakeLists.txt:5" in joined, joined)
     asserts.true(env, "FetchContent" in joined, joined)
+    asserts.true(env, 'flutter_windows_app(exclude_plugins = ["sqlite3_flutter_libs"])' in joined, joined)
     return unittest.end(env)
 
 def _unresolved_vars_and_imported_target_test_impl(ctx):
@@ -386,6 +387,7 @@ add_library(custom_linux_plugin SHARED "plugin.cc")
     asserts.equals(env, 1, len(res.unsupported))
     asserts.true(env, "flutter.linux_pkg_config" in res.unsupported[0], res.unsupported[0])
     asserts.true(env, "custom_linux" in res.unsupported[0], res.unsupported[0])
+    asserts.true(env, 'flutter_linux_app(exclude_plugins = ["custom_linux"])' in res.unsupported[0], res.unsupported[0])
     return unittest.end(env)
 
 def _linux_pkg_config_helpers_and_spoke_resolution_test_impl(ctx):
@@ -494,6 +496,7 @@ endif()
     asserts.true(env, "missing_plugin" in msg, msg)
     asserts.true(env, "libmissing-1" in msg, msg)
     asserts.true(env, "flutter.linux_pkg_config" in msg, msg)
+    asserts.true(env, 'flutter_linux_app(exclude_plugins = ["missing_plugin"])' in msg, msg)
     return unittest.end(env)
 
 def _desktop_drop_outside_srcs_and_includes_test_impl(ctx):

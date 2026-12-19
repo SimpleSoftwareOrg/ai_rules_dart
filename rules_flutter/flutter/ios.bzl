@@ -232,11 +232,11 @@ def flutter_ios_registrant_gen(name, language = "swift", exclude_plugins = [], *
             GeneratedPluginRegistrant.h and GeneratedPluginRegistrant.m
             matching the flutter tool's own template, exposed through the
             `hdrs` and `srcs` output groups for an objc_library to consume.
-        exclude_plugins: Plugin module names to leave out of the
+        exclude_plugins: Implementing package names to leave out of the
             registrant. A name that is not a native iOS plugin of the
-            application is an error, listing the valid names. iOS-only:
-            the Android, Linux, macOS and Windows registrants always
-            register every collected native plugin.
+            application is an error, listing the valid names. Supported
+            on Apple and desktop platforms; the Android registrant always
+            registers every collected native plugin.
         **kwargs: Forwarded to the underlying rule. `tags` defaults to
             `["manual"]` — build via the consuming `ios_application`.
     """
