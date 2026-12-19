@@ -105,8 +105,8 @@ def _kernel_mnemonic_test_impl(ctx):
     asserts.equals(env, "DartKernel", kernel_mnemonic([struct(uri = "package:p/", file = None, dir = "d")]), "a source directory is one source: a pub package stays in the small pool")
     asserts.equals(env, ["--keep-module-min-sources=%d" % KEEP_MODULE_MIN_SOURCES], kernel_keep_args("DartKernelBig"), "the worker flag comes from the same constant")
     asserts.equals(env, ["--keep-module-min-sources=0"], kernel_keep_args("DartKernel"), "small modules keep no state in the small pool")
-    asserts.equals(env, ["--old_gen_heap_size=1536"], kernel_worker_vm_flags("DartKernel"))
-    asserts.equals(env, ["--old_gen_heap_size=3072"], kernel_worker_vm_flags("DartKernelBig"))
+    asserts.equals(env, ["--old_gen_heap_size=1536", "--new_gen_semi_max_size=8"], kernel_worker_vm_flags("DartKernel"), "the small pool caps both heap generations")
+    asserts.equals(env, ["--old_gen_heap_size=3072", "--new_gen_semi_max_size=8"], kernel_worker_vm_flags("DartKernelBig"), "the big pool caps both heap generations")
     asserts.equals(
         env,
         ["--evict-others-above-mb=1024", "--max-rss-mb=1536", "--keep-module-min-sources=0"],

@@ -1128,6 +1128,19 @@ swap 367-511 MB and take 57.3-60.6 s, against 54.6-55.7 s without the cap; with
 the two lines above it did not swap and took 55.7-60.5 s. Three rounds show that
 the pair stops the swapping, not that it is faster.
 
+The rules also set Dart VM flags for their long-lived workers, which no bazelrc
+can reach (they come before the worker's snapshot), and which no setting turns
+off. `dartaotruntime` starts each module compiler (`DartKernel`,
+`DartKernelBig`, Dart and Flutter modules alike) and each analyzer
+(`DartAnalyze`, `DartAnalyzeBig`, `DartAnalyzerSummary`,
+`DartAnalyzerSummaryBig`) with an old-generation cap
+(`--old_gen_heap_size`, 1,536 MB, or 3,072 MB in the `Big` pools) and
+`--new_gen_semi_max_size=8`, a young generation of at most 8 MB per semispace
+instead of the VM's 32 MB. On a 12,810-file Dart and Flutter workspace the young
+generation cap lowered the body-edit peak by 9 % and the workers' peak by 9-12 %,
+with idle memory and every timed step unchanged
+([#1350](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1350)).
+
 #### A disk cache
 
 Of the settings that only you can set, a disk cache measured largest. Without one,

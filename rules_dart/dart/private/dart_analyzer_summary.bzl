@@ -40,7 +40,7 @@ summaries, but still builds and propagates `sky_engine`'s embedder SDK summary
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("//dart:providers.bzl", "DartAnalyzableInfo", "DartInfo")
-load("//dart/private:aot_tool.bzl", "aot_tool_launch")
+load("//dart/private:aot_tool.bzl", "AOT_WORKER_VM_FLAGS", "aot_tool_launch")
 load("//dart/private:closure_facts.bzl", "facts_of", "lib_roots_of", "owner_fields", "owner_index", "owners_unique", "root_key", "roots_containing")
 load("//dart/private:common.bzl", "owned_package_records", "writable_home_env")
 load("//dart/private:project_staging.bzl", "mangle_package_dir")
@@ -108,11 +108,13 @@ def analysis_worker_arguments(launch, dart_sdk_info, mnemonic):
       mnemonic: Action mnemonic from `analysis_mnemonic`.
 
     Returns:
-      A list of leading startup arguments before the per-request params file.
+      A list of leading startup arguments before the per-request params file:
+      under `dartaotruntime`, `--old_gen_heap_size=...` and `AOT_WORKER_VM_FLAGS`
+      first.
     """
     is_big = mnemonic.endswith("Big")
     heap_mb = 3072 if is_big else 1536
-    vm_flags = ["--old_gen_heap_size=%d" % heap_mb] if launch.executable != dart_sdk_info.dart else []
+    vm_flags = ["--old_gen_heap_size=%d" % heap_mb] + AOT_WORKER_VM_FLAGS if launch.executable != dart_sdk_info.dart else []
     return vm_flags + launch.prefix
 
 def analysis_worker_env(dart_sdk_info, beside, mnemonic):
