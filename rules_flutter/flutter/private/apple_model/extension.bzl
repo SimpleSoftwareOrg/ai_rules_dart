@@ -22,6 +22,7 @@ load("@rules_dart//dart/pub/internal:yaml.bzl", "yaml_to_json")
 load("//flutter/private/swiftpm_model:mixed.bzl", "mixed_model_check", "mixed_unchecked_warning")
 load("//flutter/private/swiftpm_model:validate.bzl", "check_model")
 load(":pod_source.bzl", "pod_source")
+load(":store.bzl", "APPLE_MODEL_SCRIPTS_DOC_URL")
 
 # The schema of the pin file these rules read.
 SCHEMA = 1
@@ -180,7 +181,7 @@ def _sdk_plugin(shown, package, name, pod, pub, source):
     if pub["dir"] != prefix or not (source["path"] + "/").startswith(prefix + "/") or ".." in source["path"].split("/") or ".." in package.split("/"):
         return struct(error = "%s: the pod %s of the plugin %s, a plugin of the Flutter SDK, comes from %s, which is not the SDK's packages/%s. Pin again with a current pin tool, with the Flutter SDK the app's `flutter pub get` ran with." % (shown, name, package, source["path"], package))
     if pod["features"].get("prepare_command"):
-        return struct(error = "%s: the pod %s of the plugin %s, a plugin of the Flutter SDK, has a prepare_command. These rules build it from the SDK's own files and do not run a script in them; build the app with stock tooling." % (shown, name, package))
+        return struct(error = "%s: the pod %s of the plugin %s, a plugin of the Flutter SDK, has a prepare_command. These rules build it from the SDK's own files and do not run a script in them; see %s, or build the app with stock tooling." % (shown, name, package, APPLE_MODEL_SCRIPTS_DOC_URL))
     return struct(
         key = "flutter_sdk_" + package,
         error = None,
