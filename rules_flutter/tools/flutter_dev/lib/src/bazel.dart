@@ -27,6 +27,9 @@ String get devPackagesAspect =>
 /// The profile-mode flag of the rules.
 String get profileFlag => '--$_rules//flutter:profile';
 
+/// The Android debug ABI narrowing flag of the rules.
+String get androidAbisFlag => '--$_rules//flutter:android_abis';
+
 /// The output group with each application's package config and description.
 const String stockDevGroup = 'flutter_stock_dev';
 
@@ -54,6 +57,7 @@ class Bazel {
     required this.terminal,
     required this.environment,
     required this.scratch,
+    this.androidAbi,
   });
 
   /// The Bazel client.
@@ -74,12 +78,19 @@ class Bazel {
   /// `--bazel-arg` values.
   final List<String> extraArgs;
 
+  /// Connected Android device ABI passed to debug builds, or null.
+  final String? androidAbi;
+
   /// True when the user watches a terminal: Bazel then writes its progress there directly. In
   /// `--machine` mode stdout belongs to the protocol, so Bazel's output goes to stderr.
   final bool terminal;
 
   List<String> get _modeArgs => switch (mode) {
-    Mode.debug => const <String>['-c', 'dbg'],
+    Mode.debug => <String>[
+      '-c',
+      'dbg',
+      if (androidAbi != null) '$androidAbisFlag=$androidAbi',
+    ],
     Mode.profile => <String>['-c', 'opt', profileFlag],
     Mode.release => const <String>['-c', 'opt'],
   };

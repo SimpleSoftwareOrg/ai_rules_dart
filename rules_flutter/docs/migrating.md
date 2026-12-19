@@ -1,6 +1,6 @@
 # Migrating an existing Flutter app
 
-Add Bazel alongside your existing Flutter project without changing your Dart sources or removing stock `flutter` tooling. For file ownership when running both side by side, see [side-by-side.md](side-by-side.md).
+Add Bazel alongside your existing Flutter project without changing your Dart sources or removing stock `flutter` tooling. For file ownership when running both side by side, see [side-by-side.md](side-by-side.md); for a command mapping from stock `flutter` and `dart` commands and notes for coding agents, see [cli-parity.md](cli-parity.md).
 
 ## 1. Workspace files
 
@@ -182,4 +182,4 @@ Delete `MODULE.bazel`, `MODULE.bazel.lock`, `BUILD.bazel`, `.bazelversion`, `.ba
 ## What Bazel does not do yet
 
 - **Analyzer plugins (`riverpod_lint`, `bloc_lint`, `custom_lint`)** are not run by Bazel's `dart_analyze` aspect; keep stock `dart analyze` in CI if you rely on them.
-- **Gradle dynamic feature modules, asset packs, and `generateLocaleConfig`** are left out of the Android model build.
+- **Gradle dynamic feature modules, asset packs, and `generateLocaleConfig`** print a warning once and are left out of the Android model build.

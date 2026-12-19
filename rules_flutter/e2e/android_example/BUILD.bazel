@@ -237,6 +237,22 @@ dart_test(
     main = "test/verify_android_analyze_size_test.dart",
 )
 
+build_test(
+    name = "android_outputs_table_build_test",
+    size = "small",
+    targets = [
+        ":app",
+        ":app_apk",
+        ":app_bundle",
+        ":app_install",
+        ":app_release",
+        ":app_release_apk",
+        ":app_release_bundle",
+        ":app_release_mapping",
+        ":app_release_symbols",
+    ],
+)
+
 dart_test(
     name = "verify_android_app_test",
     size = "large",

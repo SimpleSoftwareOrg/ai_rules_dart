@@ -647,6 +647,213 @@ def _same_basename_cases(name):
         tests.append(test)
     return tests
 
+_LinkInspectInfo = provider(doc = "The entry argv and linked dependency module paths of a target.", fields = ["entry_argv", "linked_kmods"])
+
+def _link_inspect_aspect_impl(target, _ctx):
+    entry_argv = []
+    linked_kmods = []
+    for a in target.actions:
+        if a.mnemonic == "DartKernel" and any([f.basename.endswith(".flutter_entry.kmod") for f in a.outputs.to_list()]):
+            entry_argv = list(a.argv)
+        elif a.mnemonic == "DartKernelLink":
+            linked_kmods = sorted([
+                f.path
+                for f in a.inputs.to_list()
+                if f.path.endswith(".kmod") and ".flutter_entry.kmod" not in f.basename
+            ])
+    return [_LinkInspectInfo(entry_argv = entry_argv, linked_kmods = linked_kmods)]
+
+_link_inspect_aspect = aspect(implementation = _link_inspect_aspect_impl)
+
+def _dbg_transition_impl(_settings, _attr):
+    return {"//command_line_option:compilation_mode": "dbg", str(Label("//flutter:profile")): False}
+
+_dbg_transition = transition(
+    implementation = _dbg_transition_impl,
+    inputs = [],
+    outputs = ["//command_line_option:compilation_mode", str(Label("//flutter:profile"))],
+)
+
+_CompareSharingInfo = provider(doc = "Inspected app/test targets.", fields = ["entries"])
+
+def _compare_sharing_impl(ctx):
+    return [_CompareSharingInfo(entries = {
+        "app": ctx.attr.app[0][_LinkInspectInfo],
+        "test": ctx.attr.test[_LinkInspectInfo],
+        "untracked_app": ctx.attr.untracked_app[0][_LinkInspectInfo],
+        "untracked_test": ctx.attr.untracked_test[_LinkInspectInfo],
+        "defined_test": ctx.attr.defined_test[_LinkInspectInfo],
+    })]
+
+_compare_sharing = rule(
+    implementation = _compare_sharing_impl,
+    attrs = {
+        "app": attr.label(cfg = _dbg_transition, aspects = [_link_inspect_aspect]),
+        "test": attr.label(aspects = [_link_inspect_aspect]),
+        "untracked_app": attr.label(cfg = _dbg_transition, aspects = [_link_inspect_aspect]),
+        "untracked_test": attr.label(aspects = [_link_inspect_aspect]),
+        "defined_test": attr.label(aspects = [_link_inspect_aspect]),
+    },
+)
+
+def _test_tracking_impl(ctx):
+    """A `flutter_test` is untracked by default and tracks widget creation with `track_widget_creation = True`."""
+    env = analysistest.begin(ctx)
+    asserts.equals(env, [], _mnemonics(env, "FlutterKernelCompile"), "no FlutterKernelCompile")
+    asserts.equals(env, 1, len(_mnemonics(env, "DartKernelLink")), "one DartKernelLink")
+    entry = _entry(env)
+    asserts.equals(env, 1, len(entry), "one entry module")
+    tracked = ctx.attr.tracked
+    for action in entry:
+        asserts.equals(
+            env,
+            tracked,
+            "--track-widget-creation" in action.argv,
+            "flutter_test entry tracking=%s: %s" % (tracked, action.argv),
+        )
+    modules = [m for m in _link_modules(env) if ".flutter_entry.kmod" not in m]
+    asserts.true(env, len(modules) > 1, "dependency modules: %s" % modules)
+    for module in modules:
+        asserts.equals(env, tracked, ".app_debug.tracked." in module, "tracking=%s module stem: %s" % (tracked, module))
+        if not tracked:
+            asserts.false(env, ".app_debug." in module, "an untracked test keeps its own module stem: " + module)
+    for want in ctx.attr.expected_defines:
+        for action in entry:
+            asserts.true(env, want in action.argv, "expected %s in entry argv: %s" % (want, action.argv))
+    return analysistest.end(env)
+
+_test_tracked_fastbuild_test = analysistest.make(
+    _test_tracking_impl,
+    attrs = {"tracked": attr.bool(default = True), "expected_defines": attr.string_list()},
+)
+_test_tracked_dbg_test = analysistest.make(
+    _test_tracking_impl,
+    attrs = {"tracked": attr.bool(default = True), "expected_defines": attr.string_list()},
+    config_settings = _DBG,
+)
+
+def _test_app_sharing_impl(ctx):
+    """`flutter_test` and debug `flutter_application` link the exact same `.kmod` output paths."""
+    env = analysistest.begin(ctx)
+    e = analysistest.target_under_test(env)[_CompareSharingInfo].entries
+    app_kmods = e["app"].linked_kmods
+    test_kmods = e["test"].linked_kmods
+    asserts.true(env, len(app_kmods) > 1, "debug app links modules: %s" % app_kmods)
+    asserts.equals(env, app_kmods, test_kmods, "tracked flutter_test and debug flutter_application share every module path")
+    asserts.true(
+        env,
+        any(["flutter.app_debug.tracked.flutter.kmod" in p for p in test_kmods]),
+        "shared closure includes tracked SDK flutter module: %s" % test_kmods,
+    )
+    asserts.true(env, "--track-widget-creation" in e["test"].entry_argv, "tracked flutter_test entry tracks")
+
+    untracked_app = e["untracked_app"].linked_kmods
+    untracked_test = e["untracked_test"].linked_kmods
+    asserts.true(env, len(untracked_test) > 1, "untracked flutter_test links modules: %s" % untracked_test)
+    asserts.equals(
+        env,
+        [],
+        [p for p in untracked_test if p in untracked_app],
+        "default (untracked) flutter_test compiles its own modules, as in 1.1, shared with no app",
+    )
+    asserts.false(env, "--track-widget-creation" in e["untracked_test"].entry_argv, "untracked flutter_test entry does not track")
+    asserts.equals(env, [], [p for p in untracked_test if p in test_kmods], "tracked and untracked kmods are distinct")
+
+    defined_test = e["defined_test"].linked_kmods
+    asserts.equals(env, len(test_kmods), len(defined_test), "test with defines compiles the closure once")
+    asserts.equals(env, [], [p for p in defined_test if p in test_kmods], "test with defines isolates its module closure")
+    asserts.true(env, "-DA=1" in e["defined_test"].entry_argv, "test with defines passes -DA=1 to its entry")
+    return analysistest.end(env)
+
+_test_app_sharing_test = analysistest.make(_test_app_sharing_impl)
+
+def _flutter_test_sharing_cases(name):
+    """Tests `flutter_test` widget tracking default/opt-in, defines isolation, and app module sharing."""
+    test_deps = _DEPS + ["//flutter/tests/flutter_test_analyze_fixture/fake_test_api"]
+    flutter_test(
+        name = "_sharing_flutter_test_default",
+        package_name = "shared_lib_test",
+        main = "lib/web_fixture_main.dart",
+        deps = test_deps,
+        tags = ["manual"],
+    )
+    flutter_test(
+        name = "_sharing_flutter_test_tracked",
+        package_name = "shared_lib_test",
+        main = "lib/web_fixture_main.dart",
+        track_widget_creation = True,
+        deps = test_deps,
+        tags = ["manual"],
+    )
+    flutter_test(
+        name = "_sharing_flutter_test_defined",
+        package_name = "shared_lib_test",
+        main = "lib/web_fixture_main.dart",
+        defines = ["A=1"],
+        track_widget_creation = True,
+        deps = test_deps,
+        tags = ["manual"],
+    )
+    flutter_application(
+        name = "_sharing_app_default",
+        package_name = "inputs_fixture",
+        main = "lib/language_version_main.dart",
+        deps = test_deps,
+        tags = ["manual"],
+        target_compatible_with = HOST_COMPATIBLE,
+    )
+    flutter_application(
+        name = "_sharing_app_untracked",
+        package_name = "inputs_fixture",
+        main = "lib/language_version_main.dart",
+        track_widget_creation = False,
+        deps = test_deps,
+        tags = ["manual"],
+        target_compatible_with = HOST_COMPATIBLE,
+    )
+    _compare_sharing(
+        name = "_sharing_app_test_compare",
+        app = ":_sharing_app_default",
+        test = ":_sharing_flutter_test_tracked",
+        untracked_app = ":_sharing_app_untracked",
+        untracked_test = ":_sharing_flutter_test_default",
+        defined_test = ":_sharing_flutter_test_defined",
+        tags = ["manual"],
+        testonly = True,
+    )
+    _test_tracked_fastbuild_test(
+        name = name + "_flutter_test_default_untracked",
+        target_under_test = ":_sharing_flutter_test_default",
+        tracked = False,
+    )
+    _test_tracked_fastbuild_test(
+        name = name + "_flutter_test_tracked",
+        target_under_test = ":_sharing_flutter_test_tracked",
+        tracked = True,
+    )
+    _test_tracked_dbg_test(
+        name = name + "_flutter_test_dbg_tracks",
+        target_under_test = ":_sharing_flutter_test_tracked",
+        tracked = True,
+    )
+    _test_tracked_fastbuild_test(
+        name = name + "_flutter_test_defines_tracks",
+        target_under_test = ":_sharing_flutter_test_defined",
+        tracked = True,
+        expected_defines = ["-DA=1"],
+    )
+    _test_app_sharing_test(
+        name = name + "_flutter_test_shares_app_modules",
+        target_under_test = ":_sharing_app_test_compare",
+    )
+    return [
+        name + "_flutter_test_default_untracked",
+        name + "_flutter_test_tracked",
+        name + "_flutter_test_dbg_tracks",
+        name + "_flutter_test_defines_tracks",
+        name + "_flutter_test_shares_app_modules",
+    ]
+
 def debug_modular_app_test_suite(name):
     """Declares the fixture applications and the analysis tests.
 
@@ -693,7 +900,7 @@ def debug_modular_app_test_suite(name):
         target_under_test = ":_modular_app_widget_tracking",
         expected = ["-DGLOBAL=1", "--track-widget-creation"],
     )
-    tests = _shared_lib_cases(name) + _tracking_shared_cases(name) + _same_basename_cases(name) + _main_in_lib_cases(name) + _shared_src_cases(name) + _two_roots_cases(name) + [
+    tests = _shared_lib_cases(name) + _tracking_shared_cases(name) + _same_basename_cases(name) + _main_in_lib_cases(name) + _shared_src_cases(name) + _two_roots_cases(name) + _flutter_test_sharing_cases(name) + [
         name + "_widget_tracking",
         name + "_plain_untracked",
         name + "_release_tracking",

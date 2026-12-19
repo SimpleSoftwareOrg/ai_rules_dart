@@ -135,12 +135,14 @@ bzl_library(
     name = "apple_pin",
     srcs = ["apple_pin.bzl"],
     visibility = ["//flutter:__subpackages__"],
+    deps = ["@rules_dart//dart:utils"],
 )
 
 bzl_library(
     name = "swiftpm_pin",
     srcs = ["swiftpm_pin.bzl"],
     visibility = ["//flutter:__subpackages__"],
+    deps = ["@rules_dart//dart:utils"],
 )
 
 bzl_library(
@@ -513,6 +515,15 @@ bzl_library(
         ":download",
         ":engine_helpers",
         ":local_sdk",
+        ":repo_metadata",
+    ],
+)
+
+bzl_library(
+    name = "flutter_cli_sdk_repo",
+    srcs = ["flutter_cli_sdk_repo.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
         ":repo_metadata",
     ],
 )
@@ -937,6 +948,15 @@ bzl_library(
 )
 
 bzl_library(
+    name = "desktop_launcher",
+    srcs = ["desktop_launcher.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "@rules_dart//dart:utils",
+    ],
+)
+
+bzl_library(
     name = "flutter_linux_application",
     srcs = ["flutter_linux_application.bzl"],
     visibility = ["//visibility:public"],
@@ -944,6 +964,7 @@ bzl_library(
         ":cc_runner_compile",
         ":common",
         ":desktop_beta",
+        ":desktop_launcher",
         ":engine_helpers",
         "//flutter:providers",
         "@bazel_skylib//rules:common_settings",
@@ -1144,6 +1165,15 @@ bzl_library(
 bzl_library(
     name = "flutter_pub",
     srcs = ["flutter_pub.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "@rules_dart//dart:utils",
+    ],
+)
+
+bzl_library(
+    name = "flutter_sdk_cli",
+    srcs = ["flutter_sdk_cli.bzl"],
     visibility = ["//visibility:public"],
     deps = [
         "@rules_dart//dart:utils",
@@ -1411,6 +1441,7 @@ bzl_library(
         ":flutter_pub_semver",
         ":flutter_pubspec",
         ":starlark_literal",
+        "@rules_dart//dart/pub/internal:pub_lock_package",
     ],
 )
 
@@ -1480,6 +1511,7 @@ bzl_library(
         ":flutter_pub_scc_build",
         ":flutter_pub_windows_libs",
         ":flutter_pubspec",
+        "@rules_dart//dart/internal:utils",
         "@rules_dart//dart/pub/internal:pinned_sources",
         "@rules_dart//dart/pub/internal:pub_lock_package",
         "@rules_dart//dart/pub/internal:pub_lock_scc",
@@ -1499,6 +1531,7 @@ bzl_library(
         "//flutter:providers",
         "@rules_dart//dart:providers",
         "@rules_dart//dart:utils",
+        "@rules_dart//dart/internal:utils",
     ],
 )
 
@@ -1697,6 +1730,7 @@ bzl_library(
         ":cc_runner_compile",
         ":common",
         ":desktop_beta",
+        ":desktop_launcher",
         ":engine_helpers",
         "//flutter:providers",
         "@bazel_skylib//rules:common_settings",
@@ -1821,6 +1855,17 @@ bzl_library(
     srcs = ["ios_sim_debug.bzl"],
     visibility = ["//visibility:public"],
     deps = [":flutter_drive_test"],
+)
+
+bzl_library(
+    name = "ios_store_check",
+    srcs = ["ios_store_check.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//flutter:providers",
+        "@rules_apple//apple",
+        "@rules_dart//dart:utils",
+    ],
 )
 
 bzl_library(

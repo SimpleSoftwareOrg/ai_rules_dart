@@ -1,0 +1,10 @@
+load("//dart:defs.bzl", "dart_library")
+
+dart_library(
+    name = "lists_b",
+    package_name = "executable_defines_lists_b",
+    srcs = ["lib/lists_b.dart"],
+    env_keys = ["B"],
+    tags = ["manual"],
+    visibility = ["//dart/tests:__subpackages__"],
+)

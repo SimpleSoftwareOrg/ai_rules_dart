@@ -1126,6 +1126,24 @@ rdf_page_size_check = rule(
     },
 )
 
+def _rdf_native_part_group_impl(ctx):
+    libs = []
+    for s in ctx.attr.srcs:
+        if RdfNativeOriginsInfo in s:
+            libs.extend(s[RdfNativeOriginsInfo].libs)
+    return [
+        DefaultInfo(files = depset(transitive = [s[DefaultInfo].files for s in ctx.attr.srcs])),
+        RdfNativeOriginsInfo(libs = libs),
+    ]
+
+rdf_native_part_group = rule(
+    doc = "Groups native library / native dir targets, forwarding DefaultInfo files and RdfNativeOriginsInfo.",
+    implementation = _rdf_native_part_group_impl,
+    attrs = {
+        "srcs": attr.label_list(allow_files = True),
+    },
+)
+
 # ---------------------------------------------------------------------------------------------------
 # A zip part: files that go into an APK as they are (assets), compressed once here.
 
@@ -1138,6 +1156,9 @@ def _package_relative(f):
 
 def _rdf_native_assets_impl(ctx):
     out = ctx.actions.declare_file(ctx.label.name + ".json")
+    if not ctx.files.assets:
+        ctx.actions.write(out, '{"format-version":[1,0,0],"native-assets":{}}\n')
+        return [DefaultInfo(files = depset([out]))]
     args = _tool_args(ctx, "nativeassets")
     args.add("--out", out)
     trees = []
@@ -1206,7 +1227,40 @@ rdf_zip_part = rule(
 # ---------------------------------------------------------------------------------------------------
 # Package, align and sign one APK (the whole app, the base, or one split) in one worker request.
 
+_DEBUG_ABIS_ATTRS = {
+    "check_debug_abis": attr.bool(doc = "Whether `--@rules_flutter//flutter:android_abis` applies to this target (debug variants only)."),
+    "debug_allowed_abis": attr.string_list(doc = "Allowed ABIs for this debug variant when `--@rules_flutter//flutter:android_abis` is set."),
+    "_android_abis_flag": attr.label(default = Label("//flutter:android_abis")),
+}
+
+def _narrow_debug_abis(ctx, target_abis):
+    """Intersects `target_abis` (or `debug_allowed_abis` when empty) with `--@rules_flutter//flutter:android_abis`.
+
+    Fails with an actionable message naming both sets when the intersection is empty.
+    """
+    if not ctx.attr.check_debug_abis:
+        return target_abis
+    flag_abis = ctx.attr._android_abis_flag[BuildSettingInfo].value
+    if not flag_abis:
+        return target_abis
+    allowed = target_abis or ctx.attr.debug_allowed_abis
+    narrowed = [a for a in allowed if a in flag_abis]
+    if not narrowed:
+        target_desc = ", ".join(allowed)
+        fail((
+            "\n%s: `--@rules_flutter//flutter:android_abis=%s` has no overlap with the target's ABIs (%s). " +
+            "Pass one of %s, or omit `--@rules_flutter//flutter:android_abis`."
+        ) % (
+            ctx.label,
+            ",".join(flag_abis),
+            target_desc,
+            target_desc,
+        ))
+    return narrowed
+
 def _rdf_apk_impl(ctx):
+    narrowed_abis = _narrow_debug_abis(ctx, ctx.attr.abis)
+    apk_abis = narrowed_abis if ctx.attr.filter_apk_abis else ctx.attr.abis
     unsigned = ctx.attr.signing == "none"
     out = ctx.actions.declare_file(ctx.label.name + ("-unsigned.apk" if unsigned else ".apk"))
     res_jars = ctx.files.java_resource_jars + _runtime_jars(ctx.attr.java_resource_deps)
@@ -1233,7 +1287,7 @@ def _rdf_apk_impl(ctx):
     if ctx.attr.native_compress:
         args.add("--native-compress")
     args.add_all(ctx.files.zips, before_each = "--zip")
-    args.add_all(ctx.attr.abis, format_each = "--abi=%s")
+    args.add_all(apk_abis, format_each = "--abi=%s")
     args.add_all(ctx.files.resources, before_each = "--resources")
     args.add_all(res_jars, before_each = "--java-res")
     args.add_all(ctx.attr.excludes, format_each = "--exclude=%s")
@@ -1281,6 +1335,7 @@ rdf_apk = rule(
         "dex_store": attr.bool(doc = "Package dex files uncompressed."),
         "entries": attr.label_keyed_string_dict(allow_files = True, doc = "File to its name in the APK."),
         "excludes": attr.string_list(),
+        "filter_apk_abis": attr.bool(default = True, doc = "Whether narrowed debug ABIs are passed as `--abi` to the packer."),
         "java_resource_deps": attr.label_list(providers = [JavaInfo]),
         "java_resource_jars": attr.label_list(allow_files = [".jar"]),
         "jni_excludes": attr.string_list(),
@@ -1309,13 +1364,14 @@ rdf_apk = rule(
         "v3_signing": attr.string(values = ["", "true", "false"]),
         "validations": attr.label_list(allow_files = True, doc = "Checks that must pass for this APK to build (the pin is not stale)."),
         "zips": attr.label_list(allow_files = True),
-    } | _DEBUG_KEY_ATTRS,
+    } | _DEBUG_KEY_ATTRS | _DEBUG_ABIS_ATTRS,
 )
 
 # ---------------------------------------------------------------------------------------------------
 # An app bundle: the base module, put together as AGP's module task does, through bundletool.
 
 def _rdf_bundle_impl(ctx):
+    _narrow_debug_abis(ctx, ctx.attr.debug_allowed_abis)
     unsigned = ctx.attr.signing == "none"
     out = ctx.actions.declare_file(ctx.label.name + ("-unsigned.aab" if unsigned else ".aab"))
     res_jars = ctx.files.java_resource_jars + _runtime_jars(ctx.attr.java_resource_deps)
@@ -1393,6 +1449,7 @@ rdf_bundle = rule(
     attrs = {
         "dex": attr.label_list(allow_files = True),
         "excludes": attr.string_list(),
+        "filter_apk_abis": attr.bool(default = True, doc = "Whether narrowed debug ABIs are passed as `--abi` to the packer."),
         "java_resource_deps": attr.label_list(providers = [JavaInfo]),
         "java_resource_jars": attr.label_list(allow_files = [".jar"]),
         "jni_excludes": attr.string_list(),
@@ -1408,12 +1465,12 @@ rdf_bundle = rule(
         "root_entries": attr.label_keyed_string_dict(allow_files = True, doc = "File to its path under the module's `root/`."),
         "signing": attr.string(default = "debug", values = ["debug", "none"]),
         "store_archive": attr.bool(default = True),
-        "symbols": attr.label_list(allow_files = [".zip"], doc = "Native debug symbols (`<abi>/<library>.sym`), under BUNDLE-METADATA."),
+        "symbols": attr.label_list(allow_files = True, doc = "Native debug symbols (`<abi>/<library>.sym`), under BUNDLE-METADATA."),
         "tool": attr.label(executable = True, cfg = "exec", mandatory = True),
         "uncompressed_globs": attr.string_list(),
         "validations": attr.label_list(allow_files = True),
         "zips": attr.label_list(allow_files = True, doc = "Asset parts (entries under assets/)."),
-    } | _DEBUG_KEY_ATTRS,
+    } | _DEBUG_KEY_ATTRS | _DEBUG_ABIS_ATTRS,
 )
 
 # ---------------------------------------------------------------------------------------------------

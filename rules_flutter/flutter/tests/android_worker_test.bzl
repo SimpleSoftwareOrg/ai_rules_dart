@@ -190,6 +190,8 @@ def _rdf_bundle_worker_requirements_test_impl(ctx):
             uncompressed_globs = [],
             store_archive = True,
             min_sdk = 24,
+            check_debug_abis = False,
+            debug_allowed_abis = [],
         ),
         file = struct(resources = res_file),
         files = struct(

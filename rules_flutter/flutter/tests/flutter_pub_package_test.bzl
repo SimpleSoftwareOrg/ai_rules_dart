@@ -15,6 +15,7 @@ load(
     "resolve_overlay",
     "resolve_overlay_roots",
 )
+load("//flutter/private:flutter_pub_package_helpers.bzl", "hub_dep_env_labels")
 load("//flutter/private:starlark_literal.bzl", "starlark_string_literal")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
@@ -797,6 +798,54 @@ spoke_sdk_constraint_refusal_test = unittest.make(
     _spoke_sdk_constraint_refusal_test_impl,
 )
 
+def _spoke_env_keys_generation_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    lib_content = make_flutter_library_build_content(
+        name = "icons",
+        deps = ["@hub//:meta"],
+        language_version = "3.4",
+        data_patterns = [],
+        env_keys = True,
+    )
+    asserts.true(env, 'load(":env_keys.bzl", "ENV_KEYS")' in lib_content, lib_content)
+    asserts.true(env, "env_keys = ENV_KEYS," in lib_content, lib_content)
+
+    plugin_content = make_flutter_plugin_build_content(
+        name = "my_plugin",
+        deps = ["@hub//:flutter"],
+        language_version = "3.4",
+        plugin_platforms_json = "{}",
+        apple_macos_srcs_dirs = [],
+        apple_ios_srcs_dirs = [],
+        apple_macos_include_dirs = [],
+        apple_ios_include_dirs = [],
+        apple_macos_privacy_manifests = [],
+        apple_ios_privacy_manifests = [],
+        linux_src_dir = "",
+        windows_src_dir = "",
+        env_keys = True,
+    )
+    asserts.true(env, 'load(":env_keys.bzl", "ENV_KEYS")' in plugin_content, plugin_content)
+    asserts.true(env, "env_keys = ENV_KEYS," in plugin_content, plugin_content)
+
+    asserts.equals(
+        env,
+        ["@ext//:env_keys.bzl", "@hub//:env_flutter.bzl", "@hub//:env_meta.bzl"],
+        hub_dep_env_labels("hub", ["@hub//:meta", "@hub//:flutter", "@ext//:ext", "@hub//:meta"]),
+    )
+    asserts.equals(
+        env,
+        None,
+        hub_dep_env_labels("hub", ["@hub//:meta", "//local:pkg"]),
+    )
+
+    return unittest.end(env)
+
+spoke_env_keys_generation_test = unittest.make(
+    _spoke_env_keys_generation_test_impl,
+)
+
 def flutter_pub_package_test_suite(name):
     small_unittest_suite(
         name,
@@ -817,4 +866,5 @@ def flutter_pub_package_test_suite(name):
         plugin_defines_reach_the_generated_build_test,
         library_spoke_carries_resources_test,
         spoke_sdk_constraint_refusal_test,
+        spoke_env_keys_generation_test,
     )

@@ -66,9 +66,10 @@
 #     the repo checks in one job. Repo checks: `bazel mod tidy` leaves the lockfile unchanged and
 #     //tools/repo_contents_cache (repos marked reproducible are shared through
 #     the repo contents cache)
-#   e2e-windows:         (main and dispatches only, never on pull requests) hello_world, windows_example, and plugin_example's
-#     windows_bundle_build_test (Windows), and other_line's
-#     and oldest_line's widget tests and web builds (its Android targets stay on Linux, as hello_world's)
+#   e2e-windows:         (main and dispatches only, never on pull requests) hello_world (including its Android
+#     targets without `no-windows-ci` and its lockfile check), windows_example, and plugin_example's
+#     windows_bundle_build_test (Windows), and other_line's and oldest_line's widget tests and web builds
+#     (their Android targets stay on Linux in e2e-linux-android)
 # android_example runs in full.yaml (nightly) only: its APK + Kotlin actions
 # would make a push job the longest one.
 # plugin_example's Apple targets run in full.yaml only: on Linux every target it

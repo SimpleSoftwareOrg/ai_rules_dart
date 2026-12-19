@@ -167,6 +167,24 @@ def _pod_root(ctx, fetch):
             return "src/" + root
     return "src"
 
+def pod_source_reproducible(spec, fetch):
+    """Whether a source's repository is the same wherever it is fetched.
+
+    Such a repository is kept once in the repo contents cache and shared by every output base.
+    A plugin of the Flutter SDK links the SDK of this build, and a podspec's `prepare_command` is a
+    script that can read anything: their repositories are fetched again in each output base.
+
+    Args:
+        spec: Decoded `spec` JSON dict (`pods`, each with its `features`).
+        fetch: Decoded `fetch` JSON dict (`kind`).
+
+    Returns:
+        True when the repository may be shared.
+    """
+    if fetch["kind"] == "flutter_sdk":
+        return False
+    return not [name for name, pod in spec["pods"].items() if pod["features"].get("prepare_command")]
+
 def _pod_source_impl(ctx):
     spec = json.decode(ctx.attr.spec)
     fetch = json.decode(ctx.attr.fetch)
@@ -194,6 +212,7 @@ def _pod_source_impl(ctx):
 
     ctx.file("model.bzl", "MODEL = json.decode(%s)\n" % repr(ctx.attr.spec))
     ctx.file("BUILD.bazel", _BUILD.format(model = ctx.attr.model))
+    return ctx.repo_metadata(reproducible = pod_source_reproducible(spec, fetch))
 
 pod_source = repository_rule(
     doc = "One source of the pin (an archive, a git commit, a pub archive or a plugin of the Flutter SDK) and the targets of its pods.",
