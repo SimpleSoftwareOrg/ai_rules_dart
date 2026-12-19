@@ -25,12 +25,16 @@ actions. The tests pin:
 - no tool those executables' module compiles and links run (the kernel
   linker, the import check) is built in an exec configuration that carries
   the Dart settings of the closure above it (`-exec-ST-`): every `defines`
-  set and every test configuration runs the same tools, built once.
+  set and every test configuration runs the same tools, built once;
+- a library whose `env_keys` leave out a key, or the `"*"`, of a dependency
+  fails analysis, naming both targets and the keys; one that lists them
+  passes them on.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
 load("//dart:providers.bzl", "DartInfo", "DartKernelInfo")
 load("//dart:utils.bzl", "DartDefinesInfo", "EXECUTABLE_DEFINES_FILE_SETTING", "EXECUTABLE_DEFINES_SETTING", "executable_defines_settings")
+load("//dart/private:build_settings.bzl", "DartEnvKeysInfo")
 load("//dart/private:closure_facts.bzl", "clean_closure", "facts_of")
 
 visibility(["//dart/tests/..."])
@@ -253,6 +257,25 @@ def _read_env_trimming_test_impl(ctx):
 
 _read_env_trimming_test = analysistest.make(_read_env_trimming_test_impl)
 
+def _uncovered_env_keys_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    for message in ctx.attr.messages:
+        asserts.expect_failure(env, message)
+    return analysistest.end(env)
+
+_uncovered_env_keys_test = analysistest.make(
+    _uncovered_env_keys_test_impl,
+    expect_failure = True,
+    attrs = {"messages": attr.string_list(doc = "Substrings the analysis error holds.")},
+)
+
+def _covered_env_keys_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    asserts.equals(env, ["A", "B"], analysistest.target_under_test(env)[DartEnvKeysInfo].keys)
+    return analysistest.end(env)
+
+_covered_env_keys_test = analysistest.make(_covered_env_keys_test_impl)
+
 def executable_defines_test_suite(name):
     """Fixtures and tests for an executable's `defines` as configuration.
 
@@ -292,7 +315,26 @@ def executable_defines_test_suite(name):
     _modular_entry_test(name = name + "_test_entry", target_under_test = _FIXTURE + ":test_a", size = "small")
     _modular_entry_test(name = name + "_kernel_entry", target_under_test = _FIXTURE + ":kernel_a", size = "small")
     _read_env_trimming_test(name = name + "_read_env", target_under_test = ":" + name + "_trim_compare", size = "small")
+    _uncovered_env_keys_test(
+        name = name + "_uncovered_any",
+        target_under_test = _FIXTURE + "/uncovered:uncovered_bin",
+        messages = [
+            "uncovered:a_over_any: env_keys = [\"A\"] leaves out [\"*\"], which the env_keys of its dependency ",
+            "uncovered/reads_b:reads_b hold: that dependency would read them unset.",
+        ],
+        size = "small",
+    )
+    _uncovered_env_keys_test(
+        name = name + "_uncovered_key",
+        target_under_test = _FIXTURE + "/uncovered:a_over_b",
+        messages = [
+            "uncovered:a_over_b: env_keys = [\"A\"] leaves out [\"B\"], which the env_keys of its dependency ",
+            "uncovered/lists_b:lists_b hold: that dependency would read them unset.",
+        ],
+        size = "small",
+    )
+    _covered_env_keys_test(name = name + "_covered", target_under_test = _FIXTURE + "/uncovered:a_b_over_b", size = "small")
     native.test_suite(
         name = name,
-        tests = [":" + name + s for s in ["_shares", "_test_entry", "_kernel_entry", "_read_env"]],
+        tests = [":" + name + s for s in ["_shares", "_test_entry", "_kernel_entry", "_read_env", "_uncovered_any", "_uncovered_key", "_covered"]],
     )

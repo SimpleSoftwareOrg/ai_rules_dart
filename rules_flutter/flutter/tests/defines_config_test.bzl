@@ -15,7 +15,9 @@ paths are one set of module actions. The tests pin:
   naming different targets with equal values do not;
 - native code below the closure (a plugin's `native_deps`) is configured once:
   in the default configuration, whatever the environment above it, while the
-  plugin's own Dart is configured with the environment.
+  plugin's own Dart is configured with the environment;
+- a library or plugin whose `env_keys` leave out the `"*"` of a dependency
+  fails analysis, naming both targets.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
@@ -173,6 +175,17 @@ def _read_env_sharing_test_impl(ctx):
 
 _read_env_sharing_test = analysistest.make(_read_env_sharing_test_impl)
 
+def _uncovered_env_keys_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    asserts.expect_failure(env, ctx.attr.message)
+    return analysistest.end(env)
+
+_uncovered_env_keys_test = analysistest.make(
+    _uncovered_env_keys_test_impl,
+    expect_failure = True,
+    attrs = {"message": attr.string(doc = "A substring the analysis error holds.")},
+)
+
 def defines_config_test_suite(name):
     """Fixtures and tests for defines as configuration.
 
@@ -208,7 +221,17 @@ def defines_config_test_suite(name):
     _compare(name = "_trimmed_compare", probes = [":" + n for n in trimmed_probes], tags = ["manual"])
     _read_env_sharing_test(name = name + "_read_env_sharing", target_under_test = ":_trimmed_compare")
 
+    for target in ["a_over_any", "plugin_a_over_any"]:
+        _uncovered_env_keys_test(
+            name = name + "_uncovered_" + target,
+            target_under_test = "//flutter/tests/defines_config_fixture/bad:" + target,
+            message = (
+                "bad:%s: env_keys = [\"A\"] leaves out [\"*\"], which the env_keys of its dependency " +
+                "@@//flutter/tests/defines_config_fixture:plugin hold"
+            ) % target,
+        )
+
     native.test_suite(
         name = name,
-        tests = [":" + name + "_shares_and_resets", ":" + name + "_read_env_sharing"],
+        tests = [":" + name + s for s in ["_shares_and_resets", "_read_env_sharing", "_uncovered_a_over_any", "_uncovered_plugin_a_over_any"]],
     )

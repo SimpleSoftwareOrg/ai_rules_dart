@@ -8,7 +8,7 @@ load(
     "declare_hooks",
     "register_hook_actions",
 )
-load("//dart/private:build_settings.bzl", "EXTRA_DART_DEFINES_ATTR", "LIBRARY_VM_MODULES_ATTR", "READ_ENV_ATTRS", "library_vm_modules_enabled", "native_defines_reset", "read_env")
+load("//dart/private:build_settings.bzl", "EXTRA_DART_DEFINES_ATTR", "LIBRARY_VM_MODULES_ATTR", "READ_ENV_ATTRS", "env_keys_info", "library_vm_modules_enabled", "native_defines_reset", "read_env")
 load("//dart/private:common.bzl", "PACKAGE_IDENTITY_ATTRS", "resolve_package_identity")
 load("//dart/private:coverage_map.bzl", "forward_origins")
 load("//dart/private:dart_info.bzl", "dart_info", "dart_info_multi", "package_lib_prefix")
@@ -356,6 +356,7 @@ def _multi_package_library_impl(ctx):
             [],
             own_srcs if ctx.coverage_instrumented() else [],
         ),
+        env_keys_info(ctx, ctx.attr.deps),
     ] + kernel_providers
 
 def _instrumented_files(ctx, source_attributes, dependency_attributes):
@@ -510,6 +511,7 @@ def _dart_library_impl(ctx):
         # `filegroup`'s `output_group`): a check that it is the same on every
         # machine reads it, and nothing builds it otherwise.
         OutputGroupInfo(hook_kernel = depset([hooks.build_kernel] if hooks != None and hooks.build_kernel != None else [])),
+        env_keys_info(ctx, ctx.attr.deps),
     ] + _own_kernel_providers(ctx, info)
 
 dart_library = rule(

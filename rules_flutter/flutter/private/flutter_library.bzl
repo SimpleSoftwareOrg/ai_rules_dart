@@ -4,7 +4,7 @@ load("@rules_dart//dart:providers.bzl", "DartCodeAssetInfo", "DartInfo")
 load("@rules_dart//dart:utils.bzl", "dart_info", "derive_lib_root", "derive_package_name")
 
 # buildifier: disable=bzl-visibility
-load("@rules_dart//dart/internal:utils.bzl", "BUILD_HOOK_ATTRS", "BUILD_HOOK_FRAGMENTS", "MODULAR_KERNEL_TOOLCHAINS", "READ_ENV_ATTRS", "dart_analyzable_info_extending", "dart_analyzable_info_with_package", "dart_package_identity", "declare_hooks", "forward_origins", "native_defines_reset", "read_env", "register_hook_actions")
+load("@rules_dart//dart/internal:utils.bzl", "BUILD_HOOK_ATTRS", "BUILD_HOOK_FRAGMENTS", "MODULAR_KERNEL_TOOLCHAINS", "READ_ENV_ATTRS", "dart_analyzable_info_extending", "dart_analyzable_info_with_package", "dart_package_identity", "declare_hooks", "env_keys_info", "forward_origins", "native_defines_reset", "read_env", "register_hook_actions")
 load("//flutter/private:flutter_info.bzl", "LINK_HOOK_ATTR", "flutter_info", "flutter_info_forward_aspect")
 load("//flutter/private:flutter_kernel_tools.bzl", "check_library_module_compiler")
 
@@ -131,6 +131,7 @@ def _flutter_library_impl(ctx):
             [],
             ctx.files.srcs if ctx.coverage_instrumented() else [],
         ),
+        env_keys_info(ctx, ctx.attr.deps),
     ]
 
 # Without a build hook; a hook's actions are rules_dart's, tested there.

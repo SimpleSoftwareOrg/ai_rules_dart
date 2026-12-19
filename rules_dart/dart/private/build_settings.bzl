@@ -324,7 +324,7 @@ read_env = transition(
 
 READ_ENV_ATTRS = {
     "env_keys": attr.string_list(
-        doc = "Dart environment keys (`String.fromEnvironment`, `int.fromEnvironment`, `bool.fromEnvironment`, `bool.hasEnvironment`) that this library and its transitive dependencies read; `\"*\"` (the default) means unknown and keeps every executable define. Generated pub spokes populate this automatically from a static scan of `lib/**/*.dart` closed over their dependencies. When `\"*\"` is omitted, `read_env` trims executable `defines` to only keys listed here, and compilation fails if the module reads any other key.",
+        doc = "Dart environment keys (`String.fromEnvironment`, `int.fromEnvironment`, `bool.fromEnvironment`, `bool.hasEnvironment`) that this library and its transitive dependencies read; `\"*\"` (the default) means unknown and keeps every executable define. Generated pub spokes populate this automatically from a static scan of `lib/**/*.dart` closed over their dependencies. When `\"*\"` is omitted, `read_env` trims executable `defines` to only keys listed here, compilation fails if the module reads any other key, and analysis fails if a dependency's `env_keys` (or its `\"*\"`) are not all listed here.",
         default = ["*"],
     ),
     "_allowlist_function_transition": attr.label(
@@ -332,6 +332,38 @@ READ_ENV_ATTRS = {
         default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
     ),
 }
+
+DartEnvKeysInfo = provider(
+    doc = "The `env_keys` of a library: the Dart environment keys it and its dependencies read.",
+    fields = {"keys": "Sorted list of the keys, or `[\"*\"]` when they are not known."},
+)
+
+def env_keys_info(ctx, deps):
+    """Checks that `ctx.attr.env_keys` covers every key of `deps`, and returns this library's `DartEnvKeysInfo`.
+
+    `read_env` hands a library's dependencies the defines it kept, so a key a
+    dependency reads but the library does not list would arrive unset. A
+    dependency without a `DartEnvKeysInfo` counts as `"*"`.
+
+    Args:
+      ctx: The rule context of a library with `READ_ENV_ATTRS`.
+      deps: The library's Dart dependencies.
+
+    Returns:
+      The library's `DartEnvKeysInfo`.
+    """
+    own = ctx.attr.env_keys
+    if "*" in own:
+        return DartEnvKeysInfo(keys = ["*"])
+    for dep in deps:
+        keys = dep[DartEnvKeysInfo].keys if DartEnvKeysInfo in dep else ["*"]
+        missing = [key for key in keys if key not in own]
+        if missing:
+            fail(("%s: env_keys = %s leaves out %s, which the env_keys of its dependency %s hold: " +
+                  "that dependency would read them unset. Add them to the env_keys of %s, " +
+                  "or narrow the env_keys of %s.") %
+                 (ctx.label, json.encode(own), json.encode(missing), dep.label, ctx.label, dep.label))
+    return DartEnvKeysInfo(keys = sorted(own))
 
 def merge_env_keys(own_keys, dep_key_lists = []):
     """Returns the sorted union of `own_keys` and each list in `dep_key_lists`, or `["*"]` if any holds `"*"`.

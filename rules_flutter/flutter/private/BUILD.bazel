@@ -1482,6 +1482,7 @@ bzl_library(
         "//flutter:providers",
         "@rules_dart//dart:providers",
         "@rules_dart//dart:utils",
+        "@rules_dart//dart/internal:utils",
     ],
 )
 

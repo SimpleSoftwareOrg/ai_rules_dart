@@ -1,4 +1,4 @@
-load("//flutter:defs.bzl", "flutter_library")
+load("//flutter:defs.bzl", "flutter_library", "flutter_plugin")
 load("//flutter/tests:defines_config_test.bzl", "kernel_probe")
 
 package(default_visibility = ["//flutter/tests:__pkg__"])
@@ -19,6 +19,26 @@ kernel_probe(
     ],
     tags = ["manual"],
     deps = [":bad_lib"],
+)
+
+# `env_keys = ["A"]` over a plugin whose `env_keys` are the default `"*"`:
+# analysis fails for the library and for the plugin alike.
+flutter_library(
+    name = "a_over_any",
+    package_name = "defines_config_a_over_any",
+    srcs = ["lib/bad_lib.dart"],
+    env_keys = ["A"],
+    tags = ["manual"],
+    deps = ["//flutter/tests/defines_config_fixture:plugin"],
+)
+
+flutter_plugin(
+    name = "plugin_a_over_any",
+    package_name = "defines_config_plugin_a_over_any",
+    srcs = ["lib/bad_lib.dart"],
+    env_keys = ["A"],
+    tags = ["manual"],
+    deps = ["//flutter/tests/defines_config_fixture:plugin"],
 )
 
 exports_files(
