@@ -2923,7 +2923,7 @@ bool _sameDigest(Uint8List a, Uint8List b) {
 /// is left in the action's output directory; printed paths are mapped back
 /// to the request's project.
 Future<int?> _analyzeInSession(
-  List<String> args, {
+  List<String> rawArgs, {
   required AnalysisSessions sessions,
   required StringSink outSink,
   required StringSink errSink,
@@ -2932,14 +2932,26 @@ Future<int?> _analyzeInSession(
 }) async {
   final Map<String, Uint8List> digests = cache.inputDigests;
   if (digests.isEmpty || digests.values.any((d) => d.isEmpty)) return null;
+  final ({List<String> args, List<String> gen}) taken;
+  try {
+    taken = takeLayoutGen(rawArgs);
+  } on FormatException {
+    return null;
+  }
+  final List<String> args = taken.args;
   final int layoutAt = args.indexOf(layoutFlag);
   final int projectAt = args.indexOf('--project');
   if (layoutAt < 0 || layoutAt + 1 >= args.length) return null;
   if (projectAt < 0 || projectAt + 1 >= args.length) return null;
   final String manifestText;
   try {
-    manifestText = File(args[layoutAt + 1]).readAsStringSync();
+    manifestText = resolveLayoutGen(
+      File(args[layoutAt + 1]).readAsStringSync(),
+      taken.gen,
+    );
   } on FileSystemException {
+    return null;
+  } on FormatException {
     return null;
   }
   if (countManifestOwnDartFiles(manifestText) < sessions.minFiles) return null;

@@ -110,6 +110,7 @@ load(
     "unbacked_embedder_in_closure",
 )
 load("//dart/private:format_mode.bzl", _resolve_format_mode = "resolve_format_mode")
+load("//dart/private:prebuilt_tools.bzl", "PREBUILT_TOOL_ABI", "PrebuiltToolAbiInfo")
 load("//dart/private:project_layout.bzl", "add_layout_args", "layout_directory", "project_layout")
 load("//dart/private:source_set.bzl", "COPY_TO_DIRECTORY_TOOLCHAINS")
 
@@ -137,6 +138,7 @@ NO_FORMAT_TAG = "no-dart-format"
 FORMAT_EXECUTION_REQUIREMENTS = {
     "supports-workers": "1",
     "requires-worker-protocol": "proto",
+    "supports-path-mapping": "1",
 }
 
 DartAnalysisConfigInfo = provider(
@@ -393,7 +395,7 @@ def _analyze(ctx, name, layout, sdk_inputs, own_paths, baseline, ignore_plugins 
     args.add_all(own_paths, format_each = "src/%s", before_each = "--source")
     ctx.actions.run(
         executable = dart_sdk_info.dart,
-        arguments = [ctx.executable._analyze_tool.path, args],
+        arguments = [_file_args(ctx, ctx.executable._analyze_tool), args],
         inputs = depset(
             direct = [ctx.executable._analyze_tool] + ([baseline] if baseline != None else []),
             transitive = [staged.inputs, sdk_inputs],
@@ -406,9 +408,16 @@ def _analyze(ctx, name, layout, sdk_inputs, own_paths, baseline, ignore_plugins 
         mnemonic = "DartAnalyze",
         progress_message = "Analyzing Dart sources of %{label}",
         env = writable_home_env(dart_sdk_info.dart, stamp),
+        execution_requirements = {"supports-path-mapping": "1"},
         toolchain = _TOOLCHAIN,
     )
     return stamp
+
+def _file_args(ctx, f):
+    """`f`'s path as an `Args` of the `File`, which path mapping maps (a `.path` string it does not)."""
+    args = ctx.actions.args()
+    args.add(f)
+    return args
 
 def _embedder_sdk_summary(ctx):
     """Returns the single embedder SDK summary in `ctx`'s closure, or None."""
@@ -774,9 +783,13 @@ def _analyze_summary_or_source(ctx, info, srcs, opts, get_staged, get_sdk_inputs
     fatal_plugins = getattr(opts.config, "fatal_plugins", False)
     fatal_infos = getattr(opts.config, "fatal_infos", True)
     fatal_warnings = getattr(opts.config, "fatal_warnings", True)
+    supports_layout_gen = (
+        PrebuiltToolAbiInfo not in ctx.attr._summary_tool or
+        ctx.attr._summary_tool[PrebuiltToolAbiInfo].abi >= PREBUILT_TOOL_ABI["analyzer_summary"]
+    )
     if not summary_mode:
-        staged = get_staged()
         if fallback_summary_ready(info, opts.sdk_version, embedder_sdk):
+            staged = get_staged(relative_gen = supports_layout_gen)
             return depset([analyze_summaries(
                 ctx,
                 srcs.name,
@@ -791,6 +804,7 @@ def _analyze_summary_or_source(ctx, info, srcs, opts, get_staged, get_sdk_inputs
                 fatal_infos = fatal_infos,
                 fatal_warnings = fatal_warnings,
             )]), False
+        staged = get_staged()
         return depset([_analyze(
             ctx,
             srcs.name,
@@ -824,6 +838,7 @@ def _analyze_summary_or_source(ctx, info, srcs, opts, get_staged, get_sdk_inputs
         srcs.name + ".summary",
         opts.sdk_version,
         all_packages_named = True,
+        relative_gen = supports_layout_gen,
     )
     return depset([analyze_summaries(
         ctx,
@@ -892,13 +907,13 @@ def _analyze_fix_outputs(ctx, name, layout, own_paths, sdk_inputs, dart_sdk_info
     fix_args = ctx.actions.args()
     fix_args.add("--dart", dart_sdk_info.dart)
     add_layout_args(fix_args, staged)
-    fix_args.add("--scratch", scratch.path)
-    fix_args.add("--fixes", fixes.path)
+    fix_args.add_all([scratch], before_each = "--scratch", expand_directories = False)
+    fix_args.add_all([fixes], before_each = "--fixes", expand_directories = False)
     fix_args.add("--manifest", manifest)
     fix_args.add("--eligible", eligible)
     ctx.actions.run(
         executable = dart_sdk_info.dart,
-        arguments = [ctx.executable._fix_tool.path, fix_args],
+        arguments = [_file_args(ctx, ctx.executable._fix_tool), fix_args],
         inputs = depset(direct = [ctx.executable._fix_tool, eligible], transitive = [staged.inputs, sdk_inputs]),
         tools = depset(
             direct = [ctx.executable._fix_tool, dart_sdk_info.dart],
@@ -908,11 +923,12 @@ def _analyze_fix_outputs(ctx, name, layout, own_paths, sdk_inputs, dart_sdk_info
         mnemonic = "DartFix",
         progress_message = "Computing Dart fixes for %{label}",
         env = writable_home_env(dart_sdk_info.dart, manifest),
+        execution_requirements = {"supports-path-mapping": "1"},
         toolchain = _TOOLCHAIN,
     )
     return fixes, manifest
 
-def _analyze_stage_all(ctx, info, entry, own, generated, name, sdk_version, config):
+def _analyze_stage_all(ctx, info, entry, own, generated, name, sdk_version, config, relative_gen = True):
     """The full-closure project layout: everything the target resolves against.
 
     Read by the fix action, and by the analyze action when it does not read
@@ -928,6 +944,7 @@ def _analyze_stage_all(ctx, info, entry, own, generated, name, sdk_version, conf
         name,
         sdk_version,
         all_packages_named = False,
+        relative_gen = relative_gen,
     )
 
 def _analyze_own_files(target, entry, package_srcs):
@@ -1013,9 +1030,9 @@ def _dart_analyze_aspect_impl(target, ctx):
     staged_cache = []
     sdk_inputs_cache = []
 
-    def _get_staged():
+    def _get_staged(relative_gen = True):
         if not staged_cache:
-            staged_cache.append(_analyze_stage_all(ctx, info, entry, own, generated, name, sdk_version, config))
+            staged_cache.append(_analyze_stage_all(ctx, info, entry, own, generated, name, sdk_version, config, relative_gen = relative_gen))
         return staged_cache[0]
 
     def _get_sdk_inputs():

@@ -27,7 +27,26 @@ def _pkg_record(pkg):
         getattr(pkg, "version", "") or "",
     )
 
+def _layout_path(f):
+    # A generated file by its path below its configuration's output root, so
+    # the manifest is the same in every configuration (`-c` mode, test
+    # transition): a FileWrite's content is not path-mapped. The action that
+    # reads the manifest passes the paths themselves, `--layout-gen`, in the
+    # same order (`add_layout_args`).
+    return f.path if f.is_source else "=" + f.path[len(f.root.path) + 1:]
+
+def _gen_path(f):
+    return None if f.is_source else f.path
+
 def _file_record(f):
+    return "file\t%s\t%s\t%s\t%s" % (
+        _layout_path(f),
+        f.short_path,
+        f.owner.workspace_root if f.owner != None else "",
+        "1" if f.is_directory else "0",
+    )
+
+def _raw_file_record(f):
     return "file\t%s\t%s\t%s\t%s" % (
         f.path,
         f.short_path,
@@ -38,6 +57,15 @@ def _file_record(f):
 def _staged_file_record(entry):
     f = entry.file
     return "file\t%s\t%s\t%s\t%s" % (
+        _layout_path(f),
+        entry.short_path,
+        f.owner.workspace_root if f.owner != None else "",
+        "1" if f.is_directory else "0",
+    )
+
+def _raw_staged_file_record(entry):
+    f = entry.file
+    return "file\t%s\t%s\t%s\t%s" % (
         f.path,
         entry.short_path,
         f.owner.workspace_root if f.owner != None else "",
@@ -45,9 +73,15 @@ def _staged_file_record(entry):
     )
 
 def _own_record(f):
+    return "own\t%s\t%s" % (_layout_path(f), f.short_path)
+
+def _raw_own_record(f):
     return "own\t%s\t%s" % (f.path, f.short_path)
 
 def _staged_options_record(entry):
+    return "options\t%s\t%s" % (_layout_path(entry.file), entry.short_path)
+
+def _raw_staged_options_record(entry):
     return "options\t%s\t%s" % (entry.file.path, entry.short_path)
 
 def ancestor_dirs(paths):
@@ -109,7 +143,7 @@ def _governing_options_entries(config, own, format_options):
         ))
     return entries
 
-def project_layout(ctx, config, packages, files, own, name, sdk_version, all_packages_named, format_options = False):
+def project_layout(ctx, config, packages, files, own, name, sdk_version, all_packages_named, format_options = False, relative_gen = True):
     """Writes the manifest of a project holding the governing options files `config` lists.
 
     The counterpart of `stage_config_project(..., copy_external = False)`:
@@ -132,10 +166,12 @@ def project_layout(ctx, config, packages, files, own, name, sdk_version, all_pac
       format_options: When True and `config.format_options_files` is set, stage
         each governing options file's formatter stand-in at the original
         workspace `short_path`.
+      relative_gen: Whether generated files are written as `=<root-relative>`
+        and passed via `--layout-gen` so `.layout` stays config-independent.
 
     Returns:
-      `struct(name, manifest, inputs)`: `inputs` is a depset of the manifest
-      and every file it stages.
+      `struct(name, manifest, inputs, groups)`: `inputs` is a depset of the
+      manifest and every file it stages.
     """
     args = ctx.actions.args()
     args.set_param_file_format("multiline")
@@ -152,16 +188,21 @@ def project_layout(ctx, config, packages, files, own, name, sdk_version, all_pac
     args.add_all(config.packages, map_each = _pkg_record)
     options_entries = _governing_options_entries(config, own, format_options)
     staged = files + [config.files]
+    file_rec = _file_record if relative_gen else _raw_file_record
+    staged_file_rec = _staged_file_record if relative_gen else _raw_staged_file_record
+    own_rec = _own_record if relative_gen else _raw_own_record
+    options_rec = _staged_options_record if relative_gen else _raw_staged_options_record
     for group in staged:
-        args.add_all(group, map_each = _file_record, expand_directories = False)
-    args.add_all(options_entries, map_each = _staged_file_record)
-    args.add_all(own, map_each = _own_record, expand_directories = False)
-    args.add_all(options_entries, map_each = _staged_options_record)
+        args.add_all(group, map_each = file_rec, expand_directories = False)
+    args.add_all(options_entries, map_each = staged_file_rec)
+    args.add_all(own, map_each = own_rec, expand_directories = False)
+    args.add_all(options_entries, map_each = options_rec)
 
     manifest = ctx.actions.declare_file(name + ".layout")
     ctx.actions.write(output = manifest, content = args)
 
-    direct = [manifest] + [e.file for e in options_entries]
+    options_files = [e.file for e in options_entries]
+    direct = [manifest] + options_files
     transitive = []
     for group in staged:
         if type(group) == "depset":
@@ -172,6 +213,8 @@ def project_layout(ctx, config, packages, files, own, name, sdk_version, all_pac
         name = name,
         manifest = manifest,
         inputs = depset(direct = direct, transitive = transitive),
+        # The groups in the manifest's order, for `--layout-gen`.
+        groups = (staged + [options_files, own, options_files]) if relative_gen else [],
     )
 
 def layout_directory(ctx, layout, action_name):
@@ -186,24 +229,34 @@ def layout_directory(ctx, layout, action_name):
       action_name: Distinguishes this action's directory from the others'.
 
     Returns:
-      `struct(dir, proj_path, inputs, manifest)`: the declared directory, the
-      project path to pass as `--project`, and the layout's inputs and manifest.
+      `struct(dir, proj_path, proj_name, inputs, manifest, groups)`: the
+      declared directory, the project path to pass as `--project` and its
+      basename, and the layout's inputs, manifest, and `--layout-gen` groups.
     """
     d = ctx.actions.declare_directory("%s.%s.stage" % (layout.name, action_name))
     return struct(
         dir = d,
         proj_path = "%s/%s.proj" % (d.path, layout.name),
+        proj_name = layout.name + ".proj",
         inputs = layout.inputs,
         manifest = layout.manifest,
+        groups = getattr(layout, "groups", ()),
     )
 
 def add_layout_args(args, staged):
-    """Adds `--layout` and `--project` for a `layout_directory` to `args`.
+    """Adds `--layout`, `--layout-gen` and `--project` for a `layout_directory` to `args`.
 
     Args:
       args: The `Args` of the action that reads the staged project.
-      staged: The struct `layout_directory` returned: its `manifest` File and
-        its `proj_path`.
+      staged: The struct `layout_directory` returned: its `manifest` File,
+        `dir` File, `proj_name` and `groups`.
     """
     args.add("--layout", staged.manifest)
-    args.add("--project", staged.proj_path)
+
+    # The generated files' paths, in the manifest's order: mapped by path
+    # mapping, unlike the manifest's content (see `_layout_path`).
+    for group in staged.groups:
+        args.add_all(group, map_each = _gen_path, before_each = "--layout-gen", expand_directories = False)
+
+    # The directory as a `File`, not `proj_path`: path mapping maps a `File` only.
+    args.add_all([staged.dir], before_each = "--project", format_each = "%s/" + staged.proj_name.replace("%", "%%"), expand_directories = False)
