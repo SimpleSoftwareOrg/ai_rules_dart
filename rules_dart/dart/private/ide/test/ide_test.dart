@@ -305,7 +305,10 @@ environment:
           isEmpty,
         );
         state.save();
-        expect(Link('$ws/pkg/lib/a.g.dart').targetSync(), '$out/a.g.dart');
+        expect(
+          _slashes(Link('$ws/pkg/lib/a.g.dart').targetSync()),
+          _slashes('$out/a.g.dart'),
+        );
         expect(
           linkGeneratedSources(
             workspace: ws,
@@ -698,8 +701,8 @@ environment:
         isTrue,
       );
       expect(
-        Link('$ws/pkg_b/lib/b.g.dart').targetSync(),
-        '$execRoot/$bin/pkg_b/lib/b.g.dart',
+        _slashes(Link('$ws/pkg_b/lib/b.g.dart').targetSync()),
+        _slashes('$execRoot/$bin/pkg_b/lib/b.g.dart'),
       );
       expect(
         applyIdeOutputs(
@@ -794,8 +797,8 @@ environment:
         contains('lib/app.g.dart'),
       );
       expect(
-        Link('$ws/lib/app.g.dart').targetSync(),
-        '$execRoot/$bin/lib/app.g.dart',
+        _slashes(Link('$ws/lib/app.g.dart').targetSync()),
+        _slashes('$execRoot/$bin/lib/app.g.dart'),
       );
 
       final checkErr = StringBuffer();
@@ -1044,3 +1047,6 @@ exit 1
     }, skip: Platform.isWindows ? 'POSIX shell script test' : false);
   });
 }
+
+/// [path] with `/` for every separator: Windows stores a link target with `\`.
+String _slashes(String path) => path.replaceAll(r'\', '/');
