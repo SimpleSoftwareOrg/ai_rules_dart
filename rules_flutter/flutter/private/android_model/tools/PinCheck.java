@@ -134,6 +134,7 @@ final class PinCheck {
       }
       err.println("Pin again and commit the result:");
       err.println("  " + a.one("--pin"));
+      err.println("See https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_flutter/docs/android-model.md#keep-the-pin-fresh");
       return 1;
     }
     Path out = Paths.get(a.one("--out"));

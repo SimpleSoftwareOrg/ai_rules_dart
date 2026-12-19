@@ -1570,7 +1570,7 @@ flutter_android_app(name = "app_release", application = ":my_app", variant = "re
 
 The app has its stock Android project (`flutter create --platforms=android .`). `bazel run
 //:android_pin` runs the project's own Gradle wrapper once and writes `android_model.json`; check it
-in. A build takes `android.jar` and the NDK's `llvm-strip` from the Android SDK (`ANDROID_HOME`, with
+in (see [Keep the pin fresh](docs/android-model.md#keep-the-pin-fresh) for CI checks, update bots, and stale-pin rules). A build takes `android.jar` and the NDK's `llvm-strip` from the Android SDK (`ANDROID_HOME`, with
 `--repo_env`) and everything else by the hashes in the pin. Without the SDK, or without a package the
 pin names, the package still loads and its other targets build; the Android targets fail when they
 are built, saying what to set or which `sdkmanager` command installs what is missing (see

@@ -39,6 +39,7 @@ pin was computed from fails and names them and the command:
   url_launcher_android 6.3.36 (the pin has 6.3.35)
 Pin again and commit the result:
   bazel run //:android_pin
+See https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_flutter/docs/android-model.md#keep-the-pin-fresh
 ```
 
 The files the pin records (`inputs`, each with its sha256; paths relative to the app):
@@ -213,6 +214,194 @@ register_toolchains("@androidndk//:all")
   fetch it, the web and iOS ones too. For a workspace that also builds on machines without the
   Android SDK, register the NDK's toolchains for Android builds only, in `.bazelrc`
   (`build:android --extra_toolchains=@androidndk//:all`), and build Android with `--config=android`.
+
+## Keep the pin fresh
+
+When an update bot or contributor changes an Android-side plugin in
+`pubspec.lock` or modifies the Gradle build, `android_model.json` becomes stale
+and builds stop until someone pins again (`bazel run //:android_pin`). Example
+workflow checked in alongside an Android example app:
+[`e2e/android_example/.github/workflows/refresh-android-pin.yml`](../e2e/android_example/.github/workflows/refresh-android-pin.yml).
+
+### GitHub Actions: check human PRs and refresh bot PRs
+
+Run `--check` whenever `android/**` or `pubspec.lock` changes on a human pull
+request (`bazel run //:android_pin -- --check`), and run `flutter pub get`
+followed by `bazel run //:android_pin` on `dependabot[bot]` or `renovate[bot]`
+pull requests, pushing `android_model.json` back to the bot branch when it
+changed:
+
+```yaml
+name: Android pin freshness
+
+on:
+  pull_request:
+    paths:
+      - "android/**"
+      - "pubspec.lock"
+
+jobs:
+  check-android-pin:
+    if: github.actor != 'dependabot[bot]' && github.actor != 'renovate[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v3
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.1"
+          channel: stable
+      - name: Resolve pub packages and local.properties
+        run: flutter pub get
+      - name: Check android_model.json
+        run: bazel run //:android_pin -- --check
+
+  refresh-android-pin:
+    if: >-
+      (github.actor == 'dependabot[bot]' || github.actor == 'renovate[bot]') &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref }}
+          token: ${{ secrets.BOT_PIN_TOKEN || github.token }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v3
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.1"
+          channel: stable
+      - name: Resolve pub packages and local.properties
+        run: flutter pub get
+      - name: Refresh android_model.json
+        run: bazel run //:android_pin
+      - name: Commit updated android_model.json
+        run: |
+          if [ -n "$(git status --porcelain android_model.json)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add android_model.json
+            git commit -m "chore: update android_model.json"
+            git push
+          fi
+```
+
+Keep `flutter-version` aligned with `flutter.toolchain` in `MODULE.bazel`, and
+use JDK 17 or 21 for Gradle (older Gradle versions such as 8.14.4 fail under
+JDK 25). When downstream CI steps also build Android targets in the same job,
+forward `ANDROID_HOME` (and `ANDROID_NDK_HOME` if using `rules_android_ndk`) via
+`--repo_env`. See [`rules_dart`'s Update bots guide](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_dart/docs/pub.md#update-bots)
+for refreshing `MODULE.bazel.lock` in the same bot pull request.
+
+**Why pushed commits need a separate token to re-run CI.** A commit pushed with
+GitHub's default `GITHUB_TOKEN` does not start new `on: pull_request` workflows
+(to prevent recursive runs). Passing a fine-grained PAT or GitHub App token
+(`secrets.BOT_PIN_TOKEN` with `contents: write` on the repository) to
+`actions/checkout` makes the pin commit trigger CI checks normally; if you keep
+only the default `GITHUB_TOKEN`, run tests after `bazel run //:android_pin` in
+the same workflow or close and reopen the pull request to start CI.
+
+> **Security.** Refreshing the pin executes the Gradle build logic and plugins
+> of newly bumped dependency versions. Keep the pin-refresh workflow isolated:
+> give it no release signing keystores, keystore passwords, or Play Store / App
+> Store upload tokens, restrict it to same-repository pull requests (`head.repo`),
+> and grant its token only permission to push to the bot's branch.
+
+### Self-hosted Renovate (`postUpgradeTasks`)
+
+A self-hosted Renovate runner whose container provides Flutter, JDK 21, the
+Android SDK (`ANDROID_HOME`), and Bazel can refresh `android_model.json` before
+opening the pull request using `postUpgradeTasks` (this works only with a
+**self-hosted Renovate**; Renovate Cloud does not allow custom host commands):
+
+```json5
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  extends: ["config:recommended"],
+  postUpgradeTasks: {
+    commands: ["flutter pub get", "bazel run //:android_pin"],
+    fileFilters: ["android_model.json"],
+    executionMode: "branch",
+  },
+}
+```
+
+### `.gitattributes` and merge conflicts
+
+Mark `android_model.json` as generated in `.gitattributes` so pull request diffs
+collapse it by default:
+
+```gitattributes
+android_model.json linguist-generated
+```
+
+If two branches create a merge conflict in `android_model.json`, never resolve
+the JSON by hand: take either side (`git checkout --ours android_model.json` or
+`--theirs`) and run `flutter pub get && bazel run //:android_pin`.
+
+### Files that make a pin stale
+
+A build stops with `<model> is stale` and `bazel run //:android_pin -- --check`
+fails whenever any of these tracked inputs differ from what the pin recorded:
+
+- **Settings and wrapper:** `android/settings.gradle` or
+  `android/settings.gradle.kts`, and
+  `android/gradle/wrapper/gradle-wrapper.properties`.
+- **Version catalogs:** every `android/gradle/*.toml` file and any local catalog
+  file or `FileCollection` imported via
+  `versionCatalogs { create("...") { from(files("...")) } }` in settings.
+- **Gradle build files and properties:** every project's `build.gradle` or
+  `build.gradle.kts` and `gradle.properties` (root `android/` and every
+  subproject), plus every `*.gradle`, `*.gradle.kts`, and `*.pro` file alongside
+  each Android project's build file.
+- **Build logic and included builds:** all non-hidden files and directory file
+  listings (`input_dirs`, catching added or removed files) under
+  `android/buildSrc/` and local `includeBuild` directories inside the app folder,
+  skipping `.gradle/`, `.idea/`, `.kotlin/`, `build/`, `bin/`, and `out/`.
+- **Applied scripts:** every local Gradle script applied with `apply from:`.
+- **Shared workspace build logic:** any of the build-logic files, `buildSrc/` /
+  included builds, catalogs, or applied scripts above located above the app
+  folder inside the Bazel workspace (`workspace_inputs` and
+  `workspace_input_dirs`).
+- **Per-variant Firebase configuration:** every `google-services.json` path
+  checked by the google-services plugin for any pinned variant
+  (`android/app/google-services.json`, `android/app/src/<flavor>/`,
+  `src/<buildType>/`, `src/<flavor><BuildType>/`, ...), whether modified,
+  removed, or newly added (`(added)`).
+- **Android-side pub plugins:** any plugin with an Android side in
+  `pubspec.lock` (from `.flutter-plugins-dependencies` and
+  `.dart_tool/package_graph.json`, excluding SDK packages such as
+  `integration_test`) that is added, removed, or moved to another version.
+  Dart-only packages in `pubspec.lock` can change without re-pinning.
+
+By design, `android_pin` does **not** record files outside the Bazel workspace,
+scripts applied from URLs, `~/.gradle/gradle.properties`, published catalogs
+(`from("group:name:version")`), Flutter SDK's included Gradle plugin, pub-cache
+plugin projects, or extra `flutter_android_pin(init_scripts = [...])` scripts
+(re-pin manually when one of those changes).
+
+### Apple and Swift package pins
+
+iOS apps keep separate pins for CocoaPods and Swift Package Manager:
+
+- **CocoaPods (`apple_model`):** `bazel run //:apple_pin` (`-- --check` to
+  verify) — see [apple-model.md](apple-model.md) and
+  [ios-pods-from-model.md](ios-pods-from-model.md).
+- **Swift Package Manager (`swiftpm_model`):** `bazel run //:swiftpm_pin`
+  (`-- --check` to verify) — see
+  [iOS plugins with Swift Package Manager](swiftpm-user-guide.md).
 
 ## What is built
 

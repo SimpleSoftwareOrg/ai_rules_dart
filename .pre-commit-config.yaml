@@ -369,6 +369,12 @@ repos:
         language: system
         files: ^rules_flutter/(docs/android-model\.md|flutter/private/android_model/(tools/model\.init\.gradle|testing/gradle_plugins_doc_test\.sh))$
         pass_filenames: false
+      - id: android-pin-workflow-doc-test
+        name: android model Keep the pin fresh workflow (docs against e2e workflow)
+        entry: bash rules_flutter/flutter/private/android_model/testing/android_pin_workflow_doc_test.sh
+        language: system
+        files: ^rules_flutter/(docs/android-model\.md|e2e/android_example/\.github/workflows/refresh-android-pin\.yml|flutter/private/android_model/testing/android_pin_workflow_doc_test\.sh)$
+        pass_filenames: false
       - id: upgrade-entry-test
         name: an upgrade entry for each breaking commit tests
         entry: bash .github/upgrade_entry_test.sh
