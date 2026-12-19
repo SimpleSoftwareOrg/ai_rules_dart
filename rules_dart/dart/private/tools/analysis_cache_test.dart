@@ -1465,6 +1465,393 @@ void main() {
         }
       });
 
+      test('requestSalt line cache matches naive salt across digests, uncached paths, special chars, and cap rollover', () {
+        clearSummaryLineCacheForTesting();
+        addTearDown(clearSummaryLineCacheForTesting);
+
+        String hexOf(Uint8List bytes) =>
+            [for (final b in bytes) b.toRadixString(16).padLeft(2, '0')].join();
+
+        String naiveSalt({
+          required String sdkPath,
+          required String sdkSummaryPath,
+          required List<String> summaryPaths,
+          required String packageConfigPath,
+          required Map<String, Uint8List> inputDigests,
+          bool summaryDigests = true,
+        }) {
+          String saltPath(String rawPath) {
+            final String norm = p.normalize(p.absolute(rawPath));
+            final List<String> parts = p.split(norm);
+            for (var i = 0; i < parts.length; i++) {
+              if (parts[i] == 'execroot' && i + 1 < parts.length) {
+                return p.posix.joinAll(parts.sublist(i + 1));
+              }
+            }
+            return norm;
+          }
+
+          final sorted = <({String key, String abs})>[
+            for (final String raw in summaryPaths)
+              (key: saltPath(raw), abs: p.normalize(p.absolute(raw))),
+          ]..sort((a, b) => a.key.compareTo(b.key));
+          final lines = <String>[
+            'rules_dart-analysis-cache-3',
+            'sdk\t${saltPath(sdkPath)}',
+            'sdk-summary\t${inputDigest(sdkSummaryPath, inputDigests)}',
+            for (final s in sorted)
+              if (summaryDigests)
+                'summary\t${s.key}\t${inputDigest(s.abs, inputDigests)}'
+              else
+                'summary\t${s.key}',
+          ];
+          final config = File(packageConfigPath);
+          lines.add(
+            'packages\t${config.existsSync() ? sha256.convert(config.readAsBytesSync()) : 'missing'}',
+          );
+          return sha256.convert(utf8.encode(lines.join('\n'))).toString();
+        }
+
+        final saltDir = Directory(p.join(tmp.path, 'salt_line_cache'))
+          ..createSync(recursive: true);
+        final String sdkPath = p.join(saltDir.path, 'dart-sdk');
+        final String sdkSumPath = p.join(saltDir.path, 'sdk.sum');
+        final pkgConfig = File(p.join(saltDir.path, 'pkg_config.json'))
+          ..writeAsStringSync('{"configVersion":2,"packages":[]}');
+        final uncachedFile = File(p.join(saltDir.path, 'uncached.sum'))
+          ..writeAsStringSync('v1');
+        final specialFile = File(p.join(saltDir.path, 'sp ace_ümlaut_日本語.sum'))
+          ..writeAsStringSync('special');
+        final String workerRelSummary = p.join(
+          saltDir.path,
+          'execroot',
+          '_main',
+          'bazel-out',
+          'k8-fastbuild',
+          'bin',
+          'dep.sum',
+        );
+
+        final sdkSumDigest = Uint8List.fromList([1, 2, 3, 4]);
+        final d1 = Uint8List.fromList([10, 11, 12, 13]);
+        final d2 = Uint8List.fromList([20, 21, 22, 23]);
+        final summaries = <String>[
+          specialFile.path,
+          uncachedFile.path,
+          workerRelSummary,
+          specialFile.path, // duplicate argument preserves multiset count
+        ];
+        final digests = <String, Uint8List>{
+          p.normalize(p.absolute(sdkSumPath)): sdkSumDigest,
+          p.normalize(p.absolute(specialFile.path)): d1,
+          p.normalize(p.absolute(workerRelSummary)): d2,
+        };
+
+        // Cold fill + warm repeat. Only the 2 paths with non-empty digests cache.
+        final String expected1 = naiveSalt(
+          sdkPath: sdkPath,
+          sdkSummaryPath: sdkSumPath,
+          summaryPaths: summaries,
+          packageConfigPath: pkgConfig.path,
+          inputDigests: digests,
+        );
+        expect(
+          requestSalt(
+            sdkPath: sdkPath,
+            sdkSummaryPath: sdkSumPath,
+            summaryPaths: summaries,
+            packageConfigPath: pkgConfig.path,
+            inputDigests: digests,
+          ),
+          expected1,
+        );
+        expect(summaryLineCacheLengthForTesting, 2);
+        expect(
+          requestSalt(
+            sdkPath: sdkPath,
+            sdkSummaryPath: sdkSumPath,
+            summaryPaths: summaries,
+            packageConfigPath: pkgConfig.path,
+            inputDigests: digests,
+          ),
+          expected1,
+        );
+        expect(summaryLineCacheLengthForTesting, 2);
+
+        // Uncached path changes on disk without an inputDigest -> salt changes.
+        uncachedFile.writeAsStringSync('v2');
+        expect(
+          requestSalt(
+            sdkPath: sdkPath,
+            sdkSummaryPath: sdkSumPath,
+            summaryPaths: summaries,
+            packageConfigPath: pkgConfig.path,
+            inputDigests: digests,
+          ),
+          naiveSalt(
+            sdkPath: sdkPath,
+            sdkSummaryPath: sdkSumPath,
+            summaryPaths: summaries,
+            packageConfigPath: pkgConfig.path,
+            inputDigests: digests,
+          ),
+        );
+
+        // Digest change invalidates only that path's cached line.
+        digests[p.normalize(p.absolute(specialFile.path))] = Uint8List.fromList(
+          [99, 98, 97, 96],
+        );
+        expect(
+          requestSalt(
+            sdkPath: sdkPath,
+            sdkSummaryPath: sdkSumPath,
+            summaryPaths: summaries,
+            packageConfigPath: pkgConfig.path,
+            inputDigests: digests,
+          ),
+          naiveSalt(
+            sdkPath: sdkPath,
+            sdkSummaryPath: sdkSumPath,
+            summaryPaths: summaries,
+            packageConfigPath: pkgConfig.path,
+            inputDigests: digests,
+          ),
+        );
+        expect(summaryLineCacheLengthForTesting, 2);
+
+        // Removing a Bazel digest drops the stale cache entry instead of reusing it.
+        digests.remove(p.normalize(p.absolute(workerRelSummary)));
+        expect(
+          requestSalt(
+            sdkPath: sdkPath,
+            sdkSummaryPath: sdkSumPath,
+            summaryPaths: summaries,
+            packageConfigPath: pkgConfig.path,
+            inputDigests: digests,
+          ),
+          naiveSalt(
+            sdkPath: sdkPath,
+            sdkSummaryPath: sdkSumPath,
+            summaryPaths: summaries,
+            packageConfigPath: pkgConfig.path,
+            inputDigests: digests,
+          ),
+        );
+        expect(summaryLineCacheLengthForTesting, 1);
+
+        // summaryDigests: false matches naive output as well.
+        expect(
+          requestSalt(
+            sdkPath: sdkPath,
+            sdkSummaryPath: sdkSumPath,
+            summaryPaths: summaries,
+            packageConfigPath: pkgConfig.path,
+            inputDigests: digests,
+            summaryDigests: false,
+          ),
+          naiveSalt(
+            sdkPath: sdkPath,
+            sdkSummaryPath: sdkSumPath,
+            summaryPaths: summaries,
+            packageConfigPath: pkgConfig.path,
+            inputDigests: digests,
+            summaryDigests: false,
+          ),
+        );
+
+        // Rollover past 200,000 cached lines clears cleanly and preserves hash.
+        clearSummaryLineCacheForTesting();
+        final fixedDigest = Uint8List.fromList([7, 7, 7, 7]);
+        for (var batch = 0; batch < 100; batch++) {
+          final batchPaths = <String>[];
+          final batchDigests = <String, Uint8List>{
+            p.normalize(p.absolute(sdkSumPath)): sdkSumDigest,
+          };
+          for (var i = 0; i < 2000; i++) {
+            final String path = p.join(saltDir.path, 'cap_${batch}_$i.sum');
+            batchPaths.add(path);
+            batchDigests[p.normalize(path)] = fixedDigest;
+          }
+          requestSalt(
+            sdkPath: sdkPath,
+            sdkSummaryPath: sdkSumPath,
+            summaryPaths: batchPaths,
+            packageConfigPath: pkgConfig.path,
+            inputDigests: batchDigests,
+          );
+        }
+        expect(summaryLineCacheLengthForTesting, 200000);
+        final String overflowPath = p.join(saltDir.path, 'overflow.sum');
+        final overflowDigests = <String, Uint8List>{
+          p.normalize(p.absolute(sdkSumPath)): sdkSumDigest,
+          p.normalize(overflowPath): fixedDigest,
+        };
+        expect(
+          requestSalt(
+            sdkPath: sdkPath,
+            sdkSummaryPath: sdkSumPath,
+            summaryPaths: [overflowPath],
+            packageConfigPath: pkgConfig.path,
+            inputDigests: overflowDigests,
+          ),
+          naiveSalt(
+            sdkPath: sdkPath,
+            sdkSummaryPath: sdkSumPath,
+            summaryPaths: [overflowPath],
+            packageConfigPath: pkgConfig.path,
+            inputDigests: overflowDigests,
+          ),
+        );
+        expect(summaryLineCacheLengthForTesting, 1);
+        expect(hexOf(fixedDigest), '07070707');
+      });
+
+      test('summaryIdentityKey line cache matches naive identity across digests, special chars, and cap rollover', () {
+        clearIdentityLineCacheForTesting();
+        addTearDown(clearIdentityLineCacheForTesting);
+
+        String hexOf(Uint8List bytes) =>
+            [for (final b in bytes) b.toRadixString(16).padLeft(2, '0')].join();
+
+        String naiveIdentity(
+          String cwd,
+          List<String> rawArgs,
+          Set<String> sources,
+          Map<String, Uint8List> digests,
+        ) {
+          final List<String> others = [
+            for (final MapEntry<String, Uint8List> e in digests.entries)
+              if (!sources.contains(e.key)) '${e.key}\t${hexOf(e.value)}',
+          ]..sort();
+          return sha256
+              .convert(
+                utf8.encode([cwd, ...rawArgs, '', ...others].join('\u0000')),
+              )
+              .toString();
+        }
+
+        final idDir = Directory(p.join(tmp.path, 'identity_line_cache'))
+          ..createSync(recursive: true);
+        final String cwd = Directory.current.path;
+        final String ownSrc = p.join(idDir.path, 'own.dart');
+        final String depSrc = p.join(idDir.path, 'dep.dart');
+        final String prefixPath = p.join(idDir.path, 'lib_ümlaut');
+        final String deeperPath = p.join(
+          idDir.path,
+          'lib_ümlaut',
+          'nested 日本語.sum',
+        );
+        final String spacePath = p.join(idDir.path, 'with space.sum');
+        final rawArgs = <String>[
+          'summarize',
+          '--stage-from',
+          ownSrc,
+          '--dep-from',
+          depSrc,
+          '--summary',
+          deeperPath,
+          '--summary',
+          spacePath,
+        ];
+        final sources = <String>{
+          p.normalize(p.absolute(ownSrc)),
+          p.normalize(p.absolute(depSrc)),
+        };
+        final digests = <String, Uint8List>{
+          p.normalize(p.absolute(ownSrc)): Uint8List.fromList([1, 2, 3]),
+          p.normalize(p.absolute(depSrc)): Uint8List.fromList([4, 5, 6]),
+          p.normalize(p.absolute(prefixPath)): Uint8List.fromList([7, 8, 9]),
+          p.normalize(p.absolute(deeperPath)): Uint8List.fromList([10, 11, 12]),
+          p.normalize(p.absolute(spacePath)): Uint8List.fromList([13, 14, 15]),
+        };
+
+        final String first = summaryIdentityKey(
+          cwd: cwd,
+          rawArgs: rawArgs,
+          sources: sources,
+          inputDigests: digests,
+        );
+        expect(first, naiveIdentity(cwd, rawArgs, sources, digests));
+        expect(identityLineCacheLengthForTesting, 3);
+
+        // Warm cache hit produces identical key.
+        expect(
+          summaryIdentityKey(
+            cwd: cwd,
+            rawArgs: rawArgs,
+            sources: sources,
+            inputDigests: digests,
+          ),
+          first,
+        );
+        expect(identityLineCacheLengthForTesting, 3);
+
+        // Changed non-source digest updates cached line and matches naive key.
+        digests[p.normalize(p.absolute(deeperPath))] = Uint8List.fromList([
+          99,
+          100,
+          101,
+        ]);
+        expect(
+          summaryIdentityKey(
+            cwd: cwd,
+            rawArgs: rawArgs,
+            sources: sources,
+            inputDigests: digests,
+          ),
+          naiveIdentity(cwd, rawArgs, sources, digests),
+        );
+
+        // Empty rawArgs boundary matches naive join as well.
+        expect(
+          summaryIdentityKey(
+            cwd: cwd,
+            rawArgs: const [],
+            sources: sources,
+            inputDigests: digests,
+          ),
+          naiveIdentity(cwd, const [], sources, digests),
+        );
+
+        // Rollover past 200,000 entries clears cleanly and preserves key.
+        clearIdentityLineCacheForTesting();
+        final fixedDigest = Uint8List.fromList([1, 3, 5, 7]);
+        final capDigests = <String, Uint8List>{
+          p.normalize(p.absolute(ownSrc)): Uint8List.fromList([1]),
+          p.normalize(p.absolute(depSrc)): Uint8List.fromList([2]),
+        };
+        for (var i = 0; i < 200000; i++) {
+          capDigests[p.join(idDir.path, 'cap_$i.sum')] = fixedDigest;
+        }
+        expect(
+          summaryIdentityKey(
+            cwd: cwd,
+            rawArgs: rawArgs,
+            sources: sources,
+            inputDigests: capDigests,
+          ),
+          naiveIdentity(cwd, rawArgs, sources, capDigests),
+        );
+        expect(identityLineCacheLengthForTesting, 200000);
+
+        final String overflowKey = p.join(idDir.path, 'overflow.sum');
+        final nextDigests = <String, Uint8List>{
+          p.normalize(p.absolute(ownSrc)): Uint8List.fromList([1]),
+          p.normalize(p.absolute(depSrc)): Uint8List.fromList([2]),
+          overflowKey: fixedDigest,
+        };
+        expect(
+          summaryIdentityKey(
+            cwd: cwd,
+            rawArgs: rawArgs,
+            sources: sources,
+            inputDigests: nextDigests,
+          ),
+          naiveIdentity(cwd, rawArgs, sources, nextDigests),
+        );
+        expect(identityLineCacheLengthForTesting, 1);
+      });
+
       test('DiskTier skips .tmp files and tolerates vanished or unwritable dirs', () async {
         // An existing regular file at the cache dir path cannot be created as a
         // directory: DiskTier disables itself cleanly instead of throwing.
