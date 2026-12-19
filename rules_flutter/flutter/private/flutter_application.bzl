@@ -19,7 +19,7 @@ load("@rules_dart//dart:providers.bzl", "DartInfo")
 load("@rules_dart//dart:utils.bzl", "collect_transitive_srcs")
 
 # buildifier: disable=bzl-visibility
-load("@rules_dart//dart/internal:utils.bzl", "DartDefinesInfo", "MODULAR_KERNEL_ATTRS", "MODULAR_KERNEL_TOOLCHAINS", "dart_link_hook_actions", "hook_target", "link_hook_runner_attr")
+load("@rules_dart//dart/internal:utils.bzl", "DartDefinesInfo", "MODULAR_KERNEL_ATTRS", "MODULAR_KERNEL_TOOLCHAINS", "dart_link_hook_actions", "has_link_hooks", "hook_target", "link_hook_runner_attr")
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
 load("//flutter/private:code_assets.bzl", "FLUTTER_CODE_ASSETS_ATTRS", "flutter_code_assets")
 load("//flutter/private:common.bzl", "COPY_TO_DIRECTORY_TOOLCHAINS", "FLUTTER_APPLICATION_ATTRS", "FLUTTER_DEPS_DOC", "PLATFORM_CONSTRAINT_ATTRS", "check_hook_errors", "collect_native_libs", "declare_flutter_assets_dir", "detect_target_platform", "flutter_build_mode", "flutter_compile_kernel", "make_kernel_inputs", "make_kernel_target", "resolve_flutter_sdk_info")
@@ -86,7 +86,8 @@ def _compile_application_kernel(
         ctx,
         flutter_sdk_info,
         target_platform,
-        assets,
+        native_assets_manifest,
+        native_assets,
         flutter_assets,
         recorded_uses,
         version_defines):
@@ -96,8 +97,8 @@ def _compile_application_kernel(
         flutter_sdk_info = flutter_sdk_info,
         target = make_kernel_target(target_platform = target_platform),
         inputs = make_kernel_inputs(
-            native_assets_manifest = assets.manifest_file,
-            native_assets = assets.native_assets,
+            native_assets_manifest = native_assets_manifest,
+            native_assets = native_assets,
             # As stock `flutter`: tracked in debug and profile, never in release.
             track_widget_creation = ctx.attr.track_widget_creation and flutter_build_mode(ctx) != "release",
             assets_dir = flutter_assets,
@@ -187,14 +188,14 @@ def _collect_application_native_libs(ctx):
         native_libs.extend(depset(transitive = transitive_native_depsets).to_list())
     return native_libs
 
-def _run_application_link_hooks(ctx, run_link_hooks, recorded_uses, transitive_data_assets):
+def _run_application_link_hooks(ctx, run_link_hooks, recorded_uses):
     """Runs Step 2b: package link hooks over the recorded uses.
 
-    Each emits the data assets declared in `link_hook_assets`, bundled below
-    beside the native assets' data assets.
+    Returns both declared data assets (`link_hook_assets`) and the link hook
+    output directories (`validation_outputs`) for bundling linked code assets.
     """
     if not run_link_hooks:
-        return transitive_data_assets, []
+        return struct(data_assets = [], link_outputs = [], validation_outputs = [])
     link = dart_link_hook_actions(
         ctx,
         runner = ctx.executable._link_hook_runner,
@@ -204,7 +205,11 @@ def _run_application_link_hooks(ctx, run_link_hooks, recorded_uses, transitive_d
         data_asset_ids = ctx.attr.link_hook_assets,
         name = ctx.label.name + "_link_hooks",
     )
-    return depset(link.assets, transitive = [transitive_data_assets]), link.validation_outputs
+    return struct(
+        data_assets = link.assets,
+        link_outputs = link.validation_outputs,
+        validation_outputs = link.validation_outputs,
+    )
 
 def _aggregate_application_plugins(ctx):
     """Aggregates the plugin channels from deps for the registrant generators.
@@ -397,9 +402,9 @@ def _application_providers(ctx, flutter_sdk_info, mode, outputs, plugins, androi
     providers.append(OutputGroupInfo(**output_groups))
     return providers
 
-def _prepare_native_assets(ctx):
+def _prepare_native_assets(ctx, extra_assets = ()):
     """The application's native-assets manifest and bundled code-asset libraries."""
-    assets = flutter_code_assets(ctx)
+    assets = flutter_code_assets(ctx, extra_assets = extra_assets)
     return struct(
         manifest_file = assets.manifest,
         native_assets = assets.any,
@@ -429,21 +434,19 @@ def _flutter_application_impl(ctx):
 
     _fail_on_hook_errors(ctx)
 
-    # The closure's code assets, so the manifest exists before the kernel
-    # compile (the frontend_server reads it via --native-assets).
-    assets = _prepare_native_assets(ctx)
+    # Link hooks and the icon tree shaker run over the uses the AOT compile
+    # records, so only a release or profile build has any: a JIT compile
+    # tree-shakes nothing and records nothing, and a debug build runs no hook
+    # and bundles no asset. When link hooks run, the final native-assets
+    # manifest includes their outputs and is prepared after Step 2b.
+    run_link_hooks = (not is_debug) and (bool(ctx.attr.link_hook_assets) or has_link_hooks(ctx.attr.deps))
+    assets = None if run_link_hooks else _prepare_native_assets(ctx)
 
     # Declared before the kernel compile, which is told whether the app has one.
     # Declaring an output is independent of registering the action that fills
     # it, so the ordering costs nothing.
     flutter_assets = declare_flutter_assets_dir(ctx)
 
-    # Link hooks and the icon tree shaker run over the uses the AOT compile
-    # records, so only a release or profile build has any: a JIT compile
-    # tree-shakes nothing and records nothing, and a debug build runs no hook
-    # and bundles no asset. On a line whose shaker reads the kernel
-    # (`icon_tree_shaker`), the icons need no recorded uses.
-    run_link_hooks = bool(ctx.attr.link_hook_assets) and not is_debug
     shake_icons = ctx.attr.tree_shake_icons and not is_debug
     shake_from_kernel = flutter_sdk_info.line.icon_tree_shaker == "const_finder"
     record_uses = run_link_hooks or (shake_icons and not shake_from_kernel)
@@ -459,7 +462,8 @@ def _flutter_application_impl(ctx):
         ctx,
         flutter_sdk_info,
         platform.target_platform,
-        assets,
+        assets.manifest_file if assets != None else None,
+        assets.native_assets if assets != None else False,
         flutter_assets,
         recorded_uses,
         version_outputs.defines,
@@ -479,15 +483,17 @@ def _flutter_application_impl(ctx):
 
     native_libs = _collect_application_native_libs(ctx)
 
-    # Step 2b: package link hooks over the recorded uses. Each emits the data
-    # assets declared in `link_hook_assets`, bundled below beside the native
-    # assets' data assets.
-    transitive_data_assets, link_hook_validation = _run_application_link_hooks(
+    # Step 2b: package link hooks over the recorded uses. Each emits linked
+    # code assets (bundled below) and any declared `link_hook_assets`.
+    link_result = _run_application_link_hooks(
         ctx,
         run_link_hooks,
         recorded_uses,
-        assets.transitive_data_assets,
     )
+    if assets == None:
+        assets = _prepare_native_assets(ctx, extra_assets = link_result.link_outputs)
+    transitive_data_assets = depset(link_result.data_assets, transitive = [assets.transitive_data_assets]) if link_result.data_assets else assets.transitive_data_assets
+    link_hook_validation = link_result.validation_outputs
 
     # Step 3: the asset bundle, written by the Flutter tool's own code from
     # the pubspec. The link hooks' data assets are bundled under

@@ -1917,7 +1917,7 @@ load("@rules_dart//dart:utils.bzl", "link_hook_runner_attr")
 link_hook_runner_attr()
 ```
 
-The private attribute a rule calling `dart_link_hook_actions` declares.
+The private attributes a rule calling `dart_link_hook_actions` declares.
 
 ### Returns
 

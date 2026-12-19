@@ -1,0 +1,55 @@
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("//flutter:defs.bzl", "flutter_library")
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__subpackages__"],
+)
+
+write_file(
+    name = "pkg_src",
+    out = "lib/pkg.dart",
+    content = ["int appleHookFixture() => 1;\n"],
+)
+
+write_file(
+    name = "build_hook_src",
+    out = "hook/build.dart",
+    content = ["void main(List<String> args) {}\n"],
+)
+
+write_file(
+    name = "link_hook_src",
+    out = "hook/link.dart",
+    content = ["void main(List<String> args) {}\n"],
+)
+
+flutter_library(
+    name = "lib",
+    package_name = "apple_link_hook_fixture",
+    srcs = [":pkg_src"],
+    build_hook = ":build_hook_src",
+    hook_network = False,
+    hook_srcs = [
+        ":build_hook_src",
+        ":link_hook_src",
+    ],
+    link_hook = ":link_hook_src",
+    tags = ["manual"],
+    visibility = ["//flutter/tests:__subpackages__"],
+)
+
+flutter_library(
+    name = "online_lib",
+    package_name = "apple_link_hook_fixture",
+    srcs = [":pkg_src"],
+    build_hook = ":build_hook_src",
+    hook_network = True,
+    hook_srcs = [
+        ":build_hook_src",
+        ":link_hook_src",
+    ],
+    link_hook = ":link_hook_src",
+    tags = ["manual"],
+    visibility = ["//flutter/tests:__subpackages__"],
+)

@@ -471,6 +471,15 @@ string_setting(
     visibility = ["//visibility:public"],
 )
 
+# Whether build hooks should route linkable assets (`linkingEnabled = True`) to
+# `hook/link.dart` (set by release/profile `flutter_application.deps` transitions).
+bool_setting(
+    name = "hook_linking",
+    build_setting_default = False,
+    tags = ["manual"],
+    visibility = ["//visibility:public"],
+)
+
 # The target's C toolchain for build hooks, or nothing (`build_hooks.bzl`).
 hook_cc_toolchain(
     name = "hook_cc_toolchain",

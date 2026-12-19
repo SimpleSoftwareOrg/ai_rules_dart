@@ -442,17 +442,20 @@ native-assets manifest names it there. Two different libraries with one file
 name fail the build, naming both packages, since the app could ship only one.
 A `flutter_test` on a Mac runs the hooks and loads their libraries too.
 
-An iOS app built for the simulator (`flutter_ios_app`) runs the build hooks
-too, on arm64 as on x64: the hook gets the simulator SDK (`iphonesimulator`,
-chosen from the C toolchain, whose target ends in `-simulator`) and its
-`SDKROOT`, and each library it built becomes a framework in the app's
-`Frameworks`, `<name>.framework/<name>` with an Info.plist and the install
-name `@rpath/<name>.framework/<name>`, named so in the native-assets manifest,
-as `flutter build ios` does. A hook that builds nothing (one for another OS)
-does not stop the build. Two libraries that would take one framework name
-(`libfoo.dylib`, `foo.dylib`) fail the build, naming both packages, and a
-static library a hook returns fails it, naming the package: an app loads only
-dynamic libraries.
+An iOS app (`flutter_ios_app`, simulator and device) runs both build hooks and
+link hooks: on the simulator (`iphonesimulator`, chosen from the C toolchain,
+whose target ends in `-simulator`) and on a device (`iphoneos`), with the
+selected SDK's `SDKROOT`. Each library a build or link hook emits becomes a
+framework in the app's `Frameworks`, `<name>.framework/<name>` with an
+Info.plist and the install name `@rpath/<name>.framework/<name>`, named so in
+the native-assets manifest, as `flutter build ios` does. A hook that builds
+nothing (one for another OS) does not stop the build. Two libraries that would
+take one framework name (`libfoo.dylib`, `foo.dylib`) fail the build, naming
+both packages, and a static library a hook returns fails it, naming the
+package: an app loads only dynamic libraries. Hooks that download (such as
+`pdfium_dart`) run offline with `block-network` by default and fail naming
+`hook_network` unless listed in `pub.from_lock(hook_network = [...])` or
+`flutter.pub(hook_network = [...])`.
 
 A hand-written `ios_application` with `flutter_ios_native_frameworks_gen`
 gets the frameworks of the hook libraries as that target's `hook_frameworks`
@@ -462,21 +465,18 @@ and sets `hook_frameworks_embedded = True` on it. Until it does, a library a
 hook built fails the build, naming the library, so the app cannot build
 without it and fail only when it loads it.
 
-Two limits remain:
+In release and profile Flutter builds (and in `dart_link_hook` targets),
+`hook/link.dart` runs with the target Apple OS, architecture, SDK, and C
+toolchain (`CodeAssetExtension` + `DataAssetsExtension`), and the app bundles
+the link hook's resulting assets alongside any assets routed `ToAppBundle()`.
 
-- **An iOS device.** Build hooks do not run for the device SDK (`iphoneos`)
-  yet. There a package's hook action fails, naming the package and saying that
-  build hooks run for the iOS simulator only.
-- **Link hooks on iOS.** An app's link hook action fails for iOS, naming the
-  package.
-
-Three packages keep the Bazel replacement that served them before, so an app
-that uses them builds for a device as it did: `sqlite3` (≥ 2.0.0,
-`//dart/ext/sqlite3`, the BCR `sqlite3` module) and `webcrypto` (0.6.1,
-`//dart/ext/webcrypto`) on macOS and iOS, and, in rules_flutter,
-`objective_c` 9.x (`ext/objective_c`) on iOS only: on macOS objective_c's own
-hook builds its library. Their spokes select the package's hook off and the
-replacement's `dart_code_asset` in (`//dart/private:apple_hook_replacements.bzl`).
+Three packages still keep their Bazel replacement until macOS parity is proven
+for all three (#527): `sqlite3` (≥ 2.0.0, `//dart/ext/sqlite3`, the BCR
+`sqlite3` module) and `webcrypto` (0.6.1, `//dart/ext/webcrypto`) on macOS
+and iOS, and, in rules_flutter, `objective_c` 9.x (`ext/objective_c`) on iOS
+only: on macOS objective_c's own hook builds its library. Their spokes select the
+package's hook off and the replacement's `dart_code_asset` in
+(`//dart/private:apple_hook_replacements.bzl`).
 
 ### Migrating from `ignore_hooks` and the curated code assets
 
