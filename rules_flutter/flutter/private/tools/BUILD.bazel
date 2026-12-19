@@ -58,6 +58,7 @@ exports_files(
         "bazel_test_protocol.dart",
         "extract_library_tags.dart",
         "ios_store_check.dart",
+        "macos_notarize.dart",
         "test_support.dart",
         "lib/macho_reader.dart",
         "lib/kernel_seed.dart",
@@ -388,6 +389,15 @@ dart_binary(
 )
 
 dart_binary(
+    name = "macos_notarize",
+    compile_mode = "exe",
+    main = "macos_notarize.dart",
+    target_compatible_with = HOST_COMPATIBLE,
+    visibility = ["//flutter:__subpackages__"],
+    deps = ["@rules_dart//dart/runfiles"],
+)
+
+dart_binary(
     name = "apple_bundle_version",
     compile_mode = "exe",
     main = "apple_bundle_version.dart",
@@ -532,6 +542,10 @@ _UNIT_TESTS = {
     "ios_simulator_boot_test": ("ios_simulator_boot.dart", []),
     "ios_store_check_test": (
         "ios_store_check.dart",
+        ["@rules_dart//dart/runfiles"],
+    ),
+    "macos_notarize_test": (
+        "macos_notarize.dart",
         ["@rules_dart//dart/runfiles"],
     ),
     "bazel_test_protocol_test": (
