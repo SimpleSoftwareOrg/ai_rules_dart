@@ -228,6 +228,7 @@ inert flutter rules_flutter/e2e/pubspec_assets/*
 inert flutter rules_flutter/e2e/repro_canary/*
 inert flutter rules_flutter/e2e/run_home/*
 inert flutter rules_flutter/e2e/stock_dev_loop/*
+inert flutter rules_flutter/e2e/version_all/*
 inert flutter rules_flutter/e2e/web_example/*
 inert flutter rules_flutter/e2e/windows_example/*
 
