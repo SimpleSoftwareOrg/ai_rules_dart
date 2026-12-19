@@ -97,7 +97,9 @@ distribution method** and replaces `--export-method`:
   with your enterprise distribution certificate.
 
 Keep credentials out of version control in a git-ignored `//device` package
-(see [Running on an iOS device](../README.md#running-on-an-ios-device)):
+(see [Running on an iOS device](../README.md#running-on-an-ios-device)), or see
+[iOS signing on a CI machine](ios-signing-ci.md) for headless macOS keychains,
+`select()` by build mode, extensions, `fastlane match`, and API key profile downloads:
 
 ```starlark
 # device/BUILD.bazel (git-ignored)
@@ -254,4 +256,5 @@ builds an `xcarchive` target (`app_release_archive`) with `-c opt`,
 `--ios_multi_cpus=arm64`, `--apple_generate_dsym`, and an ad-hoc signing
 identity (`--@rules_apple//apple/build_settings:signing_certificate_name=-`),
 and checks `Products/Applications/*.app`, `dSYMs/`, and `Info.plist` version
-fields on macOS CI.
+fields on macOS CI. For setting up a real temporary keychain and profiles in CI,
+see [iOS signing on a CI machine](ios-signing-ci.md).
