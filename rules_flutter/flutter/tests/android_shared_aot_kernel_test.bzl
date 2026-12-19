@@ -3,7 +3,6 @@
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("//flutter:defs.bzl", "flutter_application")
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
-load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
 load(":aot_kernel_inspect.bzl", "AotKernelInspectInfo", "aot_kernel_inspect_aspect")
 
 visibility(["//flutter/tests/..."])
@@ -285,7 +284,7 @@ def android_shared_aot_kernel_test_suite(name):
     )
 
     add("debug_android_modular", _debug_no_shared_kernel_test, ":_shared_aot_app")
-    add("release_linux_direct", _linux_no_shared_kernel_test, ":_shared_aot_app", target_compatible_with = HOST_COMPATIBLE)
+    add("release_linux_direct", _linux_no_shared_kernel_test, ":_shared_aot_app", target_compatible_with = ["@platforms//os:linux"])
 
     problems = []
     for suffix in ("_android_aot_mapping", "_android_aot_kernel"):
