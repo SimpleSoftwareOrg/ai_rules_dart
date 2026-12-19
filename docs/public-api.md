@@ -800,6 +800,13 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `left_out` (attribute)
   - `package_graph` (attribute)
   - `path_packages` (attribute)
+- `flutter_symbols_archive` (rule)
+  - `app` (attribute)
+  - `application` (attribute)
+  - `build_number` (attribute)
+  - `symbols` (attribute)
+  - `version` (attribute)
+  - `version_file` (attribute)
 - `flutter_test` (macro or function)
   - `name` (parameter)
   - `**kwargs`: the other attributes of rule `flutter_test`

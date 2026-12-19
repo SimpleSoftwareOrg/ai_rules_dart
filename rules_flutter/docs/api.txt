@@ -244,6 +244,13 @@
 @rules_flutter//flutter:defs.bzl flutter_pub_packages attr package_graph LABEL default=None
 @rules_flutter//flutter:defs.bzl flutter_pub_packages attr path_packages STRING_DICT default={}
 @rules_flutter//flutter:defs.bzl flutter_pub_packages rule
+@rules_flutter//flutter:defs.bzl flutter_symbols_archive attr app STRING default=""
+@rules_flutter//flutter:defs.bzl flutter_symbols_archive attr application LABEL default=None
+@rules_flutter//flutter:defs.bzl flutter_symbols_archive attr build_number STRING default=""
+@rules_flutter//flutter:defs.bzl flutter_symbols_archive attr symbols LABEL_LIST mandatory
+@rules_flutter//flutter:defs.bzl flutter_symbols_archive attr version STRING default=""
+@rules_flutter//flutter:defs.bzl flutter_symbols_archive attr version_file LABEL default=None
+@rules_flutter//flutter:defs.bzl flutter_symbols_archive rule
 @rules_flutter//flutter:defs.bzl flutter_test function
 @rules_flutter//flutter:defs.bzl flutter_test kwarg asset_transformers LABEL_STRING_DICT default=(none)
 @rules_flutter//flutter:defs.bzl flutter_test kwarg build_name STRING default=(none)

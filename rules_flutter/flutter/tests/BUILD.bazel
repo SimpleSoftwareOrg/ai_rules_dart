@@ -139,6 +139,7 @@ load(":swiftpm_public_labels_test.bzl", "swiftpm_public_labels_test_suite")
 load(":swiftpm_resolved_test.bzl", "swiftpm_resolved_test_suite")
 load(":swiftpm_resource_actions_test.bzl", "swiftpm_resource_actions_test_suite")
 load(":swiftpm_translate_test.bzl", "swiftpm_translate_test_suite")
+load(":symbols_archive_test.bzl", "symbols_archive_test_suite")
 load(":test_assets_flag_test.bzl", "test_assets_flag_test_suite")
 load(":test_assets_sharing_test.bzl", "test_assets_sharing_test_suite")
 load(":toolchain_selection_test.bzl", "toolchain_selection_test_suite")
@@ -654,6 +655,8 @@ flavor_test_suite(name = "flavor_test")
 flavor_ios_test_suite(name = "flavor_ios_test")
 
 bundle_info_test_suite(name = "bundle_info_test")
+
+symbols_archive_test_suite(name = "symbols_archive_test")
 
 _FLUTTER_STARLARK_DATA = [
     "//flutter:BUILD.bazel",
