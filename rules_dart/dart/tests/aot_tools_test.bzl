@@ -11,6 +11,7 @@ the `DartKernelLink`, `DartAnalyzerSummary`, `DartAnalyzerSummaryBig`,
 load("@rules_testing//lib:analysis_test.bzl", "analysis_test")
 load("@rules_testing//lib:util.bzl", "util")
 load("//dart:providers.bzl", "DartCompileInfo")
+load("//dart/private:aot_tool.bzl", "AOT_WORKER_VM_FLAGS")
 load("//dart/private:dart_analyze_aspect.bzl", "FORMAT_EXECUTION_REQUIREMENTS", "dart_analyze")
 load("//dart/private:dart_analyzer_summary.bzl", "dart_analyzer_summary")
 load(":pruned_inputs.bzl", "pruned_inputs_settings")
@@ -99,7 +100,9 @@ def _assert_non_aot_keeps_sdk_inputs(env, action):
     """Asserts a `dart`-launched analyzer action still stages `analyze_files` and `runtime_files`."""
     exe = action.argv[0].split("/")[-1].removesuffix(".exe")
     env.expect.that_str(exe).equals("dart")
-    env.expect.that_bool(any([a.startswith("--new_gen_semi_max_size=") for a in action.argv])).equals(False)
+    for flag in AOT_WORKER_VM_FLAGS:
+        name = flag.split("=")[0]
+        env.expect.that_bool(any([a.split("=")[0] == name for a in action.argv])).equals(False)
     env.expect.that_bool(any([a.endswith("analyzer_summary_reference.dill") for a in action.argv[:2]])).equals(True)
     inputs = action.inputs.to_list()
     names = [f.basename.removesuffix(".exe") for f in inputs]
@@ -121,6 +124,7 @@ def _summary_and_analyze_omit_sdk_inputs_test_impl(env, target):
         expected_rss = "2560" if is_big else "1536"
         env.expect.that_str(action.argv[1]).equals(expected_heap)
         env.expect.that_str(action.argv[2]).equals("--new_gen_semi_max_size=8")
+        env.expect.that_str(action.argv[3]).equals("--dontneed_on_sweep")
         env.expect.that_bool(any([a.startswith("--analysis-max-rss-mb=") for a in action.argv])).equals(False)
         env.expect.that_str(action.env.get("RULES_DART_ANALYSIS_MAX_RSS_MB", "")).equals(expected_rss)
 
@@ -133,6 +137,7 @@ def _analyze_fallback_omits_sdk_inputs_test_impl(env, target):
         is_big = action.mnemonic.endswith("Big")
         env.expect.that_str(action.argv[1]).equals("--old_gen_heap_size=%d" % (3072 if is_big else 1536))
         env.expect.that_str(action.argv[2]).equals("--new_gen_semi_max_size=8")
+        env.expect.that_str(action.argv[3]).equals("--dontneed_on_sweep")
         env.expect.that_bool(any([a.startswith("--analysis-max-rss-mb=") for a in action.argv])).equals(False)
         env.expect.that_str(action.env.get("RULES_DART_ANALYSIS_MAX_RSS_MB", "")).equals("2560" if is_big else "1536")
 

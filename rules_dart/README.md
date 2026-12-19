@@ -1175,11 +1175,17 @@ off. `dartaotruntime` starts each module compiler (`DartKernel`,
 (`DartAnalyze`, `DartAnalyzeBig`, `DartAnalyzerSummary`,
 `DartAnalyzerSummaryBig`) with an old-generation cap
 (`--old_gen_heap_size`, 1,536 MB, or 3,072 MB in the `Big` pools) and
-`--new_gen_semi_max_size=8`, a young generation of at most 8 MB per semispace
-instead of the VM's 32 MB. On a 12,810-file Dart and Flutter workspace the young
-generation cap lowered the body-edit peak by 9 % and the workers' peak by 9-12 %,
-with idle memory and every timed step unchanged
-([#1350](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1350)).
+two flags. `--new_gen_semi_max_size=8` caps the young generation at 8 MB per
+semispace instead of the VM's 32 MB. `--dontneed_on_sweep` has the VM's sweeper
+hand the free space inside partly used heap pages back to the system
+(`madvise`; Windows ignores it). On a 12,810-file Dart and Flutter workspace
+on Linux, the young generation cap lowered the body-edit peak by 9 % and the
+workers' peak by 9-12 %
+([#1350](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1350)),
+and the workers held 8 % less memory 120 s after a build
+([#1351](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1351)),
+with every timed step unchanged. The 8 % is a Linux figure: macOS frees those
+pages lazily (`MADV_FREE`), so its RSS may only drop under memory pressure.
 
 #### A disk cache
 
