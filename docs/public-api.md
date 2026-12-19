@@ -108,7 +108,7 @@ until it updates this file, so the diff of this file is the API change of the pu
     - `code_assets` (attribute)
     - `data` (attribute)
     - `deps` (attribute)
-    - `env_keys` (attribute)
+    - `env_keys` (attribute) **experimental**
     - `hook_data` (attribute)
     - `hook_network` (attribute)
     - `hook_pubspec` (attribute)
@@ -728,7 +728,7 @@ until it updates this file, so the diff of this file is the API change of the pu
     - `code_assets` (attribute)
     - `data` (attribute)
     - `deps` (attribute)
-    - `env_keys` (attribute)
+    - `env_keys` (attribute) **experimental**
     - `hook_data` (attribute)
     - `hook_network` (attribute)
     - `hook_pubspec` (attribute)
@@ -753,7 +753,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `data` (attribute)
   - `data_assets` (attribute)
   - `deps` (attribute)
-  - `env_keys` (attribute)
+  - `env_keys` (attribute) **experimental**
   - `hook_data` (attribute)
   - `hook_network` (attribute)
   - `hook_pubspec` (attribute)
