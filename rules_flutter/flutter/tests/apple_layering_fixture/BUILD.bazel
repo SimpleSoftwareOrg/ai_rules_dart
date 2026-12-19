@@ -1,0 +1,16 @@
+load(":test.bzl", "apple_layering_fixture_tests")
+
+package(
+    default_visibility = ["//flutter/tests:__pkg__"],
+    features = ["layering_check"],
+)
+
+exports_files(
+    [
+        "BUILD.bazel",
+        "test.bzl",
+    ],
+    visibility = ["//flutter/tests:__pkg__"],
+)
+
+apple_layering_fixture_tests(name = "apple_layering_fixture_test")
