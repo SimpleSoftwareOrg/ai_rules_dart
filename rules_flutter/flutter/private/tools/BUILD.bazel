@@ -23,6 +23,7 @@ exports_files(
         "crc32.dart",
         "directive_guard.dart",
         "defines_files.dart",
+        "desktop_export.dart",
         "kernel_filter.dart",
         "sha256.dart",
         "macho_cli.dart",
@@ -123,6 +124,8 @@ exports_files(
 # Launcher templates expanded by Linux and Windows bundle rules for `bazel run`.
 exports_files(
     [
+        "desktop_export_launcher.bat.tpl",
+        "desktop_export_launcher.sh.tpl",
         "desktop_launcher.bat.tpl",
         "desktop_launcher.sh.tpl",
     ],
@@ -281,6 +284,22 @@ dart_binary(
     modular_kernel = False,
     target_compatible_with = HOST_COMPATIBLE,
     visibility = ["//flutter:__subpackages__"],
+)
+
+dart_binary(
+    name = "desktop_export",
+    srcs = [
+        "chmod.dart",
+        "crc32.dart",
+        "sha256.dart",
+        "zip_reader.dart",
+        "zip_writer.dart",
+    ],
+    compile_mode = "exe",
+    main = "desktop_export.dart",
+    target_compatible_with = HOST_COMPATIBLE,
+    visibility = ["//flutter:__subpackages__"],
+    deps = ["@rules_dart//dart/runfiles"],
 )
 
 # The validation action of the desktop runners: a committed
@@ -539,6 +558,10 @@ _UNIT_TESTS = {
         ["@tool_deps//:boolean_selector"],
     ),
     "extract_library_tags_test": ("extract_library_tags.dart", []),
+    "desktop_export_test": (
+        "desktop_export.dart",
+        ["@rules_dart//dart/runfiles"],
+    ),
     "seed_kernel_test": (
         "seed_kernel.dart",
         [":kernel_seed"],
@@ -657,6 +680,13 @@ _TOOL_SRCS = {
     "merge_plists.dart": ["plist_parse.dart"],
     "web_guard.dart": ["directive_guard.dart"],
     "bundle_app.dart": ["chmod.dart"],
+    "desktop_export.dart": [
+        "chmod.dart",
+        "crc32.dart",
+        "sha256.dart",
+        "zip_reader.dart",
+        "zip_writer.dart",
+    ],
     "plist_values.dart": ["plist_parse.dart"],
     "ios_store_check.dart": [
         "crc32.dart",
@@ -712,6 +742,7 @@ _MEDIUM_TESTS = [
     "android_bundle_test",
     "android_emulator_boot_test",
     "android_emulator_snapshot_test",
+    "desktop_export_test",
     "flutter_cli_test",
     "flutter_integration_test_ios_test",
     "flutter_integration_test_runner_test",

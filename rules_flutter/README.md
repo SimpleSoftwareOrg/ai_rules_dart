@@ -835,7 +835,7 @@ flutter_macos_app(
 | `runner_deps` | `swift_library` targets linked into the runner. See [App Intents](#app-intents). |
 | `runner_provided_plugins` | Pub package names of plugins whose native code the runner provides itself, in `runner_deps`. Their Apple plugin libraries from the pub hub are neither built nor linked; the registrant still registers them. See [Plugins the runner provides](#plugins-the-runner-provides). |
 
-The output is a `.zip` holding the `.app` bundle, which contains `FlutterMacOS.framework`, `App.framework`, and `flutter_assets/` (see [Outputs](#outputs)). To run the app directly on a Mac, pass CLI flags with `bazel run //:my_app -- --some-app-argument` (the rule's `args` attribute works automatically; for hot reload, use `flutter_dev` in [The dev loop](#the-dev-loop)).
+The output is a `.zip` holding the `.app` bundle, which contains `FlutterMacOS.framework`, `App.framework`, and `flutter_assets/` (see [Outputs](#outputs)). To unpack it into `build/macos/Build/Products/Release/<App>.app` for packaging scripts, add `flutter_desktop_export(name = "export_macos", app = ":my_app_macos")` and run `bazel run -c opt //:export_macos` (see [Exporting and packaging desktop apps](docs/desktop-packaging.md)). To run the app directly on a Mac, pass CLI flags with `bazel run //:my_app -- --some-app-argument` (the rule's `args` attribute works automatically; for hot reload, use `flutter_dev` in [The dev loop](#the-dev-loop)).
 
 One build makes the app for one CPU type, the one of the Mac that builds it. `flutter build macos --release` makes a universal app; these rules do not. `--macos_cpus` with two CPU types (`arm64,x86_64`) fails at analysis, because `App.framework` would hold the Dart code for one of them only and the app would not start on the other Mac. For an Intel app, build on an Intel Mac; for Apple silicon, on an Apple silicon Mac.
 
@@ -1713,7 +1713,7 @@ flutter_linux_app(
 | `window_title` | Window title. Defaults to `app_name`, then the target name. A `linux/runner/` from `flutter create` sets its own title and ignores this. |
 | `generated_registrant` | Generate the plugin registrant from the plugins of `application`, as `flutter pub get` writes it. Defaults to `True`: a checked-in `linux/flutter/generated_plugin_registrant.{cc,h}` is not used. `False` compiles the checked-in pair, which must register every native plugin, or the build fails. See [Windows and Linux known limits](#windows-and-linux-known-limits). |
 
-The output directory is `bazel-bin/<package>/<name>/<app_name>/`, here `my_app_linux/my_app_linux/`. The directory named after the target lets several flavours in one package share an `app_name`.
+The output directory is `bazel-bin/<package>/<name>/<app_name>/`, here `my_app_linux/my_app_linux/`. The directory named after the target lets several flavours in one package share an `app_name`. To copy writable files into `build/linux/<cpu>/<mode>/bundle/` for downstream packagers (Snapcraft, Flatpak), add `flutter_desktop_export(name = "export_linux", app = ":my_app_linux")` and run `bazel run -c opt //:export_linux` (see [Exporting and packaging desktop apps](docs/desktop-packaging.md)).
 
 ```
 my_app_linux/
@@ -1829,7 +1829,7 @@ flutter_windows_app(
 | `app_name` | Binary name. Defaults to the target name. |
 | `generated_registrant` | Generate the plugin registrant from the plugins of `application`, as `flutter pub get` writes it. Defaults to `True`: a checked-in `windows/flutter/generated_plugin_registrant.{cc,h}` is not used. `False` compiles the checked-in pair, which must register every native plugin, or the build fails. See [Windows and Linux known limits](#windows-and-linux-known-limits). |
 
-The output directory is `bazel-bin/<package>/<name>/<app_name>/`, here `my_app_windows/my_app_windows/`. The directory named after the target lets several flavours in one package share an `app_name`.
+The output directory is `bazel-bin/<package>/<name>/<app_name>/`, here `my_app_windows/my_app_windows/`. The directory named after the target lets several flavours in one package share an `app_name`. To copy writable files into `build/windows/<cpu>/runner/Release/` for `dart run msix:create --build-windows false` or Inno Setup, add `flutter_desktop_export(name = "export_windows", app = ":my_app_windows")` and run `bazel run -c opt //:export_windows` (see [Exporting and packaging desktop apps](docs/desktop-packaging.md)).
 
 ```
 my_app_windows/

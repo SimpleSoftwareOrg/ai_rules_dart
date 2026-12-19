@@ -119,14 +119,20 @@ def _apple_executable_path(apple):
         return "Payload/%s/%s" % (bundle_dir, apple.executable_name)
     return "%s/%s" % (bundle_dir, apple.executable_name)
 
-def _flutter_bundle_info_impl(ctx):
-    app_target = ctx.attr.app
+apple_flutter_bundle_aspect = _apple_flutter_bundle_aspect
+
+def resolve_flutter_bundle_info(ctx, app_target):
+    """Returns a `FlutterBundleInfo` for `app_target`, adapting `AppleBundleInfo` if needed.
+
+    Args:
+      ctx: Rule context providing configuration and build mode fallback.
+      app_target: Target providing `FlutterBundleInfo` or `AppleBundleInfo`.
+
+    Returns:
+      A `FlutterBundleInfo` provider for `app_target`.
+    """
     if FlutterBundleInfo in app_target:
-        info = app_target[FlutterBundleInfo]
-        return [
-            DefaultInfo(files = depset([info.bundle])),
-            info,
-        ]
+        return app_target[FlutterBundleInfo]
 
     apple = app_target[AppleBundleInfo]
     carrier = app_target[_AppleFlutterAppInfo] if _AppleFlutterAppInfo in app_target else None
@@ -139,7 +145,7 @@ def _flutter_bundle_info_impl(ctx):
     if app_info and app_info.debug_info:
         symbol_sets.append(app_info.debug_info)
 
-    info = make_flutter_bundle_info(
+    return make_flutter_bundle_info(
         platform = apple.platform_type,
         mode = app_info.mode if app_info else flutter_build_mode(ctx),
         bundle = apple.archive,
@@ -150,8 +156,11 @@ def _flutter_bundle_info_impl(ctx):
         symbols = depset(transitive = symbol_sets),
         application = app_info,
     )
+
+def _flutter_bundle_info_impl(ctx):
+    info = resolve_flutter_bundle_info(ctx, ctx.attr.app)
     return [
-        DefaultInfo(files = depset([apple.archive])),
+        DefaultInfo(files = depset([info.bundle])),
         info,
     ]
 
