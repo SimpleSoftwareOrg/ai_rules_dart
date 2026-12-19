@@ -3317,6 +3317,11 @@ jobs:
     name: Example flutter_app (released archive, nightly)
     if: (inputs.legs == '' || inputs.legs == 'all') && github.ref_type != 'tag' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
+#u|    concurrency:
+#u|      # A nightly or a dispatch is a release's proof: its jobs take a slot of their own, never one that background work or
+#u|      # anything that anyone can start takes (runner_slots.py, outside_problems). Pushes take the one slot of background work.
+#u|      group: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'rb-release-full' || 'rb-full' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     timeout-minutes: 30
     permissions:
       contents: read
