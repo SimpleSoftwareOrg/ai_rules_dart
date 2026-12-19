@@ -70,7 +70,7 @@ import 'package:analyzer/src/fine/requirements.dart'
     show globalResultRequirements;
 // ignore: implementation_imports
 import 'package:analyzer/src/generated/source.dart'
-    show SourceFactory, UriResolver;
+    show DartUriResolver, SourceFactory, UriResolver;
 import 'package:analyzer/src/summary/api_signature.dart' show ApiSignature;
 // ignore: implementation_imports
 import 'package:analyzer/src/summary/package_bundle_reader.dart'
@@ -552,6 +552,7 @@ Future<int> runSingleRequest(
   final bool previousInRequest = _inRequest;
   final String? previousRequestCwd = _requestCwd;
   _inRequest = true;
+  _request++;
   if (!previousInRequest) _requestCwd = null;
   final SymlinkResolutionCache? previousSymlinkCache = _activeSymlinkCache;
   final requestSymlinkCache = SymlinkResolutionCache();
@@ -1817,7 +1818,10 @@ typedef _SummaryOpened = ({
     sdkPath: sdkPath,
     sdkSummaryPath: sdkSummaryPath,
     packageConfigFile: packagesPath,
-    librarySummaryPaths: const <String>[],
+    // Omit `librarySummaryPaths` (default null, no summary store): the
+    // analyzer's library context would build a BundleReader for the SDK
+    // summary that readSummariesWithOffsets replaces at once. The resolver of
+    // the summaries' URIs is put in by _installFileAwareSummaryResolver instead.
     byteStore: store,
     withFineDependencies: fine,
   );
@@ -1832,6 +1836,7 @@ typedef _SummaryOpened = ({
     paths: [...summaryPaths, sdkSummaryPath],
   );
   preReadSummariesOf[driver] = _withSdkBundle(driver, bundles, sdkSummaryPath);
+  _openedBundles[collection] = (request: _request, bundles: bundles);
   if (fine) {
     // Building them loads every library, and the unused-inputs list tells
     // what a link used by what it loaded: so it is done apart.
@@ -2143,6 +2148,7 @@ Future<Uint8List> _buildBundle(
             summaryArgs,
             summaryProvider!,
             loaded: loaded,
+            bundles: _bundlesForRequest(collection),
           );
       if (knownUnused == null) onUnused?.call(unused);
       File(unusedOut).writeAsStringSync(unused);
@@ -2183,6 +2189,7 @@ Future<String> unusedSummaryInputs(
   List<String> summaryArgs,
   fs.ResourceProvider provider, {
   Set<String>? loaded,
+  Map<String, PackageBundleReader>? bundles,
 }) async {
   final Set<String> read = loaded ?? {};
   read.addAll([
@@ -2196,7 +2203,12 @@ Future<String> unusedSummaryInputs(
     if (result is! LibraryElementResult) continue;
     if (_hasUnresolvedDirective(result.element)) return '';
   }
-  return _unusedSummaryInputsFromLoaded(read, summaryArgs, provider);
+  return _unusedSummaryInputsFromLoaded(
+    read,
+    summaryArgs,
+    provider,
+    bundles: bundles,
+  );
 }
 
 /// One line for each of [summaryArgs] none of whose libraries is in [read], or
@@ -2204,13 +2216,15 @@ Future<String> unusedSummaryInputs(
 String _unusedSummaryInputsFromLoaded(
   Set<String> read,
   List<String> summaryArgs,
-  fs.ResourceProvider provider,
-) {
+  fs.ResourceProvider provider, {
+  Map<String, PackageBundleReader>? bundles,
+}) {
   final lines = <String>[];
   for (final arg in summaryArgs) {
-    final reader = PackageBundleReader(
-      provider.getFile(_absNorm(arg)).readAsBytesSync(),
-    );
+    final String path = _absNorm(arg);
+    final PackageBundleReader reader =
+        bundles?[path] ??
+        PackageBundleReader(provider.getFile(path).readAsBytesSync());
     if (reader.libraries.isEmpty) return '';
     final bool used = reader.libraries.any(
       (l) =>
@@ -2336,6 +2350,7 @@ void _installFileAwareSummaryResolver(
       final UriResolver packageUriResolver =
           context.contextRoot.workspace.packageUriResolver;
       final List<UriResolver> resolvers = sourceFactory.resolvers;
+      var installed = false;
       for (var i = 0; i < resolvers.length; i++) {
         final UriResolver resolver = resolvers[i];
         if (resolver is InSummaryUriResolver) {
@@ -2344,7 +2359,21 @@ void _installFileAwareSummaryResolver(
             packageUriResolver,
             pathContext,
           );
+          installed = true;
         }
+      }
+      // A collection opened without summary paths has no summary resolver:
+      // it goes where the analyzer puts one, after the `dart:` resolver.
+      if (!installed && store != null) {
+        final int at = resolvers.indexWhere((r) => r is DartUriResolver) + 1;
+        resolvers.insert(
+          at,
+          _FileAwareInSummaryUriResolver(
+            InSummaryUriResolver(store),
+            packageUriResolver,
+            pathContext,
+          ),
+        );
       }
     }
   }
@@ -2399,12 +2428,38 @@ Map<String, PackageBundleReader> _readSummaryBundles(
 ) => {
   for (final String path in paths)
     path: PackageBundleReader(
-      (provider.allowedFiles.contains(path) &&
-                  !provider._isUnderRestrictedRoot(path)
-              ? provider._delegate.getFile(path)
-              : provider.getFile(path))
-          .readAsBytesSync(),
+      provider.allowedFiles.contains(path) &&
+              !provider._isUnderRestrictedRoot(path)
+          ? switch (provider._delegate) {
+              // Straight from the byte cache: no file object, no second
+              // normalization of a path that is normalized already.
+              final SummaryCachingResourceProvider cached
+                  when path.endsWith('.sum') =>
+                cached._cache.readPath(
+                  path,
+                  () => cached._delegate.getFile(path).readAsBytesSync(),
+                ),
+              final fs.ResourceProvider other =>
+                other.getFile(path).readAsBytesSync(),
+            }
+          : provider.getFile(path).readAsBytesSync(),
     ),
+};
+
+/// The summary bundles a request read when it opened a collection, by path,
+/// and which request that was: unused-inputs computation takes them instead of
+/// reading and parsing each file again. A later request keeping the collection
+/// reads the files as they are then.
+final Expando<({int request, Map<String, PackageBundleReader> bundles})>
+_openedBundles = Expando('opened summary bundles');
+
+Map<String, PackageBundleReader>? _bundlesForRequest(
+  AnalysisContextCollectionImpl collection,
+) => switch (_openedBundles[collection]) {
+  (:final int request, :final Map<String, PackageBundleReader> bundles)
+      when request == _request =>
+    bundles,
+  _ => null,
 };
 
 /// [bundles] and the SDK summary [driver]'s SDK read, at [sdkSummaryPath].
@@ -2649,6 +2704,7 @@ Future<int> _analyze(
                     ? readBefore!
                     : const {_unrecorded})
               : const {},
+          bundles: _bundlesForRequest(collection),
         ),
       );
       cache.timing?.lap('unused');
@@ -2720,6 +2776,7 @@ Future<String> _unusedAnalyzeInputs(
   List<String> summaryArgs,
   fs.ResourceProvider provider, {
   required Set<String> readBefore,
+  Map<String, PackageBundleReader>? bundles,
 }) async {
   if (summaryArgs.isEmpty || readBefore.contains(_unrecorded)) return '';
   final read = {...readBefore};
@@ -2751,7 +2808,12 @@ Future<String> _unusedAnalyzeInputs(
       return '';
     }
   }
-  return _unusedSummaryInputsFromLoaded(read, summaryArgs, provider);
+  return _unusedSummaryInputsFromLoaded(
+    read,
+    summaryArgs,
+    provider,
+    bundles: bundles,
+  );
 }
 
 /// The salt of an analyze request's store entries (see [requestSalt]); with
@@ -3702,7 +3764,10 @@ AnalysisContextCollectionImpl _openAnalyzeCollection({
     sdkPath: sdkPath,
     sdkSummaryPath: sdkSummaryPath,
     packageConfigFile: packagesPath,
-    librarySummaryPaths: const <String>[],
+    // Omit `librarySummaryPaths` (default null, no summary store): the
+    // analyzer's library context would build a BundleReader for the SDK
+    // summary that readSummariesWithOffsets replaces at once. The resolver of
+    // the summaries' URIs is put in by _installFileAwareSummaryResolver instead.
     withFineDependencies: fineDependencies,
   );
   _installFileAwareSummaryResolver(
@@ -3710,6 +3775,7 @@ AnalysisContextCollectionImpl _openAnalyzeCollection({
     boundedProvider.pathContext,
     bundles: bundles,
   );
+  _openedBundles[collection] = (request: _request, bundles: bundles);
   for (final DriverBasedAnalysisContext context in collection.contexts) {
     summariesOf[context.driver] = (
       provider: boundedProvider,
@@ -3893,6 +3959,7 @@ String _absNorm(String path) => absoluteInputPath(path, _cwd);
 /// URI parse, and a 20,000-file request makes 20,000 paths absolute.
 String get _cwd => _inRequest ? (_requestCwd ??= p.current) : p.current;
 bool _inRequest = false;
+int _request = 0;
 String? _requestCwd;
 
 /// The staged project an analyze request checks, after pruning and guarding.
@@ -4974,11 +5041,14 @@ final class SummaryByteCache {
     _totalBytes = 0;
   }
 
-  Uint8List readBytes(fs.File delegate) {
-    final String path = BoundedResourceProvider._norm(
-      delegate.provider.pathContext,
-      delegate.path,
-    );
+  Uint8List readBytes(fs.File delegate) => readPath(
+    BoundedResourceProvider._norm(delegate.provider.pathContext, delegate.path),
+    delegate.readAsBytesSync,
+  );
+
+  /// The bytes of the summary at the normalized absolute [path], kept while
+  /// the request gives it the digest it had; [read] reads the file.
+  Uint8List readPath(String path, Uint8List Function() read) {
     final Uint8List? reqDigest = _currentInputDigests[path];
     final bool hasReqDigest = reqDigest != null && reqDigest.isNotEmpty;
     final _CachedSumEntry? existing = _entries.remove(path);
@@ -4996,7 +5066,7 @@ final class SummaryByteCache {
       _totalBytes -= existing.bytes.length;
     }
 
-    final Uint8List bytes = _unpin(delegate.readAsBytesSync());
+    final Uint8List bytes = _unpin(read());
     if (bytes.length <= maxCacheBytes) {
       while (_totalBytes + bytes.length > maxCacheBytes &&
           _entries.isNotEmpty) {
