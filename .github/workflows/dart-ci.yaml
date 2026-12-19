@@ -2960,6 +2960,22 @@ jobs:
         run: |
           bazel --max_idle_secs=60 coverage --combined_report=lcov --instrumentation_filter='^//dart[/:]' --instrument_test_targets=false //dart/runfiles/...
           cp bazel-out/_coverage/_coverage_report.dat "$RUNNER_TEMP/ruleset_coverage_report.dat"
+          bazel --max_idle_secs=60 coverage --nocache_test_results \
+            --experimental_use_hermetic_linux_sandbox \
+            --sandbox_add_mount_pair=/bin \
+            --sandbox_add_mount_pair=/usr/bin \
+            --sandbox_add_mount_pair=/lib \
+            --sandbox_add_mount_pair=/lib64 \
+            --sandbox_add_mount_pair=/usr/lib \
+            --sandbox_add_mount_pair=/usr/libexec \
+            --sandbox_add_mount_pair=/usr/share \
+            --sandbox_add_mount_pair=/etc \
+            --nosandbox_default_allow_network \
+            --combined_report=lcov \
+            --instrumentation_filter='^//dart[/:]' \
+            --instrument_test_targets=false \
+            //dart/runfiles/...
+          cmp -s "$RUNNER_TEMP/ruleset_coverage_report.dat" bazel-out/_coverage/_coverage_report.dat
           bazel --max_idle_secs=60 shutdown
       - name: coverage / e2e/coverage - ruleset report check
         if: ${{ !cancelled() }}
