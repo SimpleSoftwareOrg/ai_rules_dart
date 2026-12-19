@@ -328,7 +328,7 @@ def test_coverage_libraries(package_name, lib_root, main, srcs):
     return libraries
 
 def _test_snapshot_dir(ctx):
-    """The app-jit framework snapshot directory from `module_deps_of(ctx)`, or None when disabled/Windows/absent."""
+    """The core framework snapshot directory from `module_deps_of(ctx)`, or None when disabled/Windows/absent."""
     if not ctx.attr._test_snapshot[BuildSettingInfo].value:
         return None
     if ctx.target_platform_has_constraint(ctx.attr._windows_constraint[platform_common.ConstraintValueInfo]):
@@ -621,7 +621,7 @@ _TEST_ATTRS["_tester_shaders"] = attr.label(
 )
 
 _TEST_ATTRS["_test_snapshot"] = attr.label(
-    doc = "The //flutter:test_snapshot build setting: run from an app-jit framework " +
+    doc = "The //flutter:test_snapshot build setting: run from a core framework " +
           "snapshot on Linux and macOS instead of concatenating base_dill.",
     default = Label("//flutter:test_snapshot"),
     providers = [BuildSettingInfo],

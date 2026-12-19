@@ -620,7 +620,8 @@ void main() {
       '/runfiles/dill-key',
       '/runfiles/base-key',
       '/runfiles/snap-key',
-      for (final f in snapshotFileNames) '/runfiles/snap-key/$f',
+      '/runfiles/snap-key/$vmSnapshotDataFile',
+      '/runfiles/snap-key/$vmSnapshotInstrFile',
       '/runfiles/assets-key',
     };
 
@@ -636,7 +637,63 @@ void main() {
       expect(files.dill, '/runfiles/dill-key');
       expect(files.baseDill, '/runfiles/base-key');
       expect(files.snapshotDir, '/runfiles/snap-key');
+      expect(files.snapshotFiles, sharedCoreSnapshot);
       expect(files.assetsDir, '/runfiles/assets-key');
+    });
+
+    test('the VM files serve as the isolate snapshot too (Flutter 3.47+)', () {
+      final TestRunfiles files = resolveTestRunfiles(
+        env(),
+        rlocation,
+        (path) => exists(allPresent(), path),
+      );
+      expect(files.snapshotFiles, (
+        vmData: 'vm_snapshot_data.bin',
+        vmInstr: 'vm_snapshot_instructions.bin',
+        isolateData: 'vm_snapshot_data.bin',
+        isolateInstr: 'vm_snapshot_instructions.bin',
+      ));
+    });
+
+    test('isolate files of their own are used when present (Flutter 3.44)', () {
+      final Set<String> present = allPresent()
+        ..add('/runfiles/snap-key/$isolateSnapshotDataFile')
+        ..add('/runfiles/snap-key/$isolateSnapshotInstrFile');
+      final TestRunfiles files = resolveTestRunfiles(
+        env(),
+        rlocation,
+        (path) => exists(present, path),
+      );
+      expect(files.snapshotFiles, (
+        vmData: 'vm_snapshot_data.bin',
+        vmInstr: 'vm_snapshot_instructions.bin',
+        isolateData: 'isolate_snapshot_data.bin',
+        isolateInstr: 'isolate_snapshot_instructions.bin',
+      ));
+    });
+
+    test('one isolate file without the other fails naming the missing one', () {
+      for (final (String there, String missing) in [
+        (isolateSnapshotDataFile, isolateSnapshotInstrFile),
+        (isolateSnapshotInstrFile, isolateSnapshotDataFile),
+      ]) {
+        final Set<String> present = allPresent()
+          ..add('/runfiles/snap-key/$there');
+        expect(
+          () => resolveTestRunfiles(
+            env(),
+            rlocation,
+            (path) => exists(present, path),
+          ),
+          throwsA(
+            isA<FormatException>().having(
+              (e) => e.message,
+              'message',
+              allOf(contains('FLUTTER_TEST_SNAPSHOT'), contains(missing)),
+            ),
+          ),
+        );
+      }
     });
 
     test('a missing file fails naming the variable, the key and the path', () {
@@ -695,7 +752,7 @@ void main() {
     });
 
     test('a missing snapshot file inside FLUTTER_TEST_SNAPSHOT names it', () {
-      for (final String fileName in snapshotFileNames) {
+      for (final String fileName in [vmSnapshotDataFile, vmSnapshotInstrFile]) {
         final Set<String> present = allPresent()
           ..remove('/runfiles/snap-key/$fileName');
         expect(
@@ -734,6 +791,7 @@ void main() {
         );
         expect(files.baseDill, isNull);
         expect(files.snapshotDir, isNull);
+        expect(files.snapshotFiles, isNull);
         expect(files.assetsDir, isNull);
       },
     );

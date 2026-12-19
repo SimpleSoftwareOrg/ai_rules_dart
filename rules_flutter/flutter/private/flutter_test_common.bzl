@@ -309,7 +309,7 @@ def make_test_artifacts(
             for `bazel coverage`, or None.
         coverage_generated: Optional newline-delimited File of generated `.dart`
             exec paths to instrument under `bazel coverage`, or None.
-        snapshot_dir: Optional app-jit framework snapshot directory File
+        snapshot_dir: Optional core framework snapshot directory File
             (`FLUTTER_TEST_SNAPSHOT`), or None.
 
     Returns:

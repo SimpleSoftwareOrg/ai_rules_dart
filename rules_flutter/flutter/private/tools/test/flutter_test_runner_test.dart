@@ -16,6 +16,7 @@ import 'package:test/test.dart';
 // Imported under a prefix rather than plainly: this script is a `main`, and so
 // is the test. Each public member of the runner is public because it is
 // reachable from here and nowhere else — see their docstrings.
+import '../bazel_test_protocol.dart' show splitCoreSnapshot;
 import '../flutter_test_coverage.dart' as coverage;
 import '../flutter_test_runner.dart' as runner;
 import '../test_support.dart' as support;
@@ -1421,7 +1422,7 @@ int f(int n) {
       expect(cmd.where((a) => a.startsWith('--isolate-snapshot-')), isEmpty);
     });
 
-    test('passes snapshot flags and VM service / impeller flags together', () {
+    test('passes the core snapshot for both VM and isolate flags', () {
       final List<String> cmd = runner.buildTesterCommand(
         tester: '/path/to/flutter_tester',
         icu: '/path/to/icudtl.dat',
@@ -1439,13 +1440,36 @@ int f(int n) {
           '--snapshot-asset-path=/path/to/snapshot_dir',
           '--vm-snapshot-data=vm_snapshot_data.bin',
           '--vm-snapshot-instr=vm_snapshot_instructions.bin',
-          '--isolate-snapshot-data=isolate_snapshot_data.bin',
-          '--isolate-snapshot-instr=isolate_snapshot_instructions.bin',
+          '--isolate-snapshot-data=vm_snapshot_data.bin',
+          '--isolate-snapshot-instr=vm_snapshot_instructions.bin',
           '--vm-service-port=0',
         ]),
       );
       expect(cmd, contains('--enable-impeller'));
       expect(cmd.where((a) => a.startsWith('--flutter-assets-dir=')), isEmpty);
+    });
+
+    test('passes isolate files of their own (Flutter 3.44)', () {
+      final List<String> cmd = runner.buildTesterCommand(
+        tester: '/path/to/flutter_tester',
+        icu: '/path/to/icudtl.dat',
+        assetsDir: null,
+        dill: '/path/to/test.dill',
+        snapshotDir: '/path/to/snapshot_dir',
+        snapshotFiles: splitCoreSnapshot,
+        enableVmService: false,
+        impeller: false,
+      );
+      expect(
+        cmd.sublist(1, 6),
+        [
+          '--snapshot-asset-path=/path/to/snapshot_dir',
+          '--vm-snapshot-data=vm_snapshot_data.bin',
+          '--vm-snapshot-instr=vm_snapshot_instructions.bin',
+          '--isolate-snapshot-data=isolate_snapshot_data.bin',
+          '--isolate-snapshot-instr=isolate_snapshot_instructions.bin',
+        ],
+      );
     });
   });
 }
