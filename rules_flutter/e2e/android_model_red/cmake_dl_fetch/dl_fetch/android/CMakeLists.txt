@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(dl_fetch LANGUAGES C)
+include(FetchContent)
+FetchContent_Declare(bad URL https://example.invalid/a.tar.gz)
+FetchContent_MakeAvailable(bad)

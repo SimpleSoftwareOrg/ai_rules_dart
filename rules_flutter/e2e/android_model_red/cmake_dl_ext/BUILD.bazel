@@ -1,0 +1,7 @@
+load("@red_cmake_dl_ext//:defs.bzl", "flutter_android_app")
+
+flutter_android_app(
+    name = "app",
+    abis = ["arm64-v8a"],
+    cmake_build = [":dl_ext"],
+)
