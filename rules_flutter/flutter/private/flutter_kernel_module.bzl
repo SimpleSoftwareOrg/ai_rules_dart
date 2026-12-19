@@ -83,6 +83,7 @@ FlutterKernelModuleInfo = provider(
     fields = {
         "kernel_info": "DartKernelInfo compiled for the Flutter target and patched SDK.",
         "flutter_tracked": "Whether the closure's SDK `flutter` module compiled with `--track-widget-creation`, or None when the closure has no `flutter`.",
+        "test_snapshot": "File or None: directory holding the app-jit snapshot of `base_dill` (with `platform_kernel_dill`), or None.",
         "registrant_twins": "Deprecated: always None; package:flutter now compiles once with the registrant define.",
         "recipes": "An application's debug modules only: a postorder depset of the closure's module recipes, " +
                    "from which the application fixes each module up for its flavour (`flavour_module_kernels`).",
@@ -139,7 +140,7 @@ _EMBED_SOURCES_ATTR = {
 def _no_flutter_kernel_module(reason = None):
     """The provider of a target that compiles no module, saying why (`DartKernelInfo.not_modular`)."""
     empty = no_kernel_module(reason)
-    return [FlutterKernelModuleInfo(kernel_info = empty, registrant_twins = None)]
+    return [FlutterKernelModuleInfo(kernel_info = empty, test_snapshot = None, registrant_twins = None)]
 
 def _own_package_record(info):
     """Returns the `DartPackageInfo` for the package a `DartInfo` itself owns.
@@ -909,6 +910,7 @@ def _header_only_module_info(closures, base):
                 **_closed_outline_fields(closures.dep_outline_inputs, closures.dep_static_outlines)
             ),
             flutter_tracked = closures.flutter_tracked,
+            test_snapshot = base.test_snapshot,
             registrant_twins = None,
             recipes = _recipes(closures.ctx, closures.recipes, None),
             recipe_id = _recipe_id(closures.ctx) if closures.recipes != None else None,
@@ -1071,6 +1073,100 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec):
         )
     return kmod, koutline, excluded, library_digests, part
 
+TEST_SNAPSHOT_FILES = (
+    "vm_snapshot_data.bin",
+    "vm_snapshot_instructions.bin",
+    "isolate_snapshot_data.bin",
+    "isolate_snapshot_instructions.bin",
+)
+
+def flutter_test_snapshot_command(flag_form):
+    """POSIX shell script for `FlutterTestSnapshot`, parametrized by SDK line `test_snapshot_flag_form`.
+
+    Arguments passed to the shell (`$1..$4`): `gen_snapshot`, `platform_dill`,
+    `base_dill`, and the output `snapshot_dir`.
+
+    Args:
+      flag_form: Snapshot CLI flag style (`"two_files"` or `"four_files"`).
+
+    Returns:
+      The POSIX shell command string for `ctx.actions.run_shell`.
+    """
+    if flag_form not in ("two_files", "four_files"):
+        fail("flutter_test_snapshot_command: unknown test_snapshot_flag_form %r" % flag_form)
+    core_iso_data = '"$work/core_isolate_data.bin"' if flag_form == "four_files" else '"$out/vm_snapshot_data.bin"'
+    core_iso_instr = '"$work/core_isolate_instructions.bin"' if flag_form == "four_files" else '"$out/vm_snapshot_instructions.bin"'
+    if flag_form == "four_files":
+        core_outputs = (
+            '--vm_snapshot_data="$out/vm_snapshot_data.bin" ' +
+            '--vm_snapshot_instructions="$out/vm_snapshot_instructions.bin" ' +
+            "--isolate_snapshot_data=" + core_iso_data + " " +
+            "--isolate_snapshot_instructions=" + core_iso_instr
+        )
+        jit_outputs = (
+            '--isolate_snapshot_data="$out/isolate_snapshot_data.bin" ' +
+            '--isolate_snapshot_instructions="$out/isolate_snapshot_instructions.bin"'
+        )
+    else:
+        core_outputs = (
+            '--snapshot_data="$out/vm_snapshot_data.bin" ' +
+            '--snapshot_text="$out/vm_snapshot_instructions.bin"'
+        )
+        jit_outputs = (
+            '--snapshot_data="$out/isolate_snapshot_data.bin" ' +
+            '--snapshot_text="$out/isolate_snapshot_instructions.bin"'
+        )
+    return "\n".join([
+        "set -eu",
+        'out="$4"',
+        'work="$out/_work"',
+        'mkdir -p "$work"',
+        'cat "$2" "$3" > "$work/all.dill"',
+        '"$1" --deterministic --snapshot_kind=core --enable_mirrors=false --enable_asserts ' + core_outputs + ' "$work/all.dill"',
+        '"$1" --deterministic --snapshot_kind=app-jit --enable_mirrors=false --enable_asserts --compile_all ' +
+        '--load_vm_snapshot_data="$out/vm_snapshot_data.bin" ' +
+        '--load_vm_snapshot_instructions="$out/vm_snapshot_instructions.bin" ' +
+        "--load_isolate_snapshot_data=" + core_iso_data + " " +
+        "--load_isolate_snapshot_instructions=" + core_iso_instr + " " +
+        jit_outputs + ' "$work/all.dill"',
+        'rm -rf "$work"',
+    ])
+
+def _snapshot_enabled(ctx):
+    flag = getattr(ctx.attr, "_test_snapshot", None)
+    if flag == None or not flag[BuildSettingInfo].value:
+        return False
+    windows = getattr(ctx.attr, "_windows_constraint", None)
+    if windows != None and ctx.target_platform_has_constraint(windows[platform_common.ConstraintValueInfo]):
+        return False
+    return True
+
+def _build_flutter_test_snapshot(ctx, flutter_sdk_info, target_name, base_dill):
+    """Compile an app-jit snapshot directory of `platform_strong.dill` + `base_dill` for `flutter_test`."""
+    host_gen_snapshot = getattr(flutter_sdk_info, "host_gen_snapshot", None)
+    if base_dill == None or host_gen_snapshot == None or flutter_sdk_info.platform_kernel_dill == None:
+        return None
+    if not _snapshot_enabled(ctx):
+        return None
+    flag_form = getattr(getattr(flutter_sdk_info, "line", None), "test_snapshot_flag_form", "two_files")
+    snapshot_dir = ctx.actions.declare_directory(target_name + ".flutter_base_snapshot")
+    ctx.actions.run_shell(
+        inputs = [flutter_sdk_info.platform_kernel_dill, base_dill],
+        tools = [host_gen_snapshot],
+        outputs = [snapshot_dir],
+        command = flutter_test_snapshot_command(flag_form),
+        arguments = [
+            host_gen_snapshot.path,
+            flutter_sdk_info.platform_kernel_dill.path,
+            base_dill.path,
+            snapshot_dir.path,
+        ],
+        mnemonic = "FlutterTestSnapshot",
+        progress_message = "Snapshotting Flutter test base %s" % snapshot_dir.short_path,
+        toolchain = "@rules_flutter//flutter:toolchain_type",
+    )
+    return snapshot_dir
+
 def _link_flutter_test_base(ctx, target_name, package_name, kmod, dep_closure, base_dill, base_keys, base_kmods):
     """Seed the `flutter_test` base dill from the debug modules; returns the base triple."""
     if package_name == "flutter_test" and hasattr(ctx.executable, "_kernel_link"):
@@ -1104,7 +1200,7 @@ def _modular_dep_state(label, rule_deps, own_records, record_env = False):
         record_env: Whether the module is an application's, which collects its closure's recipes.
 
     Returns:
-        struct(dep_kernels, records, flutter_tracked, recipes), or
+        struct(dep_kernels, records, flutter_tracked, test_snapshot, recipes), or
         a reason string when a dep compiles no module or the closure disagrees.
     """
     dep_mod_infos = _collect_dep_mod_infos(rule_deps)
@@ -1119,10 +1215,12 @@ def _modular_dep_state(label, rule_deps, own_records, record_env = False):
     if reason != None:
         return "%s compiles no module: %s" % (label, reason)
     dep_tracked = [getattr(m, "flutter_tracked", None) for m in dep_mod_infos if getattr(m, "flutter_tracked", None) != None]
+    dep_snapshots = [getattr(m, "test_snapshot", None) for m in dep_mod_infos if getattr(m, "test_snapshot", None) != None]
     return struct(
         dep_kernels = dep_kernels,
         records = records,
         flutter_tracked = dep_tracked[0] if dep_tracked else None,
+        test_snapshot = dep_snapshots[0] if dep_snapshots else None,
         recipes = _dep_recipes(dep_mod_infos) if record_env else None,
     )
 
@@ -1192,6 +1290,9 @@ def _compile_target_kernels(ctx, tools, flutter_sdk_info, target_name, package_n
         job.base_keys,
         job.base_kmods,
     )
+    test_snapshot = job.test_snapshot
+    if package_name == "flutter_test" and base_dill != None:
+        test_snapshot = _build_flutter_test_snapshot(ctx, flutter_sdk_info, target_name, base_dill)
 
     return [
         FlutterKernelModuleInfo(
@@ -1216,6 +1317,7 @@ def _compile_target_kernels(ctx, tools, flutter_sdk_info, target_name, package_n
                 )
             ),
             flutter_tracked = bool(job.frontend_flags) if package_name == "flutter" else job.flutter_tracked,
+            test_snapshot = test_snapshot,
             registrant_twins = None,
             recipes = _recipes(ctx, job.recipes, struct(
                 tools = tools,
@@ -1300,6 +1402,7 @@ def _flutter_kernel_module_aspect_impl(target, ctx):
                 base_dill = base_dill,
                 base_keys = base_keys,
                 base_kmods = base_kmods,
+                test_snapshot = dep.test_snapshot,
             ),
         )
 
@@ -1326,6 +1429,7 @@ def _flutter_kernel_module_aspect_impl(target, ctx):
             base_dill = base_dill,
             base_keys = base_keys,
             base_kmods = base_kmods,
+            test_snapshot = dep.test_snapshot,
             flutter_tracked = dep.flutter_tracked,
             frontend_flags = [TRACK_WIDGET_CREATION_FLAG] if tracked else [],
             embed_sources = embed_sources,
@@ -1354,6 +1458,15 @@ def _module_aspect(extra_attrs):
                 doc = "The //flutter:extra_dart_defines build setting, read for the aspect's module compiles.",
                 default = Label("//flutter:extra_dart_defines"),
                 providers = [BuildSettingInfo],
+            ),
+            "_test_snapshot": attr.label(
+                doc = "The //flutter:test_snapshot build setting, controlling flutter_test framework snapshot generation.",
+                default = Label("//flutter:test_snapshot"),
+                providers = [BuildSettingInfo],
+            ),
+            "_windows_constraint": attr.label(
+                doc = "Windows platform constraint value, matched against the target platform.",
+                default = "@platforms//os:windows",
             ),
         },
         toolchains = [
