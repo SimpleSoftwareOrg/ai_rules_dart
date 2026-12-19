@@ -11,7 +11,6 @@ import 'package:test/test.dart';
 /// tools, or `yaml2json` I/O rather than a `.bzl` / `.dart` / `.go` literal in
 /// this repository.
 const Map<String, String> _allowedExternalErrors = <String, String>{
-  'bazel-attr-values': 'Bazel core formats attr.string(values = ...) failures from TOOL_VERSIONS',
   'bazel-integrity':
       'Bazel downloader prints checksum mismatch errors for archive_override',
   'bazel-repo-visibility':
