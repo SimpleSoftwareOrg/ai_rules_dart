@@ -638,10 +638,16 @@ void main() {
       environment: const <String, String>{},
       currentDirectory: '/repo/rf',
     );
-    expect(
-      explicitCpu.command.where((String a) => a.contains('--ios_multi_cpus=')),
-      <String>['--bazel-arg=--ios_multi_cpus=x86_64'],
-    );
+    expect(explicitCpu.bootIosSimulator, isTrue);
+    expect(explicitCpu.command, <String>[
+      'flutter_dev',
+      'run',
+      '--machine',
+      '--bazel-target=//:app_ios',
+      '-d',
+      'ios-simulator',
+      '--bazel-arg=--ios_multi_cpus=x86_64',
+    ]);
   });
 
   test(
