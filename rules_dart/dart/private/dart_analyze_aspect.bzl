@@ -810,8 +810,11 @@ def _analyze_summary_or_source(ctx, info, srcs, opts, get_staged, get_sdk_inputs
     # The target's generated `.dart` sources are staged too, to resolve
     # its imports against, but are excluded from analysis, as the
     # default path excludes them. A generated source is in the closure
-    # there, but in no dependency's summary. The config still names every
-    # package of the closure, so an import of one resolves to its summary.
+    # there, but in no dependency's summary. Imports of closure
+    # dependencies resolve through their summaries by URI, so
+    # `package_config.json` names only packages with staged files while
+    # the pubspec stub keeps every closure package name for
+    # `depend_on_referenced_packages`.
     summary_staged = project_layout(
         ctx,
         opts.config,
