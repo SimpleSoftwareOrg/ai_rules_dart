@@ -7,8 +7,8 @@ library;
 
 import 'dart:io';
 
-// ignore: avoid_js_rounded_ints — every intermediate value is masked to 32
-// bits before it can exceed the integer precision.
+// Every intermediate value is masked to 32 bits before exceeding integer
+// precision.
 
 const _k = [
   0x428a2f98,

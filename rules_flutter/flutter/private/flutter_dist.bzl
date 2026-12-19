@@ -209,6 +209,23 @@ _flutter_dist_rule = rule(
     doc = "Internal executable rule backing `flutter_dist`.",
 )
 
+_INTERNAL_DIST_KWARGS = ("output_keys", "output_targets", "skipped")
+
+def flutter_dist_error(name, kwargs):
+    """Returns an error message if `kwargs` sets hidden `flutter_dist` attrs, else `None`.
+
+    Args:
+        name: Name of the `flutter_dist` target being validated.
+        kwargs: Dict of keyword arguments passed to `flutter_dist`.
+
+    Returns:
+        An error message string if a reserved attribute was set, or `None`.
+    """
+    for reserved in _INTERNAL_DIST_KWARGS:
+        if reserved in kwargs:
+            return "flutter_dist(%r): `%s` is internal and cannot be set" % (name, reserved)
+    return None
+
 def flutter_dist(name, app_name = None, outputs = {}, symbols = None, **kwargs):
     """Collects packaged Flutter build outputs and symbols into one folder with stable names.
 
@@ -242,10 +259,18 @@ def flutter_dist(name, app_name = None, outputs = {}, symbols = None, **kwargs):
     if type(outputs) != "dict":
         fail("flutter_dist(%r): `outputs` must be a dict mapping keys to target labels" % name)
 
+    err = flutter_dist_error(name, kwargs)
+    if err != None:
+        fail(err)
+
     filtered = filter_dist_outputs(outputs, HOST_CONSTRAINTS)
     keys = sorted(filtered.included.keys())
     targets = [filtered.included[k] for k in keys]
 
+    # `output_keys`, `output_targets`, and `skipped` are internal attributes set
+    # by the macro. Naming them next to a copy of `kwargs` keeps them out of
+    # the public API (`docs/public_api_test.py` excludes such keywords).
+    rule_kwargs = {k: v for k, v in kwargs.items()}
     _flutter_dist_rule(
         name = name,
         app_name = app_name or name,
@@ -253,5 +278,5 @@ def flutter_dist(name, app_name = None, outputs = {}, symbols = None, **kwargs):
         output_targets = targets,
         symbols = symbols,
         skipped = filtered.skipped,
-        **kwargs
+        **rule_kwargs
     )

@@ -8,6 +8,7 @@ load("//flutter:providers.bzl", "FlutterBundleInfo")
 load(
     "//flutter/private:flutter_dist.bzl",
     "filter_dist_outputs",
+    "flutter_dist_error",
     "host_os_from_constraints",
     "platform_for_dist_key",
 )
@@ -108,6 +109,11 @@ def _host_filter_unit_test_impl(ctx):
         sorted(on_windows.included.keys()),
     )
     asserts.equals(env, 3, len(on_windows.skipped))
+
+    asserts.equals(env, None, flutter_dist_error("dist", {"tags": ["manual"]}))
+    for hidden in ("output_keys", "output_targets", "skipped"):
+        err = flutter_dist_error("dist", {hidden: []})
+        asserts.true(env, err != None and hidden in err, "expected internal attr error for " + hidden)
 
     return unittest.end(env)
 

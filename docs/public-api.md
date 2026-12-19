@@ -679,9 +679,6 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `outputs` (parameter)
   - `symbols` (parameter)
   - `**kwargs`: the other attributes of rule `_flutter_dist_rule`
-    - `output_keys` (attribute)
-    - `output_targets` (attribute)
-    - `skipped` (attribute)
 - `flutter_integration_test` (macro or function)
   - `name` (parameter)
   - `package_name` (parameter)

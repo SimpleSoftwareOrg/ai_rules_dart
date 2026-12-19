@@ -118,9 +118,6 @@
 @rules_flutter//flutter:defs.bzl flutter_bundle_info attr app LABEL mandatory [experimental]
 @rules_flutter//flutter:defs.bzl flutter_bundle_info rule [experimental]
 @rules_flutter//flutter:defs.bzl flutter_dist function
-@rules_flutter//flutter:defs.bzl flutter_dist kwarg output_keys STRING_LIST default=(none)
-@rules_flutter//flutter:defs.bzl flutter_dist kwarg output_targets LABEL_LIST default=(none)
-@rules_flutter//flutter:defs.bzl flutter_dist kwarg skipped STRING_LIST default=(none)
 @rules_flutter//flutter:defs.bzl flutter_dist param **kwargs
 @rules_flutter//flutter:defs.bzl flutter_dist param app_name default=None
 @rules_flutter//flutter:defs.bzl flutter_dist param name mandatory

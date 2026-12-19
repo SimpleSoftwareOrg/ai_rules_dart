@@ -1,3 +1,10 @@
+/// Unit tests for `flutter_dist.dart`.
+///
+/// Tagged `runfiles`: `flutter_dist.dart` imports `package:runfiles`,
+/// which Bazel supplies via `@rules_dart//dart/runfiles` on its `dart_test`.
+@Tags(['runfiles'])
+library;
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -117,6 +124,18 @@ void main() {
         workingDir: workspace.path,
       ),
       '${workspace.path}/dist/release',
+    );
+
+    final outsideDir = Directory('${tempRoot.path}/outside_target')
+      ..createSync();
+    Link('${workspace.path}/escape_link').createSync(outsideDir.path);
+    expect(
+      () => resolveOutDirectory(
+        'escape_link/new_subdir',
+        workspaceRoot: workspace.path,
+        workingDir: workspace.path,
+      ),
+      throwsA(isA<DistException>()),
     );
   });
 
@@ -379,6 +398,72 @@ void main() {
       );
       expect(userNote.existsSync(), isTrue);
       expect(File('${userFolder.path}/item.txt').existsSync(), isTrue);
+    },
+  );
+
+  test(
+    'replaces an existing file with a directory output and protects manifest metadata',
+    () {
+      final srcDir = Directory('${tempRoot.path}/src_swap')..createSync();
+      final webDir = Directory('${srcDir.path}/web')..createSync();
+      File('${webDir.path}/index.html').writeAsStringSync('<h1>ok</h1>');
+
+      final distDir = Directory('${workspace.path}/dist_swap')..createSync();
+      // Plant a regular file at the exact target directory artifact path.
+      File('${distDir.path}/my_app-web-release-1.0.0_1')
+          .writeAsStringSync('stale file blocking directory swap');
+      // Plant a corrupted manifest listing metadata files as managed paths.
+      File('${distDir.path}/manifest.json').writeAsStringSync(
+        jsonEncode({
+          'schema': 1,
+          'app_name': 'my_app',
+          'artifacts': [
+            {'path': 'manifest.json'},
+            {'path': 'SHA256SUMS'},
+          ],
+        }),
+      );
+
+      final configFile = File('${tempRoot.path}/swap_cfg.json')
+        ..writeAsStringSync(
+          jsonEncode({
+            'app_name': 'my_app',
+            'artifacts': [
+              {
+                'key': 'web',
+                'platform': 'web',
+                'mode': 'release',
+                'bundle': webDir.path,
+                'is_directory': true,
+                'build_name': '1.0.0',
+                'build_number': '1',
+                'version_file': null,
+              },
+            ],
+            'symbols': <String>[],
+            'skipped': <String>[],
+          }),
+        );
+
+      runDist(
+        parseDistArgs(['--out', 'dist_swap', '--config', configFile.path]),
+        workspaceRoot: workspace.path,
+        workingDir: workspace.path,
+        outSink: StringBuffer(),
+      );
+
+      expect(
+        Directory('${distDir.path}/my_app-web-release-1.0.0_1').existsSync(),
+        isTrue,
+      );
+      expect(
+        File(
+          '${distDir.path}/my_app-web-release-1.0.0_1/index.html',
+        ).readAsStringSync(),
+        '<h1>ok</h1>',
+      );
+      expect(File('${distDir.path}/manifest.json').existsSync(), isTrue);
+      expect(File('${distDir.path}/SHA256SUMS').existsSync(), isTrue);
     },
   );
 }

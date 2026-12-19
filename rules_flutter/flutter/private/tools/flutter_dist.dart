@@ -203,6 +203,45 @@ bool _sameOrContains(String candidateNorm, String workspaceNorm) {
   return _isStrictlyInside(candidateNorm, workspaceNorm);
 }
 
+String _resolveWithExistingAncestor(String normalizedPath) {
+  final trailing = <String>[];
+  var cursor = normalizedPath;
+  while (true) {
+    final FileSystemEntityType type = FileSystemEntity.typeSync(
+      cursor,
+      followLinks: false,
+    );
+    if (type != FileSystemEntityType.notFound) {
+      late final String resolvedAncestor;
+      if (Directory(cursor).existsSync()) {
+        resolvedAncestor = normalizePath(
+          Directory(cursor).resolveSymbolicLinksSync(),
+        );
+      } else if (File(cursor).existsSync()) {
+        resolvedAncestor = normalizePath(
+          File(cursor).resolveSymbolicLinksSync(),
+        );
+      } else {
+        throw DistException(
+          'refusing --out under broken symlink: "$cursor"',
+        );
+      }
+      if (trailing.isEmpty) return resolvedAncestor;
+      return _joinPaths(
+        resolvedAncestor,
+        trailing.reversed.join(Platform.pathSeparator),
+      );
+    }
+    final String parent = Directory(cursor).parent.path;
+    if (parent == cursor) return normalizedPath;
+    final String base = cursor
+        .substring(parent.length)
+        .replaceAll(RegExp(r'^[/\\]+'), '');
+    if (base.isNotEmpty) trailing.add(base);
+    cursor = parent;
+  }
+}
+
 /// Resolves and validates `--out` against [workspaceRoot] and [workingDir].
 ///
 /// Relative `--out` paths that escape or equal [workspaceRoot] are refused, as
@@ -236,19 +275,17 @@ String resolveOutDirectory(
       '"$normWs" (resolved: "$resolved")',
     );
   }
-  final dir = Directory(resolved);
-  if (dir.existsSync()) {
-    final String real = normalizePath(dir.resolveSymbolicLinksSync());
-    if (_isFilesystemRoot(real) || _sameOrContains(real, normWs)) {
-      throw DistException(
-        'refusing --out symlink resolving to "$real"',
-      );
-    }
-    if (!isAbs && !_isStrictlyInside(normWs, real)) {
-      throw DistException(
-        'refusing relative --out resolving outside workspace root to "$real"',
-      );
-    }
+  final String realWs = _resolveWithExistingAncestor(normWs);
+  final String real = _resolveWithExistingAncestor(resolved);
+  if (_isFilesystemRoot(real) || _sameOrContains(real, realWs)) {
+    throw DistException(
+      'refusing --out symlink resolving to "$real"',
+    );
+  }
+  if (!isAbs && !_isStrictlyInside(realWs, real)) {
+    throw DistException(
+      'refusing relative --out resolving outside workspace root to "$real"',
+    );
   }
   return resolved;
 }
@@ -566,10 +603,31 @@ void _swapDirectoryAtomic(
   Directory stagingDir,
   Directory destinationDir,
 ) {
-  if (destinationDir.existsSync()) {
-    destinationDir.deleteSync(recursive: true);
+  final FileSystemEntityType existingType = FileSystemEntity.typeSync(
+    destinationDir.path,
+    followLinks: false,
+  );
+  switch (existingType) {
+    case FileSystemEntityType.directory:
+      destinationDir.deleteSync(recursive: true);
+    case FileSystemEntityType.link:
+      Link(destinationDir.path).deleteSync();
+    case FileSystemEntityType.file:
+      File(destinationDir.path).deleteSync();
+    case FileSystemEntityType.unixDomainSock:
+    case FileSystemEntityType.pipe:
+    case FileSystemEntityType.notFound:
+      break;
   }
   stagingDir.renameSync(destinationDir.path);
+}
+
+bool _isReservedMetadataName(String name) {
+  if (Platform.isWindows) {
+    final String lower = name.toLowerCase();
+    return lower == 'manifest.json' || lower == 'sha256sums';
+  }
+  return name == 'manifest.json' || name == 'SHA256SUMS';
 }
 
 Set<String> _readPreviousManagedPaths(String outDirPath) {
@@ -584,7 +642,9 @@ Set<String> _readPreviousManagedPaths(String outDirPath) {
     for (final Object? item in artifacts) {
       if (item is Map<String, Object?>) {
         final Object? path = item['path'];
-        if (path is String && _isSafeRelativeChild(path)) {
+        if (path is String &&
+            _isSafeRelativeChild(path) &&
+            !_isReservedMetadataName(path)) {
           result.add(path);
         }
       }
