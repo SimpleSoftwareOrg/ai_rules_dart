@@ -1,0 +1,53 @@
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_library", "dart_test")
+load(":repo_name.bzl", "RULES_FLUTTER_REPO")
+
+write_file(
+    name = "repo_name",
+    out = "lib/src/repo_name.dart",
+    content = [
+        "/// Canonical Bazel repository name of `rules_flutter`.",
+        "const String rulesFlutterRepo = '%s';" % RULES_FLUTTER_REPO,
+        "",
+    ],
+)
+
+_LIB_SRCS = [
+    "lib/flutter_ide.dart",
+    ":repo_name",
+]
+
+_LIB_DEPS = [
+    "@rules_dart//dart:ide_lib",
+]
+
+dart_library(
+    name = "ide_lib",
+    package_name = "flutter_ide",
+    srcs = _LIB_SRCS,
+    visibility = ["//flutter/private/ide:__subpackages__"],
+    deps = _LIB_DEPS,
+)
+
+dart_binary(
+    name = "ide_bin",
+    package_name = "flutter_ide",
+    srcs = _LIB_SRCS,
+    code_assets_from_deps = False,
+    compile_mode = "exe",
+    main = "bin/ide.dart",
+    visibility = ["//flutter:__pkg__"],
+    deps = _LIB_DEPS,
+)
+
+dart_test(
+    name = "ide_test",
+    size = "small",
+    main = "test/flutter_ide_test.dart",
+    deps = [
+        ":ide_lib",
+        "@rules_dart//dart:ide_lib",
+        "@rules_dart//dart/internal:ide_path",
+        "@rules_dart//dart/internal:ide_test",
+    ],
+)

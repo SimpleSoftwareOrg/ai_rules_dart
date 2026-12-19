@@ -11,6 +11,7 @@ const Set<String> _publicFiles = {
   '@rules_dart//dart:analyze.bzl',
   '@rules_dart//dart:defs.bzl',
   '@rules_dart//dart:extensions.bzl',
+  '@rules_dart//dart:ide.bzl',
   '@rules_dart//dart:providers.bzl',
   '@rules_dart//dart:repositories.bzl',
   '@rules_dart//dart:toolchain.bzl',
