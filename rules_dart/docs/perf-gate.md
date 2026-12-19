@@ -75,3 +75,32 @@ noisy above 14.0, 56 processors)`. `--settle=SECONDS` (default 0: off)
    disagreed (the 5,000-library deep analysis with the aspects and stock, the
    2,000- and 5,000-library wide analysis, the Flutter plain stock and plugins
    edits) must be taken again on the gate's runner before they can gate.
+
+## The memory gate (nightly)
+
+`dart-memory-gate.yaml` runs every night on `ubuntu-latest` (#1285). It
+measures the app61k profile scaled to 0.21 (12,810 files, both big packages
+above the 2,048-file Big threshold) with `consumer.bazelrc` (flows `memgate.`)
+and with `consumer_low_ram.bazelrc` after it (`memgate_low_ram.`): the
+whole-repo lint (its set-up is the clean build from a new server), a
+`core_big` body edit with its lint, and an API edit of `api_models` with the
+app build. The flows pin the runner's 4 CPUs and 16 GB in `.bazelrc.user`
+(`--jobs`, `--local_resources=cpu`, the server JVM's `MaxRAM` and processor
+count), so a larger machine measures what the runner does.
+
+    bench check --flows=memgate.,memgate_low_ram. --scratch=DIR \
+        --memory-budgets=perf/data/memgate.budgets.json [--memory-report=FILE]
+    bench check --rows=ROWS --memory-budgets=...    # rows measured earlier
+    bench budgets --rows=A,B,C --out=perf/data/memgate.budgets.json --how=TEXT
+
+Each flow's figures are the largest over its runs: the peak PSS of every role
+(the Bazel server, each worker by its pool's mnemonic), the peak and steady
+(right after the command) PSS of the server's process tree, and the server's
+used heap after GC, for the timed runs and with `setup_` for the set-up build.
+A role's steady PSS is reported, not budgeted. A figure fails above
+`max(reference x (1 + margin), reference + floor)` (the file's `margin`, 15%,
+and `floor_mb`, 32 MB); a role with no budget fails above the floor, a role
+that no longer runs passes. `bench budgets` takes each reference as the
+largest value over repeated rows of one commit and prints each figure's
+spread; the file's `how` says which commit and runs. After an accepted change
+in memory, take the budgets again from three or more runs of the new commit.
