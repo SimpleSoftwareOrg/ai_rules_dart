@@ -19,7 +19,7 @@ Bazel rules (`ai_rules_flutter`, `@rules_flutter`) for building Flutter apps on 
 **Requirements:** Bazel `9.3.0`+ (`.bazelversion`); `flutter.toolchain` fetches Flutter `3.47.9`. Platform builds need Xcode (macOS/iOS), Android SDK (Android), or C++/MSVC (Linux/Windows). Common errors and fixes: [Troubleshooting](docs/troubleshooting.md).
 
 ## Quick start
-Create `.bazelversion`:
+If you already have a Flutter project, paste the release notes' `MODULE.bazel` block and run `bazel run @rules_flutter//tools/init` (see [Getting started](#getting-started)). Otherwise, create `.bazelversion`:
 <!-- block: start-bazelversion -->
 ```text
 9.3.0
@@ -130,7 +130,15 @@ If `flutter build` works for you, here is what Bazel adds:
 
 ## Getting started
 
-Moving an existing Flutter project? Follow the [step-by-step migration guide](docs/migrating.md) and check [side-by-side file ownership](docs/side-by-side.md) to keep stock `flutter` and Bazel working together.
+Moving an existing Flutter project? Run the project initializer after pasting the `MODULE.bazel` block from the release notes (or [MODULE.bazel](#modulebazel) below), then run your tests:
+
+```sh
+bazel run @rules_flutter//tools/init -- --dry-run
+bazel run @rules_flutter//tools/init
+bazel test //...
+```
+
+`init` reads `pubspec.yaml`, `pubspec.lock`, and your platform folders (`android/`, `ios/`, `macos/`, `linux/`, `windows/`, `web/`), writes missing workspace files (`.bazelversion`, `.bazelrc`, `.gitignore`, `analysis_options.yaml`, and a root `BUILD.bazel` with `gazelle`), prints snippets to add to any existing files without overwriting them, runs `bazel run @rules_flutter//flutter:pub -- get` when `pubspec.lock` is missing, and runs Gazelle when configured. For manual setup details, follow the [step-by-step migration guide](docs/migrating.md) and check [side-by-side file ownership](docs/side-by-side.md) to keep stock `flutter` and Bazel working together.
 
 ### Requirements
 
