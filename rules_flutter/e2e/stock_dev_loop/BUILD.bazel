@@ -1,6 +1,7 @@
 load("@android_model//:defs.bzl", "flutter_android_app")
 load("@rules_flutter//flutter:android.bzl", "flutter_android_pin")
 load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_test")
+load("@rules_flutter//flutter:ios.bzl", "flutter_ios_app")
 load("@rules_flutter//flutter:linux.bzl", "flutter_linux_app")
 load(":dev_files_probe.bzl", "dev_files_probe")
 
@@ -145,6 +146,12 @@ flutter_linux_app(
     application = ":app_flutter",
     gtk_app_id = "dev.rdf.counter",
     target_compatible_with = ["@platforms//os:linux"],
+)
+
+flutter_ios_app(
+    name = "app_ios",
+    application = ":app_flutter",
+    bundle_id = "dev.rdf.counter",
 )
 
 flutter_application(

@@ -122,9 +122,12 @@ The end-to-end check needs a device and the stock tool of the rules' Flutter rel
 directory, starts it with `flutter_dev run --machine`, and verifies: first frame built, every
 `ext.rules_flutter.*` command of the debug agent, Dart edit + hot reload keeping widget state,
 `.arb` edit visible after hot reload, VM service breakpoint binding to a line, hot restart resetting
-state, and clean exit with zero orphan child processes. Nightly CI runs this automatically in
-`.github/workflows/flutter-full.yaml` (`e2e-hot-reload-linux` and `e2e-hot-reload-android`). It
-prints a JSON report, tails the app log on failure, and exits 1 when a check failed.
+state, Dart syntax error injection + recovery reload, and clean exit with zero orphan child
+processes. Nightly CI wires this automatically in `.github/workflows/flutter-full.yaml`
+(`e2e-hot-reload-linux`, `e2e-hot-reload-android`, and `e2e-hot-reload-ios`, which boots an iOS
+simulator via `ios_simulator_boot.dart` when `--device=ios-simulator` is passed; live macOS CI
+runs await un-drafting). It prints a JSON report, tails the app log on failure, and exits 1 when a
+check failed.
 
 ```sh
 cd e2e/stock_dev_loop   # Android also needs .bazelrc.user with the SDK and NDK
