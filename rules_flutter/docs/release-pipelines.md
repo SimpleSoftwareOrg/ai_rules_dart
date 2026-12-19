@@ -8,7 +8,7 @@ End-to-end delivery from `bazel build` and Bazel signing targets to Google Play,
 
 | Tool / step | Input file | Bazel build / run target |
 | --- | --- | --- |
-| fastlane `upload_to_play_store` / `supply` | `build/app/outputs/bundle/release/app-release.aab` (or `bazel-bin/app_release_bundle.aab` when built-signed) and `bazel-bin/app_release_r8/mapping.txt` (`app_release_desugared_lib_dex/mapping.txt` with core library desugaring) | `bazel run //:app_release_bundle_sign` and `bazel build //:app_release_mapping` |
+| fastlane `upload_to_play_store` / `supply` | `build/app/outputs/bundle/release/app-release.aab` (or `bazel-bin/app_release_bundle.aab` when build-signed) and `bazel-bin/app_release_r8/mapping.txt` (`app_release_desugared_lib_dex/mapping.txt` with core library desugaring) | `bazel run //:app_release_bundle_sign` and `bazel build //:app_release_mapping` |
 | fastlane `upload_to_testflight` (`pilot`) | `bazel-bin/my_app_ios_release.ipa` | `bazel build -c opt --ios_multi_cpus=arm64 --apple_generate_dsym //:my_app_ios_release` |
 | `xcrun altool` / Transporter / Xcode Organizer | `bazel-bin/my_app_ios_release.ipa` or `bazel-bin/my_app_ios_release.xcarchive` | `bazel build -c opt --ios_multi_cpus=arm64 --apple_generate_dsym //:my_app_ios_release` or `//:my_app_archive` |
 | Firebase App Distribution (`firebase appdistribution:distribute`) | `build/app/outputs/flutter-apk/app-release.apk`, `build/app/outputs/bundle/release/app-release.aab`, or `bazel-bin/my_app_ios_release.ipa` | `bazel run //:app_release_sign`, `bazel run //:app_release_bundle_sign`, or `bazel build -c opt --ios_multi_cpus=arm64 //:my_app_ios_release` |
@@ -107,7 +107,7 @@ Generate a SLSA build provenance attestation **after** signing the final `.aab` 
 
 ```sh
 # Status: not tested
-gh attestation verify dist/app-release.aab --owner <github-org-or-user>
+gh attestation verify build/app/outputs/bundle/release/app-release.aab --owner <github-org-or-user>
 ```
 
 > **Store re-signing note.** Google Play (with Play App Signing) and Apple's App Store re-sign your `.aab`/`.ipa` before delivering binaries to end-user devices, so binaries extracted from a phone have a different digest and signature than the artifact CI uploaded. `gh attestation verify` verifies the **uploaded CI artifact** archived in GitHub Releases or workflow artifacts.
