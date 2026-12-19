@@ -16,6 +16,8 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 
 public final class Pin {
   private static void die(String message) {
@@ -32,6 +34,171 @@ public final class Pin {
   static String withoutLockPackages(String json) {
     String inner = json.replaceFirst("(?m)^    \"lock_packages\": \\[[^\\]]*\\],\n", "");
     return inner.equals(json) ? json.replaceFirst(",\n    \"lock_packages\": \\[[^\\]]*\\]\n", "\n") : inner;
+  }
+
+  /**
+   * Returns a parsed pin model normalized for `--check`: `lock_packages` is dropped, and the
+   * signing configuration `name` of non-debuggable variants is omitted so `--check` passes with
+   * and without `android/key.properties` when Gradle selects between `release` and `debug`.
+   */
+  @SuppressWarnings("unchecked")
+  static Object comparableModel(String json) {
+    Object root = new JsonParser(json).parse();
+    if (!(root instanceof Map<?, ?>)) return root;
+    Map<String, Object> map = (Map<String, Object>) root;
+    map.remove("lock_packages");
+    Object rawProjects = map.get("projects");
+    if (rawProjects instanceof Map<?, ?>) {
+      Map<?, ?> projects = (Map<?, ?>) rawProjects;
+      for (Object rawProject : projects.values()) {
+        if (!(rawProject instanceof Map<?, ?>)) continue;
+        Map<?, ?> project = (Map<?, ?>) rawProject;
+        Object rawVariants = project.get("variants");
+        if (!(rawVariants instanceof Map<?, ?>)) continue;
+        Map<?, ?> variants = (Map<?, ?>) rawVariants;
+        for (Object rawVariant : variants.values()) {
+          if (!(rawVariant instanceof Map<?, ?>)) continue;
+          Map<?, ?> variant = (Map<?, ?>) rawVariant;
+          if (!Boolean.FALSE.equals(variant.get("debuggable"))) continue;
+          Object rawSigning = variant.get("signing");
+          if (rawSigning instanceof Map<?, ?>) {
+            ((Map<String, Object>) rawSigning).remove("name");
+          }
+        }
+      }
+    }
+    return map;
+  }
+
+  static boolean sameForCheck(String currentJson, String committedJson) {
+    try {
+      return comparableModel(currentJson).equals(comparableModel(committedJson));
+    } catch (IllegalArgumentException e) {
+      return false;
+    }
+  }
+
+  private static final class JsonParser {
+    private final String s;
+    private int i = 0;
+
+    JsonParser(String s) {
+      this.s = s;
+    }
+
+    Object parse() {
+      Object v = readValue();
+      skipWs();
+      if (i != s.length()) throw new IllegalArgumentException("trailing JSON content at " + i);
+      return v;
+    }
+
+    private void skipWs() {
+      while (i < s.length()) {
+        char c = s.charAt(i);
+        if (c == ' ' || c == '\n' || c == '\r' || c == '\t') i++;
+        else break;
+      }
+    }
+
+    private Object readValue() {
+      skipWs();
+      if (i >= s.length()) throw new IllegalArgumentException("unexpected end of JSON");
+      char c = s.charAt(i);
+      if (c == '{') return readObject();
+      if (c == '[') return readArray();
+      if (c == '"') return readString();
+      if (c == 't' && s.startsWith("true", i)) { i += 4; return Boolean.TRUE; }
+      if (c == 'f' && s.startsWith("false", i)) { i += 5; return Boolean.FALSE; }
+      if (c == 'n' && s.startsWith("null", i)) { i += 4; return null; }
+      return readNumber();
+    }
+
+    private Map<String, Object> readObject() {
+      i++; // '{'
+      Map<String, Object> out = new TreeMap<>();
+      skipWs();
+      if (i < s.length() && s.charAt(i) == '}') { i++; return out; }
+      while (true) {
+        skipWs();
+        if (i >= s.length() || s.charAt(i) != '"') throw new IllegalArgumentException("expected key at " + i);
+        String key = readString();
+        skipWs();
+        if (i >= s.length() || s.charAt(i) != ':') throw new IllegalArgumentException("expected ':' at " + i);
+        i++;
+        out.put(key, readValue());
+        skipWs();
+        if (i >= s.length()) throw new IllegalArgumentException("unterminated object");
+        char c = s.charAt(i++);
+        if (c == '}') return out;
+        if (c != ',') throw new IllegalArgumentException("expected ',' or '}' at " + (i - 1));
+      }
+    }
+
+    private List<Object> readArray() {
+      i++; // '['
+      List<Object> out = new ArrayList<>();
+      skipWs();
+      if (i < s.length() && s.charAt(i) == ']') { i++; return out; }
+      while (true) {
+        out.add(readValue());
+        skipWs();
+        if (i >= s.length()) throw new IllegalArgumentException("unterminated array");
+        char c = s.charAt(i++);
+        if (c == ']') return out;
+        if (c != ',') throw new IllegalArgumentException("expected ',' or ']' at " + (i - 1));
+      }
+    }
+
+    private String readString() {
+      i++; // '"'
+      StringBuilder out = new StringBuilder();
+      while (i < s.length()) {
+        char c = s.charAt(i++);
+        if (c == '"') return out.toString();
+        if (c == '\\') {
+          if (i >= s.length()) throw new IllegalArgumentException("unterminated escape");
+          char e = s.charAt(i++);
+          switch (e) {
+            case '"': case '\\': case '/': out.append(e); break;
+            case 'b': out.append('\b'); break;
+            case 'f': out.append('\f'); break;
+            case 'n': out.append('\n'); break;
+            case 'r': out.append('\r'); break;
+            case 't': out.append('\t'); break;
+            case 'u':
+              if (i + 4 > s.length()) throw new IllegalArgumentException("bad unicode escape");
+              out.append((char) Integer.parseInt(s.substring(i, i + 4), 16));
+              i += 4;
+              break;
+            default: throw new IllegalArgumentException("bad escape \\" + e);
+          }
+        } else {
+          out.append(c);
+        }
+      }
+      throw new IllegalArgumentException("unterminated string");
+    }
+
+    private String readNumber() {
+      int start = i;
+      if (i < s.length() && s.charAt(i) == '-') i++;
+      int digits = i;
+      while (i < s.length() && Character.isDigit(s.charAt(i))) i++;
+      if (i == digits) throw new IllegalArgumentException("unexpected token at " + start);
+      if (i < s.length() && s.charAt(i) == '.') {
+        i++;
+        while (i < s.length() && Character.isDigit(s.charAt(i))) i++;
+      }
+      if (i < s.length() && (s.charAt(i) == 'e' || s.charAt(i) == 'E')) {
+        i++;
+        if (i < s.length() && (s.charAt(i) == '+' || s.charAt(i) == '-')) i++;
+        int exp = i;
+        while (i < s.length() && Character.isDigit(s.charAt(i))) i++;
+        if (i == exp) throw new IllegalArgumentException("invalid exponent at " + start);
+      }
+      return s.substring(start, i);
+    }
   }
 
   /**
@@ -176,7 +343,7 @@ public final class Pin {
     }
     if (check) {
       boolean same = Files.isRegularFile(target)
-          && withoutLockPackages(Files.readString(tmp)).equals(withoutLockPackages(Files.readString(target)));
+          && sameForCheck(Files.readString(tmp), Files.readString(target));
       Files.delete(tmp);
       if (!same) die(target + " is not what Gradle gives now; run the pin target without --check and commit the result");
       System.out.println("android_pin: " + target + " is current");

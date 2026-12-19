@@ -4,7 +4,7 @@ Debug, profile and release APKs, the APKs of `--split-per-abi`, an app bundle an
 Android project the template wrote (see MODULE.bazel).
 """
 
-load("@android_model//:defs.bzl", "flutter_android_apk_test", "flutter_android_app", "flutter_android_bundle_test")
+load("@android_model//:defs.bzl", "flutter_android_apk_test", "flutter_android_app", "flutter_android_bundle_test", "flutter_android_sign_test")
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options")
 load("@rules_flutter//flutter:android.bzl", "flutter_android_aar", "flutter_android_pin")
@@ -75,6 +75,15 @@ flutter_android_app(
 flutter_android_app(
     name = "android_release",
     application = ":app",
+    split_per_abi = True,
+    variant = "release",
+)
+
+# Same release variant built unsigned via `signing = "external"` on a pin made without key.properties.
+flutter_android_app(
+    name = "android_release_external",
+    application = ":app",
+    signing = "external",
     split_per_abi = True,
     variant = "release",
 )
@@ -165,6 +174,36 @@ flutter_android_bundle_test(
     ],
     version_code = 1,
     version_name = "1.0.0",
+)
+
+flutter_android_apk_test(
+    name = "android_release_external_test",
+    absent_classes = ["Lio/flutter/embedding/android/FlutterActivity;"],
+    absent_entries = ["assets/flutter_assets/kernel_blob.bin"],
+    app = "android_release_external",
+    classes = ["Ldev/rdf/android_template/MainActivity;"],
+    entries = [
+        "lib/armeabi-v7a/libapp.so",
+        "lib/arm64-v8a/libapp.so",
+        "lib/x86_64/libapp.so",
+    ],
+    signed = False,
+    version_code = 1,
+    version_name = "1.0.0",
+)
+
+flutter_android_bundle_test(
+    name = "android_release_external_bundle_test",
+    app = "android_release_external",
+    entries = ["base/lib/arm64-v8a/libapp.so"],
+    signed = False,
+    version_code = 1,
+    version_name = "1.0.0",
+)
+
+flutter_android_sign_test(
+    name = "android_release_external_sign_test",
+    app = "android_release_external",
 )
 
 # `flutter build apk --build-name=1.4.0 --build-number=456` and `flutter build appbundle` with them:

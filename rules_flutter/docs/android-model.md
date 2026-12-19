@@ -99,7 +99,10 @@ recorded them says "not in the pin" instead, and pinning once more records them.
 
 `bazel run //:android_pin -- --check` fails when the file is not what Gradle gives now, without writing
 it (for CI). It leaves `lock_packages` out of the comparison, so a package that is Dart only can change,
-and a pin written before the list existed stays current. Two pins of the same inputs are the same bytes.
+and a pin written before the list existed stays current. It also leaves the signing configuration name
+of non-debuggable variants out of the comparison (the pin step does not see `flutter_android_app`),
+so `--check` passes both with and without `android/key.properties` when the Gradle file chooses the
+release signing configuration only if that file exists. Two pins of the same inputs are the same bytes.
 
 `MODULE.bazel`:
 
@@ -725,11 +728,36 @@ log.
 
 - A debug build, and a release build whose signing configuration is the debug one (what the Flutter
   template writes: `signingConfig = signingConfigs.getByName("debug")`), are signed in the build with
-  the debug key, which is no secret (see "Debug key").
-- A release build with any other signing configuration is built **unsigned**
-  (`bazel-bin/app_release_apk-unsigned.apk`), and `bazel run //:app_release_sign` signs it outside
-  the build, with AGP's signer and the schemes the signing configuration names. The pin records the
-  configuration's name and schemes only. The key comes from where the stock tools' users keep it:
+  the debug key, which is no secret (see "Debug key"). In the default `signing = "auto"` mode,
+  building a non-debuggable variant (such as `release`) that uses the debug key prints a one-line
+  note that a store will refuse it and suggests `signing = "external"`. Set `signing = "debug"` to
+  sign with the debug key explicitly without that note.
+- A release build with any other signing configuration (or any variant with `signing = "external"`) is
+  built **unsigned** (`bazel-bin/app_release_apk-unsigned.apk`), and `bazel run //:app_release_sign`
+  signs it outside the build, with AGP's signer and the schemes the signing configuration names (or
+  AGP's defaults for v1 to v3 when the pin has none).
+  Many Gradle files follow Flutter's deployment guide and choose `release` signing only when
+  `key.properties` exists on disk:
+
+  ```kotlin
+  signingConfig = if (keystorePropertiesFile.exists()) signingConfigs.getByName("release")
+                  else signingConfigs.getByName("debug")
+  ```
+
+  Because `android/key.properties` is normally not checked in, a pin made without it records
+  `debug` signing for `release`. Set `signing = "external"` on the release `flutter_android_app` so
+  Bazel always builds it unsigned and generates `_sign` and `_bundle_sign`:
+
+  ```starlark
+  flutter_android_app(
+      name = "app_release",
+      application = ":my_app",
+      variant = "release",
+      signing = "external",
+  )
+  ```
+
+  The pin records the configuration's name and schemes only. The key comes from where the stock tools' users keep it:
   - `android/key.properties` (the file Flutter's deployment guide has you write and keep out of
     version control: `storeFile`, `storePassword`, `keyAlias`, `keyPassword`), or another such file
     named with `-- --key-properties <file>`; or
