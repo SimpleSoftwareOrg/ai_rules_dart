@@ -154,6 +154,7 @@ def analysis_execution_requirements(mnemonic):
     requirements = {
         "supports-workers": "1",
         "requires-worker-protocol": "proto",
+        "supports-path-mapping": "1",
     }
     if mnemonic == "DartAnalyzerSummary":
         requirements["worker-key-mnemonic"] = "DartAnalyze"
@@ -548,6 +549,7 @@ def _analyzer_sdk_summary_impl(ctx):
         mnemonic = "DartAnalyzerSdkSummary",
         progress_message = "Summarizing the Dart SDK for analysis",
         env = writable_home_env(dart_sdk_info.dart, summary),
+        execution_requirements = {"supports-path-mapping": "1"},
         toolchain = _TOOLCHAIN,
     )
     return [DefaultInfo(files = depset([summary]))]
@@ -800,6 +802,7 @@ def _build_embedder_sdk_summary(ctx, info, files, embedder_yaml):
         mnemonic = "DartAnalyzerSdkSummary",
         progress_message = "Summarizing Dart embedder SDK %{label}",
         env = writable_home_env(dart_sdk_info.dart, embedder_sdk),
+        execution_requirements = {"supports-path-mapping": "1"},
         toolchain = _TOOLCHAIN,
     )
     return embedder_sdk
@@ -1150,6 +1153,19 @@ def _summary_stage_uncovered(info, own_records, uncovered_pkgs, prefix, stage_ro
 def _package_record_arg(pkg):
     return "%s\t%s\t%s" % (pkg.package_name, pkg.lib_root, getattr(pkg, "language_version", "") or "")
 
+def _percent_free(text):
+    """`text` with `%` doubled, for use in an `Args` format string."""
+    return text.replace("%", "%%")
+
+def _add_in_stage(args, flag, stage, rel, prefix = ""):
+    """Adds `flag` and `prefix` + `<stage>/<rel>` (`<stage>` alone for an empty `rel`).
+
+    `stage` goes in as a `File`, so `--experimental_output_paths=strip` maps
+    it; a path built from `stage.path` would keep the configuration in it.
+    """
+    suffix = ("/" + _percent_free(rel)) if rel else ""
+    args.add_all([stage], before_each = flag, format_each = _percent_free(prefix) + "%s" + suffix, expand_directories = False)
+
 def _summary_run_action(ctx, info, own_records, action, closure):
     """Runs `summarize`, which lays out its sources and package config itself.
 
@@ -1190,27 +1206,30 @@ def _summary_run_action(ctx, info, own_records, action, closure):
     args.set_param_file_format("multiline")
     args.add("summarize")
     args.add("--sdk", sdk_root_path(dart_sdk_info))
-    args.add("--stage-dir", action.stage.path)
-    args.add("--summary-root", closure.stage_root)
-    args.add("--packages", "%s/%s.package_config.json" % (action.stage.path, action.name))
+    _add_in_stage(args, "--stage-dir", action.stage, "")
+    _add_in_stage(args, "--summary-root", action.stage, closure.stage_root)
+    _add_in_stage(args, "--packages", action.stage, action.name + ".package_config.json")
     args.add("--out", summary)
     args.add("--digest-out", digest)
     args.add("--unused-inputs-out", unused_inputs)
     args.add("--sdk-summary", sdk_summary)
     for f, link in zip(action.srcs, action.staged):
-        args.add("--source", link)
+        _add_in_stage(args, "--source", action.stage, link)
         args.add("--stage-from", f)
         args.add("--uri", _package_uri(info, f))
     for link, f in action.uncovered_staged:
-        args.add("--dep-source", link)
+        _add_in_stage(args, "--dep-source", action.stage, link)
         args.add("--dep-from", f)
     for link, f in action.uncovered_dirs:
-        args.add("--dep-dir", link)
+        _add_in_stage(args, "--dep-dir", action.stage, link)
 
-        # A directory: the tool links it whole, so pass its path, not its contents.
-        args.add("--dep-dir-from", f.path)
+        # A directory: the tool links it whole, so pass its File, not its contents.
+        args.add_all([f], before_each = "--dep-dir-from", expand_directories = False)
     for own_name, own_root in closure.own_roots:
-        args.add("--own-root", "%s\t%s" % (own_name, own_root))
+        if own_root:
+            _add_in_stage(args, "--own-root", action.stage, own_root, own_name + "\t")
+        else:
+            args.add("--own-root", own_name + "\t")
     args.add_all(info.transitive_packages, map_each = _package_record_arg, before_each = "--package-record")
     args.add_all(summary_inputs, before_each = "--summary")
     mnemonic = analysis_mnemonic("DartAnalyzerSummary", len(action.srcs))
@@ -1525,8 +1544,9 @@ def _dart_analyzer_summary_impl(target, ctx):
     # characters on a Windows runner, and a staged path past 260 is read with
     # the extended-length spelling or not at all. The stage and its root named
     # after the target twice cost 63 characters more.
+    # Relative to `stage_dir`: `_add_in_stage` puts the directory in front.
     stage_dir = ctx.actions.declare_directory(ctx.label.name + ".sstg")
-    stage_root = "%s/r.summary_root" % stage_dir.path
+    stage_root = "r.summary_root"
 
     plan = struct(stage_root = stage_root, inherited = inherited, covered = owners != None)
     stage = _summary_stage_all(info, own_records, srcs, plan)

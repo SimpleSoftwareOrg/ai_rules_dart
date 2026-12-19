@@ -194,6 +194,7 @@ def _format_is_singleplex_worker_test_impl(env, target):
     env.expect.that_dict(FORMAT_EXECUTION_REQUIREMENTS).contains_exactly({
         "supports-workers": "1",
         "requires-worker-protocol": "proto",
+        "supports-path-mapping": "1",
     })
 
 def _copy_tree_runs_aot_test_impl(env, target):
