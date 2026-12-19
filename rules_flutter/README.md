@@ -2930,9 +2930,18 @@ What follows this today:
 | `FLUTTER_BUILD_NAME` and `FLUTTER_BUILD_NUMBER` Dart defines (`appBuildName`, `appBuildNumber` of `package:flutter/services.dart`) | Yes, on Flutter 3.47 and later, in every mode and on every platform, web included, as `flutter build` and `flutter run` pass them. A value no source sets is left out. A `flutter_test` passes its own `build_name` and `build_number`, else its pubspec's `version`, as `flutter test` does (not the flags, which `flutter test` does not take), to its own code only, so `appBuildName` of `package:flutter` is `null` there, a known difference from `flutter test` (see [flutter_test](#flutter_test)). Not in `flutter_integration_test`. |
 | Android APKs, app bundle, `BuildConfig` (`flutter_android_app`) | Yes: versionCode is the build number (`1000 * n` more in the APK of one ABI with `split_per_abi`), versionName the build name, wherever the app's Gradle file takes `flutter.versionCode` and `flutter.versionName`. A literal there wins, as in a stock build, and the build prints one line when a flag is ignored for it. |
 | iOS and macOS `Info.plist` | Yes, as `flutter build ios` and `flutter build macos` set it (below). |
-| Windows runner | Not yet: no version (#404). |
+| Windows runner | Not yet: no `.exe` `FILEVERSION` resource embedded (#404, #452); `FLUTTER_BUILD_*` defines still apply. |
 
-So a CI build number set with the flag reaches the app's Dart code, an APK, an app bundle, an IPA and a macOS app.
+So a CI build number set with the flag reaches the app's Dart code, an APK, an app bundle, an IPA and a macOS app:
+
+| Platform | Where the version lands in built outputs |
+|---|---|
+| Linux | `data/flutter_assets/version.json` (`version`, `build_number`) and `FLUTTER_BUILD_*` Dart defines |
+| Web | `version.json` (`version`, `build_number`) and `FLUTTER_BUILD_*` Dart defines |
+| iOS | `Info.plist` (`CFBundleShortVersionString`, `CFBundleVersion`) and `FLUTTER_BUILD_*` Dart defines |
+| macOS | `Contents/Info.plist` (`CFBundleShortVersionString`, `CFBundleVersion`) and `FLUTTER_BUILD_*` Dart defines |
+| Android | APK / app bundle manifest (`versionName`, `versionCode`), `BuildConfig`, and `FLUTTER_BUILD_*` Dart defines |
+| Windows | `FLUTTER_BUILD_*` Dart defines only; `.exe` `FILEVERSION` resource awaits #452 |
 
 When the version comes from the pubspec, the version action writes the defines to a file that every compile of the app reads. In a debug build that file is not part of the shared modules' configuration: the modules compile without it, and while every shared module still runs a lightweight version-check/copy action against the app's version defines, only `package:flutter` (whose `appBuildName` reads the two defines) recompiles per app. `FlutterApplicationInfo.build_name_override` and `build_number_override` say only what the flag or attribute set; read `version_file` for the version.
 

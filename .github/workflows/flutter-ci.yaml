@@ -918,6 +918,10 @@ jobs:
         timeout-minutes: 27
         if: matrix.leg == 'smoke'
         run: .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/pubspec_assets --bazel=bazel
+      - name: Run e2e/version_all
+        timeout-minutes: 27
+        if: matrix.leg == 'smoke'
+        run: .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/version_all --bazel=bazel
       # About 300 MB of cold downloads (a whole unlisted release): a pull request skips it only when
       # every changed path is inert for it (`ci_scope.sh custom-release`, output custom_release of the
       # job `changes`); a push to main, a nightly and a dispatch always run it.
