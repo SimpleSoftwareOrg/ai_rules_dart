@@ -80,14 +80,17 @@ On a headless macOS CI runner, import your `Developer ID Application` `.p12` int
 
 ### Verifying the signed bundle locally
 
-After unzipping `bazel-bin/app_macos_release.zip` (or building with `--@rules_apple//apple/build_settings:use_tree_artifacts_outputs=true`), inspect the main app and every nested `.framework`, `.dylib`, and `.appex`:
+Extract `bazel-bin/app_macos_release.zip` with `ditto` (not `unzip`, so signed `.framework` symlinks and extended attributes survive), then inspect the main app and every nested `.framework`, `.dylib`, and `.appex`:
 
 ```sh
-codesign --verify --deep --strict "bazel-bin/My App.app"
-codesign -dv --verbose=4 "bazel-bin/My App.app"
-find "bazel-bin/My App.app/Contents" \( -name '*.framework' -o -name '*.dylib' -o -name '*.appex' \) \
+ditto -x -k bazel-bin/app_macos_release.zip /tmp/app
+codesign --verify --deep --strict "/tmp/app/app_macos_release.app"
+codesign -dv --verbose=4 "/tmp/app/app_macos_release.app"
+find "/tmp/app/app_macos_release.app/Contents" \( -name '*.framework' -o -name '*.dylib' -o -name '*.appex' \) \
   -exec codesign -dv {} +
 ```
+
+If you build with `--@rules_apple//apple/build_settings:use_tree_artifacts_outputs=true`, inspect the tree-artifact bundle directly instead: `bazel-bin/app_macos_release.app` when `app_name` is omitted (since `app_name` defaults to the target `name`), or `bazel-bin/<name>_archive-root/<app_name>.app` when `app_name` is set.
 
 Confirm each output reports `flags=...runtime` (Hardened Runtime), a `Timestamp=` entry, and the expected `Authority=Developer ID Application: ...` chain.
 
