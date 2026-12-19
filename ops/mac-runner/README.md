@@ -40,7 +40,9 @@ minutes sends jobs to hosted macOS. Jobs from untrusted issues never take the Ma
 launchd services cannot read the external SSD ("Operation not permitted"): macOS grants disk
 access per responsible process, and for a launchd job that is the program launchd starts.
 `runner-launcher.c` is that program. It holds the Full Disk Access grant and spawns
-`runsvc.sh` as its child, which inherits it. Granting `/bin/bash` instead would give every shell
+`runsvc.sh` as its child, which inherits it. The heartbeat's launchd job starts `heartbeat.sh`
+through it too, since the heartbeat reads `allow-actors` and the `separate-user` markers on the
+SSD; when it still cannot read the list, it leaves `MAC_RUNNER_ACTORS` as it was. Granting `/bin/bash` instead would give every shell
 script on the machine full disk access. `install.sh` rebuilds the launcher only when its source
 changed, since a rebuild changes its signature and macOS then drops the grant.
 

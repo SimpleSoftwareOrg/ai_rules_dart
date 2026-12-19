@@ -5,13 +5,14 @@
 # 2 minutes (local.ai-rules.heartbeat.plist), and starts a dispatcher sweep on the Mac mini. Shell
 # because launchd is the interface; the routing decision is in runner-route.yaml.
 set -euo pipefail
-repo="${AI_RULES_REPO:-Mivr/ai_rules_dart}"
+repo="${AI_RULES_REPO:-SimpleSoftwareOrg/ai_rules_dart}"
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 # The people whose branches and pull requests may run here, as `login:id` pairs for
 # runner-route.yaml: the lines of hooks/allow-actors that the job hooks honor, by the same rules.
 # The id of Mivr goes with the login Mivr only; anybody else counts only while every instance has
 # a valid separate-user marker naming the user the runners run as (hooks/job_started.sh, README).
-# So the route never sends a job to the Mac that the hook refuses. `none` when nobody counts.
+# So the route never sends a job to the Mac that the hook refuses. `none` when nobody counts or
+# there is no list; nothing (the last published value stays) when the list cannot be read.
 # The AI_RULES_* variables are for the tests (heartbeat_test.sh); the hooks decide, not this.
 actors() {
   local runner
@@ -35,8 +36,11 @@ def valid(marker):
 listed = {}
 try:
     lines = open(actors_file).read().splitlines()
-except OSError:
+except FileNotFoundError:
     lines = []
+except OSError as e:
+    print(f"heartbeat: cannot read {actors_file} ({e.strerror}); MAC_RUNNER_ACTORS keeps its last value", file=sys.stderr)
+    sys.exit(0)
 for line in lines:
     f = line.split("#", 1)[0].split()
     if len(f) == 2 and re.fullmatch(r"[0-9]+", f[1]) and (f[0] == "Mivr") == (f[1] == MIVR):
