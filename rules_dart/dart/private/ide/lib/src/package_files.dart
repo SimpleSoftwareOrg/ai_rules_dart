@@ -795,7 +795,7 @@ List<String> linkGeneratedSources({
   final keptLinks = <String>[];
   final keptCopies = <String>[];
   final wantedByCase = <String, List<String>>{};
-  for (final String w in wantedSet) {
+  for (final w in wantedSet) {
     (wantedByCase[w.toLowerCase()] ??= <String>[]).add(w);
   }
   bool exists(String rel) =>
