@@ -331,5 +331,6 @@ exports_files(
         "pub_symlink.bzl",
         "scc.bzl",
         "version.bzl",
+        "yaml2json.bzl",
     ],
 )

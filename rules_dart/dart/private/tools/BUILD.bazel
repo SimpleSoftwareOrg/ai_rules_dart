@@ -1603,3 +1603,8 @@ exports_files(
     ["BUILD.bazel"],
     visibility = ["//dart/tests:__subpackages__"],
 )
+
+exports_files(
+    ["lib/layering_message.dart"],
+    visibility = ["//docs:__pkg__"],
+)

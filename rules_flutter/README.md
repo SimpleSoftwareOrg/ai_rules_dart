@@ -14,7 +14,7 @@
 # rules_flutter
 
 Bazel rules (`ai_rules_flutter`, `@rules_flutter`) for building Flutter apps on Android, iOS, macOS, Linux, Windows, and web (built on `ai_rules_dart`). Core compilation, widget tests, and Android, iOS (`apple_model.pin` CocoaPods or `swiftpm_model` SwiftPM), macOS (plain plugins), and web builds are **stable**; hybrid iOS (`apple_model.pin` + `swiftpm_model` mixed mode), Linux and Windows desktop, macOS apps with large native packages, and Apple-OS build hooks are **beta** ([support policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/SUPPORT.md)).
-**Requirements:** Bazel `9.3.0`+ (`.bazelversion`); `flutter.toolchain` fetches Flutter `3.47.9`. Platform builds need Xcode (macOS/iOS), Android SDK (Android), or C++/MSVC (Linux/Windows).
+**Requirements:** Bazel `9.3.0`+ (`.bazelversion`); `flutter.toolchain` fetches Flutter `3.47.9`. Platform builds need Xcode (macOS/iOS), Android SDK (Android), or C++/MSVC (Linux/Windows). Common errors and fixes: [Troubleshooting](docs/troubleshooting.md).
 
 ## Quick start
 Create `.bazelversion`:
@@ -94,6 +94,7 @@ bazel test //...
 | Desktop | [macOS](#macos), [Linux](#linux), [Windows](#windows) |
 | Migration guide | [Migration guide](docs/migrating.md), [Side-by-side file ownership](docs/side-by-side.md) |
 | Coming from `flutter` CLI | [Command mapping and coding-agent notes](docs/cli-parity.md) |
+| Troubleshooting | [Common error messages and fixes](docs/troubleshooting.md) |
 
 > **API stability.** What is public, how a name is deprecated, and what is experimental: [API stability](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/API-STABILITY.md).
 
@@ -112,6 +113,7 @@ If `flutter build` works for you, here is what Bazel adds:
 
 - [Quick start](#quick-start)
 - [Next step](#next-step)
+- [Troubleshooting](docs/troubleshooting.md)
 - [Getting started](#getting-started)
 - [BUILD files](#build-files): generating `flutter_library` and `flutter_test` targets with Gazelle
 - [Migrating an existing app](docs/migrating.md) and [running side by side](docs/side-by-side.md)

@@ -19,7 +19,10 @@ exports_files(
         "extension.bzl",
         "targets.bzl",
     ],
-    visibility = ["//flutter/tests:__pkg__"],
+    visibility = [
+        "//docs:__pkg__",
+        "//flutter/tests:__pkg__",
+    ],
 )
 
 # Matchers for --@rules_flutter//flutter:android_abis used by select() in android_model_app.

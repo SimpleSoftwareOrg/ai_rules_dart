@@ -3,7 +3,9 @@
   "keep": {"flutter-ci.yaml": {"push": ["e2e-linux-app", "e2e-linux-integration"]}},
   "rules": [
     ["rules_flutter/ai-docs/**BUILD.bazel", "flutter:core"],
+    ["rules_dart/docs/troubleshooting.md", "dart:core"],
     ["rules_flutter/README.md", "flutter:core"],
+    ["rules_flutter/docs/troubleshooting.md", "flutter:core"],
     ["rules_flutter/ai-docs/**.md", "text"],
     ["rules_flutter/ai-docs/performance/**", "flutter:core"],
     ["docs/snippet_check*", "snippets"],
