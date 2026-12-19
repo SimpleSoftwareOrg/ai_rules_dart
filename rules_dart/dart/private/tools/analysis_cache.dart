@@ -47,7 +47,7 @@ import 'dart:math' show min;
 import 'dart:typed_data';
 
 import 'package:analyzer/src/dart/analysis/byte_store.dart' show ByteStore;
-import 'package:crypto/crypto.dart' show sha256;
+import 'package:crypto/crypto.dart' show Digest, sha256;
 import 'package:path/path.dart' as p;
 
 /// The default budget of the store, per worker process.
@@ -1488,6 +1488,73 @@ String inputDigest(String path, Map<String, Uint8List> inputDigests) {
   return 'sha256:${sha256.convert(file.readAsBytesSync())}';
 }
 
+const int _maxCachedSaltLines = 200000;
+final Uint8List _emptyBytes = Uint8List(0);
+final Uint8List _newlineBytes = Uint8List.fromList([10]);
+final Uint8List _nulByte = Uint8List(1);
+final Uint8List _hexDigits = ascii.encode('0123456789abcdef');
+final Uint8List _saltFormatBytes = ascii.encode(_saltFormat);
+
+typedef _IdentityLine = ({Uint8List digest, Uint8List bytes});
+
+/// Single-digest consumer for chunked [sha256] conversion.
+final class DigestSink implements Sink<Digest> {
+  late Digest value;
+
+  @override
+  void add(Digest data) => value = data;
+
+  @override
+  void close() {}
+}
+
+final class _SummaryLine {
+  _SummaryLine({
+    required this.key,
+    required this.abs,
+    required this.digest,
+    required this.withDigest,
+  });
+
+  final String key;
+  final String abs;
+  final Uint8List digest;
+  final Uint8List withDigest;
+  late final Uint8List withoutDigest = utf8.encode('summary\t$key');
+}
+
+/// Cached `requestSalt` summary lines keyed by working directory and raw
+/// `--summary` argument path while the request's Bazel digest matches.
+final Map<String, Map<String, _SummaryLine>> _summaryLines = {};
+int _summaryLinesCount = 0;
+
+/// The number of cached `requestSalt` summary lines across working directories.
+int get summaryLineCacheLengthForTesting => _summaryLinesCount;
+
+/// Clears cached `requestSalt` summary lines.
+void clearSummaryLineCacheForTesting() {
+  _summaryLines.clear();
+  _summaryLinesCount = 0;
+}
+
+/// Cached `summaryIdentityKey` lines keyed by normalized input path while the
+/// request's Bazel digest matches.
+final Map<String, _IdentityLine> _identityLines = {};
+
+/// The number of cached `summaryIdentityKey` input lines.
+int get identityLineCacheLengthForTesting => _identityLines.length;
+
+/// Clears cached `summaryIdentityKey` input lines.
+void clearIdentityLineCacheForTesting() => _identityLines.clear();
+
+bool _sameLineBytes(Uint8List a, Uint8List b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
 /// The salt of one request: the digest of everything it resolves against
 /// that the analyzer's keys do not cover.
 ///
@@ -1509,25 +1576,86 @@ String requestSalt({
   p.Context? pathContext,
 }) {
   final p.Context path = pathContext ?? p.context;
-  final summaries = <({String key, String abs})>[
-    for (final String raw in summaryPaths)
-      (key: _saltPath(raw, path), abs: path.normalize(path.absolute(raw))),
-  ]..sort((a, b) => a.key.compareTo(b.key));
-  final lines = <String>[
-    _saltFormat,
-    'sdk\t${_saltPath(sdkPath, path)}',
-    'sdk-summary\t${inputDigest(sdkSummaryPath, inputDigests)}',
-    for (final s in summaries)
-      if (summaryDigests)
-        'summary\t${s.key}\t${inputDigest(s.abs, inputDigests)}'
-      else
-        'summary\t${s.key}',
-  ];
+  final canCache = pathContext == null;
+  Map<String, _SummaryLine>? known;
+  if (canCache) {
+    final String cwd = path.current;
+    known = _summaryLines[cwd] ??= {};
+  }
+  final summaries = <_SummaryLine>[];
+  for (final raw in summaryPaths) {
+    if (known != null) {
+      final _SummaryLine? cached = known[raw];
+      final Uint8List? given = cached == null ? null : inputDigests[cached.abs];
+      if (cached != null &&
+          given != null &&
+          _sameLineBytes(given, cached.digest)) {
+        summaries.add(cached);
+        continue;
+      }
+    }
+    final String abs = path.normalize(path.absolute(raw));
+    final String key = _splitExecroot(abs, path)?.relPath ?? abs;
+    final Uint8List? given = inputDigests[abs];
+    if (known != null && given != null && given.isNotEmpty) {
+      if (_summaryLinesCount >= _maxCachedSaltLines) {
+        _summaryLines.clear();
+        _summaryLinesCount = 0;
+        known = _summaryLines[path.current] = {};
+      }
+      final line = _SummaryLine(
+        key: key,
+        abs: abs,
+        digest: Uint8List.fromList(given),
+        withDigest: utf8.encode('summary\t$key\tbazel:${_hex(given)}'),
+      );
+      if (!known.containsKey(raw)) _summaryLinesCount++;
+      known[raw] = line;
+      summaries.add(line);
+      continue;
+    }
+    if (known != null && known.remove(raw) != null) {
+      _summaryLinesCount--;
+    }
+    summaries.add(
+      _SummaryLine(
+        key: key,
+        abs: abs,
+        digest: _emptyBytes,
+        withDigest: utf8.encode(
+          summaryDigests
+              ? 'summary\t$key\t${inputDigest(abs, inputDigests)}'
+              : '',
+        ),
+      ),
+    );
+  }
+  summaries.sort((a, b) => a.key.compareTo(b.key));
+  final out = DigestSink();
+  final ByteConversionSink sink = sha256.startChunkedConversion(out);
+  sink
+    ..add(_saltFormatBytes)
+    ..add(_newlineBytes)
+    ..add(utf8.encode('sdk\t${_saltPath(sdkPath, path)}'))
+    ..add(_newlineBytes)
+    ..add(
+      utf8.encode('sdk-summary\t${inputDigest(sdkSummaryPath, inputDigests)}'),
+    );
+  for (final s in summaries) {
+    sink
+      ..add(_newlineBytes)
+      ..add(summaryDigests ? s.withDigest : s.withoutDigest);
+  }
   final config = File(packageConfigPath);
-  lines.add(
-    'packages\t${config.existsSync() ? sha256.convert(config.readAsBytesSync()) : 'missing'}',
-  );
-  return sha256.convert(utf8.encode(lines.join('\n'))).toString();
+  sink
+    ..add(_newlineBytes)
+    ..add(
+      utf8.encode(
+        'packages\t${config.existsSync() ? sha256.convert(config.readAsBytesSync()) : 'missing'}',
+      ),
+    )
+    ..close();
+  return out.value.toString();
 }
 
 /// The key of a summary request's unused-inputs list: its salt, the API
@@ -1549,10 +1677,53 @@ String summarizeMemoKey({
   return sha256.convert(utf8.encode(lines.join('\n'))).toString();
 }
 
-String _hex(Uint8List bytes) {
-  final buffer = StringBuffer();
-  for (final b in bytes) {
-    buffer.write(b.toRadixString(16).padLeft(2, '0'));
+/// The key of a summarize request's recorded identity apart from the text of
+/// its [sources]: the working directory [cwd], its [rawArgs], and the digest
+/// of every non-source input in [inputDigests].
+String summaryIdentityKey({
+  required String cwd,
+  required List<String> rawArgs,
+  required Set<String> sources,
+  required Map<String, Uint8List> inputDigests,
+}) {
+  // Sorting paths keeps the same order as sorting `'path\thex'`: `\t` is 9,
+  // before every printable path character, and every `inputDigests` key is unique.
+  final others = <String>[
+    for (final path in inputDigests.keys)
+      if (!sources.contains(path)) path,
+  ]..sort();
+  final out = DigestSink();
+  final ByteConversionSink sink = sha256.startChunkedConversion(out);
+  sink.add(utf8.encode(cwd));
+  for (final arg in rawArgs) {
+    sink
+      ..add(_nulByte)
+      ..add(utf8.encode(arg));
   }
-  return buffer.toString();
+  sink.add(_nulByte);
+  for (final path in others) {
+    final Uint8List digest = inputDigests[path]!;
+    _IdentityLine? line = _identityLines[path];
+    if (line == null || !_sameLineBytes(line.digest, digest)) {
+      if (_identityLines.length >= _maxCachedSaltLines) _identityLines.clear();
+      line = _identityLines[path] = (
+        digest: Uint8List.fromList(digest),
+        bytes: utf8.encode('$path\t${_hex(digest)}'),
+      );
+    }
+    sink
+      ..add(_nulByte)
+      ..add(line.bytes);
+  }
+  sink.close();
+  return out.value.toString();
+}
+
+String _hex(Uint8List bytes) {
+  final codes = Uint8List(bytes.length * 2);
+  for (var i = 0; i < bytes.length; i++) {
+    codes[2 * i] = _hexDigits[bytes[i] >> 4];
+    codes[2 * i + 1] = _hexDigits[bytes[i] & 15];
+  }
+  return String.fromCharCodes(codes);
 }

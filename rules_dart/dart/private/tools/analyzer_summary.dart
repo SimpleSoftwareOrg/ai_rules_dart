@@ -1344,34 +1344,20 @@ Future<int> _summarizeFromSession(
   if (digests.values.any((d) => d.isEmpty)) return null;
   if (args.all('dep-dir').isNotEmpty) return null;
   final sources = <String>{
-    for (final String f in args.all('stage-from')) _absNorm(f),
-    for (final String f in args.all('dep-from')) _absNorm(f),
+    for (final f in args.all('stage-from')) _absNorm(f),
+    for (final f in args.all('dep-from')) _absNorm(f),
   };
   if (!sources.every(digests.containsKey)) return null;
-  final List<String> others = [
-    for (final MapEntry<String, Uint8List> e in digests.entries)
-      if (!sources.contains(e.key)) '${e.key}\t${_hexBytes(e.value)}',
-  ]..sort();
-  final key = sha256
-      .convert(
-        utf8.encode(
-          [Directory.current.path, ...rawArgs, '', ...others].join('\u0000'),
-        ),
-      )
-      .toString();
-  return (key: key, sources: sources);
+  return (
+    key: summaryIdentityKey(
+      cwd: Directory.current.path,
+      rawArgs: rawArgs,
+      sources: sources,
+      inputDigests: digests,
+    ),
+    sources: sources,
+  );
 }
-
-String _hexBytes(Uint8List bytes) {
-  final codes = Uint8List(bytes.length * 2);
-  for (var i = 0; i < bytes.length; i++) {
-    codes[2 * i] = _hexDigits[bytes[i] >> 4];
-    codes[2 * i + 1] = _hexDigits[bytes[i] & 15];
-  }
-  return String.fromCharCodes(codes);
-}
-
-final Uint8List _hexDigits = ascii.encode('0123456789abcdef');
 
 /// Writes what the recorded request of the same identity wrote, when every
 /// source whose digest changed since is one of the package's own and has the
