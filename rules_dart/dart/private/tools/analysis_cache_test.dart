@@ -333,6 +333,209 @@ void main() {
     expect(cached.printed, contains('undefined_function'));
   });
 
+  group('analyze --unused-inputs-out', () {
+    /// Writes `base`, `mid` (which extends it) and `other`, with [base] as
+    /// `base`'s source, and returns their summaries.
+    Future<List<String>> summaries(
+      String base, {
+      String midText =
+          "import 'package:base/x.dart';\nclass Mid extends Base {}\n",
+    }) async {
+      String sum(String name) => p.join(tmp.path, name, '$name.sum');
+      final sources = <String, (String, List<String>)>{
+        'base': (base, const []),
+        'mid': (midText, const ['base']),
+        'other': ('int o() => 1;\n', const []),
+      };
+      for (final MapEntry(key: String name, value: (String text, deps))
+          in sources.entries) {
+        final _Run r = await run(
+          summarizeArgs(
+            name,
+            {'x.dart': text},
+            summaries: [for (final d in deps) sum(d)],
+            deps: deps,
+          ),
+        );
+        expect(r.code, 0, reason: r.printed);
+      }
+      return [for (final String name in sources.keys) sum(name)];
+    }
+
+    const base = 'class Base { int f() => 1; }\n';
+    final user = <String, String>{
+      'u.dart': "import 'package:mid/x.dart';\nint use() => Mid().f();\n",
+      'v.dart': 'int v() => 1;\n',
+    };
+    List<String> args(
+      String name,
+      Map<String, String> files,
+      List<String> sums,
+    ) => [
+      ...analyzeArgs(
+        name,
+        files,
+        summaries: sums,
+        deps: ['base', 'mid', 'other'],
+      ),
+      '--unused-inputs-out',
+      p.join(tmp.path, '$name.analyzed.unused'),
+    ];
+    List<String> unused(_Run r) => [
+      for (final String line
+          in utf8
+              .decode(r.files.values.last!)
+              .split('\n')
+              .where((l) => l.isNotEmpty))
+        p.basename(line),
+    ];
+
+    test('lists the summary no library of was read', () async {
+      final List<String> sums = await summaries(base);
+      final _Run r = await run(args('list', user, sums));
+      expect(r.code, 0, reason: r.printed);
+      expect(unused(r), ['other.sum']);
+    });
+
+    test('names what results from the store had read', () async {
+      final cache = AnalysisCache(maxBytes: 256 << 20, storeMinInputs: 0);
+      final List<String> sums = await summaries(base);
+      expect(unused(await run(args('kept', user, sums), cache: cache)), [
+        'other.sum',
+      ]);
+      // u.dart, the only one to read mid and base, is not resolved again.
+      final timing = WorkerTiming('t');
+      final _Run r = await run(
+        args('kept', {...user, 'v.dart': 'int v() => 2;\n'}, sums),
+        cache: cache,
+        timing: timing,
+      );
+      expect(r.code, 0, reason: r.printed);
+      expect(timing.line(), isNot(contains('hits=0')));
+      expect(unused(r), ['other.sum']);
+      // A listed summary changed no result; one not listed may.
+      final _Run broken = await run(
+        args(
+          'kept',
+          user,
+          await summaries("class Base { String f() => ''; }\n"),
+        ),
+        cache: cache,
+      );
+      expect(broken.code, isNot(0));
+      expect(unused(broken), ['other.sum']);
+    });
+
+    test('is empty for results another worker stored', () async {
+      final dir = Directory(p.join(tmp.path, 'unused_disk'))..createSync();
+      AnalysisCache open() => AnalysisCache(
+        maxBytes: 256 << 20,
+        storeMinInputs: 0,
+        disk: DiskTier(dir.path, maxBytes: 64 << 20),
+      );
+      final List<String> sums = await summaries(base);
+      final AnalysisCache first = open();
+      expect(unused(await run(args('disk', user, sums), cache: first)), [
+        'other.sum',
+      ]);
+      await first.store.disk!.flush();
+      final _Run r = await run(args('disk', user, sums), cache: open());
+      expect(r.code, 0, reason: r.printed);
+      expect(unused(r), isEmpty);
+    });
+
+    test('is empty while an import or docImport has no library', () async {
+      final List<String> sums = await summaries(base);
+      final _Run doc = await run(
+        args('docs', {
+          'u.dart': "/// @docImport 'package:other/missing.dart';\nlibrary;\n",
+        }, sums),
+      );
+      expect(unused(doc), isEmpty);
+      final _Run imp = await run(
+        args('imp', {
+          'u.dart': "import 'package:other/missing.dart';\nint f() => 1;\n",
+        }, sums),
+      );
+      expect(unused(imp), isEmpty);
+    });
+
+    test('marks re-exported transitive summary as used', () async {
+      final List<String> sums = await summaries(
+        base,
+        midText:
+            "export 'package:base/x.dart';\nclass MidOnly { int m() => 1; }\n",
+      );
+      final _Run r = await run(
+        args('reexport', {
+          'u.dart':
+              "import 'package:mid/x.dart';\nint use() => MidOnly().m();\n",
+        }, sums),
+      );
+      expect(r.code, 0, reason: r.printed);
+      expect(unused(r), ['other.sum']);
+    });
+
+    test('is empty when fineDependencies is enabled', () async {
+      final cache = AnalysisCache(
+        maxBytes: 256 << 20,
+        storeMinInputs: 0,
+        fineDependencies: true,
+      );
+      final List<String> sums = await summaries(base);
+      final _Run r = await run(args('fine', user, sums), cache: cache);
+      expect(r.code, 0, reason: r.printed);
+      expect(unused(r), isEmpty);
+    });
+
+    test('is empty for an orphan part file', () async {
+      final List<String> sums = await summaries(base);
+      final _Run r = await run(
+        args('orphan_part', {'p.dart': "part of 'missing.dart';\n"}, sums),
+      );
+      expect(unused(r), isEmpty);
+    });
+
+    test(
+      'is empty after an incomplete analysis before hitting the store',
+      () async {
+        final cache = AnalysisCache(maxBytes: 256 << 20, storeMinInputs: 0);
+        final List<String> sums = await summaries(base);
+        // incomplete.sum claims package:incomplete/z.dart so analyzing z.dart
+        // returns NotPathOfUriResult after u.dart has already written to store.
+        expect(
+          (await run(
+            summarizeArgs('incomplete', {'z.dart': 'int z() => 1;\n'}),
+          )).code,
+          0,
+        );
+        final List<String> withClaim = [
+          ...sums,
+          p.join(tmp.path, 'incomplete', 'incomplete.sum'),
+        ];
+        final _Run failed = await run(
+          args('incomplete', {...user, 'z.dart': 'int z() => 1;\n'}, withClaim),
+          cache: cache,
+        );
+        expect(failed.code, isNot(0));
+        expect(failed.printed, contains('NotPathOfUriResult'));
+        expect(unused(failed), isEmpty);
+        // Removing z.dart shares the salt and hits u.dart in store; because
+        // the prior run did not complete, no unused summary is listed.
+        File(p.join(tmp.path, 'incomplete', 'lib', 'z.dart')).deleteSync();
+        final timing = WorkerTiming('t');
+        final _Run next = await run(
+          args('incomplete', user, withClaim),
+          cache: cache,
+          timing: timing,
+        );
+        expect(next.code, 0, reason: next.printed);
+        expect(timing.line(), isNot(contains('hits=0')));
+        expect(unused(next), isEmpty);
+      },
+    );
+  });
+
   test(
     'a summary after a body edit reuses the linked bundles and the unused list',
     () async {

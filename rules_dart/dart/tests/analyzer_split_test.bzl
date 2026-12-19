@@ -41,6 +41,12 @@ def _summary_mode_test_impl(env, target):
         for sibling in env.ctx.attr.sibling_summaries
     ])
     env.expect.that_bool(target[DartAnalysisModeInfo].summaries).equals(True)
+    unused = [
+        f
+        for f in action.actual.outputs.to_list()
+        if f.basename.endswith(".analyzed.unused_inputs")
+    ]
+    env.expect.that_int(len(unused)).equals(1)
 
 def _source_mode_test_impl(env, target):
     """Asserts that the analysis stages its closure and reads no dependency's summary."""

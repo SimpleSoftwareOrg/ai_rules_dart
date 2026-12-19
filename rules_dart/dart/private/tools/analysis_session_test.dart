@@ -1109,6 +1109,46 @@ void main() {
     expect(spy1.readCount(sdkSummary.path), 2);
   });
 
+  test(
+    '_swapSummaries marks resalted store entries unrecorded for unused inputs',
+    () async {
+      final cache = AnalysisCache(
+        maxBytes: 256 << 20,
+        sessionMinFiles: 2,
+        storeMinInputs: 0,
+      );
+      addTearDown(cache.clear);
+      final dep = Directory(p.join(tmp.path, 'swap_unused_dep'))
+        ..createSync(recursive: true);
+      await summarizeDep(dep, 'int answer() => 42;\n');
+      final String unusedFile = p.join(tmp.path, 'swap_unused.unused');
+      final _Target t = target('swap_unused')
+        ..files['u.dart'] =
+            "import 'package:dep/d.dart';\nint use() => answer();\n"
+        ..files['v.dart'] = 'int v() => 1;\n'
+        ..summaries.add(p.join(dep.path, 'dep.sum'))
+        ..unusedOut = unusedFile;
+
+      final _Run opened = await runBoth(t, cache);
+      expect(opened.timing, contains('session=new'));
+      expect(File(unusedFile).readAsStringSync(), isEmpty);
+
+      await summarizeDep(dep, 'int answer() => 43;\nint extra() => 1;\n');
+      final _Run swapped = await runBoth(t, cache);
+      expect(swapped.timing, contains('swap=changed:dep.sum'));
+      expect(swapped.timing, contains('session=swapped'));
+      expect(File(unusedFile).readAsStringSync(), isEmpty);
+
+      // Dropping below sessionMinFiles falls back to sessionless _analyze on
+      // the same swapped salt; hitting store must keep unused-inputs empty.
+      t.files.remove('v.dart');
+      final _Run afterDrop = await run(t, cache: cache);
+      expect(afterDrop.code, 0, reason: afterDrop.printed);
+      expect(afterDrop.timing, isNot(contains('hits=0')));
+      expect(File(unusedFile).readAsStringSync(), isEmpty);
+    },
+  );
+
   test('a request without input digests uses no session', () async {
     final AnalysisCache cache = newCache();
     addTearDown(cache.clear);
@@ -2032,6 +2072,7 @@ final class _Target {
   String options = 'linter:\n  rules:\n    - avoid_print\n';
   final List<String> summaries = [];
   final List<String> digests = [];
+  String? unusedOut;
 
   String get project => p.join(dir, 'out', '$name.stage', '$name.proj');
   String get stamp => p.join(dir, 'out', '$name.analyzed');
@@ -2088,6 +2129,10 @@ final class _Target {
         ],
         for (final String s in summaries) ...['--summary', s],
         for (final String d in digests) ...['--summary-digest', d],
+        if (unusedOut case final String unused) ...[
+          '--unused-inputs-out',
+          unused,
+        ],
       ],
       digests: {
         for (final String path in inputs)

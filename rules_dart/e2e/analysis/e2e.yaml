@@ -9,7 +9,7 @@ commands:
   # of base summarizes base and the app, whose `total` takes its type from
   # `base.count`, and the analysis reports the new error. The edits stay for
   # the commands after them. The first command of the file has built all of it.
-  - name: an API edit of a dependency the app does not import leaves the app's summary
+  - name: an API edit of a dependency the app does not import leaves the app's summary and analysis
     run: bazel test --subcommands //cutoff/top:top_analysis_test
     replace_in_files:
       cutoff/other/lib/other.dart:
@@ -21,7 +21,9 @@ commands:
       output_not_contains:
         - "Summarizing Dart library //cutoff/app:app"
         - "Summarizing Dart library //cutoff/base:base"
-  - name: an API edit of a dependency the app resolves summarizes the app and reports the new error
+        - "Analyzing Dart sources of //cutoff/app:app"
+        - "Analyzing Dart sources of //cutoff/top:top"
+  - name: an API edit of a dependency the app resolves summarizes and analyzes the app and reports the new error
     run: bazel test --subcommands //cutoff/top:top_analysis_test
     replace_in_files:
       cutoff/base/lib/base.dart:
@@ -32,6 +34,7 @@ commands:
       output_contains:
         - "Summarizing Dart library //cutoff/base:base"
         - "Summarizing Dart library //cutoff/app:app"
+        - "Analyzing Dart sources of //cutoff/app:app"
         - "argument_type_not_assignable"
   - name: reverting the edit summarizes the app again and the analysis passes
     run: bazel test --subcommands //cutoff/top:top_analysis_test
