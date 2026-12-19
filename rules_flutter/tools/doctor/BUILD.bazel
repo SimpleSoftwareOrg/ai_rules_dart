@@ -1,0 +1,36 @@
+load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_library", "dart_test")
+
+_SRCS = glob(["lib/**/*.dart"])
+
+dart_library(
+    name = "lib",
+    package_name = "flutter_doctor",
+    srcs = _SRCS,
+    visibility = ["//visibility:private"],
+    deps = ["@rules_dart//dart/runfiles"],
+)
+
+# Host readiness check (`bazel run @rules_flutter//tools/doctor`).
+# Depends only on @rules_dart//dart/runfiles and @flutter_cli_sdk//:cli_info.json
+# so it starts even when the user's project or pub hub does not build.
+dart_binary(
+    name = "doctor",
+    package_name = "flutter_doctor",
+    srcs = _SRCS,
+    args = ["--cli-info=$(rlocationpath @flutter_cli_sdk//:cli_info.json)"],
+    compile_mode = "exe",
+    data = ["@flutter_cli_sdk//:cli_info.json"],
+    main = "bin/doctor.dart",
+    visibility = ["//visibility:public"],
+    deps = ["@rules_dart//dart/runfiles"],
+)
+
+dart_test(
+    name = "doctor_test",
+    size = "small",
+    main = "test/doctor_test.dart",
+    deps = [
+        ":lib",
+        "@tool_deps//:test",
+    ],
+)

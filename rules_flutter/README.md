@@ -147,6 +147,8 @@ Moving an existing Flutter project? Follow the [step-by-step migration guide](do
 
 > **Hot reload (`flutter_dev`).** `bazel build` and `bazel test` need no local Flutter installation, but the hot-reload dev loop (`@rules_flutter//tools/flutter_dev`) hands off to stock `flutter run` and `flutter attach`, so it requires a stock Flutter installation matching your pinned Flutter release (default `3.47.9`; see [The dev loop](#the-dev-loop)).
 
+Run `bazel run @rules_flutter//tools/doctor` to check Bazel, Android SDK (`ANDROID_HOME`), and Xcode on this host without starting a build.
+
 Which Flutter, Dart, Bazel, Xcode, Android Gradle plugin and JDK versions and which hosts are tested, how long each
 stays supported, and which platforms are stable, beta or experimental:
 [docs/SUPPORT.md](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/SUPPORT.md) (in the repository, not in the release archive).

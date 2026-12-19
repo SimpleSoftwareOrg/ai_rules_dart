@@ -27,6 +27,7 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_flutter/`.
 | Target | Purpose | Example |
 | --- | --- | --- |
 | `@rules_flutter//flutter:pub` | Runs pub add, get, upgrade, or remove against a project pubspec and refreshes the lock. | `bazel run @rules_flutter//flutter:pub -- upgrade` |
+| `@rules_flutter//tools/doctor` | Checks host requirements (Bazel, Android SDK, and Xcode) without building user targets. | `bazel run @rules_flutter//tools/doctor` |
 | `@rules_flutter//tools/flutter_dev` | Launches a Flutter app in development mode with hot reload and DevTools. | `bazel run @rules_flutter//tools/flutter_dev -- //app:linux_app` |
 | `@rules_flutter//dart:dart` | Runs the Dart CLI bundled with the registered Flutter SDK. | `bazel run @rules_flutter//dart:dart -- --version` |
 | `@rules_flutter//tools/apple_pin:apple_pin` | Resolves CocoaPods dependencies via pod install and writes the apple_model pin. | `bazel run @rules_flutter//tools/apple_pin -- --project-dir . --out apple_model.json` |
