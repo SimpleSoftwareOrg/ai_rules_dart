@@ -246,11 +246,18 @@ def _script_action_packages_test_impl(ctx):
         )
         pkg_path = action.argv[pkg_indices[0]][len("--packages="):]
         input_paths = [f.path for f in action.inputs.to_list()]
+        input_names = [f.basename for f in action.inputs.to_list()]
         asserts.true(
             env,
             pkg_path in input_paths,
             "--packages file %s must be a declared input of %s" % (pkg_path, action.mnemonic),
         )
+        for unwanted in ("dartdevc.dart.snapshot", "dartdevc_aot.dart.snapshot"):
+            asserts.false(
+                env,
+                unwanted in input_names,
+                "unexpected DDC snapshot %s in %s inputs: %s" % (unwanted, action.mnemonic, sorted(input_names)),
+            )
     return analysistest.end(env)
 
 _script_action_packages_test = analysistest.make(_script_action_packages_test_impl)
@@ -639,7 +646,10 @@ def dart_binary_test_suite(name):
     _snapshot_runfiles_test(
         name = "dart_binary_jit_runfiles_test",
         size = "small",
-        expected_absent = [],
+        expected_absent = [
+            "dartdevc.dart.snapshot",
+            "dartdevc_aot.dart.snapshot",
+        ],
         expected_present = [
             "dart",
             "kernel-service.dart.snapshot",
@@ -649,6 +659,20 @@ def dart_binary_test_suite(name):
             "strict.yaml",
         ],
         target_under_test = ":jit_runfiles_fixture",
+    )
+    _snapshot_runfiles_test(
+        name = "dart_test_runfiles_test",
+        size = "small",
+        expected_absent = [
+            "dartdevc.dart.snapshot",
+            "dartdevc_aot.dart.snapshot",
+        ],
+        expected_present = [
+            "dart",
+            "kernel-service.dart.snapshot",
+            "vm_platform_strong.dill",
+        ],
+        target_under_test = "//dart/tests/legacy_mixin_fixture:legacy_mixin_test",
     )
     _split_debug_info_test(
         name = "dart_binary_split_debug_info_test",
@@ -736,6 +760,7 @@ def dart_binary_test_suite(name):
             ":dart_binary_aot_runfiles_test",
             ":dart_binary_jit_launcher_test",
             ":dart_binary_jit_runfiles_test",
+            ":dart_test_runfiles_test",
             ":dart_binary_split_debug_info_test",
             ":dart_binary_split_debug_kernel_failure_test",
             ":dart_binary_split_debug_jit_failure_test",
