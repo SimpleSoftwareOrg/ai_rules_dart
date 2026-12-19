@@ -1,0 +1,913 @@
+/// File planning, existing-file inspection, and diff rendering for `init`.
+library;
+
+import 'package:path/path.dart' as p;
+import 'package:rules_flutter_init/src/inspect.dart';
+import 'package:yaml/yaml.dart';
+
+/// Default Bazel version written to `.bazelversion`.
+const String defaultBazelVersion = '9.3.0';
+
+/// Default Flutter SDK version suggested in `MODULE.bazel`.
+const String defaultFlutterVersion = '3.47.9';
+
+/// Default `ai_rules_dart` floor version suggested for new `MODULE.bazel` files.
+const String defaultRulesDartVersion = '1.1.0';
+
+/// Default `gazelle` version matching `rules_dart/MODULE.bazel`.
+const String defaultGazelleVersion = '0.54.0';
+
+/// A new file to be created by `init`.
+class PlannedFileCreate {
+  /// Creates a [PlannedFileCreate].
+  const PlannedFileCreate({
+    required this.absolutePath,
+    required this.displayPath,
+    required this.content,
+  });
+
+  /// Destination file path on disk.
+  final String absolutePath;
+
+  /// Path relative to [ProjectLayout.workspaceRoot] for output and diffs.
+  final String displayPath;
+
+  /// Full file text to write.
+  final String content;
+}
+
+/// An existing file that `init` never overwrites, along with the missing snippet.
+class ExistingFileAddition {
+  /// Creates an [ExistingFileAddition].
+  const ExistingFileAddition({
+    required this.displayPath,
+    required this.reason,
+    required this.snippet,
+  });
+
+  /// Path relative to [ProjectLayout.workspaceRoot].
+  final String displayPath;
+
+  /// Short explanation of why the snippet is needed.
+  final String reason;
+
+  /// Text snippet the user should add to the existing file.
+  final String snippet;
+}
+
+/// Complete non-mutating plan computed from a [ProjectLayout].
+class InitPlan {
+  /// Creates an [InitPlan].
+  const InitPlan({
+    required this.creates,
+    required this.additions,
+    required this.hubName,
+    required this.moduleCreatedFromTemplate,
+    required this.canRunPubGet,
+    required this.gazellePreconditionsMet,
+    required this.gazelleTargetLabel,
+    required this.needsManualGazelleRun,
+  });
+
+  /// New files to write (never includes files that already exist).
+  final List<PlannedFileCreate> creates;
+
+  /// Snippets to print for existing files without modifying them.
+  final List<ExistingFileAddition> additions;
+
+  /// Resolved `flutter.pub` hub name (`deps` or `<pkg>_deps`).
+  final String hubName;
+
+  /// Whether `MODULE.bazel` did not exist and is created from template.
+  final bool moduleCreatedFromTemplate;
+
+  /// Whether `bazel run <rules>//flutter:pub -- get` can execute right away.
+  final bool canRunPubGet;
+
+  /// Whether existing `MODULE.bazel` and `BUILD.bazel` already satisfy `gazelle`.
+  final bool gazellePreconditionsMet;
+
+  /// Root `gazelle` target label (always `//:gazelle`).
+  final String gazelleTargetLabel;
+
+  /// Whether `BUILD.bazel` uses Gazelle and user still needs to run it later.
+  final bool needsManualGazelleRun;
+}
+
+/// Computes the [InitPlan] for [layout] without writing any files.
+InitPlan buildInitPlan(ProjectLayout layout) {
+  final creates = <PlannedFileCreate>[];
+  final additions = <ExistingFileAddition>[];
+
+  final _ModuleInspection moduleInfo = _inspectModuleBazel(layout);
+  final moduleCreated = layout.moduleBazelContent == null;
+
+  if (moduleCreated) {
+    creates.add(
+      PlannedFileCreate(
+        absolutePath: p.join(layout.workspaceRoot, 'MODULE.bazel'),
+        displayPath: 'MODULE.bazel',
+        content: _renderNewModuleBazel(layout),
+      ),
+    );
+  } else if (moduleInfo.missingSnippet.isNotEmpty) {
+    additions.add(
+      ExistingFileAddition(
+        displayPath: 'MODULE.bazel',
+        reason: moduleInfo.missingSummary,
+        snippet: moduleInfo.missingSnippet,
+      ),
+    );
+  }
+
+  _planBazelVersion(layout, creates: creates, additions: additions);
+  _planBazelRc(layout, creates: creates, additions: additions);
+  _planGitignore(layout, creates: creates, additions: additions);
+  _planAnalysisOptions(layout, creates: creates, additions: additions);
+  final bool rootBuildHasGazelle = _planBuildFiles(
+    layout,
+    hubName: moduleInfo.hubName,
+    creates: creates,
+    additions: additions,
+  );
+
+  final bool canRunPubGet =
+      !layout.hasPubspecLock &&
+      !moduleCreated &&
+      moduleInfo.hasRulesFlutterDep &&
+      moduleInfo.hasFlutterExtension &&
+      moduleInfo.hasFlutterToolchains;
+
+  final bool gazellePreconditionsMet =
+      !moduleCreated && moduleInfo.readyForGazelle && rootBuildHasGazelle;
+
+  final bool needsManualGazelleRun =
+      !gazellePreconditionsMet &&
+      (creates.any((PlannedFileCreate f) => f.displayPath == 'BUILD.bazel') ||
+          additions.any(
+            (ExistingFileAddition a) => a.displayPath == 'BUILD.bazel',
+          ) ||
+          rootBuildHasGazelle);
+
+  return InitPlan(
+    creates: creates,
+    additions: additions,
+    hubName: moduleInfo.hubName,
+    moduleCreatedFromTemplate: moduleCreated,
+    canRunPubGet: canRunPubGet,
+    gazellePreconditionsMet: gazellePreconditionsMet,
+    gazelleTargetLabel: '//:gazelle',
+    needsManualGazelleRun: needsManualGazelleRun,
+  );
+}
+
+/// Renders a unified-diff style preview for a [PlannedFileCreate].
+String formatCreateDiff(PlannedFileCreate create) {
+  final List<String> lines = create.content.split('\n');
+  // Drop trailing empty element from final newline when counting lines.
+  final int count = lines.isNotEmpty && lines.last.isEmpty
+      ? lines.length - 1
+      : lines.length;
+  final String body = lines
+      .take(count)
+      .map((String line) => '+$line')
+      .join('\n');
+  return '--- /dev/null\n'
+      '+++ b/${create.displayPath}\n'
+      '@@ -0,0 +1,$count @@\n'
+      '$body';
+}
+
+void _planBazelVersion(
+  ProjectLayout layout, {
+  required List<PlannedFileCreate> creates,
+  required List<ExistingFileAddition> additions,
+}) {
+  final String? existing = layout.bazelVersionContent;
+  if (existing == null) {
+    creates.add(
+      PlannedFileCreate(
+        absolutePath: p.join(layout.workspaceRoot, '.bazelversion'),
+        displayPath: '.bazelversion',
+        content: '$defaultBazelVersion\n',
+      ),
+    );
+    return;
+  }
+
+  final String trimmed = existing.trim();
+  if (trimmed.isEmpty || !_isBazel9OrNewer(trimmed)) {
+    additions.add(
+      const ExistingFileAddition(
+        displayPath: '.bazelversion',
+        reason: 'rules_flutter requires Bazel $defaultBazelVersion or newer.',
+        snippet: defaultBazelVersion,
+      ),
+    );
+  }
+}
+
+bool _isBazel9OrNewer(String raw) {
+  final String firstLine = raw.split('\n').first.trim();
+  final Match? match = RegExp(r'^(\d+)\.').firstMatch(firstLine);
+  if (match == null) return false;
+  final int? major = int.tryParse(match.group(1)!);
+  return major != null && major >= 9;
+}
+
+void _planBazelRc(
+  ProjectLayout layout, {
+  required List<PlannedFileCreate> creates,
+  required List<ExistingFileAddition> additions,
+}) {
+  final String? existing = layout.bazelRcContent;
+  if (existing == null) {
+    creates.add(
+      PlannedFileCreate(
+        absolutePath: p.join(layout.workspaceRoot, '.bazelrc'),
+        displayPath: '.bazelrc',
+        content:
+            '# Windows only: lets Bazel create real symlinks instead of copies.\n'
+            'startup --windows_enable_symlinks\n'
+            '\n'
+            '# Optional local overrides (ignored if missing).\n'
+            'try-import %workspace%/.bazelrc.user\n',
+      ),
+    );
+    return;
+  }
+
+  final List<String> activeLines = _nonCommentLines(existing);
+  final bool hasSymlinks = activeLines.any(
+    (String line) => line.contains('--windows_enable_symlinks'),
+  );
+  if (!hasSymlinks) {
+    additions.add(
+      const ExistingFileAddition(
+        displayPath: '.bazelrc',
+        reason: 'Windows builds need real symlinks enabled in .bazelrc.',
+        snippet: 'startup --windows_enable_symlinks',
+      ),
+    );
+  }
+}
+
+void _planGitignore(
+  ProjectLayout layout, {
+  required List<PlannedFileCreate> creates,
+  required List<ExistingFileAddition> additions,
+}) {
+  final String? existing = layout.gitignoreContent;
+  if (existing == null) {
+    creates.add(
+      PlannedFileCreate(
+        absolutePath: p.join(layout.workspaceRoot, '.gitignore'),
+        displayPath: '.gitignore',
+        content: '/bazel-*\n',
+      ),
+    );
+    return;
+  }
+
+  final bool hasBazelIgnore = _nonCommentLines(existing).any((String line) {
+    final String pattern = line.trim();
+    return pattern == '/bazel-*' ||
+        pattern == '/bazel-*/' ||
+        pattern == 'bazel-*' ||
+        pattern == 'bazel-*/';
+  });
+  if (!hasBazelIgnore) {
+    additions.add(
+      const ExistingFileAddition(
+        displayPath: '.gitignore',
+        reason:
+            'Ignore Bazel convenience symlinks created at the workspace root.',
+        snippet: '/bazel-*',
+      ),
+    );
+  }
+}
+
+void _planAnalysisOptions(
+  ProjectLayout layout, {
+  required List<PlannedFileCreate> creates,
+  required List<ExistingFileAddition> additions,
+}) {
+  final displayPath = layout.isSubfolder
+      ? '${layout.packagePrefix}/analysis_options.yaml'
+      : 'analysis_options.yaml';
+  final String? existing = layout.analysisOptionsContent;
+  if (existing == null) {
+    final buffer = StringBuffer();
+    if (layout.hasFlutterLints) {
+      buffer.writeln('include: package:flutter_lints/flutter.yaml');
+      buffer.writeln();
+    }
+    buffer.writeln('analyzer:');
+    buffer.writeln('  exclude:');
+    buffer.writeln('    - "bazel-*/**"');
+    creates.add(
+      PlannedFileCreate(
+        absolutePath: p.join(layout.projectDir, 'analysis_options.yaml'),
+        displayPath: displayPath,
+        content: buffer.toString(),
+      ),
+    );
+    return;
+  }
+
+  final _AnalysisExcludeStatus status = _checkAnalysisExclude(existing);
+  if (!status.hasBazelExclude) {
+    final snippet = status.hasAnalyzerExcludeSection
+        ? '    - "bazel-*/**"'
+        : status.hasAnalyzerSection
+        ? '  exclude:\n    - "bazel-*/**"'
+        : 'analyzer:\n  exclude:\n    - "bazel-*/**"';
+    additions.add(
+      ExistingFileAddition(
+        displayPath: displayPath,
+        reason: 'Exclude Bazel output symlinks from the Dart analyzer.',
+        snippet: snippet,
+      ),
+    );
+  }
+}
+
+class _AnalysisExcludeStatus {
+  const _AnalysisExcludeStatus({
+    required this.hasAnalyzerSection,
+    required this.hasAnalyzerExcludeSection,
+    required this.hasBazelExclude,
+  });
+
+  final bool hasAnalyzerSection;
+  final bool hasAnalyzerExcludeSection;
+  final bool hasBazelExclude;
+}
+
+_AnalysisExcludeStatus _checkAnalysisExclude(String content) {
+  final Object? doc;
+  try {
+    doc = loadYaml(content);
+  } on YamlException {
+    return const _AnalysisExcludeStatus(
+      hasAnalyzerSection: false,
+      hasAnalyzerExcludeSection: false,
+      hasBazelExclude: false,
+    );
+  }
+  if (doc is! YamlMap) {
+    return const _AnalysisExcludeStatus(
+      hasAnalyzerSection: false,
+      hasAnalyzerExcludeSection: false,
+      hasBazelExclude: false,
+    );
+  }
+  final Object? analyzer = doc['analyzer'];
+  if (analyzer is! YamlMap) {
+    return const _AnalysisExcludeStatus(
+      hasAnalyzerSection: false,
+      hasAnalyzerExcludeSection: false,
+      hasBazelExclude: false,
+    );
+  }
+  final Object? exclude = analyzer['exclude'];
+  if (exclude is! YamlList) {
+    return const _AnalysisExcludeStatus(
+      hasAnalyzerSection: true,
+      hasAnalyzerExcludeSection: false,
+      hasBazelExclude: false,
+    );
+  }
+  final bool hasBazel = exclude.any((Object? item) {
+    if (item is! String) return false;
+    final String s = item.trim();
+    return s == 'bazel-*/**' ||
+        s == 'bazel-*' ||
+        s == 'bazel-*/' ||
+        s == 'bazel-*/**/*';
+  });
+  return _AnalysisExcludeStatus(
+    hasAnalyzerSection: true,
+    hasAnalyzerExcludeSection: true,
+    hasBazelExclude: hasBazel,
+  );
+}
+
+bool _planBuildFiles(
+  ProjectLayout layout, {
+  required String hubName,
+  required List<PlannedFileCreate> creates,
+  required List<ExistingFileAddition> additions,
+}) {
+  final String? rootBuild = layout.rootBuildContent;
+  final bool rootBuildHasGazelle;
+
+  if (rootBuild == null) {
+    creates.add(
+      PlannedFileCreate(
+        absolutePath: p.join(layout.workspaceRoot, 'BUILD.bazel'),
+        displayPath: 'BUILD.bazel',
+        content: _renderRootBuildBazel(
+          hubName: hubName,
+          exportRootLock: !layout.isSubfolder,
+        ),
+      ),
+    );
+    rootBuildHasGazelle = true;
+  } else {
+    final String stripped = _stripStarlarkComments(rootBuild);
+    final bool hasDirective = rootBuild.contains('gazelle:dart_flutter_rules');
+    final bool hasGazelleRule = RegExp(r'\bgazelle\s*\(').hasMatch(stripped);
+    final bool needsExports =
+        !layout.isSubfolder && !_exportsLockFile(stripped);
+
+    rootBuildHasGazelle = hasDirective && hasGazelleRule;
+
+    final missingParts = <String>[];
+    if (!hasDirective) {
+      missingParts.add('# gazelle:dart_flutter_rules on');
+    }
+    if (needsExports) {
+      missingParts.add('exports_files(["pubspec.lock"])');
+    }
+    if (!hasGazelleRule) {
+      missingParts.add(
+        'load("@gazelle//:def.bzl", "gazelle", "gazelle_binary")\n\n'
+        'gazelle_binary(\n'
+        '    name = "gazelle_bin",\n'
+        '    languages = ["@rules_dart//gazelle/dart"],\n'
+        '    tags = ["manual"],\n'
+        ')\n\n'
+        'gazelle(\n'
+        '    name = "gazelle",\n'
+        '    data = ["@$hubName//flutter:plugins.json"],\n'
+        '    gazelle = "gazelle_bin",\n'
+        '    tags = ["manual"],\n'
+        ')',
+      );
+    }
+    if (missingParts.isNotEmpty) {
+      additions.add(
+        ExistingFileAddition(
+          displayPath: 'BUILD.bazel',
+          reason: 'Configure Gazelle to generate Flutter and Dart targets.',
+          snippet: missingParts.join('\n\n'),
+        ),
+      );
+    }
+  }
+
+  if (layout.isSubfolder) {
+    final subBuildPath = '${layout.packagePrefix}/BUILD.bazel';
+    final String? subBuild = layout.projectBuildContent;
+    final nonDefaultHub = hubName != 'deps';
+    if (subBuild == null) {
+      final buffer = StringBuffer();
+      buffer.writeln('# gazelle:dart_flutter_rules on');
+      if (nonDefaultHub) {
+        buffer.writeln('# gazelle:dart_pub_deps_repo $hubName');
+      }
+      buffer.writeln();
+      buffer.writeln('exports_files(["pubspec.lock"])');
+      creates.add(
+        PlannedFileCreate(
+          absolutePath: p.join(layout.projectDir, 'BUILD.bazel'),
+          displayPath: subBuildPath,
+          content: buffer.toString(),
+        ),
+      );
+    } else {
+      final String strippedSub = _stripStarlarkComments(subBuild);
+      final parts = <String>[];
+      if (!subBuild.contains('gazelle:dart_flutter_rules')) {
+        parts.add('# gazelle:dart_flutter_rules on');
+      }
+      if (nonDefaultHub && !subBuild.contains('gazelle:dart_pub_deps_repo')) {
+        parts.add('# gazelle:dart_pub_deps_repo $hubName');
+      }
+      if (!_exportsLockFile(strippedSub)) {
+        parts.add('exports_files(["pubspec.lock"])');
+      }
+      if (parts.isNotEmpty) {
+        additions.add(
+          ExistingFileAddition(
+            displayPath: subBuildPath,
+            reason: 'Expose pubspec.lock and Gazelle directives for this subproject.',
+            snippet: parts.join('\n'),
+          ),
+        );
+      }
+    }
+  }
+
+  return rootBuildHasGazelle;
+}
+
+bool _exportsLockFile(String strippedBuild) {
+  return RegExp(
+    r'\bexports_files\s*\([^)]*["\x27]pubspec\.lock["\x27]',
+    dotAll: true,
+  ).hasMatch(strippedBuild);
+}
+
+String _renderRootBuildBazel({
+  required String hubName,
+  required bool exportRootLock,
+}) {
+  final buffer = StringBuffer();
+  buffer.writeln('load("@gazelle//:def.bzl", "gazelle", "gazelle_binary")');
+  buffer.writeln();
+  buffer.writeln('# gazelle:dart_flutter_rules on');
+  buffer.writeln();
+  if (exportRootLock) {
+    buffer.writeln('exports_files(["pubspec.lock"])');
+    buffer.writeln();
+  }
+  buffer.writeln('gazelle_binary(');
+  buffer.writeln('    name = "gazelle_bin",');
+  buffer.writeln('    languages = ["@rules_dart//gazelle/dart"],');
+  buffer.writeln('    tags = ["manual"],');
+  buffer.writeln(')');
+  buffer.writeln();
+  buffer.writeln('gazelle(');
+  buffer.writeln('    name = "gazelle",');
+  buffer.writeln('    data = ["@$hubName//flutter:plugins.json"],');
+  buffer.writeln('    gazelle = "gazelle_bin",');
+  buffer.writeln('    tags = ["manual"],');
+  buffer.writeln(')');
+  return buffer.toString();
+}
+
+String _renderNewModuleBazel(ProjectLayout layout) {
+  final String moduleName = _sanitizeIdentifier(layout.packageName);
+  final useRepos = <String>[
+    'deps',
+    ...layout.requiredPlatformRepos,
+    'flutter_toolchains',
+  ]..sort();
+  final String repoArgs = useRepos.map((String r) => '"$r"').join(', ');
+
+  final buffer = StringBuffer();
+  buffer.writeln('module(name = "$moduleName")');
+  buffer.writeln();
+  buffer.writeln(
+    '# Replace <version>, <dart-version>, and integrity hashes from the',
+  );
+  buffer.writeln('# rules_flutter release notes until published on BCR.');
+  buffer.writeln(
+    'bazel_dep(name = "ai_rules_flutter", version = "<version>", repo_name = "rules_flutter")',
+  );
+  buffer.writeln(
+    'bazel_dep(name = "ai_rules_dart", version = "$defaultRulesDartVersion", repo_name = "rules_dart")',
+  );
+  buffer.writeln(
+    'bazel_dep(name = "gazelle", version = "$defaultGazelleVersion")',
+  );
+  buffer.writeln();
+  buffer.writeln(
+    'flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")',
+  );
+  buffer.writeln(
+    'flutter.toolchain(flutter_version = "$defaultFlutterVersion")',
+  );
+  buffer.writeln('flutter.pub(');
+  buffer.writeln('    name = "deps",');
+  buffer.writeln('    lock = "${layout.lockLabel}",');
+  buffer.writeln(')');
+  buffer.writeln('use_repo(flutter, $repoArgs)');
+  buffer.writeln();
+  if (layout.isPubWorkspaceRoot) {
+    buffer.writeln(
+      'pub = use_extension("@rules_dart//dart/pub:extensions.bzl", "pub")',
+    );
+    buffer.writeln('pub.project(lock = "${layout.lockLabel}")');
+    buffer.writeln();
+  }
+  buffer.writeln('register_toolchains("@flutter_toolchains//:all")');
+  return buffer.toString();
+}
+
+class _ModuleInspection {
+  const _ModuleInspection({
+    required this.hubName,
+    required this.hasRulesFlutterDep,
+    required this.hasFlutterExtension,
+    required this.hasFlutterToolchains,
+    required this.readyForGazelle,
+    required this.missingSummary,
+    required this.missingSnippet,
+  });
+
+  final String hubName;
+  final bool hasRulesFlutterDep;
+  final bool hasFlutterExtension;
+  final bool hasFlutterToolchains;
+  final bool readyForGazelle;
+  final String missingSummary;
+  final String missingSnippet;
+}
+
+_ModuleInspection _inspectModuleBazel(ProjectLayout layout) {
+  final String? raw = layout.moduleBazelContent;
+  if (raw == null) {
+    return const _ModuleInspection(
+      hubName: 'deps',
+      hasRulesFlutterDep: false,
+      hasFlutterExtension: false,
+      hasFlutterToolchains: false,
+      readyForGazelle: false,
+      missingSummary: '',
+      missingSnippet: '',
+    );
+  }
+
+  final String stripped = _stripStarlarkComments(raw);
+  final bool hasRulesFlutterDep = RegExp(
+    r'bazel_dep\s*\([^)]*name\s*=\s*["\x27]ai_rules_flutter["\x27]',
+    dotAll: true,
+  ).hasMatch(stripped);
+  final bool hasGazelleDep = RegExp(
+    r'bazel_dep\s*\([^)]*name\s*=\s*["\x27]gazelle["\x27]',
+    dotAll: true,
+  ).hasMatch(stripped);
+
+  final Match? flutterExtMatch = RegExp(
+    r'(\w+)\s*=\s*use_extension\s*\(\s*["\x27]@rules_flutter//flutter:extensions\.bzl["\x27]\s*,\s*["\x27]flutter["\x27]\s*\)',
+  ).firstMatch(stripped);
+  final hasFlutterExt = flutterExtMatch != null;
+  final String flutterVar = flutterExtMatch?.group(1) ?? 'flutter';
+
+  final bool hasToolchain = RegExp(
+    '${RegExp.escape(flutterVar)}\\.toolchain\\s*\\(',
+  ).hasMatch(stripped);
+
+  final List<_FlutterPubDecl> pubDecls = _extractFlutterPubDecls(
+    stripped,
+    flutterVar,
+  );
+  final String? matchingHub = _findHubForLock(
+    pubDecls,
+    layout.lockLabel,
+    isRoot: !layout.isSubfolder,
+  );
+  final hasPubForLock = matchingHub != null;
+  final String hubName = matchingHub ?? _pickHubName(layout, pubDecls);
+
+  final Set<String> usedRepos = _extractUseRepos(stripped, flutterVar);
+  final requiredRepos = <String>[
+    hubName,
+    ...layout.requiredPlatformRepos,
+    'flutter_toolchains',
+  ]..sort();
+  final missingRepos = <String>[
+    for (final String r in requiredRepos)
+      if (!usedRepos.contains(r)) r,
+  ];
+
+  final bool hasRegisterToolchains = RegExp(
+    r'register_toolchains\s*\([^)]*flutter_toolchains',
+    dotAll: true,
+  ).hasMatch(stripped);
+
+  final Match? pubExtMatch = RegExp(
+    r'(\w+)\s*=\s*use_extension\s*\(\s*["\x27]@rules_dart//dart/pub:extensions\.bzl["\x27]\s*,\s*["\x27]pub["\x27]\s*\)',
+  ).firstMatch(stripped);
+  final hasPubExt = pubExtMatch != null;
+  final String pubVar = pubExtMatch?.group(1) ?? 'pub';
+  final bool hasPubProject =
+      !layout.isPubWorkspaceRoot ||
+      RegExp(
+        '${RegExp.escape(pubVar)}\\.project\\s*\\([^)]*lock\\s*=\\s*["\x27]${RegExp.escape(layout.lockLabel)}["\x27]',
+        dotAll: true,
+      ).hasMatch(stripped);
+
+  final lines = <String>[];
+  final missingLabels = <String>[];
+
+  if (!hasGazelleDep) {
+    lines.add(
+      'bazel_dep(name = "gazelle", version = "$defaultGazelleVersion")',
+    );
+    missingLabels.add('gazelle');
+  }
+  if (!hasFlutterExt) {
+    lines.add(
+      'flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")',
+    );
+    missingLabels.add('flutter extension');
+  }
+  if (!hasToolchain) {
+    lines.add(
+      '$flutterVar.toolchain(flutter_version = "$defaultFlutterVersion")',
+    );
+    missingLabels.add('$flutterVar.toolchain');
+  }
+  if (!hasPubForLock) {
+    lines.add('$flutterVar.pub(');
+    lines.add('    name = "$hubName",');
+    lines.add('    lock = "${layout.lockLabel}",');
+    lines.add(')');
+    missingLabels.add('$flutterVar.pub');
+  }
+  if (missingRepos.isNotEmpty) {
+    final String joined = missingRepos.map((String r) => '"$r"').join(', ');
+    lines.add('use_repo($flutterVar, $joined)');
+    missingLabels.add('use_repo (${missingRepos.join(', ')})');
+  }
+  if (layout.isPubWorkspaceRoot && (!hasPubExt || !hasPubProject)) {
+    if (!hasPubExt) {
+      lines.add(
+        'pub = use_extension("@rules_dart//dart/pub:extensions.bzl", "pub")',
+      );
+    }
+    if (!hasPubProject) {
+      lines.add('$pubVar.project(lock = "${layout.lockLabel}")');
+    }
+    missingLabels.add('pub.project');
+  }
+  if (!hasRegisterToolchains) {
+    lines.add('register_toolchains("@flutter_toolchains//:all")');
+    missingLabels.add('register_toolchains');
+  }
+
+  final bool readyForGazelle =
+      hasRulesFlutterDep &&
+      hasGazelleDep &&
+      hasFlutterExt &&
+      hasPubForLock &&
+      usedRepos.contains(hubName) &&
+      usedRepos.contains('flutter_toolchains') &&
+      hasRegisterToolchains;
+
+  return _ModuleInspection(
+    hubName: hubName,
+    hasRulesFlutterDep: hasRulesFlutterDep,
+    hasFlutterExtension: hasFlutterExt,
+    hasFlutterToolchains:
+        usedRepos.contains('flutter_toolchains') && hasRegisterToolchains,
+    readyForGazelle: readyForGazelle,
+    missingSummary: missingLabels.isEmpty
+        ? ''
+        : 'Add missing declarations (${missingLabels.join(', ')}).',
+    missingSnippet: lines.join('\n'),
+  );
+}
+
+class _FlutterPubDecl {
+  const _FlutterPubDecl({required this.name, required this.lock});
+
+  final String name;
+  final String lock;
+}
+
+List<_FlutterPubDecl> _extractFlutterPubDecls(
+  String stripped,
+  String flutterVar,
+) {
+  final result = <_FlutterPubDecl>[];
+  final pattern = RegExp('${RegExp.escape(flutterVar)}\\.pub\\s*\\(');
+  for (final Match match in pattern.allMatches(stripped)) {
+    final String? body = _balancedParenBody(stripped, match.end - 1);
+    if (body == null) continue;
+    final Match? nameMatch = RegExp(
+      r'name\s*=\s*["\x27]([^"\x27]+)["\x27]',
+    ).firstMatch(body);
+    final Match? lockMatch = RegExp(
+      r'lock\s*=\s*["\x27]([^"\x27]+)["\x27]',
+    ).firstMatch(body);
+    if (nameMatch != null && lockMatch != null) {
+      result.add(
+        _FlutterPubDecl(name: nameMatch.group(1)!, lock: lockMatch.group(1)!),
+      );
+    }
+  }
+  return result;
+}
+
+String? _findHubForLock(
+  List<_FlutterPubDecl> decls,
+  String lockLabel, {
+  required bool isRoot,
+}) {
+  for (final decl in decls) {
+    if (decl.lock == lockLabel) return decl.name;
+    if (isRoot && decl.lock == 'pubspec.lock') return decl.name;
+  }
+  return null;
+}
+
+String _pickHubName(ProjectLayout layout, List<_FlutterPubDecl> decls) {
+  final usedNames = <String>{for (final _FlutterPubDecl d in decls) d.name};
+  if (!usedNames.contains('deps')) return 'deps';
+  final base = '${_sanitizeIdentifier(layout.packageName)}_deps';
+  if (!usedNames.contains(base)) return base;
+  var index = 2;
+  while (usedNames.contains('${base}_$index')) {
+    index++;
+  }
+  return '${base}_$index';
+}
+
+Set<String> _extractUseRepos(String stripped, String flutterVar) {
+  final repos = <String>{};
+  final pattern = RegExp(
+    '\\buse_repo\\s*\\(\\s*${RegExp.escape(flutterVar)}\\b',
+  );
+  for (final Match match in pattern.allMatches(stripped)) {
+    final int openParen = stripped.indexOf('(', match.start);
+    if (openParen < 0) continue;
+    final String? body = _balancedParenBody(stripped, openParen);
+    if (body == null) continue;
+    for (final Match m in RegExp(
+      r'["\x27]([^"\x27]+)["\x27]',
+    ).allMatches(body)) {
+      repos.add(m.group(1)!);
+    }
+  }
+  return repos;
+}
+
+String? _balancedParenBody(String text, int openIndex) {
+  var depth = 0;
+  String? quote;
+  var escaped = false;
+  for (var i = openIndex; i < text.length; i++) {
+    final int unit = text.codeUnitAt(i);
+    if (quote != null) {
+      if (escaped) {
+        escaped = false;
+      } else if (unit == 0x5C /* \ */ ) {
+        escaped = true;
+      } else if (unit == quote.codeUnitAt(0)) {
+        quote = null;
+      }
+      continue;
+    }
+    if (unit == 0x22 /* " */ || unit == 0x27 /* ' */ ) {
+      quote = String.fromCharCode(unit);
+    } else if (unit == 0x28 /* ( */ ) {
+      depth++;
+    } else if (unit == 0x29 /* ) */ ) {
+      depth--;
+      if (depth == 0) {
+        return text.substring(openIndex + 1, i);
+      }
+    }
+  }
+  return null;
+}
+
+String _stripStarlarkComments(String content) {
+  final buffer = StringBuffer();
+  String? quote;
+  var escaped = false;
+  var inComment = false;
+
+  for (var i = 0; i < content.length; i++) {
+    final int unit = content.codeUnitAt(i);
+    if (inComment) {
+      if (unit == 0x0A /* \n */ ) {
+        inComment = false;
+        buffer.writeCharCode(unit);
+      }
+      continue;
+    }
+    if (quote != null) {
+      buffer.writeCharCode(unit);
+      if (escaped) {
+        escaped = false;
+      } else if (unit == 0x5C /* \ */ ) {
+        escaped = true;
+      } else if (unit == quote.codeUnitAt(0)) {
+        quote = null;
+      }
+      continue;
+    }
+    if (unit == 0x23 /* # */ ) {
+      inComment = true;
+      continue;
+    }
+    if (unit == 0x22 /* " */ || unit == 0x27 /* ' */ ) {
+      quote = String.fromCharCode(unit);
+    }
+    buffer.writeCharCode(unit);
+  }
+  return buffer.toString();
+}
+
+List<String> _nonCommentLines(String content) {
+  return <String>[
+    for (final String line in content.split('\n'))
+      if (line.trim().isNotEmpty && !line.trimLeft().startsWith('#'))
+        line.trim(),
+  ];
+}
+
+String _sanitizeIdentifier(String raw) {
+  final String lower = raw.toLowerCase().replaceAll(RegExp('[^a-z0-9_]'), '_');
+  if (lower.isEmpty || RegExp('^[0-9_]').hasMatch(lower)) {
+    return 'flutter_app';
+  }
+  return lower;
+}
