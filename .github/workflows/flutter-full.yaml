@@ -3376,10 +3376,75 @@ jobs:
           path: ${{ runner.temp }}/ios-hot-reload-*.png
           if-no-files-found: ignore
           retention-days: 7
+  # Nightly hot-reload e2e driver on a macOS desktop app (issue #502).
+  e2e-hot-reload-macos:
+    if: (inputs.legs == '' || inputs.legs == 'all') && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.macos_legs == 'nightly' || inputs.macos_legs == 'all')))
+    defaults:
+      run:
+        working-directory: rules_flutter
+    name: E2E nightly hot reload (macOS desktop, macos-latest)
+    runs-on: macos-latest
+#u|    concurrency:
+#u|      group: rb-mac-misc-2${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
+        with:
+          module-root: rules_flutter
+          repository-cache: false
+          cache-save: false
+          bazelrc: |
+            common --repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0
+            common --http_timeout_scaling=2
+            startup --host_jvm_args=-Xmx2g
+      - name: Stock Flutter 3.47.9 with its macOS artifacts
+        run: |
+          set -euo pipefail
+          ver="3.47.9"
+          flutter_dir="$RUNNER_TEMP/flutter"
+          git clone --quiet --depth 1 --branch "$ver" https://github.com/flutter/flutter.git "$flutter_dir"
+          "$flutter_dir/bin/flutter" --suppress-analytics --version
+          for attempt in 1 2 3; do
+            if "$flutter_dir/bin/flutter" --suppress-analytics precache --macos; then break; fi
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep 5
+          done
+          echo "$flutter_dir/bin" >> "$GITHUB_PATH"
+          echo "FLUTTER_BIN=$flutter_dir/bin/flutter" >> "$GITHUB_ENV"
+      - name: Build flutter_dev and agent_e2e
+        run: |
+          bazel build //tools/flutter_dev:flutter_dev //tools/flutter_dev:agent_e2e
+          {
+            echo "FLUTTER_DEV=$PWD/bazel-bin/tools/flutter_dev/flutter_dev"
+            echo "AGENT_E2E=$PWD/bazel-bin/tools/flutter_dev/agent_e2e"
+          } >> "$GITHUB_ENV"
+          bazel shutdown
+      - name: Run hot-reload driver on macOS desktop
+        run: |
+          set -euo pipefail
+          /usr/libexec/ApplicationFirewall/socketfilterfw --getglobalstate || true
+          "$AGENT_E2E" \
+            --cwd=e2e/stock_dev_loop \
+            --device=macos \
+            --target=//:app_macos \
+            --flutter-dev="$FLUTTER_DEV" \
+            --flutter="$FLUTTER_BIN" \
+            --start-timeout=600 \
+            --rpc-timeout=120 \
+            --screenshot="$RUNNER_TEMP/macos-hot-reload.png"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: macos-hot-reload-screenshots
+          path: ${{ runner.temp }}/macos-hot-reload-*.png
+          if-no-files-found: ignore
+          retention-days: 7
   conclusion:
     name: Conclusion
     # Not `mac`: when the watcher fails, every leg runs in e2e-macos-fallback.
-    needs: [dedupe, route, e2e-macos, e2e-macos-self, e2e-macos-mac, e2e-macos-fallback, e2e-macos-parallel, e2e-linux-nightly, e2e-hot-reload-linux, e2e-hot-reload-android, e2e-hot-reload-ios]
+    needs: [dedupe, route, e2e-macos, e2e-macos-self, e2e-macos-mac, e2e-macos-fallback, e2e-macos-parallel, e2e-linux-nightly, e2e-hot-reload-linux, e2e-hot-reload-android, e2e-hot-reload-ios, e2e-hot-reload-macos]
     if: always()
     outputs:
       # "true" for a partial run (a dispatch with `legs`): never a proof.

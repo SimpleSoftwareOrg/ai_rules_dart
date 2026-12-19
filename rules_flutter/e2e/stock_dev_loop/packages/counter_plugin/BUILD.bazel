@@ -11,6 +11,7 @@ flutter_plugin(
         "android",
         "ios",
         "linux",
+        "macos",
     ],
     visibility = ["//visibility:public"],
     deps = ["@deps//:flutter"],
