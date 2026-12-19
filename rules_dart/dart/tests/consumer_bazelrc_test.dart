@@ -87,10 +87,9 @@ void main(List<String> args) {
       lines.where((String l) => l.startsWith('startup ')),
       unorderedEquals([
         'startup --host_jvm_args=-XX:G1PeriodicGCInterval=15000',
-        'startup --host_jvm_args=-XX:MaxHeapFreeRatio=20',
-        'startup --host_jvm_args=-XX:MinHeapFreeRatio=5',
         'startup --host_jvm_args=-XX:TrimNativeHeapInterval=30000',
       ]),
+      reason: 'the heap free-ratio pair is in consumer_low_ram.bazelrc only',
     );
     expect(lines.where((String l) => l.contains('-Xmx')), isEmpty);
     expect(
@@ -127,6 +126,8 @@ void main(List<String> args) {
       lines,
       containsAll([
         'startup --host_jvm_args=-Xmx1536m',
+        'startup --host_jvm_args=-XX:MaxHeapFreeRatio=20',
+        'startup --host_jvm_args=-XX:MinHeapFreeRatio=5',
         'common --experimental_total_worker_memory_limit_mb=3072',
         'common --experimental_shrink_worker_pool',
         'common --experimental_worker_metrics_poll_interval=2s',

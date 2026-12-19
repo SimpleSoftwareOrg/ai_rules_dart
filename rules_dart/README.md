@@ -1098,21 +1098,22 @@ Each setting, and what it saves:
   `.bazelrc` sets a global `--worker_max_instances`. `DartKernelLink` runs in
   one multiplex process, which `--worker_max_instances` does not bound: its
   `=1` applies only where Bazel falls back to singleplex workers.
-- `startup --host_jvm_args=` lines for the Bazel server's JVM give its unused
-  Java heap back to the system: with G1, `-XX:MaxHeapFreeRatio=20` and
-  `-XX:MinHeapFreeRatio=5` shrink the committed heap to about 1.25x the live
-  data after a collection, and `-XX:G1PeriodicGCInterval=15000` collects every
-  15 s while the server idles. On a 12,810-file Dart and Flutter workspace the
-  idle server held 336 MB (21%) less, and the clean-lint peak of server and
-  workers was 7% lower, with timed steps within noise (about +33 ms of GC
-  pause per command)
+- `startup --host_jvm_args=-XX:G1PeriodicGCInterval=15000` has an idle Bazel
+  server collect its Java heap every 15 s
   ([#1290](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1290)).
+  The heap free-ratio pair that also shrinks the committed heap after every
+  collection (`-XX:MaxHeapFreeRatio=20`, `-XX:MinHeapFreeRatio=5`) is set only
+  by `consumer_low_ram.bazelrc` (below): it keeps about 370 MB less in an idle
+  server and lowers the clean-lint peak (−33 % against 1.1.0 with it, −27 %
+  without), but each small command grows the heap back, which made incremental
+  lints 0.1-0.3 s slower on a 12,810-file workspace
+  ([#1412](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1412)).
   A changed startup option restarts the server once. The file chooses no
   collector: G1 is the JVM's default on a host with two or more CPUs and
   1,792 MB of memory, and `--host_jvm_args` add up and cannot be unset, so a
   `-XX:+UseG1GC` here would stop the server from starting for a user whose own
-  `.bazelrc` picks another collector. The file sets no `-Xmx`: a cap saved
-  nothing on top of these flags and can fail a very large graph;
+  `.bazelrc` picks another collector. The file sets no `-Xmx`: a cap can fail
+  a very large graph;
   `consumer_low_ram.bazelrc` (below) sets one for small hosts.
 - `startup --host_jvm_args=-XX:TrimNativeHeapInterval=30000` gives back the
   server's native memory as well: glibc keeps memory the JVM freed outside its
@@ -1142,7 +1143,11 @@ workers left); only a 500 MB limit evicted idle workers (742 MB left)
 On a machine short of memory (4-8 GB hosts or constrained CI VMs), import
 `dart/consumer_low_ram.bazelrc` after `consumer.bazelrc`: it caps Bazel's JVM
 heap (`startup --host_jvm_args=-Xmx1536m`; it chooses no garbage collector, so
-your own `.bazelrc` may pick one), enables
+your own `.bazelrc` may pick one) and has it give unused heap back after every
+collection (`-XX:MaxHeapFreeRatio=20`, `-XX:MinHeapFreeRatio=5`: low-RAM idle
+at 120 s −29 % against 1.1.0 instead of −17 %, and a lower clean-lint peak, in
+the standard config −33 % instead of −27 %, for 0.1-0.3 s per incremental
+lint), enables
 `--experimental_total_worker_memory_limit_mb=3072` with
 `--experimental_shrink_worker_pool` and
 `--experimental_worker_metrics_poll_interval=2s`, caps every Dart worker pool to
