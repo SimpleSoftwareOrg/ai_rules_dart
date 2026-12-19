@@ -1,10 +1,11 @@
-"""Tests that `kernel_link`, `analyzer_summary`, `format_runner`, `copy_tree`, and `baseline_slice` are AOT executables.
+"""Tests that `kernel_link`, `analyzer_summary`, `format_runner`, `copy_tree`, `baseline_slice`, and `web_compile_runner` are AOT executables.
 
 These tools are `aot-snapshot` binaries run by `dartaotruntime`. No action of
 the `DartKernelLink`, `DartAnalyzerSummary`, `DartAnalyzerSummaryBig`,
 `DartAnalyzerSdkSummary`, `DartAnalyze`, `DartAnalyzeBig`, `DartFormat`,
-`DartCopyTree`, `DartCoverageMap`, `DartBaselineValidate`, or
-`DartBaselineSlice` mnemonics may run a `.dill` under `dart`.
+`DartCopyTree`, `DartCoverageMap`, `DartBaselineValidate`, `DartBaselineSlice`,
+`DartCompileWeb`, or `DartCopyWebOutputs` mnemonics may run a `.dill` under
+`dart`.
 """
 
 load("@rules_testing//lib:analysis_test.bzl", "analysis_test")
@@ -213,13 +214,31 @@ def _baseline_runs_aot_test_impl(env, target):
         for unwanted in _UNWANTED_SDK_TOOL_OR_SOURCE_NAMES:
             env.expect.that_bool(unwanted in names).equals(False)
 
+def _web_compile_runs_aot_test_impl(env, target):
+    """Asserts `DartCompileWeb` and `DartCopyWebOutputs` run `web_compile_runner.aot` under `dartaotruntime`."""
+    compile_actions = [a for a in target.actions if a.mnemonic == "DartCompileWeb"]
+    copy_actions = [a for a in target.actions if a.mnemonic == "DartCopyWebOutputs"]
+    env.expect.that_int(len(compile_actions)).equals(1)
+    env.expect.that_int(len(copy_actions)).equals(1)
+    for action in compile_actions + copy_actions:
+        argv = action.argv
+        env.expect.that_str(argv[0].split("/")[-1]).contains("dartaotruntime")
+        env.expect.that_str(argv[1]).contains("web_compile_runner.aot")
+        env.expect.that_bool(any([a.endswith("web_compile_runner.dill") for a in argv])).equals(False)
+        names = [f.basename.removesuffix(".exe") for f in action.inputs.to_list()]
+        env.expect.that_bool("dartaotruntime" in names).equals(True)
+    for action in copy_actions:
+        names = [f.basename.removesuffix(".exe") for f in action.inputs.to_list()]
+        for unwanted in _UNWANTED_SDK_TOOL_OR_SOURCE_NAMES:
+            env.expect.that_bool(unwanted in names).equals(False)
+
 def aot_tools_test_suite(name):
     """Declares the AOT tool tests.
 
     Args:
       name: Prefix for declared test targets.
     """
-    for tool in ["kernel_link", "analyzer_summary", "format_runner", "copy_tree", "baseline_slice"]:
+    for tool in ["kernel_link", "analyzer_summary", "format_runner", "copy_tree", "baseline_slice", "web_compile_runner"]:
         analysis_test(
             name = "%s_%s_is_aot" % (name, tool),
             attr_values = {"size": "small"},
@@ -358,4 +377,18 @@ def aot_tools_test_suite(name):
         impl = _baseline_runs_aot_test_impl,
         target = "//dart/tests/fatal_severity_fixture:baselined_lib",
         testing_aspect = _TESTING_ASPECT,
+    )
+    analysis_test(
+        name = name + "_js_runs_aot",
+        attr_values = {"size": "small"},
+        config_settings = pruned_inputs_settings(),
+        impl = _web_compile_runs_aot_test_impl,
+        target = "//dart/tests/pc_fixture:pc_web",
+    )
+    analysis_test(
+        name = name + "_wasm_runs_aot",
+        attr_values = {"size": "small"},
+        config_settings = pruned_inputs_settings(),
+        impl = _web_compile_runs_aot_test_impl,
+        target = "//dart/tests:dart_wasm_binary_direct_subject",
     )

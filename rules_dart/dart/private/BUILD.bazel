@@ -536,6 +536,7 @@ bzl_library(
     srcs = ["dart_web_application.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":aot_tool",
         ":build_settings",
         ":common",
         ":executable_package",
