@@ -763,5 +763,171 @@ void main() {
       expect(manifest['version'], '2.4.0');
       expect(manifest['build_number'], '99');
     });
+
+    test('rejects overflowed ELF64 section and program headers cleanly', () {
+      // High bit set on e_shoff (0x8000000000000040) must throw FormatException
+      // rather than wrapping negative and triggering RangeError.
+      final Uint8List highShOff = _buildMinimalElf(
+        is64: true,
+        endian: Endian.little,
+        buildIdBytes: const <int>[1, 2, 3, 4],
+      );
+      final bd1 = ByteData.sublistView(highShOff);
+      bd1.setUint32(0x28, 0x40, Endian.little);
+      bd1.setUint32(0x2c, 0x80000000, Endian.little);
+      expect(
+        () => readBuildId(highShOff, 'bad_shoff.symbols'),
+        throwsA(isA<FormatException>()),
+      );
+
+      // Large sh_offset + sh_size wrapping signed 64-bit integer.
+      final Uint8List wrapNote = _buildMinimalElf(
+        is64: true,
+        endian: Endian.little,
+        buildIdBytes: const <int>[1, 2, 3, 4],
+      );
+      final bd2 = ByteData.sublistView(wrapNote);
+      final int shOff = bd2.getUint32(0x28, Endian.little);
+      final int noteHdr = shOff + 2 * 64;
+      bd2.setUint32(noteHdr + 0x18, 0xffffffff, Endian.little);
+      bd2.setUint32(noteHdr + 0x1c, 0x7fffffff, Endian.little);
+      bd2.setUint32(noteHdr + 0x20, 0x20, Endian.little);
+      bd2.setUint32(noteHdr + 0x24, 0, Endian.little);
+      expect(
+        () => readBuildId(wrapNote, 'wrap_note.symbols'),
+        throwsA(isA<FormatException>()),
+      );
+
+      // High bit set on e_phoff in sectionless ELF.
+      final Uint8List highPhOff = _buildMinimalElf(
+        is64: true,
+        endian: Endian.little,
+        buildIdBytes: const <int>[1, 2, 3, 4],
+        sectionlessPtNoteOnly: true,
+      );
+      final bd3 = ByteData.sublistView(highPhOff);
+      bd3.setUint32(0x20, 0x40, Endian.little);
+      bd3.setUint32(0x24, 0x80000000, Endian.little);
+      expect(
+        () => readBuildId(highPhOff, 'bad_phoff.symbols'),
+        throwsA(isA<FormatException>()),
+      );
+
+      // Overflowing note count sh_size when e_shnum == 0.
+      final Uint8List overflowShNum = _buildMinimalElf(
+        is64: true,
+        endian: Endian.little,
+        buildIdBytes: const <int>[1, 2, 3, 4],
+      );
+      final bd4 = ByteData.sublistView(overflowShNum);
+      final int shOff4 = bd4.getUint32(0x28, Endian.little);
+      bd4.setUint16(0x3c, 0, Endian.little);
+      bd4.setUint32(shOff4 + 0x20, 0x04000000, Endian.little);
+      bd4.setUint32(shOff4 + 0x24, 0x08000000, Endian.little);
+      expect(
+        () => readBuildId(overflowShNum, 'huge_shnum.symbols'),
+        throwsA(isA<FormatException>()),
+      );
+    });
+
+    test('rejects overflowed Fat64 slice offset and size cleanly', () {
+      final bytes = Uint8List(64);
+      final bd = ByteData.sublistView(bytes);
+      bd.setUint32(0, fatMagic64);
+      bd.setUint32(4, 1);
+      bd.setUint32(8, cpuTypeArm64);
+      bd.setUint32(12, 0);
+      // High bit set on 64-bit sliceOffset -> negative signed int in VM.
+      bd.setUint32(16, 0x80000000);
+      bd.setUint32(20, 40);
+      bd.setUint32(24, 0);
+      bd.setUint32(28, 16);
+      expect(() => extractFatSlices(bytes), throwsA(isA<FormatException>()));
+
+      // sliceSize wraps signed-64 sum (0x7ffffffffffffff0).
+      bd.setUint32(16, 0);
+      bd.setUint32(20, 40);
+      bd.setUint32(24, 0x7fffffff);
+      bd.setUint32(28, 0xfffffff0);
+      expect(() => extractFatSlices(bytes), throwsA(isA<FormatException>()));
+    });
+
+    test('rejects orphan obfuscation map and malformed version_file JSON', () {
+      final File orphanMap = writeTemp(
+        'app.android-arm64.obfuscation_map.json',
+        utf8.encode('["a"]'),
+      );
+      expect(
+        () => buildSymbolsArchive(
+          targetLabel: '//:symbols',
+          inputs: <SymbolInputSpec>[
+            (
+              label: ':orphan_map',
+              path: orphanMap.path,
+              basename: 'app.android-arm64.obfuscation_map.json',
+            ),
+          ],
+        ),
+        throwsA(isA<SymbolsArchiveException>()),
+      );
+
+      final Uint8List elf = _buildMinimalElf(
+        is64: true,
+        endian: Endian.little,
+        buildIdBytes: const <int>[1, 2, 3, 4],
+      );
+      final File sym = writeTemp('app.linux-x64.symbols', elf);
+      final File mapOnly = writeTemp(
+        'app.android-arm64.obfuscation_map.json',
+        utf8.encode('["a"]'),
+      );
+      expect(
+        () => buildSymbolsArchive(
+          targetLabel: '//:symbols',
+          inputs: <SymbolInputSpec>[
+            (
+              label: ':linux_sym',
+              path: sym.path,
+              basename: 'app.linux-x64.symbols',
+            ),
+            (
+              label: ':android_map',
+              path: mapOnly.path,
+              basename: 'app.android-arm64.obfuscation_map.json',
+            ),
+          ],
+        ),
+        throwsA(
+          isA<SymbolsArchiveException>().having(
+            (e) => e.message,
+            'message',
+            allOf(contains('android-arm64'), contains('no matching .symbols')),
+          ),
+        ),
+      );
+
+      final File badVersion = writeTemp(
+        'bad_version.json',
+        utf8.encode('{bad'),
+      );
+      final File spec = writeTemp(
+        'bad_spec.json',
+        utf8.encode(
+          jsonEncode(<String, Object?>{
+            'target_label': '//:symbols',
+            'output': '${tempDir.path}/unused.zip',
+            'version_file': badVersion.path,
+            'inputs': <Map<String, String>>[
+              <String, String>{
+                'label': ':linux_sym',
+                'path': sym.path,
+                'basename': 'app.linux-x64.symbols',
+              },
+            ],
+          }),
+        ),
+      );
+      expect(run(<String>[spec.path]), isNonZero);
+    });
   });
 }
