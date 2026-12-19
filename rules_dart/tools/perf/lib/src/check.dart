@@ -236,10 +236,12 @@ MemoryBudgets deriveBudgets(
 /// no longer runs passes while another budgeted pool still does.
 ///
 /// [history] holds the rows of earlier runs, one list per run (the nightly
-/// passes the last two). With a history, a figure above its limit fails only
-/// when it is also above that limit in at least one earlier run, so it fails
-/// in 2 of the last 3; one noisy run is reported in the summary, not failed.
-/// Without a history the run alone decides.
+/// passes the last two). An earlier run counts for a flow only with an `ok`
+/// row of it. A figure above its limit then fails only when it is also above
+/// that limit in at least one counted run, so it fails in 2 of the last 3; one
+/// noisy run is reported in the summary, not failed. With no counted run (no
+/// history, or earlier runs that did not measure the flow) the run alone
+/// decides.
 List<Verdict> checkMemory(
   List<Row> rows,
   MemoryBudgets budgets, {
@@ -271,17 +273,21 @@ List<Verdict> checkMemory(
       }
       final limit = budgets.limit(e.value);
       if (got <= limit) continue;
-      final earlier = history
-          .where((run) => _overIn(run, r.id, e.key, limit))
+      final measured = [
+        for (final run in history)
+          if (_okRows(run, r.id).isNotEmpty) _okRows(run, r.id),
+      ];
+      final earlier = measured
+          .where((rs) => rs.any((x) => (memoryFigures(x)[e.key] ?? 0) > limit))
           .length;
-      if (history.isNotEmpty && earlier == 0) {
+      if (measured.isNotEmpty && earlier == 0) {
         once.add(e.key);
         continue;
       }
       failures.add(
         '${e.key}: ${_mb(got)} MB, over the limit ${_mb(limit)} MB '
         '(reference ${_mb(e.value)} MB)'
-        '${history.isEmpty ? '' : ', also in $earlier of ${history.length} earlier runs'}',
+        '${measured.isEmpty ? '' : ', also in $earlier of ${measured.length} earlier runs'}',
       );
     }
     final pools = budget.keys.where(_isPool).toList();
@@ -356,9 +362,9 @@ String memoryReport(List<Row> rows, MemoryBudgets budgets) {
 
 bool _isPool(String name) => budgeted(name) && name.contains('role.');
 
-bool _overIn(List<Row> run, String id, String figure, double limit) => run.any(
-  (r) =>
-      r.id == id && r.status == 'ok' && (memoryFigures(r)[figure] ?? 0) > limit,
-);
+List<Row> _okRows(List<Row> run, String id) => [
+  for (final r in run)
+    if (r.id == id && r.status == 'ok') r,
+];
 
 String _mb(double v) => v.toStringAsFixed(1);

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:perf/src/check.dart';
 import 'package:perf/src/ledger.dart';
@@ -254,8 +255,42 @@ void main() {
         final other = [
           _row('b', [1], extra: _mem(heap: [200, 260])),
         ];
-        final v = checkMemory(run(250), budgets, history: [failed, other]);
-        expect(v.single.pass, isTrue, reason: v.single.failures.join());
+        final alone = checkMemory(run(250), budgets, history: [failed, other]);
+        expect(
+          alone.single.failures.single,
+          endsWith('(reference 210.0 MB)'),
+          reason: 'with no earlier ok row of the flow, this run alone decides',
+        );
+        final one = checkMemory(run(250), budgets, history: [failed, run(210)]);
+        expect(one.single.pass, isTrue, reason: one.single.failures.join());
+        final both = checkMemory(
+          run(250),
+          budgets,
+          history: [failed, run(260)],
+        );
+        expect(
+          both.single.failures.single,
+          endsWith('also in 1 of 1 earlier runs'),
+        );
+      });
+
+      test('a history file that does not parse is left out, said so', () {
+        final dir = Directory.systemTemp.createTempSync('memory_history');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final good = File('${dir.path}/good.jsonl');
+        appendRows(good.path, run(260));
+        final bad = File('${dir.path}/bad.jsonl')
+          ..writeAsStringSync('{"id": "a", "runs": \n{not json\n');
+        final warnings = <String>[];
+        final runs = readRowFiles([
+          bad.path,
+          good.path,
+          '${dir.path}/missing.jsonl',
+        ], warnings.add);
+        expect(runs, hasLength(1));
+        expect(runs.single.single.id, 'a');
+        expect(warnings, hasLength(2));
+        expect(warnings.first, startsWith('${bad.path}: left out'));
       });
 
       test('without earlier runs this run alone decides', () {

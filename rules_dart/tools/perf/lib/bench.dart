@@ -167,7 +167,8 @@ check options:
   --memory-history=FILE[,FILE]
                          rows of earlier runs, one file per run: a figure over
                          its memory budget then fails only when it is also over
-                         in one of them (2 of the last 3 with two files)
+                         in one of them (2 of the last 3 with two files); a
+                         file that does not parse is left out with a warning
   --rows=FILE[,FILE]     check these rows instead of measuring
 ''';
 
@@ -696,10 +697,10 @@ Future<int> _check(_Opts o) async {
       ...checkMemory(
         rows,
         budgets,
-        history: [
-          for (final p in (o['memory-history'] ?? '').split(','))
-            if (p.isNotEmpty) readRows(p),
-        ],
+        history: readRowFiles(
+          (o['memory-history'] ?? '').split(',').where((p) => p.isNotEmpty),
+          (w) => stderr.writeln('warning: --memory-history $w'),
+        ),
       ),
   ];
   if (budgets != null) {

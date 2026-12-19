@@ -28,10 +28,48 @@ on:
         default: false
         type: boolean
 permissions:
-  actions: read # gh run list / gh run download: the rows of the last 2 nights (2 of 3 fail)
   contents: read
 jobs:
+  nights:
+    # The rows of the last 2 scheduled nights, for the 2 of 3 rule (#1326), passed on as an artifact of this run:
+    # only this job, which runs no code of the repository, may read the Actions API.
+    if: ${{ github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+#u|    concurrency:
+#u|      # One slot for all background jobs (nightlies, perf, agents, caches, reports): runner-slots.json gives CI the rest.
+#u|      group: rb-full${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
+    timeout-minutes: 10
+    permissions:
+      actions: read # gh run list / gh run download
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Fetch the last 2 nights' rows
+        # Without them (the first nights, expired artifacts) tonight's run alone decides.
+        run: |
+          mkdir -p nights
+          ids=$(gh run list --workflow dart-memory-gate.yaml --branch main --event schedule --status completed --limit 2 \
+            --json databaseId --jq '.[].databaseId') || { echo "::warning::gh run list failed: tonight alone decides"; exit 0; }
+          for id in $ids; do
+            if gh run download "$id" --name dart-memory-gate --dir "$RUNNER_TEMP/run-$id"; then
+              cp "$RUNNER_TEMP/run-$id/rows.jsonl" "nights/$id.jsonl" || echo "::warning::run $id has no rows: judged without it"
+            else
+              echo "::warning::no rows from run $id: judged without it"
+            fi
+          done
+      - name: Upload the nights' rows
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: dart-memory-gate-nights
+          path: nights
+          if-no-files-found: ignore
+          retention-days: 1
   memory:
+    needs: nights
+    # Runs whether `nights` ran, was skipped (a dispatch) or failed (tonight alone decides).
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
 #u|    concurrency:
 #u|      # One slot for all background jobs (nightlies, perf, agents, caches, reports): runner-slots.json gives CI the rest.
@@ -95,20 +133,13 @@ jobs:
             rm -rf "$root"
           done
           exit "$status"
-      - name: Fetch the last 2 nights' rows
-        # A nightly figure over its budget fails only when it was over in one of the last 2 nights too (2 of 3,
-        # #1326). Without them (the first nights, expired artifacts) tonight's run alone decides.
-        if: ${{ !cancelled() && github.event_name == 'schedule' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          ids=$(gh run list --workflow dart-memory-gate.yaml --branch main --event schedule --status completed --limit 2 \
-            --json databaseId --jq '.[].databaseId') || { echo "::warning::gh run list failed: tonight alone decides"; exit 0; }
-          for id in $ids; do
-            gh run download "$id" --name dart-memory-gate --dir "$RUNNER_TEMP/nights/$id" ||
-              echo "::warning::no rows from run $id: judged without it"
-          done
+      - name: Download the nights' rows
+        if: ${{ !cancelled() && needs.nights.result == 'success' }}
+        continue-on-error: true # no artifact when no night had rows: tonight alone decides
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: dart-memory-gate-nights
+          path: ${{ runner.temp }}/nights
       - name: Check the memory budgets
         # Report-only (#1285, #1326): a figure over its budget fails the job only
         # with the repository variable MEMGATE_ENFORCE set to 'true' or a dispatch with `enforce`.
@@ -117,7 +148,7 @@ jobs:
           ENFORCE: ${{ vars.MEMGATE_ENFORCE == 'true' || inputs.enforce == true }}
         run: |
           status=0
-          nights=$(find "$RUNNER_TEMP/nights" -name rows.jsonl 2>/dev/null | sort | paste -sd, -)
+          nights=$(find "$RUNNER_TEMP/nights" -name '*.jsonl' 2>/dev/null | sort | paste -sd, -)
           (cd tools-src/rules_dart/tools && bazel --max_idle_secs=60 --output_base="$RUNNER_TEMP/tooling-outbase" run //perf:bench -- check \
             --rows="$GITHUB_WORKSPACE/mem-out/rows.jsonl" \
             ${nights:+--memory-history="$nights"} \
