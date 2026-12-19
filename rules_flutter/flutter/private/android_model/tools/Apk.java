@@ -475,7 +475,7 @@ final class Apk {
           all.write(part);
         }
         z.add(name, all.toByteArray(), level, 4);
-      } else if (v.entry.method == 0 && v.entry.usize > 0) {
+      } else if ((v.entry.method == 0 && v.entry.usize > 0) || (v.entry.method != 0 && level == STORE)) {
         z.add(name, v.zip.content(v.entry), level, 4);
       } else {
         z.copy(v.zip, v.entry, name, 4);
