@@ -3267,6 +3267,27 @@ jobs:
           emu_pid=$!
           cleanup() {
             rc=$?
+            if [ "$rc" -ne 0 ]; then
+              echo "=== adb version ==="
+              "$adb" version || true
+              echo "=== adb processes ==="
+              pgrep -a adb || true
+              echo "=== adb server log (last 120 lines) ==="
+              adb_log="${TMPDIR:-/tmp}/adb.$(id -u).log"
+              if [ -f "$adb_log" ]; then
+                tail -n 120 "$adb_log" || true
+              else
+                echo "no adb server log at $adb_log"
+              fi
+              echo "=== adb forward --list ==="
+              "$adb" -s emulator-5554 forward --list || true
+              echo "=== pidof dev.rdf.counter ==="
+              "$adb" -s emulator-5554 shell pidof dev.rdf.counter || true
+              echo "=== logcat (filtered, last 300 lines) ==="
+              "$adb" -s emulator-5554 logcat -d -v threadtime | grep -E 'dev\.rdf\.counter|flutter|AndroidRuntime|DEBUG|libc|F/|Fatal signal|tombstone|ActivityManager.*(died|crash|ANR)' | tail -n 300 || true
+              echo "=== logcat (unfiltered, last 80 lines) ==="
+              "$adb" -s emulator-5554 logcat -d -v threadtime | tail -n 80 || true
+            fi
             "$adb" -s emulator-5554 emu kill >/dev/null 2>&1 || true
             kill "$emu_pid" >/dev/null 2>&1 || true
             wait "$emu_pid" 2>/dev/null || true
