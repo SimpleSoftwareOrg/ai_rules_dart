@@ -66,6 +66,13 @@ const Map<String, List<ForwardedRuleSpec>> defaultFlutterForwardedRules = {
       symbolName: 'flutter_application',
     ),
   ],
+  '//flutter:defs.bzl#flutter_dist': [
+    ForwardedRuleSpec(
+      fileLabel: '',
+      symbolName: '_flutter_dist_rule',
+      note: 'Forwards common Bazel target attributes (such as `tags`, `visibility`, and `testonly`) to the distribution executable rule.',
+    ),
+  ],
   '//flutter:defs.bzl#flutter_library': [
     ForwardedRuleSpec(
       fileLabel: '//flutter/private:flutter_library.bzl',

@@ -61,6 +61,7 @@ load(":flavor_test.bzl", "flavor_test_suite")
 load(":flutter_apple_link_hook_test.bzl", "flutter_apple_link_hook_test_suite")
 load(":flutter_apple_xcframework_import_test.bzl", "flutter_apple_xcframework_import_test_suite")
 load(":flutter_application_test.bzl", "flutter_application_test_suite")
+load(":flutter_dist_test.bzl", "flutter_dist_test_suite")
 load(":flutter_drive_test_test.bzl", "flutter_drive_test_test_suite")
 load(":flutter_inappwebview_overlay_test.bzl", "flutter_inappwebview_overlay_test_suite")
 load(":flutter_info_test.bzl", "flutter_info_test_suite")
@@ -679,6 +680,8 @@ symbols_archive_test_suite(name = "symbols_archive_test")
 
 symbols_upload_test_suite(name = "symbols_upload_test")
 
+flutter_dist_test_suite(name = "flutter_dist_test")
+
 _FLUTTER_STARLARK_DATA = [
     "//flutter:BUILD.bazel",
     "//flutter:android",
@@ -706,6 +709,7 @@ _FLUTTER_STARLARK_DATA = [
     "//flutter/private:build_settings",
     "//flutter/private:flutter_bundle_info.bzl",
     "//flutter/private:flutter_cli_sdk_repo",
+    "//flutter/private:flutter_dist.bzl",
     "//flutter/private:flutter_macos_notarize",
     "//flutter/private:flutter_pub",
     "//flutter/private:flutter_sdk_cli",

@@ -20,6 +20,7 @@
 @rules_flutter//flutter/private/tools:compile_shader	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:const_finder	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:defines_files	exec build tool (AOT); outputs only, no CLI spawn
+@rules_flutter//flutter/private/tools:flutter_dist	exec runner for flutter_dist; copies packaged outputs and writes manifest.json/SHA256SUMS, no CLI spawn
 @rules_flutter//flutter/private/tools:extract_library_tags	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:generate_asset_manifest	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:ios_store_check	test binary for flutter_ios_store_check_test; reads bundle Runfiles only, no CLI spawn
@@ -70,6 +71,7 @@
 @rules_flutter//flutter/private/tools:copy_local_file_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:defines_files_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:extract_library_tags_test	Dart unit test; no CLI spawn
+@rules_flutter//flutter/private/tools:flutter_dist_test	Dart unit test over temp directories; no CLI spawn
 @rules_flutter//flutter/private/tools:flutter_drive_runner_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:flutter_integration_test_android_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:flutter_integration_test_ios_test	Dart unit test; no CLI spawn

@@ -73,6 +73,7 @@ artifacts:
 - [`flutter_symbols_archive`](#flutter_symbols_archive)
 - [`flutter_test_assets`](#flutter_test_assets)
 - [`flutter_application`](#flutter_application)
+- [`flutter_dist`](#flutter_dist)
 - [`flutter_integration_test`](#flutter_integration_test)
 - [`flutter_library`](#flutter_library)
 - [`flutter_test`](#flutter_test)
@@ -435,6 +436,46 @@ Forwards keyword arguments to `flutter_application`.
 | `srcs` | `LABEL_LIST` | No | `None` | Additional Dart source files. |
 | `track_widget_creation` | `BOOLEAN` | No | `None` | Track widget creation locations (`--track-widget-creation`), which the widget inspector and the stock tool's hot reload need. On by default, as in stock `flutter run` and `flutter build`; like there, it applies to debug and profile builds and never to release. Set False to compile a debug kernel without it. |
 | `tree_shake_icons` | `BOOLEAN` | No | `None` | If True, tree-shake icon fonts to only include used glyphs. Requires all IconData instances to be const. Only applies to release builds. |
+
+## `flutter_dist`
+
+*Macro*
+
+```starlark
+load("@rules_flutter//flutter:defs.bzl", "flutter_dist")
+
+flutter_dist(name, app_name = None, outputs = {}, symbols = None, **kwargs)
+```
+
+Collects packaged Flutter build outputs and symbols into one folder with stable names.
+
+Run with:
+
+    bazel run -c opt //:dist -- --out dist
+
+Each output is copied to `<out>/<app>-<key>-<mode>-<version>_<number>.<ext>`
+(with `+` replaced by `_`). Directory outputs (such as Linux, Windows, or
+Web bundles) are copied as writable folders with symlinks resolved and
+executable bits preserved. Writes `manifest.json` and `SHA256SUMS`.
+
+Targets whose platform cannot be built on the current host (decided from
+`HOST_CONSTRAINTS` rather than `select()`) are omitted from the build graph
+and logged when `dist` runs. Pass `--add key=path` on the command line to
+include externally signed outputs (such as a signed Android `.aab`).
+
+### Parameters
+
+| Parameter | Required | Default | Description |
+| --- | --- | --- | --- |
+| `name` | Yes | — | Name of the runnable `flutter_dist` target. |
+| `app_name` | No | `None` | Application name prefix in copied filenames. Defaults to `name`. |
+| `outputs` | No | `{}` | Dict mapping output keys (such as `"android"`, `"ios"`, `"linux"`, `"android-prod"`) to bundle targets (`flutter_linux_app`, `flutter_windows_app`, `flutter_web_app`, `flutter_android_app` / APK / AAB / AAR, `flutter_ios_app`, `flutter_macos_app`, or `flutter_bundle_info`). |
+| `symbols` | No | `None` | Optional symbols target (e.g. a symbols `.zip` or symbol filegroup) to copy alongside the application bundles. |
+| `**kwargs` | No | — | Additional common attributes forwarded to the underlying rule (such as `tags`, `visibility`, `testonly`). |
+
+### Attributes forwarded via `**kwargs`
+
+Forwards common Bazel target attributes (such as `tags`, `visibility`, and `testonly`) to the distribution executable rule.
 
 ## `flutter_integration_test`
 

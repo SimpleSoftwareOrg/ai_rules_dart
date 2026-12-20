@@ -104,7 +104,7 @@ def _apple_flutter_bundle_aspect_impl(target, ctx):
         return []
     return [_AppleFlutterAppInfo(application = app_info, version_file = version_file)]
 
-_apple_flutter_bundle_aspect = aspect(
+apple_flutter_bundle_aspect = aspect(
     implementation = _apple_flutter_bundle_aspect_impl,
     attr_aspects = ["version", "deps", "additional_contents", "application", "framework_imports"],
 )
@@ -119,14 +119,18 @@ def _apple_executable_path(apple):
         return "Payload/%s/%s" % (bundle_dir, apple.executable_name)
     return "%s/%s" % (bundle_dir, apple.executable_name)
 
-def _flutter_bundle_info_impl(ctx):
-    app_target = ctx.attr.app
+def extract_flutter_bundle_info(ctx, app_target):
+    """Returns `FlutterBundleInfo` for `app_target`, adapting `AppleBundleInfo` when needed.
+
+    Args:
+      ctx: Rule context (must declare `BUILD_MODE_ATTR` when adapting Apple bundles).
+      app_target: A `Target` providing `FlutterBundleInfo` or `AppleBundleInfo`.
+
+    Returns:
+      A `FlutterBundleInfo` provider instance.
+    """
     if FlutterBundleInfo in app_target:
-        info = app_target[FlutterBundleInfo]
-        return [
-            DefaultInfo(files = depset([info.bundle])),
-            info,
-        ]
+        return app_target[FlutterBundleInfo]
 
     apple = app_target[AppleBundleInfo]
     carrier = app_target[_AppleFlutterAppInfo] if _AppleFlutterAppInfo in app_target else None
@@ -139,7 +143,7 @@ def _flutter_bundle_info_impl(ctx):
     if app_info and app_info.debug_info:
         symbol_sets.append(app_info.debug_info)
 
-    info = make_flutter_bundle_info(
+    return make_flutter_bundle_info(
         platform = apple.platform_type,
         mode = app_info.mode if app_info else flutter_build_mode(ctx),
         bundle = apple.archive,
@@ -150,8 +154,11 @@ def _flutter_bundle_info_impl(ctx):
         symbols = depset(transitive = symbol_sets),
         application = app_info,
     )
+
+def _flutter_bundle_info_impl(ctx):
+    info = extract_flutter_bundle_info(ctx, ctx.attr.app)
     return [
-        DefaultInfo(files = depset([apple.archive])),
+        DefaultInfo(files = depset([info.bundle])),
         info,
     ]
 
@@ -170,7 +177,7 @@ when given a Linux, Windows, Web, or Android bundle target.""",
             doc = "Application target providing `AppleBundleInfo` or `FlutterBundleInfo`.",
             mandatory = True,
             providers = [[AppleBundleInfo], [FlutterBundleInfo]],
-            aspects = [_apple_flutter_bundle_aspect],
+            aspects = [apple_flutter_bundle_aspect],
         ),
     } | BUILD_MODE_ATTR,
 )

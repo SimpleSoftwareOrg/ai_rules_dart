@@ -673,6 +673,12 @@ until it updates this file, so the diff of this file is the API change of the pu
     - `tree_shake_icons` (attribute)
 - `flutter_bundle_info` (rule) **experimental**
   - `app` (attribute)
+- `flutter_dist` (macro or function)
+  - `name` (parameter)
+  - `app_name` (parameter)
+  - `outputs` (parameter)
+  - `symbols` (parameter)
+  - `**kwargs`: the other attributes of rule `_flutter_dist_rule`
 - `flutter_integration_test` (macro or function)
   - `name` (parameter)
   - `package_name` (parameter)
