@@ -882,10 +882,14 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
     if (pj.dir.startsWith('abs:'))
       problems << "project ${p.path} is at ${p.projectDir}, outside the app, the pub cache and the Bazel workspace"
     pj.namespace = rdfTry({ a.namespace })
-    pj.compile_sdk = rdfTry({ a.compileSdkVersion }) ?: rdfTry({
-      a.compileSdkPreview != null ? 'android-' + a.compileSdkPreview :
-      (a.compileSdk != null ? 'android-' + a.compileSdk + (a.compileSdkExtension != null ? '-ext' + a.compileSdkExtension : '') : null)
-    })
+    pj.compile_sdk = rdfTry({ a.compileSdkVersion })
+    if (!pj.compile_sdk) {
+      def preview = rdfTry({ a.compileSdkPreview })
+      def sdk = rdfTry({ a.compileSdk })
+      def ext = rdfTry({ a.compileSdkExtension })
+      pj.compile_sdk = preview ? 'android-' + preview :
+        (sdk != null ? 'android-' + sdk + (ext != null ? '-ext' + ext : '') : null)
+    }
     pj.build_tools = rdfTry({ a.buildToolsVersion })
     pj.ndk_version = rdfTry({ a.ndkVersion })
     def bf = new TreeMap()
@@ -922,8 +926,9 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
     co.core_library_desugaring = rdfTry({ a.compileOptions.coreLibraryDesugaringEnabled }, false)
     pj.java = co
     pj.build_types = rdfTry({ a.buildTypes.collect { b ->
-      boolean dbg = rdfTry({ b.debuggable }, false)
-      new TreeMap([name: b.name, debuggable: dbg, minify: rdfTry({ b.minifyEnabled }, false), shrink_resources: rdfTry({ b.shrinkResources }, false), crunch_pngs: (rdfTry({ b.crunchPngs }) != null ? b.crunchPngs : !dbg)])
+      def dbg = rdfTry({ b.debuggable })
+      def crunch = rdfTry({ b.crunchPngs })
+      new TreeMap([name: b.name, debuggable: dbg == true, minify: rdfTry({ b.minifyEnabled }, false), shrink_resources: rdfTry({ b.shrinkResources }, false), crunch_pngs: (crunch != null ? crunch : (dbg != null ? !dbg : false))])
     }.sort { it.name } }, [])
     def cmake = rdfTry({ a.externalNativeBuild.cmake.path })
     def ndkBuild = rdfTry({ a.externalNativeBuild.ndkBuild.path })
@@ -1068,8 +1073,8 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
       if (!src.res && ss != null) {
         // Seen with product flavors that add resValues: the variant API gives no directory.
         ssNames.each { n ->
-          def r = ss.findByName(n)?.res
-          def dirs = rdfTry({ r?.srcDirs }) ?: rdfTry({ r?.directories }, []).collect { p.file(it) }
+          def r = rdfTry({ ss.findByName(n)?.res })
+          def dirs = rdfTry({ r?.srcDirs }) ?: rdfTry({ r?.directories?.collect { p.file(it) } }, [])
           dirs.each { d -> if (d.exists()) src.res << rdfRel(d, roots) }
         }
         // The variant API lists the directories highest priority first; the source sets come lowest first.

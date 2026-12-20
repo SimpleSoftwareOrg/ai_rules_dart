@@ -1360,7 +1360,7 @@ public final class ToolsTest {
     Path dexZip = tmp.resolve("hello-dex.zip");
     Path rawDex = tmp.resolve("globals-dex/out/g1.dex");
     Path profTxt = dir.resolve("baseline-prof.txt");
-    Files.writeString(profTxt, "HSPLp/Hello;->greet()V\n");
+    Files.writeString(profTxt, "HSPLp/Hello;-><init>()V\n");
     Path outProf = dir.resolve("baseline.prof");
     Path outProfm = dir.resolve("baseline.profm");
     ByteArrayOutputStream err = new ByteArrayOutputStream();
