@@ -93,7 +93,7 @@ bazel test //...
 | Android | [Android](#android), [`docs/android-model.md`](docs/android-model.md) |
 | iOS | [iOS](#ios), [`docs/migrate-ios.md`](docs/migrate-ios.md), [`docs/apple-model.md`](docs/apple-model.md), [`docs/ios-pods-from-model.md`](docs/ios-pods-from-model.md), [`docs/swiftpm-user-guide.md`](docs/swiftpm-user-guide.md), [`docs/ios-release.md`](docs/ios-release.md) |
 | Web | [Web](#web) |
-| Desktop | [macOS](#macos), [Linux](#linux), [Windows](#windows) |
+| Desktop | [macOS](#macos) ([`docs/macos-release.md`](docs/macos-release.md)), [Linux](#linux), [Windows](#windows) |
 | Migration guide | [Migration guide](docs/migrating.md), [Side-by-side file ownership](docs/side-by-side.md) |
 | Coming from `flutter` CLI | [Command mapping and coding-agent notes](docs/cli-parity.md) |
 | Troubleshooting | [Common error messages and fixes](docs/troubleshooting.md) |
@@ -835,7 +835,7 @@ flutter_macos_app(
 | `runner_deps` | `swift_library` targets linked into the runner. See [App Intents](#app-intents). |
 | `runner_provided_plugins` | Pub package names of plugins whose native code the runner provides itself, in `runner_deps`. Their Apple plugin libraries from the pub hub are neither built nor linked; the registrant still registers them. See [Plugins the runner provides](#plugins-the-runner-provides). |
 
-The output is a `.zip` holding the `.app` bundle, which contains `FlutterMacOS.framework`, `App.framework`, and `flutter_assets/` (see [Outputs](#outputs)). To run the app directly on a Mac, pass CLI flags with `bazel run //:my_app -- --some-app-argument` (the rule's `args` attribute works automatically; for hot reload, use `flutter_dev` in [The dev loop](#the-dev-loop)).
+The output is a `.zip` holding the `.app` bundle, which contains `FlutterMacOS.framework`, `App.framework`, and `flutter_assets/` (see [Outputs](#outputs)). To run the app directly on a Mac, pass CLI flags with `bazel run //:my_app -- --some-app-argument` (the rule's `args` attribute works automatically; for hot reload, use `flutter_dev` in [The dev loop](#the-dev-loop)). For Developer ID signing with the Hardened Runtime for distribution outside the Mac App Store, see [Releasing a macOS app](docs/macos-release.md).
 
 One build makes the app for one CPU type, the one of the Mac that builds it. `flutter build macos --release` makes a universal app; these rules do not. `--macos_cpus` with two CPU types (`arm64,x86_64`) fails at analysis, because `App.framework` would hold the Dart code for one of them only and the app would not start on the other Mac. For an Intel app, build on an Intel Mac; for Apple silicon, on an Apple silicon Mac.
 
