@@ -122,6 +122,8 @@
 @rules_flutter//tools/apple_pin:apple_pin	the Apple pin step, run by hand through an app's `flutter_apple_pin` target; runs CocoaPods in Docker or under Bundler, and without --cache-dir CocoaPods and Bundler keep their caches where `pod install` keeps them
 @rules_flutter//tools/apple_pin:app_test	Dart unit test over temporary app directories; no CLI spawn and no HOME writes
 @rules_flutter//tools/apple_pin:check_test	Dart unit test of the staleness check over temporary app directories; no CLI spawn and no HOME writes
+@rules_flutter//tools/doctor:doctor	host readiness check (`bazel run @rules_flutter//tools/doctor`); queries bazel/xcodebuild --version and local files only, no build or network
+@rules_flutter//tools/doctor:doctor_test	Dart unit test of tools/doctor over fake environments and temp directories; no CLI spawn and no HOME writes
 # - Platform app instances for macOS, Windows, iOS and Android, and the
 #   Android integration test, live in e2e/hello_world and
 #   e2e/integration_android (this workspace stays Linux-runnable so the

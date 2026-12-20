@@ -1821,6 +1821,7 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_flutter//flutter/settings:apple_backend` (string_flag)
 - `@rules_flutter//tools/apple_pin:pin_files` (filegroup)
 - `@rules_flutter//tools/apple_pin:apple_pin` (dart_binary)
+- `@rules_flutter//tools/doctor:doctor` (dart_binary)
 - `@rules_flutter//tools/flutter_dev:flutter_dev` (dart_binary)
 - `@rules_flutter//tools/swiftpm_pin:swiftpm_pin` (dart_binary)
 
