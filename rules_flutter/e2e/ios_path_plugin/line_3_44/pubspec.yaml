@@ -11,6 +11,8 @@ dependencies:
     sdk: flutter
   path_greeter:
     path: ../plugins/path_greeter
+  umbrella_picker:
+    path: ../plugins/umbrella_picker
   url_launcher: ^6.3.3
 
 dev_dependencies:

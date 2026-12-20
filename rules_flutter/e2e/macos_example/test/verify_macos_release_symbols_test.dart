@@ -17,6 +17,9 @@
 /// `.symbols` via `dwarfdump --lookup`.
 library;
 
+// This check's diagnostics are its product: it reports what it found in the
+// built artifact to the bazel test log, so `print` is its output channel
+// rather than a stray debugging statement.
 // ignore_for_file: avoid_print
 
 import 'dart:async';
@@ -228,7 +231,8 @@ void _verifyStackTraceSymbolization(List<String> traceLines, File symbolsFile) {
     final out = '${res.stdout}';
     if (out.contains('main.dart') && out.contains(_canarySymbol)) {
       print(
-        'OK: symbolized 0x${addr.toRadixString(16)} -> $_canarySymbol (main.dart)',
+        'OK: symbolized 0x${addr.toRadixString(16)} -> '
+        '$_canarySymbol (main.dart)',
       );
       return;
     }
