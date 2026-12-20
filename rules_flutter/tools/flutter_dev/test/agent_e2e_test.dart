@@ -826,7 +826,36 @@ void main() {
     expect(macOpts.bootIosSimulator, isFalse);
     expect(commandTargetsMacos(macOpts.command), isTrue);
     expect(
+      commandTargetsMacos(<String>['flutter_dev', 'run', '--device-id=macos']),
+      isTrue,
+    );
+    expect(
+      commandTargetsMacos(<String>[
+        'flutter_dev',
+        'run',
+        '--device-id',
+        'macos',
+      ]),
+      isTrue,
+    );
+    expect(
+      commandTargetsMacos(<String>['flutter_dev', 'run', '-dmacos']),
+      isTrue,
+    );
+    expect(
+      commandTargetsMacos(<String>['flutter_dev', 'run', '-d=macos']),
+      isTrue,
+    );
+    expect(
       commandTargetsMacos(<String>['flutter_dev', 'run', '-d', 'linux']),
+      isFalse,
+    );
+    expect(
+      commandTargetsMacos(<String>['flutter_dev', 'run', '--device-id=linux']),
+      isFalse,
+    );
+    expect(
+      commandTargetsMacos(<String>['flutter_dev', 'run', '-dmacos-other']),
       isFalse,
     );
     expect(macOpts.command, <String>[
@@ -845,6 +874,7 @@ void main() {
   303 /tmp/agent_e2e_123/stock_dev_loop/.dart_tool/flutter_dev/launch/99/My App.app/Contents/MacOS/My App
   404 /Applications/Xcode.app/Contents/MacOS/Xcode
   505 /Users/ci/Library/Caches/My App.app/Contents/MacOS/My App
+  606 /tmp/agent_e2e_123/stock_dev_loop_other/Other.app/Contents/MacOS/Other
 ''';
     expect(
       parseMacosLaunchedAppPids(

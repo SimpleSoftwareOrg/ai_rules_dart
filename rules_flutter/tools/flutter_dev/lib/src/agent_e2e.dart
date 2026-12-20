@@ -801,16 +801,19 @@ int? _parseLinuxStatPpid(File statFile) {
   }
 }
 
-/// Returns true if [command] targets a macOS desktop device (`-d macos` / `--device=macos`).
+/// Returns true if [command] targets a macOS desktop device (`-d macos` / `--device=macos` / `--device-id=macos`).
 bool commandTargetsMacos(List<String> command) {
   for (var i = 0; i < command.length; i++) {
     final String arg = command[i];
-    if ((arg == '-d' || arg == '--device') &&
+    if ((arg == '-d' || arg == '--device-id' || arg == '--device') &&
         i + 1 < command.length &&
         command[i + 1] == 'macos') {
       return true;
     }
-    if (arg == '-d=macos' || arg == '--device=macos') {
+    if (arg == '-d=macos' ||
+        arg == '-dmacos' ||
+        arg == '--device=macos' ||
+        arg == '--device-id=macos') {
       return true;
     }
   }
@@ -844,7 +847,9 @@ Set<int> parseMacosLaunchedAppPids(
     final bool matchesWorkspace =
         workspacePath != null &&
         workspacePath.isNotEmpty &&
-        args.contains(workspacePath);
+        args.contains(
+          workspacePath.endsWith('/') ? workspacePath : '$workspacePath/',
+        );
     final bool matchesAppName =
         appBinaryMarker != null && args.contains(appBinaryMarker);
     if (matchesFlutterTmp || matchesWorkspace || matchesAppName) {
