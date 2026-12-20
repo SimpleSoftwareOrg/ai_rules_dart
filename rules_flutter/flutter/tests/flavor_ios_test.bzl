@@ -12,6 +12,7 @@ Swift and Objective-C, and `flutter_ios_xcframeworks`).
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("@rules_apple//apple:providers.bzl", "AppleResourceInfo")
 load("//flutter:defs.bzl", "flutter_application", "flutter_library", "flutter_plugin")
 load(
     "//flutter:ios.bzl",
@@ -225,8 +226,23 @@ def _ios_aux_test_impl(ctx):
     _assert_own_flavor_files(env, tut, ctx.attr.prefix, flavor)
     _assert_compile_defines(env, actions, flavor, ctx.attr.mode)
     if ctx.attr.expect_privacy:
-        files = [f.short_path for f in tut[DefaultInfo].files.to_list()]
-        asserts.true(env, any([("%s_privacy_%s" % (ctx.attr.prefix, flavor)) in p for p in files]), "missing %s privacy output: %s" % (flavor, files))
+        asserts.true(env, AppleResourceInfo in tut, "expected AppleResourceInfo on %s" % tut.label)
+        asserts.equals(env, [], tut[DefaultInfo].files.to_list(), "expected empty DefaultInfo.files so resources aren't flattened")
+        privacy_inputs = [
+            f.short_path
+            for a in tut.actions
+            for f in a.inputs.to_list()
+        ]
+        asserts.true(
+            env,
+            any([("%s_privacy_%s" % (ctx.attr.prefix, flavor)) in p for p in privacy_inputs]),
+            "missing %s privacy input: %s" % (flavor, privacy_inputs),
+        )
+        asserts.false(
+            env,
+            any([("%s_privacy_%s" % (ctx.attr.prefix, _other(flavor))) in p for p in privacy_inputs]),
+            "leaked %s privacy input: %s" % (_other(flavor), privacy_inputs),
+        )
     return analysistest.end(env)
 
 _MACOS_EXEC = [str(Label("//flutter/platforms:macos_arm64"))]

@@ -558,6 +558,30 @@ def _swiftpm_plugin_keeps_its_library_in_a_model_app_test_impl(ctx):
     macos_libs_block = both_patched.partition("    macos_libs = select({")[2].partition("    }),")[0]
     asserts.false(env, "plugins_from_model_ios_on" in macos_libs_block, macos_libs_block)
     asserts.true(env, model_branch in macos_libs_block, macos_libs_block)
+
+    model_dict_branch = '"@rules_flutter//flutter/private/settings:plugins_from_model_on": {},'
+    with_bundles = (
+        apple_plugin_targets("p", ["macos/p/Sources/p"], [], "macos") +
+        apple_plugin_targets("p", ["ios/p/Sources/p"], [], "ios") +
+        plugin +
+        plugin_apple_libs_arg("p", ["macos/p/Sources/p"], ["ios/p/Sources/p"]) +
+        plugin_privacy_files_arg(
+            ["macos/PrivacyInfo.xcprivacy"],
+            ["ios/PrivacyInfo.xcprivacy"],
+            apple_ios_privacy_bundles = {"ios/PrivacyInfo.xcprivacy": "p_Privacy"},
+        )
+    )
+    bundles_patched = with_apple_swiftpm_deps(
+        with_bundles,
+        "p",
+        ["@swift_m_" + sha + "//:M"],
+        ["@swift_i_" + sha + "//:I"],
+    )
+    asserts.equals(env, bundles_patched, keep_apple_own_ios_library(bundles_patched))
+    bundles_block = bundles_patched.partition("    apple_privacy_bundles = select({")[2].partition("    }),")[0]
+    asserts.true(env, '"@rules_flutter//flutter/private/settings:plugins_from_model_ios_on": {' in bundles_block, bundles_block)
+    asserts.equals(env, 2, bundles_block.count('"ios/PrivacyInfo.xcprivacy": "p_Privacy",'), bundles_block)
+    asserts.true(env, model_dict_branch in bundles_block, bundles_block)
     return unittest.end(env)
 
 _swiftpm_plugin_keeps_its_library_in_a_model_app_test = unittest.make(_swiftpm_plugin_keeps_its_library_in_a_model_app_test_impl)

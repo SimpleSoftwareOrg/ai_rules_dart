@@ -17,7 +17,7 @@ load(
     ":podspec_read_ruby.bzl",
     "format_rhs_raw",
     "lex_podspec_checked",
-    "parse_resource_bundles_tokens",
+    "parse_resource_bundles_map",
     "parse_string_list_tokens",
 )
 load(
@@ -305,17 +305,25 @@ def _handle_resources(rhs_tokens, raw_rhs, meta, privacy_manifests):
             return None
     return podspec_unsupported_field_error(meta.plugin, meta.path, meta.line, meta.attr, raw_rhs)
 
-def _handle_resource_bundles(rhs_tokens, raw_rhs, meta, privacy_manifests):
+def _handle_resource_bundles(rhs_tokens, raw_rhs, meta, privacy_manifests, resource_bundle_manifests):
     """Parse `resource_bundles`, keeping `.xcprivacy`-only hashes; the refusal of others, or None."""
-    parsed = parse_resource_bundles_tokens(rhs_tokens)
+    parsed = parse_resource_bundles_map(rhs_tokens)
     if parsed != None:
         all_privacy = True
-        for item in parsed:
-            if not _is_valid_privacy_relpath(item):
-                all_privacy = False
+        values = []
+        pairs = []
+        for bundle_key, entry_vals in parsed:
+            for item in entry_vals:
+                if not _is_valid_privacy_relpath(item):
+                    all_privacy = False
+                    break
+                values.append(item)
+                pairs.append((bundle_key, item))
+            if not all_privacy:
                 break
         if all_privacy:
-            _accumulate_unique(privacy_manifests, parsed)
+            _accumulate_unique(privacy_manifests, values)
+            resource_bundle_manifests.extend(pairs)
             return None
     return podspec_unsupported_field_error(meta.plugin, meta.path, meta.line, meta.attr, raw_rhs)
 
@@ -400,6 +408,10 @@ def _dispatch_statement_attr(assign, content, plugin, podspec_path, collected, t
         parsed_name = parse_string_list_tokens(assign.rhs)
         if parsed_name and len(parsed_name) == 1:
             collected.pod_name["value"] = parsed_name[0]
+    elif attr == "module_name" and not assign.scope and top_level:
+        parsed_module_name = parse_string_list_tokens(assign.rhs)
+        if parsed_module_name and len(parsed_module_name) == 1:
+            collected.module_name["value"] = parsed_module_name[0]
     elif attr in ("vendored_frameworks", "vendored_framework", "vendored_libraries", "vendored_library"):
         if skip_vendored:
             return None
@@ -413,7 +425,13 @@ def _dispatch_statement_attr(assign, content, plugin, podspec_path, collected, t
     elif attr in ("resources", "resource"):
         return _handle_resources(assign.rhs, raw_rhs, meta, collected.privacy_manifests)
     elif attr == "resource_bundles":
-        return _handle_resource_bundles(assign.rhs, raw_rhs, meta, collected.privacy_manifests)
+        return _handle_resource_bundles(
+            assign.rhs,
+            raw_rhs,
+            meta,
+            collected.privacy_manifests,
+            collected.resource_bundle_manifests,
+        )
     elif attr in ("pod_target_xcconfig", "xcconfig"):
         collected.defines.extend(xcconfig_hash_defines(assign.rhs))
     return None
@@ -470,16 +488,20 @@ def read_plugin_podspec(text, podspec_path, plugin, platform, skip_vendored = Fa
     weak_frameworks = []
     libraries = []
     privacy_manifests = []
+    resource_bundle_manifests = []
     defines = []
     raw_dependencies = []
     pod_name = {"value": _podspec_stem(podspec_path)}
+    module_name = {"value": ""}
     collected = struct(
         frameworks = frameworks,
         weak_frameworks = weak_frameworks,
         libraries = libraries,
         privacy_manifests = privacy_manifests,
+        resource_bundle_manifests = resource_bundle_manifests,
         defines = defines,
         pod_name = pod_name,
+        module_name = module_name,
     )
     checked = checked_podspec_tokens(lex_podspec_checked(text), plugin, podspec_path)
     if checked.error:
@@ -552,11 +574,24 @@ def read_plugin_podspec(text, podspec_path, plugin, platform, skip_vendored = Fa
             if error:
                 return _refused_podspec(error)
 
+    resolved_pod_name = pod_name["value"]
+    resolved_module_name = module_name["value"] or resolved_pod_name
+    privacy_bundle_manifests = []
+    for raw_bundle, rel_manifest in resource_bundle_manifests:
+        resolved_bundle = _resolve_resource_bundle_name(
+            raw_bundle,
+            resolved_pod_name,
+            resolved_module_name,
+        )
+        if resolved_bundle:
+            privacy_bundle_manifests.append((resolved_bundle, rel_manifest))
+
     return struct(
         frameworks = frameworks,
         weak_frameworks = weak_frameworks,
         libraries = libraries,
         privacy_manifests = privacy_manifests,
+        privacy_bundle_manifests = privacy_bundle_manifests,
         defines = dedupe_plugin_defines(defines),
         dependencies = _filtered_pod_dependencies(raw_dependencies, pod_name["value"]),
         sdk_frameworks = frameworks,
@@ -565,6 +600,22 @@ def read_plugin_podspec(text, podspec_path, plugin, platform, skip_vendored = Fa
         error = None,
     )
 
+def _resolve_resource_bundle_name(raw_key, pod_name, module_name):
+    """Resolve CocoaPods bundle key interpolations (`#{s.module_name}`, `#{s.name}`) to a bundle base name."""
+    name = (
+        raw_key
+            .replace("#{s.module_name}", module_name)
+            .replace("#{spec.module_name}", module_name)
+            .replace("#{s.name}", pod_name)
+            .replace("#{spec.name}", pod_name)
+            .strip()
+    )
+    if name.endswith(".bundle"):
+        name = name[:-len(".bundle")]
+    if not name or "#{" in name or "/" in name or "\\" in name or ".." in name:
+        return None
+    return name
+
 def _refused_podspec(error):
     """What `read_plugin_podspec` returns for a podspec it refuses: nothing read, and the refusal."""
     return struct(
@@ -572,6 +623,7 @@ def _refused_podspec(error):
         weak_frameworks = [],
         libraries = [],
         privacy_manifests = [],
+        privacy_bundle_manifests = [],
         defines = [],
         dependencies = [],
         sdk_frameworks = [],
@@ -798,6 +850,7 @@ def _read_platform_podspecs(ctx, plugin, platform, srcs, shared_darwin, skip_ven
     weak_frameworks = []
     libraries = []
     raw_manifests = []
+    privacy_bundles = {}
     defines = []
     dependencies = []
     for spec_path in spec_paths:
@@ -815,11 +868,16 @@ def _read_platform_podspecs(ctx, plugin, platform, srcs, shared_darwin, skip_ven
             full_p = resolve_podspec_privacy_path(spec_dir, rel_m, plugin, spec_path)
             if ctx.path(full_p).exists:
                 manifests[full_p] = True
+        for bundle_name, rel_m in parsed.privacy_bundle_manifests:
+            full_p = resolve_podspec_privacy_path(spec_dir, rel_m, plugin, spec_path)
+            if full_p not in privacy_bundles and ctx.path(full_p).exists:
+                privacy_bundles[full_p] = bundle_name
     merged_podspec = struct(
         frameworks = frameworks,
         weak_frameworks = weak_frameworks,
         libraries = libraries,
         privacy_manifests = raw_manifests,
+        privacy_bundles = privacy_bundles,
         defines = dedupe_plugin_defines(defines),
         dependencies = dependencies,
         sdk_frameworks = frameworks,

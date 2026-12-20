@@ -208,6 +208,7 @@
 @rules_flutter//flutter:defs.bzl flutter_native_library rule
 @rules_flutter//flutter:defs.bzl flutter_plugin attr android_package STRING default=""
 @rules_flutter//flutter:defs.bzl flutter_plugin attr apple_libs LABEL_LIST default=[]
+@rules_flutter//flutter:defs.bzl flutter_plugin attr apple_privacy_bundles STRING_DICT default={}
 @rules_flutter//flutter:defs.bzl flutter_plugin attr apple_privacy_files LABEL_LIST default=[]
 @rules_flutter//flutter:defs.bzl flutter_plugin attr build_hook LABEL default=None
 @rules_flutter//flutter:defs.bzl flutter_plugin attr code_assets LABEL_LIST default=[]
@@ -794,6 +795,7 @@
 @rules_flutter//flutter:providers.bzl FlutterApplicationInfo field aot_output
 @rules_flutter//flutter:providers.bzl FlutterApplicationInfo field aot_strip
 @rules_flutter//flutter:providers.bzl FlutterApplicationInfo field apple_plugin_libraries
+@rules_flutter//flutter:providers.bzl FlutterApplicationInfo field apple_privacy_bundles
 @rules_flutter//flutter:providers.bzl FlutterApplicationInfo field apple_privacy_manifests
 @rules_flutter//flutter:providers.bzl FlutterApplicationInfo field build_name_override
 @rules_flutter//flutter:providers.bzl FlutterApplicationInfo field build_number_override
@@ -836,6 +838,7 @@
 @rules_flutter//flutter:providers.bzl FlutterDataAssetInfo field package
 @rules_flutter//flutter:providers.bzl FlutterDataAssetInfo provider
 @rules_flutter//flutter:providers.bzl FlutterInfo field apple_plugin_libraries
+@rules_flutter//flutter:providers.bzl FlutterInfo field apple_privacy_bundles
 @rules_flutter//flutter:providers.bzl FlutterInfo field apple_privacy_manifests
 @rules_flutter//flutter:providers.bzl FlutterInfo field data_assets
 @rules_flutter//flutter:providers.bzl FlutterInfo field linux_plugin_libraries

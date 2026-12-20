@@ -15,6 +15,7 @@ Usage: see flutter/ios.bzl for public API.
 load("@apple_support//lib:apple_support.bzl", "apple_support")
 load("@bazel_skylib//lib:dicts.bzl", "dicts")
 load("@rules_apple//apple:providers.bzl", "AppleFrameworkImportInfo")
+load("@rules_apple//apple:resources.bzl", "resources_common")
 
 # framework_import_support and AppleDsymBundleInfo are rules_apple-internal, but
 # they are the only way to propagate framework and dSYM bundles (for both
@@ -28,6 +29,7 @@ load("@rules_apple//apple/internal:providers.bzl", "AppleDsymBundleInfo", "new_a
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
 load("//flutter/private:apple_backend.bzl", "apple_backend_flag_attr", "apple_backend_flag_error")
+load("//flutter/private:apple_privacy_bundles.bzl", "plan_privacy_manifest_bundles")
 load("//flutter/private:code_assets.bzl", "native_asset_framework_name")
 load("//flutter/private:constants.bzl", "IOS_MINIMUM_OS_VERSION")
 load("//flutter/private:validation.bzl", "warn_minimum_os_version_mismatch")
@@ -892,41 +894,43 @@ flutter_ios_native_frameworks = rule(
 # -- flutter_ios_privacy_manifests (xcprivacy bundling) -----------------------
 
 def _flutter_ios_privacy_manifests_impl(ctx):
-    """Exposes plugin `PrivacyInfo.xcprivacy` files for iOS bundling.
+    """Bundles plugin `PrivacyInfo.xcprivacy` files in CocoaPods `.bundle` wrappers for iOS.
 
-    Apple requires every framework to ship a privacy manifest since
-    iOS 17.4; the App Store submission validator walks the bundle and
-    aggregates them. The ios_application rule consumes this through its
-    `resources` attribute so each plugin's manifest lands inside the
-    app bundle.
-
-    `ios_application.resources` flattens all inputs with the same basename
-    into the bundle root, so we can't pass the raw `PrivacyInfo.xcprivacy`
-    files (every plugin ships the same basename). Symlink each input to a
-    unique name encoding the source path — the resulting basenames don't
-    collide and Apple's submission validator finds them all.
+    Apple requires each plugin privacy manifest to reside inside its own
+    resource bundle (`<plugin>_privacy.bundle` or the podspec's named
+    `resource_bundles` directory) as `PrivacyInfo.xcprivacy` with a minimal
+    `Info.plist` (`CFBundlePackageType` = `BNDL`). Returns `AppleResourceInfo`
+    with empty `DefaultInfo.files` so `ios_application(resources = [...])`
+    places each `<name>.bundle/` at the app root without flattening files or
+    touching the app's own root `PrivacyInfo.xcprivacy`.
     """
     app_info = ctx.attr.application[FlutterApplicationInfo]
+    plan = plan_privacy_manifest_bundles(app_info, fallback_prefix = ctx.label.name)
+    if not plan:
+        return [DefaultInfo(files = depset())]
 
-    # lint-allow: depset-flatten terminal: the application's privacy manifests, bounded by its plugins
-    inputs = app_info.apple_privacy_manifests.to_list()
+    resource_providers = []
+    for entry in plan:
+        manifest_out = ctx.actions.declare_file(
+            "%s/%s/PrivacyInfo.xcprivacy" % (ctx.label.name, entry.dir_name),
+        )
+        plist_out = ctx.actions.declare_file(
+            "%s/%s/Info.plist" % (ctx.label.name, entry.dir_name),
+        )
+        ctx.actions.symlink(output = manifest_out, target_file = entry.file)
+        ctx.actions.write(output = plist_out, content = entry.info_plist)
+        resource_providers.append(
+            resources_common.bucketize_typed(
+                resources = [manifest_out, plist_out],
+                bucket_type = "unprocessed",
+                parent_dir_param = entry.dir_name,
+            ),
+        )
 
-    # Each input gets renamed to `<sanitized-path>.xcprivacy` so they're
-    # unique. The sanitized path encodes the originating plugin's package
-    # (e.g. `package_info_plus_Sources_package_info_plus_PrivacyInfo.xcprivacy`)
-    # so the manifests remain attributable in the bundle.
-    outputs = []
-    for f in inputs:
-        # Use the file's path components after the workspace prefix, joined
-        # by underscores, to produce a unique basename per input.
-        sanitized = f.short_path.replace("/", "_").replace("..", "_")
-        if sanitized.endswith(".xcprivacy"):
-            sanitized = sanitized[:-len(".xcprivacy")]
-        out = ctx.actions.declare_file("%s_%s.xcprivacy" % (ctx.label.name, sanitized))
-        ctx.actions.symlink(output = out, target_file = f)
-        outputs.append(out)
-
-    return [DefaultInfo(files = depset(outputs))]
+    return [
+        DefaultInfo(files = depset()),
+        resources_common.merge_providers(providers = resource_providers),
+    ]
 
 flutter_ios_privacy_manifests = rule(
     implementation = _flutter_ios_privacy_manifests_impl,
@@ -937,7 +941,7 @@ flutter_ios_privacy_manifests = rule(
             providers = [FlutterApplicationInfo],
         ),
     },
-    doc = "Extracts plugin `PrivacyInfo.xcprivacy` files for iOS bundling via additional_contents.",
+    doc = "Packages plugin `PrivacyInfo.xcprivacy` files in `.bundle` directories for iOS bundling via `resources` (`AppleResourceInfo`).",
 )
 
 # -- flutter_ios_model_application (plugins from a pinned CocoaPods model) -----

@@ -849,6 +849,8 @@ _APPLE_FIELDS = (
     "ios_includes",
     "macos_manifests",
     "ios_manifests",
+    "macos_privacy_bundles",
+    "ios_privacy_bundles",
     "macos_podspec",
     "ios_podspec",
     "macos_podspec_error",

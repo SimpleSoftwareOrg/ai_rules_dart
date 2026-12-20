@@ -8,10 +8,15 @@ load(
     "//flutter/private:flutter_pub_apple.bzl",
     "apple_plugin_targets",
     "detect_apple_plugin_sources",
+    "plugin_privacy_files_arg",
 )
 load(
     "//flutter/private:flutter_pub_apple_local.bzl",
     "apply_apple_native_deps",
+)
+load(
+    "//flutter/private:flutter_pub_package.bzl",
+    "make_flutter_plugin_build_content",
 )
 load(
     "//flutter/private:podspec_read.bzl",
@@ -316,6 +321,7 @@ end
     plugin_block = struct(platforms = {"ios": {"pluginClass": "LegacyPlugin"}})
     detected = detect_apple_plugin_sources(mock_ctx, "legacy_pkg", plugin_block)
     asserts.equals(env, ["ios/Resources/PrivacyInfo.xcprivacy"], detected.ios_manifests)
+    asserts.equals(env, {"ios/Resources/PrivacyInfo.xcprivacy": "legacy_privacy"}, detected.ios_privacy_bundles)
     asserts.equals(env, ["AVFoundation"], detected.ios_podspec.frameworks)
 
     # Stub ctx without `.readdir` still discovers `<dir>/<plugin>.podspec` and merges manifests.
@@ -1017,6 +1023,63 @@ def _mock_ctx(files, has_swiftpm_model = False):
 
 _vendored_skipped_when_swiftpm_model_and_manifest_test = unittest.make(_vendored_skipped_when_swiftpm_model_and_manifest_test_impl)
 
+def _privacy_bundle_names_test_impl(ctx):
+    """Verify podspec `resource_bundles` bundle keys and `#{s.module_name}` interpolation flow into BUILD content."""
+    env = unittest.begin(ctx)
+    spec = """\
+Pod::Spec.new do |s|
+  s.name = 'camera_avfoundation'
+  s.module_name = 'CameraModule'
+  s.resource_bundles = {
+    "#{s.module_name}_Privacy" => ['Sources/Resources/PrivacyInfo.xcprivacy'],
+    'VendorSDK_privacy.bundle' => ['Vendor/PrivacyInfo.xcprivacy'],
+  }
+end
+"""
+    res = read_plugin_podspec(spec, "ios/camera_avfoundation.podspec", "camera_avfoundation", "ios")
+    asserts.equals(env, None, res.error)
+    asserts.equals(
+        env,
+        [
+            ("CameraModule_Privacy", "Sources/Resources/PrivacyInfo.xcprivacy"),
+            ("VendorSDK_privacy", "Vendor/PrivacyInfo.xcprivacy"),
+        ],
+        res.privacy_bundle_manifests,
+    )
+
+    rendered = plugin_privacy_files_arg(
+        ["macos/PrivacyInfo.xcprivacy"],
+        ["ios/Sources/Resources/PrivacyInfo.xcprivacy", "ios/Vendor/PrivacyInfo.xcprivacy"],
+        apple_macos_privacy_bundles = {},
+        apple_ios_privacy_bundles = {
+            "ios/Sources/Resources/PrivacyInfo.xcprivacy": "CameraModule_Privacy",
+            "ios/Vendor/PrivacyInfo.xcprivacy": "VendorSDK_privacy",
+        },
+    )
+    asserts.true(env, "apple_privacy_bundles = select({" in rendered, rendered)
+    asserts.true(env, '"ios/Sources/Resources/PrivacyInfo.xcprivacy": "CameraModule_Privacy",' in rendered, rendered)
+    asserts.true(env, '"ios/Vendor/PrivacyInfo.xcprivacy": "VendorSDK_privacy",' in rendered, rendered)
+
+    spoke = make_flutter_plugin_build_content(
+        name = "camera_avfoundation",
+        deps = [],
+        language_version = "3.4",
+        plugin_platforms_json = '{"ios":{"pluginClass":"CameraPlugin"}}',
+        apple_macos_srcs_dirs = [],
+        apple_ios_srcs_dirs = ["ios/Classes"],
+        apple_macos_include_dirs = [],
+        apple_ios_include_dirs = [],
+        apple_macos_privacy_manifests = [],
+        apple_ios_privacy_manifests = ["ios/Sources/Resources/PrivacyInfo.xcprivacy"],
+        apple_ios_privacy_bundles = {"ios/Sources/Resources/PrivacyInfo.xcprivacy": "CameraModule_Privacy"},
+        linux_src_dir = None,
+        windows_src_dir = None,
+    )
+    asserts.true(env, '"ios/Sources/Resources/PrivacyInfo.xcprivacy": "CameraModule_Privacy",' in spoke, spoke)
+    return unittest.end(env)
+
+_privacy_bundle_names_test = unittest.make(_privacy_bundle_names_test_impl)
+
 def podspec_read_test_suite(name):
     """Defines CocoaPods podspec reader unit and analysis tests.
 
@@ -1029,6 +1092,7 @@ def podspec_read_test_suite(name):
         _all_value_forms_test,
         _scoping_and_platforms_test,
         _legacy_privacy_and_darwin_discovery_test,
+        _privacy_bundle_names_test,
         _refusal_is_per_platform_test,
         _error_message_wording_test,
         _pod_dependencies_test,
