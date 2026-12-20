@@ -23,6 +23,7 @@ exports_files(
         "crc32.dart",
         "directive_guard.dart",
         "defines_files.dart",
+        "flutter_dist.dart",
         "kernel_filter.dart",
         "sha256.dart",
         "macho_cli.dart",
@@ -287,6 +288,20 @@ dart_binary(
     visibility = ["//flutter:__subpackages__"],
 )
 
+dart_binary(
+    name = "flutter_dist",
+    srcs = [
+        "chmod.dart",
+        "sha256.dart",
+    ],
+    compile_mode = "exe",
+    main = "flutter_dist.dart",
+    modular_kernel = False,
+    target_compatible_with = HOST_COMPATIBLE,
+    visibility = ["//flutter:__subpackages__"],
+    deps = ["@rules_dart//dart/runfiles"],
+)
+
 # The validation action of the desktop runners: a committed
 # `generated_plugin_registrant.cc` must register every native plugin of the app.
 dart_binary(
@@ -505,6 +520,10 @@ dart_binary(
 _UNIT_TESTS = {
     "android_bundle_test": ("android_bundle.dart", []),
     "bundle_app_test": ("bundle_app.dart", []),
+    "flutter_dist_test": (
+        "flutter_dist.dart",
+        ["@rules_dart//dart/runfiles"],
+    ),
     "copy_local_file_test": ("copy_local_file.dart", []),
     "kernel_filter_test": (
         "kernel_filter.dart",
@@ -704,6 +723,10 @@ _TOOL_SRCS = {
     "merge_plists.dart": ["plist_parse.dart"],
     "web_guard.dart": ["directive_guard.dart"],
     "bundle_app.dart": ["chmod.dart"],
+    "flutter_dist.dart": [
+        "chmod.dart",
+        "sha256.dart",
+    ],
     "plist_values.dart": ["plist_parse.dart"],
     "ios_store_check.dart": [
         "crc32.dart",

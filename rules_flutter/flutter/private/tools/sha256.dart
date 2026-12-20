@@ -5,10 +5,11 @@
 /// never trusts a digest it did not compute itself.
 library;
 
+import 'dart:io';
 import 'dart:typed_data';
 
-// ignore: avoid_js_rounded_ints — every intermediate value is masked to 32
-// bits before it can exceed the integer precision.
+// Every intermediate value is masked to 32 bits before exceeding integer
+// precision.
 
 final Uint32List _k = Uint32List.fromList(const [
   0x428a2f98,
@@ -77,6 +78,17 @@ final Uint32List _k = Uint32List.fromList(const [
   0xc67178f2,
 ]);
 
+const _initState = <int>[
+  0x6a09e667,
+  0xbb67ae85,
+  0x3c6ef372,
+  0xa54ff53a,
+  0x510e527f,
+  0x9b05688c,
+  0x1f83d9ab,
+  0x5be0cd19,
+];
+
 /// The SHA-256 digest of [bytes] as 32 bytes.
 Uint8List sha256(List<int> bytes) {
   final Uint8List data = bytes is Uint8List ? bytes : Uint8List.fromList(bytes);
@@ -91,18 +103,24 @@ Uint8List sha256Range(Uint8List data, int start, int end) {
   RangeError.checkValidRange(start, end, data.length);
   final int length = end - start;
   final int whole = start + (length & ~63);
-  final state = Uint32List.fromList(const [
-    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, //
-    0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
-  ]);
+  final state = Uint32List.fromList(_initState);
   final w = Uint32List(64);
   _compress(state, w, data, start, whole);
+  return _finalize(state, w, data, whole, end - whole, length);
+}
 
-  final int rest = end - whole;
+Uint8List _finalize(
+  Uint32List state,
+  Uint32List w,
+  Uint8List data,
+  int offset,
+  int rest,
+  int totalLength,
+) {
   final tail = Uint8List(rest < 56 ? 64 : 128);
-  tail.setRange(0, rest, data, whole);
+  tail.setRange(0, rest, data, offset);
   tail[rest] = 0x80;
-  ByteData.sublistView(tail).setUint64(tail.length - 8, length * 8);
+  ByteData.sublistView(tail).setUint64(tail.length - 8, totalLength * 8);
   _compress(state, w, tail, 0, tail.length);
 
   final out = Uint8List(32);
@@ -203,12 +221,43 @@ void _compress(
 
 const _hex = '0123456789abcdef';
 
-/// The SHA-256 digest of [bytes] as 64 lowercase hex characters.
-String sha256Hex(List<int> bytes) {
+String _formatHex(List<int> digest) {
   final out = StringBuffer();
-  for (final int b in sha256(bytes)) {
+  for (final b in digest) {
     out.write(_hex[(b >> 4) & 0xf]);
     out.write(_hex[b & 0xf]);
   }
   return out.toString();
+}
+
+/// The SHA-256 digest of [bytes] as 64 lowercase hex characters.
+String sha256Hex(List<int> bytes) => _formatHex(sha256(bytes));
+
+/// The SHA-256 digest of [file] streamed in fixed-size blocks as 64 hex chars.
+String sha256FileHex(File file) {
+  final state = Uint32List.fromList(_initState);
+  final w = Uint32List(64);
+  final buf = Uint8List(64 * 1024 + 63);
+  var pending = 0;
+  var totalBytes = 0;
+  final RandomAccessFile raf = file.openSync();
+  try {
+    while (true) {
+      final int read = raf.readIntoSync(buf, pending);
+      if (read == 0) break;
+      totalBytes += read;
+      final int available = pending + read;
+      final int usable = available & ~63;
+      if (usable > 0) {
+        _compress(state, w, buf, 0, usable);
+      }
+      pending = available - usable;
+      if (pending > 0 && usable > 0) {
+        buf.setRange(0, pending, buf, usable);
+      }
+    }
+  } finally {
+    raf.closeSync();
+  }
+  return _formatHex(_finalize(state, w, buf, 0, pending, totalBytes));
 }
