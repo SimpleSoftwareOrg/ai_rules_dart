@@ -488,5 +488,5 @@ repos:
         name: cli-parity.md agent blocks against CI e2e specs
         entry: python3 -I docs/cli_parity_test.py
         language: system
-        files: ^(docs/cli_parity_test\.py|rules_(dart|flutter)/docs/cli-parity\.md|rules_flutter/e2e/(hello_world|pub_first_lock|gazelle|apple_pin|ios_spm_model)/e2e\.yaml|rules_dart/e2e/(hello_world|gazelle|other_sdk)/e2e\.yaml)$
+        files: ^(docs/cli_parity_test\.py|rules_(dart|flutter)/docs/cli-parity\.md|rules_flutter/e2e/(hello_world|pub_first_lock|gazelle|apple_pin|ios_spm_model)/e2e\.yaml|rules_dart/e2e/(hello_world|gazelle|other_sdk|fix|sdk_coupling)/e2e\.yaml)$
         pass_filenames: false
