@@ -1,9 +1,10 @@
 import 'dart:io';
 
 import 'package:flutter_dev/src/bazel.dart';
-import 'package:flutter_dev/src/build_events.dart';
 import 'package:flutter_dev/src/options.dart';
 import 'package:flutter_dev/src/project_files.dart';
+import 'package:rules_dart_ide/rules_dart_ide.dart'
+    show BuildOutputs, GeneratedSource, workspacePath;
 import 'package:test/test.dart';
 
 void main() {

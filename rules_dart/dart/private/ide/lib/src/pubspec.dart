@@ -17,6 +17,7 @@ class PubspecInfo {
     required this.workspaceGlobs,
     required this.languageVersion,
     required this.devDependencies,
+    this.hasFlutterDependency = false,
   });
 
   /// Workspace-relative POSIX directory holding this `pubspec.yaml` (`""` for
@@ -39,6 +40,9 @@ class PubspecInfo {
 
   /// Sorted package names listed under `dev_dependencies`.
   final List<String> devDependencies;
+
+  /// Whether `dependencies` or `dev_dependencies` declares `flutter: sdk: flutter`.
+  final bool hasFlutterDependency;
 }
 
 /// Derives a `<major>.<minor>` Dart language version from an `environment.sdk`
@@ -103,6 +107,9 @@ PubspecInfo parsePubspec(String dir, String text) {
     }
     devDeps.sort();
   }
+  final bool hasFlutter =
+      _hasSdkFlutter(doc['dependencies']) ||
+      _hasSdkFlutter(doc['dev_dependencies']);
   return PubspecInfo(
     dir: dir,
     name: name,
@@ -110,7 +117,14 @@ PubspecInfo parsePubspec(String dir, String text) {
     workspaceGlobs: List<String>.unmodifiable(workspaceGlobs),
     languageVersion: deriveLanguageVersion(sdkConstraint),
     devDependencies: List<String>.unmodifiable(devDeps),
+    hasFlutterDependency: hasFlutter,
   );
+}
+
+bool _hasSdkFlutter(Object? deps) {
+  if (deps is! YamlMap) return false;
+  final Object? flutter = deps['flutter'];
+  return flutter is YamlMap && flutter['sdk'] == 'flutter';
 }
 
 /// Resolves `pubspec.yaml` ownership and pub workspace roots inside
@@ -197,15 +211,15 @@ class WorkspaceLayout {
     return <PubspecInfo>[for (final d in sortedDirs) members[d]!];
   }
 
-  /// Finds all directories containing `.dart_tool/rules_dart/state.json` under
+  /// Finds all directories containing `[toolDir]/state.json` under
   /// [workspace] (skipping `bazel-*` and `.git`).
-  List<String> existingStateRoots() {
+  List<String> existingStateRoots({String toolDir = '.dart_tool/rules_dart'}) {
     final roots = <String>[];
     void visit(String rel) {
       final String dirPath = rel.isEmpty ? workspace : '$workspace/$rel';
       final dir = Directory(dirPath);
       if (!dir.existsSync()) return;
-      if (File('$dirPath/.dart_tool/rules_dart/state.json').existsSync()) {
+      if (File('$dirPath/$toolDir/state.json').existsSync()) {
         roots.add(rel);
       }
       for (final FileSystemEntity entity in dir.listSync(followLinks: false)) {

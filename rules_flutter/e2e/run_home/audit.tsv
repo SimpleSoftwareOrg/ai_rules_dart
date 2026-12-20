@@ -48,6 +48,8 @@
 @rules_flutter//flutter/private/tools:symbols_upload	exec launcher for flutter_symbols_upload; runs user-configured uploader with caller env, no Dart/Flutter CLI spawn
 @rules_flutter//flutter/private/tools:web_template	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:web_guard	exec build tool (AOT); outputs only, no CLI spawn
+@rules_flutter//flutter/private/ide:ide_bin	IDE setup runner (@rules_flutter//flutter:ide); strips RULES_DART_* env and spawns user-invoked bazel build with cleanEnv
+@rules_flutter//flutter/private/ide:ide_test	Dart unit test of flutter:ide over temporary workspace directories; no real Bazel/CLI spawn and no HOME writes
 @rules_flutter//flutter/private/gen_l10n:gen_l10n	exec build tool (AOT); outputs only, no CLI spawn
 # - //flutter/private:tester_shaders is a flutter_test_assets target, not
 #   executable: `kind(test, ...)` returns it only because the rule's name

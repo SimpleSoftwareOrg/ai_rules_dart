@@ -453,7 +453,7 @@ The `dart_analyze` aspect checks `flutter_library`, `flutter_plugin`, `flutter_t
 
 - **Generated code (`gen-l10n` and `build_runner`).** `dart_analyze` and `dart_format` check only Bazel source files (hand-written files where `is_source` is true) and never rewrite generated outputs with `dart_fix`. Generated `.dart` files listed in `srcs` (such as `:lib/routes.g.dart` from `dart_build_runner` or a custom `run_binary` generator) are staged so hand-written imports and `part` directives resolve, while being excluded from direct lint checking and formatting. For `l10n.yaml`, `l10n_attach` creates the private `_gen_l10n` (`flutter_gen_l10n`) and `_l10n` (`flutter_library`) targets and adds `:_l10n` to `deps` (dropping any in-tree stock `gen-l10n` paths from a list `srcs`): `_l10n` owns only generated files and is skipped by analysis and format checks, while dependents resolve `package:<name>/l10n/...` against it (and `flutter_gen_l10n` formats its outputs with `analysis_options.yaml`'s `formatter:` settings when `format: true`, the default). If you instead commit generated files (`gen_l10n = False`, or checked-in `*.g.dart` files) as regular source files in `srcs`, `dart_analyze` and `dart_format` check them unless excluded in `analysis_options.yaml` or baselined.
 - **Missing `-D` defines.** Static analysis and `dart_fix` receive no `-D` defines (`defines`, `dart_defines`, `extra_dart_defines`, `flavor` / `FLUTTER_APP_FLAVOR`, `FLUTTER_VERSION`, or `FLUTTER_BUILD_NAME`). `String.fromEnvironment`, `bool.fromEnvironment`, and `int.fromEnvironment` evaluate to their `defaultValue` during analysis (as in stock `dart analyze` and `flutter analyze`), so lints that inspect constant values (such as `avoid_redundant_argument_values`) can misfire on arguments or branches supplied by defines at compile time. Always review `dart_fix` diffs on code reading environment defines, and use targeted `// ignore:` comments or a `dart_analysis_config.baseline` entry where appropriate.
-- **IDE sync.** Bazel stages only the `analysis_options.yaml` files listed in `dart_analysis_config.options`; list every `analysis_options.yaml` in the repo (and use `gazelle -mode=diff` in CI if using Gazelle) so IDE analysis and Bazel `dart_analyze` stay in sync. See [Side-by-side `analysis_options.yaml`](docs/side-by-side.md#analysis_optionsyaml).
+- **IDE sync.** Run `bazel run @rules_flutter//flutter:ide` to write `.dart_tool/package_config.json`, `.dart_tool/package_graph.json`, and generated-source links (including gen-l10n localizations) across Flutter and Dart packages without compiling kernels or apps (see [IDE setup](#ide-setup)). Bazel stages only the `analysis_options.yaml` files listed in `dart_analysis_config.options`; list every `analysis_options.yaml` in the repo (and use `gazelle -mode=diff` in CI if using Gazelle) so IDE analysis and Bazel `dart_analyze` stay in sync. See [Side-by-side `analysis_options.yaml`](docs/side-by-side.md#analysis_optionsyaml).
 
 ## Dependencies
 
@@ -3061,6 +3061,16 @@ and "The edit-loop preset" under "Recommended Bazel settings" in rules_dart's RE
 
 For everything that shortens an edit (the preset, a long-lived Bazel server, `bazel run //:app_install`, hot reload
 instead), see [Fast edit loops](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_dart/docs/fast-edit-loops.md).
+
+### IDE setup
+
+Write `.dart_tool/package_config.json`, `.dart_tool/package_graph.json`, and links for generated `.dart` sources (including `flutter_gen_l10n` localizations and `dart_build_runner` outputs) across all Flutter and Dart packages in one pass—without compiling kernels or building an app:
+
+```sh
+bazel run @rules_flutter//flutter:ide
+```
+
+Pass `--target=//pkgs/my_pkg/...` (repeatable) to scope to specific targets, or `--check` in CI to fail if configs or generated links are stale (`@rules_flutter//flutter:ide.bzl%flutter_ide_files` exposes the underlying aspect). Existing hand-written files in the way are never overwritten.
 
 ### Driving the app from a script
 

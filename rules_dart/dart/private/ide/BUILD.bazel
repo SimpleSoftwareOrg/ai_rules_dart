@@ -8,8 +8,7 @@ bzl_library(
     srcs = ["ide_files.bzl"],
     visibility = ["//dart:__subpackages__"],
     deps = [
-        "//dart:providers",
-        "//dart/private:common",
+        "//dart/internal:ide_files",
     ],
 )
 

@@ -88,6 +88,9 @@ RUN_HOME_ENTRIES=(
   '@rules_dart//dart/private/tools:import_check_source||caller-home|nonzero'
   '@rules_dart//dart/private/tools:kernel_link_source||caller-home|nonzero'
   # --- public but not runnable: `bazel run` must refuse each one ---
+  '@rules_dart//dart:ide_lib||n/a|refuse'
+  '@rules_dart//dart/internal:ide_path||n/a|refuse'
+  '@rules_dart//dart/internal:ide_test||n/a|refuse'
   '@rules_dart//dart/private:analyzer_sdk_summary_input||n/a|refuse'
   '@rules_dart//dart/guard:directive_guard||n/a|refuse'
   '@rules_dart//dart/pub/plan:plan_lib||n/a|refuse'

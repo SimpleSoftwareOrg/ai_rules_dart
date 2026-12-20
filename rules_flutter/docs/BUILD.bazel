@@ -25,6 +25,14 @@ starlark_doc_extract(
 )
 
 starlark_doc_extract(
+    name = "ide.doc_extract",
+    src = "//flutter:ide.bzl",
+    deps = [
+        "//flutter:ide_bzl",
+    ],
+)
+
+starlark_doc_extract(
     name = "linux.doc_extract",
     src = "//flutter:linux.bzl",
     deps = [
@@ -102,6 +110,7 @@ filegroup(
         ":android.doc_extract",
         ":defs.doc_extract",
         ":extensions.doc_extract",
+        ":ide.doc_extract",
         ":ios.doc_extract",
         ":linux.doc_extract",
         ":macos.doc_extract",
@@ -402,6 +411,7 @@ filegroup(
         "api/android_model.md",
         "api/defs.md",
         "api/extensions.md",
+        "api/ide.md",
         "api/ios.md",
         "api/linux.md",
         "api/macos.md",

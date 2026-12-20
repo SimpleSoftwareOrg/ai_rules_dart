@@ -12,6 +12,7 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_flutter/`.
 | [`@rules_flutter//flutter:android.bzl`](android.md) | Flutter rules for Android builds. |
 | [`@rules_flutter//flutter:defs.bzl`](defs.md) | Core rules for building Flutter applications. |
 | [`@rules_flutter//flutter:extensions.bzl`](extensions.md) | Extensions for bzlmod. |
+| [`@rules_flutter//flutter:ide.bzl`](ide.md) | Public aspect for Flutter and Dart IDE package config and generated Dart discovery. |
 | [`@rules_flutter//flutter:ios.bzl`](ios.md) | Flutter rules for iOS builds. |
 | [`@rules_flutter//flutter:linux.bzl`](linux.md) | Flutter rules for Linux desktop builds. |
 | [`@rules_flutter//flutter:macos.bzl`](macos.md) | Flutter rules for macOS desktop builds. |
@@ -100,6 +101,7 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_flutter/`.
 | [`flutter_drive_test`](android.md#flutter_drive_test) | macro | `@rules_flutter//flutter:android.bzl` | Runs a host-side Dart driver against an app on the Android emulator or iOS simulator. |
 | [`flutter_entitlements_merge`](ios.md#flutter_entitlements_merge) | macro | `@rules_flutter//flutter:ios.bzl` | Merges entitlement additions into a base entitlements file. |
 | [`flutter_font_subset_toolchain`](toolchain.md#flutter_font_subset_toolchain) | rule | `@rules_flutter//flutter:toolchain.bzl` | Lazy sub-toolchain providing the `const_finder` and `font-subset` icon tree-shaking tools. |
+| [`flutter_ide_files`](ide.md#flutter_ide_files) | aspect | `@rules_flutter//flutter:ide.bzl` | Extends `@rules_dart//dart:ide.bzl%dart_ide_files` to cover Flutter targets and apps. |
 | [`flutter_integration_test`](defs.md#flutter_integration_test) | macro | `@rules_flutter//flutter:defs.bzl` | Builds and runs an end-to-end Flutter integration test on a real platform. |
 | [`flutter_ios_app`](ios.md#flutter_ios_app) | macro | `@rules_flutter//flutter:ios.bzl` | Builds a Flutter iOS .app bundle from a flutter_application target. |
 | [`flutter_ios_engine`](ios.md#flutter_ios_engine) | macro | `@rules_flutter//flutter:ios.bzl` | Imports the Flutter.xcframework engine, auto-selecting debug or release. |

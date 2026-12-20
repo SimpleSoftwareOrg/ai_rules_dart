@@ -18,7 +18,7 @@ that test until the list says the same. The rule it applies:
   constants), with their attributes, parameters and fields. Names that start with `_` are never public.
 - **Targets**: every target with `//visibility:public` in a public package: flags and settings, toolchain types,
   runnable targets (`bazel run @rules_dart//dart`, `bazel run @rules_dart//dart:ide`,
-  `bazel run @rules_flutter//flutter:flutter`, `bazel run @rules_flutter//flutter:pub`,
+  `bazel run @rules_flutter//flutter:flutter`, `bazel run @rules_flutter//flutter:ide`, `bazel run @rules_flutter//flutter:pub`,
   `bazel run @rules_flutter//tools/doctor`, `bazel run @rules_flutter//tools/flutter_dev`, `bazel run @rules_dart//dart/pub/plan`), `bzl_library` targets and
   exported files.
 - **Build features**: the features a rule reads, which you turn on or off with `--features` or
@@ -58,7 +58,7 @@ The files per module, today (public-api.md has every name in them):
 | Module | Files to load | Module extensions |
 |---|---|---|
 | `rules_dart` | `@rules_dart//dart:analyze.bzl`, `@rules_dart//dart:defs.bzl`, `@rules_dart//dart:extensions.bzl`, `@rules_dart//dart:ide.bzl`, `@rules_dart//dart:providers.bzl`, `@rules_dart//dart:repositories.bzl`, `@rules_dart//dart:toolchain.bzl`, `@rules_dart//dart:utils.bzl`, `@rules_dart//dart/pub:defs.bzl`, `@rules_dart//dart/pub:extensions.bzl`, `@rules_dart//dart/pub/plan:defs.bzl` | `dart`, `pub` |
-| `rules_flutter` | `@rules_flutter//flutter:android.bzl`, `@rules_flutter//flutter:defs.bzl`, `@rules_flutter//flutter:extensions.bzl`, `@rules_flutter//flutter:ios.bzl`, `@rules_flutter//flutter:linux.bzl`, `@rules_flutter//flutter:macos.bzl`, `@rules_flutter//flutter:native_assets.bzl`, `@rules_flutter//flutter:providers.bzl`, `@rules_flutter//flutter:toolchain.bzl`, `@rules_flutter//flutter:utils.bzl`, `@rules_flutter//flutter:web.bzl`, `@rules_flutter//flutter:windows.bzl` | `flutter`, `android_model`, `apple_model` |
+| `rules_flutter` | `@rules_flutter//flutter:android.bzl`, `@rules_flutter//flutter:defs.bzl`, `@rules_flutter//flutter:extensions.bzl`, `@rules_flutter//flutter:ide.bzl`, `@rules_flutter//flutter:ios.bzl`, `@rules_flutter//flutter:linux.bzl`, `@rules_flutter//flutter:macos.bzl`, `@rules_flutter//flutter:native_assets.bzl`, `@rules_flutter//flutter:providers.bzl`, `@rules_flutter//flutter:toolchain.bzl`, `@rules_flutter//flutter:utils.bzl`, `@rules_flutter//flutter:web.bzl`, `@rules_flutter//flutter:windows.bzl` | `flutter`, `android_model`, `apple_model` |
 
 The test checks that this table names exactly the public files and module extensions.
 
