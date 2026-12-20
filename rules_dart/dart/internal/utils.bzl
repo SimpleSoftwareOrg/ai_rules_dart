@@ -7,9 +7,11 @@ load(
     _APPLE_HOOK_OSES = "APPLE_HOOK_OSES",
     _BUILD_HOOK_ATTRS = "BUILD_HOOK_ATTRS",
     _BUILD_HOOK_FRAGMENTS = "BUILD_HOOK_FRAGMENTS",
+    _HOOK_LINKING_SETTING = "HOOK_LINKING_SETTING",
     _HOOK_TARGET_ATTRS = "HOOK_TARGET_ATTRS",
     _NATIVE_ASSETS_APP_ATTRS = "NATIVE_ASSETS_APP_ATTRS",
     _declare_hooks = "declare_hooks",
+    _flutter_native_assets_manifest = "flutter_native_assets_manifest",
     _hook_target = "hook_target",
     _native_assets_manifest = "native_assets_manifest",
     _register_hook_actions = "register_hook_actions",
@@ -114,6 +116,7 @@ load(
 load(
     "//dart/private:dart_link_hook.bzl",
     _dart_link_hook_actions = "dart_link_hook_actions",
+    _has_link_hooks = "has_link_hooks",
     _link_hook_runner_attr = "link_hook_runner_attr",
     _parse_data_asset_ids = "parse_data_asset_ids",
 )
@@ -248,6 +251,7 @@ colocate_entrypoint = _colocate_entrypoint
 COPY_TO_DIRECTORY_TOOLCHAINS = _COPY_TO_DIRECTORY_TOOLCHAINS
 
 dart_link_hook_actions = _dart_link_hook_actions
+has_link_hooks = _has_link_hooks
 link_hook_runner_attr = _link_hook_runner_attr
 parse_data_asset_ids = _parse_data_asset_ids
 
@@ -261,16 +265,18 @@ pinned_download_and_extract = _pinned_download_and_extract
 
 BUILD_HOOK_ATTRS = _BUILD_HOOK_ATTRS
 BUILD_HOOK_FRAGMENTS = _BUILD_HOOK_FRAGMENTS
+HOOK_LINKING_SETTING = _HOOK_LINKING_SETTING
 declare_hooks = _declare_hooks
 register_hook_actions = _register_hook_actions
 
 HOOK_TARGET_ATTRS = _HOOK_TARGET_ATTRS
 
-# The Apple `hook_target` OSes, `("macos", "ios")`. Build hooks run for a
-# macOS target since 1.0.0 and are refused for iOS; rules_flutter before 1.0.0
-# reads this list as the OSes whose app embeds each library as a File.
+# The Apple `hook_target` OSes, `("macos", "ios")`. Build hooks run for macOS
+# and iOS (simulator and device); rules_flutter before 1.0.0 reads this list as
+# the OSes whose app embeds each library as a File.
 APPLE_HOOK_OSES = _APPLE_HOOK_OSES
 NATIVE_ASSETS_APP_ATTRS = _NATIVE_ASSETS_APP_ATTRS
+flutter_native_assets_manifest = _flutter_native_assets_manifest
 hook_target = _hook_target
 native_assets_manifest = _native_assets_manifest
 

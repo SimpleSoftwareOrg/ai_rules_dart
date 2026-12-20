@@ -26,6 +26,7 @@ load(
     "DartDefinesInfo",
     "EXECUTABLE_DEFINES_FILE_SETTING",
     "EXECUTABLE_DEFINES_SETTING",
+    "HOOK_LINKING_SETTING",
     "canonical_dart_defines",
     "executable_dart_defines",
     "executable_defines_settings",
@@ -326,9 +327,9 @@ _MODULE_MODE = {_MODE: "fastbuild", _DEBUG_MODULES: True}
 
 def _app_modules_impl(settings, attr):
     if str(settings[_MODE]) != "dbg":
-        return executable_defines_settings() | _platform_unchanged(settings) | {_MODE: settings[_MODE], _PLUGINS_FROM_MODEL: settings[_PLUGINS_FROM_MODEL], _DEBUG_MODULES: False}
+        return executable_defines_settings() | _platform_unchanged(settings) | {_MODE: settings[_MODE], _PLUGINS_FROM_MODEL: settings[_PLUGINS_FROM_MODEL], _DEBUG_MODULES: False, HOOK_LINKING_SETTING: True}
     base = executable_defines_settings() if settings[_SHARE] else _target_settings(attr)
-    return base | _module_platform(settings) | _MODULE_MODE | {_PLUGINS_FROM_MODEL: True}
+    return base | _module_platform(settings) | _MODULE_MODE | {_PLUGINS_FROM_MODEL: True, HOOK_LINKING_SETTING: False}
 
 # `flutter_application.module_deps`: the edge its debug modules compile on. In a debug build the modules compile in
 # `fastbuild` (shared with `flutter_test`) without the app's defines, flavor and `dart_defines`, so every flavour
@@ -343,7 +344,7 @@ def _app_modules_impl(settings, attr):
 app_modules_transition = transition(
     implementation = _app_modules_impl,
     inputs = [_MODE, _PLATFORMS, _DYNAMIC_MODE, _HOST_PLATFORM, _HOST_CPU, _SHARE, _PLUGINS_FROM_MODEL] + _APPLE_PLATFORM_OPTIONS.keys(),
-    outputs = _SETTINGS + [_MODE, _PLATFORMS, _DYNAMIC_MODE, _PLUGINS_FROM_MODEL, _DEBUG_MODULES] + _APPLE_PLATFORM_OPTIONS.keys(),
+    outputs = _SETTINGS + [_MODE, _PLATFORMS, _DYNAMIC_MODE, _PLUGINS_FROM_MODEL, _DEBUG_MODULES, HOOK_LINKING_SETTING] + _APPLE_PLATFORM_OPTIONS.keys(),
 )
 
 def _test_modules_impl(settings, attr):
@@ -386,15 +387,15 @@ def fixes_up_flavour(ctx):
         dart_defines = dart_defines[0] if dart_defines else None
     return bool(own_dart_env(ctx.attr.defines, effective_flavor(ctx) or "")) or dart_defines != None
 
-def _no_defines_impl(_settings, _attr):
-    return executable_defines_settings()
+def _no_defines_impl(settings, _attr):
+    return executable_defines_settings() | {HOOK_LINKING_SETTING: str(settings[_MODE]) != "dbg"}
 
 # `flutter_application.deps`: everything but the debug modules (native code, plugins, assets, the layering
 # check), which reads no Dart environment, so every flavour of an app shares it.
 app_deps_transition = transition(
     implementation = _no_defines_impl,
-    inputs = [],
-    outputs = _SETTINGS,
+    inputs = [_MODE],
+    outputs = _SETTINGS + [HOOK_LINKING_SETTING],
 )
 
 def _defines_impl(_settings, attr):

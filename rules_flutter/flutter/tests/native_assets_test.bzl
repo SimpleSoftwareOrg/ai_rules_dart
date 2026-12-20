@@ -128,9 +128,8 @@ def _hook_library_impl(ctx):
         )
     return analysistest.end(env)
 
-# Pinned to Linux: for an iOS device the hook neither compiles nor runs
-# (`_ios_hook_refused_test`), and a macOS host target would need the Apple
-# C toolchain (`_macos_hook_library_test`).
+# Pinned to Linux: an iOS device runs under `_ios_device_hook_library_test`,
+# and a macOS host target uses Xcode's toolchain (`_macos_hook_library_test`).
 _LINUX_CONFIG = {"//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64"))}
 
 _hook_library_test = analysistest.make(_hook_library_impl, config_settings = _LINUX_CONFIG)
@@ -141,16 +140,16 @@ _macos_hook_library_test = analysistest.make(
     config_settings = {"//command_line_option:platforms": str(Label("//flutter/platforms:macos_arm64"))},
 )
 
-def _ios_hook_refused_impl(ctx):
-    """For an iOS device a package's build hook neither compiles nor runs: its action fails, naming it."""
+def _ios_device_hook_library_impl(ctx):
+    """For an iOS device the hook compiles and runs for the iphoneos SDK on arm64."""
     env = analysistest.begin(ctx)
-    asserts.equals(env, [], _actions(env, "DartHookCompile"), "no DartHookCompile for an iOS device")
+    asserts.equals(env, 1, len(_actions(env, "DartHookCompile")), "one DartHookCompile for an iOS device")
     runs = _actions(env, "DartBuildHook")
     asserts.equals(env, 1, len(runs), "one DartBuildHook")
-    message = runs[0].argv[-1] if runs else ""
-    asserts.true(env, "package:hook_library" in message, message)
-    asserts.true(env, "does not run for an iOS device (the iphoneos SDK) yet" in message, message)
-    asserts.true(env, "for the iOS simulator only" in message, message)
+    argv = runs[0].argv if runs else []
+    asserts.equals(env, "ios", _flag_value(argv, "--target-os"), "--target-os in %s" % argv)
+    asserts.equals(env, "iphoneos", _flag_value(argv, "--ios-sdk"), "--ios-sdk in %s" % argv)
+    asserts.equals(env, "arm64", _flag_value(argv, "--target-arch"), "--target-arch in %s" % argv)
     return analysistest.end(env)
 
 def _ios_simulator_hook_library_impl(ctx):
@@ -213,9 +212,14 @@ _ios_hook_frameworks_test = analysistest.make(
     },
 )
 
-_ios_hook_refused_test = analysistest.make(
-    _ios_hook_refused_impl,
-    config_settings = {"//command_line_option:platforms": str(Label("//flutter/platforms:ios_arm64"))},
+_ios_device_hook_library_test = analysistest.make(
+    _ios_device_hook_library_impl,
+    config_settings = {
+        "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:macos_arm64"))],
+        "//command_line_option:ios_multi_cpus": ["arm64"],
+        "//command_line_option:platforms": str(Label("//flutter/platforms:ios_arm64")),
+        "//command_line_option:xcode_version_config": str(Label("//flutter/tests:ios_test_fake_xcode_config")),
+    },
 )
 
 def _manifest_impl(ctx):
@@ -449,8 +453,8 @@ def native_assets_test_suite(name):
             target_compatible_with = ["@platforms//os:macos"],
         )
 
-    _ios_hook_refused_test(
-        name = name + "_ios_hook_refused",
+    _ios_device_hook_library_test(
+        name = name + "_ios_device_hook_library",
         target_under_test = "//flutter/tests/dart_asset_fixture/hook_library",
         target_compatible_with = HOST_COMPATIBLE,
     )
@@ -542,7 +546,7 @@ def native_assets_test_suite(name):
             ":" + name + "_ios_simulator_hook_library",
             ":" + name + "_ios_hook_frameworks_not_embedded",
             ":" + name + "_ios_hook_frameworks_embedded",
-            ":" + name + "_ios_hook_refused",
+            ":" + name + "_ios_device_hook_library",
             ":" + name + "_app_manifest",
             ":" + name + "_macos_app_manifest",
             ":" + name + "_test_manifest",

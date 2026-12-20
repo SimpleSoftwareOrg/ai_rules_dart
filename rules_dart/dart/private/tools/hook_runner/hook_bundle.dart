@@ -3,6 +3,8 @@
 // `hook_runner.dart` (on `package:code_assets` alone) so that a test checks
 // it.
 
+import 'dart:convert';
+
 import 'package:code_assets/code_assets.dart';
 
 /// The libraries copied into one bundle directory, by their name there.
@@ -88,4 +90,75 @@ String? unsupportedLinkMode(CodeAsset asset) {
           'Build it as a dynamic library (`DynamicLoadingBundled`), for '
           'example with the `linkModePreference` the hook input gives.\n';
   }
+}
+
+Map<Object?, Object?> _nativeAssetsMap(String rawJson) {
+  final Object? root = jsonDecode(rawJson);
+  if (root is Map<Object?, Object?>) {
+    final Object? assets = root['native-assets'];
+    if (assets is Map<Object?, Object?>) {
+      return assets;
+    }
+  }
+  return const <Object?, Object?>{};
+}
+
+/// Returns an error message when [finalJson] contains a native-asset entry
+/// absent from or different from [preLinkJson], or null when every final entry
+/// matches the pre-link manifest embedded in the kernel.
+///
+/// Entries present only in [preLinkJson] are allowed because a link hook may
+/// drop unused code assets.
+String? preLinkManifestMismatch(String preLinkJson, String finalJson) {
+  final Map<Object?, Object?> preAssets = _nativeAssetsMap(preLinkJson);
+  final Map<Object?, Object?> finalAssets = _nativeAssetsMap(finalJson);
+  final mismatches = <String>[];
+  final targets = <String>[
+    for (final Object? k in finalAssets.keys)
+      if (k is String) k,
+  ]..sort();
+  for (final target in targets) {
+    final Object? finalEntry = finalAssets[target];
+    if (finalEntry is! Map<Object?, Object?>) continue;
+    final Object? preEntry = preAssets[target];
+    final Map<Object?, Object?> preTarget = preEntry is Map<Object?, Object?>
+        ? preEntry
+        : const <Object?, Object?>{};
+    final ids = <String>[
+      for (final Object? k in finalEntry.keys)
+        if (k is String) k,
+    ]..sort();
+    for (final id in ids) {
+      final String finalPath = jsonEncode(finalEntry[id]);
+      if (!preTarget.containsKey(id)) {
+        mismatches.add(
+          '  $id ($target): missing from pre-link manifest, '
+          'final manifest has $finalPath',
+        );
+        continue;
+      }
+      final String prePath = jsonEncode(preTarget[id]);
+      if (prePath != finalPath) {
+        mismatches.add(
+          '  $id ($target): pre-link manifest has $prePath, '
+          'final manifest has $finalPath',
+        );
+      }
+    }
+  }
+  if (mismatches.isEmpty) return null;
+  final out = StringBuffer()
+    ..writeln(
+      'Link hooks changed the native-assets mapping after the kernel '
+      'compile:',
+    );
+  mismatches.forEach(out.writeln);
+  out.writeln(
+    'On Flutter lines before 3.50, the engine resolves @Native assets '
+    'through the mapping embedded in the kernel before link hooks run '
+    '(because link hooks read --recorded-uses from the kernel compile). '
+    'Keep the same asset id, link mode, and output file name in '
+    'hook/link.dart, or upgrade to Flutter 3.50+.',
+  );
+  return out.toString();
 }

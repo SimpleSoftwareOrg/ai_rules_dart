@@ -10,23 +10,6 @@ diff --git a/rules_dart/dart/private/apple_hook_replacements.bzl b/rules_dart/da
      if not entries or not version:
          return []
      parsed = parse_semver(version)
-diff --git a/rules_dart/dart/private/build_hooks.bzl b/rules_dart/dart/private/build_hooks.bzl
---- a/rules_dart/dart/private/build_hooks.bzl
-+++ b/rules_dart/dart/private/build_hooks.bzl
-@@ -697,11 +697,11 @@ APPLE_HOOK_OSES = ("macos", "ios")
- # webcrypto and (in rules_flutter) objective_c keep their Bazel replacements
- # on iOS (`apple_hook_replacements.bzl`), so a device app still builds with
- # them.
--_REFUSED_HOOK_SDKS = ("iphoneos",)
-+_REFUSED_HOOK_SDKS = ()
- 
- # The `hook_target` OSes whose link hooks do not run yet: an app's link hook
- # action fails, naming the package.
--_REFUSED_LINK_HOOK_OSES = ("ios",)
-+_REFUSED_LINK_HOOK_OSES = ()
- 
- def apple_hook_refusal(label, package_name, hook, target_os):
-     """The message a hook action on a refused Apple target fails with.
 diff --git a/rules_flutter/ext/objective_c/9/BUILD.bazel.tpl b/rules_flutter/ext/objective_c/9/BUILD.bazel.tpl
 deleted file mode 100644
 --- a/rules_flutter/ext/objective_c/9/BUILD.bazel.tpl
