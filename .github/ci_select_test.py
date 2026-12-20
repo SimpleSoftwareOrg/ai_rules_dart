@@ -332,8 +332,8 @@ def proof_problems():
             ("a cancelled or missing job is no proof", "", find(run(jobs={"a": "cancelled"}))),
             ("a job that has not ended is no proof", "", find(run(jobs={"a": None, "b": None}))),
             ("a dispatch is no proof", "", find(run(event="workflow_dispatch"))),
-            # The merge queue (method MERGE) tests the commit that main gets: once it is on main, it proves as a push does.
-            ("a merge group that reached main proves", "ab", find(run(**queued))),
+            # A merge group runs only the jobs started by the owners of its changed files (ci_gate.py): it proves nothing.
+            ("a merge group that reached main proves nothing", "", find(run(**queued))),
             ("a merge group that never reached main proves nothing", "", find(run(**{**queued, "head_sha": request}))),
             ("nor one of another branch's queue", "", find(run(**{**queued, "head_branch": "gh-readonly-queue/x/pr-1-0"}))),
             ("nor a merge group that calls its branch main", "", find(run(**{**queued, "head_branch": "main"}))),
@@ -405,7 +405,7 @@ def proof_problems():
             ("with the same inputs", True, all("SAME INPUTS" in f for f in found)),
             ("no hole when nothing was left out", [], s.holes(5, root, data, fake(nightly, before, run(), log="ci-select: left out []"))[1]),
             ("no hole from a push before the nightly before", [], s.holes(5, root, data, fake(nightly, before, run(created_at=now - 9600), log="ci-select: left out [\"a\"]"))[1]),
-            ("a hole in a merge group that reached main", ["a"], [f.split(":")[0][2:] for f in s.holes(5, root, data, fake(nightly, before, run(**queued), log="ci-select: left out [\"a\"]"))[1]]),
+            ("no hole from a merge group that reached main", [], [f.split(":")[0][2:] for f in s.holes(5, root, data, fake(nightly, before, run(**queued), log="ci-select: left out [\"a\"]"))[1]]),
             ("none from a merge group that did not", [], s.holes(5, root, data, fake(nightly, before, run(**{**queued, "head_sha": request}), log="ci-select: left out [\"a\"]"))[1]),
         ]
         problems += [f"{what}: wanted {want}, got {got}" for what, want, got in cases if want != got]

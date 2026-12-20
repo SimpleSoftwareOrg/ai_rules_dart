@@ -12,8 +12,9 @@ on:
   pull_request:
     # `ready_for_review`: an agent's draft gets no jobs (`changes` below), so this event starts them.
     types: [opened, synchronize, reopened, ready_for_review]
-  # The merge queue (owner decision 2026-12-15): a pull request's run has only the quick checks; the heavy jobs run on
-  # the merge group, the exact commit that main gets (merge method MERGE), as on a push.
+  # The merge queue (owner decisions 2026-12-15 and 2026-12-20): a pull request's run has only the quick checks. A merge
+  # group runs the jobs that the owners of its pull request's changed files start (.github/ci_gate.py, .github/ci-owners.json);
+  # the full suite runs on main afterwards, one push run for the merges since the run before (see `concurrency`).
   merge_group:
     types: [checks_requested]
   # Nightly run to catch upstream breakage (new Dart SDK, Bazel, deps).
@@ -1071,6 +1072,8 @@ jobs:
       skip: ${{ steps.select.outputs.skip || '[]' }}
       proofs: ${{ steps.select.outputs.proofs || '{}' }}
       planned: ${{ steps.select.outputs.planned }}
+      # `1` when the gate made the plan of a merge group (ci_gate.py).
+      gate: ${{ steps.select.outputs.gate }}
       slots: ${{ steps.slots.outputs.slots }}
     env:
       # An agent's draft gets no jobs (see flutter-ci.yaml).
@@ -1099,8 +1102,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
-          # What main was before the push: rule 0 of push_skip.sh runs a push that changes a cache key.
-          PUSH_SKIP_BEFORE: ${{ github.event.before }}
           # A merge group's base (main or the group ahead): rule G of push_skip.sh skips a module that the pull
           # request's own diff leaves alone. Empty on every other event.
           PUSH_SKIP_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
@@ -1136,8 +1137,7 @@ jobs:
               lint="$(sed -n 's/^lint=//p' "$out" | tail -n 1)"
               ops="$(sed -n 's/^ops=//p' "$out" | tail -n 1)"
               sweep="$(if grep -qx 'inert-since-green=true' "$out"; then echo false; else echo true; fi)"
-              # A push that a passed merge group run of the same commit proves: that run ran the main-only jobs.
-              main_only="$(if grep -qx 'inert-since-green=true' "$out" || grep -qx 'merge-group=true' "$out"; then echo false; else echo true; fi)"
+              main_only="$(if grep -qx 'inert-since-green=true' "$out"; then echo false; else echo true; fi)"
             fi
           fi
           if [ "$EVENT" = pull_request ]; then
@@ -1193,9 +1193,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I .github/workflows/last_rc_check.py >> "$GITHUB_OUTPUT"
-      # The jobs that passed before with the same inputs are left out (ci_select.py). The copy of the first parent decides,
-      # the base of a pull request or the commit before a push: a change cannot choose its own checks. A nightly, a
-      # dispatch, a tag and a cold run select nothing, and when the selection has no answer every job runs.
+      # In a merge group, ci_gate.py leaves out jobs that no owner of the changed files starts (using the copies at the
+      # group's base; the full suite runs on main after the merge). On pull requests and pushes to main, jobs that passed
+      # before with the same inputs are left out (ci_select.py), using the copy at the first parent: a change cannot choose
+      # its own checks. A nightly, a dispatch, a tag and a cold run select nothing, and when there is no answer every job runs.
       - name: Jobs that passed before with the same inputs
         id: select
         if: env.DRAFT != 'true' && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push' && github.ref == 'refs/heads/main')
@@ -1209,7 +1210,18 @@ jobs:
         run: |
           sel="$RUNNER_TEMP/selection"
           mkdir -p "$sel"
-          if git show "$TRUSTED:.github/ci_select.py" > "$sel/ci_select.py" && git show "$TRUSTED:.github/ci-inputs.json" > "$sel/ci-inputs.json" \
+          if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
+            # The merge queue: only the jobs that the owners of the changed files start (ci_gate.py, ci-owners.json), by the
+            # copies at the base of the group. The full suite runs on main after the merge. No gate at the base, or no answer:
+            # every job runs.
+            if git show "$TRUSTED:.github/ci_gate.py" > "$sel/ci_gate.py" && git show "$TRUSTED:.github/ci-owners.json" > "$sel/ci-owners.json" \
+              && git show "$TRUSTED:.github/ci-inputs.json" > "$sel/ci-inputs.json" \
+              && timeout 120 python3 -I "$sel/ci_gate.py" --plan dart-ci.yaml --base "$TRUSTED" --root "$GITHUB_WORKSPACE" --manifest "$sel/ci-inputs.json" --owners "$sel/ci-owners.json" > "$sel/out"; then
+              cat "$sel/out" >> "$GITHUB_OUTPUT"
+            else
+              echo "::notice title=Gate::no gate plan, every job runs"
+            fi
+          elif git show "$TRUSTED:.github/ci_select.py" > "$sel/ci_select.py" && git show "$TRUSTED:.github/ci-inputs.json" > "$sel/ci-inputs.json" \
             && timeout 300 python3 -I "$sel/ci_select.py" --plan dart-ci.yaml --root "$GITHUB_WORKSPACE" --manifest "$sel/ci-inputs.json" > "$sel/out"; then
             cat "$sel/out" >> "$GITHUB_OUTPUT"
           else
@@ -1231,7 +1243,8 @@ jobs:
         working-directory: rules_dart
     name: test (${{ matrix.os }}, shard ${{ matrix.shard }})
     needs: changes
-    # The merge queue runs these two Windows shards on every merge group that changes Dart (a pull request runs none):
+    # The merge queue runs these two Windows shards on every merge group whose changed files have an owner that starts
+    # them (ci-owners.json; a pull request runs none):
     # the root workspace and the smoke folders (with the PowerShell fetch). Every other one is `test-windows-main`.
     if: (github.event_name != 'pull_request' && needs.changes.outputs.windows == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'test-windows')
     runs-on: ${{ matrix.os }}
@@ -3838,7 +3851,7 @@ jobs:
       contents: read
     steps:
       # Each job that the plan left out did not run, or passed, and has a proof that holds, checked again with the same copy of
-      # ci_select.py: a job left out without one fails this check (left out by mistake).
+      # ci_gate.py (for a merge group planned by the gate) or ci_select.py: a job left out without one fails this check.
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         if: needs.changes.result == 'success' && needs.changes.outputs.skip != '[]'
         with:
@@ -3851,6 +3864,7 @@ jobs:
           SKIP: ${{ needs.changes.outputs.skip }}
           PROOFS: ${{ needs.changes.outputs.proofs }}
           PLANNED: ${{ needs.changes.outputs.planned }}
+          GATE: ${{ needs.changes.outputs.gate }}
           NEEDS: ${{ toJSON(needs) }}
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -3861,9 +3875,16 @@ jobs:
         run: |
           sel="$RUNNER_TEMP/selection"
           mkdir -p "$sel"
-          git show "$TRUSTED:.github/ci_select.py" > "$sel/ci_select.py"
           git show "$TRUSTED:.github/ci-inputs.json" > "$sel/ci-inputs.json"
-          python3 -I "$sel/ci_select.py" --verify dart-ci.yaml --root "$GITHUB_WORKSPACE" --manifest "$sel/ci-inputs.json"
+          if [ "$GATE" = 1 ]; then
+            # A merge group planned by the gate: the plan is worked out again by the same copies.
+            git show "$TRUSTED:.github/ci_gate.py" > "$sel/ci_gate.py"
+            git show "$TRUSTED:.github/ci-owners.json" > "$sel/ci-owners.json"
+            python3 -I "$sel/ci_gate.py" --verify dart-ci.yaml --base "$TRUSTED" --root "$GITHUB_WORKSPACE" --manifest "$sel/ci-inputs.json" --owners "$sel/ci-owners.json"
+          else
+            git show "$TRUSTED:.github/ci_select.py" > "$sel/ci_select.py"
+            python3 -I "$sel/ci_select.py" --verify dart-ci.yaml --root "$GITHUB_WORKSPACE" --manifest "$sel/ci-inputs.json"
+          fi
       # A merge group whose pull request leaves dart alone (rule G of push_skip.sh): its jobs did not run, proved by the
       # group ahead, which the queue merges first.
       - name: Proved by the group ahead

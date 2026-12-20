@@ -81,6 +81,12 @@ Your runner has 4 CPUs, 16 GB and no display. CI runs everything else.
   `parts` leg that reads it), so that a PR that changes it runs it; `.github/ci_select_test.py`
   passes. Prefer an existing CI leg: put a new test where a leg already builds or runs it, and
   give a new job or workflow its reason in the PR.
+- The merge queue runs only the jobs that the owners of your changed files start
+  (`.github/ci_gate.py`, `.github/ci-owners.json`); the full suite runs on main after the merge,
+  one run for a batch of merges. A new rule file belongs to the subsystem whose pattern in
+  `subsystems` of `ci-owners.json` matches it, else to the core of its module: add a pattern when
+  neither is right. A new job is listed in `gate` there, or it runs only on main.
+  `python3 .github/ci_gate.py` checks the file.
 - Before every push, the hooks of CI's `pre-commit` job (formatting included) over your
   commits, with the prek that `multitool.lock.json` pins (sha256-checked, no install):
   `cd rules_dart/tools && bazel run @multitool//tools/prek -- -C "$(git rev-parse --show-toplevel)" run --from-ref origin/main --to-ref HEAD`.

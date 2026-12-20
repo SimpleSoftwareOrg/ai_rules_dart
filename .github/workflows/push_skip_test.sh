@@ -420,56 +420,30 @@ for wf in dart-ci flutter-ci; do
   esac
 done
 
-# 13. Rule 0, the merge queue: a push whose very commit a merge group run tested and passed skips, and the main-only
-# jobs with it (that run ran them). queued_run <sha> <run id> [conclusion] [status] [branch]: a merge_group run.
+# 13. A merge group run proves nothing for a push (rule 0 was removed when the merge queue switched to the owner gate):
+# a push whose commit a merge group run tested and passed still runs. queued_run <sha> <run id> [conclusion] [status] [branch]:
+# a merge_group run.
 queued_run() {
   printf '[{"databaseId": %s, "headBranch": "%s", "status": "%s", "conclusion": "%s"}]\n' "$2" "${5:-gh-readonly-queue/main/pr-7-$1}" \
     "${4:-completed}" "${3:-success}" >"$work/data/list.merge_group.$1"
 }
 reset
 queued_run "$c5" 50
-case_ merge_group_proves true "merge group run https://github.com/o/r/actions/runs/50 tested this exact commit" "$c5" push
-want_out merge_group_flag "merge-group=true"
-want_out merge_group_run "proof-run=https://github.com/o/r/actions/runs/50"
-want_out merge_group_not_inert "inert-since-green=false"
-merge_group_out="$work/merge_group.out"
-cp "$out" "$merge_group_out"
-case_ merge_group_lint true "merge group run" "$c5" push PUSH_SKIP_LINT=1 OPS_RE='^x'
-want_out merge_group_no_lint "lint=false"
-want_out merge_group_no_ops "ops=false"
-reset
-queued_run "$c5" 51 failure
-case_ merge_group_failed false "no pull request run tested tree" "$c5" push
-reset
-queued_run "$c5" 52 "" in_progress
-case_ merge_group_still_going false "no pull request run tested tree" "$c5" push PUSH_SKIP_QUEUE_WAIT=0
-reset
-queued_run "$c5" 53 success completed gh-readonly-queue/release/pr-7-x
-case_ merge_group_of_another_branch false "no pull request run tested tree" "$c5" push
-reset
-queued_run "$c4" 54
-case_ merge_group_of_another_commit false "no pull request run tested tree" "$c5" push
-reset
-queued_run "$c5" 55
-echo fork/r >"$work/data/from"
-case_ merge_group_from_a_fork false "no pull request run tested tree" "$c5" push
-reset
-queued_run "$c6" 56
-case_ merge_group_cache_key false "hashed into a cache key" "$c6" push PUSH_SKIP_CACHE_KEYS="$CK"
-case_ merge_group_cache_key_before false "hashed into a cache key" "$c6" push PUSH_SKIP_CACHE_KEYS="$CK" PUSH_SKIP_BEFORE="$c4"
+case_ merge_group_does_not_prove_push false "no pull request run tested tree" "$c5" push
+if grep -q '^merge-group=' "$out"; then bad "merge_group_does_not_prove_push: merge-group output written"; else ok; fi
+case_ merge_group_does_not_prove_push_lint false "no pull request run tested tree" "$c5" push PUSH_SKIP_LINT=1 OPS_RE='^x'
+want_out merge_group_push_lint "lint=true"
+want_out merge_group_push_ops "ops=true"
 reset
 queued_run "$c6" 57
-case_ merge_group_cache_key_unchanged true "merge group run" "$c6" push PUSH_SKIP_CACHE_KEYS="$CK" PUSH_SKIP_BEFORE="$c6"
-# A merge group run is no proof of itself, and a merge group takes the other rules as a push does.
+case_ merge_group_does_not_prove_cache_key_push false "hashed into a cache key" "$c6" push PUSH_SKIP_CACHE_KEYS="$CK"
+# A merge group run is no proof of itself, and a merge group takes rules 1 to 3 as a push does.
 reset
 queued_run "$c5" 58
 case_ merge_group_not_its_own_proof false "no pull request run tested tree" "$c5" merge_group
 reset
 green "$c1" 59
 case_ merge_group_inert_since_green true "proof-of: $c1" "$c2" merge_group
-for wf in dart-ci.yaml flutter-ci.yaml; do
-  [ "$(out="$merge_group_out" main_only_of "$wf")" = false ] && ok || bad "$wf: a push that its merge group proved runs the main-only jobs again"
-done
 
 # 14. Rule G, the group ahead: a merge group whose pull request's own diff (merge_group.base_sha..HEAD) is inert for
 # the module skips it; the group ahead, which the queue merges first, proves the rest. Replays #952's group of
@@ -602,7 +576,7 @@ for spec in dart-ci.yaml:classify flutter-ci.yaml:diff; do
   for c in "nightly schedule false - true" "dispatch workflow_dispatch false - true" "dispatch_on_a_tag workflow_dispatch false - true" \
     "push_that_runs push false skip=false true" "push_proved_by_a_pull_request push false skip=true,inert-since-green=false true" \
     "push_inert_since_green push false skip=true,inert-since-green=true false" "draft pull_request true - false" \
-    "push_proved_by_its_merge_group push false skip=true,inert-since-green=false,merge-group=true false" \
+    "push_even_if_merge_group_said push false skip=true,inert-since-green=false,merge-group=true true" \
     "merge_group_that_runs merge_group false skip=false true" "merge_group_proved_by_a_pull_request merge_group false skip=true,inert-since-green=false true" \
     "merge_group_inert_since_green merge_group false skip=true,inert-since-green=true false" \
     "merge_group_proved_by_the_group_ahead merge_group false skip=true,inert-since-green=true,group-ahead=abc false"; do

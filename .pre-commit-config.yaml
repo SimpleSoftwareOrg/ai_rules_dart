@@ -245,6 +245,12 @@ repos:
         # must lie in the areas ci-inputs.json declares for it.
         files: ^(\.github/(ci[_-](select|inputs).*|runner[_-]slots\.(py|json)|workflows/(dart|flutter)-ci\.yaml)|rules_(dart|flutter)/(.*/)?(MODULE\.bazel|e2e\.yaml|BUILD(\.bazel)?|[^/]*\.(bzl|sh|bash|py|ps1)|\.bazelignore|\.bazelrc[^/]*))$
         pass_filenames: false
+      - id: ci-gate
+        name: CI owner gate for the merge queue (owners, planted changes, git diff)
+        entry: python .github/ci_gate.py
+        language: python
+        files: ^\.github/(ci_gate(_test)?\.py|ci-owners\.json|ci-inputs\.json|workflows/(dart|flutter)-ci\.yaml)$
+        pass_filenames: false
       - id: mac-warm-test
         name: warm tree of the Mac mini's jobs tests
         entry: bash .github/workflows/mac_warm_test.sh

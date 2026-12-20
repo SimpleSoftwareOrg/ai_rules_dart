@@ -1,6 +1,7 @@
-# Pull requests run no Windows tests beyond two smoke shards and no floor tests (owner decision 2026-12-15): those run on main
-# (pushes and nightlies) and on dispatches, the release's cold run among them. So a red one on main is the first sign that a
-# merged change broke them: this opens an issue for it, or comments on the open one. Nothing is reverted.
+# The merge queue runs only the jobs that the owners of a pull request's changed files start (.github/ci_gate.py, owner
+# decision 2026-12-20); the full suite runs on main (pushes and nightlies) and on dispatches, the release's cold run among
+# them. So a red job on main is the first sign that a merged change broke something its own jobs did not test: this opens
+# an issue for it, or comments on the open one. Nothing is reverted.
 name: CI red on main
 on:
   workflow_run:
@@ -11,7 +12,7 @@ permissions:
   contents: read
 jobs:
   report:
-    name: Windows or floor tests that failed on main
+    name: Jobs that failed on main
     if: (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'schedule') && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.conclusion == 'failure'
     runs-on: ubuntu-latest
     permissions:
@@ -33,18 +34,20 @@ jobs:
           EVENT: ${{ github.event.workflow_run.event }}
           URL: ${{ github.event.workflow_run.html_url }}
         run: |
-          # The Windows shards (`test (windows-latest, …)`, `E2E (…, windows-latest)`) and the floor (`e2e-floor (…)`).
+          # Every failed job but the flake sweeps, which only report (flake-sweep-report.yaml opens their issues), and the
+          # conclusion, which fails with the others.
           failed="$(gh api --paginate "repos/$REPO/actions/runs/$RUN/jobs?filter=latest&per_page=100" \
             --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out")
-                  | select(.name | test("windows-latest|^e2e-floor ")) | "- [\(.name)](\(.html_url))"')"
+                  | select(.name | test("^(flake-sweep|Flake sweep) |conclusion$") | not) | "- [\(.name)](\(.html_url))"')"
           [ -n "$failed" ] || exit 0
-          title="Windows or floor tests failed on main ($WORKFLOW)"
-          { echo "The $EVENT run $URL of ${SHA:0:9} on main failed in jobs that pull requests do not run:"
+          title="Jobs failed on main ($WORKFLOW)"
+          { echo "The $EVENT run $URL of ${SHA:0:9} on main failed in these jobs:"
             echo
             echo "$failed"
             echo
-            echo "Pull requests run only two Windows smoke shards and no floor tests, so a change merged since the last green run on main"
-            echo "likely broke these. Fix forward; nothing was reverted."; } > "$RUNNER_TEMP/body.md"
+            echo "The merge queue runs only the jobs that the owners of a pull request's changed files start, so a change merged"
+            echo "since the last green run on main likely broke these: compare https://github.com/$REPO/commits/main with that run."
+            echo "Fix forward or revert, through the queue; nothing was reverted automatically."; } > "$RUNNER_TEMP/body.md"
           # The open issues listed, not searched: the search index lags, and two red runs in a row would open two issues.
           number="$(TITLE="$title" gh api --paginate "repos/$REPO/issues?state=open&per_page=100" \
             --jq '.[] | select(.pull_request == null and .title == env.TITLE) | .number' | head -n 1)"
