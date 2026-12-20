@@ -7,8 +7,11 @@ import 'package:analyzer/dart/analysis/analysis_context_collection.dart';
 import 'package:analyzer/diagnostic/diagnostic.dart' show Severity;
 import 'package:analyzer/file_system/file_system.dart' as fs;
 import 'package:analyzer/file_system/memory_file_system.dart';
+import 'package:analyzer/file_system/overlay_file_system.dart';
 import 'package:analyzer/file_system/physical_file_system.dart';
 import 'package:analyzer/source/source.dart';
+import 'package:analyzer/src/dart/analysis/analysis_context_collection.dart';
+import 'package:analyzer/src/dart/analysis/driver.dart';
 import 'package:analyzer/src/source/package_map_resolver.dart'
     show PackageMapUriResolver;
 import 'package:crypto/crypto.dart' show sha256;
@@ -28,6 +31,7 @@ import 'analyzer_summary.dart'
         disposeContextCollection,
         disposedContextCollectionsCount,
         inferSummarizeRoot,
+        isPartFile,
         layOutSummary,
         onContextCollectionDisposed,
         onResolveDirectoryLinks,
@@ -3167,6 +3171,295 @@ void _defineSummaryPackageConfigTests(Directory Function() currentTemp) {
       expect(timingSubject(['--stamp']), '?');
       expect(timingSubject(['--out=', '--stamp=']), '?');
       expect(timingSubject(['--mode', 'analyze']), '?');
+    });
+  });
+
+  group('isPartFile and part handling in summarize', () {
+    test('classifies libraries, URI parts, named parts, nested parts, and syntax errors from driver fsState without disk reads', () async {
+      final String sdkPath = p.normalize(
+        p.absolute(File(Platform.resolvedExecutable).parent.parent.path),
+      );
+      final Directory tmp = Directory.systemTemp.createTempSync(
+        'is_part_file_test_',
+      );
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final String sdkSummaryPath = p.join(tmp.path, 'sdk.sum');
+      expect(
+        await runSingleRequest(
+          ['sdk', '--sdk', sdkPath, '--out', sdkSummaryPath],
+          outSink: StringBuffer(),
+          errSink: StringBuffer(),
+          resourceProvider: PhysicalResourceProvider.INSTANCE,
+        ),
+        0,
+      );
+
+      final overlay = OverlayResourceProvider(
+        PhysicalResourceProvider.INSTANCE,
+      );
+      final String proj = p.join(tmp.path, 'overlay_pkg');
+      final String pkgConfigPath = p.join(
+        proj,
+        '.dart_tool',
+        'package_config.json',
+      );
+      overlay.setOverlay(
+        pkgConfigPath,
+        content: jsonEncode({
+          'configVersion': 2,
+          'packages': [
+            {
+              'name': 'pkg',
+              'rootUri': p.toUri(proj).toString(),
+              'packageUri': 'lib/',
+              'languageVersion': '3.6',
+            },
+          ],
+        }),
+        modificationStamp: 1,
+      );
+      final String libUri = p.join(proj, 'lib', 'uri_lib.dart');
+      final String uriPart = p.join(proj, 'lib', 'uri_part.dart');
+      final String nestedPart = p.join(proj, 'lib', 'nested_part.dart');
+      final String namedLib = p.join(proj, 'lib', 'named_lib.dart');
+      final String namedPart = p.join(proj, 'lib', 'named_part.dart');
+      final String brokenPart = p.join(proj, 'lib', 'broken_part.dart');
+      final String brokenLib = p.join(proj, 'lib', 'broken_lib.dart');
+      final String malformedPartOf = p.join(
+        proj,
+        'lib',
+        'malformed_part_of.dart',
+      );
+
+      overlay
+        ..setOverlay(
+          libUri,
+          content: "part 'uri_part.dart';\nint fromLib() => 1;\n",
+          modificationStamp: 1,
+        )
+        ..setOverlay(
+          uriPart,
+          content: "part of 'uri_lib.dart';\npart 'nested_part.dart';\nint fromUriPart() => 2;\n",
+          modificationStamp: 1,
+        )
+        ..setOverlay(
+          nestedPart,
+          content: "part of 'uri_part.dart';\nint fromNestedPart() => 3;\n",
+          modificationStamp: 1,
+        )
+        ..setOverlay(
+          namedLib,
+          content: "library pkg.named;\npart 'named_part.dart';\nint fromNamed() => 4;\n",
+          modificationStamp: 1,
+        )
+        ..setOverlay(
+          namedPart,
+          content: 'part of pkg.named;\nint fromNamedPart() => 5;\n',
+          modificationStamp: 1,
+        )
+        ..setOverlay(
+          brokenPart,
+          content: "part of 'uri_lib.dart';\nclass {\n",
+          modificationStamp: 1,
+        )
+        ..setOverlay(brokenLib, content: 'class {\n', modificationStamp: 1)
+        ..setOverlay(
+          malformedPartOf,
+          content: 'part of ;\nint x() => 6;\n',
+          modificationStamp: 1,
+        );
+
+      final collection = AnalysisContextCollectionImpl(
+        resourceProvider: overlay,
+        includedPaths: [libUri],
+        sdkPath: sdkPath,
+        sdkSummaryPath: sdkSummaryPath,
+        packageConfigFile: pkgConfigPath,
+      );
+      try {
+        final AnalysisDriver driver = collection.contexts.single.driver;
+        expect(isPartFile(driver, libUri), isFalse);
+        expect(isPartFile(driver, uriPart), isTrue);
+        expect(isPartFile(driver, nestedPart), isTrue);
+        expect(isPartFile(driver, namedLib), isFalse);
+        expect(isPartFile(driver, namedPart), isTrue);
+        expect(isPartFile(driver, brokenPart), isTrue);
+        expect(isPartFile(driver, brokenLib), isFalse);
+        expect(isPartFile(driver, malformedPartOf), isTrue);
+      } finally {
+        await disposeContextCollection(collection);
+      }
+    });
+
+    test('summarizes libraries with URI parts, named parts, and nested parts and analyzes consumers cleanly', () async {
+      final Directory caseDir = Directory.systemTemp.createTempSync(
+        'summarize_parts_e2e_',
+      );
+      addTearDown(() => caseDir.deleteSync(recursive: true));
+      final Directory sdkDir = File(Platform.resolvedExecutable).parent.parent;
+      final sdkSummary = File(p.join(caseDir.path, 'sdk.sum'));
+      expect(
+        await runSingleRequest(
+          ['sdk', '--sdk', sdkDir.path, '--out', sdkSummary.path],
+          outSink: StringBuffer(),
+          errSink: StringBuffer(),
+          resourceProvider: PhysicalResourceProvider.INSTANCE,
+        ),
+        0,
+      );
+
+      final pkgDir = Directory(p.join(caseDir.path, 'parts_pkg'))..createSync();
+      File(p.join(pkgDir.path, 'pubspec.yaml'))
+          .writeAsStringSync('name: parts_pkg\nenvironment:\n  sdk: ^3.6.0\n');
+      final uriLib = File(p.join(pkgDir.path, 'lib', 'uri_lib.dart'))
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(
+          "part 'uri_part.dart';\nint uriLibVal() => uriPartVal() + 1;\n",
+        );
+      final uriPart = File(p.join(pkgDir.path, 'lib', 'uri_part.dart'))
+        ..writeAsStringSync(
+          "part of 'uri_lib.dart';\n"
+          "part 'nested_part.dart';\n"
+          'int uriPartVal() => nestedPartVal() + 1;\n',
+        );
+      final nestedPart = File(p.join(pkgDir.path, 'lib', 'nested_part.dart'))
+        ..writeAsStringSync(
+          "part of 'uri_part.dart';\nint nestedPartVal() => 1;\n",
+        );
+      final namedLib = File(p.join(pkgDir.path, 'lib', 'named_lib.dart'))
+        ..writeAsStringSync(
+          'library parts_pkg.named;\n'
+          "part 'named_part.dart';\n"
+          'int namedLibVal() => namedPartVal() + 1;\n',
+        );
+      final namedPart = File(p.join(pkgDir.path, 'lib', 'named_part.dart'))
+        ..writeAsStringSync(
+          'part of parts_pkg.named;\nint namedPartVal() => 10;\n',
+        );
+      final pkgConfig =
+          File(p.join(pkgDir.path, '.dart_tool', 'package_config.json'))
+            ..parent.createSync(recursive: true)
+            ..writeAsStringSync(
+              jsonEncode({
+                'configVersion': 2,
+                'packages': [
+                  {
+                    'name': 'parts_pkg',
+                    'rootUri': p.toUri(pkgDir.path).toString(),
+                    'packageUri': 'lib/',
+                    'languageVersion': '3.6',
+                  },
+                ],
+              }),
+            );
+
+      final sumA = File(p.join(caseDir.path, 'parts_a.sum'));
+      final sumB = File(p.join(caseDir.path, 'parts_b.sum'));
+      List<String> summarizeArgs(String outPath) => [
+        'summarize',
+        '--sdk',
+        sdkDir.path,
+        '--sdk-summary',
+        sdkSummary.path,
+        '--packages',
+        pkgConfig.path,
+        '--source',
+        uriLib.path,
+        '--uri',
+        'package:parts_pkg/uri_lib.dart',
+        '--source',
+        uriPart.path,
+        '--uri',
+        'package:parts_pkg/uri_part.dart',
+        '--source',
+        nestedPart.path,
+        '--uri',
+        'package:parts_pkg/nested_part.dart',
+        '--source',
+        namedLib.path,
+        '--uri',
+        'package:parts_pkg/named_lib.dart',
+        '--source',
+        namedPart.path,
+        '--uri',
+        'package:parts_pkg/named_part.dart',
+        '--out',
+        outPath,
+      ];
+
+      final errA = StringBuffer();
+      expect(
+        await runSingleRequest(
+          summarizeArgs(sumA.path),
+          outSink: StringBuffer(),
+          errSink: errA,
+          resourceProvider: PhysicalResourceProvider.INSTANCE,
+        ),
+        0,
+        reason: errA.toString(),
+      );
+      expect(
+        await runSingleRequest(
+          summarizeArgs(sumB.path),
+          outSink: StringBuffer(),
+          errSink: StringBuffer(),
+          resourceProvider: PhysicalResourceProvider.INSTANCE,
+        ),
+        0,
+      );
+      expect(sumA.readAsBytesSync(), equals(sumB.readAsBytesSync()));
+
+      final consumerDir = Directory(p.join(caseDir.path, 'consumer'))
+        ..createSync();
+      final consumerSrc = File(p.join(consumerDir.path, 'lib', 'use.dart'))
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(
+          "import 'package:parts_pkg/uri_lib.dart';\n"
+          "import 'package:parts_pkg/named_lib.dart';\n"
+          'int total() => uriLibVal() + namedLibVal();\n',
+        );
+      File(p.join(consumerDir.path, '.dart_tool', 'package_config.json'))
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(
+          jsonEncode({
+            'configVersion': 2,
+            'packages': [
+              {
+                'name': 'consumer',
+                'rootUri': p.toUri(consumerDir.path).toString(),
+                'packageUri': 'lib/',
+                'languageVersion': '3.6',
+              },
+            ],
+          }),
+        );
+      final stamp = File(p.join(caseDir.path, 'consumer.stamp'));
+      final outAnalyze = StringBuffer();
+      final errAnalyze = StringBuffer();
+      expect(
+        await runSingleRequest(
+          [
+            'analyze',
+            '--sdk',
+            sdkDir.path,
+            '--sdk-summary',
+            sdkSummary.path,
+            '--project',
+            consumerDir.path,
+            '--stamp',
+            stamp.path,
+            '--summary',
+            sumA.path,
+            '--source',
+            consumerSrc.path,
+          ],
+          outSink: outAnalyze,
+          errSink: errAnalyze,
+          resourceProvider: PhysicalResourceProvider.INSTANCE,
+        ),
+        0,
+        reason: '$outAnalyze\n$errAnalyze',
+      );
     });
   });
 }
