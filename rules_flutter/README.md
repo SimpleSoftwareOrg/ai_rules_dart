@@ -93,7 +93,7 @@ bazel test //...
 | Android | [Android](#android), [`docs/android-model.md`](docs/android-model.md) |
 | iOS | [iOS](#ios), [`docs/migrate-ios.md`](docs/migrate-ios.md), [`docs/apple-model.md`](docs/apple-model.md), [`docs/ios-pods-from-model.md`](docs/ios-pods-from-model.md), [`docs/swiftpm-user-guide.md`](docs/swiftpm-user-guide.md), [`docs/ios-release.md`](docs/ios-release.md) |
 | Web | [Web](#web) |
-| Desktop | [macOS](#macos) ([`docs/macos-release.md`](docs/macos-release.md)), [Linux](#linux), [Windows](#windows) |
+| Desktop | [macOS](#macos) ([`docs/macos-release.md`](docs/macos-release.md)), [Linux](#linux), [Windows](#windows) ([`docs/desktop-packaging.md`](docs/desktop-packaging.md)) |
 | Migration guide | [Migration guide](docs/migrating.md), [Side-by-side file ownership](docs/side-by-side.md) |
 | Coming from `flutter` CLI | [Command mapping and coding-agent notes](docs/cli-parity.md) |
 | Troubleshooting | [Common error messages and fixes](docs/troubleshooting.md) |
@@ -1835,11 +1835,13 @@ The output directory is `bazel-bin/<package>/<name>/<app_name>/`, here `my_app_w
 my_app_windows/
   my_app_windows.exe     Win32 runner executable
   flutter_windows.dll    Flutter engine
-  app.so                 AOT-compiled Dart, as ELF
   data/
+    app.so               AOT-compiled Dart, as ELF (release / profile)
     flutter_assets/      fonts, images, shaders, asset manifest
     icudtl.dat           ICU data
 ```
+
+For packaging a release app on Windows (Visual C++ runtime DLLs, Authenticode `signtool` signing, Inno Setup, and MSIX), see [Desktop packaging: Windows](docs/desktop-packaging.md).
 
 **Plugins.** Pub plugins with C/C++ sources directly under `windows/` and a `pluginClass` are wired into the runner with the engine headers. `windows/CMakeLists.txt` is read for literal `target_link_libraries(...)` system libraries, linked alongside CMake's 10 standard Windows libraries and `dwmapi.lib` (and overridable without an overlay via `windows_plugin_link_libs`, see [below](#windows-plugins-and-system-libraries)). NuGet packages, custom compiler flags, CMake downloads, bundled `.dll` lists, and FFI `src/` builds still need an overlay or a custom `cc_binary` runner (`e2e/plugin_example//:windows_bundle_build_test` runs in `e2e-windows` CI); see [Plugin support on Windows](docs/plugin-support.md#windows).
 
