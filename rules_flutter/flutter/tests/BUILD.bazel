@@ -101,6 +101,7 @@ load(":linux_runner_defines_test.bzl", "linux_runner_defines_test_suite")
 load(":linux_sysroot_link_test.bzl", "linux_sysroot_link_test_suite")
 load(":local_sdk_test.bzl", "local_sdk_test_suite")
 load(":macos_cpus_test.bzl", "macos_cpus_test_suite")
+load(":macos_notarize_test.bzl", "macos_notarize_test_suite")
 load(":macos_swiftpm_resources_test.bzl", "macos_swiftpm_resources_test_suite")
 load(":macos_test.bzl", "macos_apple_plugin_test_suite", "macos_test_suite")
 load(":maven_urls_test.bzl", "maven_urls_test_suite")
@@ -408,6 +409,8 @@ kernel_target_modular_test_suite(name = "kernel_target_modular_test")
 
 debug_modular_app_test_suite(name = "debug_modular_app_test")
 
+macos_notarize_test_suite(name = "macos_notarize_test")
+
 # The defines every compile carries from its SDK, which `FlutterVersion` reads (#854).
 sdk_defines_test_suite(name = "sdk_defines_test")
 
@@ -700,6 +703,7 @@ _FLUTTER_STARLARK_DATA = [
     "//flutter/private:build_settings",
     "//flutter/private:flutter_bundle_info.bzl",
     "//flutter/private:flutter_cli_sdk_repo",
+    "//flutter/private:flutter_macos_notarize",
     "//flutter/private:flutter_pub",
     "//flutter/private:flutter_sdk_cli",
     "//flutter/private:flutter_symbols_archive.bzl",

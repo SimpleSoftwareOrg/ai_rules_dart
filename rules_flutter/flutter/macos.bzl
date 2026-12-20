@@ -77,6 +77,7 @@ load(
     _flutter_macos_native_libs_rule = "flutter_macos_native_libs",
     _flutter_macos_privacy_manifests_rule = "flutter_macos_privacy_manifests",
 )
+load("//flutter/private:flutter_macos_notarize.bzl", _flutter_macos_notarize = "flutter_macos_notarize")
 load("//flutter/private:flutter_macos_registrant.bzl", _flutter_macos_registrant_rule = "flutter_macos_registrant")
 load("//flutter/private:flutter_plist_merge.bzl", _flutter_entitlements_merge = "flutter_entitlements_merge")
 load("//flutter/private:macos_app.bzl", _flutter_macos_app = "flutter_macos_app", _flutter_macos_engine = "flutter_macos_engine")
@@ -96,6 +97,10 @@ MACOS_MINIMUM_OS_VERSION = _MACOS_MINIMUM_OS_VERSION
 # Wired into flutter_macos_app as `additional_entitlements`; exposed for
 # Tier 2 users assembling a macos_application themselves.
 flutter_entitlements_merge = _flutter_entitlements_merge
+
+# Executable rule that validates hardened runtime/timestamp signing and runs
+# `xcrun notarytool` + `xcrun stapler` via `--keychain-profile`.
+flutter_macos_notarize = _flutter_macos_notarize
 
 # Imports one prebuilt .xcframework or .framework, for iOS and macOS alike.
 # rule_test_coverage: no-actions

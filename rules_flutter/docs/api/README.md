@@ -135,6 +135,7 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_flutter/`.
 | [`flutter_macos_kernel_blob_gen`](macos.md#flutter_macos_kernel_blob_gen) | macro | `@rules_flutter//flutter:macos.bzl` | Exposes the debug kernel for bundling. |
 | [`flutter_macos_menu_xib_gen`](macos.md#flutter_macos_menu_xib_gen) | macro | `@rules_flutter//flutter:macos.bzl` | Generates a MainMenu.xib from the default Bazel template. |
 | [`flutter_macos_native_libs_gen`](macos.md#flutter_macos_native_libs_gen) | macro | `@rules_flutter//flutter:macos.bzl` | Exposes native dylibs for bundling. |
+| [`flutter_macos_notarize`](macos.md#flutter_macos_notarize) | executable rule | `@rules_flutter//flutter:macos.bzl` | Notarizes and staples a signed macOS app bundle using `xcrun notarytool` and `xcrun stapler`. |
 | [`flutter_macos_privacy_manifests_gen`](macos.md#flutter_macos_privacy_manifests_gen) | macro | `@rules_flutter//flutter:macos.bzl` | Exposes plugin privacy manifests. |
 | [`flutter_macos_registrant_gen`](macos.md#flutter_macos_registrant_gen) | macro | `@rules_flutter//flutter:macos.bzl` | Generates the macOS GeneratedPluginRegistrant. |
 | [`flutter_macos_runner_lib_gen`](macos.md#flutter_macos_runner_lib_gen) | macro | `@rules_flutter//flutter:macos.bzl` | Generates a swift_library for the default macOS runner. |

@@ -7,6 +7,7 @@
     ["rules_flutter/README.md", "flutter/readme"],
     ["rules_flutter/docs/api/**", "flutter/docs"],
     ["rules_flutter/docs/api.txt", "flutter/docs"],
+    ["rules_flutter/docs/macos-notarization.md", "flutter/docs"],
     ["rules_flutter/docs/troubleshooting.md", "flutter/docs"],
     ["rules_dart/dart/defs.bzl", "dart/facade"],
     ["rules_dart/dart/utils.bzl", "dart/facade"],

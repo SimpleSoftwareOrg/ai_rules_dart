@@ -23,10 +23,12 @@
 @rules_flutter//flutter/private/tools:extract_library_tags	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:generate_asset_manifest	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:ios_store_check	test binary for flutter_ios_store_check_test; reads bundle Runfiles only, no CLI spawn
+@rules_flutter//flutter/private/tools:macos_notarize	executable launcher for flutter_macos_notarize; validates codesign locally and invokes xcrun notarytool/stapler only on user `bazel run`, never during builds
 @rules_flutter//flutter/private/tools:ipad_app_icon	exec build tool (AOT); copies app icon sets, outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:kernel_filter	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:macho_edit	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:macho_fat_archive_test	unit test of the fat-archive writer; runs on the host, spawns no CLI
+@rules_flutter//flutter/private/tools:macos_notarize_test	Dart unit test of macos_notarize over stubbed codesign/ditto/xcrun commands and temp dirs; no real CLI spawn or network
 @rules_flutter//flutter/private/tools:merge_android_manifests	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:merge_plists	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:plist_values	exec build tool (AOT); substitutes Info.plist and entitlements variables, outputs only, no CLI spawn
