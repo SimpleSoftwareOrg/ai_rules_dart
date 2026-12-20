@@ -275,6 +275,12 @@ repos:
         language: system
         files: ^\.github/workflows/mac_watch(_test)?\.sh$
         pass_filenames: false
+      - id: fail-fast-watch-test
+        name: merge group fail-fast watcher tests
+        entry: bash .github/workflows/fail_fast_watch_test.sh
+        language: system
+        files: ^\.github/(scripts/fail_fast_watch\.sh|workflows/(fail_fast_watch_test\.sh|dart-ci\.yaml|flutter-ci\.yaml))$
+        pass_filenames: false
       - id: mac-simulator-test
         name: a job's own simulator on the Mac mini tests
         entry: bash .github/workflows/mac_simulator_test.sh

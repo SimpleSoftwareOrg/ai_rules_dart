@@ -2305,6 +2305,35 @@ jobs:
             common --http_timeout_scaling=2
       - name: bazel test --config=strict //... --test_output=errors
         run: bazel test --config=strict //... --test_output=errors
+  # Ends a merge group run as soon as any other job fails or times out, instead
+  # of waiting for the slowest job. Not in `conclusion.needs` (and needs nothing
+  # itself) so it starts immediately and cannot deadlock with `conclusion`.
+  fail-fast:
+    name: fail-fast (merge group)
+    if: github.event_name == 'merge_group'
+    runs-on: ubuntu-slim
+#u|    concurrency:
+#u|      # One of four slots, by the pull request's number (else the run's), as for `changes` and `conclusion`.
+#u|      group: ${{ format('rb-tiny-fail-fast{0}', (endsWith(format('{0}', github.event.pull_request.number || github.run_number), '1') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '5') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '9')) && '-2' || (endsWith(format('{0}', github.event.pull_request.number || github.run_number), '2') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '6')) && '-3' || (endsWith(format('{0}', github.event.pull_request.number || github.run_number), '3') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '7')) && '-4' || '') }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
+    timeout-minutes: 95
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Cancel run on first job failure
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FAIL_FAST_SELF_JOB: fail-fast (merge group)
+          FAIL_FAST_CONCLUSION_JOB: Flutter CI conclusion
+        shell: bash
+        run: bash .github/scripts/fail_fast_watch.sh
   conclusion:
     # A required check of main by this name (.github/agents/README.md). Another name for an agent's
     # draft: nothing ran, so the required check must stay missing, not pass.
