@@ -32,7 +32,8 @@ class Options {
     required this.command,
     required this.globalArgs,
     required this.commandArgs,
-    required this.target,
+    required this.targets,
+    required this.allTargets,
     required this.bazel,
     required this.bazelArgs,
     required this.flutter,
@@ -43,11 +44,12 @@ class Options {
   /// Splits [argv]. Every argument that starts with `--bazel` belongs to `flutter_dev`, wherever it
   /// stands, so an IDE can put them among its own arguments; the rest is the stock command line.
   factory Options.parse(List<String> argv) {
-    String? target;
+    final targets = <String>[];
     String? bazel;
     String? flutter;
     var autoRestart = true;
     var allowVersionMismatch = false;
+    var bazelAll = false;
     final bazelArgs = <String>[];
     final stock = <String>[];
     for (final arg in argv) {
@@ -69,7 +71,10 @@ class Options {
         case '--bazel':
           bazel = required();
         case '--bazel-target':
-          target = required();
+          final String t = required();
+          if (!targets.contains(t)) targets.add(t);
+        case '--bazel-all':
+          bazelAll = true;
         case '--bazel-arg':
           bazelArgs.add(required());
         case '--bazel-flutter':
@@ -84,13 +89,23 @@ class Options {
     }
     // Global flags (`-v`, `--suppress-analytics`) may come before the command.
     final int commandIndex = stock.indexWhere((String a) => !a.startsWith('-'));
+    final String? command = commandIndex < 0 ? null : stock[commandIndex];
+    final List<String> rawCommandArgs = commandIndex < 0
+        ? const <String>[]
+        : stock.sublist(commandIndex + 1);
+    final bool hasIdeAll = command == 'ide' && rawCommandArgs.contains('--all');
+    final commandArgs = hasIdeAll
+        ? <String>[
+            for (final String a in rawCommandArgs)
+              if (a != '--all') a,
+          ]
+        : rawCommandArgs;
     return Options._(
-      command: commandIndex < 0 ? null : stock[commandIndex],
+      command: command,
       globalArgs: commandIndex < 0 ? stock : stock.sublist(0, commandIndex),
-      commandArgs: commandIndex < 0
-          ? const <String>[]
-          : stock.sublist(commandIndex + 1),
-      target: target,
+      commandArgs: commandArgs,
+      targets: targets,
+      allTargets: bazelAll || hasIdeAll,
       bazel: bazel,
       bazelArgs: bazelArgs,
       flutter: flutter,
@@ -108,10 +123,14 @@ class Options {
   /// Stock arguments after the command.
   final List<String> commandArgs;
 
-  /// `--bazel-target`: the label that builds the app (an APK, a desktop bundle, an `.app`), or for
-  /// the web a `flutter_web_app` / `flutter_web_bundle` or a target with a `flutter_application`
-  /// below it.
-  final String? target;
+  /// `--bazel-target` labels in CLI order (multiple allowed for `ide`).
+  final List<String> targets;
+
+  /// True when `ide --all` or `--bazel-all` was given.
+  final bool allTargets;
+
+  /// First `--bazel-target`, or null when none was given.
+  String? get target => targets.isEmpty ? null : targets.first;
 
   /// `--bazel`: the Bazel executable.
   final String? bazel;
@@ -128,15 +147,28 @@ class Options {
   /// True with `--bazel-allow-version-mismatch`.
   final bool allowVersionMismatch;
 
-  /// Every `--bazel*` flag again, for launch configurations that call this tool back.
-  List<String> get ownFlags => <String>[
+  /// Shared `--bazel*` flags without `--bazel-target` (kept by the IntelliJ SDK shim).
+  List<String> get sharedFlags => <String>[
     if (bazel != null) '--bazel=$bazel',
-    if (target != null) '--bazel-target=$target',
     for (final String a in bazelArgs) '--bazel-arg=$a',
     if (flutter != null) '--bazel-flutter=$flutter',
     if (!autoRestart) '--bazel-no-restart',
     if (allowVersionMismatch) '--bazel-allow-version-mismatch',
   ];
+
+  /// Every `--bazel*` flag for one [targetLabel], for VS Code `toolArgs`.
+  List<String> ownFlagsFor(String targetLabel) => <String>[
+    if (bazel != null) '--bazel=$bazel',
+    '--bazel-target=$targetLabel',
+    for (final String a in bazelArgs) '--bazel-arg=$a',
+    if (flutter != null) '--bazel-flutter=$flutter',
+    if (!autoRestart) '--bazel-no-restart',
+    if (allowVersionMismatch) '--bazel-allow-version-mismatch',
+  ];
+
+  /// Every `--bazel*` flag again, for launch configurations that call this tool back.
+  List<String> get ownFlags =>
+      target == null ? sharedFlags : ownFlagsFor(target!);
 
   /// Whether the stock tool speaks its JSON protocol on stdout.
   bool get machine => commandArgs.contains('--machine');
@@ -183,7 +215,7 @@ flutter_dev: build a Flutter app with Bazel, then hand it to the stock `flutter`
 
   flutter_dev run --bazel-target=//:app [flutter run arguments]
   flutter_dev attach --bazel-target=//:app [flutter attach arguments]
-  flutter_dev ide --bazel-target=//:app [--bazel* flags]
+  flutter_dev ide [--bazel-target=//:app ... | --all] [--bazel* flags]
 
 `run` and `attach` build the target (`-c dbg`, or `-c opt` with --profile or --release), write
 .dart_tool/package_config.json and .dart_tool/package_graph.json, link the generated Dart sources
@@ -199,7 +231,8 @@ with a `flutter_web_app` or `flutter_web_bundle` target it also passes `web_defi
 Any other command goes to the stock tool unchanged.
 
 Options of flutter_dev (all others go to the stock tool):
-  --bazel-target=<label>          The app to build (required for run, attach and ide).
+  --bazel-target=<label>          The app to build (required for run/attach; repeatable for ide).
+  --all                           Query Flutter app targets under the project (ide only).
   --bazel=<path>                  The Bazel executable (default: $BAZEL, then `bazel`).
   --bazel-arg=<arg>               An extra `bazel build` argument; repeat for more.
   --bazel-flutter=<path>          The stock `flutter`, or its SDK root (default: $FLUTTER_ROOT,

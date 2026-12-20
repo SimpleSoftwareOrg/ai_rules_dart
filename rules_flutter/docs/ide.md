@@ -14,7 +14,7 @@ Set up VS Code, Android Studio / IntelliJ IDEA, Neovim, Zed, and Xcode for a `ru
 | Run a test | No, editor test buttons run stock `flutter test` / `dart test` instead of `bazel test`; tracked in [`#588`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/588). Run `bazel test //...` in a terminal. | No, gutter test icons run stock `flutter test` / `dart test` instead of `bazel test` ([`#588`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/588)). Run `bazel test //...` in a terminal. |
 | Debug a test | No, gutter test debugging runs stock `flutter test` / `dart test` instead of `bazel test` ([`#588`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/588)). | No, gutter test debugging runs stock `flutter test` / `dart test` instead of `bazel test` ([`#588`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/588)). |
 
-> **Current scope.** These rows describe the behavior implemented in `flutter_dev` and `@rules_dart//dart:ide`. Multi-target `--all` / `.vscode/settings.json` generation ([`#508`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/508)), `@rules_flutter//flutter:ide` for library-only Flutter packages ([`#505`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/505)), Bazel-backed test buttons ([`#588`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/588)), and automatic generator rebuilds during `flutter_dev run` ([`#641`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/641)) are still open; manual editor-version verification is tracked on [`#509`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/509).
+> **Current scope.** These rows describe the behavior implemented in `flutter_dev` and `@rules_dart//dart:ide`. Multi-target `--all`, JSONC merging, and `.vscode/settings.json` generation are implemented in `flutter_dev ide` (live editor verification remains open on [`#508`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/508)). `@rules_flutter//flutter:ide` for library-only Flutter packages ([`#505`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/505)), Bazel-backed test buttons ([`#588`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/588)), and automatic generator rebuilds during `flutter_dev run` ([`#641`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/641)) are still open; manual editor-version verification is tracked on [`#509`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/509).
 
 ## Package config and exclusions
 
@@ -44,13 +44,13 @@ Set up VS Code, Android Studio / IntelliJ IDEA, Neovim, Zed, and Xcode for a `ru
 
 ## VS Code
 
-1. Run the IDE setup command for your app target:
+1. Run the IDE setup command for your app target (repeat `--bazel-target=<label>` for multiple targets, or pass `--all` to query all host-compatible app targets under the project):
 
    ```sh
    bazel run @rules_flutter//tools/flutter_dev -- ide --bazel-target=//:app
    ```
 
-   This writes `.dart_tool/package_config.json`, `.dart_tool/package_graph.json`, generated `.dart` symlinks, and a local binary copy at `.dart_tool/flutter_dev/flutter_dev`. When `.vscode/launch.json` does not exist yet, it writes:
+   This writes `.dart_tool/package_config.json`, `.dart_tool/package_graph.json`, generated `.dart` symlinks, and a local binary copy at `.dart_tool/flutter_dev/flutter_dev`. For each target, it writes three configurations (`flutter_dev run <label>`, `flutter_dev run <label> (profile)`, and `flutter_dev attach <label>`):
 
    <!-- block: flutter-dev-vscode-launch -->
 
@@ -62,6 +62,19 @@ Set up VS Code, Android Studio / IntelliJ IDEA, Neovim, Zed, and Xcode for a `ru
          "name": "flutter_dev run //:app",
          "type": "dart",
          "request": "launch",
+         "cwd": "${workspaceFolder}",
+         "program": "lib/main.dart",
+         "customTool": "${workspaceFolder}/.dart_tool/flutter_dev/flutter_dev",
+         "customToolReplacesArgs": 0,
+         "toolArgs": [
+           "--bazel-target=//:app"
+         ]
+       },
+       {
+         "name": "flutter_dev run //:app (profile)",
+         "type": "dart",
+         "request": "launch",
+         "flutterMode": "profile",
          "cwd": "${workspaceFolder}",
          "program": "lib/main.dart",
          "customTool": "${workspaceFolder}/.dart_tool/flutter_dev/flutter_dev",
@@ -86,13 +99,16 @@ Set up VS Code, Android Studio / IntelliJ IDEA, Neovim, Zed, and Xcode for a `ru
    }
    ```
 
-   If `.vscode/launch.json` already exists, `flutter_dev ide` prints those configurations to stdout so you can merge them manually (multi-target `--all` and automatic merging are tracked in [`#508`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/508)).
+   Each entry carries the app's `main` entry as `program`, and the `run` entries include `args: ["--flavor", <flavor>]` when the target has a flavor. If `.vscode/launch.json` already exists, `flutter_dev ide` merges it as JSONC: only entries whose `name` starts with `flutter_dev` are updated or pruned when targets are removed, leaving user configurations, comments, and formatting byte-for-byte intact. If the file cannot be parsed as JSONC, `flutter_dev ide` prints those configurations and exits non-zero.
 
-2. Add these keys to `.vscode/settings.json` so VS Code does not overwrite `.dart_tool/package_config.json` on `pubspec.yaml` saves or watch `bazel-*` symlinks (automated `.vscode/settings.json` writing is tracked in [`#508`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/508)):
+2. `flutter_dev ide` creates or updates `.vscode/settings.json` non-destructively so VS Code does not overwrite `.dart_tool/package_config.json` on `pubspec.yaml` saves or watch `bazel-*` symlinks:
+
+   <!-- block: flutter-dev-vscode-settings -->
 
    ```json
    {
      "dart.runPubGetOnPubspecChanges": "never",
+     "dart.flutterSdkPath": "<flutter-sdk-root>",
      "files.watcherExclude": {
        "**/bazel-*/**": true
      },
@@ -102,9 +118,9 @@ Set up VS Code, Android Studio / IntelliJ IDEA, Neovim, Zed, and Xcode for a `ru
    }
    ```
 
-   Set `"dart.flutterSdkPath"` as well if your matching stock Flutter SDK is not on `PATH`. Do not create an empty `WORKSPACE` file just for an editor plugin if it disables the Dart extension's Dart Tooling Daemon (`MODULE.bazel` is sufficient for Bazel 9+).
+   Missing keys are added without modifying existing keys, comments, or values; if a key is already set, `flutter_dev ide` leaves it alone and prints the recommended settings. Malformed JSONC causes it to print the recommended settings and exit non-zero. Do not create an empty `WORKSPACE` file just for an editor plugin if it disables the Dart extension's Dart Tooling Daemon (`MODULE.bazel` is sufficient for Bazel 9+).
 
-3. Start debugging from **Run and Debug** with `flutter_dev run //:app` (or `flutter_dev attach //:app`). Save Dart files for hot reload, set breakpoints in `lib/`, and open DevTools from the debug toolbar.
+3. Start debugging from **Run and Debug** with `flutter_dev run //:app`, `flutter_dev run //:app (profile)`, or `flutter_dev attach //:app`. Save Dart files for hot reload, set breakpoints in `lib/`, and open DevTools from the debug toolbar.
 
 ## Android Studio and IntelliJ IDEA
 
@@ -114,7 +130,7 @@ Set up VS Code, Android Studio / IntelliJ IDEA, Neovim, Zed, and Xcode for a `ru
    bazel run @rules_flutter//tools/flutter_dev -- ide --bazel-target=//:app
    ```
 
-   In addition to `.dart_tool/package_config.json`, `.dart_tool/package_graph.json`, and generated `.dart` symlinks, `flutter_dev ide` writes `.run/flutter_dev_app.run.xml` (if absent) and an SDK shim at `.dart_tool/flutter_dev/sdk`:
+   In addition to `.dart_tool/package_config.json`, `.dart_tool/package_graph.json`, and generated `.dart` symlinks, `flutter_dev ide` writes one `.run/flutter_dev<target>.run.xml` per target (pruning stale `flutter_dev` configs for removed targets) and a shared SDK shim at `.dart_tool/flutter_dev/sdk`:
 
    <!-- block: flutter-dev-intellij-run -->
 
@@ -128,7 +144,7 @@ Set up VS Code, Android Studio / IntelliJ IDEA, Neovim, Zed, and Xcode for a `ru
    </component>
    ```
 
-2. Open **Settings -> Languages & Frameworks -> Flutter** (macOS: **Settings** / **Preferences**) and set **Flutter SDK path** to `<project>/.dart_tool/flutter_dev/sdk`. Its `bin/flutter` is a copy of `.dart_tool/flutter_dev/flutter_dev` (with a sibling config storing the real SDK root and `--bazel*` flags) while `bin/dart`, `bin/cache`, `bin/internal`, `packages`, `version`, and `.git` link to your matching stock Flutter SDK.
+2. Open **Settings -> Languages & Frameworks -> Flutter** (macOS: **Settings** / **Preferences**) and set **Flutter SDK path** to `<project>/.dart_tool/flutter_dev/sdk`. Its `bin/flutter` is a copy of `.dart_tool/flutter_dev/flutter_dev` (with a sibling config storing the real SDK root and only shared `--bazel*` flags, while each `.run/` file supplies its own `--bazel-target` and `--flavor` when set) while `bin/dart`, `bin/cache`, `bin/internal`, `packages`, `version`, and `.git` link to your matching stock Flutter SDK.
 
 3. Select `flutter_dev run //:app` from the run configurations menu to build with Bazel, debug with breakpoints, reload on save, and attach DevTools.
 

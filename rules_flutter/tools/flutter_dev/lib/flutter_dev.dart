@@ -11,6 +11,7 @@ import 'package:flutter_dev/src/desktop_launch.dart';
 import 'package:flutter_dev/src/entry.dart';
 import 'package:flutter_dev/src/ide.dart';
 import 'package:flutter_dev/src/ios_app.dart';
+import 'package:flutter_dev/src/jsonc.dart';
 import 'package:flutter_dev/src/kernel_seed.dart';
 import 'package:flutter_dev/src/options.dart';
 import 'package:flutter_dev/src/project_files.dart';
@@ -99,12 +100,31 @@ Future<int> _session(
   }
   final String workspace =
       environment['BUILD_WORKSPACE_DIRECTORY'] ?? _findWorkspace(projectDir);
-  final String? target = options.target;
-  if (target == null) {
+  if (options.command == 'ide') {
+    return await _ideSession(
+      options,
+      self,
+      projectDir,
+      workspace,
+      environment,
+      err,
+    );
+  }
+  if (options.allTargets) {
+    throw UsageException('--all is only supported with `flutter_dev ide`.');
+  }
+  if (options.targets.isEmpty) {
     throw UsageException(
       'name the app to build with --bazel-target=<label>, for example --bazel-target=//:app',
     );
   }
+  if (options.targets.length > 1) {
+    throw UsageException(
+      'flutter_dev ${options.command} takes one --bazel-target, got: ${options.targets.join(', ')}. '
+      'Use `flutter_dev ide` for multiple targets.',
+    );
+  }
+  final String target = options.targets.single;
   // Fail immediately before invoking Bazel if no stock Flutter candidate exists anywhere.
   if (!hasAnyStockFlutterCandidate(
     flag: options.flutter,
@@ -219,26 +239,6 @@ Future<int> _session(
       );
     }
   }
-  final ({List<GeneratedSource> sources, Set<String> stockGenerators})
-  generated = generatedSources(out, target);
-  final bool ownL10n = File('$projectDir/l10n.yaml').existsSync();
-  final Set<String> skip = ownL10n
-      ? generated.stockGenerators
-      : const <String>{};
-  final List<String> generators = <String>{
-    for (final s in generated.sources)
-      if (s.isExternal || !skip.contains(s.generator)) s.generator,
-  }.toList()..sort();
-  var top = out;
-  if (generators.isNotEmpty &&
-      (!buildWithDefault || !generators.every(known.contains))) {
-    top = await bazel.build(
-      generators,
-      groups: const <String>[],
-      withDefault: true,
-    );
-  }
-  state.generators[target] = generators;
   final tool = StockTool.find(
     flag: options.flutter,
     self: self,
@@ -255,88 +255,23 @@ Future<int> _session(
     '(${tool.source.label}: ${tool.root})',
   );
 
-  // 2. The files the stock tool and the IDE read: the app's packages, its `pub_packages`
-  // (packages named in pubspec dependencies even when unimported in Dart), and its dev
-  // dependencies, which no application depends on, as `pub get` lists them.
-  var bazelConfig = jsonDecode(
-    File(app.packageConfig).readAsStringSync(),
-  ) as Map<String, Object?>;
-  bazelConfig = withPackages(
-    bazelConfig,
-    pubPackageEntries(app.pubPackagesFile),
-  );
-  final List<String> devDependencies = pubspecDevDependencies(
-    File('$projectDir/pubspec.yaml').readAsStringSync(),
-  );
-  bazelConfig = withPackages(
-    bazelConfig,
-    await _devPackages(bazel, state, target, bazelConfig, devDependencies, out),
-  );
-  String targetOf(GeneratedSource s) => top.absolute(
-    top
-        .files(s.generator, 'default')
-        .firstWhere(
-          (String f) => workspacePath(f) == s.path,
-          orElse: () => s.output,
-        ),
-  );
-  final Map<String, String> packageRoots = linkExternalPackages(
+  final ({Map<String, Object?> bazelConfig, Map<String, Object?> stockConfig})
+  projectFiles = await _writeProjectFiles(
+    bazel: bazel,
+    state: state,
+    apps: <AppInfo>[app],
+    targets: <String>[target],
+    out: out,
     projectDir: projectDir,
-    outputBase: out.outputBase,
-    bazelConfig: bazelConfig,
-    sources: generated.sources,
-    targetOf: targetOf,
-    state: state,
-  );
-  final Map<String, String> pathRoots = resolvePathPackageRoots(
     workspace: workspace,
-    outputBase: out.outputBase,
-    bazelConfig: bazelConfig,
-    pathPackages: app.pathPackages,
-    excluded: packageRoots.keys.toSet(),
+    tool: tool,
+    err: err,
+    topOutputs: out,
+    allKnown: known.toSet(),
+    buildWithDefault: buildWithDefault,
   );
-  final Map<String, Object?> config = idePackageConfig(
-    bazelConfig,
-    workspace: workspace,
-    outputBase: out.outputBase,
-    flutterRoot: tool.root,
-    packageRoots: <String, String>{...pathRoots, ...packageRoots},
-  );
-  final String? package = app.package;
-  if (package == null) {
-    throw UsageException('${app.label} has no package_name.');
-  }
-  writeIfChanged(
-    '$projectDir/.dart_tool/package_config.json',
-    const JsonEncoder.withIndent('  ').convert(config),
-  );
-  writeIfChanged(
-    '$projectDir/.dart_tool/package_graph.json',
-    const JsonEncoder.withIndent('  ').convert(
-      packageGraph(config, package, devDependencies: devDependencies),
-    ),
-  );
-  linkGeneratedSources(
-    workspace: workspace,
-    sources: generated.sources,
-    targetOf: targetOf,
-    skip: skip,
-    state: state,
-  );
-  state.save();
-  if (generators.isNotEmpty) {
-    stderr.writeln(
-      'flutter_dev: generated sources are linked from Bazel. After editing an input of '
-      '${generators.join(' ')}, run `${bazel.executable} build ${bazel.mode == Mode.debug ? '-c dbg ' : ''}'
-      '${generators.join(' ')}`, then hot reload.',
-    );
-  }
-  if (ownL10n && generated.stockGenerators.isNotEmpty) {
-    stderr.writeln(
-      'flutter_dev: this project has l10n.yaml, so the stock tool runs gen-l10n itself, '
-      'at start and before each reload, into the source tree.',
-    );
-  }
+  final Map<String, Object?> bazelConfig = projectFiles.bazelConfig;
+  final Map<String, Object?> config = projectFiles.stockConfig;
 
   // The file the app starts from, for the stock tool's `--target`: it compiles `lib/main.dart`
   // otherwise, at its first compile on the web and at every hot restart elsewhere.
@@ -347,10 +282,6 @@ Future<int> _session(
     projectDir: projectDir,
     given: targetOption(options.commandArgs),
   );
-
-  if (options.command == 'ide') {
-    return _ide(options, self, projectDir, target, tool, entry);
-  }
 
   // 3. Hand over: with the app's own defines, the stock compiler starting from the kernel Bazel
   // built when it can.
@@ -651,43 +582,405 @@ bool _onDisk(Map<String, Object?> entry, BuildOutputs out) {
   ).existsSync();
 }
 
+Future<int> _ideSession(
+  Options options,
+  String self,
+  String projectDir,
+  String workspace,
+  Map<String, String> environment,
+  StringSink err,
+) async {
+  if (options.allTargets && options.targets.isNotEmpty) {
+    throw UsageException('pass either --bazel-target or --all, not both.');
+  }
+  if (!options.allTargets && options.targets.isEmpty) {
+    throw UsageException(
+      'name one or more targets with --bazel-target=<label>, or pass --all.',
+    );
+  }
+  if (!hasAnyStockFlutterCandidate(
+    flag: options.flutter,
+    self: self,
+    environment: environment,
+  )) {
+    throw UsageException(
+      'cannot find the stock `flutter` tool. Fetch the pinned SDK with:\n'
+      '  $fetchFlutterCommand\n'
+      'Or install Flutter, put it on PATH, set FLUTTER_ROOT, or pass --bazel-flutter=<path>.',
+    );
+  }
+  final bazel = Bazel(
+    executable: options.bazel ?? environment['BAZEL'] ?? 'bazel',
+    workspace: workspace,
+    mode: options.mode,
+    extraArgs: options.bazelArgs,
+    terminal: !options.machine && stderr.hasTerminal,
+    environment: environment,
+    scratch: '$projectDir/$toolDir',
+  );
+  final List<String> targets;
+  if (options.allTargets) {
+    final String scope = _queryScope(workspace, projectDir);
+    targets = await bazel.appTargets(scope, log: err.writeln);
+    if (targets.isEmpty) {
+      throw UsageException(
+        'no Flutter app targets found under $scope; pass --bazel-target=<label>.',
+      );
+    }
+  } else {
+    targets = options.targets;
+  }
+  final state = State.load(projectDir);
+  final List<String> known = <String>{
+    for (final String t in targets) ...?state.generators[t],
+  }.toList()..sort();
+  final BuildOutputs out = await bazel.build(
+    <String>[...targets, ...known],
+    groups: const <String>[stockDevGroup, generatedGroup],
+    withDefault: false,
+  );
+  final apps = <AppInfo>[for (final String t in targets) AppInfo.from(out, t)];
+  final String? wantedVersion = apps
+      .map((AppInfo a) => a.flutterVersion)
+      .firstWhere((String? v) => v != null, orElse: () => null);
+  final tool = StockTool.find(
+    flag: options.flutter,
+    self: self,
+    environment: environment,
+    wantedVersion: wantedVersion,
+    allowMismatch: options.allowVersionMismatch,
+  );
+  for (final app in apps) {
+    tool.checkVersion(
+      app.flutterVersion,
+      allowMismatch: options.allowVersionMismatch,
+    );
+  }
+  err.writeln(
+    'flutter_dev: using Flutter ${tool.version ?? 'unknown'} '
+    '(${tool.source.label}: ${tool.root})',
+  );
+  await _writeProjectFiles(
+    bazel: bazel,
+    state: state,
+    apps: apps,
+    targets: targets,
+    out: out,
+    projectDir: projectDir,
+    workspace: workspace,
+    tool: tool,
+    err: err,
+    topOutputs: out,
+    allKnown: known.toSet(),
+    buildWithDefault: false,
+  );
+  final specs = <IdeLaunchTarget>[];
+  for (var i = 0; i < targets.length; i++) {
+    final String t = targets[i];
+    final AppInfo app = apps[i];
+    final String? entry = entryPoint(
+      main: app.main,
+      label: app.label,
+      workspace: workspace,
+      projectDir: projectDir,
+      given: null,
+    );
+    final Map<String, String>? appEnv = _environment(app);
+    final String? flavor = appEnv == null ? null : appFlavorOf(appEnv);
+    specs.add(
+      IdeLaunchTarget(
+        target: t,
+        program: entry ?? 'lib/main.dart',
+        flags: options.ownFlagsFor(t),
+        flavor: flavor,
+      ),
+    );
+  }
+  return _ide(options, self, projectDir, specs, tool, state, err);
+}
+
+Future<({Map<String, Object?> bazelConfig, Map<String, Object?> stockConfig})>
+_writeProjectFiles({
+  required Bazel bazel,
+  required State state,
+  required List<AppInfo> apps,
+  required List<String> targets,
+  required BuildOutputs out,
+  required String projectDir,
+  required String workspace,
+  required StockTool tool,
+  required StringSink err,
+  BuildOutputs? topOutputs,
+  Set<String>? allKnown,
+  bool buildWithDefault = true,
+}) async {
+  final allSources = <GeneratedSource>[];
+  final seenSourcePaths = <String>{};
+  final allStockGenerators = <String>{};
+  final mergedPathPackages = <String, String>{};
+  var mergedConfig = jsonDecode(
+    File(apps.first.packageConfig).readAsStringSync(),
+  ) as Map<String, Object?>;
+
+  for (var i = 0; i < targets.length; i++) {
+    final String t = targets[i];
+    final AppInfo app = apps[i];
+    if (i > 0) {
+      final extraConfig = jsonDecode(
+        File(app.packageConfig).readAsStringSync(),
+      ) as Map<String, Object?>;
+      mergedConfig = withPackages(
+        mergedConfig,
+        <Map<String, Object?>>[
+          for (final p in (extraConfig['packages']! as List<Object?>))
+            (p! as Map<String, Object?>),
+        ],
+      );
+    }
+    mergedConfig = withPackages(
+      mergedConfig,
+      pubPackageEntries(app.pubPackagesFile),
+    );
+    for (final MapEntry<String, String> e in app.pathPackages.entries) {
+      mergedPathPackages.putIfAbsent(e.key, () => e.value);
+    }
+    final ({List<GeneratedSource> sources, Set<String> stockGenerators})
+    generated = generatedSources(out, t);
+    allStockGenerators.addAll(generated.stockGenerators);
+    for (final GeneratedSource s in generated.sources) {
+      if (seenSourcePaths.add(s.path)) allSources.add(s);
+    }
+  }
+
+  final List<String> devDependencies = pubspecDevDependencies(
+    File('$projectDir/pubspec.yaml').readAsStringSync(),
+  );
+  mergedConfig = withPackages(
+    mergedConfig,
+    await _devPackages(
+      bazel,
+      state,
+      targets.first,
+      mergedConfig,
+      devDependencies,
+      out,
+    ),
+  );
+
+  final bool ownL10n = File('$projectDir/l10n.yaml').existsSync();
+  final skip = ownL10n ? allStockGenerators : const <String>{};
+  for (var i = 0; i < targets.length; i++) {
+    final ({List<GeneratedSource> sources, Set<String> stockGenerators}) g =
+        generatedSources(out, targets[i]);
+    state.generators[targets[i]] = <String>{
+      for (final s in g.sources)
+        if (s.isExternal || !skip.contains(s.generator)) s.generator,
+    }.toList()..sort();
+  }
+  final List<String> generators = <String>{
+    for (final s in allSources)
+      if (s.isExternal || !skip.contains(s.generator)) s.generator,
+  }.toList()..sort();
+  final Set<String> knownSet = allKnown ?? const <String>{};
+  BuildOutputs top = topOutputs ?? out;
+  if (generators.isNotEmpty &&
+      (!buildWithDefault || !generators.every(knownSet.contains))) {
+    top = await bazel.build(
+      generators,
+      groups: const <String>[],
+      withDefault: true,
+    );
+  }
+  String targetOf(GeneratedSource s) => top.absolute(
+    top
+        .files(s.generator, 'default')
+        .firstWhere(
+          (String f) => workspacePath(f) == s.path,
+          orElse: () => s.output,
+        ),
+  );
+  final Map<String, String> packageRoots = linkExternalPackages(
+    projectDir: projectDir,
+    outputBase: out.outputBase,
+    bazelConfig: mergedConfig,
+    sources: allSources,
+    targetOf: targetOf,
+    state: state,
+  );
+  final Map<String, String> pathRoots = resolvePathPackageRoots(
+    workspace: workspace,
+    outputBase: out.outputBase,
+    bazelConfig: mergedConfig,
+    pathPackages: mergedPathPackages,
+    excluded: packageRoots.keys.toSet(),
+  );
+  final Map<String, Object?> config = idePackageConfig(
+    mergedConfig,
+    workspace: workspace,
+    outputBase: out.outputBase,
+    flutterRoot: tool.root,
+    packageRoots: <String, String>{...pathRoots, ...packageRoots},
+  );
+  final String? package = apps
+      .map((AppInfo a) => a.package)
+      .firstWhere((String? p) => p != null, orElse: () => null);
+  if (package == null) {
+    throw UsageException('${apps.first.label} has no package_name.');
+  }
+  writeIfChanged(
+    '$projectDir/.dart_tool/package_config.json',
+    const JsonEncoder.withIndent('  ').convert(config),
+  );
+  writeIfChanged(
+    '$projectDir/.dart_tool/package_graph.json',
+    const JsonEncoder.withIndent('  ').convert(
+      packageGraph(config, package, devDependencies: devDependencies),
+    ),
+  );
+  linkGeneratedSources(
+    workspace: workspace,
+    sources: allSources,
+    targetOf: targetOf,
+    skip: skip,
+    state: state,
+  );
+  state.save();
+  if (generators.isNotEmpty) {
+    stderr.writeln(
+      'flutter_dev: generated sources are linked from Bazel. After editing an input of '
+      '${generators.join(' ')}, run `${bazel.executable} build ${bazel.mode == Mode.debug ? '-c dbg ' : ''}'
+      '${generators.join(' ')}`, then hot reload.',
+    );
+  }
+  if (ownL10n && allStockGenerators.isNotEmpty) {
+    stderr.writeln(
+      'flutter_dev: this project has l10n.yaml, so the stock tool runs gen-l10n itself, '
+      'at start and before each reload, into the source tree.',
+    );
+  }
+  return (bazelConfig: mergedConfig, stockConfig: config);
+}
+
 int _ide(
   Options options,
   String self,
   String projectDir,
-  String target,
+  List<IdeLaunchTarget> specs,
   StockTool tool,
-  String? entry,
+  State state,
+  StringSink err,
 ) {
   final String installed = installTool(projectDir, self);
-  final List<String> flags = options.ownFlags;
-  final String program = entry ?? 'lib/main.dart';
-  final String launch = const JsonEncoder.withIndent('  ').convert(
-    vscodeLaunch(target: target, flags: flags, program: program),
+
+  // 1. `.vscode/settings.json` (printed first, merged non-destructively).
+  final Map<String, Object?> recommended = vscodeRecommendedSettings(tool.root);
+  final String recommendedText = const JsonEncoder.withIndent('  ')
+      .convert(recommended);
+  final settingsFile = File('$projectDir/.vscode/settings.json');
+  final String? existingSettings = settingsFile.existsSync()
+      ? settingsFile.readAsStringSync()
+      : null;
+  final SettingsMergeResult settingsResult = mergeVscodeSettingsJson(
+    existingSettings,
+    recommended,
   );
-  if (writeNew('$projectDir/.vscode/launch.json', '$launch\n')) {
-    stderr.writeln('flutter_dev: wrote .vscode/launch.json');
-  } else {
-    stderr.writeln(
-      'flutter_dev: .vscode/launch.json exists; add these configurations to it:',
+  if (!settingsResult.valid) {
+    stdout.writeln(recommendedText);
+    throw UsageException(
+      'cannot parse ${settingsFile.path} as JSONC; add the settings printed above manually.',
     );
-    stdout.writeln(launch);
   }
-  final String name = target.replaceAll(RegExp('[^A-Za-z0-9_.-]+'), '_');
-  final runConfig = '.run/flutter_dev$name.run.xml';
-  if (writeNew(
-    '$projectDir/$runConfig',
-    intellijRunConfiguration(target: target, flags: flags, program: program),
-  )) {
-    stderr.writeln('flutter_dev: wrote $runConfig');
+  if (settingsResult.changed) {
+    writeIfChanged(settingsFile.path, settingsResult.content);
+    err.writeln(
+      existingSettings == null
+          ? 'flutter_dev: wrote .vscode/settings.json'
+          : 'flutter_dev: updated .vscode/settings.json '
+                '(added ${settingsResult.addedKeys.join(', ')})',
+    );
   }
+  if (settingsResult.keptKeys.isNotEmpty) {
+    err.writeln(
+      'flutter_dev: .vscode/settings.json already sets '
+      '${settingsResult.keptKeys.join(', ')}; kept existing values:',
+    );
+    stdout.writeln(recommendedText);
+  }
+
+  // 2. `.vscode/launch.json` (byte-preserving merge of `flutter_dev*` configs).
+  final desiredConfigs = <Map<String, Object?>>[
+    for (final s in specs) ...vscodeLaunchConfigsForTarget(s),
+  ];
+  final launchFile = File('$projectDir/.vscode/launch.json');
+  final String? existingLaunch = launchFile.existsSync()
+      ? launchFile.readAsStringSync()
+      : null;
+  final LaunchMergeResult launchResult = mergeVscodeLaunchJson(
+    existingLaunch,
+    desiredConfigs,
+  );
+  if (!launchResult.valid) {
+    stdout.writeln(
+      const JsonEncoder.withIndent('  ').convert(vscodeLaunch(specs)),
+    );
+    throw UsageException(
+      'cannot parse ${launchFile.path} as JSONC; add the configurations printed above manually.',
+    );
+  }
+  if (launchResult.changed) {
+    writeIfChanged(launchFile.path, launchResult.content);
+    err.writeln(
+      'flutter_dev: ${existingLaunch == null ? 'wrote' : 'updated'} '
+      '.vscode/launch.json (${desiredConfigs.length} configurations)',
+    );
+  }
+
+  // 3. IntelliJ `.run/*.run.xml` (one per target) + shared SDK shim.
+  final desiredRunConfigs = <String, String>{};
+  for (final s in specs) {
+    String relPath = intellijRunConfigPath(s.target);
+    if (desiredRunConfigs.containsKey(relPath)) {
+      var n = 2;
+      final String base = relPath.substring(
+        0,
+        relPath.length - '.run.xml'.length,
+      );
+      while (desiredRunConfigs.containsKey('${base}_$n.run.xml')) {
+        n++;
+      }
+      relPath = '${base}_$n.run.xml';
+    }
+    desiredRunConfigs[relPath] = intellijRunConfiguration(
+      target: s.target,
+      program: s.program,
+      flavor: s.flavor,
+    );
+  }
+  for (final String prev in state.ideRunConfigs) {
+    if (!desiredRunConfigs.containsKey(prev) &&
+        prev.startsWith('.run/flutter_dev') &&
+        prev.endsWith('.run.xml') &&
+        !prev.substring('.run/'.length).contains('/') &&
+        !prev.contains('..')) {
+      final stale = File('$projectDir/$prev');
+      if (stale.existsSync()) stale.deleteSync();
+    }
+  }
+  for (final MapEntry<String, String> e in desiredRunConfigs.entries) {
+    if (writeIfChanged('$projectDir/${e.key}', e.value)) {
+      err.writeln('flutter_dev: wrote ${e.key}');
+    }
+  }
+  state.ideRunConfigs = desiredRunConfigs.keys.toList()..sort();
+  state.save();
+
   final String shim = writeSdkShim(
     projectDir: projectDir,
     tool: installed,
     flutterRoot: tool.root,
-    flags: flags,
+    sharedFlags: options.sharedFlags,
   );
-  stderr.writeln(
+  err.writeln(
     'flutter_dev: IntelliJ and Android Studio: set the Flutter SDK path of this project to $shim; '
     'its bin/flutter is flutter_dev, everything else is ${tool.root}.',
   );

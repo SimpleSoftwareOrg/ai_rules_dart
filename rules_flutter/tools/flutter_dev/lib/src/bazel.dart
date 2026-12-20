@@ -162,11 +162,40 @@ class Bazel {
   /// Returns `flutter_web_bundle` targets under [scope] via `bazel query`, or an empty list if
   /// the query fails or finds none.
   Future<List<String>> webBundleTargets(String scope) async {
+    final List<({String kind, String label})> rows = await _queryLabelKind(
+      'kind("^flutter_web_bundle ", $scope)',
+    );
+    return <String>[for (final r in rows) r.label];
+  }
+
+  /// Queries [scope] for launchable Flutter app targets, falling back to `flutter_application`
+  /// when no platform app wrapper exists, and filters out internal Android helper APKs and targets
+  /// incompatible with [operatingSystem].
+  Future<List<String>> appTargets(
+    String scope, {
+    String? operatingSystem,
+    void Function(String)? log,
+  }) async {
+    final String os = operatingSystem ?? Platform.operatingSystem;
+    List<({String kind, String label})> rows = await _queryLabelKind(
+      appTargetsQuery(scope),
+    );
+    if (rows.isEmpty) {
+      rows = await _queryLabelKind(
+        flutterApplicationTargetsQuery(scope),
+      );
+    }
+    return filterQueriedAppTargets(rows, operatingSystem: os, log: log);
+  }
+
+  Future<List<({String kind, String label})>> _queryLabelKind(
+    String expr,
+  ) async {
     final args = <String>[
       'query',
       '--keep_going',
-      'kind("^flutter_web_bundle ", $scope)',
-      '--output=label',
+      expr,
+      '--output=label_kind',
     ];
     try {
       final ProcessResult result = await Process.run(
@@ -176,17 +205,87 @@ class Bazel {
         environment: environment,
         includeParentEnvironment: false,
       );
-      return <String>[
-        for (final String line in const LineSplitter().convert(
-          result.stdout as String,
-        ))
-          if (line.trim().startsWith('//') || line.trim().startsWith('@'))
-            normalizeLabel(line.trim()),
-      ];
+      final out = <({String kind, String label})>[];
+      for (final String raw in const LineSplitter().convert(
+        result.stdout as String,
+      )) {
+        final String line = raw.trim();
+        final List<String> parts = line.split(RegExp(r'\s+'));
+        if (parts.length >= 3 && parts[1] == 'rule') {
+          final String label = parts.last;
+          if (label.startsWith('//') || label.startsWith('@')) {
+            out.add((kind: parts.first, label: normalizeLabel(label)));
+          }
+        } else if (line.startsWith('//') || line.startsWith('@')) {
+          out.add((kind: '', label: normalizeLabel(line)));
+        }
+      }
+      return out;
     } on ProcessException {
-      return const <String>[];
+      return const <({String kind, String label})>[];
     }
   }
+}
+
+/// Bazel query selecting launchable platform app targets under [scope], excluding `manual`.
+String appTargetsQuery(String scope) =>
+    'kind("^(rdf_apk|ios_application|macos_application|'
+    'flutter_linux_bundle_rule|flutter_windows_bundle_rule|'
+    'flutter_web_bundle) ", $scope) '
+    'except attr("tags", "\\bmanual\\b", $scope)';
+
+/// Fallback Bazel query selecting `flutter_application` targets under [scope], excluding `manual`.
+String flutterApplicationTargetsQuery(String scope) =>
+    'kind("^_?flutter_application(_rule)? ", $scope) '
+    'except attr("tags", "\\bmanual\\b", $scope)';
+
+/// Filters queried `(kind, label)` targets for `flutter_dev ide --all`.
+List<String> filterQueriedAppTargets(
+  List<({String kind, String label})> rows, {
+  required String operatingSystem,
+  void Function(String)? log,
+}) {
+  final rawLabels = <String>{for (final r in rows) r.label};
+  const abiSuffixes = <String>[
+    '_arm64_v8a',
+    '_armeabi_v7a',
+    '_x86_64',
+    '_x86',
+    '_arm64-v8a',
+    '_armeabi-v7a',
+  ];
+  final selected = <String>[];
+  for (final r in rows) {
+    final String kind = r.kind;
+    final String label = r.label;
+    if (kind == 'rdf_apk') {
+      if (label.endsWith('_seed') ||
+          label.endsWith('_base') ||
+          label.contains('_split_')) {
+        continue;
+      }
+      final bool isAbiSplit = abiSuffixes.any(
+        (String s) =>
+            label.endsWith(s) &&
+            rawLabels.contains(label.substring(0, label.length - s.length)),
+      );
+      if (isAbiSplit) continue;
+    }
+    String? requiredOs;
+    if (kind == 'ios_application' || kind == 'macos_application') {
+      requiredOs = 'macos';
+    } else if (kind == 'flutter_linux_bundle_rule') {
+      requiredOs = 'linux';
+    } else if (kind == 'flutter_windows_bundle_rule') {
+      requiredOs = 'windows';
+    }
+    if (requiredOs != null && operatingSystem != requiredOs) {
+      log?.call('flutter_dev: skipping $label ($kind requires $requiredOs)');
+      continue;
+    }
+    if (!selected.contains(label)) selected.add(label);
+  }
+  return selected;
 }
 
 /// A failed `bazel build`.
