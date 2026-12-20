@@ -110,6 +110,19 @@ flutter_plugin(
     tags = ["manual"],
 )
 
+flutter_plugin(
+    name = "excl_linux_plugin",
+    package_name = "excl_linux_pkg",
+    srcs = ["lib/bad_linux.dart"],
+    linux_libs = select({
+        "@platforms//os:linux": [":bad_linux_lib"],
+        "//flutter/private/settings:plugins_from_model_on": [],
+        "//conditions:default": [],
+    }),
+    plugin_platforms_json = '{"linux": {"pluginClass": "ExclLinuxPlugin"}}',
+    tags = ["manual"],
+)
+
 cc_binary(
     name = "sysroot_probe_bin",
     srcs = [

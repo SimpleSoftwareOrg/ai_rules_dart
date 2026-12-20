@@ -45,7 +45,7 @@ flutter_ios_registrant = rule(
             providers = [FlutterApplicationInfo],
         ),
         "exclude_plugins": attr.string_list(
-            doc = """Plugin module names to leave out of the registrant.
+            doc = """Implementing package names to leave out of the registrant.
 
 No import and no registration call is emitted for a named plugin, in
 either language. A name that is not a native iOS plugin of the

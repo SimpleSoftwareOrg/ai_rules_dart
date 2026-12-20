@@ -75,3 +75,17 @@ flutter_plugin(
         "//conditions:default": [],
     }),
 )
+
+flutter_plugin(
+    name = "excl_win_plugin",
+    package_name = "excl_win_pkg",
+    srcs = ["lib/bad_win.dart"],
+    platforms = ["windows"],
+    plugin_platforms_json = '{"windows": {"pluginClass": "ExclWinPlugin"}}',
+    tags = ["manual"],
+    windows_libs = select({
+        "@platforms//os:windows": [":bad_win_lib"],
+        "//flutter/private/settings:plugins_from_model_on": [],
+        "//conditions:default": [],
+    }),
+)

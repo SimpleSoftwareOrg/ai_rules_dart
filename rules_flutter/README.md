@@ -835,6 +835,7 @@ flutter_macos_app(
 | `runner_resources` | The Runner files Xcode copies besides code and the catalog. Default: discover translated texts, `PrivacyInfo.xcprivacy` and `GoogleService-Info.plist` in `macos/Runner`. A list takes exactly those files; `[]` takes none. See [Runner files](#runner-files). |
 | `runner_deps` | `swift_library` targets linked into the runner. See [App Intents](#app-intents). |
 | `runner_provided_plugins` | Pub package names of plugins whose native code the runner provides itself, in `runner_deps`. Their Apple plugin libraries from the pub hub are neither built nor linked; the registrant still registers them. See [Plugins the runner provides](#plugins-the-runner-provides). |
+| `exclude_plugins` | Implementing package names to leave out of the app: their native macOS libraries are neither compiled, nor linked, nor registered. See [iOS plugin registrant](#ios-plugin-registrant). |
 
 The output is a `.zip` holding the `.app` bundle, which contains `FlutterMacOS.framework`, `App.framework`, and `flutter_assets/` (see [Outputs](#outputs)). To run the app directly on a Mac, pass CLI flags with `bazel run //:my_app -- --some-app-argument` (the rule's `args` attribute works automatically; for hot reload, use `flutter_dev` in [The dev loop](#the-dev-loop)). For Developer ID signing with the Hardened Runtime for distribution outside the Mac App Store, see [Releasing a macOS app](docs/macos-release.md).
 
@@ -1010,7 +1011,7 @@ flutter_ios_app(
 | `runner_resources` | The Runner files Xcode copies besides code and the catalog. Default: discover translated texts, `PrivacyInfo.xcprivacy` and `GoogleService-Info.plist` in `ios/Runner`. A list takes exactly those files; `[]` takes none. See [Runner files](#runner-files). |
 | `runner_deps` | `swift_library` targets linked into the runner. See [App Intents](#app-intents). |
 | `runner_provided_plugins` | Pub package names of plugins whose native code the runner provides itself, from its own CocoaPods for example. Their Apple plugin libraries from the pub hub are neither built nor linked; the registrant still registers them. See [Plugins the runner provides](#plugins-the-runner-provides). |
-| `exclude_plugins` | Implementing package names left out of the app: their native libraries are neither compiled, nor linked, nor registered. iOS only: the Android, Linux, macOS and Windows registrants take no such attribute and always register every collected native plugin. See [iOS plugin registrant](#ios-plugin-registrant). |
+| `exclude_plugins` | Implementing package names left out of the app: their native libraries are neither compiled, nor linked, nor registered. Also supported on `flutter_macos_app`, `flutter_linux_app`, and `flutter_windows_app`; Android always registers every collected native plugin. See [iOS plugin registrant](#ios-plugin-registrant). |
 | `generated_registrant` | Whether the macro generates the Swift plugin registrant and wires it into the app. Defaults to `True`. `False` defines no registrant target and leaves the app's own registrant, listed in `additional_deps`, to register the plugins. See [iOS plugin registrant](#ios-plugin-registrant). |
 | `swift_copts` | Extra flags for the runner's `swift_library`, appended after the flags the macro sets itself. See [iOS plugin registrant](#ios-plugin-registrant). |
 | `additional_deps` | Labels appended to the final bundle's `deps`, after the runner, `App.framework` and the native frameworks, so a library that implements the app's own registrant is linked into the app. Not added to the runner; `runner_deps` does that. See [iOS plugin registrant](#ios-plugin-registrant). |
@@ -1305,7 +1306,7 @@ objc_library(
 )
 ```
 
-`exclude_plugins` omits the named implementing packages (`url_launcher_ios`) from the app: their native libraries are neither compiled, nor linked, nor registered (no import and no registration call, in either language). Contrast with `runner_provided_plugins`, which skips compiling and linking the pub library while keeping registration. `exclude_plugins` is iOS-only: the other platforms' registrants always register every collected native plugin, so an Android or desktop build cannot drop one. A name that is not a native iOS plugin of the application is an error listing the valid names, so a typo fails the build instead of silently shipping an unregistered plugin:
+`exclude_plugins` omits the named implementing packages (`url_launcher_ios`, `url_launcher_macos`, `url_launcher_linux`, `url_launcher_windows`) from `flutter_ios_app`, `flutter_macos_app`, `flutter_linux_app`, and `flutter_windows_app`: their native platform libraries are neither compiled, nor linked, nor registered (no import/include and no registration call). Contrast with `runner_provided_plugins`, which skips compiling and linking the pub library while keeping registration. Android's registrant always registers every collected native plugin. Because the Dart library stays in the app, calling the excluded plugin at runtime throws `MissingPluginException` unless guarded by platform/config checks in Dart; `native_deps` and Dart build-hook libraries are also unaffected and stay in the bundle. A name that is not a native plugin of the target platform is an error listing the valid implementing package names, so a typo fails the build instead of silently shipping an unregistered plugin:
 
 ```starlark
 flutter_ios_app(
@@ -1717,6 +1718,7 @@ flutter_linux_app(
 | `gtk_app_id` | GTK application id. Defaults to `"com.example.flutter"`. A `linux/runner/` from `flutter create` gets it as `APPLICATION_ID`. |
 | `window_title` | Window title. Defaults to `app_name`, then the target name. A `linux/runner/` from `flutter create` sets its own title and ignores this. |
 | `generated_registrant` | Generate the plugin registrant from the plugins of `application`, as `flutter pub get` writes it. Defaults to `True`: a checked-in `linux/flutter/generated_plugin_registrant.{cc,h}` is not used. `False` compiles the checked-in pair, which must register every native plugin, or the build fails. See [Windows and Linux known limits](#windows-and-linux-known-limits). |
+| `exclude_plugins` | Implementing package names to leave out of the app: their native Linux libraries are neither compiled, nor linked, nor registered. Conflicts with `generated_registrant = False`. |
 
 The output directory is `bazel-bin/<package>/<name>/<app_name>/`, here `my_app_linux/my_app_linux/`. The directory named after the target lets several flavours in one package share an `app_name`.
 
@@ -1833,6 +1835,7 @@ flutter_windows_app(
 | `application` | A `flutter_application` target. Required. |
 | `app_name` | Binary name. Defaults to the target name. |
 | `generated_registrant` | Generate the plugin registrant from the plugins of `application`, as `flutter pub get` writes it. Defaults to `True`: a checked-in `windows/flutter/generated_plugin_registrant.{cc,h}` is not used. `False` compiles the checked-in pair, which must register every native plugin, or the build fails. See [Windows and Linux known limits](#windows-and-linux-known-limits). |
+| `exclude_plugins` | Implementing package names to leave out of the app: their native Windows libraries are neither compiled, nor linked, nor registered. Conflicts with `generated_registrant = False`. |
 
 The output directory is `bazel-bin/<package>/<name>/<app_name>/`, here `my_app_windows/my_app_windows/`. The directory named after the target lets several flavours in one package share an `app_name`.
 

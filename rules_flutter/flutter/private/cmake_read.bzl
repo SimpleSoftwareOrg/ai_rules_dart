@@ -393,15 +393,17 @@ def _unsupported_msg(plugin, cmake_path, line, reason, snippet, platform = "wind
         return (
             'Flutter plugin "%s": %s:%d uses %s (%s), which rules_flutter cannot ' +
             "statically resolve from CMake. Map pkg-config dependencies with " +
-            "`flutter.linux_pkg_config(modules = {...})` or replace the " +
-            "plugin's BUILD file with an overlay (`flutter.plugin_overlays`)."
-        ) % (plugin, cmake_path, line, reason, snippet)
+            "`flutter.linux_pkg_config(modules = {...})`, replace the " +
+            "plugin's BUILD file with an overlay (`flutter.plugin_overlays`), " +
+            'or omit the plugin with `flutter_linux_app(exclude_plugins = ["%s"])`.'
+        ) % (plugin, cmake_path, line, reason, snippet, plugin)
     return (
         'Flutter plugin "%s": %s:%d uses %s (%s), which rules_flutter cannot ' +
         "statically resolve from CMake. Override link libraries with " +
-        '`flutter.pub(windows_plugin_link_libs = {"%s": [...]})` or replace ' +
-        "the plugin's BUILD file with an overlay (`flutter.plugin_overlays`)."
-    ) % (plugin, cmake_path, line, reason, snippet, plugin)
+        '`flutter.pub(windows_plugin_link_libs = {"%s": [...]})`, replace ' +
+        "the plugin's BUILD file with an overlay (`flutter.plugin_overlays`), " +
+        'or omit the plugin with `flutter_windows_app(exclude_plugins = ["%s"])`.'
+    ) % (plugin, cmake_path, line, reason, snippet, plugin, plugin)
 
 def _state_unsupported(state, line, reason, snippet):
     state.unsupported.append(_unsupported_msg(

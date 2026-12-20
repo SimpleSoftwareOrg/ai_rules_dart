@@ -58,6 +58,7 @@ Cross-compilation (debug only): build from macOS/Linux for Windows with:
     bazel build //target -c dbg --platforms=@rules_flutter//flutter/platforms:windows_x64
 """
 
+load("//flutter/private:desktop_beta.bzl", "desktop_analysis_error")
 load("//flutter/private:flutter_windows_application.bzl", _flutter_windows_bundle_rule = "flutter_windows_bundle_rule", _flutter_windows_runner_lib = "flutter_windows_runner_lib")
 load("//flutter/private:flutter_windows_engine_rule.bzl", _flutter_windows_engine_rule = "flutter_windows_engine_rule")
 load("//flutter/private:flutter_windows_plugin_library.bzl", _flutter_windows_plugin_library = "flutter_windows_plugin_library")
@@ -79,7 +80,7 @@ flutter_windows_registrant_gen = _flutter_windows_registrant
 flutter_windows_plugin_library = _flutter_windows_plugin_library
 
 # rule_test_coverage: no-actions
-def flutter_windows_runner_lib_gen(name, engine, registrant, application = None, srcs = [], hdrs = [], **kwargs):
+def flutter_windows_runner_lib_gen(name, engine, registrant, application = None, srcs = [], hdrs = [], exclude_plugins = [], **kwargs):
     """Compiles a Win32 runner binary from template or custom sources.
 
     Links against flutter_windows.dll via its import library and compiles
@@ -99,6 +100,9 @@ def flutter_windows_runner_lib_gen(name, engine, registrant, application = None,
             for legacy Tier-2 setups with no native plugins.
         srcs: Custom C++ sources (empty = use built-in template).
         hdrs: Custom C++ headers.
+        exclude_plugins: Implementing package names of plugins excluded from
+            the runner: their Windows plugin libraries are neither compiled nor
+            linked.
         **kwargs: Additional arguments (e.g. tags, visibility).
     """
     _flutter_windows_runner_lib(
@@ -108,6 +112,7 @@ def flutter_windows_runner_lib_gen(name, engine, registrant, application = None,
         application = application,
         srcs = srcs if srcs else [],
         hdrs = hdrs if hdrs else [],
+        exclude_plugins = exclude_plugins,
         **kwargs
     )
 
@@ -138,6 +143,7 @@ def flutter_windows_app(
         application,
         app_name = None,
         generated_registrant = True,
+        exclude_plugins = [],
         **kwargs):
     """Builds a Flutter Windows application directory from a flutter_application target.
 
@@ -160,6 +166,12 @@ def flutter_windows_app(
             used, so a stale one cannot leave a plugin unregistered. `False`
             compiles the committed pair instead, for one edited by hand; the
             registrant check fails the build if it misses a plugin.
+        exclude_plugins: Implementing package names to leave out of the app:
+            their native Windows libraries are not compiled, not linked, and
+            not registered. A name that is not a native Windows plugin of the
+            application is an error, listing the valid names. It only edits a
+            registrant the macro generates, so combining it with
+            `generated_registrant = False` is an analysis error naming both.
         **kwargs: Passed through to flutter_windows_bundle.
     """
     tags = kwargs.pop("tags", [])
@@ -171,6 +183,19 @@ def flutter_windows_app(
     common = {"tags": tags}
     if target_compatible_with:
         common["target_compatible_with"] = target_compatible_with
+
+    if not generated_registrant and exclude_plugins:
+        desktop_analysis_error(
+            name = name,
+            message = (
+                "flutter_windows_app: %s: 'generated_registrant' = False conflicts with 'exclude_plugins'; " +
+                "exclude_plugins only edits a generated registrant"
+            ) % name,
+            visibility = kwargs.get("visibility"),
+            testonly = kwargs.get("testonly", False),
+            **common
+        )
+        return
 
     # The steps of the build are internal: another package cannot name them, and
     # `bazel build //pkg:all` builds them only as a dependency of the app.
@@ -191,6 +216,7 @@ def flutter_windows_app(
         _flutter_windows_registrant(
             name = "__%s_registrant" % name,
             application = application,
+            exclude_plugins = exclude_plugins,
             **internal
         )
     else:
@@ -220,6 +246,7 @@ def flutter_windows_app(
         application = application,
         srcs = runner_srcs if runner_srcs else [],
         hdrs = runner_hdrs if runner_hdrs else [],
+        exclude_plugins = exclude_plugins,
         **internal
     )
 

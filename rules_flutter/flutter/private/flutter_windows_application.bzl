@@ -74,8 +74,12 @@ def _flutter_windows_runner_lib_impl(ctx):
     plugin_linkopts = []
     plugin_unsupported = []
     if ctx.attr.application:
+        excluded = {name: True for name in ctx.attr.exclude_plugins}
+
         # lint-allow: depset-flatten terminal: the application's plugin source bundles, bounded by its plugins
         for entry in ctx.attr.application[FlutterApplicationInfo].windows_plugin_libraries.to_list():
+            if getattr(entry, "package", None) in excluded:
+                continue
             for msg in getattr(entry, "unsupported", ()):
                 if msg not in plugin_unsupported:
                     plugin_unsupported.append(msg)
@@ -117,7 +121,12 @@ def _flutter_windows_runner_lib_impl(ctx):
             files = depset([runner_binary]),
             executable = runner_binary,
         ),
-        OutputGroupInfo(_validation = depset(registrant_check(ctx, registrant_srcs, "windows"))),
+        OutputGroupInfo(_validation = depset(registrant_check(
+            ctx,
+            registrant_srcs,
+            "windows",
+            exclude_plugins = ctx.attr.exclude_plugins,
+        ))),
     ]
 
 def _split_windows_engine_files(engine_files):
@@ -499,6 +508,10 @@ flutter_windows_runner_lib = rule(
                   "alongside its own (collected from " +
                   "FlutterApplicationInfo.windows_plugin_libraries).",
             providers = [FlutterApplicationInfo],
+        ),
+        "exclude_plugins": attr.string_list(
+            doc = "Implementing package names of plugins excluded from the runner: " +
+                  "their Windows plugin libraries are neither compiled nor linked.",
         ),
         "_runner_sources": attr.label(
             default = Label("//flutter/private/runners:windows_runner_srcs"),

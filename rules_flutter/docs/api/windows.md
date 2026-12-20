@@ -123,6 +123,7 @@ Generates the C++ native plugin registrant (.cc and .h) for Windows.
 | --- | --- | --- | --- | --- |
 | `name` | `NAME` | Yes | — | A unique name for this target. |
 | `application` | `LABEL` | Yes | — | A flutter_application target providing FlutterApplicationInfo with plugin metadata. |
+| `exclude_plugins` | `STRING_LIST` | No | `[]` | Implementing package names to leave out of the registrant. A name that is not a native Windows plugin of the application is an error, listing the valid names. |
 
 ## `flutter_windows_app`
 
@@ -131,7 +132,7 @@ Generates the C++ native plugin registrant (.cc and .h) for Windows.
 ```starlark
 load("@rules_flutter//flutter:windows.bzl", "flutter_windows_app")
 
-flutter_windows_app(name, application, app_name = None, generated_registrant = True, **kwargs)
+flutter_windows_app(name, application, app_name = None, generated_registrant = True, exclude_plugins = [], **kwargs)
 ```
 
 Builds a Flutter Windows application directory from a flutter_application target.
@@ -151,6 +152,7 @@ runner template from rules_flutter.
 | `application` | Yes | — | A flutter_application target (required). |
 | `app_name` | No | `None` | Bundle/binary name (defaults to target name). The bundle is `<name>/<app_name>/` in the package's output directory. |
 | `generated_registrant` | No | `True` | Generate the plugin registrant (`flutter/generated_plugin_registrant.cc` and `.h`) from the plugins of `application`, as `flutter pub get` would write it (default). A committed `windows/flutter/generated_plugin_registrant.*` is then not used, so a stale one cannot leave a plugin unregistered. `False` compiles the committed pair instead, for one edited by hand; the registrant check fails the build if it misses a plugin. |
+| `exclude_plugins` | No | `[]` | Implementing package names to leave out of the app: their native Windows libraries are not compiled, not linked, and not registered. A name that is not a native Windows plugin of the application is an error, listing the valid names. It only edits a registrant the macro generates, so combining it with `generated_registrant = False` is an analysis error naming both. |
 | `**kwargs` | No | — | Passed through to flutter_windows_bundle. |
 
 ### Attributes forwarded via `**kwargs`
@@ -201,7 +203,7 @@ Forwards keyword arguments to `flutter_windows_bundle_rule`.
 ```starlark
 load("@rules_flutter//flutter:windows.bzl", "flutter_windows_runner_lib_gen")
 
-flutter_windows_runner_lib_gen(name, engine, registrant, application = None, srcs = [], hdrs = [], **kwargs)
+flutter_windows_runner_lib_gen(name, engine, registrant, application = None, srcs = [], hdrs = [], exclude_plugins = [], **kwargs)
 ```
 
 Compiles a Win32 runner binary from template or custom sources.
@@ -224,6 +226,7 @@ compiled alongside the runner so the registrant's
 | `application` | No | `None` | A flutter_application target. Required to wire pub plugins' Windows C++ sources into the runner; optional only for legacy Tier-2 setups with no native plugins. |
 | `srcs` | No | `[]` | Custom C++ sources (empty = use built-in template). |
 | `hdrs` | No | `[]` | Custom C++ headers. |
+| `exclude_plugins` | No | `[]` | Implementing package names of plugins excluded from the runner: their Windows plugin libraries are neither compiled nor linked. |
 | `**kwargs` | No | — | Additional arguments (e.g. tags, visibility). |
 
 ### Attributes forwarded via `**kwargs`

@@ -570,6 +570,7 @@
 @rules_flutter//flutter:linux.bzl flutter_linux_app param **kwargs
 @rules_flutter//flutter:linux.bzl flutter_linux_app param app_name default=None
 @rules_flutter//flutter:linux.bzl flutter_linux_app param application mandatory
+@rules_flutter//flutter:linux.bzl flutter_linux_app param exclude_plugins default=[]
 @rules_flutter//flutter:linux.bzl flutter_linux_app param generated_registrant default=True
 @rules_flutter//flutter:linux.bzl flutter_linux_app param gtk_app_id default="com.example.flutter"
 @rules_flutter//flutter:linux.bzl flutter_linux_app param name mandatory
@@ -589,11 +590,13 @@
 @rules_flutter//flutter:linux.bzl flutter_linux_plugin_library attr unsupported STRING_LIST default=[]
 @rules_flutter//flutter:linux.bzl flutter_linux_plugin_library rule
 @rules_flutter//flutter:linux.bzl flutter_linux_registrant_gen attr application LABEL mandatory
+@rules_flutter//flutter:linux.bzl flutter_linux_registrant_gen attr exclude_plugins STRING_LIST default=[]
 @rules_flutter//flutter:linux.bzl flutter_linux_registrant_gen rule
 @rules_flutter//flutter:linux.bzl flutter_linux_runner_lib_gen function
 @rules_flutter//flutter:linux.bzl flutter_linux_runner_lib_gen param **kwargs
 @rules_flutter//flutter:linux.bzl flutter_linux_runner_lib_gen param application default=None
 @rules_flutter//flutter:linux.bzl flutter_linux_runner_lib_gen param engine mandatory
+@rules_flutter//flutter:linux.bzl flutter_linux_runner_lib_gen param exclude_plugins default=[]
 @rules_flutter//flutter:linux.bzl flutter_linux_runner_lib_gen param gtk_app_id default="com.example.flutter"
 @rules_flutter//flutter:linux.bzl flutter_linux_runner_lib_gen param hdrs default=[]
 @rules_flutter//flutter:linux.bzl flutter_linux_runner_lib_gen param name mandatory
@@ -677,6 +680,7 @@
 @rules_flutter//flutter:macos.bzl flutter_macos_app param development_language default="en"
 @rules_flutter//flutter:macos.bzl flutter_macos_app param engine default=None
 @rules_flutter//flutter:macos.bzl flutter_macos_app param entitlements default=None
+@rules_flutter//flutter:macos.bzl flutter_macos_app param exclude_plugins default=[]
 @rules_flutter//flutter:macos.bzl flutter_macos_app param info_plist default=None
 @rules_flutter//flutter:macos.bzl flutter_macos_app param info_plist_value_files default={}
 @rules_flutter//flutter:macos.bzl flutter_macos_app param info_plist_values default={}
@@ -726,12 +730,14 @@
 @rules_flutter//flutter:macos.bzl flutter_macos_registrant_gen function
 @rules_flutter//flutter:macos.bzl flutter_macos_registrant_gen kwarg application LABEL mandatory
 @rules_flutter//flutter:macos.bzl flutter_macos_registrant_gen param **kwargs
+@rules_flutter//flutter:macos.bzl flutter_macos_registrant_gen param exclude_plugins default=[]
 @rules_flutter//flutter:macos.bzl flutter_macos_registrant_gen param name mandatory
 @rules_flutter//flutter:macos.bzl flutter_macos_runner_lib_gen function
 @rules_flutter//flutter:macos.bzl flutter_macos_runner_lib_gen param **kwargs
 @rules_flutter//flutter:macos.bzl flutter_macos_runner_lib_gen param application default=None
 @rules_flutter//flutter:macos.bzl flutter_macos_runner_lib_gen param backend default="rules_apple"
 @rules_flutter//flutter:macos.bzl flutter_macos_runner_lib_gen param engine mandatory
+@rules_flutter//flutter:macos.bzl flutter_macos_runner_lib_gen param exclude_plugins default=[]
 @rules_flutter//flutter:macos.bzl flutter_macos_runner_lib_gen param module_name default="Runner"
 @rules_flutter//flutter:macos.bzl flutter_macos_runner_lib_gen param name mandatory
 @rules_flutter//flutter:macos.bzl flutter_macos_runner_lib_gen param registrant mandatory
@@ -1121,6 +1127,7 @@
 @rules_flutter//flutter:windows.bzl flutter_windows_app param **kwargs
 @rules_flutter//flutter:windows.bzl flutter_windows_app param app_name default=None
 @rules_flutter//flutter:windows.bzl flutter_windows_app param application mandatory
+@rules_flutter//flutter:windows.bzl flutter_windows_app param exclude_plugins default=[]
 @rules_flutter//flutter:windows.bzl flutter_windows_app param generated_registrant default=True
 @rules_flutter//flutter:windows.bzl flutter_windows_app param name mandatory
 @rules_flutter//flutter:windows.bzl flutter_windows_bundle function
@@ -1137,11 +1144,13 @@
 @rules_flutter//flutter:windows.bzl flutter_windows_plugin_library attr unsupported STRING_LIST default=[]
 @rules_flutter//flutter:windows.bzl flutter_windows_plugin_library rule
 @rules_flutter//flutter:windows.bzl flutter_windows_registrant_gen attr application LABEL mandatory
+@rules_flutter//flutter:windows.bzl flutter_windows_registrant_gen attr exclude_plugins STRING_LIST default=[]
 @rules_flutter//flutter:windows.bzl flutter_windows_registrant_gen rule
 @rules_flutter//flutter:windows.bzl flutter_windows_runner_lib_gen function
 @rules_flutter//flutter:windows.bzl flutter_windows_runner_lib_gen param **kwargs
 @rules_flutter//flutter:windows.bzl flutter_windows_runner_lib_gen param application default=None
 @rules_flutter//flutter:windows.bzl flutter_windows_runner_lib_gen param engine mandatory
+@rules_flutter//flutter:windows.bzl flutter_windows_runner_lib_gen param exclude_plugins default=[]
 @rules_flutter//flutter:windows.bzl flutter_windows_runner_lib_gen param hdrs default=[]
 @rules_flutter//flutter:windows.bzl flutter_windows_runner_lib_gen param name mandatory
 @rules_flutter//flutter:windows.bzl flutter_windows_runner_lib_gen param registrant mandatory

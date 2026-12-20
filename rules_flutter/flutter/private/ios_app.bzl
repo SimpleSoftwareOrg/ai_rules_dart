@@ -162,7 +162,7 @@ def _ios_registrant_settings(generated_registrant, exclude_plugins):
 
     Args:
         generated_registrant: Whether the macro generates the Swift registrant.
-        exclude_plugins: Plugin module names left out of the generated registrant.
+        exclude_plugins: Implementing package names left out of the generated registrant.
 
     Returns:
         A struct with `generated` and `exclude_plugins`.
@@ -941,12 +941,12 @@ def flutter_ios_app(
             `app_intents` only extracts the metadata, it does not link.
         srcs: Override conventional `ios/Runner/*.swift` runner sources.
         engine: Override default `@flutter_ios_engine//:engine` target.
-        exclude_plugins: Plugin module names to leave out of the app:
+        exclude_plugins: Implementing package names to leave out of the app:
             their native libraries are not compiled, not linked and not
             registered. A name that is not a native iOS plugin of the
-            application is an error, listing the valid names. iOS-only:
-            the Android, Linux, macOS and Windows registrants always
-            register every collected native plugin. It only edits a
+            application is an error, listing the valid names. Supported on
+            Apple and desktop platforms; the Android registrant always
+            registers every collected native plugin. It only edits a
             registrant the macro generates, so combining it with
             `generated_registrant = False` is an analysis error naming both.
         runner_provided_plugins: Pub package names of plugins whose native
