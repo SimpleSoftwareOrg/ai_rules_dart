@@ -58,6 +58,17 @@ def _mnemonics(env, mnemonic):
     """The target's actions with this mnemonic."""
     return [a for a in analysistest.target_actions(env) if a.mnemonic == mnemonic]
 
+def _request_argv(actions, action):
+    """The request of a module compile: its `argv`, followed by the lines of its `--closure-file`."""
+    argv = action.argv
+    if "--closure-file" not in argv:
+        return argv
+    path = argv[argv.index("--closure-file") + 1]
+    for a in actions:
+        if a.content != None and [f for f in a.outputs.to_list() if f.path == path]:
+            return argv + a.content.split("\n")
+    fail("no action writes %s" % path)
+
 def _entry(env):
     """The target's entry module action(s)."""
     return [
@@ -155,9 +166,12 @@ def _modular_env_impl(ctx):
     else:
         asserts.equals(env, [], fixups, "no fix-up")
         asserts.equals(env, 1, len(_mnemonics(env, "DartKernel")), "the entry is the target's own module action")
+    all_actions = analysistest.target_actions(env)
     for action in actions:
+        req_argv = _request_argv(all_actions, action)
         for want in ctx.attr.expected:
-            asserts.true(env, want in action.argv, "%s carries %s: %s" % (action.outputs.to_list()[0].short_path, want, action.argv))
+            haystack = req_argv if want.startswith("-D") else action.argv
+            asserts.true(env, want in haystack, "%s carries %s: %s" % (action.outputs.to_list()[0].short_path, want, haystack))
     for action in fixups:
         asserts.equals(
             env,
@@ -647,21 +661,23 @@ def _same_basename_cases(name):
         tests.append(test)
     return tests
 
-_LinkInspectInfo = provider(doc = "The entry argv and linked dependency module paths of a target.", fields = ["entry_argv", "linked_kmods"])
+_LinkInspectInfo = provider(doc = "The entry argv, request argv, and linked dependency module paths of a target.", fields = ["entry_argv", "entry_req_argv", "linked_kmods"])
 
 def _link_inspect_aspect_impl(target, _ctx):
     entry_argv = []
+    entry_req_argv = []
     linked_kmods = []
     for a in target.actions:
         if a.mnemonic == "DartKernel" and any([f.basename.endswith(".flutter_entry.kmod") for f in a.outputs.to_list()]):
             entry_argv = list(a.argv)
+            entry_req_argv = list(_request_argv(target.actions, a))
         elif a.mnemonic == "DartKernelLink":
             linked_kmods = sorted([
                 f.path
                 for f in a.inputs.to_list()
                 if f.path.endswith(".kmod") and ".flutter_entry.kmod" not in f.basename
             ])
-    return [_LinkInspectInfo(entry_argv = entry_argv, linked_kmods = linked_kmods)]
+    return [_LinkInspectInfo(entry_argv = entry_argv, entry_req_argv = entry_req_argv, linked_kmods = linked_kmods)]
 
 _link_inspect_aspect = aspect(implementation = _link_inspect_aspect_impl)
 
@@ -717,9 +733,11 @@ def _test_tracking_impl(ctx):
         asserts.equals(env, tracked, ".app_debug.tracked." in module, "tracking=%s module stem: %s" % (tracked, module))
         if not tracked:
             asserts.false(env, ".app_debug." in module, "an untracked test keeps its own module stem: " + module)
+    all_actions = analysistest.target_actions(env)
     for want in ctx.attr.expected_defines:
         for action in entry:
-            asserts.true(env, want in action.argv, "expected %s in entry argv: %s" % (want, action.argv))
+            haystack = _request_argv(all_actions, action) if want.startswith("-D") else action.argv
+            asserts.true(env, want in haystack, "expected %s in entry request: %s" % (want, haystack))
     return analysistest.end(env)
 
 _test_tracked_fastbuild_test = analysistest.make(
@@ -762,7 +780,7 @@ def _test_app_sharing_impl(ctx):
     defined_test = e["defined_test"].linked_kmods
     asserts.equals(env, len(test_kmods), len(defined_test), "test with defines compiles the closure once")
     asserts.equals(env, [], [p for p in defined_test if p in test_kmods], "test with defines isolates its module closure")
-    asserts.true(env, "-DA=1" in e["defined_test"].entry_argv, "test with defines passes -DA=1 to its entry")
+    asserts.true(env, "-DA=1" in e["defined_test"].entry_req_argv, "test with defines passes -DA=1 to its entry")
     return analysistest.end(env)
 
 _test_app_sharing_test = analysistest.make(_test_app_sharing_impl)

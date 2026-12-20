@@ -1364,7 +1364,7 @@ def _embed_sources_wiring_test_impl(ctx):
 def _closure_file_fallback_test_impl(ctx):
     env = unittest.begin(ctx)
 
-    def _run_case(closure_file_supported):
+    def _run_case(closure_file_supported, closure_defines_supported):
         writes = []
         runs = []
 
@@ -1401,6 +1401,7 @@ def _closure_file_fallback_test_impl(ctx):
             platform_dill = _declare_file("vm_platform_strong.dill"),
             version = "3.11.0",
             closure_file = closure_file_supported,
+            closure_defines = closure_defines_supported,
         )
         own = _pkg("own", "pkg/own", "3.9")
         trans = _pkg("trans", "pkg/trans", "3.9")
@@ -1418,28 +1419,51 @@ def _closure_file_fallback_test_impl(ctx):
                 output = _declare_file("lib.kmod"),
                 unused_inputs = True,
             ),
-            options = kernel_module_options(defines = [], droppable = False),
+            options = kernel_module_options(defines = ["FOO=bar"], droppable = False),
             compile = kernel_compile_settings(),
         )
         return runs[0]["arguments"][1].items, writes, runs
 
-    added_off, writes_off, runs_off = _run_case(False)
+    def _define_lists(items):
+        return [
+            v
+            for entry in items
+            if len(entry) == 2 and type(entry[1]) == "dict" and entry[1].get("format_each") == "-D%s" and entry[0][0]
+            for v in entry[0][0]
+        ]
+
+    added_off, writes_off, runs_off = _run_case(False, False)
     flags_off = [a[0] for a in added_off if type(a[0]) == "string"]
     all_before_each_off = [a[1].get("before_each") for a in added_off if len(a) == 2 and type(a[1]) == "dict"]
     asserts.false(env, "--closure-file" in flags_off, "closure_file = False omits --closure-file")
     asserts.true(env, "--input-kmod" in all_before_each_off, "closure_file = False keeps --input-kmod inline")
+    asserts.equals(env, ["FOO=bar"], _define_lists(added_off), "closure_file = False keeps -D defines inline")
     asserts.equals(env, 0, len(writes_off), "closure_file = False writes no .closure file")
     asserts.true(env, runs_off[0]["unused_inputs_list"] != None, "closure_file = False keeps unused_inputs_list")
 
-    added_on, writes_on, runs_on = _run_case(True)
+    added_abi1, writes_abi1, runs_abi1 = _run_case(True, False)
+    flags_abi1 = [a[0] for a in added_abi1 if type(a[0]) == "string"]
+    all_before_each_abi1 = [a[1].get("before_each") for a in added_abi1 if len(a) == 2 and type(a[1]) == "dict"]
+    closure_before_each_abi1 = [a[1].get("before_each") for a in writes_abi1[0][0][1].items if len(a) == 2 and type(a[1]) == "dict"]
+    asserts.true(env, "--closure-file" in flags_abi1, "closure_file = True passes --closure-file")
+    asserts.false(env, "--input-kmod" in all_before_each_abi1, "closure_file = True moves --input-kmod out of args")
+    asserts.equals(env, ["FOO=bar"], _define_lists(added_abi1), "closure_defines = False keeps -D defines inline")
+    asserts.equals(env, 1, len(writes_abi1), "closure_file = True writes one .closure file")
+    asserts.true(env, "--input-kmod" in closure_before_each_abi1, ".closure file contains --input-kmod")
+    asserts.equals(env, [], _define_lists(writes_abi1[0][0][1].items), "closure_defines = False keeps -D defines out of .closure")
+    asserts.true(env, runs_abi1[0]["unused_inputs_list"] != None, "closure_file = True keeps unused_inputs_list")
+
+    added_on, writes_on, runs_on = _run_case(True, True)
     flags_on = [a[0] for a in added_on if type(a[0]) == "string"]
     all_before_each_on = [a[1].get("before_each") for a in added_on if len(a) == 2 and type(a[1]) == "dict"]
     closure_before_each = [a[1].get("before_each") for a in writes_on[0][0][1].items if len(a) == 2 and type(a[1]) == "dict"]
     asserts.true(env, "--closure-file" in flags_on, "closure_file = True passes --closure-file")
     asserts.false(env, "--input-kmod" in all_before_each_on, "closure_file = True moves --input-kmod out of args")
+    asserts.equals(env, [], _define_lists(added_on), "closure_defines = True moves -D defines out of args")
     asserts.equals(env, 1, len(writes_on), "closure_file = True writes one .closure file")
     asserts.true(env, "--input-kmod" in closure_before_each, ".closure file contains --input-kmod")
     asserts.true(env, "--closure-root" in all_before_each_on, "closure_relative = True passes --closure-root")
+    asserts.equals(env, ["FOO=bar"], _define_lists(writes_on[0][0][1].items), ".closure file contains -D defines")
     asserts.true(env, runs_on[0]["unused_inputs_list"] != None, "closure_file = True keeps unused_inputs_list")
 
     rel_writes = []

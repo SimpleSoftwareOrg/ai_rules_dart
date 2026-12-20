@@ -807,6 +807,7 @@ def kernel_tools_for(ctx):
         version = tools.version,
         closure_file = getattr(toolchain, "module_compiler_closure_file", True),
         closure_relative = getattr(toolchain, "module_compiler_closure_relative", True),
+        closure_defines = getattr(toolchain, "module_compiler_closure_defines", True),
     )
 
 def no_module_compiler_error(label, dart_sdk_info):
@@ -1230,7 +1231,7 @@ def kernel_worker_startup_args(ctx, tool, mnemonic):
     args.add_all(kernel_worker_flags(mnemonic))
     return args
 
-def write_closure_file(ctx, output, dep_kmods, records = None, relative = False):
+def write_closure_file(ctx, output, dep_kmods, records = None, relative = False, defines = []):
     """Writes the arguments of a module compile that grow with its closure to a file. Returns the File.
 
     As arguments of the action they would be part of its key, so a package that
@@ -1238,7 +1239,8 @@ def write_closure_file(ctx, output, dep_kmods, records = None, relative = False)
     compile names this file in its unused-inputs list: a module that read none
     of the new outlines compiles to the same bytes, and the ones it read are
     inputs of their own. It leaves the file out of the list when it left a
-    source out, as a new module may then define what was missing.
+    source out, as a new module may then define what was missing, or when its
+    front end read any define from the environment.
 
     Args:
       ctx: The rule or aspect context.
@@ -1252,6 +1254,10 @@ def write_closure_file(ctx, output, dep_kmods, records = None, relative = False)
       relative: Whether to write each `--input-kmod` as `=<root-relative path>`
         so `--experimental_output_paths=strip` shares the closure file across
         configurations (paired with `--closure-root` in the compile request).
+      defines: The `NAME=value` environment of the compile. Its front end
+        records each read of it, and a compile with one leaves this file out
+        of its unused-inputs list: every other module is the same bytes
+        whatever they are.
 
     Returns:
       The declared `<output>.closure` File.
@@ -1265,6 +1271,7 @@ def write_closure_file(ctx, output, dep_kmods, records = None, relative = False)
         lines.add_all(dep_kmods, before_each = "--input-kmod", map_each = _closure_kmod_arg, expand_directories = False)
     else:
         lines.add_all(dep_kmods, before_each = "--input-kmod", expand_directories = False)
+    lines.add_all(defines, format_each = "-D%s")
     ctx.actions.write(closure_file, lines)
     return closure_file
 
@@ -1342,8 +1349,11 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
     supports_closure_file = getattr(tools, "closure_file", True) and (
         exec_tc == None or getattr(exec_tc, "module_compiler_closure_file", True)
     )
-    supports_closure_relative = getattr(tools, "closure_relative", True) and (
+    supports_closure_relative = supports_closure_file and getattr(tools, "closure_relative", True) and (
         exec_tc == None or getattr(exec_tc, "module_compiler_closure_relative", True)
+    )
+    supports_closure_defines = supports_closure_file and getattr(tools, "closure_defines", True) and (
+        exec_tc == None or getattr(exec_tc, "module_compiler_closure_defines", True)
     )
     package_records = inputs.packages if type(inputs.packages) == "tuple" else None
     closure_list = None
@@ -1354,6 +1364,7 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
             inputs.dep_kmods,
             package_records[1] if package_records != None else None,
             relative = supports_closure_relative,
+            defines = options.defines if supports_closure_defines else [],
         )
         if package_records != None:
             package_records = (package_records[0], depset())
@@ -1367,7 +1378,7 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
         package_records = package_records,
         target = settings.target,
         product = settings.product,
-        defines = options.defines,
+        defines = [] if (closure_list != None and supports_closure_defines) else options.defines,
         define_file = options.define_file,
         extra_frontend_flags = settings.extra_frontend_flags,
         embed_sources = getattr(settings, "embed_sources", False),

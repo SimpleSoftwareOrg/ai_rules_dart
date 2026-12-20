@@ -40,12 +40,24 @@ def _code_asset_impl(ctx):
 
 modular_code_asset_test = analysistest.make(_code_asset_impl)
 
+def _request_argv(actions, action):
+    """The request of a module compile: its `argv`, followed by the lines of its `--closure-file`."""
+    argv = action.argv
+    if "--closure-file" not in argv:
+        return argv
+    path = argv[argv.index("--closure-file") + 1]
+    for a in actions:
+        if a.content != None and [f for f in a.outputs.to_list() if f.path == path]:
+            return argv + a.content.split("\n")
+    fail("no action writes %s" % path)
+
 def _define_flag_impl(ctx):
     env = analysistest.begin(ctx)
     entry = _entry(env)
     asserts.equals(env, 1, len(_mnemonics(env, "DartKernelLink")), "one DartKernelLink")
     if entry:
-        asserts.true(env, ctx.attr.define in entry.argv, "the entry compiles with %s: %s" % (ctx.attr.define, entry.argv))
+        req_argv = _request_argv(analysistest.target_actions(env), entry)
+        asserts.true(env, ctx.attr.define in req_argv, "the entry compiles with %s: %s" % (ctx.attr.define, req_argv))
     return analysistest.end(env)
 
 modular_define_flag_test = analysistest.make(_define_flag_impl, attrs = {"define": attr.string()})

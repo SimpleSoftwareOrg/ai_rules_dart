@@ -175,7 +175,7 @@ class Request {
           inputModules.add(value(++i));
         case '--closure-file':
           final String path = inputModulesFile = value(++i);
-          _readClosureFile(path, inputModules);
+          _readClosureFile(path, inputModules, defines);
         case '--closure-root':
           closureRoots.add(value(++i));
         case '--write-closure':
@@ -429,10 +429,14 @@ class Request {
     return norm.substring(0, slashAfterRoot);
   }
 
-  /// Reads `--input-kmod` entries from a `--closure-file` at [path] into
-  /// [inputModules], skipping `--record` entries (already read by
-  /// `materializePackageConfig`) and blank lines.
-  static void _readClosureFile(String path, List<String> inputModules) {
+  /// Reads `--input-kmod` and `-D` define entries from a `--closure-file` at
+  /// [path] into [inputModules] and [defines], skipping `--record` entries
+  /// (already read by `materializePackageConfig`) and blank lines.
+  static void _readClosureFile(
+    String path,
+    List<String> inputModules,
+    Map<String, String> defines,
+  ) {
     final List<String> lines = File(path).readAsLinesSync();
     for (var i = 0; i < lines.length; i++) {
       final String line = lines[i];
@@ -449,7 +453,12 @@ class Request {
           }
           ++i;
         default:
-          throw FormatException('$path: unknown argument: $line');
+          final int eq = line.indexOf('=');
+          if (line.startsWith('-D') && eq > 2) {
+            defines[line.substring(2, eq)] = line.substring(eq + 1);
+          } else {
+            throw FormatException('$path: unknown argument: $line');
+          }
       }
     }
   }
@@ -2044,8 +2053,11 @@ class Compiler {
       final Set<String> carriedNeeded = depModules.carriersOf(
         (String dir) => needed.contains(outlineOf[dir]),
       );
+      // The file also holds the defines: a compile that read nothing of its
+      // environment is the same bytes under any other.
+      final bool envRead = _envReads.all || _envReads.read.isNotEmpty;
       _writeUnused(r, [
-        if (r.inputModulesFile != null) r.inputModulesFile!,
+        if (!envRead && r.inputModulesFile != null) r.inputModulesFile!,
         for (final String dir in r.inputModules)
           ..._unusedOfModule(
             dir,

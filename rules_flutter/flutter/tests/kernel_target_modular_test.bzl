@@ -66,6 +66,17 @@ _ActionsInfo = provider(
     fields = ["actions"],
 )
 
+def _request_argv(actions, action):
+    """A module compile's request: its `argv`, then the lines of its `--closure-file`, which the worker reads in place."""
+    argv = action.argv
+    if "--closure-file" not in argv:
+        return argv
+    path = argv[argv.index("--closure-file") + 1]
+    for a in actions:
+        if a.content != None and [f for f in a.outputs.to_list() if f.path == path]:
+            return argv + a.content.split("\n")
+    fail("no action writes %s" % path)
+
 def _inspect_impl(target, ctx):
     """Exposes the target's actions and its deps' (the kernel module aspect's among them)."""
     actions = list(target.actions)
@@ -114,7 +125,7 @@ def _define_modular_impl(ctx):
     asserts.true(env, len(modules) > 2, "dependency modules and the entry: %s" % len(modules))
     for action in modules:
         name = [f.basename for f in action.outputs.to_list() if f.basename.endswith(".kmod")]
-        asserts.true(env, "-DA=1" in action.argv, "%s compiles with the define: %s" % (name, action.argv))
+        asserts.true(env, "-DA=1" in _request_argv(actions, action), "%s compiles with the define: %s" % (name, action.argv))
     return analysistest.end(env)
 
 def _one_worker_key_impl(ctx):

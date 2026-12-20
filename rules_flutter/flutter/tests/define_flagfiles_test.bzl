@@ -55,11 +55,23 @@ def _flagfile_inputs(action):
     """The action inputs that are a `dart_defines` output."""
     return [p for p in _action_paths(action) if p.endswith(".dart_defines")]
 
+def _request_argv(actions, action):
+    """The request of a kernel compile: its `argv`, followed by the lines of its `--closure-file`."""
+    argv = action.argv
+    if "--closure-file" not in argv:
+        return argv
+    path = argv[argv.index("--closure-file") + 1]
+    for a in actions:
+        if a.content != None and [f for f in a.outputs.to_list() if f.path == path]:
+            return argv + a.content.split("\n")
+    fail("no action writes %s" % path)
+
 def _flagfile_expands_test_impl(ctx):
-    """A declared flagfile is an input and its values stay out of argv."""
+    """A declared flagfile is an input and its values stay out of argv and `.closure`."""
     env = analysistest.begin(ctx)
     action = _kernel_action(env)
     argv = action.argv if action else []
+    req_argv = _request_argv(analysistest.target_actions(env), action) if action else []
     flagfiles = _flagfile_inputs(action)
     asserts.equals(
         env,
@@ -75,27 +87,28 @@ def _flagfile_expands_test_impl(ctx):
         )
     asserts.true(
         env,
-        "-D" + _VISIBLE_DEFINE in argv,
-        "expected the ordinary attribute define in argv, got %s" % argv,
+        "-D" + _VISIBLE_DEFINE in req_argv,
+        "expected the ordinary attribute define in kernel request, got %s" % req_argv,
     )
     for line in ctx.attr.secret_defines:
         asserts.true(
             env,
-            line not in argv,
-            "the flagfile define %s must stay out of argv, got %s" %
-            (line, argv),
+            line not in req_argv,
+            "the flagfile define %s must stay out of argv and .closure, got %s" %
+            (line, req_argv),
         )
     return analysistest.end(env)
 
 def _no_flagfiles_test_impl(ctx):
-    """Without the attribute the base argv is unchanged."""
+    """Without the attribute the base request is unchanged."""
     env = analysistest.begin(ctx)
     action = _kernel_action(env)
     argv = action.argv if action else []
+    req_argv = _request_argv(analysistest.target_actions(env), action) if action else []
     asserts.true(
         env,
-        "-D" + _BASE_DEFINE in argv,
-        "expected the ordinary attribute define in argv, got %s" % argv,
+        "-D" + _BASE_DEFINE in req_argv,
+        "expected the ordinary attribute define in kernel request, got %s" % req_argv,
     )
     asserts.equals(
         env,

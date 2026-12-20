@@ -74,6 +74,17 @@ def _paths(action):
 def _short_paths(action):
     return [f.short_path for f in action.inputs.to_list()]
 
+def _request_argv(actions, action):
+    """The request of a module compile: its `argv`, followed by the lines of its `--closure-file`."""
+    argv = action.argv
+    if "--closure-file" not in argv:
+        return argv
+    path = argv[argv.index("--closure-file") + 1]
+    for a in actions:
+        if a.content != None and [f for f in a.outputs.to_list() if f.path == path]:
+            return argv + a.content.split("\n")
+    fail("no action writes %s" % path)
+
 def _entry(env):
     return [
         a
@@ -249,15 +260,16 @@ def _defines_transition_impl(ctx):
     asserts.true(env, len(modules) > 2, "expected dependency modules + entry, got %s" % len(modules))
     for action in modules:
         argv = action.argv
+        req_argv = _request_argv(all_actions, action)
         in_paths = _paths(action)
         flagfiles = [p for p in in_paths if p.endswith(".dart_defines")]
         asserts.equals(env, 1, len(flagfiles), "expected .dart_defines input on %s, got %s" % (action.outputs.to_list(), flagfiles))
         if flagfiles:
             asserts.true(env, "--define-file" in argv, "expected --define-file in %s" % argv)
             asserts.equals(env, "--define-file", argv[argv.index(flagfiles[0]) - 1])
-        asserts.true(env, "-DOVERRIDDEN=explicit_wins" in argv, "expected -DOVERRIDDEN=explicit_wins in %s" % argv)
-        asserts.true(env, "-DFLUTTER_APP_FLAVOR=staging" in argv, "expected flavor define in %s" % argv)
-        for arg in argv:
+        asserts.true(env, "-DOVERRIDDEN=explicit_wins" in req_argv, "expected -DOVERRIDDEN=explicit_wins in %s" % req_argv)
+        asserts.true(env, "-DFLUTTER_APP_FLAVOR=staging" in req_argv, "expected flavor define in %s" % req_argv)
+        for arg in req_argv:
             asserts.false(env, "secret_from_json" in arg, "secret leaked into module argv: %s" % arg)
             asserts.false(env, "from_json" in arg, "overridden value leaked into module argv: %s" % arg)
     return analysistest.end(env)
@@ -276,7 +288,8 @@ def _release_resets_deps_defines_impl(ctx):
     ]
     asserts.equals(env, [], flutter_modules, "no Flutter kernel module actions in opt")
     for a in [a for a in all_actions if a.mnemonic == "DartKernel"]:
-        asserts.false(env, "-DOVERRIDDEN=explicit_wins" in a.argv, "deps must not receive test defines in opt: %s" % a.argv)
+        req_argv = _request_argv(all_actions, a)
+        asserts.false(env, "-DOVERRIDDEN=explicit_wins" in req_argv, "deps must not receive test defines in opt: %s" % req_argv)
         asserts.false(env, "--define-file" in a.argv, "deps must not receive define-file in opt: %s" % a.argv)
     return analysistest.end(env)
 

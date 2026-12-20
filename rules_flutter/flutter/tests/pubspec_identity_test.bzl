@@ -99,12 +99,26 @@ def _info_impl(ctx):
     info = analysistest.target_under_test(env)[FlutterApplicationInfo]
     asserts.equals(env, ctx.attr.package_name, info.package_name)
     asserts.equals(env, ctx.attr.flavor, info.flavor)
+    actions = analysistest.target_actions(env)
     compiles = [
         a
-        for a in analysistest.target_actions(env)
+        for a in actions
         if a.mnemonic == "FlutterKernelCompile" or (a.mnemonic == "DartKernel" and "--no-drop" in a.argv)
     ]
-    defines = [arg for a in compiles for arg in a.argv if "FLUTTER_APP_FLAVOR" in arg]
+    defines = []
+    for a in compiles:
+        req = a.argv
+        if "--closure-file" in req:
+            path = req[req.index("--closure-file") + 1]
+            found = False
+            for write in actions:
+                if write.content != None and [f for f in write.outputs.to_list() if f.path == path]:
+                    req = req + write.content.split("\n")
+                    found = True
+                    break
+            if not found:
+                fail("no action writes %s" % path)
+        defines.extend([arg for arg in req if "FLUTTER_APP_FLAVOR" in arg])
     asserts.equals(env, ["-DFLUTTER_APP_FLAVOR=" + ctx.attr.flavor] if ctx.attr.flavor else [], defines)
     return analysistest.end(env)
 

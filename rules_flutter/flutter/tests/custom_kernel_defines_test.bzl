@@ -88,6 +88,17 @@ def _entry_defines(env):
     """The `-D` arguments of the one modular entry compile but the SDK's, after checking the kernel stayed modular."""
     return [x for x in _entry_all_defines(env) if not _is_sdk_define(x)]
 
+def _request_argv(actions, action):
+    """The request of a module compile: its `argv`, followed by the lines of its `--closure-file`."""
+    argv = action.argv
+    if "--closure-file" not in argv:
+        return argv
+    path = argv[argv.index("--closure-file") + 1]
+    for a in actions:
+        if a.content != None and [f for f in a.outputs.to_list() if f.path == path]:
+            return argv + a.content.split("\n")
+    fail("no action writes %s" % path)
+
 def _entry_all_defines(env):
     """The `-D` arguments of the one modular entry compile, after checking the kernel stayed modular."""
     actions = analysistest.target_actions(env)
@@ -101,7 +112,7 @@ def _entry_all_defines(env):
     )
     entries = [a for a in actions if a.mnemonic == "DartKernel"]
     asserts.equals(env, 1, len(entries), "expected one modular entry compile")
-    return [x for x in entries[0].argv if x.startswith("-D")] if entries else []
+    return [x for x in _request_argv(actions, entries[0]) if x.startswith("-D")] if entries else []
 
 def _global_stays_modular_test_impl(ctx):
     """Under the global flag the kernel stays modular and its entry takes the global define."""

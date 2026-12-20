@@ -171,11 +171,22 @@ def _debug_app_test_impl(ctx):
     asserts.equals(env, 1, len(entry_kernels), "expected one modular entry DartKernel action")
     if entry_kernels:
         kernel = entry_kernels[0]
-        argv = " ".join(kernel.argv)
+        req_argv = kernel.argv
+        if "--closure-file" in req_argv:
+            path = req_argv[req_argv.index("--closure-file") + 1]
+            found = False
+            for a in analysistest.target_actions(env):
+                if a.content != None and [f for f in a.outputs.to_list() if f.path == path]:
+                    req_argv = req_argv + a.content.split("\n")
+                    found = True
+                    break
+            if not found:
+                fail("no action writes %s" % path)
+        argv = " ".join(req_argv)
         asserts.false(env, "dart.vm.profile=true" in argv, "unexpected dart.vm.profile in debug kernel")
         asserts.false(env, "dart.vm.product=true" in argv, "unexpected dart.vm.product in debug kernel")
         if ctx.attr.expected_flavor:
-            asserts.true(env, "-DFLUTTER_APP_FLAVOR=" + ctx.attr.expected_flavor in kernel.argv, "expected flavor define in debug entry kernel: %s" % kernel.argv)
+            asserts.true(env, "-DFLUTTER_APP_FLAVOR=" + ctx.attr.expected_flavor in req_argv, "expected flavor define in debug entry kernel: %s" % req_argv)
         inputs = [f.short_path for f in kernel.inputs.to_list()]
         for expected_input in ctx.attr.expected_inputs:
             asserts.true(env, any([p.endswith(expected_input) for p in inputs]), "expected %s in entry DartKernel inputs, got %s" % (expected_input, inputs))
