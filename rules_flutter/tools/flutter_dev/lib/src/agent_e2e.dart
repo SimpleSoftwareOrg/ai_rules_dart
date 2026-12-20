@@ -1060,6 +1060,13 @@ class _AppSession {
           logTail.add('app: $log');
           diagnostics.add('app: $log');
           if (log.contains('rdf-')) _err.writeln('  app: $log');
+        case 'daemon.logMessage':
+          final msg = '${params['message'] ?? ''}';
+          if (msg.isNotEmpty) {
+            final level = '${params['level'] ?? 'info'}';
+            logTail.add('daemon($level): $msg');
+            diagnostics.add('daemon($level): $msg');
+          }
       }
     }
   }
@@ -1766,20 +1773,26 @@ List<String> _rewriteIosSimulatorDevice(List<String> command, String udid) {
   final rewritten = List<String>.of(command);
   for (var i = 0; i < rewritten.length; i++) {
     final String arg = rewritten[i];
-    if (arg == '-d' &&
+    if ((arg == '-d' || arg == '--device-id' || arg == '--device') &&
         i + 1 < rewritten.length &&
         rewritten[i + 1] == 'ios-simulator') {
       rewritten[i + 1] = udid;
       return rewritten;
     }
-    if (arg == '--device=ios-simulator' || arg == '-d=ios-simulator') {
+    if (arg == '--device-id=ios-simulator') {
+      rewritten[i] = '--device-id=$udid';
+      return rewritten;
+    }
+    if (arg == '--device=ios-simulator') {
       rewritten[i] = '--device=$udid';
       return rewritten;
     }
-    if (arg == '--device' &&
-        i + 1 < rewritten.length &&
-        rewritten[i + 1] == 'ios-simulator') {
-      rewritten[i + 1] = udid;
+    if (arg == '-d=ios-simulator') {
+      rewritten[i] = '-d=$udid';
+      return rewritten;
+    }
+    if (arg == '-dios-simulator') {
+      rewritten[i] = '-d$udid';
       return rewritten;
     }
   }
@@ -1851,6 +1864,8 @@ String _resolveDartExecutable(
   if (flutter != null && flutter.isNotEmpty) {
     final sibling = File(p.join(p.dirname(flutter), 'dart'));
     if (sibling.existsSync()) return sibling.path;
+    final sdkDart = File(p.join(flutter, 'bin', 'dart'));
+    if (sdkDart.existsSync()) return sdkDart.path;
   }
   final String? envDart = environment['DART'];
   if (envDart != null && envDart.isNotEmpty) return envDart;

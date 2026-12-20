@@ -711,6 +711,63 @@ void main() {
     },
   );
 
+  test(
+    'runAgentE2e rewrites --device-id=ios-simulator in legacy -- mode',
+    () async {
+      final ws = '${tmp.path}/repo/rules_flutter/e2e/stock_dev_loop';
+      _populateStockFixture(ws);
+      final String fakeTool = _writeFakeFlutterDev(
+        '${tmp.path}/fake_flutter_dev.py',
+      );
+      final bootScript = '${tmp.path}/fake_ios_boot.sh';
+      _write(
+        bootScript,
+        '#!/bin/sh\necho "booted SIM-UDID-99"\n',
+        executable: true,
+      );
+      final argsOut = '${tmp.path}/recorded_legacy_args.txt';
+      final ({HttpServer server, String wsUri}) vm = await _startFakeVmService(
+        scriptUri: 'file:///workspace/lib/main.dart',
+        resolved: true,
+      );
+      addTearDown(() => vm.server.close(force: true));
+
+      final err = StringBuffer();
+      final AgentE2eReport report = await runAgentE2e(
+        AgentE2eOptions.parse(
+          <String>[
+            '--cwd=$ws',
+            '--boot-ios-simulator',
+            '--ios-simulator-boot=$bootScript',
+            '--bazel=true',
+            '--poll-timeout=5',
+            '--rpc-timeout=5',
+            '--start-timeout=10',
+            '--',
+            fakeTool,
+            'run',
+            '--machine',
+            '--device-id=ios-simulator',
+          ],
+          environment: const <String, String>{},
+          currentDirectory: tmp.path,
+        ),
+        environment: <String, String>{
+          ...Platform.environment,
+          'FAKE_VM_WS_URI': vm.wsUri,
+          'FAKE_ARGS_OUT': argsOut,
+        },
+        out: StringBuffer(),
+        err: err,
+      );
+
+      expect(report.failed, isFalse, reason: err.toString());
+      final List<String> recorded = File(argsOut).readAsLinesSync();
+      expect(recorded, contains('--device-id=SIM-UDID-99'));
+      expect(recorded, isNot(contains('--device-id=ios-simulator')));
+    },
+  );
+
   test('runAgentE2e fails cleanly when iOS simulator boot fails', () async {
     final ws = '${tmp.path}/repo/rules_flutter/e2e/stock_dev_loop';
     _populateStockFixture(ws);
