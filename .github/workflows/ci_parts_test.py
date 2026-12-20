@@ -39,6 +39,7 @@ PATTERN_FILE = "test_targets.txt"
 
 DISPATCH = "runs on a dispatch that asks for it, never gates"
 NEXT_BAZEL = "a forecast for the next Bazel: nightly and dispatch, never gates"
+FAIL_FAST = "watches a merge_group run to cancel it on first failure; needing it in conclusion would deadlock"
 WORKFLOWS = {
     "dart-ci.yaml": {
         "module": "rules_dart",
@@ -48,6 +49,7 @@ WORKFLOWS = {
             "strict": NEXT_BAZEL,
             "last_rc": NEXT_BAZEL,
             "last_rc-windows": NEXT_BAZEL,
+            "fail-fast": FAIL_FAST,
         },
         # job -> the job that holds the rest of its parts (test-windows-main: the Windows shards that run on main only)
         "together": {"test-windows": "test-windows-main"},
@@ -117,6 +119,7 @@ WORKFLOWS = {
             "last_rc": NEXT_BAZEL,
             "last_rc-macos": NEXT_BAZEL,
             "last_rc-windows": NEXT_BAZEL,
+            "fail-fast": FAIL_FAST,
         },
         "targets": {"unit-tests": "part", "flake-sweep": "part"},
         "folders": {"e2e-linux-android": (None, None), "e2e-linux-small": (None, None)},
