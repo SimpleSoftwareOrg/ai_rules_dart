@@ -86,6 +86,7 @@ load(":flutter_sdk_package_test.bzl", "flutter_sdk_package_test_suite")
 load(":flutter_test_bootstrap_test.bzl", "flutter_test_bootstrap_test_suite")
 load(":flutter_test_coverage_test.bzl", "flutter_test_coverage_test_suite")
 load(":flutter_test_snapshot_test.bzl", "flutter_test_snapshot_test_suite")
+load(":ide_files_test.bzl", "ide_files_test_suite")
 load(":ios_integration_test_test.bzl", "ios_integration_test_test_suite")
 load(":ios_model_diagnostics_test.bzl", "ios_model_diagnostics_test_suite")
 load(":ios_plugin_deps_test.bzl", "ios_plugin_deps_test_suite")
@@ -392,6 +393,8 @@ sdk_source_and_ios_engine_repos_test_suite(name = "sdk_source_and_ios_engine_rep
 
 flutter_test_bootstrap_test_suite(name = "flutter_test_bootstrap_test")
 
+ide_files_test_suite(name = "ide_files_test")
+
 flutter_test_coverage_test_suite(name = "flutter_test_coverage_test")
 
 plugin_federation_test_suite(name = "plugin_federation_test")
@@ -690,6 +693,7 @@ _FLUTTER_STARLARK_DATA = [
     "//flutter:android",
     "//flutter:defs",
     "//flutter:extensions",
+    "//flutter:ide_bzl",
     "//flutter:ios",
     "//flutter:linux",
     "//flutter:macos",
@@ -717,6 +721,7 @@ _FLUTTER_STARLARK_DATA = [
     "//flutter/private:flutter_pub",
     "//flutter/private:flutter_sdk_cli",
     "//flutter/private:flutter_symbols_archive.bzl",
+    "//flutter/private:ide_files",
     "//flutter/private:ios_store_check",
     "//flutter/private:swiftpm_resource_bundle",
     "//flutter/private:swiftpm_swift_header.bzl",

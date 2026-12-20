@@ -20,9 +20,9 @@ _SRCS = glob(["lib/**/*.dart"]) + [":repo_name"]
 _DEPS = [
     "//flutter/private/tools:kernel_seed",
     "//flutter/private/tools:stock_flutter",
+    "@rules_dart//dart:ide_lib",
+    "@rules_dart//dart/internal:ide_path",
     "@rules_dart//dart/runfiles",
-    "@tool_deps//:path",
-    "@tool_deps//:yaml",
 ]
 
 dart_library(
@@ -89,8 +89,9 @@ _KERNEL_TESTS = [
     ] else [],
     deps = [
         ":lib",
-        "@tool_deps//:test",
-    ] + (["@tool_deps//:path"] if name in [
+        "@rules_dart//dart:ide_lib",
+        "@rules_dart//dart/internal:ide_test",
+    ] + (["@rules_dart//dart/internal:ide_path"] if name in [
         "agent_e2e_test",
         "desktop_launch_test",
         "entry_test",

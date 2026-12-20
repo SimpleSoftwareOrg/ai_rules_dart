@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_dev/src/bazel.dart';
-import 'package:flutter_dev/src/build_events.dart';
+import 'package:rules_dart_ide/rules_dart_ide.dart';
 import 'package:test/test.dart';
 
 /// Build event lines of the shape Bazel writes: the workspace, nested named file sets, and target

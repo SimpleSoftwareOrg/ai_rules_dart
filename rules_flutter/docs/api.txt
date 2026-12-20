@@ -341,6 +341,7 @@
 @rules_flutter//flutter:extensions.bzl flutter tag version attr source_url STRING default=""
 @rules_flutter//flutter:extensions.bzl flutter tag version attr tools_pin LABEL default=None
 @rules_flutter//flutter:extensions.bzl flutter tag version attr version STRING mandatory
+@rules_flutter//flutter:ide.bzl flutter_ide_files aspect
 @rules_flutter//flutter:ios.bzl apple_model module_extension
 @rules_flutter//flutter:ios.bzl apple_model tag pin
 @rules_flutter//flutter:ios.bzl apple_model tag pin attr lock LABEL default=None

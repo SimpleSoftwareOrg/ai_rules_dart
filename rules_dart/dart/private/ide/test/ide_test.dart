@@ -1061,6 +1061,95 @@ environment:
       },
     );
 
+    test('applyIdeOutputs fallback cleanup respects custom toolDir', () {
+      const customToolDir = '.dart_tool/rules_flutter';
+      final ws = '${tmp.path}/tooldir_fallback_ws';
+      final execRoot = '${tmp.path}/tooldir_fallback_ob/execroot/_main';
+      Directory(execRoot).createSync(recursive: true);
+      final target = File('${tmp.path}/old_unowned.g.dart')
+        ..writeAsStringSync('// old\n');
+      final linkPath = '$ws/gen/unowned.g.dart';
+      Link(linkPath).createSync(target.path, recursive: true);
+      IdeState(
+        File('$ws/$customToolDir/state.json'),
+        links: <String>['gen/unowned.g.dart'],
+      ).save();
+      final outputs = BuildOutputs(
+        execRoot,
+        <String, Map<String, List<String>>>{},
+      );
+
+      expect(
+        applyIdeOutputs(
+          workspace: ws,
+          outputs: outputs,
+          toolDir: customToolDir,
+          cleanAllRoots: true,
+          err: StringBuffer(),
+        ),
+        0,
+      );
+      expect(
+        FileSystemEntity.typeSync(linkPath, followLinks: false),
+        FileSystemEntityType.notFound,
+      );
+      expect(IdeState.load(ws, toolDir: customToolDir).links, isEmpty);
+    });
+
+    test('applyIdeOutputs non-root cleanup respects custom toolDir', () {
+      const customToolDir = '.dart_tool/rules_flutter';
+      final ws = '${tmp.path}/tooldir_sub_ws';
+      final execRoot = '${tmp.path}/tooldir_sub_ob/execroot/_main';
+      Directory(execRoot).createSync(recursive: true);
+      final target = File('${tmp.path}/old_sub.g.dart')
+        ..writeAsStringSync('// old\n');
+      final subLink = '$ws/sub_pkg/lib/old.g.dart';
+      Link(subLink).createSync(target.path, recursive: true);
+      IdeState(
+        File('$ws/sub_pkg/$customToolDir/state.json'),
+        links: <String>['sub_pkg/lib/old.g.dart'],
+      ).save();
+
+      final otherLink = '$ws/dart_pkg/lib/keep.g.dart';
+      Link(otherLink).createSync(target.path, recursive: true);
+      IdeState(
+        File('$ws/dart_pkg/.dart_tool/rules_dart/state.json'),
+        links: <String>['dart_pkg/lib/keep.g.dart'],
+      ).save();
+
+      final outputs = BuildOutputs(
+        execRoot,
+        <String, Map<String, List<String>>>{},
+      );
+
+      expect(
+        applyIdeOutputs(
+          workspace: ws,
+          outputs: outputs,
+          toolDir: customToolDir,
+          cleanAllRoots: true,
+          err: StringBuffer(),
+        ),
+        0,
+      );
+      expect(
+        FileSystemEntity.typeSync(subLink, followLinks: false),
+        FileSystemEntityType.notFound,
+      );
+      expect(
+        IdeState.load('$ws/sub_pkg', toolDir: customToolDir).links,
+        isEmpty,
+      );
+      expect(
+        FileSystemEntity.typeSync(otherLink, followLinks: false),
+        FileSystemEntityType.link,
+      );
+      expect(
+        File('$ws/dart_pkg/$customToolDir/state.json').existsSync(),
+        isFalse,
+      );
+    });
+
     test('BuildOutputs counts an aborted top-level target as failed', () {
       final events = File('${tmp.path}/aborted_events.json')
         ..writeAsStringSync(

@@ -496,6 +496,12 @@ alias(
     visibility = ["//visibility:public"],
 )
 
+alias(
+    name = "ide_lib",
+    actual = "//dart/private/ide:ide_lib",
+    visibility = ["//visibility:public"],
+)
+
 bzl_library(
     name = "ide_bzl",
     srcs = ["ide.bzl"],

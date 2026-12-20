@@ -268,6 +268,7 @@ exports_files(
         "android.bzl",
         "defs.bzl",
         "extensions.bzl",
+        "ide.bzl",
         "ios.bzl",
         "linux.bzl",
         "macos.bzl",
@@ -498,6 +499,25 @@ bzl_library(
         "//flutter/private:flutter_windows_engine_rule",
         "//flutter/private:flutter_windows_plugin_library",
         "//flutter/private:flutter_windows_registrant",
+    ],
+)
+
+# Writes IDE `.dart_tool/package_config.json`, `package_graph.json`, and
+# generated `.dart` source links (including gen-l10n localizations) for all
+# Flutter and Dart packages without building kernels or apps:
+#   bazel run @rules_flutter//flutter:ide -- [--target=//...]
+alias(
+    name = "ide",
+    actual = "//flutter/private/ide:ide_bin",
+    visibility = ["//visibility:public"],
+)
+
+bzl_library(
+    name = "ide_bzl",
+    srcs = ["ide.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//flutter/private:ide_files",
     ],
 )
 

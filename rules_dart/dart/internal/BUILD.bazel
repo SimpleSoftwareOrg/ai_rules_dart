@@ -1,6 +1,30 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 
 bzl_library(
+    name = "ide_files",
+    srcs = ["ide_files.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//dart:providers",
+        "//dart/private:common",
+    ],
+)
+
+# Shared pub packages for rules_flutter targets linking //dart:ide_lib so
+# downstream binaries and tests use one pinned hub version.
+alias(
+    name = "ide_path",
+    actual = "@ext_pub_deps//:path",
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "ide_test",
+    actual = "@ext_pub_deps//:test",
+    visibility = ["//visibility:public"],
+)
+
+bzl_library(
     name = "import_check",
     srcs = ["import_check.bzl"],
     visibility = ["//visibility:public"],

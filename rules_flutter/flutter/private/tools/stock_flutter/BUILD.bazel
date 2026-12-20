@@ -8,5 +8,4 @@ dart_library(
         "//flutter:__subpackages__",
         "//tools:__subpackages__",
     ],
-    deps = ["@tool_deps//:path"],
 )
