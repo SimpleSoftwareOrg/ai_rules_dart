@@ -597,7 +597,7 @@ def make_desktop_bundle_artifacts(is_debug, kernel_dill_path, aot_output_path, a
         is_debug: Whether this is a debug build.
         kernel_dill_path: Source path to kernel .dill file (used in debug mode), or None.
         aot_output_path: Source path to AOT output (used in release mode), or None.
-        aot_dst: Destination path for AOT output (e.g. "lib/libapp.so" or "app.so").
+        aot_dst: Destination path for AOT output (e.g. "lib/libapp.so" or "data/app.so").
         icu_data_path: Source path to icudtl.dat.
 
     Returns:

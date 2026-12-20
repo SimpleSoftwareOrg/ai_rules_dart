@@ -112,7 +112,6 @@ modules:
 > **Validation status.** The commands and examples in this section were authored from `flutter/windows.bzl`, `flutter/private/flutter_windows_application.bzl`, and `rules_cc`'s MSVC toolchain definitions, and are **unrun on Windows — pending Windows verification** on a clean Windows VM (`Part of #545`). Several convenience features referenced below remain open upstream in this repo:
 >
 > - [`#452`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/452): compiling `windows/runner/Runner.rc` (app icon, version resource, manifest)
-> - [`#543`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/543): adding `additional_contents` to `flutter_windows_app` and `flutter_linux_app`
 > - [`#544`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/544): live Windows and macOS verification of `flutter_desktop_export` (added above)
 
 ### Output layout
@@ -138,11 +137,9 @@ There are two ways to handle this (both **unrun on Windows — pending Windows v
 
 1. **Copy the three runtime DLLs alongside the `.exe` (recommended for plugin compatibility)**:
    Ship `msvcp140.dll`, `vcruntime140.dll`, and `vcruntime140_1.dll` in the same directory as `my_app_windows.exe` (or run Microsoft's `vc_redist.x64.exe` during installation).
-   - **Today (until [`#543`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/543) lands)**: `flutter_windows_app` does not yet accept `additional_contents`. Copy the three DLLs into your writable staging directory before signing and running Inno Setup / MSIX—either from Visual Studio's redistributable folder (`C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Redist\MSVC\<version>\x64\Microsoft.VC143.CRT\`) or from `@msvc_runtime//:vc_redist` via the [`windows_support`](https://registry.bazel.build/modules/windows_support) BCR module (note `windows_support` requires accepting its Visual C++ license configuration variable).
-   - **Planned (once [`#543`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/543) lands)**: `flutter_windows_app` will support `additional_contents` directly so Bazel places the DLLs into the output bundle:
+   - Either copy the three DLLs into your writable staging directory before signing and running Inno Setup / MSIX (for example from Visual Studio's redistributable folder `C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Redist\MSVC\<version>\x64\Microsoft.VC143.CRT\`), or pass them through `additional_contents` on `flutter_windows_app` (also available on `flutter_linux_app`). Each entry maps a target label of extra files, executables, or directory outputs to a bundle-relative destination directory (`""` for the bundle root; runfiles of an executable are not copied, and Linux also preserves executable bits). For example, with `@msvc_runtime//:vc_redist` from the [`windows_support`](https://registry.bazel.build/modules/windows_support) BCR module (note `windows_support` requires accepting its Visual C++ license configuration variable):
 
      ```starlark
-     # Requires #543 (not yet on main)
      flutter_windows_app(
          name = "my_app_windows",
          additional_contents = {"@msvc_runtime//:vc_redist": ""},
@@ -416,7 +413,7 @@ pkg_rpm(
 
 ### Snap (`snapcraft.yaml`)
 
-Build with `bazel build -c opt //:my_app_linux` and feed the bundle directory to Snapcraft's `dump` plugin (`#544` tracks an export target into `build/linux/...`; until `#544` lands, copy or point `source:` at the staged bundle directory — **unrun; `snapcraft` is not installed on this host**):
+Build with `bazel build -c opt //:my_app_linux` and feed the bundle directory to Snapcraft's `dump` plugin (or run `flutter_desktop_export` above to copy a writable bundle to `build/linux/<cpu>/<mode>/bundle/` — **unrun; `snapcraft` is not installed on this host**):
 
 ```yaml
 # snap/snapcraft.yaml
