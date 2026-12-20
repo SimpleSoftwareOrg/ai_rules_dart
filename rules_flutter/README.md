@@ -1580,6 +1580,8 @@ flutter_ios_app(
 
 Resource bundles declared by those SwiftPM targets flow into the extension's `.appex` bundle, and dynamic binary products (`apple_dynamic_xcframework_import`) are embedded in the host app's `Frameworks/` rather than inside the `.appex`. `e2e/ios_spm_model` builds `//:app_with_extension` with a `NotificationService` extension linking `@deps//spm/firebase-ios-sdk:FirebaseMessaging`.
 
+**CocoaPods pods in extensions (`apple_model`).** When using CocoaPods mode (`apple_model.pin`), `apple_model_hub_targets` creates an `objc_library` for every aggregate target in the Podfile (`@apple_model//:Pods-<Podfile target>`, joining nested targets with `-` — for example `@apple_model//:Pods-Runner-ShareExtension`). See [CocoaPods plugins from the pinned model: Extensions](docs/ios-pods-from-model.md#extensions) for label naming, compiler flags (`-application-extension`), shared release linkage, and single-deployment-target rules.
+
 ### Android
 
 ```starlark

@@ -158,6 +158,117 @@ frameworks and the bundles moved to the app root, the bundle differs from stock'
 Not proven: signing with a real identity, a launch on a device, App Store validation (`altool`,
 Transporter) of the bundle.
 
+## Extensions
+
+An iOS app extension (`ios_extension`) can link CocoaPods pods from the app's `apple_model.json`.
+`apple_model_hub_targets` emits one `objc_library` for every aggregate target of the Podfile, named
+`Pods-<Podfile target>` with `-` joining nested targets. A nested `target 'ShareExtension' do` block
+inside `target 'Runner' do` creates `@apple_model//:Pods-Runner-ShareExtension`; a top-level
+`target 'ShareExtension' do` block creates `@apple_model//:Pods-ShareExtension`. Individual pods are
+also exposed as `@apple_model//:<PodName>`.
+
+> Validation note: aggregate target generation and deployment-target validation are unit-tested on Linux
+> (`//flutter/private/apple_model/tests:plan_test`); the `Podfile` + `BUILD.bazel` snippet below has
+> **not** been run on a macOS runner or iOS simulator yet (`#677`).
+
+```ruby
+# ios/Podfile (not run on macOS)
+platform :ios, '15.0'
+
+target 'Runner' do
+  use_frameworks!
+  flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
+
+  target 'ShareExtension' do
+    inherit! :search_paths
+    pod 'share_handler_ios_models'
+  end
+end
+```
+
+Run `bazel run //:apple_pin` so `apple_model.json` records `Pods-Runner-ShareExtension`, then link the
+aggregate target into the extension's Swift library:
+
+```python
+# BUILD.bazel (not run on macOS)
+load("@apple_model//:defs.bzl", "flutter_ios_app")
+load("@rules_apple//apple:ios.bzl", "ios_extension")
+load("@rules_flutter//flutter:defs.bzl", "flutter_application")
+load("@rules_flutter//flutter:ios.bzl", "IOS_MINIMUM_OS_VERSION")
+load("@rules_swift//swift:swift.bzl", "swift_library")
+
+flutter_application(
+    name = "my_app",
+    main = "lib/main.dart",
+    pub_packages = "@deps//packages",
+    deps = ["@deps//:flutter"],
+)
+
+swift_library(
+    name = "share_lib",
+    srcs = ["ios/ShareExtension/ShareViewController.swift"],
+    # Enforce extension-safe Apple APIs when compiling the extension's own Swift code.
+    copts = ["-application-extension"],
+    module_name = "ShareExtension",
+    deps = ["@apple_model//:Pods-Runner-ShareExtension"],
+)
+
+ios_extension(
+    name = "share",
+    bundle_id = "com.example.myapp.ShareExtension",
+    families = ["iphone", "ipad"],
+    infoplists = ["ios/ShareExtension/Info.plist"],
+    minimum_os_version = IOS_MINIMUM_OS_VERSION,
+    provisioning_profile = ":share_profile",
+    version = ":app_version",
+    deps = [":share_lib"],
+)
+
+flutter_ios_app(
+    name = "app",
+    application = ":my_app",
+    bundle_id = "com.example.myapp",
+    extensions = [":share"],
+    provisioning_profile = ":app_profile",
+)
+```
+
+How extension linking and flags work:
+
+- **Compiler vs. linker flags:** Passing `copts = ["-application-extension"]` on the extension's
+  `swift_library` tells `swiftc` to reject app-only APIs (such as `UIApplication.shared`) in your own
+  extension code. On the link step, `rules_apple`'s `ios_extension` passes `-fapplication-extension`.
+  The pod targets under `@apple_model` are compiled once without `-application-extension` so a pod shared
+  by both app and extension is not compiled twice; a pod that calls app-only APIs is not filtered at
+  compile time.
+- **Shared vs. extension-only pods:** In Release and Profile builds (and Debug with
+  `pod_linkage = "static"`), every pod is built with static `alwayslink` libraries, so a pod listed in
+  both `Pods-Runner` and `Pods-Runner-ShareExtension` is linked into **both** the app binary and the
+  `.appex` binary. A pod listed only inside `target 'ShareExtension' do` stays in
+  `@apple_model//:Pods-Runner-ShareExtension` and is not linked into the app's `Runner` binary. In
+  Debug, `flutter_ios_app` embeds dynamic pods from `Pods-Runner` into the app's `Frameworks/`,
+  whereas extension targets depend on `@apple_model//:Pods-Runner-ShareExtension` (the pods' static
+  `alwayslink` libraries; `<pod>.framework` does not set `extension_safe = True`), so both
+  extension-only and shared dynamic pods link statically into the `.appex` binary unless explicitly
+  wrapped.
+- **Deployment targets:** Every aggregate target in `apple_model.json` must share one deployment target.
+  If `Runner` and an extension aggregate target declare different deployment targets in `ios/Podfile`,
+  pin loading stops with:
+
+  ```
+  apple_model: //:apple_model.json: aggregate targets have different deployment targets: Pods-Runner (15.0), Pods-Runner-ShareExtension (16.0); these rules build all pods of a pin for one deployment target. Set one `platform :ios, '<version>'` line in ios/Podfile (and remove or match any per-target `platform :ios` block), then pin again.
+  ```
+
+  Once the Podfile uses one deployment target for its pods, `ios_extension` can still set a higher
+  `minimum_os_version` for the `.appex` bundle if the extension's own Swift code needs newer Apple APIs.
+- **Signing and App Groups:** `ios_extension` is signed in its own target, so `flutter_ios_app`'s
+  `provisioning_profile` does not reach extensions. Give each extension its own `provisioning_profile`
+  and shared App Group entitlement (`flutter_ios_app` sets up the app side with
+  `additional_entitlements`; see [App extensions in the README](../README.md#app-extensions) and `#560`).
+- **No Flutter in the extension:** Flutter does not run inside an extension. Keeping the Podfile
+  extension block under `inherit! :search_paths` (without calling `flutter_install_all_ios_pods` again)
+  avoids pulling the Flutter engine or app plugins into `@apple_model//:Pods-Runner-ShareExtension`.
+
 ## Errors
 
 A model that does not match the app stops the build of the app, not the loading of its package (so
@@ -242,7 +353,9 @@ reason; pod-target refusals carry the tag `rdf-unsupported` and
 **Unsupported / not-tried Podfile and extension-target features** (not implemented or not tested by
 `apple_model`):
 
-- App-extension pods (`app_specs`; app extensions built with `ios_extension` do not use `apple_model`),
+- Podspec `app_specs` (CocoaPods aggregate targets for app extensions link via
+  `@apple_model//:Pods-<Podfile target>`, see [Extensions](#extensions); simulator execution and symbol
+  verification for extension pods remain pending in CI, `#677`),
   private spec repositories (no credentials in the pin container), `use_modular_headers!`, and CocoaPods
   plugins (`plugin 'cocoapods-…'`).
 
