@@ -123,7 +123,7 @@ Pass `cc_shared_library` (or `rust_shared_library`) targets to `flutter_plugin(n
 
 ### Plugin exclusions (`exclude_plugins` and `runner_provided_plugins`)
 
-- **`flutter_ios_app` / `flutter_macos_app` / `flutter_linux_app` / `flutter_windows_app(exclude_plugins = [...])`**: omits the named implementing packages from the generated native registrant and leaves out their native platform libraries (neither compiled, nor linked, nor registered; on Apple, required in `apple_model` mode when a plugin has no podspec). `native_deps` and Dart build hooks remain bundled.
+- **`flutter_ios_app` / `flutter_macos_app` / `flutter_linux_app` / `flutter_windows_app(exclude_plugins = [...])`**: omits the named implementing packages from the generated native registrant and leaves out their native platform libraries (neither compiled, nor linked, nor registered; on iOS, required in `apple_model` mode when a plugin has no podspec). `native_deps` and Dart build hooks remain bundled.
 - **`flutter_ios_app(runner_provided_plugins = [...])`** and **`flutter_macos_app(runner_provided_plugins = [...])`**: skips linking the pub hub's `flutter_apple_plugin_library` for plugins whose native code the runner links itself, while keeping registration in the generated registrant.
 
 ### Build hook data and network access (`hook_data`, `hook_network`)
