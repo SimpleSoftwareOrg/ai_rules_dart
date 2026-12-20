@@ -1924,8 +1924,8 @@ Future<String?> _bootIosSimulator(
     return null;
   }
   report.timings['boot iOS simulator'] = watch.elapsedMilliseconds;
-  final String stdoutText = '${res.stdout}';
-  final String stderrText = '${res.stderr}';
+  final stdoutText = '${res.stdout}';
+  final stderrText = '${res.stderr}';
   String? udid;
   for (final String line in const LineSplitter().convert(stdoutText)) {
     final Match? m = RegExp(r'^booted\s+(\S+)\s*$').firstMatch(line.trim());
@@ -2027,7 +2027,7 @@ Future<void> _verifySyntaxErrorAndRepair({
       reloadRejected && hasDiagnostic,
       <String, Object?>{
         'reply': reply,
-        if (rpcError != null) 'rpcError': rpcError,
+        'rpcError': ?rpcError,
         'diagnostics': newDiag,
       },
       err: err,
@@ -2077,7 +2077,7 @@ Future<void> _verifySyntaxErrorAndRepair({
         recoveryReply['code'] == 0,
     <String, Object?>{
       'reply': recoveryReply,
-      if (recoveryRpcError != null) 'rpcError': recoveryRpcError,
+      'rpcError': ?recoveryRpcError,
     },
     err: err,
   );
