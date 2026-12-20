@@ -23,7 +23,7 @@ output directory:
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
 load("//flutter/private:cc_runner_compile.bzl", "compile_and_link_runner", "make_runner_engine", "make_runner_extras", "make_runner_flags")
-load("//flutter/private:common.bzl", "compute_desktop_bundle_copies", "make_desktop_bundle_artifacts", "make_desktop_bundle_libs", "resolve_flutter_sdk_info")
+load("//flutter/private:common.bzl", "assemble_desktop_bundle_config", "make_desktop_bundle_artifacts", "make_desktop_bundle_libs", "resolve_flutter_sdk_info")
 load("//flutter/private:desktop_beta.bzl", "REGISTRANT_CHECK_ATTRS", "desktop_beta_notice", "registrant_check", "shown_label")
 load("//flutter/private:desktop_launcher.bzl", "DESKTOP_LAUNCHER_ATTRS", "create_desktop_launcher")
 load("//flutter/private:engine_helpers.bzl", "find_engine_header_dir")
@@ -603,13 +603,18 @@ def _flutter_windows_bundle_impl(ctx):
         if f.basename.endswith(".dll")
     ]
 
+    # Get the runner executable from the runner target.
+    runner_binary = _find_runner_binary(ctx)
+
     # Build the bundle config JSON for the Dart bundler tool.
     # Windows: engine DLL at root, AOT at data/app.so (matching flutter build layout).
     # The flutter::DartProject("data") constructor resolves AOT relative to data/.
     # Native FFI / Native Assets DLLs land next to the runner exe (`""`
     # prefix) so the Windows dynamic loader resolves them via the
     # standard search-path rules.
-    copies = compute_desktop_bundle_copies(
+    assembled = assemble_desktop_bundle_config(
+        ctx = ctx,
+        bundle_dir = bundle_dir,
         artifacts = make_desktop_bundle_artifacts(
             is_debug = is_debug,
             kernel_dill_path = app_info.kernel_dill.path if app_info.kernel_dill else None,
@@ -623,29 +628,23 @@ def _flutter_windows_bundle_impl(ctx):
             engine_dst_prefix = "",
             native_dst_prefix = "",
         ),
+        flutter_assets = flutter_assets,
+        engine_runtime_files = engine_runtime_files,
+        native_libs = native_libs,
+        code_asset_dirs = code_asset_dirs,
+        runner_binary = runner_binary,
+        runner_dst = app_name + ".exe",
+        additional_contents = ctx.attr.additional_contents,
+        case_insensitive = True,
     )
-    extra_inputs = []
+    extra_inputs = list(assembled.extra_inputs)
     if is_debug and app_info.kernel_dill:
         extra_inputs.append(app_info.kernel_dill)
     elif app_info.aot_output:
         extra_inputs.append(app_info.aot_output)
 
-    # Get the runner executable from the runner target.
-    runner_binary = _find_runner_binary(ctx)
-
-    copies.append({"src": runner_binary.path, "dst": app_name + ".exe"})
-
-    config = {
-        "output_dir": bundle_dir.path,
-        "copies": copies,
-        # The code assets' DLLs too (untested on Windows here).
-        "copy_dirs": [
-            {"src": flutter_assets.path, "dst": "data/flutter_assets"},
-        ] + [{"src": d.path, "dst": "."} for d in code_asset_dirs],
-    }
-
     config_file = ctx.actions.declare_file(ctx.label.name + "_bundle_config.json")
-    ctx.actions.write(config_file, json.encode(config))
+    ctx.actions.write(config_file, json.encode(assembled.config))
 
     inputs = [config_file, flutter_assets, icu_data, runner_binary] + extra_inputs + native_libs + code_asset_dirs + engine_runtime_files
 
@@ -699,6 +698,11 @@ flutter_windows_bundle_rule = rule(
             ),
             "app_name": attr.string(
                 doc = "Name of the application binary and bundle directory (defaults to target name). The bundle directory sits under a directory named after the target, `<target name>/<app_name>`, so bundles in one package may share an `app_name`.",
+            ),
+            "additional_contents": attr.label_keyed_string_dict(
+                allow_files = True,
+                default = {},
+                doc = "Extra files, executables, or directory outputs to copy into the bundle, mapping each target label to a bundle-relative destination directory (`\"\"` for the bundle root). Runfiles of an executable are not copied.",
             ),
             "_bundle_tool": attr.label(
                 default = Label("//flutter/private/tools:bundle_app"),

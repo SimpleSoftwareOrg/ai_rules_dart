@@ -36,6 +36,17 @@ _WINDOWS_OPT_CONFIG = {
     "//command_line_option:platforms": str(Label("//flutter/platforms:windows_x64")),
 }
 
+def _dir_fixture_impl(ctx):
+    out = ctx.actions.declare_directory(ctx.label.name)
+    ctx.actions.run_shell(
+        outputs = [out],
+        command = "mkdir -p %s/sub && printf 'a\\n' > %s/a.txt && printf 'b\\n' > %s/sub/b.txt" % (out.path, out.path, out.path),
+        toolchain = None,
+    )
+    return [DefaultInfo(files = depset([out]))]
+
+_dir_fixture = rule(implementation = _dir_fixture_impl)
+
 def _windows_engine_test_impl(env, target):
     env.expect.that_target(target).has_provider(DefaultInfo)
     env.expect.that_target(target).has_provider(CcInfo)
@@ -725,6 +736,190 @@ def _windows_registrant_exclude_unknown_fails_test(name):
         expect_failure = True,
     )
 
+def _windows_additional_contents_test_impl(env, target):
+    actions = [a for a in target[TestingAspectInfo].actions if a.mnemonic == "FlutterWindowsBundle"]
+    env.expect.that_int(len(actions)).equals(1)
+    if actions:
+        input_basenames = [f.basename for f in actions[0].inputs.to_list()]
+        env.expect.that_collection(input_basenames).contains_at_least([
+            target.label.name + "_lic.txt",
+            target.label.name + "_top.txt",
+            target.label.name + "_helper.exe",
+            target.label.name + "_dir",
+            target.label.name + "_rootdir",
+        ])
+
+    config_writes = [
+        a
+        for a in target[TestingAspectInfo].actions
+        if a.mnemonic == "FileWrite" and any([o.basename.endswith("_bundle_config.json") for o in a.outputs.to_list()])
+    ]
+    env.expect.that_int(len(config_writes)).equals(1)
+    if config_writes:
+        config = json.decode(config_writes[0].content)
+        env.expect.that_bool(config.get("case_insensitive", False)).equals(True)
+        copies = {c["dst"]: c for c in config.get("copies", [])}
+        env.expect.that_bool(("data/" + target.label.name + "_lic.txt") in copies).equals(True)
+        env.expect.that_bool((target.label.name + "_top.txt") in copies).equals(True)
+        helper_dst = "bin/" + target.label.name + "_helper.exe"
+        env.expect.that_bool(helper_dst in copies).equals(True)
+        if helper_dst in copies:
+            env.expect.that_bool(copies[helper_dst].get("executable", False)).equals(True)
+        copy_dirs = {c["dst"]: c for c in config.get("copy_dirs", [])}
+        env.expect.that_bool("extras" in copy_dirs).equals(True)
+        env.expect.that_bool("." in copy_dirs).equals(True)
+
+def _windows_additional_contents_fixtures(name):
+    fake_application(
+        name = name + "_app",
+        debug = False,
+        tags = ["manual"],
+        target_compatible_with = ["@platforms//os:windows"],
+    )
+    write_file(
+        name = name + "_lic",
+        out = name + "_subject_lic.txt",
+        content = ["MIT"],
+        tags = ["manual"],
+    )
+    write_file(
+        name = name + "_top",
+        out = name + "_subject_top.txt",
+        content = ["TOP"],
+        tags = ["manual"],
+    )
+    write_file(
+        name = name + "_helper",
+        out = name + "_subject_helper.exe",
+        content = ["MZ"],
+        is_executable = True,
+        tags = ["manual"],
+    )
+    _dir_fixture(
+        name = name + "_subject_dir",
+        tags = ["manual"],
+    )
+    _dir_fixture(
+        name = name + "_subject_rootdir",
+        tags = ["manual"],
+    )
+    return {
+        name + "_lic": "data",
+        name + "_top": "",
+        name + "_helper": "bin",
+        name + "_subject_dir": "extras",
+        name + "_subject_rootdir": "",
+    }
+
+def _windows_additional_contents_test(name):
+    additional_contents = _windows_additional_contents_fixtures(name)
+    write_file(
+        name = name + "_runner",
+        out = name + "_runner.exe",
+        content = ["MZ"],
+        tags = ["manual"],
+    )
+    flutter_windows_bundle(
+        name = name + "_subject",
+        application = name + "_app",
+        runner = name + "_runner",
+        additional_contents = additional_contents,
+        tags = ["manual"],
+    )
+    analysis_test(
+        name = name,
+        impl = _windows_additional_contents_test_impl,
+        target = name + "_subject",
+        config_settings = _WINDOWS_CONFIG,
+    )
+
+def _windows_app_additional_contents_test(name):
+    additional_contents = _windows_additional_contents_fixtures(name)
+    flutter_windows_app(
+        name = name + "_subject",
+        application = name + "_app",
+        additional_contents = additional_contents,
+        tags = ["manual"],
+        target_compatible_with = ["@platforms//os:windows"],
+    )
+    analysis_test(
+        name = name,
+        impl = _windows_additional_contents_test_impl,
+        target = name + "_subject",
+        config_settings = _WINDOWS_CONFIG,
+        attr_values = {"target_compatible_with": ["@platforms//os:windows"]},
+    )
+
+def _windows_additional_contents_failure_impl(env, target):
+    for expected in env.ctx.attr.expected_messages:
+        env.expect.that_target(target).failures().contains_predicate(matching.contains(expected))
+
+def _make_windows_failure_test(name, additional_contents_fn, expected_messages):
+    fake_application(
+        name = name + "_app",
+        debug = False,
+        tags = ["manual"],
+        target_compatible_with = ["@platforms//os:windows"],
+    )
+    write_file(
+        name = name + "_runner",
+        out = name + "_runner.exe",
+        content = ["MZ"],
+        tags = ["manual"],
+    )
+    additional_contents = additional_contents_fn(name)
+    flutter_windows_bundle(
+        name = name + "_subject",
+        application = name + "_app",
+        runner = name + "_runner",
+        additional_contents = additional_contents,
+        tags = ["manual"],
+    )
+    analysis_test(
+        name = name,
+        impl = _windows_additional_contents_failure_impl,
+        target = name + "_subject",
+        expect_failure = True,
+        attr_values = {
+            "expected_messages": expected_messages,
+        },
+        attrs = {"expected_messages": attr.string_list()},
+        config_settings = _WINDOWS_CONFIG,
+    )
+
+def _windows_additional_contents_drive_fails_test(name):
+    def _setup(n):
+        write_file(name = n + "_f", out = n + "_f.txt", content = ["x"], tags = ["manual"])
+        return {n + "_f": "D:foo"}
+
+    _make_windows_failure_test(name, _setup, ["drive-qualified"])
+
+def _windows_additional_contents_case_conflict_fails_test(name):
+    def _setup(n):
+        write_file(name = n + "_upper", out = n + "_upper/README.txt", content = ["a"], tags = ["manual"])
+        write_file(name = n + "_lower", out = n + "_lower/readme.txt", content = ["b"], tags = ["manual"])
+        return {
+            n + "_upper": "data",
+            n + "_lower": "data",
+        }
+
+    _make_windows_failure_test(
+        name,
+        _setup,
+        ["readme.txt", name + "_upper", name + "_lower"],
+    )
+
+def _windows_additional_contents_rule_conflict_fails_test(name):
+    def _setup(n):
+        write_file(name = n + "_dll", out = n + "_dll/flutter_windows.dll", content = ["fake"], tags = ["manual"])
+        return {n + "_dll": ""}
+
+    _make_windows_failure_test(
+        name,
+        _setup,
+        ["flutter_windows.dll", name + "_dll"],
+    )
+
 def windows_rules_test_suite(name):
     """Direct analysis tests for Windows rules.
 
@@ -752,5 +947,10 @@ def windows_rules_test_suite(name):
             _windows_app_test,
             _windows_app_executable_test,
             _windows_apps_share_app_name_test,
+            _windows_additional_contents_test,
+            _windows_app_additional_contents_test,
+            _windows_additional_contents_drive_fails_test,
+            _windows_additional_contents_case_conflict_fails_test,
+            _windows_additional_contents_rule_conflict_fails_test,
         ],
     )
