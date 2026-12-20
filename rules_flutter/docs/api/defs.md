@@ -65,6 +65,7 @@ artifacts:
 - [`flutter_aot_target`](#flutter_aot_target)
 - [`flutter_apple_plist_values`](#flutter_apple_plist_values)
 - [`flutter_bundle_info`](#flutter_bundle_info)
+- [`flutter_desktop_export`](#flutter_desktop_export)
 - [`flutter_kernel_target`](#flutter_kernel_target)
 - [`flutter_native_library`](#flutter_native_library)
 - [`flutter_plugin`](#flutter_plugin)
@@ -162,6 +163,26 @@ Wraps no build rules of its own so `bazel run` on `ios_application` and `macos_a
 | --- | --- | --- | --- | --- |
 | `name` | `NAME` | Yes | — | A unique name for this target. |
 | `app` | `LABEL` | Yes | — | Application target providing `AppleBundleInfo` or `FlutterBundleInfo`. |
+
+## `flutter_desktop_export`
+
+*Executable rule* · **Experimental**
+
+```starlark
+load("@rules_flutter//flutter:defs.bzl", "flutter_desktop_export")
+```
+
+Experimental. Exports a built desktop Flutter bundle (Linux, Windows, or macOS) to the stock `build/` directory in the workspace.
+
+Run with `bazel run -c opt //:export_windows` (or `export_linux` / `export_macos`). Copies read-only Bazel bundle outputs into writable files while keeping executable bits and symlinks (unpacking macOS `.app` archives via `ditto` on macOS), removes only stale files written by the previous export, and preserves user-added files.
+
+### Attributes
+
+| Attribute | Type | Mandatory | Default | Description |
+| --- | --- | --- | --- | --- |
+| `name` | `NAME` | Yes | — | A unique name for this target. |
+| `app` | `LABEL` | Yes | — | Desktop bundle or application target (`flutter_linux_app`, `flutter_linux_bundle`, `flutter_windows_app`, `flutter_windows_bundle`, `flutter_macos_app`, `macos_application`, or `flutter_bundle_info`). |
+| `dest` | `STRING` | No | `""` | Optional destination directory relative to the package containing this target (must remain inside the workspace; pass `-- --dest <dir>` on the command line to export outside). Defaults to Flutter's stock path for the target platform, CPU, and build mode. |
 
 ## `flutter_kernel_target`
 

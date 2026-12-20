@@ -62,6 +62,7 @@ load("//flutter/private:flutter_application.bzl", "flutter_application_error", _
 load("//flutter/private:flutter_bundle.bzl", "project_pub_packages", _flutter_pub_packages = "flutter_pub_packages")
 load("//flutter/private:flutter_bundle_info.bzl", _flutter_bundle_info = "flutter_bundle_info")
 load("//flutter/private:flutter_defines_files.bzl", _dart_defines = "dart_defines")
+load("//flutter/private:flutter_desktop_export.bzl", _flutter_desktop_export = "flutter_desktop_export")
 load("//flutter/private:flutter_dist.bzl", _flutter_dist = "flutter_dist")
 load("//flutter/private:flutter_gen_l10n.bzl", "l10n_attach", "project_language_version", "project_license", "project_pubspec_identity", "project_test_data")
 load("//flutter/private:flutter_integration_test.bzl", _flutter_integration_test = "flutter_integration_test")
@@ -182,6 +183,7 @@ def flutter_library(name, **kwargs):
 
 flutter_apple_plist_values = _flutter_apple_plist_values
 flutter_bundle_info = _flutter_bundle_info
+flutter_desktop_export = _flutter_desktop_export
 flutter_dist = _flutter_dist
 flutter_native_library = _flutter_native_library
 flutter_plugin = _flutter_plugin

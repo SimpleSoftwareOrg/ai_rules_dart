@@ -403,6 +403,19 @@ bzl_library(
 )
 
 bzl_library(
+    name = "flutter_desktop_export",
+    srcs = ["flutter_desktop_export.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":common",
+        ":flutter_bundle_info",
+        "//flutter:providers",
+        "@rules_apple//apple",
+        "@rules_dart//dart:utils",
+    ],
+)
+
+bzl_library(
     name = "flutter_android_engine_repo",
     srcs = ["flutter_android_engine_repo.bzl"],
     visibility = ["//visibility:public"],
