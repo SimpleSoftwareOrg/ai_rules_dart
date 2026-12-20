@@ -3017,7 +3017,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends \
-            xvfb libgtk-3-0 libgl1-mesa-dri libegl1 ninja-build clang cmake pkg-config
+            xvfb libgtk-3-0 libgl1-mesa-dri libegl1 libgles2 ninja-build clang cmake pkg-config
       - name: Build flutter_dev and agent_e2e
         run: |
           bazel build //tools/flutter_dev:flutter_dev //tools/flutter_dev:agent_e2e
