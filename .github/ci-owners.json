@@ -9,6 +9,7 @@
     ["rules_flutter/docs/api.txt", "flutter/docs"],
     ["rules_flutter/docs/macos-notarization.md", "flutter/docs"],
     ["rules_flutter/docs/troubleshooting.md", "flutter/docs"],
+    ["rules_flutter/docs/ide.md", "flutter/docs"],
     ["rules_dart/dart/defs.bzl", "dart/facade"],
     ["rules_dart/dart/utils.bzl", "dart/facade"],
     ["rules_dart/dart/internal/utils.bzl", "dart/facade"],

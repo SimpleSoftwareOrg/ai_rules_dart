@@ -286,6 +286,7 @@ def planted_problems():
         ("rules_flutter/docs/migrating.md", [], ["snippet-tests"]),
         ("rules_flutter/docs/side-by-side.md", [], ["snippet-tests"]),
         ("rules_flutter/docs/troubleshooting.md", [], ["unit-tests"]),
+        ("rules_flutter/docs/ide.md", [], ["unit-tests"]),
         ("rules_flutter/docs/api/defs.md", [], ["unit-tests"]),
         ("rules_flutter/docs/api.txt", [], ["unit-tests"]),
     ]

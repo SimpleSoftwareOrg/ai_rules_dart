@@ -102,6 +102,7 @@ bazel test //...
 | Native / FFI assets              | [Build hooks](docs/pub.md#build-hooks), [Recorded uses and link hooks](#recorded-uses-and-link-hooks), [`e2e/ext_exemplar/`](e2e/ext_exemplar/)                                    |
 | Gazelle                          | [BUILD file generation with Gazelle](#build-file-generation-with-gazelle)                                                                                                          |
 | Shipping a binary                | [Ship a program](#ship-a-program), [`docs/shipping.md`](docs/shipping.md)                                                                                                          |
+| IDE setup                        | [IDE setup](#ide-setup), [`docs/ide.md`](docs/ide.md)                                                                                                                              |
 | Coming from `dart` CLI           | [Command mapping and coding-agent notes](docs/cli-parity.md)                                                                                                                       |
 | Troubleshooting                  | [Common error messages and fixes](docs/troubleshooting.md)                                                                                                                         |
 
@@ -121,7 +122,7 @@ bazel test //...
   - [Using pub.dev packages](#using-pubdev-packages)
   - [BUILD file generation with Gazelle](#build-file-generation-with-gazelle)
   - [Code generation](#code-generation)
-  - [IDE setup](#ide-setup)
+  - [IDE setup](#ide-setup) and [IDE guide](docs/ide.md)
   - [Recommended Bazel settings](#recommended-bazel-settings)
   - [Diagnosing slow incremental builds](#diagnosing-slow-incremental-builds)
   - [Static analysis and formatting](#static-analysis-and-formatting)
@@ -1045,7 +1046,18 @@ bazel run @rules_dart//dart:ide
   custom tooling.
 
 Add `.dart_tool/` and generated non-checked-in file patterns to `.gitignore` so
-editor files stay untracked.
+editor files stay untracked, and exclude Bazel output symlinks in
+`analysis_options.yaml` so your editor's analyzer never walks `bazel-*`:
+
+```yaml
+# analysis_options.yaml
+analyzer:
+  exclude:
+    - "bazel-*/**"
+```
+
+For editor-specific instructions (VS Code, Android Studio / IntelliJ IDEA,
+Neovim, Zed, and troubleshooting red lines), see the [IDE guide](docs/ide.md).
 
 ### Recommended Bazel settings
 

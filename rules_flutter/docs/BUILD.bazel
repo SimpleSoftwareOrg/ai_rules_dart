@@ -508,3 +508,21 @@ dart_test(
         "@tool_deps//:test",
     ],
 )
+
+# Checks IDE guide launch/run snippets against `flutter_dev ide` output.
+dart_test(
+    name = "ide_doc_test",
+    size = "small",
+    data = [
+        "ide.md",
+    ],
+    env = {
+        "IDE_DOC_RLOCATION": "$(rlocationpath ide.md)",
+    },
+    main = "ide_doc_test.dart",
+    deps = [
+        "//tools/flutter_dev:lib",
+        "@rules_dart//dart/internal:ide_test",
+        "@rules_dart//dart/runfiles",
+    ],
+)
