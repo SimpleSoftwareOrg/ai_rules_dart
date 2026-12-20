@@ -2332,6 +2332,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           FAIL_FAST_SELF_JOB: fail-fast (merge group)
           FAIL_FAST_CONCLUSION_JOB: Flutter CI conclusion
+          FAIL_FAST_GROUP_REF: ${{ github.event.merge_group.head_ref }}
         shell: bash
         run: bash .github/scripts/fail_fast_watch.sh
   conclusion:
