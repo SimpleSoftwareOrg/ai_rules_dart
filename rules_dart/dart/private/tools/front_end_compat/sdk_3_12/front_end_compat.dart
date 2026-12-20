@@ -70,3 +70,9 @@ void setDummyClassTypeParametersForTest(
   target.typeParameters.addAll(source.typeParameters);
   extTarget.typeParameters.addAll(source.typeParameters);
 }
+
+/// Clears scope references on [function]: Dart 3.12.2 `FunctionNode` has
+/// `scope` but no `capturedContexts` or `thisVariable` fields.
+void resetFunctionNodeScopes(FunctionNode function) {
+  function.scope = null;
+}

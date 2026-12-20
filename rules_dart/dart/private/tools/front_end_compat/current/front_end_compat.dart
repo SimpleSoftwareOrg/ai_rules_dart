@@ -74,3 +74,10 @@ void setDummyClassTypeParametersForTest(
   target.typeParameters = source.typeParameters;
   extTarget.typeParameters = source.typeParameters;
 }
+
+/// Clears Dart 3.13+ scope and capture references on [function].
+void resetFunctionNodeScopes(FunctionNode function) {
+  function.scope = null;
+  function.capturedContexts = null;
+  function.thisVariable = null;
+}

@@ -5368,9 +5368,7 @@ void _clearKernelDummies() {
   dummyFunctionNode.body = null;
   dummyFunctionNode.emittedValueType = null;
   dummyFunctionNode.redirectingFactoryTarget = null;
-  dummyFunctionNode.scope = null;
-  dummyFunctionNode.capturedContexts = null;
-  dummyFunctionNode.thisVariable = null;
+  resetFunctionNodeScopes(dummyFunctionNode);
   dummyFunctionNode.returnType = const DynamicType();
   if (!identical(
     dummyFunctionNode.typeParameters,
