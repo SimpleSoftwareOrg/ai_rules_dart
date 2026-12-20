@@ -487,8 +487,8 @@ public final class ToolsTest {
 
   private static void nativeDirKeepDebugSymbolsAndPickFirsts(Path tmp) throws Exception {
     if (System.getProperty("os.name").toLowerCase().contains("win")) return;
-    Path d1 = Files.createDirectories(tmp.resolve("nd_keep/d1"));
-    Path d2 = Files.createDirectories(tmp.resolve("nd_keep/d2"));
+    Path d1 = Files.createDirectories(tmp.resolve("native_dir_keep/d1"));
+    Path d2 = Files.createDirectories(tmp.resolve("native_dir_keep/d2"));
     byte[] keepFirst = arm64ElfBytes("keep-first");
     byte[] keepSecond = arm64ElfBytes("keep-second");
     Path failStrip = script(tmp, "keep_dup_strip_must_not_run", "echo 'strip must not run' >&2; exit 1");
@@ -496,8 +496,8 @@ public final class ToolsTest {
     // Kept library with identical bytes in two dirs: stored once, unstripped, no symbols.
     Files.write(d1.resolve("libkeep.so"), keepFirst);
     Files.write(d2.resolve("libkeep.so"), keepFirst);
-    Path sameZip = tmp.resolve("nd_keep/same.zip");
-    Path sameSyms = tmp.resolve("nd_keep/same_syms.zip");
+    Path sameZip = tmp.resolve("native_dir_keep/same.zip");
+    Path sameSyms = tmp.resolve("native_dir_keep/same_syms.zip");
     ByteArrayOutputStream sameErr = new ByteArrayOutputStream();
     int sameRc = Apk.nativeDir(List.of(
         "--abi", "arm64-v8a",
@@ -524,7 +524,7 @@ public final class ToolsTest {
         "--abi", "arm64-v8a",
         "--strip", failStrip.toString(),
         "--keep-debug-symbols", "**/libkeep.so",
-        "--out", tmp.resolve("nd_keep/diff.zip").toString(),
+        "--out", tmp.resolve("native_dir_keep/diff.zip").toString(),
         d1.toString(), d2.toString()), new PrintStream(diffErr));
     String diffMsg = diffErr.toString(StandardCharsets.UTF_8);
     check(diffRc == 1
@@ -534,8 +534,8 @@ public final class ToolsTest {
         "different kept library without pickFirsts fails naming both origins and pickFirsts: " + diffMsg);
 
     // Kept library with different bytes and matching --jni-pick-first: first wins, unstripped, once, no symbols.
-    Path pfZip = tmp.resolve("nd_keep/pf.zip");
-    Path pfSyms = tmp.resolve("nd_keep/pf_syms.zip");
+    Path pfZip = tmp.resolve("native_dir_keep/pf.zip");
+    Path pfSyms = tmp.resolve("native_dir_keep/pf_syms.zip");
     ByteArrayOutputStream pfErr = new ByteArrayOutputStream();
     int pfRc = Apk.nativeDir(List.of(
         "--abi", "arm64-v8a",
