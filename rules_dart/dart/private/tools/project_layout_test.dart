@@ -102,7 +102,7 @@ void main() {
     expect(Directory('${tmp.path}/out').listSync(), isEmpty);
   });
 
-  test('names only staged packages when named, while pubspec keeps all', () {
+  test('names only staged packages and mentioned pubspec deps when named', () {
     final String lib = input('pkg/a/lib/a.dart');
     final String extOpts = input('external/ext_used/lib/rules.yaml', '');
     final project = '${tmp.path}/out/t.proj';
@@ -110,8 +110,9 @@ void main() {
       LayoutManifest.parse(
         [
           'name\tt',
+          'sdk\t3.13.5',
           'named\t1',
-          'pkg\ta\tpkg/a\t\t',
+          'pkg\ta\tpkg/a\t3.11\t',
           'pkg\tdep_main\tpkg/dep_main\t\t',
           'pkg\text_used\t../ext_used\t\t',
           'pkg\text_unused\t../ext_unused/sub\t\t',
@@ -130,25 +131,136 @@ void main() {
     );
     expect(config, isNot(contains('"dep_main"')));
     expect(config, isNot(contains('"ext_unused"')));
+    // No `package:` URIs mentioned in `own`: empty `dependencies:`, but own
+    // language version still sets the package stub's SDK constraint.
     expect(
       read('$project/src/pkg/a/pubspec.yaml'),
-      contains(
-        'dependencies:\n'
-        '  dep_main: any\n'
-        '  ext_unused: any\n'
-        '  ext_used: any\n',
-      ),
+      'name: a\nenvironment:\n  sdk: "^3.11.0"\n',
     );
     expect(
       read('$project/pubspec.yaml'),
-      contains(
-        'dependencies:\n'
-        '  a: any\n'
-        '  dep_main: any\n'
-        '  ext_unused: any\n'
-        '  ext_used: any\n',
-      ),
+      'name: analyze_stub\nenvironment:\n  sdk: "^3.13.0"\n',
     );
+  });
+
+  group('summary-mode pubspec stub pruning', () {
+    test(
+      'keeps packages mentioned across libs, parts, multi-line imports, '
+      'comments, and strings, and ignores unknown or unmentioned packages',
+      () {
+        final String lib = input(
+          'pkg/a/lib/a.dart',
+          "part 'a_part.dart';\n"
+              "import 'package:dep_direct/d.dart';\n"
+              'import\n'
+              "  'package:dep_multiline/m.dart';\n"
+              "import 'package:unknown_pkg/u.dart';\n"
+              "import 'package:test/test.dart';\n"
+              '// package:dep_comment/c.dart\n',
+        );
+        final String part = input(
+          'pkg/a/lib/a_part.dart',
+          "part of 'a.dart';\n"
+              "const s = 'package:dep_part_str/s.dart';\n"
+              "import 'package:ext_part/p.dart';\n",
+        );
+        final project = '${tmp.path}/out/t.proj';
+        layOutProject(
+          LayoutManifest.parse(
+            [
+              'name\tt',
+              'sdk\t3.13.5',
+              'named\t1',
+              'pkg\ta\tpkg/a\t3.11\t',
+              'pkg\tdep_direct\tpkg/dep_direct\t\t',
+              'pkg\tdep_multiline\tpkg/dep_multiline\t\t',
+              'pkg\tdep_comment\tpkg/dep_comment\t\t',
+              'pkg\tdep_part_str\tpkg/dep_part_str\t\t',
+              'pkg\tdep_unused\tpkg/dep_unused\t\t',
+              'pkg\text_part\t../ext_part\t\t',
+              'pkg\text_unused\t../ext_unused\t\t',
+              'file\t$lib\tpkg/a/lib/a.dart\t\t0',
+              'file\t$part\tpkg/a/lib/a_part.dart\t\t0',
+              'own\t$lib\tpkg/a/lib/a.dart',
+              'own\t$part\tpkg/a/lib/a_part.dart',
+            ].join('\n'),
+          ),
+          project,
+        );
+        const expectedDeps =
+            'dependencies:\n'
+            '  dep_comment: any\n'
+            '  dep_direct: any\n'
+            '  dep_multiline: any\n'
+            '  dep_part_str: any\n'
+            '  ext_part: any\n';
+        expect(
+          read('$project/src/pkg/a/pubspec.yaml'),
+          'name: a\nenvironment:\n  sdk: "^3.11.0"\n$expectedDeps',
+        );
+        expect(
+          read('$project/pubspec.yaml'),
+          'name: analyze_stub\nenvironment:\n  sdk: "^3.13.0"\n$expectedDeps',
+        );
+      },
+    );
+
+    test('prunes directory-staged stubs and omits deps when own is empty', () {
+      input('gen/other/lib/o.dart');
+      final project = '${tmp.path}/out/t.proj';
+      layOutProject(
+        LayoutManifest.parse(
+          [
+            'name\tt',
+            'sdk\t3.13.5',
+            'named\t1',
+            'pkg\tother\tgen/other\t3.10\t',
+            'pkg\tunused\tpkg/unused\t\t',
+            'file\t${tmp.path}/in/gen/other\tgen/other\t\t1',
+          ].join('\n'),
+        ),
+        project,
+      );
+      expect(
+        read('$project/src/gen/other/pubspec.yaml'),
+        'name: other\nenvironment:\n  sdk: "^3.10.0"\n',
+      );
+      expect(
+        read('$project/pubspec.yaml'),
+        'name: analyze_stub\nenvironment:\n  sdk: "^3.13.0"\n',
+      );
+    });
+
+    test('falls back to all packages when an own file cannot be read', () {
+      final String lib = input('pkg/a/lib/a.dart');
+      final ownDir = '${tmp.path}/in/pkg/a/lib';
+      final project = '${tmp.path}/out/t.proj';
+      layOutProject(
+        LayoutManifest.parse(
+          [
+            'name\tt',
+            'sdk\t3.13.5',
+            'named\t1',
+            'pkg\ta\tpkg/a\t3.11\t',
+            'pkg\tdep_main\tpkg/dep_main\t\t',
+            'pkg\text_unused\t../ext_unused\t\t',
+            'file\t$lib\tpkg/a/lib/a.dart\t\t0',
+            'own\t$ownDir\tpkg/a/lib',
+          ].join('\n'),
+        ),
+        project,
+      );
+      expect(
+        read('$project/src/pkg/a/pubspec.yaml'),
+        'name: a\nenvironment:\n  sdk: "^3.11.0"\n'
+        'dependencies:\n  dep_main: any\n  ext_unused: any\n',
+      );
+      expect(
+        read('$project/pubspec.yaml'),
+        'name: analyze_stub\nenvironment:\n  sdk: "^3.13.0"\n'
+        'dependencies:\n  a: any\n  dep_main: any\n  ext_unused: any\n',
+      );
+    });
   });
 
   test('links the files of a directory input and lists no manifest', () {

@@ -813,7 +813,8 @@ def _analyze_summary_or_source(ctx, info, srcs, opts, get_staged, get_sdk_inputs
     # there, but in no dependency's summary. Imports of closure
     # dependencies resolve through their summaries by URI, so
     # `package_config.json` names only packages with staged files while
-    # the pubspec stub keeps every closure package name for
+    # the pubspec stub keeps only the closure packages mentioned in the
+    # target's own files (falling back to all on read error) for
     # `depend_on_referenced_packages`.
     summary_staged = project_layout(
         ctx,

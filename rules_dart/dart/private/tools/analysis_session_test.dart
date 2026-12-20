@@ -347,6 +347,39 @@ void main() {
     expect(fixed.timing, contains('session=hit'));
   });
 
+  test('a summary session reopens when an own file mentions a pruned closure '
+      'package', () async {
+    final AnalysisCache cache = newCache();
+    addTearDown(cache.clear);
+    final dep = Directory(p.join(tmp.path, 'stub_dep'))
+      ..createSync(recursive: true);
+    await summarizeDep(dep, 'int answer() => 42;\n');
+    final _Target t = target('stub_reopen')
+      ..named = true
+      ..extraPackages.add('pkg\tdep\t../dep\t3.0\t')
+      ..summaries.add(p.join(dep.path, 'dep.sum'))
+      ..options =
+          'linter:\n'
+          '  rules:\n'
+          '    depend_on_referenced_packages: true\n'
+      ..files['a.dart'] = 'int x() => 1;\n';
+    final _Run first = await runBoth(t, cache);
+    expect(first.code, 0, reason: first.printed);
+    expect(first.timing, contains('session=new'));
+
+    t.files['a.dart'] = "import 'package:dep/d.dart';\nint x() => answer();\n";
+    final _Run second = await runBoth(t, cache);
+    expect(second.code, 0, reason: second.printed);
+    expect(second.printed, isNot(contains('depend_on_referenced_packages')));
+    expect(second.timing, contains('reopen=pubspec_stubs'));
+
+    t.files['a.dart'] =
+        "import 'package:dep/d.dart';\nint x() => answer() + 1;\n";
+    final _Run third = await runBoth(t, cache);
+    expect(third.code, 0, reason: third.printed);
+    expect(third.timing, contains('session=hit'));
+  });
+
   test('a session answers again after an edit the analyzer throws '
       'on', () async {
     giveSummaryOffsets = false;
@@ -2323,6 +2356,8 @@ final class _Target {
   String options = 'linter:\n  rules:\n    - avoid_print\n';
   final List<String> summaries = [];
   final List<String> digests = [];
+  final List<String> extraPackages = [];
+  bool named = false;
   String? unusedOut;
 
   String get project => p.join(dir, 'out', '$name.stage', '$name.proj');
@@ -2340,8 +2375,9 @@ final class _Target {
     final records = <String>[
       'name\t$name',
       'sdk\t${Platform.version.split(' ').first}',
-      'named\t0',
+      'named\t${named ? '1' : '0'}',
       'pkg\t$name\tpkg/$name\t3.0\t',
+      ...extraPackages,
     ];
     for (final MapEntry(key: String rel, value: String text) in files.entries) {
       final String path = input('pkg/$name/lib/$rel');

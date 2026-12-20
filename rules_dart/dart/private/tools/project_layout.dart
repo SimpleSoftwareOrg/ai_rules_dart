@@ -44,6 +44,7 @@
 // error unless they share a short path and bytes.
 //
 // This file uses `dart:io` alone, so every runner can list it in `srcs`.
+import 'dart:convert' show latin1;
 import 'dart:io';
 
 /// The layout flag every runner accepts before its own arguments.
@@ -356,6 +357,26 @@ final class _PackageIndex {
 bool _isUnder(String shortPath, String root) =>
     root.isEmpty || shortPath == root || shortPath.startsWith('$root/');
 
+final RegExp _packageUriName = RegExp('package:([A-Za-z_][A-Za-z0-9_]*)/');
+
+/// Package names in a `package:` URI anywhere in [paths] (a superset of
+/// those their directives import), or null when one cannot be read.
+Set<String>? mentionedLayoutPackages(Iterable<String> paths) {
+  final names = <String>{};
+  for (final path in paths) {
+    final String text;
+    try {
+      text = latin1.decode(File(path).readAsBytesSync());
+    } on FileSystemException {
+      return null;
+    }
+    for (final RegExpMatch m in _packageUriName.allMatches(text)) {
+      names.add(m[1]!);
+    }
+  }
+  return names;
+}
+
 /// `pubspec_stub` of `project_staging.bzl`.
 String layoutPubspecStub(
   List<LayoutPackage> packages, {
@@ -442,7 +463,11 @@ String _workspacePath(String shortPath) => shortPath.startsWith('../')
 ///
 /// Both are removed first, so a project left by an earlier run in the same
 /// output directory cannot widen what this run reads.
-void layOutProject(LayoutManifest manifest, String project) {
+///
+/// Returns the package names found in `manifest.own` when summary-mode stub
+/// pruning ran, or null when every package was listed (source mode or an
+/// unreadable `own` file).
+Set<String>? layOutProject(LayoutManifest manifest, String project) {
   removeLayout(project);
   final String proj = _trimSlash(project);
   final String extDir = _extpkgsDir(proj);
@@ -460,6 +485,21 @@ void layOutProject(LayoutManifest manifest, String project) {
     for (final f in manifest.files)
       if (!f.isExternal) f,
   ];
+
+  // A stub's dependencies are only needed for `depend_on_referenced_packages`,
+  // which checks `package:` URIs in the files being checked. In summary mode a
+  // stub lists only the packages those files mention (plus its own package for
+  // languageVersion), avoiding parsing the full transitive closure YAML.
+  final Set<String>? mentioned = manifest.allPackagesNamed
+      ? mentionedLayoutPackages(manifest.own.map((f) => f.path))
+      : null;
+  List<LayoutPackage> stubPackages(String name) {
+    if (mentioned == null) return packages;
+    return [
+      for (final p in packages)
+        if (p.name == name || mentioned.contains(p.name)) p,
+    ];
+  }
 
   // One stub pubspec per main-repository package root holding a staged file.
   final allRoots = <String, String>{};
@@ -502,7 +542,7 @@ void layOutProject(LayoutManifest manifest, String project) {
       _write(
         '$proj/src/$rel',
         layoutPubspecStub(
-          packages,
+          stubPackages(name),
           name: name,
           sdkVersion: manifest.sdkVersion,
         ),
@@ -535,7 +575,7 @@ void layOutProject(LayoutManifest manifest, String project) {
       _write(
         dest,
         layoutPubspecStub(
-          packages,
+          stubPackages(name),
           name: name,
           sdkVersion: manifest.sdkVersion,
         ),
@@ -599,7 +639,10 @@ void layOutProject(LayoutManifest manifest, String project) {
   );
   _write(
     '$proj/pubspec.yaml',
-    layoutPubspecStub(packages, sdkVersion: manifest.sdkVersion),
+    layoutPubspecStub(
+      stubPackages('analyze_stub'),
+      sdkVersion: manifest.sdkVersion,
+    ),
   );
 
   // Everything under `src/` is there to resolve against and excluded, but
@@ -630,6 +673,7 @@ void layOutProject(LayoutManifest manifest, String project) {
     '$proj/analysis_options.yaml',
     _wrapperOptions([...excluded.toList()..sort(), ...stubPaths]),
   );
+  return mentioned;
 }
 
 /// `_is_under_dir` of `analyze_targets.bzl`: whether [path] sits below the
