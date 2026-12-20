@@ -141,4 +141,47 @@ void main() {
       isNull,
     );
   });
+
+  test('matching pre-link and final manifests pass', () {
+    const manifest =
+        '{"format-version":[1,0,0],"native-assets":{"ios_arm64":'
+        '{"package:native_link/native_link.dart":'
+        '["absolute","native_link.framework/native_link"]}}}';
+    expect(preLinkManifestMismatch(manifest, manifest), isNull);
+  });
+
+  test('asset dropped by link hook passes pre-link comparison', () {
+    const preLink =
+        '{"format-version":[1,0,0],"native-assets":{"ios_arm64":'
+        '{"package:a/a.dart":["absolute","a.framework/a"],'
+        '"package:b/b.dart":["absolute","b.framework/b"]}}}';
+    const finalManifest =
+        '{"format-version":[1,0,0],"native-assets":{"ios_arm64":'
+        '{"package:a/a.dart":["absolute","a.framework/a"]}}}';
+    expect(preLinkManifestMismatch(preLink, finalManifest), isNull);
+  });
+
+  test('asset renamed by link hook fails pre-link comparison', () {
+    const preLink =
+        '{"format-version":[1,0,0],"native-assets":{"ios_arm64":'
+        '{"package:a/a.dart":["absolute","a.framework/a"]}}}';
+    const finalManifest =
+        '{"format-version":[1,0,0],"native-assets":{"ios_arm64":'
+        '{"package:a/a.dart":["absolute","a_linked.framework/a_linked"]}}}';
+    final String? error = preLinkManifestMismatch(preLink, finalManifest);
+    expect(error, contains('package:a/a.dart (ios_arm64)'));
+    expect(error, contains('["absolute","a.framework/a"]'));
+    expect(error, contains('["absolute","a_linked.framework/a_linked"]'));
+  });
+
+  test('asset added by link hook fails pre-link comparison', () {
+    const preLink = '{"format-version":[1,0,0],"native-assets":{}}';
+    const finalManifest =
+        '{"format-version":[1,0,0],"native-assets":{"macos_arm64":'
+        '{"package:a/a.dart":["absolute","liba.dylib"]}}}';
+    final String? error = preLinkManifestMismatch(preLink, finalManifest);
+    expect(error, contains('package:a/a.dart (macos_arm64)'));
+    expect(error, contains('missing from pre-link manifest'));
+    expect(error, contains('["absolute","liba.dylib"]'));
+  });
 }

@@ -58,6 +58,7 @@ load(":engine_artifacts_repo_test.bzl", "engine_artifacts_repo_test_suite")
 load(":facade_reexports_test.bzl", "facade_reexports_test_suite")
 load(":flavor_ios_test.bzl", "flavor_ios_test_suite")
 load(":flavor_test.bzl", "flavor_test_suite")
+load(":flutter_apple_link_hook_test.bzl", "flutter_apple_link_hook_test_suite")
 load(":flutter_apple_xcframework_import_test.bzl", "flutter_apple_xcframework_import_test_suite")
 load(":flutter_application_test.bzl", "flutter_application_test_suite")
 load(":flutter_drive_test_test.bzl", "flutter_drive_test_test_suite")
@@ -344,6 +345,8 @@ flutter_info_test_suite(name = "flutter_info_test")
 plugin_hop_test_suite(name = "plugin_hop_test")
 
 flutter_integration_test_test_suite(name = "flutter_integration_test_test")
+
+flutter_apple_link_hook_test_suite(name = "flutter_apple_link_hook_test")
 
 android_integration_profile_test_suite(name = "android_integration_profile_test")
 
@@ -805,6 +808,7 @@ _FLUTTER_STARLARK_DATA = [
     "//flutter/tests/lock_plugins_fixture:BUILD.bazel",
     "//flutter/tests/lock_plugins_fixture/overlaid:BUILD.bazel",
     "//flutter/tests/lock_plugins_fixture/scc_a:BUILD.bazel",
+    "//flutter/tests/apple_link_hook_fixture:BUILD.bazel",
     "//flutter/tests/lock_plugins_fixture/scc_b:BUILD.bazel",
     "//flutter/tests/macos_xib_fixture:BUILD.bazel",
     "//flutter/tests/plist_values_fixture:BUILD.bazel",

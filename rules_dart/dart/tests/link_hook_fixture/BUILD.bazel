@@ -9,6 +9,8 @@ load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("//dart:defs.bzl", "dart_binary", "dart_code_asset", "dart_library", "dart_link_hook")
 load(
     "//dart/pub/tests:link_hook_test.bzl",
+    "apple_build_hook_network_test",
+    "apple_link_hook_actions_test",
     "asset_without_hook_test",
     "empty_recording_binary_test",
     "library_records_link_hook_test",
@@ -211,4 +213,125 @@ recorded_uses_not_json_test(
     name = "recorded_uses_not_json_test",
     size = "small",
     target_under_test = ":recorded_uses_not_json",
+)
+
+# --- Apple build & link hooks (hook_network + platform flags) ---
+
+write_file(
+    name = "apple_build_hook_src",
+    out = "hook/build.dart",
+    content = ["void main(List<String> args) {}\n"],
+)
+
+dart_library(
+    name = "apple_offline_lib",
+    package_name = "link_hook_fixture",
+    srcs = ["lib/fixture.dart"],
+    build_hook = ":apple_build_hook_src",
+    hook_network = False,
+    hook_srcs = [
+        ":apple_build_hook_src",
+        "hook/link.dart",
+    ],
+    link_hook = "hook/link.dart",
+    tags = ["manual"],
+)
+
+dart_library(
+    name = "apple_online_lib",
+    package_name = "link_hook_fixture",
+    srcs = ["lib/fixture.dart"],
+    build_hook = ":apple_build_hook_src",
+    hook_network = True,
+    hook_srcs = [
+        ":apple_build_hook_src",
+        "hook/link.dart",
+    ],
+    link_hook = "hook/link.dart",
+    tags = ["manual"],
+)
+
+dart_link_hook(
+    name = "apple_linked_offline",
+    recorded_uses = "uses.json",
+    tags = ["manual"],
+    deps = [":apple_offline_lib"],
+)
+
+dart_link_hook(
+    name = "apple_linked_online",
+    data_assets = ["package:link_hook_fixture/data/index.json"],
+    recorded_uses = "uses.json",
+    tags = ["manual"],
+    deps = [":apple_online_lib"],
+)
+
+apple_build_hook_network_test(
+    name = "apple_build_hook_offline_ios_arm64_test",
+    size = "small",
+    allow_network = False,
+    target_arch = "arm64",
+    target_os = "ios",
+    target_platform = "//dart/pub/tests:ios_arm64",
+    target_under_test = ":apple_offline_lib",
+)
+
+apple_build_hook_network_test(
+    name = "apple_build_hook_online_ios_arm64_test",
+    size = "small",
+    allow_network = True,
+    target_arch = "arm64",
+    target_os = "ios",
+    target_platform = "//dart/pub/tests:ios_arm64",
+    target_under_test = ":apple_online_lib",
+)
+
+apple_build_hook_network_test(
+    name = "apple_build_hook_offline_ios_x64_test",
+    size = "small",
+    allow_network = False,
+    target_arch = "x64",
+    target_os = "ios",
+    target_platform = "//dart/pub/tests:ios_x64",
+    target_under_test = ":apple_offline_lib",
+)
+
+apple_build_hook_network_test(
+    name = "apple_build_hook_online_macos_arm64_test",
+    size = "small",
+    allow_network = True,
+    target_arch = "arm64",
+    target_os = "macos",
+    target_platform = "//dart/pub/tests:macos_arm64",
+    target_under_test = ":apple_online_lib",
+)
+
+apple_link_hook_actions_test(
+    name = "apple_link_hook_offline_ios_arm64_test",
+    size = "small",
+    allow_network = False,
+    target_arch = "arm64",
+    target_os = "ios",
+    target_platform = "//dart/pub/tests:ios_arm64",
+    target_under_test = ":apple_linked_offline",
+)
+
+apple_link_hook_actions_test(
+    name = "apple_link_hook_online_ios_arm64_test",
+    size = "small",
+    allow_network = True,
+    target_arch = "arm64",
+    target_os = "ios",
+    target_platform = "//dart/pub/tests:ios_arm64",
+    target_under_test = ":apple_linked_online",
+)
+
+apple_link_hook_actions_test(
+    name = "apple_link_hook_online_macos_arm64_test",
+    size = "small",
+    allow_network = True,
+    target_arch = "arm64",
+    target_os = "macos",
+    target_platform = "//dart/pub/tests:macos_arm64",
+    target_under_test = ":apple_linked_online",
 )

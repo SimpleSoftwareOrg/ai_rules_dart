@@ -520,12 +520,12 @@ callers', the applications' and the integration tests'.""",
 )
 
 # The attribute `flutter_library` and `flutter_plugin` share for a package's
-# link hook, which `flutter_application` runs for the assets it lists in
-# `link_hook_assets`. Mirrors `dart_library.link_hook`.
+# link hook, which `flutter_application` runs in release and profile builds.
+# Mirrors `dart_library.link_hook`.
 LINK_HOOK_ATTR = attr.label(
-    doc = "The package's `hook/link.dart`, if it has one. An application " +
-          "that lists the package's assets in `link_hook_assets` runs it " +
-          "over the compiler's recorded uses in a release or profile build. " +
+    doc = "The package's `hook/link.dart`, if it has one. A release or " +
+          "profile application runs it over the compiler's recorded uses " +
+          "(list any data assets it emits in `link_hook_assets`). " +
           "Keep it out of `srcs`; its imports (`hooks`, `data_assets`, " +
           "`record_use`) are ordinary `deps`.",
     allow_single_file = [".dart"],

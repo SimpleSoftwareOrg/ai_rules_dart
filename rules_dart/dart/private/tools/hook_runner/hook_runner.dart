@@ -229,6 +229,12 @@ ArgParser _manifestParser() => ArgParser()
   // With --bundle: copy only the libraries build hooks built. A
   // `dart_code_asset`'s library is a File the app's rules embed themselves.
   ..addFlag('bundle-hook-libraries-only')
+  // Include code assets routed to link hooks (`encodedAssetsForLinking`) when
+  // writing a pre-link kernel manifest before link hooks run.
+  ..addFlag('include-for-linking')
+  // Verify every entry in the final JSON manifest matches the pre-link JSON
+  // manifest embedded in the kernel (used on pre-3.50 Flutter lines).
+  ..addOption('check-pre-link-manifest')
   ..addOption(
     'style',
     allowed: ['relative', 'basename', 'runfiles', 'framework'],
@@ -808,15 +814,33 @@ int writeManifest(ArgResults args) {
   final style = args['style'] as String;
   final bundle = args['bundle'] as String?;
   final hookLibrariesOnly = args['bundle-hook-libraries-only'] as bool;
+  final includeForLinking = args['include-for-linking'] as bool;
+  final checkPreLinkPath = args['check-pre-link-manifest'] as String?;
+  final format = args['format'] as String;
   final libDir = args['lib-dir'] as String;
   final relativeTo = args['relative-to'] as String?;
+  if (includeForLinking && style == 'relative' && bundle == null) {
+    stderr.writeln(
+      'hook_runner: --include-for-linking with --style relative requires '
+      '--bundle.',
+    );
+    return 1;
+  }
+  if (checkPreLinkPath != null && format != 'flutter') {
+    stderr.writeln(
+      'hook_runner: --check-pre-link-manifest requires --format flutter.',
+    );
+    return 1;
+  }
   if (bundle != null) Directory(bundle).createSync(recursive: true);
   final assets = <KernelAsset>[];
   final owners = <String, String>{};
   final hookAssets = <CodeAsset>[];
   final bundled = BundledNames();
+  final assetJsons = <Map<String, Object?>>[];
   for (final dir in args['assets'] as List<String>) {
     final Map<String, Object?> json = readAssetDirectory(dir);
+    assetJsons.add(json);
     for (final Object? raw
         in (json['encodedAssets'] as List?) ?? const <Object?>[]) {
       final encoded = EncodedAsset.fromJson(raw! as Map<String, Object?>);
@@ -869,20 +893,80 @@ int writeManifest(ArgResults args) {
       );
     }
   }
+  if (includeForLinking) {
+    final forLinkingAssets = <String, KernelAsset>{};
+    final forLinkingPathJson = <String, String>{};
+    final ambiguousForLinking = <String>{};
+    for (final json in assetJsons) {
+      final Object? forLinkingRaw = json['encodedAssetsForLinking'];
+      if (forLinkingRaw is! Map<Object?, Object?>) continue;
+      for (final Object? routed in forLinkingRaw.values) {
+        if (routed is! List<Object?>) continue;
+        for (final Object? raw in routed) {
+          if (raw is! Map<String, Object?>) continue;
+          final encoded = EncodedAsset.fromJson(raw);
+          if (!encoded.isCodeAsset) continue;
+          final CodeAsset asset = encoded.asCodeAsset;
+          if (owners.containsKey(asset.id) ||
+              ambiguousForLinking.contains(asset.id)) {
+            continue;
+          }
+          // A link hook may convert a static input into a dynamic library; the
+          // post-link manifest validates the final link mode and path.
+          if (unsupportedLinkMode(asset) != null) continue;
+          final candidate = KernelAsset(
+            id: asset.id,
+            target: target,
+            path: _kernelPath(
+              asset,
+              style: style,
+              bundle: null,
+              copy: false,
+              libDir: libDir,
+              relativeTo: relativeTo,
+              runfilesPrefix: args['runfiles-prefix'] as String,
+            ),
+          );
+          final String pathJson = jsonEncode(candidate.path.toJson());
+          final String? existingPathJson = forLinkingPathJson[asset.id];
+          if (existingPathJson != null) {
+            if (existingPathJson != pathJson) {
+              forLinkingAssets.remove(asset.id);
+              forLinkingPathJson.remove(asset.id);
+              ambiguousForLinking.add(asset.id);
+            }
+            continue;
+          }
+          forLinkingAssets[asset.id] = candidate;
+          forLinkingPathJson[asset.id] = pathJson;
+        }
+      }
+    }
+    assets.addAll(forLinkingAssets.values);
+  }
   final String? refusal = appleAppHookRefusal(
     targetOS: target.os,
-    bundles: bundle != null,
+    bundles: bundle != null || includeForLinking,
     hookAssets: hookAssets,
   );
   if (refusal != null) {
     stderr.write(refusal);
     return 1;
   }
-  File(args['manifest'] as String).writeAsStringSync(
-    args['format'] == 'flutter'
-        ? flutterNativeAssetsJson(assets)
-        : '${KernelAssets(assets).toNativeAssetsFile()}\n',
-  );
+  final String manifestContents = format == 'flutter'
+      ? flutterNativeAssetsJson(assets)
+      : '${KernelAssets(assets).toNativeAssetsFile()}\n';
+  if (checkPreLinkPath != null) {
+    final String? mismatch = preLinkManifestMismatch(
+      File(checkPreLinkPath).readAsStringSync(),
+      manifestContents,
+    );
+    if (mismatch != null) {
+      stderr.write(mismatch);
+      return 1;
+    }
+  }
+  File(args['manifest'] as String).writeAsStringSync(manifestContents);
   return 0;
 }
 

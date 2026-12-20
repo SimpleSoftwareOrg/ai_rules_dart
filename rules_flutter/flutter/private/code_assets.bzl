@@ -20,7 +20,7 @@ there out of Bazel's runfiles.
 """
 
 # buildifier: disable=bzl-visibility
-load("@rules_dart//dart/internal:utils.bzl", "HOOK_TARGET_ATTRS", "NATIVE_ASSETS_APP_ATTRS", "collect_native_assets", "hook_target", "native_assets_manifest")
+load("@rules_dart//dart/internal:utils.bzl", "HOOK_TARGET_ATTRS", "NATIVE_ASSETS_APP_ATTRS", "collect_native_assets", "flutter_native_assets_manifest", "hook_target", "native_assets_manifest")
 load("//flutter/private:flutter_info.bzl", "flutter_infos_of")
 
 visibility(["//flutter/..."])
@@ -75,7 +75,15 @@ def runfiles_relative(from_dir, to_dir):
     rest = end[common:]
     return "../" * (len(start) - common) + "".join([p + "/" for p in rest])
 
-def flutter_code_assets(ctx, runfiles = False, runfiles_cwd = ""):
+def flutter_code_assets(
+        ctx,
+        runfiles = False,
+        runfiles_cwd = "",
+        extra_assets = (),
+        name_suffix = "",
+        bundle = True,
+        include_for_linking = False,
+        check_pre_link_manifest = None):
     """Writes the native-assets manifest of `ctx.attr.deps` and bundles their libraries.
 
     Args:
@@ -86,6 +94,17 @@ def flutter_code_assets(ctx, runfiles = False, runfiles_cwd = ""):
       runfiles_cwd: With `runfiles`, the directory the program runs in, as a
         `short_path` (`""`, the default, is the workspace's runfiles root):
         the manifest names each library relative to it.
+      extra_assets: Optional sequence of additional asset directories or files
+        (such as link-hook output directories) included alongside `deps`.
+      name_suffix: Optional suffix appended to `ctx.label.name` for the
+        declared manifest (and bundle directory, when `bundle` is True).
+      bundle: Whether to copy libraries into a bundle directory. False writes
+        only the manifest (used for the pre-link kernel manifest).
+      include_for_linking: Include unambiguous `encodedAssetsForLinking` code
+        assets when writing a pre-link manifest before link hooks run.
+      check_pre_link_manifest: Optional pre-link manifest File; fails the
+        manifest action if any final asset entry is missing from or differs
+        from it (used on pre-3.50 Flutter lines).
 
     Returns:
       `struct(manifest, bundled, bundled_code_assets, any, data_assets)`: the
@@ -97,10 +116,12 @@ def flutter_code_assets(ctx, runfiles = False, runfiles_cwd = ""):
       (a debug entry module embeds the manifest only then); and the
       closure's `flutter_data_asset`s.
     """
-    assets = collect_native_assets(ctx.attr.deps)
+    deps_assets = collect_native_assets(ctx.attr.deps)
+    assets = depset(extra_assets, transitive = [deps_assets]) if extra_assets else deps_assets
     data_assets = depset(transitive = [info.data_assets for info in flutter_infos_of(ctx.attr.deps)])
+    output_name = ctx.label.name + name_suffix
     if not assets:
-        manifest = ctx.actions.declare_file(ctx.label.name + ".native_assets.json")
+        manifest = ctx.actions.declare_file(output_name + ".native_assets.json")
         ctx.actions.write(manifest, _EMPTY_MANIFEST)
         return struct(
             manifest = manifest,
@@ -116,32 +137,50 @@ def flutter_code_assets(ctx, runfiles = False, runfiles_cwd = ""):
         # Both under the runfiles root: the libraries' directory beside the
         # target, and the directory the program runs in.
         main = ctx.workspace_name
-        bundle = "/".join([ctx.label.workspace_name or main] + ([ctx.label.package] if ctx.label.package else []) + [ctx.label.name + ".native_assets"])
-        prefix = runfiles_relative(main + "/" + runfiles_cwd, bundle)
+        bundle_dir = "/".join([ctx.label.workspace_name or main] + ([ctx.label.package] if ctx.label.package else []) + [output_name + ".native_assets"])
+        prefix = runfiles_relative(main + "/" + runfiles_cwd, bundle_dir)
         result = native_assets_manifest(
             ctx,
             assets,
             "%s_%s" % (target.os, target.arch),
-            ctx.label.name,
+            output_name,
             style = "runfiles",
             runfiles_prefix = prefix,
             format = "flutter",
+        )
+    elif not bundle:
+        result = flutter_native_assets_manifest(
+            ctx,
+            assets,
+            "%s_%s" % (target.os, target.arch),
+            output_name,
+            style = _style(target.os),
+            bundle = False,
+            include_for_linking = include_for_linking,
+            check_pre_link_manifest = check_pre_link_manifest,
+        )
+        return struct(
+            manifest = result.manifest,
+            bundled = [],
+            bundled_code_assets = struct(directory = None, libraries = []),
+            any = True,
+            data_assets = data_assets,
         )
     elif target.os in _LIBRARIES_AS_FILES_OSES:
         # A `dart_code_asset`'s library is a File known now: the iOS rules
         # embed each as they embed `native_libs`. The libraries build hooks
         # built go to the bundle directory, which the iOS rules wrap file by
-        # file (a build hook runs for the simulator; for a device its action
-        # fails, naming the package). The manifest action checks the
-        # framework names of both kinds together.
-        result = native_assets_manifest(
+        # file (for both the simulator and a device). The manifest action checks
+        # the framework names of both kinds together.
+        result = flutter_native_assets_manifest(
             ctx,
             assets,
             "%s_%s" % (target.os, target.arch),
-            ctx.label.name,
+            output_name,
             style = _style(target.os),
-            format = "flutter",
             bundle_hook_libraries_only = True,
+            include_for_linking = include_for_linking,
+            check_pre_link_manifest = check_pre_link_manifest,
         )
 
         # lint-allow: depset-flatten terminal: an Apple app embeds each code-asset library by name
@@ -154,13 +193,14 @@ def flutter_code_assets(ctx, runfiles = False, runfiles_cwd = ""):
             data_assets = data_assets,
         )
     else:
-        result = native_assets_manifest(
+        result = flutter_native_assets_manifest(
             ctx,
             assets,
             "%s_%s" % (target.os, target.arch),
-            ctx.label.name,
+            output_name,
             style = _style(target.os),
-            format = "flutter",
+            include_for_linking = include_for_linking,
+            check_pre_link_manifest = check_pre_link_manifest,
         )
     return struct(
         manifest = result.manifest,

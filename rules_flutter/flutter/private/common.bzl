@@ -1167,7 +1167,12 @@ FLUTTER_APPLICATION_ATTRS = KERNEL_COMPILE_ATTRS | {
               "reports an error fails the build with its own message. Every " +
               "package with a link hook in `deps` runs, so list the assets " +
               "of each. Debug builds run no hook and bundle none: load what " +
-              "the hook would index on demand there. Empty runs no hook.",
+              "the hook would index on demand there. Empty still runs link " +
+              "hooks in release or profile builds, bundling no data assets. " +
+              "On Flutter lines before 3.50, the kernel embeds a pre-link " +
+              "manifest before link hooks run; a linked code asset whose " +
+              "final id, link mode, or file name differs from or is absent " +
+              "from that pre-link manifest fails the build.",
     ),
     "tree_shake_icons": attr.bool(
         doc = "If True, tree-shake icon fonts to only include used glyphs. " +
