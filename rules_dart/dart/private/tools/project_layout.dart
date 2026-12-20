@@ -363,7 +363,7 @@ final RegExp _packageUriName = RegExp('package:([A-Za-z_][A-Za-z0-9_]*)/');
 /// those their directives import), or null when one cannot be read.
 Set<String>? mentionedLayoutPackages(Iterable<String> paths) {
   final names = <String>{};
-  for (final String path in paths) {
+  for (final path in paths) {
     final String text;
     try {
       text = latin1.decode(File(path).readAsBytesSync());
