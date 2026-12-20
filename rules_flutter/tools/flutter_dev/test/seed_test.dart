@@ -296,6 +296,47 @@ void main() {
       },
     );
 
+    test(
+      'clears pre-embedded text for the registrant lookup and newer files',
+      () {
+        final SeedKernel k = kernel(<Source>[
+          Source(
+            'org-dartlang-app:///lib/main.dart',
+            text: '// stale main\n',
+            lines: <int>[0],
+          ),
+          Source(
+            'org-dartlang-app:///lib/old.dart',
+            text: '// embedded old\n',
+            lines: <int>[0],
+          ),
+          Source(
+            'org-dartlang-app:///external/hub__flutter/lib/src/dart_plugin_registrant.dart',
+            text: '// embedded registrant lookup\n',
+            lines: <int>[0],
+          ),
+          Source(
+            'org-dartlang-app:///_flutter_debug_agent/plugin_registrant.dart',
+            text: '// bazel registrant\n',
+            lines: <int>[0],
+          ),
+        ]);
+        final ({String path, Object? stats}) seed = write(k);
+        final Component got = readComponent(File(seed.path).readAsBytesSync());
+        expect(
+          <String, String>{for (final s in got.sources) s.uri: s.text},
+          <String, String>{
+            'file://$ws/app/lib/main.dart': '',
+            'file://$ws/app/lib/old.dart': '// embedded old\n',
+            'file://$flutter/lib/src/dart_plugin_registrant.dart': '',
+            'file://$ws/app/_flutter_debug_agent/plugin_registrant.dart':
+                '// bazel registrant\n',
+          },
+        );
+        expect(seed.stats.toString(), contains('sources=0'));
+      },
+    );
+
     test('kept while the kernel and the stock config are the same', () {
       final SeedKernel k = kernel(<Source>[
         Source('org-dartlang-app:///lib/old.dart'),

@@ -94,6 +94,7 @@ DateTime markBuildStart(String dir) {
   final stamp = File('$dir/seed.json');
   final FileStat stat = File(kernel.path).statSync();
   final String key = jsonEncode(<String, Object?>{
+    'version': 2,
     'kernel': kernel.path,
     'size': stat.size,
     'modified': stat.modified.microsecondsSinceEpoch,
@@ -111,6 +112,13 @@ DateTime markBuildStart(String dir) {
     kernel.path,
     seed,
     mapUri: seedUriMap(bazelConfig, stockConfig),
+    dropSource: (String uri) {
+      if (!uri.startsWith('file:')) return false;
+      if (uri == registrant) return true;
+      final FileStat s = File.fromUri(Uri.parse(uri)).statSync();
+      return s.type != FileSystemEntityType.notFound &&
+          !s.modified.isBefore(buildStart);
+    },
     sourceOf: (String uri) {
       if (!uri.startsWith('file:') || uri == registrant) return null;
       final file = File.fromUri(Uri.parse(uri));

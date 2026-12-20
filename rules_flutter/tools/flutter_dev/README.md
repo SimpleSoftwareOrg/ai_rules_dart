@@ -87,8 +87,13 @@ there. Its own options:
    In debug mode the stock compiler starts from the kernel Bazel built
    (`--initialize-from-dill=.dart_tool/flutter_dev/seed.dill`), so its first compile is
    incremental instead of the whole program again. The seed is that kernel with the stock tool's
-   file URIs and the text of every file older than the build; the stock compiler recompiles the
-   files that changed since. It is only used when the stock tool would compile the same: no
+   file URIs, the text of every file older than the build, and the source text cleared for files
+   newer than the build and for `package:flutter/src/dart_plugin_registrant.dart` (even when the
+   incoming kernel embeds source text via `@rules_flutter//flutter:embed_sources`), so the stock
+   compiler recompiles them with its own defines (including `-Dflutter.dart_plugin_registrant` for
+   hot restart). On first launch from the seed, the compiled constant in
+   `dart_plugin_registrant.dart` still runs Bazel's registrant. It is only used when the stock tool
+   would compile the same: no
    `--dart-define` that changes a define of the app's or adds one, widget tracking as the rule
    has it, and no `--dart-define-from-file`, `--extra-front-end-options` or
    `--enable-experiment`. Otherwise the stock tool compiles everything, as it would without
@@ -98,7 +103,9 @@ there. Its own options:
    post-launch hot restart and `main()` runs only once:
    - On Android, `flutter_dev` requests the `flutter_stock_dev_seed_apk` output group in place of
      the plain APK. Bazel's `FlutterSeedKernel` action rewrites the debug kernel's source URIs
-     and embeds source text for the local checkout, and `RdfApk` packs `<app>_seed.apk` with that
+     and embeds source text for the local checkout while clearing the embedded text of
+     `package:flutter/src/dart_plugin_registrant.dart`, and `RdfApk` packs `<app>_seed.apk` with
+     that
      seed kernel as `assets/flutter_assets/kernel_blob.bin`. `flutter_dev` passes `<app>_seed.apk`
      to `--use-application-binary` and the same seed `.dill` to `--initialize-from-dill`.
    - On Linux and Windows desktop, `flutter_dev run` stages a launch directory under
@@ -208,7 +215,8 @@ content the same) is not installed.
 
 Agents and end-to-end tests drive a running app through the stock tool's `--machine` protocol:
 `flutter_dev run --machine`, then `app.callServiceExtension` against the debug agent,
-`app.restart` for reload and restart, `device.takeScreenshot`, and the `app.log` events. The agent
+`app.restart` for reload and restart, `device.takeScreenshot`, and the app's log lines (plain
+stdout lines under `flutter run --machine`, or `app.log` events from `flutter daemon`). The agent
 is a Dart-only plugin the app depends on; its README (`flutter/debug_agent/README.md`) lists every
 command. `agent_e2e` (`tool/agent_e2e.dart`) runs the shared end-to-end dev-loop verification against
 `e2e/stock_dev_loop` inside a temporary workspace copy (so sources stay clean): first frame,
@@ -254,6 +262,6 @@ project directory; options other than `--bazel*` are the stock tool's.
 | `app.hotReload`, `app.restart` | `app.restart` with `fullRestart` `false` or `true` |
 | `app.buildInfo` | none |
 | `app.setViewport` (web) | none |
-| `/sessions/<appId>/logs` | the `app.log` events |
+| `/sessions/<appId>/logs` | plain stdout lines under `flutter run --machine` (`app.log` events from `flutter daemon`) |
 | `/sessions/<appId>/screenshot/native` | `device.takeScreenshot` (Android and iOS; the stock tool has none for desktop) |
 | native hot patching (`flutter_native_library.hot_patch`), relaunch on a native library change | none: a native change needs `flutter_dev run` again, which rebuilds, reinstalls and restarts |

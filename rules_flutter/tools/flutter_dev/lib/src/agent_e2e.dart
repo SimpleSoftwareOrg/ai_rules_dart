@@ -608,8 +608,8 @@ class VmServiceClient {
 }
 
 /// Binds a breakpoint on [line] in an isolate script matching [scriptSuffix]
-/// (e.g. `/lib/main.dart`) whose URI uses the `file:` scheme, verifies it
-/// resolves, and removes it cleanly before returning details.
+/// (e.g. `/lib/main.dart`) whose resolved URI uses the `file:` scheme, verifies
+/// it resolves, and removes it cleanly before returning details.
 Future<Map<String, Object?>> verifyBreakpointBinding(
   String wsUri, {
   required String scriptSuffix,
@@ -627,6 +627,10 @@ Future<Map<String, Object?>> verifyBreakpointBinding(
     );
     final List<Object?> isolates =
         (vm['isolates'] as List<Object?>?) ?? const <Object?>[];
+    final int lastSlash = scriptSuffix.lastIndexOf('/');
+    final String baseSuffix = lastSlash >= 0
+        ? scriptSuffix.substring(lastSlash)
+        : '/$scriptSuffix';
     String? matchedIsolate;
     String? matchedScriptId;
     String? matchedScriptUri;
@@ -642,16 +646,52 @@ Future<Map<String, Object?>> verifyBreakpointBinding(
       );
       final List<Object?> scripts =
           (scriptsResult['scripts'] as List<Object?>?) ?? const <Object?>[];
+      final packageCandidates = <(String id, String uri)>[];
       for (final rawScript in scripts) {
-        final Map<String, Object?>? script =
-            (rawScript as Map<Object?, Object?>?)?.cast<String, Object?>();
+        final script = rawScript as Map<Object?, Object?>?;
         final uri = script?['uri'] as String?;
         final id = script?['id'] as String?;
-        if (uri != null && id != null && uri.endsWith(scriptSuffix)) {
+        if (uri == null || id == null) continue;
+        if (uri.endsWith(scriptSuffix)) {
           matchedIsolate = isoId;
           matchedScriptId = id;
           matchedScriptUri = uri;
           break;
+        }
+        if (uri.startsWith('package:') && uri.endsWith(baseSuffix)) {
+          packageCandidates.add((id, uri));
+        }
+      }
+      if ((matchedScriptUri == null || !matchedScriptUri.startsWith('file:')) &&
+          packageCandidates.isNotEmpty) {
+        // From a kernel with a package: importUri, the VM reports that URI in
+        // ScriptRef.uri rather than the source file URI.
+        try {
+          final Map<String, Object?> lookup = await client.call(
+            'lookupResolvedPackageUris',
+            <String, Object?>{
+              'isolateId': isoId,
+              'uris': <String>[for (final (_, uri) in packageCandidates) uri],
+            },
+            timeout,
+          );
+          final List<Object?> resolvedUris =
+              (lookup['uris'] as List<Object?>?) ?? const <Object?>[];
+          for (
+            var i = 0;
+            i < packageCandidates.length && i < resolvedUris.length;
+            i++
+          ) {
+            final resolved = resolvedUris[i] as String?;
+            if (resolved != null && resolved.endsWith(scriptSuffix)) {
+              matchedIsolate = isoId;
+              matchedScriptId = packageCandidates[i].$1;
+              matchedScriptUri = resolved;
+              if (resolved.startsWith('file:')) break;
+            }
+          }
+        } on Object {
+          // Keep any direct match or fall through to the missing-script failure.
         }
       }
       if (matchedScriptUri != null && matchedScriptUri.startsWith('file:')) {
@@ -1067,7 +1107,7 @@ class _AppSession {
   /// Last N lines from stdout, stderr, and `app.log`.
   final AppLogTail logTail = AppLogTail(capacity: 120);
 
-  /// All `app.log` messages received from the running app.
+  /// All `app.log` and non-protocol stdout lines received in arrival order.
   final List<String> appLogs = <String>[];
 
   /// Non-protocol stdout, stderr, and `app.log` messages captured in order.
@@ -1095,6 +1135,7 @@ class _AppSession {
     final String trimmed = line.trim();
     if (!trimmed.startsWith('[{') || !trimmed.endsWith('}]')) {
       if (trimmed.isNotEmpty) {
+        appLogs.add(line);
         logTail.add('stdout: $line');
         diagnostics.add('stdout: $line');
       }
@@ -1104,6 +1145,7 @@ class _AppSession {
     try {
       messages = jsonDecode(trimmed) as List<Object?>;
     } on FormatException {
+      appLogs.add(line);
       logTail.add('stdout: $line');
       diagnostics.add('stdout: $line');
       return;

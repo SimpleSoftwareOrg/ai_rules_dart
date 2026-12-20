@@ -9,8 +9,10 @@
 /// URI strings of that table is enough: no tree is read.
 ///
 /// The frontend server also compares the source text a kernel holds for each file with the file
-/// on disk and recompiles the files that differ. Bazel's module kernels hold no source text, so
-/// the seed gets each file's text.
+/// on disk and recompiles the files that differ. Bazel's debug app kernels embed source text by
+/// default (`@rules_flutter//flutter:embed_sources`), so `dropSource` clears the text of entries
+/// the stock compiler must recompile (such as [registrantLookupLibrary] and files newer than the
+/// build), while `sourceOf` fills entries that hold none.
 library;
 
 import 'dart:convert';
@@ -115,7 +117,8 @@ String? stockFileUri(Map<String, Object?> stockConfig, String packageUri) {
 }
 
 /// Writes the seed of [kernel] to [seed]: every source table URI that [mapUri] maps rewritten,
-/// and the text [sourceOf] gives for an entry that holds none.
+/// the text of every entry for which [dropSource] returns true cleared, and the text [sourceOf]
+/// gives for any other entry that holds none.
 ///
 /// Reads and writes one component at a time. Throws a [KernelFormatException] when [kernel] is
 /// not laid out as expected, and leaves no [seed] then.
@@ -124,6 +127,7 @@ SeedStats writeKernelSeed(
   String seed, {
   required String? Function(String uri) mapUri,
   Uint8List? Function(String uri)? sourceOf,
+  bool Function(String uri)? dropSource,
 }) {
   final stats = SeedStats();
   final RandomAccessFile input = File(kernel).openSync();
@@ -141,6 +145,7 @@ SeedStats writeKernelSeed(
         bytes,
         mapUri: mapUri,
         sourceOf: sourceOf,
+        dropSource: dropSource,
         stats: stats,
       )) {
         output.writeFromSync(chunk);
@@ -188,6 +193,7 @@ List<List<int>> rebaseComponent(
   Uint8List c, {
   required String? Function(String uri) mapUri,
   Uint8List? Function(String uri)? sourceOf,
+  bool Function(String uri)? dropSource,
   SeedStats? stats,
 }) {
   final int n = c.length;
@@ -286,13 +292,17 @@ List<List<int>> rebaseComponent(
     table.string(newUri);
     // Only an entry with line starts is a file's own: one without (a mixin application's, say)
     // must stay empty, or it could replace the file's entry when the components merge.
-    final Uint8List? text = textLength == 0 && lines > 0 && sourceOf != null
-        ? sourceOf(newUri)
-        : null;
-    if (text != null && text.isNotEmpty) {
-      table.uint30(text.length);
-      table.bytes(text);
-      stats?.sources++;
+    if (dropSource != null && dropSource(newUri)) {
+      table.uint30(0);
+    } else if (textLength == 0 && lines > 0 && sourceOf != null) {
+      final Uint8List? text = sourceOf(newUri);
+      if (text != null && text.isNotEmpty) {
+        table.uint30(text.length);
+        table.bytes(text);
+        stats?.sources++;
+      } else {
+        table.bytes(Uint8List.sublistView(c, textStart, textEnd));
+      }
     } else {
       table.bytes(Uint8List.sublistView(c, textStart, textEnd));
     }
