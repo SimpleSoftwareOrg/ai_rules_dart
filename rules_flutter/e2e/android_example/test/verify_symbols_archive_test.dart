@@ -6,8 +6,6 @@
 ///   shipped `base/lib/<abi>/libapp.so` inside the app bundle.
 library;
 
-// ignore_for_file: avoid_print
-
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -91,13 +89,25 @@ void main() {
     stderr.writeln('FAIL: archive missing manifest.json');
     exit(1);
   }
-  final manifest = jsonDecode(utf8.decode(manifestRaw)) as Map<String, Object?>;
+  final manifest = jsonDecode(utf8.decode(manifestRaw));
+  if (manifest is! Map<String, Object?>) {
+    stderr.writeln(
+      'FAIL: manifest.json is not a JSON object: ${manifest.runtimeType}',
+    );
+    exit(1);
+  }
   if (manifest['app'] != 'android_example') {
     stderr.writeln('FAIL: unexpected manifest app: ${manifest['app']}');
     exit(1);
   }
 
-  final symbols = manifest['symbols'] as List<Object?>? ?? const [];
+  final symbols = manifest['symbols'];
+  if (symbols is! List<Object?>) {
+    stderr.writeln(
+      'FAIL: manifest symbols is not a list: ${symbols.runtimeType}',
+    );
+    exit(1);
+  }
   if (symbols.length != 3) {
     stderr.writeln('FAIL: expected 3 ABI entries, found ${symbols.length}');
     exit(1);
@@ -110,7 +120,13 @@ void main() {
   };
 
   for (final rawEntry in symbols) {
-    final entry = rawEntry as Map<String, Object?>;
+    if (rawEntry is! Map<String, Object?>) {
+      stderr.writeln(
+        'FAIL: manifest symbol entry is not a JSON object: $rawEntry',
+      );
+      exit(1);
+    }
+    final entry = rawEntry;
     final osArch = '${entry['os']}-${entry['arch']}';
     final expectedPath = '$osArch/app.$osArch.symbols';
     final expectedMap = '$osArch/obfuscation_map.json';
@@ -122,12 +138,16 @@ void main() {
     }
 
     final aabLibPath = abiToLib[osArch];
-    final aabLibBytes = aabLibPath == null ? null : aabEntries[aabLibPath];
+    if (aabLibPath == null) {
+      stderr.writeln('FAIL: unexpected os-arch in manifest: $osArch');
+      exit(1);
+    }
+    final aabLibBytes = aabEntries[aabLibPath];
     if (aabLibBytes == null) {
       stderr.writeln('FAIL: missing $aabLibPath in ${aabFile.path}');
       exit(1);
     }
-    final libBuildId = _readElfBuildId(aabLibBytes, aabLibPath!);
+    final libBuildId = _readElfBuildId(aabLibBytes, aabLibPath);
     if (entry['build_id'] != libBuildId) {
       stderr.writeln(
         'FAIL: $osArch build_id mismatch: manifest=${entry['build_id']} vs '
@@ -135,10 +155,10 @@ void main() {
       );
       exit(1);
     }
-    print('OK: $osArch matches $aabLibPath build_id=$libBuildId');
+    stdout.writeln('OK: $osArch matches $aabLibPath build_id=$libBuildId');
   }
 
-  print(
+  stdout.writeln(
     'PASS: multi-ABI symbols archive matches all 3 Android libapp.so build IDs',
   );
 }
