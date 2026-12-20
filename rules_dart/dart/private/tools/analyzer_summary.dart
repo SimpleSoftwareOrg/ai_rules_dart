@@ -294,7 +294,6 @@ Future<void> runPersistentWorker(
             outSink: outputBuf,
             errSink: outputBuf,
             resourceProvider: provider,
-            requestInputPaths: inputDigests.keys.toSet(),
             analysisCache: disableCache ? null : analysisCache,
             inputDigests: inputDigests,
             timing: requestTiming,
@@ -433,7 +432,6 @@ Future<int> runCachedRequest(
   required StringSink outSink,
   required StringSink errSink,
   required fs.ResourceProvider resourceProvider,
-  Set<String>? requestInputPaths,
   AnalysisCache? analysisCache,
   Map<String, Uint8List> inputDigests = const {},
   WorkerTiming? timing,
@@ -447,7 +445,6 @@ Future<int> runCachedRequest(
       outSink: outSink,
       errSink: errSink,
       resourceProvider: resourceProvider,
-      requestInputPaths: requestInputPaths,
       analysisCache: analysisCache,
       inputDigests: inputDigests,
       timing: timing,
@@ -472,7 +469,6 @@ Future<int> runCachedRequest(
     outSink: cachedText,
     errSink: cachedText,
     resourceProvider: resourceProvider,
-    requestInputPaths: requestInputPaths,
     analysisCache: analysisCache,
     inputDigests: inputDigests,
     timing: timing,
@@ -486,7 +482,6 @@ Future<int> runCachedRequest(
     outSink: freshText,
     errSink: freshText,
     resourceProvider: resourceProvider,
-    requestInputPaths: requestInputPaths,
     shortDir: effectiveShortDir,
   );
   timing?.lap('verify');
@@ -563,7 +558,6 @@ Future<int> runSingleRequest(
   required StringSink outSink,
   required StringSink errSink,
   required fs.ResourceProvider resourceProvider,
-  Set<String>? requestInputPaths,
   AnalysisCache? analysisCache,
   Map<String, Uint8List> inputDigests = const {},
   WorkerTiming? timing,
@@ -665,7 +659,6 @@ Future<int> runSingleRequest(
           outSink: out,
           errSink: err,
           resourceProvider: resourceProvider,
-          requestInputPaths: requestInputPaths,
           analysisCache: effectiveCache,
           inputDigests: inputDigests,
           timing: timing,
@@ -687,7 +680,6 @@ Future<int> runSingleRequest(
       outSink: outSink,
       errSink: errSink,
       resourceProvider: resourceProvider,
-      requestInputPaths: requestInputPaths,
       analysisCache: effectiveCache,
       inputDigests: inputDigests,
       timing: timing,
@@ -719,7 +711,6 @@ Future<int> _runLaidOut(
   required StringSink outSink,
   required StringSink errSink,
   required fs.ResourceProvider resourceProvider,
-  Set<String>? requestInputPaths,
   AnalysisCache? analysisCache,
   Map<String, Uint8List> inputDigests = const {},
   WorkerTiming? timing,
@@ -742,7 +733,6 @@ Future<int> _runLaidOut(
       outSink: outSink,
       errSink: errSink,
       resourceProvider: resourceProvider,
-      requestInputPaths: requestInputPaths,
       cache: (cache: analysisCache, inputDigests: inputDigests, timing: timing),
     );
   } finally {
@@ -763,7 +753,6 @@ Future<int> _runMode(
   required StringSink errSink,
   required fs.ResourceProvider resourceProvider,
   required _RequestCache cache,
-  Set<String>? requestInputPaths,
 }) async {
   final AnalyzerArgs parsed;
   try {
@@ -786,7 +775,6 @@ Future<int> _runMode(
         outSink: outSink,
         errSink: errSink,
         resourceProvider: resourceProvider,
-        requestInputPaths: requestInputPaths,
         cache: cache,
       ),
       _ => _usageError(errSink, 'unknown mode `${args.first}`'),
@@ -2576,7 +2564,6 @@ Future<int> _analyze(
   required StringSink errSink,
   required fs.ResourceProvider resourceProvider,
   required _RequestCache cache,
-  Set<String>? requestInputPaths,
   void Function(_Opened opened)? keep,
   _Prepared? known,
   List<String>? knownAnalyzed,
