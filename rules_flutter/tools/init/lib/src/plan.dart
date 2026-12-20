@@ -3,6 +3,8 @@ library;
 
 import 'package:path/path.dart' as p;
 import 'package:rules_flutter_init/src/inspect.dart';
+import 'package:rules_flutter_init/src/platforms.dart';
+import 'package:rules_flutter_init/src/targets.dart';
 import 'package:yaml/yaml.dart';
 
 /// Default Bazel version written to `.bazelversion`.
@@ -16,6 +18,9 @@ const String defaultRulesDartVersion = '1.2.0';
 
 /// Default `gazelle` version matching `rules_dart/MODULE.bazel`.
 const String defaultGazelleVersion = '0.54.0';
+
+/// Default `rules_kotlin` version for `android_model`.
+const String defaultRulesKotlinVersion = '2.4.20';
 
 /// A new file to be created by `init`.
 class PlannedFileCreate {
@@ -67,6 +72,9 @@ class InitPlan {
     required this.gazellePreconditionsMet,
     required this.gazelleTargetLabel,
     required this.needsManualGazelleRun,
+    required this.warnings,
+    required this.pinCommands,
+    required this.buildCommands,
   });
 
   /// New files to write (never includes files that already exist).
@@ -92,6 +100,15 @@ class InitPlan {
 
   /// Whether `BUILD.bazel` uses Gazelle and user still needs to run it later.
   final bool needsManualGazelleRun;
+
+  /// Actionable warnings or notes discovered while inspecting platform files.
+  final List<String> warnings;
+
+  /// Pin target labels (`//:android_pin`, `//:swiftpm_pin`, ...) to run next.
+  final List<String> pinCommands;
+
+  /// Platform build arguments (`//:<app>_linux`, `-c dbg ... //:<app>_ios`, ...).
+  final List<String> buildCommands;
 }
 
 /// Computes the [InitPlan] for [layout] without writing any files.
@@ -124,9 +141,17 @@ InitPlan buildInitPlan(ProjectLayout layout) {
   _planBazelRc(layout, creates: creates, additions: additions);
   _planGitignore(layout, creates: creates, additions: additions);
   _planAnalysisOptions(layout, creates: creates, additions: additions);
+  final PlatformTargetsPlan platformTargets = planPlatformTargets(
+    layout,
+    existingBuildStripped: layout.projectBuildContent == null
+        ? null
+        : _stripStarlarkComments(layout.projectBuildContent!),
+  );
+
   final bool rootBuildHasGazelle = _planBuildFiles(
     layout,
     hubName: moduleInfo.hubName,
+    platformTargets: platformTargets,
     creates: creates,
     additions: additions,
   );
@@ -158,6 +183,9 @@ InitPlan buildInitPlan(ProjectLayout layout) {
     gazellePreconditionsMet: gazellePreconditionsMet,
     gazelleTargetLabel: '//:gazelle',
     needsManualGazelleRun: needsManualGazelleRun,
+    warnings: platformTargets.warnings,
+    pinCommands: platformTargets.pinCommands,
+    buildCommands: platformTargets.buildCommands,
   );
 }
 
@@ -397,6 +425,7 @@ _AnalysisExcludeStatus _checkAnalysisExclude(String content) {
 bool _planBuildFiles(
   ProjectLayout layout, {
   required String hubName,
+  required PlatformTargetsPlan platformTargets,
   required List<PlannedFileCreate> creates,
   required List<ExistingFileAddition> additions,
 }) {
@@ -411,6 +440,7 @@ bool _planBuildFiles(
         content: _renderRootBuildBazel(
           hubName: hubName,
           exportRootLock: !layout.isSubfolder,
+          platformTargets: layout.isSubfolder ? null : platformTargets,
         ),
       ),
     );
@@ -447,11 +477,17 @@ bool _planBuildFiles(
         ')',
       );
     }
+    if (!layout.isSubfolder && platformTargets.blocks.isNotEmpty) {
+      missingParts.add(
+        platformTargets.renderSnippet(existingStripped: stripped).trimRight(),
+      );
+    }
     if (missingParts.isNotEmpty) {
       additions.add(
         ExistingFileAddition(
           displayPath: 'BUILD.bazel',
-          reason: 'Configure Gazelle to generate Flutter and Dart targets.',
+          reason:
+              'Configure Gazelle and Flutter platform targets in BUILD.bazel.',
           snippet: missingParts.join('\n\n'),
         ),
       );
@@ -464,12 +500,28 @@ bool _planBuildFiles(
     final nonDefaultHub = hubName != 'deps';
     if (subBuild == null) {
       final buffer = StringBuffer();
+      final loads = <String, List<String>>{
+        for (final MapEntry<String, List<String>> e
+            in platformTargets.loads.entries)
+          e.key: e.value,
+      };
+      final List<String> sortedLabels = loads.keys.toList()..sort();
+      for (final label in sortedLabels) {
+        final String args = loads[label]!.map((String s) => '"$s"').join(', ');
+        buffer.writeln('load("$label", $args)');
+      }
+      if (sortedLabels.isNotEmpty) buffer.writeln();
       buffer.writeln('# gazelle:dart_flutter_rules on');
       if (nonDefaultHub) {
         buffer.writeln('# gazelle:dart_pub_deps_repo $hubName');
       }
       buffer.writeln();
       buffer.writeln('exports_files(["pubspec.lock"])');
+      for (final String block in platformTargets.blocks) {
+        buffer.writeln();
+        buffer.write(block);
+        if (!block.endsWith('\n')) buffer.writeln();
+      }
       creates.add(
         PlannedFileCreate(
           absolutePath: p.join(layout.projectDir, 'BUILD.bazel'),
@@ -489,12 +541,19 @@ bool _planBuildFiles(
       if (!_exportsLockFile(strippedSub)) {
         parts.add('exports_files(["pubspec.lock"])');
       }
+      if (platformTargets.blocks.isNotEmpty) {
+        parts.add(
+          platformTargets
+              .renderSnippet(existingStripped: strippedSub)
+              .trimRight(),
+        );
+      }
       if (parts.isNotEmpty) {
         additions.add(
           ExistingFileAddition(
             displayPath: subBuildPath,
-            reason: 'Expose pubspec.lock and Gazelle directives for this subproject.',
-            snippet: parts.join('\n'),
+            reason: 'Expose pubspec.lock, Gazelle directives, and platform targets for this subproject.',
+            snippet: parts.join('\n\n'),
           ),
         );
       }
@@ -514,9 +573,19 @@ bool _exportsLockFile(String strippedBuild) {
 String _renderRootBuildBazel({
   required String hubName,
   required bool exportRootLock,
+  PlatformTargetsPlan? platformTargets,
 }) {
   final buffer = StringBuffer();
-  buffer.writeln('load("@gazelle//:def.bzl", "gazelle", "gazelle_binary")');
+  final loads = <String, List<String>>{
+    '@gazelle//:def.bzl': <String>['gazelle', 'gazelle_binary'],
+    if (platformTargets != null) ...platformTargets.loads,
+  };
+  final List<String> sortedLabels = loads.keys.toList()..sort();
+  for (final label in sortedLabels) {
+    final List<String> symbols = loads[label]!.toList()..sort();
+    final String args = symbols.map((String s) => '"$s"').join(', ');
+    buffer.writeln('load("$label", $args)');
+  }
   buffer.writeln();
   buffer.writeln('# gazelle:dart_flutter_rules on');
   buffer.writeln();
@@ -536,6 +605,13 @@ String _renderRootBuildBazel({
   buffer.writeln('    gazelle = "gazelle_bin",');
   buffer.writeln('    tags = ["manual"],');
   buffer.writeln(')');
+  if (platformTargets != null) {
+    for (final String block in platformTargets.blocks) {
+      buffer.writeln();
+      buffer.write(block);
+      if (!block.endsWith('\n')) buffer.writeln();
+    }
+  }
   return buffer.toString();
 }
 
@@ -547,6 +623,8 @@ String _renderNewModuleBazel(ProjectLayout layout) {
     'flutter_toolchains',
   ]..sort();
   final String repoArgs = useRepos.map((String r) => '"$r"').join(', ');
+  final PlatformConfigs cfg = layout.platformConfigs;
+  final pkgPrefix = layout.isSubfolder ? '//${layout.packagePrefix}:' : '//:';
 
   final buffer = StringBuffer();
   buffer.writeln('module(name = "$moduleName")');
@@ -564,6 +642,11 @@ String _renderNewModuleBazel(ProjectLayout layout) {
   buffer.writeln(
     'bazel_dep(name = "gazelle", version = "$defaultGazelleVersion")',
   );
+  if (cfg.android != null) {
+    buffer.writeln(
+      'bazel_dep(name = "rules_kotlin", version = "$defaultRulesKotlinVersion")',
+    );
+  }
   buffer.writeln();
   buffer.writeln(
     'flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")',
@@ -571,9 +654,31 @@ String _renderNewModuleBazel(ProjectLayout layout) {
   buffer.writeln(
     'flutter.toolchain(flutter_version = "$defaultFlutterVersion")',
   );
+  final bool hasIosSpm =
+      cfg.ios != null && !cfg.ios!.hasPodfile && cfg.ios!.hasModelJson;
+  final bool hasMacosSpm =
+      cfg.macos != null && !cfg.macos!.hasPodfile && cfg.macos!.hasModelJson;
+  if (hasIosSpm) {
+    buffer.writeln(
+      'flutter.swiftpm_model(model = "${pkgPrefix}swiftpm_model.json")',
+    );
+  }
+  if (hasMacosSpm) {
+    buffer.writeln(
+      'flutter.swiftpm_model(model = "${pkgPrefix}swiftpm_model_macos.json")',
+    );
+  }
   buffer.writeln('flutter.pub(');
   buffer.writeln('    name = "deps",');
   buffer.writeln('    lock = "${layout.lockLabel}",');
+  if (hasIosSpm) {
+    buffer.writeln('    swiftpm_model = "${pkgPrefix}swiftpm_model.json",');
+  }
+  if (hasMacosSpm) {
+    buffer.writeln(
+      '    swiftpm_model_macos = "${pkgPrefix}swiftpm_model_macos.json",',
+    );
+  }
   buffer.writeln(')');
   buffer.writeln('use_repo(flutter, $repoArgs)');
   buffer.writeln();
@@ -585,6 +690,25 @@ String _renderNewModuleBazel(ProjectLayout layout) {
     buffer.writeln();
   }
   buffer.writeln('register_toolchains("@flutter_toolchains//:all")');
+  if (cfg.android != null) {
+    buffer.writeln();
+    buffer.writeln(
+      'android_model = use_extension("@rules_flutter//flutter:extensions.bzl", "android_model")',
+    );
+    buffer.writeln(
+      'android_model.pin(model = "${pkgPrefix}android_model.json")',
+    );
+    buffer.writeln('use_repo(android_model, "android_model")');
+    buffer.writeln('register_toolchains("@android_model//:kotlin_toolchain")');
+  }
+  if (cfg.ios != null && cfg.ios!.hasPodfile) {
+    buffer.writeln();
+    buffer.writeln(
+      'apple_model = use_extension("@rules_flutter//flutter:extensions.bzl", "apple_model")',
+    );
+    buffer.writeln('apple_model.pin(model = "${pkgPrefix}apple_model.json")');
+    buffer.writeln('use_repo(apple_model, "apple_model")');
+  }
   return buffer.toString();
 }
 
@@ -729,6 +853,42 @@ _ModuleInspection _inspectModuleBazel(ProjectLayout layout) {
   if (!hasRegisterToolchains) {
     lines.add('register_toolchains("@flutter_toolchains//:all")');
     missingLabels.add('register_toolchains');
+  }
+  final PlatformConfigs cfg = layout.platformConfigs;
+  final pkgPrefix = layout.isSubfolder ? '//${layout.packagePrefix}:' : '//:';
+  if (cfg.android != null) {
+    final bool hasKotlin = RegExp(
+      r'bazel_dep\s*\([^)]*name\s*=\s*["\x27]rules_kotlin["\x27]',
+      dotAll: true,
+    ).hasMatch(stripped);
+    final bool hasAndroidModel = RegExp(
+      r'\bandroid_model\.pin\s*\(',
+    ).hasMatch(stripped);
+    if (!hasKotlin) {
+      lines.add(
+        'bazel_dep(name = "rules_kotlin", version = "$defaultRulesKotlinVersion")',
+      );
+      missingLabels.add('rules_kotlin');
+    }
+    if (!hasAndroidModel) {
+      lines.add(
+        'android_model = use_extension("@rules_flutter//flutter:extensions.bzl", "android_model")\n'
+        'android_model.pin(model = "${pkgPrefix}android_model.json")\n'
+        'use_repo(android_model, "android_model")\n'
+        'register_toolchains("@android_model//:kotlin_toolchain")',
+      );
+      missingLabels.add('android_model');
+    }
+  }
+  if (cfg.ios != null &&
+      cfg.ios!.hasPodfile &&
+      !RegExp(r'\bapple_model\.pin\s*\(').hasMatch(stripped)) {
+    lines.add(
+      'apple_model = use_extension("@rules_flutter//flutter:extensions.bzl", "apple_model")\n'
+      'apple_model.pin(model = "${pkgPrefix}apple_model.json")\n'
+      'use_repo(apple_model, "apple_model")',
+    );
+    missingLabels.add('apple_model');
   }
 
   final bool readyForGazelle =
