@@ -83,6 +83,19 @@ config_setting(
     visibility = ["//visibility:public"],
 )
 
+config_setting(
+    name = "android",
+    constraint_values = ["@platforms//os:android"],
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "android_dbg",
+    constraint_values = ["@platforms//os:android"],
+    values = {"compilation_mode": "dbg"},
+    visibility = ["//visibility:public"],
+)
+
 # Internal sub-toolchain types so rules only trigger fetching of the lazy
 # SDK repositories they actually use (product patched SDK + font-subset,
 # AOT gen_snapshot, desktop engine + Linux sysroot, MaterialIcons font).

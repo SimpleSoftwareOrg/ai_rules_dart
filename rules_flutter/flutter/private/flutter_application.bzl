@@ -22,7 +22,7 @@ load("@rules_dart//dart:utils.bzl", "collect_transitive_srcs")
 load("@rules_dart//dart/internal:utils.bzl", "DartDefinesInfo", "MODULAR_KERNEL_ATTRS", "MODULAR_KERNEL_TOOLCHAINS", "dart_link_hook_actions", "hook_target", "link_hook_runner_attr")
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
 load("//flutter/private:code_assets.bzl", "FLUTTER_CODE_ASSETS_ATTRS", "flutter_code_assets")
-load("//flutter/private:common.bzl", "COPY_TO_DIRECTORY_TOOLCHAINS", "FLUTTER_APPLICATION_ATTRS", "FLUTTER_DEPS_DOC", "PLATFORM_CONSTRAINT_ATTRS", "check_hook_errors", "collect_native_libs", "declare_flutter_assets_dir", "detect_target_platform", "flutter_build_mode", "flutter_compile_kernel", "make_kernel_inputs", "make_kernel_target", "resolve_flutter_sdk_info")
+load("//flutter/private:common.bzl", "COPY_TO_DIRECTORY_TOOLCHAINS", "FLUTTER_APPLICATION_ATTRS", "FLUTTER_DEPS_DOC", "PLATFORM_CONSTRAINT_ATTRS", "android_platform_for_abi", "check_hook_errors", "collect_native_libs", "declare_flutter_assets_dir", "detect_target_platform", "flutter_build_mode", "flutter_compile_kernel", "make_kernel_inputs", "make_kernel_target", "resolve_flutter_sdk_info")
 load("//flutter/private:flutter_aot_compile.bzl", "flutter_aot_elf_action", "flutter_aot_gen_snapshot_flags", "flutter_aot_macho_action", "is_android_arm", "macho_snapshot_options")
 load("//flutter/private:flutter_bundle.bzl", "APP_VERSION_FLAG_ATTRS", "BUNDLE_ATTRS", "FlutterPubPackagesInfo", "app_version", "app_version_outputs", "flutter_bundle", "implements_android", "lock_android_plugins")
 load("//flutter/private:flutter_defines_files.bzl", "DART_DEFINES_DOC", "SHARE_FLAVOUR_MODULES_ATTRS", "app_deps_transition", "app_modules_transition", "effective_flavor")
@@ -408,6 +408,143 @@ def _prepare_native_assets(ctx):
         code_assets = assets.bundled_code_assets,
     )
 
+def _records_uses(ctx, flutter_sdk_info, is_debug):
+    """Whether the compile records its uses, for link hooks or non-const_finder icon tree shaking."""
+    run_link_hooks = bool(ctx.attr.link_hook_assets) and not is_debug
+    shake_icons = ctx.attr.tree_shake_icons and not is_debug
+    return run_link_hooks or (shake_icons and flutter_sdk_info.line.icon_tree_shaker != "const_finder")
+
+_AotMappingInfo = provider(
+    doc = "Where one Android ABI's code assets are, for the shared Android AOT kernel.",
+    fields = {
+        "manifest": "File: the native-assets manifest of the ABI.",
+        "any": "bool: whether any code assets exist in the closure.",
+    },
+)
+
+def _flutter_aot_mapping_impl(ctx):
+    _fail_on_hook_errors(ctx)
+    assets = flutter_code_assets(ctx)
+    return [_AotMappingInfo(manifest = assets.manifest, any = assets.any)]
+
+# The manifests are one line each, as rules_dart's hook runner writes them.
+_MERGE_MAPPINGS = """set -eu
+out="$1"; shift
+printf '{"format-version":[1,0,0],"native-assets":{' > "$out"
+sep=
+for f in "$@"; do
+  line="$(cat "$f")"
+  case "$line" in
+    *"
+"*)
+      printf '%s: expected single-line native-assets manifest\\n' "$f" >&2
+      exit 1
+      ;;
+    '{"format-version":[1,0,0],"native-assets":{'*'}}')
+      b="${line#'{"format-version":[1,0,0],"native-assets":{'}"
+      b="${b%'}}'}"
+      if [ -n "$b" ]; then
+        printf '%s%s' "$sep" "$b" >> "$out"
+        sep=,
+      fi
+      ;;
+    *)
+      printf '%s: unexpected native-assets manifest format\\n' "$f" >&2
+      exit 1
+      ;;
+  esac
+done
+printf '}}' >> "$out"
+"""
+
+def _merged_mapping(ctx):
+    """One native-assets mapping for every Android ABI: the Dart VM looks assets up under its running target."""
+    mappings = [target[_AotMappingInfo] for target in ctx.attr.mappings]
+    merged = ctx.actions.declare_file(ctx.label.name + ".native_assets.json")
+    if not any([m.any for m in mappings]):
+        ctx.actions.write(merged, json.encode({"format-version": [1, 0, 0], "native-assets": {}}))
+        return merged, False
+    ctx.actions.run_shell(
+        command = _MERGE_MAPPINGS,
+        arguments = [merged.path] + [m.manifest.path for m in mappings],
+        inputs = [m.manifest for m in mappings],
+        outputs = [merged],
+        mnemonic = "FlutterAotMapping",
+        toolchain = None,
+    )
+    return merged, True
+
+_AotKernelInfo = provider(
+    doc = "The kernel of an Android AOT build, shared by every ABI's `gen_snapshot`.",
+    fields = {
+        "kernel_dill": "File: the whole-program kernel.",
+        "package_config": "File: the package config it was compiled with.",
+        "recorded_uses": "File or None: the compiler's recorded uses.",
+    },
+)
+
+def _flutter_aot_kernel_impl(ctx):
+    flutter_sdk_info = resolve_flutter_sdk_info(ctx)
+    _check_aot_supported(flutter_sdk_info, False)
+    _fail_on_hook_errors(ctx)
+    recorded_uses = None
+    if _records_uses(ctx, flutter_sdk_info, False):
+        recorded_uses = ctx.actions.declare_file(ctx.label.name + ".recorded_uses.json")
+    version = app_version(ctx)
+    version_outputs = app_version_outputs(ctx, flutter_sdk_info, version, defines = True)
+    merged_manifest, has_native_assets = _merged_mapping(ctx)
+    registrant_name = ctx.attr.app_name or ctx.label.name
+    compilation = flutter_compile_kernel(
+        ctx = ctx,
+        flutter_sdk_info = flutter_sdk_info,
+        target = make_kernel_target(
+            target_platform = _detect_application_platform(ctx).target_platform,
+            registrant_path = registrant_name + "_plugin_registrant.dart",
+        ),
+        inputs = make_kernel_inputs(
+            native_assets_manifest = merged_manifest,
+            native_assets = [merged_manifest] if has_native_assets else [],
+            track_widget_creation = ctx.attr.track_widget_creation and flutter_build_mode(ctx) != "release",
+            recorded_uses = recorded_uses,
+            version_defines = version_outputs.defines,
+        ),
+    )
+    return [
+        DefaultInfo(files = depset([compilation.kernel_dill])),
+        _AotKernelInfo(
+            kernel_dill = compilation.kernel_dill,
+            package_config = compilation.package_config,
+            recorded_uses = recorded_uses,
+        ),
+    ]
+
+_PLATFORMS = "//command_line_option:platforms"
+
+def _aot_kernel_transition_impl(_settings, _attr):
+    return {_PLATFORMS: [android_platform_for_abi("arm64-v8a")]}
+
+# Every Android ABI's AOT build reads one kernel: that of the arm64 configuration.
+_aot_kernel_transition = transition(
+    implementation = _aot_kernel_transition_impl,
+    inputs = [],
+    outputs = [_PLATFORMS],
+)
+
+def _aot_mappings_transition_impl(_settings, _attr):
+    return {abi: {_PLATFORMS: [android_platform_for_abi(abi)]} for abi in ("armeabi-v7a", "arm64-v8a", "x86_64")}
+
+_aot_mappings_transition = transition(
+    implementation = _aot_mappings_transition_impl,
+    inputs = [],
+    outputs = [_PLATFORMS],
+)
+
+def _shared_aot_kernel(ctx):
+    target = getattr(ctx.attr, "aot_kernel", None)
+    if type(target) == "list":
+        target = target[0] if target else None
+    return target[_AotKernelInfo] if target else None
+
 def _flutter_application_impl(ctx):
     flutter_sdk_info = resolve_flutter_sdk_info(ctx)
     min_os_version = resolve_deprecated_attr(ctx, "minimum_os_version", "min_os_version", "flutter_application")
@@ -447,7 +584,11 @@ def _flutter_application_impl(ctx):
     shake_icons = ctx.attr.tree_shake_icons and not is_debug
     shake_from_kernel = flutter_sdk_info.line.icon_tree_shaker == "const_finder"
     record_uses = run_link_hooks or (shake_icons and not shake_from_kernel)
-    recorded_uses = ctx.actions.declare_file(ctx.label.name + ".recorded_uses.json") if record_uses else None
+    shared_kernel = _shared_aot_kernel(ctx) if not is_debug else None
+    if shared_kernel:
+        recorded_uses = shared_kernel.recorded_uses
+    else:
+        recorded_uses = ctx.actions.declare_file(ctx.label.name + ".recorded_uses.json") if record_uses else None
 
     # The version: the flags, else the attributes, else (in an action) the pubspec. Every compile of the app
     # reads it as `FLUTTER_BUILD_NAME` and `FLUTTER_BUILD_NUMBER`, as `flutter build` passes them.
@@ -455,7 +596,7 @@ def _flutter_application_impl(ctx):
     version_outputs = app_version_outputs(ctx, flutter_sdk_info, version, defines = True)
 
     # Step 1: Kernel compilation (mode-aware: debug uses debug dill, no AOT).
-    compilation = _compile_application_kernel(
+    compilation = shared_kernel or _compile_application_kernel(
         ctx,
         flutter_sdk_info,
         platform.target_platform,
@@ -585,73 +726,122 @@ def _flutter_application_initializer(deps = None, **_kwargs):
     return {"module_deps": deps}
 
 def _flutter_application_macro_impl(name, visibility, **kwargs):
+    aot_kwargs = dict(kwargs, tags = ["manual"], visibility = ["//visibility:private"])
+    _flutter_aot_mapping(
+        name = name + "_android_aot_mapping",
+        **aot_kwargs
+    )
+    _flutter_aot_kernel(
+        name = name + "_android_aot_kernel",
+        app_name = name,
+        mappings = ":" + name + "_android_aot_mapping",
+        **aot_kwargs
+    )
     _flutter_application_rule(
         name = name,
         visibility = visibility,
+        aot_kernel = select({
+            Label("//flutter/private:android_dbg"): None,
+            Label("//flutter/private:android"): ":" + name + "_android_aot_kernel",
+            "//conditions:default": None,
+        }),
         **kwargs
     )
+
+_APPLICATION_COMMON_ATTRS = dicts.add(
+    FLUTTER_APPLICATION_ATTRS | MODULAR_KERNEL_ATTRS | BUNDLE_ATTRS | FLUTTER_CODE_ASSETS_ATTRS | SHARE_FLAVOUR_MODULES_ATTRS,
+    {
+        "analyze_size": attr.bool(
+            default = False,
+            doc = (
+                "Passes `--print-instructions-sizes-to` to `gen_snapshot` and " +
+                "writes a size breakdown JSON to `<name>_size.json`."
+            ),
+        ),
+        "_android_aot_symbols": attr.label(
+            doc = "Whether an Android AOT library keeps its symbol table (set by `flutter_android_bundle`).",
+            default = Label("//flutter/private:android_aot_symbols"),
+        ),
+        # Native code, plugins, assets and the layering check: no Dart environment, so every flavour shares them.
+        "deps": attr.label_list(
+            doc = FLUTTER_DEPS_DOC,
+            providers = [DartInfo],
+            aspects = [LAYERING_CHECK_ASPECT, flutter_info_forward_aspect],
+            cfg = app_deps_transition,
+        ),
+        # Configured like `module_deps`, so the app and its modules read one defines file.
+        "dart_defines": attr.label(
+            doc = DART_DEFINES_DOC,
+            providers = [DartDefinesInfo],
+            cfg = app_modules_transition,
+        ),
+        "_seed_kernel_tool": attr.label(
+            doc = "Tool that rewrites a debug kernel's source URIs and embeds source text for Android seed APKs.",
+            default = Label("//flutter/private/tools:seed_kernel"),
+            executable = True,
+            cfg = "exec",
+        ),
+    },
+    PLATFORM_CONSTRAINT_ATTRS,
+    APP_VERSION_FLAG_ATTRS,
+    link_hook_runner_attr(),
+    LAYERING_CHECK_ATTRS,
+)
+
+_APPLICATION_TOOLCHAINS = [
+    "@rules_flutter//flutter:toolchain_type",
+    config_common.toolchain_type("@rules_flutter//flutter/private:product_tools_toolchain_type", mandatory = False),
+    config_common.toolchain_type("@rules_flutter//flutter/private:aot_toolchain_type", mandatory = False),
+    config_common.toolchain_type("@rules_flutter//flutter/private:font_subset_toolchain_type", mandatory = False),
+    config_common.toolchain_type("@rules_dart//dart:exec_tools_toolchain_type", mandatory = False),
+] + COPY_TO_DIRECTORY_TOOLCHAINS + layering_toolchains(MODULAR_KERNEL_TOOLCHAINS) + MODULAR_KERNEL_TOOLCHAINS
+
+_flutter_aot_mapping = rule(
+    implementation = _flutter_aot_mapping_impl,
+    attrs = _APPLICATION_COMMON_ATTRS,
+    toolchains = _APPLICATION_TOOLCHAINS,
+    doc = "The native-assets mapping of a `flutter_application` for one Android ABI.",
+)
+
+_flutter_aot_kernel = rule(
+    implementation = _flutter_aot_kernel_impl,
+    attrs = _APPLICATION_COMMON_ATTRS | {
+        "app_name": attr.string(
+            doc = "Name of the owning `flutter_application` target, used for generated plugin registrant naming.",
+        ),
+        "mappings": attr.label(
+            doc = "The app's `_flutter_aot_mapping`, built for each Android ABI.",
+            providers = [_AotMappingInfo],
+            cfg = _aot_mappings_transition,
+        ),
+    },
+    toolchains = _APPLICATION_TOOLCHAINS,
+    doc = "The AOT kernel of a `flutter_application`, compiled once for every Android ABI.",
+)
 
 _flutter_application_rule = rule(
     implementation = _flutter_application_impl,
     initializer = _flutter_application_initializer,
     fragments = ["cpp"],
-    attrs = dicts.add(
-        FLUTTER_APPLICATION_ATTRS | MODULAR_KERNEL_ATTRS | BUNDLE_ATTRS | FLUTTER_CODE_ASSETS_ATTRS | SHARE_FLAVOUR_MODULES_ATTRS,
-        {
-            "analyze_size": attr.bool(
-                default = False,
-                doc = (
-                    "Passes `--print-instructions-sizes-to` to `gen_snapshot` and " +
-                    "writes a size breakdown JSON to `<name>_size.json`."
-                ),
-            ),
-            "_android_aot_symbols": attr.label(
-                doc = "Whether an Android AOT library keeps its symbol table (set by `flutter_android_bundle`).",
-                default = Label("//flutter/private:android_aot_symbols"),
-            ),
-            # Native code, plugins, assets and the layering check: no Dart environment, so every flavour shares them.
-            "deps": attr.label_list(
-                doc = FLUTTER_DEPS_DOC,
-                providers = [DartInfo],
-                aspects = [LAYERING_CHECK_ASPECT, flutter_info_forward_aspect],
-                cfg = app_deps_transition,
-            ),
-            # The debug modules: `deps` again, in the configuration of `app_modules_transition`. The module aspect
-            # registers nothing outside a debug build, where this edge keeps the configuration of `deps`.
-            "module_deps": attr.label_list(
-                doc = "Set to `deps` by the rule; leave it unset. The edge the debug build compiles `deps` into " +
-                      "kernel modules on: without the app's defines, flavor and `dart_defines` (each flavour fixes " +
-                      "the modules up), and, for an Apple platform, with the host platform, so an app's iOS and " +
-                      "macOS builds share modules.",
-                providers = [DartInfo],
-                aspects = [flutter_app_kernel_module_aspect],
-                cfg = app_modules_transition,
-            ),
-            # Configured like `module_deps`, so the app and its modules read one defines file.
-            "dart_defines": attr.label(
-                doc = DART_DEFINES_DOC,
-                providers = [DartDefinesInfo],
-                cfg = app_modules_transition,
-            ),
-            "_seed_kernel_tool": attr.label(
-                doc = "Tool that rewrites a debug kernel's source URIs and embeds source text for Android seed APKs.",
-                default = Label("//flutter/private/tools:seed_kernel"),
-                executable = True,
-                cfg = "exec",
-            ),
-        },
-        PLATFORM_CONSTRAINT_ATTRS,
-        APP_VERSION_FLAG_ATTRS,
-        link_hook_runner_attr(),
-        LAYERING_CHECK_ATTRS,
-    ),
-    toolchains = [
-        "@rules_flutter//flutter:toolchain_type",
-        config_common.toolchain_type("@rules_flutter//flutter/private:product_tools_toolchain_type", mandatory = False),
-        config_common.toolchain_type("@rules_flutter//flutter/private:aot_toolchain_type", mandatory = False),
-        config_common.toolchain_type("@rules_flutter//flutter/private:font_subset_toolchain_type", mandatory = False),
-        config_common.toolchain_type("@rules_dart//dart:exec_tools_toolchain_type", mandatory = False),
-    ] + COPY_TO_DIRECTORY_TOOLCHAINS + layering_toolchains(MODULAR_KERNEL_TOOLCHAINS) + MODULAR_KERNEL_TOOLCHAINS,
+    attrs = _APPLICATION_COMMON_ATTRS | {
+        # The debug modules: `deps` again, in the configuration of `app_modules_transition`. The module aspect
+        # registers nothing outside a debug build, where this edge keeps the configuration of `deps`.
+        "module_deps": attr.label_list(
+            doc = "Set to `deps` by the rule; leave it unset. The edge the debug build compiles `deps` into " +
+                  "kernel modules on: without the app's defines, flavor and `dart_defines` (each flavour fixes " +
+                  "the modules up), and, for an Apple platform, with the host platform, so an app's iOS and " +
+                  "macOS builds share modules.",
+            providers = [DartInfo],
+            aspects = [flutter_app_kernel_module_aspect],
+            cfg = app_modules_transition,
+        ),
+        "aot_kernel": attr.label(
+            doc = "Set by the `flutter_application` macro in an Android profile or release build: the kernel all ABIs share.",
+            providers = [_AotKernelInfo],
+            cfg = _aot_kernel_transition,
+        ),
+    },
+    toolchains = _APPLICATION_TOOLCHAINS,
     doc = "Compiles a Flutter application to AOT native code + asset bundle (release) or kernel .dill + assets (debug).",
 )
 
@@ -664,6 +854,6 @@ def flutter_application_error(name, kwargs):
 flutter_application = macro(
     implementation = _flutter_application_macro_impl,
     inherit_attrs = _flutter_application_rule,
-    attrs = {"module_deps": None},
+    attrs = {"module_deps": None, "aot_kernel": None},
     doc = "Compiles a Flutter application to AOT native code + asset bundle (release) or kernel .dill + assets (debug).",
 )

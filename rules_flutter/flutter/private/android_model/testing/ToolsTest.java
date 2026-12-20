@@ -742,6 +742,15 @@ public final class ToolsTest {
     } catch (java.io.IOException e) {
       check(e.getMessage().contains("NativeAssetsManifest.json"), "the failure names the file: " + e.getMessage());
     }
+
+    // Passing direct NativeAssetsManifest.json file paths merges identically.
+    List<String> fileArgs = new ArrayList<>(List.of("--out", tmp.resolve("merged_files.json").toString()));
+    for (String t : targets) {
+      fileArgs.add(tmp.resolve("na/" + t + "/NativeAssetsManifest.json").toString());
+    }
+    check(Apk.nativeAssets(fileArgs, new PrintStream(err)) == 0, "nativeassets files fails: " + err);
+    check(Files.readString(tmp.resolve("merged_files.json")).equals(Files.readString(tmp.resolve("merged.json"))),
+        "direct manifest files must merge identically to flutter_assets dirs");
   }
 
   /** A debug split's payload packed from where its files are is the APK of the zip part it replaces, byte for byte. */

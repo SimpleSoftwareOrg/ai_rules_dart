@@ -4,9 +4,11 @@
 `<name>.debug_agent/<agent dir>/plugin_registrant.dart`) via
 `generate_dart_plugin_registrant` (`flutter/private/plugin_registrant.bzl`) and
 passes its URI to `FlutterKernelCompile` (`flutter/private/common.bzl`) without
-placing the `.dart` source in `DefaultInfo`. Attaching an aspect across
-`flutter_android_bundle`'s `application` edge inspects the application in
-the Android platform configuration the bundle transitions to, verifies
+placing the `.dart` source in `DefaultInfo`. In non-debug Android builds, the
+shared `_flutter_aot_kernel` target (linked via `aot_kernel`) owns that action.
+Attaching an aspect across `flutter_android_bundle`'s `application` edge and
+`flutter_application`'s `aot_kernel` edge inspects the application in the
+Android platform configuration the bundle transitions to, verifies
 `FlutterKernelCompile` consumes `<name>_plugin_registrant.dart`
 under `-Dflutter.dart_plugin_registrant=` (or, for a modular debug build, that the entry module's inputs
 hold it), and exposes the file for testing.
@@ -73,7 +75,7 @@ def _verify_entry_module(label, registrant_file, entry_action):
         ))
 
 def _dart_registrant_aspect_impl(target, ctx):
-    """Collects `<name>_plugin_registrant.dart` from `target` or its `application` dep.
+    """Collects `<name>_plugin_registrant.dart` from `target`, `application`, or `aot_kernel`.
 
     Args:
         target: Configured target visited by the aspect.
@@ -83,7 +85,8 @@ def _dart_registrant_aspect_impl(target, ctx):
         A one-element list holding `_DartRegistrantInfo`.
     """
     direct = []
-    expected_name = target.label.name + "_plugin_registrant.dart"
+    registrant_name = getattr(ctx.rule.attr, "app_name", "") or target.label.name
+    expected_name = registrant_name + "_plugin_registrant.dart"
     registrant_file = None
     kernel_action = None
     entry_action = None
@@ -108,16 +111,20 @@ def _dart_registrant_aspect_impl(target, ctx):
         direct.append(registrant_file)
 
     transitive = []
-    if hasattr(ctx.rule.attr, "application") and ctx.rule.attr.application != None:
-        app = ctx.rule.attr.application
-        if _DartRegistrantInfo in app:
-            transitive.append(app[_DartRegistrantInfo].files)
+    for attr_name in ("application", "aot_kernel"):
+        dep = getattr(ctx.rule.attr, attr_name, None)
+        if type(dep) == "list":
+            for item in dep:
+                if _DartRegistrantInfo in item:
+                    transitive.append(item[_DartRegistrantInfo].files)
+        elif dep != None and _DartRegistrantInfo in dep:
+            transitive.append(dep[_DartRegistrantInfo].files)
     return [_DartRegistrantInfo(files = depset(direct, transitive = transitive))]
 
 _dart_registrant_aspect = aspect(
     implementation = _dart_registrant_aspect_impl,
-    attr_aspects = ["application"],
-    doc = "Walks `application` to collect the Android-configured Dart plugin registrant.",
+    attr_aspects = ["application", "aot_kernel"],
+    doc = "Walks `application` and `aot_kernel` to collect the Android-configured Dart plugin registrant.",
 )
 
 def _android_dart_registrant_impl(ctx):
