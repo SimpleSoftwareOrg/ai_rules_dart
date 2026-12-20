@@ -359,14 +359,14 @@ bool _isUnder(String shortPath, String root) =>
 
 final RegExp _packageUriName = RegExp('package:([A-Za-z_][A-Za-z0-9_]*)/');
 
-/// Package names in a `package:` URI anywhere in [files] (a superset of
+/// Package names in a `package:` URI anywhere in [paths] (a superset of
 /// those their directives import), or null when one cannot be read.
-Set<String>? _mentionedPackages(List<LayoutFile> files) {
+Set<String>? mentionedLayoutPackages(Iterable<String> paths) {
   final names = <String>{};
-  for (final f in files) {
+  for (final String path in paths) {
     final String text;
     try {
-      text = latin1.decode(File(f.path).readAsBytesSync());
+      text = latin1.decode(File(path).readAsBytesSync());
     } on FileSystemException {
       return null;
     }
@@ -463,7 +463,11 @@ String _workspacePath(String shortPath) => shortPath.startsWith('../')
 ///
 /// Both are removed first, so a project left by an earlier run in the same
 /// output directory cannot widen what this run reads.
-void layOutProject(LayoutManifest manifest, String project) {
+///
+/// Returns the package names found in `manifest.own` when summary-mode stub
+/// pruning ran, or null when every package was listed (source mode or an
+/// unreadable `own` file).
+Set<String>? layOutProject(LayoutManifest manifest, String project) {
   removeLayout(project);
   final String proj = _trimSlash(project);
   final String extDir = _extpkgsDir(proj);
@@ -487,7 +491,7 @@ void layOutProject(LayoutManifest manifest, String project) {
   // stub lists only the packages those files mention (plus its own package for
   // languageVersion), avoiding parsing the full transitive closure YAML.
   final Set<String>? mentioned = manifest.allPackagesNamed
-      ? _mentionedPackages(manifest.own)
+      ? mentionedLayoutPackages(manifest.own.map((f) => f.path))
       : null;
   List<LayoutPackage> stubPackages(String name) {
     if (mentioned == null) return packages;
@@ -669,6 +673,7 @@ void layOutProject(LayoutManifest manifest, String project) {
     '$proj/analysis_options.yaml',
     _wrapperOptions([...excluded.toList()..sort(), ...stubPaths]),
   );
+  return mentioned;
 }
 
 /// `_is_under_dir` of `analyze_targets.bzl`: whether [path] sits below the

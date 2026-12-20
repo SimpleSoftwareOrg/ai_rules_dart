@@ -2938,6 +2938,9 @@ final class _AnalyzeSession implements AnalysisSession {
     required this.linked,
     required this.bundleUris,
     required this.libraryDigests,
+    required this.ownPaths,
+    required this.closurePackages,
+    required this.stubPackages,
   });
 
   /// The arguments (but the stamp), the layout manifest and the working
@@ -2964,6 +2967,17 @@ final class _AnalyzeSession implements AnalysisSession {
 
   /// The digests of the bundles' libraries, as the context last read them.
   _LibraryDigests libraryDigests;
+
+  /// Normalized paths of `manifest.own`, which summary-mode pubspec stubs
+  /// scan for `package:` mentions.
+  final Set<String> ownPaths;
+
+  /// Non-empty package names present in `manifest.packages`.
+  final Set<String> closurePackages;
+
+  /// Package names found in `manifest.own` when summary-mode stub pruning ran,
+  /// or null when every package was listed (source mode or read fallback).
+  final Set<String>? stubPackages;
 
   /// The library context last given the `--summary` bundles as they changed
   /// since the analysis context was opened, if they did: one the driver made
@@ -3030,6 +3044,27 @@ bool _sameDigest(Uint8List a, Uint8List b) {
     if (a[i] != b[i]) return false;
   }
   return true;
+}
+
+/// Whether any changed `own` file mentions a closure package omitted from
+/// [session]'s pruned summary-mode pubspec stubs (or cannot be read).
+bool _needsStubReopen(_AnalyzeSession session, List<String> changed) {
+  final Set<String>? stubPackages = session.stubPackages;
+  if (stubPackages == null || changed.isEmpty) return false;
+  final changedOwn = <String>[
+    for (final String path in changed)
+      if (session.ownPaths.contains(path)) path,
+  ];
+  if (changedOwn.isEmpty) return false;
+  final Set<String>? now = mentionedLayoutPackages(changedOwn);
+  if (now == null) return true;
+  for (final String name in now) {
+    if (session.closurePackages.contains(name) &&
+        !stubPackages.contains(name)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /// Answers an `analyze` request that lays out its project from a session,
@@ -3103,8 +3138,13 @@ Future<int?> _analyzeInSession(
           session.key.matches(key)
           ? session.changedInputs(digests, baseline)
           : (changed: null, relink: false, why: 'key');
-      final List<String>? changed = check.changed;
-      if (changed == null) cache.timing?.fact('reopen', check.why!);
+      final List<String>? rawChanged = check.changed;
+      final bool stubStale =
+          rawChanged != null && _needsStubReopen(session, rawChanged);
+      final List<String>? changed = stubStale ? null : rawChanged;
+      if (changed == null) {
+        cache.timing?.fact('reopen', stubStale ? 'pubspec_stubs' : check.why!);
+      }
       var swapped = false;
       if (changed != null && check.relink) {
         try {
@@ -3234,8 +3274,11 @@ Future<int> _openSession(
   required _RequestCache cache,
 }) async {
   removeLayout(sessionProject);
+  final LayoutManifest manifest;
+  final Set<String>? stubPackages;
   try {
-    layOutProject(LayoutManifest.parse(manifestText), sessionProject);
+    manifest = LayoutManifest.parse(manifestText);
+    stubPackages = layOutProject(manifest, sessionProject);
   } on LayoutException catch (e) {
     removeLayout(sessionProject);
     errSink.writeln(e.message);
@@ -3284,6 +3327,12 @@ Future<int> _openSession(
       linked: linked,
       bundleUris: _summaryBundleUris(parsed, kept.provider),
       libraryDigests: _sessionLibraryDigests(parsed, kept),
+      ownPaths: {for (final LayoutFile f in manifest.own) _absNorm(f.path)},
+      closurePackages: {
+        for (final LayoutPackage pkg in manifest.packages)
+          if (pkg.name.isNotEmpty) pkg.name,
+      },
+      stubPackages: stubPackages,
     ),
   );
   cache.timing?.fact('session', 'new');
@@ -3358,6 +3407,9 @@ Future<int> _relinkSession(
           linked: session.linked,
           bundleUris: _summaryBundleUris(parsed, kept.provider),
           libraryDigests: _sessionLibraryDigests(parsed, kept),
+          ownPaths: session.ownPaths,
+          closurePackages: session.closurePackages,
+          stubPackages: session.stubPackages,
         ),
       );
       cache.timing?.fact('session', 'relinked');
