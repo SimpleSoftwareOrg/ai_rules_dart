@@ -226,6 +226,8 @@ class Request {
           poisonStateForTest = true;
         case '--rss-mb-for-test':
           rssMbForTest = int.parse(value(++i));
+        case '--check-dummy-parents-for-test':
+          checkDummyParentsForTest = true;
         case '--output-env-record':
           envRecord = value(++i);
         case '--check-env-keys':
@@ -490,6 +492,10 @@ class Request {
   /// Tests only: the memory the worker holds after this request, in
   /// megabytes, as `--max-rss-mb` sees it, in place of what it measures.
   int? rssMbForTest;
+
+  /// Tests only: checks at request start that every `dummyTreeNodes` entry has
+  /// a null `parent`, then sets `dummyStatement.parent` before cleanup runs.
+  bool checkDummyParentsForTest = false;
 
   /// What the front end's state is kept by: it starts over when the target
   /// or the environment changes.
@@ -956,6 +962,14 @@ class Compiler {
       final List<String>? args = materializePackageConfig(rawArgs, log);
       if (args == null) return 64;
       final request = Request(args);
+      if (_requests > 0 &&
+          request.checkDummyParentsForTest &&
+          dummyTreeNodes.any((TreeNode node) => node.parent != null)) {
+        log.writeln(
+          '$_tool: dummyTreeNodes parent pointer leaked across requests',
+        );
+        return 1;
+      }
       _timing?.subject = request.label.isNotEmpty
           ? request.label
           : '${request.output}';
@@ -969,6 +983,9 @@ class Compiler {
         final int code = await _attempt(request, digests, first);
         log.write(first);
         if (request.poisonStateForTest) _poisoned.add(key);
+        if (request.checkDummyParentsForTest) {
+          dummyStatement.parent = EmptyStatement();
+        }
         return code;
       } on FormatException {
         rethrow;
@@ -981,6 +998,7 @@ class Compiler {
         'retry: an internal front-end error, compiled again from a fresh '
         'state ($firstLine)',
       );
+      clearDummyTreeNodesParentPointer();
       _timing?.lap('failed');
       final second = StringBuffer();
       try {
