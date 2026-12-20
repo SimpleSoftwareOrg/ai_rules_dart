@@ -7,6 +7,7 @@ load(":flutter_test_assets.bzl", "flutter_test_assets")
 exports_files(
     [
         "BUILD.bazel",
+        "desktop_symbols.bzl",
         "flutter_bundle_info.bzl",
         "flutter_dist.bzl",
         "flutter_symbols_archive.bzl",
@@ -1045,6 +1046,7 @@ bzl_library(
         ":common",
         ":desktop_beta",
         ":desktop_launcher",
+        ":desktop_symbols",
         ":engine_helpers",
         ":flutter_bundle_info",
         "//flutter:providers",
@@ -1186,6 +1188,15 @@ bzl_library(
     deps = [
         "//flutter:providers",
         "@rules_apple//apple:providers",
+    ],
+)
+
+bzl_library(
+    name = "desktop_symbols",
+    srcs = ["desktop_symbols.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//flutter:providers",
     ],
 )
 
@@ -1835,6 +1846,7 @@ bzl_library(
         ":common",
         ":desktop_beta",
         ":desktop_launcher",
+        ":desktop_symbols",
         ":engine_helpers",
         ":flutter_bundle_info",
         "//flutter:providers",

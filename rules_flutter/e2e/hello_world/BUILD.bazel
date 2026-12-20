@@ -1272,7 +1272,10 @@ app_outputs_test(
 app_internals_test(
     name = "linux_internals_test",
     app = "hello_world_linux",
-    public = [""],
+    public = [
+        "",
+        "_symbols",
+    ],
 )
 
 app_outputs_test(
@@ -1286,7 +1289,10 @@ app_outputs_test(
 app_internals_test(
     name = "windows_internals_test",
     app = "hello_world_windows",
-    public = [""],
+    public = [
+        "",
+        "_symbols",
+    ],
 )
 
 app_outputs_test(
