@@ -3,3 +3,16 @@ commands:
   - name: test
     run: bazel test --test_output=errors //...
     min_tests_executed: 9
+  - name: fix
+    run: bazel run //dirty:fix
+    expect:
+      exit_code: 0
+      stdout_contains:
+        - "wrote dirty/lib/model.dart"
+        - "fix_applier: 1 file written, 0 dropped"
+  - name: fix clean
+    run: bazel run //dirty:fix -- --dry-run
+    expect:
+      exit_code: 0
+      stdout_contains:
+        - "fix_applier: 0 files would be written, 0 dropped (dry run, nothing modified)"

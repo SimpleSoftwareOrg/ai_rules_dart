@@ -3,3 +3,17 @@ commands:
   - name: test
     run: bazel test --test_output=errors //...
     min_tests_executed: 2
+  - name: format
+    run: bazel run //:format -- lib test
+    replace_in_files:
+      lib/message.dart:
+        - find: "=> 'staged:"
+          replace: "=>   'staged:"
+    expect:
+      exit_code: 0
+      output_regex: 'Formatted lib[/\\]message\.dart'
+  - name: format clean
+    run: bazel run //:format -- lib test
+    expect:
+      exit_code: 0
+      stdout_contains: "Formatted 2 files (0 changed)"

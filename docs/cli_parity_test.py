@@ -24,6 +24,11 @@ Matching rule:
    `-- pub`.
 7. Tokens matching `<...>` (such as `<pkg>` or `<device>`) are placeholders
    that match any single argument token.
+8. When a workspace has no root-package target for a `//:<name>` placeholder in
+   the doc block, its `e2e` mapping entry may include a third element
+   `{"target_in_workspace": "//pkg:name"}` naming the exact label that
+   workspace runs. Matching stays strict against that label and is checked
+   against the mapped `e2e.yaml`.
 
 `//:app` in `rules_dart/docs/cli-parity.md` matches the literal target
 `//:app` in `rules_dart/e2e/other_sdk/e2e.yaml`, so no target wildcarding is
@@ -106,6 +111,15 @@ SPECS = (
                 "e2e",
                 "rules_dart/e2e/other_sdk/e2e.yaml",
             ),
+            "bazel run //:fix": (
+                "e2e",
+                "rules_dart/e2e/fix/e2e.yaml",
+                {"target_in_workspace": "//dirty:fix"},
+            ),
+            "bazel run //:format -- lib test": (
+                "e2e",
+                "rules_dart/e2e/sdk_coupling/e2e.yaml",
+            ),
         },
         "not_run": {
             "bazel run @rules_dart//dart -- pub add <pkg>": (
@@ -113,16 +127,6 @@ SPECS = (
                 "(e2e/pub_first_lock and e2e/pub_workspace only match it in error messages; "
                 "e2e/ide runs `-- analyze` and dart scripts); resolving packages online "
                 "mutates pubspec.yaml/pubspec.lock"
-            ),
-            "bazel run //:fix": (
-                "no e2e.yaml or workflow invokes `bazel run //:fix` directly "
-                "(e2e/fix/e2e.yaml runs `bazel test //...`, exercising //dirty:fix via "
-                "manifest_test, model_fixed_test, and write_back_test)"
-            ),
-            "bazel run //:format -- lib test": (
-                "no e2e.yaml or workflow invokes `bazel run //:format` directly "
-                "(e2e/sdk_coupling defines dart_format(name = \"format\") in BUILD.bazel "
-                "but e2e.yaml only runs `bazel test //...`, checking the +dart_format aspect)"
             ),
             "bazel run @rules_dart//dart -- pub publish --dry-run": (
                 "no e2e.yaml or workflow runs `@rules_dart//dart -- pub publish`; "
@@ -241,14 +245,17 @@ def _parse_bazel(cmd):
     return (verb, target, tuple(after))
 
 
-def _matches(doc_cmd, ci_cmd):
+def _matches(doc_cmd, ci_cmd, target_in_workspace=None):
     doc_parsed = _parse_bazel(doc_cmd)
     ci_parsed = _parse_bazel(ci_cmd)
     if doc_parsed is None or ci_parsed is None:
         return False
     doc_verb, doc_target, doc_after = doc_parsed
     ci_verb, ci_target, ci_after = ci_parsed
-    if doc_verb != ci_verb or doc_target != ci_target:
+    expected_target = (
+        target_in_workspace if target_in_workspace is not None else doc_target
+    )
+    if doc_verb != ci_verb or expected_target != ci_target:
         return False
     if doc_target in _SUBCOMMAND_TARGETS and doc_after:
         if not ci_after:
@@ -308,8 +315,41 @@ class CliParityAgentBlockTest(unittest.TestCase):
 
                 for cmd, ref in runs.items():
                     kind = ref[0]
+                    target_in_workspace = None
                     if kind == "e2e":
                         relpath = ref[1]
+                        if len(ref) == 3:
+                            opts = ref[2]
+                            self.assertIsInstance(
+                                opts,
+                                dict,
+                                f"expected dict options for {cmd!r}, got {opts!r}",
+                            )
+                            self.assertEqual(
+                                set(opts) - {"target_in_workspace"},
+                                set(),
+                                f"unknown options for {cmd!r}: {sorted(opts)}",
+                            )
+                            target_in_workspace = opts.get("target_in_workspace")
+                            if target_in_workspace is not None:
+                                doc_parsed = _parse_bazel(cmd)
+                                self.assertIsNotNone(
+                                    doc_parsed,
+                                    f"could not parse doc command {cmd!r}",
+                                )
+                                self.assertTrue(
+                                    doc_parsed[1].startswith("//:"),
+                                    f"target_in_workspace only allowed for root-package "
+                                    f"targets (//:<name>), got {doc_parsed[1]!r} in {cmd!r}",
+                                )
+                                self.assertTrue(
+                                    isinstance(target_in_workspace, str)
+                                    and target_in_workspace.startswith("//"),
+                                    f"invalid target_in_workspace for {cmd!r}: "
+                                    f"{target_in_workspace!r}",
+                                )
+                        elif len(ref) != 2:
+                            self.fail(f"invalid e2e mapping for {cmd!r}: {ref!r}")
                         ci_cmds = _extract_e2e_commands(_read(relpath))
                         source = relpath
                     elif kind == "workflow":
@@ -322,7 +362,14 @@ class CliParityAgentBlockTest(unittest.TestCase):
                         self.fail(f"unknown mapping kind {kind!r} for {cmd!r}")
 
                     self.assertTrue(
-                        any(_matches(cmd, ci_cmd) for ci_cmd in ci_cmds),
+                        any(
+                            _matches(
+                                cmd,
+                                ci_cmd,
+                                target_in_workspace=target_in_workspace,
+                            )
+                            for ci_cmd in ci_cmds
+                        ),
                         f"{spec['doc']}: {cmd!r} not matched by any run command in "
                         f"{source} (found: {ci_cmds})",
                     )
