@@ -267,6 +267,7 @@ Future<void> runPersistentWorker(
           skipEmptyLines: true,
           keepMissingArg: true,
         );
+        requestTiming?.subject = timingSubject(expandedArgs);
         final String cwd = p.current;
         final bool previousInRequest = _inRequest;
         final String? previousRequestCwd = _requestCwd;
@@ -352,6 +353,27 @@ Future<void> runPersistentWorker(
     await analysisCache?.clear();
     await fallbackShortDir?.close();
   }
+}
+
+/// Names the output file (`--out` for summaries, else `--stamp` for analysis)
+/// for a `--worker-timing` log line, or `'?'` if neither flag has a value.
+String timingSubject(List<String> args) {
+  String? stamp;
+  for (var i = 0; i < args.length; i++) {
+    final String a = args[i];
+    if (a == '--') break;
+    String? read(String flag) {
+      if (a == flag && i + 1 < args.length) return args[++i];
+      if (a.startsWith('$flag=')) return a.substring(flag.length + 1);
+      return null;
+    }
+
+    final String? out = read('--out');
+    if (out != null && out.isNotEmpty) return out;
+    final String? st = read('--stamp');
+    if (st != null && st.isNotEmpty) stamp = st;
+  }
+  return stamp ?? '?';
 }
 
 /// Drops transient byte caches during worker idle windows without closing active

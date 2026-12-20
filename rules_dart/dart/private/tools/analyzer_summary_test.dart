@@ -37,7 +37,8 @@ import 'analyzer_summary.dart'
         reportAnalyzeFindings,
         resolveProjectSource,
         runCachedRequest,
-        runSingleRequest;
+        runSingleRequest,
+        timingSubject;
 import 'analyzer_summary_lints.dart' show registerAllLintRules;
 import 'analyzer_summary_test_support.dart'
     show
@@ -3127,6 +3128,45 @@ void _defineSummaryPackageConfigTests(Directory Function() currentTemp) {
       cache.clear();
       expect(cache.totalBytes, 0);
       expect(cache.entryCount, 0);
+    });
+  });
+
+  group('timingSubject', () {
+    test('picks --out, else --stamp, handling = and trailing flags', () {
+      expect(
+        timingSubject([
+          '--mode',
+          'summarize',
+          '--out',
+          'bazel-out/k8/bin/a.sum',
+        ]),
+        'bazel-out/k8/bin/a.sum',
+      );
+      expect(
+        timingSubject(['--out=bazel-out/k8/bin/sdk.sum']),
+        'bazel-out/k8/bin/sdk.sum',
+      );
+      expect(
+        timingSubject([
+          '--mode',
+          'analyze',
+          '--stamp',
+          'bazel-out/k8/bin/a.analyzed',
+        ]),
+        'bazel-out/k8/bin/a.analyzed',
+      );
+      expect(
+        timingSubject(['--stamp=bazel-out/k8/bin/b.analyzed']),
+        'bazel-out/k8/bin/b.analyzed',
+      );
+      expect(
+        timingSubject(['--stamp', 'a.analyzed', '--out', 'a.sum']),
+        'a.sum',
+      );
+      expect(timingSubject(['--out']), '?');
+      expect(timingSubject(['--stamp']), '?');
+      expect(timingSubject(['--out=', '--stamp=']), '?');
+      expect(timingSubject(['--mode', 'analyze']), '?');
     });
   });
 }

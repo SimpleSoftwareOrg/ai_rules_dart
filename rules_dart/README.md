@@ -1503,11 +1503,12 @@ build:worker_timing --worker_extra_flag=DartAnalyzerSummaryBig=--worker-timing
 
 `bazel build --config=worker_timing //app` then writes one line per request to
 each worker's log, `$(bazel info output_base)/bazel-workers/worker-<n>-DartKernel.log`
-(and `-DartKernelLink.log`):
+(plus `-DartKernelBig.log`, `-DartKernelLink.log`, `-DartAnalyze.log`, `-DartAnalyzeBig.log`, and `-DartAnalyzerSummaryBig.log`):
 
 ```
 module_compiler: timing //lib:util total=412ms read=1ms init=38ms compile=350ms check=2ms write=21ms state=fresh outlines=12 passes=1 loaded=12 exit=0 rss=610MB reason=evicted: requests for 2 other targets or environments came since (the worker keeps 2)
 kernel_link: timing bazel-out/darwin_arm64-fastbuild/bin/app.dill total=31ms index=2ms walk=0ms read=12ms write=17ms kernels=140 hits=279 reads=2 stale=1 evicted=0 uncacheable=0 cache=96MB exit=0 reason=changed: 1 cached inputs had new contents
+analyzer_summary: timing bazel-out/k8-fastbuild/bin/app/app.dart_analyze.analyzed total=38ms session=1ms analyze=29ms session=hit changed=1 mode=analyze files=1024 reused=1023 hits=42 misses=3 puts=1 storeMb=12 storeEntries=48 rss=410MB
 ```
 
 - The phases (`read`, `init`, `compile`, `check`, `write`; for the link `index`,
@@ -1534,6 +1535,12 @@ kernel_link: timing bazel-out/darwin_arm64-fastbuild/bin/app.dill total=31ms ind
   from disk (`reads`), and of those the ones whose cached copy changed
   (`stale`); `evicted` entries went to stay within the budget, and
   `uncacheable` inputs were too large to keep.
+- `analyzer_summary` writes `mode` (`analyze` or `summarize`); `session`
+  (`hit`, `new`, `swapped`, `relinked`, or `none`) and `reopen` when a kept
+  session had to reopen (`inputs`, `key`, `stale`, `changed:<file>`, or
+  `swap:<error>`); `replay` (`hit` or `miss`) and `memo` (`hit` or `miss`) for
+  its summary replay and summary memo caches; plus the shared cache store's
+  `hits`, `misses`, `puts`, `storeMb`, and `storeEntries`, and `rss`.
 
 The flag is not part of any action key, so turning it on or off rebuilds
 nothing, but Bazel starts new worker processes for new flags: the first request
