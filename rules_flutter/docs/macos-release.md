@@ -46,11 +46,11 @@ bazel build -c opt //:app_macos_release \
 
 ### Entitlements and JIT in debug vs release
 
-`flutter_macos_app` auto-discovers `macos/Runner/DebugProfile.entitlements` (for `-c dbg` and `--@rules_flutter//flutter:profile`) and `macos/Runner/Release.entitlements` (for `-c opt` release builds):
+`flutter_macos_app` auto-discovers `macos/Runner/DebugProfile.entitlements` (for `-c dbg` and `--@rules_flutter//flutter:profile`) and `macos/Runner/Release.entitlements` (for default/`fastbuild` and `-c opt` release builds):
 
-- **Release (`-c opt`)**: The Flutter template `Release.entitlements` sets `com.apple.security.app-sandbox`. AOT-compiled Dart does **not** require `com.apple.security.cs.allow-jit`. Add any extra permissions your release app needs (such as `com.apple.security.network.client` or `com.apple.security.files.user-selected.read-write`) to `Release.entitlements` or via `additional_entitlements = [...]` (which merges into both debug/profile and release).
+- **Release (default / `-c opt`)**: The Flutter template `Release.entitlements` sets `com.apple.security.app-sandbox`. AOT-compiled Dart does **not** require `com.apple.security.cs.allow-jit`. Add any extra permissions your release app needs (such as `com.apple.security.network.client` or `com.apple.security.files.user-selected.read-write`) to `Release.entitlements` or via `additional_entitlements = [...]` (which merges into both debug/profile and release).
 - **Debug (`-c dbg`) with Hardened Runtime**: `macos/Runner/DebugProfile.entitlements` includes `com.apple.security.cs.allow-jit` (and `com.apple.security.network.server` for the Dart VM service). Keep `com.apple.security.cs.allow-jit` in debug builds if you test Hardened Runtime with `-c dbg`, because the JIT Dart VM requires writable executable memory; remove or omit it for App Store / notarized release builds unless a dependency genuinely requires it.
-- **Unrestricted / non-sandboxed apps**: If distributing outside the Mac App Store without App Sandbox, update `Release.entitlements` accordingly (or pass `entitlements = ...` explicitly—remember omitting `macos/Runner/{DebugProfile,Release}.entitlements` without setting `entitlements` fails analysis).
+- **Unrestricted / non-sandboxed apps**: If distributing outside the Mac App Store without App Sandbox, update `Release.entitlements` accordingly (or pass `entitlements = ...` explicitly—remember omitting `macos/Runner/{DebugProfile,Release}.entitlements` without setting `entitlements` fails at load time).
 
 ### App extensions
 
@@ -87,10 +87,10 @@ ditto -x -k bazel-bin/app_macos_release.zip /tmp/app
 codesign --verify --deep --strict "/tmp/app/app_macos_release.app"
 codesign -dv --verbose=4 "/tmp/app/app_macos_release.app"
 find "/tmp/app/app_macos_release.app/Contents" \( -name '*.framework' -o -name '*.dylib' -o -name '*.appex' \) \
-  -exec codesign -dv {} +
+  -exec codesign -dv --verbose=4 {} +
 ```
 
-If you build with `--@rules_apple//apple/build_settings:use_tree_artifacts_outputs=true`, inspect the tree-artifact bundle directly instead: `bazel-bin/app_macos_release.app` when `app_name` is omitted (since `app_name` defaults to the target `name`), or `bazel-bin/<name>_archive-root/<app_name>.app` when `app_name` is set.
+If you build with `--@rules_apple//apple/build_settings:use_tree_artifacts_outputs=true`, inspect the tree-artifact bundle directly instead: `bazel-bin/app_macos_release.app` when `app_name` is omitted (since `app_name` defaults to the target `name`), or `bazel-bin/<name>_archive-root/<app_name>.app` when `app_name` differs from `name` (run `bazel cquery --@rules_apple//apple/build_settings:use_tree_artifacts_outputs=true --output=files //:app_macos_release` to print the exact path).
 
 Confirm each output reports `flags=...runtime` (Hardened Runtime), a `Timestamp=` entry, and the expected `Authority=Developer ID Application: ...` chain.
 
