@@ -634,9 +634,13 @@ def flutter_android_app_with_key(**kwargs):
 
 ## Installing to a device
 
-`bazel run //:app_install` (`<name>_install` of a `flutter_android_app`) builds the debug splits and
-runs `Install`, which needs `adb` (from `ANDROID_HOME`, else on `PATH`) and one device (`-s <serial>`
-or `ANDROID_SERIAL` when there are several; `--no-launch` leaves the app stopped).
+`bazel run //:app_install` (`<name>_install` of a `flutter_android_app`, debug, profile, or release) builds the app and runs `Install`, which needs `adb` (from `ANDROID_HOME`, else on `PATH`) and one device (`-s <serial>` or `ANDROID_SERIAL` when there are several; `--no-launch` leaves the app stopped).
+
+- **Release and profile variants (`//:app_release_install`, `//:app_profile_install`).** `<name>_install` is always generated, even when the variant uses an external release signing configuration:
+  - It signs the APK into a temporary directory using `android/key.properties` (or `-- --key-properties <file>`) or `ANDROID_KEYSTORE_*` environment variables, installs it, launches the app, and deletes the temporary directory afterwards.
+  - `-- --debug-key` signs with the debug key for a quick local test.
+  - With `split_per_abi = True`, it queries `ro.product.cpu.abilist` on the connected device and signs and installs the first matching ABI APK.
+  - `-- --from-bundle` passes the `.aab` through `bundletool` (`build-apks --connected-device` and `install-apks`) with the same key (passwords passed via temporary owner-only files deleted afterwards, never on a command line) and launches the app.
 
 - **One command.** The splits are the target's `data`, so the run builds what it installs. The
   documented loop after an edit is `bazel run //:app_install`, nothing before it.
@@ -774,7 +778,7 @@ Every `flutter_android_app(name = "app", ...)` (and `"app_release"` for `variant
 
 | Stock command | Stock file | Our target | Our file |
 |---|---|---|---|
-| `flutter run` | Built and installed on device | `bazel run //:app_install` (over debug splits `//:app`) | Launcher executable; builds `bazel-bin/app_base.apk`, `app_split_app.apk`, `app_split_dart.apk`, `app_split_<plugin>.apk`, installs changed splits and starts the app (when build-signed; in release, `//:app` is `//:app_apk`) |
+| `flutter run` | Built and installed on device | `bazel run //:app_install` (or `//:app_release_install` / `//:app_profile_install`) | Launcher executable; in debug builds and installs changed split APKs and starts the app; in profile and release signs (when using an external key, from `android/key.properties` or `ANDROID_KEYSTORE_*`, or when `-- --key-properties` / `-- --debug-key` is passed) into a temporary directory, picks the matching ABI with `split_per_abi`, or installs via `bundletool` with `-- --from-bundle` |
 | `flutter build apk --debug` | `build/app/outputs/flutter-apk/app-debug.apk` | `bazel build //:app_apk` | `bazel-bin/app_apk.apk` |
 | `flutter build apk --release` | `build/app/outputs/flutter-apk/app-release.apk` | `bazel build //:app_release_apk` | `bazel-bin/app_release_apk.apk` (when signed with the debug key), or `bazel-bin/app_release_apk-unsigned.apk` (when release-signed outside the build) |
 | `flutter build apk --release --split-per-abi` | `build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk`, `app-arm64-v8a-release.apk`, `app-x86_64-release.apk` | `bazel build //:app_release_apk_armeabi_v7a` `//:app_release_apk_arm64_v8a` `//:app_release_apk_x86_64` (with `split_per_abi = True`) | `bazel-bin/app_release_apk_<abi>.apk` (or `bazel-bin/app_release_apk_<abi>-unsigned.apk` when release-signed) |

@@ -1,19 +1,23 @@
-// `bazel run //:app_install`: builds the split APKs of a debug build, installs them and starts the app.
+// `bazel run //:app_install` (debug splits, profile, or release): builds and installs the app and
+// starts it on the device.
 //
-// Only what changed is sent. The device keeps a small list of what it has (split name and sha256, in
-// /data/local/tmp); a split whose hash is the same is left alone, so after a Dart edit only the `dart`
-// split travels and after a Kotlin edit only that project's split. The first install, a changed set of
-// splits, or a device that lost the app, installs everything.
+// In debug mode, only what changed is sent. The device keeps a small list of what it has (split name
+// and sha256, in /data/local/tmp); a split whose hash is the same is left alone, so after a Dart edit
+// only the `dart` split travels and after a Kotlin edit only that project's split. The first install,
+// a changed set of splits, or a device that lost the app, installs everything.
 //
 // The hash of a split is the expensive part (the base split of a large app is 128 MB). The state file
 // therefore also remembers (in a second file next to the state, so that an older tool still reads the
-// state) per split, the digest together with what the file system says about the
-// file (real path, size, mtime, ctime, inode, device). A split is not hashed again when all of that is
-// unchanged and the entry was taken from a file that had been quiet for two seconds (the clock of the
-// file system is coarse). Anything else is hashed: a file written within two seconds of the stat, a
-// platform without ctime or file keys, an entry that does not parse. Hashing starts at once, in
-// parallel for all splits, while the first adb call is on its way; a split the cache answers has its
-// hash dropped.
+// state) per split, the digest together with what the file system says about the file (real path, size,
+// mtime, ctime, inode, device). A split is not hashed again when all of that is unchanged and the entry
+// was taken from a file that had been quiet for two seconds (the clock of the file system is coarse).
+//
+// For a release or profile app whose signing configuration is external, `--needs-sign` signs the
+// selected APK into a temporary directory using the user's key (`ANDROID_KEYSTORE_*`,
+// `android/key.properties`, `--key-properties`, or `--debug-key`) and deletes the temporary directory
+// when finished. `--from-bundle` invokes bundletool (`build-apks --connected-device` and
+// `install-apks`) with the same key via temporary owner-only password files deleted afterwards so no
+// password appears on any child process command line.
 package rules_flutter.android;
 
 import java.io.ByteArrayOutputStream;
@@ -25,15 +29,25 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.attribute.FileTime;
+import java.nio.file.attribute.PosixFilePermission;
+import java.security.KeyStore;
 import java.security.MessageDigest;
+import java.security.PrivateKey;
+import java.security.cert.Certificate;
+import java.security.cert.X509Certificate;
 import java.util.ArrayList;
-import java.util.HexFormat;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Properties;
+import java.util.Set;
+import java.util.HexFormat;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Stream;
 
 public final class Install {
   /** An error the user is told about; `main` prints it and exits 1. */
@@ -41,6 +55,54 @@ public final class Install {
     Fail(String message) {
       super(message);
     }
+  }
+
+  /** Resolved keystore and signing credentials; passwords are never printed or passed on argv. */
+  static final class SigningKey {
+    final Path store;
+    final String storePassword;
+    final String keyAlias;
+    final String keyPassword;
+    final String source;
+    final PrivateKey privateKey;
+    final List<X509Certificate> certificates;
+
+    SigningKey(
+        Path store,
+        String storePassword,
+        String keyAlias,
+        String keyPassword,
+        String source,
+        PrivateKey privateKey,
+        List<X509Certificate> certificates) {
+      this.store = store;
+      this.storePassword = storePassword;
+      this.keyAlias = keyAlias;
+      this.keyPassword = keyPassword;
+      this.source = source;
+      this.privateKey = privateKey;
+      this.certificates = certificates;
+    }
+  }
+
+  /** Signs an unsigned APK into `signedOut` (implemented with AGP's apksig in `ReleaseInstall`). */
+  @FunctionalInterface
+  interface ApkSignerFn {
+    void sign(
+        SigningKey key,
+        Path unsignedApk,
+        Path signedApk,
+        int minSdk,
+        Boolean v1,
+        Boolean v2,
+        Boolean v3)
+        throws Exception;
+  }
+
+  /** Runs bundletool with args and extra env vars, returning output. */
+  @FunctionalInterface
+  interface BundleToolFn {
+    String run(List<String> args, Map<String, String> extraEnv) throws Exception;
   }
 
   /** How long a file must have been quiet before its digest may be remembered (a test shortens it). */
@@ -245,10 +307,145 @@ public final class Install {
     return i.getEpochSecond() * 1_000_000_000L + i.getNano();
   }
 
+  static Path resolveRunfile(String rlocation, Map<String, String> env) {
+    Path direct = Paths.get(rlocation);
+    if (Files.isRegularFile(direct)) return direct;
+    for (String envVar : List.of("RUNFILES_DIR", "TEST_SRCDIR")) {
+      String root = env.get(envVar);
+      if (root != null && !root.isEmpty()) {
+        Path candidate = Paths.get(root, "_main").resolve(rlocation).normalize();
+        if (Files.isRegularFile(candidate)) return candidate;
+      }
+    }
+    return null;
+  }
+
+  static void deleteTree(Path root) {
+    if (root == null || !Files.exists(root)) return;
+    try (Stream<Path> walk = Files.walk(root)) {
+      for (Path p : walk.sorted(Comparator.reverseOrder()).toList()) {
+        Files.deleteIfExists(p);
+      }
+    } catch (IOException ignored) {
+      // Best-effort cleanup of temp artifacts.
+    }
+  }
+
+  static SigningKey loadKeyStore(Path store, String storePassword, String keyAlias, String keyPassword, String source) {
+    if (!Files.isRegularFile(store)) {
+      throw new Fail("the key store " + store + " (from " + source + ") does not exist");
+    }
+    try {
+      KeyStore ks = KeyStore.getInstance(store.toFile(), storePassword.toCharArray());
+      PrivateKey pk = (PrivateKey) ks.getKey(keyAlias, keyPassword.toCharArray());
+      if (pk == null) throw new Fail("the key store " + store + " has no key `" + keyAlias + "`");
+      List<X509Certificate> certs = new ArrayList<>();
+      for (Certificate c : ks.getCertificateChain(keyAlias)) certs.add((X509Certificate) c);
+      return new SigningKey(store, storePassword, keyAlias, keyPassword, source, pk, certs);
+    } catch (Fail f) {
+      throw f;
+    } catch (IOException | java.security.GeneralSecurityException e) {
+      // The cause can quote what was typed; say only what failed.
+      throw new Fail("cannot open the key store " + store + " or its key `" + keyAlias + "` with the passwords from " + source);
+    }
+  }
+
+  static SigningKey resolveKey(
+      Path cwd,
+      Path appDir,
+      Map<String, String> env,
+      String keyProperties,
+      String config,
+      boolean allowDebugKeyHint) {
+    String storeFile = env.get("ANDROID_KEYSTORE_FILE");
+    String storePassword = env.get("ANDROID_KEYSTORE_PASSWORD");
+    String keyAlias = env.get("ANDROID_KEY_ALIAS");
+    String keyPassword = env.get("ANDROID_KEY_PASSWORD");
+    Path storeBase = cwd;
+    String source = "the environment";
+    if (storeFile == null) {
+      Path file = keyProperties != null ? cwd.resolve(keyProperties) : appDir.resolve("android").resolve("key.properties");
+      if (!Files.isRegularFile(file)) {
+        String extraHint = allowDebugKeyHint ? ", or pass --debug-key for a quick local test with the debug key" : "";
+        throw new Fail("no key to sign the `" + config + "` signing configuration's build with. Set ANDROID_KEYSTORE_FILE, ANDROID_KEYSTORE_PASSWORD, "
+            + "ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD, or write " + appDir.resolve("android").resolve("key.properties")
+            + " (storeFile, storePassword, keyAlias, keyPassword; keep it out of version control), or name such a file with --key-properties"
+            + extraHint + ".");
+      }
+      Properties p = new Properties();
+      try (InputStream in = Files.newInputStream(file)) {
+        p.load(in);
+      } catch (IOException e) {
+        throw new Fail("cannot read " + file + ": " + e.getMessage());
+      }
+      storeFile = p.getProperty("storeFile");
+      storePassword = p.getProperty("storePassword");
+      keyAlias = p.getProperty("keyAlias");
+      keyPassword = p.getProperty("keyPassword");
+      // As the app's Gradle file reads it: `file(...)` in android/app.
+      storeBase = keyProperties != null ? file.toAbsolutePath().getParent() : appDir.resolve("android").resolve("app");
+      source = file.toString();
+    }
+    if (storeFile == null || storePassword == null || keyAlias == null) {
+      throw new Fail(source + " does not give the key store, its password and the key alias (storeFile, storePassword, keyAlias; "
+          + "ANDROID_KEYSTORE_FILE, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS)");
+    }
+    if (keyPassword == null) keyPassword = storePassword;
+    Path store = storeBase.resolve(storeFile).normalize();
+    return loadKeyStore(store, storePassword, keyAlias, keyPassword, source);
+  }
+
+  private static Path writePasswordFile(Path dir, String name, String password) throws IOException {
+    Path file = dir.resolve(name);
+    Files.writeString(file, password, StandardCharsets.UTF_8);
+    try {
+      Files.setPosixFilePermissions(
+          file,
+          Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE));
+    } catch (UnsupportedOperationException ignored) {
+      // Non-POSIX filesystem (for example Windows): restrict access on a best-effort basis.
+      file.toFile().setReadable(false, false);
+      file.toFile().setReadable(true, true);
+      file.toFile().setWritable(false, false);
+      file.toFile().setWritable(true, true);
+    }
+    return file;
+  }
+
+  private final ApkSignerFn apkSigner;
+  private final BundleToolFn bundleTool;
   private final List<String> adb = new ArrayList<>();
+  private String serial;
+
+  Install() {
+    this(
+        (key, in, out, minSdk, v1, v2, v3) -> {
+          throw new Fail("APK signing requires release install dependencies");
+        },
+        null);
+  }
+
+  Install(ApkSignerFn apkSigner, BundleToolFn bundleTool) {
+    this.apkSigner = apkSigner;
+    this.bundleTool = bundleTool;
+  }
+
+  private void checkDeviceError(String text, String pkg) {
+    String lower = text.toLowerCase(Locale.ROOT);
+    if (lower.contains("device unauthorized") || lower.contains("device is unauthorized")) {
+      throw new Fail("device is unauthorized for adb debugging; unlock the device and accept the USB debugging prompt, then run again"
+          + (serial != null ? " (device: " + serial + ")" : ""));
+    }
+    if (text.contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE") && pkg != null) {
+      throw new Fail(text.stripTrailing() + "\n\n" + pkg + " is installed on the device with another signing key (for example a build of"
+          + " `flutter run`, or one signed before this app's debug key changed). Android updates an app only with the key it was"
+          + " installed with. Uninstall it once, which deletes its data, and run again:\n  "
+          + String.join(" ", adb) + " uninstall " + pkg);
+    }
+  }
 
   /** Runs adb; returns its output, or null when it failed and `must` is false. */
-  private String run(boolean must, String... args) throws Exception {
+  private String run(boolean must, String pkg, String... args) throws Exception {
     List<String> cmd = new ArrayList<>(adb);
     cmd.addAll(List.of(args));
     Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
@@ -257,8 +454,23 @@ public final class Install {
     int rc = p.waitFor();
     String text = out.toString(StandardCharsets.UTF_8);
     if (rc != 0) {
+      checkDeviceError(text, pkg);
       if (must) throw new Fail(String.join(" ", cmd) + " failed:\n" + text);
       return null;
+    }
+    return text;
+  }
+
+  private static String runCommandWithEnv(List<String> cmd, Map<String, String> extraEnv) throws Exception {
+    ProcessBuilder pb = new ProcessBuilder(cmd).redirectErrorStream(true);
+    if (extraEnv != null) pb.environment().putAll(extraEnv);
+    Process p = pb.start();
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    p.getInputStream().transferTo(out);
+    int rc = p.waitFor();
+    String text = out.toString(StandardCharsets.UTF_8);
+    if (rc != 0) {
+      throw new Fail(String.join(" ", cmd) + " failed:\n" + text);
     }
     return text;
   }
@@ -269,7 +481,7 @@ public final class Install {
 
   /** One adb call: the installed digests (empty when the app is gone) and the remembered files. */
   private Map<String, Remembered> readDevice(String pkg, String state, String fpFile, Map<String, String> installedOut) throws Exception {
-    String out = run(false, "shell", "pm path " + quote(pkg) + "; echo " + SEP + "; cat " + quote(state) + " 2>/dev/null; echo " + SEP + "; cat " + quote(fpFile) + " 2>/dev/null; true");
+    String out = run(false, pkg, "shell", "pm path " + quote(pkg) + "; echo " + SEP + "; cat " + quote(state) + " 2>/dev/null; echo " + SEP + "; cat " + quote(fpFile) + " 2>/dev/null; true");
     if (out == null) return new LinkedHashMap<>();
     String[] part = out.split(SEP, -1);
     if (part.length != 3) return new LinkedHashMap<>();
@@ -286,30 +498,58 @@ public final class Install {
     }
   }
 
-  void execute(String[] args, Map<String, String> env, PrintStream log) throws Exception {
-    String pkg = null;
-    boolean launch = true;
-    Map<String, Path> splits = new LinkedHashMap<>();
-    String serial = env.get("ANDROID_SERIAL");
-    for (int i = 0; i < args.length; i++) {
-      switch (args[i]) {
-        case "--package": pkg = args[++i]; break;
-        case "--split": {
-          String[] kv = args[++i].split("=", 2);
-          splits.put(kv[0], Paths.get(kv[1]));
-          break;
-        }
-        case "-s": case "--device": serial = args[++i]; break;
-        case "--no-launch": launch = false; break;
-        default: throw new Fail("unknown argument " + args[i] + " (known: -s <device>, --no-launch)");
+  /** Selects the first ABI from `ro.product.cpu.abilist` present in `abiApks`. */
+  private Map.Entry<String, Path> selectAbiApk(String pkg, Map<String, Path> abiApks) throws Exception {
+    String raw = run(true, pkg, "shell", "getprop ro.product.cpu.abilist");
+    String abilist = raw == null ? "" : raw.trim();
+    if (abilist.isEmpty()) {
+      String fallback = run(false, pkg, "shell", "getprop ro.product.cpu.abi");
+      abilist = fallback == null ? "" : fallback.trim();
+    }
+    for (String entry : abilist.split(",")) {
+      String abi = entry.trim();
+      if (!abi.isEmpty() && abiApks.containsKey(abi)) {
+        return Map.entry(abi, abiApks.get(abi));
       }
     }
-    if (pkg == null) throw new Fail("no --package");
-    String home = env.get("ANDROID_HOME") != null ? env.get("ANDROID_HOME") : env.get("ANDROID_SDK_ROOT");
-    Path sdkAdb = home == null ? null : Paths.get(home, "platform-tools", System.getProperty("os.name").toLowerCase().contains("windows") ? "adb.exe" : "adb");
-    adb.add(sdkAdb != null && Files.isExecutable(sdkAdb) ? sdkAdb.toString() : "adb");
-    if (serial != null) adb.addAll(List.of("-s", serial));
+    throw new Fail("device ABIs (" + (abilist.isEmpty() ? "<empty>" : abilist)
+        + ") match none of the split_per_abi APKs (" + String.join(", ", abiApks.keySet()) + ")");
+  }
 
+  private SigningKey resolveDebugKey(
+      Map<String, String> env,
+      String debugKeystoreArg,
+      String debugAlias,
+      String debugStorePass,
+      String debugKeyPass,
+      Path tmpDir) throws IOException {
+    Path store = null;
+    if (debugKeystoreArg != null) {
+      store = resolveRunfile(debugKeystoreArg, env);
+      if (store == null) store = Paths.get(debugKeystoreArg);
+    } else {
+      store = resolveRunfile("flutter/private/android_model/debug.keystore", env);
+    }
+    if ((store == null || !Files.isRegularFile(store)) && tmpDir != null) {
+      try (InputStream in = Install.class.getClassLoader().getResourceAsStream("flutter/private/android_model/debug.keystore")) {
+        if (in != null) {
+          Path extracted = tmpDir.resolve("debug.keystore");
+          Files.write(extracted, in.readAllBytes());
+          store = extracted;
+        }
+      }
+    }
+    if (store == null) {
+      throw new Fail("no debug keystore found for --debug-key");
+    }
+    return loadKeyStore(store, debugStorePass, debugAlias, debugKeyPass, "--debug-key");
+  }
+
+  private void installSplits(
+      String pkg,
+      Map<String, Path> splits,
+      boolean launch,
+      PrintStream log) throws Exception {
     long tHash = System.nanoTime();
     Map<String, Digest> digests = new LinkedHashMap<>();
     for (Map.Entry<String, Path> s : splits.entrySet()) digests.put(s.getKey(), new Digest(s.getValue()));
@@ -343,15 +583,7 @@ public final class Install {
       List<String> cmd = new ArrayList<>(List.of("install-multiple", "-r", "-t", "-d"));
       if (!all) cmd.addAll(List.of("-p", pkg));
       for (String name : all ? new ArrayList<>(now.keySet()) : changed) cmd.add(splits.get(name).toString());
-      try {
-        run(true, cmd.toArray(new String[0]));
-      } catch (Fail f) {
-        if (!f.getMessage().contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE")) throw f;
-        throw new Fail(f.getMessage().stripTrailing() + "\n\n" + pkg + " is installed on the device with another signing key (for example a build of"
-            + " `flutter run`, or one signed before this app's debug key changed). Android updates an app only with the key it was"
-            + " installed with. Uninstall it once, which deletes its data, and run again:\n  "
-            + String.join(" ", adb) + " uninstall " + pkg);
-      }
+      run(true, pkg, cmd.toArray(new String[0]));
     }
     // One adb call writes the state (only after the install succeeded) and starts the app.
     StringBuilder sh = new StringBuilder();
@@ -360,9 +592,237 @@ public final class Install {
     if (launch) {
       sh.append("am force-stop ").append(quote(pkg)).append("; monkey -p ").append(quote(pkg)).append(" -c android.intent.category.LAUNCHER 1");
     }
-    if (sh.length() > 0) run(true, "shell", sh.toString());
+    if (sh.length() > 0) run(true, pkg, "shell", sh.toString());
     if (!changed.isEmpty()) {
       log.printf("install: %s: %s in %.2f s (%d of %d splits hashed, %.2f s)%n", pkg, all ? "all " + now.size() + " splits" : String.join(", ", changed), (System.nanoTime() - t0) / 1e9, hashedCount, now.size(), hashSecs);
     }
+  }
+
+  /** Resolves an executable `adb` from `ANDROID_HOME`, `ANDROID_SDK_ROOT`, or `PATH`, else null. */
+  static Path resolveAdb(Map<String, String> env) {
+    String binName = System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("windows") ? "adb.exe" : "adb";
+    String home = env.get("ANDROID_HOME");
+    if (home == null || home.isEmpty()) home = env.get("ANDROID_SDK_ROOT");
+    if (home != null && !home.isEmpty()) {
+      Path sdkAdb = Paths.get(home, "platform-tools", binName);
+      if (Files.isRegularFile(sdkAdb) && Files.isExecutable(sdkAdb)) {
+        return sdkAdb.toAbsolutePath();
+      }
+    }
+    String pathEnv = env.get("PATH");
+    if (pathEnv != null && !pathEnv.isEmpty()) {
+      for (String entry : pathEnv.split(java.util.regex.Pattern.quote(java.io.File.pathSeparator))) {
+        if (entry.isEmpty()) continue;
+        Path cand = Paths.get(entry, binName);
+        if (Files.isRegularFile(cand) && Files.isExecutable(cand)) {
+          return cand.toAbsolutePath();
+        }
+      }
+    }
+    return null;
+  }
+
+  private static String nextArg(String[] args, int index, String flag) {
+    if (index >= args.length) {
+      throw new Fail(flag + " requires an argument");
+    }
+    return args[index];
+  }
+
+  void execute(String[] args, Map<String, String> env, PrintStream log) throws Exception {
+    String pkg = null;
+    String app = ".";
+    String config = "release";
+    int minSdk = 24;
+    Boolean v1 = null;
+    Boolean v2 = null;
+    Boolean v3 = null;
+    boolean needsSign = false;
+    boolean useDebugKey = false;
+    boolean fromBundle = false;
+    boolean launch = true;
+    String keyProperties = null;
+    String bundlePathArg = null;
+    String debugKeystoreArg = null;
+    String debugAlias = "androiddebugkey";
+    String debugStorePass = "android";
+    String debugKeyPass = "android";
+    Map<String, Path> splits = new LinkedHashMap<>();
+    Map<String, Path> abiApks = new LinkedHashMap<>();
+    serial = env.get("ANDROID_SERIAL");
+
+    List<String> allArgs = new ArrayList<>();
+    String fixedFile = System.getProperty("rules_flutter.install_file");
+    if (fixedFile != null && !fixedFile.isEmpty()) {
+      Path argsPath = resolveRunfile(fixedFile, env);
+      if (argsPath == null) throw new Fail("missing install args file `" + fixedFile + "` in runfiles");
+      for (String line : Files.readAllLines(argsPath, StandardCharsets.UTF_8)) {
+        if (!line.isEmpty()) allArgs.add(line);
+      }
+    }
+    allArgs.addAll(List.of(args));
+    args = allArgs.toArray(new String[0]);
+
+    for (int i = 0; i < args.length; i++) {
+      String flag = args[i];
+      switch (flag) {
+        case "--package": pkg = nextArg(args, ++i, flag); break;
+        case "--app": app = nextArg(args, ++i, flag); break;
+        case "--config": config = nextArg(args, ++i, flag); break;
+        case "--min-sdk": minSdk = Integer.parseInt(nextArg(args, ++i, flag)); break;
+        case "--v1": v1 = Boolean.parseBoolean(nextArg(args, ++i, flag)); break;
+        case "--v2": v2 = Boolean.parseBoolean(nextArg(args, ++i, flag)); break;
+        case "--v3": v3 = Boolean.parseBoolean(nextArg(args, ++i, flag)); break;
+        case "--needs-sign": needsSign = true; break;
+        case "--debug-key": useDebugKey = true; break;
+        case "--from-bundle": fromBundle = true; break;
+        case "--key-properties": keyProperties = nextArg(args, ++i, flag); break;
+        case "--bundle": bundlePathArg = nextArg(args, ++i, flag); break;
+        case "--debug-keystore": debugKeystoreArg = nextArg(args, ++i, flag); break;
+        case "--debug-alias": debugAlias = nextArg(args, ++i, flag); break;
+        case "--debug-store-pass": debugStorePass = nextArg(args, ++i, flag); break;
+        case "--debug-key-pass": debugKeyPass = nextArg(args, ++i, flag); break;
+        case "--split": {
+          String[] kv = nextArg(args, ++i, flag).split("=", 2);
+          if (kv.length != 2) throw new Fail(flag + " expects name=path");
+          splits.put(kv[0], Paths.get(kv[1]));
+          break;
+        }
+        case "--abi-apk": {
+          String[] kv = nextArg(args, ++i, flag).split("=", 2);
+          if (kv.length != 2) throw new Fail(flag + " expects abi=path");
+          abiApks.put(kv[0], Paths.get(kv[1]));
+          break;
+        }
+        case "-s": case "--device": serial = nextArg(args, ++i, flag); break;
+        case "--no-launch": launch = false; break;
+        default: throw new Fail("unknown argument " + flag + " (known: -s <device>, --no-launch, --debug-key, --key-properties <file>, --from-bundle)");
+      }
+    }
+    if (pkg == null) throw new Fail("no --package");
+
+    Path resolvedAdb = resolveAdb(env);
+    String adbExe = resolvedAdb != null ? resolvedAdb.toString() : "adb";
+    adb.clear();
+    adb.add(adbExe);
+    if (serial != null) adb.addAll(List.of("-s", serial));
+
+    String wsEnv = env.get("BUILD_WORKSPACE_DIRECTORY");
+    Path ws = wsEnv != null ? Paths.get(wsEnv) : Paths.get("").toAbsolutePath();
+    Path cwd = env.get("BUILD_WORKING_DIRECTORY") != null ? Paths.get(env.get("BUILD_WORKING_DIRECTORY")) : ws;
+    Path appDir = ws.resolve(app).normalize();
+
+    if (fromBundle) {
+      if (bundlePathArg == null) throw new Fail("--from-bundle requires an app bundle");
+      Path bundlePath = Paths.get(bundlePathArg);
+      Path tmpDir = Files.createTempDirectory("rdf-install-");
+      Thread hook = new Thread(() -> deleteTree(tmpDir), "rdf-install-cleanup");
+      Runtime.getRuntime().addShutdownHook(hook);
+      try {
+        SigningKey key;
+        if (useDebugKey) {
+          key = resolveDebugKey(env, debugKeystoreArg, debugAlias, debugStorePass, debugKeyPass, tmpDir);
+        } else if (needsSign || keyProperties != null) {
+          key = resolveKey(cwd, appDir, env, keyProperties, config, true);
+        } else {
+          key = resolveDebugKey(env, debugKeystoreArg, debugAlias, debugStorePass, debugKeyPass, tmpDir);
+        }
+        BundleToolFn runner = bundleTool != null ? bundleTool : (btArgs, btEnv) -> {
+          String bin = env.get("RDF_BUNDLETOOL_BIN");
+          if (bin == null || bin.isEmpty()) {
+            throw new Fail("--from-bundle requires bundletool");
+          }
+          List<String> cmd = new ArrayList<>();
+          cmd.add(bin);
+          cmd.addAll(btArgs);
+          return runCommandWithEnv(cmd, btEnv);
+        };
+        Path apksOut = tmpDir.resolve("app.apks");
+        List<String> buildCmd = new ArrayList<>(List.of(
+            "build-apks",
+            "--bundle=" + bundlePath.toAbsolutePath(),
+            "--output=" + apksOut.toAbsolutePath(),
+            "--connected-device"));
+        if (resolvedAdb != null) buildCmd.add("--adb=" + resolvedAdb);
+        if (serial != null) buildCmd.add("--device-id=" + serial);
+        Path ksPassFile = writePasswordFile(tmpDir, "ks.pass", key.storePassword);
+        Path keyPassFile = writePasswordFile(tmpDir, "key.pass", key.keyPassword);
+        buildCmd.addAll(List.of(
+            "--ks=" + key.store.toAbsolutePath(),
+            "--ks-pass=file:" + ksPassFile.toAbsolutePath(),
+            "--ks-key-alias=" + key.keyAlias,
+            "--key-pass=file:" + keyPassFile.toAbsolutePath()));
+        long t0 = System.nanoTime();
+        try {
+          runner.run(buildCmd, Map.of());
+        } catch (Fail f) {
+          checkDeviceError(f.getMessage(), pkg);
+          throw f;
+        }
+        List<String> installCmd = new ArrayList<>(List.of(
+            "install-apks",
+            "--apks=" + apksOut.toAbsolutePath(),
+            "--allow-downgrade"));
+        if (resolvedAdb != null) installCmd.add("--adb=" + resolvedAdb);
+        if (serial != null) installCmd.add("--device-id=" + serial);
+        try {
+          runner.run(installCmd, Map.of());
+        } catch (Fail f) {
+          checkDeviceError(f.getMessage(), pkg);
+          throw f;
+        }
+        String stateFile = "/data/local/tmp/rdf-install-" + pkg + ".txt";
+        String fpFile = stateFile.replace(".txt", ".fp");
+        StringBuilder sh = new StringBuilder("rm -f ").append(quote(stateFile)).append(' ').append(quote(fpFile));
+        if (launch) {
+          sh.append("; am force-stop ").append(quote(pkg)).append("; monkey -p ").append(quote(pkg)).append(" -c android.intent.category.LAUNCHER 1");
+        }
+        run(true, pkg, "shell", sh.toString());
+        log.printf("install: %s: installed from bundle in %.2f s%n", pkg, (System.nanoTime() - t0) / 1e9);
+      } finally {
+        deleteTree(tmpDir);
+        try {
+          Runtime.getRuntime().removeShutdownHook(hook);
+        } catch (IllegalStateException ignored) {
+          // JVM is already shutting down.
+        }
+      }
+      return;
+    }
+
+    if (!abiApks.isEmpty()) {
+      Map.Entry<String, Path> selected = selectAbiApk(pkg, abiApks);
+      splits = new LinkedHashMap<>();
+      splits.put("base", selected.getValue());
+      log.printf("install: %s: selected %s APK%n", pkg, selected.getKey());
+    }
+
+    if (needsSign || useDebugKey || keyProperties != null) {
+      Path tmpDir = Files.createTempDirectory("rdf-install-");
+      Thread hook = new Thread(() -> deleteTree(tmpDir), "rdf-install-cleanup");
+      Runtime.getRuntime().addShutdownHook(hook);
+      try {
+        SigningKey key = useDebugKey
+            ? resolveDebugKey(env, debugKeystoreArg, debugAlias, debugStorePass, debugKeyPass, tmpDir)
+            : resolveKey(cwd, appDir, env, keyProperties, config, true);
+        Map<String, Path> signedSplits = new LinkedHashMap<>();
+        for (Map.Entry<String, Path> e : splits.entrySet()) {
+          Path signed = tmpDir.resolve(e.getKey() + ".apk");
+          apkSigner.sign(key, e.getValue(), signed, minSdk, v1, v2, v3);
+          signedSplits.put(e.getKey(), signed);
+        }
+        installSplits(pkg, signedSplits, launch, log);
+      } finally {
+        deleteTree(tmpDir);
+        try {
+          Runtime.getRuntime().removeShutdownHook(hook);
+        } catch (IllegalStateException ignored) {
+          // JVM is already shutting down.
+        }
+      }
+      return;
+    }
+
+    installSplits(pkg, splits, launch, log);
   }
 }

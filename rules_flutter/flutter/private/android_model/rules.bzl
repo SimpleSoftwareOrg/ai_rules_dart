@@ -1976,18 +1976,33 @@ rdf_android_test = rule(
 
 def _rdf_android_sign_args_impl(ctx):
     expanded = [ctx.expand_location(a, targets = ctx.attr.data) for a in ctx.attr.args_list]
+    files = []
+    if ctx.attr.include_debug_key:
+        key = (ctx.attr.debug_key or ctx.attr._debug_key_flag)[FlutterAndroidDebugKeyInfo]
+        files.append(key.keystore)
+        expanded += [
+            "--debug-keystore",
+            key.keystore.short_path,
+            "--debug-alias",
+            key.alias,
+            "--debug-store-pass",
+            key.keystore_password,
+            "--debug-key-pass",
+            key.key_password,
+        ]
     for a in expanded:
         if "\n" in a or "\r" in a:
             fail("rdf_android_sign_args: unexpected newline in %r" % a)
     out = ctx.actions.declare_file(ctx.label.name + ".sign_args")
     ctx.actions.write(out, "\n".join(expanded) + "\n")
-    return [DefaultInfo(files = depset([out]), runfiles = ctx.runfiles(files = [out]))]
+    return [DefaultInfo(files = depset([out]), runfiles = ctx.runfiles(files = [out] + files))]
 
 rdf_android_sign_args = rule(
-    doc = "Writes location-expanded Sign arguments in the caller configuration so signing data stays outside the JDK transition.",
+    doc = "Writes location-expanded Sign/Install arguments in the caller configuration so signing data stays outside the JDK transition.",
     implementation = _rdf_android_sign_args_impl,
     attrs = {
-        "args_list": attr.string_list(mandatory = True, doc = "Argument templates passed to `Sign` (may contain `$(rootpath ...)`)."),
+        "args_list": attr.string_list(mandatory = True, doc = "Argument templates passed to `Sign` or `ReleaseInstall` (may contain `$(rootpath ...)`)."),
         "data": attr.label_list(allow_files = True, doc = "Targets referenced by `args_list`."),
-    },
+        "include_debug_key": attr.bool(default = False, doc = "Whether to append `--debug-keystore` and debug key metadata for `--debug-key`."),
+    } | _DEBUG_KEY_ATTRS,
 )

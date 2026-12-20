@@ -785,7 +785,7 @@ These tables are the public API of the app macros: the targets each one makes, w
 | `:app_apk` | Always one APK, the whole app, as `flutter build apk` gives (`app_apk-unsigned.apk` for a release signed outside the build). With `split_per_abi`, also `:app_apk_<abi>`, one APK per ABI. | |
 | `:app_bundle` | The app bundle (`.aab`), as `flutter build appbundle` gives. | |
 | `:app_symbols` | Profile and release: the Dart symbols, one `.symbols` file per ABI, and the obfuscation map, when the application sets `split_debug_info` and `obfuscate`. Debug: nothing. | `debug_info` (the `.symbols` files), `obfuscation_map` |
-| `:app_install` | `bazel run` installs the app on a device (when the build signs it). | |
+| `:app_install` | `bazel run` installs and starts the app on a device (in release/profile with an external key, signs with `android/key.properties`, `ANDROID_KEYSTORE_*`, or `-- --debug-key`, selects the matching ABI under `split_per_abi`, or installs from `.aab` via `-- --from-bundle`). | |
 | `:app_mapping` | R8's mapping file, when the variant is minified. | |
 | `:app_sign`, `:app_bundle_sign` | `bazel run` signs a release whose signing configuration is not the debug one, outside the build. | |
 | `:app_crashlytics_upload` | `bazel run` uploads R8's mapping file and Dart `.symbols` files to Firebase Crashlytics for a release variant when the pin enables Crashlytics, outside the build. | |
@@ -1629,7 +1629,7 @@ code on the Dart side).
 |---|---|
 | `//:app` | The debug build as split APKs (an edit rewrites its own split); `bazel run //:app_install` builds the splits and sends the changed ones to a device (one command, no `bazel build` before it). In a release, the one APK of `_apk`. |
 | `//:app_apk` | The same app as one APK, as `flutter build apk --debug` gives. |
-| `//:app_release_apk` | What `flutter build apk --release` gives; with `split_per_abi = True`, `//:app_release_apk_arm64_v8a` and the like. |
+| `//:app_release_apk` | What `flutter build apk --release` gives; with `split_per_abi = True`, `//:app_release_apk_arm64_v8a` and the like; `bazel run //:app_release_install` signs (from `android/key.properties`, `ANDROID_KEYSTORE_*`, or `-- --debug-key`), picks the device ABI with `split_per_abi`, or installs from the bundle with `-- --from-bundle`. |
 | `//:app_release_bundle` | What `flutter build appbundle` gives. |
 | `//:app_release_mapping`, `_symbols` | R8's mapping file; the Dart symbols (`<application>.<platform>-<arch>.symbols` per ABI) and obfuscation map (`<application>.<platform>-<arch>.obfuscation_map.json`) when the application sets `split_debug_info` and `obfuscate` (output groups `debug_info` and `obfuscation_map`). |
 | `//:app_release_sign`, `_bundle_sign` | `bazel run` targets that sign a release whose signing configuration is not the debug one, outside the build. |
