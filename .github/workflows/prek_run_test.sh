@@ -92,6 +92,8 @@ check "the cache is pruned after a pass" [ -f "$tmp/cache/gc" ]
 check "prek's log is shown" grep -q '::group::Prek verbose logs' "$tmp/out"
 run pass --files a b
 check "other options go to prek" grep -qx 'run run --show-diff-on-failure --color=always --files a b' "$tmp/cache/calls"
+run pass --from-ref HEAD^1 --to-ref HEAD
+check "--from-ref and --to-ref pass through unchanged" grep -qx 'run run --show-diff-on-failure --color=always --from-ref HEAD\^1 --to-ref HEAD' "$tmp/cache/calls"
 
 run fail
 check "a failure keeps prek's status" [ "$rc" = 3 ]
@@ -133,7 +135,15 @@ check "a bad PREK_LIMIT is named" eval '[ "$rc" = 2 ] && grep -q "PREK_LIMIT mus
 
 # dart-ci.yaml's pre-commit job runs the hooks through it, with prek-action only installing prek.
 job="$(awk '$0 == "  pre-commit:" {f=1; next} f && /^  [A-Za-z0-9_-]+:$/ {exit} f' "$root/.github/workflows/dart-ci.yaml")"
-check "the pre-commit job runs the hooks through prek_run.sh" grep -qx '        run: .github/scripts/prek_run.sh --all-files' <<<"$job"
+check "the pre-commit job fetches HEAD^1" grep -qx '          fetch-depth: 2' <<<"$job"
+check "the pre-commit job runs --from-ref HEAD^1 --to-ref HEAD through prek_run.sh" \
+  grep -qx '              .github/scripts/prek_run.sh --from-ref HEAD\^1 --to-ref HEAD' <<<"$job"
+check "the pre-commit job falls back to --all-files through prek_run.sh" \
+  grep -qx '              .github/scripts/prek_run.sh --all-files' <<<"$job"
+check "the pre-commit job runs --all-files on other events" \
+  grep -qx '            .github/scripts/prek_run.sh --all-files' <<<"$job"
+check "the pre-commit job's run block uses no } expressions" \
+  eval 'run_block="$(awk "/^      - name: Run the hooks/{f=1; next} f && /^      - /{exit} f" <<<"$job")" && [ -n "$run_block" ] && ! grep -q "}" <<<"$run_block"'
 check "prek-action only installs prek there" eval 'grep -qx "          install-only: true" <<<"$job"'
 
 # Never the caller's index: this test, run again for the part that uses git with a commit's GIT_INDEX_FILE (a commit
