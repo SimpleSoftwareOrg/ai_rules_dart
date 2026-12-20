@@ -984,7 +984,7 @@ action per project and ABI):
 flutter_android_app(
     name = "app",
     application = ":counter",
-    cmake_build = [":desktop_drop"],
+    cmake_build = [":app", ":desktop_drop"],
 )
 ```
 
@@ -993,21 +993,27 @@ flutter_android_app(
   `abiFilters`, `arguments`, `cFlags`, `cppFlags`, `targets`, `ANDROID_STL` (`c++_static` by
   default), and `ANDROID_PLATFORM` (the variant's `minSdk`).
 - **Inputs and SDK.** The action reads the project's sources (including files referenced outside
-  `android/`, such as `../src`), the NDK of the pin, and `cmake/<version>` of `ANDROID_HOME`. If
-  the Android SDK lacks that CMake version, the build fails with the `sdkmanager "cmake;<version>"`
-  command to install it.
+  `android/`, such as `../src`; for `":app"`, globbed in the calling package), the NDK of the pin,
+  and `cmake/<version>` of `ANDROID_HOME`. If the Android SDK lacks that CMake version, the build
+  fails with the `sdkmanager "cmake;<version>"` command to install it.
 - **Flags and reproducibility.** CMake runs with the NDK toolchain file, `Ninja`,
   `ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON`, the recorded flags and targets, and `-ffile-prefix-map` /
   `-fdebug-compilation-dir=.` so builds in different output bases produce byte-identical `.so`
-  files in the `rdf_cmake` output folder (`<name>_cmake`).
+  files in the `rdf_cmake` output folder (`<name>_cmake`). When `ANDROID_STL` is `c++_shared`,
+  `libc++_shared.so` is collected from the NDK sysroot and packaged once even across multiple
+  `cmake_build` projects.
 - **Offline and unsupported features.** CMake runs without network (`block-network`). A
   `CMakeLists.txt` that attempts a network download (`FetchContent`, `ExternalProject`,
   `file(DOWNLOAD ...)`) fails with a message that network downloads are not supported. CMake
   projects that require `prefab` packages (`buildFeatures.prefab = true`) and `ndk-build` projects
   are refused; use `gradle_fallback` for those, or `native_built_elsewhere` when Bazel builds the
   library on the Dart side (`package:jni`).
-- **Packaging.** `<name>_cmake` and `<name>_<project_target>_cmake_<abi>` build the `.so` output
-  directories; packaging them into the APK and app bundle is not wired yet.
+- **Packaging and 16 KB check.** For each active ABI (honoring variant `abiFilters` and
+  `--@rules_flutter//flutter:android_abis`), `rdf_native_dir` strips the `.so` files from
+  `rdf_cmake`, extracts their debug symbol tables (`.sym`/`.dbg`), feeds them into the app's 16 KB
+  page-alignment check (`page_size_check`), and packages them under `lib/<abi>/` in the APK,
+  per-ABI APKs, debug base split, and app bundle (AAB), honoring `packaging.jniLibs.pickFirsts` on
+  collisions with Maven AARs or other native inputs.
 
 ## Packaging settings
 
