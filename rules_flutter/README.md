@@ -962,8 +962,9 @@ Run `bazel run //:swiftpm_pin_macos` on macOS with Xcode to write `swiftpm_model
 `pubspec.lock`, `macos/Runner.xcworkspace/xcshareddata/swiftpm/Package.resolved`, and each plugin's
 manifests. A package pinned at the same version in both `swiftpm_model` and `swiftpm_model_macos`
 is fetched once; binary targets select `macos-arm64_x86_64` and dynamic frameworks are embedded
-under `Contents/Frameworks` with version links and signatures. Package resource bundles on macOS
-are refused by name until `#566`, and podspec-only plugins with external `s.dependency` pods remain
+under `Contents/Frameworks` with version links and signatures. SwiftPM package and plugin (`own`) resource
+bundles use macOS layout (`Contents/Info.plist`, `Contents/Resources/`) and land under
+`Contents/Resources` of the `.app`, while podspec-only plugins with external `s.dependency` pods remain
 out of scope until `#693`. See [docs/swiftpm-user-guide.md](docs/swiftpm-user-guide.md#macos-plugins).
 
 ### iOS

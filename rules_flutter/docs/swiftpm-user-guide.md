@@ -270,6 +270,10 @@ How macOS differs from iOS:
   and macOS/darwin manifests without needing Swift or Xcode.
 - **Binary targets:** `.xcframework` imports select the `macos-arm64_x86_64` slice; dynamic frameworks
   preserve `Versions/A` / `Versions/Current` symlinks, are placed under `Contents/Frameworks`, and are signed.
-- **Current refusals on macOS:** resource bundles are not supported on macOS until `#566` and are refused
-  at analysis naming the package/target/bundle (and plugin `own` resources naming the plugin); plugins
-  without a `Package.swift` that declare external CocoaPods dependencies remain out of scope (`#693`).
+- **Resource bundles:** Swift package and plugin (`own`) `.bundle` targets build with macOS
+  `Contents/Info.plist` and `Contents/Resources/` layout, compile `.xcassets`/storyboards/`.xib`/`.xcstrings`
+  for `macosx`, and land under `Contents/Resources` of the `.app`; generated `Bundle.module` (Swift
+  package targets) and `SWIFTPM_MODULE_BUNDLE` (Clang targets) accessors search
+  `Bundle.main.resourceURL`, bundle-for-class resources, and next-to-binary fallbacks.
+- **Current refusals on macOS:** plugins without a `Package.swift` that declare external CocoaPods
+  dependencies remain out of scope (`#693`).
