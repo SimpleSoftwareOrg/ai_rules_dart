@@ -854,7 +854,7 @@ flutter_macos_app(
 | `runner_provided_plugins` | Pub package names of plugins whose native code the runner provides itself, in `runner_deps`. Their Apple plugin libraries from the pub hub are neither built nor linked; the registrant still registers them. See [Plugins the runner provides](#plugins-the-runner-provides). |
 | `exclude_plugins` | Implementing package names to leave out of the app: their native macOS libraries are neither compiled, nor linked, nor registered. See [iOS plugin registrant](#ios-plugin-registrant). |
 
-The output is a `.zip` holding the `.app` bundle, which contains `FlutterMacOS.framework`, `App.framework`, and `flutter_assets/` (see [Outputs](#outputs)). To run the app directly on a Mac, pass CLI flags with `bazel run //:my_app -- --some-app-argument` (the rule's `args` attribute works automatically; for hot reload, use `flutter_dev` in [The dev loop](#the-dev-loop)). For Developer ID signing with the Hardened Runtime for distribution outside the Mac App Store, see [Releasing a macOS app](docs/macos-release.md).
+The output is a `.zip` holding the `.app` bundle, which contains `FlutterMacOS.framework`, `App.framework`, and `flutter_assets/` (see [Outputs](#outputs)). To unpack it into `build/macos/Build/Products/Release/<App>.app` for packaging scripts, add `flutter_desktop_export(name = "export_macos", app = ":my_app_macos")` and run `bazel run -c opt //:export_macos` (see [Exporting and packaging desktop apps](docs/desktop-packaging.md)). To run the app directly on a Mac, pass CLI flags with `bazel run //:my_app -- --some-app-argument` (the rule's `args` attribute works automatically; for hot reload, use `flutter_dev` in [The dev loop](#the-dev-loop)). For Developer ID signing with the Hardened Runtime for distribution outside the Mac App Store, see [Releasing a macOS app](docs/macos-release.md).
 
 One build makes the app for one CPU type, the one of the Mac that builds it. `flutter build macos --release` makes a universal app; these rules do not. `--macos_cpus` with two CPU types (`arm64,x86_64`) fails at analysis, because `App.framework` would hold the Dart code for one of them only and the app would not start on the other Mac. For an Intel app, build on an Intel Mac; for Apple silicon, on an Apple silicon Mac.
 
@@ -1751,7 +1751,7 @@ flutter_linux_app(
 | `exclude_plugins` | Implementing package names to leave out of the app: their native Linux libraries are neither compiled, nor linked, nor registered. Conflicts with `generated_registrant = False`. |
 | `additional_contents` | Map of target label to bundle-relative directory (`""` for the bundle root) for extra files, executables, or directory outputs. Executable bits are preserved and executable targets are marked executable; runfiles of a helper executable are not copied. |
 
-The output directory is `bazel-bin/<package>/<name>/<app_name>/`, here `my_app_linux/my_app_linux/`. The directory named after the target lets several flavours in one package share an `app_name`.
+The output directory is `bazel-bin/<package>/<name>/<app_name>/`, here `my_app_linux/my_app_linux/`. The directory named after the target lets several flavours in one package share an `app_name`. To copy writable files into `build/linux/<cpu>/<mode>/bundle/` for downstream packagers (Snapcraft, Flatpak), add `flutter_desktop_export(name = "export_linux", app = ":my_app_linux")` and run `bazel run -c opt //:export_linux` (see [Exporting and packaging desktop apps](docs/desktop-packaging.md)).
 
 ```
 my_app_linux/
@@ -1871,7 +1871,7 @@ flutter_windows_app(
 | `exclude_plugins` | Implementing package names to leave out of the app: their native Windows libraries are neither compiled, nor linked, nor registered. Conflicts with `generated_registrant = False`. |
 | `additional_contents` | Map of target label to bundle-relative directory (`""` for the bundle root) for extra files, executables, or directory outputs. Runfiles of a helper executable are not copied. |
 
-The output directory is `bazel-bin/<package>/<name>/<app_name>/`, here `my_app_windows/my_app_windows/`. The directory named after the target lets several flavours in one package share an `app_name`.
+The output directory is `bazel-bin/<package>/<name>/<app_name>/`, here `my_app_windows/my_app_windows/`. The directory named after the target lets several flavours in one package share an `app_name`. To copy writable files into `build/windows/<cpu>/runner/Release/` for `dart run msix:create --build-windows false` or Inno Setup, add `flutter_desktop_export(name = "export_windows", app = ":my_app_windows")` and run `bazel run -c opt //:export_windows` (see [Exporting and packaging desktop apps](docs/desktop-packaging.md)).
 
 ```
 my_app_windows/

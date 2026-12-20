@@ -117,6 +117,9 @@
 @rules_flutter//flutter:defs.bzl flutter_application param package_name default=""
 @rules_flutter//flutter:defs.bzl flutter_bundle_info attr app LABEL mandatory [experimental]
 @rules_flutter//flutter:defs.bzl flutter_bundle_info rule [experimental]
+@rules_flutter//flutter:defs.bzl flutter_desktop_export attr app LABEL mandatory [experimental]
+@rules_flutter//flutter:defs.bzl flutter_desktop_export attr dest STRING default="" [experimental]
+@rules_flutter//flutter:defs.bzl flutter_desktop_export executable_rule [experimental]
 @rules_flutter//flutter:defs.bzl flutter_dist function
 @rules_flutter//flutter:defs.bzl flutter_dist param **kwargs
 @rules_flutter//flutter:defs.bzl flutter_dist param app_name default=None
