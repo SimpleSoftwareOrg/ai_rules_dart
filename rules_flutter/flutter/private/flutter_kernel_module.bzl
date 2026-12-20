@@ -398,13 +398,17 @@ def _kernel_module_source_args(args, module, excluded, unused_inputs_list, optio
         options: struct with the compile options (`droppable`).
         closure_file: The `write_closure_file` File naming the outlines and
             transitive records, or None.
-        closure_root: The File whose root resolves `=<rel>` entries in
-            `closure_file` (`--closure-root`), or None.
+        closure_root: Non-None to pass the unique roots of `module.dep_kmods`
+            as `--closure-root` so `=<st>|<kind>|<rel>` entries in
+            `closure_file` resolve across config transitions, or None.
     """
     if closure_file != None:
         args.add("--closure-file", closure_file)
         if closure_root != None:
-            args.add_all([closure_root], before_each = "--closure-root", map_each = _root_path, expand_directories = False)
+            # Use the dependency outlines' roots, not the closure file's: a
+            # debug app's entry compiles in `dbg` while `module_deps` compile
+            # in `fastbuild`.
+            args.add_all(module.dep_kmods, before_each = "--closure-root", map_each = _root_path, expand_directories = False, uniquify = True)
     else:
         args.add_all(module.dep_kmods, before_each = "--input-kmod", expand_directories = False)
     add_module_source_args(args, module.sources, unused_inputs_list != None)

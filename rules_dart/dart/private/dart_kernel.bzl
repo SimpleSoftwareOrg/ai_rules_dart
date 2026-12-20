@@ -1088,7 +1088,10 @@ def _kmod_args(args, request):
     if getattr(request, "closure_list", None) != None:
         args.add("--closure-file", request.closure_list)
         if getattr(request, "closure_root", None) != None:
-            args.add_all([request.closure_root], before_each = "--closure-root", map_each = _root_path, expand_directories = False)
+            # Use the dependency outlines' roots, not the closure file's: a
+            # transitioned entry (e.g. a debug Flutter app over fastbuild
+            # `module_deps`) has a different base config than its deps.
+            args.add_all(request.dep_kmods, before_each = "--closure-root", map_each = _root_path, expand_directories = False, uniquify = True)
     else:
         args.add_all(request.dep_kmods, before_each = "--input-kmod", expand_directories = False)
     add_module_source_args(args, request.sources, request.unused_inputs_list != None)

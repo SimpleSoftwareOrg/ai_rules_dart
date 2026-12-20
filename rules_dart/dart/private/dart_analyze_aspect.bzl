@@ -924,7 +924,7 @@ def _analyze_fix_outputs(ctx, name, layout, own_paths, sdk_inputs, dart_sdk_info
         mnemonic = "DartFix",
         progress_message = "Computing Dart fixes for %{label}",
         env = writable_home_env(dart_sdk_info.dart, manifest),
-        execution_requirements = {"supports-path-mapping": "1"},
+        execution_requirements = {"supports-path-mapping": "1"} if staged.groups else {},
         toolchain = _TOOLCHAIN,
     )
     return fixes, manifest

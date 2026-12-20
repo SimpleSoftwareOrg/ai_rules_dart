@@ -177,7 +177,7 @@ class Request {
           final String path = inputModulesFile = value(++i);
           _readClosureFile(path, inputModules);
         case '--closure-root':
-          closureRoot = value(++i);
+          closureRoots.add(value(++i));
         case '--write-closure':
           writeClosure = true;
         case '--static-outline':
@@ -267,13 +267,13 @@ class Request {
           }
       }
     }
-    if (closureRoot != null || inputModules.any((m) => m.startsWith('='))) {
+    if (closureRoots.isNotEmpty || inputModules.any((m) => m.startsWith('='))) {
       for (var j = 0; j < inputModules.length; j++) {
         final String mod = inputModules[j];
         if (!mod.startsWith('=')) continue;
         inputModules[j] = _resolveClosureMod(
           mod,
-          closureRoot,
+          closureRoots,
           output,
           inputModulesFile,
         );
@@ -359,17 +359,22 @@ class Request {
 
   static String _resolveClosureMod(
     String mod,
-    String? closureRoot,
+    List<String> closureRoots,
     String? output,
     String? closureFile,
   ) {
     final String spec = mod.substring(1);
-    final String? root =
-        closureRoot ?? _binRootOf(output) ?? _binRootOf(closureFile);
-    if (root == null) {
-      throw FormatException(
-        'Relative --input-kmod "$mod" in --closure-file requires --closure-root.',
-      );
+    final List<String> roots;
+    if (closureRoots.isNotEmpty) {
+      roots = closureRoots;
+    } else {
+      final String? fallback = _binRootOf(output) ?? _binRootOf(closureFile);
+      if (fallback == null) {
+        throw FormatException(
+          'Relative --input-kmod "$mod" in --closure-file requires --closure-root.',
+        );
+      }
+      roots = [fallback];
     }
     final int firstBar = spec.indexOf('|');
     if (firstBar >= 0) {
@@ -378,22 +383,37 @@ class Request {
         final String st = spec.substring(0, firstBar);
         final String kind = spec.substring(firstBar + 1, secondBar);
         final String rel = spec.substring(secondBar + 1);
-        final String normRoot = posixPath(root);
-        final List<String> parts = normRoot.split('/');
-        if (parts.length == 3 && parts[0] == 'bazel-out') {
-          final String outCfg = parts[1];
-          if (outCfg == 'cfg') {
-            return 'bazel-out/cfg/$kind/$rel';
+        var hasCfg = false;
+        String? firstBazelCfg;
+        for (final String root in roots) {
+          final String normRoot = posixPath(root);
+          final List<String> parts = normRoot.split('/');
+          if (parts.length == 3 && parts[0] == 'bazel-out') {
+            final String outCfg = parts[1];
+            if (outCfg == 'cfg') {
+              hasCfg = true;
+              continue;
+            }
+            final int stIdx = outCfg.indexOf('-ST-');
+            final String rootBase = stIdx >= 0
+                ? outCfg.substring(0, stIdx)
+                : outCfg;
+            final String rootSt = stIdx >= 0 ? outCfg.substring(stIdx) : '';
+            if (rootSt == st && parts[2] == kind) {
+              return 'bazel-out/$outCfg/$kind/$rel';
+            }
+            firstBazelCfg ??= rootBase;
           }
-          final int stIdx = outCfg.indexOf('-ST-');
-          final String baseCfg = stIdx >= 0
-              ? outCfg.substring(0, stIdx)
-              : outCfg;
-          return 'bazel-out/$baseCfg$st/$kind/$rel';
         }
+        if (hasCfg) return 'bazel-out/cfg/$kind/$rel';
+        if (firstBazelCfg != null) {
+          return 'bazel-out/$firstBazelCfg$st/$kind/$rel';
+        }
+        final String root = roots.first;
         return root.isEmpty ? rel : '$root/$rel';
       }
     }
+    final String root = roots.first;
     return root.isEmpty ? spec : '$root/$spec';
   }
 
@@ -460,8 +480,9 @@ class Request {
   /// nothing.
   String? inputModulesFile;
 
-  /// Root prepended to `=<rel>` `--input-kmod` entries in `--closure-file`.
-  String? closureRoot;
+  /// Roots matched against `=<st>|<kind>|<rel>` (and prepended to `=<rel>`)
+  /// `--input-kmod` entries in `--closure-file`.
+  final List<String> closureRoots = [];
 
   /// Whether the outline carries the modules it reaches, so a dependant
   /// declares only the outlines of its direct dependencies (see
