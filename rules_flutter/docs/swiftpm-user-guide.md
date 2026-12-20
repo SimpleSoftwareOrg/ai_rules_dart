@@ -272,8 +272,8 @@ How macOS differs from iOS:
   preserve `Versions/A` / `Versions/Current` symlinks, are placed under `Contents/Frameworks`, and are signed.
 - **Resource bundles:** Swift package and plugin (`own`) `.bundle` targets build with macOS
   `Contents/Info.plist` and `Contents/Resources/` layout, compile `.xcassets`/storyboards/`.xib`/`.xcstrings`
-  for `macosx`, and land under `Contents/Resources` of the `.app` with `Bundle.module` and
-  `SWIFTPM_MODULE_BUNDLE` searching `Bundle.main.resourceURL`, bundle-for-class resources, and
-  next-to-binary fallbacks.
+  for `macosx`, and land under `Contents/Resources` of the `.app`; generated `Bundle.module` (Swift
+  package targets) and `SWIFTPM_MODULE_BUNDLE` (Clang targets) accessors search
+  `Bundle.main.resourceURL`, bundle-for-class resources, and next-to-binary fallbacks.
 - **Current refusals on macOS:** plugins without a `Package.swift` that declare external CocoaPods
   dependencies remain out of scope (`#693`).
