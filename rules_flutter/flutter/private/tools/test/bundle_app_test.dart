@@ -10,6 +10,7 @@ import 'package:test/test.dart';
 // so it is safe to await directly; every other failure surfaces as a thrown
 // exception the test can assert on.
 import '../bundle_app.dart' as bundle_app;
+import '../chmod.dart' as chmodlib;
 
 void main() {
   group('bundle_app', () {
@@ -234,6 +235,173 @@ void main() {
       final int mode = file.statSync().mode;
       expect(mode & 0x1ff, equals(0x1ed));
     }, testOn: '!windows');
+
+    test(
+      'preserves and sets executable bits on copies and copy_dirs',
+      () async {
+        final execSrc = File('${tempDir.path}/exec_src')
+          ..writeAsStringSync('#!/bin/sh\nexit 0\n');
+        chmodlib.chmodFile(execSrc.path, 0x1ed);
+
+        final plainSrc = File('${tempDir.path}/plain_src')
+          ..writeAsStringSync('plain');
+        final forcedExecSrc = File('${tempDir.path}/forced_exec')
+          ..writeAsStringSync('#!/bin/sh\nexit 0\n');
+
+        final srcDir = Directory('${tempDir.path}/dir')..createSync();
+        final subDir = Directory('${srcDir.path}/sub')..createSync();
+        final dirTool = File('${subDir.path}/tool')
+          ..writeAsStringSync('#!/bin/sh\nexit 0\n');
+        chmodlib.chmodFile(dirTool.path, 0x16d); // 0555
+        File('${subDir.path}/readme.txt').writeAsStringSync('hi');
+
+        final outputDir = '${tempDir.path}/output';
+        await run({
+          'output_dir': outputDir,
+          'copies': [
+            {'src': execSrc.path, 'dst': 'bin/exec_src'},
+            {'src': plainSrc.path, 'dst': 'data/plain_src'},
+            {
+              'src': forcedExecSrc.path,
+              'dst': 'bin/forced_exec',
+              'executable': true,
+            },
+          ],
+          'copy_dirs': [
+            {'src': srcDir.path, 'dst': 'extras'},
+          ],
+        });
+
+        expect(
+          File('$outputDir/bin/exec_src').statSync().mode & 0x1ff,
+          equals(0x1ed),
+        );
+        expect(
+          File('$outputDir/bin/forced_exec').statSync().mode & 0x1ff,
+          equals(0x1ed),
+        );
+        expect(
+          File('$outputDir/data/plain_src').statSync().mode & 0x49,
+          equals(0),
+        );
+        expect(
+          File('$outputDir/extras/sub/tool').statSync().mode & 0x1ff,
+          equals(0x1ed),
+        );
+        expect(
+          File('$outputDir/extras/sub/readme.txt').statSync().mode & 0x49,
+          equals(0),
+        );
+      },
+      testOn: '!windows',
+    );
+
+    test(
+      'fails with conflict message naming path and both labels for copy vs copy_dir',
+      () async {
+        final existing = File('${tempDir.path}/libapp.so')
+          ..writeAsStringSync('app');
+        final extraDir = Directory('${tempDir.path}/extra')..createSync();
+        File('${extraDir.path}/libapp.so').writeAsStringSync('collide');
+
+        await expectLater(
+          run({
+            'output_dir': '${tempDir.path}/output',
+            'copies': [
+              {'src': existing.path, 'dst': 'lib/libapp.so'},
+            ],
+            'labels': {'lib/libapp.so': '//pkg:my_app'},
+            'copy_dirs': [
+              {
+                'src': extraDir.path,
+                'dst': 'lib',
+                'label': '//pkg:extra_dir',
+              },
+            ],
+          }),
+          throwsA(
+            isA<FileSystemException>().having(
+              (e) => e.message,
+              'message',
+              allOf(
+                contains('lib/libapp.so'),
+                contains('//pkg:my_app'),
+                contains('//pkg:extra_dir'),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+
+    test('fails when two copy_dirs write the same relative path', () async {
+      final dirA = Directory('${tempDir.path}/dir_a/sub')
+        ..createSync(recursive: true);
+      File('${dirA.path}/dup.txt').writeAsStringSync('a');
+      final dirB = Directory('${tempDir.path}/dir_b/sub')
+        ..createSync(recursive: true);
+      File('${dirB.path}/dup.txt').writeAsStringSync('b');
+
+      await expectLater(
+        run({
+          'output_dir': '${tempDir.path}/output',
+          'copy_dirs': [
+            {
+              'src': '${tempDir.path}/dir_a',
+              'dst': '.',
+              'label': '//pkg:dir_a',
+            },
+            {
+              'src': '${tempDir.path}/dir_b',
+              'dst': '.',
+              'label': '//pkg:dir_b',
+            },
+          ],
+        }),
+        throwsA(
+          isA<FileSystemException>().having(
+            (e) => e.message,
+            'message',
+            allOf(
+              contains('sub/dup.txt'),
+              contains('//pkg:dir_a'),
+              contains('//pkg:dir_b'),
+            ),
+          ),
+        ),
+      );
+    });
+
+    test('enforces case-insensitive conflict check when requested', () async {
+      final lic = File('${tempDir.path}/LICENSE')..writeAsStringSync('a');
+      final dir = Directory('${tempDir.path}/dir')..createSync();
+      File('${dir.path}/license').writeAsStringSync('b');
+
+      await expectLater(
+        run({
+          'output_dir': '${tempDir.path}/output',
+          'case_insensitive': true,
+          'copies': [
+            {'src': lic.path, 'dst': 'data/LICENSE'},
+          ],
+          'labels': {'data/LICENSE': '//pkg:lic_upper'},
+          'copy_dirs': [
+            {'src': dir.path, 'dst': 'data', 'label': '//pkg:lic_dir'},
+          ],
+        }),
+        throwsA(
+          isA<FileSystemException>().having(
+            (e) => e.message,
+            'message',
+            allOf(
+              contains('data/license'),
+              contains('//pkg:lic_upper'),
+              contains('//pkg:lic_dir'),
+            ),
+          ),
+        ),
+      );
+    });
 
     test('fails on a missing config file', () async {
       await expectLater(

@@ -11,6 +11,7 @@ load(
     "flutter_windows_registrant_gen",
     "flutter_windows_runner_lib_gen",
 )
+load(":extra_dir.bzl", "extra_dir")
 
 exports_files(["pubspec.lock"])
 
@@ -47,8 +48,24 @@ flutter_windows_registrant_gen(
 # Recommended for most users. Requires windows/runner/ from `flutter create`.
 # =============================================================================
 
+cc_binary(
+    name = "additional_helper",
+    srcs = ["test/additional_helper.cc"],
+    target_compatible_with = ["@platforms//os:windows"],
+)
+
+extra_dir(
+    name = "extra_notices",
+    target_compatible_with = ["@platforms//os:windows"],
+)
+
 flutter_windows_app(
     name = "app",
+    additional_contents = {
+        ":additional_helper": "bin",
+        "test/LICENSE": "data",
+        ":extra_notices": "extras",
+    },
     application = ":app_flutter",
     target_compatible_with = ["@platforms//os:windows"],
 )

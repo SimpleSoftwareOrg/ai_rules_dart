@@ -61,9 +61,8 @@ void main() {
 
   // In release mode data/app.so exists; in debug mode data/flutter_assets/kernel_blob.bin exists.
   final hasAotLib = File('$bundlePath/data/app.so').existsSync();
-  final hasKernelBlob = File(
-    '$bundlePath/data/flutter_assets/kernel_blob.bin',
-  ).existsSync();
+  final hasKernelBlob = File('$bundlePath/data/flutter_assets/kernel_blob.bin')
+      .existsSync();
   if (hasAotLib) {
     check('AOT snapshot (release)', '$bundlePath/data/app.so', nonEmpty: true);
   } else if (hasKernelBlob) {
@@ -93,6 +92,43 @@ void main() {
 
   // ICU data.
   check('icudtl.dat', '$bundlePath/data/icudtl.dat', nonEmpty: true);
+
+  // Additional contents: single file, directory with subfolders, and helper.
+  final licensePath = '$bundlePath/data/LICENSE';
+  check('additional license', licensePath, nonEmpty: true);
+  if (File(licensePath).existsSync() &&
+      !File(licensePath).readAsStringSync().contains('Example MIT License')) {
+    stderr.writeln('FAIL: unexpected LICENSE contents at $licensePath');
+    failed = true;
+  }
+
+  final topExtraPath = '$bundlePath/extras/top_extra.txt';
+  final nestedNoticePath = '$bundlePath/extras/notices/third_party.txt';
+  check('additional dir top file', topExtraPath, nonEmpty: true);
+  check('additional dir subfolder file', nestedNoticePath, nonEmpty: true);
+  if (File(nestedNoticePath).existsSync() &&
+      !File(nestedNoticePath)
+          .readAsStringSync()
+          .contains('Third-party notice')) {
+    stderr.writeln('FAIL: unexpected notice contents at $nestedNoticePath');
+    failed = true;
+  }
+
+  final helperPath = '$bundlePath/bin/additional_helper.exe';
+  check('additional cc_binary helper', helperPath, nonEmpty: true);
+  if (File(helperPath).existsSync()) {
+    final result = Process.runSync(helperPath, const <String>[]);
+    if (result.exitCode != 0 ||
+        !result.stdout.toString().contains('HELPER_OK')) {
+      stderr.writeln(
+        'FAIL: helper failed (exit=${result.exitCode}): '
+        'stdout=${result.stdout}, stderr=${result.stderr}',
+      );
+      failed = true;
+    } else {
+      print('OK: additional_helper.exe runs and prints HELPER_OK');
+    }
+  }
 
   if (failed) {
     stderr

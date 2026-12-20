@@ -140,7 +140,7 @@ Generates the C++ native plugin registrant (.cc and .h) for Linux.
 ```starlark
 load("@rules_flutter//flutter:linux.bzl", "flutter_linux_app")
 
-flutter_linux_app(name, application, app_name = None, gtk_app_id = "com.example.flutter", window_title = None, generated_registrant = True, exclude_plugins = [], **kwargs)
+flutter_linux_app(name, application, app_name = None, gtk_app_id = "com.example.flutter", window_title = None, generated_registrant = True, exclude_plugins = [], additional_contents = {}, **kwargs)
 ```
 
 Builds a Flutter Linux application directory from a flutter_application target.
@@ -163,6 +163,7 @@ runner template from rules_flutter.
 | `window_title` | No | `None` | Title of the window (defaults to `app_name`, then the target name). Used by the built-in runner; a `linux/runner/` from `flutter create` sets its own title in `my_application.cc`. |
 | `generated_registrant` | No | `True` | Generate the plugin registrant (`flutter/generated_plugin_registrant.cc` and `.h`) from the plugins of `application`, as `flutter pub get` would write it (default). A committed `linux/flutter/generated_plugin_registrant.*` is then not used, so a stale one cannot leave a plugin unregistered. `False` compiles the committed pair instead, for one edited by hand; the registrant check fails the build if it misses a plugin. |
 | `exclude_plugins` | No | `[]` | Implementing package names to leave out of the app: their native Linux libraries are not compiled, not linked, and not registered. A name that is not a native Linux plugin of the application is an error, listing the valid names. It only edits a registrant the macro generates, so combining it with `generated_registrant = False` is an analysis error naming both. |
+| `additional_contents` | No | `{}` | Extra files, executables, or directory outputs to copy into the bundle, mapping each label to a bundle-relative destination directory (`""` for the bundle root). Executable bits are preserved and executable targets are marked executable; runfiles of an executable are not copied. |
 | `**kwargs` | No | — | Passed through to flutter_linux_bundle. |
 
 ### Attributes forwarded via `**kwargs`
@@ -197,7 +198,7 @@ runner executable and FlutterApplicationInfo, produces the bundle directory.
 | `name` | Yes | — | Name of the target that produces the Linux application directory. |
 | `application` | Yes | — | A flutter_application target (FlutterApplicationInfo). |
 | `runner` | Yes | — | A pre-compiled runner executable (from flutter_linux_runner_lib_gen or cc_binary). |
-| `**kwargs` | No | — | Additional arguments (e.g. app_name, tags, visibility). |
+| `**kwargs` | No | — | Additional arguments (e.g. app_name, additional_contents, tags, visibility). |
 
 ### Attributes forwarded via `**kwargs`
 
@@ -205,6 +206,7 @@ Forwards keyword arguments to `flutter_linux_bundle_rule`.
 
 | Attribute | Type | Mandatory | Default | Description |
 | --- | --- | --- | --- | --- |
+| `additional_contents` | `LABEL_STRING_DICT` | No | `{}` | Extra files, executables, or directory outputs to copy into the bundle, mapping each target label to a bundle-relative destination directory (`""` for the bundle root). Executable bits are preserved and executable targets are marked executable; runfiles of an executable are not copied. |
 | `app_name` | `STRING` | No | `""` | Name of the application binary and bundle directory (defaults to target name). The bundle directory sits under a directory named after the target, `<target name>/<app_name>`, so bundles in one package may share an `app_name`. |
 | `application_id` | `STRING` | No | `""` | GTK application identifier for `FlutterBundleInfo.application_id` (set by `flutter_linux_app`). |
 
