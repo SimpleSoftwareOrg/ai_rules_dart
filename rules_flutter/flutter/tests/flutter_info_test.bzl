@@ -148,6 +148,7 @@ def _single_channel_test_impl(ctx):
     asserts.equals(env, [], info.plugins.to_list())
     asserts.equals(env, [], info.data_assets.to_list())
     asserts.equals(env, [], info.apple_privacy_manifests.to_list())
+    asserts.equals(env, [], info.apple_privacy_bundles.to_list())
 
     return analysistest.end(env)
 

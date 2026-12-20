@@ -511,8 +511,13 @@ def _parse_single_literal_string(tok, allow_interpolation = False):
     """Extract a plain string literal from `tok`, or `None` if not literal."""
     if tok.kind != "str":
         return None
-    if tok.interp and not allow_interpolation:
-        return None
+    if tok.interp:
+        if not allow_interpolation:
+            return None
+        if len(tok.raw) >= 2 and tok.raw.startswith('"') and tok.raw.endswith('"'):
+            return tok.raw[1:-1]
+        if len(tok.raw) >= 4 and tok.raw.startswith("%Q"):
+            return tok.raw[3:-1]
     return tok.text
 
 def _parse_comma_string_tokens(tokens, start_idx, end_idx, allow_trailing_comma):
@@ -590,10 +595,10 @@ def _split_top_level_commas(tokens):
         groups.append(cur)
     return groups
 
-def parse_resource_bundles_tokens(rhs_tokens):
-    """Parse a `resource_bundles` hash `{ key => value, ... }` from RHS tokens.
+def parse_resource_bundles_map(rhs_tokens):
+    """Parse a `resource_bundles` hash `{ key => value, ... }` preserving bundle keys.
 
-    Keys may be any string literal (including `\"#{s.module_name}_Privacy\"`).
+    Keys may be any non-empty string literal (including `\"#{s.module_name}_Privacy\"`).
     Values must be a single non-empty string literal or non-empty list of
     plain string literals (no interpolation).
 
@@ -601,7 +606,8 @@ def parse_resource_bundles_tokens(rhs_tokens):
         rhs_tokens: Non-newline tokens forming the `resource_bundles` RHS.
 
     Returns:
-        `list[str]` of value strings (`[]` for `{}`), or `None` if invalid.
+        `list[tuple(str, list[str])]` of `(bundle_key, values)` (`[]` for `{}`),
+        or `None` if invalid.
     """
     m = len(rhs_tokens)
     if m < 2:
@@ -615,7 +621,7 @@ def parse_resource_bundles_tokens(rhs_tokens):
     entries = _split_top_level_commas(rhs_tokens[1:m - 1])
     if entries == None:
         return None
-    values = []
+    parsed = []
     for entry in entries:
         if len(entry) < 3 or entry[1].kind != "op" or entry[1].text != "=>":
             return None
@@ -625,7 +631,28 @@ def parse_resource_bundles_tokens(rhs_tokens):
         parsed_vals = parse_string_list_tokens(entry[2:])
         if parsed_vals == None or len(parsed_vals) == 0:
             return None
-        values.extend(parsed_vals)
+        parsed.append((key_val, parsed_vals))
+    return parsed
+
+def parse_resource_bundles_tokens(rhs_tokens):
+    """Parse a `resource_bundles` hash `{ key => value, ... }` from RHS tokens.
+
+    Keys may be any string literal (including `\"#{s.module_name}_Privacy\"`).
+    Values must be a single non-empty string literal or non-empty list of
+    plain string literals (no interpolation).
+
+    Args:
+        rhs_tokens: Non-newline tokens forming the `resource_bundles` RHS.
+
+    Returns:
+        `list[str]` of value strings (`[]` for `{}`), or `None` if invalid.
+    """
+    parsed = parse_resource_bundles_map(rhs_tokens)
+    if parsed == None:
+        return None
+    values = []
+    for _, entry_vals in parsed:
+        values.extend(entry_vals)
     return values
 
 def format_rhs_raw(content, rhs_tokens):

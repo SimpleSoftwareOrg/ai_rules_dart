@@ -79,7 +79,7 @@ def _merge_depsets(dep_infos, direct, field):
     """Merges one plain depset channel: this target's files over its dependencies'."""
     return depset(direct = direct, transitive = [getattr(info, field) for info in dep_infos])
 
-def flutter_asset_channels(apple_privacy_manifests = []):
+def flutter_asset_channels(apple_privacy_manifests = [], apple_privacy_bundles = []):
     """Groups what a target contributes to the bundled-file channels.
 
     One of the parameter objects `flutter_info()` takes. What an app's asset
@@ -87,12 +87,15 @@ def flutter_asset_channels(apple_privacy_manifests = []):
 
     Args:
       apple_privacy_manifests: `PrivacyInfo.xcprivacy` files this target ships.
+      apple_privacy_bundles: `struct(package, bundle_name, file)` entries this
+        target ships.
 
     Returns:
-      A struct carrying the channel above.
+      A struct carrying the channels above.
     """
     return struct(
         apple_privacy_manifests = apple_privacy_manifests,
+        apple_privacy_bundles = apple_privacy_bundles,
     )
 
 def flutter_plugin_libraries(
@@ -147,6 +150,10 @@ def _merge_asset_channels(dep_infos, channels):
         apple_privacy_manifests = depset(
             direct = channels.apple_privacy_manifests,
             transitive = [info.apple_privacy_manifests for info in dep_infos],
+        ),
+        apple_privacy_bundles = depset(
+            direct = getattr(channels, "apple_privacy_bundles", []),
+            transitive = [getattr(info, "apple_privacy_bundles", depset()) for info in dep_infos],
         ),
     )
 
@@ -349,6 +356,7 @@ def collect_flutter_plugin_deps(deps):
         all_plugins = all_plugins,
         apple_plugin_libraries = depset(transitive = [info.apple_plugin_libraries for _, info in infos]),
         apple_privacy_manifests = depset(transitive = [info.apple_privacy_manifests for _, info in infos]),
+        apple_privacy_bundles = depset(transitive = [getattr(info, "apple_privacy_bundles", depset()) for _, info in infos]),
         linux_plugin_libraries = depset(transitive = [info.linux_plugin_libraries for _, info in infos]),
         windows_plugin_libraries = depset(transitive = [info.windows_plugin_libraries for _, info in infos]),
     )
@@ -440,6 +448,7 @@ def _build_flutter_info(dep_infos, plugins, asset_channels, plugin_libraries, na
         linux_plugin_libraries = libraries.linux_plugin_libraries,
         windows_plugin_libraries = libraries.windows_plugin_libraries,
         apple_privacy_manifests = assets.apple_privacy_manifests,
+        apple_privacy_bundles = assets.apple_privacy_bundles,
         data_assets = native.data_assets,
     )
 
@@ -452,6 +461,7 @@ _CHANNELS = (
     "linux_plugin_libraries",
     "windows_plugin_libraries",
     "apple_privacy_manifests",
+    "apple_privacy_bundles",
     "data_assets",
 )
 

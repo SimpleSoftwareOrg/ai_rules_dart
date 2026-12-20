@@ -183,6 +183,12 @@ bzl_library(
 )
 
 bzl_library(
+    name = "apple_privacy_bundles",
+    srcs = ["apple_privacy_bundles.bzl"],
+    visibility = ["//flutter:__subpackages__"],
+)
+
+bzl_library(
     name = "swiftpm_pin",
     srcs = ["swiftpm_pin.bzl"],
     visibility = ["//flutter:__subpackages__"],
@@ -929,6 +935,7 @@ bzl_library(
     visibility = ["//visibility:public"],
     deps = [
         ":apple_backend",
+        ":apple_privacy_bundles",
         ":code_assets",
         ":constants",
         ":validation",
@@ -936,6 +943,7 @@ bzl_library(
         "@apple_support//lib:apple_support",
         "@bazel_skylib//lib:dicts",
         "@rules_apple//apple:providers",
+        "@rules_apple//apple:resources",
         "@rules_cc//cc/common",
     ],
 )
@@ -1112,6 +1120,7 @@ bzl_library(
     visibility = ["//visibility:public"],
     deps = [
         ":apple_backend",
+        ":apple_privacy_bundles",
         ":code_assets",
         ":constants",
         ":macos_one_cpu",
