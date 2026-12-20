@@ -222,10 +222,10 @@ void _checkAtosSymbolicatesDart(BundleReport report, File appDsym) {
       lowPc = null;
       dieName = null;
     } else if (line.contains('DW_AT_low_pc')) {
-      final m = RegExp(r'0x[0-9a-fA-F]+').firstMatch(line);
+      final m = RegExp('0x[0-9a-fA-F]+').firstMatch(line);
       if (m != null) lowPc = m.group(0);
     } else if (line.contains('DW_AT_name')) {
-      final m = RegExp(r'"([^"]+)"').firstMatch(line);
+      final m = RegExp('"([^"]+)"').firstMatch(line);
       if (m != null) dieName = m.group(1);
     }
   }
