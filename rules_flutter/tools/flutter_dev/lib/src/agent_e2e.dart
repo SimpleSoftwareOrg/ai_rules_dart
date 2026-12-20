@@ -13,6 +13,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
+import 'package:runfiles/runfiles.dart';
 
 /// Command-line configuration for `agent_e2e`.
 class AgentE2eOptions {
@@ -27,13 +28,17 @@ class AgentE2eOptions {
     required this.pollTimeout,
     this.screenshot,
     this.flutterVersion,
+    this.bootIosSimulator = false,
+    this.iosSimulatorBoot,
+    this.flutter,
   });
 
   /// Parses CLI [argv].
   ///
   /// Accepts either explicit `-- <command...>` or parameterized flags
   /// `--device=<id>` / `-d <id>` and `--target=<label>` (plus optional
-  /// `--flutter-dev=<path>`, `--flutter=<path>`, `--bazel=<path>`).
+  /// `--flutter-dev=<path>`, `--flutter=<path>`, `--bazel=<path>`,
+  /// `--boot-ios-simulator`, `--ios-simulator-boot=<path>`).
   factory AgentE2eOptions.parse(
     List<String> argv, {
     required Map<String, String> environment,
@@ -53,6 +58,8 @@ class AgentE2eOptions {
     String? flutter;
     String? bazel;
     String? flutterVersion;
+    String? iosSimulatorBoot;
+    var bootIosSimulator = false;
     var copyWorkspace = true;
     var startTimeout = const Duration(minutes: 10);
     var rpcTimeout = const Duration(minutes: 2);
@@ -93,6 +100,11 @@ class AgentE2eOptions {
       } else if (a.startsWith('--flutter-version=') ||
           a == '--flutter-version') {
         flutterVersion = takeValue('--flutter-version');
+      } else if (a == '--boot-ios-simulator') {
+        bootIosSimulator = true;
+      } else if (a.startsWith('--ios-simulator-boot=') ||
+          a == '--ios-simulator-boot') {
+        iosSimulatorBoot = takeValue('--ios-simulator-boot');
       } else if (a == '--in-place' || a == '--no-copy-workspace') {
         copyWorkspace = false;
       } else if (a == '--copy-workspace') {
@@ -125,20 +137,28 @@ class AgentE2eOptions {
               ? p.normalize(screenshot)
               : p.normalize(p.join(currentDirectory, screenshot)));
 
+    final bool hasDevice = device != null && device.isNotEmpty;
+    final bool hasTarget = target != null && target.isNotEmpty;
     final List<String> command;
-    if (sep >= 0 && trailingArgs.isNotEmpty) {
+    if (!hasDevice && !hasTarget && sep >= 0 && trailingArgs.isNotEmpty) {
       command = trailingArgs;
     } else {
-      if (device == null || device.isEmpty) {
+      if (!hasDevice) {
         throw const FormatException(
           'pass either --device=<id> --target=<label> or -- <flutter_dev run --machine ...>',
         );
       }
-      if (target == null || target.isEmpty) {
+      if (!hasTarget) {
         throw const FormatException(
           'pass --target=<bazel-label> when -- <command...> is omitted',
         );
       }
+      if (device == 'ios-simulator') {
+        bootIosSimulator = true;
+      }
+      final bool needsIosSimCpu =
+          device == 'ios-simulator' &&
+          !trailingArgs.any((String a) => a.contains('--ios_multi_cpus='));
       command = <String>[
         flutterDev ?? environment['FLUTTER_DEV'] ?? 'flutter_dev',
         'run',
@@ -146,6 +166,7 @@ class AgentE2eOptions {
         '--bazel-target=$target',
         if (flutter != null && flutter.isNotEmpty) '--bazel-flutter=$flutter',
         if (bazel != null && bazel.isNotEmpty) '--bazel=$bazel',
+        if (needsIosSimCpu) '--bazel-arg=--ios_multi_cpus=sim_arm64',
         '-d',
         device,
         ...trailingArgs,
@@ -153,6 +174,14 @@ class AgentE2eOptions {
     }
 
     final String? extractedBazel = bazel ?? _extractBazelFlag(command);
+    final String? resolvedBoot = iosSimulatorBoot == null
+        ? null
+        : _resolveBootPath(iosSimulatorBoot, currentDirectory);
+    final String? resolvedFlutter = flutter == null || flutter.isEmpty
+        ? _extractFlagValue(command, '--bazel-flutter=')
+        : (p.isAbsolute(flutter) || !flutter.contains('/')
+              ? flutter
+              : p.normalize(p.join(currentDirectory, flutter)));
     return AgentE2eOptions(
       cwd: resolvedCwd,
       command: _absolutizeCommandPaths(command, currentDirectory),
@@ -163,6 +192,9 @@ class AgentE2eOptions {
       pollTimeout: pollTimeout,
       screenshot: resolvedScreenshot,
       flutterVersion: flutterVersion,
+      bootIosSimulator: bootIosSimulator,
+      iosSimulatorBoot: resolvedBoot,
+      flutter: resolvedFlutter,
     );
   }
 
@@ -192,6 +224,29 @@ class AgentE2eOptions {
 
   /// Optional Flutter version override applied to `MODULE.bazel` in the copied workspace.
   final String? flutterVersion;
+
+  /// Whether to boot/resolve an iOS simulator before launching `flutter_dev`.
+  final bool bootIosSimulator;
+
+  /// Optional override path to the `ios_simulator_boot` executable or `.dart` script.
+  final String? iosSimulatorBoot;
+
+  /// Optional stock `flutter` executable path (used to locate sibling `dart` when booting).
+  final String? flutter;
+}
+
+String _resolveBootPath(String candidate, String baseDir) {
+  if (p.isAbsolute(candidate) || !candidate.contains('/')) return candidate;
+  return p.normalize(p.join(baseDir, candidate));
+}
+
+String? _extractFlagValue(List<String> command, String prefix) {
+  for (final arg in command) {
+    if (arg.startsWith(prefix)) {
+      return arg.substring(prefix.length);
+    }
+  }
+  return null;
 }
 
 Duration _parseSeconds(String raw, String flag) {
@@ -901,8 +956,10 @@ class _AppSession {
         .transform(const LineSplitter())
         .listen((String l) {
           logTail.add('stderr: $l');
+          diagnostics.add('stderr: $l');
           _err.writeln('  | $l');
         });
+    unawaited(_process.stdin.done.catchError((Object _) {}));
   }
 
   static Future<_AppSession> start(
@@ -936,7 +993,11 @@ class _AppSession {
   /// All `app.log` messages received from the running app.
   final List<String> appLogs = <String>[];
 
+  /// Non-protocol stdout, stderr, and `app.log` messages captured in order.
+  final List<String> diagnostics = <String>[];
+
   var _id = 0;
+  var _exited = false;
 
   /// Process ID of the top-level tool process.
   int get pid => _process.pid;
@@ -956,7 +1017,10 @@ class _AppSession {
   void _line(String line) {
     final String trimmed = line.trim();
     if (!trimmed.startsWith('[{') || !trimmed.endsWith('}]')) {
-      if (trimmed.isNotEmpty) logTail.add('stdout: $line');
+      if (trimmed.isNotEmpty) {
+        logTail.add('stdout: $line');
+        diagnostics.add('stdout: $line');
+      }
       return;
     }
     final List<Object?> messages;
@@ -964,6 +1028,7 @@ class _AppSession {
       messages = jsonDecode(trimmed) as List<Object?>;
     } on FormatException {
       logTail.add('stdout: $line');
+      diagnostics.add('stdout: $line');
       return;
     }
     for (final Map<String, Object?> m
@@ -993,12 +1058,21 @@ class _AppSession {
           final log = '${params['log']}';
           appLogs.add(log);
           logTail.add('app: $log');
+          diagnostics.add('app: $log');
           if (log.contains('rdf-')) _err.writeln('  app: $log');
+        case 'daemon.logMessage':
+          final msg = '${params['message'] ?? ''}';
+          if (msg.isNotEmpty) {
+            final level = '${params['level'] ?? 'info'}';
+            logTail.add('daemon($level): $msg');
+            diagnostics.add('daemon($level): $msg');
+          }
       }
     }
   }
 
   void _done() {
+    _exited = true;
     if (!_started.isCompleted) {
       _started.completeError(StateError('the tool exited before app.started'));
     }
@@ -1010,13 +1084,21 @@ class _AppSession {
 
   /// Sends one `--machine` RPC request and awaits its response.
   Future<Object?> request(String method, Map<String, Object?> params) {
+    if (_exited) {
+      return Future<Object?>.error(_RpcError('$method: the tool exited'));
+    }
     final int id = ++_id;
     final Completer<Object?> c = _pending[id] = Completer<Object?>();
-    _process.stdin.writeln(
-      jsonEncode(<Object?>[
-        <String, Object?>{'id': id, 'method': method, 'params': params},
-      ]),
-    );
+    try {
+      _process.stdin.writeln(
+        jsonEncode(<Object?>[
+          <String, Object?>{'id': id, 'method': method, 'params': params},
+        ]),
+      );
+    } on Object catch (e) {
+      _pending.remove(id);
+      return Future<Object?>.error(_RpcError('$method: tool pipe closed ($e)'));
+    }
     return c.future.timeout(
       _rpcTimeout,
       onTimeout: () {
@@ -1153,99 +1235,127 @@ Future<AgentE2eReport> runAgentE2e(
 
   _AppSession? app;
   try {
-    app = await _AppSession.start(
-      options.command,
-      workDir,
-      environment: env,
-      rpcTimeout: options.rpcTimeout,
-      err: errSink,
-    );
+    List<String> launchCommand = options.command;
+    if (options.bootIosSimulator) {
+      final String? udid = await _bootIosSimulator(
+        options,
+        report: report,
+        workDir: workDir,
+        environment: env,
+        err: errSink,
+      );
+      if (udid == null) {
+        launchCommand = const <String>[];
+      } else {
+        launchCommand = _rewriteIosSimulatorDevice(launchCommand, udid);
+      }
+    }
 
-    final started = Stopwatch()..start();
-    await app.started.timeout(options.startTimeout);
-    report.timings['app.started'] = started.elapsedMilliseconds;
-    report.check(
-      'launch',
-      'app.started',
-      app.appId != null && app.appId!.isNotEmpty,
-      <String, Object?>{'appId': app.appId, 'deviceId': app.deviceId},
-      err: errSink,
-    );
+    if (launchCommand.isNotEmpty) {
+      app = await _AppSession.start(
+        launchCommand,
+        workDir,
+        environment: env,
+        rpcTimeout: options.rpcTimeout,
+        err: errSink,
+      );
 
-    // 1. Launch round + baseline UI state.
-    await _runAgentRound(app, report, 'launch', options.screenshot, errSink);
-    final int? countBeforeReload = _parseCount(
-      await app.ext(
+      final started = Stopwatch()..start();
+      await app.started.timeout(options.startTimeout);
+      report.timings['app.started'] = started.elapsedMilliseconds;
+      report.check(
+        'launch',
+        'app.started',
+        app.appId != null && app.appId!.isNotEmpty,
+        <String, Object?>{'appId': app.appId, 'deviceId': app.deviceId},
+        err: errSink,
+      );
+
+      // 1. Launch round + baseline UI state.
+      await _runAgentRound(app, report, 'launch', options.screenshot, errSink);
+      final int? countBeforeReload = _parseCount(
+        await app.ext(
+          'getText',
+          const <String, String>{'key': 'count'},
+          report,
+          'launch',
+        ),
+      );
+      final Map<String, Object?> initialGreeting = await app.ext(
         'getText',
-        const <String, String>{'key': 'count'},
+        const <String, String>{'key': 'greeting'},
         report,
         'launch',
-      ),
-    );
-    final Map<String, Object?> initialGreeting = await app.ext(
-      'getText',
-      const <String, String>{'key': 'greeting'},
-      report,
-      'launch',
-    );
-    report.check(
-      'launch',
-      'baseline state ready',
-      countBeforeReload != null &&
-          countBeforeReload > 0 &&
-          initialGreeting['text'] == 'hello agentx',
-      <String, Object?>{
-        'count': countBeforeReload,
-        'greeting': initialGreeting,
-      },
-      err: errSink,
-    );
+      );
+      report.check(
+        'launch',
+        'baseline state ready',
+        countBeforeReload != null &&
+            countBeforeReload > 0 &&
+            initialGreeting['text'] == 'hello agentx',
+        <String, Object?>{
+          'count': countBeforeReload,
+          'greeting': initialGreeting,
+        },
+        err: errSink,
+      );
 
-    // 2. Dart edit + hot reload preserves state.
-    final Duration logWait = options.pollTimeout < const Duration(seconds: 5)
-        ? options.pollTimeout
-        : const Duration(seconds: 5);
-    await _verifyDartReload(
-      app: app,
-      report: report,
-      workDir: workDir,
-      expectedCount: countBeforeReload,
-      pollTimeout: options.pollTimeout,
-      logTimeout: logWait,
-      err: errSink,
-    );
-
-    // 3. .arb edit + hot reload visible.
-    await _verifyArbReload(
-      app: app,
-      report: report,
-      workDir: workDir,
-      expectedCount: countBeforeReload,
-      pollTimeout: options.pollTimeout,
-      logTimeout: logWait,
-      err: errSink,
-    );
-
-    // 4. Breakpoint bound to a line over VM service.
-    await _verifyBreakpoint(
-      app: app,
-      report: report,
-      workDir: workDir,
-      rpcTimeout: options.rpcTimeout,
-      resolveTimeout: options.pollTimeout < const Duration(seconds: 10)
+      // 2. Dart edit + hot reload preserves state.
+      final Duration logWait = options.pollTimeout < const Duration(seconds: 5)
           ? options.pollTimeout
-          : const Duration(seconds: 10),
-      err: errSink,
-    );
+          : const Duration(seconds: 5);
+      await _verifyDartReload(
+        app: app,
+        report: report,
+        workDir: workDir,
+        expectedCount: countBeforeReload,
+        pollTimeout: options.pollTimeout,
+        logTimeout: logWait,
+        err: errSink,
+      );
 
-    // 5. Hot restart resets state, then re-verify debug-agent interactions.
-    await _verifyHotRestart(
-      app: app,
-      report: report,
-      pollTimeout: options.pollTimeout,
-      screenshot: options.screenshot,
-      err: errSink,
-    );
+      // 3. .arb edit + hot reload visible.
+      await _verifyArbReload(
+        app: app,
+        report: report,
+        workDir: workDir,
+        expectedCount: countBeforeReload,
+        pollTimeout: options.pollTimeout,
+        logTimeout: logWait,
+        err: errSink,
+      );
+
+      // 4. Breakpoint bound to a line over VM service.
+      await _verifyBreakpoint(
+        app: app,
+        report: report,
+        workDir: workDir,
+        rpcTimeout: options.rpcTimeout,
+        resolveTimeout: options.pollTimeout < const Duration(seconds: 10)
+            ? options.pollTimeout
+            : const Duration(seconds: 10),
+        err: errSink,
+      );
+
+      // 5. Hot restart resets state, then re-verify debug-agent interactions.
+      await _verifyHotRestart(
+        app: app,
+        report: report,
+        pollTimeout: options.pollTimeout,
+        screenshot: options.screenshot,
+        err: errSink,
+      );
+
+      // 6. Syntax error fails reload loudly without ending the session; repair recovers.
+      await _verifySyntaxErrorAndRepair(
+        app: app,
+        report: report,
+        workDir: workDir,
+        pollTimeout: options.pollTimeout,
+        logTimeout: logWait,
+        err: errSink,
+      );
+    }
   } on Object catch (e) {
     report.check('session', 'run', false, '$e', err: errSink);
   } finally {
@@ -1294,6 +1404,7 @@ Future<int> runAgentE2eCli(
     errSink.writeln(
       'usage: agent_e2e [--cwd=<dir>] [--device=<id> --target=<label>] '
       '[--screenshot=<out.png>] [--in-place] [--flutter-version=<ver>] '
+      '[--boot-ios-simulator] [--ios-simulator-boot=<path>] '
       '[--start-timeout=<sec>] [--rpc-timeout=<sec>] '
       '[-- <flutter_dev run --machine ...>]',
     );
@@ -1656,6 +1767,352 @@ Future<void> _verifyHotRestart({
   );
 
   await _runAgentRound(app, report, 'after restart', screenshot, err);
+}
+
+List<String> _rewriteIosSimulatorDevice(List<String> command, String udid) {
+  final rewritten = List<String>.of(command);
+  for (var i = 0; i < rewritten.length; i++) {
+    final String arg = rewritten[i];
+    if ((arg == '-d' || arg == '--device-id' || arg == '--device') &&
+        i + 1 < rewritten.length &&
+        rewritten[i + 1] == 'ios-simulator') {
+      rewritten[i + 1] = udid;
+      return rewritten;
+    }
+    if (arg == '--device-id=ios-simulator') {
+      rewritten[i] = '--device-id=$udid';
+      return rewritten;
+    }
+    if (arg == '--device=ios-simulator') {
+      rewritten[i] = '--device=$udid';
+      return rewritten;
+    }
+    if (arg == '-d=ios-simulator') {
+      rewritten[i] = '-d=$udid';
+      return rewritten;
+    }
+    if (arg == '-dios-simulator') {
+      rewritten[i] = '-d$udid';
+      return rewritten;
+    }
+  }
+  return rewritten;
+}
+
+String? _resolveIosSimulatorBootTarget(
+  AgentE2eOptions options, {
+  required String workDir,
+  required Map<String, String> environment,
+}) {
+  if (options.iosSimulatorBoot != null &&
+      options.iosSimulatorBoot!.isNotEmpty) {
+    return options.iosSimulatorBoot;
+  }
+  final String? envBoot = environment['IOS_SIMULATOR_BOOT'];
+  if (envBoot != null && envBoot.isNotEmpty) return envBoot;
+  try {
+    final runfiles = Runfiles.create();
+    for (final key in const <String>[
+      '_main/flutter/private/tools/ios_simulator_boot.dart',
+      'ai_rules_flutter/flutter/private/tools/ios_simulator_boot.dart',
+      'rules_flutter/flutter/private/tools/ios_simulator_boot.dart',
+    ]) {
+      final String candidate = runfiles.rlocation(key);
+      if (File(candidate).existsSync()) return candidate;
+    }
+  } on Object {
+    // Outside Bazel runfiles: fall through to workspace-relative lookup.
+  }
+  for (final candidate in <String>[
+    p.join(
+      options.cwd,
+      '..',
+      '..',
+      'flutter',
+      'private',
+      'tools',
+      'ios_simulator_boot.dart',
+    ),
+    p.join(
+      workDir,
+      '..',
+      '..',
+      'flutter',
+      'private',
+      'tools',
+      'ios_simulator_boot.dart',
+    ),
+    p.join(
+      Directory.current.path,
+      'flutter',
+      'private',
+      'tools',
+      'ios_simulator_boot.dart',
+    ),
+  ]) {
+    final String normalized = p.normalize(candidate);
+    if (File(normalized).existsSync()) return normalized;
+  }
+  return null;
+}
+
+String _resolveDartExecutable(
+  AgentE2eOptions options,
+  Map<String, String> environment,
+) {
+  final String? flutter = options.flutter;
+  if (flutter != null && flutter.isNotEmpty) {
+    final sibling = File(p.join(p.dirname(flutter), 'dart'));
+    if (sibling.existsSync()) return sibling.path;
+    final sdkDart = File(p.join(flutter, 'bin', 'dart'));
+    if (sdkDart.existsSync()) return sdkDart.path;
+  }
+  final String? envDart = environment['DART'];
+  if (envDart != null && envDart.isNotEmpty) return envDart;
+  return 'dart';
+}
+
+Future<String?> _bootIosSimulator(
+  AgentE2eOptions options, {
+  required AgentE2eReport report,
+  required String workDir,
+  required Map<String, String> environment,
+  required StringSink err,
+}) async {
+  final String? target = _resolveIosSimulatorBootTarget(
+    options,
+    workDir: workDir,
+    environment: environment,
+  );
+  if (target == null) {
+    report.check(
+      'launch',
+      'boot iOS simulator',
+      false,
+      'ios_simulator_boot helper not found; pass --ios-simulator-boot=<path>',
+      err: err,
+    );
+    return null;
+  }
+  final String exe;
+  final List<String> args;
+  if (target.endsWith('.dart')) {
+    exe = _resolveDartExecutable(options, environment);
+    args = <String>[target];
+  } else {
+    exe = target;
+    args = const <String>[];
+  }
+  final watch = Stopwatch()..start();
+  final ProcessResult res;
+  try {
+    res = await Process.run(
+      exe,
+      args,
+      workingDirectory: workDir,
+      environment: environment,
+      includeParentEnvironment: false,
+    ).timeout(options.startTimeout);
+  } on Object catch (e) {
+    report.check(
+      'launch',
+      'boot iOS simulator',
+      false,
+      'failed to run $exe ${args.join(' ')}: $e',
+      err: err,
+    );
+    return null;
+  }
+  report.timings['boot iOS simulator'] = watch.elapsedMilliseconds;
+  final stdoutText = '${res.stdout}';
+  final stderrText = '${res.stderr}';
+  String? udid;
+  for (final String line in const LineSplitter().convert(stdoutText)) {
+    final Match? m = RegExp(r'^booted\s+(\S+)\s*$').firstMatch(line.trim());
+    if (m != null) udid = m.group(1);
+  }
+  final bool ok = res.exitCode == 0 && udid != null && udid.isNotEmpty;
+  report.check(
+    'launch',
+    'boot iOS simulator',
+    ok,
+    <String, Object?>{
+      'exitCode': res.exitCode,
+      'udid': udid,
+      if (!ok) 'stdout': stdoutText,
+      if (!ok) 'stderr': stderrText,
+    },
+    err: err,
+  );
+  return ok ? udid : null;
+}
+
+Future<void> _verifySyntaxErrorAndRepair({
+  required _AppSession app,
+  required AgentE2eReport report,
+  required String workDir,
+  required Duration pollTimeout,
+  required Duration logTimeout,
+  required StringSink err,
+}) async {
+  final counterLibFile = File(
+    p.join(workDir, 'packages', 'counter_lib', 'lib', 'counter_lib.dart'),
+  );
+  if (!counterLibFile.existsSync()) {
+    report.check(
+      'syntax error',
+      'edit source',
+      false,
+      'missing ${counterLibFile.path}',
+      err: err,
+    );
+    return;
+  }
+  final String cleanSource = counterLibFile.readAsStringSync();
+  if (!cleanSource.contains("'lib1'")) {
+    report.check(
+      'syntax error',
+      'edit source',
+      false,
+      "expected 'lib1' marker in ${counterLibFile.path}",
+      err: err,
+    );
+    return;
+  }
+
+  final Map<String, Object?> beforeCount = await app.ext(
+    'getText',
+    const <String, String>{'key': 'count'},
+    report,
+    'syntax error',
+  );
+  final expectedCountText = beforeCount['text'] as String?;
+
+  var sessionAlive = false;
+  counterLibFile.writeAsStringSync(
+    '$cleanSource\nfinal String _agentE2eBrokenSyntax = ;\n',
+  );
+  try {
+    final int diagStart = app.diagnostics.length;
+    final watch = Stopwatch()..start();
+    Object? reply;
+    String? rpcError;
+    try {
+      reply = await app.request('app.restart', <String, Object?>{
+        'appId': app.appId,
+        'fullRestart': false,
+        'reason': 'manual',
+      });
+    } on _RpcError catch (e) {
+      rpcError = e.message;
+    }
+    report.timings['syntax error (app.restart)'] = watch.elapsedMilliseconds;
+
+    final String replyMessage =
+        rpcError ?? (reply is Map ? '${reply['message'] ?? ''}' : '');
+    if (replyMessage.trim().isEmpty && app.diagnostics.length == diagStart) {
+      await _pollUntil(logTimeout, () async {
+        return app.diagnostics.length > diagStart;
+      });
+    }
+    final List<String> newDiag = app.diagnostics.sublist(diagStart);
+    final bool reloadRejected =
+        rpcError != null || (reply is Map && reply['code'] != 0);
+    final bool hasDiagnostic =
+        replyMessage.trim().isNotEmpty ||
+        newDiag.any((String l) => l.trim().isNotEmpty);
+    report.check(
+      'syntax error',
+      'reload fails with build error',
+      reloadRejected && hasDiagnostic,
+      <String, Object?>{
+        'reply': reply,
+        'rpcError': ?rpcError,
+        'diagnostics': newDiag,
+      },
+      err: err,
+    );
+
+    final Map<String, Object?> aliveRender = await app.ext(
+      'renderState',
+      const <String, String>{},
+      report,
+      'syntax error',
+    );
+    sessionAlive =
+        aliveRender['rpcError'] == null &&
+        aliveRender['firstFrameBuilt'] == true;
+    report.check(
+      'syntax error',
+      'session stays alive',
+      sessionAlive,
+      aliveRender,
+      err: err,
+    );
+  } finally {
+    counterLibFile.writeAsStringSync(cleanSource);
+  }
+
+  if (!sessionAlive) return;
+
+  final recoveryWatch = Stopwatch()..start();
+  Object? recoveryReply;
+  String? recoveryRpcError;
+  try {
+    recoveryReply = await app.request('app.restart', <String, Object?>{
+      'appId': app.appId,
+      'fullRestart': false,
+      'reason': 'manual',
+    });
+  } on _RpcError catch (e) {
+    recoveryRpcError = e.message;
+  }
+  report.timings['syntax recovery (app.restart)'] =
+      recoveryWatch.elapsedMilliseconds;
+  report.check(
+    'syntax error',
+    'recovery reload rpc',
+    recoveryRpcError == null &&
+        recoveryReply is Map &&
+        recoveryReply['code'] == 0,
+    <String, Object?>{
+      'reply': recoveryReply,
+      'rpcError': ?recoveryRpcError,
+    },
+    err: err,
+  );
+
+  var lastRender = const <String, Object?>{};
+  var lastCount = const <String, Object?>{};
+  final bool recovered =
+      expectedCountText != null &&
+      await _pollUntil(pollTimeout, () async {
+        lastRender = await app.ext(
+          'renderState',
+          const <String, String>{},
+          report,
+          'syntax error',
+        );
+        if (lastRender['firstFrameBuilt'] != true) return false;
+        lastCount = await app.ext(
+          'getText',
+          const <String, String>{'key': 'count'},
+          report,
+          'syntax error',
+        );
+        return lastCount['text'] == expectedCountText;
+      });
+  report.check(
+    'syntax error',
+    'recovery ui responsive',
+    recovered,
+    <String, Object?>{
+      'expected': expectedCountText,
+      'renderState': lastRender,
+      'count': lastCount,
+    },
+    err: err,
+  );
 }
 
 Future<void> _runAgentRound(

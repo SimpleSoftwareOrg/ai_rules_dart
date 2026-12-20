@@ -9,6 +9,7 @@ flutter_plugin(
     data = ["pubspec.yaml"],
     platforms = [
         "android",
+        "ios",
         "linux",
     ],
     visibility = ["//visibility:public"],

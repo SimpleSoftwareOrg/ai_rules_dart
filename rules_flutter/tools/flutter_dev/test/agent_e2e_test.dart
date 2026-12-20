@@ -126,7 +126,20 @@ import sys
 
 ws_uri = os.environ["FAKE_VM_WS_URI"]
 mode = os.environ.get("FAKE_MODE", "pass")
+args_out = os.environ.get("FAKE_ARGS_OUT")
+if args_out:
+    with open(args_out, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(sys.argv[1:]))
 state_dir = os.getcwd()
+
+device_id = "linux"
+for i, a in enumerate(sys.argv[1:]):
+    if a == "-d" and i + 2 < len(sys.argv):
+        device_id = sys.argv[i + 2]
+        break
+    if a.startswith("--device="):
+        device_id = a.split("=", 1)[1]
+        break
 
 child = subprocess.Popen(["sleep", "30"])
 child_killed = False
@@ -149,9 +162,9 @@ def emit(obj):
     sys.stdout.write(json.dumps([obj]) + "\n")
     sys.stdout.flush()
 
-sys.stdout.write("Launching stock fixture on linux...\n")
+sys.stdout.write(f"Launching stock fixture on {device_id}...\n")
 sys.stdout.flush()
-emit({"event": "app.start", "params": {"appId": "a1", "deviceId": "linux"}})
+emit({"event": "app.start", "params": {"appId": "a1", "deviceId": device_id}})
 emit({"event": "app.debugPort", "params": {"appId": "a1", "wsUri": ws_uri}})
 emit({"event": "app.started", "params": {"appId": "a1"}})
 
@@ -181,6 +194,19 @@ for raw in sys.stdin:
                 lib_m, app_m, title, gen = read_marks()
                 active_lib, active_app, active_title, active_gen = lib_m, app_m, title, gen
             else:
+                lib_path = os.path.join(state_dir, "packages/counter_lib/lib/counter_lib.dart")
+                raw_lib = open(lib_path, encoding="utf-8").read()
+                if "_agentE2eBrokenSyntax" in raw_lib and mode != "syntax_error_passes":
+                    sys.stderr.write("packages/counter_lib/lib/counter_lib.dart:13:34: Error: Expected an identifier, but got ';'.\n")
+                    sys.stderr.flush()
+                    if mode == "syntax_error_kills_session":
+                        if not child_killed:
+                            child.terminate()
+                            child.wait(timeout=5)
+                            child_killed = True
+                        sys.exit(1)
+                    emit({"id": rid, "result": {"code": 1, "message": "Reload rejected: syntax error in counter_lib.dart"}})
+                    continue
                 if mode == "reload_rpc_fail":
                     emit({"id": rid, "result": {"code": 1, "message": "reload blocked on purpose"}})
                     continue
@@ -449,6 +475,10 @@ void main() {
         'arb reload: l10n edit visible',
         'debugger: breakpoint bound to line',
         'hot restart: state reset',
+        'syntax error: reload fails with build error',
+        'syntax error: session stays alive',
+        'syntax error: recovery reload rpc',
+        'syntax error: recovery ui responsive',
         'shutdown: clean exit',
         'shutdown: no orphan child processes',
       ]),
@@ -503,6 +533,18 @@ void main() {
           scriptUri: 'file:///workspace/lib/main.dart',
           bpResolved: true,
           expectedFail: 'no orphan child processes',
+        ),
+        (
+          mode: 'syntax_error_passes',
+          scriptUri: 'file:///workspace/lib/main.dart',
+          bpResolved: true,
+          expectedFail: 'reload fails with build error',
+        ),
+        (
+          mode: 'syntax_error_kills_session',
+          scriptUri: 'file:///workspace/lib/main.dart',
+          bpResolved: true,
+          expectedFail: 'session stays alive',
         ),
       ]) {
     test(
@@ -559,4 +601,213 @@ void main() {
       },
     );
   }
+
+  test('AgentE2eOptions.parse adds sim_arm64 and boot flag for --device=ios-simulator', () {
+    final iosOpts = AgentE2eOptions.parse(
+      <String>[
+        '--cwd=e2e/stock_dev_loop',
+        '--device=ios-simulator',
+        '--target=//:app_ios',
+        '--flutter-dev=tools/fd',
+        '--flutter=sdk/bin/flutter',
+        '--ios-simulator-boot=tools/boot.sh',
+      ],
+      environment: const <String, String>{},
+      currentDirectory: '/repo/rf',
+    );
+    expect(iosOpts.bootIosSimulator, isTrue);
+    expect(iosOpts.iosSimulatorBoot, '/repo/rf/tools/boot.sh');
+    expect(iosOpts.command, <String>[
+      '/repo/rf/tools/fd',
+      'run',
+      '--machine',
+      '--bazel-target=//:app_ios',
+      '--bazel-flutter=/repo/rf/sdk/bin/flutter',
+      '--bazel-arg=--ios_multi_cpus=sim_arm64',
+      '-d',
+      'ios-simulator',
+    ]);
+
+    final explicitCpu = AgentE2eOptions.parse(
+      <String>[
+        '--device=ios-simulator',
+        '--target=//:app_ios',
+        '--',
+        '--bazel-arg=--ios_multi_cpus=x86_64',
+      ],
+      environment: const <String, String>{},
+      currentDirectory: '/repo/rf',
+    );
+    expect(explicitCpu.bootIosSimulator, isTrue);
+    expect(explicitCpu.command, <String>[
+      'flutter_dev',
+      'run',
+      '--machine',
+      '--bazel-target=//:app_ios',
+      '-d',
+      'ios-simulator',
+      '--bazel-arg=--ios_multi_cpus=x86_64',
+    ]);
+  });
+
+  test(
+    'runAgentE2e boots iOS simulator via helper and rewrites device UDID',
+    () async {
+      final ws = '${tmp.path}/repo/rules_flutter/e2e/stock_dev_loop';
+      _populateStockFixture(ws);
+      final String fakeTool = _writeFakeFlutterDev(
+        '${tmp.path}/fake_flutter_dev.py',
+      );
+      final bootScript = '${tmp.path}/fake_ios_boot.sh';
+      _write(
+        bootScript,
+        '#!/bin/sh\necho "booting fake sim"\necho "booted SIM-UDID-42"\n',
+        executable: true,
+      );
+      final argsOut = '${tmp.path}/recorded_args.txt';
+      final ({HttpServer server, String wsUri}) vm = await _startFakeVmService(
+        scriptUri: 'file:///workspace/lib/main.dart',
+        resolved: true,
+      );
+      addTearDown(() => vm.server.close(force: true));
+
+      final err = StringBuffer();
+      final AgentE2eReport report = await runAgentE2e(
+        AgentE2eOptions.parse(
+          <String>[
+            '--cwd=$ws',
+            '--device=ios-simulator',
+            '--target=//:app_ios',
+            '--flutter-dev=$fakeTool',
+            '--ios-simulator-boot=$bootScript',
+            '--bazel=true',
+            '--poll-timeout=5',
+            '--rpc-timeout=5',
+            '--start-timeout=10',
+          ],
+          environment: const <String, String>{},
+          currentDirectory: tmp.path,
+        ),
+        environment: <String, String>{
+          ...Platform.environment,
+          'FAKE_VM_WS_URI': vm.wsUri,
+          'FAKE_ARGS_OUT': argsOut,
+        },
+        out: StringBuffer(),
+        err: err,
+      );
+
+      expect(report.failed, isFalse, reason: err.toString());
+      expect(
+        report.checks.map(
+          (Map<String, Object?> c) => '${c['phase']}: ${c['command']}',
+        ),
+        contains('launch: boot iOS simulator'),
+      );
+      final List<String> recorded = File(argsOut).readAsLinesSync();
+      expect(recorded, contains('--bazel-arg=--ios_multi_cpus=sim_arm64'));
+      expect(recorded, contains('SIM-UDID-42'));
+      expect(recorded, isNot(contains('ios-simulator')));
+    },
+  );
+
+  test(
+    'runAgentE2e rewrites --device-id=ios-simulator in legacy -- mode',
+    () async {
+      final ws = '${tmp.path}/repo/rules_flutter/e2e/stock_dev_loop';
+      _populateStockFixture(ws);
+      final String fakeTool = _writeFakeFlutterDev(
+        '${tmp.path}/fake_flutter_dev.py',
+      );
+      final bootScript = '${tmp.path}/fake_ios_boot.sh';
+      _write(
+        bootScript,
+        '#!/bin/sh\necho "booted SIM-UDID-99"\n',
+        executable: true,
+      );
+      final argsOut = '${tmp.path}/recorded_legacy_args.txt';
+      final ({HttpServer server, String wsUri}) vm = await _startFakeVmService(
+        scriptUri: 'file:///workspace/lib/main.dart',
+        resolved: true,
+      );
+      addTearDown(() => vm.server.close(force: true));
+
+      final err = StringBuffer();
+      final AgentE2eReport report = await runAgentE2e(
+        AgentE2eOptions.parse(
+          <String>[
+            '--cwd=$ws',
+            '--boot-ios-simulator',
+            '--ios-simulator-boot=$bootScript',
+            '--bazel=true',
+            '--poll-timeout=5',
+            '--rpc-timeout=5',
+            '--start-timeout=10',
+            '--',
+            fakeTool,
+            'run',
+            '--machine',
+            '--device-id=ios-simulator',
+          ],
+          environment: const <String, String>{},
+          currentDirectory: tmp.path,
+        ),
+        environment: <String, String>{
+          ...Platform.environment,
+          'FAKE_VM_WS_URI': vm.wsUri,
+          'FAKE_ARGS_OUT': argsOut,
+        },
+        out: StringBuffer(),
+        err: err,
+      );
+
+      expect(report.failed, isFalse, reason: err.toString());
+      final List<String> recorded = File(argsOut).readAsLinesSync();
+      expect(recorded, contains('--device-id=SIM-UDID-99'));
+      expect(recorded, isNot(contains('--device-id=ios-simulator')));
+    },
+  );
+
+  test('runAgentE2e fails cleanly when iOS simulator boot fails', () async {
+    final ws = '${tmp.path}/repo/rules_flutter/e2e/stock_dev_loop';
+    _populateStockFixture(ws);
+    final String fakeTool = _writeFakeFlutterDev(
+      '${tmp.path}/fake_flutter_dev.py',
+    );
+    final bootScript = '${tmp.path}/fail_ios_boot.sh';
+    _write(
+      bootScript,
+      '#!/bin/sh\necho "no available iOS runtime" >&2\nexit 1\n',
+      executable: true,
+    );
+
+    final AgentE2eReport report = await runAgentE2e(
+      AgentE2eOptions.parse(
+        <String>[
+          '--cwd=$ws',
+          '--device=ios-simulator',
+          '--target=//:app_ios',
+          '--flutter-dev=$fakeTool',
+          '--ios-simulator-boot=$bootScript',
+          '--bazel=true',
+          '--poll-timeout=2',
+          '--rpc-timeout=2',
+          '--start-timeout=5',
+        ],
+        environment: const <String, String>{},
+        currentDirectory: tmp.path,
+      ),
+      environment: Platform.environment,
+      out: StringBuffer(),
+      err: StringBuffer(),
+    );
+
+    expect(report.failed, isTrue);
+    expect(
+      report.checks
+          .where((Map<String, Object?> c) => c['ok'] != true)
+          .map((c) => '${c['phase']}: ${c['command']}'),
+      contains('launch: boot iOS simulator'),
+    );
+  });
 }

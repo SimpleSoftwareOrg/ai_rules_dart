@@ -20,6 +20,7 @@ _SRCS = glob(["lib/**/*.dart"]) + [":repo_name"]
 _DEPS = [
     "//flutter/private/tools:kernel_seed",
     "//flutter/private/tools:stock_flutter",
+    "@rules_dart//dart/runfiles",
     "@tool_deps//:path",
     "@tool_deps//:yaml",
 ]
@@ -55,6 +56,7 @@ dart_binary(
     name = "agent_e2e",
     package_name = "flutter_dev",
     compile_mode = "exe",
+    data = ["//flutter/private/tools:ios_simulator_boot.dart"],
     main = "tool/agent_e2e.dart",
     deps = [":lib"],
 )

@@ -172,7 +172,7 @@ pinned by `flutter_version` in `MODULE.bazel`).
 
 ## Platforms
 
-Linux desktop (`-d linux`) and Android emulator (`-d emulator-5554`, x86_64) are **tested every night** by the `e2e-hot-reload-linux` and `e2e-hot-reload-android` jobs in [`.github/workflows/flutter-full.yaml`](../../../.github/workflows/flutter-full.yaml), which run `agent_e2e` against `e2e/stock_dev_loop` (across both the default and newest listed Flutter lines on Linux desktop, plus a red case verifying broken reload fails). Also tested manually on an iOS simulator (`flutter_ios_app`, debug). macOS (`.app`, or the `.zip` `rules_apple` writes) is wired the same way and untested; so are iOS devices, and iOS profile and release builds.
+Linux desktop (`-d linux`), Android emulator (`-d emulator-5554`, x86_64), and iOS simulator (`--device=ios-simulator`, `flutter_ios_app`, debug) are wired into the nightly jobs `e2e-hot-reload-linux`, `e2e-hot-reload-android`, and `e2e-hot-reload-ios` in [`.github/workflows/flutter-full.yaml`](../../../.github/workflows/flutter-full.yaml), which run `agent_e2e` against `e2e/stock_dev_loop`. Linux desktop and Android emulator run every night (across both the default and newest listed Flutter lines on Linux desktop, plus a red case verifying broken reload fails); the iOS simulator nightly leg is wired and awaits macOS CI verification (previously tested manually on an iOS simulator). macOS (`.app`, or the `.zip` `rules_apple` writes) is wired the same way and untested; so are iOS devices, and iOS profile and release builds.
 
 **The iOS app it hands over.** For an iOS app (`.ipa`, or the `.app` of tree outputs) the tool gives the
 stock tool a copy in `.dart_tool/flutter_dev/ios_app/<process id>/` whose file dates follow the content, not the
@@ -193,8 +193,10 @@ is a Dart-only plugin the app depends on; its README (`flutter/debug_agent/READM
 command. `agent_e2e` (`tool/agent_e2e.dart`) runs the shared end-to-end dev-loop verification against
 `e2e/stock_dev_loop` inside a temporary workspace copy (so sources stay clean): first frame,
 all `ext.rules_flutter.*` commands, Dart edit + hot reload preserving widget state, `.arb` edit +
-hot reload visibility, VM service breakpoint binding, hot restart resetting state, and clean exit
-with zero orphan child processes:
+hot reload visibility, VM service breakpoint binding, hot restart resetting state, Dart syntax error
+injection + recovery reload, and clean exit with zero orphan child processes (passing
+`--device=ios-simulator` also boots an iOS simulator via `ios_simulator_boot.dart` and sets
+`--bazel-arg=--ios_multi_cpus=sim_arm64`):
 
 ```sh
 cd e2e/stock_dev_loop
