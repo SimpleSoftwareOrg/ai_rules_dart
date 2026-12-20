@@ -3862,27 +3862,37 @@ typedef _Prepared = ({
   AnalysisBaseline? baseline,
 });
 
+/// Whether [path] is a non-empty POSIX path with no `.` or `..` segment and no
+/// empty segment except a leading `/` (so `p.normalize` leaves it unchanged,
+/// other than `"/"` which takes the slow path).
+bool _plainPosixPath(String path) {
+  final int n = path.length;
+  if (n == 0) return false;
+  var start = 0;
+  for (var i = 0; i <= n; i++) {
+    if (i < n && path.codeUnitAt(i) != 0x2F) continue;
+    final int len = i - start;
+    if (len == 0) {
+      if (start != 0) return false;
+    } else if (path.codeUnitAt(start) == 0x2E &&
+        (len == 1 || (len == 2 && path.codeUnitAt(start + 1) == 0x2E))) {
+      return false;
+    }
+    start = i + 1;
+  }
+  return true;
+}
+
 /// `p.normalize(p.absolute(path))` with [cwd] as `p.current`, without the
 /// cost of either for what Bazel sends: a relative path of plain segments.
 /// A worker turns every input path of every request into one, and a
 /// 20,000-file package has 20,000 of them.
 String absoluteInputPath(String path, String cwd) {
-  if (p.style != p.Style.posix ||
-      path.isEmpty ||
-      path.startsWith('./') ||
-      path.startsWith('../') ||
-      path == '.' ||
-      path == '..' ||
-      path.endsWith('/') ||
-      path.endsWith('/.') ||
-      path.endsWith('/..') ||
-      path.contains('//') ||
-      path.contains('/./') ||
-      path.contains('/../')) {
+  if (p.style != p.Style.posix || !_plainPosixPath(path)) {
     final ctx = p.Context(current: cwd);
     return ctx.normalize(ctx.absolute(path));
   }
-  if (path.startsWith('/')) return path;
+  if (path.codeUnitAt(0) == 0x2F) return path;
   return cwd == '/' ? '/$path' : '$cwd/$path';
 }
 
