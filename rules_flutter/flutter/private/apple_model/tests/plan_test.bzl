@@ -4,6 +4,7 @@ load("@bazel_skylib//lib:partial.bzl", "partial")
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("//flutter/private/apple_model:extension.bzl", "plan_pin", "stale_plugins")
 load("//flutter/private/apple_model:hub.bzl", "apple_model_app_settings")
+load("//flutter/private/apple_model:store.bzl", "APPLE_MODEL_SCRIPTS_DOC_URL")
 load(":v1_0_apple_model.bzl", "V1_0_APPLE_MODEL_JSON")
 
 visibility(["//flutter/private/apple_model/..."])
@@ -185,7 +186,7 @@ def _sdk_plugin_test_impl(ctx):
     model["pods"]["integration_test"]["source"] = {"path": "flutter:packages/integration_test/ios"}
     model["pods"]["integration_test"]["features"] = model["pods"]["integration_test"]["features"] | {"prepare_command": "touch x"}
     plan = plan_pin("pin", "//:apple_model.json", model)
-    asserts.equals(env, "//:apple_model.json: the pod integration_test of the plugin integration_test, a plugin of the Flutter SDK, has a prepare_command. These rules build it from the SDK's own files and do not run a script in them; build the app with stock tooling.", plan.unusable)
+    asserts.equals(env, "//:apple_model.json: the pod integration_test of the plugin integration_test, a plugin of the Flutter SDK, has a prepare_command. These rules build it from the SDK's own files and do not run a script in them; see %s, or build the app with stock tooling." % APPLE_MODEL_SCRIPTS_DOC_URL, plan.unusable)
     return unittest.end(env)
 
 _sdk_plugin_test = unittest.make(_sdk_plugin_test_impl)

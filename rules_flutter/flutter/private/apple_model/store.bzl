@@ -9,6 +9,8 @@ package (`path_pod.bzl`), so that an edit of one of its headers is seen. Both ta
 
 visibility(["//flutter/private/apple_model/..."])
 
+APPLE_MODEL_SCRIPTS_DOC_URL = "https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_flutter/docs/ios-pods-from-model.md#pods-with-scripts"
+
 # The Info.plist CocoaPods generates for a pod's framework and for each of its resource bundles
 # (Target Support Files/<pod>/<pod>-Info.plist, ResourceBundle-<bundle>-<pod>-Info.plist): a fixed
 # text with the pod's version in it. rules_apple adds the identifier, the name and the executable;
