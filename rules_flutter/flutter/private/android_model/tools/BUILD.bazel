@@ -24,6 +24,7 @@ exports_files([
     "PinCheck.java",
     "PinVersion.java",
     "Release.java",
+    "ReleaseInstall.java",
     "Resources.java",
     "Sign.java",
     "ToolArgs.java",

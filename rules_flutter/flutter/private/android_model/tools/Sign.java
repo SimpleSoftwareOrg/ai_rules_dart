@@ -17,40 +17,20 @@
 package rules_flutter.android;
 
 import com.android.apksig.ApkSigner;
-import java.io.File;
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.security.KeyStore;
-import java.security.PrivateKey;
-import java.security.cert.Certificate;
-import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Properties;
 
 public final class Sign {
   private static void die(String message) {
     System.err.println("sign: " + message);
     System.exit(1);
-  }
-
-  private static Path resolveRunfile(String rlocation) {
-    Path direct = Paths.get(rlocation);
-    if (Files.isRegularFile(direct)) return direct;
-    for (String envVar : List.of("RUNFILES_DIR", "TEST_SRCDIR")) {
-      String root = System.getenv(envVar);
-      if (root != null && !root.isEmpty()) {
-        Path candidate = Paths.get(root, "_main", rlocation);
-        if (Files.isRegularFile(candidate)) return candidate;
-      }
-    }
-    return null;
   }
 
   public static void main(String[] args) throws Exception {
@@ -69,7 +49,7 @@ public final class Sign {
     List<String> all = new ArrayList<>();
     String fixedFile = System.getProperty("rules_flutter.sign_file");
     if (fixedFile != null && !fixedFile.isEmpty()) {
-      Path argsPath = resolveRunfile(fixedFile);
+      Path argsPath = Install.resolveRunfile(fixedFile, System.getenv());
       if (argsPath == null) die("missing sign args file `" + fixedFile + "` in runfiles");
       for (String line : Files.readAllLines(argsPath, StandardCharsets.UTF_8)) {
         if (!line.isEmpty()) all.add(line);
@@ -104,50 +84,12 @@ public final class Sign {
     Path appDir = Paths.get(ws).resolve(app).normalize();
 
     // The key: the environment first (CI), then key.properties.
-    String storeFile = System.getenv("ANDROID_KEYSTORE_FILE");
-    String storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD");
-    String keyAlias = System.getenv("ANDROID_KEY_ALIAS");
-    String keyPassword = System.getenv("ANDROID_KEY_PASSWORD");
-    Path storeBase = cwd;
-    String source = "the environment";
-    if (storeFile == null) {
-      Path file = keyProperties != null ? cwd.resolve(keyProperties) : appDir.resolve("android").resolve("key.properties");
-      if (!Files.isRegularFile(file)) {
-        die("no key to sign the `" + config + "` signing configuration's build with. Set ANDROID_KEYSTORE_FILE, ANDROID_KEYSTORE_PASSWORD, "
-            + "ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD, or write " + appDir.resolve("android").resolve("key.properties")
-            + " (storeFile, storePassword, keyAlias, keyPassword; keep it out of version control), or name such a file with --key-properties.");
-      }
-      Properties p = new Properties();
-      try (InputStream in = Files.newInputStream(file)) {
-        p.load(in);
-      }
-      storeFile = p.getProperty("storeFile");
-      storePassword = p.getProperty("storePassword");
-      keyAlias = p.getProperty("keyAlias");
-      keyPassword = p.getProperty("keyPassword");
-      // As the app's Gradle file reads it: `file(...)` in android/app.
-      storeBase = keyProperties != null ? file.toAbsolutePath().getParent() : appDir.resolve("android").resolve("app");
-      source = file.toString();
-    }
-    if (storeFile == null || storePassword == null || keyAlias == null) {
-      die(source + " does not give the key store, its password and the key alias (storeFile, storePassword, keyAlias; "
-          + "ANDROID_KEYSTORE_FILE, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS)");
-    }
-    if (keyPassword == null) keyPassword = storePassword;
-    Path store = storeBase.resolve(storeFile).normalize();
-    if (!Files.isRegularFile(store)) die("the key store " + store + " (from " + source + ") does not exist");
-
     ApkSigner.SignerConfig signer = null;
     try {
-      KeyStore ks = KeyStore.getInstance(store.toFile(), storePassword.toCharArray());
-      PrivateKey pk = (PrivateKey) ks.getKey(keyAlias, keyPassword.toCharArray());
-      if (pk == null) die("the key store " + store + " has no key `" + keyAlias + "`");
-      List<X509Certificate> certs = new ArrayList<>();
-      for (Certificate c : ks.getCertificateChain(keyAlias)) certs.add((X509Certificate) c);
-      signer = new ApkSigner.SignerConfig.Builder(keyAlias.toUpperCase(Locale.ROOT), pk, certs).build();
-    } catch (java.io.IOException | java.security.GeneralSecurityException e) {
-      // The cause can quote what was typed; say only what failed.
-      die("cannot open the key store " + store + " or its key `" + keyAlias + "` with the passwords from " + source);
+      Install.SigningKey key = Install.resolveKey(cwd, appDir, System.getenv(), keyProperties, config, false);
+      signer = new ApkSigner.SignerConfig.Builder(key.keyAlias.toUpperCase(Locale.ROOT), key.privateKey, key.certificates).build();
+    } catch (Install.Fail f) {
+      die(f.getMessage());
     }
 
     Path outputs = appDir.resolve("build").resolve("app").resolve("outputs");

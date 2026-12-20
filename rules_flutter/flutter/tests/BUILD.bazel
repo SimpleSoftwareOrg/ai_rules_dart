@@ -21,6 +21,7 @@ load(":android_model_git_test.bzl", "android_model_git_test_suite")
 load(":android_model_names_test.bzl", "android_model_names_test_suite")
 load(":android_packaging_settings_test.bzl", "android_packaging_settings_test_suite")
 load(":android_page_size_test.bzl", "android_page_size_test_suite")
+load(":android_release_install_test.bzl", "android_release_install_test_suite")
 load(":android_seed_apk_test.bzl", "android_seed_apk_test_suite")
 load(":android_signing_test.bzl", "android_signing_test_suite")
 load(":android_tool_jdk_test.bzl", "android_tool_jdk_test_suite")
@@ -265,6 +266,8 @@ java_binary(
 android_worker_test_suite(name = "android_worker_test")
 
 android_crashlytics_upload_test_suite(name = "android_crashlytics_upload_test")
+
+android_release_install_test_suite(name = "android_release_install_test")
 
 sdk_lines_test_suite(name = "sdk_lines_test")
 
