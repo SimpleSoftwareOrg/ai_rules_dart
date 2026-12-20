@@ -25,6 +25,7 @@ load("@rules_cc//cc:objc_library.bzl", "objc_library")
 load("@rules_swift//swift:swift.bzl", "swift_library")
 load("//flutter:providers.bzl", _FlutterApplePluginInfo = "FlutterApplePluginInfo")
 load(":apple_backend.bzl", "apple_backend_error", "apple_backend_message")
+load(":constants.bzl", "ios_engine_xcframework")
 load(":flutter_apple_framework_modulemap.bzl", "apple_framework_modulemap_import")
 load(
     ":flutter_apple_plugin_defines.bzl",
@@ -94,7 +95,7 @@ def _apple_plugin_engine_imports(platform, engine):
     """The Flutter framework import labels for an Apple plugin platform."""
     if platform == "macos":
         return [engine] if engine else [Label("@flutter_macos_engine//:engine_library")]
-    return [engine] if engine else [Label("@flutter_ios_engine//:Flutter_xcframework")]
+    return [engine] if engine else ios_engine_xcframework()
 
 def _emit_apple_engine_framework(name, platform, imports, visibility):
     """Emit the engine import `name` + "_raw" and its module-map wrapper `name`."""

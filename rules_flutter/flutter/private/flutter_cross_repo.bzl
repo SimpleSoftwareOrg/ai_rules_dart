@@ -49,22 +49,25 @@ def generate_cross_repo_build(
 
     exe_suffix = ".exe" if host_platform.startswith("windows") else ""
     if has_aot:
+        # A debug build runs no gen_snapshot. One of another repository is an engine archive to
+        # fetch (iOS); one of this repository is here already (Android).
+        toolchain_arms = []
+        aot_arms = ['"@rules_flutter//flutter/private:dbg": None']
+        if gen_snapshot_label:
+            toolchain_arms.append('"@rules_flutter//flutter/private:dbg": None')
         if profile_gen_snapshot_label:
-            toolchain_gen_snapshot_attr = """    gen_snapshot = select({{
-        "@rules_flutter//flutter/private:profile": "{profile}",
-        "//conditions:default": "{default}",
-    }}),\n""".format(profile = profile_gen_snapshot_label, default = actual_gen_snapshot_label)
-            gen_snapshot_attr = """select({{
-        "@rules_flutter//flutter/private:dbg": None,
-        "@rules_flutter//flutter/private:profile": "{profile}",
-        "//conditions:default": "{default}",
-    }})""".format(profile = profile_gen_snapshot_label, default = actual_gen_snapshot_label)
-        else:
+            profile_arm = '"@rules_flutter//flutter/private:profile": "{}"'.format(profile_gen_snapshot_label)
+            toolchain_arms.append(profile_arm)
+            aot_arms.append(profile_arm)
+        default_arm = '"//conditions:default": "{}"'.format(actual_gen_snapshot_label)
+        toolchain_arms.append(default_arm)
+        aot_arms.append(default_arm)
+
+        if len(toolchain_arms) == 1:
             toolchain_gen_snapshot_attr = '    gen_snapshot = "{default}",\n'.format(default = actual_gen_snapshot_label)
-            gen_snapshot_attr = """select({{
-        "@rules_flutter//flutter/private:dbg": None,
-        "//conditions:default": "{default}",
-    }})""".format(default = actual_gen_snapshot_label)
+        else:
+            toolchain_gen_snapshot_attr = "    gen_snapshot = select({\n        " + ",\n        ".join(toolchain_arms) + ",\n    }),\n"
+        gen_snapshot_attr = "select({\n        " + ",\n        ".join(aot_arms) + ",\n    })"
 
         load_block = """load(
     "@rules_flutter//flutter:toolchain.bzl",

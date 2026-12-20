@@ -56,27 +56,59 @@ def _engine_inputs_test_impl(ctx):
         any([p.endswith(ctx.attr.modulemap_suffix) for p in engine]),
         "`@import Flutter;` needs %s among the compile inputs: %s" % (ctx.attr.modulemap_suffix, engine),
     )
+    if ctx.attr.expected_repo_substr:
+        asserts.true(
+            env,
+            any([ctx.attr.expected_repo_substr in p for p in engine]),
+            "expected %r in engine paths %s" % (ctx.attr.expected_repo_substr, engine),
+        )
+    if ctx.attr.forbidden_repo_substr:
+        asserts.false(
+            env,
+            any([ctx.attr.forbidden_repo_substr in p for p in engine]),
+            "unexpected %r in engine paths %s" % (ctx.attr.forbidden_repo_substr, engine),
+        )
     return analysistest.end(env)
 
 def _engine_inputs_attrs():
     return {
         "engine_marker": attr.string(mandatory = True),
+        "expected_repo_substr": attr.string(),
+        "forbidden_repo_substr": attr.string(),
         "modulemap_suffix": attr.string(mandatory = True),
         "sliced": attr.bool(default = False),
     }
 
-def _config(platform):
-    return {
+def _config(platform, compilation_mode = None, profile = False):
+    cfg = {
         "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:macos_arm64"))],
         "//command_line_option:platforms": str(Label("//flutter/platforms:%s_arm64" % platform)),
         "//command_line_option:xcode_version_config": str(Label("//flutter/tests:ios_test_fake_xcode_config")),
-        str(Label("//flutter:profile")): False,
+        str(Label("//flutter:profile")): profile,
     }
+    if compilation_mode:
+        cfg["//command_line_option:compilation_mode"] = compilation_mode
+    return cfg
 
 _ios_engine_inputs_test = analysistest.make(
     _engine_inputs_test_impl,
     attrs = _engine_inputs_attrs(),
     config_settings = _config("ios"),
+)
+_ios_dbg_engine_inputs_test = analysistest.make(
+    _engine_inputs_test_impl,
+    attrs = _engine_inputs_attrs(),
+    config_settings = _config("ios", compilation_mode = "dbg"),
+)
+_ios_profile_engine_inputs_test = analysistest.make(
+    _engine_inputs_test_impl,
+    attrs = _engine_inputs_attrs(),
+    config_settings = _config("ios", compilation_mode = "opt", profile = True),
+)
+_ios_opt_engine_inputs_test = analysistest.make(
+    _engine_inputs_test_impl,
+    attrs = _engine_inputs_attrs(),
+    config_settings = _config("ios", compilation_mode = "opt"),
 )
 _macos_engine_inputs_test = analysistest.make(
     _engine_inputs_test_impl,
@@ -127,6 +159,22 @@ def apple_shared_engine_test_suite(name):
             sliced = True,
         )
         tests.append(":%s_ios_%s_engine_inputs" % (name, kind))
+        for mode, rule, want, forbid in (
+            ("dbg", _ios_dbg_engine_inputs_test, "flutter_ios_engine_debug", "flutter_ios_engine_release"),
+            ("profile", _ios_profile_engine_inputs_test, "flutter_ios_engine_profile", "flutter_ios_engine_release"),
+            ("opt", _ios_opt_engine_inputs_test, "flutter_ios_engine_release", "flutter_ios_engine_debug"),
+        ):
+            t = "%s_ios_%s_%s_engine_inputs" % (name, kind, mode)
+            rule(
+                name = t,
+                target_under_test = ":" + target % name,
+                engine_marker = "Flutter.xcframework/",
+                expected_repo_substr = want,
+                forbidden_repo_substr = forbid,
+                modulemap_suffix = "Flutter.framework/Modules/module.modulemap",
+                sliced = True,
+            )
+            tests.append(":" + t)
     _macos_engine_inputs_test(
         name = name + "_macos_objc_engine_inputs",
         target_under_test = ":_%s_macos_a__objc" % name,

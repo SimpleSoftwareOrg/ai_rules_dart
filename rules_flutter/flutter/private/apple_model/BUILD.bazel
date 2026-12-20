@@ -28,6 +28,8 @@ bzl_library(
     visibility = ["//flutter:__subpackages__"],
     deps = [
         ":flags",
+        "//flutter/private:constants",
+        "//flutter/private:ios_app",
         "@rules_apple//apple",
         "@rules_cc//cc:core_rules",
         "@rules_swift//swift",
