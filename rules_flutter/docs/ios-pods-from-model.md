@@ -201,20 +201,26 @@ a tag `rdf-differs=...` marks a flag known to differ from Xcode's without stoppi
 
 ## Pods with scripts
 
-Pods whose podspecs declare `script_phases` (for example `cargokit` / `cargo` build scripts in
-plugins such as `super_native_extensions` or `rive_native`), or workspace `path:` and Flutter SDK
+Pods whose podspecs declare `script_phases` (for example, build scripts such as `cargokit` / `cargo`,
+or plugins such as `super_native_extensions` or `rive_native`), or workspace `path:` and Flutter SDK
 pods whose podspecs declare `prepare_command`, are refused by `apple_model` because Bazel builds do
-not run CocoaPods shell scripts during analysis or compilation. Refused pods carry the
-`rdf-unsupported` tag and name the pod in the build error.
+not run CocoaPods shell scripts during analysis or compilation. Pod-target refusals
+(`script_phases` and workspace `path:` `prepare_command`) carry the `rdf-unsupported` tag; all
+refusals name the pod in the build error (a Flutter SDK `prepare_command` fails at extension load
+instead).
 
 Three ways to build such a plugin instead:
 
 - **Use a plugin overlay (`flutter.plugin_overlays`).** Replace the package's generated BUILD file
-  with a template in your own overlay root (or use a bundled one in `ext/`, such as
-  `ext/objective_c/9/` or `ext/flutter_inappwebview_ios/1/`) and declare its native library or
-  XCFramework via `flutter_apple_plugin_library`, `flutter_apple_xcframework_import`, or
-  `flutter_plugin(native_deps = [...])` / `dart_code_asset` (paired with `exclude_plugins` or
-  `runner_provided_plugins` on `flutter_ios_app` when needed). See
+  with a template in your own overlay root and declare its native library or XCFramework via
+  `flutter_plugin(native_deps = [...])` / `dart_code_asset`, or (when building without
+  `apple_model`, or linking through `runner_deps` / `additional_deps`)
+  `flutter_apple_plugin_library` / `flutter_apple_xcframework_import` paired with `exclude_plugins`
+  or `runner_provided_plugins` on `flutter_ios_app`. (In `apple_model` mode, a plugin package's
+  `apple_libs`, `ios_libs`, and `apple_privacy_files` are suppressed, and a refused pod in
+  `apple_model.json` stays refused until removed from the Podfile and re-pinned. For bundled
+  overlay examples addressing other limits, see `ext/` such as `ext/objective_c/9/` or
+  `ext/flutter_inappwebview_ios/1/`.) See
   [Plugin overlays](plugin-support.md#plugin-overlays) and
   [Plugin overlays in the README](../README.md#plugin-overlays).
 - **Build a Rust library with Bazel (`rules_rust`).** When a pod's script runs `cargokit` / `cargo`
@@ -227,8 +233,8 @@ Three ways to build such a plugin instead:
 - **Use the package's Dart build hook (`hook/build.dart`).** When a package ships a Dart Native
   Assets `hook/build.dart` instead of (or migrating away from) a CocoaPods script phase,
   `rules_flutter` runs the hook through the Dart SDK's `hooks_runner` on macOS and the iOS
-  simulator and wraps its libraries into frameworks for `flutter_ios_app`. See
-  [Packages with build hooks](../README.md#packages-with-build-hooks),
+  simulator (not yet on iOS devices) and wraps its libraries into frameworks for `flutter_ios_app`.
+  See [Packages with build hooks](../README.md#packages-with-build-hooks),
   [Build hook data and network access](plugin-support.md#build-hook-data-and-network-access-hook_data-hook_network),
   and [issue #429](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/429).
 
