@@ -271,6 +271,37 @@ def planted_problems():
         if got.full or got.runs:
             problems.append(f"planted: docs-only ({wf}): expected nothing, got full={got.full}, runs={got.runs}")
 
+    # Documentation files with real readers start only the jobs that run those tests.
+    doc_cases = [
+        ("README.md", [], []),
+        ("docs/public-api.md", [], []),
+        ("docs/snippet_check.py", ["snippet-tests"], ["snippet-tests"]),
+        ("rules_dart/README.md", ["snippet-tests"], []),
+        ("rules_dart/docs/ARCHITECTURE.md", [], []),
+        ("rules_dart/docs/troubleshooting.md", ["test", "test-windows"], []),
+        ("rules_dart/docs/api/defs.md", ["test", "test-windows"], []),
+        ("rules_dart/docs/api.txt", ["test", "test-windows"], []),
+        ("rules_flutter/README.md", [], ["snippet-tests", "unit-tests"]),
+        ("rules_flutter/docs/migrate-ios.md", [], []),
+        ("rules_flutter/docs/migrating.md", [], ["snippet-tests"]),
+        ("rules_flutter/docs/side-by-side.md", [], ["snippet-tests"]),
+        ("rules_flutter/docs/troubleshooting.md", [], ["unit-tests"]),
+        ("rules_flutter/docs/api/defs.md", [], ["unit-tests"]),
+        ("rules_flutter/docs/api.txt", [], ["unit-tests"]),
+    ]
+    for path, want_dart, want_flutter in doc_cases:
+        for wf, want in ((DART, want_dart), (FLUTTER, want_flutter)):
+            got = plan(wf, [path])
+            if got.full or got.runs != want:
+                problems.append(f"planted: {path} ({wf}): expected {want}, got full={got.full}, runs={got.runs}")
+
+    # PR 1367's combined three-file change starts only Flutter's unit-tests and snippet-tests.
+    pr1367 = ["rules_flutter/README.md", "rules_flutter/docs/migrate-ios.md", "rules_flutter/docs/migrating.md"]
+    for wf, want in ((DART, []), (FLUTTER, ["snippet-tests", "unit-tests"])):
+        got = plan(wf, pr1367)
+        if got.full or got.runs != want:
+            problems.append(f"planted: PR 1367 ({wf}): expected {want}, got full={got.full}, runs={got.runs}")
+
     # flutter_android_application.bzl runs e2e-linux-android and not e2e-linux-small in Flutter CI, nothing in Dart CI.
     android_path = ["rules_flutter/flutter/private/flutter_android_application.bzl"]
     got_f = plan(FLUTTER, android_path)
