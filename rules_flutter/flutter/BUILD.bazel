@@ -404,6 +404,7 @@ bzl_library(
     srcs = ["linux.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        "//flutter/private:desktop_symbols",
         "//flutter/private:flutter_integration_test",
         "//flutter/private:flutter_linux_application",
         "//flutter/private:flutter_linux_engine_rule",
@@ -494,6 +495,7 @@ bzl_library(
     srcs = ["windows.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        "//flutter/private:desktop_symbols",
         "//flutter/private:flutter_windows_application",
         "//flutter/private:flutter_windows_engine_rule",
         "//flutter/private:flutter_windows_plugin_library",
