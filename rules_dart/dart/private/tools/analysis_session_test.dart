@@ -1246,14 +1246,14 @@ void main() {
     },
   );
 
-  test('kept sessions clear _openedBundles after request', () async {
+  test('kept _AnalyzeSession clears _openedBundles after request', () async {
     final dep = Directory(p.join(tmp.path, 'opened_bundles_dep'))
       ..createSync(recursive: true);
     final String depSum = p.join(dep.path, 'dep.sum');
     await summarizeDep(dep, 'int answer() => 42;\n');
 
-    // 1. Kept `_AnalyzeSession`: with `unusedOut` set, `keep != null` skips
-    // `_unusedAnalyzeInputs` and must not leave `_openedBundles` pinned.
+    // With `unusedOut` set, `keep != null` skips `_unusedAnalyzeInputs` and
+    // must not leave `_openedBundles` pinned.
     final analyzeCache = AnalysisCache(
       maxBytes: 256 << 20,
       sessionMinFiles: 2,
@@ -1276,84 +1276,100 @@ void main() {
       ),
       isFalse,
     );
-
-    // 2. Kept `_SummarySession`: both with and without `--unused-inputs-out`,
-    // `_openedBundles` must be cleared before the request ends.
-    for (final withUnusedOut in [false, true]) {
-      final sumCache = AnalysisCache(
-        maxBytes: 256 << 20,
-        sessionMinFiles: 1,
-        storeMinInputs: 0,
-      );
-      addTearDown(sumCache.clear);
-      final label = withUnusedOut ? 'unused' : 'nounused';
-      final String dir = p.join(tmp.path, 'opened_bundles_sum_$label');
-      final String stage = p.join(dir, 'stage');
-      final String src = p.join(dir, 'in', 'lib', 'u.dart');
-      File(src)
-        ..parent.createSync(recursive: true)
-        ..writeAsStringSync(
-          "import 'package:dep/d.dart';\nint use() => answer();\n",
-        );
-      final args = <String>[
-        'summarize',
-        '--sdk',
-        _sdkDir.path,
-        '--stage-dir',
-        stage,
-        '--summary-root',
-        stage,
-        '--packages',
-        p.join(stage, 'u.package_config.json'),
-        '--out',
-        p.join(dir, 'u.sum'),
-        if (withUnusedOut) ...['--unused-inputs-out', p.join(dir, 'u.unused')],
-        '--sdk-summary',
-        sdkSummary.path,
-        '--source',
-        p.join(stage, 'lib', 'u.dart'),
-        '--stage-from',
-        src,
-        '--uri',
-        'package:user_$label/u.dart',
-        '--package-record',
-        'user_$label\t\t3.0',
-        '--own-root',
-        'user_$label\t$stage',
-        '--summary',
-        depSum,
-        '--package-record',
-        'dep\tlib\t3.0',
-      ];
-      final digests = <String, Uint8List>{
-        for (final String path in [sdkSummary.path, depSum, src])
-          p.normalize(path): Uint8List.fromList(
-            sha256.convert(File(path).readAsBytesSync()).bytes,
-          ),
-      };
-      final printed = StringBuffer();
-      final timing = WorkerTiming('t');
-      final int code = await runCachedRequest(
-        args,
-        outSink: printed,
-        errSink: printed,
-        resourceProvider: PhysicalResourceProvider.INSTANCE,
-        analysisCache: sumCache,
-        inputDigests: digests,
-        timing: timing,
-      );
-      expect(code, 0, reason: '$printed');
-      expect(timing.line(), contains('session=new'), reason: timing.line());
-      expect(sumCache.sessions!.length, 1);
-      expect(
-        sumCache.sessions!.sessionsForTesting.any(
-          sessionHasOpenedBundlesForTesting,
-        ),
-        isFalse,
-        reason: 'withUnusedOut=$withUnusedOut',
-      );
-    }
   });
+
+  test(
+    'kept _SummarySession clears _openedBundles after request',
+    () async {
+      final dep = Directory(p.join(tmp.path, 'opened_bundles_sum_dep'))
+        ..createSync(recursive: true);
+      final String depSum = p.join(dep.path, 'dep.sum');
+      await summarizeDep(dep, 'int answer() => 42;\n');
+
+      // Both with and without `--unused-inputs-out`, `_openedBundles` must be
+      // cleared before the request ends.
+      for (final withUnusedOut in [false, true]) {
+        final sumCache = AnalysisCache(
+          maxBytes: 256 << 20,
+          sessionMinFiles: 1,
+          storeMinInputs: 0,
+        );
+        addTearDown(sumCache.clear);
+        final label = withUnusedOut ? 'unused' : 'nounused';
+        final String dir = p.join(tmp.path, 'opened_bundles_sum_$label');
+        final String stage = p.join(dir, 'stage');
+        final String src = p.join(dir, 'in', 'lib', 'u.dart');
+        File(src)
+          ..parent.createSync(recursive: true)
+          ..writeAsStringSync(
+            "import 'package:dep/d.dart';\nint use() => answer();\n",
+          );
+        final args = <String>[
+          'summarize',
+          '--sdk',
+          _sdkDir.path,
+          '--stage-dir',
+          stage,
+          '--summary-root',
+          stage,
+          '--packages',
+          p.join(stage, 'u.package_config.json'),
+          '--out',
+          p.join(dir, 'u.sum'),
+          if (withUnusedOut) ...[
+            '--unused-inputs-out',
+            p.join(dir, 'u.unused'),
+          ],
+          '--sdk-summary',
+          sdkSummary.path,
+          '--source',
+          p.join(stage, 'lib', 'u.dart'),
+          '--stage-from',
+          src,
+          '--uri',
+          'package:user_$label/u.dart',
+          '--package-record',
+          'user_$label\t\t3.0',
+          '--own-root',
+          'user_$label\t$stage',
+          '--summary',
+          depSum,
+          '--package-record',
+          'dep\tlib\t3.0',
+        ];
+        final digests = <String, Uint8List>{
+          for (final String path in [sdkSummary.path, depSum, src])
+            p.normalize(path): Uint8List.fromList(
+              sha256.convert(File(path).readAsBytesSync()).bytes,
+            ),
+        };
+        final printed = StringBuffer();
+        final timing = WorkerTiming('t');
+        final int code = await runCachedRequest(
+          args,
+          outSink: printed,
+          errSink: printed,
+          resourceProvider: PhysicalResourceProvider.INSTANCE,
+          analysisCache: sumCache,
+          inputDigests: digests,
+          timing: timing,
+        );
+        expect(code, 0, reason: '$printed');
+        expect(timing.line(), contains('session=new'), reason: timing.line());
+        expect(sumCache.sessions!.length, 1);
+        expect(
+          sumCache.sessions!.sessionsForTesting.any(
+            sessionHasOpenedBundlesForTesting,
+          ),
+          isFalse,
+          reason: 'withUnusedOut=$withUnusedOut',
+        );
+      }
+    },
+    skip: Platform.isWindows
+        ? 'summary sessions are disabled on Windows'
+        : false,
+  );
 
   test('a request without input digests uses no session', () async {
     final AnalysisCache cache = newCache();
