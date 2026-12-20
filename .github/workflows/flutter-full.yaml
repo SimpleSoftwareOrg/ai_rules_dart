@@ -3403,6 +3403,8 @@ jobs:
             echo "ANDROID_NDK_HOME=$ndk"
           } >> "$GITHUB_ENV"
       - name: Boot iOS simulator and run hot-reload driver
+        # Larger start budget than the other hot-reload jobs: on the hosted Mac runner
+        # the cold Bazel build of the iOS app alone takes about 400-450 s inside this budget.
         run: |
           set -euo pipefail
           "$AGENT_E2E" \
@@ -3411,7 +3413,7 @@ jobs:
             --target=//:app_ios \
             --flutter-dev="$FLUTTER_DEV" \
             --flutter="$FLUTTER_BIN" \
-            --start-timeout=600 \
+            --start-timeout=1200 \
             --rpc-timeout=120 \
             --screenshot="$RUNNER_TEMP/ios-hot-reload.png"
       - uses: actions/upload-artifact@v7
