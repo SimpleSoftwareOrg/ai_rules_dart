@@ -28,3 +28,12 @@ commands:
     run: bazel build -c dbg --disk_cache= --spawn_strategy=sandboxed //:consumer_modular_kernel
     expect:
       exit_code: 0
+  - name: doctor exits 0 on the host
+    os: [linux]
+    run: bazel run @rules_flutter//tools/doctor
+    expect:
+      exit_code: 0
+      stdout_contains:
+        - "[ok] Bazel:"
+        - "[ok] Android SDK:"
+        - "[ok] Apple (Xcode):"
