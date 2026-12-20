@@ -1,0 +1,46 @@
+load("//flutter:ios.bzl", "flutter_ios_app")
+load("//flutter/tests:apple_bundling.bzl", "fake_application")
+load("//flutter/tests:apple_runner_sources_test.bzl", "runner_objc_support_action_test")
+
+exports_files(
+    [
+        "BUILD.bazel",
+        "ios/Runner/Bad.m",
+        "ios/Runner/BadOther.mm",
+    ],
+    visibility = [
+        "//flutter/tests:__pkg__",
+        "//flutter/tests/apple_runner_sources_fixture:__pkg__",
+    ],
+)
+
+fake_application(
+    name = "fake_app",
+    debug = False,
+    macho_aot = True,
+    tags = ["manual"],
+)
+
+flutter_ios_app(
+    name = "bad_app",
+    application = ":fake_app",
+    bundle_id = "com.example.runner.bad",
+    entitlements = False,
+    tags = ["manual"],
+)
+
+runner_objc_support_action_test(
+    name = "support_action_test",
+    expected_input_basenames = [
+        "Bad.m",
+        "BadOther.mm",
+    ],
+    expected_output_basename = "GeneratedPluginRegistrant.h",
+    target_under_test = ":__bad_app_runner_objc_support",
+)
+
+test_suite(
+    name = "all_tests",
+    tests = [":support_action_test"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

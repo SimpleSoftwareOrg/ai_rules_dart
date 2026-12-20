@@ -31,6 +31,7 @@ load(":app_entrypoint_test.bzl", "app_entrypoint_test_suite")
 load(":app_module_config_test.bzl", "app_module_config_test_suite")
 load(":apple_objc_deps_test.bzl", "apple_objc_deps_test_suite")
 load(":apple_private_headers_test.bzl", "apple_private_headers_test_suite")
+load(":apple_runner_sources_test.bzl", "apple_runner_sources_test_suite")
 load(":apple_shared_engine_test.bzl", "apple_shared_engine_test_suite")
 load(":apple_symbols_test.bzl", "apple_symbols_test_suite")
 load(":application_info_test.bzl", "application_info_test_suite")
@@ -311,6 +312,8 @@ ios_store_check_test_suite(name = "ios_store_check_test")
 ios_split_debug_assets_test_suite(name = "ios_split_debug_assets_test")
 
 ios_apple_plugin_test_suite(name = "ios_apple_plugin_test")
+
+apple_runner_sources_test_suite(name = "apple_runner_sources_test")
 
 ios_plugin_deps_test_suite(name = "ios_plugin_deps_test")
 
@@ -741,6 +744,9 @@ _FLUTTER_STARLARK_DATA = [
     "//flutter/tests/android_debug_abis_fixture:fixture.bzl",
     "//flutter/tests/apple_layering_fixture:BUILD.bazel",
     "//flutter/tests/apple_layering_fixture:test.bzl",
+    "//flutter/tests/apple_runner_sources_fixture:BUILD.bazel",
+    "//flutter/tests/apple_runner_sources_fixture/bad_swift_import:BUILD.bazel",
+    "//flutter/tests/apple_runner_sources_fixture/template_only:BUILD.bazel",
     "//flutter/tests/corpus:BUILD.bazel",
     "//flutter/tests/corpus:aspects.bzl",
     "//flutter/tests/corpus/flutter_test_stub:BUILD.bazel",

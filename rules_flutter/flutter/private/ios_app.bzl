@@ -14,6 +14,7 @@ load("@rules_apple//apple:resources.bzl", "apple_resource_group")
 load("@rules_swift//swift:swift.bzl", "swift_library")
 load("//flutter/private:apple_backend.bzl", "apple_backend_error", "apple_backend_message")
 load("//flutter/private:apple_bundle_version.bzl", "apple_app_version", "apple_info_plist_version")
+load("//flutter/private:apple_runner_sources.bzl", "discover_apple_runner_sources", "emit_apple_runner_objc")
 load("//flutter/private:apple_symbols.bzl", "declare_apple_app_symbols")
 load("//flutter/private:asset_catalog.bzl", "accent_color_plist", "discover_asset_catalog")
 load("//flutter/private:constants.bzl", _IOS_MINIMUM_OS_VERSION = "IOS_MINIMUM_OS_VERSION", _ios_engine_xcframework = "ios_engine_xcframework")
@@ -332,14 +333,6 @@ def _ios_build_native_frameworks(name, application, patching, internal_tags):
         visibility = ["//visibility:private"],
     )
 
-def _ios_discover_runner_srcs(srcs):
-    """Discovers the runner Swift sources, failing when there are none."""
-    runner_srcs = srcs if srcs != None else native.glob(["ios/Runner/*.swift"])
-    if not runner_srcs:
-        fail("No Swift sources found in ios/Runner/. " +
-             "Run 'flutter create --platforms=ios .' to generate runner files.")
-    return runner_srcs
-
 def _ios_resolve_info_plist(
         name,
         info_plist,
@@ -456,11 +449,11 @@ def _ios_build_runner(name, runner):
 
     Args:
         name: The app name; internal targets derive from it.
-        runner: Struct with `application`, `engine_target`,
-            `srcs` (discovered runner Swift sources), `registrant_srcs` (the
-            generated registrant, or none), `copts` (the caller's
-            `swift_copts`, left unset when empty), `module_name`, `deps`
-            (extra runner deps), `runner_provided_plugins` (pub packages
+        runner: Struct with `application`, `engine_target`, `discovered`
+            (runner sources/bridging plan from `discover_apple_runner_sources`),
+            `registrant_srcs` (the generated registrant, or none), `copts`
+            (the caller's `swift_copts`, left unset when empty), `module_name`,
+            `deps` (extra runner deps), `runner_provided_plugins` (pub packages
             whose Apple plugin libraries the aggregator leaves out),
             `exclude_plugins` (pub packages left out of both the
             registrant and the aggregator), `internal_tags`, and
@@ -482,22 +475,37 @@ def _ios_build_runner(name, runner):
         visibility = ["//visibility:private"],
     )
 
+    objc_deps = emit_apple_runner_objc(
+        name = name,
+        runner_dir = "ios/Runner",
+        discovered = runner.discovered,
+        deps = [
+            runner.engine_target,
+            "__%s_apple_plugins" % name,
+        ] + runner.deps,
+        internal_tags = runner.internal_tags,
+    )
+    if runner.discovered.bridging_copts:
+        effective_copts = runner.discovered.bridging_copts + runner.copts
+    else:
+        effective_copts = runner.copts
+
     swift_library(
         name = "__%s_runner" % name,
-        srcs = runner.srcs + runner.registrant_srcs,
+        srcs = runner.discovered.swift_srcs + runner.registrant_srcs,
         data = runner.discovered_main_storyboard,
         module_name = runner.module_name,
         # An empty `swift_copts` leaves the attribute unset, so the
         # runner `swift_library` an app declares today is unchanged.
-        # Only a caller's flags add the attribute.
-        copts = runner.copts if runner.copts else None,
+        # Only a caller's flags or an auto-discovered bridging header add it.
+        copts = effective_copts if effective_copts else None,
         tags = runner.internal_tags,
         visibility = ["//visibility:private"],
         deps = [
             runner.engine_target,
             "__%s_engine_dsym_dep" % name,
             "__%s_apple_plugins" % name,
-        ] + runner.deps,
+        ] + objc_deps + runner.deps,
     )
 
 _SKIP_SIM_CODESIGN = "apple.skip_codesign_simulator_bundles"
@@ -777,7 +785,9 @@ def flutter_ios_app(
     internal targets automatically.
 
     Prerequisites — the package must contain:
-        - `ios/Runner/*.swift` (AppDelegate, SceneDelegate, etc.)
+        - `ios/Runner/**/*.swift` (AppDelegate, SceneDelegate, etc.; `.m`, `.mm`,
+          `.c`, `.h`, and `Runner-Bridging-Header.h` under `ios/Runner/` are
+          also compiled automatically)
     Generate these with: `flutter create --platforms=ios .`
 
     The app's Flutter flavor is the one its `application` was declared with:
@@ -939,7 +949,8 @@ def flutter_ios_app(
             **kwargs. For App Intents, pass the library here *and* to
             rules_apple's `app_intents` (which passes through **kwargs):
             `app_intents` only extracts the metadata, it does not link.
-        srcs: Override conventional `ios/Runner/*.swift` runner sources.
+        srcs: Override conventional `ios/Runner/**/*.swift` runner sources (also
+            disables automatic Objective-C/bridging discovery under `ios/Runner/`).
         engine: Override default `@flutter_ios_engine//:engine` target.
         exclude_plugins: Implementing package names to leave out of the app:
             their native libraries are not compiled, not linked and not
@@ -1182,12 +1193,18 @@ def flutter_ios_app_for_model(
     catalog = _ios_discover_app_icons(app_icons, resources)
     app_icons = catalog.app_icons
     accent_plists = accent_color_plist(name, accent_color, catalog.resources, resources, meta.internal_tags)
+    discovered_runner = discover_apple_runner_sources(
+        "ios/Runner",
+        srcs,
+        swift_copts = swift_copts,
+        generated_registrant = generated_registrant,
+    )
     runner_files = discover_runner_resources(
         "ios/Runner",
         handled = ["ios/Runner/Base.lproj/Main.storyboard", "ios/Runner/Base.lproj/LaunchScreen.storyboard"],
         runner_resources = runner_resources,
         resources = resources,
-        used = used_files,
+        used = used_files + [discovered_runner.all_files],
     )
     if app_icons != None and (type(app_icons) != "list" or app_icons) and (
         type(families) != "list" or "ipad" in families
@@ -1227,11 +1244,11 @@ def flutter_ios_app_for_model(
     engine_target = _ios_build_frameworks(name, application, patching, engine, registrant, meta.internal_tags)
     _ios_build_native_frameworks(name, application, patching, meta.internal_tags)
 
-    # 7. Discover runner Swift sources and build swift_library.
+    # 7. Discover runner Swift/Objective-C sources and build swift_library.
     runner = struct(
         application = application,
         engine_target = engine_target,
-        srcs = _ios_discover_runner_srcs(srcs),
+        discovered = discovered_runner,
         registrant_srcs = ["__%s_registrant" % name] if generated_registrant else [],
         copts = swift_copts,
         module_name = module_name,

@@ -186,7 +186,9 @@ Discovers runner files from the conventional `macos/Runner/` directory
 internal targets automatically.
 
 Prerequisites — the package must contain:
-    - `macos/Runner/*.swift` (AppDelegate, MainFlutterWindow, etc.)
+    - `macos/Runner/**/*.swift` (AppDelegate, MainFlutterWindow, etc.; `.m`,
+      `.mm`, `.c`, `.h`, and `Runner-Bridging-Header.h` under `macos/Runner/`
+      are also compiled automatically)
     - `macos/Runner/Base.lproj/MainMenu.xib`
     - `macos/Runner/Info.plist`
     - `macos/Runner/DebugProfile.entitlements`, `Release.entitlements`
@@ -234,7 +236,7 @@ the selection wholesale.
 | `runner_deps` | No | `[]` | Extra `swift_library` labels to link into the runner, so the runner's sources can `import` them and the binary carries their code. Added to the generated `__<name>_runner` library's `deps`; `deps` itself is the macro's and cannot be passed through **kwargs. For App Intents, pass the library here *and* to rules_apple's `app_intents` (which passes through **kwargs): `app_intents` only extracts the metadata, it does not link. |
 | `exclude_plugins` | No | `[]` | Implementing package names to leave out of the app: their native libraries are not compiled, not linked, and not registered. A name that is not a native macOS plugin of the application is an error, listing the valid names. |
 | `runner_provided_plugins` | No | `[]` | Pub package names of plugins whose native code the runner provides itself, in `runner_deps`. Their Apple plugin libraries from the pub hub are neither built nor linked; the registrant still registers them. A name that is no macOS plugin library of the application is an error, listing the valid names. |
-| `srcs` | No | `None` | Override conventional `macos/Runner/*.swift` runner sources. |
+| `srcs` | No | `None` | Override conventional `macos/Runner/**/*.swift` runner sources (also disables automatic Objective-C/bridging discovery under `macos/Runner/`). |
 | `engine` | No | `None` | Override default macOS engine target. |
 | `menu_xib` | No | `None` | Override conventional `macos/Runner/Base.lproj/MainMenu.xib`. |
 | `allow_non_macho` | No | `[]` | Explicit allow-list of binary or framework names allowed to pass through unpatched when they are not 64-bit or universal Mach-O binaries. A 64-bit or universal Mach-O binary is always patched (and stripped when requested); patch failures are errors even for allowed names. |
