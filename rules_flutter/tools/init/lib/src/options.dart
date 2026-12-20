@@ -2,6 +2,7 @@
 library;
 
 import 'package:args/args.dart';
+import 'package:rules_flutter_init/src/inspect.dart' show knownPlatforms;
 
 /// Parsed command-line options for `init`.
 class InitOptions {
@@ -12,6 +13,7 @@ class InitOptions {
     required this.dryRun,
     required this.runPub,
     required this.runGazelle,
+    required this.platforms,
     required this.help,
   });
 
@@ -52,12 +54,18 @@ class InitOptions {
         ? bazelEnv
         : 'bazel';
 
+    final List<String>? platforms = _parsePlatforms(
+      results['platforms'] as String?,
+      parser.usage,
+    );
+
     return InitOptions(
       cwd: resolvedCwd,
       bazel: resolvedBazel,
       dryRun: results['dry-run'] as bool,
       runPub: results['pub'] as bool,
       runGazelle: results['gazelle'] as bool,
+      platforms: platforms,
       help: results['help'] as bool,
     );
   }
@@ -76,6 +84,9 @@ class InitOptions {
 
   /// Whether to run `//:gazelle` when the workspace configures Gazelle.
   final bool runGazelle;
+
+  /// Optional `--platforms` subset (`android`, `ios`, `macos`, `linux`, `windows`, `web`).
+  final List<String>? platforms;
 
   /// Whether `--help` was requested.
   final bool help;
@@ -111,6 +122,11 @@ class InitOptions {
         defaultsTo: true,
         help: 'Run //:gazelle when MODULE.bazel declares Gazelle and flutter.pub.',
       )
+      ..addOption(
+        'platforms',
+        valueHelp: 'list',
+        help: 'Comma-separated platforms to initialize (android,ios,macos,linux,windows,web).',
+      )
       ..addFlag(
         'help',
         abbr: 'h',
@@ -118,6 +134,23 @@ class InitOptions {
         help: 'Show this help message.',
       );
   }
+}
+
+List<String>? _parsePlatforms(String? raw, String usage) {
+  if (raw == null || raw.trim().isEmpty) return null;
+  final out = <String>[];
+  for (final String part in raw.split(',')) {
+    final String name = part.trim().toLowerCase();
+    if (name.isEmpty) continue;
+    if (!knownPlatforms.contains(name)) {
+      throw InitUsageException(
+        'Unknown platform `$name` in --platforms (expected: ${knownPlatforms.join(', ')}).',
+        usage,
+      );
+    }
+    if (!out.contains(name)) out.add(name);
+  }
+  return out..sort();
 }
 
 /// Raised when invalid CLI flags or arguments are passed.

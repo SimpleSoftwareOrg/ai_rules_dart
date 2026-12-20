@@ -1,0 +1,21 @@
+load("@rules_dart//dart:defs.bzl", "dart_library", "dart_test")
+
+# Small reader of Xcode `project.pbxproj` and `.xcconfig` files, shared by
+# `//tools/init` (and future Xcode project inspection tools).
+
+dart_library(
+    name = "lib",
+    package_name = "pbxproj",
+    srcs = glob(["lib/**/*.dart"]),
+    visibility = ["//tools:__subpackages__"],
+)
+
+dart_test(
+    name = "pbxproj_test",
+    size = "small",
+    main = "test/pbxproj_test.dart",
+    deps = [
+        ":lib",
+        "@tool_deps//:test",
+    ],
+)
