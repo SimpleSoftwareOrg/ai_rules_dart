@@ -443,6 +443,12 @@ repos:
         language: system
         files: ^(rules_flutter/\.github/scripts/(android_stall_watchdog|e2e_with_fetch_retry)(_test)?\.sh|\.github/scripts/ci_retry_on_fetch_failure\.sh)$
         pass_filenames: false
+      - id: sdk-watch-test
+        name: sdk watch unit tests
+        entry: python3 -I .github/scripts/sdk_watch_test.py
+        language: system
+        files: ^\.github/scripts/sdk_watch(_test)?\.py$
+        pass_filenames: false
   # docs/SUPPORT.md (the tested versions) against the code that decides them: no network, under a second.
   - repo: local
     hooks:
