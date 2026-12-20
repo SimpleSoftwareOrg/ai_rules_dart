@@ -48,6 +48,11 @@ visibility(["//flutter/..."])
 
 FlutterApplePluginInfo = _FlutterApplePluginInfo
 
+# Opt `enable_modules = True` ObjC plugin targets out of `apple_support`'s `layering_check`
+# so `package(features = ["layering_check"])` checks user targets without triggering
+# per-action SDK module rebuilds (#898, docs/apple-layering-check.md).
+_OBJC_NO_LAYERING_CHECK_FEATURES = ["-layering_check"]
+
 def _sdk_link_opts(frameworks, weak_frameworks, dylibs):
     """Link options naming SDK frameworks, weak frameworks and dylibs, in that order.
 
@@ -229,6 +234,7 @@ def _emit_plugin_objc_target(spec, objc_files, layout):
         linkopts = _sdk_link_opts(spec.sdk_frameworks, spec.weak_sdk_frameworks, spec.sdk_dylibs),
         module_name = objc_module_name,
         enable_modules = True,
+        features = _OBJC_NO_LAYERING_CHECK_FEATURES,
         copts = plugin_objc_copts(spec.copts, spec.objc_copts, spec.plugin_defines) + maps.copts,
         deps = deps,
         implementation_deps = emit_plugin_private_header_dirs(spec, layout.search) + maps.implementation_deps + _search_path_deps(spec.search_paths),
@@ -252,6 +258,7 @@ def _emit_plugin_objc_module_target(spec, headers):
         includes = spec.includes,
         module_name = "%s_objc" % spec.module_name,
         enable_modules = True,
+        features = _OBJC_NO_LAYERING_CHECK_FEATURES,
         # The public headers may include a header of a dependency (`FLTFirebasePlugin.h` includes
         # `<FirebaseCore/FirebaseCore.h>`), so the module sees the same dependencies as the library.
         # Only for a plugin that has model packages (`dep_modules`): any other renders as before.
@@ -282,6 +289,7 @@ def _emit_plugin_mixed_objc_target(spec, objc_files, layout, swift_deps):
         includes = spec.includes,
         linkopts = _sdk_link_opts(spec.sdk_frameworks, spec.weak_sdk_frameworks, spec.sdk_dylibs),
         enable_modules = True,
+        features = _OBJC_NO_LAYERING_CHECK_FEATURES,
         copts = plugin_objc_copts(spec.copts, spec.objc_copts, spec.plugin_defines) + maps.copts,
         deps = [spec.framework_dep] + swift_deps + (list(spec.deps) if spec.dep_modules else []),
         implementation_deps = emit_plugin_private_header_dirs(spec, layout.search) + maps.implementation_deps + _search_path_deps(spec.search_paths),
@@ -547,6 +555,7 @@ def flutter_apple_plugin_objc_library(
         ),
         module_name = module_name,
         enable_modules = True,
+        features = _OBJC_NO_LAYERING_CHECK_FEATURES,
         deps = objc_deps,
         implementation_deps = implementation_deps,
         tags = ["manual"],

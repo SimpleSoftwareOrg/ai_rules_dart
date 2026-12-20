@@ -279,7 +279,7 @@ def pod_library(name, pod, model, store, visibility = None):
             alwayslink = True,
             data = resources,
             deps = deps,
-            features = swift_features,
+            features = swift_features + ["-layering_check"],
             tags = tags,
             **link
         )
@@ -322,6 +322,7 @@ def pod_library(name, pod, model, store, visibility = None):
             aspect_hints = [":" + name + ".hint"],
             data = resources,
             deps = deps,
+            features = ["-layering_check"],
             tags = tags,
             **link
         )
