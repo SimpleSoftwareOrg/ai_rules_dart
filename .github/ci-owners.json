@@ -133,6 +133,20 @@
   ],
   "by_reads": ["dart:e2e/*", "flutter:e2e/*", "dart:tests", "flutter:tests"],
   "full": ["ci"],
+  "pipeline": [
+    [".github/workflows/dart-ci.yaml", "ci/dart-workflow"],
+    [".github/workflows/flutter-ci.yaml", "ci/flutter-workflow"],
+    [".github/ci_gate.py", "ci/selection"],
+    [".github/ci_gate_test.py", "ci/selection"],
+    [".github/ci-inputs.json", "ci/selection"],
+    [".github/ci_select.py", "ci/selection"],
+    [".github/ci_select_test.py", "ci/selection"],
+    [".github/ci_select_reads.py", "ci/selection"],
+    [".github/ci_scope.sh", "ci/selection"],
+    [".github/ci_scope_test.sh", "ci/selection"],
+    [".github/runner-slots.json", "ci/slots"],
+    [".github/runner_slots.py", "ci/slots"]
+  ],
   "gate": {
     "dart-ci.yaml": ["test", "test-windows", "format-hermeticity", "quick-a", "quick-b", "quick-c", "quick-d", "quick-e", "quick-f", "mod-tidy", "ops-tests", "snippet-tests"],
     "flutter-ci.yaml": ["unit-tests", "e2e-linux-app", "e2e-linux-small", "e2e-linux-integration", "e2e-linux-android", "e2e-linux-examples", "e2e-windows", "quick", "snippet-tests"]
@@ -144,6 +158,10 @@
     "snippets": {"dart-ci.yaml": ["snippet-tests"], "flutter-ci.yaml": ["snippet-tests"]},
     "ops": {"dart-ci.yaml": ["ops-tests"]},
     "other ci": {"dart-ci.yaml": ["ops-tests"]},
+    "ci/dart-workflow": {"dart-ci.yaml": "*"},
+    "ci/flutter-workflow": {"dart-ci.yaml": ["ops-tests"], "flutter-ci.yaml": "*"},
+    "ci/selection": {},
+    "ci/slots": {},
     "dart:gazelle": {"dart-ci.yaml": ["test", "test-windows", "quick-d", "mod-tidy"], "flutter-ci.yaml": ["e2e-linux-small"]},
     "dart:dev": {"dart-ci.yaml": ["test"]},
     "dart:tools": {"dart-ci.yaml": ["test", "quick-e"], "flutter-ci.yaml": ["quick"]},

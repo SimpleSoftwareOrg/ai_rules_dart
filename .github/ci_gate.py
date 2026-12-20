@@ -150,15 +150,27 @@ def validate_inputs(workflow, manifest, owners):
             raise ValueError(f"owners `gate[{workflow}]` names non-selectable job: {job}")
     for tag, mapping in owners["starts"].items():
         if not isinstance(tag, str) or not isinstance(mapping, dict):
-            raise ValueError(f"owners `starts[{tag}]` must be an object mapping workflow to job list")
-        jobs = mapping.get(workflow, [])
+            raise ValueError(f"owners `starts[{tag}]` must be an object mapping workflow to job list or '*'")
+        if workflow not in mapping:
+            continue
+        jobs = mapping[workflow]
+        if jobs == "*":
+            continue
         if not _is_str_list(jobs):
-            raise ValueError(f"owners `starts[{tag}][{workflow}]` must be a list of strings")
+            raise ValueError(f"owners `starts[{tag}][{workflow}]` must be a list of strings or '*'")
         for job in jobs:
             if job not in selectable_set:
                 raise ValueError(f"owners `starts[{tag}][{workflow}]` names non-selectable job: {job}")
             if job not in gate_set:
                 raise ValueError(f"owners `starts[{tag}][{workflow}]` names job not in `gate[{workflow}]`: {job}")
+    pipeline = owners.get("pipeline", [])
+    if not _is_str_pairs(pipeline):
+        raise ValueError("owners `pipeline` must be a list of [pattern, tag] strings")
+    for rule, tag in pipeline:
+        if "{w}" in rule:
+            raise ValueError(f"owners `pipeline` pattern must not use {{w}}: {rule}")
+        if tag not in owners["starts"]:
+            raise ValueError(f"owners `pipeline` tag `{tag}` (rule `{rule}`) is not in `starts`")
     return selectable
 
 
@@ -169,6 +181,7 @@ def compute_plan(workflow, changed, manifest, owners):
     rules = [(pattern(rule), area) for rule, area in manifest["rules"]]
     everything = [pattern(rule) for rule in manifest["everything"][workflow]]
     subsystems = [(pattern(rule), tag) for rule, tag in owners["subsystems"]]
+    pipeline = [(pattern(rule), tag) for rule, tag in owners.get("pipeline", [])]
     core_areas = owners["core_areas"]
     by_reads = owners["by_reads"]
     full_tags = set(owners.get("full", []))
@@ -181,23 +194,34 @@ def compute_plan(workflow, changed, manifest, owners):
 
     reasons = {}
     for path in changed:
-        if any(pat.fullmatch(path) for pat in everything):
-            return Plan(workflow, selectable, list(selectable), [], {}, (path, "an input of every job"))
-        area = area_of(path, rules)
-        if area == "*":
-            return Plan(workflow, selectable, list(selectable), [], {}, (path, "no rule gives it an area"))
-        if area in core_areas:
-            tag = next((sub for pat, sub in subsystems if pat.fullmatch(path)), core_areas[area])
+        pipe_tag = next((tag for pat, tag in pipeline if pat.fullmatch(path)), None)
+        if pipe_tag is not None:
+            tag = pipe_tag
+            jobs = starts[tag].get(workflow, [])
+            if jobs == "*":
+                return Plan(workflow, selectable, list(selectable), [], {}, (path, f"its owner {tag} starts every job"))
+            jobs = sorted(jobs)
         else:
-            tag = area
-        if tag in full_tags:
-            return Plan(workflow, selectable, list(selectable), [], {}, (path, f"its area {tag} means every job"))
-        if any(fnmatch.fnmatchcase(tag, glob) for glob in by_reads):
-            jobs = sorted({own["job"] for own in merge_parts if any(fnmatch.fnmatchcase(tag, g) for g in own["reads"])})
-        elif tag in starts:
-            jobs = sorted(starts[tag].get(workflow, []))
-        else:
-            return Plan(workflow, selectable, list(selectable), [], {}, (path, f"no owner for tag {tag}"))
+            if any(pat.fullmatch(path) for pat in everything):
+                return Plan(workflow, selectable, list(selectable), [], {}, (path, "an input of every job"))
+            area = area_of(path, rules)
+            if area == "*":
+                return Plan(workflow, selectable, list(selectable), [], {}, (path, "no rule gives it an area"))
+            if area in core_areas:
+                tag = next((sub for pat, sub in subsystems if pat.fullmatch(path)), core_areas[area])
+            else:
+                tag = area
+            if tag in full_tags:
+                return Plan(workflow, selectable, list(selectable), [], {}, (path, f"its area {tag} means every job"))
+            if any(fnmatch.fnmatchcase(tag, glob) for glob in by_reads):
+                jobs = sorted({own["job"] for own in merge_parts if any(fnmatch.fnmatchcase(tag, g) for g in own["reads"])})
+            elif tag in starts:
+                jobs = starts[tag].get(workflow, [])
+                if jobs == "*":
+                    return Plan(workflow, selectable, list(selectable), [], {}, (path, f"its owner {tag} starts every job"))
+                jobs = sorted(jobs)
+            else:
+                return Plan(workflow, selectable, list(selectable), [], {}, (path, f"no owner for tag {tag}"))
         for job in jobs:
             if job in selectable_set:
                 paths = reasons.setdefault(job, {}).setdefault(tag, [])

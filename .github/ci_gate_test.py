@@ -130,7 +130,43 @@ def unit_problems():
     errs, _ = g.verify_plan(DART, ["m/MODULE.bazel"], manifest, owners, ["job-b"], {"job-b": {"result": "skipped"}})
     check("verify full rejects skip", True, len(errs) == 1 and "FULL" in errs[0])
 
-    # Validation rejects unknown workflow, missing keys, non-selectable jobs, and starts jobs missing from gate.
+    # pipeline match wins over everything and over area; "*" gives FULL for that workflow only; first match wins.
+    pipe_owners = {
+        **owners,
+        "pipeline": [
+            [".github/workflows/dart-ci.yaml", "ci/wf"],
+            [".github/workflows/**", "ci/other"],
+            [".github/first.py", "ci/first"],
+            [".github/first.py", "ci/wf"],
+            [".github/none.py", "ci/none"],
+        ],
+        "starts": {
+            **owners["starts"],
+            "ci/wf": {DART: "*"},
+            "ci/first": {DART: ["job-a"]},
+            "ci/other": {DART: ["job-b"]},
+            "ci/none": {},
+        },
+    }
+    pipe_dart = g.compute_plan(DART, [".github/workflows/dart-ci.yaml"], manifest, pipe_owners)
+    check("pipeline * dart full", (".github/workflows/dart-ci.yaml", "its owner ci/wf starts every job"), pipe_dart.full)
+    check("pipeline * dart skip", [], pipe_dart.skip)
+    pipe_dart_text = "\n".join(g.format_summary(pipe_dart))
+    check("pipeline * summary", True, ".github/workflows/dart-ci.yaml" in pipe_dart_text and "ci/wf" in pipe_dart_text)
+    pipe_flutter = g.compute_plan(FLUTTER, [".github/workflows/dart-ci.yaml"], manifest, pipe_owners)
+    check("pipeline * flutter full", None, pipe_flutter.full)
+    check("pipeline * flutter runs", [], pipe_flutter.runs)
+    pipe_first = g.compute_plan(DART, [".github/first.py"], manifest, pipe_owners)
+    check("pipeline first match wins", ["job-a"], pipe_first.runs)
+    check("pipeline summary tag", True, "`ci/first` (`.github/first.py`)" in "\n".join(g.format_summary(pipe_first)))
+    pipe_none = g.compute_plan(DART, [".github/none.py"], manifest, pipe_owners)
+    check("pipeline no workflow entry full", None, pipe_none.full)
+    check("pipeline no workflow entry runs", [], pipe_none.runs)
+    # Path with no pipeline match behaves as before.
+    check("pipeline fallthrough ci", (".github/x.sh", "its area ci means every job"), g.compute_plan(DART, [".github/x.sh"], manifest, pipe_owners).full)
+    check("pipeline fallthrough everything", ("m/MODULE.bazel", "an input of every job"), g.compute_plan(DART, ["m/MODULE.bazel"], manifest, pipe_owners).full)
+
+    # Validation rejects unknown workflow, missing keys, non-selectable jobs, starts jobs missing from gate, and bad pipeline data.
     bad_cases = [
         ("unknown workflow", "nope.yaml", manifest, owners),
         ("missing rules", DART, {k: v for k, v in manifest.items() if k != "rules"}, owners),
@@ -140,6 +176,13 @@ def unit_problems():
         ("kept job in gate", DART, manifest, {**owners, "gate": {**owners["gate"], DART: ["job-a", "kept-job"]}}),
         ("starts job not in gate", DART, manifest, {**owners, "starts": {**owners["starts"], "dart/special": {DART: ["job-c"]}}}),
         ("starts unknown job", DART, manifest, {**owners, "starts": {**owners["starts"], "dart/special": {DART: ["ghost"]}}}),
+        ("starts invalid string", DART, manifest, {**owners, "starts": {**owners["starts"], "dart/special": {DART: "all"}}}),
+        ("starts null value", DART, manifest, {**owners, "starts": {**owners["starts"], "dart/special": {DART: None}}}),
+        ("pipeline not a list", DART, manifest, {**owners, "pipeline": {}}),
+        ("pipeline wrong arity", DART, manifest, {**owners, "pipeline": [[".github/a.py"]]}),
+        ("pipeline non-string item", DART, manifest, {**owners, "pipeline": [[".github/a.py", 1]]}),
+        ("pipeline uses {w}", DART, manifest, {**owners, "pipeline": [[".github/{w}.py", "text"]]}),
+        ("pipeline unknown tag", DART, manifest, {**owners, "pipeline": [[".github/a.py", "ci/missing"]]}),
     ]
     for name, wf, man, own in bad_cases:
         try:
@@ -165,7 +208,10 @@ def real_files_problems():
             if job not in selectable:
                 problems.append(f"owners: `gate[{workflow}]` names non-selectable job `{job}`")
         for tag, mapping in owners["starts"].items():
-            for job in mapping.get(workflow, []):
+            jobs = mapping.get(workflow, [])
+            if jobs == "*":
+                continue
+            for job in jobs:
                 if job not in selectable:
                     problems.append(f"owners: `starts[{tag}][{workflow}]` names non-selectable job `{job}`")
                 if job not in gate_set:
@@ -179,6 +225,14 @@ def real_files_problems():
     for rule, sub in owners["subsystems"]:
         if sub not in starts:
             problems.append(f"owners: subsystem `{sub}` (rule `{rule}`) is not a key of `starts`")
+    done = subprocess.run(["git", "-C", g.ROOT, "ls-files", "-z"], check=True, capture_output=True)
+    tracked = [p for p in done.stdout.decode("utf-8", errors="surrogateescape").split("\0") if p]
+    for rule, tag in owners.get("pipeline", []):
+        if tag not in starts:
+            problems.append(f"owners: pipeline `{tag}` (rule `{rule}`) is not a key of `starts`")
+        compiled = g.pattern(rule)
+        if not any(compiled.fullmatch(path) for path in tracked):
+            problems.append(f"owners: pipeline rule `{rule}` matches no tracked file")
     for area, tag in core_areas.items():
         if tag not in starts:
             problems.append(f"owners: core area `{area}` maps to `{tag}`, which is not a key of `starts`")
@@ -247,9 +301,17 @@ def planted_problems():
     for wf in g.FILES:
         expect_full("rules_dart/MODULE.bazel", ["rules_dart/MODULE.bazel"], wf, "an input of every job")
 
-    # .github/workflows/dart-ci.yaml is FULL.
-    for wf in g.FILES:
-        expect_full(".github/workflows/dart-ci.yaml", [".github/workflows/dart-ci.yaml"], wf, "an input of every job")
+    # .github/workflows/dart-ci.yaml is FULL in Dart CI and starts nothing in Flutter CI.
+    expect_full(".github/workflows/dart-ci.yaml", [".github/workflows/dart-ci.yaml"], DART, "its owner ci/dart-workflow starts every job")
+    got_f = plan(FLUTTER, [".github/workflows/dart-ci.yaml"])
+    if got_f.full or got_f.runs:
+        problems.append(f"planted: dart-ci.yaml ({FLUTTER}): expected nothing, got full={got_f.full}, runs={got_f.runs}")
+
+    # .github/workflows/flutter-ci.yaml is FULL in Flutter CI and starts exactly ops-tests in Dart CI.
+    expect_full(".github/workflows/flutter-ci.yaml", [".github/workflows/flutter-ci.yaml"], FLUTTER, "its owner ci/flutter-workflow starts every job")
+    got_d = plan(DART, [".github/workflows/flutter-ci.yaml"])
+    if got_d.full or got_d.runs != ["ops-tests"]:
+        problems.append(f"planted: flutter-ci.yaml ({DART}): expected ['ops-tests'], got full={got_d.full}, runs={got_d.runs}")
 
     # A path under rules_dart/e2e/hello_world/ runs test in Dart CI and not test-windows-main.
     hw = plan(DART, ["rules_dart/e2e/hello_world/BUILD.bazel"])
@@ -266,9 +328,27 @@ def planted_problems():
         if got.full or got.runs:
             problems.append(f"planted: ci-owners.json ({wf}): expected nothing, got full={got.full}, runs={got.runs}")
 
-    # .github/ci_gate.py is in everything -> FULL.
+    # .github/ci-inputs.json and .github/ci_gate.py are pipeline `ci/selection` -> start nothing in both.
+    for path in [".github/ci-inputs.json", ".github/ci_gate.py"]:
+        for wf in g.FILES:
+            got = plan(wf, [path])
+            if got.full or got.runs:
+                problems.append(f"planted: {path} ({wf}): expected nothing, got full={got.full}, runs={got.runs}")
+
+    # .github/workflows/push_skip.sh (not in pipeline) is still FULL in both.
     for wf in g.FILES:
-        expect_full("ci_gate.py", [".github/ci_gate.py"], wf, "an input of every job")
+        expect_full("push_skip.sh", [".github/workflows/push_skip.sh"], wf, "its area ci means every job")
+
+    # .github/ci-inputs.json together with rules_dart/dart/defs.bzl starts what defs.bzl alone starts.
+    defs_path = ["rules_dart/dart/defs.bzl"]
+    for wf in g.FILES:
+        alone = plan(wf, defs_path)
+        both = plan(wf, [".github/ci-inputs.json", *defs_path])
+        if both.full != alone.full or both.runs != alone.runs or both.skip != alone.skip:
+            problems.append(
+                f"planted: ci-inputs.json + defs.bzl ({wf}): wanted full={alone.full}, runs={alone.runs}, skip={alone.skip}; "
+                f"got full={both.full}, runs={both.runs}, skip={both.skip}"
+            )
 
     # An unclaimed file in .github/ has area `ci` -> FULL.
     for wf in g.FILES:

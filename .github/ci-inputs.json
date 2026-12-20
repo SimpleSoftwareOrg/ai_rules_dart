@@ -99,7 +99,7 @@
     ["rules_flutter/**", "flutter:core"]
   ],
   "always": {"dart-ci.yaml": ["dart:core"], "flutter-ci.yaml": ["dart:core", "flutter:core"]},
-  "name_only": [".github/ci_scope.sh", ".github/macos_inert_paths.txt", ".github/macos_relevance_legs.txt"],
+  "name_only": [".github/ci-owners.json", ".github/ci_scope.sh", ".github/macos_inert_paths.txt", ".github/macos_relevance_legs.txt"],
   "by_hand": {"rules_dart/dart/tests/modular_chain_test.bzl": {"//dart/tests/modular_chain_fixture/chain_%s:chain_%s": {"reads": ["dart:tests"], "why": "its fixture packages chain_<n> lie in dart/tests"}}, "rules_flutter/e2e/android_model_red/MODULE.bazel": {"//%s:android_model.json": {"reads": ["flutter:e2e/android_model_red"], "why": "its cases are packages of the workspace itself"}}, "rules_flutter/flutter/private/flutter_pub_scc_build.bzl": {"//{m}:_flutter_info": {"reads": [], "why": "the BUILD file of a repository that a repository rule writes: the label names a package there, not one of this repository"}}, "rules_flutter/flutter/tests/lock_plugins_fixture/BUILD.bazel": {"//flutter/tests/lock_plugins_fixture/%s:_flutter_info": {"reads": ["flutter:tests"], "why": "its member packages lie below it"}}, "rules_flutter/flutter/tests/registrant_twin_test.bzl": {"//flutter/tests/registrant_twin_fixture": {"reads": ["flutter:tests"], "why": "the fixture packages that `+` finishes lie below it"}}},
   "parts": {
     "dart-ci.yaml": {
