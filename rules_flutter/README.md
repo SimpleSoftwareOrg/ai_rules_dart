@@ -95,6 +95,7 @@ bazel test //...
 | Web | [Web](#web) |
 | Desktop | [macOS](#macos) ([`docs/macos-release.md`](docs/macos-release.md)), [Linux](#linux) ([`docs/desktop-packaging.md`](docs/desktop-packaging.md#linux)), [Windows](#windows) ([`docs/desktop-packaging.md`](docs/desktop-packaging.md#windows)) |
 | Migration guide | [Migration guide](docs/migrating.md), [Side-by-side file ownership](docs/side-by-side.md) |
+| IDE setup | [IDE guide](docs/ide.md) |
 | Coming from `flutter` CLI | [Command mapping and coding-agent notes](docs/cli-parity.md) |
 | Troubleshooting | [Common error messages and fixes](docs/troubleshooting.md) |
 | Release pipelines | [Play, TestFlight, fastlane, CI, and attestations](docs/release-pipelines.md) |
@@ -118,6 +119,7 @@ If `flutter build` works for you, here is what Bazel adds:
 - [Next step](#next-step)
 - [Troubleshooting](docs/troubleshooting.md)
 - [Getting started](#getting-started)
+- [IDE guide](docs/ide.md): VS Code, Android Studio, IntelliJ, Neovim, Zed, and Xcode
 - [BUILD files](#build-files): generating `flutter_library` and `flutter_test` targets with Gazelle
 - [Migrating an existing app](docs/migrating.md) and [running side by side](docs/side-by-side.md)
 - [Coming from `flutter` commands](docs/cli-parity.md): stock command mapping and notes for coding agents
@@ -139,7 +141,7 @@ bazel run @rules_flutter//tools/init
 bazel test //...
 ```
 
-`init` reads `pubspec.yaml`, `pubspec.lock`, and your platform folders (`android/`, `ios/`, `macos/`, `linux/`, `windows/`, `web/` — filter with `--platforms=android,ios`), writes missing workspace files (`.bazelversion`, `.bazelrc`, `.gitignore`, `analysis_options.yaml`, and a root `BUILD.bazel` with `gazelle` plus one app/pin target per detected platform using IDs from Xcode and CMake), prints snippets to add to any existing files without overwriting them, runs `bazel run @rules_flutter//flutter:pub -- get` when `pubspec.lock` is missing, and runs Gazelle when configured. For manual setup details, follow the [step-by-step migration guide](docs/migrating.md) and check [side-by-side file ownership](docs/side-by-side.md) to keep stock `flutter` and Bazel working together.
+`init` reads `pubspec.yaml`, `pubspec.lock`, and your platform folders (`android/`, `ios/`, `macos/`, `linux/`, `windows/`, `web/` — filter with `--platforms=android,ios`), writes missing workspace files (`.bazelversion`, `.bazelrc`, `.gitignore`, `analysis_options.yaml`, and a root `BUILD.bazel` with `gazelle` plus one app/pin target per detected platform using IDs from Xcode and CMake), prints snippets to add to any existing files without overwriting them, runs `bazel run @rules_flutter//flutter:pub -- get` when `pubspec.lock` is missing, and runs Gazelle when configured. For manual setup details, follow the [step-by-step migration guide](docs/migrating.md) and check [side-by-side file ownership](docs/side-by-side.md) to keep stock `flutter` and Bazel working together. To set up VS Code, Android Studio / IntelliJ, Neovim, Zed, or Xcode for a Bazel project, see the [IDE guide](docs/ide.md).
 
 ### Requirements
 
@@ -3049,7 +3051,7 @@ bazel run @rules_flutter//tools/flutter_dev -- run --bazel-target=//:my_app_andr
 The stock tool must be the Flutter release the rules build with. See
 [its README](tools/flutter_dev/README.md) for what it writes into the project, IDE launch
 configurations, and a table that maps the old `flutter_bazel` command's flags to their
-replacements.
+replacements, and the [IDE guide](docs/ide.md) for full editor setup.
 
 The Bazel half of the loop has two `--config=dev` presets you can combine: rules_dart's `dart/dev.bazelrc`
 (`common:dev --watchfs`, which `rules_flutter` consumers already have through `rules_dart`; its measurements are of

@@ -175,6 +175,8 @@ analyzer:
     - "build/**"
 ```
 
+For VS Code, Android Studio / IntelliJ IDEA, Neovim, Zed, and Xcode setup (including `flutter_dev ide` launch configurations), see [ide.md](ide.md).
+
 ## How to go back
 
 Delete `MODULE.bazel`, `MODULE.bazel.lock`, `BUILD.bazel`, `.bazelversion`, `.bazelrc`, and any `android_model.json`, `apple_model.json`, or `swiftpm_model.json`. Nothing in your Dart code or platform directories was rewritten.
