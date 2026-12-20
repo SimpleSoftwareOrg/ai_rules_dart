@@ -6108,6 +6108,166 @@ String userGreeting() => coreGreeting();
       expect(await worker.close(), 0);
       expect(_unused('user_w'), contains('out/user_w.kmod.closure'));
     });
+
+    test('resolves =<rel> --input-kmod entries against --closure-root', () {
+      _compile(_moduleArgs('core'));
+      _compile(_moduleArgs('unused_dep'));
+      _compile(_moduleArgs('user', deps: ['core']));
+
+      _write(
+        'out/user_rel.kmod.closure',
+        '--record\n'
+            'core|core|\n'
+            '--record\n'
+            'unused_dep|unused_dep|\n'
+            '--input-kmod\n'
+            '=core.koutline\n'
+            '--input-kmod\n'
+            '=unused_dep.koutline\n',
+      );
+      _compile([
+        ..._common('out/user_rel.package_config.json', ['user']),
+        '--closure-file',
+        'out/user_rel.kmod.closure',
+        '--closure-root',
+        'out',
+        '--source',
+        'package:user/user.dart',
+        '--input-source',
+        'user/lib/user.dart',
+        '--own-source-file',
+        'user/lib/user.dart',
+        '--output',
+        'out/user_rel.kmod',
+        '--output-outline',
+        'out/user_rel.koutline',
+        '--excluded-output',
+        'out/user_rel.excluded',
+        '--unused-inputs-list',
+        'out/user_rel.unused',
+      ]);
+
+      expect(_sameTree('out/user.kmod', 'out/user_rel.kmod'), isTrue);
+      expect(_sameTree('out/user.koutline', 'out/user_rel.koutline'), isTrue);
+      expect(
+        _unused('user_rel'),
+        containsAll(['out/user_rel.kmod.closure', 'out/unused_dep.koutline']),
+      );
+      expect(_unused('user_rel'), isNot(contains('out/core.koutline')));
+    });
+
+    test('refuses =<rel> --input-kmod without --closure-root or bazel-out', () {
+      _write('out/bad_rel.kmod.closure', '--input-kmod\n=core.koutline\n');
+      final ProcessResult res = _run([
+        ..._common('out/bad.package_config.json', ['user']),
+        '--closure-file',
+        'out/bad_rel.kmod.closure',
+        '--source',
+        'package:user/user.dart',
+        '--input-source',
+        'user/lib/user.dart',
+        '--output',
+        'out/bad.kmod',
+        '--excluded-output',
+        'out/bad.excluded',
+      ]);
+      expect(res.exitCode, isNot(0));
+      expect(res.stderr, contains('--closure-root'));
+    });
+
+    test('resolves =<st>|<kind>|<rel> across -ST- and stripped cfg roots', () {
+      _compile([
+        ..._common('bazel-out/k8-fastbuild/bin/core.package_config.json', [
+          'core',
+        ]),
+        '--source',
+        'package:core/core.dart',
+        '--input-source',
+        'core/lib/core.dart',
+        '--output',
+        'bazel-out/k8-fastbuild/bin/pkg/core.kmod',
+        '--output-outline',
+        'bazel-out/k8-fastbuild/bin/pkg/core.koutline',
+        '--excluded-output',
+        'bazel-out/k8-fastbuild/bin/pkg/core.excluded',
+      ]);
+      _write(
+        'bazel-out/k8-fastbuild-ST-999/bin/pkg/user_st.kmod.closure',
+        '--record\ncore|core|\n--input-kmod\n=|bin|pkg/core.koutline\n',
+      );
+      _compile([
+        ..._common(
+          'bazel-out/k8-fastbuild-ST-999/bin/pkg/user_st.package_config.json',
+          ['user'],
+        ),
+        '--closure-file',
+        'bazel-out/k8-fastbuild-ST-999/bin/pkg/user_st.kmod.closure',
+        '--closure-root',
+        'bazel-out/k8-fastbuild-ST-999/bin',
+        '--source',
+        'package:user/user.dart',
+        '--input-source',
+        'user/lib/user.dart',
+        '--own-source-file',
+        'user/lib/user.dart',
+        '--output',
+        'bazel-out/k8-fastbuild-ST-999/bin/pkg/user_st.kmod',
+        '--output-outline',
+        'bazel-out/k8-fastbuild-ST-999/bin/pkg/user_st.koutline',
+        '--excluded-output',
+        'bazel-out/k8-fastbuild-ST-999/bin/pkg/user_st.excluded',
+        '--unused-inputs-list',
+        'bazel-out/k8-fastbuild-ST-999/bin/pkg/user_st.unused',
+      ]);
+
+      _compile([
+        ..._common('bazel-out/cfg/bin/core.package_config.json', ['core']),
+        '--source',
+        'package:core/core.dart',
+        '--input-source',
+        'core/lib/core.dart',
+        '--output',
+        'bazel-out/cfg/bin/pkg/core.kmod',
+        '--output-outline',
+        'bazel-out/cfg/bin/pkg/core.koutline',
+        '--excluded-output',
+        'bazel-out/cfg/bin/pkg/core.excluded',
+      ]);
+      _write(
+        'bazel-out/cfg/bin/pkg/user_cfg.kmod.closure',
+        '--record\ncore|core|\n--input-kmod\n=-ST-abc|bin|pkg/core.koutline\n',
+      );
+      _compile([
+        ..._common('bazel-out/cfg/bin/pkg/user_cfg.package_config.json', [
+          'user',
+        ]),
+        '--closure-file',
+        'bazel-out/cfg/bin/pkg/user_cfg.kmod.closure',
+        '--closure-root',
+        'bazel-out/cfg/bin',
+        '--source',
+        'package:user/user.dart',
+        '--input-source',
+        'user/lib/user.dart',
+        '--own-source-file',
+        'user/lib/user.dart',
+        '--output',
+        'bazel-out/cfg/bin/pkg/user_cfg.kmod',
+        '--output-outline',
+        'bazel-out/cfg/bin/pkg/user_cfg.koutline',
+        '--excluded-output',
+        'bazel-out/cfg/bin/pkg/user_cfg.excluded',
+        '--unused-inputs-list',
+        'bazel-out/cfg/bin/pkg/user_cfg.unused',
+      ]);
+      expect(
+        _sameTree(
+          'bazel-out/k8-fastbuild-ST-999/bin/pkg/user_st.kmod',
+          'bazel-out/cfg/bin/pkg/user_cfg.kmod',
+        ),
+        isTrue,
+      );
+    });
   });
 }
 

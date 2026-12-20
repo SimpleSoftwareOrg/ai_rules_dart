@@ -1551,6 +1551,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `recipe_id` (field)
   - `recipes` (field)
   - `registrant_twins` (field) **deprecated**
+  - `root_anchors` (field)
   - `test_snapshot` (field)
 - `compile_package_config` (macro or function)
   - `ctx` (parameter)

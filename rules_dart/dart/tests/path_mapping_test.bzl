@@ -14,6 +14,8 @@ load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("//dart:providers.bzl", "DartInfo", "DartKernelInfo")
 load("//dart:utils.bzl", "dart_info")
 load("//dart/private:aot_tool.bzl", "aot_tool_launch")
+load("//dart/private:dart_analyze_aspect.bzl", "dart_analyze")
+load("//dart/private:dart_analyzer_summary.bzl", "dart_analyzer_summary")
 load("//dart/private:dart_import_check.bzl", "dart_import_check_aspect", "library_import_check")
 load(
     "//dart/private:dart_kernel.bzl",
@@ -34,6 +36,7 @@ load(
     "kernel_module_outputs",
 )
 load(":pruned_inputs.bzl", "pruned_inputs_settings")
+load(":summaries_flag_test_lib.bzl", "SUMMARIES_FLAG")
 
 visibility(["//dart/..."])
 
@@ -49,6 +52,12 @@ _actions_aspect = aspect(
     implementation = _actions_aspect_impl,
     requires = [dart_import_check_aspect],
     doc = "Captures aspect-registered actions on a target under test.",
+)
+
+_analyze_actions_aspect = aspect(
+    implementation = _actions_aspect_impl,
+    requires = [dart_analyze, dart_analyzer_summary],
+    doc = "Captures `dart_analyze` and `dart_analyzer_summary` actions on a target under test.",
 )
 
 def _flag_values(argv, flag):
@@ -280,6 +289,10 @@ def _dart_kernel_path_mapping_test_impl(ctx):
 
     digests = target[DartKernelInfo].library_digests
     asserts.equals(env, [digests.root], _flag_values(argv, "--output-library-digests"), "--output-library-digests matches digests.root")
+    closure_file = _input_by_suffix(action, ".kmod.closure")
+    if closure_file != None:
+        asserts.equals(env, [closure_file.path], _flag_values(argv, "--closure-file"), "--closure-file expands to closure_file.path")
+        asserts.equals(env, [closure_file.root.path], _flag_values(argv, "--closure-root"), "--closure-root expands to closure_file.root.path")
     at = argv.index("--input-library-digests")
     dep_koutline = _input_by_suffix(action, "parent_lib.koutline")
     dep_klib = _input_by_suffix(action, "parent_lib.klib/.libraries")
@@ -428,6 +441,65 @@ _aot_tool_launch_test = analysistest.make(
     },
 )
 
+def _dart_analyzer_sdk_summary_path_mapping_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    actions = [a for a in analysistest.target_actions(env) if a.mnemonic == "DartAnalyzerSdkSummary"]
+    asserts.equals(env, 1, len(actions), "registers one DartAnalyzerSdkSummary action")
+    action = actions[0]
+    out = _output_by_suffix(action, ".sum")
+    asserts.true(env, out != None, "summary .sum output exists")
+    if out != None:
+        asserts.equals(env, [out.path], _flag_values(action.argv, "--out"), "--out expands to summary.path")
+    return analysistest.end(env)
+
+_dart_analyzer_sdk_summary_path_mapping_test = analysistest.make(_dart_analyzer_sdk_summary_path_mapping_test_impl)
+
+def _dart_analysis_aspect_path_mapping_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    all_actions = target[_ActionsInfo].actions
+
+    summary_actions = [a for a in all_actions if a.mnemonic == "DartAnalyzerSummary"]
+    asserts.equals(env, 1, len(summary_actions), "registers one DartAnalyzerSummary action")
+    s_action = summary_actions[0]
+    s_stage = _output_by_suffix(s_action, ".sstg")
+    asserts.true(env, s_stage != None, "summary stage dir exists")
+    if s_stage != None:
+        asserts.equals(env, [s_stage.path], _flag_values(s_action.argv, "--stage-dir"), "--stage-dir expands to stage.path")
+        asserts.equals(env, [s_stage.path + "/r.summary_root"], _flag_values(s_action.argv, "--summary-root"), "--summary-root expands under stage")
+        pkgs = _flag_values(s_action.argv, "--packages")
+        asserts.equals(env, 1, len(pkgs), "passes one --packages flag")
+        if pkgs:
+            asserts.true(env, pkgs[0].startswith(s_stage.path + "/"), "--packages expands under stage")
+
+    analyze_actions = [a for a in all_actions if a.mnemonic == "DartAnalyze"]
+    asserts.equals(env, 1, len(analyze_actions), "registers one DartAnalyze action")
+    a_action = analyze_actions[0]
+    a_stage = _output_by_suffix(a_action, ".analyze.stage")
+    asserts.true(env, a_stage != None, "analyze stage dir exists")
+    if a_stage != None:
+        proj = _flag_values(a_action.argv, "--project")
+        asserts.equals(env, 1, len(proj), "passes one --project flag")
+        if proj:
+            asserts.true(env, proj[0].startswith(a_stage.path + "/"), "--project expands under analyze stage")
+
+    format_actions = [a for a in all_actions if a.mnemonic == "DartFormat"]
+    asserts.equals(env, 1, len(format_actions), "registers one DartFormat action")
+    f_action = format_actions[0]
+    f_stage = [f for f in f_action.outputs.to_list() if f.basename.endswith(".stage")][0]
+    f_proj = _flag_values(f_action.argv, "--project")
+    asserts.equals(env, 1, len(f_proj), "format passes one --project flag")
+    if f_proj:
+        asserts.true(env, f_proj[0].startswith(f_stage.path + "/"), "format --project expands under format stage")
+
+    return analysistest.end(env)
+
+_dart_analysis_aspect_path_mapping_test = analysistest.make(
+    _dart_analysis_aspect_path_mapping_test_impl,
+    config_settings = {SUMMARIES_FLAG: True},
+    extra_target_under_test_aspects = [_analyze_actions_aspect],
+)
+
 def path_mapping_test_suite(name):
     """Declares analysis tests pinning path-mapping File args and execution_info.
 
@@ -502,6 +574,16 @@ def path_mapping_test_suite(name):
         name = name + "_import_check_execution_requirements_test",
         size = "small",
     )
+    _dart_analyzer_sdk_summary_path_mapping_test(
+        name = name + "_dart_analyzer_sdk_summary_test",
+        size = "small",
+        target_under_test = "//dart/private:analyzer_sdk_summary",
+    )
+    _dart_analysis_aspect_path_mapping_test(
+        name = name + "_dart_analysis_aspect_test",
+        size = "small",
+        target_under_test = "//dart/tests/analyze_mode_parity_fixture/consumer:consumer",
+    )
 
     native.test_suite(
         name = name,
@@ -515,5 +597,7 @@ def path_mapping_test_suite(name):
             ":" + name + "_dart_import_check_exec_test",
             ":" + name + "_aot_tool_launch_aot_test",
             ":" + name + "_aot_tool_launch_kernel_test",
+            ":" + name + "_dart_analyzer_sdk_summary_test",
+            ":" + name + "_dart_analysis_aspect_test",
         ],
     )

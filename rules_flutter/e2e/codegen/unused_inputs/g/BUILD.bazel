@@ -7,6 +7,9 @@ dart_library(
     name = "g",
     package_name = "unused_g",
     srcs = ["lib/super_const.dart"],
-    visibility = ["//:__pkg__"],
+    visibility = [
+        "//:__pkg__",
+        "//unused_inputs/facade:__pkg__",
+    ],
     deps = ["//unused_inputs/f"],
 )

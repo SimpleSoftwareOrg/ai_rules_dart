@@ -959,6 +959,7 @@
 @rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo field recipe_id
 @rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo field recipes
 @rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo field registrant_twins [deprecated]
+@rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo field root_anchors
 @rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo field test_snapshot
 @rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo provider
 @rules_flutter//flutter:utils.bzl compile_package_config function

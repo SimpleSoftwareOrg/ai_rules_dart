@@ -173,12 +173,12 @@ def _format_layout_isolated_test_impl(env, target):
         env.expect.that_bool(".format_options/" in opt, expr = opt).equals(False)
 
 def _normalize_format_layout_line(line, config_name):
-    marker = "/%s/%s.format_options/" % (_FIXTURE_ROOT, config_name)
+    marker = "=%s/%s.format_options/" % (_FIXTURE_ROOT, config_name)
     if marker not in line:
         return line
     parts = line.split("\t")
-    if len(parts) > 1 and marker in parts[1]:
-        parts[1] = "<STANDIN>/" + parts[1].partition(marker)[2]
+    if len(parts) > 1 and parts[1].startswith(marker):
+        parts[1] = "<STANDIN>/" + parts[1].removeprefix(marker)
     return "\t".join(parts)
 
 def _sibling_invariance_test_impl(env, target):

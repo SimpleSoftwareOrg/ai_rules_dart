@@ -89,6 +89,7 @@ FlutterKernelModuleInfo = provider(
         "recipes": "An application's debug modules only: a postorder depset of the closure's module recipes, " +
                    "from which the application fixes each module up for its flavour (`flavour_module_kernels`).",
         "recipe_id": "The id of this target's recipe in `recipes`, or None.",
+        "root_anchors": "list[File]: for a header-only module (`koutline == None`), at most one outline `File` per distinct `root.path` forwarded from its direct dependencies; empty for compiled modules (whose own `koutline` is their anchor).",
     },
 )
 
@@ -141,7 +142,7 @@ _EMBED_SOURCES_ATTR = {
 def _no_flutter_kernel_module(reason = None):
     """The provider of a target that compiles no module, saying why (`DartKernelInfo.not_modular`)."""
     empty = no_kernel_module(reason)
-    return [FlutterKernelModuleInfo(kernel_info = empty, test_snapshot = None, registrant_twins = None)]
+    return [FlutterKernelModuleInfo(kernel_info = empty, test_snapshot = None, registrant_twins = None, root_anchors = [])]
 
 def _own_package_record(info):
     """Returns the `DartPackageInfo` for the package a `DartInfo` itself owns.
@@ -385,7 +386,7 @@ def _kernel_module_base_args(ctx, package_config, roots, records, platform, opti
             args.add("--target-label", target_label)
     return args
 
-def _kernel_module_source_args(args, module, excluded, unused_inputs_list, options, closure_file = None):
+def _kernel_module_source_args(args, module, excluded, unused_inputs_list, options, closure_file = None, closure_root = None):
     """Append the per-source and output flags to the module compiler args.
 
     Args:
@@ -398,9 +399,19 @@ def _kernel_module_source_args(args, module, excluded, unused_inputs_list, optio
         options: struct with the compile options (`droppable`).
         closure_file: The `write_closure_file` File naming the outlines and
             transitive records, or None.
+        closure_root: List of unique root representative `File`s (direct
+            dependencies' outputs, or `[closure_file]` as fallback) to pass as
+            `--closure-root` so `=<st>|<kind>|<rel>` entries in `closure_file`
+            resolve across config transitions, or None.
     """
     if closure_file != None:
         args.add("--closure-file", closure_file)
+        if closure_root:
+            # Pass only the direct dependencies' unique roots (or the closure
+            # file's root as fallback), never `module.dep_kmods`: a transitive
+            # depset in `args` changes the action key when a leaf dep is added,
+            # defeating `unused_inputs_list`.
+            args.add_all(closure_root, before_each = "--closure-root", map_each = _root_path, expand_directories = False)
     else:
         args.add_all(module.dep_kmods, before_each = "--input-kmod", expand_directories = False)
     add_module_source_args(args, module.sources, unused_inputs_list != None)
@@ -639,8 +650,12 @@ def flutter_kernel_module_action(ctx, tools, module, options):
     # a module that joins the closure reruns nothing that does not read it.
     # Not for a per-flavour fix-up, whose arguments name its closure anyway.
     closure_file = None
+    closure_relative = getattr(tools, "closure_relative", False)
     if getattr(tools, "closure_file", True) and records != None and unused_inputs_list != None and not module.extra_inputs and getattr(module, "fixup", None) == None:
-        closure_file = write_closure_file(ctx, module.output, module.dep_kmods, records[1])
+        if closure_relative:
+            closure_file = write_closure_file(ctx, module.output, module.dep_kmods, records[1], relative = True)
+        else:
+            closure_file = write_closure_file(ctx, module.output, module.dep_kmods, records[1])
         records = (records[0], depset())
 
     args = _kernel_module_base_args(
@@ -658,6 +673,7 @@ def flutter_kernel_module_action(ctx, tools, module, options):
         unused_inputs_list = unused_inputs_list,
         options = options,
         closure_file = closure_file,
+        closure_root = _closure_root_files(closure_file, getattr(module, "closure_root_files", ())) if (closure_file != None and closure_relative) else None,
     )
     env_record = getattr(module, "env_record", None)
     if env_record != None:
@@ -931,6 +947,7 @@ def _header_only_module_info(closures, base):
             registrant_twins = None,
             recipes = _recipes(closures.ctx, closures.recipes, None),
             recipe_id = _recipe_id(closures.ctx) if closures.recipes != None else None,
+            root_anchors = getattr(closures, "root_anchors", []),
         ),
     ]
 
@@ -1041,6 +1058,7 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec):
             closure_excluded = spec.upstream_excluded,
             library_digests = library_digests,
             dep_library_digests = spec.dep_library_digests,
+            closure_root_files = getattr(spec, "closure_root_files", ()),
             env_record = env_record,
             unused_inputs_list = unused,
         ),
@@ -1247,6 +1265,7 @@ def _modular_dep_state(label, rule_deps, own_records, record_env = False):
         flutter_tracked = dep_tracked[0] if dep_tracked else None,
         test_snapshot = dep_snapshots[0] if dep_snapshots else None,
         recipes = _dep_recipes(dep_mod_infos) if record_env else None,
+        root_anchors = direct_dep_root_files(dep_mod_infos),
     )
 
 def _dep_recipes(dep_mod_infos):
@@ -1295,6 +1314,7 @@ def _compile_target_kernels(ctx, tools, flutter_sdk_info, target_name, package_n
         frontend_flags = job.frontend_flags,
         embed_sources = job.embed_sources,
         dep_library_digests = job.dep_library_digests,
+        closure_root_files = getattr(job, "closure_root_files", ()),
         record_env = job.recipes != None,
         env_keys = getattr(job, "env_keys", None),
         target_label = getattr(job, "target_label", ""),
@@ -1349,6 +1369,7 @@ def _compile_target_kernels(ctx, tools, flutter_sdk_info, target_name, package_n
                 part = part,
             )),
             recipe_id = _recipe_id(ctx) if job.recipes != None else None,
+            root_anchors = [],
         ),
     ]
 
@@ -1422,6 +1443,7 @@ def _flutter_kernel_module_aspect_impl(target, ctx):
                 cross_pkg_srcs = cross_pkg_srcs,
                 owned = owned,
                 edges = edges,
+                root_anchors = dep.root_anchors,
             ),
             base = struct(
                 base_dill = base_dill,
@@ -1459,6 +1481,7 @@ def _flutter_kernel_module_aspect_impl(target, ctx):
             frontend_flags = [TRACK_WIDGET_CREATION_FLAG] if tracked else [],
             embed_sources = embed_sources,
             dep_library_digests = dep_library_digests(dep.dep_kernels),
+            closure_root_files = dep.root_anchors,
             recipes = dep.recipes,
             env_keys = None if "*" in getattr(ctx.rule.attr, "env_keys", ["*"]) else tuple(getattr(ctx.rule.attr, "env_keys", ["*"])),
             target_label = str(target.label),
@@ -1513,7 +1536,8 @@ def _compile_flutter_entry_module(
         platform_dill,
         frontend_flags = [],
         native_assets = None,
-        version_defines = None):
+        version_defines = None,
+        closure_root_files = None):
     """Compiles one Flutter entry module against dependency outlines.
 
     Shared by the built-in test/app compiles below and the public custom-kernel
@@ -1548,6 +1572,7 @@ def _compile_flutter_entry_module(
             output = entry,
             koutline = None,
             extra_inputs = cross_pkg_srcs,
+            closure_root_files = closure_root_files if closure_root_files != None else [getattr(k, "koutline", None) for k in dep_kernels if getattr(k, "koutline", None) != None],
             closure_excluded = depset(
                 transitive = [k.closure_excluded for k in dep_kernels],
             ),
@@ -1765,11 +1790,12 @@ def compile_flutter_modular_test_kernel(
     # A `main` a library in `deps` lists comes from that library's module; the bootstrap imports it.
     sources = entry_sources_from_library(sources, entry_point_library(ctx.file.main, module_deps_of(ctx)))
 
-    dep_kernels = [
-        dep[FlutterKernelModuleInfo].kernel_info
+    dep_infos = [
+        dep[FlutterKernelModuleInfo]
         for dep in module_deps_of(ctx)
         if FlutterKernelModuleInfo in dep
     ]
+    dep_kernels = [info.kernel_info for info in dep_infos]
     entry = _compile_flutter_entry_module(
         ctx,
         tools,
@@ -1781,6 +1807,7 @@ def compile_flutter_modular_test_kernel(
         [TRACK_WIDGET_CREATION_FLAG] if getattr(ctx.attr, "track_widget_creation", False) else [],
         native_assets = native_assets,
         version_defines = version_defines,
+        closure_root_files = direct_dep_root_files(dep_infos),
     )
     return _link_flutter_test_entry_module(ctx, dep_kernels, entry, output)
 
@@ -1993,6 +2020,7 @@ def compile_flutter_modular_app_kernel(
 
     infos = [dep[FlutterKernelModuleInfo] for dep in module_deps_of(ctx) if FlutterKernelModuleInfo in dep]
     dep_kernels = [info.kernel_info for info in infos]
+    entry_root_files = [] if fixes_up_flavour else direct_dep_root_files(infos)
     if fixes_up_flavour:
         flavour = flavour_module_kernels(ctx, infos, version_defines)
         dep_kernels = [
@@ -2015,6 +2043,7 @@ def compile_flutter_modular_app_kernel(
         debug.flags if debug else [],
         native_assets = native_assets,
         version_defines = version_defines,
+        closure_root_files = entry_root_files,
     )
     dep_closure = depset(order = "postorder", transitive = [k.transitive_kmods for k in dep_kernels])
     kernel_link_action(
@@ -2150,6 +2179,7 @@ def flutter_modular_test_kernel(ctx, *, test_uri, deps, output, use_base_dill = 
         dep_kernels,
         ctx.label.name + ".flutter_entry.kmod",
         flutter_sdk_info.platform_kernel_dill,
+        closure_root_files = direct_dep_root_files([d[FlutterKernelModuleInfo] for d in deps if FlutterKernelModuleInfo in d]),
     )
     if use_base_dill:
         return _link_flutter_test_entry_module(ctx, dep_kernels, entry, output)
@@ -2232,6 +2262,7 @@ def flutter_modular_app_kernel(ctx, *, main, package_name, srcs, deps, output, u
         dep_kernels,
         ctx.label.name + ".flutter_entry.kmod",
         flutter_sdk_info.platform_kernel_dill,
+        closure_root_files = direct_dep_root_files([d[FlutterKernelModuleInfo] for d in deps if FlutterKernelModuleInfo in d]),
     )
     dep_closure = depset(
         order = "postorder",
@@ -2248,3 +2279,64 @@ def flutter_modular_app_kernel(ctx, *, main, package_name, srcs, deps, output, u
         base_keys = base_keys,
     )
     return base_dill
+
+def direct_dep_root_files(dep_infos):
+    """Returns unique root anchor `File`s from direct deps' `FlutterKernelModuleInfo`s.
+
+    Uses a direct dependency's `koutline` when it compiled one, or its bounded
+    `root_anchors` when it is a header-only facade (`koutline == None`). At most
+    one `File` is kept per distinct `root.path`, so the list grows only with the
+    number of distinct configuration roots, never with the number of transitive
+    libraries.
+
+    Args:
+        dep_infos: Sequence of `FlutterKernelModuleInfo` (or `None`).
+
+    Returns:
+        Deduplicated `list[File]` in first-seen order.
+    """
+    seen = {}
+    out = []
+    for info in dep_infos:
+        if info == None:
+            continue
+        kernel = info.kernel_info
+        koutline = getattr(kernel, "koutline", None)
+        candidates = [koutline] if koutline != None else getattr(info, "root_anchors", ())
+        for f in candidates:
+            if f == None:
+                continue
+            root = _root_path(f)
+            if not root or root in seen:
+                continue
+            seen[root] = True
+            out.append(f)
+    return out
+
+def _closure_root_files(closure_file, direct_files):
+    """Returns unique root representative `File`s from `direct_files`, falling back to `[closure_file]`.
+
+    Direct dependencies' outlines are used without appending `closure_file` when
+    any exist: a debug `flutter_application` entry sits in `dbg` while its
+    `module_deps` sit in `fastbuild`, and appending the entry's `dbg` root after
+    a `-ST-` `fastbuild` root would let `_resolveClosureMod` match non-`-ST-`
+    transitive outlines against `dbg`. When `direct_files` has no file with a
+    root (no deps, facade-only deps with `koutline = None`, or
+    `fixes_up_flavour` structs without `koutline`), falls back to `[closure_file]`.
+    """
+    seen = {}
+    out = []
+    for f in direct_files:
+        if f == None:
+            continue
+        root = _root_path(f)
+        if not root or root in seen:
+            continue
+        seen[root] = True
+        out.append(f)
+    if out:
+        return out
+    return [closure_file] if closure_file != None else []
+
+def _root_path(f):
+    return getattr(getattr(f, "root", None), "path", "")

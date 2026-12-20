@@ -13,6 +13,46 @@ commands:
       - path: unused_inputs/e/lib/base.dart
         from: 'final int value = 42;'
         to: 'final int value = 43;'
+  # Adding a leaf dependency under `//unused_inputs/e` must not recompile the
+  # upper library modules (`f`, `g`), thanks to `.closure` in
+  # `unused_inputs_list` and `--closure-root` coming from direct deps only.
+  # The test entry still recompiles (same as on `main`) because
+  # `_compile_flutter_entry_module` puts all closure `--record` flags in argv.
+  - name: warm unused_inputs_test before adding leaf dependency
+    run: bazel build --disk_cache= //:unused_inputs_test
+  - name: adding a leaf dependency skips recompiling upper modules
+    run: bazel build --disk_cache= --subcommands //:unused_inputs_test
+    write_files:
+      unused_inputs/extra_dep/BUILD.bazel: |
+        load("@rules_dart//dart:defs.bzl", "dart_library")
+
+        dart_library(
+            name = "extra_dep",
+            package_name = "unused_extra_dep",
+            srcs = ["lib/extra.dart"],
+            visibility = ["//unused_inputs:__subpackages__"],
+        )
+      unused_inputs/extra_dep/lib/extra.dart: |
+        /// A leaf dependency unused above `//unused_inputs/e`.
+        const String extraValue = 'extra';
+    replace_in_files:
+      - path: unused_inputs/e/BUILD.bazel
+        from: '    srcs = ["lib/base.dart"],'
+        to: "    srcs = [\"lib/base.dart\"],\n    deps = [\"//unused_inputs/extra_dep\"],"
+    expect:
+      output_contains:
+        - "Compiling Dart kernel module unused_inputs/extra_dep/extra_dep.flutter.kmod"
+        - "Compiling Dart kernel module unused_inputs/e/e.flutter.kmod"
+      output_not_contains:
+        - "Compiling Dart kernel module unused_inputs/f/f.flutter.kmod"
+        - "Compiling Dart kernel module unused_inputs/g/g.flutter.kmod"
+  - name: unused_inputs_test still passes after adding leaf dependency
+    run: bazel test --disk_cache= //:unused_inputs_test --test_output=errors
+  # A tracked `-c dbg` `flutter_test` compiles its entry in `dbg` while
+  # `module_deps` compiles in `fastbuild`; with only a header-only facade in
+  # `deps`, `--closure-root` must come from the facade's `root_anchors`.
+  - name: tracked dbg flutter_test over facade-only dep resolves fastbuild outlines
+    run: bazel test -c dbg --disk_cache= //:unused_inputs_facade_dbg_test --test_output=errors
   # A path of l10n.yaml that leads outside the project is refused, naming the
   # key: gen-l10n writes there, and the build declares what it writes in the
   # project's package. `output-localization-file` is relative to `output-dir`

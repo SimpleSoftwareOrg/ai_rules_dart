@@ -72,6 +72,7 @@ load(
     "package_of_indexed_source",
     "package_prefix_index",
     "publish_outline",
+    "write_closure_file",
 )
 load("//dart/private:dart_test_runner.bzl", "dart_test_runner_main")
 load(
@@ -135,11 +136,23 @@ def _analysis_mnemonic_test_impl(ctx):
         analysis_execution_requirements("DartAnalyzerSummary").get("worker-key-mnemonic"),
         "small summary actions share the DartAnalyze worker pool",
     )
+    asserts.equals(
+        env,
+        "1",
+        analysis_execution_requirements("DartAnalyzerSummary").get("supports-path-mapping"),
+        "DartAnalyzerSummary declares supports-path-mapping",
+    )
     for separate in ["DartAnalyzerSummaryBig", "DartAnalyze", "DartAnalyzeBig"]:
         asserts.false(
             env,
             "worker-key-mnemonic" in analysis_execution_requirements(separate),
             separate + " keeps its own separate worker pool",
+        )
+        asserts.equals(
+            env,
+            "1",
+            analysis_execution_requirements(separate).get("supports-path-mapping"),
+            separate + " declares supports-path-mapping",
         )
     return unittest.end(env)
 
@@ -1426,7 +1439,28 @@ def _closure_file_fallback_test_impl(ctx):
     asserts.false(env, "--input-kmod" in all_before_each_on, "closure_file = True moves --input-kmod out of args")
     asserts.equals(env, 1, len(writes_on), "closure_file = True writes one .closure file")
     asserts.true(env, "--input-kmod" in closure_before_each, ".closure file contains --input-kmod")
+    asserts.true(env, "--closure-root" in all_before_each_on, "closure_relative = True passes --closure-root")
     asserts.true(env, runs_on[0]["unused_inputs_list"] != None, "closure_file = True keeps unused_inputs_list")
+
+    rel_writes = []
+    rel_ctx = struct(
+        actions = struct(
+            declare_file = lambda name, sibling = None: struct(basename = name, path = "bazel-out/k8-fastbuild/bin/" + name, short_path = name),
+            args = lambda: struct(
+                items = [],
+                set_param_file_format = lambda *_a, **_kw: None,
+                add_all = lambda *a, **kw: rel_writes.append((a, kw)),
+            ),
+            write = lambda *_a, **_kw: None,
+        ),
+    )
+    rel_out = struct(basename = "lib.kmod", path = "bazel-out/k8-fastbuild/bin/pkg/lib.kmod", root = struct(path = "bazel-out/k8-fastbuild/bin"))
+    rel_dep = struct(basename = "dep.koutline", path = "bazel-out/k8-fastbuild/bin/pkg/dep.koutline", root = struct(path = "bazel-out/k8-fastbuild/bin"))
+    rel_st_dep = struct(basename = "st.koutline", path = "bazel-out/k8-fastbuild-ST-123/bin/pkg/st.koutline", root = struct(path = "bazel-out/k8-fastbuild-ST-123/bin"))
+    write_closure_file(rel_ctx, rel_out, depset([rel_dep]), relative = True)
+    mapped = rel_writes[0][1]["map_each"](rel_dep)
+    asserts.equals(env, "=|bin|pkg/dep.koutline", mapped, "write_closure_file(..., relative = True) strips config to =|bin|<rel>")
+    asserts.equals(env, "=-ST-123|bin|pkg/st.koutline", rel_writes[0][1]["map_each"](rel_st_dep), "preserves -ST- transition suffix")
     return unittest.end(env)
 
 _closure_file_fallback_test = unittest.make(_closure_file_fallback_test_impl)

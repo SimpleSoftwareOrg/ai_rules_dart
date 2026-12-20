@@ -139,6 +139,7 @@ Modular Flutter kernel info for a DartInfo target.
 | `registrant_twins` | Deprecated: always None; package:flutter now compiles once with the registrant define. |
 | `recipes` | An application's debug modules only: a postorder depset of the closure's module recipes, from which the application fixes each module up for its flavour (`flavour_module_kernels`). |
 | `recipe_id` | The id of this target's recipe in `recipes`, or None. |
+| `root_anchors` | list[File]: for a header-only module (`koutline == None`), at most one outline `File` per distinct `root.path` forwarded from its direct dependencies; empty for compiled modules (whose own `koutline` is their anchor). |
 
 ## `compile_package_config`
 
