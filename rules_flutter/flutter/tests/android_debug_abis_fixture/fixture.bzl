@@ -137,6 +137,17 @@ def declare_android_debug_abis_fixture(name = "android_debug_abis_fixture"):
     )
 
     android_model_app(
+        name = "x64_only_rel_app",
+        abis = ["x86_64"],
+        application = ":flutter_app",
+        hub = ":",
+        info = _INFO,
+        model = _MODEL,
+        tags = ["manual"],
+        variant = "release",
+    )
+
+    android_model_app(
         name = "prof_app",
         application = ":flutter_app",
         hub = ":",

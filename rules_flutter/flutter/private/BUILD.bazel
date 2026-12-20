@@ -1,5 +1,5 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
-load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_list_flag")
 load(":android_emulator_snapshot.bzl", _android_emulator_snapshot = "android_emulator_snapshot")
 load(":flutter_apple_plugin_library.bzl", "apple_engine_framework_targets")
 load(":flutter_test_assets.bzl", "flutter_test_assets")
@@ -64,6 +64,15 @@ platform(
 bool_flag(
     name = "android_aot_symbols",
     build_setting_default = False,
+    visibility = ["//visibility:public"],
+)
+
+# Set by `flutter_android_variant_bundle` on its own transition, never on a
+# command line: the Android ABIs whose native-assets mappings are merged into
+# the shared AOT kernel. Empty means all three Android ABIs.
+string_list_flag(
+    name = "android_aot_abis",
+    build_setting_default = [],
     visibility = ["//visibility:public"],
 )
 
