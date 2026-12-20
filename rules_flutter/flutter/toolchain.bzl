@@ -101,8 +101,11 @@ def _flutter_toolchain_impl(ctx):
         ctx.label.package == "" and
         ctx.label.name == "flutter_toolchain"
     )
+    dart_tc = ctx.attr.dart_toolchain[platform_common.ToolchainInfo] if ctx.attr.dart_toolchain else None
     toolchain_info = platform_common.ToolchainInfo(
         flutter_sdk_info = flutter_sdk_info,
+        dart_module_compiler_closure_file = getattr(dart_tc, "module_compiler_closure_file", True) if dart_tc else True,
+        dart_module_compiler_closure_defines = getattr(dart_tc, "module_compiler_closure_defines", False) if dart_tc else False,
         template_variables = template_variables,
         default = default,
         _is_builtin_default = is_builtin_default,

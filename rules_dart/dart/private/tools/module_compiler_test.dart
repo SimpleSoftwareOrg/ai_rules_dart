@@ -6268,6 +6268,209 @@ String userGreeting() => coreGreeting();
         isTrue,
       );
     });
+
+    test('reads -D defines from --closure-file and marks it unused only when no env key is read', () {
+      _compile(_moduleArgs('core'));
+      _write('reader/lib/reader.dart', '''
+const String mode = String.fromEnvironment('MODE', defaultValue: 'unset');
+String readMode() => mode;
+''');
+      _write('checker/lib/checker.dart', '''
+const bool hasMode = bool.hasEnvironment('MODE');
+bool checkMode() => hasMode;
+''');
+      _write('awaiter/lib/awaiter.dart', '''
+Future<int> sum(Stream<int> s) async {
+  var total = 0;
+  await for (final v in s) total += v;
+  return total;
+}
+''');
+
+      _compile([
+        ..._moduleArgs('user', deps: ['core']),
+        '-DMODE=prod',
+      ]);
+      _write(
+        'out/user_def.kmod.closure',
+        '--record\n'
+            'core|core|\n'
+            '--input-kmod\n'
+            'out/core.koutline\n'
+            '-DMODE=prod\n'
+            '-DEXTRA=ignored\n',
+      );
+      _compile([
+        ..._common('out/user_def.package_config.json', ['user']),
+        '--closure-file',
+        'out/user_def.kmod.closure',
+        '--source',
+        'package:user/user.dart',
+        '--input-source',
+        'user/lib/user.dart',
+        '--own-source-file',
+        'user/lib/user.dart',
+        '--output',
+        'out/user_def.kmod',
+        '--output-outline',
+        'out/user_def.koutline',
+        '--excluded-output',
+        'out/user_def.excluded',
+        '--unused-inputs-list',
+        'out/user_def.unused',
+      ]);
+      expect(_sameTree('out/user.kmod', 'out/user_def.kmod'), isTrue);
+      expect(_unused('user_def'), contains('out/user_def.kmod.closure'));
+
+      // A library that reads String.fromEnvironment keeps --closure-file used
+      // and matches inline -D byte-for-byte.
+      _compile([..._moduleArgs('reader'), '-DMODE=prod']);
+      _write('out/reader_def.kmod.closure', '-DMODE=prod\n');
+      _compile([
+        ..._common('out/reader_def.package_config.json', ['reader']),
+        '--closure-file',
+        'out/reader_def.kmod.closure',
+        '--source',
+        'package:reader/reader.dart',
+        '--input-source',
+        'reader/lib/reader.dart',
+        '--own-source-file',
+        'reader/lib/reader.dart',
+        '--output',
+        'out/reader_def.kmod',
+        '--output-outline',
+        'out/reader_def.koutline',
+        '--excluded-output',
+        'out/reader_def.excluded',
+        '--unused-inputs-list',
+        'out/reader_def.unused',
+      ]);
+      expect(_sameTree('out/reader.kmod', 'out/reader_def.kmod'), isTrue);
+      expect(
+        _unused('reader_def'),
+        isNot(contains('out/reader_def.kmod.closure')),
+      );
+
+      // bool.hasEnvironment also counts as an environment read.
+      _write('out/checker_def.kmod.closure', '-DMODE=prod\n');
+      _compile([
+        ..._common('out/checker_def.package_config.json', ['checker']),
+        '--closure-file',
+        'out/checker_def.kmod.closure',
+        '--source',
+        'package:checker/checker.dart',
+        '--input-source',
+        'checker/lib/checker.dart',
+        '--own-source-file',
+        'checker/lib/checker.dart',
+        '--output',
+        'out/checker_def.kmod',
+        '--output-outline',
+        'out/checker_def.koutline',
+        '--excluded-output',
+        'out/checker_def.excluded',
+        '--unused-inputs-list',
+        'out/checker_def.unused',
+      ]);
+      expect(
+        _unused('checker_def'),
+        isNot(contains('out/checker_def.kmod.closure')),
+      );
+
+      // dart.vm.product override via --closure-file overrides inline
+      // -Ddart.vm.product=false and keeps --closure-file used when lowered
+      // (e.g. `await for`).
+      _compile([..._moduleArgs('awaiter'), '-Ddart.vm.product=true']);
+      _write('out/awaiter_def.kmod.closure', '-Ddart.vm.product=true\n');
+      _compile([
+        ..._common('out/awaiter_def.package_config.json', ['awaiter']),
+        '--closure-file',
+        'out/awaiter_def.kmod.closure',
+        '--source',
+        'package:awaiter/awaiter.dart',
+        '--input-source',
+        'awaiter/lib/awaiter.dart',
+        '--own-source-file',
+        'awaiter/lib/awaiter.dart',
+        '--output',
+        'out/awaiter_def.kmod',
+        '--output-outline',
+        'out/awaiter_def.koutline',
+        '--excluded-output',
+        'out/awaiter_def.excluded',
+        '--unused-inputs-list',
+        'out/awaiter_def.unused',
+      ]);
+      expect(_sameTree('out/awaiter.kmod', 'out/awaiter_def.kmod'), isTrue);
+      expect(
+        _unused('awaiter_def'),
+        isNot(contains('out/awaiter_def.kmod.closure')),
+      );
+    });
+
+    test(
+      'worker recompiles with updated -D in --closure-file when env was read',
+      () async {
+        _write('reader/lib/reader.dart', '''
+const String mode = String.fromEnvironment('MODE', defaultValue: 'unset');
+String readMode() => mode;
+''');
+        _write('out/reader_w.kmod.closure', '-DMODE=first\n');
+        final List<String> args = [
+          ..._common('out/reader_w.package_config.json', ['reader']),
+          '--closure-file',
+          'out/reader_w.kmod.closure',
+          '--source',
+          'package:reader/reader.dart',
+          '--input-source',
+          'reader/lib/reader.dart',
+          '--own-source-file',
+          'reader/lib/reader.dart',
+          '--output',
+          'out/reader_w.kmod',
+          '--output-outline',
+          'out/reader_w.koutline',
+          '--excluded-output',
+          'out/reader_w.excluded',
+          '--unused-inputs-list',
+          'out/reader_w.unused',
+        ];
+        final _Worker worker = await _Worker.start();
+        final ({int exitCode, String output}) r1 = await worker.request(args);
+        expect(r1.exitCode, 0, reason: r1.output);
+        expect(
+          _unused('reader_w'),
+          isNot(contains('out/reader_w.kmod.closure')),
+        );
+
+        _write('out/reader_w.kmod.closure', '-DMODE=second\n');
+        final ({int exitCode, String output}) r2 = await worker.request(args);
+        expect(r2.exitCode, 0, reason: r2.output);
+        expect(await worker.close(), 0);
+        expect(
+          _unused('reader_w'),
+          isNot(contains('out/reader_w.kmod.closure')),
+        );
+
+        _compile([
+          ..._common('out/reader_ref.package_config.json', ['reader']),
+          '-DMODE=second',
+          '--source',
+          'package:reader/reader.dart',
+          '--input-source',
+          'reader/lib/reader.dart',
+          '--own-source-file',
+          'reader/lib/reader.dart',
+          '--output',
+          'out/reader_ref.kmod',
+          '--output-outline',
+          'out/reader_ref.koutline',
+          '--excluded-output',
+          'out/reader_ref.excluded',
+        ]);
+        expect(_sameTree('out/reader_w.kmod', 'out/reader_ref.kmod'), isTrue);
+      },
+    );
   });
 }
 

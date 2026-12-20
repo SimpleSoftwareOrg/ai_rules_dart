@@ -140,6 +140,7 @@ def _archive_repo_manifest_test_impl(ctx):
     # Manifest with analyzer_summary abi = 1 emits abi = 1 for analyzer_summary.
     abi_files = {}
     abi_manifest = _synthetic_manifest()
+    abi_manifest["module_compiler_abi"] = 3
     if "analyzer_summary" in abi_manifest["tools"]:
         abi_manifest["tools"]["analyzer_summary"]["abi"] = 1
     flutter_tools_archive_repo_impl(struct(
@@ -155,6 +156,7 @@ def _archive_repo_manifest_test_impl(ctx):
         repo_metadata = lambda reproducible: struct(reproducible = reproducible),
     ))
     abi_build = abi_files.get("BUILD.bazel", "")
+    asserts.true(env, 'name = "module_compiler"' in abi_build and "abi = 3," in abi_build, "expected abi = 3 for module_compiler: %s" % abi_build)
     if "analyzer_summary" in abi_manifest["tools"]:
         asserts.true(env, "abi = 1," in abi_build, "expected abi = 1 for analyzer_summary: %s" % abi_build)
     return unittest.end(env)

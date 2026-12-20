@@ -342,15 +342,27 @@ def _based_app_shapes_test_impl(ctx):
         )
     return analysistest.end(env)
 
+def _request_argv(actions, action):
+    """The request of a module compile: its `argv`, followed by the lines of its `--closure-file`."""
+    argv = action.argv
+    if "--closure-file" not in argv:
+        return argv
+    path = argv[argv.index("--closure-file") + 1]
+    for a in actions:
+        if a.content != None and [f for f in a.outputs.to_list() if f.path == path]:
+            return argv + a.content.split("\n")
+    fail("no action writes %s" % path)
+
 def _comma_stays_modular_test_impl(ctx):
     """A comma-bearing global define stays modular, and the entry compile carries it whole."""
     env = analysistest.begin(ctx)
     entry, _ = _entry_and_link(env)
     if entry:
+        req = _request_argv(analysistest.target_actions(env), entry)
         asserts.true(
             env,
-            "-DFOO=a,b" in entry.argv,
-            "the entry compile must carry the global define, got %s" % [a for a in entry.argv if a.startswith("-D")],
+            "-DFOO=a,b" in req,
+            "the entry compile must carry the global define, got %s" % [a for a in req if a.startswith("-D")],
         )
     return analysistest.end(env)
 
@@ -359,10 +371,11 @@ def _defines_stay_modular_test_impl(ctx):
     env = analysistest.begin(ctx)
     entry, _ = _entry_and_link(env)
     if entry:
+        req = _request_argv(analysistest.target_actions(env), entry)
         asserts.true(
             env,
-            "-DFOO=1" in entry.argv,
-            "the entry compile must carry the kernel's own define, got %s" % [a for a in entry.argv if a.startswith("-D")],
+            "-DFOO=1" in req,
+            "the entry compile must carry the kernel's own define, got %s" % [a for a in req if a.startswith("-D")],
         )
     return analysistest.end(env)
 

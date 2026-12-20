@@ -269,22 +269,21 @@ def _dart_toolchain_impl(ctx):
     )
 
     if ctx.attr.module_compiler == None:
-        supports_closure_file = True
-        supports_closure_relative = True
+        module_compiler_abi = MODULE_COMPILER_ABI
     elif PrebuiltToolAbiInfo in ctx.attr.module_compiler:
-        compiler_abi = ctx.attr.module_compiler[PrebuiltToolAbiInfo].abi
-        supports_closure_file = compiler_abi >= 1
-        supports_closure_relative = compiler_abi >= MODULE_COMPILER_ABI
+        module_compiler_abi = ctx.attr.module_compiler[PrebuiltToolAbiInfo].abi
     elif ctx.attr.module_compiler.label.repo_name != ctx.label.repo_name:
-        supports_closure_file = False
-        supports_closure_relative = False
+        module_compiler_abi = 0
     else:
-        supports_closure_file = True
-        supports_closure_relative = True
+        module_compiler_abi = MODULE_COMPILER_ABI
+    supports_closure_file = module_compiler_abi >= 1
+    supports_closure_relative = module_compiler_abi >= 2
+    supports_closure_defines = module_compiler_abi >= MODULE_COMPILER_ABI
     toolchain_info = platform_common.ToolchainInfo(
         dart_sdk_info = dart_sdk_info,
         module_compiler_closure_file = supports_closure_file,
         module_compiler_closure_relative = supports_closure_relative,
+        module_compiler_closure_defines = supports_closure_defines,
         template_variables = template_variables,
         default = default,
     )
