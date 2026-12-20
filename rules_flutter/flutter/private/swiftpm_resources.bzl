@@ -307,7 +307,7 @@ def _clang_accessor_source(function, header, bundle):
         "            selfBundle.bundleURL.URLByDeletingLastPathComponent,",
         "            selfBundle.bundleURL,",
         "            [NSBundle mainBundle].bundleURL,",
-        "        ];",
+        "        };",
         "        for (NSUInteger i = 0; i < sizeof(candidates) / sizeof(candidates[0]); i++) {",
         "            if (candidates[i] == nil) continue;",
         "            NSURL *bundleURL = [candidates[i] URLByAppendingPathComponent:@\"{bundle}\"];".replace("{bundle}", bundle),

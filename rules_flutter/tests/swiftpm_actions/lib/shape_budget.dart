@@ -16,12 +16,13 @@ library;
 /// `Mnemonic count` lines.
 const String shapeBudget = '''
 Action 1
+AppleRunnerObjcCheck 1
 AssetCatalogCompile 1
 BundleApp 1
 CompileRootInfoPlist 1
 CppArchive 21
 CppCompile 9
-CppModuleMap 36
+CppModuleMap 38
 CreateCombinedDossierZip 1
 DartImportCheck 1
 DartKernel 26
