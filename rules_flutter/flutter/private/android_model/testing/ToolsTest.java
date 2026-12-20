@@ -310,6 +310,253 @@ public final class ToolsTest {
     }
   }
 
+  private static byte[] arm64ElfBytes(String tag) {
+    byte[] tagBytes = tag.getBytes(StandardCharsets.UTF_8);
+    byte[] b = new byte[64 + tagBytes.length];
+    b[0] = 0x7f;
+    b[1] = 'E';
+    b[2] = 'L';
+    b[3] = 'F';
+    b[4] = 2; // ELF64
+    b[5] = 1; // little endian
+    b[6] = 1;
+    b[18] = (byte) 0xB7; // EM_AARCH64 = 183
+    b[19] = 0;
+    System.arraycopy(tagBytes, 0, b, 64, tagBytes.length);
+    return b;
+  }
+
+  private static void nativeDirAndJniPickFirsts(Path tmp) throws Exception {
+    if (System.getProperty("os.name").toLowerCase().contains("win")) return;
+    Path d1 = Files.createDirectories(tmp.resolve("nd/d1"));
+    Path d2 = Files.createDirectories(tmp.resolve("nd/d2"));
+    byte[] stl = arm64ElfBytes("libc++-shared");
+    Files.write(d1.resolve("libc++_shared.so"), stl);
+    Files.write(d2.resolve("libc++_shared.so"), stl);
+    Files.write(d1.resolve("libappnative.so"), arm64ElfBytes("app"));
+    Files.write(d2.resolve("libplugin.so"), arm64ElfBytes("plugin"));
+
+    // Simulate llvm-strip appending a byte so stripped output differs in size from input (required for addSymbols).
+    Path fakeStrip = script(tmp, "and_strip", "cp \"$4\" \"$3\"; printf '!' >> \"$3\"");
+    Path fakeObjcopy = script(tmp, "and_objcopy", "cp \"$2\" \"$3\"");
+
+    // Two CMake dirs with identical libc++_shared.so package it once cleanly.
+    Path outZip = tmp.resolve("nd/cmake.zip");
+    Path outSyms = tmp.resolve("nd/cmake_syms.zip");
+    ByteArrayOutputStream err = new ByteArrayOutputStream();
+    int rc = Apk.nativeDir(List.of(
+        "--abi", "arm64-v8a",
+        "--strip", fakeStrip.toString(),
+        "--objcopy", fakeObjcopy.toString(),
+        "--level", "symbol_table",
+        "--symbols-out", outSyms.toString(),
+        "--out", outZip.toString(),
+        d1.toString(), d2.toString()), new PrintStream(err));
+    check(rc == 0, "identical libc++_shared.so across two CMake dirs succeeds: " + err);
+    List<String> zipNames = names(outZip);
+    check(zipNames.equals(List.of(
+        "lib/arm64-v8a/libappnative.so",
+        "lib/arm64-v8a/libc++_shared.so",
+        "lib/arm64-v8a/libplugin.so")), "libc++_shared.so packaged once: " + zipNames);
+    List<String> symNames = names(outSyms);
+    check(symNames.equals(List.of(
+        "arm64-v8a/libappnative.so.sym",
+        "arm64-v8a/libc++_shared.so.sym",
+        "arm64-v8a/libplugin.so.sym")), "symbol files extracted and libc++_shared.so.sym written once: " + symNames);
+    try (ZipFile z = new ZipFile(outZip.toFile())) {
+      byte[] kept = z.getInputStream(z.getEntry("lib/arm64-v8a/libappnative.so")).readAllBytes();
+      check(java.util.Arrays.equals(kept, arm64ElfBytes("app!")), "packaged library is stripped");
+    }
+
+    // Different .so with same name across two dirs fails naming both origins without --jni-pick-first and succeeds with it.
+    Files.write(d1.resolve("liboverlap.so"), arm64ElfBytes("from-d1"));
+    Files.write(d2.resolve("liboverlap.so"), arm64ElfBytes("from-d2"));
+    ByteArrayOutputStream dupErr = new ByteArrayOutputStream();
+    int failRc = Apk.nativeDir(List.of(
+        "--abi", "arm64-v8a",
+        "--strip", fakeStrip.toString(),
+        "--out", tmp.resolve("nd/fail.zip").toString(),
+        d1.toString(), d2.toString()), new PrintStream(dupErr));
+    String dupMsg = dupErr.toString(StandardCharsets.UTF_8);
+    check(failRc == 1
+            && dupMsg.contains(d1.resolve("liboverlap.so").toString())
+            && dupMsg.contains(d2.resolve("liboverlap.so").toString()),
+        "different overlapping .so names both origins without pickFirsts: " + dupMsg);
+
+    Path pfZip = tmp.resolve("nd/pf.zip");
+    ByteArrayOutputStream pfErr = new ByteArrayOutputStream();
+    int pfRc = Apk.nativeDir(List.of(
+        "--abi", "arm64-v8a",
+        "--strip", fakeStrip.toString(),
+        "--jni-pick-first", "lib/arm64-v8a/liboverlap.so",
+        "--out", pfZip.toString(),
+        d1.toString(), d2.toString()), new PrintStream(pfErr));
+    check(pfRc == 0, "overlapping .so succeeds with --jni-pick-first: " + pfErr);
+    try (ZipFile z = new ZipFile(pfZip.toFile())) {
+      byte[] kept = z.getInputStream(z.getEntry("lib/arm64-v8a/liboverlap.so")).readAllBytes();
+      check(java.util.Arrays.equals(kept, arm64ElfBytes("from-d1!")), "first dir wins with pickFirsts");
+    }
+
+    // Apk.pack: Maven AAR (--native) + CMake zip (--zip) collision fails naming both origins unless jni-pick-first matches (AAR wins).
+    Path aarSo = Files.createDirectories(tmp.resolve("nd/aar")).resolve("liboverlap.so");
+    Files.write(aarSo, arm64ElfBytes("from-aar"));
+    try {
+      Apk.pack(List.of(
+          "--unsigned",
+          "--out", tmp.resolve("nd/collision.apk").toString(),
+          "--native", "arm64-v8a=" + aarSo,
+          "--zip", pfZip.toString()));
+      check(false, "Maven AAR vs CMake zip collision without pickFirsts must fail");
+    } catch (java.io.IOException expected) {
+      String msg = expected.getMessage();
+      check(msg.contains("pickFirsts")
+              && msg.contains(aarSo.toString())
+              && msg.contains(pfZip.toString()),
+          "collision names both origins and asks for pickFirsts: " + msg);
+    }
+
+    Path pickedApk = tmp.resolve("nd/picked.apk");
+    Apk.pack(List.of(
+        "--unsigned",
+        "--out", pickedApk.toString(),
+        "--native", "arm64-v8a=" + aarSo,
+        "--jni-pick-first", "lib/arm64-v8a/liboverlap.so",
+        "--zip", pfZip.toString()));
+    try (ZipFile z = new ZipFile(pickedApk.toFile())) {
+      byte[] kept = z.getInputStream(z.getEntry("lib/arm64-v8a/liboverlap.so")).readAllBytes();
+      check(java.util.Arrays.equals(kept, arm64ElfBytes("from-aar")), "Maven AAR wins on jniLibs.pickFirsts");
+    }
+
+    // Glob --jni-pick-first (`**/libc++_shared.so`) resolves distinct libc++_shared.so across two zips cleanly.
+    Path stlZip1 = tmp.resolve("nd/stl1.zip");
+    Path stlZip2 = tmp.resolve("nd/stl2.zip");
+    writeZipBytes(stlZip1, Map.of("lib/arm64-v8a/libc++_shared.so", arm64ElfBytes("stl-1")));
+    writeZipBytes(stlZip2, Map.of("lib/arm64-v8a/libc++_shared.so", arm64ElfBytes("stl-2")));
+    Path globApk = tmp.resolve("nd/glob.apk");
+    Apk.pack(List.of(
+        "--unsigned",
+        "--out", globApk.toString(),
+        "--jni-pick-first", "**/libc++_shared.so",
+        "--zip", stlZip1.toString(),
+        "--zip", stlZip2.toString()));
+    try (ZipFile z = new ZipFile(globApk.toFile())) {
+      byte[] kept = z.getInputStream(z.getEntry("lib/arm64-v8a/libc++_shared.so")).readAllBytes();
+      check(java.util.Arrays.equals(kept, arm64ElfBytes("stl-1")), "glob **/libc++_shared.so picks first zip");
+    }
+
+    // Two distinct zip parts colliding without pickFirsts name both zip archives.
+    try {
+      Apk.pack(List.of(
+          "--unsigned",
+          "--out", tmp.resolve("nd/zip_collision.apk").toString(),
+          "--zip", stlZip1.toString(),
+          "--zip", stlZip2.toString()));
+      check(false, "distinct zip .so collision without pickFirsts must fail");
+    } catch (java.io.IOException expected) {
+      String msg = expected.getMessage();
+      check(msg.contains(stlZip1.toString()) && msg.contains(stlZip2.toString()),
+          "zip collision names both archives: " + msg);
+    }
+
+    // Malformed lib/<name>.so zip entry (not lib/<abi>/<name>.so) is rejected cleanly.
+    Path badLibZip = tmp.resolve("nd/bad_lib.zip");
+    writeZipBytes(badLibZip, Map.of("lib/foo.so", arm64ElfBytes("bad")));
+    try {
+      Apk.pack(List.of(
+          "--unsigned",
+          "--out", tmp.resolve("nd/bad_lib.apk").toString(),
+          "--zip", badLibZip.toString()));
+      check(false, "malformed lib/foo.so entry must fail");
+    } catch (java.io.IOException expected) {
+      check(expected.getMessage().contains("lib/foo.so"), "rejects malformed lib/foo.so: " + expected.getMessage());
+    }
+
+    // Bundle debug symbol resolution rejects path traversal and absolute zip-slip entries.
+    Path symRoot = tmp.resolve("nd/symbols");
+    check(Bundle.resolveSymbolPath(symRoot, "arm64-v8a/libdemo.so.sym", "syms.zip").startsWith(symRoot),
+        "valid symbol entry stays under symbols root");
+    for (String bad : List.of("../escape.sym", "/abs/escape.sym")) {
+      try {
+        Bundle.resolveSymbolPath(symRoot, bad, "syms.zip");
+        check(false, "zip-slip symbol entry must fail: " + bad);
+      } catch (java.io.IOException expected) {
+        check(expected.getMessage().contains(bad), "zip-slip rejection names entry: " + expected.getMessage());
+      }
+    }
+  }
+
+  private static void nativeDirKeepDebugSymbolsAndPickFirsts(Path tmp) throws Exception {
+    if (System.getProperty("os.name").toLowerCase().contains("win")) return;
+    Path d1 = Files.createDirectories(tmp.resolve("nd_keep/d1"));
+    Path d2 = Files.createDirectories(tmp.resolve("nd_keep/d2"));
+    byte[] keepFirst = arm64ElfBytes("keep-first");
+    byte[] keepSecond = arm64ElfBytes("keep-second");
+    Path failStrip = script(tmp, "keep_dup_strip_must_not_run", "echo 'strip must not run' >&2; exit 1");
+
+    // Kept library with identical bytes in two dirs: stored once, unstripped, no symbols.
+    Files.write(d1.resolve("libkeep.so"), keepFirst);
+    Files.write(d2.resolve("libkeep.so"), keepFirst);
+    Path sameZip = tmp.resolve("nd_keep/same.zip");
+    Path sameSyms = tmp.resolve("nd_keep/same_syms.zip");
+    ByteArrayOutputStream sameErr = new ByteArrayOutputStream();
+    int sameRc = Apk.nativeDir(List.of(
+        "--abi", "arm64-v8a",
+        "--strip", failStrip.toString(),
+        "--objcopy", failStrip.toString(),
+        "--level", "symbol_table",
+        "--keep-debug-symbols", "**/libkeep.so",
+        "--symbols-out", sameSyms.toString(),
+        "--out", sameZip.toString(),
+        d1.toString(), d2.toString()), new PrintStream(sameErr));
+    check(sameRc == 0, "identical kept library across two dirs succeeds: " + sameErr);
+    check(names(sameZip).equals(List.of("lib/arm64-v8a/libkeep.so")),
+        "identical kept library stored once: " + names(sameZip));
+    check(names(sameSyms).isEmpty(), "identical kept library emits no symbols");
+    try (ZipFile z = new ZipFile(sameZip.toFile())) {
+      byte[] kept = z.getInputStream(z.getEntry("lib/arm64-v8a/libkeep.so")).readAllBytes();
+      check(Arrays.equals(kept, keepFirst), "identical kept library keeps exact unstripped bytes");
+    }
+
+    // Kept library with different bytes and no --jni-pick-first: fails naming both origins and pickFirsts.
+    Files.write(d2.resolve("libkeep.so"), keepSecond);
+    ByteArrayOutputStream diffErr = new ByteArrayOutputStream();
+    int diffRc = Apk.nativeDir(List.of(
+        "--abi", "arm64-v8a",
+        "--strip", failStrip.toString(),
+        "--keep-debug-symbols", "**/libkeep.so",
+        "--out", tmp.resolve("nd_keep/diff.zip").toString(),
+        d1.toString(), d2.toString()), new PrintStream(diffErr));
+    String diffMsg = diffErr.toString(StandardCharsets.UTF_8);
+    check(diffRc == 1
+            && diffMsg.contains("pickFirsts")
+            && diffMsg.contains(d1.resolve("libkeep.so").toString())
+            && diffMsg.contains(d2.resolve("libkeep.so").toString()),
+        "different kept library without pickFirsts fails naming both origins and pickFirsts: " + diffMsg);
+
+    // Kept library with different bytes and matching --jni-pick-first: first wins, unstripped, once, no symbols.
+    Path pfZip = tmp.resolve("nd_keep/pf.zip");
+    Path pfSyms = tmp.resolve("nd_keep/pf_syms.zip");
+    ByteArrayOutputStream pfErr = new ByteArrayOutputStream();
+    int pfRc = Apk.nativeDir(List.of(
+        "--abi", "arm64-v8a",
+        "--strip", failStrip.toString(),
+        "--objcopy", failStrip.toString(),
+        "--level", "symbol_table",
+        "--keep-debug-symbols", "**/libkeep.so",
+        "--jni-pick-first", "lib/arm64-v8a/libkeep.so",
+        "--symbols-out", pfSyms.toString(),
+        "--out", pfZip.toString(),
+        d1.toString(), d2.toString()), new PrintStream(pfErr));
+    check(pfRc == 0, "different kept library with --jni-pick-first succeeds: " + pfErr);
+    check(names(pfZip).equals(List.of("lib/arm64-v8a/libkeep.so")),
+        "kept library with --jni-pick-first stored once: " + names(pfZip));
+    check(names(pfSyms).isEmpty(), "kept library with --jni-pick-first emits no symbols");
+    try (ZipFile z = new ZipFile(pfZip.toFile())) {
+      byte[] kept = z.getInputStream(z.getEntry("lib/arm64-v8a/libkeep.so")).readAllBytes();
+      check(Arrays.equals(kept, keepFirst), "kept library with --jni-pick-first keeps first unstripped bytes");
+    }
+  }
+
   /** One class, as bytecode: what D8 dexes below. */
   private static byte[] helloClass() {
     org.objectweb.asm.ClassWriter w = new org.objectweb.asm.ClassWriter(0);
@@ -1495,6 +1742,8 @@ public final class ToolsTest {
     artProfile(tmp);
     strip(tmp);
     packagingSettings(tmp);
+    nativeDirAndJniPickFirsts(tmp);
+    nativeDirKeepDebugSymbolsAndPickFirsts(tmp);
     nativeAssets(tmp);
     storedPayload(tmp);
     bundleDeflate(tmp);

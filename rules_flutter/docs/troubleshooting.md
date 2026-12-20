@@ -243,19 +243,28 @@ bazel run @rules_flutter//flutter:pub -- upgrade
 
 ## Android native CMake or ndk-build plugin (`native_built_elsewhere`)
 
+<!-- source: flutter/private/android_model/targets.bzl | List the project in `cmake_build` of `flutter_android_app`, or in `native_built_elsewhere` if Bazel builds that library on the Dart side -->
 <!-- source: flutter/private/android_model/targets.bzl | If Bazel builds that library on the Dart side, list the project in `native_built_elsewhere` of `flutter_android_app` -->
 ```text
-project :<plugin>: native code built by CMake (<path>). If Bazel builds that library on the Dart side, list the project in `native_built_elsewhere` of `flutter_android_app`
+project :<plugin>: native code built by CMake (<path>). List the project in `cmake_build` of `flutter_android_app`, or in `native_built_elsewhere` if Bazel builds that library on the Dart side
+```
+
+Or for an `ndk-build` project (or a project with both CMake and `ndk-build`):
+
+```text
+project :<plugin>: native code built by ndk-build (<path>). If Bazel builds that library on the Dart side, list the project in `native_built_elsewhere` of `flutter_android_app`
 ```
 
 **Cause:** An Android plugin in `android_model.json` declares CMake or `ndk-build` native compilation that Bazel does not invoke directly from Gradle.
 
-**Fix:** Build the native `.so` via a Bazel C/C++/Rust target (or `dart_build_hook` / `package:jni` native assets) and list that Gradle project name in `native_built_elsewhere` on `flutter_android_app`:
+**Fix:** For a CMake project, list it in `cmake_build` on `flutter_android_app`, or build the native `.so` via a Bazel C/C++/Rust target (or `dart_build_hook` / `package:jni` native assets) and list that Gradle project name in `native_built_elsewhere` on `flutter_android_app`:
 
 ```starlark
 flutter_android_app(
     name = "app",
     # ...
-    native_built_elsewhere = [":<plugin>"],
+    cmake_build = [":<plugin>"],
+    # Or, when Bazel builds the library on the Dart side:
+    # native_built_elsewhere = [":<plugin>"],
 )
 ```

@@ -115,6 +115,9 @@ final class Cmake {
       }
 
       collectLibraries(libOutDir, buildDir, outDir);
+      if ("c++_shared".equals(stl)) {
+        copySharedStl(ndkRoot, abi, outDir);
+      }
       return 0;
     } finally {
       deleteTree(scratch);
@@ -421,6 +424,47 @@ final class Cmake {
     Set<String> copied = new LinkedHashSet<>();
     copySosFrom(libOutDir, outDir, copied, false);
     copySosFrom(buildDir, outDir, copied, true);
+  }
+
+  static void copySharedStl(Path ndkRoot, String abi, Path outDir) throws IOException {
+    Path dest = outDir.resolve("libc++_shared.so");
+    if (Files.exists(dest)) return;
+    Path src = ndkRoot == null ? null : findSharedStl(ndkRoot, abi);
+    if (src == null) {
+      throw new IOException(
+          "libc++_shared.so not found for ABI " + abi + " (stl=c++_shared) under NDK root " + ndkRoot);
+    }
+    Files.createDirectories(outDir);
+    Files.copy(src, dest, StandardCopyOption.REPLACE_EXISTING);
+  }
+
+  static Path findSharedStl(Path ndkRoot, String abi) throws IOException {
+    String triple = abiTriple(abi);
+    if (triple != null) {
+      Path prebuilt = ndkRoot.resolve("toolchains/llvm/prebuilt");
+      if (Files.isDirectory(prebuilt)) {
+        List<Path> matches;
+        try (Stream<Path> hosts = Files.list(prebuilt)) {
+          matches = hosts
+              .filter(Files::isDirectory)
+              .sorted()
+              .map(h -> h.resolve("sysroot/usr/lib").resolve(triple).resolve("libc++_shared.so"))
+              .filter(Files::isRegularFile)
+              .toList();
+        }
+        if (!matches.isEmpty()) return matches.get(0);
+      }
+    }
+    Path legacy = ndkRoot.resolve("sources/cxx-stl/llvm-libc++/libs").resolve(abi).resolve("libc++_shared.so");
+    return Files.isRegularFile(legacy) ? legacy : null;
+  }
+
+  private static String abiTriple(String abi) {
+    if ("arm64-v8a".equals(abi)) return "aarch64-linux-android";
+    if ("armeabi-v7a".equals(abi)) return "arm-linux-androideabi";
+    if ("x86".equals(abi)) return "i686-linux-android";
+    if ("x86_64".equals(abi)) return "x86_64-linux-android";
+    return null;
   }
 
   private static void copySosFrom(
