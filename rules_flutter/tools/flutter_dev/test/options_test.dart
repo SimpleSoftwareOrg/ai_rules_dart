@@ -122,4 +122,35 @@ void main() {
       );
     },
   );
+
+  test('ide accepts repeatable --bazel-target and --all without leaking into sharedFlags', () {
+    final multi = Options.parse(<String>[
+      'ide',
+      '--bazel=/opt/bazel',
+      '--bazel-target=//a:app',
+      '--bazel-target=//b:app',
+      '--bazel-target=//a:app',
+      '--bazel-arg=--config=dev',
+    ]);
+    expect(multi.targets, <String>['//a:app', '//b:app']);
+    expect(multi.allTargets, isFalse);
+    expect(multi.sharedFlags, <String>[
+      '--bazel=/opt/bazel',
+      '--bazel-arg=--config=dev',
+    ]);
+    expect(multi.ownFlagsFor('//b:app'), <String>[
+      '--bazel=/opt/bazel',
+      '--bazel-target=//b:app',
+      '--bazel-arg=--config=dev',
+    ]);
+
+    final all = Options.parse(<String>['ide', '--all']);
+    expect(all.allTargets, isTrue);
+    expect(all.commandArgs, isEmpty);
+
+    // `--all` on stock passthrough commands is left untouched in commandArgs.
+    final stockAll = Options.parse(<String>['pub', '--all']);
+    expect(stockAll.allTargets, isFalse);
+    expect(stockAll.commandArgs, <String>['--all']);
+  });
 }

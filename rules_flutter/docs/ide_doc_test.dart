@@ -59,11 +59,21 @@ void main() {
   test('VS Code launch example matches flutter_dev ide output', () {
     final String block = _extractBlock(ideDoc, 'flutter-dev-vscode-launch');
     final String json = const JsonEncoder.withIndent('  ').convert(
-      vscodeLaunch(
-        target: '//:app',
-        flags: const <String>['--bazel-target=//:app'],
-        program: 'lib/main.dart',
-      ),
+      vscodeLaunch(const <IdeLaunchTarget>[
+        IdeLaunchTarget(
+          target: '//:app',
+          program: 'lib/main.dart',
+          flags: <String>['--bazel-target=//:app'],
+        ),
+      ]),
+    );
+    expect(block, equals('$json\n'));
+  });
+
+  test('VS Code settings example matches flutter_dev ide output', () {
+    final String block = _extractBlock(ideDoc, 'flutter-dev-vscode-settings');
+    final String json = const JsonEncoder.withIndent('  ').convert(
+      vscodeRecommendedSettings('<flutter-sdk-root>'),
     );
     expect(block, equals('$json\n'));
   });
@@ -72,7 +82,6 @@ void main() {
     final String block = _extractBlock(ideDoc, 'flutter-dev-intellij-run');
     final String expected = intellijRunConfiguration(
       target: '//:app',
-      flags: const <String>['--bazel-target=//:app'],
       program: 'lib/main.dart',
     );
     expect(block, equals(expected));

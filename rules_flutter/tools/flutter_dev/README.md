@@ -8,7 +8,7 @@ the rules' own copy of `flutter run`, `flutter_bazel`; see "Moving from `flutter
 bazel run @rules_flutter//tools/flutter_dev -- run --bazel-target=//:app -d emulator-5554
 bazel run @rules_flutter//tools/flutter_dev -- attach --bazel-target=//:app -d emulator-5554
 bazel run @rules_flutter//tools/flutter_dev -- run --bazel-target=//:web -d chrome
-bazel run @rules_flutter//tools/flutter_dev -- ide --bazel-target=//:app
+bazel run @rules_flutter//tools/flutter_dev -- ide --all
 ```
 
 Run it from the Flutter project directory (the one with `pubspec.yaml`). Every argument that does
@@ -18,7 +18,8 @@ there. Its own options:
 
 | Option | What it does |
 |---|---|
-| `--bazel-target=<label>` | The app to build: an `.apk`, a desktop bundle, an `.app`/`.ipa`/`.zip`. For the web, a `flutter_web_app` / `flutter_web_bundle`, or a target with a `flutter_application` below it. Required. |
+| `--bazel-target=<label>` | The app to build: an `.apk`, a desktop bundle, an `.app`/`.ipa`/`.zip`. For the web, a `flutter_web_app` / `flutter_web_bundle`, or a target with a `flutter_application` below it. Required for `run` and `attach`; repeatable for `ide`. |
+| `--all` | Query all host-compatible Flutter app targets under the project (`ide` only). |
 | `--bazel=<path>` | The Bazel executable. Default: `$BAZEL`, then `bazel`. |
 | `--bazel-arg=<arg>` | An extra `bazel build` argument (`--bazel-arg=--config=android`). Repeatable. |
 | `--bazel-flutter=<path>` | The stock `flutter` executable or its SDK root. Default: `$FLUTTER_ROOT`, then `flutter` on `PATH`. |
@@ -135,18 +136,37 @@ and the links of step 3.
 
 ## IDEs
 
-`flutter_dev ide --bazel-target=//:app` does the set-up of `run`, copies itself to
-`.dart_tool/flutter_dev/flutter_dev`, and writes:
+`flutter_dev ide --all` (or one or more `--bazel-target=<label>` flags) does the package-config and
+generated-source set-up of `run`, copies itself to `.dart_tool/flutter_dev/flutter_dev`, and writes:
 
-- `.vscode/launch.json` (when there is none; otherwise it prints the configurations): a `launch`
-  and an `attach` configuration of the Dart extension with `customTool` set to that copy, the
-  `--bazel*` options as `toolArgs`, and the app's `main` as `program`.
-- `.run/flutter_dev_<target>.run.xml`, a Flutter run configuration for IntelliJ and Android Studio
-  that starts from the app's `main`, and an SDK shim in `.dart_tool/flutter_dev/sdk`. The Flutter plugin there always runs
-  `<Flutter SDK>/bin/flutter`, so set the project's Flutter SDK path to the shim: its
-  `bin/flutter` is `flutter_dev`, which adds the `--bazel*` options it was set up with, and every
-  other entry links to the real SDK. Commands other than `run` and `attach` go to the real SDK
-  unchanged.
+- `.vscode/settings.json` (created or updated non-destructively — missing keys are added while
+  existing keys, comments, and formatting are never overwritten; if a key already exists, the
+  recommended settings are printed without modifying it):
+  ```json
+  {
+    "dart.runPubGetOnPubspecChanges": "never",
+    "dart.flutterSdkPath": "<pinned Flutter SDK root>",
+    "files.watcherExclude": {"**/bazel-*/**": true},
+    "search.exclude": {"**/bazel-*/**": true}
+  }
+  ```
+- `.vscode/launch.json` (merged as JSON with comments — only configurations whose `name` starts
+  with `flutter_dev` are updated or pruned when targets are removed, leaving user configurations and
+  comments byte-for-byte intact; if the file cannot be parsed, the configurations are printed and
+  the command exits non-zero): three entries per target (`flutter_dev run <label>`,
+  `flutter_dev run <label> (profile)` with `"flutterMode": "profile"`, and
+  `flutter_dev attach <label>`), each carrying `program` (`main` of the application), `--flavor`
+  when set, `customTool` pointing at `.dart_tool/flutter_dev/flutter_dev`, and that target's
+  `--bazel*` flags in `toolArgs`.
+- `.run/flutter_dev<target>.run.xml` (one file per target, with stale `flutter_dev` configs for
+  removed targets pruned on the next run): a Flutter run configuration for IntelliJ and Android
+  Studio starting from the app's `main` with `--bazel-target=<label>` (and `--flavor` when set) in
+  `additionalArgs`, plus an SDK shim in `.dart_tool/flutter_dev/sdk` holding only shared `--bazel*`
+  options. Set the project's Flutter SDK path to the shim: its `bin/flutter` is `flutter_dev` and
+  every other entry links to the real SDK so commands other than `run` and `attach` pass through.
+
+Do **not** create a `WORKSPACE` file in a `MODULE.bazel` project just to trigger VS Code's legacy
+Bazel support — the extension disables the Dart Tooling Daemon when it detects `WORKSPACE`.
 
 The package config holds the `dev_dependencies` as well, so the analyzer resolves
 `package:flutter_lints/flutter.yaml` and a test's `package:flutter_test` (`flutter analyze --no-pub`).
