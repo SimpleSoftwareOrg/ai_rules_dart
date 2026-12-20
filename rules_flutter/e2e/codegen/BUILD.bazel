@@ -287,6 +287,21 @@ flutter_test(
     ],
 )
 
+# Exercises: a tracked `-c dbg` `flutter_test` whose only direct dependency is
+# a header-only facade (`koutline == None`). Entry compiles in `dbg` while
+# `module_deps` compiles in `fastbuild` (`test_modules_transition`), so the
+# entry must receive the `fastbuild` root through the facade's `root_anchors`.
+flutter_test(
+    name = "unused_inputs_facade_dbg_test",
+    package_name = "codegen_e2e",
+    size = "medium",
+    main = "test/facade_dbg_test.dart",
+    tags = ["manual"],
+    target_compatible_with = _HOST_COMPATIBLE,
+    track_widget_creation = True,
+    deps = ["//unused_inputs/facade"],
+)
+
 # Exercises: Native Assets under flutter_tester. The library is owned by a
 # dependency, so nothing here names an asset — the way a pub package's
 # hook-built library arrives. A test loads no application bundle, so this is

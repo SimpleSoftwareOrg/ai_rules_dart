@@ -1,0 +1,15 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
+
+# Header-only grouping library: exercises a debug tracked `flutter_test`
+# whose only direct dependency has `koutline == None`.
+dart_library(
+    name = "facade",
+    package_name = "unused_facade",
+    srcs = [],
+    visibility = ["//:__pkg__"],
+    deps = [
+        "//unused_inputs/g",
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+)

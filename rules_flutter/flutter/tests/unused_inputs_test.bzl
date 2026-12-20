@@ -20,7 +20,7 @@ load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 # buildifier: disable=bzl-visibility
 load("@rules_dart//dart/internal:utils.bzl", "BIG_MODULE_MIN_SOURCES", "KEEP_MODULE_MIN_SOURCES")
 load("//flutter/private:app_entrypoint.bzl", "APP_SCHEME")
-load("//flutter/private:flutter_kernel_module.bzl", "FlutterKernelModuleInfo", "closed_dep_outline_inputs", "closed_dep_static_outlines", "flutter_kernel_module_action", "flutter_kernel_module_aspect", "publish_outline")
+load("//flutter/private:flutter_kernel_module.bzl", "FlutterKernelModuleInfo", "closed_dep_outline_inputs", "closed_dep_static_outlines", "direct_dep_root_files", "flutter_kernel_module_action", "flutter_kernel_module_aspect", "publish_outline")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
 visibility(["//flutter/tests/..."])
@@ -904,10 +904,161 @@ def _closure_file_wiring_test_impl(ctx):
     asserts.equals(env, ["own|pkg/own|3.9", "dep|pkg/dep|"], record_vals_f, "fixup keeps all records in argv")
     return unittest.end(env)
 
+def _fake_rooted_file(root, rel):
+    path = root + "/" + rel
+    return struct(
+        basename = rel.split("/")[-1],
+        dirname = "/".join(path.split("/")[:-1]),
+        is_directory = False,
+        is_source = False,
+        path = path,
+        short_path = rel,
+        root = struct(path = root),
+    )
+
+def _isolated_fake_args():
+    """Returns a fake `Args` with its own recorded `items` list (reusing `_fake_args`)."""
+    items = []
+    base = _fake_args(items)
+    return struct(
+        items = items,
+        add = base.add,
+        add_all = base.add_all,
+        set_param_file_format = base.set_param_file_format,
+        use_param_file = base.use_param_file,
+    )
+
+def _run_closure_root_case(dbg_root, dep_kmods, closure_root_files):
+    """Runs `flutter_kernel_module_action` with `closure_relative = True` and returns `(argv_items, writes)`."""
+    own_rec = struct(package_name = "own", lib_root = "pkg/own", language_version = "3.9")
+    dep_rec = struct(package_name = "dep", lib_root = "pkg/dep", language_version = "")
+    runs = []
+    writes = []
+    fake_ctx = struct(
+        label = struct(name = "app", package = "flutter/tests/foo"),
+        attr = struct(tags = ["manual"], _kernel_module = None),
+        executable = struct(_kernel_module = _fake_file("kernel_module.dill")),
+        actions = struct(
+            declare_file = lambda name, **_kw: _fake_rooted_file(dbg_root, "flutter/tests/foo/" + name),
+            symlink = lambda **_kw: None,
+            write = lambda output = None, content = None, **_kw: writes.append((output, content)),
+            args = _isolated_fake_args,
+            run = lambda **run_kw: runs.append(run_kw),
+        ),
+    )
+    fake_tools = struct(
+        dart = _fake_file("dart"),
+        dartvm = _fake_file("dartvm"),
+        runtime_files = None,
+        dartaotruntime = _fake_file("dartaotruntime"),
+        module_compiler = _fake_file("module_compiler.aot"),
+        platform_dill = _fake_file("platform_strong.dill"),
+        libraries_json = _fake_file("libraries.json"),
+        version = "3.13.5",
+        closure_relative = True,
+    )
+    flutter_kernel_module_action(
+        ctx = fake_ctx,
+        tools = fake_tools,
+        module = struct(
+            sources = [struct(uri = "package:own/a.dart", file = _fake_file("pkg/own/lib/a.dart"))],
+            packages = ([own_rec], depset([dep_rec])),
+            dep_kmods = dep_kmods,
+            closure_root_files = closure_root_files,
+            output = _fake_rooted_file(dbg_root, "flutter/tests/foo/app.flutter_entry.kmod"),
+            koutline = None,
+            closed_outline = False,
+            extra_inputs = None,
+            closure_excluded = None,
+            library_digests = None,
+            dep_library_digests = (),
+        ),
+        options = struct(
+            defines = [],
+            define_file = None,
+            exclude_non_sources = True,
+            droppable = False,
+            target = "flutter",
+            platform_dill = fake_tools.platform_dill,
+            libraries_json = None,
+            libraries_platform = None,
+            extra_libraries = [],
+            scheme = APP_SCHEME,
+            extra_frontend_flags = [],
+            native_assets = None,
+            unused_inputs = True,
+        ),
+    )
+    return runs[0]["arguments"][1].items, writes
+
+def _closure_root_args_test_impl(ctx):
+    """`--closure-root` uses deduplicated direct-dep roots (or closure_file), never `module.dep_kmods`."""
+    env = unittest.begin(ctx)
+    dbg_root = "bazel-out/android_arm64-dbg/bin"
+    fast_root = "bazel-out/k8-fastbuild/bin"
+    trans_root = "bazel-out/k8-opt/bin"
+    dep_a = _fake_rooted_file(fast_root, "pkg/dep_a.koutline")
+    dep_b = _fake_rooted_file(fast_root, "pkg/dep_b.koutline")
+    trans = _fake_rooted_file(trans_root, "pkg/trans.koutline")
+    dep_kmods = depset([dep_a, dep_b, trans])
+
+    items_direct, writes_direct = _run_closure_root_case(dbg_root, dep_kmods, [dep_a, dep_b])
+    asserts.equals(env, 1, len(writes_direct), "writes one .closure file")
+    asserts.false(env, dep_kmods in items_direct, "module.dep_kmods depset is never passed to args.add_all")
+    roots_direct = [a.values for a in items_direct if type(a) == "struct" and a.before_each == "--closure-root"]
+    asserts.equals(env, [[fast_root]], roots_direct, "uses deduplicated direct-dep fastbuild root without dbg or transitive root")
+
+    items_fallback, writes_fallback = _run_closure_root_case(dbg_root, dep_kmods, [])
+    asserts.equals(env, 1, len(writes_fallback), "fallback writes one .closure file")
+    asserts.false(env, dep_kmods in items_fallback, "fallback never passes module.dep_kmods depset to args.add_all")
+    roots_fallback = [a.values for a in items_fallback if type(a) == "struct" and a.before_each == "--closure-root"]
+    asserts.equals(env, [[dbg_root]], roots_fallback, "empty closure_root_files falls back to closure_file root")
+    return unittest.end(env)
+
+def _closure_root_facade_anchors_test_impl(ctx):
+    """Header-only facades forward bounded `root_anchors` so entries never fall back to `dbg`."""
+    env = unittest.begin(ctx)
+    dbg_root = "bazel-out/android_arm64-dbg/bin"
+    fast_root = "bazel-out/k8-fastbuild/bin"
+    fast_st_root = "bazel-out/k8-fastbuild-ST-abc/bin"
+    real_fast = _fake_rooted_file(fast_root, "pkg/real.koutline")
+    real_fast_st = _fake_rooted_file(fast_st_root, "pkg/real_st.koutline")
+    dep_kmods = depset([real_fast, real_fast_st])
+
+    real_info = struct(kernel_info = struct(koutline = real_fast), root_anchors = [])
+    real_st_info = struct(kernel_info = struct(koutline = real_fast_st), root_anchors = [])
+    facade_info = struct(kernel_info = struct(koutline = None), root_anchors = direct_dep_root_files([real_info]))
+    facade_over_facade_info = struct(kernel_info = struct(koutline = None), root_anchors = direct_dep_root_files([facade_info]))
+    facade_st_info = struct(kernel_info = struct(koutline = None), root_anchors = direct_dep_root_files([real_st_info]))
+
+    # Direct deps all facades: gets fastbuild root from anchor, not dbg closure_file.
+    items_facade, writes_facade = _run_closure_root_case(dbg_root, dep_kmods, direct_dep_root_files([facade_info]))
+    asserts.equals(env, 1, len(writes_facade), "facade-only case writes one .closure file")
+    asserts.false(env, dep_kmods in items_facade, "facade-only case never passes module.dep_kmods")
+    roots_facade = [a.values for a in items_facade if type(a) == "struct" and a.before_each == "--closure-root"]
+    asserts.equals(env, [[fast_root]], roots_facade, "facade-only direct dep resolves fastbuild root, not dbg")
+
+    # Facade over facade: preserves fastbuild root across multiple header-only hops.
+    items_nested, _writes_nested = _run_closure_root_case(dbg_root, dep_kmods, direct_dep_root_files([facade_over_facade_info]))
+    roots_nested = [a.values for a in items_nested if type(a) == "struct" and a.before_each == "--closure-root"]
+    asserts.equals(env, [[fast_root]], roots_nested, "facade over facade preserves fastbuild root")
+
+    # Mixed facade and real dependency: deduplicates matching roots and keeps distinct ones.
+    items_mixed_same, _writes_mixed_same = _run_closure_root_case(dbg_root, dep_kmods, direct_dep_root_files([facade_info, real_info]))
+    roots_mixed_same = [a.values for a in items_mixed_same if type(a) == "struct" and a.before_each == "--closure-root"]
+    asserts.equals(env, [[fast_root]], roots_mixed_same, "mixed facade + real with same root deduplicates")
+
+    items_mixed_distinct, _writes_mixed_distinct = _run_closure_root_case(dbg_root, dep_kmods, direct_dep_root_files([facade_st_info, real_info]))
+    roots_mixed_distinct = [a.values for a in items_mixed_distinct if type(a) == "struct" and a.before_each == "--closure-root"]
+    asserts.equals(env, [[fast_st_root, fast_root]], roots_mixed_distinct, "mixed facade + real keeps distinct roots")
+    return unittest.end(env)
+
 _outline_publish_execution_requirements_test = unittest.make(_outline_publish_execution_requirements_test_impl)
 _module_execution_requirements_test = unittest.make(_module_execution_requirements_test_impl)
 _worker_startup_args_test = unittest.make(_worker_startup_args_test_impl)
 _closure_file_wiring_test = unittest.make(_closure_file_wiring_test_impl)
+_closure_root_args_test = unittest.make(_closure_root_args_test_impl)
+_closure_root_facade_anchors_test = unittest.make(_closure_root_facade_anchors_test_impl)
 
 def unused_inputs_test_suite(name):
     """Defines tests for the kernel `unused_inputs_list` wiring.
@@ -929,6 +1080,8 @@ def unused_inputs_test_suite(name):
         _module_execution_requirements_test,
         _worker_startup_args_test,
         _closure_file_wiring_test,
+        _closure_root_args_test,
+        _closure_root_facade_anchors_test,
     )
     _entry_unused_inputs_test(
         name = name + "_entry",

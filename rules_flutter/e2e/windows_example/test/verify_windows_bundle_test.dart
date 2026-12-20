@@ -61,9 +61,8 @@ void main() {
 
   // In release mode data/app.so exists; in debug mode data/flutter_assets/kernel_blob.bin exists.
   final hasAotLib = File('$bundlePath/data/app.so').existsSync();
-  final hasKernelBlob = File(
-    '$bundlePath/data/flutter_assets/kernel_blob.bin',
-  ).existsSync();
+  final hasKernelBlob = File('$bundlePath/data/flutter_assets/kernel_blob.bin')
+      .existsSync();
   if (hasAotLib) {
     check('AOT snapshot (release)', '$bundlePath/data/app.so', nonEmpty: true);
   } else if (hasKernelBlob) {
