@@ -21,7 +21,6 @@ import 'package:analyzer/dart/analysis/analysis_options.dart';
 import 'package:analyzer/dart/analysis/features.dart';
 import 'package:analyzer/dart/analysis/results.dart';
 import 'package:analyzer/dart/analysis/utilities.dart';
-import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/sdk/build_sdk_summary.dart';
 import 'package:analyzer/diagnostic/diagnostic.dart';
@@ -1733,7 +1732,6 @@ typedef _SummaryOpened = ({
   SaltedByteStore? store,
   List<String> normSources,
   Set<String> normDepSources,
-  List<String> libUris,
   String sourceRoot,
 
   /// The URIs of the libraries any link made in this collection loaded.
@@ -1765,10 +1763,6 @@ typedef _SummaryOpened = ({
   final String packagesPath = p.normalize(p.absolute(args.single('packages')));
   final String packagesDir = p.dirname(packagesPath);
   final List<String> normSources = _normSources(sources, packagesDir);
-  final libUris = <String>[
-    for (var i = 0; i < normSources.length; i++)
-      if (!_isPart(normSources[i])) uris[i],
-  ];
   final String sdkPath = p.normalize(p.absolute(args.single('sdk')));
   final String sdkSummaryPath = _absNorm(args.single('sdk-summary'));
   final summaryPaths = <String>[
@@ -1892,7 +1886,6 @@ typedef _SummaryOpened = ({
       store: store,
       normSources: normSources,
       normDepSources: normDepSources,
-      libUris: libUris,
       sourceRoot: sourceRoot,
       loaded: {},
     ),
@@ -1957,11 +1950,20 @@ Future<int> _finishStagedSummary(
     :store,
     :normSources,
     :normDepSources,
-    :libUris,
     sourceRoot: _,
     :loaded,
   ) = opened;
   final AnalysisDriver driver = collection.contexts.single.driver;
+  final List<String> uris = args.all('uri');
+  final libUris = <String>[];
+  final libPaths = <String>[];
+  for (var i = 0; i < normSources.length; i++) {
+    final String path = normSources[i];
+    if (!isPartFile(driver, path)) {
+      libUris.add(uris[i]);
+      libPaths.add(path);
+    }
+  }
   final String? unusedOut = args.optional('unused-inputs-out');
   final AnalysisCache? analysisCache = cache.cache;
   String? memoKey;
@@ -1989,8 +1991,8 @@ Future<int> _finishStagedSummary(
   }
   _prepareLibraryContext(driver);
   try {
-    for (final path in normSources) {
-      if (!_isPart(path)) loadLibrary(driver, path);
+    for (final path in libPaths) {
+      loadLibrary(driver, path);
     }
   } on LinkFailure catch (e, stackTrace) {
     errSink
@@ -2532,15 +2534,10 @@ Map<String, PackageBundleReader> _withSdkBundle(
   };
 }
 
-/// Whether the Dart file at [path] is a `part` of a library, rather than one.
-bool _isPart(String path) {
-  final CompilationUnit unit = parseString(
-    content: File(path).readAsStringSync(),
-    path: path,
-    throwIfDiagnostics: false,
-  ).unit;
-  return unit.directives.any((d) => d is PartOfDirective);
-}
+/// Whether the Dart file at [path] is a `part` of a library, rather than one,
+/// read from [driver]'s file state instead of parsing the file a second time.
+bool isPartFile(AnalysisDriver driver, String path) =>
+    driver.fsState.getFileForPath(path).kind is PartFileKind;
 
 /// Resolves a `--source` argument against [project], normalizing separators
 /// and re-anchoring symlinked ancestor prefixes to [project].
