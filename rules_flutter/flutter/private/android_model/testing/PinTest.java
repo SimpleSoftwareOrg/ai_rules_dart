@@ -347,6 +347,42 @@ public final class PinTest {
     v.close();
   }
 
+  /** `--check` ignores signing.name on non-debuggable variants, but still checks debuggable variants and scheme flags. */
+  private static String pinWithVariants(
+      String lockPackages, String debugSignName, String profileSignName, String releaseSignJson, String devReleaseSignJson) {
+    return "{\n"
+        + "    \"android_plugins\": [\"camera_android 0.10.9\"],\n"
+        + "    \"inputs\": {\"android/build.gradle.kts\": \"00\"},\n"
+        + (lockPackages == null ? "" : "    \"lock_packages\": [" + lockPackages + "],\n")
+        + "    \"projects\": {\n"
+        + "        \":app\": {\n"
+        + "            \"type\": \"application\",\n"
+        + "            \"variants\": {\n"
+        + "                \"debug\": {\"debuggable\": true, \"signing\": {\"name\": \"" + debugSignName + "\"}},\n"
+        + "                \"profile\": {\"debuggable\": true, \"signing\": {\"name\": \"" + profileSignName + "\"}},\n"
+        + "                \"release\": {\"debuggable\": false, \"signing\": " + releaseSignJson + "},\n"
+        + "                \"devRelease\": {\"debuggable\": false, \"signing\": " + devReleaseSignJson + "}\n"
+        + "            }\n"
+        + "        }\n"
+        + "    },\n"
+        + "    \"schema\": 4\n"
+        + "}\n";
+  }
+
+  private static void checkSigningNameIgnoredForRelease() {
+    String withoutKeyProps = pinWithVariants("\"meta 1.15.0\"", "debug", "debug", "{\"name\": \"debug\"}", "{\"name\": \"debug\"}");
+    String withKeyProps = pinWithVariants("\"meta 1.16.0\"", "debug", "debug", "{\"name\": \"release\"}", "{\"name\": \"staging\"}");
+    expect("release and flavored non-debuggable signing names are ignored by --check", Pin.sameForCheck(withoutKeyProps, withKeyProps));
+    expect("debuggable debug signing name changes fail --check",
+        !Pin.sameForCheck(withoutKeyProps, pinWithVariants("\"meta 1.15.0\"", "custom", "debug", "{\"name\": \"debug\"}", "{\"name\": \"debug\"}")));
+    expect("debuggable profile signing name changes fail --check",
+        !Pin.sameForCheck(withoutKeyProps, pinWithVariants("\"meta 1.15.0\"", "debug", "custom", "{\"name\": \"debug\"}", "{\"name\": \"debug\"}")));
+    String releaseV1 = pinWithVariants("\"meta 1.15.0\"", "debug", "debug", "{\"name\": \"release\", \"v1\": false, \"v2\": true}", "{\"name\": \"debug\"}");
+    String releaseV1Changed = pinWithVariants("\"meta 1.15.0\"", "debug", "debug", "{\"name\": \"debug\", \"v1\": true, \"v2\": true}", "{\"name\": \"debug\"}");
+    expect("non-debuggable signing scheme changes still fail --check", !Pin.sameForCheck(releaseV1, releaseV1Changed));
+    expect("invalid JSON returns false in sameForCheck", !Pin.sameForCheck(withoutKeyProps, "{not valid json"));
+  }
+
   public static void main(String[] args) throws Exception {
     if (args.length == 3 && args[0].startsWith("--hold")) {
       hold(args[0], Path.of(args[1]), Path.of(args[2]));
@@ -365,6 +401,7 @@ public final class PinTest {
     expect(
         "other keys still differ",
         !Pin.withoutLockPackages(now).equals(Pin.withoutLockPackages(now.replace("\"00\"", "\"01\""))));
+    checkSigningNameIgnoredForRelease();
     extraInits();
     markers();
     localProperties();
