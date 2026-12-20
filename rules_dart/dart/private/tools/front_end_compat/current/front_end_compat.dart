@@ -1,12 +1,12 @@
 /// The module compiler's calls into the front end whose API differs by Dart
-/// SDK line, for Dart 3.13 and later.
+/// SDK line, for Dart 3.14 and later.
 ///
 /// The module compiler imports this file as
 /// `package:front_end_compat/front_end_compat.dart`. Its build maps that
 /// package to the directory of the SDK line it compiles for
 /// (`FRONT_END_COMPAT` in `//dart/private:module_compiler_versions.bzl`):
-/// this one, or `../sdk_3_12` for Dart 3.12. Both directories declare the
-/// same names with the same meaning.
+/// this one, `../sdk_3_13` for Dart 3.13, or `../sdk_3_12` for Dart 3.12. All
+/// directories declare the same names with the same meaning.
 library;
 
 import 'package:_fe_analyzer_shared/src/parser/listener.dart' show Listener;
@@ -36,4 +36,48 @@ mixin ImportEndListener on Listener {
 
   @override
   void endImport(Token importKeyword, Token? semicolon) => importEnded();
+}
+
+final TypeParameterList _emptyClassTypeParameters = dummyClass.typeParameters;
+final TypeParameterList _emptyExtensionTypeParameters =
+    dummyExtensionTypeDeclaration.typeParameters;
+
+/// Verifies kernel dummy type-parameter lists start empty on Dart 3.14+.
+void initKernelDummyTypeParameters() {
+  if (_emptyClassTypeParameters.isNotEmpty ||
+      _emptyExtensionTypeParameters.isNotEmpty) {
+    throw StateError('Expected empty kernel dummy parameter lists at startup');
+  }
+}
+
+/// Resets [cls]'s type-parameter list back to the empty dummy instance.
+void resetClassTypeParameters(Class cls) {
+  if (!identical(cls.typeParameters, _emptyClassTypeParameters)) {
+    cls.typeParameters = _emptyClassTypeParameters;
+  }
+}
+
+/// Resets [ext]'s type-parameter list back to the empty dummy instance.
+void resetExtensionTypeParameters(ExtensionTypeDeclaration ext) {
+  if (!identical(ext.typeParameters, _emptyExtensionTypeParameters)) {
+    ext.typeParameters = _emptyExtensionTypeParameters;
+  }
+}
+
+/// Populates [target] and [extTarget]'s type-parameter lists from [source]
+/// in tests.
+void setDummyClassTypeParametersForTest(
+  Class target,
+  ExtensionTypeDeclaration extTarget,
+  Class source,
+) {
+  target.typeParameters = source.typeParameters;
+  extTarget.typeParameters = source.typeParameters;
+}
+
+/// Clears Dart 3.13+ scope and capture references on [function].
+void resetFunctionNodeScopes(FunctionNode function) {
+  function.scope = null;
+  function.capturedContexts = null;
+  function.thisVariable = null;
 }

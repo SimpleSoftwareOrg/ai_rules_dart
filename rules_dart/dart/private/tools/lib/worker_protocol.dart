@@ -688,19 +688,22 @@ var _skipReported = false;
 /// `idle-compact: rss <before> -> <after> MB in <ms> ms` to stderr, the
 /// worker's log, as the `--worker-timing` lines do, and the first skip for
 /// swap as `idle-compact: skipped, heap in swap`.
-void compactHeap({bool report = false}) {
+///
+/// Returns `true` when compaction ran, or `false` when the runtime lacks
+/// [notifyDestroyedSymbol] or Linux [swappedOut] skipped it.
+bool compactHeap({bool report = false}) {
   final void Function()? compact = _compaction;
-  if (compact == null) return;
+  if (compact == null) return false;
   if (Platform.isLinux && swappedOut(_procStatus())) {
     if (report && !_skipReported) {
       _skipReported = true;
       stderr.writeln('idle-compact: skipped, heap in swap');
     }
-    return;
+    return false;
   }
   if (!report) {
     compact();
-    return;
+    return true;
   }
   final int before = ProcessInfo.currentRss;
   final watch = Stopwatch()..start();
@@ -709,6 +712,7 @@ void compactHeap({bool report = false}) {
     'idle-compact: rss ${before >> 20} -> ${ProcessInfo.currentRss >> 20} MB '
     'in ${watch.elapsedMilliseconds} ms',
   );
+  return true;
 }
 
 /// Answers every request read from [input] on [output] until [input] ends.
