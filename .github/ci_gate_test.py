@@ -381,6 +381,28 @@ def planted_problems():
                 f"got full={both.full}, runs={both.runs}, skip={both.skip}"
             )
 
+    # Example workspaces start only their own workflow's `examples` job.
+    for path, want_dart, want_flutter in (
+        ("examples/dart_server/BUILD.bazel", ["examples"], []),
+        ("examples/flutter_app/lib/main.dart", [], ["examples"]),
+    ):
+        for wf, want in ((DART, want_dart), (FLUTTER, want_flutter)):
+            got = plan(wf, [path])
+            if got.full or got.runs != want:
+                problems.append(f"planted: {path} ({wf}): expected {want}, got full={got.full}, runs={got.runs}")
+
+    # Rules files that start `snippet-tests` also start `examples`.
+    for path, expected_wfs in (
+        ("rules_dart/dart/defs.bzl", (DART, FLUTTER)),
+        ("rules_flutter/flutter/defs.bzl", (FLUTTER,)),
+    ):
+        for wf in expected_wfs:
+            got = plan(wf, [path])
+            if got.full or "snippet-tests" not in got.runs or "examples" not in got.runs:
+                problems.append(
+                    f"planted: {path} ({wf}): expected both snippet-tests and examples, got full={got.full}, runs={got.runs}"
+                )
+
     # An unclaimed file in .github/ has area `ci` -> FULL.
     for wf in g.FILES:
         expect_full(".github/gate_planted.sh", [".github/gate_planted.sh"], wf, "its area ci means every job")

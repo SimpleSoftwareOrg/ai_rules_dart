@@ -2161,6 +2161,48 @@ jobs:
             common --http_timeout_scaling=2
       - name: Verify extracted Flutter README and migration guide workspaces
         run: rules_flutter/.github/scripts/e2e_with_fetch_retry.sh python3 -I docs/snippet_check.py --verify-ci flutter
+  # Copy examples/flutter_app outside the repo and build/test it against the checked-out rules_flutter and rules_dart.
+  examples:
+    name: example (flutter_app)
+    needs: changes
+    if: (needs.changes.outputs.flutter == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'examples')
+    runs-on: ubuntu-latest
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['examples']['']] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Enable Linux sandbox user namespaces
+        run: rules_flutter/.github/scripts/enable_linux_sandbox.sh
+      - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
+        with:
+          module-root: examples/flutter_app
+          repository-cache: false
+          cache-save: false
+          bazelrc: |
+            common --http_timeout_scaling=2
+      - name: Test and build standalone copy of examples/flutter_app
+        working-directory: examples/flutter_app
+        shell: bash
+        run: |
+          work="$RUNNER_TEMP/example_flutter_app"
+          rm -rf "$work"
+          cp -R . "$work"
+          trap '(cd "$work" && bazel shutdown) >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
+          cd "$work"
+          "$GITHUB_WORKSPACE/rules_flutter/.github/scripts/e2e_with_fetch_retry.sh" bazel test \
+            --override_module="ai_rules_dart=$GITHUB_WORKSPACE/rules_dart" \
+            --override_module="ai_rules_flutter=$GITHUB_WORKSPACE/rules_flutter" \
+            --test_output=errors //:unit_test //:widget_test
+          "$GITHUB_WORKSPACE/rules_flutter/.github/scripts/e2e_with_fetch_retry.sh" bazel build \
+            --override_module="ai_rules_dart=$GITHUB_WORKSPACE/rules_dart" \
+            --override_module="ai_rules_flutter=$GITHUB_WORKSPACE/rules_flutter" \
+            //:app_web
   # Early warning, permanently non-blocking: runs the root tests on Bazel's
   # last release candidate so a break in the next Bazel release shows up before
   # it ships. An upstream release-candidate regression must never block a merge
@@ -2343,7 +2385,7 @@ jobs:
     # A required check of main by this name (.github/agents/README.md). Another name for an agent's
     # draft: nothing ran, so the required check must stay missing, not pass.
     name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'claude/issue-') && 'Flutter CI (draft, nothing ran)' || 'Flutter CI conclusion' }}
-    needs: [full, changes, e2e-macos-apple, e2e-macos-toolchain, unit-tests, flake-sweep, e2e-linux-app, e2e-linux-small, e2e-linux-examples, e2e-linux-integration, e2e-linux-android, e2e-windows, quick, snippet-tests]
+    needs: [full, changes, e2e-macos-apple, e2e-macos-toolchain, unit-tests, flake-sweep, e2e-linux-app, e2e-linux-small, e2e-linux-examples, e2e-linux-integration, e2e-linux-android, e2e-windows, quick, snippet-tests, examples]
     if: always()
     permissions:
       # The proofs of the jobs left out: earlier runs and their jobs.

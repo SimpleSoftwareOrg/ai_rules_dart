@@ -1,0 +1,5 @@
+{
+  "@@locale": "es",
+  "appTitle": "Ejemplo de Flutter",
+  "counterLabel": "Total: {count}"
+}

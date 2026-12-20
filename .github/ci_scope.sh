@@ -97,6 +97,7 @@ inert_dart() {
     rules_dart/README.md | rules_dart/AGENTS.md | rules_dart/CLAUDE.md | rules_dart/CONTRIBUTING.md | rules_dart/SECURITY.md) return 0 ;;
     rules_dart/tools/closed_outlines_survey.sh) return 0 ;;
     rules_dart/ai-docs/performance/harness/*) return 0 ;;
+    examples/flutter_app/*) return 0 ;;
   esac
   return 1
 }
@@ -127,6 +128,7 @@ inert_flutter() {
     # dart_test's runner, and other test files are exported or passed to macros.
     rules_dart/dart/private/tools/module_compiler_test.dart | rules_dart/dart/private/tools/module_closure_test.dart) return 0 ;;
     .github/workflows/dart-*.yaml | .github/workflows/flutter-full.yaml) return 0 ;;
+    examples/dart_server/*) return 0 ;;
   esac
   return 1
 }

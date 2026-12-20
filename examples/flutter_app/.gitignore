@@ -1,0 +1,4 @@
+bazel-*
+.bazelrc.user
+.dart_tool/
+MODULE.bazel.lock
