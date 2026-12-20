@@ -864,6 +864,23 @@ jobs:
         timeout-minutes: 27
         if: matrix.leg == 'smoke'
         run: .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/smoke --bazel=bazel
+      - name: Doctor exits 0 in under 5 s
+        if: matrix.leg == 'smoke'
+        working-directory: rules_flutter/e2e/smoke
+        run: |
+          set -euo pipefail
+          stage="$(mktemp)"
+          trap 'rm -f "$stage"' EXIT
+          ../../.github/scripts/e2e_with_fetch_retry.sh bazel run --script_path="$stage" @rules_flutter//tools/doctor
+          start_ns="$(date +%s%N)"
+          "$stage"
+          end_ns="$(date +%s%N)"
+          elapsed_ms=$(( (end_ns - start_ns) / 1000000 ))
+          echo "doctor elapsed: ${elapsed_ms} ms"
+          if [ "$elapsed_ms" -ge 5000 ]; then
+            echo "::error::doctor took ${elapsed_ms} ms, the bound is 5000 ms"
+            exit 1
+          fi
       - name: Disk report (after e2e/smoke)
         if: always() && matrix.leg == 'smoke'
         uses: ./rules_flutter/.github/actions/disk-report
