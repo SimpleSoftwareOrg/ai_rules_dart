@@ -4,8 +4,8 @@ This guide covers packaging a `dart_binary` into a multi-platform **container im
 
 > **Validation status**
 >
-> - **Verified on CI (`origin/main`):** cross-compiling `dart_binary` (`compile_mode = "exe"` and `"aot-snapshot"`) from one host to `linux_x64`, `linux_arm64`, `linux_riscv64`, and `linux_arm` via `platform_data` ([`e2e/cross_compile`](../e2e/cross_compile/)), and standalone `bin/` + `lib/` bundling with `dart_binary_bundle` ([`README.md`](../README.md#ship-a-program)).
-> - **Not run locally in CI yet (`#553`):** building and booting a `rules_img` / `rules_oci` container image (`e2e/server_image`), pushing with `bazel run`, deploying to Cloud Run, generating `pkg_tar` CLI archives, and running a macOS/Windows CI matrix. Unrun snippets below are explicitly labeled **(not run)**.
+> - **Verified on CI (`origin/main`):** cross-compiling `dart_binary` (`compile_mode = "exe"` and `"aot-snapshot"`) from one host to `linux_x64`, `linux_arm64`, `linux_riscv64`, and `linux_arm` via `platform_data` (`exe`) and `snapshot_data` (`aot-snapshot`) ([`e2e/cross_compile`](../e2e/cross_compile/)), and standalone `bin/` + `lib/` bundling with `dart_binary_bundle` ([`e2e/build_hooks`](../e2e/build_hooks/BUILD.bazel), [`README.md`](../README.md#ship-a-program)).
+> - **Not built or run yet (`#553`):** building and booting a `rules_img` / `rules_oci` container image (planned `e2e/server_image`), pushing with `bazel run`, deploying to Cloud Run, generating `pkg_tar` / `pkg_zip` CLI archives, and running a macOS/Windows CI matrix. Unrun snippets below are explicitly labeled **(not run)**.
 
 ---
 
@@ -97,7 +97,7 @@ Always run the container as non-root (`:nonroot` on distroless) and copy/pin an 
 
 Use [`rules_img`](https://github.com/bazel-contrib/rules_img) (`image_manifest`, `image_index`, `image_push`). [`rules_oci`](https://github.com/bazel-contrib/rules_oci) also works, though its upstream README marks it as in maintenance mode.
 
-Because `dart_binary` in `exe` mode cross-compiles to both `linux/amd64` and `linux/arm64` from one Linux or macOS host (matching the Linux platforms proven in [`e2e/cross_compile`](../e2e/cross_compile/)), `image_index(platforms = ...)` transitions both the base image (`@distroless_cc//:image`) and `:server` so a single host produces the complete multi-architecture OCI image index:
+Because `dart_binary` in `exe` mode cross-compiles to both `linux/amd64` and `linux/arm64` from one Linux or macOS host (matching the Linux platforms proven in [`e2e/cross_compile`](../e2e/cross_compile/)), a single host can produce a multi-architecture OCI image index with `rules_img`. The example below illustrates configuring `image_index(platforms = ...)` to transition both the base image (`@distroless_cc//:image`) and `:server`; check exact rule/attribute names against the `rules_img` version you pin (not yet verified by a build in this repository):
 
 ```starlark
 # MODULE.bazel (not run — pin versions/digests from BCR and your registry)
@@ -180,7 +180,7 @@ image_push(
 )
 ```
 
-> **Reproducible digests:** because `dart_binary` compilation is hermetic and `rules_img` defaults layer timestamps to the Unix epoch when unstamped, building `//:image` twice without changing sources produces the same OCI manifest digest.
+> **Reproducible digests:** `rules_dart`'s front end uses the `org-dartlang-root` filesystem scheme so source paths do not depend on the sandbox directory, and unstamped container layers should avoid timestamps; confirm digest reproducibility for your pinned `rules_img` version in CI by building `//:image` twice without changing sources and comparing the OCI manifest digest (tracked in `#553`).
 
 ### 4. Pushing and running on Cloud Run
 
@@ -213,7 +213,7 @@ Dart cross-compiles `exe` and `aot-snapshot` binaries **only to Linux targets** 
 
 ### 1. All Linux `.tar.gz` archives from one host
 
-Match the four `@platforms` definitions from [`e2e/cross_compile/BUILD.bazel`](../e2e/cross_compile/BUILD.bazel) (note `@platforms//cpu:armv7` — `@platforms//cpu:arm` is an alias for `aarch32` and will not match `rules_dart`'s `linux_arm` toolchain). Building `//:mycli_tar` directly under `--platforms=//:linux_<arch>` packages the single `bin/mycli` executable cleanly (whereas `platform_data` emits both the transitioned symlink and the underlying target file in `DefaultInfo.files`):
+Match the four `@platforms` definitions from [`e2e/cross_compile/BUILD.bazel`](../e2e/cross_compile/BUILD.bazel) (note `@platforms//cpu:armv7` — `@platforms//cpu:arm` is an alias for `aarch32` and will not match `rules_dart`'s `linux_arm` toolchain). Building `//:mycli_tar` directly under `--platforms=//:linux_<arch>` packages the binary under its target name (`bin/mycli`) without needing `platform_data` or path remapping:
 
 ```starlark
 # BUILD.bazel (not run; platforms verified in e2e/cross_compile)
@@ -332,7 +332,7 @@ jobs:
 
 ## Programs with native libraries (`dart_binary_bundle`)
 
-A standalone `dart_binary` works alone only when it uses pure Dart (or SDK standard libraries). Once any dependency brings a build hook (`hook/build.dart`) or `dart_code_asset` (for example `sqlite3` or `webcrypto`), those `.so` / `.dylib` / `.dll` files live in Bazel runfiles and copying the executable out of `bazel-bin/` fails at runtime.
+A standalone `dart_binary` in `exe` mode works alone only when it uses pure Dart (or SDK standard libraries). Once any dependency brings a build hook (`hook/build.dart`) or `dart_code_asset` (for example `sqlite3` or `webcrypto`), those `.so` / `.dylib` / `.dll` files live in Bazel runfiles and copying the executable out of `bazel-bin/` fails at runtime.
 
 Package those targets with `dart_binary_bundle` (added by `#552` in `@rules_dart//dart:defs.bzl`):
 
@@ -355,21 +355,21 @@ dart_binary_bundle(
 
 `bazel build //:app_bundle` outputs a standalone directory containing:
 
-- `bin/<app>` (or `bin/<app>.exe` on Windows), recompiled so native assets resolve relative paths in `../lib/<file>`,
-- `lib/<libraries>` (every bundled `.so`, `.dylib`, or `.dll`), and
+- `bin/<app>` (or `bin/<app>.exe` on Windows), recompiled when native assets are present so they resolve relative paths in `../lib/<file>` (for `compile_mode = "aot-snapshot"`, `bin/` holds `<app>.aot` and the matching `dartaotruntime`, plus sibling loader DLLs on Windows),
+- `lib/<libraries>` (every bundled `.so`, `.dylib`, or `.dll`; omitted when there are no bundled native libraries), and
 - `share/<files>` (when `include_data = True`).
 
 Copy the entire `app_bundle/` directory into your container layer (`/app/`) or `pkg_tar` / `pkg_zip` CLI archive (`bin/` executable bit preserved).
 
-> **Cross-compiling with native libraries:** `dart_binary_bundle` outputs a directory (`DefaultInfo`), not an `executable = True` target, so `platform_data` cannot transition it directly. Build per target platform with `--platforms=//:linux_arm64` (or use a custom platform transition rule), and ensure a matching target C/C++ cross-toolchain is registered for any C build hooks (`hook/build.dart` / `dart_code_asset`).
+> **Cross-compiling with native libraries:** `dart_binary_bundle` outputs a directory (`DefaultInfo`), not an `executable = True` target, so `platform_data` cannot transition it directly. Build per target platform with `--platforms=//:linux_arm64` (or use a custom platform transition rule), and ensure a matching target C/C++ cross-toolchain is registered for any C build hooks (`hook/build.dart`) or `cc_shared_library` targets bound by `dart_code_asset`.
 
 ---
 
 ## Framework and ecosystem status
 
-| Framework / ecosystem        | Status in `rules_dart`                            | Notes                                                                                                                                                                                                                                                                                                               |
-| ---------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`shelf` / `shelf_router`** | **Works**                                         | Pure Dart HTTP server; builds directly with `dart_binary` + `dart_test` and supports `PORT` + `SIGTERM`.                                                                                                                                                                                                            |
-| **Dart Frog**                | **Needs generator work (`#639`)**                 | Route generation (`routes/` -> generated entry point) awaits [`#639`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/639) (`dart_run_generator`) unless generated files are checked in.                                                                                                                  |
-| **Serverpod**                | **Needs generator & proto work (`#639`, `#630`)** | Relies on multi-step code/ORM generation and CLI tooling (`#639`) plus proto/serialization improvements (`#630`).                                                                                                                                                                                                   |
-| **gRPC (`package:grpc`)**    | **Needs `dart_proto_library` (`#630`)**           | The runtime `grpc` pub package compiles as pure Dart, while Bazel `.proto` -> `.pb.dart` / `.pbgrpc.dart` codegen awaits [`#630`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/630) (`dart_proto_library`). Works today only if generated Dart files are committed or wired via a custom `run_binary`. |
+| Framework / ecosystem        | Status in `rules_dart`                                                                                                                                             | Notes                                                                                                        |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| **`shelf` / `shelf_router`** | **Works**                                                                                                                                                          | Pure Dart HTTP server; builds directly with `dart_binary` + `dart_test` and supports `PORT` + `SIGTERM`.     |
+| **Dart Frog**                | **Waiting on [`#639`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/639)**                                                                             | Tracked under `#639`; not yet supported or verified as a worked example in `rules_dart`.                     |
+| **Serverpod**                | **Waiting on [`#639`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/639) and [`#630`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/630)** | Tracked under `#639` and `#630`; not yet supported or verified as a worked example in `rules_dart`.          |
+| **gRPC (`package:grpc`)**    | **Waiting on [`#630`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/630)**                                                                             | Tracked under `#630`; `.proto` codegen (`dart_proto_library` in `rules_dart_proto`) is outside `rules_dart`. |
