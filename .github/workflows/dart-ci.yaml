@@ -3452,6 +3452,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        with:
+          # Fetch the first parent so pull_request and merge_group runs can diff HEAD^1..HEAD.
+          fetch-depth: 2
       # Pull requests only restore the prek environment (the newest main entry of the same python location, whatever
       # its config hash); only main saves it, through the action's own cache. Each pull request that changed a hook
       # config used to save its own 91 MB entry (about 30 of them held 2.7 GB of the 10 GB repository cache cap).
@@ -3471,8 +3474,23 @@ jobs:
           # It installs prek and restores (on main saves) its cache; prek_run.sh runs the hooks, so that no hook can
           # hold the job: no pager or input for a hook, nothing left behind, a stuck hook named after 10 min.
           install-only: true
+      # On pull_request and merge_group runs, check only the files changed against HEAD^1 (the base of GitHub's merge
+      # commit, fetched via fetch-depth: 2), plus any always_run hook (one hook has always_run: true: old-links-test).
+      # If HEAD^1 is missing, fall back to --all-files with a notice. Every other event (push to main, nightly,
+      # dispatch, tag) runs --all-files, so main checks everything; a hook whose files: pattern is too narrow is caught
+      # only on main, which is accepted.
       - name: Run the hooks (.github/scripts/prek_run.sh)
-        run: .github/scripts/prek_run.sh --all-files
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] || [ "$GITHUB_EVENT_NAME" = merge_group ]; then
+            if git rev-parse --verify -q 'HEAD^1' >/dev/null; then
+              .github/scripts/prek_run.sh --from-ref HEAD^1 --to-ref HEAD
+            else
+              echo "::notice::HEAD^1 not found; running pre-commit hooks on --all-files"
+              .github/scripts/prek_run.sh --all-files
+            fi
+          else
+            .github/scripts/prek_run.sh --all-files
+          fi
       # Owner decisions 2026-12-14 and 2026-12-15: at most 120 Linux-side and 20 macOS GitHub-hosted jobs at once in
       # this repository. Every hosted job takes a job-level concurrency group (queue: max); this computes the bound
       # from the workflow files and fails over a cap or for a hosted job without a bounded group.
