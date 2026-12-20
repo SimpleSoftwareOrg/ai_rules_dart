@@ -1,0 +1,53 @@
+load("//flutter:ios.bzl", "flutter_ios_app")
+load("//flutter/tests:apple_bundling.bzl", "fake_application")
+load(
+    "//flutter/tests:apple_runner_sources_test.bzl",
+    "declare_template_only_wiring_test",
+    "runner_objc_support_action_test",
+)
+
+package(default_visibility = ["//flutter/tests/apple_runner_sources_fixture:__pkg__"])
+
+fake_application(
+    name = "fake_app",
+    debug = False,
+    macho_aot = True,
+    tags = ["manual"],
+)
+
+flutter_ios_app(
+    name = "template_app",
+    application = ":fake_app",
+    bundle_id = "com.example.runner.template",
+    entitlements = False,
+    tags = ["manual"],
+)
+
+declare_template_only_wiring_test(name = "wiring_test")
+
+runner_objc_support_action_test(
+    name = "support_action_test",
+    expected_input_basenames = ["Runner-Bridging-Header.h"],
+    expected_output_basename = "GeneratedPluginRegistrant.h",
+    target_under_test = ":__template_app_runner_objc_support",
+)
+
+filegroup(
+    name = "registrant_header_for_test",
+    srcs = [":__template_app_runner_objc_support"],
+    visibility = ["//flutter/tests/apple_runner_sources_fixture:__pkg__"],
+)
+
+test_suite(
+    name = "all_tests",
+    tests = [
+        ":support_action_test",
+        ":wiring_test",
+    ],
+    visibility = ["//flutter/tests:__pkg__"],
+)
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

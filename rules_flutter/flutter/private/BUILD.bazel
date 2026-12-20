@@ -1852,6 +1852,7 @@ bzl_library(
     deps = [
         ":apple_backend",
         ":apple_bundle_version",
+        ":apple_runner_sources",
         ":apple_symbols",
         ":asset_catalog",
         ":constants",
@@ -1870,6 +1871,16 @@ bzl_library(
         "@rules_apple//apple:ios",
         "@rules_apple//apple:resources",
         "@rules_swift//swift",
+    ],
+)
+
+bzl_library(
+    name = "apple_runner_sources",
+    srcs = ["apple_runner_sources.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":flutter_apple_plugin_defines",
+        "@rules_cc//cc:core_rules",
     ],
 )
 
@@ -1932,6 +1943,7 @@ bzl_library(
     deps = [
         ":apple_backend",
         ":apple_bundle_version",
+        ":apple_runner_sources",
         ":apple_symbols",
         ":asset_catalog",
         ":constants",

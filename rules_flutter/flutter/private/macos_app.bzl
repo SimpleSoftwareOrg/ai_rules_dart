@@ -13,6 +13,7 @@ load("@rules_apple//apple:macos.bzl", "macos_application")
 load("@rules_swift//swift:swift.bzl", "swift_library")
 load("//flutter/private:apple_backend.bzl", "apple_backend_error", "apple_backend_message")
 load("//flutter/private:apple_bundle_version.bzl", "apple_app_version", "apple_info_plist_version")
+load("//flutter/private:apple_runner_sources.bzl", "discover_apple_runner_sources", "emit_apple_runner_objc")
 load("//flutter/private:apple_symbols.bzl", "declare_apple_app_symbols")
 load("//flutter/private:asset_catalog.bzl", "accent_color_plist", "discover_asset_catalog")
 load("//flutter/private:constants.bzl", _MACOS_MINIMUM_OS_VERSION = "MACOS_MINIMUM_OS_VERSION")
@@ -238,14 +239,6 @@ def _macos_build_frameworks(name, application, patching, engine, internal_tags):
     )
     return "__%s_engine" % name
 
-def _macos_discover_runner_srcs(srcs):
-    """Discovers the runner Swift sources, failing when there are none."""
-    runner_srcs = srcs if srcs != None else native.glob(["macos/Runner/*.swift"])
-    if not runner_srcs:
-        fail("No Swift sources found in macos/Runner/. " +
-             "Run 'flutter create --platforms=macos .' to generate runner files.")
-    return runner_srcs
-
 def _macos_build_runner(name, menu_xib, display_name, module_name, runner, engine_target, internal_tags):
     """Builds the rules_apple runner library with the preprocessed menu XIB.
 
@@ -254,7 +247,7 @@ def _macos_build_runner(name, menu_xib, display_name, module_name, runner, engin
         menu_xib: Optional MainMenu.xib override label.
         display_name: User-facing display name for the menu template.
         module_name: Swift module name of the runner.
-        runner: Struct with the runner's own `srcs` and `deps`.
+        runner: Struct with `discovered` (from `discover_apple_runner_sources`) and `deps`.
         engine_target: Engine framework target label.
         internal_tags: Tags for internal targets.
     """
@@ -270,17 +263,28 @@ def _macos_build_runner(name, menu_xib, display_name, module_name, runner, engin
         tags = internal_tags,
         visibility = ["//visibility:private"],
     )
+    objc_deps = emit_apple_runner_objc(
+        name = name,
+        runner_dir = "macos/Runner",
+        discovered = runner.discovered,
+        deps = [
+            engine_target,
+            "__%s_apple_plugins" % name,
+        ] + runner.deps,
+        internal_tags = internal_tags,
+    )
     swift_library(
         name = "__%s_runner" % name,
-        srcs = runner.srcs + ["__%s_registrant" % name],
+        srcs = runner.discovered.swift_srcs + ["__%s_registrant" % name],
         data = ["__%s_menu_xib" % name],
         module_name = module_name,
+        copts = runner.discovered.bridging_copts if runner.discovered.bridging_copts else None,
         tags = internal_tags,
         visibility = ["//visibility:private"],
         deps = [
             engine_target,
             "__%s_apple_plugins" % name,
-        ] + runner.deps,
+        ] + objc_deps + runner.deps,
     )
 
 def _macos_discover_app_icons(app_icons, resources):
@@ -407,7 +411,9 @@ def flutter_macos_app(
     internal targets automatically.
 
     Prerequisites — the package must contain:
-        - `macos/Runner/*.swift` (AppDelegate, MainFlutterWindow, etc.)
+        - `macos/Runner/**/*.swift` (AppDelegate, MainFlutterWindow, etc.; `.m`,
+          `.mm`, `.c`, `.h`, and `Runner-Bridging-Header.h` under `macos/Runner/`
+          are also compiled automatically)
         - `macos/Runner/Base.lproj/MainMenu.xib`
         - `macos/Runner/Info.plist`
         - `macos/Runner/DebugProfile.entitlements`, `Release.entitlements`
@@ -536,7 +542,8 @@ def flutter_macos_app(
             the registrant still registers them. A name that is no macOS
             plugin library of the application is an error, listing the
             valid names.
-        srcs: Override conventional `macos/Runner/*.swift` runner sources.
+        srcs: Override conventional `macos/Runner/**/*.swift` runner sources (also
+            disables automatic Objective-C/bridging discovery under `macos/Runner/`).
         engine: Override default macOS engine target.
         menu_xib: Override conventional `macos/Runner/Base.lproj/MainMenu.xib`.
         allow_non_macho: Explicit allow-list of binary or framework names
@@ -618,8 +625,8 @@ def flutter_macos_app(
     )
     engine_target = _macos_build_frameworks(name, application, patching, engine, internal_tags)
 
-    # 5. Discover runner Swift sources and build swift_library.
-    runner_srcs = _macos_discover_runner_srcs(srcs)
+    # 5. Discover runner Swift/Objective-C sources and build swift_library.
+    discovered_runner = discover_apple_runner_sources("macos/Runner", srcs)
 
     # 5b. Aggregate Apple plugin libraries from the application's transitive
     # FlutterInfo so the runner's swift_library imports + links each pub
@@ -633,7 +640,7 @@ def flutter_macos_app(
         visibility = ["//visibility:private"],
     )
 
-    runner = struct(srcs = runner_srcs, deps = runner_deps)
+    runner = struct(discovered = discovered_runner, deps = runner_deps)
     _macos_build_runner(name, menu_xib, display_name, module_name, runner, engine_target, internal_tags)
 
     # 6b. App icon — the conventional catalog `flutter create` writes, unless
@@ -654,7 +661,7 @@ def flutter_macos_app(
         handled = ["macos/Runner/Base.lproj/MainMenu.xib"],
         runner_resources = runner_resources,
         resources = resources,
-        used = used_files,
+        used = used_files + [discovered_runner.all_files],
     )
 
     # 7. Info.plist — preprocess to resolve Xcode variables that rules_apple

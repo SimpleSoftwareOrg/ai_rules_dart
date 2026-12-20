@@ -1383,7 +1383,19 @@ flutter_ios_app(
 
 Here `Runner-Bridging-Header.h` imports `CustomPluginRegistrant.h`, and the Swift `AppDelegate` calls `CustomPluginRegistrant.register(with: engineBridge.pluginRegistry)`. `e2e/ios_lock_refusals/app` builds this example.
 
-`swift_copts` is appended to the runner `swift_library`'s `copts` after the flags the macro sets itself.
+`swift_copts` is appended to the runner `swift_library`'s `copts` after the flags the macro sets itself (including the auto-discovered `-import-objc-header` when `ios/Runner/Runner-Bridging-Header.h` is present). If you pass `-import-objc-header` yourself in a plain `swift_copts` list (not inside a `select()`, which cannot be inspected at load time), the macro leaves it alone and does not add a second one.
+
+#### Runner sources and bridging header
+
+Without `srcs`, `flutter_ios_app` and `flutter_macos_app` compile every source under `ios/Runner` or `macos/Runner` recursively (dotfiles, dot-directories, and other targets outside `Runner/` such as `ios/RunnerTests` are untouched):
+
+| File pattern under `Runner/` | Compiled as | Notes |
+|---|---|---|
+| `**/*.swift` | Runner `swift_library` | Subfolders such as `Channels/Battery.swift` included; set `srcs` to restore an explicit list. |
+| `**/*.m`, `**/*.mm`, `**/*.c`, `**/*.h` | Internal `objc_library` linked into the runner | Compiled with ARC (`objc_library` default), `-fmodules`, and `-fautolink`. Top-level `GeneratedPluginRegistrant.m` and `GeneratedPluginRegistrant.h` are excluded. Remove duplicate `.m`/`.mm`/`.c` targets from `runner_deps` to avoid duplicate symbols (or set `srcs` explicitly). |
+| `Runner-Bridging-Header.h` | Passed via `-import-objc-header` | Template `#import "GeneratedPluginRegistrant.h"` compiles unchanged against a generated stub header when `generated_registrant = True` (always on macOS). |
+
+An Objective-C/C file under `Runner/` that imports `Runner-Swift.h` (or any `*-Swift.h`) fails the build: mixed Swift and Objective-C code in both directions is not built in the runner target. Move the Swift code that Objective-C calls into a separate `swift_library` and pass it in `runner_deps`.
 
 A file a flag names is given by its path from the workspace root, and must also be an input of the runner, for example through a target listed in `runner_deps`, because an undeclared input fails the sandbox. `$(execpath ...)` does not expand there: the file is not a prerequisite of the runner's `copts`, so analysis fails with "is not a declared prerequisite of this rule".
 
@@ -1427,7 +1439,7 @@ Xcode copies every file of the Runner target into the app. Besides code, plists 
 - `PrivacyInfo.xcprivacy` goes to the root of the app (macOS: `Contents/Resources`). Plugin privacy manifests are renamed on the way in, so the two don't collide.
 - `GoogleService-Info.plist` goes to the same place.
 
-Other files in a `*.lproj` folder, such as a localized storyboard, are not bundled, and the build prints a warning that names them. So are files in other sub folders of the Runner (`Sounds/ding.caf`, `Config/prod.json`); the asset catalog, an `AppIcon.icon` folder and `.xcconfig` build settings are left alone. A Swift or Objective-C file in a sub folder gets a warning too: only the Runner's top-level `*.swift` files are compiled unless you pass `srcs`. Other files of the Runner (sounds, config) still go in `resources`, which ends their warning.
+Other files in a `*.lproj` folder, such as a localized storyboard, are not bundled, and the build prints a warning that names them. So are non-source files in other sub folders of the Runner (`Sounds/ding.caf`, `Config/prod.json`); the asset catalog, an `AppIcon.icon` folder and `.xcconfig` build settings are left alone. C++ files (`.cc`, `.cpp`) in sub folders, or `.swift` / Objective-C files left out when you override `srcs`, get a "not compiled" warning too; wrap C++ code in a `cc_library` and pass it in `runner_deps`. Other files of the Runner (sounds, config) still go in `resources`, which ends their warning.
 
 Translated permission texts need one `InfoPlist.strings` per language. Each one holds the `Info.plist` keys it translates. `Info.plist` keeps the base text:
 
