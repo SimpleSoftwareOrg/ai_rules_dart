@@ -232,6 +232,59 @@ For Dart-level stack-trace symbolication (`flutter symbolize`), also set
 See [Symbols and crash reports](../README.md#symbols-and-crash-reports) for the
 full details on `atos`, dSYM UUID parity, and Dart `.symbols` outputs.
 
+### Uploading iOS symbols (`flutter_symbols_upload`)
+
+Use `flutter_symbols_upload` from `@rules_flutter//flutter:ios.bzl` to collect
+an iOS app's `.dSYM` bundles (`--apple_generate_dsym`) and Dart symbol files
+(`split_debug_info = True`) and invoke your symbol upload CLI outside the build:
+
+```starlark
+load("@rules_flutter//flutter:ios.bzl", "flutter_symbols_upload")
+
+# Firebase Crashlytics (`upload-symbols -gsp <plist> -p ios <dsyms>`)
+flutter_symbols_upload(
+    name = "upload_crashlytics",
+    app = ":my_app_ios_release",
+    config = "ios/Runner/GoogleService-Info.plist",
+    service = "crashlytics",
+    tool = "@firebase_ios_sdk//:upload-symbols",
+)
+
+# Sentry (`sentry-cli debug-files upload <paths>`)
+flutter_symbols_upload(
+    name = "upload_sentry",
+    app = ":my_app_ios_release",
+    service = "sentry",
+    tool = "@sentry//:sentry-cli",
+)
+
+# Custom upload script or binary (`<tool> <paths>`)
+flutter_symbols_upload(
+    name = "upload_custom",
+    app = ":my_app_ios_release",
+    service = "custom",
+    tool = "//tools:upload_ios_symbols",
+)
+```
+
+Preview the exact command and paths without uploading, then run the upload in
+release mode with dSYM generation enabled:
+
+```sh
+bazel run -c opt --ios_multi_cpus=arm64 --apple_generate_dsym //:upload_crashlytics -- --dry-run
+bazel run -c opt --ios_multi_cpus=arm64 --apple_generate_dsym //:upload_crashlytics
+```
+
+Authentication tokens (such as `SENTRY_AUTH_TOKEN` or
+`GOOGLE_APPLICATION_CREDENTIALS`) are read only from your shell or CI runtime
+environment when `bazel run` executes — never place tokens in `BUILD.bazel` or
+build actions.
+
+Other Xcode **Run Script** build phases translate by what they do: phases that
+generate or modify files bundled into the app become a `genrule` (or build rule)
+wired into inputs, while post-build steps that talk to an external server (such
+as symbol uploads) become a `bazel run` target.
+
 ## 6. `flutter build ipa` to Bazel mapping
 
 | `flutter build ipa` option | Bazel equivalent |

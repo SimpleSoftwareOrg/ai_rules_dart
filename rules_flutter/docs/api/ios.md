@@ -67,6 +67,7 @@ Two tiers of API:
 - [`flutter_ios_framework`](#flutter_ios_framework)
 - [`flutter_ios_simulator_debug_app`](#flutter_ios_simulator_debug_app)
 - [`flutter_ios_store_check_test`](#flutter_ios_store_check_test)
+- [`flutter_symbols_upload`](#flutter_symbols_upload)
 - [`ios_sim_debug_app`](#ios_sim_debug_app)
 - [`flutter_apple_pin`](#flutter_apple_pin)
 - [`flutter_apple_plugin_library`](#flutter_apple_plugin_library)
@@ -184,6 +185,28 @@ device build, so it runs on simulator builds without a signing identity. Pass
 | `name` | `NAME` | Yes | — | A unique name for this target. |
 | `app` | `LABEL` | Yes | — | The iOS app target under test (a `flutter_ios_app`, `ios_application`, `flutter_ios_simulator_build`, or bundle archive). |
 | `allow` | `STRING_LIST` | No | `[]` | Checks to skip. Supported entries: `app_icon`, `bundle_id`, `display_name`, `icon_size`, `launch_image`, `minimum_os_version`, `version`. |
+
+## `flutter_symbols_upload`
+
+*Executable rule*
+
+```starlark
+load("@rules_flutter//flutter:ios.bzl", "flutter_symbols_upload")
+```
+
+Creates a runnable `bazel run` target that collects an iOS app's `.dSYM` bundles (`--apple_generate_dsym`) and optional Dart symbol files (`split_debug_info = True` / `obfuscate = True`) and invokes a symbol upload tool outside the build.
+
+Run with `bazel run -c opt --apple_generate_dsym //:<name>` (or pass `-- --dry-run` to print the command and every path without uploading). Authentication tokens are never read from `BUILD` files or build actions; they are inherited from the runtime environment when `bazel run` executes.
+
+### Attributes
+
+| Attribute | Type | Mandatory | Default | Description |
+| --- | --- | --- | --- | --- |
+| `name` | `NAME` | Yes | — | A unique name for this target. |
+| `app` | `LABEL` | Yes | — | The `flutter_ios_app` or `ios_application` target whose `.dSYM` bundles (`dsyms` output group) and Dart symbol files (`debug_info` / `obfuscation_map`) are uploaded. |
+| `service` | `STRING` | Yes | — | Upload tool preset: `"crashlytics"` (`<tool> -gsp <config> -p ios <dsyms>`), `"sentry"` (`<tool> debug-files upload <paths>`), or `"custom"` (`<tool> <paths>`). |
+| `tool` | `LABEL` | Yes | — | Executable label for the symbol uploader (for example `@firebase_ios_sdk//:upload-symbols` or `@sentry//:sentry-cli`). |
+| `config` | `LABEL` | No | `None` | Service configuration file (such as `ios/Runner/GoogleService-Info.plist`). Required when `service = "crashlytics"`; optional for `sentry` and `custom`. |
 
 ## `ios_sim_debug_app`
 

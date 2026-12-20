@@ -521,6 +521,11 @@
 @rules_flutter//flutter:ios.bzl flutter_swiftpm_pin param out default="swiftpm_model.json"
 @rules_flutter//flutter:ios.bzl flutter_swiftpm_pin param platform default="ios"
 @rules_flutter//flutter:ios.bzl flutter_swiftpm_pin param resolved default=None
+@rules_flutter//flutter:ios.bzl flutter_symbols_upload attr app LABEL mandatory
+@rules_flutter//flutter:ios.bzl flutter_symbols_upload attr config LABEL default=None
+@rules_flutter//flutter:ios.bzl flutter_symbols_upload attr service STRING mandatory
+@rules_flutter//flutter:ios.bzl flutter_symbols_upload attr tool LABEL mandatory
+@rules_flutter//flutter:ios.bzl flutter_symbols_upload executable_rule
 @rules_flutter//flutter:ios.bzl ios_sim_debug_app attr app LABEL mandatory [deprecated]
 @rules_flutter//flutter:ios.bzl ios_sim_debug_app rule [deprecated]
 @rules_flutter//flutter:linux.bzl flutter_integration_test function
