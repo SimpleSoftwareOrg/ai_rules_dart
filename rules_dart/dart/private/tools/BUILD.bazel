@@ -826,6 +826,7 @@ filegroup(
     srcs = [
         "front_end_compat/current/front_end_compat.dart",
         "front_end_compat/sdk_3_12/front_end_compat.dart",
+        "front_end_compat/sdk_3_13/front_end_compat.dart",
         "lib/layering_message.dart",
         "lib/worker_protocol.dart",
         "lib/worker_timing.dart",
