@@ -156,7 +156,7 @@ def _bundle_release_groups(ctx):
     if OutputGroupInfo not in ctx.attr.application:
         return groups
     app_groups = ctx.attr.application[OutputGroupInfo]
-    for name in ("debug_info", "obfuscation_map", "android_plugins"):
+    for name in ("debug_info", "obfuscation_map", "android_plugins", "native_assets_manifest"):
         if hasattr(app_groups, name):
             groups[name] = getattr(app_groups, name)
     return groups
@@ -332,6 +332,7 @@ def _flutter_android_bundle_impl(ctx):
 
     outputs = [flutter_assets] + all_native_libs + code_asset_dirs
 
+    native_assets_manifest = getattr(app_info, "native_assets_manifest", None)
     output_groups = {
         # The AOT library alone (packaged as libapp.so), and the other native libraries alone.
         "aot": depset([aot_output] if aot_output else []),
@@ -353,6 +354,11 @@ def _flutter_android_bundle_impl(ctx):
         # The app's version (`FlutterApplicationInfo.version_file`), in this payload's configuration:
         # what an app built from the Gradle model writes into its manifests and BuildConfig.
         "version": depset([app_info.version_file] if app_info.version_file else []),
+        # The app's native-assets manifest (`FlutterApplicationInfo.native_assets_manifest`), in this
+        # payload's configuration: read directly when merging multi-ABI release/profile manifests.
+        # Always present (empty when unset) so minimal FlutterApplicationInfo providers without
+        # OutputGroupInfo still expose the group.
+        "native_assets_manifest": depset([native_assets_manifest] if native_assets_manifest else []),
     }
 
     size_depset = _bundle_size_depset(ctx)

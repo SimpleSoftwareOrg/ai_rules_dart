@@ -23,6 +23,7 @@ load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("//flutter:providers.bzl", "FlutterApplicationInfo", "FlutterInfo")
 load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
 load("//flutter/private:flutter_application.bzl", "flutter_application")
+load(":aot_kernel_inspect.bzl", "AotKernelInspectInfo", "aot_kernel_inspect_aspect")
 
 visibility(["//flutter/tests/..."])
 
@@ -39,9 +40,13 @@ cc_info_stub = rule(
 )
 
 def _registrant_content(env):
+    target = analysistest.target_under_test(env)
+    actions = list(analysistest.target_actions(env))
+    if AotKernelInspectInfo in target:
+        actions.extend(target[AotKernelInspectInfo].kernel_actions)
     writes = [
         a
-        for a in analysistest.target_actions(env)
+        for a in actions
         if a.mnemonic == "FileWrite" and a.outputs.to_list()[0].basename.endswith("plugin_registrant.dart")
     ]
     asserts.equals(env, 1, len(writes), "expected one written plugin registrant")
@@ -96,6 +101,7 @@ _app_test = analysistest.make(
 _android_registrant_test = analysistest.make(
     _android_registrant_impl,
     config_settings = {"//command_line_option:platforms": str(Label("//flutter/platforms:android_arm64"))},
+    extra_target_under_test_aspects = [aot_kernel_inspect_aspect],
 )
 _library_test = analysistest.make(_library_impl)
 

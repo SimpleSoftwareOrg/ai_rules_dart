@@ -374,8 +374,9 @@ final class Apk {
   static int nativeAssets(List<String> args, java.io.PrintStream err) throws Exception {
     AndroidTool.Args a = new AndroidTool.Args(args, List.of());
     com.google.gson.JsonObject merged = null;
-    for (String dir : a.rest) {
-      Path file = Paths.get(dir, "NativeAssetsManifest.json");
+    for (String entry : a.rest) {
+      Path given = Paths.get(entry);
+      Path file = Files.isDirectory(given) ? given.resolve("NativeAssetsManifest.json") : given;
       if (!Files.isRegularFile(file)) throw new IOException(file + " does not exist: the Dart payload has no native-assets manifest");
       com.google.gson.JsonObject m = com.google.gson.JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8)).getAsJsonObject();
       if (merged == null) {
