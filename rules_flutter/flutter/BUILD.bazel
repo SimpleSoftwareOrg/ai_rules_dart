@@ -386,6 +386,7 @@ bzl_library(
         "//flutter/private:flutter_ios_registrant",
         "//flutter/private:flutter_ios_xcframework",
         "//flutter/private:flutter_plist_merge",
+        "//flutter/private:flutter_symbols_upload",
         "//flutter/private:ios_app",
         "//flutter/private:ios_sim_debug",
         "//flutter/private:ios_store_check",

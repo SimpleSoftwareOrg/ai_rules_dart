@@ -59,6 +59,7 @@ exports_files(
         "extract_library_tags.dart",
         "ios_store_check.dart",
         "symbols_archive.dart",
+        "symbols_upload.dart",
         "test_support.dart",
         "lib/macho_reader.dart",
         "lib/kernel_seed.dart",
@@ -422,6 +423,15 @@ dart_binary(
 )
 
 dart_binary(
+    name = "symbols_upload",
+    compile_mode = "exe",
+    main = "symbols_upload.dart",
+    target_compatible_with = HOST_COMPATIBLE,
+    visibility = ["//flutter:__subpackages__"],
+    deps = ["@rules_dart//dart/runfiles"],
+)
+
+dart_binary(
     name = "merge_plists",
     srcs = ["plist_parse.dart"],
     compile_mode = "exe",
@@ -552,6 +562,10 @@ _UNIT_TESTS = {
         ["@rules_dart//dart/runfiles"],
     ),
     "symbols_archive_test": ("symbols_archive.dart", []),
+    "symbols_upload_test": (
+        "symbols_upload.dart",
+        ["@rules_dart//dart/runfiles"],
+    ),
     "bazel_test_protocol_test": (
         "bazel_test_protocol.dart",
         ["@tool_deps//:boolean_selector"],

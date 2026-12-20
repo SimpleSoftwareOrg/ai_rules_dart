@@ -1159,6 +1159,16 @@ bzl_library(
 )
 
 bzl_library(
+    name = "flutter_symbols_upload",
+    srcs = ["flutter_symbols_upload.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":apple_symbols",
+        "@rules_dart//dart:utils",
+    ],
+)
+
+bzl_library(
     name = "flutter_plist_merge",
     srcs = ["flutter_plist_merge.bzl"],
     visibility = ["//visibility:public"],

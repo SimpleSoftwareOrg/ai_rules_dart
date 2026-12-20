@@ -41,6 +41,7 @@
 @rules_flutter//flutter/private/tools:seed_kernel	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:strip_native_libs	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:symbols_archive	exec build tool (AOT); outputs only, no CLI spawn
+@rules_flutter//flutter/private/tools:symbols_upload	exec launcher for flutter_symbols_upload; runs user-configured uploader with caller env, no Dart/Flutter CLI spawn
 @rules_flutter//flutter/private/tools:web_template	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:web_guard	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/gen_l10n:gen_l10n	exec build tool (AOT); outputs only, no CLI spawn
@@ -93,6 +94,7 @@
 @rules_flutter//flutter/private/tools:sha256_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:strip_native_libs_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:symbols_archive_test	Dart unit test; no CLI spawn
+@rules_flutter//flutter/private/tools:symbols_upload_test	Dart unit test over a temporary directory; no CLI spawn
 @rules_flutter//flutter/private/tools:web_guard_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:web_template_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:zlib_raw_static_test	Dart unit test; no CLI spawn
