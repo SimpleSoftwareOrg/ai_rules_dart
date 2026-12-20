@@ -177,3 +177,13 @@ anything (RELEASING.md, "Verification dispatches pass `legs`").
    `dsymutil` actions, and plist variable substitution must validate
    `[A-Za-z_][A-Za-z0-9_]*` keys in Starlark and skip `<!-- ... -->` XML
    comments.
+9. **What the merge queue runs.** In the merge queue a change runs only the
+   jobs its owners start: `.github/ci_gate.py` maps each changed path to a
+   subsystem (`.github/ci-owners.json`) and the subsystem to jobs. A change to a
+   workflow or to a pipeline file still runs every job. The full suite runs
+   afterwards, on the push to `main`, for the merges that landed together, so
+   `main` can be red after a merge; an issue then names the failed jobs. Before
+   you push, run the tests of every area your change can reach, not only the
+   ones next to the file you edited. A new rule file that no pattern in
+   `ci-owners.json` matches belongs to its module's core and starts the wide set
+   of jobs; add a pattern in the same change when it belongs to one subsystem.
