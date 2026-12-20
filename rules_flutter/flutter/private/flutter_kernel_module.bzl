@@ -645,7 +645,10 @@ def flutter_kernel_module_action(ctx, tools, module, options):
     closure_file = None
     closure_relative = getattr(tools, "closure_relative", False)
     if getattr(tools, "closure_file", True) and records != None and unused_inputs_list != None and not module.extra_inputs and getattr(module, "fixup", None) == None:
-        closure_file = write_closure_file(ctx, module.output, module.dep_kmods, records[1], relative = closure_relative)
+        if closure_relative:
+            closure_file = write_closure_file(ctx, module.output, module.dep_kmods, records[1], relative = True)
+        else:
+            closure_file = write_closure_file(ctx, module.output, module.dep_kmods, records[1])
         records = (records[0], depset())
 
     args = _kernel_module_base_args(
