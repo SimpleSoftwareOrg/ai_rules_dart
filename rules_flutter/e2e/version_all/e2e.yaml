@@ -15,3 +15,19 @@ commands:
     os: [windows]
     run: bazel test //:verify_app_version_test //:verify_windows_version_test --@rules_flutter//flutter:build_name=4.1.2 --@rules_flutter//flutter:build_number=108 --test_env=EXPECTED_VERSION=4.1.2 --test_env=EXPECTED_BUILD_NUMBER=108 --test_output=errors
     min_tests_executed: 2
+  - name: pubspec version change updates app_version, Linux, and Web outputs
+    os: [linux]
+    replace_in_files:
+      - path: pubspec.yaml
+        from: "version: 2.3.4+57"
+        to: "version: 5.6.7+89"
+    run: bazel test //:verify_app_version_test //:verify_linux_version_test //:verify_web_version_test --test_output=errors
+    min_tests_executed: 3
+  - name: pubspec version change updates app_version, Web, iOS, and macOS Info.plist outputs
+    os: [macos]
+    replace_in_files:
+      - path: pubspec.yaml
+        from: "version: 2.3.4+57"
+        to: "version: 5.6.7+89"
+    run: bazel test //:verify_app_version_test //:verify_web_version_test //:verify_ios_version_test //:verify_macos_version_test --test_output=errors
+    min_tests_executed: 4

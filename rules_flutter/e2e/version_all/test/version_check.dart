@@ -21,15 +21,51 @@ typedef ExpectedVersions = ({
 });
 
 /// Returns the expected version strings for default and attribute-override
-/// targets based on `EXPECTED_VERSION` and `EXPECTED_BUILD_NUMBER`.
+/// targets based on `EXPECTED_VERSION`, `EXPECTED_BUILD_NUMBER`, and the
+/// workspace `pubspec.yaml` runfile.
 ExpectedVersions expectedVersions() {
   final flagVersion = Platform.environment['EXPECTED_VERSION'];
   final flagNumber = Platform.environment['EXPECTED_BUILD_NUMBER'];
+  final (:version, :buildNumber) = flagVersion != null && flagNumber != null
+      ? (version: flagVersion, buildNumber: flagNumber)
+      : _readPubspecVersion();
   return (
-    pubspecVersion: flagVersion ?? '2.3.4',
-    pubspecNumber: flagNumber ?? '57',
+    pubspecVersion: flagVersion ?? version,
+    pubspecNumber: flagNumber ?? buildNumber,
     attrVersion: flagVersion ?? '3.0.0',
     attrNumber: flagNumber ?? '99',
+  );
+}
+
+/// Reads the `version: <name>+<number>` line from the workspace `pubspec.yaml`
+/// runfile.
+({String version, String buildNumber}) _readPubspecVersion() {
+  final path = resolveRunfile('_main/pubspec.yaml');
+  final file = File(path);
+  if (!file.existsSync()) {
+    stderr.writeln('FAIL: missing pubspec.yaml runfile: $path');
+    exit(1);
+  }
+  final match = RegExp(
+    r'^version:[ \t]*(\S+)',
+    multiLine: true,
+  ).firstMatch(file.readAsStringSync());
+  if (match == null) {
+    stderr.writeln('FAIL: missing `version:` line in $path');
+    exit(1);
+  }
+  final raw = match.group(1)!;
+  final plus = raw.indexOf('+');
+  if (plus <= 0 || plus == raw.length - 1) {
+    stderr.writeln(
+      'FAIL: `version: $raw` in $path must have the form '
+      '`<version>+<number>`',
+    );
+    exit(1);
+  }
+  return (
+    version: raw.substring(0, plus),
+    buildNumber: raw.substring(plus + 1),
   );
 }
 
