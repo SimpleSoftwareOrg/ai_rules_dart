@@ -416,7 +416,7 @@ _BundleAttrCheckInfo = provider(
 def _bundle_attr_check_aspect_impl(_target, ctx):
     hidden = [
         name
-        for name in ("engine_revision", "native_debug_symbols", "flutter_mode", "android_abi")
+        for name in ("engine_revision", "native_debug_symbols", "flutter_mode", "android_abi", "android_aot_abis")
         if hasattr(ctx.rule.attr, name)
     ]
     abi = ""

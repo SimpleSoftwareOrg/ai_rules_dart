@@ -538,23 +538,36 @@ def _flutter_aot_kernel_impl(ctx):
     ]
 
 _PLATFORMS = "//command_line_option:platforms"
+_AOT_ABIS_FLAG = "//flutter/private:android_aot_abis"
+_DEFAULT_AOT_ABIS = ("armeabi-v7a", "arm64-v8a", "x86_64")
 
-def _aot_kernel_transition_impl(_settings, _attr):
-    return {_PLATFORMS: [android_platform_for_abi("arm64-v8a")]}
+def _aot_abis(settings):
+    requested = settings[_AOT_ABIS_FLAG]
+    if not requested:
+        return list(_DEFAULT_AOT_ABIS)
+    unknown = [abi for abi in requested if abi not in _DEFAULT_AOT_ABIS]
+    if unknown:
+        fail("android_aot_abis: unsupported Android ABI(s) %s; supported: %s" % (", ".join(unknown), ", ".join(_DEFAULT_AOT_ABIS)))
+    return [abi for abi in _DEFAULT_AOT_ABIS if abi in requested]
 
-# Every Android ABI's AOT build reads one kernel: that of the arm64 configuration.
+def _aot_kernel_transition_impl(settings, _attr):
+    abis = _aot_abis(settings)
+    kernel_abi = "arm64-v8a" if "arm64-v8a" in abis else abis[0]
+    return {_PLATFORMS: [android_platform_for_abi(kernel_abi)]}
+
+# Every Android ABI's AOT build reads one kernel: arm64-v8a when built, else the first selected ABI.
 _aot_kernel_transition = transition(
     implementation = _aot_kernel_transition_impl,
-    inputs = [],
+    inputs = [_AOT_ABIS_FLAG],
     outputs = [_PLATFORMS],
 )
 
-def _aot_mappings_transition_impl(_settings, _attr):
-    return {abi: {_PLATFORMS: [android_platform_for_abi(abi)]} for abi in ("armeabi-v7a", "arm64-v8a", "x86_64")}
+def _aot_mappings_transition_impl(settings, _attr):
+    return {abi: {_PLATFORMS: [android_platform_for_abi(abi)]} for abi in _aot_abis(settings)}
 
 _aot_mappings_transition = transition(
     implementation = _aot_mappings_transition_impl,
-    inputs = [],
+    inputs = [_AOT_ABIS_FLAG],
     outputs = [_PLATFORMS],
 )
 

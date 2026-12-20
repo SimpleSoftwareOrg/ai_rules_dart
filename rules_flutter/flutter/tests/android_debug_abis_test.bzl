@@ -387,6 +387,17 @@ def android_debug_abis_test_suite(name):
                 problems.append("%s is not private: %s" % (target, vis))
             if "manual" not in (r.get("tags") or []):
                 problems.append("%s is not manual" % target)
+    for target, want_abis in (
+        ("x64_only_rel_app_bundle_x86_64", ["x86_64"]),
+        ("rel_app_bundle_arm64_v8a", []),
+    ):
+        r = native.existing_rule(target)
+        if not r:
+            problems.append("missing bundle %s" % target)
+        else:
+            got_abis = list(r.get("android_aot_abis") or [])
+            if got_abis != want_abis:
+                problems.append("%s: expected android_aot_abis=%s, got %s" % (target, want_abis, got_abis))
     helpers_test = "%s_internal_helpers_private_and_manual" % name
     _internal_helpers_test(name = helpers_test, problems = problems)
     tests.append(helpers_test)

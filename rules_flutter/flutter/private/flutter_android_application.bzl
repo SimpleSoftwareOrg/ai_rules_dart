@@ -20,6 +20,7 @@ visibility(["//flutter/..."])
 # Flutter's profile mode (see //flutter:profile).
 _PROFILE_FLAG = "//flutter:profile"
 _AOT_SYMBOLS_FLAG = "//flutter/private:android_aot_symbols"
+_AOT_ABIS_FLAG = "//flutter/private:android_aot_abis"
 _DEFAULT_ANDROID_ABI = "arm64-v8a"
 _ANDROID_PLATFORMS = tuple([spec.platform for spec in ANDROID_ABIS.values()])
 
@@ -72,6 +73,7 @@ def _android_platform_transition_impl(settings, attr):
         result["//command_line_option:compilation_mode"] = settings["//command_line_option:compilation_mode"]
         result[_PROFILE_FLAG] = settings[_PROFILE_FLAG]
     result[_AOT_SYMBOLS_FLAG] = getattr(attr, "native_debug_symbols", False)
+    result[_AOT_ABIS_FLAG] = list(getattr(attr, "android_aot_abis", None) or [])
     return result
 
 # Builds the bundle and everything behind it (the flutter_application, its
@@ -96,6 +98,7 @@ _android_platform_transition = transition(
         "//command_line_option:compilation_mode",
         _PROFILE_FLAG,
         _AOT_SYMBOLS_FLAG,
+        _AOT_ABIS_FLAG,
     ],
 )
 
@@ -414,6 +417,12 @@ packer of the app strips the library. With `obfuscate` the compiler strips all t
 An app built from the Gradle model sets it from the variant, as `flutter build`
 picks the mode from its flag.""",
         values = ["", "debug", "profile", "release"],
+    ),
+    "android_aot_abis": attr.string_list(
+        doc = """Android ABIs whose native-assets mappings are merged into the shared AOT kernel.
+Empty means all three Android ABIs (`armeabi-v7a`, `arm64-v8a`, `x86_64`). Set by
+`flutter_android_app` from the variant's Dart ABIs so apps built for fewer ABIs do not run
+build hooks for ABIs they do not package.""",
     ),
     "android_abi": attr.string(
         doc = """Android ABI to build for ("armeabi-v7a", "arm64-v8a" or "x86_64").

@@ -2505,6 +2505,8 @@ def android_model_app(
                 engine_revision = _engine_revision(rt_artifacts),
                 # The AOT library keeps its symbols for the bundle, as in a stock build; it is stripped below.
                 native_debug_symbols = aot and bool(symbols),
+                # Narrow the shared AOT kernel's native-assets mappings to the ABIs this app builds.
+                android_aot_abis = dart_abis if (aot and list(dart_abis) != list(_DART_ABIS)) else [],
                 **t
             )
             rdf_output_group(name = bundle + "_native", src = ":" + bundle, group = "plugin_native_libs", **t)
