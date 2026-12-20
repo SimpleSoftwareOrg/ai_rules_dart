@@ -16,10 +16,10 @@ import 'package:test/test.dart';
 import '../seed_kernel.dart';
 
 class _Source {
-  _Source(this.uri);
+  _Source(this.uri, {this.text = ''});
 
   final String uri;
-  final String text = '';
+  final String text;
   final List<int> lines = const <int>[0];
 }
 
@@ -308,6 +308,7 @@ void main() {
       _Source('org-dartlang-app:///external/deps__flutter/lib/widgets.dart'),
       _Source(
         'org-dartlang-app:///external/deps__flutter/lib/src/dart_plugin_registrant.dart',
+        text: '// embedded registrant\n',
       ),
       _Source(
         'org-dartlang-app:///external/deps__counter_lib/lib/counter_lib.dart',

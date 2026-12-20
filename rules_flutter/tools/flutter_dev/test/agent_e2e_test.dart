@@ -51,6 +51,7 @@ class MyHomePage {
 Future<({HttpServer server, String wsUri})> _startFakeVmService({
   required String scriptUri,
   required bool resolved,
+  Map<String, String?> resolvedPackageUris = const <String, String?>{},
 }) async {
   final HttpServer server = await HttpServer.bind(
     InternetAddress.loopbackIPv4,
@@ -87,6 +88,16 @@ Future<({HttpServer server, String wsUri})> _startFakeVmService({
                   'id': 'scripts/main',
                   'uri': scriptUri,
                 },
+              ],
+            },
+            'lookupResolvedPackageUris' => <String, Object?>{
+              'type': 'UriList',
+              'uris': <Object?>[
+                for (final Object? u
+                    in ((msg['params'] as Map<Object?, Object?>?)?['uris']
+                            as List<Object?>? ??
+                        const <Object?>[]))
+                  resolvedPackageUris[u],
               ],
             },
             'streamListen' => <String, Object?>{'type': 'Success'},
@@ -162,6 +173,13 @@ def emit(obj):
     sys.stdout.write(json.dumps([obj]) + "\n")
     sys.stdout.flush()
 
+def emit_log(line):
+    if mode == "stdout_logs":
+        sys.stdout.write(line + "\n")
+        sys.stdout.flush()
+    else:
+        emit({"event": "app.log", "params": {"appId": "a1", "log": line}})
+
 sys.stdout.write(f"Launching stock fixture on {device_id}...\n")
 sys.stdout.flush()
 emit({"event": "app.start", "params": {"appId": "a1", "deviceId": device_id}})
@@ -174,7 +192,9 @@ active_lib = "lib0"
 active_app = "app0"
 active_title = "Counter"
 active_gen = "gen0"
-emit({"event": "app.log", "params": {"appId": "a1", "log": f"rdf-mark app={active_app} lib={active_lib} gen={active_gen}"}})
+emit_log(f"rdf-mark app={active_app} lib={active_lib} gen={active_gen}")
+if mode == "stdout_logs":
+    emit({"event": "app.log", "params": {"appId": "a1", "log": "rdf-json-event"}})
 
 for raw in sys.stdin:
     raw = raw.strip()
@@ -213,7 +233,7 @@ for raw in sys.stdin:
                 if mode != "broken_reload_ui":
                     lib_m, app_m, title, gen = read_marks()
                     active_lib, active_app, active_title, active_gen = lib_m, app_m, title, gen
-            emit({"event": "app.log", "params": {"appId": "a1", "log": f"rdf-mark app={active_app} lib={active_lib} gen={active_gen}"}})
+            emit_log(f"rdf-mark app={active_app} lib={active_lib} gen={active_gen}")
             emit({"id": rid, "result": {"code": 0, "message": "ok"}})
         elif method == "app.callServiceExtension":
             ext = params.get("methodName", "")
@@ -493,6 +513,46 @@ void main() {
       contains('"Counter"'),
     );
   });
+
+  test(
+    'verifyBreakpointBinding resolves package: importUri to file: URI',
+    () async {
+      final ({HttpServer server, String wsUri}) vm = await _startFakeVmService(
+        scriptUri: 'package:counter/main.dart',
+        resolved: true,
+        resolvedPackageUris: const <String, String?>{
+          'package:counter/main.dart': 'file:///workspace/lib/main.dart',
+        },
+      );
+      addTearDown(() => vm.server.close(force: true));
+
+      final Map<String, Object?> ok = await verifyBreakpointBinding(
+        vm.wsUri,
+        scriptSuffix: '/lib/main.dart',
+        line: 5,
+      );
+      expect(ok['ok'], isTrue);
+      expect(ok['scriptUri'], 'file:///workspace/lib/main.dart');
+
+      final ({HttpServer server, String wsUri}) nonFile =
+          await _startFakeVmService(
+            scriptUri: 'package:counter/main.dart',
+            resolved: true,
+            resolvedPackageUris: const <String, String?>{
+              'package:counter/main.dart': 'org-dartlang-app:///lib/main.dart',
+            },
+          );
+      addTearDown(() => nonFile.server.close(force: true));
+
+      final Map<String, Object?> bad = await verifyBreakpointBinding(
+        nonFile.wsUri,
+        scriptSuffix: '/lib/main.dart',
+        line: 5,
+      );
+      expect(bad['ok'], isFalse);
+      expect(bad['reason'], contains('expected file: URI'));
+    },
+  );
 
   for (final caseSpec
       in <
@@ -889,4 +949,67 @@ void main() {
       <int>{202, 303},
     );
   });
+
+  test(
+    'runAgentE2e reads plain stdout log lines without duplicating JSON protocol lines',
+    () async {
+      final ws = '${tmp.path}/repo/rules_flutter/e2e/stock_dev_loop';
+      _populateStockFixture(ws);
+      final String fakeTool = _writeFakeFlutterDev(
+        '${tmp.path}/fake_flutter_dev.py',
+      );
+      final ({HttpServer server, String wsUri}) vm = await _startFakeVmService(
+        scriptUri: 'file:///workspace/lib/main.dart',
+        resolved: true,
+      );
+      addTearDown(() => vm.server.close(force: true));
+
+      final err = StringBuffer();
+      final AgentE2eReport report = await runAgentE2e(
+        AgentE2eOptions.parse(
+          <String>[
+            '--cwd=$ws',
+            '--device=linux',
+            '--target=//:app_linux',
+            '--flutter-dev=$fakeTool',
+            '--bazel=true',
+            '--poll-timeout=5',
+            '--rpc-timeout=5',
+            '--start-timeout=10',
+          ],
+          environment: const <String, String>{},
+          currentDirectory: tmp.path,
+        ),
+        environment: <String, String>{
+          ...Platform.environment,
+          'FAKE_VM_WS_URI': vm.wsUri,
+          'FAKE_MODE': 'stdout_logs',
+        },
+        out: StringBuffer(),
+        err: err,
+      );
+
+      expect(report.failed, isFalse, reason: err.toString());
+
+      final Map<String, Object?> dartLogCheck = report.checks.singleWhere(
+        (Map<String, Object?> c) =>
+            c['phase'] == 'dart reload' && c['command'] == 'log reflects edit',
+      );
+      expect(dartLogCheck['ok'], isTrue);
+
+      final Map<String, Object?> arbLogCheck = report.checks.singleWhere(
+        (Map<String, Object?> c) =>
+            c['phase'] == 'arb reload' &&
+            c['command'] == 'log reflects genMark',
+      );
+      expect(arbLogCheck['ok'], isTrue);
+
+      final List<String> jsonMarkerLines = err
+          .toString()
+          .split('\n')
+          .where((String l) => l.contains('rdf-json-event'))
+          .toList();
+      expect(jsonMarkerLines, <String>['  app: rdf-json-event']);
+    },
+  );
 }

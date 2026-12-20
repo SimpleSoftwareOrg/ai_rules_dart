@@ -11,6 +11,7 @@ Uint8List _rebase(
   Uint8List c, {
   String? Function(String uri)? mapUri,
   Uint8List? Function(String uri)? sourceOf,
+  bool Function(String uri)? dropSource,
   SeedStats? stats,
 }) {
   final b = BytesBuilder();
@@ -18,6 +19,7 @@ Uint8List _rebase(
     c,
     mapUri: mapUri ?? (String _) => null,
     sourceOf: sourceOf,
+    dropSource: dropSource,
     stats: stats,
   ).forEach(b.add);
   return b.takeBytes();
@@ -122,6 +124,49 @@ void main() {
     expect(got.sources[2].text, 'library dart.core;');
     expect(got.sources[3].text, '', reason: 'no line starts');
     expect(stats.sources, 1);
+    _expectSameSections(got, readComponent(c));
+  });
+
+  test('dropSource clears existing text without calling sourceOf', () {
+    final Uint8List c = writeComponent(
+      Component(
+        sources: <Source>[
+          Source(
+            'org-dartlang-app:///external/hub__flutter/lib/src/dart_plugin_registrant.dart',
+            text: "const String x = String.fromEnvironment('a');\n",
+            lines: <int>[0, 45],
+            importUri: 'package:flutter/src/dart_plugin_registrant.dart',
+            coverage: <int>[1, 2],
+          ),
+          Source(
+            'org-dartlang-app:///lib/main.dart',
+            text: 'void main() {}\n',
+            lines: <int>[0],
+          ),
+        ],
+      ),
+    );
+    final asked = <String>[];
+    final Component got = readComponent(
+      _rebase(
+        c,
+        mapUri: _app,
+        dropSource: (String uri) => uri.endsWith('dart_plugin_registrant.dart'),
+        sourceOf: (String uri) {
+          asked.add(uri);
+          return utf8.encode('replacement');
+        },
+      ),
+    );
+    expect(asked, isEmpty);
+    expect(got.sources[0].text, '');
+    expect(got.sources[0].lines, <int>[0, 45]);
+    expect(
+      got.sources[0].importUri,
+      'package:flutter/src/dart_plugin_registrant.dart',
+    );
+    expect(got.sources[0].coverage, <int>[1, 2]);
+    expect(got.sources[1].text, 'void main() {}\n');
     _expectSameSections(got, readComponent(c));
   });
 
