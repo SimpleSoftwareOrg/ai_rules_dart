@@ -7,6 +7,7 @@ load("@rules_dart//dart/pub/internal:pub_lock_package.bzl", "hook_repo_attrs")
 load("@rules_dart//dart/pub/internal:pub_plan.bzl", "own_dep_labels")
 load("//flutter/private/swiftpm_model:validate.bzl", "check_model")
 load(":flutter_pub_package.bzl", "flutter_pub_git_package", "flutter_pub_package", "flutter_pub_path_package")
+load(":swiftpm_binary.bzl", "swiftpm_own_binary_repo_name")
 load(":swiftpm_resolved.bzl", "pub_spoke_swiftpm_attrs")
 
 visibility(["//flutter/..."])
@@ -40,7 +41,15 @@ def _hub_swiftpm_own_from(module_ctx, model_label, checks_by_model = {}):
     found = {}
     for name, plugin in model["plugins"].items():
         if "own" in plugin:
-            entry = {"own": plugin["own"], "root": model["roots"]["flutter_pub:" + name]}
+            own = plugin["own"]
+            entry = {"own": own, "root": model["roots"]["flutter_pub:" + name]}
+            binary_repos = {
+                bt: swiftpm_own_binary_repo_name(bt, bt_entry["checksum"])
+                for bt, bt_entry in own.get("binary_targets", {}).items()
+                if "url" in bt_entry
+            }
+            if binary_repos:
+                entry["binary_repos"] = binary_repos
             if version_check:
                 entry["version_check"] = version_check
             found[name] = json.encode(entry)

@@ -218,9 +218,25 @@ def _binary_target_refusal_test_impl(ctx):
     binary = struct(kind = "binaryTarget", name = "Blob", deps = [], path = "", exclude = [], sources = None, public_headers_path = "", c_settings = [], cxx_settings = [], swift_settings = [], linker_settings = [], line = 1)
     primary = _target("plugin", path = "Sources/plugin")
     model = _model([_product("plugin", ["plugin", "Blob"])], [primary, binary])
-    locals = plugin_local_targets("plugin", model, "ios/plugin", "ios/plugin/Sources/plugin", "ios")
-    asserts.true(env, not locals.ok)
-    asserts.equals(env, "binary targets in plugin manifests land in POD-10", locals.error)
+
+    # Old pin lacking `own.binary_targets` stops with "pin again".
+    old_pin = plugin_local_targets("plugin", model, "ios/plugin", "ios/plugin/Sources/plugin", "ios", has_swiftpm_model = True)
+    asserts.true(env, not old_pin.ok)
+    asserts.true(env, "pin again" in old_pin.error.lower(), old_pin.error)
+
+    # With `own.binary_targets` resolved, the product-seeded binary target is wired onto the primary target.
+    resolved = plugin_local_targets(
+        "plugin",
+        model,
+        "ios/plugin",
+        "ios/plugin/Sources/plugin",
+        "ios",
+        binary_labels = {"Blob": "@swift_binary_own_Blob_0000//:Blob"},
+        has_swiftpm_model = True,
+    )
+    asserts.true(env, resolved.ok, resolved.error)
+    asserts.true(env, resolved.has_binaries)
+    asserts.equals(env, ["@swift_binary_own_Blob_0000//:Blob"], resolved.binary_deps)
     return unittest.end(env)
 
 def _parser_keeps_target_settings_test_impl(ctx):
@@ -448,9 +464,87 @@ def _binary_dependency_refusal_test_impl(ctx):
     binary = struct(kind = "binaryTarget", name = "Artifact", deps = [], path = "", exclude = [], sources = None, public_headers_path = "", c_settings = [], cxx_settings = [], swift_settings = [], linker_settings = [], line = 1)
     primary = _target("plugin", deps = [_same("Artifact")], path = "Sources/plugin")
     model = _model([_product("plugin", ["plugin"])], [primary, binary])
-    locals = plugin_local_targets("plugin", model, "ios/plugin", "ios/plugin/Sources/plugin", "ios")
-    asserts.true(env, not locals.ok)
-    asserts.equals(env, "binary targets in plugin manifests land in POD-10", locals.error)
+
+    # Old pin or unpinned app fails with "pin again".
+    old_pin = plugin_local_targets("plugin", model, "ios/plugin", "ios/plugin/Sources/plugin", "ios", has_swiftpm_model = False)
+    asserts.true(env, not old_pin.ok)
+    asserts.true(env, "pin again" in old_pin.error.lower(), old_pin.error)
+
+    # Resolved local `path:` binary target succeeds even with no sibling regular targets, and wires deps + dep_modules.
+    resolved = plugin_local_targets(
+        "plugin",
+        model,
+        "ios/plugin",
+        "ios/plugin/Sources/plugin",
+        "ios",
+        binary_labels = {"Artifact": ":_plugin__own_bin_Artifact"},
+        has_swiftpm_model = True,
+    )
+    asserts.true(env, resolved.ok, resolved.error)
+    asserts.equals(env, [], resolved.targets)
+    asserts.equals(env, [":_plugin__own_bin_Artifact"], resolved.binary_deps)
+    asserts.true(env, resolved.has_binaries)
+    base = "\n".join([
+        "flutter_plugin(",
+        '    name = "plugin",',
+        '    visibility = ["//visibility:public"],',
+        ")",
+        "",
+        "flutter_apple_plugin_library(",
+        '    name = "plugin_apple_ios",',
+        '    srcs = ["ios/plugin/Sources/plugin/P.swift"],',
+        '    visibility = ["//visibility:public"],',
+        ")",
+    ])
+    patched = with_apple_local_targets(
+        base,
+        "plugin",
+        "ios",
+        struct(ok = True, error = "", text = "", labels = [], primary = [], binary_deps = resolved.binary_deps, has_binaries = True),
+    )
+    asserts.true(env, '":_plugin__own_bin_Artifact"' in patched, patched)
+    asserts.true(env, "dep_modules = True," in patched, patched)
+
+    # Sibling ObjC target depending on a binary target passes its label into the sibling's `deps`.
+    sibling = _target("plugin_objc", deps = [_same("Artifact")], path = "Sources/plugin_objc")
+    primary_with_sib = _target("plugin", deps = [_same("plugin_objc")], path = "Sources/plugin")
+    sib_model = _model([_product("plugin", ["plugin"])], [primary_with_sib, sibling, binary])
+    sib_resolved = plugin_local_targets(
+        "plugin",
+        sib_model,
+        "ios/plugin",
+        "ios/plugin/Sources/plugin",
+        "ios",
+        binary_labels = {"Artifact": "@swift_binary_own_Artifact_0000//:Artifact"},
+        has_swiftpm_model = True,
+    )
+    asserts.true(env, sib_resolved.ok, sib_resolved.error)
+    asserts.equals(env, [struct(text = "@swift_binary_own_Artifact_0000//:Artifact", platforms = None)], sib_resolved.targets[0].edges)
+    asserts.true(env, sib_resolved.targets[0].has_binary_deps)
+    sib_rendered = render_local_target_blocks(
+        "plugin",
+        "ios",
+        sib_resolved.targets,
+        {"plugin_objc": struct(ok = True, c_srcs = ["ios/plugin/Sources/plugin_objc/A.m"], private_hdrs = [], public_hdrs = [], srcs = [])},
+    )
+    asserts.true(env, sib_rendered.ok, sib_rendered.error)
+    asserts.true(env, "dep_modules = True," in sib_rendered.text, sib_rendered.text)
+
+    # Non-literal binaryTarget `url:` / `#if` in plugin manifest is still refused by Starlark parser.
+    dyn_manifest = """// swift-tools-version: 5.9
+import PackageDescription
+#if DEBUG
+let url = "https://example.com/a.zip"
+#endif
+let package = Package(
+    name: "plugin",
+    targets: [
+        .target(name: "plugin", dependencies: ["Artifact"]),
+        .binaryTarget(name: "Artifact", url: url, checksum: "abc"),
+    ]
+)"""
+    dyn_parsed = parse_plugin_local_package("plugin", dyn_manifest)
+    asserts.true(env, not dyn_parsed.ok and "#if" in dyn_parsed.error, dyn_parsed.error)
     return unittest.end(env)
 
 def _byname_local_manifest(deps, with_local = False):

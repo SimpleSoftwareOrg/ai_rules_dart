@@ -29,13 +29,27 @@ _SPEC = json.encode({
     "root": "ios/fake",
 })
 
-def _path(files, path):
-    return struct(exists = path in files, is_dir = False, basename = path.rsplit("/", 1)[-1], readdir = lambda: [])
+def _path(files, path, dirs = {}):
+    return struct(
+        exists = path in files or path in dirs,
+        is_dir = path in dirs,
+        basename = path.rsplit("/", 1)[-1],
+        readdir = lambda: [_path(files, child, dirs = dirs) for child in dirs.get(path, [])],
+        get_child = lambda *parts: _path(files, path + "/" + "/".join(parts), dirs = dirs),
+    )
 
-def _ctx(spec, written = None):
-    files = {_MANIFEST: True}
+def _ctx(spec, written = None, files = None, dirs = None, execute = None, macos_spec = ""):
+    all_files = {_MANIFEST: True}
+    if files:
+        all_files.update(files)
+    all_dirs = dirs or {}
     written = {} if written == None else written
-    return struct(attr = struct(swiftpm_own = spec), path = lambda p: _path(files, str(p)), file = lambda p, content: written.update({p: content}))
+    return struct(
+        attr = struct(swiftpm_own = spec, swiftpm_own_macos = macos_spec),
+        path = lambda p: _path(all_files, str(p), dirs = all_dirs),
+        file = lambda p, content: written.update({p: content}),
+        execute = execute or (lambda _cmd: struct(return_code = 1, stdout = "", stderr = "")),
+    )
 
 _CONTENT = """load("@rules_flutter//flutter:defs.bzl", "flutter_plugin")
 
@@ -76,6 +90,81 @@ def _plan_test_impl(ctx):
     with_binary["own"]["targets"]["OwnBin"] = {"kind": "binary", "url": "https://example.com/b.zip", "checksum": "0"}
     bin_plan = swiftpm_own_plan(_ctx(json.encode(with_binary)), "fake")
     asserts.equals(env, [_MANIFEST], bin_plan.owned)
+
+    # An `own` package with remote `binary_targets` plans `binary_labels` and works without resources too.
+    bin_only = {
+        "own": {
+            "name": "bin_plugin",
+            "products": {},
+            "traits": [],
+            "targets": {},
+            "binary_targets": {
+                "RemoteSDK": {"url": "https://example.com/RemoteSDK.zip", "checksum": "a" * 64},
+            },
+        },
+        "root": "ios/bin_plugin",
+        "binary_repos": {"RemoteSDK": "swift_binary_own_RemoteSDK_" + "a" * 64},
+    }
+    remote_plan = swiftpm_own_plan(_ctx(json.encode(bin_only)), "bin_plugin")
+    asserts.equals(env, [], remote_plan.carriers)
+    asserts.equals(env, {"RemoteSDK": "@swift_binary_own_RemoteSDK_" + "a" * 64 + "//:RemoteSDK"}, remote_plan.binary_labels)
+    asserts.equals(env, _CONTENT, swiftpm_own_content(_CONTENT, "bin_plugin", remote_plan))
+
+    # A local `path:` binary target emits `filegroup` + `flutter_apple_xcframework_import` inside the spoke without downloading.
+    xcfw = "ios/bin_plugin/Frameworks/LocalSDK.xcframework"
+    slice_dir = xcfw + "/ios-arm64"
+    fw_dir = slice_dir + "/LocalSDK.framework"
+    bin_file = fw_dir + "/LocalSDK"
+    local_dirs = {
+        xcfw: [slice_dir],
+        slice_dir: [fw_dir],
+        fw_dir: [bin_file],
+    }
+    local_files = {xcfw: True, bin_file: True}
+    local_only = {
+        "own": {
+            "name": "bin_plugin",
+            "products": {},
+            "traits": [],
+            "targets": {},
+            "binary_targets": {
+                "LocalSDK": {"path": "Frameworks/LocalSDK.xcframework"},
+            },
+        },
+        "root": "ios/bin_plugin",
+    }
+    local_plan = swiftpm_own_plan(
+        _ctx(
+            json.encode(local_only),
+            files = local_files,
+            dirs = local_dirs,
+            execute = lambda _cmd: struct(return_code = 0, stdout = "cf fa ed fe 00 00 00 00 00 00 00 00 06 00 00 00 00 00 00 00 00 00 00 00\n", stderr = ""),
+        ),
+        "bin_plugin",
+    )
+    asserts.equals(env, "", local_plan.binary_error)
+    asserts.equals(env, {"LocalSDK": ":_bin_plugin__own_bin_LocalSDK"}, local_plan.binary_labels)
+    rendered_local = swiftpm_own_content(_CONTENT, "bin_plugin", local_plan)
+    asserts.true(env, 'load("@rules_flutter//flutter:ios.bzl", "flutter_apple_xcframework_import")' in rendered_local, rendered_local)
+    asserts.true(env, 'name = "_bin_plugin__own_bin_LocalSDK.xcframework"' in rendered_local, rendered_local)
+    asserts.true(env, 'linkage = "dynamic"' in rendered_local, rendered_local)
+    asserts.true(env, "ios/bin_plugin/Frameworks/LocalSDK.xcframework/**" in rendered_local, rendered_local)
+
+    # A regular file (not a directory) named `.xcframework` reports a clean error instead of calling readdir.
+    file_plan = swiftpm_own_plan(_ctx(json.encode(local_only), files = {xcfw: True}, dirs = {}), "bin_plugin")
+    asserts.true(env, "is not a directory" in file_plan.binary_error, file_plan.binary_error)
+
+    # Own binary targets on macOS are refused (supported on iOS only) rather than silently skipped.
+    macos_local = dict(local_only, root = "macos/bin_plugin")
+    macos_plan = swiftpm_own_plan(_ctx("", macos_spec = json.encode(macos_local)), "bin_plugin", platform = "macos")
+    asserts.equals(env, {}, macos_plan.binary_labels)
+    asserts.equals(env, "", macos_plan.text)
+    asserts.equals(
+        env,
+        'Flutter plugin "bin_plugin": binary target "LocalSDK" of its own macOS `Package.swift` is supported on iOS only (see #565).',
+        macos_plan.binary_error,
+    )
+
     return unittest.end(env)
 
 _plan_test = unittest.make(_plan_test_impl)
@@ -162,6 +251,66 @@ def _content_test_impl(ctx):
     built = swiftpm_own_content(_CONTENT + inline_objc, "fake", plan)
     asserts.equals(env, 1, built.count("objc_copts"), built)
     asserts.true(env, '    objc_copts = ["-include", "fake_resource_bundle_accessor.h", "-DEXISTING"],\n' in built, built)
+
+    # An `own` package with remote `binary_targets` plans `binary_labels` and works without resources too.
+    bin_only = {
+        "own": {
+            "name": "bin_plugin",
+            "products": {},
+            "traits": [],
+            "targets": {},
+            "binary_targets": {
+                "RemoteSDK": {"url": "https://example.com/RemoteSDK.zip", "checksum": "a" * 64},
+            },
+        },
+        "root": "ios/bin_plugin",
+        "binary_repos": {"RemoteSDK": "swift_binary_own_RemoteSDK_" + "a" * 64},
+    }
+    remote_plan = swiftpm_own_plan(_ctx(json.encode(bin_only)), "bin_plugin")
+    asserts.equals(env, [], remote_plan.carriers)
+    asserts.equals(env, {"RemoteSDK": "@swift_binary_own_RemoteSDK_" + "a" * 64 + "//:RemoteSDK"}, remote_plan.binary_labels)
+    asserts.equals(env, _CONTENT, swiftpm_own_content(_CONTENT, "bin_plugin", remote_plan))
+
+    # A local `path:` binary target emits `filegroup` + `flutter_apple_xcframework_import` inside the spoke without downloading.
+    xcfw = "ios/bin_plugin/Frameworks/LocalSDK.xcframework"
+    slice_dir = xcfw + "/ios-arm64"
+    fw_dir = slice_dir + "/LocalSDK.framework"
+    bin_file = fw_dir + "/LocalSDK"
+    local_dirs = {
+        xcfw: [slice_dir],
+        slice_dir: [fw_dir],
+        fw_dir: [bin_file],
+    }
+    local_files = {xcfw: True, bin_file: True}
+    local_only = {
+        "own": {
+            "name": "bin_plugin",
+            "products": {},
+            "traits": [],
+            "targets": {},
+            "binary_targets": {
+                "LocalSDK": {"path": "Frameworks/LocalSDK.xcframework"},
+            },
+        },
+        "root": "ios/bin_plugin",
+    }
+    local_plan = swiftpm_own_plan(
+        _ctx(
+            json.encode(local_only),
+            files = local_files,
+            dirs = local_dirs,
+            execute = lambda _cmd: struct(return_code = 0, stdout = "cf fa ed fe 00 00 00 00 00 00 00 00 06 00 00 00 00 00 00 00 00 00 00 00\n", stderr = ""),
+        ),
+        "bin_plugin",
+    )
+    asserts.equals(env, "", local_plan.binary_error)
+    asserts.equals(env, {"LocalSDK": ":_bin_plugin__own_bin_LocalSDK"}, local_plan.binary_labels)
+    rendered_local = swiftpm_own_content(_CONTENT, "bin_plugin", local_plan)
+    asserts.true(env, 'load("@rules_flutter//flutter:ios.bzl", "flutter_apple_xcframework_import")' in rendered_local, rendered_local)
+    asserts.true(env, 'name = "_bin_plugin__own_bin_LocalSDK.xcframework"' in rendered_local, rendered_local)
+    asserts.true(env, 'linkage = "dynamic"' in rendered_local, rendered_local)
+    asserts.true(env, "ios/bin_plugin/Frameworks/LocalSDK.xcframework/**" in rendered_local, rendered_local)
+
     return unittest.end(env)
 
 _content_test = unittest.make(_content_test_impl)

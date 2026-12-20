@@ -1385,6 +1385,7 @@ bzl_library(
         ":flutter_pub_apple_local_refusal",
         ":flutter_pub_apple_local_targets",
         ":flutter_pub_apple_unbuildable",
+        ":flutter_pub_swiftpm_own",
         ":flutter_pub_walk",
         ":podspec_read",
         ":podspec_read_xcconfig",
@@ -1621,6 +1622,7 @@ bzl_library(
     visibility = ["//visibility:public"],
     deps = [
         ":flutter_pub_package",
+        ":swiftpm_binary",
         ":swiftpm_resolved",
         "//flutter/private/swiftpm_model:validate",
         "@rules_dart//dart/pub/internal:pub_lock_package",
@@ -2276,6 +2278,8 @@ bzl_library(
     deps = [
         ":flutter_pub_apple_swiftpm",
         ":starlark_literal",
+        ":swiftpm_binary",
+        ":swiftpm_binary_repo",
         ":swiftpm_paths",
         ":swiftpm_resources",
     ],

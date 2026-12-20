@@ -462,4 +462,35 @@ packages:
       expect(changed.err, contains('[LibA]'));
     },
   );
+
+  test(
+    '--check passes with own.binary_targets and with older schema-2 pins lacking own.binary_targets',
+    () async {
+      final decoded =
+          jsonDecode(File(f.model).readAsStringSync()) as Map<String, Object?>;
+      final plugin =
+          (decoded['plugins']! as Map<String, Object?>)['fake_plugin']!
+              as Map<String, Object?>;
+      final own = plugin['own']! as Map<String, Object?>;
+      // Old schema-2 model without `own.binary_targets` passes `--check`.
+      expect(own.containsKey('binary_targets'), isFalse);
+      final RunResult oldPin = await f.run(['--check'], swift: false);
+      expect(oldPin.code, 0, reason: oldPin.err);
+
+      // Model with `own.binary_targets` (`url:`+`checksum:` and `path:`) also passes `--check`.
+      own['binary_targets'] = <String, Object?>{
+        'RemoteSDK': <String, Object?>{
+          'url': 'https://example.com/RemoteSDK.zip',
+          'checksum': 'a' * 64,
+        },
+        'LocalSDK': <String, Object?>{
+          'path': 'Frameworks/LocalSDK.xcframework',
+        },
+      };
+      File(f.model).writeAsStringSync(jsonEncode(decoded));
+      final RunResult withBinaries = await f.run(['--check'], swift: false);
+      expect(withBinaries.code, 0, reason: withBinaries.err);
+      expect(withBinaries.out, contains('is current'));
+    },
+  );
 }

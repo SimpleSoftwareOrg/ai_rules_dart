@@ -138,7 +138,7 @@ def _with_unknown_keys(model):
     plugin["platforms"] = ["ios", "macos"]
     plugin["products"] = [dict(plugin["products"][0]) | {"future_ref": True}]
     own = dict(plugin["own"])
-    own["binary_targets"] = {"OwnBin": {"url": "https://example.com/own.zip", "checksum": "0"}}
+    own["future_own_key"] = {"OwnBin": {"url": "https://example.com/own.zip", "checksum": "0"}}
     own_targets = dict(own["targets"])
     own_targets["fake_plugin"] = dict(own_targets["fake_plugin"]) | {"future_own_target": 1}
     own_targets["OwnBin"] = {"kind": "binary", "url": "https://example.com/own.zip", "checksum": "0"}
@@ -179,7 +179,7 @@ def _frozen_1_0_unknown_keys_impl(ctx):
         "plugins.fake_plugin.macos_products",
         "plugins.fake_plugin.platforms",
         "plugins.fake_plugin.products[0].future_ref",
-        "plugins.fake_plugin.own.binary_targets",
+        "plugins.fake_plugin.own.future_own_key",
         "plugins.fake_plugin.own.targets.fake_plugin.future_own_target",
     ]:
         asserts.true(env, expected in joined, "%r not in warnings:\n%s" % (expected, joined))
@@ -192,11 +192,24 @@ def _frozen_1_0_unknown_keys_impl(ctx):
     asserts.equals(env, _build_package(plain, "libb").text, _build_package(model, "libb").text)
     asserts.equals(env, _build_own(plain, "fake_plugin").text, _build_own(model, "fake_plugin").text)
 
-    # Known additive optional `extra_products` key on schema 2 loads with 0 problems and 0 warnings.
+    # Known additive optional `extra_products` and `own.binary_targets` keys on schema 2 load with 0 problems and 0 warnings.
     with_extra = dict(plain)
     with_extra["extra_products"] = {"liba": ["LibA"]}
     asserts.equals(env, [], validate_model(with_extra, _FILE))
     asserts.equals(env, [], model_warnings(with_extra, _FILE))
+
+    with_own_bin = dict(plain)
+    with_own_bin["plugins"] = dict(plain["plugins"])
+    fp = dict(with_own_bin["plugins"]["fake_plugin"])
+    fp_own = dict(fp["own"])
+    fp_own["binary_targets"] = {
+        "RemoteBin": {"url": "https://example.com/own.zip", "checksum": "0" * 64},
+        "LocalBin": {"path": "Frameworks/LocalBin.xcframework"},
+    }
+    fp["own"] = fp_own
+    with_own_bin["plugins"]["fake_plugin"] = fp
+    asserts.equals(env, [], validate_model(with_own_bin, _FILE))
+    asserts.equals(env, [], model_warnings(with_own_bin, _FILE))
 
     return unittest.end(env)
 

@@ -231,10 +231,13 @@ The example above is not exhaustive. Slice 1 settled the rest (validated by
   resolved set), `targets`, `products` (product to target names).
 - **Plugin:** `products` (the products it asks of packages), an optional `version` and, from schema 2, an optional `own`: the
   plugin's own SwiftPM package in a package's shape (`name`, `traits`, `targets`, `products`,
-  `default_localization`) without `source`: it is the plugin's directory, not an archive. The pin
-  writes it from the `dump-package` and `describe` it runs on the plugin's `Package.swift`, and only for
-  the targets that have resources, with empty `deps` and `settings`: the plugin's code stays on the
-  Apple (pods) model. The reader builds `<Package>_<Target>.bundle` of each (the privacy manifest goes
+  `default_localization`, and optional `binary_targets`) without `source`: it is the plugin's directory, not an archive. The pin
+  writes `targets` from the `dump-package` and `describe` it runs on the plugin's `Package.swift` for
+  the targets that have resources (with empty `deps` and `settings`: the plugin's code stays on the
+  Apple (pods) model), and records reached `.binaryTarget`s in `own.binary_targets` (each entry either
+  `{"url": ..., "checksum": ...}` or `{"path": ...}` relative to the plugin's SwiftPM directory). Remote
+  `url:` entries use `swiftpm_binary_repo.bzl` (`swift_binary_own_<target>_<checksum>`, shared across
+  plugins); `path:` entries import the `.xcframework` directly from the plugin's spoke without a download. The reader builds `<Package>_<Target>.bundle` of each (the privacy manifest goes
   inside it, as in stock) with `swiftpm_model_own_build`, in the plugin's spoke (`flutter_pub_swiftpm_own.bzl`): the spoke takes `own` and
   the plugin's SwiftPM directory (`roots`) from the extension, adds the bundle targets and a `flutter_apple_plugin_resources` target per
   bundle to the plugin's `ios_libs`, and leaves the privacy manifests the bundles hold out of its loose `apple_privacy_files`, so no
@@ -243,7 +246,7 @@ The example above is not exhaustive. Slice 1 settled the rest (validated by
   with `-include` of its header, as Xcode compiles every source of such a target. The header imports Foundation, and a plugin may rely
   on that: `sqflite_darwin`'s private `SqfliteCursor.h` names `NSObject` without importing it (#892). A Swift target gets no
   `Bundle.module`: that is a source of the code, which stays on the Apple model. A plugin in a dependency cycle with an `own` entry is
-  refused by the extension. A plugin whose own targets have no resources has no `own`.
+  refused by the extension. A plugin whose own targets have neither resources nor reached binary targets has no `own`.
   Schema 1 models are refused with the re-pin message. See ADR 0008, "Addendum: schema 2".
   `version` is the plugin's version in `pubspec.lock` when the model was pinned: the locked `version` of a
   `hosted` plugin, the `resolved-ref` of a `git` one, nothing for a `path:` plugin. It is an optional string

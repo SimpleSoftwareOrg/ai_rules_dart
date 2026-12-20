@@ -974,7 +974,7 @@ def _build_plugin_spoke_content(ctx, pubspec, dep_labels, assets):
         windows_extra_includes = win_cmake.extra_includes,
         env_keys = True,
     )
-    build_content = apply_apple_native_deps(ctx, package_name, apple, build_content)
+    build_content = apply_apple_native_deps(ctx, package_name, apple, build_content, own = own)
     if own:
         build_content = swiftpm_own_content(build_content, package_name, own)
     if own_macos:

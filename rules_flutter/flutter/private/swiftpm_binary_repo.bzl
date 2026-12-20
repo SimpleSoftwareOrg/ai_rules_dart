@@ -13,6 +13,7 @@ load(
     "swiftpm_binary_build",
     "swiftpm_binary_linkage",
     "swiftpm_binary_mismatch_message",
+    "swiftpm_binary_owner_phrase",
     "swiftpm_binary_parse_od",
     "swiftpm_binary_pick_xcframework",
 )
@@ -71,26 +72,52 @@ def _read_at(ctx, binary):
 
 _NOT_FETCHED = "no URL answered, or the file at that URL does not have the manifest checksum"
 
+def swiftpm_binary_inspect_xcframework(ctx, xcframework):
+    """Detect whether an `.xcframework` directory holds static or dynamic binaries.
+
+    Args:
+        ctx: Repository context providing `.path(...)` and `.execute(...)`.
+        xcframework: Repo-relative path to the `.xcframework` directory.
+
+    Returns:
+        `struct(ok, linkage, error)`: `linkage` is `"static"` or `"dynamic"` when `ok` is True.
+    """
+    binary = _slice_binary(ctx, xcframework)
+    if binary == None:
+        return struct(
+            ok = False,
+            linkage = "",
+            error = "no slice of {path} holds a framework, `.a` or `.dylib`".format(path = xcframework),
+        )
+    read = _read_at(ctx, binary)
+    kind = swiftpm_binary_linkage(read(0), read)
+    if kind.error:
+        return struct(
+            ok = False,
+            linkage = "",
+            error = "{path} is {error}".format(path = binary, error = kind.error),
+        )
+    return struct(ok = True, linkage = kind.linkage, error = "")
+
 def _impl(ctx):
-    identity = ctx.attr.identity
+    plugin_owner = getattr(ctx.attr, "plugin", "")
+    is_plugin = bool(plugin_owner)
+    owner_name = plugin_owner if is_plugin else ctx.attr.identity
+    owner = swiftpm_binary_owner_phrase(owner_name, plugin = is_plugin)
     target = ctx.attr.target
     fetched = pinned_download(ctx, url = [ctx.attr.url], output = _ARCHIVE, sha256 = ctx.attr.checksum, allow_fail = True)
     if not fetched.success:
-        fail(swiftpm_binary_mismatch_message(identity, target, ctx.attr.url, ctx.attr.checksum, _NOT_FETCHED))
+        fail(swiftpm_binary_mismatch_message(owner_name, target, ctx.attr.url, ctx.attr.checksum, _NOT_FETCHED, plugin = is_plugin))
     ctx.extract(_ARCHIVE, type = "zip")
     ctx.delete(_ARCHIVE)
 
     picked = swiftpm_binary_pick_xcframework(_xcframeworks(ctx), target)
     if picked.error:
-        fail("SwiftPM package {identity}: binary target {target}: {error}.".format(identity = repr(identity), target = repr(target), error = picked.error))
-    binary = _slice_binary(ctx, picked.path)
-    if binary == None:
-        fail("SwiftPM package {identity}: binary target {target}: no slice of {path} holds a framework, `.a` or `.dylib`.".format(identity = repr(identity), target = repr(target), path = picked.path))
-    read = _read_at(ctx, binary)
-    kind = swiftpm_binary_linkage(read(0), read)
-    if kind.error:
-        fail("SwiftPM package {identity}: binary target {target}: {path} is {error}.".format(identity = repr(identity), target = repr(target), path = binary, error = kind.error))
-    ctx.file("BUILD.bazel", swiftpm_binary_build(identity, target, picked.path, kind.linkage, version_checks = ctx.attr.version_checks))
+        fail("{owner}: binary target {target}: {error}.".format(owner = owner, target = repr(target), error = picked.error))
+    inspected = swiftpm_binary_inspect_xcframework(ctx, picked.path)
+    if not inspected.ok:
+        fail("{owner}: binary target {target}: {error}.".format(owner = owner, target = repr(target), error = inspected.error))
+    ctx.file("BUILD.bazel", swiftpm_binary_build(owner_name, target, picked.path, inspected.linkage, version_checks = ctx.attr.version_checks))
     return ctx.repo_metadata(reproducible = True)
 
 swiftpm_binary_target = repository_rule(
@@ -99,6 +126,7 @@ swiftpm_binary_target = repository_rule(
     attrs = {
         "checksum": attr.string(mandatory = True, doc = "The manifest `checksum`: the sha256 of the zip."),
         "identity": attr.string(mandatory = True, doc = "The SwiftPM identity of the package."),
+        "plugin": attr.string(default = "", doc = "Comma-separated plugin name(s) owning this binary target, when declared in a plugin's own manifest."),
         "target": attr.string(mandatory = True, doc = "The binary target's name."),
         "url": attr.string(mandatory = True, doc = "The zip's URL."),
         "version_checks": attr.string_list(doc = "Analysis-time Swift version check labels for the models that reach this target."),

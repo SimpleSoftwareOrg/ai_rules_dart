@@ -69,7 +69,7 @@ load("//flutter/private:flutter_pub_windows_libs.bzl", "windows_link_libs_lock_e
 load("//flutter/private:flutter_sdk_package.bzl", "declare_sdk_source", "declare_sdk_spokes", "flutter_sdk_local_source_repo")
 load("//flutter/private:prebuilt_tools.bzl", "flutter_prebuilt_tools")
 load("//flutter/private:pub_lock_sdks.bzl", "hosted_package_sha256", "lock_flutter_constraint", "version_below_lower_bound")
-load("//flutter/private:swiftpm_binary.bzl", "swiftpm_binary_repos", "swiftpm_binary_source_unused")
+load("//flutter/private:swiftpm_binary.bzl", "swiftpm_binary_repos", "swiftpm_binary_source_unused", "swiftpm_own_binary_repos")
 load("//flutter/private:swiftpm_binary_repo.bzl", "swiftpm_binary_target")
 load("//flutter/private:swiftpm_package.bzl", "swiftpm_package")
 load("//flutter/private:swiftpm_resolved.bzl", "check_swiftpm_config_present", "check_swiftpm_dicts", "classify_swiftpm_pin", "pub_spoke_swiftpm_attrs", "read_swiftpm_pins", "swiftpm_spoke_attrs")
@@ -1283,6 +1283,26 @@ def _declare_swiftpm_model_repos(module_ctx, pub_yaml):
                     }
                 elif check_label not in binary_specs[repo]["version_checks"]:
                     binary_specs[repo]["version_checks"].append(check_label)
+        own_binary = swiftpm_own_binary_repos(model)
+        for plugin_name in sorted(own_binary.keys()):
+            bin_entries = model["plugins"][plugin_name]["own"]["binary_targets"]
+            for target, repo in sorted(own_binary[plugin_name].items()):
+                entry = bin_entries[target]
+                if repo not in binary_specs:
+                    binary_specs[repo] = {
+                        "identity": plugin_name,
+                        "target": target,
+                        "url": entry["url"],
+                        "checksum": entry["checksum"],
+                        "version_checks": [check_label],
+                        "owners": [plugin_name],
+                    }
+                else:
+                    if check_label not in binary_specs[repo]["version_checks"]:
+                        binary_specs[repo]["version_checks"].append(check_label)
+                    owners = binary_specs[repo].setdefault("owners", [])
+                    if plugin_name not in owners:
+                        owners.append(plugin_name)
         for identity in sorted(reached.keys()):
             repo = repos[identity]
             if identity == "orderedset" and repo not in orderedset_repos:
@@ -1310,7 +1330,11 @@ def _declare_swiftpm_model_repos(module_ctx, pub_yaml):
             }
     flutter_swiftpm_checks(name = "flutter_swiftpm_checks", models = checks)
     for repo in sorted(binary_specs.keys()):
-        swiftpm_binary_target(name = repo, **binary_specs[repo])
+        spec = dict(binary_specs[repo])
+        owners = spec.pop("owners", [])
+        if owners:
+            spec["plugin"] = ", ".join(sorted(owners))
+        swiftpm_binary_target(name = repo, **spec)
     for repo in sorted(package_specs.keys()):
         spec = dict(package_specs[repo], package_json = json.encode(package_entries[repo]))
         swiftpm_model_package(name = repo, **spec)

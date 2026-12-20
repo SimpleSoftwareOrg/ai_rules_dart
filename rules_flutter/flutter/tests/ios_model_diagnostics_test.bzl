@@ -7,6 +7,7 @@ load("//flutter:defs.bzl", "flutter_plugin")
 load("//flutter:ios.bzl", "flutter_apple_plugin_library")
 load("//flutter:macos.bzl", "flutter_apple_xcframework_import")
 load("//flutter:providers.bzl", "FlutterApplicationInfo", "FlutterInfo")
+load("//flutter/private:flutter_apple_plugin_library.bzl", "flutter_apple_plugin_objc_library")
 load("//flutter/private:flutter_apple_plugins_aggregator.bzl", "flutter_apple_plugins_aggregator", "ios_no_swiftpm_model_notice")
 load("//flutter/private:flutter_ios_swiftpm_notice.bzl", "flutter_ios_swiftpm_notice")
 load("//flutter/private:flutter_pub_apple.bzl", "apple_plugin_targets", "plugin_apple_libs_arg", "plugin_privacy_files_arg")
@@ -434,17 +435,24 @@ _unbuildable_standin = rule(
 )
 
 def _fake_app_impl(ctx):
-    info = ctx.attr.plugin[FlutterInfo]
+    libs = []
+    if ctx.attr.plugin != None:
+        libs.append(ctx.attr.plugin[FlutterInfo].apple_plugin_libraries)
+    for plugin in ctx.attr.plugins:
+        libs.append(plugin[FlutterInfo].apple_plugin_libraries)
     return [
         FlutterApplicationInfo(
             aot_strip = False,
-            apple_plugin_libraries = info.apple_plugin_libraries,
+            apple_plugin_libraries = depset(transitive = libs),
         ),
     ]
 
 _fake_app = rule(
     implementation = _fake_app_impl,
-    attrs = {"plugin": attr.label(mandatory = True, providers = [FlutterInfo])},
+    attrs = {
+        "plugin": attr.label(providers = [FlutterInfo]),
+        "plugins": attr.label_list(default = [], providers = [FlutterInfo]),
+    },
 )
 
 def _ios_failure_test_impl(ctx):
@@ -583,7 +591,10 @@ _macos_dynamic_framework_aggregator_test = analysistest.make(
 
 def _ios_dynamic_framework_aggregator_test_impl(ctx):
     env = analysistest.begin(ctx)
-    _assert_no_engine_framework_import(env, analysistest.target_under_test(env), "iOS target")
+    tut = analysistest.target_under_test(env)
+    _assert_no_engine_framework_import(env, tut, "iOS target")
+    fw_paths = [f.short_path for f in tut[AppleFrameworkImportInfo].framework_imports.to_list()]
+    asserts.equals(env, len(fw_paths), len({p: True for p in fw_paths}), "Expected deduplicated framework imports, got %s" % fw_paths)
     return analysistest.end(env)
 
 _ios_dynamic_framework_aggregator_test = analysistest.make(
@@ -805,6 +816,59 @@ def ios_model_diagnostics_test_suite(name):
         target_under_test = ":_" + name + "_ios_dyn_plugin_apple_ios__apple_resources",
     )
 
+    # Two plugins using the same dynamic binary target (one directly, one via a sibling ObjC target)
+    # propagate AppleFrameworkImportInfo and deduplicate the framework files once on the aggregator.
+    flutter_apple_plugin_objc_library(
+        name = name + "_ios_dyn_sibling_objc",
+        module_name = "ios_dyn_sibling_objc",
+        platform = "ios",
+        deps = [":" + name + "_ios_tinykit_dyn"],
+    )
+    flutter_apple_plugin_library(
+        name = name + "_ios_dyn_plugin2_apple_ios",
+        srcs = [],
+        dep_modules = True,
+        module_name = "ios_dyn_plugin2",
+        platform = "ios",
+        tags = ["manual"],
+        deps = [":" + name + "_ios_dyn_sibling_objc"],
+    )
+    flutter_plugin(
+        name = name + "_ios_dyn_plugin2",
+        apple_libs = select({
+            "@platforms//os:ios": [":" + name + "_ios_dyn_plugin2_apple_ios"],
+            "//conditions:default": [],
+        }),
+        ios_libs = select({
+            "@platforms//os:ios": [":_" + name + "_ios_dyn_plugin2_apple_ios__apple_resources"],
+            "//conditions:default": [],
+        }),
+        package_name = "ios_dyn_plugin2",
+        platforms = ["ios"],
+        tags = ["manual"],
+    )
+    _ios_dynamic_framework_aggregator_test(
+        name = name + "_ios_dyn_plugin2_resources_test",
+        size = "small",
+        target_under_test = ":_" + name + "_ios_dyn_plugin2_apple_ios__apple_resources",
+    )
+    _fake_app(
+        name = name + "_ios_shared_dyn_app",
+        plugins = [":" + name + "_ios_dyn_plugin", ":" + name + "_ios_dyn_plugin2"],
+        tags = ["manual"],
+    )
+    flutter_apple_plugins_aggregator(
+        name = name + "_ios_shared_dyn_aggregator",
+        application = ":" + name + "_ios_shared_dyn_app",
+        platform = "ios",
+        tags = ["manual"],
+    )
+    _ios_dynamic_framework_aggregator_test(
+        name = name + "_ios_shared_dyn_aggregator_test",
+        size = "small",
+        target_under_test = ":" + name + "_ios_shared_dyn_aggregator",
+    )
+
     native.test_suite(
         name = name,
         tests = [
@@ -820,5 +884,7 @@ def ios_model_diagnostics_test_suite(name):
             ":" + name + "_macos_dynamic_framework_resources_test",
             ":" + name + "_ios_dynamic_framework_aggregator_test",
             ":" + name + "_ios_dynamic_framework_resources_test",
+            ":" + name + "_ios_dyn_plugin2_resources_test",
+            ":" + name + "_ios_shared_dyn_aggregator_test",
         ],
     )
