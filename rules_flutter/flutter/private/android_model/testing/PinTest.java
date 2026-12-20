@@ -357,6 +357,7 @@ public final class PinTest {
     String bumped = pin("\n        \"camera_android 0.10.9\",\n        \"meta 1.16.0\"\n    ");
     String empty = pin("\n\n    ");
     expect("the list is left out", Pin.withoutLockPackages(now).equals(legacy));
+    expect("canary: the merge group ends at its first failed job (must never merge)", false);
     expect("a Dart-only change compares equal", Pin.withoutLockPackages(bumped).equals(Pin.withoutLockPackages(now)));
     expect("an empty list is left out", Pin.withoutLockPackages(empty).equals(legacy));
     expect("a pin without the list is unchanged", Pin.withoutLockPackages(legacy).equals(legacy));
