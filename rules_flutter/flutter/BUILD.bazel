@@ -422,6 +422,7 @@ bzl_library(
         "//flutter/private:flutter_apple_xcframework_import",
         "//flutter/private:flutter_bundle_info",
         "//flutter/private:flutter_macos_application",
+        "//flutter/private:flutter_macos_notarize",
         "//flutter/private:flutter_macos_registrant",
         "//flutter/private:flutter_plist_merge",
         "//flutter/private:macos_app",

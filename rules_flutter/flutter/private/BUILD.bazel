@@ -29,6 +29,7 @@ exports_files(
         "flutter_library.bzl",
         "flutter_linux_application.bzl",
         "flutter_macos_application.bzl",
+        "flutter_macos_notarize.bzl",
         "flutter_macos_registrant.bzl",
         "flutter_plist_merge.bzl",
         "flutter_test.bzl",
@@ -1088,6 +1089,17 @@ bzl_library(
         "//flutter:providers",
         "@apple_support//lib:apple_support",
         "@bazel_skylib//lib:dicts",
+    ],
+)
+
+bzl_library(
+    name = "flutter_macos_notarize",
+    srcs = ["flutter_macos_notarize.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//flutter:providers",
+        "@rules_apple//apple",
+        "@rules_dart//dart:utils",
     ],
 )
 

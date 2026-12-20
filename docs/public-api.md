@@ -1302,6 +1302,8 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `**kwargs`: the other attributes of rule `flutter_macos_native_libs`
     - `allow_non_macho` (attribute)
     - `application` (attribute)
+- `flutter_macos_notarize` (rule)
+  - `app` (attribute)
 - `flutter_macos_privacy_manifests_gen` (macro or function)
   - `name` (parameter)
   - `**kwargs`: the other attributes of rule `flutter_macos_privacy_manifests`
