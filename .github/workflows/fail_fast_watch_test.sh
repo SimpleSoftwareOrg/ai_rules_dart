@@ -28,6 +28,12 @@ check() { # <name> <command...>
 # Fake gh: logs every call to FAKE_DATA/calls.
 # For GET .../jobs?per_page=100, serves FAKE_DATA/poll.<n> (repeating the last
 # one if polling continues). If the file contains "__EXIT_1__", exits 1.
+# For GET .../git/ref/..., serves FAKE_DATA/ref.<n> (repeating the last one):
+#   "__404__"     -> stderr "gh: Not Found (HTTP 404)", exit 1
+#   "__500__"     -> stderr "gh: HTTP 500", exit 1
+#   "__NETWORK__" -> stderr "error connecting to api.github.com", exit 1
+#   "__RATE__"    -> stderr "gh: API rate limit exceeded (HTTP 403)", exit 1
+#   anything else -> stdout body, exit 0
 # For POST .../cancel, records a line in FAKE_DATA/cancels.
 cat >"$work/bin/gh" <<'FAKE'
 #!/usr/bin/env bash
@@ -57,6 +63,26 @@ if [ "$1" = "api" ] && [[ "${2:-}" == *"/jobs?per_page=100" ]]; then
   printf '%s' "$body"
   exit 0
 fi
+if [ "$1" = "api" ] && [[ "${2:-}" == *"/git/ref/"* ]]; then
+  n=$(($(cat "$d/ref_polls" 2>/dev/null || echo 0) + 1))
+  echo "$n" >"$d/ref_polls"
+  pick="$n"
+  while [ "$pick" -gt 1 ] && [ ! -f "$d/ref.$pick" ]; do
+    pick=$((pick - 1))
+  done
+  if [ ! -f "$d/ref.$pick" ]; then
+    echo "missing fixture ref.$pick" >&2
+    exit 1
+  fi
+  body="$(cat "$d/ref.$pick")"
+  case "$body" in
+    __404__) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+    __500__) echo "gh: HTTP 500" >&2; exit 1 ;;
+    __NETWORK__) echo "error connecting to api.github.com" >&2; exit 1 ;;
+    __RATE__) echo "gh: API rate limit exceeded (HTTP 403)" >&2; exit 1 ;;
+    *) printf '%s' "$body"; exit 0 ;;
+  esac
+fi
 echo "unexpected gh invocation: $*" >&2
 exit 1
 FAKE
@@ -81,6 +107,7 @@ run_watch() {
     GITHUB_STEP_SUMMARY="$work/summary" \
     FAIL_FAST_SELF_JOB="fail-fast (merge group)" \
     FAIL_FAST_CONCLUSION_JOB="Dart CI conclusion" \
+    FAIL_FAST_GROUP_REF="${FAIL_FAST_GROUP_REF:-}" \
     FAIL_FAST_INTERVAL=0 \
     FAIL_FAST_MAX_SECONDS="${FAIL_FAST_MAX_SECONDS:-60}" \
     bash "$script" >"$work/log" 2>&1 || rc=$?
@@ -241,8 +268,107 @@ check "transient errors reset counter exits 0" test "$(cat "$work/rc")" = 0
 check "transient errors reset counter catches poll 7" test "$(cat "$FAKE_DATA/polls")" = 7
 check "transient errors reset counter cancels once" test "$(count_lines "$FAKE_DATA/cancels" "cancel")" = 1
 
-# 9. Workflow checks: both workflows have fail-fast limited to merge_group, with actions: write,
-#    not needed by conclusion, and conclusion runs with always() and fails on cancelled.
+# 9. Merge-group branch checks (FAIL_FAST_GROUP_REF).
+GROUP_BRANCH="gh-readonly-queue/main/pr-42-0123456789abcdef"
+GROUP_REF="refs/heads/$GROUP_BRANCH"
+GROUP_REF_OK="{\"ref\":\"$GROUP_REF\",\"object\":{\"sha\":\"0123456789abcdef\",\"type\":\"commit\"}}"
+IN_PROGRESS='{"total_count":2,"jobs":[{"name":"fail-fast (merge group)","status":"in_progress","conclusion":null},{"name":"job-a","status":"in_progress","conclusion":null}]}'
+COMPLETED='{"total_count":2,"jobs":[{"name":"fail-fast (merge group)","status":"in_progress","conclusion":null},{"name":"job-a","status":"completed","conclusion":"success"}]}'
+
+# 9a. Ref variable empty: no ref call is made at all.
+new_case
+printf '%s' "$IN_PROGRESS" >"$FAKE_DATA/poll.1"
+printf '%s' "$IN_PROGRESS" >"$FAKE_DATA/poll.2"
+printf '%s' "$COMPLETED" >"$FAKE_DATA/poll.3"
+printf '%s' "$COMPLETED" >"$FAKE_DATA/poll.4"
+FAIL_FAST_GROUP_REF="" run_watch
+check "empty group ref exits 0" test "$(cat "$work/rc")" = 0
+check "empty group ref makes no ref call" test "$(count_lines "$FAKE_DATA/calls" "/git/ref/")" = 0
+check "empty group ref does not cancel" test ! -s "$FAKE_DATA/cancels"
+
+# 9b. Ref present: not checked on poll 1, checked after first interval, no cancel.
+new_case
+printf '%s' "$IN_PROGRESS" >"$FAKE_DATA/poll.1"
+printf '%s' "$IN_PROGRESS" >"$FAKE_DATA/poll.2"
+printf '%s' "$IN_PROGRESS" >"$FAKE_DATA/poll.3"
+printf '%s' "$COMPLETED" >"$FAKE_DATA/poll.4"
+printf '%s' "$COMPLETED" >"$FAKE_DATA/poll.5"
+printf '%s' "$GROUP_REF_OK" >"$FAKE_DATA/ref.1"
+FAIL_FAST_GROUP_REF="$GROUP_REF" run_watch
+check "ref present exits 0" test "$(cat "$work/rc")" = 0
+check "ref present does not cancel" test ! -s "$FAKE_DATA/cancels"
+check "ref present skips poll 1 check" test "$(cat "$FAKE_DATA/ref_polls")" = 3
+check "ref present calls stripped git/ref/heads endpoint" grep -q "api repos/o/r/git/ref/heads/$GROUP_BRANCH$" "$FAKE_DATA/calls"
+
+# 9c. Ref 404 once then present: no cancel.
+new_case
+printf '%s' "$IN_PROGRESS" >"$FAKE_DATA/poll.1"
+printf '%s' "$IN_PROGRESS" >"$FAKE_DATA/poll.2"
+printf '%s' "$IN_PROGRESS" >"$FAKE_DATA/poll.3"
+printf '%s' "$COMPLETED" >"$FAKE_DATA/poll.4"
+printf '%s' "$COMPLETED" >"$FAKE_DATA/poll.5"
+echo "__404__" >"$FAKE_DATA/ref.1"
+printf '%s' "$GROUP_REF_OK" >"$FAKE_DATA/ref.2"
+FAIL_FAST_GROUP_REF="$GROUP_REF" run_watch
+check "ref 404 once then present exits 0" test "$(cat "$work/rc")" = 0
+check "ref 404 once then present does not cancel" test ! -s "$FAKE_DATA/cancels"
+check "ref 404 once then present checked three times" test "$(cat "$FAKE_DATA/ref_polls")" = 3
+
+# 9d. Ref 404 twice in a row (polls 2 and 3): cancels once, logs notice, writes summary naming the branch.
+new_case
+printf '%s' "$IN_PROGRESS" >"$FAKE_DATA/poll.1"
+echo "__404__" >"$FAKE_DATA/ref.1"
+FAIL_FAST_GROUP_REF="$GROUP_REF" run_watch
+check "ref 404 twice exits 0" test "$(cat "$work/rc")" = 0
+check "ref 404 twice waits for poll 3" test "$(cat "$FAKE_DATA/polls")" = 3
+check "ref 404 twice checks ref twice" test "$(cat "$FAKE_DATA/ref_polls")" = 2
+check "ref 404 twice cancels once" test "$(count_lines "$FAKE_DATA/cancels" "repos/o/r/actions/runs/12345/cancel")" = 1
+check "ref 404 twice logs notice with branch" grep -q "^::notice::.*$GROUP_BRANCH" "$work/log"
+check "ref 404 twice writes one summary line" test "$(wc -l <"$work/summary" | tr -d ' ')" = 1
+check "ref 404 twice summary mentions merge group destroyed and branch" grep -q "merge group was destroyed.*$GROUP_BRANCH" "$work/summary"
+
+# 9e. Ref call fails with 500, network error, rate limit, and unexpected body many times (more than max_errors=5):
+#     never cancels, does not trigger early give-up, watcher ends normally when jobs complete.
+new_case
+for i in 1 2 3 4 5 6 7 8; do
+  printf '%s' "$IN_PROGRESS" >"$FAKE_DATA/poll.$i"
+done
+printf '%s' "$COMPLETED" >"$FAKE_DATA/poll.9"
+printf '%s' "$COMPLETED" >"$FAKE_DATA/poll.10"
+echo "__500__" >"$FAKE_DATA/ref.1"
+echo "__NETWORK__" >"$FAKE_DATA/ref.2"
+echo "__RATE__" >"$FAKE_DATA/ref.3"
+echo "not json" >"$FAKE_DATA/ref.4"
+echo '[{"ref":"refs/heads/other"}]' >"$FAKE_DATA/ref.5"
+echo "__500__" >"$FAKE_DATA/ref.6"
+echo "__NETWORK__" >"$FAKE_DATA/ref.7"
+FAIL_FAST_GROUP_REF="$GROUP_REF" run_watch
+check "ref errors many times exits 0" test "$(cat "$work/rc")" = 0
+check "ref errors many times does not cancel" test ! -s "$FAKE_DATA/cancels"
+check "ref errors many times ends on settled jobs" grep -q "all other jobs completed without failure" "$work/log"
+check "ref errors many times did not give up early" test "$(cat "$FAKE_DATA/polls")" = 10
+check "ref errors many times checked ref 8 times" test "$(cat "$FAKE_DATA/ref_polls")" = 8
+check "ref errors many times emits warnings" test "$(count_lines "$work/log" '^::warning::')" -ge 8
+
+# 9f. Non-consecutive 404s (404, 500, 404) do not cancel.
+new_case
+printf '%s' "$IN_PROGRESS" >"$FAKE_DATA/poll.1"
+printf '%s' "$IN_PROGRESS" >"$FAKE_DATA/poll.2"
+printf '%s' "$IN_PROGRESS" >"$FAKE_DATA/poll.3"
+printf '%s' "$IN_PROGRESS" >"$FAKE_DATA/poll.4"
+printf '%s' "$COMPLETED" >"$FAKE_DATA/poll.5"
+printf '%s' "$COMPLETED" >"$FAKE_DATA/poll.6"
+echo "__404__" >"$FAKE_DATA/ref.1"
+echo "__500__" >"$FAKE_DATA/ref.2"
+echo "__404__" >"$FAKE_DATA/ref.3"
+printf '%s' "$GROUP_REF_OK" >"$FAKE_DATA/ref.4"
+FAIL_FAST_GROUP_REF="$GROUP_REF" run_watch
+check "non-consecutive 404s exit 0" test "$(cat "$work/rc")" = 0
+check "non-consecutive 404s do not cancel" test ! -s "$FAKE_DATA/cancels"
+check "non-consecutive 404s end on settled jobs" grep -q "all other jobs completed without failure" "$work/log"
+
+# 10. Workflow checks: both workflows have fail-fast limited to merge_group, with actions: write,
+#     contents: read, FAIL_FAST_GROUP_REF set, not needed by conclusion, and conclusion runs with always().
 check_workflow() {
   local wf="$1"
   python3 - "$root/.github/workflows/$wf" <<'PY'
@@ -256,6 +382,12 @@ assert ff.get("if") == "github.event_name == 'merge_group'", f"{path}: bad if: {
 perms = ff.get("permissions", {})
 assert perms == {"actions": "write", "contents": "read"}, f"{path}: bad permissions: {perms!r}"
 assert not ff.get("needs"), f"{path}: fail-fast must not need anything"
+watch_steps = [s for s in ff.get("steps", []) if "fail_fast_watch.sh" in str(s.get("run", ""))]
+assert len(watch_steps) == 1, f"{path}: expected 1 fail_fast_watch step, got {len(watch_steps)}"
+want_ref = "${{ github.event.merge_group.head_ref }}"
+assert watch_steps[0].get("env", {}).get("FAIL_FAST_GROUP_REF") == want_ref, (
+    f"{path}: bad FAIL_FAST_GROUP_REF: {watch_steps[0].get('env', {}).get('FAIL_FAST_GROUP_REF')!r}"
+)
 conc = jobs["conclusion"]
 needs = conc.get("needs", [])
 if isinstance(needs, str):
