@@ -290,7 +290,7 @@ class Pin {
       final key = sha256
           .convert(
             utf8.encode(
-              'plugin|v3|$toolVersion|$name|${files.map((f) => '$f=${fileSha(p.join(dir, f))}').join(',')}|$hostKey',
+              'plugin|v4|$toolVersion|$name|${files.map((f) => '$f=${fileSha(p.join(dir, f))}').join(',')}|$hostKey',
             ),
           )
           .toString();
@@ -311,7 +311,19 @@ class Pin {
         final describe = jsonDecode(
           await swift.package(dir, scratchDir, ['describe', '--type', 'json']),
         ) as Map<String, Object?>;
-        own = ownPackage(dump: dump, describe: describe, packageDir: dir);
+        final String manifestFile =
+            _chosenManifest(dir, '${describe['tools_version']}') ??
+            'Package.swift';
+        final manifest = File(p.join(dir, manifestFile));
+        final String manifestText = manifest.existsSync()
+            ? manifest.readAsStringSync()
+            : '';
+        own = ownPackage(
+          dump: dump,
+          describe: describe,
+          packageDir: dir,
+          manifestText: manifestText,
+        );
         cache.writeAsStringSync(jsonEncode({'dump': dump, 'own': own}));
         evaluatedCount++;
       }

@@ -44,6 +44,41 @@ def swiftpm_binary_repo_name(identity, target, checksum):
     safe = "".join([c if c in _NAME_CHARS else "_" for c in target.elems()])
     return "swift_binary_{identity}_{target}_{checksum}".format(identity = identity, target = safe, checksum = checksum)
 
+def swiftpm_own_binary_repo_name(target, checksum):
+    """The repository name of a plugin's own remote binary target.
+
+    Two plugins that declare the same binary target name and zip checksum share this repository so the
+    archive is fetched once and any dynamic framework is embedded once.
+
+    Args:
+        target: The binary target's name.
+        checksum: The manifest `checksum`, SwiftPM's sha256 of the zip.
+
+    Returns:
+        `swift_binary_own_<target>_<checksum>`.
+    """
+    return swiftpm_binary_repo_name("own", target, checksum)
+
+def swiftpm_own_binary_repos(model):
+    """The repository of each remote (`url:`) binary target in the model's `plugins.*.own`.
+
+    Args:
+        model: The decoded and validated `swiftpm_model.json`.
+
+    Returns:
+        A dict of plugin name to a dict of binary target name to its repository name.
+    """
+    found = {}
+    for plugin_name, plugin in model.get("plugins", {}).items():
+        own = plugin.get("own") or {}
+        for target_name, entry in own.get("binary_targets", {}).items():
+            if "url" in entry:
+                found.setdefault(plugin_name, {})[target_name] = swiftpm_own_binary_repo_name(
+                    target_name,
+                    entry["checksum"],
+                )
+    return found
+
 def swiftpm_binary_repos(model, reached):
     """The repository of each binary target the model's plugins reach.
 
@@ -156,6 +191,8 @@ def swiftpm_binary_pick_xcframework(found, target):
         return struct(path = named[0], error = "")
     if not found:
         return struct(path = "", error = "the archive holds no .xcframework directory")
+    if len(named) > 1:
+        return struct(path = "", error = "the archive holds {count} .xcframework directories ({found}) and {named_count} are named {target}.xcframework".format(count = len(found), found = ", ".join(sorted(found)), named_count = len(named), target = target))
     return struct(path = "", error = "the archive holds {count} .xcframework directories ({found}) and none is named {target}.xcframework".format(count = len(found), found = ", ".join(sorted(found)), target = target))
 
 def swiftpm_binary_parse_od(text):
@@ -250,21 +287,39 @@ def swiftpm_binary_build(identity, target, xcframework, linkage, version_checks 
         "",
     ])
 
-def swiftpm_binary_mismatch_message(identity, target, url, checksum, error):
+def swiftpm_binary_owner_phrase(identity, plugin = False):
+    """Format the owner prefix (`SwiftPM package ...` or `SwiftPM plugin ...`) for diagnostics.
+
+    Args:
+        identity: The package identity, or comma-separated plugin name(s) when `plugin` is True.
+        plugin: Whether the binary target belongs to a plugin's own `Package.swift`.
+
+    Returns:
+        Human-readable owner prefix string (`SwiftPM package ...` or `SwiftPM plugin(s) ...`).
+    """
+    if not plugin:
+        return "SwiftPM package {identity}".format(identity = repr(identity))
+    names = [p.strip() for p in identity.split(",") if p.strip()]
+    if len(names) == 1:
+        return "SwiftPM plugin {plugin}".format(plugin = repr(names[0]))
+    return "SwiftPM plugins {plugins}".format(plugins = ", ".join([repr(n) for n in names]))
+
+def swiftpm_binary_mismatch_message(identity, target, url, checksum, error, plugin = False):
     """The failure of a binary target whose archive cannot be fetched or does not match.
 
     Args:
-        identity: The package identity.
+        identity: The package identity, or comma-separated plugin name(s) when `plugin` is True.
         target: The binary target's name.
         url: The target's `url`.
         checksum: The manifest `checksum`.
         error: What the fetch reported.
+        plugin: Whether the binary target belongs to a plugin's own `Package.swift`.
 
     Returns:
-        The message, naming the target and the package.
+        The message, naming the target and the package or plugin.
     """
-    return "SwiftPM package {identity}: binary target {target} could not be fetched from {url} with the manifest checksum {checksum}: {error}. If the checksum is wrong, run `bazel run //:swiftpm_pin` to read it again from the package's Package.swift.".format(
-        identity = repr(identity),
+    return "{owner}: binary target {target} could not be fetched from {url} with the manifest checksum {checksum}: {error}. If the checksum is wrong, run `bazel run //:swiftpm_pin` to read it again from the package's Package.swift.".format(
+        owner = swiftpm_binary_owner_phrase(identity, plugin = plugin),
         target = repr(target),
         url = url,
         checksum = checksum,

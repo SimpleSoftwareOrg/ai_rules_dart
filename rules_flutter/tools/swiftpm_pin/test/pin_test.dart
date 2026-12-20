@@ -946,6 +946,297 @@ packages:
       );
     },
   );
+
+  test(
+    'own.binary_targets records url+checksum and path: binary targets, skipping test-only binaries',
+    () async {
+      final data = Directory(p.join(f.root.path, 'data'))
+        ..createSync(recursive: true);
+      for (final File e in Directory(testdata()).listSync().whereType<File>()) {
+        e.copySync(p.join(data.path, p.basename(e.path)));
+      }
+      File(p.join(data.path, 'fake_plugin.dump.json')).writeAsStringSync(
+        jsonEncode({
+          'name': 'fake-plugin',
+          'toolsVersion': {'_version': '5.9.0'},
+          'targets': [
+            {
+              'name': 'fake_plugin',
+              'type': 'regular',
+              'path': 'Sources/fake_plugin',
+              'dependencies': [
+                {
+                  'product': ['LibA', 'LibA', null, null],
+                },
+                {
+                  'byName': ['RemoteSDK', null],
+                },
+                {
+                  'target': ['LocalSDK', null],
+                },
+              ],
+              'settings': <Object?>[],
+              'resources': <Object?>[],
+            },
+            {
+              'name': 'RemoteSDK',
+              'type': 'binary',
+              'url': 'https://example.com/RemoteSDK.xcframework.zip',
+              'checksum': 'deadbeef' * 8,
+            },
+            {
+              'name': 'LocalSDK',
+              'type': 'binary',
+              'path': './Frameworks/LocalSDK.xcframework',
+            },
+            {
+              'name': 'TestOnlySDK',
+              'type': 'binary',
+              'url': 'https://example.com/TestOnly.zip',
+              'checksum': '0000' * 16,
+            },
+            {
+              'name': 'fake_pluginTests',
+              'type': 'test',
+              'dependencies': [
+                {
+                  'target': ['TestOnlySDK', null],
+                },
+              ],
+            },
+          ],
+          'products': [
+            {
+              'name': 'fake-plugin',
+              'targets': ['fake_plugin'],
+              'type': {
+                'library': ['automatic'],
+              },
+            },
+          ],
+        }),
+      );
+      File(
+        p.join(f.root.path, 'app/plugin/ios/fake_plugin/Package.swift'),
+      ).writeAsStringSync('''
+// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(
+    name: "fake-plugin",
+    products: [.library(name: "fake-plugin", targets: ["fake_plugin"])],
+    targets: [
+        .target(name: "fake_plugin", dependencies: ["RemoteSDK", "LocalSDK"]),
+        .binaryTarget(name: "RemoteSDK", url: "https://example.com/RemoteSDK.xcframework.zip", checksum: "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"),
+        .binaryTarget(name: "LocalSDK", path: "./Frameworks/LocalSDK.xcframework"),
+    ]
+)
+''');
+      final Map<String, String> env = f.environment()
+        ..['STUB_DATA'] = data.path;
+      expect(await runWith(f, env, StringBuffer(), StringBuffer()), 0);
+      final model =
+          jsonDecode(File(f.model).readAsStringSync()) as Map<String, Object?>;
+      expect(model['schema'], 2);
+      final own =
+          ((model['plugins']! as Map)['fake_plugin']! as Map)['own']!
+              as Map<String, Object?>;
+      // Both regular targets with resources and reached binary targets are kept.
+      expect(own['targets'], contains('fake_plugin'));
+      expect(own['binary_targets'], {
+        'LocalSDK': {'path': 'Frameworks/LocalSDK.xcframework'},
+        'RemoteSDK': {
+          'url': 'https://example.com/RemoteSDK.xcframework.zip',
+          'checksum': 'deadbeef' * 8,
+        },
+      });
+
+      // Even when a plugin has NO targets with resources, binary_targets still produces `own`.
+      File(p.join(data.path, 'fake_plugin.describe.json')).writeAsStringSync(
+        jsonEncode({
+          'name': 'fake-plugin',
+          'tools_version': '5.9',
+          'path': '@CHECKOUT@',
+          'targets': [
+            {
+              'name': 'fake_plugin',
+              'c99name': 'fake_plugin',
+              'module_type': 'SwiftTarget',
+              'path': '@CHECKOUT@/Sources/fake_plugin',
+              'sources': ['FakePlugin.swift'],
+              'resources': <Object?>[],
+            },
+          ],
+        }),
+      );
+      File(
+        p.join(f.root.path, 'app/plugin/ios/fake_plugin/Package.swift'),
+      ).writeAsStringSync('''
+// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(
+    name: "fake-plugin",
+    products: [.library(name: "fake-plugin", targets: ["fake_plugin"])],
+    targets: [
+        .target(name: "fake_plugin", dependencies: ["RemoteSDK", "LocalSDK"]),
+        .binaryTarget(name: "RemoteSDK", url: "https://example.com/RemoteSDK.xcframework.zip", checksum: "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"),
+        .binaryTarget(name: "LocalSDK", path: "./Frameworks/LocalSDK.xcframework"),
+    ]
+) // no-res
+''');
+      expect(await runWith(f, env, StringBuffer(), StringBuffer()), 0);
+      final noResModel =
+          jsonDecode(File(f.model).readAsStringSync()) as Map<String, Object?>;
+      final noResOwn =
+          ((noResModel['plugins']! as Map)['fake_plugin']! as Map)['own']!
+              as Map<String, Object?>;
+      expect(noResOwn['targets'], isEmpty);
+      expect(noResOwn['binary_targets'], {
+        'LocalSDK': {'path': 'Frameworks/LocalSDK.xcframework'},
+        'RemoteSDK': {
+          'url': 'https://example.com/RemoteSDK.xcframework.zip',
+          'checksum': 'deadbeef' * 8,
+        },
+      });
+    },
+  );
+
+  test(
+    'refuses plugin binaryTarget computing url or checksum with #if or environment values',
+    () async {
+      final data = Directory(p.join(f.root.path, 'data'))
+        ..createSync(recursive: true);
+      for (final File e in Directory(testdata()).listSync().whereType<File>()) {
+        e.copySync(p.join(data.path, p.basename(e.path)));
+      }
+      File(p.join(data.path, 'fake_plugin.dump.json')).writeAsStringSync(
+        jsonEncode({
+          'name': 'fake-plugin',
+          'toolsVersion': {'_version': '5.9.0'},
+          'targets': [
+            {
+              'name': 'fake_plugin',
+              'type': 'regular',
+              'path': 'Sources/fake_plugin',
+              'dependencies': [
+                {
+                  'product': ['LibA', 'LibA', null, null],
+                },
+                {
+                  'byName': ['DynBin', null],
+                },
+              ],
+              'settings': <Object?>[],
+              'resources': <Object?>[],
+            },
+            {
+              'name': 'DynBin',
+              'type': 'binary',
+              'url': 'https://example.com/DynBin.zip',
+              'checksum': 'a' * 64,
+            },
+          ],
+          'products': [
+            {
+              'name': 'fake-plugin',
+              'targets': ['fake_plugin'],
+              'type': {
+                'library': ['automatic'],
+              },
+            },
+          ],
+        }),
+      );
+      final manifestFile = File(
+        p.join(f.root.path, 'app/plugin/ios/fake_plugin/Package.swift'),
+      );
+      final Map<String, String> env = f.environment()
+        ..['STUB_DATA'] = data.path;
+
+      // Case 1: #if computing url/checksum.
+      manifestFile.writeAsStringSync('''
+// swift-tools-version: 5.9
+import PackageDescription
+#if DEBUG
+let url = "https://example.com/debug.zip"
+#else
+let url = "https://example.com/release.zip"
+#endif
+let package = Package(
+    name: "fake-plugin",
+    targets: [
+        .target(name: "fake_plugin", dependencies: ["DynBin"]),
+        .binaryTarget(name: "DynBin", url: url, checksum: "${'a' * 64}"),
+    ]
+)
+''');
+      final errIf = StringBuffer();
+      expect(await runWith(f, env, StringBuffer(), errIf), 1);
+      expect('$errIf', contains('#if'));
+      expect(File(f.model).existsSync(), isFalse);
+
+      // Case 2: environment values computing checksum.
+      manifestFile.writeAsStringSync('''
+// swift-tools-version: 5.9
+import Foundation
+import PackageDescription
+let sum = ProcessInfo.processInfo.environment["DYN_SUM"] ?? "${'a' * 64}"
+let package = Package(
+    name: "fake-plugin",
+    targets: [
+        .target(name: "fake_plugin", dependencies: ["DynBin"]),
+        .binaryTarget(name: "DynBin", url: "https://example.com/DynBin.zip", checksum: sum),
+    ]
+)
+''');
+      final errEnv = StringBuffer();
+      expect(await runWith(f, env, StringBuffer(), errEnv), 1);
+      expect('$errEnv', contains('environment'));
+      expect(File(f.model).existsSync(), isFalse);
+
+      // Case 3: escaping path: binary target is refused.
+      File(p.join(data.path, 'fake_plugin.dump.json')).writeAsStringSync(
+        jsonEncode({
+          'name': 'fake-plugin',
+          'toolsVersion': {'_version': '5.9.0'},
+          'targets': [
+            {
+              'name': 'fake_plugin',
+              'type': 'regular',
+              'path': 'Sources/fake_plugin',
+              'dependencies': [
+                {
+                  'product': ['LibA', 'LibA', null, null],
+                },
+                {
+                  'byName': ['DynBin', null],
+                },
+              ],
+              'settings': <Object?>[],
+              'resources': <Object?>[],
+            },
+            {
+              'name': 'DynBin',
+              'type': 'binary',
+              'path': '../../outside/DynBin.xcframework',
+            },
+          ],
+          'products': [
+            {
+              'name': 'fake-plugin',
+              'targets': ['fake_plugin'],
+              'type': {
+                'library': ['automatic'],
+              },
+            },
+          ],
+        }),
+      );
+      manifestFile.writeAsStringSync('// swift-tools-version: 5.9\n');
+      final errPath = StringBuffer();
+      expect(await runWith(f, env, StringBuffer(), errPath), 1);
+      expect('$errPath', contains('leaves'));
+    },
+  );
 }
 
 /// Adds `other_plugin`, a `path:` plugin whose manifest depends on `fake_plugin`'s package, to

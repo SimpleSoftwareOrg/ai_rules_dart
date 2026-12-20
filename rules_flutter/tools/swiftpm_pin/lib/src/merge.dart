@@ -79,20 +79,29 @@ Map<String, Object?> packageRecord({
 }
 
 /// The plugin's own package for the model's `plugins.<name>.own` (schema 2): the targets of the
-/// plugin's `Package.swift` that have resources, in a model package's shape.
+/// plugin's `Package.swift` that have resources, plus any reached `binary_targets`, in a model
+/// package's shape.
 ///
-/// Only resources are modelled: the plugin's code stays on the Apple (pods) model, so a target's
-/// settings and dependencies are left out. Returns `null` when no target has a resource.
+/// Only resources and binary targets are modelled: the plugin's source code stays on the Apple
+/// (pods) model, so a regular target's settings and dependencies are left out. Returns `null` when
+/// no target has a resource and no binary target is reached.
 Map<String, Object?>? ownPackage({
   required Map<String, Object?> dump,
   required Map<String, Object?>? describe,
   required String packageDir,
+  String manifestText = '',
 }) {
   final name = '${dump['name']}';
   final described = <String, Map<String, Object?>>{
     for (final Object? t in (describe?['targets'] as List?) ?? const [])
       if (t is Map<String, Object?>) '${t['name']}': t,
   };
+  final rawTargets = <String, Map<String, Object?>>{};
+  for (final Object? raw in dump['targets'] as List? ?? const []) {
+    if (raw is Map<String, Object?> && raw['name'] != null) {
+      rawTargets['${raw['name']}'] = raw;
+    }
+  }
   final targets = <String, Object?>{};
   for (final Object? raw in dump['targets'] as List? ?? const []) {
     if (raw is! Map<String, Object?> || raw['type'] != 'regular') continue;
@@ -107,15 +116,352 @@ Map<String, Object?>? ownPackage({
       packageDir,
     );
   }
-  if (targets.isEmpty) return null;
+  final Map<String, Object?> binaryTargets = _ownBinaryTargets(
+    package: name,
+    dump: dump,
+    rawTargets: rawTargets,
+    packageDir: packageDir,
+  );
+  if (binaryTargets.isNotEmpty && manifestText.isNotEmpty) {
+    checkOwnBinaryTargetManifest(
+      plugin: name,
+      manifestText: manifestText,
+      binaryTargetNames: binaryTargets.keys.toSet(),
+    );
+  }
+  if (targets.isEmpty && binaryTargets.isEmpty) return null;
   return {
     'name': name,
     if (dump['defaultLocalization'] != null)
       'default_localization': '${dump['defaultLocalization']}',
     'targets': targets,
+    if (binaryTargets.isNotEmpty) 'binary_targets': binaryTargets,
     'products': <String, Object?>{},
     'traits': <Object?>[],
   };
+}
+
+Map<String, Object?> _ownBinaryTargets({
+  required String package,
+  required Map<String, Object?> dump,
+  required Map<String, Map<String, Object?>> rawTargets,
+  required String packageDir,
+}) {
+  final byLower = <String, String>{
+    for (final String n in rawTargets.keys) n.toLowerCase(): n,
+  };
+  final reached = <String>{};
+  final work = <String>[];
+  final List<Object?> products = dump['products'] as List<Object?>? ?? const [];
+  var hasLibraryProduct = false;
+  for (final prod in products) {
+    if (prod is! Map<String, Object?>) continue;
+    final Object? pType = prod['type'];
+    final bool isLib =
+        pType == null || (pType is Map && pType.containsKey('library'));
+    if (!isLib) continue;
+    hasLibraryProduct = true;
+    for (final Object? tName in prod['targets'] as List? ?? const []) {
+      final String? resolved = byLower['$tName'.toLowerCase()];
+      if (resolved != null && reached.add(resolved)) work.add(resolved);
+    }
+  }
+  if (!hasLibraryProduct) {
+    for (final MapEntry<String, Map<String, Object?>> e in rawTargets.entries) {
+      final Object? type = e.value['type'];
+      if (type == 'regular' && reached.add(e.key)) work.add(e.key);
+    }
+  }
+  while (work.isNotEmpty) {
+    final String cur = work.removeLast();
+    final Map<String, Object?>? t = rawTargets[cur];
+    if (t == null || t['type'] != 'regular') continue;
+    for (final Object? dep in t['dependencies'] as List? ?? const []) {
+      if (dep is! Map || dep.length != 1) continue;
+      final kind = '${dep.keys.single}';
+      final body = dep.values.single as List<Object?>;
+      if ((kind == 'target' || kind == 'byName') && body.isNotEmpty) {
+        final String? resolved = byLower['${body[0]}'.toLowerCase()];
+        if (resolved != null && reached.add(resolved)) work.add(resolved);
+      }
+    }
+  }
+  final out = <String, Object?>{};
+  for (final String name in rawTargets.keys) {
+    if (!reached.contains(name)) continue;
+    final Map<String, Object?> t = rawTargets[name]!;
+    if (t['type'] != 'binary') continue;
+    if (t['url'] != null) {
+      out[name] = {
+        'url': '${t['url']}',
+        'checksum': '${_need(t, 'checksum', package, name)}',
+      };
+    } else if (t['path'] != null) {
+      out[name] = {
+        'path': _ownBinaryPath('${t['path']}', packageDir, package, name),
+      };
+    } else {
+      throw PinException(
+        'package $package, target $name: `dump-package` has neither `url` nor `path` for a binary target',
+      );
+    }
+  }
+  return out;
+}
+
+String _ownBinaryPath(
+  String rawPath,
+  String packageDir,
+  String package,
+  String target,
+) {
+  final String normalized;
+  if (p.isAbsolute(rawPath)) {
+    normalized = _relative(rawPath, packageDir, package, target);
+  } else {
+    normalized = p.posix.normalize(rawPath.replaceAll(r'\', '/'));
+    if (normalized.isEmpty ||
+        normalized == '.' ||
+        normalized == '..' ||
+        normalized.startsWith('../')) {
+      throw PinException(
+        'package $package, target $target: binary target path `$rawPath` leaves the plugin SwiftPM directory',
+      );
+    }
+  }
+  return normalized;
+}
+
+/// Refuses a plugin manifest that declares a binary target inside `#if` or computes a binary
+/// target's `url`, `checksum`, or `path` from `#if` or environment values (`ProcessInfo`).
+void checkOwnBinaryTargetManifest({
+  required String plugin,
+  required String manifestText,
+  required Set<String> binaryTargetNames,
+}) {
+  final String code = _stripSwiftCommentsKeepStrings(manifestText);
+  final bool hasIfDirective = RegExp(
+    r'^\s*#\s*if\b',
+    multiLine: true,
+  ).hasMatch(code);
+  final bool hasEnvLookup =
+      code.contains('ProcessInfo') && code.contains('environment');
+
+  // Track `#if` / `#endif` nesting to detect `.binaryTarget(...)` inside `#if`.
+  var ifDepth = 0;
+  for (final String line in code.split('\n')) {
+    final String trimmed = line.trimLeft();
+    if (RegExp(r'^#\s*if\b').hasMatch(trimmed)) {
+      ifDepth++;
+    } else if (RegExp(r'^#\s*endif\b').hasMatch(trimmed) && ifDepth > 0) {
+      ifDepth--;
+    } else if (ifDepth > 0 && _containsBinaryTargetCall(trimmed)) {
+      throw PinException(
+        'plugin $plugin: `.binaryTarget` is inside `#if`, which cannot be pinned statically; '
+        'declare it outside `#if` with literal values',
+      );
+    }
+  }
+
+  // Inspect each `.binaryTarget(...)` call's arguments.
+  final callRegex = RegExp(r'\.\s*binaryTarget\s*\(');
+  for (final RegExpMatch match in callRegex.allMatches(code)) {
+    final String? argsText = _balancedParenBody(code, match.end);
+    if (argsText == null) continue;
+    final Map<String, String> args = _splitSwiftKwargs(argsText);
+    final String btName = _unquotePlainSwiftString(args['name'] ?? '') ?? '';
+    if (btName.isNotEmpty &&
+        binaryTargetNames.isNotEmpty &&
+        !binaryTargetNames.contains(btName)) {
+      continue;
+    }
+    final label = btName.isEmpty ? 'binaryTarget' : 'binary target `$btName`';
+    for (final key in const ['url', 'checksum', 'path']) {
+      final String? value = args[key];
+      if (value == null) continue;
+      if (_isPlainSwiftStringLiteral(value)) continue;
+      if (value.contains('ProcessInfo') ||
+          value.contains('environment') ||
+          hasEnvLookup) {
+        throw PinException(
+          'plugin $plugin: $label computes `$key` with environment values, which cannot be pinned statically',
+        );
+      }
+      if (hasIfDirective) {
+        throw PinException(
+          'plugin $plugin: $label computes `$key` with `#if`, which cannot be pinned statically',
+        );
+      }
+    }
+  }
+}
+
+bool _containsBinaryTargetCall(String codeLine) =>
+    RegExp(r'\.\s*binaryTarget\s*\(').hasMatch(_maskSwiftStrings(codeLine));
+
+String _stripSwiftCommentsKeepStrings(String text) {
+  final out = StringBuffer();
+  var i = 0;
+  var blockDepth = 0;
+  while (i < text.length) {
+    if (blockDepth > 0) {
+      if (i + 1 < text.length && text[i] == '/' && text[i + 1] == '*') {
+        blockDepth++;
+        i += 2;
+      } else if (i + 1 < text.length && text[i] == '*' && text[i + 1] == '/') {
+        blockDepth--;
+        i += 2;
+      } else {
+        if (text[i] == '\n') out.write('\n');
+        i++;
+      }
+      continue;
+    }
+    if (i + 1 < text.length && text[i] == '/' && text[i + 1] == '/') {
+      while (i < text.length && text[i] != '\n') {
+        i++;
+      }
+      continue;
+    }
+    if (i + 1 < text.length && text[i] == '/' && text[i + 1] == '*') {
+      blockDepth = 1;
+      i += 2;
+      continue;
+    }
+    if (text[i] == '"') {
+      final int end = _scanSwiftStringEnd(text, i);
+      out.write(text.substring(i, end));
+      i = end;
+      continue;
+    }
+    out.write(text[i]);
+    i++;
+  }
+  return out.toString();
+}
+
+int _scanSwiftStringEnd(String text, int start) {
+  int i = start + 1;
+  while (i < text.length) {
+    if (text[i] == r'\') {
+      if (i + 1 < text.length && text[i + 1] == '(') {
+        // Scan past string interpolation `\(...)`.
+        i += 2;
+        var depth = 1;
+        while (i < text.length && depth > 0) {
+          if (text[i] == '(') {
+            depth++;
+          } else if (text[i] == ')') {
+            depth--;
+          } else if (text[i] == '"') {
+            i = _scanSwiftStringEnd(text, i);
+            continue;
+          }
+          i++;
+        }
+        continue;
+      }
+      i += 2;
+      continue;
+    }
+    if (text[i] == '"') return i + 1;
+    i++;
+  }
+  return text.length;
+}
+
+String _maskSwiftStrings(String text) {
+  final out = StringBuffer();
+  var i = 0;
+  while (i < text.length) {
+    if (text[i] == '"') {
+      final int end = _scanSwiftStringEnd(text, i);
+      out.write('""');
+      i = end;
+    } else {
+      out.write(text[i]);
+      i++;
+    }
+  }
+  return out.toString();
+}
+
+String? _balancedParenBody(String text, int startAfterOpen) {
+  var i = startAfterOpen;
+  var depth = 1;
+  while (i < text.length && depth > 0) {
+    if (text[i] == '"') {
+      i = _scanSwiftStringEnd(text, i);
+      continue;
+    }
+    if (text[i] == '(') {
+      depth++;
+    } else if (text[i] == ')') {
+      depth--;
+      if (depth == 0) return text.substring(startAfterOpen, i);
+    }
+    i++;
+  }
+  return null;
+}
+
+Map<String, String> _splitSwiftKwargs(String args) {
+  final out = <String, String>{};
+  var i = 0;
+  var partStart = 0;
+  var depth = 0;
+  void record(String part) {
+    final String trimmed = part.trim();
+    final int colon = trimmed.indexOf(':');
+    if (colon <= 0) return;
+    final String key = trimmed.substring(0, colon).trim();
+    if (RegExp(r'^[A-Za-z_][A-Za-z0-9_]*$').hasMatch(key)) {
+      out[key] = trimmed.substring(colon + 1).trim();
+    }
+  }
+
+  while (i < args.length) {
+    if (args[i] == '"') {
+      i = _scanSwiftStringEnd(args, i);
+      continue;
+    }
+    if (args[i] == '(' || args[i] == '[') {
+      depth++;
+    } else if ((args[i] == ')' || args[i] == ']') && depth > 0) {
+      depth--;
+    } else if (args[i] == ',' && depth == 0) {
+      record(args.substring(partStart, i));
+      partStart = i + 1;
+    }
+    i++;
+  }
+  record(args.substring(partStart));
+  return out;
+}
+
+bool _isPlainSwiftStringLiteral(String expr) =>
+    _unquotePlainSwiftString(expr) != null;
+
+String? _unquotePlainSwiftString(String expr) {
+  final String trimmed = expr.trim();
+  if (trimmed.length < 2 ||
+      !trimmed.startsWith('"') ||
+      !trimmed.endsWith('"')) {
+    return null;
+  }
+  if (_scanSwiftStringEnd(trimmed, 0) != trimmed.length) return null;
+  // Reject string interpolation `\(...)` inside the literal.
+  final String body = trimmed.substring(1, trimmed.length - 1);
+  var i = 0;
+  while (i < body.length) {
+    if (body[i] == r'\') {
+      if (i + 1 < body.length && body[i + 1] == '(') return null;
+      i += 2;
+      continue;
+    }
+    i++;
+  }
+  return body;
 }
 
 Object _need(

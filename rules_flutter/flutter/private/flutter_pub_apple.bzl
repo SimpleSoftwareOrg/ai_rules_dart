@@ -375,6 +375,10 @@ def detect_apple_plugin_sources(ctx, package_name, plugin_block):
             package_name,
         )
 
+    skip_ios_vendored = getattr(getattr(ctx, "attr", None), "has_swiftpm_model", False) and (
+        ctx.path("ios/" + package_name + "/Package.swift").exists or
+        ctx.path("darwin/" + package_name + "/Package.swift").exists
+    )
     podspecs = detect_apple_podspecs(
         ctx,
         package_name,
@@ -382,6 +386,7 @@ def detect_apple_plugin_sources(ctx, package_name, plugin_block):
         apple_ios_srcs_dirs,
         macos_shared_darwin,
         ios_shared_darwin,
+        skip_ios_vendored = skip_ios_vendored,
     )
 
     return struct(
@@ -1295,7 +1300,7 @@ def detect_apple_swiftpm_deps(ctx, package_name, apple, errors = None):
         ),
     )
 
-def _with_apple_resource_libs(content, package_name, platform):
+def with_apple_resource_libs(content, package_name, platform):
     """Name the resource target of a model library in the plugin's `<platform>_libs`.
 
     The device library emits `_<name>__apple_resources` when it has model packages; it carries their
@@ -1314,6 +1319,9 @@ def _with_apple_resource_libs(content, package_name, platform):
     marker = 'flutter_plugin(\n    name = "{name}",\n'.format(name = package_name)
     head, sep, tail = content.partition(marker)
     if not sep:
+        return content
+    attr_prefix = "    {platform}_libs = ".format(platform = platform)
+    if attr_prefix in tail.partition("\n)")[0]:
         return content
 
     # The branch is refined by the model's setting, as in `apple_libs`.
@@ -1354,7 +1362,7 @@ def _with_apple_swiftpm_platform_deps(content, package_name, platform, labels):
         # SwiftPM defines `SWIFT_PACKAGE` in every target of a package, and a plugin's sources choose by it
         # between `import <its Objective-C target>` and a CocoaPods import (`sentry_flutter`).
         deps_block += "    copts = [\"-DSWIFT_PACKAGE\"],\n"
-        content = _with_apple_resource_libs(content, package_name, platform)
+        content = with_apple_resource_libs(content, package_name, platform)
     target = "{name}_apple_{platform}".format(name = package_name, platform = platform)
     marker = '    name = "{target}",\n'.format(target = target)
     head, sep, tail = content.partition(marker)

@@ -453,7 +453,7 @@ def _render_objc_local(plugin, platform, target, selected, settings, plugin_defi
     deps = swiftpm_render_list_attr("deps", [], _local_deps(target, product_labels))
     if deps:
         lines.append(deps)
-    if [label for label in product_labels if swiftpm_is_model_label(label)]:
+    if getattr(target, "has_binary_deps", False) or [label for label in product_labels if swiftpm_is_model_label(label)]:
         lines.append("    dep_modules = True,")
     defines = _render_plugin_defines(plugin_defines)
     if defines:
@@ -759,6 +759,14 @@ def _patch_primary_settings(content, plugin, platform, attrs):
         block = (block + "\n" + rendered_attr) if block else rendered_attr
     return parts.head + block + parts.tail
 
+def _patch_dep_modules(content, plugin, platform):
+    """Ensure `<plugin>_apple_<platform>` sets `dep_modules = True` when it links binary imports."""
+    parts = _local_target_block(content, plugin, platform)
+    if not parts.found or "    dep_modules = " in parts.block:
+        return content
+    block = (parts.block + "\n    dep_modules = True,") if parts.block else "    dep_modules = True,"
+    return parts.head + block + parts.tail
+
 def with_apple_local_targets(content, plugin, platform, rendered):
     """Splice one platform's local libraries and primary settings into the rendered spoke BUILD.
 
@@ -767,16 +775,22 @@ def with_apple_local_targets(content, plugin, platform, rendered):
         plugin: The pub plugin name.
         platform: `"ios"` or `"macos"`.
         rendered: The platform's `render_local_target_blocks` result; its optional `primary`
-            holds the `primary_settings_attrs(...).attrs` of the primary target.
+            holds the `primary_settings_attrs(...).attrs` of the primary target, and optional
+            `binary_deps` / `has_binaries` wire plugin-owned binary targets.
 
     Returns:
         The patched BUILD content.
     """
     content = _patch_primary_settings(content, plugin, platform, getattr(rendered, "primary", []))
-    if not rendered.text:
-        return content
-    content = content + "\n" + rendered.text
-    content = _patch_device_deps(content, plugin, platform, rendered.labels)
-    if "flutter_apple_plugin_objc_library(" in rendered.text and _LOCAL_OBJC_MACRO_LOAD not in content:
+    binary_deps = getattr(rendered, "binary_deps", [])
+    has_binaries = getattr(rendered, "has_binaries", False)
+    if rendered.text:
+        content = content + "\n" + rendered.text
+    all_deps = list(rendered.labels) + [b for b in binary_deps if b not in rendered.labels]
+    if all_deps:
+        content = _patch_device_deps(content, plugin, platform, all_deps)
+    if has_binaries:
+        content = _patch_dep_modules(content, plugin, platform)
+    if rendered.text and "flutter_apple_plugin_objc_library(" in rendered.text and _LOCAL_OBJC_MACRO_LOAD not in content:
         content = _LOCAL_OBJC_MACRO_LOAD + "\n" + content
     return content
