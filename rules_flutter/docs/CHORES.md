@@ -7,7 +7,7 @@ file at runtime — keep file lists current as the repo evolves.
 
 ## Flutter Version Bump
 
-**Trigger**: New Flutter stable release.
+**Trigger**: New Flutter stable release. (`.github/workflows/sdk-watch.yaml` runs `.github/scripts/sdk_watch.py` daily to open `Add Flutter <version>` issues automatically, skipping held lines below.)
 
 **Authoritative source**: The Flutter reference repo tags are the source of truth for the
 latest stable version. Do NOT rely on web searches — they may be stale. Run:

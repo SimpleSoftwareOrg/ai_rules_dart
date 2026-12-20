@@ -7,7 +7,7 @@ file at runtime — keep file lists current as the repo evolves.
 
 ## Dart SDK Version Bump
 
-**Trigger**: New stable Dart SDK release. The rules list the current stable
+**Trigger**: New stable Dart SDK release. (`.github/workflows/sdk-watch.yaml` runs `.github/scripts/sdk_watch.py` daily to open `Add Dart <version>` issues automatically.) The rules list the current stable
 line and the previous one (today 3.14 and 3.13: customers that have not
 migrated stay on the previous line), and, on the owner's word of 2026-12-08,
 3.12, the Dart of Flutter 3.44 (`e2e/oldest_sdk`). Keep the latest patch of each minor, so a
