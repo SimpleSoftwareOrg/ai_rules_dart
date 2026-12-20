@@ -45,6 +45,53 @@ def _plan(resources = _RES, listing = _LISTING, localization = ""):
 def _dests(plan):
     return {e.src: e.dest for e in plan.entries}
 
+def _delimiter_balance_error(text):
+    """Checks that `()`, `[]` and `{}` are balanced and nested, skipping string literals and `//` comments."""
+    opens = {"(": ")", "[": "]", "{": "}"}
+    closes = {")": "(", "]": "[", "}": "{"}
+    stack = []
+    in_string = False
+    escaped = False
+    in_line_comment = False
+    line = 1
+    for i in range(len(text)):
+        ch = text[i]
+        if ch == "\n":
+            line += 1
+            in_line_comment = False
+            escaped = False
+            continue
+        if in_line_comment:
+            continue
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == "\"":
+                in_string = False
+            continue
+        if ch == "/" and i + 1 < len(text) and text[i + 1] == "/":
+            in_line_comment = True
+            continue
+        if ch == "\"":
+            in_string = True
+            continue
+        if ch in opens:
+            stack.append((ch, line))
+        elif ch in closes:
+            if not stack:
+                return "line %d: unmatched %r" % (line, ch)
+            top, top_line = stack.pop()
+            if top != closes[ch]:
+                return "line %d: %r closes %r opened on line %d" % (line, ch, top, top_line)
+    if in_string:
+        return "unterminated string literal"
+    if stack:
+        top, top_line = stack[-1]
+        return "unclosed %r opened on line %d" % (top, top_line)
+    return ""
+
 def _name_and_files_impl(ctx):
     env = unittest.begin(ctx)
     asserts.equals(env, "Pkg_T.bundle", swiftpm_bundle_name("Pkg", "T"))
@@ -110,6 +157,7 @@ def _swift_build_impl(ctx):
     asserts.true(env, "Bundle.main.executableURL?.deletingLastPathComponent()," in accessor, accessor)
     asserts.true(env, "Bundle(for: SwiftPMBundleFinder.self).bundleURL.deletingLastPathComponent()," in accessor, accessor)
     asserts.true(env, "Bundle.main.bundleURL," in accessor, accessor)
+    asserts.equals(env, "", _delimiter_balance_error(accessor), accessor)
     asserts.true(env, "apple_bundle_import(" in text, text)
     asserts.true(env, "<string>en</string>" in text, text)
     return unittest.end(env)
@@ -125,6 +173,11 @@ def _clang_build_impl(ctx):
     source = built.files["Sources/T/_swiftpm_resources/T_resource_bundle_accessor.m"]
     asserts.true(env, "#define SWIFTPM_MODULE_BUNDLE T_SWIFTPM_MODULE_BUNDLE()" in header, header)
     asserts.true(env, "@\"Pkg_T.bundle\"" in source, source)
+    asserts.equals(env, "", _delimiter_balance_error(header), header)
+    asserts.equals(env, "", _delimiter_balance_error(source), source)
+    asserts.true(env, "        NSURL *candidates[] = {\n" in source, source)
+    asserts.true(env, "\n        };\n" in source, source)
+    asserts.false(env, "\n        ];\n" in source, source)
     asserts.false(env, "NSNull" in source, source)
     asserts.true(env, "objc_library(" in text, text)
     asserts.true(env, "\"-include\"" in text and "\"T_resource_bundle_accessor.h\"" in text, text)
@@ -337,6 +390,8 @@ def _own_bundle_impl(ctx):
     asserts.true(env, "#import <Foundation/Foundation.h>" in built.files[header], built.files[header])
     asserts.true(env, "#define SWIFTPM_MODULE_BUNDLE firebase_messaging_SWIFTPM_MODULE_BUNDLE()" in built.files[header], built.files[header])
     asserts.true(env, "firebase_messaging_firebase_messaging.bundle" in built.files[source], built.files[source])
+    asserts.equals(env, "", _delimiter_balance_error(built.files[header]), built.files[header])
+    asserts.equals(env, "", _delimiter_balance_error(built.files[source]), built.files[source])
     asserts.equals(env, {"firebase_messaging": struct(label = ":firebase_messaging_resource_accessor", header = "firebase_messaging_resource_bundle_accessor.h")}, built.accessors)
     library = built.text[built.text.index("objc_library(\n"):]
     library = library[:library.index("\n)")]
