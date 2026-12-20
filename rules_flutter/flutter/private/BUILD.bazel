@@ -8,6 +8,7 @@ exports_files(
     [
         "BUILD.bazel",
         "flutter_bundle_info.bzl",
+        "flutter_symbols_archive.bzl",
         "swiftpm_swift_header.bzl",
     ],
     visibility = ["//flutter/tests:__pkg__"],

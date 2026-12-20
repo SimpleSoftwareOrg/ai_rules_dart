@@ -687,6 +687,7 @@ _FLUTTER_STARLARK_DATA = [
     "//flutter/private:flutter_cli_sdk_repo",
     "//flutter/private:flutter_pub",
     "//flutter/private:flutter_sdk_cli",
+    "//flutter/private:flutter_symbols_archive.bzl",
     "//flutter/private:ios_store_check",
     "//flutter/private:swiftpm_resource_bundle",
     "//flutter/private:swiftpm_swift_header.bzl",

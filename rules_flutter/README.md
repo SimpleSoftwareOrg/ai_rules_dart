@@ -2222,7 +2222,7 @@ Build the archive in release mode (`bazel build -c opt //:symbols`) and retain t
 
 - `<os>-<arch>/app.<os>-<arch>.symbols` — split Dart debug info per platform and ABI/architecture
 - `<os>-<arch>/obfuscation_map.json` — identifier obfuscation map when `obfuscate = True`
-- `manifest.json` — `app`, `version`, and `build_number` (resolved from `--@rules_flutter//flutter:build_name` / `build_number`, attributes, or `version_file` / `application`), plus each symbol entry's `file`, `os`, `arch`, `build_id`, and `sha256`
+- `manifest.json` — `app`, `version`, and `build_number` (resolved from `--@rules_flutter//flutter:build_name` / `build_number`, attributes, or `version_file` / `application`), plus each symbol entry's `file`, `os`, `arch`, `build_id`, `sha256`, and (when present) `obfuscation_map` and `obfuscation_map_sha256`
 
 Two different files for the same `<os>-<arch>` fail naming both targets; byte-identical duplicates are deduplicated. Cross-OS releases (such as iOS on macOS and Android on Linux) build their own per-job archive on each host.
 
