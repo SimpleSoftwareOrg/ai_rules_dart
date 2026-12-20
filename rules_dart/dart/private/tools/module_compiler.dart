@@ -385,7 +385,7 @@ class Request {
         final String rel = spec.substring(secondBar + 1);
         var hasCfg = false;
         String? firstBazelCfg;
-        for (final String root in roots) {
+        for (final root in roots) {
           final String normRoot = posixPath(root);
           final List<String> parts = normRoot.split('/');
           if (parts.length == 3 && parts[0] == 'bazel-out') {
