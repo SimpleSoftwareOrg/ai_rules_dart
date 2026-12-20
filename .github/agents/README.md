@@ -84,3 +84,7 @@ hosted `macos-26`). `agent:untrusted` marks an issue whose author is not in
   The grouping must stay ALLGREEN: rule G of `.github/workflows/push_skip.sh` lets a merge group skip a module
   that its pull request leaves alone, proven by the group ahead, which under ALLGREEN passes its own checks before
   it merges. Under HEADGREEN that proof is gone; switch rule G off before changing the grouping.
+  A merge group runs only the jobs that the owners of its pull request's changed files start
+  (`.github/ci_gate.py`, `.github/ci-owners.json`, by the copies at the group's base); the full suite runs on
+  main afterwards. So main can be red after a merge: `CI red on main` opens the issue, and the fix or the revert
+  goes through the queue like any other change.

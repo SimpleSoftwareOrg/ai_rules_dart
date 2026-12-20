@@ -1,5 +1,5 @@
 {
-  "everything": {"dart-ci.yaml": [".github/workflows/dart-ci.yaml", ".github/workflows/flutter-ci.yaml", ".github/ci_select.py", ".github/ci-inputs.json", "rules_dart/MODULE.bazel", "rules_dart/MODULE.bazel.lock", "rules_dart/.bazelrc", "rules_dart/.bazelversion"], "flutter-ci.yaml": [".github/workflows/dart-ci.yaml", ".github/workflows/flutter-ci.yaml", ".github/ci_select.py", ".github/ci-inputs.json", "rules_dart/MODULE.bazel", "rules_dart/MODULE.bazel.lock", "rules_dart/.bazelrc", "rules_dart/.bazelversion", "rules_flutter/MODULE.bazel", "rules_flutter/MODULE.bazel.lock", "rules_flutter/.bazelrc", "rules_flutter/.bazelversion"]},
+  "everything": {"dart-ci.yaml": [".github/workflows/dart-ci.yaml", ".github/workflows/flutter-ci.yaml", ".github/ci_select.py", ".github/ci_gate.py", ".github/ci-inputs.json", "rules_dart/MODULE.bazel", "rules_dart/MODULE.bazel.lock", "rules_dart/.bazelrc", "rules_dart/.bazelversion"], "flutter-ci.yaml": [".github/workflows/dart-ci.yaml", ".github/workflows/flutter-ci.yaml", ".github/ci_select.py", ".github/ci_gate.py", ".github/ci-inputs.json", "rules_dart/MODULE.bazel", "rules_dart/MODULE.bazel.lock", "rules_dart/.bazelrc", "rules_dart/.bazelversion", "rules_flutter/MODULE.bazel", "rules_flutter/MODULE.bazel.lock", "rules_flutter/.bazelrc", "rules_flutter/.bazelversion"]},
   "keep": {"flutter-ci.yaml": {"push": ["e2e-linux-app", "e2e-linux-integration"]}},
   "rules": [
     ["rules_flutter/ai-docs/**BUILD.bazel", "flutter:core"],
@@ -67,6 +67,7 @@
     [".github/workflows/runner-route.yaml", "other ci"],
     ["rules_*/.github/workflows/**", "other ci"],
     ["rules_*/.github/scripts/*_test.sh", "other ci"],
+    [".github/ci-owners.json", "owners"],
     [".github/**", "ci"],
     ["rules_dart/.github/**", "ci"],
     ["rules_flutter/.github/**", "ci"],
