@@ -160,6 +160,7 @@ e2e/drive_ios:drive_fail_test	red-twin flutter_drive_test whose driver exits 1; 
 @rules_flutter//flutter/private/android_model/testing:model_test_test_2	generated member of the model_test Starlark unittest suite; runs under `bazel test`, starts no program and writes no file
 @rules_flutter//flutter/private/android_model/testing:model_test_test_3	generated member of the model_test Starlark unittest suite; runs under `bazel test`, starts no program and writes no file
 @rules_flutter//flutter/private/android_model/testing:no_compress_test	Java unit test of the zip store list (pure JDK); starts no program and writes no file
+@rules_flutter//flutter/private/android_model/testing:packaging_patterns_test	Java unit test of AGP packaging glob matching (pure JDK); starts no program and writes no file
 @rules_flutter//flutter/private/android_model/testing:page_size_test	Java unit test of the 16 KB page check (pure JDK); starts no program and writes made-up ELF files and a zip under a temporary directory only
 @rules_flutter//flutter/private/android_model/testing:pin_check_test	Java unit test of the stale-pin check (pure JDK); starts no program and writes files under TEST_TMPDIR only
 @rules_flutter//flutter/private/android_model/testing:pin_test	Java unit test of what the pin check compares (pure JDK); starts no program and writes no file

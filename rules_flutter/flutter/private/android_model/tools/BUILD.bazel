@@ -18,6 +18,7 @@ exports_files([
     "Install.java",
     "NativeApi.java",
     "NoCompress.java",
+    "PackagingPatterns.java",
     "PageSize.java",
     "Pin.java",
     "PinCheck.java",

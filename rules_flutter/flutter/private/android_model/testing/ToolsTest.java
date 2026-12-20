@@ -213,6 +213,103 @@ public final class ToolsTest {
     }
   }
 
+  private static void packagingSettings(Path tmp) throws Exception {
+    if (System.getProperty("os.name").toLowerCase().contains("win")) return;
+    Path lib = tmp.resolve("libkeep.so");
+    byte[] rawBytes = new byte[] {
+      0x7f, 'E', 'L', 'F', 2, 1, 1, 0,
+      0, 0, 0, 0, 0, 0, 0, 0,
+      3, 0, (byte) 183, 0, 1, 0, 0, 0,
+    };
+    Files.write(lib, rawBytes);
+    Path failStrip = script(tmp, "strip_must_not_run", "echo 'strip must not run' >&2; exit 1");
+    Path outDir = Files.createDirectories(tmp.resolve("out"));
+    Path keptOut = outDir.resolve("libkeep.so");
+    ByteArrayOutputStream err = new ByteArrayOutputStream();
+    int stripCode = Apk.strip(
+        List.of("--strip", failStrip.toString(), "--entry", "lib/arm64-v8a/libkeep.so",
+            "--keep-debug-symbols", "**/libkeep.so", "--out", keptOut.toString(), lib.toString()),
+        new PrintStream(err));
+    check(stripCode == 0 && Arrays.equals(Files.readAllBytes(keptOut), rawBytes),
+        "keepDebugSymbols skips llvm-strip and keeps exact input bytes");
+
+    Path symStrippedDir = Files.createDirectories(tmp.resolve("sym_stripped"));
+    Path strippedSmaller = Files.write(
+        symStrippedDir.resolve("libkeep.so"),
+        new byte[] {1, 2, 3, 4, 5, 6, 7, 8});
+    Path symbolsZip = tmp.resolve("kept_symbols.zip");
+    int symCode = Apk.nativeSymbols(
+        List.of("--objcopy", failStrip.toString(), "--level", "symbol_table",
+            "--keep-debug-symbols", "**/libkeep.so", "--out", symbolsZip.toString(),
+            "arm64-v8a=" + lib + "=" + strippedSmaller),
+        new PrintStream(err));
+    check(symCode == 0 && names(symbolsZip).isEmpty(),
+        "keepDebugSymbols writes no symbol file in symbols.zip even when sizes differ");
+
+    Path nativeSrc = Files.createDirectories(tmp.resolve("native_src"));
+    Files.write(nativeSrc.resolve("libkeep.so"), rawBytes);
+    Path nativePart = tmp.resolve("native_part.zip");
+    Path nativeSymbolsOut = tmp.resolve("native_part_symbols.zip");
+    int nativeDirCode = Apk.nativeDir(
+        List.of("--abi", "arm64-v8a", "--strip", failStrip.toString(),
+            "--objcopy", failStrip.toString(), "--level", "symbol_table",
+            "--keep-debug-symbols", "**/libkeep.so",
+            "--out", nativePart.toString(), "--symbols-out", nativeSymbolsOut.toString(),
+            nativeSrc.toString()),
+        new PrintStream(err));
+    check(nativeDirCode == 0 && names(nativeSymbolsOut).isEmpty(),
+        "nativeDir keeps libkeep.so without running strip or emitting symbols");
+    try (ZipFile z = new ZipFile(nativePart.toFile())) {
+      byte[] packaged = z.getInputStream(z.getEntry("lib/arm64-v8a/libkeep.so")).readAllBytes();
+      check(Arrays.equals(packaged, rawBytes), "nativeDir packages exact unstripped bytes");
+    }
+
+    Path srcDir = Files.createDirectories(tmp.resolve("zip_assets"));
+    Files.write(srcDir.resolve("x.model"), "model-payload-to-store-or-deflate-0123456789".repeat(4).getBytes(StandardCharsets.UTF_8));
+    Files.write(srcDir.resolve("x.bin"), "bin-payload-to-store-or-deflate-0123456789".repeat(4).getBytes(StandardCharsets.UTF_8));
+    Path zipModel = tmp.resolve("part_model.zip");
+    Apk.zip(List.of("--release", "--no-compress=model", "--out", zipModel.toString(), "assets=" + srcDir));
+    try (ZipFile z = new ZipFile(zipModel.toFile())) {
+      check(z.getEntry("assets/x.model").getMethod() == ZipEntry.STORED,
+          "noCompress=model stores assets/x.model");
+      check(z.getEntry("assets/x.bin").getMethod() == ZipEntry.DEFLATED,
+          "noCompress=model still deflates assets/x.bin");
+    }
+    Path zipAll = tmp.resolve("part_all.zip");
+    Apk.zip(List.of("--release", "--no-compress=", "--out", zipAll.toString(), "assets=" + srcDir));
+    try (ZipFile z = new ZipFile(zipAll.toFile())) {
+      check(z.getEntry("assets/x.bin").getMethod() == ZipEntry.STORED,
+          "noCompress empty string stores every asset");
+    }
+
+    Path javaResJar = tmp.resolve("java_res.jar");
+    try (ZipOutputStream jos = new ZipOutputStream(Files.newOutputStream(javaResJar))) {
+      jos.putNextEntry(new ZipEntry("META-INF/data.txt"));
+      jos.write("deflated-java-resource-payload-0123456789".repeat(4).getBytes(StandardCharsets.UTF_8));
+      jos.closeEntry();
+    }
+    Path packedModel = tmp.resolve("packed_model.apk");
+    Apk.pack(List.of("--unsigned", "--release", "--no-compress=model", "--out", packedModel.toString(),
+        "--zip", zipModel.toString(), "--java-res", javaResJar.toString()));
+    try (ZipFile z = new ZipFile(packedModel.toFile())) {
+      check(z.getEntry("assets/x.model").getMethod() == ZipEntry.STORED,
+          "Apk.pack --no-compress=model keeps assets/x.model STORED");
+      check(z.getEntry("assets/x.bin").getMethod() == ZipEntry.DEFLATED,
+          "Apk.pack --no-compress=model keeps assets/x.bin DEFLATED");
+      check(z.getEntry("META-INF/data.txt").getMethod() == ZipEntry.DEFLATED,
+          "Apk.pack --no-compress=model keeps deflated java resource DEFLATED");
+    }
+    Path packedAll = tmp.resolve("packed_all.apk");
+    Apk.pack(List.of("--unsigned", "--release", "--no-compress=", "--out", packedAll.toString(),
+        "--zip", zipModel.toString(), "--java-res", javaResJar.toString()));
+    try (ZipFile z = new ZipFile(packedAll.toFile())) {
+      check(z.getEntry("assets/x.bin").getMethod() == ZipEntry.STORED,
+          "Apk.pack --no-compress= stores assets/x.bin");
+      check(z.getEntry("META-INF/data.txt").getMethod() == ZipEntry.STORED,
+          "Apk.pack --no-compress= stores deflated java resource META-INF/data.txt");
+    }
+  }
+
   /** One class, as bytecode: what D8 dexes below. */
   private static byte[] helloClass() {
     org.objectweb.asm.ClassWriter w = new org.objectweb.asm.ClassWriter(0);
@@ -1370,6 +1467,7 @@ public final class ToolsTest {
     resourceDirectories(tmp);
     dexing(tmp, androidJar);
     strip(tmp);
+    packagingSettings(tmp);
     nativeAssets(tmp);
     storedPayload(tmp);
     bundleDeflate(tmp);

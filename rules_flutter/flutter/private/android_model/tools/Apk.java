@@ -220,10 +220,10 @@ final class Apk {
   }
 
   /**
-   * `strip --strip <llvm-strip> [--min-sdk <api> [--above-min-sdk <file name>]...] --out out.so library.so`:
-   * one library of an app, stripped (see {@link #stripLibrary}). With `--min-sdk`, a library the NDK
-   * built for a higher API fails the build (see {@link NativeApi#problem}), unless its file name is
-   * one of `--above-min-sdk`.
+   * `strip --strip <llvm-strip> [--entry <lib/<abi>/<name>>] [--keep-debug-symbols <glob>...] [--min-sdk <api> [--above-min-sdk <file name>]...] --out out.so library.so`:
+   * one library of an app, stripped (see {@link #stripLibrary}), or copied verbatim when its APK
+   * entry path matches `keepDebugSymbols`. With `--min-sdk`, a library the NDK built for a higher
+   * API fails the build (see {@link NativeApi#problem}), unless its file name is one of `--above-min-sdk`.
    */
   static int strip(List<String> args, java.io.PrintStream err) throws Exception {
     AndroidTool.Args a = new AndroidTool.Args(args, List.of());
@@ -234,7 +234,14 @@ final class Apk {
       err.println(problem);
       return 1;
     }
-    stripLibrary(a.one("--strip"), in, Paths.get(a.one("--out")), err);
+    Path out = Paths.get(a.one("--out"));
+    String entry = a.opt("--entry");
+    Patterns keepDebugSymbols = new Patterns(a.all("--keep-debug-symbols"));
+    if (entry != null && keepDebugSymbols.matches(entry)) {
+      Files.copy(in, out, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+      return 0;
+    }
+    stripLibrary(a.one("--strip"), in, out, err);
     return 0;
   }
 
@@ -245,10 +252,10 @@ final class Apk {
   }
 
   /**
-   * `nativedir --abi <abi> --strip <llvm-strip> [--min-sdk <api> [--above-min-sdk <file name>]...] --out part.zip <dir>...`: the native
-   * libraries of directories whose content is known only when it is built (the libraries of build
-   * hooks), as one zip part under `lib/<abi>/`, each checked to be of the ABI (and with `--min-sdk`,
-   * built for at most that API) and stripped as AGP strips.
+   * `nativedir --abi <abi> --strip <llvm-strip> [--keep-debug-symbols <glob>...] [--min-sdk <api> [--above-min-sdk <file name>]...] --out part.zip <dir>...`:
+   * the native libraries of directories whose content is known only when it is built (the libraries
+   * of build hooks), as one zip part under `lib/<abi>/`, each checked to be of the ABI (and with
+   * `--min-sdk`, built for at most that API) and stripped as AGP strips unless matched by `keepDebugSymbols`.
    */
   static int nativeDir(List<String> args, java.io.PrintStream err) throws Exception {
     AndroidTool.Args a = new AndroidTool.Args(args, List.of());
@@ -256,6 +263,7 @@ final class Apk {
     String strip = a.one("--strip");
     int minSdk = minSdk(a);
     List<String> aboveMinSdk = a.all("--above-min-sdk");
+    Patterns keepDebugSymbols = new Patterns(a.all("--keep-debug-symbols"));
     Path tmp = Files.createTempFile(Paths.get(a.one("--out")).toAbsolutePath().getParent(), "strip", ".so");
     String symbolsOut = a.all("--symbols-out").isEmpty() ? null : a.one("--symbols-out");
     try (ZipWriter z = new ZipWriter(Paths.get(a.one("--out")));
@@ -280,6 +288,10 @@ final class Apk {
           if (problem != null) {
             err.println(problem);
             return 1;
+          }
+          if (keepDebugSymbols.matches(entry)) {
+            z.store(entry, f, 4);
+            continue;
           }
           stripLibrary(strip, f, tmp, err);
           z.add(entry, Files.readAllBytes(tmp), STORE, 4);
@@ -327,10 +339,12 @@ final class Apk {
    */
   static int nativeSymbols(List<String> args, java.io.PrintStream err) throws Exception {
     AndroidTool.Args a = new AndroidTool.Args(args, List.of());
+    Patterns keepDebugSymbols = new Patterns(a.all("--keep-debug-symbols"));
     try (ZipWriter z = new ZipWriter(Paths.get(a.one("--out")))) {
       for (String spec : a.rest) {
         String[] parts = spec.split("=", 3);
         Path stripped = Paths.get(parts[2]);
+        if (keepDebugSymbols.matches("lib/" + parts[0] + "/" + stripped.getFileName())) continue;
         if (!addSymbols(z, a.one("--objcopy"), a.one("--level"), parts[0] + "/" + stripped.getFileName(), Paths.get(parts[1]), stripped, err)) return 1;
       }
     }
@@ -371,11 +385,12 @@ final class Apk {
     return 0;
   }
 
-  /** `zip --out part.zip [--store] name=path ...`: files, or whole directories under a prefix, as one zip part. */
+  /** `zip --out part.zip [--store] [--release] [--no-compress <pattern>...] name=path ...`: files, or whole directories under a prefix, as one zip part. */
   static void zip(List<String> args) throws Exception {
     AndroidTool.Args a = new AndroidTool.Args(args, List.of("--store", "--release"));
     boolean store = a.has("--store");
     int level = a.has("--release") ? DEFLATE_DEFAULT : DEFLATE_FAST;
+    List<String> noCompress = a.all("--no-compress");
     try (ZipWriter z = new ZipWriter(Paths.get(a.one("--out")))) {
       for (String spec : a.rest) {
         int eq = spec.indexOf('=');
@@ -392,7 +407,7 @@ final class Apk {
         for (Path f : files) {
           String entry = f.equals(path) ? name : name + "/" + path.relativize(f).toString().replace(File.separatorChar, '/');
           if (z.has(entry)) continue;
-          if (store || NoCompress.stored(entry)) {
+          if (store || NoCompress.stored(entry, noCompress)) {
             z.store(entry, f, 4);
           } else {
             z.add(entry, Files.readAllBytes(f), level, 4);
@@ -403,29 +418,9 @@ final class Apk {
   }
 
   /** AGP's packaging rules: glob patterns matched against the entry path with a leading slash. */
-  static final class Patterns {
-    final List<PathMatcher> matchers = new ArrayList<>();
-
+  static final class Patterns extends PackagingPatterns {
     Patterns(List<String> globs) {
-      for (String g : globs) matchers.add(FileSystems.getDefault().getPathMatcher("glob:" + normalized(g)));
-    }
-
-    /**
-     * The pattern as it is matched against `/<path>`. AGP takes a packaging pattern with or without the
-     * leading slash (`pickFirsts += "lib/x86/libc++_shared.so"` and `"/lib/x86/libc++_shared.so"` are
-     * the same); `**` at the start already spans it.
-     */
-    static String normalized(String glob) {
-      return glob.startsWith("/") || glob.startsWith("**") ? glob : "/" + glob;
-    }
-
-    boolean matches(String name) {
-      if (matchers.isEmpty()) return false;
-      Path p = Paths.get("/" + name);
-      for (PathMatcher m : matchers) {
-        if (m.matches(p)) return true;
-      }
-      return false;
+      super(globs);
     }
   }
 
@@ -480,7 +475,7 @@ final class Apk {
           all.write(part);
         }
         z.add(name, all.toByteArray(), level, 4);
-      } else if (v.entry.method == 0 && v.entry.usize > 0) {
+      } else if ((v.entry.method == 0 && v.entry.usize > 0) || (v.entry.method != 0 && level == STORE)) {
         z.add(name, v.zip.content(v.entry), level, 4);
       } else {
         z.copy(v.zip, v.entry, name, 4);
@@ -596,12 +591,14 @@ final class Apk {
     Patterns merges = new Patterns(a.all("--merge"));
     Patterns jniExcludes = new Patterns(a.all("--jni-exclude"));
     Patterns jniPickFirsts = new Patterns(a.all("--jni-pick-first"));
+    List<String> noCompress = a.all("--no-compress");
+    boolean storeAll = NoCompress.storesAll(noCompress);
     List<ZipArchive.ZipIn> open = new ArrayList<>();
     try {
       try (ZipWriter z = new ZipWriter(unsigned)) {
         for (String spec : a.all("--entry")) {
           int eq = spec.indexOf('=');
-          z.add(spec.substring(0, eq), Files.readAllBytes(Paths.get(spec.substring(eq + 1))), level, 4);
+          z.add(spec.substring(0, eq), Files.readAllBytes(Paths.get(spec.substring(eq + 1))), storeAll ? STORE : level, 4);
         }
         for (String spec : a.all("--stored-entry")) {
           int eq = spec.indexOf('=');
@@ -675,8 +672,14 @@ final class Apk {
             // stored library at a page boundary like any other.
             boolean lib = e.name.startsWith("lib/") && e.name.endsWith(".so");
             if (lib && (jniExcludes.matches(e.name) || (!abis.isEmpty() && !abis.contains(e.name.split("/")[1])))) continue;
-            if (lib) checkElf(e.name, in.content(e));
-            z.copy(in, e, e.name, lib && e.method == 0 ? pageAlign : 4);
+            if (lib) {
+              checkElf(e.name, in.content(e));
+              z.copy(in, e, e.name, e.method == 0 ? pageAlign : 4);
+            } else if (e.method != 0 && (storeAll || NoCompress.stored(e.name, noCompress))) {
+              z.add(e.name, in.content(e), STORE, 4);
+            } else {
+              z.copy(in, e, e.name, 4);
+            }
           }
         }
         for (String ap : a.all("--resources")) {
@@ -686,7 +689,7 @@ final class Apk {
             if (!e.name.endsWith("/") && !z.has(e.name)) z.copy(in, e, e.name, 4);
           }
         }
-        writeJavaResources(z, open, a.all("--java-res"), excludes, pickFirsts, merges, level, "");
+        writeJavaResources(z, open, a.all("--java-res"), excludes, pickFirsts, merges, storeAll ? STORE : level, "");
       }
     } finally {
       for (ZipArchive.ZipIn in : open) in.close();
