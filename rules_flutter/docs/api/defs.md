@@ -41,6 +41,9 @@ internally. They are exported for advanced use cases like custom pipelines.
     native code (ELF .so or Mach-O dylib).
 - `flutter_pub_packages`: Every package of a pub lock, for an app's
     `pub_packages`. A Flutter hub declares one as `@<hub>//packages`.
+- `flutter_symbols_archive`: Packages `.symbols` and `.obfuscation_map.json`
+    files of one release into a reproducible zip with `manifest.json`
+    recording each file's ELF `.note.gnu.build-id` or Mach-O `LC_UUID`.
 - `flutter_apple_plist_values`: Substitutes `$(VAR)` / `${VAR}` placeholders in
     an Apple `Info.plist` or `.entitlements` file for standalone `rules_apple`
     targets (such as app extensions).
@@ -67,6 +70,7 @@ artifacts:
 - [`flutter_plugin`](#flutter_plugin)
 - [`flutter_prebuilt_test`](#flutter_prebuilt_test)
 - [`flutter_pub_packages`](#flutter_pub_packages)
+- [`flutter_symbols_archive`](#flutter_symbols_archive)
 - [`flutter_test_assets`](#flutter_test_assets)
 - [`flutter_application`](#flutter_application)
 - [`flutter_integration_test`](#flutter_integration_test)
@@ -312,6 +316,30 @@ Packages of a pub lock, for an app's `pub_packages`. A Flutter hub declares two:
 | `left_out` | `STRING_LIST` | No | `[]` | The packages of the lock `deps` leave out (those only dev dependencies reach). |
 | `package_graph` | `LABEL` | No | `None` | The lock's package graph (`@<hub>//:package_graph.json`), which the asset tool completes with the project's own package and the packages the lock does not plan. |
 | `path_packages` | `STRING_DICT` | No | `{}` | Workspace-relative source directory of each `source: path` package in the hub's lock. |
+
+## `flutter_symbols_archive`
+
+*Rule*
+
+```starlark
+load("@rules_flutter//flutter:defs.bzl", "flutter_symbols_archive")
+```
+
+Packages `.symbols` files and `.obfuscation_map.json` maps of one release into a reproducible `<name>.zip` containing `<os>-<arch>/app.<os>-<arch>.symbols`, `<os>-<arch>/obfuscation_map.json`, and `manifest.json` (with `app`, `version`, `build_number`, and each file's `os`, `arch`, `build_id`, and `sha256`).
+
+Build IDs are read directly from ELF `.note.gnu.build-id` or Mach-O `LC_UUID` headers on any host. Passing two different files for the same `<os>-<arch>` fails naming both targets; byte-identical duplicates are deduplicated.
+
+### Attributes
+
+| Attribute | Type | Mandatory | Default | Description |
+| --- | --- | --- | --- | --- |
+| `name` | `NAME` | Yes | — | A unique name for this target. |
+| `symbols` | `LABEL_LIST` | Yes | — | Symbol targets (`<name>_symbols` of Android, iOS, macOS, Linux, or Windows apps) or `.symbols` and `.obfuscation_map.json` files to archive. |
+| `app` | `STRING` | No | `""` | Application name recorded once as `app` in `manifest.json`. Defaults to the name from `application` when set, else `""`. |
+| `application` | `LABEL` | No | `None` | Optional `flutter_application` or platform bundle target providing default `app`, `version`, and `build_number` metadata (including `version_file`). |
+| `build_number` | `STRING` | No | `""` | Build number recorded once as `build_number` in `manifest.json`. Overrides `version_file` and `application`; overridden by `--@rules_flutter//flutter:build_number`. |
+| `version` | `STRING` | No | `""` | Version string recorded once as `version` in `manifest.json`. Overrides `version_file` and `application`; overridden by `--@rules_flutter//flutter:build_name`. |
+| `version_file` | `LABEL` | No | `None` | Optional JSON file (`{"build_name": ..., "build_number": ...}`, such as a `flutter_application` target's `version` output group) supplying `version` and `build_number` when not set by attributes or flags. |
 
 ## `flutter_test_assets`
 

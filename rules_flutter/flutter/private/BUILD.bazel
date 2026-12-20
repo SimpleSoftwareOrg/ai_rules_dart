@@ -8,6 +8,7 @@ exports_files(
     [
         "BUILD.bazel",
         "flutter_bundle_info.bzl",
+        "flutter_symbols_archive.bzl",
         "swiftpm_swift_header.bzl",
     ],
     visibility = ["//flutter/tests:__pkg__"],
@@ -358,6 +359,17 @@ bzl_library(
         ":common",
         "//flutter:providers",
         "@rules_apple//apple",
+    ],
+)
+
+bzl_library(
+    name = "flutter_symbols_archive",
+    srcs = ["flutter_symbols_archive.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":flutter_bundle",
+        "//flutter:providers",
+        "@bazel_skylib//rules:common_settings",
     ],
 )
 

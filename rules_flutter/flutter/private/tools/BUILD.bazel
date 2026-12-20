@@ -58,6 +58,7 @@ exports_files(
         "bazel_test_protocol.dart",
         "extract_library_tags.dart",
         "ios_store_check.dart",
+        "symbols_archive.dart",
         "test_support.dart",
         "lib/macho_reader.dart",
         "lib/kernel_seed.dart",
@@ -405,6 +406,22 @@ dart_binary(
 )
 
 dart_binary(
+    name = "symbols_archive",
+    srcs = [
+        "crc32.dart",
+        "macho_constants.dart",
+        "macho_fat.dart",
+        "sha256.dart",
+        "zip_writer.dart",
+    ],
+    compile_mode = "exe",
+    main = "symbols_archive.dart",
+    modular_kernel = False,
+    target_compatible_with = HOST_COMPATIBLE,
+    visibility = ["//flutter:__subpackages__"],
+)
+
+dart_binary(
     name = "merge_plists",
     srcs = ["plist_parse.dart"],
     compile_mode = "exe",
@@ -534,6 +551,7 @@ _UNIT_TESTS = {
         "ios_store_check.dart",
         ["@rules_dart//dart/runfiles"],
     ),
+    "symbols_archive_test": ("symbols_archive.dart", []),
     "bazel_test_protocol_test": (
         "bazel_test_protocol.dart",
         ["@tool_deps//:boolean_selector"],
@@ -661,6 +679,14 @@ _TOOL_SRCS = {
     "ios_store_check.dart": [
         "crc32.dart",
         "plist_parse.dart",
+        "sha256.dart",
+        "zip_reader.dart",
+        "zip_writer.dart",
+    ],
+    "symbols_archive.dart": [
+        "crc32.dart",
+        "macho_constants.dart",
+        "macho_fat.dart",
         "sha256.dart",
         "zip_reader.dart",
         "zip_writer.dart",
