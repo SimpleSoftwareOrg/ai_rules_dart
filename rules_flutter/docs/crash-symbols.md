@@ -2,13 +2,13 @@
 
 Which Bazel symbol and mapping outputs map to Firebase Crashlytics and Sentry, how to upload them safely after `bazel build`, and what changes when `obfuscate` is off.
 
-> **Validation status.** File names, output groups, and Android `<name>_crashlytics_upload` commands below were verified against `flutter/private/apple_symbols.bzl`, `flutter/private/flutter_aot_compile.bzl`, `flutter/private/flutter_ios_application.bzl`, `flutter/private/flutter_web_application.bzl`, and `flutter/private/android_model/tools/CrashlyticsUpload.java` (`e2e/android_crashlytics` tests `<name>_crashlytics_upload -- --dry-run` without `firebase` on `PATH`, and execution against a fake `firebase` script via `FIREBASE_CLI`). Live uploads to Firebase Crashlytics and Sentry (`dart run sentry_dart_plugin` / `upload-symbols`) against real or mock servers have **not yet been executed** here and remain tracked on [`#538`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/538), [`#535`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/535) (Linux/Windows `<name>_symbols`), [`#536`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/536) (iOS upload run target), and [`#537`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/537) (combined release symbol zip).
+> **Validation status.** File names, output groups, and Android `<name>_crashlytics_upload` commands below were verified against `flutter/private/apple_symbols.bzl`, `flutter/private/desktop_symbols.bzl`, `flutter/private/flutter_aot_compile.bzl`, `flutter/private/flutter_ios_application.bzl`, `flutter/private/flutter_web_application.bzl`, and `flutter/private/android_model/tools/CrashlyticsUpload.java` (`e2e/android_crashlytics` tests `<name>_crashlytics_upload -- --dry-run` without `firebase` on `PATH`, and execution against a fake `firebase` script via `FIREBASE_CLI`). Live uploads to Firebase Crashlytics and Sentry (`dart run sentry_dart_plugin` / `upload-symbols`) against real or mock servers have **not yet been executed** here and remain tracked on [`#538`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/538), [`#536`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/536) (iOS upload run target), and [`#537`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/537) (combined release symbol zip).
 
 ## Symbol files
 
 | File | Made by | Firebase Crashlytics | Sentry |
 | --- | --- | --- | --- |
-| `<application>.<platform>-<arch>.symbols` (for example `<application>.android-arm64.symbols`, `ios-arm64`, `darwin-arm64`) | `split_debug_info = True` on `flutter_application` (`debug_info` output group; collected by `<name>_symbols` on Android, iOS, and macOS; Linux/Windows tracked in [`#535`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/535)) | `firebase crashlytics:symbols:upload --app=<APP_ID> <folder>` (automated for Android via `bazel run //:<name>_crashlytics_upload`; iOS tracked in [`#536`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/536)) | `dart run sentry_dart_plugin --sentry-define=symbols_path=<dir>` (copy all `.symbols` files into `<dir>`) |
+| `<application>.<platform>-<arch>.symbols` (for example `<application>.android-arm64.symbols`, `ios-arm64`, `darwin-arm64`, `linux-x64`, `windows-x64`) | `split_debug_info = True` on `flutter_application` (`debug_info` output group; collected by `<name>_symbols` on Android, iOS, macOS, Linux, and Windows) | `firebase crashlytics:symbols:upload --app=<APP_ID> <folder>` (automated for Android via `bazel run //:<name>_crashlytics_upload`; iOS tracked in [`#536`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/536)) | `dart run sentry_dart_plugin --sentry-define=symbols_path=<dir>` (copy all `.symbols` files into `<dir>`) |
 | `<application>.<platform>-<arch>.obfuscation_map.json` | `obfuscate = True` on `flutter_application` (`obfuscation_map` output group; also in `<name>_symbols`) | Not used (Crashlytics uses the `.symbols` DWARF file to deobfuscate Dart stacks) | `dart run sentry_dart_plugin --sentry-define=dart_symbol_map_path=<file>` |
 | `mapping.txt` | Android R8 minification (`<name>_mapping` on `flutter_android_app`) | `firebase crashlytics:mappingfile:upload --app=<APP_ID> --resource-file=<values.xml> <mapping.txt>` (automated via `bazel run //:<name>_crashlytics_upload`) | `sentry-cli upload-proguard <mapping.txt>` |
 | `.so.sym` / `.so.dbg` in AAB (`BUNDLE-METADATA/com.android.tools.build.debugsymbols/<abi>/`) | `flutter_android_app(..., variant = "release")` when AGP `ndk { debugSymbolLevel }` emits native symbol tables | Consumed by Google Play when you upload the `.aab` (or upload unstripped native `.so` debug files via `firebase crashlytics:symbols:upload`) | `sentry-cli debug-files upload <unstripped_native_dir>` |
@@ -47,6 +47,10 @@ bazel build -c opt --ios_multi_cpus=arm64 --apple_generate_dsym \
   --output_groups=+dsyms //:my_app_ios_release
 bazel build -c opt --ios_multi_cpus=arm64 \
   --output_groups=debug_info,obfuscation_map //:my_app_ios_release_symbols
+
+# Linux and Windows (manual target; default outputs include both .symbols and .obfuscation_map.json)
+bazel build -c opt //:my_app_linux_symbols
+bazel build -c opt //:my_app_windows_symbols
 ```
 
 ## Firebase Crashlytics
