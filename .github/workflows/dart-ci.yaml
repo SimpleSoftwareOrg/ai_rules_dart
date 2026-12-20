@@ -2975,7 +2975,11 @@ jobs:
             --instrumentation_filter='^//dart[/:]' \
             --instrument_test_targets=false \
             //dart/runfiles/...
-          cmp -s "$RUNNER_TEMP/ruleset_coverage_report.dat" bazel-out/_coverage/_coverage_report.dat
+          if ! cmp -s "$RUNNER_TEMP/ruleset_coverage_report.dat" bazel-out/_coverage/_coverage_report.dat; then
+            echo "ERROR: hermetic sandbox LCOV report differs from normal sandbox report"
+            diff -u "$RUNNER_TEMP/ruleset_coverage_report.dat" bazel-out/_coverage/_coverage_report.dat || true
+            exit 1
+          fi
           bazel --max_idle_secs=60 shutdown
       - name: coverage / e2e/coverage - ruleset report check
         if: ${{ !cancelled() }}
