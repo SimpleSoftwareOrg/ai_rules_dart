@@ -93,7 +93,7 @@ bazel test //...
 | Android | [Android](#android), [`docs/android-model.md`](docs/android-model.md) |
 | iOS | [iOS](#ios), [`docs/migrate-ios.md`](docs/migrate-ios.md), [`docs/apple-model.md`](docs/apple-model.md), [`docs/ios-pods-from-model.md`](docs/ios-pods-from-model.md), [`docs/swiftpm-user-guide.md`](docs/swiftpm-user-guide.md), [`docs/ios-release.md`](docs/ios-release.md), [`docs/ios-signing-ci.md`](docs/ios-signing-ci.md) |
 | Web | [Web](#web) |
-| Desktop | [macOS](#macos) ([`docs/macos-release.md`](docs/macos-release.md)), [Linux](#linux), [Windows](#windows) ([`docs/desktop-packaging.md`](docs/desktop-packaging.md)) |
+| Desktop | [macOS](#macos) ([`docs/macos-release.md`](docs/macos-release.md)), [Linux](#linux) ([`docs/desktop-packaging.md`](docs/desktop-packaging.md#linux)), [Windows](#windows) ([`docs/desktop-packaging.md`](docs/desktop-packaging.md#windows)) |
 | Migration guide | [Migration guide](docs/migrating.md), [Side-by-side file ownership](docs/side-by-side.md) |
 | Coming from `flutter` CLI | [Command mapping and coding-agent notes](docs/cli-parity.md) |
 | Troubleshooting | [Common error messages and fixes](docs/troubleshooting.md) |
@@ -1748,7 +1748,7 @@ bazel run //:my_app_linux -- --some-app-argument
 
 The rule's `args` attribute works automatically. For hot reload, use `flutter_dev` (see [The dev loop](#the-dev-loop)). `bazel run` on another OS prints a clear error instead of starting the binary.
 
-**Cross-compiling from macOS** works in debug mode only, because Flutter publishes no cross-compiling `gen_snapshot` for desktop targets. See [Cross-compiling](#cross-compiling).
+**Cross-compiling from macOS** works in debug mode only, because Flutter publishes no cross-compiling `gen_snapshot` for desktop targets. See [Cross-compiling](#cross-compiling). For creating Linux packages (`.deb`, `.rpm`, AppImage, Snap, and Flatpak), see [Desktop packaging: Linux](docs/desktop-packaging.md#linux).
 
 ```sh
 bazel build //:my_app_linux -c dbg --platforms=@rules_flutter//flutter/platforms:linux_x64
