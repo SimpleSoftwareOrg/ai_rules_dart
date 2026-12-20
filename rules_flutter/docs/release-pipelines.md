@@ -12,7 +12,7 @@ End-to-end delivery from `bazel build` and Bazel signing targets to Google Play,
 | fastlane `upload_to_testflight` (`pilot`) | `bazel-bin/my_app_ios_release.ipa` | `bazel build -c opt --ios_multi_cpus=arm64 --apple_generate_dsym //:my_app_ios_release` |
 | `xcrun altool` / Transporter / Xcode Organizer | `bazel-bin/my_app_ios_release.ipa` or `bazel-bin/my_app_ios_release.xcarchive` | `bazel build -c opt --ios_multi_cpus=arm64 --apple_generate_dsym //:my_app_ios_release` or `//:my_app_archive` |
 | Firebase App Distribution (`firebase appdistribution:distribute`) | `build/app/outputs/flutter-apk/app-release.apk`, `build/app/outputs/bundle/release/app-release.aab`, or `bazel-bin/my_app_ios_release.ipa` | `bazel run //:app_release_sign`, `bazel run //:app_release_bundle_sign`, or `bazel build -c opt --ios_multi_cpus=arm64 //:my_app_ios_release` |
-| Firebase Crashlytics | R8 `mapping.txt` and `<application>.android-<arch>.symbols` (Android); `.symbols` and `.xcarchive/dSYMs` (iOS) | `bazel run //:app_release_crashlytics_upload` (Android); `//:my_app_ios_release_symbols` + `//:my_app_archive` (iOS) |
+| Firebase Crashlytics | R8 `mapping.txt` and `<application>.android-<arch>.symbols` (Android); `.symbols` and `.xcarchive/dSYMs` (iOS) | `bazel run //:app_release_crashlytics_upload` (Android release with Crashlytics enabled in the pin); `bazel build -c opt --ios_multi_cpus=arm64 --apple_generate_dsym //:my_app_ios_release_symbols //:my_app_archive` (iOS; `split_debug_info = True` for `.symbols`) |
 | GitHub `actions/attest-build-provenance` | Signed `build/app/outputs/bundle/release/app-release.aab` or `bazel-bin/my_app_ios_release.ipa` | `bazel run //:app_release_bundle_sign` or `bazel build -c opt --ios_multi_cpus=arm64 --apple_generate_dsym //:my_app_ios_release` |
 
 Once [`#551`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/551) lands, a `dist` target will also copy release artifacts into one stable output directory.
@@ -145,12 +145,15 @@ jobs:
           disk-cache: true
 
       - name: Build mapping and unsigned release AAB
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
         run: |
-          bazel build --@rules_flutter//flutter:build_number=${{ github.run_number }} \
+          bazel build --@rules_flutter//flutter:build_number="$BUILD_NUMBER" \
             //:app_release_mapping //:app_release_bundle
 
       - name: Sign release AAB outside Bazel
         env:
+          BUILD_NUMBER: ${{ github.run_number }}
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -160,7 +163,8 @@ jobs:
           KEYSTORE_PATH="$RUNNER_TEMP/upload.jks"
           printf '%s' "$KEYSTORE_B64" | base64 --decode > "$KEYSTORE_PATH"
           ANDROID_KEYSTORE_FILE="$KEYSTORE_PATH" \
-            bazel run //:app_release_bundle_sign
+            bazel run --@rules_flutter//flutter:build_number="$BUILD_NUMBER" \
+              //:app_release_bundle_sign
 
       - name: Remove temporary keystore
         if: always()
@@ -180,7 +184,7 @@ jobs:
 
       - name: Upload to Google Play internal track
         env:
-          GOOGLE_PLAY_JSON_KEY_PATH: ${{ env.RUNNER_TEMP }}/play-key.json
+          GOOGLE_PLAY_JSON_KEY_PATH: ${{ runner.temp }}/play-key.json
           PLAY_KEY_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
         run: |
           set -euo pipefail
@@ -193,7 +197,7 @@ jobs:
 
 _Status: **not tested**._
 
-Install Bazelisk in a pre-build script (macOS M-series instances include Xcode and fastlane), cache `~/.cache/bazel` (repository/disk cache), decode secrets from Codemagic environment groups into `$CM_BUILD_DIR` (cleaned up in a `trap EXIT` block), run `bazel build` and `bazel run //:app_release_bundle_sign`, and hand the output paths (`build/app/outputs/bundle/release/app-release.aab` or `bazel-bin/my_app_ios_release.ipa`) to Codemagic's `publishing:` step or `fastlane`.
+Install Bazelisk in a pre-build script (macOS M-series instances include Xcode and fastlane), configure and cache your Bazel repository/disk cache (for example `~/.cache/bazel-disk-cache` via `--disk_cache`; on Linux Bazel's default cache is under `~/.cache/bazel`), decode secrets from Codemagic environment groups into `$CM_BUILD_DIR` (cleaned up in a `trap EXIT` block), run `bazel build` and `bazel run //:app_release_bundle_sign`, and hand the output paths (`build/app/outputs/bundle/release/app-release.aab` or `bazel-bin/my_app_ios_release.ipa`) to Codemagic's `publishing:` step or `fastlane`.
 
 ### Bitrise
 
