@@ -1,0 +1,16 @@
+{
+  "@@locale": "en",
+  "appTitle": "Flutter Example",
+  "@appTitle": {
+    "description": "Application title shown in the app bar"
+  },
+  "counterLabel": "Count: {count}",
+  "@counterLabel": {
+    "description": "Label showing the current tap count",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  }
+}

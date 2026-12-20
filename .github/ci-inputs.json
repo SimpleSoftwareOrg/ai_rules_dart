@@ -13,6 +13,10 @@
     ["rules_dart/README.md", "dart:snippets"],
     ["rules_flutter/docs/migrating.md", "flutter:snippets"],
     ["rules_flutter/docs/side-by-side.md", "flutter:snippets"],
+    ["examples/dart_server/*.md", "text"],
+    ["examples/flutter_app/*.md", "text"],
+    ["examples/dart_server/**", "examples:dart"],
+    ["examples/flutter_app/**", "examples:flutter"],
     ["**/.pre-commit-config.yaml", "hooks"],
     [".pre-commit-config.yaml", "hooks"],
     ["rules_*/.typos.toml", "hooks"],
@@ -180,7 +184,8 @@
       "mod-tidy": {"job": "mod-tidy", "reads": ["dart:gazelle", "dart:tests"]},
       "ban-list-lint": {"job": "ban-list-lint", "only": "never", "reads": ["*"]},
       "ops tests (ops/ci-runner)": {"job": "ops-tests", "reads": ["ci", "ops", "other ci"]},
-      "snippet tests (README quickstart)": {"job": "snippet-tests", "reads": ["dart:snippets", "snippets"]}
+      "snippet tests (README quickstart)": {"job": "snippet-tests", "reads": ["dart:snippets", "snippets"]},
+      "example (dart_server)": {"job": "examples", "reads": ["examples:dart"]}
     },
     "flutter-ci.yaml": {
       "Unit tests (part 1)": {"job": "unit-tests", "only": "main", "reads": ["flutter:apple", "flutter:e2e/digest_mismatch", "flutter:e2e/integration_ios", "flutter:e2e/min_versions", "flutter:e2e/pub_flutter_shape_red", "flutter:tests", "flutter:tools"]},
@@ -225,7 +230,8 @@
       "E2E (other_line, windows-latest)": {"only": "main", "job": "e2e-windows", "reads": ["flutter:apple", "flutter:e2e/other_line", "flutter:tools"]},
       "E2E (oldest_line, windows-latest)": {"only": "main", "job": "e2e-windows", "reads": ["flutter:apple", "flutter:e2e/oldest_line"]},
       "Quick checks (lockfile tidy, repo contents cache, Dart tool tests, reproducibility)": {"job": "quick", "reads": ["dart:tools", "flutter:apple", "flutter:e2e/repro_canary", "flutter:e2e/smoke", "flutter:e2e/web_example", "flutter:tests", "flutter:tools"]},
-      "Snippet tests (README and migration guide)": {"job": "snippet-tests", "reads": ["flutter:apple", "flutter:snippets", "snippets"]}
+      "Snippet tests (README and migration guide)": {"job": "snippet-tests", "reads": ["flutter:apple", "flutter:snippets", "snippets"]},
+      "example (flutter_app)": {"job": "examples", "reads": ["flutter:apple", "examples:flutter"]}
     }
   }
 }

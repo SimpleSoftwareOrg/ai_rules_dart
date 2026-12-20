@@ -3060,7 +3060,9 @@ command and shows how to set it up for an agent.
 
 ## Examples
 
-The `e2e/` directory holds working workspaces, each with its own tests:
+Copy [`examples/flutter_app`](../examples/flutter_app/) as a standalone starting workspace pinned to released `rules_flutter` and `rules_dart` archives (Android, iOS, and web targets, Dart plugin, bundled assets, `l10n.yaml` localization, unit tests, and widget tests).
+
+The `e2e/` directory holds focused test workspaces, each with its own tests:
 
 | Directory | What it shows |
 |---|---|

@@ -42,6 +42,8 @@ expect "dart: release tooling stays relevant (dart-ci tests the tools folder, //
 expect "dart: another tools script stays relevant" dart 1 "relevant rules_dart/tools/other.sh" "rules_dart/tools/other.sh"
 expect "dart: an e2e README stays relevant" dart 1 "relevant rules_dart/e2e/closed_outlines/README.md" "rules_dart/e2e/closed_outlines/README.md"
 expect "dart: rules_dart LICENSE is not inert" dart 1 "relevant rules_dart/LICENSE" "rules_dart/LICENSE"
+expect "dart: dart_server example" dart 1 "relevant examples/dart_server/BUILD.bazel" "examples/dart_server/BUILD.bazel"
+expect "dart: flutter_app example is inert" dart 0 inert "examples/flutter_app/BUILD.bazel"
 expect "dart: its own workflow" dart 1 "relevant .github/workflows/dart-ci.yaml" ".github/workflows/dart-ci.yaml"
 expect "dart: the classifier itself" dart 1 "relevant .github/ci_scope.sh" ".github/ci_scope.sh"
 expect "dart: the classifier test" dart 1 "relevant .github/ci_scope_test.sh" ".github/ci_scope_test.sh"
@@ -70,6 +72,8 @@ expect "flutter: e2e_runner is read" flutter 1 "relevant rules_dart/tools/e2e_ru
 expect "flutter: repo_contents_cache is read" flutter 1 "relevant rules_dart/tools/repo_contents_cache/a" "rules_dart/tools/repo_contents_cache/a"
 expect "flutter: rules_flutter source" flutter 1 "relevant rules_flutter/flutter/defs.bzl" "rules_flutter/flutter/defs.bzl"
 expect "flutter: rules_flutter e2e" flutter 1 "relevant rules_flutter/e2e/hello_world/BUILD.bazel" "rules_flutter/e2e/hello_world/BUILD.bazel"
+expect "flutter: flutter_app example" flutter 1 "relevant examples/flutter_app/BUILD.bazel" "examples/flutter_app/BUILD.bazel"
+expect "flutter: dart_server example is inert" flutter 0 inert "examples/dart_server/BUILD.bazel"
 expect "flutter: its own workflow" flutter 1 "relevant .github/workflows/flutter-ci.yaml" ".github/workflows/flutter-ci.yaml"
 expect "flutter: the classifier itself" flutter 1 "relevant .github/ci_scope.sh" $'rules_dart/docs/a.md\n.github/ci_scope.sh'
 expect "flutter: shared CI scripts" flutter 1 "relevant .github/scripts/ci_cache_report.sh" ".github/scripts/ci_cache_report.sh"
