@@ -194,6 +194,7 @@ dart_binary(
     name = "flutter_test_runner",
     srcs = [
         "bazel_test_protocol.dart",
+        "coverage_lcov.dart",
         "dart_test_yaml.dart",
         "flutter_test_coverage.dart",
         "run_home.dart",
@@ -660,10 +661,12 @@ _TOOL_SRCS = {
         "zip_writer.dart",
     ],
     "flutter_test_coverage.dart": [
+        "coverage_lcov.dart",
         "test_support.dart",
     ],
     "flutter_test_runner.dart": [
         "bazel_test_protocol.dart",
+        "coverage_lcov.dart",
         "dart_test_yaml.dart",
         "flutter_test_coverage.dart",
         "run_home.dart",

@@ -50,6 +50,24 @@ commands:
     expect:
       exit_code: 0
       output_contains: OK
+  - name: collect branch coverage fixture without branch flag
+    run: bazel coverage //branch_coverage:branch_coverage_test --combined_report=lcov --instrument_test_targets=false --nocache_test_results --test_output=errors
+    expect:
+      exit_code: 0
+  - name: check branch coverage fixture function records without branch flag
+    run: bazel run //branch_coverage:check_branch_coverage -- --mode=no-branches
+    expect:
+      exit_code: 0
+      output_contains: OK
+  - name: collect branch coverage fixture with branch flag
+    run: bazel coverage //branch_coverage:branch_coverage_test --combined_report=lcov --@rules_flutter//flutter:branch_coverage --instrument_test_targets=false --nocache_test_results --test_output=errors
+    expect:
+      exit_code: 0
+  - name: check branch coverage fixture function and branch records
+    run: bazel run //branch_coverage:check_branch_coverage -- --mode=branches
+    expect:
+      exit_code: 0
+      output_contains: OK
   - name: unbalanced coverage:ignore-start fails coverage collection
     run: bazel coverage //coverage_ignore:coverage_unbalanced_test --instrument_test_targets=true --nocache_test_results --test_output=errors
     expect:

@@ -8,7 +8,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'coverage_lcov.dart';
 import 'test_support.dart';
+
+export 'coverage_lcov.dart'
+    show ExecPaths, LcovFile, execPath, formatLcov, parseManifest;
 
 /// Early VM-service WebSocket connection warmed up with one `getVM` request
 /// while the test suite loads.
@@ -146,7 +150,7 @@ final class _OpenFailure extends _OpenOutcome {
 /// Per-isolate failures must not be swallowed. A bare catch cannot tell an
 /// exited isolate from anything else, so it equally hides every RPC error and
 /// every `TypeError` thrown by
-/// [_formatLcov] casting a malformed report. And the scenario it named does
+/// [_collectReportFiles] casting a malformed report. And the scenario it named does
 /// not arise here: collection runs before the suite is told to close, so the
 /// isolates `getVM` just listed are alive by construction — measured at one
 /// isolate, collected without error, on the `hello_coverage_test` path that is
@@ -167,6 +171,9 @@ final class _OpenFailure extends _OpenOutcome {
 /// `getVM` (surfacing any captured error), then issues a fresh `getVM` so the
 /// isolate list reflects the finished suite, and closes [connection] on exit.
 ///
+/// When [branchCoverage] is true, the VM records branch coverage too and the
+/// report carries `BRDA`, `BRF` and `BRH` records.
+///
 /// When [uriMap] is provided, script URIs are resolved to workspace-relative or
 /// `bazel-out/...` exec paths, unmapped scripts (such as the Flutter framework
 /// and bootstrap) are dropped, and [manifest] (when non-null) keeps only the
@@ -179,6 +186,7 @@ Future<String> collectCoverage(
   SourceFileResolver? resolveSource,
   Map<String, String>? uriMap,
   Set<String>? manifest,
+  bool branchCoverage = false,
 }) async => (await collectCoverageResult(
   httpUri,
   libraries,
@@ -187,6 +195,7 @@ Future<String> collectCoverage(
   resolveSource: resolveSource,
   uriMap: uriMap,
   manifest: manifest,
+  branchCoverage: branchCoverage,
 )).lcov;
 
 /// A 1-based inclusive range of line numbers excluded by `// coverage:ignore-*`.
@@ -211,6 +220,7 @@ Future<CoverageResult> collectCoverageResult(
   SourceFileResolver? resolveSource,
   Map<String, String>? uriMap,
   Set<String>? manifest,
+  bool branchCoverage = false,
 }) async {
   if (uriMap != null && hasEmptyCoverageScope(uriMap, manifest)) {
     await connection?.close();
@@ -226,6 +236,7 @@ Future<CoverageResult> collectCoverageResult(
         resolveSource: resolveSource,
         uriMap: uriMap,
         manifest: manifest,
+        branchCoverage: branchCoverage,
       );
     } finally {
       await connection.close();
@@ -241,6 +252,7 @@ Future<CoverageResult> collectCoverageResult(
       resolveSource: resolveSource,
       uriMap: uriMap,
       manifest: manifest,
+      branchCoverage: branchCoverage,
     );
   } finally {
     rpc.abort();
@@ -256,58 +268,501 @@ Future<CoverageResult> _collectWithRpc(
   required SourceFileResolver? resolveSource,
   Map<String, String>? uriMap,
   Set<String>? manifest,
+  bool branchCoverage = false,
 }) async {
   if (uriMap != null && hasEmptyCoverageScope(uriMap, manifest)) {
     return (lcov: '', hadRecords: true);
   }
+  final ExecPaths? paths = uriMap == null ? null : ExecPaths(uriMap);
+  bool isCollectible(String uri) =>
+      _isCollectibleUri(uri, paths: paths, manifest: manifest);
   final Map<String, dynamic> vm = await rpc.call('getVM');
   final List<dynamic> isolates = (vm['isolates'] as List?) ?? const [];
   final ignoredCache = <String, List<IgnoredLineRange>?>{};
-  if (uriMap != null) {
-    final paths = ExecPaths(uriMap);
-    final byPath = <String, Map<int, int>>{};
-    final urisByPath = <String, Set<String>>{};
-    for (final iso in isolates) {
-      final id = (iso as Map)['id'] as String;
-      final Map<String, dynamic> report = await rpc.call('getSourceReport', {
-        'isolateId': id,
-        'reports': const ['Coverage'],
-        'forceCompile': true,
-        'reportLines': true,
-        if (libraries.isNotEmpty) 'libraryFilters': libraries,
-      });
-      _accumulateMappedReport(report, paths, manifest, byPath, urisByPath);
-    }
-    return _renderMappedReports(
-      byPath,
-      urisByPath,
-      checkIgnoredLines: checkIgnoredLines,
-      resolveSource: resolveSource,
-      ignoredLinesCache: ignoredCache,
-    );
-  }
-  final lines = <String>[];
-  var hadRecords = false;
+  final allFiles = <String, LcovFile>{};
   for (final iso in isolates) {
     final id = (iso as Map)['id'] as String;
     final Map<String, dynamic> report = await rpc.call('getSourceReport', {
       'isolateId': id,
-      'reports': const ['Coverage'],
+      'reports': ['Coverage', if (branchCoverage) 'BranchCoverage'],
       'forceCompile': true,
       'reportLines': true,
       if (libraries.isNotEmpty) 'libraryFilters': libraries,
     });
-    if (_formatLcov(
+    final Map<String, LcovFile> files = _collectReportFiles(
       report,
-      lines,
-      checkIgnoredLines: checkIgnoredLines,
-      resolveSource: resolveSource,
-      ignoredLinesCache: ignoredCache,
-    )) {
-      hadRecords = true;
+      functionCoverage: true,
+      readBranchCoverage: branchCoverage,
+      initializeBranchCoverage: branchCoverage,
+    );
+    await _addFunctionsForReport(
+      rpc,
+      id,
+      report,
+      files,
+      isCollectible: isCollectible,
+    );
+    _mergeFiles(allFiles, files);
+  }
+  final ({Map<String, LcovFile> files, Map<String, Set<String>> urisByPath})
+  resolved = _resolveAndMergeFiles(
+    allFiles,
+    uriMap: uriMap,
+    manifest: manifest,
+  );
+  return _renderCoverageFiles(
+    resolved.files,
+    resolved.urisByPath,
+    checkIgnoredLines: checkIgnoredLines,
+    resolveSource: resolveSource,
+    ignoredLinesCache: ignoredCache,
+  );
+}
+
+bool _isCollectibleUri(
+  String uri, {
+  required ExecPaths? paths,
+  required Set<String>? manifest,
+}) {
+  if (uri.isEmpty) return false;
+  final Uri? parsed = Uri.tryParse(uri);
+  if (parsed == null ||
+      parsed.scheme == 'evaluate' ||
+      parsed.scheme == 'dart') {
+    return false;
+  }
+  if (paths == null) return true;
+  final String? resolved = paths.resolve(uri);
+  if (resolved == null) return false;
+  return manifest == null || manifest.contains(resolved);
+}
+
+Map<String, LcovFile> _collectReportFiles(
+  Map<String, dynamic> report, {
+  required bool functionCoverage,
+  required bool readBranchCoverage,
+  required bool initializeBranchCoverage,
+}) {
+  final List<dynamic> scripts = (report['scripts'] as List?) ?? const [];
+  final List<dynamic> ranges = (report['ranges'] as List?) ?? const [];
+  final scriptUris = <int, String>{};
+  for (var i = 0; i < scripts.length; i++) {
+    final Map<String, dynamic> s = (scripts[i] as Map).cast<String, dynamic>();
+    scriptUris[i] = s['uri'] as String;
+  }
+  final files = <String, LcovFile>{};
+  for (final range in ranges) {
+    final Map<String, dynamic> r = (range as Map).cast<String, dynamic>();
+    final scriptIndex = r['scriptIndex'] as int?;
+    if (scriptIndex == null) continue;
+    final String? uri = scriptUris[scriptIndex];
+    if (uri == null || uri.startsWith('dart:')) continue;
+    final Map<String, dynamic>? coverage = (r['coverage'] as Map?)
+        ?.cast<String, dynamic>();
+    if (coverage == null) continue;
+    final LcovFile file = files.putIfAbsent(
+      uri,
+      () => LcovFile(
+        funcNames: functionCoverage ? <int, String>{} : null,
+        funcHits: functionCoverage ? <int, int>{} : null,
+        branchHits: initializeBranchCoverage ? <int, int>{} : null,
+      ),
+    );
+    for (final int line
+        in (coverage['hits'] as List?)?.cast<int>() ?? const <int>[]) {
+      if (line <= 0) continue;
+      file.lineHits[line] = (file.lineHits[line] ?? 0) + 1;
+    }
+    for (final int line
+        in (coverage['misses'] as List?)?.cast<int>() ?? const <int>[]) {
+      if (line <= 0) continue;
+      file.lineHits.putIfAbsent(line, () => 0);
+    }
+    if (!readBranchCoverage) continue;
+    final Map<String, dynamic>? branches = (r['branchCoverage'] as Map?)
+        ?.cast<String, dynamic>();
+    if (branches == null) continue;
+    final Map<int, int> branchHits = file.branchHits ??= <int, int>{};
+    for (final int line
+        in (branches['hits'] as List?)?.cast<int>() ?? const <int>[]) {
+      if (line <= 0) continue;
+      branchHits[line] = (branchHits[line] ?? 0) + 1;
+    }
+    for (final int line
+        in (branches['misses'] as List?)?.cast<int>() ?? const <int>[]) {
+      if (line <= 0) continue;
+      branchHits.putIfAbsent(line, () => 0);
     }
   }
-  return (lcov: lines.join('\n'), hadRecords: hadRecords);
+  return files;
+}
+
+Future<void> _addFunctionsForReport(
+  _VmServiceRpc rpc,
+  String isolateId,
+  Map<String, dynamic> report,
+  Map<String, LcovFile> files, {
+  required bool Function(String uri) isCollectible,
+}) async {
+  final List<dynamic> scripts = (report['scripts'] as List?) ?? const [];
+  final List<dynamic> ranges = (report['ranges'] as List?) ?? const [];
+  final targetScripts = <String, Map<String, dynamic>>{};
+  for (final range in ranges) {
+    final Map<String, dynamic> r = (range as Map).cast<String, dynamic>();
+    final index = r['scriptIndex'] as int?;
+    if (index == null || index < 0 || index >= scripts.length) continue;
+    final Map<String, dynamic> ref = (scripts[index] as Map)
+        .cast<String, dynamic>();
+    final Object? id = ref['id'];
+    final uri = ref['uri'] as String?;
+    if (id is String && uri != null && isCollectible(uri)) {
+      targetScripts.putIfAbsent(id, () => ref);
+    }
+  }
+  if (targetScripts.isEmpty) return;
+
+  final objectCache = <String, Future<Map<String, dynamic>>>{};
+  Future<Map<String, dynamic>> getObject(String id) => objectCache.putIfAbsent(
+    id,
+    () => rpc.call('getObject', {'isolateId': isolateId, 'objectId': id}),
+  );
+  final scriptsById = <String, Map<String, dynamic>>{};
+  await Future.wait(
+    targetScripts.keys.map((String id) async {
+      final Map<String, dynamic> obj = await getObject(id);
+      if (_isVmType(obj, 'Script')) scriptsById[id] = obj;
+    }),
+  );
+  Future<Map<String, dynamic>?> scriptObject(String id) async {
+    final Map<String, dynamic>? existing = scriptsById[id];
+    if (existing != null) return existing;
+    final Map<String, dynamic> obj = await getObject(id);
+    if (!_isVmType(obj, 'Script')) return null;
+    scriptsById[id] = obj;
+    return obj;
+  }
+
+  final libRefs = <String, Map<String, dynamic>>{};
+  for (final Map<String, dynamic> script in scriptsById.values) {
+    final Object? lib = script['library'];
+    if (lib is! Map) continue;
+    final Map<String, dynamic> ref = lib.cast<String, dynamic>();
+    final Object? id = ref['id'];
+    if (id is String) libRefs.putIfAbsent(id, () => ref);
+  }
+  final librariesById = <String, Map<String, dynamic>>{};
+  await Future.wait(
+    libRefs.keys.map((String id) async {
+      final Map<String, dynamic> obj = await getObject(id);
+      if (_isVmType(obj, 'Library')) librariesById[id] = obj;
+    }),
+  );
+  if (librariesById.isEmpty) return;
+
+  final classesById = <String, Map<String, dynamic>>{};
+  final classNamesById = <String, String>{};
+  Future<void> loadClass(String id) async {
+    final Map<String, dynamic> obj = await getObject(id);
+    if (!_isVmType(obj, 'Class')) return;
+    classesById[id] = obj;
+    final Object? name = obj['name'];
+    if (name is String) classNamesById[id] = name;
+  }
+
+  final classIds = <String>{};
+  for (final Map<String, dynamic> lib in librariesById.values) {
+    final Object? classes = lib['classes'];
+    if (classes is! List) continue;
+    for (final Object? cls in classes) {
+      if (cls is! Map) continue;
+      final Object? id = cls['id'];
+      if (id is String) classIds.add(id);
+    }
+  }
+  await Future.wait(classIds.map(loadClass));
+
+  Future<Map<String, dynamic>?> classObject(String id) async {
+    final Map<String, dynamic>? existing = classesById[id];
+    if (existing != null) return existing;
+    await loadClass(id);
+    return classesById[id];
+  }
+
+  Future<void> processFunction(Map<String, dynamic> ref) async {
+    if (ref['implicit'] == true || ref['abstract'] == true) return;
+    var func = ref;
+    Map<String, dynamic>? location = _asMap(func['location']);
+    if (location == null) {
+      final Object? id = func['id'];
+      if (id is! String) return;
+      final Map<String, dynamic> obj = await getObject(id);
+      if (!_isVmType(obj, 'Function')) return;
+      if (obj['implicit'] == true || obj['abstract'] == true) return;
+      func = obj;
+      location = _asMap(obj['location']);
+    }
+    if (location == null) return;
+    final Map<String, dynamic>? locScript = _asMap(location['script']);
+    if (locScript == null) return;
+    var locUri = locScript['uri'] as String?;
+    final Object? lineValue = location['line'];
+    int? line = lineValue is int ? lineValue : null;
+    final Object? tokenValue = location['tokenPos'];
+    final int? tokenPos = tokenValue is int ? tokenValue : null;
+    if (line == null && (tokenPos == null || tokenPos < 0)) return;
+    if (locUri == null || locUri.isEmpty || line == null) {
+      final Object? scriptId = locScript['id'];
+      if (scriptId is! String) return;
+      final Map<String, dynamic>? script = await scriptObject(scriptId);
+      if (script == null) return;
+      if (locUri == null || locUri.isEmpty) {
+        final Object? uriValue = script['uri'];
+        if (uriValue is String) locUri = uriValue;
+      }
+      if (line == null && tokenPos != null && tokenPos >= 0) {
+        line = _lineFromTokenPos(script, tokenPos);
+      }
+    }
+    if (locUri == null || locUri.isEmpty || line == null) return;
+    if (!isCollectible(locUri)) return;
+    var name = func['name'] as String?;
+    name ??= 'Function:${location['tokenPos']}';
+    final Map<String, dynamic>? owner = _asMap(func['owner']);
+    if (owner != null) {
+      final Object? ownerType = owner['type'];
+      if (ownerType == 'Class' || ownerType == '@Class') {
+        var ownerName = owner['name'] as String?;
+        final Object? ownerIdValue = owner['id'];
+        final String? ownerId = ownerIdValue is String ? ownerIdValue : null;
+        if ((ownerName == null || ownerName.isEmpty) && ownerId != null) {
+          final String? cached = classNamesById[ownerId];
+          if (cached != null) {
+            ownerName = cached;
+          } else {
+            final Map<String, dynamic>? cls = await classObject(ownerId);
+            final Object? clsName = cls?['name'];
+            if (clsName is String) {
+              ownerName = clsName;
+              classNamesById[ownerId] = clsName;
+            }
+          }
+        }
+        if (ownerName != null) name = '$ownerName.$name';
+      }
+    }
+    final LcovFile file = files.putIfAbsent(
+      locUri,
+      () => LcovFile(funcNames: <int, String>{}, funcHits: <int, int>{}),
+    );
+    file.funcNames ??= <int, String>{};
+    file.funcHits ??= <int, int>{};
+    file.funcNames![line] = name;
+  }
+
+  final processedLibs = <String>{};
+  final tasks = <Future<void>>[];
+  void schedule(List<dynamic>? functions) {
+    if (functions == null) return;
+    for (final Object? func in functions) {
+      final Map<String, dynamic>? map = _asMap(func);
+      if (map != null) tasks.add(processFunction(map));
+    }
+  }
+
+  for (final MapEntry<String, Map<String, dynamic>> entry
+      in librariesById.entries) {
+    if (!processedLibs.add(entry.key)) continue;
+    final Map<String, dynamic> lib = entry.value;
+    schedule(lib['functions'] as List?);
+    final Object? classes = lib['classes'];
+    if (classes is! List) continue;
+    for (final Object? clsRef in classes) {
+      if (clsRef is! Map) continue;
+      final Object? id = clsRef['id'];
+      if (id is String) schedule(classesById[id]?['functions'] as List?);
+    }
+  }
+  await Future.wait(tasks);
+}
+
+Map<String, dynamic>? _asMap(Object? value) =>
+    value is Map ? value.cast<String, dynamic>() : null;
+
+bool _isVmType(Map<String, dynamic> obj, String name) {
+  final Object? type = obj['type'];
+  return type == name || type == '@$name';
+}
+
+int? _lineFromTokenPos(Map<String, dynamic> script, int tokenPos) {
+  final Object? table = script['tokenPosTable'];
+  if (table is! List) return null;
+  var min = 0;
+  int max = table.length;
+  while (min < max) {
+    final int mid = min + ((max - min) >> 1);
+    final Object? row = table[mid];
+    if (row is! List || row.length < 2 || row[1] is! int) return null;
+    if ((row[1] as int) > tokenPos) {
+      max = mid;
+    } else {
+      for (var i = 1; i + 1 < row.length; i += 2) {
+        if (row[i] == tokenPos) {
+          final Object? line = row[0];
+          return line is int ? line : null;
+        }
+      }
+      min = mid + 1;
+    }
+  }
+  return null;
+}
+
+void _mergeFiles(Map<String, LcovFile> into, Map<String, LcovFile> from) {
+  for (final MapEntry<String, LcovFile> entry in from.entries) {
+    final LcovFile src = entry.value;
+    final LcovFile target = into.putIfAbsent(
+      entry.key,
+      () => LcovFile(
+        funcNames: src.funcNames == null ? null : <int, String>{},
+        funcHits: src.funcHits == null ? null : <int, int>{},
+        branchHits: src.branchHits == null ? null : <int, int>{},
+      ),
+    );
+    for (final MapEntry<int, int> e in src.lineHits.entries) {
+      target.lineHits[e.key] = (target.lineHits[e.key] ?? 0) + e.value;
+    }
+    if (src.funcNames != null) {
+      final Map<int, String> names = target.funcNames ??= <int, String>{};
+      names.addAll(src.funcNames!);
+    }
+    if (src.branchHits != null) {
+      final Map<int, int> branches = target.branchHits ??= <int, int>{};
+      for (final MapEntry<int, int> e in src.branchHits!.entries) {
+        branches[e.key] = (branches[e.key] ?? 0) + e.value;
+      }
+    }
+  }
+}
+
+({Map<String, LcovFile> files, Map<String, Set<String>> urisByPath})
+_resolveAndMergeFiles(
+  Map<String, LcovFile> raw, {
+  Map<String, String>? uriMap,
+  Set<String>? manifest,
+}) {
+  final ExecPaths? paths = uriMap == null ? null : ExecPaths(uriMap);
+  final files = <String, LcovFile>{};
+  final urisByPath = <String, Set<String>>{};
+  for (final MapEntry<String, LcovFile> entry in raw.entries) {
+    final String rawUri = entry.key;
+    final String path;
+    if (paths != null) {
+      final String? resolved = paths.resolve(rawUri);
+      if (resolved == null) continue;
+      if (manifest != null && !manifest.contains(resolved)) continue;
+      path = resolved;
+    } else {
+      path = rawUri.startsWith('file://')
+          ? Uri.parse(rawUri).toFilePath()
+          : rawUri;
+    }
+    urisByPath.putIfAbsent(path, () => <String>{}).add(rawUri);
+    final LcovFile src = entry.value;
+    final LcovFile target = files.putIfAbsent(
+      path,
+      () => LcovFile(
+        funcNames: src.funcNames == null ? null : <int, String>{},
+        funcHits: src.funcHits == null ? null : <int, int>{},
+        branchHits: src.branchHits == null ? null : <int, int>{},
+      ),
+    );
+    for (final MapEntry<int, int> e in src.lineHits.entries) {
+      target.lineHits[e.key] = (target.lineHits[e.key] ?? 0) + e.value;
+    }
+    if (src.funcNames != null) {
+      final Map<int, String> names = target.funcNames ??= <int, String>{};
+      names.addAll(src.funcNames!);
+    }
+    if (src.branchHits != null) {
+      final Map<int, int> branches = target.branchHits ??= <int, int>{};
+      for (final MapEntry<int, int> e in src.branchHits!.entries) {
+        branches[e.key] = (branches[e.key] ?? 0) + e.value;
+      }
+    }
+  }
+  return (files: files, urisByPath: urisByPath);
+}
+
+CoverageResult _renderCoverageFiles(
+  Map<String, LcovFile> files,
+  Map<String, Set<String>> urisByPath, {
+  required bool checkIgnoredLines,
+  required SourceFileResolver? resolveSource,
+  Map<String, List<IgnoredLineRange>?>? ignoredLinesCache,
+}) {
+  final Map<String, List<IgnoredLineRange>?> cache =
+      ignoredLinesCache ?? <String, List<IgnoredLineRange>?>{};
+  final rendered = <String, LcovFile>{};
+  var hadRecords = false;
+  for (final String path in files.keys.toList()..sort()) {
+    LcovFile file = files[path]!;
+    if (file.lineHits.isEmpty) continue;
+    hadRecords = true;
+    if (checkIgnoredLines) {
+      final List<IgnoredLineRange>? ignored;
+      if (cache.containsKey(path)) {
+        ignored = cache[path];
+      } else {
+        ignored = _ignoredLinesForPath(
+          path,
+          urisByPath[path] ?? const <String>{},
+          resolveSource,
+        );
+        cache[path] = ignored;
+      }
+      if (ignored == null) continue;
+      if (ignored.isNotEmpty) file = _filterIgnoredFile(file, ignored);
+    }
+    if (file.lineHits.isEmpty) continue;
+    final Map<int, String>? names = file.funcNames;
+    rendered[path] = LcovFile(
+      lineHits: file.lineHits,
+      funcNames: names,
+      funcHits: names == null
+          ? null
+          : {
+              for (final line in names.keys) line: file.lineHits[line] ?? 0,
+            },
+      branchHits: file.branchHits,
+    );
+  }
+  final String lcov = rendered.isEmpty
+      ? ''
+      : formatLcov(rendered, includeBranchSummary: true).trimRight();
+  return (lcov: lcov, hadRecords: hadRecords);
+}
+
+LcovFile _filterIgnoredFile(LcovFile file, List<IgnoredLineRange> ignored) {
+  final Map<int, String>? names = file.funcNames;
+  final Map<int, int>? branches = file.branchHits;
+  return LcovFile(
+    lineHits: {
+      for (final e in file.lineHits.entries)
+        if (!isLineIgnored(ignored, e.key)) e.key: e.value,
+    },
+    funcNames: names == null
+        ? null
+        : {
+            for (final e in names.entries)
+              if (!isLineIgnored(ignored, e.key)) e.key: e.value,
+          },
+    branchHits: branches == null
+        ? null
+        : {
+            for (final e in branches.entries)
+              if (!isLineIgnored(ignored, e.key)) e.key: e.value,
+          },
+  );
 }
 
 Future<WebSocket> _connectVmServiceWebSocket(Uri httpUri) {
@@ -389,7 +844,7 @@ class _VmServiceRpc {
           'jsonrpc': '2.0',
           'id': id,
           'method': method,
-          if (params != null) 'params': params,
+          'params': ?params,
         }),
       );
       sent = true;
@@ -431,84 +886,28 @@ CoverageResult formatSourceReportLcov(
   Map<String, String>? uriMap,
   Set<String>? manifest,
 }) {
-  if (uriMap != null) {
-    if (hasEmptyCoverageScope(uriMap, manifest)) {
-      return (lcov: '', hadRecords: true);
-    }
-    final byPath = <String, Map<int, int>>{};
-    final urisByPath = <String, Set<String>>{};
-    _accumulateMappedReport(
-      report,
-      ExecPaths(uriMap),
-      manifest,
-      byPath,
-      urisByPath,
-    );
-    return _renderMappedReports(
-      byPath,
-      urisByPath,
-      checkIgnoredLines: checkIgnoredLines,
-      resolveSource: resolveSource,
-      ignoredLinesCache: ignoredLinesCache,
-    );
+  if (uriMap != null && hasEmptyCoverageScope(uriMap, manifest)) {
+    return (lcov: '', hadRecords: true);
   }
-  final lines = <String>[];
-  final bool hadRecords = _formatLcov(
+  final Map<String, LcovFile> rawFiles = _collectReportFiles(
     report,
-    lines,
+    functionCoverage: false,
+    readBranchCoverage: true,
+    initializeBranchCoverage: false,
+  );
+  final ({Map<String, LcovFile> files, Map<String, Set<String>> urisByPath})
+  resolved = _resolveAndMergeFiles(
+    rawFiles,
+    uriMap: uriMap,
+    manifest: manifest,
+  );
+  return _renderCoverageFiles(
+    resolved.files,
+    resolved.urisByPath,
     checkIgnoredLines: checkIgnoredLines,
     resolveSource: resolveSource,
     ignoredLinesCache: ignoredLinesCache,
   );
-  return (lcov: lines.join('\n'), hadRecords: hadRecords);
-}
-
-bool _formatLcov(
-  Map<String, dynamic> report,
-  List<String> lines, {
-  bool checkIgnoredLines = true,
-  SourceFileResolver? resolveSource,
-  Map<String, List<IgnoredLineRange>?>? ignoredLinesCache,
-}) {
-  final List<dynamic> scripts = (report['scripts'] as List?) ?? const [];
-  final List<dynamic> ranges = (report['ranges'] as List?) ?? const [];
-
-  final scriptUris = <int, String>{};
-  for (var i = 0; i < scripts.length; i++) {
-    final Map<String, dynamic> s = (scripts[i] as Map).cast<String, dynamic>();
-    scriptUris[i] = s['uri'] as String;
-  }
-
-  final perScript = <int, Map<int, int>>{};
-  _accumulateLineCoverage(ranges, scriptUris, perScript);
-
-  final Map<String, List<IgnoredLineRange>?> cache =
-      ignoredLinesCache ?? <String, List<IgnoredLineRange>?>{};
-  var hadRecords = false;
-  for (final MapEntry<int, Map<int, int>> entry in perScript.entries) {
-    if (entry.value.isEmpty) continue;
-    hadRecords = true;
-    final String uri = scriptUris[entry.key]!;
-    Map<int, int> lineHits = entry.value;
-    if (checkIgnoredLines) {
-      final List<IgnoredLineRange>? ignored;
-      if (cache.containsKey(uri)) {
-        ignored = cache[uri];
-      } else {
-        ignored = _ignoredLinesForUri(uri, resolveSource);
-        cache[uri] = ignored;
-      }
-      if (ignored == null) continue;
-      if (ignored.isNotEmpty) {
-        lineHits = <int, int>{
-          for (final MapEntry<int, int> lh in lineHits.entries)
-            if (!isLineIgnored(ignored, lh.key)) lh.key: lh.value,
-        };
-      }
-    }
-    _renderScriptCoverage(uri, lineHits, lines);
-  }
-  return hadRecords;
 }
 
 final RegExp _multiLineIgnoreStart = RegExp(
@@ -658,11 +1057,6 @@ String? resolveSourcePath(
   return null;
 }
 
-List<IgnoredLineRange>? _ignoredLinesForUri(
-  String scriptUri,
-  SourceFileResolver? resolveSource,
-) => _readIgnoredLines(_resolveReadablePath(scriptUri, resolveSource));
-
 List<IgnoredLineRange>? _ignoredLinesForPath(
   String exec,
   Set<String> uris,
@@ -678,17 +1072,6 @@ List<IgnoredLineRange>? _readIgnoredLines(String? path) {
     return const <IgnoredLineRange>[];
   }
   return parseIgnoredLines(path, lines);
-}
-
-String? _resolveReadablePath(
-  String scriptUri,
-  SourceFileResolver? resolveSource,
-) {
-  final String? resolved = resolveSource?.call(scriptUri);
-  if (resolved != null && File(resolved).existsSync()) return resolved;
-  final Uri? uri = Uri.tryParse(scriptUri);
-  if (uri == null || uri.scheme != 'file') return null;
-  return _existingFileUriPath(uri);
 }
 
 String? _resolveReadableExecPath(
@@ -718,23 +1101,6 @@ String? _existingFileUriPath(Uri uri) {
   }
   return null;
 }
-
-/// Normalizes a path to a Bazel exec path: forward slashes, no leading `./`,
-/// and `../repo` rewritten to `external/repo`.
-String execPath(String path) {
-  String out = path.trim().replaceAll(r'\', '/');
-  while (out.startsWith('./')) {
-    out = out.substring(2);
-  }
-  return out.startsWith('../') ? 'external/${out.substring(3)}' : out;
-}
-
-/// Parses `COVERAGE_MANIFEST` or `RULES_DART_COVERAGE_GENERATED` lines into
-/// normalized exec paths.
-Set<String> parseManifest(Iterable<String> lines) => <String>{
-  for (final String line in lines)
-    if (line.trim().isNotEmpty) execPath(line),
-};
 
 /// Reads the JSON coverage map written by `write_coverage_map`.
 ///
@@ -782,51 +1148,6 @@ String? execPathToRunfilesKey(String exec, String? workspace) {
   }
   if (workspace == null || workspace.isEmpty) return null;
   return '$workspace/$rel';
-}
-
-/// The exec paths of a coverage map, and how a reported URI finds one.
-class ExecPaths {
-  /// Builds an exec-path resolver from [uriMap].
-  ExecPaths(Map<String, String> uriMap)
-    : _byUri = <String, String>{
-        for (final MapEntry<String, String> e in uriMap.entries)
-          e.key: execPath(e.value),
-      } {
-    final suffixes = <String, String>{
-      for (final MapEntry<String, String> e in _byUri.entries) e.value: e.value,
-      // A key with no URI scheme is a staged path the VM may report via `file://`.
-      for (final MapEntry<String, String> e in _byUri.entries)
-        if (!e.key.contains(':')) execPath(e.key): e.value,
-    };
-    _suffixes = suffixes.keys.toList()
-      ..sort(
-        (a, b) => a.length != b.length ? b.length - a.length : a.compareTo(b),
-      );
-    _targets = suffixes;
-  }
-
-  final Map<String, String> _byUri;
-  late final List<String> _suffixes;
-  late final Map<String, String> _targets;
-
-  /// The exec paths the map names.
-  Set<String> get mapped => _byUri.values.toSet();
-
-  /// The exec path of [scriptUri]: the map's own entry, else, for a `file:`
-  /// URI, the entry whose exec path is the longest tail of its path.
-  String? resolve(String scriptUri) {
-    final String? direct = _byUri[scriptUri];
-    if (direct != null) return direct;
-    final Uri? uri = Uri.tryParse(scriptUri);
-    if (uri == null || uri.scheme != 'file') return null;
-    final filePath = '/${uri.pathSegments.join('/')}';
-    for (final String suffix in _suffixes) {
-      if (filePath == '/$suffix' || filePath.endsWith('/$suffix')) {
-        return _targets[suffix];
-      }
-    }
-    return null;
-  }
 }
 
 typedef _CollectionScope = ({List<String> filters, bool needsUnfiltered});
@@ -892,145 +1213,4 @@ bool hasEmptyCoverageScope(
 ) {
   final _CollectionScope scope = _computeCollectionScope(uriMap, manifest);
   return scope.filters.isEmpty && !scope.needsUnfiltered;
-}
-
-void _accumulateMappedReport(
-  Map<String, dynamic> report,
-  ExecPaths paths,
-  Set<String>? manifest,
-  Map<String, Map<int, int>> byPath,
-  Map<String, Set<String>> urisByPath,
-) {
-  final List<dynamic> scripts = (report['scripts'] as List?) ?? const [];
-  final List<dynamic> ranges = (report['ranges'] as List?) ?? const [];
-
-  final scriptUris = <int, String>{};
-  for (var i = 0; i < scripts.length; i++) {
-    final Map<String, dynamic> s = (scripts[i] as Map).cast<String, dynamic>();
-    scriptUris[i] = s['uri'] as String;
-  }
-
-  final perScript = <int, Map<int, int>>{};
-  _accumulateLineCoverage(ranges, scriptUris, perScript);
-
-  for (final MapEntry<int, Map<int, int>> entry in perScript.entries) {
-    if (entry.value.isEmpty) continue;
-    final String uri = scriptUris[entry.key]!;
-    final String? path = paths.resolve(uri);
-    if (path == null) continue;
-    if (manifest != null && !manifest.contains(path)) continue;
-    urisByPath.putIfAbsent(path, () => <String>{}).add(uri);
-    final Map<int, int> lineHits = byPath.putIfAbsent(path, () => <int, int>{});
-    for (final MapEntry<int, int> lh in entry.value.entries) {
-      if (lh.value > 0) {
-        lineHits[lh.key] = (lineHits[lh.key] ?? 0) + lh.value;
-      } else {
-        lineHits.putIfAbsent(lh.key, () => 0);
-      }
-    }
-  }
-}
-
-CoverageResult _renderMappedReports(
-  Map<String, Map<int, int>> byPath,
-  Map<String, Set<String>> urisByPath, {
-  required bool checkIgnoredLines,
-  required SourceFileResolver? resolveSource,
-  Map<String, List<IgnoredLineRange>?>? ignoredLinesCache,
-}) {
-  final lines = <String>[];
-  final Map<String, List<IgnoredLineRange>?> cache =
-      ignoredLinesCache ?? <String, List<IgnoredLineRange>?>{};
-  var hadRecords = false;
-  for (final String path in byPath.keys.toList()..sort()) {
-    Map<int, int> lineHits = byPath[path]!;
-    if (lineHits.isEmpty) continue;
-    hadRecords = true;
-    if (checkIgnoredLines) {
-      final List<IgnoredLineRange>? ignored;
-      if (cache.containsKey(path)) {
-        ignored = cache[path];
-      } else {
-        ignored = _ignoredLinesForPath(
-          path,
-          urisByPath[path] ?? const <String>{},
-          resolveSource,
-        );
-        cache[path] = ignored;
-      }
-      if (ignored == null) continue;
-      if (ignored.isNotEmpty) {
-        lineHits = <int, int>{
-          for (final MapEntry<int, int> lh in lineHits.entries)
-            if (!isLineIgnored(ignored, lh.key)) lh.key: lh.value,
-        };
-      }
-    }
-    _renderLcovRecord(path, lineHits, lines);
-  }
-  return (lcov: lines.join('\n'), hadRecords: hadRecords);
-}
-
-/// Folds a source report's line hits and misses per script across ranges,
-/// skipping `dart:` SDK scripts (which carry no user code to attribute) and
-/// non-positive line numbers.
-void _accumulateLineCoverage(
-  List<dynamic> ranges,
-  Map<int, String> scriptUris,
-  Map<int, Map<int, int>> perScript,
-) {
-  for (final range in ranges) {
-    final scriptIndex = (range as Map)['scriptIndex'] as int?;
-    if (scriptIndex == null) continue;
-    final String? uri = scriptUris[scriptIndex];
-    if (uri == null || uri.startsWith('dart:')) continue;
-    final Map<String, dynamic>? coverage = (range['coverage'] as Map?)
-        ?.cast<String, dynamic>();
-    if (coverage == null) continue;
-    final Map<int, int> lineHits = perScript.putIfAbsent(
-      scriptIndex,
-      () => <int, int>{},
-    );
-    for (final int line
-        in (coverage['hits'] as List?)?.cast<int>() ?? const <int>[]) {
-      if (line <= 0) continue;
-      lineHits[line] = (lineHits[line] ?? 0) + 1;
-    }
-    for (final int line
-        in (coverage['misses'] as List?)?.cast<int>() ?? const <int>[]) {
-      if (line <= 0) continue;
-      lineHits.putIfAbsent(line, () => 0);
-    }
-  }
-}
-
-/// Appends one script's LCOV record from its accumulated line hit counts,
-/// skipping scripts with no coverable lines.
-void _renderScriptCoverage(
-  String uri,
-  Map<int, int> lineHits,
-  List<String> lines,
-) {
-  if (lineHits.isEmpty) return;
-
-  final String path = uri.startsWith('file://')
-      ? Uri.parse(uri).toFilePath()
-      : uri;
-
-  _renderLcovRecord(path, lineHits, lines);
-}
-
-void _renderLcovRecord(
-  String path,
-  Map<int, int> lineHits,
-  List<String> lines,
-) {
-  if (lineHits.isEmpty) return;
-  lines.add('SF:$path');
-  final List<MapEntry<int, int>> sorted = lineHits.entries.toList()
-    ..sort((a, b) => a.key.compareTo(b.key));
-  for (final lh in sorted) {
-    lines.add('DA:${lh.key},${lh.value}');
-  }
-  lines.add('end_of_record');
 }

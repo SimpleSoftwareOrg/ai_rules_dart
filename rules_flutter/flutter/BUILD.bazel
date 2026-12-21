@@ -158,6 +158,19 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
+# Collect branch coverage (`BRDA`, `BRF`, `BRH` records) in `bazel coverage`
+# for `flutter_test` targets. Function coverage is always collected:
+#
+#   bazel coverage --@rules_flutter//flutter:branch_coverage --combined_report=lcov //...
+#
+# Not in the exec configuration (`scope`): a tool is the same tool for both values.
+bool_flag(
+    name = "branch_coverage",
+    build_setting_default = False,
+    scope = "target",
+    visibility = ["//visibility:public"],
+)
+
 # The `flutter_assets/` tree every `flutter_test` with nothing of its own to bundle (no
 # `pubspec`, `pubspec_srcs`, `asset_transformers`, `build_name`, `build_number` or code
 # assets, and no `test_assets` attribute or `test_assets = False`) runs with, from one

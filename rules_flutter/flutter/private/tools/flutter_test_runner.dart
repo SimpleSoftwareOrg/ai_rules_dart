@@ -298,6 +298,9 @@ void main(List<String> args) async {
       (rawCoverageOutput == null || rawCoverageOutput.isEmpty)
       ? null
       : rawCoverageOutput;
+  final bool branchCoverage =
+      coverageOutput != null &&
+      Platform.environment['FLUTTER_TEST_BRANCH_COVERAGE'] == '1';
   final Map<String, String>? coverageUriMap;
   final Set<String>? coverageManifest;
   final List<String> coverageLibraries;
@@ -400,6 +403,7 @@ void main(List<String> args) async {
       coverageUriMap: coverageUriMap,
       coverageManifest: coverageManifest,
       resolveCoverageSource: resolveCoverageSource,
+      branchCoverage: branchCoverage,
       updateGoldens: updateGoldens,
       seed: seed,
       selection: selection,
@@ -531,6 +535,7 @@ class FlutterTestRun {
     this.coverageUriMap,
     this.coverageManifest,
     this.resolveCoverageSource,
+    this.branchCoverage = false,
     this.dartTestYaml,
   });
 
@@ -586,6 +591,10 @@ class FlutterTestRun {
   /// Normalized instrumented exec paths from `COVERAGE_MANIFEST` plus
   /// `RULES_DART_COVERAGE_GENERATED`, or null.
   final Set<String>? coverageManifest;
+
+  /// Whether to collect branch coverage too, from the `//flutter:branch_coverage`
+  /// build setting.
+  final bool branchCoverage;
 
   /// Whether to update golden files instead of comparing against them.
   final bool updateGoldens;
@@ -965,6 +974,7 @@ class _Harness {
       coverageManifest: run.coverageManifest,
       resolveCoverageSource: run.resolveCoverageSource,
       coverageConnection: _coverageConnection,
+      branchCoverage: run.branchCoverage,
     );
     if (coverageError != null) {
       stderr.writeln('flutter_test (coverage): $coverageError');
@@ -1234,6 +1244,7 @@ class _Harness {
     Set<String>? coverageManifest,
     coverage.SourceFileResolver? resolveCoverageSource,
     coverage.CoverageConnection? coverageConnection,
+    bool branchCoverage = false,
   }) async {
     final coverageFile = coverageOutput;
     if (coverageFile != null &&
@@ -1260,6 +1271,7 @@ class _Harness {
             resolveSource: resolveCoverageSource,
             uriMap: coverageUriMap,
             manifest: coverageManifest,
+            branchCoverage: branchCoverage,
           )
           .timeout(
             coverageBound(Platform.environment['TEST_TIMEOUT'], elapsed),

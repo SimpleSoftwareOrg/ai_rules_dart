@@ -1816,6 +1816,7 @@ bzl_library(
     srcs = ["flutter_test_common.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        "@bazel_skylib//rules:common_settings",
         "@rules_dart//dart:providers",
         "@rules_dart//dart:utils",
     ],

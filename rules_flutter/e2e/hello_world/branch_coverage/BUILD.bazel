@@ -1,0 +1,36 @@
+load("@rules_dart//dart:defs.bzl", "dart_binary")
+load("@rules_flutter//flutter:defs.bzl", "flutter_library", "flutter_test")
+
+_HOST_COMPATIBLE = select({
+    "@platforms//os:linux": [],
+    "@platforms//os:macos": [],
+    "@platforms//os:windows": [],
+    "//conditions:default": ["@platforms//:incompatible"],
+})
+
+flutter_library(
+    name = "branch_logic",
+    package_name = "branch_coverage",
+    srcs = ["lib/branch_logic.dart"],
+)
+
+# Calls branchValue only with a positive value, so the else branch and
+# neverCalledFunction stay uncovered in the report.
+flutter_test(
+    name = "branch_coverage_test",
+    package_name = "branch_coverage",
+    size = "small",
+    timeout = "moderate",
+    main = "test/branch_coverage_test.dart",
+    deps = [
+        ":branch_logic",
+        "@deps//:flutter_test",
+    ],
+)
+
+dart_binary(
+    name = "check_branch_coverage",
+    main = "bin/check_branch_coverage.dart",
+    tags = ["manual"],
+    target_compatible_with = _HOST_COMPATIBLE,
+)
