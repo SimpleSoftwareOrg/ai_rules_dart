@@ -1128,9 +1128,14 @@ Each setting, and what it saves:
   collector: G1 is the JVM's default on a host with two or more CPUs and
   1,792 MB of memory, and `--host_jvm_args` add up and cannot be unset, so a
   `-XX:+UseG1GC` here would stop the server from starting for a user whose own
-  `.bazelrc` picks another collector. The file sets no `-Xmx`: a cap can fail
-  a very large graph;
-  `consumer_low_ram.bazelrc` (below) sets one for small hosts.
+  `.bazelrc` picks another collector. The file sets no `-Xmx`, but sets
+  `startup --host_jvm_args=-XX:MaxRAMPercentage=75`: without a maximum the JVM
+  takes a quarter of the memory it sees (4 GB on a 16 GB host, under 2 GB on a
+  7 GB macOS runner), which is a cap a large Flutter graph outgrows; three
+  quarters lets it grow, and the idle collection above plus the native trim
+  below give unused memory back. An explicit `-Xmx` wins over the percentage
+  whatever the order, so `consumer_low_ram.bazelrc` (below) still caps the heap
+  at 1,536 MB on small hosts.
 - `startup --host_jvm_args=-XX:TrimNativeHeapInterval=30000` gives back the
   server's native memory as well: glibc keeps memory the JVM freed outside its
   Java heap until it is trimmed, and the JVM now trims it every 30 s. On the

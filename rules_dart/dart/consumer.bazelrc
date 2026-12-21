@@ -68,9 +68,16 @@ common --worker_max_instances=DartAnalyze=4
 # the server once. No collector is chosen here: G1 is the JVM's default on a
 # host with two or more CPUs and 1,792 MB, and `host_jvm_args` add up, so a
 # second collector in your own `.bazelrc` would stop the server from starting.
-# No `-Xmx`: a cap can fail a very large graph; on a 4-8 GB host import
-# `dart/consumer_low_ram.bazelrc`, which caps the heap at 1,536 MB.
+# On a 4-8 GB host import `dart/consumer_low_ram.bazelrc`, which caps the
+# heap at 1,536 MB with an explicit `-Xmx` (see below).
 startup --host_jvm_args=-XX:G1PeriodicGCInterval=15000
+
+# Let the server heap grow to three quarters of the memory it sees. The JVM's
+# default is a quarter of memory, which is a cap too, and a large Flutter graph
+# outgrows it. The idle collection above and the native trim below give unused
+# memory back. An explicit `-Xmx` (as in `consumer_low_ram.bazelrc`) wins over
+# this percentage, whatever the order of the lines.
+startup --host_jvm_args=-XX:MaxRAMPercentage=75
 
 # Give the Bazel server's freed native memory back too: glibc keeps memory the
 # JVM freed outside its Java heap, and the JVM trims it every 30 s. Measured at
