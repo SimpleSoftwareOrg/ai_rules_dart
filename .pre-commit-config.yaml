@@ -393,6 +393,13 @@ repos:
         language: system
         files: ^rules_flutter/(docs/android-model\.md|e2e/android_example/\.github/workflows/refresh-android-pin\.yml|flutter/private/android_model/testing/android_pin_workflow_doc_test\.sh)$
         pass_filenames: false
+      - id: android-pin-workflow-test
+        name: android model Keep the pin fresh workflow (SHA pins, commands, doc test run by CI)
+        entry: python .github/android_pin_workflow_test.py
+        language: python
+        additional_dependencies: ["pyyaml==6.0.3"]
+        files: ^(\.github/android_pin_workflow_test\.py|\.github/workflows/.*\.ya?ml|rules_flutter/(docs/android-model\.md|e2e/android_example/(BUILD\.bazel|\.github/workflows/refresh-android-pin\.yml)|flutter/(android\.bzl|private/android_model/(pin\.bzl|testing/android_pin_workflow_doc_test\.sh))))$
+        pass_filenames: false
       - id: upgrade-entry-test
         name: an upgrade entry for each breaking commit tests
         entry: bash .github/upgrade_entry_test.sh

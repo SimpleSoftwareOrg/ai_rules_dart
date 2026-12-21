@@ -52,6 +52,7 @@
     [".github/scripts/ci_part_times.py", "other ci"],
     [".github/scripts/perf_gate_*", "other ci"],
     [".github/actionlint.yaml", "other ci"],
+    [".github/android_pin_workflow_test.py", "other ci"],
     [".github/workflow_permissions_test.py", "other ci"],
     [".github/patches/**", "other ci"],
     [".github/workflows/*_test.sh", "other ci"],

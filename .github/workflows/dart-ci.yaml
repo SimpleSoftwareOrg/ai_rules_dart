@@ -3511,6 +3511,10 @@ jobs:
           else
             .github/scripts/prek_run.sh --all-files
           fi
+      # Kept as a hook above for local runs, and run directly here so CI always checks the doc against the example
+      # workflow even when a change's paths would not select the hook.
+      - name: Android pin example workflow matches the docs
+        run: bash rules_flutter/flutter/private/android_model/testing/android_pin_workflow_doc_test.sh
       # Owner decisions 2026-12-14 and 2026-12-15: at most 120 Linux-side and 20 macOS GitHub-hosted jobs at once in
       # this repository. Every hosted job takes a job-level concurrency group (queue: max); this computes the bound
       # from the workflow files and fails over a cap or for a hosted job without a bounded group.
