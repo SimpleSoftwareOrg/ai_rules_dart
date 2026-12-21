@@ -136,11 +136,13 @@ def _tool_jvm_flags_test_impl(ctx):
     env = unittest.begin(ctx)
     asserts.equals(
         env,
-        ["-Xshare:auto", "-XX:+UseG1GC", "-Xmx1536m", "-Xss4m"],
+        ["-Xshare:auto", "-XX:+UseG1GC", "-XX:MaxRAMPercentage=75", "-XX:G1PeriodicGCInterval=15000", "-Xss4m"],
         ANDROID_TOOL_JVM_FLAGS,
     )
     asserts.true(env, "-XX:+UseG1GC" in ANDROID_TOOL_JVM_FLAGS)
-    asserts.true(env, "-Xmx1536m" in ANDROID_TOOL_JVM_FLAGS)
+    asserts.true(env, "-XX:MaxRAMPercentage=75" in ANDROID_TOOL_JVM_FLAGS)
+    asserts.true(env, "-XX:G1PeriodicGCInterval=15000" in ANDROID_TOOL_JVM_FLAGS)
+    asserts.false(env, any([f.startswith("-Xmx") or f.startswith("-XX:MaxHeapSize") for f in ANDROID_TOOL_JVM_FLAGS]))
     asserts.false(env, "-XX:+UseParallelGC" in ANDROID_TOOL_JVM_FLAGS)
     return unittest.end(env)
 
