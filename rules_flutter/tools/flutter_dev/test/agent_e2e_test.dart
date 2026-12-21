@@ -423,6 +423,50 @@ void main() {
     );
   });
 
+  test(
+    'prepareTempWorkspace copies the pub lock of the Flutter line',
+    () async {
+      final ws = '${tmp.path}/repo/rules_flutter/e2e/stock_dev_loop';
+      _populateStockFixture(ws);
+      const lockA = 'packages:\n  # line 3.47\n';
+      const lockB = 'packages:\n  # line 3.50\n';
+      _write('$ws/pubspec.lock', lockA);
+      _write('$ws/line_3_50/pubspec.lock', lockB);
+
+      final Directory copied350 = prepareTempWorkspace(
+        ws,
+        flutterVersion: '3.50.3',
+        tempParent: tmp.path,
+      );
+      expect(File('${copied350.path}/pubspec.lock').readAsStringSync(), lockB);
+      final String mod350 = File(
+        '${copied350.path}/MODULE.bazel',
+      ).readAsStringSync();
+      expect(mod350, contains('flutter.toolchain(flutter_version = "3.50.3")'));
+      expect(mod350, contains('lock = "//:pubspec.lock"'));
+      expect(File('$ws/pubspec.lock').readAsStringSync(), lockA);
+      await cleanupTempWorkspace(copied350, bazelExecutable: 'true');
+
+      final Directory copied347 = prepareTempWorkspace(
+        ws,
+        flutterVersion: '3.47.9',
+        tempParent: tmp.path,
+      );
+      expect(File('${copied347.path}/pubspec.lock').readAsStringSync(), lockA);
+      await cleanupTempWorkspace(copied347, bazelExecutable: 'true');
+
+      final Directory copiedNoVersion = prepareTempWorkspace(
+        ws,
+        tempParent: tmp.path,
+      );
+      expect(
+        File('${copiedNoVersion.path}/pubspec.lock').readAsStringSync(),
+        lockA,
+      );
+      await cleanupTempWorkspace(copiedNoVersion, bazelExecutable: 'true');
+    },
+  );
+
   test('normalizeVmServiceWsUri and AppLogTail behave cleanly', () {
     expect(
       normalizeVmServiceWsUri(<String, Object?>{

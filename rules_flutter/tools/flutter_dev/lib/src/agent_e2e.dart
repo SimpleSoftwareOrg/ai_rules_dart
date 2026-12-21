@@ -331,6 +331,9 @@ Directory prepareTempWorkspace(
   final destDir = Directory(destPath)..createSync(recursive: true);
 
   _copyTree(Directory(canonicalSource), destDir, isRoot: true);
+  if (flutterVersion != null && flutterVersion.isNotEmpty) {
+    useLineLock(destDir, flutterVersion);
+  }
 
   final moduleFile = File(p.join(destDir.path, 'MODULE.bazel'));
   if (moduleFile.existsSync()) {
@@ -431,6 +434,25 @@ String setModuleFlutterVersion(String moduleContent, String flutterVersion) {
   throw FormatException(
     'cannot set flutter_version = "$flutterVersion": MODULE.bazel has no flutter extension usage',
   );
+}
+
+/// Copies `<workspace>/line_<major>_<minor>/pubspec.lock` over
+/// `<workspace>/pubspec.lock` when a per-line lock exists for [flutterVersion],
+/// returning whether the file was replaced.
+///
+/// Leaves [workspace] unchanged and returns `false` when no lock folder exists
+/// for the line or when [flutterVersion] is not `<digits>.<digits>...`. Does
+/// not modify `MODULE.bazel`.
+bool useLineLock(Directory workspace, String flutterVersion) {
+  final Match? version = RegExp(
+    r'^(\d+)\.(\d+)(?:\.\d+)*$',
+  ).firstMatch(flutterVersion);
+  if (version == null) return false;
+  final lineDir = 'line_${version.group(1)}_${version.group(2)}';
+  final lineLock = File(p.join(workspace.path, lineDir, 'pubspec.lock'));
+  if (!lineLock.existsSync()) return false;
+  lineLock.copySync(p.join(workspace.path, 'pubspec.lock'));
+  return true;
 }
 
 /// Shuts down any Bazel server started for [tempWorkspace] and removes its temp root.

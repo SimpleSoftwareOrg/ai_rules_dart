@@ -234,6 +234,12 @@ bazel run @rules_flutter//tools/flutter_dev:agent_e2e -- \
   --device=emulator-5554 --target=//:app_x64 --flutter-dev="$FLUTTER_DEV" --screenshot=/tmp/shot.png
 ```
 
+`--flutter-version=<ver>` sets `flutter.toolchain(flutter_version = ...)` in the temporary copy's
+`MODULE.bazel`; when the workspace has a per-line lock folder `line_<major>_<minor>/pubspec.lock` for
+that version (for example `line_3_50` for 3.50.3), `agent_e2e` also copies it over the temporary
+copy's `pubspec.lock` (keeping `lock = "//:pubspec.lock"` so relative `path:` dependencies still
+resolve from the workspace root, and leaving the source workspace untouched).
+
 Legacy `-- <command...>` invocation (for example `-- "$FLUTTER_DEV" run --machine --bazel-target=//:app_x64 -d emulator-5554`) continues to work as well.
 
 ## Moving from `flutter_bazel`
