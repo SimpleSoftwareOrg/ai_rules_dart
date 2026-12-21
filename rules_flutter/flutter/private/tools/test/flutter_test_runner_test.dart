@@ -16,7 +16,7 @@ import 'package:test/test.dart';
 // Imported under a prefix rather than plainly: this script is a `main`, and so
 // is the test. Each public member of the runner is public because it is
 // reachable from here and nowhere else — see their docstrings.
-import '../bazel_test_protocol.dart' show splitCoreSnapshot;
+import '../bazel_test_protocol.dart' show TestSelection, splitCoreSnapshot;
 import '../flutter_test_coverage.dart' as coverage;
 import '../flutter_test_runner.dart' as runner;
 import '../test_support.dart' as support;
@@ -1283,6 +1283,94 @@ int f(int n) {
         ),
       );
     });
+
+    test('accepts --update-goldens with --debug', () {
+      expect(
+        runner.parseUpdateGoldens(['--update-goldens', '--debug'], '/ws'),
+        isTrue,
+      );
+      expect(runner.parseDebug(['--update-goldens', '--debug'], '/ws'), isTrue);
+    });
+  });
+
+  group('parseDebug', () {
+    test('is off with no arguments, whether or not a workspace is set', () {
+      expect(runner.parseDebug([], null), isFalse);
+      expect(runner.parseDebug([], '/ws'), isFalse);
+    });
+
+    test('is on under `bazel run`, which sets BUILD_WORKSPACE_DIRECTORY', () {
+      expect(runner.parseDebug(['--debug'], '/ws'), isTrue);
+    });
+
+    test('refuses under `bazel test`, where no person can attach', () {
+      for (final String? workspace in [null, '']) {
+        expect(
+          () => runner.parseDebug(['--debug'], workspace),
+          throwsA(
+            isA<FormatException>().having(
+              (e) => e.message,
+              'message',
+              contains('--debug waits for a person; use bazel run'),
+            ),
+          ),
+        );
+      }
+    });
+
+    test('rejects an unrecognised argument', () {
+      expect(
+        () => runner.parseDebug(['--bogus'], '/ws'),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            contains('--bogus'),
+          ),
+        ),
+      );
+    });
+  });
+
+  group('debug support', () {
+    test('the printed VM service line is the one IDEs read', () {
+      expect(
+        support.vmServiceListeningLine(
+          Uri.parse('http://127.0.0.1:52345/AbC=/'),
+        ),
+        'The Dart VM service is listening on http://127.0.0.1:52345/AbC=/',
+      );
+    });
+
+    test('the initial message can switch off every timeout', () {
+      final Map<String, Object?> message = runner.buildInitialMessage(
+        testPath: 'test/widget_test.dart',
+        metadata: support.defaultSuiteMetadata('none', const {}),
+        platform: const {},
+        noRetry: false,
+        ignoreTimeouts: true,
+      );
+      expect(message['ignoreTimeouts'], isTrue);
+      expect(
+        runner.buildInitialMessage(
+          testPath: 'test/widget_test.dart',
+          metadata: support.defaultSuiteMetadata('none', const {}),
+          platform: const {},
+          noRetry: false,
+        )['ignoreTimeouts'],
+        isFalse,
+      );
+    });
+
+    test('a debug run ignores sharding so every case runs', () {
+      const env = {'TEST_TOTAL_SHARDS': '4', 'TEST_SHARD_INDEX': '2'};
+      final all = TestSelection.fromEnvironment(env, allShards: true);
+      expect(all.totalShards, 1);
+      expect(all.shardIndex, 0);
+      final sharded = TestSelection.fromEnvironment(env);
+      expect(sharded.totalShards, 4);
+      expect(sharded.shardIndex, 2);
+    });
   });
 
   group('copyCustomComparatorFailures', () {
@@ -1752,6 +1840,43 @@ int f(int n) {
         isEmpty,
       );
     });
+
+    test('debug starts the VM service paused, and off keeps the old flags', () {
+      List<String> command({required bool debug}) => runner.buildTesterCommand(
+        tester: '/path/to/flutter_tester',
+        icu: '/path/to/icudtl.dat',
+        assetsDir: null,
+        dill: '/path/to/test.dill',
+        enableVmService: debug,
+        impeller: false,
+        debug: debug,
+      );
+      final List<String> normal = command(debug: false);
+      expect(normal, contains('--disable-vm-service'));
+      expect(normal, isNot(contains('--start-paused')));
+      final List<String> debug = command(debug: true);
+      expect(debug, contains('--vm-service-port=0'));
+      expect(debug, contains('--start-paused'));
+      expect(debug, isNot(contains('--disable-vm-service')));
+    });
+
+    test(
+      'debug also pauses a coverage run that already starts the service',
+      () {
+        final List<String> cmd = runner.buildTesterCommand(
+          tester: '/path/to/flutter_tester',
+          icu: '/path/to/icudtl.dat',
+          assetsDir: null,
+          dill: '/path/to/test.dill',
+          enableVmService: true,
+          impeller: false,
+          debug: true,
+        );
+        expect(cmd, contains('--vm-service-port=0'));
+        expect(cmd, contains('--start-paused'));
+        expect(cmd.where((a) => a == '--vm-service-port=0'), hasLength(1));
+      },
+    );
 
     test('passes isolate files of their own (Flutter 3.44)', () {
       final List<String> cmd = runner.buildTesterCommand(

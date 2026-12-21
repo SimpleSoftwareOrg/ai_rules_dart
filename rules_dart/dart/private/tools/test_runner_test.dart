@@ -7,8 +7,17 @@ import 'package:runfiles/runfiles.dart';
 import 'package:test/test.dart';
 
 import 'test_runner.dart'
-    show concatenateFiles, precompiledWithPackageConfig, suiteCommand;
+    show
+        LauncherArgs,
+        concatenateFiles,
+        directVmCommand,
+        parseLauncherArgs,
+        precompiledWithPackageConfig,
+        suiteCommand,
+        suiteVmCommand;
 import 'test_runner_packages.dart';
+import 'vm_options.dart'
+    show debugPlainMainVmFlags, debugVmServiceFlags, vmServiceListeningLine;
 
 /// Drives the `dart_test` launcher against `test_runner_fixture.dart`.
 ///
@@ -27,6 +36,7 @@ void main(List<String> args) {
   _plainSelectionTests(launcher, args);
   _coverageIsolationTests(launcher, args);
   _tagArgvTests();
+  _debugTests();
   _packageConfigTests();
   _concurrentPackageConfigTests(launcher, args);
   _concatenateFilesTests();
@@ -973,6 +983,161 @@ void _tagArgvTests() {
   group('suiteCommand tag arguments', () {
     _tagSingleWordArgvTests();
     _tagCompoundArgvTests();
+  });
+}
+
+/// Tests for `--debug`: argument parsing, child command lines and the line
+/// that announces the VM service.
+void _debugTests() {
+  group('parseLauncherArgs', () {
+    test('leaves arguments alone and turns debug off without --debug', () {
+      final LauncherArgs parsed = parseLauncherArgs([
+        'a',
+        '--other',
+      ], workspaceDir: null);
+      expect(parsed.debug, isFalse);
+      expect(parsed.seed, isNull);
+      expect(parsed.rest, ['a', '--other']);
+    });
+
+    test('takes --debug and the seed out under bazel run', () {
+      final LauncherArgs parsed = parseLauncherArgs([
+        'first',
+        '--debug',
+        '--test-randomize-ordering-seed=7',
+        'last',
+      ], workspaceDir: '/workspace');
+      expect(parsed.debug, isTrue);
+      expect(parsed.seed, '7');
+      expect(parsed.rest, ['first', 'last']);
+    });
+
+    test('refuses --debug under bazel test with the message', () {
+      for (final String? workspace in [null, '']) {
+        expect(
+          () => parseLauncherArgs(['--debug'], workspaceDir: workspace),
+          throwsA(
+            isA<FormatException>().having(
+              (e) => e.message,
+              'message',
+              '--debug waits for a person; use bazel run',
+            ),
+          ),
+        );
+      }
+    });
+  });
+
+  group('--debug command lines', () {
+    test('a plain main starts the service and pauses on start only with '
+        '--debug', () {
+      List<String> command({bool debug = false}) => directVmCommand(
+        dart: 'dart',
+        packageConfig: '/tmp/package_config.json',
+        dill: '/tmp/test.dill',
+        args: ['arg'],
+        debug: debug,
+      );
+      expect(command(), [
+        'dart',
+        '--packages=/tmp/package_config.json',
+        '--enable-asserts',
+        '/tmp/test.dill',
+        'arg',
+      ]);
+      expect(command(debug: true), [
+        'dart',
+        '--ignore-unrecognized-flags',
+        '--enable-vm-service=0',
+        '--disable-experimental-vm-service',
+        '--no-dds',
+        '--pause-isolates-on-start',
+        '--packages=/tmp/package_config.json',
+        '--enable-asserts',
+        '/tmp/test.dill',
+        'arg',
+      ]);
+    });
+
+    test('a suite starts the service and pauses after load, with no time '
+        'limit, only with --debug', () {
+      const env = {'TEST_TIMEOUT': '60'};
+      List<String> command({bool debug = false}) => suiteVmCommand(
+        dart: 'dart',
+        runner: 'runner.dill',
+        precompiled: '/tmp/precompiled',
+        testPath: 'test/my_test.dart',
+        report: '/tmp/report.json',
+        env: env,
+        seed: null,
+        debug: debug,
+      );
+      final List<String> normal = command();
+      expect(
+        normal,
+        containsAllInOrder(['dart', '--enable-asserts', 'runner.dill']),
+      );
+      expect(normal, contains('--timeout=60s'));
+      expect(normal, isNot(contains('--enable-vm-service=0')));
+      expect(normal, isNot(contains('--pause-after-load')));
+
+      final List<String> debug = command(debug: true);
+      expect(
+        debug,
+        containsAllInOrder([
+          'dart',
+          '--ignore-unrecognized-flags',
+          '--enable-vm-service=0',
+          '--disable-experimental-vm-service',
+          '--no-dds',
+          '--enable-asserts',
+          'runner.dill',
+        ]),
+      );
+      expect(debug, contains('--timeout=none'));
+      expect(debug, contains('--pause-after-load'));
+    });
+
+    test('a sharded target runs every case under --debug', () {
+      const env = {
+        'TEST_TIMEOUT': '60',
+        'TEST_TOTAL_SHARDS': '4',
+        'TEST_SHARD_INDEX': '2',
+      };
+      List<String> command({required bool debug}) => suiteVmCommand(
+        dart: 'dart',
+        runner: 'runner.dill',
+        precompiled: '/tmp/precompiled',
+        testPath: 'test/my_test.dart',
+        report: '/tmp/report.json',
+        env: env,
+        seed: null,
+        debug: debug,
+      );
+      expect(command(debug: false), contains('--total-shards'));
+      expect(command(debug: true), isNot(contains('--total-shards')));
+      expect(command(debug: true), isNot(contains('--shard-index')));
+    });
+
+    test('the printed VM service line is the one IDEs read', () {
+      expect(
+        vmServiceListeningLine(Uri.parse('http://127.0.0.1:52345/AbC=/')),
+        'The Dart VM service is listening on http://127.0.0.1:52345/AbC=/',
+      );
+      expect(debugPlainMainVmFlags, [
+        '--ignore-unrecognized-flags',
+        '--enable-vm-service=0',
+        '--disable-experimental-vm-service',
+        '--no-dds',
+        '--pause-isolates-on-start',
+      ]);
+      expect(debugVmServiceFlags, [
+        '--ignore-unrecognized-flags',
+        '--enable-vm-service=0',
+        '--disable-experimental-vm-service',
+        '--no-dds',
+      ]);
+    });
   });
 }
 

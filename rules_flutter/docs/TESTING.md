@@ -711,6 +711,18 @@ asserts that the test fails, that `bazel run <target> -- --update-goldens`
 rewrites the PNG, and that the test then passes. It runs as its own step in the
 `e2e-linux-app` job and in the dispatch-only `e2e-macos-apple` job.
 
+### Debugging a test (manual)
+
+`bazel run //<pkg>:<target> -- --debug` starts `flutter_tester` with its VM
+service, pauses before the test, prints `The Dart VM service is listening on
+http://...`, and turns off all time limits. Connect with a VS Code attach
+configuration (`"request": "attach"`, `vmServiceUri` set to the printed URI) or
+IntelliJ's **Attach to Dart VM**, set breakpoints in `lib/` and the test file,
+then resume. Under `bazel test --test_arg=--debug` the runner exits 64 with
+`--debug waits for a person; use bazel run`. Do not set `DART_VM_OPTIONS`; it
+makes the test VM fail with `Unrecognized flags`. Press Ctrl+C to stop and kill
+`flutter_tester`.
+
 ### iOS hardware (manual)
 
 `flutter_dev` hands an `ios_application`'s `.ipa` or `.app` to the stock tool, which finds the

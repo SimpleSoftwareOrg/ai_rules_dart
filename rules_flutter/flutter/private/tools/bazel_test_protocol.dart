@@ -71,7 +71,10 @@ class TestSelection {
   /// Throws [FormatException] for a filter that is not a regular expression, a
   /// tag entry that is not a boolean selector, or shard numbers that are not
   /// numbers: a run that guessed would report a selection that never happened.
-  factory TestSelection.fromEnvironment(Map<String, String> env) {
+  factory TestSelection.fromEnvironment(
+    Map<String, String> env, {
+    bool allShards = false,
+  }) {
     final String? pattern = env['TESTBRIDGE_TEST_ONLY'];
     RegExp? filter;
     if (pattern != null && pattern.isNotEmpty) {
@@ -87,7 +90,7 @@ class TestSelection {
         _tagSelection(env, 'FLUTTER_TEST_TAGS');
     final ({bool fromAttribute, List<BooleanSelector> selectors}) exclude =
         _tagSelection(env, 'FLUTTER_TEST_EXCLUDE_TAGS');
-    final String? total = env['TEST_TOTAL_SHARDS'];
+    final String? total = allShards ? null : env['TEST_TOTAL_SHARDS'];
     if (total == null) {
       return TestSelection(
         filter: filter,
