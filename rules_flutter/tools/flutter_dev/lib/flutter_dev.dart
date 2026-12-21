@@ -1037,7 +1037,10 @@ String? _seedKernelFile(BuildOutputs out, String target) {
 
 /// The application binary the stock tool takes with `--use-application-binary`.
 String _appBinary(BuildOutputs out, String target) {
-  final List<String> files = out.files(target, 'default');
+  final files = <String>[
+    for (final String f in out.files(target, 'default'))
+      f.replaceAll(r'\', '/'),
+  ];
   final String name = target.substring(target.lastIndexOf(RegExp('[:/]')) + 1);
   for (final suffix in <String>['.apk', '.ipa']) {
     for (final f in files) {
@@ -1054,14 +1057,65 @@ String _appBinary(BuildOutputs out, String target) {
       return out.absolute(f); // a macOS bundle, as rules_apple archives it
     }
   }
-  for (final f in files) {
-    final String base = f.substring(f.lastIndexOf('/') + 1);
-    if (base == name || base == '$name.exe') return out.absolute(f);
-  }
+  final String? desktop = _desktopProgram(files, name, target);
+  if (desktop != null) return out.absolute(desktop);
   throw UsageException(
-    '$target built no app the stock tool can run (an .apk, .ipa, .app, .zip or an executable named $name); '
+    '$target built no app the stock tool can run: expected an .apk, .ipa, .app, .zip, '
+    'an executable named $name, or a desktop bundle '
+    '<target name>/<app_name>/<app_name>[.exe]; '
     'it built: ${files.take(5).join(', ')}${files.length > 5 ? ', ...' : ''}',
   );
+}
+
+/// The program of a desktop app in [files], relative to the execution root.
+///
+/// A bundle program has the layout `<target name>/<app_name>/<app_name>[.exe]`.
+/// A plain executable named like [target] is kept for `cc_binary`-like targets.
+String? _desktopProgram(List<String> files, String targetName, String target) {
+  bool isAsset(String path) =>
+      path.startsWith('data/flutter_assets/') ||
+      path.contains('/data/flutter_assets/');
+  bool isBundleProgram(String path) {
+    final List<String> parts = path.split('/');
+    if (parts.length < 3) return false;
+    final String file = parts.last;
+    final String program = file.endsWith('.exe')
+        ? file.substring(0, file.length - '.exe'.length)
+        : file;
+    return program == parts[parts.length - 2] &&
+        parts[parts.length - 3] == targetName;
+  }
+
+  bool isTargetExecutable(String path) {
+    final String base = path.substring(path.lastIndexOf('/') + 1);
+    return base == targetName || base == '$targetName.exe';
+  }
+
+  final bundled = <String>[
+    for (final String f in files)
+      if (!isAsset(f) && isBundleProgram(f)) f,
+  ];
+  final plain = <String>[
+    for (final String f in files)
+      if (!isAsset(f) && isTargetExecutable(f)) f,
+  ];
+  final candidates = bundled.isNotEmpty ? bundled : plain;
+  if (candidates.isEmpty) return null;
+  final int depth = candidates
+      .map((String f) => f.split('/').length)
+      .reduce((int a, int b) => a < b ? a : b);
+  final nearest = <String>[
+    for (final String f in candidates)
+      if (f.split('/').length == depth) f,
+  ];
+  if (nearest.length > 1) {
+    throw UsageException(
+      '$target built more than one desktop app program '
+      '(expected <target name>/<app_name>/<app_name>[.exe]): '
+      '${nearest.join(', ')}',
+    );
+  }
+  return nearest.single;
 }
 
 String? _option(List<String> args, String name) {

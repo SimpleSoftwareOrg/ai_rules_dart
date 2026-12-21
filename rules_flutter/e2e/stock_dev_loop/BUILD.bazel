@@ -144,6 +144,7 @@ alias(
 
 flutter_linux_app(
     name = "app_linux",
+    app_name = "counter",
     application = ":app_flutter",
     gtk_app_id = "dev.rdf.counter",
     target_compatible_with = ["@platforms//os:linux"],

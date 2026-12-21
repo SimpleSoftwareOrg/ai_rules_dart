@@ -6,6 +6,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_dev/flutter_dev.dart';
 import 'package:test/test.dart';
@@ -31,7 +32,95 @@ void _write(String path, String content, {bool executable = false}) {
   if (executable) Process.runSync('chmod', <String>['+x', path]);
 }
 
+void _put16(BytesBuilder out, int value) {
+  out.add(<int>[value & 0xff, (value >> 8) & 0xff]);
+}
+
+void _put32(BytesBuilder out, int value) {
+  out.add(<int>[
+    value & 0xff,
+    (value >> 8) & 0xff,
+    (value >> 16) & 0xff,
+    (value >> 24) & 0xff,
+  ]);
+}
+
+int _crc32(List<int> bytes) {
+  var crc = 0xffffffff;
+  for (final byte in bytes) {
+    crc ^= byte;
+    for (var i = 0; i < 8; i++) {
+      crc = (crc & 1) != 0 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1;
+    }
+  }
+  return crc ^ 0xffffffff;
+}
+
+/// Writes a ZIP archive of stored [entries] to [path], without the `zip` tool.
+void _writeZip(String path, Map<String, List<int>> entries) {
+  final local = BytesBuilder(copy: false);
+  final central = BytesBuilder(copy: false);
+  var offset = 0;
+  for (final MapEntry<String, List<int>> entry in entries.entries) {
+    final List<int> name = utf8.encode(entry.key);
+    final List<int> data = entry.value;
+    final int crc = _crc32(data);
+    _put32(local, 0x04034b50);
+    _put16(local, 20);
+    _put16(local, 0);
+    _put16(local, 0);
+    _put16(local, 0);
+    _put16(local, 0x0021);
+    _put32(local, crc);
+    _put32(local, data.length);
+    _put32(local, data.length);
+    _put16(local, name.length);
+    _put16(local, 0);
+    local.add(name);
+    local.add(data);
+    _put32(central, 0x02014b50);
+    _put16(central, 20);
+    _put16(central, 20);
+    _put16(central, 0);
+    _put16(central, 0);
+    _put16(central, 0);
+    _put16(central, 0x0021);
+    _put32(central, crc);
+    _put32(central, data.length);
+    _put32(central, data.length);
+    _put16(central, name.length);
+    _put16(central, 0);
+    _put16(central, 0);
+    _put16(central, 0);
+    _put16(central, 0);
+    _put32(central, 0);
+    _put32(central, offset);
+    central.add(name);
+    offset += 30 + name.length + data.length;
+  }
+  final Uint8List directory = central.takeBytes();
+  final end = BytesBuilder(copy: false);
+  _put32(end, 0x06054b50);
+  _put16(end, 0);
+  _put16(end, 0);
+  _put16(end, entries.length);
+  _put16(end, entries.length);
+  _put32(end, directory.length);
+  _put32(end, offset);
+  _put16(end, 0);
+  File(path)
+    ..createSync(recursive: true)
+    ..writeAsBytesSync(<int>[
+      ...local.takeBytes(),
+      ...directory,
+      ...end.takeBytes(),
+    ]);
+}
+
 Map<String, Object?> _file(String path) {
+  if (path.contains(r'\')) {
+    return <String, Object?>{'name': path};
+  }
   final List<String> parts = path.split('/');
   return <String, Object?>{
     'name': parts.last,
@@ -621,14 +710,9 @@ esac
       ),
       'iOS (.ipa)': (
         () {
-          _write('${tmp.path}/ipa/Payload/app.app/Info.plist', '<plist/>');
-          final ProcessResult z = Process.runSync('zip', <String>[
-            '-q',
-            '-r',
-            '$execRoot/$top/app.ipa',
-            'Payload',
-          ], workingDirectory: '${tmp.path}/ipa');
-          expect(z.exitCode, 0, reason: '${z.stderr}');
+          _writeZip('$execRoot/$top/app.ipa', <String, List<int>>{
+            'Payload/app.app/Info.plist': utf8.encode('<plist/>'),
+          });
           builds(<String>['$top/app.ipa']);
         },
         <String>['run', '--machine', '-d', 'iPhone'],
@@ -1625,6 +1709,136 @@ esac
         );
       },
     );
+  });
+
+  group('desktop app binary lookup', () {
+    const top = 'bazel-out/k8-dbg/bin';
+
+    Future<(int, String, String?)> run(List<String> files) async {
+      appGroups[('//:app', 'default')] = files;
+      _write('${tmp.path}/bep_app.json', _events(appGroups));
+      if (File(_log).existsSync()) File(_log).deleteSync();
+      final err = StringBuffer();
+      final int code = await flutterDev(
+        <String>[
+          'run',
+          '--machine',
+          '--bazel-target=//:app',
+          '-d',
+          'linux',
+          '--bazel-no-restart',
+        ],
+        self: '${tmp.path}/flutter_dev',
+        environment: env(),
+        input: Stream<List<int>>.value(utf8.encode('{}\n')),
+        output: File('${tmp.path}/stdout_desktop_lookup').openWrite(),
+        error: err,
+      );
+      final List<String> lines = log()
+          .where((String l) => l.startsWith('flutter '))
+          .toList();
+      return (code, err.toString(), lines.isEmpty ? null : lines.first);
+    }
+
+    test('app_name equal to the target name', () async {
+      final (int code, String err, String? line) = await run(<String>[
+        '$top/app/app/app',
+        '$top/app/app/lib/libflutter_linux_gtk.so',
+      ]);
+      expect(code, 0, reason: err);
+      expect(
+        line,
+        contains('--use-application-binary $execRoot/$top/app/app/app'),
+      );
+    });
+
+    test('app_name different from the target name', () async {
+      final (int code, String err, String? line) = await run(<String>[
+        '$top/app/counter/counter',
+        '$top/app/counter/lib/libflutter_linux_gtk.so',
+        '$top/app/counter/data/icudtl.dat',
+      ]);
+      expect(code, 0, reason: err);
+      expect(
+        line,
+        contains('--use-application-binary $execRoot/$top/app/counter/counter'),
+      );
+    });
+
+    test('Windows .exe with another app_name', () async {
+      final (int code, String err, String? line) = await run(<String>[
+        '$top/app/counter/counter.exe',
+        '$top/app/counter/flutter_windows.dll',
+      ]);
+      expect(code, 0, reason: err);
+      expect(
+        line,
+        contains(
+          '--use-application-binary $execRoot/$top/app/counter/counter.exe',
+        ),
+      );
+    });
+
+    test('backslash paths', () async {
+      final (int code, String err, String? line) = await run(<String>[
+        r'bazel-out\k8-dbg\bin\app\counter\counter',
+      ]);
+      expect(code, 0, reason: err);
+      expect(
+        line,
+        contains('--use-application-binary $execRoot/$top/app/counter/counter'),
+      );
+    });
+
+    test('an asset that looks like the program is not taken', () async {
+      final (int code, String err, String? line) = await run(<String>[
+        '$top/app/counter/data/flutter_assets/counter/counter',
+        '$top/app/counter/data/flutter_assets/app/app',
+        '$top/app/counter/counter',
+      ]);
+      expect(code, 0, reason: err);
+      expect(
+        line,
+        contains('--use-application-binary $execRoot/$top/app/counter/counter'),
+      );
+      expect(line, isNot(contains('flutter_assets')));
+    });
+
+    test('only an asset that looks like the program fails', () async {
+      final (int code, String err, String? line) = await run(<String>[
+        '$top/app/counter/data/flutter_assets/counter/counter',
+        '$top/app/counter/data/flutter_assets/app/app',
+      ]);
+      expect(code, 64);
+      expect(line, isNull);
+      expect(err, contains('app_name'));
+      expect(err, contains('data/flutter_assets/counter/counter'));
+    });
+
+    test('no program names the files and the expected layout', () async {
+      final (int code, String err, String? line) = await run(<String>[
+        '$top/app/counter/lib/libapp.so',
+        '$top/app/counter/data/icudtl.dat',
+      ]);
+      expect(code, 64);
+      expect(line, isNull);
+      expect(err, contains('built no app'));
+      expect(err, contains('app_name'));
+      expect(err, contains('lib/libapp.so'));
+      expect(err, contains('data/icudtl.dat'));
+    });
+
+    test('several programs fail and name them', () async {
+      final (int code, String err, String? line) = await run(<String>[
+        '$top/app/first/first',
+        '$top/app/second/second',
+      ]);
+      expect(code, 64);
+      expect(line, isNull);
+      expect(err, contains('more than one'));
+      expect(err, contains('$top/app/first/first'));
+      expect(err, contains('$top/app/second/second'));
+    });
   });
 
   group('android seed apk launch', () {

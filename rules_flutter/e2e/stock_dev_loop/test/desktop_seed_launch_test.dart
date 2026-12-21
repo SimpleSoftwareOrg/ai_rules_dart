@@ -7,7 +7,7 @@ import 'package:runfiles/runfiles.dart';
 void main() {
   test('app_linux exposes debug desktop bundle layout and seed metadata for flutter_dev', () {
     final runfiles = Runfiles.create();
-    final String bundleDir = runfiles.rlocation('_main/app_linux/app_linux');
+    final String bundleDir = runfiles.rlocation('_main/app_linux/counter');
     final String recordPath = runfiles.rlocation(
       '_main/app_flutter.flutter_stock_dev.json',
     );
@@ -30,9 +30,9 @@ void main() {
     expect(File(dillPath).lengthSync(), greaterThan(0));
 
     // Verify the Linux desktop bundle layout stageDesktopLaunch expects:
-    // executable at <bundle>/app_linux, lib/, data/icudtl.dat, and
+    // executable at <bundle>/counter, lib/, data/icudtl.dat, and
     // data/flutter_assets/kernel_blob.bin.
-    final exe = File('$bundleDir/app_linux');
+    final exe = File('$bundleDir/counter');
     expect(exe.existsSync(), isTrue);
     expect(exe.statSync().mode & 0x111, isNonZero);
     expect(File('$bundleDir/lib/libflutter_linux_gtk.so').existsSync(), isTrue);
