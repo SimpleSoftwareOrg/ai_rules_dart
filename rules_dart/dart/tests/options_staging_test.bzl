@@ -112,7 +112,11 @@ def _options_inputs(action):
     ])
 
 def _layout_writer(env, actions, action):
-    layouts = [f for f in action.inputs.to_list() if f.basename.endswith(".layout")]
+    layouts = [
+        f
+        for f in action.inputs.to_list()
+        if f.basename.endswith(".layout") and not f.basename.endswith(".closure.layout")
+    ]
     env.expect.that_int(len(layouts)).equals(1)
     if not layouts:
         return None

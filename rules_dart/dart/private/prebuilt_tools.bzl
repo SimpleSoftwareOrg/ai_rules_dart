@@ -59,7 +59,7 @@ MODULE_COMPILER_ABI = 3
 # release reports `abi < PREBUILT_TOOL_ABI[name]` (default 0) so rules omit
 # flags that the older snapshot does not implement yet.
 PREBUILT_TOOL_ABI = {
-    "analyzer_summary": 2,
+    "analyzer_summary": 3,
 }
 
 PrebuiltToolAbiInfo = provider(

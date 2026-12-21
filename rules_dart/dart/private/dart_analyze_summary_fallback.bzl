@@ -34,6 +34,9 @@ visibility(["//dart/..."])
 # loads this file: one string, two spellings, no import cycle.
 _TOOLCHAIN = "//dart:exec_tools_toolchain_type"
 
+def _root_path(f):
+    return f.root.path
+
 def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, own_paths, baseline, ignore_plugins = False, fatal_plugins = False, fatal_infos = True, fatal_warnings = True):
     """Declares the summary-mode `dart analyze`; returns the stamp it writes on success.
 
@@ -72,7 +75,14 @@ def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, own_pa
         PrebuiltToolAbiInfo not in ctx.attr._summary_tool or
         ctx.attr._summary_tool[PrebuiltToolAbiInfo].abi >= 1
     )
+
+    # `--layout-gen` and relative layout manifests need ABI 2; closure files
+    # and `--layout-closure` need the current ABI (`PREBUILT_TOOL_ABI`).
     supports_layout_gen = (
+        PrebuiltToolAbiInfo not in ctx.attr._summary_tool or
+        ctx.attr._summary_tool[PrebuiltToolAbiInfo].abi >= 2
+    )
+    supports_closure = (
         PrebuiltToolAbiInfo not in ctx.attr._summary_tool or
         ctx.attr._summary_tool[PrebuiltToolAbiInfo].abi >= PREBUILT_TOOL_ABI["analyzer_summary"]
     )
@@ -103,7 +113,21 @@ def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, own_pa
         args.add("--baseline", baseline)
     args.add("--sdk-summary", sdk_summary)
     args.add_all(own_paths, format_each = "src/%s", before_each = "--source")
-    args.add_all(summaries, before_each = "--summary")
+
+    # The dependency summaries go in a file the request reads, so that the
+    # command line does not change with the closure; the request names the
+    # file unused when the summaries it read decided its result.
+    closure_file = None
+    if supports_closure:
+        closure = ctx.actions.args()
+        closure.set_param_file_format("multiline")
+        closure.add_all(summaries, before_each = "--summary")
+        closure_file = ctx.actions.declare_file(name + ".analyze.closure")
+        ctx.actions.write(output = closure_file, content = closure)
+        args.add("--closure-file", closure_file)
+        args.add_all([closure_file], before_each = "--closure-root", map_each = _root_path, expand_directories = False)
+    else:
+        args.add_all(summaries, before_each = "--summary")
     mnemonic = analysis_mnemonic("DartAnalyze", len(own_paths))
     session_inputs = []
     if mnemonic != "DartAnalyze":
@@ -114,6 +138,7 @@ def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, own_pa
         arguments = analysis_worker_arguments(launch, dart_sdk_info) + [args],
         inputs = depset(
             direct = launch.inputs + [sdk_summary] +
+                     ([closure_file] if closure_file != None else []) +
                      ([baseline] if baseline != None else []),
             # `analyzer_summary` reads `sdk_summary` rather than the SDK's `lib/`
             # sources, so AOT launches omit `analyze_files` and `runtime_files`; a

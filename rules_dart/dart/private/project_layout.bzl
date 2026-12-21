@@ -143,7 +143,7 @@ def _governing_options_entries(config, own, format_options):
         ))
     return entries
 
-def project_layout(ctx, config, packages, files, own, name, sdk_version, all_packages_named, format_options = False, relative_gen = True):
+def project_layout(ctx, config, packages, files, own, name, sdk_version, all_packages_named, format_options = False, relative_gen = True, closure_packages = None):
     """Writes the manifest of a project holding the governing options files `config` lists.
 
     The counterpart of `stage_dart_project(..., copy_external = False)`:
@@ -168,10 +168,16 @@ def project_layout(ctx, config, packages, files, own, name, sdk_version, all_pac
         workspace `short_path`.
       relative_gen: Whether generated files are written as `=<root-relative>`
         and passed via `--layout-gen` so `.layout` stays config-independent.
+      closure_packages: A depset of `DartPackageInfo` of the closure, written
+        to a manifest of its own (`closure_manifest`) that the runner reads
+        before the main one. The analysis of a target names that file unused
+        when the libraries it read decided its result, so a package the
+        closure gains or loses does not change its main manifest. None keeps
+        every record in the main manifest.
 
     Returns:
-      `struct(name, manifest, inputs, groups)`: `inputs` is a depset of the
-      manifest and every file it stages.
+      `struct(name, manifest, closure_manifest, inputs, groups)`: `inputs` is
+      a depset of the manifests and every file it stages.
     """
     args = ctx.actions.args()
     args.set_param_file_format("multiline")
@@ -181,6 +187,14 @@ def project_layout(ctx, config, packages, files, own, name, sdk_version, all_pac
 
     # The runner refuses two records of one package that disagree, as
     # `merge_package_records` did, and names where each came from.
+    closure_manifest = None
+    if closure_packages != None:
+        closure = ctx.actions.args()
+        closure.set_param_file_format("multiline")
+        closure.add("origin\tthe dependencies of %s" % ctx.label)
+        closure.add_all(closure_packages, map_each = _pkg_record)
+        closure_manifest = ctx.actions.declare_file(name + ".closure.layout")
+        ctx.actions.write(output = closure_manifest, content = closure)
     args.add("origin\tthe dependencies of %s" % ctx.label)
     for pkgs in packages:
         args.add_all(pkgs, map_each = _pkg_record)
@@ -202,7 +216,7 @@ def project_layout(ctx, config, packages, files, own, name, sdk_version, all_pac
     ctx.actions.write(output = manifest, content = args)
 
     options_files = [e.file for e in options_entries]
-    direct = [manifest] + options_files
+    direct = [manifest] + ([closure_manifest] if closure_manifest else []) + options_files
     transitive = []
     for group in staged:
         if type(group) == "depset":
@@ -212,6 +226,7 @@ def project_layout(ctx, config, packages, files, own, name, sdk_version, all_pac
     return struct(
         name = name,
         manifest = manifest,
+        closure_manifest = closure_manifest,
         inputs = depset(direct = direct, transitive = transitive),
         # The groups in the manifest's order, for `--layout-gen`.
         groups = (staged + [options_files, own, options_files]) if relative_gen else [],
@@ -229,9 +244,10 @@ def layout_directory(ctx, layout, action_name):
       action_name: Distinguishes this action's directory from the others'.
 
     Returns:
-      `struct(dir, proj_path, proj_name, inputs, manifest, groups)`: the
-      declared directory, the project path to pass as `--project` and its
-      basename, and the layout's inputs, manifest, and `--layout-gen` groups.
+      `struct(dir, proj_path, proj_name, inputs, manifest, closure_manifest,
+      groups)`: the declared directory, the project path to pass as
+      `--project` and its basename, and the layout's inputs, manifests, and
+      `--layout-gen` groups.
     """
     d = ctx.actions.declare_directory("%s.%s.stage" % (layout.name, action_name))
     return struct(
@@ -240,18 +256,21 @@ def layout_directory(ctx, layout, action_name):
         proj_name = layout.name + ".proj",
         inputs = layout.inputs,
         manifest = layout.manifest,
+        closure_manifest = getattr(layout, "closure_manifest", None),
         groups = getattr(layout, "groups", ()),
     )
 
 def add_layout_args(args, staged):
-    """Adds `--layout`, `--layout-gen` and `--project` for a `layout_directory` to `args`.
+    """Adds `--layout`, `--layout-closure`, `--layout-gen` and `--project` for a `layout_directory` to `args`.
 
     Args:
       args: The `Args` of the action that reads the staged project.
       staged: The struct `layout_directory` returned: its `manifest` File,
-        `dir` File, `proj_name` and `groups`.
+        `closure_manifest` File or None, `dir` File, `proj_name` and `groups`.
     """
     args.add("--layout", staged.manifest)
+    if getattr(staged, "closure_manifest", None) != None:
+        args.add("--layout-closure", staged.closure_manifest)
 
     # The generated files' paths, in the manifest's order: mapped by path
     # mapping, unlike the manifest's content (see `_layout_path`).

@@ -491,6 +491,68 @@ void main() {
     );
   });
 
+  group('--layout-closure', () {
+    test('reads closure records before the main manifest', () {
+      final String lib = input('pkg/a/lib/a.dart');
+      final closure = File('${tmp.path}/closure.layout')
+        ..writeAsStringSync(
+          'origin\tthe dependencies of //:t\n'
+          'pkg\tclosure_pkg\t../closure_pkg\t\t\n',
+        );
+      final manifest = File('${tmp.path}/main.layout')
+        ..writeAsStringSync(
+          'name\tt\n'
+          'pkg\ta\tpkg/a\t\t\n'
+          'file\t$lib\tpkg/a/lib/a.dart\t\t0\n',
+        );
+      final project = '${tmp.path}/out/t.proj';
+      final ({List<String> args, String? project}) laidOut = applyLayoutArgs([
+        '--dart',
+        'd',
+        '--layout',
+        manifest.path,
+        '--layout-closure',
+        closure.path,
+        '--project',
+        project,
+      ]);
+      expect(laidOut.args, ['--dart', 'd', '--project', project]);
+      expect(laidOut.project, project);
+      expect(read('$project/pubspec.yaml'), contains('closure_pkg: any'));
+    });
+
+    test('applyLayoutArgs keeps --layout-closure for analyzer_summary', () {
+      final String lib = input('pkg/a/lib/a.dart');
+      final closure = File('${tmp.path}/closure.layout')
+        ..writeAsStringSync(
+          'origin\tthe dependencies of //:t\n'
+          'pkg\tclosure_pkg\t../closure_pkg\t\t\n',
+        );
+      final manifest = File('${tmp.path}/main.layout')
+        ..writeAsStringSync(
+          'name\tt\n'
+          'pkg\ta\tpkg/a\t\t\n'
+          'file\t$lib\tpkg/a/lib/a.dart\t\t0\n',
+        );
+      final project = '${tmp.path}/out/t.proj';
+      final ({List<String> args, String? project}) laidOut = applyLayoutArgs([
+        '--layout',
+        manifest.path,
+        '--layout-closure',
+        closure.path,
+        '--project',
+        project,
+      ], keepClosure: true);
+      expect(laidOut.args, [
+        '--layout-closure',
+        closure.path,
+        '--project',
+        project,
+      ]);
+      expect(read('$project/pubspec.yaml'), contains('closure_pkg: any'));
+    });
+  });
+
   group('--layout-gen', () {
     const gen = 'bazel-out/cfg/bin/g/lib/gen.dart';
 
@@ -526,6 +588,30 @@ void main() {
       expect(() => resolveLayoutGen(own, []), throwsFormatException);
       expect(() => resolveLayoutGen(own, other), throwsFormatException);
       expect(() => resolveLayoutGen(source, [gen]), throwsFormatException);
+    });
+
+    test('readLayoutText resolves generated records after a closure', () {
+      final closure = File('${tmp.path}/c')
+        ..writeAsStringSync(
+          'origin\tthe dependencies of //:t\n'
+          'pkg\tdep\t../dep\t\t\n',
+        );
+      final manifest = File('${tmp.path}/m')
+        ..writeAsStringSync(
+          'name\tt\n'
+          'file\t=g/lib/gen.dart\tg/lib/gen.dart\t\t0\n',
+        );
+      expect(
+        readLayoutText(
+          ['--layout', manifest.path, '--layout-closure', closure.path],
+          manifest.path,
+          gen: [gen],
+        ),
+        'origin\tthe dependencies of //:t\n'
+        'pkg\tdep\t../dep\t\t\n'
+        'name\tt\n'
+        'file\t$gen\tg/lib/gen.dart\t\t0\n',
+      );
     });
   });
 }

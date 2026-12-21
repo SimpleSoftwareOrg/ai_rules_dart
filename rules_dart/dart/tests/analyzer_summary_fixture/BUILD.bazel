@@ -1,6 +1,7 @@
 load("//dart:defs.bzl", "dart_analysis_test", "dart_library", "dart_source_set", "dart_test")
 load(
     "//dart/tests:analyzer_summary_test.bzl",
+    "closure_files_test",
     "default_mode_test",
     "summaries_off_mode_test",
     "summaries_on_mode_test",
@@ -169,6 +170,16 @@ default_mode_test(
     size = "small",
     expect_summaries = True,
     target_under_test = "//dart/tests/analyzer_summary_fixture/flutter/consumer:flutter_consumer",
+)
+
+closure_files_test(
+    name = "embedder_consumer_closure_files_test",
+    closure_packages = [
+        "flutter_app",
+        "sky_engine",
+    ],
+    own_package = "flutter_consumer",
+    target = "//dart/tests/analyzer_summary_fixture/flutter/consumer:flutter_consumer",
 )
 
 summary_packages_test(

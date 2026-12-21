@@ -28,8 +28,10 @@ import 'analyzer_summary.dart'
         SummaryCachingResourceProvider,
         SymlinkResolutionCache,
         buildSummaryPackageConfig,
+        closureUnusedLines,
         disposeContextCollection,
         disposedContextCollectionsCount,
+        expandClosureFiles,
         inferSummarizeRoot,
         isPartFile,
         layOutSummary,
@@ -121,6 +123,123 @@ void main() {
 
   tearDown(() {
     tempDir.deleteSync(recursive: true);
+  });
+
+  group('expandClosureFiles', () {
+    test('round trips closure file arguments', () {
+      final closure = File('${tempDir.path}/a.closure')
+        ..writeAsStringSync(
+          '--summary\n'
+          '/deps/a.sum\n'
+          '--package-record\n'
+          'dep\tpkg/dep\t3.11\n',
+        );
+      final List<String> args = [
+        'summarize',
+        '--closure-file',
+        closure.path,
+        '--out',
+        'out.sum',
+      ];
+      expect(expandClosureFiles(args), [
+        ...args,
+        '--summary',
+        '/deps/a.sum',
+        '--package-record',
+        'dep\tpkg/dep\t3.11',
+      ]);
+    });
+
+    test('leaves arguments unchanged for an empty closure', () {
+      final closure = File('${tempDir.path}/empty.closure')
+        ..writeAsStringSync('');
+      final List<String> args = ['analyze', '--closure-file', closure.path];
+      expect(expandClosureFiles(args), args);
+    });
+
+    test('resolves generated paths under a mapped closure root', () {
+      final closure = File('${tempDir.path}/mapped.closure')
+        ..writeAsStringSync(
+          '--summary\n'
+          'bazel-out/k8-fastbuild/bin/dep.sum\n',
+        );
+      final List<String> args = [
+        'analyze',
+        '--closure-file',
+        closure.path,
+        '--closure-root',
+        'bazel-out/bin',
+      ];
+      expect(expandClosureFiles(args), [
+        ...args,
+        '--summary',
+        'bazel-out/bin/dep.sum',
+      ]);
+    });
+
+    test('keeps generated paths under an unmapped closure root', () {
+      final closure = File('${tempDir.path}/unmapped.closure')
+        ..writeAsStringSync(
+          '--summary\n'
+          'bazel-out/k8-fastbuild-ST-abc/bin/dep.sum\n',
+        );
+      final List<String> args = [
+        'analyze',
+        '--closure-file',
+        closure.path,
+        '--closure-root',
+        'bazel-out/k8-fastbuild/bin',
+      ];
+      expect(expandClosureFiles(args), [
+        ...args,
+        '--summary',
+        'bazel-out/k8-fastbuild-ST-abc/bin/dep.sum',
+      ]);
+    });
+
+    test('throws for a missing closure file', () {
+      expect(
+        () => expandClosureFiles([
+          'analyze',
+          '--closure-file',
+          '${tempDir.path}/missing.closure',
+        ]),
+        throwsA(isA<FileSystemException>()),
+      );
+    });
+  });
+
+  group('closureUnusedLines', () {
+    test('names closure and layout closure files', () {
+      final args = AnalyzerArgs.parse([
+        '--closure-file',
+        'a.analyze.closure',
+        '--layout-closure',
+        'a.closure.layout',
+      ]);
+      expect(closureUnusedLines(args), 'a.analyze.closure\na.closure.layout\n');
+    });
+
+    test('names none when a dependency is laid out as source', () {
+      final args = AnalyzerArgs.parse([
+        '--closure-file',
+        'a.summary.closure',
+        '--dep-source',
+        'src/lib/dep.dart',
+      ]);
+      expect(closureUnusedLines(args), '');
+      expect(
+        closureUnusedLines(
+          AnalyzerArgs.parse([
+            '--closure-file',
+            'a.summary.closure',
+            '--dep-dir',
+            'src/lib/dep',
+          ]),
+        ),
+        '',
+      );
+    });
   });
 
   group('BoundedResourceProvider', () {
