@@ -1,0 +1,15 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
+
+# Its own Bazel package so `package:flutter_test` has a root distinct from the
+# test using it.
+dart_library(
+    name = "fake_flutter_test",
+    package_name = "flutter_test",
+    srcs = ["lib/flutter_test.dart"],
+    visibility = ["//flutter/tests:__pkg__"],
+)
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)
