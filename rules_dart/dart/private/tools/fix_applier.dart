@@ -66,11 +66,30 @@ _ApplierArgs _parseApplierArgs(List<String> args) {
         fixesDir = _flagValue(args, ++i);
       case '--dry-run':
         dryRun = true;
+      case '--code':
+        _rejectCode('--code', i + 1 < args.length ? args[i + 1] : '');
       default:
+        if (args[i].startsWith('--code=')) {
+          _rejectCode(args[i], args[i].substring('--code='.length));
+        }
         _usageError('unknown argument ${args[i]}');
     }
   }
   return (manifest: manifestPath, fixes: fixesDir, dryRun: dryRun);
+}
+
+Never _rejectCode(String raw, String code) {
+  final flag = code.isEmpty
+      ? '--@rules_dart//dart:fix_codes=<code>'
+      : '--@rules_dart//dart:fix_codes=$code';
+  stderr.writeln(
+    'fix_applier: $raw cannot select fix codes when fixes are applied: they '
+    'are computed by the build action before this tool runs.\n'
+    '  Pass the build setting instead (repeatable for several codes), for '
+    'example:\n'
+    '    bazel run //:fix $flag',
+  );
+  exit(64);
 }
 
 /// Resolved manifest and fixes directory, from flags or the environment.

@@ -36,6 +36,7 @@ load(":dart_analysis_test_direct_test.bzl", "dart_analysis_test_direct_test_suit
 load(":dart_binary_bundle_test.bzl", "dart_binary_bundle_test_suite")
 load(":dart_binary_test.bzl", "dart_binary_test_suite")
 load(":dart_code_asset_direct_test.bzl", "dart_code_asset_direct_test_suite")
+load(":dart_fix_codes_test.bzl", "dart_fix_codes_test_suite")
 load(":dart_fix_direct_test.bzl", "dart_fix_direct_test_suite")
 load(":dart_format_direct_test.bzl", "dart_format_direct_test_suite")
 load(":dart_package_member_direct_test.bzl", "dart_package_member_direct_test_suite")
@@ -317,6 +318,8 @@ compile_wrapper_test_suite(name = "compile_wrapper_test")
 unbacked_embedder_test_suite(name = "unbacked_embedder_test")
 
 closure_facts_test_suite(name = "closure_facts_test")
+
+dart_fix_codes_test_suite(name = "dart_fix_codes")
 
 dart_fix_direct_test_suite(name = "dart_fix_direct")
 

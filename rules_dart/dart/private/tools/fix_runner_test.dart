@@ -633,7 +633,7 @@ void _defineFixTargetTests(Directory Function() currentTmp) {
       final scratch = Directory('${base.path}/spy.scratch');
       final fixes = Directory('${base.path}/spy.fixes');
       final manifest = File('${base.path}/spy.manifest.json');
-      final targets = <String>[];
+      final calls = <({String target, List<String> codes})>[];
 
       fix_runner.runFix(
         [
@@ -649,18 +649,24 @@ void _defineFixTargetTests(Directory Function() currentTmp) {
           manifest.path,
           '--eligible',
           eligible.path,
+          '--code=prefer_final_locals',
+          '--code',
+          'annotate_overrides',
         ],
-        runDartFix: (_, String target) {
-          targets.add(target);
+        runDartFix: (_, String target, List<String> codes) {
+          calls.add((target: target, codes: codes));
           return ProcessResult(0, 0, '', '');
         },
       );
-      expect(targets, ['${scratch.path}/src/pkg/lib']);
+      expect(calls.map((call) => call.target), ['${scratch.path}/src/pkg/lib']);
+      expect(calls.map((call) => call.codes), [
+        ['prefer_final_locals', 'annotate_overrides'],
+      ]);
 
       // Adding a non-eligible file in `src/pkg/lib` falls back to scratch root.
       File('${project.path}/src/pkg/lib/sibling.dart')
           .writeAsStringSync('const s = 1;\n');
-      targets.clear();
+      calls.clear();
       fix_runner.runFix(
         [
           '--dart',
@@ -676,16 +682,17 @@ void _defineFixTargetTests(Directory Function() currentTmp) {
           '--eligible',
           eligible.path,
         ],
-        runDartFix: (_, String target) {
-          targets.add(target);
+        runDartFix: (_, String target, List<String> codes) {
+          calls.add((target: target, codes: codes));
           return ProcessResult(0, 0, '', '');
         },
       );
-      expect(targets, [scratch.path]);
+      expect(calls.map((call) => call.target), [scratch.path]);
+      expect(calls.single.codes, isEmpty);
 
       // Empty eligible skips invoking `dart fix` and emits empty outputs.
       eligible.writeAsStringSync('');
-      targets.clear();
+      calls.clear();
       fix_runner.runFix(
         [
           '--dart',
@@ -701,12 +708,12 @@ void _defineFixTargetTests(Directory Function() currentTmp) {
           '--eligible',
           eligible.path,
         ],
-        runDartFix: (_, String target) {
-          targets.add(target);
+        runDartFix: (_, String target, List<String> codes) {
+          calls.add((target: target, codes: codes));
           return ProcessResult(0, 0, '', '');
         },
       );
-      expect(targets, isEmpty);
+      expect(calls, isEmpty);
       expect(fixes.existsSync(), isTrue);
       expect(fixes.listSync(), isEmpty);
       final decoded =
@@ -917,9 +924,9 @@ void _defineProjectLintFixTests(
             '--eligible',
             eligible.path,
           ],
-          runDartFix: (String dart, String target) {
+          runDartFix: (String dart, String target, List<String> codes) {
             observedTargets.add(target);
-            return fix_runner.runDartFixProcess(dart, target);
+            return fix_runner.runDartFixProcess(dart, target, codes);
           },
         );
         expect(observedTargets, ['${scopedScratch.path}$expectedTargetSuffix']);
@@ -943,8 +950,8 @@ void _defineProjectLintFixTests(
             '--eligible',
             eligible.path,
           ],
-          runDartFix: (String dart, _) =>
-              fix_runner.runDartFixProcess(dart, rootScratch.path),
+          runDartFix: (String dart, _, List<String> codes) =>
+              fix_runner.runDartFixProcess(dart, rootScratch.path, codes),
         );
 
         expect(
@@ -1030,6 +1037,118 @@ void _defineProjectLintFixTests(
         eligibleMap: {'src/dirty/lib/model.dart': 'dirty/lib/model.dart'},
         expectedTargetSuffix: '',
       );
+    },
+  );
+
+  test(
+    'fix_runner applies only each selected --code fix, including disabled lints',
+    skip: args.isEmpty ? 'needs dart SDK runfiles path in args[0]' : null,
+    () {
+      final String dartBin = Runfiles.create().rlocation(args[0]);
+      final Directory base = currentTmp();
+      final project = Directory('${base.path}/codes.proj')
+        ..createSync(recursive: true);
+      Directory('${project.path}/src/pkg/lib').createSync(recursive: true);
+      Directory('${project.path}/.dart_tool').createSync(recursive: true);
+      File('${project.path}/pubspec.yaml')
+          .writeAsStringSync('name: demo\nenvironment:\n  sdk: "^3.0.0"\n');
+      File('${project.path}/analysis_options.yaml')
+          .writeAsStringSync('linter:\n  rules:\n    - prefer_final_locals\n');
+      File('${project.path}/.dart_tool/package_config.json').writeAsStringSync(
+        '${jsonEncode({
+          'configVersion': 2,
+          'packages': [
+            {'name': 'demo', 'rootUri': '../src/pkg', 'packageUri': 'lib/', 'languageVersion': '3.0'},
+          ],
+        })}\n',
+      );
+      File('${project.path}/src/pkg/pubspec.yaml')
+          .writeAsStringSync('name: demo\nenvironment:\n  sdk: "^3.0.0"\n');
+      File('${project.path}/src/pkg/lib/a.dart').writeAsStringSync(
+        'class Base {\n'
+        '  int value() => 1;\n'
+        '}\n'
+        '\n'
+        'class Child extends Base {\n'
+        '  int value() {\n'
+        '    var local = 2;\n'
+        '    return local;\n'
+        '  }\n'
+        '}\n',
+      );
+      final eligible = File('${base.path}/codes.eligible')
+        ..writeAsStringSync('src/pkg/lib/a.dart\tlib/a.dart\n');
+
+      String fix(String label, List<String> codes) {
+        final scratch = Directory('${base.path}/$label.scratch');
+        final fixes = Directory('${base.path}/$label.fixes');
+        final manifest = File('${base.path}/$label.manifest.json');
+        fix_runner.main([
+          '--dart',
+          dartBin,
+          '--project',
+          project.path,
+          '--scratch',
+          scratch.path,
+          '--fixes',
+          fixes.path,
+          '--manifest',
+          manifest.path,
+          '--eligible',
+          eligible.path,
+          for (final code in codes) '--code=$code',
+        ]);
+        return File('${fixes.path}/lib/a.dart').readAsStringSync();
+      }
+
+      final String onlyOverride = fix('override', ['annotate_overrides']);
+      expect(onlyOverride, contains('@override'));
+      expect(onlyOverride, contains('var local = 2;'));
+
+      final String onlyFinal = fix('final', ['prefer_final_locals']);
+      expect(onlyFinal, isNot(contains('@override')));
+      expect(onlyFinal, contains('final local = 2;'));
+
+      final String both = fix('both', [
+        'annotate_overrides',
+        'prefer_final_locals',
+      ]);
+      expect(both, contains('@override'));
+      expect(both, contains('final local = 2;'));
+    },
+  );
+
+  test(
+    'fix_runner reports dart fix error for an unknown --code',
+    skip: args.isEmpty ? 'needs dart SDK runfiles path in args[0]' : null,
+    () {
+      final String dartBin = Runfiles.create().rlocation(args[0]);
+      final Directory base = currentTmp();
+      final project = Directory('${base.path}/unknown.proj')
+        ..createSync(recursive: true);
+      Directory('${project.path}/lib').createSync(recursive: true);
+      Directory('${project.path}/.dart_tool').createSync(recursive: true);
+      File('${project.path}/pubspec.yaml')
+          .writeAsStringSync('name: demo\nenvironment:\n  sdk: "^3.0.0"\n');
+      File('${project.path}/.dart_tool/package_config.json').writeAsStringSync(
+        '${jsonEncode({
+          'configVersion': 2,
+          'packages': [
+            {'name': 'demo', 'rootUri': '..', 'packageUri': 'lib/', 'languageVersion': '3.0'},
+          ],
+        })}\n',
+      );
+      File('${project.path}/lib/a.dart').writeAsStringSync('const a = 1;\n');
+
+      final ProcessResult result = fix_runner.runDartFixProcess(
+        dartBin,
+        project.path,
+        ['no_such_code'],
+      );
+      expect(result.exitCode, isNot(0));
+      final output = '${result.stdout}${result.stderr}';
+      expect(output, contains('no_such_code'));
+      expect(output, contains('not defined by the analyzer'));
     },
   );
 }

@@ -43,6 +43,27 @@ void main(List<String> args) {
   final after = File(r.rlocation('_main/clean/lib/model.dart'))
       .readAsStringSync();
 
+  final rejected = Process.runSync(
+    exe,
+    ['--code=annotate_overrides'],
+    environment: {
+      'BUILD_WORKSPACE_DIRECTORY': Platform.environment['TEST_TMPDIR']!,
+    },
+    stdoutEncoding: systemEncoding,
+    stderrEncoding: systemEncoding,
+  );
+  if (rejected.exitCode == 0) {
+    failures.add('--code was accepted as a run argument');
+  }
+  final rejectedOutput = '${rejected.stdout}${rejected.stderr}';
+  if (!rejectedOutput.contains(
+    '--@rules_dart//dart:fix_codes=annotate_overrides',
+  )) {
+    failures.add(
+      '--code refusal does not print the build setting:\n$rejectedOutput',
+    );
+  }
+
   final dry = _run(exe, manifest, fixes, before, dryRun: true);
   if (dry.tree != before) {
     failures.add('--dry-run modified $_fixedRelative');

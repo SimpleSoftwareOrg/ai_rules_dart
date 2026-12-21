@@ -894,7 +894,7 @@ def _analyze_format_checks(ctx, info, srcs, opts):
         for version, paths in sorted(by_version.items())
     ]
 
-def _analyze_fix_outputs(ctx, name, layout, own_paths, sdk_inputs, dart_sdk_info):
+def _analyze_fix_outputs(ctx, name, layout, own_paths, sdk_inputs, dart_sdk_info, codes):
     """Runs the fix action over the staged project. Returns (fixes, manifest)."""
     eligible = ctx.actions.declare_file(name + ".eligible")
     ctx.actions.write(
@@ -912,6 +912,7 @@ def _analyze_fix_outputs(ctx, name, layout, own_paths, sdk_inputs, dart_sdk_info
     fix_args.add_all([fixes], before_each = "--fixes", expand_directories = False)
     fix_args.add("--manifest", manifest)
     fix_args.add("--eligible", eligible)
+    fix_args.add_all(codes, format_each = "--code=%s")
     ctx.actions.run(
         executable = dart_sdk_info.dart,
         arguments = [_file_args(ctx, ctx.executable._fix_tool), fix_args],
@@ -1101,7 +1102,10 @@ def _dart_analyze_aspect_impl(target, ctx):
         fix_mismatch = kernel_sdk_mismatch_error(ctx.label, "_fix_tool", ctx.attr._fix_tool, dart_sdk_info.version)
         if fix_mismatch != None:
             fail(fix_mismatch)
-        fixes, manifest = _analyze_fix_outputs(ctx, name, _get_staged(), own_paths, _get_sdk_inputs(), dart_sdk_info)
+        codes = []
+        for raw_codes in ctx.attr._fix_codes[BuildSettingInfo].value:
+            codes.extend([code for code in raw_codes.split(",") if code])
+        fixes, manifest = _analyze_fix_outputs(ctx, name, _get_staged(), own_paths, _get_sdk_inputs(), dart_sdk_info, codes)
         groups["dart_fix_fixes"] = depset([fixes])
         groups["dart_fix_manifest"] = depset([manifest])
         providers.append(DartFixOutputsInfo(fixes = fixes, manifest = manifest))
@@ -1140,6 +1144,11 @@ dart_analyze = aspect(
         "_fix_outputs": attr.label(
             doc = "Build setting: declare `dart_fix` actions and output groups on the aspect. Defaults to `//dart:analyzer_fix_outputs`.",
             default = "//dart:analyzer_fix_outputs",
+            providers = [BuildSettingInfo],
+        ),
+        "_fix_codes": attr.label(
+            doc = "Build setting: diagnostic codes the fix action selects, repeatable; empty applies every enabled fix. Defaults to `//dart:fix_codes`.",
+            default = "//dart:fix_codes",
             providers = [BuildSettingInfo],
         ),
         "_sdk_summary": attr.label(

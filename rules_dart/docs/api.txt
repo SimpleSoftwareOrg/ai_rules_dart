@@ -777,6 +777,7 @@ flag @rules_dart//dart:auto_binary_mode string_flag default="kernel"
 flag @rules_dart//dart:build_runner_dep_outlines bool_flag default=False [experimental]
 flag @rules_dart//dart:closed_outlines bool_flag default=False [experimental]
 flag @rules_dart//dart:extra_dart_defines dart_defines_flag default=[]
+flag @rules_dart//dart:fix_codes repeatable_string_flag default=[]
 flag @rules_dart//dart:hook_android_api int_flag default=24
 flag @rules_dart//dart:jit_snapshot_fallback bool_flag default=False
 flag @rules_dart//dart:jit_snapshot_lock_timeout int_flag default=300
