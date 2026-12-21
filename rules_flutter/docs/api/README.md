@@ -44,6 +44,7 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_flutter/`.
 | `@rules_flutter//flutter:android_abis` | `string_list_flag` | `[]` | stable |
 | `@rules_flutter//flutter:android_debug_key` | `label_flag` | `"//flutter/private/android_model:debug_key"` | stable |
 | `@rules_flutter//flutter:android_emulator_snapshot` | `bool_flag` | `False` | stable |
+| `@rules_flutter//flutter:branch_coverage` | `bool_flag` | `False` | stable |
 | `@rules_flutter//flutter:build_name` | `string_flag` | `""` | stable |
 | `@rules_flutter//flutter:build_number` | `string_flag` | `""` | stable |
 | `@rules_flutter//flutter:desktop_beta_notice` | `bool_flag` | `True` | stable |

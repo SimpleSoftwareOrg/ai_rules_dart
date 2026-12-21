@@ -154,6 +154,11 @@ flutter_prebuilt_test = rule(
             default = Label("@rules_flutter_tools//:flutter_test_runner"),
             cfg = "exec",
         ),
+        "_branch_coverage": attr.label(
+            doc = "The //flutter:branch_coverage build setting: collect branch " +
+                  "coverage in bazel coverage runs.",
+            default = Label("//flutter:branch_coverage"),
+        ),
         "_windows_constraint": attr.label(
             doc = "Windows platform constraint value, matched against the " +
                   "target platform.",

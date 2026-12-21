@@ -261,14 +261,18 @@ void main() {
       expect(result.hadRecords, isTrue);
       expect(
         result.lcov,
+        'SF:$testUri\n'
+        'DA:1,1\n'
+        'DA:3,1\n'
+        'LF:2\n'
+        'LH:2\n'
+        'end_of_record\n'
         'SF:$logicUri\n'
         'DA:1,1\n'
         'DA:2,1\n'
         'DA:10,1\n'
-        'end_of_record\n'
-        'SF:$testUri\n'
-        'DA:1,1\n'
-        'DA:3,1\n'
+        'LF:3\n'
+        'LH:3\n'
         'end_of_record',
       );
     });
@@ -301,7 +305,10 @@ void main() {
         resolveSource: (_) => crlfFile.path,
       );
       expect(result.hadRecords, isTrue);
-      expect(result.lcov, 'SF:$uri\nDA:1,1\nDA:6,1\nend_of_record');
+      expect(
+        result.lcov,
+        'SF:$uri\nDA:1,1\nDA:6,1\nLF:2\nLH:2\nend_of_record',
+      );
     });
 
     test(
@@ -375,6 +382,8 @@ void main() {
         'SF:package:app/missing.dart\n'
         'DA:5,1\n'
         'DA:7,0\n'
+        'LF:2\n'
+        'LH:1\n'
         'end_of_record',
       );
     });
@@ -437,6 +446,8 @@ void main() {
         result.lcov,
         'SF:package:app/a.dart\n'
         'DA:2,1\n'
+        'LF:1\n'
+        'LH:1\n'
         'end_of_record',
       );
     });
@@ -470,6 +481,8 @@ int f() {
         'SF:${file.path}\n'
         'DA:1,1\n'
         'DA:3,1\n'
+        'LF:2\n'
+        'LH:2\n'
         'end_of_record',
       );
     });
@@ -516,6 +529,43 @@ int f() {
       expect(second.hadRecords, isTrue);
       expect(second.lcov, isEmpty);
       expect(resolverCalls, 1);
+    });
+
+    test('renders branch records with totals from branchCoverage', () {
+      final CoverageResult result = formatSourceReportLcov(
+        _report(
+          scripts: const ['package:app/a.dart'],
+          ranges: const [
+            {
+              'scriptIndex': 0,
+              'coverage': {
+                'hits': [2],
+                'misses': [5],
+              },
+              'branchCoverage': {
+                'hits': [2],
+                'misses': [4],
+              },
+            },
+          ],
+        ),
+        checkIgnoredLines: false,
+      );
+
+      expect(result.hadRecords, isTrue);
+      expect(
+        result.lcov,
+        'SF:package:app/a.dart\n'
+        'DA:2,1\n'
+        'DA:5,0\n'
+        'LF:2\n'
+        'LH:1\n'
+        'BRDA:2,0,0,1\n'
+        'BRDA:4,0,0,0\n'
+        'BRF:2\n'
+        'BRH:1\n'
+        'end_of_record',
+      );
     });
   });
 
@@ -897,9 +947,13 @@ int f() {
           'SF:app/lib/logic.dart\n'
           'DA:12,1\n'
           'DA:14,0\n'
+          'LF:2\n'
+          'LH:1\n'
           'end_of_record\n'
           'SF:bazel-out/k8-fastbuild/bin/app/lib/gen.g.dart\n'
           'DA:7,1\n'
+          'LF:1\n'
+          'LH:1\n'
           'end_of_record',
         );
       },
@@ -954,6 +1008,8 @@ int f() {
         result.lcov,
         'SF:app/lib/logic.dart\n'
         'DA:3,2\n'
+        'LF:1\n'
+        'LH:1\n'
         'end_of_record',
       );
     });

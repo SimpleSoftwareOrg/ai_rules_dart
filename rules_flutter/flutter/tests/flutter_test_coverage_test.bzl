@@ -200,6 +200,31 @@ _flutter_test_coverage_on_test = analysistest.make(
     },
 )
 
+def _flutter_test_branch_coverage_impl(ctx):
+    """The branch_coverage flag reaches the runner as FLUTTER_TEST_BRANCH_COVERAGE."""
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    run_env = target[RunEnvironmentInfo].environment
+    if ctx.attr.enabled:
+        asserts.equals(env, "1", run_env.get("FLUTTER_TEST_BRANCH_COVERAGE"))
+    else:
+        asserts.false(env, "FLUTTER_TEST_BRANCH_COVERAGE" in run_env)
+    return analysistest.end(env)
+
+def _branch_coverage_test(enabled):
+    return analysistest.make(
+        _flutter_test_branch_coverage_impl,
+        config_settings = {
+            "//command_line_option:collect_code_coverage": True,
+            "//command_line_option:instrumentation_filter": _FILTER_LOCAL_PKGS,
+            str(Label("//flutter:branch_coverage")): enabled,
+        },
+        attrs = {"enabled": attr.bool(mandatory = True)},
+    )
+
+_flutter_test_branch_coverage_on_test = _branch_coverage_test(True)
+_flutter_test_branch_coverage_off_test = _branch_coverage_test(False)
+
 def flutter_test_coverage_test_suite(name):
     """Defines the coverage-scope unit and analysis tests.
 
@@ -221,6 +246,8 @@ def flutter_test_coverage_test_suite(name):
         name + "_test_filter_with_test_targets",
         name + "_test_coverage_off",
         name + "_test_coverage_on",
+        name + "_test_branch_coverage_on",
+        name + "_test_branch_coverage_off",
     ]
     _instrumented_in_scope_test(
         name = name + "_lib_instrumented",
@@ -268,6 +295,18 @@ def flutter_test_coverage_test_suite(name):
         expected_map = "cov_flutter_test.coverage_map.json",
         expected_unused = "cov_flutter_test.coverage_map.unused_inputs",
         expected_generated = "cov_flutter_test.coverage_generated",
+        size = "small",
+    )
+    _flutter_test_branch_coverage_on_test(
+        name = name + "_test_branch_coverage_on",
+        target_under_test = "//flutter/tests/coverage_fixture/test:cov_flutter_test",
+        enabled = True,
+        size = "small",
+    )
+    _flutter_test_branch_coverage_off_test(
+        name = name + "_test_branch_coverage_off",
+        target_under_test = "//flutter/tests/coverage_fixture/test:cov_flutter_test",
+        enabled = False,
         size = "small",
     )
 

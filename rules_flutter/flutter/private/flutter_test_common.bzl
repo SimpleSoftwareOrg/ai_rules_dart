@@ -8,6 +8,7 @@ that contract: `flutter_test` compiles the kernel it runs while
 runner's start-up keys twice.
 """
 
+load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_dart//dart:providers.bzl", "DartInfo")
 load("@rules_dart//dart:utils.bzl", "runfiles_path")
 
@@ -270,6 +271,7 @@ _RESERVED_TEST_ENV_KEYS = [
     "FLUTTER_TEST_LIBRARY_TAGS",
     "FLUTTER_TEST_BASE_DILL",
     "FLUTTER_TEST_SNAPSHOT",
+    "FLUTTER_TEST_BRANCH_COVERAGE",
     "FLUTTER_TEST_DART_TEST_YAML",
     "FLUTTER_TEST_DART_TEST_YAML_MODE",
 ]
@@ -392,6 +394,9 @@ def _base_runner_env(ctx, flutter_sdk_info, artifacts, selection):
         # The package's name, the tester's `APP_NAME` as `flutter test` sets it.
         "FLUTTER_TEST_APP_NAME": getattr(ctx.attr, "package_name", "") or "",
     }
+    branch_coverage = getattr(ctx.attr, "_branch_coverage", None)
+    if branch_coverage != None and branch_coverage[BuildSettingInfo].value:
+        env["FLUTTER_TEST_BRANCH_COVERAGE"] = "1"
     if selection.project_dir != None:
         env["FLUTTER_TEST_PROJECT_DIR"] = selection.project_dir
     if artifacts.assets_dir != None:

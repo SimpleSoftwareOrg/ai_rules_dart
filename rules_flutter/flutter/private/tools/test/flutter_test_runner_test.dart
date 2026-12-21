@@ -52,7 +52,11 @@ class _FakeVmService {
           final Future<Map<String, dynamic>> Function()? asyncHandler =
               asyncHandlers[method];
           final Map<String, dynamic> Function()? handler = handlers[method];
-          if (asyncHandler == null && handler == null) {
+          final Map<String, dynamic> Function(Map<String, dynamic>)?
+          paramsHandler = handlersWithParams[method];
+          if (asyncHandler == null &&
+              handler == null &&
+              paramsHandler == null) {
             if (socket.readyState == WebSocket.open) {
               socket.add(
                 json.encode({
@@ -69,6 +73,10 @@ class _FakeVmService {
           }
           final Map<String, dynamic> reply = asyncHandler != null
               ? await asyncHandler()
+              : paramsHandler != null
+              ? paramsHandler(
+                  (message['params'] as Map?)?.cast<String, dynamic>() ?? {},
+                )
               : handler!();
           if (socket.readyState == WebSocket.open) {
             socket.add(json.encode({'jsonrpc': '2.0', 'id': id, ...reply}));
@@ -119,6 +127,10 @@ class _FakeVmService {
   /// Keyed by RPC method; each returns the `result`/`error` half of a reply.
   final handlers = <String, Map<String, dynamic> Function()>{};
 
+  /// Like [handlers], for a reply that depends on the RPC parameters.
+  final handlersWithParams =
+      <String, Map<String, dynamic> Function(Map<String, dynamic>)>{};
+
   /// Async alternative to [handlers] for tests that stall or sequence an RPC.
   final asyncHandlers = <String, Future<Map<String, dynamic>> Function()>{};
 
@@ -168,6 +180,13 @@ void main() {
     sourceReportParams.clear();
     calledMethods.clear();
     vm.handlers['getSourceReport'] = _oneScriptReport;
+    vm.handlers['getObject'] = () => {
+      'result': {
+        'type': 'Script',
+        'id': 'script-1',
+        'uri': 'file:///pkg/a.dart',
+      },
+    };
     vm.onRequest = (method, params) {
       calledMethods.add(method);
       if (method == 'getSourceReport') sourceReportParams.add(params);
@@ -178,16 +197,20 @@ void main() {
 
   group('collectCoverage', () {
     test(
-      'renders hits and misses as LCOV line records without getObject',
+      'renders hits and misses as LCOV records with function totals',
       () async {
         expect(
           await coverage.collectCoverage(vm.httpUri, const []),
           'SF:/pkg/a.dart\n'
+          'FNF:0\n'
+          'FNH:0\n'
           'DA:5,1\n'
           'DA:7,0\n'
+          'LF:2\n'
+          'LH:1\n'
           'end_of_record',
         );
-        expect(calledMethods, ['getVM', 'getSourceReport']);
+        expect(calledMethods, ['getVM', 'getSourceReport', 'getObject']);
         expect(sourceReportParams.single['reportLines'], isTrue);
       },
     );
@@ -222,10 +245,14 @@ void main() {
         expect(
           await coverage.collectCoverage(vm.httpUri, const []),
           'SF:/pkg/a.dart\n'
+          'FNF:0\n'
+          'FNH:0\n'
           'DA:5,3\n'
           'DA:7,1\n'
           'DA:9,0\n'
           'DA:11,0\n'
+          'LF:4\n'
+          'LH:2\n'
           'end_of_record',
         );
       },
@@ -276,10 +303,167 @@ void main() {
         expect(
           await coverage.collectCoverage(vm.httpUri, const []),
           'SF:package:pkg/a.dart\n'
+          'FNF:0\n'
+          'FNH:0\n'
           'DA:12,1\n'
           'DA:14,0\n'
+          'LF:2\n'
+          'LH:1\n'
           'end_of_record',
         );
+      },
+    );
+
+    test(
+      'collects function names with FNDA:0 and branch records when branch coverage is on',
+      () async {
+        const scriptUri = 'package:app/a.dart';
+        final Map<String, dynamic> scriptRef = {
+          'id': 'script-1',
+          'uri': scriptUri,
+        };
+        final Map<String, dynamic> scriptObject = {
+          'type': 'Script',
+          'id': 'script-1',
+          'uri': scriptUri,
+          'library': {'type': '@Library', 'id': 'lib-1'},
+          'tokenPosTable': [
+            [2, 10, 1],
+            [5, 50, 1],
+            [7, 70, 1],
+          ],
+        };
+        final Map<String, dynamic> libraryObject = {
+          'type': 'Library',
+          'id': 'lib-1',
+          'functions': [
+            {
+              'type': '@Function',
+              'id': 'fn-main',
+              'name': 'main',
+              'owner': {'type': '@Library', 'id': 'lib-1'},
+              'location': {'script': scriptRef, 'tokenPos': 10},
+            },
+            {
+              'type': '@Function',
+              'id': 'fn-unused',
+              'name': 'unused',
+              'owner': {'type': '@Library', 'id': 'lib-1'},
+              'location': {'script': scriptRef, 'line': 5, 'tokenPos': 50},
+            },
+          ],
+          'classes': [
+            {'type': '@Class', 'id': 'class-1', 'name': 'Foo'},
+          ],
+        };
+        final Map<String, dynamic> classObject = {
+          'type': 'Class',
+          'id': 'class-1',
+          'name': 'Foo',
+          'functions': [
+            {
+              'type': '@Function',
+              'id': 'fn-ctor',
+              'name': 'Foo',
+              'owner': {'type': '@Class', 'id': 'class-1'},
+              'location': {'script': scriptRef, 'line': 7, 'tokenPos': 70},
+            },
+          ],
+        };
+        vm.handlers['getSourceReport'] = () => {
+          'result': {
+            'scripts': [scriptRef],
+            'ranges': [
+              {
+                'scriptIndex': 0,
+                'coverage': {
+                  'hits': [2],
+                  'misses': [5],
+                },
+                'branchCoverage': {
+                  'hits': [2],
+                  'misses': [4],
+                },
+              },
+            ],
+          },
+        };
+        vm.handlersWithParams['getObject'] = (params) {
+          return switch (params['objectId']) {
+            'script-1' => {'result': scriptObject},
+            'lib-1' => {'result': libraryObject},
+            'class-1' => {'result': classObject},
+            _ => throw StateError('unexpected object ${params['objectId']}'),
+          };
+        };
+
+        final String lcov = await coverage.collectCoverage(
+          vm.httpUri,
+          const [],
+          branchCoverage: true,
+        );
+
+        expect(sourceReportParams.single['reports'], [
+          'Coverage',
+          'BranchCoverage',
+        ]);
+        expect(
+          lcov,
+          'SF:package:app/a.dart\n'
+          'FN:2,main\n'
+          'FN:5,unused\n'
+          'FN:7,Foo.Foo\n'
+          'FNDA:1,main\n'
+          'FNDA:0,unused\n'
+          'FNDA:0,Foo.Foo\n'
+          'FNF:3\n'
+          'FNH:1\n'
+          'DA:2,1\n'
+          'DA:5,0\n'
+          'LF:2\n'
+          'LH:1\n'
+          'BRDA:2,0,0,1\n'
+          'BRDA:4,0,0,0\n'
+          'BRF:2\n'
+          'BRH:1\n'
+          'end_of_record',
+        );
+      },
+    );
+
+    test(
+      'does not request or write branch records unless branch coverage is on',
+      () async {
+        vm.handlers['getSourceReport'] = () => {
+          'result': {
+            'scripts': [
+              {'id': 'script-1', 'uri': 'package:app/a.dart'},
+            ],
+            'ranges': [
+              {
+                'scriptIndex': 0,
+                'coverage': {
+                  'hits': [2],
+                  'misses': [5],
+                },
+                'branchCoverage': {
+                  'hits': [2],
+                  'misses': [4],
+                },
+              },
+            ],
+          },
+        };
+
+        final String lcov = await coverage.collectCoverage(
+          vm.httpUri,
+          const [],
+        );
+
+        expect(sourceReportParams.single['reports'], ['Coverage']);
+        expect(lcov, isNot(contains('BRDA:')));
+        expect(lcov, isNot(contains('BRF:')));
+        expect(lcov, isNot(contains('BRH:')));
       },
     );
 
@@ -434,7 +618,16 @@ void main() {
           isFalse,
         );
         expect(result.hadRecords, isTrue);
-        expect(result.lcov, 'SF:pkg/lib/s.dart\nDA:1,1\nend_of_record');
+        expect(
+          result.lcov,
+          'SF:pkg/lib/s.dart\n'
+          'FNF:0\n'
+          'FNH:0\n'
+          'DA:1,1\n'
+          'LF:1\n'
+          'LH:1\n'
+          'end_of_record',
+        );
       },
     );
   });
@@ -500,9 +693,13 @@ int f(int n) {
       expect(
         result.lcov,
         'SF:package:app/logic.dart\n'
+        'FNF:0\n'
+        'FNH:0\n'
         'DA:1,1\n'
         'DA:2,1\n'
         'DA:5,1\n'
+        'LF:3\n'
+        'LH:3\n'
         'end_of_record',
       );
     });
@@ -630,11 +827,20 @@ int f(int n) {
           expect(
             lcov,
             'SF:/pkg/a.dart\n'
+            'FNF:0\n'
+            'FNH:0\n'
             'DA:5,1\n'
             'DA:7,0\n'
+            'LF:2\n'
+            'LH:1\n'
             'end_of_record',
           );
-          expect(calledMethods, ['getVM', 'getVM', 'getSourceReport']);
+          expect(calledMethods, [
+            'getVM',
+            'getVM',
+            'getSourceReport',
+            'getObject',
+          ]);
           expect(sourceReportParams.single['isolateId'], 'iso-fresh');
           await vm.waitForAllSocketsClosed();
           expect(vm.openSockets, 0);
@@ -687,7 +893,12 @@ int f(int n) {
           releaseWarmUp.complete();
           final String lcov = await collection;
           expect(lcov, contains('SF:/pkg/a.dart'));
-          expect(calledMethods, ['getVM', 'getVM', 'getSourceReport']);
+          expect(calledMethods, [
+            'getVM',
+            'getVM',
+            'getSourceReport',
+            'getObject',
+          ]);
           expect(sourceReportParams.single['isolateId'], 'iso-current');
         } finally {
           await conn.close();
@@ -1523,6 +1734,23 @@ int f(int n) {
       );
       expect(cmd, contains('--enable-impeller'));
       expect(cmd.where((a) => a.startsWith('--flutter-assets-dir=')), isEmpty);
+    });
+
+    test('passes no Dart VM flag for branch coverage', () {
+      final List<String> cmd = runner.buildTesterCommand(
+        tester: '/path/to/flutter_tester',
+        icu: '/path/to/icudtl.dat',
+        assetsDir: null,
+        dill: '/path/to/test.dill',
+        enableVmService: true,
+        impeller: false,
+      );
+      expect(
+        cmd.where(
+          (a) => a.startsWith('--dart-flags') || a.contains('branch-coverage'),
+        ),
+        isEmpty,
+      );
     });
 
     test('passes isolate files of their own (Flutter 3.44)', () {

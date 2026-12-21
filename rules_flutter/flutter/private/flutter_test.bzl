@@ -648,6 +648,13 @@ _TEST_ATTRS["_test_snapshot"] = attr.label(
     providers = [BuildSettingInfo],
 )
 
+_TEST_ATTRS["_branch_coverage"] = attr.label(
+    doc = "The //flutter:branch_coverage build setting: collect branch coverage " +
+          "in bazel coverage runs.",
+    default = Label("//flutter:branch_coverage"),
+    providers = [BuildSettingInfo],
+)
+
 _TEST_ATTRS["dart_test_yaml"] = attr.string(
     default = "report",
     values = ["report", "apply"],
