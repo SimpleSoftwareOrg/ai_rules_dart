@@ -15,7 +15,7 @@ visibility(["//dart/..."])
 
 VM_PRODUCT_ATTR = {
     "_vm_product": attr.label(
-        doc = "The `//dart/private:vm_product` build setting: the `dart.vm.product` value library modules compile with. `dart_test` transitions it to `False`.",
+        doc = "The `//dart/private:vm_product` build setting: the `dart.vm.product` value library modules compile with. `dart_test` and a linking `jit-snapshot` binary transition it to `False`.",
         default = Label("//dart/private:vm_product"),
         providers = [BuildSettingInfo],
     ),
@@ -74,7 +74,8 @@ def kernel_compile_settings(
       extra_frontend_flags: Extra flags for the module compiler:
         `--track-widget-creation`, `--enable-experiment=<name>`.
       product: The value of `-Ddart.vm.product` for a `vm` target: `True`
-        for kernel binaries, `False` for tests (as under `dart test`).
+        for kernel binaries, `False` for tests and `jit-snapshot` binaries
+        (as under the JIT VM).
       embed_sources: Whether library modules embed their own source text
         (`--embed-sources`). False by default, so `dart_test` and Dart CLI
         tools keep textless modules.

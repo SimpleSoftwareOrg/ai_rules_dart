@@ -14,6 +14,7 @@ load(
     "LINK_MODULES_SETTING",
     "REFUSED_DART_LIBRARIES_ATTR",
     "VM_OPTIONS_ATTR",
+    "VM_PRODUCT_SETTING",
     "auto_binary_setting_for_mode",
     "binary_compile_mode",
     "exec_tool_reset",
@@ -567,10 +568,13 @@ def _dart_binary_impl(ctx):
 
 def _binary_defines_transition_impl(settings, attr):
     # Only a binary that may link modules carries its `defines` to its
-    # closure: `kernel`, or `exe`/`aot-snapshot` with `link_modules`. Any other
-    # binary compiles from sources, and moving its closure to another
-    # configuration would only rebuild the libraries' own actions there.
-    # `auto` resolves as `binary_compile_mode` does, from the same two settings.
+    # closure: `kernel`, or `exe`/`aot-snapshot`/`jit-snapshot` with
+    # `link_modules`. Any other binary compiles from sources, and moving its
+    # closure to another configuration would only rebuild the libraries' own
+    # actions there. `auto` resolves as `binary_compile_mode` does, from the
+    # same two settings. A linking `jit-snapshot` binary also moves its `deps`
+    # to `dart.vm.product` false, the JIT VM's value and the modules `dart_test`
+    # compiles.
     mode = resolve_compile_mode(
         attr.compile_mode,
         settings[AUTO_BINARY_MODE_SETTING],
@@ -578,20 +582,24 @@ def _binary_defines_transition_impl(settings, attr):
     )
     links = attr.modular_kernel and (
         mode == "kernel" or
-        (mode in ("exe", "aot-snapshot") and resolve_link_modules(attr.link_modules, settings[LINK_MODULES_SETTING]))
+        (mode in ("exe", "aot-snapshot", "jit-snapshot") and resolve_link_modules(attr.link_modules, settings[LINK_MODULES_SETTING]))
     )
     if not links:
-        return executable_defines_settings([])
+        result = executable_defines_settings([])
+        result[VM_PRODUCT_SETTING] = settings[VM_PRODUCT_SETTING]
+        return result
 
     # A kernel binary's `-D` flags in `dart_compile_flags` are defines too,
     # after `defines`, as the source compile orders them.
     flag_defines = kernel_flag_defines(attr.dart_compile_flags)[0] if mode == "kernel" else []
-    return executable_defines_settings(attr.defines + flag_defines)
+    result = executable_defines_settings(attr.defines + flag_defines)
+    result[VM_PRODUCT_SETTING] = False if mode == "jit-snapshot" else settings[VM_PRODUCT_SETTING]
+    return result
 
 _binary_defines_transition = transition(
     implementation = _binary_defines_transition_impl,
-    inputs = [AUTO_BINARY_MODE_SETTING, LINK_MODULES_SETTING, "//command_line_option:compilation_mode"],
-    outputs = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING],
+    inputs = [AUTO_BINARY_MODE_SETTING, LINK_MODULES_SETTING, VM_PRODUCT_SETTING, "//command_line_option:compilation_mode"],
+    outputs = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING, VM_PRODUCT_SETTING],
 )
 
 # The attributes `dart_binary` shares with the other executable rules, merged into one dict.
@@ -663,7 +671,7 @@ The `dart compile` mode. Determines the output format:
 - `auto`: `kernel` when the `--@rules_dart//dart:auto_binary_mode` setting is `kernel` and the Bazel compilation mode (`-c`) is not `opt`, otherwise `exe`. The setting defaults to `kernel`, so an `auto` binary is a linked kernel behind a native launcher (always: `launcher` is implied) in `fastbuild` and `dbg`, with the fast edit loop of the `kernel` mode, and a native executable in `opt`. A build that wants the native executable everywhere sets `--@rules_dart//dart:auto_binary_mode=exe` (for example in `.bazelrc`), and one target sets `compile_mode = "exe"`. The binary's mode is the resolved one everywhere: the output name, `DartCompileInfo.compile_mode`, `launcher`, and the `kernel` mode's analysis-time refusals apply to an `auto` binary that resolves to `kernel`; the `exe` mode's `split_debug_info` and `link_modules` apply to one that resolves to `exe`. Do not use it for a binary another rule runs by its `.dill` or native executable name (the resolved mode changes the output).
 - `jit-snapshot`: JIT snapshot with trained profile data. Requires `dart` to execute. Fastest startup after warmup. The program is trained once, with no arguments, at the keyed absolute path for its output (`/tmp/rules_dart_jit-<key>`, where `<key>` is 16 lowercase hex characters of a deterministic digest of the output's root-relative path) used as its working directory and with no `--packages` value, so the snapshot is byte-identical across builds. The snapshot is reproducible only if that training run is deterministic: a program that reads the clock, random numbers, or files outside the build gives a different snapshot each build (see `app_jit_snapshot.dart`). The training runs from a copy of the SDK's `dart`, so the snapshot does not depend on where the SDK is installed or where the build runs. A training waits for the keyed lock up to `--@rules_dart//dart:jit_snapshot_lock_timeout` seconds (default 300), printing the holder's PID while it waits; when the keyed training path is blocked by an entry another user owns, or the lock stays held past the deadline, the action fails and names the entry rather than training elsewhere under the same action key; `--@rules_dart//dart:jit_snapshot_fallback=true` allows the non-reproducible private-scratch fallback instead. A fallback-trained snapshot stays cached under the same action key (in the local action cache and the output tree) until `bazel clean`, so a build after the host is fixed keeps the fallback bytes. With the flag on, both snapshot actions carry `no-cache`, so they are never uploaded to or served from a disk or remote cache.
 
-`exe` and `aot-snapshot` compile from sources with `link_modules = False`: the whole-program front end reads every transitive `.dart` file, then `dart compile` runs, whatever `modular_kernel` says. Per-library modules are compiled against the JIT platform, so the source path keeps the AOT answers to `dart.library.*`. By default (`link_modules = True`; `link_modules = False`, or `--@rules_dart//dart:link_modules=false` for every binary, compiles from sources) they take the per-library kernel modules joined into one kernel instead, when the target is eligible for modular compilation (the `kernel` mode's rules, plus `dart.vm.product` true and not the `dbg` compilation mode): a body edit in one library recompiles that module only, then the whole-program steps (tree shaking, `gen_snapshot`) run over the joined kernel and no `.dart` source is an input of them. An ineligible target takes the source path silently. A linking binary also runs a validation that refuses a closure using `dart:mirrors` or `dart.library.mirrors` (see `link_modules`). `jit-snapshot` always compiles from sources.
+`exe`, `aot-snapshot` and `jit-snapshot` compile from sources with `link_modules = False`: the whole-program front end reads every transitive `.dart` file, then `dart compile` runs (or the JIT snapshot training), whatever `modular_kernel` says. Per-library modules are compiled against the JIT platform, so the source path keeps the AOT answers to `dart.library.*` for `exe` and `aot-snapshot`; `jit-snapshot` trains on the JIT VM, where the answers match. By default (`link_modules = True`; `link_modules = False`, or `--@rules_dart//dart:link_modules=false` for every binary, compiles from sources) `exe` and `aot-snapshot` take the per-library kernel modules joined into one kernel instead, when the target is eligible for modular compilation (the `kernel` mode's rules, plus `dart.vm.product` true and not the `dbg` compilation mode): a body edit in one library recompiles that module only, then the whole-program steps (tree shaking, `gen_snapshot`) run over the joined kernel and no `.dart` source is an input of them. An ineligible target takes the source path silently. `jit-snapshot` takes the linked path too when eligible, with its `deps` compiled at `dart.vm.product` false (the test configuration), and trains the app-JIT snapshot directly on the linked kernel; it stays on sources on Windows and in `dbg`. A linking `exe` or `aot-snapshot` binary also runs a validation that refuses a closure using `dart:mirrors` or `dart.library.mirrors` (see `link_modules`).
 """,
         default = "exe",
         values = ["exe", "aot-snapshot", "kernel", "jit-snapshot", "auto"],

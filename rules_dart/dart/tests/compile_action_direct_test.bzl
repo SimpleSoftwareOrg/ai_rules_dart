@@ -238,9 +238,12 @@ def compile_action_direct_test_suite(name):
     Args:
       name: Name of the generated `test_suite`; fixture and test names derive from it.
     """
+
+    # The source path's front end is under test; a modular build links kernels instead.
     dart_binary(
         name = name + "_jit_fixture",
         compile_mode = "jit-snapshot",
+        link_modules = False,
         main = _MAIN,
         tags = ["manual"],
     )

@@ -153,6 +153,7 @@ dart_binary(
 dart_binary(
     name = "member_jit_bin",
     compile_mode = "jit-snapshot",
+    link_modules = False,
     main = "tool/exec_main.dart",
     package = ":meta",
     tags = ["manual"],

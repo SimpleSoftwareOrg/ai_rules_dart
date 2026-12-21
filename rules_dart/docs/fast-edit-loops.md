@@ -117,7 +117,8 @@ configurations, you pay it at every switch.
 ### Linked modules are the default (0.42.0)
 
 Since 0.42.0, `exe` and `aot-snapshot` binaries link per-library kernel modules
-by default (`link_modules = True`). A leaf body edit recompiles one module,
+by default (`link_modules = True`); `jit-snapshot` links its modules too and
+trains the snapshot on the linked kernel. A leaf body edit recompiles one module,
 links, and runs the whole-program steps over the linked kernel. On T1,
 `dart.bin_auto.body.rules`, 7 paired runs: **14.1 s to 7.55 s** (0.534x,
 0.516-0.553). ([#101](https://github.com/SimpleSoftwareOrg/ai_rules_dart/pull/101))
