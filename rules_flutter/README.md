@@ -2430,7 +2430,13 @@ To regenerate goldens, use upstream's flag under `bazel run`:
 bazel run //:widget_test -- --update-goldens
 ```
 
-That writes the PNGs into the source tree next to the test and names each one. The same flag under `bazel test` exits with code 64, because a test action cannot write to the source tree and a golden regenerated into the sandbox would report success while changing nothing. There is no repo-wide command; it is one `bazel run` per target, which `bazel query 'tests(//...)'` can drive.
+That writes the PNGs into the source tree next to the test and names each one. The same flag under `bazel test` exits with code 64, because a test action cannot write to the source tree and a golden regenerated into the sandbox would report success while changing nothing. To update the goldens of many targets in one run:
+
+```sh
+bazel run @rules_flutter//tools/update_goldens -- //app/... //widgets/...
+```
+
+With no pattern it selects `//...`. The command queries `flutter_test` and `flutter_prebuilt_test` targets under the patterns, skips targets tagged `no-golden-update`, builds the selected targets together in one `bazel build`, and runs each with `--update-goldens` in turn. It selects a test when its `data` has a `.png` file or its sources contain `matchesGoldenFile`, and prints how many targets it left out; `--all` includes the others, such as tests using another golden helper. At the end it prints the changed `.png` files from `git status` when the workspace is a git repository and the targets that failed, exiting with 1 when one failed. Pass `--bazel-arg=<arg>` (repeatable) to give an argument to every Bazel command (for example `--bazel-arg=--config=ci`); `BAZEL` chooses the Bazel binary. Golden images depend on the host, so run the command on the same operating system as the CI that checks them.
 
 A custom comparator, such as a small tolerance comparator, regenerates into the source tree too. In update mode the installed comparator is rooted at the test file in the source tree instead of runfiles, so a comparator that takes its `basedir` from the existing `goldenFileComparator` writes beside the test:
 

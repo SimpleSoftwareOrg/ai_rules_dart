@@ -3,6 +3,31 @@ commands:
   - name: test all targets
     run: bazel test //... --test_output=errors
     min_tests_executed: 26
+  # `update_goldens` updates three stale goldens in one run, lists them from
+  # `git status`, reports the target that fails for another reason with exit 1,
+  # and does not run the target tagged `no-golden-update`.
+  - name: initialize git for update_goldens
+    write_files:
+      .gitignore: |
+        bazel-*
+    run: bazel run //:golden_update_git_init
+  - name: update goldens across targets
+    run: bazel run @rules_flutter//tools/update_goldens -- //golden_update/...
+    expect:
+      non_zero: true
+      output_contains:
+        - 'update_goldens: skipped 1 target(s) tagged no-golden-update'
+        - 'update_goldens: skipped 1 target(s) without a golden'
+        - 'golden_update/goldens/stale_1.png'
+        - 'golden_update/goldens/stale_2.png'
+        - 'golden_update/goldens/stale_3.png'
+        - 'Failed targets:'
+        - '//golden_update:failing_test'
+      output_not_contains:
+        - 'golden_update/goldens/skipped.png'
+        - 'golden_update/goldens/failing.png'
+        - '//golden_update:skipped_test'
+        - '//golden_update:plain_test'
   # A constant of `//unused_inputs/g` holds the value `//unused_inputs/e`'s
   # const constructor gives it, through `//unused_inputs/f`'s subclass. After
   # the build above, an edit to that field initializer must rebuild `g`'s

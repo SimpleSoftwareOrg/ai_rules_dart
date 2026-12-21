@@ -418,6 +418,11 @@ const List<RunnableTargetDoc> defaultFlutterRunnableTargets = [
     summary: 'Resolves Swift Package Manager dependencies and writes the swiftpm_model pin.',
     example: 'bazel run @rules_flutter//tools/swiftpm_pin -- --project-dir . --out swiftpm_model.json',
   ),
+  RunnableTargetDoc(
+    label: '@rules_flutter//tools/update_goldens',
+    summary: 'Updates the goldens of many Flutter test targets in one run.',
+    example: 'bazel run @rules_flutter//tools/update_goldens -- //app/... //widgets/...',
+  ),
 ];
 
 /// A public Bazel build setting parsed from `docs/api.txt`.

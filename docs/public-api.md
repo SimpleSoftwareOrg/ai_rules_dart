@@ -1866,6 +1866,7 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_flutter//tools/doctor:doctor` (dart_binary)
 - `@rules_flutter//tools/flutter_dev:flutter_dev` (dart_binary)
 - `@rules_flutter//tools/swiftpm_pin:swiftpm_pin` (dart_binary)
+- `@rules_flutter//tools/update_goldens:update_goldens` (dart_binary)
 
 ### Build features
 
