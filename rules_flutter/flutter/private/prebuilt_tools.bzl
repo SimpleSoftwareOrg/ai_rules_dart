@@ -111,7 +111,7 @@ def _flutter_prebuilt_tool_set_impl(ctx):
             "file": _stage(ctx, target[DefaultInfo].files_to_run.executable, outputs),
         }
         if name == "analyzer_summary":
-            entry["abi"] = 2
+            entry["abi"] = 3
         manifest["tools"][name] = entry
     for name, target in ctx.attr.dart_tools.items():
         compiled = target[DartCompileInfo]
@@ -125,7 +125,7 @@ def _flutter_prebuilt_tool_set_impl(ctx):
             "file": _stage(ctx, target[DefaultInfo].files_to_run.executable, outputs),
         }
         if name == "analyzer_summary":
-            entry["abi"] = 2
+            entry["abi"] = 3
         manifest["tools"][name] = entry
     missing = [n for n in FLUTTER_PREBUILT_TOOLS.keys() + DART_SNAPSHOT_TOOLS if n not in manifest["tools"]]
     if missing:

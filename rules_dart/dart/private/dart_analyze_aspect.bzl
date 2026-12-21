@@ -779,7 +779,14 @@ def _analyze_summary_or_source(ctx, info, srcs, opts, get_staged, get_sdk_inputs
     fatal_plugins = getattr(opts.config, "fatal_plugins", False)
     fatal_infos = getattr(opts.config, "fatal_infos", True)
     fatal_warnings = getattr(opts.config, "fatal_warnings", True)
+
+    # `--layout-gen` and relative layout manifests need ABI 2; closure files
+    # and `--layout-closure` need the current ABI (`PREBUILT_TOOL_ABI`).
     supports_layout_gen = (
+        PrebuiltToolAbiInfo not in ctx.attr._summary_tool or
+        ctx.attr._summary_tool[PrebuiltToolAbiInfo].abi >= 2
+    )
+    supports_closure = (
         PrebuiltToolAbiInfo not in ctx.attr._summary_tool or
         ctx.attr._summary_tool[PrebuiltToolAbiInfo].abi >= PREBUILT_TOOL_ABI["analyzer_summary"]
     )
@@ -829,13 +836,14 @@ def _analyze_summary_or_source(ctx, info, srcs, opts, get_staged, get_sdk_inputs
     summary_staged = project_layout(
         ctx,
         opts.config,
-        [info.transitive_packages],
+        [owned_package_records(info)] if supports_closure else [info.transitive_packages],
         [summary_files],
         srcs.own.values(),
         srcs.name + ".summary",
         opts.sdk_version,
         all_packages_named = True,
         relative_gen = supports_layout_gen,
+        closure_packages = info.transitive_packages if supports_closure else None,
     )
     return depset([analyze_summaries(
         ctx,

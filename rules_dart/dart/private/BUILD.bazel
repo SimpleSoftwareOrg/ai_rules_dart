@@ -205,6 +205,7 @@ bzl_library(
         ":aot_tool",
         ":closure_facts",
         ":common",
+        ":prebuilt_tools",
         ":project_staging",
         ":source_set",
         "//dart:providers",

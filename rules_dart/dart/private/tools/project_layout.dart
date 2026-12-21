@@ -340,8 +340,13 @@ int countManifestOwnDartFiles(String text) {
 /// Removes `--layout <manifest>` (and its `--layout-gen` paths) from
 /// [rawArgs] and lays out the project the `--project` argument names. Returns
 /// the remaining arguments and the project laid out (null when [rawArgs]
-/// carry no `--layout`).
-({List<String> args, String? project}) applyLayoutArgs(List<String> rawArgs) {
+/// carry no `--layout`). `--layout-closure <file>` is removed too, unless
+/// [keepClosure]: a tool that lists the inputs it did not read needs to name
+/// that file.
+({List<String> args, String? project}) applyLayoutArgs(
+  List<String> rawArgs, {
+  bool keepClosure = false,
+}) {
   final ({List<String> args, List<String> gen}) taken = takeLayoutGen(rawArgs);
   final List<String> args = taken.args;
   final int at = args.indexOf(layoutFlag);
@@ -351,18 +356,38 @@ int countManifestOwnDartFiles(String text) {
   }
   final String manifest = args[at + 1];
   final List<String> rest = [...args.sublist(0, at), ...args.sublist(at + 2)];
+  final int closureAt = rest.indexOf('--layout-closure');
+  if (!keepClosure && closureAt >= 0 && closureAt + 1 < rest.length) {
+    rest.removeRange(closureAt, closureAt + 2);
+  }
   final int projectAt = rest.indexOf('--project');
   if (projectAt < 0 || projectAt + 1 >= rest.length) {
     throw const FormatException('`--layout` needs `--project`');
   }
   final String project = rest[projectAt + 1];
   layOutProject(
-    LayoutManifest.parse(
-      resolveLayoutGen(File(manifest).readAsStringSync(), taken.gen),
-    ),
+    LayoutManifest.parse(readLayoutText(args, manifest, gen: taken.gen)),
     project,
   );
   return (args: rest, project: project);
+}
+
+/// The text of the [manifest] `--layout` names, after the text of the
+/// manifest `--layout-closure` names in [args], if any: the records of the
+/// closure's packages, which an action keeps in a file of their own so that
+/// its main manifest does not change with them. Those come first, as they
+/// did in one manifest: the first record of a name wins.
+String readLayoutText(
+  List<String> args,
+  String manifest, {
+  List<String> gen = const [],
+}) {
+  final int at = args.indexOf('--layout-closure');
+  String closure = at >= 0 && at + 1 < args.length
+      ? File(args[at + 1]).readAsStringSync()
+      : '';
+  if (closure.isNotEmpty && !closure.endsWith('\n')) closure += '\n';
+  return closure + resolveLayoutGen(File(manifest).readAsStringSync(), gen);
 }
 
 /// Removes a project [layOutProject] built, and its `.extpkgs` sibling.

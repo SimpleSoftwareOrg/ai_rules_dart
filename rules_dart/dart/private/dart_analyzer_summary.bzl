@@ -43,6 +43,7 @@ load("//dart:providers.bzl", "DartAnalyzableInfo", "DartInfo")
 load("//dart/private:aot_tool.bzl", "AOT_WORKER_VM_FLAGS", "aot_tool_launch")
 load("//dart/private:closure_facts.bzl", "facts_of", "lib_roots_of", "owner_fields", "owner_index", "owners_unique", "root_key", "roots_containing")
 load("//dart/private:common.bzl", "owned_package_records", "writable_home_env")
+load("//dart/private:prebuilt_tools.bzl", "PREBUILT_TOOL_ABI", "PrebuiltToolAbiInfo")
 load("//dart/private:project_staging.bzl", "mangle_package_dir")
 load("//dart/private:source_set.bzl", "package_for_index", "package_index")
 
@@ -1152,6 +1153,9 @@ def _summary_stage_uncovered(info, own_records, uncovered_pkgs, prefix, stage_ro
 def _package_record_arg(pkg):
     return "%s\t%s\t%s" % (pkg.package_name, pkg.lib_root, getattr(pkg, "language_version", "") or "")
 
+def _root_path(f):
+    return f.root.path
+
 def _percent_free(text):
     """`text` with `%` doubled, for use in an `Args` format string."""
     return text.replace("%", "%%")
@@ -1229,15 +1233,37 @@ def _summary_run_action(ctx, info, own_records, action, closure):
             _add_in_stage(args, "--own-root", action.stage, own_root, own_name + "\t")
         else:
             args.add("--own-root", own_name + "\t")
-    args.add_all(info.transitive_packages, map_each = _package_record_arg, before_each = "--package-record")
-    args.add_all(summary_inputs, before_each = "--summary")
+
+    # What grows with the closure goes in a file the request reads, so that
+    # the command line does not change with it: the request names the file
+    # unused when the summaries it read decided its result. The own packages'
+    # records stay arguments; the tool drops the copy of them in the file.
+    supports_closure = (
+        PrebuiltToolAbiInfo not in ctx.attr._tool or
+        ctx.attr._tool[PrebuiltToolAbiInfo].abi >= PREBUILT_TOOL_ABI["analyzer_summary"]
+    )
+    closure_file = None
+    if own_records and supports_closure:
+        args.add_all(own_records, map_each = _package_record_arg, before_each = "--package-record")
+        closure_args = ctx.actions.args()
+        closure_args.set_param_file_format("multiline")
+        closure_args.add_all(info.transitive_packages, map_each = _package_record_arg, before_each = "--package-record")
+        closure_args.add_all(summary_inputs, before_each = "--summary")
+        closure_file = ctx.actions.declare_file(action.name + ".summary.closure")
+        ctx.actions.write(output = closure_file, content = closure_args)
+        args.add("--closure-file", closure_file)
+        args.add_all([closure_file], before_each = "--closure-root", map_each = _root_path, expand_directories = False)
+    else:
+        args.add_all(info.transitive_packages, map_each = _package_record_arg, before_each = "--package-record")
+        args.add_all(summary_inputs, before_each = "--summary")
     mnemonic = analysis_mnemonic("DartAnalyzerSummary", len(action.srcs))
     ctx.actions.run(
         executable = launch.executable,
         arguments = analysis_worker_arguments(launch, dart_sdk_info) + [args],
         inputs = depset(
             direct = launch.inputs + [sdk_summary] +
-                     action.srcs + action.uncovered_inputs,
+                     action.srcs + action.uncovered_inputs +
+                     ([closure_file] if closure_file else []),
             # `analyzer_summary` resolves SDK libraries from `sdk_summary` alone, so
             # its AOT launch needs no SDK `lib/` sources or VM runtime files; a
             # custom non-AOT tool launched via `dart` still receives them through

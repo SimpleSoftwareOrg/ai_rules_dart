@@ -18,6 +18,8 @@ is itself tested. The version gate is a function, tested directly.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
+load("@rules_testing//lib:analysis_test.bzl", "analysis_test")
+load("@rules_testing//lib:util.bzl", "util")
 load("//dart/private:dart_analyze_aspect.bzl", "DartAnalysisModeInfo", "dart_analyze")
 load(
     "//dart/private:dart_analyzer_summary.bzl",
@@ -36,6 +38,130 @@ load(
 visibility(["//dart/..."])
 
 SPLIT_FLAG = str(Label("//dart:analyzer_split_summaries"))
+
+_CLOSURE_TESTING_ASPECT = util.make_testing_aspect([dart_analyze, dart_analyzer_summary])
+
+def _input_ending(action, suffix):
+    """Returns the single input of [action] whose basename ends in [suffix]."""
+    found = [
+        f
+        for f in action.actual.inputs.to_list()
+        if f.basename.endswith(suffix)
+    ]
+    if len(found) != 1:
+        fail("expected one input ending %s, got %s" % (
+            suffix,
+            [f.basename for f in action.actual.inputs.to_list()],
+        ))
+    return found[0]
+
+def _flag_values(argv, flag):
+    return [argv[i + 1] for i in range(len(argv) - 1) if argv[i] == flag]
+
+def _closure_files_test_impl(env, target):
+    """Checks closure inputs live in files, not the command line, and only analyze keeps --layout-closure."""
+    subject = env.expect.that_target(target)
+
+    summary = subject.action_named("DartAnalyzerSummary")
+    summary_argv = summary.actual.argv
+    summary_closure = _input_ending(summary, ".summary.closure")
+    env.expect.that_collection(
+        _flag_values(summary_argv, "--closure-file"),
+    ).contains_exactly([summary_closure.path])
+    env.expect.that_collection(summary_argv).not_contains("--summary")
+    for name in env.ctx.attr.closure_packages:
+        env.expect.that_bool(
+            any([
+                arg.split("\t")[0] == name
+                for arg in _flag_values(summary_argv, "--package-record")
+            ]),
+        ).equals(False)
+    env.expect.that_bool(
+        any([
+            arg.split("\t")[0] == env.ctx.attr.own_package
+            for arg in _flag_values(summary_argv, "--package-record")
+        ]),
+    ).equals(True)
+    summary_content = subject.action_generating(
+        summary_closure.short_path,
+    ).content()
+    summary_content.contains("--summary")
+    for name in env.ctx.attr.closure_packages:
+        summary_content.contains("\n%s\t" % name)
+
+    analyze = subject.action_named("DartAnalyze")
+    analyze_argv = analyze.actual.argv
+    analyze_closure = _input_ending(analyze, ".analyze.closure")
+    layout_closure = _input_ending(analyze, ".summary.closure.layout")
+    layout_manifest = _input_ending(analyze, ".summary.layout")
+    env.expect.that_collection(
+        _flag_values(analyze_argv, "--closure-file"),
+    ).contains_exactly([analyze_closure.path])
+    env.expect.that_collection(
+        _flag_values(analyze_argv, "--layout-closure"),
+    ).contains_exactly([layout_closure.path])
+    env.expect.that_collection(analyze_argv).not_contains("--summary")
+    analyze_content = subject.action_generating(
+        analyze_closure.short_path,
+    ).content()
+    analyze_content.contains("--summary")
+    analyze_content.contains(env.ctx.attr.closure_packages[0])
+    layout_closure_content = subject.action_generating(
+        layout_closure.short_path,
+    ).content()
+    layout_manifest_content = subject.action_generating(
+        layout_manifest.short_path,
+    ).actual.content
+    for name in env.ctx.attr.closure_packages:
+        layout_closure_content.contains("pkg\t%s\t" % name)
+        env.expect.that_bool(
+            ("pkg\t%s\t" % name) in layout_manifest_content,
+        ).equals(False)
+    env.expect.that_bool(
+        ("pkg\t%s\t" % env.ctx.attr.own_package) in layout_manifest_content,
+    ).equals(True)
+
+    format_action = subject.action_named("DartFormat")
+    env.expect.that_collection(format_action.actual.argv).not_contains("--layout-closure")
+    env.expect.that_collection([
+        f.basename
+        for f in format_action.actual.inputs.to_list()
+        if f.basename.endswith(".closure.layout")
+    ]).contains_exactly([])
+
+    fix_action = subject.action_named("DartFix")
+    env.expect.that_collection(fix_action.actual.argv).not_contains("--layout-closure")
+    env.expect.that_collection([
+        f.basename
+        for f in fix_action.actual.inputs.to_list()
+        if f.basename.endswith(".closure.layout")
+    ]).contains_exactly([])
+
+def closure_files_test(name, target, closure_packages, own_package):
+    """Tests closure files of summary and analyze actions and the runners without --layout-closure.
+
+    Args:
+      name: Name of the test.
+      target: A `dart_library` analyzed from summaries with a dependency package.
+      closure_packages: Package names of its closure that are not its own.
+      own_package: Package name of the target itself.
+    """
+    analysis_test(
+        name = name,
+        impl = _closure_files_test_impl,
+        attr_values = {
+            "closure_packages": closure_packages,
+            "own_package": own_package,
+            "size": "small",
+        },
+        attrs = {
+            "closure_packages": attr.string_list(),
+            "own_package": attr.string(),
+        },
+        config_settings = {SUMMARIES_FLAG: True},
+        target = target,
+        testing_aspect = _CLOSURE_TESTING_ASPECT,
+    )
 
 def _summary_packages_test_impl(ctx):
     """Checks which package names are covered by `DartAnalyzerSummaryInfo`."""
