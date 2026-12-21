@@ -83,6 +83,33 @@ bool parseUpdateGoldens(List<String> args, String? workspaceDir) {
   return update;
 }
 
+/// Copies diff images a custom golden comparator wrote beside its `basedir`
+/// into [outputsDir] (`TEST_UNDECLARED_OUTPUTS_DIR`), where Bazel archives
+/// them.
+///
+/// `BazelGoldenFileComparator` writes its `failures/` directory straight into
+/// the undeclared outputs directory. A custom comparator derived from
+/// `LocalFileComparator` writes under its `basedir` instead — the test's
+/// directory in runfiles, which the sandbox deletes with the run. [testFile] is
+/// the test file's absolute path in runfiles. Does nothing when [outputsDir] is
+/// null or empty, or when no failures directory exists.
+void copyCustomComparatorFailures(String testFile, String? outputsDir) {
+  if (outputsDir == null || outputsDir.isEmpty) return;
+  final source = Directory.fromUri(
+    File(testFile).parent.uri.resolve('failures/'),
+  );
+  if (!source.existsSync()) return;
+  final target = Directory.fromUri(
+    Directory(outputsDir).uri.resolve('failures/'),
+  );
+  target.createSync(recursive: true);
+  for (final FileSystemEntity entity in source.listSync()) {
+    if (entity is! File) continue;
+    final String name = entity.uri.pathSegments.last;
+    entity.copySync(File.fromUri(target.uri.resolve(name)).path);
+  }
+}
+
 /// The launcher arguments left once the seed flag is taken out, and the seed.
 typedef SeedArgs = ({int? seed, List<String> rest});
 
@@ -616,7 +643,14 @@ Future<int> _runOnce(FlutterTestRun run) async {
   }
   final _Harness harness = await _Harness.bind();
   try {
-    return await harness.run(run, effectiveDill);
+    final int exitCode = await harness.run(run, effectiveDill);
+    if (exitCode != 0) {
+      copyCustomComparatorFailures(
+        run.testFile,
+        Platform.environment['TEST_UNDECLARED_OUTPUTS_DIR'],
+      );
+    }
+    return exitCode;
   } finally {
     await harness.dispose();
     if (combinedDill != null && combinedDill.existsSync()) {

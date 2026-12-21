@@ -47,9 +47,11 @@ def make_bootstrap_content(test_relative_import, golden_comparator_import = None
     if golden_comparator_import:
         golden_import = "import '{}' as goldens;\n".format(golden_comparator_import)
         golden_install = "    goldens.installBazelGoldenFileComparator();\n"
+        golden_check = "  goldens.installGoldenFileComparatorCheck();\n"
     else:
         golden_import = ""
         golden_install = ""
+        golden_check = ""
     if test_config_import:
         config_import = "import '{}' as test_config;\n".format(test_config_import)
         returned = "() => test_config.testExecutable(_runTestMain)"
@@ -88,7 +90,7 @@ void _catchIsolateErrors() {{
 
 Future<void> _runTestMain() async {{
   await Future(test.main);
-}}
+{golden_check}}}
 
 Future<void> main() async {{
   final portStr = Platform.environment['FLUTTER_TEST_HARNESS_PORT'];
@@ -126,6 +128,7 @@ Future<void> main() async {{
         test_import = test_relative_import,
         golden_import = golden_import,
         golden_install = golden_install,
+        golden_check = golden_check,
         config_import = config_import,
         returned = returned,
     )

@@ -801,6 +801,7 @@ _FLUTTER_STARLARK_DATA = [
     "//flutter/tests/flutter_test_analyze_fixture:BUILD.bazel",
     "//flutter/tests/flutter_test_analyze_fixture/fake_test_api:BUILD.bazel",
     "//flutter/tests/flutter_web_analyze_fixture:BUILD.bazel",
+    "//flutter/tests/golden_comparator_fixture/fake_flutter_test:BUILD.bazel",
     "//flutter/tests/icon_tree_shake_fixture:BUILD.bazel",
     "//flutter/tests/icon_tree_shake_fixture/cond_icons:BUILD.bazel",
     "//flutter/tests/ios_integration_dep:BUILD.bazel",
@@ -886,6 +887,20 @@ dart_test(
     main = "rules_dart_loads_test.dart",
     deps = [
         "@rules_dart//dart/runfiles",
+        "@tool_deps//:test",
+    ],
+)
+
+dart_test(
+    name = "golden_comparator_test",
+    size = "small",
+    srcs = [
+        "golden_comparator_test.dart",
+        "//flutter/private/goldens:comparator.dart",
+    ],
+    main = "golden_comparator_test.dart",
+    deps = [
+        "//flutter/tests/golden_comparator_fixture/fake_flutter_test",
         "@tool_deps//:test",
     ],
 )

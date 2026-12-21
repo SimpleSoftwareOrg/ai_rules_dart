@@ -38,6 +38,13 @@ def _golden_block_present_with_flutter_test_test_impl(ctx):
     return_at = result.find("return _runTestMain;")
     asserts.true(env, install_at != -1 and return_at != -1)
     asserts.true(env, install_at < return_at)
+
+    # The update-mode warning is registered only once the test file has loaded,
+    # after its root-level `setUp` calls and before the first case runs.
+    main_at = result.find("await Future(test.main);")
+    check_at = result.find("goldens.installGoldenFileComparatorCheck();")
+    asserts.true(env, main_at != -1 and check_at != -1)
+    asserts.true(env, main_at < check_at)
     return unittest.end(env)
 
 def _golden_block_absent_without_flutter_test_test_impl(ctx):
@@ -55,6 +62,7 @@ def _golden_block_absent_without_flutter_test_test_impl(ctx):
     asserts.true(env, "golden_comparator" not in result)
     asserts.true(env, "goldenFileComparator" not in result)
     asserts.true(env, "autoUpdateGoldenFiles" not in result)
+    asserts.true(env, "installGoldenFileComparatorCheck" not in result)
     return unittest.end(env)
 
 def _bootstrap_keeps_its_contract_either_way_test_impl(ctx):

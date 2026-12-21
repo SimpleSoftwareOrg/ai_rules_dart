@@ -2422,7 +2422,7 @@ flutter_test(
 
 This is the first thing to check when a golden fails, because the failure message does not say it. The comparator reads goldens from runfiles, so a PNG in the source tree that is not an input of the test is invisible to it, and it fails with `Could not be compared against non-existent file`, the same message you get when the file really is absent. If you can see the file on disk and the test says it does not exist, it is almost certainly undeclared. Making declared inputs the only inputs is what keeps a cached pass meaningful.
 
-Otherwise `matchesGoldenFile('goldens/x.png')` means what it means under `flutter test`: the golden is read from `goldens/x.png` next to the test's `main`, and a mismatch reports the pixel difference the same way. When a comparison fails, the four diff images (`masterImage`, `testImage`, `isolatedDiff`, `maskedDiff`) are written under `bazel-testlogs/<pkg>/<target>/test.outputs/failures/`, and the failure message names the path. Upstream writes them beside the test, which under Bazel would be inside the sandbox and gone before you could open them.
+Otherwise `matchesGoldenFile('goldens/x.png')` means what it means under `flutter test`: the golden is read from `goldens/x.png` next to the test's `main`, and a mismatch reports the pixel difference the same way. When a comparison fails, the four diff images (`masterImage`, `testImage`, `isolatedDiff`, `maskedDiff`) are written under `bazel-testlogs/<pkg>/<target>/test.outputs/failures/`, and the default comparator's failure message names the path. Upstream writes them beside the test, which under Bazel would be inside the sandbox and gone before you could open them.
 
 To regenerate goldens, use upstream's flag under `bazel run`:
 
@@ -2432,10 +2432,45 @@ bazel run //:widget_test -- --update-goldens
 
 That writes the PNGs into the source tree next to the test and names each one. The same flag under `bazel test` exits with code 64, because a test action cannot write to the source tree and a golden regenerated into the sandbox would report success while changing nothing. There is no repo-wide command; it is one `bazel run` per target, which `bazel query 'tests(//...)'` can drive.
 
-Two limits come from Flutter rather than from these rules:
+A custom comparator, such as a small tolerance comparator, regenerates into the source tree too. In update mode the installed comparator is rooted at the test file in the source tree instead of runfiles, so a comparator that takes its `basedir` from the existing `goldenFileComparator` writes beside the test:
+
+```dart
+class _ToleranceComparator extends LocalFileComparator {
+  _ToleranceComparator(super.testFile);
+
+  @override
+  Future<bool> compare(Uint8List imageBytes, Uri golden) async {
+    final ComparisonResult result = await GoldenFileComparator.compareLists(
+      imageBytes,
+      await getGoldenBytes(golden),
+    );
+    if (result.passed || result.diffPercent <= 0.01) {
+      result.dispose();
+      return true;
+    }
+    final String error = await generateFailureOutput(result, golden, basedir);
+    result.dispose();
+    throw FlutterError(error);
+  }
+}
+
+void main() {
+  setUp(() {
+    final LocalFileComparator current =
+        goldenFileComparator as LocalFileComparator;
+    goldenFileComparator = _ToleranceComparator(
+      current.basedir.resolve('widget_test.dart'),
+    );
+  });
+  // tests
+}
+```
+
+If the active comparator is not a `LocalFileComparator`, or its `basedir` is not below the source tree, update mode prints the comparator's class and where it writes, once, and points at the existing `basedir`, instead of passing silently while writing into runfiles.
+
+One limit comes from Flutter rather than from these rules:
 
 - **Goldens are host-specific.** Font rendering and antialiasing differ between operating systems, so a PNG generated on macOS may not match on Linux or Windows. Regenerate on the platform that checks them, or keep per-OS golden directories.
-- **Replacing the comparator disables regeneration.** If a test assigns its own `goldenFileComparator`, `--update-goldens` calls that object's `update()`, which for `LocalFileComparator` writes into runfiles. The run passes, prints nothing, and leaves the source PNG unchanged.
 
 #### Coverage
 

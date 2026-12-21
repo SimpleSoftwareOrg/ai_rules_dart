@@ -1074,6 +1074,82 @@ int f(int n) {
     });
   });
 
+  group('copyCustomComparatorFailures', () {
+    test(
+      'copies failures beside the test file into TEST_UNDECLARED_OUTPUTS_DIR '
+      'where Bazel archives them',
+      () {
+        final Directory root = Directory.systemTemp.createTempSync(
+          'custom_golden_failures_',
+        );
+        try {
+          final runfilesTestDir = Directory(
+            '${root.path}/runfiles/test',
+          )..createSync(recursive: true);
+          final testFile = File('${runfilesTestDir.path}/golden_test.dart');
+          final sourceFailures = Directory(
+            '${runfilesTestDir.path}/failures',
+          )..createSync(recursive: true);
+          File(
+            '${sourceFailures.path}/golden_masterImage.png',
+          ).writeAsBytesSync(<int>[1, 2, 3]);
+          final outputs = Directory('${root.path}/outputs')
+            ..createSync(recursive: true);
+
+          runner.copyCustomComparatorFailures(testFile.path, outputs.path);
+
+          expect(
+            File(
+              '${outputs.path}/failures/golden_masterImage.png',
+            ).readAsBytesSync(),
+            <int>[1, 2, 3],
+          );
+        } finally {
+          root.deleteSync(recursive: true);
+        }
+      },
+    );
+
+    test('leaves outputs alone when no failures directory was written', () {
+      final Directory root = Directory.systemTemp.createTempSync(
+        'custom_golden_no_failures_',
+      );
+      try {
+        final outputs = Directory('${root.path}/outputs')
+          ..createSync(recursive: true);
+        final testFile = File('${root.path}/test/golden_test.dart');
+
+        runner.copyCustomComparatorFailures(testFile.path, outputs.path);
+
+        expect(Directory('${outputs.path}/failures').existsSync(), isFalse);
+      } finally {
+        root.deleteSync(recursive: true);
+      }
+    });
+
+    test('does nothing without TEST_UNDECLARED_OUTPUTS_DIR', () {
+      final Directory root = Directory.systemTemp.createTempSync(
+        'custom_golden_no_outputs_',
+      );
+      try {
+        final sourceFailures = Directory(
+          '${root.path}/test/failures',
+        )..createSync(recursive: true);
+        File(
+          '${sourceFailures.path}/golden_masterImage.png',
+        ).writeAsBytesSync(<int>[1]);
+        final testFile = File('${root.path}/test/golden_test.dart');
+
+        runner.copyCustomComparatorFailures(testFile.path, null);
+        runner.copyCustomComparatorFailures(testFile.path, '');
+
+        expect(sourceFailures.existsSync(), isTrue);
+      } finally {
+        root.deleteSync(recursive: true);
+      }
+    });
+  });
+
   group('suiteTimeout', () {
     test('is Bazel\'s TEST_TIMEOUT, not package:test\'s 30 seconds', () {
       expect(support.suiteTimeout('300'), {
